@@ -5,6 +5,7 @@ import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, 
 import { fuzzyMatch, fuzzyRuns } from "../filter";
 import { AGE_COLS, liveAge } from "./age";
 import { formatCell, usedClass } from "./format";
+import { NARROW_CH, narrowCols } from "./columns";
 import { columnTemplate, fitWidths, isNumericCol } from "./layout";
 import { ROW_H, type TableModel } from "./model";
 import { rowState } from "./status";
@@ -23,6 +24,8 @@ export interface VirtualTableProps {
   cellClass?: (col: string, text: string) => string | undefined;
   /** Buttons shown on the selected or hovered row (the admin console). */
   rowActions?: (key: string) => JSX.Element;
+  /** Rows can be marked for a bulk action: a click with ctrl or shift marks. */
+  markable?: boolean;
 }
 
 export function VirtualTable(props: VirtualTableProps): JSX.Element {
@@ -58,21 +61,24 @@ export function VirtualTable(props: VirtualTableProps): JSX.Element {
       }
     });
   });
+  // A narrow screen keeps the columns that matter (columns.ts) instead of scrolling; "w" shows all.
+  const narrow = () => !props.rowActions && !m.wide() && room().ch > 0 && room().avail / room().ch < NARROW_CH;
+  const shown = createMemo(() => (narrow() ? narrowCols(m.cols(), m.visibleCols(), m.widths(), room().avail / room().ch) : m.visibleCols()));
   const template = createMemo(() => {
     const w = m.widths();
     const { avail, ch } = room();
     // Two characters of space between the last cell and the buttons.
     const reserve = actsW() > 0 ? actsW() + Math.ceil(2 * ch) : 0;
-    // A table with row buttons fits its frame: the widest columns give way (their text ends in an ellipsis).
-    const nat = m.visibleCols().map((ci) => w[ci] ?? 0);
-    const t = columnTemplate(props.rowActions ? fitWidths(nat, avail, ch, reserve) : nat, Math.max(0, avail - reserve), ch);
+    // A table with row buttons, and one on a narrow screen, fits its frame: the widest columns give way (their text ends in an ellipsis).
+    const nat = shown().map((ci) => w[ci] ?? 0);
+    const t = columnTemplate(props.rowActions || narrow() ? fitWidths(nat, avail, ch, reserve) : nat, Math.max(0, avail - reserve), ch);
     return t && reserve > 0 ? `${t} ${reserve}px` : t;
   });
   /** A name with the characters a "-f" filter matched marked. */
   const marked = (text: string, needle: string) =>
     fuzzyRuns(text, fuzzyMatch(text, needle) ?? []).map((r) => (r.hit ? <mark class="fz">{r.text}</mark> : r.text));
   const cellExtra = (col: string, text: string) => [usedClass(col, text), props.cellClass?.(col, text)].filter(Boolean).join(" ");
-  const numeric = createMemo(() => new Set(m.visibleCols().filter((ci) => isNumericCol(m.cols()[ci] ?? { name: "", priority: 0 }))));
+  const numeric = createMemo(() => new Set(shown().filter((ci) => isNumericCol(m.cols()[ci] ?? { name: "", priority: 0 }))));
 
   const sortIdx = createMemo(() => {
     const s = m.sort();
@@ -80,7 +86,7 @@ export function VirtualTable(props: VirtualTableProps): JSX.Element {
   });
 
   // AGE cells tick once a second, like k9s; only while such a column is shown.
-  const ageCols = createMemo(() => new Set(m.visibleCols().filter((ci) => AGE_COLS.has(m.cols()[ci]?.name.toUpperCase() ?? ""))));
+  const ageCols = createMemo(() => new Set(shown().filter((ci) => AGE_COLS.has(m.cols()[ci]?.name.toUpperCase() ?? ""))));
   const [now, setNow] = createSignal(Date.now());
   createEffect(() => {
     if (ageCols().size === 0) return;
@@ -142,8 +148,9 @@ export function VirtualTable(props: VirtualTableProps): JSX.Element {
       role="grid"
       tabindex="0"
       aria-label={props.label}
+      aria-multiselectable={props.markable || undefined}
       aria-rowcount={m.keys().length + 1}
-      aria-colcount={m.visibleCols().length}
+      aria-colcount={shown().length}
       aria-activedescendant={m.selectedKey() !== undefined ? rowId(m.selectedKey()!) : undefined}
       style={{ "--cols": template() }}
       onScroll={measure}
@@ -153,7 +160,7 @@ export function VirtualTable(props: VirtualTableProps): JSX.Element {
       </span>
       <div role="rowgroup" class="thead">
         <div role="row" class="tr th" aria-rowindex={1}>
-          <For each={m.visibleCols()}>
+          <For each={shown()}>
             {(ci) => (
               <div
                 role="columnheader"
@@ -191,14 +198,22 @@ export function VirtualTable(props: VirtualTableProps): JSX.Element {
                 <div
                   role="row"
                   id={rowId(k)}
-                  class={`tr ${state()}${m.isSelected(k) ? " sel" : ""}${hl() ? ` hl-${hl()}` : ""}`}
+                  class={`tr ${state()}${m.isSelected(k) ? " sel" : ""}${hl() ? ` hl-${hl()}` : ""}${m.isMarked(k) ? " mk" : ""}`}
+                  data-marked={m.isMarked(k) ? "" : undefined}
+                  aria-description={m.isMarked(k) ? "marked" : undefined}
                   aria-selected={m.isSelected(k)}
                   aria-rowindex={win().first + i() + 2}
                   data-key={k}
-                  onClick={() => m.select(win().first + i())}
+                  onMouseDown={(e) => props.markable && (e.shiftKey || e.ctrlKey || e.metaKey) && e.preventDefault()}
+                  onClick={(e) => {
+                    m.select(win().first + i());
+                    if (!props.markable) return;
+                    if (e.shiftKey) m.markRange();
+                    else if (e.ctrlKey || e.metaKey) m.toggleMark(k);
+                  }}
                   onDblClick={() => props.onActivate?.(k)}
                 >
-                  <For each={m.visibleCols()}>
+                  <For each={shown()}>
                     {(ci) => {
                       const text = () => {
                         const t = formatCell(m.cols()[ci], row()?.cells[ci]);

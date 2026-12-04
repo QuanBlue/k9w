@@ -288,7 +288,7 @@ rss() { awk '/VmRSS/ {print $2 " kB"}' "/proc/$(cat "$E2E_SERVER_PIDFILE" 2>/dev
 
 # Values the specs put in Secrets and YAML. The server output (logs and audit
 # lines) must never contain them.
-LEAKS=(e2e-fake-pw-7Qx9Zr ZTJlLWZha2UtcHct e2e-reveal- ZTJlLXJldmVhbC e2e-yaml-marker e2e-helm-pw- ZTJlLWhlbG0tcHct)
+LEAKS=(e2e-fake-pw-7Qx9Zr e2e-nav-secret-Tq8Wm ZTJlLWZha2UtcHct e2e-reveal- ZTJlLXJldmVhbC e2e-yaml-marker e2e-helm-pw- ZTJlLWhlbG0tcHct)
 scan_log() { # file
   local hit=0
   for v in "${LEAKS[@]}"; do
@@ -321,9 +321,13 @@ add_users() { # users file
   export E2E_SCOPED=e2e-scoped
   E2E_SCOPED_PW="e2e-$(pw)"
   export E2E_VIEWER_PW E2E_ADMIN_PW E2E_SCOPED_PW
-  printf '%s\n' "$E2E_VIEWER_PW" | "$bin" user add "$E2E_VIEWER" --group k9w:viewer --users-file "$1" >/dev/null
-  printf '%s\n' "$E2E_ADMIN_PW" | "$bin" user add "$E2E_ADMIN" --group k9w:admin --users-file "$1" >/dev/null
-  printf '%s\n' "$E2E_SCOPED_PW" | "$bin" user add "$E2E_SCOPED" --group k9w:viewer --users-file "$1" >/dev/null
+  printf '%s\n' "$E2E_VIEWER_PW" | "$bin" user add "$E2E_VIEWER" --group k9w:viewer --password --users-file "$1" >/dev/null
+  printf '%s\n' "$E2E_ADMIN_PW" | "$bin" user add "$E2E_ADMIN" --group k9w:admin --password --users-file "$1" >/dev/null
+  printf '%s\n' "$E2E_SCOPED_PW" | "$bin" user add "$E2E_SCOPED" --group k9w:viewer --password --users-file "$1" >/dev/null
+  # Since assess-1 D3 a new install gives viewers and editors no namespace until an administrator
+  # assigns some: give the groups all namespaces of the primary cluster, as the specs expect.
+  printf '%s' '[{"subject":"group","name":"k9w:viewer","role":"viewer","namespaces":[]},{"subject":"group","name":"k9w:editor","role":"editor","namespaces":[]}]' |
+    "$bin" cluster access default --set - --users-file "$1" >/dev/null 2>&1 || { echo "   cannot set the access table of the primary cluster" >&2; return 1; }
 }
 
 run_mode() {
@@ -375,7 +379,7 @@ run_mode() {
       ;;
     local-passkey)
       add_users "$work/local-passkey/users.json"
-      start_server "$mode" --kubeconfig="$E2E_KUBECONFIG" --users-file "$E2E_USERS_FILE" --feature-exec --cluster-allow-cidrs 127.0.0.0/8
+      start_server "$mode" --kubeconfig="$E2E_KUBECONFIG" --users-file "$E2E_USERS_FILE" --feature-exec --cluster-allow-cidrs 127.0.0.0/8 --trusted-proxies 127.0.0.1
       ;;
     local-backup)
       # A restore replaces the whole state: its own server and data directory. The scheduled backups go

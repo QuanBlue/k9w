@@ -7,7 +7,9 @@
 // changes the kubeconfig and context settings (the settings store: summary, restart, confirm or roll back).
 
 import { createEffect, createSignal, onCleanup, Show, type JSX } from "solid-js";
+import { ADMIN_ROWS_ONLY, adminRows } from "../access";
 import {
+  ADMIN_GROUP,
   addCluster,
   ApiError,
   deleteCluster,
@@ -30,8 +32,9 @@ import { AccessDialog } from "../components/AccessDialog";
 import { ClusterDialog, type SaveFailure } from "../components/ClusterDialog";
 import { ConfirmDialog } from "../components/Dialogs";
 import { PrimaryDialog, type PrimaryValues } from "../components/PrimaryDialog";
+import { LookDialog } from "../components/LookDialog";
 import { RbacDialog } from "../components/RbacDialog";
-import { CLUSTER_COLS, clusterBody, clusterRows, errorDetail, statusClass, testSummary, type ClusterForm } from "../clusters";
+import { CLUSTER_COLS, clusterBody, clusterRows, errorDetail, statusClass, testSummary, type ClusterForm, type Look } from "../clusters";
 import type { Action, Binding } from "../keys";
 import { createTableModel } from "../table/model";
 import { useEnv } from "./env";
@@ -40,16 +43,19 @@ import { focusGrid, tableKeys, TableFrame } from "./TableView";
 
 const REFRESH_MS = 60_000;
 
-type Dlg = { k: "form"; cluster?: AdminCluster } | { k: "confirm"; id: string } | { k: "primary" } | { k: "access"; cluster: AdminCluster };
+type Dlg = { k: "form"; cluster?: AdminCluster } | { k: "confirm"; id: string } | { k: "primary" } | { k: "access"; cluster: AdminCluster } | { k: "look"; cluster: AdminCluster };
 
 const PRIMARY_KEYS = ["kubeconfig", "context"] as const;
 
 export function ClustersView(props: { store: SettingsStore }): JSX.Element {
   const env = useEnv();
+  const restricted = () => !env.me.groups.includes(ADMIN_GROUP);
+  /** Deleting a cluster drops its table: not for this caller when its rows that grant cluster-admin rights were edited. */
+  const keptRows = (c: AdminCluster) => restricted() && adminRows(c.access) !== adminRows([]);
   const st = props.store;
   const m = createTableModel();
   onCleanup(() => m.dispose());
-  const [err, setErr] = createSignal<string | null>(isAdmin(env.me) ? null : "cluster administration is for members of k9w:admin, in local mode");
+  const [err, setErr] = createSignal<string | null>(isAdmin(env.me) ? null : "cluster administration is for members of k9w:admin or k9w:app-admin, in local mode");
   const [list, setList] = createSignal<AdminCluster[]>([]);
   const [writable, setWritable] = createSignal(true);
   const [problem, setProblem] = createSignal("");
@@ -123,7 +129,7 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
   function adminError(what: string, e: unknown): string {
     if (e instanceof ApiError) {
       if (e.code === "stepup_required") return `${what}: cancelled, it needs a two-factor verification`;
-      if (e.code === "admin_required") return `${what}: only members of k9w:admin can manage clusters`;
+      if (e.code === "admin_required") return `${what}: only members of k9w:admin or k9w:app-admin can manage clusters`;
       if (e.code === "clusters_unavailable") return `${what}: ${e.message}`;
       return `${what}: ${e.message}`;
     }
@@ -233,6 +239,9 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
       case "clusterAccess":
         if (canWrite("access") && (c = cur())) setDlg({ k: "access", cluster: c });
         return;
+      case "clusterLook":
+        if (canWrite("label") && (c = cur())) setDlg({ k: "look", cluster: c });
+        return;
       case "clusterTest":
         if ((c = cur())) void runTest(c);
         return;
@@ -244,6 +253,7 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
         return;
       case "clusterDelete": {
         if (!canWrite("delete cluster") || !(c = target("delete"))) return;
+        if (keptRows(c)) return void env.flash(`delete cluster: ${c.id}: ${ADMIN_ROWS_ONLY}`, "warn");
         return setDlg({ k: "confirm", id: c.id });
       }
       case "select":
@@ -258,7 +268,7 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
     const body = clusterBody(f, !!dlgCluster());
     delete body.id;
     const c = dlgCluster();
-    return c ? withStepUp(() => testStoredCluster(c.id, body)) : testNewCluster(body);
+    return withStepUp(() => (c ? testStoredCluster(c.id, body) : testNewCluster(body)));
   }
   const dlgCluster = (): AdminCluster | undefined => {
     const d = dlg();
@@ -297,6 +307,21 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
         env.flash(`access to ${c.cluster.id} saved; its RBAC manifest is out of date: apply it on the cluster`, "warn");
         setRbac(c.cluster.id);
       } else env.flash(`access to ${c.cluster.id} saved`);
+      return null;
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "stepup_required") return "cancelled: saving needs a two-factor verification";
+      return errorText(e).replace(/^\d+ /, "");
+    }
+  }
+
+  async function onLookSave(look: Look): Promise<string | null> {
+    const d = dlg();
+    if (d?.k !== "look") return null;
+    try {
+      await withStepUp(() => updateCluster(d.cluster.id, look));
+      close();
+      load(false);
+      env.flash(`header label of ${d.cluster.id} saved: it shows in the header within a minute`);
       return null;
     } catch (e) {
       if (e instanceof ApiError && e.code === "stepup_required") return "cancelled: saving needs a two-factor verification";
@@ -344,14 +369,16 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
       return [
         { key: "e", label: "edit", title: "Edit the kubeconfig and context (e)", onClick: go("clusterEdit") },
         { key: "x", label: "access", title: "Who may use the cluster (x)", disabled: !writable(), onClick: go("clusterAccess") },
+        { key: "m", label: "mark", title: "Header label and colour (m)", disabled: !writable(), onClick: go("clusterLook") },
         { key: "t", label: "test", title: "Test the connection (t)", onClick: go("clusterTest") },
       ];
     }
     return [
       { key: "e", label: "edit", title: "Edit (e)", disabled: !writable(), onClick: go("clusterEdit") },
       { key: "x", label: "access", title: "Who may use the cluster (x)", disabled: !writable(), onClick: go("clusterAccess") },
+      { key: "m", label: "mark", title: "Header label and colour (m)", disabled: !writable(), onClick: go("clusterLook") },
       { key: "t", label: "test", title: "Test the connection (t)", onClick: go("clusterTest") },
-      { key: "^d", label: "delete", title: "Delete the cluster (ctrl-d)", danger: true, disabled: !writable(), onClick: go("clusterDelete") },
+      { key: "^d", label: "delete", title: keptRows(c) ? ADMIN_ROWS_ONLY : "Delete the cluster (ctrl-d)", danger: true, disabled: !writable() || keptRows(c), onClick: go("clusterDelete") },
     ];
   }
 
@@ -431,7 +458,9 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
           d.k === "primary" ? (
             <PrimaryDialog kubeconfig={setting("kubeconfig")} context={setting("context")} managed={st.readOnly()} onSave={savePrimary} onCancel={close} />
           ) : d.k === "access" ? (
-            <AccessDialog cluster={d.cluster} onSave={onAccessSave} onCancel={close} />
+            <AccessDialog cluster={d.cluster} restricted={restricted()} onSave={onAccessSave} onCancel={close} />
+          ) : d.k === "look" ? (
+            <LookDialog cluster={d.cluster} onSave={onLookSave} onCancel={close} />
           ) : d.k === "form" ? (
             <ClusterDialog cluster={d.cluster} onTest={onTest} onSave={onSave} onCancel={close} onRbac={() => setRbac(d.cluster?.id ?? "")} />
           ) : (

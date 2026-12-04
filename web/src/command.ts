@@ -1,8 +1,10 @@
 // Parser and autocomplete for the ":" command bar.
 
 import { SECTIONS, parseSection, type AdminSection } from "./admin";
+import { CANI_WORDS, parseCanI, type CanIArgs } from "./cani";
 import { isClusterId } from "./cluster";
 import { isNamespace } from "./names";
+import { xrayable } from "./nav";
 import type { Registry, ResourceInfo } from "./resources";
 import { THEMES, themeById, themeId } from "./themes";
 
@@ -15,18 +17,24 @@ export type Command =
   | { kind: "pulses"; ns?: string }
   /** The bookmarks of this browser (aliases bm, bookmark). */
   | { kind: "bookmarks" }
+  /** The xray of every object of a resource; ns as for a resource. */
+  | { kind: "xray"; res: ResourceInfo; ns?: string }
   /** The rules of a role: no name opens the ClusterRoles list; ns set means a Role of that namespace. */
   | { kind: "rbac"; name?: string; ns?: string }
+  /** What an account may do (can-i): rules of a namespace, or one check. */
+  | ({ kind: "cani" } & CanIArgs)
   | { kind: "guide" }
   | { kind: "about" }
   | { kind: "quit" }
   | { kind: "logout"; all: boolean }
-  /** The admin console (members of k9w:admin), opened at a section. */
+  /** The admin console (members of k9w:admin or k9w:app-admin), opened at a section. */
   | { kind: "admin"; section: AdminSection }
   /** Change the signed-in user's password. */
   | { kind: "passwd" }
   /** "My passkeys": add, rename and delete the signed-in user's passkeys. */
   | { kind: "passkeys" }
+  /** "My sessions": where the signed-in account is signed in. */
+  | { kind: "sessions" }
   /** "My API keys": the person's own keys for the assistant's providers (only parsed when the assistant is on). */
   | { kind: "aikeys" }
   /** The assistant, full screen (only parsed when the server has it on). */
@@ -43,8 +51,8 @@ const ALL_NS = new Set(["all", "_all", "-a", "--all-namespaces"]);
 /** The address segment of the bookmarks list (/ns/_/k9w-bookmarks): not a Kubernetes resource. */
 export const BOOKMARKS_RES = "k9w-bookmarks";
 
-const BUILTINS = ["help", "guide", "about", "version", "quit", "q", "logout", "logout-all", "theme", "users", "admin", "audit", "settings", "aiadmin", "stats", "statistics", "backup", "passwd", "passkeys", "ctx", "context", "cluster", "rbac", "pulses", "pulse", "pu", "bookmarks", "bm"];
-const PORT_FORWARD_WORDS = ["portforwards", "pf"];
+export const BUILTINS = ["help", "guide", "about", "version", "quit", "q", "logout", "logout-all", "theme", "users", "admin", "audit", "settings", "aiadmin", "stats", "statistics", "backup", "passwd", "passkeys", "sessions", "ctx", "context", "cluster", "rbac", "pulses", "pulse", "pu", "bookmarks", "bm", "xray", ...CANI_WORDS];
+export const PORT_FORWARD_WORDS = ["portforwards", "pf"];
 const THEME_NAMES = [...THEMES.map((t) => t.id), "auto"];
 const THEME_USAGE = "usage: :theme [name], e.g. :theme dracula, or :theme auto [dark-theme] [light-theme]";
 
@@ -92,6 +100,10 @@ export function parseCommand(input: string, reg: Registry, opts: CommandOpts = {
     if (!name || name.includes("/")) return usage;
     return isNamespace(ns) ? { kind: "rbac", ns, name } : { kind: "error", message: `invalid namespace name: ${ns}` };
   }
+  if (CANI_WORDS.includes(cmd)) {
+    const a = parseCanI(args);
+    return "error" in a ? { kind: "error", message: a.error } : { kind: "cani", ...a };
+  }
   if (cmd === "help" || cmd === "?" || cmd === "h") return { kind: "help" };
   if (cmd === "pulses" || cmd === "pulse" || cmd === "pu") {
     if (args.length === 0) return { kind: "pulses" };
@@ -119,6 +131,7 @@ export function parseCommand(input: string, reg: Registry, opts: CommandOpts = {
   if (opts.ai && cmd === "aikeys") return args.length === 0 ? { kind: "aikeys" } : { kind: "error", message: "usage: :aikeys" };
   if (cmd === "passwd" || cmd === "password") return { kind: "passwd" };
   if (cmd === "passkeys" || cmd === "passkey") return args.length === 0 ? { kind: "passkeys" } : { kind: "error", message: "usage: :passkeys" };
+  if (cmd === "sessions" || cmd === "session") return args.length === 0 ? { kind: "sessions" } : { kind: "error", message: "usage: :sessions" };
   if (opts.ai && (cmd === "ai" || cmd === "assistant")) return args.length === 0 ? { kind: "ai" } : { kind: "error", message: "usage: :ai" };
   if (opts.portForward && (PORT_FORWARD_WORDS.includes(cmd) || cmd === "portforward")) {
     return args.length === 0 ? { kind: "portforwards" } : { kind: "error", message: "usage: :pf" };
@@ -141,6 +154,17 @@ export function parseCommand(input: string, reg: Registry, opts: CommandOpts = {
     if (args.length > 1) return { kind: "error", message: "usage: :ctx [cluster]" };
     const id = args[0]!.toLowerCase();
     return isClusterId(id) ? { kind: "ctx", id } : { kind: "error", message: `invalid cluster id: ${args[0]}` };
+  }
+
+  if (cmd === "xray") {
+    const usage = { kind: "error", message: "usage: :xray <resource> [namespace | all], e.g. :xray deploy" } as const;
+    if (args.length === 0 || args.length > 2) return usage;
+    const hit = reg.resolve(args[0]!);
+    if (!hit || !("ok" in hit)) return { kind: "error", message: `unknown resource: ${args[0]}` };
+    if (!xrayable(hit.ok)) return { kind: "error", message: `no xray for ${hit.ok.resource}: pods, workloads, jobs, cronjobs and services have one` };
+    if (args.length === 1) return { kind: "xray", res: hit.ok };
+    const a = nsArg(args[1]!);
+    return "error" in a ? { kind: "error", message: a.error } : { kind: "xray", res: hit.ok, ns: a.ns };
   }
 
   const r = reg.resolve(cmd);
@@ -177,13 +201,23 @@ export function completions(input: string, reg: Registry, namespaces: readonly s
   // Second word: namespaces for ":ns" and for namespaced resources.
   const head = body.slice(0, sp).toLowerCase();
   const rest = body.slice(sp).replace(/^\s+/, "");
+  if (head === "xray") {
+    const lastSp = rest.lastIndexOf(" ");
+    const word = rest.slice(lastSp + 1).toLowerCase();
+    const before = lead + body.slice(0, body.length - word.length);
+    const words =
+      lastSp < 0
+        ? reg.list.filter(xrayable).map((r) => r.urlName)
+        : ["all", ...namespaces];
+    return rest.trim().split(/\s+/).length > 2 ? [] : words.filter((n) => n.startsWith(word) && n !== word).map((n) => before + n);
+  }
   if (rest.includes(" ")) return [];
   const prefix = lead + body.slice(0, body.length - rest.length);
   const p = rest.toLowerCase();
   if (head === "theme") return THEME_NAMES.filter((t) => t.startsWith(p) && t !== p).map((t) => prefix + t);
   if (head === "ctx" || head === "context" || head === "contexts" || head === "cluster") return (opts.clusters ?? []).filter((t) => t.startsWith(p) && t !== p).map((t) => prefix + t);
   if (head === "admin") return SECTIONS.map((s) => s.id as string).filter((t) => t.startsWith(p) && t !== p).map((t) => prefix + t);
-  const isNs = head === "ns" || head === "namespace" || head === "namespaces" || head === "pulses" || head === "pulse" || head === "pu";
+  const isNs = head === "ns" || head === "namespace" || head === "namespaces" || head === "pulses" || head === "pulse" || head === "pu" || CANI_WORDS.includes(head);
   const r = isNs ? null : reg.resolve(head);
   if (!isNs && !(r && "ok" in r && r.ok.namespaced)) return [];
   return ["all", ...namespaces].filter((n) => n.startsWith(p) && n !== p).map((n) => prefix + n);

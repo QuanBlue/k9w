@@ -23,6 +23,8 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Cross-Origin-Opener-Policy", "same-origin")
 		h.Set("Cross-Origin-Resource-Policy", "same-origin")
+		// Nothing here uses these. Passkeys (publickey-credentials-*) and the clipboard keep their defaults.
+		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
 		if hsts || r.TLS != nil {
 			h.Set("Strict-Transport-Security", "max-age=63072000; includeSubDomains")
 		}
@@ -34,7 +36,17 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 // reach /healthz and /readyz by pod IP, so those are exempt.
 func (s *Server) checkHost(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if host := strings.ToLower(r.Host); r.URL.Path != "/healthz" && r.URL.Path != "/readyz" && !s.hosts[host] && !s.pfHosts[host] {
+		host := strings.ToLower(r.Host)
+		if s.listenPage(host, r) {
+			// r2web-1 of assessment 1: k9w opened at its --listen address showed a
+			// sign-in page whose every answer was "403 cross-origin request
+			// refused" (only the external URL is an allowed origin). A page load
+			// there goes to the external URL instead; the API stays served (health
+			// checks and scripts use the listen address).
+			http.Redirect(w, r, s.cfg.ExternalURL.Scheme+"://"+s.cfg.ExternalURL.Host+s.cfg.BasePath+r.URL.RequestURI(), http.StatusFound)
+			return
+		}
+		if r.URL.Path != "/healthz" && r.URL.Path != "/readyz" && !s.hosts[host] && !s.pfHosts[host] {
 			// http://localhost:8080 for an external URL of http://127.0.0.1:8080 (or the
 			// reverse): send a page load to the one address the cookies belong to. A
 			// rebinding page cannot send these Host values, so this stays safe.
@@ -48,6 +60,19 @@ func (s *Server) checkHost(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// listenPage reports a page load (GET or HEAD outside the API) whose Host is
+// the --listen address and not one of the external URL.
+func (s *Server) listenPage(host string, r *http.Request) bool {
+	if s.cfg == nil || s.cfg.ExternalURL == nil || s.cfg.Dev || host != strings.ToLower(s.cfg.Listen) || hostNames(s.cfg.ExternalURL)[host] {
+		return false
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return false
+	}
+	p := r.URL.Path
+	return p != "/healthz" && p != "/readyz" && p != "/ws" && p != "/api" && !strings.HasPrefix(p, "/api/")
 }
 
 // loopbackAlias reports a Host that names the same loopback listener as the

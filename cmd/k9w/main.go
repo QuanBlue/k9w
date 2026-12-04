@@ -41,6 +41,7 @@ Usage:
   k9w ai check [flags]       test the AI assistant providers (see 'k9w ai -h')
   k9w backup [flags]         write an encrypted backup of the whole state (see 'k9w backup -h')
   k9w restore --in FILE      replace the whole state with a backup (see 'k9w restore -h')
+  k9w port-forward [flags]   local TCP port for a forward of the web UI (see 'k9w port-forward -h')
   k9w version                print version information
 `
 
@@ -68,6 +69,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return backupCommand(args[1:], stdin, stdout, stderr, os.Getenv, procContainerLog)
 	case "restore":
 		return restoreCommand(args[1:], stdin, stdout, stderr, os.Getenv, procContainerLog)
+	case "port-forward":
+		return portForwardCommand(args[1:], stdin, stdout, stderr, os.Getenv)
 	case "version":
 		fmt.Fprintf(stdout, "k9w %s (commit %s, built %s)\n", version, commit, date)
 		return 0
@@ -251,6 +254,9 @@ func announce(log *slog.Logger, stderr io.Writer, cfg *config.Config, a *app.App
 		log.Warn("frontend not built; serving a placeholder page")
 	}
 	log.Info("k9w started", "version", version, "mode", string(cfg.Mode), "listen", listen)
+	if !cfg.Dev {
+		log.Info("protected namespaces", "namespaces", strings.Join(cfg.ProtectedNamespaces, ","))
+	}
 }
 
 // warnPortForwardOrigin says at start that port forwards are served below k9w's

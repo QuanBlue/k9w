@@ -7,8 +7,307 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Security: k9w:app-admin cannot take over a cluster administrator
+
+- A `k9w:app-admin` who is not in `k9w:admin` could make a user in `k9w:admin` and keep its
+  enrollment link, add the group to a user, or reset the password and second factor of an
+  administrator. Now only `k9w:admin` may create, change, delete, reset, sign out or unlock an
+  account with cluster-admin rights (`k9w:admin`, or through an access table: `admin` or
+  `editor` on all namespaces or in `kube-system`, or a custom group). Others get
+  `403 cluster_admin_required` and the console shows those accounts read-only.
+- **Backup export, check and restore (file and bucket) now need `k9w:admin`:** a backup holds
+  every account and the signing keys. `k9w:app-admin` keeps the status and "run now". If only
+  app admins did backups, add one of them to `k9w:admin` (`k9w user` on the host has no limit).
+- **Access tables:** a `k9w:app-admin` could give itself `admin` in a cluster's table. Only
+  `k9w:admin` may now add, change or remove a row that grants cluster-admin rights, delete a
+  cluster whose table has edited rows of that kind, create a group, delete a group with such a
+  row, or change the group allowlist. App admins keep viewer roles and editor or admin roles in
+  namespaces other than `kube-system`. `k9w cluster access` on the host is not limited.
+- Fixed a data race in the `exec.start` audit record of a shell that ends as it opens.
+### Advanced tools (assess-1 WP12)
+
+- TCP port forwarding: the port-forward dialog has a `Type` field, and a TCP forward is used with
+  the new `k9w port-forward` command, which listens on a loopback port of your computer and tunnels
+  every connection through k9w. Same gates, limits, audit (`proto=tcp`) and ends as an HTTP
+  forward. `:pf` has a new `TYPE` column. A proxy in front of k9w must pass WebSockets and the
+  `Authorization` header on `/_pf/_tcp`.
+- `:can-i` (`:cani`): what you may do in a namespace, or one check
+  (`:can-i delete pods`). Administrators can add `--as <user>` for another k9w account
+  (`GET /api/cani`, new audit action `access_check`).
+### Assistant over the socket
+
+- A question sent right after the answer's end no longer fails with "an assistant turn is
+  already running on this connection".
+
+### Sign-in
+
+- Over plain `http://`, WebKit browsers (Safari) refuse the session cookie. The sign-in screen
+  now says so instead of coming back empty; use `https`, Chrome or Firefox.
+
+### Clusters
+
+- An administrator can give each cluster, the primary one included, a short label and a colour
+  (Admin > Clusters, `m`): the header shows them, so that production does not look like a lab
+  cluster.
+
+### Assistant
+
+- A proposal card for a change your Kubernetes permissions do not allow says **not allowed** and
+  cannot be confirmed (it used to ask for a step-up and then answer `403`).
+
+### Backups
+
+- The default STS endpoint of a web identity is `sts.<region>.amazonaws.com.cn` in the AWS China
+  regions (it was the global domain, which does not exist there).
+
+### Helm chart
+
+- New values `execMaxLifetime`, `maxShellsPerUser`, `streamRecheckInterval` (the flags of the
+  stream limits), `extraEnv`, `extraVolumes`, `extraVolumeMounts`,
+  `serviceAccount.name` (run as an existing account) and `terminationGracePeriodSeconds`.
+  `resources` is checked for typos; requests and limits can still be changed or removed.
+- **Upgrade note:** the chart now refuses a `backup.objectStorage.webIdentity.audience` that an
+  API server accepts (`https://kubernetes.default.svc…`, `api`, `k3s`, `rke2`, GKE's, or empty).
+  Use the audience of your cloud's identity provider (`sts.amazonaws.com`).
+- The docs and install notes said the AI provider is unreachable without
+  `networkPolicy.ai.enabled`. On the default values it is reachable on 443: the API server rule
+  allows any address until `networkPolicy.apiServer.cidrs` is set.
+
+### Security: passwords, sessions and passkeys
+
+- **No more initial passwords.** `k9w user add` and the console's add and reset-password now
+  give a one-time enrollment link (72 hours); its owner chooses the password and sets up the
+  second factor. New: `k9w user link <name>`.
+  **Scripts that pipe a password to `k9w user add` must add `--password`** (without it the
+  command fails and says so). **API:** `POST /api/admin/users` and `.../reset-password` answer
+  `{user, enroll}` and refuse a `password` field. Existing accounts and temporary passwords keep
+  working as before.
+- Common or very simple passwords, and passwords containing the username, are refused when a
+  password is set. Stored passwords are not affected.
+- **The idle timeout is now 30 minutes by default** (was 12 hours); the absolute limit stays 12
+  hours. To keep the old behaviour set `session-idle-timeout` (console, flag, or chart
+  `auth.sessionIdleTimeout`) to `12h`. A value you set before is kept, and so is the old
+  chart value with `helm upgrade --reuse-values`.
+- New `:sessions`: see where you are signed in and end the other sessions.
+- **Passkeys:** user verification (PIN, fingerprint, face) is required to register one and to
+  step up with one. A passkey added earlier without it still signs in after the password but
+  cannot confirm actions. A passkey whose counter goes backwards is now disabled for every
+  holder and the account's sessions end (before, only the lagging device was refused).
+- k9w warns, at start and in the Users section, when a change of host name left passkeys
+  unusable, and before `external-url` is changed in the console. Passkeys work for the whole
+  host: give k9w a host name of its own.
+- **Downgrade limit:** an older k9w disables accounts with a passkey or a pending enrollment
+  link, and cannot restore backups made by this one
+  ([docs](docs/deploy.md#rolling-back-to-an-older-release)).
+### Multi-cluster and network policy (assessment 1, WP6)
+
+- **The cluster k9w runs in is recognised by its certificate** (authz-2). Adding it again under
+  another id escaped the protected namespaces when the credential could not read
+  `kube-system` (the one the RBAC manifest makes cannot). k9w now compares the certificate the
+  remote API server presents with the primary's CA and serving key; readable `kube-system` UIDs
+  still decide. **Upgrade note:** a cluster that answers but cannot be told apart (plain `http`,
+  or the primary's identity unknown) is refused when added or edited, with "k9w cannot tell
+  whether this is the cluster it runs in"; a stored cluster is checked by the monitor, and until
+  its first check the protected namespaces apply to it as on the primary. A stored record found
+  to be the home cluster is refused and the console says to remove it.
+- **Testing a new cluster needs the two-factor step-up**, like adding one (authz-8). The console
+  asks for it.
+- **One message for every connection failure before a TLS server answered** in the cluster test
+  and in the AI model-list and check probes (authz-8, ai-9): refused, no answer, an unresolvable
+  name and a non-TLS server no longer tell a port scan apart.
+- **Network policy:** the IPv4-compatible IPv6 range `::/96` is unwrapped and judged as the IPv4
+  address it carries, `0.0.0.0/8` is refused, and a host spelled as a legacy number
+  (`2130706433`, `0x7f000001`, `0177.0.0.1`, `127.1`) is judged as the address it spells
+  (r2web-5). The deny lists (`--cluster-deny-cidrs`, `--ai-deny-cidrs`, Helm `clusters.denyCidrs`,
+  `ai.denyCidrs`) accept the word `private` for 10/8, 172.16/12, 192.168/16, 100.64/10 and
+  fc00::/7.
+- **A cluster's server URL may not have a path** (`https://host:6443` only). Stored clusters
+  with a path keep working; editing one asks for a URL without it.
+- **`k9w user delete` (CLI) while a single server runs:** the server reads the clusters store
+  again within seconds and before each change of its own, so a deleted account's access rows
+  neither keep applying nor come back (authz-5).
+- **PersistentVolumes bound to a claim in a protected namespace are hidden** from people who may
+  not reach that namespace: left out of the table, and their YAML and describe answer 404
+  (authz-7).
+- **`--protected-namespaces` adds to k9w's own namespace** in a cluster instead of replacing it
+  (authz-9). **Upgrade note:** an install that set a list without its own namespace now protects
+  that one as well; `-` alone still turns protection off. The effective list is logged at start.
+- **Opening k9w at its `--listen` address** redirects a page load to the external URL instead of
+  showing a sign-in that always answered "403 cross-origin request refused" (r2web-1).
+- **Sign-in rate limit per IPv6 /48:** next to the bucket per /64, every /48 has a bucket 8 times
+  larger that its /64s share, so rotating /64s no longer escapes the per-address limit (r2web-4).
+### Filter, sort and logs
+
+- `/` takes regular expressions in lists and logs (`/^(web|db)`, `/-[0-9]+$`, `/-r web.1`). Plain
+  text stays a substring match. A filter with `^ $ * + ? | ( ) [ ] { }` or `\` is now read as an
+  expression: escape them (`\(`) to search for the character. The engine never backtracks.
+- `Shift-c` and `Shift-m` sort pods and nodes by CPU and memory.
+- `Shift-l` on a pod follows the logs of all its containers, each line prefixed with the container
+  name. The logs container picker offers it too.
+### Bulk actions
+
+- Resource lists mark rows with `Space` (`Ctrl-Space` a range, `Ctrl-a` all shown, `Ctrl-\`
+  clears; also `Ctrl-click` and `Shift-click`). `Ctrl-d`, `Ctrl-k`, `s`, `r` and, on nodes,
+  `c` `u` then act on every marked row. The confirm dialog names the count and the namespaces
+  and asks for the typed count; each object is one ordinary write with the usual checks and its
+  own audit line, and the dialog shows how each went.
+- Delete offers the propagation choice: Background (default), Foreground or Orphan. The API
+  takes `propagationPolicy` on `DELETE /api/object/...`.
+- `/api/me` names the protected namespaces to administrators.
+### Navigation between related objects (assessment 1, k9s-ux-5, k9s-ux-6)
+
+- `Shift-x` on a pod, Deployment, StatefulSet, DaemonSet, ReplicaSet, Job, CronJob or Service,
+  or `:xray <resource> [namespace|all]`, shows the k9s XRay tree down to the containers, with
+  the ServiceAccount, ConfigMaps, Secrets and claims each pod names. It is read-only, read with
+  your own permissions, leaves protected namespaces out, and never reads the referenced objects.
+  New read endpoint: `GET /api/xray/...`.
+- `Shift-j` jumps from a row to its controlling owner.
+- `Enter` on a CustomResourceDefinition lists its objects, and on a CronJob the Jobs it
+  controls (both opened Describe before; `d` still describes).
+
+### Security and UX (web)
+
+- Bidi and zero-width characters in cluster text are drawn as marks (`‹U+202E›`) in tables,
+  describe, YAML, decode, logs, drain and diagnostic texts and the editor. A copy reads as what
+  is shown; a saved log (`Ctrl-s`) keeps the raw lines.
+- Decoded Secrets and Helm values are hidden after 60 seconds without input, or when the tab is
+  hidden.
+- Signing out, or signing in as another account, drops the recent namespaces, the last
+  conversation id and the usage history from the browser. Bookmarks are now kept per account;
+  the old browser-wide list goes to the first account that signs in after the upgrade.
+- A namespace that does not exist says so and is not added to the quick keys. An address k9w
+  has no page for answers `404` (it was `200`) and the app says where it went.
+- Static files are compressed (brotli, gzip); `Permissions-Policy` is sent; the web manifest
+  has its own content type; `/healthz` and unknown API paths are `no-store`.
+- The first page load asks `GET /api/session`, so the sign-in screen logs no `401`.
+- Cluster display names may not hold invisible or text-direction characters, or repeat
+  another cluster's name. Stored names stay until they are changed. The cluster picker shows
+  whole ids, and the header follows a rename.
+- Pages have a heading for screen readers, a "Skip to the view" link, and a layout that fits a
+  phone.
+### State, backup and administration
+
+- A state Secret that reaches its 1 MiB limit now answers `507 state_full` instead of a generic
+  error, administrators are warned at 80%, and the credential fields of a cluster have size
+  limits (CA 64 KiB, client certificate 32 KiB, key and token 16 KiB; checked when sent).
+- An assistant turn is saved before the answer is reported done, connecting to a provider gives
+  up after 10 s, and a turn stopped before the model said anything is audited as a failure.
+- Restoring a backup keeps today's assistant usage, so it no longer refunds daily limits.
+- **New exports need a passphrase with at least 6 different characters.** Opening existing
+  backups is unchanged. A checked backup waiting for its restore belongs to the account that
+  uploaded it. The audit line of a restore is no longer `<invalid>`, and a failing prune of old
+  backups shows in the header diagnostic and the backup status.
+- The listen host can be changed on the same port. Settings changes and rollbacks are audited
+  with old and new values.
+- Settings this release does not know are kept and ignored instead of dropping every saved
+  setting; the admin console lists them, and says when a settings file was set aside. Releases
+  before this one do not do this: see "Rolling back to an older release" in docs/deploy.md.
+- `k9w user` commands that change something, and `k9w backup`, refuse while a restore holds the
+  lock. `k9w restore` says so when the data directory is missing, and "not known" when it cannot
+  tell this installation's address.
+- Drain: each retry against a disruption budget is shown with its reason and attempt number; one
+  drain of a node at a time (`409 drain_running`); uncordoning the node stops the drain; the
+  audit has a start line, the reason of an incomplete drain and the pods left or blocking.
+- A request that cannot reach a cluster has it checked at once, and rows that stopped updating
+  are dimmed.
+- Cluster add, update and test calls refused by validation no longer count against the limit of
+  5 a minute.
+### Release and supply chain
+
+- Images and releases are published only after CI (tests, govulncheck, npm audit, chart
+  checks) and every e2e mode pass on the same commit. The release page appears after the
+  tag's image is pushed and signed. `edge` moves only if the commit is still the branch tip.
+- The Helm chart attached to a release is signed with cosign (keyless), and each platform
+  image now has its SLSA v1 build provenance attested. How to check both:
+  [docs/security.md](docs/security.md#verify-the-chart).
+- govulncheck and npm audit also run weekly. Renovate can update the Dockerfile base images
+  (now `tag@sha256`) and the tool versions pinned in the Makefile, workflows and scripts, and
+  waits 3 days after a release.
+
+### Fixed (chart)
+
+- **`helm upgrade --force` and `helm rollback --force` no longer wipe k9w's state.** The chart
+  listed the 26 `k9w-*` Secrets, empty, in every release, so a forced operation replaced them:
+  every account, TOTP enrolment, key and cluster was gone. It now leaves existing Secrets out
+  of the release and creates missing ones in a hook, and an admission policy
+  (`stateGuard.enabled`, Kubernetes 1.30) refuses any other request that would empty or delete
+  one. Upgrading is safe: existing Secrets keep their data. Two things change: `helm rollback`
+  to an earlier chart version fails once with `no Secret with the name ... found` (run it again,
+  without `--force`), and deleting a state Secret by hand needs the annotation
+  `k9w.io/allow-wipe=true` or an uninstall first. Whoever deploys needs the right to create
+  the cluster-scoped `ValidatingAdmissionPolicy` and its binding (or set
+  `stateGuard.enabled=false`), and a Kustomize overlay for Kubernetes 1.29 must remove them
+  from the base (docs/deploy.md "What protects the state").
+- Re-installing under another release name in the same namespace after `helm uninstall` works.
+  A second release beside a running one is still refused.
+
+### Changed (chart)
+
+- The memory request is 96Mi instead of 32Mi (the limit stays 192Mi). If you lowered
+  `resources.limits.memory` below 96Mi, set `resources.requests.memory` too; with
+  `--reuse-values` the old request stays.
+- The install notes and docs now say plainly that the default NetworkPolicy does not restrict
+  egress, and give a strict example. They warn when an Ingress or HTTPRoute is used with an
+  empty `trustedProxies` (all users then share one sign-in limit), and about a plain-HTTP
+  `NodePort` or `LoadBalancer` Service and the memory limit on large clusters.
+- New values: `networkPolicy.dns.ports`, `podDisruptionBudget`, `strategy`,
+  `topologySpreadConstraints`, `startupProbe` (on by default) and `stateGuard`.
+- `securityContext.runAsUser: 0` is refused, and so is an age recipient with a bad checksum
+  (`backup.objectStorage.recipients`), which before passed the schema and crashed the rollout.
+
+### Changed
+
+- The YAML editor now replaces the object (an update with its `resourceVersion`, as
+  `kubectl edit` and k9s do) instead of server-side apply. A line you remove is removed, the first
+  edit of an object made with `kubectl apply` no longer conflicts, and there is no "Force" any
+  more: when someone else changed the object, nothing is written and you choose to reload or
+  compare. Unknown or duplicate fields are refused. Saving needs the `update` RBAC verb (the
+  `k9w-edit` role has it; add it to custom roles that only grant `patch`). Assistant proposals
+  are still server-side applied.
+- Schema and validation errors of the API server are shown as one readable line.
+- Describe, YAML and the editor show `[deleted]` when the object they show is deleted.
+- An account with the viewer role sees no write, shell or port-forward hints, and `[RO]` in the
+  header; `?` marks those keys. The keys still reach the server, which refuses them.
+- `?` lists every command, as far as the server and the account have it.
+- A status line message no longer follows you into another view.
+- Shell and log errors are plain words ("the container is not running"), without status numbers.
+- When the Kubernetes API stops answering, lists say `[stale 12s]` and keep trying, a new view
+  says it is still waiting, and the header recovers within seconds of the cluster. New `/ws`
+  frame `stale`.
+- Events are newest first by default and show a COUNT column.
+- On a narrow screen lists drop the less useful columns and keep NAME, STATUS and READY; `w`
+  shows all of them.
+### Streams: shells, logs and watches
+
+- Open shells, log follows and watches are checked against the cluster's RBAC again
+  (`--stream-recheck-interval`, 60 s); what is no longer allowed is closed.
+- A logout, a password or passkey change and a user or group change end the open sockets
+  concerned at once (on the replica that handled it; others within 60 s).
+- A step-up no longer ends the shells and log follows of other tabs. Nothing new can start
+  on the replaced session; port forwards still end.
+- Closing a shell now ends its processes in the container (Ctrl-C and end of input), instead
+  of leaving them running.
+- New limits: every shell ends after `--exec-max-lifetime` (4 h), and one user has at most
+  `--max-shells-per-user` (8) open. **Upgrade note:** long-running shells are now cut at 4 h;
+  raise the flag (up to 24 h) if you need longer. The Helm chart has no values for these three
+  flags yet, so a chart install runs with the defaults.
+- Resizing the window no longer restarts a shell's idle timeout; only input does.
+- A large paste into a shell is split into small frames instead of closing the socket. The
+  server refuses a stdin frame over 32 KiB.
+- Audit: shell records carry a session id, the end reason, the duration and the exit code
+  (never what was typed or printed); reading a log is recorded as `logs`. A shell the cluster
+  refused is now one `exec_start` record, without an `exec_end`.
+- The process row budget for cached tables is 200,000 rows (was 250,000): the old one did not
+  fit the chart's 192Mi. With many users on very large tables, `too_many_watches` comes sooner.
+
 ### Added
 
+- Unlock: `k9w user unlock <name>`, the `u` key and an `unlock` button in the admin console's
+  Users section (with a line naming the accounts that wait), and `GET /api/admin/signin`.
+  `passwd` and `reset-2fa` clear the waits too. After signing in, the page says how many failed
+  sign-ins the account had since the last one.
+- A warning (log, admin console, `:diag`) when a peer sends `X-Forwarded-For` or `Forwarded`
+  without being in `--trusted-proxies`; its limit per address is relaxed meanwhile.
 - Node actions: cordon (`c`), uncordon (`u`) and drain (`r`) with a dry-run plan and live
   progress; a node that runs pods of a protected namespace is drained by `k9w:admin` only.
 - Rollout history (`h`) and undo for Deployments, StatefulSets and DaemonSets; set image (`i`);
@@ -84,8 +383,24 @@ change flags, chart values or the API.
     diagnostic for admins. A preview is audited as `backup_bucket_preview`, and a restore from
     the bucket as `backup_restore` with `source=s3`.
 
+- `k9w:app-admin`: administers k9w (admin console, accounts, settings, access tables) with no
+  Kubernetes rights of its own, which come from each cluster's access table. `k9w cluster access
+  <id> [--set FILE|-]` shows and replaces an access table from a shell, checked and audited as in
+  the admin console.
+
 ### Changed
 
+- Sign-in limits (assessment 1, D2): failures make the next attempts from the same address
+  wait (none for the first two, then 1 minute, 5 minutes, and 30 minutes from the fifth), and a
+  sign-in from there ends the wait. An account is no longer locked for everyone: a cap of 30
+  failures an hour per name over all addresses makes only new devices wait, and a browser that
+  signed in with a second factor is remembered for 90 days and keeps signing in. Five failed
+  step-ups or password checks end that session instead of locking the account. Refusals answer
+  `429 locked`, `429 rate_limited` or `503 busy` with `Retry-After`, the same for names that
+  are not accounts, and each is audited (`login_refused`). Several replicas write the counts at
+  most once a second each, not once per attempt. **Upgrade:** lockouts recorded by an earlier
+  release are not read, so waits running at the upgrade end; the old record is removed at the
+  first write. Local mode now keeps the counts in `logins.json` next to the users file.
 - In a cluster the statistics, assistant usage counters, lockouts, session activity, port
   forwards and passkey challenges are kept in Secrets, with one replica too: they survive
   restarts and upgrades, and the admin console shows one set of totals. A port forward now goes
@@ -114,7 +429,49 @@ change flags, chart values or the API.
   ID, never the ID. Old keys are still read and are not written again; while old and new pods
   run side by side, an old pod does not see a logout recorded by a new one.
 
+### Security
+
+Upgrade notes for this section are in docs/deploy.md "Upgrading to the install user".
+
+- k9w impersonates one user per install, `k9w:install:<name>` (the release namespace in a cluster,
+  `local` otherwise, `--install-name`), and sends the account in the user extra `k9w.io/user`, which
+  the API server's audit log shows (assess-1 authz-1, platform-1). The chart's ClusterRole and the
+  generated manifest allow only that user, so k9w's credential can no longer impersonate
+  `system:kube-controller-manager` or any other user. **Apply the new manifest to each remote
+  cluster** (Admin > Clusters, `y`, `kubectl apply -f`): until then its requests are refused. A
+  binding to a `User` named `k9w:<account>` no longer applies; move it to the access table. The
+  connection test warns when credentials may impersonate any user (`impersonatesAnyUser`).
+- `k9w:admin` is no longer cluster admin by a fixed rule: a table without a `k9w:admin` row gives it
+  admin on all namespaces (so administrators keep what they had), and a `k9w:admin` row lowers it on
+  one cluster (assess-1 authz-4, D4). To make one administrator a viewer on a production cluster, move
+  the account to `k9w:app-admin` and give it the rows it should have, or add a `k9w:admin` viewer row
+  there. Protected namespaces, diagnostics, raw PromQL and the admin API accept both groups.
+- Viewer and editor rows that the migration makes from `auth.groups` or `allowedGroups` have no
+  namespace until an administrator assigns some (assess-1 D3). **On a cluster whose table was never
+  saved, viewers and editors see nothing after the upgrade**: open Admin > Clusters, `x`, and give
+  each row its namespaces or all of them (the dialog warns that "all" includes `kube-system`), or
+  use `k9w cluster access default --set -`. Saved tables keep their rows; with no clusters store at
+  all the old roles stay.
+- `kubeadm:` groups are refused like `system:` ones in `--groups`, `auth.groups` and accounts
+  (kubeadm binds `kubeadm:cluster-admins` to `cluster-admin`). The groups API binds the role "edit"
+  to the Secret-free `k9w-edit` (created when missing) instead of the built-in `edit`, and checks the
+  administrator's right to bind it as the groups the access table gives them (assess-1 authz-10).
+- docs/security.md: the release namespace is a cluster-admin boundary (platform-14), and role group
+  names are shared between installs (authz-3).
+
 ### Fixed
+
+- Logging out ends a sign-in that is still at its second step: a copy of that cookie no longer
+  finishes it.
+- An idle timeout of 1 or 2 minutes works: the session cookie is refreshed every half idle
+  timeout when that is shorter than a minute, and the server accepts what the settings accept.
+- `--trusted-proxies` (Helm `trustedProxies`) refuses lists that trust a large part of the
+  internet, such as `0.0.0.0/1,128.0.0.0/1`: no prefix wider than an IPv4 /8 or an IPv6 /7, and
+  no more than two IPv4 /8s in all. A chart that set such a list fails to start with a message;
+  list the ingress's addresses instead.
+- Password checks no longer queue behind an anonymous flood: known devices, signed-in users and
+  administrators go first, the others take turns per client, the number of hashes at once
+  follows the memory limit, and a full queue answers `503 busy` with a log line.
 
 - A table page whose rows are larger in all than the WebSocket send queue (4 MiB) no longer
   ends the connection as too slow: pages and cached tables are split into frames of about
@@ -169,6 +526,35 @@ change flags, chart values or the API.
 - The permission to open a shell without asking again, given by a key press or a pick, now
   lasts 60 s: one that no shell view used no longer skips the question for a later visit to the
   same route.
+- `ai_policy_refused` audit lines carry a short reason code instead of `<invalid>`.
+- The assistant's token limits count a model call whose provider reports no usage, by an
+  estimate of its size.
+- Stored conversations created within the same second are evicted oldest first (millisecond
+  timestamps; conversations stored by an older version keep working).
+
+### Security
+
+- The assistant's proposal policy compares values instead of counting fields: re-pointing a
+  `hostPath` (for example to `/`), switching to another privileged container, adding
+  `nodeName`, a projected ServiceAccount token, `seLinuxOptions`, group 0, a control-plane
+  toleration, a cloud identity annotation or a Secret reference (`secretKeyRef`, `secretRef`, a
+  secret volume) is refused. A change of the image, command, env or mounts of a workload whose
+  ServiceAccount is named by a binding is refused too.
+- A server-side read guard for the assistant (owner decision D11): listing the Secrets of every
+  namespace is always refused, and cluster-wide reads of roles, bindings, ServiceAccounts or pods
+  are refused when the request reads as hunting for weaknesses; refused reads show "blocked by
+  policy" and are audited as `ai_policy_refused` with `action=read`.
+- The input guard refuses more escalation and vulnerability-hunting requests, in English and
+  Vietnamese, also when spelled letter by letter.
+- The assistant never sees the `last-applied-configuration` annotation of any kind, and more
+  secret-looking names are masked (pwd, dsn, connection strings, salts, signing and encryption
+  keys, names ending in `key`, JSON `name`/`value` env pairs).
+- The check that stops the assistant from quoting its instructions ignores case, spacing and
+  punctuation, finds the marker reversed, any long passage of the instructions, and base64.
+- Proposal cards are checked against protected namespaces and objects, so a card the write would
+  refuse says so at once. A card in a `kube-*` namespace or for a very large scale-up shows a
+  "caution" from k9w and needs the name typed; the assistant's reason, risk and undo are set
+  apart as its own words.
 
 ## [0.1.0] - 2026-12-01
 

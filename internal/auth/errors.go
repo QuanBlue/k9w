@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"strconv"
 	"time"
+
+	"github.com/QuanBlue/k9w/internal/store"
 )
 
 // Error is an authentication error with its HTTP mapping. Compare with
@@ -61,7 +63,9 @@ var (
 	// 401: the passkey request is unknown, too old or already answered.
 	ErrChallengeExpired = &Error{Status: http.StatusUnauthorized, Code: "challenge_expired", Message: "the passkey request expired or was already used; try again"}
 	// 401: the signature counter did not move forward, so the passkey may be a copy.
-	ErrPasskeyCloned = &Error{Status: http.StatusUnauthorized, Code: "passkey_cloned", Message: "passkey refused: its signature counter went backwards, which can mean it was copied; use another method and remove it"}
+	ErrPasskeyCloned = &Error{Status: http.StatusUnauthorized, Code: "passkey_cloned", Message: "passkey refused: its signature counter went backwards, which can mean it was copied; use another method and delete it, or ask an administrator to reset your two-factor"}
+	// 401: the authenticator did not verify its user (PIN, fingerprint, face).
+	ErrPasskeyUnverified = &Error{Status: http.StatusUnauthorized, Code: "passkey_unverified", Message: "the security key did not verify you: set a PIN or fingerprint on it and try again, or use another method"}
 	// 409: deleting the passkey would leave no usable second factor.
 	ErrLastFactor = &Error{Status: http.StatusConflict, Code: "last_factor", Message: "this is the only second factor that works here, and this server requires one; add another passkey first"}
 
@@ -72,10 +76,19 @@ var (
 	errPasskeyRoom     = &Error{Status: http.StatusConflict, Code: "passkey_storage_full", Message: "the accounts of this installation take almost all the room the store has; no more passkeys can be added until accounts or passkeys are deleted"}
 	errPasskeyNotFound = &Error{Status: http.StatusNotFound, Code: "passkey_not_found", Message: "no such passkey"}
 	errInvalidLabel    = &Error{Status: http.StatusBadRequest, Code: "invalid_label", Message: "give the passkey a name of 1 to " + strconv.Itoa(maxPasskeyLabel) + " characters"}
-	// 429 with Retry-After.
-	ErrRateLimited = &Error{Status: http.StatusTooManyRequests, Code: "rate_limited", Message: "too many attempts, try again later"}
+	// 429 with Retry-After: the limit per client address.
+	ErrRateLimited = &Error{Status: http.StatusTooManyRequests, Code: "rate_limited", Message: "too many attempts from your address, try again later"}
+	// 429 with Retry-After: failed sign-ins on this name from this device or
+	// address, or on this name overall, make the next attempt wait. Names that
+	// are not accounts get the same answer.
+	ErrLocked = &Error{Status: http.StatusTooManyRequests, Code: "locked", Message: "too many failed sign-ins for this account; try again later, or ask an administrator to unlock it"}
+	// 503 with Retry-After: the password checks are at capacity.
+	ErrBusy = &Error{Status: http.StatusServiceUnavailable, Code: "busy", Message: "the server is busy checking other sign-ins; try again in a moment"}
 	// 503: the user store cannot be read; requests fail closed.
 	ErrUnavailable = &Error{Status: http.StatusServiceUnavailable, Code: "auth_unavailable", Message: "authentication backend unavailable"}
+	// 507: the Secret holding the account records is at the size Kubernetes
+	// allows, so no record in it can grow.
+	ErrStateFull = &Error{Status: http.StatusInsufficientStorage, Code: "state_full", Message: "the account records are full (Secret k9w-users holds 1 MiB): nothing that grows a record can be saved; an administrator must delete unused accounts or passkeys"}
 
 	errBadRequest    = &Error{Status: http.StatusBadRequest, Code: "bad_request", Message: "invalid request body"}
 	errBodyTooBig    = &Error{Status: http.StatusRequestEntityTooLarge, Code: "body_too_large", Message: "request body too large"}
@@ -86,8 +99,15 @@ var (
 	errInternal      = &Error{Status: http.StatusInternalServerError, Code: "internal", Message: "internal error"}
 )
 
-func rateLimited(after time.Duration) *Error {
-	e := *ErrRateLimited
+func rateLimited(after time.Duration) *Error { return withRetry(ErrRateLimited, after) }
+
+func locked(after time.Duration) *Error { return withRetry(ErrLocked, after) }
+
+// busy is ErrBusy with a short Retry-After.
+func busy() *Error { return withRetry(ErrBusy, 2*time.Second) }
+
+func withRetry(base *Error, after time.Duration) *Error {
+	e := *base
 	e.RetryAfter = after
 	return &e
 }
@@ -103,7 +123,7 @@ func HTTPStatus(err error) (int, string) {
 }
 
 // WriteError writes err in the API error shape, with Retry-After for
-// rate_limited. Messages of non-*Error errors are not sent to the client.
+// rate_limited, locked and busy. Messages of non-*Error errors are not sent to the client.
 func WriteError(w http.ResponseWriter, err error) {
 	var e *Error
 	if !errors.As(err, &e) {
@@ -121,4 +141,12 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+// storeError is the answer to a failed write of the account records.
+func storeError(err error) error {
+	if errors.Is(err, store.ErrFull) {
+		return ErrStateFull
+	}
+	return ErrUnavailable
 }

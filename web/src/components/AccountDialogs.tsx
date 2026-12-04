@@ -1,8 +1,7 @@
-// Dialogs of the account administration (:users). The one-time password lives in component
+// Dialogs of the account administration (:users). The enrollment link lives in component
 // memory only and is dropped when its dialog closes. (:passwd: ChangePasswordDialog.tsx.)
 
 import { createSignal, For, onMount, Show, type JSX } from "solid-js";
-import { MIN_PASSWORD } from "../auth/password";
 import { isDirty } from "../dirty";
 import { Modal, useDiscardGuard } from "./Dialogs";
 
@@ -29,25 +28,24 @@ export function UserDialog(props: {
   /** Set when editing: the name is fixed. */
   name?: string;
   groups: readonly string[];
+  /** Groups the caller may not give (cluster-admin rights, k9w:admin only). */
+  locked?: readonly string[];
   initial: readonly string[];
   existing: readonly string[];
-  /** typed is the password the admin chose, or undefined to let the server make one. */
-  onSave: (name: string, groups: string[], typed?: string) => void;
+  onSave: (name: string, groups: string[]) => void;
   onCancel: () => void;
 }): JSX.Element {
   let nameInput: HTMLInputElement | undefined;
   let firstBox: HTMLInputElement | undefined;
   const [name, setName] = createSignal(props.name ?? "");
   const [picked, setPicked] = createSignal(new Set(props.initial));
-  const [typed, setTyped] = createSignal("");
   const adding = props.name === undefined;
   const nameErr = () => (adding ? (props.existing.includes(name()) ? "a user with this name exists" : usernameProblem(name())) : "");
   const changed = () => adding || picked().size !== props.initial.length || props.initial.some((g) => !picked().has(g));
-  const pwErr = () => (adding && typed() !== "" && [...typed()].length < MIN_PASSWORD ? `at least ${MIN_PASSWORD} characters` : "");
-  const valid = () => name() !== "" && nameErr() === "" && picked().size > 0 && changed() && pwErr() === "";
+  const valid = () => name() !== "" && nameErr() === "" && picked().size > 0 && changed();
   onMount(() => (adding ? nameInput : firstBox)?.focus());
-  const initial = { name: name(), picked: new Set(picked()), typed: "" };
-  const guard = useDiscardGuard(() => isDirty(initial, { name: name(), picked: picked(), typed: typed() }), () => props.onCancel());
+  const initial = { name: name(), picked: new Set(picked()) };
+  const guard = useDiscardGuard(() => isDirty(initial, { name: name(), picked: picked() }), () => props.onCancel());
   function toggle(g: string, on: boolean) {
     const s = new Set(picked());
     if (on) s.add(g);
@@ -61,7 +59,7 @@ export function UserDialog(props: {
         class="auth-form acct-form"
         onSubmit={(e) => {
           e.preventDefault();
-          if (valid()) props.onSave(name(), props.groups.filter((g) => picked().has(g)), adding && typed() !== "" ? typed() : undefined);
+          if (valid()) props.onSave(name(), props.groups.filter((g) => picked().has(g)));
         }}
       >
         <Show when={adding}>
@@ -86,14 +84,15 @@ export function UserDialog(props: {
             {(g, i) => (
               <label class="check">
                 <input
-                  ref={(el) => i() === 0 && (firstBox = el)}
+                  ref={(el) => i() === props.groups.findIndex((x) => !props.locked?.includes(x)) && (firstBox = el)}
                   type="checkbox"
                   checked={picked().has(g)}
+                  disabled={props.locked?.includes(g)}
                   onChange={(e) => toggle(g, e.currentTarget.checked)}
                 />
                 <span class="acct-group">{g}</span>
-                <Show when={GROUP_NOTES[g]}>
-                  <span class="acct-note">{GROUP_NOTES[g]}</span>
+                <Show when={GROUP_NOTES[g] || props.locked?.includes(g)}>
+                  <span class="acct-note">{props.locked?.includes(g) ? "only members of k9w:admin can give it" : GROUP_NOTES[g]}</span>
                 </Show>
               </label>
             )}
@@ -103,12 +102,7 @@ export function UserDialog(props: {
           <p class="acct-hint">Saving ends the user's sessions: they sign in again with the new groups.</p>
         </Show>
         <Show when={adding}>
-          <label for="acct-pw">Password (optional)</label>
-          <input id="acct-pw" type="password" autocomplete="new-password" autocapitalize="off" spellcheck={false} value={typed()} onInput={(e) => setTyped(e.currentTarget.value)} />
-          <div class="acct-hint" classList={{ "acct-bad": pwErr() !== "" }}>
-            {pwErr() || "leave empty and k9w makes a one-time password"}
-          </div>
-          <p class="acct-hint">Either way the user must choose a new password at the first sign-in, then set up two-factor sign-in.</p>
+          <p class="acct-hint">You get a one-time link. With it the user chooses their own password, then sets up two-factor sign-in.</p>
         </Show>
         <div class="row">
           <button type="submit" class="btn" disabled={!valid()}>
@@ -125,15 +119,15 @@ export function UserDialog(props: {
   );
 }
 
-/** Shows a password the server made, once, with a copy button. */
-export function PasswordShownDialog(props: { user: string; password: string; created: boolean; onClose: () => void }): JSX.Element {
+/** Shows an enrollment link the server made, once, with a copy button. */
+export function EnrollLinkDialog(props: { user: string; url: string; expiresAt: string; created: boolean; onClose: () => void }): JSX.Element {
   let ok!: HTMLButtonElement;
   let code!: HTMLElement;
   const [copied, setCopied] = createSignal("");
   onMount(() => ok.focus());
   async function copy() {
     try {
-      await navigator.clipboard.writeText(props.password);
+      await navigator.clipboard.writeText(props.url);
       setCopied("Copied to the clipboard.");
     } catch {
       const r = document.createRange();
@@ -145,20 +139,18 @@ export function PasswordShownDialog(props: { user: string; password: string; cre
     }
   }
   return (
-    <Modal title={props.created ? `User ${props.user} created` : `New password for ${props.user}`} onCancel={props.onClose}>
+    <Modal title={props.created ? `User ${props.user} created` : `New password link for ${props.user}`} onCancel={props.onClose}>
       <div class="auth-form acct-form">
         <p class="confirm-msg">
-          Give this password to <b>{props.user}</b> over a safe channel. It is shown <b>only now</b>: k9w keeps only its hash.
+          Give this link to <b>{props.user}</b> over a safe channel. It is shown <b>only now</b>: whoever opens it first chooses the password.
         </p>
-        <code ref={code} class="acct-password" aria-label="One-time password">
-          {props.password}
+        <code ref={code} class="acct-password acct-link" aria-label="Enrollment link">
+          {props.url}
         </code>
         <div class="auth-notice" role="status">
           {copied()}
         </div>
-        <p class="acct-hint">
-          {props.user} signs in with it, must choose a new password at once, then sets up two-factor sign-in.
-        </p>
+        <p class="acct-hint">It works once, until {new Date(props.expiresAt).toLocaleString()}. If it is lost or expired, reset the password (p) for a new one.</p>
         <div class="row">
           <button type="button" class="btn" onClick={() => void copy()}>
             &lt;Copy&gt;

@@ -30,6 +30,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/backup"
 	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/config"
+	"github.com/QuanBlue/k9w/internal/diag"
 	"github.com/QuanBlue/k9w/internal/kube"
 	"github.com/QuanBlue/k9w/internal/netguard"
 	"github.com/QuanBlue/k9w/internal/objbackup"
@@ -334,6 +335,11 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		if factory, err = newFactory(cfg, d.Version); err != nil {
 			return nil, err
 		}
+		if !factory.Dev() {
+			if err := factory.SetInstall(cfg.InstallName); err != nil {
+				return nil, err
+			}
+		}
 	}
 	// One writer for every audit line: auth events and WebSocket events.
 	cnp := clusterNetPolicy(cfg, factory, os.Getenv)
@@ -347,7 +353,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 	if cfg.Shared() {
 		maxStale = clustersMaxStale
 	}
-	reg := clusters.New(factory, nil, clusters.Options{UserAgent: "k9w/" + d.Version, Logger: log, Now: now, Test: d.ClusterTest, Net: cnp, MaxStale: maxStale})
+	reg := clusters.New(factory, nil, clusters.Options{UserAgent: "k9w/" + d.Version, Logger: log, Now: now, Test: d.ClusterTest, Net: cnp, MaxStale: maxStale, Install: cfg.InstallName})
 	a := &App{Factory: factory, Clusters: reg, log: log}
 	central, err := centralState(ctx, cfg, d)
 	if err != nil {
@@ -433,6 +439,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		}
 		ad := NewAuth(svc, factory, log)
 		a.Auth = svc
+		svc.WarnOrphanedPasskeys(ctx)
 		// A restore pauses this server, cuts what runs, fences its writes, then
 		// makes it reload (ADR 0016).
 		a.restore = newRestoreWatch(ctx, a.keysBackend, a.restoreID, d.Reload, a.pauseForRestore(log), log, now)
@@ -441,6 +448,24 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		// The group allowlist is live: the groups API changes it without a restart.
 		factory.UseAllowlist(svc.GroupPolicy())
 		opts.Auth = ad
+		opts.Accounts = func(ctx context.Context, name string) (server.Account, error) {
+			u, err := a.users.Get(ctx, name)
+			switch {
+			case errors.Is(err, store.ErrNotFound):
+				return server.Account{}, server.ErrNoAccount
+			case err != nil:
+				return server.Account{}, err
+			}
+			out := server.Account{Groups: u.Groups}
+			// As a sign-in would answer.
+			switch {
+			case u.Disabled:
+				out.Refused = "the account is disabled"
+			case factory.CheckIdentity(kube.Identity{Username: u.Username, Groups: u.Groups}) != nil:
+				out.Refused = "the account has groups that are not allowed"
+			}
+			return out, nil
+		}
 		if central.forwards != nil {
 			// Any replica serves a port forward (ADR 0015).
 			opts.PortForwards = portforward.NewRecords(central.forwards, log)
@@ -472,7 +497,11 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 			}
 			(&groupsAPI{
 				svc: svc, users: a.users, policy: svc.GroupPolicy(), asUser: asUser, log: log,
-				grant: reg.GrantGroup, forget: reg.ForgetGroup,
+				resolve: func(id kube.Identity) (kube.Identity, error) {
+					res, err := reg.Resolve(id)
+					return res.Identity, err
+				},
+				grant: reg.GrantGroup, forget: reg.ForgetGroup, rights: reg.AdminRights,
 				store: func() *settings.Store {
 					if d.Supervisor == nil {
 						return nil
@@ -493,6 +522,8 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		if err != nil {
 			return fail(err)
 		}
+		// Who only a k9w:admin may change: the access tables say.
+		svc.SetClusterRights(reg.AdminRights)
 		(&clustersAPI{
 			reg: reg, svc: svc, audit: opts.Audit, now: now, log: log,
 			limit:   newNetLimiter(cmp.Or(d.ClusterRateLimit, netLimitPerMinute), time.Minute),
@@ -510,7 +541,15 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 			return fail(err)
 		}
 		a.objBackup = ob
-		opts.AdminWarnings = ob.warnings
+		opts.AdminWarnings = func() []diag.Finding {
+			out := append(ob.warnings(), capacityWarnings(store.Usage())...)
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			for _, w := range svc.SignInWarnings(ctx) {
+				out = append(out, diag.Finding{Severity: diag.SevWarn, Kind: w.Kind, Message: w.Message})
+			}
+			return out
+		}
 		sa := &statsAPI{c: a.stats, sessions: svc.ActiveSessions, ai: a.ai != nil}
 		if a.ai != nil {
 			sa.prices = a.ai.ModelPrice
@@ -549,6 +588,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		opts.AdminHandler = adm
 		opts.AuthMiddleware = ad.Middleware
 		opts.WSRecheck = ad.Recheck
+		opts.WSRecheckOpen = ad.RecheckOpen
 	}
 	vs, err := newVolumeStats(cfg, d, factory, log)
 	if err != nil {
@@ -575,10 +615,17 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 	})
 	// After the callbacks above: a change another replica made closes what is
 	// open here.
-	if cfg.Shared() && !cfg.Dev {
+	switch {
+	case cfg.Shared() && !cfg.Dev:
 		a.stopSync = syncReplica(cmp.Or(d.ReplicaPoll, replicaPoll), log, a.Clusters, a.aiAdmin)
 		log.Info("running as one of several replicas: sessions, lockouts, clusters and assistant settings are shared through Secrets",
 			"replicas", cfg.Replicas, "replica", cfg.ReplicaName)
+	case !cfg.Dev && a.Clusters.Writable():
+		// One server, but the CLI (k9w user delete, k9w cluster) writes the
+		// clusters store while it runs: what it changed applies here within
+		// seconds (authz-5 of assessment 1). A read whose version did not move
+		// costs one read of the store.
+		a.stopSync = syncReplica(cmp.Or(d.ReplicaPoll, replicaPoll), log, a.Clusters, nil)
 	}
 	// Last: the pause it may cause uses the server and the assistant.
 	a.restore.start(cmp.Or(d.RestorePoll, restorePoll))
@@ -724,19 +771,35 @@ func newAssistant(cfg *config.Config, d Deps, usage store.Backend, reg *clusters
 				return nil, err
 			}
 			// Namespace protection holds for the assistant too.
-			return protect.New(cfg.ProtectedNamespaces).GuardReader(id, c.ReadOnly()), nil
+			return protect.New(cfg.ProtectedNamespaces).WithMaybeHome(reg.MaybeHome).GuardReader(id, c.ReadOnly()), nil
+		},
+		// A proposal card says up front what the person's own rights refuse.
+		Can: func(ctx context.Context, id kube.Identity, a kube.Access) (bool, error) {
+			f, err := reg.FactoryFor(id)
+			if err != nil {
+				return false, err
+			}
+			c, err := f.For(id)
+			if err != nil {
+				return false, err
+			}
+			return c.Can(ctx, a)
 		},
 		ReadOnly:     cfg.Features.ReadOnly,
 		SecretReveal: cfg.Features.SecretReveal,
-		Audit:        al,
-		Stats:        sc,
-		Logger:       log,
-		Now:          now,
-		NewProvider:  d.AIProvider,
-		Net:          anp,
-		Usage:        ub,
-		UsageKind:    kind,
-		Replicas:     cfg.Replicas,
+		// A proposal card says up front what the write gate will refuse.
+		Protect: func(id kube.Identity, gvr kube.GVR, ns, name string) string {
+			return protect.New(cfg.ProtectedNamespaces).WithMaybeHome(reg.MaybeHome).Target(id, gvr, ns, name, true)
+		},
+		Audit:       al,
+		Stats:       sc,
+		Logger:      log,
+		Now:         now,
+		NewProvider: d.AIProvider,
+		Net:         anp,
+		Usage:       ub,
+		UsageKind:   kind,
+		Replicas:    cfg.Replicas,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("assistant: %w", err)
@@ -824,7 +887,7 @@ func (a *App) newAuthService(ctx context.Context, cfg *config.Config, d Deps, sh
 	// Records carry an HMAC under keys.Integrity. A record that fails the
 	// check cannot log in; it is audited once and the server keeps running.
 	users, err := store.NewUserStoreWithKeys(ub, keys, func(name string) {
-		log.Error("integrity violation: a stored user record was changed outside k9w; the account is disabled (delete and recreate it)", "user", name)
+		log.Error("integrity violation: a stored user record was changed outside k9w; the account is disabled (written by a newer k9w? upgrade again; else delete and recreate it)", "user", name)
 		al.Record(audit.Event{Action: audit.IntegrityViolation, Resource: "users", Name: name, Outcome: audit.Denied})
 	})
 	if err != nil {
@@ -859,6 +922,7 @@ func (a *App) newAuthService(ctx context.Context, cfg *config.Config, d Deps, sh
 		IdleTimeout: cfg.SessionIdle, AbsoluteTimeout: cfg.SessionMax,
 		Issuer:         cfg.TOTPIssuer,
 		Revocations:    store.NewRevocations(kb),
+		Logins:         localLogins(cfg, d),
 		Shared:         shared,
 		AllowedGroups:  cfg.Groups,
 		TrustedProxies: cfg.TrustedProxies,
@@ -873,4 +937,15 @@ func (a *App) newAuthService(ctx context.Context, cfg *config.Config, d Deps, sh
 func isDir(p string) bool {
 	st, err := os.Stat(p)
 	return err == nil && st.IsDir()
+}
+
+// localLogins is where local mode keeps the sign-in limits: logins.json next
+// to the users file, so that they survive a restart and `k9w user unlock`
+// reaches them. Tests with their own user store, and a cluster (its Secret is
+// in auth.Shared), keep them elsewhere.
+func localLogins(cfg *config.Config, d Deps) store.Backend {
+	if cfg.Mode != config.ModeLocal || d.UsersBackend != nil {
+		return nil
+	}
+	return store.NewFileBackend(store.DefaultLoginsFile(cfg.UsersFile))
 }

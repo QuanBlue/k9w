@@ -9,6 +9,7 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 chart="$root/deploy/helm/k9w"
 kube_version="${KUBE_VERSION:-1.34.0}"
+# renovate: datasource=go depName=github.com/yannh/kubeconform
 KUBECONFORM="go run github.com/yannh/kubeconform/cmd/kubeconform@v0.8.0"
 # Gateway API CRD schemas (HTTPRoute) come from the community CRD catalog.
 crd_schemas='https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
@@ -77,6 +78,23 @@ good volstats-strict "${url[@]}" --set volumeStats.enabled=true --set networkPol
 good port-forward "${url[@]}" --set features.portForward=true
 good port-forward-origin "${url[@]}" --set features.portForward=true --set portForwardOrigin=https://pf.example.com
 good digest "${url[@]}" --set image.digest=sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+good stream-limits "${url[@]}" --set execMaxLifetime=30m --set maxShellsPerUser=2 --set streamRecheckInterval=15s
+bad shells-zero "maxShellsPerUser" "${url[@]}" --set maxShellsPerUser=0
+bad lifetime-text "execMaxLifetime" "${url[@]}" --set execMaxLifetime=long
+good extras "${url[@]}" --set 'extraEnv[0].name=SSL_CERT_DIR' --set 'extraEnv[0].value=/etc/corp-ca' \
+  --set 'extraVolumes[0].name=corp-ca' --set 'extraVolumes[0].configMap.name=corp-ca' \
+  --set 'extraVolumeMounts[0].name=corp-ca' --set 'extraVolumeMounts[0].mountPath=/etc/corp-ca' \
+  --set terminationGracePeriodSeconds=90
+bad extraenv-k9w "extraEnv" "${url[@]}" --set 'extraEnv[0].name=K9W_READ_ONLY' --set 'extraEnv[0].value=false'
+bad extravolume-hostpath "extraVolumes" "${url[@]}" --set 'extraVolumes[0].name=h' --set 'extraVolumes[0].hostPath.path=/'
+bad grace-too-short "terminationGracePeriodSeconds" "${url[@]}" --set terminationGracePeriodSeconds=5
+good existing-sa "${url[@]}" --set serviceAccount.name=k9w-run --set volumeStats.enabled=true --set volumeStats.insecureSkipTLSVerify=true
+bad sa-default "serviceAccount" "${url[@]}" --set serviceAccount.name=default
+bad sa-annotations "does not touch an existing account" "${url[@]}" --set serviceAccount.name=k9w-run --set 'serviceAccount.annotations.a=b'
+good no-limits "${url[@]}" --set resources.limits=null
+good no-resources "${url[@]}" --set resources.limits=null --set resources.requests=null
+bad resources-typo "resources" "${url[@]}" --set resources.limit.memory=1Gi
+bad resources-quantity "resources" "${url[@]}" --set resources.limits.memory=lots
 good loopback-http --set externalURL=http://127.0.0.1:8080
 good viewer-only "${url[@]}" --set 'auth.groups={k9w:viewer}'
 good rbac-namespaces "${url[@]}" --set 'rbac.namespaces={a,b}' --set 'protectedNamespaces={vault}'
@@ -158,6 +176,15 @@ good obs-older-values "${url[@]}" --set backup=null --set networkPolicy.objectSt
 good obs-older-values-on "${url[@]}" "${obs[@]}" --set networkPolicy.objectStorage=null --set backup.objectStorage.credentials.existingSecret=s3
 grep -A3 '# The object storage of the scheduled backups' "$out/obs-older-values-on.yaml" | grep -q 'port: 443' ||
   { echo "FAIL  obs-older-values-on: the egress rule names no port"; fail=1; }
+# The token for STS must never be one an API server accepts.
+irsa=(--set backup.objectStorage.webIdentity.roleArn=arn:aws:iam::123456789012:role/k9w-backup)
+i=0
+for aud in https://kubernetes.default.svc https://kubernetes.default.svc.cluster.local kubernetes.default.svc api k3s \
+  https://container.googleapis.com/v1/projects/p/locations/l/clusters/c ' '; do
+  i=$((i + 1))
+  bad "obs-api-audience-$i" "audience" "${url[@]}" "${obs[@]}" "${irsa[@]}" --set-string "backup.objectStorage.webIdentity.audience=$aud"
+done
+good obs-own-audience "${url[@]}" "${obs[@]}" "${irsa[@]}" --set backup.objectStorage.webIdentity.audience=minio
 bad obs-no-recipients "recipients" "${url[@]}" --set backup.objectStorage.enabled=true --set backup.objectStorage.endpoint=https://s3.example.com \
   --set backup.objectStorage.bucket=b-1 --set backup.objectStorage.credentials.existingSecret=s3
 bad obs-no-credentials "credentials.existingSecret" "${url[@]}" "${obs[@]}"
@@ -252,6 +279,46 @@ for r in defaults replicas ai ai-web-only port-forward kustomize-base; do
   grep -A1 -F -- "$names" "$f" | grep -q 'verbs: \[get, update\]$' || { echo "FAIL  $r: the Secrets Role is not get, update"; fail=1; }
   ! awk '/^kind: Secret$/,/^---$/' "$f" | grep -qE '^(data|stringData):' || { echo "FAIL  $r: a Secret is not created empty"; fail=1; }
 done
+
+# Without a cluster the Secrets are plain objects: no hooks (GitOps tools map pre-install
+# to a hook that deletes before it creates), and the admission policy keeps them.
+for f in "$out/defaults.yaml" "$root/deploy/kustomize/base/install.yaml"; do
+  ! grep -q 'helm.sh/hook' "$f" || { echo "FAIL  $(basename "$f"): a hook without a cluster"; fail=1; }
+  [ "$(grep -c '^kind: ValidatingAdmissionPolicy$' "$f")" = 1 ] && [ "$(grep -c '^kind: ValidatingAdmissionPolicyBinding$' "$f")" = 1 ] ||
+    { echo "FAIL  $(basename "$f"): no state guard"; fail=1; }
+  grep -qF -- "        resourceNames: [$(printf '%s, ' "${state[@]}" | sed 's/, $//')]" "$f" ||
+    { echo "FAIL  $(basename "$f"): the state guard does not name exactly k9w's own Secrets"; fail=1; }
+done
+good no-state-guard "${url[@]}" --set stateGuard.enabled=false
+good state-guard-old-kube "${url[@]}" --kube-version 1.29.0
+for r in no-state-guard state-guard-old-kube; do
+  ! grep -q 'ValidatingAdmissionPolicy' "$out/$r.yaml" || { echo "FAIL  $r: the state guard was rendered"; fail=1; }
+done
+
+# Deployment knobs: PodDisruptionBudget, strategy, spread, startup probe, DNS egress ports.
+good knobs "${url[@]}" --set replicaCount=3 --set podDisruptionBudget.maxUnavailable=1   --set 'topologySpreadConstraints[0].maxSkew=1' --set 'topologySpreadConstraints[0].topologyKey=zone'   --set 'topologySpreadConstraints[0].whenUnsatisfiable=ScheduleAnyway' --set strategy.type=RollingUpdate   --set strategy.rollingUpdate.maxSurge=2 --set 'networkPolicy.dns.ports={5353}' --set startupProbe.enabled=false
+f="$out/knobs.yaml"
+grep -q '  maxUnavailable: 1$' "$f" && ! grep -q 'minAvailable' "$f" || { echo "FAIL  knobs: PodDisruptionBudget"; fail=1; }
+grep -A5 'topologySpreadConstraints:' "$f" | grep -q 'app.kubernetes.io/instance: k9w' || { echo "FAIL  knobs: the spread constraint has no selector"; fail=1; }
+grep -q 'maxSurge: 2' "$f" || { echo "FAIL  knobs: strategy"; fail=1; }
+grep -q 'port: 5353' "$f" && ! grep -qE 'port: 53$' "$f" || { echo "FAIL  knobs: DNS ports"; fail=1; }
+! grep -q 'startupProbe' "$f" || { echo "FAIL  knobs: the startup probe stayed"; fail=1; }
+grep -q 'startupProbe' "$out/defaults.yaml" || { echo "FAIL  defaults: no startup probe"; fail=1; }
+grep -qE 'port: 53$' "$out/defaults.yaml" || { echo "FAIL  defaults: no DNS egress"; fail=1; }
+good no-pdb "${url[@]}" --set replicaCount=2 --set podDisruptionBudget.enabled=false
+! grep -q 'kind: PodDisruptionBudget' "$out/no-pdb.yaml" || { echo "FAIL  no-pdb: rendered"; fail=1; }
+good older-values-knobs "${url[@]}" --set stateGuard=null --set podDisruptionBudget=null --set strategy=null   --set topologySpreadConstraints=null --set startupProbe=null --set networkPolicy.dns.ports=null --set replicaCount=2
+f="$out/older-values-knobs.yaml"
+grep -q 'minAvailable: 1' "$f" && grep -q 'startupProbe' "$f" && grep -qE 'port: 53$' "$f" && grep -q '^kind: ValidatingAdmissionPolicy$' "$f" ||
+  { echo "FAIL  older-values-knobs: a default is lost without the key"; fail=1; }
+bad pdb-both "not both" "${url[@]}" --set replicaCount=2 --set podDisruptionBudget.minAvailable=1 --set podDisruptionBudget.maxUnavailable=1
+bad rolling-one-replica "needs replicaCount above 1" "${url[@]}" --set strategy.type=RollingUpdate
+bad strategy-no-type "strategy" "${url[@]}" --set strategy.rollingUpdate.maxSurge=2
+bad spread-incomplete "topologyKey" "${url[@]}" --set 'topologySpreadConstraints[0].maxSkew=1'
+bad root-container-user "runAsUser" "${url[@]}" --set securityContext.runAsUser=0
+bad root-pod-user "runAsUser" "${url[@]}" --set podSecurityContext.runAsUser=0
+# A mistyped age recipient passes the pattern and fails the checksum.
+bad obs-recipient-checksum "bad checksum" "${url[@]}" "${obs[@]}" --set backup.objectStorage.credentials.existingSecret=s3   --set "backup.objectStorage.recipients={$r1,${r2/9j6/9j7}}"
 
 # One replica: nothing of the several-replica set-up is rendered.
 for pat in 'K9W_REPLICAS' 'PodDisruptionBudget' 'sessionAffinity' 'podAntiAffinity' 'RollingUpdate' 'K9W_AUDIT'; do

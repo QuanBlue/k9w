@@ -189,8 +189,8 @@ type UsersSummary struct {
 // would: the record parses, carries its own name and a format this build
 // reads, and its MAC is valid (a record without one is accepted while pending
 // is set). A nil key accepts unsigned records only, as a blob from before the
-// integrity key. adminGroup names the group counted as admins.
-func CheckUsers(data map[string][]byte, key []byte, pending bool, adminGroup string) (UsersSummary, error) {
+// integrity key. adminGroups name the groups counted as admins.
+func CheckUsers(data map[string][]byte, key []byte, pending bool, adminGroups ...string) (UsersSummary, error) {
 	var sum UsersSummary
 	var s *UserStore
 	if key != nil {
@@ -216,8 +216,8 @@ func CheckUsers(data map[string][]byte, key []byte, pending bool, adminGroup str
 		if key == nil && rec.MAC != "" {
 			return sum, fmt.Errorf("%w: user %q is signed but the keys have no integrity key", ErrIntegrity, name)
 		}
-		if rec.Schema > UserSchemaPasskeys {
-			return sum, fmt.Errorf("%w: user %q has record format %d; this k9w reads up to %d", ErrNewerSchema, name, rec.Schema, UserSchemaPasskeys)
+		if rec.Schema > UserSchemaLatest {
+			return sum, fmt.Errorf("%w: user %q has record format %d; this k9w reads up to %d", ErrNewerSchema, name, rec.Schema, UserSchemaLatest)
 		}
 		u, bad, err := s.decode(name, raw)
 		if err != nil {
@@ -227,7 +227,7 @@ func CheckUsers(data map[string][]byte, key []byte, pending bool, adminGroup str
 			return sum, fmt.Errorf("%w: user %q does not verify with the integrity key of the same backup", ErrIntegrity, name)
 		}
 		sum.Users++
-		if slices.Contains(u.Groups, adminGroup) && !u.Disabled {
+		if slices.ContainsFunc(u.Groups, func(g string) bool { return slices.Contains(adminGroups, g) }) && !u.Disabled {
 			sum.Admins++
 		}
 		if u.Disabled {

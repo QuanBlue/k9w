@@ -109,6 +109,7 @@ func waitHeld(t *testing.T, h *Hub, s *Sub, n int) {
 // room, and later changes follow it.
 func TestLargeDiffIsPaced(t *testing.T) {
 	src := newFakeSource(bigRows(3, 500, 10)...) // 1500 rows
+	src.hold = make(chan struct{})               // subscribe before the first page, or the list is one snapshot
 	h := testHub(src)
 	t.Cleanup(h.Close)
 	s, r := newSub(t, "1")
@@ -118,6 +119,7 @@ func TestLargeDiffIsPaced(t *testing.T) {
 	if err := h.Subscribe(kube.DevIdentity(), pods, "default", s); err != nil {
 		t.Fatal(err)
 	}
+	close(src.hold)
 	if f := r.next(t); f.T != "cols" {
 		t.Fatalf("got %+v", f)
 	}
@@ -162,6 +164,7 @@ func TestLargeDiffIsPaced(t *testing.T) {
 // room in the subscriber's queue like a snapshot does; a list of one page does not.
 func TestListPagesArePaced(t *testing.T) {
 	src := newFakeSource(bigRows(3, 500, 10)...)
+	src.hold = make(chan struct{}) // subscribe before the first page, or the list is one snapshot
 	h := testHub(src)
 	t.Cleanup(h.Close)
 	s, r := newSub(t, "1")
@@ -171,6 +174,7 @@ func TestListPagesArePaced(t *testing.T) {
 	if err := h.Subscribe(kube.DevIdentity(), pods, "default", s); err != nil {
 		t.Fatal(err)
 	}
+	close(src.hold)
 	if f := r.next(t); f.T != "cols" {
 		t.Fatalf("got %+v", f)
 	}

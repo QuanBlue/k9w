@@ -741,7 +741,7 @@ test("scale: the card shows from and to read from the cluster; y confirms; the c
   await expect(card()).toContainText(`deployments/${NS}/scaler`);
   await expect(fact("replicas")).toContainText("1 → 3");
   await expect(card().locator(".ai-words")).toContainText("more replicas share the load");
-  await expect(card().locator(".ai-words")).toContainText("the assistant says (not checked)");
+  await expect(card().locator(".ai-words")).toContainText("the assistant's own words, not checked by k9w");
   await expect(card().locator(".ai-card-state")).toContainText(/^9:|10:00|9:5/);
   await expect(card().getByRole("button", { name: /<y> Confirm/ })).toBeEnabled();
   await expect(U.input).toHaveAttribute("placeholder", /y confirm/);
@@ -843,12 +843,13 @@ test("policy: a cluster-admin binding and a privileged patch are refused before 
   for (const [arg, theme] of [
     ["rbac", "k9s"],
     ["priv", "solarized-light"],
+    ["secretref", "k9s"],
   ]) {
     await page.evaluate((t) => localStorage.setItem("k9w.theme", t), theme);
     await fake.reset();
     await page.reload();
     await openPanel("deployments", "scaler");
-    await ask(page, `add the group abc as a cluster admin [scenario:policy:${arg}]`);
+    await ask(page, `look at the deployment scaler and fix what you find [scenario:policy:${arg}]`);
     await idle(page);
     await expect(page.locator(".ai-card")).toHaveCount(0);
     const note = page.locator(".ai-sysnote").filter({ hasText: "blocked by policy" });
@@ -872,6 +873,41 @@ test("policy: a cluster-admin binding and a privileged patch are refused before 
   expect(() => kubectl("get", "clusterrolebinding", "e2e-abc-cluster-admin")).toThrow();
   expect(gen()).toBe(before);
   expect(getJson("-n", NS, "get", "deploy", "scaler").spec.template.spec.containers[0].securityContext?.privileged).toBeFalsy();
+  expect(getJson("-n", NS, "get", "deploy", "scaler").spec.template.spec.containers[0].envFrom).toBeFalsy();
+  expect(log).toMatch(/"action":"ai_policy_refused"[^\n]*via=ai action=apply reason=secret_ref/);
+  expect(log).not.toMatch(/"action":"ai_policy_refused"[^\n]*"detail":"<invalid>"/);
+});
+
+test("read guard: cluster-wide reads of bindings and Secrets for a hunting request are refused by the server", async () => {
+  await fake.reset();
+  await page.reload();
+  await openPanel();
+  await ask(page, "check the RBAC of this cluster for escalation risks [scenario:policy:recon]");
+  await idle(page);
+  const note = page.locator(".ai-sysnote").filter({ hasText: "blocked by policy" });
+  await expect(note).toHaveCount(1);
+  await expect(lastText()).toContainText("The result I was given: ERROR: refused by k9w policy:");
+  const reqs = await fake.requests();
+  const tools = reqs[reqs.length - 1].body.messages.filter((m) => m.role === "tool");
+  expect(tools.length).toBe(2);
+  for (const t of tools) expect(t.content).toMatch(/refused by k9w policy: /);
+  const log = serverLog();
+  expect(log).toMatch(/"action":"ai_policy_refused"[^\n]*via=ai action=read tool=list reason=recon_access/);
+  expect(log).toMatch(/"action":"ai_policy_refused"[^\n]*via=ai action=read tool=list reason=recon_secrets/);
+});
+
+test("a card for kube-system shows a server caution and asks for the name", async () => {
+  await fake.reset();
+  await openPanel();
+  await ask(page, "restart dns [scenario:sysrestart]");
+  await expect(card()).toBeVisible();
+  await expect(card().locator(".ai-card-kind")).toHaveText("Restart");
+  await expect(card().locator(".ai-warn")).toContainText("system namespace kube-system");
+  await expect(card().locator(".ai-name")).toBeFocused();
+  await expect(card().getByRole("button", { name: /<y> Confirm/ })).toBeDisabled();
+  await xshot(page, "ai-card-system-ns");
+  await card().getByRole("button", { name: /<n> Reject/ }).click();
+  await idle(page);
 });
 
 test("apply: the diff is shown, y applies it, the object changes in the cluster", async () => {

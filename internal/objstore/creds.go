@@ -110,7 +110,8 @@ func (e Env) Retrieve(context.Context) (Credentials, error) {
 type WebIdentity struct {
 	RoleARN   string
 	TokenFile string
-	// STSEndpoint is the STS URL (default https://sts.<Region>.amazonaws.com):
+	// STSEndpoint is the STS URL (default https://sts.<Region>.amazonaws.com,
+	// with .cn appended for the China regions):
 	// https, because the token and the credentials go through it.
 	STSEndpoint string
 	Region      string
@@ -157,7 +158,7 @@ func (w *WebIdentity) Retrieve(ctx context.Context) (Credentials, error) {
 		if !ValidRegion(region) {
 			return Credentials{}, errors.New("objstore: web identity: " + errRegion.Error())
 		}
-		ep = "https://sts." + region + ".amazonaws.com"
+		ep = defaultSTSEndpoint(region)
 	}
 	if err := CheckSTSEndpoint(ep, w.AllowLoopbackHTTP); err != nil {
 		return Credentials{}, err
@@ -342,4 +343,14 @@ func STSTransport(caFile string) (*http.Transport, error) {
 	}
 	t.TLSClientConfig.RootCAs = pool
 	return t, nil
+}
+
+// defaultSTSEndpoint is the regional STS of AWS. The China partition (cn-*) has
+// its own domain.
+func defaultSTSEndpoint(region string) string {
+	ep := "https://sts." + region + ".amazonaws.com"
+	if strings.HasPrefix(region, "cn-") {
+		ep += ".cn"
+	}
+	return ep
 }

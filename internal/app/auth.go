@@ -227,6 +227,21 @@ func (a *Auth) recheck(ctx context.Context, s auth.Session) error {
 	return err
 }
 
+// RecheckOpen is the check of what is already open on a socket: Recheck, except
+// that a step-up replacing the session does not end it
+// (auth.Service.CheckOpen). New subscriptions and streams use Recheck.
+func (a *Auth) RecheckOpen(r *http.Request) error {
+	s, err := a.session(r)
+	if err != nil {
+		return coded(err)
+	}
+	if err := a.svc.CheckOpen(r.Context(), s); err != nil {
+		return coded(err)
+	}
+	_, err = a.identity(s)
+	return err
+}
+
 // Recheck is the WebSocket re-check. It applies logout, logout-all (epoch),
 // disabled and deleted users, group changes, the absolute timeout and the
 // idle timeout. Activity is what HTTP requests of the same session record;

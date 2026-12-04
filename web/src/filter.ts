@@ -1,7 +1,9 @@
-// k9s-style filters. Everywhere: case-insensitive substring, a leading "!" inverts. Tables also
-// take "-l <label selector>" (applied by the API server, through the watch) and "-f <text>" (fuzzy
+// k9s-style filters. Everywhere: case-insensitive substring, a leading "!" inverts, and a regular
+// expression when the text has regex characters (or after "-r"). Tables also take
+// "-l <label selector>" (applied by the API server, through the watch) and "-f <text>" (fuzzy
 // match on the name).
 
+import { compileRegex } from "./regex";
 import { parseSelector } from "./selector";
 
 export type TableFilter =
@@ -62,7 +64,16 @@ export function fuzzyRuns(text: string, positions: readonly number[]): { text: s
 export interface ParsedFilter {
   needle: string;
   invert: boolean;
+  /** Set when the filter is a regular expression: used instead of the needle. */
+  test?: (text: string) => boolean;
+  /** Why the expression cannot be used; the needle is then matched as plain text. */
+  error?: string;
 }
+
+/** "-r <expression>": a regular expression even when it has no regex characters. */
+const REGEX_MODE = /^-r(?:\s+|$)/;
+/** A "." alone does not count: names, versions and addresses are full of them. */
+const LOOKS_LIKE_REGEX = /[\\^$*+?|()[\]{}]/;
 
 export function parseFilter(raw: string): ParsedFilter | null {
   let s = raw.trim();
@@ -71,20 +82,43 @@ export function parseFilter(raw: string): ParsedFilter | null {
     invert = true;
     s = s.slice(1).trim();
   }
+  const forced = REGEX_MODE.test(s);
+  if (forced) s = s.replace(REGEX_MODE, "").trim();
   if (s === "") return null;
-  return { needle: s.toLowerCase(), invert };
+  const f: ParsedFilter = { needle: s.toLowerCase(), invert };
+  if (!forced && !LOOKS_LIKE_REGEX.test(s)) return f;
+  // Not lower-cased first: \D, \W and \S mean the opposite of \d, \w and \s.
+  const re = compileRegex(s);
+  return "error" in re ? { ...f, error: re.error } : { ...f, test: re.test };
+}
+
+/** What is wrong with the regular expression of a filter, or null. */
+export function filterError(raw: string): string | null {
+  const t = parseTableFilter(raw);
+  if (t?.kind !== "text" || !t.text.error) return null;
+  return `Invalid regular expression: ${t.text.error}. Matching it as plain text.`;
 }
 
 /** `text` must already be lower-cased. */
 export function matches(text: string, f: ParsedFilter | null): boolean {
   if (!f) return true;
-  return text.includes(f.needle) !== f.invert;
+  return (f.test ? f.test(text) : text.includes(f.needle)) !== f.invert;
 }
 
 /** The row keys a table filter shows. A label filter is the server's job: it hides nothing here. */
-export function filterKeys(order: readonly string[], text: ReadonlyMap<string, string>, raw: string, name: (key: string) => string = () => ""): readonly string[] {
+export function filterKeys(
+  order: readonly string[],
+  text: ReadonlyMap<string, string>,
+  raw: string,
+  name: (key: string) => string = () => "",
+  /** The row's cells joined by FIELD_SEP, for expressions: "^" and "$" then mean a cell's ends. */
+  fields?: (key: string) => string,
+): readonly string[] {
   const f = parseTableFilter(raw);
-  if (f?.kind === "text") return order.filter((k) => matches(text.get(k) ?? "", f.text));
+  if (f?.kind === "text") {
+    const of = f.text.test && fields ? fields : (k: string) => text.get(k) ?? "";
+    return order.filter((k) => matches(of(k), f.text));
+  }
   if (f?.kind === "fuzzy") return order.filter((k) => fuzzyMatch(name(k), f.needle) !== null);
   return order;
 }

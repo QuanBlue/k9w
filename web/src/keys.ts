@@ -32,6 +32,9 @@ export type Action =
   | "sortStatus"
   | "sortReady"
   | "sortRestarts"
+  | "sortCpu"
+  | "sortMem"
+  | "allLogs"
   | "nsFav"
   | "searchNext"
   | "searchPrev"
@@ -68,10 +71,13 @@ export type Action =
   | "suspend"
   | "undo"
   | "rules"
+  | "jumpOwner"
+  | "xray"
   | "userAdd"
   | "clusterAdd"
   | "clusterEdit"
   | "clusterAccess"
+  | "clusterLook"
   | "clusterTest"
   | "clusterRbac"
   | "clusterRefresh"
@@ -81,6 +87,7 @@ export type Action =
   | "userPassword"
   | "userReset2fa"
   | "userRevoke"
+  | "userUnlock"
   | "userDelete"
   | "ai"
   | "aiSend"
@@ -141,7 +148,11 @@ export type Action =
   | "aiaDiscard"
   | "aiaLoad"
   | "aiaAddAll"
-  | "aiaReset";
+  | "aiaReset"
+  | "markRow"
+  | "markRange"
+  | "markAll"
+  | "markClear";
 
 /**
  * Key contexts. A view enables a set of them:
@@ -151,7 +162,10 @@ export type Action =
  * - res: describe / YAML and bookmark (resource lists)
  * - bookmarks: the bookmarks list (:bm)
  * - nsKeys: 0-9 namespace favourites (top-level namespaced lists)
+ * - marks: marking rows for a bulk action (resource lists, not Helm releases): space, ctrl-space, ctrl-a, ctrl-\
  * - pod: logs / previous logs / shell (pods and containers)
+ * - alllogs: logs of all containers of a pod (pod and container lists)
+ * - usage: sort by CPU and MEM (pod and node lists)
  * - wlogs: logs of all the pods (workload and service lists)
  * - mlogs: the extra keys of that aggregated log view
  * - text: search, wrap and sideways scroll in describe/YAML
@@ -167,7 +181,9 @@ export type Action =
  * - rollout: a workload list with a rollout history (a read); rollouthist: that history (roll back)
  * - helm: the Helm release list (values, history); helmhist: a release's history;
  *   hvalues: the values view (toggle all values)
- * - users: account and group administration (:users, members of k9w:admin); the groups tree keys n m - D v h l
+ * - owner: shift-j jumps to the controlling owner of the row; xray: shift-x opens the tree of
+ *   the workload, pod or service under the cursor (k9s :xray)
+ * - users: account and group administration (:users, members of k9w:admin or k9w:app-admin); u clears sign-in waits; the groups tree keys n m - D v h l
  * - clusters: the Clusters section of the admin console (add, edit, test, delete; Enter opens the cluster)
  * - pulses: the Pulses dashboard (:pulses): 0-9 open a tile, Tab / Shift-Tab and the arrows move, n picks the namespace, Enter opens
  * - assist: "a" opens the assistant; added by the app to table, describe/YAML and logs views
@@ -188,7 +204,10 @@ export type KeyCtx =
   | "res"
   | "bookmarks"
   | "nsKeys"
+  | "marks"
   | "pod"
+  | "alllogs"
+  | "usage"
   | "wlogs"
   | "mlogs"
   | "text"
@@ -212,6 +231,8 @@ export type KeyCtx =
   | "helmhist"
   | "hvalues"
   | "rbac"
+  | "owner"
+  | "xray"
   | "users"
   | "clusters"
   | "pulses"
@@ -258,7 +279,7 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["?"], action: "help", help: "Help", ctx: "global", group: "general", hint: true },
   { keys: ["!"], action: "diag", help: "Cluster diagnostic", ctx: "global", group: "general" },
   // tables
-  { keys: ["/"], action: "filter", help: "Filter (! inverts, -l labels, -f fuzzy)", ctx: "table", group: "general" },
+  { keys: ["/"], action: "filter", help: "Filter (regex; ! inverts, -r, -l labels, -f fuzzy)", ctx: "table", group: "general" },
   { keys: ["Enter"], action: "select", help: "View", ctx: "table", group: "resource" },
   { keys: ["Escape"], action: "escape", help: "Back / clear filter", ctx: "table", group: "general" },
   // k9s uses Ctrl-w, which browsers reserve for closing the tab.
@@ -268,6 +289,13 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["S"], action: "sortStatus", help: "Sort Status", ctx: "table", group: "resource" },
   { keys: ["R"], action: "sortReady", help: "Sort Ready", ctx: "table", group: "resource" },
   { keys: ["T"], action: "sortRestarts", help: "Sort Restarts", ctx: "table", group: "resource" },
+  { keys: ["C"], action: "sortCpu", help: "Sort CPU", ctx: "usage", group: "resource" },
+  { keys: ["M"], action: "sortMem", help: "Sort Memory", ctx: "usage", group: "resource" },
+  // marked rows (k9s: space, ctrl-space, ctrl-\); ctrl-a marks all the rows shown. The write keys then act on the marks.
+  { keys: [" "], action: "markRow", help: "Mark / unmark", ctx: "marks", group: "general", hint: true },
+  { keys: ["C- "], action: "markRange", help: "Mark from the last mark to here", ctx: "marks", group: "general" },
+  { keys: ["C-a"], action: "markAll", help: "Mark all rows shown", ctx: "marks", group: "general" },
+  { keys: ["C-\\"], action: "markClear", help: "Clear the marks", ctx: "marks", group: "general" },
   { keys: ["d"], action: "describe", help: "Describe", ctx: "res", group: "resource", hint: true },
   { keys: ["y"], action: "yaml", help: "YAML", ctx: "res", group: "resource", hint: true },
   { keys: ["B"], action: "bookmark", help: "Bookmark this view", ctx: "res", group: "general" },
@@ -277,6 +305,8 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["l"], action: "logs", help: "Logs", ctx: "pod", group: "resource", hint: true },
   { keys: ["p"], action: "prevLogs", help: "Logs Previous", ctx: "pod", group: "resource", hint: true },
   { keys: ["s"], action: "shell", help: "Shell", ctx: "pod", group: "resource", hint: true },
+  // k9s has no key for this (its logs view switches containers); shift-l is free in lists.
+  { keys: ["L"], action: "allLogs", help: "Logs (all containers)", ctx: "alllogs", group: "resource", hint: true },
   { keys: ["l"], action: "logs", help: "Logs (all pods)", ctx: "wlogs", group: "resource", hint: true },
   // port forward (k9s shift-f), and its list (:pf, where ctrl-d stops one)
   { keys: ["F"], action: "portForward", help: "Port-Forward", ctx: "pf", group: "resource", hint: true },
@@ -306,6 +336,9 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["v"], action: "values", help: "Toggle All Values", ctx: "hvalues", group: "resource", hint: true },
   // RBAC: (Cluster)RoleBindings open the rules of their role (Enter on a role does it too)
   { keys: ["r"], action: "rules", help: "Rules of the role", ctx: "rbac", group: "resource", hint: true },
+  // related objects (shift-j, and k9s :xray as a key)
+  { keys: ["J"], action: "jumpOwner", help: "Jump to owner", ctx: "owner", group: "resource" },
+  { keys: ["X"], action: "xray", help: "XRay (related resources)", ctx: "xray", group: "resource", hint: true },
   // account administration
   { keys: ["a"], action: "userAdd", help: "Add user", ctx: "users", group: "resource", hint: true },
   { keys: ["e"], action: "userGroups", help: "Edit groups", ctx: "users", group: "resource", hint: true },
@@ -313,6 +346,7 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["p"], action: "userPassword", help: "Reset password", ctx: "users", group: "resource", hint: true },
   { keys: ["t"], action: "userReset2fa", help: "Reset 2FA", ctx: "users", group: "resource", hint: true },
   { keys: ["x"], action: "userRevoke", help: "End sessions", ctx: "users", group: "resource", hint: true },
+  { keys: ["u"], action: "userUnlock", help: "Clear sign-in waits", ctx: "users", group: "resource", hint: true },
   { keys: ["C-d"], action: "userDelete", help: "Delete", ctx: "users", group: "resource", hint: true },
   // assistant: "a" in a view opens (or focuses) the panel; inside it the keys below
   { keys: ["a"], action: "ai", help: "Assistant", ctx: "assist", group: "general", hint: true },
@@ -353,6 +387,7 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["a"], action: "clusterAdd", help: "Add cluster", ctx: "clusters", group: "resource", hint: true },
   { keys: ["e"], action: "clusterEdit", help: "Edit cluster", ctx: "clusters", group: "resource", hint: true },
   { keys: ["x"], action: "clusterAccess", help: "Who may use the cluster", ctx: "clusters", group: "resource", hint: true },
+  { keys: ["m"], action: "clusterLook", help: "Header label and colour", ctx: "clusters", group: "resource", hint: true },
   { keys: ["t"], action: "clusterTest", help: "Test the connection", ctx: "clusters", group: "resource", hint: true },
   { keys: ["y"], action: "clusterRbac", help: "RBAC YAML", ctx: "clusters", group: "resource", hint: true },
   { keys: ["C-d"], action: "clusterDelete", help: "Delete cluster", ctx: "clusters", group: "resource", hint: true },
@@ -515,6 +550,8 @@ export function displayKey(k: string): string {
     Delete: "del",
     PageUp: "pgup",
   };
+  if (k === " ") return "space";
+  if (k === "C- ") return "ctrl-space";
   if (k.startsWith("C-S-")) return "ctrl-shift-" + k.slice(4);
   if (k.startsWith("C-")) return "ctrl-" + k.slice(2);
   if (special[k]) return special[k];

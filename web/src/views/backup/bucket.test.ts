@@ -166,7 +166,7 @@ const button = (root: Node, label: string) => findAll(root, "button").find((b) =
 
 let view: ViewHandle | null = null;
 const flash = vi.fn();
-const env = { flash, back: vi.fn(), setView: (v: ViewHandle | null) => (view = v) } as unknown as Env;
+const env = { me: { groups: ["k9w:admin"] }, flash, back: vi.fn(), setView: (v: ViewHandle | null) => (view = v) } as unknown as Env;
 const act = (action: string) => view!.act({ action } as Binding, {} as KeyboardEvent);
 
 function mount(c: (p: any) => unknown, props: Record<string, unknown> = {}): Node {

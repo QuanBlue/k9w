@@ -83,6 +83,10 @@ func ClusterStreams(f FactoryFunc) StreamerFunc {
 
 type clientSource struct{ c *kube.Client }
 
+var _ AccessChecker = clientSource{}
+
+func (s clientSource) Can(ctx context.Context, a kube.Access) (bool, error) { return s.c.Can(ctx, a) }
+
 func (s clientSource) ListTable(ctx context.Context, gvr kube.GVR, ns string, sel kube.Selectors, cont string) (*kube.Table, error) {
 	if gvr == kube.HelmGVR {
 		// Helm releases live in Secrets; the virtual resource is served from them.
@@ -141,6 +145,7 @@ type HubOptions struct {
 	RetryBase   time.Duration // first retry delay after a failure (1 s)
 	MaxRetries  int           // consecutive list failures before giving up (5)
 	ListTimeout time.Duration // per page (60 s)
+	SlowList    time.Duration // a first page later than this is reported as stale (10 s)
 	Logger      *slog.Logger
 
 	// MaxWatches and MaxWatchesPerIdentity bound the open watches, lingering
@@ -150,7 +155,7 @@ type HubOptions struct {
 	// MaxRows and MaxRowsPerIdentity bound the rows the watches cache: all of
 	// them, and those of one identity (DefaultMaxRows, DefaultMaxRowsPerIdentity).
 	// The watch count alone does not bound memory: a watch of a large table
-	// costs about 0.4 KiB per row, and the selectors make 64 copies of it.
+	// costs about 0.5 KiB per row, and the selectors make 64 copies of it.
 	MaxRows            int
 	MaxRowsPerIdentity int
 	// HealthyAfter is how long a watch must run for the next failure to start
@@ -178,6 +183,9 @@ func (o *HubOptions) defaults() {
 	}
 	if o.MaxRetries == 0 {
 		o.MaxRetries = 5
+	}
+	if o.SlowList == 0 {
+		o.SlowList = 10 * time.Second
 	}
 	if o.ListTimeout == 0 {
 		o.ListTimeout = 60 * time.Second
@@ -211,13 +219,18 @@ func (o *HubOptions) defaults() {
 	}
 }
 
-// Default row budgets. Measured: a cached table costs about 430 bytes per row
-// (2000 rows: 853 KiB), so 100 000 rows are about 41 MiB for one identity and
-// 250 000 about 103 MiB for the process, inside the 192Mi of the chart. A
-// table of a few thousand rows, even in a dozen views, is far below them.
+// Default row budgets. Measured (2026-12, Go heap after a collection): a cached
+// row costs about 430 bytes for a ConfigMap and 540 for a pod row of nine
+// columns, so 100 000 rows are 40 to 55 MiB for one identity and 200 000 are 80
+// to 105 MiB for the process. The process needs more than that: about 750 bytes
+// of RSS per row without a memory limit, and its own base of some 35 MiB. Under
+// the 192Mi of the chart the 90% soft limit holds it, with little to spare at
+// the full budget; listing large pod tables takes far more while it runs
+// (docs/benchmark.md). A table of a few thousand rows, even in a dozen views,
+// is far below these budgets.
 const (
 	DefaultMaxRowsPerIdentity = 100_000
-	DefaultMaxRows            = 250_000
+	DefaultMaxRows            = 200_000
 )
 
 // ErrTooManyWatches is returned by Subscribe when a watch budget is full: the
@@ -612,6 +625,7 @@ type watch struct {
 	lingerGen uint64
 	idleSince time.Time // when the last subscriber left
 	closed    bool
+	stale     []byte           // stale body while the API server does not answer, else nil
 	counted   int              // rows reported to the hub's counters
 	lay       *layout          // extended tables: current layout
 	carried   map[string]entry // during a re-list: the previous rows, for their usage
@@ -639,6 +653,7 @@ type msg struct {
 	more  bool
 	event kube.EventType // set for watch events
 	fail  []byte         // terminal err body
+	stale []byte         // the data is old from now on
 }
 
 func (w *watch) run(ctx context.Context) {
@@ -655,10 +670,18 @@ func (w *watch) run(ctx context.Context) {
 	}
 	t := time.NewTicker(w.hub.opt.Tick)
 	defer t.Stop()
+	slow := time.NewTimer(w.hub.opt.SlowList)
+	defer slow.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-slow.C:
+			w.mu.Lock()
+			if w.cols == nil && w.stale == nil {
+				w.setStaleLocked(staleBody(http.StatusGatewayTimeout, "the Kubernetes API server has not answered yet"))
+			}
+			w.mu.Unlock()
 		case r := <-polls:
 			w.mu.Lock()
 			w.applyUsageLocked(r)
@@ -669,6 +692,11 @@ func (w *watch) run(ctx context.Context) {
 				return
 			}
 			w.mu.Lock()
+			if m.stale != nil {
+				w.setStaleLocked(m.stale)
+				w.mu.Unlock()
+				continue
+			}
 			w.apply(m)
 			w.mu.Unlock()
 			if m.event == "" && w.overBudget() {
@@ -690,11 +718,25 @@ func (w *watch) run(ctx context.Context) {
 	}
 }
 
+// setStaleLocked tells the subscribers, once per outage, that no fresh data
+// comes. The next snapshot (a cols frame) ends it.
+func (w *watch) setStaleLocked(body []byte) {
+	if w.stale == nil {
+		w.broadcast(body)
+	}
+	w.stale = body
+}
+
 func (w *watch) apply(m msg) {
-	m.rows = w.visible(m.rows)
 	if m.event != "" {
 		for _, e := range m.rows {
 			if e.uid == "" {
+				continue
+			}
+			if w.hide != nil && w.hide(e.scopeNS(), e.name) {
+				// A row that becomes hidden (a volume bound to a claim in a
+				// protected namespace) leaves the table the subscribers have.
+				w.pending[e.uid] = pend{e: e, deleted: true}
 				continue
 			}
 			if w.lay != nil {
@@ -708,11 +750,13 @@ func (w *watch) apply(m msg) {
 		}
 		return
 	}
+	m.rows = w.visible(m.rows)
 	if m.cols != nil {
 		if m.lay != nil && len(w.table) > 0 {
 			w.carried = w.table
 		}
 		w.cols, w.lay = m.cols, m.lay
+		w.stale = nil
 		w.table = make(map[string]entry, len(m.rows))
 		clear(w.pending)
 		w.broadcast(m.cols)
@@ -772,6 +816,9 @@ func (w *watch) flushLocked() {
 // snapshotLocked sends the current table to one subscriber.
 func (w *watch) snapshotLocked(s *Sub) {
 	if w.cols == nil {
+		if w.stale != nil {
+			s.Send(withID(s.ID, w.stale))
+		}
 		return // the first page has not arrived; it is broadcast when it does
 	}
 	s.Send(withID(s.ID, w.cols))
@@ -784,7 +831,11 @@ func (w *watch) snapshotLocked(s *Sub) {
 	})
 	// Chunks of at most a page of rows and about maxDiffBytes each.
 	bodies := rowsBodies(rows, w.listing)
-	if s.Wait != nil && len(bodies) > 1 {
+	paced := s.Wait != nil && len(bodies) > 1
+	if w.stale != nil {
+		bodies = append(bodies, w.stale)
+	}
+	if paced {
 		// A big table: replay it from a goroutine, a chunk each time the
 		// subscriber has room, and hold the live frames back meanwhile. Nothing
 		// blocks while the hub or the watch is locked.
@@ -956,6 +1007,9 @@ func (w *watch) fetch(ctx context.Context, out chan<- msg) {
 	}
 	w.ns = w.key.ns // Subscribe already dropped it for cluster-scoped resources
 	failures := 0
+	// listed: a list has worked. Such a watch holds rows somebody looks at, so it
+	// outlasts any outage and asks again every few seconds.
+	listed := false
 	// restarts counts watch failures and instant ends since a watch last ran
 	// for HealthyAfter, so a list that works with a watch that does not cannot
 	// re-list in a tight loop.
@@ -967,18 +1021,26 @@ func (w *watch) fetch(ctx context.Context, out chan<- msg) {
 		}
 		if err != nil {
 			failures++
-			if !retryable(err) || failures > w.hub.opt.MaxRetries {
+			if !retryable(err) || (!listed && failures > w.hub.opt.MaxRetries) {
 				log.Debug("list failed", "err", err)
 				send(msg{fail: failBody(err)})
 				return
 			}
 			log.Debug("list failed, retrying", "err", err, "attempt", failures)
-			if !sleep(ctx, retryDelay(w.hub.opt.RetryBase, failures, err)) {
+			if failures == 1 && !send(msg{stale: staleFrom(err)}) {
+				return
+			}
+			delay := retryDelay(w.hub.opt.RetryBase, failures, err)
+			if listed {
+				delay = capDelay(delay, err)
+			}
+			if !sleep(ctx, delay) {
 				return
 			}
 			continue
 		}
 		failures = 0
+		listed = true
 		for {
 			start := time.Now()
 			err = w.watchOnce(ctx, rv, send, &rv)
@@ -1123,6 +1185,25 @@ func retryable(err error) bool {
 	return se.Code == http.StatusGone || se.Code == http.StatusTooManyRequests || se.Code >= 500
 }
 
+// outageRetry is the longest wait between lists of a watch that had data.
+const outageRetry = 5 * time.Second
+
+// capDelay shortens d to outageRetry, but not below what the server asked for.
+func capDelay(d time.Duration, err error) time.Duration {
+	capped := min(d, outageRetry)
+	if se, ok := kube.AsStatus(err); ok {
+		capped = max(capped, min(se.RetryAfter, maxRetryAfter))
+	}
+	return capped
+}
+
+func staleFrom(err error) []byte {
+	if se, ok := kube.AsStatus(err); ok {
+		return staleBody(se.Code, se.Message)
+	}
+	return staleBody(http.StatusBadGateway, "cannot reach the Kubernetes API server")
+}
+
 func failBody(err error) []byte {
 	if se, ok := kube.AsStatus(err); ok {
 		return errBody(se.Code, se.Message)
@@ -1186,7 +1267,7 @@ func (w *watch) visible(rows []entry) []entry {
 	}
 	out := rows[:0:0]
 	for _, e := range rows {
-		if !w.hide(e.ns, e.name) {
+		if !w.hide(e.scopeNS(), e.name) {
 			out = append(out, e)
 		}
 	}

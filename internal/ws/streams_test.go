@@ -31,6 +31,15 @@ type fakeStreamer struct {
 	sizes    []kube.TerminalSize
 	execCtxs []context.Context
 	opts     []kube.LogOptions
+	// input is every byte a shell read.
+	input     []byte
+	ignoreHup bool
+}
+
+func (f *fakeStreamer) gotInput() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return string(f.input)
 }
 
 func (f *fakeStreamer) Logs(ctx context.Context, ns, pod string, o kube.LogOptions) (io.ReadCloser, error) {
@@ -40,7 +49,9 @@ func (f *fakeStreamer) Logs(ctx context.Context, ns, pod string, o kube.LogOptio
 	return f.logs(ctx, ns, pod, o)
 }
 
-// Exec echoes "echo X" as "X\r\n" and ends on "exit N".
+// Exec echoes "echo X" as "X\r\n" and ends on "exit N", or like a terminal on
+// Ctrl-D on an empty line (Ctrl-C and Ctrl-U clear the line). ignoreHup makes
+// it a program that never ends by itself.
 func (f *fakeStreamer) Exec(ctx context.Context, ns, pod string, o kube.ExecOptions) (int, error) {
 	f.mu.Lock()
 	f.execCtxs = append(f.execCtxs, ctx)
@@ -60,9 +71,33 @@ func (f *fakeStreamer) Exec(ctx context.Context, ns, pod string, o kube.ExecOpti
 			f.mu.Unlock()
 		}
 	}()
-	sc := bufio.NewScanner(o.Stdin)
-	for sc.Scan() {
-		line := sc.Text()
+	br := bufio.NewReader(o.Stdin)
+	var typed []byte
+	for {
+		b, err := br.ReadByte()
+		if err != nil {
+			break
+		}
+		f.mu.Lock()
+		f.input = append(f.input, b)
+		deaf := f.ignoreHup
+		f.mu.Unlock()
+		switch b {
+		case 0x03, 0x15:
+			typed = typed[:0]
+			continue
+		case 0x04:
+			if len(typed) == 0 && !deaf {
+				return 0, nil
+			}
+			continue
+		case '\n':
+		default:
+			typed = append(typed, b)
+			continue
+		}
+		line := string(typed)
+		typed = typed[:0]
 		switch {
 		case strings.HasPrefix(line, "echo "):
 			if _, err := io.WriteString(o.Stdout, strings.TrimPrefix(line, "echo ")+"\r\n"); err != nil {
@@ -539,8 +574,9 @@ func TestExecIdleTimeout(t *testing.T) {
 	if f.T != "err" || f.ID != "i" || f.Code != 408 || f.Reason != "idle_timeout" {
 		t.Fatalf("got %+v", f)
 	}
-	time.Sleep(50 * time.Millisecond)
-	if evs := aud.events(); len(evs) != 2 || evs[1].Outcome != "idle_timeout" {
+	// Recorded once the hung-up shell has ended.
+	waitUntil(t, "exec.end", func() bool { return len(aud.events()) == 2 })
+	if evs := aud.events(); evs[1].Outcome != "idle_timeout" || evs[1].Reason != "idle_timeout" {
 		t.Fatalf("audit %+v", evs)
 	}
 }

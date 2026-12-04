@@ -1,4 +1,4 @@
-// :users — account and group administration for members of k9w:admin (local mode). A k9s-style
+// :users — account and group administration for members of k9w:admin or k9w:app-admin (local mode). A k9s-style
 // table: by default a tree, Group -> users (v toggles the flat list of accounts); every change
 // is a key (or a header hint, or a button) that opens a dialog. Changes need a recent two-factor
 // step-up, asked for by withStepUp. The table is re-read every few seconds, so changes made
@@ -6,7 +6,9 @@
 
 import { batch, createEffect, createMemo, createSignal, onCleanup, Show, type JSX } from "solid-js";
 import {
+  ADMIN_GROUP,
   ApiError,
+  CLUSTER_ADMIN_ONLY,
   createGroup,
   createUser,
   deleteGroup,
@@ -18,15 +20,19 @@ import {
   listGroups,
   listUsers,
   patchUser,
+  signInStatus,
+  type EnrollLink,
   userOp,
+  waitText,
   type AdminCluster,
   type AdminGroup,
   type AdminUser,
+  type SignInStatus,
 } from "../api";
 import { groupReachSummary, reachSummary } from "../access";
 import { isGroupAction, MANAGED_GROUPS_TEXT } from "../adminSettings";
 import { withStepUp } from "../auth/stepup";
-import { PasswordShownDialog, UserDialog } from "../components/AccountDialogs";
+import { EnrollLinkDialog, UserDialog } from "../components/AccountDialogs";
 import { RowActions, type BarItem } from "../components/AdminBar";
 import { ConfirmDialog } from "../components/Dialogs";
 import { GroupDialog, MembersDialog } from "../components/GroupDialogs";
@@ -41,20 +47,53 @@ import { hasSecondFactor, userStatus } from "./userStatus";
 export { userStatus };
 
 const REFRESH_MS = 5000;
+/** A new group gets a custom access row, which can grant cluster-admin rights. */
+const GROUP_CREATE_ADMIN_ONLY = "only members of k9w:admin can create a group (it gets a custom access row)";
 
 /** The route resource of the view: /ns/_/users. */
 export const USERS_RES = "users";
 
 export const USERS_COLS: Col[] = ["NAME", "GROUPS", "2FA", "RECOVERY CODES", "STATUS"].map((name) => ({ name, priority: 0 }));
 
-/** Table rows; the row name is the username, the cell marks the caller's own account (*). */
-export function userRows(us: readonly AdminUser[]): Row[] {
+/** Table rows; the row name is the username, the cell marks the caller's own account (*). waiting names the accounts with a sign-in wait. */
+export function userRows(us: readonly AdminUser[], waiting?: ReadonlySet<string>): Row[] {
   return us.map((u) => ({
     uid: u.username,
     ns: "",
     name: u.username,
-    cells: [u.self ? `${u.username}(*)` : u.username, u.groups.join(","), hasSecondFactor(u) ? "enrolled" : "not set up", u.recoveryCodes, userStatus(u)],
+    cells: [
+      u.self ? `${u.username}(*)` : u.username,
+      u.groups.join(","),
+      hasSecondFactor(u) ? "enrolled" : "not set up",
+      u.recoveryCodes,
+      userStatus(u) + (waiting?.has(u.username) ? ", sign-in wait" : ""),
+    ],
   }));
+}
+
+/** The line of the bar about sign-in waits: who waits and why, the untrusted proxy; "" when all is well. */
+export function signInLine(s: SignInStatus | null, now = Date.now()): string {
+  if (!s) return "";
+  const left = (t?: string) => (t ? waitText(Math.max(1, Math.ceil((Date.parse(t) - now) / 1000))) : "");
+  const parts = s.delayed.map((d) => {
+    const why: string[] = [];
+    if (d.addresses > 0) why.push(d.addresses === 1 ? "1 address" : `${d.addresses} addresses`);
+    if (d.devices > 0) why.push(d.devices === 1 ? "1 known device" : `${d.devices} known devices`);
+    if (d.overCap) why.push(`over ${s.cap} failures per ${s.capPer === "1h0m0s" ? "hour" : s.capPer}: new devices wait ${left(d.capUntil)}`);
+    else if (d.until) why.push(`${left(d.until)} left`);
+    return `${d.username} (${why.join(", ")})`;
+  });
+  if (s.unknownNames > 0) parts.push(s.unknownNames === 1 ? "1 name that is not an account" : `${s.unknownNames} names that are not accounts`);
+  return parts.length ? `Sign-in waits: ${parts.join("; ")}. u clears the waits of the account under the cursor.` : "";
+}
+
+/** The line about passkeys that stopped working because k9w's host name changed; "" when none did. */
+export function passkeyHostLine(s: SignInStatus | null): string {
+  const p = s?.passkeys;
+  if (!p || p.orphaned === 0) return "";
+  const stranded = p.stranded ?? [];
+  const who = stranded.length ? ` No second factor left, reset two-factor (t): ${stranded.join(", ")}.` : "";
+  return `${p.orphaned} passkey${p.orphaned === 1 ? "" : "s"} made for another host name cannot be used at ${p.rpId || "this address"}.${who}`;
 }
 
 type Dlg =
@@ -63,7 +102,7 @@ type Dlg =
   | { k: "group" }
   | { k: "members"; g: AdminGroup }
   | { k: "confirm"; title: string; message: JSX.Element; label: string; danger?: boolean; typeName?: string; run: () => Promise<void> }
-  | { k: "password"; user: string; password: string; created: boolean };
+  | { k: "link"; user: string; link: EnrollLink; created: boolean };
 
 /** The row under the cursor: a user (with its group in the tree) or a group. */
 interface Cur {
@@ -76,7 +115,7 @@ function adminError(what: string, e: unknown): string {
   if (e instanceof ApiError) {
     if (e.code === "groups_managed") return `${what}: ${MANAGED_GROUPS_TEXT}`;
     if (e.code === "stepup_required") return `${what}: cancelled, it needs a two-factor verification`;
-    if (e.code === "admin_required") return `${what}: only members of k9w:admin can manage accounts`;
+    if (e.code === "admin_required") return `${what}: only members of k9w:admin or k9w:app-admin can manage accounts`;
     if (e.code === "self_change") return `${what}: not on your own account (ask another admin; :passwd changes your password)`;
     if (e.code === "last_group") return `${what}: that would leave the user in no group; add them to another group first`;
     return `${what}: ${e.message}`;
@@ -94,9 +133,12 @@ export function UsersView(): JSX.Element {
   const env = useEnv();
   const m = createTableModel();
   onCleanup(() => m.dispose());
-  const [err, setErr] = createSignal<string | null>(isAdmin(env.me) ? null : "account administration is for members of k9w:admin, in local mode");
+  const [err, setErr] = createSignal<string | null>(isAdmin(env.me) ? null : "account administration is for members of k9w:admin or k9w:app-admin, in local mode");
   const [users, setUsers] = createSignal<AdminUser[]>([]);
   const [groups, setGroups] = createSignal<string[]>([]);
+  /** Groups only a k9w:admin may give or change; empty for a k9w:admin. */
+  const [lockedGroups, setLockedGroups] = createSignal<string[]>([]);
+  const anyLocked = () => lockedGroups().length > 0 || users().some((u) => u.locked);
   /** The clusters with their access tables, for the read-only "reach" line; empty when they could not be read. */
   const [clusters, setClusters] = createSignal<AdminCluster[]>([]);
   /** The groups with members and bindings; null when they could not be read (then the flat list shows). */
@@ -105,6 +147,9 @@ export function UsersView(): JSX.Element {
   /** Collapsed groups, kept while the view lives; every group starts expanded. */
   const [collapsed, setCollapsed] = createSignal<ReadonlySet<string>>(new Set());
   const [dlg, setDlg] = createSignal<Dlg | null>(null);
+  /** The sign-in waits; null when they could not be read. */
+  const [signin, setSignin] = createSignal<SignInStatus | null>(null);
+  const waiting = createMemo(() => new Set((signin()?.delayed ?? []).map((d) => d.username)));
   let alive = true;
   let inflight = false;
   let reread = false;
@@ -150,7 +195,7 @@ export function UsersView(): JSX.Element {
       m.apply({ id: "", t: "rows", rows: treeRows(treeData()) });
     } else {
       m.apply({ id: "", t: "cols", cols: USERS_COLS });
-      m.apply({ id: "", t: "rows", rows: userRows(users()) });
+      m.apply({ id: "", t: "rows", rows: userRows(users(), waiting()) });
     }
     if (uid === undefined && user === undefined) return;
     const t = byUid();
@@ -175,12 +220,23 @@ export function UsersView(): JSX.Element {
       : listGroups({ background }).then((r) => ({ groups: r.groups }), (e: unknown) => ({ error: errorText(e) }));
     // Only for the reach line: a failure leaves it empty, it is not an error of this view.
     listAdminClusters({ background }).then((r) => alive && setClusters(r.clusters), () => {});
+    // The sign-in waits, for the bar and the STATUS column; a failure leaves them out.
+    signInStatus({ background }).then(
+      (r) => {
+        if (!alive) return;
+        setSignin(r);
+        // While the accounts are read, their rebuild shows the waits (and keeps the cursor target).
+        if (!first && !inflight) rebuild();
+      },
+      () => alive && setSignin(null),
+    );
     Promise.all([listUsers({ background }), readGroups])
       .then(([r, g]) => {
         if (!alive) return;
         batch(() => {
           setUsers(r.users);
           setGroups(r.groups);
+          setLockedGroups(r.lockedGroups ?? []);
           setGlist("groups" in g ? g.groups : null);
         });
         rebuild();
@@ -238,6 +294,10 @@ export function UsersView(): JSX.Element {
       env.flash(`${what}: not on your own account (ask another admin; :passwd changes your password)`, "warn");
       return undefined;
     }
+    if (c.user.locked) {
+      env.flash(`${what}: ${c.user.username}: ${CLUSTER_ADMIN_ONLY}`, "warn");
+      return undefined;
+    }
     return c.user;
   }
 
@@ -280,7 +340,8 @@ export function UsersView(): JSX.Element {
     switch (b.action) {
       case "userAdd": {
         const here = cur()?.group?.name;
-        const initial = here && groups().includes(here) ? [here] : ["k9w:viewer"].filter((x) => groups().includes(x));
+        const usable = (x: string) => groups().includes(x) && !lockedGroups().includes(x);
+        const initial = here && usable(here) ? [here] : ["k9w:viewer"].filter(usable);
         return setDlg({ k: "add", initial });
       }
       case "select": {
@@ -304,10 +365,12 @@ export function UsersView(): JSX.Element {
         return setOpen(c.group, b.action === "expand", !c.user);
       }
       case "groupAdd":
+        if (!env.me.groups.includes(ADMIN_GROUP)) return env.flash(`new group: ${GROUP_CREATE_ADMIN_ONLY}`, "warn");
         return setDlg({ k: "group" });
       case "groupMembers":
-        if ((g = groupHere("add members"))) setDlg({ k: "members", g });
-        return;
+        if (!(g = groupHere("add members"))) return;
+        if (lockedGroups().includes(g.name)) return env.flash(`add members: ${g.name}: ${CLUSTER_ADMIN_ONLY}`, "warn");
+        return setDlg({ k: "members", g });
       case "memberRemove": {
         if (!tree()) return env.flash("remove from group: this is the flat list; press v for the groups tree", "warn");
         const c = cur();
@@ -330,6 +393,7 @@ export function UsersView(): JSX.Element {
         if (!(g = groupHere("delete group"))) return;
         const name = g.name;
         if (g.builtin) return env.flash(`delete group: ${name} is built into k9w and stays`, "warn");
+        if (lockedGroups().includes(name)) return env.flash(`delete group: ${name}: ${CLUSTER_ADMIN_ONLY}`, "warn");
         if (g.members.length > 0) {
           return env.flash(`delete group: ${name} still has ${g.members.length} member${g.members.length === 1 ? "" : "s"} (${g.members.join(", ")}); remove them first (-)`, "warn");
         }
@@ -370,14 +434,15 @@ export function UsersView(): JSX.Element {
           label: "Reset",
           message: (
             <p>
-              Make a new one-time password for <b>{u.username}</b>? The old one stops working and their sessions end. Two-factor sign-in stays as it is.
+              Make a one-time link with which <b>{u.username}</b> chooses a new password? The old password stops working and their sessions end. Two-factor
+              sign-in stays as it is.
             </p>
           ),
           run: async () => {
             const name = u!.username;
             try {
               const r = await withStepUp(() => userOp(name, "reset-password"));
-              if (r.password) setDlg({ k: "password", user: name, password: r.password, created: false });
+              if (r.enroll) setDlg({ k: "link", user: name, link: r.enroll, created: false });
             } catch (e) {
               env.flash(adminError("reset password", e), "err");
             }
@@ -409,6 +474,19 @@ export function UsersView(): JSX.Element {
             </p>
           ),
           run: () => change("end sessions", () => userOp(u!.username, "revoke-sessions"), `${u!.username} signed out everywhere`),
+        });
+      case "userUnlock":
+        if (!(u = target("clear sign-in waits"))) return;
+        return confirm({
+          title: "Clear sign-in waits",
+          label: "Clear",
+          message: (
+            <p>
+              Let <b>{u.username}</b> sign in again at once, from every address and device? Do this when you know the failed sign-ins were theirs. If
+              someone else is guessing the password, the waits start again.
+            </p>
+          ),
+          run: () => change("clear sign-in waits", () => userOp(u!.username, "unlock"), `${u!.username}: sign-in waits cleared`),
         });
       case "userDelete":
         if (!(u = target("delete"))) return;
@@ -444,26 +522,30 @@ export function UsersView(): JSX.Element {
     if (user) {
       // Nothing is allowed on your own account: the server refuses it, so no buttons.
       if (user.self) return [];
-      return [
+      const items: BarItem[] = [
         { key: "e", label: "groups", title: "Edit groups (e)", onClick: go("userGroups") },
         { key: "p", label: "passwd", title: "Reset password (p)", onClick: go("userPassword") },
         { key: "t", label: "2fa", title: "Reset 2FA (t)", onClick: go("userReset2fa") },
         { key: "x", label: "signout", title: "End sessions (x)", onClick: go("userRevoke") },
+        { key: "u", label: "unlock", title: "Clear sign-in waits (u)", hidden: !waiting().has(user.username), onClick: go("userUnlock") },
         { key: "s", label: user.disabled ? "enable" : "disable", title: `${user.disabled ? "Enable" : "Disable"} (s)`, onClick: go("userToggle") },
         { key: "-", label: "remove", title: "Remove from this group (-)", hidden: !t, onClick: go("memberRemove"), danger: true },
         { key: "^d", label: "delete", title: "Delete the account (ctrl-d)", onClick: go("userDelete"), danger: true },
       ];
+      // Shown, but off, with the reason: the server refuses each of them.
+      return user.locked ? items.map((i) => ({ ...i, disabled: true, title: CLUSTER_ADMIN_ONLY })) : items;
     }
     if (!t || t.kind !== "group") return [];
     const g = t.group;
+    const off = lockedGroups().includes(g.name);
     return [
-      { key: "m", label: "add member", title: "Add members to the group (m)", onClick: go("groupMembers") },
+      { key: "m", label: "add member", title: off ? CLUSTER_ADMIN_ONLY : "Add members to the group (m)", disabled: off, onClick: go("groupMembers") },
       {
         key: "D",
         label: "delete",
-        title: g.members.length > 0 ? `${g.name} still has members: remove them first` : "Delete the group (D)",
+        title: off ? CLUSTER_ADMIN_ONLY : g.members.length > 0 ? `${g.name} still has members: remove them first` : "Delete the group (D)",
         hidden: !!g.builtin,
-        disabled: g.members.length > 0,
+        disabled: off || g.members.length > 0,
         danger: true,
         onClick: go("groupDelete"),
       },
@@ -498,6 +580,33 @@ export function UsersView(): JSX.Element {
         bar={
           <>
             <p class="set-keyhint">? keys</p>
+            <Show when={signin()?.untrustedProxy}>
+              {(p) => (
+                <div class="us-warn" role="alert">
+                  <b>Untrusted proxy:</b> {p().peer} sends X-Forwarded-For or Forwarded but is not in trusted-proxies, so every client behind it shares one
+                  address. Add it to trusted-proxies (:settings); until then its limit per address is relaxed.
+                </div>
+              )}
+            </Show>
+            <Show when={signInLine(signin())}>
+              {(t) => (
+                <div class="us-warn" role="status" aria-label="Sign-in waits">
+                  {t()}
+                </div>
+              )}
+            </Show>
+            <Show when={passkeyHostLine(signin())}>
+              {(t) => (
+                <div class="us-warn" role="status" aria-label="Passkeys of another host name">
+                  {t()}
+                </div>
+              )}
+            </Show>
+            <Show when={anyLocked()}>
+              <div class="us-reach" role="note" aria-label="Cluster administrators">
+                <b>k9w:admin only:</b> accounts and groups with cluster-admin rights ({lockedGroups().join(", ")}) are read-only for you.
+              </div>
+            </Show>
             <Show when={reachLine()}>
               {(t) => (
                 <div class="us-reach" role="status" aria-label="Clusters reached">
@@ -515,16 +624,16 @@ export function UsersView(): JSX.Element {
           d.k === "add" ? (
             <UserDialog
               groups={groups()}
+              locked={lockedGroups()}
               initial={d.initial}
               existing={users().map((u) => u.username)}
               onCancel={close}
-              onSave={(name, gs, typed) => {
+              onSave={(name, gs) => {
                 setDlg(null);
                 void (async () => {
                   try {
-                    const r = await withStepUp(() => createUser(name, gs, typed));
-                    if (r.password) setDlg({ k: "password", user: name, password: r.password, created: true });
-                    else env.flash(`${name} created with the password you typed; they must change it at the first sign-in`);
+                    const r = await withStepUp(() => createUser(name, gs));
+                    setDlg({ k: "link", user: name, link: r.enroll, created: true });
                   } catch (e) {
                     env.flash(adminError("add user", e), "err");
                     focusGrid();
@@ -537,6 +646,7 @@ export function UsersView(): JSX.Element {
             <UserDialog
               name={d.u.username}
               groups={groups()}
+              locked={lockedGroups()}
               initial={d.u.groups}
               existing={[]}
               onCancel={close}
@@ -586,7 +696,7 @@ export function UsersView(): JSX.Element {
               }}
             />
           ) : (
-            <PasswordShownDialog user={d.user} password={d.password} created={d.created} onClose={close} />
+            <EnrollLinkDialog user={d.user} url={d.link.url} expiresAt={d.link.expiresAt} created={d.created} onClose={close} />
           )
         }
       </Show>

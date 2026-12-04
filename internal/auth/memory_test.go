@@ -7,7 +7,7 @@ import (
 
 // With the production parameters each argon2 run allocates 64 MiB. The work
 // area must be collected before the next run, or two are resident and the
-// process does not fit the 128 MiB pod limit.
+// process does not fit the chart's 192 MiB pod limit.
 func TestArgon2WorkAreaCollected(t *testing.T) {
 	if testing.Short() {
 		t.Skip("allocates 64 MiB")

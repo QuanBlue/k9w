@@ -1,0 +1,251 @@
+package ws
+
+// How a stream ends: why, the hang-up of a shell, its limits and the end of
+// everything on a connection whose session is over.
+
+import (
+	"net/http"
+	"time"
+)
+
+// Why a stream was ended by the server or its connection. They are the "end="
+// of the audit records.
+const (
+	endClosed       = "closed"       // the client closed or replaced it
+	endDisconnected = "disconnected" // the socket went away, or the server stops
+	endIdle         = "idle_timeout"
+	endLifetime     = "max_lifetime"
+	endAccess       = "access_removed"
+	endUnverified   = "access_unverified"
+	endSession      = "session_ended"
+	endCluster      = "cluster_removed"
+	endStalled      = "input_stalled"
+	endExited       = "exited"
+	endError        = "error"
+)
+
+const (
+	defaultExecLifetime = 4 * time.Hour
+	defaultMaxUserExec  = 8
+	// defaultHangupWait is how long a shell gets to end after it was hung up,
+	// before its connection to the API server is cut.
+	defaultHangupWait = 1500 * time.Millisecond
+	// maxStdinFrame bounds the input in one frame. The page splits a paste
+	// into smaller frames (web/src/ws/client.ts).
+	maxStdinFrame = 32 << 10
+)
+
+// mark records why st ends; the first reason stays.
+func (st *ioStream) mark(reason string) { st.why.CompareAndSwap(nil, &reason) }
+
+func (st *ioStream) reason() string {
+	if p := st.why.Load(); p != nil {
+		return *p
+	}
+	return ""
+}
+
+// stop ends st for a reason. A shell is hung up (hangUp).
+func (st *ioStream) stop(reason string) {
+	st.mark(reason)
+	st.cancel()
+}
+
+// expire ends a live stream and tells the client why, in one step: the frame
+// is queued while the stream is still the one of its id, and nothing is sent
+// for it afterwards.
+func (c *conn) expire(st *ioStream, reason string, code int, message string) {
+	c.mu.Lock()
+	if c.streams[st.id] != st {
+		c.mu.Unlock()
+		return
+	}
+	st.mark(reason)
+	delete(c.streams, st.id)
+	c.enqueue(errReasonFrame(st.id, code, reason, message))
+	c.mu.Unlock()
+	st.cancel()
+}
+
+// endAll ends every subscription and stream of the connection, without frames:
+// the socket is about to be closed. After it, input that is still on its way
+// reaches no shell.
+func (c *conn) endAll(reason string) {
+	c.mu.Lock()
+	subs, streams := c.subs, c.streams
+	c.subs = map[string]*Sub{}
+	c.streams = map[string]*ioStream{}
+	for _, st := range streams {
+		st.mark(reason)
+	}
+	c.mu.Unlock()
+	for _, s := range subs {
+		c.hub.Unsubscribe(s)
+	}
+	for _, st := range streams {
+		st.cancel()
+	}
+}
+
+// Closing the connection of an exec does not end the process: the kubelet's
+// runtime leaves the shell running in the container. So a shell that is closed
+// is first hung up through its terminal: Ctrl-C interrupts what runs in the
+// foreground, then Ctrl-U (clear the line) and Ctrl-D (end of input) make the
+// shell, or a program reading its input, exit. They are repeated for nested
+// shells until the process ends or the wait is over. A full-screen program that
+// ignores both is left behind (docs/security.md).
+func (st *ioStream) hangUp(wait time.Duration, done <-chan struct{}) {
+	select {
+	case <-done:
+		return
+	case <-st.ctx.Done():
+	}
+	defer st.kill()
+	if !st.up.Load() {
+		return // never connected: there is nothing to hang up
+	}
+	deadline := time.NewTimer(wait)
+	defer deadline.Stop()
+	gap := time.NewTicker(max(wait/10, time.Millisecond))
+	defer gap.Stop()
+	steps := [][]byte{{0x03}, {0x15, 0x04}, {0x04}}
+	for i := 0; ; i++ {
+		select {
+		case st.hang <- steps[i%len(steps)]:
+		case <-done:
+			return
+		case <-deadline.C:
+			return
+		}
+		select {
+		case <-gap.C:
+		case <-done:
+			return
+		case <-deadline.C:
+			return
+		}
+	}
+}
+
+func (c *conn) hangupWait() time.Duration {
+	if c.h != nil && c.h.hangupWait > 0 {
+		return c.h.hangupWait
+	}
+	return defaultHangupWait
+}
+
+func (c *conn) execLifetime() time.Duration {
+	if c.h != nil && c.h.ExecMaxLifetime > 0 {
+		return c.h.ExecMaxLifetime
+	}
+	return defaultExecLifetime
+}
+
+// watchShell ends a shell that gets no input for the idle timeout, or that has
+// been open for the maximum lifetime.
+func (c *conn) watchShell(st *ioStream) {
+	idle, life := c.execIdle(), c.execLifetime()
+	tick := min(max(idle/10, 10*time.Millisecond), 30*time.Second)
+	t := time.NewTicker(tick)
+	defer t.Stop()
+	end := time.NewTimer(life)
+	defer end.Stop()
+	for {
+		select {
+		case <-st.ctx.Done():
+			return
+		case <-end.C:
+			c.expire(st, endLifetime, http.StatusRequestTimeout, "shell closed: it reached the maximum lifetime of "+life.String())
+			return
+		case <-t.C:
+			if time.Since(time.Unix(0, st.lastInput.Load())) > idle {
+				c.expire(st, endIdle, http.StatusRequestTimeout, "shell closed after inactivity")
+				return
+			}
+		}
+	}
+}
+
+// takeShell counts one more shell of user, unless the user has the maximum
+// already. The returned function gives the slot back.
+func (h *Handler) takeShell(user string) (func(), bool) {
+	limit := h.MaxExecPerUser
+	if limit <= 0 {
+		limit = defaultMaxUserExec
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.shells[user] >= limit {
+		return nil, false
+	}
+	if h.shells == nil {
+		h.shells = map[string]int{}
+	}
+	h.shells[user]++
+	return func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if h.shells[user]--; h.shells[user] <= 0 {
+			delete(h.shells, user)
+		}
+	}, true
+}
+
+// logAuditEvery is how often the same log read of the same user is recorded.
+const logAuditEvery = time.Minute
+
+// auditedLog reports whether a log read with this key is to be recorded: not if
+// it was within logAuditEvery (a view that reconnects, a repeated key press).
+func (h *Handler) auditedLog(key string, now time.Time) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if t, ok := h.logSeen[key]; ok && now.Sub(t) < logAuditEvery {
+		return false
+	}
+	if h.logSeen == nil {
+		h.logSeen = map[string]time.Time{}
+	}
+	if len(h.logSeen) >= 4096 {
+		for k, t := range h.logSeen {
+			if now.Sub(t) >= logAuditEvery {
+				delete(h.logSeen, k)
+			}
+		}
+		if len(h.logSeen) >= 4096 {
+			// Too many distinct reads to remember: record them all.
+			return true
+		}
+	}
+	h.logSeen[key] = now
+	return true
+}
+
+// openConns returns the open sockets that match.
+func (h *Handler) openConns(match func(*conn) bool) []*conn {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var cs []*conn
+	for c := range h.conns {
+		if match(c) {
+			cs = append(cs, c)
+		}
+	}
+	return cs
+}
+
+// RecheckUser re-checks the sessions of the user's open sockets now, instead of
+// at their next periodic check, and closes the ones that are no longer valid:
+// after a logout, a password change or a deleted passkey.
+func (h *Handler) RecheckUser(username string) {
+	for _, c := range h.openConns(func(c *conn) bool { return c.id.Username == username }) {
+		go c.stillValid() // closing waits for the client's reply
+	}
+}
+
+// RecheckAll is RecheckUser for every open socket: an administrator changed
+// accounts or groups.
+func (h *Handler) RecheckAll() {
+	for _, c := range h.openConns(func(*conn) bool { return true }) {
+		go c.stillValid()
+	}
+}

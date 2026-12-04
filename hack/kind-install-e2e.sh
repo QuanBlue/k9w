@@ -207,7 +207,7 @@ reset_ns() { # ns
 }
 
 add_user() { # ns, name, group
-  printf '%s\n' "$password" | k -n "$1" exec -i deploy/k9w -- k9w user add "$2" --group "$3"
+  printf '%s\n' "$password" | k -n "$1" exec -i deploy/k9w -- k9w user add "$2" --group "$3" --password
 }
 
 # Checks on one client summary: ns label, file, expected login step.
@@ -277,6 +277,36 @@ netpol_checks() { # ns
     wget -q -T 4 -O /dev/null "$svc"
 }
 
+# The accounts in k9w-users, read from the Secret itself.
+state_users() { k -n "$1" get secret k9w-users -o go-template='{{range $k, $v := .data}}{{$k}} {{end}}'; }
+has_user() { state_users "$1" | grep -qw e2e-viewer; }
+refused() { # command...: the state guard's refusal
+  local out
+  out="$("$@" 2>&1)" && return 1
+  grep -q 'refused: ' <<<"$out"
+}
+
+# No forced Helm operation and no replace may erase the state Secrets.
+state_checks() { # ns, url
+  local ns="$1" url="$2"
+  echo "-- forced upgrade, forced rollback and replace keep the accounts"
+  check "root: the release lists no state Secret" sh -c "! helm -n $ns get manifest k9w | grep -q '^kind: Secret$'"
+  install "$ns" k9w "$url" --force --set logLevel=info && has_user "$ns" &&
+    pass "root: helm upgrade --force keeps the accounts" || fail "root: helm upgrade --force"
+  helm -n "$ns" rollback k9w 1 --force --wait --timeout 3m >/dev/null && has_user "$ns" &&
+    pass "root: helm rollback --force keeps the accounts" || fail "root: helm rollback --force"
+  printf 'apiVersion: v1
+kind: Secret
+metadata: {name: k9w-users, namespace: %s}
+type: Opaque
+' "$ns" >"$work/empty-users.yaml"
+  check "root: the state guard refuses kubectl replace" refused k replace -f "$work/empty-users.yaml"
+  check "root: the state guard refuses kubectl replace --force" refused k replace --force -f "$work/empty-users.yaml"
+  check "root: the state guard refuses a delete" refused k -n "$ns" delete secret k9w-users
+  check "root: k9w-users still holds the account" has_user "$ns"
+  wait_route "$url" || true
+}
+
 phase_root() {
   local ns=k9w url=https://k9w.test f
   echo "== phase root: $url (Helm)"
@@ -304,7 +334,7 @@ phase_root() {
   memory_report "$ns" "after login"
 
   # A login hash and a CLI hash at the same moment (the memory limit case).
-  printf '%s\n' "$password" | k -n "$ns" exec -i deploy/k9w -- k9w user add e2e-mem --group k9w:viewer >/dev/null 2>&1 &
+  printf '%s\n' "$password" | k -n "$ns" exec -i deploy/k9w -- k9w user add e2e-mem --group k9w:viewer --password >/dev/null 2>&1 &
   local bg=$!
   client "$work/root-mem.json" -url "$url" -user e2e-viewer -totp-secret-file "$work/totp-root" || true
   wait "$bg" || true
@@ -318,6 +348,8 @@ phase_root() {
   f="$work/root-2.json"
   client "$f" -url "$url" -user e2e-viewer -totp-secret-file "$work/totp-root" || true
   client_checks "root after upgrade" "$f" totp
+
+  state_checks "$ns" "$url"
 
   if [ "$supports_write" = 1 ]; then
     echo "-- readOnly=false: RBAC decides for the viewer"

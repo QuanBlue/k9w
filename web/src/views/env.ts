@@ -58,6 +58,8 @@ export interface Env {
   recallCursor(path: string): { ns: string; name: string } | undefined;
   /** Cluster CPU/MEM samples, oldest first (the header's history); the Pulses tiles draw it. */
   usageHistory(): readonly Usage[];
+  /** The namespace of the view, when the cluster's list of namespaces does not have it. */
+  missingNs?(): string | undefined;
 }
 
 export const EnvCtx = createContext<Env>();

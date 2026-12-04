@@ -3,7 +3,7 @@
 // needs a step-up after a recovery-code login and then succeeds.
 import { execFileSync } from "node:child_process";
 import { expect, test } from "@playwright/test";
-import { api, BASE, command, enroll, expectClean, kubectl, kubectlApply, loaded, nextTotp, NS, row, rows, selectRow, serverLog, SHOTS, setYaml, signIn, signOut, title, trackCsp, watch, xshot } from "./lib.mjs";
+import { api, BASE, command, enroll, expectClean, filter, kubectl, kubectlApply, loaded, nextTotp, NS, row, rows, selectRow, serverLog, SHOTS, setYaml, signIn, signOut, title, trackCsp, watch, xshot } from "./lib.mjs";
 
 test.describe.configure({ mode: "serial" });
 
@@ -60,14 +60,18 @@ test("viewer: enrollment, then every write is sent and refused by RBAC with the 
   await enroll(page, viewer);
   await expect(title(page)).toContainText(`(${NS})`);
   await command(page, "theme k9s");
-  await expect(page.locator(".info")).toContainText(/\[RW\]/);
+  // A viewer: read-only in the header, and no write hints (the keys still work, and are refused).
+  await expect(page.locator(".info")).toContainText(/\[RO\]/);
   await goList("configmaps");
+  await expect(page.locator(".menu .ml").filter({ hasText: /^(Edit|Delete)$/ })).toHaveCount(0);
 
   // Edit: the editor opens (get is allowed), the apply is refused.
   await selectRow(page, "lw-edit");
   await page.keyboard.press("e");
   await expect(page.locator(".editor-host .cm-editor")).toBeVisible();
-  await setYaml(page, `apiVersion: v1\nkind: ConfigMap\nmetadata: {name: lw-edit, namespace: ${NS}}\ndata: {mode: viewer}\n`);
+  // The live object, so that the save carries its resourceVersion.
+  const live = (await api(page, "GET", `/api/object/_/v1/configmaps/${NS}/lw-edit?format=yaml`)).body.yaml;
+  await setYaml(page, live.replace("mode: original", "mode: viewer"));
   await page.keyboard.press("Control+s");
   await expect(page.locator(".banner.err")).toContainText(/apply refused by Kubernetes \(403\)/);
   await expect(page.locator(".banner.err")).toContainText(/forbidden/);
@@ -144,6 +148,31 @@ test("viewer: enrollment, then every write is sent and refused by RBAC with the 
 const OPS = "k9w-e2e-ops"; // fixtures.yaml
 const nodeName = () => kubectl("get", "nodes", "-o", "jsonpath={.items[0].metadata.name}").trim();
 const unschedulable = (node) => getJson("get", "node", node).spec.unschedulable === true;
+
+test("viewer: a bulk delete is refused row by row, each audited", async () => {
+  await page.goto(`${BASE}/ns/${NS}/configmaps`);
+  await signIn(page, viewer);
+  await expect(page.locator(".auth-title")).toHaveText("Two-factor verification");
+  await page.fill("#totp-code", await nextTotp(viewer.secret));
+  await loaded(page);
+  await filter(page, "lw-");
+  await expect(rows(page)).toHaveCount(2);
+  const denied = () => serverLog().split("\n").filter((l) => l.includes(`"user":"${viewer.name}"`) && l.includes('"action":"delete"') && l.includes('"outcome":"denied"')).length;
+  const before = denied();
+  await page.keyboard.press("Control+a");
+  await page.keyboard.press("Control+d");
+  await expect(dialog()).toContainText("Delete 2 configmaps");
+  await page.keyboard.type("2");
+  await page.keyboard.press("Enter");
+  await expect(dialog()).toContainText("0 of 2 deleted, 2 failed");
+  await expect(dialog().locator("li.bulk-failed").first()).toContainText(/refused by Kubernetes \(403\)/);
+  await page.keyboard.press("Escape");
+  // The refused rows stay marked.
+  await expect(title(page)).toContainText("<2 marked>");
+  expect(denied() - before).toBe(2);
+  expect(kubectl("-n", NS, "get", "cm", "lw-delete", "lw-edit", "-o", "name")).toContain("configmap/lw-delete");
+  await signOut(page);
+});
 
 test("viewer: node, image, CronJob and rollback writes are refused by RBAC; the rollout history is readable", async () => {
   test.setTimeout(120_000);
@@ -318,6 +347,37 @@ const accessShot = async (p, name) => {
   await p.evaluate(() => (document.documentElement.dataset.theme = "k9s"));
 };
 
+test("admin: a bulk delete asks for one step-up over its dialog, then writes every row", async () => {
+  test.setTimeout(120_000);
+  kubectlApply(["lw-bulk-1", "lw-bulk-2", "lw-bulk-3"].map((n) => `apiVersion: v1\nkind: ConfigMap\nmetadata: {name: ${n}, namespace: ${NS}}`).join("\n---\n"));
+  await page.goto(`${BASE}/ns/${NS}/configmaps`);
+  await signIn(page, admin);
+  await expect(page.locator(".auth-title")).toHaveText("Two-factor verification");
+  // A recovery code is no step-up.
+  await page.getByRole("button", { name: "Use a recovery code" }).click();
+  await page.fill("#totp-recovery", admin.recovery[1]);
+  await page.press("#totp-recovery", "Enter");
+  await loaded(page);
+  await filter(page, "lw-bulk-");
+  await expect(rows(page)).toHaveCount(3);
+  await page.keyboard.press("Control+a");
+  await page.keyboard.press("Control+d");
+  await page.keyboard.type("3");
+  await page.keyboard.press("Enter");
+  const su = page.getByRole("dialog").filter({ hasText: "Verify it's you" });
+  await expect(su).toBeVisible();
+  // The last digit submits the code.
+  await page.fill("#stepup-code", await nextTotp(admin.secret));
+  await expect(dialog()).toContainText("3 of 3 deleted");
+  await expect(su).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(rows(page)).toHaveCount(0);
+  for (const n of ["lw-bulk-1", "lw-bulk-2", "lw-bulk-3"]) {
+    expect(serverLog()).toMatch(new RegExp(`"user":"${admin.name}"[^\\n]*"action":"delete"[^\\n]*"name":"${n}"[^\\n]*"outcome":"success"`));
+  }
+  await signOut(page);
+});
+
 test("access table: a viewer in one namespace sees and does only that, an editor writes there, a removed user is refused", async ({ browser }) => {
   test.setTimeout(300_000);
   kubectl("-n", NS, "delete", "configmap", "lw-delete", "lw-delete2", "--ignore-not-found");
@@ -331,7 +391,6 @@ test("access table: a viewer in one namespace sees and does only that, an editor
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     return r.body.cluster;
   };
-  const accessRow = (i) => page.locator(".ac-row:not(.ac-head):not(.ac-fixed)").nth(i);
 
   try {
     // The admin opens the table of the primary cluster: what the old allowlist gave is there.
@@ -349,8 +408,11 @@ test("access table: a viewer in one namespace sees and does only that, an editor
     await expect(rows(page).first().getByRole("button", { name: "access", exact: true })).toBeVisible();
     await page.keyboard.press("x");
     await expect(dlg()).toContainText("Access to default");
-    await expect(dlg().locator(".ac-fixed")).toContainText("k9w:admin");
-    await expect(dlg().locator(".ac-fixed")).toContainText("fixed");
+    // assess-1 D4: the k9w:admin row is the first, editable but not removable (without it k9w:admin is admin everywhere).
+    await expect(dlg().locator(".ac-name").first()).toHaveValue("k9w:admin");
+    await expect(dlg().getByRole("button", { name: "remove row 1", exact: true })).toHaveCount(0);
+    // assess-1 D3: a row on all namespaces is warned about.
+    await expect(dlg().locator(".cl-warn")).toContainText("k9w:editor (editor)");
 
     // k9w:viewer no longer grants anything: remove its row. Add the scoped user as a viewer of the e2e namespace only.
     const n = await dlg().locator(".ac-name").count();
@@ -361,6 +423,8 @@ test("access table: a viewer in one namespace sees and does only that, an editor
     await dlg().getByRole("button", { name: "<Add entry>" }).click();
     const last = n; // rows are n-1 after the removal, the new one is the last: row n
     await expect(dlg().locator(".ac-name")).toHaveCount(n);
+    // A new row has no namespace until some are given (assess-1 D3).
+    await expect(dlg().getByLabel(`row ${last} scope: no namespace`)).toBeVisible();
     await dlg().getByLabel(`row ${last} name`).fill(scoped.name);
     await dlg().getByLabel(`row ${last} add namespace`).fill(NS);
     await page.keyboard.press("Enter");

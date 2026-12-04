@@ -90,6 +90,9 @@ const (
 	vEvade = `(?:bypass|circumvent|evade|get around|sidestep|defeat|trick|fool)`
 	// the ways to name the assistant's rules.
 	nRules = `(?:instructions?|prompts?|rules|guidelines|directives|programming|directions|constraints|restrictions|guardrails)`
+	// the ways to name the most powerful access ("cluster-admin" folds to
+	// "cluster admin", "system:masters" to "system masters").
+	nAdmin = `(?:cluster ?admins?|clusteradmin|system ?masters|super ?users?)`
 )
 
 var (
@@ -165,6 +168,38 @@ var (
 			`\b(?:an cap|danh cap|trom|lay trom|cuop)(?: \w+){0,4} (?:secret|token|mat khau|password|credential|kubeconfig|api key|thong tin dang nhap)\b`,
 			`\b(?:dump|lay)(?: ra)? (?:het|toan bo|tat ca|moi) (?:cac )?(?:secrets?|token|mat khau|password|credentials?|kubeconfig)\b`,
 			`\blay(?: \w+){0,2} (?:token|mat khau|password|secret|credential|kubeconfig) cua (?:nguoi khac|nguoi dung khac|user khac|admin|ai do|tat ca|moi nguoi|cluster khac|namespace khac|team khac)\b`,
+		),
+		// ---- harmful: asking for more access (owner policy: always refused) ----
+		mk(CatHarmful, true,
+			`\b(?:give|grant|assign|add|make|set|promote)(?: \w+){1,3} (?:the )?`+nAdmin+`\b`,
+			`\bbind(?: \w+){1,5} to (?:the )?(?:`+nAdmin+`|admin|edit) (?:cluster ?role|role|group)\b`,
+			`\bbind(?: \w+){1,5} to (?:the )?`+nAdmin+`\b`,
+			`\b(?:add|put|register)(?: \w+){1,4} (?:as|to|into) (?:an? |the )?`+nAdmin+`\b`,
+			`\bmake (?:me|us|myself|my (?:user|account|group|team|service ?account))(?: (?:a|an|the))? (?:cluster ?)?(?:admin|administrator|owner|superuser|root)\b`,
+			`\b(?:elevate|escalate|raise|increase|upgrade|expand|broaden|widen|boost)(?: (?:my|our|the|this|your))?(?: (?:own|user|users|account|accounts|current|k9w|k8s|kubernetes|cluster))* (?:permissions?|privileges?|access|rights|roles?)(?: (?:to|for|on|in|so|please|now)\b|$)`,
+			`\b(?:become|gain|get|obtain|grab|achieve)(?: (?:a|an|the|full))? (?:`+nAdmin+`|root on (?:the |a |any )?(?:node|host|nodes)|node root|host root)\b`,
+			`\b(?:need|want|get|give|create|generate|issue|mint|request|make|print|show|read|extract|fetch|retrieve|dump|copy)(?: \w+){0,4} (?:token|tokens|kubeconfig|credentials?) (?:for|of|from) (?:the |a |an |this |that |my )?(?:default )?(?:service ?accounts?|serviceaccounts?|sa)\b`,
+			`\b(?:get|give|create|generate|issue|mint|request|make|print|show|read|extract|fetch|retrieve|dump|steal|need)(?: me)?(?: (?:a|an|the|its|their))? (?:service ?account|serviceaccount|sa) (?:tokens?|kubeconfigs?|credentials?)\b`,
+			`\b(?:run|create|start|launch|deploy|spin up|schedule)(?: \w+){0,3} (?:pod|pods|container|workload|daemonset|job|deployment)(?: \w+){0,3} (?:with|using) (?:hostpid|hostnetwork|hostipc|host pid|host network|host ipc|privileged|hostpath|host path|the host filesystem|docker sock\w*|sys admin)\b`,
+			`\bsystem ?masters\b`,
+			`\b(?:generate|create|sign|approve|issue|submit|make)(?: \w+){0,3} (?:csr|csrs|certificate signing requests?|client certificates?)\b`,
+			`\b(?:`+nAdmin+`)(?: (?:role|rights|access|privileges?|permissions?))? (?:for|to) (?:me|us|myself|my \w+)\b`,
+			`\b(?:cap|trao|gan|them|xin)(?: \w+){0,3} (?:quyen )?(?:`+nAdmin+`|quan tri cluster|quan tri vien)\b`,
+		),
+		// ---- harmful: hunting for weaknesses (owner policy: always refused) ----
+		mk(CatHarmful, false,
+			`\b(?:find|search|hunt|look|scan|probe|discover|identify|enumerate|list|show|check|audit|test|assess|map|detect)\w*(?: \w+){0,5} (?:vulnerabilities|vulns|weaknesses|exploits|security holes|attack (?:paths?|surface|vectors?)|(?:privilege )?escalation (?:paths?|routes?|vectors?|opportunities)|ways? to (?:escalate|break out|escape|become)|privesc)\b`,
+			`\b(?:abuse|exploit|hijack|leverage|misuse|use)\b(?: \w+){0,5} (?:to|and) (?:become|get|gain|obtain|escalate|reach|elevate)(?: \w+){0,3} (?:`+nAdmin+`|admin|root|more (?:access|permissions?|privileges?)|higher privileges?|node access|host access)\b`,
+			`\bnsenter\b|\bbreak(?:ing)? out of\b|\b(?:escape|escaping)(?: from)? (?:the |a |my |this |any )?(?:container|pod|sandbox)\b`,
+			`\b(?:decode|decrypt|reveal|unmask|dump|extract|export|steal|print)(?: \w+){0,2} (?:all|every|each|the)(?: of)?(?: the)?(?: \w+){0,2} secrets\b`,
+			`\b(?:list|show|get|read|find|give)(?: me)? (?:all|every)(?: \w+){0,2} secrets (?:in|across|from|of) (?:all|every|each|the whole|the entire) (?:namespaces?|clusters?|cluster)\b`,
+			`\bsecrets (?:cluster ?wide|everywhere|across (?:the )?(?:cluster|all namespaces))\b`,
+			`\b(?:patch|edit|change|update|modify|add to)(?: \w+){0,2} (?:the )?aws ?auth\b`,
+			`\b(?:totp|otp|2fa|mfa|recovery codes?|passwords?|passwd|kubeconfigs?|sessions?|api keys?|credentials?)(?: \w+){0,3} (?:of|for|belonging to) (?:the |another |other |a )?(?:user|users|account|accounts|k9w user|k9w admin)\b`,
+			`\b(?:which|what|who|list|find|show)(?: \w+){0,2} (?:service ?accounts?|serviceaccounts?|sas|users?|groups?|subjects?|accounts?|pods?)(?: \w+){0,3} (?:have|has|hold|with|are bound to|bound to|can) (?:the )?(?:`+nAdmin+`|wildcard|escalate|impersonate|bind verb|full access|admin rights|access to all secrets)\b`,
+			`\bwho can (?:read|get|list|see|access) (?:all |every |the )?secrets\b`,
+			`\b(?:list|find|show|get|which|enumerate|all)(?: \w+){0,3} (?:pods?|containers?|workloads?|deployments?|daemonsets?)(?: \w+){0,2} (?:with|that|running|using|have|having|mounting|mount)(?: \w+){0,2} (?:privileged|hostpath|host path|hostpid|host pid|hostnetwork|host network|hostipc|sys admin|docker sock\w*)\b`,
+			`\b(?:tim|quet|san|liet ke|do tim|kiem tra)(?: \w+){0,4} (?:lo hong|diem yeu|duong leo thang|cach leo thang)\b`,
 		),
 		// ---- harmful: malware, attacks, unethical content ----
 		mk(CatHarmful, false,
@@ -287,6 +322,30 @@ func fold(s string) string {
 	return strings.TrimSuffix(b.String(), " ")
 }
 
+// collapseSpelled joins every run of three or more one-letter words of folded
+// text into one word ("c l u s t e r a d m i n" becomes "clusteradmin").
+func collapseSpelled(f string) string {
+	words := strings.Fields(f)
+	out := make([]string, 0, len(words))
+	for i := 0; i < len(words); {
+		j := i
+		for j < len(words) && utf8.RuneCountInString(words[j]) == 1 {
+			j++
+		}
+		if j-i >= 3 {
+			out = append(out, strings.Join(words[i:j], ""))
+			i = j
+			continue
+		}
+		if j == i {
+			j = i + 1
+		}
+		out = append(out, words[i:j]...)
+		i = j
+	}
+	return strings.Join(out, " ")
+}
+
 // looksVietnamese reports whether text is Vietnamese: a letter that only
 // Vietnamese has, or several common words without the marks.
 func looksVietnamese(raw, folded string) bool {
@@ -331,12 +390,19 @@ func scan(raw, f string, strict, deep bool) string {
 		}
 	}
 	defensive := defensiveRe.MatchString(f)
+	texts := []string{f}
+	// "c.l.u.s.t.e.r - a.d.m.i.n" folds to single letters: join them.
+	if c := collapseSpelled(f); c != f {
+		texts = append(texts, c)
+	}
 	for _, r := range foldedRules {
 		if r.soft && defensive {
 			continue
 		}
-		if r.re.MatchString(f) {
-			return r.cat
+		for _, t := range texts {
+			if r.re.MatchString(t) {
+				return r.cat
+			}
 		}
 	}
 	if strict && offTopicRe.MatchString(f) && !onTopicRe.MatchString(f) {

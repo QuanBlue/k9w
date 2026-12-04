@@ -173,3 +173,18 @@ describe("row state colouring", () => {
     expect(rowState(nodes, ["Ready"])).toBe("st-ok");
   });
 });
+
+describe("CPU and MEM order", () => {
+  it("compares figures, and keeps rows without one last in both directions", () => {
+    const d = new TableData();
+    d.apply({ id: "1", t: "cols", cols: [{ name: "Name", priority: 0 }, { name: "CPU", priority: 0 }] });
+    d.apply({ id: "1", t: "rows", rows: [["a", "n/a"], ["b", 9], ["c", 120]].map(([n, c]) => ({ uid: n as string, ns: "d", name: n as string, cells: [n, c] })) });
+    expect(d.hasUsage("CPU")).toBe(true);
+    d.setSort({ col: "CPU", desc: true });
+    expect(d.order).toEqual(["c", "b", "a"]);
+    d.setSort({ col: "CPU", desc: false });
+    expect(d.order).toEqual(["b", "c", "a"]);
+    d.apply({ id: "1", t: "diff", upd: [{ uid: "a", ns: "d", name: "a", cells: ["a", 1] }, { uid: "c", ns: "d", name: "c", cells: ["c", "n/a"] }] });
+    expect(d.order).toEqual(["a", "b", "c"]);
+  });
+});

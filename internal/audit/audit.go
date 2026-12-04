@@ -40,14 +40,30 @@ func (a Action) String() string {
 // Authentication and user-management actions are emitted by internal/auth;
 // the rest are for the server (exec, writes, Secret reveal).
 var (
-	Login            = Action{"login"}
-	TOTPVerify       = Action{"totp_verify"}
-	TOTPEnroll       = Action{"totp_enroll"}
-	RecoveryCode     = Action{"recovery_code"}
-	StepUp           = Action{"stepup"}
-	Logout           = Action{"logout"}
-	LogoutAll        = Action{"logout_all"}
-	Lockout          = Action{"lockout"}
+	Login        = Action{"login"}
+	TOTPVerify   = Action{"totp_verify"}
+	TOTPEnroll   = Action{"totp_enroll"}
+	RecoveryCode = Action{"recovery_code"}
+	StepUp       = Action{"stepup"}
+	Logout       = Action{"logout"}
+	LogoutAll    = Action{"logout_all"}
+	Lockout      = Action{"lockout"}
+	// LoginRefused is a sign-in attempt refused before its credentials were
+	// checked; Detail is "reason=locked|cap|rate_limited|busy" (and "scope=",
+	// "wait="), or "suppressed=N" for refusals not written one by one.
+	LoginRefused = Action{"login_refused"}
+	// LoginCap: a name reached its cap of failures per hour; devices that are
+	// not known now wait.
+	LoginCap = Action{"login_cap"}
+	// EnrollLink is the use of a one-time enrollment link (Denied: it was
+	// used, replaced, expired or wrong). UserLink is a new link issued to an
+	// existing account (CLI; the console records a password reset).
+	EnrollLink = Action{"enroll_link"}
+	UserLink   = Action{"user_link"}
+	// SessionRevoke is a user ending one of their other sessions.
+	SessionRevoke = Action{"session_revoke"}
+	// UserUnlock clears the sign-in waits of a name (CLI or admin console).
+	UserUnlock       = Action{"user_unlock"}
 	UserAdd          = Action{"user_add"}
 	UserList         = Action{"user_list"}
 	UserPasswd       = Action{"user_passwd"}
@@ -62,6 +78,7 @@ var (
 	PasswordChange   = Action{"password_change"}
 	ExecStart        = Action{"exec_start"}
 	ExecEnd          = Action{"exec_end"}
+	LogRead          = Action{"logs"}
 	SecretReveal     = Action{"secret_reveal"}
 	ObjectApply      = Action{"apply"}
 	ObjectDelete     = Action{"delete"}
@@ -189,19 +206,23 @@ var (
 	// success, "reason=<code>" on a refusal (a wrong passphrase, a damaged or
 	// newer file, too large).
 	BackupPreview = Action{"backup_preview"}
+	// AccessCheck is an administrator asking what another account may do
+	// (can-i; Resource "users", Name the account). Asking about oneself is
+	// not recorded.
+	AccessCheck = Action{"access_check"}
 )
 
 // Actions returns every predefined action name, in declaration order.
 func Actions() []string {
-	all := []Action{Login, TOTPVerify, TOTPEnroll, RecoveryCode, StepUp, Logout, LogoutAll, Lockout,
+	all := []Action{Login, TOTPVerify, TOTPEnroll, RecoveryCode, StepUp, Logout, LogoutAll, Lockout, LoginRefused, LoginCap, UserUnlock,
 		UserAdd, UserList, UserPasswd, UserDisable, UserEnable, UserReset2FA, UserDelete, UserGroups,
-		UserRevoke, PasswordChange, ExecStart, ExecEnd, SecretReveal, ObjectApply, ObjectDelete,
+		UserRevoke, PasswordChange, ExecStart, ExecEnd, LogRead, SecretReveal, ObjectApply, ObjectDelete,
 		ObjectScale, ObjectRestart, NodeCordon, NodeUncordon, NodeDrain, RolloutUndo, SetImage, CronJobTrigger, CronJobSuspend, CronJobResume, PortForward, HelmValues, HelmRollback, HelmUninstall, FeatureDenied,
 		SettingsChange, SettingsConfirm, SettingsRollback, GroupCreate, GroupDelete, AITurn, AIProposal,
 		AIConfigChange, AIConfigReset, AIKeySet, AIKeyDelete, AIConvDelete, ClusterAdd, ClusterUpdate, ClusterRemove, ClusterAccessUpdate, ClusterRBACApplied, ClusterTest, AIProbe, ClusterDown, ClusterUp,
 		ProtectedNamespaceDenied, IntegrityMigrated, IntegrityViolation, AIBlocked, AILeakBlocked, AIMetricsRaw, AIPolicyRefused,
 		WebAuthnRegister, WebAuthnLogin, WebAuthnDelete, WebAuthnRename, BackupExport, BackupRestore, BackupPreview,
-		BackupUpload, BackupBucketPreview}
+		BackupUpload, BackupBucketPreview, AccessCheck}
 	out := make([]string, len(all))
 	for i, a := range all {
 		out[i] = a.String()

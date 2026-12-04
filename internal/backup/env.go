@@ -53,7 +53,7 @@ type part struct {
 // must already be in place.
 func parts() []part {
 	out := []part{
-		{PartUsers, true, store.UserSchemaPasskeys, store.UsersSecretName},
+		{PartUsers, true, store.UserSchemaLatest, store.UsersSecretName},
 		{PartAI, true, ai.StoreSchema, store.AISecretName},
 		{PartClusters, true, clusters.StoreSchema, store.ClustersSecretName},
 		{PartStats, false, stats.Schema, store.StatsSecretName},
@@ -127,6 +127,9 @@ func LocalEnv(usersFile string) (*Env, error) {
 	}
 	dir := filepath.Dir(usersFile)
 	st, err := os.Stat(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("backup: %s does not exist (create it first, with mode 0700)", dir)
+	}
 	if err != nil || !st.IsDir() {
 		return nil, fmt.Errorf("backup: %s is not a directory", dir)
 	}

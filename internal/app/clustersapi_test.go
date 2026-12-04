@@ -76,7 +76,7 @@ func TestClustersAdminAPI(t *testing.T) {
 	if r.json()["test"].(map[string]any)["ok"] != false {
 		t.Fatalf("no test result in %s", r.body)
 	}
-	r = keep(root.post(clustersPath, addBody("prod", remote.srv.URL, `,"allowedGroups":["k9w:editor"]`)))
+	r = keep(root.post(clustersPath, addBody("prod", remote.srv.URL, `,"access":[{"subject":"group","name":"k9w:editor","role":"editor","namespaces":[]}]`)))
 	if r.status != 201 {
 		t.Fatalf("add %d %s", r.status, r.body)
 	}
@@ -106,7 +106,7 @@ func TestClustersAdminAPI(t *testing.T) {
 	if got := strings.Join(list(bob), ","); got != "default,prod" {
 		t.Fatalf("bob sees %s", got)
 	}
-	r = keep(root.do("PUT", clustersPath+"/down", `{"allowedGroups":["k9w:editor"]}`))
+	r = keep(root.do("PUT", clustersPath+"/down", `{"access":[{"subject":"group","name":"k9w:editor","role":"editor","namespaces":[]}]}`))
 	if r.status != 200 {
 		t.Fatalf("update %d %s", r.status, r.body)
 	}
@@ -142,6 +142,14 @@ func TestClustersAdminAPI(t *testing.T) {
 	}
 
 	// Update keeps the credentials that are not sent; the test of a stored cluster.
+	// The label and colour of the header (r2ops-8): a request of its own, checked.
+	r = keep(root.do("PUT", clustersPath+"/prod", `{"label":"PROD","color":"red"}`))
+	if r.status != 200 || r.json()["cluster"].(map[string]any)["label"] != "PROD" || r.json()["cluster"].(map[string]any)["color"] != "red" {
+		t.Fatalf("label %d %s", r.status, r.body)
+	}
+	expect(t, keep(root.do("PUT", clustersPath+"/prod", `{"color":"url(x)"}`)), 400, "invalid_cluster")
+	expect(t, keep(root.do("PUT", clustersPath+"/nope", `{"color":"red"}`)), 404, "unknown_cluster")
+	expect(t, keep(bob.do("PUT", clustersPath+"/prod", `{"color":"red"}`)), 403, "admin_required")
 	r = keep(root.do("PUT", clustersPath+"/prod", `{"displayName":"Production"}`))
 	if r.status != 200 || r.json()["cluster"].(map[string]any)["displayName"] != "Production" || r.json()["cluster"].(map[string]any)["authKind"] != "token" {
 		t.Fatalf("update %d %s", r.status, r.body)
@@ -207,7 +215,8 @@ func TestClustersAdminAPI(t *testing.T) {
 		t.Fatalf("refused adds are not audited:\n%s", logs)
 	}
 
-	// Changes need a recent step-up; the test does not.
+	// Changes need a recent step-up, and so does a test (authz-8 of assessment
+	// 1: it connects to an address the admin chose).
 	e.clock.Advance(3 * time.Minute)
 	root.me()
 	e.clock.Advance(3 * time.Minute)
@@ -215,11 +224,13 @@ func TestClustersAdminAPI(t *testing.T) {
 	expect(t, root.post(clustersPath, addBody("late", remote.srv.URL, "")), 401, "stepup_required")
 	expect(t, root.do("PUT", clustersPath+"/down", `{"displayName":"x"}`), 401, "stepup_required")
 	expect(t, root.do("DELETE", clustersPath+"/down", ""), 401, "stepup_required")
-	if r := root.post(clustersPath+"/test", addBody("late", remote.srv.URL, "")); r.status != 200 {
-		t.Fatalf("test without step-up %d %s", r.status, r.body)
-	}
+	expect(t, root.post(clustersPath+"/test", addBody("late", remote.srv.URL, "")), 401, "stepup_required")
 	expect(t, root.post(clustersPath+"/test", addBody("late", remote.srv.URL, ""), "X-CSRF-Token", ""), 403, "csrf_failed")
 	if r := root.post("/api/auth/stepup", `{"code":"`+e.code(rootSecret)+`"}`); r.status != http.StatusOK {
 		t.Fatalf("stepup %d %s", r.status, r.body)
+	}
+	root.me()
+	if r := root.post(clustersPath+"/test", addBody("late", remote.srv.URL, "")); r.status != 200 {
+		t.Fatalf("test after the step-up %d %s", r.status, r.body)
 	}
 }

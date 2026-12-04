@@ -233,7 +233,8 @@ func (s slowExit) Logs(context.Context, string, string, kube.LogOptions) (io.Rea
 	return nil, errors.New("unused")
 }
 
-func (s slowExit) Exec(ctx context.Context, _, _ string, _ kube.ExecOptions) (int, error) {
+func (s slowExit) Exec(ctx context.Context, _, _ string, o kube.ExecOptions) (int, error) {
+	o.Resize() // as client-go does once the API server accepted the exec
 	close(s.started)
 	<-ctx.Done()
 	time.Sleep(200 * time.Millisecond)

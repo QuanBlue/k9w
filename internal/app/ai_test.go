@@ -69,6 +69,7 @@ func newAIApp(t *testing.T, extra ...string) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(a.Close)
+	openPrimary(t, a, cfg.Groups)
 	srv.Config.Handler = a.Server.Handler()
 	srv.Start()
 	t.Cleanup(srv.Close)

@@ -137,6 +137,10 @@ type Options struct {
 	// upgrade request and requires the same identity.
 	WSRecheck         func(*http.Request) error
 	WSRecheckInterval time.Duration
+	// WSRecheckOpen, when set, is the check of what is already open on a
+	// socket (shells, log follows, watches); WSRecheck then guards only what
+	// is new. Nil: WSRecheck guards both.
+	WSRecheckOpen func(*http.Request) error
 	// WSRecheckFresh is how long a passed check also covers new
 	// subscriptions and log streams (default 5 s).
 	WSRecheckFresh time.Duration
@@ -146,6 +150,9 @@ type Options struct {
 	// AIKeys stores personal API keys for the assistant; nil makes their
 	// routes answer 501 (dev mode, no store).
 	AIKeys AIKeys
+	// Accounts reads a stored account, for can-i about another account
+	// (ErrNoAccount when there is none). Nil: only one's own rights.
+	Accounts func(ctx context.Context, name string) (Account, error)
 	// PortForwards, when set, keeps the port forwards where every replica reads
 	// them, so that any of them serves them. Auth must then be a SessionSharer.
 	PortForwards *portforward.Records
@@ -168,6 +175,7 @@ type Server struct {
 	proposals proposals
 	aiKeys    AIKeys
 	protect   *protect.Policy
+	accounts  func(ctx context.Context, name string) (Account, error)
 	diag      *diag.Cache
 	// adminWarnings are problems of k9w itself the diagnostic shows to
 	// administrators (Options.AdminWarnings).
@@ -192,6 +200,8 @@ type Server struct {
 
 	// recheck validates the session behind a long request, as for a socket.
 	recheck func(*http.Request) error
+	// drains holds "cluster/node" of the drains running in this replica.
+	drains sync.Map
 	// stopping ends when Shutdown starts, so a long request ends and is audited.
 	stopping context.Context
 	stop     context.CancelFunc
@@ -259,7 +269,8 @@ func New(o Options) (*Server, error) {
 		cfg: o.Config, kube: o.Kube, clusters: o.Clusters, auth: o.Auth, audit: o.Audit, log: o.Logger, version: o.Version,
 		ai:            o.AI,
 		aiKeys:        o.AIKeys,
-		protect:       protect.New(o.Config.ProtectedNamespaces),
+		accounts:      o.Accounts,
+		protect:       protect.New(o.Config.ProtectedNamespaces).WithMaybeHome(o.Clusters.MaybeHome),
 		diag:          diag.NewCache(diagTTL, 8, 512),
 		adminWarnings: o.AdminWarnings,
 		hosts:         allowedHosts(o.Config),
@@ -281,25 +292,27 @@ func New(o Options) (*Server, error) {
 	// fewer namespaces) changes the key, and the socket must not keep acting
 	// with the groups it had. A cluster that was removed, or that
 	// the user's groups may no longer see, also ends the socket at the next check.
-	base := o.WSRecheck
-	recheck := func(r *http.Request) error {
-		if base != nil {
-			if err := base(r); err != nil {
+	checkSocket := func(base func(*http.Request) error) func(*http.Request) error {
+		return func(r *http.Request) error {
+			if base != nil {
+				if err := base(r); err != nil {
+					return err
+				}
+			}
+			id, err := s.identifyScoped(r)
+			if err != nil {
 				return err
 			}
+			if want, _ := r.Context().Value(identityKey{}).(string); want != id.Key() {
+				return errors.New("identity changed")
+			}
+			if _, err := s.clusters.FactoryFor(id); err != nil {
+				return errors.New("cluster no longer available")
+			}
+			return nil
 		}
-		id, err := s.identifyScoped(r)
-		if err != nil {
-			return err
-		}
-		if want, _ := r.Context().Value(identityKey{}).(string); want != id.Key() {
-			return errors.New("identity changed")
-		}
-		if _, err := s.clusters.FactoryFor(id); err != nil {
-			return errors.New("cluster no longer available")
-		}
-		return nil
 	}
+	recheck := checkSocket(o.WSRecheck)
 	s.recheck = recheck
 	wsh := &ws.Handler{
 		Hub: o.Hub, Origin: o.Config.Origin(), MaxSubs: o.Config.MaxSubscriptions, LogHeadroom: ws.DefaultLogHeadroom,
@@ -318,9 +331,16 @@ func New(o Options) (*Server, error) {
 		RecheckFresh:    o.WSRecheckFresh,
 		MaxExec:         o.Config.MaxExecSessions,
 		ExecIdleTimeout: o.Config.ExecIdleTimeout,
+		ExecMaxLifetime: o.Config.ExecMaxLifetime,
+		MaxExecPerUser:  o.Config.MaxShellsPerUser,
+		AccessInterval:  o.Config.StreamRecheckInterval,
 		Auditor:         o.Auditor,
 		ClientIP:        s.clientIP,
 		AI:              assistant,
+	}
+
+	if o.WSRecheckOpen != nil {
+		wsh.RecheckOpen = checkSocket(o.WSRecheckOpen)
 	}
 
 	if s.protect.Enabled() {
@@ -331,9 +351,11 @@ func New(o Options) (*Server, error) {
 
 	mux := http.NewServeMux()
 	mux.Handle("/api/me", s.meAPI())
+	mux.Handle("/api/session", s.sessionAPI())
 	mux.Handle("/api/clusters", getOnly(s.authed(s.handleClusters)))
 	mux.Handle("/api/namespaces", s.api(s.handleNamespaces))
 	mux.Handle("/api/diag", s.api(s.handleDiag))
+	mux.Handle("/api/cani", s.api(s.handleCanI))
 	mux.Handle("/api/resources", s.api(s.handleResources))
 	mux.Handle("/api/object/{group}/{version}/{resource}/{ns}/{name}", s.objectRoutes())
 	mux.Handle("/api/scale/{group}/{version}/{resource}/{ns}/{name}", postOnly(s.write(opScale)))
@@ -342,13 +364,15 @@ func New(o Options) (*Server, error) {
 	s.helmRoutes(mux)
 	s.portForwardRoutes(mux)
 	mux.Handle("/api/describe/{group}/{version}/{resource}/{ns}/{name}", s.api(s.handleDescribe))
+	mux.Handle("/api/xray/{group}/{version}/{resource}/{ns}", s.api(s.handleXRay))
+	mux.Handle("/api/xray/{group}/{version}/{resource}/{ns}/{name}", s.api(s.handleXRay))
 	s.aiRoutes(mux)
 	s.aiKeyRoutes(mux)
 	if o.AuthHandler != nil {
-		mux.Handle("/api/auth/", noStore(s.dropOnLogout(o.AuthHandler)))
+		mux.Handle("/api/auth/", noStore(s.recheckOwnSockets(s.dropOnLogout(o.AuthHandler))))
 	}
 	if o.AdminHandler != nil {
-		mux.Handle("/api/admin/", noStore(o.AdminHandler))
+		mux.Handle("/api/admin/", noStore(s.recheckAllSockets(o.AdminHandler)))
 	}
 	mux.Handle("/api/", http.HandlerFunc(apiNotFound))
 	mux.Handle("/api", http.HandlerFunc(apiNotFound))

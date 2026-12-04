@@ -5,8 +5,9 @@ import { createEffect, createSignal, For, onCleanup, Show, type JSX } from "soli
 import type { ClusterInfo, Me } from "../api";
 import { displayKey, type Binding } from "../keys";
 import { roleLabel } from "../access";
-import { statusLabel } from "../clusters";
+import { lookClass, statusLabel } from "../clusters";
 import { Logo } from "./Logo";
+import { visible } from "../text/visible";
 import { Meter, Pulse } from "./Pulse";
 import { DiagLineView } from "./Diag";
 import { logoState, type DiagReport } from "../diag";
@@ -107,12 +108,15 @@ function UsageRow(props: { name: string; history: readonly Usage[]; now: number 
 
 export function Header(props: HeaderProps): JSX.Element {
   const me = () => props.me;
-  // k9s appends [RW] or [RO] to the context; k9w adds +shell when exec is on.
+  // k9s appends [RW] or [RO] to the context; k9w adds +shell when exec is on. A viewer is [RO].
   const access = () => {
     const f = me()?.features;
     if (!f) return "";
-    return ` [${f.readOnly ? "RO" : "RW"}${f.exec ? "+shell" : ""}]`;
+    const viewer = me()?.access?.role === "viewer";
+    return ` [${f.readOnly || viewer ? "RO" : "RW"}${f.exec && !viewer ? "+shell" : ""}]`;
   };
+  // The listed name follows a rename; /api/me has the one of when the page loaded.
+  const clusterName = () => visible(props.cluster?.displayName || me()?.cluster || "n/a");
   // A clock for the countdown, ticking only while there is a session end to count to.
   const [now, setNow] = createSignal(Date.now());
   createEffect(() => {
@@ -121,19 +125,26 @@ export function Header(props: HeaderProps): JSX.Element {
     onCleanup(() => clearInterval(t));
   });
   return (
-    <header class="header">
+    <header class={`header ${lookClass(props.cluster?.color)}`}>
       <dl class="info" aria-label="Cluster info">
         {/* The name of the selected cluster: for the primary one, its kubeconfig context ("in-cluster" inside a pod). */}
         <dt>Context:</dt>
         <dd>
-          {me()?.cluster || "n/a"}
+          {clusterName()}
           {access()}
+          {/* The administrator's mark of this cluster: a "prod" does not look like the lab. */}
+          <Show when={props.cluster?.label || lookClass(props.cluster?.color)}>
+            {" "}
+            <span class="cl-mark" title="Set by an administrator in Admin > Clusters">
+              {visible(props.cluster?.label || props.cluster?.color || "")}
+            </span>
+          </Show>
         </dd>
         <dt>Cluster:</dt>
         <dd>
-          <Show when={props.onCluster} fallback={me()?.cluster || "n/a"}>
+          <Show when={props.onCluster} fallback={clusterName()}>
             <button type="button" class="link" tabindex="-1" title={`Switch cluster (:ctx), now ${me()?.clusterId ?? "default"}`} onMouseDown={(e) => e.preventDefault()} onClick={() => props.onCluster?.()}>
-              {me()?.cluster || "n/a"}
+              {clusterName()}
             </button>
           </Show>
           <Show when={props.cluster}>
@@ -198,7 +209,7 @@ export function Header(props: HeaderProps): JSX.Element {
             <span
               class="sess-end"
               classList={{ "sess-warn": phaseAt(end(), now()) === "warn", "sess-over": phaseAt(end(), now()) === "over" }}
-              title={`The login ends at ${clockText(end())} (or sooner if you stay idle); then you sign in again`}
+              title={`The session ends at ${clockText(end())} unless you are active before then (a login lasts at most 12 hours); then you sign in again`}
             >
               session ends in {countdownText(end(), now())}
             </span>

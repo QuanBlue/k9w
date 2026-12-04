@@ -12,9 +12,9 @@
 import { createSignal, type Accessor } from "solid-js";
 import { stripBase } from "./base";
 import { clusterOfRoute, DEFAULT_CLUSTER, isClusterId, setCurrentCluster } from "./cluster";
-import { isNamespace, isResourceName } from "./names";
+import { isNamespace, isResourceName, XRAY_RES } from "./names";
 
-export const VIEWS = ["describe", "yaml", "pods", "containers", "logs", "shell", "edit", "decode", "history", "values", "rules"] as const;
+export const VIEWS = ["describe", "yaml", "pods", "containers", "logs", "shell", "edit", "decode", "history", "values", "rules", "jobs", "xray"] as const;
 export type View = (typeof VIEWS)[number];
 
 export const ALL_NS = "_all";
@@ -43,13 +43,15 @@ export const DEFAULT_ROUTE: Route = { ns: "default", resource: "pods" };
 
 const OBJECT_NAME = /^[^\s/\\\u0000-\u001f\u007f]{1,253}$/;
 const CONTAINER = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
+/** "?c=*": the logs of all containers of a pod. No container can have this name. */
+export const ALL_CONTAINERS = "*";
 const CONTROL = /[\u0000-\u001f\u007f]/;
 /** Longer than any selector the server takes ("-l " and 1024 characters). */
 export const MAX_FILTER = 1100;
 
-/** Routes whose view is a table that keeps its filter and order in the address. */
+/** Routes whose view is a table that keeps its filter and order in the address (not the xray, a tree). */
 export function hasListState(r: Pick<Route, "name" | "view">): boolean {
-  return r.name === undefined || r.view === "pods" || r.view === "containers";
+  return r.name === undefined || r.view === "pods" || r.view === "jobs" || r.view === "containers";
 }
 
 /** The same view without its filter and order: what identifies the page being shown. */
@@ -95,10 +97,12 @@ export function parseRoute(pathname: string, search = ""): Route | null {
     const q = new URLSearchParams(search);
     const c = q.get("c");
     if (c) {
-      if (!CONTAINER.test(c) || c.length > 63) return null;
+      const all = c === ALL_CONTAINERS && r.view === "logs";
+      if (!all && (!CONTAINER.test(c) || c.length > 63)) return null;
       r.container = c;
     }
-    if (r.view === "logs" && q.get("prev") === "1") r.previous = true;
+    // All containers are followed live: there is no "previous" of them.
+    if (r.view === "logs" && r.container !== ALL_CONTAINERS && q.get("prev") === "1") r.previous = true;
   }
   if (r.view === "values") {
     const rev = new URLSearchParams(search).get("rev");
@@ -141,10 +145,10 @@ export function formatRoute(r: Route): string {
   return q.length ? `${p}?${q.join("&")}` : p;
 }
 
-/** Resolves a location to a route, or to the canonical path to redirect to. */
-export function resolve(pathname: string, search = ""): { route: Route; redirect?: string } {
+/** Resolves a location to a route, or to the canonical path to redirect to. unknown: k9w has no such page. */
+export function resolve(pathname: string, search = ""): { route: Route; redirect?: string; unknown?: string } {
   const r = parseRoute(pathname, search);
-  if (!r) return { route: DEFAULT_ROUTE, redirect: formatRoute(DEFAULT_ROUTE) };
+  if (!r) return { route: DEFAULT_ROUTE, redirect: formatRoute(DEFAULT_ROUTE), unknown: pathname === "/" || pathname === "" ? undefined : pathname };
   const canonical = formatRoute(r);
   return canonical === pathname + search ? { route: r } : { route: r, redirect: canonical };
 }
@@ -156,7 +160,8 @@ export function listOf(r: Route): Route {
 
 /** Ancestors for a route that arrived without history state (deep link, reload). */
 export function deriveStack(r: Route): string[] {
-  if (r.name === undefined) return [];
+  // The xray of a whole resource has no list above it.
+  if (r.name === undefined || r.resource === XRAY_RES) return [];
   const list = formatRoute(listOf(r));
   if ((r.view === "logs" || r.view === "shell") && r.container && r.resource === "pods") {
     return [list, formatRoute({ ...listOf(r), name: r.name, view: "containers" })];
@@ -225,6 +230,8 @@ export interface Router {
   setGuard(g: LeaveGuard): () => void;
   /** Runs go once the guard allows it: for leaving the view without a move, as signing out does. */
   leave(go: () => void): void;
+  /** The address the page was opened on, when k9w has no such page; told once. */
+  takeUnknownPath(): string | undefined;
 }
 
 /**
@@ -246,6 +253,7 @@ export function createRouter(history: HistoryLike, initialPath: string, initialS
     setCurrentCluster(l.route.cluster);
     setLoc(l);
   };
+  let unknownPath = first.unknown;
   let child = firstState.child;
   let guard: LeaveGuard | null = null;
   /** The next popstate is the one back() asked for after the guard said yes. */
@@ -267,6 +275,11 @@ export function createRouter(history: HistoryLike, initialPath: string, initialS
   }
 
   const router: Router = {
+    takeUnknownPath() {
+      const p = unknownPath;
+      unknownPath = undefined;
+      return p;
+    },
     loc,
     route: () => loc().route,
     cluster: () => loc().route.cluster ?? DEFAULT_CLUSTER,

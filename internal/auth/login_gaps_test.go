@@ -233,68 +233,29 @@ func TestTemporaryPasswordStageExpires(t *testing.T) {
 	expect(t, b.post("/api/auth/password", `{"current":"`+testPassword+`","new":"a-brand-new-fake-password"}`), 401, "unauthenticated")
 }
 
-func TestAdminTypedAndGeneratedPasswords(t *testing.T) {
+// auth-6: nobody but the owner ever knows a password; an API client that still
+// sends one is told so.
+func TestAdminTakesNoPassword(t *testing.T) {
 	h, b, _ := adminSetup(t)
-
-	// Typed: weak is refused, a good one is kept and not echoed.
-	expect(t, b.post("/api/admin/users", `{"username":"dave","groups":["k9w:viewer"],"password":"short"}`), 400, "weak_password")
-	rr := b.post("/api/admin/users", `{"username":"dave","groups":["k9w:viewer"],"password":"typed-by-the-admin-fake"}`)
-	var out struct {
-		User      AdminUser `json:"user"`
-		Password  string    `json:"password"`
-		Generated bool      `json:"generated"`
+	expect(t, b.post("/api/admin/users", `{"username":"dave","groups":["k9w:viewer"],"password":"typed-by-the-admin-fake"}`), 400, "password_not_accepted")
+	if _, err := h.users.Get(t.Context(), "dave"); err == nil {
+		t.Fatal("the refused request created the user")
 	}
-	decodeBody(t, rr, &out)
-	if rr.Code != 201 || out.Password != "" || out.Generated || !out.User.MustChangePassword {
-		t.Fatalf("typed: %d %s", rr.Code, rr.Body)
-	}
-	u := h.user("dave")
-	if !u.MustChangePassword || u.SessionEpoch == 0 {
-		t.Fatalf("stored: %+v", u)
-	}
-	if rr := h.browser().login("dave", "typed-by-the-admin-fake"); !strings.Contains(rr.Body.String(), "change_password") {
-		t.Fatalf("login: %s", rr.Body)
-	}
-
-	// Generated and shown once.
-	rr = b.post("/api/admin/users", `{"username":"erin","groups":["k9w:viewer"]}`)
-	decodeBody(t, rr, &out)
-	if rr.Code != 201 || !out.Generated || len(out.Password) != 23 {
-		t.Fatalf("generated: %d %s", rr.Code, rr.Body)
-	}
-
-	// Reset on an account that finished its first login: flagged again, and
-	// its sessions end.
-	h.update("erin", func(u *store.User) { u.MustChangePassword = false })
-	epoch := h.user("erin").SessionEpoch
-	rr = b.post("/api/admin/users/erin/reset-password", `{}`)
-	decodeBody(t, rr, &out)
-	if rr.Code != 200 || !out.Generated || out.Password == "" {
-		t.Fatalf("reset: %d %s", rr.Code, rr.Body)
-	}
-	if u := h.user("erin"); !u.MustChangePassword || u.SessionEpoch != epoch+1 {
-		t.Fatalf("after reset: %+v", u)
-	}
-	rr = b.post("/api/admin/users/erin/reset-password", `{"password":"typed-reset-fake-pw1"}`)
-	out.Password = "" // decoding leaves fields the body lacks as they were
-	decodeBody(t, rr, &out)
-	if rr.Code != 200 || out.Password != "" || out.Generated {
-		t.Fatalf("typed reset: %d %s", rr.Code, rr.Body)
-	}
-	expect(t, b.post("/api/admin/users/erin/reset-2fa", `{"password":"typed-reset-fake-pw1"}`), 400, "bad_request")
+	expect(t, b.post("/api/admin/users/"+testViewer+"/reset-password", `{"password":"typed-reset-fake-pw1"}`), 400, "password_not_accepted")
+	expect(t, b.post("/api/admin/users/"+testViewer+"/reset-2fa", `{"password":"typed-reset-fake-pw1"}`), 400, "bad_request")
 }
 
 func TestCLITemporaryPassword(t *testing.T) {
 	users := store.NewUserStore(store.NewMemoryBackend())
 	deps := CLIDeps{Users: users, PasswordParams: testParams}
 	ctx := t.Context()
-	if r := runCLI(t, deps, testPassword+"\n", "add", "ann", "--group", "k9w:viewer"); r.code != 0 {
+	if r := runCLI(t, deps, testPassword+"\n", "add", "ann", "--password", "--group", "k9w:viewer"); r.code != 0 {
 		t.Fatal(r.stderr)
 	}
 	if u, _ := users.Get(ctx, "ann"); u.MustChangePassword {
 		t.Fatal("add without --temporary set the flag")
 	}
-	if r := runCLI(t, deps, testPassword+"\n", "add", "ben", "--group", "k9w:viewer", "--temporary"); r.code != 0 {
+	if r := runCLI(t, deps, testPassword+"\n", "add", "ben", "--password", "--group", "k9w:viewer", "--temporary"); r.code != 0 {
 		t.Fatal(r.stderr)
 	}
 	if u, _ := users.Get(ctx, "ben"); !u.MustChangePassword {

@@ -34,7 +34,20 @@
 {{- $obToken := and $obs.on $obs.webIdentity -}}
 {{- $obCA := and $obs.on (not (empty $ob.caConfigMap)) -}}
 {{- $obSTSCA := and $obToken (not (empty ($ob.webIdentity).stsCaConfigMap)) -}}
-{{- $mounts := or $aiFile $aiKeys $volCA $persist $auditPersist $hookToken $hookCA $obKeys $obToken $obCA $obSTSCA -}}
+{{- if $obs.on -}}
+{{- range $ob.recipients -}}
+{{- include "k9w.checkRecipient" . -}}
+{{- end -}}
+{{- end -}}
+{{- /* Nil-safe, as with `--reuse-values` from a chart without these keys. */ -}}
+{{- $strategy := .Values.strategy | default dict -}}
+{{- if and (not $ha) (eq (toString $strategy.type) "RollingUpdate") -}}
+{{- fail "strategy: RollingUpdate needs replicaCount above 1: one pod does not watch for what another changes, so two must never run at once" -}}
+{{- end -}}
+{{- $startup := .Values.startupProbe | default dict -}}
+{{- $chartMounts := or $aiFile $aiKeys $volCA $persist $auditPersist $hookToken $hookCA $obKeys $obToken $obCA $obSTSCA -}}
+{{- $mounts := or $chartMounts (not (empty .Values.extraVolumeMounts)) -}}
+{{- $volumes := or $chartMounts (not (empty .Values.extraVolumes)) -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -43,7 +56,12 @@ metadata:
   labels:
     {{- include "k9w.labels" . | nindent 4 }}
 spec:
-  {{- if $ha }}
+  {{- if $strategy }}
+  replicas: {{ $replicas }}
+  # The `strategy` value.
+  strategy:
+    {{- toYaml $strategy | nindent 4 }}
+  {{- else if $ha }}
   # The pods keep their state in Secrets (docs/deploy.md "Replicas"). Change
   # replicaCount in the chart, never with kubectl scale: K9W_REPLICAS must follow.
   replicas: {{ $replicas }}
@@ -81,13 +99,13 @@ spec:
         {{- end }}
       {{- end }}
     spec:
-      serviceAccountName: {{ $fullname }}
+      serviceAccountName: {{ include "k9w.serviceAccountName" . }}
       # The in-cluster client needs the token.
       automountServiceAccountToken: true
       enableServiceLinks: false
       # Shutdown waits up to 35 s for writes already sent and open shells, so
       # that their audit lines are written.
-      terminationGracePeriodSeconds: 45
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds | default 45 }}
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
@@ -129,6 +147,9 @@ spec:
               value: ":8080"
             - name: K9W_EXTERNAL_URL
               value: {{ .Values.externalURL | trim | quote }}
+            # The impersonated user is k9w:install:<this>; the ClusterRole allows only it.
+            - name: K9W_INSTALL_NAME
+              value: {{ .Release.Namespace | quote }}
             # Also read by `k9w user` run with kubectl exec.
             - name: K9W_GROUPS
               value: {{ join "," .Values.auth.groups | quote }}
@@ -152,6 +173,18 @@ spec:
             {{- end }}
             - name: K9W_EXEC_IDLE_TIMEOUT
               value: {{ .Values.execIdleTimeout | quote }}
+            {{- with .Values.execMaxLifetime }}
+            - name: K9W_EXEC_MAX_LIFETIME
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.maxShellsPerUser }}
+            - name: K9W_MAX_SHELLS_PER_USER
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.streamRecheckInterval }}
+            - name: K9W_STREAM_RECHECK_INTERVAL
+              value: {{ . | quote }}
+            {{- end }}
             - name: K9W_TRUSTED_PROXIES
               value: {{ join "," .Values.trustedProxies | quote }}
             - name: K9W_LOG_LEVEL
@@ -262,12 +295,25 @@ spec:
             {{- toYaml . | nindent 12 }}
             {{- end }}
             {{- end }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
             # GOMEMLIMIT is not set: k9w derives 90% of the cgroup memory limit.
           ports:
             - name: http
               containerPort: 8080
               protocol: TCP
           # Answered at the root under any base path; no session, no data.
+          {{- if ne (toString $startup.enabled) "false" }}
+          # The other probes start once this one has succeeded.
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: {{ $startup.periodSeconds | default 2 }}
+            timeoutSeconds: {{ $startup.timeoutSeconds | default 3 }}
+            failureThreshold: {{ $startup.failureThreshold | default 60 }}
+          {{- end }}
           livenessProbe:
             httpGet:
               path: /healthz
@@ -354,8 +400,11 @@ spec:
               mountPath: /etc/k9w/backup/sts-ca
               readOnly: true
             {{- end }}
+            {{- with .Values.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
           {{- end }}
-      {{- if $mounts }}
+      {{- if $volumes }}
       volumes:
         {{- if $persist }}
         - name: data
@@ -453,6 +502,9 @@ spec:
               - key: ca.crt
                 path: ca.crt
         {{- end }}
+        {{- with .Values.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
       {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
@@ -472,6 +524,17 @@ spec:
                 labelSelector:
                   matchLabels:
                     {{- include "k9w.selectorLabels" . | nindent 20 }}
+      {{- end }}
+      {{- with .Values.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- range . }}
+        {{- $c := deepCopy . }}
+        {{- /* Without a selector of its own, a constraint is about the k9w pods. */}}
+        {{- if not (hasKey $c "labelSelector") }}
+        {{- $_ := set $c "labelSelector" (dict "matchLabels" (include "k9w.selectorLabels" $ | fromYaml)) }}
+        {{- end }}
+        {{- list $c | toYaml | nindent 8 }}
+        {{- end }}
       {{- end }}
       {{- with .Values.tolerations }}
       tolerations:

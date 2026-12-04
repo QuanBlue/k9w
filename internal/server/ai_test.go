@@ -444,8 +444,9 @@ func TestProposalApplyFreshness(t *testing.T) {
 	t.Run("no header: no read, no check", func(t *testing.T) {
 		e := newWriteEnv(t, false, &writeAuth{stepUp: true}, "--read-only=false")
 		e.s.proposals = &fakeProposals{}
-		w := e.do("PUT", "/api/object/_/v1/configmaps/default/gen", cm("gen", "  generation: 1\n"), true)
-		if w.Code != 200 || len(e.api.calls()) != 1 {
+		// An editor save: one PUT, no freshness read.
+		w := e.do("PUT", "/api/object/_/v1/configmaps/default/gen", cm("gen", "  generation: 1\n  resourceVersion: \"900\"\n"), true)
+		if w.Code != 200 || len(e.api.calls()) != 1 || !strings.HasPrefix(e.api.calls()[0], "PUT ") {
 			t.Fatalf("%d %s %q", w.Code, w.Body, e.api.calls())
 		}
 	})

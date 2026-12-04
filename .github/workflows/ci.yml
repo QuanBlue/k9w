@@ -1,16 +1,20 @@
 name: ci
 
+# On pull requests, and called by image.yml for every push to the default branch and every
+# version tag: nothing is published unless these jobs pass on the commit being published.
 on:
-  push:
-    branches: [main, master]
   pull_request:
+  workflow_call:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+# Only a newer push to a pull request cancels a run. Elsewhere each ref and commit gets its own
+# group, so that every commit on the default branch keeps its verdict.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || format('{0}-{1}', github.ref, github.sha) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   go:
@@ -92,4 +96,5 @@ jobs:
       - name: helm lint, schema checks, kubeconform
         run: hack/helm-lint.sh
 
-  # Image build, size gate and GHCR push live in image.yml.
+  # Image build, size gate, GHCR push and the release live in image.yml, which runs this file
+  # first. The weekly govulncheck is vuln.yml.

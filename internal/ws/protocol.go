@@ -199,13 +199,26 @@ type wireRow struct {
 	NS    string            `json:"ns"`
 	Name  string            `json:"name"`
 	Cells []json.RawMessage `json:"cells"`
+	// Ctl is the UID of the row's controlling owner (Jobs only).
+	Ctl string `json:"ctl,omitempty"`
 }
 
 // entry is one encoded row as kept in a watch's table.
 type entry struct {
 	uid, ns, name string
-	row           []byte
-	u             *usage // extended tables only
+	// claimNS is the namespace of a PersistentVolume's claim: a cluster-scoped
+	// row hidden where that namespace is (authz-7 of assessment 1).
+	claimNS string
+	row     []byte
+	u       *usage // extended tables only
+}
+
+// scopeNS is the namespace that decides whether the row is hidden.
+func (e entry) scopeNS() string {
+	if e.ns == "" {
+		return e.claimNS
+	}
+	return e.ns
 }
 
 func encodeRow(r *kube.Row) (entry, error) {
@@ -214,11 +227,11 @@ func encodeRow(r *kube.Row) (entry, error) {
 	if cells == nil {
 		cells = []json.RawMessage{}
 	}
-	b, err := json.Marshal(wireRow{UID: m.UID, NS: m.Namespace, Name: m.Name, Cells: cells})
+	b, err := json.Marshal(wireRow{UID: m.UID, NS: m.Namespace, Name: m.Name, Cells: cells, Ctl: r.Controller})
 	if err != nil {
 		return entry{}, err
 	}
-	return entry{uid: m.UID, ns: m.Namespace, name: m.Name, row: b}, nil
+	return entry{uid: m.UID, ns: m.Namespace, name: m.Name, claimNS: r.ClaimNamespace, row: b}, nil
 }
 
 func rowsBody(rows []entry, more bool) []byte {
@@ -332,6 +345,17 @@ func errBody(code int, message string) []byte {
 		Code    int    `json:"code"`
 		Message string `json:"message"`
 	}{"err", code, message})
+	return b
+}
+
+// staleBody says that the table is not being updated: the watch goes on trying,
+// and a fresh snapshot ends it.
+func staleBody(code int, message string) []byte {
+	b, _ := json.Marshal(struct {
+		T       string `json:"t"`
+		Code    int    `json:"code"`
+		Message string `json:"message"`
+	}{"stale", code, message})
 	return b
 }
 

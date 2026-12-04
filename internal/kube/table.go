@@ -43,6 +43,12 @@ type Row struct {
 	// Set for pods and nodes (see WithObjects), nil otherwise.
 	Pod  *PodInfo  `json:"-"`
 	Node *NodeInfo `json:"-"`
+	// ClaimNamespace is the namespace of the claim a PersistentVolume is bound
+	// to ("" for other rows): the volume is hidden where that namespace is.
+	ClaimNamespace string `json:"-"`
+	// Controller is the UID of the controlling owner, set for Jobs only (the
+	// Jobs of a CronJob are a view of their own).
+	Controller string `json:"-"`
 }
 
 // Meta returns the row's object metadata.
@@ -62,7 +68,7 @@ type Table struct {
 var errNoTable = &StatusError{Code: http.StatusNotAcceptable, Reason: "NotAcceptable", Message: "the API server did not return a Table for this resource"}
 
 func tableQuery(gvr GVR) url.Values {
-	if WithObjects(gvr) {
+	if WithObjects(gvr) || gvr == PVsGVR {
 		return url.Values{"includeObject": {"Object"}}
 	}
 	return url.Values{"includeObject": {"Metadata"}}
@@ -90,6 +96,18 @@ func decodeTable(dec *json.Decoder, gvr GVR) (*Table, error) {
 		return toTable(&t), nil
 	case nodesGVR:
 		var t objTable[nodeObject]
+		if err := dec.Decode(&t); err != nil {
+			return nil, err
+		}
+		return toTable(&t), nil
+	case PVsGVR:
+		var t objTable[pvObject]
+		if err := dec.Decode(&t); err != nil {
+			return nil, err
+		}
+		return toTable(&t), nil
+	case jobsGVR:
+		var t objTable[jobObject]
 		if err := dec.Decode(&t); err != nil {
 			return nil, err
 		}
@@ -207,6 +225,10 @@ func (w *Watcher) decode() (rawEvent, error) {
 		return decodeEvent(w.dec, reduceRows[podObject])
 	case nodesGVR:
 		return decodeEvent(w.dec, reduceRows[nodeObject])
+	case PVsGVR:
+		return decodeEvent(w.dec, reduceRows[pvObject])
+	case jobsGVR:
+		return decodeEvent(w.dec, reduceRows[jobObject])
 	}
 	return decodeEvent(w.dec, func(r []Row) []Row { return r })
 }

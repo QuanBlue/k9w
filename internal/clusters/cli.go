@@ -1,7 +1,9 @@
 package clusters
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -47,19 +49,24 @@ commands:
   test <id>                                  test the connection of a stored cluster
   test --kubeconfig FILE [--context C] [--insecure]
                                              test a kubeconfig without saving it
+  access <id> [--set FILE]                   show the access table of a cluster ("default" is
+                                             k9w's own); --set replaces it with the JSON array
+                                             in FILE ("-": standard input), as the admin console does
 
 The kubeconfig is checked as on the web: no exec plugin, no file reference, no
 proxy. Its credentials are sealed with the key in the keys file next to the
 users file. --groups limits the cluster to those k9w groups (default: all);
 --insecure accepts an http server or insecure-skip-tls-verify.
+An access entry is {"subject":"user"|"group","name":N,"role":"viewer"|"editor"|"admin"|"custom",
+"namespaces":[...]} (empty: all namespaces) or with "none":true (no namespace yet).
 Without --users-file the Secrets of the pod's namespace (k9w-clusters, k9w-keys) are used.
 A running k9w reads the clusters when it starts: restart it to pick up a change made here.
 `
 
 type cliArgs struct {
-	cmd, id, name, kubeconfig, context, usersFile string
-	groups                                        *[]string
-	insecure, force                               bool
+	cmd, id, name, kubeconfig, context, usersFile, set string
+	groups                                             *[]string
+	insecure, force                                    bool
 }
 
 func parseArgs(args []string) (cliArgs, error) {
@@ -96,7 +103,7 @@ func parseArgs(args []string) (cliArgs, error) {
 				a.force = true
 			}
 			continue
-		case "id", "name", "kubeconfig", "context", "groups", "users-file":
+		case "id", "name", "kubeconfig", "context", "groups", "users-file", "set":
 		default:
 			return a, fmt.Errorf("unknown flag %s", arg)
 		}
@@ -114,6 +121,11 @@ func parseArgs(args []string) (cliArgs, error) {
 			a.name = val
 		case "kubeconfig":
 			a.kubeconfig = val
+		case "set":
+			if val == "" {
+				return a, errors.New("flag --set needs a file, or - for standard input")
+			}
+			a.set = val
 		case "context":
 			a.context = val
 		case "users-file":
@@ -136,7 +148,7 @@ func parseArgs(args []string) (cliArgs, error) {
 	}
 	a.cmd = pos[0]
 	want := 0
-	if a.cmd == "delete" {
+	if a.cmd == "delete" || a.cmd == "access" {
 		want = 1
 	}
 	if a.cmd == "test" && a.kubeconfig == "" {
@@ -167,7 +179,7 @@ func RunCommand(ctx context.Context, args []string, stdout, stderr io.Writer, de
 		return 2
 	}
 	switch a.cmd {
-	case "list", "add", "delete", "test":
+	case "list", "add", "delete", "test", "access":
 	default:
 		fmt.Fprintf(stderr, "k9w cluster: unknown command %q\n\n%s", a.cmd, clusterUsage)
 		return 2
@@ -266,6 +278,11 @@ func (c *cli) run(a cliArgs) error {
 		return c.record(audit.ClusterAdd, a.id, c.add(a))
 	case "delete":
 		return c.record(audit.ClusterRemove, a.id, c.delete(a))
+	case "access":
+		if a.set == "" {
+			return c.showAccess(a.id)
+		}
+		return c.record(audit.ClusterAccessUpdate, a.id, c.setAccess(a))
 	}
 	return c.test(a)
 }
@@ -296,6 +313,65 @@ func (c *cli) list() error {
 	}
 	return w.Flush()
 }
+
+// showAccess prints the table k9w applies to a cluster: the stored one, with
+// the implicit k9w:admin row.
+func (c *cli) showAccess(id string) error {
+	table, err := c.reg.Access(id)
+	if err != nil {
+		return err
+	}
+	w := tabwriter.NewWriter(c.stdout, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "SUBJECT\tNAME\tROLE\tNAMESPACES")
+	for _, e := range Effective(table) {
+		ns := "all"
+		if e.None {
+			ns = "none"
+		} else if len(e.Namespaces) > 0 {
+			ns = strings.Join(e.Namespaces, ",")
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", e.Subject, e.Name, e.Role, ns)
+	}
+	return w.Flush()
+}
+
+// setAccess replaces the table of a cluster with the JSON array in a.set, checked
+// as in the admin console (CleanAccess), and shows the result. A running k9w
+// reads it when it starts.
+func (c *cli) setAccess(a cliArgs) error {
+	var r io.Reader = os.Stdin
+	if a.set != "-" {
+		f, err := os.Open(a.set)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		r = f
+	}
+	b, err := io.ReadAll(io.LimitReader(r, maxAccessBytes+1))
+	if err != nil {
+		return err
+	}
+	if len(b) > maxAccessBytes {
+		return fmt.Errorf("the table is larger than %d bytes", maxAccessBytes)
+	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	var table []AccessEntry
+	if err := dec.Decode(&table); err != nil {
+		return fmt.Errorf("reading the table: %w", err)
+	}
+	if table == nil {
+		return errors.New("the table is not a JSON array")
+	}
+	if err := c.reg.StoreAccess(c.ctx, a.id, table); err != nil {
+		return err
+	}
+	return c.showAccess(a.id)
+}
+
+// maxAccessBytes bounds the JSON of a table given to `k9w cluster access --set`.
+const maxAccessBytes = 1 << 20
 
 func readKubeconfig(path string) (string, error) {
 	f, err := os.Open(path)

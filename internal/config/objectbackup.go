@@ -124,7 +124,7 @@ func objectBackupFlags(fs *flag.FlagSet, getenv func(string) string) (*ObjectBac
 	fs.StringVar(&o.CredentialsDir, "backup-s3-credentials-dir", o.CredentialsDir, "scheduled backups: directory with the files access-key-id and secret-access-key (a mounted Secret), read for every request (env K9W_BACKUP_S3_CREDENTIALS_DIR)")
 	fs.StringVar(&o.RoleARN, "backup-s3-role-arn", o.RoleARN, "scheduled backups: the role to assume with a web identity token (IRSA) instead of access keys (env K9W_BACKUP_S3_ROLE_ARN, else AWS_ROLE_ARN)")
 	fs.StringVar(&o.WebIdentityTokenFile, "backup-s3-web-identity-token-file", o.WebIdentityTokenFile, "scheduled backups: the projected ServiceAccount token exchanged with STS (env K9W_BACKUP_S3_WEB_IDENTITY_TOKEN_FILE, else AWS_WEB_IDENTITY_TOKEN_FILE)")
-	fs.StringVar(&o.STSEndpoint, "backup-s3-sts-endpoint", o.STSEndpoint, "scheduled backups: the STS URL (default https://sts.<region>.amazonaws.com) (env K9W_BACKUP_S3_STS_ENDPOINT)")
+	fs.StringVar(&o.STSEndpoint, "backup-s3-sts-endpoint", o.STSEndpoint, "scheduled backups: the STS URL (default https://sts.<region>.amazonaws.com, .com.cn for cn- regions) (env K9W_BACKUP_S3_STS_ENDPOINT)")
 	fs.StringVar(&o.STSCAFile, "backup-s3-sts-ca-file", o.STSCAFile, "scheduled backups: PEM certificates added to the system roots for the STS exchange only; --backup-s3-ca-file does not apply to STS (env K9W_BACKUP_S3_STS_CA_FILE)")
 	fs.StringVar(&o.Schedule, "backup-schedule", o.Schedule, "scheduled backups: when, as a five-field cron line in UTC (default daily at 02:00) (env K9W_BACKUP_SCHEDULE)")
 	fs.IntVar(&o.Keep, "backup-keep", o.Keep, "scheduled backups: how many to keep; older ones are removed after a new one is uploaded (env K9W_BACKUP_KEEP)")

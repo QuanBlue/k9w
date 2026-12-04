@@ -20,8 +20,13 @@ import (
 	"github.com/QuanBlue/k9w/internal/kube"
 )
 
-// AdminGroup is the only group that may reach a protected namespace.
-const AdminGroup = "k9w:admin"
+// AdminGroup is kube.AdminGroup. The administrators of k9w (kube.IsAppAdmin:
+// k9w:admin and k9w:app-admin) are the only accounts that may reach a protected
+// namespace; what they may do there is their RBAC on the cluster.
+const AdminGroup = kube.AdminGroup
+
+// who names the accounts that pass, in the answers.
+const who = "k9w administrators (" + kube.AdminGroup + ", " + kube.AppAdminGroup + ") only"
 
 // rbacGroup holds the roles and bindings that could grant access.
 const rbacGroup = "rbac.authorization.k8s.io"
@@ -62,6 +67,20 @@ func mirrorsNamespace(gvr kube.GVR) bool {
 // nothing.
 type Policy struct {
 	list []string
+	// maybeHome reports whether a stored cluster may be the one k9w runs in
+	// (clusters.Registry.MaybeHome): found to be, or not checked yet.
+	maybeHome func(cluster string) bool
+}
+
+// WithMaybeHome makes the protected namespaces apply as well on the stored
+// clusters fn names (authz-2 of assessment 1: the cluster k9w runs in, added
+// under another id, is refused once known; until its check tells, its
+// namespaces of those names are protected). Call it before the policy is used.
+func (p *Policy) WithMaybeHome(fn func(cluster string) bool) *Policy {
+	if p != nil {
+		p.maybeHome = fn
+	}
+	return p
 }
 
 // New returns a policy for the namespaces; empty names are ignored.
@@ -94,32 +113,38 @@ func (p *Policy) IsProtected(ns string) bool {
 // IsAdmin reports whether id may reach protected namespaces. The dev
 // identity (the local kubeconfig user, no accounts) counts as admin.
 func IsAdmin(id kube.Identity) bool {
-	return id.Dev || slices.Contains(id.AccountGroups(), AdminGroup)
+	return id.Dev || kube.IsAppAdmin(id.AccountGroups())
 }
 
 // Message is the answer to a request for protected namespace ns.
 func Message(ns string) string {
-	return "namespace " + ns + " is protected: " + AdminGroup + " only"
+	return "namespace " + ns + " is protected: " + who
 }
 
 // RBACMessage is the answer to a write on RBAC objects.
 func RBACMessage() string {
-	return "roles and bindings cannot be changed through k9w while namespace protection is on: " + AdminGroup + " only"
+	return "roles and bindings cannot be changed through k9w while namespace protection is on: " + who
 }
 
 // AdmissionMessage is the answer to a write on webhook configurations and
 // admission policies.
 func AdmissionMessage() string {
-	return "webhook configurations and admission policies cannot be changed through k9w while namespace protection is on: " + AdminGroup + " only"
+	return "webhook configurations and admission policies cannot be changed through k9w while namespace protection is on: " + who
 }
 
-// home reports whether id is on the cluster k9w runs in: protected namespaces
-// name namespaces there. On the remote clusters only the RBAC rule applies.
-func home(id kube.Identity) bool { return id.Cluster == "" || id.Cluster == "default" }
+// home reports whether id is on the cluster k9w runs in, or on a stored one
+// that may be it: protected namespaces name namespaces there. On the other
+// remote clusters only the RBAC rule applies.
+func (p *Policy) home(id kube.Identity) bool {
+	if id.Cluster == "" || id.Cluster == "default" {
+		return true
+	}
+	return p != nil && p.maybeHome != nil && p.maybeHome(id.Cluster)
+}
 
 // Denied reports whether id must not reach ns, and the message to answer.
 func (p *Policy) Denied(id kube.Identity, ns string) (string, bool) {
-	if home(id) && p.IsProtected(ns) && !IsAdmin(id) {
+	if p.home(id) && p.IsProtected(ns) && !IsAdmin(id) {
 		return Message(ns), true
 	}
 	return "", false
@@ -141,10 +166,10 @@ func (p *Policy) Target(id kube.Identity, gvr kube.GVR, ns, name string, write b
 	if !p.Enabled() || IsAdmin(id) {
 		return ""
 	}
-	if home(id) && p.IsProtected(ns) {
+	if p.home(id) && p.IsProtected(ns) {
 		return Message(ns)
 	}
-	if home(id) && mirrorsNamespace(gvr) && p.IsProtected(name) {
+	if p.home(id) && mirrorsNamespace(gvr) && p.IsProtected(name) {
 		return Message(name)
 	}
 	if write && gvr.Group == rbacGroup && slices.Contains(rbacResources, gvr.Resource) {
@@ -160,7 +185,7 @@ func (p *Policy) Target(id kube.Identity, gvr kube.GVR, ns, name string, write b
 // namespaces at all (the alternative, listing them greyed out, would still
 // tell an attacker where k9w runs).
 func (p *Policy) Visible(id kube.Identity, namespaces []string) []string {
-	if !p.Enabled() || IsAdmin(id) || !home(id) {
+	if !p.Enabled() || IsAdmin(id) || !p.home(id) {
 		return namespaces
 	}
 	out := make([]string, 0, len(namespaces))
@@ -177,17 +202,29 @@ func (p *Policy) Visible(id kube.Identity, namespaces []string) []string {
 // is hidden from id. Protected namespaces name namespaces of the cluster k9w
 // runs in only.
 func (p *Policy) HiddenNamespace(id kube.Identity) func(ns string) bool {
-	if !p.Enabled() || IsAdmin(id) || !home(id) {
+	if !p.Enabled() || IsAdmin(id) || !p.home(id) {
 		return nil
 	}
 	return p.IsProtected
+}
+
+// HiddenObject reports whether id must not see obj at all, a cluster-scoped
+// object that belongs to a protected namespace: a PersistentVolume bound to a
+// claim there (authz-7 of assessment 1: its claimRef and local path named
+// k9w's namespace and data volume). The answer to a hidden object is "not
+// found", which does not name the namespace.
+func (p *Policy) HiddenObject(id kube.Identity, gvr kube.GVR, obj kube.Object) bool {
+	if !p.Enabled() || IsAdmin(id) || !p.home(id) || gvr != kube.PVsGVR || obj == nil {
+		return false
+	}
+	return p.IsProtected(kube.ClaimNamespace(obj))
 }
 
 // Hidden returns the row filter of a Table watch of gvr for id: it reports
 // whether the row (namespace and name) is in a protected namespace, or is the
 // Namespace object of one. It returns nil when nothing is hidden from id.
 func (p *Policy) Hidden(id kube.Identity, gvr kube.GVR) func(ns, name string) bool {
-	if !p.Enabled() || IsAdmin(id) || !home(id) {
+	if !p.Enabled() || IsAdmin(id) || !p.home(id) {
 		return nil
 	}
 	if mirrorsNamespace(gvr) {

@@ -2,6 +2,7 @@ package clusters
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"net"
@@ -23,10 +24,14 @@ type TestResult struct {
 	// OK means the API server answered /version with these credentials.
 	OK      bool   `json:"ok"`
 	Version string `json:"version,omitempty"`
-	// CanImpersonate means the credentials may impersonate users and groups,
-	// which k9w needs to act as the signed-in user.
-	CanImpersonate bool     `json:"canImpersonate"`
-	Warnings       []string `json:"warnings"`
+	// CanImpersonate means the credentials may impersonate what k9w sends: the
+	// install user (kube.InstallUser), its k9w.io/user extra and k9w's groups.
+	CanImpersonate bool `json:"canImpersonate"`
+	// ImpersonatesAnyUser means the credentials may impersonate other users too
+	// (system:kube-controller-manager was asked): whoever holds them is as good as
+	// cluster admin. The current manifest limits users to the install user.
+	ImpersonatesAnyUser bool     `json:"impersonatesAnyUser"`
+	Warnings            []string `json:"warnings"`
 	// Error says why OK is false, without credentials: a short class of failure,
 	// never the text the server sent.
 	Error string `json:"error,omitempty"`
@@ -34,6 +39,10 @@ type TestResult struct {
 	// read it ("" when they may not). It tells whether the cluster is the one
 	// k9w runs in; it is not part of any answer.
 	ClusterUID string `json:"-"`
+	// ServerCerts are the certificates the server presented (leaf first), read
+	// without trusting them: they tell whether the cluster is the one k9w runs
+	// in (home.go).
+	ServerCerts []*x509.Certificate `json:"-"`
 }
 
 const testTimeout = 10 * time.Second
@@ -55,9 +64,9 @@ func restConfig(c Credentials, userAgent string, np *NetPolicy) *rest.Config {
 }
 
 // testCredentials connects, reads /version and checks, with
-// SelfSubjectAccessReviews, that the credentials may impersonate users and
-// groups.
-func testCredentials(ctx context.Context, c Credentials, userAgent string, np *NetPolicy) TestResult {
+// SelfSubjectAccessReviews, what the credentials may impersonate (see
+// checkImpersonation). installUser is the user k9w impersonates.
+func testCredentials(ctx context.Context, c Credentials, userAgent string, np *NetPolicy, installUser string) TestResult {
 	res := TestResult{Warnings: []string{}}
 	cfg := restConfig(c, userAgent, np)
 	cfg.Timeout = testTimeout
@@ -77,32 +86,70 @@ func testCredentials(ctx context.Context, c Credentials, userAgent string, np *N
 	if ns, err := cs.CoreV1().Namespaces().Get(ctx, "kube-system", metav1.GetOptions{}); err == nil {
 		res.ClusterUID = string(ns.UID)
 	}
+	res.ServerCerts = serverChain(ctx, c.Server, c.TLSServerName, np.DialContext)
 	if c.Insecure {
 		res.Warnings = append(res.Warnings, "the connection is not verified (http or skipped TLS verification); credentials can be read or forged on the way")
 	}
 	if c.CAData == "" && !c.SkipTLS && strings.HasPrefix(c.Server, "https") {
 		res.Warnings = append(res.Warnings, "no CA given: the server certificate is checked against the system roots")
 	}
-	can := true
-	for _, resource := range []string{"users", "groups"} {
-		ok, err := canDo(ctx, cs, "impersonate", resource)
-		if err != nil {
-			res.Warnings = append(res.Warnings, "cannot check the permission to impersonate "+resource+": "+errorClass(err))
-			can = false
-			continue
-		}
-		if !ok {
-			res.Warnings = append(res.Warnings, "these credentials may not impersonate "+resource+"; users will get errors on this cluster until the credentials get the impersonate verb")
-			can = false
-		}
-	}
-	res.CanImpersonate = can
+	res.CanImpersonate, res.ImpersonatesAnyUser, res.Warnings = checkImpersonation(ctx, cs, installUser, "these credentials", res.Warnings)
 	return res
 }
 
-func canDo(ctx context.Context, cs kubernetes.Interface, verb, resource string) (bool, error) {
+// probeUser is a built-in user that kubeadm and kind bind to strong roles (all
+// Secrets, ServiceAccount tokens): credentials that may impersonate it are as
+// good as cluster admin.
+const probeUser = "system:kube-controller-manager"
+
+// checkImpersonation asks, with SelfSubjectAccessReviews of cs, whether the
+// credentials may impersonate what k9w sends (the install user, the
+// k9w.io/user extra, one of k9w's role groups) and whether they may impersonate
+// another user as well (wide). who names the credentials in the warnings.
+func checkImpersonation(ctx context.Context, cs kubernetes.Interface, installUser, who string, warnings []string) (can, wide bool, out []string) {
+	can = true
+	ask := func(what string, a authv1.ResourceAttributes) bool {
+		ok, err := allowed(ctx, cs, a)
+		if err != nil {
+			warnings = append(warnings, "cannot check the permission to impersonate "+what+": "+errorClass(err))
+			can = false
+			return false
+		}
+		return ok
+	}
+	if !ask("the user "+installUser, authv1.ResourceAttributes{Verb: "impersonate", Resource: "users", Name: installUser}) {
+		if can {
+			warnings = append(warnings, who+" may not impersonate the user "+installUser+"; users get errors on this cluster until the manifest is applied")
+		}
+		can = false
+	}
+	if !ask("the extra "+kube.UserExtraKey, authv1.ResourceAttributes{Verb: "impersonate", Resource: "userextras", Subresource: kube.UserExtraKey}) {
+		if can {
+			warnings = append(warnings, who+" may not impersonate the extra "+kube.UserExtraKey+" (the k9w username); users get errors on this cluster until the manifest is applied")
+		}
+		can = false
+	}
+	group := false
+	for _, g := range append([]string{""}, kube.RoleGroups...) {
+		if ask("groups", authv1.ResourceAttributes{Verb: "impersonate", Resource: "groups", Name: g}) {
+			group = true
+			break
+		}
+	}
+	if !group {
+		warnings = append(warnings, who+" may not impersonate k9w's groups; users get errors on this cluster until the manifest is applied")
+		can = false
+	}
+	if ok, err := allowed(ctx, cs, authv1.ResourceAttributes{Verb: "impersonate", Resource: "users", Name: probeUser}); err == nil && ok {
+		wide = true
+		warnings = append(warnings, who+" may impersonate any user ("+probeUser+", for example), so whoever holds them is as good as cluster admin: limit the impersonate rule on users to "+installUser+" (apply the current RBAC manifest)")
+	}
+	return can, wide, warnings
+}
+
+func allowed(ctx context.Context, cs kubernetes.Interface, a authv1.ResourceAttributes) (bool, error) {
 	r, err := cs.AuthorizationV1().SelfSubjectAccessReviews().Create(ctx, &authv1.SelfSubjectAccessReview{
-		Spec: authv1.SelfSubjectAccessReviewSpec{ResourceAttributes: &authv1.ResourceAttributes{Verb: verb, Resource: resource}},
+		Spec: authv1.SelfSubjectAccessReviewSpec{ResourceAttributes: &a},
 	}, metav1.CreateOptions{})
 	if err != nil {
 		return false, err
@@ -138,16 +185,17 @@ func errorClass(err error) string {
 		case code > 0:
 			return fmt.Sprintf("the server refused the request (HTTP %d)", code)
 		}
-	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &ne) && ne.Timeout(), strings.Contains(low, "connection refused"):
-		// One class for "closed" and "filtered": telling them apart would make a
-		// test a port scan of the addresses the policy allows.
-		return "cannot reach the server (refused, or no answer in time)"
+	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &ne) && ne.Timeout():
+		return Unreachable
 	case strings.Contains(low, "x509"), strings.Contains(low, "certificate"):
+		// A TLS server answered: the address was reached.
 		return "the server certificate is not trusted"
-	case strings.Contains(low, "tls"), strings.Contains(low, "http: server gave http response"):
-		return "the TLS handshake failed"
-	case strings.Contains(low, "no such host"), strings.Contains(low, "server misbehaving"):
-		return "the host name does not resolve"
 	}
-	return "cannot reach the server"
+	return Unreachable
 }
+
+// Unreachable is the one answer for every failure before a TLS server
+// answered: refused, no answer in time, a name that does not resolve, a server
+// that does not speak TLS (authz-8 of assessment 1). Telling them apart would
+// make a test a port scan of the addresses the policy allows.
+const Unreachable = "cannot reach the server: refused, no answer in time, the name does not resolve, or it is not a TLS server"

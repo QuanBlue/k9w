@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"net/netip"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,26 +21,14 @@ type WSAuditor struct {
 
 var _ ws.Auditor = WSAuditor{}
 
-// Audit implements ws.Auditor. The container and exit code have no field in
-// the audit format; the container and the program go into Detail, the exit
-// code is dropped. Terminal data never reaches this point.
+// Audit implements ws.Auditor. The container, the program, the shell session
+// and how it ended have no field in the audit format; they go into Detail.
+// Terminal data and log lines never reach this point.
 func (b WSAuditor) Audit(_ context.Context, e ws.AuditEvent) {
 	if b.Auditor == nil {
 		return
 	}
-	ev := audit.Event{User: e.User, Resource: e.Resource, Namespace: e.Namespace, Name: e.Name}
-	// The target container and the program are part of what was run where.
-	var detail []string
-	if e.Cluster != "" {
-		detail = append(detail, "cluster="+e.Cluster)
-	}
-	if e.Container != "" {
-		detail = append(detail, "container="+e.Container)
-	}
-	if e.Command != "" {
-		detail = append(detail, "cmd="+e.Command)
-	}
-	ev.Detail = strings.Join(detail, " ")
+	ev := audit.Event{User: e.User, Resource: e.Resource, Namespace: e.Namespace, Name: e.Name, Detail: wsDetail(e)}
 	if b.Now != nil {
 		ev.Time = b.Now()
 	}
@@ -50,19 +40,74 @@ func (b WSAuditor) Audit(_ context.Context, e ws.AuditEvent) {
 		ev.Action = audit.ExecStart
 	case "exec.end":
 		ev.Action = audit.ExecEnd
+	case "logs":
+		ev.Action = audit.LogRead
 	}
 	switch {
 	case e.Outcome == "denied: feature_disabled":
 		ev.Action, ev.Outcome = audit.FeatureDenied, audit.Denied
 	case strings.HasPrefix(e.Outcome, "denied"):
 		ev.Outcome = audit.Denied
-	case e.Outcome == "started", e.Outcome == "exited", e.Outcome == "closed",
-		e.Outcome == "disconnected", e.Outcome == "idle_timeout":
+	case e.Outcome == "error":
+		ev.Outcome = audit.Failure
+	case wsOutcomes[e.Outcome]:
 		ev.Outcome = audit.Success
 	default:
 		ev.Outcome = audit.Failure
 	}
 	b.Auditor.Record(ev)
+}
+
+// wsOutcomes are the outcomes of a stream that ran: it started, or it ended
+// for one of these reasons.
+var wsOutcomes = map[string]bool{
+	"started": true, "exited": true, "closed": true, "disconnected": true, "idle_timeout": true,
+	"max_lifetime": true, "access_removed": true, "access_unverified": true, "session_ended": true,
+	"cluster_removed": true, "input_stalled": true,
+}
+
+// maxWSDetail is the longest detail the audit log keeps (internal/audit).
+const maxWSDetail = 160
+
+// wsDetail is the "key=value" note of a stream record. What pairs and ends a
+// shell comes first to be kept: when the whole is too long for the audit log,
+// the program and then the container are left out.
+func wsDetail(e ws.AuditEvent) string {
+	var head, target, tail []string
+	if e.Cluster != "" {
+		head = append(head, "cluster="+e.Cluster)
+	}
+	if e.Container != "" {
+		target = append(target, "container="+e.Container)
+	}
+	if e.Command != "" {
+		target = append(target, "cmd="+e.Command)
+	}
+	if e.Previous {
+		tail = append(tail, "previous=true")
+	}
+	if e.Follow {
+		tail = append(tail, "follow=true")
+	}
+	if e.SessionID != "" {
+		tail = append(tail, "session="+e.SessionID)
+	}
+	if e.Reason != "" {
+		tail = append(tail, "end="+e.Reason)
+		if e.SessionID != "" {
+			tail = append(tail, "seconds="+strconv.FormatInt(int64(e.Duration.Round(time.Second)/time.Second), 10))
+		}
+	}
+	if e.ExitCode != nil {
+		tail = append(tail, "exit="+strconv.Itoa(*e.ExitCode))
+	}
+	for {
+		d := strings.Join(slices.Concat(head, target, tail), " ")
+		if len(d) <= maxWSDetail || len(target) == 0 {
+			return d
+		}
+		target = target[:len(target)-1]
+	}
 }
 
 // timedAuditor stamps events with the app clock (tests use a fake one).

@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+
+	"github.com/QuanBlue/k9w/internal/kube"
 )
 
 // The connection test of a remote cluster does not follow a redirect of its
@@ -22,7 +24,7 @@ func TestConnectionTestRefusesRedirects(t *testing.T) {
 		http.Redirect(w, r, other.URL+r.URL.RequestURI(), http.StatusFound)
 	}))
 	defer api.Close()
-	res := testCredentials(context.Background(), Credentials{Server: api.URL, Token: "secret", Insecure: true}, "k9w-test", &NetPolicy{AllowLoopback: true})
+	res := testCredentials(context.Background(), Credentials{Server: api.URL, Token: "secret", Insecure: true}, "k9w-test", &NetPolicy{AllowLoopback: true}, kube.InstallUser("t"))
 	if res.OK {
 		t.Error("the test passed through a redirect")
 	}

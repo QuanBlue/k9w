@@ -36,20 +36,37 @@ func (r *Registry) Reload(ctx context.Context) error {
 
 // freshLocked reads the store before a change, so that the change is made to
 // what is stored now and not to what this replica saw last. Call it with wmu
-// held. With one writer it does nothing.
+// held. With one writer the store is applied again only when its version moved:
+// the CLI (k9w user delete, k9w cluster) writes it while the server runs
+// (authz-5 of assessment 1: the server saved its old table over the CLI's
+// change and brought deleted rows back).
 func (r *Registry) freshLocked(ctx context.Context) error {
-	if r.opt.MaxStale <= 0 || r.store == nil {
+	if r.store == nil {
 		return nil
 	}
-	return r.syncLocked(ctx)
-}
-
-func (r *Registry) syncLocked(ctx context.Context) error {
-	started := r.opt.Now()
+	if r.opt.MaxStale > 0 {
+		return r.syncLocked(ctx)
+	}
 	snap, err := r.store.b.Load(ctx)
 	if err != nil {
 		return err
 	}
+	if v := r.version.Load(); v != nil && *v == snap.Version {
+		return nil
+	}
+	return r.applySnapLocked(ctx, snap)
+}
+
+func (r *Registry) syncLocked(ctx context.Context) error {
+	snap, err := r.store.b.Load(ctx)
+	if err != nil {
+		return err
+	}
+	return r.applySnapLocked(ctx, snap)
+}
+
+func (r *Registry) applySnapLocked(ctx context.Context, snap store.Snapshot) error {
+	started := r.opt.Now()
 	if err := r.applyLocked(ctx, snap); err != nil {
 		return err
 	}
@@ -149,6 +166,7 @@ func (r *Registry) applyLocked(ctx context.Context, snap store.Snapshot) error {
 	for _, e := range added {
 		r.startEntry(e)
 	}
+	r.setLooks(snap)
 	return r.applyPrimaryLocked(ctx, snap)
 }
 

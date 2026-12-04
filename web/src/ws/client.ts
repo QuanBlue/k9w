@@ -83,6 +83,9 @@ export const RATE_RETRY_MS: readonly number[] = [1_000, 2_000, 4_000, 8_000];
  */
 export const SLOW_RETRY_MS: readonly number[] = [2_000, 10_000];
 
+/** Terminal input goes in frames of at most this; the server drops one over 32 KiB. */
+export const STDIN_CHUNK_BYTES = 16 * 1024;
+
 export function backoffDelay(attempt: number, rand: () => number = Math.random): number {
   const base = Math.min(BACKOFF_MAX_MS, BACKOFF_MIN_MS * 2 ** attempt);
   return Math.round(base * (0.8 + 0.4 * rand()));
@@ -117,6 +120,8 @@ export class WsClient {
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
   private healthyTimer: ReturnType<typeof setTimeout> | undefined;
   private stopped = true;
+  /** The session cookie changed after this socket was opened (see sessionReplaced). */
+  private stale = false;
   /**
    * Asked before every reconnect (B.5: reconnect only after /api/me answers
    * 200). "retry" waits another backoff step and asks again; "stop" stops.
@@ -183,6 +188,27 @@ export class WsClient {
     this.connect();
   }
 
+  /**
+   * A step-up replaced the session cookie, in this tab or another one. The server keeps what is open
+   * on this socket but starts nothing new on it. So the socket is replaced at once when no stream is
+   * open on it; otherwise when the last one ends, or when something new is asked for (log streams
+   * then re-open, a shell ends).
+   */
+  sessionReplaced() {
+    if (this.stopped) return;
+    this.stale = true;
+    this.restartIfIdle();
+  }
+
+  private restartIfIdle() {
+    if (this.stale && ![...this.streams.values()].some((s) => s.live)) this.restart();
+  }
+
+  /** Before asking for something new: a socket of a replaced session would be refused and closed. */
+  private renew() {
+    if (this.stale) this.restart();
+  }
+
   private gating = false;
 
   private scheduleReconnect() {
@@ -212,6 +238,7 @@ export class WsClient {
   }
 
   subscribe(gvr: string, ns: string, onFrame: (f: TableFrame) => void, sel: Selectors = {}): () => void {
+    this.renew();
     const id = String(this.nextId++);
     const msg: SubMsg = { op: "sub", id, gvr, ns };
     if (sel.labelSelector) msg.labelSelector = sel.labelSelector;
@@ -226,6 +253,7 @@ export class WsClient {
 
   /** Cluster CPU/MEM, now and every 15 s; re-sent after a reconnect like a table subscription. */
   stats(onFrame: (f: StatsFrame | ErrFrame) => void): () => void {
+    this.renew();
     const id = String(this.nextId++);
     const msg: StatsMsg = { op: "stats", id };
     this.subs.set(id, { msg, onFrame: onFrame as Sub["onFrame"] });
@@ -237,6 +265,7 @@ export class WsClient {
 
   /** Opens a logs or exec stream. */
   openStream(open: StreamOpen, h: StreamHandlers): StreamHandle {
+    this.renew();
     const id = String(this.nextId++);
     const msg = { ...open, id } as LogsMsg | ExecMsg | AiMsg;
     const st: Stream = { msg, h, live: false, sent: false };
@@ -248,7 +277,12 @@ export class WsClient {
     return {
       id,
       sendData: (b) => {
-        if (this.streams.get(id)?.live && this.isOpen()) this.ws!.send(encodeBinary(id, b));
+        if (!this.streams.get(id)?.live || !this.isOpen()) return;
+        // A large paste is split; the server reads the frames as one byte stream.
+        const bytes = typeof b === "string" ? new TextEncoder().encode(b) : b;
+        for (let at = 0; at < bytes.length; at += STDIN_CHUNK_BYTES) {
+          this.ws!.send(encodeBinary(id, bytes.subarray(at, at + STDIN_CHUNK_BYTES)));
+        }
       },
       resize: (cols, rows) => {
         const s = this.streams.get(id);
@@ -264,6 +298,7 @@ export class WsClient {
         if (!s) return;
         this.streams.delete(id);
         if (s.live) this.send({ op: "close", id });
+        this.restartIfIdle();
       },
     };
   }
@@ -286,12 +321,17 @@ export class WsClient {
     clearTimeout(sub.retry);
     sub.retry = setTimeout(() => {
       // Not when the view unsubscribed (or the client stopped) in the meantime.
-      if (this.subs.get(id) === sub) this.send(sub.msg);
+      if (this.subs.get(id) !== sub) return;
+      // A replacement of the socket re-sends every subscription.
+      if (this.stale) this.restart();
+      else this.send(sub.msg);
     }, wait);
     return true;
   }
 
   private connect() {
+    // The new upgrade carries the current cookie.
+    this.stale = false;
     this.setState("connecting");
     this.setRetryAt(null);
     const ws = new this.WS(this.url);
@@ -349,7 +389,7 @@ export class WsClient {
           if (f.reason === "client_too_slow" && this.retrySub(f.id, sub, true)) return;
           this.subs.delete(f.id);
         } else sub.refused = 0;
-        if (f.t === "cols" || f.t === "rows" || f.t === "diff" || f.t === "err" || f.t === "stats") sub.onFrame(f);
+        if (f.t === "cols" || f.t === "rows" || f.t === "diff" || f.t === "err" || f.t === "stale" || f.t === "stats") sub.onFrame(f);
         return;
       }
       const st = this.streams.get(f.id);
@@ -357,6 +397,7 @@ export class WsClient {
       // A turn of the assistant is one stream: its "done" frame is its last.
       if (f.t === "err" || f.t === "exit" || f.t === "end" || (f.t === "ai" && f.ev === "done")) this.streams.delete(f.id);
       if (f.t === "log" || f.t === "end" || f.t === "exit" || f.t === "err" || f.t === "ai") st.h.onFrame(f);
+      if (!this.streams.has(f.id)) this.restartIfIdle();
     };
     ws.onclose = () => {
       if (this.ws !== ws) return;

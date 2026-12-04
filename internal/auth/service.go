@@ -34,7 +34,7 @@ const (
 	// withholds the idle-timeout extension; it grants nothing.
 	BackgroundHeader = "X-K9w-Background"
 
-	DefaultIdleTimeout     = 12 * time.Hour
+	DefaultIdleTimeout     = 30 * time.Minute
 	DefaultAbsoluteTimeout = 12 * time.Hour
 	// MaxAbsoluteTimeout is the longest a login can last.
 	MaxAbsoluteTimeout  = 12 * time.Hour
@@ -42,10 +42,14 @@ const (
 	// StepUpWindow is how long a second-factor verification (TOTP or passkey)
 	// counts as recent (spec 8.5).
 	StepUpWindow = 15 * time.Minute
+	// MinIdleTimeout is the shortest idle timeout (config.MinSessionIdle is
+	// the same).
+	MinIdleTimeout = time.Minute
 
 	// pendingTTL limits the time between password and TOTP/enrollment.
 	pendingTTL = 10 * time.Minute
-	// refreshAfter: lastSeen slides by re-issuing the cookie at most this often.
+	// refreshAfter: lastSeen slides by re-issuing the cookie at most this
+	// often, and at most every half idle timeout.
 	refreshAfter = time.Minute
 	// clockSkew tolerated for timestamps in a cookie.
 	clockSkew = time.Minute
@@ -64,7 +68,7 @@ type Options struct {
 	// name and path (docs/api.md D.1).
 	BasePath string
 
-	IdleTimeout     time.Duration // default 12 h
+	IdleTimeout     time.Duration // default 30 min
 	AbsoluteTimeout time.Duration // default 12 h; at most MaxAbsoluteTimeout
 	// Revocations persists logged-out session IDs, so they stay refused after
 	// a restart. Nil keeps them in memory only (tests).
@@ -80,8 +84,9 @@ type Options struct {
 
 	// PasswordParams for new hashes; zero means DefaultPasswordParams.
 	PasswordParams PasswordParams
-	// MaxConcurrentHashes bounds parallel argon2 runs (default 1, which is
-	// what a 128 MiB memory limit allows at m=64 MiB).
+	// MaxConcurrentHashes bounds parallel argon2 runs. Zero derives it from
+	// the Go memory limit (hashSlots: 1 with the chart's 192 MiB, 2 without
+	// a limit).
 	MaxConcurrentHashes int
 	// UserCacheTTL is how long a user record is reused by Authenticate; it is
 	// the staleness window for changes made outside this process.
@@ -92,6 +97,10 @@ type Options struct {
 	// Shared keeps the sign-in state outside the process, shared by the
 	// replicas; nil keeps it in memory. Call Close at shutdown.
 	Shared *Shared
+	// Logins, without Shared, keeps the sign-in limits in a store (local
+	// mode: logins.json next to the users file), so that they survive a
+	// restart and `k9w user unlock` reaches them. Nil keeps them in memory.
+	Logins store.Backend
 	// AccountEnded, when set, is called after an account was disabled, had its
 	// second factors reset or all its sessions ended (logout-all, an admin's
 	// revoke-sessions): the assistant deletes its stored conversations. A
@@ -119,13 +128,24 @@ type Service struct {
 	log        *slog.Logger
 	now        func() time.Time
 	params     PasswordParams
-	hashes     *hashLimiter
+	hashes     *hashQueue
 	dummyHash  string
 	ipLim      *ipLimiter
-	// userLim limits and locks out per username: in memory, or shared.
-	userLim userGate
+	// ipLimRelaxed is the limit per address of a peer that forwards for
+	// others without being a trusted proxy (proxywatch.go).
+	ipLimRelaxed *ipLimiter
+	// guard applies the limits per name, (name, address) and known device.
+	guard      *loginGuard
+	limits     RateLimits
+	stepUps    stepUpGuard
+	refusals   refusalLog
+	proxyWatch proxyWatch
+	// refresh is how often the cookie of an active session is re-issued.
+	refresh time.Duration
 	table   *sessionTable
-	revoked *store.Revocations
+	// sessions is what the session list shows (sessionlist.go).
+	sessions *sessionRegistry
+	revoked  *store.Revocations
 	// remote is what this replica knows of the others' sign-outs, nil unless
 	// there are several; activity is the shared session activity, nil without
 	// shared state.
@@ -141,6 +161,8 @@ type Service struct {
 	// being the same before and after it: the groups API, the settings API's
 	// allowlist change and the account create/patch calls.
 	groupsMu sync.Mutex
+	// clusterRights is set by SetClusterRights, or nil.
+	clusterRights ClusterRights
 	// ended is Options.AccountEnded, or nil.
 	ended func(context.Context, string)
 }
@@ -241,8 +263,8 @@ func New(o Options) (*Service, error) {
 	if o.AbsoluteTimeout == 0 {
 		o.AbsoluteTimeout = DefaultAbsoluteTimeout
 	}
-	if o.IdleTimeout < 2*refreshAfter || o.AbsoluteTimeout < o.IdleTimeout {
-		return nil, errors.New("auth: need 2m <= idle timeout <= absolute timeout")
+	if o.IdleTimeout < MinIdleTimeout || o.AbsoluteTimeout < o.IdleTimeout {
+		return nil, fmt.Errorf("auth: need %s <= idle timeout <= absolute timeout", MinIdleTimeout)
 	}
 	if o.AbsoluteTimeout > MaxAbsoluteTimeout {
 		return nil, fmt.Errorf("auth: absolute timeout %s is above the maximum of %s", o.AbsoluteTimeout, MaxAbsoluteTimeout)
@@ -266,7 +288,7 @@ func New(o Options) (*Service, error) {
 		o.Now = time.Now
 	}
 	if o.MaxConcurrentHashes <= 0 {
-		o.MaxConcurrentHashes = 1
+		o.MaxConcurrentHashes = hashSlots(o.PasswordParams.orDefault().Memory)
 	}
 	if o.UserCacheTTL <= 0 {
 		o.UserCacheTTL = DefaultUserCacheTTL
@@ -312,21 +334,27 @@ func New(o Options) (*Service, error) {
 		users: o.Users, keys: o.Keys, codec: c, origin: origin, cookieName: name, cookiePath: cpath,
 		idle: o.IdleTimeout, absolute: o.AbsoluteTimeout, require2FA: true,
 		groups: gp, proxies: slices.Clone(o.TrustedProxies), audit: o.Auditor, log: o.Logger, now: o.Now,
-		params: params, hashes: newHashLimiter(o.MaxConcurrentHashes, 4*o.MaxConcurrentHashes, 5*time.Second),
-		dummyHash: dummy, ipLim: newIPLimiter(ipRL), userLim: localGate{newUserLimiter(rl)},
-		table: table, revoked: o.Revocations, cache: &userCache{ttl: o.UserCacheTTL, m: map[string]cacheEntry{}},
+		params: params, hashes: newHashQueue(o.MaxConcurrentHashes, 5*time.Second, o.Logger),
+		dummyHash: dummy, ipLim: newIPLimiter(ipRL), ipLimRelaxed: newIPLimiter(ipRL.relaxed()), limits: rl,
+		refresh: min(refreshAfter, o.IdleTimeout/2),
+		table:   table, sessions: newSessionRegistry(maxSessions), revoked: o.Revocations, cache: &userCache{ttl: o.UserCacheTTL, m: map[string]cacheEntry{}},
 		issuer: o.Issuer, rp: newRelyingParty(origin), challenges: newChallengeStore(maxChallenges),
 		ended: o.AccountEnded,
+	}
+	if o.Shared == nil {
+		svc.guard = newLoginGuard(o.Logins, rl, o.Keys.CSRF, 0, o.Now, o.Logger)
+		svc.guard.reset = svc.integrityReset("logins", "the sign-in limits file is damaged and was reset: earlier waits are forgotten.")
+	}
+	if len(o.TrustedProxies) == 0 {
+		svc.log.Info("auth: no trusted proxies: X-Forwarded-For and Forwarded are ignored and every client is known by its own address. Behind an ingress set --trusted-proxies; k9w warns when it sees such headers from an address it does not trust")
 	}
 	if svc.rp.reason != "" {
 		svc.log.Info("auth: passkeys are not available", "reason", svc.rp.reason)
 	}
 	if sh := o.Shared; sh != nil {
 		svc.challenges = &sharedChallengeStore{b: sh.Challenges, log: svc.log, seal: svc.SealShared, open: svc.OpenShared}
-		gate := newSharedGate(sh.Logins, rl, o.Keys.CSRF, sh.LoginGap, o.Now, o.Logger)
-		gate.reset = svc.integrityReset("logins", "the shared sign-in limits are damaged and were reset: earlier lockouts are forgotten.")
-		gate.locked = func() { svc.record("", netip.Addr{}, audit.Lockout, audit.Denied) }
-		svc.userLim = gate
+		svc.guard = newLoginGuard(sh.Logins, rl, o.Keys.CSRF, sh.LoginGap, o.Now, o.Logger)
+		svc.guard.reset = svc.integrityReset("logins", "the shared sign-in limits are damaged and were reset: earlier waits are forgotten.")
 		// Alone there is nobody whose sign-outs to learn of: the list was
 		// read at start and this process writes every change itself.
 		if sh.Replicas > 1 {
@@ -585,7 +613,11 @@ func (s *Service) authenticate(r *http.Request) (Session, error) {
 	case stageChangePw:
 		return Session{}, ErrPasswordChangeRequired
 	}
-	return s.sessionFor(r.Context(), p, now, userActivity(r))
+	sess, err := s.sessionFor(r.Context(), p, now, userActivity(r))
+	if err == nil && userActivity(r) {
+		s.noteSession(r, p, now)
+	}
+	return sess, err
 }
 
 // userActivity reports whether r may slide the idle timeout. Requests marked
@@ -603,6 +635,14 @@ func (s *Service) sessionFor(ctx context.Context, p payload, now time.Time, touc
 		return Session{}, ErrUnauthenticated
 	}
 	if err := s.sharedRevocation(ctx, p.SID); err != nil {
+		return Session{}, err
+	}
+	// The owner ended this login from their session list.
+	lref := loginRef(p)
+	if _, revoked := s.table.get(lref); revoked {
+		return Session{}, ErrUnauthenticated
+	}
+	if err := s.sharedRevocation(ctx, lref); err != nil {
 		return Session{}, err
 	}
 	if touch {
@@ -639,8 +679,11 @@ func (s *Service) sessionFor(ctx context.Context, p payload, now time.Time, touc
 		return Session{}, ErrEnrollRequired
 	}
 	end := s.expiry(p)
-	if touch && s.activity != nil {
-		s.activity.note(p.SID, now, end)
+	if touch {
+		if s.activity != nil {
+			s.activity.note(p.SID, now, end)
+		}
+		s.noteLogin(p, now)
 	}
 	sess := Session{Username: u.Username, Groups: slices.Clone(u.Groups), CSRFToken: csrfToken(s.keys.CSRF, p.SID), p: p,
 		ExpiresAt: end, IdleExpiresAt: minTime(last.Add(s.idle), end)}
@@ -675,7 +718,7 @@ func (s *Service) Middleware(next http.Handler) http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		now := s.now()
 		switch {
-		case err == nil && userActivity(r) && !strings.HasPrefix(r.URL.Path, "/api/auth/") && now.Sub(time.Unix(sess.p.Seen, 0)) >= refreshAfter:
+		case err == nil && userActivity(r) && !strings.HasPrefix(r.URL.Path, "/api/auth/") && now.Sub(time.Unix(sess.p.Seen, 0)) >= s.refresh:
 			p := sess.p
 			p.Seen = now.Unix()
 			if err := s.setCookie(w, p, now); err != nil {
@@ -837,6 +880,54 @@ func (s *Service) Revalidate(ctx context.Context, sess Session) (Session, error)
 		return Session{}, ErrUnauthenticated
 	}
 	return ns, nil
+}
+
+// noteLogin records activity of a login whose session a step-up replaced, so
+// that what is open on the replaced session stays while the user is active.
+func (s *Service) noteLogin(p payload, now time.Time) {
+	if !p.Rot {
+		return
+	}
+	ref, end := loginRef(p), s.expiry(p)
+	if s.table.touch(ref, now, end) && s.activity != nil {
+		s.activity.note(ref, now, end)
+	}
+}
+
+// CheckOpen is Revalidate for what is already open on a session (a socket with
+// its shells, log follows and watches): a step-up that replaced the session
+// does not end that. Everything else Revalidate refuses still does: logout (of
+// this session or of the one that replaced it), a raised epoch, a disabled or
+// deleted user, a group change and both timeouts. Nothing new may be started
+// on the strength of this check.
+func (s *Service) CheckOpen(ctx context.Context, sess Session) error {
+	_, err := s.Revalidate(ctx, sess)
+	if err == nil || errors.Is(err, ErrUnavailable) || sess.p.LID == "" || s.loggedOut(sess.p.SID) {
+		return err
+	}
+	// The same checks for the login instead of this one session ID.
+	login := sess
+	login.p.SID = loginRef(sess.p)
+	switch _, lerr := s.Revalidate(ctx, login); {
+	case lerr == nil:
+		return nil
+	case errors.Is(lerr, ErrUnavailable):
+		return lerr
+	}
+	return err
+}
+
+// loggedOut reports whether sid was revoked for another reason than a step-up
+// replacing it.
+func (s *Service) loggedOut(sid string) bool {
+	if _, revoked := s.table.get(sid); revoked && !s.table.rotated(sid) {
+		return true
+	}
+	if s.remote == nil {
+		return false
+	}
+	r, ok := s.remote.lookup(sid)
+	return ok && !r.Rotated
 }
 
 // accountEnded runs Options.AccountEnded for username, if set. It does not

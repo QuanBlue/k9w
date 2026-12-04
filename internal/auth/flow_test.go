@@ -679,44 +679,53 @@ func TestOriginAndRequestValidation(t *testing.T) {
 
 func TestLockoutProgression(t *testing.T) {
 	h := newOptionalHarness(t, func(o *Options) {
-		o.RateLimits = RateLimits{IPBurst: 1000, UserBurst: 1000}
+		o.RateLimits = RateLimits{IPBurst: 1000}
 	})
 	h.addUser("alice", []string{"k9w:viewer"}, false)
 
 	for _, name := range []string{"alice", "ghost"} { // existing and unknown behave the same
 		t.Run(name, func(t *testing.T) {
 			b := h.browser()
-			for i := 1; i <= 4; i++ {
-				expect(t, b.login(name, wrongPassword), 401, "invalid_credentials")
-			}
-			expect(t, b.login(name, wrongPassword), 401, "invalid_credentials") // 5th failure starts the lockout
-			wantWaits := []int{60, 120, 240, 480, 900, 900}
-			for _, wait := range wantWaits {
-				rr := b.login(name, testPassword) // even the right password is refused
-				expect(t, rr, 429, "rate_limited")
+			// Failures 1 and 2 cost no wait; the 3rd starts 1 m, the 4th 5 m,
+			// every later one 30 m.
+			expect(t, b.login(name, wrongPassword), 401, "invalid_credentials")
+			expect(t, b.login(name, wrongPassword), 401, "invalid_credentials")
+			expect(t, b.login(name, wrongPassword), 401, "invalid_credentials")
+			for _, wait := range []int{60, 300, 1800, 1800} {
+				rr := b.login(name, testPassword) // even the right password waits
+				expect(t, rr, 429, "locked")
 				if got := rr.Header().Get("Retry-After"); got != itoa(wait) {
 					t.Fatalf("Retry-After %s, want %d", got, wait)
 				}
 				h.clock.Advance(time.Duration(wait) * time.Second)
 				expect(t, b.login(name, wrongPassword), 401, "invalid_credentials")
 			}
-			h.clock.Advance(15 * time.Minute)
+			// Another address is not held up by this one's failures.
+			other := h.browser()
+			other.ip = "198.51.100.7:1"
+			if name == "alice" {
+				if rr := other.login(name, testPassword); rr.Code != 200 {
+					t.Fatalf("login from another address: %d %s", rr.Code, rr.Body)
+				}
+			} else {
+				expect(t, other.login(name, wrongPassword), 401, "invalid_credentials")
+			}
+			h.clock.Advance(30 * time.Minute)
 		})
 	}
 
-	// Success resets the counter.
+	// Success resets the counter of the pair.
 	b := h.browser()
 	if rr := b.login("alice", testPassword); rr.Code != 200 {
-		t.Fatalf("login after lockout: %d %s", rr.Code, rr.Body)
+		t.Fatalf("login after the wait: %d %s", rr.Code, rr.Body)
 	}
-	for i := 1; i <= 4; i++ {
-		expect(t, b.login("alice", wrongPassword), 401, "invalid_credentials")
-	}
+	expect(t, b.login("alice", wrongPassword), 401, "invalid_credentials")
+	expect(t, b.login("alice", wrongPassword), 401, "invalid_credentials")
 	if rr := b.login("alice", testPassword); rr.Code != 200 {
 		t.Fatal("reset did not happen")
 	}
-	if got := h.actions(); !slices.Contains(got, "lockout:denied") {
-		t.Fatalf("lockout not audited: %v", got)
+	if got := h.actions(); !slices.Contains(got, "lockout:denied") || !slices.Contains(got, "login_refused:denied") {
+		t.Fatalf("waits and refusals not audited: %v", got)
 	}
 }
 
@@ -726,24 +735,28 @@ func itoa(i int) string {
 }
 
 func TestTOTPFailuresCountTowardLockout(t *testing.T) {
-	h := newHarness(t, func(o *Options) { o.RateLimits = RateLimits{IPBurst: 1000, UserBurst: 1000} })
+	h := newHarness(t, func(o *Options) { o.RateLimits = RateLimits{IPBurst: 1000} })
 	secret := h.addUser("alice", []string{"k9w:viewer"}, true)
 	b := h.browser()
 	b.login("alice", testPassword)
-	for range 5 {
+	for range 3 {
 		expect(t, b.post("/api/auth/totp", `{"code":"000000"}`), 401, "invalid_credentials")
 	}
-	expect(t, b.post("/api/auth/totp", `{"code":"`+totpCode(t, secret, h.clock.Now())+`"}`), 429, "rate_limited")
+	expect(t, b.post("/api/auth/totp", `{"code":"`+totpCode(t, secret, h.clock.Now())+`"}`), 429, "locked")
 	// The password step does not reset the counter.
 	h.clock.Advance(time.Minute)
 	b.login("alice", testPassword)
 	expect(t, b.post("/api/auth/totp", `{"code":"000000"}`), 401, "invalid_credentials")
-	expect(t, b.post("/api/auth/totp", `{"code":"`+totpCode(t, secret, h.clock.Now())+`"}`), 429, "rate_limited")
+	rr := b.post("/api/auth/totp", `{"code":"`+totpCode(t, secret, h.clock.Now())+`"}`)
+	expect(t, rr, 429, "locked")
+	if rr.Header().Get("Retry-After") != "300" {
+		t.Fatalf("Retry-After %s", rr.Header().Get("Retry-After"))
+	}
 }
 
 func TestIPRateLimit(t *testing.T) {
 	h := newOptionalHarness(t, func(o *Options) {
-		o.RateLimits = RateLimits{IPBurst: 3, IPEvery: 10 * time.Second, UserBurst: 1000}
+		o.RateLimits = RateLimits{IPBurst: 3, IPEvery: 10 * time.Second}
 	})
 	b := h.browser()
 	for i := range 3 {
@@ -767,13 +780,16 @@ func TestIPRateLimit(t *testing.T) {
 
 func TestHashQueueFull(t *testing.T) {
 	h := newOptionalHarness(t, nil)
-	h.svc.hashes = newHashLimiter(1, 0, time.Second)
-	release, _ := h.svc.hashes.acquire(context.Background())
+	h.svc.hashes = newHashQueue(1, 20*time.Millisecond, nil)
+	release, _ := h.svc.hashes.acquire(context.Background(), hashClass{prio: true})
 	defer release()
 	rr := h.browser().login("alice", testPassword)
-	expect(t, rr, 429, "rate_limited")
-	if rr.Header().Get("Retry-After") != "1" {
+	expect(t, rr, 503, "busy")
+	if rr.Header().Get("Retry-After") != "2" {
 		t.Fatal("no Retry-After")
+	}
+	if got := h.actions(); !slices.Contains(got, "login_refused:denied") {
+		t.Fatalf("busy refusal not audited: %v", got)
 	}
 }
 

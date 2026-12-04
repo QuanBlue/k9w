@@ -52,7 +52,7 @@ var testHookProposalSave func()
 // the card the person will see. When the action cannot even be shown (the
 // resource type is unknown, a namespace is missing, the Helm revision does not
 // exist) it returns no card and problem says what the model should fix.
-func (s *Service) buildCard(ctx context.Context, r Reader, act Action, now time.Time) (card Card, problem string) {
+func (s *Service) buildCard(ctx context.Context, id kube.Identity, r Reader, act Action, now time.Time) (card Card, problem string) {
 	card = Card{
 		ID:        newID(),
 		Kind:      act.Kind,
@@ -72,12 +72,99 @@ func (s *Service) buildCard(ctx context.Context, r Reader, act Action, now time.
 	if problem != "" {
 		return Card{}, problem
 	}
+	// The write gate checks protected namespaces before the write; the card
+	// says so up front instead of offering a write that will be refused.
+	if s.opt.Protect != nil {
+		if gvr, err := kube.ParseGVR(card.GVR); err == nil {
+			if msg := s.opt.Protect(id, gvr, card.Namespace, card.Name); msg != "" {
+				card.Blocked = msg
+			}
+		}
+	}
 	if card.Blocked == "" && s.opt.ReadOnly {
 		card.Blocked = "this server is read-only; apply the change by hand"
+	}
+	if card.Blocked == "" {
+		card.Blocked = s.denied(ctx, id, card)
+	}
+	if sys := systemTarget(card); sys != "" {
+		card.Warnings = append(card.Warnings, sys)
+		card.TypeName = true
 	}
 	card.Executable = card.Blocked == ""
 	return card, ""
 }
+
+// denied says why the person's own rights refuse the write of a card, or "".
+// A question that gets no answer denies nothing: the API server judges the
+// write itself when it is made.
+func (s *Service) denied(ctx context.Context, id kube.Identity, c Card) string {
+	if s.opt.Can == nil {
+		return ""
+	}
+	for _, a := range writeAccess(c) {
+		ok, err := s.opt.Can(ctx, id, a)
+		if err != nil {
+			s.log.Warn("assistant: could not check the person's rights for a proposal", "err", err)
+			return ""
+		}
+		if ok {
+			continue
+		}
+		what := a.Resource
+		if a.Subresource != "" {
+			what += "/" + a.Subresource
+		}
+		where := "at cluster scope"
+		if a.Namespace != "" {
+			where = "in namespace " + a.Namespace
+		}
+		return fmt.Sprintf("not allowed: your Kubernetes permissions do not let you %s %s %s", a.Verb, what, where)
+	}
+	return ""
+}
+
+// writeAccess is what the write endpoint of a card asks of the API server (the
+// verbs of internal/kube Scale, Restart, Apply, Delete and HelmRollback; a
+// rollback also writes the objects of the release, which it checks itself).
+func writeAccess(c Card) []kube.Access {
+	if c.Kind == ActionHelmRollback {
+		return []kube.Access{
+			{Verb: "create", Version: "v1", Resource: "secrets", Namespace: c.Namespace},
+			{Verb: "update", Version: "v1", Resource: "secrets", Namespace: c.Namespace},
+		}
+	}
+	gvr, err := kube.ParseGVR(c.GVR)
+	if err != nil {
+		return nil
+	}
+	a := kube.Access{Verb: "patch", Group: gvr.Group, Version: gvr.Version, Resource: gvr.Resource, Namespace: c.Namespace, Name: c.Name}
+	switch c.Kind {
+	case ActionScale:
+		a.Subresource = "scale"
+	case ActionDelete:
+		a.Verb = "delete"
+	}
+	return []kube.Access{a}
+}
+
+// systemTarget is the warning of a card that changes a system namespace
+// (kube-system and the other kube-* namespaces) or one of their Namespace
+// objects: a mistake there breaks the whole cluster, so the person types the
+// name to confirm.
+func systemTarget(c Card) string {
+	ns := c.Namespace
+	if c.GVR == "v1/namespaces" {
+		ns = c.Name
+	}
+	if !isSystemNamespace(ns) {
+		return ""
+	}
+	return "system namespace " + ns + ": the cluster's own components run here; a mistake can break the whole cluster"
+}
+
+// isSystemNamespace reports the namespaces of the cluster's own components.
+func isSystemNamespace(ns string) bool { return strings.HasPrefix(ns, "kube-") }
 
 // readBlock explains a failed read in words for the card.
 func readBlock(err error) string {
@@ -174,6 +261,11 @@ func (s *Service) objectCard(ctx context.Context, r Reader, act Action, card *Ca
 		if why := policyApplyObject(act.YAML, cur); why != "" {
 			return refusal(why)
 		}
+		if docs, _ := policyDocs(act.YAML); cur != nil && len(docs) > 0 {
+			if why := policySARights(ctx, r, ns, map[string]any(cur), docs[0]); why != "" {
+				return refusal(why)
+			}
+		}
 	}
 	if err != nil {
 		card.Blocked = readBlock(err)
@@ -212,6 +304,19 @@ func scaleCard(act Action, res kube.APIResource, live kube.Object, card *Card) {
 	if !res.Scalable {
 		card.Blocked = "this resource type cannot be scaled"
 	}
+	if act.Replicas != nil && bigScale(from, *act.Replicas) {
+		card.Warnings = append(card.Warnings, fmt.Sprintf("a large jump: from %d to %d replicas; check that the cluster has room and that the workload can run that many copies", from, *act.Replicas))
+		card.TypeName = true
+	}
+}
+
+// bigScale reports a scale-up that deserves a second look: more than ten times
+// the current count (and at least 10 more pods), or more than 100 pods.
+func bigScale(from, to int32) bool {
+	if to <= from {
+		return false
+	}
+	return to > 100 || (to-from >= 10 && int64(to) > 10*int64(max(from, 1)))
 }
 
 func intValue(v any) (int64, bool) {
@@ -365,6 +470,11 @@ func applyCard(act Action, gvr kube.GVR, res kube.APIResource, live kube.Object,
 	}
 	kube.Sanitize(gvr, before)
 	delete(before, "status")
+	// The model never sees the last-applied annotation (get_yaml drops it),
+	// and an apply that leaves it out keeps it: the diff leaves it out too.
+	if !hasLastApplied(obj) {
+		dropLastApplied(before)
+	}
 	rv := ""
 	var gen any
 	if lm, ok := before["metadata"].(map[string]any); ok {

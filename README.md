@@ -11,8 +11,7 @@ Read-only by default, Kubernetes RBAC decides, no database, no CDN, no telemetry
 [![Stars](https://img.shields.io/github/stars/QuanBlue/k9w?color=f6cf8f)](https://github.com/QuanBlue/k9w/stargazers)
 [![Forks](https://img.shields.io/github/forks/QuanBlue/k9w)](https://github.com/QuanBlue/k9w/network/members)
 [![Last Commit](https://img.shields.io/github/last-commit/QuanBlue/k9w)](https://github.com/QuanBlue/k9w/commits)
-[![CI](https://github.com/QuanBlue/k9w/actions/workflows/ci.yml/badge.svg)](https://github.com/QuanBlue/k9w/actions/workflows/ci.yml)
-[![Image](https://github.com/QuanBlue/k9w/actions/workflows/image.yml/badge.svg)](https://github.com/QuanBlue/k9w/actions/workflows/image.yml)
+[![CI, e2e and image](https://github.com/QuanBlue/k9w/actions/workflows/image.yml/badge.svg?branch=master)](https://github.com/QuanBlue/k9w/actions/workflows/image.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-0a64d8)](LICENSE)
 ![Go](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)
 ![SolidJS](https://img.shields.io/badge/SolidJS-1.9-2C4F7C?logo=solid&logoColor=white)
@@ -32,7 +31,7 @@ Read-only by default, Kubernetes RBAC decides, no database, no CDN, no telemetry
 
 ## Why k9w
 
-- **The k9s workflow, in a browser.** `j`/`k` to move, `/` to filter, `:` for commands, `Enter` to drill down. New to the keys? Click the key hints, the toolbar and the column headers.
+- **The k9s workflow, in a browser.** `j`/`k` to move, `/` to filter, `:` for commands, `Enter` to drill down, `shift-j` to the owner, `shift-x` for the XRay of a workload. New to the keys? Click the key hints, the toolbar and the column headers.
 - **Small.** About 13 MB to pull (amd64), a 34 MB static binary, 83 KB of gzipped initial JavaScript. See [Footprint](#footprint).
 - **Secure by default.** Read-only, shell off, Secret values masked, AI off, two-factor (TOTP or passkey) required. Every risky capability is opt-in and enforced by the server.
 - **No second permission system.** Each request impersonates the signed-in user, so Kubernetes RBAC decides what that user may do.
@@ -57,10 +56,12 @@ Read-only by default, Kubernetes RBAC decides, no database, no CDN, no telemetry
 **Operate**
 
 - Interactive shell in a container (`--feature-exec`).
-- Edit (server-side apply, conflicts are shown, force is explicit), delete and kill (type the name), scale, rollout restart (`--read-only=false`).
+- Edit (as `kubectl edit`: removed lines are removed, a concurrent change is never overwritten), delete and kill (type the name), scale, rollout restart (`--read-only=false`).
 - Nodes: cordon, uncordon and drain (Eviction API, PodDisruptionBudgets respected, live progress). Workloads: set image, rollout history and undo. CronJobs: trigger, suspend and resume. The history is a read; the rest need `--read-only=false`.
 - Secret decode, and editing Secrets together with writes (`--feature-secret-reveal`).
 - Helm releases (`:helm`) without the Helm SDK: list, history, notes and manifest; values need the reveal flag, rollback and uninstall need writes.
+- `:can-i`: what you, or for administrators another account, may do in a namespace
+- Raw TCP port forwarding with `k9w port-forward`, for databases and other protocols
 - Port forwarding to a pod or Service over HTTP and WebSocket (`shift-f`, `:pf`; `--feature-port-forward`): a random link that ends with your session, with the pod's page in a sandbox ([details](docs/security.md#port-forwarding)).
 - The YAML editor is vim (always on, starts in normal mode; `:w`, `:wq`, `:q`, `Ctrl-s`), and long lines wrap.
 - Leaving the YAML editor or an admin form with unsaved changes asks: save (or apply), discard or cancel.
@@ -115,16 +116,16 @@ Open `http://127.0.0.1:8080`. Another kubeconfig needs `=`: `--dev-kubeconfig=/p
 
 ### 2. Container image, with login (local mode)
 
-Local mode adds accounts, two-factor and impersonation. It is meant for development and testing on your own machine. The commands below are for Linux (`--network host` also lets the container reach a kind cluster on `127.0.0.1`).
+Local mode adds accounts, two-factor and impersonation. It is meant for development and testing on your own machine. Open it in Chrome or Firefox: Safari and other WebKit browsers refuse the sign-in cookie over plain http. The commands below are for Linux (`--network host` also lets the container reach a kind cluster on `127.0.0.1`).
 
 ```sh
 mkdir -p ~/.config/k9w
 
-# Create the first account; the password (12+ characters) is read from the terminal.
+# Create the first account; this prints a one-time link to open once the server runs.
 docker run --rm -it --user "$(id -u):$(id -g)" \
   -v "$HOME/.config/k9w:/data" \
   ghcr.io/quanblue/k9w:0.1.0 \
-  user add admin --group k9w:admin --users-file /data/users.json
+  user add admin --group k9w:admin --users-file /data/users.json --url http://localhost:8080
 
 # Start the server, then open http://localhost:8080
 docker run --rm --network host --user "$(id -u):$(id -g)" \
@@ -152,7 +153,8 @@ helm install k9w deploy/helm/k9w -n k9w --create-namespace \
   --set ingress.enabled=true --set ingress.className=<class> \
   --set ingress.tls.secretName=k9w-tls
 
-kubectl -n k9w exec -it deploy/k9w -- k9w user add alice --group k9w:admin
+# prints a one-time link: open it to set your password and two-factor
+kubectl -n k9w exec deploy/k9w -- k9w user add alice --group k9w:admin
 ```
 
 Gateway API, Kustomize, sub paths, NetworkPolicy, RBAC and backups: [docs/deploy.md](docs/deploy.md).
@@ -208,6 +210,9 @@ The mode follows from the flags: `--dev-kubeconfig` is dev mode, `--kubeconfig` 
 | `--session-idle-timeout` | `12h` | End idle sessions (never above the absolute timeout) |
 | `--session-absolute-timeout` | `12h` | End sessions this long after login |
 | `--exec-idle-timeout` | `15m` | Close a shell with no input |
+| `--exec-max-lifetime` | `4h` | Close a shell that has been open this long |
+| `--max-shells-per-user` | `8` | Shells one user may have open at once, on each replica |
+| `--stream-recheck-interval` | `60s` | How often open shells, log follows and watches are checked against RBAC again |
 | `--port-forward-origin` | none | Separate origin for the pages of port forwards, routed to the same server (`https`, no path; recommended with `--feature-port-forward`) |
 | `--replicas` | `1` | In a cluster: how many replicas run; above 1 they learn of each other's sign-outs and settings and divide the per-minute limits. The chart sets it from `replicaCount` |
 | `--audit-file` | none | In a cluster with one replica: also write the audit log to this file on a volume |
@@ -285,13 +290,16 @@ To work on the frontend without a cluster, run `npm run mock` in `web/` (a mock 
 
 | Workflow | Trigger | What it does |
 |---|---|---|
-| [ci.yml](.github/workflows/ci.yml) | push to `main`/`master`, pull request | Go lint and race tests; frontend typecheck, tests, build and bundle-size gate; govulncheck and npm audit; Helm lint and the Kustomize drift check. |
-| [e2e.yml](.github/workflows/e2e.yml) | push to `main`/`master`, nightly, manual | The [browser e2e](hack/e2e/README.md) on a kind cluster, one job per server mode. A failed job uploads the traces and server logs. |
-| [image.yml](.github/workflows/image.yml) | push to `main`/`master`, `v*.*.*` tags, pull requests touching the build, manual | Builds the image, checks its size, smoke-tests `k9w version`, then pushes a multi-arch image with SBOM and provenance to `ghcr.io/quanblue/k9w`, signs it and attests the SBOMs with cosign (keyless). Pull requests build without pushing. |
-| [release.yml](.github/workflows/release.yml) | `v*.*.*` tags | Creates the GitHub release with the version's section of [CHANGELOG.md](CHANGELOG.md) and the packaged Helm chart; fails if the chart is not at that version. |
+| [ci.yml](.github/workflows/ci.yml) | pull request, manual, called by `image.yml` | Go lint and race tests; frontend typecheck, tests, build and bundle-size gate; govulncheck and npm audit; Helm lint and the Kustomize drift check. |
+| [e2e.yml](.github/workflows/e2e.yml) | nightly, manual, called by `image.yml` | The [browser e2e](hack/e2e/README.md) on a kind cluster, one job per server mode. A failed job uploads the traces and server logs. |
+| [image.yml](.github/workflows/image.yml) | push to `main`/`master`, `v*.*.*` tags, pull requests touching the build, manual | Builds the image, checks its size and smoke-tests `k9w version`. Except on pull requests it also runs `ci.yml` and `e2e.yml`, and only when both pass pushes a multi-arch image to `ghcr.io/quanblue/k9w`, signs it and attests its SBOMs and provenance with cosign (keyless). On a version tag it then calls `release.yml`. |
+| [release.yml](.github/workflows/release.yml) | called by `image.yml` on `v*.*.*` tags | Creates the GitHub release with the version's section of [CHANGELOG.md](CHANGELOG.md), the packaged Helm chart and its cosign signature. |
+| [vuln.yml](.github/workflows/vuln.yml) | weekly, manual | govulncheck and npm audit of the default branch. |
 | [pages.yml](.github/workflows/pages.yml) | push touching `site/` or the demo assets, manual | Publishes the landing page in [`site/`](site) to GitHub Pages. |
 
 To release: set `version` and `appVersion` in `deploy/helm/k9w/Chart.yaml`, run `make kustomize`, date the version's section in `CHANGELOG.md`, merge to `master`, then push the tag (`git tag v0.1.0 && git push origin v0.1.0`).
+
+The tag run publishes nothing unless the chart and CHANGELOG match the tag and CI and every e2e mode pass on the tagged commit; no manual approval is asked. After a flaky failure use "Re-run failed jobs" on the same run. A real failure, including a newly published vulnerability that `make vuln` reports, needs a fix and a new tag. `edge` moves only when the commit is still the tip of the branch, so it stays on the older image while a newer commit is being checked or has failed. Who may push a tag is a repository setting: protect `v*` with a tag ruleset (Settings → Rules).
 
 ## Tech Stack
 

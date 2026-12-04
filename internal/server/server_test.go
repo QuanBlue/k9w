@@ -241,7 +241,12 @@ func TestStatic(t *testing.T) {
 		{"/assets/app-1.css", "text/css", "body", "immutable", 200},
 		{"/favicon.svg", "image/svg+xml", "<svg", "no-cache", 200},
 		{"/assets/missing.js", "text/plain", "not found", "", 404},
-		{"/etc/passwd", "text/html", "<title>k9w</title>", "no-cache", 200},
+		// Not an address of the app: a real 404, with the app as the body.
+		{"/etc/passwd", "text/html", "<title>k9w</title>", "no-store", 404},
+		{"/.git/config", "text/html", "<title>k9w</title>", "no-store", 404},
+		{"/assets/", "text/html", "<title>k9w</title>", "no-store", 404},
+		{"/ns/default", "text/html", "<title>k9w</title>", "no-store", 404},
+		{"/c/prod/ns/_/nodes", "text/html", "<title>k9w</title>", "no-cache", 200},
 		{"/assets/../index.html", "text/html", "", "", 307}, // ServeMux cleans the path first
 	}
 	for _, tt := range tests {
@@ -338,7 +343,7 @@ func TestLocalModeServer(t *testing.T) {
 	var users []string
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
-		users = append(users, r.URL.Path+" as "+r.Header.Get("Impersonate-User")+" "+strings.Join(r.Header.Values("Impersonate-Group"), ","))
+		users = append(users, r.URL.Path+" as "+sentAs(r)+" "+strings.Join(r.Header.Values("Impersonate-Group"), ","))
 		mu.Unlock()
 		switch r.URL.Path {
 		case "/version":

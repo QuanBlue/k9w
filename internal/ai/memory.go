@@ -91,6 +91,24 @@ func estimateTokens(system string, tools []ToolDef, msgs []Message) int {
 	return (n + bytesPerToken - 1) / bytesPerToken
 }
 
+// callUsage is the usage of one model call: what the provider reported, or,
+// when it reported none (many OpenAI-compatible servers send no usage in a
+// stream), an estimate from the size of the request and the answer, so the
+// daily token limit and the statistics still count the call.
+func callUsage(req Request, resp *Response) Usage {
+	u := resp.Usage
+	if u.InputTokens > 0 || u.OutputTokens > 0 {
+		return u
+	}
+	n := len(resp.Message.Text)
+	for _, c := range resp.Message.ToolCalls {
+		n += len(c.ID) + len(c.Name) + len(c.Input)
+	}
+	u.InputTokens = int64(estimateTokens(req.System, req.Tools, req.Messages))
+	u.OutputTokens = int64((n + bytesPerToken - 1) / bytesPerToken)
+	return u
+}
+
 // elisionStub is what an old tool result is replaced by.
 func elisionStub(name string, input []byte, size int) string {
 	if name == "" {

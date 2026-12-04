@@ -89,10 +89,58 @@ func (c *Client) Apply(ctx context.Context, gvr GVR, ns, name string, obj []byte
 	return c.sendObject(ctx, http.MethodPatch, append(gvr.path(ns), name), q, "application/apply-patch+yaml", obj)
 }
 
-// Delete deletes gvr/ns/name in the background. grace is nil for the
-// object's default grace period.
-func (c *Client) Delete(ctx context.Context, gvr GVR, ns, name string, grace *int64) error {
-	opts := map[string]any{"kind": "DeleteOptions", "apiVersion": "v1", "propagationPolicy": "Background"}
+// Update replaces gvr/ns/name with obj (JSON), a PUT as kubectl replace sends
+// it: a field that obj leaves out is removed, and obj's
+// metadata.resourceVersion makes the API server refuse the write (409) when the
+// object changed since it was read. Unknown and duplicate fields are refused
+// rather than dropped without a word.
+func (c *Client) Update(ctx context.Context, gvr GVR, ns, name string, obj []byte) (Object, error) {
+	q := url.Values{"fieldManager": {FieldManager}, "fieldValidation": {"Strict"}}
+	return c.sendObject(ctx, http.MethodPut, append(gvr.path(ns), name), q, "application/json", obj)
+}
+
+// KeepLastApplied copies the last-applied-configuration annotation of live into
+// obj when obj has none. The reveal view hides that annotation of a Secret, so
+// an update built from the view must not remove it.
+func KeepLastApplied(obj, live Object) {
+	lm, _ := live["metadata"].(map[string]any)
+	la, _ := lm["annotations"].(map[string]any)
+	v, ok := la[lastApplied]
+	meta, _ := obj["metadata"].(map[string]any)
+	if !ok || meta == nil {
+		return
+	}
+	ann, _ := meta["annotations"].(map[string]any)
+	if ann == nil {
+		if meta["annotations"] != nil {
+			return // not a mapping: leave the error to the API server
+		}
+		ann = map[string]any{}
+		meta["annotations"] = ann
+	}
+	if _, has := ann[lastApplied]; !has {
+		ann[lastApplied] = v
+	}
+}
+
+// The propagation policies of a delete: what happens to the objects the
+// deleted one owns.
+const (
+	// PropagateBackground deletes the object at once and its dependents after.
+	PropagateBackground = "Background"
+	// PropagateForeground deletes the dependents first.
+	PropagateForeground = "Foreground"
+	// PropagateOrphan leaves the dependents running without an owner.
+	PropagateOrphan = "Orphan"
+)
+
+// Delete deletes gvr/ns/name. grace is nil for the object's default grace
+// period; propagation is one of the Propagate constants, "" for Background.
+func (c *Client) Delete(ctx context.Context, gvr GVR, ns, name string, grace *int64, propagation string) error {
+	if propagation == "" {
+		propagation = PropagateBackground
+	}
+	opts := map[string]any{"kind": "DeleteOptions", "apiVersion": "v1", "propagationPolicy": propagation}
 	if grace != nil {
 		opts["gracePeriodSeconds"] = *grace
 	}

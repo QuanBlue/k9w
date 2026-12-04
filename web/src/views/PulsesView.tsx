@@ -27,6 +27,7 @@ import {
 } from "../pulses";
 import { focusGrid } from "./TableView";
 import { scopeOf, useEnv, wireNs } from "./env";
+import { visible } from "../text/visible";
 
 interface Snap {
   ok: number;
@@ -252,7 +253,7 @@ function TileBox(props: {
           when={status() === "ok"}
           fallback={
             <span class="pt-note" classList={{ "pt-note-err": status() === "error" }}>
-              {isUsage ? "n/a: needs metrics-server and RBAC to read node metrics" : status() === "na" ? "not served by this cluster" : status() === "error" ? props.snap?.().message || "error" : NOTES[status() as Exclude<TallyStatus, "ok">]}
+              {isUsage ? "n/a: needs metrics-server and RBAC to read node metrics" : status() === "na" ? "not served by this cluster" : status() === "error" ? visible(props.snap?.().message || "error") : NOTES[status() as Exclude<TallyStatus, "ok">]}
             </span>
           }
         >

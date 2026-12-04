@@ -17,11 +17,15 @@ type accessState struct {
 
 // accessOf is the access table of e. The primary cluster has the table of the
 // migration (its group allowlist) only after a read of the store found no saved
-// table, or without a store; a store that could not be read gives
-// administrators only (see unreadLocked).
+// table; without a store, where no administrator can assign namespaces, the
+// allowlist keeps its roles on all namespaces (allowlistAccess). A store that
+// could not be read gives administrators only (see unreadLocked).
 func (r *Registry) accessOf(e *entry) *accessState {
 	if st := e.acc.Load(); st != nil {
 		return st
+	}
+	if r.store == nil {
+		return &accessState{entries: allowlistAccess(r.groupSource().Allowed()), applied: AppliedBaseline}
 	}
 	return &accessState{entries: MigrateAccess(r.groupSource().Allowed()), applied: AppliedBaseline}
 }
@@ -200,6 +204,25 @@ func (r *Registry) SetAccess(ctx context.Context, id string, table []AccessEntry
 	return r.setAccessLocked(ctx, id, clean, nil)
 }
 
+// StoreAccess is SetAccess for the CLI (`k9w cluster access --set`), where the
+// primary cluster has no factory to describe it with.
+func (r *Registry) StoreAccess(ctx context.Context, id string, table []AccessEntry) error {
+	if r.store == nil {
+		return ErrNoStore
+	}
+	clean, err := CleanAccess(table, r.groupSource().Allowed())
+	if err != nil {
+		return err
+	}
+	r.wmu.Lock()
+	defer r.wmu.Unlock()
+	if err := r.freshLocked(ctx); err != nil {
+		return err
+	}
+	_, err = r.storeAccessLocked(ctx, id, clean, nil)
+	return err
+}
+
 // setAccessLocked stores clean. applied, when not nil, is the new applied marker;
 // nil keeps the hash of the manifest that was applied.
 func (r *Registry) setAccessLocked(ctx context.Context, id string, clean []AccessEntry, applied *string) (AdminInfo, error) {
@@ -326,7 +349,7 @@ func (r *Registry) accessFromSpec(spec Spec) (table []AccessEntry, given bool, e
 // else to change here (its credentials are k9w's own).
 func (r *Registry) updatePrimary(ctx context.Context, spec Spec) (AdminInfo, error) {
 	other := spec.DisplayName != "" || spec.Kubeconfig != "" || spec.Context != "" || spec.Server != "" || spec.CAData != "" ||
-		spec.Token != "" || spec.ClientCert != "" || spec.ClientKey != "" || spec.Insecure != nil
+		spec.Token != "" || spec.ClientCert != "" || spec.ClientKey != "" || spec.Insecure != nil || spec.Label != nil || spec.Color != nil
 	if other {
 		return AdminInfo{}, invalid("id", "the primary cluster has only its access table to change here")
 	}
@@ -341,6 +364,9 @@ func (r *Registry) updatePrimary(ctx context.Context, spec Spec) (AdminInfo, err
 	defer r.wmu.Unlock()
 	if err := r.freshLocked(ctx); err != nil {
 		return AdminInfo{}, err
+	}
+	if spec.KeepAdminRows && !sameAdminRows(r.accessOf(r.primary).entries, table) {
+		return AdminInfo{}, ErrAdminRows
 	}
 	return r.setAccessLocked(ctx, DefaultID, table, nil)
 }

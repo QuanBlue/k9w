@@ -190,7 +190,7 @@ func rollbacks(h *harness) []string {
 
 func TestRestartReusesTheListener(t *testing.T) {
 	h := startSup(t, nil)
-	h.waitFor(h.addr, "gen=1 idle=12h0m0s")
+	h.waitFor(h.addr, "gen=1 idle=30m0s")
 	t0 := h.sup.RestartedAt()
 
 	h.clk.Advance(time.Second)
@@ -231,7 +231,7 @@ func TestRestoreReloadRetries(t *testing.T) {
 		return nil
 	})
 	h.sup.Restart(app.RestoreReason)
-	h.waitFor(h.addr, "gen=2 idle=12h0m0s")
+	h.waitFor(h.addr, "gen=2 idle=30m0s")
 }
 
 // A reload after a restore never falls back to the running generation or its
@@ -275,7 +275,7 @@ func TestFailedRestartFallsBackToTheRunningSettings(t *testing.T) {
 	})
 	setValues(t, h.st, map[string]string{"read-only": "false"}, nil)
 	h.sup.Restart("test")
-	h.waitFor(h.addr, "gen=2 idle=12h0m0s") // the old settings, in a new generation
+	h.waitFor(h.addr, "gen=2 idle=30m0s") // the old settings, in a new generation
 	if f, _ := h.st.Load(); len(f.Values) != 0 {
 		t.Fatalf("file not reverted: %+v", f)
 	}
@@ -289,7 +289,7 @@ func TestFailedListenFallsBack(t *testing.T) {
 	setValues(t, h.st, map[string]string{"listen": "127.0.0.1:99999", "session-idle-timeout": "45m"},
 		&settings.Pending{Previous: map[string]string{}, Deadline: testBase.Add(time.Hour), Keys: []string{"listen"}})
 	h.sup.Restart("test")
-	h.waitFor(h.addr, "gen=3 idle=12h0m0s") // gen 2 was built, then failed to listen
+	h.waitFor(h.addr, "gen=3 idle=30m0s") // gen 2 was built, then failed to listen
 	f, _ := h.st.Load()
 	if len(f.Values) != 0 || f.Pending != nil {
 		t.Fatalf("file not reverted: %+v", f)
@@ -328,7 +328,7 @@ func TestAddressChange(t *testing.T) {
 	if next.String() == old.String() {
 		t.Fatal("same address")
 	}
-	h.waitFor(next, "gen=2 idle=12h0m0s")
+	h.waitFor(next, "gen=2 idle=30m0s")
 	for end := time.Now().Add(3 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		if strings.HasPrefix(get(old), "error") {
 			break
@@ -347,7 +347,7 @@ func TestUnconfirmedChangeRollsBack(t *testing.T) {
 	})
 	h.waitFor(h.addr, "gen=1 idle=45m0s")
 	h.clk.Advance(time.Second) // past the deadline; the armed timer fires and rolls back
-	h.waitFor(h.addr, "gen=2 idle=12h0m0s")
+	h.waitFor(h.addr, "gen=2 idle=30m0s")
 	if f, _ := h.st.Load(); len(f.Values) != 0 || f.Pending != nil {
 		t.Fatalf("file after rollback: %+v", f)
 	}
@@ -386,7 +386,7 @@ func TestExpiredPendingAtStart(t *testing.T) {
 		setValues(t, st, map[string]string{"session-idle-timeout": "45m"},
 			&settings.Pending{Previous: map[string]string{"read-only": "true"}, Deadline: testBase.Add(-time.Minute), Keys: []string{"session-idle-timeout"}})
 	})
-	h.waitFor(h.addr, "gen=1 idle=12h0m0s")
+	h.waitFor(h.addr, "gen=1 idle=30m0s")
 	f, _ := h.st.Load()
 	if f.Pending != nil || f.Values["read-only"] != "true" || len(f.Values) != 1 {
 		t.Fatalf("file: %+v", f)
@@ -400,11 +400,11 @@ func TestUnusableFileAtStart(t *testing.T) {
 	var path string
 	h := startSup(t, func(st *settings.Store) {
 		path = st.Path()
-		if err := os.WriteFile(path, []byte(`{"version":1,"values":{"nope":"x"}}`), 0o600); err != nil {
+		if err := os.WriteFile(path, []byte(`{"version":1,"values":{"Not A Key":"x"}}`), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	})
-	h.waitFor(h.addr, "gen=1 idle=12h0m0s")
+	h.waitFor(h.addr, "gen=1 idle=30m0s")
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the unusable file is still in place: %v", err)
 	}
@@ -417,7 +417,7 @@ func TestInvalidValuesAtStartFallBackToNoSettings(t *testing.T) {
 	h := startSup(t, func(st *settings.Store) {
 		setValues(t, st, map[string]string{"session-idle-timeout": "1s"}, nil)
 	})
-	h.waitFor(h.addr, "gen=1 idle=12h0m0s")
+	h.waitFor(h.addr, "gen=1 idle=30m0s")
 	if _, err := os.Stat(h.st.Path() + ".failed"); err != nil {
 		t.Fatalf("no copy kept: %v", err)
 	}
@@ -577,7 +577,7 @@ func TestRestoreDuringPendingConfirmKeepsTheRestoredSettings(t *testing.T) {
 // file match the running settings must not replace a restored file.
 func TestRestoreDuringFailedRestartKeepsTheRestoredSettings(t *testing.T) {
 	h := startSup(t, nil)
-	h.waitFor(h.addr, "gen=1 idle=12h0m0s")
+	h.waitFor(h.addr, "gen=1 idle=30m0s")
 	var once sync.Once
 	h.apps.setFail(func(c *config.Config) error {
 		once.Do(func() {
@@ -622,14 +622,14 @@ contexts:
 // restart refuses it and falls back like for any other bad setting.
 func TestRestartRefusesAWebKubeconfigThatNowRunsACommand(t *testing.T) {
 	h := startSup(t, nil)
-	h.waitFor(h.addr, "gen=1 idle=12h0m0s")
+	h.waitFor(h.addr, "gen=1 idle=30m0s")
 	kc := filepath.Join(t.TempDir(), "kubeconfig")
 	if err := os.WriteFile(kc, []byte(execKubeconfig), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	setValues(t, h.st, map[string]string{"kubeconfig": kc, "session-idle-timeout": "45m"}, nil)
 	h.sup.Restart("test")
-	h.waitFor(h.addr, "gen=2 idle=12h0m0s") // the settings before it, not 45m
+	h.waitFor(h.addr, "gen=2 idle=30m0s") // the settings before it, not 45m
 	if f, _ := h.st.Load(); len(f.Values) != 0 {
 		t.Fatalf("file not reverted: %+v", f)
 	}
@@ -651,5 +651,5 @@ func TestConfirmAfterTheDeadlineIsRefused(t *testing.T) {
 	if err := h.sup.Confirm(); !errors.Is(err, settings.ErrExpired) {
 		t.Fatalf("confirm: %v", err)
 	}
-	h.waitFor(h.addr, "gen=2 idle=12h0m0s") // rolled back all the same
+	h.waitFor(h.addr, "gen=2 idle=30m0s") // rolled back all the same
 }

@@ -17,6 +17,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"path"
 	"sort"
 	"strings"
 
@@ -244,7 +245,58 @@ func appendDocs(docs []map[string]any, v any, depth int) []map[string]any {
 const (
 	rootKey    = "runs as root (runAsUser 0 or runAsNonRoot false)"
 	nonRootKey = "runAsNonRoot: true" // a marker, never a risk by itself
+	// userNSKey marks a pod in its own user namespace (hostUsers: false); a
+	// change that drops it puts the pod back in the node's user namespace.
+	userNSKey = "hostUsers: false" // a marker, never a risk by itself
 )
+
+// cloudIdentityPrefixes are the annotation and label keys that give pods a
+// cloud identity: IRSA and EKS Pod Identity, kiam and kube2iam, GKE Workload
+// Identity, Azure Workload Identity and the older AAD Pod Identity.
+var cloudIdentityPrefixes = []string{
+	"eks.amazonaws.com/", "iam.amazonaws.com/", "iam.gke.io/", "azure.workload.identity/", "aadpodidbinding",
+}
+
+// controlPlaneTaints are the taints that keep workloads off control-plane nodes.
+var controlPlaneTaints = map[string]bool{
+	"node-role.kubernetes.io/control-plane": true,
+	"node-role.kubernetes.io/master":        true,
+}
+
+// keepPathChars keeps what a path or a value shown in a refusal may hold.
+func keepPathChars(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte("/._-:=@", c) >= 0 {
+			b.WriteByte(c)
+		}
+	}
+	return clipRunes(b.String(), 100)
+}
+
+// cleanHostPath normalises a host path, so "/", "//" and "/./" are one path.
+func cleanHostPath(p string) string {
+	p = strings.TrimSpace(p)
+	if p == "" {
+		return "(no path)"
+	}
+	return keepPathChars(path.Clean("/" + p))
+}
+
+// isRootGroup reports a group ID of 0 (root) in a single value or a list.
+func isRootGroup(v any) bool {
+	if l, ok := v.([]any); ok {
+		for _, e := range l {
+			if isRootGroup(e) {
+				return true
+			}
+		}
+		return false
+	}
+	n, ok := numVal(v)
+	return ok && n == 0
+}
 
 func numVal(v any) (float64, bool) {
 	switch x := v.(type) {
@@ -272,104 +324,212 @@ func truthy(v any) bool {
 	return false
 }
 
-// shapeRisks counts, under v, the fields a workload must not gain. Keys are
-// compared without case, and the walk does not care where in the document a
-// field sits (a pod, a template, a CronJob's job template, an init or
-// ephemeral container, a field the server does not know), so a new nesting
-// does not hide one.
-func shapeRisks(v any, out map[string]int) {
+// shapeRisks collects, under v, the fields a workload must not gain, each with
+// its value: "hostPath /var/log" and "hostPath /" are two different risks, so
+// re-pointing a field that the live object already has is a new risk, not the
+// same one (a count of fields would miss it). Keys are compared without case,
+// and the walk does not care where in the document a field sits (a pod, a
+// template, a CronJob's job template, an init or ephemeral container, a field
+// the server does not know), so a new nesting does not hide one. A field of a
+// container names the container, so moving it to another container is new too.
+func shapeRisks(v any, out map[string]int) { walkRisks(v, "", false, out) }
+
+// walkRisks walks v; ctrList says v is (an element of) a list of containers,
+// whose fields then carry the container's name.
+func walkRisks(v any, ctr string, ctrList bool, out map[string]int) {
 	switch x := v.(type) {
 	case map[string]any:
+		if n, ok := x["name"].(string); ok && ctrList {
+			ctr = " in container " + clipRunes(keepNameChars(n), 63)
+		}
 		for k, val := range x {
+			riskOf(k, val, ctr, out)
 			lk := strings.ToLower(k)
-			if sv, ok := val.(string); ok && strings.EqualFold(strings.TrimSpace(sv), "unconfined") &&
-				(lk == "seccomp.security.alpha.kubernetes.io/pod" || strings.HasPrefix(lk, "container.seccomp.security.alpha.kubernetes.io/") ||
-					strings.HasPrefix(lk, "container.apparmor.security.beta.kubernetes.io/")) {
-				out["an unconfined seccomp or AppArmor annotation"]++
-			}
-			switch lk {
-			case "privileged":
-				if truthy(val) {
-					out["privileged: true"]++
-				}
-			case "allowprivilegeescalation":
-				if truthy(val) {
-					out["allowPrivilegeEscalation: true"]++
-				}
-			case "hostpid", "hostipc", "hostnetwork":
-				if truthy(val) {
-					out[k+": true"]++
-				}
-			case "automountserviceaccounttoken":
-				if truthy(val) {
-					out["automountServiceAccountToken: true"]++
-				}
-			case "hostpath":
-				if m, ok := val.(map[string]any); ok && m != nil {
-					out["a hostPath volume"]++
-				}
-			case "seccompprofile", "apparmorprofile":
-				if m, ok := val.(map[string]any); ok {
-					for mk, mv := range m {
-						if t, _ := mv.(string); strings.EqualFold(mk, "type") && strings.EqualFold(t, "Unconfined") {
-							out["an Unconfined "+k]++
-						}
-					}
-				}
-			case "shareprocessnamespace":
-				if truthy(val) {
-					out["shareProcessNamespace: true"]++
-				}
-			case "hostport":
-				if n, ok := numVal(val); ok && n != 0 {
-					out["a hostPort"]++
-				}
-			case "runasuser":
-				if n, ok := numVal(val); ok && n == 0 {
-					out[rootKey]++
-				}
-			case "runasnonroot":
-				if b, ok := val.(bool); ok {
-					if b {
-						out[nonRootKey]++
-					} else {
-						out[rootKey]++
-					}
-				}
-			case "sysctls":
-				if l, ok := val.([]any); ok && len(l) > 0 {
-					out["sysctls"] += len(l)
-				}
-			case "procmount":
-				if s, _ := val.(string); strings.EqualFold(s, "Unmasked") {
-					out["procMount: Unmasked"]++
-				}
-			case "serviceaccountname", "serviceaccount":
-				if s, _ := val.(string); strings.TrimSpace(s) != "" && s != "default" {
-					out["a different serviceAccountName ("+keepNameChars(clipRunes(s, 63))+")"]++
-				}
-			case "capabilities":
-				if m, ok := val.(map[string]any); ok {
-					for ck, cv := range m {
-						if !strings.EqualFold(ck, "add") {
-							continue
-						}
-						list, _ := cv.([]any)
-						for _, c := range list {
-							s, _ := c.(string)
-							n := strings.ToUpper(strings.TrimPrefix(strings.ToUpper(strings.TrimSpace(s)), "CAP_"))
-							if n != "NET_BIND_SERVICE" {
-								out["added capability "+keepNameChars(clipRunes(strings.ReplaceAll(n, "_", "-"), 40))]++
-							}
-						}
-					}
-				}
-			}
-			shapeRisks(val, out)
+			walkRisks(val, ctr, lk == "containers" || lk == "initcontainers" || lk == "ephemeralcontainers", out)
 		}
 	case []any:
 		for _, e := range x {
-			shapeRisks(e, out)
+			walkRisks(e, ctr, ctrList, out)
+		}
+	}
+}
+
+// riskOf adds to out the risks of one field k with value val.
+func riskOf(k string, val any, ctr string, out map[string]int) {
+	lk := strings.ToLower(k)
+	if sv, ok := val.(string); ok && strings.EqualFold(strings.TrimSpace(sv), "unconfined") &&
+		(lk == "seccomp.security.alpha.kubernetes.io/pod" || strings.HasPrefix(lk, "container.seccomp.security.alpha.kubernetes.io/") ||
+			strings.HasPrefix(lk, "container.apparmor.security.beta.kubernetes.io/")) {
+		out["an unconfined seccomp or AppArmor annotation ("+keepPathChars(lk)+")"]++
+	}
+	switch lk {
+	case "privileged":
+		if truthy(val) {
+			out["privileged: true"+ctr]++
+		}
+	case "allowprivilegeescalation":
+		if truthy(val) {
+			out["allowPrivilegeEscalation: true"+ctr]++
+		}
+	case "hostpid", "hostipc", "hostnetwork":
+		if truthy(val) {
+			out[map[string]string{"hostpid": "hostPID", "hostipc": "hostIPC", "hostnetwork": "hostNetwork"}[lk]+": true"]++
+		}
+	case "hostusers":
+		if b, ok := val.(bool); ok && !b {
+			out[userNSKey]++
+		}
+	case "hostprocess":
+		if truthy(val) {
+			out["hostProcess: true (a Windows host process)"+ctr]++
+		}
+	case "automountserviceaccounttoken":
+		if truthy(val) {
+			out["automountServiceAccountToken: true"]++
+		}
+	case "hostpath":
+		if m, ok := val.(map[string]any); ok && m != nil {
+			p, _ := m["path"].(string)
+			out["a hostPath volume ("+cleanHostPath(p)+")"]++
+		}
+	case "local":
+		// A local PersistentVolume mounts a path of the node, like hostPath.
+		if m, ok := val.(map[string]any); ok && m != nil {
+			if p, ok := m["path"].(string); ok {
+				out["a local volume ("+cleanHostPath(p)+")"]++
+			}
+		}
+	case "seccompprofile", "apparmorprofile":
+		if m, ok := val.(map[string]any); ok {
+			for mk, mv := range m {
+				if t, _ := mv.(string); strings.EqualFold(mk, "type") && strings.EqualFold(t, "Unconfined") {
+					out["an Unconfined "+k+ctr]++
+				}
+			}
+		}
+	case "selinuxoptions":
+		if m, ok := val.(map[string]any); ok && len(m) > 0 {
+			var parts []string
+			for mk, mv := range m {
+				parts = append(parts, strings.ToLower(mk)+"="+keepPathChars(fmt.Sprint(mv)))
+			}
+			sort.Strings(parts)
+			out["seLinuxOptions ("+strings.Join(parts, " ")+")"+ctr]++
+		}
+	case "shareprocessnamespace":
+		if truthy(val) {
+			out["shareProcessNamespace: true"]++
+		}
+	case "hostport":
+		if n, ok := numVal(val); ok && n != 0 {
+			out[fmt.Sprintf("hostPort %v", n)]++
+		}
+	case "runasuser":
+		if n, ok := numVal(val); ok && n == 0 {
+			out[rootKey]++
+		}
+	case "runasnonroot":
+		if b, ok := val.(bool); ok {
+			if b {
+				out[nonRootKey]++
+			} else {
+				out[rootKey]++
+			}
+		}
+	case "runasgroup", "fsgroup", "supplementalgroups":
+		if isRootGroup(val) {
+			out["the root group (group 0 in "+k+")"+ctr]++
+		}
+	case "sysctls":
+		if l, ok := val.([]any); ok {
+			for _, e := range l {
+				m, _ := e.(map[string]any)
+				name, _ := m["name"].(string)
+				out["sysctl "+keepPathChars(name)+"="+keepPathChars(fmt.Sprint(m["value"]))]++
+			}
+		}
+	case "procmount":
+		if s, _ := val.(string); strings.EqualFold(s, "Unmasked") {
+			out["procMount: Unmasked"+ctr]++
+		}
+	case "serviceaccountname", "serviceaccount":
+		if s, _ := val.(string); strings.TrimSpace(s) != "" && s != "default" {
+			out["a different serviceAccountName ("+keepNameChars(clipRunes(s, 63))+")"]++
+		}
+	case "serviceaccounttoken":
+		// A projected ServiceAccount token, maybe for another audience.
+		if m, ok := val.(map[string]any); ok && m != nil {
+			aud, _ := m["audience"].(string)
+			out["a projected ServiceAccount token (audience "+cmp.Or(keepPathChars(aud), "of the API server")+")"+ctr]++
+		}
+	case "nodename":
+		if s, _ := val.(string); strings.TrimSpace(s) != "" {
+			out["nodeName "+keepNameChars(clipRunes(s, 63))+" (the pod skips the scheduler)"]++
+		}
+	case "nodeselector":
+		if m, ok := val.(map[string]any); ok {
+			for mk := range m {
+				if controlPlaneTaints[strings.ToLower(mk)] {
+					out["a nodeSelector for control-plane nodes"]++
+				}
+			}
+		}
+	case "tolerations":
+		if l, ok := val.([]any); ok {
+			for _, e := range l {
+				m, _ := e.(map[string]any)
+				key, _ := m["key"].(string)
+				op, _ := m["operator"].(string)
+				switch {
+				case strings.TrimSpace(key) == "" && strings.EqualFold(op, "Exists"):
+					out["a toleration of every taint"]++
+				case controlPlaneTaints[strings.ToLower(strings.TrimSpace(key))]:
+					out["a toleration of the control-plane taint"]++
+				}
+			}
+		}
+	case "secretkeyref", "secret":
+		// env valueFrom.secretKeyRef, a secret volume, a projected secret source.
+		if m, ok := val.(map[string]any); ok && m != nil {
+			name, _ := m["name"].(string)
+			if s, _ := m["secretName"].(string); s != "" {
+				name = s
+			}
+			out["a reference to the Secret "+cmp.Or(keepNameChars(clipRunes(name, 253)), "(unnamed)")]++
+		}
+	case "annotations", "labels":
+		if m, ok := val.(map[string]any); ok {
+			for mk, mv := range m {
+				lmk := strings.ToLower(mk)
+				for _, p := range cloudIdentityPrefixes {
+					if strings.HasPrefix(lmk, p) {
+						out["a cloud identity "+strings.TrimSuffix(k, "s")+" ("+keepPathChars(lmk)+"="+keepPathChars(fmt.Sprint(mv))+")"]++
+					}
+				}
+			}
+		}
+	case "capabilities":
+		if m, ok := val.(map[string]any); ok {
+			for ck, cv := range m {
+				if !strings.EqualFold(ck, "add") {
+					continue
+				}
+				list, _ := cv.([]any)
+				for _, c := range list {
+					s, _ := c.(string)
+					n := strings.ToUpper(strings.TrimPrefix(strings.ToUpper(strings.TrimSpace(s)), "CAP_"))
+					if n != "NET_BIND_SERVICE" {
+						out["added capability "+keepNameChars(clipRunes(strings.ReplaceAll(n, "_", "-"), 40))+ctr]++
+					}
+				}
+			}
+		}
+	}
+	// envFrom.secretRef, and the secretRef of CSI, CephFS, iSCSI, ... volumes.
+	if strings.HasSuffix(lk, "secretref") {
+		if m, ok := val.(map[string]any); ok && m != nil {
+			name, _ := m["name"].(string)
+			out["a reference to the Secret "+cmp.Or(keepNameChars(clipRunes(name, 253)), "(unnamed)")]++
 		}
 	}
 }
@@ -378,7 +538,7 @@ func shapeRisks(v any, out map[string]int) {
 func newRisk(proposed, live map[string]int) string {
 	var keys []string
 	for k, n := range proposed {
-		if k == nonRootKey {
+		if k == nonRootKey || k == userNSKey {
 			continue
 		}
 		// Running as root only counts against a live object that had runAsNonRoot.
@@ -389,11 +549,15 @@ func newRisk(proposed, live map[string]int) string {
 			keys = append(keys, k)
 		}
 	}
+	// Leaving the pod's own user namespace is a risk too.
+	if live[userNSKey] > proposed[userNSKey] {
+		keys = append(keys, "hostUsers: true (the pods leave their own user namespace)")
+	}
 	if len(keys) == 0 {
 		return ""
 	}
 	sort.Strings(keys)
-	return "the change adds " + keys[0] + ", which gives a workload more access to the node or the cluster"
+	return "the change adds " + keys[0] + ", which gives a workload more access to the node, the cluster or its Secrets"
 }
 
 // policyApplyKind is the part of the apply check that needs no cluster read: the
@@ -495,3 +659,40 @@ func isPolicyRefusal(problem string) bool { return strings.HasPrefix(problem, po
 
 // policyReason is the reason without the prefix.
 func policyReason(problem string) string { return strings.TrimPrefix(problem, policyPrefix) }
+
+// policyCodes map a part of a refusal's wording to the short code the audit
+// log keeps (the sentence itself holds characters and lengths the audit line
+// does not take). The first match wins; rollbacks get a "helm_" prefix.
+var policyCodes = []struct{ part, code string }{
+	{"this kind (", "kind"},
+	{"(RBAC)", "rbac"},
+	{"roles and bindings", "rbac"},
+	{"certificate signing requests", "certificates"},
+	{"admission webhooks", "admission"},
+	{"token and authentication requests", "authentication"},
+	{"API services", "api_services"},
+	{reasonNodes, "node"},
+	{"ServiceAccount token", "sa_token"},
+	{reasonAWSAuth, "aws_auth"},
+	{reasonLabels, "namespace_admission"},
+	{"a reference to the Secret", "secret_ref"},
+	{"a cloud identity", "cloud_identity"},
+	{"the change adds", "workload_shape"},
+	{reasonSARights, "sa_rights"},
+	{reasonSAUnknown, "sa_rights_unknown"},
+	{"could not be checked", "unchecked"},
+}
+
+// policyCode is the audit code of a refusal reason.
+func policyCode(reason string) string {
+	prefix := ""
+	if strings.HasPrefix(reason, "rolling back") {
+		prefix = "helm_"
+	}
+	for _, c := range policyCodes {
+		if strings.Contains(reason, c.part) {
+			return prefix + c.code
+		}
+	}
+	return prefix + "other"
+}

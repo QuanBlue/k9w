@@ -42,6 +42,7 @@ const SOURCE_TITLES: Record<SettingSource, string> = {
   web: "set from this page (settings.json); removing it brings back the flag, environment or default",
 };
 
+const GROUPS_ADMIN_ONLY = "Only members of k9w:admin can change the group allowlist.";
 const inputId = (key: string) => `set-in-${key}`;
 const rowId = (key: string) => `set-row-${key}`;
 
@@ -54,6 +55,8 @@ function knownOptions(s: SettingInfo, fromUsers: readonly string[]): { options: 
 export function SettingsSection(props: { store: SettingsStore; section: SectionId }): JSX.Element {
   const env = useEnv();
   const st = props.store;
+  /** The group allowlist is for k9w:admin to change: a group in it can have a row with cluster-admin rights. */
+  const adminOnly = (s: SettingInfo) => s.key === "groups" && !env.me.groups.includes(ADMIN_GROUP);
   let list!: HTMLDivElement;
   const [sel, setSel] = createSignal(0);
   const [picking, setPicking] = createSignal<string | null>(null);
@@ -224,6 +227,16 @@ export function SettingsSection(props: { store: SettingsStore; section: SectionI
       <Show when={st.readOnly()}>
         <Banner level="info">{st.state()?.hint || MANAGED_SETTINGS_TEXT}</Banner>
       </Show>
+      <Show when={st.state()?.ignored?.length}>
+        <Banner level="warn">
+          This version of k9w does not know these saved settings, so they are not applied (they stay in the file): {st.state()!.ignored!.join(", ")}
+        </Banner>
+      </Show>
+      <Show when={st.state()?.setAside}>
+        <Banner level="warn">
+          An earlier settings file could not be used and was moved to {st.state()!.setAside}. Check the values here, then delete or rename that file.
+        </Banner>
+      </Show>
       <div class="set-wrap">
       <Show when={!st.readOnly()}>
         <p class="set-keyhint">? keys</p>
@@ -289,6 +302,11 @@ export function SettingsSection(props: { store: SettingsStore; section: SectionI
                           </Show>
                         </div>
                         <div class="set-sub">
+                          <Show when={adminOnly(s)}>
+                            <span class="set-help" role="note">
+                              {GROUPS_ADMIN_ONLY}
+                            </span>
+                          </Show>
                           <span id={helpId} class="set-help" title={s.help}>
                             {describe(s.help).text}
                           </span>
@@ -379,7 +397,7 @@ export function SettingsSection(props: { store: SettingsStore; section: SectionI
                                     options={k().options}
                                     selected={toggleOption(k().options, parseList(valueOf(s)), "", k().required)}
                                     required={k().required}
-                                    disabled={reset()}
+                                    disabled={reset() || adminOnly(s)}
                                     open={picking() === s.key}
                                     describedBy={helpId}
                                     onFocus={selectRow}
@@ -447,8 +465,8 @@ export function SettingsSection(props: { store: SettingsStore; section: SectionI
                             type="button"
                             class="tool set-ico"
                             tabindex="-1"
-                            disabled={reset() || atDefault(s) || (!dirty(s) && s.source !== "web" && sameValue(s.kind, s.value, s.default))}
-                            title={`Reset to default: set the edit to ${showValue(s.kind, s.default)}`}
+                            disabled={reset() || adminOnly(s) || atDefault(s) || (!dirty(s) && s.source !== "web" && sameValue(s.kind, s.value, s.default))}
+                            title={adminOnly(s) ? GROUPS_ADMIN_ONLY : `Reset to default: set the edit to ${showValue(s.kind, s.default)}`}
                             aria-label={`Reset ${s.key} to default`}
                             onMouseDown={(e) => e.preventDefault()}
                             onClick={() => {
@@ -477,7 +495,7 @@ export function SettingsSection(props: { store: SettingsStore; section: SectionI
                               type="button"
                               class="tool set-ico"
                               tabindex="-1"
-                              disabled={!(s.source === "web" && !reset())}
+                              disabled={adminOnly(s) || !(s.source === "web" && !reset())}
                               title="Remove the web value: back to the flag, environment or default (r)"
                               aria-label={`Remove the web value of ${s.key}`}
                               onMouseDown={(e) => e.preventDefault()}
@@ -596,6 +614,10 @@ export function SettingsOverlays(props: { store: SettingsStore }): JSX.Element {
                 </Show>
                 <Show when={cs.some((c) => c.key === "external-url")}>
                   <p class="confirm-warn">Changing external-url means you sign in again at the new address, and confirm there.</p>
+                  <p class="confirm-warn">
+                    A new host name also stops every passkey from working: they belong to the old name. Make sure each account, yours first, has an authenticator app
+                    or recovery codes.
+                  </p>
                 </Show>
               </>
             }

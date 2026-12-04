@@ -1,4 +1,4 @@
-// The admin console (members of k9w:admin): its sections and its routes,
+// The admin console (members of k9w:admin or k9w:app-admin): its sections and its routes,
 // /ns/_/admin/<section>. Pure, so the command bar and the route parsing share it.
 
 import { CLUSTER_NS, type Route } from "./router";

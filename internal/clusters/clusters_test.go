@@ -44,7 +44,7 @@ func newFakeAPI(t *testing.T, canImpersonate bool) *fakeAPI {
 	f := &fakeAPI{canImpersonate: canImpersonate}
 	f.srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
-		f.as = append(f.as, r.Method+" "+r.URL.Path+" as "+r.Header.Get("Impersonate-User")+" "+strings.Join(r.Header.Values("Impersonate-Group"), ",")+" auth="+r.Header.Get("Authorization"))
+		f.as = append(f.as, r.Method+" "+r.URL.Path+" as "+r.Header.Get("Impersonate-User")+"/"+r.Header.Get("Impersonate-Extra-K9w.io%2fuser")+" "+strings.Join(r.Header.Values("Impersonate-Group"), ",")+" auth="+r.Header.Get("Authorization"))
 		f.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		switch {
@@ -100,8 +100,31 @@ func newRegistry(t *testing.T, b store.Backend, o Options) (*Registry, *Store) {
 		// The fake clusters of the tests listen on 127.0.0.1.
 		o.Net = &NetPolicy{AllowLoopback: true}
 	}
+	if o.HomeTLS == nil {
+		// The primary of the tests does not answer: it is a cluster with a CA of
+		// its own, which no fake API server's certificate matches.
+		o.HomeTLS = func(context.Context) *HomeTLS { return otherCA(t) }
+	}
 	r := New(newPrimary(t), st, o)
 	return r, st
+}
+
+// otherCA is the TLS identity of a cluster no test server belongs to.
+func otherCA(t *testing.T) *HomeTLS {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "other-ca"}, IsCA: true, BasicConstraintsValid: true,
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), KeyUsage: x509.KeyUsageCertSign}
+	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, _ := x509.ParseCertificate(der)
+	pool := x509.NewCertPool()
+	pool.AddCert(c)
+	return &HomeTLS{Roots: pool}
 }
 
 func TestValidID(t *testing.T) {
@@ -332,7 +355,7 @@ func TestRegistryAddUpdateRemove(t *testing.T) {
 			last = q
 		}
 	}
-	if !strings.Contains(last, "as k9w:alice k9w:ops") || !strings.Contains(last, "auth=Bearer tkn-1") {
+	if !strings.Contains(last, "as k9w:install:local/alice k9w:ops") || !strings.Contains(last, "auth=Bearer tkn-1") {
 		t.Fatalf("request on the remote: %s", last)
 	}
 	// A group outside the k9w allowlist is refused by the remote's factory too.
@@ -412,12 +435,18 @@ func TestVisibility(t *testing.T) {
 	remote := newFakeAPI(t, true)
 	r, _ := newRegistry(t, store.NewMemoryBackend(), Options{Groups: StaticGroups{"k9w:viewer", "k9w:editor", "k9w:admin", "k9w:ops"}, Test: func(context.Context, Credentials) TestResult { return TestResult{OK: true} }})
 	ctx := context.Background()
-	ops, viewers, none := []string{"k9w:ops"}, []string{"k9w:viewer"}, []string{}
+	ops, none := []string{"k9w:ops"}, []string{}
 	// An empty or missing allowedGroups is not "everyone": it is administrators only.
-	for id, g := range map[string]*[]string{"ops-only": &ops, "viewers": &viewers, "empty": &none, "unset": nil} {
+	for id, g := range map[string]*[]string{"ops-only": &ops, "empty": &none, "unset": nil} {
 		if _, err := r.Add(ctx, Spec{ID: id, Server: remote.srv.URL, CAData: remote.ca(), Token: "t", AllowedGroups: g}, false); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if _, err := r.Add(ctx, Spec{ID: "viewers", Server: remote.srv.URL, CAData: remote.ca(), Token: "t", Access: &[]AccessEntry{{Subject: SubjectGroup, Name: "k9w:viewer", Role: RoleViewer, Namespaces: []string{}}}}, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.SetAccess(ctx, DefaultID, []AccessEntry{{Subject: SubjectGroup, Name: "k9w:viewer", Role: RoleViewer, Namespaces: []string{}}, {Subject: SubjectGroup, Name: "k9w:ops", Role: RoleCustom, Namespaces: []string{}}}); err != nil {
+		t.Fatal(err)
 	}
 	ids := func(groups []string) string {
 		var s []string
@@ -461,7 +490,7 @@ func TestVisibility(t *testing.T) {
 func TestHealthIsCached(t *testing.T) {
 	remote := newFakeAPI(t, true)
 	r, _ := newRegistry(t, store.NewMemoryBackend(), Options{HealthTTL: time.Hour})
-	if _, err := r.Add(context.Background(), Spec{ID: "prod", Server: remote.srv.URL, CAData: remote.ca(), Token: "t", AllowedGroups: &[]string{"k9w:viewer"}}, false); err != nil {
+	if _, err := r.Add(context.Background(), Spec{ID: "prod", Server: remote.srv.URL, CAData: remote.ca(), Token: "t", Access: &[]AccessEntry{{Subject: SubjectGroup, Name: "k9w:viewer", Role: RoleViewer, Namespaces: []string{}}}}, false); err != nil {
 		t.Fatal(err)
 	}
 	status := func() Info {
@@ -563,7 +592,7 @@ func TestConcurrentUse(t *testing.T) {
 				_, _ = r.FactoryFor(kube.Identity{Username: "u", Cluster: id})
 				r.Admin()
 			}
-			if _, err := r.Update(ctx, id, Spec{DisplayName: "x"}, false); err != nil {
+			if _, err := r.Update(ctx, id, Spec{DisplayName: "x-" + id}, false); err != nil {
 				t.Error(err)
 			}
 			if i%2 == 0 {
@@ -603,5 +632,15 @@ func TestTestPrimary(t *testing.T) {
 	}
 	if res.OK || res.Error == "" || res.Warnings == nil {
 		t.Fatalf("an unreachable primary must fail with an error: %+v", res)
+	}
+}
+
+// One record cannot take the shared store: the big fields are capped (state-2).
+func TestSpecSizeLimits(t *testing.T) {
+	big := strings.Repeat("a", maxCADataBytes+1)
+	_, err := resolve(Spec{Server: "https://h:6443", Token: "t", CAData: big}, nil)
+	var inv *InvalidError
+	if !errors.As(err, &inv) || inv.Field != "caData" {
+		t.Fatalf("%v", err)
 	}
 }

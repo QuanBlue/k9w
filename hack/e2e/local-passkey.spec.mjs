@@ -69,13 +69,13 @@ const authTitle = () => page.locator(".auth-title");
 async function passkeySignIn() {
   for (let i = 0; i < 4; i++) {
     await usePasskey().click();
-    const limited = page.locator(".auth-err, [role=alert]").filter({ hasText: /too many attempts, try again in \d+ s/ });
+    const limited = page.locator(".auth-err, [role=alert]").filter({ hasText: /try again in \d+ s/i });
     const outcome = await Promise.race([
       page.locator(".auth-title").waitFor({ state: "detached", timeout: 20_000 }).then(() => "in"),
       limited.first().waitFor({ timeout: 20_000 }).then(() => "limited"),
     ]);
     if (outcome === "in") return;
-    const secs = Number((await limited.first().textContent()).match(/in (\d+) s/)[1]);
+    const secs = Number((await limited.first().textContent()).match(/in (\d+) s/i)[1]);
     await page.waitForTimeout((secs + 1) * 1_000);
   }
   throw new Error("still rate limited after 4 tries");
@@ -106,7 +106,7 @@ test("an account with an authenticator app adds a passkey from :passkeys and ren
 
   await openPasskeys();
   await expect(dialog()).toContainText("No passkeys yet");
-  await expect(dialog()).toContainText("It works at localhost only.");
+  await expect(dialog()).toContainText("It works at localhost only");
   await addPasskey("laptop");
   await expect(keyRows()).toHaveCount(1);
   await expect(keyRows().first()).toContainText("laptop");
@@ -239,7 +239,7 @@ test("a recovery-code sign-in is no step-up: the shell asks, and a passkey answe
   await signOut(page);
 });
 
-test("a signature counter that goes backwards is refused as a possible copy", async () => {
+test("a signature counter that goes backwards disables the passkey as a possible copy", async () => {
   await refill(5);
   const [c] = await credentials();
   expect(c.signCount).toBeGreaterThan(1);
@@ -251,7 +251,13 @@ test("a signature counter that goes backwards is refused as a possible copy", as
   await expect(page.locator(".auth-err")).toContainText("signature counter went backwards");
   await expect(authTitle()).toHaveText("Two-factor verification");
   expect(serverLog()).toContain("possible_clone");
+  // The half sign-in ended with every other session of the account: the next step leads back to
+  // the sign-in, where the passkey is offered no more.
   await page.getByRole("button", { name: "Use an authenticator code instead" }).click();
+  await page.fill("#totp-code", await nextTotp(admin.secret));
+  await signIn(page, admin);
+  await expect(page.locator("#totp-code")).toBeFocused();
+  await expect(page.getByRole("button", { name: /passkey/i })).toHaveCount(0);
   await page.fill("#totp-code", await nextTotp(admin.secret));
   await expect(title(page)).toContainText("Pods(");
   await loaded(page);
@@ -259,6 +265,7 @@ test("a signature counter that goes backwards is refused as a possible copy", as
 
 test("deleting a passkey takes it off the sign-in; the session goes on", async () => {
   await openPasskeys();
+  await expect(keyRows().first()).toContainText("disabled: may be copied");
   await page.keyboard.press("d");
   await expect(topModal()).toContainText("Delete the passkey work laptop?");
   await expect(topModal().getByRole("button", { name: "<Cancel>" })).toBeFocused();
@@ -358,6 +365,69 @@ test("k9w user list counts passkeys; reset-2fa removes them and the next sign-in
     .toBe(1);
   await signIn(page, viewer);
   await expect(authTitle()).toHaveText("Set up two-factor authentication");
+});
+
+// D2 of assessment 1. The server trusts 127.0.0.1 as a proxy in this mode (run.sh), so a request can
+// say which address it comes from: an attacker guesses from many addresses, the account passes its
+// cap of failures per hour, and a new device must wait; the browser that signed in with a second
+// factor before is a known device and still signs in. `k9w user unlock` clears the wait.
+test("an attacker from other addresses cannot lock out a user whose browser is a known device", async ({ browser }) => {
+  const scoped = { name: env("E2E_SCOPED"), pw: env("E2E_SCOPED_PW"), secret: "", recovery: [] };
+  const origin = new URL(BASE).origin;
+  const loginURL = new URL("api/auth/login", BASE.endsWith("/") ? BASE : `${BASE}/`).href;
+  const login = (ctx, pw, ip) =>
+    ctx.request.post(loginURL, {
+      headers: { Origin: origin, ...(ip ? { "X-Forwarded-For": ip } : {}) },
+      data: { username: scoped.name, password: pw },
+    });
+
+  // The owner's browser: first sign-in, enrollment, so it becomes a known device.
+  const own = await browser.newContext({ viewport: { width: 1400, height: 820 } });
+  const op = await own.newPage();
+  await op.goto(BASE);
+  await signIn(op, scoped);
+  await enroll(op, scoped);
+  await expect(op.locator("#main-grid")).toBeVisible(); // the app, signed in (the default namespace may be empty)
+  const device = (await own.cookies()).find((c) => /k9w-device$/.test(c.name));
+  expect(device?.httpOnly).toBe(true);
+  await signOut(op);
+
+  // The attacker: one wrong password from each of many addresses.
+  const evil = await browser.newContext();
+  let failed = 0;
+  let last;
+  for (let i = 1; i <= 40; i++) {
+    last = await login(evil, `wrong-${i}-${scoped.pw}`, `203.0.113.${i}`);
+    if (last.status() !== 401) break;
+    failed++;
+  }
+  expect(failed).toBeGreaterThanOrEqual(29);
+  expect(last.status()).toBe(429);
+  expect((await last.json()).error.code).toBe("locked");
+  expect(Number(last.headers()["retry-after"])).toBeGreaterThan(0);
+
+  // A new device of the owner waits too, even with the right password...
+  const fresh = await browser.newContext();
+  const r = await login(fresh, scoped.pw);
+  expect(r.status()).toBe(429);
+  expect((await r.json()).error.code).toBe("locked");
+
+  // ...the known device signs in.
+  await signIn(op, scoped);
+  await expect(op.locator("#totp-code")).toBeVisible();
+  await op.fill("#totp-code", await nextTotp(scoped.secret));
+  await expect(op.locator("#main-grid")).toBeVisible(); // the app, signed in (the default namespace may be empty)
+  await shot(op, "known-device-signs-in-under-attack");
+  await signOut(op);
+
+  // An administrator clears the wait; the server reads it within a second or two.
+  const cli = (...args) => execFileSync(env("E2E_BIN"), ["user", ...args, "--users-file", env("E2E_USERS_FILE")], { encoding: "utf8" });
+  expect(cli("unlock", scoped.name)).toContain("sign-in waits cleared");
+  await expect.poll(async () => (await login(fresh, scoped.pw)).status(), { timeout: 10_000 }).toBe(200);
+  const log = serverLog();
+  for (const action of ["login_cap", "login_refused"]) expect(log).toContain(action);
+  expect(log).not.toContain(scoped.pw);
+  await Promise.all([own.close(), evil.close(), fresh.close()]);
 });
 
 test("the audit log names the actions and holds no credential ID or key", async () => {

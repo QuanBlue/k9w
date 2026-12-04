@@ -17,6 +17,8 @@ export interface Row {
   parent?: string;
   /** What a sort compares instead of the cell text, by column index (a tree row's cell may carry a fold mark). */
   sortText?: Record<number, string>;
+  /** The uid of the controlling owner (Job rows only). */
+  ctl?: string;
 }
 
 export interface SubMsg {
@@ -113,6 +115,14 @@ export interface ErrFrame {
   reason?: string;
 }
 
+/** The table is not being updated (the API server does not answer); a new cols frame ends it. */
+export interface StaleFrame {
+  id: string;
+  t: "stale";
+  code: number;
+  message: string;
+}
+
 export interface LogFrame {
   id: string;
   t: "log";
@@ -142,7 +152,7 @@ export interface StatsFrame {
 /** A piece of an assistant turn (ev text, tool, question, proposal) or its end (ev done). */
 export type AiFrame = { id: string; t: "ai" } & AiEvent;
 
-export type TableFrame = ColsFrame | RowsFrame | DiffFrame | ErrFrame;
+export type TableFrame = ColsFrame | RowsFrame | DiffFrame | ErrFrame | StaleFrame;
 export type StreamFrame = LogFrame | EndFrame | ExitFrame | ErrFrame | AiFrame;
 export type ServerFrame = TableFrame | LogFrame | EndFrame | ExitFrame | StatsFrame | AiFrame;
 
@@ -174,6 +184,8 @@ export function parseFrame(text: string): ServerFrame | null {
       if (typeof f.reason === "string" && f.reason !== "") e.reason = f.reason;
       return e;
     }
+    case "stale":
+      return { id: f.id, t: "stale", code: typeof f.code === "number" ? f.code : 0, message: typeof f.message === "string" ? f.message : "" };
     case "log":
       return Array.isArray(f.lines) ? { id: f.id, t: "log", lines: f.lines.map((l) => (typeof l === "string" ? l : String(l))) } : null;
     case "end":

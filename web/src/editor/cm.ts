@@ -6,12 +6,15 @@ import { yaml } from "@codemirror/lang-yaml";
 import { bracketMatching, HighlightStyle, indentOnInput, indentUnit, syntaxHighlighting } from "@codemirror/language";
 import { EditorState, Prec } from "@codemirror/state";
 import { drawSelection, EditorView, highlightActiveLineGutter, highlightSpecialChars, keymap, lineNumbers } from "@codemirror/view";
+import { INVISIBLE } from "../text/visible";
 import { tags as t } from "@lezer/highlight";
 import { getCM, Vim, vim } from "@replit/codemirror-vim";
 import { modeLabel } from "./vimmode";
 
 export interface Editor {
   value(): string;
+  /** Replaces the text, touching only what differs so the cursor stays. */
+  setValue(next: string): void;
   focus(): void;
   destroy(): void;
 }
@@ -97,7 +100,8 @@ export function createEditor(parent: HTMLElement, doc: string, h: EditorHooks): 
         EditorView.lineWrapping,
         lineNumbers(),
         highlightActiveLineGutter(),
-        highlightSpecialChars(),
+        // Also the zero-width and bidi characters CodeMirror does not mark by itself (text/visible.ts).
+        highlightSpecialChars({ addSpecialChars: INVISIBLE }),
         drawSelection(),
         history(),
         indentOnInput(),
@@ -118,6 +122,14 @@ export function createEditor(parent: HTMLElement, doc: string, h: EditorHooks): 
   h.onMode(modeLabel("normal"));
   return {
     value: () => view.state.doc.toString(),
+    setValue: (next) => {
+      const cur = view.state.doc.toString();
+      let from = 0;
+      while (from < cur.length && from < next.length && cur[from] === next[from]) from++;
+      let tail = 0;
+      while (tail < cur.length - from && tail < next.length - from && cur[cur.length - 1 - tail] === next[next.length - 1 - tail]) tail++;
+      view.dispatch({ changes: { from, to: cur.length - tail, insert: next.slice(from, next.length - tail) } });
+    },
     focus: () => view.focus(),
     destroy: () => view.destroy(),
   };

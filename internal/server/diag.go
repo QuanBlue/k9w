@@ -9,7 +9,6 @@ package server
 import (
 	"context"
 	"net/http"
-	"slices"
 	"strconv"
 	"time"
 
@@ -55,12 +54,6 @@ func (s *Server) handleDiag(w http.ResponseWriter, r *http.Request, id kube.Iden
 	writeJSON(w, http.StatusOK, rep)
 }
 
-// isAdminIdentity: the account is in k9w:admin (its own groups, before the
-// access table of a remote cluster mapped them).
-func isAdminIdentity(id kube.Identity) bool {
-	groups := id.Member
-	if groups == nil {
-		groups = id.Groups
-	}
-	return slices.Contains(groups, "k9w:admin")
-}
+// isAdminIdentity: the account administers k9w (its own groups, before the
+// access table of a cluster mapped them).
+func isAdminIdentity(id kube.Identity) bool { return kube.IsAppAdmin(id.AccountGroups()) }

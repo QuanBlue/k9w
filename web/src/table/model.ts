@@ -5,6 +5,7 @@ import { batch, createMemo, createSelector, createSignal, type Accessor, type Si
 import { filterKeys, parseTableFilter } from "../filter";
 import type { Col, Row, TableFrame } from "../ws/protocol";
 import { TableData, type TableError } from "./data";
+import { defaultCols } from "./columns";
 import { DEFAULT_SORT, toggleSort, type SortSpec } from "./sort";
 import { stateCols, type StateCols } from "./status";
 
@@ -35,7 +36,9 @@ export interface TableModel {
   setWide(w: boolean): void;
   sort: Accessor<SortSpec>;
   /** Sort by a column (upper-case name); again reverses. Returns false if the column is absent. */
-  toggleSort(col: string): boolean;
+  toggleSort(col: string, descFirst?: boolean): boolean;
+  /** Whether any row has a figure in a CPU or MEM column. */
+  hasUsage(col: string): boolean;
   /** Sets the order, before or after the columns arrive (a link or a bookmark carries one). */
   setSort(s: SortSpec): void;
   visibleCols: Accessor<number[]>;
@@ -48,11 +51,27 @@ export interface TableModel {
   move(delta: number): void;
   moveTo(index: number): void;
   page(dir: 1 | -1): void;
+  /** Rows marked for a bulk action (k9s space), by key. A row that is gone loses its mark. */
+  isMarked(key: string): boolean;
+  markedCount: Accessor<number>;
+  /** The marked rows in display order, those the filter hides last. */
+  markedRows(): { key: string; row: Row }[];
+  /** Marked rows that the filter does not show. */
+  hiddenMarked(): number;
+  toggleMark(key: string): void;
+  /** Marks every row from the last one marked to the cursor, both included. */
+  markRange(): void;
+  /** Marks every row shown. */
+  markAll(): void;
+  unmark(keys: readonly string[]): void;
+  clearMarks(): void;
   /** Viewport, written by the view. */
   setViewport(top: number, height: number): void;
   /** Installed by the view to scroll its element. */
   onScrollRequest?: (top: number) => void;
   apply(f: TableFrame): void;
+  /** Since when (epoch ms) the rows are not updated, and why; null while they are. */
+  stale: Accessor<{ since: number; message: string } | null>;
   /** Drop everything and show the loading state (view switch). keep: the filter and the order stay. */
   clear(withNs?: boolean, keep?: boolean): void;
   dispose(): void;
@@ -75,7 +94,11 @@ export function createTableModel(): TableModel {
   const [filter, setFilterRaw] = createSignal("");
   const [wide, setWide] = createSignal(false);
   const [sort, setSortSig] = createSignal<SortSpec>(DEFAULT_SORT);
+  const [stale, setStale] = createSignal<{ since: number; message: string } | null>(null);
   const [selKey, setSelKey] = createSignal<string | undefined>(undefined);
+  const [marks, setMarks] = createSignal<ReadonlySet<string>>(new Set());
+  /** The row the last mark was put on: ctrl-space marks from there. */
+  let anchor: string | undefined;
   let lastIdx = 0;
   let viewTop = 0;
   let viewHeight = 0;
@@ -96,16 +119,19 @@ export function createTableModel(): TableModel {
     () => {
       orderVer();
       if (filterActive()) dataVer(); // cell edits can change matches
-      return filterKeys(data.order, data.text, filter(), (k) => data.rows.get(k)?.name ?? "");
+      return filterKeys(
+        data.order,
+        data.text,
+        filter(),
+        (k) => data.rows.get(k)?.name ?? "",
+        (k) => data.fields(k),
+      );
     },
     undefined,
     { equals: false },
   );
 
-  const visibleCols = createMemo(() => {
-    const w = wide();
-    return cols().flatMap((c, i) => (w || c.priority === 0 ? [i] : []));
-  });
+  const visibleCols = createMemo(() => defaultCols(cols(), wide()));
 
   const selectedIndex = createMemo(() => {
     const ks = keys();
@@ -124,6 +150,10 @@ export function createTableModel(): TableModel {
     return i < 0 ? undefined : keys()[i];
   });
   const isSelected = createSelector(selectedKey);
+
+  function addMarks(ks: readonly string[]) {
+    setMarks((s) => new Set([...s, ...ks]));
+  }
 
   const pageRows = () => Math.max(1, Math.floor(viewHeight / ROW_H) - 1);
 
@@ -178,6 +208,7 @@ export function createTableModel(): TableModel {
 
   const model: TableModel = {
     cols,
+    stale,
     stateCols: sc,
     widths,
     keys,
@@ -197,6 +228,51 @@ export function createTableModel(): TableModel {
       return k === undefined ? undefined : rowSigs.get(k)?.[0]();
     },
     isSelected,
+    isMarked: (key) => marks().has(key),
+    markedCount: () => marks().size,
+    markedRows() {
+      const shownKeys = keys().filter((k) => marks().has(k));
+      const shownSet = new Set(shownKeys);
+      return [...shownKeys, ...[...marks()].filter((k) => !shownSet.has(k))].flatMap((key) => {
+        const row = data.rows.get(key);
+        return row ? [{ key, row }] : [];
+      });
+    },
+    hiddenMarked() {
+      const shownKeys = new Set(keys());
+      return [...marks()].filter((k) => !shownKeys.has(k)).length;
+    },
+    toggleMark(key) {
+      const next = new Set(marks());
+      if (next.delete(key)) {
+        if (anchor === key) anchor = undefined;
+      } else {
+        next.add(key);
+        anchor = key;
+      }
+      setMarks(next);
+    },
+    markRange() {
+      const ks = keys();
+      const to = selectedIndex();
+      if (to < 0) return;
+      const from = anchor === undefined ? -1 : ks.indexOf(anchor);
+      if (from < 0) addMarks([ks[to]!]);
+      else addMarks(ks.slice(Math.min(from, to), Math.max(from, to) + 1));
+      anchor = ks[to];
+    },
+    markAll() {
+      addMarks(keys());
+    },
+    unmark(ks) {
+      const next = new Set(marks());
+      for (const k of ks) next.delete(k);
+      if (next.size !== marks().size) setMarks(next);
+    },
+    clearMarks() {
+      anchor = undefined;
+      if (marks().size) setMarks(new Set<string>());
+    },
     row(key) {
       const s = rowSigs.get(key);
       return s ? s[0] : () => undefined;
@@ -207,8 +283,10 @@ export function createTableModel(): TableModel {
     highlight(key) {
       return hlSig(key)[0]();
     },
-    toggleSort(col) {
-      const next = toggleSort(sort(), col);
+    hasUsage: (col) => data.hasUsage(col),
+    toggleSort(col, descFirst = false) {
+      const cur = sort();
+      const next = descFirst && cur.col !== col ? { col, desc: true } : toggleSort(cur, col);
       if (!data.setSort(next)) return false;
       const k = selectedKey();
       batch(() => {
@@ -257,6 +335,12 @@ export function createTableModel(): TableModel {
       viewHeight = height;
     },
     apply(f) {
+      if (f.t === "stale") {
+        setStale((s) => s ?? { since: Date.now(), message: f.message });
+        return;
+      }
+      // A new snapshot, or the end of the watch, ends the stale state.
+      if (f.t === "cols" || f.t === "err") setStale(null);
       const ch = data.apply(f);
       batch(() => {
         if (ch.reset) {
@@ -287,6 +371,9 @@ export function createTableModel(): TableModel {
         if (ch.widths) setWidths([...data.widths]);
         if (ch.order) setOrderVer((v) => v + 1);
         if (ch.updated.length > 0) setDataVer((v) => v + 1);
+        // A row that is gone is no longer marked (its replacement was never marked). While a
+        // new snapshot is loading, the rows are not all there yet.
+        if (!data.loading && marks().size) model.unmark([...marks()].filter((k) => !data.rows.has(k)));
         setTotal(data.order.length);
         setLoading(data.loading);
         setError(data.error);
@@ -301,7 +388,9 @@ export function createTableModel(): TableModel {
         setTotal(0);
         setLoading(true);
         setError(null);
+        setStale(null);
         if (!keep) setFilterRaw("");
+        model.clearMarks();
         setSelKey(undefined);
         lastIdx = 0;
         setOrderVer((v) => v + 1);

@@ -7,15 +7,18 @@ import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, onMo
 import { errorText, getObjectJson, objectPath } from "../api";
 import { EdgeCues } from "../components/EdgeCues";
 import { Banner, Frame } from "../components/Frame";
+import { streamErrorText } from "../ws/errors";
 import { Picker, type PickItem } from "../components/Picker";
 import { containerRefs, type PodLike } from "../containers";
+import { filterError } from "../filter";
 import type { Binding } from "../keys";
 import { headRoom, linesText, markLine, PRESETS, rangeOf, saveName } from "../logs/actions";
 import { LogBuffer, type LogLine } from "../logs/buffer";
 import type { FeedSink, LogFeed } from "../logs/feed";
-import { formatRoute, type Route } from "../router";
+import { ALL_CONTAINERS, formatRoute, type Route } from "../router";
 import { ROW_H } from "../table/model";
 import { cuesFor, sameCues } from "../text/edges";
+import { visible } from "../text/visible";
 import type { LogsMsg } from "../ws/protocol";
 import type { StreamHandle } from "../ws/client";
 import { useEnv, wireNs } from "./env";
@@ -71,7 +74,7 @@ export function LogsView(props: { route: Route; source?: LogFeed }): JSX.Element
 
   /** Characters a line takes with what is shown before its text. */
   const lineChars = (l: Pick<LogLine, "ts" | "text" | "tag">, ts: boolean, tag: boolean) =>
-    (tag && l.tag ? l.tag.text.length + 1 : 0) + (ts && l.ts ? l.ts.length + 1 : 0) + l.text.length;
+    (tag && l.tag ? l.tag.text.length + 1 : 0) + (ts && l.ts ? l.ts.length + 1 : 0) + visible(l.text).length;
 
   // ---- layout (heights per line in wrap mode) and the visible window ----
   const layout = createMemo(() => {
@@ -117,7 +120,7 @@ export function LogsView(props: { route: Route; source?: LogFeed }): JSX.Element
       const l = buf.at(i);
       if (!l) break;
       seqs.push(l.seq);
-      info.set(l.seq, { rows: L.prefix ? L.prefix[i + 1]! - L.prefix[i]! : 1, ts: l.ts, text: l.text, info: !!l.info, tag: l.tag });
+      info.set(l.seq, { rows: L.prefix ? L.prefix[i + 1]! - L.prefix[i]! : 1, ts: l.ts, text: visible(l.text), info: !!l.info, tag: l.tag });
     }
     return { top: (L.prefix ? L.prefix[first]! : first) * LH, seqs, info };
   });
@@ -296,7 +299,7 @@ export function LogsView(props: { route: Route; source?: LogFeed }): JSX.Element
           buf.mark(previous() ? "── end of previous logs ──" : "── stream ended ──");
           setPhase("ended");
         } else if (f.t === "err") {
-          const msg = f.reason === "disconnected" ? "connection lost" : `${f.code ? f.code + " " : ""}${f.message}`;
+          const msg = f.reason === "disconnected" ? "connection lost" : streamErrorText(f.code, f.message);
           buf.mark(`── stream ended: ${msg} ──`);
           setErr(msg);
           setPhase("ended");
@@ -340,7 +343,10 @@ export function LogsView(props: { route: Route; source?: LogFeed }): JSX.Element
               start();
               return;
             }
-            setItems(refs.map((r) => ({ value: r.name, label: r.name, note: r.init ? "(init)" : undefined })));
+            const items: PickItem[] = refs.map((r) => ({ value: r.name, label: r.name, note: r.init ? "(init)" : undefined }));
+            // Last, so the numbers and Enter of the containers stay. Previous logs are one container's.
+            if (!previous()) items.push({ value: ALL_CONTAINERS, label: "all containers", note: "(L)" });
+            setItems(items);
             setPhase("pick");
           })
           .catch((e) => {
@@ -408,7 +414,8 @@ export function LogsView(props: { route: Route; source?: LogFeed }): JSX.Element
         buf.mark(markLine(new Date()));
         return schedule();
       case "copy": {
-        const text = linesText(buf, showTs(), prefix());
+        // What is copied reads as what is shown (marked); a saved file (ctrl-s) holds the raw lines.
+        const text = visible(linesText(buf, showTs(), prefix()));
         const n = buf.length;
         navigator.clipboard.writeText(text).then(
           () => env.flash(`copied ${n} line${n === 1 ? "" : "s"} to the clipboard`),
@@ -512,6 +519,9 @@ export function LogsView(props: { route: Route; source?: LogFeed }): JSX.Element
       </div>
       <Show when={err() ?? feed()?.problem}>
         <Banner level="err">{err() ?? feed()?.problem}</Banner>
+      </Show>
+      <Show when={filterError(filter())}>
+        <Banner level="err">{filterError(filter())}</Banner>
       </Show>
       <Show when={feed()?.notice}>
         <Banner level="info">{feed()?.notice}</Banner>

@@ -129,7 +129,7 @@ func check(b *Bundle) (Counts, error) {
 		return c, fmt.Errorf("keys: %w", err)
 	}
 	ik, pending := store.IntegrityKeyOf(keys)
-	us, err := store.CheckUsers(b.Parts[PartUsers], ik, pending, auth.AdminGroup)
+	us, err := store.CheckUsers(b.Parts[PartUsers], ik, pending, auth.AdminGroup, auth.AppAdminGroup)
 	if err != nil {
 		return c, newerOr(err, m, "users")
 	}

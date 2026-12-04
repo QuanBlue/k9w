@@ -36,14 +36,17 @@ auth:
   # (auth.require2FA was removed: k9w refuses to start when K9W_REQUIRE_2FA=false.)
   # The name authenticator apps show for the account: issuer:username.
   totpIssuer: k9w
-  # One login lasts at most sessionAbsoluteTimeout (12h is also the cap). The idle timeout
-  # defaults to the same value, so a single login lasts the whole 12 hours; lower it to
-  # end idle sessions sooner. It cannot exceed the absolute timeout.
-  sessionIdleTimeout: 12h
+  # One login lasts at most sessionAbsoluteTimeout (12h is also the cap). A session that
+  # does nothing for sessionIdleTimeout ends sooner. The idle timeout cannot exceed the
+  # absolute one. An admin can change both in the console.
+  sessionIdleTimeout: 30m
   sessionAbsoluteTimeout: 12h
   # Impersonation group allowlist. Feeds K9W_GROUPS (server and `k9w user`) and the
-  # resourceNames of the impersonate ClusterRole. system:* groups are refused.
-  groups: [k9w:viewer, k9w:editor, k9w:admin]
+  # resourceNames of the impersonate ClusterRole. system:* and kubeadm:* groups are
+  # refused. k9w:admin and k9w:app-admin administer k9w (accounts, settings, clusters,
+  # backups); k9w:app-admin has no Kubernetes rights of its own (the access tables give
+  # them) and is never impersonated.
+  groups: [k9w:viewer, k9w:editor, k9w:admin, k9w:app-admin]
 
 # All default to the safe value. A disabled feature answers 403.
 features:
@@ -61,6 +64,14 @@ portForwardOrigin: ""
 
 # Close a shell after this long without input.
 execIdleTimeout: 15m
+# Close a shell that has been open this long, busy or not (1s to 24h).
+execMaxLifetime: 4h
+# Shells one user may have open at once, on each replica (1 to 100).
+maxShellsPerUser: 8
+# How often open shells, log follows and watches are checked against the cluster's RBAC
+# again; what is no longer allowed is closed (5s to 10m). Each check is one
+# SelfSubjectAccessReview per open stream, so a short interval costs API requests.
+streamRecheckInterval: 60s
 
 # The AI assistant (docs/security.md, ADR 0008). Off by default. When on, cluster data the
 # user can read (YAML, events, logs, metrics, Helm values) goes to the model provider named
@@ -97,7 +108,8 @@ ai:
   # cloud metadata service), the Azure and Oracle metadata addresses, the unspecified ones
   # and, in a cluster, loopback and k9w's own API server. Private addresses (10/8,
   # 192.168/16, 100.64/10) are ALLOWED so that a model server such as Ollama or vLLM on the
-  # LAN works; list the pod and service networks in denyCidrs if no provider lives there.
+  # LAN works; list the pod and service networks in denyCidrs if no provider lives there,
+  # or put the word private in denyCidrs (10/8, 172.16/12, 192.168/16, 100.64/10, fc00::/7).
   # Feeds K9W_AI_ALLOW_CIDRS and K9W_AI_DENY_CIDRS.
   allowCidrs: []
   denyCidrs: []
@@ -196,6 +208,7 @@ clusters:
   # service address of this cluster, when you want to add it as a remote one).
   allowCidrs: []
   # CIDRs a remote API server must not be in (for example your own node or pod network).
+  # The word private stands for 10/8, 172.16/12, 192.168/16, 100.64/10 and fc00::/7.
   denyCidrs: []
 
 # Used space of volumes: the USED and %USED columns of the PersistentVolumeClaims and
@@ -226,6 +239,12 @@ volumeStats:
   caConfigMap: ""
 
 serviceAccount:
+  # Empty: the chart creates the ServiceAccount <fullname>. A name: use that existing one in
+  # the release namespace instead (the chart creates none and binds its roles to it). Every
+  # pod that runs as it gets k9w's rights, which include impersonating the groups of
+  # auth.groups (cluster-admin by default), so use an account of its own. Not "default".
+  name: ""
+  # Annotations of the ServiceAccount the chart creates (not allowed with `name`).
   annotations: {}
 
 # Render a Namespace object (used for the generated Kustomize base; with Helm
@@ -253,6 +272,9 @@ httpRoute:
   # e.g. [{name: public, namespace: gateway-system, sectionName: https}]
   parentRefs: []
 
+# By default the policy does NOT restrict egress: it limits the ports, not the addresses
+# (and any pod may reach the HTTP port). Set ingressFrom, apiServer.cidrs and strict for a
+# policy that contains a compromised pod; docs/deploy.md "NetworkPolicy" has an example.
 networkPolicy:
   enabled: true
   # Peers allowed to reach the HTTP port, e.g. the ingress controller or gateway pods:
@@ -269,8 +291,13 @@ networkPolicy:
     # Empty: egress to any address, but only on these ports.
     cidrs: []
     ports: [443, 6443]
+  # DNS egress. The default is the CoreDNS/kube-dns pods of kube-system. Elsewhere, change
+  # `to` and `ports`: NodeLocal DNSCache answers on a link-local address of the node
+  # (to: [{ipBlock: {cidr: 169.254.20.10/32}}, ...the default entry]); OpenShift's DNS pods
+  # listen on 5353 in openshift-dns. Empty `to`: any address on `ports`.
   dns:
     enabled: true
+    ports: [53]
     to:
       - namespaceSelector:
           matchLabels:
@@ -279,8 +306,11 @@ networkPolicy:
           matchLabels:
             k8s-app: kube-dns
   # Egress to the model provider. Opt-in, and used only when ai.enabled is also true.
-  # Off: the policy lets the pod reach the API server and DNS only, so the assistant
-  # cannot reach its provider; narrow rules of your own go in extraEgress.
+  # It only adds a rule. With the default apiServer.cidrs (empty) the API server rule lets
+  # the pod reach ANY address on apiServer.ports (443, 6443), so a public provider on 443
+  # is reachable with this off, and `to` below does not narrow that port. It restricts
+  # anything only once apiServer.cidrs is set: then, with this off, no provider is
+  # reachable except through your own extraEgress.
   ai:
     enabled: false
     # Where the provider is: NetworkPolicyPeer list (ipBlock, namespaceSelector for an
@@ -326,12 +356,36 @@ networkPolicy:
   # Extra egress rules (NetworkPolicyEgressRule list).
   extraEgress: []
 
-# Requests drive scheduling. The 192Mi limit covers a login hash (64 MiB argon2id)
+# How long a stopping pod may take. k9w waits up to 35 s for writes already sent and for
+# open shells, so that their audit lines are written; the minimum is 35.
+terminationGracePeriodSeconds: 45
+
+# More environment variables for the k9w container (EnvVar list), e.g. SSL_CERT_DIR for a
+# corporate CA or HTTPS_PROXY. K9W_*, POD_NAME and POD_NAMESPACE are refused: those are set
+# from the values above.
+extraEnv: []
+# More volumes of the pod and mounts of the k9w container (not hostPath), e.g. a CA bundle:
+#   extraVolumes:
+#     - {name: corp-ca, configMap: {name: corp-ca}}
+#   extraVolumeMounts:
+#     - {name: corp-ca, mountPath: /etc/corp-ca, readOnly: true}
+#   extraEnv:
+#     - {name: SSL_CERT_DIR, value: "/etc/ssl/certs:/etc/corp-ca"}
+extraVolumes: []
+extraVolumeMounts: []
+
+# Requests drive scheduling. Both requests and limits may be changed or removed
+# (`--set resources.limits=null`; without a memory limit k9w sets no Go memory limit and
+# the node is the only bound). The 192Mi limit covers a login hash (64 MiB argon2id)
 # in the server and a `k9w user add|passwd` hash in a second process at the same time.
+# The 96Mi request keeps k9w from being packed onto a full node and evicted first.
+# LARGE CLUSTERS: five users on 20,000 pods peak near 240 MiB, above this limit; set
+# limits.memory to 512Mi there (docs/deploy.md "Memory"). An OOM kill drops shells and
+# resets the per-address sign-in limit.
 resources:
   requests:
     cpu: 20m
-    memory: 32Mi
+    memory: 96Mi
   limits:
     memory: 192Mi
 
@@ -446,7 +500,8 @@ backup:
       accessKeyIdKey: access-key-id
       secretAccessKeyKey: secret-access-key
     # Temporary credentials from STS for a projected ServiceAccount token (AWS IRSA): the role
-    # trusts the cluster's OIDC provider for system:serviceaccount:<namespace>:<fullname>.
+    # trusts the cluster's OIDC provider for system:serviceaccount:<namespace>:<fullname>
+    # (serviceAccount.name in place of <fullname> when set).
     # The chart projects the token itself; the EKS pod identity webhook is not needed.
     webIdentity:
       roleArn: ""
@@ -457,7 +512,7 @@ backup:
       # Use the audience of the identity provider you registered with the cloud
       # (sts.amazonaws.com on AWS).
       audience: sts.amazonaws.com
-      # Default https://sts.<region>.amazonaws.com. Must be https.
+      # Default https://sts.<region>.amazonaws.com (.amazonaws.com.cn for cn-* regions). Must be https.
       stsEndpoint: ""
       # An existing ConfigMap with the key ca.crt: certificates ADDED to the system roots for the STS
       # endpoint only (an STS with a private CA, such as MinIO's). caConfigMap above is the storage's
@@ -470,3 +525,37 @@ priorityClassName: ""
 nodeSelector: {}
 tolerations: []
 affinity: {}
+
+# ---- State protection (docs/deploy.md "Upgrade and uninstall") -----------------------
+# A ValidatingAdmissionPolicy that refuses to empty (`--force`, `kubectl replace`, a GitOps
+# "replace" sync) or delete k9w's own state Secrets, for everyone but k9w. Needs Kubernetes
+# 1.30 (skipped on older clusters) and the right to create admission policies. To delete a
+# Secret on purpose: kubectl annotate secret NAME k9w.io/allow-wipe=true, or uninstall the
+# release first (the policy goes with it, the Secrets stay).
+stateGuard:
+  enabled: true
+
+# ---- Availability --------------------------------------------------------------------
+# With replicaCount above 1. enabled: false: no PodDisruptionBudget. Set minAvailable or
+# maxUnavailable (a number or "50%"), not both; both empty: minAvailable 1.
+podDisruptionBudget:
+  enabled: true
+  minAvailable: ""
+  maxUnavailable: ""
+
+# Replaces the Deployment strategy. Empty: Recreate with one replica, otherwise RollingUpdate
+# with maxUnavailable 0 and maxSurge 1. RollingUpdate is refused with one replica.
+strategy: {}
+
+# Pod topologySpreadConstraints, in addition to the preferred anti-affinity. A constraint
+# without a labelSelector selects the k9w pods, e.g.
+#   - {maxSkew: 1, topologyKey: topology.kubernetes.io/zone, whenUnsatisfiable: ScheduleAnyway}
+topologySpreadConstraints: []
+
+# Gives a slow start (a slow API server) up to periodSeconds x failureThreshold before the
+# liveness probe counts. GET /healthz.
+startupProbe:
+  enabled: true
+  periodSeconds: 2
+  failureThreshold: 60
+  timeoutSeconds: 3

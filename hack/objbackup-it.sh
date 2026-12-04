@@ -50,8 +50,8 @@ mkdir "$w/src" "$w/fresh"
 "$k" backup keygen --out "$w/id.txt" 2>"$w/pub"
 pub=$(sed 's/Public key: //' "$w/pub")
 pw=$(openssl rand -hex 16)
-printf '%s\n' "$pw" | "$k" user add alice --group k9w:admin --users-file "$w/src/users.json" >/dev/null 2>&1
-printf '%s\n' "$pw" | "$k" user add carol --group k9w:viewer --users-file "$w/src/users.json" >/dev/null 2>&1
+printf '%s\n' "$pw" | "$k" user add alice --group k9w:admin --password --users-file "$w/src/users.json" >/dev/null 2>&1
+printf '%s\n' "$pw" | "$k" user add carol --group k9w:viewer --password --users-file "$w/src/users.json" >/dev/null 2>&1
 
 # Local mode wants a kubeconfig; the backups do not need the cluster.
 cat >"$w/kubeconfig" <<KC
@@ -90,6 +90,7 @@ grep -q 'the backup to object storage failed' "$w/serve2.log" && ok "logged" || 
 state | grep -q 'NoSuchBucket' && ok "status: the error" || bad "status: the error"
 
 echo "== k9w backup --to, an age-keygen key"
+# renovate: datasource=go depName=filippo.io/age
 if (cd /tmp && GOFLAGS=-mod=mod go run filippo.io/age/cmd/age-keygen@v1.2.1 -o "$w/age-id.txt") >/dev/null 2>&1; then
   apub=$(sed -n 's/^# public key: //p' "$w/age-id.txt")
   "$k" backup --users-file "$w/src/users.json" --to s3://backups/manual/ --recipient "$apub" >/dev/null 2>&1 && ok "backup --to" || bad "backup --to"

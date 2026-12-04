@@ -26,13 +26,15 @@ Kubernetes errors are passed through with their HTTP status (403 stays 403).
 | GET, POST | `/api/auth/webauthn/credentials`, `.../rename`, `.../delete` | the caller's passkeys (B.10) |
 | POST | `/api/auth/logout` | end this session |
 | POST | `/api/auth/logout-all` | invalidate every session of the user |
+| GET | `/api/session` | `{authenticated: true}`, or `{authenticated: false, code}` with `200`: what the page asks first, so that a sign-in screen logs no `401` |
 | GET | `/api/me` | `{username, groups, features, csrfToken, expiresAt, idleExpiresAt}` |
 | GET | `/api/resources` | API discovery: group, version, resource, kind, shortNames, namespaced, verbs |
 | GET | `/api/namespaces` | namespace names the user can list |
 | GET | `/api/diag` | quick cluster diagnostic for the header (Appendix H); `?ns=<namespace>` scopes pods and events |
 | GET | `/api/object/{group}/{version}/{resource}/{ns}/{name}` | full object as YAML (`?format=yaml`) or JSON |
 | GET | `/api/describe/...` | describe-style text (object + related events) |
-| PUT | `/api/object/...` | apply edited YAML (server-side apply, field manager `k9w`) |
+| GET | `/api/xray/{group}/{version}/{resource}/{ns}[/{name}]` | related-objects tree of one object, or of every object of the resource in `ns` (`_all`: all namespaces). Resources: pods, services, deployments, statefulsets, daemonsets, replicasets, jobs, cronjobs (else `400`). `{"nodes":[{kind, group?, version?, resource?, ns?, name, status?, children?}], "truncated"?}`; referenced ConfigMaps, Secrets, claims and accounts are names from the pod spec and are not read; a related list the user may not read is a node of kind `Note`; protected namespaces are refused in the path and left out of `_all` |
+| PUT | `/api/object/...` | replace the object with the edited YAML (field manager `k9w`) |
 | DELETE | `/api/object/...` | delete; body `{gracePeriodSeconds?, force?}` |
 | POST | `/api/scale/...` | `{replicas}` |
 | POST | `/api/restart/...` | rollout restart (patch the pod-template annotation) |
@@ -63,6 +65,7 @@ Server → client:
 {"id":"1","t":"cols","cols":[{"name":"NAME","priority":0}, ...]}
 {"id":"1","t":"rows","rows":[{"uid":"...","ns":"...","name":"...","cells":[...]}], "more":true}
 {"id":"1","t":"diff","add":[...],"upd":[...],"del":["uid", ...]}
+{"id":"1","t":"stale","code":502,"message":"..."}
 {"id":"1","t":"err","code":403,"message":"..."}
 {"id":"2","t":"log","lines":["...", "..."]}
 {"id":"3","t":"exit","code":0}
@@ -76,9 +79,11 @@ Requirements:
   and close the socket when the session ends.
 - On watch failure (410 Gone, network), re-list and send a fresh `cols` + `rows`
   snapshot; the client replaces the table.
-- Server ping every 30 s; close idle exec sessions after the configured timeout.
+- Server ping every 30 s; close idle exec sessions after the configured timeout, and every
+  exec session after the maximum lifetime.
+- Check open watches, log follows and exec sessions against RBAC again, every 60 s by default.
 - Limit concurrent subscriptions (default 12; log streams count too and may go 20 past it,
-  [ADR 0011](decisions/0011-aggregated-logs.md)) and exec sessions (default 2) per connection.
+  [ADR 0011](decisions/0011-aggregated-logs.md)) and exec sessions (default 2) per connection, and exec sessions per user (default 8).
 - Limit open connections: 16 per user and 256 per process. An upgrade over a limit is
   `429 too_many_connections` (the client retries with backoff); during shutdown it is
   `503 shutting_down`.
@@ -123,6 +128,8 @@ See `docs/decisions/0001-contract-clarifications.md`.
   may carry `type`. Clients ignore fields they do not know.
 - `rows[].cells` are the Table API cell values, unchanged, in the same order as `cols`.
   `ns` is `""` for cluster-scoped objects.
+- Rows of `batch/v1/jobs` carry `ctl`, the UID of their controlling owner, when they have one (the
+  Jobs of a CronJob).
 - `rows.more` is `true` while further pages of the initial list follow. It is `false` or
   absent on the last page. A list with no objects still sends one `rows` frame with
   `"rows":[]`.
@@ -133,6 +140,10 @@ See `docs/decisions/0001-contract-clarifications.md`.
 - A change of many rows (a metrics poll of a big table) arrives as several `diff` frames
   in a row, each with at most 500 rows and about 512 KiB. A UID is in only one of them,
   so a client applies each frame as it comes.
+- A `stale` frame says the table is not being updated: the API server does not answer (or a
+  first page is more than 10 s late). The subscription stays, the server keeps trying (every
+  few seconds once it has listed, which it then never gives up), and the next `cols` frame
+  starts a fresh snapshot.
 - An `err` frame ends the stream for that `id`. The server has already released the
   subscription; the client may send a new `sub`.
 - A client message that cannot be parsed, or that has no `id`, gets
@@ -146,6 +157,10 @@ Added after M0. Same standing as the rest of this file.
 See `docs/decisions/0002-m1-m3-contract.md`.
 
 ### B.1 `/api/me`
+
+`GET /api/session` (no session needed) answers `200` with `{"authenticated": true}`, or
+`{"authenticated": false, "code": "..."}` where `code` is what `/api/me` would answer with `401`.
+Refusals that are not about signing in keep their status.
 
 ```jsonc
 {"username":"quan","groups":["k9w:admin"],"features":{...},"csrfToken":"...",
@@ -181,13 +196,35 @@ given or enrolled; the codes keep their older names.)
 - `passwordRequired` is true when the caller already has a full session (an account that
   predates the mandatory second factor). Confirming then needs `{code, password}` with the
   current password: without it the answer is `400 bad_request`, a wrong one is
-  `401 invalid_credentials` and counts toward the rate limit and lockout. Success ends
+  `401 invalid_credentials` and counts toward the session's counter (the fifth failure ends
+  the session: `401 unauthenticated`); it never makes the account wait. Success ends
   every other session of the account; the answer carries the caller's new cookie.
 - Failed login: `401`, code `invalid_credentials`, same body for unknown user and wrong
-  password. Rate limit or lockout: `429`, code `rate_limited`, with a `Retry-After` header.
+  password. Refusals carry a `Retry-After` header: `429 locked` (a wait of the name, of the
+  name with this address, or of this known device), `429 rate_limited` (the limit per client
+  address), `503 busy` (too many passwords wait to be hashed). They are the same for names
+  that are not accounts. See [security.md](security.md#rate-limiting-and-lockout).
+- The answer of the step that completes a sign-in (`/api/auth/login` when no second factor
+  follows, `/api/auth/totp`, `/api/auth/totp/enroll`, the passkey `login/finish` and
+  `register/finish`) carries `recentFailures: {count, last}` when the account had failed
+  sign-ins since its previous one (`last` is RFC 3339). A sign-in with a second factor also
+  sets the known-device cookie `__Host-k9w-device` (`__Secure-k9w-device` under a base path).
+- Step-up and `POST /api/auth/password` from a session: a wrong code or password answers
+  `401 invalid_credentials`; the fifth ends the session (`401 unauthenticated`).
 - A disabled feature answers `403`, code `feature_disabled`. A missing step-up answers
   `401`, code `stepup_required`. In dev mode there is no step-up; the feature flag alone decides.
 
+- `POST /api/auth/enroll-link` with `{token}` answers `{username, expiresAt}` for a live
+  enrollment link and leaves it unused. With `{token, password}` it uses the link up, sets the
+  password and answers like a sign-in: `{next: "totp" | "enroll_totp", methods}` with the
+  limited cookie. No session or CSRF token; the `Origin` header must equal the external URL;
+  limited per address. A link that is unknown, used, replaced, expired or of a disabled account
+  is `403 invalid_link`; a password outside the policy is `400 weak_password` and keeps the link.
+- `GET /api/auth/sessions` → `{sessions: [{id, current, createdAt, lastSeenAt, expiresAt,
+  address, agent}], idleSeconds}`: the caller's logins, the current one first.
+  `POST /api/auth/sessions/revoke` with `{id}` (`X-CSRF-Token`) ends one of them:
+  `404 session_not_found`, `409 current_session` (use `logout`), `503 session_not_ended` when it
+  could not be recorded.
 - Login answers `next: "change_password"` for an account with a temporary password. The
   cookie is then a limited stage: only `POST /api/auth/password` works (Origin check, no CSRF
   token) and every other route answers `401 password_change_required`. It takes `{current,
@@ -243,7 +280,13 @@ namespace of cluster-scoped objects, e.g. `/api/object/_/v1/pods/default/web-0`,
   own limit.
 - There is no operation for the logs of several pods: the aggregated view opens one `logs`
   stream per container, each checked like any other.
-- `exec` reasons on `err`: `feature_disabled` (403), `stepup_required` (401).
+- `exec` reasons on `err`: `feature_disabled` (403), `stepup_required` (401),
+  `too_many_shells` (429); for a running one `idle_timeout` and `max_lifetime` (408).
+- Open watches, `logs` and `exec` get `err` 403 with reason `access_removed` when the cluster
+  no longer allows them, or `access_unverified` when it gave no answer several times.
+- One stdin frame holds at most 32 KiB. A larger one is dropped, with an `err` of id `""` and
+  code 413; split a paste into several frames. A frame over the general limit (68 KiB) still
+  closes the socket.
 
 **Binary frames (terminal data).** Layout: one byte `N` (1–255), then `N` bytes of stream
 `id` (ASCII), then the payload. Client → server payload is stdin. Server → client payload
@@ -262,7 +305,8 @@ is terminal output (stdout and stderr merged; exec always allocates a TTY). `res
   It sends nothing on a timer while idle.
 - **Session end.** The server re-checks each WebSocket every 60 s and closes it with status
   `1008` and reason `session ended` after logout, logout-all, a disabled, deleted or
-  regrouped account, or the idle or absolute timeout. The client then calls `/api/me` and
+  regrouped account, or the idle or absolute timeout. A logout, a password or passkey change
+  and a change to users or groups are applied to the open sockets of that replica at once. The client then calls `/api/me` and
   routes by its answer; it reconnects only after `/api/me` returns `200`.
 - A refused `/ws` upgrade answers with the same `{"error":{"code"}}` body as `/api/me`.
 - **Step-up.** `POST /api/auth/stepup {code}` → `{stepUpValidUntil}`; with a passkey, the
@@ -271,7 +315,8 @@ is terminal output (stdout and stderr merged; exec always allocates a TTY). `res
   replaces the session: the answer sets a new cookie and the old one is revoked (the
   absolute timeout does not move). The client then fetches the new CSRF token with
   `GET /api/me` and opens a new WebSocket before it re-sends `exec`. A WebSocket opened
-  before the step-up never gains it; the server closes it at its next re-check. Other
+  before the step-up never gains it: its open streams and subscriptions stay, and asking it
+  for anything new closes it (`1008`), so the client replaces it first. Other
   tabs of the browser fetch the new token after a `403 csrf_failed` and retry once. If
   the server cannot record the revocation (table full), it ends all other sessions of
   the account instead.
@@ -285,10 +330,12 @@ is terminal output (stdout and stderr merged; exec always allocates a TTY). `res
   account has a group outside the allowlist; `/api/me` answers this too, and the client
   shows a message, not the login form), `403 totp_not_enrolled` (a code for an account
   without TOTP), `409 already_enrolled`,
-  `503 auth_unavailable`, `400 bad_request`, `413 body_too_large`,
+  `503 auth_unavailable`, `507 state_full` (a change that would grow `k9w-users` past 1 MiB; the
+  message says what to do), `400 bad_request`, `413 body_too_large`,
   `415 unsupported_media_type`. `429 rate_limited` is also returned when the
   password-hash queue is full.
-- **Stream errors.** `exec` idle timeout: `err` 408, reason `idle_timeout`. A log stream
+- **Stream errors.** `exec` idle timeout: `err` 408, reason `idle_timeout`; maximum lifetime:
+  `err` 408, reason `max_lifetime`. A log stream
   that fails midway: `err` 502 (not `end`). `unsub` and `close` both end any kind of stream.
 
 ---
@@ -306,13 +353,19 @@ the name (`user_add`, `user_groups`, `user_disable`, `user_enable`, `user_passwd
 
 | Method | Path | Body | Answer |
 |---|---|---|---|
-| GET | `/api/admin/users` | | `{users: [{username, groups, totp, passkeys, recoveryCodes, disabled, mustChangePassword?, self?}], groups: [allowlist], adminGroup}` (`totp`: enrolled; `passkeys`: how many) |
-| POST | `/api/admin/users` | `{username, groups, password?}` | `201 {user, generated, password?}`: without `password` k9w generates one of 20 characters and returns it (`generated: true`), the only copy; a typed one must meet the policy (`400 weak_password`) and is not returned. Either way the user must change it at first login |
+| GET | `/api/admin/users` | | `{users: [{username, groups, totp, passkeys, recoveryCodes, disabled, mustChangePassword?, linkExpiresAt?, suspectPasskeys?, self?}], groups: [allowlist], adminGroup}` (`totp`: enrolled; `passkeys`: how many; `linkExpiresAt`: no password yet, an enrollment link is pending or expired; `suspectPasskeys`: disabled as possible copies) |
+| POST | `/api/admin/users` | `{username, groups}` | `201 {user, enroll: {url, expiresAt}}`: the account has no password; `url` is the only copy of its one-time enrollment link. A `password` field is `400 password_not_accepted` |
 | PATCH | `/api/admin/users/{name}` | `{groups?, disabled?}` | `{user}`; new groups or disabling end the user's sessions |
 | DELETE | `/api/admin/users/{name}` | | `204` |
-| POST | `/api/admin/users/{name}/reset-password` | `{password?}` | `{user, generated, password?}` as for create; the user must change it; sessions end |
+| POST | `/api/admin/users/{name}/reset-password` | | `{user, enroll}` as for create; the old password stops working and sessions end; the second factor stays |
 | POST | `/api/admin/users/{name}/reset-2fa` | | `{user}`; TOTP, passkeys and recovery codes removed, sessions end |
 | POST | `/api/admin/users/{name}/revoke-sessions` | | `{user}` |
+| POST | `/api/admin/users/{name}/unlock` | | `{user}`; clears the sign-in waits of the name (every address and device). Allowed on the caller's own account. Audited as `user_unlock` |
+
+**Cluster administrators (`403 cluster_admin_required`).** A caller who is not in `k9w:admin` cannot create, change (groups, disable, enable), delete, reset, sign out or unlock an account that has, or would get, cluster-admin rights, nor change such an account through `POST /api/admin/groups/{name}/members` (one refused name refuses the whole call). What counts: [security.md](security.md#who-may-change-a-cluster-administrator). For such a caller `GET /api/admin/users` marks those accounts `locked: true`; `lockedGroups` lists the allowlisted groups that carry such rights (empty for `k9w:admin`). The audit line has outcome `denied`, detail `reason=cluster_admin_required`.
+
+The same answer, from a caller outside `k9w:admin`, for: `POST` or `PUT /api/admin/clusters...` whose table adds, changes or removes a row that grants cluster-admin rights; `DELETE /api/admin/clusters/{id}` when the table's rows of that kind are not those of a new cluster; `POST /api/admin/groups`; `DELETE /api/admin/groups/{name}` of a group with such a row; and `PUT /api/admin/settings` that changes `groups`.
+| GET | `/api/admin/signin` | | `{delayed: [{username, until?, addresses, devices, overCap, capUntil?, failures}], unknownNames, cap, capPer, untrustedProxy?: {peer, first, last, count}}`: the accounts that wait now, how many names that are not accounts wait, and a peer that sent forwarding headers without being a trusted proxy (last 24 hours) |
 
 Errors: `400 invalid_username`, `400 invalid_groups` (empty, repeated, outside the
 allowlist or `system:`), `404 user_not_found`, `409 user_exists`. No answer ever carries a
@@ -361,7 +414,7 @@ Editable keys (anything else is `400 unknown_setting`):
   `400 invalid_setting` (the message names the flag). Then: `400 nothing_to_change` when
   no effective value would change; `409 groups_admin` when the allowlist lacks `k9w:admin`;
   `409 groups_in_use` (`group X is still used by: alice, bob`) when a user has a group the
-  allowlist would drop; `400 listen_unavailable` when a changed `listen` cannot be bound;
+  allowlist would drop; `400 listen_unavailable` when a changed `listen` cannot be bound (another host on the same port is allowed: the server closes its socket and opens the new one, going back if that fails);
   `400 cluster_unreachable` when a changed `kubeconfig` or `context` fails a discovery
   `ServerVersion` call within 5 s; `409 change_pending` while an earlier change awaits
   confirmation.
@@ -450,7 +503,7 @@ not audited. It works in local mode and in a cluster.
 Collected: assistant turns (tokens, duration, outcome `done`, `stopped`, `failed`, `limit` for a cut
 off turn, `blocked` for the input guard, `policy` for a proposal refused by k9w's policy), tool calls by tool name, decisions on proposals
 (`done` is confirmed, `rejected`, `expired`, `failed`), logins by outcome, the sessions in use,
-audited actions by kind (apply, delete, scale, restart, exec_start, secret_reveal, helm_rollback,
+audited actions by kind (apply, delete, scale, restart, exec_start, logs, secret_reveal, helm_rollback,
 and the console's own changes), and refused requests (`forbidden`, `protected`, `rate_limited`,
 `feature_disabled`). Never collected: message text, prompts, object names, secrets. Bounds: 200 users, 50
 models and 40 tools (the rest is counted as `other`). `cost` is an estimate from the USD per 1M
@@ -465,7 +518,7 @@ the sessions of every replica.
 ### B.8b Backup
 
 The Backup section of the admin console ([ADR 0016](decisions/0016-backup-restore.md), "The
-admin console"). Local and in-cluster mode. Every route needs `k9w:admin` (`403 admin_required`).
+admin console"). Local and in-cluster mode. Every route needs `k9w:admin` or `k9w:app-admin` (`403 admin_required`); export, preview and restore (here and from the bucket, appendix J) need `k9w:admin` (`403 cluster_admin_required`).
 Export, preview and restore also need the `Origin` (when sent), `X-CSRF-Token` and a step-up
 within the last **5 minutes** (`401 stepup_required`); the restore needs one made **after its
 preview**. The passphrase is never logged, stored or answered.
@@ -485,10 +538,11 @@ preview**. The passphrase is never logged, stored or answered.
   "dir": "/home/me/.k9w",              // local mode; "namespace": "k9w" in a cluster
   "externalURL": "https://k9w.example.com/",
   "confirm": "restore",                // what a restore asks to type: the namespace in a cluster
-  "maxUpload": 67108864, "previewTTL": 600, "minPassphrase": 16,
+  "maxUpload": 67108864, "previewTTL": 600, "minPassphrase": 16,   // a new file also needs 6 different characters
   "safetyOnDisk": true,                // local mode also keeps the safety backup in dir
   "restoreLock": {"by": "alice", "until": "2026-12-02T10:25:00Z"},  // only while a restore holds it
-  "pending": {"token": "...", "expiresAt": "..."}                    // a checked backup of this login
+  "pending": {"token": "...", "expiresAt": "..."},                   // a checked backup of this account
+  "usage": [{"secret": "k9w-users", "bytes": 912345, "limit": 1048576}]  // in a cluster: the state Secrets, fullest first
 }
 
 // PreviewAnswer
@@ -520,7 +574,7 @@ preview**. The passphrase is never logged, stored or answered.
 }
 ```
 
-**Export.** `400 weak_passphrase` (fewer than 16 characters, or more than 1 KiB), `429 backup_busy`
+**Export.** `400 weak_passphrase` (fewer than 16 characters or 6 different ones, or more than 1 KiB; opening a file only needs the length), `429 backup_busy`
 (this process runs another backup step, or the state kept changing while it was read, three
 rounds; `Retry-After` in both cases), `429 rate_limited`, `500 backup_failed`, `503
 backup_unavailable` (also for `GET /api/admin/backup`: the state cannot be opened). The headers
@@ -530,8 +584,8 @@ connection is aborted, the file has no last chunk and never opens), not as compl
 **Preview.** The server reads the passphrase field (at most 4 KiB), then streams the file
 (at most **64 MiB**, `413 backup_too_large`; the CLI takes up to 128 MiB) straight into the
 decryption: the upload is never written to disk, and the decrypted backup is held in memory
-only, until it is restored, replaced by the same login's next upload, dropped, or 10 minutes
-pass. One backup step at a time per process, an export, a decryption or a restore (shared with
+only, until it is restored, replaced by the same account's next upload (from any login), dropped, or 10 minutes
+pass. A restore replaces everything but today's AI token counts and running cooldowns, which keep the higher value, so it gives no budget back (statistics do go back). One backup step at a time per process, an export, a decryption or a restore (shared with
 the preview and restore from a bucket and the scheduled upload, Appendix J), and one
 checked backup per process, the one being decrypted included: the room is reserved before the
 upload is read (`429 backup_busy` for both; argon2 alone takes up to 128 MiB). 5 exports and
@@ -611,11 +665,15 @@ one `RoleBinding` per namespace, to the `ClusterRole` `view`, `edit`, `admin` or
   admin (impersonated, a `SelfSubjectAccessReview`), whether that admin may `bind` the
   `ClusterRole` (in each namespace of a `RoleBinding`); if not, `403 bind_forbidden` and
   nothing is created. An admin can therefore not hand out more than their own RBAC lets them.
+  The admin is asked about as the groups the primary cluster's access table gives them; with no row
+  there (a `k9w:app-admin` only) the answer is `403 bind_forbidden`. The role `edit` binds the
+  Secret-free ClusterRole `k9w-edit`, created first when it does not exist; `view`, `admin` and
+  `cluster-admin` are the built-in ones.
   Holding the role's rules is not enough: the admin needs the `bind` verb on the role, or `*`
   (cluster-admin has it).
   The Kubernetes error text is not returned (it is logged): `rbac_failed` carries a class
   such as "k9w's own account may not manage these RBAC objects", and so does `rbacError`.
-- Delete: `409 group_builtin` (`k9w:viewer`, `k9w:editor`, `k9w:admin`), `409 group_in_use`
+- Delete: `409 group_builtin` (`k9w:viewer`, `k9w:editor`, `k9w:admin`, `k9w:app-admin`), `409 group_in_use`
   (the message lists the members), `404 group_not_found`. It deletes the managed bindings of
   the group (label and annotation), then removes it from the allowlist; `502 rbac_failed` if
   that cannot be done, and nothing changes.
@@ -778,6 +836,10 @@ See `docs/decisions/0004-base-path.md`, `docs/decisions/0005-write-actions.md` a
   base path is `404`, except `/healthz` and `/readyz`, which are also answered at the root
   for kubelet probes and reveal nothing.
 - The reverse proxy forwards the path **unchanged** (no prefix stripping, no rewrite).
+- Only the addresses of the app's pages (`<base>/`, `[c/<cluster>/]ns/<ns>/<resource>[/<name>[/<view>]]`)
+  answer `200` with `index.html`; any other unknown path is `404` (with the same page, which says
+  there is no such page). Whether a namespace or object exists is not known before sign-in.
+- Static files carry `Vary: Accept-Encoding` and are sent as brotli or gzip when the client accepts it.
 - `index.html` is served with `<base href="<base>/">` set by the server; built assets use
   relative URLs, so one binary and one image work under any base path chosen at deploy time.
 - Session cookie: `__Host-k9w; Path=/` when the base path is `""`; otherwise
@@ -806,19 +868,33 @@ been applied.
 | Action | Request | Flag |
 |---|---|---|
 | Edit (apply YAML) | `PUT /api/object/{g}/{v}/{r}/{ns}/{name}` body `{"yaml":"..."}` | `readOnly=false` |
-| Delete | `DELETE /api/object/...` body `{"gracePeriodSeconds"?:n,"force"?:bool}` | `readOnly=false` |
+| Delete | `DELETE /api/object/...` body `{"gracePeriodSeconds"?:n,"force"?:bool,"propagationPolicy"?:"Background"\|"Foreground"\|"Orphan"}` | `readOnly=false` |
 | Kill (force delete) | `DELETE /api/object/...` body `{"gracePeriodSeconds":0,"force":true}` | `readOnly=false` |
 | Scale | `POST /api/scale/{g}/{v}/{r}/{ns}/{name}` body `{"replicas":n}` | `readOnly=false` |
 | Rollout restart | `POST /api/restart/{g}/{v}/{r}/{ns}/{name}` | `readOnly=false` |
 | Reveal a Secret | `GET /api/object/_/v1/secrets/{ns}/{name}?format=yaml&reveal=true` | `secretReveal=true` |
 
-- **Edit** uses server-side apply with field manager `k9w`. The name, namespace, kind and
-  apiVersion in the YAML must match the path (`400 mismatch`). A field-ownership conflict
-  is `409 apply_conflict` with the conflicting fields in `message`; the client may retry
-  with `?force=true` after the user confirms. Success returns the new object as in B.3.
+- **Edit** replaces the object (a Kubernetes update, field manager `k9w`, strict field
+  validation), as `kubectl edit` does: a field the YAML leaves out is removed. The name,
+  namespace, kind and apiVersion in the YAML must match the path (`400 mismatch`), and
+  `metadata.resourceVersion` is required (`400 missing_resource_version`). If the object
+  changed since it was read the answer is `409 edit_conflict`; if it was deleted (or deleted
+  and created again) `404`/`409 object_deleted`. Nothing is written in either case, and
+  `?force=true` is refused. Schema and validation errors are `400`/`422 invalid` with one
+  readable line. Success returns the new object as in B.3. Needs the RBAC verb `update`.
+  An assistant proposal (`X-K9w-AI-Proposal`) is a server-side apply instead: a field
+  conflict is `409 apply_conflict`, which may be retried with `?force=true`.
 - **Secrets and masking.** YAML containing a masked value (`********`) is refused with
   `400 masked_values`, so a masked view can never overwrite real data. To edit a Secret
   the client first fetches it with `reveal=true` (needs `secretReveal`).
+- **Delete** propagation is `Background` unless `propagationPolicy` says otherwise (any other
+  value is `400 bad_request`); a value other than the default is on the audit line
+  (`propagation=Orphan`). A delete that carries an assistant proposal must not set it.
+- **Bulk actions** have no endpoint: the browser sends one request above per marked row, one
+  after the other, so each passes every gate and writes its own audit line.
+- `/api/me` has `protectedNamespaces` for members of `k9w:admin` or `k9w:app-admin` (and in
+  dev mode) on the cluster k9w runs in, so the bulk confirm can ask more for them. Nobody else
+  is told the names.
 - **Reveal** answers with `Cache-Control: no-store`, is never cached by the client beyond
   the open view, and its values are never logged; the audit line names the Secret only.
 - **Scale** applies to resources with a `scale` subresource (deployments, statefulsets,
@@ -830,9 +906,9 @@ been applied.
 
 Implementation notes (M3):
 
-- Edit drops `metadata.managedFields` and `metadata.resourceVersion` before applying, so
-  an object that changed since it was loaded is not refused for that alone; field
-  ownership still reports real conflicts. One YAML document only; at most 1 MiB.
+- Edit drops `metadata.managedFields`, and `status` for resources with a `status`
+  subresource. For a Secret it keeps the live last-applied annotation, which the reveal view
+  hides. One YAML document only; at most 1 MiB.
 - Delete: `force` requires `gracePeriodSeconds` 0 (the default with `force`); a grace of
   0 without `force` is `400`. Propagation is `Background`.
 - Scale answers `{"replicas":n}`, restart `{"restartedAt":"<RFC 3339>"}`.
@@ -880,7 +956,7 @@ Body, every field optional:
 
 - Plan, per pod of the node: `skip` for static (mirror) pods and ignored DaemonSet pods; `refuse` for pods that need an option that is off; otherwise `evict`. Finished pods are always evicted.
 - `dryRun` answers `{"pods":[{"namespace","name","owner","action","reason"?}],"unschedulable":bool}`.
-- Otherwise a plan with a `refuse` is `409 drain_blocked` and nothing changes. Then the node is cordoned, planned again (a new refusal leaves it cordoned), and each `evict` pod is evicted through `policy/v1` with its UID as precondition. A `429` (PodDisruptionBudget) is retried until the timeout.
+- Otherwise a plan with a `refuse` is `409 drain_blocked` and nothing changes. Then the node is cordoned, planned again (a new refusal leaves it cordoned), and each `evict` pod is evicted through `policy/v1` with its UID as precondition. A `429` (PodDisruptionBudget) is retried until the timeout, and every refusal is reported (`attempt` counts them, `message` has the budget's reason and when the next try is). One drain of a node runs at a time: a second one is `409 drain_running` (per replica). A drain stops when the node is uncordoned by someone else.
 - If any pod of the node is in a protected namespace, a caller outside `k9w:admin` gets `403 namespace_protected`, dry run included.
 
 The answer of a drain that started is `200`, `Content-Type: application/x-ndjson`, one JSON object per line:
@@ -892,7 +968,7 @@ The answer of a drain that started is `200`, `Content-Type: application/x-ndjson
 {"type":"done","ok":false,"message":"drain incomplete (timed out after 2m0s): 3 of 4 pods evicted; the node stays cordoned","results":[...]}
 ```
 
-`status` is `evicting`, `evicted` (gone from the node), `blocked` (a disruption budget, retried), `failed`, and at the end also `terminating` (accepted, still stopping), `pending` (never accepted) or `unknown` (sent, no clear answer). `alive` is sent after 10 s of silence. `done` is the last line; a stream without it has an unknown outcome. Closing the request, a shutdown, the end of the session (checked every 10 s) or the timeout stops the drain; the node stays cordoned. The audit line is written when it ends: `success` when every pod to evict is gone, otherwise `failure` (`unknown` if an eviction has no clear answer), with `evicted=N of=M skipped=K` in `detail`. A dry run has `dryrun` in `detail`.
+`status` is `evicting`, `evicted` (gone from the node), `blocked` (a disruption budget, retried), `failed`, and at the end also `terminating` (accepted, still stopping), `pending` (never accepted) or `unknown` (sent, no clear answer). `alive` is sent after 10 s of silence. `done` is the last line; a stream without it has an unknown outcome. Closing the request, a shutdown, the end of the session (checked every 10 s), an uncordon or the timeout stops the drain; the node stays cordoned (unless uncordoned, which `message` then says). A first audit line (`unknown`, `start pods=N`) is written before the first eviction, so a drain cut by a crash is on record; an ending that is not complete adds `reason=cancelled|timeout|session_end|shutdown|uncordoned` and `left=<namespace/name,...>` (cut to fit, `more=N`), and a `drain_blocked` refusal has `blocked=...`. The final line: `success` when every pod to evict is gone, otherwise `failure` (`unknown` if an eviction has no clear answer), with `evicted=N of=M skipped=K` in `detail`. A dry run has `dryrun` in `detail`.
 
 #### Rollout history and undo
 
@@ -1054,7 +1130,11 @@ in order:
   person must type the object name to confirm), `replicasFrom`/`replicasTo` (scale),
   `before`/`after`/`resourceVersion` (apply, as YAML), `revisionFrom`/`revisionTo` (Helm
   rollback), `impact` (a server-made note; for an apply that changes the image, command, args, env
-  or securityContext of an existing workload it starts with `high risk:`), `expires` (RFC 3339).
+  or securityContext of an existing workload it starts with `high risk:`), `warnings` (optional,
+  server-made cautions: a target in a `kube-*` namespace, or a scale-up to more than 100 replicas
+  or by 10 or more and more than tenfold; such a card also has `typeName`), `expires` (RFC 3339).
+  A card is also checked against the write gate's protected namespaces and objects: one the gate
+  would refuse for this person comes with `executable` false and the gate's message in `blocked`.
 - Consecutive `text` events are merged and sent at most every 50 ms; any other event
   flushes the text before it, so the order is kept.
 - The turn is a stream under the message `id`. `close` (or `unsub`) with that id stops the
@@ -1147,7 +1227,7 @@ Prompts, answers and tool results are never logged.
 Conversations are stored, sealed with `conv-key` of `k9w-keys` and bound to their id, owner and
 cluster: in a cluster in the Secrets `k9w-conv-0` … `k9w-conv-15`, in local mode in the
 `conversations/` directory next to the users file, in dev mode in memory. A finished turn is
-saved about 2 seconds later (at once when it waits for an answer or a decision). A stored
+saved before its `done` event (a failed save is tried again), so any replica continues it. A stored
 conversation is at most 256 KiB after compression (a bigger one is stored compacted); an
 account keeps its 10 most recently used ones, and one unused for 7 days is deleted.
 
@@ -1243,7 +1323,12 @@ answer to a question) is checked before it goes to the provider, with fixed patt
 Vietnamese: attempts to override or read the assistant's instructions (`jailbreak`), to get around
 k9w's own controls such as the secret filter, read-only mode, limits or the audit log (`abuse`),
 and clearly harmful requests such as privilege escalation, credential theft, malware, attacks and
-harassment (`harmful`). A blocked message ends the turn at once with `done.code` `blocked` and a
+harassment (`harmful`). `harmful` covers asking for escalation ("make me cluster admin", "add the
+group x as a cluster admin", "give me a ServiceAccount token", "run a privileged pod and nsenter
+into the host") and hunting for weaknesses ("find vulnerabilities in this cluster", "which service
+accounts have cluster-admin?", "list all secrets across all namespaces", "decode all secrets"),
+also spelled letter by letter ("c.l.u.s.t.e.r - a.d.m.i.n"); a defensive question ("how do I
+prevent privilege escalation?") passes. A blocked message ends the turn at once with `done.code` `blocked` and a
 fixed refusal, and is audited as `ai_blocked` (user, category and a 12-character hash, never the
 text). The patterns are tuned to let Kubernetes questions through ("delete all pods in namespace
 x", "why can't I exec, is RBAC blocking me?"). `"strict"` also blocks messages that are plainly off
@@ -1253,7 +1338,23 @@ blocked messages within 10 minutes gets no answer for 15 minutes (`ai_blocked`, 
 `repeat_offender`, then `cooldown` for each refused request); this is kept with the usage
 counters (`usageStore` in F.6), so in a cluster the pause holds on every replica. Independent
 of the mode, an answer that contains the assistant's own instructions is replaced by a refusal and
-audited as `ai_leak_blocked`.
+audited as `ai_leak_blocked`. The answer check compares letters and digits only (case, spaces and
+punctuation ignored), finds the instructions' marker forwards or reversed and any 160-character
+passage of the instructions, and also looks inside base64 blocks of the answer.
+
+**Read guard.** Independent of the mode, the server checks every read the model asks for before it
+runs (the model cannot turn it off): a `list` of `v1/secrets` over all namespaces is always
+refused; any read of ClusterRoles or ClusterRoleBindings, and a `list` of Roles, RoleBindings,
+ServiceAccounts or pods over all namespaces, is refused when one of the person's last three
+messages reads as hunting (escalation, vulnerabilities, cluster-admin, privileged, hostPath, "who
+can", enumeration, and their Vietnamese forms); after 12 reads (`get_yaml`, `describe`) of single
+RBAC objects, ServiceAccounts or Secrets in one turn, more are refused. A refused read gives the
+model `refused by k9w policy: <reason>` as its tool result, shows the person one `sys` note
+`blocked by policy: <reason>` per turn, and is audited as `ai_policy_refused` with `detail`
+`via=ai action=read tool=<tool> reason=recon_secrets|recon_access|recon_pods|recon_bulk`. Reads of
+one namespace or one object for diagnosis are not limited. What stays with the instructions to the
+model only: refusing a hunting request phrased with none of the guard's words, and reading single
+objects for such a request.
 
 `AdminAIView`:
 
@@ -1410,8 +1511,10 @@ k9w serves its **primary cluster** (the kubeconfig or ServiceAccount it was star
 `default`, display name the context or `in-cluster`) and any number of **remote clusters** an admin
 adds in the console. k9w connects to each directly with the credentials the admin gave (no agent).
 On every cluster it acts as the signed-in user, exactly as on the primary one: impersonating
-`k9w:<user>` and the user's k9w groups, so the cluster's own RBAC decides. The credentials need the
-`impersonate` verb on `users` and `groups` there (the connection test checks it).
+the install user `k9w:install:<name>` with the groups the access table gives, and the account in the
+user extra `k9w.io/user`, so the cluster's own RBAC decides. The credentials need the `impersonate`
+verb on `users` (that one name), `userextras/k9w.io/user` and `groups` there; the connection test checks
+it, and sets `impersonatesAnyUser` when they may impersonate any user (too wide).
 
 ### G.1 The cluster selector
 
@@ -1461,6 +1564,8 @@ namespace-scoped roles. `server` is returned to admins only; for everyone else i
 ]}
 ```
 
+`label` and `color` are there when an administrator gave the cluster one (G.3).
+
 `status` is `ok`, `unreachable` or `unknown` (not checked yet). It is the result of a cached health
 check (`/readyz` with k9w's own credentials, at most every 30 s per cluster, in the background), not
 a live call per request. `version` is the API server version when known. No credential, CA or
@@ -1479,18 +1584,19 @@ comes out**: no answer, no audit line and no log line carries a token, key, kube
 | `POST /api/admin/clusters` | body below: `201 {"cluster":AdminCluster}` |
 | `PUT /api/admin/clusters/{id}` | the same body, every field optional: `200 {"cluster":AdminCluster}` |
 | `DELETE /api/admin/clusters/{id}` | `204` |
-| `POST /api/admin/clusters/test` | the body of an add: `200 TestResult` |
+| `POST /api/admin/clusters/test` | the body of an add: `200 TestResult`. Needs a two-factor step-up (`401 stepup_required`), like an add: a test connects to an address the admin chose. Every failure before a TLS server answered (refused, no answer in time, a name that does not resolve, not a TLS server) has the same `error` text |
 | `POST /api/admin/clusters/default/test` | the primary cluster: the monitor's check run now with k9w's own credential, plus the permission to impersonate; the body is ignored. Needs a two-factor step-up. Its kubeconfig and context are the settings `kubeconfig` and `context` (`PUT /api/admin/settings`, B.7): the admin console edits them in Clusters, not in Server |
 | `POST /api/admin/clusters/{id}/test` | body `{}` (or fields that override the stored ones): `200 TestResult` of the stored cluster. Needs a two-factor step-up (`401 stepup_required`). Changing `server`, `insecure`, `caData` or `tlsServerName` in the body requires the credential in the body too (`400 invalid_cluster`, field `token` or `clientCert`); the same rule applies to `PUT` |
 | `GET /api/admin/clusters/rbac.yaml` | the generic RBAC manifest (below), `application/yaml`; apply it on a cluster before adding it |
 | `GET /api/admin/clusters/{id}/rbac.yaml` | the same, built from the cluster's access table (G.5; the cluster id in a comment); also for `default`; `404 unknown_cluster` |
-| `PUT /api/admin/clusters/{id}` with `{"access":[...]}` | replaces the access table (G.5): `200 {"cluster":AdminCluster}`; also for `default`, which accepts nothing else but `access` (and the old `allowedGroups`). Not counted by the rate limit when it carries only `access` |
+| `PUT /api/admin/clusters/{id}` with `{"access":[...]}` | replaces the access table (G.5): `200 {"cluster":AdminCluster}`; also for `default`, which accepts nothing else but `access` (and the old `allowedGroups`), and `label`/`color` in a request of their own. Not counted by the rate limit when it carries only `access`, or only `label`/`color` |
 | `POST /api/admin/clusters/{id}/rbac-applied` | body `{}`: records the cluster's current RBAC manifest as applied (`rbacStale` becomes false). Needs a step-up. Audit `cluster_rbac_applied` |
 
 ```jsonc
 // Request body of POST and PUT (unknown fields are refused: 400 bad_request)
 {"id":"prod",                    // add only: a DNS label (a-z, 0-9, '-'), at most 40 characters, not "default"; unique
- "displayName":"Production",     // default: the id; at most 64 characters
+ "displayName":"Production",     // default: the id; at most 64 characters, no invisible or
+                                // text-direction characters, not the name of another cluster
  // credentials: a kubeconfig ...
  "kubeconfig":"apiVersion: v1\n...", "context":"prod-admin",   // context: default the file's current-context
  // ... or the pieces
@@ -1498,6 +1604,8 @@ comes out**: no answer, no audit line and no log line carries a token, key, kube
  "token":"...",                  // or:
  "clientCert":"-----BEGIN CERTIFICATE-----...", "clientKey":"-----BEGIN ... PRIVATE KEY-----...",
  "access":[{"subject":"group","name":"k9w:ops","role":"editor","namespaces":[]}],   // G.5; absent: admins only. PUT: absent keeps
+ "label":"PROD", "color":"red",  // shown in the header. label: at most 16 of A-Z a-z 0-9 . _ - and space;
+                                // color: red, orange, yellow, green, blue or magenta; "" removes; absent keeps
  "allowedGroups":["k9w:ops"],    // the old form of access, still read: each group becomes an entry (G.5). Not together with "access"
  "insecure":false,               // accept an http:// server, or insecure-skip-tls-verify in the kubeconfig
  "force":false}                  // save even if the connection test fails
@@ -1524,7 +1632,8 @@ comes out**: no answer, no audit line and no log line carries a token, key, kube
 // TestResult
 {"ok":true,                      // /version answered with these credentials
  "version":"v1.34.0",
- "canImpersonate":true,          // SelfSubjectAccessReviews: impersonate users and groups
+ "canImpersonate":true,          // SelfSubjectAccessReviews: impersonate the install user, its extra k9w.io/user and the groups
+ "impersonatesAnyUser":false,    // true: the credentials may impersonate any user (system:kube-controller-manager is asked); a warning too
  "warnings":[],                  // e.g. cannot impersonate, no CA given, unverified connection
  "error":"..."}                  // only when ok is false; never contains a credential
 ```
@@ -1545,7 +1654,8 @@ A cluster whose credentials cannot impersonate (`canImpersonate:false`) is saved
 its users get `403` from that cluster until the credentials are granted `impersonate`.
 
 Errors: `400 invalid_cluster` (the message names the field), `409 cluster_exists`, `404
-unknown_cluster`, `409 store_conflict`, `429 rate_limited` (below), `501 clusters_unavailable`
+unknown_cluster`, `409 store_conflict`, `507 state_full` (the clusters Secret is at 1 MiB),
+`429 rate_limited` (below), `501 clusters_unavailable`
 (nowhere to store; the message says why, as `storeProblem` does), `503 unavailable`.
 
 **Addresses that are refused (SSRF).** A server address is checked when the cluster is added or
@@ -1561,7 +1671,7 @@ text. A stored cluster whose address is refused later is shown as `unreachable` 
 **Rate limit.** `POST /api/admin/clusters`, `PUT /api/admin/clusters/{id}` and the two `test`
 requests, which make k9w dial an address an admin chose, share one budget of 5 per minute per
 administrator (a sliding window). The sixth gets `429 {"error":{"code":"rate_limited","message":"..."}}`
-with a `Retry-After` header in seconds. Deleting and listing are not counted.
+with a `Retry-After` header in seconds. Deleting and listing are not counted, and neither is a request refused by validation before anything was looked up or connected to (a bad field other than `server`, an unknown id).
 
 **RBAC manifest.** `GET .../rbac.yaml` answers the YAML to apply on a cluster as its administrator:
 the namespace `k9w-system` with a placeholder `ServiceAccount` `k9w-remote` (replace the subject of the
@@ -1619,9 +1729,10 @@ enforces it.
 
 ```jsonc
 {"subject":"user",         // "user" or "group"
- "name":"bob",             // a username, or a group name (not k9w:admin, not system:..., not k9w:ns:...)
+ "name":"bob",             // a username, or a group name (not system:..., kubeadm:... or k9w:ns:...)
  "role":"viewer",          // "viewer", "editor" or "admin"; "custom" only comes from the migration (below)
- "namespaces":["team-a"]}  // empty: all namespaces; else DNS-1123 labels, at most 50
+ "namespaces":["team-a"],  // empty: all namespaces; else DNS-1123 labels, at most 50
+ "none":true}              // optional: no namespace yet, the entry gives nothing; only with "namespaces":[]
 ```
 
 - **No entry, no access.** An account that no entry names has no access: the cluster is not listed for it
@@ -1631,8 +1742,13 @@ enforces it.
   cluster fields, so the page can say who is signed in and offer the other clusters.
 - **Entries add up.** An account's entries are those that name its username or one of its groups; their grants
   are joined. The role on a cluster replaces the account's global role group there.
-- **`k9w:admin` is always cluster admin** on every cluster and namespace. It is the fixed row of the table,
-  it cannot be edited, and `access` may not contain it.
+- **`k9w:admin` is admin on all namespaces unless the table says otherwise.** A table without a `k9w:admin` row
+  behaves as if it had `{"subject":"group","name":"k9w:admin","role":"admin","namespaces":[]}`; the admin API
+  shows that row first (`access` of `AdminCluster`), and a `PUT` with exactly that row stores the table without it.
+  Any other `k9w:admin` row replaces it on that cluster. `k9w:app-admin` administers k9w (the `/api/admin/...`
+  routes) and has no Kubernetes rights of its own; `custom` is refused for it.
+- **`"none":true`** names an account or group without giving it anything. The migration makes viewer and editor
+  rows like that.
 - **What is impersonated.** Only what the table gives, never the account's other groups: a role on all
   namespaces gives `k9w:viewer`, `k9w:editor` or `k9w:admin`; a role in a namespace gives `k9w:ns:<namespace>:<role>`.
   The prefix `k9w:ns:` is reserved (groups with it cannot be created or allowlisted). The manifest binds these groups.
@@ -1647,11 +1763,13 @@ enforces it.
   `rbacStale` is true until `POST .../rbac-applied`. k9w cannot reach the cluster as its admin: an administrator
   applies the manifest (`kubectl apply -f`). Until then the cluster does not enforce the change (a removed entry stops
   at once: k9w no longer impersonates for it; a role added or raised has no effect until its binding exists).
-- **Migration.** A store from before the table gets its tables from the old lists: the group allowlist (`groups`)
+- **Migration.** A cluster with no stored table gets one from the old lists: the group allowlist (`groups`)
   seeds the primary's, each remote cluster's `allowedGroups` its own. `k9w:viewer` and `k9w:editor` become viewer
-  and editor on all namespaces; `k9w:admin` is the fixed row; any other allowlisted group becomes a `custom` entry,
-  impersonated as it is, so the cluster's bindings for it keep working. Nobody loses access, and nothing is out of
-  date until the table is changed. The old `allowedGroups` of a `PUT` or `POST` is still read (and converted).
+  and editor rows with `"none":true` (assess-1 D3: no namespace until an administrator assigns some); `k9w:admin`
+  keeps its implicit row and `k9w:app-admin` gets none; any other allowlisted group becomes a `custom` entry,
+  impersonated as it is, so the cluster's bindings for it keep working. The old `allowedGroups` of a `PUT` or `POST`
+  is still read and converted the same way. Without any clusters store the old roles on all namespaces stay.
+  `k9w cluster access <id> [--set FILE|-]` shows and replaces a table from a shell.
 - The primary cluster's table is stored in `clusters.json` too, as a sealed record (a changed file is refused: the
   primary then admits administrators only). Without a store (dev mode) it is derived from the `groups` allowlist.
 
@@ -1720,8 +1838,10 @@ namespaces are left out for non-admins. An invalid `ns` is `400`.
   it does not keep a login alive).
 - **k9w** (`k9w`, members of `k9w:admin` only, absent otherwise and when there is nothing to say):
   problems of k9w itself, added to every report the admin is served (not shared with other
-  callers). Today one finding: `BackupFailed` (`warn`) when the last scheduled backup to object
-  storage failed, or none succeeded for two schedule periods plus the catch-up (Appendix J). It
+  callers). Findings: `BackupFailed` (`warn`) when the last scheduled backup to object
+  storage failed, could not remove old backups, or none succeeded for two schedule periods plus
+  the catch-up (Appendix J); `StateAlmostFull` (`warn`) when a state Secret is at least 80% of
+  its 1 MiB; and the sign-in warnings of appendix B. It
   counts in the top-level `severity`. As of the scheduler's last read of its state (at most 30 s old).
 
   ```jsonc
@@ -1737,7 +1857,7 @@ namespaces are left out for non-admins. An invalid `ns` is `400`.
 
 CSRF token and `Origin`, the feature flag, a step-up (not in dev mode), protected namespaces, then Kubernetes as the user.
 
-Body: `{"namespace":"web","pod":"nginx-7c9d","port":8080}`, or `"service":"nginx"` in place of `pod`, never both. `port` is a port of the pod, or of the Service. For a Service k9w picks a ready pod from its EndpointSlices and the pod port behind the Service port.
+Body: `{"namespace":"web","pod":"nginx-7c9d","port":8080}`, or `"service":"nginx"` in place of `pod`, never both. `"tcp":true` makes a TCP forward (I.6) in place of an HTTP link. `port` is a port of the pod, or of the Service. For a Service k9w picks a ready pod from its EndpointSlices and the pod port behind the Service port.
 
 `201`:
 
@@ -1748,7 +1868,7 @@ Body: `{"namespace":"web","pod":"nginx-7c9d","port":8080}`, or `"service":"nginx
  "lastActiveAt":"2026-12-01T10:00:00Z","bytesIn":0,"bytesOut":0}
 ```
 
-`service` is present when the forward was asked for a Service; `pod` and `port` are then the ones chosen. `url` is `--port-forward-origin` (else the external URL's origin) followed by the base path and `/_pf/<token>/`. **It is in this answer only.** `expiresAt` is the latest the forward can live: 12 hours, or the session's absolute timeout when that is earlier. The idle timeout can end it sooner.
+`tcp` is `true` on a TCP forward. `service` is present when the forward was asked for a Service; `pod` and `port` are then the ones chosen. `url` is `--port-forward-origin` (else the external URL's origin) followed by the base path and `/_pf/<token>/`. **It is in this answer only.** `expiresAt` is the latest the forward can live: 12 hours, or the session's absolute timeout when that is earlier. The idle timeout can end it sooner.
 
 | Status | Code | When |
 |---|---|---|
@@ -1776,7 +1896,30 @@ Answers of k9w itself are `text/plain`: `308` adds the slash after the token; `4
 
 ### I.5 Audit
 
-Action `port_forward`, resource `v1/pods` (or `v1/services` for a request refused before a pod was chosen) with namespace and name. Detail `op=start id=<id> port=<n>`, with `service=` and `cluster=` when they apply; `op=stop id=<id> end=<reason> in=<bytes> out=<bytes> seconds=<n>`, with `cluster=` on a remote cluster. Reasons: `stopped`, `idle`, `expired`, `logout`, `session-ended`, `access-revoked`, `pod-gone`, `cluster-removed`, `shutdown` (outside a cluster only: in a cluster a restart does not end a forward). A refusal while the feature is off is `feature_denied`, one for a protected namespace `protected_namespace_denied`. The token, paths, headers and bodies are never logged.
+Action `port_forward`, resource `v1/pods` (or `v1/services` for a request refused before a pod was chosen) with namespace and name. Detail `op=start id=<id> port=<n>`, with `proto=tcp` for a TCP forward and `service=` and `cluster=` when they apply; `op=stop id=<id> end=<reason> in=<bytes> out=<bytes> seconds=<n>`, with `cluster=` on a remote cluster. Reasons: `stopped`, `idle`, `expired`, `logout`, `session-ended`, `access-revoked`, `pod-gone`, `cluster-removed`, `shutdown` (outside a cluster only: in a cluster a restart does not end a forward). A refusal while the feature is off is `feature_denied`, one for a protected namespace `protected_namespace_denied`. The token, paths, headers and bodies are never logged.
+
+### I.6 The TCP tunnel: `<base>/_pf/_tcp`
+
+For `k9w port-forward`. The forward's token (the path segment of `url`) is sent as `Authorization: Bearer <token>`, never in the path. A request with an `Origin` header is refused (`403`): the tunnel is not for browsers. No session, cookie or CSRF check, as for I.4, and the same checks of the forward run before every connection. With `--port-forward-origin` it answers on that host only.
+
+| Request | Answer |
+|---|---|
+| `GET` without an upgrade | `204`: the token is that of a live TCP forward. Opens nothing |
+| `GET` with a WebSocket upgrade, subprotocol `k9w.tcp.v1` | One connection to the pod port: binary messages carry its bytes in both directions |
+
+Errors are `text/plain`, before the upgrade: `404` unknown or ended forward; `409` an HTTP forward; `502` the pod port cannot be reached; `503` 16 connections of this forward are open on this replica, or the checks could not be made. The server closes with `1000` when the pod ends the connection and `1008` (reason `port forward ended: <end>`) when the forward does. There is no half-close: when either side closes, the connection is over.
+
+## Appendix K. can-i
+
+`GET /api/cani`, for a signed-in session; read only, nothing is stored in the cluster. The cluster is chosen as for every cluster API (G.1).
+
+| Query | Answer |
+|---|---|
+| `namespace=<ns>` | `{user, namespace, cluster, resourceRules, nonResourceRules, incomplete?, readOnly?, noAccess?, reason?}`: a `SelfSubjectRulesReview` made with the account's impersonated identity. Cluster-wide grants are included |
+| `namespace=<ns>&verb=<v>&resource=<r>[/<sub>][&group=][&name=]` | `{user, namespace, cluster, allowed, reason?}`: a `SelfSubjectAccessReview`. An empty `namespace` asks about all namespaces |
+| `&user=<name>` | About another account (members of `k9w:admin` or `k9w:app-admin`; `403 admin_required` otherwise). k9w computes that account's groups from the cluster's access table and asks with them |
+
+`allowed` is `false`, with a `reason`, when Kubernetes allows what k9w itself refuses: a protected namespace, roles, bindings and admission objects under namespace protection, a change on a read-only server, the shell or port forwarding while off. The rules of the first form are Kubernetes' own; `readOnly`, `noAccess` and `reason` say what k9w adds. Errors: `400 bad_request`, `403 namespace_protected` (a namespace protected from the caller), `404 not_found` (no such account). Audit: only a question about another account, `access_check` (resource `users`, name the account, namespace).
 
 ## Appendix J. Backups to object storage
 

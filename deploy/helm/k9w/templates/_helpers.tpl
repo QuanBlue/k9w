@@ -12,6 +12,37 @@
 {{- printf "%s-%s" .Release.Namespace (include "k9w.fullname" .) | trunc 50 | trimSuffix "-" -}}
 {{- end -}}
 
+{{/*
+The ServiceAccount the pod runs as and the roles are bound to: serviceAccount.name
+(an existing one) or the one the chart creates. Nil-safe for `--reuse-values`.
+*/}}
+{{- define "k9w.serviceAccountName" -}}
+{{- $sa := .Values.serviceAccount | default dict -}}
+{{- $name := $sa.name | default "" -}}
+{{- if $name -}}
+{{- if eq $name "default" -}}
+{{- fail "serviceAccount.name: not \"default\": every pod of the namespace without an account of its own would get k9w's rights" -}}
+{{- end -}}
+{{- if eq $name (printf "%s-volstats" (include "k9w.fullname" .)) -}}
+{{- fail "serviceAccount.name: that is the ServiceAccount of the volume statistics" -}}
+{{- end -}}
+{{- if $sa.annotations -}}
+{{- fail "serviceAccount.annotations: the chart does not touch an existing account (serviceAccount.name); annotate it yourself" -}}
+{{- end -}}
+{{- $name -}}
+{{- else -}}
+{{- include "k9w.fullname" . -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+The user k9w impersonates for every account (--install-name): one release per
+namespace, so the namespace names the install.
+*/}}
+{{- define "k9w.installUser" -}}
+{{- printf "k9w:install:%s" .Release.Namespace -}}
+{{- end -}}
+
 {{- define "k9w.selectorLabels" -}}
 app.kubernetes.io/name: {{ .Chart.Name }}
 app.kubernetes.io/instance: {{ .Release.Name }}
@@ -81,7 +112,7 @@ root). Fails with a clear message on bad input.
 {{/* Second line of defence after the schema: no system:* groups. */}}
 {{- define "k9w.checkGroups" -}}
 {{- range .Values.auth.groups -}}
-{{- if hasPrefix "system:" (lower .) -}}
+{{- if or (hasPrefix "system:" (lower .)) (hasPrefix "kubeadm:" (lower .)) -}}
 {{- fail (printf "auth.groups: %q is reserved by Kubernetes" .) -}}
 {{- end -}}
 {{- end -}}
@@ -155,6 +186,9 @@ NetworkPolicy).
 {{- $port := 443 -}}
 {{- if eq $u.scheme "http" }}{{ $port = 80 }}{{ end -}}
 {{- with regexFind ":[0-9]+$" $u.host }}{{ $port = trimPrefix ":" . | atoi }}{{ end -}}
+{{- if $role -}}
+{{- include "k9w.checkAudience" (($ob.webIdentity).audience | default "sts.amazonaws.com") -}}
+{{- end -}}
 {{- $_ := set $r "on" true -}}
 {{- $_ := set $r "webIdentity" (not (empty $role)) -}}
 {{- $_ := set $r "port" $port -}}
@@ -166,4 +200,67 @@ NetworkPolicy).
 {{- if and (($ob.webIdentity).stsCaConfigMap) (not $role) }}{{ fail "backup.objectStorage.webIdentity.stsCaConfigMap needs webIdentity.roleArn: it is the CA of the STS endpoint (caConfigMap is the storage's)" }}{{ end -}}
 {{- end -}}
 {{- toJson $r -}}
+{{- end -}}
+
+{{- /*
+Fails for an audience of the web identity token that an API server accepts: the token goes
+to the STS endpoint, and with such an audience it would work there as k9w's ServiceAccount.
+These are the default audiences of common distributions; a cluster with its own
+--api-audiences cannot be recognised here. Takes the audience.
+*/ -}}
+{{- define "k9w.checkAudience" -}}
+{{- $a := . | toString | trim | lower -}}
+{{- if or (not $a) (has $a (list "api" "kubernetes" "k3s" "rke2")) (regexMatch "^(https?://)?kubernetes(\\.default(\\.svc(\\.[a-z0-9.-]+)?)?)?\\.?(:[0-9]+)?(/.*)?$" $a) (hasPrefix "https://container.googleapis.com/" $a) -}}
+{{- fail (printf "backup.objectStorage.webIdentity.audience %q is an audience of the Kubernetes API server (or empty): whoever receives the token at the STS endpoint could use it against the cluster as k9w. Use the audience of the identity provider registered with your cloud (sts.amazonaws.com on AWS)" .) -}}
+{{- end -}}
+{{- end -}}
+
+{{- /*
+Fails unless the argument is an age recipient with a good checksum (bech32, BIP 173): the
+schema's pattern cannot see a mistyped character, and k9w would only refuse it after the
+rollout, while the old pods go on encrypting to the old key. Takes the recipient. Sprig has
+no bit operators, so the XOR goes bit by bit.
+*/ -}}
+{{- define "k9w.checkRecipient" -}}
+{{- $bad := "backup.objectStorage.recipients: %s is not a valid age recipient (%s): copy the whole age1... public key again" -}}
+{{- $short := . | trunc 12 -}}
+{{- if not (regexMatch "^age1[02-9ac-hj-np-z]{51}[qs][02-9ac-hj-np-z]{6}$" .) -}}
+{{- fail (printf $bad $short "wrong form") -}}
+{{- end -}}
+{{- $values := dict -}}
+{{- range $i, $c := splitList "" "qpzry9x8gf2tvdw0s3jn54khce6mua7l" -}}
+{{- $_ := set $values $c $i -}}
+{{- end -}}
+{{- /* "age" expanded: the high bits of its letters, 0, their low bits. */ -}}
+{{- $data := list 3 3 3 0 1 7 5 -}}
+{{- range $c := splitList "" (trimPrefix "age1" .) -}}
+{{- $data = append $data (get $values $c) -}}
+{{- end -}}
+{{- $generator := list 996825010 642813549 513874426 1027748829 705979059 -}}
+{{- $chk := 1 -}}
+{{- range $v := $data -}}
+{{- $top := div $chk 33554432 -}}
+{{- $chk = add (mul (mod $chk 33554432) 32) $v -}}
+{{- range $g := $generator -}}
+{{- if eq (mod $top 2) 1 -}}
+{{- $a := $chk -}}
+{{- $b := $g -}}
+{{- $x := 0 -}}
+{{- $bit := 1 -}}
+{{- range until 30 -}}
+{{- if ne (mod $a 2) (mod $b 2) -}}
+{{- $x = add $x $bit -}}
+{{- end -}}
+{{- $a = div $a 2 -}}
+{{- $b = div $b 2 -}}
+{{- $bit = mul $bit 2 -}}
+{{- end -}}
+{{- $chk = $x -}}
+{{- end -}}
+{{- $top = div $top 2 -}}
+{{- end -}}
+{{- end -}}
+{{- if ne (int $chk) 1 -}}
+{{- fail (printf $bad $short "bad checksum, a typo?") -}}
+{{- end -}}
 {{- end -}}

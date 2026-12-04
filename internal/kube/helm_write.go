@@ -289,7 +289,7 @@ func (c *Client) deleteResource(ctx context.Context, m manifestObj) error {
 	if !m.known {
 		return nil // the kind is gone from the cluster, so are its objects
 	}
-	err := c.Delete(ctx, m.gvr, m.ns, m.name, nil)
+	err := c.Delete(ctx, m.gvr, m.ns, m.name, nil, "")
 	if isStatus(err, http.StatusNotFound) {
 		return nil
 	}
@@ -615,7 +615,7 @@ func (c *Client) HelmUninstall(ctx context.Context, ns, name string, guard Objec
 		return opError(http.StatusInternalServerError, "UninstallFailed", "%v", errors.Join(errs...))
 	}
 	for _, m := range metas {
-		err := c.Delete(bk, secretsGVR, ns, m.secret, nil)
+		err := c.Delete(bk, secretsGVR, ns, m.secret, nil, "")
 		if err != nil && !isStatus(err, http.StatusNotFound) {
 			return wrapOp("deleting revision "+strconv.Itoa(m.version), forbiddenHint(err))
 		}

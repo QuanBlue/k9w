@@ -126,7 +126,7 @@ export default function PasskeysDialog(props: PasskeysDialogProps): JSX.Element 
         <div ref={body} class="passkeys auth-form acct-form" tabindex="-1" onKeyDown={onKey}>
           <p class="acct-hint">
             A passkey replaces the authenticator code: your fingerprint, face, screen lock or a security key.
-            <Show when={data()?.available}> It works at {data()!.rpId} only.</Show>
+            <Show when={data()?.available}> It works at {data()!.rpId} only, for everything served from that address.</Show>
           </p>
           <Show when={data() && !data()!.available}>
             <p class="acct-hint acct-bad">Passkeys cannot be used here: {data()!.reason}</p>
@@ -161,7 +161,10 @@ export default function PasskeysDialog(props: PasskeysDialogProps): JSX.Element 
                     <span class="passkeys-name">
                       {k.label}
                       <Show when={!k.usable}>
-                        <span class="passkeys-tag"> (not usable here)</span>
+                        <span class="passkeys-tag"> {k.suspect ? "(disabled: may be copied, delete it)" : "(not usable here)"}</span>
+                      </Show>
+                      <Show when={k.usable && k.unverified}>
+                        <span class="passkeys-tag"> (no PIN: cannot confirm actions)</span>
                       </Show>
                     </span>
                     <span>{whenText(k.createdAt)}</span>

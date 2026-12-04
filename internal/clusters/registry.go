@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -18,9 +19,9 @@ import (
 	"github.com/QuanBlue/k9w/internal/kube"
 )
 
-// AdminGroup sees every cluster whatever its allowedGroups say: an admin can
-// change them anyway.
-const AdminGroup = "k9w:admin"
+// AdminGroup is kube.AdminGroup: its rights on a cluster are its row of the
+// cluster's access table (admin on all namespaces when the table has none).
+const AdminGroup = kube.AdminGroup
 
 // Health states.
 const (
@@ -35,8 +36,11 @@ type Info struct {
 	DisplayName string `json:"displayName"`
 	Server      string `json:"server,omitempty"`
 	Primary     bool   `json:"primary"`
-	Status      string `json:"status"`
-	Version     string `json:"version,omitempty"`
+	// Label and Color are what an administrator gave the cluster to tell it apart (look.go).
+	Label   string `json:"label,omitempty"`
+	Color   string `json:"color,omitempty"`
+	Status  string `json:"status"`
+	Version string `json:"version,omitempty"`
 	// Role and Namespaces are what the signed-in user may do here: the highest role
 	// they hold, and the namespaces of their namespace-scoped roles (the role then
 	// holds there only; "all" is true when a role covers every namespace).
@@ -46,9 +50,9 @@ type Info struct {
 }
 
 // hideServer blanks the API server URL of every cluster for a user who is not
-// an administrator: it is topology they do not need.
+// an administrator of k9w: it is topology they do not need.
 func hideServer(in Info, groups []string) Info {
-	if !slices.Contains(groups, AdminGroup) {
+	if !kube.IsAppAdmin(groups) {
 		in.Server = ""
 	}
 	return in
@@ -102,6 +106,9 @@ type Options struct {
 	// HomeUID replaces the lookup of the UID of the kube-system namespace of the
 	// cluster k9w runs in, for tests. "" means unknown.
 	HomeUID func(context.Context) string
+	// HomeTLS replaces the reading of the primary cluster's TLS identity (its CA
+	// and the key its API server presents), for tests. nil from it: unknown.
+	HomeTLS func(context.Context) *HomeTLS
 	// NoBackgroundChecks stops listing clusters from starting health checks
 	// (the CLI, which does not wait for them).
 	NoBackgroundChecks bool
@@ -110,6 +117,10 @@ type Options struct {
 	// administrators have access. Changes read the store first and fail with
 	// store.ErrConflict when it changes under them.
 	MaxStale time.Duration
+	// Install is the install name (kube.InstallUser): the user every cluster's
+	// factory impersonates and the manifest lets the credential impersonate.
+	// "" is kube.DefaultInstallName.
+	Install string
 }
 
 type entry struct {
@@ -120,12 +131,15 @@ type entry struct {
 	// acc is the access table; the primary entry has none until one is saved (the
 	// table of the migration then applies).
 	acc atomic.Pointer[accessState]
+	// look is the label and colour (look.go); nil: none.
+	look atomic.Pointer[Look]
 	// home is set when the monitor finds that a stored cluster is the cluster
 	// k9w runs in (a record from a backup or another installation, never vetted
 	// by Add): it is refused like an unknown cluster.
 	home atomic.Bool
-	// uidRead is set once the kube-system UID of the entry was compared.
-	uidRead atomic.Bool
+	// verified is set once checkHome told whether the entry is the home cluster
+	// (home then says which). Until then the protected namespaces apply to it.
+	verified atomic.Bool
 
 	mu        sync.Mutex
 	status    string
@@ -171,7 +185,8 @@ type Registry struct {
 
 	wmu sync.Mutex // one change at a time
 
-	homeUID atomic.Pointer[string] // the UID of kube-system of the primary cluster, once read
+	homeUID atomic.Pointer[string]  // the UID of kube-system of the primary cluster, once read
+	homeTLS atomic.Pointer[HomeTLS] // the TLS identity of the primary cluster, once read
 
 	monCtx     context.Context // set by StartMonitor; guarded by wmu
 	monitoring atomic.Bool
@@ -279,7 +294,7 @@ func (r *Registry) Load(ctx context.Context) error {
 		defer r.wmu.Unlock()
 		return r.syncLocked(ctx)
 	}
-	list, err := r.store.Load(ctx)
+	snap, err := r.store.b.Load(ctx)
 	if err != nil {
 		// Whether a table of the primary cluster was saved is not known.
 		r.wmu.Lock()
@@ -287,8 +302,12 @@ func (r *Registry) Load(ctx context.Context) error {
 		r.wmu.Unlock()
 		return err
 	}
+	list := r.store.parse(snap)
 	r.wmu.Lock()
 	defer r.wmu.Unlock()
+	// The version read: a change made later (Reload, freshLocked) applies the
+	// store again when another process (the CLI) moved it.
+	r.version.Store(&snap.Version)
 	next := map[string]*entry{}
 	for _, c := range list {
 		f, err := r.build(c)
@@ -304,6 +323,10 @@ func (r *Registry) Load(ctx context.Context) error {
 	r.entries = next
 	r.mu.Unlock()
 	_ = r.loadPrimaryAccess(ctx) // logged there; an unread table gives administrators only
+	// The looks are decoration: a read that fails leaves the clusters without them.
+	if snap, err := r.store.b.Load(ctx); err == nil {
+		r.setLooks(snap)
+	}
 	return nil
 }
 
@@ -312,6 +335,17 @@ func newEntry(c Stored, f *kube.Factory) *entry {
 	e.acc.Store(&accessState{entries: normalAccess(c.Access), applied: c.RBACApplied})
 	return e
 }
+
+// install is the install name of Options.Install, or the default one.
+func (r *Registry) install() string {
+	if r.opt.Install != "" {
+		return r.opt.Install
+	}
+	return kube.DefaultInstallName
+}
+
+// InstallUser is the user k9w impersonates on every cluster.
+func (r *Registry) InstallUser() string { return kube.InstallUser(r.install()) }
 
 func (r *Registry) groupSource() kube.GroupSource {
 	if r.opt.Groups != nil && len(r.opt.Groups.Allowed()) > 0 {
@@ -327,6 +361,9 @@ func (r *Registry) build(c Stored) (*kube.Factory, error) {
 	src := r.groupSource()
 	f, err := kube.NewImpersonatingFactory(cfg, c.DisplayName, slices.Clone(src.Allowed()), 0)
 	if err != nil {
+		return nil, err
+	}
+	if err := f.SetInstall(r.install()); err != nil {
 		return nil, err
 	}
 	f.UseAllowlist(src)
@@ -379,7 +416,7 @@ func (r *Registry) Resolve(id kube.Identity) (Resolved, error) {
 	if member == nil {
 		member = id.Groups
 	}
-	if r.stale() && !slices.Contains(member, AdminGroup) {
+	if r.stale() && !kube.IsAppAdmin(member) {
 		// Access may have been taken away on another replica: refuse.
 		return Resolved{}, ErrNoAccess
 	}
@@ -430,7 +467,8 @@ func (r *Registry) info(e *entry, refresh bool) Info {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return Info{ID: e.id, DisplayName: e.display(), Server: e.server(), Primary: e.primary, Status: e.status, Version: e.version}
+	l := e.lookNow()
+	return Info{ID: e.id, DisplayName: e.display(), Server: e.server(), Primary: e.primary, Label: l.Label, Color: l.Color, Status: e.status, Version: e.version}
 }
 
 // Visible lists the clusters the account may use, the primary one first when it
@@ -500,7 +538,7 @@ func (r *Registry) adminInfo(e *entry) AdminInfo {
 		a.LastError = homeRefused
 	}
 	st := r.accessOf(e)
-	a.Access = cloneAccess(st.entries)
+	a.Access = cloneAccess(Effective(st.entries))
 	a.AllowedGroups = groupNames(st.entries)
 	a.RBACHash, a.RBACStale = r.rbacState(e, st)
 	if e.primary {
@@ -557,8 +595,13 @@ func (r *Registry) Test(ctx context.Context, id string, spec Spec) (TestResult, 
 		return TestResult{}, err
 	}
 	res := r.test(ctx, c)
-	if r.isHome(ctx, res) {
+	switch r.homeVerdict(ctx, res) {
+	case HomeYes:
 		res.Warnings = append(res.Warnings, ErrHomeCluster.Error())
+	case HomeUnknown:
+		if res.OK {
+			res.Warnings = append(res.Warnings, ErrHomeUnknown.Error())
+		}
 	}
 	return res, nil
 }
@@ -592,18 +635,7 @@ func (r *Registry) testPrimary(ctx context.Context) (TestResult, error) {
 	}
 	tctx, cancel := context.WithTimeout(ctx, testTimeout)
 	defer cancel()
-	res.CanImpersonate = true
-	for _, resource := range []string{"users", "groups"} {
-		ok, err := canDo(tctx, cs, "impersonate", resource)
-		switch {
-		case err != nil:
-			res.Warnings = append(res.Warnings, "cannot check the permission to impersonate "+resource+": "+errorClass(err))
-			res.CanImpersonate = false
-		case !ok:
-			res.Warnings = append(res.Warnings, "k9w's own credentials may not impersonate "+resource+"; users get errors until they get the impersonate verb")
-			res.CanImpersonate = false
-		}
-	}
+	res.CanImpersonate, res.ImpersonatesAnyUser, res.Warnings = checkImpersonation(tctx, cs, e.factory.ImpersonatedUser(), "k9w's own credentials", res.Warnings)
 	return res, nil
 }
 
@@ -621,7 +653,7 @@ func (r *Registry) test(ctx context.Context, c Credentials) TestResult {
 	if r.opt.Test != nil {
 		return r.opt.Test(ctx, c)
 	}
-	return testCredentials(ctx, c, r.opt.UserAgent, r.opt.Net)
+	return testCredentials(ctx, c, r.opt.UserAgent, r.opt.Net, r.InstallUser())
 }
 
 // Add stores a new cluster. Unless force is set, the cluster must answer a
@@ -641,6 +673,13 @@ func (r *Registry) Add(ctx context.Context, spec Spec, force bool) (AdminInfo, e
 	if err != nil {
 		return AdminInfo{}, err
 	}
+	if spec.KeepAdminRows && !sameAdminRows(nil, table) {
+		return AdminInfo{}, ErrAdminRows
+	}
+	look, err := cleanLook(Look{}.apply(spec))
+	if err != nil {
+		return AdminInfo{}, err
+	}
 	creds, err := resolve(spec, nil)
 	if err != nil {
 		return AdminInfo{}, err
@@ -655,6 +694,11 @@ func (r *Registry) Add(ctx context.Context, spec Spec, force bool) (AdminInfo, e
 	}
 	if r.lookup(spec.ID) != nil {
 		return AdminInfo{}, ErrExists
+	}
+	if strings.TrimSpace(spec.DisplayName) != "" {
+		if err := r.nameFree(name, spec.ID); err != nil {
+			return AdminInfo{}, err
+		}
 	}
 	if err := r.vet(ctx, creds, force); err != nil {
 		return AdminInfo{}, err
@@ -673,7 +717,27 @@ func (r *Registry) Add(ctx context.Context, spec Spec, force bool) (AdminInfo, e
 	r.entries[st.ID] = e
 	r.mu.Unlock()
 	r.startEntry(e)
+	// Also removes what a deleted cluster of the same id may have left.
+	if err := r.setLookLocked(ctx, e, look); err != nil {
+		r.opt.Logger.Warn("clusters: cannot save the label and colour", "cluster", e.id, "reason", err.Error())
+	}
 	return r.adminInfo(e), nil
+}
+
+// nameFree refuses a display name another cluster shows: the header shows the name only.
+func (r *Registry) nameFree(name, id string) error {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	for other, e := range r.entries {
+		if other != id && strings.EqualFold(e.display(), name) {
+			return invalid("displayName", "cluster %q has this name already", other)
+		}
+	}
+	// The command line has no connection to the primary cluster, so no name of it.
+	if r.primary != nil && r.primary.factory != nil && id != DefaultID && strings.EqualFold(r.primary.display(), name) {
+		return invalid("displayName", "the primary cluster has this name already")
+	}
+	return nil
 }
 
 // Update changes a stored cluster. Credential fields the spec leaves out keep
@@ -694,12 +758,20 @@ func (r *Registry) Update(ctx context.Context, id string, spec Spec, force bool)
 	if old == nil || old.primary {
 		return AdminInfo{}, ErrUnknown
 	}
+	look, err := cleanLook(old.lookNow().apply(spec))
+	if err != nil {
+		return AdminInfo{}, err
+	}
 	st := old.stored
 	oldAcc := r.accessOf(old)
 	st.Access, st.RBACApplied = oldAcc.entries, oldAcc.applied
-	if spec.DisplayName != "" {
+	// A name stored before these rules is kept as long as it is not changed.
+	if spec.DisplayName != "" && strings.TrimSpace(spec.DisplayName) != st.DisplayName {
 		name, err := cleanDisplayName(spec.DisplayName, id)
 		if err != nil {
+			return AdminInfo{}, err
+		}
+		if err := r.nameFree(name, id); err != nil {
 			return AdminInfo{}, err
 		}
 		st.DisplayName = name
@@ -707,6 +779,9 @@ func (r *Registry) Update(ctx context.Context, id string, spec Spec, force bool)
 	table, given, err := r.accessFromSpec(spec)
 	if err != nil {
 		return AdminInfo{}, err
+	}
+	if given && spec.KeepAdminRows && !sameAdminRows(oldAcc.entries, table) {
+		return AdminInfo{}, ErrAdminRows
 	}
 	if given {
 		st.RBACApplied = r.settled(old, oldAcc)
@@ -735,11 +810,18 @@ func (r *Registry) Update(ctx context.Context, id string, spec Spec, force bool)
 		return AdminInfo{}, err
 	}
 	e := newEntry(st, f)
+	prev := old.lookNow()
+	e.look.Store(&prev)
 	r.mu.Lock()
 	r.entries[id] = e
 	r.mu.Unlock()
 	stopEntry(old)
 	r.startEntry(e)
+	if spec.Label != nil || spec.Color != nil {
+		if err := r.setLookLocked(ctx, e, look); err != nil {
+			return AdminInfo{}, err
+		}
+	}
 	if changed {
 		// The old credentials are gone: what is open with them ends.
 		r.gone(id)
@@ -752,6 +834,17 @@ func (r *Registry) Update(ctx context.Context, id string, spec Spec, force bool)
 
 // Remove deletes a stored cluster.
 func (r *Registry) Remove(ctx context.Context, id string) error {
+	return r.remove(ctx, id, false)
+}
+
+// RemoveKeepingAdminRows is Remove for a caller outside AdminGroup: removing a
+// cluster drops its table, so it is refused (ErrAdminRows) unless the rows that
+// grant cluster-admin rights are those of a cluster nobody has edited.
+func (r *Registry) RemoveKeepingAdminRows(ctx context.Context, id string) error {
+	return r.remove(ctx, id, true)
+}
+
+func (r *Registry) remove(ctx context.Context, id string, keepAdminRows bool) error {
 	if r.store == nil {
 		return ErrNoStore
 	}
@@ -760,8 +853,12 @@ func (r *Registry) Remove(ctx context.Context, id string) error {
 	if err := r.freshLocked(ctx); err != nil {
 		return err
 	}
-	if e := r.lookup(id); e == nil || e.primary {
+	e := r.lookup(id)
+	if e == nil || e.primary {
 		return ErrUnknown
+	}
+	if keepAdminRows && !sameAdminRows(r.accessOf(e).entries, nil) {
+		return ErrAdminRows
 	}
 	if err := r.store.Delete(ctx, id); err != nil && !errors.Is(err, ErrUnknown) {
 		return err
@@ -813,13 +910,19 @@ func (e *UnreachableError) Unwrap() error { return ErrUnreachable }
 // vet runs the connection test of a cluster that is about to be saved. It
 // refuses the cluster k9w itself runs in (it is the primary cluster, and
 // registering it again under another id would escape the protected-namespace
-// rules and the allowed groups of the primary one), and, unless force is set, a
-// cluster that does not answer. The test runs with force as well: the identity
-// of the cluster is checked either way.
+// rules and the allowed groups of the primary one), a cluster that answered but
+// cannot be told apart from it (home.go), and, unless force is set, a cluster
+// that does not answer. The test runs with force as well: the identity of the
+// cluster is checked either way.
 func (r *Registry) vet(ctx context.Context, c Credentials, force bool) error {
 	res := r.test(ctx, c)
-	if r.isHome(ctx, res) {
+	switch r.homeVerdict(ctx, res) {
+	case HomeYes:
 		return invalid("server", "%s", ErrHomeCluster)
+	case HomeUnknown:
+		if res.OK {
+			return invalid("server", "%s", ErrHomeUnknown)
+		}
 	}
 	if !force && !res.OK {
 		return &UnreachableError{Result: res}
@@ -829,17 +932,6 @@ func (r *Registry) vet(ctx context.Context, c Credentials, force bool) error {
 
 // ErrHomeCluster is why a cluster is refused when it is the one k9w runs in.
 var ErrHomeCluster = errors.New("this is the cluster k9w runs in; it is already the primary cluster")
-
-// isHome reports whether the tested cluster is the primary one: both answer
-// with the same UID for the kube-system namespace. A UID that cannot be read on
-// either side means "not known to be", never a refusal.
-func (r *Registry) isHome(ctx context.Context, res TestResult) bool {
-	if res.ClusterUID == "" {
-		return false
-	}
-	home := r.primaryUID(ctx)
-	return home != "" && home == res.ClusterUID
-}
 
 type actorKey struct{}
 
@@ -871,37 +963,6 @@ func (r *Registry) primaryUID(ctx context.Context) string {
 }
 
 const homeRefused = "this is the cluster k9w runs in; it is refused under another id: remove it"
-
-// checkHome compares the kube-system UID of a stored cluster, read with its own
-// credential, with the one of the primary cluster. Add and Update refuse the
-// home cluster; a record that came in another way (a restored backup, the
-// store edited by hand) is caught here, on its first successful check.
-func (r *Registry) checkHome(ctx context.Context, e *entry) {
-	if e.primary || e.uidRead.Load() {
-		return
-	}
-	home := r.primaryUID(ctx)
-	if home == "" {
-		return // nothing to compare with yet
-	}
-	c, err := e.factory.Own()
-	if err != nil {
-		return
-	}
-	o, err := c.GetObject(ctx, kubeSystem, "", "kube-system")
-	if err != nil {
-		return // cannot read kube-system: not known, as for Add
-	}
-	meta, _ := o["metadata"].(map[string]any)
-	uid, _ := meta["uid"].(string)
-	if uid == "" {
-		return
-	}
-	e.uidRead.Store(true)
-	if uid == home && !e.home.Swap(true) {
-		r.opt.Logger.Warn("clusters: a stored cluster is the cluster k9w runs in; it is refused, remove it", "cluster", e.id)
-	}
-}
 
 func (r *Registry) readPrimaryUID(ctx context.Context) string {
 	if r.primary == nil || r.primary.factory == nil {

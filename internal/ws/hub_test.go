@@ -24,6 +24,7 @@ type fakeSource struct {
 	lists   int
 	listed  []listCall
 	streams chan *fakeStream
+	hold    chan struct{} // when set, lists wait until it is closed
 }
 
 type listCall struct {
@@ -56,6 +57,13 @@ func newFakeSource(pages ...[]kube.Row) *fakeSource {
 }
 
 func (f *fakeSource) ListTable(ctx context.Context, gvr kube.GVR, ns string, sel kube.Selectors, cont string) (*kube.Table, error) {
+	if f.hold != nil {
+		select {
+		case <-f.hold:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.listed = append(f.listed, listCall{ns, sel})
@@ -229,12 +237,15 @@ func TestHubPagesAndSnapshot(t *testing.T) {
 		[]kube.Row{testRow("u1", "a", "Running"), testRow("u2", "b", "Running")},
 		[]kube.Row{testRow("u3", "c", "Pending")},
 	)
+	// Lists wait until the first subscriber is in: later, it would get one snapshot.
+	src.hold = make(chan struct{})
 	h := testHub(src)
 	defer h.Close()
 	s1, r1 := newSub(t, "1")
 	if err := h.Subscribe(kube.DevIdentity(), pods, "default", s1); err != nil {
 		t.Fatal(err)
 	}
+	close(src.hold)
 	// Pages stream as they arrive: two rows frames, first with more.
 	if f := r1.next(t); f.T != "cols" || f.ID != "1" {
 		t.Fatalf("got %+v", f)
@@ -484,12 +495,66 @@ func TestHubRetriesThenFails(t *testing.T) {
 	s, r := newSub(t, "1")
 	_ = h.Subscribe(kube.DevIdentity(), pods, "default", s)
 	f := r.next(t)
+	if f.T != "stale" {
+		t.Fatalf("got %+v, want stale first", f)
+	}
+	f = r.next(t)
 	if f.T != "err" || f.Code != http.StatusBadGateway {
 		t.Fatalf("got %+v", f)
 	}
 	if src.listCount() != 3 { // first try + MaxRetries
 		t.Fatalf("lists=%d", src.listCount())
 	}
+}
+
+// An outage after the first list: one stale frame, no giving up, a fresh
+// snapshot when the API server answers again. A later subscriber is told too.
+func TestHubStaleUntilTheAPIReturns(t *testing.T) {
+	src := newFakeSource([]kube.Row{testRow("u1", "a", "x")})
+	h := testHub(src)
+	defer h.Close()
+	s, r := newSub(t, "1")
+	if err := h.Subscribe(kube.DevIdentity(), pods, "default", s); err != nil {
+		t.Fatal(err)
+	}
+	r.snapshot(t)
+	stream := <-src.streams
+	src.setListErr(errors.New("dial tcp: connection refused"))
+	stream.ev <- errors.New("connection reset")
+	if f := r.next(t); f.T != "stale" {
+		t.Fatalf("got %+v, want stale", f)
+	}
+	late, lr := newSub(t, "2")
+	if err := h.Subscribe(kube.DevIdentity(), pods, "default", late); err != nil {
+		t.Fatal(err)
+	}
+	if a, b, c := lr.next(t), lr.next(t), lr.next(t); a.T != "cols" || b.T != "rows" || c.T != "stale" {
+		t.Fatalf("late subscriber got %s %s %s", a.T, b.T, c.T)
+	}
+	for deadline := time.Now().Add(3 * time.Second); src.listCount() < 6; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("only %d lists", src.listCount())
+		}
+	}
+	src.setListErr(nil)
+	if f := r.next(t); f.T != "cols" {
+		t.Fatalf("got %+v, want a fresh snapshot", f)
+	}
+}
+
+func TestCapDelay(t *testing.T) {
+	if d := capDelay(30*time.Second, nil); d != outageRetry {
+		t.Fatalf("%v", d)
+	}
+	if d := capDelay(30*time.Second, &kube.StatusError{Code: 429, RetryAfter: 40 * time.Second}); d != 40*time.Second {
+		t.Fatalf("%v", d)
+	}
+}
+
+func (f *fakeSource) setListErr(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.listErr = err
 }
 
 func TestHubSelectorsInKey(t *testing.T) {

@@ -1,22 +1,26 @@
 // Resource lists (top-level and drill-down) and the containers view.
 
 import { createEffect, createMemo, createSignal, lazy, on, onCleanup, Show, Suspense, untrack, type JSX } from "solid-js";
-import { deleteObject, errorText, getObjectJson, objectAction, objectPath, restartObject, scaleObject, uninstallHelm } from "../api";
+import { deleteObject, errorText, getObjectJson, objectAction, objectPath, restartObject, scaleObject, uninstallHelm, type Propagation } from "../api";
 import { withStepUp } from "../auth/stepup";
 import type { ActionDialogProps } from "../components/ActionDialogs";
 import { ChunkFailedDialog, orElse } from "../components/ChunkFailed";
 import type { ForwardTarget } from "../components/PortForwardDialog";
 import { ConfirmDialog, ScaleDialog } from "../components/Dialogs";
 import { isBindingRes, RBAC_GROUP, roleRefTarget } from "../rbac";
+import { isBulkAction, SINGLE_ONLY, type BulkAction, type BulkRow } from "../bulk";
+import type { BulkDialogProps } from "../components/BulkDialog";
+import { PROPAGATION_TEXT, PropagationField } from "../components/Propagation";
 import { buildContainerRows, CONTAINER_COLS, type PodLike } from "../containers";
 import { aggregatesLogs, enterAction, podQueryFor, type PodQuery } from "../drill";
 import { favourites } from "../favs";
 import { helmHidden, isHelmRes, valuesKey } from "../helm";
 import type { Binding, KeyCtx } from "../keys";
+import { ownedFrame, ownerOf, resourceOfCrd, resourceOfKind, xrayable, type OwnerRef } from "../nav";
 import { isServiceRes } from "../portforward";
 import type { ResourceInfo } from "../resources";
-import { ALL_NS, formatRoute, withoutListState, type Route } from "../router";
-import { parseTableFilter } from "../filter";
+import { ALL_CONTAINERS, ALL_NS, formatRoute, withoutListState, type Route } from "../router";
+import { filterError, parseTableFilter } from "../filter";
 import { fieldEquals, joinSelectors } from "../selector";
 import { parseSort, sortParam } from "../table/sort";
 import { Banner, Frame } from "../components/Frame";
@@ -33,6 +37,14 @@ const ActionDialogs = lazy(
   orElse(
     () => import("../components/ActionDialogs"),
     (p: ActionDialogProps) => <ChunkFailedDialog what="this dialog" onClose={p.onClose} />,
+  ),
+);
+
+// The dialog of a bulk action is its own chunk: most lists are never marked.
+const BulkDialog = lazy(
+  orElse(
+    () => import("../components/BulkDialog"),
+    (p: BulkDialogProps) => <ChunkFailedDialog what="the bulk action dialog" onClose={p.onClose} />,
   ),
 );
 
@@ -99,6 +111,15 @@ export function tableKeys(env: Env, m: TableModel, b: Binding): boolean {
       else env.flash(`sorted by ${col} ${m.sort().desc ? "descending" : "ascending"}`);
       return true;
     }
+    case "sortCpu":
+    case "sortMem": {
+      // k9s shift-c / shift-m: the biggest first; the same key again reverses.
+      const col = b.action === "sortCpu" ? "CPU" : "MEM";
+      if (!m.toggleSort(col, true)) env.flash(`no ${col} column in this view`, "warn");
+      else if (!m.hasUsage(col)) env.flash(`no ${col} figures to sort by: is metrics-server installed?`, "warn");
+      else env.flash(`sorted by ${col} ${m.sort().desc ? "descending" : "ascending"}`);
+      return true;
+    }
     default:
       return false;
   }
@@ -139,11 +160,34 @@ export function TableFrame(props: {
   cellClass?: (col: string, text: string) => string | undefined;
   /** Buttons on the selected or hovered row (the admin console). */
   rowActions?: (key: string) => JSX.Element;
+  /** Rows can be marked for a bulk action. */
+  markable?: boolean;
 }): JSX.Element {
   const m = props.m;
-  const empty = () => emptyText({ total: m.total(), filter: m.filter(), what: props.title, where: whereOf(props.scope, !!props.namespaced) });
+  const env = useEnv();
+  const empty = () => emptyText({ total: m.total(), filter: m.filter(), what: props.title, where: whereOf(props.scope, !!props.namespaced), missingNs: props.namespaced ? env.missingNs?.() : undefined });
+  // Rows that stopped updating say so, with their age.
+  const [now, setNow] = createSignal(Date.now());
+  createEffect(() => {
+    if (!m.stale()) return;
+    setNow(Date.now());
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    onCleanup(() => clearInterval(t));
+  });
+  const staleTag = () => {
+    const s = m.stale();
+    return s && !m.loading() ? `[stale ${Math.max(0, Math.floor((now() - s.since) / 1000))}s]` : undefined;
+  };
   return (
-    <Frame title={{ name: props.title, scope: props.scope, count: countText(m), filter: m.filter() || undefined, extra: props.extra }}>
+    <Frame title={{ name: props.title, scope: props.scope, count: countText(m), filter: m.filter() || undefined, extra: [props.extra, m.markedCount() ? `<${m.markedCount()} marked>` : undefined, staleTag()].filter(Boolean).join(" ") || undefined }}>
+      <Show when={m.stale()}>
+        {(s) => (
+          <Banner level="warn">
+            {m.loading() ? "Still waiting: " : "Not updating, these rows are old: "}
+            {s().message}. Trying again.
+          </Banner>
+        )}
+      </Show>
       <Show when={props.error}>
         <Banner level="err">{props.error}</Banner>
       </Show>
@@ -153,11 +197,19 @@ export function TableFrame(props: {
             {props.explain?.(err().code)}
             {err().code ? `${err().code}: ` : ""}
             {err().message}
+            {m.total() > 0 ? ". These rows are old." : ""}
           </Banner>
         )}
       </Show>
+      {/* Rows kept under an error or a stalled watch are dimmed (styles.css). */}
+      <Show when={m.total() > 0 && (m.error() || m.stale())}>
+        <span class="rows-old" hidden />
+      </Show>
       <Show when={props.notice}>
         <Banner level="err">{props.notice}</Banner>
+      </Show>
+      <Show when={filterError(m.filter())}>
+        <Banner level="err">{filterError(m.filter())}</Banner>
       </Show>
       <Show when={m.loading() && !m.error() && !props.error}>
         <Banner level="info">Loading… {m.total() > 0 ? count(m.total(), "row") : ""}</Banner>
@@ -169,6 +221,7 @@ export function TableFrame(props: {
         label={props.label}
         cellClass={props.cellClass}
         rowActions={props.rowActions}
+        markable={props.markable}
         onActivate={() => props.onActivate?.()}
         empty={
           <>
@@ -187,8 +240,13 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
   const env = useEnv();
   const m = createTableModel();
   onCleanup(() => m.dispose());
-  const drill = () => props.route.view === "pods";
-  const listRes = createMemo(() => (drill() ? (env.reg.byGroupResource("", "pods") ?? props.res) : props.res));
+  // A drill-down lists the pods of an object, or the Jobs of a CronJob.
+  const drill = () => props.route.view === "pods" || props.route.view === "jobs";
+  const listRes = createMemo(() => {
+    if (!drill()) return props.res;
+    const jobs = props.route.view === "jobs";
+    return env.reg.byGroupResource(jobs ? "batch" : "", jobs ? "jobs" : "pods") ?? props.res;
+  });
   const [query, setQuery] = createSignal<PodQuery | null>(null);
   const [qErr, setQErr] = createSignal<string | null>(null);
   /** This page, whatever its filter and order: what the cursor memory is keyed by. */
@@ -275,6 +333,13 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
       getObjectJson(objectPath(props.res, wireNs(r.ns), r.name!))
         .then(({ object }) => {
           if (!alive) return;
+          if (r.view === "jobs") {
+            // Jobs carry no label of their CronJob: the rows it controls are picked out by uid.
+            const uid = (object as { metadata?: { uid?: string } }).metadata?.uid ?? "";
+            m.clear(false, true);
+            unsub = env.ws.subscribe(lr.gvr, wireNs(r.ns), (f) => onFrame(ownedFrame(f, uid)), { labelSelector: labels || undefined });
+            return;
+          }
           const q = podQueryFor(props.res, object as Parameters<typeof podQueryFor>[1]);
           if ("error" in q) {
             setQErr(q.error);
@@ -304,10 +369,15 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
   const ctxs = createMemo<KeyCtx[]>(() => {
     const c: KeyCtx[] = ["global", "nav", "table", "res"];
     if (!drill() && listRes().namespaced) c.push("nsKeys");
-    if (isPods()) c.push("pod");
+    if (isPods()) c.push("pod", "alllogs");
+    if (isPods() || (listRes().group === "" && listRes().resource === "nodes")) c.push("usage");
     if (aggregatesLogs(listRes())) c.push("wlogs");
     if (helm()) c.push("helm");
     if (isBindingRes(listRes())) c.push("rbac");
+    // A Helm release is not an object: it is uninstalled one at a time.
+    if (!helm()) c.push("marks");
+    if (!helm()) c.push("owner");
+    if (xrayable(listRes())) c.push("xray");
     if (env.me.features.portForward && (isPods() || isServiceRes(listRes()))) c.push("pf");
     c.push(...writeCtxs(listRes()));
     return c;
@@ -319,6 +389,17 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
     row: Row;
   };
   const [dlg, setDlg] = createSignal<Dlg | null>(null);
+  /** The bulk action asked for, on the rows marked then. */
+  const [bulk, setBulk] = createSignal<{ action: BulkAction; rows: BulkRow[]; hidden: number } | null>(null);
+  const [propagation, setPropagation] = createSignal<Propagation>("Background");
+  function openBulk(action: BulkAction) {
+    const rows = m.markedRows().map(({ key, row }) => ({ key, ns: row.ns, name: row.name }));
+    if (rows.length) setBulk({ action, rows, hidden: m.hiddenMarked() });
+  }
+  function closeBulk() {
+    setBulk(null);
+    focusGrid();
+  }
   // The scale dialog's current count arrives after it opens; kept apart from dlg so its arrival
   // does not remount the dialog (the keyed Show) and drop what was typed meanwhile.
   const [scaleCurrent, setScaleCurrent] = createSignal<number | null | undefined>(undefined);
@@ -375,12 +456,17 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
   function writeKey(action: WriteKey, row: Row) {
     const off = disabledReason(action, listRes(), env.me.features);
     if (off) return env.flash(off, "err");
+    if (m.markedCount()) {
+      if (isBulkAction(action, listRes())) return openBulk(action);
+      if (SINGLE_ONLY.has(action)) return env.flash("this key acts on one row: ctrl-\\ clears the marks first", "warn");
+    }
     switch (action) {
       case "edit":
       case "decode":
         if (listRes().group === "" && listRes().resource === "secrets") armReveal(rowPath(row));
         return child(row, action);
       case "delete":
+        setPropagation("Background");
         return setDlg({ kind: helm() ? "uninstall" : "delete", row });
       case "kill":
       case "restart":
@@ -424,6 +510,10 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
         return "Logs";
       case "rules":
         return "Rules";
+      case "jobs":
+        return "Jobs";
+      case "instances":
+        return "Instances";
       default:
         return "Describe";
     }
@@ -446,7 +536,40 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
       env.router.navigate({ ns: row.name, resource: "pods" }, { child: true });
       return;
     }
-    child(row, a === "containers" ? "containers" : a === "pods" ? "pods" : a === "rules" ? "rules" : "describe");
+    if (a === "instances") return openInstances(row);
+    child(row, a === "containers" || a === "pods" || a === "rules" || a === "jobs" ? a : "describe");
+  }
+
+  /** Enter on a CustomResourceDefinition: the objects it defines (Esc returns). */
+  function openInstances(row: Row) {
+    const res = resourceOfCrd(env.reg, row.name);
+    if (!res) return env.flash(`${row.name} is not in the cluster's discovery (not served yet, or added after this page loaded: reload)`, "warn");
+    env.rememberCursor(path(), row.ns, row.name);
+    env.router.navigate({ ns: res.namespaced ? env.currentNs() : "_", resource: res.urlName }, { child: true });
+  }
+
+  /** shift-j: the list of the row's controlling owner, with the cursor on it. */
+  function jumpOwner(row: Row) {
+    const at = path();
+    getObjectJson<{ metadata?: { ownerReferences?: OwnerRef[]; namespace?: string } }>(rowPath(row)).then(
+      ({ object }) => {
+        if (path() !== at || env.router.route().resource !== props.route.resource) return;
+        const owner = ownerOf(object);
+        if (!owner) return env.flash(`${rowText(row)} has no owner`, "warn");
+        const res = resourceOfKind(env.reg, owner);
+        if (!res) return env.flash(`${rowText(row)} is owned by ${owner.kind} ${owner.name}, which k9w cannot list`, "warn");
+        // An owner is in the object's own namespace, or is cluster-scoped.
+        const ns = res.namespaced ? (object.metadata?.namespace ?? "") : "";
+        const list: Route = { ns: ns || "_", resource: res.urlName };
+        if (props.route.cluster) list.cluster = props.route.cluster;
+        env.rememberCursor(path(), row.ns, row.name);
+        env.rememberCursor(formatRoute(list), ns, owner.name);
+        env.flash(`owner: ${owner.kind} ${owner.name}`);
+        if (formatRoute(list) === path()) m.selectKeyWhere((r) => r.name === owner.name && r.ns === ns);
+        else env.router.navigate(list, { child: true });
+      },
+      (e) => env.flash(errorText(e), "err"),
+    );
   }
 
   /** r on a (Cluster)RoleBinding: the rules of the role its roleRef names. */
@@ -469,9 +592,21 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
       commitFilter("");
       return;
     }
+    if (b.action === "escape" && m.markedCount()) return m.clearMarks();
     if (tableKeys(env, m, b)) return;
     const row = m.selectedRow();
     switch (b.action) {
+      case "markRow": {
+        const k = m.selectedKey();
+        if (k !== undefined) m.toggleMark(k);
+        return;
+      }
+      case "markRange":
+        return m.markRange();
+      case "markAll":
+        return m.markAll();
+      case "markClear":
+        return m.clearMarks();
       case "select":
         return activate();
       case "describe":
@@ -481,6 +616,9 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
       case "logs":
       case "prevLogs":
         if (row) child(row, "logs", b.action === "prevLogs" ? { previous: true } : {});
+        return;
+      case "allLogs":
+        if (row) child(row, "logs", { container: ALL_CONTAINERS });
         return;
       case "shell":
         if (!row) return;
@@ -513,6 +651,12 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
         return;
       case "rules":
         if (row) openRoleRules(row);
+        return;
+      case "jumpOwner":
+        if (row) jumpOwner({ ns: row.ns, name: row.name });
+        return;
+      case "xray":
+        if (row) child(row, "xray");
         return;
       case "portForward":
         if (row) setDlg({ kind: "portforward", row: { ns: row.ns, name: row.name } });
@@ -569,7 +713,26 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
         notice={notice()}
         explain={(code) => (code === 400 && labelSel() ? "The cluster refused the label filter. " : "")}
         onActivate={activate}
+        markable={!helm()}
       />
+      <Show when={bulk()} keyed>
+        {(b) => (
+          <Suspense>
+            <BulkDialog
+              action={b.action}
+              rows={b.rows}
+              res={listRes()}
+              what={listRes().resource}
+              hidden={b.hidden}
+              protectedNamespaces={env.me.protectedNamespaces}
+              path={(row) => objectPath(listRes(), row.ns, row.name)}
+              onDone={(keys) => m.unmark(keys)}
+              flash={env.flash}
+              onClose={closeBulk}
+            />
+          </Suspense>
+        )}
+      </Show>
       <Show when={dlg()} keyed>
         {(d) =>
           d.kind === "drain" || d.kind === "image" ? (
@@ -653,9 +816,13 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
               danger
               confirmLabel="Delete"
               typeName={d.row.name}
-              message={<p>Delete {rowText(d.row)}? Dependents are deleted in the background.</p>}
+              message={<p>Delete {rowText(d.row)}? {PROPAGATION_TEXT[propagation()]}</p>}
+              extra={<PropagationField value={propagation()} onChange={setPropagation} />}
               onCancel={closeDlg}
-              onConfirm={() => void write("delete", () => deleteObject(rowPath(d.row)), `deleted ${rowText(d.row)}`)}
+              onConfirm={() => {
+                const p = propagation();
+                void write("delete", () => deleteObject(rowPath(d.row), false, undefined, p), `deleted ${rowText(d.row)}`);
+              }}
             />
           )
         }
@@ -752,6 +919,8 @@ export function ContainersList(props: { route: Route }): JSX.Element {
         return forContainer("logs");
       case "prevLogs":
         return forContainer("logs", true);
+      case "allLogs":
+        return env.router.navigate({ ns: props.route.ns, resource: "pods", name: pod(), view: "logs", container: ALL_CONTAINERS }, { child: true });
       case "shell":
         return forContainer("shell");
       case "portForward": {
@@ -764,7 +933,7 @@ export function ContainersList(props: { route: Route }): JSX.Element {
 
   createEffect(() => {
     env.setView({
-      ctxs: env.me.features.portForward ? ["global", "nav", "table", "pod", "pf"] : ["global", "nav", "table", "pod"],
+      ctxs: env.me.features.portForward ? ["global", "nav", "table", "pod", "alllogs", "pf"] : ["global", "nav", "table", "pod", "alllogs"],
       labels: { select: "Logs" },
       helpTitle: "Containers",
       act,

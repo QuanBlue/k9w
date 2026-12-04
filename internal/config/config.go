@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net"
 	"net/netip"
 	"net/url"
@@ -16,6 +17,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/QuanBlue/k9w/internal/netguard"
 )
 
 // DevListenHost is the only host dev mode may bind.
@@ -57,17 +60,24 @@ const (
 
 // Defaults for the auth settings (spec 11.3).
 const (
-	DefaultSessionIdle     = 12 * time.Hour
+	DefaultSessionIdle     = 30 * time.Minute
 	DefaultSessionAbsolute = 12 * time.Hour
 	// MaxSessionAbsolute caps --session-absolute-timeout: one login lasts at most this long.
 	MaxSessionAbsolute = 12 * time.Hour
 	// DefaultTOTPIssuer is the name authenticator apps show.
 	DefaultTOTPIssuer = "k9w"
 	DefaultExecIdle   = 15 * time.Minute
+	// DefaultExecMaxLifetime closes a shell however busy it is.
+	DefaultExecMaxLifetime = 4 * time.Hour
+	// DefaultMaxShellsPerUser caps the shells one user has open at once.
+	DefaultMaxShellsPerUser = 8
+	// DefaultStreamRecheck is how often what is open (shells, log follows,
+	// watches) is checked against the cluster's RBAC again.
+	DefaultStreamRecheck = 60 * time.Second
 )
 
 // DefaultGroups is the default impersonation group allowlist.
-var DefaultGroups = []string{"k9w:viewer", "k9w:editor", "k9w:admin"}
+var DefaultGroups = []string{"k9w:viewer", "k9w:editor", "k9w:admin", "k9w:app-admin"}
 
 // Config is the validated server configuration.
 type Config struct {
@@ -131,6 +141,10 @@ type Config struct {
 	AIAllowCIDRs, AIDenyCIDRs []netip.Prefix
 	// Groups is the impersonation group allowlist.
 	Groups []string
+	// InstallName names this install (--install-name): k9w impersonates the one
+	// user k9w:install:<InstallName> for every account on every cluster. Default:
+	// the namespace in a cluster (one release per namespace), "local" otherwise.
+	InstallName string
 
 	// VolumeStats reads the used space of volumes from the kubelets (--volume-stats).
 	VolumeStats VolumeStats
@@ -152,6 +166,13 @@ type Config struct {
 	MaxExecSessions int
 	// ExecIdleTimeout ends a shell without input.
 	ExecIdleTimeout time.Duration
+	// ExecMaxLifetime ends a shell that has been open this long.
+	ExecMaxLifetime time.Duration
+	// MaxShellsPerUser is the cap on one user's open shells, over all sockets of
+	// this replica.
+	MaxShellsPerUser int
+	// StreamRecheckInterval is how often open streams are checked against RBAC.
+	StreamRecheckInterval time.Duration
 
 	LogLevel slog.Level
 
@@ -293,12 +314,13 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 		replicas    = fs.String("replicas", env("K9W_REPLICAS", "1"), "in-cluster: how many replicas of k9w run; they share their state through Secrets and divide the assistant's requests per minute between them. Set it to the real number of replicas (env K9W_REPLICAS)")
 		aiConfig    = fs.String("ai-config", env("K9W_AI_CONFIG", ""), "path to the AI assistant configuration; required with --feature-ai in dev mode, optional with accounts (an admin can configure the assistant on the web) (env K9W_AI_CONFIG)")
 		proxies     = fs.String("trusted-proxies", env("K9W_TRUSTED_PROXIES", ""), "comma-separated CIDRs whose X-Forwarded-For is trusted (env K9W_TRUSTED_PROXIES)")
-		protectedNS = fs.String("protected-namespaces", env("K9W_PROTECTED_NAMESPACES", ""), "comma-separated namespaces only k9w:admin may reach through k9w; default in-cluster is k9w's own namespace, none otherwise; '-' turns the default off (env K9W_PROTECTED_NAMESPACES)")
+		protectedNS = fs.String("protected-namespaces", env("K9W_PROTECTED_NAMESPACES", ""), "comma-separated namespaces only k9w administrators may reach through k9w; in a cluster they are added to k9w's own namespace, which is always protected; '-' alone protects nothing (env K9W_PROTECTED_NAMESPACES)")
 		allowCIDRs  = fs.String("cluster-allow-cidrs", env("K9W_CLUSTER_ALLOW_CIDRS", ""), "comma-separated CIDRs a remote cluster's API server may be in even where the default refuses them (loopback and k9w's own cluster when k9w runs in a cluster); link-local addresses stay refused (env K9W_CLUSTER_ALLOW_CIDRS)")
-		denyCIDRs   = fs.String("cluster-deny-cidrs", env("K9W_CLUSTER_DENY_CIDRS", ""), "comma-separated CIDRs a remote cluster's API server must not be in, in addition to link-local and unspecified addresses (env K9W_CLUSTER_DENY_CIDRS)")
+		denyCIDRs   = fs.String("cluster-deny-cidrs", env("K9W_CLUSTER_DENY_CIDRS", ""), "comma-separated CIDRs a remote cluster's API server must not be in, in addition to link-local and unspecified addresses; the word private stands for 10/8, 172.16/12, 192.168/16, 100.64/10 and fc00::/7 (env K9W_CLUSTER_DENY_CIDRS)")
 		aiAllow     = fs.String("ai-allow-cidrs", env("K9W_AI_ALLOW_CIDRS", ""), "comma-separated CIDRs a model provider may be in even where the default refuses them (loopback when k9w runs in a cluster, k9w's own cluster); link-local and cloud metadata addresses stay refused (env K9W_AI_ALLOW_CIDRS)")
-		aiDeny      = fs.String("ai-deny-cidrs", env("K9W_AI_DENY_CIDRS", ""), "comma-separated CIDRs a model provider must not be in, for example the pod and service networks; private addresses are allowed by default so that a model server on the LAN works (env K9W_AI_DENY_CIDRS)")
+		aiDeny      = fs.String("ai-deny-cidrs", env("K9W_AI_DENY_CIDRS", ""), "comma-separated CIDRs a model provider must not be in, for example the pod and service networks; private addresses are allowed by default so that a model server on the LAN works, the word private refuses them all (env K9W_AI_DENY_CIDRS)")
 		groups      = fs.String("groups", env("K9W_GROUPS", strings.Join(DefaultGroups, ",")), "comma-separated impersonation group allowlist (env K9W_GROUPS)")
+		installName = fs.String("install-name", env("K9W_INSTALL_NAME", ""), "name of this install: k9w impersonates the user k9w:install:<name> for every account (the credential may impersonate that user only); default: k9w's namespace in a cluster, 'local' otherwise (env K9W_INSTALL_NAME)")
 		dev         devKubeconfig
 	)
 	ignoreSettings := fs.Bool("ignore-settings", false, "local mode: do not apply settings.json (the settings changed in the admin console) next to the users file; 'k9w settings reset' removes it")
@@ -348,6 +370,20 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 	if err != nil {
 		return nil, err
 	}
+	execLife, err := envDur("K9W_EXEC_MAX_LIFETIME", DefaultExecMaxLifetime)
+	if err != nil {
+		return nil, err
+	}
+	streamRecheck, err := envDur("K9W_STREAM_RECHECK_INTERVAL", DefaultStreamRecheck)
+	if err != nil {
+		return nil, err
+	}
+	shells := DefaultMaxShellsPerUser
+	if v := getenv("K9W_MAX_SHELLS_PER_USER"); v != "" {
+		if shells, err = strconv.Atoi(v); err != nil {
+			return nil, fmt.Errorf("K9W_MAX_SHELLS_PER_USER: invalid number %q", v)
+		}
+	}
 	fs.BoolVar(&f.ReadOnly, "read-only", f.ReadOnly, "refuse all write actions; --read-only=false allows edit, delete, scale and restart, with a two-factor step-up outside dev mode (env K9W_READ_ONLY)")
 	fs.BoolVar(&f.Exec, "feature-exec", f.Exec, "allow shells into containers; needs a two-factor step-up outside dev mode (env K9W_FEATURE_EXEC)")
 	fs.BoolVar(&f.SecretReveal, "feature-secret-reveal", f.SecretReveal, "allow revealing Secret values (and so editing Secrets); needs a two-factor step-up outside dev mode (env K9W_FEATURE_SECRET_REVEAL)")
@@ -355,9 +391,12 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 	fs.BoolVar(&f.AI, "feature-ai", f.AI, "enable the AI assistant: it sends cluster data the user can read to the model providers in --ai-config or the admin console (env K9W_FEATURE_AI)")
 	fs.BoolVar(&require2FA, "require-2fa", require2FA, "removed: a second factor (TOTP or passkey) is always required with accounts; k9w refuses to start with =false (env K9W_REQUIRE_2FA)")
 	fs.StringVar(&totpIssuer, "totp-issuer", totpIssuer, "name authenticator apps show for the TOTP account, as issuer:username (env K9W_TOTP_ISSUER)")
-	fs.DurationVar(&idle, "session-idle-timeout", idle, "end sessions idle this long; default 12h, never above the absolute timeout (env K9W_SESSION_IDLE_TIMEOUT)")
+	fs.DurationVar(&idle, "session-idle-timeout", idle, "end sessions idle this long; default 30m, never above the absolute timeout (env K9W_SESSION_IDLE_TIMEOUT)")
 	fs.DurationVar(&absolute, "session-absolute-timeout", absolute, "end sessions this long after login; default and maximum 12h (env K9W_SESSION_ABSOLUTE_TIMEOUT)")
 	fs.DurationVar(&execIdle, "exec-idle-timeout", execIdle, "close a shell after this long without input (env K9W_EXEC_IDLE_TIMEOUT)")
+	fs.DurationVar(&execLife, "exec-max-lifetime", execLife, "close a shell that has been open this long, busy or not (env K9W_EXEC_MAX_LIFETIME)")
+	fs.IntVar(&shells, "max-shells-per-user", shells, "how many shells one user may have open at once, on each replica (env K9W_MAX_SHELLS_PER_USER)")
+	fs.DurationVar(&streamRecheck, "stream-recheck-interval", streamRecheck, "how often open shells, log follows and watches are checked against the cluster's RBAC again (env K9W_STREAM_RECHECK_INTERVAL)")
 
 	if err := fs.Parse(args); err != nil {
 		return nil, err
@@ -393,14 +432,18 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 		SessionIdle:      idle,
 		SessionMax:       absolute,
 		ExecIdleTimeout:  execIdle,
-		Features:         f,
-		VolumeStats:      *vs,
-		ObjectBackup:     *ob,
-		MaxSubscriptions: 12, // the Pulses dashboard holds eight table subscriptions, the header one more
-		MaxExecSessions:  2,
-		IgnoreSettings:   *ignoreSettings,
-		Sources:          map[string]string{},
-		Usage:            map[string]string{},
+		ExecMaxLifetime:  execLife,
+		MaxShellsPerUser: shells,
+
+		StreamRecheckInterval: streamRecheck,
+		Features:              f,
+		VolumeStats:           *vs,
+		ObjectBackup:          *ob,
+		MaxSubscriptions:      12, // the Pulses dashboard holds eight table subscriptions, the header one more
+		MaxExecSessions:       2,
+		IgnoreSettings:        *ignoreSettings,
+		Sources:               map[string]string{},
+		Usage:                 map[string]string{},
 	}
 	visited := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { visited[f.Name] = true })
@@ -433,7 +476,10 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 	if c.Replicas, err = strconv.Atoi(strings.TrimSpace(*replicas)); err != nil || c.Replicas < 1 {
 		return nil, fmt.Errorf("--replicas %q: need a number from 1 to %d", *replicas, MaxReplicas)
 	}
-	if c.TrustedProxies, err = ParseCIDRs(*proxies); err != nil {
+	if c.TrustedProxies, err = ParseCIDRs(*proxies); err == nil {
+		err = CheckTrustedProxies(c.TrustedProxies)
+	}
+	if err != nil {
 		return nil, fmt.Errorf("--trusted-proxies: %w", err)
 	}
 	if c.Groups, err = ParseGroups(*groups); err != nil {
@@ -444,19 +490,22 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 			return nil, fmt.Errorf("--port-forward-origin: %w", err)
 		}
 	}
+	if c.InstallName, err = InstallName(*installName, c.Mode, getenv); err != nil {
+		return nil, fmt.Errorf("--install-name: %w", err)
+	}
 	if c.ProtectedNamespaces, err = ProtectedNamespaces(*protectedNS, c.Mode, getenv); err != nil {
 		return nil, fmt.Errorf("--protected-namespaces: %w", err)
 	}
-	if c.ClusterAllowCIDRs, err = ParseCIDRs(*allowCIDRs); err != nil {
+	if c.ClusterAllowCIDRs, err = ParseNetRanges(*allowCIDRs); err != nil {
 		return nil, fmt.Errorf("--cluster-allow-cidrs: %w", err)
 	}
-	if c.ClusterDenyCIDRs, err = ParseCIDRs(*denyCIDRs); err != nil {
+	if c.ClusterDenyCIDRs, err = ParseNetRanges(*denyCIDRs); err != nil {
 		return nil, fmt.Errorf("--cluster-deny-cidrs: %w", err)
 	}
-	if c.AIAllowCIDRs, err = ParseCIDRs(*aiAllow); err != nil {
+	if c.AIAllowCIDRs, err = ParseNetRanges(*aiAllow); err != nil {
 		return nil, fmt.Errorf("--ai-allow-cidrs: %w", err)
 	}
-	if c.AIDenyCIDRs, err = ParseCIDRs(*aiDeny); err != nil {
+	if c.AIDenyCIDRs, err = ParseNetRanges(*aiDeny); err != nil {
 		return nil, fmt.Errorf("--ai-deny-cidrs: %w", err)
 	}
 
@@ -553,6 +602,17 @@ func (c *Config) Validate() error {
 	}
 	if c.ExecIdleTimeout < time.Second || c.ExecIdleTimeout > 24*time.Hour {
 		return errors.New("--exec-idle-timeout must be between 1s and 24h")
+	}
+	if c.ExecMaxLifetime < time.Second || c.ExecMaxLifetime > 24*time.Hour {
+		return errors.New("--exec-max-lifetime must be between 1s and 24h")
+	}
+	if c.MaxShellsPerUser < 1 || c.MaxShellsPerUser > 100 {
+		return errors.New("--max-shells-per-user must be between 1 and 100")
+	}
+	// The floor keeps the reviews from loading the API server; the ceiling keeps
+	// "removed access closes the stream" true in a useful time.
+	if c.StreamRecheckInterval < 5*time.Second || c.StreamRecheckInterval > 10*time.Minute {
+		return errors.New("--stream-recheck-interval must be between 5s and 10m")
 	}
 	if len(c.Groups) == 0 {
 		return errors.New("group allowlist is empty")
@@ -737,6 +797,27 @@ func (f Features) Risky() []string {
 	return on
 }
 
+// ParseNetRanges parses the address lists of the network policy
+// (--cluster-allow-cidrs, --cluster-deny-cidrs, --ai-allow-cidrs,
+// --ai-deny-cidrs): ParseCIDRs, plus the word "private" for the private ranges
+// (netguard.Private).
+func ParseNetRanges(s string) ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	var rest []string
+	for part := range strings.SplitSeq(s, ",") {
+		if strings.EqualFold(strings.TrimSpace(part), "private") {
+			out = append(out, netguard.Private...)
+			continue
+		}
+		rest = append(rest, part)
+	}
+	more, err := ParseCIDRs(strings.Join(rest, ","))
+	if err != nil {
+		return nil, err
+	}
+	return append(out, more...), nil
+}
+
 // ParseCIDRs parses a comma-separated list of CIDRs; a bare IP is a /32 or /128.
 func ParseCIDRs(s string) ([]netip.Prefix, error) {
 	var out []netip.Prefix
@@ -765,6 +846,39 @@ func ParseCIDRs(s string) ([]netip.Prefix, error) {
 	return out, nil
 }
 
+// The widest proxy lists accepted (auth-9 of assessment 1): no prefix wider
+// than an IPv4 /8 or an IPv6 /7, and no more addresses in all than two IPv4
+// /8s (the private ranges together fit) or four IPv6 /7s (fc00::/7 fits).
+// Wider lists, such as 0.0.0.0/1 with 128.0.0.0/1, would let any client
+// write its own address.
+const (
+	minProxyBits4, maxProxyAddrs4 = 8, 1 << 25
+	minProxyBits6, maxProxyLog6   = 7, 123
+)
+
+// CheckTrustedProxies refuses trusted proxy lists that trust a large part of
+// the internet.
+func CheckTrustedProxies(ps []netip.Prefix) error {
+	var sum4, sum6 float64
+	for _, p := range ps {
+		if p.Addr().Is4() {
+			if p.Bits() < minProxyBits4 {
+				return fmt.Errorf("%s: wider than a /%d; list the addresses of your ingress or load balancer", p, minProxyBits4)
+			}
+			sum4 += math.Ldexp(1, 32-p.Bits())
+			continue
+		}
+		if p.Bits() < minProxyBits6 {
+			return fmt.Errorf("%s: wider than a /%d; list the addresses of your ingress or load balancer", p, minProxyBits6)
+		}
+		sum6 += math.Ldexp(1, 128-p.Bits())
+	}
+	if sum4 > maxProxyAddrs4 || sum6 > math.Ldexp(1, maxProxyLog6) {
+		return errors.New("the list trusts too many addresses together; list the addresses of your ingress or load balancer")
+	}
+	return nil
+}
+
 // ParseGroups parses the group allowlist. Reserved system: groups are
 // refused; the impersonation code checks again at request time.
 func ParseGroups(s string) ([]string, error) {
@@ -775,7 +889,7 @@ func ParseGroups(s string) ([]string, error) {
 		if g == "" {
 			continue
 		}
-		if strings.HasPrefix(strings.ToLower(g), "system:") {
+		if l := strings.ToLower(g); strings.HasPrefix(l, "system:") || strings.HasPrefix(l, "kubeadm:") {
 			return nil, fmt.Errorf("group %q is reserved by Kubernetes", g)
 		}
 		if strings.HasPrefix(g, "k9w:ns:") {
@@ -813,24 +927,50 @@ func OwnNamespace(getenv func(string) string) string {
 	return strings.TrimSpace(string(b))
 }
 
-// ProtectedNamespaces parses the --protected-namespaces list. An empty value
-// in-cluster means k9w's own namespace; "-" means none.
+// InstallName is the --install-name value, or its default: k9w's namespace in
+// a cluster, "local" otherwise. A name is DNS-1123 labels joined by dots, at
+// most 63 characters.
+func InstallName(v string, mode Mode, getenv func(string) string) (string, error) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		v = "local"
+		if mode == ModeInCluster {
+			if ns := OwnNamespace(getenv); ns != "" {
+				v = ns
+			} else {
+				v = "in-cluster"
+			}
+		}
+	}
+	if len(v) > 63 {
+		return "", fmt.Errorf("%q: at most 63 characters", v)
+	}
+	for _, part := range strings.Split(v, ".") {
+		if !validDNSLabel(part) {
+			return "", fmt.Errorf("%q: lowercase letters, digits, '-' and '.', starting and ending with a letter or digit", v)
+		}
+	}
+	return v, nil
+}
+
+// ProtectedNamespaces parses the --protected-namespaces list. In a cluster,
+// k9w's own namespace is always protected and the list adds to it (authz-9 of
+// assessment 1: a list used to replace it, so K9W_PROTECTED_NAMESPACES=
+// kube-system meant to add protection took away the one of k9w's own Secrets).
+// "-" alone is the only way to protect nothing.
 func ProtectedNamespaces(list string, mode Mode, getenv func(string) string) ([]string, error) {
 	list = strings.TrimSpace(list)
 	if list == "-" {
 		return nil, nil
 	}
-	if list == "" {
-		if mode != ModeInCluster {
-			return nil, nil
-		}
-		if ns := OwnNamespace(getenv); ns != "" {
-			return []string{ns}, nil
-		}
-		return nil, nil
-	}
 	var out []string
 	seen := map[string]bool{}
+	if mode == ModeInCluster {
+		if ns := OwnNamespace(getenv); ns != "" {
+			out = append(out, ns)
+			seen[ns] = true
+		}
+	}
 	for _, ns := range strings.Split(list, ",") {
 		ns = strings.TrimSpace(ns)
 		if ns == "" {

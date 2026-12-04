@@ -81,6 +81,8 @@ export interface Card {
   revisionFrom?: number;
   revisionTo?: number;
   impact?: string;
+  /** Server-made cautions (a system namespace, a large scale-up); such a card asks for the name. */
+  warnings?: string[];
   /** RFC 3339. */
   expires: string;
 }

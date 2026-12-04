@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -135,6 +136,9 @@ func (s *settingsAPI) rows(web map[string]string) []settingRow {
 	return rows
 }
 
+var errSettingsGroupsAdmin = &auth.Error{Status: http.StatusForbidden, Code: auth.ErrClusterAdminRequired.Code,
+	Message: "only members of " + auth.AdminGroup + " can change the group allowlist: a group in it can have an access row that grants cluster-admin rights"}
+
 // managedHint tells the console why the settings cannot be edited in a cluster.
 const managedHint = "These are the values this pod runs with. In a cluster they come from the Helm chart values (flags and environment of the Deployment): change them with helm upgrade --set and the pod restarts."
 
@@ -168,10 +172,18 @@ func (s *settingsAPI) get(w http.ResponseWriter, _ *http.Request, _ auth.Session
 	if err != nil {
 		path = s.sup.Store().Path()
 	}
-	writeSettingsJSON(w, http.StatusOK, map[string]any{
+	out := map[string]any{
 		"settings": rows, "pending": pending, "file": path,
 		"restartedAt": s.sup.RestartedAt().UTC().Format(time.RFC3339),
-	})
+	}
+	// What a downgrade or an unusable file left behind, for the console to say.
+	if u := f.Unknown(); len(u) > 0 {
+		out["ignored"] = u
+	}
+	if failed := settings.FailedPath(path); fileExists(failed) {
+		out["setAside"] = failed
+	}
+	writeSettingsJSON(w, http.StatusOK, out)
 	return nil
 }
 
@@ -249,6 +261,12 @@ func (s *settingsAPI) put(w http.ResponseWriter, r *http.Request, sess auth.Sess
 	if len(changed) == 0 {
 		return errNothingToChange
 	}
+	// A group added to the allowlist can bring back a custom access row, and
+	// one taken out loses its rows.
+	if slices.Contains(changed, "groups") && !auth.IsClusterAdmin(sess) {
+		s.audit.Record(audit.Event{Time: s.now(), User: sess.Username, SourceIP: s.svc.ClientIP(r), Action: audit.SettingsChange, Resource: "settings", Name: strings.Join(changed, ","), Outcome: audit.Denied, Detail: "reason=" + errSettingsGroupsAdmin.Code})
+		return errSettingsGroupsAdmin
+	}
 	if err := s.preCheck(r.Context(), ncfg, changed, next); err != nil {
 		return err
 	}
@@ -293,7 +311,13 @@ func (s *settingsAPI) put(w http.ResponseWriter, r *http.Request, sess auth.Sess
 		}
 		return settingsErr(http.StatusInternalServerError, "settings_unwritable", "cannot write the settings file")
 	}
-	s.audit.Record(audit.Event{Time: s.now(), User: sess.Username, SourceIP: s.svc.ClientIP(r), Action: audit.SettingsChange, Resource: "settings", Name: strings.Join(changed, ","), Outcome: audit.Success})
+	var diffs []settings.Change
+	for _, k := range changed {
+		diffs = append(diffs, settings.Change{Key: k, Old: settings.Value(curCfg, k), New: settings.Value(ncfg, k)})
+	}
+	for _, detail := range settings.AuditDetails(diffs) {
+		s.audit.Record(audit.Event{Time: s.now(), User: sess.Username, SourceIP: s.svc.ClientIP(r), Action: audit.SettingsChange, Resource: "settings", Name: strings.Join(changed, ","), Outcome: audit.Success, Detail: detail})
+	}
 	s.sup.Restart("settings change by " + sess.Username)
 
 	var confirmBy any
@@ -325,11 +349,11 @@ func (s *settingsAPI) confirm(w http.ResponseWriter, r *http.Request, sess auth.
 	return nil
 }
 
-// checkGroups refuses an allowlist that drops the admin group, or a group a
+// checkGroups refuses an allowlist without an admin group, or without a group a
 // user still has: that user could no longer act in the cluster.
 func (s *settingsAPI) checkGroups(ctx context.Context, groups []string) error {
-	if !slices.Contains(groups, auth.AdminGroup) {
-		return settingsErr(http.StatusConflict, "groups_admin", "the allowlist must contain "+auth.AdminGroup)
+	if !slices.Contains(groups, auth.AdminGroup) && !slices.Contains(groups, auth.AppAdminGroup) {
+		return settingsErr(http.StatusConflict, "groups_admin", "the allowlist must contain "+auth.AdminGroup+" or "+auth.AppAdminGroup)
 	}
 	users, err := s.users.List(ctx)
 	if err != nil {
@@ -363,7 +387,14 @@ func (s *settingsAPI) checkGroups(ctx context.Context, groups []string) error {
 // logged.
 func (s *settingsAPI) preCheck(ctx context.Context, ncfg *config.Config, changed []string, web map[string]string) error {
 	if slices.Contains(changed, "listen") {
-		ln, err := net.Listen("tcp", ncfg.Listen)
+		addr := ncfg.Listen
+		if samePort(s.cfg.Listen, addr) {
+			// The port is held by this server until the restart replaces
+			// its socket: check only that the new host can be bound.
+			host, _, _ := net.SplitHostPort(addr)
+			addr = net.JoinHostPort(host, "0")
+		}
+		ln, err := net.Listen("tcp", addr)
 		if err != nil {
 			return settingsErr(http.StatusBadRequest, "listen_unavailable", fmt.Sprintf("--listen %s: cannot bind: %v", ncfg.Listen, err))
 		}
@@ -400,6 +431,18 @@ func (s *settingsAPI) preCheck(ctx context.Context, ncfg *config.Config, changed
 		}
 	}
 	return nil
+}
+
+func fileExists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
+}
+
+// samePort reports whether two listen addresses use one port, other than "any".
+func samePort(a, b string) bool {
+	_, pa, errA := net.SplitHostPort(a)
+	_, pb, errB := net.SplitHostPort(b)
+	return errA == nil && errB == nil && pa == pb && pa != "0"
 }
 
 func (s *settingsAPI) logWarn(msg string, err error) {

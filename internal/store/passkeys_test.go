@@ -171,7 +171,7 @@ func TestNewerRecordFormatIsRefused(t *testing.T) {
 		if signed {
 			s = signedStore(t, b, false, &bad)
 		}
-		rec := User{Username: "ann", PasswordHash: "h", Groups: []string{"k9w:admin"}, Ver: 1, Schema: UserSchemaPasskeys + 1}
+		rec := User{Username: "ann", PasswordHash: "h", Groups: []string{"k9w:admin"}, Ver: 1, Schema: UserSchemaLatest + 1}
 		sig, err := integrity.Sign(testIntegrityKey, userDomain("ann"), rec)
 		if err != nil {
 			t.Fatal(err)

@@ -1,9 +1,11 @@
 # Deploying k9w in a cluster
 
 k9w runs as one pod (or [several](#replicas)) with a ServiceAccount that may only impersonate
-users and the allowlisted groups, and read and update its own Secrets. Every request a user makes
-goes to the API server as `k9w:<username>` with the user's groups, so Kubernetes RBAC
-decides what each user can do. See [security.md](security.md) for the threat model.
+one user, `k9w:install:<release namespace>`, and the allowlisted groups, and read and update its own
+Secrets. Every request a user makes goes to the API server as that user with the groups the
+cluster's access table gives the account, and the account's name in the user extra `k9w.io/user`,
+so Kubernetes RBAC decides what each user can do. The release namespace is a cluster-admin
+boundary: see [security.md](security.md#impersonation). See [security.md](security.md) for the threat model.
 
 The Helm chart in `deploy/helm/k9w` is the source of truth. The Kustomize base in
 `deploy/kustomize/base/install.yaml` is generated from it by `make kustomize`; CI fails
@@ -27,7 +29,8 @@ it with `image.digest`, or set `image.pullPolicy=Always` to get the newest build
 pod restarts. Images are signed: [verify the image](security.md#verify-the-image).
 
 Each GitHub release also has the packaged chart (`k9w-<version>.tgz`); `helm install`
-takes it in place of `deploy/helm/k9w`.
+takes it in place of `deploy/helm/k9w`. From the release after 0.1.0 the package is signed:
+[verify the chart](security.md#verify-the-chart).
 
 ```sh
 helm install k9w deploy/helm/k9w -n k9w --create-namespace \
@@ -49,6 +52,31 @@ Install one release per namespace: the names of [k9w's Secrets](#where-k9w-keeps
 are fixed in the binary. Cluster-scoped objects carry the namespace and release name
 (`<namespace>-<release>-impersonate`), so several releases in different namespaces do
 not collide.
+
+Everything k9w knows is in those Secrets. Set up [scheduled backups](#scheduled-backups-to-object-storage)
+(or export a [backup](#backup-and-restore) by hand) right after the install, and again before
+an upgrade: a deleted namespace or Secret is only recovered from a backup.
+
+**Pod Security.** The k9w pod meets the `restricted` Pod Security Standard, and the namespace
+it runs in deserves it: whoever can start a pod there can reach k9w's ServiceAccount and
+Secrets. The chart does not label the namespace; do it yourself:
+
+```sh
+kubectl label namespace k9w pod-security.kubernetes.io/enforce=restricted \
+  pod-security.kubernetes.io/warn=restricted pod-security.kubernetes.io/audit=restricted
+```
+
+`enforce` applies to every pod of the namespace, so check anything else you run there first.
+With Kustomize, add a patch for the Namespace of the base to your overlay:
+
+```yaml
+patches:
+  - target: {kind: Namespace, name: k9w}
+    patch: |-
+      - op: add
+        path: /metadata/labels/pod-security.kubernetes.io~1enforce
+        value: restricted
+```
 
 ## Install with Kustomize
 
@@ -79,18 +107,19 @@ route host, marked `# CHANGE`. Keep them equal. For a different namespace or a s
 render your own manifests with Helm (`helm template ... > install.yaml`) instead of
 patching the base.
 
-`kubectl delete -k` deletes the four Secrets too, unlike `helm uninstall`. Back them up
-first.
+`kubectl delete -k` deletes the namespace and with it k9w's Secrets, unlike `helm
+uninstall`. Back them up first.
 
 ## Create the first user
 
 There is no default account and no password in values or manifests. Create users with
-the CLI inside the pod; the password is read from stdin (asked twice on a terminal):
+the CLI inside the pod. `add` prints a one-time enrollment link: open it to choose the
+password and set up the second factor (72 hours, once).
 
 ```sh
-kubectl -n k9w exec -it deploy/k9w -- k9w user add alice --group k9w:admin
-# non-interactive: one line on stdin
-printf '%s\n' "$PASSWORD" | kubectl -n k9w exec -i deploy/k9w -- k9w user add bob --group k9w:viewer
+kubectl -n k9w exec deploy/k9w -- k9w user add alice --group k9w:admin
+# non-interactive, with a password you provide: one line on stdin
+printf '%s\n' "$PASSWORD" | kubectl -n k9w exec -i deploy/k9w -- k9w user add bob --group k9w:viewer --password
 kubectl -n k9w exec deploy/k9w -- k9w user list
 ```
 
@@ -99,7 +128,7 @@ The first login asks to enroll a second factor, an authenticator app (TOTP) or a
 (one is mandatory; `auth.totpIssuer` is the name an authenticator shows). Each CLI action
 writes an audit line to the container log, visible with `kubectl -n k9w logs deploy/k9w`.
 
-Other commands: `passwd`, `disable`, `enable`, `reset-2fa`, `delete`
+The link uses `externalURL`. Other commands: `link` (a new link), `passwd`, `disable`, `enable`, `reset-2fa`, `delete`
 (`k9w user -h`).
 
 ### Passkeys
@@ -110,14 +139,16 @@ There is nothing to configure. The relying party is the host of `externalURL`:
   name, passkeys are off; the pod's startup log and the UI say why.
 - A passkey belongs to that host name. **Changing the host name makes every passkey
   unusable**; people sign in with TOTP or a recovery code, or an admin resets their
-  two-factor sign-in.
-- Under a sub path, other applications on the same host can ask the browser for a k9w
+  two-factor sign-in. Plan it: before the change, make sure every account, an admin first,
+  has TOTP or recovery codes. After it, k9w's startup log and the Users section name the
+  accounts left with no second factor.
+- Registration and step-up need a passkey that verifies its user (PIN, fingerprint, face).
+- Give k9w a host name of its own: a passkey works for everything on that host. Under a sub path, other applications on the same host can ask the browser for a k9w
   passkey. See [Sub path and a shared origin](security.md#sub-path-and-a-shared-origin).
 - Passkeys are stored in `k9w-users`, sealed with the key in `k9w-keys`. A passkey usually
   adds under 1 KiB; a Secret holds 1 MiB for all accounts.
-- **Before going back to a release without passkeys**, run `k9w user reset-2fa` for every
-  account that has one (`k9w user list` shows the number). The older release disables such
-  accounts.
+- **Before going back to an older release**, see
+  [Rolling back to an older release](#rolling-back-to-an-older-release).
 
 Running `k9w user add` or `passwd` hashes the password with argon2id (64 MiB) in a
 second process in the pod. See [Memory](#memory).
@@ -155,14 +186,14 @@ encrypted), read the usage charts, and export or restore the whole state ([Backu
 
 ## Who may use a cluster: the access table
 
-Every cluster has an access table in the admin console (Admin > Clusters, `x` on the row): which user or group may use it, with which role (`viewer`, `editor`, `admin`) and in which namespaces. An account that no entry names has no access: the cluster is hidden for it and its API answers `403`. k9w impersonates the groups the table gives, `k9w:viewer`, `k9w:editor` or `k9w:admin` for a role on all namespaces and `k9w:ns:<namespace>:<role>` for a role in a namespace, and the cluster's RBAC does the enforcing. `k9w:admin` is always cluster admin. The model and its limits are in [security.md](security.md#authorisation-per-cluster-user-and-group); the contract is api.md G.5.
+Every cluster has an access table in the admin console (Admin > Clusters, `x` on the row): which user or group may use it, with which role (`viewer`, `editor`, `admin`) and in which namespaces. An account that no entry names has no access: the cluster is hidden for it and its API answers `403`. k9w impersonates the groups the table gives, `k9w:viewer`, `k9w:editor` or `k9w:admin` for a role on all namespaces and `k9w:ns:<namespace>:<role>` for a role in a namespace, and the cluster's RBAC does the enforcing. `k9w:admin` is admin on all namespaces unless the table has a `k9w:admin` row of its own; `k9w:app-admin` administers k9w with no Kubernetes rights of its own. A new row, and every viewer or editor row of the migration, has no namespace until you assign some (the console warns when you pick all namespaces). The same table can be shown and set from a shell: `kubectl -n <ns> exec deploy/<release>-k9w -- k9w cluster access default` (add `--set -` and the JSON on standard input to replace it; restart k9w afterwards). The model and its limits are in [security.md](security.md#authorisation-per-cluster-user-and-group); the contract is api.md G.5.
 
 In a cluster, the primary cluster is the one k9w runs in, and what k9w may impersonate and what the groups may do there is the chart's RBAC:
 
 - **Cluster-wide roles work as before.** The chart binds `k9w:viewer`, `k9w:editor` and `k9w:admin` (`rbac.defaultBindings`), so a table with viewer, editor or admin on all namespaces needs nothing more.
 - **Namespace roles need two things you provide.** Set `rbac.accessNamespaces` to the namespaces you will use (`helm upgrade --set 'rbac.accessNamespaces={team-a,team-b}'`) so that k9w may impersonate `k9w:ns:team-a:viewer` and so on, and bind those groups to roles in the namespaces. The console builds the bindings for you: `GET /api/admin/clusters/default/rbac.yaml`, or `y` on the `default` row, shows the manifest for the table as it is now (`kubectl -n team-a create rolebinding` equivalents for each listed namespace and role). Its impersonator `ClusterRole` is named `k9w-impersonator` too: apply only the bindings from it, or let it replace the chart's role if you manage the allowlist yourself.
 - **After a change in the table the console says "RBAC manifest out of date"** until you apply the manifest and press Applied. Until then the cluster does not know the new bindings.
-- **Upgrade.** The first start of a version with tables seeds them from what was in force: the `auth.groups` allowlist for the primary cluster, `allowedGroups` for each remote one (`k9w:viewer` and `k9w:editor` become viewer and editor on all namespaces, any other allowlisted group is kept as it is). Nobody loses access.
+- **Upgrade.** A cluster with no stored table gets one from the `auth.groups` allowlist (the primary cluster) or `allowedGroups` (a remote one). Since assess-1, `k9w:viewer` and `k9w:editor` become rows **without namespaces**: viewers and editors of such a cluster see nothing until you assign namespaces, `k9w:admin` keeps admin on all namespaces, and any other allowlisted group is kept as it is. A table you saved before keeps its rows. See [Upgrading to the install user](#upgrading-to-the-install-user).
 - **Remote clusters** get their own manifest from the console (`y` on the row); in it the impersonator role names exactly the groups the table can produce.
 
 ## Values
@@ -174,11 +205,11 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 | `image.repository` / `tag` / `digest` / `pullPolicy` | `ghcr.io/quanblue/k9w` / appVersion / `""` / `IfNotPresent` | A digest wins over the tag |
 | `imagePullSecrets` | `[]` | |
 | `auth.totpIssuer` | `k9w` | Account name prefix an authenticator app shows (1 to 64 characters, no `:`) |
-| `auth.sessionIdleTimeout` | `12h` | Go duration, never above the absolute timeout |
+| `auth.sessionIdleTimeout` | `30m` | Go duration, never above the absolute timeout |
 | `auth.sessionAbsoluteTimeout` | `12h` | At most 12 hours |
-| `auth.groups` | `[k9w:viewer, k9w:editor, k9w:admin]` | Impersonation allowlist: `K9W_GROUPS` and the `resourceNames` of the impersonate ClusterRole. `system:*` is refused |
-| `ai.allowCidrs` / `ai.denyCidrs` | `[]` / `[]` | Where a model provider may be (`K9W_AI_ALLOW_CIDRS`, `K9W_AI_DENY_CIDRS`). Link-local and cloud metadata addresses are always refused, loopback and k9w's own cluster unless allowed; private addresses are allowed so a model server on the LAN works (list the pod and service networks in `denyCidrs` if no provider lives there). A proxy from `HTTPS_PROXY` is honoured and checked |
-| `clusters.allowCidrs` / `denyCidrs` | `[]` / `[]` | Where a remote cluster's API server may be (`K9W_CLUSTER_ALLOW_CIDRS`, `K9W_CLUSTER_DENY_CIDRS`; also read by `k9w cluster` in the pod). Link-local (metadata service) and unspecified addresses are always refused; loopback and k9w's own API server are refused unless allowed |
+| `auth.groups` | `[k9w:viewer, k9w:editor, k9w:admin, k9w:app-admin]` | Group allowlist: `K9W_GROUPS` and the `resourceNames` of the impersonate ClusterRole (`k9w:app-admin` is never impersonated, so it is left out there). `system:*` and `kubeadm:*` are refused |
+| `ai.allowCidrs` / `ai.denyCidrs` | `[]` / `[]` | Where a model provider may be (`K9W_AI_ALLOW_CIDRS`, `K9W_AI_DENY_CIDRS`). Link-local and cloud metadata addresses are always refused, loopback and k9w's own cluster unless allowed; private addresses are allowed so a model server on the LAN works (list the pod and service networks in `denyCidrs` if no provider lives there, or the word `private`). A proxy from `HTTPS_PROXY` is honoured and checked |
+| `clusters.allowCidrs` / `denyCidrs` | `[]` / `[]` | Where a remote cluster's API server may be (`K9W_CLUSTER_ALLOW_CIDRS`, `K9W_CLUSTER_DENY_CIDRS`; also read by `k9w cluster` in the pod). Link-local (metadata service) and unspecified addresses are always refused; loopback and k9w's own API server are refused unless allowed. The word `private` in `denyCidrs` refuses the private ranges (10/8, 172.16/12, 192.168/16, 100.64/10, fc00::/7) |
 | `networkPolicy.egressToClusters` | `[]` | Egress to remote clusters' API servers: a list of `{cidrs: [...], ports: [...]}` (ports default to `[443, 6443]`) |
 | `features.readOnly` | `true` | `false` enables edit, delete, scale, restart, set image, rollout undo, cordon, uncordon, drain, CronJob trigger and suspend, and Helm rollback and uninstall |
 | `features.exec` | `false` | Shell into containers |
@@ -186,11 +217,14 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 | `features.portForward` | `false` | Port forwarding to pods and Services over HTTP (`K9W_FEATURE_PORT_FORWARD`). See [Port forwarding](#port-forwarding) |
 | `portForwardOrigin` | `""` | With `features.portForward`: a separate origin for the forwarded pages, such as `https://pf.example.com` (`K9W_PORT_FORWARD_ORIGIN`; `https`, no path). Route that host to the same Service |
 | `execIdleTimeout` | `15m` | Close a shell without input |
+| `execMaxLifetime` | `4h` | Close a shell that has been open this long, busy or not (`K9W_EXEC_MAX_LIFETIME`; 1s to 24h) |
+| `maxShellsPerUser` | `8` | Shells one user may have open at once, on each replica (`K9W_MAX_SHELLS_PER_USER`; 1 to 100) |
+| `streamRecheckInterval` | `60s` | How often open shells, log follows and watches are checked against RBAC again (`K9W_STREAM_RECHECK_INTERVAL`; 5s to 10m) |
 | `ai.enabled` | `false` | The AI assistant (`K9W_FEATURE_AI`, `K9W_AI_CONFIG`). Sends cluster data to a model provider. See [AI assistant](#ai-assistant) |
 | `ai.config` | `{}` | Optional. The assistant configuration as YAML (providers, models, `allowedGroups`, `limits`, `ownKeyLimits`, `groupLimits`, `userLimits`), stored in a ConfigMap and mounted at `/etc/k9w/ai/config.yaml`. No API keys. If set, it needs at least one provider. Empty: an admin configures the assistant in the admin console |
 | `ai.existingSecret` | `""` | A Secret in the release namespace; each key is mounted read-only as a file under `/etc/k9w/ai/keys/` |
 | `ai.env` | `[]` | Extra container environment variables: a key for `apiKeyEnv`, or `HTTPS_PROXY` |
-| `trustedProxies` | `[]` | CIDRs or IPs whose `X-Forwarded-For` is trusted. Set to the ingress or gateway pods, or rate limits key on the proxy address. `0.0.0.0/0` is refused |
+| `trustedProxies` | `[]` | CIDRs or IPs whose `X-Forwarded-For` is trusted. Set to the ingress or gateway pods, or rate limits key on the proxy address. `0.0.0.0/0`, prefixes wider than an IPv4 /8 or IPv6 /7, and lists larger than two IPv4 /8s are refused. k9w warns (log, admin console, `:diag`) when a peer that is not listed sends forwarding headers. See [Trusted proxies](#trusted-proxies) |
 | `logLevel` | `info` | `debug`, `info`, `warn`, `error` |
 | `rbac.createDefaultBindings` | `true` | Create the ClusterRoleBindings below |
 | `rbac.defaultBindings` | `k9w:viewer: view`, `k9w:editor: edit`, `k9w:admin: cluster-admin` | group to ClusterRole; only groups in `auth.groups` are bound. `view` and `edit` mean the chart's `<release>-view` and `<release>-edit` (the built-ins without Secrets); see [Protecting k9w from its own users](security.md#protecting-k9w-from-its-own-users) |
@@ -198,7 +232,11 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 | `rbac.editorClusterWide` | `false` | Bind `<release>-edit` cluster-wide instead (still no Secrets) |
 | `rbac.accessNamespaces` | `[]` | Namespaces for the [access table](#who-may-use-a-cluster-the-access-table): each adds `k9w:ns:<namespace>:viewer`, `:editor` and `:admin` to the groups the impersonate ClusterRole allows. Without it a namespace-scoped entry in the console is refused by the API server (`403`) because k9w may not impersonate its group. The chart creates no bindings for these groups |
 | `protectedNamespaces` | `[]` | Extra namespaces only `k9w:admin` may reach through k9w (`K9W_PROTECTED_NAMESPACES`); k9w always protects the namespace it runs in (`POD_NAMESPACE`); the variable is only set when this list is not empty |
-| `serviceAccount.annotations` | `{}` | |
+| `serviceAccount.name` | `""` | Run as this existing ServiceAccount of the release namespace: the chart creates none and binds its roles (and the state guard exemption) to it. Every pod that runs as it gets k9w's rights, which include impersonating the groups of `auth.groups`, so use an account of its own; `default` is refused |
+| `serviceAccount.annotations` | `{}` | Of the account the chart creates; refused with `serviceAccount.name` |
+| `extraEnv` | `[]` | More environment variables of the container. `K9W_*`, `POD_NAME` and `POD_NAMESPACE` are refused: use the values above |
+| `extraVolumes` / `extraVolumeMounts` | `[]` / `[]` | More volumes and mounts (not `hostPath`), such as a corporate CA bundle: see [Extra volumes](#extra-volumes) |
+| `terminationGracePeriodSeconds` | `45` | How long a stopping pod may take; at least 35, which k9w uses for writes already sent and open shells |
 | `createNamespace` | `false` | Render a Namespace (used for the Kustomize base) |
 | `service.type` / `port` / `annotations` | `ClusterIP` / `80` / `{}` | |
 | `ingress.enabled` / `className` / `annotations` | `false` / `""` / `{}` | Host and path from `externalURL`, `pathType: Prefix` |
@@ -207,7 +245,7 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 | `networkPolicy.enabled` | `true` | |
 | `networkPolicy.ingressFrom` | `[]` | NetworkPolicy peers allowed to reach port 8080; empty allows any source (`helm install` prints a warning) |
 | `networkPolicy.apiServer.cidrs` / `ports` | `[]` / `[443, 6443]` | Egress to the API server; empty `cidrs` allows any address on those ports (warning) |
-| `networkPolicy.dns.enabled` / `to` | `true` / kube-dns in kube-system | DNS egress |
+| `networkPolicy.dns.enabled` / `to` / `ports` | `true` / kube-dns in kube-system / `[53]` | DNS egress; see [DNS elsewhere](#dns-elsewhere) |
 | `networkPolicy.ai.enabled` / `to` / `ports` | `false` / `[]` / `[443]` | Egress to the model provider, used only with `ai.enabled`. Empty `to`: any address on `ports` |
 | `networkPolicy.audit.enabled` / `to` / `ports` | `false` / `[]` / `[443]` | Egress to the audit webhook, used only with `audit.webhook.url`. Empty `to`: any address on `ports` |
 | `networkPolicy.extraEgress` | `[]` | More egress rules |
@@ -224,15 +262,20 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 | `backup.objectStorage.schedule` | `0 2 * * *` | Five-field cron line in UTC, or `@hourly`, `@daily`, `@weekly` |
 | `backup.objectStorage.keep` | `14` | How many scheduled backups stay, 1 to 1000. Older ones are deleted after a good upload |
 | `backup.objectStorage.catchup` | `6h` | A slot missed while k9w was down runs once after the start if it is less late than this (1 minute to 168 hours) |
-| `backup.objectStorage.recipients` | `[]` | The age public keys (`age1…`) the backups are encrypted to: required when enabled, at most 16 |
+| `backup.objectStorage.recipients` | `[]` | The age public keys (`age1…`) the backups are encrypted to: required when enabled, at most 16. The chart checks their checksum, so a mistyped key fails `helm upgrade` instead of the rollout |
 | `backup.objectStorage.includeConversations` | `false` | Include the stored assistant conversations ([ADR 0019](decisions/0019-backup-conversations-opt-in.md)) |
 | `backup.objectStorage.credentials.existingSecret` / `accessKeyIdKey` / `secretAccessKeyKey` | `""` / `access-key-id` / `secret-access-key` | A Secret with an access key, mounted as files and read for every request. Exclusive with `webIdentity.roleArn`; one of the two is required |
-| `backup.objectStorage.webIdentity.roleArn` / `audience` / `stsEndpoint` | `""` / `sts.amazonaws.com` / `""` | AWS IRSA: the role to assume, the audience of the projected token (never an API server audience: see [below](#object-storage-web-identity-audience)), and the STS URL (`https`, default `https://sts.<region>.amazonaws.com`) |
+| `backup.objectStorage.webIdentity.roleArn` / `audience` / `stsEndpoint` | `""` / `sts.amazonaws.com` / `""` | AWS IRSA: the role to assume, the audience of the projected token (never an API server audience: see [below](#object-storage-web-identity-audience)), and the STS URL (`https`, default `https://sts.<region>.amazonaws.com`, `….amazonaws.com.cn` for the `cn-` regions) |
 | `backup.objectStorage.webIdentity.stsCaConfigMap` | `""` | A ConfigMap with `ca.crt`, added to the system roots for the STS endpoint only (an STS with a private CA). `caConfigMap` is the storage's CA and does not apply to STS |
 | `networkPolicy.objectStorage.to` / `ports` / `stsTo` | `[]` / `[]` / `[]` | Egress to the storage and, with a web identity, to STS. Empty `ports`: the port of `endpoint`. Empty `to`: any address on those ports (`networkPolicy.strict=true` refuses it) |
-| `resources` | requests `cpu: 20m, memory: 32Mi`, limit `memory: 192Mi` | See [Memory](#memory) |
+| `resources` | requests `cpu: 20m, memory: 96Mi`, limit `memory: 192Mi` | Requests and limits, either may be removed. See [Memory](#memory); large clusters need a higher limit |
+| `stateGuard.enabled` | `true` | Admission policy that refuses to empty or delete k9w's Secrets (Kubernetes 1.30). See [What protects the state](#what-protects-the-state) |
+| `startupProbe.enabled` / `periodSeconds` / `failureThreshold` / `timeoutSeconds` | `true` / `2` / `60` / `3` | `GET /healthz`; liveness and readiness start once it has succeeded |
+| `podDisruptionBudget.enabled` / `minAvailable` / `maxUnavailable` | `true` / `""` / `""` | With `replicaCount` above 1. Both empty: `minAvailable: 1`; set at most one |
+| `strategy` | `{}` | Replaces the Deployment strategy (default: `Recreate` with one replica, else `RollingUpdate` with `maxUnavailable: 0`, `maxSurge: 1`). `RollingUpdate` is refused with one replica |
+| `topologySpreadConstraints` | `[]` | Added to the pod. A constraint without `labelSelector` selects the k9w pods |
 | `podSecurityContext` | non-root UID/GID 65532, seccomp `RuntimeDefault` | `runAsNonRoot: false` is refused |
-| `securityContext` | no privilege escalation, read-only root, drop `ALL` | Weakening any of these is refused by the schema |
+| `securityContext` | no privilege escalation, read-only root, drop `ALL` | Weakening any of these is refused by the schema, and so is `runAsUser: 0` |
 | `podAnnotations`, `podLabels`, `priorityClassName`, `nodeSelector`, `tolerations`, `affinity` | empty | |
 
 `values.schema.json`
@@ -254,6 +297,23 @@ is not limited by this.
 
 Not set on purpose: `GOMEMLIMIT`. k9w sets its Go memory limit to 90% of the cgroup
 memory limit by itself.
+
+### Extra volumes
+
+A corporate CA that signs the API servers of remote clusters or a proxy can be added to the
+system roots with a ConfigMap (`ca.crt`) and `SSL_CERT_DIR`:
+
+```yaml
+extraVolumes:
+  - {name: corp-ca, configMap: {name: corp-ca}}
+extraVolumeMounts:
+  - {name: corp-ca, mountPath: /etc/corp-ca, readOnly: true}
+extraEnv:
+  - {name: SSL_CERT_DIR, value: "/etc/ssl/certs:/etc/corp-ca"}
+```
+
+Where a feature has its own CA value (`caConfigMap` of the audit webhook, Prometheus, object
+storage and volume statistics), use that one.
 
 ## Enabling features
 
@@ -357,7 +417,7 @@ Notes:
 - **The Secret `k9w-ai` is part of the install.** The chart always creates it (empty, `helm.sh/resource-policy: keep`) and grants `get` and `update` on it by name, as for `k9w-users` and `k9w-keys`, with no `create`. API keys set in the admin console or by users are stored in it, sealed with the `ai-key` of `k9w-keys` (added by k9w at its next start when the Secret lacks it). Read access to both Secrets can decrypt them; see [security.md](security.md#ai-assistant).
 - **Usage counters are in the Secret `k9w-ai-usage`.** The admin console shows one total, and daily token limits hold over restarts and over all replicas, give or take about 10 seconds of use ([details](security.md#keys-and-settings-stored-on-the-web)). Conversations are stored encrypted in the Secrets `k9w-conv-0` … `k9w-conv-15` (key `conv-key` in `k9w-keys`) for up to 7 days without use, at most 10 per user; any replica continues them and a restart keeps them ([ADR 0014](decisions/0014-central-conversations.md)).
 - **Do not put API keys in `ai.config`.** It is a ConfigMap, readable by anyone who can read ConfigMaps in the namespace. The file format has no key field, and unknown fields are rejected. Use `apiKeyFile` (with `ai.existingSecret`) or `apiKeyEnv` (with `ai.env` and a `secretKeyRef`).
-- **Egress.** The NetworkPolicy lets the pod reach the API server and DNS only. Set `networkPolicy.ai.enabled=true` to allow TCP on `networkPolicy.ai.ports` (default 443). With `networkPolicy.ai.to` empty that means any address, because a public provider has no stable address; narrow it with `networkPolicy.ai.to` (for example an `ipBlock` for a provider range, or a `namespaceSelector` and `podSelector` for a model inside the cluster, with the matching `ports`, such as 11434 for Ollama). Without this switch the assistant cannot reach its provider. If you reach the provider through a proxy, set `HTTPS_PROXY` and `NO_PROXY` in `ai.env`, and allow egress to the proxy instead.
+- **Egress.** `networkPolicy.ai.enabled=true` adds a rule for TCP on `networkPolicy.ai.ports` (default 443); with `networkPolicy.ai.to` empty it allows any address, because a public provider has no stable address. Narrow it with `networkPolicy.ai.to` (an `ipBlock` for a provider range, or a `namespaceSelector` and `podSelector` for a model inside the cluster, with the matching `ports`, such as 11434 for Ollama). **On the default values the switch changes nothing for a provider on 443 or 6443:** the API server rule has no `networkPolicy.apiServer.cidrs`, so it already lets the pod reach any address on those ports, and `ai.to` does not narrow them. Only once `apiServer.cidrs` is set does the AI rule decide: then, with `networkPolicy.ai.enabled=false`, the assistant cannot reach its provider (unless `extraEgress` allows it). If you reach the provider through a proxy, set `HTTPS_PROXY` and `NO_PROXY` in `ai.env`, and allow egress to the proxy instead.
 - **Who may use it.** `allowedGroups` in the file (default `k9w:editor` and `k9w:admin`, every entry starting with `k9w:`). Groups should also be in `auth.groups`, or nobody has them.
 - **Writes.** With `features.readOnly=true` (the default), a proposal is shown as an explanation and cannot be confirmed. With `readOnly=false` a person can confirm it, after a two-factor step-up.
 - **Cost.** `limits.requestsPerMinute` and `limits.tokensPerDay` default to 20 requests per minute and 2 000 000 tokens per day per user when the configuration does not set them; an admin can change both in the console (section AI). Written as `0` a limit means unlimited, which is what configurations saved before these defaults hold. Set a spending cap at the provider too.
@@ -471,8 +531,35 @@ loopback host (port-forward for testing).
 - **Gateway API**: the Gateway's HTTPS listener holds the certificate; the HTTPRoute
   carries no TLS settings.
 
-Set `trustedProxies` to the addresses the proxy connects from (often the pod CIDR of
-the controller), so per-address rate limits use the real client address.
+### Trusted proxies
+
+**Set `trustedProxies` whenever an Ingress, a Gateway or another proxy is in front of k9w.**
+Left empty, k9w takes the address of the connection, which is the proxy's: every user shares
+one sign-in limit, and a single client that keeps trying can keep everyone from signing in.
+The install notes warn when the chart creates an Ingress or HTTPRoute and the value is empty.
+
+It lists the addresses the proxy *connects from*. k9w then reads the client address from
+`X-Forwarded-For` of those peers only. Take the pod addresses of the controller, or the pod
+CIDR they come from (or the node addresses, for a controller on the host network):
+
+```sh
+# ingress-nginx
+kubectl -n ingress-nginx get pods -l app.kubernetes.io/component=controller -o wide
+# Envoy Gateway (the data plane)
+kubectl -n envoy-gateway-system get pods -l gateway.envoyproxy.io/owning-gateway-name -o wide
+# Traefik
+kubectl -n traefik get pods -l app.kubernetes.io/name=traefik -o wide
+```
+
+```yaml
+# Pod addresses change with every restart, so use the range they come from.
+trustedProxies: [10.244.0.0/16]
+```
+
+All three add `X-Forwarded-For` by default. A pod in a trusted range can claim any client
+address, so keep the range as narrow as your network allows and set
+`networkPolicy.ingressFrom` to the proxy as well. If the proxy itself sees only node or load
+balancer addresses, fix that first (`externalTrafficPolicy: Local`, or the PROXY protocol).
 
 ## Gateway API
 
@@ -515,6 +602,12 @@ interval. For new installs use Gateway API with a maintained implementation
 
 ## NetworkPolicy
 
+> **The default policy does not restrict egress.** It limits the ports, not the addresses: the
+> pod may connect to *any* address on TCP 443 and 6443, so a compromised pod could send its
+> token, k9w's keys and cluster data anywhere. Any pod of the cluster may also reach port 8080.
+> The chart cannot know your API server addresses or your proxy, so it cannot do better on its
+> own. Use [the strict values](#a-strict-policy) in production.
+
 The chart renders one NetworkPolicy for the k9w pod:
 
 - **Ingress**: TCP 8080 only, from `networkPolicy.ingressFrom`. Set it to the namespace
@@ -551,6 +644,8 @@ The chart renders one NetworkPolicy for the k9w pod:
   [Scheduled backups](#scheduled-backups-to-object-storage).
 - **Kubelets** (`volumeStats.enabled`): egress to TCP `volumeStats.port` (10250). `networkPolicy.kubelet.cidrs`
   limits it to the node address ranges (`networkPolicy.strict=true` requires it); see [Volume statistics](#volume-statistics).
+- The AI rule (`networkPolicy.ai`) and the others only add to what the API server rule allows. While
+  `apiServer.cidrs` is empty, that rule already allows any address on ports 443 and 6443.
 - Otherwise k9w needs nothing but the API server and DNS: logs, exec and metrics go through the API server, and replicas
   do not talk to each other. The exceptions are the AI assistant, which calls the model provider (see
   [AI assistant](#ai-assistant) for `networkPolicy.ai`), the audit webhook, the object storage of the scheduled
@@ -560,10 +655,70 @@ The chart renders one NetworkPolicy for the k9w pod:
   a pod in `envoy-gateway-system` can, and the app works with egress locked to the API
   server endpoint (port 6443) and DNS.
 
+### A strict policy
+
+With `strict: true` the chart refuses to render while a rule that is in use is open. Change
+the three marked places, keep it in your values file:
+
+```yaml
+networkPolicy:
+  strict: true
+  ingressFrom:                       # CHANGE: your ingress controller or gateway pods
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: envoy-gateway-system
+  apiServer:
+    cidrs: [172.18.0.2/32]           # CHANGE: the API server endpoint addresses
+    ports: [6443]                    # CHANGE: and their port
+  dns:
+    to:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: kube-system
+        podSelector:
+          matchLabels:
+            k8s-app: kube-dns
+```
+
+Each feature that connects elsewhere then needs its own `to` (or `cidrs`): `networkPolicy.ai`,
+`prometheus`, `audit`, `objectStorage` (and `stsTo`), `kubelet`, and one
+`egressToClusters` entry per remote cluster. `strict` does not check `dns.to`: keep it set,
+or DNS may go to any address.
+
+### DNS elsewhere
+
+The default `dns.to` selects the pods labelled `k8s-app: kube-dns` in `kube-system`. Where DNS
+is answered by something else, a policy that is enforced leaves k9w without name resolution.
+`to` is a list, so your value replaces the default.
+
+- **NodeLocal DNSCache** answers on a link-local address of the node. Add it beside the default:
+
+  ```yaml
+  networkPolicy:
+    dns:
+      to:
+        - ipBlock: {cidr: 169.254.20.10/32}
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+  ```
+- **OpenShift** runs DNS in `openshift-dns`, on port 5353 of its pods:
+
+  ```yaml
+  networkPolicy:
+    dns:
+      ports: [5353]
+      to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: openshift-dns}}
+          podSelector: {matchLabels: {dns.operator.openshift.io/daemonset-dns: default}}
+  ```
+
+Check which of these your cluster uses before relying on the example.
+
 ## Where k9w keeps its data
 
-The chart creates these Secrets in the release namespace, empty, whatever the values, and the
-Role grants `get` and `update` on exactly these names. k9w cannot create or delete a Secret.
+The chart creates these Secrets in the release namespace, empty, whatever the values (with
+Helm, in a hook, and only when one is missing: see [What protects the state](#what-protects-the-state)),
+and the Role grants `get` and `update` on exactly these names. k9w cannot create or delete a Secret.
 All have `helm.sh/resource-policy: keep`. It uses them the same way with one replica and with
 several, and needs no database and no volume.
 
@@ -586,7 +741,39 @@ at most two statistics updates and six usage updates a minute from a pod that ha
 count (more near a daily token limit), a write per sign-in attempt, per port forward made or
 ended and per passkey step, and about one per finished assistant turn (to the conversation's shard).
 
+**Capacity.** A Secret holds 1 MiB. In a cluster `k9w-users` takes roughly 2,000 to 2,800
+accounts (fewer with long names or passkeys) and `k9w-clusters` a few hundred clusters. When a
+Secret k9w has read or written is 80% full, administrators get a `StateAlmostFull` warning in
+the header diagnostic, and `GET /api/admin/backup` lists the usage. A write the API server
+refuses for size answers `507 state_full` and names the Secret; reads and sign-ins of enrolled
+users keep working. To make room delete unused accounts, passkeys or clusters. A cluster record
+is bounded: CA data 64 KiB, client certificate 32 KiB, key and token 16 KiB.
+
 ## Upgrade and uninstall
+
+### Upgrading to the install user
+
+From assess-1 on, k9w impersonates `k9w:install:<release namespace>` (in local mode `k9w:install:local`, or
+`--install-name`) instead of `k9w:<username>`, and sends the account in the user extra `k9w.io/user`.
+
+1. **The chart's ClusterRole changes with the upgrade.** Nothing to do for the primary cluster.
+2. **Remote clusters:** open Admin > Clusters, `y` on each remote row, and apply the new manifest there
+   (`kubectl apply -f`), then press Applied. Until then the old impersonator role refuses the new user
+   name: the cluster shows as reachable but every request is `403`. The connection test (`t`) says
+   whether the credentials can impersonate the install user, and warns if they may impersonate any user.
+3. **Bindings to `k9w:<username>`.** A `RoleBinding` or `ClusterRoleBinding` whose subject is a `User`
+   named `k9w:<someone>` no longer applies. List them with
+   `kubectl get rolebindings,clusterrolebindings -A -o json | jq -r '.items[] | select(any(.subjects[]?; .kind=="User" and (.name|startswith("k9w:")))) | "\(.kind) \(.metadata.namespace // "-") \(.metadata.name)"'`
+   and replace each with a user row in the cluster's access table, then delete it.
+4. **Viewers and editors.** On a cluster with no saved table they have no namespace until you assign some:
+   Admin > Clusters, `x`, then for each row type namespaces or click `none` to make it `all`.
+   From a shell: `printf '%s' '[{"subject":"group","name":"k9w:viewer","role":"viewer","namespaces":[]}]' | kubectl -n <ns> exec -i deploy/<release>-k9w -- k9w cluster access default --set -`
+   (then restart k9w).
+5. **Administrators.** `k9w:admin` keeps admin on all namespaces of every cluster. To make one administrator
+   a viewer on a production cluster: move the account from `k9w:admin` to `k9w:app-admin` (Admin > Users) and
+   give it a `viewer` row on that cluster and the rows it should have elsewhere; or, to lower every
+   `k9w:admin` member there, add a `k9w:admin` row with role `viewer` to that cluster's table.
+6. **`kubeadm:` groups** are refused in `auth.groups`, `--groups` and accounts, like `system:` ones.
 
 ```sh
 helm upgrade k9w deploy/helm/k9w -n k9w --reuse-values
@@ -616,14 +803,97 @@ and add `k9w-conv-0` … `k9w-conv-15` to the `resourceNames` of the Role rule f
 k9w Secrets. `conv-key` is added to `k9w-keys` at the first start.
 
 The Secrets have `helm.sh/resource-policy: keep`. `helm uninstall` leaves them, and
-a new install in the same namespace (Helm or Kustomize) uses the same accounts, keys and
-clusters. To delete them:
+a new install in the same namespace (Helm, under the same or another release name, or
+Kustomize) uses the same accounts, keys and clusters. A second release beside a running one
+is refused, since the two would share them.
+
+To delete them on purpose, uninstall first (the admission policy goes with the release; give
+it a few seconds), then:
 
 ```sh
 kubectl -n k9w delete secret k9w-users k9w-keys k9w-ai k9w-clusters k9w-logins \
   k9w-activity k9w-stats k9w-ai-usage k9w-portforwards k9w-challenges
 kubectl -n k9w delete secret $(printf 'k9w-conv-%d ' $(seq 0 15))
 ```
+
+While the policy exists (a Kustomize install, say), annotate a Secret before deleting it:
+`kubectl -n k9w annotate secret <name> k9w.io/allow-wipe=true`.
+
+### Rolling back to an older release
+
+An older k9w does not know what a newer one stored. Before going back:
+
+- **Settings changed in the admin console (local mode).** From this release on, k9w keeps keys
+  it does not know and applies the others. Releases before it (v0.1.0 included) set the **whole**
+  file aside as `settings.json.failed` when it holds one unknown key, such as
+  `feature-port-forward`, so session timeouts, the group allowlist and trusted proxies silently
+  go back to the flags and defaults. Reset newer settings first, or repeat the old values as
+  flags. After rolling forward again, check for `settings.json.failed` and rename it back.
+- **Accounts.** Newer account records carry a newer schema number, and an older k9w disables
+  an account it cannot read ("the account is disabled (delete and recreate it)"). **Do not
+  delete it**: the newer release accepts it again. This hits accounts with a passkey (a
+  release without passkeys) and accounts with a pending enrollment link. Before going back,
+  let the owner use the link, or set a password with `k9w user passwd <name> --temporary`; for
+  passkeys run `k9w user reset-2fa` (`k9w user list` shows both). Keep one administrator with
+  TOTP only until you are sure you will not roll back.
+- **Backups.** A backup made by this release cannot be restored by an older one. Restoring a
+  backup brings back links that were pending when it was made, until they expire.
+- **AI budgets.** An older release may neither count nor keep the daily token usage, so limits
+  restart from zero while it runs.
+- **Stored conversations.** A release without them shows none and does not delete those of
+  accounts you delete or disable; they are readable again after rolling forward.
+- **Restores.** An older replica ignores the restore lock. Do not restore while replicas run
+  different releases.
+- **Helm.** `helm rollback` brings back old values too. To change only the image, use
+  `helm upgrade --reuse-values --set image.tag=<old>`.
+
+### What protects the state
+
+> Earlier versions of the chart listed the Secrets, empty, in every release, and
+> **`helm upgrade --force` or `helm rollback --force` then wiped every account, key and
+> cluster.** Upgrade to this chart before using `--force`. The upgrade itself is safe, with or
+> without `--force`: existing Secrets keep their data.
+
+- **Helm never writes a Secret that exists.** The chart leaves it out of the release. A missing
+  one is created by a `pre-install` and `pre-upgrade` hook, which is part of no release either,
+  so `upgrade` and `rollback`, forced or not, have nothing to replace. `helm get manifest` does
+  not show the Secrets (`helm get hooks` shows those a hook created). Do not install with
+  `--no-hooks`: the pod would not start for want of its Secrets. `helm upgrade` creates again a
+  Secret someone removed, empty: restore its content from a backup.
+- **An admission policy refuses the rest** (`stateGuard`, Kubernetes 1.30 or later): a request
+  that would leave one of these Secrets without data, and any delete of one. This covers
+  `kubectl replace`, `kubectl replace --force`, a GitOps "replace" or "force" sync, and
+  `rollback --force` to an old release. k9w's own writes are not affected, nor is deleting the
+  whole namespace. On an older cluster, or without the right to create admission policies
+  (`stateGuard.enabled=false`), nothing refuses them: never replace or force manifests that
+  contain the Secrets. The policy and its binding are cluster-scoped: a deployer with limited
+  rights (a CI role, an Argo CD project's resource allow list) needs these two kinds too.
+- **Kustomize on Kubernetes 1.29.** The base includes the policy, which 1.29 cannot apply.
+  Remove it in your overlay:
+
+  ```yaml
+  patches:
+    - patch: |-
+        $patch: delete
+        apiVersion: admissionregistration.k8s.io/v1
+        kind: ValidatingAdmissionPolicy
+        metadata: {name: k9w-k9w-state}
+    - patch: |-
+        $patch: delete
+        apiVersion: admissionregistration.k8s.io/v1
+        kind: ValidatingAdmissionPolicyBinding
+        metadata: {name: k9w-k9w-state}
+  ```
+- **Tools that render the chart** (`helm template`, Argo CD, `kubectl apply -k`) see plain
+  Secrets without data, as before. Applying them keeps what is in them. Leave "replace" and
+  "force" off for them; with the policy such a sync fails instead of erasing.
+- **Rolling back to an earlier chart version** fails the first time with
+  `no Secret with the name "k9w-users" found`, and changes none of the Secrets. Run the same
+  command again, **without `--force`**. The admission policy stays behind (the old release does
+  not know it); to remove it: `kubectl delete validatingadmissionpolicy,validatingadmissionpolicybinding
+  <name>`, the one ending in `-state` that `kubectl get validatingadmissionpolicy` lists.
+- An upgrade is refused when one of these Secrets lacks `helm.sh/resource-policy: keep`
+  (re-created by hand): Helm could delete it. The message gives the command that adds it.
 
 ## Backup and restore
 
@@ -867,6 +1137,9 @@ and `region: auto`. GKE Workload Identity does not issue S3 credentials. On **R2
     "oidc.eks.<region>.amazonaws.com/id/<id>:aud": "sts.amazonaws.com"}}}]}
 ```
 
+The `sub` is `system:serviceaccount:<namespace>:<name of the k9w ServiceAccount>`: the release's
+full name (`k9w` above), or `serviceAccount.name` when you set it.
+
 Permissions: `s3:ListBucket` on the bucket, and `s3:GetObject`, `s3:PutObject` and
 `s3:DeleteObject` on `arn:aws:s3:::<bucket>/k9w/*`.
 
@@ -896,7 +1169,10 @@ endpoint, and whoever runs that endpoint, or sits on the connection to it, holds
 Keep `webIdentity.audience` to the audience your cloud's identity provider trusts
 (`sts.amazonaws.com` on AWS). Never set one that the cluster's API server accepts (its default
 audience, `https://kubernetes.default.svc`, or any in its `--api-audiences`): the token would then
-also work as the `k9w` ServiceAccount against the API server. k9w refuses an `http` STS endpoint
+also work as the `k9w` ServiceAccount against the API server. The chart refuses the default
+audiences of common distributions (`https://kubernetes.default.svc…`, `api`, `k3s`, `rke2`, GKE's
+`https://container.googleapis.com/…`) and an empty one; an audience of your own `--api-audiences`
+it cannot recognise, and the Kustomize base or hand-written manifests are not checked. k9w refuses an `http` STS endpoint
 (the check is in the exchange itself, also for `k9w backup --s3-sts-endpoint`), and never follows a
 redirect with the token.
 
@@ -1067,8 +1343,9 @@ Above 1 the chart:
 
 - tells the pods how many they are (`K9W_REPLICAS`, `--replicas`) and their names (`POD_NAME`);
 - replaces `Recreate` with `RollingUpdate` (`maxUnavailable: 0`, `maxSurge: 1`), adds a
-  PodDisruptionBudget (`minAvailable: 1`) and, unless you set `affinity`, prefers different
-  nodes;
+  PodDisruptionBudget (`minAvailable: 1`; `podDisruptionBudget` changes or removes it) and,
+  unless you set `affinity`, prefers different nodes (`topologySpreadConstraints` spreads them
+  further, over zones for example);
 - sets `sessionAffinity: ClientIP` (3 hours) on the Service;
 - refuses `persistence.enabled` and `audit.persistence.enabled`.
 
@@ -1163,10 +1440,18 @@ overlapping logins got the container `OOMKilled` at a 128Mi limit, and not at 19
 
 On cgroup v2 the kubelet kills the whole container on an OOM, not just the CLI process,
 so the server restarts, its limit per client address starts over and the counts of the last
-seconds are lost. That reset is a security cost, so the chart sets the limit to **192Mi** and keeps the request
-at 32Mi: the request drives scheduling, the limit only caps the burst. Two `k9w user`
+seconds are lost. That reset is a security cost, so the chart sets the limit to **192Mi**. It requests
+**96Mi**, well above the idle use, so that k9w is not scheduled onto a full node and then
+evicted first under memory pressure, with the same reset. Two `k9w user`
 commands at the same time as a login can still exceed 192Mi; run CLI commands one at a
 time.
+
+**Sizing.** Leave the defaults for a few users on a small cluster. For more users with
+all-namespace views, or thousands of pods, raise `resources.limits.memory` first (`512Mi` for
+five users on 20,000 pods) and `requests.memory` with it. CPU has no limit on purpose: a
+password hash and a large list are short bursts. Both `requests` and `limits` can be removed
+(`--set resources.limits=null`); without a memory limit k9w sets no Go memory limit and only the
+node bounds it, which is not recommended.
 
 To run with 128Mi anyway, do not run `k9w user` while users log in, or run it from a
 separate one-off pod with the same image, ServiceAccount and `K9W_GROUPS`, so its hash
@@ -1185,7 +1470,8 @@ is not charged to the server's container.
   every minute with `keep` 2, retention, a missing bucket, `k9w backup --to`, and a restore
   from the bucket into local mode and into a kind namespace. Needs docker; kind and helm unless
   `NO_KIND=1`.
-- `hack/kind-install-e2e.sh`: kind cluster `k9w-helm`, metrics-server, Envoy Gateway, a
+- `hack/kind-install-e2e.sh` (which also forces an upgrade and a rollback and tries to
+  replace a state Secret): kind cluster `k9w-helm`, metrics-server, Envoy Gateway, a
   test CA and certificate generated at run time, `helm install`, `k9w user add` through
   `kubectl exec`, and a scripted client (`hack/kindclient`) that logs in through the
   gateway over HTTPS, enrolls TOTP, lists pods over the WebSocket as `k9w:viewer` and

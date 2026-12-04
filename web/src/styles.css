@@ -1044,6 +1044,9 @@ body.splitting .admin-main {
   overflow: auto;
   position: relative;
 }
+.rows-old ~ .grid {
+  opacity: 0.65;
+}
 .grid:focus-visible {
   outline: none; /* frame border + cursor bar show focus */
 }
@@ -1122,6 +1125,16 @@ body.splitting .admin-main {
 .tr.sel {
   background: var(--rc);
   color: var(--cursor-fg);
+}
+/* A row marked for a bulk action (space): tinted, with a thin bar at its left edge (no wider
+   than the cell padding, so no text is covered); under the cursor, a frame. */
+.tr.mk:not(.sel) {
+  background: color-mix(in srgb, var(--title-hl) 24%, transparent);
+  box-shadow: inset 2px 0 0 var(--title-hl);
+}
+.tr.sel.mk {
+  outline: 2px solid var(--title-hl);
+  outline-offset: -2px;
 }
 /* Empty list: the headers stay; a quiet note sits in the free area, a third of the way down. */
 .empty {
@@ -2415,6 +2428,31 @@ button.link:hover {
 .confirm-warn {
   color: var(--pending);
 }
+/* The delete dialog's propagation choice. */
+.propagation-row {
+  display: flex;
+  align-items: center;
+  gap: 1.5ch;
+}
+.propagation-row label {
+  margin-top: 0;
+}
+.propagation select {
+  background: var(--input-bg);
+  border: 1px solid var(--input-border);
+  color: var(--text);
+  font: inherit;
+  padding: 3px 8px;
+  height: 28px;
+}
+.propagation select:focus-visible {
+  outline: none;
+  border-color: var(--title);
+  box-shadow: 0 0 0 1px var(--title);
+}
+.propagation-note {
+  margin: 4px 0;
+}
 .conflict {
   color: var(--text);
   white-space: pre-wrap;
@@ -2424,6 +2462,15 @@ button.link:hover {
   margin: 4px 0;
   padding: 4px 8px;
   border-left: 2px solid var(--pending);
+}
+.dialog-confirm.dialog-diff {
+  width: min(1100px, 94vw);
+}
+.diff-del {
+  color: var(--error);
+}
+.diff-add {
+  color: var(--add);
 }
 .btn-danger {
   color: var(--error);
@@ -2534,6 +2581,12 @@ button.link:hover {
 .tr.sel .td.grp-dim,
 .tr.sel .td.tree-user::before {
   color: inherit;
+}
+.acct-link.acct-password {
+  font-size: 0.95em;
+  letter-spacing: 0;
+  overflow-wrap: anywhere;
+  user-select: all;
 }
 .acct-password {
   display: block;
@@ -3216,7 +3269,7 @@ button.link:hover {
 }
 .cp-row {
   display: grid;
-  grid-template-columns: 2ch minmax(8ch, 14ch) minmax(10ch, 1fr) 12ch 10ch minmax(12ch, 1.3fr);
+  grid-template-columns: 2ch minmax(8ch, 24ch) minmax(10ch, 1fr) 12ch 10ch minmax(12ch, 1fr);
   column-gap: 2ch;
   white-space: nowrap;
 }
@@ -3236,6 +3289,9 @@ button.link:hover {
   overflow-y: auto;
 }
 .cp-id {
+  /* The whole id, wrapped: two long ids with a common start must not look alike. */
+  white-space: normal;
+  overflow-wrap: anywhere;
   font-weight: bold;
 }
 .cp-server {
@@ -3446,6 +3502,11 @@ button.link:hover {
   overflow: auto;
 }
 .ac-row {
+  /* A read-only entry is a disabled fieldset: no frame of its own. */
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
   display: grid;
   grid-template-columns: 9ch minmax(14ch, 1fr) 11ch minmax(18ch, 1.4fr) 6ch;
   gap: 6px 1.5ch;
@@ -3483,6 +3544,16 @@ button.link:hover {
 }
 .ac-all {
   color: var(--dim);
+}
+.ac-scope {
+  padding: 0 0.5ch;
+  border: 1px dashed var(--dim);
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+.ac-scope.ac-none {
+  color: var(--pending);
 }
 .ac-nsin {
   flex: 1 1 10ch;
@@ -3523,10 +3594,71 @@ button.link:hover {
 .us-reach b {
   color: var(--info-label);
 }
+/* Sign-in waits and an untrusted proxy, in the bar of the Users view. */
+.us-warn {
+  color: var(--pending);
+  border-left: 2px solid var(--pending);
+  padding: 2px 0 2px 1ch;
+}
 .hdr-role {
   color: var(--pending);
 }
 .rbac-yaml.rbac-short {
   min-height: calc(var(--row-h) * 3);
   max-height: calc(100vh - var(--row-h) * 25);
+}
+
+/* "Skip to the view": off screen until it has the keyboard. */
+.skip-link {
+  position: absolute;
+  left: 4px;
+  top: -100px;
+  z-index: 100;
+}
+.skip-link:focus {
+  top: 4px;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--dim);
+  padding: 2px 1ch;
+  font: inherit;
+}
+
+/* A phone: the key hints and charts have no room, and the bottom bar wraps instead of being cut. */
+@media (max-width: 700px) {
+  .header {
+    gap: 2ch;
+    height: auto;
+  }
+  .header > .menu,
+  .header > .pulse-col,
+  .logo-col > .logo {
+    display: none;
+  }
+  .footer-row {
+    flex-wrap: wrap;
+  }
+}
+
+/* The mark an administrator gives a cluster (Admin > Clusters, m): a stripe over the header and
+   the label, in the theme's own colours. */
+.header.look-red { --look: var(--term-red); }
+.header.look-orange { --look: var(--pending); }
+.header.look-yellow { --look: var(--term-yellow); }
+.header.look-green { --look: var(--term-green); }
+.header.look-blue { --look: var(--term-blue); }
+.header.look-magenta { --look: var(--term-magenta); }
+.header[class*="look-"] {
+  box-shadow: inset 0 3px 0 var(--look);
+}
+.cl-mark {
+  border: 1px solid var(--text);
+  padding: 0 0.5ch;
+  font-weight: bold;
+  white-space: pre;
+}
+.header[class*="look-"] .cl-mark {
+  border-color: var(--look);
+  background: var(--look);
+  color: var(--bg);
 }

@@ -50,7 +50,11 @@ func (g *guardedReader) ListTable(ctx context.Context, gvr kube.GVR, ns string, 
 		rows := t.Rows[:0:0]
 		for _, row := range t.Rows {
 			m := row.Meta()
-			if !hide(m.Namespace, m.Name) {
+			ns := m.Namespace
+			if ns == "" {
+				ns = row.ClaimNamespace // a volume: hidden with its claim's namespace
+			}
+			if !hide(ns, m.Name) {
 				rows = append(rows, row)
 			}
 		}
@@ -71,12 +75,39 @@ func (g *guardedReader) GetObject(ctx context.Context, gvr kube.GVR, ns, name st
 	if msg := g.p.Target(g.id, gvr, ns, name, false); msg != "" {
 		return nil, forbidden(msg)
 	}
-	return g.Reader.GetObject(ctx, gvr, ns, name)
+	o, err := g.Reader.GetObject(ctx, gvr, ns, name)
+	if err == nil && g.p.HiddenObject(g.id, gvr, o) {
+		return nil, notFound(gvr, name)
+	}
+	return o, err
+}
+
+func notFound(gvr kube.GVR, name string) error {
+	return &kube.StatusError{Code: http.StatusNotFound, Reason: "NotFound", Message: gvr.Resource + " \"" + name + "\" not found"}
+}
+
+// hiddenVolume reads a volume first, so that one in a protected namespace is
+// described as not found.
+func (g *guardedReader) hiddenVolume(ctx context.Context, gvr kube.GVR, name string) error {
+	if gvr != kube.PVsGVR || g.p.HiddenNamespace(g.id) == nil {
+		return nil
+	}
+	o, err := g.Reader.GetObject(ctx, gvr, "", name)
+	if err != nil {
+		return err
+	}
+	if g.p.HiddenObject(g.id, gvr, o) {
+		return notFound(gvr, name)
+	}
+	return nil
 }
 
 func (g *guardedReader) Describe(ctx context.Context, gvr kube.GVR, ns, name string) (string, error) {
 	if msg := g.p.Target(g.id, gvr, ns, name, false); msg != "" {
 		return "", forbidden(msg)
+	}
+	if err := g.hiddenVolume(ctx, gvr, name); err != nil {
+		return "", err
 	}
 	// The node's pods and the claim of a volume come from other namespaces.
 	if hide := g.p.HiddenNamespace(g.id); hide != nil {

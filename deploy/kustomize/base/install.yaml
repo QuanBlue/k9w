@@ -596,9 +596,14 @@ rules:
     verbs: [create, delete, deletecollection, patch, update]
 ---
 # Source: k9w/templates/rbac.yaml
-# Impersonation only. Kubernetes cannot restrict user names by prefix; the code adds
-# "k9w:" to every user name. Groups are limited to the allowlist. No serviceaccounts,
-# uids or userextras, and no read access to anything else.
+# Impersonation only, of exactly what k9w sends: the one user of this install
+# (k9w:install:<release namespace>; every account is sent as it, with the account
+# name in the extra k9w.io/user for the API server's audit log), and the groups of
+# the allowlist and of rbac.accessNamespaces. No other user (so not the built-in
+# system:kube-controller-manager and the like), no serviceaccounts or uids.
+# Whoever holds this token still has what those groups are bound to: k9w:admin is
+# cluster-admin by default (rbac.defaultBindings), so treat the release namespace
+# as a cluster-admin boundary (docs/security.md).
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -613,13 +618,17 @@ rules:
   - apiGroups: [""]
     resources: [users]
     verbs: [impersonate]
+    resourceNames: ["k9w:install:k9w"]
+  - apiGroups: [authentication.k8s.io]
+    resources: [userextras/k9w.io/user]
+    verbs: [impersonate]
   - apiGroups: [""]
     resources: [groups]
     verbs: [impersonate]
     resourceNames:
-      - k9w:viewer
-      - k9w:editor
-      - k9w:admin
+      - "k9w:viewer"
+      - "k9w:editor"
+      - "k9w:admin"
 ---
 # Source: k9w/templates/rbac-bindings.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -835,13 +844,16 @@ spec:
               value: ":8080"
             - name: K9W_EXTERNAL_URL
               value: "https://k9w.example.com"
+            # The impersonated user is k9w:install:<this>; the ClusterRole allows only it.
+            - name: K9W_INSTALL_NAME
+              value: "k9w"
             # Also read by `k9w user` run with kubectl exec.
             - name: K9W_GROUPS
-              value: "k9w:viewer,k9w:editor,k9w:admin"
+              value: "k9w:viewer,k9w:editor,k9w:admin,k9w:app-admin"
             - name: K9W_TOTP_ISSUER
               value: "k9w"
             - name: K9W_SESSION_IDLE_TIMEOUT
-              value: "12h"
+              value: "30m"
             - name: K9W_SESSION_ABSOLUTE_TIMEOUT
               value: "12h"
             - name: K9W_READ_ONLY
@@ -854,6 +866,12 @@ spec:
               value: "false"
             - name: K9W_EXEC_IDLE_TIMEOUT
               value: "15m"
+            - name: K9W_EXEC_MAX_LIFETIME
+              value: "4h"
+            - name: K9W_MAX_SHELLS_PER_USER
+              value: "8"
+            - name: K9W_STREAM_RECHECK_INTERVAL
+              value: "60s"
             - name: K9W_TRUSTED_PROXIES
               value: ""
             - name: K9W_LOG_LEVEL
@@ -864,6 +882,14 @@ spec:
               containerPort: 8080
               protocol: TCP
           # Answered at the root under any base path; no session, no data.
+          # The other probes start once this one has succeeded.
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 2
+            timeoutSeconds: 3
+            failureThreshold: 60
           livenessProbe:
             httpGet:
               path: /healthz
@@ -883,7 +909,7 @@ spec:
               memory: 192Mi
             requests:
               cpu: 20m
-              memory: 32Mi
+              memory: 96Mi
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -891,3 +917,67 @@ spec:
               - ALL
             privileged: false
             readOnlyRootFilesystem: true
+---
+# Source: k9w/templates/state-guard.yaml
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: k9w-k9w-state
+  labels:
+    app.kubernetes.io/name: k9w
+    app.kubernetes.io/instance: k9w
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: k9w-0.1.0
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [UPDATE, DELETE]
+        # What is matched, not a permission.
+        resources:
+          - secrets
+        resourceNames: [k9w-users, k9w-keys, k9w-ai, k9w-clusters, k9w-logins, k9w-activity, k9w-stats, k9w-ai-usage, k9w-portforwards, k9w-challenges, k9w-conv-0, k9w-conv-1, k9w-conv-2, k9w-conv-3, k9w-conv-4, k9w-conv-5, k9w-conv-6, k9w-conv-7, k9w-conv-8, k9w-conv-9, k9w-conv-10, k9w-conv-11, k9w-conv-12, k9w-conv-13, k9w-conv-14, k9w-conv-15]
+  matchConditions:
+    # k9w's own writes are never judged.
+    - name: not-k9w
+      expression: >-
+        request.userInfo.username != "system:serviceaccount:" + request.namespace + ":k9w"
+  validations:
+    - expression: >-
+        request.operation != "UPDATE"
+        || !has(oldObject.data) || size(oldObject.data) == 0
+        || (has(object.data) && size(object.data) > 0)
+        || (has(object.metadata.annotations) && "k9w.io/allow-wipe" in object.metadata.annotations && object.metadata.annotations["k9w.io/allow-wipe"] == "true")
+        || (has(request.options) && has(request.options.fieldManager) && request.options.fieldManager == "k9w")
+      message: >-
+        refused: this would erase k9w state (accounts, keys, clusters). Do not use --force
+        or replace on these Secrets; see "Upgrade and uninstall" in docs/deploy.md.
+    - expression: >-
+        request.operation != "DELETE"
+        || (has(oldObject.metadata.annotations) && "k9w.io/allow-wipe" in oldObject.metadata.annotations && oldObject.metadata.annotations["k9w.io/allow-wipe"] == "true")
+        || (namespaceObject != null && has(namespaceObject.metadata.deletionTimestamp))
+      message: >-
+        refused: k9w keeps its state in this Secret and cannot create it again. To delete it
+        on purpose, first run kubectl annotate secret NAME k9w.io/allow-wipe=true
+---
+# Source: k9w/templates/state-guard.yaml
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: k9w-k9w-state
+  labels:
+    app.kubernetes.io/name: k9w
+    app.kubernetes.io/instance: k9w
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: k9w-0.1.0
+spec:
+  policyName: k9w-k9w-state
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: k9w

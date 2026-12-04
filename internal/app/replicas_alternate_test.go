@@ -295,16 +295,19 @@ func TestAlternatingReplicas(t *testing.T) {
 		}
 	}
 
-	// A lockout counts the failures of both replicas: neither saw five.
+	// A wait counts the failures of both replicas: neither saw three. Each
+	// replica writes its failures within a second and reads the others' when
+	// its copy is a second old, so both know of all of them within about two.
 	r.clock.Advance(time.Minute)
 	r.addUser("bob", "k9w:viewer")
 	bob := r.client()
-	for range 5 {
+	for range 3 {
 		r.clock.Advance(time.Second)
 		expect(t, bob.login("bob", wrongPassword), http.StatusUnauthorized, "invalid_credentials")
 	}
+	time.Sleep(3 * time.Second)
 	for range 2 {
-		expect(t, bob.login("bob", testPassword), http.StatusTooManyRequests, "rate_limited")
+		expect(t, bob.login("bob", testPassword), http.StatusTooManyRequests, "locked")
 	}
 
 	// A port forward made on one replica is served by both, each through a
@@ -404,7 +407,7 @@ func TestAlternatingReplicas(t *testing.T) {
 	for _, s := range []stats.Totals{one, two} {
 		// Two questions answered, 80 tokens each; the sign-ins of both
 		// replicas; the sessions of the two sign-ins still in use.
-		if s.Questions != 2 || s.TokensIn != 100 || s.TokensOut != 60 || s.LoginsFailed != 5 || s.LoginsOK != 3 || s.ActiveSessions != 2 {
+		if s.Questions != 2 || s.TokensIn != 100 || s.TokensOut != 60 || s.LoginsFailed != 3 || s.LoginsOK != 3 || s.ActiveSessions != 2 {
 			t.Fatalf("totals %+v", s)
 		}
 	}

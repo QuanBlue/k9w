@@ -297,7 +297,7 @@ func (s *Server) gate(w http.ResponseWriter, r *http.Request, a attempt) {
 			ev.Outcome = audit.Denied
 		}
 		ps.report("failed", clientMessage(err))
-		s.kubeError(w, err)
+		s.kubeError(w, r, err)
 	}
 	s.record(ev)
 }
@@ -517,6 +517,15 @@ func (s *Server) applyObject(w http.ResponseWriter, r *http.Request, c *kube.Cli
 	if t.isSecret() && kube.HasMaskedValue(obj) {
 		return badRequest("masked_values", "the YAML holds masked values (********); reveal the Secret and edit the real values")
 	}
+	// Two ways to write. The editor replaces the object (editObject, edit.go);
+	// an assistant proposal, which the gate put into the context, stays a
+	// server-side apply.
+	if ps, _ := r.Context().Value(proposalKey{}).(*proposalState); ps == nil {
+		if force {
+			return badRequest("bad_request", "force applies only to assistant proposals; an edit is refused when the object changed")
+		}
+		return s.editObject(w, r, c, t, format, obj)
+	}
 	meta := obj["metadata"].(map[string]any)
 	// Server-side apply refuses managedFields; resourceVersion would turn
 	// every status update in between into a conflict. Field ownership
@@ -546,7 +555,7 @@ func (s *Server) applyObject(w http.ResponseWriter, r *http.Request, c *kube.Cli
 			se, _ := kube.AsStatus(err)
 			return &refusal{status: http.StatusConflict, code: "apply_conflict", msg: se.Message, outcome: audit.Failure}
 		}
-		return err
+		return explainWrite(err)
 	}
 	masked := kube.Sanitize(t.gvr, res)
 	return s.writeObject(w, format, res, masked)
@@ -594,9 +603,19 @@ func (s *Server) deleteObject(w http.ResponseWriter, r *http.Request, c *kube.Cl
 	var body struct {
 		GracePeriodSeconds *int64 `json:"gracePeriodSeconds"`
 		Force              bool   `json:"force"`
+		// PropagationPolicy is Background (default), Foreground or Orphan.
+		PropagationPolicy string `json:"propagationPolicy"`
 	}
 	if err := decodeBody(r, &body, true); err != nil {
 		return err
+	}
+	switch body.PropagationPolicy {
+	case "", kube.PropagateBackground, kube.PropagateForeground, kube.PropagateOrphan:
+	default:
+		return badRequest("bad_request", "propagationPolicy must be Background, Foreground or Orphan")
+	}
+	if p := body.PropagationPolicy; p != "" && p != kube.PropagateBackground {
+		auditNote(r, "propagation="+p)
 	}
 	grace := body.GracePeriodSeconds
 	switch {
@@ -609,12 +628,12 @@ func (s *Server) deleteObject(w http.ResponseWriter, r *http.Request, c *kube.Cl
 	case grace != nil && (*grace < 0 || *grace > maxGrace):
 		return badRequest("bad_request", fmt.Sprintf("gracePeriodSeconds must be between 0 and %d", maxGrace))
 	}
-	if err := claimProposal(r, ai.Executed{Kind: ai.ActionDelete, GVR: t.gvr.String(), Namespace: t.ns, Name: t.name, Force: body.Force, GracePeriodSeconds: body.GracePeriodSeconds}); err != nil {
+	if err := claimProposal(r, ai.Executed{Kind: ai.ActionDelete, GVR: t.gvr.String(), Namespace: t.ns, Name: t.name, Force: body.Force, GracePeriodSeconds: body.GracePeriodSeconds, PropagationPolicy: body.PropagationPolicy}); err != nil {
 		return err
 	}
 	ctx, cancel := mutationContext(r)
 	defer cancel()
-	if err := c.Delete(ctx, t.gvr, t.ns, t.name, grace); err != nil {
+	if err := c.Delete(ctx, t.gvr, t.ns, t.name, grace, body.PropagationPolicy); err != nil {
 		return err
 	}
 	writeJSON(w, http.StatusOK, map[string]any{})

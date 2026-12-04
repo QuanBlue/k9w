@@ -22,6 +22,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"k8s.io/client-go/tools/clientcmd"
@@ -92,10 +93,16 @@ type Spec struct {
 	// Access is the access table; it replaces AllowedGroups, which is still read: the
 	// groups become entries with the role they had (MigrateAccess).
 	Access *[]AccessEntry
+	// Label and Color tell the cluster apart in the header (look.go); nil keeps them.
+	Label *string
+	Color *string
 	// Insecure allows an http:// server and, in a kubeconfig, a cluster with
 	// insecure-skip-tls-verify. Both send credentials where they can be
 	// read or forged on the way.
 	Insecure *bool
+	// KeepAdminRows refuses (ErrAdminRows) a change of the rows of the access
+	// table that grant cluster-admin rights: the caller is not in AdminGroup.
+	KeepAdminRows bool
 }
 
 // Credentials is a cluster's connection data. It is the secret part: it is
@@ -146,7 +153,31 @@ const (
 	maxKubeconfigBytes = 256 << 10
 	maxTokenBytes      = 16 << 10
 	maxDisplayName     = 64
+	// What one cluster record may add to the shared 1 MiB store.
+	maxCADataBytes     = 64 << 10
+	maxClientCertBytes = 32 << 10
+	maxClientKeyBytes  = 16 << 10
 )
+
+// checkSizes bounds the fields a request brings, from the request or from its
+// kubeconfig. Stored records are left as they are, so that one saved before the
+// limits still loads and can be edited.
+func checkSizes(spec Spec, c Credentials) error {
+	if spec.Kubeconfig == "" {
+		c = Credentials{CAData: spec.CAData, Token: spec.Token, ClientCert: spec.ClientCert, ClientKey: spec.ClientKey}
+	}
+	switch {
+	case len(c.CAData) > maxCADataBytes:
+		return invalid("caData", "larger than %d bytes", maxCADataBytes)
+	case len(c.Token) > maxTokenBytes:
+		return invalid("token", "larger than %d bytes", maxTokenBytes)
+	case len(c.ClientCert) > maxClientCertBytes:
+		return invalid("clientCert", "larger than %d bytes", maxClientCertBytes)
+	case len(c.ClientKey) > maxClientKeyBytes:
+		return invalid("clientKey", "larger than %d bytes", maxClientKeyBytes)
+	}
+	return nil
+}
 
 // resolve turns spec into credentials. base is the stored data of an update
 // (nil for an add).
@@ -203,8 +234,19 @@ func resolve(spec Spec, base *Credentials) (Credentials, error) {
 		}
 	}
 	c.Insecure = insecure
+	if err := checkSizes(spec, c); err != nil {
+		return c, err
+	}
 	if err := c.validate(); err != nil {
 		return c, err
+	}
+	// A new or edited server URL has no path (assessment 1, authz notes): client-go
+	// joins its paths to it, so https://host:6443/api/v1/namespaces/x/secrets? was
+	// accepted and only harmless by luck, and behind a path-routing proxy a path
+	// sends the requests somewhere else than the admin sees. Records stored
+	// before keep loading (store.go validates without this rule).
+	if u, err := url.Parse(c.Server); err == nil && u.Path != "" && u.Path != "/" {
+		return c, invalid("server", "must not have a path: give only the scheme, host and port, like https://host:6443")
 	}
 	return c, nil
 }
@@ -348,6 +390,9 @@ func cleanDisplayName(name, id string) (string, error) {
 		return "", invalid("displayName", "at most %d characters", maxDisplayName)
 	case strings.ContainsFunc(name, func(r rune) bool { return r < ' ' || r == 0x7f }):
 		return "", invalid("displayName", "must not contain control characters")
+	// Format characters (bidi overrides, zero-width) and line separators make a name read as another one.
+	case strings.ContainsFunc(name, func(r rune) bool { return unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp) }):
+		return "", invalid("displayName", "must not contain invisible or text-direction characters")
 	}
 	return name, nil
 }

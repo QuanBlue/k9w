@@ -1,6 +1,8 @@
 // Breadcrumb chips for the navigation stack: "pods › web-0 › logs".
 
+import { CANI_RES } from "./cani";
 import { BOOKMARKS_RES } from "./command";
+import { XRAY_RES } from "./names";
 import { parseRoute, type Loc, type Route } from "./router";
 
 export interface Crumb {
@@ -16,6 +18,8 @@ function routeOf(path: string): Route | null {
 
 function labels(r: Route, prev: Route | null): string[] {
   if (r.resource === BOOKMARKS_RES) return ["bookmarks"];
+  if (r.resource === XRAY_RES) return ["xray", r.name ?? ""];
+  if (r.resource === CANI_RES) return r.name === undefined ? [CANI_RES] : [CANI_RES, r.name];
   const res = r.resource.split(".")[0]!;
   if (r.name === undefined) return [res];
   // The admin console: "admin › audit", not an object with a view.
@@ -23,7 +27,8 @@ function labels(r: Route, prev: Route | null): string[] {
   let view = r.view === "logs" && r.previous ? "logs(previous)" : (r.view ?? "describe");
   // Helm release views: describe shows the notes, yaml the manifest.
   if (res === "helm") view = ({ describe: "notes", yaml: "manifest" } as Record<string, string>)[view] ?? view;
-  if ((r.view === "logs" || r.view === "shell") && r.container) {
+  if ((r.view === "logs" || r.view === "shell") && r.container === "*") view = "logs(all)";
+  else if ((r.view === "logs" || r.view === "shell") && r.container) {
     if (prev?.view === "containers" && prev.name === r.name) return [r.container, view];
     return [r.name, r.container, view];
   }

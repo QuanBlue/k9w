@@ -92,3 +92,22 @@ func TestHeaderCannotChooseCostlyDerivations(t *testing.T) {
 		t.Fatal("this build writes parameters its reader refuses")
 	}
 }
+
+// A new file refuses a passphrase of a few repeated characters; opening takes
+// any of the minimum length (state-6).
+func TestExportPassphraseIsNotTrivial(t *testing.T) {
+	for _, p := range []string{"aaaaaaaaaaaaaaaa", "                ", "abababababababab", "AaAaAaAaAaAaAaAaBbCc"[:16]} {
+		if _, err := NewExportPassphrase(p); !errors.Is(err, ErrTrivialPass) {
+			t.Errorf("%q accepted: %v", p, err)
+		}
+		if _, err := NewPassphrase(p); err != nil {
+			t.Errorf("%q cannot open a file: %v", p, err)
+		}
+	}
+	if _, err := NewExportPassphrase("correct horse battery staple"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewExportPassphrase("short"); !errors.Is(err, ErrWeakPass) {
+		t.Fatal(err)
+	}
+}

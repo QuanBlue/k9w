@@ -2,10 +2,11 @@
 // flash line, help. Views register a ViewHandle that drives key dispatch.
 
 import { createComputed, createEffect, createMemo, createSignal, ErrorBoundary, For, lazy, Match, on, onCleanup, onMount, Show, Suspense, Switch, untrack, type JSX } from "solid-js";
-import { ApiError, changePassword, errorText, featuresFor, getNamespaces, getResources, isAdmin, listClusters, logout, logoutAll, type ClusterInfo, type Me } from "./api";
+import { ApiError, changePassword, errorText, featuresFor, getCanI, getNamespaces, getResources, isAdmin, listClusters, logout, logoutAll, recentFailuresText, takeRecentFailures, type ClusterInfo, type Me } from "./api";
 import { DEFAULT_CLUSTER } from "./cluster";
 import { ChunkFailedDialog, chunkText, orElse } from "./components/ChunkFailed";
 import { lazyDialog, lazyView } from "./components/Lazy";
+import { CANI_RES, checkTarget, type CanIArgs } from "./cani";
 import { BOOKMARKS_RES, completions, parseCommand } from "./command";
 import { Header, hintsFrom, type Hint, type Usage } from "./components/Header";
 import { loadHistory, push, saveHistory } from "./components/pulse";
@@ -16,15 +17,17 @@ import { prefillAssistant } from "./ai/prefill";
 import { Prompt } from "./components/Prompt";
 import { crumbsFor } from "./crumbs";
 import { aggregatesLogs, drillsToPods, enterAction } from "./drill";
+import { xrayable } from "./nav";
 import { favourites, setNamespaceLimit, useNamespace } from "./favs";
 import { restrictedNamespaces } from "./access";
+import { wireNs } from "./views/env";
 import { finishStepUp } from "./auth/stepup";
 import { enterView, stepFromView } from "./panes";
 import { bindingFor, bindingsFor, isTypingTarget, type KeyCtx } from "./keys";
 import { isHelmRes } from "./helm";
 import { pressKey } from "./pressKey";
 import { FALLBACK, Registry, type ResourceInfo } from "./resources";
-import { ALL_NS, CLUSTER_NS, formatRoute, withoutListState, type Route, type Router } from "./router";
+import { ALL_CONTAINERS, ALL_NS, CLUSTER_NS, formatRoute, withoutListState, type Route, type Router } from "./router";
 import { parseTableFilter } from "./filter";
 import { autoPair, describeTheme, setTheme } from "./theme";
 import { themeById } from "./themes";
@@ -35,8 +38,8 @@ import { ContainersList, ResourceList } from "./views/TableView";
 import { EditView } from "./views/EditView";
 import { isRoleRes, RBAC_GROUP } from "./rbac";
 import { assistantOn } from "./ai/visibility";
-import { PULSES_RES } from "./names";
-import { isRestartable } from "./writes";
+import { PULSES_RES, XRAY_RES } from "./names";
+import { deniedActions, isRestartable } from "./writes";
 import { forgetLinks, PF_RES } from "./portforward";
 import { updateAvailable, UPDATE_TEXT } from "./version";
 import { adminRoute, adminSpec, type AdminSection } from "./admin";
@@ -44,12 +47,14 @@ import { Splitter } from "./components/Splitter";
 import { TextView, type TextKind } from "./views/TextView";
 import type { WsClient } from "./ws/client";
 import type { ViewContext } from "./ai/wire";
+import { visible } from "./text/visible";
 
 // Rarely used views and dialogs are chunks of their own (components/Lazy.tsx), so that the
 // first paint of a table never waits for them and they cost nothing until they are opened.
 const AdminView = lazyView(() => import("./views/AdminView").then((m) => ({ default: m.AdminView })), "Admin", "the admin console");
 const PulsesView = lazyView(() => import("./views/PulsesView").then((m) => ({ default: m.PulsesView })), "Pulses", "the Pulses dashboard");
 const HelmHistory = lazyView(() => import("./views/HelmHistory").then((m) => ({ default: m.HelmHistory })), "History", "the Helm release history");
+const XRayView = lazyView(() => import("./views/XRayView").then((m) => ({ default: m.XRayView })), "XRay", "the xray view");
 const RulesView = lazyView(() => import("./views/RulesView").then((m) => ({ default: m.RulesView })), "Rules", "the rules view");
 const ThemePicker = lazyDialog(
   () => import("./components/ThemePicker").then((m) => ({ default: m.ThemePicker })),
@@ -100,6 +105,7 @@ const KeysDialog = lazy(
     (p: { onClose: (changed: boolean) => void }) => <ChunkFailedDialog what="the API key dialog" onClose={() => p.onClose(false)} />,
   ),
 );
+const CanIView = lazyView(() => import("./views/CanIView"), "CanI", "the can-i view");
 // So is the list of port forwards (:pf), which only some servers offer.
 const PortForwardsView = lazy(orElse(() => import("./views/PortForwardsView"), PortForwardsMissing));
 function PortForwardsMissing(): JSX.Element {
@@ -111,6 +117,13 @@ const PasskeysDialog = lazy(
   orElse(
     () => import("./auth/passkeys/PasskeysDialog"),
     (p: { onClose: () => void }) => <ChunkFailedDialog what="the passkey dialog" onClose={p.onClose} />,
+  ),
+);
+// "My sessions" (:sessions): its own chunk too.
+const SessionsDialog = lazy(
+  orElse(
+    () => import("./auth/sessions/SessionsDialog"),
+    (p: { onClose: () => void }) => <ChunkFailedDialog what="the session list" onClose={p.onClose} />,
   ),
 );
 type AiMode = "off" | "panel" | "full";
@@ -148,10 +161,12 @@ type ViewSpec =
   | { kind: "helmhist"; res: ResourceInfo }
   | { kind: "rollout"; res: ResourceInfo }
   | { kind: "rules"; res: ResourceInfo }
+  | { kind: "xray"; res: ResourceInfo }
   | { kind: "admin"; section: AdminSection }
   | { kind: "pulses" }
   | { kind: "bookmarks" }
   | { kind: "portforwards" }
+  | { kind: "cani" }
   | { kind: "logs" }
   | { kind: "multilogs"; res: ResourceInfo }
   | { kind: "shell" };
@@ -177,6 +192,7 @@ export function App(props: AppProps): JSX.Element {
   const [pwOpen, setPwOpen] = createSignal(false);
   const [keysOpen, setKeysOpen] = createSignal(false);
   const [passkeysOpen, setPasskeysOpen] = createSignal(false);
+  const [sessionsOpen, setSessionsOpen] = createSignal(false);
   const [themeOpen, setThemeOpen] = createSignal(false);
   const [diagOpen, setDiagOpen] = createSignal(false);
   // The view being bookmarked (shift-b), as it was when the key was pressed.
@@ -239,8 +255,10 @@ export function App(props: AppProps): JSX.Element {
   });
 
   let flashTimer: ReturnType<typeof setTimeout> | undefined;
+  let flashAt = 0;
   function setFlash(text: string, level: FlashLevel = "info") {
     clearTimeout(flashTimer);
+    flashAt = Date.now();
     setFlashSig({ text, level });
     flashTimer = setTimeout(() => setFlashSig(null), FLASH_MS);
   }
@@ -279,6 +297,13 @@ export function App(props: AppProps): JSX.Element {
   /** The cluster this page shows. */
   const clusterNow = () => props.me.clusterId ?? DEFAULT_CLUSTER;
   const clusterInfo = () => clusters()?.find((c) => c.id === clusterNow());
+  // While it is unreachable, ask every few seconds, so the header recovers when it does.
+  createEffect(() => {
+    const status = clusterInfo()?.status;
+    if (!status || status === "ok" || status === "unknown") return;
+    const t = setInterval(() => void loadClusters(), 5_000);
+    onCleanup(() => clearInterval(t));
+  });
 
   /** Switches cluster: the URL changes, and the host rebuilds the app on the new one. */
   function switchCluster(id: string) {
@@ -294,12 +319,18 @@ export function App(props: AppProps): JSX.Element {
   onMount(async () => {
     void loadClusters(false);
     ws.start();
+    // Said before the first-visit hint, which keeps quiet while there is a message.
+    const unknown = router.takeUnknownPath();
+    if (unknown) setFlash(`k9w has no page "${visible(unknown).slice(0, 80)}": showing pods in default`, "warn");
     try {
       setReg(new Registry(await getResources()));
     } catch (e) {
       setReg(new Registry(FALLBACK));
       setFlash(`API discovery failed, only pods and namespaces are available: ${errorText(e)}`, "err");
     }
+    // Failed sign-ins since the last one: the owner should know.
+    const recent = takeRecentFailures();
+    if (recent) setFlash(recentFailuresText(recent), "warn");
     // A first visit gets one pointer to the guide.
     try {
       if (!flash() && !localStorage.getItem(GUIDE_SEEN)) {
@@ -311,10 +342,25 @@ export function App(props: AppProps): JSX.Element {
     }
   });
 
+  // A namespace is looked up before it joins the quick keys, so a typo in an address does not, and its
+  // empty lists can say that it is not there. When the list cannot be read, nothing is claimed.
+  const [missingNs, setMissingNs] = createSignal<string | undefined>();
+  let known: Promise<readonly string[] | null> | undefined;
+  // A namespace-scoped user gets its own namespaces only: that list cannot say what exists.
+  const readNamespaces = () => (known = restrictedNamespaces(props.me.access) ? Promise.resolve(null) : getNamespaces().catch(() => null));
+  async function noteNamespace(ns: string) {
+    let list = await (known ?? readNamespaces());
+    // Made since the list was read.
+    if (list && !list.includes(ns)) list = await readNamespaces();
+    const absent = !!list && !list.includes(ns);
+    if (untrack(route).ns === ns) setMissingNs(absent ? ns : undefined);
+    if (!absent) useNamespace(ns);
+  }
   createEffect(
     on(route, (r) => {
       if (r.ns !== CLUSTER_NS) setLastNs(r.ns);
-      if (r.ns !== CLUSTER_NS && r.ns !== ALL_NS) useNamespace(r.ns);
+      if (r.ns !== untrack(missingNs)) setMissingNs(undefined);
+      if (r.ns !== CLUSTER_NS && r.ns !== ALL_NS) void noteNamespace(r.ns);
     }),
   );
 
@@ -343,6 +389,22 @@ export function App(props: AppProps): JSX.Element {
         return { kind: "loading" };
       }
       return { kind: "pulses" };
+    }
+    // Nor is the xray of a whole resource: /ns/<namespace>/k9w-xray/<resource>.
+    if (r.resource === XRAY_RES) {
+      const res = r.name === undefined || r.view ? undefined : rg.byUrlName(r.name);
+      if (!res || !xrayable(res) || r.ns === CLUSTER_NS) return { kind: "error", message: "open an xray with :xray <resource> [namespace]" };
+      return { kind: "xray", res };
+    }
+    // Nor is can-i: /ns/<namespace>/can-i[/<account>].
+    if (r.resource === CANI_RES) {
+      if (r.view) return { kind: "error", message: "can-i has no object views; open it with :can-i" };
+      if (r.ns === CLUSTER_NS || r.ns === ALL_NS) {
+        const ns = untrack(lastNs);
+        queueMicrotask(() => router.navigate({ ...r, ns: ns === ALL_NS ? "default" : ns }, { replace: true }));
+        return { kind: "loading" };
+      }
+      return { kind: "cani" };
     }
     // Nor are the person's port forwards: /ns/_/portforwards.
     if (r.resource === PF_RES && forwardsOn()) {
@@ -385,7 +447,7 @@ export function App(props: AppProps): JSX.Element {
     }
     if (!v) {
       const a = enterAction(hit);
-      queueMicrotask(() => router.navigate({ ...r, view: a === "containers" ? "containers" : a === "pods" ? "pods" : a === "rules" ? "rules" : "describe" }, { replace: true }));
+      queueMicrotask(() => router.navigate({ ...r, view: a === "containers" || a === "pods" || a === "rules" || a === "jobs" ? a : "describe" }, { replace: true }));
       return { kind: "loading" };
     }
     switch (v) {
@@ -394,10 +456,14 @@ export function App(props: AppProps): JSX.Element {
         return { kind: "text", res: hit, text: v };
       case "pods":
         return drillsToPods(hit) ? { kind: "drill", res: hit } : { kind: "error", message: `${hit.resource} do not drill down to pods` };
+      case "jobs":
+        return enterAction(hit) === "jobs" ? { kind: "drill", res: hit } : { kind: "error", message: `${hit.resource} have no jobs` };
+      case "xray":
+        return xrayable(hit) ? { kind: "xray", res: hit } : { kind: "error", message: `no xray for ${hit.resource}` };
       case "containers":
         return isPod ? { kind: "containers" } : { kind: "error", message: "containers exist only for pods" };
       case "logs":
-        if (isPod) return { kind: "logs" };
+        if (isPod) return r.container === ALL_CONTAINERS ? { kind: "multilogs", res: hit } : { kind: "logs" };
         return aggregatesLogs(hit) ? { kind: "multilogs", res: hit } : { kind: "error", message: "logs exist only for pods, workloads and services" };
       case "shell":
         return isPod ? { kind: "shell" } : { kind: "error", message: "a shell exists only for pods" };
@@ -433,6 +499,7 @@ export function App(props: AppProps): JSX.Element {
     rememberCursor: (path, ns, name) => cursors.set(path, { ns, name }),
     recallCursor: (path) => cursors.get(path),
     usageHistory,
+    missingNs,
   };
 
   /** Esc at the top of the stack (a view opened with :, 0-9 or a link) has nowhere to go. */
@@ -467,6 +534,20 @@ export function App(props: AppProps): JSX.Element {
   }
   // A jump from the full-screen view needs the view to be visible: dock the panel.
   createEffect(on(route, () => aiMode() === "full" && setAiMode("panel"), { defer: true }));
+  // A status line message belongs to the view it was said in: another view drops it, unless it
+  // was said just now (a write that goes back as it reports).
+  const viewKey = createMemo(() => [route().ns, route().resource, route().name, route().view].join("/"));
+  createEffect(
+    on(
+      viewKey,
+      () => {
+        if (Date.now() - flashAt <= 500) return;
+        clearTimeout(flashTimer);
+        setFlashSig(null);
+      },
+      { defer: true },
+    ),
+  );
 
   /** What the context chip sends: where the person is, and the row under the cursor. */
   const aiContext = createMemo<ViewContext | null>(() => {
@@ -498,11 +579,39 @@ export function App(props: AppProps): JSX.Element {
     props.onLoggedOut();
   }
 
+  /** ":can-i": the rules view, or the answer to one question in the status line. */
+  async function canI(c: CanIArgs, rg: NonNullable<ReturnType<typeof reg>>) {
+    const current = lastNs() === ALL_NS ? "default" : lastNs();
+    if (!c.check) {
+      router.navigate({ ns: c.ns ?? current, resource: CANI_RES, ...(c.as ? { name: c.as } : {}) });
+      return;
+    }
+    const target = checkTarget(c.check.resource, (n) => {
+      const x = rg.resolve(n);
+      return x && "ok" in x ? x.ok : undefined;
+    });
+    const ns = c.ns ?? current;
+    const what = `${c.as ?? "you"}: ${c.check.verb} ${c.check.resource}${c.check.name ? ` ${c.check.name}` : ""} ${ns ? `in ${ns}` : "in all namespaces"}`;
+    try {
+      const a = await getCanI({ namespace: ns, verb: c.check.verb, ...target, name: c.check.name, user: c.as });
+      setFlash(`${a.allowed ? "yes" : "no"} - ${what}${a.reason ? ` (${a.reason})` : ""}`, a.allowed ? undefined : "warn");
+    } catch (e) {
+      setFlash(`cannot check ${what}: ${errorText(e)}`, "err");
+    }
+  }
+
   function switchNs(ns: string) {
     const r = route();
+    if (r.resource === CANI_RES) {
+      if (ns === "") return setFlash("rules are listed for one namespace", "warn");
+      router.navigate({ ns, resource: CANI_RES, ...(r.name ? { name: r.name } : {}) });
+      return;
+    }
     const rg = reg();
     const cur = rg?.byUrlName(r.resource);
     const target = r.resource === PULSES_RES ? PULSES_RES : cur && cur.namespaced && r.name === undefined ? cur.urlName : "pods";
+    // The xray of a whole resource stays one, in the new namespace.
+    if (r.resource === XRAY_RES) return router.navigate({ ns: ns === "" ? ALL_NS : ns, resource: XRAY_RES, name: r.name });
     router.navigate({ ns: ns === "" ? ALL_NS : ns, resource: target });
   }
 
@@ -557,8 +666,17 @@ export function App(props: AppProps): JSX.Element {
       case "bookmarks":
         router.navigate({ ns: CLUSTER_NS, resource: BOOKMARKS_RES });
         return;
+      case "xray": {
+        const ns = c.ns === undefined ? lastNs() : c.ns === "" ? ALL_NS : c.ns;
+        if (!c.res.namespaced) return;
+        router.navigate({ ns, resource: XRAY_RES, name: c.res.urlName });
+        return;
+      }
       case "pulses":
         router.navigate({ ns: c.ns === undefined ? lastNs() : c.ns === "" ? ALL_NS : c.ns, resource: PULSES_RES });
+        return;
+      case "cani":
+        void canI(c, rg);
         return;
       case "portforwards":
         router.navigate({ ns: CLUSTER_NS, resource: PF_RES });
@@ -571,7 +689,7 @@ export function App(props: AppProps): JSX.Element {
         return;
       case "admin":
         if (!isAdmin(props.me)) {
-          setFlash(props.me.mode === "local" ? "the admin console is for members of k9w:admin" : "dev mode has no accounts, audit log or settings to manage", "warn");
+          setFlash(props.me.mode === "local" ? "the admin console is for members of k9w:admin or k9w:app-admin" : "dev mode has no accounts, audit log or settings to manage", "warn");
           return;
         }
         // Inside the console a section change replaces the entry, so Esc still leaves the console.
@@ -597,6 +715,13 @@ export function App(props: AppProps): JSX.Element {
           return;
         }
         setPasskeysOpen(true);
+        return;
+      case "sessions":
+        if (props.me.mode !== "local") {
+          setFlash("dev mode has no login, so there are no sessions", "warn");
+          return;
+        }
+        setSessionsOpen(true);
         return;
       case "quit":
         setFlash("k9w runs in a browser tab: close the tab to quit (use :logout to sign out)", "warn");
@@ -751,7 +876,8 @@ export function App(props: AppProps): JSX.Element {
     const cur = route().ns;
     return favourites().map((ns, i) => ({ key: String(i), label: ns === "" ? "all" : ns, num: true, press: String(i), active: (ns === "" ? ALL_NS : ns) === cur }));
   });
-  const hints = createMemo(() => hintsFrom(bindingsFor(ctxs()), active()?.labels, active()?.hidden));
+  const denied = createMemo(() => deniedActions(props.me.access, wireNs(route().ns)));
+  const hints = createMemo(() => hintsFrom(bindingsFor(ctxs()), active()?.labels, [...(active()?.hidden ?? []), ...denied()]));
 
   const connText = () => {
     const s = ws.state();
@@ -763,6 +889,20 @@ export function App(props: AppProps): JSX.Element {
   return (
     <EnvCtx.Provider value={env}>
       <div class="app" classList={{ full: fullScreen() }}>
+        {/* The first Tab stop: past the header, to the table or text of the view. */}
+        <button
+          type="button"
+          class="skip-link"
+          on:keydown={(e: KeyboardEvent) => {
+            if (e.key !== "Enter" && e.key !== " ") return;
+            e.preventDefault();
+            e.stopPropagation();
+            focusView();
+          }}
+          onClick={focusView}
+        >
+          Skip to the view
+        </button>
         <Header me={env.me} cluster={clusterInfo()} onCluster={() => runCommand("ctx")} usage={usage()} usageHistory={usageHistory()} diag={diag.report()} diagFailed={diag.failed()} onDiag={openDiag} nsHints={active()?.numHints ?? nsHints()} hints={hints()} onLogout={() => doLogout(false)} onPasskeys={() => runCommand("passkeys")} onPress={press} />
         <Show when={prompt()} keyed>
           {(kind) => (
@@ -848,8 +988,14 @@ export function App(props: AppProps): JSX.Element {
                   </Suspense>
                 )}
               </Match>
+              <Match when={spec().kind === "xray" && (spec() as { res: ResourceInfo }).res}>
+                {(res) => <XRayView route={untrack(route)} res={res()} />}
+              </Match>
               <Match when={spec().kind === "rules" && (spec() as { res: ResourceInfo }).res}>
                 {(res) => <RulesView route={untrack(route)} res={res()} />}
+              </Match>
+              <Match when={spec().kind === "cani"}>
+                <CanIView route={untrack(route)} />
               </Match>
               <Match when={spec().kind === "portforwards"}>
                 <Suspense
@@ -1031,6 +1177,11 @@ export function App(props: AppProps): JSX.Element {
             <PasskeysDialog onClose={() => setPasskeysOpen(false)} />
           </Suspense>
         </Show>
+        <Show when={sessionsOpen()}>
+          <Suspense>
+            <SessionsDialog onClose={() => setSessionsOpen(false)} />
+          </Suspense>
+        </Show>
         <Show when={themeOpen()}>
           <ThemePicker
             onClose={(kept) => {
@@ -1061,6 +1212,8 @@ export function App(props: AppProps): JSX.Element {
             bindings={bindingsFor(ctxs())}
             labels={active()?.labels}
             hidden={active()?.hidden}
+            denied={denied()}
+            commands={{ ai: aiOn(), portForward: !!props.me.features.portForward, admin: isAdmin(props.me) }}
             onGuide={() => {
               setHelpOpen(false);
               setGuideOpen(true);

@@ -46,10 +46,11 @@ func (c *clustersAPI) mount(adm *http.ServeMux) {
 	adm.Handle("DELETE /api/admin/clusters/{id}", c.svc.AdminOnly(true, c.remove))
 	// The admin says the RBAC manifest of the cluster, as it is now, was applied.
 	adm.Handle("POST /api/admin/clusters/{id}/rbac-applied", c.svc.AdminOnly(true, c.rbacApplied))
-	adm.Handle("POST /api/admin/clusters/test", c.svc.AdminActionBody(maxClusterBody, c.testNew))
-	// A test of a stored cluster uses its stored credential, so like the update
-	// it needs the step-up; a test of a cluster that is not saved yet carries its
-	// own credential and does not.
+	// Every test makes k9w connect to an address the admin chose, so like an add
+	// it needs the step-up (authz-8 of assessment 1: a stolen admin cookie without
+	// it could map the internal network); a test of a stored cluster also uses
+	// its stored credential.
+	adm.Handle("POST /api/admin/clusters/test", c.svc.AdminOnlyBody(maxClusterBody, c.testNew))
 	adm.Handle("POST /api/admin/clusters/{id}/test", c.svc.AdminOnlyBody(maxClusterBody, c.testStored))
 	// The RBAC manifest to apply to the cluster k9w is going to serve: one that
 	// does not exist yet (the Add dialog), or a stored one.
@@ -72,6 +73,19 @@ func (c *clustersAPI) throttle(sess auth.Session) error {
 	return &auth.Error{
 		Status: http.StatusTooManyRequests, Code: "rate_limited", RetryAfter: wait,
 		Message: "too many connection attempts to clusters (" + strconv.Itoa(netLimitPerMinute) + " a minute per administrator); try again in " + strconv.Itoa(secs) + " s",
+	}
+}
+
+// refund gives the slot back when the call was refused by validation before
+// anything was looked up or connected to. A refusal about the server field is
+// counted: it can follow a name lookup or a connection.
+func (c *clustersAPI) refund(sess auth.Session, err error) {
+	if c.limit == nil {
+		return
+	}
+	var inv *clusters.InvalidError
+	if errors.As(err, &inv) && inv.Field != "server" || errors.Is(err, clusters.ErrUnknown) || errors.Is(err, clusters.ErrNoStore) {
+		c.limit.refund(sess.Username)
 	}
 }
 
@@ -101,6 +115,8 @@ type clusterBody struct {
 	AllowedGroups *[]string `json:"allowedGroups"`
 	// Access is the access table (clusters.AccessEntry); it replaces allowedGroups.
 	Access   *[]clusters.AccessEntry `json:"access"`
+	Label    *string                 `json:"label"`
+	Color    *string                 `json:"color"`
 	Insecure *bool                   `json:"insecure"`
 	Force    bool                    `json:"force"`
 }
@@ -112,7 +128,7 @@ func (b clusterBody) spec(id string) clusters.Spec {
 	return clusters.Spec{
 		ID: id, DisplayName: b.DisplayName, Kubeconfig: b.Kubeconfig, Context: b.Context, Server: b.Server,
 		CAData: b.CAData, Token: b.Token, ClientCert: b.ClientCert, ClientKey: b.ClientKey,
-		AllowedGroups: b.AllowedGroups, Access: b.Access, Insecure: b.Insecure,
+		AllowedGroups: b.AllowedGroups, Access: b.Access, Label: b.Label, Color: b.Color, Insecure: b.Insecure,
 	}
 }
 
@@ -121,6 +137,10 @@ func (c *clustersAPI) decode(r *http.Request) (clusterBody, error) {
 	return b, decodeBody(r, &b)
 }
 
+// errAdminRows answers clusters.ErrAdminRows.
+var errAdminRows = &auth.Error{Status: http.StatusForbidden, Code: auth.ErrClusterAdminRequired.Code,
+	Message: "only members of " + auth.AdminGroup + " can add, change or remove an access row that grants cluster-admin rights (admin or editor on all namespaces or kube-system, or a custom group)"}
+
 // clusterError maps the errors of internal/clusters to API errors. Their
 // messages name a field and never carry a credential; anything else is
 // logged and answered without detail.
@@ -128,6 +148,8 @@ func (c *clustersAPI) clusterError(err error) *auth.Error {
 	var inv *clusters.InvalidError
 	var unr *clusters.UnreachableError
 	switch {
+	case errors.Is(err, clusters.ErrAdminRows):
+		return errAdminRows
 	case errors.As(err, &inv):
 		return &auth.Error{Status: http.StatusBadRequest, Code: "invalid_cluster", Message: inv.Error()}
 	case errors.As(err, &unr):
@@ -142,6 +164,8 @@ func (c *clustersAPI) clusterError(err error) *auth.Error {
 			msg += ": " + c.problem
 		}
 		return &auth.Error{Status: http.StatusNotImplemented, Code: "clusters_unavailable", Message: msg}
+	case errors.Is(err, store.ErrFull):
+		return &auth.Error{Status: http.StatusInsufficientStorage, Code: "state_full", Message: "the clusters store is full (Secret k9w-clusters holds 1 MiB): remove clusters that are not used"}
 	case errors.Is(err, store.ErrConflict):
 		return &auth.Error{Status: http.StatusConflict, Code: "store_conflict", Message: "the clusters were changed at the same time; try again"}
 	}
@@ -154,6 +178,9 @@ func (c *clustersAPI) record(r *http.Request, sess auth.Session, action audit.Ac
 	if err != nil {
 		o = audit.Failure
 		detail = ""
+	}
+	if errors.Is(err, clusters.ErrAdminRows) {
+		o, detail = audit.Denied, "reason="+errAdminRows.Code
 	}
 	c.audit.Record(audit.Event{
 		Time: c.now(), User: sess.Username, SourceIP: c.svc.ClientIP(r), Action: action,
@@ -185,9 +212,15 @@ func (c *clustersAPI) add(w http.ResponseWriter, r *http.Request, sess auth.Sess
 	}
 	b, err := c.decode(r)
 	if err != nil {
+		if c.limit != nil {
+			c.limit.refund(sess.Username)
+		}
 		return err
 	}
-	a, err := c.reg.Add(actor(r, sess), b.spec(""), b.Force)
+	spec := b.spec("")
+	spec.KeepAdminRows = !auth.IsClusterAdmin(sess)
+	a, err := c.reg.Add(actor(r, sess), spec, b.Force)
+	c.refund(sess, err)
 	c.record(r, sess, audit.ClusterAdd, auditID(b.ID), err, detailOf(a, b.Force))
 	if err != nil {
 		return c.fail(w, err)
@@ -202,8 +235,9 @@ func (c *clustersAPI) update(w http.ResponseWriter, r *http.Request, sess auth.S
 	if err != nil {
 		return err
 	}
-	// Saving a cluster connects to it, except a change of the access table alone.
-	if !b.accessOnly() {
+	// Saving a cluster connects to it, except a change of the access table or of the
+	// label and colour alone.
+	if !b.accessOnly() && !b.lookOnly() {
 		if err := c.throttle(sess); err != nil {
 			return err
 		}
@@ -211,8 +245,20 @@ func (c *clustersAPI) update(w http.ResponseWriter, r *http.Request, sess auth.S
 	if b.ID != "" && b.ID != id {
 		return &auth.Error{Status: http.StatusBadRequest, Code: "invalid_cluster", Message: "id: the id of a cluster cannot be changed"}
 	}
-	a, err := c.reg.Update(actor(r, sess), id, b.spec(id), b.Force)
+	var a clusters.AdminInfo
+	if b.lookOnly() {
+		a, err = c.reg.SetLook(actor(r, sess), id, b.spec(id))
+	} else {
+		spec := b.spec(id)
+		spec.KeepAdminRows = !auth.IsClusterAdmin(sess)
+		a, err = c.reg.Update(actor(r, sess), id, spec, b.Force)
+		if !b.accessOnly() {
+			c.refund(sess, err)
+		}
+	}
 	switch {
+	case b.lookOnly():
+		c.record(r, sess, audit.ClusterUpdate, auditName(id), err, "look label="+strconv.FormatBool(a.Label != "")+" color="+a.Color)
 	case b.accessOnly():
 		c.record(r, sess, audit.ClusterAccessUpdate, auditName(id), err, accessDetail(a.Access))
 	case b.Access != nil || b.AllowedGroups != nil:
@@ -230,7 +276,11 @@ func (c *clustersAPI) update(w http.ResponseWriter, r *http.Request, sess auth.S
 
 func (c *clustersAPI) remove(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
 	id := r.PathValue("id")
-	err := c.reg.Remove(r.Context(), id)
+	remove := c.reg.Remove
+	if !auth.IsClusterAdmin(sess) {
+		remove = c.reg.RemoveKeepingAdminRows
+	}
+	err := remove(r.Context(), id)
 	c.record(r, sess, audit.ClusterRemove, auditID(id), err, "")
 	if err != nil {
 		return c.clusterError(err)
@@ -281,6 +331,7 @@ func (c *clustersAPI) testStored(w http.ResponseWriter, r *http.Request, sess au
 // credentials are not logged.
 func (c *clustersAPI) test(w http.ResponseWriter, r *http.Request, sess auth.Session, id string, b clusterBody) error {
 	res, err := c.reg.Test(actor(r, sess), id, b.spec(id))
+	c.refund(sess, err)
 	if err == nil && !res.OK {
 		c.record(r, sess, audit.ClusterTest, auditID(id), errors.New("test failed"), "")
 	} else {
@@ -396,7 +447,12 @@ func (b clusterBody) connects() bool {
 
 // accessOnly reports whether the request changes the access table and nothing else.
 func (b clusterBody) accessOnly() bool {
-	return (b.Access != nil || b.AllowedGroups != nil) && !b.connects() && b.DisplayName == ""
+	return (b.Access != nil || b.AllowedGroups != nil) && !b.connects() && b.DisplayName == "" && b.Label == nil && b.Color == nil
+}
+
+// lookOnly reports whether the request changes the label and colour and nothing else.
+func (b clusterBody) lookOnly() bool {
+	return (b.Label != nil || b.Color != nil) && !b.connects() && b.DisplayName == "" && b.Access == nil && b.AllowedGroups == nil
 }
 
 // auditName is a cluster id for the audit log, "default" included.
@@ -429,7 +485,9 @@ func accessDetail(t []clusters.AccessEntry) string {
 	d := "entries=" + strconv.Itoa(len(t)) + " roles=" + strings.Join(parts, ",") + " ns=" + strconv.Itoa(len(nss))
 	for _, e := range t {
 		where := "all"
-		if len(e.Namespaces) > 0 {
+		if e.None {
+			where = "none"
+		} else if len(e.Namespaces) > 0 {
 			where = strings.Join(e.Namespaces, ",")
 		}
 		item := " " + e.Subject + ":" + auditSafe(e.Name) + "=" + e.Role + "/" + where

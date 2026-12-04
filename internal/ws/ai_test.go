@@ -142,6 +142,24 @@ func TestAIFramesAndTextOrder(t *testing.T) {
 	}
 }
 
+// The next turn may start as soon as the browser has read "done", even when the
+// finished one has not returned yet.
+func TestAINextTurnRightAfterDone(t *testing.T) {
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	a := &fakeAssistant{turn: func(_ context.Context, _ kube.Identity, _ netip.Addr, _ json.RawMessage, emit func(ai.Event) bool) {
+		emit(ai.Event{Ev: ai.EvDone, End: ai.EndAnswer})
+		<-release
+	}}
+	c := aiServer(t, a)
+	for _, id := range []string{"q1", "q2", "q2"} {
+		write(t, c, `{"op":"ai","id":"`+id+`","ai":{"kind":"ask"}}`)
+		if f := readAI(t, c); f.ID != id || f.Ev != "done" {
+			t.Fatalf("turn %s: %+v", id, f)
+		}
+	}
+}
+
 func TestAITextFlushesWithoutFollowingEvent(t *testing.T) {
 	release := make(chan struct{})
 	a := &fakeAssistant{turn: func(ctx context.Context, _ kube.Identity, _ netip.Addr, _ json.RawMessage, emit func(ai.Event) bool) {

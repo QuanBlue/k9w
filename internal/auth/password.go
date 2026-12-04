@@ -1,7 +1,6 @@
 package auth
 
 import (
-	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
@@ -10,8 +9,6 @@ import (
 	"runtime/debug"
 	"strconv"
 	"strings"
-	"sync/atomic"
-	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -52,9 +49,11 @@ var (
 	errBadHash         = errors.New("auth: malformed password hash")
 )
 
-// CheckPasswordPolicy enforces the length policy and rejects control
-// characters (usually a pasted newline or terminal escape).
-func CheckPasswordPolicy(pw string) error {
+// CheckPasswordPolicy enforces the policy for a new password of username (which
+// may be empty): the length, no control characters (usually a pasted newline or
+// terminal escape), not the username, and not a common or trivial password
+// (weakpassword.go).
+func CheckPasswordPolicy(username, pw string) error {
 	if !utf8.ValidString(pw) {
 		return errPasswordInvalid
 	}
@@ -69,7 +68,7 @@ func CheckPasswordPolicy(pw string) error {
 			return errPasswordInvalid
 		}
 	}
-	return nil
+	return weakPassword(username, pw)
 }
 
 func (p PasswordParams) orDefault() PasswordParams {
@@ -153,48 +152,11 @@ func verifyPassword(encoded, pw string) (bool, PasswordParams, error) {
 // collect frees an argon2 work area (memory KiB) and returns it to the OS at
 // once. Otherwise the next run's 64 MiB allocation can become resident
 // before the previous one is released: two are resident (about 150 MB
-// measured, GOMEMLIMIT or not), which a 128 MiB container does not survive.
+// measured, GOMEMLIMIT or not), which the chart's 192 MiB limit does not
+// survive next to the rest of the process. How many hashes may run at once
+// follows from the memory limit (hashSlots in hashqueue.go).
 func collect(memory uint32) {
 	if memory >= 8<<10 {
 		debug.FreeOSMemory()
-	}
-}
-
-// hashLimiter bounds concurrent argon2 runs. Each run allocates the full
-// memory parameter (64 MiB by default) and the pod limit is 128 MiB, so by
-// default one runs at a time and a few more may wait briefly. Beyond that the
-// caller answers 429 rather than queueing without bound.
-type hashLimiter struct {
-	slots   chan struct{}
-	waiting atomic.Int32
-	maxWait int32
-	timeout time.Duration
-}
-
-var errHashBusy = errors.New("auth: password hashing at capacity")
-
-func newHashLimiter(concurrent, queue int, timeout time.Duration) *hashLimiter {
-	return &hashLimiter{slots: make(chan struct{}, concurrent), maxWait: int32(queue), timeout: timeout}
-}
-
-func (h *hashLimiter) acquire(ctx context.Context) (func(), error) {
-	release := func() { <-h.slots }
-	select {
-	case h.slots <- struct{}{}:
-		return release, nil
-	default:
-	}
-	if h.waiting.Add(1) > h.maxWait {
-		h.waiting.Add(-1)
-		return nil, errHashBusy
-	}
-	defer h.waiting.Add(-1)
-	ctx, cancel := context.WithTimeout(ctx, h.timeout)
-	defer cancel()
-	select {
-	case h.slots <- struct{}{}:
-		return release, nil
-	case <-ctx.Done():
-		return nil, errHashBusy
 	}
 }

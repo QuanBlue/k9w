@@ -1,9 +1,8 @@
 package auth
 
 import (
-	"crypto/rand"
 	"errors"
-	"math/big"
+	"github.com/QuanBlue/k9w/internal/kube"
 	"mime"
 	"net/http"
 	"slices"
@@ -14,9 +13,14 @@ import (
 	"github.com/QuanBlue/k9w/internal/store"
 )
 
-// AdminGroup is the group whose members manage the accounts in the UI
-// (/api/admin/). The same group is bound to cluster-admin by default.
-const AdminGroup = "k9w:admin"
+// AdminGroup and AppAdminGroup are the groups whose members administer k9w
+// (/api/admin/: accounts, settings, clusters, backups). k9w:admin is also admin
+// on every cluster whose access table does not say otherwise; k9w:app-admin
+// gets its cluster rights from the access tables only (kube.IsAppAdmin).
+const (
+	AdminGroup    = kube.AdminGroup
+	AppAdminGroup = kube.AppAdminGroup
+)
 
 // AdminStepUpWindow is how recent the two-factor verification must be for an account
 // change: shorter than the general StepUpWindow, since these changes hand out
@@ -25,11 +29,14 @@ const AdminStepUpWindow = 5 * time.Minute
 
 // Errors of the admin API.
 var (
-	ErrAdminRequired   = &Error{Status: http.StatusForbidden, Code: "admin_required", Message: "only members of " + AdminGroup + " can manage accounts"}
+	ErrAdminRequired   = &Error{Status: http.StatusForbidden, Code: "admin_required", Message: "only members of " + AdminGroup + " or " + AppAdminGroup + " can manage accounts"}
 	errUserNotFound    = &Error{Status: http.StatusNotFound, Code: "user_not_found", Message: "no such user"}
 	errUserExists      = &Error{Status: http.StatusConflict, Code: "user_exists", Message: "a user with this name already exists"}
 	errSelfChange      = &Error{Status: http.StatusConflict, Code: "self_change", Message: "you cannot change your own account here; ask another admin"}
 	errNothingToChange = &Error{Status: http.StatusBadRequest, Code: "bad_request", Message: "nothing to change"}
+	// ErrClusterAdminRequired refuses an account change that only a member of
+	// AdminGroup may make (see guardAccount).
+	ErrClusterAdminRequired = &Error{Status: http.StatusForbidden, Code: "cluster_admin_required", Message: "only members of " + AdminGroup + " can change an account that has, or would get, cluster-admin rights"}
 )
 
 func invalid(code, msg string) *Error {
@@ -42,13 +49,21 @@ type AdminUser struct {
 	Groups   []string `json:"groups"`
 	TOTP     bool     `json:"totp"`
 	// Passkeys is how many passkeys the account has registered.
-	Passkeys      int  `json:"passkeys"`
-	RecoveryCodes int  `json:"recoveryCodes"`
-	Disabled      bool `json:"disabled"`
+	Passkeys int `json:"passkeys"`
+	// SuspectPasskeys is how many are refused because they may have been copied.
+	SuspectPasskeys int  `json:"suspectPasskeys,omitempty"`
+	RecoveryCodes   int  `json:"recoveryCodes"`
+	Disabled        bool `json:"disabled"`
 	// MustChangePassword: the account still has the temporary password.
 	MustChangePassword bool `json:"mustChangePassword,omitempty"`
+	// LinkExpiresAt: the account has no password yet, only a one-time
+	// enrollment link that works until then (it may have passed).
+	LinkExpiresAt *time.Time `json:"linkExpiresAt,omitempty"`
 	// Self marks the caller's own account, which the API does not change.
 	Self bool `json:"self,omitempty"`
+	// Locked: the account has cluster-admin rights and the caller is not in
+	// AdminGroup, so every change of it is refused (only in the list).
+	Locked bool `json:"locked,omitempty"`
 }
 
 func adminUser(u store.User, self string) AdminUser {
@@ -56,7 +71,12 @@ func adminUser(u store.User, self string) AdminUser {
 	if g == nil {
 		g = []string{}
 	}
-	return AdminUser{Username: u.Username, Groups: g, TOTP: u.TOTP.Enabled, Passkeys: len(u.Passkeys), RecoveryCodes: len(u.RecoveryCodeHashes), Disabled: u.Disabled, MustChangePassword: u.MustChangePassword, Self: u.Username == self}
+	var link *time.Time
+	if u.Enroll != nil {
+		t := u.Enroll.Expires
+		link = &t
+	}
+	return AdminUser{LinkExpiresAt: link, Username: u.Username, Groups: g, TOTP: u.TOTP.Enabled, Passkeys: len(u.Passkeys), RecoveryCodes: len(u.RecoveryCodeHashes), Disabled: u.Disabled, MustChangePassword: u.MustChangePassword, Self: u.Username == self}
 }
 
 // AdminHandler serves the account administration API. Mount it at
@@ -64,18 +84,24 @@ func adminUser(u store.User, self string) AdminUser {
 // need the Origin, the CSRF token and a two-factor step-up within AdminStepUpWindow.
 //
 //	GET    /api/admin/users                        accounts and the group allowlist
-//	POST   /api/admin/users                        {username, groups, password?} -> user and, if generated, a one-time password
+//	POST   /api/admin/users                        {username, groups} -> user and a one-time enrollment link
 //	PATCH  /api/admin/users/{name}                 {groups?, disabled?}
 //	DELETE /api/admin/users/{name}
-//	POST   /api/admin/users/{name}/reset-password  {password?} -> a one-time password if generated
+//	POST   /api/admin/users/{name}/reset-password  -> a one-time link to choose a new password
 //	POST   /api/admin/users/{name}/reset-2fa
 //	POST   /api/admin/users/{name}/revoke-sessions
+//	POST   /api/admin/users/{name}/unlock           clear the sign-in waits of the name
+//	GET    /api/admin/signin                       accounts that wait to sign in, the untrusted-proxy warning
 //
 // An admin cannot change their own account here, which also means the caller,
 // an enabled admin, always remains: no change can leave the server without one.
+// An account with cluster-admin rights can be created or changed only by a
+// member of AdminGroup (guardAccount), so a k9w:app-admin can remove neither
+// those rights nor their last holder.
 func (s *Service) AdminHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /api/admin/users", s.admin(false, s.adminList))
+	mux.Handle("GET /api/admin/signin", s.admin(false, s.adminSignIn))
 	mux.Handle("POST /api/admin/users", s.admin(true, s.adminCreate))
 	mux.Handle("PATCH /api/admin/users/{name}", s.admin(true, s.adminPatch))
 	mux.Handle("DELETE /api/admin/users/{name}", s.admin(true, s.adminDelete))
@@ -148,7 +174,7 @@ func (s *Service) adminCheck(w http.ResponseWriter, r *http.Request, m adminMode
 	if err != nil {
 		return err
 	}
-	if !slices.Contains(sess.Groups, AdminGroup) {
+	if !kube.IsAppAdmin(sess.Groups) {
 		if m.write {
 			s.audit.Record(audit.Event{Time: s.now(), User: sess.Username, SourceIP: s.ClientIP(r), Action: audit.FeatureDenied, Resource: "users", Name: nameOrEmpty(r.PathValue("name")), Outcome: audit.Denied})
 		}
@@ -205,11 +231,8 @@ func nameOrEmpty(name string) string {
 }
 
 func (s *Service) adminRecord(r *http.Request, sess Session, a audit.Action, name string, err error) {
-	o := audit.Success
-	if err != nil {
-		o = audit.Failure
-	}
-	s.audit.Record(audit.Event{Time: s.now(), User: sess.Username, SourceIP: s.ClientIP(r), Action: a, Resource: "users", Name: nameOrEmpty(name), Outcome: o})
+	o, detail := outcomeOf(err)
+	s.audit.Record(audit.Event{Time: s.now(), User: sess.Username, SourceIP: s.ClientIP(r), Action: a, Resource: "users", Name: nameOrEmpty(name), Outcome: o, Detail: detail})
 }
 
 func (s *Service) adminList(w http.ResponseWriter, r *http.Request, sess Session) error {
@@ -218,11 +241,27 @@ func (s *Service) adminList(w http.ResponseWriter, r *http.Request, sess Session
 		s.log.Error("admin: listing users", "err", err)
 		return ErrUnavailable
 	}
+	// What the caller may not touch, so that the console can say so: nothing
+	// for a member of AdminGroup.
+	locked := func(string, []string) bool { return false }
+	if !IsClusterAdmin(sess) {
+		locked = s.clusterRightsCheck(r.Context())
+	}
+	allowed := s.groups.Allowed()
+	lockedGroups := []string{}
+	for _, g := range allowed {
+		if locked("", []string{g}) {
+			lockedGroups = append(lockedGroups, g)
+		}
+	}
 	out := make([]AdminUser, 0, len(us))
 	for _, u := range us {
-		out = append(out, adminUser(u, sess.Username))
+		a := adminUser(u, sess.Username)
+		a.SuspectPasskeys = s.passkeyStats(u).suspect
+		a.Locked = locked(u.Username, u.Groups)
+		out = append(out, a)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"users": out, "groups": s.groups.Allowed(), "adminGroup": AdminGroup})
+	writeJSON(w, http.StatusOK, map[string]any{"users": out, "groups": allowed, "adminGroup": AdminGroup, "lockedGroups": lockedGroups})
 	return nil
 }
 
@@ -239,10 +278,17 @@ func (s *Service) checkGroups(groups []string) error {
 type createRequest struct {
 	Username string   `json:"username"`
 	Groups   []string `json:"groups"`
-	// Password is optional: an admin who types one chooses it; without it the
-	// server generates a temporary password. Either way the user must change
-	// it at the first login.
+	// Password was the initial password of older releases: it is refused
+	// with an explanation.
 	Password string `json:"password,omitempty"`
+}
+
+// errNoInitialPassword answers an API client that still sends one.
+var errNoInitialPassword = &Error{Status: http.StatusBadRequest, Code: "password_not_accepted", Message: "k9w no longer takes a password for an account: it answers with a one-time enrollment link (enroll.url) for the user to choose their own"}
+
+type enrollLinkOut struct {
+	URL       string    `json:"url"`
+	ExpiresAt time.Time `json:"expiresAt"`
 }
 
 func (s *Service) adminCreate(w http.ResponseWriter, r *http.Request, sess Session) error {
@@ -250,48 +296,60 @@ func (s *Service) adminCreate(w http.ResponseWriter, r *http.Request, sess Sessi
 	if err := decode(r, &req, false); err != nil {
 		return err
 	}
-	u, pw, err := s.create(r, req)
+	u, link, err := s.create(r, sess, req)
 	s.adminRecord(r, sess, audit.UserAdd, req.Username, err)
 	if err != nil {
 		return err
 	}
-	// The response carries the only copy of a generated password.
-	out := map[string]any{"user": adminUser(u, ""), "generated": pw != ""}
-	if pw != "" {
-		out["password"] = pw
-	}
-	writeJSON(w, http.StatusCreated, out)
+	// The response carries the only copy of the link.
+	writeJSON(w, http.StatusCreated, map[string]any{"user": adminUser(u, ""), "enroll": link})
 	return nil
 }
 
-func (s *Service) create(r *http.Request, req createRequest) (store.User, string, error) {
+func (s *Service) create(r *http.Request, sess Session, req createRequest) (store.User, enrollLinkOut, error) {
+	var none enrollLinkOut
 	if err := store.ValidateUsername(req.Username); err != nil {
-		return store.User{}, "", invalid("invalid_username", strings.TrimPrefix(err.Error(), "store: invalid username: "))
+		return store.User{}, none, invalid("invalid_username", strings.TrimPrefix(err.Error(), "store: invalid username: "))
+	}
+	if req.Password != "" {
+		return store.User{}, none, errNoInitialPassword
 	}
 	if err := s.checkGroups(req.Groups); err != nil {
-		return store.User{}, "", err
+		return store.User{}, none, err
 	}
-	pw, hash, err := s.tempPassword(r, req.Password)
+	token, link, err := NewEnrollLink(req.Username, s.now())
 	if err != nil {
-		return store.User{}, "", err
+		return store.User{}, none, err
 	}
-	u := store.User{Username: req.Username, PasswordHash: hash, Groups: req.Groups, MustChangePassword: true, SessionEpoch: 1}
+	u := store.User{Username: req.Username, Groups: req.Groups, Enroll: link, SessionEpoch: 1}
 	// The allowlist is checked again where the record is written, under the
 	// lock of the groups API: a group deleted meanwhile must not be given.
 	s.groupsMu.Lock()
 	defer s.groupsMu.Unlock()
 	if err := s.checkGroups(req.Groups); err != nil {
-		return store.User{}, "", err
+		return store.User{}, none, err
+	}
+	// The name counts too: an access table may already name it.
+	if err := s.guardAccount(r.Context(), sess, req.Username, req.Groups); err != nil {
+		return store.User{}, none, err
 	}
 	switch err := s.users.Create(r.Context(), u); {
 	case errors.Is(err, store.ErrExists):
-		return store.User{}, "", errUserExists
+		return store.User{}, none, errUserExists
 	case err != nil:
 		s.log.Error("admin: creating user", "err", err)
-		return store.User{}, "", ErrUnavailable
+		return store.User{}, none, storeError(err)
 	}
 	s.invalidate(u.Username)
-	return u, pw, nil
+	return u, s.linkOut(token, link), nil
+}
+
+func (s *Service) linkOut(token string, link *store.EnrollLink) enrollLinkOut {
+	base := s.origin
+	if s.cookiePath != "/" {
+		base += s.cookiePath
+	}
+	return enrollLinkOut{URL: EnrollURL(base, token), ExpiresAt: link.Expires}
 }
 
 type patchRequest struct {
@@ -340,7 +398,7 @@ func (s *Service) patch(r *http.Request, sess Session, name string, req patchReq
 			return store.User{}, err
 		}
 	}
-	return s.update(r, name, func(u *store.User) {
+	return s.guardedUpdate(r, sess, name, func(u *store.User) {
 		end := false
 		if req.Groups != nil && !slices.Equal(u.Groups, req.Groups) {
 			// Watches are keyed by identity: a new set of groups needs a new session.
@@ -372,6 +430,13 @@ func (s *Service) delete(r *http.Request, sess Session, name string) error {
 	if name == sess.Username {
 		return errSelfChange
 	}
+	// The store has no conditional delete: the check and the delete happen
+	// under the lock the other account writes of this process take.
+	s.groupsMu.Lock()
+	defer s.groupsMu.Unlock()
+	if err := s.guardExisting(r.Context(), sess, name); err != nil {
+		return err
+	}
 	err := s.users.Delete(r.Context(), name)
 	s.invalidate(name)
 	switch {
@@ -388,6 +453,7 @@ var adminOps = map[string]audit.Action{
 	"reset-password":  audit.UserPasswd,
 	"reset-2fa":       audit.UserReset2FA,
 	"revoke-sessions": audit.UserRevoke,
+	"unlock":          audit.UserUnlock,
 }
 
 func (s *Service) adminOp(w http.ResponseWriter, r *http.Request, sess Session) error {
@@ -402,33 +468,53 @@ func (s *Service) adminOp(w http.ResponseWriter, r *http.Request, sess Session) 
 	if err := decode(r, &body, true); err != nil {
 		return err
 	}
-	if body.Password != "" && op != "reset-password" {
-		return errBadRequest
+	if body.Password != "" {
+		if op != "reset-password" {
+			return errBadRequest
+		}
+		return errNoInitialPassword
 	}
-	var pw string
+	var linked *enrollLinkOut
 	u, err := func() (store.User, error) {
+		if op == "unlock" {
+			// Allowed on the own account too: it changes nothing but waits.
+			if name != sess.Username {
+				if err := s.guardExisting(r.Context(), sess, name); err != nil && !errors.Is(err, errUserNotFound) {
+					return store.User{}, err
+				}
+			}
+			if err := s.Unlock(r.Context(), name); err != nil {
+				s.log.Error("admin: clearing sign-in waits", "err", err)
+				return store.User{}, ErrUnavailable
+			}
+			u, err := s.users.Get(r.Context(), name)
+			if err != nil {
+				return store.User{}, errUserNotFound
+			}
+			return u, nil
+		}
 		if name == sess.Username {
 			return store.User{}, errSelfChange
 		}
 		switch op {
 		case "reset-password":
-			p, hash, err := s.tempPassword(r, body.Password)
+			token, link, err := NewEnrollLink(name, s.now())
 			if err != nil {
 				return store.User{}, err
 			}
-			pw = p
-			return s.update(r, name, func(u *store.User) {
-				u.PasswordHash = hash
-				u.MustChangePassword = true
-				u.SessionEpoch++
-			})
+			u, err := s.guardedUpdate(r, sess, name, func(u *store.User) { setEnrollLink(u, link) })
+			if err == nil {
+				out := s.linkOut(token, link)
+				linked = &out
+			}
+			return u, err
 		case "reset-2fa":
-			return s.update(r, name, func(u *store.User) {
+			return s.guardedUpdate(r, sess, name, func(u *store.User) {
 				removeSecondFactors(u)
 				u.SessionEpoch++
 			})
 		default:
-			return s.update(r, name, func(u *store.User) { u.SessionEpoch++ })
+			return s.guardedUpdate(r, sess, name, func(u *store.User) { u.SessionEpoch++ })
 		}
 	}()
 	s.adminRecord(r, sess, action, name, err)
@@ -438,23 +524,33 @@ func (s *Service) adminOp(w http.ResponseWriter, r *http.Request, sess Session) 
 	if op == "reset-2fa" || op == "revoke-sessions" {
 		s.accountEnded(r.Context(), name)
 	}
-	out := map[string]any{"user": adminUser(u, sess.Username)}
-	if op == "reset-password" {
-		out["generated"] = pw != ""
+	if op == "reset-2fa" || op == "reset-password" {
+		// A new password or new factors prove the owner again: the waits go.
+		s.clearDelays(r.Context(), name)
 	}
-	if pw != "" {
-		out["password"] = pw
+	out := map[string]any{"user": adminUser(u, sess.Username)}
+	if linked != nil {
+		out["enroll"] = linked
 	}
 	writeJSON(w, http.StatusOK, out)
 	return nil
 }
 
-// update applies fn to a stored user and drops the cached copy, so that the
-// change (an epoch bump ends the user's sessions) applies at once here.
-func (s *Service) update(r *http.Request, name string, fn func(*store.User)) (store.User, error) {
-	u, err := s.users.Update(r.Context(), name, func(u *store.User) error { fn(u); return nil })
+// guardedUpdate applies fn to a stored user and drops the cached copy, so that
+// the change (an epoch bump ends the user's sessions) applies at once here.
+// The guard runs inside the write, on the record being replaced and on its
+// result: a refused change writes nothing.
+func (s *Service) guardedUpdate(r *http.Request, sess Session, name string, fn func(*store.User)) (store.User, error) {
+	u, err := s.users.Update(r.Context(), name, func(u *store.User) error {
+		before := slices.Clone(u.Groups)
+		fn(u)
+		return s.guardAccount(r.Context(), sess, name, before, u.Groups)
+	})
 	s.invalidate(name)
+	var refused *Error
 	switch {
+	case errors.As(err, &refused):
+		return store.User{}, refused
 	case errors.Is(err, store.ErrNotFound):
 		return store.User{}, errUserNotFound
 	case err != nil:
@@ -462,52 +558,4 @@ func (s *Service) update(r *http.Request, name string, fn func(*store.User)) (st
 		return store.User{}, ErrUnavailable
 	}
 	return u, nil
-}
-
-// passwordAlphabet has no look-alikes (0/O, 1/l/I), so a password read aloud
-// or copied by hand comes through.
-const passwordAlphabet = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-
-// TempPassword returns a random password of four groups of five characters
-// (about 116 bits) joined by dashes.
-func TempPassword() (string, error) {
-	var b strings.Builder
-	max := big.NewInt(int64(len(passwordAlphabet)))
-	for i := range 20 {
-		if i > 0 && i%5 == 0 {
-			b.WriteByte('-')
-		}
-		n, err := rand.Int(rand.Reader, max)
-		if err != nil {
-			return "", err
-		}
-		b.WriteByte(passwordAlphabet[n.Int64()])
-	}
-	return b.String(), nil
-}
-
-// tempPassword hashes the password an admin typed, or generates one. It
-// returns the password only when it was generated (the admin has no other
-// way to learn it). The hash goes through the limiter that bounds argon2 memory.
-func (s *Service) tempPassword(r *http.Request, typed string) (pw, hash string, err error) {
-	secret := typed
-	if typed != "" {
-		if err := CheckPasswordPolicy(typed); err != nil {
-			return "", "", invalid("weak_password", err.Error())
-		}
-	} else {
-		if secret, err = TempPassword(); err != nil {
-			return "", "", err
-		}
-		pw = secret
-	}
-	release, err := s.hashes.acquire(r.Context())
-	if err != nil {
-		return "", "", ErrUnavailable
-	}
-	defer release()
-	if hash, err = HashPassword(secret, s.params); err != nil {
-		return "", "", err
-	}
-	return pw, hash, nil
 }

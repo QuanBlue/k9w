@@ -5,6 +5,7 @@
 import { auditQueryString } from "./adminAudit";
 import { noteMeAi } from "./ai/visibility";
 import { withBase } from "./base";
+import type { XTree } from "./xray";
 import { noteServerVersion } from "./version";
 import { currentCluster, DEFAULT_CLUSTER, isClusterScoped } from "./cluster";
 import { createSignal } from "solid-js";
@@ -39,6 +40,8 @@ export interface Me {
   version?: string;
   k8sVersion?: string;
   stepUpValidUntil?: string;
+  /** Protected namespaces of this cluster, told to administrators only (the bulk confirm asks more for them). */
+  protectedNamespaces?: string[];
   /** "" or "/a/k9w" (D.1). */
   basePath?: string;
   /** The assistant: on in this server, and a provider with a model is set up. Absent on older servers. */
@@ -68,8 +71,10 @@ export interface AccessEntry {
   subject: "user" | "group";
   name: string;
   role: AccessRole | "custom";
-  /** Empty: all namespaces. */
+  /** Empty: all namespaces, unless none is set. */
   namespaces: string[];
+  /** No namespace yet (assess-1 D3): the entry gives nothing until an administrator assigns namespaces. */
+  none?: boolean;
 }
 
 export interface ApiResource {
@@ -303,6 +308,9 @@ export async function getMe(o: { background?: boolean; cluster?: string } = {}):
   return me;
 }
 
+/** Whether there is a session, answered 200 either way; `code` says why not (docs/api.md B.2). */
+export const getSession = () => request<{ authenticated: boolean; code?: string }>("/api/session", { auth: true });
+
 export async function getNamespaces(): Promise<string[]> {
   const body = await request<{ namespaces: string[] }>("/api/namespaces");
   return [...body.namespaces].sort();
@@ -324,6 +332,10 @@ export const getObjectJson = <T = unknown>(path: string, o: { background?: boole
   request<{ object: T; masked?: boolean }>(`/api/object/${path}`, o);
 export const getDescribe = (path: string) => request<{ text: string }>(`/api/describe/${path}`);
 
+/** The xray of one object, or without a name of every object of r in ns ("_all": in all). */
+export const getXRay = (r: { group: string; version: string; resource: string }, ns: string, name: string | undefined, o: { background?: boolean } = {}) =>
+  request<XTree>(`/api/xray/${[r.group || "_", r.version, r.resource, ns, ...(name ? [name] : [])].map(encodeURIComponent).join("/")}`, o);
+
 // ---- writes (D.2) ----
 
 /** A POST action of D.3 (cordon, drain, undo, image, trigger ...) on an object path. */
@@ -335,8 +347,14 @@ export const revealSecret = (path: string) => request<{ yaml: string }>(`/api/ob
 export const revealSecretJson = <T = unknown>(path: string) => request<{ object: T }>(`/api/object/${path}?reveal=true`);
 export const applyYaml = (path: string, yaml: string, force = false, headers?: Record<string, string>) =>
   request<{ yaml: string; masked?: boolean }>(`/api/object/${path}?format=yaml${force ? "&force=true" : ""}`, { method: "PUT", body: { yaml }, headers });
-export const deleteObject = (path: string, kill = false, headers?: Record<string, string>) =>
-  request<object>(`/api/object/${path}`, { method: "DELETE", body: kill ? { gracePeriodSeconds: 0, force: true } : {}, headers });
+/** What happens to the objects the deleted one owns; Background is the default. */
+export type Propagation = "Background" | "Foreground" | "Orphan";
+export const deleteObject = (path: string, kill = false, headers?: Record<string, string>, propagation?: Propagation) =>
+  request<object>(`/api/object/${path}`, {
+    method: "DELETE",
+    body: kill ? { gracePeriodSeconds: 0, force: true } : propagation && propagation !== "Background" ? { propagationPolicy: propagation } : {},
+    headers,
+  });
 export const scaleObject = (path: string, replicas: number, headers?: Record<string, string>) =>
   request<{ replicas: number }>(`/api/scale/${path}`, { method: "POST", body: { replicas }, headers });
 export const restartObject = (path: string, headers?: Record<string, string>) =>
@@ -382,6 +400,8 @@ export interface PortForward {
   port: number;
   /** The Service the pod was chosen from. */
   service?: string;
+  /** A raw TCP tunnel for k9w port-forward, not an HTTP link. */
+  tcp?: boolean;
   createdAt: string;
   expiresAt: string;
   lastActiveAt: string;
@@ -390,12 +410,35 @@ export interface PortForward {
 }
 
 /** A forward to a pod, or to a ready pod behind a Service (needs a step-up). */
-export const createPortForward = (q: { namespace: string; pod?: string; service?: string; port: number }) =>
+export const createPortForward = (q: { namespace: string; pod?: string; service?: string; port: number; tcp?: boolean }) =>
   request<PortForward>("/api/portforward", { method: "POST", body: q });
 /** The caller's own forwards, on every cluster. */
 export const listPortForwards = (o: { background?: boolean } = {}) =>
   request<{ forwards: PortForward[]; limit: number; idleTimeoutSeconds: number }>("/api/portforward", o);
 export const stopPortForward = (id: string) => request<object>(`/api/portforward/${encodeURIComponent(id)}`, { method: "DELETE", body: {} });
+
+// ---- can-i ----
+
+export interface CanIRules {
+  user: string;
+  namespace: string;
+  cluster: string;
+  noAccess?: boolean;
+  reason?: string;
+  resourceRules: { verbs: string[]; apiGroups?: string[]; resources?: string[]; resourceNames?: string[] }[];
+  nonResourceRules: { verbs: string[]; nonResourceURLs?: string[] }[];
+  incomplete?: boolean;
+  readOnly?: boolean;
+}
+
+export const getCanIRules = (namespace: string, user?: string) =>
+  request<CanIRules>(`/api/cani?${new URLSearchParams({ namespace, ...(user ? { user } : {}) }).toString()}`);
+
+export const getCanI = (q: { namespace: string; verb: string; group: string; resource: string; name?: string; user?: string }) => {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(q)) if (v) p.set(k, v);
+  return request<{ user: string; allowed: boolean; reason?: string }>(`/api/cani?${p.toString()}`);
+};
 
 // ---- auth (B.2) ----
 
@@ -416,18 +459,38 @@ export interface AuthMethods {
 export const getAuthMethods = () => request<AuthMethods>("/api/auth/methods", { auth: true });
 
 export const login = (username: string, password: string) =>
-  request<{ next: LoginNext; methods?: AuthMethods }>("/api/auth/login", { method: "POST", body: { username, password }, auth: true });
+  request<{ next: LoginNext; methods?: AuthMethods }>("/api/auth/login", { method: "POST", body: { username, password }, auth: true }).then(keepRecentFailures);
+/** What an enrollment link is for. The link stays unused. */
+export const enrollLinkInfo = (token: string) =>
+  request<{ username: string; expiresAt: string }>("/api/auth/enroll-link", { method: "POST", body: { token }, auth: true });
+/** Uses the link up: sets the password and goes on as a sign-in would. */
+export const redeemEnrollLink = (token: string, password: string) =>
+  request<{ next: "totp" | "enroll_totp"; methods?: AuthMethods }>("/api/auth/enroll-link", { method: "POST", body: { token, password }, auth: true });
+
+/** One login of the signed-in account (GET /api/auth/sessions). */
+export interface LoginSession {
+  id: string;
+  current: boolean;
+  createdAt: string;
+  lastSeenAt: string;
+  expiresAt: string;
+  address: string;
+  agent: string;
+}
+export const listSessions = () => request<{ sessions: LoginSession[]; idleSeconds: number }>("/api/auth/sessions");
+export const endSession = (id: string) => request<object>("/api/auth/sessions/revoke", { method: "POST", body: { id } });
+
 /** The first-login step: replaces a temporary password. Answers with the step that follows (totp or enroll_totp). */
 export const choosePassword = (current: string, next: string) =>
   request<{ next: "totp" | "enroll_totp"; methods?: AuthMethods }>("/api/auth/password", { method: "POST", body: { current, new: next }, auth: true });
-export const verifyTotp = (code: string) => request<object>("/api/auth/totp", { method: "POST", body: { code }, auth: true });
+export const verifyTotp = (code: string) => request<object>("/api/auth/totp", { method: "POST", body: { code }, auth: true }).then(keepRecentFailures);
 export const verifyRecovery = (recoveryCode: string) =>
-  request<object>("/api/auth/totp", { method: "POST", body: { recoveryCode }, auth: true });
+  request<object>("/api/auth/totp", { method: "POST", body: { recoveryCode }, auth: true }).then(keepRecentFailures);
 export const enrollStart = () =>
   request<{ secret: string; otpauthUrl: string; passwordRequired?: boolean }>("/api/auth/totp/enroll", { method: "POST", body: {}, auth: true });
 /** password is sent only when the start answer asked for it (enrolling from a full session). */
 export const enrollConfirm = (code: string, password?: string) =>
-  request<{ recoveryCodes: string[] }>("/api/auth/totp/enroll", { method: "POST", body: { code, password }, auth: true });
+  request<{ recoveryCodes: string[] }>("/api/auth/totp/enroll", { method: "POST", body: { code, password }, auth: true }).then(keepRecentFailures);
 
 /** Verifies a TOTP code as a step-up. */
 export const stepUp = (code: string): Promise<void> => rotateSession(STEPUP_PATH, { code });
@@ -450,17 +513,55 @@ export async function rotateSession(path: string, body: unknown): Promise<void> 
 export const logout = () => request<object>("/api/auth/logout", { method: "POST", body: {}, auth: true });
 export const logoutAll = () => request<object>("/api/auth/logout-all", { method: "POST", body: {}, auth: true });
 
+/** Failed sign-ins on the account since its previous sign-in, as the last step of a sign-in reports them. */
+export interface RecentFailures {
+  count: number;
+  /** RFC 3339. */
+  last: string;
+}
+let recentFailures: RecentFailures | undefined;
+
+/** Keeps the recentFailures of a sign-in answer for the app to show once it opens. */
+export function keepRecentFailures<T>(r: T): T {
+  const f = (r as { recentFailures?: RecentFailures } | null)?.recentFailures;
+  if (f && f.count > 0) recentFailures = f;
+  return r;
+}
+
+/** The failures kept by the last sign-in, once. */
+export function takeRecentFailures(): RecentFailures | undefined {
+  const f = recentFailures;
+  recentFailures = undefined;
+  return f;
+}
+
+export function recentFailuresText(f: RecentFailures): string {
+  const when = new Date(f.last);
+  const at = Number.isNaN(when.getTime()) ? "" : `, the last at ${when.toLocaleString()}`;
+  const n = f.count === 1 ? "1 failed sign-in" : `${f.count} failed sign-ins`;
+  return `${n} on your account since your last sign-in${at}. If that was not you, change your password.`;
+}
+
+/** A wait in seconds as people say it: "45 s", "5 min". */
+export function waitText(seconds: number | undefined): string {
+  if (seconds === undefined) return "a few seconds";
+  if (seconds < 90) return `${seconds} s`;
+  return `${Math.ceil(seconds / 60)} min`;
+}
+
 /** Human text for an error, with the wait for rate limits. */
 export function errorText(e: unknown): string {
   if (e instanceof ApiError) {
-    if (e.code === "rate_limited") return `too many attempts, try again in ${e.retryAfter ?? "a few"} s`;
+    if (e.code === "rate_limited") return `too many attempts from your address, try again in ${waitText(e.retryAfter)}`;
+    if (e.code === "locked") return `too many failed sign-ins: try again in ${waitText(e.retryAfter)}, or ask an administrator to unlock the account`;
+    if (e.code === "busy") return `the server is busy checking passwords, try again in ${waitText(e.retryAfter)}`;
     if (e.code === "invalid_credentials") return "invalid username or password";
     return e.status ? `${e.status} ${e.message}` : e.message;
   }
   return e instanceof Error ? e.message : String(e);
 }
 
-// ---- account administration (members of k9w:admin, local mode) ----
+// ---- account administration (members of k9w:admin or k9w:app-admin, local mode) ----
 
 /** An account as the admin API shows it: never a hash or a secret. */
 export interface AdminUser {
@@ -472,28 +573,82 @@ export interface AdminUser {
   passkeys?: number;
   recoveryCodes: number;
   disabled: boolean;
-  /** Still has the temporary password an admin set. */
+  /** Still has a temporary password. */
   mustChangePassword?: boolean;
+  /** Has an enrollment link and no password yet (RFC 3339; past: the link is dead). */
+  linkExpiresAt?: string;
+  /** Passkeys disabled because they may have been copied. */
+  suspectPasskeys?: number;
   /** The caller's own account, which the API does not change. */
   self?: boolean;
+  /** Has cluster-admin rights and the caller is not in k9w:admin: the API refuses every change. */
+  locked?: boolean;
 }
 
 export const ADMIN_GROUP = "k9w:admin";
-export const isAdmin = (me: Me) => me.mode === "local" && me.groups.includes(ADMIN_GROUP);
+/** Administers k9w without Kubernetes rights of its own (assess-1 D4): those come from the access tables. */
+export const APP_ADMIN_GROUP = "k9w:app-admin";
+/** Why a k9w:app-admin cannot change an account or a group with cluster-admin rights. */
+export const CLUSTER_ADMIN_ONLY = "it has cluster-admin rights: only members of k9w:admin can change it";
+export const isAdmin = (me: Me) => me.mode === "local" && (me.groups.includes(ADMIN_GROUP) || me.groups.includes(APP_ADMIN_GROUP));
 
 const userPath = (name: string) => `/api/admin/users/${encodeURIComponent(name)}`;
 
+/** An account that waits before it may sign in (GET /api/admin/signin). */
+export interface SignInDelay {
+  username: string;
+  /** When the last wait of an address or a known device ends (RFC 3339). */
+  until?: string;
+  /** Addresses (devices that are not known) and known devices that wait. */
+  addresses: number;
+  devices: number;
+  /** Over its failures per hour: devices that are not known wait until capUntil. */
+  overCap: boolean;
+  capUntil?: string;
+  /** Failures since the last successful sign-in. */
+  failures: number;
+}
+export interface SignInStatus {
+  delayed: SignInDelay[];
+  /** Names that are not accounts and wait. */
+  unknownNames: number;
+  cap: number;
+  capPer: string;
+  /** A peer that sends X-Forwarded-For or Forwarded without being a trusted proxy. */
+  untrustedProxy?: { peer: string; first: string; last: string; count: number };
+  /** Passkeys by host name; absent when there are none. */
+  passkeys?: PasskeyHosts;
+}
+/** Passkeys work only at the host name (rpId) they were made for. */
+export interface PasskeyHosts {
+  rpId: string;
+  /** Passkeys that work at this address, their accounts, and those with no other second factor. */
+  here: number;
+  hereAccounts: number;
+  hereOnly: string[] | null;
+  /** Passkeys made for another host name, and the accounts they leave with no second factor. */
+  orphaned: number;
+  stranded: string[] | null;
+}
+
+/** A one-time link with which its owner chooses a password. */
+export interface EnrollLink {
+  url: string;
+  expiresAt: string;
+}
+export const signInStatus = (o: { background?: boolean } = {}) => request<SignInStatus>("/api/admin/signin", o);
+
 export const listUsers = (o: { background?: boolean } = {}) =>
-  request<{ users: AdminUser[]; groups: string[]; adminGroup: string }>("/api/admin/users", o);
-/** The answer carries the only copy of the new user's password. */
-export const createUser = (username: string, groups: string[], password?: string) =>
-  request<{ user: AdminUser; password?: string; generated: boolean }>("/api/admin/users", { method: "POST", body: password ? { username, groups, password } : { username, groups } });
+  request<{ users: AdminUser[]; groups: string[]; adminGroup: string; lockedGroups?: string[] }>("/api/admin/users", o);
+/** The answer carries the only copy of the new user's enrollment link. */
+export const createUser = (username: string, groups: string[]) =>
+  request<{ user: AdminUser; enroll: EnrollLink }>("/api/admin/users", { method: "POST", body: { username, groups } });
 export const patchUser = (name: string, change: { groups?: string[]; disabled?: boolean }) =>
   request<{ user: AdminUser }>(userPath(name), { method: "PATCH", body: change });
 export const deleteUser = (name: string) => request<object>(userPath(name), { method: "DELETE" });
-/** reset-password answers with the only copy of the new password. */
-export const userOp = (name: string, op: "reset-password" | "reset-2fa" | "revoke-sessions") =>
-  request<{ user: AdminUser; password?: string }>(`${userPath(name)}/${op}`, { method: "POST", body: {} });
+/** reset-password answers with the only copy of the new enrollment link. */
+export const userOp = (name: string, op: "reset-password" | "reset-2fa" | "revoke-sessions" | "unlock") =>
+  request<{ user: AdminUser; enroll?: EnrollLink }>(`${userPath(name)}/${op}`, { method: "POST", body: {} });
 
 // ---- group management (admin console, Users section) ----
 
@@ -608,6 +763,10 @@ export interface SettingsState {
   readOnly?: boolean;
   /** Why they are read-only, as the server says it. */
   hint?: string;
+  /** Keys in the file this version does not know (kept, not applied). */
+  ignored?: string[];
+  /** An unusable settings file that was moved aside; the settings it held are not in use. */
+  setAside?: string;
 }
 
 export const getSettings = (o: { background?: boolean } = {}) => request<SettingsState>("/api/admin/settings", o);
@@ -626,6 +785,9 @@ export type ClusterStatus = "ok" | "unreachable" | "unknown";
 
 /** A cluster the signed-in user may use (GET /api/clusters): no credential or auth detail. */
 export interface ClusterInfo {
+  /** What an administrator gave the cluster to tell it apart in the header. */
+  label?: string;
+  color?: string;
   id: string;
   displayName: string;
   server: string;
@@ -679,6 +841,8 @@ export interface ClusterBody {
   clientKey?: string;
   allowedGroups?: string[];
   access?: AccessEntry[];
+  label?: string;
+  color?: string;
   insecure?: boolean;
   force?: boolean;
 }
@@ -687,6 +851,8 @@ export interface ClusterTest {
   ok: boolean;
   version?: string;
   canImpersonate: boolean;
+  /** The credentials may impersonate any user, not only k9w's own: too wide (assess-1 authz-1). */
+  impersonatesAnyUser?: boolean;
   warnings: string[];
   error?: string;
 }

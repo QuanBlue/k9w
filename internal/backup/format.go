@@ -37,6 +37,7 @@ import (
 	"fmt"
 	"io"
 	"runtime/debug"
+	"unicode"
 
 	"golang.org/x/crypto/argon2"
 	"golang.org/x/crypto/chacha20poly1305"
@@ -136,6 +137,31 @@ type Passphrase struct {
 	pass []byte
 	// params of new stanzas; tests lower the cost.
 	time, memKiB uint32
+}
+
+// minDistinct is how many different characters a new passphrase needs, so
+// that "aaaaaaaaaaaaaaaa" or sixteen spaces cannot protect a file that holds
+// every key.
+const minDistinct = 6
+
+// ErrTrivialPass: a new passphrase that repeats the same few characters.
+var ErrTrivialPass = fmt.Errorf("backup: the passphrase repeats the same few characters; use at least %d different ones", minDistinct)
+
+// NewExportPassphrase is NewPassphrase for a file being made: it also refuses
+// a trivially repetitive one. Opening a file takes any passphrase of the
+// minimum length, so that older backups stay readable.
+func NewExportPassphrase(p string) (*Passphrase, error) {
+	pass, err := NewPassphrase(p)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[rune]bool{}
+	for _, r := range norm.NFC.String(p) {
+		if seen[unicode.ToLower(r)] = true; len(seen) >= minDistinct {
+			return pass, nil
+		}
+	}
+	return nil, ErrTrivialPass
 }
 
 // NewPassphrase checks the length of p (at least MinPassphrase characters).

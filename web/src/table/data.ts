@@ -2,7 +2,9 @@
 // (model.ts) uses the returned Change to touch only what changed.
 
 import { cellText, type Col, type Row, type TableFrame } from "../ws/protocol";
+import { FIELD_SEP } from "../regex";
 import { formatCell } from "./format";
+import { isEventTable } from "./columns";
 import { compareValues, DEFAULT_SORT, naturalCompare, sortValue, type SortSpec } from "./sort";
 
 export interface Change {
@@ -59,12 +61,27 @@ export class TableData {
     return this.cols.findIndex((c) => c.name.toUpperCase() === name);
   }
 
+  /** The row's cells for a regular expression filter: lower case, each cell a field of its own. */
+  fields(uid: string): string {
+    const r = this.rows.get(uid);
+    if (!r) return "";
+    return [r.ns, ...r.cells.map((v, i) => formatCell(this.cols[i], v))].join(FIELD_SEP).toLowerCase();
+  }
+
+  /** Whether any row has a figure in a usage column (false without metrics-server). */
+  hasUsage(col: string): boolean {
+    const i = this.colIndex(col);
+    if (i < 0) return false;
+    for (const r of this.rows.values()) if (!Number.isNaN(sortValue(col, cellText(r.cells[i])) as number)) return true;
+    return false;
+  }
+
   /** Returns false when the column does not exist. */
   setSort(s: SortSpec): boolean {
     const idx = s.col === "" ? -1 : this.colIndex(s.col);
     if (s.col !== "" && idx < 0 && this.cols.length > 0) return false;
     this.sort = s;
-    this.sortIdx = idx;
+    this.sortIdx = s.col === "" ? this.defaultIdx() : idx;
     this.sk.clear();
     for (const [uid, r] of this.rows) this.sk.set(uid, this.sortKey(r));
     this.sortAll();
@@ -81,7 +98,7 @@ export class TableData {
         this.text.clear();
         this.at.clear();
         this.sk.clear();
-        this.sortIdx = this.sort.col === "" ? -1 : this.colIndex(this.sort.col);
+        this.sortIdx = this.sort.col === "" ? this.defaultIdx() : this.colIndex(this.sort.col);
         this.widths = this.cols.map((c) => Math.min(c.name.length, MAX_COL_CH));
         this.loading = true;
         this.error = null;
@@ -140,9 +157,18 @@ export class TableData {
     return this.withNs ? { ...r, cells: [r.ns, ...r.cells] } : r;
   }
 
+  /** The column the default order sorts by: events are newest first (LAST SEEN), others by name (-1). */
+  private defaultIdx(): number {
+    return isEventTable(this.cols) ? this.colIndex("LAST SEEN") : -1;
+  }
+
   private sortKey(r: Row): string | number {
     if (this.sortIdx < 0) return 0;
-    return sortValue(this.sort.col, r.sortText?.[this.sortIdx] ?? cellText(r.cells[this.sortIdx]));
+    const col = this.cols[this.sortIdx]?.name.toUpperCase() ?? this.sort.col;
+    const text = r.sortText?.[this.sortIdx] ?? cellText(r.cells[this.sortIdx]);
+    // LAST SEEN is an age when the row arrived: compare points in time, not those strings.
+    if (col === "LAST SEEN") return (sortValue(col, text.split(" ")[0]!) as number) - (this.at.get(r.uid) ?? 0) / 1000;
+    return sortValue(col, text);
   }
 
   private compare = (a: string, b: string): number => {
@@ -163,7 +189,12 @@ export class TableData {
 
   private compareFlat(a: string, b: string, ra: Row, rb: Row): number {
     if (this.sortIdx >= 0) {
-      let c = compareValues(this.sk.get(a)!, this.sk.get(b)!);
+      const va = this.sk.get(a)!;
+      const vb = this.sk.get(b)!;
+      // No figure ("n/a"): last, whichever the direction.
+      const na = Number.isNaN(va);
+      if (na !== Number.isNaN(vb)) return na ? 1 : -1;
+      let c = na ? 0 : compareValues(va, vb);
       if (this.sort.desc) c = -c;
       if (c !== 0) return c;
     }
@@ -178,14 +209,14 @@ export class TableData {
   private put(r: Row, ch: Change): boolean {
     const prev = this.rows.get(r.uid);
     const prevSk = this.sk.get(r.uid);
+    this.at.set(r.uid, Date.now());
     const sk = this.sortKey(r);
     this.rows.set(r.uid, r);
     this.sk.set(r.uid, sk);
     this.text.set(r.uid, (r.ns + " " + r.cells.map((v, i) => formatCell(this.cols[i], v)).join(" ")).toLowerCase());
-    this.at.set(r.uid, Date.now());
     ch.updated.push(r.uid);
     this.grow(r, ch);
-    return !prev || key(prev) !== key(r) || prevSk !== sk;
+    return !prev || key(prev) !== key(r) || !Object.is(prevSk, sk);
   }
 
   /** Drop a row, leaving the order to the caller. Returns false if unknown. */

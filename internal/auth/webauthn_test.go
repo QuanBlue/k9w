@@ -117,7 +117,7 @@ func TestPasskeyEnrollAtFirstLogin(t *testing.T) {
 	o := parseOptions(t, b.post(pathRegisterBegin, `{}`))
 	if o.PasswordRequired || o.PublicKey.RP.ID != "k9w.example.test" || o.PublicKey.User.Name != "ann" ||
 		o.PublicKey.Attestation != "none" || o.PublicKey.Selection.ResidentKey != "discouraged" ||
-		o.PublicKey.Selection.UserVerification != "preferred" || o.PublicKey.Timeout != 120000 {
+		o.PublicKey.Selection.UserVerification != "required" || o.PublicKey.Timeout != 120000 {
 		t.Fatalf("options %+v", o)
 	}
 	k := newSoftKey(t)
@@ -182,7 +182,7 @@ func TestPasskeyLogin(t *testing.T) {
 	expect(t, firstOf(b.me()), 401, "totp_required")
 	o := parseOptions(t, b.post(pathLoginBegin, `{}`))
 	if o.PublicKey.RPID != "k9w.example.test" || len(o.PublicKey.AllowCredentials) != 1 || o.PublicKey.AllowCredentials[0].ID != b64(k.id) ||
-		o.PublicKey.UserVerification != "preferred" || o.PublicKey.Timeout != 120000 {
+		o.PublicKey.UserVerification != "required" || o.PublicKey.Timeout != 120000 {
 		t.Fatalf("options %+v", o)
 	}
 	k.counter = 7
@@ -260,21 +260,6 @@ func TestPasskeyRefusesBadAssertions(t *testing.T) {
 	}
 }
 
-// A user verification flag is asked for but not required: the password is the
-// other factor.
-func TestPasskeyWithoutUserVerification(t *testing.T) {
-	h := newHarness(t, nil)
-	h.addUser("ann", viewer, false)
-	k := newSoftKey(t)
-	k.flags = flagUP
-	b := h.browser()
-	ok(t, b.login("ann", testPassword))
-	ok(t, b.register(k, "security key", ""))
-	b2 := h.browser()
-	ok(t, b2.login("ann", testPassword))
-	ok(t, b2.passkeyLogin(k))
-}
-
 func TestPasskeyRegistrationRefusals(t *testing.T) {
 	for _, c := range []struct {
 		name  string
@@ -336,7 +321,10 @@ func TestPasskeyRegistrationSizeLimits(t *testing.T) {
 }
 
 func TestPasskeyChallengeIsSingleUse(t *testing.T) {
-	h := newHarness(t, nil)
+	h := newHarness(t, func(o *Options) {
+		// Many failures in a row; the waits are tested elsewhere.
+		o.RateLimits = RateLimits{Schedule: []time.Duration{0}}
+	})
 	k := h.passkeyUser("ann", viewer)
 	b := h.browser()
 	ok(t, b.login("ann", testPassword))
@@ -404,18 +392,23 @@ func TestPasskeyCounterRegression(t *testing.T) {
 	ok(t, login(0))
 	ok(t, login(0))
 	ok(t, login(5))
-	for _, bad := range []uint32{5, 3, 0} {
-		expect(t, login(bad), 401, "passkey_cloned")
-		e := h.lastEvent(audit.WebAuthnLogin)
-		if e.Outcome != audit.Denied || e.Detail != "reason=possible_clone cred="+passkeyID(k.id)[:8] {
-			t.Fatalf("audit %+v", e)
-		}
+	expect(t, login(5), 401, "passkey_cloned")
+	e := h.lastEvent(audit.WebAuthnLogin)
+	if e.Outcome != audit.Denied || e.Detail != "reason=possible_clone cred="+passkeyID(k.id)[:8] {
+		t.Fatalf("audit %+v", e)
 	}
-	ok(t, login(6))
-	// The same holds for a step-up.
+	// r2web-3: from now on the passkey is disabled, whatever it counts.
 	b := h.browser()
-	h.clock.Advance(time.Minute)
+	ok(t, b.login("ann", testPassword))
+	expect(t, b.post(pathLoginBegin, `{}`), 409, "no_passkey")
+}
+
+// The same holds for a step-up.
+func TestPasskeyCounterRegressionOnStepUp(t *testing.T) {
+	h := newHarness(t, nil)
+	k := h.passkeyUser("ann", viewer)
 	k.counter = 7
+	b := h.browser()
 	ok(t, b.login("ann", testPassword))
 	ok(t, b.passkeyLogin(k))
 	ok(t, firstOf(b.me()))
@@ -423,6 +416,10 @@ func TestPasskeyCounterRegression(t *testing.T) {
 	expect(t, b.post(pathStepUpFinish, assertionBody(k.assert(o))), 401, "passkey_cloned")
 	if e := h.lastEvent(audit.StepUp); e.Detail != "method=passkey reason=possible_clone cred="+passkeyID(k.id)[:8] {
 		t.Fatalf("audit %+v", e)
+	}
+	// The clone detection ends the account's sessions.
+	if rr, _ := b.me(); rr.Code != 401 {
+		t.Fatalf("session survived: %d", rr.Code)
 	}
 }
 
@@ -747,10 +744,9 @@ func TestPasskeyFailuresLockOut(t *testing.T) {
 	h.addPasskey("ann", k, "k")
 	b := h.browser()
 	ok(t, b.login("ann", testPassword))
-	for range 4 {
+	for range 2 {
 		o := parseOptions(t, b.post(pathLoginBegin, `{}`))
 		expect(t, b.post(pathLoginFinish, assertionBody(newSoftKey(t).assert(o))), 401, "invalid_credentials")
-		h.clock.Advance(time.Minute) // refill the account's attempt bucket
 	}
 	o := parseOptions(t, b.post(pathLoginBegin, `{}`))
 	expect(t, b.post(pathLoginFinish, assertionBody(newSoftKey(t).assert(o))), 401, "invalid_credentials")
@@ -758,11 +754,11 @@ func TestPasskeyFailuresLockOut(t *testing.T) {
 		t.Fatalf("audit %+v", e)
 	}
 	rr := b.post(pathLoginBegin, `{}`)
-	expect(t, rr, 429, "rate_limited")
+	expect(t, rr, 429, "locked")
 	if rr.Header().Get("Retry-After") == "" {
 		t.Fatal("no Retry-After")
 	}
-	expect(t, b.post("/api/auth/totp", `{"code":"`+totpCode(t, secret, h.clock.Now())+`"}`), 429, "rate_limited")
+	expect(t, b.post("/api/auth/totp", `{"code":"`+totpCode(t, secret, h.clock.Now())+`"}`), 429, "locked")
 }
 
 func TestPasskeyEndpointsRefuseWrongCalls(t *testing.T) {

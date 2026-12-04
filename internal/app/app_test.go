@@ -91,7 +91,7 @@ func newFakeKube(t *testing.T) *fakeKube {
 	f := &fakeKube{}
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
-		f.as = append(f.as, r.URL.Path+" as "+r.Header.Get("Impersonate-User")+" "+strings.Join(r.Header.Values("Impersonate-Group"), ","))
+		f.as = append(f.as, r.URL.Path+" as "+sentAs(r)+" "+strings.Join(r.Header.Values("Impersonate-Group"), ","))
 		f.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -173,6 +173,7 @@ func newEnvDeps(t *testing.T, base string, change func(*Deps), extra ...string) 
 		t.Fatal(err)
 	}
 	t.Cleanup(a.Close)
+	openPrimary(t, a, cfg.Groups)
 	srv.Config.Handler = a.Server.Handler()
 	srv.Start()
 	t.Cleanup(srv.Close)
@@ -624,7 +625,8 @@ func TestRateLimit(t *testing.T) {
 		}
 		expect(t, last, 401, "invalid_credentials")
 	}
-	expect(t, last, 429, "rate_limited")
+	// The third failure from one address starts a wait for that address.
+	expect(t, last, 429, "locked")
 	if last.header.Get("Retry-After") == "" {
 		t.Fatal("no Retry-After")
 	}
@@ -702,14 +704,17 @@ func TestExecStepUp(t *testing.T) {
 	lines := e.audit.String()
 	for _, want := range []string{
 		`"user":"bob","sourceIP":"127.0.0.1","action":"exec_start","resource":"pods/exec","namespace":"default","name":"web-0","outcome":"denied"`,
-		`"action":"exec_start","resource":"pods/exec","namespace":"default","name":"web-0","outcome":"success"`,
-		`"action":"exec_end","resource":"pods/exec","namespace":"default","name":"web-0","outcome":"failure"`,
+		// The API server refused the exec: one record, no shell that "started".
+		`"action":"exec_start","resource":"pods/exec","namespace":"default","name":"web-0","outcome":"denied","detail":"container=c cmd=sh session=`,
 		`"action":"stepup","resource":"","namespace":"","name":"","outcome":"success"`,
 		`"action":"stepup","resource":"","namespace":"","name":"","outcome":"failure"`,
 	} {
 		if !strings.Contains(lines, want) {
 			t.Errorf("audit lacks %s\n%s", want, lines)
 		}
+	}
+	if strings.Contains(lines, `"action":"exec_end"`) {
+		t.Fatalf("a refused exec has an end record: %s", lines)
 	}
 	if strings.Contains(lines, secret) || strings.Contains(lines, testPassword) || strings.Contains(lines, c.cookie) {
 		t.Fatal("audit log contains secret material")

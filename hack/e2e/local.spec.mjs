@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import { atList, ADMIN_SECTIONS, api, BASE, command, COOKIE, editUserRecord, exerciseSplitter, expectClean, expectTabKeepsSection, filter, headers, kubectl, loaded, names, nextTotp, NS, PREFIX, row, rows, selectRow, shot, title, trackCsp, waitTerm, watch, xshot } from "./lib.mjs";
+import { applyNavFixtures, NAV, NAV_SECRET } from "./nav-fixtures.mjs";
 
 test.describe.configure({ mode: "serial" });
 
@@ -60,6 +61,9 @@ async function signOut() {
   await command(page, "logout");
   await expect(page.locator("#login-user")).toBeVisible();
   await expect(page.locator(".auth-notice")).toContainText("Signed out.");
+  // Nothing of the account stays for the next person at this browser.
+  const kept = await page.evaluate(() => [localStorage.getItem("k9w.recentNamespaces"), sessionStorage.getItem("k9w.ai.conv"), sessionStorage.getItem("k9w.pulse")]);
+  expect(kept).toEqual([null, null, null]);
 }
 
 test("an unauthenticated deep link shows the login page and keeps the URL", async () => {
@@ -67,6 +71,8 @@ test("an unauthenticated deep link shows the login page and keeps the URL", asyn
   expect(resp.status()).toBe(200);
   await expect(page.locator("#login-user")).toBeVisible();
   await expect(page).toHaveURL(`${BASE}/ns/${NS}/pods`);
+  // "Not signed in" is not an error: the console of the sign-in page stays empty.
+  expect(w.console).toEqual([]);
   await shot(page, "login");
   // The window and the page behind it stay apart in every kind of theme.
   await page.setViewportSize({ width: 1600, height: 900 });
@@ -122,6 +128,19 @@ test("the viewer sees the RBAC 403 for Secrets inside the frame", async () => {
   await expect(page.locator(".frame .banner.err")).toContainText("secrets");
 });
 
+test("the viewer's xray names the Secret a deployment uses, which it may not read", async () => {
+  applyNavFixtures();
+  await page.goto(`${BASE}/ns/${NAV}/deployments/nav-web/xray`);
+  await expect(title(page)).toContainText(`XRay(${NAV}/nav-web)`);
+  await expect(rows(page).filter({ hasText: "nav-secret" })).toContainText("Secret");
+  await expect(rows(page).filter({ hasText: "Container" })).toContainText("main");
+  const tree = await api(page, "GET", `/api/xray/apps/v1/deployments/${NAV}/nav-web`);
+  expect(tree.status).toBe(200);
+  expect(JSON.stringify(tree.body)).not.toContain(NAV_SECRET);
+  expect((await api(page, "GET", `/api/object/_/v1/secrets/${NAV}/nav-secret`)).status).toBe(403);
+  expect((await api(page, "GET", `/api/xray/_/v1/secrets/${NAV}/nav-secret`)).status).toBe(400);
+});
+
 test("the viewer's shell is refused by RBAC, clearly", async () => {
   await page.goto(`${BASE}/ns/${NS}/pods`);
   await loaded(page);
@@ -132,6 +151,25 @@ test("the viewer's shell is refused by RBAC, clearly", async () => {
   await expect(page.locator(".flash-err")).toContainText(/403/);
   await expect(page.locator(".flash-err")).toContainText(/forbidden.*pods\/exec|pods\/exec.*forbidden|cannot create resource "pods\/exec"/i);
   await expect(page).toHaveURL(atList(`/ns/${NS}/pods`));
+});
+
+test(":can-i: the viewer's own rights, one check, and no other account's", async () => {
+  await page.goto(`${BASE}/ns/${NS}/pods`);
+  await loaded(page);
+  await command(page, "can-i");
+  await expect(title(page)).toContainText(`CanI(${NS})`);
+  await expect(page).toHaveURL(`${BASE}/ns/${NS}/can-i`);
+  await loaded(page);
+  await expect(page.locator(".cani-note")).toContainText(`Rights of ${viewer.name} in namespace ${NS}`);
+  await expect(page.locator(".cani-note")).toContainText("This server is read-only");
+  expect(await names(page)).toContain("pods");
+  await command(page, "can-i get pods");
+  await expect(page.locator(".flash").first()).toContainText(`yes - you: get pods in ${NS}`);
+  await command(page, "can-i delete pods");
+  await expect(page.locator(".flash").first()).toContainText(`no - you: delete pods in ${NS}`);
+  const other = await api(page, "GET", `/api/cani?namespace=${NS}&user=${admin.name}`);
+  expect(other.status).toBe(403);
+  expect(other.body.error.code).toBe("admin_required");
 });
 
 test("read-only: writes are refused before Kubernetes with feature_disabled", async () => {
@@ -212,6 +250,26 @@ test("admin: a recovery-code login is not a step-up; the shell asks for one and 
   await signOut();
 });
 
+test("admin: :can-i --as shows what the viewer's account may do", async () => {
+  await totpLogin(admin);
+  await page.goto(`${BASE}/ns/${NS}/pods`);
+  await loaded(page);
+  await command(page, `can-i ${NS} --as ${viewer.name}`);
+  await expect(title(page)).toContainText(`CanI(${viewer.name}@${NS})`);
+  await loaded(page);
+  await expect(page.locator(".cani-note")).toContainText(`Rights of ${viewer.name}`);
+  await command(page, `can-i get secrets -n ${NS} --as ${viewer.name}`);
+  await expect(page.locator(".flash").first()).toContainText(`no - ${viewer.name}: get secrets`);
+  await command(page, `can-i get secrets -n ${NS}`);
+  await expect(page.locator(".flash").first()).toContainText(`yes - you: get secrets`);
+  await command(page, `can-i --as nobody-here`);
+  await expect(page.locator(".frame .banner.err")).toContainText("no such account");
+  // The next sign-in returns to the page left; leave the pods list.
+  await page.goto(`${BASE}/ns/${NS}/pods`);
+  await loaded(page);
+  await signOut();
+});
+
 test("keep-alive: nothing while idle, one /api/me on activity after a minute; a disabled user returns to login", async () => {
   test.setTimeout(240_000);
   const me = () => w.requests.filter((r) => r === "GET /api/me").length;
@@ -289,9 +347,9 @@ async function totpLogin(u, view = "Pods(") {
   await expect(title(page)).toContainText(view);
 }
 
-test("admin: :users adds a user with a one-time password, edits, enables, deletes; :passwd changes the own password", async () => {
+test("admin: :users adds a user with an enrollment link, edits, enables, deletes; :passwd changes the own password", async () => {
   test.setTimeout(240_000);
-  const fresh = { name: "e2e-fresh", pw: "", secret: "" };
+  const fresh = { name: "e2e-fresh", pw: `walnut-ferry-${Date.now()}`, link: "", secret: "" };
   const flash = () => page.locator(".flash").first();
   const dialog = () => page.getByRole("dialog");
   await totpLogin(admin);
@@ -307,7 +365,7 @@ test("admin: :users adds a user with a one-time password, edits, enables, delete
   await expect(row(page, viewer.name)).toContainText("Disabled");
   await expect(page.locator(".menu")).toContainText("Add user");
 
-  // Add: a one-time password, shown once. The group under the cursor is preselected.
+  // Add: a one-time enrollment link, shown once. The group under the cursor is preselected.
   await page.locator("#main-grid .tbody [role=row]", { hasText: "k9w:viewer (" }).click();
   await page.keyboard.press("a");
   await expect(dialog()).toContainText("Add user");
@@ -317,11 +375,11 @@ test("admin: :users adds a user with a one-time password, edits, enables, delete
   await expect(dialog().getByRole("checkbox", { name: /k9w:viewer/ })).toBeChecked();
   await dialog().getByRole("button", { name: "<Create>" }).click();
   await expect(dialog()).toContainText(`User ${fresh.name} created`);
-  fresh.pw = (await page.locator(".acct-password").innerText()).trim();
-  expect(fresh.pw).toMatch(/^[a-zA-Z2-9]{5}(-[a-zA-Z2-9]{5}){3}$/);
+  fresh.link = (await page.locator(".acct-password").innerText()).trim();
+  expect(fresh.link).toContain(`${BASE}/#enroll=${fresh.name}.`);
   await shot(page, "users-created");
   await dialog().getByRole("button", { name: "<Done>" }).click();
-  await expect(row(page, fresh.name)).toContainText("Pending 2FA");
+  await expect(row(page, fresh.name)).toContainText("Link pending");
 
   // Groups: the dialog changes them; the row follows.
   await selectRow(page, fresh.name);
@@ -348,12 +406,31 @@ test("admin: :users adds a user with a one-time password, edits, enables, delete
   await expect(dialog()).toHaveCount(0);
   await shot(page, "users");
 
-  // The new user signs in with the one-time password and must choose a new password first (then set up two-factor).
+  // The new user opens the link and chooses a password; the token leaves the address bar at once.
   await signOut();
-  await signIn(fresh);
-  await expect(page.locator(".auth-title")).toHaveText("Choose a new password");
+  await page.goto(fresh.link);
+  await expect(page.locator(".auth-title")).toHaveText("Set up your account");
+  await expect(page.locator(".auth-help")).toContainText(fresh.name);
+  expect(page.url()).not.toContain("enroll");
+  const choose = async (a, b) => {
+    await page.fill("#link-new", a);
+    await page.fill("#link-again", b);
+    await page.press("#link-again", "Enter");
+  };
+  await choose(`${fresh.name}-password`, `${fresh.name}-password`);
+  await expect(page.locator(".auth-err")).toContainText("username");
+  await choose("passwordpassword", "passwordpassword");
+  await expect(page.locator(".auth-err")).toContainText("common");
+  await shot(page, "enroll-link");
+  await choose(fresh.pw, fresh.pw);
+  await expect(page.locator(".auth-title")).toHaveText("Set up two-factor authentication");
+  // The link is used up.
   await page.context().clearCookies();
   await page.goto(`${BASE}/`);
+  await page.goto(fresh.link);
+  await expect(page.locator(".auth-err")).toContainText("already used");
+  await page.getByRole("button", { name: "<Go to sign-in>" }).click();
+  await expect(page.locator("#login-user")).toBeVisible();
 
   // Delete it: the name must be typed.
   await totpLogin(admin);
@@ -393,6 +470,52 @@ test("admin: :users adds a user with a one-time password, edits, enables, delete
   await signOut();
 });
 
+
+test("admin: a k9w:app-admin sees a k9w:admin account read-only and is refused", async () => {
+  const app = { name: "e2e-appadmin", pw: `cedar-lantern-${Date.now()}`, secret: "", recovery: [] };
+  const cli = (args, input) => execFileSync(env("E2E_BIN"), ["user", ...args, "--users-file", env("E2E_USERS_FILE")], { input, stdio: "pipe" });
+  cli(["add", app.name, "--group", "k9w:app-admin", "--group", "k9w:viewer", "--password"], `${app.pw}\n`);
+  try {
+    await page.goto(`${BASE}/ns/_/admin/users`);
+    await signIn(app);
+    await enroll(app, false);
+    await expect(title(page)).toContainText("Users");
+    await expect(page.getByRole("note", { name: "Cluster administrators" })).toContainText("k9w:admin");
+    await row(page, admin.name).click();
+    await page.keyboard.press("p");
+    await expect(page.locator(".flash").first()).toContainText("only members of k9w:admin");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(row(page, admin.name).getByRole("button", { name: "passwd" })).toBeDisabled();
+    await shot(page, "users-app-admin");
+    // The server refuses it too, whatever the page offers.
+    for (const [method, path, body] of [
+      ["POST", `/api/admin/users/${admin.name}/reset-password`, {}],
+      ["PATCH", `/api/admin/users/${viewer.name}`, { groups: ["k9w:admin"] }],
+      ["POST", "/api/admin/users", { username: "e2e-sneak", groups: ["k9w:admin"] }],
+    ]) {
+      const r = await api(page, method, path, body);
+      expect(r.status, path).toBe(403);
+      expect(r.body.error.code).toBe("cluster_admin_required");
+    }
+    // Nor can it give itself the rights in the access table of the cluster.
+    const listed = await api(page, "GET", "/api/admin/clusters");
+    const access = listed.body.clusters.find((c) => c.id === "default").access;
+    const grab = await api(page, "PUT", "/api/admin/clusters/default", { access: [...access, { subject: "user", name: app.name, role: "admin", namespaces: [] }] });
+    expect(grab.status).toBe(403);
+    expect(grab.body.error.code).toBe("cluster_admin_required");
+    await page.goto(`${BASE}/ns/_/admin/clusters`);
+    await row(page, "default (primary)").click();
+    await page.keyboard.press("x");
+    await expect(page.getByRole("note", { name: "Rows for k9w:admin only" })).toContainText("k9w:admin");
+    await expect(page.getByRole("combobox", { name: "row 1 role" })).toBeDisabled();
+    await shot(page, "access-app-admin");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await signOut();
+  } finally {
+    cli(["delete", app.name]);
+  }
+});
 
 // ---- admin console: navigation, audit log, settings ----
 
@@ -437,15 +560,15 @@ async function saveSettings(next) {
 const settingRow = (key) => page.locator(`#set-row-${key}`);
 const restartGone = () => expect(page.locator("#restart-title")).toHaveCount(0, { timeout: 90_000 });
 
-test("admin creates a user with a generated temporary password; the user must change it, then enroll TOTP; the session end is shown; sign-in again returns to the page; reset 2FA signs them out", async () => {
+test("admin creates a user with a link; session list; a temporary password must be changed; the session end is shown; sign-in again returns to the page; reset 2FA signs them out", async () => {
   test.setTimeout(420_000);
-  const temp = { name: "e2e-temp", pw: "", secret: "", recovery: [] };
+  const temp = { name: "e2e-temp", pw: "", link: "", secret: "", recovery: [] };
   const dialog = () => page.getByRole("dialog");
   const flash = () => page.locator(".flash").first();
   const chosen = `e2e-chosen-${Date.now()}-Zq9`;
   const hours12 = 12 * 3600_000;
 
-  // The admin makes the user: no password typed, so k9w generates one, shown once.
+  // The admin makes the user and gets a link, never a password.
   await signIn(admin);
   await expect(page.locator(".auth-title")).toHaveText("Two-factor verification");
   await page.fill("#totp-code", await nextTotp(admin.secret));
@@ -457,64 +580,78 @@ test("admin creates a user with a generated temporary password; the user must ch
   await page.keyboard.press("a");
   await expect(dialog()).toContainText("Add user");
   await page.fill("#acct-name", temp.name);
-  await page.fill("#acct-pw", "short");
-  await expect(dialog()).toContainText("at least 12 characters");
-  await expect(dialog().getByRole("button", { name: "<Create>" })).toBeDisabled();
-  await page.fill("#acct-pw", "");
+  await expect(page.locator("#acct-pw")).toHaveCount(0);
   await dialog().getByRole("button", { name: "<Create>" }).click();
   await stepUpIfAsked(page.locator(".acct-password"));
   await expect(dialog()).toContainText(`User ${temp.name} created`);
   await expect(dialog()).toContainText("only now");
   await expect(dialog().getByRole("button", { name: "<Copy>" })).toBeVisible();
-  temp.pw = (await page.locator(".acct-password").innerText()).trim();
-  expect(temp.pw).toMatch(/^[a-zA-Z2-9]{5}(-[a-zA-Z2-9]{5}){3}$/);
+  temp.link = (await page.locator(".acct-password").innerText()).trim();
+  expect(temp.link).toContain(`/#enroll=${temp.name}.`);
   await dialog().getByRole("button", { name: "<Done>" }).click();
   await signOut();
 
-  // The user, in a second browser: forced to choose a new password, then to enroll TOTP.
+  // The user, in a second browser: opens the link, chooses a password, then enrolls TOTP.
   const ctx2 = await page.context().browser().newContext({ viewport: { width: 1400, height: 820 } });
   const p2 = await ctx2.newPage();
   try {
-    await p2.goto(`${BASE}/ns/${NS}/pods`);
-    await signIn(temp, p2);
-    await expect(p2.locator(".auth-title")).toHaveText("Choose a new password");
-    await shot(p2, "change-password");
-    const fill = async (cur, next, again) => {
-      await p2.fill("#newpw-cur", cur);
-      await p2.fill("#newpw-new", next);
-      await p2.fill("#newpw-again", again);
-      await p2.press("#newpw-again", "Enter");
-    };
-    await fill("not-the-temporary-pw", chosen, chosen);
-    await expect(p2.locator(".auth-err")).toContainText("the temporary password is not right");
-    await fill(temp.pw, "tiny", "tiny");
-    await expect(p2.locator(".auth-err")).toContainText("at least 12 characters");
-    await fill(temp.pw, chosen, `${chosen}x`);
+    await p2.goto(temp.link);
+    await expect(p2.locator(".auth-title")).toHaveText("Set up your account");
+    await p2.fill("#link-new", chosen);
+    await p2.fill("#link-again", `${chosen}x`);
+    await p2.press("#link-again", "Enter");
     await expect(p2.locator(".auth-err")).toContainText("differ");
-    await fill(temp.pw, temp.pw, temp.pw);
-    await expect(p2.locator(".auth-err")).toContainText("must differ from the temporary one");
-    await fill(temp.pw, chosen, chosen);
+    await p2.fill("#link-again", chosen);
+    await p2.press("#link-again", "Enter");
     await expect(p2.locator(".auth-title")).toHaveText("Set up two-factor authentication");
     temp.pw = chosen;
     await enroll(temp, false, p2);
+    await expect(p2.locator(".frame-title").first()).toBeVisible();
+    await p2.goto(`${BASE}/ns/${NS}/pods`);
     await expect(p2.locator(".frame-title").first()).toContainText(`Pods(${NS})`);
     await loaded(p2);
 
-    // /api/me says when the login ends (12 h from now); the header shows it; no warning yet.
+    // :sessions lists a second sign-in of the account and ends it.
+    const ctx3 = await page.context().browser().newContext();
+    try {
+      const p3 = await ctx3.newPage();
+      await p3.goto(`${BASE}/`);
+      await signIn(temp, p3);
+      await p3.fill("#totp-code", await nextTotp(temp.secret));
+      await expect(p3.locator(".frame-title").first()).toBeVisible();
+      await command(p2, "sessions");
+      const list = p2.getByRole("listbox", { name: "Your sessions" });
+      await expect(list.getByRole("option")).toHaveCount(2);
+      await expect(list.getByRole("option").first()).toContainText("this session");
+      await p2.keyboard.press("d");
+      await expect(p2.getByRole("dialog")).toContainText("the session you are using");
+      await p2.keyboard.press("j");
+      await p2.keyboard.press("d");
+      await shot(p2, "sessions-end");
+      await p2.getByRole("button", { name: "<End>" }).click();
+      await expect(list.getByRole("option")).toHaveCount(1);
+      await p2.keyboard.press("Escape");
+      await expect(p2.getByRole("dialog")).toHaveCount(0);
+      expect((await api(p3, "GET", "api/me")).status).toBe(401);
+    } finally {
+      await ctx3.close();
+    }
+
+    // /api/me says when the login ends (12 h) and when it would idle out (30 min); the header shows the earlier.
     const me = (await api(p2, "GET", "api/me")).body;
     const left = Date.parse(me.expiresAt) - Date.now();
     expect(left, "expiresAt about 12 h ahead").toBeGreaterThan(hours12 - 180_000);
     expect(left).toBeLessThanOrEqual(hours12 + 5_000);
     const idleLeft = Date.parse(me.idleExpiresAt) - Date.now();
-    expect(idleLeft, "idleExpiresAt follows the 12 h default").toBeGreaterThan(hours12 - 180_000);
-    expect(idleLeft).toBeLessThanOrEqual(hours12 + 5_000);
-    await expect(p2.locator(".logo-col .sess-end")).toContainText(/session ends in 1[12]:\d\d:\d\d/);
+    expect(idleLeft, "the idle timeout is 30 min by default").toBeGreaterThan(30 * 60_000 - 180_000);
+    expect(idleLeft).toBeLessThanOrEqual(30 * 60_000 + 5_000);
+    await expect(p2.locator(".logo-col .sess-end")).toContainText(/session ends in (2[789]|30):\d\d/);
     await expect(p2.locator("[data-session-warning]")).toHaveCount(0);
 
-    // The session ends behind the page's back (the CLI sets a password: every session ends).
+    // The session ends behind the page's back (the CLI sets a temporary password: every session ends).
     await p2.goto(`${BASE}/ns/${NS}/configmaps`);
     await loaded(p2);
-    execFileSync(env("E2E_BIN"), ["user", "passwd", temp.name, "--users-file", env("E2E_USERS_FILE")], { input: `${chosen}\n`, stdio: ["pipe", "pipe", "pipe"] });
+    execFileSync(env("E2E_BIN"), ["user", "passwd", temp.name, "--temporary", "--users-file", env("E2E_USERS_FILE")], { input: `${chosen}\n`, stdio: ["pipe", "pipe", "pipe"] });
     await p2.waitForTimeout(6000); // the server reads the record again after 5 s
     // The next request the page makes (describe the selected row) is answered 401: back to sign-in.
     await p2.keyboard.press("d");
@@ -525,6 +662,26 @@ test("admin creates a user with a generated temporary password; the user must ch
     // The address moves elsewhere while the sign-in screen shows; after sign-in the page is back where it ended.
     await p2.evaluate((p) => history.replaceState(null, "", p), `${PREFIX}/ns/default/services`);
     await signIn(temp, p2);
+    // The temporary password must be replaced before anything else.
+    await expect(p2.locator(".auth-title")).toHaveText("Choose a new password");
+    await shot(p2, "change-password");
+    const fill = async (cur, next, again) => {
+      await p2.fill("#newpw-cur", cur);
+      await p2.fill("#newpw-new", next);
+      await p2.fill("#newpw-again", again);
+      await p2.press("#newpw-again", "Enter");
+    };
+    const renewed = `${chosen}-renewed`;
+    await fill("not-the-temporary-pw", renewed, renewed);
+    await expect(p2.locator(".auth-err")).toContainText("the temporary password is not right");
+    await fill(temp.pw, "tiny", "tiny");
+    await expect(p2.locator(".auth-err")).toContainText("at least 12 characters");
+    await fill(temp.pw, renewed, `${renewed}x`);
+    await expect(p2.locator(".auth-err")).toContainText("differ");
+    await fill(temp.pw, temp.pw, temp.pw);
+    await expect(p2.locator(".auth-err")).toContainText("must differ from the temporary one");
+    await fill(temp.pw, renewed, renewed);
+    temp.pw = renewed;
     await expect(p2.locator(".auth-title")).toHaveText("Two-factor verification");
     await p2.fill("#totp-code", await nextTotp(temp.secret));
     await expect.poll(() => new URL(p2.url()).pathname).toBe(endedAt);
@@ -1258,7 +1415,7 @@ test("admin: the Users and Audit keys (no toolbar): New user, New group, Add mem
   await stepUpIfAsked(page.locator(".acct-password"));
   await expect(dialog()).toContainText(`User ${user} created`);
   await dialog().getByRole("button", { name: "<Done>" }).click();
-  await expect(row(page, user)).toContainText("Pending 2FA");
+  await expect(row(page, user)).toContainText("Link pending");
 
   // Double click opens the default action of a user row: its groups.
   await row(page, user).first().click();

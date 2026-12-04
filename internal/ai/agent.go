@@ -67,8 +67,15 @@ type turn struct {
 
 	vi        bool // the person writes Vietnamese: fixed notes are too
 	usage     Usage
-	toolCalls int  // every tool call of the turn, answered or not
-	limitHit  bool // the model was told the limit was reached
+	toolCalls int // every tool call of the turn, answered or not
+	// heard: the model sent something (text, or a whole answer).
+	heard    atomic.Bool
+	limitHit bool // the model was told the limit was reached
+	// intent says whether the person's request reads as hunting for
+	// weaknesses (nil: not decided yet); sensitiveReads counts the reads of
+	// RBAC objects, ServiceAccounts and Secrets (recon.go).
+	intent         *bool
+	sensitiveReads int
 
 	// partial is the answer text streamed in the model call in progress; a call
 	// that fails after some text was shown keeps it (keepPartial).
@@ -135,9 +142,20 @@ func (t *turn) finish(end endInfo) {
 			s.markDirtyLocked(c, delay)
 		}()
 
+		// The turn is saved before the browser learns that it is done: the next
+		// message may reach another replica, and a crash right after must not
+		// lose an answer that was shown.
+		s.saveBeforeDone(t.c)
+
 		o := audit.Success
 		if end.failed {
 			o = audit.Failure
+		}
+		note := ""
+		if end.End == EndStopped && !t.heard.Load() && now.Sub(t.t0) >= noAnswerAfter {
+			// Closed or stopped after a long wait with nothing from the model:
+			// not a success.
+			o, note = audit.Failure, " reason=no_answer"
 		}
 		s.record(audit.Event{
 			Time:     now,
@@ -146,7 +164,7 @@ func (t *turn) finish(end endInfo) {
 			Action:   audit.AITurn,
 			Resource: "ai/" + t.pc.ID + "/" + t.mc.ID,
 			Outcome:  o,
-			Detail:   fmt.Sprintf("%stools=%d in=%d out=%d", detailPrefix(t.kind), t.toolCalls, t.usage.InputTokens, t.usage.OutputTokens),
+			Detail:   fmt.Sprintf("%stools=%d in=%d out=%d%s", detailPrefix(t.kind), t.toolCalls, t.usage.InputTokens, t.usage.OutputTokens, note),
 		})
 		s.opt.Stats.Turn(stats.TurnRec{
 			User: t.id.Username, Model: t.pc.ID + "/" + t.mc.ID, Ask: t.ask,
@@ -156,6 +174,10 @@ func (t *turn) finish(end endInfo) {
 	u := t.usage
 	t.em.done(Event{Ev: EvDone, End: end.End, Usage: &u, Note: end.Note, Code: end.Code, Ctx: ctxi, Rev: rev})
 }
+
+// noAnswerAfter is how long a turn that was stopped must have waited, with
+// nothing from the model, to be audited as a failure (a variable for tests).
+var noAnswerAfter = 10 * time.Second
 
 // statsOutcome is the outcome class of a turn for the statistics.
 func statsOutcome(end endInfo) string {
@@ -228,8 +250,9 @@ func (t *turn) loop() endInfo {
 			t.keepPartial()
 			return t.providerEnd(err)
 		}
-		t.usage.Add(resp.Usage)
-		t.noteUsage(resp.Usage)
+		u := callUsage(req, resp)
+		t.usage.Add(u)
+		t.noteUsage(u)
 
 		m := resp.Message
 		m.Role = RoleAssistant
@@ -301,7 +324,9 @@ func (t *turn) leaked() endInfo {
 }
 
 // policyRefused records a proposal that k9w's policy refused before a card: an
-// audit event (no object body), and a short note in the conversation.
+// audit event (no object body; a short reason code, since the sentence holds
+// characters the audit line does not take), and a short note in the
+// conversation.
 func (t *turn) policyRefused(act Action, reason string) {
 	reason = clipRunes(reason, 300)
 	gvr := act.GVR
@@ -311,7 +336,7 @@ func (t *turn) policyRefused(act Action, reason string) {
 	t.s.record(audit.Event{
 		Time: t.s.now(), User: t.id.Username, SourceIP: t.ip, Action: audit.AIPolicyRefused,
 		Resource: gvr, Namespace: act.Namespace, Name: act.Name, Outcome: audit.Denied,
-		Detail: "via=ai action=" + act.Kind + " reason=" + reason,
+		Detail: "via=ai action=" + act.Kind + " reason=" + policyCode(reason),
 	})
 	text := "blocked by policy: " + reason
 	t.addItem(Item{Kind: ItemSys, Text: text})
@@ -357,6 +382,7 @@ func (t *turn) complete(req Request, quiet bool) (*Response, error) {
 					return
 				}
 				shown.Store(true)
+				t.heard.Store(true)
 				t.partialMu.Lock()
 				t.partial.WriteString(delta)
 				t.partialMu.Unlock()
@@ -368,6 +394,7 @@ func (t *turn) complete(req Request, quiet bool) (*Response, error) {
 			err = errors.New("ai: provider returned nothing")
 		}
 		if err == nil {
+			t.heard.Store(true)
 			return resp, nil
 		}
 		if t.ctx.Err() != nil {
@@ -486,6 +513,7 @@ func (t *turn) handleCalls(calls []ToolCall, cutOff bool) *endInfo {
 		res[i] = errResult(calls[i].ID, resOneAtATime)
 	}
 
+	reads = t.guardReads(calls, reads, res)
 	t.runReads(calls, reads, res)
 	for _, i := range reads {
 		res[i].Content = wrapUntrusted(res[i].Content)
@@ -501,7 +529,7 @@ func (t *turn) handleCalls(calls []ToolCall, cutOff bool) *endInfo {
 		}
 		cctx, cancel := context.WithTimeout(t.ctx, proposalReadTTL)
 		var problem string
-		card, problem = t.s.buildCard(cctx, t.reader, acts[waiting], t.s.now())
+		card, problem = t.s.buildCard(cctx, t.id, t.reader, acts[waiting], t.s.now())
 		cancel()
 		if t.ctx.Err() != nil {
 			return &endInfo{End: EndStopped, Note: noteStopped}
@@ -520,6 +548,65 @@ func (t *turn) handleCalls(calls []ToolCall, cutOff bool) *endInfo {
 		return &endInfo{End: EndLimit, Note: noteSizeLimit}
 	}
 	return nil
+}
+
+// guardReads applies the read guard (recon.go) to the read tools at
+// calls[reads...]: a refused one gets its error result, a tool event, an audit
+// event and a note now, and is left out of the reads it returns.
+func (t *turn) guardReads(calls []ToolCall, reads []int, res []ToolResult) []int {
+	if len(reads) == 0 {
+		return reads
+	}
+	if t.intent == nil {
+		v := reconIntent(t.recentAsk())
+		t.intent = &v
+	}
+	kept := reads[:0:0]
+	noted := false
+	for _, i := range reads {
+		a, err := decodeArgs(calls[i].Input)
+		if err != nil {
+			kept = append(kept, i) // Run reports bad input
+			continue
+		}
+		a = t.tb.scoped(calls[i].Name, a)
+		why := reconCheck(calls[i].Name, a, *t.intent, &t.sensitiveReads)
+		if why == "" {
+			kept = append(kept, i)
+			continue
+		}
+		res[i] = errResult(calls[i].ID, refusal(why))
+		ev := t.tb.Describe(calls[i])
+		ev.State, ev.Note = "error", "blocked by policy"
+		t.em.send(Event{Ev: EvTool, Tool: &ev})
+		t.addItem(Item{Kind: ItemTool, Tool: &ev})
+		t.s.record(audit.Event{
+			Time: t.s.now(), User: t.id.Username, SourceIP: t.ip, Action: audit.AIPolicyRefused,
+			Resource: a.GVR, Namespace: a.Namespace, Outcome: audit.Denied,
+			Detail: "via=ai action=read tool=" + calls[i].Name + " reason=" + reconCode(why),
+		})
+		if !noted {
+			noted = true
+			text := "blocked by policy: " + why
+			t.addItem(Item{Kind: ItemSys, Text: text})
+			t.em.send(Event{Ev: EvSys, Text: text})
+		}
+	}
+	return kept
+}
+
+// recentAsk is the text of the person's last three messages, which the read
+// guard reads for intent.
+func (t *turn) recentAsk() string {
+	t.s.mu.Lock()
+	defer t.s.mu.Unlock()
+	var parts []string
+	for i := len(t.c.history) - 1; i >= 0 && len(parts) < 3; i-- {
+		if m := t.c.history[i]; m.Role == RoleUser && m.Text != "" {
+			parts = append(parts, m.Text)
+		}
+	}
+	return strings.Join(parts, "\n")
 }
 
 // runReads runs the read tools at calls[reads...] at most maxParallelReads at a

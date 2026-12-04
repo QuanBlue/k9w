@@ -130,7 +130,7 @@ With updates now arriving, the browser applied them row by row: with 20,000 rows
 ## Known limits
 
 - **Memory grows with users, not viewers.** Each user who opens all 20,000 pods has a cached table of their own. Five such users peaked at 348 MiB, above the chart's 192Mi limit. A second run of that scenario with `BENCH_GOMEMLIMIT=172MiB`, the soft limit k9w sets itself under 192Mi ([raw data](../hack/bench/results/2026-12-01-a480a6fd9590-large50-gomemlimit172.json)), still peaked at 238 MiB, with 40% of a core instead of 22% and a p95 watch latency of 0.5 s. The default limit is too low for this (not tried in a pod); [raise it](deploy.md#memory).
-- **Twelve users at most** can have the all-namespaces pods of 20,000 pods open at once: the caches are limited to 100,000 rows per user and 250,000 per process. The next one gets `too_many_watches`.
+- **Ten users at most** can have the all-namespaces pods of 20,000 pods open at once: the caches are limited to 100,000 rows per user and 200,000 per process (250,000 up to v0.1; the runs on this page were made with that limit). The next one gets `too_many_watches`.
 - **Bandwidth.** A metrics poll sends whole rows again: about 310 KiB/s per viewer at 20,000 pods (about 2.6 Mbit/s), without compression. A viewer on a slower link falls further behind with each poll, and after a few its table ends with a `client_too_slow` error that asks to narrow the view.
 - **First load.** Listing 20,000 pods takes 6 to 10 s (200 pages of 100 full objects). The first rows show at once.
 - **Sorting by CPU or memory** stutters at this size (table above).

@@ -23,9 +23,9 @@ function addUser(u, groups) {
   u.pw = `e2e-${randomBytes(12).toString("hex")}`;
   u.secret = "";
   u.recovery = [];
-  execFileSync(env("E2E_BIN"), ["user", "add", u.name, ...groups.flatMap((g) => ["--group", g]), "--users-file", USERS], { input: u.pw + String.fromCharCode(10), stdio: ["pipe", "pipe", "pipe"] });
+  execFileSync(env("E2E_BIN"), ["user", "add", u.name, ...groups.flatMap((g) => ["--group", g]), "--password", "--users-file", USERS], { input: u.pw + String.fromCharCode(10), stdio: ["pipe", "pipe", "pipe"] });
 }
-const delUser = (name) => execFileSync(env("E2E_BIN"), ["user", "delete", name, "--users-file", USERS], { stdio: ["ignore", "pipe", "pipe"] });
+const delUser = (name) => execFileSync(env("E2E_BIN"), ["user", "delete", name, "--password", "--users-file", USERS], { stdio: ["ignore", "pipe", "pipe"] });
 
 const adm = { u: { name: "e2e-st-adm" }, groups: ["k9w:admin"] };
 const ed = { u: { name: "e2e-st-ed" }, groups: ["k9w:editor", "k9w:viewer"] };

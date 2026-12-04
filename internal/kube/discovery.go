@@ -20,6 +20,9 @@ type APIResource struct {
 	Categories []string `json:"categories,omitempty"`
 	// Scalable: the resource has a scale subresource.
 	Scalable bool `json:"scalable,omitempty"`
+	// HasStatus: the resource has a status subresource, so an update of the
+	// object itself cannot change its status.
+	HasStatus bool `json:"-"`
 }
 
 const acceptAggregated = "application/json;g=apidiscovery.k8s.io;v=v2;as=APIGroupDiscoveryList," +
@@ -118,15 +121,16 @@ func (c *Client) fetchResources(ctx context.Context) ([]APIResource, error) {
 						continue
 					}
 					seen[r.Resource] = true
-					scalable := false
+					scalable, status := false, false
 					for _, sr := range r.Subresources {
 						scalable = scalable || sr.Subresource == "scale"
+						status = status || sr.Subresource == "status"
 					}
 					out = append(out, APIResource{
 						Group: g.Metadata.Name, Version: v.Version, Resource: r.Resource,
 						Kind: r.ResponseKind.Kind, ShortNames: nonNil(r.ShortNames),
 						Namespaced: r.Scope == "Namespaced", Verbs: nonNil(r.Verbs), Categories: r.Categories,
-						Scalable: scalable,
+						Scalable: scalable, HasStatus: status,
 					})
 				}
 			}
@@ -190,10 +194,13 @@ func (c *Client) legacyResources(ctx context.Context) ([]APIResource, error) {
 				}
 				return nil, err
 			}
-			scalable := map[string]bool{}
+			scalable, status := map[string]bool{}, map[string]bool{}
 			for _, r := range rl.Resources {
 				if base, ok := strings.CutSuffix(r.Name, "/scale"); ok {
 					scalable[base] = true
+				}
+				if base, ok := strings.CutSuffix(r.Name, "/status"); ok {
+					status[base] = true
 				}
 			}
 			for _, r := range rl.Resources {
@@ -204,7 +211,7 @@ func (c *Client) legacyResources(ctx context.Context) ([]APIResource, error) {
 				out = append(out, APIResource{
 					Group: x.group, Version: x.version, Resource: r.Name, Kind: r.Kind,
 					ShortNames: nonNil(r.ShortNames), Namespaced: r.Namespaced, Verbs: nonNil(r.Verbs),
-					Categories: r.Categories, Scalable: scalable[r.Name],
+					Categories: r.Categories, Scalable: scalable[r.Name], HasStatus: status[r.Name],
 				})
 			}
 		}

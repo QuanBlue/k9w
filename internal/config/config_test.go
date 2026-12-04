@@ -201,10 +201,13 @@ func TestLoad(t *testing.T) {
 				if c.Mode != ModeLocal || c.Dev || c.Kubeconfig != "/home/x/kc" || c.UsersFile != "/tmp/users.json" || c.Context != "kind-x" {
 					t.Fatalf("got %+v", c)
 				}
-				if c.TOTPIssuer != "k9w" || c.SessionIdle != 12*time.Hour || c.SessionMax != 12*time.Hour || c.ExecIdleTimeout != 15*time.Minute {
+				if c.ExecMaxLifetime != 4*time.Hour || c.MaxShellsPerUser != 8 || c.StreamRecheckInterval != time.Minute {
+					t.Errorf("stream defaults: %v %d %v", c.ExecMaxLifetime, c.MaxShellsPerUser, c.StreamRecheckInterval)
+				}
+				if c.TOTPIssuer != "k9w" || c.SessionIdle != 30*time.Minute || c.SessionMax != 12*time.Hour || c.ExecIdleTimeout != 15*time.Minute {
 					t.Fatalf("defaults %+v", c)
 				}
-				if strings.Join(c.Groups, ",") != "k9w:viewer,k9w:editor,k9w:admin" || len(c.TrustedProxies) != 0 {
+				if strings.Join(c.Groups, ",") != "k9w:viewer,k9w:editor,k9w:admin,k9w:app-admin" || c.InstallName != "local" || len(c.TrustedProxies) != 0 {
 					t.Fatalf("groups %v proxies %v", c.Groups, c.TrustedProxies)
 				}
 			},
@@ -247,9 +250,9 @@ func TestLoad(t *testing.T) {
 		},
 		{
 			name: "idle follows a lowered absolute timeout",
-			args: []string{"--kubeconfig=/kc", "--users-file=/u", "--external-url", "http://127.0.0.1:8080", "--session-absolute-timeout", "4h"},
+			args: []string{"--kubeconfig=/kc", "--users-file=/u", "--external-url", "http://127.0.0.1:8080", "--session-absolute-timeout", "20m"},
 			check: func(t *testing.T, c *Config) {
-				if c.SessionIdle != 4*time.Hour || c.SessionMax != 4*time.Hour {
+				if c.SessionIdle != 20*time.Minute || c.SessionMax != 20*time.Minute {
 					t.Fatalf("idle %s max %s", c.SessionIdle, c.SessionMax)
 				}
 			},
@@ -334,6 +337,21 @@ func TestLoad(t *testing.T) {
 			wantErr: "trusted-proxies",
 		},
 		{
+			name:    "two halves refused",
+			args:    []string{"--dev-kubeconfig", "--trusted-proxies", "0.0.0.0/1,128.0.0.0/1"},
+			wantErr: "trusted-proxies",
+		},
+		{
+			name:    "many /8s refused",
+			args:    []string{"--dev-kubeconfig", "--trusted-proxies", "10.0.0.0/8,11.0.0.0/8,12.0.0.0/8"},
+			wantErr: "too many",
+		},
+		{
+			name:    "wide IPv6 refused",
+			args:    []string{"--dev-kubeconfig", "--trusted-proxies", "::/1,8000::/1"},
+			wantErr: "trusted-proxies",
+		},
+		{
 			name:    "system group refused",
 			args:    []string{"--dev-kubeconfig", "--groups", "k9w:viewer,system:masters"},
 			wantErr: "reserved",
@@ -358,6 +376,40 @@ func TestLoad(t *testing.T) {
 			name:    "exec idle timeout zero",
 			args:    []string{"--dev-kubeconfig", "--exec-idle-timeout", "0s"},
 			wantErr: "exec-idle-timeout",
+		},
+		{
+			name:    "exec max lifetime above a day",
+			args:    []string{"--dev-kubeconfig", "--exec-max-lifetime", "25h"},
+			wantErr: "exec-max-lifetime",
+		},
+		{
+			name:    "no shells per user",
+			args:    []string{"--dev-kubeconfig", "--max-shells-per-user", "0"},
+			wantErr: "max-shells-per-user",
+		},
+		{
+			name:    "shells per user env not a number",
+			args:    []string{"--dev-kubeconfig"},
+			env:     map[string]string{"K9W_MAX_SHELLS_PER_USER": "many"},
+			wantErr: "invalid number",
+		},
+		{
+			name:    "stream recheck too often",
+			args:    []string{"--dev-kubeconfig", "--stream-recheck-interval", "1s"},
+			wantErr: "stream-recheck-interval",
+		},
+		{
+			name: "stream limits",
+			args: []string{"--dev-kubeconfig", "--exec-max-lifetime", "30m"},
+			env:  map[string]string{"K9W_MAX_SHELLS_PER_USER": "3", "K9W_STREAM_RECHECK_INTERVAL": "15s"},
+			check: func(t *testing.T, c *Config) {
+				if c.ExecMaxLifetime != 30*time.Minute || c.MaxShellsPerUser != 3 || c.StreamRecheckInterval != 15*time.Second {
+					t.Errorf("limits: %v %d %v", c.ExecMaxLifetime, c.MaxShellsPerUser, c.StreamRecheckInterval)
+				}
+				if c.Sources["exec-max-lifetime"] != "flag" || c.Sources["max-shells-per-user"] != "env" {
+					t.Errorf("sources: %v %v", c.Sources["exec-max-lifetime"], c.Sources["max-shells-per-user"])
+				}
+			},
 		},
 		{
 			name: "dev defaults",
@@ -708,5 +760,63 @@ func TestVolumeStatsFlags(t *testing.T) {
 func TestParseGroupsRefusesNamespaceRoleGroups(t *testing.T) {
 	if _, err := ParseGroups("k9w:viewer,k9w:ns:a:admin"); err == nil {
 		t.Fatal("accepted")
+	}
+}
+
+func TestCheckTrustedProxies(t *testing.T) {
+	for _, ok := range []string{
+		"10.0.0.0/8,172.16.0.0/12,192.168.0.0/16",
+		"fc00::/7",
+		"10.0.0.0/8,fc00::/7,127.0.0.1",
+		"",
+	} {
+		ps, err := ParseCIDRs(ok)
+		if err == nil {
+			err = CheckTrustedProxies(ps)
+		}
+		if err != nil {
+			t.Errorf("%q refused: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"0.0.0.0/1,128.0.0.0/1", "8.0.0.0/7", "::/6", "10.0.0.0/8,11.0.0.0/8,12.0.0.0/8"} {
+		ps, err := ParseCIDRs(bad)
+		if err == nil {
+			err = CheckTrustedProxies(ps)
+		}
+		if err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}
+
+// assess-1 authz-10: kubeadm's groups are reserved like system: ones.
+func TestParseGroupsRefusesKubeadmGroups(t *testing.T) {
+	if _, err := ParseGroups("k9w:viewer,kubeadm:cluster-admins"); err == nil {
+		t.Fatal("accepted")
+	}
+}
+
+// assess-1 authz-1: the install name names the impersonated user.
+func TestInstallName(t *testing.T) {
+	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+	for _, c := range []struct {
+		v    string
+		mode Mode
+		env  map[string]string
+		want string
+	}{
+		{"", ModeLocal, nil, "local"},
+		{"", ModeInCluster, map[string]string{"POD_NAMESPACE": "k9w-prod"}, "k9w-prod"},
+		{" team.a ", ModeLocal, nil, "team.a"},
+	} {
+		got, err := InstallName(c.v, c.mode, env(c.env))
+		if err != nil || got != c.want {
+			t.Errorf("%q %s: %q %v", c.v, c.mode, got, err)
+		}
+	}
+	for _, bad := range []string{"A", "a_b", "a..b", ".a", strings.Repeat("a", 64), "k9w:x"} {
+		if _, err := InstallName(bad, ModeLocal, env(nil)); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
 	}
 }

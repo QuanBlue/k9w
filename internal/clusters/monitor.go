@@ -122,6 +122,28 @@ func (r *Registry) readNodes(ctx context.Context, e *entry, h *Health) {
 	h.CPUPct, h.MemPct = pct(cu, ca), pct(mu, ma)
 }
 
+// suspectGap is the least time between a check and one a failed request asks
+// for.
+const suspectGap = 5 * time.Second
+
+// Suspect is told that a request could not reach the cluster: it is checked
+// now instead of at the next poll, so that its status does not read healthy
+// for a minute. The check decides; one failed request changes nothing.
+func (r *Registry) Suspect(clusterID string) {
+	e := r.lookup(clusterID)
+	if e == nil || e.factory == nil || r.opt.NoBackgroundChecks {
+		return
+	}
+	e.mu.Lock()
+	if e.checking || e.status == StatusUnreachable || (!e.checkedAt.IsZero() && time.Since(e.checkedAt) < suspectGap) {
+		e.mu.Unlock()
+		return
+	}
+	e.checking = true
+	e.mu.Unlock()
+	go r.probe(e.life, e)
+}
+
 // StartMonitor polls every cluster, the primary one included, until ctx ends:
 // once at once, then every MonitorInterval, with a growing wait after
 // failures (up to MonitorMaxBackoff). Clusters added later join the polling.
@@ -181,7 +203,12 @@ func (r *Registry) monitor(ctx context.Context, e *entry) {
 		} else {
 			failures++
 		}
-		t := time.NewTimer(r.nextDelay(failures))
+		d := r.nextDelay(failures)
+		// The header of the primary cluster should recover soon after it does.
+		if e == r.primary && failures > 0 {
+			d = min(d, primaryRetry)
+		}
+		t := time.NewTimer(d)
 		select {
 		case <-ctx.Done():
 			t.Stop()
@@ -190,6 +217,10 @@ func (r *Registry) monitor(ctx context.Context, e *entry) {
 		}
 	}
 }
+
+// primaryRetry is the longest wait between checks of an unreachable primary
+// cluster.
+const primaryRetry = 5 * time.Second
 
 // nextDelay is the wait before the next check: the interval, doubled for
 // each failure in a row (at most 8 times the interval and MonitorMaxBackoff),

@@ -11,6 +11,7 @@ import (
 
 	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/kube"
+	"github.com/QuanBlue/k9w/internal/protect"
 )
 
 type apiHandler func(w http.ResponseWriter, r *http.Request, id kube.Identity)
@@ -75,6 +76,30 @@ func (s *Server) meAPI() http.Handler {
 		ctx, cancel := context.WithTimeout(r2.Context(), apiTimeout)
 		defer cancel()
 		s.handleMe(w, r2.WithContext(ctx), id2)
+	}))
+}
+
+// sessionAPI answers 200 whether there is a session or not, so that the first load of the sign-in
+// page does not log a 401 in the browser. It tells what /api/me would: the code of the refusal.
+// Anything that is not a missing or unfinished sign-in stays an error.
+func (s *Server) sessionAPI() http.Handler {
+	return getOnly(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		_, err := s.auth.Identify(r)
+		if err == nil {
+			writeJSON(w, http.StatusOK, map[string]any{"authenticated": true})
+			return
+		}
+		code := "unauthenticated"
+		var ce CodedError
+		if errors.As(err, &ce) && ce.HTTPStatus() >= 400 && ce.ErrorCode() != "" {
+			if ce.HTTPStatus() != http.StatusUnauthorized {
+				writeAuthError(w, err)
+				return
+			}
+			code = ce.ErrorCode()
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"authenticated": false, "code": code})
 	}))
 }
 
@@ -167,7 +192,19 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, id kube.Identi
 		// allowlist come from the Helm chart values and the audit log is kept
 		// in memory (the admin console explains it).
 		InCluster bool `json:"inCluster,omitempty"`
-	}{id.Username, groups, features, s.auth.CSRFToken(r), mode, sc.info.DisplayName, s.version, k8s, stepUp, s.cfg.BasePath, sc.info.ID, accessOf(sc), ai, expiresAt, idleExpiresAt, s.cfg.Mode == config.ModeInCluster})
+		// ProtectedNamespaces is told to those who may write in them only (the
+		// others do not see them at all): a bulk confirm asks more for them.
+		ProtectedNamespaces []string `json:"protectedNamespaces,omitempty"`
+	}{id.Username, groups, features, s.auth.CSRFToken(r), mode, sc.info.DisplayName, s.version, k8s, stepUp, s.cfg.BasePath, sc.info.ID, accessOf(sc), ai, expiresAt, idleExpiresAt, s.cfg.Mode == config.ModeInCluster, s.protectedFor(id)})
+}
+
+// protectedFor is the protected namespaces to name to id: an administrator on
+// the cluster they are namespaces of, else none.
+func (s *Server) protectedFor(id kube.Identity) []string {
+	if !protect.IsAdmin(id) || (id.Cluster != "" && id.Cluster != "default") {
+		return nil
+	}
+	return s.protect.Namespaces()
 }
 
 // accessInfo is the access of an account to a cluster, for the header and the
@@ -220,7 +257,7 @@ func (s *Server) objectTarget(w http.ResponseWriter, r *http.Request, c *kube.Cl
 	namespaced, found, err := c.Scope(r.Context(), gvr)
 	switch {
 	case err != nil:
-		s.kubeError(w, err)
+		s.kubeError(w, r, err)
 	case !found:
 		writeError(w, http.StatusNotFound, "not_found", unknownResource)
 	case !namespaced:
@@ -250,7 +287,11 @@ func (s *Server) handleObject(w http.ResponseWriter, r *http.Request, id kube.Id
 	}
 	obj, err := c.GetObject(r.Context(), gvr, ns, name)
 	if err != nil {
-		s.kubeError(w, err)
+		s.kubeError(w, r, err)
+		return
+	}
+	if s.protect.HiddenObject(id, gvr, obj) {
+		s.hiddenObject(w, id, r, gvr, name)
 		return
 	}
 	masked := kube.Sanitize(gvr, obj)
@@ -276,9 +317,20 @@ func (s *Server) handleDescribe(w http.ResponseWriter, r *http.Request, id kube.
 	if !ok {
 		return
 	}
+	if gvr == kube.PVsGVR && s.protect.HiddenNamespace(id) != nil {
+		obj, err := c.GetObject(r.Context(), gvr, ns, name)
+		if err != nil {
+			s.kubeError(w, r, err)
+			return
+		}
+		if s.protect.HiddenObject(id, gvr, obj) {
+			s.hiddenObject(w, id, r, gvr, name)
+			return
+		}
+	}
 	text, err := c.DescribeHiding(r.Context(), gvr, ns, name, s.protect.HiddenNamespace(id))
 	if err != nil {
-		s.kubeError(w, err)
+		s.kubeError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"text": text})
@@ -298,7 +350,7 @@ func (s *Server) handleNamespaces(w http.ResponseWriter, r *http.Request, id kub
 	}
 	ns, err := c.Namespaces(r.Context())
 	if err != nil {
-		s.kubeError(w, err)
+		s.kubeError(w, r, err)
 		return
 	}
 	if ns == nil {
@@ -316,7 +368,7 @@ func (s *Server) handleResources(w http.ResponseWriter, r *http.Request, id kube
 	}
 	rs, err := c.Resources(r.Context())
 	if err != nil {
-		s.kubeError(w, err)
+		s.kubeError(w, r, err)
 		return
 	}
 	if rs == nil {
@@ -338,6 +390,7 @@ func (s *Server) client(w http.ResponseWriter, r *http.Request, id kube.Identity
 
 // handleHealthz says the process is up. It reveals nothing else.
 func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
@@ -370,17 +423,22 @@ func (s *Server) ready(ctx context.Context) bool {
 }
 
 func apiNotFound(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
 }
 
 // kubeError passes Kubernetes errors through with their status. Other
 // errors (network, decoding) become 502 with a generic message.
-func (s *Server) kubeError(w http.ResponseWriter, err error) {
+func (s *Server) kubeError(w http.ResponseWriter, r *http.Request, err error) {
 	if se, ok := kube.AsStatus(err); ok && se.Code >= 400 && se.Code < 600 {
 		writeError(w, se.Code, snake(se.Reason), se.Message)
 		return
 	}
 	s.log.Error("kubernetes request failed", "err", err)
+	// A request the caller gave up says nothing about the cluster.
+	if r.Context().Err() == nil {
+		s.clusters.Suspect(requestScope(r).info.ID)
+	}
 	writeError(w, http.StatusBadGateway, "upstream_error", "cannot reach the Kubernetes API server")
 }
 

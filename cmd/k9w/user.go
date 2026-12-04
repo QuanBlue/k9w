@@ -58,6 +58,7 @@ func userDeps(args []string, stderr io.Writer, getenv func(string) string, conta
 		}
 	}
 	deps := auth.CLIDeps{AllowedGroups: groups, AccountEnded: deleteConversations,
+		ExternalURL: getenv("K9W_EXTERNAL_URL"),
 		AccountDeleted: func(ctx context.Context, usersFile, username string) error {
 			return dropAccessRows(ctx, usersFile, username, groups)
 		}}
@@ -143,8 +144,9 @@ func openContainerLog(self, exePath, fdPath string) (io.WriteCloser, error) {
 // dropAccessRows removes the rows of a deleted account from the access tables
 // of the clusters, in the files next to usersFile or in the Secrets of the
 // cluster, as the admin console does. An installation that has no clusters store
-// has no rows. The running server keeps the tables it loaded (several replicas
-// read them again within seconds).
+// has no rows. A running server reads the store again within seconds and
+// before its next change of a table, so it neither keeps nor writes back the
+// deleted rows (authz-5 of assessment 1).
 func dropAccessRows(ctx context.Context, usersFile, username string, groups []string) error {
 	err := clusters.DropUserFromStores(ctx, usersFile, username, clusters.CLIDeps{Groups: groups})
 	if errors.Is(err, store.ErrNotFound) {

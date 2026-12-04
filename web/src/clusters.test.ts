@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AdminCluster } from "./api";
 import { rowState, stateCols } from "./table/status";
-import { ago, CLUSTER_COLS, clusterBody, clusterRows, emptyForm, errorDetail, errorText, latencyText, nodesText, pctText, formOf, formProblems, matchClusters, splitFieldError, statusClass, statusLabel, testSummary } from "./clusters";
+import { ago, CLUSTER_COLS, clusterBody, clusterRows, emptyForm, errorDetail, errorText, latencyText, nodesText, pctText, formOf, formProblems, matchClusters, splitFieldError, statusClass, statusLabel, testSummary, labelProblem, lookClass } from "./clusters";
 
 const rowStateOf = (status: string) => rowState(stateCols(CLUSTER_COLS), ["id", "name", "server", "auth", status]);
 
@@ -31,7 +31,7 @@ describe("cluster rows", () => {
   it("lists the primary cluster first, marked, with no groups or age", () => {
     const rows = clusterRows([primary, prod], Date.parse("2026-01-01T02:00:00Z"));
     expect(rows[0]!.cells).toEqual(["default (primary)", "kind-k9w", "https://127.0.0.1:6443", "kubeconfig", "ok", "v1.34.0", "-", "-", "-", "-", "admins only", "ok", "-", "-"]);
-    expect(rows[1]!.cells).toEqual(["prod", "Production", "https://k8s.example.com:6443", "token", "unreachable", "-", "-", "-", "-", "-", "2 entries (1 in namespaces)", "out of date", "2h", "-"]);
+    expect(rows[1]!.cells).toEqual(["prod", "Production", "https://k8s.example.com:6443", "token", "unreachable", "-", "-", "-", "-", "-", "3 entries (1 in namespaces)", "out of date", "2h", "-"]);
     expect(rows.map((r) => r.uid)).toEqual(["default", "prod"]);
   });
 
@@ -184,7 +184,19 @@ describe("the form checks and errors", () => {
 
   it("sums up a test", () => {
     expect(testSummary({ ok: true, version: "v1.34.0", canImpersonate: true })).toBe("ok v1.34.0, can impersonate users and groups");
+    expect(testSummary({ ok: true, canImpersonate: true, impersonatesAnyUser: true })).toMatch(/ANY user/);
     expect(testSummary({ ok: true, canImpersonate: false })).toContain("CANNOT");
     expect(testSummary({ ok: false, canImpersonate: false, error: "x509" })).toBe("failed: x509");
+  });
+});
+
+describe("cluster look", () => {
+  it("accepts only plain labels and known colours", () => {
+    expect(labelProblem("PROD eu-1")).toBe("");
+    expect(labelProblem("\u202eevil")).not.toBe("");
+    expect(labelProblem("x".repeat(17))).not.toBe("");
+    expect(lookClass("red")).toBe("look-red");
+    expect(lookClass("red;x")).toBe("");
+    expect(lookClass(undefined)).toBe("");
   });
 });

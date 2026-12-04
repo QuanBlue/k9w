@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
@@ -63,7 +64,11 @@ func TestGroupsCreateClusterWide(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b.RoleRef.Kind != "ClusterRole" || b.RoleRef.Name != "edit" || len(b.Subjects) != 1 || b.Subjects[0].Kind != "Group" || b.Subjects[0].Name != "team-a:dev" ||
+	// assess-1 authz-10: "edit" is the Secret-free k9w-edit, which k9w creates.
+	if cr, err := cs.RbacV1().ClusterRoles().Get(context.Background(), "k9w-edit", metav1.GetOptions{}); err != nil || slices.ContainsFunc(cr.Rules, func(r rbacv1.PolicyRule) bool { return slices.Contains(r.Resources, "secrets") }) {
+		t.Fatalf("k9w-edit: %+v %v", cr, err)
+	}
+	if b.RoleRef.Kind != "ClusterRole" || b.RoleRef.Name != "k9w-edit" || len(b.Subjects) != 1 || b.Subjects[0].Kind != "Group" || b.Subjects[0].Name != "team-a:dev" ||
 		b.Labels["app.kubernetes.io/managed-by"] != "k9w" || b.Labels["k9w.io/group"] != "team-a-dev" || b.Annotations["k9w.io/group"] != "team-a:dev" {
 		t.Fatalf("binding %+v", b)
 	}

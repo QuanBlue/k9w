@@ -267,6 +267,9 @@ type Card struct {
 	RevisionTo   int `json:"revisionTo,omitempty"`
 	// Impact is a short server-made note: owner, pods affected.
 	Impact string `json:"impact,omitempty"`
+	// Warnings are server-made cautions (a system namespace, a large scale-up);
+	// a card with one also asks for the name to be typed.
+	Warnings []string `json:"warnings,omitempty"`
 	// Expires is RFC 3339.
 	Expires string `json:"expires"`
 }

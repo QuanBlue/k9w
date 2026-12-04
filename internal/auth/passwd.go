@@ -24,34 +24,30 @@ func (s *Service) changeTemporaryPassword(w http.ResponseWriter, r *http.Request
 		return err
 	}
 	now, ip := s.now(), s.ClientIP(r)
-	if err := s.allowIP(ip, now); err != nil {
-		return err
-	}
 	if _, err := s.pending(r, stageChangePw, now); err != nil {
 		return err
 	}
-	try, err := s.allowUser(p.User, now)
+	try, err := s.attempt(r, p.User, ip, audit.PasswordChange, now)
 	if err != nil {
 		return err
 	}
-	defer try.release(true)
-	if err := CheckPasswordPolicy(req.New); err != nil {
+	defer try.release()
+	if err := CheckPasswordPolicy(p.User, req.New); err != nil {
 		return invalid("weak_password", err.Error())
 	}
-	u, _, ok, err := s.checkPassword(r.Context(), p.User, req.Current)
+	u, _, ok, err := s.checkPassword(r.Context(), p.User, req.Current, try, ip, audit.PasswordChange)
 	if err != nil {
 		return err
 	}
 	if !ok || !p.matches(u) {
-		s.failed(try, p.User, true, ip, audit.PasswordChange, now)
-		return ErrInvalidCredentials
+		return s.failed(try, p.User, true, ip, audit.PasswordChange, now)
 	}
 	if req.New == req.Current {
 		return errSamePassword
 	}
-	hrelease, err := s.hashes.acquire(r.Context())
+	hrelease, err := s.hashes.acquire(r.Context(), hashClass{client: hashClient(ip), prio: true})
 	if err != nil {
-		return ErrUnavailable
+		return busy()
 	}
 	hash, err := HashPassword(req.New, s.params)
 	hrelease()
@@ -93,7 +89,7 @@ func (s *Service) changeTemporaryPassword(w http.ResponseWriter, r *http.Request
 		return err
 	}
 	s.record(u.Username, ip, audit.PasswordChange, audit.Success)
-	s.writeNext(w, u, st, next)
+	s.writeNext(w, u, st, next, recentFailures{})
 	return nil
 }
 
@@ -118,32 +114,26 @@ func (s *Service) handlePassword(w http.ResponseWriter, r *http.Request) error {
 	if err := s.csrfMatches(r, sess.p.SID); err != nil {
 		return err
 	}
-	if err := CheckPasswordPolicy(req.New); err != nil {
+	if err := CheckPasswordPolicy(sess.Username, req.New); err != nil {
 		return invalid("weak_password", err.Error())
 	}
 	now, ip := s.now(), s.ClientIP(r)
-	if err := s.allowIP(ip, now); err != nil {
-		return err
-	}
-	try, err := s.allowUser(sess.Username, now)
-	if err != nil {
-		return err
-	}
-	defer try.release(true)
-	u, _, ok, err := s.checkPassword(r.Context(), sess.Username, req.Current)
+	// The session proved the password already: wrong ones count against the
+	// session (and end it), never against the name.
+	try := s.sessionAttempt(w, sess.p, ip)
+	u, _, ok, err := s.checkPassword(r.Context(), sess.Username, req.Current, try, ip, audit.PasswordChange)
 	if err != nil {
 		return err
 	}
 	if !ok || !sess.p.matches(u) {
-		s.failed(try, sess.Username, true, ip, audit.PasswordChange, now)
-		return ErrInvalidCredentials
+		return s.failed(try, sess.Username, true, ip, audit.PasswordChange, now)
 	}
 	if req.New == req.Current {
 		return errSamePassword
 	}
-	hrelease, err := s.hashes.acquire(r.Context())
+	hrelease, err := s.hashes.acquire(r.Context(), try.class())
 	if err != nil {
-		return ErrUnavailable
+		return busy()
 	}
 	hash, err := HashPassword(req.New, s.params)
 	hrelease()
@@ -166,9 +156,10 @@ func (s *Service) handlePassword(w http.ResponseWriter, r *http.Request) error {
 	case err != nil:
 		s.log.Error("auth: changing password", "err", err)
 		s.record(sess.Username, ip, audit.PasswordChange, audit.Failure)
-		return ErrUnavailable
+		return storeError(err)
 	}
-	try.succeed()
+	try.succeed(now)
+	s.clearDelays(r.Context(), sess.Username)
 	s.record(sess.Username, ip, audit.PasswordChange, audit.Success)
 	s.clearCookie(w)
 	writeJSON(w, http.StatusOK, struct{}{})

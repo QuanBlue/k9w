@@ -3,10 +3,15 @@
 // cluster's RBAC enforces them); the checks here only keep a form from sending what the server
 // would refuse, and the "reach" of an account is the same computation as internal/clusters
 // Compute, for the read-only view in Admin > Users.
+//
+// k9w:admin has a row like any group (assess-1 D4): a table without one gives it admin on all
+// namespaces (the implicit row the server shows), and an administrator may lower it per cluster. A
+// row with "none" (assess-1 D3) gives nothing until namespaces are assigned.
 
 import type { AccessEntry, AccessRole, AdminCluster, Me, MeAccess } from "./api";
 
 export const ADMIN_GROUP = "k9w:admin";
+export const APP_ADMIN_GROUP = "k9w:app-admin";
 export const NS_GROUP_PREFIX = "k9w:ns:";
 export const MAX_ENTRIES = 200;
 export const MAX_NAMESPACES = 50;
@@ -37,9 +42,8 @@ export function nameProblem(subject: AccessEntry["subject"], v: string): string 
   if (/[\s\u0000-\u001f\u007f,]/.test(v)) return "no spaces, commas or control characters";
   if (subject === "user" && v.includes(":")) return "a user name has no ':'";
   if (subject === "group") {
-    if (v.toLowerCase().startsWith("system:")) return "system: groups are reserved";
+    if (v.toLowerCase().startsWith("system:") || v.toLowerCase().startsWith("kubeadm:")) return "system: and kubeadm: groups are reserved";
     if (v.startsWith(NS_GROUP_PREFIX)) return `${NS_GROUP_PREFIX} is reserved`;
-    if (v === ADMIN_GROUP) return `${ADMIN_GROUP} is always cluster admin; it is the fixed row`;
   }
   return "";
 }
@@ -58,28 +62,64 @@ export function tableProblem(rows: readonly AccessEntry[]): string {
       const q = nsProblem(ns);
       if (q) return `${at}: namespace "${ns}": ${q}`;
     }
-    if (r.role === "custom" && (r.subject !== "group" || r.namespaces.length > 0)) return `${at}: the custom role is for a group on all namespaces`;
-    const key = JSON.stringify([r.subject, r.name.trim(), r.role, [...r.namespaces].sort()]);
+    if (r.role === "custom" && (r.subject !== "group" || r.namespaces.length > 0 || r.none)) return `${at}: the custom role is for a group on all namespaces`;
+    if (r.role === "custom" && r.name.trim() === APP_ADMIN_GROUP) return `${at}: ${APP_ADMIN_GROUP} has no Kubernetes rights of its own; give it a role`;
+    if (r.none && r.namespaces.length > 0) return `${at}: "none" and namespaces together`;
+    const key = JSON.stringify([r.subject, r.name.trim(), r.role, [...r.namespaces].sort(), !!r.none]);
     if (seen.has(key)) return `${at}: the same entry twice`;
     seen.add(key);
   }
   return "";
 }
 
-/** The rows as the API wants them: trimmed, namespaces sorted and unique. */
+/** The rows as the API wants them: trimmed, namespaces sorted and unique; "none" only on a row without namespaces. */
 export function cleanTable(rows: readonly AccessEntry[]): AccessEntry[] {
-  return rows.map((r) => ({ subject: r.subject, name: r.name.trim(), role: r.role, namespaces: [...new Set(r.namespaces.map((n) => n.trim()).filter((n) => n !== ""))].sort() }));
+  return rows.map((r) => {
+    const namespaces = [...new Set(r.namespaces.map((n) => n.trim()).filter((n) => n !== ""))].sort();
+    const e: AccessEntry = { subject: r.subject, name: r.name.trim(), role: r.role, namespaces };
+    if (r.none && namespaces.length === 0 && r.role !== "custom") e.none = true;
+    return e;
+  });
 }
 
-/** "all" or "team-a, team-b". */
-export const nsText = (ns: readonly string[]): string => (ns.length === 0 ? "all" : ns.join(", "));
+/** "all", "none" or "team-a, team-b". */
+export const nsText = (ns: readonly string[], none = false): string => (none ? "none" : ns.length === 0 ? "all" : ns.join(", "));
+
+/** The k9w:admin row a table without one has: admin on all namespaces. */
+export const adminRow = (): AccessEntry => ({ subject: "group", name: ADMIN_GROUP, role: "admin", namespaces: [] });
+
+const isAdminRow = (e: AccessEntry) => e.subject === "group" && e.name === ADMIN_GROUP;
+
+/** The table as the server applies it: with the implicit k9w:admin row when it names no k9w:admin row. */
+export function effective(table: readonly AccessEntry[] | undefined): AccessEntry[] {
+  const t = [...(table ?? [])];
+  return t.some(isAdminRow) ? t : [adminRow(), ...t];
+}
+
+/** A row that gives a role on every namespace, kube-system included, other than the default k9w:admin row. */
+export const allNamespacesRow = (e: AccessEntry): boolean =>
+  !e.none && e.namespaces.length === 0 && e.role !== "custom" && !(isAdminRow(e) && e.role === "admin");
+
+/** A row that gives cluster-admin rights (the server's rule): custom, or editor or admin on all namespaces or kube-system. */
+export const grantsClusterAdmin = (e: AccessEntry): boolean =>
+  !e.none && (e.role === "custom" || ((e.role === "editor" || e.role === "admin") && (e.namespaces.length === 0 || e.namespaces.includes("kube-system"))));
+
+/** The rows of a table, the implicit k9w:admin row included, that only a k9w:admin may add, change or remove, as one comparable text. */
+export const adminRows = (table: readonly AccessEntry[] | undefined): string =>
+  [...new Set(effective(table).filter(grantsClusterAdmin).map((e) => JSON.stringify([e.subject, e.name, e.role, [...e.namespaces].sort()])))].sort().join();
+
+/** Why a k9w:app-admin cannot make such a change. */
+export const ADMIN_ROWS_ONLY = "Only members of k9w:admin can add, change or remove a row that grants cluster-admin rights (admin or editor on all namespaces or kube-system, or a custom group).";
 
 /** The ACCESS cell of the clusters table: "3 entries", "admins only". */
 export function accessCell(c: Pick<AdminCluster, "access">): string {
-  const n = c.access?.length ?? 0;
-  if (n === 0) return "admins only";
-  const scoped = c.access!.filter((e) => e.namespaces.length > 0).length;
-  return `${n} ${n === 1 ? "entry" : "entries"}${scoped > 0 ? ` (${scoped} in namespaces)` : ""}`;
+  const rows = effective(c.access);
+  if (rows.every((e) => isAdminRow(e) && e.role === "admin" && e.namespaces.length === 0 && !e.none)) return "admins only";
+  const n = rows.length;
+  const scoped = rows.filter((e) => e.namespaces.length > 0).length;
+  const waiting = rows.filter((e) => e.none).length;
+  const notes = [scoped > 0 ? `${scoped} in namespaces` : "", waiting > 0 ? `${waiting} without namespaces` : ""].filter((x) => x !== "");
+  return `${n} ${n === 1 ? "entry" : "entries"}${notes.length > 0 ? ` (${notes.join(", ")})` : ""}`;
 }
 
 /** The RBAC cell: "ok", or "out of date" when the manifest changed since it was applied. */
@@ -100,12 +140,13 @@ const RANK: Record<string, number> = { admin: 4, editor: 3, viewer: 2, custom: 1
 
 /**
  * What an account (a user name and its groups) may do on one cluster, from its table: the union of
- * the entries that name the user or one of the groups. k9w:admin is admin everywhere. undefined: no access.
+ * the entries that name the user or one of the groups, with the implicit k9w:admin row; a row without
+ * namespaces ("none") gives nothing. undefined: no access.
  */
 export function reachOf(table: readonly AccessEntry[] | undefined, user: string, groups: readonly string[]): Reach | undefined {
-  if (groups.includes(ADMIN_GROUP)) return { role: "admin", all: true, ns: {} };
   let out: Reach | undefined;
-  for (const e of table ?? []) {
+  for (const e of effective(table)) {
+    if (e.none) continue;
     const match = (e.subject === "user" && e.name === user) || (e.subject === "group" && groups.includes(e.name));
     if (!match) continue;
     out ??= { role: e.role, all: false, ns: {} };

@@ -113,7 +113,12 @@ const saNamespaceFile = "/var/run/secrets/kubernetes.io/serviceaccount/namespace
 
 const (
 	secretRequestTimeout = 15 * time.Second
-	maxSecretResponse    = 4 << 20
+	// secretFieldManager names k9w's writes. The chart's admission policy lets it
+	// empty a state Secret (a restore does, for the parts a backup lacks), which
+	// it refuses to other clients; it matters for `k9w restore` run with an
+	// operator's kubeconfig.
+	secretFieldManager = "k9w"
+	maxSecretResponse  = 4 << 20
 )
 
 var (
@@ -281,7 +286,11 @@ func (s *SecretBackend) do(ctx context.Context, method string, body []byte) ([]b
 	if body != nil {
 		rd = bytes.NewReader(body)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, s.url, rd)
+	target := s.url
+	if method == http.MethodPut {
+		target += "?fieldManager=" + secretFieldManager
+	}
+	req, err := http.NewRequestWithContext(ctx, method, target, rd)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -314,6 +323,10 @@ func (s *SecretBackend) statusError(method string, code int, body []byte) error 
 	var st apiStatus
 	_ = json.Unmarshal(body, &st)
 	msg := st.Message
+	if (code == http.StatusUnprocessableEntity || code == http.StatusRequestEntityTooLarge) &&
+		(strings.Contains(msg, "Too long") || strings.Contains(msg, "may not be more than") || code == http.StatusRequestEntityTooLarge) {
+		return &FullError{Secret: s.name}
+	}
 	if len(msg) > 300 {
 		msg = msg[:300]
 	}
@@ -343,6 +356,7 @@ func (s *SecretBackend) Load(ctx context.Context) (Snapshot, error) {
 	if obj.Data == nil {
 		obj.Data = map[string][]byte{}
 	}
+	noteUsage(s.namespace, s.name, obj.Data)
 	return Snapshot{Data: obj.Data, Version: meta.ResourceVersion, meta: b}, nil
 }
 
@@ -381,5 +395,6 @@ func (s *SecretBackend) Save(ctx context.Context, base Snapshot, data map[string
 	if code != http.StatusOK {
 		return s.statusError("PUT", code, b)
 	}
+	noteUsage(s.namespace, s.name, data)
 	return nil
 }

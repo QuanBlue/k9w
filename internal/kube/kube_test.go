@@ -2,6 +2,7 @@ package kube
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -291,9 +292,9 @@ func TestResourcesAggregated(t *testing.T) {
 	// Not listable (bindings) is left out; deployments appear once, in the
 	// preferred version; a resource only in an older version is kept.
 	// Only deployments declare a scale subresource.
-	want := "[{ v1 nodes Node [no] false [list] [] false} { v1 pods Pod [po] true [get list watch] [all] false} " +
-		"{apps v1 deployments Deployment [deploy] true [get list] [] true} {apps v1beta1 olds Old [] true [list] [] false} " +
-		"{helm.k9w.io v1 helm Helm [chart charts] true [get list watch delete] [] false} {stable.example.com v1 crontabs CronTab [ct] true [list watch] [] false}]"
+	want := "[{ v1 nodes Node [no] false [list] [] false false} { v1 pods Pod [po] true [get list watch] [all] false false} " +
+		"{apps v1 deployments Deployment [deploy] true [get list] [] true true} {apps v1beta1 olds Old [] true [list] [] false false} " +
+		"{helm.k9w.io v1 helm Helm [chart charts] true [get list watch delete] [] false false} {stable.example.com v1 crontabs CronTab [ct] true [list watch] [] false false}]"
 	if got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
 	}
@@ -330,7 +331,7 @@ func TestDiscoveryCachePerIdentity(t *testing.T) {
 	var mu sync.Mutex
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
-		users = append(users, r.Header.Get("Impersonate-User"))
+		users = append(users, r.Header.Get("Impersonate-User")+"/"+r.Header.Get("Impersonate-Extra-K9w.io%2fuser"))
 		mu.Unlock()
 		io.WriteString(w, `{"kind":"APIGroupDiscoveryList","items":[]}`)
 	}))
@@ -349,7 +350,7 @@ func TestDiscoveryCachePerIdentity(t *testing.T) {
 		}
 	}
 	// Two requests (/api, /apis) per identity; the second alice call is cached.
-	if fmt.Sprint(users) != "[k9w:alice k9w:alice k9w:bob k9w:bob]" {
+	if fmt.Sprint(users) != "[k9w:install:local/alice k9w:install:local/alice k9w:install:local/bob k9w:install:local/bob]" {
 		t.Fatalf("requests by %v", users)
 	}
 }
@@ -377,8 +378,31 @@ func TestResourcesLegacyFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := fmt.Sprint(rs)
-	want := "[{ v1 pods Pod [po] true [list] [all] false} {apps v1 deployments Deployment [] true [list] [] true} {apps v1beta1 olds Old [] true [list] [] false} {helm.k9w.io v1 helm Helm [chart charts] true [get list watch delete] [] false}]"
+	want := "[{ v1 pods Pod [po] true [list] [all] false false} {apps v1 deployments Deployment [] true [list] [] true false} {apps v1beta1 olds Old [] true [list] [] false false} {helm.k9w.io v1 helm Helm [chart charts] true [get list watch delete] [] false false}]"
 	if got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
+	}
+}
+
+func TestKeepLastApplied(t *testing.T) {
+	const key = "kubectl.kubernetes.io/last-applied-configuration"
+	live := Object{"metadata": map[string]any{"annotations": map[string]any{key: "L"}}}
+	for _, tt := range []struct {
+		name      string
+		obj, want string
+	}{
+		{"no annotations", `{"metadata":{}}`, `{"metadata":{"annotations":{"` + key + `":"L"}}}`},
+		{"others kept", `{"metadata":{"annotations":{"a":"b"}}}`, `{"metadata":{"annotations":{"a":"b","` + key + `":"L"}}}`},
+		{"own value wins", `{"metadata":{"annotations":{"` + key + `":"M"}}}`, `{"metadata":{"annotations":{"` + key + `":"M"}}}`},
+		{"not a mapping", `{"metadata":{"annotations":"x"}}`, `{"metadata":{"annotations":"x"}}`},
+	} {
+		var obj Object
+		if err := json.Unmarshal([]byte(tt.obj), &obj); err != nil {
+			t.Fatal(err)
+		}
+		KeepLastApplied(obj, live)
+		if got, _ := json.Marshal(obj); string(got) != tt.want {
+			t.Errorf("%s: %s, want %s", tt.name, got, tt.want)
+		}
 	}
 }

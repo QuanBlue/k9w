@@ -1,12 +1,15 @@
 // Who may use a cluster, with which role, in which namespaces (Admin > Clusters, key x). A table of
 // entries: subject (user or group), name (completed from the known users and groups), role, and the
-// namespaces ("all", or chips). k9w:admin is the fixed first row: it is cluster admin everywhere and
-// cannot be changed. Save needs a step-up and answers with the table the server stored; the
-// cluster's RBAC is what enforces it, so a change also makes the RBAC manifest out of date.
+// namespaces ("all", "none" or chips). The k9w:admin row is admin on all namespaces unless it is
+// lowered here (assess-1 D4); it can be changed but not removed (without it the server gives that
+// default). A new row has no namespaces ("none") until some are typed or "all" is picked, and a row
+// on all namespaces is warned about (assess-1 D3). Save needs a step-up and answers with the table
+// the server stored; the cluster's RBAC is what enforces it, so a change also makes the RBAC
+// manifest out of date.
 
 import { createSignal, For, Index, onMount, Show, type JSX } from "solid-js";
 import { getNamespaces, listGroups, listUsers, type AccessEntry, type AccessRole, type AdminCluster } from "../api";
-import { ADMIN_GROUP, cleanTable, nameProblem, nsProblem, ROLE_NOTE, ROLES, tableProblem } from "../access";
+import { ADMIN_GROUP, ADMIN_ROWS_ONLY, adminRows, allNamespacesRow, cleanTable, effective, grantsClusterAdmin, nameProblem, nsProblem, ROLE_NOTE, ROLES, tableProblem } from "../access";
 import { Modal, useDiscardGuard } from "./Dialogs";
 import { Hints } from "./MenuBox";
 
@@ -15,14 +18,19 @@ interface Row {
   name: string;
   role: AccessRole | "custom";
   namespaces: string[];
+  /** No namespace yet: the row gives nothing. */
+  none: boolean;
   /** The text being typed into the namespaces box. */
   draft: string;
 }
 
-const rowOf = (e: AccessEntry): Row => ({ subject: e.subject, name: e.name, role: e.role as Row["role"], namespaces: [...e.namespaces], draft: "" });
+const rowOf = (e: AccessEntry): Row => ({ subject: e.subject, name: e.name, role: e.role as Row["role"], namespaces: [...e.namespaces], none: !!e.none, draft: "" });
 /** The rows as entries: a half-typed namespace counts. */
 const entries = (rows: readonly Row[]): AccessEntry[] =>
-  cleanTable(rows.map((r) => ({ subject: r.subject, name: r.name, role: r.role as AccessRole, namespaces: r.draft.trim() ? [...r.namespaces, r.draft.trim()] : r.namespaces })));
+  cleanTable(
+    rows.map((r) => ({ subject: r.subject, name: r.name, role: r.role as AccessRole, namespaces: r.draft.trim() ? [...r.namespaces, r.draft.trim()] : r.namespaces, none: r.none && !r.draft.trim() })),
+  );
+const isAdminRow = (r: Row) => r.subject === "group" && r.name.trim() === ADMIN_GROUP;
 
 const HINTS = [
   ["tab", "next"],
@@ -32,11 +40,13 @@ const HINTS = [
 
 export function AccessDialog(props: {
   cluster: AdminCluster;
+  /** The caller is not in k9w:admin: rows that grant cluster-admin rights are read-only and none can be added. */
+  restricted?: boolean;
   /** Saves the table; resolves with an error text, or null when it is stored (the caller closes the dialog). */
   onSave: (access: AccessEntry[]) => Promise<string | null>;
   onCancel: () => void;
 }): JSX.Element {
-  const [rows, setRows] = createSignal<Row[]>((props.cluster.access ?? []).map(rowOf));
+  const [rows, setRows] = createSignal<Row[]>(effective(props.cluster.access).map(rowOf));
   const [users, setUsers] = createSignal<string[]>([]);
   const [groups, setGroups] = createSignal<string[]>([]);
   const [spaces, setSpaces] = createSignal<string[]>([]);
@@ -45,6 +55,9 @@ export function AccessDialog(props: {
   const initial = JSON.stringify(entries(rows()));
   const guard = useDiscardGuard(() => JSON.stringify(entries(rows())) !== initial, () => props.onCancel());
   let add!: HTMLButtonElement;
+  /** The rows that were there and are read-only for this caller. */
+  const fixed = new WeakSet<Row>(props.restricted ? rows().filter((r) => grantsClusterAdmin(entries([r])[0]!)) : []);
+  const refused = () => !!props.restricted && adminRows(entries(rows())) !== adminRows(props.cluster.access);
 
   onMount(() => {
     add.focus();
@@ -60,7 +73,7 @@ export function AccessDialog(props: {
   };
   const addRow = () => {
     setErr("");
-    setRows((rs) => [...rs, { subject: "user", name: "", role: "viewer", namespaces: [], draft: "" }]);
+    setRows((rs) => [...rs, { subject: "user", name: "", role: "viewer", namespaces: [], none: true, draft: "" }]);
     queueMicrotask(() => document.querySelectorAll<HTMLInputElement>(".ac-name").forEach((el, k, all) => k === all.length - 1 && el.focus()));
   };
   const remove = (i: number) => setRows((rs) => rs.filter((_, j) => j !== i));
@@ -71,14 +84,19 @@ export function AccessDialog(props: {
     if (!r || v === "") return;
     const p = nsProblem(v);
     if (p) return setErr(`namespace "${v}": ${p}`);
-    patch(i, { namespaces: r.namespaces.includes(v) ? r.namespaces : [...r.namespaces, v], draft: "" });
+    patch(i, { namespaces: r.namespaces.includes(v) ? r.namespaces : [...r.namespaces, v], none: false, draft: "" });
   };
+  /** The only k9w:admin row cannot go: without it the server gives k9w:admin admin on all namespaces. */
+  const lastAdmin = (i: number) => isAdminRow(rows()[i]!) && rows().filter(isAdminRow).length === 1;
+  /** The rows on every namespace, kube-system included (the default k9w:admin row aside). */
+  const wide = () => entries(rows()).filter((e) => e.name !== "" && allNamespacesRow(e));
 
   async function save() {
     if (busy()) return;
     const all = entries(rows());
     const p = tableProblem(all);
     if (p) return setErr(p);
+    if (refused()) return setErr(ADMIN_ROWS_ONLY);
     setBusy(true);
     const msg = await props.onSave(all);
     setBusy(false);
@@ -96,7 +114,7 @@ export function AccessDialog(props: {
           }}
         >
           <p class="cl-hint">
-            Who may use this cluster, with which role. Nobody listed has no access: the cluster is hidden from them. The roles are enforced by the cluster's own RBAC (see the RBAC YAML), so a change needs the manifest applied there.
+            Who may use this cluster, with which role. Nobody listed has no access: the cluster is hidden from them; a row with no namespaces ("none") gives nothing yet. {ADMIN_GROUP} is admin on all namespaces unless its row is lowered here. The roles are enforced by the cluster's own RBAC (see the RBAC YAML), so a change needs the manifest applied there.
           </p>
           <datalist id="ac-users">
             <For each={users()}>{(u) => <option value={u} />}</For>
@@ -115,16 +133,10 @@ export function AccessDialog(props: {
               <span role="columnheader">Namespaces</span>
               <span />
             </div>
-            <div class="ac-row ac-fixed" role="row" title="Always cluster admin on every cluster and namespace; it is not editable">
-              <span role="cell">group</span>
-              <span role="cell">{ADMIN_GROUP}</span>
-              <span role="cell">admin</span>
-              <span role="cell">all (fixed)</span>
-              <span />
-            </div>
             <Index each={rows()}>
               {(r, i) => (
-                <div class="ac-row" role="row">
+                // A fieldset disables every control of a read-only row at once.
+                <fieldset class="ac-row" role="row" disabled={fixed.has(r())} title={fixed.has(r()) ? ADMIN_ROWS_ONLY : undefined}>
                   <select aria-label={`row ${i + 1} subject`} value={r().subject} disabled={r().role === "custom"} onChange={(e) => patch(i, { subject: e.currentTarget.value as Row["subject"] })}>
                     <option value="user">user</option>
                     <option value="group">group</option>
@@ -151,7 +163,18 @@ export function AccessDialog(props: {
                   </select>
                   <div class="ac-ns" classList={{ "ac-ns-off": r().role === "custom" }}>
                     <Show when={r().namespaces.length === 0 && r().draft === ""}>
-                      <span class="ac-all">all</span>
+                      <Show when={r().role !== "custom"} fallback={<span class="ac-all">all</span>}>
+                        <button
+                          type="button"
+                          class="ac-all ac-scope"
+                          classList={{ "ac-none": r().none }}
+                          aria-label={`row ${i + 1} scope: ${r().none ? "no namespace" : "all namespaces"}`}
+                          title={r().none ? "No namespace yet: the row gives nothing. Click for all namespaces, or type some." : "All namespaces, kube-system included. Click for none."}
+                          onClick={() => patch(i, { none: !r().none })}
+                        >
+                          {r().none ? "none" : "all"}
+                        </button>
+                      </Show>
                     </Show>
                     <For each={r().namespaces}>
                       {(n) => (
@@ -171,7 +194,7 @@ export function AccessDialog(props: {
                         autocomplete="off"
                         autocapitalize="off"
                         spellcheck={false}
-                        placeholder={r().namespaces.length === 0 ? "type to limit" : "add"}
+                        placeholder={r().namespaces.length === 0 ? (r().none ? "type to assign" : "type to limit") : "add"}
                         value={r().draft}
                         onInput={(e) => {
                           const v = e.currentTarget.value;
@@ -194,13 +217,25 @@ export function AccessDialog(props: {
                       />
                     </Show>
                   </div>
-                  <button type="button" class="btn btn-dim ac-del" aria-label={`remove row ${i + 1}`} title="Remove this entry" onClick={() => remove(i)}>
-                    &lt;x&gt;
-                  </button>
-                </div>
+                  <Show when={!lastAdmin(i)} fallback={<span class="ac-fixed" title={`Without this row ${ADMIN_GROUP} is admin on all namespaces; change its role or namespaces instead`} />}>
+                    <button type="button" class="btn btn-dim ac-del" aria-label={`remove row ${i + 1}`} title="Remove this entry" onClick={() => remove(i)}>
+                      &lt;x&gt;
+                    </button>
+                  </Show>
+                </fieldset>
               )}
             </Index>
           </div>
+          <Show when={props.restricted}>
+            <div class="cl-hint" classList={{ "cl-err": refused() }} role="note" aria-label="Rows for k9w:admin only">
+              {ADMIN_ROWS_ONLY}
+            </div>
+          </Show>
+          <Show when={wide().length > 0}>
+            <div class="cl-warn" role="note">
+              On all namespaces, kube-system and the other system namespaces included: {wide().map((e) => `${e.name} (${e.role})`).join(", ")}. An editor there is close to cluster-admin; list the namespaces instead unless that is meant.
+            </div>
+          </Show>
           <Show when={rows().some((r) => r.role === "custom")}>
             <div class="cl-hint">custom: a group kept from the old allowlist as it is; the cluster's own bindings for that group decide what it may do. Change its role to make it a k9w role.</div>
           </Show>
@@ -210,7 +245,7 @@ export function AccessDialog(props: {
             </div>
           </Show>
           <div class="row">
-            <button type="submit" class="btn" disabled={busy()}>
+            <button type="submit" class="btn" disabled={busy() || refused()} title={refused() ? ADMIN_ROWS_ONLY : undefined}>
               &lt;{busy() ? "Saving…" : "Save"}&gt;
             </button>
             <button ref={add} type="button" class="btn" onClick={addRow}>

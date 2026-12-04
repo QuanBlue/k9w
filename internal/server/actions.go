@@ -234,8 +234,16 @@ func (s *Server) drainNode(w http.ResponseWriter, r *http.Request, c *kube.Clien
 	}
 	// A drain that would be refused changes nothing, not even the cordon.
 	if err := drainBlockers(plan, "nothing was changed. "); err != nil {
+		auditNote(r, podList("blocked=", refused(plan)))
 		return err
 	}
+	// One drain of a node at a time (per replica).
+	key := requestScope(r).info.ID + "/" + t.name
+	if _, running := s.drains.LoadOrStore(key, true); running {
+		return &refusal{status: http.StatusConflict, code: "drain_running", outcome: audit.Failure,
+			msg: "node " + t.name + " is already being drained: wait for that drain to end"}
+	}
+	defer s.drains.Delete(key)
 	cordon, cancelCordon := mutationContext(r)
 	err = c.SetUnschedulable(cordon, t.name, true)
 	cancelCordon()
@@ -252,15 +260,56 @@ func (s *Server) drainNode(w http.ResponseWriter, r *http.Request, c *kube.Clien
 		return err
 	}
 	if err := drainBlockers(plan, "the node is cordoned and no pod was evicted. "); err != nil {
+		auditNote(r, podList("blocked=", refused(plan)))
 		return err
 	}
 	o.Poll, o.Retry = s.drainPoll, s.drainRetry
-	return s.streamDrain(w, r, c, t.name, plan, o, timeout)
+	return s.streamDrain(w, r, c, t, plan, o, timeout)
 }
 
-var errSessionEnded = errors.New("the session ended")
+var (
+	errSessionEnded = errors.New("the session ended")
+	errUncordoned   = errors.New("the node was uncordoned by someone else")
+)
 
-func (s *Server) streamDrain(w http.ResponseWriter, r *http.Request, c *kube.Client, node string, plan []kube.PlanPod, o kube.DrainOptions, timeout time.Duration) error {
+// maxDetail is the longest audit detail that is written (a longer one is
+// replaced as a whole).
+const maxDetail = 160
+
+func refused(plan []kube.PlanPod) (out []string) {
+	for _, p := range plan {
+		if p.Action == kube.PlanRefuse {
+			out = append(out, p.Namespace+"/"+p.Name)
+		}
+	}
+	return out
+}
+
+// podList names the pods for an audit detail, as many as fit.
+func podList(prefix string, pods []string) string { return fitPods(prefix, pods, maxDetail) }
+
+// fitPods is prefix and the pod names, cut to max bytes with a count of those
+// left out; empty when not even one name fits.
+func fitPods(prefix string, pods []string, max int) string {
+	for n := len(pods); n > 0; n-- {
+		out := prefix + strings.Join(pods[:n], ",")
+		if more := len(pods) - n; more > 0 {
+			out += fmt.Sprintf(" more=%d", more)
+		}
+		if len(out) <= max {
+			return out
+		}
+	}
+	return ""
+}
+
+func (s *Server) streamDrain(w http.ResponseWriter, r *http.Request, c *kube.Client, t target, plan []kube.PlanPod, o kube.DrainOptions, timeout time.Duration) error {
+	node := t.name
+	// A line before the first eviction: a drain cut by a crash is still on
+	// record, with who ran it.
+	start := *auditEvent(r)
+	start.Time, start.Outcome, start.Detail = time.Time{}, audit.Unknown, fmt.Sprintf("start pods=%d", len(plan))
+	s.record(start)
 	rc := http.NewResponseController(w)
 	// The server's write timeout is for ordinary answers.
 	_ = rc.SetWriteDeadline(time.Now().Add(timeout + 2*apiTimeout))
@@ -284,7 +333,24 @@ func (s *Server) streamDrain(w http.ResponseWriter, r *http.Request, c *kube.Cli
 	check := r.WithContext(context.WithValue(r.Context(), identityKey{}, requestScope(r).id.Key()))
 	checked := time.Now()
 	var ended error
+	uncordoned := false
+	// cordoned reads the node again; a read that fails changes nothing.
+	cordoned := func(ctx context.Context) bool {
+		read, cancel := context.WithTimeout(ctx, apiTimeout)
+		defer cancel()
+		obj, err := c.GetObject(read, t.gvr, "", node)
+		if err != nil {
+			return true
+		}
+		spec, _ := obj["spec"].(map[string]any)
+		return spec["unschedulable"] == true
+	}
 	tick := func() error {
+		// Someone who uncordons the node wants pods on it: stop evicting.
+		if !cordoned(ctx) && ctx.Err() == nil {
+			uncordoned, ended = true, errUncordoned
+			return ended
+		}
 		if s.recheck != nil && time.Since(checked) >= drainRecheck {
 			checked = time.Now()
 			if err := s.recheck(check); err != nil {
@@ -306,23 +372,50 @@ func (s *Server) streamDrain(w http.ResponseWriter, r *http.Request, c *kube.Cli
 	skipped := len(plan) - len(results)
 	evicted := count[kube.DrainEvicted]
 	ok := evicted == len(results)
+	// The request may be over; what the node looks like now is read anyway.
+	if !uncordoned {
+		uncordoned = !cordoned(context.WithoutCancel(r.Context()))
+	}
+	state := "the node stays cordoned"
+	if uncordoned {
+		state = "the node is no longer cordoned"
+	}
 	msg := fmt.Sprintf("drained: %d pods evicted, %d left in place", evicted, skipped)
+	if uncordoned {
+		msg += "; " + state
+	}
+	reason := ""
 	if !ok {
 		why := "some pods could not be evicted"
 		switch {
+		case errors.Is(ended, errUncordoned):
+			why, reason = ended.Error(), "uncordoned"
 		case ended != nil:
-			why = ended.Error()
+			why, reason = ended.Error(), "session_end"
 		case s.stopping.Err() != nil:
-			why = "the server is shutting down"
+			why, reason = "the server is shutting down", "shutdown"
 		case r.Context().Err() != nil:
-			why = "cancelled"
+			why, reason = "cancelled", "cancelled"
 		case errors.Is(ctx.Err(), context.DeadlineExceeded):
-			why = "timed out after " + timeout.String()
+			why, reason = "timed out after "+timeout.String(), "timeout"
 		}
-		msg = fmt.Sprintf("drain incomplete (%s): %d of %d pods evicted; the node stays cordoned", why, evicted, len(results))
+		msg = fmt.Sprintf("drain incomplete (%s): %d of %d pods evicted; %s", why, evicted, len(results), state)
 	}
 	send(drainLine{Type: "done", OK: &ok, Message: msg, Results: &results})
-	auditNote(r, fmt.Sprintf("evicted=%d of=%d skipped=%d", evicted, len(results), skipped))
+	note := fmt.Sprintf("evicted=%d of=%d skipped=%d", evicted, len(results), skipped)
+	if reason != "" {
+		note += " reason=" + reason
+	}
+	var left []string
+	for _, p := range results {
+		if p.Status != kube.DrainEvicted {
+			left = append(left, p.Namespace+"/"+p.Name)
+		}
+	}
+	if len(left) > 0 {
+		note += fitPods(" left=", left, maxDetail-len(note))
+	}
+	auditNote(r, note)
 	if ok {
 		return nil
 	}
@@ -360,7 +453,7 @@ func (s *Server) handleRollout(w http.ResponseWriter, r *http.Request, id kube.I
 	}
 	h, err := c.RolloutHistory(r.Context(), gvr, ns, name)
 	if err != nil {
-		s.kubeError(w, err)
+		s.kubeError(w, r, err)
 		return
 	}
 	out := h.Revisions

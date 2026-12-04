@@ -153,7 +153,7 @@ func newObjBackup(cfg *config.Config, d Deps, activity store.Backend, al audit.A
 func newObjectClient(oc config.ObjectBackup, ua string) (*objstore.Client, error) {
 	var creds objstore.Provider
 	if oc.WebIdentity() {
-		creds = &objstore.WebIdentity{RoleARN: oc.RoleARN, TokenFile: oc.WebIdentityTokenFile, STSEndpoint: oc.STSEndpoint, Region: oc.Region}
+		creds = &objstore.WebIdentity{RoleARN: oc.RoleARN, TokenFile: oc.WebIdentityTokenFile, STSEndpoint: oc.STSEndpoint, Region: oc.Region, APIAudiences: oc.APIAudienceList()}
 	} else {
 		creds = objstore.Files{Dir: oc.CredentialsDir}
 	}

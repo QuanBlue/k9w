@@ -202,7 +202,7 @@ curl_code() { # url
 }
 
 reset_ns() { # ns
-  helm uninstall "${2:-k9w}" -n "$1" >/dev/null 2>&1 || true
+  helm uninstall "${2:-k9w}" -n "$1" --no-hooks >/dev/null 2>&1 || true
   k delete namespace "$1" --ignore-not-found --wait=true --timeout=120s >/dev/null
 }
 
@@ -364,7 +364,8 @@ phase_root() {
     skip "root: readOnly=false run: this image refuses readOnly=false at start"
   fi
 
-  echo "-- uninstall keeps the Secrets; the Kustomize base reuses them"
+  echo "-- uninstall with keepData keeps the Secrets; the Kustomize base reuses them"
+  helm upgrade k9w "$chart" -n "$ns" --reuse-values --set uninstall.keepData=true --wait --timeout 3m >/dev/null
   helm uninstall k9w -n "$ns" >/dev/null
   check "root: k9w-users, k9w-keys and k9w-ai kept after helm uninstall" k -n "$ns" get secret k9w-users k9w-keys k9w-ai
   check "root: impersonate ClusterRole removed" sh -c "! kubectl get clusterrole k9w-k9w-impersonate >/dev/null 2>&1"

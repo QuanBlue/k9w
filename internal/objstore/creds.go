@@ -120,8 +120,13 @@ type WebIdentity struct {
 	AllowLoopbackHTTP bool
 	// SessionName names the session in CloudTrail (default "k9w-backup").
 	SessionName string
-	HTTP        *http.Client
-	Now         func() time.Time
+	// APIAudiences are the audiences of the cluster's API server, beyond the
+	// known ones (CheckTokenAudience); APITokenFile is the pod's own token
+	// ("": APITokenFile).
+	APIAudiences []string
+	APITokenFile string
+	HTTP         *http.Client
+	Now          func() time.Time
 
 	mu    sync.Mutex
 	cache Credentials
@@ -166,6 +171,9 @@ func (w *WebIdentity) Retrieve(ctx context.Context) (Credentials, error) {
 	tok, err := os.ReadFile(w.TokenFile)
 	if err != nil {
 		return Credentials{}, fmt.Errorf("objstore: web identity: cannot read the token file %s", w.TokenFile)
+	}
+	if err := CheckTokenAudience(tok, readAPIToken(w.APITokenFile), w.APIAudiences); err != nil {
+		return Credentials{}, err
 	}
 	name := w.SessionName
 	if name == "" {

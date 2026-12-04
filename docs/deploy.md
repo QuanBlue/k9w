@@ -107,8 +107,8 @@ route host, marked `# CHANGE`. Keep them equal. For a different namespace or a s
 render your own manifests with Helm (`helm template ... > install.yaml`) instead of
 patching the base.
 
-`kubectl delete -k` deletes the namespace and with it k9w's Secrets, unlike `helm
-uninstall`. Back them up first.
+`kubectl delete -k` deletes the namespace and with it k9w's Secrets and volumes. Back them up
+first; see [Uninstall](#uninstall) for what else to remove.
 
 ## Create the first user
 
@@ -266,9 +266,11 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 | `backup.objectStorage.includeConversations` | `false` | Include the stored assistant conversations ([ADR 0019](decisions/0019-backup-conversations-opt-in.md)) |
 | `backup.objectStorage.credentials.existingSecret` / `accessKeyIdKey` / `secretAccessKeyKey` | `""` / `access-key-id` / `secret-access-key` | A Secret with an access key, mounted as files and read for every request. Exclusive with `webIdentity.roleArn`; one of the two is required |
 | `backup.objectStorage.webIdentity.roleArn` / `audience` / `stsEndpoint` | `""` / `sts.amazonaws.com` / `""` | AWS IRSA: the role to assume, the audience of the projected token (never an API server audience: see [below](#object-storage-web-identity-audience)), and the STS URL (`https`, default `https://sts.<region>.amazonaws.com`, `….amazonaws.com.cn` for the `cn-` regions) |
+| `backup.objectStorage.webIdentity.apiAudiences` | `[]` | The audiences of your API server, if you set `--api-audiences`: never accepted as `audience` ([below](#object-storage-web-identity-audience)) |
 | `backup.objectStorage.webIdentity.stsCaConfigMap` | `""` | A ConfigMap with `ca.crt`, added to the system roots for the STS endpoint only (an STS with a private CA). `caConfigMap` is the storage's CA and does not apply to STS |
 | `networkPolicy.objectStorage.to` / `ports` / `stsTo` | `[]` / `[]` / `[]` | Egress to the storage and, with a web identity, to STS. Empty `ports`: the port of `endpoint`. Empty `to`: any address on those ports (`networkPolicy.strict=true` refuses it) |
-| `resources` | requests `cpu: 20m, memory: 96Mi`, limit `memory: 192Mi` | Requests and limits, either may be removed. See [Memory](#memory); large clusters need a higher limit |
+| `resources` | requests `cpu: 20m, memory: 96Mi`, limit `memory: 192Mi` | Requests and limits, either may be removed; a memory limit below `128Mi` is refused. See [Memory](#memory); large clusters need a higher limit |
+| `uninstall.keepData` | `false` | `true`: `helm uninstall` keeps the state Secrets and volumes. See [Uninstall](#uninstall) |
 | `stateGuard.enabled` | `true` | Admission policy that refuses to empty or delete k9w's Secrets (Kubernetes 1.30). See [What protects the state](#what-protects-the-state) |
 | `startupProbe.enabled` / `periodSeconds` / `failureThreshold` / `timeoutSeconds` | `true` / `2` / `60` / `3` | `GET /healthz`; liveness and readiness start once it has succeeded |
 | `podDisruptionBudget.enabled` / `minAvailable` / `maxUnavailable` | `true` / `""` / `""` | With `replicaCount` above 1. Both empty: `minAvailable: 1`; set at most one |
@@ -719,7 +721,7 @@ Check which of these your cluster uses before relying on the example.
 The chart creates these Secrets in the release namespace, empty, whatever the values (with
 Helm, in a hook, and only when one is missing: see [What protects the state](#what-protects-the-state)),
 and the Role grants `get` and `update` on exactly these names. k9w cannot create or delete a Secret.
-All have `helm.sh/resource-policy: keep`. It uses them the same way with one replica and with
+All have `helm.sh/resource-policy: keep`; [uninstalling](#uninstall) deletes them. It uses them the same way with one replica and with
 several, and needs no database and no volume.
 
 | Secret | What is in it | In a backup |
@@ -777,7 +779,6 @@ From assess-1 on, k9w impersonates `k9w:install:<release namespace>` (in local m
 
 ```sh
 helm upgrade k9w deploy/helm/k9w -n k9w --reuse-values
-helm uninstall k9w -n k9w
 ```
 
 With one replica the Deployment uses `strategy: Recreate`: the old pod stops before the new
@@ -802,22 +803,99 @@ for i in $(seq 0 15); do kubectl -n k9w create secret generic k9w-conv-$i; done
 and add `k9w-conv-0` … `k9w-conv-15` to the `resourceNames` of the Role rule for the other
 k9w Secrets. `conv-key` is added to `k9w-keys` at the first start.
 
-The Secrets have `helm.sh/resource-policy: keep`. `helm uninstall` leaves them, and
-a new install in the same namespace (Helm, under the same or another release name, or
-Kustomize) uses the same accounts, keys and clusters. A second release beside a running one
-is refused, since the two would share them.
-
-To delete them on purpose, uninstall first (the admission policy goes with the release; give
-it a few seconds), then:
+### Uninstall
 
 ```sh
-kubectl -n k9w delete secret k9w-users k9w-keys k9w-ai k9w-clusters k9w-logins \
-  k9w-activity k9w-stats k9w-ai-usage k9w-portforwards k9w-challenges
-kubectl -n k9w delete secret $(printf 'k9w-conv-%d ' $(seq 0 15))
+helm uninstall k9w -n k9w
 ```
 
-While the policy exists (a Kustomize install, say), annotate a Secret before deleting it:
+**This deletes everything k9w stored in the cluster**: accounts, keys, saved clusters (and their
+credentials), assistant settings and conversations, statistics, and the volumes the chart
+created. There is no way back, so make a [backup](#backup-and-restore) first if in doubt, and
+keep it outside the cluster.
+
+The state Secrets and volumes carry `helm.sh/resource-policy: keep`, so no upgrade or rollback
+can delete them. A `pre-delete` hook does, which only an uninstall starts: a Job
+`<release>-k9w-cleanup` running the k9w image, with a ServiceAccount that may `patch` and `delete`
+those Secrets and claims by name (it cannot read a Secret) and list Deployments. The Job, its
+ServiceAccount, Role, RoleBinding and NetworkPolicy are removed once it succeeds.
+
+| What | After `helm uninstall` |
+|---|---|
+| Secrets `k9w-users`, `k9w-keys`, `k9w-ai`, `k9w-clusters`, `k9w-logins`, `k9w-activity`, `k9w-stats`, `k9w-ai-usage`, `k9w-portforwards`, `k9w-challenges`, `k9w-conv-0` … `15` | deleted by the hook |
+| Claims `<release>-k9w-data` and `-audit` the chart created (also when persistence is off by now) | deleted by the hook. A volume with `reclaimPolicy: Retain` stays: `kubectl get pv` |
+| Deployment, Service, ServiceAccounts, Ingress or HTTPRoute, NetworkPolicy, PodDisruptionBudget, ConfigMap, Roles and bindings, ClusterRoles and bindings, admission policy | deleted by Helm |
+| The namespace | kept: `kubectl delete namespace k9w` if nothing else is in it |
+| `persistence.existingClaim`, `audit.persistence.existingClaim`, and your Secrets and ConfigMaps (TLS, `ai.existingSecret`, backup credentials, webhook token, CA bundles) | kept: they are yours. A claim of yours may hold `audit.jsonl` and `stats.json` |
+
+To keep the data, for a later install in the same namespace, set `uninstall.keepData=true` with an
+install or upgrade **before** you uninstall (`helm upgrade k9w deploy/helm/k9w -n k9w
+--reuse-values --set uninstall.keepData=true`), or run `helm uninstall --no-hooks`. A new install
+in that namespace (Helm, under the same or another release name, or Kustomize) then uses the same
+accounts, keys and clusters. A second release beside a running one is refused, since the two would
+share them; the hook also removes nothing while another k9w Deployment is in the namespace.
+
+- **Installing over kept data.** Helm uninstalls, and so runs the hook, when `helm install
+  --atomic` fails, and Flux does with an install remediation. Set `uninstall.keepData=true` for
+  such an install.
+- **The Job fails** (no image, no quota, a policy of the namespace): the uninstall stops and the
+  release stays. Read `kubectl -n k9w logs job/k9w-cleanup`, fix it and uninstall again, or use
+  `--no-hooks` and delete by hand as below.
+- **The image** must be one that has `k9w uninstall-cleanup`: with an older `image.tag` the Job
+  fails the same way.
+- **Tools that render the chart themselves** (`helm template`, the Kustomize base, GitOps tools
+  without Helm hooks) get no Job, and their delete keeps the data or removes it as they do any
+  object. The Job is only rendered when Helm can read the cluster.
+- `--keep-history` keeps the release record, not the data: a rollback of it does not bring
+  accounts back.
+
+#### Without Helm
+
+`kubectl delete -k <your overlay>` removes the namespace and everything in it, the Secrets and
+claims included (the admission policy allows deletes of a namespace that is going away). To keep
+the namespace, delete the admission policy first, wait some seconds, then delete by name (add the
+claims you made):
+
+```sh
+kubectl delete validatingadmissionpolicybinding,validatingadmissionpolicy k9w-k9w-state
+kubectl -n k9w delete secret k9w-users k9w-keys k9w-ai k9w-clusters k9w-logins \
+  k9w-activity k9w-stats k9w-ai-usage k9w-portforwards k9w-challenges \
+  $(printf 'k9w-conv-%d ' $(seq 0 15))
+kubectl -n k9w delete deployment,service,serviceaccount,configmap,networkpolicy,role,rolebinding \
+  -l app.kubernetes.io/name=k9w
+kubectl delete clusterrole,clusterrolebinding -l app.kubernetes.io/name=k9w,app.kubernetes.io/instance=k9w
+```
+
+The last line also matches a Helm release named `k9w` in another namespace: check with
+`kubectl get clusterrole,clusterrolebinding -l app.kubernetes.io/name=k9w` and delete by name then.
+While the policy exists, one Secret can be deleted after
 `kubectl -n k9w annotate secret <name> k9w.io/allow-wipe=true`.
+
+#### What no uninstall removes
+
+- **RBAC you applied from k9w's manifest**, on this cluster or on clusters added in the console
+  (k9w itself creates nothing there). Another k9w that serves the same cluster uses the same names,
+  so check first. On each such cluster:
+
+  ```sh
+  kubectl delete rolebindings --all-namespaces -l app.kubernetes.io/managed-by=k9w-access
+  kubectl delete clusterrolebindings,clusterroles -l app.kubernetes.io/managed-by=k9w-access
+  # clusters added in the console: the impersonator and its ServiceAccount with its tokens
+  kubectl delete clusterrolebinding,clusterrole k9w-impersonator
+  kubectl delete namespace k9w-system
+  ```
+
+  Local mode can also have made bindings for groups created in the console:
+  `-l app.kubernetes.io/managed-by=k9w`. Delete credentials of other kinds you gave k9w too.
+- **Backups in object storage**: delete the objects below `backup.objectStorage.prefix`
+  (`aws s3 rm s3://<bucket>/k9w/ --recursive`, plus old versions if the bucket is versioned or
+  locked), and the access key or IAM role. Backup files you downloaded are yours to delete, as are
+  the age private keys.
+- **Copies elsewhere**: pod logs and the audit lines in your log system, the receiver of
+  `audit.webhook`, what model providers received, etcd snapshots and volume snapshots, and the API
+  server's audit log.
+
+`hack/uninstall-e2e.sh` checks on a kind cluster that nothing of a release is left.
 
 ### Rolling back to an older release
 
@@ -1169,10 +1247,32 @@ endpoint, and whoever runs that endpoint, or sits on the connection to it, holds
 Keep `webIdentity.audience` to the audience your cloud's identity provider trusts
 (`sts.amazonaws.com` on AWS). Never set one that the cluster's API server accepts (its default
 audience, `https://kubernetes.default.svc`, or any in its `--api-audiences`): the token would then
-also work as the `k9w` ServiceAccount against the API server. The chart refuses the default
-audiences of common distributions (`https://kubernetes.default.svc…`, `api`, `k3s`, `rke2`, GKE's
-`https://container.googleapis.com/…`) and an empty one; an audience of your own `--api-audiences`
-it cannot recognise, and the Kustomize base or hand-written manifests are not checked. k9w refuses an `http` STS endpoint
+also work as the `k9w` ServiceAccount against the API server. Both the chart and k9w refuse it:
+
+- the chart refuses an empty audience, the default audiences of common distributions
+  (`https://kubernetes.default.svc…`, `api`, `k3s`, `rke2`, GKE's
+  `https://container.googleapis.com/…`) and those you list in `webIdentity.apiAudiences`;
+- k9w reads the token itself, at start and before every exchange, so hand-written manifests and
+  the Kustomize base are checked too. It also refuses a token with no audience, one whose audience
+  is its own issuer (the default of `--api-audiences`) or is shared with the token of the pod's
+  ServiceAccount (the API server's own audiences), and those named in `--api-audiences` (env
+  `K9W_API_AUDIENCES`, comma-separated; CLI `--s3-api-audiences`). It does not start with such a
+  token file.
+
+In plain manifests, give the projected token an `audience` of its own and, if your API server
+has several audiences, name them:
+
+```yaml
+env:
+  - {name: K9W_API_AUDIENCES, value: "https://my-api.example.com"}
+volumes:
+  - name: backup-token
+    projected:
+      sources:
+        - serviceAccountToken: {audience: sts.amazonaws.com, expirationSeconds: 3600, path: token}
+```
+
+k9w also refuses an `http` STS endpoint
 (the check is in the exchange itself, also for `k9w backup --s3-sts-endpoint`), and never follows a
 redirect with the token.
 
@@ -1269,8 +1369,8 @@ A `stats.json` that an earlier version wrote there is added to the Secret `k9w-s
 the first start, and renamed to `stats.json.imported`.
 
 The chart sets `fsGroup` to the pod's group (65532) so the non-root user can write, and keeps
-`readOnlyRootFilesystem`. A PVC the chart creates carries `helm.sh/resource-policy: keep` and
-stays after `helm uninstall` (delete it yourself to remove the data). Outside Helm, pass
+`readOnlyRootFilesystem`. A PVC the chart creates carries `helm.sh/resource-policy: keep`, so no
+upgrade removes it; [uninstalling](#uninstall) deletes it unless `uninstall.keepData` is set. Outside Helm, pass
 `--data-dir` to a writable directory.
 
 The chart refuses a volume with [several replicas](#replicas): nothing shared is kept on one.
@@ -1421,6 +1521,15 @@ tables.
 
 ## Memory
 
+| `resources.limits.memory` | |
+|---|---|
+| below `128Mi` | refused by the chart; k9w started with such a cgroup limit warns in its log |
+| `128Mi` | the least: a few users, and no `k9w user` commands while people sign in |
+| `192Mi` (default) | a few users on a small cluster |
+| `512Mi` and up | thousands of pods, or several users with all-namespace views |
+
+No limit is allowed but not recommended.
+
 **Large clusters need a higher limit.** On a fake cluster of 20,000 pods
 ([benchmark.md](benchmark.md), 2026-12-01), the process peaked at 111 MiB while one user
 watched all pods and at 348 MiB while five users did, without a memory limit. With the
@@ -1475,6 +1584,6 @@ is not charged to the server's container.
   test CA and certificate generated at run time, `helm install`, `k9w user add` through
   `kubectl exec`, and a scripted client (`hack/kindclient`) that logs in through the
   gateway over HTTPS, enrolls TOTP, lists pods over the WebSocket as `k9w:viewer` and
-  tries a delete. Also: upgrade, uninstall with the Secrets kept, the Kustomize overlay
+  tries a delete. Also: upgrade, uninstall with `uninstall.keepData`, the Kustomize overlay
   reusing them, two releases under `/a/k9w` and `/m/k9w` on one host, the runtime
   security settings, NetworkPolicy enforcement and memory.

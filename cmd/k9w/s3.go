@@ -22,6 +22,7 @@ import (
 
 	"github.com/QuanBlue/k9w/internal/audit"
 	"github.com/QuanBlue/k9w/internal/backup"
+	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/objbackup"
 	"github.com/QuanBlue/k9w/internal/objstore"
 )
@@ -54,6 +55,7 @@ k9w pod with scheduled backups on, all of it is already set.
 type s3Flags struct {
 	endpoint, region, caFile, credsDir, roleARN, tokenFile, sts, stsCAFile string
 	pathStyle, allowHTTP                                                   bool
+	apiAudiences                                                           string
 }
 
 func (s *s3Flags) add(fs *flag.FlagSet, getenv func(string) string) {
@@ -76,6 +78,7 @@ func (s *s3Flags) add(fs *flag.FlagSet, getenv func(string) string) {
 	fs.StringVar(&s.credsDir, "s3-credentials-dir", getenv("K9W_BACKUP_S3_CREDENTIALS_DIR"), "object storage: directory with access-key-id and secret-access-key")
 	fs.StringVar(&s.roleARN, "s3-role-arn", env("K9W_BACKUP_S3_ROLE_ARN", "AWS_ROLE_ARN"), "object storage: the role to assume with a web identity token")
 	fs.StringVar(&s.tokenFile, "s3-web-identity-token-file", env("K9W_BACKUP_S3_WEB_IDENTITY_TOKEN_FILE", "AWS_WEB_IDENTITY_TOKEN_FILE"), "object storage: the web identity token")
+	fs.StringVar(&s.apiAudiences, "s3-api-audiences", getenv("K9W_API_AUDIENCES"), "object storage: the audiences of your API server, comma-separated: a web identity token with one is never sent")
 	fs.StringVar(&s.sts, "s3-sts-endpoint", getenv("K9W_BACKUP_S3_STS_ENDPOINT"), "object storage: the STS URL (https)")
 	fs.StringVar(&s.stsCAFile, "s3-sts-ca-file", getenv("K9W_BACKUP_S3_STS_CA_FILE"), "object storage: PEM certificates added to the system roots for the STS exchange only (--s3-ca-file does not apply to it)")
 }
@@ -99,7 +102,7 @@ func (s *s3Flags) client(bucket string, getenv func(string) string) (*objstore.C
 				return nil, errors.New("--s3-sts-endpoint: need an https URL (the web identity token and the credentials go through it)")
 			}
 		}
-		creds = &objstore.WebIdentity{RoleARN: s.roleARN, TokenFile: s.tokenFile, STSEndpoint: s.sts, Region: s.region}
+		creds = &objstore.WebIdentity{RoleARN: s.roleARN, TokenFile: s.tokenFile, STSEndpoint: s.sts, Region: s.region, APIAudiences: config.SplitAudiences(s.apiAudiences)}
 	case getenv("AWS_ACCESS_KEY_ID") != "":
 		creds = objstore.Env{Getenv: getenv}
 	default:

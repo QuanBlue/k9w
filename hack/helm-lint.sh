@@ -94,6 +94,16 @@ bad sa-annotations "does not touch an existing account" "${url[@]}" --set servic
 good no-limits "${url[@]}" --set resources.limits=null
 good no-resources "${url[@]}" --set resources.limits=null --set resources.requests=null
 bad resources-typo "resources" "${url[@]}" --set resources.limit.memory=1Gi
+# The least memory k9w runs with is 128Mi, in whatever unit.
+for m in 128Mi 1Gi 134217728 135M 0.5Gi; do
+  good "memory-$m" "${url[@]}" --set-string "resources.limits.memory=$m"
+done
+i=0
+for m in 127Mi 96Mi 128M 100000000 0.1Gi 64; do
+  i=$((i + 1))
+  bad "memory-low-$i" "below 128Mi" "${url[@]}" --set-string "resources.limits.memory=$m"
+done
+bad memory-low-number "below 128Mi" "${url[@]}" --set resources.limits.memory=67108864
 bad resources-quantity "resources" "${url[@]}" --set resources.limits.memory=lots
 good loopback-http --set externalURL=http://127.0.0.1:8080
 good viewer-only "${url[@]}" --set 'auth.groups={k9w:viewer}'
@@ -184,6 +194,16 @@ for aud in https://kubernetes.default.svc https://kubernetes.default.svc.cluster
   i=$((i + 1))
   bad "obs-api-audience-$i" "audience" "${url[@]}" "${obs[@]}" "${irsa[@]}" --set-string "backup.objectStorage.webIdentity.audience=$aud"
 done
+bad obs-declared-audience "audience" "${url[@]}" "${obs[@]}" "${irsa[@]}"   --set backup.objectStorage.webIdentity.audience=my-api --set 'backup.objectStorage.webIdentity.apiAudiences={other,my-api}'
+good obs-api-audiences "${url[@]}" "${obs[@]}" "${irsa[@]}" --set 'backup.objectStorage.webIdentity.apiAudiences={my-api}'
+grep -A1 'name: K9W_API_AUDIENCES' "$out/obs-api-audiences.yaml" | grep -q 'value: "my-api"' || { echo "FAIL  obs: K9W_API_AUDIENCES not set"; fail=1; }
+# Rendered without a cluster (helm template, Kustomize) there must be no cleanup Job: applied
+# by hand it would wipe a running install (hack/uninstall-e2e.sh tests the real hook).
+for f in "$out/defaults.yaml" "$root/deploy/kustomize/base/install.yaml"; do
+  if grep -qE 'uninstall-cleanup|^kind: Job$' "$f"; then echo "FAIL  uninstall: $f holds the cleanup Job"; fail=1; fi
+done
+good keep-data "${url[@]}" --set uninstall.keepData=true
+bad uninstall-typo "uninstall" "${url[@]}" --set uninstall.keepdata=true
 good obs-own-audience "${url[@]}" "${obs[@]}" "${irsa[@]}" --set backup.objectStorage.webIdentity.audience=minio
 bad obs-no-recipients "recipients" "${url[@]}" --set backup.objectStorage.enabled=true --set backup.objectStorage.endpoint=https://s3.example.com \
   --set backup.objectStorage.bucket=b-1 --set backup.objectStorage.credentials.existingSecret=s3

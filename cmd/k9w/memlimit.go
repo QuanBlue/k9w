@@ -8,14 +8,22 @@ import (
 	"strings"
 )
 
+// minMemoryLimit is the least memory k9w runs with: one password hash alone
+// takes 64 MiB. The chart refuses a lower limit (k9w.checkMemory).
+const minMemoryLimit = 128 << 20
+
 // applyMemoryLimit honours GOMEMLIMIT when set (the runtime reads it) and
 // otherwise derives a soft limit of 90% of the cgroup memory limit.
 func applyMemoryLimit(log *slog.Logger) {
+	limit, ok := cgroupMemoryLimit(os.ReadFile)
+	if ok && limit < minMemoryLimit {
+		log.Warn("the memory limit is below the least k9w runs with: expect it to be OOM-killed at a sign-in; set 192Mi or more (docs/deploy.md, Memory)",
+			"limitBytes", limit, "minimumBytes", int64(minMemoryLimit))
+	}
 	if v := os.Getenv("GOMEMLIMIT"); v != "" {
 		log.Debug("memory limit from GOMEMLIMIT", "value", v)
 		return
 	}
-	limit, ok := cgroupMemoryLimit(os.ReadFile)
 	if !ok {
 		return
 	}

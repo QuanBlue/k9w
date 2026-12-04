@@ -15,6 +15,38 @@ change flags, chart values or the API.
 - The console's add and edit forms of a cluster have the label and colour, and both now show
   wherever the cluster is named: the header, the `:ctx` picker (whose filter finds a label) and
   `:about`.
+### Changed: `helm uninstall` now deletes k9w's data
+
+- `helm uninstall` removes everything k9w stored in the cluster: the state Secrets (`k9w-users`,
+  `k9w-keys`, `k9w-ai`, `k9w-clusters`, `k9w-logins`, `k9w-activity`, `k9w-stats`, `k9w-ai-usage`,
+  `k9w-portforwards`, `k9w-challenges`, `k9w-conv-0` … `15`) and the volumes the chart created. A
+  `pre-delete` hook Job does it with a Role limited to those names. Upgrades and rollbacks still
+  delete nothing. New value `uninstall.keepData` (default `false`).
+- **Upgrade note:** until now `helm uninstall` kept all of this. After upgrading to this chart it
+  does not. To keep the data across an uninstall, upgrade with `--set uninstall.keepData=true`
+  (or uninstall with `--no-hooks`). Set it too if you install over kept data with
+  `helm install --atomic` or a Flux install remediation, which uninstall on failure. Back up
+  first (`k9w backup`). Releases not yet upgraded behave as before.
+- What no uninstall can remove (backups in object storage, RBAC applied by hand on this or added
+  clusters, your own Secrets and claims) is listed in docs/deploy.md "Uninstall", with the
+  commands for installs without Helm. `hack/uninstall-e2e.sh` tests it on kind.
+
+### Security: the web identity token is never one the API server accepts
+
+- k9w now checks the audience of the web identity token itself (at start and before each
+  exchange with STS), not only the chart: it refuses no audience, the default API audiences, the
+  token's issuer and the audiences of the pod's own ServiceAccount token. New: `--api-audiences` /
+  `K9W_API_AUDIENCES` (CLI `--s3-api-audiences`) and `backup.objectStorage.webIdentity.apiAudiences`
+  to name your API server's `--api-audiences`.
+- **Upgrade note:** hand-written manifests or a Kustomize patch that project the token with an
+  API server audience now stop k9w at start. Project it with the audience of your identity
+  provider (`sts.amazonaws.com`).
+
+### Changed: minimum memory limit
+
+- The chart refuses `resources.limits.memory` below `128Mi` (the default stays `192Mi`; no limit
+  is still allowed), and k9w logs a warning when its cgroup limit is below that.
+- **Upgrade note:** an upgrade with a lower limit now fails; raise it, or remove it.
 
 ### Fixed
 

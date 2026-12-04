@@ -388,7 +388,7 @@ In dev mode there is no login, so `:logout` only says there is nothing to sign o
 
 The console is one view with a sidebar (`Admin`: `1 Users`, `2 Audit log`, `3 Security`, `4 Server`, `5 AI`, `6 Clusters`, `7 Statistics`, `8 Backup`) and the section on its right. Its address is `/ns/_/admin/<section>`, with the `/c/<id>` prefix of the cluster you came from when you were not on the default one (the console is the same in every cluster; the prefix only keeps Esc and the crumbs in place); the old `/ns/_/users` leads to the Users section. The header's number column lists the sections.
 
-In a cluster only **Users**, **AI**, **Clusters**, **Statistics** and **Backup** work. The Audit log, Security and Server sections, and the group keys of Users, exist in local mode only ([deploy.md](deploy.md#admin-console-in-a-cluster)).
+In a cluster **Users**, **Audit log**, **AI**, **Clusters**, **Statistics** and **Backup** work. The Security and Server sections are read-only there, and the group keys of Users exist in local mode only ([deploy.md](deploy.md#admin-console-in-a-cluster)).
 
 | Key | Action |
 |---|---|
@@ -727,8 +727,8 @@ The assistant reads its keys itself, because most of them mean something else wh
 | Key | Action |
 |---|---|
 | `Enter` | Send. `Shift-Enter` inserts a new line. While an answer is coming, `Enter` does nothing |
-| `Esc` | Leave the input; again, close the panel or the full-screen view |
-| `Ctrl-c` | Stop the running answer (with text selected in the input it copies instead) |
+| `Esc` | Leave the input. It never closes the assistant |
+| `Ctrl-c` | Stop the running answer; with nothing running, empty the input, then close the assistant (with text selected in the input it copies instead) |
 | `1`-`4` | Answer a question with that option, when the input is empty. Typing and `Enter` gives a free answer |
 | `y` `n` | Confirm or reject the pending proposal (input not focused). Text typed in the input and sent with `Enter` rejects with that text as the reason |
 | `f` | Force apply, after a proposal hit a field conflict (input not focused) |

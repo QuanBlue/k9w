@@ -57,10 +57,35 @@ const en: Section[] = [
     ],
     children: [
       {
+        id: "tasks",
+        title: "Common tasks",
+        blocks: [
+          { p: "If you are new to k9w, and to k9s: a view is a list of one kind of object. You open a list with `:`, move to a row, and press one letter to look at it or act on it. The header shows the letters that work right now." },
+          {
+            keys: [
+              [":pods all", "Every pod you may see, in all namespaces"],
+              ["/ crash", "Keep the rows that mention `crash`"],
+              ["d", "Why is it failing? Describe the row, with its events"],
+              ["l p", "Its logs, or the logs of the instance that crashed"],
+              ["s", "A shell in the pod"],
+              ["shift-x", "What belongs to it: pods, containers, config and Secrets by name"],
+              ["shift-j", "Who owns it: pod, ReplicaSet, Deployment"],
+              ["!", "Is the cluster healthy? The diagnostic panel"],
+              [":can-i", "What am I allowed to do here?"],
+              ["shift-b", "Keep this view as a bookmark"],
+              ["a", "Ask the assistant (when your administrator turned it on)"],
+            ],
+          },
+          { p: "Coming from k9s? The keys are the same where a browser allows it. The differences you will meet first: `w` shows wide columns (not `ctrl-w`), `ctrl-a` marks every row shown, `ctrl-shift-x` closes a shell, `:q` does not quit, `:ctx` switches between the clusters your administrator added, and `shift-f` makes a link rather than a local port." },
+        ],
+      },
+      {
         id: "account",
         title: "Signing in",
         blocks: [
-          { p: "When the server has accounts (local mode or in a cluster), you sign in with a user name, a password and a second factor: a six-digit code from an authenticator app, or a passkey (your fingerprint, face, screen lock or a security key). The first sign-in sets up one of them and gives you recovery codes: keep them, each signs you in once if you lose the phone or the key." },
+          { p: "When the server has accounts (local mode or in a cluster), you sign in with a user name, a password and a second factor: a six-digit code from an authenticator app, or a passkey (your fingerprint, face, screen lock or a security key)." },
+          { p: "A new account starts from an enrollment link that an administrator sends you. It works once, for 72 hours. Open it, choose your password, then set up the second factor; you get recovery codes: keep them, each signs you in once if you lose the phone or the key. A link that says it was already used and that you did not use is a warning: tell your administrator. A password reset sends you a new link in the same way." },
+          { p: "Password rules: at least 12 characters. A common or very simple password, or one that contains your user name, is refused. A passphrase of a few words is easy to type and hard to guess." },
           { p: "k9w acts as you towards Kubernetes, so you see and change only what your RBAC allows. A 403 in the status line means Kubernetes refused." },
           {
             keys: [
@@ -73,7 +98,8 @@ const en: Section[] = [
           },
           { p: "In `:passkeys`, `a` adds a passkey (name it after the device), `r` renames and `d` or `Ctrl-d` deletes. Each of these needs a two-factor verification from the last 5 minutes. Deleting a passkey signs your other sessions out. An account can have 10, and the server does not let you delete your only second factor." },
           { p: "A passkey must verify you (PIN, fingerprint or face) to be added or to confirm an action. It works only at the host name it was made for. If its use counter ever goes backwards, it may have been copied: it is disabled for good and your sessions end; delete it and add a new one." },
-          { p: "A session ends after 30 minutes without activity (your administrator can change this) and after 12 hours at most. `:sessions` shows where you are signed in and ends the other sessions." },
+          { p: "A session ends after 30 minutes without activity and after 12 hours at most (your administrator can set shorter or longer idle times). The header counts down and warns 10 minutes before; after signing in again you return to the page you were on. `:sessions` lists where you are signed in (address, browser, last activity): `j` `k` choose one, `d` or `ctrl-d` ends it. The current one ends with `:logout`; `:logout-all` ends every one." },
+          { p: "Two-factor again (step-up): before a change, a shell, a Secret reveal or a port forward, k9w wants a code or a passkey from the last 15 minutes (account and administration changes: the last 5). When yours is older, a \"Verify it's you\" dialog asks for it and then runs the action." },
           { p: "Passkeys work when you open k9w over HTTPS at a host name, or at `localhost`. They do not work at an IP address such as `127.0.0.1`: use the authenticator app there. A passkey belongs to the host name it was made for. An account that started with a passkey cannot add an authenticator app later." },
           { tip: "A recovery code signs you in but does not count as a verification for changes. So add a second passkey (or keep the authenticator app) before you lose the first. If you have lost them all, an admin resets your two-factor sign-in and you set it up again." },
           { tip: "Wrong passwords or codes make you wait before the next try: the third failure 1 minute, the fourth 5 minutes, from the fifth 30 minutes (never for good), and a successful sign-in ends the wait. The wait is per account and address, so someone guessing your password from elsewhere does not lock you out. A browser where you signed in with both steps is remembered for 90 days and still signs in while your account is under attack; signing out everywhere, a new password or a 2FA reset makes it sign in again first. After you sign in, k9w tells you how many failed sign-ins there were since the last one. An administrator clears the waits with `u` in the Users section or `k9w user unlock`." },
@@ -101,6 +127,7 @@ const en: Section[] = [
       { p: "`Esc` closes the topmost thing first: the help, a dialog, the command bar or the filter box; then an active filter or search; then one level of the breadcrumbs." },
       { p: "A view opened with a `:` command, a `0`-`9` namespace key or a typed URL starts a new stack, as in k9s, so `Esc` has nothing to go back to there. The browser's Back button still works." },
       { p: "The mouse works too: click a row to select it, double-click to open it, the wheel moves the cursor one row per notch." },
+      { p: "A dialog, or the assistant, is loaded the first time you open it. Keys you type in that moment are kept for it and do not act on the list behind: text and the first `Enter` go into its field, `Esc` cancels the opening." },
       { tip: "Keys do not fire while you type in a text field, the terminal or the YAML editor. `Esc` leaves the field." },
     ],
     children: [
@@ -127,7 +154,8 @@ const en: Section[] = [
               [":theme", "Theme picker"],
               [":help", "Help overlay"],
               [":guide", "This guide"],
-              [":logout", "Sign out (when you signed in)"],
+              [":logout", "Sign out (when you signed in); `:logout-all` signs out everywhere"],
+              [":sessions", "Where you are signed in (when you signed in)"],
               [":passwd", "Change your password (when you signed in)"],
               [":passkeys", "My passkeys (when you signed in)"],
               [":admin", "Admin console: users, audit log, settings, AI, clusters (members of k9w:admin or k9w:app-admin)"],
@@ -135,14 +163,33 @@ const en: Section[] = [
               [":audit", "Admin console, Audit log section"],
               [":settings", "Admin console, Security section"],
               [":aiadmin", "Admin console, AI section: providers, keys, limits, usage"],
+              [":stats", "Admin console, Statistics section"],
+              [":backup", "Admin console, Backup section"],
+              [":admin <section>", "Admin console at `users`, `audit`, `security`, `server`, `ai`, `clusters`, `stats` or `backup`"],
+              [":ai", "The assistant, full screen (when it is on for you)"],
               [":aikeys", "My API keys for the assistant"],
+              [":about", "Version, license and repository"],
+              [":q", "Only says to close the tab: a web page cannot quit"],
             ],
           },
           { p: "Names come from the cluster, so custom resources work. A name can be the plural (`deployments`), the kind (`deployment`), a short name (`deploy`) or `resource.group` (`events.events.k8s.io`) when two groups use the same name." },
-          { p: "`:ctx` is the k9s contexts view for clusters: it lists the clusters you may use (the one k9w runs with, `default`, and the ones an admin added), each with its status (ok, unreachable, unknown) and version. `j` `k` or the arrows move, `/` filters, `Enter` or a click on a row switches, `Esc` closes; `:ctx prod` switches straight away. The cluster is part of the address, `/c/<id>/ns/...` (the default one has no prefix), so every tab can show its own cluster and a bookmark keeps it. The header shows the cluster's name and status; a click on the name opens the picker. Switching closes the live connection and opens another one for the new cluster, and the lists, namespaces and resource names are read again from it." },
-          { p: "`:pulses` (or `:pulse`, `:pu`) opens a dashboard of the cluster's state: one tile per kind of object (Deployments, ReplicaSets, StatefulSets, DaemonSets, Pods, Events, Jobs, PersistentVolumes) with its \"healthy/unhealthy\" counts and a bar chart of both, sampled every 15 seconds and kept in memory for the session; the CPU and Memory tiles show the usage of the whole cluster. The counts follow the namespace shown in the title and in the `ns:` chip at the top right; `n` (or a click on the chip) opens a picker with `all` first and then the namespaces you can see (`/` filters, `j`/`k` move, `Enter` picks, `Esc` closes), and `:pulses <namespace>` or `:pulses all` goes straight there. The choice is an ordinary route, so Back returns to the previous one; the cluster-wide tiles (PersistentVolumes, CPU, Memory) do not change. `0`-`9` or `Enter` open the tile's list; `Tab` / `Shift-Tab` or the arrow keys move between tiles; a click selects a tile, a double click opens it; `Esc` goes back. A kind you are not allowed to read says \"no access\"." },
-          { p: "The header ends with a one-line **cluster diagnostic** under the CPU and Memory charts: green `● Healthy`, or orange (warning) or red (critical) `▲ 2 nodes NotReady · 5 pods CrashLoop · 12 warnings/15m · API 850ms`. It looks at the nodes (NotReady, disk, memory or PID pressure, cordoned), the failing pods (CrashLoopBackOff, ImagePullBackOff, Pending for more than 5 minutes, recently OOMKilled, Evicted), the API server (its health, and the latency and errors of k9w's own requests) and metrics-server, and the Warning events of the last 15 minutes. Pods and events follow the namespace of the view (all namespaces in a cluster-wide list). It is read with your own permissions: a part you may not read says \"no access\", and protected namespaces stay hidden. Click the line, or press `!`, for the details: a summary table with a row per check (Nodes, Pods, Events, Control plane & API; its `open` goes to the list), and under it a table of all the findings (SEV, CHECK, REASON, NAMESPACE, NAME, COUNT, MESSAGE), worst first. `j`/`k` or the arrows move the selected finding, whose full message shows under the table; `Enter` (or a double click, or a click on the name) opens the object; `Tab` switches between the two tables; `r` reads again, `a` asks the assistant about the findings (when it is on for you), `Esc` closes. The line goes away on narrow windows, where the charts do." },
           { tip: "The address bar follows the view (`[/c/<cluster>]/ns/<namespace>/<resource>/<name>/<view>`): bookmark it or send it to a colleague." },
+        ],
+      },
+      {
+        id: "multicluster",
+        title: "Several clusters",
+        blocks: [
+          { p: "`:ctx` is the k9s contexts view for clusters: it lists the clusters you may use (the one k9w runs with, `default`, and the ones an admin added), each with its status (ok, unreachable, unknown) and version. `j` `k` or the arrows move, `/` filters, `Enter` or a click on a row switches, `Esc` closes; `:ctx prod` switches straight away. The cluster is part of the address, `/c/<id>/ns/...` (the default one has no prefix), so every tab can show its own cluster and a bookmark keeps it. The header shows the cluster's name and status; a click on the name opens the picker. Switching closes the live connection and opens another one for the new cluster, and the lists, namespaces and resource names are read again from it." },
+          { p: "An administrator may give a cluster a short label and a colour: the header shows them while you are in it, so that production does not look like a lab. A cluster you are not given is not listed. Your role can differ from cluster to cluster, and from namespace to namespace." },
+        ],
+      },
+      {
+        id: "health",
+        title: "Pulses and cluster health",
+        blocks: [
+          { p: "`:pulses` (or `:pulse`, `:pu`) opens a dashboard of the cluster's state: one tile per kind of object (Deployments, ReplicaSets, StatefulSets, DaemonSets, Pods, Events, Jobs, PersistentVolumes) with its \"healthy/unhealthy\" counts and a bar chart of both, sampled every 15 seconds and kept in memory for the session; the CPU and Memory tiles show the usage of the whole cluster. The counts follow the namespace shown in the title and in the `ns:` chip at the top right; `n` (or a click on the chip) opens a picker with `all` first and then the namespaces you can see (`/` filters, `j`/`k` move, `Enter` picks, `Esc` closes), and `:pulses <namespace>` or `:pulses all` goes straight there. The choice is an ordinary route, so Back returns to the previous one; the cluster-wide tiles (PersistentVolumes, CPU, Memory) do not change. `0`-`9` or `Enter` open the tile's list; `Tab` / `Shift-Tab` or the arrow keys move between tiles; a click selects a tile, a double click opens it; `Esc` goes back. A kind you are not allowed to read says \"no access\"." },
+          { p: "The header ends with a one-line cluster diagnostic under the CPU and Memory charts: green `● Healthy`, or orange (warning) or red (critical) `▲ 2 nodes NotReady · 5 pods CrashLoop · 12 warnings/15m · API 850ms`. It looks at the nodes (NotReady, disk, memory or PID pressure, cordoned), the failing pods (CrashLoopBackOff, ImagePullBackOff, Pending for more than 5 minutes, recently OOMKilled, Evicted), the API server (its health, and the latency and errors of k9w's own requests) and metrics-server, and the Warning events of the last 15 minutes. Pods and events follow the namespace of the view (all namespaces in a cluster-wide list). It is read with your own permissions: a part you may not read says \"no access\", and protected namespaces stay hidden. Click the line, or press `!`, for the details: a summary table with a row per check (Nodes, Pods, Events, Control plane & API; its `open` goes to the list), and under it a table of all the findings (SEV, CHECK, REASON, NAMESPACE, NAME, COUNT, MESSAGE), worst first. `j`/`k` or the arrows move the selected finding, whose full message shows under the table; `Enter` (or a double click, or a click on the name) opens the object; `Tab` switches between the two tables; `r` reads again, `a` asks the assistant about the findings (when it is on for you), `Esc` closes. The line goes away on narrow windows, where the charts do." },
         ],
       },
     ],
@@ -166,31 +213,86 @@ const en: Section[] = [
           ["shift-j", "Jump to the owner of the row (pod, ReplicaSet, Deployment...)"],
           ["shift-x", "XRay of a pod, workload or service"],
           ["0-9", "Namespace shortcuts"],
+          ["space", "Mark the row for a bulk action (see below)"],
+          ["l p", "Logs, previous logs (pods and containers)"],
+          ["shift-l", "Logs of all containers of a pod"],
+          ["s", "Shell into a pod or container"],
+          ["shift-f", "Port forward a pod, container or Service"],
+          ["e ctrl-d", "Edit, delete (when you may write)"],
+          ["!", "Cluster diagnostic"],
+          ["a", "The assistant"],
         ],
       },
-      { p: "A label filter (`/-l`) reads the list again with your Kubernetes label selector; a wrong one says what is wrong and keeps the rows. In the pods of a deployment, a pod must match both. The filter and the sort order are part of the address, so a link, a reload and `Esc` back from an object keep them." },
       { p: "Characters that hide text or change its direction (bidi overrides, zero-width characters) are drawn as a mark such as `‹U+202E›` in tables, describe, YAML and logs; what you copy reads the same, and a log saved with `ctrl-s` keeps the raw lines. Decoded Secrets and Helm values are hidden again after 60 seconds without input, or when you switch to another tab: `Enter` shows them again." },
-      { p: "**Bookmarks**: `shift-b` names the list you are on (cluster, resource, namespace, filter, order). `:bm` shows them: `Enter` opens, `r` renames, `ctrl-d` deletes, `/` filters. They stay in this browser, one list per account (at most 100 each), and opening one is checked like any link." },
       { p: "Events are newest first and show COUNT. On a narrow screen a list keeps NAME, STATUS, READY and what else fits; `w` shows every column. A list marked `[stale 12s]` is not being updated because the cluster does not answer: it keeps trying and refreshes by itself. Rows kept while the list cannot be updated are dimmed, and a request that cannot reach the cluster has its status checked at once. With the viewer role the header says `[RO]` and write and shell keys are not hinted." },
-      { p: "What `Enter` opens:" },
-      {
-        keys: [
-          ["Pods", "The containers of the pod"],
-          ["Containers", "The logs of that container"],
-          ["Namespaces", "The pods of that namespace"],
-          ["Services", "The pods the service selects"],
-          ["Nodes", "The pods scheduled on the node"],
-          ["Deployments, StatefulSets, DaemonSets, ReplicaSets, Jobs", "Their pods"],
-          ["CronJobs", "The Jobs it controls"],
-          ["CustomResourceDefinitions", "The objects it defines"],
-          ["Roles, ClusterRoles", "Their rules (`d` and `y` still describe and show the YAML)"],
-          ["Anything else", "Describe"],
-        ],
-      },
-      { p: "**Related objects**: `shift-j` opens the list of the row's owner with the cursor on it. `shift-x`, or `:xray <resource> [namespace|all]` such as `:xray deploy`, shows the k9s XRay tree: workload, ReplicaSets or Jobs, pods, containers, and under each pod the ServiceAccount, ConfigMaps, Secrets and claims it names. In it `Enter` opens a pod's containers, a container's logs or a describe; `d` `y` `l` `p` `s` work on the line, `/` filters, `Esc` goes back. It is read-only and read with your own permissions: a list you may not read says \"no access\", protected namespaces are left out, and referenced objects are names only." },
-      { p: "The rules view (`:rbac`, `Enter` on a role, or `r` on a RoleBinding or ClusterRoleBinding to open the role it points to) is a table of resources and verbs: a green ✓ means the role allows the verb, a red × that it does not. `EXTRAS` lists other verbs (`bind`, `impersonate`, `*`...) and `RESOURCE-NAMES` the names a rule is limited to. `/` filters, `Esc` goes back." },
       { p: "Namespace shortcuts: `0` is all namespaces, `1` is `default`, `2`-`9` are the namespaces you visited most recently in this browser. The header shows the current list." },
       { p: "PersistentVolumeClaims and PersistentVolumes show `USED` (space in use) and `%USED` (turns orange from 75 and red from 90) when your administrator turned on volume statistics (`--volume-stats`, Helm `volumeStats.enabled`). k9w reads them from the kubelets of the nodes with a token that can only read node statistics. `n/a` means the volume is not mounted by a running pod, its storage type reports nothing (for example a hostPath or a local-path volume), the kubelet could not be reached, or the claim is in a namespace you may not see. Volumes of other clusters (`:ctx`) always show `n/a`." },
+    ],
+    children: [
+      {
+        id: "filters",
+        title: "Filter, sort and bookmark",
+        blocks: [
+          {
+            keys: [
+              ["/web", "Rows that contain `web`"],
+              ["/!web", "Rows that do not"],
+              ["/-[0-9]+$", "A regular expression"],
+              ["/-l app=web", "Objects with that label"],
+              ["/-f wb7", "Names with these letters in this order"],
+            ],
+          },
+          { p: "A regular expression is matched against each cell, case ignored; write `\\[error\\]` to find brackets. One that is wrong or unsupported (back-references, lookaround, over 200 characters) is explained above the table and matched as plain text." },
+          { p: "A label filter (`/-l`) reads the list again with your Kubernetes label selector; a wrong one says what is wrong and keeps the rows. In the pods of a deployment, a pod must match both. The filter and the sort order are part of the address, so a link, a reload and `Esc` back from an object keep them." },
+          { p: "The label filter is applied when you finish typing (`Enter` or a click outside), and works on Kubernetes resources, not on Helm releases or containers. CPU and memory sort (`shift-c` `shift-m`) puts rows without a figure last." },
+          { p: "Bookmarks: `shift-b` names the list you are on (cluster, resource, namespace, filter, order). `:bm` shows them: `Enter` opens, `r` renames, `ctrl-d` deletes, `/` filters. They stay in this browser, one list per account (at most 100 each), and opening one is checked like any link." },
+        ],
+      },
+      {
+        id: "bulk",
+        title: "Mark rows and act on many",
+        blocks: [
+          {
+            keys: [
+              ["space", "Mark or unmark the row"],
+              ["ctrl-space", "Mark from the last marked row to the cursor"],
+              ["ctrl-a", "Mark every row shown (with a filter, those that match)"],
+              ["ctrl-\\", "Clear the marks (`Esc` too, once no filter is set)"],
+              ["ctrl-click shift-click", "With the mouse: a row, or a range"],
+              ["ctrl-d", "Delete all marked; choose the propagation"],
+              ["ctrl-k s r", "Kill pods, scale, restart all marked"],
+              ["c u", "Nodes: cordon, uncordon all marked"],
+            ],
+          },
+          { p: "The title counts the marked rows. Marks stay while you filter or sort, and go when you leave the list. `e` `d` `y` `l` still act on the row under the cursor; drain, set image, trigger and suspend act on one object only." },
+          { p: "The dialog gives the number of objects and the namespaces, lists them, and says how many the filter hides. Delete and kill ask you to type the number; the others ask when there are more than 5 objects, or a system or protected namespace. Objects are written one after another, each checked and audited by itself; the dialog shows how each went. A refused one does not stop the rest, but a refused two-factor check or an ended session does. `<Stop>`, `Esc` or a click outside stops before the next one. Those that succeeded are unmarked." },
+          { p: "Delete propagation says what happens to the objects it owns. `Background` (the default) deletes the object at once and its dependents after it; `Foreground` deletes the dependents first and the object last; `Orphan` leaves the dependents running." },
+        ],
+      },
+      {
+        id: "related",
+        title: "Related objects and rights",
+        blocks: [
+          { p: "What `Enter` opens:" },
+          {
+            keys: [
+              ["Pods", "The containers of the pod"],
+              ["Containers", "The logs of that container"],
+              ["Namespaces", "The pods of that namespace"],
+              ["Services", "The pods the service selects"],
+              ["Nodes", "The pods scheduled on the node"],
+              ["Deployments, StatefulSets, DaemonSets, ReplicaSets, Jobs", "Their pods"],
+              ["CronJobs", "The Jobs it controls"],
+              ["CustomResourceDefinitions", "The objects it defines"],
+              ["Roles, ClusterRoles", "Their rules (`d` and `y` still describe and show the YAML)"],
+              ["Anything else", "Describe"],
+            ],
+          },
+          { p: "Related objects: `shift-j` opens the list of the row's owner with the cursor on it. `shift-x`, or `:xray <resource> [namespace|all]` such as `:xray deploy`, shows the k9s XRay tree: workload, ReplicaSets or Jobs, pods, containers, and under each pod the ServiceAccount, ConfigMaps, Secrets and claims it names. In it `Enter` opens a pod's containers, a container's logs or a describe; `d` `y` `l` `p` `s` work on the line, `/` filters, `Esc` goes back. It is read-only and read with your own permissions: a list you may not read says \"no access\", protected namespaces are left out, and referenced objects are names only." },
+          { p: "The rules view (`:rbac`, `Enter` on a role, or `r` on a RoleBinding or ClusterRoleBinding to open the role it points to) is a table of resources and verbs: a green ✓ means the role allows the verb, a red × that it does not. `EXTRAS` lists other verbs (`bind`, `impersonate`, `*`...) and `RESOURCE-NAMES` the names a rule is limited to. `/` filters, `Esc` goes back." },
+          { p: "`:can-i [namespace]` shows what you may do in a namespace as the same table, cluster-wide grants included; switch namespace with `:ns` or the number keys. `:can-i <verb> <resource> [name]` answers one question with `yes` or `no` in the status line, such as `:can-i delete deploy -n team` (`-n all` asks about all namespaces). Members of `k9w:admin` and `k9w:app-admin` add `--as <user>` to ask about another k9w account; the check is written to the audit log." },
+        ],
+      },
     ],
   },
   {
@@ -205,15 +307,19 @@ const en: Section[] = [
           ["w", "Toggle line wrap"],
           ["h ← / l →", "Scroll sideways"],
           ["e", "Edit the object (when writes are on)"],
+          ["x", "Decode a Secret (when reveal is on)"],
+          ["a", "Ask the assistant about it (when it is on)"],
           ["Esc", "Clear the search, else go back"],
         ],
       },
+      { p: "Describe is made by k9w from the object and its events, so it is not line for line the same as `kubectl describe`. An object that is deleted while you read it is marked `[deleted]`. `x` shows a Secret decoded; it needs the server's permission and a fresh two-factor check, and the values are hidden again after 60 seconds without input or when you switch tabs." },
     ],
   },
   {
     id: "logsshell",
     title: "Logs and shell",
     blocks: [
+      { p: "Read what a container prints, open a terminal in it, or reach one of its ports. All three act as you, so your RBAC decides, and each is written to the audit log." },
     ],
     children: [
       {
@@ -221,8 +327,8 @@ const en: Section[] = [
         title: "Logs",
         blocks: [
           { p: "On a pod or a container, `l` follows the logs and `p` shows the previous container instance. A pod with several containers asks which one first; the last choice is all of them." },
-          { p: "`shift-l` on a pod (or in its container list) follows **all its containers** at once, init containers included, each line behind a coloured container prefix. The keys and the 20-stream limit are those of the logs of all pods." },
-          { p: "On a Deployment, StatefulSet, DaemonSet, ReplicaSet, Job or Service, `l` shows the logs of **all its pods** in one view, each line behind a coloured `pod/container` prefix (`p` hides it; with it shown, `/` can pick or hide a pod). New pods are picked up and removed ones end with a marker. At most 20 containers are followed; a notice says when there are more." },
+          { p: "`shift-l` on a pod (or in its container list) follows all its containers at once, init containers included, each line behind a coloured container prefix. The keys and the 20-stream limit are those of the logs of all pods." },
+          { p: "On a Deployment, StatefulSet, DaemonSet, ReplicaSet, Job or Service, `l` shows the logs of all its pods in one view, each line behind a coloured `pod/container` prefix (`p` hides it; with it shown, `/` can pick or hide a pod). New pods are picked up and removed ones end with a marker. At most 20 containers are followed; a notice says when there are more." },
           {
             keys: [
               ["0", "Last 200 lines, then follow (the default)"],
@@ -239,8 +345,10 @@ const en: Section[] = [
               ["c", "Copy the lines in view"],
               ["ctrl-s", "Save the lines in view as a .log file"],
               ["shift-c", "Clear the view"],
+              ["esc", "Leave full screen, else clear the filter, else go back"],
             ],
           },
+          { p: "The view keeps the newest 5,000 lines; from the start (`1`) it stops there and says the rest was cut. If the connection drops, it goes on from the last line received and marks that lines may be repeated or missing. In the container picker, `1`-`9` or `j` `k` and `Enter` choose." },
           { tip: "Scroll up to read: autoscroll stops. Press `G` to jump to the end and follow again." },
         ],
       },
@@ -257,6 +365,7 @@ const en: Section[] = [
             ],
           },
           { p: "A shell opened from a link or a reload asks first. The server closes a shell with no input for 15 minutes (the default, `--exec-idle-timeout`) and any shell after 4 hours (`--exec-max-lifetime`); when your access in the cluster is removed, open shells and log views close within about a minute." },
+          { p: "You can have 8 shells open at once by default. When you close one, k9w sends Ctrl-C and end of input so the program ends; a full-screen program may keep running in the container." },
         ],
       },
       {
@@ -273,7 +382,8 @@ const en: Section[] = [
               ["ctrl-d / Delete", "In `:pf`: stop the forward"],
             ],
           },
-          { p: "Databases and other TCP protocols: choose `Type: TCP` in the dialog. Run the command it shows (`k9w port-forward --local-port 5432`) on your computer, paste the link when asked, and point your client at `127.0.0.1`. Every program on that computer can use the port." },
+          { p: "Databases and other TCP protocols: choose `Type: TCP` in the dialog. Run the command it shows (`k9w port-forward --local-port 5432`) on your computer, paste the link when asked, and point your client at `127.0.0.1`. The link can also come from `K9W_PF_LINK` or `--link-file`, never from the command line; `--ca-file` trusts a private certificate authority." },
+          { p: "Limits of TCP: the command is the `k9w` program, and releases ship no binaries yet, so build it from the repository (`go build ./cmd/k9w`). It listens on your loopback address only, but every program and user on that computer can use the port. A forward takes at most 16 connections at once, and a proxy in front of k9w that asks for its own login blocks the command. TCP and HTTP forwards count together towards your limit." },
           { p: "A forward ends when you stop it, after 15 minutes without traffic, after 12 hours at most, when you sign out or your session ends, when you verify a new two-factor code, and when the pod or your access to it is gone. In a cluster, restarting or upgrading k9w does not end it; in local and dev mode it does. You can have 5 at a time." },
           { tip: "Anyone who has the link can use the forward while it lasts: treat it like a password. The page runs in a sandbox without cookies or local storage, so an application with its own login usually does not work. In the browser only HTTP and WebSocket are forwarded; use `Type: TCP` for the rest. A page that loads files from absolute paths such as `/static/app.js` does not load them." },
         ],
@@ -287,7 +397,7 @@ const en: Section[] = [
       { p: "k9w is read-only by default. These keys work when the server allows writes (`--read-only=false`); otherwise they explain why they are off. Kubernetes RBAC still decides what you may do." },
       {
         keys: [
-          ["e", "Edit the YAML in a vim editor (starts in normal mode, `i` to type); `:w` or `ctrl-s` applies, `:wq` applies and leaves, only `:q` leaves (asks when changed); `Esc` is vim's and never leaves. Applying replaces the object (a removed line is removed); if it changed meanwhile, nothing is written and you choose to reload or compare"],
+          ["e", "Edit the YAML (see The YAML editor)"],
           ["ctrl-d", "Delete; type the object name to confirm. `Propagation` picks what happens to the objects it owns: Background, Foreground or Orphan"],
           ["space", "Mark rows (`ctrl-space` a range, `ctrl-a` all shown, `ctrl-\\` clear); then `ctrl-d`, `ctrl-k`, `s`, `r` (nodes: `c` `u`) act on every marked row"],
           ["ctrl-k", "Kill a pod (force delete)"],
@@ -297,11 +407,30 @@ const en: Section[] = [
         ],
       },
       { p: "When you signed in, each change needs a two-factor verification (a code or a passkey) from the last 15 minutes. If there is none, a \"Verify it's you\" dialog asks for it, then the action runs." },
-      { p: "Unsaved changes are not lost by accident. Leaving the editor, or the admin console's Security, Server or AI section, with edits you have not saved asks first, whichever way you leave (`Esc`, a command, a breadcrumb, the browser's Back button, switching cluster, signing out). `<Save>` (`<Apply>` in the editor) saves and goes on, `<Discard>` drops the edits and goes, `<Cancel>` or `Esc` stays. If saving fails you stay. Closing or reloading the tab shows the browser's own prompt." },
-      { p: "**Several objects at once**: mark rows with `space`, as in k9s; the title counts them. With marks on, the write keys act on all of them. The dialog gives the count and the namespaces; delete and kill ask you to type the number, the others do for more than 5 objects or for a system or protected namespace. Each object is written and audited by itself, and the dialog shows how each went; `<Stop>` or `Esc` stops before the next one. Drain, set image, trigger and suspend act on one object only." },
+      { p: "With the viewer role the header says `[RO]`, the write, shell and port forward keys are not hinted, and `?` marks them \"not allowed for your role\". Some namespaces may be protected: only administrators change them." },
+      { p: "Several objects at once: mark rows with `space`, then press the write key (see Mark rows and act on many)." },
       { tip: "In a dialog `Enter` confirms and `Esc` cancels. Delete and kill stay disabled until the typed name matches." },
     ],
     children: [
+      {
+        id: "editor",
+        title: "The YAML editor",
+        blocks: [
+          { p: "`e` opens the YAML in a vim editor. It starts in normal mode: `i` to type, `Esc` back to normal mode. A Secret opens with its real values (it needs the server's permission)." },
+          {
+            keys: [
+              [":w", "Apply and stay"],
+              [":wq", "Apply, then go back"],
+              [":q", "Go back; asks first when there are unapplied changes"],
+              ["ctrl-s", "Apply, then go back (in any mode)"],
+              ["u ctrl-r", "Undo, redo"],
+            ],
+          },
+          { p: "`Esc` belongs to vim and never leaves the editor. Applying replaces the whole object, as `kubectl edit` does: a line you remove is removed. The title says `[modified]` while you have changes." },
+          { p: "Conflict: if someone else changed the object since you opened it, nothing is written and a dialog offers `<Reload>` (drops your edits), `<Diff>` (the object now against your text) or `<Keep editing>`; saving stays refused until you reload. A change of only the status or bookkeeping, as controllers make all the time, does not count. There is no force." },
+          { p: "Unsaved changes are not lost by accident. Leaving the editor, or the admin console's Security, Server or AI section, with edits you have not saved asks first, whichever way you leave (`Esc`, a command, a breadcrumb, the browser's Back button, switching cluster, signing out). `<Save>` (`<Apply>` in the editor) saves and goes on, `<Discard>` drops the edits and goes, `<Cancel>` or `Esc` stays. If saving fails you stay. Closing or reloading the tab shows the browser's own prompt." },
+        ],
+      },
       {
         id: "operate",
         title: "Nodes, rollouts and CronJobs",
@@ -321,6 +450,7 @@ const en: Section[] = [
           },
           { p: "Drain asks for its options (grace period, timeout, DaemonSets, emptyDir data, pods without a controller), then shows what will happen before anything changes: the pods to evict, those left in place and those that stop it. `<Drain>` cordons the node and evicts the pods one by one; a PodDisruptionBudget can hold a pod back, and k9w tries again until the timeout, and the row shows the attempt number and the reason. `<Stop>` or `Esc` stops it. The node stays cordoned until you uncordon it; uncordoning it during a drain also stops the drain, and a node is drained by one drain at a time. Only `k9w:admin` may drain a node that runs pods of a protected namespace." },
           { p: "The rollout history lists the revisions, newest first, with their images and change cause. The cursor starts on the previous one; `r` shows the image changes and, once confirmed, puts that pod template back, as `kubectl rollout undo` does." },
+          { p: "Set image (`i`) has one field per container and init container; `<OK>` turns on once an image changed. In the rollout history `Enter` shows the images and change cause of a revision." },
         ],
       },
       {
@@ -338,6 +468,7 @@ const en: Section[] = [
             ],
           },
           { p: "In the history, `Enter` shows the values of a revision and `r` rolls back to it after a confirmation. In the values view `v` toggles between your values and all values." },
+          { p: "`Enter` on a release shows its values only after a second `Enter`; `v` shows them at once. Uninstall and rollback need writes turned on, and values need the reveal feature, because they often hold passwords." },
         ],
       },
       {
@@ -345,6 +476,7 @@ const en: Section[] = [
         title: "The AI assistant",
         blocks: [
           { p: "If your administrator turned it on, `a` opens the assistant next to the current view, and `:ai` opens it full screen. Ask what is wrong: it reads the cluster with your own permissions (YAML, events, logs, metrics) and asks you only what the cluster cannot tell. It never changes anything by itself." },
+          { p: "Start with a question such as why a pod keeps restarting; on a new conversation `alt-1` to `alt-6` fill in a suggested one. It sees what you may see, and nothing more." },
           { p: "The line at the top says which provider receives the data and whether the secret filter is on. The filter is best effort. The context chip above the input says what is sent with your question (namespace, resource, the row under the cursor); `x` or a click drops it." },
           {
             keys: [
@@ -361,6 +493,8 @@ const en: Section[] = [
               ["q", "Quote the text you selected in the transcript (input not focused); the button `Ask about this` next to the selection does the same"],
               ["tab", "Next pane: with the assistant beside a view that has its own areas (the admin console), Tab goes sidebar, content, assistant and round again"],
               ["shift-tab", "In the assistant: switch to the next model"],
+              ["ctrl-o ctrl-e", "Model list, panel or full screen (also while typing)"],
+              ["i", "Back to the input"],
               ["/", "Slash commands (below)"],
             ],
           },
@@ -382,7 +516,16 @@ const en: Section[] = [
     id: "admin",
     title: "Admin console",
     blocks: [
-      { p: "Admins (groups k9w:admin and k9w:app-admin) have the admin console: `:admin` or the Admin button. A sidebar lists eight sections, `1` Users, `2` Audit log, `3` Security, `4` Server, `5` AI, `6` Clusters, `7` Statistics, `8` Backup; `Tab` moves between the sidebar and the content, `j` `k` pick a section in the sidebar and `Enter` opens it. `:users`, `:audit`, `:settings`, `:aiadmin`, `:stats` and `:backup` open a section directly, `:admin clusters` the Clusters one. Only `k9w:admin` may change an account or a group with cluster-admin rights, grant them in an access table (`admin` or `editor` on all namespaces or `kube-system`, or a custom group), create a group, change the group allowlist, or export and restore a backup: for `k9w:app-admin` alone these are read-only. The console is the same in every cluster: its address keeps the `/c/<id>` of the cluster you came from." },
+      { p: "Admins (groups `k9w:admin` and `k9w:app-admin`) have the admin console: `:admin` or the Admin button. A sidebar lists eight sections, `1` Users, `2` Audit log, `3` Security, `4` Server, `5` AI, `6` Clusters, `7` Statistics, `8` Backup; `Tab` moves between the sidebar and the content, `j` `k` pick a section in the sidebar and `Enter` opens it. `:users`, `:audit`, `:settings`, `:aiadmin`, `:stats` and `:backup` open a section directly, `:admin clusters` the Clusters one. The console is the same in every cluster: its address keeps the `/c/<id>` of the cluster you came from." },
+      { p: "The two admin groups differ. `k9w:app-admin` runs k9w itself and has no Kubernetes rights of its own: those come from each cluster's access table. `k9w:admin` can do everything the app admin can, plus what could make someone a cluster administrator. A cluster administrator account is one in `k9w:admin`, or one that an access table gives `admin` or `editor` on all namespaces or in `kube-system`, or a custom group. Only `k9w:admin` may do these; for `k9w:app-admin` they are read-only:" },
+      {
+        list: [
+          "Create, change, delete, disable, unlock, sign out, or reset the password or second factor of a cluster administrator account.",
+          "Add, change or remove a row of an access table that grants those rights, or delete a cluster that has such rows edited.",
+          "Create a group, delete a group that has such a row, or change the group allowlist.",
+          "Export, check and restore a backup (the status and \"run now\" of scheduled backups stay).",
+        ],
+      },
       { p: "When k9w runs inside a cluster, Users, Audit log, AI, Clusters, Statistics and Backup work. Security and Server are read-only and the group tools need local mode: settings are Helm chart values, and groups are set in `auth.groups` and Kubernetes RBAC." },
     ],
     children: [
@@ -390,7 +533,8 @@ const en: Section[] = [
         id: "users",
         title: "Users",
         blocks: [
-          { p: "`a` adds a user and shows a one-time enrollment link once (the user chooses their own password with it; it works for 72 hours), `e` edits the groups, `s` disables or enables, `p` makes a new link for a new password, `t` resets two-factor: the app, the passkeys and the recovery codes (a lost phone or security key), `x` signs the user out everywhere, `Ctrl-d` deletes. Each change asks for a recent two-factor verification, and an admin cannot change their own account there." },
+          { p: "`a` adds a user and shows a one-time enrollment link once: send it over a safe channel and check that the right person used it. It works for 72 hours and the user chooses their own password with it; an administrator never knows it. `e` edits the groups, `s` disables or enables, `p` makes a new link for a new password, `t` resets two-factor: the app, the passkeys and the recovery codes (a lost phone or security key), `u` clears the sign-in waits of a locked out user, `x` signs the user out everywhere, `Ctrl-d` deletes. Each change asks for a two-factor verification from the last 5 minutes, and an admin cannot change their own account there." },
+          { p: "If k9w warns that passkeys no longer work after a host name change, those users sign in with their code or a recovery code and add a passkey again. `k9w user` on the server's host does the same jobs from a shell." },
           { p: "There is no toolbar: press `?` for the keys (`a` new user, `n` new group, `m` add member, `v` tree or flat, `/` filter). The mouse has small buttons on the selected or hovered row (for a user: groups, passwd, 2fa, signout, enable or disable, remove from the group, delete; for a group: add member, delete; fold with `h` `l`). Click selects a row, double click does what `Enter` does; the confirm dialogs stay, and you have no buttons on your own account.", },
           { p: "In local mode, Users is a tree: each group is a row with its member count and what it grants (role · cluster, or role · ns a,b); its users are listed under it, and a user in several groups shows under each. `h` `l` fold and unfold, `v` switches to the flat list, and `a` preselects the group under the cursor." },
           { p: "`n` adds a group: a name like team-a:dev, a role (view, edit, admin, cluster-admin) and a scope (the whole cluster or some namespaces); k9w creates the Kubernetes RBAC binding for it. `m` adds users to the group under the cursor, `-` removes the user under the cursor from it, `D` deletes an empty custom group (type its name). The built-in groups k9w:viewer, k9w:editor and k9w:admin cannot be deleted, and a user always keeps at least one group." },
@@ -440,11 +584,12 @@ const en: Section[] = [
         id: "backup",
         title: "Backup",
         blocks: [
+          { p: "Export, import and restore need `k9w:admin`: a backup holds every account and the signing keys." },
           { p: "Backup (`:backup`, `8`) saves the whole state of k9w (accounts, keys, assistant settings, remote clusters, statistics) in one file encrypted with a passphrase, and restores it. Both ask for a two-factor verification. Export (`e`): type a passphrase of at least 16 characters (6 of them different) twice and keep it somewhere safe, apart from the file; k9w never stores it, and without it the file cannot be opened. The stored AI conversations go in only when you check \"Include stored AI conversations\": whoever holds the file and its passphrase then reads every user's conversations. A backup without them deletes the conversations stored here when it is restored, and its preview says so. Import (`i`): pick the file and type its passphrase; the preview shows what would change, and nothing is written yet. A red warning says when the backup was not made by this installation: restore only a file you trust." },
           { p: "A restore replaces everything and signs everyone out, you too. Type the namespace (`restore` in local mode) and verify again; the current state downloads first as a safety backup (same passphrase), then the servers pause a few seconds and the page leads you to the sign-in. Statistics go back to the backup's; AI tokens already used today stay used. Keep the safety backup until you have checked the result. A file over 64 MiB, or a damaged safety backup, needs the command line (`k9w restore`)." },
           { p: "Conversations are kept 7 days without use, 10 per account, and only their owner reads them, so a backup that includes them holds what people asked and the cluster data the assistant read for them. A backup restores into another installation too, in a cluster or in local mode. If its external URL is not the same, passkeys do not work there (people sign in with a TOTP code or a recovery code and add a passkey again); the preview also tests the backup's remote clusters. Helm values and the settings of a local console are shown, never applied." },
           { p: "What a restore does to sessions: everyone is signed out, you included, even when the keys are the same. For about 15 seconds the servers answer `restore in progress`, and shells, log streams, port forwards and assistant answers that are still running end. Accounts, clusters and conversations are the backup's: an account made after it is gone, and one deleted after it is back, so change the credentials that were revoked since." },
-          { p: "Below them, **Object storage** shows the scheduled backups to S3-compatible storage (when they are on; otherwise it says how to turn them on). It lists where the backups go, the schedule and next run, the age public keys they are encrypted to, the last run and any warning, and the backups in the bucket. `n` makes a backup now (a two-factor verification may be asked); `j` `k` move along the list and `r` reads it again. `Enter` restores from the backup under the cursor: paste its age secret key (the server decrypts with it, shows the same preview as an import, and never stores it), type the namespace and, if asked, verify again. The safety backup of the current state goes to the bucket (encrypted to that key and the configured recipients), not to your browser. Then everyone is signed out, as with an import. To turn them on, an admin sets the Helm values `backup.objectStorage.*` (docs/deploy.md): the bucket, its credentials and the age public keys (`age1…`). The matching secret keys (`AGE-SECRET-KEY-1…`) stay with you, outside the cluster: k9w cannot read its own backups, and without a secret key none of them opens. Keep two, in two places." },
+          { p: "Below them, Object storage shows the scheduled backups to S3-compatible storage (when they are on; otherwise it says how to turn them on). It lists where the backups go, the schedule and next run, the age public keys they are encrypted to, the last run and any warning, and the backups in the bucket. `n` makes a backup now (a two-factor verification may be asked); `j` `k` move along the list and `r` reads it again. `Enter` restores from the backup under the cursor: paste its age secret key (the server decrypts with it, shows the same preview as an import, and never stores it), type the namespace and, if asked, verify again. The safety backup of the current state goes to the bucket (encrypted to that key and the configured recipients), not to your browser. Then everyone is signed out, as with an import. To turn them on, an admin sets the Helm values `backup.objectStorage.*` (docs/deploy.md): the bucket, its credentials and the age public keys (`age1…`). The matching secret keys (`AGE-SECRET-KEY-1…`) stay with you, outside the cluster: k9w cannot read its own backups, and without a secret key none of them opens. Keep two, in two places." },
           { keys: [["e", "Export a backup"], ["i", "Import a backup and restore it"], ["n", "Run a backup to object storage now"], ["j k", "Move along the bucket's backups"], ["Enter", "Restore from the backup under the cursor"], ["r", "Read the bucket again"], ["Esc", "Close the dialog, back"]] },
         ],
       },
@@ -456,12 +601,18 @@ const en: Section[] = [
     blocks: [
       { p: "`:theme` opens the picker: `j` `k` preview a theme on the whole page, `/` filters the list by name, `Enter` keeps it, `Esc` goes back. `a` makes the theme under the cursor the one Auto uses for its light or dark side." },
       { p: "`:theme dracula` sets a theme directly (names autocomplete). `:theme auto` follows the operating system's light or dark setting; it is the default." },
+      { p: "`:theme auto dracula solarized-light` also picks the theme Auto uses for dark and for light. There are dark and light themes; the choice is kept in this browser." },
     ],
   },
   {
     id: "faq",
     title: "Questions",
     blocks: [
+      { p: "I am new, where do I start? Read Getting started, Common tasks, and press `?` on every screen." },
+      { p: "Why can't I sign in? After several wrong passwords or codes you must wait, as the screen says. An administrator can clear the wait. If you lost your second factor and your recovery codes, ask for a two-factor reset. Over plain `http://` Safari does not keep the sign-in: use HTTPS, Chrome or Firefox." },
+      { p: "Why can't I see a cluster or a namespace? The access table of the cluster does not name you or does not include that namespace. `:can-i` shows what you have; ask your administrator for more." },
+      { p: "What does `[RO]` mean? Your role here only lets you read." },
+      { p: "I typed while a dialog was opening. Is it lost? No: the keys are kept for the dialog." },
       { p: "Why does `Esc` say there is nothing to go back to? The view was opened with `:`, a namespace key or a URL, which starts a new stack. Use the browser's Back button, or open another view with `:`." },
       { p: "How do I quit? Close the browser tab; `:q` only reminds you. To end your session use `:logout`." },
       { p: "Does it matter that k9w runs several replicas? Mostly not: signing in and out, lockouts, passkeys, port forwards, statistics and the assistant's daily token limit hold on all of them, within seconds. Assistant conversations are stored, so any replica continues them; only an answer that is still being written is lost if its replica stops." },
@@ -504,10 +655,35 @@ const vi: Section[] = [
     ],
     children: [
       {
+        id: "tasks",
+        title: "Việc thường làm",
+        blocks: [
+          { p: "Nếu bạn mới dùng k9w và k9s: mỗi màn hình là danh sách một loại đối tượng. Mở danh sách bằng `:`, di chuyển tới một dòng rồi nhấn một chữ cái để xem hoặc thao tác. Header cho biết những phím đang dùng được." },
+          {
+            keys: [
+              [":pods all", "Mọi pod bạn được xem, ở tất cả namespace"],
+              ["/ crash", "Chỉ giữ các dòng có chữ `crash`"],
+              ["d", "Vì sao nó lỗi? Describe dòng đó, kèm event"],
+              ["l p", "Log của nó, hoặc log của lần chạy đã crash"],
+              ["s", "Mở shell trong pod"],
+              ["shift-x", "Những gì thuộc về nó: pod, container, tên các config và Secret"],
+              ["shift-j", "Ai là owner của nó: pod, ReplicaSet, Deployment"],
+              ["!", "Cụm có khoẻ không? Bảng chẩn đoán"],
+              [":can-i", "Ở đây tôi được làm gì?"],
+              ["shift-b", "Lưu màn hình này thành dấu trang"],
+              ["a", "Hỏi trợ lý (khi quản trị viên đã bật)"],
+            ],
+          },
+          { p: "Bạn quen k9s? Phím giống nhau ở mọi chỗ trình duyệt cho phép. Những khác biệt gặp đầu tiên: `w` hiện thêm cột (không phải `ctrl-w`), `ctrl-a` đánh dấu mọi dòng đang hiện, `ctrl-shift-x` đóng shell, `:q` không thoát, `:ctx` chuyển giữa các cluster do quản trị viên thêm vào, và `shift-f` tạo một liên kết chứ không phải cổng trên máy." },
+        ],
+      },
+      {
         id: "account",
         title: "Đăng nhập",
         blocks: [
-          { p: "Khi máy chủ dùng tài khoản (chế độ local hoặc chạy trong cụm), bạn đăng nhập bằng tên người dùng, mật khẩu và yếu tố thứ hai: mã 6 số từ ứng dụng xác thực, hoặc passkey (vân tay, khuôn mặt, khoá màn hình hoặc khoá bảo mật). Lần đăng nhập đầu tiên sẽ thiết lập một trong hai và cấp mã khôi phục: hãy cất giữ, mỗi mã đăng nhập được một lần nếu mất điện thoại hoặc khoá." },
+          { p: "Khi máy chủ dùng tài khoản (chế độ local hoặc chạy trong cụm), bạn đăng nhập bằng tên người dùng, mật khẩu và yếu tố thứ hai: mã 6 số từ ứng dụng xác thực, hoặc passkey (vân tay, khuôn mặt, khoá màn hình hoặc khoá bảo mật)." },
+          { p: "Tài khoản mới bắt đầu từ liên kết thiết lập (enrollment link) quản trị viên gửi cho bạn. Liên kết dùng được một lần, trong 72 giờ. Mở nó, chọn mật khẩu, rồi thiết lập yếu tố thứ hai; bạn nhận được mã khôi phục: hãy cất giữ, mỗi mã đăng nhập được một lần nếu mất điện thoại hoặc khoá. Nếu liên kết báo đã được dùng mà bạn chưa dùng, đó là dấu hiệu đáng ngờ: hãy báo quản trị viên. Đặt lại mật khẩu cũng bằng một liên kết mới như vậy." },
+          { p: "Quy tắc mật khẩu: ít nhất 12 ký tự. Mật khẩu phổ biến, quá đơn giản hoặc chứa tên người dùng của bạn sẽ bị từ chối. Một cụm vài từ vừa dễ gõ vừa khó đoán." },
           { p: "k9w thao tác với Kubernetes dưới danh nghĩa của bạn, nên bạn chỉ thấy và thay đổi được những gì RBAC cho phép. Lỗi 403 ở dòng trạng thái nghĩa là Kubernetes từ chối." },
           {
             keys: [
@@ -520,7 +696,8 @@ const vi: Section[] = [
           },
           { p: "Trong `:passkeys`, `a` thêm passkey (đặt tên theo thiết bị), `r` đổi tên, `d` hoặc `Ctrl-d` xoá. Mỗi thao tác này cần xác minh hai lớp trong 5 phút gần nhất. Xoá một passkey sẽ đăng xuất các phiên khác của bạn. Mỗi tài khoản có tối đa 10 passkey, và máy chủ không cho xoá yếu tố thứ hai duy nhất." },
           { p: "Passkey phải xác minh bạn (PIN, vân tay hoặc khuôn mặt) thì mới thêm được hoặc dùng để xác nhận thao tác. Nó chỉ dùng được ở đúng tên máy chủ lúc tạo. Nếu bộ đếm của nó đi lùi, nó có thể đã bị sao chép: passkey bị khoá hẳn và các phiên của bạn kết thúc; hãy xoá và thêm passkey mới." },
-          { p: "Phiên đăng nhập kết thúc sau 30 phút không hoạt động (quản trị viên có thể đổi) và tối đa 12 giờ. `:sessions` cho biết bạn đang đăng nhập ở đâu và kết thúc các phiên khác." },
+          { p: "Phiên đăng nhập kết thúc sau 30 phút không hoạt động và tối đa 12 giờ (quản trị viên có thể đặt thời gian chờ ngắn hoặc dài hơn). Header đếm ngược và cảnh báo trước 10 phút; đăng nhập lại thì bạn quay về đúng trang đang xem. `:sessions` liệt kê nơi bạn đang đăng nhập (địa chỉ, trình duyệt, hoạt động gần nhất): `j` `k` chọn, `d` hoặc `ctrl-d` kết thúc phiên đó. Phiên hiện tại thì dùng `:logout`; `:logout-all` kết thúc mọi phiên." },
+          { p: "Xác minh hai lớp lại (step-up): trước một thay đổi, mở shell, xem Secret hoặc port forward, k9w cần một mã hoặc passkey trong 15 phút gần nhất (thay đổi tài khoản và quản trị: 5 phút). Nếu đã cũ hơn, hộp thoại \"Verify it's you\" sẽ hỏi rồi thực hiện thao tác." },
           { p: "Passkey hoạt động khi bạn mở k9w qua HTTPS bằng tên máy chủ, hoặc ở `localhost`. Nó không hoạt động với địa chỉ IP như `127.0.0.1`: ở đó hãy dùng ứng dụng xác thực. Passkey gắn với tên máy chủ nơi nó được tạo. Tài khoản bắt đầu bằng passkey không thêm được ứng dụng xác thực về sau." },
           { tip: "Mã khôi phục dùng để đăng nhập nhưng không được tính là xác minh cho các thay đổi. Vì vậy hãy thêm passkey thứ hai (hoặc giữ ứng dụng xác thực) trước khi mất cái đầu tiên. Nếu mất hết, quản trị viên đặt lại xác thực hai lớp và bạn thiết lập lại." },
           { tip: "Nhập sai mật khẩu hoặc mã nhiều lần thì phải chờ trước khi thử lại: lần sai thứ ba chờ 1 phút, lần thứ tư 5 phút, từ lần thứ năm 30 phút (không bao giờ khoá vĩnh viễn), và lần đăng nhập thành công xoá thời gian chờ. Thời gian chờ tính theo tài khoản và địa chỉ, nên người khác đoán mật khẩu từ nơi khác không làm bạn bị khoá. Trình duyệt bạn đã đăng nhập đủ hai bước được ghi nhớ 90 ngày và vẫn đăng nhập được kể cả khi tài khoản đang bị dò mật khẩu; đăng xuất mọi nơi, đổi mật khẩu hoặc đặt lại 2FA thì phải ghi nhớ lại. Sau khi đăng nhập, k9w báo số lần đăng nhập sai kể từ lần trước. Quản trị viên xoá thời gian chờ bằng `u` trong mục Users hoặc `k9w user unlock`." },
@@ -548,6 +725,7 @@ const vi: Section[] = [
       { p: "`Esc` đóng thứ ở trên cùng trước: bảng trợ giúp, hộp thoại, thanh lệnh hoặc ô lọc; sau đó là bộ lọc hoặc tìm kiếm đang bật; cuối cùng là lùi một cấp breadcrumb." },
       { p: "Màn hình mở bằng lệnh `:`, phím namespace `0`-`9` hoặc gõ URL sẽ bắt đầu một chồng mới (giống k9s), nên ở đó `Esc` không có gì để quay lại. Nút Back của trình duyệt vẫn dùng được." },
       { p: "Chuột cũng dùng được: bấm một dòng để chọn, bấm đúp để mở, cuộn chuột di chuyển con trỏ từng dòng." },
+      { p: "Hộp thoại, hay trợ lý, được tải ở lần mở đầu tiên. Phím bạn gõ trong lúc đó được giữ lại cho nó chứ không tác động lên danh sách phía sau: chữ và phím `Enter` đầu tiên được đưa vào ô nhập, `Esc` huỷ việc mở." },
       { tip: "Phím tắt không hoạt động khi bạn đang gõ trong ô nhập, terminal hoặc trình sửa YAML. Nhấn `Esc` để rời ô nhập." },
     ],
     children: [
@@ -574,7 +752,8 @@ const vi: Section[] = [
               [":theme", "Chọn giao diện"],
               [":help", "Bảng trợ giúp"],
               [":guide", "Hướng dẫn này"],
-              [":logout", "Đăng xuất (khi bạn đã đăng nhập)"],
+              [":logout", "Đăng xuất (khi bạn đã đăng nhập); `:logout-all` đăng xuất mọi nơi"],
+              [":sessions", "Bạn đang đăng nhập ở đâu (khi bạn đã đăng nhập)"],
               [":passwd", "Đổi mật khẩu (khi bạn đã đăng nhập)"],
               [":passkeys", "Passkey của tôi (khi bạn đã đăng nhập)"],
               [":admin", "Bảng quản trị: tài khoản, nhật ký kiểm toán, cài đặt, AI, cluster (thành viên k9w:admin hoặc k9w:app-admin)"],
@@ -582,14 +761,33 @@ const vi: Section[] = [
               [":audit", "Bảng quản trị, mục Audit log"],
               [":settings", "Bảng quản trị, mục Security"],
               [":aiadmin", "Bảng quản trị, mục AI: nhà cung cấp, khoá, giới hạn, mức dùng"],
+              [":stats", "Bảng quản trị, mục Statistics"],
+              [":backup", "Bảng quản trị, mục Backup"],
+              [":admin <section>", "Bảng quản trị tại `users`, `audit`, `security`, `server`, `ai`, `clusters`, `stats` hoặc `backup`"],
+              [":ai", "Trợ lý toàn màn hình (khi bạn được dùng)"],
               [":aikeys", "Khoá API của tôi cho trợ lý"],
+              [":about", "Phiên bản, giấy phép và kho mã"],
+              [":q", "Chỉ nhắc đóng tab: trang web không tự thoát được"],
             ],
           },
           { p: "Tên tài nguyên lấy từ chính cụm, nên custom resource dùng được. Có thể gõ số nhiều (`deployments`), kind (`deployment`), tên ngắn (`deploy`) hoặc `resource.group` (`events.events.k8s.io`) khi hai group trùng tên." },
-          { p: "`:ctx` giống màn hình contexts của k9s nhưng cho các cluster: liệt kê những cluster bạn được dùng (cluster k9w đang chạy, `default`, và các cluster admin đã thêm), mỗi cái kèm trạng thái (ok, unreachable, unknown) và phiên bản. `j` `k` hoặc phím mũi tên di chuyển, `/` lọc, `Enter` hoặc nhấp vào một dòng để chuyển, `Esc` đóng; `:ctx prod` chuyển ngay. Cluster nằm trong địa chỉ, `/c/<id>/ns/...` (cluster mặc định không có tiền tố), nên mỗi tab có thể xem một cluster riêng và dấu trang giữ nguyên cluster. Phần đầu trang hiện tên và trạng thái của cluster; nhấp vào tên để mở bộ chọn. Khi chuyển, k9w đóng kết nối trực tiếp và mở kết nối khác cho cluster mới, danh sách, namespace và tên tài nguyên được đọc lại từ cluster đó." },
-          { p: "`:pulses` (hoặc `:pulse`, `:pu`) mở bảng tổng quan: mỗi ô là một loại đối tượng (Deployments, ReplicaSets, StatefulSets, DaemonSets, Pods, Events, Jobs, PersistentVolumes) kèm số lượng \"tốt/xấu\" và biểu đồ cột của hai số này, lấy mẫu 15 giây một lần và giữ trong bộ nhớ suốt phiên; ô CPU và Memory cho thấy mức dùng của cả cụm. Số lượng theo namespace trên tiêu đề và ở nhãn `ns:` góc trên bên phải; phím `n` (hoặc nhấp vào nhãn) mở hộp chọn với `all` đứng đầu rồi đến các namespace bạn xem được (`/` lọc, `j`/`k` di chuyển, `Enter` chọn, `Esc` đóng), còn `:pulses <namespace>` hoặc `:pulses all` đi thẳng tới đó. Lựa chọn là một đường dẫn bình thường nên Back quay về lựa chọn trước; các ô toàn cụm (PersistentVolumes, CPU, Memory) không đổi. `0`-`9` hoặc `Enter` mở danh sách của ô; `Tab` / `Shift-Tab` hoặc phím mũi tên chuyển ô; nhấp chuột chọn ô, nhấp đúp để mở; `Esc` quay lại. Loại nào bạn không có quyền đọc thì ô ghi \"no access\"." },
-          { p: "Phần đầu trang có một dòng **chẩn đoán cụm** ngay dưới biểu đồ CPU và Memory: `● Healthy` màu xanh, hoặc `▲ 2 nodes NotReady · 5 pods CrashLoop · 12 warnings/15m · API 850ms` màu cam (cảnh báo) hay đỏ (nghiêm trọng). Nó xét các node (NotReady, thiếu đĩa, bộ nhớ hoặc PID, cordoned), các pod lỗi (CrashLoopBackOff, ImagePullBackOff, Pending quá 5 phút, vừa bị OOMKilled, Evicted), API server (tình trạng, độ trễ và lỗi của chính các yêu cầu k9w) cùng metrics-server, và các sự kiện Warning trong 15 phút qua. Pod và sự kiện theo namespace của màn hình (mọi namespace khi đang xem danh sách toàn cụm). Dữ liệu đọc bằng quyền của chính bạn: phần nào bạn không được đọc sẽ ghi \"no access\", namespace được bảo vệ vẫn bị ẩn. Nhấp vào dòng hoặc nhấn `!` để xem chi tiết: một bảng tóm tắt mỗi mục kiểm tra một dòng (Nodes, Pods, Events, Control plane & API; `open` mở danh sách tương ứng), bên dưới là bảng mọi phát hiện (SEV, CHECK, REASON, NAMESPACE, NAME, COUNT, MESSAGE), nặng nhất lên đầu. `j`/`k` hoặc phím mũi tên chuyển phát hiện đang chọn, nội dung đầy đủ hiện dưới bảng; `Enter` (hoặc nhấp đúp, hoặc nhấp vào tên) mở đối tượng; `Tab` chuyển giữa hai bảng; `r` đọc lại, `a` hỏi trợ lý về các phát hiện (khi trợ lý bật cho bạn), `Esc` đóng. Cửa sổ hẹp thì dòng này ẩn cùng các biểu đồ." },
           { tip: "Thanh địa chỉ đi theo màn hình (`[/c/<cluster>]/ns/<namespace>/<resource>/<name>/<view>`): có thể đánh dấu trang hoặc gửi cho đồng nghiệp." },
+        ],
+      },
+      {
+        id: "multicluster",
+        title: "Nhiều cluster",
+        blocks: [
+          { p: "`:ctx` giống màn hình contexts của k9s nhưng cho các cluster: liệt kê những cluster bạn được dùng (cluster k9w đang chạy, `default`, và các cluster admin đã thêm), mỗi cái kèm trạng thái (ok, unreachable, unknown) và phiên bản. `j` `k` hoặc phím mũi tên di chuyển, `/` lọc, `Enter` hoặc nhấp vào một dòng để chuyển, `Esc` đóng; `:ctx prod` chuyển ngay. Cluster nằm trong địa chỉ, `/c/<id>/ns/...` (cluster mặc định không có tiền tố), nên mỗi tab có thể xem một cluster riêng và dấu trang giữ nguyên cluster. Phần đầu trang hiện tên và trạng thái của cluster; nhấp vào tên để mở bộ chọn. Khi chuyển, k9w đóng kết nối trực tiếp và mở kết nối khác cho cluster mới, danh sách, namespace và tên tài nguyên được đọc lại từ cluster đó." },
+          { p: "Quản trị viên có thể đặt cho một cluster một nhãn ngắn và một màu: header hiện chúng khi bạn ở trong cluster đó, để production không giống cluster thử nghiệm. Cluster bạn không được cấp sẽ không hiện ra. Vai trò của bạn có thể khác nhau giữa các cluster và giữa các namespace." },
+        ],
+      },
+      {
+        id: "health",
+        title: "Pulses và tình trạng cụm",
+        blocks: [
+          { p: "`:pulses` (hoặc `:pulse`, `:pu`) mở bảng tổng quan: mỗi ô là một loại đối tượng (Deployments, ReplicaSets, StatefulSets, DaemonSets, Pods, Events, Jobs, PersistentVolumes) kèm số lượng \"tốt/xấu\" và biểu đồ cột của hai số này, lấy mẫu 15 giây một lần và giữ trong bộ nhớ suốt phiên; ô CPU và Memory cho thấy mức dùng của cả cụm. Số lượng theo namespace trên tiêu đề và ở nhãn `ns:` góc trên bên phải; phím `n` (hoặc nhấp vào nhãn) mở hộp chọn với `all` đứng đầu rồi đến các namespace bạn xem được (`/` lọc, `j`/`k` di chuyển, `Enter` chọn, `Esc` đóng), còn `:pulses <namespace>` hoặc `:pulses all` đi thẳng tới đó. Lựa chọn là một đường dẫn bình thường nên Back quay về lựa chọn trước; các ô toàn cụm (PersistentVolumes, CPU, Memory) không đổi. `0`-`9` hoặc `Enter` mở danh sách của ô; `Tab` / `Shift-Tab` hoặc phím mũi tên chuyển ô; nhấp chuột chọn ô, nhấp đúp để mở; `Esc` quay lại. Loại nào bạn không có quyền đọc thì ô ghi \"no access\"." },
+          { p: "Phần đầu trang có một dòng chẩn đoán cụm ngay dưới biểu đồ CPU và Memory: `● Healthy` màu xanh, hoặc `▲ 2 nodes NotReady · 5 pods CrashLoop · 12 warnings/15m · API 850ms` màu cam (cảnh báo) hay đỏ (nghiêm trọng). Nó xét các node (NotReady, thiếu đĩa, bộ nhớ hoặc PID, cordoned), các pod lỗi (CrashLoopBackOff, ImagePullBackOff, Pending quá 5 phút, vừa bị OOMKilled, Evicted), API server (tình trạng, độ trễ và lỗi của chính các yêu cầu k9w) cùng metrics-server, và các sự kiện Warning trong 15 phút qua. Pod và sự kiện theo namespace của màn hình (mọi namespace khi đang xem danh sách toàn cụm). Dữ liệu đọc bằng quyền của chính bạn: phần nào bạn không được đọc sẽ ghi \"no access\", namespace được bảo vệ vẫn bị ẩn. Nhấp vào dòng hoặc nhấn `!` để xem chi tiết: một bảng tóm tắt mỗi mục kiểm tra một dòng (Nodes, Pods, Events, Control plane & API; `open` mở danh sách tương ứng), bên dưới là bảng mọi phát hiện (SEV, CHECK, REASON, NAMESPACE, NAME, COUNT, MESSAGE), nặng nhất lên đầu. `j`/`k` hoặc phím mũi tên chuyển phát hiện đang chọn, nội dung đầy đủ hiện dưới bảng; `Enter` (hoặc nhấp đúp, hoặc nhấp vào tên) mở đối tượng; `Tab` chuyển giữa hai bảng; `r` đọc lại, `a` hỏi trợ lý về các phát hiện (khi trợ lý bật cho bạn), `Esc` đóng. Cửa sổ hẹp thì dòng này ẩn cùng các biểu đồ." },
         ],
       },
     ],
@@ -613,31 +811,86 @@ const vi: Section[] = [
           ["shift-j", "Nhảy tới owner của dòng (pod, ReplicaSet, Deployment...)"],
           ["shift-x", "XRay của pod, workload hoặc service"],
           ["0-9", "Phím tắt namespace"],
+          ["space", "Đánh dấu dòng để thao tác hàng loạt (xem bên dưới)"],
+          ["l p", "Log, log lần chạy trước (pod và container)"],
+          ["shift-l", "Log của mọi container trong pod"],
+          ["s", "Shell vào pod hoặc container"],
+          ["shift-f", "Port forward pod, container hoặc Service"],
+          ["e ctrl-d", "Sửa, xoá (khi bạn được ghi)"],
+          ["!", "Chẩn đoán cụm"],
+          ["a", "Trợ lý"],
         ],
       },
-      { p: "Bộ lọc label (`/-l`) đọc lại danh sách với label selector Kubernetes của bạn; selector sai thì báo lỗi ở đâu và giữ nguyên các dòng. Trong danh sách pod của một deployment, pod phải khớp cả hai. Bộ lọc và thứ tự sắp xếp nằm trong địa chỉ, nên liên kết, tải lại trang và `Esc` quay về từ một đối tượng đều giữ chúng." },
       { p: "Ký tự làm ẩn chữ hoặc đổi chiều chữ (bidi override, ký tự rộng bằng không) được vẽ thành dấu như `‹U+202E›` trong bảng, describe, YAML và log; phần bạn sao chép cũng giống như vậy, còn log lưu bằng `ctrl-s` giữ nguyên dòng gốc. Secret đã giải mã và values của Helm bị ẩn lại sau 60 giây không thao tác, hoặc khi bạn chuyển sang tab khác: nhấn `Enter` để hiện lại." },
-      { p: "**Dấu trang**: `shift-b` đặt tên cho danh sách đang xem (cụm, tài nguyên, namespace, bộ lọc, thứ tự). `:bm` liệt kê chúng: `Enter` mở, `r` đổi tên, `ctrl-d` xoá, `/` lọc. Chúng chỉ nằm trong trình duyệt này, mỗi tài khoản một danh sách (tối đa 100), và mở một dấu trang được kiểm tra quyền như mọi liên kết." },
       { p: "Events được sắp xếp mới nhất trước và có cột COUNT. Trên màn hình hẹp, danh sách giữ NAME, STATUS, READY và những cột còn vừa; `w` hiện mọi cột. Danh sách ghi `[stale 12s]` là đang không được cập nhật vì cụm không trả lời: nó vẫn thử lại và tự làm mới. Các dòng còn giữ lại khi không cập nhật được sẽ bị làm mờ, và khi một yêu cầu không tới được cụm thì trạng thái của cụm được kiểm tra ngay. Với vai trò viewer, header ghi `[RO]` và không gợi ý các phím ghi và shell." },
-      { p: "`Enter` mở gì:" },
-      {
-        keys: [
-          ["Pods", "Các container của pod"],
-          ["Containers", "Log của container đó"],
-          ["Namespaces", "Các pod trong namespace đó"],
-          ["Services", "Các pod mà service chọn"],
-          ["Nodes", "Các pod chạy trên node"],
-          ["Deployments, StatefulSets, DaemonSets, ReplicaSets, Jobs", "Các pod của chúng"],
-          ["CronJobs", "Các Job mà nó quản lý"],
-          ["CustomResourceDefinitions", "Các đối tượng mà nó định nghĩa"],
-          ["Role, ClusterRole", "Các quy tắc của role (`d` và `y` vẫn mở describe và YAML)"],
-          ["Loại khác", "Describe"],
-        ],
-      },
-      { p: "**Đối tượng liên quan**: `shift-j` mở danh sách của owner của dòng, con trỏ đặt sẵn ở đó. `shift-x`, hoặc `:xray <resource> [namespace|all]` như `:xray deploy`, hiện cây XRay như k9s: workload, ReplicaSet hoặc Job, pod, container, và dưới mỗi pod là ServiceAccount, ConfigMap, Secret và claim mà nó nhắc tới. Trong cây, `Enter` mở container của pod, log của container hoặc describe; `d` `y` `l` `p` `s` dùng cho dòng đang chọn, `/` lọc, `Esc` quay lại. Cây chỉ đọc và đọc bằng quyền của chính bạn: danh sách không được đọc hiện \"no access\", namespace được bảo vệ bị bỏ ra, còn đối tượng được tham chiếu chỉ hiện tên." },
-      { p: "Màn hình quy tắc (`:rbac`, `Enter` trên một role, hoặc `r` trên RoleBinding/ClusterRoleBinding để mở role mà nó trỏ tới) là bảng tài nguyên và động từ: dấu ✓ xanh nghĩa là role cho phép động từ đó, dấu × đỏ là không. Cột `EXTRAS` liệt kê các động từ khác (`bind`, `impersonate`, `*`...) và `RESOURCE-NAMES` là các tên mà quy tắc bị giới hạn. `/` lọc, `Esc` quay lại." },
       { p: "Phím tắt namespace: `0` là mọi namespace, `1` là `default`, `2`-`9` là các namespace bạn mở gần đây nhất trên trình duyệt này. Header hiển thị danh sách hiện tại." },
       { p: "PersistentVolumeClaim và PersistentVolume có thêm cột `USED` (dung lượng đã dùng) và `%USED` (chuyển cam từ 75, đỏ từ 90) khi quản trị viên đã bật thống kê volume (`--volume-stats`, Helm `volumeStats.enabled`). k9w đọc số liệu từ kubelet của các node bằng một token chỉ có quyền đọc thống kê node. `n/a` nghĩa là volume không được pod đang chạy gắn vào, loại lưu trữ không báo số liệu (ví dụ hostPath hoặc local-path), không kết nối được kubelet, hoặc claim nằm trong namespace bạn không được xem. Volume của cluster khác (`:ctx`) luôn hiện `n/a`." },
+    ],
+    children: [
+      {
+        id: "filters",
+        title: "Lọc, sắp xếp và dấu trang",
+        blocks: [
+          {
+            keys: [
+              ["/web", "Các dòng có chứa `web`"],
+              ["/!web", "Các dòng không chứa"],
+              ["/-[0-9]+$", "Một biểu thức chính quy"],
+              ["/-l app=web", "Đối tượng có label đó"],
+              ["/-f wb7", "Tên có các chữ này theo đúng thứ tự"],
+            ],
+          },
+          { p: "Biểu thức chính quy được so với từng ô, không phân biệt hoa thường; viết `\\[error\\]` để tìm dấu ngoặc vuông. Biểu thức sai hoặc không được hỗ trợ (back-reference, lookaround, dài hơn 200 ký tự) được giải thích phía trên bảng và so như chuỗi thường." },
+          { p: "Bộ lọc label (`/-l`) đọc lại danh sách với label selector Kubernetes của bạn; selector sai thì báo lỗi ở đâu và giữ nguyên các dòng. Trong danh sách pod của một deployment, pod phải khớp cả hai. Bộ lọc và thứ tự sắp xếp nằm trong địa chỉ, nên liên kết, tải lại trang và `Esc` quay về từ một đối tượng đều giữ chúng." },
+          { p: "Bộ lọc label được áp dụng khi bạn gõ xong (`Enter` hoặc nhấp ra ngoài), và chỉ dùng cho tài nguyên Kubernetes, không dùng cho Helm release hay container. Sắp xếp theo CPU và bộ nhớ (`shift-c` `shift-m`) đặt các dòng không có số liệu xuống cuối." },
+          { p: "Dấu trang: `shift-b` đặt tên cho danh sách đang xem (cụm, tài nguyên, namespace, bộ lọc, thứ tự). `:bm` liệt kê chúng: `Enter` mở, `r` đổi tên, `ctrl-d` xoá, `/` lọc. Chúng chỉ nằm trong trình duyệt này, mỗi tài khoản một danh sách (tối đa 100), và mở một dấu trang được kiểm tra quyền như mọi liên kết." },
+        ],
+      },
+      {
+        id: "bulk",
+        title: "Đánh dấu và thao tác hàng loạt",
+        blocks: [
+          {
+            keys: [
+              ["space", "Đánh dấu hoặc bỏ dấu dòng"],
+              ["ctrl-space", "Đánh dấu từ dòng đánh dấu gần nhất tới con trỏ"],
+              ["ctrl-a", "Đánh dấu mọi dòng đang hiện (khi đang lọc thì các dòng khớp)"],
+              ["ctrl-\\", "Bỏ mọi dấu (`Esc` cũng được, khi không còn bộ lọc)"],
+              ["ctrl-click shift-click", "Bằng chuột: một dòng, hoặc cả đoạn"],
+              ["ctrl-d", "Xoá mọi dòng đã đánh dấu; chọn propagation"],
+              ["ctrl-k s r", "Kill pod, scale, restart mọi dòng đã đánh dấu"],
+              ["c u", "Node: cordon, uncordon mọi node đã đánh dấu"],
+            ],
+          },
+          { p: "Tiêu đề đếm số dòng đã đánh dấu. Dấu được giữ khi bạn lọc hay sắp xếp, và mất khi bạn rời danh sách. `e` `d` `y` `l` vẫn tác động lên dòng dưới con trỏ; drain, set image, trigger và suspend chỉ làm trên một đối tượng." },
+          { p: "Hộp thoại ghi số đối tượng và các namespace, liệt kê chúng và cho biết bộ lọc đang ẩn bao nhiêu. Xoá và kill bắt gõ đúng số lượng; thao tác khác cũng vậy khi hơn 5 đối tượng, hoặc có namespace hệ thống hay được bảo vệ. Các đối tượng được ghi lần lượt, mỗi cái được kiểm tra quyền và ghi audit riêng; hộp thoại cho biết kết quả từng cái. Một đối tượng bị từ chối không dừng những cái còn lại, nhưng xác minh hai lớp bị từ chối hoặc hết phiên thì dừng. `<Stop>`, `Esc` hoặc nhấp ra ngoài dừng trước đối tượng tiếp theo. Dòng đã thành công được bỏ dấu." },
+          { p: "Propagation khi xoá quyết định số phận các đối tượng con. `Background` (mặc định) xoá đối tượng ngay rồi xoá các đối tượng con sau; `Foreground` xoá đối tượng con trước, đối tượng chính sau cùng; `Orphan` để các đối tượng con tiếp tục chạy." },
+        ],
+      },
+      {
+        id: "related",
+        title: "Đối tượng liên quan và quyền",
+        blocks: [
+          { p: "`Enter` mở gì:" },
+          {
+            keys: [
+              ["Pods", "Các container của pod"],
+              ["Containers", "Log của container đó"],
+              ["Namespaces", "Các pod trong namespace đó"],
+              ["Services", "Các pod mà service chọn"],
+              ["Nodes", "Các pod chạy trên node"],
+              ["Deployments, StatefulSets, DaemonSets, ReplicaSets, Jobs", "Các pod của chúng"],
+              ["CronJobs", "Các Job mà nó quản lý"],
+              ["CustomResourceDefinitions", "Các đối tượng mà nó định nghĩa"],
+              ["Role, ClusterRole", "Các quy tắc của role (`d` và `y` vẫn mở describe và YAML)"],
+              ["Loại khác", "Describe"],
+            ],
+          },
+          { p: "Đối tượng liên quan: `shift-j` mở danh sách của owner của dòng, con trỏ đặt sẵn ở đó. `shift-x`, hoặc `:xray <resource> [namespace|all]` như `:xray deploy`, hiện cây XRay như k9s: workload, ReplicaSet hoặc Job, pod, container, và dưới mỗi pod là ServiceAccount, ConfigMap, Secret và claim mà nó nhắc tới. Trong cây, `Enter` mở container của pod, log của container hoặc describe; `d` `y` `l` `p` `s` dùng cho dòng đang chọn, `/` lọc, `Esc` quay lại. Cây chỉ đọc và đọc bằng quyền của chính bạn: danh sách không được đọc hiện \"no access\", namespace được bảo vệ bị bỏ ra, còn đối tượng được tham chiếu chỉ hiện tên." },
+          { p: "Màn hình quy tắc (`:rbac`, `Enter` trên một role, hoặc `r` trên RoleBinding/ClusterRoleBinding để mở role mà nó trỏ tới) là bảng tài nguyên và động từ: dấu ✓ xanh nghĩa là role cho phép động từ đó, dấu × đỏ là không. Cột `EXTRAS` liệt kê các động từ khác (`bind`, `impersonate`, `*`...) và `RESOURCE-NAMES` là các tên mà quy tắc bị giới hạn. `/` lọc, `Esc` quay lại." },
+          { p: "`:can-i [namespace]` cho biết bạn được làm gì trong một namespace, dưới dạng cùng loại bảng đó, gồm cả quyền cấp toàn cụm; đổi namespace bằng `:ns` hoặc phím số. `:can-i <verb> <resource> [name]` trả lời một câu hỏi bằng `yes` hoặc `no` ở dòng trạng thái, ví dụ `:can-i delete deploy -n team` (`-n all` hỏi cho mọi namespace). Thành viên `k9w:admin` và `k9w:app-admin` thêm `--as <user>` để hỏi về tài khoản k9w khác; lần kiểm tra được ghi vào nhật ký kiểm toán." },
+        ],
+      },
     ],
   },
   {
@@ -652,15 +905,19 @@ const vi: Section[] = [
           ["w", "Bật/tắt xuống dòng"],
           ["h ← / l →", "Cuộn ngang"],
           ["e", "Sửa đối tượng (khi cho phép ghi)"],
+          ["x", "Giải mã Secret (khi cho phép xem)"],
+          ["a", "Hỏi trợ lý về nó (khi trợ lý bật)"],
           ["Esc", "Xoá tìm kiếm, nếu không thì quay lại"],
         ],
       },
+      { p: "Describe do k9w tạo từ đối tượng và các event, nên không giống `kubectl describe` từng dòng. Đối tượng bị xoá trong lúc bạn đang đọc được ghi `[deleted]`. `x` hiện Secret đã giải mã; cần máy chủ cho phép và xác minh hai lớp còn mới, và giá trị bị ẩn lại sau 60 giây không thao tác hoặc khi bạn chuyển tab." },
     ],
   },
   {
     id: "logsshell",
     title: "Log và shell",
     blocks: [
+      { p: "Đọc những gì container in ra, mở terminal bên trong, hoặc kết nối tới một cổng của nó. Cả ba đều thao tác dưới danh nghĩa bạn, nên RBAC của bạn quyết định, và đều được ghi vào nhật ký kiểm toán." },
     ],
     children: [
       {
@@ -668,8 +925,8 @@ const vi: Section[] = [
         title: "Log",
         blocks: [
           { p: "Trên một pod hoặc container, `l` theo dõi log và `p` xem log của lần chạy trước. Pod có nhiều container sẽ hỏi chọn container trước; lựa chọn cuối là tất cả." },
-          { p: "`shift-l` trên một pod (hoặc trong danh sách container của nó) theo dõi **tất cả container** cùng lúc, gồm cả init container, mỗi dòng có tiền tố tên container kèm màu. Phím và giới hạn 20 luồng giống như log của nhiều pod." },
-          { p: "Trên Deployment, StatefulSet, DaemonSet, ReplicaSet, Job hoặc Service, `l` hiện log của **tất cả pod** trong một màn hình, mỗi dòng có tiền tố `pod/container` kèm màu (`p` ẩn đi; khi đang hiện, `/` có thể chọn hoặc ẩn một pod). Pod mới được tự thêm vào, pod bị xoá kết thúc bằng một dòng đánh dấu. Theo dõi tối đa 20 container; có thông báo khi còn nhiều hơn." },
+          { p: "`shift-l` trên một pod (hoặc trong danh sách container của nó) theo dõi tất cả container cùng lúc, gồm cả init container, mỗi dòng có tiền tố tên container kèm màu. Phím và giới hạn 20 luồng giống như log của nhiều pod." },
+          { p: "Trên Deployment, StatefulSet, DaemonSet, ReplicaSet, Job hoặc Service, `l` hiện log của tất cả pod trong một màn hình, mỗi dòng có tiền tố `pod/container` kèm màu (`p` ẩn đi; khi đang hiện, `/` có thể chọn hoặc ẩn một pod). Pod mới được tự thêm vào, pod bị xoá kết thúc bằng một dòng đánh dấu. Theo dõi tối đa 20 container; có thông báo khi còn nhiều hơn." },
           {
             keys: [
               ["0", "200 dòng cuối rồi theo dõi tiếp (mặc định)"],
@@ -686,8 +943,10 @@ const vi: Section[] = [
               ["c", "Sao chép các dòng đang hiển thị"],
               ["ctrl-s", "Lưu các dòng đang hiển thị thành file .log"],
               ["shift-c", "Xoá màn hình"],
+              ["esc", "Thoát toàn màn hình, nếu không thì xoá bộ lọc, nếu không thì quay lại"],
             ],
           },
+          { p: "Màn hình giữ 5.000 dòng mới nhất; khi đọc từ đầu (`1`) thì dừng ở đó và báo phần còn lại đã bị cắt. Nếu mất kết nối, log tiếp tục từ dòng cuối đã nhận và đánh dấu rằng có thể bị lặp hoặc thiếu dòng. Trong hộp chọn container, dùng `1`-`9` hoặc `j` `k` rồi `Enter`." },
           { tip: "Cuộn lên để đọc thì tự cuộn sẽ dừng. Nhấn `G` để về cuối và theo dõi tiếp." },
         ],
       },
@@ -704,6 +963,7 @@ const vi: Section[] = [
             ],
           },
           { p: "Shell mở từ một liên kết hoặc khi tải lại trang sẽ hỏi xác nhận trước. Server đóng shell không có thao tác nhập trong 15 phút (mặc định, `--exec-idle-timeout`) và mọi shell sau 4 giờ (`--exec-max-lifetime`); khi quyền của bạn trong cluster bị gỡ, shell và khung log đang mở sẽ đóng trong khoảng một phút." },
+          { p: "Mặc định bạn mở được 8 shell cùng lúc. Khi đóng một shell, k9w gửi Ctrl-C và kết thúc đầu vào để chương trình dừng; chương trình toàn màn hình có thể vẫn chạy tiếp trong container." },
         ],
       },
       {
@@ -720,7 +980,8 @@ const vi: Section[] = [
               ["ctrl-d / Delete", "Trong `:pf`: dừng forward"],
             ],
           },
-          { p: "Cơ sở dữ liệu và các giao thức TCP khác: chọn `Type: TCP` trong hộp thoại. Chạy lệnh được hiện ra (`k9w port-forward --local-port 5432`) trên máy của bạn, dán liên kết khi được hỏi, rồi cho client kết nối tới `127.0.0.1`. Mọi chương trình trên máy đó đều dùng được cổng này." },
+          { p: "Cơ sở dữ liệu và các giao thức TCP khác: chọn `Type: TCP` trong hộp thoại. Chạy lệnh được hiện ra (`k9w port-forward --local-port 5432`) trên máy của bạn, dán liên kết khi được hỏi, rồi cho client kết nối tới `127.0.0.1`. Liên kết cũng có thể lấy từ `K9W_PF_LINK` hoặc `--link-file`, không bao giờ từ dòng lệnh; `--ca-file` tin một tổ chức cấp chứng chỉ riêng." },
+          { p: "Giới hạn của TCP: lệnh chính là chương trình `k9w`, và bản phát hành chưa kèm tệp chạy sẵn, nên hãy build từ kho mã (`go build ./cmd/k9w`). Nó chỉ lắng nghe trên địa chỉ loopback của bạn, nhưng mọi chương trình và người dùng trên máy đó đều dùng được cổng. Mỗi forward nhận tối đa 16 kết nối cùng lúc, và proxy đặt trước k9w mà đòi đăng nhập riêng sẽ chặn lệnh này. Forward TCP và HTTP tính chung vào hạn mức của bạn." },
           { p: "Forward kết thúc khi bạn dừng nó, sau 15 phút không có lưu lượng, tối đa sau 12 giờ, khi bạn đăng xuất hoặc phiên đăng nhập hết hạn, khi bạn xác thực một mã hai bước mới, và khi pod hoặc quyền truy cập của bạn không còn. Trong cụm, khởi động lại hoặc nâng cấp k9w không làm forward kết thúc; ở chế độ local và dev thì có. Mỗi người có tối đa 5 forward cùng lúc." },
           { tip: "Ai có liên kết đều dùng được forward khi nó còn hiệu lực: hãy giữ như mật khẩu. Trang chạy trong sandbox, không có cookie hay local storage, nên ứng dụng có đăng nhập riêng thường không hoạt động. Trong trình duyệt chỉ HTTP và WebSocket được chuyển tiếp; các giao thức khác dùng `Type: TCP`. Trang tải tệp theo đường dẫn tuyệt đối như `/static/app.js` sẽ không tải được." },
         ],
@@ -734,7 +995,7 @@ const vi: Section[] = [
       { p: "Mặc định k9w chỉ đọc. Các phím dưới đây hoạt động khi server cho phép ghi (`--read-only=false`); nếu không, chúng giải thích vì sao đang tắt. RBAC của Kubernetes vẫn quyết định bạn được làm gì." },
       {
         keys: [
-          ["e", "Sửa YAML trong trình soạn thảo vim (mở ở chế độ normal, nhấn `i` để gõ); `:w` hoặc `ctrl-s` để áp dụng, `:wq` áp dụng rồi rời, chỉ `:q` mới rời (sẽ hỏi nếu có thay đổi); `Esc` thuộc về vim và không bao giờ rời. Áp dụng sẽ thay thế object (dòng bị xóa thì bị xóa); nếu object đã thay đổi trong lúc đó thì không ghi gì và bạn chọn tải lại hoặc so sánh"],
+          ["e", "Sửa YAML (xem Trình sửa YAML)"],
           ["ctrl-d", "Xoá; gõ đúng tên đối tượng để xác nhận. `Propagation` chọn số phận các đối tượng con: Background, Foreground hoặc Orphan"],
           ["space", "Đánh dấu dòng (`ctrl-space` cả đoạn, `ctrl-a` mọi dòng đang hiện, `ctrl-\\` bỏ hết); sau đó `ctrl-d`, `ctrl-k`, `s`, `r` (node: `c` `u`) tác động lên mọi dòng đã đánh dấu"],
           ["ctrl-k", "Kill pod (xoá cưỡng bức)"],
@@ -744,11 +1005,30 @@ const vi: Section[] = [
         ],
       },
       { p: "Khi bạn đã đăng nhập, mỗi thay đổi cần xác minh hai lớp (mã hoặc passkey) trong 15 phút gần nhất. Nếu chưa có, hộp thoại \"Verify it's you\" sẽ yêu cầu, rồi thao tác được thực hiện." },
-      { p: "Thay đổi chưa lưu không bị mất do lỡ tay. Khi bạn rời trình sửa, hoặc mục Security, Server hay AI của bảng quản trị, mà còn sửa đổi chưa lưu, k9w sẽ hỏi trước, dù bạn rời bằng cách nào (`Esc`, một lệnh, breadcrumb, nút Back của trình duyệt, đổi cluster, đăng xuất). `<Save>` (trong trình sửa là `<Apply>`) lưu rồi đi tiếp, `<Discard>` bỏ các sửa đổi rồi đi, `<Cancel>` hoặc `Esc` ở lại. Nếu lưu không thành công, bạn vẫn ở lại. Đóng hoặc tải lại tab sẽ hiện hộp hỏi của chính trình duyệt." },
-      { p: "**Nhiều đối tượng cùng lúc**: đánh dấu dòng bằng `space` như trong k9s; tiêu đề đếm số dòng. Khi đang có dấu, các phím ghi tác động lên tất cả dòng đã đánh dấu. Hộp thoại ghi số lượng và các namespace; xoá và kill bắt gõ đúng số lượng, các thao tác khác cũng vậy khi hơn 5 đối tượng hoặc có namespace hệ thống hay được bảo vệ. Mỗi đối tượng được ghi và ghi audit riêng, hộp thoại cho biết kết quả từng cái; `<Stop>` hoặc `Esc` dừng trước đối tượng tiếp theo. Drain, set image, trigger và suspend chỉ làm trên một đối tượng." },
+      { p: "Với vai trò viewer, header ghi `[RO]`, các phím ghi, shell và port forward không được gợi ý, và `?` ghi chúng là \"not allowed for your role\". Một số namespace được bảo vệ: chỉ quản trị viên mới thay đổi được." },
+      { p: "Nhiều đối tượng cùng lúc: đánh dấu dòng bằng `space`, rồi nhấn phím ghi (xem Đánh dấu và thao tác hàng loạt)." },
       { tip: "Trong hộp thoại, `Enter` để xác nhận, `Esc` để huỷ. Xoá và kill chỉ bật khi tên gõ vào khớp." },
     ],
     children: [
+      {
+        id: "editor",
+        title: "Trình sửa YAML",
+        blocks: [
+          { p: "`e` mở YAML trong trình soạn thảo vim. Nó mở ở chế độ normal: nhấn `i` để gõ, `Esc` về lại chế độ normal. Secret được mở với giá trị thật (cần máy chủ cho phép)." },
+          {
+            keys: [
+              [":w", "Áp dụng và ở lại"],
+              [":wq", "Áp dụng rồi quay lại"],
+              [":q", "Quay lại; hỏi trước nếu còn thay đổi chưa áp dụng"],
+              ["ctrl-s", "Áp dụng rồi quay lại (ở mọi chế độ)"],
+              ["u ctrl-r", "Hoàn tác, làm lại"],
+            ],
+          },
+          { p: "`Esc` thuộc về vim và không bao giờ rời trình sửa. Áp dụng sẽ thay thế toàn bộ đối tượng, như `kubectl edit`: dòng bạn xoá thì bị xoá. Tiêu đề ghi `[modified]` khi bạn có thay đổi." },
+          { p: "Xung đột: nếu người khác đã đổi đối tượng sau khi bạn mở, không có gì được ghi và một hộp thoại cho chọn `<Reload>` (bỏ sửa đổi của bạn), `<Diff>` (so đối tượng hiện tại với văn bản của bạn) hoặc `<Keep editing>`; không lưu được cho đến khi bạn tải lại. Thay đổi chỉ ở status hoặc số liệu quản lý, như các controller vẫn làm liên tục, không tính. Không có force." },
+          { p: "Thay đổi chưa lưu không bị mất do lỡ tay. Khi bạn rời trình sửa, hoặc mục Security, Server hay AI của bảng quản trị, mà còn sửa đổi chưa lưu, k9w sẽ hỏi trước, dù bạn rời bằng cách nào (`Esc`, một lệnh, breadcrumb, nút Back của trình duyệt, đổi cluster, đăng xuất). `<Save>` (trong trình sửa là `<Apply>`) lưu rồi đi tiếp, `<Discard>` bỏ các sửa đổi rồi đi, `<Cancel>` hoặc `Esc` ở lại. Nếu lưu không thành công, bạn vẫn ở lại. Đóng hoặc tải lại tab sẽ hiện hộp hỏi của chính trình duyệt." },
+        ],
+      },
       {
         id: "operate",
         title: "Node, rollout và CronJob",
@@ -768,6 +1048,7 @@ const vi: Section[] = [
           },
           { p: "Drain hỏi các tuỳ chọn (grace period, timeout, DaemonSet, dữ liệu emptyDir, pod không có controller), rồi cho xem điều sẽ xảy ra trước khi thay đổi gì: các pod sẽ bị evict, các pod được giữ lại và các pod khiến drain dừng. `<Drain>` cordon node rồi evict từng pod; PodDisruptionBudget có thể giữ một pod lại, k9w thử lại cho đến khi hết timeout, dòng của pod cho biết lần thử thứ mấy và lý do. `<Stop>` hoặc `Esc` dừng lại. Node vẫn bị cordon cho đến khi bạn uncordon; uncordon trong lúc drain cũng dừng drain, và mỗi node chỉ có một drain chạy tại một thời điểm. Chỉ `k9w:admin` được drain node đang chạy pod thuộc namespace được bảo vệ." },
           { p: "Lịch sử rollout liệt kê các revision, mới nhất trước, kèm image và change cause. Con trỏ bắt đầu ở revision liền trước; `r` hiện các image sẽ đổi và, sau khi xác nhận, đưa pod template đó trở lại, như `kubectl rollout undo`." },
+          { p: "Set image (`i`) có một ô cho mỗi container và init container; `<OK>` bật khi có image thay đổi. Trong lịch sử rollout, `Enter` hiện image và change cause của một revision." },
         ],
       },
       {
@@ -785,6 +1066,7 @@ const vi: Section[] = [
             ],
           },
           { p: "Trong lịch sử, `Enter` xem values của một revision và `r` rollback về revision đó sau khi xác nhận. Trong màn hình values, `v` chuyển giữa values bạn đặt và toàn bộ values." },
+          { p: "`Enter` trên một release chỉ hiện values sau khi nhấn `Enter` lần nữa; `v` hiện ngay. Gỡ cài đặt và rollback cần bật ghi, còn values cần tính năng reveal, vì chúng thường chứa mật khẩu." },
         ],
       },
       {
@@ -792,6 +1074,7 @@ const vi: Section[] = [
         title: "Trợ lý AI",
         blocks: [
           { p: "Nếu quản trị viên đã bật, `a` mở trợ lý cạnh màn hình hiện tại, và `:ai` mở toàn màn hình. Hãy hỏi chuyện gì đang sai: trợ lý đọc cụm bằng chính quyền của bạn (YAML, events, log, metrics) và chỉ hỏi lại điều cụm không trả lời được. Nó không tự thay đổi gì." },
+          { p: "Hãy bắt đầu bằng một câu hỏi như vì sao một pod cứ khởi động lại; ở hội thoại mới, `alt-1` đến `alt-6` điền sẵn một câu gợi ý. Trợ lý chỉ thấy những gì bạn được thấy." },
           { p: "Dòng trên cùng cho biết nhà cung cấp nào nhận dữ liệu và bộ lọc bí mật đang bật hay tắt. Bộ lọc chỉ là cố gắng tối đa. Chip ngữ cảnh phía trên ô nhập cho biết điều gì được gửi kèm câu hỏi (namespace, resource, dòng đang chọn); `x` hoặc một cú nhấp sẽ bỏ nó." },
           {
             keys: [
@@ -808,6 +1091,8 @@ const vi: Section[] = [
               ["q", "Trích đoạn văn bản bạn đã bôi đen trong hội thoại (khi ô nhập không có focus); nút `Ask about this` cạnh đoạn bôi đen cũng làm việc đó"],
               ["tab", "Ô tiếp theo: khi trợ lý đứng cạnh một màn hình có các vùng riêng (bảng quản trị), Tab đi qua thanh bên, nội dung, trợ lý rồi quay vòng"],
               ["shift-tab", "Trong trợ lý: chuyển sang model tiếp theo"],
+              ["ctrl-o ctrl-e", "Danh sách model, panel hoặc toàn màn hình (kể cả khi đang gõ)"],
+              ["i", "Về lại ô nhập"],
               ["/", "Lệnh gạch chéo (bên dưới)"],
             ],
           },
@@ -829,7 +1114,16 @@ const vi: Section[] = [
     id: "admin",
     title: "Bảng quản trị",
     blocks: [
-      { p: "Admin (nhóm k9w:admin và k9w:app-admin) có bảng quản trị: `:admin` hoặc nút Admin. Thanh bên có tám mục, `1` Users, `2` Audit log, `3` Security, `4` Server, `5` AI, `6` Clusters, `7` Statistics, `8` Backup; `Tab` chuyển giữa thanh bên và nội dung, `j` `k` chọn mục trong thanh bên và `Enter` mở. `:users`, `:audit`, `:settings`, `:aiadmin`, `:stats` và `:backup` mở thẳng một mục, `:admin clusters` mở mục Clusters. Chỉ `k9w:admin` được thay đổi tài khoản hoặc nhóm có quyền cluster-admin, cấp quyền đó trong bảng quyền truy cập (`admin` hoặc `editor` trên mọi namespace hay `kube-system`, hoặc nhóm custom), tạo nhóm, đổi danh sách nhóm được phép, hoặc xuất và khôi phục bản sao lưu: với người chỉ có `k9w:app-admin`, các mục đó là chỉ đọc. Bảng quản trị giống nhau ở mọi cluster: địa chỉ của nó giữ `/c/<id>` của cluster bạn vừa rời." },
+      { p: "Admin (nhóm `k9w:admin` và `k9w:app-admin`) có bảng quản trị: `:admin` hoặc nút Admin. Thanh bên có tám mục, `1` Users, `2` Audit log, `3` Security, `4` Server, `5` AI, `6` Clusters, `7` Statistics, `8` Backup; `Tab` chuyển giữa thanh bên và nội dung, `j` `k` chọn mục trong thanh bên và `Enter` mở. `:users`, `:audit`, `:settings`, `:aiadmin`, `:stats` và `:backup` mở thẳng một mục, `:admin clusters` mở mục Clusters. Bảng quản trị giống nhau ở mọi cluster: địa chỉ của nó giữ `/c/<id>` của cluster bạn vừa rời." },
+      { p: "Hai nhóm admin khác nhau. `k9w:app-admin` vận hành chính k9w và tự nó không có quyền Kubernetes nào: quyền đó đến từ bảng quyền truy cập của từng cluster. `k9w:admin` làm được mọi việc của app admin, cộng thêm những việc có thể biến ai đó thành quản trị viên cụm. Tài khoản quản trị cụm là tài khoản thuộc `k9w:admin`, hoặc được một bảng quyền truy cập cấp `admin` hay `editor` trên mọi namespace hoặc `kube-system`, hoặc một nhóm custom. Chỉ `k9w:admin` được làm các việc sau; với `k9w:app-admin` chúng là chỉ đọc:" },
+      {
+        list: [
+          "Tạo, sửa, xoá, khoá, mở khoá chờ, đăng xuất, hoặc đặt lại mật khẩu hay yếu tố thứ hai của tài khoản quản trị cụm.",
+          "Thêm, sửa hoặc bỏ một dòng trong bảng quyền truy cập có cấp các quyền đó, hoặc xoá cluster có dòng như vậy đã được chỉnh.",
+          "Tạo nhóm, xoá nhóm có dòng như vậy, hoặc đổi danh sách nhóm được phép.",
+          "Xuất, kiểm tra và khôi phục bản sao lưu (xem trạng thái và \"run now\" của sao lưu theo lịch thì vẫn được).",
+        ],
+      },
       { p: "Khi k9w chạy bên trong cụm, các mục Users, Audit log, AI, Clusters, Statistics và Backup hoạt động. Security và Server chỉ để xem, còn các công cụ quản lý nhóm cần chế độ local: cài đặt là giá trị của Helm chart, còn nhóm được khai báo ở `auth.groups` và RBAC của Kubernetes." },
     ],
     children: [
@@ -837,7 +1131,8 @@ const vi: Section[] = [
         id: "users",
         title: "Users",
         blocks: [
-          { p: "`a` thêm người dùng và hiện liên kết thiết lập dùng một lần (người đó tự chọn mật khẩu; hiệu lực 72 giờ), `e` sửa nhóm, `s` khoá hoặc mở khoá, `p` tạo liên kết mới để đặt mật khẩu mới, `t` đặt lại xác thực hai lớp: ứng dụng, passkey và mã khôi phục (khi mất điện thoại hoặc khoá bảo mật), `x` đăng xuất người đó khỏi mọi nơi, `Ctrl-d` xoá. Mỗi thay đổi cần xác minh hai lớp, và admin không tự sửa tài khoản của chính mình ở đây." },
+          { p: "`a` thêm người dùng và hiện liên kết thiết lập dùng một lần, chỉ một lần: hãy gửi qua kênh an toàn và kiểm tra đúng người đã dùng nó. Liên kết có hiệu lực 72 giờ, người dùng tự chọn mật khẩu; quản trị viên không bao giờ biết mật khẩu. `e` sửa nhóm, `s` khoá hoặc mở khoá, `p` tạo liên kết mới để đặt mật khẩu mới, `t` đặt lại xác thực hai lớp: ứng dụng, passkey và mã khôi phục (khi mất điện thoại hoặc khoá bảo mật), `u` xoá thời gian chờ đăng nhập của người bị khoá, `x` đăng xuất người đó khỏi mọi nơi, `Ctrl-d` xoá. Mỗi thay đổi cần xác minh hai lớp trong 5 phút gần nhất, và admin không tự sửa tài khoản của chính mình ở đây." },
+          { p: "Nếu k9w cảnh báo passkey không còn dùng được sau khi đổi tên máy chủ, những người đó đăng nhập bằng mã hoặc mã khôi phục rồi thêm lại passkey. `k9w user` trên máy chủ làm được các việc tương tự từ dòng lệnh." },
           { p: "Không có thanh công cụ: bấm `?` để xem các phím (`a` thêm người dùng, `n` thêm nhóm, `m` thêm thành viên, `v` cây hoặc danh sách phẳng, `/` lọc). Chuột có các nút nhỏ trên dòng đang chọn hoặc đang trỏ chuột (với người dùng: groups, passwd, 2fa, signout, enable hoặc disable, gỡ khỏi nhóm, xoá; với nhóm: thêm thành viên, xoá; thu gọn bằng `h` `l`). Nhấp chọn dòng, nhấp đúp làm như `Enter`; hộp thoại xác nhận vẫn giữ nguyên, và dòng tài khoản của chính bạn không có nút.", },
           { p: "Ở chế độ local, mục Users là một cây: mỗi nhóm là một dòng, kèm số thành viên và quyền nhóm đó có (vai trò · cluster, hoặc vai trò · ns a,b); người dùng nằm bên dưới nhóm, ai thuộc nhiều nhóm thì hiện ở từng nhóm. `h` `l` thu gọn và mở rộng, `v` chuyển sang danh sách phẳng, `a` chọn sẵn nhóm đang trỏ tới." },
           { p: "`n` thêm nhóm: tên như team-a:dev, vai trò (view, edit, admin, cluster-admin) và phạm vi (toàn cluster hoặc một số namespace); k9w tạo sẵn RBAC binding trong Kubernetes cho nhóm. `m` thêm người dùng vào nhóm đang chọn, `-` gỡ người dùng đang chọn khỏi nhóm, `D` xoá nhóm tự tạo còn trống (gõ tên nhóm để xác nhận). Ba nhóm có sẵn k9w:viewer, k9w:editor và k9w:admin không xoá được, và mỗi người dùng luôn còn ít nhất một nhóm." },
@@ -887,11 +1182,12 @@ const vi: Section[] = [
         id: "backup",
         title: "Backup",
         blocks: [
+          { p: "Xuất, nhập và khôi phục cần `k9w:admin`: bản sao lưu chứa mọi tài khoản và khoá ký." },
           { p: "Backup (`:backup`, `8`) lưu toàn bộ trạng thái của k9w (tài khoản, khoá, cài đặt của trợ lý, các cluster từ xa, thống kê) vào một tệp được mã hoá bằng passphrase, và khôi phục lại từ tệp đó. Cả hai đều yêu cầu xác minh hai lớp. Xuất (`e`): nhập hai lần một passphrase dài ít nhất 16 ký tự (trong đó 6 ký tự khác nhau) và cất nó ở nơi an toàn, tách khỏi tệp; k9w không bao giờ lưu passphrase, và thiếu nó thì không mở được tệp. Hội thoại AI đã lưu chỉ được đưa vào khi bạn đánh dấu \"Include stored AI conversations\": khi đó ai giữ tệp và passphrase sẽ đọc được hội thoại của mọi người dùng. Khôi phục một bản sao lưu không có hội thoại sẽ xoá các hội thoại đang lưu ở đây, và bản xem trước sẽ nói rõ điều đó. Nhập (`i`): chọn tệp và nhập passphrase của nó; bản xem trước cho biết những gì sẽ thay đổi, lúc này chưa có gì được ghi. Một cảnh báo màu đỏ cho biết khi bản sao lưu không do chính bản cài đặt này tạo ra: chỉ khôi phục tệp bạn tin cậy." },
           { p: "Khôi phục sẽ thay thế mọi thứ và đăng xuất tất cả mọi người, kể cả bạn. Gõ tên namespace (`restore` ở chế độ local) và xác minh lại; trạng thái hiện tại được tải về trước dưới dạng bản sao lưu an toàn (cùng passphrase), sau đó các máy chủ tạm dừng vài giây và trang đưa bạn tới màn hình đăng nhập. Hãy giữ bản sao lưu an toàn cho tới khi đã kiểm tra kết quả. Tệp lớn hơn 64 MiB, hoặc bản sao lưu an toàn bị hỏng, cần dùng dòng lệnh (`k9w restore`). Thống kê quay về theo bản sao lưu; số token AI đã dùng hôm nay vẫn được tính." },
           { p: "Hội thoại được giữ 7 ngày không dùng, mỗi tài khoản 10 hội thoại, và chỉ chủ của chúng đọc được; vì vậy bản sao lưu có kèm chúng chứa cả những gì mọi người đã hỏi lẫn dữ liệu cluster mà trợ lý đã đọc cho họ. Bản sao lưu cũng khôi phục được sang một bản cài đặt khác, trong cụm hoặc ở chế độ local. Nếu external URL khác, passkey không dùng được ở đó (mọi người đăng nhập bằng mã TOTP hoặc mã khôi phục rồi thêm lại passkey); bản xem trước cũng thử kết nối tới các cluster từ xa của bản sao lưu. Giá trị Helm và cài đặt của console local chỉ được hiển thị, không bao giờ được áp dụng." },
           { p: "Khôi phục tác động đến phiên như sau: mọi người bị đăng xuất, kể cả bạn, dù khoá không đổi. Trong khoảng 15 giây các máy chủ trả lời `restore in progress`, còn shell, luồng log, port forward và câu trả lời của trợ lý đang chạy đều bị ngắt. Tài khoản, cluster và hội thoại là của bản sao lưu: tài khoản tạo sau đó sẽ mất, tài khoản đã xoá sau đó sẽ quay lại, nên hãy đổi các thông tin xác thực đã bị thu hồi từ lúc đó." },
-          { p: "Bên dưới là mục **Object storage**: các bản sao lưu theo lịch lên kho lưu trữ tương thích S3 (khi đã bật; nếu chưa, mục này chỉ cách bật). Mục cho biết nơi lưu, lịch và lần chạy kế tiếp, các khoá công khai age dùng để mã hoá, lần chạy gần nhất cùng cảnh báo nếu có, và danh sách bản sao lưu trong bucket. `n` tạo ngay một bản sao lưu (có thể cần xác minh hai lớp); `j` `k` di chuyển trong danh sách và `r` đọc lại. `Enter` khôi phục từ bản dưới con trỏ: dán khoá bí mật age của bản đó (máy chủ giải mã bằng khoá này, hiện cùng bản xem trước như khi nhập, và không bao giờ lưu khoá), gõ tên namespace và, nếu được hỏi, xác minh lại. Bản sao lưu an toàn của trạng thái hiện tại được ghi lên bucket (mã hoá cho khoá đó và các người nhận đã cấu hình), không tải về trình duyệt. Sau đó mọi người bị đăng xuất, như khi nhập tệp. Để bật tính năng này, quản trị viên đặt các giá trị Helm `backup.objectStorage.*` (docs/deploy.md): bucket, thông tin xác thực và các khoá công khai age (`age1…`). Khoá bí mật tương ứng (`AGE-SECRET-KEY-1…`) ở lại với bạn, bên ngoài cụm: k9w không đọc được chính các bản sao lưu của mình, và thiếu khoá bí mật thì không mở được bản nào. Hãy giữ hai khoá, ở hai nơi." },
+          { p: "Bên dưới là mục Object storage: các bản sao lưu theo lịch lên kho lưu trữ tương thích S3 (khi đã bật; nếu chưa, mục này chỉ cách bật). Mục cho biết nơi lưu, lịch và lần chạy kế tiếp, các khoá công khai age dùng để mã hoá, lần chạy gần nhất cùng cảnh báo nếu có, và danh sách bản sao lưu trong bucket. `n` tạo ngay một bản sao lưu (có thể cần xác minh hai lớp); `j` `k` di chuyển trong danh sách và `r` đọc lại. `Enter` khôi phục từ bản dưới con trỏ: dán khoá bí mật age của bản đó (máy chủ giải mã bằng khoá này, hiện cùng bản xem trước như khi nhập, và không bao giờ lưu khoá), gõ tên namespace và, nếu được hỏi, xác minh lại. Bản sao lưu an toàn của trạng thái hiện tại được ghi lên bucket (mã hoá cho khoá đó và các người nhận đã cấu hình), không tải về trình duyệt. Sau đó mọi người bị đăng xuất, như khi nhập tệp. Để bật tính năng này, quản trị viên đặt các giá trị Helm `backup.objectStorage.*` (docs/deploy.md): bucket, thông tin xác thực và các khoá công khai age (`age1…`). Khoá bí mật tương ứng (`AGE-SECRET-KEY-1…`) ở lại với bạn, bên ngoài cụm: k9w không đọc được chính các bản sao lưu của mình, và thiếu khoá bí mật thì không mở được bản nào. Hãy giữ hai khoá, ở hai nơi." },
           { keys: [["e", "Xuất bản sao lưu"], ["i", "Nhập bản sao lưu và khôi phục"], ["n", "Tạo ngay một bản sao lưu lên object storage"], ["j k", "Di chuyển trong các bản sao lưu của bucket"], ["Enter", "Khôi phục từ bản dưới con trỏ"], ["r", "Đọc lại bucket"], ["Esc", "Đóng hộp thoại, quay lại"]] },
         ],
       },
@@ -903,12 +1199,18 @@ const vi: Section[] = [
     blocks: [
       { p: "`:theme` mở bộ chọn: `j` `k` xem trước giao diện trên toàn trang, `/` lọc danh sách theo tên, `Enter` để giữ, `Esc` để quay lại. `a` đặt giao diện đang chọn làm giao diện mà chế độ Auto dùng cho nền sáng hoặc tối." },
       { p: "`:theme dracula` đặt giao diện trực tiếp (tên tự gợi ý). `:theme auto` theo chế độ sáng/tối của hệ điều hành; đây là mặc định." },
+      { p: "`:theme auto dracula solarized-light` còn chọn luôn giao diện Auto dùng cho nền tối và nền sáng. Có cả giao diện tối và sáng; lựa chọn được nhớ trong trình duyệt này." },
     ],
   },
   {
     id: "faq",
     title: "Câu hỏi thường gặp",
     blocks: [
+      { p: "Tôi mới dùng, bắt đầu từ đâu? Đọc phần Bắt đầu, Việc thường làm, và nhấn `?` ở mỗi màn hình." },
+      { p: "Vì sao tôi không đăng nhập được? Sau nhiều lần sai mật khẩu hoặc mã, bạn phải chờ như màn hình thông báo. Quản trị viên có thể xoá thời gian chờ. Nếu mất cả yếu tố thứ hai lẫn mã khôi phục, hãy nhờ đặt lại xác thực hai lớp. Qua `http://` thường, Safari không giữ phiên đăng nhập: dùng HTTPS, Chrome hoặc Firefox." },
+      { p: "Vì sao tôi không thấy một cluster hay namespace? Bảng quyền truy cập của cluster không có tên bạn hoặc không gồm namespace đó. `:can-i` cho biết bạn đang có quyền gì; hãy nhờ quản trị viên cấp thêm." },
+      { p: "`[RO]` nghĩa là gì? Vai trò của bạn ở đây chỉ được đọc." },
+      { p: "Tôi gõ phím trong lúc hộp thoại đang mở, có bị mất không? Không: phím được giữ lại cho hộp thoại." },
       { p: "Vì sao `Esc` báo không có gì để quay lại? Màn hình được mở bằng `:`, phím namespace hoặc URL, nên bắt đầu một chồng mới. Dùng nút Back của trình duyệt, hoặc mở màn hình khác bằng `:`." },
       { p: "Thoát thế nào? Đóng tab trình duyệt; `:q` chỉ nhắc điều đó. Để kết thúc phiên, dùng `:logout`." },
       { p: "k9w chạy nhiều replica thì có khác gì không? Hầu như không: đăng nhập, đăng xuất, khoá tài khoản, passkey, port forward, thống kê và hạn mức token mỗi ngày của trợ lý đều có tác dụng trên mọi replica, trong vòng vài giây. Hội thoại với trợ lý được lưu lại, nên replica nào cũng tiếp tục được; chỉ câu trả lời đang được viết dở mới mất nếu replica của nó dừng." },

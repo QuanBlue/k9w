@@ -20,6 +20,12 @@ change flags, chart values or the API.
   that was just found down could read as reachable again until the next check, and the other
   way round.
 
+### Changed
+
+- The user guide (`:guide`, English and Vietnamese) covers the current features by task, with new
+  subsections for common tasks, clusters and health, filters, bulk actions, related objects and
+  rights, and the YAML editor.
+
 ### Security: k9w:app-admin cannot take over a cluster administrator
 
 - A `k9w:app-admin` who is not in `k9w:admin` could make a user in `k9w:admin` and keep its

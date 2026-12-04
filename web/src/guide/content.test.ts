@@ -46,8 +46,17 @@ describe("guide content", () => {
     }
   });
 
+  it("uses no markdown emphasis, which the guide would show as asterisks", () => {
+    for (const top of Object.values(GUIDE)) {
+      for (const s of flatten(top)) {
+        // The assistant section names the formats it draws.
+        for (const b of s.blocks) for (const t of texts(b)) expect(t.replace(/`[^`]*`|\*\*(bold|đậm)\*\*/g, ""), s.id).not.toContain("**");
+      }
+    }
+  });
+
   it("names the commands the parser knows", () => {
-    for (const cmd of [":guide", ":help", ":theme", ":helm", ":ns", ":logout"]) {
+    for (const cmd of [":guide", ":help", ":theme", ":helm", ":ns", ":logout", ":xray", ":rbac", ":can-i", ":pf", ":bm", ":pulses", ":ctx", ":sessions", ":passkeys", ":admin", ":stats", ":backup", ":ai", ":aikeys", ":about"]) {
       expect(JSON.stringify(GUIDE.en)).toContain(cmd);
       expect(JSON.stringify(GUIDE.vi)).toContain(cmd);
     }

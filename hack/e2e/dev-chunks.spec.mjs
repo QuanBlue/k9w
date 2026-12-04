@@ -4,7 +4,7 @@ import { expect, test } from "@playwright/test";
 import { BASE, command, loaded, NS, title } from "./lib.mjs";
 
 /** Chunks that must not be fetched to show a table. */
-const LAZY = /\/assets\/(AdminView|AdminAI|PulsesView|RulesView|HelmHistory|DiagPanel|ThemePicker|ClusterPicker|ChangePasswordDialog|About|Guide|Host|KeysDialog)-[\w-]+\.js$/;
+const LAZY = /\/assets\/(AdminView|AdminAI|PulsesView|RulesView|HelmHistory|DiagPanel|ThemePicker|ClusterPicker|ChangePasswordDialog|About|Guide|Host|KeysDialog|RolloutHistory|MultiLogsView|BookmarksView|PortForwardsView|CanIView)-[\w-]+\.js$/;
 const chunk = (name) => new RegExp(`/assets/${name}-[\\w-]+\\.js$`);
 
 /** A fresh page (no chunk cached) on the pods of the e2e namespace, with the chunks it asks for. */
@@ -103,5 +103,38 @@ test("a chunk that cannot be fetched says so, and the page keeps working", async
   // The keys still drive the table.
   await command(page, "deployments");
   await expect(title(page)).toContainText(`Deployments(${NS})`);
+  await page.close();
+});
+
+test("keys typed while a view's chunk loads never act on the list that was there; Esc goes back", async ({ browser }) => {
+  let release;
+  const held = new Promise((r) => (release = r));
+  const { page } = await pods(browser, (p) =>
+    p.route(chunk("RolloutHistory"), async (route) => {
+      await held;
+      await route.continue();
+    }),
+  );
+  await command(page, "deployments");
+  await expect(title(page)).toContainText(`Deployments(${NS})`);
+  await loaded(page);
+  const list = page.url();
+
+  await page.keyboard.press("h");
+  await expect(page.locator(".banner.info")).toHaveText("Loading…");
+  const loading = page.url();
+  // Describe, YAML, delete, scale, down and Enter: each would act on the deployment under the old cursor.
+  for (const key of ["j", "d", "y", "Control+d", "s", "e", "Enter"]) await page.keyboard.press(key);
+  await expect(page.locator(".banner.info")).toHaveText("Loading…");
+  await expect(page.locator("[data-modal]")).toHaveCount(0);
+  expect(page.url()).toBe(loading);
+
+  await page.keyboard.press("Escape");
+  await expect(title(page)).toContainText(`Deployments(${NS})`);
+  expect(page.url()).toBe(list);
+
+  release();
+  await page.keyboard.press("h");
+  await expect(title(page)).toContainText("Rollout history");
   await page.close();
 });

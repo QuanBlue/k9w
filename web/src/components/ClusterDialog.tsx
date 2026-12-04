@@ -6,7 +6,7 @@
 
 import { createEffect, createMemo, createSignal, For, on, onMount, Show, type JSX } from "solid-js";
 import { errorText, type AdminCluster, type ClusterTest } from "../api";
-import { emptyForm, formOf, formProblems, splitFieldError, type AuthMode, type ClusterForm, type FormField } from "../clusters";
+import { emptyForm, formOf, formProblems, LOOK_COLORS, splitFieldError, type AuthMode, type ClusterForm, type FormField } from "../clusters";
 import { parseKubeconfig } from "../kubeconfig";
 import { isDirty } from "../dirty";
 import { Modal, useDiscardGuard } from "./Dialogs";
@@ -80,6 +80,7 @@ export function ClusterDialog(props: {
     if (connection) {
       delete p.id;
       delete p.displayName;
+      delete p.label;
     }
     setErrs(p);
     return Object.keys(p).length > 0;
@@ -175,6 +176,38 @@ export function ClusterDialog(props: {
               onInput={(e) => set("displayName", e.currentTarget.value)}
             />
             <Err field="displayName" />
+          </div>
+
+          <label for="cl-look-label">Label</label>
+          <div class="cl-ctl">
+            <input
+              id="cl-look-label"
+              autocomplete="off"
+              spellcheck={false}
+              maxlength="16"
+              aria-invalid={bad("label")}
+              placeholder="PROD"
+              value={f().label}
+              onInput={(e) => set("label", e.currentTarget.value)}
+            />
+            <Show when={!bad("label")}>
+              <div class="cl-hint">optional; shown by the cluster name in the header and in :ctx</div>
+            </Show>
+            <Err field="label" />
+          </div>
+
+          <label for="cl-look-color">Colour</label>
+          <div class="cl-ctl">
+            <select id="cl-look-color" aria-invalid={bad("color")} onChange={(e) => set("color", e.currentTarget.value)}>
+              <For each={LOOK_COLORS}>
+                {(c) => (
+                  <option value={c} selected={c === f().color}>
+                    {c || "(none)"}
+                  </option>
+                )}
+              </For>
+            </select>
+            <Err field="color" />
           </div>
 
           <span class="cl-label">Access</span>

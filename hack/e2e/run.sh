@@ -2,8 +2,8 @@
 # Browser e2e: the real k9w binary against a kind cluster, in dev mode (with
 # and without --feature-exec, with the write actions and with port forwarding) and in
 # local mode (read-only, with the write actions, with port forwarding, with passkeys). Usage:
-#   hack/e2e/run.sh [dev-exec|dev-noexec|dev-write|local|local-write|dev-pf|local-pf|local-passkey|local-backup|dev-ai|dev-ai-readonly|local-ai ...]
-#   (default: all eleven). The three AI modes start hack/e2e/fake-llm.mjs, a scripted model
+#   hack/e2e/run.sh [dev-exec|dev-noexec|dev-write|local|local-write|dev-pf|local-pf|local-passkey|local-backup|dev-ai|dev-ai-readonly|local-ai|local-webkit ...]
+#   (default: all but local-webkit, which needs WebKit: npx playwright install webkit). The three AI modes start hack/e2e/fake-llm.mjs, a scripted model
 #   provider, on a free port and point a temporary --ai-config at it. local-backup starts
 #   hack/e2e/fake-s3.mjs, a scripted S3-compatible storage, for the scheduled backups, and the
 #   scripted model provider too (stored AI conversations to leave out of a backup or keep).
@@ -361,6 +361,11 @@ run_mode() {
     local)
       add_users "$work/local/users.json"
       start_server "$mode" --kubeconfig="$E2E_KUBECONFIG" --users-file "$E2E_USERS_FILE" --feature-exec --cluster-allow-cidrs 127.0.0.0/8
+      ;;
+    local-webkit)
+      # Sign-in in WebKit only: it does not keep the Secure cookie over http, and k9w must say so.
+      add_users "$work/local-webkit/users.json"
+      start_server "$mode" --kubeconfig="$E2E_KUBECONFIG" --users-file "$E2E_USERS_FILE"
       ;;
     local-write)
       add_users "$work/local-write/users.json"

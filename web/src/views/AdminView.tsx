@@ -4,11 +4,10 @@
 // sidebar. The section registers its keys with the console (not with the app), which adds
 // its own: the console is the one view the app knows. Routes: /ns/_/admin/<section>.
 
-import { createEffect, createSignal, For, lazy, Match, onCleanup, onMount, Show, Suspense, Switch, type JSX } from "solid-js";
+import { createEffect, createSignal, For, Match, onCleanup, onMount, Show, Switch, type JSX } from "solid-js";
 import { SECTIONS, adminRoute, stepSection, type AdminSection } from "../admin";
 import { isAdmin } from "../api";
 import type { AiKeep } from "../ai/admin/keep";
-import { chunkText, orElse, reloadPage } from "../components/ChunkFailed";
 import { Banner, Frame } from "../components/Frame";
 import type { Hint } from "../components/Header";
 import type { Binding, KeyCtx } from "../keys";
@@ -23,25 +22,10 @@ import { Splitter } from "../components/Splitter";
 import { lazyView } from "../components/Lazy";
 
 // The AI section (providers, keys, limits) is its own chunk, fetched when an admin opens it.
-const AdminAI = lazy(orElse(() => import("../ai/admin/AdminAI"), AiMissing));
+const AdminAI = lazyView(() => import("../ai/admin/AdminAI"), "AI", "the AI section");
 
 // The Backup section (export, import and restore) is its own chunk as well.
 const BackupSection = lazyView(() => import("./backup/BackupSection"), "Backup", "the Backup section");
-
-function AiMissing(_props: { keep: AiKeep }): JSX.Element {
-  const env = useEnv();
-  env.setView({ ctxs: ["global"], helpTitle: "AI", act: (b) => b.action === "escape" && env.back() });
-  return (
-    <Frame title={{ name: "AI" }}>
-      <Banner level="err">
-        {chunkText("the AI section")}{" "}
-        <button type="button" class="tool" onClick={reloadPage}>
-          reload
-        </button>
-      </Banner>
-    </Frame>
-  );
-}
 
 export function AdminView(props: { section: AdminSection }): JSX.Element {
   const env = useEnv();
@@ -194,15 +178,7 @@ function Console(props: { section: () => AdminSection }): JSX.Element {
               <BackupSection />
             </Match>
             <Match when={section() === "ai"}>
-              <Suspense
-                fallback={
-                  <Frame title={{ name: "AI" }}>
-                    <Banner level="info">Loading…</Banner>
-                  </Frame>
-                }
-              >
-                <AdminAI keep={aiKeep} />
-              </Suspense>
+              <AdminAI keep={aiKeep} />
             </Match>
           </Switch>
         </EnvCtx.Provider>

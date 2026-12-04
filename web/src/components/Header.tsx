@@ -6,6 +6,7 @@ import type { ClusterInfo, Me } from "../api";
 import { displayKey, type Binding } from "../keys";
 import { roleLabel } from "../access";
 import { lookClass, statusLabel } from "../clusters";
+import { ClusterMark } from "./ClusterMark";
 import { Logo } from "./Logo";
 import { visible } from "../text/visible";
 import { Meter, Pulse } from "./Pulse";
@@ -135,9 +136,7 @@ export function Header(props: HeaderProps): JSX.Element {
           {/* The administrator's mark of this cluster: a "prod" does not look like the lab. */}
           <Show when={props.cluster?.label || lookClass(props.cluster?.color)}>
             {" "}
-            <span class="cl-mark" title="Set by an administrator in Admin > Clusters">
-              {visible(props.cluster?.label || props.cluster?.color || "")}
-            </span>
+            <ClusterMark cluster={props.cluster} />
           </Show>
         </dd>
         <dt>Cluster:</dt>

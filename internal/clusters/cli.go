@@ -44,6 +44,7 @@ const clusterUsage = `usage: k9w cluster <command> [--users-file PATH] ...
 commands:
   list                                       list the clusters added on the web or here
   add --id ID --kubeconfig FILE [--context C] [--name NAME] [--groups a,b]
+      [--label L] [--color C]
       [--insecure] [--force]                 add a cluster; it is tested first (--force skips the test)
   delete <id>                                delete a cluster
   test <id>                                  test the connection of a stored cluster
@@ -52,11 +53,15 @@ commands:
   access <id> [--set FILE]                   show the access table of a cluster ("default" is
                                              k9w's own); --set replaces it with the JSON array
                                              in FILE ("-": standard input), as the admin console does
+  look <id> [--label L] [--color C]          show the label and colour of a cluster ("default" is
+                                             k9w's own), or set them ("" removes one)
 
 The kubeconfig is checked as on the web: no exec plugin, no file reference, no
 proxy. Its credentials are sealed with the key in the keys file next to the
 users file. --groups limits the cluster to those k9w groups (default: all);
 --insecure accepts an http server or insecure-skip-tls-verify.
+A label (at most 16 of A-Z, a-z, 0-9, space, '.', '_' and '-') and a colour (red, orange,
+yellow, green, blue or magenta) tell a cluster apart in the header and in ":ctx".
 An access entry is {"subject":"user"|"group","name":N,"role":"viewer"|"editor"|"admin"|"custom",
 "namespaces":[...]} (empty: all namespaces) or with "none":true (no namespace yet).
 Without --users-file the Secrets of the pod's namespace (k9w-clusters, k9w-keys) are used.
@@ -66,6 +71,7 @@ A running k9w reads the clusters when it starts: restart it to pick up a change 
 type cliArgs struct {
 	cmd, id, name, kubeconfig, context, usersFile, set string
 	groups                                             *[]string
+	label, color                                       *string
 	insecure, force                                    bool
 }
 
@@ -103,7 +109,7 @@ func parseArgs(args []string) (cliArgs, error) {
 				a.force = true
 			}
 			continue
-		case "id", "name", "kubeconfig", "context", "groups", "users-file", "set":
+		case "id", "name", "kubeconfig", "context", "groups", "users-file", "set", "label", "color":
 		default:
 			return a, fmt.Errorf("unknown flag %s", arg)
 		}
@@ -115,6 +121,12 @@ func parseArgs(args []string) (cliArgs, error) {
 			val = args[i]
 		}
 		switch key {
+		case "label":
+			v := val
+			a.label = &v
+		case "color":
+			v := val
+			a.color = &v
 		case "id":
 			a.id = val
 		case "name":
@@ -148,7 +160,7 @@ func parseArgs(args []string) (cliArgs, error) {
 	}
 	a.cmd = pos[0]
 	want := 0
-	if a.cmd == "delete" || a.cmd == "access" {
+	if a.cmd == "delete" || a.cmd == "access" || a.cmd == "look" {
 		want = 1
 	}
 	if a.cmd == "test" && a.kubeconfig == "" {
@@ -179,7 +191,7 @@ func RunCommand(ctx context.Context, args []string, stdout, stderr io.Writer, de
 		return 2
 	}
 	switch a.cmd {
-	case "list", "add", "delete", "test", "access":
+	case "list", "add", "delete", "test", "access", "look":
 	default:
 		fmt.Fprintf(stderr, "k9w cluster: unknown command %q\n\n%s", a.cmd, clusterUsage)
 		return 2
@@ -283,6 +295,11 @@ func (c *cli) run(a cliArgs) error {
 			return c.showAccess(a.id)
 		}
 		return c.record(audit.ClusterAccessUpdate, a.id, c.setAccess(a))
+	case "look":
+		if a.label == nil && a.color == nil {
+			return c.showLook(a.id)
+		}
+		return c.record(audit.ClusterUpdate, a.id, c.setLook(a))
 	}
 	return c.test(a)
 }
@@ -370,6 +387,33 @@ func (c *cli) setAccess(a cliArgs) error {
 	return c.showAccess(a.id)
 }
 
+// showLook prints the label and colour of a cluster.
+func (c *cli) showLook(id string) error {
+	l, err := c.reg.LookOf(id)
+	if errors.Is(err, ErrUnknown) {
+		return fmt.Errorf("cluster %q does not exist", id)
+	}
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(c.stdout, "cluster %s: label %q, color %q\n", id, l.Label, l.Color)
+	return nil
+}
+
+// setLook changes what the flags name and keeps the rest, as the admin console does.
+func (c *cli) setLook(a cliArgs) error {
+	l, err := c.reg.StoreLook(c.ctx, a.id, Spec{Label: a.label, Color: a.color})
+	if errors.Is(err, ErrUnknown) {
+		return fmt.Errorf("cluster %q does not exist", a.id)
+	}
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(c.stdout, "cluster %s: label %q, color %q\n", a.id, l.Label, l.Color)
+	c.warnRestart()
+	return nil
+}
+
 // maxAccessBytes bounds the JSON of a table given to `k9w cluster access --set`.
 const maxAccessBytes = 1 << 20
 
@@ -394,7 +438,7 @@ func (a cliArgs) spec() (Spec, error) {
 	if err != nil {
 		return Spec{}, err
 	}
-	s := Spec{ID: a.id, DisplayName: a.name, Kubeconfig: kc, Context: a.context, AllowedGroups: a.groups}
+	s := Spec{ID: a.id, DisplayName: a.name, Kubeconfig: kc, Context: a.context, AllowedGroups: a.groups, Label: a.label, Color: a.color}
 	if a.insecure {
 		t := true
 		s.Insecure = &t

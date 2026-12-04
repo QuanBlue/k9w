@@ -103,10 +103,10 @@ function fuzzy(text: string, q: string): boolean {
   return true;
 }
 
-/** The picker's filter: the id, the display name or the server. */
+/** The picker's filter: the id, the display name, the label or the server. */
 export function matchClusters(list: readonly ClusterInfo[], q: string): ClusterInfo[] {
   if (q.trim() === "") return [...list];
-  return list.filter((c) => fuzzy(c.id, q) || fuzzy(c.displayName, q) || fuzzy(c.server, q));
+  return list.filter((c) => fuzzy(c.id, q) || fuzzy(c.displayName, q) || fuzzy(c.label ?? "", q) || fuzzy(c.server, q));
 }
 
 // ---- the label and colour of the header ----
@@ -142,6 +142,9 @@ export interface ClusterForm {
   clientCert: string;
   clientKey: string;
   insecure: boolean;
+  /** The label and colour of the header and the picker. */
+  label: string;
+  color: string;
 }
 
 export const emptyForm = (): ClusterForm => ({
@@ -156,6 +159,8 @@ export const emptyForm = (): ClusterForm => ({
   clientCert: "",
   clientKey: "",
   insecure: false,
+  label: "",
+  color: "",
 });
 
 /** The form of an existing cluster: no credential, the server and the groups it has. */
@@ -167,6 +172,8 @@ export function formOf(c: AdminCluster): ClusterForm {
     mode: c.fromKubeconfig ? "kubeconfig" : c.authKind === "clientCert" ? "clientCert" : "token",
     server: c.server,
     insecure: !!c.insecure,
+    label: c.label ?? "",
+    color: c.color ?? "",
   };
 }
 
@@ -174,12 +181,15 @@ const trim = (s: string) => s.trim();
 
 /**
  * The request body. On an add (`edit` false) it carries the credentials of the chosen mode. On an
- * update, a credential field that is empty is left out: the server keeps the stored one.
+ * update, a credential field that is empty is left out: the server keeps the stored one. The label
+ * and colour are sent when they differ from those of `orig` (the cluster being edited), "" included.
  */
-export function clusterBody(f: ClusterForm, edit: boolean, force = false): ClusterBody {
+export function clusterBody(f: ClusterForm, edit: boolean, force = false, orig?: Partial<Look>): ClusterBody {
   // The access table is not part of this form (it has its own dialog): an update must not send it.
   const b: ClusterBody = { insecure: f.insecure };
   if (!edit) b.id = trim(f.id);
+  if (trim(f.label) !== (orig?.label ?? "")) b.label = trim(f.label);
+  if (f.color !== (orig?.color ?? "")) b.color = f.color;
   if (trim(f.displayName) !== "") b.displayName = trim(f.displayName);
   const put = (k: "context" | "server" | "caData" | "token" | "clientCert" | "clientKey", v: string, always = false) => {
     if (always || trim(v) !== "") b[k] = trim(v);
@@ -209,9 +219,9 @@ export function clusterBody(f: ClusterForm, edit: boolean, force = false): Clust
 }
 
 /** The fields of the form, as the API names them in "field: message". */
-export type FormField = "id" | "displayName" | "kubeconfig" | "context" | "server" | "caData" | "token" | "clientCert" | "clientKey" | "access" | "insecure" | "auth";
+export type FormField = "id" | "displayName" | "kubeconfig" | "context" | "server" | "caData" | "token" | "clientCert" | "clientKey" | "access" | "insecure" | "auth" | "label" | "color";
 
-const FIELDS: readonly string[] = ["id", "displayName", "kubeconfig", "context", "server", "caData", "token", "clientCert", "clientKey", "access", "insecure", "auth"];
+const FIELDS: readonly string[] = ["id", "displayName", "kubeconfig", "context", "server", "caData", "token", "clientCert", "clientKey", "access", "insecure", "auth", "label", "color"];
 
 /** An invalid_cluster message is "<field>: <text>": which field it is about, and the text. */
 export function splitFieldError(message: string): { field: FormField | null; text: string } {
@@ -235,6 +245,8 @@ export function formProblems(f: ClusterForm, edit: boolean, orig?: AdminCluster)
     else if (!isClusterId(id)) p.id = "lowercase letters, digits and '-', at most 40 characters";
   }
   if (f.displayName.length > 64) p.displayName = "at most 64 characters";
+  const label = labelProblem(trim(f.label));
+  if (label) p.label = label;
   if (!edit) {
     if (f.mode === "kubeconfig" && trim(f.kubeconfig) === "") p.kubeconfig = "paste the kubeconfig";
     if (f.mode !== "kubeconfig" && trim(f.server) === "") p.server = "the API server URL is required";

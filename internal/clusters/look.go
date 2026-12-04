@@ -134,24 +134,48 @@ func (r *Registry) setLookLocked(ctx context.Context, e *entry, l Look) error {
 // SetLook changes the label and colour of a cluster (the primary one included); a field
 // the spec leaves out is kept. Nothing is connected to.
 func (r *Registry) SetLook(ctx context.Context, id string, spec Spec) (AdminInfo, error) {
+	e, _, err := r.changeLook(ctx, id, spec)
+	if err != nil {
+		return AdminInfo{}, err
+	}
+	return r.adminInfo(e), nil
+}
+
+// StoreLook is SetLook for the command line, which has no connection to the primary
+// cluster and so cannot describe it: it returns the look alone.
+func (r *Registry) StoreLook(ctx context.Context, id string, spec Spec) (Look, error) {
+	_, l, err := r.changeLook(ctx, id, spec)
+	return l, err
+}
+
+// LookOf returns the label and colour of a cluster, ErrUnknown if there is none.
+func (r *Registry) LookOf(id string) (Look, error) {
+	e := r.lookup(id)
+	if e == nil {
+		return Look{}, ErrUnknown
+	}
+	return e.lookNow(), nil
+}
+
+func (r *Registry) changeLook(ctx context.Context, id string, spec Spec) (*entry, Look, error) {
 	if r.store == nil {
-		return AdminInfo{}, ErrNoStore
+		return nil, Look{}, ErrNoStore
 	}
 	r.wmu.Lock()
 	defer r.wmu.Unlock()
 	if err := r.freshLocked(ctx); err != nil {
-		return AdminInfo{}, err
+		return nil, Look{}, err
 	}
 	e := r.lookup(id)
 	if e == nil {
-		return AdminInfo{}, ErrUnknown
+		return nil, Look{}, ErrUnknown
 	}
 	l, err := cleanLook(e.lookNow().apply(spec))
 	if err != nil {
-		return AdminInfo{}, err
+		return nil, Look{}, err
 	}
 	if err := r.setLookLocked(ctx, e, l); err != nil {
-		return AdminInfo{}, err
+		return nil, Look{}, err
 	}
-	return r.adminInfo(e), nil
+	return e, l, nil
 }

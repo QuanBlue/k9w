@@ -200,3 +200,24 @@ describe("cluster look", () => {
     expect(lookClass(undefined)).toBe("");
   });
 });
+
+describe("the label and colour in the add / edit form", () => {
+  const f = () => ({ ...emptyForm(), id: "prod", server: "https://x", mode: "token" as const, token: "T" });
+
+  it("an add carries them when given, and refuses a label the server would", () => {
+    expect(clusterBody({ ...f(), label: " PROD ", color: "red" }, false)).toMatchObject({ label: "PROD", color: "red" });
+    expect(clusterBody(f(), false)).not.toHaveProperty("label");
+    expect(clusterBody(f(), false)).not.toHaveProperty("color");
+    expect(formProblems({ ...f(), label: "<b>" }, false).label).toBeTruthy();
+  });
+
+  it("an edit sends what changed, an emptied one included", () => {
+    const was = { ...prod, label: "PROD", color: "red" };
+    expect(clusterBody(formOf(was), true, false, was)).not.toHaveProperty("label");
+    expect(clusterBody({ ...formOf(was), label: "", color: "" }, true, false, was)).toMatchObject({ label: "", color: "" });
+  });
+
+  it("the picker's filter finds a label", () => {
+    expect(matchClusters([primary, { ...prod, label: "zq" }], "zq").map((c) => c.id)).toEqual(["prod"]);
+  });
+});

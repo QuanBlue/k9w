@@ -9,10 +9,14 @@ import { useEnv } from "../views/env";
 import { ChunkFailedDialog, chunkText, orElse, reloadPage } from "./ChunkFailed";
 import { Banner, Frame } from "./Frame";
 
-/** The frame shown in a view's place, with Esc going back (while loading, or when it failed). */
+/**
+ * The frame shown in a view's place (while loading, or when it failed). Its handle replaces the
+ * one of the view that was there, so no key reaches that view: Esc goes back, the keys of the
+ * app (":", "?", "!") work, and every other key is dropped, Enter included.
+ */
 function Placeholder(props: { title: string; level: "info" | "err"; children: JSX.Element }): JSX.Element {
   const env = useEnv();
-  env.setView({ ctxs: ["global", "ended"], helpTitle: props.title, act: (b) => b.action === "escape" && env.back() });
+  env.setView({ ctxs: ["global", "ended"], helpTitle: props.title, act: (b, e) => b.action === "escape" && e.key !== "Enter" && env.back() });
   return (
     <Frame title={{ name: props.title }}>
       <Banner level={props.level}>{props.children}</Banner>

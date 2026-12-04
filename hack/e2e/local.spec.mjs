@@ -1797,6 +1797,93 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
   await signOut();
 });
 
+test("admin: a cluster's label and colour show in the header, in :ctx and in :about, and the add form sets them", async () => {
+  test.setTimeout(240_000);
+  const flash = () => page.locator(".flash").first();
+  const dialog = () => page.getByRole("dialog");
+  const picker = page.getByRole("dialog", { name: "Clusters" });
+  const mark = page.locator("dl.info .cl-mark");
+  const id = "e2e-look";
+
+  await signIn(admin);
+  await expect(page.locator(".auth-title")).toHaveText("Two-factor verification");
+  await page.fill("#totp-code", await nextTotp(admin.secret));
+  await loaded(page);
+  await expect(mark).toHaveCount(0);
+
+  /** The mark of the primary cluster, set from its row (m). */
+  async function markPrimary(label, color) {
+    await command(page, "admin clusters");
+    await expect(title(page)).toContainText("Clusters");
+    await loaded(page, 1);
+    await rows(page).first().click();
+    await page.keyboard.press("m");
+    await expect(dialog()).toContainText("Header label of default");
+    await page.fill("#lk-label", label);
+    await page.selectOption("#lk-color", color);
+    await dialog().getByRole("button", { name: "<OK>" }).click();
+    await stepUpIfAsked(flash().filter({ hasText: "header label of default saved" }));
+    await expect(flash()).toContainText("header label of default saved");
+    await expect(dialog()).toHaveCount(0);
+  }
+  await markPrimary("PROD", "red");
+  await page.goto(`${BASE}/ns/${NS}/pods`);
+  await expect(mark).toHaveText("PROD");
+  await expect(page.locator("header.header")).toHaveClass(/look-red/);
+  await command(page, "ctx");
+  await expect(picker.locator("#cluster-opt-default .cl-mark")).toHaveText("PROD");
+  await expect(picker.locator("#cluster-opt-default .cl-mark")).toHaveClass(/look-red/);
+  await page.keyboard.press("Escape");
+  await expect(picker).toHaveCount(0);
+  await command(page, "about");
+  await expect(dialog().locator(".about-rows .cl-mark")).toHaveText("PROD");
+  await page.keyboard.press("Escape");
+  await expect(dialog()).toHaveCount(0);
+
+  // The add form takes them too: a cluster nothing answers for, saved anyway.
+  await command(page, "admin clusters");
+  await loaded(page, 1);
+  await page.keyboard.press("a");
+  await expect(dialog()).toContainText("Add cluster");
+  await page.fill("#cl-id", id);
+  await page.fill("#cl-look-label", "STAGE");
+  await page.selectOption("#cl-look-color", "yellow");
+  await dialog().getByText("token", { exact: true }).click();
+  await page.fill("#cl-server", "https://10.255.255.1:6443");
+  await page.fill("#cl-token", "x");
+  await dialog().getByRole("button", { name: "<Add>" }).click();
+  const anyway = dialog().getByRole("button", { name: "<Save anyway>" });
+  await stepUpIfAsked(anyway);
+  await anyway.click({ timeout: 30_000 });
+  await stepUpIfAsked(flash().filter({ hasText: `cluster ${id} added` }));
+  await expect(flash()).toContainText(`cluster ${id} added`);
+  await row(page, id).click();
+  await page.keyboard.press("e");
+  await expect(page.locator("#cl-look-label")).toHaveValue("STAGE");
+  await expect(page.locator("#cl-look-color")).toHaveValue("yellow");
+  await page.keyboard.press("Escape");
+  await expect(dialog()).toHaveCount(0);
+  await command(page, "ctx");
+  await expect(picker.locator(`#cluster-opt-${id} .cl-mark`)).toHaveText("STAGE");
+  await expect(picker.locator(`#cluster-opt-${id} .cl-mark`)).toHaveClass(/look-yellow/);
+  await page.screenshot({ path: "/tmp/clusters-look.png" });
+  await page.keyboard.press("Escape");
+  await expect(picker).toHaveCount(0);
+
+  // Leave things as they were.
+  await row(page, id).click();
+  await page.keyboard.press("Control+d");
+  await page.fill("#confirm-name", id);
+  await dialog().getByRole("button", { name: "<Delete>" }).click();
+  await stepUpIfAsked(flash().filter({ hasText: `cluster ${id} deleted` }));
+  await expect(row(page, id)).toHaveCount(0);
+  await markPrimary("", "");
+  await page.goto(`${BASE}/ns/${NS}/pods`);
+  await loaded(page);
+  await expect(mark).toHaveCount(0);
+  await signOut();
+});
+
 test("an account whose groups left the allowlist gets an access-denied message, not the login form", async () => {
   test.setTimeout(150_000);
   await signIn(admin);
@@ -1816,5 +1903,6 @@ test("an account whose groups left the allowlist gets an access-denied message, 
 test("no console errors and no CSP violations", async () => {
   // The browser logs refused requests (401 at the login page, RBAC 403s, the 400/409 of refused settings) by itself.
   // 404: the deep link to a deleted cluster (the clusters test) answers unknown_cluster.
-  await expectClean(page, w, [/Failed to load resource: the server responded with a status of (400|401|403|404|409)/]);
+  // 502: the cluster nothing answers for (the label test), before "Save anyway".
+  await expectClean(page, w, [/Failed to load resource: the server responded with a status of (400|401|403|404|409|502)/]);
 });

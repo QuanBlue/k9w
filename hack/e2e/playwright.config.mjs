@@ -26,6 +26,8 @@ export default defineConfig({
     { name: "dev-pf", testMatch: "dev-pf.spec.mjs" },
     { name: "local-pf", testMatch: "local-pf.spec.mjs" },
     { name: "local-passkey", testMatch: "local-passkey.spec.mjs" },
+    // Sign-in only, in WebKit (npx playwright install webkit).
+    { name: "local-webkit", testMatch: "local-webkit.spec.mjs", use: { browserName: "webkit" } },
     { name: "local-backup", testMatch: "local-backup.spec.mjs" },
     { name: "dev-ai", testMatch: ["dev-ai.spec.mjs", "dev-ai-diag.spec.mjs"] },
     { name: "dev-ai-readonly", testMatch: "dev-ai-readonly.spec.mjs" },

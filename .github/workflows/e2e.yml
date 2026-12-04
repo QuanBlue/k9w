@@ -26,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false # one failing mode must not hide the others
       matrix:
-        mode: [dev-exec, dev-noexec, dev-write, local, local-write, dev-pf, local-pf, local-passkey, local-backup, dev-ai, dev-ai-readonly, local-ai]
+        mode: [dev-exec, dev-noexec, dev-write, local, local-write, dev-pf, local-pf, local-passkey, local-backup, dev-ai, dev-ai-readonly, local-ai, local-webkit]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -58,8 +58,10 @@ jobs:
         run: bash hack/metrics-server.sh install
       - name: Build bin/k9w
         run: make build
-      - name: Playwright and Chromium
+      - name: Playwright and its browser
         working-directory: hack/e2e
+        env:
+          MODE: ${{ matrix.mode }}
         run: |
           npm ci --no-audit --no-fund
           # An Ubuntu mirror that times out should not fail the run: apt retries each
@@ -68,8 +70,10 @@ jobs:
           # (mirror+file:) and names security.ubuntu.com in its sources; the retries drop it
           # from both, since the archive mirror serves the same pool.
           echo 'Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-retries >/dev/null
+          browser=chromium
+          [ "$MODE" != local-webkit ] || browser=webkit
           for i in 1 2 3; do
-            npx playwright install --with-deps chromium && break
+            npx playwright install --with-deps "$browser" && break
             [ "$i" = 3 ] && exit 1
             echo "::warning::Playwright install failed (try $i), retrying without security.ubuntu.com in 30 s"
             [ -f /etc/apt/apt-mirrors.txt ] && sudo sed -i '/security\.ubuntu\.com/d' /etc/apt/apt-mirrors.txt

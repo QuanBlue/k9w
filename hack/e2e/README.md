@@ -1,7 +1,7 @@
 # Browser e2e
 
 Playwright tests that drive the real `bin/k9w` binary in Chromium against a
-kind cluster, in eleven server modes:
+kind cluster, in twelve server modes, and one in WebKit:
 
 | Project      | Server                                                          | Spec                  |
 | ------------ | --------------------------------------------------------------- | --------------------- |
@@ -17,6 +17,9 @@ kind cluster, in eleven server modes:
 | `dev-ai` | `serve --dev-kubeconfig --read-only=false --feature-ai --ai-config <tmp>` | `dev-ai.spec.mjs`, `dev-ai-diag.spec.mjs` |
 | `dev-ai-readonly` | `serve --dev-kubeconfig --feature-ai --ai-config <tmp>` | `dev-ai-readonly.spec.mjs` |
 | `local-ai` | `serve --kubeconfig --users-file <tmp> --read-only=false --feature-ai --ai-config <tmp>` | `local-ai.spec.mjs` |
+| `local-webkit` | `serve --kubeconfig --users-file <tmp>`, in **WebKit** | `local-webkit.spec.mjs` |
+
+`local-webkit` covers sign-in only. WebKit does not keep the `Secure` session cookie over plain http, loopback included, so the spec checks that k9w says why. It is not among the default modes: it needs `npx playwright install webkit` (with `--with-deps`, or the system libraries it names).
 
 `local-passkey` signs in, enrolls, steps up and manages passkeys with Chromium's virtual authenticator (CDP `WebAuthn.addVirtualAuthenticator`: CTAP2, internal, user verification). It runs at `localhost` because browsers allow no passkeys for an IP address; the other modes stay on `127.0.0.1`, where k9w says passkeys cannot be used (checked by `local`).
 

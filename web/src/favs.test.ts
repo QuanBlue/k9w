@@ -1,8 +1,24 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { favourites, forgetRecent, recentKey, setRecentCluster, useNamespace } from "./favs";
+
+/** A Storage on a Map: the tests run in node, without one. */
+function memoryStorage(): Storage {
+  const m = new Map<string, string>();
+  return {
+    get length() {
+      return m.size;
+    },
+    key: (i: number) => [...m.keys()][i] ?? null,
+    getItem: (k: string) => m.get(k) ?? null,
+    setItem: (k: string, v: string) => void m.set(k, String(v)),
+    removeItem: (k: string) => void m.delete(k),
+    clear: () => m.clear(),
+  };
+}
 
 describe("recent namespaces", () => {
   beforeEach(() => {
+    vi.stubGlobal("localStorage", memoryStorage());
     setRecentCluster("default");
     forgetRecent();
   });

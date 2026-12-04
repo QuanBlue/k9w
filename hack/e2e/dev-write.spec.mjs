@@ -507,6 +507,51 @@ test("screenshots in k9w Light: edit, conflict, delete, scale, reveal", async ()
   await command(page, "theme k9s");
 });
 
+test("keys typed while the bulk dialog's chunk loads are held for it: the count and Enter delete, the list stays", async ({ browser }) => {
+  const names = ["k9w-slow-1", "k9w-slow-2", "k9w-slow-3"];
+  kubectlApply(names.map((n) => `apiVersion: v1\nkind: ConfigMap\nmetadata: {name: ${n}, namespace: ${NS}}`).join("\n---\n"));
+  // A page of its own: the chunk is not in its cache yet.
+  const p = await browser.newPage({ viewport: { width: 1400, height: 820 } });
+  let release;
+  const held = new Promise((r) => (release = r));
+  await p.route(/\/assets\/BulkDialog-[\w-]+\.js$/, async (route) => {
+    await held;
+    await route.continue();
+  });
+  await p.goto(`${BASE}/ns/${NS}/configmaps`);
+  await loaded(p);
+  await p.keyboard.press("/");
+  await p.keyboard.type("k9w-slow-");
+  await p.keyboard.press("Enter");
+  await expect(rows(p)).toHaveCount(3);
+  await expect(p.locator("#main-grid")).toBeFocused();
+  await p.keyboard.press("Control+a");
+  await expect(title(p)).toContainText("<3 marked>");
+  const url = p.url();
+
+  // Esc while it loads cancels the opening and forgets what was typed.
+  await p.keyboard.press("Control+d");
+  await expect(p.locator("[data-loading]")).toHaveCount(1);
+  await p.keyboard.type("3");
+  await p.keyboard.press("Escape");
+  await expect(p.locator("[data-modal]")).toHaveCount(0);
+  await expect(title(p)).toContainText("<3 marked>");
+
+  // "3" is a namespace key and Enter opens a row: neither may happen.
+  await p.keyboard.press("Control+d");
+  await expect(p.locator("[data-loading]")).toHaveCount(1);
+  await p.keyboard.type("3");
+  await p.keyboard.press("Enter");
+  expect(p.url()).toBe(url);
+  release();
+  await expect(p.locator("[data-modal]")).toContainText("3 of 3 deleted");
+  expect(p.url()).toBe(url);
+  await p.keyboard.press("Escape");
+  await expect(rows(p)).toHaveCount(0);
+  for (const n of names) expect(() => kubectl("-n", NS, "get", "cm", n)).toThrow(/NotFound|not found/);
+  await p.close();
+});
+
 // ---- D.3: nodes, CronJobs, images and rollouts ----
 
 const OPS = "k9w-e2e-ops"; // fixtures.yaml

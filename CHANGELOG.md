@@ -9,6 +9,10 @@ change flags, chart values or the API.
 
 ### Fixed
 
+- Keys typed right after opening a dialog for the first time (bulk delete, set image, drain, port
+  forward and others, which are loaded on first use) acted on the list behind it: `3` Enter could
+  switch namespace and open a row, and the dialog then came up empty. They are now held and typed
+  into the dialog once it is there, and `Esc` cancels the opening.
 - A cluster health check that ended after a newer one could put its old result back: a cluster
   that was just found down could read as reachable again until the next check, and the other
   way round.

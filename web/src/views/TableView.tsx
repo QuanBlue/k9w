@@ -1,15 +1,12 @@
 // Resource lists (top-level and drill-down) and the containers view.
 
-import { createEffect, createMemo, createSignal, lazy, on, onCleanup, Show, Suspense, untrack, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack, type JSX } from "solid-js";
 import { deleteObject, errorText, getObjectJson, objectAction, objectPath, restartObject, scaleObject, uninstallHelm, type Propagation } from "../api";
 import { withStepUp } from "../auth/stepup";
-import type { ActionDialogProps } from "../components/ActionDialogs";
-import { ChunkFailedDialog, orElse } from "../components/ChunkFailed";
 import type { ForwardTarget } from "../components/PortForwardDialog";
 import { ConfirmDialog, ScaleDialog } from "../components/Dialogs";
 import { isBindingRes, RBAC_GROUP, roleRefTarget } from "../rbac";
 import { isBulkAction, SINGLE_ONLY, type BulkAction, type BulkRow } from "../bulk";
-import type { BulkDialogProps } from "../components/BulkDialog";
 import { PROPAGATION_TEXT, PropagationField } from "../components/Propagation";
 import { buildContainerRows, CONTAINER_COLS, type PodLike } from "../containers";
 import { aggregatesLogs, enterAction, podQueryFor, type PodQuery } from "../drill";
@@ -24,6 +21,7 @@ import { filterError, parseTableFilter } from "../filter";
 import { fieldEquals, joinSelectors } from "../selector";
 import { parseSort, sortParam } from "../table/sort";
 import { Banner, Frame } from "../components/Frame";
+import { lazyDialog } from "../components/Lazy";
 import { emptyText, whereOf } from "../table/empty";
 import { createTableModel, type TableModel } from "../table/model";
 import { VirtualTable } from "../table/VirtualTable";
@@ -33,36 +31,25 @@ import { count } from "../count";
 
 const GRID_ID = "main-grid";
 // Set image and drain are forms of their own: a chunk fetched the first time one opens.
-const ActionDialogs = lazy(
-  orElse(
-    () => import("../components/ActionDialogs"),
-    (p: ActionDialogProps) => <ChunkFailedDialog what="this dialog" onClose={p.onClose} />,
-  ),
+const ActionDialogs = lazyDialog(
+  () => import("../components/ActionDialogs"),
+  "this dialog",
+  (p) => p.onClose(),
 );
 
 // The dialog of a bulk action is its own chunk: most lists are never marked.
-const BulkDialog = lazy(
-  orElse(
-    () => import("../components/BulkDialog"),
-    (p: BulkDialogProps) => <ChunkFailedDialog what="the bulk action dialog" onClose={p.onClose} />,
-  ),
+const BulkDialog = lazyDialog(
+  () => import("../components/BulkDialog"),
+  "the bulk action dialog",
+  (p) => p.onClose(),
 );
 
 // Port forwarding (shift-f) is its own chunk: many servers do not offer it.
-const PortForwardDialog = lazy(
-  orElse(
-    () => import("../components/PortForwardDialog"),
-    (p: { target: ForwardTarget; onClose: () => void }) => <ChunkFailedDialog what="the port forward dialog" onClose={p.onClose} />,
-  ),
+const ForwardDialog = lazyDialog(
+  () => import("../components/PortForwardDialog"),
+  "the port forward dialog",
+  (p) => p.onClose(),
 );
-
-function ForwardDialog(props: { target: ForwardTarget; onClose: () => void }): JSX.Element {
-  return (
-    <Suspense>
-      <PortForwardDialog target={props.target} onClose={props.onClose} />
-    </Suspense>
-  );
-}
 
 const SORT_COLS: Partial<Record<string, string[]>> = {
   sortName: ["NAME"],
@@ -717,36 +704,32 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
       />
       <Show when={bulk()} keyed>
         {(b) => (
-          <Suspense>
-            <BulkDialog
-              action={b.action}
-              rows={b.rows}
-              res={listRes()}
-              what={listRes().resource}
-              hidden={b.hidden}
-              protectedNamespaces={env.me.protectedNamespaces}
-              path={(row) => objectPath(listRes(), row.ns, row.name)}
-              onDone={(keys) => m.unmark(keys)}
-              flash={env.flash}
-              onClose={closeBulk}
-            />
-          </Suspense>
+          <BulkDialog
+            action={b.action}
+            rows={b.rows}
+            res={listRes()}
+            what={listRes().resource}
+            hidden={b.hidden}
+            protectedNamespaces={env.me.protectedNamespaces}
+            path={(row) => objectPath(listRes(), row.ns, row.name)}
+            onDone={(keys) => m.unmark(keys)}
+            flash={env.flash}
+            onClose={closeBulk}
+          />
         )}
       </Show>
       <Show when={dlg()} keyed>
         {(d) =>
           d.kind === "drain" || d.kind === "image" ? (
-            <Suspense>
-              <ActionDialogs
-                kind={d.kind}
-                res={listRes()}
-                path={rowPath(d.row)}
-                name={d.row.name}
-                title={rowText(d.row)}
-                flash={env.flash}
-                onClose={closeDlg}
-              />
-            </Suspense>
+            <ActionDialogs
+              kind={d.kind}
+              res={listRes()}
+              path={rowPath(d.row)}
+              name={d.row.name}
+              title={rowText(d.row)}
+              flash={env.flash}
+              onClose={closeDlg}
+            />
           ) : d.kind === "cordon" ? (
             confirmAction(d, "Cordon", `Cordon ${rowText(d.row)}? No new pods are scheduled on it; the pods it runs stay.`, `cordoned ${rowText(d.row)}`)
           ) : d.kind === "uncordon" ? (

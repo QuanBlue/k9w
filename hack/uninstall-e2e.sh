@@ -112,7 +112,7 @@ check "no cleanup Job at install" sh -c "! kubectl -n $ns get job $full-cleanup 
 
 echo "== data"
 pw="e2e-$(head -c 24 /dev/urandom | base64 | tr -d '/+=')"
-printf '%s\n' "$pw" | k -n "$ns" exec -i "deploy/$full" -- k9w user add un-admin --group k9w:admin --password >/dev/null 2>&1
+printf '%s\n' "$pw" | k -n "$ns" exec -i "deploy/$full" -- k9w user add un-admin --group k9w:super-admin --password >/dev/null 2>&1
 check "an account was created" has_user
 printf '%s' '[{"subject":"group","name":"k9w:viewer","role":"viewer","namespaces":["default"]}]' |
   k -n "$ns" exec -i "deploy/$full" -- k9w cluster access default --set - >/dev/null 2>&1 &&

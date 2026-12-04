@@ -1,5 +1,5 @@
 // Local mode (accounts, TOTP) with --feature-ai --read-only=false: the viewer does not get
-// the assistant (the default allowed groups are k9w:editor and k9w:admin); the admin does,
+// the assistant (the default allowed groups are k9w:editor and k9w:super-admin); the admin does,
 // confirms a proposal with the step-up dialog; a conversation survives a restart of the server
 // and a plain logout, and sign out everywhere deletes it.
 import { readdirSync, readFileSync } from "node:fs";

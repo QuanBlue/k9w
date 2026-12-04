@@ -529,7 +529,7 @@ async function addStaging(p) {
   await p.fill("#cl-name", "Staging");
   await p.fill("#cl-kc", readFileSync(join(WORK, "staging.kubeconfig"), "utf8"));
   await p.locator("#cl-groups").click();
-  for (const g of ["k9w:admin", "k9w:editor"]) await p.locator(".set-opt", { hasText: g }).click();
+  for (const g of ["k9w:super-admin", "k9w:editor"]) await p.locator(".set-opt", { hasText: g }).click();
   await p.keyboard.press("Escape");
   await d.getByRole("button", { name: "<Add>" }).click();
   await stepUp(p, "admin");

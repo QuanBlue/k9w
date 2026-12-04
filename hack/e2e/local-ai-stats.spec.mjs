@@ -27,7 +27,7 @@ function addUser(u, groups) {
 }
 const delUser = (name) => execFileSync(env("E2E_BIN"), ["user", "delete", name, "--password", "--users-file", USERS], { stdio: ["ignore", "pipe", "pipe"] });
 
-const adm = { u: { name: "e2e-st-adm" }, groups: ["k9w:admin"] };
+const adm = { u: { name: "e2e-st-adm" }, groups: ["k9w:super-admin"] };
 const ed = { u: { name: "e2e-st-ed" }, groups: ["k9w:editor", "k9w:viewer"] };
 const all = [adm, ed];
 
@@ -230,10 +230,10 @@ test("e: an editor cannot open the section or read the API", async () => {
   expect(g.body.error.code).toBe("admin_required");
   await gotoList(page, "pods");
   await command(page, "stats");
-  await expect(page.locator(".flash")).toContainText("the admin console is for members of k9w:admin");
+  await expect(page.locator(".flash")).toContainText("the admin console is for members of k9w:super-admin and k9w cluster admins");
   await expect(page).not.toHaveURL(/\/admin\//);
   await page.goto(`${BASE}/ns/_/admin/stats`);
-  await expect(page.locator(".banner.err")).toContainText("the admin console is for members of k9w:admin");
+  await expect(page.locator(".banner.err")).toContainText("the admin console is for members of k9w:super-admin and k9w cluster admins");
   await expect(page.locator(".st")).toHaveCount(0);
 });
 

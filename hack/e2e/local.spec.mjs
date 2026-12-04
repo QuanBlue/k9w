@@ -479,96 +479,152 @@ test("admin: :users adds a user with an enrollment link, edits, enables, deletes
 });
 
 
-test("admin: a k9w:app-admin sees a k9w:admin account read-only and is refused", async () => {
-  const app = { name: "e2e-appadmin", pw: `cedar-lantern-${Date.now()}`, secret: "", recovery: [] };
+// A k9w cluster admin (a cluster-admin row of an access table; not the Kubernetes ClusterRole):
+// a super-admin makes alice the cluster admin of the second cluster (E2E_SECOND_KUBECONFIG; the
+// primary one without it), alice creates bob with editor in one namespace there, bob sees only
+// that namespace, and alice is refused everything else, on the server whatever the page offers.
+test("admin: a k9w cluster admin creates an editor of one namespace on its cluster and is refused the rest", async () => {
+  test.setTimeout(300_000);
+  const stamp = Date.now();
+  const alice = { name: "e2e-alice", pw: `cedar-lantern-${stamp}`, secret: "", recovery: [] };
+  const bob = { name: "e2e-bob", pw: `maple-harbor-${stamp}`, secret: "", recovery: [] };
   const cli = (args, input) => execFileSync(env("E2E_BIN"), ["user", ...args, "--users-file", env("E2E_USERS_FILE")], { input, stdio: "pipe" });
-  cli(["add", app.name, "--group", "k9w:app-admin", "--group", "k9w:viewer", "--password"], `${app.pw}\n`);
+  const second = process.env.E2E_SECOND_KUBECONFIG;
+  const target = second ? "e2e-lab" : "default";
+  const other = second ? "default" : "e2e-none";
+  const q = (path) => `${path}${path.includes("?") ? "&" : "?"}cluster=${target}`;
+  const fresh = async () => {
+    await page.context().clearCookies();
+    await page.goto(`${BASE}/ns/_/admin/users`);
+  };
+  const totp = async (u, view) => {
+    await signIn(u);
+    await expect(page.locator(".auth-title")).toHaveText("Two-factor verification");
+    await page.fill("#totp-code", await nextTotp(u.secret));
+    await expect(title(page)).toContainText(view);
+  };
+  // alice enrolls before she gets rights: a promotion replaces a password nobody has used.
+  cli(["add", alice.name, "--group", "k9w:viewer", "--password"], `${alice.pw}\n`);
+  let added = false;
   try {
-    await page.goto(`${BASE}/ns/_/admin/users`);
-    await signIn(app);
-    await enroll(app, false);
-    await expect(title(page)).toContainText("Users");
-    await expect(page.getByRole("note", { name: "Cluster administrators" })).toContainText("k9w:admin");
-    await row(page, admin.name).click();
-    await page.keyboard.press("p");
-    await expect(page.locator(".flash").first()).toContainText("only members of k9w:admin");
-    await expect(page.getByRole("dialog")).toHaveCount(0);
-    await expect(row(page, admin.name).getByRole("button", { name: "passwd" })).toBeDisabled();
-    await shot(page, "users-app-admin");
-    // The server refuses it too, whatever the page offers.
-    for (const [method, path, body] of [
-      ["POST", `/api/admin/users/${admin.name}/reset-password`, {}],
-      ["PATCH", `/api/admin/users/${viewer.name}`, { groups: ["k9w:admin"] }],
-      ["POST", "/api/admin/users", { username: "e2e-sneak", groups: ["k9w:admin"] }],
+    await fresh();
+    await signIn(alice);
+    await enroll(alice, false);
+    await expect(page.locator(".auth-title")).toHaveCount(0);
+
+    // The super-admin: the second cluster, and alice as its k9w cluster admin.
+    await fresh();
+    await totp(admin, "Users");
+    if (second) {
+      const r = await api(page, "POST", "/api/admin/clusters", { id: target, displayName: "Lab", kubeconfig: readFileSync(second, "utf8") });
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      added = true;
+    }
+    const before = (await api(page, "GET", "/api/admin/clusters")).body.clusters.find((c) => c.id === target).access;
+    const give = await api(page, "PUT", `/api/admin/clusters/${target}`, { access: [...before, { subject: "user", name: alice.name, role: "cluster-admin", namespaces: [] }] });
+    expect(give.status, JSON.stringify(give.body)).toBe(200);
+
+    // alice: her sections only, her cluster only.
+    await fresh();
+    await totp(alice, "Users");
+    const me = (await api(page, "GET", "/api/me")).body;
+    expect(me.superAdmin).toBe(false);
+    expect(me.adminClusters).toEqual([target]);
+    await expect(page.locator("#side-users")).toBeVisible();
+    for (const s of ["security", "server", "ai", "backup"]) await expect(page.locator(`#side-${s}`)).toHaveCount(0);
+    await expect(row(page, admin.name)).toHaveCount(0);
+    await shot(page, "users-cluster-admin");
+    await page.goto(`${BASE}/ns/_/admin/backup`);
+    await expect(page.locator(".banner.err")).toContainText("a k9w cluster admin has Users, Audit log, Clusters and Statistics");
+
+    // The server refuses the rest, whatever the page offers.
+    for (const [method, path, body, code] of [
+      ["POST", `/api/admin/users/${admin.name}/reset-password`, {}, "cluster_admin_required"],
+      ["PATCH", `/api/admin/users/${viewer.name}`, { groups: ["k9w:super-admin"] }, "cluster_admin_required"],
+      ["POST", "/api/admin/users", { username: "e2e-sneak", groups: ["k9w:super-admin"] }, "cluster_admin_required"],
+      ["POST", "/api/admin/users", { username: "e2e-sneak", access: { cluster: other, role: "viewer", namespaces: [NS] } }, "cluster_admin_required"],
+      ["POST", "/api/admin/users", { username: "e2e-sneak", access: { cluster: target, role: "admin", namespaces: [NS] } }, "cluster_admin_required"],
+      ["POST", "/api/admin/users", { username: "e2e-sneak", access: { cluster: target, role: "viewer", namespaces: ["kube-system"] } }, "cluster_admin_required"],
+      ["PUT", "/api/admin/clusters/default", { label: "X" }, second ? "cluster_admin_required" : null],
+      ["POST", "/api/admin/clusters", { id: "e2e-sneak", kubeconfig: "apiVersion: v1" }, "admin_required"],
+      ["DELETE", `/api/admin/clusters/${target}`, undefined, "admin_required"],
+      ["GET", "/api/admin/settings", undefined, "admin_required"],
+      ["PUT", "/api/admin/settings", { values: { context: "e2e-sneak" } }, "admin_required"],
+      ["GET", "/api/admin/backup", undefined, "admin_required"],
+      ["GET", "/api/admin/ai", undefined, "admin_required"],
+      ["GET", "/api/admin/groups", undefined, "admin_required"],
     ]) {
+      if (code === null) continue;
       const r = await api(page, method, path, body);
-      expect(r.status, path).toBe(403);
+      expect(r.status, `${method} ${path} ${JSON.stringify(body)}`).toBe(403);
+      expect(r.body.error.code, `${method} ${path}`).toBe(code);
+    }
+    expect((await api(page, "GET", "/api/admin/users")).body.users.map((u) => u.username)).not.toContain("e2e-sneak");
+    // Nor rights beyond viewer and editor in listed namespaces in its own table, itself included.
+    const own = (await api(page, "GET", "/api/admin/clusters")).body.clusters;
+    expect(own.map((c) => c.id)).toEqual([target]);
+    for (const extra of [
+      { subject: "user", name: alice.name, role: "admin", namespaces: [] },
+      { subject: "user", name: viewer.name, role: "viewer", namespaces: [] },
+      { subject: "user", name: viewer.name, role: "editor", namespaces: ["kube-system"] },
+      { subject: "group", name: "k9w:viewer", role: "viewer", namespaces: [NS] },
+    ]) {
+      const r = await api(page, "PUT", `/api/admin/clusters/${target}`, { access: [...own[0].access, extra] });
+      expect(r.status, JSON.stringify(extra)).toBe(403);
       expect(r.body.error.code).toBe("cluster_admin_required");
     }
-    // Nor can it give itself the rights in the access table of the cluster.
-    const listed = await api(page, "GET", "/api/admin/clusters");
-    const access = listed.body.clusters.find((c) => c.id === "default").access;
-    const grab = await api(page, "PUT", "/api/admin/clusters/default", { access: [...access, { subject: "user", name: app.name, role: "admin", namespaces: [] }] });
-    expect(grab.status).toBe(403);
-    expect(grab.body.error.code).toBe("cluster_admin_required");
-    // Nor an editor row in one namespace, a new cluster, or another identity for the primary one.
-    for (const [method, path, body] of [
-      ["PUT", "/api/admin/clusters/default", { access: [...access, { subject: "user", name: viewer.name, role: "editor", namespaces: [NS] }] }],
-      ["POST", "/api/admin/clusters", { id: "e2e-sneak", kubeconfig: "apiVersion: v1" }],
-      ["PUT", "/api/admin/settings", { values: { context: "e2e-sneak" } }],
-    ]) {
-      const r = await api(page, method, path, body);
-      expect(r.status, `${method} ${path}`).toBe(403);
-      expect(r.body.error.code).toBe("cluster_admin_required");
-    }
-    await page.goto(`${BASE}/ns/_/admin/clusters`);
-    await expect(page.getByRole("button", { name: "add cluster (a)" })).toBeDisabled();
-    await row(page, "default (primary)").click();
-    await page.keyboard.press("a");
-    await expect(page.locator(".flash").first()).toContainText("Only members of k9w:admin can add a cluster");
-    await page.keyboard.press("e");
-    await expect(page.getByRole("note", { name: "Connection for k9w:admin only" })).toBeVisible();
-    await expect(page.locator("#pc-kubeconfig")).toBeDisabled();
-    await expect(page.locator("#pc-context")).toBeDisabled();
-    await expect(page.getByRole("dialog").getByRole("button", { name: "<Save>" })).toBeDisabled();
-    await page.keyboard.press("Escape");
-    await expect(page.getByRole("dialog")).toHaveCount(0);
-    await row(page, "default (primary)").click();
-    await page.keyboard.press("x");
-    await expect(page.getByRole("note", { name: "Rows for k9w:admin only" })).toContainText("k9w:admin");
-    await expect(page.getByRole("combobox", { name: "row 1 role" })).toBeDisabled();
-    await shot(page, "access-app-admin");
-    await page.keyboard.press("Escape");
-    await expect(page.getByRole("dialog")).toHaveCount(0);
-    // No member, new or old, for k9w:admin; for a group it may change, k9w:admin cannot be ticked.
+
+    // bob: an editor of the test namespace on alice's cluster, made by alice.
+    const made = await api(page, "POST", "/api/admin/users", { username: bob.name, access: { cluster: target, role: "editor", namespaces: [NS] } });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    expect(made.body.enroll.url).toContain(`/#enroll=${bob.name}.`);
     await page.goto(`${BASE}/ns/_/admin/users`);
-    const grp = (name) => page.locator("#main-grid .tbody [role=row]", { has: page.locator(`[role=gridcell]:text-matches("^[▾▸] ${name} \\\\(")`) });
-    // i: what the own group can do, and what it is refused.
-    await grp("k9w:app-admin").click();
-    await page.keyboard.press("i");
-    await expect(page.getByRole("dialog")).toContainText("Roles: k9w:app-admin");
-    await expect(page.getByRole("list", { name: "Cannot" })).toContainText("Give editor, admin or custom access");
-    await shot(page, "roles-app-admin");
-    await page.keyboard.press("3");
-    await expect(page.getByRole("dialog")).toContainText("Export, check or restore a backup");
-    await page.keyboard.press("Escape");
-    await expect(page.getByRole("dialog")).toHaveCount(0);
-    await grp("k9w:admin").click();
-    await expect(grp("k9w:admin").getByRole("button", { name: "add member", exact: true })).toBeDisabled();
-    await page.keyboard.press("m");
-    await expect(page.locator(".flash").first()).toContainText("only members of k9w:admin");
-    await expect(page.getByRole("dialog")).toHaveCount(0);
-    await grp("k9w:viewer").click();
-    await page.keyboard.press("m");
-    await page.getByRole("dialog").getByRole("button", { name: "<New user>" }).click();
-    await expect(page.getByRole("checkbox", { name: /k9w:viewer/ })).toBeChecked();
-    await expect(page.getByRole("checkbox", { name: /k9w:admin ?only members/ })).toBeDisabled();
-    await page.keyboard.press("Escape");
-    await page.keyboard.press("Escape");
-    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(row(page, bob.name)).toBeVisible();
+    // The audit log: alice's cluster only.
+    const events = (await api(page, "GET", "/api/admin/audit?limit=1000")).body.events;
+    expect(events.length).toBeGreaterThan(0);
+    for (const ev of events) expect(`${ev.resource}/${ev.name} ${ev.detail ?? ""}`).toMatch(new RegExp(`clusters/${target}|cluster=${target}\\b`));
     await signOut();
+
+    const ctx2 = await page.context().browser().newContext({ viewport: { width: 1400, height: 820 } });
+    try {
+      const p2 = await ctx2.newPage();
+      await p2.goto(made.body.enroll.url);
+      await expect(p2.locator(".auth-title")).toHaveText("Set up your account");
+      await p2.fill("#link-new", bob.pw);
+      await p2.fill("#link-again", bob.pw);
+      await p2.press("#link-again", "Enter");
+      await expect(p2.locator(".auth-title")).toHaveText("Set up two-factor authentication");
+      await enroll(bob, false, p2);
+      await expect(p2.locator(".auth-title")).toHaveCount(0);
+      const ns = await api(p2, "GET", q("/api/namespaces"));
+      expect(ns.status).toBe(200);
+      expect(ns.body.namespaces).toEqual([NS]);
+      const bm = (await api(p2, "GET", q("/api/me"))).body;
+      expect(bm.access).toMatchObject({ role: "editor", all: false, namespaces: [NS] });
+      expect(bm.superAdmin ?? false).toBe(false);
+      expect(bm.adminClusters ?? []).toEqual([]);
+      if (second) expect((await api(p2, "GET", "/api/namespaces?cluster=default")).status).toBe(403);
+      expect((await api(p2, "GET", "/api/admin/users")).status).toBe(403);
+    } finally {
+      await ctx2.close();
+    }
   } finally {
-    cli(["delete", app.name]);
+    // Deleting an account drops its rows.
+    for (const u of [bob.name, alice.name]) {
+      try {
+        cli(["delete", u]);
+      } catch {
+        // not made
+      }
+    }
+    if (added) {
+      await fresh();
+      await totp(admin, "Users");
+      const r = await api(page, "DELETE", `/api/admin/clusters/${target}`);
+      expect(r.status).toBe(204);
+      await signOut();
+    }
   }
 });
 
@@ -1268,10 +1324,10 @@ test("admin console: refused settings show their message inline", async () => {
   await expect(page).toHaveURL(/\/ns\/_\/admin\/security$/);
   const err = page.locator(".set-error");
 
-  // groups: k9w:admin cannot be unchecked (the dropdown shows it checked and disabled), so the allowlist always keeps it.
+  // groups: k9w:super-admin cannot be unchecked (the dropdown shows it checked and disabled), so the allowlist always keeps it.
   await settingRow("groups").locator(".set-help").click();
   await page.keyboard.press("Enter");
-  const adminOpt = page.getByRole("option", { name: /k9w:admin/ });
+  const adminOpt = page.getByRole("option", { name: /k9w:super-admin/ });
   await expect(adminOpt).toHaveAttribute("aria-selected", "true");
   await expect(adminOpt).toHaveAttribute("aria-disabled", "true");
   await expect(adminOpt).toContainText("required");
@@ -1280,7 +1336,7 @@ test("admin console: refused settings show their message inline", async () => {
   await expect(adminOpt).toHaveAttribute("aria-selected", "true");
   await expect(page.locator(".set-count")).toHaveText("no changes");
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("option", { name: /k9w:admin/ })).toHaveCount(0);
+  await expect(page.getByRole("option", { name: /k9w:super-admin/ })).toHaveCount(0);
   await expect(page.locator("#settings-list")).toBeFocused();
 
   // A value the form does not flag but the server refuses (idle timeout under a minute): invalid_setting.
@@ -1335,7 +1391,7 @@ test("admin: the groups tree creates a group with its RBAC binding, adds and rem
   await loaded(page, 4);
 
   // The tree: a row per group, its users under it; built-in groups are marked; k9w:viewer has the viewer.
-  await expect(grp("k9w:admin")).toContainText("[built-in]");
+  await expect(grp("k9w:super-admin")).toContainText("[built-in]");
   await expect(grp("k9w:viewer")).toContainText("Bound");
   await expect(page.locator(".menu")).toContainText("Add group");
   await expect(row(page, viewer.name)).toHaveCount(1);

@@ -36,7 +36,7 @@ function addUser(u, groups) {
 }
 const delUser = (name) => execFileSync(env("E2E_BIN"), ["user", "delete", name, "--password", "--users-file", USERS], { stdio: ["ignore", "pipe", "pipe"] });
 
-const adm = { u: { name: "e2e-ai-adm" }, groups: ["k9w:admin"] };
+const adm = { u: { name: "e2e-ai-adm" }, groups: ["k9w:super-admin"] };
 const ed1 = { u: { name: "e2e-ai-ed1" }, groups: ["k9w:editor", "k9w:viewer"] };
 const ed2 = { u: { name: "e2e-ai-ed2" }, groups: ["k9w:editor", "k9w:viewer"] };
 const lim = { u: { name: "e2e-ai-lim" }, groups: ["k9w:editor", "k9w:viewer"] };
@@ -845,7 +845,7 @@ test("e: reset to file brings the file's configuration back; accounts outside th
     expect((await api(p, "POST", "/api/admin/ai/providers/fake/check", { model: "fake-small" })).status).toBe(403);
     await expect(p.locator(".toolbar .tool", { hasText: "Admin" })).toHaveCount(0);
     await command(p, "aiadmin");
-    await expect(p.locator(".flash")).toContainText("the admin console is for members of k9w:admin");
+    await expect(p.locator(".flash")).toContainText("the admin console is for members of k9w:super-admin and k9w cluster admins");
     await expect(p).not.toHaveURL(/\/admin\//);
   }
   // The viewer has no assistant at all, so no personal keys either.

@@ -410,8 +410,8 @@ test("access table: a viewer in one namespace sees and does only that, an editor
     await expect(rows(page).first().getByRole("button", { name: "access", exact: true })).toBeVisible();
     await page.keyboard.press("x");
     await expect(dlg()).toContainText("Access to default");
-    // assess-1 D4: the k9w:admin row is the first, editable but not removable (without it k9w:admin is admin everywhere).
-    await expect(dlg().locator(".ac-name").first()).toHaveValue("k9w:admin");
+    // assess-1 D4: the k9w:super-admin row is the first, editable but not removable (without it k9w:super-admin is admin everywhere).
+    await expect(dlg().locator(".ac-name").first()).toHaveValue("k9w:super-admin");
     await expect(dlg().getByRole("button", { name: "remove row 1", exact: true })).toHaveCount(0);
     // assess-1 D3: a row on all namespaces is warned about.
     await expect(dlg().locator(".cl-warn")).toContainText("k9w:editor (editor)");

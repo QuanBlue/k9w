@@ -494,13 +494,13 @@ func (c *conn) runExec(st *ioStream, src Streamer, m ClientMsg, ev AuditEvent) {
 	ev.SessionID = newExecID()
 	// exec.start is recorded when the API server has accepted the exec, so a
 	// refused one is not a shell that ran.
+	// Copied now: the first use of the terminal can come from the resize
+	// goroutine after Exec returned, while the end of ev is being filled in.
+	opened := ev
+	opened.Outcome = "started"
 	var once sync.Once
 	started := func() {
-		once.Do(func() {
-			s := ev
-			s.Outcome = "started"
-			c.audit(s)
-		})
+		once.Do(func() { c.audit(opened) })
 	}
 	st.onUp = started
 	go c.watchShell(st)

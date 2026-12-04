@@ -239,20 +239,22 @@ func fixture() *fakeReader {
 
 func TestComputeWholeCluster(t *testing.T) {
 	f := fixture()
+	// A pod that restarted often but runs now: listed, but not a failing pod of its namespace.
+	f.objs["pods"] = append(f.objs["pods"], `{"metadata":{"name":"a-flappy","namespace":"team-a","creationTimestamp":"`+ts(48*time.Hour)+`"},"status":{"phase":"Running","containerStatuses":[{"name":"c","restartCount":6,"ready":true,"state":{"running":{}},"lastState":{"terminated":{"reason":"Error","finishedAt":"`+ts(2*time.Hour)+`"}}}]}}`)
 	hide := func(ns string) bool { return ns == "vault" }
 	rep := Compute(context.Background(), f, Options{Hide: hide, Now: func() time.Time { return now }})
 	b, _ := json.Marshal(rep)
 	if strings.Contains(string(b), "vault") {
 		t.Errorf("a hidden namespace leaked: %s", b)
 	}
-	if rep.Limited || len(rep.Attention) != 3 { // two crash loops and b-api with none ready
+	if rep.Limited || len(rep.Attention) != 4 { // two crash loops, b-api with none ready, a-flappy's restarts
 		t.Errorf("%+v", rep.Attention)
 	}
 	names := map[string]NSRow{}
 	for _, r := range rep.Namespaces {
 		names[r.Name] = r
 	}
-	if len(names) != 3 || names["empty"].Pods != 0 || names["team-a"].Pods != 2 || names["team-a"].Failing != 1 || names["team-b"].Workloads != 1 || *names["team-b"].CPU != 900 || *names["empty"].CPU != 0 {
+	if len(names) != 3 || names["empty"].Pods != 0 || names["team-a"].Pods != 3 || names["team-a"].Failing != 1 || names["team-b"].Workloads != 1 || *names["team-b"].CPU != 900 || *names["empty"].CPU != 0 {
 		t.Errorf("%+v", rep.Namespaces)
 	}
 	// The failing namespaces first.

@@ -473,7 +473,10 @@ func build(rep *Report, c *collected, now time.Time) {
 			r.Pods++
 		}
 		if it := classifyPod(p, now); it != nil {
-			r.Failing++
+			// Restarts alone: worth a look, but the pod runs; it is not a failing pod.
+			if it.Reason != ReasonRestarts {
+				r.Failing++
+			}
 			items = append(items, *it)
 		}
 	}

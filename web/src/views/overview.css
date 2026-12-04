@@ -90,7 +90,7 @@
   --ov-cols: 11ch minmax(18ch, 30ch) 17ch 5ch minmax(20ch, 1fr);
 }
 .ov-namespaces {
-  --ov-cols: minmax(14ch, 1fr) 6ch 8ch 10ch 7ch 7ch;
+  --ov-cols: minmax(14ch, 1fr) 6ch 9ch 11ch 7ch 8ch; /* numbers keep 2ch on the right */
 }
 .ov-cluster {
   --ov-cols: 9ch minmax(0, 1fr);

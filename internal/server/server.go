@@ -23,6 +23,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/diag"
 	"github.com/QuanBlue/k9w/internal/kube"
+	"github.com/QuanBlue/k9w/internal/overview"
 	"github.com/QuanBlue/k9w/internal/portforward"
 	"github.com/QuanBlue/k9w/internal/protect"
 	"github.com/QuanBlue/k9w/internal/ws"
@@ -177,6 +178,7 @@ type Server struct {
 	protect   *protect.Policy
 	accounts  func(ctx context.Context, name string) (Account, error)
 	diag      *diag.Cache
+	overview  *diag.Shared[*overview.Report]
 	// adminWarnings are problems of k9w itself the diagnostic shows to
 	// administrators (Options.AdminWarnings).
 	adminWarnings func() []diag.Finding
@@ -272,6 +274,7 @@ func New(o Options) (*Server, error) {
 		accounts:      o.Accounts,
 		protect:       protect.New(o.Config.ProtectedNamespaces).WithMaybeHome(o.Clusters.MaybeHome),
 		diag:          diag.NewCache(diagTTL, 8, 512),
+		overview:      diag.NewShared[*overview.Report](overviewTTL, 8, 512),
 		adminWarnings: o.AdminWarnings,
 		hosts:         allowedHosts(o.Config),
 		csp:           contentSecurityPolicy(o.Config),
@@ -355,6 +358,7 @@ func New(o Options) (*Server, error) {
 	mux.Handle("/api/clusters", getOnly(s.authed(s.handleClusters)))
 	mux.Handle("/api/namespaces", s.api(s.handleNamespaces))
 	mux.Handle("/api/diag", s.api(s.handleDiag))
+	mux.Handle("/api/overview", s.api(s.handleOverview))
 	mux.Handle("/api/cani", s.api(s.handleCanI))
 	mux.Handle("/api/resources", s.api(s.handleResources))
 	mux.Handle("/api/object/{group}/{version}/{resource}/{ns}/{name}", s.objectRoutes())

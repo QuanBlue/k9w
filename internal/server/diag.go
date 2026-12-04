@@ -54,6 +54,16 @@ func (s *Server) handleDiag(w http.ResponseWriter, r *http.Request, id kube.Iden
 	writeJSON(w, http.StatusOK, rep)
 }
 
+// diagReport is the shared report of id for the namespace scope ns ("" for all).
+func (s *Server) diagReport(ctx context.Context, id kube.Identity, c *kube.Client, ns string, hide func(string) bool) (*diag.Report, error) {
+	// The identity key leaves out the account's own groups, which decide the
+	// filter: a report is never shared across it.
+	key := id.Key() + "\x00" + strconv.FormatBool(hide != nil) + "\x00" + ns
+	return s.diag.Get(ctx, key, func(ctx context.Context) *diag.Report {
+		return diag.Compute(ctx, c, diag.Options{Namespace: ns, Hide: hide})
+	})
+}
+
 // isAdminIdentity: the account administers k9w (its own groups, before the
 // access table of a cluster mapped them).
 func isAdminIdentity(id kube.Identity) bool { return kube.IsAppAdmin(id.AccountGroups()) }

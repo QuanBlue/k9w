@@ -52,6 +52,7 @@ const (
 	StatusNoAccess = "no_access" // the user may not read it
 	StatusTimeout  = "timeout"   // the check took longer than its time box
 	StatusError    = "error"
+	StatusSkipped  = "skipped" // not read: Options.ClusterOnly
 )
 
 // Limits: the cost of one report is a handful of list pages, never more.
@@ -148,6 +149,10 @@ type Options struct {
 	// Timeout is the time box of each category (default 4 s).
 	Timeout time.Duration
 	Now     func() time.Time
+	// ClusterOnly reads the nodes and the API server only: the pods and the events
+	// (namespaced) are left out, as StatusSkipped. The cluster overview uses it for
+	// an account whose roles are namespace-scoped.
+	ClusterOnly bool
 }
 
 var (
@@ -185,8 +190,13 @@ func Compute(ctx context.Context, r Reader, o Options) *Report {
 		}()
 	}
 	run(&rep.Nodes, func(c context.Context) (Section, error) { return checkNodes(c, r, now) })
-	run(&rep.Pods, func(c context.Context) (Section, error) { return checkPods(c, r, o, now) })
-	run(&rep.Events, func(c context.Context) (Section, error) { return checkEvents(c, r, o, now) })
+	if o.ClusterOnly {
+		rep.Pods = Section{Status: StatusSkipped, Severity: SevOK, Findings: []Finding{}}
+		rep.Events = Section{Status: StatusSkipped, Severity: SevOK, Findings: []Finding{}}
+	} else {
+		run(&rep.Pods, func(c context.Context) (Section, error) { return checkPods(c, r, o, now) })
+		run(&rep.Events, func(c context.Context) (Section, error) { return checkEvents(c, r, o, now) })
+	}
 	run(&rep.APIServer, func(c context.Context) (Section, error) { return checkAPI(c, r) })
 	wg.Wait()
 	// The requests of the checks above are in the window now.

@@ -15,6 +15,9 @@ type Rights struct {
 	// (clusters.Delegable): admin, custom, cluster-admin, a role on all
 	// namespaces, kube-system or a protected namespace, or a group row.
 	Wide []string
+	// Writes are those where it holds more than a viewer: editor, admin,
+	// custom or cluster-admin (a raise from viewer to editor counts as gained).
+	Writes []string
 	// Unknown: the tables could not be read; nothing can be told.
 	Unknown bool
 }
@@ -40,7 +43,8 @@ func (r Rights) Touches(scope []string) bool {
 }
 
 // Gained reports whether r holds something before did not: a cluster with
-// rights, a cluster admin role, a right a cluster admin cannot give. When r is
+// rights, a cluster admin role, a right a cluster admin cannot give, more than
+// a viewer's rights on a cluster. When r is
 // not known it counts as gained.
 func (r Rights) Gained(before Rights) bool {
 	switch {
@@ -53,5 +57,5 @@ func (r Rights) Gained(before Rights) bool {
 	gained := func(a, b []string) bool {
 		return slices.ContainsFunc(a, func(c string) bool { return !slices.Contains(b, c) })
 	}
-	return gained(r.Clusters, before.Clusters) || gained(r.Admin, before.Admin) || gained(r.Wide, before.Wide)
+	return gained(r.Clusters, before.Clusters) || gained(r.Admin, before.Admin) || gained(r.Wide, before.Wide) || gained(r.Writes, before.Writes)
 }

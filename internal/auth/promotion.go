@@ -139,8 +139,11 @@ func (s *Service) WatchPromotions(r *http.Request, sess Session) func() []Promot
 			}
 			// An account that has nothing to be taken with (own password and
 			// second factor) keeps its sessions unless a cluster admin that
-			// could manage it no longer can: that one may have signed in.
-			if !needsLink(u) && !escapes(scopes, u.Username, u.Groups, was, now) {
+			// could manage it no longer can (that one may have signed in), or
+			// it gets its first right beyond a viewer's (whoever sits at one of
+			// its sessions gets it too).
+			firstWrite := len(was.Writes) == 0 && len(now.Writes) > 0
+			if !needsLink(u) && !firstWrite && !escapes(scopes, u.Username, u.Groups, was, now) {
 				continue
 			}
 			var link *enrollLinkOut

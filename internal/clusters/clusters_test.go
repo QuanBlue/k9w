@@ -351,7 +351,7 @@ func TestRegistryAddUpdateRemove(t *testing.T) {
 	// The last request for namespaces: the health check may be reading nodes meanwhile.
 	last := ""
 	for _, q := range remote.requests() {
-		if strings.Contains(q, "/api/v1/namespaces") {
+		if strings.Contains(q, "/api/v1/namespaces") && !strings.Contains(q, "/api/v1/namespaces/") {
 			last = q
 		}
 	}

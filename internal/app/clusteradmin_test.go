@@ -39,11 +39,23 @@ func scopedEnvOf(t *testing.T, e *env) (_ *env, root, pat *client) {
 	root.enroll("root")
 	// Enrolled before it gains rights: a promotion replaces the password of an
 	// account without a second factor.
-	pat.enroll("pat")
+	secret, codes := pat.enroll("pat")
 	remote := newFakeKube(t)
 	expect(t, root.post(clustersPath, addBody("prod", remote.srv.URL, "")), 201, "")
 	expect(t, root.do("PUT", clustersPath+"/prod", table(row("user", "pat", "cluster-admin", ""), row("user", "bob", "viewer", `"dev"`))), 200, "")
 	expect(t, root.do("PUT", clustersPath+"/default", table(row("user", "carol", "editor", `"dev"`))), 200, "")
+	// Its first right beyond a viewer's ended its sessions: sign in again.
+	if r := pat.me(); r.status != 401 {
+		t.Fatalf("pat's session survived the promotion: %d", r.status)
+	}
+	pat = e.client()
+	pat.totp = secret
+	if r := pat.login("pat", testPassword); r.status != 200 {
+		t.Fatalf("login: %d %s", r.status, r.body)
+	}
+	expect(t, pat.post("/api/auth/totp", `{"recoveryCode":"`+codes[0]+`"}`), 200, "")
+	pat.me()
+	pat.stepUp()
 	return e, root, pat
 }
 
@@ -251,6 +263,13 @@ func TestPromotionReplacesEnrollmentLinks(t *testing.T) {
 	links = promoted(r)
 	if usable(fay) || len(links) != 1 || links["fay"]["hidden"] != true || links["fay"]["url"] != nil {
 		t.Fatalf("cluster admin: %s", r.body)
+	}
+	// bob, not yet enrolled, goes from viewer to editor: a new link, which pat
+	// may have (it still manages bob). fay keeps hers.
+	r = pat.do("PUT", clustersPath+"/prod", table(row("user", "pat", "cluster-admin", ""), row("user", "bob", "editor", `"dev"`), row("user", "fay", "viewer", `"dev"`)))
+	expect(t, r, 200, "")
+	if l := promoted(r); len(l) != 1 || l["bob"]["url"] == nil || l["bob"]["hidden"] == true {
+		t.Fatalf("viewer to editor: %s", r.body)
 	}
 	// Saved again: nothing new.
 	r = pat.do("PUT", clustersPath+"/prod", table(row("user", "pat", "cluster-admin", ""), row("user", "bob", "editor", `"dev"`), row("user", "fay", "viewer", `"dev"`)))

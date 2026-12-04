@@ -52,7 +52,7 @@ func (r *Registry) rightsNow() func(username string, member []string) kube.Right
 	return func(username string, member []string) kube.Rights {
 		var out kube.Rights
 		for _, t := range tables {
-			has, admin, wide := false, false, false
+			has, admin, wide, writes := false, false, false, false
 			for _, e := range Effective(t.entries) {
 				match := (e.Subject == SubjectUser && e.Name == username) || (e.Subject == SubjectGroup && slices.Contains(member, e.Name))
 				if !match || e.None || checkEntry(e, allowed) != nil {
@@ -61,6 +61,7 @@ func (r *Registry) rightsNow() func(username string, member []string) kube.Right
 				has = true
 				admin = admin || e.Role == RoleClusterAdmin
 				wide = wide || !Delegable(e, r.Excluded)
+				writes = writes || e.Role != RoleViewer
 			}
 			if has {
 				out.Clusters = append(out.Clusters, t.id)
@@ -70,6 +71,9 @@ func (r *Registry) rightsNow() func(username string, member []string) kube.Right
 			}
 			if wide {
 				out.Wide = append(out.Wide, t.id)
+			}
+			if writes {
+				out.Writes = append(out.Writes, t.id)
 			}
 		}
 		return out

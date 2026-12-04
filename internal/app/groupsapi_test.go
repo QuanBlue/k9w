@@ -262,14 +262,14 @@ func TestGroupsMembers(t *testing.T) {
 	if m := strs(g["members"]); len(m) != 2 {
 		t.Fatalf("%v", m)
 	}
-	// ops has a custom row: sessions ended, and amy, whose rights a cluster admin
-	// could have given before, gets a new enrollment link (bob's viewer group
-	// already was a right only a super-admin gives).
+	// ops has a custom row, more than a viewer's: sessions ended, and both get a
+	// new enrollment link (bob had only viewer, amy rights a cluster admin could
+	// have given).
 	added := epoch("bob")
 	if added <= before {
 		t.Fatal("epoch not bumped")
 	}
-	if p, _ := r.json()["promoted"].([]any); len(p) != 1 || p[0].(map[string]any)["username"] != "amy" {
+	if p, _ := r.json()["promoted"].([]any); len(p) != 2 {
 		t.Fatalf("promoted: %s", r.body)
 	}
 	u, _ := e.users.Get(context.Background(), "bob")

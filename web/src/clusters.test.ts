@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AdminCluster } from "./api";
 import { rowState, stateCols } from "./table/status";
-import { ago, CLUSTER_COLS, clusterBody, clusterRows, emptyForm, errorDetail, errorText, latencyText, nodesText, pctText, formOf, formProblems, matchClusters, splitFieldError, statusClass, statusLabel, testSummary } from "./clusters";
+import { ago, CLUSTER_COLS, clusterBody, clusterRows, emptyForm, errorDetail, errorText, latencyText, nodesText, pctText, formOf, formProblems, matchClusters, splitFieldError, statusClass, statusLabel, testSummary, labelProblem, lookClass } from "./clusters";
 
 const rowStateOf = (status: string) => rowState(stateCols(CLUSTER_COLS), ["id", "name", "server", "auth", status]);
 
@@ -187,5 +187,16 @@ describe("the form checks and errors", () => {
     expect(testSummary({ ok: true, canImpersonate: true, impersonatesAnyUser: true })).toMatch(/ANY user/);
     expect(testSummary({ ok: true, canImpersonate: false })).toContain("CANNOT");
     expect(testSummary({ ok: false, canImpersonate: false, error: "x509" })).toBe("failed: x509");
+  });
+});
+
+describe("cluster look", () => {
+  it("accepts only plain labels and known colours", () => {
+    expect(labelProblem("PROD eu-1")).toBe("");
+    expect(labelProblem("\u202eevil")).not.toBe("");
+    expect(labelProblem("x".repeat(17))).not.toBe("");
+    expect(lookClass("red")).toBe("look-red");
+    expect(lookClass("red;x")).toBe("");
+    expect(lookClass(undefined)).toBe("");
   });
 });

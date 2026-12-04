@@ -30,8 +30,9 @@ import { AccessDialog } from "../components/AccessDialog";
 import { ClusterDialog, type SaveFailure } from "../components/ClusterDialog";
 import { ConfirmDialog } from "../components/Dialogs";
 import { PrimaryDialog, type PrimaryValues } from "../components/PrimaryDialog";
+import { LookDialog } from "../components/LookDialog";
 import { RbacDialog } from "../components/RbacDialog";
-import { CLUSTER_COLS, clusterBody, clusterRows, errorDetail, statusClass, testSummary, type ClusterForm } from "../clusters";
+import { CLUSTER_COLS, clusterBody, clusterRows, errorDetail, statusClass, testSummary, type ClusterForm, type Look } from "../clusters";
 import type { Action, Binding } from "../keys";
 import { createTableModel } from "../table/model";
 import { useEnv } from "./env";
@@ -40,7 +41,7 @@ import { focusGrid, tableKeys, TableFrame } from "./TableView";
 
 const REFRESH_MS = 60_000;
 
-type Dlg = { k: "form"; cluster?: AdminCluster } | { k: "confirm"; id: string } | { k: "primary" } | { k: "access"; cluster: AdminCluster };
+type Dlg = { k: "form"; cluster?: AdminCluster } | { k: "confirm"; id: string } | { k: "primary" } | { k: "access"; cluster: AdminCluster } | { k: "look"; cluster: AdminCluster };
 
 const PRIMARY_KEYS = ["kubeconfig", "context"] as const;
 
@@ -233,6 +234,9 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
       case "clusterAccess":
         if (canWrite("access") && (c = cur())) setDlg({ k: "access", cluster: c });
         return;
+      case "clusterLook":
+        if (canWrite("label") && (c = cur())) setDlg({ k: "look", cluster: c });
+        return;
       case "clusterTest":
         if ((c = cur())) void runTest(c);
         return;
@@ -304,6 +308,21 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
     }
   }
 
+  async function onLookSave(look: Look): Promise<string | null> {
+    const d = dlg();
+    if (d?.k !== "look") return null;
+    try {
+      await withStepUp(() => updateCluster(d.cluster.id, look));
+      close();
+      load(false);
+      env.flash(`header label of ${d.cluster.id} saved: it shows in the header within a minute`);
+      return null;
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "stepup_required") return "cancelled: saving needs a two-factor verification";
+      return errorText(e).replace(/^\d+ /, "");
+    }
+  }
+
   /** The manifest was applied on the cluster: remember it, so it stops being out of date. */
   async function onApplied(id: string): Promise<boolean> {
     try {
@@ -344,12 +363,14 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
       return [
         { key: "e", label: "edit", title: "Edit the kubeconfig and context (e)", onClick: go("clusterEdit") },
         { key: "x", label: "access", title: "Who may use the cluster (x)", disabled: !writable(), onClick: go("clusterAccess") },
+        { key: "m", label: "mark", title: "Header label and colour (m)", disabled: !writable(), onClick: go("clusterLook") },
         { key: "t", label: "test", title: "Test the connection (t)", onClick: go("clusterTest") },
       ];
     }
     return [
       { key: "e", label: "edit", title: "Edit (e)", disabled: !writable(), onClick: go("clusterEdit") },
       { key: "x", label: "access", title: "Who may use the cluster (x)", disabled: !writable(), onClick: go("clusterAccess") },
+      { key: "m", label: "mark", title: "Header label and colour (m)", disabled: !writable(), onClick: go("clusterLook") },
       { key: "t", label: "test", title: "Test the connection (t)", onClick: go("clusterTest") },
       { key: "^d", label: "delete", title: "Delete the cluster (ctrl-d)", danger: true, disabled: !writable(), onClick: go("clusterDelete") },
     ];
@@ -432,6 +453,8 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
             <PrimaryDialog kubeconfig={setting("kubeconfig")} context={setting("context")} managed={st.readOnly()} onSave={savePrimary} onCancel={close} />
           ) : d.k === "access" ? (
             <AccessDialog cluster={d.cluster} onSave={onAccessSave} onCancel={close} />
+          ) : d.k === "look" ? (
+            <LookDialog cluster={d.cluster} onSave={onLookSave} onCancel={close} />
           ) : d.k === "form" ? (
             <ClusterDialog cluster={d.cluster} onTest={onTest} onSave={onSave} onCancel={close} onRbac={() => setRbac(d.cluster?.id ?? "")} />
           ) : (

@@ -738,6 +738,9 @@ export type ClusterStatus = "ok" | "unreachable" | "unknown";
 
 /** A cluster the signed-in user may use (GET /api/clusters): no credential or auth detail. */
 export interface ClusterInfo {
+  /** What an administrator gave the cluster to tell it apart in the header. */
+  label?: string;
+  color?: string;
   id: string;
   displayName: string;
   server: string;
@@ -791,6 +794,8 @@ export interface ClusterBody {
   clientKey?: string;
   allowedGroups?: string[];
   access?: AccessEntry[];
+  label?: string;
+  color?: string;
   insecure?: boolean;
   force?: boolean;
 }

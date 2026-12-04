@@ -36,8 +36,11 @@ type Info struct {
 	DisplayName string `json:"displayName"`
 	Server      string `json:"server,omitempty"`
 	Primary     bool   `json:"primary"`
-	Status      string `json:"status"`
-	Version     string `json:"version,omitempty"`
+	// Label and Color are what an administrator gave the cluster to tell it apart (look.go).
+	Label   string `json:"label,omitempty"`
+	Color   string `json:"color,omitempty"`
+	Status  string `json:"status"`
+	Version string `json:"version,omitempty"`
 	// Role and Namespaces are what the signed-in user may do here: the highest role
 	// they hold, and the namespaces of their namespace-scoped roles (the role then
 	// holds there only; "all" is true when a role covers every namespace).
@@ -128,6 +131,8 @@ type entry struct {
 	// acc is the access table; the primary entry has none until one is saved (the
 	// table of the migration then applies).
 	acc atomic.Pointer[accessState]
+	// look is the label and colour (look.go); nil: none.
+	look atomic.Pointer[Look]
 	// home is set when the monitor finds that a stored cluster is the cluster
 	// k9w runs in (a record from a backup or another installation, never vetted
 	// by Add): it is refused like an unknown cluster.
@@ -318,6 +323,10 @@ func (r *Registry) Load(ctx context.Context) error {
 	r.entries = next
 	r.mu.Unlock()
 	_ = r.loadPrimaryAccess(ctx) // logged there; an unread table gives administrators only
+	// The looks are decoration: a read that fails leaves the clusters without them.
+	if snap, err := r.store.b.Load(ctx); err == nil {
+		r.setLooks(snap)
+	}
 	return nil
 }
 
@@ -458,7 +467,8 @@ func (r *Registry) info(e *entry, refresh bool) Info {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return Info{ID: e.id, DisplayName: e.display(), Server: e.server(), Primary: e.primary, Status: e.status, Version: e.version}
+	l := e.lookNow()
+	return Info{ID: e.id, DisplayName: e.display(), Server: e.server(), Primary: e.primary, Label: l.Label, Color: l.Color, Status: e.status, Version: e.version}
 }
 
 // Visible lists the clusters the account may use, the primary one first when it
@@ -663,6 +673,10 @@ func (r *Registry) Add(ctx context.Context, spec Spec, force bool) (AdminInfo, e
 	if err != nil {
 		return AdminInfo{}, err
 	}
+	look, err := cleanLook(Look{}.apply(spec))
+	if err != nil {
+		return AdminInfo{}, err
+	}
 	creds, err := resolve(spec, nil)
 	if err != nil {
 		return AdminInfo{}, err
@@ -700,6 +714,10 @@ func (r *Registry) Add(ctx context.Context, spec Spec, force bool) (AdminInfo, e
 	r.entries[st.ID] = e
 	r.mu.Unlock()
 	r.startEntry(e)
+	// Also removes what a deleted cluster of the same id may have left.
+	if err := r.setLookLocked(ctx, e, look); err != nil {
+		r.opt.Logger.Warn("clusters: cannot save the label and colour", "cluster", e.id, "reason", err.Error())
+	}
 	return r.adminInfo(e), nil
 }
 
@@ -736,6 +754,10 @@ func (r *Registry) Update(ctx context.Context, id string, spec Spec, force bool)
 	old := r.lookup(id)
 	if old == nil || old.primary {
 		return AdminInfo{}, ErrUnknown
+	}
+	look, err := cleanLook(old.lookNow().apply(spec))
+	if err != nil {
+		return AdminInfo{}, err
 	}
 	st := old.stored
 	oldAcc := r.accessOf(old)
@@ -782,11 +804,18 @@ func (r *Registry) Update(ctx context.Context, id string, spec Spec, force bool)
 		return AdminInfo{}, err
 	}
 	e := newEntry(st, f)
+	prev := old.lookNow()
+	e.look.Store(&prev)
 	r.mu.Lock()
 	r.entries[id] = e
 	r.mu.Unlock()
 	stopEntry(old)
 	r.startEntry(e)
+	if spec.Label != nil || spec.Color != nil {
+		if err := r.setLookLocked(ctx, e, look); err != nil {
+			return AdminInfo{}, err
+		}
+	}
 	if changed {
 		// The old credentials are gone: what is open with them ends.
 		r.gone(id)

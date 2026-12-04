@@ -17,6 +17,44 @@ change flags, chart values or the API.
 - `:can-i` (`:cani`): what you may do in a namespace, or one check
   (`:can-i delete pods`). Administrators can add `--as <user>` for another k9w account
   (`GET /api/cani`, new audit action `access_check`).
+### Assistant over the socket
+
+- A question sent right after the answer's end no longer fails with "an assistant turn is
+  already running on this connection".
+
+### Sign-in
+
+- Over plain `http://`, WebKit browsers (Safari) refuse the session cookie. The sign-in screen
+  now says so instead of coming back empty; use `https`, Chrome or Firefox.
+
+### Clusters
+
+- An administrator can give each cluster, the primary one included, a short label and a colour
+  (Admin > Clusters, `m`): the header shows them, so that production does not look like a lab
+  cluster.
+
+### Assistant
+
+- A proposal card for a change your Kubernetes permissions do not allow says **not allowed** and
+  cannot be confirmed (it used to ask for a step-up and then answer `403`).
+
+### Backups
+
+- The default STS endpoint of a web identity is `sts.<region>.amazonaws.com.cn` in the AWS China
+  regions (it was the global domain, which does not exist there).
+
+### Helm chart
+
+- New values `execMaxLifetime`, `maxShellsPerUser`, `streamRecheckInterval` (the flags of the
+  stream limits), `extraEnv`, `extraVolumes`, `extraVolumeMounts`,
+  `serviceAccount.name` (run as an existing account) and `terminationGracePeriodSeconds`.
+  `resources` is checked for typos; requests and limits can still be changed or removed.
+- **Upgrade note:** the chart now refuses a `backup.objectStorage.webIdentity.audience` that an
+  API server accepts (`https://kubernetes.default.svc…`, `api`, `k3s`, `rke2`, GKE's, or empty).
+  Use the audience of your cloud's identity provider (`sts.amazonaws.com`).
+- The docs and install notes said the AI provider is unreachable without
+  `networkPolicy.ai.enabled`. On the default values it is reachable on 443: the API server rule
+  allows any address until `networkPolicy.apiServer.cidrs` is set.
 
 ### Multi-cluster and network policy (assessment 1, WP6)
 

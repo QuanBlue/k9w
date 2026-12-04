@@ -196,6 +196,16 @@ func TestSubRateLimitSharedAcrossConnections(t *testing.T) {
 	for range n {
 		write(t, a, `{"op":"sub","id":"a","gvr":"v1/pods","ns":"default"}`)
 	}
+	// The two read loops run concurrently, so wait until a's requests were all taken (they are
+	// handled in order): the answer to an unknown op behind them says so.
+	write(t, a, `{"op":"nope","id":"mark"}`)
+	for taken := false; !taken; {
+		f, _, ok := readAny(t, a, 5*time.Second)
+		if !ok {
+			t.Fatal("no answer on the first connection")
+		}
+		taken = f.ID == "mark"
+	}
 	for range n {
 		write(t, b, `{"op":"sub","id":"b","gvr":"v1/pods","ns":"default"}`)
 	}

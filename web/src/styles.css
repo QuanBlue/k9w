@@ -3628,3 +3628,26 @@ button.link:hover {
     flex-wrap: wrap;
   }
 }
+
+/* The mark an administrator gives a cluster (Admin > Clusters, m): a stripe over the header and
+   the label, in the theme's own colours. */
+.header.look-red { --look: var(--term-red); }
+.header.look-orange { --look: var(--pending); }
+.header.look-yellow { --look: var(--term-yellow); }
+.header.look-green { --look: var(--term-green); }
+.header.look-blue { --look: var(--term-blue); }
+.header.look-magenta { --look: var(--term-magenta); }
+.header[class*="look-"] {
+  box-shadow: inset 0 3px 0 var(--look);
+}
+.cl-mark {
+  border: 1px solid var(--text);
+  padding: 0 0.5ch;
+  font-weight: bold;
+  white-space: pre;
+}
+.header[class*="look-"] .cl-mark {
+  border-color: var(--look);
+  background: var(--look);
+  color: var(--bg);
+}

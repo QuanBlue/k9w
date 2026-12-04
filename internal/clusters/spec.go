@@ -93,6 +93,9 @@ type Spec struct {
 	// Access is the access table; it replaces AllowedGroups, which is still read: the
 	// groups become entries with the role they had (MigrateAccess).
 	Access *[]AccessEntry
+	// Label and Color tell the cluster apart in the header (look.go); nil keeps them.
+	Label *string
+	Color *string
 	// Insecure allows an http:// server and, in a kubeconfig, a cluster with
 	// insecure-skip-tls-verify. Both send credentials where they can be
 	// read or forged on the way.

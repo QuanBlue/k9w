@@ -115,6 +115,8 @@ type clusterBody struct {
 	AllowedGroups *[]string `json:"allowedGroups"`
 	// Access is the access table (clusters.AccessEntry); it replaces allowedGroups.
 	Access   *[]clusters.AccessEntry `json:"access"`
+	Label    *string                 `json:"label"`
+	Color    *string                 `json:"color"`
 	Insecure *bool                   `json:"insecure"`
 	Force    bool                    `json:"force"`
 }
@@ -126,7 +128,7 @@ func (b clusterBody) spec(id string) clusters.Spec {
 	return clusters.Spec{
 		ID: id, DisplayName: b.DisplayName, Kubeconfig: b.Kubeconfig, Context: b.Context, Server: b.Server,
 		CAData: b.CAData, Token: b.Token, ClientCert: b.ClientCert, ClientKey: b.ClientKey,
-		AllowedGroups: b.AllowedGroups, Access: b.Access, Insecure: b.Insecure,
+		AllowedGroups: b.AllowedGroups, Access: b.Access, Label: b.Label, Color: b.Color, Insecure: b.Insecure,
 	}
 }
 
@@ -222,8 +224,9 @@ func (c *clustersAPI) update(w http.ResponseWriter, r *http.Request, sess auth.S
 	if err != nil {
 		return err
 	}
-	// Saving a cluster connects to it, except a change of the access table alone.
-	if !b.accessOnly() {
+	// Saving a cluster connects to it, except a change of the access table or of the
+	// label and colour alone.
+	if !b.accessOnly() && !b.lookOnly() {
 		if err := c.throttle(sess); err != nil {
 			return err
 		}
@@ -231,11 +234,18 @@ func (c *clustersAPI) update(w http.ResponseWriter, r *http.Request, sess auth.S
 	if b.ID != "" && b.ID != id {
 		return &auth.Error{Status: http.StatusBadRequest, Code: "invalid_cluster", Message: "id: the id of a cluster cannot be changed"}
 	}
-	a, err := c.reg.Update(actor(r, sess), id, b.spec(id), b.Force)
-	if !b.accessOnly() {
-		c.refund(sess, err)
+	var a clusters.AdminInfo
+	if b.lookOnly() {
+		a, err = c.reg.SetLook(actor(r, sess), id, b.spec(id))
+	} else {
+		a, err = c.reg.Update(actor(r, sess), id, b.spec(id), b.Force)
+		if !b.accessOnly() {
+			c.refund(sess, err)
+		}
 	}
 	switch {
+	case b.lookOnly():
+		c.record(r, sess, audit.ClusterUpdate, auditName(id), err, "look label="+strconv.FormatBool(a.Label != "")+" color="+a.Color)
 	case b.accessOnly():
 		c.record(r, sess, audit.ClusterAccessUpdate, auditName(id), err, accessDetail(a.Access))
 	case b.Access != nil || b.AllowedGroups != nil:
@@ -420,7 +430,12 @@ func (b clusterBody) connects() bool {
 
 // accessOnly reports whether the request changes the access table and nothing else.
 func (b clusterBody) accessOnly() bool {
-	return (b.Access != nil || b.AllowedGroups != nil) && !b.connects() && b.DisplayName == ""
+	return (b.Access != nil || b.AllowedGroups != nil) && !b.connects() && b.DisplayName == "" && b.Label == nil && b.Color == nil
+}
+
+// lookOnly reports whether the request changes the label and colour and nothing else.
+func (b clusterBody) lookOnly() bool {
+	return (b.Label != nil || b.Color != nil) && !b.connects() && b.DisplayName == "" && b.Access == nil && b.AllowedGroups == nil
 }
 
 // auditName is a cluster id for the audit log, "default" included.

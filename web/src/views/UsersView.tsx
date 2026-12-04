@@ -291,6 +291,27 @@ export function UsersView(): JSX.Element {
     if (links?.length) setDlg({ k: "promoted", links });
   }
 
+  // The add-user dialog and its link, over the members dialog. They live outside
+  // it: closing that one while the account is made must not lose the link.
+  const [sub, setSub] = createSignal<{ k: "add"; group: string } | { k: "link"; user: string; link: EnrollLink } | null>(null);
+  const [added, setAdded] = createSignal<string[]>([]);
+  const [creating, setCreating] = createSignal(false);
+
+  async function createMember(group: string, name: string, gs: string[]) {
+    setSub(null);
+    setCreating(true);
+    try {
+      const r = await withStepUp(() => createUser(name, gs));
+      if (gs.includes(group)) setAdded((a) => [...a, name]);
+      else env.flash(`${name} created, not in ${group}`, "warn");
+      setSub({ k: "link", user: name, link: r.enroll });
+    } catch (e) {
+      env.flash(adminError("add user", e), "err");
+    }
+    setCreating(false);
+    load(false);
+  }
+
   /** The selected user, unless it is the caller's own account. */
   function target(what: string): AdminUser | undefined {
     const c = cur();
@@ -379,6 +400,7 @@ export function UsersView(): JSX.Element {
       case "groupMembers":
         if (!(g = groupHere("add members"))) return;
         if (lockedGroups().includes(g.name)) return env.flash(`add members: ${g.name}: ${CLUSTER_ADMIN_ONLY}`, "warn");
+        setAdded([]);
         return setDlg({ k: "members", g });
       case "memberRemove": {
         if (!tree()) return env.flash("remove from group: this is the flat list; press v for the groups tree", "warn");
@@ -685,6 +707,10 @@ export function UsersView(): JSX.Element {
             <MembersDialog
               group={d.g.name}
               candidates={addableUsers(users(), d.g)}
+              added={added()}
+              newUserOff={lockedGroups().includes(d.g.name) ? CLUSTER_ADMIN_ONLY : ""}
+              // One at a time: the button stays on, so the focus comes back to it.
+              onNewUser={() => !creating() && setSub({ k: "add", group: d.g.name })}
               onCancel={close}
               onSave={(names) => {
                 close();
@@ -708,6 +734,22 @@ export function UsersView(): JSX.Element {
             <PromotedLinksDialog links={d.links} onClose={close} />
           ) : (
             <EnrollLinkDialog user={d.user} url={d.link.url} expiresAt={d.link.expiresAt} created={d.created} onClose={close} />
+          )
+        }
+      </Show>
+      <Show when={sub()} keyed>
+        {(s) =>
+          s.k === "add" ? (
+            <UserDialog
+              groups={groups()}
+              locked={lockedGroups()}
+              initial={[s.group]}
+              existing={users().map((u) => u.username)}
+              onCancel={() => setSub(null)}
+              onSave={(name, gs) => void createMember(s.group, name, gs)}
+            />
+          ) : (
+            <EnrollLinkDialog user={s.user} url={s.link.url} expiresAt={s.link.expiresAt} created onClose={() => setSub(null)} />
           )
         }
       </Show>

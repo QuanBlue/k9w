@@ -540,6 +540,22 @@ test("admin: a k9w:app-admin sees a k9w:admin account read-only and is refused",
     await shot(page, "access-app-admin");
     await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog")).toHaveCount(0);
+    // No member, new or old, for k9w:admin; for a group it may change, k9w:admin cannot be ticked.
+    await page.goto(`${BASE}/ns/_/admin/users`);
+    const grp = (name) => page.locator("#main-grid .tbody [role=row]", { has: page.locator(`[role=gridcell]:text-matches("^[▾▸] ${name} \\\\(")`) });
+    await expect(grp("k9w:admin").getByRole("button", { name: "add member", exact: true })).toBeDisabled();
+    await grp("k9w:admin").click();
+    await page.keyboard.press("m");
+    await expect(page.locator(".flash").first()).toContainText("only members of k9w:admin");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await grp("k9w:viewer").click();
+    await page.keyboard.press("m");
+    await page.getByRole("dialog").getByRole("button", { name: "<New user>" }).click();
+    await expect(page.getByRole("checkbox", { name: /k9w:viewer/ })).toBeChecked();
+    await expect(page.getByRole("checkbox", { name: /k9w:admin ?only members/ })).toBeDisabled();
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
     await signOut();
   } finally {
     cli(["delete", app.name]);
@@ -1395,6 +1411,34 @@ test("admin: the groups tree creates a group with its RBAC binding, adds and rem
   await dialog().getByRole("button", { name: "<Remove>" }).click();
   await stepUpIfAsked(flash());
   await expect(flash()).toContainText("no group");
+
+  // A new user from the members dialog: the group is ticked, the link is shown once, the dialog lists them.
+  const made = "e2e-member";
+  await grp(group).click();
+  await page.keyboard.press("m");
+  await expect(dialog()).toContainText(`Add members to ${group}`);
+  await dialog().getByRole("button", { name: "<New user>" }).click();
+  await expect(dialog()).toHaveCount(2);
+  await expect(dialog().last().getByRole("checkbox", { name: new RegExp(group) })).toBeChecked();
+  // Esc in the nested dialog goes back to the members dialog.
+  await page.keyboard.press("Escape");
+  await expect(dialog()).toHaveCount(1);
+  await expect(dialog()).toContainText(`Add members to ${group}`);
+  await page.keyboard.press("a");
+  await page.fill("#acct-name", made);
+  await dialog().last().getByRole("button", { name: "<Create>" }).click();
+  await stepUpIfAsked(page.locator(".acct-password"));
+  await expect(dialog().last()).toContainText(`User ${made} created`);
+  expect((await page.locator(".acct-password").innerText()).trim()).toContain(`/#enroll=${made}.`);
+  await dialog().last().getByRole("button", { name: "<Done>" }).click();
+  await expect(dialog()).toHaveCount(1);
+  await expect(dialog().getByRole("checkbox", { name: new RegExp(`${made} ?new, added`) })).toBeChecked();
+  await shot(page, "admin-members-new-user");
+  await dialog().getByRole("button", { name: "<Close>" }).click();
+  await expect(dialog()).toHaveCount(0);
+  await expect(grp(group)).toContainText("(1)");
+  expect((await api(page, "DELETE", `/api/admin/users/${made}`)).status).toBeLessThan(300);
+  await expect(grp(group)).toContainText("(0)");
 
   // Delete the empty group: its name must be typed; the RoleBinding goes with it.
   await grp(group).click();

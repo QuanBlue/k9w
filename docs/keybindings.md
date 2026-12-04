@@ -415,7 +415,7 @@ There is no toolbar: press `?` to see the keys (a dim `? keys` hint sits at the 
 | `v` | Groups tree / flat list |
 | `h` `l` `←` `→` | Fold / unfold a group |
 | `n` | New group |
-| `m` | Add members to the group |
+| `m` | Add members to the group. The dialog also has `<New user>` (`a` outside the filter field): the add-user dialog opens over it with the group ticked, shows the enrollment link once, and returns with the new user listed as added (`k9w:app-admin` only for groups it may change). `Esc` closes the topmost dialog |
 | `-` | Remove the user from the group |
 | `D` | Delete the group |
 

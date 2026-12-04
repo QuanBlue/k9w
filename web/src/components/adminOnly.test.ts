@@ -4,6 +4,7 @@ import type { AdminCluster, SettingInfo } from "../api";
 import { createComponent, createNode, findAll, render, textOf, type Node } from "../test/renderer";
 import { AccessDialog } from "./AccessDialog";
 import { ClusterDialog } from "./ClusterDialog";
+import { MembersDialog } from "./GroupDialogs";
 import { PrimaryDialog } from "./PrimaryDialog";
 
 vi.mock("./Dialogs", () => ({
@@ -70,5 +71,37 @@ describe("the access table", () => {
     const rows = findAll(root, "fieldset").map((f) => !!f.props.disabled);
     expect(rows).toEqual([true, true, false]);
     expect(textOf(root)).toContain("editor, admin or custom role");
+  });
+});
+
+describe("a new user from the members dialog", () => {
+  const props = { group: "k9w:viewer", candidates: [], onSave() {}, onCancel() {} };
+  const key = (root: Node, target = { matches: () => false }) =>
+    findAll(root, "form")[0]!.props.onKeyDown({ key: "a", target, preventDefault() {}, stopPropagation() {} });
+
+  it("is offered by button and key, also when there is nobody else to add", () => {
+    const onNewUser = vi.fn();
+    const root = mount(MembersDialog, { ...props, onNewUser, newUserOff: "" });
+    expect(textOf(root)).toContain("Every other user is a member already.");
+    expect(button(root, "New user").props.disabled).toBe(false);
+    key(root);
+    expect(onNewUser).toHaveBeenCalledTimes(1);
+    key(root, { matches: () => true }); // typed into the filter
+    expect(onNewUser).toHaveBeenCalledTimes(1);
+  });
+  it("lists the accounts made here as members already", () => {
+    const root = mount(MembersDialog, { ...props, onNewUser() {}, added: ["zed"] });
+    const box = findAll(root, "input")[0]!;
+    expect([box.props.checked, box.props.disabled]).toEqual([true, true]);
+    expect(textOf(root)).toContain("zednew, added to k9w:viewer");
+    expect(button(root, "Close")).toBeDefined();
+  });
+  it("is off with the reason where only k9w:admin may", () => {
+    const onNewUser = vi.fn();
+    const root = mount(MembersDialog, { ...props, group: "k9w:admin", onNewUser, newUserOff: "only members of k9w:admin can change it" });
+    expect(button(root, "New user").props.disabled).toBe(true);
+    expect(textOf(root)).toContain("only members of k9w:admin can change it");
+    key(root);
+    expect(onNewUser).not.toHaveBeenCalled();
   });
 });

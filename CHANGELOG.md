@@ -7,6 +7,12 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Added
+
+- Admin > Users: the "Add members" dialog of a group can make a new user (`<New user>`, or `a`).
+  The add-user dialog opens with the group ticked, the enrollment link is shown once, and the
+  members dialog then lists the new account as added.
+
 ### Fixed
 
 - Keys typed right after opening a dialog for the first time (bulk delete, set image, drain, port

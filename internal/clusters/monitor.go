@@ -49,6 +49,21 @@ func pct(v, total int64) *int {
 // impersonates, used without impersonating anyone) and stores the snapshot.
 // The node and metrics reads go through a read-only client: only GET leaves.
 func (r *Registry) probe(parent context.Context, e *entry) {
+	e.mu.Lock()
+	seq := e.nextCheck()
+	e.mu.Unlock()
+	r.probeAs(parent, e, seq)
+}
+
+// nextCheck numbers a new check. The caller holds e.mu.
+func (e *entry) nextCheck() uint64 {
+	e.started++
+	return e.started
+}
+
+// probeAs runs the check numbered seq. A background check is numbered when it
+// is asked for, not when its goroutine gets to run.
+func (r *Registry) probeAs(parent context.Context, e *entry, seq uint64) {
 	ctx, cancel := context.WithTimeout(parent, 2*r.opt.ProbeTimeout)
 	defer cancel()
 	now := time.Now() // not r.opt.Now: that clock is the one of the stored timestamps
@@ -72,6 +87,12 @@ func (r *Registry) probe(parent context.Context, e *entry) {
 	}
 
 	e.mu.Lock()
+	if seq < e.published {
+		// A check asked for later has already answered: this one is old news.
+		e.mu.Unlock()
+		return
+	}
+	e.published = seq
 	prev := e.status
 	if h.LastError == "" { // keep the last error across successes
 		h.LastError, h.LastErrorAt = e.health.LastError, e.health.LastErrorAt
@@ -140,8 +161,9 @@ func (r *Registry) Suspect(clusterID string) {
 		return
 	}
 	e.checking = true
+	seq := e.nextCheck()
 	e.mu.Unlock()
-	go r.probe(e.life, e)
+	go r.probeAs(e.life, e, seq)
 }
 
 // StartMonitor polls every cluster, the primary one included, until ctx ends:

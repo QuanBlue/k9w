@@ -146,7 +146,11 @@ type entry struct {
 	version   string
 	checkedAt time.Time
 	checking  bool
-	health    Health
+	// started numbers the checks in the order they were asked for, published
+	// is the number of the one whose result is stored: a check that ends after
+	// a newer one is dropped.
+	started, published uint64
+	health             Health
 
 	// stop ends the monitor of this entry; guarded by Registry.wmu.
 	stop context.CancelFunc
@@ -564,8 +568,9 @@ func (r *Registry) refreshIfStale(e *entry) {
 		return
 	}
 	e.checking = true
+	seq := e.nextCheck()
 	e.mu.Unlock()
-	go r.probe(e.life, e)
+	go r.probeAs(e.life, e, seq)
 }
 
 // Test connects with the credentials a spec resolves to. With id set, the

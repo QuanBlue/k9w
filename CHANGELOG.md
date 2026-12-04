@@ -7,6 +7,12 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Fixed
+
+- A cluster health check that ended after a newer one could put its old result back: a cluster
+  that was just found down could read as reachable again until the next check, and the other
+  way round.
+
 ### Security: k9w:app-admin cannot take over a cluster administrator
 
 - A `k9w:app-admin` who is not in `k9w:admin` could make a user in `k9w:admin` and keep its

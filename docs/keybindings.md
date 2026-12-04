@@ -4,7 +4,21 @@ k9w follows k9s conventions where a browser allows it. This page lists every key
 
 Inside the app, `?` opens a help overlay generated from the same key table the code uses, so it always matches the current view.
 
-`:guide` (or `g` in the help overlay) opens the user guide: a short task-oriented manual in English and Vietnamese (`web/src/guide/content.ts`). `j` `k` scroll, `h` `l` (or `[` `]`, `Tab`) change section, `1`-`9` jump to one of the nine sections (subsections such as 5.1 Logs follow in the same page and are listed under their section in the contents; click one to scroll to it), `Shift-l` (`L`) switches the language (kept in local storage as `k9w.guide.lang`; the first choice follows the browser language), `?` swaps to the key help, `Esc` or `q` closes. The guide is a separate chunk loaded on first use. On the first visit the status line points at it once (`k9w.guide.seen`).
+`:guide` (or `g` in the help overlay, which opens it at the section of the view you are in) opens the user guide: a task-oriented manual in English and Vietnamese (`web/src/guide/en.ts`, `vi.ts`). It has nine sections; the contents on the left show the subsections of the current one, and a line at the top says where you are and how far you have read. On a narrow screen the contents are behind `Tab` or the `☰` button. The guide is a separate chunk loaded on first use; the first visit points at it once in the status line (`k9w.guide.seen`).
+
+| Key | In the guide |
+|---|---|
+| `j` `k` `↓` `↑` `g` `G` `Ctrl-f` `Ctrl-b` | Scroll; in the contents, move |
+| `h` `l` `[` `]` | Previous, next section (in the contents: to the section, open the row) |
+| `Tab` | Contents ⇄ text |
+| `1`-`9` | Jump to a section |
+| `/` | Search titles and text in the current language (accents and case are ignored); `Enter` goes to the first match |
+| `n` `N` | Next, previous match |
+| `f` `Shift-f` | Focus the next, previous link in view; `Enter` follows it |
+| `Backspace` | Back to where the link was followed from |
+| `L` | Language (kept as `k9w.guide.lang`; the first choice follows the browser) |
+| `?` | Key help instead |
+| `Esc` | Clear the search, else close (`q` closes; so does a click outside) |
 
 ## Focus rule
 
@@ -388,7 +402,7 @@ In dev mode there is no login, so `:logout` only says there is nothing to sign o
 
 The console is one view with a sidebar (`Admin`: `1 Users`, `2 Audit log`, `3 Security`, `4 Server`, `5 AI`, `6 Clusters`, `7 Statistics`, `8 Backup`) and the section on its right. Its address is `/ns/_/admin/<section>`, with the `/c/<id>` prefix of the cluster you came from when you were not on the default one (the console is the same in every cluster; the prefix only keeps Esc and the crumbs in place); the old `/ns/_/users` leads to the Users section. The header's number column lists the sections.
 
-In a cluster only **Users**, **AI**, **Clusters**, **Statistics** and **Backup** work. The Audit log, Security and Server sections, and the group keys of Users, exist in local mode only ([deploy.md](deploy.md#admin-console-in-a-cluster)).
+In a cluster **Users**, **Audit log**, **AI**, **Clusters**, **Statistics** and **Backup** work. The Security and Server sections are read-only there, and the group keys of Users exist in local mode only ([deploy.md](deploy.md#admin-console-in-a-cluster)).
 
 | Key | Action |
 |---|---|
@@ -727,8 +741,8 @@ The assistant reads its keys itself, because most of them mean something else wh
 | Key | Action |
 |---|---|
 | `Enter` | Send. `Shift-Enter` inserts a new line. While an answer is coming, `Enter` does nothing |
-| `Esc` | Leave the input; again, close the panel or the full-screen view |
-| `Ctrl-c` | Stop the running answer (with text selected in the input it copies instead) |
+| `Esc` | Leave the input. It never closes the assistant |
+| `Ctrl-c` | Stop the running answer; with nothing running, empty the input, then close the assistant (with text selected in the input it copies instead) |
 | `1`-`4` | Answer a question with that option, when the input is empty. Typing and `Enter` gives a free answer |
 | `y` `n` | Confirm or reject the pending proposal (input not focused). Text typed in the input and sent with `Enter` rejects with that text as the reason |
 | `f` | Force apply, after a proposal hit a field conflict (input not focused) |

@@ -1588,15 +1588,81 @@ body.splitting .admin-main {
 
 /* ---- User guide (":guide") ---- */
 .dialog-guide {
-  width: min(1100px, 92vw);
-  height: min(760px, 100%);
+  width: min(1180px, 94vw);
+  height: min(820px, 100%);
+}
+.guide-top {
+  display: flex;
+  align-items: center;
+  gap: 2ch;
+  padding: 8px 0 4px;
+  min-width: 0;
+}
+.guide-crumb {
+  flex: 1;
+  min-width: 0;
+  color: var(--title);
+  font-weight: bold;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.guide-crumb-sep {
+  color: var(--dim);
+  padding: 0 1ch;
+}
+.guide-crumb-sub {
+  color: var(--title-hl);
+}
+.guide-pct {
+  color: var(--dim);
+}
+.guide-toggle {
+  display: none;
+  font: inherit;
+  color: var(--menu-key);
+  background: none;
+  border: 1px solid var(--border);
+  padding: 0 1ch;
+  cursor: pointer;
+}
+.guide-search {
+  display: flex;
+  align-items: center;
+  gap: 1ch;
+  color: var(--menu-key);
+}
+.guide-search input {
+  font: inherit;
+  width: 24ch;
+  max-width: 40vw;
+  color: var(--text);
+  background: var(--input-bg);
+  border: 1px solid var(--input-border);
+  padding: 0 1ch;
+}
+.guide-search input:focus {
+  outline: 1px solid var(--border-focus);
+}
+.guide-count {
+  color: var(--std);
+  min-width: 6ch;
+}
+.guide-progress {
+  flex: none;
+  height: 2px;
+  background: var(--sep);
+}
+.guide-progress > div {
+  height: 100%;
+  background: var(--title);
 }
 .guide-cols {
   display: flex;
-  gap: 32px;
+  gap: 2ch;
   flex: 1;
   min-height: 0;
-  padding: 10px 0;
+  padding: 8px 0 10px;
 }
 /* The two panes: the border lights up on the one with the focus, as .frame does. */
 .guide-pane {
@@ -1608,7 +1674,7 @@ body.splitting .admin-main {
 }
 .guide-toc {
   flex: none;
-  width: 34ch;
+  width: 36ch;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -1619,71 +1685,81 @@ body.splitting .admin-main {
 .guide-toc-scroll {
   flex: 1;
   min-height: 0;
-  overflow: auto;
+  overflow: hidden auto;
 }
-.guide-toc ol {
+.guide-toc ul {
   list-style: none;
   margin: 0;
   padding: 0;
 }
+/* A row of the contents: number, a title that wraps, and the marker or match count. */
 .guide-toc-item {
-  display: block;
+  display: flex;
+  align-items: baseline;
+  gap: 1ch;
   width: 100%;
   background: none;
   border: 0;
-  padding: 0 8px 0 0;
+  padding: 1px 4px;
   color: var(--std);
   font: inherit;
   text-align: left;
-  white-space: pre;
   cursor: pointer;
+}
+.guide-toc-title {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.guide-toc-mark {
+  color: var(--dim);
+}
+.guide-toc-count {
+  background: var(--hit-bg);
+  color: var(--hit-fg);
+  padding: 0 0.5ch;
 }
 .guide-toc-item:hover {
   color: var(--text);
 }
-.guide-toc-item.sel {
-  background: var(--cursor-bg);
-  color: var(--cursor-fg);
-}
-.guide-toc-item.sel .mk-num {
-  color: var(--cursor-fg);
-}
-.guide-toc-item.here:not(.sel) {
+.guide-toc-item.here {
   color: var(--title);
   font-weight: bold;
-  box-shadow: inset 2px 0 0 var(--title);
 }
-.guide-toc-child.cur {
-  background: var(--cursor-bg);
-  color: var(--cursor-fg);
-}
-.guide-toc-sub {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-/* A subsection in the contents: indented under its section, dim, no key of its own. */
+/* A subsection: indented under its section, dim, no key of its own. */
 .guide-toc-child {
-  padding-left: 4ch;
+  padding-left: 3ch;
   color: var(--dim);
-}
-.guide-toc-child:hover {
-  color: var(--text);
 }
 .guide-toc-child.on {
   color: var(--title);
   font-weight: bold;
+  box-shadow: inset 2px 0 0 var(--title);
+}
+.guide-toc-item.sel,
+.guide-toc-item.cur {
+  background: var(--cursor-bg);
+  color: var(--cursor-fg);
+}
+.guide-toc-item.sel .mk-num,
+.guide-toc-item.cur .mk-num,
+.guide-toc-item.sel .guide-toc-mark,
+.guide-toc-item.cur .guide-toc-mark {
+  color: inherit;
 }
 .guide-body {
   flex: 1;
   min-width: 0;
   overflow: auto;
   outline: none;
-  color: var(--std);
+  color: var(--text);
+  line-height: 1.55;
+  padding: 6px 2ch 24px;
+  overflow-wrap: break-word;
 }
 .guide-h {
   font-size: inherit;
-  margin: 0 0 10px;
+  margin: 0 0 4px;
   color: var(--title);
   font-weight: bold;
   padding-bottom: 3px;
@@ -1691,49 +1767,62 @@ body.splitting .admin-main {
 }
 /* A subsection: one step down, in the highlight colour, a dotted rule. */
 .guide-sub {
-  margin-top: 26px;
+  margin-top: 30px;
   color: var(--title-hl);
   border-bottom: 1px dotted var(--sep);
 }
-.guide-p,
-.guide-tip,
-.guide-list {
-  margin: 0 0 14px;
+.guide-summary {
+  margin: 0 0 12px;
+  color: var(--std);
   max-width: 90ch;
-  line-height: 1.55;
 }
-.guide-p {
+.guide-h4 {
+  font-size: inherit;
+  margin: 16px 0 6px;
   color: var(--text);
-}
-.guide-list {
-  padding-left: 2ch;
-  list-style: none;
-}
-.guide-list li {
-  position: relative;
-  margin-bottom: 4px;
-  color: var(--text);
-}
-.guide-list li::before {
-  content: "•";
-  position: absolute;
-  left: -2ch;
-  color: var(--menu-num);
-}
-/* A tip or warning: its own box in the attention colour. */
-.guide-tip {
-  border-left: 3px solid var(--pending);
-  background: color-mix(in srgb, var(--pending) 9%, transparent);
-  padding: 4px 1ch;
-  color: var(--text);
-}
-.guide-tip::before {
-  content: "Tip  ";
-  color: var(--pending);
   font-weight: bold;
 }
-.guide-body:lang(vi) .guide-tip::before {
-  content: "Mẹo  ";
+.guide-h4::before {
+  content: "▌";
+  color: var(--menu-num);
+  margin-right: 1ch;
+}
+.guide-p,
+.guide-note,
+.guide-list,
+.guide-steps {
+  margin: 0 0 10px;
+  max-width: 90ch;
+}
+.guide-list,
+.guide-steps {
+  padding-left: 4ch;
+}
+.guide-list li,
+.guide-steps li {
+  margin-bottom: 4px;
+}
+.guide-list li::marker,
+.guide-steps li::marker {
+  color: var(--menu-num);
+  font-weight: bold;
+}
+/* A tip or a warning: a labelled box in its own colour. */
+.guide-note {
+  border: 1px solid var(--sep);
+  border-left: 3px solid var(--title);
+  padding: 4px 1ch;
+}
+.guide-warn {
+  border-left-color: var(--pending);
+  background: color-mix(in srgb, var(--pending) 8%, transparent);
+}
+.guide-label {
+  color: var(--title);
+  margin-right: 1ch;
+}
+.guide-warn .guide-label {
+  color: var(--pending);
 }
 .guide-code {
   font: inherit;
@@ -1767,6 +1856,34 @@ body.splitting .admin-main {
 .gk-sep {
   color: var(--dim);
 }
+.guide-ref {
+  font: inherit;
+  color: var(--title);
+  text-align: left;
+  text-decoration: underline;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.guide-ref:focus {
+  outline: 2px solid var(--border-focus);
+  background: var(--cursor-bg);
+  color: var(--cursor-fg);
+}
+/* Search: a matching line has a bar, the matched letters are marked, n/N moves a frame. */
+.guide-body [data-hit] {
+  box-shadow: inset 2px 0 0 var(--hit-bg);
+}
+.guide-body [data-hit="current"] {
+  outline: 2px solid var(--border-focus);
+  outline-offset: -2px;
+  background: color-mix(in srgb, var(--hit-bg) 16%, transparent);
+}
+.guide-mark {
+  background: var(--hit-bg);
+  color: var(--hit-fg);
+}
 /* The footer hints (in the menu footer): key and label pairs, clickable. */
 .guide-hint {
   font: inherit;
@@ -1786,30 +1903,63 @@ body.splitting .admin-main {
   cursor: default;
 }
 .guide-keys {
-  margin: 0 0 16px;
+  margin: 0 0 12px;
   border-collapse: collapse;
   width: 100%;
   max-width: 100ch;
 }
+.guide-keys th,
 .guide-keys td {
-  white-space: normal;
+  text-align: left;
   vertical-align: top;
+  font-weight: normal;
   padding: 3px 2ch 3px 1ch;
   border-bottom: 1px solid color-mix(in srgb, var(--sep) 55%, transparent);
-  color: var(--text);
-  line-height: 1.5;
 }
-.guide-keys tr:nth-child(even) td {
+.guide-keys thead th {
+  color: var(--dim);
+  border-bottom-color: var(--sep);
+}
+.guide-keys tbody th {
+  width: 28ch;
+}
+.guide-names tbody th {
+  color: var(--title);
+}
+.guide-keys tbody tr:nth-child(even) > * {
   background: color-mix(in srgb, var(--text) 4%, transparent);
 }
-.guide-keys td.help-keys {
-  width: 28ch;
-  white-space: normal;
-  font-weight: normal;
-  color: var(--text);
-}
-.guide-keys td.help-keys .gk-key {
+.guide-keys th .gk-key {
   margin-right: 0.4ch;
+}
+/* Narrow: the contents replace the text while they have the focus (Tab or the button). */
+@media (max-width: 760px) {
+  .dialog-guide {
+    width: 98vw;
+    height: 100%;
+  }
+  .guide-toggle {
+    display: inline-block;
+  }
+  .guide-toc {
+    display: none;
+  }
+  .guide-cols.show-toc .guide-toc {
+    display: flex;
+    width: 100%;
+  }
+  .guide-cols.show-toc .guide-body {
+    display: none;
+  }
+  .guide-top {
+    flex-wrap: wrap;
+  }
+  .guide-body {
+    padding: 6px 1ch 24px;
+  }
+  .guide-keys tbody th {
+    width: 38%;
+  }
 }
 /* The bundled K9w Mono is a Latin subset without Vietnamese letters: use one system
    monospace font for the whole text rather than mixing two per word. */

@@ -1,0 +1,1091 @@
+// The user guide in English. Same sections, blocks and keys as vi.ts (content.test.ts checks it).
+// `x` renders as a key or command, [[id]] as a link to that section.
+import type { Section } from "./content";
+
+export const en: Section[] = [
+  {
+    id: "start",
+    title: "Getting started",
+    summary: "k9w is k9s in a browser tab: your clusters, driven by the keyboard.",
+    blocks: [
+      { h: "The screen, from top to bottom" },
+      {
+        table: [
+          ["Header", "Cluster, user, version, the keys of this view, CPU and memory, cluster health"],
+          ["Frame", "The current view; its title gives resource, namespace and row count: `Pods(default)[12]`"],
+          ["Breadcrumbs", "Where you are, e.g. `<deployments> <pods>`; click one to go back"],
+          ["Status line", "Messages, errors and the connection state"],
+        ],
+      },
+      { h: "Your first minute" },
+      {
+        keys: [
+          [":pods", "Open the pod list (type `:` then `pods`, then `Enter`)"],
+          ["j k", "Move the cursor down and up"],
+          ["Enter", "Open the row under the cursor"],
+          ["Esc", "Go back one level"],
+          ["?", "The keys of the view you are in"],
+          [":guide", "This guide"],
+        ],
+      },
+      { tip: "Lost? Press `?`: it always matches the view you are in. In this guide, `/` searches." },
+    ],
+    children: [
+      {
+        id: "tasks",
+        title: "Common tasks",
+        summary: "A view is a list of one kind of object: open it with `:`, move to a row, press one letter.",
+        blocks: [
+          {
+            keys: [
+              [":pods all", "Every pod you may see, in all namespaces"],
+              ["/ crash", "Keep the rows that mention `crash`"],
+              ["d", "Why is it failing? Describe the row, with its events"],
+              ["l p", "Its logs, or the logs of the instance that crashed"],
+              ["s", "A shell in the pod"],
+              ["shift-x", "What belongs to it ([[related]])"],
+              ["shift-j", "Who owns it: pod, ReplicaSet, Deployment"],
+              ["!", "Is the cluster healthy? ([[health]])"],
+              [":can-i", "What am I allowed to do here?"],
+              ["shift-b", "Keep this view as a bookmark"],
+              ["a", "Ask the assistant, when it is on ([[assistant]])"],
+            ],
+          },
+          { h: "Coming from k9s?" },
+          {
+            list: [
+              "`w` shows wide columns, not `ctrl-w` (browsers close the tab with it).",
+              "`ctrl-a` marks every row shown.",
+              "`ctrl-shift-x` closes a shell, and `:q` does not quit.",
+              "`:ctx` switches between the clusters your administrator added.",
+              "`shift-f` makes a link, not a local port.",
+            ],
+          },
+        ],
+      },
+      {
+        id: "account",
+        title: "Signing in",
+        summary: "A user name, a password and a second factor: an authenticator code or a passkey.",
+        blocks: [
+          { h: "How to set up a new account" },
+          {
+            steps: [
+              "Open the enrollment link your administrator sent you. It works once, for 72 hours.",
+              "Choose your password: at least 12 characters, not common or simple, without your user name.",
+              "Set up the second factor: an authenticator app, or a passkey (fingerprint, face, screen lock, security key).",
+              "Save the recovery codes: each signs you in once if you lose the phone or the key.",
+            ],
+          },
+          { warn: "A link that says it was already used, though you did not use it: tell your administrator." },
+          {
+            keys: [
+              [":logout", "Sign out of this session (also the `logout` button in the header)"],
+              [":logout-all", "Sign out everywhere; also deletes your stored assistant conversations"],
+              [":passwd", "Change your password; every session ends"],
+              [":passkeys", "My passkeys ([[security]])"],
+              [":sessions", "Where you are signed in"],
+            ],
+          },
+          { text: "k9w acts as you towards Kubernetes: you see and change only what your RBAC allows. A 403 means Kubernetes refused. A password reset sends you a new link. In dev mode there is no sign-in: k9w uses the server's kubeconfig." },
+        ],
+      },
+      {
+        id: "security",
+        title: "Passkeys, sessions and lockout",
+        summary: "How long you stay signed in, when k9w asks again, and what to do when it makes you wait.",
+        blocks: [
+          { h: "Sessions" },
+          {
+            list: [
+              "A session ends after 30 minutes without activity and after 12 hours at most (an administrator can change the idle time).",
+              "The header counts down and warns 10 minutes before; after signing in you return to the same page.",
+              "In `:sessions`, `j` `k` choose a session and `d` or `ctrl-d` ends it.",
+            ],
+          },
+          { h: "Two-factor again (step-up)" },
+          { text: "A change, a shell, a Secret reveal or a port forward needs a code or passkey from the last 15 minutes; account and administration changes, 5 minutes. A \"Verify it's you\" dialog asks, then runs the action." },
+          { h: "Passkeys" },
+          {
+            keys: [
+              ["a", "In `:passkeys`: add one (name it after the device); at most 10"],
+              ["r", "Rename"],
+              ["d ctrl-d", "Delete; your other sessions end"],
+            ],
+          },
+          {
+            list: [
+              "A passkey must verify you (PIN, fingerprint or face) to be added or to confirm an action.",
+              "It needs HTTPS at a host name, or `localhost`, and works only at the name it was made for. At an IP address use the authenticator app.",
+              "A passkey whose use counter goes backwards may be copied: it is disabled and your sessions end.",
+              "An account that started with a passkey cannot add an authenticator app later. You cannot delete your only second factor.",
+            ],
+          },
+          { tip: "Add a second passkey or keep the app: a recovery code signs you in but cannot confirm changes." },
+          { h: "Locked out" },
+          {
+            list: [
+              "Wrong passwords or codes make you wait: 1 minute after the third, 5 after the fourth, then 30. Signing in ends the wait.",
+              "The wait is per account and address, so guessing from elsewhere does not lock you out.",
+              "A browser you signed in with both steps is remembered for 90 days, also while your account is under attack.",
+              "After signing in you are told how many attempts failed. An administrator clears waits with `u` ([[users]]).",
+            ],
+          },
+          { tip: "Lost the second factor and the recovery codes? Ask for a two-factor reset." },
+        ],
+      },
+    ],
+  },
+  {
+    id: "move",
+    title: "Moving around",
+    summary: "The keys that work in every view.",
+    blocks: [
+      {
+        keys: [
+          ["j ↓ / k ↑", "Down / up"],
+          ["g Home / G End", "Top / bottom"],
+          ["ctrl-f pgdn / ctrl-b pgup", "Page down / up"],
+          ["Enter", "Drill down or open"],
+          ["Esc", "Close what is on top, else go back one level"],
+          [":", "Command bar ([[commands]])"],
+          ["/", "Filter or search"],
+          ["?", "Help for this view"],
+        ],
+      },
+      { h: "What Esc closes, in order" },
+      {
+        steps: [
+          "The help, a dialog, the command bar or the filter box.",
+          "An active filter or search, then the marked rows.",
+          "One level of the breadcrumbs.",
+        ],
+      },
+      { text: "A view opened with `:`, a namespace key `0`-`9` or a typed URL starts a new stack, as in k9s: `Esc` has nowhere to go, but the browser's Back button works. The mouse works too: click selects, double-click opens, the wheel moves the cursor." },
+      { tip: "Keys do not fire while you type in a field, the terminal or the YAML editor. `Esc` leaves the field." },
+      { tip: "Keys typed while a dialog is still loading are kept for it: text and the first `Enter` go into its field, `Esc` cancels." },
+    ],
+    children: [
+      {
+        id: "commands",
+        title: "The command bar",
+        summary: "Press `:`, type, press `Enter`. `Tab` or `→` accepts the grey suggestion, `↑` `↓` cycle.",
+        blocks: [
+          { h: "Resources and views" },
+          {
+            keys: [
+              [":<resource>", "Open a list: `:pods`, `:svc`, `:deploy`, `:no`, `:cm`, any custom resource"],
+              [":<resource> <ns>", "In namespace `<ns>`; `all` or `-A` for every namespace"],
+              [":ns", "The namespaces list"],
+              [":ns <name>", "Switch namespace, same resource"],
+              [":ctx", "Cluster picker ([[multicluster]])"],
+              [":ctx <id>", "Switch to that cluster"],
+              [":helm", "Helm releases ([[helm]])"],
+              [":pf", "Your port forwards ([[portforward]])"],
+              [":pulses [ns|all]", "Dashboard of the cluster ([[health]])"],
+              [":bm", "Your bookmarks ([[filters]])"],
+              [":rbac", "ClusterRoles; `:rbac <clusterrole>` or `:rbac <ns>/<role>` shows its rules"],
+              [":xray <res> [ns|all]", "XRay tree of pods, workloads, jobs, cronjobs or services"],
+              [":can-i [ns]", "What you may do ([[related]])"],
+            ],
+          },
+          { h: "App and account" },
+          {
+            keys: [
+              [":theme", "Theme picker ([[themes]])"],
+              [":help", "Help overlay"],
+              [":guide", "This guide"],
+              [":about", "Version, license and repository"],
+              [":logout", "Sign out; `:logout-all` signs out everywhere"],
+              [":sessions", "Where you are signed in"],
+              [":passwd", "Change your password"],
+              [":passkeys", "My passkeys"],
+              [":ai", "The assistant, full screen (when it is on)"],
+              [":aikeys", "My API keys for the assistant"],
+              [":q", "Only says to close the tab"],
+            ],
+          },
+          { h: "Administration" },
+          {
+            keys: [
+              [":admin", "Admin console ([[admin]]); `:admin <section>` opens one section"],
+              [":users", "Users"],
+              [":audit", "Audit log"],
+              [":settings", "Security"],
+              [":aiadmin", "AI"],
+              [":stats", "Statistics"],
+              [":backup", "Backup"],
+            ],
+          },
+          { text: "A resource can be typed as its plural (`deployments`), kind (`deployment`), short name (`deploy`) or `resource.group` when two groups share a name." },
+          { tip: "The address bar follows the view, so you can bookmark it or send it to a colleague." },
+        ],
+      },
+      {
+        id: "multicluster",
+        title: "Several clusters",
+        summary: "`:ctx` is the k9s contexts view, for the clusters your administrator added.",
+        blocks: [
+          { h: "How to switch" },
+          {
+            steps: [
+              "Press `:` and type `ctx`, or click the cluster name in the header.",
+              "Move with `j` `k`; `/` filters. Each row shows status and version.",
+              "Press `Enter` to switch, `Esc` to close. `:ctx prod` switches straight away.",
+            ],
+          },
+          {
+            list: [
+              "The cluster is part of the address (`/c/<id>/...`): each tab can show another, and bookmarks keep it.",
+              "A short label and a colour in the header, if your administrator set them, tell production from a lab.",
+              "Your role can differ between clusters and namespaces; a cluster you are not given is not listed.",
+            ],
+          },
+        ],
+      },
+      {
+        id: "health",
+        title: "Pulses and cluster health",
+        summary: "A dashboard of every kind, and a one-line diagnostic in the header.",
+        blocks: [
+          { h: "Pulses" },
+          {
+            keys: [
+              [":pulses", "One tile per kind with healthy and unhealthy counts, plus CPU and memory"],
+              ["n", "Choose the namespace (`:pulses <ns>` also works)"],
+              ["0-9", "Open the list of that tile"],
+              ["Tab", "Next tile; arrows move too"],
+              ["Enter", "Open the selected tile"],
+              ["Esc", "Back"],
+            ],
+          },
+          { h: "Cluster diagnostic" },
+          { text: "The header shows `● Healthy`, or `▲` with what is wrong: nodes, failing pods, warning events of the last 15 minutes, the API server and metrics-server. It reads with your permissions, so a part you may not read says \"no access\"." },
+          {
+            keys: [
+              ["!", "Open the details (or click the line)"],
+              ["j k", "Move through the findings, worst first"],
+              ["Tab", "Switch between the summary and the findings"],
+              ["Enter", "Open the object"],
+              ["a", "Ask the assistant about the findings"],
+              ["r", "Read again"],
+              ["Esc", "Close"],
+            ],
+          },
+          { tip: "On a narrow window the diagnostic line hides with the charts; `!` still works." },
+        ],
+      },
+    ],
+  },
+  {
+    id: "lists",
+    title: "Resource lists",
+    summary: "Sort, inspect and act on rows.",
+    blocks: [
+      {
+        keys: [
+          ["/", "Filter rows ([[filters]])"],
+          ["shift-n shift-a shift-s shift-r shift-t", "Sort by Name, Age, Status, Ready, Restarts; again reverses"],
+          ["shift-c shift-m", "Pods and nodes: sort by CPU or memory (needs metrics-server)"],
+          ["w", "Wide columns"],
+          ["d / y", "Describe / YAML ([[text]])"],
+          ["l p", "Logs, previous logs (pods and containers)"],
+          ["shift-l", "Logs of all containers of a pod"],
+          ["s", "Shell into a pod or container"],
+          ["shift-f", "Port forward a pod, container or Service"],
+          ["shift-j", "Jump to the owner of the row"],
+          ["shift-x", "XRay of a pod, workload or service"],
+          ["shift-b", "Bookmark this list"],
+          ["space", "Mark the row ([[bulk]])"],
+          ["e ctrl-d", "Edit, delete (when you may write)"],
+          ["0-9", "Namespace shortcuts"],
+          ["!", "Cluster diagnostic"],
+          ["a", "The assistant"],
+        ],
+      },
+      { h: "Namespace shortcuts" },
+      { text: "`0` is all namespaces, `1` is `default`, `2`-`9` are the ones you visited most recently in this browser. The header lists them." },
+      { h: "What you see" },
+      {
+        list: [
+          "Events are newest first, with a COUNT column.",
+          "A narrow screen keeps NAME, STATUS, READY and what fits; `w` shows every column.",
+          "`[stale 12s]` means the cluster is not answering: dimmed rows, retried by itself.",
+          "`[RO]` in the header means your role only reads; write and shell keys are not hinted.",
+          "Hidden or direction-changing characters are drawn as a mark such as `‹U+202E›`.",
+          "Volumes show `USED` and `%USED` when your administrator turned on volume statistics; `n/a` when nothing reports them (other clusters always).",
+        ],
+      },
+    ],
+    children: [
+      {
+        id: "filters",
+        title: "Filter, sort and bookmark",
+        summary: "Press `/` and type; the filter and the sort order stay in the address.",
+        blocks: [
+          {
+            keys: [
+              ["/web", "Rows that contain `web` (case ignored)"],
+              ["/!web", "Rows that do not"],
+              ["/^(web|db)", "Regular expression: used when the text has `^ $ * + ? | ( ) [ ] { }` or `\\`"],
+              ["/-r web.1", "Force a regular expression"],
+              ["/-l app=web,tier!=db", "Labels, filtered by the server (also `in (..)`, `notin (..)`, `k`, `!k`)"],
+              ["/-f wb7", "Fuzzy match on the name; matched letters are marked"],
+              ["Esc", "Clear the filter"],
+            ],
+          },
+          {
+            list: [
+              "A label filter applies when you finish typing (`Enter` or click outside); it works on Kubernetes resources only.",
+              "A wrong or unsupported expression (back-references, lookaround, over 200 characters) is explained and matched as plain text.",
+              "Rows without a CPU or memory figure sort last.",
+            ],
+          },
+          { h: "Bookmarks" },
+          {
+            keys: [
+              ["shift-b", "Name and keep this view: cluster, resource, namespace, filter, order"],
+              [":bm", "List the bookmarks"],
+              ["Enter", "Open one"],
+              ["r", "Rename"],
+              ["ctrl-d", "Delete"],
+            ],
+          },
+          { tip: "Bookmarks stay in this browser, one list per account, at most 100." },
+        ],
+      },
+      {
+        id: "bulk",
+        title: "Mark rows and act on many",
+        summary: "Mark rows as in k9s, then one write key acts on all of them.",
+        blocks: [
+          {
+            keys: [
+              ["space", "Mark or unmark the row"],
+              ["ctrl-space", "Mark from the last marked row to the cursor"],
+              ["ctrl-a", "Mark every row shown (with a filter, those that match)"],
+              ["ctrl-\\", "Clear the marks (`Esc` too, once no filter is set)"],
+              ["ctrl-click shift-click", "Mouse: a row, or a range"],
+              ["ctrl-d", "Delete all marked"],
+              ["ctrl-k s r", "Kill pods, scale, restart all marked"],
+              ["c u", "Nodes: cordon, uncordon all marked"],
+            ],
+          },
+          { h: "How to delete many objects" },
+          {
+            steps: [
+              "Filter the list, then mark with `space` or `ctrl-a`; the title counts the marks.",
+              "Press `ctrl-d`. The dialog lists the objects and namespaces, and how many the filter hides.",
+              "Choose the propagation and type the number of objects.",
+              "Watch each result; `<Stop>`, `Esc` or a click outside stops before the next one.",
+            ],
+          },
+          { h: "Delete propagation" },
+          {
+            table: [
+              ["Background", "Default: the object goes at once, its dependents after it"],
+              ["Foreground", "Dependents first, the object last"],
+              ["Orphan", "The dependents keep running"],
+            ],
+          },
+          {
+            list: [
+              "Delete and kill ask for the typed number; others ask for more than 5 objects, or a system or protected namespace.",
+              "Each object is checked and audited by itself. A refusal does not stop the rest; a refused two-factor check or an ended session does.",
+              "`e` `d` `y` `l` still act on the cursor row. Drain, set image, trigger and suspend take one object only.",
+            ],
+          },
+        ],
+      },
+      {
+        id: "related",
+        title: "Related objects and rights",
+        summary: "Drill down, go to the owner, see the tree, and check what you may do.",
+        blocks: [
+          { h: "What Enter opens" },
+          {
+            table: [
+              ["Pods", "The containers of the pod"],
+              ["Containers", "The logs of that container"],
+              ["Namespaces", "The pods of that namespace"],
+              ["Services", "The pods the service selects"],
+              ["Nodes", "The pods on the node"],
+              ["Deployments, StatefulSets, DaemonSets, ReplicaSets, Jobs", "Their pods"],
+              ["CronJobs", "The Jobs it controls"],
+              ["CustomResourceDefinitions", "The objects it defines"],
+              ["Roles, ClusterRoles", "Their rules (`d` and `y` still work)"],
+              ["Anything else", "Describe"],
+            ],
+          },
+          { h: "Owner and XRay" },
+          {
+            keys: [
+              ["shift-j", "The owner's list, cursor on the owner"],
+              ["shift-x", "XRay tree; or `:xray <resource> [namespace|all]`, e.g. `:xray deploy`"],
+              ["Enter", "In XRay: containers, logs or describe"],
+              ["d y l p s", "Act on the line"],
+              ["/", "Filter the tree"],
+            ],
+          },
+          { text: "The tree goes from a workload to ReplicaSets or Jobs, pods, containers, and names the ServiceAccount, ConfigMaps, Secrets and claims of each pod. It is read-only, with your permissions; protected namespaces are left out." },
+          { h: "Rules and can-i" },
+          {
+            keys: [
+              [":rbac", "Roles and their rules: ✓ allowed, × not"],
+              ["r", "On a RoleBinding or ClusterRoleBinding: the role it points to"],
+              [":can-i [ns]", "Your rights in a namespace, as the same table (also `:cani`)"],
+              [":can-i <verb> <resource>", "One check, answered yes or no, e.g. `:can-i delete deploy -n team`"],
+            ],
+          },
+          { tip: "Members of `k9w:admin` and `k9w:app-admin` add `--as <user>` to check another account; the check is audited." },
+        ],
+      },
+    ],
+  },
+  {
+    id: "text",
+    title: "Describe and YAML",
+    summary: "Read one object: its description with events, or its YAML.",
+    blocks: [
+      {
+        keys: [
+          ["d / y", "Describe / YAML, from a list"],
+          ["/", "Search; matches highlight as you type"],
+          ["n / shift-n", "Next / previous match"],
+          ["w", "Toggle line wrap"],
+          ["h ← / l →", "Scroll sideways"],
+          ["e", "Edit the object ([[editor]])"],
+          ["x", "Decode a Secret (when reveal is on)"],
+          ["a", "Ask the assistant about it"],
+          ["Esc", "Clear the search, else go back"],
+        ],
+      },
+      {
+        list: [
+          "Secret values show as `********`. Decoded values hide again after 60 seconds without input or when you switch tabs.",
+          "Describe is made by k9w, so it differs from `kubectl describe` here and there.",
+          "An object deleted while you read it is marked `[deleted]`.",
+        ],
+      },
+    ],
+  },
+  {
+    id: "logsshell",
+    title: "Logs and shell",
+    summary: "Read what containers print, open a terminal in one, or reach its ports.",
+    blocks: [{ text: "All three act as you, so your RBAC decides, and each is audited: [[logs]], [[shell]], [[portforward]]." }],
+    children: [
+      {
+        id: "logs",
+        title: "Logs",
+        summary: "`l` follows the logs of a pod, a container or a whole workload.",
+        blocks: [
+          {
+            keys: [
+              ["l", "Follow the logs (pod, container, workload, Service)"],
+              ["p", "Previous instance of a container"],
+              ["shift-l", "All containers of a pod, init containers included"],
+              ["1-9", "In the container picker: choose; the last entry is all"],
+            ],
+          },
+          { h: "Inside the log view" },
+          {
+            keys: [
+              ["0", "Last 200 lines, then follow (default)"],
+              ["1", "From the start"],
+              ["2 3 4 5 6", "The last 1m, 5m, 15m, 30m, 1h"],
+              ["s", "Autoscroll on / off"],
+              ["t", "Timestamps"],
+              ["w", "Line wrap"],
+              ["f", "Full screen"],
+              ["shift-l", "Column lock: keep the sideways position"],
+              ["p", "Many pods: show or hide the `pod/container` prefix"],
+              ["/", "Filter lines: text or regular expression, `!` inverts"],
+              ["m", "Insert a mark line with the time"],
+              ["c", "Copy the lines in view"],
+              ["ctrl-s", "Save them as a .log file"],
+              ["shift-c", "Clear the view"],
+              ["esc", "Leave full screen, clear the filter, or go back"],
+            ],
+          },
+          { text: "On a Deployment, StatefulSet, DaemonSet, ReplicaSet, Job or Service, `l` merges all its pods, each line with a coloured prefix. At most 20 containers are followed; new pods join and gone pods are marked." },
+          { tip: "Scroll up to read and autoscroll stops; `G` jumps to the end and follows again." },
+          { warn: "The view keeps 5,000 lines. After a lost connection, lines may repeat or be missing, and a mark says so." },
+        ],
+      },
+      {
+        id: "shell",
+        title: "Shell",
+        summary: "`s` on a pod or container opens a terminal (bash, else sh).",
+        blocks: [
+          {
+            keys: [
+              ["s", "Open the shell"],
+              ["ctrl-shift-x", "Close it and go back"],
+              ["exit / ctrl-d", "End it from inside"],
+            ],
+          },
+          {
+            list: [
+              "Every key goes to the container, `Esc` and `:` included, so vim and less work.",
+              "A shell opened from a link or reload asks first.",
+              "It closes after 15 minutes without input, after 4 hours at most, and soon after your access is removed.",
+              "At most 8 shells at once by default.",
+            ],
+          },
+          { warn: "The server needs `--feature-exec`. Closing sends Ctrl-C and end of input; a full-screen program may keep running." },
+        ],
+      },
+      {
+        id: "portforward",
+        title: "Port forwarding",
+        summary: "Reach a port of a pod through a link made by k9w (a browser cannot open a local port).",
+        blocks: [
+          { h: "How to open a web page of a pod" },
+          {
+            steps: [
+              "Press `shift-f` on a pod, container or Service.",
+              "Pick a port (or type one) and confirm with your second factor.",
+              "Use `<Open>` for a new tab or `<Copy>`. The link is shown only now.",
+            ],
+          },
+          { h: "How to reach a database (TCP)" },
+          {
+            steps: [
+              "Choose `Type: TCP` in the dialog.",
+              "On your computer run the command shown: `k9w port-forward --local-port 5432`.",
+              "Paste the link at the prompt (or `K9W_PF_LINK`, or `--link-file`; `--ca-file` trusts a private CA).",
+              "Point your client at `127.0.0.1`.",
+            ],
+          },
+          {
+            keys: [
+              ["shift-f", "New forward"],
+              [":pf", "Your forwards: pod, port, type, idle time, bytes, age"],
+              ["enter", "In `:pf`: show the link again (same tab only)"],
+              ["ctrl-d / Delete", "In `:pf`: stop it"],
+            ],
+          },
+          { h: "Limits" },
+          {
+            list: [
+              "Needs `--feature-port-forward` and `create` on `pods/portforward`.",
+              "5 forwards at a time; it ends after 15 idle minutes, 12 hours, sign-out, a new two-factor check, or lost access.",
+              "The link is HTTP and WebSocket only, sandboxed without cookies: apps with their own sign-in, or absolute paths such as `/static/app.js`, usually fail.",
+              "TCP: build the `k9w` program yourself (`go build ./cmd/k9w`; releases ship none yet); 16 connections per forward; a proxy with its own login blocks it.",
+            ],
+          },
+          { warn: "Treat the link like a password. With TCP, every program and user on your computer can use the local port." },
+        ],
+      },
+    ],
+  },
+  {
+    id: "writes",
+    title: "Changing things",
+    summary: "Edit, delete, scale and restart, when the server allows writes.",
+    blocks: [
+      {
+        keys: [
+          ["e", "Edit the YAML ([[editor]])"],
+          ["ctrl-d", "Delete; type the name, choose the propagation ([[bulk]])"],
+          ["ctrl-k", "Kill a pod (force delete)"],
+          ["s", "Scale (deployments, statefulsets, replicasets); on pods `s` is the shell"],
+          ["r", "Rollout restart (deployments, statefulsets, daemonsets)"],
+          ["x", "Decode a Secret (needs `--feature-secret-reveal`)"],
+          ["space", "Mark rows to act on many ([[bulk]])"],
+        ],
+      },
+      {
+        list: [
+          "k9w is read-only by default (`--read-only=false` turns writes on); Kubernetes RBAC still decides.",
+          "A change needs a two-factor check from the last 15 minutes ([[security]]).",
+          "With the viewer role the header says `[RO]` and `?` marks the keys as not allowed.",
+          "Protected namespaces can be changed by administrators only.",
+        ],
+      },
+      { tip: "In a dialog `Enter` confirms and `Esc` cancels. Delete stays disabled until the typed name matches." },
+    ],
+    children: [
+      {
+        id: "editor",
+        title: "The YAML editor",
+        summary: "A vim editor on the object: `i` to type, `Esc` back to normal mode.",
+        blocks: [
+          {
+            keys: [
+              [":w", "Apply and stay"],
+              [":wq", "Apply, then go back"],
+              [":q", "Go back; asks if there are unapplied changes"],
+              ["ctrl-s", "Apply, then go back (any mode)"],
+              ["u ctrl-r", "Undo, redo"],
+            ],
+          },
+          { warn: "Applying replaces the whole object, as `kubectl edit` does: a line you remove is removed. `Esc` never leaves." },
+          { h: "When the object changed meanwhile" },
+          {
+            table: [
+              ["<Reload>", "Take the new object and drop your edits"],
+              ["<Diff>", "Compare the object now with your text"],
+              ["<Keep editing>", "Stay; saving is refused until you reload"],
+            ],
+          },
+          { text: "Changes to status or bookkeeping alone do not count as a conflict, and there is no force." },
+          { h: "Unsaved changes" },
+          { text: "Leaving the editor, or the Security, Server or AI section of the admin console, with unsaved edits asks first, whichever way you leave: `<Save>` (`<Apply>`), `<Discard>` or `<Cancel>`. If saving fails you stay. Closing the tab shows the browser's own prompt." },
+          { tip: "A Secret opens with its real values and needs the reveal feature." },
+        ],
+      },
+      {
+        id: "operate",
+        title: "Nodes, rollouts and CronJobs",
+        summary: "Extra keys that appear only in the list they act on.",
+        blocks: [
+          {
+            keys: [
+              ["c", "Node: cordon (no new pods)"],
+              ["u", "Node: uncordon"],
+              ["r", "Node: drain"],
+              ["i", "Set images of a pod, workload or CronJob"],
+              ["h", "Rollout history (read only)"],
+              ["r", "In the history: roll back to that revision"],
+              ["t", "CronJob: run a Job now"],
+              ["s", "CronJob: suspend or resume"],
+            ],
+          },
+          { h: "How to drain a node" },
+          {
+            steps: [
+              "Press `r` on the node and set grace period, timeout, DaemonSets, emptyDir data, unmanaged pods.",
+              "Read the plan: pods to evict, pods that stay, pods that block.",
+              "Press `<Drain>`. The node is cordoned and pods are evicted one by one.",
+              "Uncordon with `u` when the work is done.",
+            ],
+          },
+          {
+            list: [
+              "A PodDisruptionBudget can hold a pod: k9w retries until the timeout and shows attempt and reason.",
+              "`<Stop>`, `Esc` or an uncordon stops the drain. One drain per node at a time.",
+              "Only `k9w:admin` may drain a node with pods of a protected namespace.",
+              "Rolling back shows the image changes first, as `kubectl rollout undo` would apply them; `Enter` shows a revision.",
+              "Set image has one field per container and init container.",
+            ],
+          },
+        ],
+      },
+      {
+        id: "helm",
+        title: "Helm releases",
+        summary: "`:helm` lists the latest revision of each release.",
+        blocks: [
+          {
+            keys: [
+              ["r", "History of the release"],
+              ["d", "Release notes"],
+              ["y", "Manifest (Secrets masked)"],
+              ["v", "Values; in values: yours or all (needs `--feature-secret-reveal`)"],
+              ["Enter", "Values, after a second `Enter`; in the history: that revision"],
+              ["ctrl-d", "Uninstall (type the name)"],
+            ],
+          },
+          { h: "How to roll back" },
+          { steps: ["Press `r` on the release.", "Move to the revision you want.", "Press `r` again and confirm."] },
+          { warn: "Values often hold passwords. Uninstall and rollback need writes turned on." },
+        ],
+      },
+      {
+        id: "assistant",
+        title: "The AI assistant",
+        summary: "Ask what is wrong: it reads the cluster as you, and never changes anything by itself.",
+        blocks: [
+          { h: "How to ask" },
+          {
+            steps: [
+              "Press `a` for a panel beside the view, or type `:ai` for full screen (when your administrator turned it on).",
+              "Check the top line: which provider gets the data, and whether the secret filter is on.",
+              "Check the context chip above the input: it is sent with your question; `x` drops it.",
+              "Ask, e.g. why a pod keeps restarting. On a new conversation `alt-1` to `alt-6` fill a suggestion.",
+            ],
+          },
+          { warn: "The secret filter is best effort. Do not paste secrets into a question." },
+          {
+            keys: [
+              ["enter", "Send (`shift-enter`: new line)"],
+              ["1-4", "Answer a question with an option (input empty)"],
+              ["y n", "Confirm or reject a proposal (input not focused)"],
+              ["f", "Force apply after a field conflict"],
+              ["ctrl-c", "Stop the answer; else empty the input, then close"],
+              ["m ctrl-o", "Choose the model"],
+              ["shift-tab", "Next model"],
+              ["z ctrl-e", "Panel or full screen"],
+              ["ctrl-l", "New conversation"],
+              ["esc", "Leave the input (never closes)"],
+              ["i", "Back to the input"],
+              ["tab", "Next pane: view, assistant"],
+              ["t", "Details of every read"],
+              ["q", "Quote the selected text"],
+              ["/", "Slash commands ([[aimore]])"],
+            ],
+          },
+          { h: "Proposals" },
+          {
+            list: [
+              "The card shows facts and a diff from the cluster; the assistant's own words are marked as not checked by k9w.",
+              "A \"caution\" line (system namespace, very large scale-up), a delete or a rollback make you type the name.",
+              "Confirming is a normal write. \"not allowed\" or \"blocked\" cards cannot be confirmed; a card expires after ten minutes.",
+            ],
+          },
+          { h: "What it refuses, for everyone" },
+          {
+            list: [
+              "Escalating privileges or widening access: roles, bindings, users, tokens, certificates, credentials, webhooks, privileged or host pods, node pinning, new Secret references, cloud identities, code of a workload with RBAC rights.",
+              "Looking for or exploiting vulnerabilities, and cluster-wide reads meant for it (all Secrets, every binding).",
+              "k9w blocks such proposals itself (\"blocked by policy\"). It still explains your own rights; ask your administrator to change access.",
+            ],
+          },
+        ],
+      },
+      {
+        id: "aimore",
+        title: "Assistant: commands and history",
+        summary: "Slash commands, mentions, quotes, memory and your own API key.",
+        blocks: [
+          {
+            keys: [
+              ["/help", "List the commands"],
+              ["/new", "New conversation"],
+              ["/history", "Reopen (`Enter`) or delete (`d`) one"],
+              ["/stop", "Stop the answer"],
+              ["/compact", "Summarise older turns now"],
+              ["/model [name]", "Choose the model"],
+              ["/ns <namespace|all>", "Keep the conversation to one namespace"],
+              ["/goal <text|clear>", "Pin a goal, sent with every question"],
+              ["/context [on|off]", "Show, drop or restore the context chip"],
+              ["/full /panel", "Change the size"],
+              ["/copy /export", "Copy the last answer, download as Markdown"],
+              ["/keys", "My API keys"],
+              ["/quit", "Close (also `/close`, `/q`)"],
+            ],
+          },
+          {
+            list: [
+              "Type `@` to mention up to 5 resources, e.g. `@deployment/w9s-test/web`; it reads them first.",
+              "Select text and press `Ask about this` (or `q`) to quote it, up to 3 quotes.",
+              "Click a read line to see tool, target, result and time; the data itself is not shown.",
+              "`context 9%` is how full the model's window is; `used` counts billed tokens. Near 75% older turns are summarised.",
+              "Conversations are stored encrypted, only you read them: 10 are kept, 7 days without use. Sign out everywhere deletes them.",
+              "In full screen the history is on the left (`Tab`, `j` `k`, `Enter`, `/`).",
+            ],
+          },
+          { h: "How to use your own key" },
+          { steps: ["Type `:aikeys` (when your administrator allows it).", "Paste the key in the masked field and press `Enter`.", "Pick a model marked `own`. The key is stored encrypted and never shown again."] },
+          { tip: "Drag the divider to resize the panel; double-click restores it." },
+        ],
+      },
+    ],
+  },
+  {
+    id: "admin",
+    title: "Admin console",
+    summary: "For members of `k9w:admin` and `k9w:app-admin`: `:admin` or the Admin button.",
+    blocks: [
+      {
+        keys: [
+          ["1", "Users ([[users]])"],
+          ["2", "Audit log ([[audit]])"],
+          ["3", "Security ([[server]])"],
+          ["4", "Server"],
+          ["5", "AI ([[ai]])"],
+          ["6", "Clusters ([[clusters]])"],
+          ["7", "Statistics ([[stats]])"],
+          ["8", "Backup ([[backup]])"],
+          ["Tab", "Sidebar or content"],
+          ["j k", "In the sidebar: pick; `Enter` opens"],
+          ["?", "Every key of the section"],
+        ],
+      },
+      { h: "The two admin groups" },
+      { text: "`k9w:app-admin` runs k9w and has no Kubernetes rights of its own (each cluster's access table gives those). `k9w:admin` can also do what could make someone a cluster administrator." },
+      { text: "A cluster administrator account is one in `k9w:admin`, or given `admin` or `editor` on all namespaces or `kube-system`, or a custom group. Only `k9w:admin` may:" },
+      {
+        list: [
+          "Create, change, delete, disable, unlock, sign out or reset such an account.",
+          "Add, change or remove an access row with those rights, or delete a cluster with edited rows of that kind.",
+          "Create a group, delete a group with such a row, or change the group allowlist.",
+          "Export, check and restore backups (status and run now stay for app admins).",
+        ],
+      },
+      { tip: "Inside a cluster, Security and Server are read-only (they are Helm values) and group tools need local mode." },
+    ],
+    children: [
+      {
+        id: "users",
+        title: "Users",
+        summary: "Accounts and groups; every change needs a two-factor check from the last 5 minutes.",
+        blocks: [
+          {
+            keys: [
+              ["a", "Add a user; shows an enrollment link once"],
+              ["e", "Edit groups"],
+              ["s", "Disable or enable"],
+              ["p", "New link for a new password"],
+              ["t", "Reset two-factor: app, passkeys, recovery codes"],
+              ["u", "Clear the sign-in waits (also `k9w user unlock`)"],
+              ["x", "Sign the user out everywhere"],
+              ["Ctrl-d", "Delete"],
+              ["v", "Tree or flat list"],
+              ["h l", "Fold, unfold a group"],
+              ["n", "New group"],
+              ["m", "Add members to the group"],
+              ["-", "Remove from the group"],
+              ["D", "Delete an empty custom group"],
+              ["/", "Filter"],
+            ],
+          },
+          { h: "How to add a person" },
+          {
+            steps: [
+              "Press `a`, type the name and tick the groups.",
+              "Send the link over a safe channel: it works once, for 72 hours, and you never learn the password.",
+              "Check that the right person used it.",
+            ],
+          },
+          { h: "How to add a group (local mode)" },
+          { steps: ["Press `n`.", "Name it (e.g. `team-a:dev`), pick view, edit, admin or cluster-admin, and the scope.", "k9w creates the RBAC binding; add people with `m`."] },
+          {
+            list: [
+              "The built-in groups (`k9w:viewer`, `k9w:editor`, `k9w:admin`, `k9w:app-admin`) cannot be deleted, a user keeps at least one group, and you cannot change your own account here.",
+              "A warning after a host name change: those users sign in with a code and add a passkey again.",
+              "`k9w user` on the server's host does the same from a shell.",
+            ],
+          },
+        ],
+      },
+      {
+        id: "audit",
+        title: "Audit log",
+        summary: "Who did what, newest first.",
+        blocks: [
+          {
+            keys: [
+              ["/", "Search"],
+              ["u c o", "Filter by user, action, outcome"],
+              ["x", "Clear the filters"],
+              ["Enter", "The whole event"],
+              ["m", "Older events"],
+            ],
+          },
+          {
+            list: [
+              "The first page refreshes every 5 seconds while at the top; the note above the table says what you see.",
+              "In a cluster with one replica and a volume it is the audit file; without, the last 5000 events in memory.",
+              "With several replicas it lists one replica's recent events. The full log is the pods' output or your `audit.webhook.url`.",
+            ],
+          },
+        ],
+      },
+      {
+        id: "server",
+        title: "Security and Server",
+        summary: "The server settings you can change from the web.",
+        blocks: [
+          {
+            keys: [
+              ["j k", "Pick a setting"],
+              ["Enter Space", "Edit or toggle"],
+              ["r", "Remove the web value"],
+              ["u", "Undo this row"],
+              ["s", "Save (k9w restarts)"],
+              ["d", "Discard"],
+              ["Shift-c", "Confirm network settings"],
+            ],
+          },
+          { warn: "After changing listen, external-url or trusted-proxies, press Confirm within 60 seconds or k9w rolls back. After external-url, sign in at the new address and confirm there." },
+          { text: "Each row shows its value and source (default, env, flag, web). Saving shows a summary and asks for two-factor." },
+        ],
+      },
+      {
+        id: "ai",
+        title: "AI",
+        summary: "`:aiadmin`: providers, models, shared keys, who may use the assistant, and limits.",
+        blocks: [
+          {
+            keys: [
+              ["a", "Add a provider"],
+              ["m", "Add a model"],
+              ["L A", "Load the provider's models, add all"],
+              ["c", "Check a model"],
+              ["Enter", "Edit the row"],
+              ["l u", "Limit for a group or a user (0 or empty: unlimited)"],
+              ["w W", "Set or delete a shared key (applied at once)"],
+              ["Ctrl-d", "Delete the row"],
+              ["s d", "Save, discard"],
+              ["r", "Back to the `--ai-config` file"],
+            ],
+          },
+          {
+            list: [
+              "Edits apply on save, without a restart; a saved configuration replaces the file.",
+              "Usage today is one count for all replicas. Set prices per model for cost estimates.",
+              "If it says the assistant is off, turn on `feature-ai` (Helm `ai.enabled`).",
+            ],
+          },
+          { warn: "Deleting a provider deletes its shared and personal keys when you save." },
+        ],
+      },
+      {
+        id: "clusters",
+        title: "Clusters",
+        summary: "`:admin clusters`: add clusters and decide who may use them.",
+        blocks: [
+          {
+            keys: [
+              ["a", "Add a cluster"],
+              ["e", "Edit"],
+              ["x", "Access table"],
+              ["t", "Test the connection"],
+              ["m", "Header label and colour"],
+              ["y", "RBAC YAML to apply there"],
+              ["Ctrl-d", "Delete (type the id)"],
+              ["r", "Read again"],
+              ["Enter", "Open the cluster"],
+            ],
+          },
+          { h: "How to add a cluster" },
+          {
+            steps: [
+              "Press `a`; give an id (it becomes `/c/<id>/`) and a name.",
+              "Paste a kubeconfig and pick a context, or give a token or client certificate with server URL and CA.",
+              "Press `Test`, then `Save` (or `Save anyway`).",
+              "Apply the RBAC YAML (`y`) on that cluster as its administrator.",
+              "Open the access table (`x`) and give users or groups a role and namespaces.",
+            ],
+          },
+          { h: "Access table" },
+          {
+            list: [
+              "Roles: `viewer`, `editor`, `admin`, on all namespaces or a list. A new row has `none` until you choose.",
+              "`k9w:admin` is admin everywhere unless its row is changed; `k9w:app-admin` has no Kubernetes rights of its own.",
+              "People not named do not see the cluster. `out of date` means: apply the manifest again, then `Applied`.",
+            ],
+          },
+          { warn: "A row on all namespaces includes `kube-system`. `insecure` is for throwaway clusters only." },
+          {
+            list: [
+              "The credentials must be able to `impersonate` k9w's user and the groups; credentials are never shown again.",
+              "`exec` and `auth-provider` plugins, file paths, `proxy-url`, URL paths, internal addresses (`SSRF protection`) and the cluster k9w runs in are refused.",
+              "Adding, editing and testing need two-factor; 5 tries a minute. A cluster going down or back is audited.",
+              "The `default` row (k9w's own) edits its kubeconfig with a 60-second confirm. `k9w cluster` does the same from a shell.",
+            ],
+          },
+        ],
+      },
+      {
+        id: "stats",
+        title: "Statistics",
+        summary: "`:stats`: charts of use: assistant, sign-ins and audited actions (UTC).",
+        blocks: [
+          {
+            keys: [
+              ["d w m", "24 hours, 7 days, 30 days"],
+              ["r", "Read again"],
+              ["j k", "Scroll"],
+              ["Esc", "Back"],
+            ],
+          },
+          { text: "Hover a bar for exact numbers. Cost is an estimate from the prices set on each model ([[ai]]). Only counts and names are kept, never messages or secrets, for 90 days; without a volume or cluster they are lost at restart." },
+        ],
+      },
+      {
+        id: "backup",
+        title: "Backup",
+        summary: "`:backup`: the whole state in one encrypted file. `k9w:admin` only.",
+        blocks: [
+          {
+            keys: [
+              ["e", "Export a backup"],
+              ["i", "Import and restore"],
+              ["n", "Back up to object storage now"],
+              ["j k", "Move along the bucket's backups"],
+              ["Enter", "Restore the one under the cursor"],
+              ["r", "Read the bucket again"],
+              ["Esc", "Close, back"],
+            ],
+          },
+          { h: "How to export" },
+          {
+            steps: [
+              "Press `e` and verify.",
+              "Type a passphrase twice: at least 16 characters, 6 of them different.",
+              "Choose whether to include AI conversations, and keep file and passphrase apart.",
+            ],
+          },
+          { h: "How to restore" },
+          {
+            steps: [
+              "Press `i`, pick the file, type its passphrase and read the preview (nothing is written yet).",
+              "Type the namespace (`restore` in local mode) and verify again.",
+              "Keep the safety backup that downloads first, until you checked the result.",
+              "Everyone is signed out; sign in again.",
+            ],
+          },
+          { warn: "A restore replaces everything and ends shells, logs and forwards. Restore only a file you trust. Without the passphrase a file cannot be opened." },
+          {
+            list: [
+              "Accounts and credentials come back as they were: revoke again what you had revoked since.",
+              "With another external URL, passkeys do not work: sign in with a code and add them again.",
+              "Conversations are restored only if included; otherwise the stored ones are deleted. Helm values are shown, not applied.",
+              "Files over 64 MiB need `k9w restore`.",
+            ],
+          },
+          { h: "Scheduled backups" },
+          { text: "With `backup.objectStorage.*` set, backups go to S3-compatible storage, encrypted to age public keys. To restore one you paste its secret key (`AGE-SECRET-KEY-1…`); it is not stored." },
+          { warn: "Keep the age secret keys outside the cluster, two in two places: without one no backup opens." },
+        ],
+      },
+    ],
+  },
+  {
+    id: "themes",
+    title: "Themes",
+    summary: "Dark and light themes, kept in this browser.",
+    blocks: [
+      {
+        keys: [
+          [":theme", "Picker: `j` `k` preview, `/` filter, `Enter` keep, `Esc` back"],
+          ["a", "In the picker: use it for Auto (dark or light)"],
+          [":theme dracula", "Set one directly"],
+          [":theme auto", "Follow the system setting (default)"],
+          [":theme auto dracula solarized-light", "Auto with your dark and light themes"],
+        ],
+      },
+    ],
+  },
+  {
+    id: "faq",
+    title: "Questions",
+    summary: "Short answers to what people ask first.",
+    blocks: [
+      { h: "I am new, where do I start?" },
+      { text: "[[tasks]], then press `?` on every screen." },
+      { h: "Why can't I sign in?" },
+      { text: "Wait as the screen says, or ask an administrator to clear it. Over plain `http://` Safari does not keep the sign-in: use HTTPS, Chrome or Firefox." },
+      { h: "Why can't I see a cluster or namespace?" },
+      { text: "The access table does not give it to you. Check with `:can-i` and ask your administrator." },
+      { h: "Why is a key missing from the header?" },
+      { text: "The server turned it off, your role is `[RO]`, or the resource does not support it. `?` says which." },
+      { h: "Why does Esc say there is nothing to go back to?" },
+      { text: "The view started a new stack. Use the browser's Back button or `:`." },
+      { h: "How do I quit?" },
+      { text: "Close the tab. `:logout` ends your session." },
+      { h: "Does it matter that k9w runs several replicas?" },
+      { text: "Hardly: sign-ins, lockouts, forwards, statistics, limits and conversations are shared. Only an answer being written is lost if its replica stops." },
+      { h: "Why w and not ctrl-w?" },
+      { text: "Browsers use `ctrl-w` to close the tab." },
+      { h: "CPU and MEM say n/a?" },
+      { text: "No metrics-server, or you may not read node metrics." },
+      { h: "Which version is this?" },
+      { text: "`:about` shows version, license and repository; `s` there opens it." },
+    ],
+  },
+];

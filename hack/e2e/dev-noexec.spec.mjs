@@ -131,6 +131,85 @@ test("user guide: :guide, sections, language, and back and forth with the key he
   await expect(page.locator("#main-grid")).toBeFocused();
 });
 
+test("user guide contents: only the current section is expanded; jump, links and the way back", async () => {
+  await page.goto(`${BASE}/ns/${NS}/pods`);
+  await loaded(page);
+  const guide = page.locator(".dialog-guide");
+  const heading = guide.locator("#guide-h");
+  const children = guide.locator(".guide-toc-child");
+  const crumb = guide.locator(".guide-crumb");
+  await command(page, "guide");
+  await expect(heading).toHaveText("1. Getting started");
+  await expect(children).toHaveText([/Common tasks/, /Signing in/, /Passkeys, sessions and lockout/]);
+  await page.keyboard.press("5");
+  await expect(children).toHaveText([/Logs/, /Shell/, /Port forwarding/]);
+  await expect(guide.locator('.guide-toc-item[aria-expanded="true"]')).toHaveText(/Logs and shell/);
+  // The contents never scroll sideways: long titles wrap.
+  expect(await guide.locator(".guide-toc-scroll").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await children.filter({ hasText: "Port forwarding" }).click();
+  await expect(crumb).toContainText("5 Logs and shell");
+  await expect(crumb).toContainText("5.3 Port forwarding");
+  // f focuses a link in view, Enter follows it, Backspace comes back.
+  await page.keyboard.press("1");
+  await expect(heading).toHaveText("1. Getting started");
+  await page.keyboard.press("2");
+  await page.keyboard.press("f");
+  await expect(guide.locator(".guide-ref:focus")).toHaveText("2.1 The command bar");
+  await page.keyboard.press("Enter");
+  await expect(crumb).toContainText("2.1 The command bar");
+  await page.keyboard.press("Backspace");
+  await expect(crumb).not.toContainText("2.1");
+  await page.keyboard.press("Escape");
+  await expect(guide).toHaveCount(0);
+
+  // "?" then "g" opens the section of the view; a narrow window hides the contents behind a toggle.
+  await page.keyboard.press("?");
+  await page.keyboard.press("g");
+  await expect(heading).toHaveText("3. Resource lists");
+  const size = page.viewportSize();
+  await page.setViewportSize({ width: 600, height: 800 });
+  await expect(guide.locator(".guide-toc")).toBeHidden();
+  await guide.locator(".guide-toggle").click();
+  await expect(guide.locator(".guide-toc")).toBeVisible();
+  await guide.locator(".guide-toc-item", { hasText: "Themes" }).click();
+  await expect(guide.locator(".guide-toc")).toBeHidden();
+  await expect(heading).toHaveText("8. Themes");
+  await page.setViewportSize(size);
+  await page.keyboard.press("Escape");
+});
+
+test("user guide search: /, Enter, n and N, marks, Esc clears first", async () => {
+  await page.goto(`${BASE}/ns/${NS}/pods`);
+  await loaded(page);
+  const guide = page.locator(".dialog-guide");
+  const input = guide.locator(".guide-search input");
+  const count = guide.locator(".guide-count");
+  await command(page, "guide");
+  await expect(guide).toBeVisible();
+  await page.keyboard.press("/");
+  await expect(input).toBeFocused();
+  await page.keyboard.type("drain");
+  await expect(count).toHaveText(/^0\/\d+$/);
+  await page.keyboard.press("Enter");
+  await expect(count).toHaveText(/^1\/\d+$/);
+  await expect(guide.locator('[data-hit="current"]')).toBeInViewport();
+  await expect(guide.locator(".guide-mark").first()).toHaveText(/drain/i);
+  await page.keyboard.press("n");
+  await expect(count).toHaveText(/^2\/\d+$/);
+  await page.keyboard.press("N");
+  await expect(count).toHaveText(/^1\/\d+$/);
+  await page.keyboard.press("Escape"); // the search first
+  await expect(input).toHaveCount(0);
+  await expect(guide.locator(".guide-mark")).toHaveCount(0);
+  await expect(guide).toBeVisible();
+  await page.keyboard.press("/");
+  await page.keyboard.type("qqqqq");
+  await expect(count).toHaveText("no match");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape"); // then the guide
+  await expect(guide).toHaveCount(0);
+});
+
 test(":about opens, shows the repo link, Esc closes", async () => {
   await page.goto(`${BASE}/ns/${NS}/pods`);
   await loaded(page);

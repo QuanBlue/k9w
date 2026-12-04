@@ -4,7 +4,21 @@ k9w follows k9s conventions where a browser allows it. This page lists every key
 
 Inside the app, `?` opens a help overlay generated from the same key table the code uses, so it always matches the current view.
 
-`:guide` (or `g` in the help overlay) opens the user guide: a short task-oriented manual in English and Vietnamese (`web/src/guide/content.ts`). `j` `k` scroll, `h` `l` (or `[` `]`, `Tab`) change section, `1`-`9` jump to one of the nine sections (subsections such as 5.1 Logs follow in the same page and are listed under their section in the contents; click one to scroll to it), `Shift-l` (`L`) switches the language (kept in local storage as `k9w.guide.lang`; the first choice follows the browser language), `?` swaps to the key help, `Esc` or `q` closes. The guide is a separate chunk loaded on first use. On the first visit the status line points at it once (`k9w.guide.seen`).
+`:guide` (or `g` in the help overlay, which opens it at the section of the view you are in) opens the user guide: a task-oriented manual in English and Vietnamese (`web/src/guide/en.ts`, `vi.ts`). It has nine sections; the contents on the left show the subsections of the current one, and a line at the top says where you are and how far you have read. On a narrow screen the contents are behind `Tab` or the `☰` button. The guide is a separate chunk loaded on first use; the first visit points at it once in the status line (`k9w.guide.seen`).
+
+| Key | In the guide |
+|---|---|
+| `j` `k` `↓` `↑` `g` `G` `Ctrl-f` `Ctrl-b` | Scroll; in the contents, move |
+| `h` `l` `[` `]` | Previous, next section (in the contents: to the section, open the row) |
+| `Tab` | Contents ⇄ text |
+| `1`-`9` | Jump to a section |
+| `/` | Search titles and text in the current language (accents and case are ignored); `Enter` goes to the first match |
+| `n` `N` | Next, previous match |
+| `f` `Shift-f` | Focus the next, previous link in view; `Enter` follows it |
+| `Backspace` | Back to where the link was followed from |
+| `L` | Language (kept as `k9w.guide.lang`; the first choice follows the browser) |
+| `?` | Key help instead |
+| `Esc` | Clear the search, else close (`q` closes; so does a click outside) |
 
 ## Focus rule
 

@@ -191,6 +191,13 @@ export function App(props: AppProps): JSX.Element {
   const [prompt, setPrompt] = createSignal<":" | "/" | null>(null);
   const [helpOpen, setHelpOpen] = createSignal(false);
   const [guideOpen, setGuideOpen] = createSignal(false);
+  /** Set when the key help led to the guide: the view whose section it opens. */
+  const [guideFrom, setGuideFrom] = createSignal<{ title: string; ctxs: readonly string[] }>();
+  function helpToGuide() {
+    setGuideFrom({ title: active()?.helpTitle ?? "", ctxs: ctxs() });
+    setHelpOpen(false);
+    setGuideOpen(true);
+  }
   const [aboutOpen, setAboutOpen] = createSignal(false);
   const [pwOpen, setPwOpen] = createSignal(false);
   const [keysOpen, setKeysOpen] = createSignal(false);
@@ -833,8 +840,7 @@ export function App(props: AppProps): JSX.Element {
         focusView();
       } else if (e.key === "g" && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
-        setHelpOpen(false);
-        setGuideOpen(true);
+        helpToGuide();
       }
       return;
     }
@@ -1207,10 +1213,7 @@ export function App(props: AppProps): JSX.Element {
             hidden={active()?.hidden}
             denied={denied()}
             commands={{ ai: aiOn(), portForward: !!props.me.features.portForward, admin: isAdmin(props.me) }}
-            onGuide={() => {
-              setHelpOpen(false);
-              setGuideOpen(true);
-            }}
+            onGuide={helpToGuide}
             onClose={() => {
               setHelpOpen(false);
               focusView();
@@ -1252,11 +1255,14 @@ export function App(props: AppProps): JSX.Element {
         </Show>
         <Show when={guideOpen()}>
           <Guide
+            from={guideFrom()}
             onHelp={() => {
+              setGuideFrom(undefined);
               setGuideOpen(false);
               setHelpOpen(true);
             }}
             onClose={() => {
+              setGuideFrom(undefined);
               setGuideOpen(false);
               // Back to the terminal when a shell is open, else to the view.
               const term = document.querySelector<HTMLElement>(".term-host .xterm-helper-textarea");

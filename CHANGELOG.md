@@ -24,7 +24,10 @@ change flags, chart values or the API.
 
 - The user guide (`:guide`, English and Vietnamese) covers the current features by task, with new
   subsections for common tasks, clusters and health, filters, bulk actions, related objects and
-  rights, and the YAML editor.
+  rights, and the YAML editor. The guide window is redesigned for reading and finding: a contents tree
+  that opens the current section only, summaries with how-to steps and key tables, search (`/`, `n`,
+  `N`), links between sections (`f`, `Enter`, `Backspace`), a position line and progress bar, a narrow
+  layout, and `?` then `g` opens the section of the view you are in.
 
 ### Security: k9w:app-admin cannot take over a cluster administrator
 

@@ -3,7 +3,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
-import { atList, ADMIN_SECTIONS, api, BASE, command, COOKIE, editUserRecord, exerciseSplitter, expectClean, expectTabKeepsSection, filter, headers, kubectl, loaded, names, nextTotp, NS, PREFIX, row, rows, selectRow, shot, title, trackCsp, waitTerm, watch, xshot } from "./lib.mjs";
+import { atList, ADMIN_SECTIONS, api, BASE, choose, command, expectOptions, COOKIE, editUserRecord, exerciseSplitter, expectClean, expectTabKeepsSection, filter, headers, kubectl, loaded, names, nextTotp, NS, PREFIX, row, rows, selectRow, shot, title, trackCsp, waitTerm, watch, xshot } from "./lib.mjs";
 import { applyNavFixtures, NAV, NAV_SECRET } from "./nav-fixtures.mjs";
 
 test.describe.configure({ mode: "serial" });
@@ -979,10 +979,10 @@ test("admin console: the audit log lists earlier events newest first; search and
   await expect.poll(async () => (await cells()).some((r) => col(r, "ACTION") === "login")).toBe(true);
 
   // The outcome picker: the wrong password of the second test is a failure.
-  await page.getByLabel("Filter by outcome").selectOption("failure");
+  await choose(page.getByRole("combobox", { name: "Filter by outcome" }), "failure");
   await expect.poll(async () => (await cells()).length).toBeGreaterThan(0);
   await expect.poll(async () => (await cells()).every((r) => col(r, "OUTCOME") === "failure")).toBe(true);
-  await page.getByLabel("Filter by outcome").selectOption("");
+  await choose(page.getByRole("combobox", { name: "Filter by outcome" }), "");
   await expect.poll(async () => (await cells()).some((r) => col(r, "OUTCOME") === "success")).toBe(true);
 
   // Enter opens the event's details.
@@ -1580,10 +1580,9 @@ test("admin: the Users and Audit keys (no toolbar): New user, New group, Add mem
   await expect(dialog()).toContainText("Audit event");
   await shot(page, "admin-actions-audit-dialog");
   await dialog().getByRole("button", { name: "<Close>" }).click();
-  await page.locator(".audit-pick select").nth(2).selectOption("success");
-  await expect(page.locator(".audit-pick select").nth(2)).toHaveValue("success");
+  await choose(page.getByRole("combobox", { name: "Filter by outcome" }), "success");
   await page.keyboard.press("x");
-  await expect(page.locator(".audit-pick select").nth(2)).toHaveValue("");
+  await expect(page.getByRole("combobox", { name: "Filter by outcome" })).toHaveAttribute("data-value", "");
 
   await page.goto(`${BASE}/ns/${NS}/pods`);
   await expect(title(page)).toContainText("Pods(");
@@ -1739,8 +1738,10 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
   await page.fill("#cl-id", id);
   await page.fill("#cl-name", "Same kind");
   await page.fill("#cl-kc", kubeconfig);
-  await expect(page.locator("#cl-ctx")).toHaveValue(ctxName);
-  await expect(page.locator("#cl-ctx option")).toHaveText([`${ctxName} (current)`]);
+  await expect(page.locator("#cl-ctx")).toHaveAttribute("data-value", ctxName);
+  // Its list, drawn by the app: one context, the current one; Esc closes the list, not the dialog.
+  await expectOptions(page.locator("#cl-ctx"), [`${ctxName} (current)`]);
+  await expect(dialog()).toContainText("Add cluster");
   await expect(dialog()).toContainText("set who may use it with the access action (x) after adding it");
   await page.screenshot({ path: "/tmp/clusters-dialog.png" });
   await dialog().getByRole("button", { name: "<Test>" }).click();
@@ -1773,7 +1774,7 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
   await page.keyboard.press("x");
   await expect(dialog()).toContainText(`Access to ${id}`);
   await dialog().getByRole("button", { name: "<Add entry>" }).click();
-  await page.selectOption('[aria-label="row 1 subject"]', "group");
+  await choose(page.getByRole("combobox", { name: "row 1 subject" }), "group");
   await page.fill('[aria-label="row 1 name"]', "k9w:viewer");
   await dialog().getByRole("button", { name: "<Save>" }).click();
   await stepUpIfAsked(flash());
@@ -1903,7 +1904,7 @@ test("admin: a cluster's label and colour show in the header, in :ctx and in :ab
     await page.keyboard.press("m");
     await expect(dialog()).toContainText("Header label of default");
     await page.fill("#lk-label", label);
-    await page.selectOption("#lk-color", color);
+    await choose(page.locator("#lk-color"), color);
     await dialog().getByRole("button", { name: "<OK>" }).click();
     await stepUpIfAsked(flash().filter({ hasText: "header label of default saved" }));
     await expect(flash()).toContainText("header label of default saved");
@@ -1930,7 +1931,7 @@ test("admin: a cluster's label and colour show in the header, in :ctx and in :ab
   await expect(dialog()).toContainText("Add cluster");
   await page.fill("#cl-id", id);
   await page.fill("#cl-look-label", "STAGE");
-  await page.selectOption("#cl-look-color", "yellow");
+  await choose(page.locator("#cl-look-color"), "yellow");
   await dialog().getByText("token", { exact: true }).click();
   await page.fill("#cl-server", "https://10.255.255.1:6443");
   await page.fill("#cl-token", "x");
@@ -1943,7 +1944,7 @@ test("admin: a cluster's label and colour show in the header, in :ctx and in :ab
   await row(page, id).click();
   await page.keyboard.press("e");
   await expect(page.locator("#cl-look-label")).toHaveValue("STAGE");
-  await expect(page.locator("#cl-look-color")).toHaveValue("yellow");
+  await expect(page.locator("#cl-look-color")).toHaveAttribute("data-value", "yellow");
   await page.keyboard.press("Escape");
   await expect(dialog()).toHaveCount(0);
   await command(page, "ctx");

@@ -8,6 +8,7 @@ import { createEffect, createMemo, createRoot, createSignal, For, Index, on, onC
 import { ConfirmDialog, LeaveDialog } from "../../components/Dialogs";
 import { Banner, Frame } from "../../components/Frame";
 import { SaveBar } from "../../components/SaveBar";
+import { Select } from "../../components/Select";
 import type { Binding } from "../../keys";
 import { useEnv } from "../../views/env";
 import {
@@ -66,6 +67,8 @@ import { StoredConvs } from "./StoredConvs";
 import { checkPlan, createModelList, endpointChanged, loadedModels, modelsStatus, planList, sameBase, type ModelList } from "./models";
 import { createAiAdminStore, type AiAdminStore } from "./store";
 import "./admin.css";
+
+const EFFORT_OPTS = EFFORTS.map((ef) => ({ value: ef, label: ef === "" ? "none" : ef }));
 
 type Leave = { go: () => void };
 type Ask = { kind: "provider"; p: number } | { kind: "reset" } | { kind: "key"; id: string } | { kind: "metricsSecret" };
@@ -477,15 +480,14 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
                 />
               </Fld>
               <Fld label="authentication" path="metrics.authType">
-                <select id="aia-prom-auth" class="set-input" disabled={ro()} onChange={(e) => st.edit((f) => editMetrics(f, { authType: e.currentTarget.value }))}>
-                  <For each={PROM_AUTH}>
-                    {(a) => (
-                      <option value={a} selected={a === p().authType}>
-                        {PROM_AUTH_LABEL[a]}
-                      </option>
-                    )}
-                  </For>
-                </select>
+                <Select
+                  id="aia-prom-auth"
+                  class="set-input"
+                  disabled={ro()}
+                  value={p().authType}
+                  options={PROM_AUTH.map((a) => ({ value: a, label: PROM_AUTH_LABEL[a] }))}
+                  onChange={(v) => st.edit((f) => editMetrics(f, { authType: v }))}
+                />
               </Fld>
               <Show when={p().authType === "basic"}>
                 <Fld label="user name" path="metrics.username">
@@ -800,15 +802,14 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
                         />
                       </Fld>
                       <Fld label="type" cls="aia-f-type" path={`providers.${i}.type`}>
-                        <select class="set-input aia-type" aria-label="Provider type" disabled={ro()} onChange={(e) => st.edit((f) => editProvider(f, i, { type: e.currentTarget.value }))}>
-                          <For each={TYPES}>
-                            {(t) => (
-                              <option value={t} selected={t === p().type}>
-                                {typeLabel(t)}
-                              </option>
-                            )}
-                          </For>
-                        </select>
+                        <Select
+                          class="set-input aia-type"
+                          aria-label="Provider type"
+                          disabled={ro()}
+                          value={p().type}
+                          options={TYPES.map((t) => ({ value: t, label: typeLabel(t) }))}
+                          onChange={(v) => st.edit((f) => editProvider(f, i, { type: v }))}
+                        />
                       </Fld>
                       <div class="aia-end">
                         <span class={`aia-keystate aia-keystate-${keyOf(p().id) ?? "none"}`} title="Where the shared key comes from">
@@ -975,15 +976,7 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
                               />
                             </Fld>
                             <Fld label="effort" path={`providers.${i}.models.${j}.effort`}>
-                              <select class="set-input aia-effort" aria-label="Effort" disabled={ro()} onChange={(e) => st.edit((f) => editModel(f, i, j, { effort: e.currentTarget.value }))}>
-                                <For each={EFFORTS}>
-                                  {(ef) => (
-                                    <option value={ef} selected={ef === m().effort}>
-                                      {ef === "" ? "none" : ef}
-                                    </option>
-                                  )}
-                                </For>
-                              </select>
+                              <Select class="set-input aia-effort" aria-label="Effort" disabled={ro()} value={m().effort} options={EFFORT_OPTS} onChange={(v) => st.edit((f) => editModel(f, i, j, { effort: v }))} />
                             </Fld>
                             <Fld label="max tokens" path={`providers.${i}.models.${j}.maxTokens`}>
                               <input
@@ -1090,15 +1083,7 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
                         />
                       </Fld>
                       <Fld label="effort">
-                        <select class="set-input aia-effort" aria-label="New model effort" disabled={ro() || adding()} onChange={(e) => editDraft({ effort: e.currentTarget.value })}>
-                          <For each={EFFORTS}>
-                            {(ef) => (
-                              <option value={ef} selected={ef === draft().effort}>
-                                {ef === "" ? "none" : ef}
-                              </option>
-                            )}
-                          </For>
-                        </select>
+                        <Select class="set-input aia-effort" aria-label="New model effort" disabled={ro() || adding()} value={draft().effort} options={EFFORT_OPTS} onChange={(v) => editDraft({ effort: v })} />
                       </Fld>
                       <Fld label="max tokens">
                         <input
@@ -1301,9 +1286,15 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
             <h4 class="aia-sub">Per group</h4>
             <Index each={st.form().groupLimits}>{(_, i) => <LimitRow kind="groupLimits" i={i} />}</Index>
             <div class="aia-addrow">
-              <select id="aia-add-group" class="set-input" aria-label="Group to add" disabled={ro()} onChange={(e) => setGroupPick(e.currentTarget.value)}>
-                <For each={freeGroups(st.form(), groups())}>{(g) => <option value={g}>{g}</option>}</For>
-              </select>
+              <Select
+                id="aia-add-group"
+                class="set-input"
+                aria-label="Group to add"
+                disabled={ro()}
+                value={freeGroups(st.form(), groups()).includes(groupPick()) ? groupPick() : (freeGroups(st.form(), groups())[0] ?? "")}
+                options={freeGroups(st.form(), groups())}
+                onChange={setGroupPick}
+              />
               <button type="button" class="tool" disabled={ro() || freeGroups(st.form(), groups()).length === 0} title="Add a group limit (l)" onClick={addGroupRow}>
                 + group limit
               </button>

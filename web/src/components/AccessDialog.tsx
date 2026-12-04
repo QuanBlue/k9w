@@ -12,6 +12,7 @@ import { getNamespaces, listGroups, listUsers, type AccessEntry, type AccessRole
 import { ADMIN_GROUP, ADMIN_ROWS_ONLY, adminRows, allNamespacesRow, cleanTable, effective, grantsClusterAdmin, nameProblem, nsProblem, ROLE_NOTE, ROLES, tableProblem } from "../access";
 import { Modal, useDiscardGuard } from "./Dialogs";
 import { Hints } from "./MenuBox";
+import { Combobox, Select } from "./Select";
 
 interface Row {
   subject: "user" | "group";
@@ -30,6 +31,7 @@ const entries = (rows: readonly Row[]): AccessEntry[] =>
   cleanTable(
     rows.map((r) => ({ subject: r.subject, name: r.name, role: r.role as AccessRole, namespaces: r.draft.trim() ? [...r.namespaces, r.draft.trim()] : r.namespaces, none: r.none && !r.draft.trim() })),
   );
+const SUBJECTS = ["user", "group"];
 const isAdminRow = (r: Row) => r.subject === "group" && r.name.trim() === ADMIN_GROUP;
 
 const HINTS = [
@@ -116,15 +118,6 @@ export function AccessDialog(props: {
           <p class="cl-hint">
             Who may use this cluster, with which role. Nobody listed has no access: the cluster is hidden from them; a row with no namespaces ("none") gives nothing yet. {ADMIN_GROUP} is admin on all namespaces unless its row is lowered here. The roles are enforced by the cluster's own RBAC (see the RBAC YAML), so a change needs the manifest applied there.
           </p>
-          <datalist id="ac-users">
-            <For each={users()}>{(u) => <option value={u} />}</For>
-          </datalist>
-          <datalist id="ac-groups">
-            <For each={groups()}>{(g) => <option value={g} />}</For>
-          </datalist>
-          <datalist id="ac-spaces">
-            <For each={spaces()}>{(n) => <option value={n} />}</For>
-          </datalist>
           <div class="ac-table" role="table" aria-label="Access entries">
             <div class="ac-row ac-head" role="row">
               <span role="columnheader">Subject</span>
@@ -137,30 +130,24 @@ export function AccessDialog(props: {
               {(r, i) => (
                 // A fieldset disables every control of a read-only row at once.
                 <fieldset class="ac-row" role="row" disabled={fixed.has(r())} title={fixed.has(r()) ? ADMIN_ROWS_ONLY : undefined}>
-                  <select aria-label={`row ${i + 1} subject`} value={r().subject} disabled={r().role === "custom"} onChange={(e) => patch(i, { subject: e.currentTarget.value as Row["subject"] })}>
-                    <option value="user">user</option>
-                    <option value="group">group</option>
-                  </select>
-                  <input
+                  <Select aria-label={`row ${i + 1} subject`} value={r().subject} options={SUBJECTS} disabled={r().role === "custom"} onChange={(v) => patch(i, { subject: v as Row["subject"] })} />
+                  <Combobox
                     class="ac-name"
                     aria-label={`row ${i + 1} name`}
-                    list={r().subject === "user" ? "ac-users" : "ac-groups"}
-                    autocomplete="off"
-                    autocapitalize="off"
-                    spellcheck={false}
+                    options={r().subject === "user" ? users() : groups()}
                     placeholder={r().subject === "user" ? "username" : "group"}
                     aria-invalid={nameProblem(r().subject, r().name.trim()) !== ""}
                     value={r().name}
-                    onInput={(e) => patch(i, { name: e.currentTarget.value })}
+                    onInput={(v) => patch(i, { name: v })}
+                    onPick={(v) => patch(i, { name: v })}
                   />
-                  <select aria-label={`row ${i + 1} role`} title={ROLE_NOTE[r().role]} value={r().role} onChange={(e) => patch(i, { role: e.currentTarget.value as Row["role"] })}>
-                    <Show when={r().role === "custom"}>
-                      <option value="custom">custom</option>
-                    </Show>
-                    <Show when={r().role !== "custom"}>
-                      <For each={ROLES}>{(x) => <option value={x}>{x}</option>}</For>
-                    </Show>
-                  </select>
+                  <Select
+                    aria-label={`row ${i + 1} role`}
+                    title={ROLE_NOTE[r().role]}
+                    value={r().role}
+                    options={r().role === "custom" ? ["custom"] : ROLES}
+                    onChange={(v) => patch(i, { role: v as Row["role"] })}
+                  />
                   <div class="ac-ns" classList={{ "ac-ns-off": r().role === "custom" }}>
                     <Show when={r().namespaces.length === 0 && r().draft === ""}>
                       <Show when={r().role !== "custom"} fallback={<span class="ac-all">all</span>}>
@@ -187,18 +174,18 @@ export function AccessDialog(props: {
                       )}
                     </For>
                     <Show when={r().role !== "custom"}>
-                      <input
+                      <Combobox
                         class="ac-nsin"
                         aria-label={`row ${i + 1} add namespace`}
-                        list="ac-spaces"
-                        autocomplete="off"
-                        autocapitalize="off"
-                        spellcheck={false}
+                        options={spaces().filter((n) => !r().namespaces.includes(n))}
                         placeholder={r().namespaces.length === 0 ? (r().none ? "type to assign" : "type to limit") : "add"}
                         value={r().draft}
-                        onInput={(e) => {
-                          const v = e.currentTarget.value;
-                          // A pick from the list arrives as a whole value; a comma ends a name.
+                        onPick={(v) => {
+                          patch(i, { draft: v });
+                          commit(i);
+                        }}
+                        onInput={(v) => {
+                          // A comma ends a name.
                           if (v.endsWith(",")) {
                             patch(i, { draft: v.slice(0, -1) });
                             commit(i);

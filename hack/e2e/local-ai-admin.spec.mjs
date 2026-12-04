@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { acceptNotice, ask, fake, gotoList, idle, prom, ui } from "./ai-lib.mjs";
-import { adminFocus, ADMIN_SECTIONS, api, BASE, command, enroll, expectClean, expectTabKeepsSection, nextTotp, NS, serverLog, signIn, title, trackCsp, watch, xshot } from "./lib.mjs";
+import { adminFocus, ADMIN_SECTIONS, api, BASE, choose, command, enroll, expectClean, expectTabKeepsSection, nextTotp, NS, serverLog, signIn, title, trackCsp, watch, xshot } from "./lib.mjs";
 
 test.describe.configure({ mode: "serial" });
 
@@ -139,12 +139,12 @@ async function addProvider(s, p) {
   const el = s.page.locator(".aia-prov").nth(n);
   await el.locator(".aia-id").fill(p.id);
   await el.locator(".aia-label").fill(p.label);
-  await el.locator(".aia-type").selectOption(p.addType ?? p.type);
+  await choose(el.locator(".aia-type"), p.addType ?? p.type);
   if (p.baseURL) await el.locator(".aia-url").fill(p.baseURL);
   if (p.http) await el.locator("label.aia-flag", { hasText: "allow http" }).locator("input").check();
   // The model goes in through the add row: it is checked against the provider, then added.
   await addModel(el, p.model, p.modelLabel);
-  if (p.addType) await el.locator(".aia-type").selectOption(p.type);
+  if (p.addType) await choose(el.locator(".aia-type"), p.type);
 }
 
 /** Types a model in the add row of provider `el` and presses "check & add"; waits for its row. */
@@ -401,7 +401,7 @@ test("d: limits: a per-user limit of one request per minute refuses the second t
   const urow = page.locator(`.aia-lrow[data-name="${lim.u.name}"]`);
   await expect(urow).toBeVisible();
   await urow.locator(".aia-num").first().fill("1");
-  await page.locator("#aia-add-group").selectOption("k9w:viewer");
+  await choose(page.locator("#aia-add-group"), "k9w:viewer");
   await page.getByRole("button", { name: "+ group limit" }).click();
   const grow = page.locator('.aia-lrow[data-name="k9w:viewer"]');
   await grow.locator(".aia-num").nth(1).fill("200000");
@@ -500,7 +500,7 @@ test("g: an OpenAI compatible provider: the models load by themselves from the b
   const el = page.locator(".aia-prov").nth(n);
   await el.locator(".aia-id").fill("compat1");
   await el.locator(".aia-label").fill("Compat One");
-  await el.locator(".aia-type").selectOption("openai-compatible");
+  await choose(el.locator(".aia-type"), "openai-compatible");
   await expect(el.locator(".aia-models-state")).toContainText("enter the base URL");
   await el.locator("label.aia-flag", { hasText: "allow http" }).locator("input").check();
   await el.locator(".aia-url").fill(`${FAKE}/v1`);
@@ -553,7 +553,7 @@ test("g: an OpenAI compatible provider: the models load by themselves from the b
   await page.locator(".aia-add-provider").click();
   const el2 = page.locator(".aia-prov").nth(m);
   await el2.locator(".aia-id").fill("compat2");
-  await el2.locator(".aia-type").selectOption("openai-compatible");
+  await choose(el2.locator(".aia-type"), "openai-compatible");
   await el2.locator("label.aia-flag", { hasText: "allow http" }).locator("input").check();
   await el2.locator(".aia-url").fill(`${FAKE}/locked/v1`);
   await expect(el2.locator(".aia-models-state")).toContainText("the key was refused", { timeout: 10_000 });
@@ -580,7 +580,7 @@ test("g2: the add row: an unsaved provider loads its models; check & add adds a 
   const el = page.locator(".aia-prov").nth(n);
   await el.locator(".aia-id").fill("compat3");
   await el.locator(".aia-label").fill("Compat Three");
-  await el.locator(".aia-type").selectOption("openai-compatible");
+  await choose(el.locator(".aia-type"), "openai-compatible");
   await el.locator("label.aia-flag", { hasText: "allow http" }).locator("input").check();
   await el.locator(".aia-url").fill(`${FAKE}/v1/`); // a trailing slash works like none
   await expect(el.locator(".aia-models-state")).toHaveText("3 models", { timeout: 10_000 });
@@ -756,7 +756,7 @@ test("j: with no provider the Assistant is not offered (no button, no hint, no :
   await page.locator(".aia-add-provider").click();
   const el = page.locator(".aia-prov").first();
   await el.locator(".aia-id").fill("back1");
-  await el.locator(".aia-type").selectOption("openai-compatible");
+  await choose(el.locator(".aia-type"), "openai-compatible");
   await el.locator("label.aia-flag", { hasText: "allow http" }).locator("input").check();
   await el.locator(".aia-url").fill(`${FAKE}/v1`);
   await addModel(el, "fake-alpha");
@@ -799,7 +799,7 @@ test("k: a panel opened with no provider (a stale page) says so, with no endless
   await page.locator(".aia-add-provider").click();
   const el = page.locator(".aia-prov").first();
   await el.locator(".aia-id").fill("back2");
-  await el.locator(".aia-type").selectOption("openai-compatible");
+  await choose(el.locator(".aia-type"), "openai-compatible");
   await el.locator("label.aia-flag", { hasText: "allow http" }).locator("input").check();
   await el.locator(".aia-url").fill(`${FAKE}/v1`);
   await addModel(el, "fake-alpha");
@@ -885,14 +885,14 @@ test("m: metrics: the admin console shows the Prometheus of the file and tests i
   await page.locator("#aia-prom-insecure").check();
   await expect(page.locator(".aia-prom-tls")).toBeVisible();
   await page.locator("#aia-prom-insecure").uncheck();
-  await page.locator("#aia-prom-auth").selectOption("bearer");
+  await choose(page.locator("#aia-prom-auth"), "bearer");
   await url.fill(prom.url);
   await expect(page.locator("#aia-prom-secret")).toBeVisible();
   // A URL that is not http(s) disables the test and names the problem.
   await url.fill("ftp://prom");
   await expect(page.locator("#aia-prom-test")).toBeDisabled();
   await url.fill(prom.url);
-  await page.locator("#aia-prom-auth").selectOption("none");
+  await choose(page.locator("#aia-prom-auth"), "none");
   await expect(page.locator("#aia-prom-test")).toBeEnabled();
   await xshot(page, "ai-admin-metrics");
   // Leave the form as it was found: unchanged, and the keyboard out of the field (the next test types commands).

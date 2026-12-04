@@ -214,6 +214,31 @@ export const kubectlApply = (yaml) =>
   execFileSync("kubectl", ["apply", "-f", "-"], { input: yaml, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, KUBECONFIG: process.env.E2E_KUBECONFIG } });
 
 /** Screenshots asked for by the M3 review: /tmp/x-k9w-<name>.png. */
+/**
+ * Picks a value in one of the app's dropdowns (web/src/components/Select.tsx, which stands in for
+ * a <select>): a click opens its list, a click on the option takes it. `trigger` is the control
+ * (found by its id or label); its value is on data-value.
+ */
+export async function choose(trigger, value) {
+  await trigger.click();
+  await expect(trigger).toHaveAttribute("aria-expanded", "true");
+  const list = trigger.page().locator(`#${await trigger.getAttribute("aria-controls")}`);
+  await list.locator(`[role=option][data-value=${JSON.stringify(value)}]`).click();
+  await expect(trigger).toHaveAttribute("data-value", value);
+}
+
+/** Checks the labels of a dropdown's options (Select.tsx): opens its list, reads it, closes it with Esc. */
+export async function expectOptions(trigger, labels) {
+  await trigger.click();
+  await expect(trigger).toHaveAttribute("aria-expanded", "true");
+  const list = trigger.page().locator(`#${await trigger.getAttribute("aria-controls")}`);
+  // Each row starts with its mark: "*" for the current value, else a space.
+  const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  await expect(list.getByRole("option")).toHaveText(labels.map((l) => new RegExp(`^\\*?\\s*${esc(l)}\\s*$`)));
+  await trigger.press("Escape");
+  await expect(list).toHaveCount(0);
+}
+
 export const xshot = (page, name) => page.screenshot({ path: `${SHOTS}/x-k9w-${name}.png` });
 
 /** A same-origin API call from the page, with the session's CSRF token. */

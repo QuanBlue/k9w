@@ -134,6 +134,7 @@ describe("keyboard dispatcher", () => {
   it("still handles keys on non-text controls", () => {
     expect(isTypingTarget(el({ tagName: "INPUT", type: "checkbox" }))).toBe(false);
     expect(isTypingTarget(el({ tagName: "BUTTON" }))).toBe(false);
+    expect(isTypingTarget(el({ tagName: "BUTTON", getAttribute: (n: string) => (n === "role" ? "combobox" : null) }))).toBe(true);
     expect(isTypingTarget(null)).toBe(false);
     expect(actionFor(ev("j", el({ tagName: "INPUT", type: "checkbox" })))).toBe("down");
   });

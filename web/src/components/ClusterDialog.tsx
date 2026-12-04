@@ -11,6 +11,7 @@ import { CONNECTION_ADMIN_ONLY } from "../access";
 import { parseKubeconfig } from "../kubeconfig";
 import { isDirty } from "../dirty";
 import { Modal, useDiscardGuard } from "./Dialogs";
+import { Select } from "./Select";
 
 /** What a save that did not happen leaves for the dialog to show. */
 export interface SaveFailure {
@@ -201,15 +202,7 @@ export function ClusterDialog(props: {
 
           <label for="cl-look-color">Colour</label>
           <div class="cl-ctl">
-            <select id="cl-look-color" aria-invalid={bad("color")} onChange={(e) => set("color", e.currentTarget.value)}>
-              <For each={LOOK_COLORS}>
-                {(c) => (
-                  <option value={c} selected={c === f().color}>
-                    {c || "(none)"}
-                  </option>
-                )}
-              </For>
-            </select>
+            <Select id="cl-look-color" aria-invalid={bad("color")} value={f().color} options={LOOK_COLORS.map((c) => ({ value: c, label: c || "(none)" }))} onChange={(v) => set("color", v)} />
             <Err field="color" />
           </div>
 
@@ -282,16 +275,13 @@ export function ClusterDialog(props: {
                   />
                 }
               >
-                <select id="cl-ctx" aria-invalid={bad("context")} onChange={(e) => set("context", e.currentTarget.value)}>
-                  <For each={contexts()}>
-                    {(c) => (
-                      <option value={c} selected={c === f().context}>
-                        {c}
-                        {c === info()?.current ? " (current)" : ""}
-                      </option>
-                    )}
-                  </For>
-                </select>
+                <Select
+                  id="cl-ctx"
+                  aria-invalid={bad("context")}
+                  value={f().context}
+                  options={contexts().map((c) => ({ value: c, label: c === info()?.current ? `${c} (current)` : c }))}
+                  onChange={(v) => set("context", v)}
+                />
               </Show>
               <Show when={!bad("context")}>
                 <div class="cl-hint">

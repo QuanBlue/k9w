@@ -7,6 +7,18 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Changed: dropdowns in k9w's own look
+
+- Every dropdown of the web UI was the browser's own `<select>` or `<datalist>` pop-up (white,
+  rounded, the system font). They are now k9w's: monospace, square, framed in the theme's
+  colours, the highlighted row in the table cursor colours, in every theme. This covers the
+  access table (subject, role, and the name and namespace suggestions), the cluster forms'
+  colour and context, the delete dialog's propagation, the port forward dialog, the audit log's
+  filters, the role info dialog and the AI page (provider type, effort, metrics authentication,
+  group to add). Keys: `Enter`/`Space`/`↓` open, `j`/`k` or the arrows move, `Enter` picks, a
+  letter jumps, `/` filters a long list, `Esc` closes the list without closing the dialog. The
+  list opens above the dialog, stays inside the window and scrolls when long.
+
 ### Added
 
 - `k9w cluster look <id> [--label L] [--color C]` shows or sets the label and colour of a cluster

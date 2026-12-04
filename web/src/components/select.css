@@ -1,0 +1,130 @@
+/* The app's dropdowns (Select.tsx): the field looks like the app's inputs, the pop-up like its
+   menus (square, framed in the focus border, the highlighted row in the table cursor colours).
+   Only theme variables, so every theme draws them. */
+.k-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 1ch;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  height: 28px;
+  margin: 0;
+  padding: 0 8px;
+  font: inherit;
+  font-weight: normal;
+  line-height: var(--row-h);
+  color: var(--text);
+  text-align: left;
+  background: var(--input-bg);
+  border: 1px solid var(--input-border);
+  border-radius: 0;
+  cursor: pointer;
+}
+.k-select:focus-visible,
+.k-select[aria-expanded="true"] {
+  outline: none;
+  border-color: var(--title);
+  box-shadow: 0 0 0 1px var(--title);
+}
+.k-select:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.k-select[aria-invalid="true"] {
+  border-color: var(--error);
+}
+.k-sel-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.k-sel-caret {
+  flex: none;
+  color: var(--title);
+}
+.k-pop {
+  position: fixed; /* placed by Select.tsx: under the field, or above it */
+  z-index: 60;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: max-content;
+  min-height: 0;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border-focus);
+  border-radius: 0;
+  box-shadow: 0 8px 24px color-mix(in srgb, #000 40%, transparent);
+  font: inherit;
+  font-weight: normal;
+  line-height: var(--row-h);
+  text-align: left;
+}
+.k-pop-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 0;
+  padding: 2px 0;
+  list-style: none;
+}
+.k-opt {
+  height: var(--row-h);
+  padding: 0 1ch;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.k-opt:not(.k-opt-hi):not(.k-opt-off):hover {
+  background: color-mix(in srgb, var(--cursor-bg) 28%, transparent);
+}
+.k-opt-hi {
+  background: var(--cursor-bg);
+  color: var(--cursor-fg);
+}
+.k-opt-mark {
+  display: inline-block;
+  width: 2ch;
+  color: var(--title);
+  white-space: pre;
+}
+.k-opt-note {
+  margin-left: 2ch;
+  color: var(--dim);
+}
+.k-opt-hi .k-opt-mark,
+.k-opt-hi .k-opt-note {
+  color: inherit;
+}
+.k-opt-off {
+  color: var(--dim);
+  cursor: default;
+}
+.k-opt-none {
+  padding: 0 1ch;
+  color: var(--dim);
+}
+.k-pop-filter {
+  flex: none;
+  display: flex;
+  gap: 1ch;
+  padding: 1px 1ch;
+  border-bottom: 1px solid var(--sep);
+  color: var(--filter);
+}
+.k-pop-filter input::placeholder {
+  color: var(--dim);
+}
+.k-pop-filter input {
+  flex: 1 1 auto;
+  min-width: 8ch;
+  margin: 0;
+  padding: 0;
+  font: inherit;
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  outline: none;
+}

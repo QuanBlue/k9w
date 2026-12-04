@@ -1,10 +1,11 @@
 // Admin > Clusters, `m`: the short label and colour that tell a cluster apart in the header.
 
-import { createSignal, For, onMount, Show, type JSX } from "solid-js";
+import { createSignal, onMount, Show, type JSX } from "solid-js";
 import type { AdminCluster } from "../api";
 import { LOOK_COLORS, labelProblem, type Look } from "../clusters";
 import { isDirty } from "../dirty";
 import { Modal, useDiscardGuard } from "./Dialogs";
+import { Select } from "./Select";
 
 export function LookDialog(props: {
   cluster: AdminCluster;
@@ -62,15 +63,7 @@ export function LookDialog(props: {
             </div>
             <label for="lk-color">Colour</label>
             <div class="cl-ctl">
-              <select id="lk-color" onChange={(e) => setColor(e.currentTarget.value)}>
-                <For each={LOOK_COLORS}>
-                  {(c) => (
-                    <option value={c} selected={c === color()}>
-                      {c || "(none)"}
-                    </option>
-                  )}
-                </For>
-              </select>
+              <Select id="lk-color" value={color()} options={LOOK_COLORS.map((c) => ({ value: c, label: c || "(none)" }))} onChange={setColor} />
               <div class="cl-hint">a stripe over the header and the colour of the label</div>
             </div>
           </div>

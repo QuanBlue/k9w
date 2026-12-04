@@ -163,6 +163,7 @@ export const vi: Section[] = [
       { text: "Màn hình mở bằng `:`, phím namespace `0`-`9` hoặc gõ URL bắt đầu một chồng mới (như k9s): `Esc` không có chỗ quay lại, nhưng nút Back của trình duyệt vẫn dùng được. Chuột cũng dùng được: bấm để chọn, bấm đúp để mở, cuộn để di chuyển con trỏ." },
       { tip: "Phím tắt không chạy khi bạn đang gõ trong ô nhập, terminal hay trình sửa YAML. `Esc` để rời ô nhập." },
       { tip: "Phím gõ lúc hộp thoại đang tải được giữ cho nó: chữ và `Enter` đầu tiên vào ô nhập, `Esc` huỷ." },
+      { tip: "Danh sách chọn trong biểu mẫu mở bằng `Enter`, `Space` hoặc `↓`: `j`/`k` hay phím mũi tên để di chuyển, `Enter` để chọn, gõ một chữ để nhảy tới, `/` để lọc. `Esc` đóng danh sách trước, rồi mới đến hộp thoại." },
     ],
     children: [
       {

@@ -390,6 +390,20 @@ IRSA needs a projected token file you provide (`--backup-s3-role-arn` and
 and region from the `K9W_BACKUP_S3_*` variables and the credentials from `--s3-credentials-dir` or
 `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` (`k9w backup -h` lists them).
 
+A member of `k9w:admin` can also set all of it in the admin console: **Backup**, `c` (storage
+settings). The values are web values in `settings.json` like those of Security and Server: they
+override the flags and environment, `r` removes one, and a save restarts k9w in-process. The
+access key typed there is stored in `backup-s3-credentials.json` next to the users file, the
+secret sealed with AES-256-GCM under the assistant's key (`ai-key` of `keys.json`, the key that
+seals the assistant's API keys); it wins over `--backup-s3-credentials-dir` and is never shown or
+logged again. Deleting `keys.json` makes it unreadable: the runs then fail with that reason until
+it is set again. `t` tests the values before you save them (a probe object written, listed and
+deleted under the prefix), and the endpoint must pass the same address policy as a remote cluster
+(`--cluster-allow-cidrs`, `--cluster-deny-cidrs`; loopback is allowed in local mode; link-local and
+cloud metadata addresses never are). `--backup-enabled=false` (`K9W_BACKUP_ENABLED`) pauses the
+scheduled backups and keeps the rest. A backup of the installation does not carry
+`backup-s3-credentials.json`: after a restore on another machine, set the access key again.
+
 ## Reset and clean up
 
 To start over, stop the server and delete the users file, the keys file, the lock files, and `settings.json`, `ai.json`, `ai-usage.json`, `clusters.json`, `stats.json`, `backup-schedule.json`, the `conversations/` directory and `audit.jsonl` where present (keep the audit log, and a backup, if you need them). Sessions held by browsers stop working, because their key is gone. Delete the `k9w-safety-*.k9wb` files a restore left too: each holds every key.

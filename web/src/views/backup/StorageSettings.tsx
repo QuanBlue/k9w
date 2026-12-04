@@ -47,8 +47,9 @@ export function StorageSettings(props: { onBack: () => void }): JSX.Element {
       () => env.flash("could not copy: select the values and copy them by hand", "warn"),
     );
 
+  // Under the rows, and never taller than 40% of the frame: the rows keep the rest (it scrolls).
   const below = (
-    <>
+    <div class="bk-below">
       <Show when={!store.readOnly() && store.state()}>
         <div class="bk-actions bk-test" role="group" aria-label="Storage test">
           <button type="button" class="btn" disabled={!!test() && "running" in test()!} onClick={() => void runTest()} title="Test the storage with the values on screen (t)" data-act="test">
@@ -106,7 +107,7 @@ export function StorageSettings(props: { onBack: () => void }): JSX.Element {
           </section>
         )}
       </Show>
-    </>
+    </div>
   );
 
   return (

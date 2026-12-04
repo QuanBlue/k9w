@@ -9,6 +9,16 @@ change flags, chart values or the API.
 
 ### Added
 
+- Admin > Backup: `c` opens the object storage settings, for members of `k9w:admin`. In local
+  mode every setting of the scheduled backups is editable there like Security and Server (web
+  values override the flags; `r`, `u`, `s`, `d`), including the access key: the secret is stored
+  sealed next to the users file (`backup-s3-credentials.json`, under the assistant's key) and never
+  shown again. `t` tests the values on screen by writing, listing and deleting a probe object
+  under the prefix. A save restarts k9w in-process. In a cluster the page is read-only, with the
+  source `helm` and the Helm values to copy. New flag `--backup-enabled` (`K9W_BACKUP_ENABLED`)
+  pauses the scheduled backups without dropping their configuration. Audit actions
+  `backup_settings` and `backup_storage_test`.
+
 - `k9w cluster look <id> [--label L] [--color C]` shows or sets the label and colour of a cluster
   from a shell (`default` is k9w's own; `""` removes one), and `k9w cluster add` takes the same
   flags.

@@ -184,7 +184,7 @@ export type Action =
  *   hvalues: the values view (toggle all values)
  * - owner: shift-j jumps to the controlling owner of the row; xray: shift-x opens the tree of
  *   the workload, pod or service under the cursor (k9s :xray)
- * - users: account and group administration (:users, members of k9w:admin or k9w:app-admin); u clears sign-in waits; the groups tree keys n m - D v h l
+ * - users: account and group administration (:users, members of k9w:super-admin or k9w cluster admins); u clears sign-in waits; the groups tree keys n m - D v h l
  * - clusters: the Clusters section of the admin console (add, edit, test, delete; Enter opens the cluster)
  * - pulses: the Pulses dashboard (:pulses): 0-9 open a tile, Tab / Shift-Tab and the arrows move, n picks the namespace, Enter opens
  * - assist: "a" opens the assistant; added by the app to table, describe/YAML and logs views

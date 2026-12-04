@@ -126,15 +126,15 @@ describe("durations as days, hours, minutes and seconds", () => {
 
 describe("lists with known values", () => {
   it("offers the allowlist, the defaults and the users' groups once each", () => {
-    expect(groupOptions(["k9w:admin", "dev"], ["k9w:viewer", "k9w:admin"], ["dev", "ops"])).toEqual(["dev", "k9w:admin", "k9w:viewer", "ops"]);
+    expect(groupOptions(["k9w:super-admin", "dev"], ["k9w:viewer", "k9w:super-admin"], ["dev", "ops"])).toEqual(["dev", "k9w:super-admin", "k9w:viewer", "ops"]);
   });
 
   it("toggles an option, keeps the required ones and the order of the options", () => {
-    const opts = ["dev", "k9w:admin", "k9w:viewer"];
-    expect(toggleOption(opts, ["k9w:admin"], "k9w:viewer", ["k9w:admin"])).toEqual(["k9w:admin", "k9w:viewer"]);
-    expect(toggleOption(opts, ["k9w:admin", "k9w:viewer"], "k9w:viewer", ["k9w:admin"])).toEqual(["k9w:admin"]);
-    expect(toggleOption(opts, ["k9w:admin"], "k9w:admin", ["k9w:admin"])).toEqual(["k9w:admin"]);
-    expect(toggleOption(opts, [], "dev", ["k9w:admin"])).toEqual(["dev", "k9w:admin"]);
+    const opts = ["dev", "k9w:super-admin", "k9w:viewer"];
+    expect(toggleOption(opts, ["k9w:super-admin"], "k9w:viewer", ["k9w:super-admin"])).toEqual(["k9w:super-admin", "k9w:viewer"]);
+    expect(toggleOption(opts, ["k9w:super-admin", "k9w:viewer"], "k9w:viewer", ["k9w:super-admin"])).toEqual(["k9w:super-admin"]);
+    expect(toggleOption(opts, ["k9w:super-admin"], "k9w:super-admin", ["k9w:super-admin"])).toEqual(["k9w:super-admin"]);
+    expect(toggleOption(opts, [], "dev", ["k9w:super-admin"])).toEqual(["dev", "k9w:super-admin"]);
   });
 });
 

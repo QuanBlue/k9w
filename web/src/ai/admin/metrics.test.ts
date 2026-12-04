@@ -27,7 +27,7 @@ const prom = (o: Partial<PromDoc> = {}): PromDoc => ({ url: "http://prometheus.m
 
 const doc = (p: PromDoc | null): AIConfigDoc => ({
   providers: [{ id: "local", label: "", type: "openai", baseURL: "http://ollama:11434/v1", allowInsecure: true, redact: true, allowUserKeys: false, models: [{ id: "qwen", label: "", effort: "", maxTokens: 0 }] }],
-  allowedGroups: ["k9w:admin"],
+  allowedGroups: ["k9w:super-admin"],
   limits: { requestsPerMinute: 0, tokensPerDay: 0, toolCallsPerTurn: 25 },
   ownKeyLimits: { requestsPerMinute: 0, tokensPerDay: 0 },
   groupLimits: {},
@@ -37,7 +37,7 @@ const doc = (p: PromDoc | null): AIConfigDoc => ({
 });
 
 const view = (p: PromDoc | null, secret: AdminAIView["metricsSecret"] = ""): AdminAIView =>
-  normalizeView({ enabled: true, source: "web", config: doc(p), groups: ["k9w:admin"], writable: true, metricsSecret: secret });
+  normalizeView({ enabled: true, source: "web", config: doc(p), groups: ["k9w:super-admin"], writable: true, metricsSecret: secret });
 
 describe("the Prometheus part of the form", () => {
   it("is off when the document has none, and round-trips when it has one", () => {
@@ -80,7 +80,7 @@ describe("the Prometheus part of the form", () => {
 });
 
 describe("what the form checks of the Prometheus", () => {
-  const problems = (p: Partial<PromDoc>) => validate(fromDoc(doc(prom(p))), ["k9w:admin"]);
+  const problems = (p: Partial<PromDoc>) => validate(fromDoc(doc(prom(p))), ["k9w:super-admin"]);
 
   it("takes http and https, and nothing else", () => {
     for (const ok of ["http://prometheus:9090", "https://prom.example.com/prometheus", "http://10.0.0.5:9090/"]) expect(promURLProblem(ok)).toBe("");
@@ -104,7 +104,7 @@ describe("what the form checks of the Prometheus", () => {
   });
 
   it("checks nothing when no Prometheus is connected", () => {
-    expect(validate(fromDoc(doc(null)), ["k9w:admin"])).toEqual([]);
+    expect(validate(fromDoc(doc(null)), ["k9w:super-admin"])).toEqual([]);
   });
 
   it("parses the timeout like the server", () => {
@@ -180,7 +180,7 @@ describe("the store: the secret and the test", () => {
     await st.reload();
     const field = { value: "tok" };
     expect(await st.setMetricsSecret(field)).toBe(false);
-    expect(st.metricsNote()).toMatch(/k9w:admin/);
+    expect(st.metricsNote()).toMatch(/k9w:super-admin/);
     expect(field.value).toBe("");
   });
 

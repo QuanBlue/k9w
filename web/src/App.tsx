@@ -684,7 +684,7 @@ export function App(props: AppProps): JSX.Element {
         return;
       case "admin":
         if (!isAdmin(props.me)) {
-          setFlash(props.me.mode === "local" ? "the admin console is for members of k9w:admin or k9w:app-admin" : "dev mode has no accounts, audit log or settings to manage", "warn");
+          setFlash(props.me.mode === "local" ? "the admin console is for members of k9w:super-admin and k9w cluster admins" : "dev mode has no accounts, audit log or settings to manage", "warn");
           return;
         }
         // Inside the console a section change replaces the entry, so Esc still leaves the console.

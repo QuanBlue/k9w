@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AccessEntry, AdminCluster } from "./api";
-import { accessCell, adminRows, allNamespacesRow, cleanTable, effective, grantsClusterAdmin, nameProblem, nsProblem, rbacCell, reachOf, reachSummary, reachText, restrictedNamespaces, roleLabel, tableProblem } from "./access";
+import { accessCell, adminRows, allNamespacesRow, cleanTable, delegable, effective, grantsClusterAdmin, nameProblem, nsProblem, rbacCell, reachOf, reachSummary, reachText, restrictedNamespaces, roleLabel, tableProblem } from "./access";
 
 const e = (subject: "user" | "group", name: string, role: AccessEntry["role"], namespaces: string[] = []): AccessEntry => ({ subject, name, role, namespaces });
 
@@ -14,8 +14,8 @@ describe("the checks of the access form", () => {
   it("refuses the names the server refuses", () => {
     expect(nameProblem("user", "bob")).toBe("");
     expect(nameProblem("user", "a:b")).toMatch(/no ':'/);
-    // assess-1 D4: k9w:admin has a row like any group; kubeadm: is reserved (authz-10).
-    expect(nameProblem("group", "k9w:admin")).toBe("");
+    // assess-1 D4: k9w:super-admin has a row like any group; kubeadm: is reserved (authz-10).
+    expect(nameProblem("group", "k9w:super-admin")).toBe("");
     expect(nameProblem("group", "kubeadm:cluster-admins")).toMatch(/reserved/);
     expect(nameProblem("group", "k9w:ns:a:viewer")).toMatch(/reserved/);
     expect(nameProblem("group", "system:masters")).toMatch(/reserved/);
@@ -28,7 +28,15 @@ describe("the checks of the access form", () => {
     expect(tableProblem([e("user", "bob", "viewer"), e("user", "bob", "viewer")])).toMatch(/row 2: the same entry twice/);
     expect(tableProblem([e("user", "bob", "viewer", ["Bad"])])).toMatch(/row 1: namespace "Bad"/);
     expect(tableProblem([e("user", "bob", "custom")])).toMatch(/custom/);
-    expect(tableProblem([e("group", "k9w:app-admin", "custom")])).toMatch(/no Kubernetes rights/);
+    // The names of older releases and the group k9w sends for a cluster admin name no row.
+    expect(tableProblem([e("group", "k9w:app-admin", "viewer")])).toMatch(/reserved.*older release/);
+    expect(tableProblem([e("group", "k9w:admin", "admin")])).toMatch(/reserved.*older release/);
+    expect(tableProblem([e("group", "k9w:cluster-admin", "viewer")])).toMatch(/reserved/);
+    // A k9w cluster admin is on all namespaces.
+    expect(tableProblem([e("user", "pat", "cluster-admin")])).toBe("");
+    expect(tableProblem([e("group", "ops", "cluster-admin")])).toBe("");
+    expect(tableProblem([e("user", "pat", "cluster-admin", ["a"])])).toMatch(/all namespaces/);
+    expect(tableProblem([{ ...e("user", "pat", "cluster-admin"), none: true }])).toMatch(/all namespaces/);
     expect(tableProblem([{ ...e("user", "bob", "viewer", ["a"]), none: true }])).toMatch(/none/);
     expect(tableProblem([e("user", "bob", "viewer"), { ...e("user", "bob", "viewer"), none: true }])).toBe("");
   });
@@ -43,8 +51,9 @@ describe("the checks of the access form", () => {
     expect(allNamespacesRow(e("group", "k9w:editor", "editor"))).toBe(true);
     expect(allNamespacesRow({ ...e("group", "k9w:editor", "editor"), none: true })).toBe(false);
     expect(allNamespacesRow(e("group", "k9w:editor", "editor", ["a"]))).toBe(false);
-    expect(allNamespacesRow(e("group", "k9w:admin", "admin"))).toBe(false);
-    expect(allNamespacesRow(e("group", "k9w:admin", "editor"))).toBe(true);
+    expect(allNamespacesRow(e("group", "k9w:super-admin", "admin"))).toBe(false);
+    expect(allNamespacesRow(e("group", "k9w:super-admin", "editor"))).toBe(true);
+    expect(allNamespacesRow(e("user", "pat", "cluster-admin"))).toBe(false);
     expect(allNamespacesRow(e("group", "ops", "custom"))).toBe(false);
   });
 
@@ -57,9 +66,9 @@ describe("the cells", () => {
   it("says how many entries, and when the manifest is out of date", () => {
     expect(accessCell({ access: [] })).toBe("admins only");
     expect(accessCell({})).toBe("admins only");
-    expect(accessCell({ access: [e("group", "k9w:admin", "admin")] })).toBe("admins only");
+    expect(accessCell({ access: [e("group", "k9w:super-admin", "admin")] })).toBe("admins only");
     expect(accessCell({ access: [e("user", "a", "viewer")] })).toBe("2 entries");
-    expect(accessCell({ access: [e("group", "k9w:admin", "admin"), e("user", "a", "viewer"), e("user", "b", "viewer", ["x"]), { ...e("user", "c", "viewer"), none: true }] })).toBe(
+    expect(accessCell({ access: [e("group", "k9w:super-admin", "admin"), e("user", "a", "viewer"), e("user", "b", "viewer", ["x"]), { ...e("user", "c", "viewer"), none: true }] })).toBe(
       "4 entries (1 in namespaces, 1 without namespaces)",
     );
     expect(rbacCell({ rbacStale: true })).toBe("out of date");
@@ -77,14 +86,18 @@ describe("what an account reaches", () => {
     expect(reachText(reachOf(table, "al", ["ops"])!)).toBe("viewer");
   });
 
-  it("gives nothing to somebody unlisted, and everything to k9w:admin unless its row says otherwise", () => {
+  it("gives nothing to somebody unlisted, and everything to k9w:super-admin unless its row says otherwise", () => {
     expect(reachOf(table, "al", ["other"])).toBeUndefined();
-    expect(reachOf([], "x", ["k9w:admin"])).toEqual({ role: "admin", all: true, ns: {} });
-    // assess-1 D4: a k9w:admin row lowers it on this cluster.
-    expect(reachOf([e("group", "k9w:admin", "viewer")], "x", ["k9w:admin"])).toEqual({ role: "viewer", all: true, ns: {} });
-    // k9w:app-admin administers k9w, with no Kubernetes rights of its own.
-    expect(reachOf([], "x", ["k9w:app-admin"])).toBeUndefined();
-    expect(effective([e("user", "a", "viewer")])[0]).toEqual(e("group", "k9w:admin", "admin"));
+    expect(reachOf([], "x", ["k9w:super-admin"])).toEqual({ role: "admin", all: true, ns: {} });
+    // assess-1 D4: a k9w:super-admin row lowers it on this cluster.
+    expect(reachOf([e("group", "k9w:super-admin", "viewer")], "x", ["k9w:super-admin"])).toEqual({ role: "viewer", all: true, ns: {} });
+    // The old name is nobody.
+    expect(reachOf([], "x", ["k9w:admin"])).toBeUndefined();
+    expect(effective([e("user", "a", "viewer")])[0]).toEqual(e("group", "k9w:super-admin", "admin"));
+    // A k9w cluster admin, named as such.
+    const ca = reachOf([e("user", "pat", "cluster-admin")], "pat", []);
+    expect(ca).toEqual({ role: "cluster-admin", all: true, ns: {} });
+    expect(reachText(ca!)).toBe("k9w cluster admin");
   });
 
   it("gives nothing for a row without namespaces (assess-1 D3)", () => {
@@ -112,19 +125,23 @@ describe("the signed-in user", () => {
   });
 });
 
-describe("rows only a k9w:admin may change", () => {
-  it("are every row but a viewer's and a \"none\" one", () => {
-    expect(grantsClusterAdmin(e("user", "amy", "viewer"))).toBe(false);
-    expect(grantsClusterAdmin(e("user", "amy", "viewer", ["kube-system"]))).toBe(false);
-    expect(grantsClusterAdmin({ ...e("user", "amy", "admin"), none: true })).toBe(false);
-    expect(grantsClusterAdmin(e("user", "amy", "editor", ["dev"]))).toBe(true);
+describe("rows only a k9w:super-admin may change", () => {
+  it("are every row but a user's viewer or editor in listed namespaces (not kube-system) and a user's \"none\" one", () => {
+    expect(delegable(e("user", "amy", "viewer", ["dev"]))).toBe(true);
+    expect(delegable(e("user", "amy", "editor", ["dev", "qa"]))).toBe(true);
+    expect(delegable({ ...e("user", "amy", "viewer"), none: true })).toBe(true);
+    expect(grantsClusterAdmin(e("user", "amy", "viewer"))).toBe(true);
+    expect(grantsClusterAdmin(e("user", "amy", "viewer", ["kube-system"]))).toBe(true);
+    expect(grantsClusterAdmin(e("user", "amy", "editor", ["dev", "kube-system"]))).toBe(true);
     expect(grantsClusterAdmin(e("user", "amy", "admin", ["dev"]))).toBe(true);
+    expect(grantsClusterAdmin(e("user", "amy", "cluster-admin"))).toBe(true);
+    expect(grantsClusterAdmin(e("group", "ops", "viewer", ["dev"]))).toBe(true);
     expect(grantsClusterAdmin(e("group", "ops", "custom"))).toBe(true);
   });
   it("compare tables by those rows alone", () => {
-    const kept = e("user", "amy", "editor", ["dev"]);
-    expect(adminRows([kept, e("user", "bob", "viewer")])).toBe(adminRows([kept]));
+    const kept = e("user", "amy", "admin", ["dev"]);
+    expect(adminRows([kept, e("user", "bob", "viewer", ["dev"])])).toBe(adminRows([kept]));
     expect(adminRows([kept])).not.toBe(adminRows([]));
-    expect(adminRows([e("user", "amy", "editor", ["dev", "qa"])])).not.toBe(adminRows([kept]));
+    expect(adminRows([e("user", "amy", "admin", ["dev", "qa"])])).not.toBe(adminRows([kept]));
   });
 });

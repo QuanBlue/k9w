@@ -1,5 +1,5 @@
-// The admin console (members of k9w:admin or k9w:app-admin): its sections and its routes,
-// /ns/_/admin/<section>. Pure, so the command bar and the route parsing share it.
+// The admin console (members of k9w:super-admin, and k9w cluster admins for their clusters): its
+// sections and its routes, /ns/_/admin/<section>. Pure, so the command bar and the route parsing share it.
 
 import { CLUSTER_NS, type Route } from "./router";
 
@@ -18,6 +18,14 @@ export const SECTIONS = [
 ] as const;
 
 export type AdminSection = (typeof SECTIONS)[number]["id"];
+
+/** The sections of a k9w cluster admin: the accounts, events and statistics of its clusters, and their names. */
+export const CLUSTER_ADMIN_SECTIONS: readonly AdminSection[] = ["users", "audit", "clusters", "stats"];
+
+/** The sections an administrator sees: all for a super-admin. */
+export function sectionsFor(superAdmin: boolean): readonly (typeof SECTIONS)[number][] {
+  return superAdmin ? SECTIONS : SECTIONS.filter((s) => CLUSTER_ADMIN_SECTIONS.includes(s.id));
+}
 
 const ALIASES: Record<string, AdminSection> = { accounts: "users", settings: "security", aiadmin: "ai", statistics: "stats", backups: "backup", restore: "backup" };
 
@@ -50,8 +58,11 @@ export function adminSpec(r: Route): AdminSpec | null {
   return { kind: "admin", section };
 }
 
-/** The section after (delta 1) or before (-1) another, stopping at the ends. */
-export function stepSection(from: AdminSection, delta: number): AdminSection {
-  const i = SECTIONS.findIndex((s) => s.id === from);
-  return SECTIONS[Math.min(Math.max(i + delta, 0), SECTIONS.length - 1)]!.id;
+/** The section after (delta 1) or before (-1) another in list (all by default), stopping at the ends. */
+export function stepSection(from: AdminSection, delta: number, list: readonly (typeof SECTIONS)[number][] = SECTIONS): AdminSection {
+  const i = Math.max(
+    list.findIndex((s) => s.id === from),
+    0,
+  );
+  return list[Math.min(Math.max(i + delta, 0), list.length - 1)]!.id;
 }

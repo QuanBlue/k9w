@@ -2,12 +2,15 @@
 // tables in docs/security.md (roles.test.ts keeps them, and the k9w-edit rules of internal/clusters/rbac.go,
 // in step). The server enforces; this only describes. A change of a rule there is a change here.
 
-export const BUILTIN_GROUPS = ["k9w:admin", "k9w:app-admin", "k9w:editor", "k9w:viewer"] as const;
+export const BUILTIN_GROUPS = ["k9w:super-admin", "k9w:editor", "k9w:viewer"] as const;
 export type BuiltinGroup = (typeof BUILTIN_GROUPS)[number];
 
 export const isBuiltinGroup = (g: string): g is BuiltinGroup => (BUILTIN_GROUPS as readonly string[]).includes(g);
 
-/** One row of the comparison: which of the built-in groups may do it, in BUILTIN_GROUPS order. */
+/** The columns of the comparison: the built-in groups and the k9w cluster admin (an access-table role, not a group). */
+export const COLUMNS = ["k9w:super-admin", "k9w cluster admin", "k9w:editor", "k9w:viewer"] as const;
+
+/** One row of the comparison: who may do it, in COLUMNS order. */
 export interface Capability {
   label: string;
   who: readonly [boolean, boolean, boolean, boolean];
@@ -18,20 +21,18 @@ const ADMIN = [true, false, false, false] as const;
 
 export const CAPABILITIES: readonly Capability[] = [
   { label: "Open the admin console", who: BOTH },
-  { label: "Manage accounts and groups without cluster rights", who: BOTH },
-  { label: "Change accounts and groups with editor, admin or custom rights", who: ADMIN },
-  { label: "Give viewer access in the access tables", who: BOTH },
-  { label: "Give editor, admin or custom access", who: ADMIN },
-  { label: "Create a group", who: ADMIN },
-  { label: "Add a cluster or change its kubeconfig, server or credentials", who: ADMIN },
+  { label: "Create accounts and give them viewer or editor in listed namespaces of a cluster it administers", who: BOTH },
+  { label: "Reset, lock, sign out or delete an account whose every right is on clusters it administers", who: BOTH },
+  { label: "Change any account, its groups, or an administrator's account", who: ADMIN },
+  { label: "Give admin, custom, cluster-admin, all-namespace or group rows; any row on kube-system or a protected namespace", who: ADMIN },
+  { label: "Create or delete a group; change the group allowlist", who: ADMIN },
+  { label: "Add or delete a cluster; change its kubeconfig, server or credentials", who: ADMIN },
   { label: "Test clusters; change their name, label and colour", who: BOTH },
-  { label: "Server settings", who: BOTH },
-  { label: "Change the group allowlist, or the primary kubeconfig and context", who: ADMIN },
-  { label: "AI settings, usage limits and stored conversations", who: BOTH },
+  { label: "Security and server settings, the primary kubeconfig and context", who: ADMIN },
+  { label: "AI settings, usage limits and stored conversations", who: ADMIN },
   { label: "Audit log and statistics", who: BOTH },
-  { label: "Backup status and run a bucket backup now", who: BOTH },
-  { label: "Export, check or restore a backup", who: ADMIN },
-  { label: "Act in protected namespaces (the cluster's RBAC still applies)", who: BOTH },
+  { label: "Backup: status, run, export, check or restore", who: ADMIN },
+  { label: "Act in protected namespaces and kube-system (the cluster's RBAC still applies)", who: ADMIN },
   { label: "Use the assistant (default allowed groups)", who: [true, false, true, false] },
 ];
 
@@ -47,25 +48,12 @@ export interface GroupInfo {
 const NO_CONSOLE = "Use the admin console, or manage accounts, clusters, settings or backups";
 
 export const GROUP_INFO: Record<BuiltinGroup, GroupInfo> = {
-  "k9w:admin": {
-    summary: "Full administrator of k9w, and the only group that can give cluster rights.",
-    inK9w: "Every section of the admin console, including accounts of every kind, cluster connections and backups.",
-    onClusters: "admin on all namespaces of every cluster, unless a table has its own k9w:admin row that lowers it.",
+  "k9w:super-admin": {
+    summary: "Full administrator of k9w (k9w:admin before), and the only one who gives wide cluster rights.",
+    inK9w: "Every section of the admin console, including accounts of every kind, cluster connections, settings, AI and backups.",
+    onClusters: "admin on all namespaces of every cluster, unless a table has its own k9w:super-admin row that lowers it.",
     cannot: ["Change their own account in Admin > Users", "Go past the cluster's RBAC: k9w impersonates, Kubernetes decides"],
     giveTo: "The few people who own k9w and its clusters.",
-  },
-  "k9w:app-admin": {
-    summary: "Runs the application without obtaining cluster rights.",
-    inK9w: "The admin console: accounts and groups without cluster rights, viewer access, server and AI settings, audit log, statistics, backup status.",
-    onClusters: "No rights of its own. Only what a table gives the account or another of its groups.",
-    cannot: [
-      "Give editor, admin or custom access, to anyone, in any namespace",
-      "Add a cluster or change its kubeconfig, server or credentials, or the primary kubeconfig and context",
-      "Change, reset or delete k9w:admin accounts, or any account with editor, admin or custom rights",
-      "Export, check or restore a backup",
-      "Create a group or change the group allowlist",
-    ],
-    giveTo: "Whoever onboards viewers and looks after settings, but must not control the clusters.",
   },
   "k9w:editor": {
     summary: "A user who changes workloads where the access tables allow it.",
@@ -83,9 +71,24 @@ export const GROUP_INFO: Record<BuiltinGroup, GroupInfo> = {
   },
 };
 
+/** The k9w cluster admin: a row of one cluster's access table, not a group. */
+export const CLUSTER_ADMIN_INFO: GroupInfo = {
+  summary: "The k9w cluster admin of one cluster: the role \"cluster-admin\" of its access table (a user or group row). Not the Kubernetes ClusterRole cluster-admin.",
+  inK9w: "The admin console's Users, Audit log, Clusters and Statistics, for the clusters it administers: their accounts, events and statistics, and their name, label and colour.",
+  onClusters:
+    "ClusterRole admin on every namespace of that cluster but kube-system and the protected namespaces (k9w refuses those), and reads of nodes, namespaces and volumes. No RBAC, CRD, webhook or other cluster-scoped writes.",
+  cannot: [
+    "Give admin, custom or cluster-admin, a role on all namespaces, kube-system or a protected namespace, or a group row",
+    "Change an account with rights elsewhere, an administrator, or anyone's groups",
+    "Add or delete a cluster, or change its credentials",
+    "Settings, AI, backups, groups and the allowlist",
+  ],
+  giveTo: "Whoever runs one cluster for a team: onboards its people with viewer or editor in its namespaces.",
+};
+
 export const CUSTOM_GROUP_INFO: GroupInfo = {
   summary: "A group of your own. Its rights are the Kubernetes bindings made for it.",
-  inK9w: "No admin console. Only k9w:admin can create it; app admins can delete it only while its rows are viewer or none.",
+  inK9w: "No admin console. Only k9w:super-admin can create or delete it.",
   onClusters: "A custom row impersonates the group itself: the cluster's RoleBindings and ClusterRoleBindings for it decide.",
   cannot: [NO_CONSOLE],
   giveTo: "A team with its own Kubernetes role, for example view or edit in its namespaces.",
@@ -107,7 +110,7 @@ export const EDIT_RESOURCES = [
 export const EDIT_VERBS = ["create", "delete", "deletecollection", "patch", "update"] as const;
 
 export interface RoleInfo {
-  role: "none" | "viewer" | "editor" | "admin" | "custom";
+  role: "none" | "viewer" | "editor" | "admin" | "custom" | "cluster-admin";
   /** The Kubernetes roles the generated manifest binds. */
   binds: string;
   can: string;
@@ -115,7 +118,8 @@ export interface RoleInfo {
   givenBy: string;
 }
 
-const ANY = "k9w:admin, k9w:app-admin";
+const ANY = "k9w:super-admin; a k9w cluster admin to a user, in listed namespaces";
+const SUPER = "k9w:super-admin";
 
 export const ACCESS_ROLES: readonly RoleInfo[] = [
   { role: "none", binds: "nothing", can: "Names the account but gives no access.", givenBy: ANY },
@@ -124,10 +128,16 @@ export const ACCESS_ROLES: readonly RoleInfo[] = [
     role: "editor",
     binds: "ClusterRoles view and k9w-edit",
     can: `view, plus ${EDIT_VERBS.join(", ")} on workloads, pods (logs, exec, port forward), services, config maps, volume claims and the like. No Secrets, RBAC or impersonation.`,
-    givenBy: "k9w:admin",
+    givenBy: ANY,
   },
-  { role: "admin", binds: "all namespaces: cluster-admin; namespaces: ClusterRole admin", can: "All namespaces: everything. A namespace: everything in it, Secrets and roles included.", givenBy: "k9w:admin" },
-  { role: "custom", binds: "the group's own bindings", can: "Whatever the cluster's bindings for that group allow; k9w does not know.", givenBy: "k9w:admin" },
+  { role: "admin", binds: "all namespaces: cluster-admin; namespaces: ClusterRole admin", can: "All namespaces: everything. A namespace: everything in it, Secrets and roles included.", givenBy: SUPER },
+  { role: "custom", binds: "the group's own bindings", can: "Whatever the cluster's bindings for that group allow; k9w does not know.", givenBy: SUPER },
+  {
+    role: "cluster-admin",
+    binds: "ClusterRoles admin and k9w-cluster-read (group k9w:cluster-admin)",
+    can: "The k9w cluster admin (not the Kubernetes ClusterRole cluster-admin): everything in every namespace but kube-system and the protected ones, which k9w refuses; reads nodes, namespaces and volumes; no cluster-scoped writes. In k9w: this cluster's accounts and viewer or editor rows.",
+    givenBy: SUPER,
+  },
 ];
 
 export const SCOPE_RULE = "A row covers all namespaces or the namespaces listed. Cluster-scoped objects (nodes, namespaces, CRDs) need an all-namespaces row. A Helm install binds the built-in groups with the chart's own values.";
@@ -135,9 +145,9 @@ export const SCOPE_RULE = "A row covers all namespaces or the namespaces listed.
 /** The STATUS and ACCESS texts of the Users view that need an explanation, and what to do. */
 export const WARNINGS: readonly { text: string; means: string; fix: string }[] = [
   { text: "Bound", means: "Kubernetes on the primary cluster has a binding that names the group.", fix: "Nothing to fix." },
-  { text: "No binding", means: "Also shown as \"no RBAC binding\": nothing on the primary cluster names the group. Expected for k9w:app-admin.", fix: "In Clusters press y and apply the RBAC manifest; for a group of your own, create a RoleBinding or ClusterRoleBinding." },
+  { text: "No binding", means: "Also shown as \"no RBAC binding\": nothing on the primary cluster names the group.", fix: "In Clusters press y and apply the RBAC manifest; for a group of your own, create a RoleBinding or ClusterRoleBinding." },
   { text: "RBAC error", means: "The bindings could not be read.", fix: "Check that k9w may list RoleBindings and ClusterRoleBindings." },
-  { text: "no cluster", means: "No access table names the account or group. Expected for k9w:app-admin.", fix: "In Clusters press x and add a row with a role and namespaces." },
+  { text: "no cluster", means: "No access table names the account or group.", fix: "In Clusters press x and add a row with a role and namespaces." },
   { text: "Pending 2FA", means: "The account has no second factor yet.", fix: "The user signs in and sets one up." },
   { text: "Link pending", means: "The enrollment link was not used yet.", fix: "Nothing, or press p for a new link if it was lost." },
   { text: "Link expired", means: "The enrollment link ran out.", fix: "Press p for a new link." },
@@ -148,8 +158,8 @@ const mark = (b: boolean) => (b ? "✓" : "×");
 /** The comparison table of docs/security.md. */
 export function capabilitiesMarkdown(): string {
   return [
-    `| Capability | ${BUILTIN_GROUPS.map((g) => `\`${g}\``).join(" | ")} |`,
-    `|---|${BUILTIN_GROUPS.map(() => "---|").join("")}`,
+    `| Capability | ${COLUMNS.map((g) => (g.startsWith("k9w:") ? `\`${g}\`` : g)).join(" | ")} |`,
+    `|---|${COLUMNS.map(() => "---|").join("")}`,
     ...CAPABILITIES.map((c) => `| ${c.label} | ${c.who.map(mark).join(" | ")} |`),
   ].join("\n");
 }

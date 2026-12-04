@@ -66,11 +66,11 @@ export function bucketShown(obj: BucketObject, a: BucketPreviewAnswer): Shown {
   return { file: { name: keyName(a.key), size: obj.size, sha256: a.sha256 }, preview: a.preview, safetyDir: a.safetyPrefix };
 }
 
-const BACKUP_ADMIN_ONLY = "Only members of k9w:admin can export or restore a backup: it holds every account and the signing keys.";
+const BACKUP_ADMIN_ONLY = "Only members of k9w:super-admin can export or restore a backup: it holds every account and the signing keys.";
 
 export default function BackupSection(): JSX.Element {
   const env = useEnv();
-  // A backup holds every account and the signing keys: the server lets only k9w:admin take one out or put one back.
+  // A backup holds every account and the signing keys: the server lets only k9w:super-admin take one out or put one back.
   const locked = !env.me.groups.includes(ADMIN_GROUP);
   const refuse = () => void env.flash(BACKUP_ADMIN_ONLY, "warn");
   const [info, setInfo] = createSignal<BackupInfo | null>(null);

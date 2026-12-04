@@ -1,7 +1,8 @@
 // Dialogs of the account administration (:users). The enrollment link lives in component
 // memory only and is dropped when its dialog closes. (:passwd: ChangePasswordDialog.tsx.)
 
-import type { PromotedLink } from "../api";
+import type { NewAccess, PromotedLink } from "../api";
+import { nsProblem, SCOPED_OUT_NAMESPACE } from "../access";
 import { createSignal, For, onMount, Show, type JSX } from "solid-js";
 import { isDirty } from "../dirty";
 import { Modal, useDiscardGuard } from "./Dialogs";
@@ -10,7 +11,7 @@ import { Modal, useDiscardGuard } from "./Dialogs";
 const GROUP_NOTES: Record<string, string> = {
   "k9w:viewer": "read only (Kubernetes role view)",
   "k9w:editor": "change workloads and config (role edit)",
-  "k9w:admin": "everything, and manage these accounts (cluster-admin)",
+  "k9w:super-admin": "everything in k9w, and admin on every cluster",
 };
 
 const NAME_RE = /^[a-z0-9]([a-z0-9._-]{0,62}[a-z0-9])?$/;
@@ -29,7 +30,7 @@ export function UserDialog(props: {
   /** Set when editing: the name is fixed. */
   name?: string;
   groups: readonly string[];
-  /** Groups the caller may not give (cluster-admin rights, k9w:admin only). */
+  /** Groups the caller may not give (cluster-admin rights, k9w:super-admin only). */
   locked?: readonly string[];
   initial: readonly string[];
   existing: readonly string[];
@@ -105,7 +106,7 @@ export function UserDialog(props: {
                   />
                   <span class="acct-group">{g}</span>
                   <Show when={GROUP_NOTES[g] || props.locked?.includes(g)}>
-                    <span class="acct-note">{props.locked?.includes(g) ? "only members of k9w:admin can give it" : GROUP_NOTES[g]}</span>
+                    <span class="acct-note">{props.locked?.includes(g) ? "only members of k9w:super-admin can give it" : GROUP_NOTES[g]}</span>
                   </Show>
                 </label>
                 <Show when={props.onInfo}>
@@ -147,6 +148,19 @@ export function PromotedLinksDialog(props: { links: PromotedLink[]; onClose: () 
       {(l) =>
         l.url ? (
           <EnrollLinkDialog user={l.username} url={l.url} expiresAt={l.expiresAt!} created={false} promoted onClose={next} />
+        ) : l.hidden ? (
+          <Modal title={`${l.username} gained rights`} onCancel={next}>
+            <div class="auth-form acct-form">
+              <p class="confirm-msg" role="status">
+                <b>{l.username}</b> has rights outside the clusters you administer: their sessions ended and their pending link or password was replaced. A member of k9w:super-admin gives them a new link (reset password).
+              </p>
+              <div class="row">
+                <button type="button" class="btn btn-dim" ref={(el) => queueMicrotask(() => el.focus())} onClick={next}>
+                  &lt;Done&gt;
+                </button>
+              </div>
+            </div>
+          </Modal>
         ) : (
           <Modal title={`${l.username} gained rights`} onCancel={next}>
             <div class="auth-form acct-form">
@@ -213,5 +227,97 @@ export function EnrollLinkDialog(props: { user: string; url: string; expiresAt: 
         </div>
       </div>
     </Modal>
+  );
+}
+
+/** The namespaces typed into one box: split on commas and spaces, unique. */
+export const splitNamespaces = (v: string): string[] => [...new Set(v.split(/[\s,]+/).filter((x) => x !== ""))];
+
+/** Why the namespaces of a k9w cluster admin's new account are refused, or "". */
+export function scopedNamespacesProblem(ns: readonly string[]): string {
+  if (ns.length === 0) return "list one or more namespaces: a k9w cluster admin gives no role on all namespaces";
+  for (const n of ns) {
+    if (n === SCOPED_OUT_NAMESPACE) return `${SCOPED_OUT_NAMESPACE} is for members of k9w:super-admin`;
+    const p = nsProblem(n);
+    if (p) return `namespace "${n}": ${p}`;
+  }
+  return "";
+}
+
+/**
+ * Add a user as a k9w cluster admin: no groups, and a row on one of the clusters it administers with
+ * viewer or editor in listed namespaces. The server checks the same and refuses a name an access table
+ * already names.
+ */
+export function ScopedUserDialog(props: {
+  /** The clusters the caller administers. */
+  clusters: readonly string[];
+  /** Picked first: the cluster selected in the header when it is one of them. */
+  cluster?: string;
+  existing: readonly string[];
+  onSave: (name: string, access: NewAccess) => void;
+  onCancel: () => void;
+}): JSX.Element {
+  let nameInput: HTMLInputElement | undefined;
+  const [name, setName] = createSignal("");
+  const [cluster, setCluster] = createSignal(props.cluster && props.clusters.includes(props.cluster) ? props.cluster : (props.clusters[0] ?? ""));
+  const [role, setRole] = createSignal<NewAccess["role"]>("viewer");
+  const [ns, setNs] = createSignal("");
+  const nameErr = () => (props.existing.includes(name()) ? "a user with this name exists" : usernameProblem(name()));
+  const nsErr = () => (ns().trim() === "" ? "" : scopedNamespacesProblem(splitNamespaces(ns())));
+  const valid = () => name() !== "" && nameErr() === "" && cluster() !== "" && splitNamespaces(ns()).length > 0 && nsErr() === "";
+  onMount(() => nameInput?.focus());
+  const guard = useDiscardGuard(() => name() !== "" || ns() !== "", () => props.onCancel());
+  return (
+    <>
+      <Modal title="Add user" onCancel={guard.request}>
+        <form
+          class="auth-form acct-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (valid()) props.onSave(name(), { cluster: cluster(), role: role(), namespaces: splitNamespaces(ns()).sort() });
+          }}
+        >
+          <label for="acct-name">Username</label>
+          <input
+            ref={nameInput}
+            id="acct-name"
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck={false}
+            maxlength="64"
+            value={name()}
+            onInput={(e) => setName(e.currentTarget.value.trim().toLowerCase())}
+          />
+          <div class="acct-hint" classList={{ "acct-bad": nameErr() !== "" }}>
+            {nameErr() || "lowercase letters, digits, '.', '_' and '-'"}
+          </div>
+          <label for="acct-cluster">Cluster</label>
+          <select id="acct-cluster" value={cluster()} onChange={(e) => setCluster(e.currentTarget.value)}>
+            <For each={props.clusters}>{(c) => <option value={c}>{c}</option>}</For>
+          </select>
+          <label for="acct-role">Role</label>
+          <select id="acct-role" value={role()} onChange={(e) => setRole(e.currentTarget.value as NewAccess["role"])}>
+            <option value="viewer">viewer: read most objects, not Secrets</option>
+            <option value="editor">editor: change workloads and config, not Secrets</option>
+          </select>
+          <label for="acct-ns">Namespaces</label>
+          <input id="acct-ns" autocomplete="off" autocapitalize="off" spellcheck={false} placeholder="team-a, team-b" value={ns()} onInput={(e) => setNs(e.currentTarget.value)} />
+          <div class="acct-hint" classList={{ "acct-bad": nsErr() !== "" }}>
+            {nsErr() || "one or more namespaces of that cluster; not kube-system or a protected namespace"}
+          </div>
+          <p class="acct-hint">No groups: the account gets this row only. You get a one-time link with which the user chooses their own password, then sets up two-factor sign-in.</p>
+          <div class="row">
+            <button type="submit" class="btn" disabled={!valid()}>
+              &lt;Create&gt;
+            </button>
+            <button type="button" class="btn btn-dim" onClick={() => guard.request()}>
+              &lt;Cancel&gt;
+            </button>
+          </div>
+        </form>
+      </Modal>
+      {guard.dialog()}
+    </>
   );
 }

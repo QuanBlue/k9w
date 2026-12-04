@@ -675,7 +675,7 @@ function checkTotp(user, secret, code) {
 }
 
 const USERS = new Map([
-  ["alice", { password: "fake-password-alice", groups: ["k9w:admin"], totp: "MOCKTOTPSECRETAA", recovery: Array.from({ length: 10 }, (_, i) => `fake-recovery-${String(i + 1).padStart(2, "0")}`), epoch: 0 }],
+  ["alice", { password: "fake-password-alice", groups: ["k9w:super-admin"], totp: "MOCKTOTPSECRETAA", recovery: Array.from({ length: 10 }, (_, i) => `fake-recovery-${String(i + 1).padStart(2, "0")}`), epoch: 0 }],
   ["bob", { password: "fake-password-bob", groups: ["k9w:viewer"], totp: null, recovery: [], epoch: 0 }],
   ["carol", { password: "fake-password-carol", groups: ["k9w:editor"], totp: null, recovery: [], epoch: 0 }],
 ]);

@@ -131,7 +131,8 @@ func (b *backupSettingsAPI) source(name string, web map[string]string) string {
 }
 
 // rows lists the settings of the section with their effective values. wc is
-// the stored access key (nil: none), credErr why it cannot be read.
+// the stored access key (nil: none); stored says a file is there that does
+// not open.
 func (b *backupSettingsAPI) rows(web map[string]string, wc *webCreds, stored bool) []backupRow {
 	var rows []backupRow
 	for _, k := range settings.InGroup(settings.GroupBackup) {

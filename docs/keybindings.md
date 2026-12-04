@@ -18,6 +18,7 @@ Keys are read on the whole page, so a mouse click (on a row, the header, the bre
 
 1. The help overlay, the step-up dialog, the command bar or the filter box, if one is open (`Esc` in the filter box also clears the filter).
 2. An active filter or search in the current view. (A list keeps its filter when you open one of its objects, and has it again when you come back.)
+   In a list with [marked rows](#marking-rows-and-bulk-actions), after the filter: the marks.
 3. Otherwise one level of the navigation stack shown in the breadcrumbs: containers to pods, pods of a deployment to deployments, logs or describe to the list, a namespace's pods to the namespaces list.
 
 A view opened with a `:` command, a `0`-`9` namespace key or a typed URL starts a new stack, as in k9s. There `Esc` has nothing to go back to: the view stays and the status line says so. The browser's Back button still returns to the previous view.
@@ -82,7 +83,22 @@ Applies to every resource list (`:pods`, `:svc`, a custom resource), to drill-do
 | `s` | Shell (pods and containers); needs the server flag, see below |
 | `Shift-b` | Bookmark this list (see [Bookmarks](#bookmarks-bm); not in containers) |
 | `Shift-f` | Port forward (pods, containers and services); needs the server flag, see [Port forwarding](#port-forwarding) |
+| `Space` `Ctrl-Space` `Ctrl-a` `Ctrl-\` | [Mark rows](#marking-rows-and-bulk-actions) (resource lists; not containers or Helm releases) |
 | `a` | Assistant panel, when the server has it on (see [Assistant](#assistant-a-ai)) |
+
+### Marking rows and bulk actions
+
+| Key | Action |
+|---|---|
+| `Space` | Mark or unmark the row under the cursor |
+| `Ctrl-Space` | Mark every row from the last marked one to the cursor |
+| `Ctrl-a` | Mark every row shown (with a filter on, those that match). k9s uses `Ctrl-a` for aliases |
+| `Ctrl-\` | Clear the marks (`Esc` does too, once no filter is set) |
+| `Ctrl-click` `Shift-click` | The mouse: mark a row, or a range |
+
+The title says how many rows are marked. A mark stays while you filter or sort, and goes when the object is gone or you leave the list. With marks on, these keys act on **all marked rows**, not on the cursor row: `Ctrl-d` delete, `Ctrl-k` kill (pods), `s` scale (one count for all), `r` restart, and on nodes `c` cordon and `u` uncordon. `e`, `d`, `y`, `l` still open the cursor row. Drain, set image, CronJob trigger and suspend act on one object only: they say so while rows are marked.
+
+The dialog gives the number of objects and the namespaces with their counts, lists them, and says how many of them the filter hides. Delete and kill always ask you to type the number of objects; the others do for more than 5 objects, or when one is in a `kube-*` or `openshift-*` namespace or in a protected namespace. Each object is then written by itself, one after the other, with the same checks and its own audit line as a single action; the dialog shows how each went. A refused row does not stop the others; a refused two-factor verification or an ended session does. `<Stop>`, `Esc` or a click outside stops before the next object. Rows that succeeded are unmarked; the others stay marked.
 
 ### Filters
 
@@ -387,6 +403,7 @@ The primary cluster (k9w's own kubeconfig, id `default`, marked primary, listed 
 The form has the id (add only), the display name, the credentials as `kubeconfig` (a paste; its context is chosen from a list read out of it, or typed when the paste cannot be read), `token` (server, CA, token) or `client certificate` (server, CA, certificate, key), and an `insecure` box with a warning. `<Test>` runs the connection test without saving and shows ok, version, canImpersonate and the warnings. `<Add>` or `<Save>` tests first: errors name the field; a cluster that does not answer shows the test and offers `<Save anyway>`. A change needs a two-factor verification from the last 5 minutes. Credentials are never shown again; on an edit the fields are empty and empty means keep.
 
 
+
 The Access dialog (`x`) is a table of entries: a subject (user or group), its name (completed from the known users and groups, other names can be typed), a role (`viewer`, `editor`, `admin`) and the namespaces (`all`, or chips: type a namespace, `Enter` or a comma adds it, `Backspace` on an empty box removes the last one; names are completed from the namespaces you can list). `k9w:admin` is the fixed first row. `Add entry` adds a row, `<x>` removes one, `Save` stores the table (a step-up; audit `cluster_access_update`) and `Esc` leaves, asking first when there are changes. A saved change that makes the RBAC manifest differ opens the manifest straight away. In Users, the line under the table says which clusters the selected user or group reaches, with the role and the namespaces.
 
 
@@ -537,7 +554,7 @@ These keys work only when the server allows them: `--read-only=false` for edit, 
 | Key | Where | Action |
 |---|---|---|
 | `e` | Any list, describe, YAML | Edit the object's YAML (see [Editor](#editor)) |
-| `Ctrl-d` | Any list | Delete. The dialog asks you to type the object name; `<Delete>` stays disabled until it matches |
+| `Ctrl-d` | Any list | Delete. The dialog asks you to type the object name; `<Delete>` stays disabled until it matches. `Propagation` chooses what happens to the objects it owns: Background (default), Foreground or Orphan. With [marked rows](#marking-rows-and-bulk-actions) it deletes them all |
 | `Ctrl-k` | Pods | Kill: force delete with grace period 0. Stronger warning, typed name |
 | `s` | Lists of resources with a scale subresource (deployments, statefulsets, replicasets, custom resources that declare one) | Scale. The dialog shows the current replica count |
 | `r` | Deployments, statefulsets, daemonsets | Rollout restart, after a confirmation |
@@ -706,6 +723,7 @@ The assistant reads its keys itself, because most of them mean something else wh
 |---|---|
 | `w` toggles wide columns | k9s uses `Ctrl-w`, which browsers reserve for closing the tab |
 | `:q` does not quit | A web page cannot close its own tab; k9w says so and points at `:logout` |
+| `Ctrl-a` marks every row shown | k9s opens the aliases view; k9w has no aliases view, and `:` suggests resource names |
 | `:ctx` switches among the clusters an admin added in the console | k9s switches among the contexts of a kubeconfig on your machine; k9w serves the clusters its admins configured, and each browser tab can show another (`/c/<id>/...`) |
 | Keys `2`-`9` are your recently visited namespaces | There is no configuration file for favourites; the list is kept in the browser |
 | Logs and describe are plain scrolling views, not a pager or terminal | They are virtualized lists, which keeps the page light. xterm.js is loaded only for the shell |

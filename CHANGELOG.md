@@ -52,6 +52,16 @@ change flags, chart values or the API.
 - `Shift-c` and `Shift-m` sort pods and nodes by CPU and memory.
 - `Shift-l` on a pod follows the logs of all its containers, each line prefixed with the container
   name. The logs container picker offers it too.
+### Bulk actions
+
+- Resource lists mark rows with `Space` (`Ctrl-Space` a range, `Ctrl-a` all shown, `Ctrl-\`
+  clears; also `Ctrl-click` and `Shift-click`). `Ctrl-d`, `Ctrl-k`, `s`, `r` and, on nodes,
+  `c` `u` then act on every marked row. The confirm dialog names the count and the namespaces
+  and asks for the typed count; each object is one ordinary write with the usual checks and its
+  own audit line, and the dialog shows how each went.
+- Delete offers the propagation choice: Background (default), Foreground or Orphan. The API
+  takes `propagationPolicy` on `DELETE /api/object/...`.
+- `/api/me` names the protected namespaces to administrators.
 
 ### Security and UX (web)
 

@@ -850,7 +850,7 @@ been applied.
 | Action | Request | Flag |
 |---|---|---|
 | Edit (apply YAML) | `PUT /api/object/{g}/{v}/{r}/{ns}/{name}` body `{"yaml":"..."}` | `readOnly=false` |
-| Delete | `DELETE /api/object/...` body `{"gracePeriodSeconds"?:n,"force"?:bool}` | `readOnly=false` |
+| Delete | `DELETE /api/object/...` body `{"gracePeriodSeconds"?:n,"force"?:bool,"propagationPolicy"?:"Background"\|"Foreground"\|"Orphan"}` | `readOnly=false` |
 | Kill (force delete) | `DELETE /api/object/...` body `{"gracePeriodSeconds":0,"force":true}` | `readOnly=false` |
 | Scale | `POST /api/scale/{g}/{v}/{r}/{ns}/{name}` body `{"replicas":n}` | `readOnly=false` |
 | Rollout restart | `POST /api/restart/{g}/{v}/{r}/{ns}/{name}` | `readOnly=false` |
@@ -869,6 +869,14 @@ been applied.
 - **Secrets and masking.** YAML containing a masked value (`********`) is refused with
   `400 masked_values`, so a masked view can never overwrite real data. To edit a Secret
   the client first fetches it with `reveal=true` (needs `secretReveal`).
+- **Delete** propagation is `Background` unless `propagationPolicy` says otherwise (any other
+  value is `400 bad_request`); a value other than the default is on the audit line
+  (`propagation=Orphan`). A delete that carries an assistant proposal must not set it.
+- **Bulk actions** have no endpoint: the browser sends one request above per marked row, one
+  after the other, so each passes every gate and writes its own audit line.
+- `/api/me` has `protectedNamespaces` for members of `k9w:admin` or `k9w:app-admin` (and in
+  dev mode) on the cluster k9w runs in, so the bulk confirm can ask more for them. Nobody else
+  is told the names.
 - **Reveal** answers with `Cache-Control: no-store`, is never cached by the client beyond
   the open view, and its values are never logged; the audit line names the Secret only.
 - **Scale** applies to resources with a `scale` subresource (deployments, statefulsets,

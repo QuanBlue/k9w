@@ -51,7 +51,7 @@ func TestRetryAfterAndUnsentWrite(t *testing.T) {
 		w.WriteHeader(http.StatusTooManyRequests)
 	})
 	pod := GVR{Version: "v1", Resource: "pods"}
-	err := c.Delete(context.Background(), pod, "default", "a", nil)
+	err := c.Delete(context.Background(), pod, "default", "a", nil, "")
 	if se, ok := AsStatus(err); !ok || se.RetryAfter != 7*time.Second {
 		t.Fatalf("%v", err)
 	}
@@ -60,7 +60,7 @@ func TestRetryAfterAndUnsentWrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = c.Delete(context.Background(), pod, "default", "a", nil)
+	err = c.Delete(context.Background(), pod, "default", "a", nil, "")
 	if err == nil || errors.Is(err, ErrOutcomeUnknown) {
 		t.Fatalf("%v", err)
 	}

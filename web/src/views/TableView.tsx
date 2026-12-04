@@ -1,13 +1,16 @@
 // Resource lists (top-level and drill-down) and the containers view.
 
 import { createEffect, createMemo, createSignal, lazy, on, onCleanup, Show, Suspense, untrack, type JSX } from "solid-js";
-import { deleteObject, errorText, getObjectJson, objectAction, objectPath, restartObject, scaleObject, uninstallHelm } from "../api";
+import { deleteObject, errorText, getObjectJson, objectAction, objectPath, restartObject, scaleObject, uninstallHelm, type Propagation } from "../api";
 import { withStepUp } from "../auth/stepup";
 import type { ActionDialogProps } from "../components/ActionDialogs";
 import { ChunkFailedDialog, orElse } from "../components/ChunkFailed";
 import type { ForwardTarget } from "../components/PortForwardDialog";
 import { ConfirmDialog, ScaleDialog } from "../components/Dialogs";
 import { isBindingRes, RBAC_GROUP, roleRefTarget } from "../rbac";
+import { isBulkAction, SINGLE_ONLY, type BulkAction, type BulkRow } from "../bulk";
+import type { BulkDialogProps } from "../components/BulkDialog";
+import { PROPAGATION_TEXT, PropagationField } from "../components/Propagation";
 import { buildContainerRows, CONTAINER_COLS, type PodLike } from "../containers";
 import { aggregatesLogs, enterAction, podQueryFor, type PodQuery } from "../drill";
 import { favourites } from "../favs";
@@ -33,6 +36,14 @@ const ActionDialogs = lazy(
   orElse(
     () => import("../components/ActionDialogs"),
     (p: ActionDialogProps) => <ChunkFailedDialog what="this dialog" onClose={p.onClose} />,
+  ),
+);
+
+// The dialog of a bulk action is its own chunk: most lists are never marked.
+const BulkDialog = lazy(
+  orElse(
+    () => import("../components/BulkDialog"),
+    (p: BulkDialogProps) => <ChunkFailedDialog what="the bulk action dialog" onClose={p.onClose} />,
   ),
 );
 
@@ -148,6 +159,8 @@ export function TableFrame(props: {
   cellClass?: (col: string, text: string) => string | undefined;
   /** Buttons on the selected or hovered row (the admin console). */
   rowActions?: (key: string) => JSX.Element;
+  /** Rows can be marked for a bulk action. */
+  markable?: boolean;
 }): JSX.Element {
   const m = props.m;
   const env = useEnv();
@@ -165,7 +178,7 @@ export function TableFrame(props: {
     return s && !m.loading() ? `[stale ${Math.max(0, Math.floor((now() - s.since) / 1000))}s]` : undefined;
   };
   return (
-    <Frame title={{ name: props.title, scope: props.scope, count: countText(m), filter: m.filter() || undefined, extra: [props.extra, staleTag()].filter(Boolean).join(" ") || undefined }}>
+    <Frame title={{ name: props.title, scope: props.scope, count: countText(m), filter: m.filter() || undefined, extra: [props.extra, m.markedCount() ? `<${m.markedCount()} marked>` : undefined, staleTag()].filter(Boolean).join(" ") || undefined }}>
       <Show when={m.stale()}>
         {(s) => (
           <Banner level="warn">
@@ -207,6 +220,7 @@ export function TableFrame(props: {
         label={props.label}
         cellClass={props.cellClass}
         rowActions={props.rowActions}
+        markable={props.markable}
         onActivate={() => props.onActivate?.()}
         empty={
           <>
@@ -347,6 +361,8 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
     if (aggregatesLogs(listRes())) c.push("wlogs");
     if (helm()) c.push("helm");
     if (isBindingRes(listRes())) c.push("rbac");
+    // A Helm release is not an object: it is uninstalled one at a time.
+    if (!helm()) c.push("marks");
     if (env.me.features.portForward && (isPods() || isServiceRes(listRes()))) c.push("pf");
     c.push(...writeCtxs(listRes()));
     return c;
@@ -358,6 +374,17 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
     row: Row;
   };
   const [dlg, setDlg] = createSignal<Dlg | null>(null);
+  /** The bulk action asked for, on the rows marked then. */
+  const [bulk, setBulk] = createSignal<{ action: BulkAction; rows: BulkRow[]; hidden: number } | null>(null);
+  const [propagation, setPropagation] = createSignal<Propagation>("Background");
+  function openBulk(action: BulkAction) {
+    const rows = m.markedRows().map(({ key, row }) => ({ key, ns: row.ns, name: row.name }));
+    if (rows.length) setBulk({ action, rows, hidden: m.hiddenMarked() });
+  }
+  function closeBulk() {
+    setBulk(null);
+    focusGrid();
+  }
   // The scale dialog's current count arrives after it opens; kept apart from dlg so its arrival
   // does not remount the dialog (the keyed Show) and drop what was typed meanwhile.
   const [scaleCurrent, setScaleCurrent] = createSignal<number | null | undefined>(undefined);
@@ -414,12 +441,17 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
   function writeKey(action: WriteKey, row: Row) {
     const off = disabledReason(action, listRes(), env.me.features);
     if (off) return env.flash(off, "err");
+    if (m.markedCount()) {
+      if (isBulkAction(action, listRes())) return openBulk(action);
+      if (SINGLE_ONLY.has(action)) return env.flash("this key acts on one row: ctrl-\\ clears the marks first", "warn");
+    }
     switch (action) {
       case "edit":
       case "decode":
         if (listRes().group === "" && listRes().resource === "secrets") armReveal(rowPath(row));
         return child(row, action);
       case "delete":
+        setPropagation("Background");
         return setDlg({ kind: helm() ? "uninstall" : "delete", row });
       case "kill":
       case "restart":
@@ -508,9 +540,21 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
       commitFilter("");
       return;
     }
+    if (b.action === "escape" && m.markedCount()) return m.clearMarks();
     if (tableKeys(env, m, b)) return;
     const row = m.selectedRow();
     switch (b.action) {
+      case "markRow": {
+        const k = m.selectedKey();
+        if (k !== undefined) m.toggleMark(k);
+        return;
+      }
+      case "markRange":
+        return m.markRange();
+      case "markAll":
+        return m.markAll();
+      case "markClear":
+        return m.clearMarks();
       case "select":
         return activate();
       case "describe":
@@ -611,7 +655,26 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
         notice={notice()}
         explain={(code) => (code === 400 && labelSel() ? "The cluster refused the label filter. " : "")}
         onActivate={activate}
+        markable={!helm()}
       />
+      <Show when={bulk()} keyed>
+        {(b) => (
+          <Suspense>
+            <BulkDialog
+              action={b.action}
+              rows={b.rows}
+              res={listRes()}
+              what={listRes().resource}
+              hidden={b.hidden}
+              protectedNamespaces={env.me.protectedNamespaces}
+              path={(row) => objectPath(listRes(), row.ns, row.name)}
+              onDone={(keys) => m.unmark(keys)}
+              flash={env.flash}
+              onClose={closeBulk}
+            />
+          </Suspense>
+        )}
+      </Show>
       <Show when={dlg()} keyed>
         {(d) =>
           d.kind === "drain" || d.kind === "image" ? (
@@ -695,9 +758,13 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
               danger
               confirmLabel="Delete"
               typeName={d.row.name}
-              message={<p>Delete {rowText(d.row)}? Dependents are deleted in the background.</p>}
+              message={<p>Delete {rowText(d.row)}? {PROPAGATION_TEXT[propagation()]}</p>}
+              extra={<PropagationField value={propagation()} onChange={setPropagation} />}
               onCancel={closeDlg}
-              onConfirm={() => void write("delete", () => deleteObject(rowPath(d.row)), `deleted ${rowText(d.row)}`)}
+              onConfirm={() => {
+                const p = propagation();
+                void write("delete", () => deleteObject(rowPath(d.row), false, undefined, p), `deleted ${rowText(d.row)}`);
+              }}
             />
           )
         }

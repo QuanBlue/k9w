@@ -68,3 +68,18 @@
 .drain-failed b {
   color: var(--error);
 }
+/* Bulk actions: the objects of the confirm stage and the result of each. */
+.drain-pods.bulk-list {
+  max-height: 22vh;
+  min-height: 0;
+}
+.bulk-done b {
+  color: var(--ok, var(--title));
+}
+.bulk-unknown b,
+.bulk-skipped b {
+  color: var(--pending);
+}
+.bulk-failed b {
+  color: var(--error);
+}

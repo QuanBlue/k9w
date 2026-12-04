@@ -277,7 +277,8 @@ const en: Section[] = [
       {
         keys: [
           ["e", "Edit the YAML in a vim editor (starts in normal mode, `i` to type); `:w` or `ctrl-s` applies, `:wq` applies and leaves, only `:q` leaves (asks when changed); `Esc` is vim's and never leaves. Applying replaces the object (a removed line is removed); if it changed meanwhile, nothing is written and you choose to reload or compare"],
-          ["ctrl-d", "Delete; type the object name to confirm"],
+          ["ctrl-d", "Delete; type the object name to confirm. `Propagation` picks what happens to the objects it owns: Background, Foreground or Orphan"],
+          ["space", "Mark rows (`ctrl-space` a range, `ctrl-a` all shown, `ctrl-\\` clear); then `ctrl-d`, `ctrl-k`, `s`, `r` (nodes: `c` `u`) act on every marked row"],
           ["ctrl-k", "Kill a pod (force delete)"],
           ["s", "Scale (deployments, statefulsets, replicasets); on pods `s` stays the shell"],
           ["r", "Rollout restart (deployments, statefulsets, daemonsets)"],
@@ -286,6 +287,7 @@ const en: Section[] = [
       },
       { p: "When you signed in, each change needs a two-factor verification (a code or a passkey) from the last 15 minutes. If there is none, a \"Verify it's you\" dialog asks for it, then the action runs." },
       { p: "Unsaved changes are not lost by accident. Leaving the editor, or the admin console's Security, Server or AI section, with edits you have not saved asks first, whichever way you leave (`Esc`, a command, a breadcrumb, the browser's Back button, switching cluster, signing out). `<Save>` (`<Apply>` in the editor) saves and goes on, `<Discard>` drops the edits and goes, `<Cancel>` or `Esc` stays. If saving fails you stay. Closing or reloading the tab shows the browser's own prompt." },
+      { p: "**Several objects at once**: mark rows with `space`, as in k9s; the title counts them. With marks on, the write keys act on all of them. The dialog gives the count and the namespaces; delete and kill ask you to type the number, the others do for more than 5 objects or for a system or protected namespace. Each object is written and audited by itself, and the dialog shows how each went; `<Stop>` or `Esc` stops before the next one. Drain, set image, trigger and suspend act on one object only." },
       { tip: "In a dialog `Enter` confirms and `Esc` cancels. Delete and kill stay disabled until the typed name matches." },
     ],
     children: [
@@ -711,7 +713,8 @@ const vi: Section[] = [
       {
         keys: [
           ["e", "Sửa YAML trong trình soạn thảo vim (mở ở chế độ normal, nhấn `i` để gõ); `:w` hoặc `ctrl-s` để áp dụng, `:wq` áp dụng rồi rời, chỉ `:q` mới rời (sẽ hỏi nếu có thay đổi); `Esc` thuộc về vim và không bao giờ rời. Áp dụng sẽ thay thế object (dòng bị xóa thì bị xóa); nếu object đã thay đổi trong lúc đó thì không ghi gì và bạn chọn tải lại hoặc so sánh"],
-          ["ctrl-d", "Xoá; gõ đúng tên đối tượng để xác nhận"],
+          ["ctrl-d", "Xoá; gõ đúng tên đối tượng để xác nhận. `Propagation` chọn số phận các đối tượng con: Background, Foreground hoặc Orphan"],
+          ["space", "Đánh dấu dòng (`ctrl-space` cả đoạn, `ctrl-a` mọi dòng đang hiện, `ctrl-\\` bỏ hết); sau đó `ctrl-d`, `ctrl-k`, `s`, `r` (node: `c` `u`) tác động lên mọi dòng đã đánh dấu"],
           ["ctrl-k", "Kill pod (xoá cưỡng bức)"],
           ["s", "Scale (deployment, statefulset, replicaset); trên pod `s` vẫn là shell"],
           ["r", "Rollout restart (deployment, statefulset, daemonset)"],
@@ -720,6 +723,7 @@ const vi: Section[] = [
       },
       { p: "Khi bạn đã đăng nhập, mỗi thay đổi cần xác minh hai lớp (mã hoặc passkey) trong 15 phút gần nhất. Nếu chưa có, hộp thoại \"Verify it's you\" sẽ yêu cầu, rồi thao tác được thực hiện." },
       { p: "Thay đổi chưa lưu không bị mất do lỡ tay. Khi bạn rời trình sửa, hoặc mục Security, Server hay AI của bảng quản trị, mà còn sửa đổi chưa lưu, k9w sẽ hỏi trước, dù bạn rời bằng cách nào (`Esc`, một lệnh, breadcrumb, nút Back của trình duyệt, đổi cluster, đăng xuất). `<Save>` (trong trình sửa là `<Apply>`) lưu rồi đi tiếp, `<Discard>` bỏ các sửa đổi rồi đi, `<Cancel>` hoặc `Esc` ở lại. Nếu lưu không thành công, bạn vẫn ở lại. Đóng hoặc tải lại tab sẽ hiện hộp hỏi của chính trình duyệt." },
+      { p: "**Nhiều đối tượng cùng lúc**: đánh dấu dòng bằng `space` như trong k9s; tiêu đề đếm số dòng. Khi đang có dấu, các phím ghi tác động lên tất cả dòng đã đánh dấu. Hộp thoại ghi số lượng và các namespace; xoá và kill bắt gõ đúng số lượng, các thao tác khác cũng vậy khi hơn 5 đối tượng hoặc có namespace hệ thống hay được bảo vệ. Mỗi đối tượng được ghi và ghi audit riêng, hộp thoại cho biết kết quả từng cái; `<Stop>` hoặc `Esc` dừng trước đối tượng tiếp theo. Drain, set image, trigger và suspend chỉ làm trên một đối tượng." },
       { tip: "Trong hộp thoại, `Enter` để xác nhận, `Esc` để huỷ. Xoá và kill chỉ bật khi tên gõ vào khớp." },
     ],
     children: [

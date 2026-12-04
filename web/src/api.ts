@@ -39,6 +39,8 @@ export interface Me {
   version?: string;
   k8sVersion?: string;
   stepUpValidUntil?: string;
+  /** Protected namespaces of this cluster, told to administrators only (the bulk confirm asks more for them). */
+  protectedNamespaces?: string[];
   /** "" or "/a/k9w" (D.1). */
   basePath?: string;
   /** The assistant: on in this server, and a provider with a model is set up. Absent on older servers. */
@@ -340,8 +342,14 @@ export const revealSecret = (path: string) => request<{ yaml: string }>(`/api/ob
 export const revealSecretJson = <T = unknown>(path: string) => request<{ object: T }>(`/api/object/${path}?reveal=true`);
 export const applyYaml = (path: string, yaml: string, force = false, headers?: Record<string, string>) =>
   request<{ yaml: string; masked?: boolean }>(`/api/object/${path}?format=yaml${force ? "&force=true" : ""}`, { method: "PUT", body: { yaml }, headers });
-export const deleteObject = (path: string, kill = false, headers?: Record<string, string>) =>
-  request<object>(`/api/object/${path}`, { method: "DELETE", body: kill ? { gracePeriodSeconds: 0, force: true } : {}, headers });
+/** What happens to the objects the deleted one owns; Background is the default. */
+export type Propagation = "Background" | "Foreground" | "Orphan";
+export const deleteObject = (path: string, kill = false, headers?: Record<string, string>, propagation?: Propagation) =>
+  request<object>(`/api/object/${path}`, {
+    method: "DELETE",
+    body: kill ? { gracePeriodSeconds: 0, force: true } : propagation && propagation !== "Background" ? { propagationPolicy: propagation } : {},
+    headers,
+  });
 export const scaleObject = (path: string, replicas: number, headers?: Record<string, string>) =>
   request<{ replicas: number }>(`/api/scale/${path}`, { method: "POST", body: { replicas }, headers });
 export const restartObject = (path: string, headers?: Record<string, string>) =>

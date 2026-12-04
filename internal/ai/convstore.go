@@ -756,7 +756,7 @@ func (cs *ConvStore) DeleteOwnerBefore(ctx context.Context, owner string, at tim
 // storedSummary is one stored conversation of a list.
 type storedSummary struct {
 	Summary
-	last int64
+	last int64 // Unix milliseconds
 }
 
 // list returns the conversations of an identity, from every shard.
@@ -778,7 +778,7 @@ func (cs *ConvStore) list(ctx context.Context, owner, cluster, identityKey strin
 			}
 			out = append(out, storedSummary{
 				Summary: Summary{ID: id, Title: s.Title, Model: s.Model, Updated: time.Unix(e.meta.Last, 0).UTC().Format(time.RFC3339)},
-				last:    e.meta.Last,
+				last:    e.meta.lastMs(),
 			})
 		}
 	}

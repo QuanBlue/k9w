@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/QuanBlue/k9w/internal/integrity"
+	"github.com/QuanBlue/k9w/internal/roles"
 )
 
 // ErrIntegrity is returned when a record fails its integrity check and the
@@ -128,6 +129,17 @@ func (s *UserStore) signUser(u *User) error {
 // decode parses one record and checks its MAC. bad is true when the record
 // failed the check; the returned user is then the disabled stand-in.
 func (s *UserStore) decode(name string, raw []byte) (u User, bad bool, err error) {
+	u, bad, err = s.decodeRaw(name, raw)
+	if err == nil && !bad {
+		// The group names of older releases (k9w:admin, k9w:app-admin) are
+		// migrated on every read, after the MAC was checked on the record as
+		// stored: the next write stores and signs the new names.
+		u.Groups, _ = roles.MigrateGroups(u.Groups)
+	}
+	return u, bad, err
+}
+
+func (s *UserStore) decodeRaw(name string, raw []byte) (u User, bad bool, err error) {
 	if err := json.Unmarshal(raw, &u); err != nil {
 		return User{}, false, fmt.Errorf("%w: user %q: %v", ErrCorrupt, name, err)
 	}

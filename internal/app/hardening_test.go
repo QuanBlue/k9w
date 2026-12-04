@@ -13,7 +13,7 @@ import (
 // recent step-up, is audited, and cannot carry the credential to another server.
 func TestStoredClusterTestNeedsStepUpAndIsAudited(t *testing.T) {
 	e := newEnv(t)
-	e.addUser("root", "k9w:admin")
+	e.addUser("root", "k9w:super-admin")
 	root := e.client()
 	secret, _ := root.enroll("root")
 	remote := newFakeKube(t)
@@ -56,7 +56,7 @@ func TestAIProbesAreGuardedLimitedAndAudited(t *testing.T) {
 	}))
 	defer prov.Close()
 	e, _, logs := newAILocalEnv(t)
-	e.addUser("root", "k9w:admin")
+	e.addUser("root", "k9w:super-admin")
 	root := e.client()
 	secret, _ := root.enroll("root")
 	body := func(base, extra string) string {

@@ -187,7 +187,7 @@ func TestSharedLogoutReachesOtherReplica(t *testing.T) {
 
 func TestSharedStepUp(t *testing.T) {
 	r := newReplicas(t, nil)
-	secret := r.a.addUser("alice", []string{"k9w:admin"}, true)
+	secret := r.a.addUser("alice", []string{"k9w:super-admin"}, true)
 	br := r.a.browser()
 	br.fullLogin("alice", secret)
 	old := *br
@@ -222,7 +222,7 @@ func TestSharedStepUp(t *testing.T) {
 // even before the replicas have seen each other's revocation.
 func TestSharedStepUpOneWinner(t *testing.T) {
 	r := newReplicas(t, nil)
-	secret := r.a.addUser("alice", []string{"k9w:admin"}, true)
+	secret := r.a.addUser("alice", []string{"k9w:super-admin"}, true)
 	br := r.a.browser()
 	br.fullLogin("alice", secret)
 	r.a.clock.Advance(time.Minute)
@@ -241,7 +241,7 @@ func TestSharedStepUpOneWinner(t *testing.T) {
 // A logout on one replica wins over a step-up on another that has not seen it.
 func TestSharedLogoutBeatsStepUp(t *testing.T) {
 	r := newReplicas(t, nil)
-	secret := r.a.addUser("alice", []string{"k9w:admin"}, true)
+	secret := r.a.addUser("alice", []string{"k9w:super-admin"}, true)
 	br := r.a.browser()
 	br.fullLogin("alice", secret)
 	r.a.clock.Advance(time.Minute)
@@ -275,7 +275,7 @@ func TestSharedLogoutAllAndDisable(t *testing.T) {
 
 func TestSharedRevocationsUnreadable(t *testing.T) {
 	r := newReplicas(t, nil)
-	secret := r.a.addUser("alice", []string{"k9w:admin"}, true)
+	secret := r.a.addUser("alice", []string{"k9w:super-admin"}, true)
 	br := r.a.browser()
 	br.fullLogin("alice", secret)
 	br.status(t, r.b)

@@ -24,7 +24,7 @@ func (s *Service) metricsFor(st *state, id kube.Identity) *MetricsSource {
 	return &MetricsSource{
 		client: cl,
 		Raw:    pc.AllowRawPromQL,
-		Admin:  id.Dev || kube.IsAppAdmin(id.AccountGroups()),
+		Admin:  id.Dev || kube.IsSuperAdmin(id.AccountGroups()),
 		Now:    s.now,
 	}
 }

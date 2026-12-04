@@ -347,7 +347,7 @@ func TestCardsSayWhatTheGateWillRefuse(t *testing.T) {
 	e := newEnv(t, func(_ *Config, o *Options) {
 		o.Protect = func(id kube.Identity, gvr kube.GVR, ns, name string) string {
 			if ns == "k9w" {
-				return "namespace k9w is protected: k9w:admin only"
+				return "namespace k9w is protected: k9w:super-admin only"
 			}
 			return ""
 		}

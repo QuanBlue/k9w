@@ -427,8 +427,8 @@ func TestServerURLsAreHiddenFromUsers(t *testing.T) {
 	if _, err := r.SetAccess(context.Background(), DefaultID, []AccessEntry{{Subject: SubjectGroup, Name: "k9w:viewer", Role: RoleViewer, Namespaces: []string{}}}); err != nil {
 		t.Fatal(err)
 	}
-	if got := r.Visible(kube.Identity{Username: "u", Groups: []string{kube.AppAdminGroup, "k9w:viewer"}}); got[0].Server == "" {
-		t.Fatalf("an app admin does not see the primary server: %+v", got[0])
+	if got := r.Visible(kube.Identity{Username: "u", Groups: []string{kube.ClusterAdminGroup, "k9w:viewer"}}); got[0].Server != "" {
+		t.Fatalf("a cluster admin sees the primary server: %+v", got[0])
 	}
 	if got := r.Visible(kube.Identity{Username: "u", Groups: []string{"k9w:viewer"}}); got[0].Server != "" {
 		t.Fatalf("the primary server is shown to a viewer: %+v", got[0])

@@ -230,6 +230,19 @@ func Actions() []string {
 	return out
 }
 
+// ActionOf is the action of a name read back from the log.
+func ActionOf(name string) Action { return Action{name} }
+
+// OutcomeOf is the outcome of a name read back from the log.
+func OutcomeOf(name string) Outcome {
+	for _, o := range []Outcome{Success, Failure, Denied} {
+		if o.name == name {
+			return o
+		}
+	}
+	return Unknown
+}
+
 // Outcome is the result of an action.
 type Outcome struct{ name string }
 

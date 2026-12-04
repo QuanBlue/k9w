@@ -32,7 +32,7 @@ func localInstall(t *testing.T, admin string) string {
 	if err := us.FinishIntegrityMigration(ctx, kb); err != nil {
 		t.Fatal(err)
 	}
-	if err := us.Create(ctx, store.User{Username: admin, PasswordHash: "h", Groups: []string{"k9w:admin"}}); err != nil {
+	if err := us.Create(ctx, store.User{Username: admin, PasswordHash: "h", Groups: []string{"k9w:super-admin"}}); err != nil {
 		t.Fatal(err)
 	}
 	return uf

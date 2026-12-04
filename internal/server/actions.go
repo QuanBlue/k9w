@@ -308,7 +308,8 @@ func (s *Server) streamDrain(w http.ResponseWriter, r *http.Request, c *kube.Cli
 	// A line before the first eviction: a drain cut by a crash is still on
 	// record, with who ran it.
 	start := *auditEvent(r)
-	start.Time, start.Outcome, start.Detail = time.Time{}, audit.Unknown, fmt.Sprintf("start pods=%d", len(plan))
+	// The notes of the request so far (its cluster) follow, as on the last line.
+	start.Time, start.Outcome, start.Detail = time.Time{}, audit.Unknown, strings.TrimSpace(fmt.Sprintf("start pods=%d", len(plan))+" "+start.Detail)
 	s.record(start)
 	rc := http.NewResponseController(w)
 	// The server's write timeout is for ordinary answers.

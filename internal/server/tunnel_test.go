@@ -45,7 +45,7 @@ func TestTunnelCarriesTCPAndEndsWithTheSession(t *testing.T) {
 	if !f.TCP {
 		t.Fatalf("answer %+v", f)
 	}
-	if got := lastAudit(t, e.rec); got != "alice port_forward success v1/pods default web-0 op=start id="+f.ID+" port=8080 proto=tcp" {
+	if got := lastAudit(t, e.rec); got != "alice port_forward success v1/pods default web-0 op=start id="+f.ID+" port=8080 proto=tcp"+" cluster=default" {
 		t.Fatalf("audit %q", got)
 	}
 	// The link of a tunnel shows nothing of the pod in a browser.
@@ -103,7 +103,7 @@ func TestTunnelCarriesTCPAndEndsWithTheSession(t *testing.T) {
 	if !strings.Contains(stopped, "op=stop id="+f.ID+" end=logout") && !strings.Contains(stopped, "end=session-ended") {
 		t.Fatalf("audit %q", stopped)
 	}
-	if !strings.HasSuffix(stopped, "proto=tcp") || strings.Contains(stopped, "in=0 ") {
+	if !strings.HasSuffix(stopped, "proto=tcp cluster=default") || strings.Contains(stopped, "in=0 ") {
 		t.Fatalf("audit %q", stopped)
 	}
 	e.web.Close()

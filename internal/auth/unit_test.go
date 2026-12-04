@@ -401,14 +401,14 @@ func TestGroupPolicy(t *testing.T) {
 		ok     bool
 	}{
 		{"viewer", []string{"k9w:viewer"}, true},
-		{"all defaults", []string{"k9w:viewer", "k9w:editor", "k9w:admin"}, true},
+		{"all defaults", []string{"k9w:viewer", "k9w:editor", "k9w:super-admin"}, true},
 		{"none", nil, true},
 		{"system:masters", []string{"system:masters"}, false},
 		{"system:authenticated", []string{"system:authenticated"}, false},
 		{"system:serviceaccounts", []string{"system:serviceaccounts"}, false},
 		{"serviceaccount user as group", []string{"system:serviceaccount:kube-system:default"}, false},
 		{"system: mixed case", []string{"SYSTEM:masters"}, false},
-		{"system: alongside a valid one", []string{"k9w:admin", "system:masters"}, false},
+		{"system: alongside a valid one", []string{"k9w:super-admin", "system:masters"}, false},
 		{"unlisted", []string{"k9w:superuser"}, false},
 		{"cluster-admin", []string{"cluster-admin"}, false},
 		{"duplicate", []string{"k9w:viewer", "k9w:viewer"}, false},

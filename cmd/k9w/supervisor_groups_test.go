@@ -8,7 +8,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/config"
 )
 
-const liveGroups = "k9w:admin,k9w:editor,k9w:viewer,team-a"
+const liveGroups = "k9w:super-admin,k9w:editor,k9w:viewer,team-a"
 
 // The groups API saves the allowlist while the app runs. A restart that fails
 // and falls back to the start-time settings must keep it.

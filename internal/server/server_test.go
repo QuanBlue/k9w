@@ -111,7 +111,7 @@ func TestEndpoints(t *testing.T) {
 		body    string // substring
 	}{
 		{"me", "GET", "/api/me", host, 200, "", `"username":"dev","groups":[],"features":{"readOnly":true,"exec":false,"secretReveal":false,"portForward":false,"ai":false}`},
-		{"me extras", "GET", "/api/me", host, 200, "", `"mode":"dev","cluster":"","version":"v0.1.0","k8sVersion":"v1.34.0","basePath":"","clusterId":"default","access":{"role":"admin","all":true,"namespaces":[]}}`},
+		{"me extras", "GET", "/api/me", host, 200, "", `"mode":"dev","cluster":"","version":"v0.1.0","k8sVersion":"v1.34.0","basePath":"","clusterId":"default","access":{"role":"admin","all":true,"namespaces":[]},"superAdmin":false,"adminClusters":[]}`},
 		{"namespaces", "GET", "/api/namespaces", host, 200, "", `{"namespaces":["default","kube-system"]}`},
 		{"resources", "GET", "/api/resources", host, 200, "", `{"group":"","version":"v1","resource":"pods","kind":"Pod","shortNames":["po"],"namespaced":true,"verbs":["list"]}`},
 		{"post me without csrf", "POST", "/api/me", host, 403, "csrf_failed", ""},
@@ -374,7 +374,7 @@ func TestLocalModeServer(t *testing.T) {
 	}
 	host := "127.0.0.1:8080"
 	w := do(s, "GET", "/api/me", host)
-	want := `{"username":"alice","groups":["k9w:viewer"],"features":{"readOnly":true,"exec":false,"secretReveal":false,"portForward":false,"ai":false},"csrfToken":"tok","mode":"local","cluster":"kind-k9w-dev","version":"v0.1.0","k8sVersion":"v1.34.0","stepUpValidUntil":"2026-01-01T00:00:00Z","basePath":"","clusterId":"default","access":{"role":"viewer","all":true,"namespaces":[]}}`
+	want := `{"username":"alice","groups":["k9w:viewer"],"features":{"readOnly":true,"exec":false,"secretReveal":false,"portForward":false,"ai":false},"csrfToken":"tok","mode":"local","cluster":"kind-k9w-dev","version":"v0.1.0","k8sVersion":"v1.34.0","stepUpValidUntil":"2026-01-01T00:00:00Z","basePath":"","clusterId":"default","access":{"role":"viewer","all":true,"namespaces":[]},"superAdmin":false,"adminClusters":[]}`
 	if w.Code != 200 || strings.TrimSpace(w.Body.String()) != want {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}

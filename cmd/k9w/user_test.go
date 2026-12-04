@@ -48,9 +48,9 @@ func TestUserCommandLocal(t *testing.T) {
 	if code := userCommand([]string{"add", "alice", "--password", "--group", "team:ops"}, strings.NewReader(fakePassword+"\n"), &out, &errb, getenv, noLog); code != 0 {
 		t.Fatalf("add: %d %s", code, errb.String())
 	}
-	// The allowlist from K9W_GROUPS applies: k9w:admin is not in it.
+	// The allowlist from K9W_GROUPS applies: k9w:super-admin is not in it.
 	errb.Reset()
-	if code := userCommand([]string{"add", "bob", "--password", "--group", "k9w:admin"}, strings.NewReader(fakePassword+"\n"), &out, &errb, getenv, noLog); code != 1 || !strings.Contains(errb.String(), "allowlist") {
+	if code := userCommand([]string{"add", "bob", "--password", "--group", "k9w:super-admin"}, strings.NewReader(fakePassword+"\n"), &out, &errb, getenv, noLog); code != 1 || !strings.Contains(errb.String(), "allowlist") {
 		t.Fatalf("add outside allowlist: %d %s", code, errb.String())
 	}
 	out.Reset()

@@ -48,7 +48,7 @@ func endsSoon(t *testing.T, closed <-chan error, when string) {
 // stays, until the login ends.
 func TestOpenSocketSurvivesStepUp(t *testing.T) {
 	e := newEnv(t)
-	e.addUser("bob", "k9w:admin")
+	e.addUser("bob", "k9w:super-admin")
 	secret, recovery := e.client().enroll("bob")
 	c := e.client()
 	c.login("bob", testPassword)

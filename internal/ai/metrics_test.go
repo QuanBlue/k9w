@@ -303,7 +303,7 @@ func TestMetricsRefusedWhenThePersonMayNotListPods(t *testing.T) {
 	prom := newFakeProm(t)
 	fr := &fakeReader{canList: func(_ context.Context, g kube.GVR, ns string) error {
 		if ns == "secret-ns" {
-			return &kube.StatusError{Code: 403, Reason: "Forbidden", Message: "namespace secret-ns is protected: k9w:admin only"}
+			return &kube.StatusError{Code: 403, Reason: "Forbidden", Message: "namespace secret-ns is protected: k9w:super-admin only"}
 		}
 		return nil
 	}}
@@ -1053,7 +1053,7 @@ func TestTurnRawPromQLIsAuditedAndAdminOnly(t *testing.T) {
 	if len(ev) != 1 || ev[0].Outcome != audit.Denied || !strings.Contains(ev[0].Detail, "promql=up") {
 		t.Fatalf("audit: %+v", ev)
 	}
-	admin := kube.Identity{Username: "root", Groups: []string{"k9w:admin"}}
+	admin := kube.Identity{Username: "root", Groups: []string{"k9w:super-admin"}}
 	e.script(stepCalls("", rawCall("up")), stepText("ok"))
 	e.ask(admin, "", "raw please")
 	if n := len(prom.requests()); n != 1 {

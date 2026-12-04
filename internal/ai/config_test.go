@@ -56,7 +56,7 @@ func TestParseConfigGood(t *testing.T) {
 	if c.Providers[0].Models[1].Label != "claude-haiku-5-5" || c.Providers[0].Models[0].Label != "Claude Opus" {
 		t.Fatalf("labels %+v", c.Providers[0].Models)
 	}
-	if strings.Join(c.AllowedGroups, ",") != "k9w:editor,k9w:admin" || c.Limits.ToolCallsPerTurn != DefaultToolCallsPerTurn {
+	if strings.Join(c.AllowedGroups, ",") != "k9w:editor,k9w:super-admin" || c.Limits.ToolCallsPerTurn != DefaultToolCallsPerTurn {
 		t.Fatalf("defaults %+v %v", c.Limits, c.AllowedGroups)
 	}
 	// Changing the returned defaults must not alter the package default.
@@ -247,7 +247,7 @@ func TestConfigAllowed(t *testing.T) {
 		want   bool
 	}{
 		{"editor", []string{"k9w:editor"}, false, true},
-		{"admin among others", []string{"x", "k9w:admin"}, false, true},
+		{"admin among others", []string{"x", "k9w:super-admin"}, false, true},
 		{"viewer", []string{"k9w:viewer"}, false, false},
 		{"none", nil, false, false},
 		{"dev", nil, true, true},

@@ -15,7 +15,7 @@ import (
 // rows of protected namespaces are dropped from all-namespace lists. It
 // returns r itself when nothing is protected from id.
 func (p *Policy) GuardReader(id kube.Identity, r ai.Reader) ai.Reader {
-	if !p.Enabled() || IsAdmin(id) {
+	if !p.Applies(id) {
 		return r
 	}
 	return &guardedReader{Reader: r, p: p, id: id}
@@ -162,7 +162,7 @@ func (g *guardedReader) HelmReleases(ctx context.Context, ns string) ([]kube.Hel
 	}
 	out := rels[:0:0]
 	for _, h := range rels {
-		if !g.p.IsProtected(h.Namespace) {
+		if !g.p.excluded(g.id, h.Namespace) {
 			out = append(out, h)
 		}
 	}

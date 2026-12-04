@@ -601,8 +601,10 @@ rules:
 # name in the extra k9w.io/user for the API server's audit log), and the groups of
 # the allowlist and of rbac.accessNamespaces. No other user (so not the built-in
 # system:kube-controller-manager and the like), no serviceaccounts or uids.
-# Whoever holds this token still has what those groups are bound to: k9w:admin is
-# cluster-admin by default (rbac.defaultBindings), so treat the release namespace
+# Whoever holds this token still has what those groups are bound to: k9w:admin (the
+# group impersonated for an admin row on all namespaces, which k9w:super-admin has
+# unless the access table lowers it) is cluster-admin by default
+# (rbac.defaultBindings), so treat the release namespace
 # as a cluster-admin boundary (docs/security.md).
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -629,6 +631,7 @@ rules:
       - "k9w:viewer"
       - "k9w:editor"
       - "k9w:admin"
+      - "k9w:cluster-admin"
 ---
 # Source: k9w/templates/rbac-bindings.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -826,7 +829,7 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.namespace
-            # Only k9w:admin reaches these through k9w, whatever RBAC allows. Without extra
+            # Only k9w:super-admin reaches these through k9w, whatever RBAC allows. Without extra
             # namespaces the variable is left out: k9w then protects the namespace it runs in
             # (POD_NAMESPACE), wherever the manifests are applied.
             # Where a remote cluster's API server may be (see `clusters` in values.yaml); also
@@ -849,7 +852,7 @@ spec:
               value: "k9w"
             # Also read by `k9w user` run with kubectl exec.
             - name: K9W_GROUPS
-              value: "k9w:viewer,k9w:editor,k9w:admin,k9w:app-admin"
+              value: "k9w:viewer,k9w:editor,k9w:super-admin"
             - name: K9W_TOTP_ISSUER
               value: "k9w"
             - name: K9W_SESSION_IDLE_TIMEOUT

@@ -35,7 +35,7 @@ const (
 )
 
 // builtinGroups cannot be deleted.
-var builtinGroups = []string{"k9w:viewer", "k9w:editor", "k9w:admin", "k9w:app-admin"}
+var builtinGroups = []string{"k9w:viewer", "k9w:editor", auth.AdminGroup}
 
 // groupRoles are the roles a group can get: the ClusterRole of each is
 // clusterRoleOf. "edit" is k9w's Secret-free k9w-edit, as in the access-table
@@ -93,9 +93,6 @@ type groupsAPI struct {
 	// decide what it may do); a group that is deleted leaves every table. Nil: none.
 	grant  func(ctx context.Context, group string) error
 	forget func(ctx context.Context, group string) error
-	// rights says whether a group has cluster-admin rights in an access table
-	// (clusters.Registry.AdminRights). Nil: every group does.
-	rights auth.ClusterRights
 	log    *slog.Logger
 }
 
@@ -398,7 +395,7 @@ var (
 )
 
 func (g *groupsAPI) doCreate(r *http.Request, sess auth.Session, req *createGroupRequest) error {
-	if !auth.IsClusterAdmin(sess) {
+	if !auth.IsSuperAdmin(sess) {
 		return errGroupCreateAdmin
 	}
 	if !reGroupName.MatchString(req.Name) {
@@ -555,7 +552,7 @@ func (g *groupsAPI) doRemove(r *http.Request, sess auth.Session, name string) er
 	if !slices.Contains(cur, name) {
 		return groupsErr(http.StatusNotFound, "group_not_found", "no such group")
 	}
-	if !auth.IsClusterAdmin(sess) && (g.rights == nil || g.rights(r.Context())("", []string{name})) {
+	if !auth.IsSuperAdmin(sess) {
 		return errGroupDeleteAdmin
 	}
 	sn, err := g.snapshot(r.Context())

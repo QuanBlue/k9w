@@ -37,12 +37,18 @@ type clustersAPI struct {
 	// limit bounds how often one admin makes k9w connect to a cluster (test,
 	// add, update): 5 a minute. Nil: no limit.
 	limit *netLimiter
+	// userExists says whether an account exists: a cluster admin may name only
+	// existing accounts in rows. Nil: none does.
+	userExists func(ctx context.Context, name string) (bool, error)
 }
 
+// The k9w cluster admin of a cluster may list it, test it as stored, change its
+// name, label, colour and the rows of its access table it may give
+// (clusters.Delegable). Everything else is for super-admins.
 func (c *clustersAPI) mount(adm *http.ServeMux) {
-	adm.Handle("GET /api/admin/clusters", c.svc.AdminOnly(false, c.list))
+	adm.Handle("GET /api/admin/clusters", c.svc.Scoped(false, c.list))
 	adm.Handle("POST /api/admin/clusters", c.svc.AdminOnlyBody(maxClusterBody, c.add))
-	adm.Handle("PUT /api/admin/clusters/{id}", c.svc.AdminOnlyBody(maxClusterBody, c.update))
+	adm.Handle("PUT /api/admin/clusters/{id}", c.svc.ScopedBody(maxClusterBody, c.update))
 	adm.Handle("DELETE /api/admin/clusters/{id}", c.svc.AdminOnly(true, c.remove))
 	// The admin says the RBAC manifest of the cluster, as it is now, was applied.
 	adm.Handle("POST /api/admin/clusters/{id}/rbac-applied", c.svc.AdminOnly(true, c.rbacApplied))
@@ -51,7 +57,7 @@ func (c *clustersAPI) mount(adm *http.ServeMux) {
 	// it could map the internal network); a test of a stored cluster also uses
 	// its stored credential.
 	adm.Handle("POST /api/admin/clusters/test", c.svc.AdminOnlyBody(maxClusterBody, c.testNew))
-	adm.Handle("POST /api/admin/clusters/{id}/test", c.svc.AdminOnlyBody(maxClusterBody, c.testStored))
+	adm.Handle("POST /api/admin/clusters/{id}/test", c.svc.ScopedBody(maxClusterBody, c.testStored))
 	// The RBAC manifest to apply to the cluster k9w is going to serve: one that
 	// does not exist yet (the Add dialog), or a stored one.
 	adm.Handle("GET /api/admin/clusters/rbac.yaml", c.svc.AdminOnly(false, c.rbac))
@@ -144,7 +150,15 @@ var errClusterConnection = &auth.Error{Status: http.StatusForbidden, Code: auth.
 
 // errAdminRows answers clusters.ErrAdminRows.
 var errAdminRows = &auth.Error{Status: http.StatusForbidden, Code: auth.ErrClusterAdminRequired.Code,
-	Message: "only members of " + auth.AdminGroup + " can add, change or remove an access row with the editor, admin or custom role"}
+	Message: "only members of " + auth.AdminGroup + " can add, change or remove this access row: a cluster admin gives a user viewer or editor in listed namespaces, never kube-system or a protected namespace"}
+
+// errNotYours refuses a cluster the caller does not administer.
+var errNotYours = &auth.Error{Status: http.StatusForbidden, Code: auth.ErrClusterAdminRequired.Code,
+	Message: "you are not the cluster admin of this cluster"}
+
+// errNoSuchUser refuses a row a cluster admin adds for an account that does not exist.
+var errNoSuchUser = &auth.Error{Status: http.StatusBadRequest, Code: "invalid_cluster",
+	Message: "access: a row names an account that does not exist; create the account first"}
 
 // clusterError maps the errors of internal/clusters to API errors. Their
 // messages name a field and never carry a credential; anything else is
@@ -194,8 +208,21 @@ func (c *clustersAPI) record(r *http.Request, sess auth.Session, action audit.Ac
 	})
 }
 
-func (c *clustersAPI) list(w http.ResponseWriter, _ *http.Request, _ auth.Session) error {
-	out := map[string]any{"clusters": c.reg.Admin(), "writable": c.reg.Writable()}
+func (c *clustersAPI) list(w http.ResponseWriter, r *http.Request, _ auth.Session) error {
+	sc := auth.ScopeOf(r)
+	all := c.reg.Admin()
+	shown := all
+	if !sc.Super {
+		// A cluster admin sees its clusters, without what they connect with.
+		shown = []clusters.AdminInfo{}
+		for _, a := range all {
+			if sc.Has(a.ID) {
+				a.Server, a.CAFingerprint, a.LastError = "", "", ""
+				shown = append(shown, a)
+			}
+		}
+	}
+	out := map[string]any{"clusters": shown, "writable": c.reg.Writable(), "scope": sc}
 	// A problem of the start stays while the store cannot be saved to or read.
 	if c.problem != "" && (!c.reg.Writable() || c.reg.Unread()) {
 		out["storeProblem"] = c.problem
@@ -213,7 +240,7 @@ func detailOf(a clusters.AdminInfo, force bool) string {
 }
 
 func (c *clustersAPI) add(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
-	if !auth.IsClusterAdmin(sess) {
+	if !auth.IsSuperAdmin(sess) {
 		b, _ := c.decode(r) // for the id in the audit line
 		c.record(r, sess, audit.ClusterAdd, auditID(b.ID), errClusterConnection, "")
 		return errClusterConnection
@@ -251,11 +278,16 @@ func writeCluster(w http.ResponseWriter, status int, a clusters.AdminInfo, promo
 
 func (c *clustersAPI) update(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
 	id := r.PathValue("id")
+	sc := auth.ScopeOf(r)
+	if !sc.Has(id) && !(id == "" && sc.Has(clusters.DefaultID)) {
+		c.record(r, sess, audit.ClusterUpdate, auditName(id), errNotYours, "")
+		return errNotYours
+	}
 	b, err := c.decode(r)
 	if err != nil {
 		return err
 	}
-	if b.connects() && !auth.IsClusterAdmin(sess) {
+	if b.connects() && !sc.Super {
 		c.record(r, sess, audit.ClusterUpdate, auditName(id), errClusterConnection, "")
 		return errClusterConnection
 	}
@@ -270,16 +302,25 @@ func (c *clustersAPI) update(w http.ResponseWriter, r *http.Request, sess auth.S
 		return &auth.Error{Status: http.StatusBadRequest, Code: "invalid_cluster", Message: "id: the id of a cluster cannot be changed"}
 	}
 	var a clusters.AdminInfo
-	// Only a change of the table can give rights, and only k9w:admin's gets through.
+	if !sc.Super && b.AllowedGroups != nil {
+		return errAdminRows // the old field names groups only
+	}
+	if !sc.Super && b.Access != nil {
+		if err := c.namesExist(r.Context(), id, *b.Access); err != nil {
+			c.record(r, sess, audit.ClusterAccessUpdate, auditName(id), err, "")
+			return err
+		}
+	}
+	// Only a change of the table can give rights.
 	var secure func() []auth.PromotedLink
-	if (b.Access != nil || b.AllowedGroups != nil) && auth.IsClusterAdmin(sess) {
+	if b.Access != nil || b.AllowedGroups != nil {
 		secure = c.svc.WatchPromotions(r, sess)
 	}
 	if b.lookOnly() {
 		a, err = c.reg.SetLook(actor(r, sess), id, b.spec(id))
 	} else {
 		spec := b.spec(id)
-		spec.KeepAdminRows = !auth.IsClusterAdmin(sess)
+		spec.Delegated = !sc.Super
 		a, err = c.reg.Update(actor(r, sess), id, spec, b.Force)
 		if !b.accessOnly() {
 			c.refund(sess, err)
@@ -309,11 +350,7 @@ func (c *clustersAPI) update(w http.ResponseWriter, r *http.Request, sess auth.S
 
 func (c *clustersAPI) remove(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
 	id := r.PathValue("id")
-	remove := c.reg.Remove
-	if !auth.IsClusterAdmin(sess) {
-		remove = c.reg.RemoveKeepingAdminRows
-	}
-	err := remove(r.Context(), id)
+	err := c.reg.Remove(r.Context(), id)
 	c.record(r, sess, audit.ClusterRemove, auditID(id), err, "")
 	if err != nil {
 		return c.clusterError(err)
@@ -349,12 +386,23 @@ func (c *clustersAPI) testNew(w http.ResponseWriter, r *http.Request, sess auth.
 }
 
 func (c *clustersAPI) testStored(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
+	id := r.PathValue("id")
+	sc := auth.ScopeOf(r)
+	if !sc.Has(id) {
+		c.record(r, sess, audit.ClusterTest, auditName(id), errNotYours, "")
+		return errNotYours
+	}
 	if err := c.throttle(sess); err != nil {
 		return err
 	}
 	b, err := c.decode(r)
 	if err != nil {
 		return err
+	}
+	if !sc.Super && b.connects() {
+		// A cluster admin tests the cluster as it is stored.
+		c.record(r, sess, audit.ClusterTest, auditName(id), errClusterConnection, "")
+		return errClusterConnection
 	}
 	return c.test(w, r, sess, r.PathValue("id"), b)
 }
@@ -555,5 +603,45 @@ func (c *clustersAPI) rbacApplied(w http.ResponseWriter, r *http.Request, sess a
 		return c.clusterError(err)
 	}
 	writeSettingsJSON(w, http.StatusOK, map[string]any{"cluster": a})
+	return nil
+}
+
+// namesExist refuses a table that names, in a user row the table of cluster id
+// does not have yet, an account that does not exist: a cluster admin cannot
+// leave a row for a name somebody may get later.
+func (c *clustersAPI) namesExist(ctx context.Context, id string, next []clusters.AccessEntry) error {
+	cur, err := c.reg.Access(id)
+	if err != nil {
+		return c.clusterError(err)
+	}
+	for _, name := range clusters.AddedUsers(cur, next) {
+		ok := false
+		if c.userExists != nil {
+			if ok, err = c.userExists(ctx, name); err != nil {
+				c.log.Error("clusters: reading an account", "err", err)
+				return &auth.Error{Status: http.StatusServiceUnavailable, Code: "unavailable", Message: "the accounts cannot be read right now"}
+			}
+		}
+		if !ok {
+			return errNoSuchUser
+		}
+	}
+	return nil
+}
+
+// assign gives a new account its row (auth.AssignFunc): as the caller, so a
+// cluster admin's row must be one it may give on a cluster it administers.
+func (c *clustersAPI) assign(r *http.Request, sess auth.Session, username string, na auth.NewAccess) error {
+	sc := auth.ScopeOf(r)
+	id := na.Cluster
+	if !sc.Has(id) {
+		return errNotYours
+	}
+	row := clusters.AccessEntry{Subject: clusters.SubjectUser, Name: username, Role: na.Role, Namespaces: na.Namespaces}
+	a, err := c.reg.AddRow(r.Context(), id, row, !sc.Super)
+	c.record(r, sess, audit.ClusterAccessUpdate, auditName(id), err, accessDetail(a.Access))
+	if err != nil {
+		return c.clusterError(err)
+	}
 	return nil
 }

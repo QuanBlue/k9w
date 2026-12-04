@@ -20,7 +20,7 @@ func TestProtectedNamespaceOps(t *testing.T) {
 		h.Protect = func(_ kube.Identity, _, op, ns string) string {
 			asked = append(asked, op+" "+ns)
 			if ns == "k9w" {
-				return "namespace k9w is protected: k9w:admin only"
+				return "namespace k9w is protected: k9w:super-admin only"
 			}
 			return ""
 		}
@@ -110,13 +110,13 @@ func TestHubDoesNotShareAWatchAcrossProtectDecisions(t *testing.T) {
 	h := testHub(src)
 	t.Cleanup(h.Close)
 	h.SetHidden(func(id kube.Identity, _ kube.GVR) func(ns, name string) bool {
-		if slices.Contains(id.Member, "k9w:admin") {
+		if slices.Contains(id.Member, "k9w:super-admin") {
 			return nil
 		}
 		return func(ns, _ string) bool { return ns == "k9w" }
 	})
-	groups := []string{"k9w:admin"} // impersonated by both
-	admin := kube.Identity{Username: "u", Groups: groups, Member: []string{"k9w:admin"}}
+	groups := []string{"k9w:super-admin"} // impersonated by both
+	admin := kube.Identity{Username: "u", Groups: groups, Member: []string{"k9w:super-admin"}}
 	demoted := kube.Identity{Username: "u", Groups: groups, Member: []string{"team-a"}}
 	if admin.Key() != demoted.Key() {
 		t.Fatal("the test needs identities with the same key")

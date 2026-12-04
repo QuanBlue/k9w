@@ -119,6 +119,25 @@ type Query struct {
 	Before                time.Time // only events strictly older; zero means no bound
 	User, Action, Outcome string    // exact matches; empty means any
 	Q                     string    // case-insensitive substring of user, action, resource, namespace, name, sourceIP or detail
+	// Clusters, when not nil, keeps the events of these clusters only
+	// (EntryCluster); an event that names no cluster is left out.
+	Clusters []string
+}
+
+// EntryCluster is the cluster an event is about: the "cluster=<id>" note of an
+// action on a cluster, or the cluster of a change in Admin > Clusters
+// (Resource "clusters", Name the id); "" for an event of k9w itself (accounts,
+// settings, sign-ins, the assistant's turns).
+func EntryCluster(e Entry) string {
+	for _, f := range strings.Fields(e.Detail) {
+		if id, ok := strings.CutPrefix(f, "cluster="); ok && id != "" {
+			return id
+		}
+	}
+	if e.Resource == "clusters" {
+		return e.Name
+	}
+	return ""
 }
 
 // Read returns the events of the audit file at path and its rotated
@@ -252,6 +271,11 @@ func (q Query) bounds() (limit int, needle string) {
 func (q Query) match(e Entry, needle string) bool {
 	if q.User != "" && e.User != q.User || q.Action != "" && e.Action != q.Action || q.Outcome != "" && e.Outcome != q.Outcome {
 		return false
+	}
+	if q.Clusters != nil {
+		if c := EntryCluster(e); c == "" || !slices.Contains(q.Clusters, c) {
+			return false
+		}
 	}
 	if !q.Before.IsZero() {
 		t, err := time.Parse(time.RFC3339Nano, e.Time)

@@ -13,7 +13,7 @@ func TestAuditDetails(t *testing.T) {
 	lines := AuditDetails([]Change{
 		{"read-only", "true", "false"},
 		{"external-url", "", "https://k9w.example.com/"},
-		{"groups", "k9w:admin", "k9w:admin," + long},
+		{"groups", "k9w:super-admin", "k9w:super-admin," + long},
 		{"kubeconfig", "/home/a b/kube~config", long},
 	})
 	if len(lines) < 2 {

@@ -81,7 +81,7 @@ func newAIApp(t *testing.T, extra ...string) *env {
 // readable over HTTP, an ai_turn line is audited, and logout drops it.
 func TestAIEndToEnd(t *testing.T) {
 	e := newAIApp(t)
-	e.addUser("bob", "k9w:admin")
+	e.addUser("bob", "k9w:super-admin")
 	c := e.client()
 	c.enroll("bob")
 
@@ -136,6 +136,7 @@ func TestAIEndToEnd(t *testing.T) {
 		t.Fatalf("audit %s", lines)
 	}
 
+	// The identity the assistant saw: the role group of the access table.
 	bob := kube.Identity{Username: "bob", Groups: []string{"k9w:admin"}}
 	if len(e.app.ai.Conversations(bob)) != 1 {
 		t.Fatal("no conversation before logout")
@@ -152,7 +153,7 @@ func TestAIEndToEnd(t *testing.T) {
 
 func TestAIOffByDefault(t *testing.T) {
 	e := newEnv(t)
-	e.addUser("bob", "k9w:admin")
+	e.addUser("bob", "k9w:super-admin")
 	c := e.client()
 	c.enroll("bob")
 	expect(t, c.do("GET", "/api/ai/config", ""), 403, "feature_disabled")

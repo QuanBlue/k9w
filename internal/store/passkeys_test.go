@@ -62,7 +62,7 @@ func rawRecord(t *testing.T, b Backend, name string) []byte {
 // goes.
 func TestPasskeyRecordMigration(t *testing.T) {
 	ctx := context.Background()
-	old := userV1{Username: "ann", ID: "id1", PasswordHash: "h", Groups: []string{"k9w:admin"},
+	old := userV1{Username: "ann", ID: "id1", PasswordHash: "h", Groups: []string{"k9w:super-admin"},
 		TOTP: TOTP{Enabled: true, SecretEnc: "v1:sealed", LastStep: 5}, RecoveryCodeHashes: []string{"r"}, SessionEpoch: 2, Ver: 3}
 	sig, err := integrity.Sign(testIntegrityKey, userDomain("ann"), old)
 	if err != nil {
@@ -171,7 +171,7 @@ func TestNewerRecordFormatIsRefused(t *testing.T) {
 		if signed {
 			s = signedStore(t, b, false, &bad)
 		}
-		rec := User{Username: "ann", PasswordHash: "h", Groups: []string{"k9w:admin"}, Ver: 1, Schema: UserSchemaLatest + 1}
+		rec := User{Username: "ann", PasswordHash: "h", Groups: []string{"k9w:super-admin"}, Ver: 1, Schema: UserSchemaLatest + 1}
 		sig, err := integrity.Sign(testIntegrityKey, userDomain("ann"), rec)
 		if err != nil {
 			t.Fatal(err)

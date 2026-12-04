@@ -104,17 +104,17 @@ func TestCheckAndRestampUsers(t *testing.T) {
 	if err := s.FinishIntegrityMigration(ctx, kb); err != nil {
 		t.Fatal(err)
 	}
-	_ = s.Create(ctx, User{Username: "root", PasswordHash: "h", Groups: []string{"k9w:admin"}})
-	_ = s.Create(ctx, User{Username: "off", PasswordHash: "h", Groups: []string{"k9w:admin"}, Disabled: true})
+	_ = s.Create(ctx, User{Username: "root", PasswordHash: "h", Groups: []string{"k9w:super-admin"}})
+	_ = s.Create(ctx, User{Username: "off", PasswordHash: "h", Groups: []string{"k9w:super-admin"}, Disabled: true})
 	snap, _ := ub.Load(ctx)
-	sum, err := CheckUsers(snap.Data, keys.Integrity, false, "k9w:admin")
+	sum, err := CheckUsers(snap.Data, keys.Integrity, false, "k9w:super-admin")
 	if err != nil || sum.Users != 2 || sum.Admins != 1 || sum.Disabled != 1 {
 		t.Fatalf("%+v %v", sum, err)
 	}
-	if _, err := CheckUsers(snap.Data, make([]byte, KeySize), false, "k9w:admin"); !errors.Is(err, ErrIntegrity) {
+	if _, err := CheckUsers(snap.Data, make([]byte, KeySize), false, "k9w:super-admin"); !errors.Is(err, ErrIntegrity) {
 		t.Fatalf("other key: %v", err)
 	}
-	if _, err := CheckUsers(snap.Data, nil, true, "k9w:admin"); !errors.Is(err, ErrIntegrity) {
+	if _, err := CheckUsers(snap.Data, nil, true, "k9w:super-admin"); !errors.Is(err, ErrIntegrity) {
 		t.Fatalf("no key, signed records: %v", err)
 	}
 
@@ -129,7 +129,7 @@ func TestCheckAndRestampUsers(t *testing.T) {
 	if u.Ver != root.Ver+1001 || u.SessionEpoch != 41 || u.MAC == "" {
 		t.Fatalf("restamped %+v", u)
 	}
-	if _, err := CheckUsers(out, keys.Integrity, false, "k9w:admin"); err != nil {
+	if _, err := CheckUsers(out, keys.Integrity, false, "k9w:super-admin"); err != nil {
 		t.Fatalf("restamped records do not verify: %v", err)
 	}
 	// The running store that saw the high version accepts the restamped one.

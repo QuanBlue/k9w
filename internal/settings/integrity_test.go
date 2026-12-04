@@ -37,7 +37,7 @@ func TestSignedSettings(t *testing.T) {
 	// Tampering with a value (or the stored groups) is detected.
 	var events []bool
 	st.OnIntegrity = func(m bool) { events = append(events, m) }
-	tampered := strings.Replace(string(mustRead(t, p)), "k9w:viewer,ops", "k9w:admin", 1)
+	tampered := strings.Replace(string(mustRead(t, p)), "k9w:viewer,ops", "k9w:super-admin", 1)
 	if err := os.WriteFile(p, []byte(tampered), 0o600); err != nil {
 		t.Fatal(err)
 	}

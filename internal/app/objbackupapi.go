@@ -495,7 +495,7 @@ func (b *objBackupAPI) record(r *http.Request, sess auth.Session, act audit.Acti
 
 // clusterAdmin is backupAPI.clusterAdmin for the routes on the bucket.
 func (b *objBackupAPI) clusterAdmin(r *http.Request, sess auth.Session, act audit.Action) error {
-	if auth.IsClusterAdmin(sess) {
+	if auth.IsSuperAdmin(sess) {
 		return nil
 	}
 	b.record(r, sess, act, audit.Denied, "", "reason="+errBackupClusterAdmin.Code)

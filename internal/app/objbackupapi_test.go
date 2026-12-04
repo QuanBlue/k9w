@@ -112,7 +112,7 @@ func seededInstallation(t *testing.T) *backup.Env {
 	if err := us.FinishIntegrityMigration(ctx, kb); err != nil {
 		t.Fatal(err)
 	}
-	if err := us.Create(ctx, store.User{Username: "someone", PasswordHash: "h", Groups: []string{"k9w:admin"}}); err != nil {
+	if err := us.Create(ctx, store.User{Username: "someone", PasswordHash: "h", Groups: []string{"k9w:super-admin"}}); err != nil {
 		t.Fatal(err)
 	}
 	return env

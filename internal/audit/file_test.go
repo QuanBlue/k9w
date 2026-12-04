@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -117,5 +118,39 @@ func TestActions(t *testing.T) {
 	a := Actions()
 	if len(a) < 30 || a[0] != "login" {
 		t.Fatalf("%v", a)
+	}
+}
+
+// A cluster admin's query keeps the events of its clusters: an action's
+// cluster= note, or a change of the cluster itself; nothing else.
+func TestQueryClusters(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	lines := []string{
+		`{"time":"2026-12-04T10:00:00Z","user":"ann","action":"scale","resource":"apps/v1/deployments","namespace":"dev","name":"web","outcome":"success","detail":"cluster=prod"}`,
+		`{"time":"2026-12-04T10:01:00Z","user":"ann","action":"scale","resource":"apps/v1/deployments","namespace":"dev","name":"web","outcome":"success","detail":"cluster=default"}`,
+		`{"time":"2026-12-04T10:02:00Z","user":"root","action":"cluster_update","resource":"clusters","name":"prod","outcome":"success"}`,
+		`{"time":"2026-12-04T10:03:00Z","user":"ann","action":"login","resource":"","outcome":"success"}`,
+		`{"time":"2026-12-04T10:04:00Z","user":"pat","action":"user_add","resource":"users","name":"bob","outcome":"success","detail":"cluster=prod"}`,
+		`{"time":"2026-12-04T10:05:00Z","user":"ann","action":"scale","resource":"apps/v1/deployments","name":"x","outcome":"success","detail":"cluster=production"}`,
+	}
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := Read(path, Query{Clusters: []string{"prod"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range got {
+		names = append(names, e.Action+":"+EntryCluster(e))
+	}
+	if strings.Join(names, ",") != "user_add:prod,cluster_update:prod,scale:prod" {
+		t.Fatalf("%v", names)
+	}
+	if got, _, _ := Read(path, Query{Clusters: []string{}}); len(got) != 0 {
+		t.Fatalf("an empty scope reads %d events", len(got))
+	}
+	if got, _, _ := Read(path, Query{}); len(got) != len(lines) {
+		t.Fatalf("no scope reads %d events", len(got))
 	}
 }

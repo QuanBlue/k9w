@@ -10,7 +10,7 @@ import (
 // after the backup (and after a sign-out everywhere) stays refused.
 func TestRestoreDoesNotReviveDeletedAccountSessions(t *testing.T) {
 	e, _ := newBackupEnv(t, 0)
-	e.addUser("root", "k9w:admin")
+	e.addUser("root", "k9w:super-admin")
 	e.addUser("bob", "k9w:viewer")
 	root := e.client()
 	root.enroll("root")

@@ -376,7 +376,7 @@ func TestLimitsResolution(t *testing.T) {
 		{"one group", "bob", []string{"k9w:viewer"}, false, RateLimits{5, 200}},
 		{"most permissive per field", "bob", []string{"k9w:viewer", "k9w:editor"}, false, RateLimits{20, 0}},
 		{"zero beats a number", "bob", []string{"k9w:viewer", "k9w:ops"}, false, RateLimits{0, 200}},
-		{"no group limits: global", "bob", []string{"k9w:admin"}, false, RateLimits{10, 1000}},
+		{"no group limits: global", "bob", []string{"k9w:super-admin"}, false, RateLimits{10, 1000}},
 		{"no groups: global", "bob", nil, false, RateLimits{10, 1000}},
 	}
 	for _, tt := range tests {
@@ -745,7 +745,7 @@ func TestDeletedGroupStopsMatchingWithoutBreakingTheAdmin(t *testing.T) {
 	e.allow = append(e.allow, "team-a:dev")
 	// A custom group, without the k9w: prefix, is valid while it is in the allowlist.
 	e.put(`{"providers":[{"id":"claude","type":"anthropic","models":[{"id":"opus"}]}],
-		"allowedGroups":["k9w:admin","team-a:dev"],"groupLimits":{"team-a:dev":{"requestsPerMinute":3,"tokensPerDay":0}}}`)
+		"allowedGroups":["k9w:super-admin","team-a:dev"],"groupLimits":{"team-a:dev":{"requestsPerMinute":3,"tokensPerDay":0}}}`)
 	dev := kube.Identity{Username: "dora", Groups: []string{"team-a:dev"}}
 	if !e.svc.Allowed(dev) {
 		t.Fatal("a member of an allowed custom group is refused")
@@ -766,7 +766,7 @@ func TestDeletedGroupStopsMatchingWithoutBreakingTheAdmin(t *testing.T) {
 	if e.svc.Allowed(dev) {
 		t.Fatal("the deleted group still matches")
 	}
-	if !e.svc.Allowed(kube.Identity{Username: "ada", Groups: []string{"k9w:admin"}}) {
+	if !e.svc.Allowed(kube.Identity{Username: "ada", Groups: []string{"k9w:super-admin"}}) {
 		t.Fatal("the other groups stopped matching")
 	}
 	if n := strings.Count(e.log(), "no longer allowed"); n != 1 {
@@ -785,5 +785,5 @@ func TestDeletedGroupStopsMatchingWithoutBreakingTheAdmin(t *testing.T) {
 	if _, _, err := e.adm.PutConfig(ctx, d); !errors.Is(err, ErrInvalidConfig) || !strings.Contains(err.Error(), "allowedGroups") {
 		t.Fatalf("a deleted group was accepted on save: %v", err)
 	}
-	e.put(`{"providers":[{"id":"claude","type":"anthropic","models":[{"id":"opus"}]}],"allowedGroups":["k9w:admin"]}`)
+	e.put(`{"providers":[{"id":"claude","type":"anthropic","models":[{"id":"opus"}]}],"allowedGroups":["k9w:super-admin"]}`)
 }

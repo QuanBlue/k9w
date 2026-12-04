@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/QuanBlue/k9w/internal/roles"
 )
 
 // ConfigDoc is the assistant configuration as the admin console edits it
@@ -91,6 +93,8 @@ func DecodeDoc(b []byte) (ConfigDoc, error) {
 	if dec.More() {
 		return ConfigDoc{}, withDetail(ErrInvalidConfig, "not a valid configuration document: data after the object")
 	}
+	d.GroupLimits = cloneLimits(d.GroupLimits)
+	d.AllowedGroups = migrateGroupNames(d.AllowedGroups, d.GroupLimits)
 	return d, nil
 }
 
@@ -182,6 +186,8 @@ func (d ConfigDoc) Config(allowlist []string) (*Config, error) {
 // which. A stored document from before a change of the allowlist still loads.
 func (d *ConfigDoc) prune(allowlist []string) []string {
 	var dropped []string
+	d.AllowedGroups = migrateGroupNames(d.AllowedGroups, d.GroupLimits)
+	had := len(d.AllowedGroups) > 0
 	d.AllowedGroups = slices.DeleteFunc(slices.Clone(d.AllowedGroups), func(g string) bool {
 		if slices.Contains(allowlist, g) {
 			return false
@@ -189,6 +195,10 @@ func (d *ConfigDoc) prune(allowlist []string) []string {
 		dropped = append(dropped, g)
 		return true
 	})
+	if had && len(d.AllowedGroups) == 0 {
+		// Not the defaults, which may be wider: the super-admins only.
+		d.AllowedGroups = []string{roles.SuperAdmin}
+	}
 	for _, g := range sortedNames(d.GroupLimits) {
 		if !slices.Contains(allowlist, g) {
 			delete(d.GroupLimits, g)

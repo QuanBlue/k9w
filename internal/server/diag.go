@@ -56,4 +56,4 @@ func (s *Server) handleDiag(w http.ResponseWriter, r *http.Request, id kube.Iden
 
 // isAdminIdentity: the account administers k9w (its own groups, before the
 // access table of a cluster mapped them).
-func isAdminIdentity(id kube.Identity) bool { return kube.IsAppAdmin(id.AccountGroups()) }
+func isAdminIdentity(id kube.Identity) bool { return kube.IsSuperAdmin(id.AccountGroups()) }

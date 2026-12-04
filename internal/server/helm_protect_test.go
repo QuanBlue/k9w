@@ -83,7 +83,7 @@ func helmProtectEnv(t *testing.T, groups []string, oldM, newM string) (*writeEnv
 
 func TestHelmProtectedManifestObjects(t *testing.T) {
 	editor := []string{"k9w:editor"}
-	admin := []string{"k9w:admin"}
+	admin := []string{"k9w:super-admin"}
 	tests := []struct {
 		name         string
 		groups       []string

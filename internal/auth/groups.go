@@ -4,13 +4,14 @@ import (
 	"errors"
 	"fmt"
 	"github.com/QuanBlue/k9w/internal/kube"
+	"github.com/QuanBlue/k9w/internal/roles"
 	"slices"
 	"strings"
 	"sync/atomic"
 )
 
 // DefaultGroups is the default allowlist (spec 9).
-var DefaultGroups = []string{"k9w:viewer", "k9w:editor", "k9w:admin", "k9w:app-admin"}
+var DefaultGroups = []string{"k9w:viewer", "k9w:editor", roles.SuperAdmin}
 
 // maxGroupLen bounds a group name.
 const maxGroupLen = 128
@@ -46,6 +47,12 @@ func checkGroupName(g string) error {
 	if isReserved(g) {
 		return fmt.Errorf("group %q: %w", g, errReservedGroup)
 	}
+	if g == roles.ClusterAdmin {
+		return fmt.Errorf("group %q is reserved: k9w impersonates it for the cluster admins of an access table", g)
+	}
+	if roles.Legacy(g) {
+		return fmt.Errorf("group %q is the name of an older release: use %s, or a cluster-admin row in a cluster's access table", g, roles.SuperAdmin)
+	}
 	if strings.HasPrefix(g, "k9w:ns:") {
 		return fmt.Errorf("group %q: the prefix \"k9w:ns:\" is reserved for the per-namespace roles of a cluster's access table", g)
 	}
@@ -66,8 +73,10 @@ func NewGroupPolicy(allowed []string) (*GroupPolicy, error) {
 }
 
 // Set replaces the allowlist, atomically. An empty list or a bad name is an
-// error and leaves the allowlist unchanged.
+// error and leaves the allowlist unchanged. The names of older releases are
+// migrated first (roles.MigrateGroups).
 func (p *GroupPolicy) Set(groups []string) error {
+	groups, _ = roles.MigrateGroups(groups)
 	if len(groups) == 0 {
 		return errors.New("auth: allowlist: empty")
 	}

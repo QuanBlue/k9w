@@ -3,30 +3,87 @@ package auth
 import (
 	"context"
 	"errors"
+	"net/http"
 	"slices"
 
 	"github.com/QuanBlue/k9w/internal/audit"
+	"github.com/QuanBlue/k9w/internal/kube"
 	"github.com/QuanBlue/k9w/internal/store"
 )
 
-// k9w:app-admin administers k9w and nothing more (assess-1 D4). Without the
-// checks here it could become a cluster admin through the accounts: by making a
-// user in k9w:admin and keeping the enrollment link, by adding the group to a
-// user, or by taking over an existing member (new password, new second factor).
+// Two kinds of administrators use /api/admin/:
+//
+//   - members of AdminGroup (k9w:super-admin): everything;
+//   - the k9w cluster admins of some clusters (the access-table role
+//     "cluster-admin"): the accounts that have rights on their clusters only,
+//     and only rights they could have given (kube.Rights.Within), those
+//     clusters' access tables within clusters.Delegable, name, label and colour,
+//     their audit events and statistics. The routes that allow them are the
+//     Scoped ones; every other admin route is for super-admins.
+//
+// Without the checks here a cluster admin could take over an account with
+// rights elsewhere: by keeping its enrollment link, giving it a new password or
+// second factor, or changing its groups (they never may: groups reach every
+// cluster).
 
-// ClusterRights reads who holds rights that only AdminGroup may hand out (see
-// clusters.Registry.AdminRights), once, and answers for any account: name and
-// groups are the account's (name "" asks about the groups alone). It must
-// answer true when it cannot tell.
-type ClusterRights func(ctx context.Context) func(name string, groups []string) bool
+// RightsSource reads, once, where every account has rights (see
+// clusters.Registry.Rights): name and groups are the account's (name "" asks
+// about the groups alone). An answer must be Unknown when it cannot tell.
+type RightsSource func(ctx context.Context) func(name string, groups []string) kube.Rights
 
-// SetClusterRights gives the service the access tables of the clusters. Call it
-// before serving. Without it only AdminGroup counts.
-func (s *Service) SetClusterRights(fn ClusterRights) { s.clusterRights = fn }
+// SetRights gives the service the access tables of the clusters. Call it
+// before serving. Without it nobody is a cluster admin, and only super-admins
+// may change accounts.
+func (s *Service) SetRights(fn RightsSource) { s.rights = fn }
 
-// IsClusterAdmin reports whether the session's account is in AdminGroup, the
-// only group that may touch accounts with such rights.
-func IsClusterAdmin(sess Session) bool { return slices.Contains(sess.Groups, AdminGroup) }
+// Scope is what a session administers: everything, or the clusters it is the
+// k9w cluster admin of.
+type Scope struct {
+	Super    bool
+	Clusters []string
+}
+
+// Any reports whether the session administers anything.
+func (sc Scope) Any() bool { return sc.Super || len(sc.Clusters) > 0 }
+
+// Has reports whether the session administers cluster id.
+func (sc Scope) Has(id string) bool { return sc.Super || slices.Contains(sc.Clusters, id) }
+
+type scopeKey struct{}
+
+// ScopeOf is the scope of the session an admin route was called with (the
+// check of the route stored it); the zero Scope without one.
+func ScopeOf(r *http.Request) Scope {
+	sc, _ := r.Context().Value(scopeKey{}).(Scope)
+	return sc
+}
+
+// IsSuperAdmin reports whether the session's account is in AdminGroup.
+func IsSuperAdmin(sess Session) bool { return kube.IsSuperAdmin(sess.Groups) }
+
+// rightsCheck answers where an account has rights; Unknown for everyone
+// without a source.
+func (s *Service) rightsCheck(ctx context.Context) func(string, []string) kube.Rights {
+	if s.rights == nil {
+		return func(string, []string) kube.Rights { return kube.Rights{Unknown: true} }
+	}
+	return s.rights(ctx)
+}
+
+// scopeOf is what sess administers, read from the access tables now.
+func (s *Service) scopeOf(ctx context.Context, sess Session) Scope {
+	if IsSuperAdmin(sess) {
+		return Scope{Super: true}
+	}
+	if s.rights == nil {
+		return Scope{}
+	}
+	r := s.rights(ctx)(sess.Username, sess.Groups)
+	if r.Unknown {
+		return Scope{}
+	}
+	return Scope{Clusters: r.Admin}
+}
 
 // outcomeOf is the outcome and detail of an admin change in the audit log: a
 // refusal for want of AdminGroup is Denied.
@@ -41,28 +98,24 @@ func outcomeOf(err error) (audit.Outcome, string) {
 	return audit.Failure, ""
 }
 
-// clusterRightsCheck answers whether an account has such rights:
-// AdminGroup itself, whatever the tables say, or what the tables give.
-func (s *Service) clusterRightsCheck(ctx context.Context) func(string, []string) bool {
-	var tables func(string, []string) bool
-	if s.clusterRights != nil {
-		tables = s.clusterRights(ctx)
-	}
-	return func(name string, groups []string) bool {
-		return slices.Contains(groups, AdminGroup) || tables != nil && tables(name, groups)
-	}
+// manages reports whether a scoped administrator may change an account with
+// these groups and rights: not a super-admin, and nothing but rights it could
+// have given on its clusters.
+func manages(sc Scope, groups []string, r kube.Rights) bool {
+	return sc.Super || !kube.IsSuperAdmin(groups) && r.Within(sc.Clusters)
 }
 
-// guardAccount returns ErrClusterAdminRequired when sess is not in AdminGroup
-// and the account name has such rights with any of the group sets (as
-// it is, or as it would become).
+// guardAccount returns ErrClusterAdminRequired unless the caller may change
+// the account name with each of the group sets (as it is, or as it would
+// become).
 func (s *Service) guardAccount(ctx context.Context, sess Session, name string, groupSets ...[]string) error {
-	if IsClusterAdmin(sess) {
+	sc := s.scopeOf(ctx, sess)
+	if sc.Super {
 		return nil
 	}
-	holds := s.clusterRightsCheck(ctx)
+	holds := s.rightsCheck(ctx)
 	for _, g := range groupSets {
-		if holds(name, g) {
+		if !manages(sc, g, holds(name, g)) {
 			return ErrClusterAdminRequired
 		}
 	}
@@ -72,13 +125,15 @@ func (s *Service) guardAccount(ctx context.Context, sess Session, name string, g
 // guardExisting is guardAccount for the stored account name, for a change that
 // is not a write of its record (delete, unlock).
 func (s *Service) guardExisting(ctx context.Context, sess Session, name string) error {
-	if IsClusterAdmin(sess) {
+	if IsSuperAdmin(sess) {
 		return nil
 	}
 	u, err := s.users.Get(ctx, name)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
-		return errUserNotFound
+		// The same answer as for an account it may not change: a cluster
+		// admin does not learn which names exist.
+		return ErrClusterAdminRequired
 	case err != nil:
 		s.log.Error("admin: reading user", "err", err)
 		return ErrUnavailable

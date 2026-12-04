@@ -207,7 +207,7 @@ func TestLoad(t *testing.T) {
 				if c.TOTPIssuer != "k9w" || c.SessionIdle != 30*time.Minute || c.SessionMax != 12*time.Hour || c.ExecIdleTimeout != 15*time.Minute {
 					t.Fatalf("defaults %+v", c)
 				}
-				if strings.Join(c.Groups, ",") != "k9w:viewer,k9w:editor,k9w:admin,k9w:app-admin" || c.InstallName != "local" || len(c.TrustedProxies) != 0 {
+				if strings.Join(c.Groups, ",") != "k9w:viewer,k9w:editor,k9w:super-admin" || c.InstallName != "local" || len(c.TrustedProxies) != 0 {
 					t.Fatalf("groups %v proxies %v", c.Groups, c.TrustedProxies)
 				}
 			},

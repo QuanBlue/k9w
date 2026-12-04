@@ -69,7 +69,7 @@ func seed(t *testing.T, env *Env, tag string) seeded {
 		t.Fatal(err)
 	}
 	for _, u := range []store.User{
-		{Username: "admin-" + tag, PasswordHash: "hash", Groups: []string{"k9w:admin"}},
+		{Username: "admin-" + tag, PasswordHash: "hash", Groups: []string{"k9w:super-admin"}},
 		{Username: "bob", PasswordHash: "hash-" + tag, Groups: []string{"k9w:viewer"}},
 	} {
 		if err := us.Create(ctx, u); err != nil {
@@ -570,7 +570,7 @@ func TestContentChecks(t *testing.T) {
 	})
 	t.Run("record changed after signing", func(t *testing.T) {
 		e := entriesOf(t, func(b *Bundle) {
-			b.Parts[PartUsers]["bob"] = bytes.Replace(b.Parts[PartUsers]["bob"], []byte("k9w:viewer"), []byte("k9w:admin"), 1)
+			b.Parts[PartUsers]["bob"] = bytes.Replace(b.Parts[PartUsers]["bob"], []byte("k9w:viewer"), []byte("k9w:super-admin"), 1)
 		})
 		_, err := Open(bytes.NewReader(rawArchive(t, e...)), testPass(t, pass1))
 		if !errors.Is(err, store.ErrIntegrity) {
@@ -992,7 +992,7 @@ func TestSafetyBackupOfADamagedStateRestoresWithForce(t *testing.T) {
 	if err := json.Unmarshal(users["bob"], &bob); err != nil {
 		t.Fatal(err)
 	}
-	bob["groups"] = []string{"k9w:admin"}
+	bob["groups"] = []string{"k9w:super-admin"}
 	users["bob"] = mustJSON(t, bob)
 	put(t, dst.Backends[PartUsers], users)
 
@@ -1286,7 +1286,7 @@ func TestExportRefusesADamagedState(t *testing.T) {
 	env := clusterEnv("a")
 	seed(t, env, "a")
 	d := load(t, env.Backends[PartUsers])
-	d["bob"] = bytes.Replace(d["bob"], []byte("k9w:viewer"), []byte("k9w:admin"), 1)
+	d["bob"] = bytes.Replace(d["bob"], []byte("k9w:viewer"), []byte("k9w:super-admin"), 1)
 	put(t, env.Backends[PartUsers], d)
 	var buf bytes.Buffer
 	if _, err := Export(context.Background(), env, &buf, ExportOptions{}, testPass(t, pass1)); !errors.Is(err, store.ErrIntegrity) {

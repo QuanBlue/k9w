@@ -132,7 +132,7 @@ func TestCanIRefusals(t *testing.T) {
 
 func TestCanIAnotherAccount(t *testing.T) {
 	api := newReviewAPI(t)
-	e := caniEnv(t, api, []string{"k9w:app-admin", "k9w:editor"})
+	e := caniEnv(t, api, []string{"k9w:super-admin", "k9w:editor"})
 	v := caniRulesOf(t, e.do("GET", "/api/cani?namespace=team&user=bob", "", false))
 	if v.User != "bob" || v.NoAccess || len(v.Rules) == 0 {
 		t.Fatalf("%+v", v)
@@ -141,7 +141,7 @@ func TestCanIAnotherAccount(t *testing.T) {
 	if got := api.calls()[0]; got != "k9w:alice k9w:viewer" {
 		t.Fatalf("asked as %q", got)
 	}
-	if got := lastAudit(t, e.rec); got != "alice access_check success users team bob" {
+	if got := lastAudit(t, e.rec); got != "alice access_check success users team bob cluster=default" {
 		t.Fatalf("audit %q", got)
 	}
 	// k9w refuses bob the protected namespace, whatever the cluster would say.

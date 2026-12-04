@@ -72,8 +72,8 @@ func TestReservedGroups(t *testing.T) {
 	}
 }
 
-func TestIsAppAdmin(t *testing.T) {
-	if !IsAppAdmin([]string{"k9w:admin"}) || !IsAppAdmin([]string{"x", "k9w:app-admin"}) || IsAppAdmin([]string{"k9w:editor", "k9w:ns:a:admin"}) || IsAppAdmin(nil) {
-		t.Fatal("IsAppAdmin")
+func TestIsSuperAdmin(t *testing.T) {
+	if !IsSuperAdmin([]string{"k9w:super-admin"}) || IsSuperAdmin([]string{"k9w:admin"}) || IsSuperAdmin([]string{"x", "k9w:app-admin"}) || IsSuperAdmin([]string{"k9w:editor", ClusterAdminGroup}) || IsSuperAdmin(nil) {
+		t.Fatal("IsSuperAdmin")
 	}
 }

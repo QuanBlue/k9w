@@ -67,7 +67,7 @@ func TestImpersonationRejects(t *testing.T) {
 			}
 		})
 	}
-	for _, id := range []Identity{{Username: "alice"}, {Username: "bob.smith-2", Groups: []string{"k9w:admin", "k9w:viewer"}}} {
+	for _, id := range []Identity{{Username: "alice"}, {Username: "bob.smith-2", Groups: []string{"k9w:super-admin", "k9w:viewer"}}} {
 		if _, err := f.For(id); err != nil {
 			t.Errorf("For(%+v): %v", id, err)
 		}

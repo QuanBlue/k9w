@@ -183,7 +183,7 @@ func installation(t *testing.T) *backup.Env {
 	if err := us.FinishIntegrityMigration(ctx, kb); err != nil {
 		t.Fatal(err)
 	}
-	if err := us.Create(ctx, store.User{Username: "admin", PasswordHash: "hash", Groups: []string{"k9w:admin"}}); err != nil {
+	if err := us.Create(ctx, store.User{Username: "admin", PasswordHash: "hash", Groups: []string{"k9w:super-admin"}}); err != nil {
 		t.Fatal(err)
 	}
 	return env

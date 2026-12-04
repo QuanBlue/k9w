@@ -174,7 +174,7 @@ func TestStaleRegistryServesAdminsOnly(t *testing.T) {
 	p.add(t, []AccessEntry{ent(SubjectUser, "bob", RoleViewer)})
 	p.reload(t)
 	p.bStore.down = true
-	admin := kube.Identity{Username: "root", Groups: []string{"k9w:admin"}}
+	admin := kube.Identity{Username: "root", Groups: []string{"k9w:super-admin"}}
 	p.advance(15 * time.Second)
 	if _, err := p.b.Resolve(bobOnProd); err != nil {
 		t.Fatalf("within the bound: %v", err)

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/QuanBlue/k9w/internal/kube"
 	"github.com/QuanBlue/k9w/internal/store"
 )
 
@@ -14,12 +15,18 @@ type promotedBody struct {
 	Promoted []PromotedLink `json:"promoted"`
 }
 
-// promoteSetup has root (k9w:admin) signed in; k9w:editor gives rights.
+// promoteSetup has root (k9w:super-admin) signed in; k9w:editor gives rights on
+// the cluster prod, k9w:viewer none.
 func promoteSetup(t *testing.T) (*harness, *browser) {
 	t.Helper()
 	h, b, _ := adminSetup(t)
-	h.svc.SetClusterRights(func(context.Context) func(string, []string) bool {
-		return func(_ string, groups []string) bool { return slices.Contains(groups, "k9w:editor") }
+	h.svc.SetRights(func(context.Context) func(string, []string) kube.Rights {
+		return func(_ string, groups []string) kube.Rights {
+			if slices.Contains(groups, "k9w:editor") {
+				return kube.Rights{Clusters: []string{"prod"}}
+			}
+			return kube.Rights{}
+		}
 	})
 	return h, b
 }
@@ -58,7 +65,7 @@ func newViewer(t *testing.T, b *browser, name string) string {
 }
 
 func TestPromotionReplacesAPendingLink(t *testing.T) {
-	for _, groups := range []string{`"k9w:viewer","k9w:admin"`, `"k9w:editor"`} {
+	for _, groups := range []string{`"k9w:viewer","k9w:super-admin"`, `"k9w:editor"`} {
 		h, b := promoteSetup(t)
 		old := newViewer(t, b, "eve")
 		got := patchGroups(t, b, "eve", groups)
@@ -114,7 +121,7 @@ func TestPromotionOfAnEnrolledAccount(t *testing.T) {
 	amy := h.browser()
 	amy.fullLogin("amy", secret)
 	before := h.user("amy")
-	if got := patchGroups(t, b, "amy", `"k9w:viewer","k9w:admin"`); len(got) != 0 {
+	if got := patchGroups(t, b, "amy", `"k9w:viewer","k9w:super-admin"`); len(got) != 0 {
 		t.Fatalf("%+v", got)
 	}
 	if rr, _ := amy.me(); rr.Code != http.StatusUnauthorized {
@@ -139,16 +146,16 @@ func TestPromotionOfAnEnrolledAccount(t *testing.T) {
 func TestNoPromotionKeepsTheLink(t *testing.T) {
 	h, b := promoteSetup(t)
 	token := newViewer(t, b, "eve")
-	if got := patchGroups(t, b, "eve", `"k9w:viewer","k9w:app-admin"`); len(got) != 0 || !h.linkWorks(token) {
+	if got := patchGroups(t, b, "eve", `"k9w:viewer"`); len(got) != 0 || !h.linkWorks(token) {
 		t.Fatalf("%+v", got)
 	}
 	patchGroups(t, b, "eve", `"k9w:editor"`)
 	link := h.user("eve").Enroll.Hash
-	// Already holding rights: more of them is no new promotion; k9w:admin is.
+	// Already holding rights: more of them is no new promotion; k9w:super-admin is.
 	if got := patchGroups(t, b, "eve", `"k9w:editor","k9w:viewer"`); len(got) != 0 || h.user("eve").Enroll.Hash != link {
 		t.Fatalf("%+v", got)
 	}
-	if got := patchGroups(t, b, "eve", `"k9w:editor","k9w:admin"`); len(got) != 1 || h.user("eve").Enroll.Hash == link {
+	if got := patchGroups(t, b, "eve", `"k9w:editor","k9w:super-admin"`); len(got) != 1 || h.user("eve").Enroll.Hash == link {
 		t.Fatalf("%+v", got)
 	}
 }

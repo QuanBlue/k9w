@@ -343,10 +343,10 @@ func New(o Options) (*Server, error) {
 		wsh.RecheckOpen = checkSocket(o.WSRecheckOpen)
 	}
 
-	if s.protect.Enabled() {
-		wsh.Protect = s.wsProtect
-		o.Hub.SetHidden(s.protect.Hidden)
-	}
+	// Always: a k9w cluster admin is kept out of kube-system whether namespaces
+	// are protected or not (protect.ScopedAdmin).
+	wsh.Protect = s.wsProtect
+	o.Hub.SetHidden(s.protect.Hidden)
 	s.ws = wsh
 
 	mux := http.NewServeMux()

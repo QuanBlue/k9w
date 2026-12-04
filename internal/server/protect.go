@@ -26,7 +26,7 @@ func (s *Server) auditProtected(id kube.Identity, ip, resource, ns, name string)
 // denyPath refuses the request when the object its path names is protected
 // from id. It writes the answer and returns true when it refused.
 func (s *Server) denyPath(w http.ResponseWriter, r *http.Request, id kube.Identity) bool {
-	if !s.protect.Enabled() {
+	if !s.protect.Applies(id) {
 		return false
 	}
 	ns, name := r.PathValue("ns"), r.PathValue("name")

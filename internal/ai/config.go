@@ -14,6 +14,8 @@ import (
 	"unicode/utf8"
 
 	"sigs.k8s.io/yaml"
+
+	"github.com/QuanBlue/k9w/internal/roles"
 )
 
 // Config is the assistant configuration (file given by --ai-config).
@@ -126,8 +128,28 @@ func defaultLimits() Limits {
 // DefaultToolCallsPerTurn is the tool call cap of one turn when none is set.
 const DefaultToolCallsPerTurn = 25
 
+// migrateGroupNames rewrites the group names of older releases in an
+// allowlist and its group limits (changed in place): k9w:admin is
+// k9w:super-admin, k9w:app-admin is gone. A list of nothing but k9w:app-admin
+// becomes k9w:super-admin, never empty: an empty list means the defaults, which
+// let editors in.
+func migrateGroupNames(allowed []string, limits map[string]RateLimits) []string {
+	out, changed := roles.MigrateGroups(allowed)
+	if changed && len(out) == 0 {
+		out = []string{roles.SuperAdmin}
+	}
+	if l, ok := limits[roles.LegacyAdmin]; ok {
+		if _, taken := limits[roles.SuperAdmin]; !taken {
+			limits[roles.SuperAdmin] = l
+		}
+		delete(limits, roles.LegacyAdmin)
+	}
+	delete(limits, roles.LegacyAppAdmin)
+	return out
+}
+
 // DefaultAllowedGroups may use the assistant when the file names no groups.
-var DefaultAllowedGroups = []string{"k9w:editor", "k9w:admin"}
+var DefaultAllowedGroups = []string{"k9w:editor", roles.SuperAdmin}
 
 const (
 	maxKeyFileBytes  = 4 << 10
@@ -224,6 +246,7 @@ func ParseConfig(data []byte, getenv func(string) string, readFile func(string) 
 			return nil, err
 		}
 	}
+	c.AllowedGroups = migrateGroupNames(c.AllowedGroups, c.GroupLimits)
 	if len(c.AllowedGroups) == 0 {
 		c.AllowedGroups = append([]string(nil), DefaultAllowedGroups...)
 	}

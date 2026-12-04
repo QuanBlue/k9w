@@ -20,13 +20,15 @@ import (
 	"github.com/QuanBlue/k9w/internal/kube"
 )
 
-// AdminGroup is kube.AdminGroup. The administrators of k9w (kube.IsAppAdmin:
-// k9w:admin and k9w:app-admin) are the only accounts that may reach a protected
-// namespace; what they may do there is their RBAC on the cluster.
+// AdminGroup is kube.AdminGroup (k9w:super-admin): its members are the only
+// accounts that may reach a protected namespace; what they may do there is their
+// RBAC on the cluster. A k9w cluster admin (the access-table role
+// "cluster-admin") is refused kube-system and the protected namespaces on the
+// cluster it administers, and every RBAC and admission write (see ScopedOut).
 const AdminGroup = kube.AdminGroup
 
 // who names the accounts that pass, in the answers.
-const who = "k9w administrators (" + kube.AdminGroup + ", " + kube.AppAdminGroup + ") only"
+const who = "members of " + kube.AdminGroup + " only"
 
 // rbacGroup holds the roles and bindings that could grant access.
 const rbacGroup = "rbac.authorization.k8s.io"
@@ -113,7 +115,50 @@ func (p *Policy) IsProtected(ns string) bool {
 // IsAdmin reports whether id may reach protected namespaces. The dev
 // identity (the local kubeconfig user, no accounts) counts as admin.
 func IsAdmin(id kube.Identity) bool {
-	return id.Dev || kube.IsAppAdmin(id.AccountGroups())
+	return id.Dev || kube.IsSuperAdmin(id.AccountGroups())
+}
+
+// ScopedAdmin reports whether id is a k9w cluster admin on its cluster (the
+// access table made k9w impersonate k9w:cluster-admin) and not a super-admin.
+// On every cluster, whether namespaces are protected or not, such an identity
+// is refused kube-system and the protected namespaces, reads included, and
+// every write of roles, bindings, webhook configurations, admission policies
+// and other cluster-scoped objects: the ClusterRole admin it is bound to holds
+// those namespaces too, and Kubernetes RBAC cannot leave them out.
+func ScopedAdmin(id kube.Identity) bool {
+	return !IsAdmin(id) && slices.Contains(id.Groups, kube.ClusterAdminGroup)
+}
+
+// Applies reports whether the policy may refuse anything to id: a namespace is
+// protected and id is not a super-admin, or id is a ScopedAdmin.
+func (p *Policy) Applies(id kube.Identity) bool {
+	return !IsAdmin(id) && (p.Enabled() || ScopedAdmin(id))
+}
+
+// excluded reports whether ns is out of id's reach: a protected namespace of
+// the cluster k9w runs in, or, for a ScopedAdmin on any cluster, kube-system
+// and the protected namespaces.
+func (p *Policy) excluded(id kube.Identity, ns string) bool {
+	switch {
+	case ns == "" || IsAdmin(id):
+		return false
+	case ScopedAdmin(id):
+		return ns == ScopedOutNamespace || p.IsProtected(ns)
+	}
+	return p.home(id) && p.IsProtected(ns)
+}
+
+// hides reports whether lists may hide namespaces from id.
+func (p *Policy) hides(id kube.Identity) bool {
+	return p.Applies(id) && (ScopedAdmin(id) || p.home(id))
+}
+
+// ScopedOutNamespace is out of a ScopedAdmin's reach whatever is protected.
+const ScopedOutNamespace = "kube-system"
+
+// ScopedMessage is the answer to a cluster admin's write of a cluster-scoped object.
+func ScopedMessage() string {
+	return "a cluster admin cannot change cluster-scoped objects through k9w: " + who
 }
 
 // Message is the answer to a request for protected namespace ns.
@@ -144,7 +189,7 @@ func (p *Policy) home(id kube.Identity) bool {
 
 // Denied reports whether id must not reach ns, and the message to answer.
 func (p *Policy) Denied(id kube.Identity, ns string) (string, bool) {
-	if p.home(id) && p.IsProtected(ns) && !IsAdmin(id) {
+	if p.excluded(id, ns) {
 		return Message(ns), true
 	}
 	return "", false
@@ -162,14 +207,16 @@ func (p *Policy) Denied(id kube.Identity, ns string) (string, bool) {
 //     bind themselves to a role in the protected namespace;
 //   - webhook configurations and admission policies likewise, because they
 //     intercept requests to every namespace, the protected ones included.
+//
+// A ScopedAdmin is also refused every write of a cluster-scoped object.
 func (p *Policy) Target(id kube.Identity, gvr kube.GVR, ns, name string, write bool) string {
-	if !p.Enabled() || IsAdmin(id) {
+	if !p.Applies(id) {
 		return ""
 	}
-	if p.home(id) && p.IsProtected(ns) {
+	if p.excluded(id, ns) {
 		return Message(ns)
 	}
-	if p.home(id) && mirrorsNamespace(gvr) && p.IsProtected(name) {
+	if mirrorsNamespace(gvr) && p.excluded(id, name) {
 		return Message(name)
 	}
 	if write && gvr.Group == rbacGroup && slices.Contains(rbacResources, gvr.Resource) {
@@ -178,6 +225,9 @@ func (p *Policy) Target(id kube.Identity, gvr kube.GVR, ns, name string, write b
 	if write && gvr.Group == admissionGroup && slices.Contains(admissionResources, gvr.Resource) {
 		return AdmissionMessage()
 	}
+	if write && ns == "" && ScopedAdmin(id) && gvr.Resource != "" && gvr != kube.HelmGVR {
+		return ScopedMessage()
+	}
 	return ""
 }
 
@@ -185,12 +235,12 @@ func (p *Policy) Target(id kube.Identity, gvr kube.GVR, ns, name string, write b
 // namespaces at all (the alternative, listing them greyed out, would still
 // tell an attacker where k9w runs).
 func (p *Policy) Visible(id kube.Identity, namespaces []string) []string {
-	if !p.Enabled() || IsAdmin(id) || !p.home(id) {
+	if !p.hides(id) {
 		return namespaces
 	}
 	out := make([]string, 0, len(namespaces))
 	for _, ns := range namespaces {
-		if !p.IsProtected(ns) {
+		if !p.excluded(id, ns) {
 			out = append(out, ns)
 		}
 	}
@@ -202,10 +252,10 @@ func (p *Policy) Visible(id kube.Identity, namespaces []string) []string {
 // is hidden from id. Protected namespaces name namespaces of the cluster k9w
 // runs in only.
 func (p *Policy) HiddenNamespace(id kube.Identity) func(ns string) bool {
-	if !p.Enabled() || IsAdmin(id) || !p.home(id) {
+	if !p.hides(id) {
 		return nil
 	}
-	return p.IsProtected
+	return func(ns string) bool { return p.excluded(id, ns) }
 }
 
 // HiddenObject reports whether id must not see obj at all, a cluster-scoped
@@ -214,21 +264,21 @@ func (p *Policy) HiddenNamespace(id kube.Identity) func(ns string) bool {
 // k9w's namespace and data volume). The answer to a hidden object is "not
 // found", which does not name the namespace.
 func (p *Policy) HiddenObject(id kube.Identity, gvr kube.GVR, obj kube.Object) bool {
-	if !p.Enabled() || IsAdmin(id) || !p.home(id) || gvr != kube.PVsGVR || obj == nil {
+	if !p.hides(id) || gvr != kube.PVsGVR || obj == nil {
 		return false
 	}
-	return p.IsProtected(kube.ClaimNamespace(obj))
+	return p.excluded(id, kube.ClaimNamespace(obj))
 }
 
 // Hidden returns the row filter of a Table watch of gvr for id: it reports
 // whether the row (namespace and name) is in a protected namespace, or is the
 // Namespace object of one. It returns nil when nothing is hidden from id.
 func (p *Policy) Hidden(id kube.Identity, gvr kube.GVR) func(ns, name string) bool {
-	if !p.Enabled() || IsAdmin(id) || !p.home(id) {
+	if !p.hides(id) {
 		return nil
 	}
 	if mirrorsNamespace(gvr) {
-		return func(_, name string) bool { return p.IsProtected(name) }
+		return func(_, name string) bool { return p.excluded(id, name) }
 	}
-	return func(ns, _ string) bool { return p.IsProtected(ns) }
+	return func(ns, _ string) bool { return p.excluded(id, ns) }
 }

@@ -182,7 +182,7 @@ var errBackupClusterAdmin = &auth.Error{Status: http.StatusForbidden, Code: auth
 
 // clusterAdmin refuses, and records as act, a session outside k9w:admin.
 func (b *backupAPI) clusterAdmin(r *http.Request, sess auth.Session, act audit.Action) error {
-	if auth.IsClusterAdmin(sess) {
+	if auth.IsSuperAdmin(sess) {
 		return nil
 	}
 	b.record(r, sess, act, audit.Denied, "reason="+errBackupClusterAdmin.Code)

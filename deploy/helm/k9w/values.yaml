@@ -43,10 +43,12 @@ auth:
   sessionAbsoluteTimeout: 12h
   # Impersonation group allowlist. Feeds K9W_GROUPS (server and `k9w user`) and the
   # resourceNames of the impersonate ClusterRole. system:* and kubeadm:* groups are
-  # refused. k9w:admin and k9w:app-admin administer k9w (accounts, settings, clusters,
-  # backups); k9w:app-admin has no Kubernetes rights of its own (the access tables give
-  # them) and is never impersonated.
-  groups: [k9w:viewer, k9w:editor, k9w:admin, k9w:app-admin]
+  # refused. k9w:super-admin administers k9w (accounts, settings, every cluster,
+  # backups); its Kubernetes rights are its row of each cluster's access table (admin on
+  # all namespaces unless the table lowers it). Per-cluster administrators are rows with
+  # the role cluster-admin in a cluster's access table, not a group. The names of older
+  # releases are migrated: k9w:admin is read as k9w:super-admin, k9w:app-admin is dropped.
+  groups: [k9w:viewer, k9w:editor, k9w:super-admin]
 
 # All default to the safe value. A disabled feature answers 403.
 features:
@@ -92,7 +94,7 @@ ai:
   #       models:
   #         - {id: claude-opus-5-5, label: Claude Opus 5.5, contextTokens: 200000}
   #   limits: {compactAt: 75, keepToolResults: 6}
-  #   allowedGroups: [k9w:editor, k9w:admin]
+  #   allowedGroups: [k9w:editor, k9w:super-admin]
   # Memory of long conversations: a model's optional contextTokens (8000..2000000, default
   # 128000) is its context window; limits.compactAt (50..95, default 75) is the percent of it at
   # which older turns are summarised by the model, limits.keepToolResults (1..50, default 6) how
@@ -150,7 +152,7 @@ ai:
       insecureSkipTLSVerify: false
       # Timeout of one query: 1s to 60s.
       timeout: 10s
-      # Let members of k9w:admin send their own PromQL through the assistant (audited as
+      # Let members of k9w:super-admin send their own PromQL through the assistant (audited as
       # ai_metrics_raw). Kubernetes permissions do not apply to it. Off by default.
       allowRawPromQL: false
 
@@ -169,7 +171,10 @@ rbac:
   # built-in edit WITHOUT Secrets). Any other name is bound as it is.
   #   k9w:viewer -> cluster-wide view
   #   k9w:editor -> edit in each of rbac.namespaces, plus cluster-wide view
-  #   k9w:admin  -> cluster-admin
+  #   k9w:admin  -> cluster-admin (the group k9w impersonates for an admin row on all
+  #                 namespaces: k9w:super-admin's row unless the access table lowers it)
+  # The bindings of k9w:cluster-admin (the cluster-admin role of the access table) are in
+  # the manifest Admin console > Clusters > y gives; apply it as a cluster admin.
   defaultBindings:
     k9w:viewer: view
     k9w:editor: edit
@@ -193,7 +198,7 @@ rbac:
   accessNamespaces: []
 
 # Namespaces, besides the release namespace (always protected), that only the
-# k9w:admin group may reach through k9w: no reads, writes, logs, exec or Helm for
+# k9w:super-admin group may reach through k9w (a k9w cluster admin never; nor kube-system): no reads, writes, logs, exec or Helm for
 # anyone else, and they are hidden from the namespace list.
 protectedNamespaces: []
 

@@ -165,6 +165,33 @@ Or let k9w upload one every night to S3-compatible storage, encrypted to age key
 enter the cluster ([scheduled backups](docs/deploy.md#scheduled-backups-to-object-storage)); the Backup
 section shows them, runs one now and restores from the bucket.
 
+### Download the k9w program
+
+[Releases](https://github.com/QuanBlue/k9w/releases) after 0.1.0 attach the `k9w` program for Linux, macOS and Windows, amd64 and arm64: `k9w_<version>_<os>_<arch>.tar.gz` (`.zip` for Windows), with `SHA256SUMS`. You need it on your own computer for [`k9w port-forward`](docs/keybindings.md#port-forwarding); it is the same program as in the image, so it can also run `k9w serve`.
+
+```sh
+version=<version>   # without the v: the version of your server
+file="k9w_${version}_linux_amd64.tar.gz"   # darwin_arm64, darwin_amd64, linux_arm64
+base="https://github.com/QuanBlue/k9w/releases/download/v$version"
+curl -fLO "$base/$file" -O "$base/SHA256SUMS" -O "$base/SHA256SUMS.sigstore.json"
+
+# Who made the checksums (cosign 3.x), then that the file matches them.
+cosign verify-blob SHA256SUMS --bundle SHA256SUMS.sigstore.json \
+  --certificate-identity "https://github.com/QuanBlue/k9w/.github/workflows/release.yml@refs/tags/v$version" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com &&
+  grep " $file\$" SHA256SUMS | sha256sum -c - &&   # macOS: shasum -a 256 -c -
+  tar -xzf "$file" k9w &&
+  sudo install -m 0755 k9w /usr/local/bin/k9w
+```
+
+On Windows (PowerShell), download `k9w_<version>_windows_amd64.zip` (or `arm64`) and the two `SHA256SUMS` files, verify the signature with the same `cosign verify-blob` command, compare `(Get-FileHash .\<file>.zip).Hash` with the file's line in `SHA256SUMS`, and unzip. The programs have no Apple or Microsoft code signature, so macOS and Windows may warn about a file downloaded by a browser: verify it as above before allowing it.
+
+Then, for a forward of type `TCP` made in the web UI (`shift-f` on a pod or Service; the server needs `--feature-port-forward`):
+
+```sh
+k9w port-forward --local-port 5432   # paste the forward's link at the prompt
+```
+
 ## Security defaults
 
 | Capability | Default | Change with |
@@ -293,7 +320,7 @@ To work on the frontend without a cluster, run `npm run mock` in `web/` (a mock 
 | [ci.yml](.github/workflows/ci.yml) | pull request, manual, called by `image.yml` | Go lint and race tests; frontend typecheck, tests, build and bundle-size gate; govulncheck and npm audit; Helm lint and the Kustomize drift check. |
 | [e2e.yml](.github/workflows/e2e.yml) | nightly, manual, called by `image.yml` | The [browser e2e](hack/e2e/README.md) on a kind cluster, one job per server mode. A failed job uploads the traces and server logs. |
 | [image.yml](.github/workflows/image.yml) | push to `main`/`master`, `v*.*.*` tags, pull requests touching the build, manual | Builds the image, checks its size and smoke-tests `k9w version`. Except on pull requests it also runs `ci.yml` and `e2e.yml`, and only when both pass pushes a multi-arch image to `ghcr.io/quanblue/k9w`, signs it and attests its SBOMs and provenance with cosign (keyless). On a version tag it then calls `release.yml`. |
-| [release.yml](.github/workflows/release.yml) | called by `image.yml` on `v*.*.*` tags | Creates the GitHub release with the version's section of [CHANGELOG.md](CHANGELOG.md), the packaged Helm chart and its cosign signature. |
+| [release.yml](.github/workflows/release.yml) | called by `image.yml` on `v*.*.*` tags | Creates the GitHub release with the version's section of [CHANGELOG.md](CHANGELOG.md), the packaged Helm chart and its cosign signature, and the [`k9w` program](#download-the-k9w-program) for six platforms with SBOMs, signed `SHA256SUMS` and build provenance. `make dist` builds the archives locally into `dist/`. |
 | [vuln.yml](.github/workflows/vuln.yml) | weekly, manual | govulncheck and npm audit of the default branch. |
 | [pages.yml](.github/workflows/pages.yml) | push touching `site/` or the demo assets, manual | Publishes the landing page in [`site/`](site) to GitHub Pages. |
 

@@ -111,7 +111,21 @@ export function Splitter(props: SplitterProps): JSX.Element {
       aria();
     });
     ro.observe(parent());
+    // The sized pane too, whichever element it is now: a lazy view puts a placeholder there
+    // first, and replacing it, or loading its stylesheet, does not resize the parent.
+    let pane: Element | null = null;
+    const watch = () => {
+      const s = sized();
+      if (s === pane) return;
+      if (pane) ro.unobserve(pane);
+      pane = s;
+      if (s) ro.observe(s);
+    };
+    watch();
+    const mo = new MutationObserver(watch);
+    mo.observe(parent(), { childList: true });
     onCleanup(() => {
+      mo.disconnect();
       ro.disconnect();
       document.body.classList.remove("splitting");
     });

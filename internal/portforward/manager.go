@@ -753,10 +753,16 @@ func (c *podConn) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// Write counts the bytes before it hands them over, and takes back what was not
+// written: the pod can answer, and the forward end with its audit line, before
+// Write returns.
 func (c *podConn) Write(p []byte) (int, error) {
+	c.f.in.Add(int64(len(p)))
 	n, err := c.Conn.Write(p)
+	if n < len(p) {
+		c.f.in.Add(int64(n - len(p)))
+	}
 	if n > 0 {
-		c.f.in.Add(int64(n))
 		c.f.touch()
 	}
 	return n, err

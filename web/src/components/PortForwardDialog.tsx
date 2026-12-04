@@ -32,6 +32,9 @@ function failure(e: unknown): string {
   return writeErrorText("port forward", e);
 }
 
+/** Where the k9w program is downloaded: k9w port-forward runs on the user's computer. */
+const DOWNLOAD_URL = "https://github.com/QuanBlue/k9w/releases";
+
 /** The link of a forward: open it in a new tab, or copy it. */
 function LinkBody(props: { forward: PortForward; url: string; onClose: () => void }): JSX.Element {
   let open: HTMLAnchorElement | undefined;
@@ -58,7 +61,13 @@ function LinkBody(props: { forward: PortForward; url: string; onClose: () => voi
       <div class="confirm-msg">
         <p>Forwarding to {where()}.</p>
         <Show when={tcp()}>
-          <p class="pf-note">1. Run this on your computer (it needs the k9w program):</p>
+          <p class="pf-note">
+            1. Run this on your computer (it needs the k9w program,{" "}
+            <a href={DOWNLOAD_URL} target="_blank" rel="noopener noreferrer">
+              download
+            </a>
+            ):
+          </p>
           <input ref={command} class="pf-url" readonly aria-label="Port forward command" value={tunnelCommand(props.forward.port)} onFocus={(e) => e.currentTarget.select()} />
           <p class="pf-note">2. When it asks, paste this link:</p>
         </Show>

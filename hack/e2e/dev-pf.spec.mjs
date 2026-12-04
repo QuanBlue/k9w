@@ -115,6 +115,7 @@ test("a TCP forward is used with k9w port-forward and ends with :pf", async () =
   await dialog().locator("#pf-type").selectOption("tcp");
   await dialog().getByRole("button", { name: "<OK>" }).click();
   await expect(dialog().getByLabel("Port forward command")).toHaveValue("k9w port-forward --local-port 8080");
+  await expect(dialog().getByRole("link", { name: "download" })).toHaveAttribute("href", "https://github.com/QuanBlue/k9w/releases");
   const tcpLink = await dialog().getByLabel("Port forward link").inputValue();
   await expect(dialog().getByRole("link", { name: "<Open>" })).toHaveCount(0);
   await page.keyboard.press("Escape");

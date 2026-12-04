@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"slices"
 	"strings"
@@ -462,6 +463,53 @@ func TestEndClosesConnections(t *testing.T) {
 }
 
 // A connection still being opened is dropped when its forward ends.
+// holdConn is a pod connection whose Write returns only when released, as when
+// the answer of the pod overtakes the writer.
+type holdConn struct {
+	net.Conn
+	writing, release chan struct{}
+	n                int
+}
+
+func (c *holdConn) Write([]byte) (int, error) {
+	c.writing <- struct{}{}
+	<-c.release
+	if c.n < 4 {
+		return c.n, io.ErrShortWrite
+	}
+	return c.n, nil
+}
+
+func TestBytesToThePodCountBeforeWriteReturns(t *testing.T) {
+	for _, written := range []int{4, 1, 0} {
+		m := newTestManager(t, Options{})
+		near, far := net.Pipe()
+		defer far.Close()
+		pod := &holdConn{Conn: near, writing: make(chan struct{}), release: make(chan struct{}), n: written}
+		x := spec("alice", "web")
+		x.Dial = func(context.Context) (net.Conn, error) { return pod, nil }
+		_, token := create(t, m, x)
+		conn, err := find(m, token).dial(context.Background(), "tcp", "ignored:80")
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_, _ = conn.Write([]byte("ping"))
+		}()
+		<-pod.writing
+		if got := list(m, "alice")[0].BytesIn; got != 4 {
+			t.Errorf("while writing: %d bytes in, want 4", got)
+		}
+		close(pod.release)
+		<-done
+		if got := list(m, "alice")[0].BytesIn; got != int64(written) {
+			t.Errorf("after writing %d: %d bytes in", written, got)
+		}
+	}
+}
+
 func TestEndCancelsDial(t *testing.T) {
 	m := newTestManager(t, Options{})
 	dialling := make(chan struct{})

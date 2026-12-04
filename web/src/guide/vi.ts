@@ -236,7 +236,7 @@ export const vi: Section[] = [
           {
             list: [
               "Cluster nằm trong địa chỉ (`/c/<id>/...`): mỗi tab xem một cluster, dấu trang cũng giữ nó.",
-              "Nhãn ngắn và màu trên header (nếu quản trị viên đặt) giúp phân biệt production với cụm thử nghiệm.",
+              "Nhãn ngắn và màu (nếu quản trị viên đặt) giúp phân biệt production với cụm thử nghiệm: hiện trên header, trong bảng chọn và `:about`. `/` trong bảng chọn cũng tìm theo nhãn.",
               "Vai trò của bạn có thể khác nhau giữa các cluster và namespace; cluster không được cấp thì không hiện.",
             ],
           },
@@ -571,7 +571,7 @@ export const vi: Section[] = [
               "Cần `--feature-port-forward` và quyền `create` trên `pods/portforward`.",
               "5 forward cùng lúc; kết thúc sau 15 phút rảnh, 12 giờ, khi đăng xuất, xác minh hai lớp mới, hoặc mất quyền.",
               "Liên kết chỉ HTTP và WebSocket, chạy sandbox không cookie: ứng dụng có đăng nhập riêng hay đường dẫn tuyệt đối như `/static/app.js` thường lỗi.",
-              "TCP: tự build chương trình `k9w` (`go build ./cmd/k9w`; bản phát hành chưa kèm); 16 kết nối mỗi forward; proxy đòi đăng nhập riêng sẽ chặn.",
+              "TCP: tải chương trình `k9w` ở trang releases của dự án trên GitHub (hộp thoại có liên kết; các bản sau 0.1.0), hoặc tự build bằng `go build ./cmd/k9w`; 16 kết nối mỗi forward; proxy đòi đăng nhập riêng sẽ chặn.",
             ],
           },
           { warn: "Giữ liên kết như mật khẩu. Với TCP, mọi chương trình và người dùng trên máy bạn đều dùng được cổng đó." },
@@ -731,7 +731,7 @@ export const vi: Section[] = [
             list: [
               "Thẻ hiện dữ kiện và diff lấy từ cụm; lời của trợ lý được ghi là k9w không kiểm tra.",
               "Dòng \"caution\" (namespace hệ thống, scale quá lớn), xoá hoặc rollback bắt gõ tên.",
-              "Xác nhận là một thao tác ghi bình thường. Thẻ \"not allowed\" hay \"blocked\" không xác nhận được; thẻ hết hạn sau mười phút.",
+              "Xác nhận là một thao tác ghi bình thường. Thẻ \"not allowed\" hay \"blocked\" không xác nhận được, thẻ kiểm tra quyền bị lỗi (\"could not check permission\": thử lại) cũng vậy; thẻ hết hạn sau mười phút.",
             ],
           },
           { h: "Những gì trợ lý từ chối, với mọi người" },
@@ -809,7 +809,8 @@ export const vi: Section[] = [
       {
         list: [
           "Tạo, sửa, xoá, khoá, mở khoá chờ, đăng xuất hoặc đặt lại tài khoản như vậy.",
-          "Thêm, sửa, bỏ dòng quyền có các quyền đó, hoặc xoá cluster có dòng như vậy đã chỉnh.",
+          "Thêm, sửa, bỏ dòng quyền `editor`, `admin` hay `custom` ở bất kỳ đâu (app admin chỉ cấp `viewer`), hoặc xoá cluster có dòng như vậy đã chỉnh.",
+          "Thêm cluster, đổi kết nối hay thông tin xác thực của nó, hoặc đổi kubeconfig và context chính.",
           "Tạo nhóm, xoá nhóm có dòng như vậy, hoặc đổi danh sách nhóm được phép.",
           "Xuất, kiểm tra và khôi phục sao lưu (app admin vẫn xem trạng thái và chạy ngay).",
         ],
@@ -835,7 +836,8 @@ export const vi: Section[] = [
               ["v", "Cây hoặc danh sách phẳng"],
               ["h l", "Thu gọn, mở nhóm"],
               ["n", "Nhóm mới"],
-              ["m", "Thêm thành viên vào nhóm"],
+              ["m", "Thêm thành viên vào nhóm; trong đó `a` tạo user mới"],
+              ["i", "Mỗi nhóm và vai trò làm được gì, các cảnh báo nghĩa là gì"],
               ["-", "Gỡ khỏi nhóm"],
               ["D", "Xoá nhóm tự tạo còn trống"],
               ["/", "Lọc"],
@@ -856,6 +858,7 @@ export const vi: Section[] = [
               "Nhóm có sẵn (`k9w:viewer`, `k9w:editor`, `k9w:admin`, `k9w:app-admin`) không xoá được, mỗi người còn ít nhất một nhóm, và bạn không sửa được tài khoản của chính mình ở đây.",
               "Có cảnh báo sau khi đổi tên máy chủ: những người đó đăng nhập bằng mã rồi thêm lại passkey.",
               "`k9w user` trên máy chủ làm được việc tương tự từ dòng lệnh.",
+              "Khi được thêm quyền, tài khoản bị đăng xuất; nếu chưa đăng ký xong, hệ thống tạo link mới để gửi lại.",
             ],
           },
         ],
@@ -943,7 +946,7 @@ export const vi: Section[] = [
               ["e", "Sửa"],
               ["x", "Bảng quyền truy cập"],
               ["t", "Kiểm tra kết nối"],
-              ["m", "Nhãn và màu trên header"],
+              ["m", "Nhãn và màu trên header (cũng có trong form thêm và sửa; từ dòng lệnh: `k9w cluster look <id> --label PROD --color red`)"],
               ["y", "RBAC YAML để áp dụng ở đó"],
               ["Ctrl-d", "Xoá (gõ id)"],
               ["r", "Đọc lại"],
@@ -963,7 +966,7 @@ export const vi: Section[] = [
           { h: "Bảng quyền truy cập" },
           {
             list: [
-              "Vai trò: `viewer`, `editor`, `admin`, trên mọi namespace hoặc một danh sách. Dòng mới là `none` đến khi bạn chọn.",
+              "Vai trò: `viewer`, `editor`, `admin`, trên mọi namespace hoặc một danh sách. Dòng mới là `none` đến khi bạn chọn. Dòng khác `viewer` cần `k9w:admin`.",
               "`k9w:admin` là admin mọi nơi trừ khi dòng của nó được đổi; `k9w:app-admin` không có quyền Kubernetes riêng.",
               "Người không có tên thì không thấy cluster. `out of date` nghĩa là: áp dụng lại manifest rồi bấm `Applied`.",
             ],
@@ -975,6 +978,7 @@ export const vi: Section[] = [
               "Từ chối plugin `exec` và `auth-provider`, đường dẫn tệp, `proxy-url`, path trong URL, địa chỉ nội bộ (`SSRF protection`) và chính cụm k9w đang chạy.",
               "Thêm, sửa, kiểm tra cần xác minh hai lớp; 5 lần mỗi phút. Cluster ngừng hay hoạt động lại được ghi audit.",
               "Dòng `default` (cụm của k9w) sửa kubeconfig, xác nhận trong 60 giây. `k9w cluster` làm tương tự từ dòng lệnh.",
+              "Thêm cluster hay đổi kết nối của nó cần `k9w:admin`; app admin được đổi tên, gắn nhãn và kiểm tra kết nối.",
             ],
           },
         ],
@@ -1040,6 +1044,7 @@ export const vi: Section[] = [
           { h: "Sao lưu theo lịch" },
           { text: "Khi đặt `backup.objectStorage.*`, bản sao lưu lên kho tương thích S3, mã hoá bằng khoá công khai age. Khôi phục thì dán khoá bí mật (`AGE-SECRET-KEY-1…`); khoá không được lưu." },
           { warn: "Giữ khoá bí mật age ngoài cụm, hai khoá ở hai nơi: thiếu khoá thì không mở được bản nào." },
+          { warn: "`helm uninstall` xoá mọi dữ liệu k9w lưu trong cụm (tài khoản, khoá, cụm đã thêm, hội thoại, thống kê, volume của nó). Hãy sao lưu trước, hoặc đặt `uninstall.keepData=true` bằng `helm upgrade` trước khi gỡ." },
         ],
       },
     ],

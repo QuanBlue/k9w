@@ -237,7 +237,7 @@ export const en: Section[] = [
           {
             list: [
               "The cluster is part of the address (`/c/<id>/...`): each tab can show another, and bookmarks keep it.",
-              "A short label and a colour in the header, if your administrator set them, tell production from a lab.",
+              "A short label and a colour, if your administrator set them, tell production from a lab: in the header, the picker and `:about`. `/` in the picker also matches the label.",
               "Your role can differ between clusters and namespaces; a cluster you are not given is not listed.",
             ],
           },
@@ -572,7 +572,7 @@ export const en: Section[] = [
               "Needs `--feature-port-forward` and `create` on `pods/portforward`.",
               "5 forwards at a time; it ends after 15 idle minutes, 12 hours, sign-out, a new two-factor check, or lost access.",
               "The link is HTTP and WebSocket only, sandboxed without cookies: apps with their own sign-in, or absolute paths such as `/static/app.js`, usually fail.",
-              "TCP: build the `k9w` program yourself (`go build ./cmd/k9w`; releases ship none yet); 16 connections per forward; a proxy with its own login blocks it.",
+              "TCP: download the `k9w` program from the project's releases page on GitHub (the dialog links to it; releases after 0.1.0), or build it with `go build ./cmd/k9w`; 16 connections per forward; a proxy with its own login blocks it.",
             ],
           },
           { warn: "Treat the link like a password. With TCP, every program and user on your computer can use the local port." },
@@ -732,7 +732,7 @@ export const en: Section[] = [
             list: [
               "The card shows facts and a diff from the cluster; the assistant's own words are marked as not checked by k9w.",
               "A \"caution\" line (system namespace, very large scale-up), a delete or a rollback make you type the name.",
-              "Confirming is a normal write. \"not allowed\" or \"blocked\" cards cannot be confirmed; a card expires after ten minutes.",
+              "Confirming is a normal write. \"not allowed\" or \"blocked\" cards cannot be confirmed, nor a card whose permission check failed (\"could not check permission\": try again); a card expires after ten minutes.",
             ],
           },
           { h: "What it refuses, for everyone" },
@@ -810,7 +810,8 @@ export const en: Section[] = [
       {
         list: [
           "Create, change, delete, disable, unlock, sign out or reset such an account.",
-          "Add, change or remove an access row with those rights, or delete a cluster with edited rows of that kind.",
+          "Add, change or remove an access row with `editor`, `admin` or `custom` rights anywhere (app admins give `viewer` only), or delete a cluster with edited rows of that kind.",
+          "Add a cluster, change its connection or credentials, or change the primary kubeconfig and context.",
           "Create a group, delete a group with such a row, or change the group allowlist.",
           "Export, check and restore backups (status and run now stay for app admins).",
         ],
@@ -836,7 +837,8 @@ export const en: Section[] = [
               ["v", "Tree or flat list"],
               ["h l", "Fold, unfold a group"],
               ["n", "New group"],
-              ["m", "Add members to the group"],
+              ["m", "Add members to the group; `a` there creates a new user"],
+              ["i", "What each group and role can do, and what its warnings mean"],
               ["-", "Remove from the group"],
               ["D", "Delete an empty custom group"],
               ["/", "Filter"],
@@ -857,6 +859,7 @@ export const en: Section[] = [
               "The built-in groups (`k9w:viewer`, `k9w:editor`, `k9w:admin`, `k9w:app-admin`) cannot be deleted, a user keeps at least one group, and you cannot change your own account here.",
               "A warning after a host name change: those users sign in with a code and add a passkey again.",
               "`k9w user` on the server's host does the same from a shell.",
+              "Given more rights, an account is signed out; if it had not finished enrolling, a new link is made to send again.",
             ],
           },
         ],
@@ -944,7 +947,7 @@ export const en: Section[] = [
               ["e", "Edit"],
               ["x", "Access table"],
               ["t", "Test the connection"],
-              ["m", "Header label and colour"],
+              ["m", "Header label and colour (also in the add and edit forms; `k9w cluster look <id> --label PROD --color red` from a shell)"],
               ["y", "RBAC YAML to apply there"],
               ["Ctrl-d", "Delete (type the id)"],
               ["r", "Read again"],
@@ -964,7 +967,7 @@ export const en: Section[] = [
           { h: "Access table" },
           {
             list: [
-              "Roles: `viewer`, `editor`, `admin`, on all namespaces or a list. A new row has `none` until you choose.",
+              "Roles: `viewer`, `editor`, `admin`, on all namespaces or a list. A new row has `none` until you choose. Rows other than `viewer` need `k9w:admin`.",
               "`k9w:admin` is admin everywhere unless its row is changed; `k9w:app-admin` has no Kubernetes rights of its own.",
               "People not named do not see the cluster. `out of date` means: apply the manifest again, then `Applied`.",
             ],
@@ -976,6 +979,7 @@ export const en: Section[] = [
               "`exec` and `auth-provider` plugins, file paths, `proxy-url`, URL paths, internal addresses (`SSRF protection`) and the cluster k9w runs in are refused.",
               "Adding, editing and testing need two-factor; 5 tries a minute. A cluster going down or back is audited.",
               "The `default` row (k9w's own) edits its kubeconfig with a 60-second confirm. `k9w cluster` does the same from a shell.",
+              "Adding a cluster or changing its connection needs `k9w:admin`; app admins may rename, label and test.",
             ],
           },
         ],
@@ -1041,6 +1045,7 @@ export const en: Section[] = [
           { h: "Scheduled backups" },
           { text: "With `backup.objectStorage.*` set, backups go to S3-compatible storage, encrypted to age public keys. To restore one you paste its secret key (`AGE-SECRET-KEY-1…`); it is not stored." },
           { warn: "Keep the age secret keys outside the cluster, two in two places: without one no backup opens." },
+          { warn: "`helm uninstall` deletes everything k9w stored in the cluster (accounts, keys, clusters, conversations, statistics, its volumes). Back up first, or set `uninstall.keepData=true` with `helm upgrade` before you uninstall." },
         ],
       },
     ],

@@ -53,14 +53,14 @@ async function openPods(ns = NS) {
   await loaded(page);
 }
 
-test("default view is pods; header shows the kubeconfig context", async () => {
+test("the app opens on the cluster overview; header shows the kubeconfig context", async () => {
   const resp = await page.goto(BASE + "/");
   expect(resp.headers()["content-security-policy"]).toContain("default-src 'self'");
   // Served under E2E_PATH: <base href> and /api/me agree with it.
   expect(await page.evaluate(() => document.baseURI)).toBe(BASE + "/");
   expect(await page.evaluate(async () => (await (await fetch("api/me")).json()).basePath)).toBe(PREFIX);
-  await expect(page).toHaveURL(/\/ns\/[^/]+\/pods$/);
-  await expect(title(page)).toContainText("Pods(");
+  await expect(page).toHaveURL(/\/ns\/_\/overview$/);
+  await expect(title(page)).toContainText("Overview");
   const ctxName = kubectl("config", "current-context").trim();
   const info = await page.locator(".info").innerText();
   expect(info).toMatch(new RegExp(`Context:\\s*${ctxName} \\[RO\\+shell\\]`));

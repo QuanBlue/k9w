@@ -441,7 +441,7 @@ test("admin: :users adds a user with an enrollment link, edits, enables, deletes
   await expect(page.locator("#login-user")).toBeVisible();
 
   // Delete it: the name must be typed.
-  await totpLogin(admin);
+  await totpLogin(admin, "Overview"); // signed in at /, so on the overview
   await command(page, "users");
   await loaded(page, 3);
   // fresh is under two groups: the filter leaves two rows, either one is the user.
@@ -1614,7 +1614,7 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
   await expect(page.locator(".auth-title")).toHaveText("Two-factor verification");
   await page.fill("#totp-code", await nextTotp(admin.secret));
   await loaded(page);
-  await expect(page.locator("dl.info")).toContainText(/Cluster:\s*\S+\s*\[ok\]/);
+  await expect(page.locator("dl.info")).toContainText(/Cluster:\s*\S+\s*⇄\s*\[ok\]/); // name (opens the overview), ⇄ (the picker), status
 
   // Section 6: the primary cluster first, marked, and not editable.
   await command(page, "admin clusters");
@@ -1798,10 +1798,10 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
   await expect(flash()).toContainText(`cluster ${id} saved`);
   await expect(row(page, id)).toContainText("Same kind (edited)");
 
-  // :ctx <id>: the address, the header, the socket and the list are those of the new cluster.
+  // :ctx <id>: the address, the header, the socket and the overview are those of the new cluster.
   const before = sockets.length;
   await command(page, `ctx ${id}`);
-  await expect(page).toHaveURL(`${BASE}/c/${id}/ns/default/pods`);
+  await expect(page).toHaveURL(`${BASE}/c/${id}/ns/_/overview`);
   await expect(page.locator("dl.info")).toContainText("Same kind (edited)");
   await expect.poll(() => sockets.length).toBeGreaterThan(before);
   expect(sockets[sockets.length - 1]).toMatch(new RegExp(`/ws\\?cluster=${id}$`));
@@ -1832,7 +1832,7 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
   await expect(picker.locator(`#cluster-opt-${id}`)).toHaveAttribute("aria-selected", "true"); // the one in use
   await page.screenshot({ path: "/tmp/clusters-picker.png" });
   await picker.locator("#cluster-opt-default").click();
-  await expect(page).toHaveURL(`${BASE}/ns/default/pods`);
+  await expect(page).toHaveURL(`${BASE}/ns/_/overview`);
   await expect(picker).toHaveCount(0);
   await expect(page.locator("dl.info")).not.toContainText("Same kind");
   // The keyboard: j/k and /, Enter.
@@ -1843,9 +1843,9 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
   await expect(picker.locator(".cp-row[role=option]")).toHaveCount(1);
   await page.keyboard.press("Enter"); // back to the list
   await page.keyboard.press("Enter"); // switch
-  await expect(page).toHaveURL(`${BASE}/c/${id}/ns/default/pods`);
+  await expect(page).toHaveURL(`${BASE}/c/${id}/ns/_/overview`);
   await command(page, "ctx default");
-  await expect(page).toHaveURL(`${BASE}/ns/default/pods`);
+  await expect(page).toHaveURL(`${BASE}/ns/_/overview`);
   await command(page, "ctx nope");
   await expect(flash()).toContainText('unknown cluster "nope"');
 
@@ -1868,8 +1868,8 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
   await expect(page.locator(".cluster-missing")).toContainText(`Unknown cluster "${id}"`);
   await shot(page, "cluster-missing");
   await page.getByRole("button", { name: "<Back to the default cluster>" }).click();
-  await expect(page).toHaveURL(`${BASE}/ns/default/pods`);
-  await expect(title(page)).toContainText("Pods(default)");
+  await expect(page).toHaveURL(`${BASE}/ns/_/overview`);
+  await expect(title(page)).toContainText("Overview");
   // The next test signs in again and expects the fixtures' namespace.
   await page.goto(`${BASE}/ns/${NS}/pods`);
   await loaded(page);

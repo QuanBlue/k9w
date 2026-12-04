@@ -18,11 +18,13 @@ export const en: Section[] = [
         ],
       },
       { h: "Your first minute" },
+      { text: "k9w opens on the cluster overview ([[health]]): what needs attention, your namespaces, the nodes and the recent warnings. Start there." },
       {
         keys: [
-          [":pods", "Open the pod list (type `:` then `pods`, then `Enter`)"],
+          ["1-4 Tab", "Pick a block of the overview: attention, namespaces, cluster, events"],
           ["j k", "Move the cursor down and up"],
-          ["Enter", "Open the row under the cursor"],
+          ["Enter", "Open the row under the cursor: the failing pod in its list, a namespace's pods"],
+          [":pods", "Open the pod list (type `:` then `pods`, then `Enter`)"],
           ["Esc", "Go back one level"],
           ["?", "The keys of the view you are in"],
           [":guide", "This guide"],
@@ -229,9 +231,9 @@ export const en: Section[] = [
           { h: "How to switch" },
           {
             steps: [
-              "Press `:` and type `ctx`, or click the cluster name in the header.",
+              "Press `:` and type `ctx`, or click the `⇄` button next to the cluster name in the header.",
               "Move with `j` `k`; `/` filters. Each row shows status and version.",
-              "Press `Enter` to switch, `Esc` to close. `:ctx prod` switches straight away.",
+              "Press `Enter` to switch, `Esc` to close. `:ctx prod` switches straight away. The new cluster opens on its overview.",
             ],
           },
           {
@@ -245,9 +247,22 @@ export const en: Section[] = [
       },
       {
         id: "health",
-        title: "Pulses and cluster health",
-        summary: "A dashboard of every kind, and a one-line diagnostic in the header.",
+        title: "Overview, Pulses and cluster health",
+        summary: "The page k9w opens on, a dashboard of every kind, and a one-line diagnostic in the header.",
         blocks: [
+          { h: "Cluster overview" },
+          { text: "k9w opens on it, and so does a cluster switch; `:overview` or a click on the cluster name comes back. Four blocks: what needs attention (crash loops, image pull errors, OOM kills, long Pending pods, short workloads, nodes, pending claims, failed Jobs), one row per namespace, the cluster and its nodes, the warning events and changes of the last hour. It is read every 10 seconds, with your permissions: if you are limited to some namespaces, only those are counted." },
+          {
+            keys: [
+              [":overview", "Open it (also `:ov`, `:home`)"],
+              ["1-4", "Go to a block; `Tab` and `shift-Tab` too"],
+              ["j k", "Move in the block"],
+              ["Enter", "Open the row: the object in its list with the cursor on it, a namespace's pods, the nodes"],
+              ["d", "Describe the object of the row"],
+              ["/", "Filter the block"],
+              ["Esc", "Clear the filter, else back"],
+            ],
+          },
           { h: "Pulses" },
           {
             keys: [

@@ -5,6 +5,7 @@ const BY_TITLE: Record<string, string> = {
   Shell: "shell",
   Edit: "editor",
   "Port Forwards": "portforward",
+  Overview: "health",
   Pulses: "health",
   Bookmarks: "filters",
   "Can I": "related",

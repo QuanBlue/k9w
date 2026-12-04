@@ -9,12 +9,28 @@ change flags, chart values or the API.
 
 ### Added
 
+- k9w opens on a **cluster overview** (`:overview`, `:ov`, `:home`, or a click on the cluster
+  name in the header), also after a cluster switch; deep links and bookmarks still open their own
+  page. Four blocks: what needs attention (crash loops, image pull errors, OOM kills, long
+  Pending pods, frequent restarts, workloads short of ready replicas, NotReady or cordoned nodes,
+  Pending PVCs, failed Jobs), one row per namespace (pods, failing, workloads, CPU, memory), the
+  cluster and its nodes with the diagnostic's health line, and the Warning events and changes of the
+  last hour. `1`-`4`, `Tab`, `j`/`k`, `/` and `Enter` (the object in its list, the cursor on it) or
+  `d`; read again every 10 s while visible. It is `GET /api/overview`, read as the user; an account
+  limited to some namespaces is counted over those only. See
+  [keybindings](docs/keybindings.md#cluster-overview-overview) and [API](docs/api.md#appendix-l-cluster-overview).
+
 - `k9w cluster look <id> [--label L] [--color C]` shows or sets the label and colour of a cluster
   from a shell (`default` is k9w's own; `""` removes one), and `k9w cluster add` takes the same
   flags.
 - The console's add and edit forms of a cluster have the label and colour, and both now show
   wherever the cluster is named: the header, the `:ctx` picker (whose filter finds a label) and
   `:about`.
+### Changed: the cluster name in the header opens the overview
+
+- A click on the cluster name in the header opens the cluster overview; the cluster picker is the
+  `⇄` button next to it (and `:ctx`, as before).
+
 ### Changed: `helm uninstall` now deletes k9w's data
 
 - `helm uninstall` removes everything k9w stored in the cluster: the state Secrets (`k9w-users`,

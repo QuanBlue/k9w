@@ -68,6 +68,32 @@ The YAML editor, the Security and Server sections of the admin console and its A
 - **AI.** If the save fails, you stay and the form shows why.
 - Closing or reloading the tab shows the browser's own prompt.
 
+## Cluster overview (`:overview`)
+
+k9w opens on the cluster overview, and so does a cluster switch (`:ctx`). A deep link, a bookmark or a sign-in link still opens its own page. `:overview` (`:ov`, `:home`) or a click on the cluster name in the header comes back to it; the `⇄` button next to the name opens the [cluster picker](#cluster-picker-ctx). The overview is read again every 10 seconds while the tab is visible.
+
+It has four framed blocks (side by side on a wide screen, stacked on a narrow one):
+
+1. **Needs attention**: pods in CrashLoopBackOff, ImagePullBackOff or ErrImagePull, CreateContainerConfigError, OOMKilled in the last hour, Pending for over a minute (with the scheduler's reason), Failed or Evicted, or restarted 5 times or more with a restart in the last day; Deployments, StatefulSets and DaemonSets with fewer ready than desired; nodes NotReady or cordoned; PVCs Pending; failed Jobs. Each row shows the kind, namespace/name, reason and age.
+2. **Namespaces**: pods, failing pods, workloads, CPU and memory per namespace, failing ones first.
+3. **Cluster & nodes**: version, nodes ready/total, CPU and memory (or why they are not available), and the health line of the [diagnostic](#cluster-diagnostic) (`!`). Hidden for an account that may not read the nodes.
+4. **Warning events & changes**: Warning events of the last hour grouped by reason, with the count and the newest object; rollouts, scales and spec changes of the last hour.
+
+An account limited to some namespaces sees only those: the server counts nothing else, and the title says "your namespaces".
+
+| Key | Action |
+|---|---|
+| `1`-`4` | Go to that block |
+| `Tab` `Shift-Tab` | Next, previous block |
+| `j` `k` `↓` `↑` `g` `G` | Move in the block |
+| `Enter` or a click | Open: the object in its list (filtered to it, the cursor on it), a namespace's pods, the nodes, the diagnostic |
+| `d` | Describe the object of the row |
+| `/` | Filter the block (regex; `!` inverts) |
+| `r` | Read the overview again now |
+| `Esc` | Clear the block's filter, else back |
+
+`Esc` from a list opened here comes back to the overview, the cursor on the same row.
+
 ## Lists
 
 Applies to every resource list (`:pods`, `:svc`, a custom resource), to drill-down lists such as "pods of a deployment", and to the containers list of a pod. Rows marked "not in containers" are absent from the containers list.
@@ -364,6 +390,7 @@ Press `:`. `Enter` runs the command, `Esc` closes the bar. A grey suggestion app
 | `:<resource> <ns>` | Open it in namespace `<ns>`. `all`, `_all`, `-a` or `--all-namespaces` mean all namespaces. Refused for cluster-scoped resources |
 | `:ns` | Open the namespaces list. `:namespace` and `:namespaces` are the same |
 | `:ns <name>` | Switch namespace, staying on the current resource list (or pods when not on one). `:ns all` selects all namespaces |
+| `:overview` `:ov` `:home` | The [cluster overview](#cluster-overview-overview), the page k9w opens on |
 | `:pulses [namespace\|all]` `:pulse` `:pu` | The Pulses dashboard (see below): a tile per kind of object with healthy/unhealthy counts and their history |
 | `:bm` `:bookmarks` | The [bookmarks](#bookmarks-bm) of this browser |
 | `:help` `:h` `:?` | Help overlay |
@@ -558,13 +585,13 @@ Network settings (`listen`, `external-url`, `trusted-proxies`, and the primary c
 
 ### Cluster picker (`:ctx`)
 
-`:ctx` lists the clusters you may use, like the contexts view of k9s: `*` marks the one you are on, then ID, NAME, STATUS (`ok` green, `unreachable` red, `unknown` dim: the server's cached health check, at most 30 seconds old), VERSION and SERVER. The header's Context and Cluster lines show the name and status of the current cluster; a click on the name opens the picker.
+`:ctx` lists the clusters you may use, like the contexts view of k9s: `*` marks the one you are on, then ID, NAME, STATUS (`ok` green, `unreachable` red, `unknown` dim: the server's cached health check, at most 30 seconds old), VERSION and SERVER. The header's Context and Cluster lines show the name and status of the current cluster; a click on the name opens the [overview](#cluster-overview-overview), the `⇄` button next to it opens the picker.
 
 | Key | Action |
 |---|---|
 | `j` `k` `↓` `↑` `g` `G` | Move the cursor |
 | `/` | Filter by id, name or server (`Enter` returns to the list, `Esc` clears it) |
-| `Enter` or a click on a row | Switch to the cluster: the address becomes `/c/<id>/ns/default/pods` (`/ns/default/pods` for `default`) |
+| `Enter` or a click on a row | Switch to the cluster: its overview opens, at `/c/<id>/ns/_/overview` (`/ns/_/overview` for `default`) |
 | `Esc` `q` | Close |
 
 The cluster is part of the address, so a tab keeps its cluster across reloads and several tabs may show different clusters. Switching rebuilds the page for the new cluster: the live connection is closed and opened again for it (a connection belongs to one cluster), and the namespaces, resource list, header information and lists are read again. A cluster that is gone, or that your groups may not use, shows `Unknown cluster` with a button back to the default cluster. The admin console and its address keep the prefix of the cluster you came from, but manage the clusters of the whole k9w.

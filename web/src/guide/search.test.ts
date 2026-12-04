@@ -33,6 +33,7 @@ describe("guide search", () => {
 
 describe("the section of a view", () => {
   it("follows the title of the key help, then its contexts", () => {
+    expect(sectionFor({ title: "Overview", ctxs: ["global", "nav", "overview"] })).toBe("health");
     expect(sectionFor({ title: "Logs", ctxs: [] })).toBe("logs");
     expect(sectionFor({ title: "Pods", ctxs: ["table"] })).toBe("lists");
     expect(sectionFor({ title: "Describe", ctxs: ["text"] })).toBe("text");
@@ -40,7 +41,7 @@ describe("the section of a view", () => {
   });
 
   it("names sections that exist", () => {
-    for (const title of ["Logs", "Shell", "Edit", "Port Forwards", "Pulses", "Bookmarks", "Can I", "Rules", "XRay", "Containers", "Rollout history", "History", "Assistant", "Users", "Audit log", "Security", "Server", "AI", "Clusters", "Statistics", "Backup", "Admin"]) {
+    for (const title of ["Logs", "Shell", "Edit", "Port Forwards", "Overview", "Pulses", "Bookmarks", "Can I", "Rules", "XRay", "Containers", "Rollout history", "History", "Assistant", "Users", "Audit log", "Security", "Server", "AI", "Clusters", "Statistics", "Backup", "Admin"]) {
       expect(placeOf(GUIDE.en, sectionFor({ title, ctxs: [] })), title).not.toBeNull();
     }
   });

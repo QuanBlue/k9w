@@ -41,6 +41,7 @@ Read-only by default, Kubernetes RBAC decides, no database, no CDN, no telemetry
 
 **Browse**
 
+- Opens on a cluster overview (`:overview`): what needs attention (failing pods, short workloads, nodes, pending claims, failed Jobs), a row per namespace, the nodes and their usage, and the warning events and changes of the last hour; read with your own permissions, `Enter` goes to the object.
 - Any resource, custom resources included, through API discovery and the Table API, with live watches and a virtualised table.
 - Sort, filter (`/`, a `!` prefix inverts), command bar (`:`) with completion, namespace favourites on `0`-`9`.
 - Label selectors (`/-l app=web,tier!=db`, applied by the cluster) and fuzzy name match (`/-f`); filter and order are part of the address.

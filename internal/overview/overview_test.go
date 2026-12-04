@@ -254,6 +254,12 @@ func TestComputeWholeCluster(t *testing.T) {
 	for _, r := range rep.Namespaces {
 		names[r.Name] = r
 	}
+	// A crash loop caught while it runs: restarted minutes ago, it counts as failing.
+	f2 := fixture()
+	f2.objs["pods"] = []string{`{"metadata":{"name":"a-loop","namespace":"team-a","creationTimestamp":"` + ts(48*time.Hour) + `"},"status":{"phase":"Running","containerStatuses":[{"name":"c","restartCount":6,"state":{"running":{}},"lastState":{"terminated":{"reason":"Error","finishedAt":"` + ts(3*time.Minute) + `"}}}]}}`}
+	if r := Compute(context.Background(), f2, Options{Now: func() time.Time { return now }}); r.Namespaces[0].Name != "team-a" || r.Namespaces[0].Failing != 1 {
+		t.Errorf("recent restart: %+v", r.Namespaces)
+	}
 	if len(names) != 3 || names["empty"].Pods != 0 || names["team-a"].Pods != 3 || names["team-a"].Failing != 1 || names["team-b"].Workloads != 1 || *names["team-b"].CPU != 900 || *names["empty"].CPU != 0 {
 		t.Errorf("%+v", rep.Namespaces)
 	}

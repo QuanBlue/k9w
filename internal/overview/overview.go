@@ -61,6 +61,8 @@ const (
 	// RestartWindow, needs attention.
 	HighRestarts  = 5
 	RestartWindow = 24 * time.Hour
+	// RecentRestart: such a pod restarted this recently counts as failing in its namespace.
+	RecentRestart = 15 * time.Minute
 	// PVCPendingAge: a claim pending longer needs attention.
 	PVCPendingAge = time.Minute
 	// EventWindow is the window of the Warning events and of the recent changes.
@@ -473,8 +475,9 @@ func build(rep *Report, c *collected, now time.Time) {
 			r.Pods++
 		}
 		if it := classifyPod(p, now); it != nil {
-			// Restarts alone: worth a look, but the pod runs; it is not a failing pod.
-			if it.Reason != ReasonRestarts {
+			// Restarts long ago: worth a look, but the pod runs; it is not a failing pod. A
+			// restart in the last minutes is a crash loop caught while running.
+			if it.Reason != ReasonRestarts || now.Sub(it.Since) < RecentRestart {
 				r.Failing++
 			}
 			items = append(items, *it)

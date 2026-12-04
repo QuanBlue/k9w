@@ -123,7 +123,7 @@ type Config struct {
 
 	// TrustedProxies are the CIDRs whose X-Forwarded-For is believed.
 	TrustedProxies []netip.Prefix
-	// ProtectedNamespaces are namespaces only k9w:admin may reach through
+	// ProtectedNamespaces are namespaces only k9w:super-admin may reach through
 	// k9w (reads, writes, logs, exec, Helm). In-cluster the default is k9w's
 	// own namespace; in dev and local mode it is empty.
 	ProtectedNamespaces []string

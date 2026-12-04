@@ -385,7 +385,7 @@ func (g *groupsAPI) checkBind(ctx context.Context, sess auth.Session, role strin
 }
 
 // A new group gets a custom row on the primary cluster, and deleting a group
-// takes its rows away: only a k9w:admin may do either to a row that grants
+// takes its rows away: only a k9w:super-admin may do either to a row that grants
 // cluster-admin rights.
 var (
 	errGroupCreateAdmin = &auth.Error{Status: http.StatusForbidden, Code: auth.ErrClusterAdminRequired.Code,

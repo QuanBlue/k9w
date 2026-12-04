@@ -13,6 +13,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/QuanBlue/k9w/internal/audit"
+	"github.com/QuanBlue/k9w/internal/roles"
 	"github.com/QuanBlue/k9w/internal/store"
 )
 
@@ -390,6 +391,14 @@ func (c *cli) dispatch(a cliArgs) error {
 func (c *cli) add(a cliArgs) error {
 	if len(a.groups) == 0 {
 		return errors.New("at least one --group is required")
+	}
+	// Scripts of older releases: k9w:admin is k9w:super-admin, k9w:app-admin is gone.
+	if groups, changed := roles.MigrateGroups(a.groups); changed {
+		fmt.Fprintf(c.stderr, "k9w user add: note: k9w:admin is now %s and k9w:app-admin is gone (give a cluster-admin row in a cluster's access table instead): groups %s\n", roles.SuperAdmin, strings.Join(groups, ","))
+		if len(groups) == 0 {
+			return errors.New("k9w:app-admin was the only group: give another --group")
+		}
+		a.groups = groups
 	}
 	gp, err := NewGroupPolicy(c.deps.AllowedGroups)
 	if err != nil {

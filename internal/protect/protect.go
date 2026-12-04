@@ -1,5 +1,5 @@
 // Package protect keeps k9w's own namespace (and any other namespace named in
-// --protected-namespaces) out of reach of everyone but k9w:admin.
+// --protected-namespaces) out of reach of everyone but k9w:super-admin.
 //
 // Why: k9w impersonates the signed-in user with their k9w groups. A
 // ClusterRoleBinding of the built-in "edit" role to k9w:editor would give an

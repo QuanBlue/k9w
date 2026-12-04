@@ -146,7 +146,7 @@ var connectionKeys = []string{"kubeconfig", "context"}
 var errSettingsConnectionAdmin = &auth.Error{Status: http.StatusForbidden, Code: auth.ErrClusterAdminRequired.Code,
 	Message: "only members of " + auth.AdminGroup + " can change the kubeconfig and context of the primary cluster"}
 
-// denied records a settings change refused to a caller outside k9w:admin.
+// denied records a settings change refused to a caller outside k9w:super-admin.
 func (s *settingsAPI) denied(r *http.Request, sess auth.Session, keys []string) {
 	s.audit.Record(audit.Event{Time: s.now(), User: sess.Username, SourceIP: s.svc.ClientIP(r), Action: audit.SettingsChange, Resource: "settings", Name: strings.Join(keys, ","), Outcome: audit.Denied, Detail: "reason=" + auth.ErrClusterAdminRequired.Code})
 }
@@ -361,7 +361,7 @@ func (s *settingsAPI) confirm(w http.ResponseWriter, r *http.Request, sess auth.
 	if s.sup == nil {
 		return errSettingsUnavailable
 	}
-	// Confirming keeps the connection as it was changed: k9w:admin's call.
+	// Confirming keeps the connection as it was changed: k9w:super-admin's call.
 	if p := s.sup.Pending(); p != nil && !auth.IsSuperAdmin(sess) && slices.ContainsFunc(p.Keys, func(k string) bool { return slices.Contains(connectionKeys, k) }) {
 		s.denied(r, sess, p.Keys)
 		return errSettingsConnectionAdmin

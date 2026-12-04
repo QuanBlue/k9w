@@ -22,7 +22,7 @@ import (
 type Config struct {
 	Providers []ProviderConfig `json:"providers"`
 	// AllowedGroups are the k9w groups that may use the assistant. Empty means
-	// the default: k9w:editor and k9w:admin.
+	// the default: k9w:editor and k9w:super-admin.
 	AllowedGroups []string `json:"allowedGroups"`
 	Limits        Limits   `json:"limits"`
 	// OwnKeyLimits apply to a turn that uses the person's own API key; that

@@ -717,7 +717,7 @@ func (a *Admin) CheckDraft(ctx context.Context, q DraftCheck) (CheckResult, erro
 }
 
 // ConfigSummary is the audit detail of a configuration: "providers=2 models=5
-// groups=k9w:admin,k9w:editor", without the groups when they do not fit.
+// groups=k9w:super-admin,k9w:editor", without the groups when they do not fit.
 func ConfigSummary(c *Config) string {
 	models := 0
 	for _, p := range c.Providers {

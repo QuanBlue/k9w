@@ -39,8 +39,8 @@ func (s *Service) SetRights(fn RightsSource) { s.rights = fn }
 // Scope is what a session administers: everything, or the clusters it is the
 // k9w cluster admin of.
 type Scope struct {
-	Super    bool
-	Clusters []string
+	Super    bool     `json:"super"`
+	Clusters []string `json:"clusters"`
 }
 
 // Any reports whether the session administers anything.

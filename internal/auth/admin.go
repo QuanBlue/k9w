@@ -160,7 +160,7 @@ func (s *Service) AdminActionBody(maxBody int64, h func(w http.ResponseWriter, r
 
 // AdminUpload is AdminOnly for a write whose body is a multipart/form-data
 // upload of up to maxBody bytes (a backup file), with every other check
-// unchanged: the session in k9w:admin, the Origin, the CSRF token and the
+// unchanged: the session in k9w:super-admin, the Origin, the CSRF token and the
 // step-up within AdminStepUpWindow. The handler reads the parts itself.
 func (s *Service) AdminUpload(maxBody int64, h func(w http.ResponseWriter, r *http.Request, sess Session) error) http.Handler {
 	return s.adminWith(adminMode{write: true, stepUp: true, maxBody: maxBody, multipart: true}, h)

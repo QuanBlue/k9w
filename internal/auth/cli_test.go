@@ -53,6 +53,9 @@ func TestCLILifecycleFileStore(t *testing.T) {
 		{"", []string{"delete", "bob", ff}, 0, "user bob deleted"},
 		{"", []string{"delete", "bob", ff}, 1, ""},
 		{"", []string{"disable", "nobody", ff}, 1, ""},
+		// Scripts of older releases: the old group names are migrated with a note.
+		{testPassword + "\n", []string{"add", "old", "--password", "--group", "k9w:admin", "--group", "k9w:app-admin", ff}, 0, "user old created with groups k9w:super-admin"},
+		{testPassword + "\n", []string{"add", "old2", "--password", "--group", "k9w:app-admin", ff}, 1, ""},
 	}
 	for _, s := range steps {
 		r := runCLI(t, deps, s.stdin, s.args...)

@@ -2,6 +2,7 @@ package clusters
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 
@@ -43,6 +44,43 @@ func (r *Registry) AdminRights(ctx context.Context) func(username string, member
 			return adminGrant(Compute(t, username, member, allowed))
 		})
 	}
+}
+
+// ErrAdminRows refuses a change that only a cluster administrator may make
+// (Spec.KeepAdminRows).
+var ErrAdminRows = errors.New("clusters: this changes an access row that grants cluster-admin rights")
+
+// rowGrantsAdmin reports whether an access row gives rights that amount to
+// cluster admin, whoever it names (see AdminRights).
+func rowGrantsAdmin(e AccessEntry) bool {
+	if e.None {
+		return false
+	}
+	switch e.Role {
+	case RoleCustom:
+		return true
+	case RoleEditor, RoleAdmin:
+		return len(e.Namespaces) == 0 || slices.Contains(e.Namespaces, systemNamespace)
+	}
+	return false
+}
+
+// sameAdminRows reports whether two tables have the same rows that grant
+// cluster-admin rights, the implicit k9w:admin row included: lowering or
+// removing a row that restricts k9w:admin brings that row back, so it counts. A
+// nil table is the table of a cluster nobody has edited.
+func sameAdminRows(a, b []AccessEntry) bool {
+	rows := func(t []AccessEntry) []AccessEntry {
+		out := []AccessEntry{}
+		for _, e := range Effective(t) {
+			if rowGrantsAdmin(e) {
+				out = append(out, e)
+			}
+		}
+		sortAccess(out)
+		return slices.CompactFunc(out, entryEqual)
+	}
+	return slices.EqualFunc(rows(a), rows(b), entryEqual)
 }
 
 // adminGrant reports whether a grant amounts to cluster admin (see AdminRights).

@@ -369,7 +369,7 @@ There is no toolbar: press `?` to see the keys (a dim `? keys` hint sits at the 
 
 Every change needs a two-factor verification from the last 5 minutes; k9w asks for it when it is older. Your own account, marked `(*)`, cannot be changed here.
 
-**Cluster administrators are for `k9w:admin` only.** For a `k9w:app-admin` who is not in `k9w:admin`, an account or a group with cluster-admin rights is read-only: its row buttons are off (the tooltip says why), its keys answer with the reason, its groups cannot be ticked in the add and edit dialogs, and a line above the table lists them. Which ones they are is in [security.md](security.md#who-may-change-a-cluster-administrator).
+**Cluster administrators are for `k9w:admin` only.** For a `k9w:app-admin` who is not in `k9w:admin`, an account or a group with cluster-admin rights is read-only: its row buttons are off (the tooltip says why), its keys answer with the reason, its groups cannot be ticked in the add and edit dialogs, and a line above the table lists them. `n` (new group) and `D` on such a group answer with the reason. In Clusters, the Access dialog shows the rows that grant cluster-admin rights read-only and does not save a change that adds one; a cluster with edited rows of that kind cannot be deleted. In Server settings the group allowlist is read-only. Which ones they are is in [security.md](security.md#who-may-change-a-cluster-administrator).
 
 ### Clusters (`:admin clusters`, section 6)
 

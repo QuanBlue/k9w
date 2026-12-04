@@ -111,15 +111,12 @@ func (s *Service) SetGroupMembers(r *http.Request, sess Session, group string, a
 
 // RecordGroup writes a group_create or group_delete audit event.
 func (s *Service) RecordGroup(r *http.Request, sess Session, a audit.Action, group string, err error) {
-	o := audit.Success
-	if err != nil {
-		o = audit.Failure
-	}
+	o, detail := outcomeOf(err)
 	group = strings.Map(func(c rune) rune {
 		if c < ' ' || c == 0x7f {
 			return -1
 		}
 		return c
 	}, group)
-	s.audit.Record(audit.Event{Time: s.now(), User: sess.Username, SourceIP: s.ClientIP(r), Action: a, Resource: "groups", Name: group, Outcome: o})
+	s.audit.Record(audit.Event{Time: s.now(), User: sess.Username, SourceIP: s.ClientIP(r), Action: a, Resource: "groups", Name: group, Outcome: o, Detail: detail})
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 
+	"github.com/QuanBlue/k9w/internal/audit"
 	"github.com/QuanBlue/k9w/internal/store"
 )
 
@@ -25,6 +26,19 @@ func (s *Service) SetClusterRights(fn ClusterRights) { s.clusterRights = fn }
 // IsClusterAdmin reports whether the session's account is in AdminGroup, the
 // only group that may touch accounts with cluster-admin rights.
 func IsClusterAdmin(sess Session) bool { return slices.Contains(sess.Groups, AdminGroup) }
+
+// outcomeOf is the outcome and detail of an admin change in the audit log: a
+// refusal for want of AdminGroup is Denied.
+func outcomeOf(err error) (audit.Outcome, string) {
+	var ae *Error
+	switch {
+	case err == nil:
+		return audit.Success, ""
+	case errors.As(err, &ae) && ae.Code == ErrClusterAdminRequired.Code:
+		return audit.Denied, "reason=" + ae.Code
+	}
+	return audit.Failure, ""
+}
 
 // clusterRightsCheck answers whether an account has cluster-admin rights:
 // AdminGroup itself, whatever the tables say, or what the tables give.

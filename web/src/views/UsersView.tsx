@@ -6,6 +6,7 @@
 
 import { batch, createEffect, createMemo, createSignal, onCleanup, Show, type JSX } from "solid-js";
 import {
+  ADMIN_GROUP,
   ApiError,
   CLUSTER_ADMIN_ONLY,
   createGroup,
@@ -46,6 +47,8 @@ import { hasSecondFactor, userStatus } from "./userStatus";
 export { userStatus };
 
 const REFRESH_MS = 5000;
+/** A new group gets a custom access row, which can grant cluster-admin rights. */
+const GROUP_CREATE_ADMIN_ONLY = "only members of k9w:admin can create a group (it gets a custom access row)";
 
 /** The route resource of the view: /ns/_/users. */
 export const USERS_RES = "users";
@@ -362,6 +365,7 @@ export function UsersView(): JSX.Element {
         return setOpen(c.group, b.action === "expand", !c.user);
       }
       case "groupAdd":
+        if (!env.me.groups.includes(ADMIN_GROUP)) return env.flash(`new group: ${GROUP_CREATE_ADMIN_ONLY}`, "warn");
         return setDlg({ k: "group" });
       case "groupMembers":
         if (!(g = groupHere("add members"))) return;
@@ -389,6 +393,7 @@ export function UsersView(): JSX.Element {
         if (!(g = groupHere("delete group"))) return;
         const name = g.name;
         if (g.builtin) return env.flash(`delete group: ${name} is built into k9w and stays`, "warn");
+        if (lockedGroups().includes(name)) return env.flash(`delete group: ${name}: ${CLUSTER_ADMIN_ONLY}`, "warn");
         if (g.members.length > 0) {
           return env.flash(`delete group: ${name} still has ${g.members.length} member${g.members.length === 1 ? "" : "s"} (${g.members.join(", ")}); remove them first (-)`, "warn");
         }
@@ -538,9 +543,9 @@ export function UsersView(): JSX.Element {
       {
         key: "D",
         label: "delete",
-        title: g.members.length > 0 ? `${g.name} still has members: remove them first` : "Delete the group (D)",
+        title: off ? CLUSTER_ADMIN_ONLY : g.members.length > 0 ? `${g.name} still has members: remove them first` : "Delete the group (D)",
         hidden: !!g.builtin,
-        disabled: g.members.length > 0,
+        disabled: off || g.members.length > 0,
         danger: true,
         onClick: go("groupDelete"),
       },

@@ -97,6 +97,9 @@ type Spec struct {
 	// insecure-skip-tls-verify. Both send credentials where they can be
 	// read or forged on the way.
 	Insecure *bool
+	// KeepAdminRows refuses (ErrAdminRows) a change of the rows of the access
+	// table that grant cluster-admin rights: the caller is not in AdminGroup.
+	KeepAdminRows bool
 }
 
 // Credentials is a cluster's connection data. It is the secret part: it is

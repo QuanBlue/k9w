@@ -18,8 +18,12 @@ change flags, chart values or the API.
 - **Backup export, check and restore (file and bucket) now need `k9w:admin`:** a backup holds
   every account and the signing keys. `k9w:app-admin` keeps the status and "run now". If only
   app admins did backups, add one of them to `k9w:admin` (`k9w user` on the host has no limit).
-- Not covered: a `k9w:app-admin` can still edit the cluster access tables, including to give
-  itself a role there (see docs/security.md).
+- **Access tables:** a `k9w:app-admin` could give itself `admin` in a cluster's table. Only
+  `k9w:admin` may now add, change or remove a row that grants cluster-admin rights, delete a
+  cluster whose table has edited rows of that kind, create a group, delete a group with such a
+  row, or change the group allowlist. App admins keep viewer roles and editor or admin roles in
+  namespaces other than `kube-system`. `k9w cluster access` on the host is not limited.
+- Fixed a data race in the `exec.start` audit record of a shell that ends as it opens.
 
 ### Security: passwords, sessions and passkeys
 

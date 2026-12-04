@@ -231,13 +231,7 @@ func nameOrEmpty(name string) string {
 }
 
 func (s *Service) adminRecord(r *http.Request, sess Session, a audit.Action, name string, err error) {
-	o, detail := audit.Success, ""
-	switch {
-	case errors.Is(err, ErrClusterAdminRequired):
-		o, detail = audit.Denied, "reason="+ErrClusterAdminRequired.Code
-	case err != nil:
-		o = audit.Failure
-	}
+	o, detail := outcomeOf(err)
 	s.audit.Record(audit.Event{Time: s.now(), User: sess.Username, SourceIP: s.ClientIP(r), Action: a, Resource: "users", Name: nameOrEmpty(name), Outcome: o, Detail: detail})
 }
 

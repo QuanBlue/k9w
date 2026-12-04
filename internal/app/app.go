@@ -483,7 +483,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 					res, err := reg.Resolve(id)
 					return res.Identity, err
 				},
-				grant: reg.GrantGroup, forget: reg.ForgetGroup,
+				grant: reg.GrantGroup, forget: reg.ForgetGroup, rights: reg.AdminRights,
 				store: func() *settings.Store {
 					if d.Supervisor == nil {
 						return nil

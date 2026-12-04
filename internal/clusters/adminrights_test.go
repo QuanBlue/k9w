@@ -75,6 +75,41 @@ func TestAdminRightsFailsClosed(t *testing.T) {
 	}
 }
 
+func TestSameAdminRows(t *testing.T) {
+	viewer := ent(SubjectGroup, "k9w:viewer", RoleViewer)
+	dev := ent(SubjectUser, "amy", RoleAdmin, "dev")
+	wide := ent(SubjectUser, "amy", RoleEditor)
+	system := ent(SubjectUser, "amy", RoleEditor, "kube-system")
+	custom := ent(SubjectGroup, "ops", RoleCustom)
+	lowered := ent(SubjectGroup, AdminGroup, RoleViewer)
+	none := ent(SubjectUser, "amy", RoleAdmin)
+	none.None = true
+	tb := func(e ...AccessEntry) []AccessEntry { return e }
+	for _, tt := range []struct {
+		name     string
+		old, new []AccessEntry
+		same     bool
+	}{
+		{"nothing", nil, tb(), true},
+		{"viewer and namespace rows", nil, tb(viewer, dev, none), true},
+		{"the implicit row written out", nil, tb(ent(SubjectGroup, AdminGroup, RoleAdmin)), true},
+		{"order", tb(wide, custom), tb(custom, viewer, wide), true},
+		{"add all namespaces", nil, tb(wide), false},
+		{"add kube-system", tb(dev), tb(dev, system), false},
+		{"add custom", nil, tb(custom), false},
+		{"remove one", tb(wide), tb(), false},
+		{"change one", tb(system), tb(ent(SubjectUser, "amy", RoleAdmin, "kube-system")), false},
+		{"another subject", tb(wide), tb(ent(SubjectUser, "bob", RoleEditor)), false},
+		{"lower k9w:admin", nil, tb(lowered), false},
+		{"restore k9w:admin", tb(lowered), tb(), false},
+		{"keep k9w:admin lowered", tb(lowered), tb(lowered, viewer), true},
+	} {
+		if got := sameAdminRows(tt.old, tt.new); got != tt.same {
+			t.Errorf("%s: %v, want %v", tt.name, got, tt.same)
+		}
+	}
+}
+
 type failingLoad struct {
 	store.Backend
 	fail bool

@@ -663,6 +663,9 @@ func (r *Registry) Add(ctx context.Context, spec Spec, force bool) (AdminInfo, e
 	if err != nil {
 		return AdminInfo{}, err
 	}
+	if spec.KeepAdminRows && !sameAdminRows(nil, table) {
+		return AdminInfo{}, ErrAdminRows
+	}
 	creds, err := resolve(spec, nil)
 	if err != nil {
 		return AdminInfo{}, err
@@ -755,6 +758,9 @@ func (r *Registry) Update(ctx context.Context, id string, spec Spec, force bool)
 	if err != nil {
 		return AdminInfo{}, err
 	}
+	if given && spec.KeepAdminRows && !sameAdminRows(oldAcc.entries, table) {
+		return AdminInfo{}, ErrAdminRows
+	}
 	if given {
 		st.RBACApplied = r.settled(old, oldAcc)
 		st.Access = table
@@ -799,6 +805,17 @@ func (r *Registry) Update(ctx context.Context, id string, spec Spec, force bool)
 
 // Remove deletes a stored cluster.
 func (r *Registry) Remove(ctx context.Context, id string) error {
+	return r.remove(ctx, id, false)
+}
+
+// RemoveKeepingAdminRows is Remove for a caller outside AdminGroup: removing a
+// cluster drops its table, so it is refused (ErrAdminRows) unless the rows that
+// grant cluster-admin rights are those of a cluster nobody has edited.
+func (r *Registry) RemoveKeepingAdminRows(ctx context.Context, id string) error {
+	return r.remove(ctx, id, true)
+}
+
+func (r *Registry) remove(ctx context.Context, id string, keepAdminRows bool) error {
 	if r.store == nil {
 		return ErrNoStore
 	}
@@ -807,8 +824,12 @@ func (r *Registry) Remove(ctx context.Context, id string) error {
 	if err := r.freshLocked(ctx); err != nil {
 		return err
 	}
-	if e := r.lookup(id); e == nil || e.primary {
+	e := r.lookup(id)
+	if e == nil || e.primary {
 		return ErrUnknown
+	}
+	if keepAdminRows && !sameAdminRows(r.accessOf(e).entries, nil) {
+		return ErrAdminRows
 	}
 	if err := r.store.Delete(ctx, id); err != nil && !errors.Is(err, ErrUnknown) {
 		return err

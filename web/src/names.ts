@@ -17,3 +17,6 @@ export const PULSES_RES = "pulses";
 
 /** The route resource of the xray of every object of a resource: /ns/<namespace>/k9w-xray/<resource>. */
 export const XRAY_RES = "k9w-xray";
+
+/** The route resource of the cluster overview, the page k9w opens on: /ns/_/overview (not a Kubernetes resource). */
+export const OVERVIEW_RES = "overview";

@@ -130,7 +130,7 @@ export function scopeOf(ns: string): string {
 }
 
 // What an object a finding names is called in the registry: [group, resource].
-const KIND_RES: Record<string, [string, string]> = {
+export const KIND_RES: Record<string, [string, string]> = {
   Pod: ["", "pods"],
   Node: ["", "nodes"],
   PersistentVolumeClaim: ["", "persistentvolumeclaims"],
@@ -145,7 +145,7 @@ const KIND_RES: Record<string, [string, string]> = {
   CronJob: ["batch", "cronjobs"],
   Ingress: ["networking.k8s.io", "ingresses"],
 };
-const CLUSTER_KINDS = new Set(["Node", "PersistentVolume"]);
+export const CLUSTER_KINDS = new Set(["Node", "PersistentVolume"]);
 
 // ---- The panel's tables: the summary (a row per check) and the findings (a row per finding) ----
 

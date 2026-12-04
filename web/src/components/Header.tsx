@@ -34,8 +34,10 @@ export interface HeaderProps {
   me: Me | null;
   /** The selected cluster as GET /api/clusters lists it (status, version); undefined until it is read. */
   cluster?: ClusterInfo;
-  /** Opens the cluster picker (a click on the cluster name). */
+  /** Opens the cluster picker (the switch button by the cluster name). */
   onCluster?: () => void;
+  /** Opens the cluster overview (a click on the cluster name). */
+  onOverview?: () => void;
   usage?: Usage;
   /** Cluster usage samples, oldest first, for the pulse charts. */
   usageHistory?: readonly Usage[];
@@ -141,9 +143,15 @@ export function Header(props: HeaderProps): JSX.Element {
         </dd>
         <dt>Cluster:</dt>
         <dd>
-          <Show when={props.onCluster} fallback={clusterName()}>
-            <button type="button" class="link" tabindex="-1" title={`Switch cluster (:ctx), now ${me()?.clusterId ?? "default"}`} onMouseDown={(e) => e.preventDefault()} onClick={() => props.onCluster?.()}>
+          <Show when={props.onOverview} fallback={clusterName()}>
+            <button type="button" class="link hdr-cluster" tabindex="-1" title="Cluster overview (:overview)" onMouseDown={(e) => e.preventDefault()} onClick={() => props.onOverview?.()}>
               {clusterName()}
+            </button>
+          </Show>
+          <Show when={props.onCluster}>
+            {" "}
+            <button type="button" class="link hdr-switch" tabindex="-1" aria-label="Switch cluster" title={`Switch cluster (:ctx), now ${me()?.clusterId ?? "default"}`} onMouseDown={(e) => e.preventDefault()} onClick={() => props.onCluster?.()}>
+              ⇄
             </button>
           </Show>
           <Show when={props.cluster}>

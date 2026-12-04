@@ -38,6 +38,7 @@ import { LookDialog } from "../components/LookDialog";
 import { RbacDialog } from "../components/RbacDialog";
 import { CLUSTER_COLS, clusterBody, clusterRows, errorDetail, statusClass, testSummary, type ClusterForm, type Look } from "../clusters";
 import type { Action, Binding } from "../keys";
+import { DEFAULT_ROUTE } from "../router";
 import { createTableModel } from "../table/model";
 import { useEnv } from "./env";
 import type { SettingsStore } from "./settingsStore";
@@ -224,7 +225,7 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
   }
 
   function open(c: AdminCluster) {
-    env.router.navigate({ cluster: c.id, ns: "default", resource: "pods" });
+    env.router.navigate({ cluster: c.id, ...DEFAULT_ROUTE });
   }
 
   function act(b: Binding) {

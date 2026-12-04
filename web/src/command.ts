@@ -15,6 +15,8 @@ export type Command =
   | { kind: "help" }
   /** The Pulses dashboard (aliases pulse, pu); ns: a namespace name, or "" for all. */
   | { kind: "pulses"; ns?: string }
+  /** The cluster overview, the page k9w opens on (aliases ov, home). */
+  | { kind: "overview" }
   /** The bookmarks of this browser (aliases bm, bookmark). */
   | { kind: "bookmarks" }
   /** The xray of every object of a resource; ns as for a resource. */
@@ -51,7 +53,7 @@ const ALL_NS = new Set(["all", "_all", "-a", "--all-namespaces"]);
 /** The address segment of the bookmarks list (/ns/_/k9w-bookmarks): not a Kubernetes resource. */
 export const BOOKMARKS_RES = "k9w-bookmarks";
 
-export const BUILTINS = ["help", "guide", "about", "version", "quit", "q", "logout", "logout-all", "theme", "users", "admin", "audit", "settings", "aiadmin", "stats", "statistics", "backup", "passwd", "passkeys", "sessions", "ctx", "context", "cluster", "rbac", "pulses", "pulse", "pu", "bookmarks", "bm", "xray", ...CANI_WORDS];
+export const BUILTINS = ["overview", "ov", "home", "help", "guide", "about", "version", "quit", "q", "logout", "logout-all", "theme", "users", "admin", "audit", "settings", "aiadmin", "stats", "statistics", "backup", "passwd", "passkeys", "sessions", "ctx", "context", "cluster", "rbac", "pulses", "pulse", "pu", "bookmarks", "bm", "xray", ...CANI_WORDS];
 export const PORT_FORWARD_WORDS = ["portforwards", "pf"];
 const THEME_NAMES = [...THEMES.map((t) => t.id), "auto"];
 const THEME_USAGE = "usage: :theme [name], e.g. :theme dracula, or :theme auto [dark-theme] [light-theme]";
@@ -111,6 +113,7 @@ export function parseCommand(input: string, reg: Registry, opts: CommandOpts = {
     const a = nsArg(args[0]!);
     return "error" in a ? { kind: "error", message: a.error } : { kind: "pulses", ns: a.ns };
   }
+  if (cmd === "overview" || cmd === "ov" || cmd === "home") return args.length === 0 ? { kind: "overview" } : { kind: "error", message: "usage: :overview" };
   if (cmd === "bm" || cmd === "bookmarks" || cmd === "bookmark") return args.length === 0 ? { kind: "bookmarks" } : { kind: "error", message: "usage: :bm (shift-b on a list adds a bookmark)" };
   if (cmd === "guide" || cmd === "manual" || cmd === "tutorial" || cmd === "docs") return { kind: "guide" };
   if (cmd === "about" || cmd === "version") return { kind: "about" };

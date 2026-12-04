@@ -1,10 +1,9 @@
 // The app shell once signed in: header, prompt, the active view, crumbs and
 // flash line, help. Views register a ViewHandle that drives key dispatch.
 
-import { createComputed, createEffect, createMemo, createSignal, ErrorBoundary, For, lazy, Match, on, onCleanup, onMount, Show, Suspense, Switch, untrack, type JSX } from "solid-js";
+import { createComputed, createEffect, createMemo, createSignal, ErrorBoundary, For, Match, on, onCleanup, onMount, Show, Switch, untrack, type JSX } from "solid-js";
 import { ApiError, changePassword, errorText, featuresFor, getCanI, getNamespaces, getResources, isAdmin, listClusters, logout, logoutAll, recentFailuresText, takeRecentFailures, type ClusterInfo, type Me } from "./api";
 import { DEFAULT_CLUSTER } from "./cluster";
-import { ChunkFailedDialog, chunkText, orElse } from "./components/ChunkFailed";
 import { lazyDialog, lazyOverlay, lazyView } from "./components/Lazy";
 import { CANI_RES, checkTarget, type CanIArgs } from "./cani";
 import { BOOKMARKS_RES, completions, parseCommand } from "./command";
@@ -31,7 +30,7 @@ import { ALL_CONTAINERS, ALL_NS, CLUSTER_NS, formatRoute, withoutListState, type
 import { parseTableFilter } from "./filter";
 import { autoPair, describeTheme, setTheme } from "./theme";
 import { themeById } from "./themes";
-import { EnvCtx, useEnv, type Env, type FlashLevel, type ViewHandle } from "./views/env";
+import { EnvCtx, type Env, type FlashLevel, type ViewHandle } from "./views/env";
 import { LogsView } from "./views/LogsView";
 import { ShellView } from "./views/ShellView";
 import { ContainersList, ResourceList } from "./views/TableView";
@@ -100,11 +99,7 @@ const AiHost = lazyOverlay(
   ),
 );
 // The rollout history of a workload (h on its list) is a chunk of its own.
-const RolloutHistory = lazy(orElse(() => import("./views/RolloutHistory"), RolloutMissing));
-function RolloutMissing(_: { route: Route; res: ResourceInfo }) {
-  const env = useEnv();
-  return <ChunkFailedDialog what="the rollout history" onClose={env.back} />;
-}
+const RolloutHistory = lazyView(() => import("./views/RolloutHistory"), "Rollout history", "the rollout history");
 // "My API keys" (:aikeys) is another chunk: most people never open it.
 const KeysDialog = lazyDialog(
   () => import("./ai/keys/KeysDialog"),
@@ -113,11 +108,7 @@ const KeysDialog = lazyDialog(
 );
 const CanIView = lazyView(() => import("./views/CanIView"), "CanI", "the can-i view");
 // So is the list of port forwards (:pf), which only some servers offer.
-const PortForwardsView = lazy(orElse(() => import("./views/PortForwardsView"), PortForwardsMissing));
-function PortForwardsMissing(): JSX.Element {
-  const env = useEnv();
-  return <ErrorView message={chunkText("the list of port forwards")} setView={env.setView} back={env.back} />;
-}
+const PortForwardsView = lazyView(() => import("./views/PortForwardsView"), "PortForwards", "the list of port forwards");
 // "My passkeys" (:passkeys): its own chunk too.
 const PasskeysDialog = lazyDialog(
   () => import("./auth/passkeys/PasskeysDialog"),
@@ -132,15 +123,9 @@ const SessionsDialog = lazyDialog(
 );
 type AiMode = "off" | "panel" | "full";
 // The aggregated logs of a workload's pods are their own chunk.
-const MultiLogsView = lazy(
-  orElse(
-    () => import("./views/MultiLogsView"),
-    (_: { route: Route; res: ResourceInfo }) => <ChunkFailedDialog what="the logs of all pods" onClose={() => history.back()} />,
-  ),
-);
+const MultiLogsView = lazyView(() => import("./views/MultiLogsView"), "Logs", "the logs of all pods");
 // Bookmarks (the :bm list and the name dialog of shift-b) are one chunk.
-const bookmarksFailed = () => <ChunkFailedDialog what="the bookmarks" onClose={() => history.back()} />;
-const BookmarksView = lazy(orElse(() => import("./views/BookmarksView"), bookmarksFailed));
+const BookmarksView = lazyView(() => import("./views/BookmarksView"), "Bookmarks", "the bookmarks");
 const BookmarkDialog = lazyDialog(
   () => import("./views/BookmarksView").then((m) => ({ default: m.BookmarkDialog })),
   "the bookmarks",
@@ -965,30 +950,14 @@ export function App(props: AppProps): JSX.Element {
                 {(_ns) => <PulsesView route={untrack(route)} />}
               </Match>
               <Match when={spec().kind === "bookmarks"}>
-                <Suspense
-                  fallback={
-                    <Frame title={{ name: "Bookmarks" }}>
-                      <Banner level="info">Loading the bookmarks…</Banner>
-                    </Frame>
-                  }
-                >
-                  <BookmarksView />
-                </Suspense>
+                <BookmarksView />
               </Match>
               <Match when={spec().kind === "helmhist"}>
                 <HelmHistory route={untrack(route)} />
               </Match>
               <Match when={spec().kind === "rollout" && (spec() as { res: ResourceInfo }).res}>
                 {(res) => (
-                  <Suspense
-                    fallback={
-                      <Frame title={{ name: "Rollout history" }}>
-                        <Banner level="info">Loading…</Banner>
-                      </Frame>
-                    }
-                  >
-                    <RolloutHistory route={untrack(route)} res={res()} />
-                  </Suspense>
+                  <RolloutHistory route={untrack(route)} res={res()} />
                 )}
               </Match>
               <Match when={spec().kind === "xray" && (spec() as { res: ResourceInfo }).res}>
@@ -1001,30 +970,14 @@ export function App(props: AppProps): JSX.Element {
                 <CanIView route={untrack(route)} />
               </Match>
               <Match when={spec().kind === "portforwards"}>
-                <Suspense
-                  fallback={
-                    <Frame title={{ name: "PortForwards" }}>
-                      <Banner level="info">Loading…</Banner>
-                    </Frame>
-                  }
-                >
-                  <PortForwardsView />
-                </Suspense>
+                <PortForwardsView />
               </Match>
               <Match when={spec().kind === "logs"}>
                 <LogsView route={untrack(route)} />
               </Match>
               <Match when={spec().kind === "multilogs" && (spec() as { res: ResourceInfo }).res}>
                 {(res) => (
-                  <Suspense
-                    fallback={
-                      <Frame title={{ name: "Logs" }}>
-                        <Banner level="info">Loading the logs view…</Banner>
-                      </Frame>
-                    }
-                  >
-                    <MultiLogsView route={untrack(route)} res={res()} />
-                  </Suspense>
+                  <MultiLogsView route={untrack(route)} res={res()} />
                 )}
               </Match>
               <Match when={spec().kind === "shell"}>
@@ -1243,6 +1196,7 @@ export function App(props: AppProps): JSX.Element {
         <Show when={aboutOpen()}>
           <About
             me={env.me}
+            cluster={clusterInfo()}
             onFlash={(t) => setFlash(t)}
             onClose={() => {
               setAboutOpen(false);

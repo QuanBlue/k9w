@@ -88,6 +88,20 @@ describe("lazyView", () => {
     t.dispose();
   });
 
+  it("takes the place of the previous view's keys while loading, and drops all but Esc", () => {
+    const d = deferred();
+    const t = mount(lazyView(d.load, "Bookmarks", "the bookmarks"), { name: "bm", onClose() {} });
+    // Whatever was registered before is replaced: no table context is left to act on a row.
+    expect(t.handle()?.ctxs).toEqual(["global", "ended"]);
+    for (const action of ["down", "select", "delete"]) t.handle()!.act({ action } as never, {} as KeyboardEvent);
+    // Enter is bound to "escape" in this context: it must not leave the view.
+    t.handle()!.act({ action: "escape" } as never, { key: "Enter" } as KeyboardEvent);
+    expect(t.back).not.toHaveBeenCalled();
+    t.handle()!.act({ action: "escape" } as never, { key: "Escape" } as KeyboardEvent);
+    expect(t.back).toHaveBeenCalledTimes(1);
+    t.dispose();
+  });
+
   it("fetches the chunk once, and shows it at once the next time", async () => {
     const d = deferred();
     const View = lazyView(d.load, "Admin", "the admin console");

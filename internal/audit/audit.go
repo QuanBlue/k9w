@@ -206,6 +206,13 @@ var (
 	// success, "reason=<code>" on a refusal (a wrong passphrase, a damaged or
 	// newer file, too large).
 	BackupPreview = Action{"backup_preview"}
+	// BackupSettings is a change of the object storage settings in Admin >
+	// Backup (Resource "backup-settings", Name the keys, Detail the values
+	// changed; the access key only as "credentials=changed|removed").
+	// BackupStorageTest is a test of the storage (Detail the endpoint's host,
+	// the bucket and the result).
+	BackupSettings    = Action{"backup_settings"}
+	BackupStorageTest = Action{"backup_storage_test"}
 	// AccessCheck is an administrator asking what another account may do
 	// (can-i; Resource "users", Name the account). Asking about oneself is
 	// not recorded.
@@ -222,7 +229,7 @@ func Actions() []string {
 		AIConfigChange, AIConfigReset, AIKeySet, AIKeyDelete, AIConvDelete, ClusterAdd, ClusterUpdate, ClusterRemove, ClusterAccessUpdate, ClusterRBACApplied, ClusterTest, AIProbe, ClusterDown, ClusterUp,
 		ProtectedNamespaceDenied, IntegrityMigrated, IntegrityViolation, AIBlocked, AILeakBlocked, AIMetricsRaw, AIPolicyRefused,
 		WebAuthnRegister, WebAuthnLogin, WebAuthnDelete, WebAuthnRename, BackupExport, BackupRestore, BackupPreview,
-		BackupUpload, BackupBucketPreview, AccessCheck}
+		BackupUpload, BackupBucketPreview, AccessCheck, BackupSettings, BackupStorageTest}
 	out := make([]string, len(all))
 	for i, a := range all {
 		out[i] = a.String()

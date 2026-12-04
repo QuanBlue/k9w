@@ -86,6 +86,31 @@ func (f Files) Retrieve(context.Context) (Credentials, error) {
 	return c, nil
 }
 
+// Static hands out one access key: the one an administrator stored in the
+// admin console (local mode). Err, when set, is returned instead (the stored
+// key cannot be opened), so a run fails with a reason rather than unsigned.
+type Static struct {
+	Creds Credentials
+	Err   error
+}
+
+// Kind implements Provider.
+func (Static) Kind() string { return "admin console" }
+
+// Retrieve implements Provider.
+func (s Static) Retrieve(context.Context) (Credentials, error) {
+	if s.Err != nil {
+		return Credentials{}, s.Err
+	}
+	return s.Creds, nil
+}
+
+// String hides the secret.
+func (s Static) String() string { return "objstore.Static{redacted}" }
+
+// GoString hides the secret from %#v.
+func (s Static) GoString() string { return s.String() }
+
 // Env reads AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and AWS_SESSION_TOKEN
 // (the CLI, outside a pod).
 type Env struct{ Getenv func(string) string }

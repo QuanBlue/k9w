@@ -58,7 +58,33 @@ type ObjectBackup struct {
 	IncludeConversations bool
 	// Catchup is how late a missed slot may still run.
 	Catchup time.Duration
+	// Disabled (--backup-enabled=false) turns the scheduled backups off
+	// while the rest of the configuration stays: an administrator pauses them
+	// from the admin console without losing the bucket and keys.
+	Disabled bool
 }
+
+// invertedBool is a bool flag that stores its negation: --backup-enabled
+// (default true) sets ObjectBackup.Disabled, whose zero value keeps them on.
+type invertedBool struct{ p *bool }
+
+func (b invertedBool) String() string {
+	if b.p == nil {
+		return "true"
+	}
+	return strconv.FormatBool(!*b.p)
+}
+
+func (b invertedBool) Set(s string) error {
+	v, err := strconv.ParseBool(s)
+	if err != nil {
+		return err
+	}
+	*b.p = !v
+	return nil
+}
+
+func (invertedBool) IsBoolFlag() bool { return true }
 
 // APIAudienceList is APIAudiences, split.
 func (o ObjectBackup) APIAudienceList() []string { return SplitAudiences(o.APIAudiences) }
@@ -74,8 +100,8 @@ func SplitAudiences(s string) []string {
 	return out
 }
 
-// Enabled reports whether scheduled backups are configured.
-func (o ObjectBackup) Enabled() bool { return o.Bucket != "" }
+// Enabled reports whether scheduled backups are configured and on.
+func (o ObjectBackup) Enabled() bool { return o.Bucket != "" && !o.Disabled }
 
 // WebIdentity reports whether the credentials come from STS.
 func (o ObjectBackup) WebIdentity() bool { return o.RoleARN != "" }
@@ -122,6 +148,13 @@ func objectBackupFlags(fs *flag.FlagSet, getenv func(string) string) (*ObjectBac
 			}
 		}
 	}
+	if s := getenv("K9W_BACKUP_ENABLED"); s != "" {
+		v, err := strconv.ParseBool(s)
+		if err != nil {
+			return nil, fmt.Errorf("K9W_BACKUP_ENABLED: invalid boolean %q", s)
+		}
+		o.Disabled = !v
+	}
 	if s := getenv("K9W_BACKUP_KEEP"); s != "" {
 		if o.Keep, err = strconv.Atoi(s); err != nil {
 			return nil, fmt.Errorf("K9W_BACKUP_KEEP: invalid number %q", s)
@@ -132,6 +165,7 @@ func objectBackupFlags(fs *flag.FlagSet, getenv func(string) string) (*ObjectBac
 			return nil, fmt.Errorf("K9W_BACKUP_CATCHUP: invalid duration %q", s)
 		}
 	}
+	fs.Var(invertedBool{&o.Disabled}, "backup-enabled", "scheduled backups: on while a bucket is set; false pauses them and keeps the rest of the configuration (env K9W_BACKUP_ENABLED)")
 	fs.StringVar(&o.Endpoint, "backup-s3-endpoint", o.Endpoint, "scheduled backups: the URL of the S3-compatible storage, e.g. https://s3.eu-west-1.amazonaws.com or http://minio.minio:9000 (env K9W_BACKUP_S3_ENDPOINT)")
 	fs.StringVar(&o.Bucket, "backup-s3-bucket", o.Bucket, "scheduled backups: the bucket; setting it turns the scheduled backups on (env K9W_BACKUP_S3_BUCKET)")
 	fs.StringVar(&o.Prefix, "backup-s3-prefix", o.Prefix, "scheduled backups: the key prefix in the bucket, ending with '/' (env K9W_BACKUP_S3_PREFIX)")
@@ -195,7 +229,10 @@ func (o ObjectBackup) validate(mode Mode) error {
 	switch {
 	case o.CredentialsDir != "" && o.RoleARN != "":
 		return errors.New("--backup-s3-credentials-dir and --backup-s3-role-arn exclude each other")
-	case o.CredentialsDir == "" && o.RoleARN == "":
+	case o.CredentialsDir == "" && o.RoleARN == "" && mode == ModeInCluster:
+		// In local mode the access key may also be stored from the admin
+		// console (sealed next to the users file): the app checks that one
+		// is there when it builds the scheduler.
 		return errors.New("scheduled backups need credentials: --backup-s3-credentials-dir (a Secret with the access key) or --backup-s3-role-arn with a web identity token (IRSA)")
 	case o.RoleARN != "" && o.WebIdentityTokenFile == "":
 		return errors.New("--backup-s3-role-arn needs --backup-s3-web-identity-token-file (or AWS_WEB_IDENTITY_TOKEN_FILE)")

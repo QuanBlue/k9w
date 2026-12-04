@@ -26,6 +26,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/diag"
+	"github.com/QuanBlue/k9w/internal/netguard"
 	"github.com/QuanBlue/k9w/internal/objbackup"
 	"github.com/QuanBlue/k9w/internal/objstore"
 	"github.com/QuanBlue/k9w/internal/store"
@@ -73,10 +74,19 @@ type objBackup struct {
 // otherwise). A bad schedule, recipient or endpoint stops the start. slot
 // is the process's one backup slot: a scheduled export waits for it, so it
 // never runs next to an export, check or restore of the admin console.
-func newObjBackup(cfg *config.Config, d Deps, activity store.Backend, al audit.Auditor, paused func() bool, slot chan struct{}, log *slog.Logger, now func() time.Time) (*objBackup, error) {
+//
+// creds is the access key stored from the admin console (local mode; nil in a
+// cluster): when one is stored it wins over --backup-s3-credentials-dir and
+// --backup-s3-role-arn. np, if set, is the address policy of the endpoint
+// (local mode, where the endpoint can be typed in the admin console).
+func newObjBackup(cfg *config.Config, d Deps, activity store.Backend, al audit.Auditor, paused func() bool, slot chan struct{}, log *slog.Logger, now func() time.Time, creds *credsStore, np *netguard.Policy) (*objBackup, error) {
 	oc := cfg.ObjectBackup
 	if !oc.Enabled() {
 		return nil, nil
+	}
+	provider, err := objProvider(oc, creds, log)
+	if err != nil {
+		return nil, err
 	}
 	cr, err := objbackup.ParseCron(oc.Schedule)
 	if err != nil {
@@ -96,7 +106,7 @@ func newObjBackup(cfg *config.Config, d Deps, activity store.Backend, al audit.A
 	ob := &objBackup{cfg: oc, recipients: recipients}
 	ob.bucket = d.ObjectBackupBucket
 	if ob.bucket == nil {
-		c, err := newObjectClient(oc, "k9w/"+d.Version)
+		c, err := newObjectClientWith(oc, "k9w/"+d.Version, provider, np)
 		if err != nil {
 			return nil, err
 		}
@@ -149,18 +159,44 @@ func newObjBackup(cfg *config.Config, d Deps, activity store.Backend, al audit.A
 	return ob, nil
 }
 
-// newObjectClient is the S3 client of the configuration (also used by the CLI).
-func newObjectClient(oc config.ObjectBackup, ua string) (*objstore.Client, error) {
-	var creds objstore.Provider
-	if oc.WebIdentity() {
-		creds = &objstore.WebIdentity{RoleARN: oc.RoleARN, TokenFile: oc.WebIdentityTokenFile, STSEndpoint: oc.STSEndpoint, Region: oc.Region, APIAudiences: oc.APIAudienceList()}
-	} else {
-		creds = objstore.Files{Dir: oc.CredentialsDir}
+// errNoBackupCreds: scheduled backups are on, without an access key.
+var errNoBackupCreds = errors.New("scheduled backups need credentials: an access key set in Admin > Backup (local mode), --backup-s3-credentials-dir (a Secret with the access key) or --backup-s3-role-arn with a web identity token (IRSA)")
+
+// objProvider picks the credentials of the scheduled backups: the access key
+// stored from the admin console, else the flags'. A stored key that does not
+// open is not a reason to refuse the start: every run then fails with the
+// reason (the header warning says it) until an administrator sets it again.
+func objProvider(oc config.ObjectBackup, creds *credsStore, log *slog.Logger) (objstore.Provider, error) {
+	if creds != nil {
+		wc, err := creds.load()
+		switch {
+		case err != nil:
+			log.Error("scheduled backups: the stored access key cannot be used", "err", err)
+			return objstore.Static{Err: errCredsUnreadable}, nil
+		case wc != nil:
+			return objstore.Static{Creds: objstore.Credentials{AccessKeyID: wc.AccessKeyID, SecretAccessKey: wc.Secret}}, nil
+		}
 	}
-	c, err := objstore.New(objstore.Config{
+	switch {
+	case oc.WebIdentity():
+		return &objstore.WebIdentity{RoleARN: oc.RoleARN, TokenFile: oc.WebIdentityTokenFile, STSEndpoint: oc.STSEndpoint, Region: oc.Region, APIAudiences: oc.APIAudienceList()}, nil
+	case oc.CredentialsDir != "":
+		return objstore.Files{Dir: oc.CredentialsDir}, nil
+	}
+	return nil, errNoBackupCreds
+}
+
+// newObjectClientWith is the S3 client of oc with the credentials of creds;
+// np, if set, checks every address it connects to (and its proxy's).
+func newObjectClientWith(oc config.ObjectBackup, ua string, creds objstore.Provider, np *netguard.Policy) (*objstore.Client, error) {
+	ocfg := objstore.Config{
 		Endpoint: oc.Endpoint, Bucket: oc.Bucket, Region: oc.Region, PathStyle: oc.PathStyle,
 		CAFile: oc.CAFile, STSCAFile: oc.STSCAFile, AllowHTTP: oc.AllowHTTP, Creds: creds, UserAgent: ua,
-	})
+	}
+	if np != nil {
+		ocfg.Dial, ocfg.Proxy = np.DialContext, np.GuardProxy(http.ProxyFromEnvironment)
+	}
+	c, err := objstore.New(ocfg)
 	if err != nil {
 		return nil, fmt.Errorf("scheduled backups: %w", err)
 	}

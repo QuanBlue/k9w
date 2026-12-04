@@ -58,6 +58,10 @@ const (
 	GroupSessions = "sessions"
 	GroupAccess   = "access"
 	GroupNetwork  = "network"
+	// GroupBackup are the scheduled backups to object storage. They are
+	// edited in Admin > Backup (their own API, for super-admins only), not
+	// with the other settings.
+	GroupBackup = "backup"
 )
 
 // Key is one editable setting; its Name is the serve flag.
@@ -96,6 +100,29 @@ var Keys = []Key{
 	{"kubeconfig", GroupNetwork, KindString, "", true, nil},
 	{"context", GroupNetwork, KindString, "", true, nil},
 	{"log-level", GroupNetwork, KindString, "info", false, LogLevels},
+	{"backup-enabled", GroupBackup, KindBool, "true", false, nil},
+	{"backup-s3-endpoint", GroupBackup, KindString, "", false, nil},
+	{"backup-s3-bucket", GroupBackup, KindString, "", false, nil},
+	{"backup-s3-region", GroupBackup, KindString, config.DefaultBackupRegion, false, nil},
+	{"backup-s3-prefix", GroupBackup, KindString, config.DefaultBackupPrefix, false, nil},
+	{"backup-s3-path-style", GroupBackup, KindBool, "false", false, nil},
+	{"backup-s3-allow-http", GroupBackup, KindBool, "false", false, nil},
+	{"backup-schedule", GroupBackup, KindString, config.DefaultBackupSchedule, false, nil},
+	{"backup-keep", GroupBackup, KindString, strconv.Itoa(config.DefaultBackupKeep), false, nil},
+	{"backup-catchup", GroupBackup, KindDuration, config.DefaultBackupCatchup.String(), false, nil},
+	{"backup-recipients", GroupBackup, KindList, "", false, nil},
+	{"backup-include-conversations", GroupBackup, KindBool, "false", false, nil},
+}
+
+// InGroup lists the keys of group, in display order.
+func InGroup(group string) []Key {
+	var out []Key
+	for _, k := range Keys {
+		if k.Group == group {
+			out = append(out, k)
+		}
+	}
+	return out
 }
 
 // Retired are keys an older version accepted. A stored file may still hold
@@ -196,6 +223,33 @@ func Value(cfg *config.Config, key string) string {
 		return cfg.Context
 	case "log-level":
 		return strings.ToLower(cfg.LogLevel.String())
+	}
+	o := cfg.ObjectBackup
+	switch key {
+	case "backup-enabled":
+		return strconv.FormatBool(!o.Disabled)
+	case "backup-s3-endpoint":
+		return o.Endpoint
+	case "backup-s3-bucket":
+		return o.Bucket
+	case "backup-s3-region":
+		return o.Region
+	case "backup-s3-prefix":
+		return o.Prefix
+	case "backup-s3-path-style":
+		return strconv.FormatBool(o.PathStyle)
+	case "backup-s3-allow-http":
+		return strconv.FormatBool(o.AllowHTTP)
+	case "backup-schedule":
+		return o.Schedule
+	case "backup-keep":
+		return strconv.Itoa(o.Keep)
+	case "backup-catchup":
+		return o.Catchup.String()
+	case "backup-recipients":
+		return strings.Join(config.SplitAudiences(o.Recipients), ",")
+	case "backup-include-conversations":
+		return strconv.FormatBool(o.IncludeConversations)
 	}
 	return ""
 }

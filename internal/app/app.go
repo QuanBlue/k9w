@@ -107,6 +107,9 @@ type Deps struct {
 	ObjectBackupState  store.Backend
 	ObjectBackupTick   time.Duration
 	ObjectBackupSettle time.Duration
+	// ObjectBackupTestHTTP replaces the HTTP client of the storage test of
+	// Admin > Backup (no address policy; tests).
+	ObjectBackupTestHTTP *http.Client
 
 	// Supervisor runs the app and restarts it with new settings (local mode).
 	// Nil: the settings routes answer 501.
@@ -536,7 +539,15 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		// upload never run at the same time (memory, and no export of a
 		// state being replaced).
 		backupSlot := make(chan struct{}, 1)
-		ob, err := newObjBackup(cfg, d, central.activity, opts.Audit, a.restore.Paused, backupSlot, log, now)
+		// In local mode the storage can be set in Admin > Backup: its access
+		// key is stored sealed next to the users file, and every address the
+		// client connects to passes the clusters' address policy.
+		var bcreds *credsStore
+		var bnp *netguard.Policy
+		if cfg.Mode != config.ModeInCluster && cfg.UsersFile != "" {
+			bcreds, bnp = newCredsStore(cfg.UsersFile, a.keys.AI), cnp
+		}
+		ob, err := newObjBackup(cfg, d, central.activity, opts.Audit, a.restore.Paused, backupSlot, log, now, bcreds, bnp)
 		if err != nil {
 			return fail(err)
 		}
@@ -580,6 +591,11 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 			busy: backupSlot,
 		})
 		ba.mount(adm)
+		(&backupSettingsAPI{
+			sup: d.Supervisor, cfg: cfg, svc: svc, audit: opts.Audit, now: now, log: log, version: d.Version,
+			managed: cfg.Mode == config.ModeInCluster, started: now(), creds: bcreds, np: cnp,
+			http: d.ObjectBackupTestHTTP, limit: newNetLimiter(backupTestsPerMinute, time.Minute),
+		}).mount(adm)
 		(&objBackupAPI{
 			ob: ob, svc: svc, audit: opts.Audit, now: now, log: log, version: d.Version, np: cnp,
 			hold: a.restore.hold, settle: d.ObjectBackupSettle,

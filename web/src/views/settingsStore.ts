@@ -56,7 +56,17 @@ export interface SettingsStore {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-export function createSettingsStore(env: Env): SettingsStore {
+/** Where a store reads and saves its settings: the server's settings, or Admin > Backup's object storage. */
+export interface SettingsApi {
+  get: typeof getSettings;
+  put: typeof putSettings;
+  /** Shown when the settings are read-only (a cluster). */
+  managedText: string;
+}
+
+const SERVER_SETTINGS: SettingsApi = { get: getSettings, put: putSettings, managedText: MANAGED_SETTINGS_TEXT };
+
+export function createSettingsStore(env: Env, api: SettingsApi = SERVER_SETTINGS): SettingsStore {
   const [state, setState] = createSignal<SettingsState | null>(null);
   const [loadError, setLoadError] = createSignal<string | null>(null);
   const [edits, setEdits] = createSignal<Edits>({});
@@ -83,7 +93,7 @@ export function createSettingsStore(env: Env): SettingsStore {
 
   async function reload(background = false) {
     try {
-      const s = await getSettings({ background });
+      const s = await api.get({ background });
       if (alive) take(s);
     } catch (e) {
       if (alive && !state()) setLoadError(`cannot read the settings: ${errorText(e)}`);
@@ -114,7 +124,7 @@ export function createSettingsStore(env: Env): SettingsStore {
       while (alive && Date.now() < stop) {
         await sleep(RESTART_POLL_MS);
         try {
-          const s = await getSettings({ background: true });
+          const s = await api.get({ background: true });
           if (!alive) return false;
           if (prev === undefined || s.restartedAt !== prev) {
             take(s);
@@ -158,7 +168,7 @@ export function createSettingsStore(env: Env): SettingsStore {
     setError(null);
     const prev = state()?.restartedAt;
     try {
-      const r = await withStepUp(() => putSettings(putValues(cs)));
+      const r = await withStepUp(() => api.put(putValues(cs)));
       setEdits({});
       const moved = movedTo(r.url, location.origin);
       const info = {
@@ -202,7 +212,7 @@ export function createSettingsStore(env: Env): SettingsStore {
     edits,
     changes,
     edit: (s, v) => {
-      if (readOnly()) return env.flash(MANAGED_SETTINGS_TEXT, "warn");
+      if (readOnly()) return env.flash(state()?.hint || api.managedText, "warn");
       setError(null);
       setEdits((e) => withEdit(e, s, v));
     },
@@ -215,7 +225,7 @@ export function createSettingsStore(env: Env): SettingsStore {
     busy,
     summary,
     requestSave(then, cancelled) {
-      if (readOnly()) return env.flash(MANAGED_SETTINGS_TEXT, "warn");
+      if (readOnly()) return env.flash(state()?.hint || api.managedText, "warn");
       const cs = changes();
       if (cs.length === 0) return env.flash("nothing to save: no setting was changed", "warn");
       setError(null);

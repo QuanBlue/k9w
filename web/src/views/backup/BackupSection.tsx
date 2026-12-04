@@ -7,6 +7,9 @@
 // storage, run now, and a restore from one of the backups in the bucket. That restore follows the
 // same steps (the age key instead of an upload and a passphrase; the safety backup goes to the
 // bucket instead of the browser). See docs/decisions/0017-object-storage-backups.md.
+//
+// c opens the object storage settings (StorageSettings.tsx) in place of the section: editable in
+// local mode, read-only with the Helm values in a cluster; k9w:admin only.
 
 import { createEffect, createSignal, For, Match, onCleanup, onMount, Show, Switch, type JSX } from "solid-js";
 import { ADMIN_GROUP, ApiError, errorText, holdSessionLoss } from "../../api";
@@ -43,6 +46,7 @@ import {
 } from "./api";
 import { createBucketModel, restorable } from "./bucket";
 import { BucketPanel, BucketRestoreDialog, focusSoon, IdentityDialog } from "./BucketPanel";
+import { StorageSettings } from "./StorageSettings";
 import "./backup.css";
 
 export { partsText };
@@ -67,6 +71,7 @@ export function bucketShown(obj: BucketObject, a: BucketPreviewAnswer): Shown {
 }
 
 const BACKUP_ADMIN_ONLY = "Only members of k9w:admin can export or restore a backup: it holds every account and the signing keys.";
+const STORAGE_ADMIN_ONLY = "Only members of k9w:admin can see or change where the scheduled backups go: the bucket receives every secret of the installation (encrypted).";
 
 export default function BackupSection(): JSX.Element {
   const env = useEnv();
@@ -76,6 +81,8 @@ export default function BackupSection(): JSX.Element {
   const [info, setInfo] = createSignal<BackupInfo | null>(null);
   const [err, setErr] = createSignal("");
   const [dialog, setDialog] = createSignal<Dialog | null>(null);
+  // The object storage settings are open in place of the section.
+  const [configuring, setConfiguring] = createSignal(false);
   const bucket = createBucketModel();
   onCleanup(() => bucket.dispose());
   let root!: HTMLDivElement;
@@ -94,7 +101,8 @@ export default function BackupSection(): JSX.Element {
   });
   // While a dialog is open the status is not read: a restore signs everyone out, and a dialog is
   // where the admin looks at one thing.
-  createEffect(() => bucket.pause(!!dialog()));
+  createEffect(() => bucket.pause(!!dialog() || configuring()));
+  const configure = () => (locked ? void env.flash(STORAGE_ADMIN_ONLY, "warn") : setConfiguring(true));
 
   function restoreFromBucket() {
     const o = bucket.selected();
@@ -128,6 +136,8 @@ export default function BackupSection(): JSX.Element {
       case "backupRefresh":
         void load();
         return void bucket.load();
+      case "backupConfigure":
+        return configure();
       case "select":
         return restoreFromBucket();
       case "escape":
@@ -146,7 +156,8 @@ export default function BackupSection(): JSX.Element {
         return void root?.scrollBy({ top: 48 - root.clientHeight });
     }
   }
-  createEffect(() => env.setView({ ctxs: ["global", "nav", "backup"], labels: {}, helpTitle: "Backup", act }));
+  // The storage settings register their own keys while they are open.
+  createEffect(() => !configuring() && env.setView({ ctxs: ["global", "nav", "backup"], labels: {}, helpTitle: "Backup", act }));
 
   const close = () => {
     setDialog(null);
@@ -157,6 +168,17 @@ export default function BackupSection(): JSX.Element {
   const where = () => (i()?.mode === "in-cluster" ? `namespace ${i()!.namespace}` : `data directory ${i()?.dir ?? ""}`);
 
   return (
+    <Show
+      when={!configuring()}
+      fallback={
+        <StorageSettings
+          onBack={() => {
+            setConfiguring(false);
+            void bucket.load(true);
+          }}
+        />
+      }
+    >
     <Frame title={{ name: "Backup" }} class="bk-frame">
       <div class="bk-bar" role="group" aria-label="Backup actions">
         <button type="button" class="tool" disabled={locked} onClick={() => setDialog({ d: "export" })} title={locked ? BACKUP_ADMIN_ONLY : "Export a backup (e)"}>
@@ -165,7 +187,10 @@ export default function BackupSection(): JSX.Element {
         <button type="button" class="tool" disabled={locked} onClick={() => setDialog({ d: "import" })} title={locked ? BACKUP_ADMIN_ONLY : "Import a backup and restore it (i)"}>
           import / restore (i)
         </button>
-        <span class="bk-keys">e export · i import · n run now · Enter restore from the bucket · r refresh · Esc back</span>
+        <button type="button" class="tool" disabled={locked} onClick={configure} title={locked ? STORAGE_ADMIN_ONLY : "Object storage settings: where the scheduled backups go (c)"} data-act="configure">
+          storage settings (c)
+        </button>
+        <span class="bk-keys">e export · i import · c storage settings · n run now · Enter restore from the bucket · r refresh · Esc back</span>
       </div>
       <div
         id="backup-root"
@@ -219,7 +244,7 @@ export default function BackupSection(): JSX.Element {
         <Show when={!i() && !err()}>
           <Banner level="info">Loading…</Banner>
         </Show>
-        <BucketPanel m={bucket} locked={locked} onRestore={restoreFromBucket} onRun={runNow} onRefresh={() => void bucket.load()} />
+        <BucketPanel m={bucket} locked={locked} inCluster={!!env.me.inCluster} onRestore={restoreFromBucket} onRun={runNow} onRefresh={() => void bucket.load()} onConfigure={configure} />
       </div>
       <Switch>
         <Match when={dialog()?.d === "export"}>
@@ -285,6 +310,7 @@ export default function BackupSection(): JSX.Element {
         </Match>
       </Switch>
     </Frame>
+    </Show>
   );
 }
 

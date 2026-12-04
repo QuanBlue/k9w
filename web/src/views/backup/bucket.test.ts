@@ -454,13 +454,28 @@ describe("the panel", () => {
   it("not configured: says how to turn it on, with no button that would fail", async () => {
     const m = createBucketModel();
     await m.load();
-    const root = mount(BucketPanel, { m, onRestore() {}, onRun() {}, onRefresh() {} });
-    const off = byAttr(root, "data-bucket-off")!;
+    // Local mode, k9w:admin: c (and a button) opens the storage settings; the flags still work.
+    let opened = 0;
+    let root = mount(BucketPanel, { m, onRestore() {}, onRun() {}, onRefresh() {}, onConfigure: () => void opened++ });
+    let off = byAttr(root, "data-bucket-off")!;
     expect(textOf(off)).toContain("not configured");
-    expect(textOf(off)).toContain("backup.objectStorage.enabled");
+    expect(textOf(off)).toContain("c opens the storage settings");
     expect(textOf(off)).toContain("--backup-s3-bucket");
-    expect(findAll(root, "button")).toHaveLength(0);
+    const btns = findAll(root, "button");
+    expect(btns).toHaveLength(1);
+    expect(btns[0]!.props["data-act"]).toBe("configure-off");
+    (btns[0]!.props.onClick as () => void)();
+    expect(opened).toBe(1);
     expect(byAttr(root, "data-bucket-objects")).toBeUndefined();
+    // A cluster: the Helm values; a k9w:app-admin gets no button that would fail.
+    root = mount(BucketPanel, { m, inCluster: true, locked: true, onRestore() {}, onRun() {}, onRefresh() {}, onConfigure() {} });
+    off = byAttr(root, "data-bucket-off")!;
+    expect(textOf(off)).toContain("backup.objectStorage.enabled");
+    expect(textOf(off)).not.toContain("c shows");
+    expect(findAll(root, "button")).toHaveLength(0);
+    root = mount(BucketPanel, { m, locked: true, onRestore() {}, onRun() {}, onRefresh() {}, onConfigure() {} });
+    expect(textOf(byAttr(root, "data-bucket-off")!)).toContain("Only members of k9w:admin");
+    expect(findAll(root, "button")).toHaveLength(0);
     m.dispose();
   });
 

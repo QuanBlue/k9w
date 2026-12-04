@@ -183,3 +183,13 @@
   background: var(--cursor-bg);
   color: var(--cursor-fg);
 }
+
+/* Object storage settings: the test and its steps, the Helm values of a cluster. */
+.bk-test { margin-top: 0.75rem; }
+.bk-test-result { margin: 0.5rem 0; }
+.bk-steps { list-style: none; margin: 0.25rem 0; padding: 0; }
+.bk-steps li { padding: 0.1rem 0; }
+.bk-ok { color: var(--ok, #5fd75f); }
+.bk-helm { margin-top: 1rem; }
+.bk-pre { white-space: pre; overflow-x: auto; padding: 0.5rem; border: 1px solid var(--border, #444); user-select: text; }
+.set-from { color: var(--dim, #888); }

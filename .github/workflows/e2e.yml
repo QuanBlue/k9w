@@ -48,10 +48,10 @@ jobs:
       - name: kind cluster
         uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
-          version: v0.30.0 # renovate: datasource=github-releases depName=kubernetes-sigs/kind
+          version: v0.33.0 # renovate: datasource=github-releases depName=kubernetes-sigs/kind
           # renovate: datasource=docker depName=kindest/node
-          node_image: kindest/node:v1.34.0@sha256:7416a61b42b1662ca6ca89f02028ac133a309a2a30ba309614e8ec94d976dc5a
-          kubectl_version: v1.34.0 # renovate: datasource=github-releases depName=kubernetes/kubernetes
+          node_image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+          kubectl_version: v1.37.3 # renovate: datasource=github-releases depName=kubernetes/kubernetes
           cluster_name: k9w-e2e # context kind-k9w-e2e: run.sh refuses anything but kind-*
           wait: 120s
       - name: metrics-server (CPU and memory columns)

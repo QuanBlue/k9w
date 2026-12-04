@@ -71,7 +71,7 @@ export function LookDialog(props: {
                   )}
                 </For>
               </select>
-              <div class="cl-hint">a stripe over the header and the colour of the label</div>
+              <div class="cl-hint">the colour of the label in the header, :ctx and :about</div>
             </div>
           </div>
           <Show when={err()}>

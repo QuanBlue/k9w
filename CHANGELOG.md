@@ -7,6 +7,28 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Changed: the cluster overview reads at a glance
+
+- **Summary first.** The overview opens on a summary that fits one screen: the tiles and four
+  compact cards, each with its chart and no long list (the three worst rows of Needs attention,
+  the first five namespaces). Opening a card (a click, `Enter` on the focused card, or `1`-`4`)
+  shows its full list at its own address, `/ns/_/overview/<block>`; a tile or a chip opens it
+  already filtered (`?only=failing`, `?only=<reason>`). `Esc`, Back and Forward work as for any
+  view, and `Esc` returns to the summary with the card still focused.
+- **A strip of tiles** above the cards: nodes ready, pods running, failing pods, Warning events in
+  the last hour, CPU and memory with a small gauge. A tile is coloured only when it needs a look;
+  a click opens the detail that says more ("Failing pods": Needs attention, failing pods only).
+- **Needs attention** counts its rows by reason in chips above the list (click, or `c` to cycle);
+  the worst reasons come first and restarts last, and a restart over an hour old is faded.
+- **Namespaces**: CPU and memory have inline bars scaled to the largest namespace, the number
+  beside; sorted by failing pods, then pods; namespaces without pods are dim.
+- **Cluster & nodes**: CPU and memory as gauges of used against allocatable with a tick at the
+  requests, a bar of the pods by phase, and the health as badges.
+- **Warning events & changes**: columns per 5 minutes over the last hour above the lists.
+- `GET /api/overview` adds `pods` (by phase), `warningTimeline` (12 slots of 5 minutes) and
+  `cluster.allocatable` and `cluster.requests` (whole-cluster reports only), from the lists it
+  already reads. `Restarts` rows now sort after every other warning, so the cap cuts them first.
+
 ### Fixed: follow-ups of the multi-cluster authorization test
 
 - **A shared-identity cluster was refused for a while after every restart.** Its mode is kept in

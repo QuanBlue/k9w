@@ -59,9 +59,20 @@ type containerStatus struct {
 	LastState    cstate `json:"lastState"`
 }
 
+type podResources struct {
+	Resources struct {
+		Requests map[string]resource.Quantity `json:"requests"`
+	} `json:"resources"`
+}
+
 type podJSON struct {
 	Metadata meta `json:"metadata"`
-	Status   struct {
+	Spec     struct {
+		NodeName       string         `json:"nodeName"`
+		Containers     []podResources `json:"containers"`
+		InitContainers []podResources `json:"initContainers"`
+	} `json:"spec"`
+	Status struct {
 		Phase                 string            `json:"phase"`
 		Reason                string            `json:"reason"`
 		Message               string            `json:"message"`
@@ -88,6 +99,53 @@ const (
 	ReasonJobFailed    = "Failed"
 	ReasonReplicasDown = "NotReady"
 )
+
+// requests is what the scheduler reserves for the pod: the sum over its
+// containers, or the largest init container's if that is more (per resource).
+func (p podJSON) requests() (cpu, mem int64) {
+	q := func(c podResources, name string) int64 {
+		v, ok := c.Resources.Requests[name]
+		if !ok {
+			return 0
+		}
+		if name == "cpu" {
+			return v.MilliValue()
+		}
+		return v.Value()
+	}
+	for _, c := range p.Spec.Containers {
+		cpu, mem = cpu+q(c, "cpu"), mem+q(c, "memory")
+	}
+	for _, c := range p.Spec.InitContainers {
+		cpu, mem = max(cpu, q(c, "cpu")), max(mem, q(c, "memory"))
+	}
+	return cpu, mem
+}
+
+// countPod counts p in its phase, or in CrashLoop when a container of it loops.
+func countPod(pc *PodCounts, p podJSON) {
+	pc.Total++
+	if p.Status.Phase != "Succeeded" && p.Status.Phase != "Failed" {
+		for _, c := range append(append([]containerStatus{}, p.Status.InitContainerStatuses...), p.Status.ContainerStatuses...) {
+			if w := c.State.Waiting; w != nil && w.Reason == "CrashLoopBackOff" {
+				pc.CrashLoop++
+				return
+			}
+		}
+	}
+	switch p.Status.Phase {
+	case "Running":
+		pc.Running++
+	case "Pending":
+		pc.Pending++
+	case "Failed":
+		pc.Failed++
+	case "Succeeded":
+		pc.Succeeded++
+	default:
+		pc.Unknown++
+	}
+}
 
 // classifyPod returns why a pod needs attention, or nil. A pod being deleted
 // or one that finished well does not.
@@ -433,6 +491,7 @@ func classifyNode(n nodeJSON) []Item {
 func summariseNodes(nodes []nodeJSON, use map[string]kube.Usage, useErr error) *Cluster {
 	cl := &Cluster{Nodes: len(nodes)}
 	alloc := map[string]kube.Usage{}
+	var all Resources
 	for _, n := range nodes {
 		if ok, _ := nodeReady(n); ok {
 			cl.Ready++
@@ -444,7 +503,11 @@ func summariseNodes(nodes []nodeJSON, use map[string]kube.Usage, useErr error) *
 		mem, okm := n.Status.Allocatable["memory"]
 		if okc && okm {
 			alloc[n.Metadata.Name] = kube.Usage{CPU: cpu.MilliValue(), Mem: mem.Value()}
+			all.CPU, all.Mem = all.CPU+cpu.MilliValue(), all.Mem+mem.Value()
 		}
+	}
+	if all.CPU > 0 && all.Mem > 0 {
+		cl.Allocatable = &all
 	}
 	if useErr != nil || use == nil {
 		cl.MetricsNote = metricsNote(useErr)
@@ -570,6 +633,31 @@ func groupEvents(evs []eventJSON, now time.Time) []EventGroup {
 	})
 	if len(out) > MaxGroups {
 		out = out[:MaxGroups]
+	}
+	return out
+}
+
+// warningTimeline counts the Warning events of the last EventWindow by the
+// TimelineStep they last happened in, the oldest slot first. An event is
+// counted once, however often it repeated (its occurrences are in the groups).
+func warningTimeline(evs []eventJSON, now time.Time) []int {
+	out := make([]int, Buckets)
+	for _, e := range evs {
+		if e.Type != "" && e.Type != "Warning" {
+			continue
+		}
+		t := e.at()
+		if t.IsZero() {
+			continue
+		}
+		d := now.Sub(t)
+		if d < 0 {
+			d = 0
+		}
+		if d > EventWindow { // the window of groupEvents, so the slots add up to its counts
+			continue
+		}
+		out[Buckets-1-min(int(d/TimelineStep), Buckets-1)]++
 	}
 	return out
 }

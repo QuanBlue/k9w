@@ -2172,10 +2172,14 @@ chosen as for every cluster API (G.1). It is read with the **caller's own identi
   "cluster": {"version":"v1.31.0","nodes":3,"ready":3,"cordoned":1,
               "cpu":{"used":1500,"alloc":12000},"mem":{"used":4294967296,"alloc":25769803776},
               "metricsNote":"",              // why CPU and memory are absent (no metrics-server, no access)
-              "health":{"severity":"warn","sections":{"nodes":"info","pods":"warn","api":"ok","events":"warn"},"failingPods":2}},
+              "health":{"severity":"warn","sections":{"nodes":"info","pods":"warn","api":"ok","events":"warn"},"failingPods":2},
+              "allocatable":{"cpu":12000,"mem":25769803776},  // over all the nodes read
+              "requests":{"cpu":4200,"mem":8589934592}},      // whole-cluster reports only
   "events": [{"reason":"BackOff","count":3,"occurrences":40,"newest":"2026-12-04T11:59:00Z",
               "object":{"kind":"Pod","namespace":"shop","name":"web-1"},"message":"Back-off restarting failed container"}],
   "changes": [{"kind":"Deployment","namespace":"shop","name":"web","what":"scaled to 3","by":"kubectl","at":"2026-12-04T11:50:00Z"}],
+  "pods": {"total":40,"running":35,"pending":1,"failed":1,"succeeded":2,"crashLoop":1,"unknown":0},
+  "warningTimeline": [0,0,1,0,0,2,0,0,0,1,3,4],  // Warning events per 5 min, the oldest first
   "notes": ["you may not list jobs in shop: not counted"]
 }
 ```
@@ -2184,7 +2188,8 @@ chosen as for every cluster API (G.1). It is read with the **caller's own identi
   `ImagePullBackOff`/`ErrImagePull` and `CreateContainerConfigError` (`crit`); `OOMKilled` as the
   last state within 1 h (`crit`); `Pending` for more than 1 min, with the scheduler's reason
   (`warn`); 5 restarts or more with the last one within 24 h (`warn`). Deployments, StatefulSets and
-  DaemonSets with fewer ready than desired (`warn`; none ready: `crit`). Nodes NotReady (`crit`) or
+  DaemonSets with fewer ready than desired (`warn`; none ready: `crit`). Sorted `crit` first, then
+  the other warnings, then `Restarts`, each the newest first. Nodes NotReady (`crit`) or
   cordoned (`warn`). PVCs `Pending` for more than 1 min (not those of a `WaitForFirstConsumer`
   class waiting for a pod). Jobs with the `Failed` condition. Pods being deleted and completed
   pods are skipped.
@@ -2192,9 +2197,15 @@ chosen as for every cluster API (G.1). It is read with the **caller's own identi
   failing first. `cpu` (millicores) and `mem` (bytes) only with metrics-server.
 - **Cluster**: absent when the caller may not list the nodes. `health` is the diagnostic of
   Appendix H in short (from its shared cache); a section the caller may not read says `no_access`.
+  `allocatable` sums the nodes' allocatable; `requests` sums the requests of the pods scheduled on a
+  node and not finished (per pod the containers' sum, or its largest init container if more). It is
+  left out for a namespace-limited report and when the pods could not be listed.
+- **Pods** (`pods`): the pods read, in the caller's scope, by phase; a pod with a container in
+  `CrashLoopBackOff` is counted in `crashLoop` only, so the parts add up to `total`.
 - **Events and changes**: Warning events of the last hour grouped by reason; changes of the last
   hour from the objects' `managedFields` (the scale subresource or a `spec` change; status updates
-  are not changes).
+  are not changes). `warningTimeline` counts the same Warning events (once each, at the last time
+  they happened) per 5 minutes over the hour, 12 slots, the oldest first.
 - **Partial results.** A list that is refused, fails or times out (5 s per read) leaves its part
   out and adds a line to `notes`; a list cut by the caps adds one too. The answer is still `200`.
 - **Namespace-limited accounts** (no role on all namespaces, not dev mode): the report is read

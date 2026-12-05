@@ -1,47 +1,83 @@
-// :overview, the page k9w opens on (and after :ctx): four framed blocks, each a small table.
-// 1 what needs attention, 2 the namespaces, 3 the cluster and its nodes, 4 the Warning events
-// and the changed workloads of the last hour. Keys: 1-4 and Tab / Shift-Tab pick the block,
-// j k (and the other nav keys) move in it, Enter opens what the row names, d describes it,
-// / filters the block. The report (GET /api/overview) is read every 10 s while the page is
-// visible, not while the tab is hidden. Rendering helpers are in overview.ts.
+// :overview, the page k9w opens on (and after :ctx). A summary first: a strip of tiles (nodes,
+// pods, failing pods, warnings, CPU and memory) and four compact cards, each with its chart and no
+// long list: 1 what needs attention (counts by reason, the three worst rows), 2 the namespaces (the
+// five first), 3 the cluster (gauges, the pods by phase, the health as badges), 4 the Warning
+// events and the changes of the last hour (columns per 5 minutes and the totals). Opening a card
+// (a click, Enter on the focused card, or its key 1-4) shows its detail, the full list, at its own
+// address /ns/_/overview/<block>, so Esc, Back and Forward work as for any child view; a tile or
+// a reason chip opens the detail with a preset (?only=failing, ?only=<reason>).
+//
+// Summary keys: 1-4 open a detail, Tab / Shift-Tab and j k move between the cards, Enter opens
+// the focused one, c opens Needs attention with the next reason. Detail keys: j k (and the other
+// nav keys) move, Enter opens what the row names, d describes it, / filters, c cycles the reason
+// (Needs attention), 1-4 and Tab switch to another detail, Esc clears the filter, else goes back
+// to the summary with the card still focused. The report (GET /api/overview) is read every 10 s
+// while the page is visible, not while the tab is hidden; summary and detail share it. Rendering
+// helpers are in overview.ts, the charts in OverviewCharts.tsx.
 
 import { createEffect, createMemo, createSignal, For, Index, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { errorText } from "../api";
 import { Banner, Frame } from "../components/Frame";
 import type { Binding } from "../keys";
+import { OVERVIEW_RES } from "../names";
 import {
   BLOCKS,
+  blockIndex,
   blocksOf,
+  byReason,
+  changeTimeline,
   filterRows,
   getOverview,
+  kpis,
+  nextReason,
   objectDescribe,
   objectList,
+  ONLY_FAILING,
+  onlyLabel,
+  reasonCounts,
   REFRESH_MS,
   selectable,
   stepBlock,
+  topRows,
   type BlockData,
+  type Kpi,
   type OverviewReport,
   type OvRow,
   type Target,
+  warningTimeline,
 } from "../overview";
 import { pressKey } from "../pressKey";
 import { CLUSTER_NS, formatRoute, type Route } from "../router";
 import { visible } from "../text/visible";
 import { useEnv } from "./env";
+import { Badges, Columns, Gauge, KpiStrip, MiniBar, ReasonChips, StackBar } from "./OverviewCharts";
 import "./overview.css";
+
+/** How many rows the summary cards of blocks 1 and 2 show. */
+const TOP_ATTENTION = 3;
+const TOP_NAMESPACES = 5;
 
 export default function OverviewView(props: { route: Route }): JSX.Element {
   const env = useEnv();
-  const path = formatRoute(props.route);
   const [report, setReport] = createSignal<OverviewReport | null>(null);
   const [err, setErr] = createSignal<string | null>(null);
   const [now, setNow] = createSignal(Date.now());
-  // The block with the cursor (0-3), the selected row's key in each block, and each block's filter.
-  const saved = env.recallCursor(path);
-  const [block, setBlock] = createSignal(Math.min(Math.max(Number(saved?.ns) || 0, 0), BLOCKS.length - 1));
+
+  // ---- where we are: the summary (-1) or the detail of a block, and its preset ----
+  const detail = () => blockIndex(props.route.name);
+  const only = () => (detail() === 0 ? (props.route.only ?? "") : "");
+  const base = (): Route => ({ ...(props.route.cluster ? { cluster: props.route.cluster } : {}), ns: CLUSTER_NS, resource: OVERVIEW_RES });
+  const summaryPath = () => formatRoute(base());
+  const detailPath = (i: number) => formatRoute({ ...base(), name: BLOCKS[i]!.id });
+
+  // The focused card of the summary, the selected row's key in each detail, each detail's filter.
+  const [card, setCard] = createSignal(Math.min(Math.max(Number(env.recallCursor(summaryPath())?.ns) || 0, 0), BLOCKS.length - 1));
   const [sel, setSel] = createSignal<string[]>(["", "", "", ""]);
   const [filters, setFilters] = createSignal<string[]>(["", "", "", ""]);
-  if (saved?.name) setSel((s) => s.map((v, i) => (i === block() ? saved.name : v)));
+  if (detail() >= 0) {
+    const saved = env.recallCursor(detailPath(detail()));
+    if (saved?.name) setSel((s) => s.map((v, i) => (i === detail() ? saved.name : v)));
+  }
   let root!: HTMLDivElement;
 
   // ---- reading the report ----
@@ -90,44 +126,70 @@ export default function OverviewView(props: { route: Route }): JSX.Element {
     return r ? blocksOf(r, now()) : null;
   });
   const hidden = () => (all() ?? []).map((b) => !!b.hidden);
+  const reasons = createMemo(() => {
+    const r = report();
+    return r ? reasonCounts(r) : [];
+  });
+  const failingCount = () => byReason(all()?.[0]?.rows ?? [], ONLY_FAILING).length;
   const shown = (i: number): OvRow[] => {
     const b = all()?.[i];
-    return b ? filterRows(b.rows, filters()[i] ?? "") : [];
+    if (!b) return [];
+    return filterRows(i === 0 ? byReason(b.rows, only()) : b.rows, filters()[i] ?? "");
   };
-  /** The selected row of block i: the remembered one, else the first that can be. */
+  /** The selected row of detail i: the remembered one, else the first that can be. */
   const current = (i: number): OvRow | undefined => {
     const rows = selectable(shown(i));
     return rows.find((r) => r.key === sel()[i]) ?? rows[0];
   };
-  // A hidden block (the cluster, for a user who may not read the nodes) gives its turn away.
+  // A hidden card (the cluster, for a user who may not read the nodes) gives its focus away.
   createEffect(() => {
-    if (hidden()[block()]) setBlock(stepBlock(block(), 1, hidden()));
+    if (hidden()[card()]) setCard(stepBlock(card(), 1, hidden()));
   });
 
-  function pick(i: number, key?: string) {
+  // ---- summary and detail ----
+  /** Opens the detail of block i (from the summary as a child view; from a detail in its place). */
+  function openDetail(i: number, opts: { only?: string; key?: string } = {}) {
     if (hidden()[i]) {
       env.flash("you may not read the nodes of this cluster: the cluster block is not shown", "warn");
       return;
     }
-    setBlock(i);
-    if (key !== undefined) setSel((s) => s.map((v, j) => (j === i ? key : v)));
+    if (opts.key !== undefined) setSel((s) => s.map((v, j) => (j === i ? opts.key! : v)));
+    setCard(i);
+    env.rememberCursor(summaryPath(), String(i), "");
+    const to: Route = { ...base(), name: BLOCKS[i]!.id, ...(i === 0 && opts.only ? { only: opts.only } : {}) };
+    env.router.navigate(to, detail() >= 0 ? { replace: true } : { child: true });
+    queueMicrotask(() => {
+      root?.focus?.({ preventScroll: true });
+      scrollToCursor();
+    });
+  }
+  function pickRow(key: string) {
+    const i = detail();
+    if (i < 0) return;
+    setSel((s) => s.map((v, j) => (j === i ? key : v)));
     queueMicrotask(scrollToCursor);
   }
   function move(by: number | "top" | "bottom") {
-    const i = block();
+    const i = detail();
+    if (i < 0) {
+      // The summary: the cards, in their order.
+      if (by === "top" || by === "bottom") return setCard(stepBlock(by === "top" ? BLOCKS.length - 1 : 0, by === "top" ? 1 : -1, hidden()));
+      return setCard(stepBlock(card(), by > 0 ? 1 : -1, hidden()));
+    }
     const rows = selectable(shown(i));
     if (!rows.length) return;
     const at = Math.max(0, rows.indexOf(current(i)!));
     const to = by === "top" ? 0 : by === "bottom" ? rows.length - 1 : Math.min(rows.length - 1, Math.max(0, at + by));
-    pick(i, rows[to]!.key);
+    pickRow(rows[to]!.key);
   }
   function scrollToCursor() {
-    if (typeof root?.querySelector === "function") root.querySelector(`[data-block="${BLOCKS[block()]!.id}"] .ov-tr.sel`)?.scrollIntoView({ block: "nearest" });
+    if (typeof root?.querySelector === "function") root.querySelector(".ov-detail-block .ov-tr.sel")?.scrollIntoView({ block: "nearest" });
   }
 
-  // ---- what Enter and d do ----
+  // ---- what Enter and d do in a detail ----
   function remember() {
-    env.rememberCursor(path, String(block()), current(block())?.key ?? "");
+    const i = detail();
+    env.rememberCursor(detailPath(i), String(i), current(i)?.key ?? "");
   }
   function open(t: Target | undefined, describe: boolean) {
     if (!t) return;
@@ -164,18 +226,29 @@ export default function OverviewView(props: { route: Route }): JSX.Element {
     }
   }
   const act1 = (describe: boolean) => {
-    const row = current(block());
+    const row = current(detail());
     if (!row) return;
-    if (describe && row.target?.to !== "object") return env.flash("d describes an object: pick a row of blocks 1 or 4", "warn");
+    if (describe && row.target?.to !== "object") return env.flash("d describes an object: pick a row of Needs attention or Warning events & changes", "warn");
     open(row.target, describe);
   };
+  const setFilter = (v: string) => setFilters((f) => f.map((x, j) => (j === detail() ? v : x)));
 
   function act(b: Binding, e: KeyboardEvent) {
+    const d = detail();
     switch (b.action) {
       case "ovBlock":
-        return pick(Number(e.key) - 1);
+        return openDetail(Number(e.key) - 1);
       case "ovNext":
-        return pick(stepBlock(block(), e.shiftKey ? -1 : 1, hidden()));
+        if (d < 0) return setCard(stepBlock(card(), e.shiftKey ? -1 : 1, hidden()));
+        return openDetail(stepBlock(d, e.shiftKey ? -1 : 1, hidden()));
+      case "ovReason": {
+        const to = nextReason(
+          reasons().map((r) => r.reason),
+          only(),
+        );
+        env.flash(to ? `needs attention: ${to} only (c: the next reason)` : "needs attention: every reason");
+        return openDetail(0, { only: to });
+      }
       case "ovRefresh":
         env.flash("reading the overview again");
         return void refresh();
@@ -192,28 +265,32 @@ export default function OverviewView(props: { route: Route }): JSX.Element {
       case "bottom":
         return move("bottom");
       case "select":
-        return act1(false);
+        return d < 0 ? openDetail(card()) : act1(false);
       case "describe":
+        if (d < 0) return env.flash("d describes a row: open a card first (Enter)", "warn");
         return act1(true);
       case "escape":
-        if (filters()[block()]) return setFilters((f) => f.map((v, i) => (i === block() ? "" : v)));
+        if (d >= 0 && filters()[d]) return setFilter("");
         return env.back();
     }
   }
 
   createEffect(() => {
-    const i = block();
-    const title = BLOCKS[i]!.title;
+    const d = detail();
+    const i = d < 0 ? card() : d;
     env.setView({
       ctxs: ["global", "nav", "overview"],
       labels: { select: "Open" },
       helpTitle: "Overview",
       act,
-      filter: {
-        label: `Filter ${title.toLowerCase()}`,
-        value: () => filters()[block()] ?? "",
-        set: (v) => setFilters((f) => f.map((x, j) => (j === block() ? v : x))),
-      },
+      filter:
+        d < 0
+          ? undefined
+          : {
+              label: `Filter ${BLOCKS[d]!.title.toLowerCase()}`,
+              value: () => filters()[detail()] ?? "",
+              set: setFilter,
+            },
       numHints: BLOCKS.map((bl, j) => ({ key: String(j + 1), label: bl.title, num: true, press: String(j + 1), active: j === i })),
     });
   });
@@ -223,6 +300,7 @@ export default function OverviewView(props: { route: Route }): JSX.Element {
   });
 
   const scope = () => env.me.cluster || env.router.cluster();
+  const kpiOpen = (k: Kpi) => k.block !== undefined && openDetail(k.block, { only: k.only });
   return (
     <Frame title={{ name: "Overview", scope: scope(), extra: report()?.limited ? "your namespaces" : undefined }}>
       <Show when={err()}>
@@ -230,28 +308,52 @@ export default function OverviewView(props: { route: Route }): JSX.Element {
           {report() ? `could not read the overview again (${visible(err()!)}): showing the last one` : `cannot read the overview: ${visible(err()!)}`}
         </Banner>
       </Show>
-      <div ref={root} id="main-grid" class="ov-grid" classList={{ "ov-no-cluster": hidden()[2] }} tabindex="0" role="group" aria-label="Cluster overview">
+      <Show when={report()}>{(r) => <KpiStrip items={kpis(r())} onPick={kpiOpen} />}</Show>
+      <div
+        ref={root}
+        id="main-grid"
+        class="ov-grid"
+        classList={{ "ov-summary": detail() < 0, "ov-detail": detail() >= 0, "ov-no-cluster": hidden()[2] }}
+        tabindex="0"
+        role="group"
+        aria-label={detail() < 0 ? "Cluster overview" : `Cluster overview: ${BLOCKS[detail()]!.title}`}
+      >
         <Show when={all()} fallback={<Show when={!err()}><div class="ov-loading">Reading the cluster…</div></Show>}>
-          <Index each={BLOCKS}>
-            {(bl, i) => (
-              <Show when={!hidden()[i]}>
-                <Block
-                  n={i + 1}
-                  title={bl().title}
-                  data={all()![i]!}
-                  rows={shown(i)}
-                  filter={filters()[i] ?? ""}
-                  active={block() === i}
-                  selected={current(i)?.key}
-                  onPick={(key) => pick(i, key)}
-                  onOpen={(key) => {
-                    pick(i, key);
-                    act1(false);
-                  }}
-                />
-              </Show>
-            )}
-          </Index>
+          <Show
+            when={detail() >= 0}
+            fallback={
+              <Index each={BLOCKS}>
+                {(bl, i) => (
+                  <Show when={!hidden()[i]}>
+                    <Card n={i + 1} title={bl().title} data={all()![i]!} active={card() === i} onOpen={() => openDetail(i)}>
+                      <CardBody i={i} data={all()![i]!} report={report()!} reasons={reasons()} failing={failingCount()} open={openDetail} />
+                    </Card>
+                  </Show>
+                )}
+              </Index>
+            }
+          >
+            <Block
+              n={detail() + 1}
+              title={BLOCKS[detail()]!.title}
+              data={all()![detail()]!}
+              rows={shown(detail())}
+              filter={[only() ? onlyLabel(only()) : "", filters()[detail()] ?? ""].filter(Boolean).join(" ")}
+              selected={current(detail())?.key}
+              top={
+                detail() === 0 ? (
+                  <ReasonChips items={reasons()} active={only()} failing={failingCount()} onPick={(r) => openDetail(0, { only: r })} />
+                ) : detail() === 3 && report() ? (
+                  <Timeline report={report()!} />
+                ) : undefined
+              }
+              onPick={pickRow}
+              onOpen={(key) => {
+                pickRow(key);
+                act1(false);
+              }}
+            />
+          </Show>
         </Show>
       </div>
       <div class="ov-foot" role="status">
@@ -262,6 +364,7 @@ export default function OverviewView(props: { route: Route }): JSX.Element {
               <Show when={r().limited}>
                 <span> · counted over your namespaces only</span>
               </Show>
+              <span class="ov-note"> · {detail() < 0 ? "Enter, a click or 1-4 open a card in full" : "Esc: back to the summary"}</span>
               <For each={r().notes}>{(n) => <span class="ov-note"> · {visible(n)}</span>}</For>
               <Show when={r().attentionTruncated || r().namespacesTruncated}>
                 <span class="ov-note"> · the lists are cut: filter with / or open the resource lists</span>
@@ -274,32 +377,144 @@ export default function OverviewView(props: { route: Route }): JSX.Element {
   );
 }
 
-function Block(props: {
-  n: number;
-  title: string;
-  data: BlockData;
-  rows: OvRow[];
-  filter: string;
-  active: boolean;
-  selected?: string;
-  onPick: (key: string) => void;
-  onOpen: (key: string) => void;
-}): JSX.Element {
-  const count = () => {
-    const n = props.rows.filter((r) => !r.heading).length;
-    return props.data.id === "cluster" ? "" : `[${n}]`;
-  };
+/** A card of the summary: a click opens its detail. */
+function Card(props: { n: number; title: string; data: BlockData; active: boolean; onOpen: () => void; children: JSX.Element }): JSX.Element {
+  const count = () => (props.data.id === "cluster" ? "" : `[${props.data.rows.filter((r) => !r.heading && r.target).length}]`);
+  return (
+    <section
+      class={`ov-block ov-card ov-${props.data.id}`}
+      classList={{ "ov-active": props.active }}
+      data-block={props.data.id}
+      aria-label={`${props.title} (${props.n} or Enter opens it in full)`}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={props.onOpen}
+    >
+      <div class="ov-title">
+        <span class="ov-num">{props.n}</span> <span class="t-name">{props.title}</span>
+        <span class="t-count">{count()}</span>
+      </div>
+      <div class="ov-body">{props.children}</div>
+    </section>
+  );
+}
+
+/** What a summary card holds: block 1 the counts by reason and its worst rows, 2 the first namespaces, 3 the cluster, 4 the last hour. */
+function CardBody(props: { i: number; data: BlockData; report: OverviewReport; reasons: ReturnType<typeof reasonCounts>; failing: number; open: (i: number, opts?: { only?: string; key?: string }) => void }): JSX.Element {
+  const more = (shown: number, total: number) => (total > shown ? `+${total - shown} more` : "");
+  switch (props.data.id) {
+    case "attention": {
+      const top = () => topRows(props.data.rows, TOP_ATTENTION);
+      const total = () => props.data.rows.length;
+      return (
+        <>
+          <ReasonChips items={props.reasons} active="" failing={props.failing} onPick={(r) => props.open(0, { only: r })} always />
+          <Rows data={props.data} rows={top()} open={(key) => props.open(0, { key })} />
+          <Show when={total() === 0}>
+            <div class="ov-empty">{props.data.empty}</div>
+          </Show>
+          <div class="ov-more">{more(top().length, total())}</div>
+        </>
+      );
+    }
+    case "namespaces": {
+      const top = () => props.data.rows.slice(0, TOP_NAMESPACES);
+      return (
+        <>
+          <Rows data={props.data} rows={top()} open={(key) => props.open(1, { key })} />
+          <div class="ov-more">{more(top().length, props.data.rows.length)}</div>
+        </>
+      );
+    }
+    case "cluster":
+      return <Rows data={props.data} rows={props.data.rows} open={(key) => props.open(2, { key })} />;
+    case "events": {
+      const warnings = () => props.report.events.reduce((n, g) => n + g.count, 0);
+      return (
+        <>
+          <Timeline report={props.report} />
+          <div class="ov-more ov-totals">
+            {warnings()} Warning events in {props.report.events.length} reasons, {props.report.changes.length} changed workloads in the last hour
+          </div>
+        </>
+      );
+    }
+  }
+}
+
+/** Rows without a cursor (a summary card); a click opens the detail on the row. */
+function Rows(props: { data: BlockData; rows: OvRow[]; open: (key: string) => void }): JSX.Element {
   const kv = () => props.data.id === "cluster";
   return (
-    <section class={`ov-block ov-${props.data.id}`} classList={{ "ov-active": props.active }} data-block={props.data.id} aria-label={props.title}>
-      <div class="ov-title" onMouseDown={(e) => e.preventDefault()} onClick={() => props.onPick(props.selected ?? "")}>
+    <>
+      <Show when={!kv() && props.rows.length > 0 && props.data.header.some((h) => h)}>
+        <div class="ov-tr ov-th" aria-hidden="true">
+          <For each={props.data.header}>{(h, i) => <span class="ov-td" classList={{ num: props.data.num?.includes(i()) }}>{h}</span>}</For>
+        </div>
+      </Show>
+      <For each={props.rows}>
+        {(row) => (
+          <RowView
+            row={row}
+            data={props.data}
+            onClick={(e) => {
+              e.stopPropagation();
+              props.open(row.key);
+            }}
+          />
+        )}
+      </For>
+    </>
+  );
+}
+
+function RowView(props: { row: OvRow; data: BlockData; selected?: boolean; onClick?: (e: MouseEvent) => void; onDblClick?: () => void }): JSX.Element {
+  const kv = () => props.data.id === "cluster";
+  const row = () => props.row;
+  return (
+    <div
+      class={`ov-tr lv-${row().level}`}
+      classList={{ sel: !!props.selected, "ov-head": !!row().heading, "ov-kv": kv(), "ov-link": !!row().target, "ov-faded": !!row().faded, "ov-viz": !!row().viz }}
+      role={row().heading ? "presentation" : "row"}
+      aria-selected={row().heading ? undefined : !!props.selected}
+      data-key={row().key}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={(e) => props.onClick?.(e)}
+      onDblClick={() => props.onDblClick?.()}
+    >
+      <For each={row().cells}>
+        {(c, i) => (
+          <span class="ov-td" classList={{ num: !kv() && props.data.num?.includes(i()), "ov-barcell": row().bars?.[i()] !== undefined }}>
+            <Show when={!(row().viz && i() === 1)} fallback={<Viz row={row()} />}>
+              <Show when={row().bars?.[i()] !== undefined}>
+                <MiniBar share={row().bars![i()]!} />
+              </Show>
+              {visible(c)}
+            </Show>
+          </span>
+        )}
+      </For>
+    </div>
+  );
+}
+
+/** The detail of a block: its full list, with the cursor. */
+function Block(props: { n: number; title: string; data: BlockData; rows: OvRow[]; filter: string; selected?: string; top?: JSX.Element; onPick: (key: string) => void; onOpen: (key: string) => void }): JSX.Element {
+  const count = () => (props.data.id === "cluster" ? "" : `[${props.rows.filter((r) => !r.heading).length}]`);
+  const kv = () => props.data.id === "cluster";
+  return (
+    <section class={`ov-block ov-detail-block ov-active ov-${props.data.id}`} data-block={props.data.id} aria-label={props.title}>
+      <div class="ov-title">
         <span class="ov-num">{props.n}</span> <span class="t-name">{props.title}</span>
         <span class="t-count">{count()}</span>
         <Show when={props.filter}>
           <span class="t-filter"> &lt;/{props.filter}&gt;</span>
         </Show>
       </div>
+      {props.top}
       <div class="ov-body">
+        <Show when={props.data.hidden}>
+          <div class="ov-empty">You may not read the nodes of this cluster.</div>
+        </Show>
         <Show when={!kv() && props.data.header.some((h) => h)}>
           <div class="ov-tr ov-th" aria-hidden="true">
             <For each={props.data.header}>{(h, i) => <span class="ov-td" classList={{ num: props.data.num?.includes(i()) }}>{h}</span>}</For>
@@ -307,21 +522,44 @@ function Block(props: {
         </Show>
         <For each={props.rows} fallback={<div class="ov-empty">{props.filter ? "No row matches the filter." : props.data.empty}</div>}>
           {(row) => (
-            <div
-              class={`ov-tr lv-${row.level}`}
-              classList={{ sel: props.active && row.key === props.selected && !row.heading, "ov-head": !!row.heading, "ov-kv": kv(), "ov-link": !!row.target }}
-              role={row.heading ? "presentation" : "row"}
-              aria-selected={row.heading ? undefined : props.active && row.key === props.selected}
-              data-key={row.key}
-              onMouseDown={(e) => e.preventDefault()}
+            <RowView
+              row={row}
+              data={props.data}
+              selected={row.key === props.selected && !row.heading}
               onClick={() => !row.heading && row.target && props.onPick(row.key)}
               onDblClick={() => !row.heading && row.target && props.onOpen(row.key)}
-            >
-              <For each={row.cells}>{(c, i) => <span class="ov-td" classList={{ num: !kv() && props.data.num?.includes(i()) }}>{visible(c)}</span>}</For>
-            </div>
+            />
           )}
         </For>
       </div>
     </section>
+  );
+}
+
+/** The chart of a row of the cluster block, in place of its text. */
+function Viz(props: { row: OvRow }): JSX.Element {
+  const v = props.row.viz!;
+  switch (v.kind) {
+    case "gauge":
+      return <Gauge label={v.label} used={v.used} alloc={v.alloc} req={v.req} text={v.text} level={props.row.level} />;
+    case "stack":
+      return <StackBar label={v.label} parts={v.parts} />;
+    case "badges":
+      return <Badges items={v.items} />;
+  }
+}
+
+/** Block 4's chart: the Warning events and the changes per 5 minutes of the last hour. */
+function Timeline(props: { report: OverviewReport }): JSX.Element {
+  const warnings = () => warningTimeline(props.report);
+  return (
+    <div class="ov-timeline">
+      <Show when={warnings()}>{(w) => <Columns label="Warnings" values={w()} color="var(--pending)" unit="events" />}</Show>
+      <Columns label="Changes" values={changeTimeline(props.report)} color="var(--std)" unit="changes" />
+      <div class="ov-cols-axis" aria-hidden="true">
+        <span>60m ago</span>
+        <span>now</span>
+      </div>
+    </div>
   );
 }

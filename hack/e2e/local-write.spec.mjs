@@ -474,6 +474,9 @@ test("access table: a viewer in one namespace sees and does only that, an editor
     const ovBlock = (id) => sp.locator(`[data-block="${id}"]`);
     await expect(ovBlock("namespaces")).toContainText(NS, { timeout: 30_000 });
     await expect(ovBlock("cluster")).toHaveCount(0);
+    // The tiles count its pods; no node, CPU or memory tile without the nodes.
+    await expect(sp.locator(".ov-kpis [data-kpi=pods]")).toBeVisible();
+    await expect(sp.locator(".ov-kpis [data-kpi=nodes], .ov-kpis [data-kpi=cpu], .ov-kpis [data-kpi=mem]")).toHaveCount(0);
     expect(await sp.locator("#main-grid").innerText()).not.toMatch(/kube-system|local-path-storage/);
     const ov = await api(sp, "GET", "/api/overview");
     expect(ov.status).toBe(200);
@@ -483,6 +486,9 @@ test("access table: a viewer in one namespace sees and does only that, an editor
     for (const it of ov.body.attention ?? []) expect(it.namespace).toBe(NS);
     for (const g of ov.body.events ?? []) expect(g.object?.namespace ?? NS).toBe(NS);
     for (const c of ov.body.changes ?? []) expect(c.namespace).toBe(NS);
+    // The pod counts are those of its namespace: as many as the namespace row's.
+    expect(ov.body.pods.total).toBeGreaterThanOrEqual(ov.body.namespaces[0].pods);
+    expect(ov.body.warningTimeline).toHaveLength(12);
     const OV_SHOTS = process.env.E2E_OVERVIEW_SHOTS ?? "/tmp/overview-shots";
     await sp.screenshot({ path: `${OV_SHOTS}/overview-limited-dark-wide.png` });
     await sp.setViewportSize({ width: 760, height: 1000 });

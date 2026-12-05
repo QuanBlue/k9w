@@ -37,7 +37,7 @@ import { ContainersList, ResourceList } from "./views/TableView";
 import { EditView } from "./views/EditView";
 import { isRoleRes, RBAC_GROUP } from "./rbac";
 import { assistantOn } from "./ai/visibility";
-import { OVERVIEW_RES, PULSES_RES, XRAY_RES } from "./names";
+import { OVERVIEW_BLOCKS, OVERVIEW_RES, PULSES_RES, XRAY_RES } from "./names";
 import { deniedActions, isRestartable } from "./writes";
 import { forgetLinks, PF_RES } from "./portforward";
 import { updateAvailable, UPDATE_TEXT } from "./version";
@@ -382,7 +382,9 @@ export function App(props: AppProps): JSX.Element {
     }
     // Nor is the cluster overview: /ns/_/overview.
     if (r.resource === OVERVIEW_RES) {
-      if (r.name !== undefined) return { kind: "error", message: "the overview has no object views; open it with :overview" };
+      // /ns/_/overview/<block>: the detail of one block of it.
+      if (r.name !== undefined && (r.view !== undefined || !OVERVIEW_BLOCKS.includes(r.name)))
+        return { kind: "error", message: "the overview has no object views; open it with :overview" };
       if (r.ns !== CLUSTER_NS) {
         queueMicrotask(() => router.navigate({ ...r, ns: CLUSTER_NS, filter: undefined, sort: undefined }, { replace: true }));
         return { kind: "loading" };
@@ -973,7 +975,7 @@ export function App(props: AppProps): JSX.Element {
                 {(_ns) => <PulsesView route={untrack(route)} />}
               </Match>
               <Match when={spec().kind === "overview"}>
-                <OverviewView route={untrack(route)} />
+                <OverviewView route={route()} />
               </Match>
               <Match when={spec().kind === "bookmarks"}>
                 <BookmarksView />

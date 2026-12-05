@@ -3,12 +3,15 @@ package objstore
 import (
 	"bytes"
 	"context"
+	"crypto/md5" //nolint:gosec // the ETag of a plain PUT is its MD5
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -52,6 +55,9 @@ type Config struct {
 	// HTTP replaces the client (tests).
 	HTTP *http.Client
 	Now  func() time.Time
+	// Log gets one warning per request sent again after a transient failure
+	// (default slog.Default()). It never holds a credential or a signature.
+	Log *slog.Logger
 }
 
 // Client talks to one bucket.
@@ -61,6 +67,7 @@ type Client struct {
 	hc   *http.Client
 	sig  signer
 	now  func() time.Time
+	log  *slog.Logger
 }
 
 var bucketRE = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
@@ -166,8 +173,12 @@ func New(cfg Config) (*Client, error) {
 	if now == nil {
 		now = time.Now
 	}
+	log := cfg.Log
+	if log == nil {
+		log = slog.Default()
+	}
 	u.Path = strings.TrimRight(u.Path, "/")
-	return &Client{cfg: cfg, base: u, hc: hc, sig: signer{region: cfg.Region, service: "s3"}, now: now}, nil
+	return &Client{cfg: cfg, base: u, hc: hc, sig: signer{region: cfg.Region, service: "s3"}, now: now, log: log}, nil
 }
 
 // Bucket is the bucket of c.
@@ -233,12 +244,40 @@ func IsExists(err error) bool {
 }
 
 func (c *Client) do(ctx context.Context, op, method, key string, q url.Values, body []byte, hdr http.Header) (*http.Response, error) {
+	resp, _, err := c.doRetry(ctx, op, method, key, q, body, hdr)
+	return resp, err
+}
+
+// doRetry sends the request, and sends it again (up to len(retryDelays)
+// times, after a short wait) when it failed in a way that may pass: a
+// connection reset or cut short, a timeout, HTTP 429 or 5xx. Never after a
+// refusal (4xx) nor when ctx ends. body is a byte slice: each attempt sends
+// all of it, with its signature, or nothing. retried reports that an earlier
+// attempt failed, so its request may have reached the storage.
+func (c *Client) doRetry(ctx context.Context, op, method, key string, q url.Values, body []byte, hdr http.Header) (resp *http.Response, retried bool, err error) {
 	if key != "" && !ValidKey(key) {
-		return nil, fmt.Errorf("object storage: %s: %q is not a valid object key", op, clean(key, 100))
+		return nil, false, fmt.Errorf("object storage: %s: %q is not a valid object key", op, clean(key, 100))
 	}
+	for attempt := 0; ; attempt++ {
+		var again bool
+		resp, again, err = c.once(ctx, op, method, key, q, body, hdr)
+		if err == nil || !again || attempt >= len(retryDelays) {
+			return resp, retried, err
+		}
+		wait := jitter(retryDelays[attempt])
+		c.log.Warn("object storage: retrying", "op", op, "key", key, "attempt", attempt+2, "of", len(retryDelays)+1, "wait", wait.String(), "err", err.Error())
+		retried = true
+		if !sleepCtx(ctx, wait) {
+			return nil, retried, err
+		}
+	}
+}
+
+// once is one attempt of do; again reports a failure worth another attempt.
+func (c *Client) once(ctx context.Context, op, method, key string, q url.Values, body []byte, hdr http.Header) (*http.Response, bool, error) {
 	creds, err := c.cfg.Creds.Retrieve(ctx)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	var rd io.Reader
 	if body != nil {
@@ -246,7 +285,7 @@ func (c *Client) do(ctx context.Context, op, method, key string, q url.Values, b
 	}
 	req, err := http.NewRequestWithContext(ctx, method, c.objectURL(key, q).String(), rd)
 	if err != nil {
-		return nil, fmt.Errorf("object storage: %s: %w", op, err)
+		return nil, false, fmt.Errorf("object storage: %s: %w", op, err)
 	}
 	for k, vs := range hdr {
 		for _, v := range vs {
@@ -266,13 +305,13 @@ func (c *Client) do(ctx context.Context, op, method, key string, q url.Values, b
 	}
 	resp, err := c.hc.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("object storage: %s: %w", op, scrubURLError(err))
+		return nil, retryableErr(ctx, err), fmt.Errorf("object storage: %s: %w", op, scrubURLError(err))
 	}
 	if resp.StatusCode/100 != 2 {
 		defer resp.Body.Close()
-		return nil, readError(op, key, resp)
+		return nil, retryableStatus(resp.StatusCode) && ctx.Err() == nil, readError(op, key, resp)
 	}
-	return resp, nil
+	return resp, false, nil
 }
 
 func readError(op, key string, resp *http.Response) error {
@@ -324,17 +363,37 @@ func (c *Client) Put(ctx context.Context, key string, body []byte, o PutOptions)
 	if o.IfNoneMatch {
 		h.Set("If-None-Match", "*")
 	}
-	resp, err := c.do(ctx, "put", http.MethodPut, key, nil, body, h)
+	resp, retried, err := c.doRetry(ctx, "put", http.MethodPut, key, nil, body, h)
 	var e *Error
 	if o.IfNoneMatch && errors.As(err, &e) && e.Status == http.StatusNotImplemented {
 		h.Del("If-None-Match")
-		resp, err = c.do(ctx, "put", http.MethodPut, key, nil, body, h)
+		var r2 bool
+		resp, r2, err = c.doRetry(ctx, "put", http.MethodPut, key, nil, body, h)
+		retried = retried || r2
+	}
+	// An attempt that failed may still have stored the object (the answer
+	// was lost): the next one then meets it. It is this body when the
+	// storage's ETag is its MD5 (a plain PUT); otherwise the refusal stands.
+	if o.IfNoneMatch && retried && IsExists(err) && c.holds(ctx, key, body) {
+		return nil
 	}
 	if err != nil {
 		return err
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 	return resp.Body.Close()
+}
+
+// holds reports that key is body, as far as the storage's ETag (the MD5 of
+// a plain PUT) and size tell.
+func (c *Client) holds(ctx context.Context, key string, body []byte) bool {
+	resp, err := c.do(ctx, "head", http.MethodHead, key, nil, nil, nil)
+	if err != nil {
+		return false
+	}
+	resp.Body.Close()
+	sum := md5.Sum(body) //nolint:gosec // the ETag of a plain PUT, not a security check
+	return resp.ContentLength == int64(len(body)) && strings.Trim(resp.Header.Get("ETag"), `"`) == hex.EncodeToString(sum[:])
 }
 
 // Get opens key. The caller closes the body and bounds what it reads.

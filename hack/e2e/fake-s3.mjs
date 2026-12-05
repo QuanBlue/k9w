@@ -15,8 +15,9 @@
 // Other endpoints (for the specs only):
 //   GET  /_objects          [{ key, size, meta, magic }] oldest first; magic is the first 6 bytes (latin1)
 //   GET  /_requests         every storage request received: { method, key, status }
-//   POST /_fault            { putDelayMs, getDelayMs, putStatus, getStatus } for the next requests, until reset;
-//                           a status makes PUT or GET answer it with an AccessDenied-style error
+//   POST /_fault            { putDelayMs, getDelayMs, putStatus, getStatus, putReset } for the next requests,
+//                           until reset; a status makes PUT or GET answer it with an AccessDenied-style error;
+//                           putReset: N cuts the connection (TCP reset) of the next N PUTs, nothing stored
 //   POST /_reset            no faults, no recorded requests; /_reset?objects=1 also drops the objects
 //
 // Env: FAKE_S3_PORT (0 = pick one), FAKE_S3_PORT_FILE (the chosen port is written there),
@@ -120,6 +121,11 @@ const server = http.createServer(async (req, res) => {
 
   if (req.method === "PUT" && key) {
     const body = await readBody(req);
+    if (fault.putReset > 0) {
+      fault.putReset--;
+      record(key, "reset");
+      return req.socket.resetAndDestroy();
+    }
     if (fault.putDelayMs) await sleep(fault.putDelayMs);
     if (fault.putStatus) {
       record(key, fault.putStatus);

@@ -415,13 +415,23 @@ test("j: a failed upload is shown with the storage's error and the warning; the 
   await expect(page.locator("[data-bucket-warning]")).toContainText("the last backup to object storage failed");
   await bothThemes("bucket-failed");
   await expect.poll(() => serverLog()).toMatch(/"action":"backup_upload"[^\n]*"outcome":"failure"/);
+  // A 403 is not asked again.
+  expect((await s3("GET", "/_requests")).filter((r) => r.method === "PUT")).toHaveLength(1);
   await s3("POST", "/_reset");
   const n = (await stored()).length;
+  // The storage cuts the connection of the next upload once: k9w sends it again, with a warning.
+  await s3("POST", "/_fault", { putReset: 1 });
   await page.keyboard.press("n");
   await stepUpIfAsked();
   await expect(runBanner()).toContainText("Backup done", { timeout: 60_000 });
   await expect(page.locator("[data-bucket-warning]")).toHaveCount(0);
   expect((await stored()).length).toBe(n + 1);
+  const puts = (await s3("GET", "/_requests")).filter((r) => r.method === "PUT");
+  expect(puts.map((r) => r.status)).toEqual(["reset", 200]);
+  expect(puts[1].key).toBe(puts[0].key);
+  await expect.poll(() => serverLog()).toMatch(/"msg":"object storage: retrying"[^\n]*"op":"put"[^\n]*"attempt":2/);
+  expect(serverLog()).not.toContain(env("E2E_S3_SECRET"));
+  await s3("POST", "/_reset");
 });
 
 test("k: preview of a backup in the bucket: the cursor, a wrong key, the right key; nothing is written", async () => {

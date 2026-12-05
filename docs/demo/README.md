@@ -4,7 +4,13 @@
 
 A short tour of k9w. The screenshots show demo data. The assistant screenshot uses a **scripted model server**, not a real model: it shows how the interface works, not the quality of a diagnosis. Press `?` in any view for its keys; the full list is in [keybindings.md](../keybindings.md).
 
-Jump to: [Browse](#browse) · [Look inside](#look-inside) · [Change things](#change-things) · [Helm](#helm-releases) · [Assistant](#ai-assistant) · [Accounts and administration](#accounts-and-administration) · [Help and themes](#help-and-themes)
+Jump to: [Overview](#cluster-overview) · [Browse](#browse) · [Look inside](#look-inside) · [Change things](#change-things) · [Helm](#helm-releases) · [Assistant](#ai-assistant) · [Accounts and administration](#accounts-and-administration) · [Help and themes](#help-and-themes)
+
+## Cluster overview
+
+![Cluster overview](../../site/img/overview.webp)
+
+k9w opens here (`:overview`): what needs attention, the namespaces, the cluster and its nodes, and the warnings and changes of the last hour. `1`-`4` open a card in full.
 
 ## Browse
 
@@ -40,11 +46,11 @@ k9w is read-only unless the server runs with `--read-only=false`. With login on,
 
 ![Scale dialog](../../site/img/scale.webp)
 
-`s` scales a deployment or statefulset, `r` restarts a rollout.
+`s` scales a deployment or statefulset, `r` restarts a rollout. `Space` marks rows to act on several at once.
 
 ![Delete dialog](../../site/img/delete.webp)
 
-`Ctrl-d` deletes, after you type the name.
+`Ctrl-d` deletes, after you type the name (or the count of marked rows).
 
 ## Helm releases
 
@@ -66,17 +72,23 @@ Local and in-cluster mode have local accounts with a password and two-factor. De
 
 ![Admin console, users and groups](../../site/img/admin-users.webp)
 
-`:admin` opens the console for members of `k9w:admin`: users, and in local mode their groups.
+`:admin` opens the console for members of `k9w:super-admin`: users, and in local mode their groups. A k9w cluster admin gets the sections that concern its clusters.
 
 ![Admin console, server settings](../../site/img/admin-settings.webp)
 
+![Admin console, scheduled backups to object storage](../../site/img/backup.webp)
+
 ![Admin console, audit log](../../site/img/audit.webp)
 
-Server settings and the audit log are available in local mode.
+Server and backup storage settings can be changed here in local mode; in a cluster they are read-only.
 
 ![Admin console, clusters](../../site/img/clusters.webp)
 
-Admins add remote clusters; everyone switches between the ones they may use with `:ctx`.
+Super-admins add remote clusters; everyone switches between the ones they may use with `:ctx`. A cluster whose credential may not impersonate runs with a shared identity.
+
+![Access table of a cluster](../../site/img/access.webp)
+
+Each cluster has its own access table: who may use it, with which role, in which namespaces.
 
 ## Help and themes
 

@@ -23,7 +23,7 @@ import { execFileSync } from "node:child_process";
 import { createHmac } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir, userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -43,7 +43,10 @@ const LOCAL = env("K9W_LOCAL_URL");
 const REWRITE = (process.env.SHOTS_REWRITE ?? "w9s-dev=k9w-dev,w9s-helm=k9w-staging,k9w-e2e-=demo-").split(",").filter(Boolean).map((p) => p.split("="));
 const ONLY = process.env.ONLY ? process.env.ONLY.split(",") : null;
 const wanted = (n) => !ONLY || ONLY.includes(n);
-const FORBIDDEN = /w9s|k9w-e2e|\be2e-|\/home\/|\/tmp\/k9w|\/Users\//i;
+// Text that must not be in a picture: leftovers of other runs, paths, and whoever runs this.
+const WHO = [userInfo().username, hostname()].filter((s) => s.length > 3 && s !== "root");
+const literal = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const FORBIDDEN = new RegExp([/w9s|k9w-e2e|\be2e-|\/home\/|\/tmp\/k9w|\/Users\//.source, ...WHO.map(literal)].join("|"), "i");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const browser = await chromium.launch();
@@ -179,7 +182,48 @@ const tableTop = async (p) => (await p.locator("#main-grid").boundingBox()).y;
 
 // ------------------------------------------------------------------ ordinary views (dev mode)
 
+/** The cluster overview, once its cards and charts are drawn. */
+async function overview(base, o) {
+  const p = await open(base, "/", o);
+  await p.locator(".ov-summary .ov-card").nth(3).waitFor({ timeout: 30_000 });
+  await p.getByText("payments-sync").first().waitFor({ timeout: 360_000 });
+  await sleep(2500);
+  await p.mouse.move(2, 2);
+  return p;
+}
+
 const views = {
+  async overview() {
+    await picture(await overview(DEV), "overview");
+  },
+  // Narrow windows, so that the frame's title (what is shown, the expression) is in the card.
+  async "card-xray"() {
+    const p = await list(DEV, "pods", { vw: 640, vh: 640, dpr: 2 });
+    await command(p, "xray deploy shop");
+    await p.getByText("shop-scripts").first().waitFor();
+    await sleep(1500);
+    await card(p, "card-xray", 0, (await tableTop(p)) - 22, 640);
+  },
+  async "card-filter"() {
+    const p = await list(DEV, "pods", { vw: 720, vh: 640, dpr: 2 });
+    await key(p, "/");
+    await typed(p, "^(api|web)-");
+    await key(p, "Enter");
+    await sleep(800);
+    await card(p, "card-filter", 0, (await tableTop(p)) - 22, 720);
+  },
+  async "card-bulk"() {
+    const p = await list(DEV, "pods", { vw: 900, vh: 700, dpr: 2 });
+    await key(p, "/");
+    await typed(p, "^web-");
+    await key(p, "Enter");
+    await sleep(500);
+    await key(p, "Space", "j", "Space", "j", "Space");
+    await key(p, "Control+d");
+    await p.getByRole("dialog").waitFor();
+    await sleep(800);
+    await cardAround(p, "card-bulk", ".overlay .dialog", 24);
+  },
   async pods() {
     const p = await list(DEV, "pods");
     await key(p, "j", "j");
@@ -519,22 +563,70 @@ async function section(p, name, ready) {
   await p.mouse.move(2, 2);
 }
 
-/** Adds the second kind cluster as "staging" through the form, once. */
-async function addStaging(p) {
+/** Calls the API as the signed-in page does. */
+const api = (p, method, path, body) =>
+  p.evaluate(
+    async ([method, path, body]) => {
+      const me = await (await fetch("/api/me")).json();
+      const r = await fetch(path, { method, headers: { "Content-Type": "application/json", "X-CSRF-Token": me.csrfToken ?? "" }, body: body === undefined ? undefined : JSON.stringify(body) });
+      return { status: r.status, body: await r.json().catch(() => null) };
+    },
+    [method, path, body],
+  );
+
+/** Adds a cluster through the form, once. */
+async function addCluster(p, id, name, kubeconfig) {
   await section(p, "clusters", () => rows(p).first().waitFor());
-  if (await rowOf(p, "staging").count()) return;
+  if (await rowOf(p, id).count()) return false;
   await p.keyboard.press("a");
   const d = p.getByRole("dialog");
-  await p.fill("#cl-id", "staging");
-  await p.fill("#cl-name", "Staging");
-  await p.fill("#cl-kc", readFileSync(join(WORK, "staging.kubeconfig"), "utf8"));
-  await p.locator("#cl-groups").click();
-  for (const g of ["k9w:super-admin", "k9w:editor"]) await p.locator(".set-opt", { hasText: g }).click();
-  await p.keyboard.press("Escape");
+  await p.fill("#cl-id", id);
+  await p.fill("#cl-name", name);
+  await p.fill("#cl-kc", readFileSync(join(WORK, kubeconfig), "utf8"));
   await d.getByRole("button", { name: "<Add>" }).click();
   await stepUp(p, "admin");
-  await rowOf(p, "staging").waitFor({ timeout: 30_000 });
-  await d.waitFor({ state: "hidden" });
+  await rowOf(p, id).waitFor({ timeout: 30_000 });
+  // A dialog may follow (the RBAC manifest to apply): close what is left.
+  await sleep(2000);
+  for (let i = 0; i < 3 && (await p.getByRole("dialog").count()); i++) await key(p, "Escape");
+  return true;
+}
+
+/** "staging" (full rights, with a cluster admin and an editor) and "lab" (shared identity). */
+async function addStaging(p) {
+  if (await addCluster(p, "staging", "Staging", "staging.kubeconfig")) {
+    const c = (await api(p, "GET", "/api/admin/clusters")).body.clusters.find((x) => x.id === "staging");
+    const access = [
+      ...c.access,
+      { subject: "user", name: "demo-oncall", role: "cluster-admin", namespaces: [] },
+      { subject: "group", name: "k9w:editor", role: "editor", namespaces: ["preview"] },
+      { subject: "group", name: "k9w:viewer", role: "viewer", namespaces: ["preview", "docs-site"] },
+    ];
+    const r = await api(p, "PUT", "/api/admin/clusters/staging", { access });
+    if (r.status !== 200) throw new Error(`staging access: ${r.status} ${JSON.stringify(r.body)}`);
+  }
+  if (await addCluster(p, "lab", "Shared lab", "shared.kubeconfig")) {
+    const c = (await api(p, "GET", "/api/admin/clusters")).body.clusters.find((x) => x.id === "lab");
+    const access = [
+      ...c.access,
+      { subject: "group", name: "k9w:editor", role: "editor", namespaces: ["preview"] },
+      { subject: "group", name: "k9w:viewer", role: "viewer", namespaces: ["docs-site"] },
+    ];
+    const r = await api(p, "PUT", "/api/admin/clusters/lab", { access });
+    if (r.status !== 200) throw new Error(`lab access: ${r.status} ${JSON.stringify(r.body)}`);
+  }
+  // The demo cluster has its bindings already (capture-shots.sh): no "manifest out of date" notice.
+  for (const id of ["default", "staging"]) await api(p, "POST", `/api/admin/clusters/${id}/rbac-applied`, {});
+}
+
+/** The clusters section with every cluster checked. */
+async function clusterList(p) {
+  await addStaging(p);
+  await section(p, "clusters", () => rows(p).first().waitFor());
+  await p.keyboard.press("r");
+  for (const id of ["staging", "lab"]) await rowOf(p, id).getByText("ok", { exact: true }).first().waitFor({ timeout: 90_000 });
+  await select(p, "default");
+  await sleep(1000);
 }
 
 const local = {
@@ -548,38 +640,73 @@ const local = {
   },
   async clusters() {
     const p = await admin();
-    await addStaging(p);
-    await p.keyboard.press("r");
-    await rowOf(p, "staging").getByText("ok", { exact: true }).waitFor({ timeout: 40_000 });
-    await select(p, "default"); // the row buttons of a remote cluster would cover its columns
-    await sleep(1000);
-    await picture(p, "clusters", { keep: true });
+    await clusterList(p);
+    await p.keyboard.press("w"); // wide: MODE, AUTH, ACCESS
+    // A wider window for the extra columns; the same 1920 px picture as the other views.
+    await p.setViewportSize({ width: 1760, height: 1045 });
+    await sleep(800);
+    await picture(p, "clusters", { keep: true, resize: "1920x1140!" });
+    await p.setViewportSize({ width: 1440, height: 855 });
+    await p.keyboard.press("w");
+  },
+  async access() {
+    const p = await admin();
+    await clusterList(p);
+    await select(p, "staging");
+    await p.keyboard.press("x");
+    await p.getByRole("dialog").getByText("Access to staging").waitFor();
+    await sleep(1200);
+    await picture(p, "access", { keep: true });
+    await key(p, "Escape");
   },
   async "card-clusters"() {
     const p = await admin();
     await addStaging(p);
     await command(p, "pods shop");
     await p.getByText("payments-sync").first().waitFor();
+    // A narrow window, so that the picker fills the card.
+    await p.setViewportSize({ width: 820, height: 640 });
     await command(p, "ctx");
     const picker = p.getByRole("dialog", { name: "Clusters" });
-    await picker.locator("#cluster-opt-staging").getByText("ok").first().waitFor({ timeout: 40_000 });
+    for (const id of ["staging", "lab"]) await picker.locator(`#cluster-opt-${id}`).getByText("ok").first().waitFor({ timeout: 90_000 });
     await sleep(1000);
     await cardAround(p, "card-clusters", ".cluster-picker", 24, { keep: true });
     await key(p, "Escape");
+    await p.setViewportSize({ width: 1440, height: 855 });
   },
   async "admin-users"() {
     const p = await admin();
     await section(p, "users", () => p.getByText("demo-viewer").first().waitFor());
-    // Your own account has no row buttons, so nothing covers a column.
-    await rows(p).filter({ hasText: "admin(*)" }).click();
+    // Your own account has no edit button, so nothing covers a column.
+    await rows(p).filter({ hasText: "admin(*)" }).first().click();
     await p.mouse.move(2, 2);
     await sleep(500);
     await picture(p, "admin-users", { keep: true });
   },
   async "admin-settings"() {
     const p = await admin();
-    await section(p, "server", () => p.getByText("external-url").first().waitFor());
+    await section(p, "server", () => p.getByText("read-only").first().waitFor());
     await picture(p, "admin-settings", { keep: true });
+  },
+  async backup() {
+    const p = await admin();
+    await section(p, "backup", () => p.locator("#backup-root").waitFor());
+    await p.locator("#backup-root").focus();
+    await p.keyboard.press("c");
+    await p.getByRole("group", { name: "Storage test" }).waitFor();
+    // Demo values, typed and never saved. SHOTS_BACKUP_FIELDS fills the inputs by label.
+    for (const [label, value] of [["endpoint", "https://s3.example.com"], ["bucket", "k9w-backups"], ["region", "eu-central-1"], ["prefix", "prod/"]]) {
+      const input = p.locator(`#main input[aria-label*="${label}" i], input[id*="${label}" i]`).first();
+      if (await input.count()) await input.fill(value);
+    }
+    await p.evaluate(() => document.activeElement?.blur());
+    await p.mouse.move(2, 2);
+    await sleep(800);
+    await picture(p, "backup", { keep: true });
+    await p.locator(".bk-frame, .set-frame, #main").first().focus().catch(() => {});
+    await p.getByRole("button", { name: "<d> Discard", exact: true }).click();
+    await sleep(500);
+    await key(p, "Escape");
   },
   async audit() {
     const p = await admin();
@@ -595,8 +722,7 @@ async function gif() {
   mkdirSync(dir);
   const frames = [];
   // The server with the assistant, so that one session can show everything.
-  const p = await list(AI, "pods", { dpr: 1 });
-  await sleep(6000); // new rows are highlighted for a moment
+  const p = await overview(AI, { dpr: 1 });
   /** One frame, shown for cs hundredths of a second. */
   const frame = async (cs) => {
     await check(p, `demo.gif frame ${frames.length}`);
@@ -613,7 +739,16 @@ async function gif() {
     for (const ch of s) await press(ch, cs, 120);
   };
 
+  // The overview, one of its cards in full, and back.
+  await frame(300);
+  await press("1", 180, 1200);
+  await press("Escape", 80, 800);
   // The pod list.
+  await press(":", 30);
+  await type("po shop");
+  await press("Enter", 60, 1500);
+  await crashing(p, "pods");
+  await sleep(4000); // new rows are highlighted for a moment
   await frame(150);
   for (let i = 0; i < 3; i++) await press("j", 18);
   // Filter.
@@ -632,10 +767,19 @@ async function gif() {
   await press("Enter", 120, 1500);
   await press("Enter", 90, 1500);
   await press("Enter", 60, 2000);
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < 3; i++) {
     await sleep(1000);
-    await frame(55);
+    await frame(70);
   }
+  // Autoscroll off: a log that moves under the next command would cost a full frame per key.
+  await press("s", 80);
+  // The XRay tree of a deployment's namespace.
+  await press(":", 30);
+  await type("xray deploy");
+  await p.keyboard.press("Enter");
+  await p.waitForURL(/k9w-xray/);
+  await sleep(2500);
+  await frame(260);
   // Helm releases and the history of one.
   await press(":", 30);
   await type("helm");
@@ -667,7 +811,7 @@ async function gif() {
   await close(p);
 
   const out = join(root, "docs/demo/assets/demo.gif");
-  execFileSync("convert", [...frames.flat(), "-loop", "0", "-resize", "1080x", "+dither", "-colors", "128", "-layers", "OptimizeTransparency", out]);
+  execFileSync("convert", [...frames.flat(), "-loop", "0", "-resize", "1080x", "+dither", "-colors", "128", "-fuzz", "2%", "-layers", "OptimizeTransparency", out]);
   console.log(`  demo.gif (${frames.length} frames)`);
 }
 
@@ -685,19 +829,38 @@ async function warm() {
   await close(p);
 }
 
+const failed = [];
+async function attempt(name, take) {
+  try {
+    await take();
+  } catch (e) {
+    failed.push(name);
+    console.error(`  FAILED ${name}: ${e.message}`);
+    for (const c of browser.contexts()) {
+      for (const p of c.pages()) await p.screenshot({ path: join(WORK, `failed-${name}.png`) }).catch(() => {});
+      await c.close();
+    }
+    adminPage = null;
+  }
+}
+
 try {
   if (what === "warm") await warm();
   if (what === "site" || what === "all") {
     for (const group of [views, assistant]) {
-      for (const [name, take] of Object.entries(group)) if (wanted(name)) await take();
+      for (const [name, take] of Object.entries(group)) if (wanted(name)) await attempt(name, take);
     }
     if (Object.keys(local).some(wanted)) {
-      if (["clusters", "card-clusters", "admin-users", "admin-settings", "audit"].some(wanted)) await activity();
-      for (const [name, take] of Object.entries(local)) if (wanted(name)) await take();
+      if (["clusters", "access", "card-clusters", "admin-users", "admin-settings", "backup", "audit"].some(wanted)) await attempt("activity", activity);
+      for (const [name, take] of Object.entries(local)) if (wanted(name)) await attempt(name, take);
     }
   }
   if (what === "gif" || (what === "all" && !ONLY)) await gif();
 } finally {
   await browser.close();
   rmSync(tmp, { recursive: true, force: true });
+}
+if (failed.length) {
+  console.error(`failed: ${failed.join(",")}`);
+  process.exitCode = 1;
 }

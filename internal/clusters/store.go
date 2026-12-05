@@ -191,6 +191,8 @@ func (s *Store) decode(name string, raw []byte) (Stored, bool, error) {
 		st.Access, st.RBACApplied = MigrateAccess(r.AllowedGroups), AppliedBaseline
 	}
 	st.Access = normalAccess(st.Access)
+	// Group names of older releases, after the seal was checked on the record as stored.
+	st.Access, _ = MigrateTable(st.Access)
 	return st, r.V < recordVersion, nil
 }
 
@@ -397,7 +399,8 @@ func (s *Store) parsePrimary(snap store.Snapshot) (entries []AccessEntry, applie
 	if _, err := store.Open(s.key, aadAccess(r), r.Sealed); err != nil {
 		return nil, "", true, ErrAccessTampered
 	}
-	return normalAccess(r.Access), r.RBACApplied, true, nil
+	entries, _ = MigrateTable(normalAccess(r.Access))
+	return entries, r.RBACApplied, true, nil
 }
 
 // SavePrimaryAccess stores the access table of the primary cluster.

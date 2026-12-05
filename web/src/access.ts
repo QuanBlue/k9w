@@ -4,25 +4,42 @@
 // would refuse, and the "reach" of an account is the same computation as internal/clusters
 // Compute, for the read-only view in Admin > Users.
 //
-// k9w:admin has a row like any group (assess-1 D4): a table without one gives it admin on all
-// namespaces (the implicit row the server shows), and an administrator may lower it per cluster. A
-// row with "none" (assess-1 D3) gives nothing until namespaces are assigned.
+// k9w:super-admin has a row like any group (assess-1 D4): a table without one gives it admin on all
+// namespaces (the implicit row the server shows), and a super-admin may lower it per cluster. A
+// row with "none" (assess-1 D3) gives nothing until namespaces are assigned. The role
+// "cluster-admin" makes a user or group the k9w cluster admin of the cluster: it manages that
+// cluster's accounts and the viewer and editor rows it may give (Delegable). It is not the
+// Kubernetes ClusterRole cluster-admin: on the cluster it is the ClusterRole admin, with
+// kube-system and the protected namespaces kept out by k9w.
 
 import type { AccessEntry, AccessRole, AdminCluster, Me, MeAccess } from "./api";
 
-export const ADMIN_GROUP = "k9w:admin";
-export const APP_ADMIN_GROUP = "k9w:app-admin";
+export const ADMIN_GROUP = "k9w:super-admin";
+/** The group k9w impersonates for a cluster-admin row: never a row's subject. */
+export const CLUSTER_ADMIN_GROUP = "k9w:cluster-admin";
+/** Group names of older releases, refused in a row. */
+export const LEGACY_GROUPS = ["k9w:admin", "k9w:app-admin"];
+/** A k9w cluster admin never gives a role here, whatever is protected. */
+export const SCOPED_OUT_NAMESPACE = "kube-system";
 export const NS_GROUP_PREFIX = "k9w:ns:";
 export const MAX_ENTRIES = 200;
 export const MAX_NAMESPACES = 50;
 
 export const ROLES: readonly AccessRole[] = ["viewer", "editor", "admin"];
 
-export const ROLE_NOTE: Record<AccessRole | "custom", string> = {
+/** The roles of a row; "cluster-admin" only for a super-admin to give. */
+export const ALL_ROLES: readonly (AccessRole | "cluster-admin")[] = ["viewer", "editor", "admin", "cluster-admin"];
+
+/** How the dialogs name a role: "cluster-admin" is the k9w cluster admin, not the Kubernetes ClusterRole. */
+export const roleName = (r: AccessEntry["role"]): string => (r === "cluster-admin" ? "k9w cluster admin" : r);
+
+export const ROLE_NOTE: Record<AccessEntry["role"], string> = {
   viewer: "read most objects, not Secrets",
   editor: "read, and change workloads and config (not Secrets)",
   admin: "everything in the namespaces (cluster-admin on all of them)",
   custom: "the group's own RBAC bindings on the cluster decide",
+  "cluster-admin":
+    "k9w cluster admin: manages this cluster's accounts and gives viewer or editor in listed namespaces; ClusterRole admin on the cluster without kube-system and protected namespaces. Not the Kubernetes ClusterRole cluster-admin.",
 };
 
 const NS_RE = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/;
@@ -63,7 +80,9 @@ export function tableProblem(rows: readonly AccessEntry[]): string {
       if (q) return `${at}: namespace "${ns}": ${q}`;
     }
     if (r.role === "custom" && (r.subject !== "group" || r.namespaces.length > 0 || r.none)) return `${at}: the custom role is for a group on all namespaces`;
-    if (r.role === "custom" && r.name.trim() === APP_ADMIN_GROUP) return `${at}: ${APP_ADMIN_GROUP} has no Kubernetes rights of its own; give it a role`;
+    if (r.role === "cluster-admin" && (r.namespaces.length > 0 || r.none)) return `${at}: a k9w cluster admin is on all namespaces`;
+    if (r.subject === "group" && (r.name.trim() === CLUSTER_ADMIN_GROUP || LEGACY_GROUPS.includes(r.name.trim())))
+      return `${at}: ${r.name.trim()} is reserved${LEGACY_GROUPS.includes(r.name.trim()) ? " (a name of an older release: use k9w:super-admin, or a row with the cluster-admin role)" : ""}`;
     if (r.none && r.namespaces.length > 0) return `${at}: "none" and namespaces together`;
     const key = JSON.stringify([r.subject, r.name.trim(), r.role, [...r.namespaces].sort(), !!r.none]);
     if (seen.has(key)) return `${at}: the same entry twice`;
@@ -77,7 +96,7 @@ export function cleanTable(rows: readonly AccessEntry[]): AccessEntry[] {
   return rows.map((r) => {
     const namespaces = [...new Set(r.namespaces.map((n) => n.trim()).filter((n) => n !== ""))].sort();
     const e: AccessEntry = { subject: r.subject, name: r.name.trim(), role: r.role, namespaces };
-    if (r.none && namespaces.length === 0 && r.role !== "custom") e.none = true;
+    if (r.none && namespaces.length === 0 && r.role !== "custom" && r.role !== "cluster-admin") e.none = true;
     return e;
   });
 }
@@ -85,33 +104,43 @@ export function cleanTable(rows: readonly AccessEntry[]): AccessEntry[] {
 /** "all", "none" or "team-a, team-b". */
 export const nsText = (ns: readonly string[], none = false): string => (none ? "none" : ns.length === 0 ? "all" : ns.join(", "));
 
-/** The k9w:admin row a table without one has: admin on all namespaces. */
+/** The k9w:super-admin row a table without one has: admin on all namespaces. */
 export const adminRow = (): AccessEntry => ({ subject: "group", name: ADMIN_GROUP, role: "admin", namespaces: [] });
 
 const isAdminRow = (e: AccessEntry) => e.subject === "group" && e.name === ADMIN_GROUP;
 
-/** The table as the server applies it: with the implicit k9w:admin row when it names no k9w:admin row. */
+/** The table as the server applies it: with the implicit k9w:super-admin row when it names none. */
 export function effective(table: readonly AccessEntry[] | undefined): AccessEntry[] {
   const t = [...(table ?? [])];
   return t.some(isAdminRow) ? t : [adminRow(), ...t];
 }
 
-/** A row that gives a role on every namespace, kube-system included, other than the default k9w:admin row. */
+/** A row that gives a role on every namespace, kube-system included, other than the default k9w:super-admin row. */
 export const allNamespacesRow = (e: AccessEntry): boolean =>
-  !e.none && e.namespaces.length === 0 && e.role !== "custom" && !(isAdminRow(e) && e.role === "admin");
+  !e.none && e.namespaces.length === 0 && e.role !== "custom" && e.role !== "cluster-admin" && !(isAdminRow(e) && e.role === "admin");
 
-/** A row only a k9w:admin may add, change or remove (the server's rule): every row but a viewer's and one that gives nothing ("none"). */
-export const grantsClusterAdmin = (e: AccessEntry): boolean => !e.none && e.role !== "viewer";
+/**
+ * A row a k9w cluster admin may add, change or remove (the server's clusters.Delegable): a user row with
+ * viewer or editor in listed namespaces, none of them kube-system (the server also refuses the protected
+ * namespaces), or a user row that gives nothing yet ("none").
+ */
+export const delegable = (e: AccessEntry): boolean =>
+  e.subject === "user" &&
+  ((!!e.none && e.namespaces.length === 0) || ((e.role === "viewer" || e.role === "editor") && !e.none && e.namespaces.length > 0 && !e.namespaces.includes(SCOPED_OUT_NAMESPACE)));
 
-/** The rows of a table, the implicit k9w:admin row included, that only a k9w:admin may add, change or remove, as one comparable text. */
+/** A row only a super-admin may add, change or remove. */
+export const grantsClusterAdmin = (e: AccessEntry): boolean => !delegable(e);
+
+/** The rows of a table, the implicit k9w:super-admin row included, that only a super-admin may add, change or remove, as one comparable text. */
 export const adminRows = (table: readonly AccessEntry[] | undefined): string =>
-  [...new Set(effective(table).filter(grantsClusterAdmin).map((e) => JSON.stringify([e.subject, e.name, e.role, [...e.namespaces].sort()])))].sort().join();
+  [...new Set(effective(table).filter(grantsClusterAdmin).map((e) => JSON.stringify([e.subject, e.name, e.role, [...e.namespaces].sort(), !!e.none])))].sort().join();
 
-/** Why a k9w:app-admin cannot make such a change. */
-export const ADMIN_ROWS_ONLY = "Only members of k9w:admin can add, change or remove a row with the editor, admin or custom role.";
+/** Why a k9w cluster admin cannot make such a change. */
+export const ADMIN_ROWS_ONLY =
+  "A k9w cluster admin adds, changes or removes only user rows with viewer or editor in listed namespaces (never all namespaces, kube-system or a protected namespace); every other row is for members of k9w:super-admin.";
 
-/** Why a k9w:app-admin cannot add a cluster or change what it connects with. */
-export const CONNECTION_ADMIN_ONLY = "Only members of k9w:admin can add a cluster or change its kubeconfig, server or credentials.";
+/** Why a k9w cluster admin cannot add a cluster or change what it connects with. */
+export const CONNECTION_ADMIN_ONLY = "Only members of k9w:super-admin can add or delete a cluster or change its kubeconfig, server or credentials.";
 
 /** The ACCESS cell of the clusters table: "3 entries", "admins only". */
 export function accessCell(c: Pick<AdminCluster, "access">): string {
@@ -131,18 +160,18 @@ export const rbacCell = (c: Pick<AdminCluster, "rbacStale">): string => (c.rbacS
 
 export interface Reach {
   /** Highest role anywhere on the cluster. */
-  role: AccessRole | "custom";
+  role: AccessEntry["role"];
   /** A role covers every namespace. */
   all: boolean;
   /** Namespace -> highest namespace-scoped role. */
   ns: Record<string, AccessRole>;
 }
 
-const RANK: Record<string, number> = { admin: 4, editor: 3, viewer: 2, custom: 1 };
+const RANK: Record<string, number> = { "cluster-admin": 5, admin: 4, editor: 3, viewer: 2, custom: 1 };
 
 /**
  * What an account (a user name and its groups) may do on one cluster, from its table: the union of
- * the entries that name the user or one of the groups, with the implicit k9w:admin row; a row without
+ * the entries that name the user or one of the groups, with the implicit k9w:super-admin row; a row without
  * namespaces ("none") gives nothing. undefined: no access.
  */
 export function reachOf(table: readonly AccessEntry[] | undefined, user: string, groups: readonly string[]): Reach | undefined {
@@ -164,7 +193,7 @@ export function reachText(r: Reach): string {
   const byRole = new Map<string, string[]>();
   for (const [n, role] of Object.entries(r.ns)) byRole.set(role, [...(byRole.get(role) ?? []), n]);
   const parts = [...byRole.entries()].sort((a, b) => (RANK[b[0]] ?? 0) - (RANK[a[0]] ?? 0)).map(([role, ns]) => `${role} in ${ns.sort().join(", ")}`);
-  if (r.all) parts.unshift(parts.length > 0 ? `${r.role} (all namespaces)` : r.role);
+  if (r.all) parts.unshift(parts.length > 0 ? `${roleName(r.role)} (all namespaces)` : roleName(r.role));
   return parts.join("; ");
 }
 

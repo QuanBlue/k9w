@@ -71,7 +71,7 @@ func TestOptionsAreTheValidValues(t *testing.T) {
 }
 
 func TestOverlayPrecedence(t *testing.T) {
-	env := map[string]string{"K9W_SESSION_IDLE_TIMEOUT": "10m", "K9W_READ_ONLY": "false", "K9W_GROUPS": "k9w:admin"}
+	env := map[string]string{"K9W_SESSION_IDLE_TIMEOUT": "10m", "K9W_READ_ONLY": "false", "K9W_GROUPS": "k9w:super-admin"}
 	c := load(t, env, base...)
 	if c.SessionIdle != 10*time.Minute || c.Features.ReadOnly {
 		t.Fatalf("env not applied: %+v", c)
@@ -85,11 +85,11 @@ func TestOverlayPrecedence(t *testing.T) {
 	if c.SessionIdle != 20*time.Minute || c.Sources["session-idle-timeout"] != "flag" {
 		t.Fatalf("flag: %v %v", c.SessionIdle, c.Sources)
 	}
-	f := &File{Version: Version, Values: map[string]string{"session-idle-timeout": "45m", "read-only": "true", "groups": "k9w:admin,ops"}}
+	f := &File{Version: Version, Values: map[string]string{"session-idle-timeout": "45m", "read-only": "true", "groups": "k9w:super-admin,ops"}}
 	args := append(append([]string{}, base...), "--session-idle-timeout=20m")
 	args = append(args, f.Overlay()...)
 	c = load(t, env, args...)
-	if c.SessionIdle != 45*time.Minute || !c.Features.ReadOnly || strings.Join(c.Groups, ",") != "k9w:admin,ops" {
+	if c.SessionIdle != 45*time.Minute || !c.Features.ReadOnly || strings.Join(c.Groups, ",") != "k9w:super-admin,ops" {
 		t.Fatalf("overlay: %v %v %v", c.SessionIdle, c.Features.ReadOnly, c.Groups)
 	}
 	if got := Value(c, "session-idle-timeout"); got != "45m0s" {

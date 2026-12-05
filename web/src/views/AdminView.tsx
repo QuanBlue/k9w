@@ -1,12 +1,13 @@
-// :admin — the admin console for members of k9w:admin or k9w:app-admin (local mode): a sidebar of sections
+// :admin — the admin console (local mode) for members of k9w:super-admin: a sidebar of sections
 // (Users, Audit log, Security, Server, AI, Clusters, Statistics, Backup) and the section on the right, inside the main frame.
+// A k9w cluster admin sees Users, Audit log, Clusters and Statistics, for its clusters; the server enforces that too.
 // 1-8 jump to a section, Tab moves between the sidebar and the content, j/k move in the
 // sidebar. The section registers its keys with the console (not with the app), which adds
 // its own: the console is the one view the app knows. Routes: /ns/_/admin/<section>.
 
 import { createEffect, createSignal, For, Match, onCleanup, onMount, Show, Switch, type JSX } from "solid-js";
-import { SECTIONS, adminRoute, stepSection, type AdminSection } from "../admin";
-import { isAdmin } from "../api";
+import { adminRoute, sectionsFor, stepSection, type AdminSection } from "../admin";
+import { isAdmin, isSuperAdmin } from "../api";
 import type { AiKeep } from "../ai/admin/keep";
 import { Banner, Frame } from "../components/Frame";
 import type { Hint } from "../components/Header";
@@ -41,7 +42,18 @@ function Denied(): JSX.Element {
   env.setView({ ctxs: ["global", "ended"], helpTitle: "Admin", act: (b) => b.action === "escape" && env.back() });
   return (
     <Frame title={{ name: "Admin" }}>
-      <Banner level="err">{env.me.mode === "local" ? "the admin console is for members of k9w:admin or k9w:app-admin" : "dev mode has no accounts, audit log or settings to manage"}</Banner>
+      <Banner level="err">{env.me.mode === "local" ? "the admin console is for members of k9w:super-admin and k9w cluster admins" : "dev mode has no accounts, audit log or settings to manage"}</Banner>
+    </Frame>
+  );
+}
+
+/** A section a k9w cluster admin does not have (an old link or a typed route). */
+function Hidden(): JSX.Element {
+  const env = useEnv();
+  env.setView({ ctxs: ["global"], helpTitle: "Admin", act: () => {} });
+  return (
+    <Frame title={{ name: "Admin" }}>
+      <Banner level="err">this section is for members of k9w:super-admin; a k9w cluster admin has Users, Audit log, Clusters and Statistics</Banner>
     </Frame>
   );
 }
@@ -51,6 +63,9 @@ type Focus = "side" | "content";
 function Console(props: { section: () => AdminSection }): JSX.Element {
   const env = useEnv();
   const section = props.section;
+  const superAdmin = isSuperAdmin(env.me);
+  const SECTIONS = sectionsFor(superAdmin);
+  const shown = () => SECTIONS.some((s) => s.id === section());
   const [focus, setFocus] = createSignal<Focus>("content");
   const [child, setChild] = createSignal<ViewHandle | null>(null);
   const store = createSettingsStore(env);
@@ -60,7 +75,8 @@ function Console(props: { section: () => AdminSection }): JSX.Element {
   let side!: HTMLUListElement;
   // The sections talk to this env: the same, but their view handle comes here.
   const inner = Object.create(env, { setView: { value: (h: ViewHandle | null) => setChild(h) } }) as Env;
-  onMount(() => void store.reload());
+  // The settings are a super-admin's: a cluster admin would only be refused them.
+  onMount(() => superAdmin && void store.reload());
 
   // Not while a dialog is open (the "unsaved changes" one a section change asks): it has the keys.
   const focusSide = () => queueMicrotask(() => !document.querySelector("[data-modal]") && side?.focus({ preventScroll: true }));
@@ -90,9 +106,9 @@ function Console(props: { section: () => AdminSection }): JSX.Element {
     if (focus() !== "side") return child()?.act(b, e);
     switch (b.action) {
       case "down":
-        return go(stepSection(section(), 1));
+        return go(stepSection(section(), 1, SECTIONS));
       case "up":
-        return go(stepSection(section(), -1));
+        return go(stepSection(section(), -1, SECTIONS));
       case "pageDown":
       case "bottom":
         return go(SECTIONS[SECTIONS.length - 1]!.id);
@@ -156,6 +172,9 @@ function Console(props: { section: () => AdminSection }): JSX.Element {
         <PendingBanner store={store} />
         <EnvCtx.Provider value={inner}>
           <Switch>
+            <Match when={!shown()}>
+              <Hidden />
+            </Match>
             <Match when={section() === "users"}>
               <UsersView />
             </Match>

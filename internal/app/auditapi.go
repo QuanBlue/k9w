@@ -31,6 +31,16 @@ type auditRead func(q audit.Query) (events []audit.Entry, more bool, err error)
 // posted to ("webhook"). With several replicas it names the one that gave it
 // ("replica") and their number ("replicas").
 func auditRoute(cfg *config.Config, s *auditSinks) func(http.ResponseWriter, *http.Request, auth.Session) error {
+	read, meta := auditReader(cfg, s)
+	if read == nil {
+		return nil
+	}
+	return auditHandler(read, meta)
+}
+
+// auditReader is what auditRoute reads and the notes of its answer; nil read:
+// there is nothing to read.
+func auditReader(cfg *config.Config, s *auditSinks) (auditRead, map[string]any) {
 	meta := map[string]any{}
 	if cfg.Mode == config.ModeInCluster {
 		meta["cluster"] = true
@@ -47,23 +57,27 @@ func auditRoute(cfg *config.Config, s *auditSinks) func(http.ResponseWriter, *ht
 		// A cluster without an audit file: the events this pod kept in memory,
 		// "since" it started collecting.
 		meta["source"], meta["since"] = "memory", s.ring.Since().UTC().Format(time.RFC3339)
-		return auditHandler(func(q audit.Query) ([]audit.Entry, bool, error) {
+		return func(q audit.Query) ([]audit.Entry, bool, error) {
 			events, more := s.ring.Query(q)
 			return events, more, nil
-		}, meta)
+		}, meta
 	case s.path == "":
-		return nil
+		return nil, nil
 	}
 	meta["source"] = "file"
-	return auditHandler(func(q audit.Query) ([]audit.Entry, bool, error) {
+	return func(q audit.Query) ([]audit.Entry, bool, error) {
 		return audit.Read(s.path, q)
-	}, meta)
+	}, meta
 }
 
 func auditHandler(read auditRead, meta map[string]any) func(http.ResponseWriter, *http.Request, auth.Session) error {
 	return func(w http.ResponseWriter, r *http.Request, _ auth.Session) error {
 		v := r.URL.Query()
 		q := audit.Query{User: v.Get("user"), Action: v.Get("action"), Outcome: v.Get("outcome"), Q: v.Get("q")}
+		if sc := auth.ScopeOf(r); !sc.Super {
+			// A cluster admin reads the events of its clusters only.
+			q.Clusters = append([]string{}, sc.Clusters...)
+		}
 		if s := v.Get("limit"); s != "" {
 			n, err := strconv.Atoi(s)
 			if err != nil || n < 1 {
@@ -99,4 +113,36 @@ func auditActions(w http.ResponseWriter, _ *http.Request, _ auth.Session) error 
 		"outcomes": []string{audit.Success.String(), audit.Failure.String(), audit.Denied.String(), audit.Unknown.String()},
 	})
 	return nil
+}
+
+// maxScopedStatsEvents bounds the events read back for the statistics of a
+// cluster admin.
+const maxScopedStatsEvents = 50000
+
+// scopedEntries reads the events of clusters since start, newest first, at
+// most maxScopedStatsEvents.
+func scopedEntries(read auditRead, clusters []string, start time.Time) ([]audit.Entry, error) {
+	var out []audit.Entry
+	q := audit.Query{Limit: 1000, Clusters: append([]string{}, clusters...)}
+	for len(out) < maxScopedStatsEvents {
+		page, more, err := read(q)
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range page {
+			t, err := time.Parse(time.RFC3339Nano, e.Time)
+			if err != nil {
+				continue
+			}
+			if t.Before(start) {
+				return out, nil
+			}
+			out = append(out, e)
+			q.Before = t
+		}
+		if !more || len(page) == 0 {
+			break
+		}
+	}
+	return out, nil
 }

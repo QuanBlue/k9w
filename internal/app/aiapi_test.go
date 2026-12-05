@@ -82,14 +82,14 @@ func newAILocalEnv(t *testing.T) (*env, string, *syncBuffer) {
 const consoleDoc = `{"providers":[
 	{"id":"claude","label":"Claude","type":"anthropic","allowUserKeys":true,"models":[{"id":"opus","label":"Opus","effort":"medium"}]},
 	{"id":"local","type":"openai","baseURL":"http://ollama:11434/v1","allowInsecure":true,"models":[{"id":"qwen"}]}
-],"allowedGroups":["k9w:editor","k9w:admin"],"groupLimits":{"k9w:editor":{"requestsPerMinute":5,"tokensPerDay":0}}}`
+],"allowedGroups":["k9w:editor","k9w:super-admin"],"groupLimits":{"k9w:editor":{"requestsPerMinute":5,"tokensPerDay":0}}}`
 
 func TestAIAdminConsole(t *testing.T) {
 	e, dir, logs := newAILocalEnv(t)
 	var bodies []string
 	keep := func(r resp) resp { bodies = append(bodies, string(r.body)); return r }
 
-	e.addUser("root", "k9w:admin")
+	e.addUser("root", "k9w:super-admin")
 	e.addUser("bob", "k9w:editor")
 	root := e.client()
 	rootSecret, _ := root.enroll("root")
@@ -105,7 +105,7 @@ func TestAIAdminConsole(t *testing.T) {
 	// No file, nothing on the web yet.
 	r := keep(root.do("GET", "/api/admin/ai", ""))
 	v := r.json()
-	if r.status != 200 || v["enabled"] != true || v["source"] != "none" || v["file"] != "" || v["writable"] != true || len(v["groups"].([]any)) != 4 {
+	if r.status != 200 || v["enabled"] != true || v["source"] != "none" || v["file"] != "" || v["writable"] != true || len(v["groups"].([]any)) != 3 {
 		t.Fatalf("view %d %s", r.status, r.body)
 	}
 	expect(t, keep(bob.do("GET", "/api/ai/config", "")), 200, "")
@@ -218,7 +218,7 @@ func TestAIAdminConsole(t *testing.T) {
 
 	lines := e.audit.String()
 	for _, want := range []string{
-		`"user":"root","sourceIP":"127.0.0.1","action":"ai_config_change","resource":"ai","namespace":"","name":"","outcome":"success","detail":"providers=2 models=2 groups=k9w:editor,k9w:admin"`,
+		`"user":"root","sourceIP":"127.0.0.1","action":"ai_config_change","resource":"ai","namespace":"","name":"","outcome":"success","detail":"providers=2 models=2 groups=k9w:editor,k9w:super-admin"`,
 		`"user":"root","sourceIP":"127.0.0.1","action":"ai_key_set","resource":"ai","namespace":"","name":"claude","outcome":"success","detail":"scope=shared"`,
 		`"user":"bob","sourceIP":"127.0.0.1","action":"ai_key_set","resource":"ai","namespace":"","name":"claude","outcome":"success","detail":"scope=user"`,
 		`"action":"ai_config_reset"`,
@@ -309,7 +309,7 @@ func TestAIStoreMissingDoesNotStopTheStart(t *testing.T) {
 // allowed for the assistant at once, and one that is deleted stops being offered or matched.
 func TestAIAdminUsesTheLiveGroupAllowlist(t *testing.T) {
 	e, _, _ := newAILocalEnv(t)
-	e.addUser("root", "k9w:admin")
+	e.addUser("root", "k9w:super-admin")
 	root := e.client()
 	root.enroll("root")
 	policy := e.app.Auth.GroupPolicy()
@@ -318,11 +318,11 @@ func TestAIAdminUsesTheLiveGroupAllowlist(t *testing.T) {
 	doc := func(groups string) string {
 		return `{"providers":[{"id":"claude","type":"anthropic","models":[{"id":"opus"}]}],"allowedGroups":` + groups + `}`
 	}
-	expect(t, root.do("PUT", "/api/admin/ai/config", doc(`["k9w:admin","team-a:dev"]`)), 400, "invalid_config")
+	expect(t, root.do("PUT", "/api/admin/ai/config", doc(`["k9w:super-admin","team-a:dev"]`)), 400, "invalid_config")
 	if err := policy.Set(custom); err != nil {
 		t.Fatal(err)
 	}
-	if r := root.do("PUT", "/api/admin/ai/config", doc(`["k9w:admin","team-a:dev"]`)); r.status != 200 {
+	if r := root.do("PUT", "/api/admin/ai/config", doc(`["k9w:super-admin","team-a:dev"]`)); r.status != 200 {
 		t.Fatalf("a custom group of the allowlist is refused: %d %s", r.status, r.body)
 	}
 	if r := root.do("GET", "/api/admin/ai", ""); !strings.Contains(string(r.body), `"team-a:dev"`) {
@@ -365,7 +365,7 @@ func TestAIAdminModels(t *testing.T) {
 	defer prov.Close()
 
 	e, _, logs := newAILocalEnv(t)
-	e.addUser("root", "k9w:admin")
+	e.addUser("root", "k9w:super-admin")
 	e.addUser("bob", "k9w:editor")
 	root := e.client()
 	root.enroll("root")
@@ -435,7 +435,7 @@ func TestAIAdminMetrics(t *testing.T) {
 	defer prom.Close()
 
 	e, dir, logs := newAILocalEnv(t)
-	e.addUser("root", "k9w:admin")
+	e.addUser("root", "k9w:super-admin")
 	e.addUser("bob", "k9w:editor")
 	root := e.client()
 	root.enroll("root")

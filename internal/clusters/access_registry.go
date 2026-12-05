@@ -365,7 +365,7 @@ func (r *Registry) updatePrimary(ctx context.Context, spec Spec) (AdminInfo, err
 	if err := r.freshLocked(ctx); err != nil {
 		return AdminInfo{}, err
 	}
-	if spec.KeepAdminRows && !sameAdminRows(r.accessOf(r.primary).entries, table) {
+	if spec.Delegated && !r.sameKeptRows(r.accessOf(r.primary).entries, table) {
 		return AdminInfo{}, ErrAdminRows
 	}
 	return r.setAccessLocked(ctx, DefaultID, table, nil)
@@ -413,4 +413,33 @@ func (r *Registry) ForgetGroup(ctx context.Context, group string) error {
 		}
 	}
 	return firstErr
+}
+
+// AddRow adds one row to the access table of cluster id. delegated: the caller
+// is a k9w cluster admin, who may add only a Delegable row (ErrAdminRows).
+func (r *Registry) AddRow(ctx context.Context, id string, row AccessEntry, delegated bool) (AdminInfo, error) {
+	if r.store == nil && id != DefaultID && id != "" {
+		return AdminInfo{}, ErrNoStore
+	}
+	if row.Namespaces == nil {
+		row.Namespaces = []string{}
+	}
+	r.wmu.Lock()
+	defer r.wmu.Unlock()
+	if err := r.freshLocked(ctx); err != nil {
+		return AdminInfo{}, err
+	}
+	e := r.lookup(id)
+	if e == nil {
+		return AdminInfo{}, ErrUnknown
+	}
+	cur := r.accessOf(e).entries
+	next, err := CleanAccess(append(cloneAccess(cur), row), r.groupSource().Allowed())
+	if err != nil {
+		return AdminInfo{}, err
+	}
+	if delegated && (!Delegable(row, r.Excluded) || !r.sameKeptRows(cur, next)) {
+		return AdminInfo{}, ErrAdminRows
+	}
+	return r.setAccessLocked(ctx, e.id, next, nil)
 }

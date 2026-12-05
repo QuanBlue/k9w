@@ -185,7 +185,7 @@ describe("settings edits", () => {
   const all = [
     set({}),
     set({ key: "session-idle-timeout", group: "sessions", kind: "duration", value: "30m0s", source: "default" }),
-    set({ key: "groups", group: "access", kind: "list", value: "k9w:admin,k9w:viewer" }),
+    set({ key: "groups", group: "access", kind: "list", value: "k9w:super-admin,k9w:viewer" }),
     set({ key: "listen", group: "network", kind: "string", value: ":8080", source: "flag", confirm: true }),
   ];
 
@@ -197,10 +197,10 @@ describe("settings edits", () => {
   });
 
   it("is not a change when the text normalizes to the current value", () => {
-    let e = withEdit({}, all[2]!, "k9w:admin, k9w:viewer,");
+    let e = withEdit({}, all[2]!, "k9w:super-admin, k9w:viewer,");
     expect(changes(all, e)).toEqual([]);
-    e = withEdit(e, all[2]!, "k9w:admin, k9w:viewer, dev");
-    expect(changes(all, e)).toEqual([{ key: "groups", kind: "list", from: "k9w:admin,k9w:viewer", to: "k9w:admin,k9w:viewer,dev", confirm: false }]);
+    e = withEdit(e, all[2]!, "k9w:super-admin, k9w:viewer, dev");
+    expect(changes(all, e)).toEqual([{ key: "groups", kind: "list", from: "k9w:super-admin,k9w:viewer", to: "k9w:super-admin,k9w:viewer,dev", confirm: false }]);
   });
 
   it("lists changes in the order of the settings, with the body to send", () => {
@@ -260,7 +260,7 @@ describe("settings edits", () => {
   it("explains the server's refusals", () => {
     const err = (code: string, message: string) => new ApiError(409, code, message);
     expect(settingsErrorText(err("groups_in_use", "group k9w:ops is still used by: alice, bob"))).toContain("alice, bob");
-    expect(settingsErrorText(err("groups_admin", "must contain k9w:admin"))).toContain("k9w:admin");
+    expect(settingsErrorText(err("groups_admin", "must contain k9w:super-admin"))).toContain("k9w:super-admin");
     expect(settingsErrorText(new ApiError(400, "invalid_setting", "--session-idle-timeout: bad"))).toContain("--session-idle-timeout");
     expect(settingsErrorText(new ApiError(400, "cluster_unreachable", "timeout"))).toContain("timeout");
     expect(settingsErrorText(new ApiError(400, "nothing_to_change", "x"))).toContain("nothing to change");

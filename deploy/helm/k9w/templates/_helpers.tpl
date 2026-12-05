@@ -132,6 +132,9 @@ root). Fails with a clear message on bad input.
 {{- if or (hasPrefix "system:" (lower .)) (hasPrefix "kubeadm:" (lower .)) -}}
 {{- fail (printf "auth.groups: %q is reserved by Kubernetes" .) -}}
 {{- end -}}
+{{- if eq . "k9w:cluster-admin" -}}
+{{- fail "auth.groups: k9w:cluster-admin is reserved: give the role cluster-admin in a cluster's access table instead" -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 
@@ -176,7 +179,7 @@ has the whole audit log, which is their stdout and the webhook.
 {{- end -}}
 {{- end -}}
 
-{{/* Namespaces only k9w:admin may reach through k9w: the release namespace and protectedNamespaces. */}}
+{{/* Namespaces only k9w:super-admin may reach through k9w: the release namespace and protectedNamespaces. */}}
 {{- define "k9w.protectedNamespaces" -}}
 {{- concat (list .Release.Namespace) .Values.protectedNamespaces | uniq | join "," -}}
 {{- end -}}

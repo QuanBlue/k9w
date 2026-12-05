@@ -41,6 +41,8 @@ export interface TopCount {
 }
 
 export interface StatsView {
+  /** Set for a k9w cluster admin: the numbers are counted from the audit events of these clusters only. */
+  clusters?: string[];
   range: Range;
   step: "hour" | "day";
   from: number;

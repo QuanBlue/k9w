@@ -113,7 +113,7 @@ type Options struct {
 	// never.
 	Paused func() bool
 	// AdminWarnings returns problems of k9w itself (a failed scheduled
-	// backup) that the header diagnostic shows to members of k9w:admin, as
+	// backup) that the header diagnostic shows to members of k9w:super-admin, as
 	// the section "k9w" of /api/diag. Nil: none.
 	AdminWarnings func() []diag.Finding
 	// AuthHandler serves /api/auth/. It does its own Origin and CSRF checks
@@ -343,10 +343,10 @@ func New(o Options) (*Server, error) {
 		wsh.RecheckOpen = checkSocket(o.WSRecheckOpen)
 	}
 
-	if s.protect.Enabled() {
-		wsh.Protect = s.wsProtect
-		o.Hub.SetHidden(s.protect.Hidden)
-	}
+	// Always: a k9w cluster admin is kept out of kube-system whether namespaces
+	// are protected or not (protect.ScopedAdmin).
+	wsh.Protect = s.wsProtect
+	o.Hub.SetHidden(s.protect.Hidden)
 	s.ws = wsh
 
 	mux := http.NewServeMux()

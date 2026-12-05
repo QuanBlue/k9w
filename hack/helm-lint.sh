@@ -526,7 +526,7 @@ bad unknown-key "additional properties" "${url[@]}" --set foo=bar
 bad ingress-no-tls "TLS is required" "${url[@]}" --set ingress.enabled=true
 bad ingress-http "must be https" --set externalURL=http://localhost:8080 --set ingress.enabled=true --set ingress.tls.secretName=x
 bad route-no-parent "parentRefs" "${url[@]}" --set httpRoute.enabled=true
-bad ai-config-no-providers "ai.config needs providers" "${url[@]}" --set ai.enabled=true --set 'ai.config.allowedGroups={k9w:admin}'
+bad ai-config-no-providers "ai.config needs providers" "${url[@]}" --set ai.enabled=true --set 'ai.config.allowedGroups={k9w:super-admin}'
 bad ai-unknown-key "additional properties" "${url[@]}" --set ai.apiKey=x
 bad ai-bad-secret-name "existingSecret" "${url[@]}" --set ai.existingSecret=Bad_Name
 bad ai-bad-group "allowedGroups" "${url[@]}" --set 'ai.config.allowedGroups={editor}'

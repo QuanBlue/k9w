@@ -52,7 +52,7 @@ hack/e2e/run.sh local                      # one mode, binary already built
 3. for each mode starts the server on `127.0.0.1:$E2E_PORT`, prints its RSS
    idle and after the run, runs the project and stops the server it started;
 4. for the local modes, creates `e2e-viewer` (`k9w:viewer`) and `e2e-admin`
-   (`k9w:admin`) and `e2e-scoped` (`k9w:viewer`, for the access-table test of `local-write`: it edits the primary cluster's table, applies the namespace bindings of the generated manifest and restores both at the end) with random `e2e-…` passwords in a temp users file, removed on
+   (`k9w:super-admin`) and `e2e-scoped` (`k9w:viewer`, for the access-table test of `local-write`: it edits the primary cluster's table, applies the namespace bindings of the generated manifest and restores both at the end) with random `e2e-…` passwords in a temp users file, removed on
    exit;
 5. before the modes, applies `fixtures-volumes.yaml` (namespace `k9w-e2e-vol`: a `local` volume and a `hostPath` volume, each bound to a claim that a running pod mounts, a third volume without a claim, and a ServiceAccount with the minimal stats role) and waits until the volumes are bound (or available) and the kubelet reports statistics for the mounted claim; `dev-noexec` runs with `--volume-stats` and a `kubectl create token` of that account, and its spec checks that the local claim shows a size and a percentage and the other two volumes `n/a`;
 6. fails a mode whose server output (logs and audit lines) contains any of
@@ -60,7 +60,7 @@ hack/e2e/run.sh local                      # one mode, binary already built
 
 `dev-write` and `local-write` also cover the node, rollout, image and CronJob actions, on the workloads of namespace `k9w-e2e-ops` (they run no pods). They cordon the node of the test cluster and uncordon it again, also when a test fails, and they never drain it: only a dry run, and a drain that the fixture pods without a controller are sure to block.
 
-Env: `E2E_KUBECONFIG` (default `$KUBECONFIG`, then `~/.kube/config`), `E2E_SECOND_KUBECONFIG` (optional: a second kind cluster for the multi-cluster flow of the local mode, since the primary cluster cannot be added under an alias; without it only the refusal is checked),
+Env: `E2E_KUBECONFIG` (default `$KUBECONFIG`, then `~/.kube/config`), `E2E_SECOND_KUBECONFIG` (optional: a second kind cluster for the multi-cluster flow of the local mode, since the primary cluster cannot be added under an alias, and the cluster the k9w cluster admin test of `local` gives to its cluster admin (the primary one without it); without it only the refusal is checked),
 `E2E_PORT` (8080), `E2E_BIN` (`bin/k9w`), `E2E_SHOTS` (screenshot directory,
 `/tmp`; files are `i-k9w-<name>.png`, and `x-k9w-<name>.png` for the write
 actions), `E2E_PATH` (serve under a base path,

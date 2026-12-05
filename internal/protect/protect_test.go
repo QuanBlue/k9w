@@ -12,7 +12,7 @@ import (
 
 var (
 	editor = kube.Identity{Username: "e", Groups: []string{"k9w:editor"}}
-	admin  = kube.Identity{Username: "a", Groups: []string{"k9w:admin"}}
+	admin  = kube.Identity{Username: "a", Groups: []string{"k9w:super-admin"}}
 	pods   = kube.GVR{Version: "v1", Resource: "pods"}
 	nsGVR  = kube.GVR{Version: "v1", Resource: "namespaces"}
 	crb    = kube.GVR{Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "clusterrolebindings"}

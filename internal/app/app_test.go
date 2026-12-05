@@ -634,7 +634,7 @@ func TestRateLimit(t *testing.T) {
 
 func TestExecStepUp(t *testing.T) {
 	e := newEnv(t, "--feature-exec")
-	e.addUser("bob", "k9w:admin")
+	e.addUser("bob", "k9w:super-admin")
 	secret, recovery := e.client().enroll("bob")
 
 	// A recovery-code login has no step-up.
@@ -723,7 +723,7 @@ func TestExecStepUp(t *testing.T) {
 
 func TestExecFeatureDisabled(t *testing.T) {
 	e := newEnv(t)
-	e.addUser("bob", "k9w:admin")
+	e.addUser("bob", "k9w:super-admin")
 	c := e.client()
 	c.enroll("bob")
 	ws := c.mustDial()
@@ -842,7 +842,7 @@ func TestIdentityCheckedTwice(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := NewAuth(nil, f, nil)
-	if _, err := a.identity(auth.Session{Username: "alice", Groups: []string{"k9w:admin"}}); err == nil {
+	if _, err := a.identity(auth.Session{Username: "alice", Groups: []string{"k9w:super-admin"}}); err == nil {
 		t.Fatal("group outside the factory allowlist accepted")
 	}
 	if _, err := a.identity(auth.Session{Username: "system:admin"}); err == nil {
@@ -991,7 +991,7 @@ func TestBasePathLogin(t *testing.T) {
 // recovery-code login is none, and RBAC errors pass through.
 func TestWriteStepUp(t *testing.T) {
 	e := newEnv(t, "--read-only=false", "--feature-secret-reveal")
-	e.addUser("bob", "k9w:admin")
+	e.addUser("bob", "k9w:super-admin")
 	c := e.client()
 	secret, recovery := c.enroll("bob")
 	put := func() resp {
@@ -1053,7 +1053,7 @@ func TestWriteStepUp(t *testing.T) {
 
 func TestWriteFeatureDisabledLocal(t *testing.T) {
 	e := newEnv(t)
-	e.addUser("bob", "k9w:admin")
+	e.addUser("bob", "k9w:super-admin")
 	c := e.client()
 	c.enroll("bob")
 	n := len(e.kube.requests())

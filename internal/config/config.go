@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/QuanBlue/k9w/internal/netguard"
+	"github.com/QuanBlue/k9w/internal/roles"
 )
 
 // DevListenHost is the only host dev mode may bind.
@@ -77,7 +78,7 @@ const (
 )
 
 // DefaultGroups is the default impersonation group allowlist.
-var DefaultGroups = []string{"k9w:viewer", "k9w:editor", "k9w:admin", "k9w:app-admin"}
+var DefaultGroups = []string{"k9w:viewer", "k9w:editor", roles.SuperAdmin}
 
 // Config is the validated server configuration.
 type Config struct {
@@ -122,7 +123,7 @@ type Config struct {
 
 	// TrustedProxies are the CIDRs whose X-Forwarded-For is believed.
 	TrustedProxies []netip.Prefix
-	// ProtectedNamespaces are namespaces only k9w:admin may reach through
+	// ProtectedNamespaces are namespaces only k9w:super-admin may reach through
 	// k9w (reads, writes, logs, exec, Helm). In-cluster the default is k9w's
 	// own namespace; in dev and local mode it is empty.
 	ProtectedNamespaces []string
@@ -880,7 +881,9 @@ func CheckTrustedProxies(ps []netip.Prefix) error {
 }
 
 // ParseGroups parses the group allowlist. Reserved system: groups are
-// refused; the impersonation code checks again at request time.
+// refused; the impersonation code checks again at request time. The names of
+// older releases are migrated (k9w:admin is k9w:super-admin, k9w:app-admin is
+// dropped: see internal/roles).
 func ParseGroups(s string) ([]string, error) {
 	var out []string
 	seen := map[string]bool{}
@@ -895,6 +898,9 @@ func ParseGroups(s string) ([]string, error) {
 		if strings.HasPrefix(g, "k9w:ns:") {
 			return nil, fmt.Errorf("group %q: the prefix \"k9w:ns:\" is reserved for the per-namespace roles of a cluster's access table", g)
 		}
+		if g == roles.ClusterAdmin {
+			return nil, fmt.Errorf("group %q is reserved: k9w impersonates it for the cluster admins of an access table", g)
+		}
 		for _, r := range g {
 			if r <= ' ' || r == 0x7f {
 				return nil, fmt.Errorf("group %q contains a space or control character", g)
@@ -905,6 +911,7 @@ func ParseGroups(s string) ([]string, error) {
 			out = append(out, g)
 		}
 	}
+	out, _ = roles.MigrateGroups(out)
 	if len(out) == 0 {
 		return nil, errors.New("empty")
 	}

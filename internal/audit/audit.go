@@ -101,7 +101,7 @@ var (
 	SettingsConfirm  = Action{"settings_confirm"}
 	SettingsRollback = Action{"settings_rollback"}
 	// ProtectedNamespaceDenied is a request refused because it targets a
-	// protected namespace and the user is not in k9w:admin. IntegrityMigrated
+	// protected namespace and the user is not in k9w:super-admin. IntegrityMigrated
 	// is the one-time signing of stored records that had no MAC;
 	// IntegrityViolation is a stored record whose MAC does not verify (Name is
 	// the record, Resource the store).
@@ -165,11 +165,11 @@ var (
 	// AIMetricsRaw is a raw PromQL query the assistant was asked to send to the
 	// Prometheus (Resource "ai/metrics", Detail "via=ai promql=<the query, cut>").
 	// Raw PromQL is not subject to Kubernetes RBAC, so every attempt is logged;
-	// Outcome is denied when the person is not in k9w:admin.
+	// Outcome is denied when the person is not in k9w:super-admin.
 	AIMetricsRaw = Action{"ai_metrics_raw"}
 	// AIPolicyRefused is a proposal of the assistant that k9w's own policy
 	// refused before any card was shown (RBAC, credentials, nodes, admission
-	// webhooks, privileged pod shapes; also for k9w:admin). Resource is the
+	// webhooks, privileged pod shapes; also for k9w:super-admin). Resource is the
 	// resource type, Namespace and Name the target, Detail "via=ai
 	// action=apply reason=<the reason>"; the object body is never logged.
 	AIPolicyRefused = Action{"ai_policy_refused"}
@@ -228,6 +228,19 @@ func Actions() []string {
 		out[i] = a.String()
 	}
 	return out
+}
+
+// ActionOf is the action of a name read back from the log.
+func ActionOf(name string) Action { return Action{name} }
+
+// OutcomeOf is the outcome of a name read back from the log.
+func OutcomeOf(name string) Outcome {
+	for _, o := range []Outcome{Success, Failure, Denied} {
+		if o.name == name {
+			return o
+		}
+	}
+	return Unknown
 }
 
 // Outcome is the result of an action.

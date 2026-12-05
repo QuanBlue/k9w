@@ -74,7 +74,7 @@ func TestTamperedUserIsDisabled(t *testing.T) {
 	if err := s.Create(ctx, User{Username: "eve", PasswordHash: "h", Groups: []string{"k9w:viewer"}}); err != nil {
 		t.Fatal(err)
 	}
-	edit(t, b, "eve", func(m map[string]any) { m["groups"] = []any{"k9w:admin"} })
+	edit(t, b, "eve", func(m map[string]any) { m["groups"] = []any{"k9w:super-admin"} })
 
 	u, err := s.Get(ctx, "eve")
 	if err != nil {
@@ -114,7 +114,7 @@ func TestUnsignedRecordIsTamperedAfterMigration(t *testing.T) {
 	var bad []string
 	s := signedStore(t, b, false, &bad)
 	// An attacker writes a record by hand, with no MAC.
-	raw, _ := json.Marshal(User{Username: "mallory", PasswordHash: "h", Groups: []string{"k9w:admin"}})
+	raw, _ := json.Marshal(User{Username: "mallory", PasswordHash: "h", Groups: []string{"k9w:super-admin"}})
 	snap, _ := b.Load(ctx)
 	if err := b.Save(ctx, snap, map[string][]byte{"mallory": raw}); err != nil {
 		t.Fatal(err)

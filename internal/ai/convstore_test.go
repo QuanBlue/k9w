@@ -510,8 +510,8 @@ func TestOwnerOnlyAndAdminSeesCountsOnly(t *testing.T) {
 	a.script(stepText("secret answer"))
 	conv := convOf(a.ask(idAlice, "", "private question"))
 	a.flush()
-	admin := kube.Identity{Username: "root", Groups: []string{"k9w:admin"}}
-	for _, id := range []kube.Identity{admin, idBob, {Username: "alice", Groups: []string{"k9w:admin"}}} {
+	admin := kube.Identity{Username: "root", Groups: []string{"k9w:super-admin"}}
+	for _, id := range []kube.Identity{admin, idBob, {Username: "alice", Groups: []string{"k9w:super-admin"}}} {
 		if _, ok := a.svc.Conversation(id, conv); ok {
 			t.Fatalf("%+v read alice's conversation", id)
 		}

@@ -76,7 +76,7 @@ describe("guard in the document", () => {
     await st.reload();
     expect(st.form().guard).toBe("strict");
     st.edit((f) => editProvider(f, 0, {}));
-    st.edit((f) => ({ ...f, allowedGroups: ["k9w:admin"] }));
+    st.edit((f) => ({ ...f, allowedGroups: ["k9w:super-admin"] }));
     await st.save();
     expect(sent).toMatchObject({ guard: "strict" });
   });

@@ -14,6 +14,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/QuanBlue/k9w/internal/roles"
+
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
@@ -92,25 +94,23 @@ func CheckInstallName(name string) error {
 	return nil
 }
 
-// Groups of k9w accounts with a fixed meaning.
+// Groups of k9w accounts with a fixed meaning (see internal/roles).
 const (
-	// AdminGroup administers k9w (accounts, settings, clusters, backups). On a
-	// cluster it has what the cluster's access table gives the group k9w:admin:
-	// admin on all namespaces unless the table says otherwise (see
-	// internal/clusters), so an administrator can lower it per cluster.
-	AdminGroup = "k9w:admin"
-	// AppAdminGroup administers k9w and nothing more: its members' rights on a
-	// cluster come from the access table like everyone else's.
-	AppAdminGroup = "k9w:app-admin"
+	// AdminGroup is k9w:super-admin: it administers k9w (accounts, settings,
+	// clusters, backups). On a cluster it has what the cluster's access table
+	// gives the group: admin on all namespaces unless the table says otherwise
+	// (see internal/clusters), so a super-admin can lower it per cluster.
+	AdminGroup = roles.SuperAdmin
+	// ClusterAdminGroup is impersonated for the k9w cluster admin of a cluster
+	// (the access-table role "cluster-admin"); never an account group.
+	ClusterAdminGroup = roles.ClusterAdmin
 )
 
-// IsAppAdmin reports whether an account with these (own) groups administers k9w.
-func IsAppAdmin(groups []string) bool {
-	return slices.Contains(groups, AdminGroup) || slices.Contains(groups, AppAdminGroup)
-}
+// IsSuperAdmin reports whether an account with these (own) groups is a super-admin.
+func IsSuperAdmin(groups []string) bool { return roles.IsSuperAdmin(groups) }
 
 // DefaultGroups is the default group allowlist.
-var DefaultGroups = []string{"k9w:viewer", "k9w:editor", "k9w:admin", "k9w:app-admin"}
+var DefaultGroups = []string{"k9w:viewer", "k9w:editor", AdminGroup}
 
 // DefaultClientCacheSize bounds the per-identity client cache.
 const DefaultClientCacheSize = 128
@@ -577,7 +577,7 @@ func (c *clientCache) len() int {
 
 // RoleGroups are the groups of the cluster-wide roles of a cluster's access
 // table.
-var RoleGroups = []string{"k9w:viewer", "k9w:editor", "k9w:admin"}
+var RoleGroups = []string{"k9w:viewer", "k9w:editor", "k9w:admin", ClusterAdminGroup}
 
 // NSGroupPrefix starts the name of a group that holds a role in one namespace:
 // k9w:ns:<namespace>:<role>. Account groups can never start with it (the group

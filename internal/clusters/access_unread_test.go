@@ -41,7 +41,7 @@ func (f *flakyBackend) heal() {
 var (
 	unreadViewer = kube.Identity{Username: "al", Groups: []string{"k9w:viewer"}}
 	unreadEditor = kube.Identity{Username: "ed", Groups: []string{"k9w:editor"}}
-	unreadAdmin  = kube.Identity{Username: "root", Groups: []string{"k9w:admin"}}
+	unreadAdmin  = kube.Identity{Username: "root", Groups: []string{"k9w:super-admin"}}
 )
 
 // restrictedBackend is a store whose primary table an administrator narrowed to
@@ -160,7 +160,7 @@ func TestPrimaryTableKeptWhenARereadFails(t *testing.T) {
 }
 
 // With no saved table and a read that worked, the table of the migration is
-// saved: viewers and editors wait for their namespaces (assess-1 D3), k9w:admin
+// saved: viewers and editors wait for their namespaces (assess-1 D3), k9w:super-admin
 // keeps admin on all namespaces (D4).
 func TestPrimaryTableAbsentUsesTheMigration(t *testing.T) {
 	r, _ := newRegistry(t, store.NewMemoryBackend(), Options{Groups: StaticGroups(allowlist)})
@@ -174,6 +174,6 @@ func TestPrimaryTableAbsentUsesTheMigration(t *testing.T) {
 		t.Fatalf("a viewer got namespaces nobody assigned: %v", err)
 	}
 	if res, err := r.Resolve(kube.Identity{Username: "root", Groups: []string{AdminGroup}}); err != nil || res.Grant.Role != RoleAdmin || !res.Grant.All {
-		t.Fatalf("k9w:admin lost its access: %+v %v", res.Grant, err)
+		t.Fatalf("k9w:super-admin lost its access: %+v %v", res.Grant, err)
 	}
 }

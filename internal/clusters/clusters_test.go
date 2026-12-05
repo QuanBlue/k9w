@@ -307,7 +307,7 @@ func TestRegistryAddUpdateRemove(t *testing.T) {
 	b := store.NewMemoryBackend()
 	tick := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	r, _ := newRegistry(t, b, Options{
-		Groups: StaticGroups{"k9w:viewer", "k9w:ops", "k9w:admin"},
+		Groups: StaticGroups{"k9w:viewer", "k9w:ops", "k9w:super-admin"},
 		Now:    func() time.Time { tick = tick.Add(time.Minute); return tick },
 	})
 	ctx := context.Background()
@@ -351,7 +351,7 @@ func TestRegistryAddUpdateRemove(t *testing.T) {
 	// The last request for namespaces: the health check may be reading nodes meanwhile.
 	last := ""
 	for _, q := range remote.requests() {
-		if strings.Contains(q, "/api/v1/namespaces") {
+		if strings.Contains(q, "/api/v1/namespaces") && !strings.Contains(q, "/api/v1/namespaces/") {
 			last = q
 		}
 	}
@@ -433,7 +433,7 @@ func TestRegistryAddUpdateRemove(t *testing.T) {
 
 func TestVisibility(t *testing.T) {
 	remote := newFakeAPI(t, true)
-	r, _ := newRegistry(t, store.NewMemoryBackend(), Options{Groups: StaticGroups{"k9w:viewer", "k9w:editor", "k9w:admin", "k9w:ops"}, Test: func(context.Context, Credentials) TestResult { return TestResult{OK: true} }})
+	r, _ := newRegistry(t, store.NewMemoryBackend(), Options{Groups: StaticGroups{"k9w:viewer", "k9w:editor", "k9w:super-admin", "k9w:ops"}, Test: func(context.Context, Credentials) TestResult { return TestResult{OK: true} }})
 	ctx := context.Background()
 	ops, none := []string{"k9w:ops"}, []string{}
 	// An empty or missing allowedGroups is not "everyone": it is administrators only.
@@ -464,7 +464,7 @@ func TestVisibility(t *testing.T) {
 	if got := ids(nil); got != "" {
 		t.Fatalf("a user without groups sees %s", got)
 	}
-	if got := ids([]string{"k9w:admin"}); got != "default,empty,ops-only,unset,viewers" {
+	if got := ids([]string{"k9w:super-admin"}); got != "default,empty,ops-only,unset,viewers" {
 		t.Fatalf("admin sees %s", got)
 	}
 	viewer := kube.Identity{Username: "v", Groups: []string{"k9w:viewer"}}

@@ -102,7 +102,7 @@ func (c *client) exportBackup(conv bool) resp {
 // ones are deleted.
 func TestBackupExportConversationsChoice(t *testing.T) {
 	e, _ := newBackupEnv(t, 0)
-	e.addUser("root", "k9w:admin")
+	e.addUser("root", "k9w:super-admin")
 	root := e.client()
 	root.enroll("root")
 	root.stepUp()
@@ -179,7 +179,7 @@ func countUsers(t *testing.T, b store.Backend) []string {
 
 func TestBackupAPIAccess(t *testing.T) {
 	e, _ := newBackupEnv(t, 0)
-	e.addUser("root", "k9w:admin")
+	e.addUser("root", "k9w:super-admin")
 	e.addUser("bob", "k9w:editor")
 	root := e.client()
 	root.enroll("root")
@@ -222,7 +222,7 @@ func TestBackupAPIAccess(t *testing.T) {
 
 func TestBackupExportImportRestore(t *testing.T) {
 	e, benv := newBackupEnv(t, 0)
-	e.addUser("root", "k9w:admin")
+	e.addUser("root", "k9w:super-admin")
 	root := e.client()
 	root.enroll("root")
 	root.stepUp()
@@ -343,7 +343,7 @@ func TestBackupExportImportRestore(t *testing.T) {
 
 func TestBackupPreviewExpiresAndIsCancelled(t *testing.T) {
 	e, _ := newBackupEnv(t, 0)
-	e.addUser("root", "k9w:admin")
+	e.addUser("root", "k9w:super-admin")
 	root := e.client()
 	root.enroll("root")
 	root.stepUp()
@@ -392,7 +392,7 @@ func (c *churning) Load(ctx context.Context) (store.Snapshot, error) {
 func TestBackupExportStateChangingIs429(t *testing.T) {
 	e, benv := newBackupEnv(t, 0)
 	benv.Backends[backup.PartAI] = &churning{MemoryBackend: store.NewMemoryBackend()}
-	e.addUser("root", "k9w:admin")
+	e.addUser("root", "k9w:super-admin")
 	root := e.client()
 	root.enroll("root")
 	root.stepUp()
@@ -408,8 +408,8 @@ func TestBackupExportStateChangingIs429(t *testing.T) {
 // not spend their uploads of the minute.
 func TestBackupOnePreviewPerProcess(t *testing.T) {
 	e, _ := newBackupEnv(t, 0)
-	e.addUser("root", "k9w:admin")
-	e.addUser("ann", "k9w:admin")
+	e.addUser("root", "k9w:super-admin")
+	e.addUser("ann", "k9w:super-admin")
 	root := e.client()
 	root.enroll("root")
 	root.stepUp()
@@ -440,7 +440,7 @@ func TestBackupOnePreviewPerProcess(t *testing.T) {
 
 func TestBackupUploadLimit(t *testing.T) {
 	e, _ := newBackupEnv(t, 2048)
-	e.addUser("root", "k9w:admin")
+	e.addUser("root", "k9w:super-admin")
 	root := e.client()
 	root.enroll("root")
 	root.stepUp()
@@ -463,7 +463,7 @@ func TestBackupUploadLimit(t *testing.T) {
 // body_too_large). A fresh state, as in the e2e suite, exports a few KiB.
 func TestBackupUploadAboveOneMiB(t *testing.T) {
 	e, benv := newBackupEnv(t, 0)
-	e.addUser("root", "k9w:admin")
+	e.addUser("root", "k9w:super-admin")
 	root := e.client()
 	root.enroll("root")
 	root.stepUp()

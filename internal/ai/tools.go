@@ -102,7 +102,7 @@ func ToolDefsWith(helmValues bool) []ToolDef { return ToolDefsFor(helmValues, fa
 
 // ToolDefsFor is ToolDefsWith with query_metrics, offered only when metrics is
 // true (a Prometheus is configured); with rawPromQL the tool also takes raw
-// PromQL, which the server still refuses to anyone but k9w:admin. The tool
+// PromQL, which the server still refuses to anyone but k9w:super-admin. The tool
 // sits after the read tools and before ask_user.
 func ToolDefsFor(helmValues, metrics, rawPromQL bool) []ToolDef {
 	all := allToolDefs()

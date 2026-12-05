@@ -200,7 +200,7 @@ func TestAIRoutes(t *testing.T) {
 func TestAIDisabledAnswers(t *testing.T) {
 	// No assistant at all, and an assistant this account may not use.
 	off := newWriteEnv(t, false, &writeAuth{stepUp: true})
-	notAllowed := newAIEnv(t, newTestService(t, testAIConfig(t, "k9w:admin"), nil), &writeAuth{stepUp: true}, nil)
+	notAllowed := newAIEnv(t, newTestService(t, testAIConfig(t, "k9w:super-admin"), nil), &writeAuth{stepUp: true}, nil)
 	for name, e := range map[string]*writeEnv{"off": off, "not allowed": notAllowed} {
 		// Every route answers the same, whoever asks and whatever the path.
 		for _, tt := range []struct{ method, path string }{
@@ -385,7 +385,7 @@ func TestProposalExecuted(t *testing.T) {
 				t.Fatalf("finish %q, want %s", fp.finished, tt.outcome)
 			}
 			evs := e.rec.Events()
-			if len(evs) != 1 || evs[0].Detail != "via=ai proposal=0123456789ab" {
+			if len(evs) != 1 || evs[0].Detail != "via=ai proposal=0123456789ab cluster=default" {
 				t.Fatalf("audit %+v", evs)
 			}
 			if tt.auditLine != "" {
@@ -477,7 +477,7 @@ func TestProposalMismatchWritesNothing(t *testing.T) {
 				t.Fatalf("finish called for a refused request: %q", fp.finished)
 			}
 			evs := e.rec.Events()
-			if len(evs) != 1 || evs[0].Outcome != audit.Denied || evs[0].Detail != "via=ai proposal=0123456789ab" {
+			if len(evs) != 1 || evs[0].Outcome != audit.Denied || evs[0].Detail != "via=ai proposal=0123456789ab cluster=default" {
 				t.Fatalf("audit %+v", evs)
 			}
 		})
@@ -557,7 +557,7 @@ func TestWriteWithoutProposalHeaderIgnoresAssistant(t *testing.T) {
 	if len(fp.begun()) != 0 {
 		t.Fatal("a request without the header consumed a proposal")
 	}
-	if evs := e.rec.Events(); len(evs) != 1 || evs[0].Detail != "" {
+	if evs := e.rec.Events(); len(evs) != 1 || evs[0].Detail != "cluster=default" {
 		t.Fatalf("audit %+v", evs)
 	}
 }

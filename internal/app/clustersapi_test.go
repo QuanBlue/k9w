@@ -23,7 +23,7 @@ func addBody(id, server, extra string) string {
 
 func TestClustersAdminAPI(t *testing.T) {
 	e := newEnv(t)
-	e.addUser("root", "k9w:admin")
+	e.addUser("root", "k9w:super-admin")
 	e.addUser("bob", "k9w:editor")
 	e.addUser("eve", "k9w:viewer")
 	root := e.client()

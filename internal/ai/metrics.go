@@ -10,7 +10,7 @@ package ai
 // and builds the PromQL itself. Before every call it asks the Kubernetes API
 // server, as the person, whether they may list the pods (or nodes) the
 // template is about; that answer includes the protected-namespace rule. Raw
-// PromQL exists only when an admin switched it on, only for k9w:admin, and is
+// PromQL exists only when an admin switched it on, only for k9w:super-admin, and is
 // audited.
 
 import (
@@ -335,7 +335,7 @@ type MetricsSource struct {
 	client *promClient
 	// Raw is true when the configuration allows raw PromQL.
 	Raw bool
-	// Admin is true when the person is a member of k9w:admin (or the dev
+	// Admin is true when the person is a member of k9w:super-admin (or the dev
 	// identity): the only ones who may use raw PromQL.
 	Admin bool
 	// OnRaw (may be nil) is told about every raw PromQL attempt: the query
@@ -410,7 +410,7 @@ func (t *Toolbox) queryMetrics(ctx context.Context, a args) outcome {
 			if m.OnRaw != nil {
 				m.OnRaw(q, true)
 			}
-			return fail("forbidden", "raw PromQL is only for members of k9w:admin; use a template")
+			return fail("forbidden", "raw PromQL is only for members of k9w:super-admin; use a template")
 		}
 		if m.OnRaw != nil {
 			m.OnRaw(q, false)

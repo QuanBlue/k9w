@@ -31,7 +31,7 @@ func mustAddr(s string) netip.Addr { return netip.MustParseAddr(s) }
 func adminEnv(t *testing.T) (e *env, root, bob *client) {
 	t.Helper()
 	e = newEnv(t)
-	e.addUser("root", "k9w:admin")
+	e.addUser("root", "k9w:super-admin")
 	e.addUser("bob", "k9w:editor")
 	root, bob = e.client(), e.client()
 	root.enroll("root")
@@ -44,7 +44,7 @@ func TestClusterTestsAndSavesAreRateLimited(t *testing.T) {
 	envClusterLimit = 0 // the default: 5 a minute
 	defer func() { envClusterLimit = old }()
 	e, root, bob := adminEnv(t)
-	e.addUser("root2", "k9w:admin")
+	e.addUser("root2", "k9w:super-admin")
 	root2 := e.client()
 	root2.enroll("root2")
 	remote := newFakeKube(t)
@@ -100,7 +100,7 @@ func TestClusterRBACManifestAPI(t *testing.T) {
 	if r.status != 200 || !strings.HasPrefix(r.header.Get("Content-Type"), "application/yaml") || r.header.Get("Cache-Control") != "no-store" {
 		t.Fatalf("%d %v", r.status, r.header)
 	}
-	for _, want := range []string{"kind: ClusterRole\n", "name: k9w-impersonator", "impersonate", `"k9w:viewer"`, `"k9w:admin"`, "k9w-remote", "kubectl -n k9w-system create token"} {
+	for _, want := range []string{"kind: ClusterRole\n", "name: k9w-impersonator", "impersonate", `"k9w:viewer"`, `"k9w:super-admin"`, "k9w-remote", "kubectl -n k9w-system create token"} {
 		if !strings.Contains(string(r.body), want) {
 			t.Errorf("the manifest lacks %q:\n%s", want, r.body)
 		}
@@ -314,8 +314,8 @@ func TestClusterAccessAPI(t *testing.T) {
 			t.Fatalf("%s: %d %s", id, r.status, r.body)
 		}
 		c := r.json()["cluster"].(map[string]any)
-		// The k9w:admin row (admin on all namespaces, not stored) is shown first.
-		if c["rbacStale"] != true || len(c["access"].([]any)) != 3 || c["access"].([]any)[0].(map[string]any)["name"] != "k9w:admin" {
+		// The k9w:super-admin row (admin on all namespaces, not stored) is shown first.
+		if c["rbacStale"] != true || len(c["access"].([]any)) != 3 || c["access"].([]any)[0].(map[string]any)["name"] != "k9w:super-admin" {
 			t.Fatalf("%s: %v", id, c)
 		}
 		// The manifest follows, and applying it is noted.
@@ -334,7 +334,7 @@ func TestClusterAccessAPI(t *testing.T) {
 
 	// Audited, with a summary and no secret.
 	log := e.audit.String()
-	if !strings.Contains(log, `"action":"cluster_access_update"`) || !strings.Contains(log, `"detail":"entries=3 roles=viewer:1,editor:1,admin:1 ns=2 group:k9w:admin=admin/all group:k9w:viewer=viewer/all user:bob=editor/team-a,team-b`) ||
+	if !strings.Contains(log, `"action":"cluster_access_update"`) || !strings.Contains(log, `"detail":"entries=3 roles=viewer:1,editor:1,admin:1 ns=2 group:k9w:super-admin=admin/all group:k9w:viewer=viewer/all user:bob=editor/team-a,team-b`) ||
 		!strings.Contains(log, `"action":"cluster_rbac_applied"`) {
 		t.Fatalf("not audited:\n%s", log)
 	}

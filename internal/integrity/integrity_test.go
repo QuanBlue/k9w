@@ -22,7 +22,7 @@ func TestSignVerify(t *testing.T) {
 	if err := Verify(key, "user/alice", r, mac); err != nil {
 		t.Fatal(err)
 	}
-	r2 := rec{"alice", []string{"k9w:viewer", "k9w:admin"}}
+	r2 := rec{"alice", []string{"k9w:viewer", "k9w:super-admin"}}
 	if err := Verify(key, "user/alice", r2, mac); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("changed record: %v", err)
 	}

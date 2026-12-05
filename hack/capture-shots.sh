@@ -119,7 +119,7 @@ EOF
   # Local accounts. Relative paths, so the admin console shows no directory of this machine.
   : >"$work/passwords"
   local u name groups pw g
-  for u in admin:k9w:admin demo-editor:k9w:editor demo-viewer:k9w:viewer demo-oncall:k9w:editor,k9w:viewer demo-auditor:k9w:viewer; do
+  for u in admin:k9w:super-admin demo-editor:k9w:editor demo-viewer:k9w:viewer demo-oncall:k9w:editor,k9w:viewer demo-auditor:k9w:viewer; do
     name="${u%%:*}" groups="${u#*:}"
     pw="demo-$(head -c 18 /dev/urandom | base64 | tr -d '/+=')"
     local args=()

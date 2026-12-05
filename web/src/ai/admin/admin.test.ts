@@ -61,7 +61,7 @@ const doc = (o: Partial<AIConfigDoc> = {}): AIConfigDoc => ({
       models: [{ id: "claude-opus-5-5", label: "Claude Opus 5.5", effort: "medium", maxTokens: 0 }],
     },
   ],
-  allowedGroups: ["k9w:editor", "k9w:admin"],
+  allowedGroups: ["k9w:editor", "k9w:super-admin"],
   limits: { requestsPerMinute: 0, tokensPerDay: 0, toolCallsPerTurn: 25 },
   ownKeyLimits: { requestsPerMinute: 0, tokensPerDay: 0 },
   groupLimits: { "k9w:viewer": { requestsPerMinute: 5, tokensPerDay: 200000 } },
@@ -77,7 +77,7 @@ const view = (o: Partial<AdminAIView> = {}): AdminAIView => ({
   config: doc(),
   keys: { claude: "web" },
   userKeys: { claude: 3 },
-  groups: ["k9w:admin", "k9w:editor", "k9w:viewer"],
+  groups: ["k9w:super-admin", "k9w:editor", "k9w:viewer"],
   usage: [{ user: "alice", requestsLastMinute: 1, tokensToday: 18230, ownKeyTokensToday: 0 }],
   usageSince: "2026-11-29T05:00:00Z",
   file: "/etc/k9w/ai.yaml",
@@ -86,7 +86,7 @@ const view = (o: Partial<AdminAIView> = {}): AdminAIView => ({
   ...o,
 });
 
-const GROUPS = ["k9w:admin", "k9w:editor", "k9w:viewer"];
+const GROUPS = ["k9w:super-admin", "k9w:editor", "k9w:viewer"];
 
 describe("form <-> document", () => {
   it("round-trips a document, 0 shown as empty", () => {
@@ -128,8 +128,8 @@ describe("form <-> document", () => {
     f = editRow(f, "userLimits", 1, { tokensPerDay: "100" });
     expect(toDoc(f).userLimits.bob).toEqual({ requestsPerMinute: 0, tokensPerDay: 100 });
     expect(toDoc(removeRow(f, "userLimits", 1)).userLimits).toEqual(doc().userLimits);
-    expect(toDoc(toggleGroup(f, "k9w:viewer", true)).allowedGroups).toEqual(["k9w:editor", "k9w:admin", "k9w:viewer"]);
-    expect(toDoc(toggleGroup(f, "k9w:admin", false)).allowedGroups).toEqual(["k9w:editor"]);
+    expect(toDoc(toggleGroup(f, "k9w:viewer", true)).allowedGroups).toEqual(["k9w:editor", "k9w:super-admin", "k9w:viewer"]);
+    expect(toDoc(toggleGroup(f, "k9w:super-admin", false)).allowedGroups).toEqual(["k9w:editor"]);
   });
   it("stops at the limits of the document", () => {
     let f = fromDoc(null);
@@ -240,7 +240,7 @@ describe("validation mirrors the server", () => {
     expect(rowNameProblem(ok, "userLimits", "alice", GROUPS)).toMatch(/has a row/);
     expect(rowNameProblem(ok, "userLimits", "", GROUPS)).toBe("enter a name");
     expect(rowNameProblem(ok, "userLimits", "Bob", GROUPS)).toMatch(/only a-z/);
-    expect(freeGroups(ok, GROUPS)).toEqual(["k9w:admin", "k9w:editor"]);
+    expect(freeGroups(ok, GROUPS)).toEqual(["k9w:super-admin", "k9w:editor"]);
   });
   it("counts like the form says", () => {
     expect([parseCount(""), parseCount(" 12 "), parseCount("0"), parseCount("-1"), parseCount("1.5"), parseCount("9".repeat(16))]).toEqual([0, 12, 0, null, null, null]);

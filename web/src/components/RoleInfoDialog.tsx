@@ -6,7 +6,7 @@ import { createSignal, For, onMount, Show, type JSX } from "solid-js";
 import { reachOf, reachText } from "../access";
 import type { AdminCluster, AdminGroup } from "../api";
 import { groupAccess, groupStatus } from "../groups";
-import { ACCESS_ROLES, BUILTIN_GROUPS, CAPABILITIES, groupInfo, isBuiltinGroup, SCOPE_RULE, SIGN_IN_RULE, WARNINGS } from "../roles";
+import { ACCESS_ROLES, CAPABILITIES, CLUSTER_ADMIN_INFO, COLUMNS, groupInfo, isBuiltinGroup, SCOPE_RULE, SIGN_IN_RULE, WARNINGS } from "../roles";
 import { Modal } from "./Dialogs";
 import { Hints } from "./MenuBox";
 
@@ -143,7 +143,7 @@ export function RoleInfoDialog(props: {
                 <For each={ACCESS_ROLES}>
                   {(r) => (
                     <tr>
-                      <th>{r.role}</th>
+                      <th>{r.role === "cluster-admin" ? "cluster-admin (k9w cluster admin)" : r.role}</th>
                       <td>{r.binds}</td>
                       <td>{r.can}</td>
                       <td>{r.givenBy}</td>
@@ -152,6 +152,20 @@ export function RoleInfoDialog(props: {
                 </For>
               </tbody>
             </table>
+            <h4>The k9w cluster admin</h4>
+            <p>{CLUSTER_ADMIN_INFO.summary}</p>
+            <p>
+              <i>In k9w:</i> {CLUSTER_ADMIN_INFO.inK9w}
+            </p>
+            <p>
+              <i>On the cluster:</i> {CLUSTER_ADMIN_INFO.onClusters}
+            </p>
+            <ul aria-label="A k9w cluster admin cannot">
+              <For each={CLUSTER_ADMIN_INFO.cannot}>{(c) => <li>× {c}</li>}</For>
+            </ul>
+            <p>
+              <i>Give it to:</i> {CLUSTER_ADMIN_INFO.giveTo}
+            </p>
           </Show>
 
           <Show when={page() === 2}>
@@ -159,7 +173,7 @@ export function RoleInfoDialog(props: {
               <thead>
                 <tr>
                   <th>Capability</th>
-                  <For each={BUILTIN_GROUPS}>{(g) => <th>{g}</th>}</For>
+                  <For each={COLUMNS}>{(g) => <th>{g}</th>}</For>
                 </tr>
               </thead>
               <tbody>

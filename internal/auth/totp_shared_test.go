@@ -70,7 +70,7 @@ func together(send ...func() *httptest.ResponseRecorder) (accepted int, statuses
 // code is written with a compare-and-swap of the user record.
 func TestTOTPCodeIsAcceptedOnceAcrossReplicas(t *testing.T) {
 	r := twoProcesses(t)
-	secret := r.a.addUser("alice", []string{"k9w:admin"}, true)
+	secret := r.a.addUser("alice", []string{"k9w:super-admin"}, true)
 	if _, err := r.b.users.Get(context.Background(), "alice"); err != nil {
 		t.Fatal(err)
 	}

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/QuanBlue/k9w/internal/kube"
+	"github.com/QuanBlue/k9w/internal/roles"
 )
 
 // The access table of a cluster says which user or group may use it, with
@@ -24,11 +25,20 @@ import (
 //     migration makes viewers and editors such entries, and an administrator
 //     assigns their namespaces (assess-1 D3).
 //
-// The group k9w:admin has the row an administrator gives it, like any group.
-// A table without a k9w:admin row gives it admin on all namespaces (cluster
+//   - a "cluster-admin" entry (a user or a group, on all namespaces) makes the
+//     account the k9w cluster admin of this cluster: k9w impersonates the group
+//     k9w:cluster-admin, which the manifest binds to the ClusterRole admin and
+//     to a read of nodes, namespaces and volumes. k9w itself keeps it out of
+//     kube-system and the protected namespaces and refuses its RBAC and admission
+//     writes (internal/protect). It is not the Kubernetes ClusterRole
+//     cluster-admin. Only a super-admin adds, changes or removes such a row; the
+//     cluster admin may change the rows of Delegable on this cluster.
+//
+// The group k9w:super-admin has the row a super-admin gives it, like any group.
+// A table without a k9w:super-admin row gives it admin on all namespaces (cluster
 // admin), as every table did before the row could be changed; an explicit row
 // (viewer, some namespaces, none) replaces that on its cluster (assess-1 D4).
-// Being an administrator of k9w is a separate thing: see kube.IsAppAdmin.
+// Administering k9w is a separate thing: see kube.IsSuperAdmin.
 //
 // The other groups of the account are never passed on. Kubernetes RBAC on the
 // cluster does the enforcing; the manifest of RBACManifest holds the bindings
@@ -47,7 +57,14 @@ const (
 	RoleAdmin  = "admin"
 	// RoleCustom impersonates a group of the allowlist as it is (see above).
 	RoleCustom = "custom"
+	// RoleClusterAdmin makes the account the k9w cluster admin of the cluster
+	// (see above): not the Kubernetes ClusterRole cluster-admin.
+	RoleClusterAdmin = "cluster-admin"
 )
+
+// ExcludedNamespace is the namespace a k9w cluster admin never reaches, nor
+// grants, whatever the protected namespaces are.
+const ExcludedNamespace = "kube-system"
 
 // Limits of a table.
 const (
@@ -69,7 +86,7 @@ type AccessEntry struct {
 	None bool `json:"none,omitempty"`
 }
 
-// adminEntry is the k9w:admin row a table has when it names no k9w:admin row.
+// adminEntry is the k9w:super-admin row a table has when it names none.
 func adminEntry() AccessEntry {
 	return AccessEntry{Subject: SubjectGroup, Name: AdminGroup, Role: RoleAdmin, Namespaces: []string{}}
 }
@@ -103,11 +120,13 @@ func implicitAdmin(t []AccessEntry) []AccessEntry {
 }
 
 func validRole(r string) bool {
-	return r == RoleViewer || r == RoleEditor || r == RoleAdmin || r == RoleCustom
+	return r == RoleViewer || r == RoleEditor || r == RoleAdmin || r == RoleCustom || r == RoleClusterAdmin
 }
 
 func roleRank(r string) int {
 	switch r {
+	case RoleClusterAdmin:
+		return 5
 	case RoleAdmin:
 		return 4
 	case RoleEditor:
@@ -163,11 +182,17 @@ func checkEntry(e AccessEntry, allowed []string) error {
 		if strings.HasPrefix(e.Name, kube.NSGroupPrefix) {
 			return entryErr("the group name prefix " + kube.NSGroupPrefix + " is reserved")
 		}
+		if e.Name == roles.ClusterAdmin || roles.Legacy(e.Name) {
+			return entryErr("the group " + e.Name + " cannot have a row: give the role cluster-admin to a user or another group")
+		}
 	default:
 		return entryErr("subject must be \"user\" or \"group\"")
 	}
 	if !validRole(e.Role) {
-		return entryErr("role must be viewer, editor or admin")
+		return entryErr("role must be viewer, editor, admin, custom or cluster-admin")
+	}
+	if e.Role == RoleClusterAdmin && (len(e.Namespaces) > 0 || e.None) {
+		return entryErr("the cluster-admin role applies to the whole cluster: list no namespaces")
 	}
 	if e.Role == RoleCustom {
 		switch {
@@ -175,7 +200,7 @@ func checkEntry(e AccessEntry, allowed []string) error {
 			return entryErr("the custom role is for groups only")
 		case len(e.Namespaces) > 0:
 			return entryErr("the custom role applies to all namespaces")
-		case slices.Contains(kube.RoleGroups, e.Name) || e.Name == kube.AppAdminGroup || !slices.Contains(allowed, e.Name):
+		case slices.Contains(kube.RoleGroups, e.Name) || e.Name == AdminGroup || !slices.Contains(allowed, e.Name):
 			return entryErr("the custom role needs a group of the allowlist that is not a k9w role")
 		}
 	}
@@ -253,7 +278,7 @@ func MigrateAccess(groups []string) []AccessEntry {
 	for _, g := range groups {
 		e := AccessEntry{Subject: SubjectGroup, Name: g, Namespaces: []string{}}
 		switch g {
-		case AdminGroup, kube.AppAdminGroup:
+		case AdminGroup, roles.LegacyAdmin, roles.LegacyAppAdmin, roles.ClusterAdmin:
 			continue
 		case "k9w:viewer":
 			e.Role, e.None = RoleViewer, true
@@ -294,6 +319,8 @@ type Grant struct {
 	Role string
 	// NSRoles is the highest namespace-scoped role per namespace.
 	NSRoles map[string]string
+	// ClusterAdmin: the account is the k9w cluster admin of the cluster.
+	ClusterAdmin bool
 }
 
 // None reports that the account has no access.
@@ -323,6 +350,9 @@ func Compute(table []AccessEntry, username string, member []string, allowed []st
 		case e.Role == RoleCustom:
 			groups[e.Name] = true
 			g.All = true
+		case e.Role == RoleClusterAdmin:
+			groups[roles.ClusterAdmin] = true
+			g.All, g.ClusterAdmin = true, true
 		case len(ns) == 0:
 			groups[roleGroup(e.Role)] = true
 			g.All = true
@@ -359,6 +389,8 @@ func tableGroups(table []AccessEntry) []string {
 		case e.None:
 		case e.Role == RoleCustom:
 			set[e.Name] = true
+		case e.Role == RoleClusterAdmin:
+			set[roles.ClusterAdmin] = true
 		case len(e.Namespaces) == 0:
 			set[roleGroup(e.Role)] = true
 		default:
@@ -392,3 +424,44 @@ func groupNames(table []AccessEntry) []string {
 // table changes (the registry then replaces it by the hash of the manifest the
 // cluster was running with).
 const AppliedBaseline = "baseline"
+
+// MigrateTable is a stored table with the group names of older releases
+// migrated (roles.MigrateGroups): a k9w:admin row names k9w:super-admin, a
+// k9w:app-admin row goes (it could only be a viewer or none row). changed reports
+// whether anything changed. The manifest does not change: it binds role groups.
+func MigrateTable(t []AccessEntry) (out []AccessEntry, changed bool) {
+	if !slices.ContainsFunc(t, func(e AccessEntry) bool { return e.Subject == SubjectGroup && roles.Legacy(e.Name) }) {
+		return t, false
+	}
+	out = make([]AccessEntry, 0, len(t))
+	for _, e := range t {
+		if e.Subject == SubjectGroup {
+			switch e.Name {
+			case roles.LegacyAppAdmin:
+				continue
+			case roles.LegacyAdmin:
+				e.Name = AdminGroup
+			}
+		}
+		out = append(out, e)
+	}
+	sortAccess(out)
+	return slices.CompactFunc(out, entryEqual), true
+}
+
+// Delegable reports whether the k9w cluster admin of a cluster may add, change
+// or remove the row: a user's viewer or editor row in listed namespaces (or in
+// none yet), none of which is excluded (kube-system and the protected
+// namespaces). A row on all namespaces is never delegable: its groups are bound
+// cluster-wide, kube-system included, and would cover every namespace made
+// later. Group rows are not either: a group's members are accounts the cluster
+// admin does not manage, and its rows on other clusters are not theirs.
+func Delegable(e AccessEntry, excluded func(ns string) bool) bool {
+	if e.Subject != SubjectUser || (e.Role != RoleViewer && e.Role != RoleEditor) {
+		return false
+	}
+	if e.None {
+		return len(e.Namespaces) == 0
+	}
+	return len(e.Namespaces) > 0 && !slices.ContainsFunc(e.Namespaces, excluded)
+}

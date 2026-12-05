@@ -38,7 +38,7 @@ func (c *Client) Describe(ctx context.Context, gvr GVR, ns, name string) (string
 }
 
 // DescribeHiding is Describe for a reader who must not learn what is in some
-// namespaces (the protected ones, for anyone but k9w:admin): the describers
+// namespaces (the protected ones, for anyone but k9w:super-admin): the describers
 // that list objects across namespaces (the pods of a node) and the ones that
 // name another object's namespace (the claim of a PersistentVolume) leave out
 // what hide reports as hidden. A nil hide shows everything.

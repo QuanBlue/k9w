@@ -43,7 +43,7 @@ func TestKindSeed(t *testing.T) {
 	ctx := context.Background()
 	keys := load(t, env.Backends[PartKeys])
 	doc := ai.ConfigDoc{Providers: []ai.ProviderDoc{{ID: "openai", Label: "OpenAI", Type: "openai", BaseURL: "https://api.openai.com/v1",
-		Models: []ai.ModelConfig{{ID: "gpt-test", Label: "GPT test"}}}}, AllowedGroups: []string{"k9w:admin"}}
+		Models: []ai.ModelConfig{{ID: "gpt-test", Label: "GPT test"}}}}, AllowedGroups: []string{"k9w:super-admin"}}
 	raw, err := json.Marshal(doc)
 	if err != nil {
 		t.Fatal(err)

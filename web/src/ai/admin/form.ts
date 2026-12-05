@@ -693,7 +693,7 @@ export function aiErrorText(e: unknown): string {
     case "stepup_required":
       return "cancelled: a change needs a two-factor verification";
     case "admin_required":
-      return "only members of k9w:admin or k9w:app-admin can change the AI settings";
+      return "only members of k9w:super-admin can change the AI settings";
     case "ai_disabled":
       return 'the assistant is off: turn on "feature-ai" in the Server section (or start k9w with --feature-ai)';
     case "ai_unavailable":

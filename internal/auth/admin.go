@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"errors"
 	"github.com/QuanBlue/k9w/internal/kube"
 	"mime"
@@ -13,14 +14,11 @@ import (
 	"github.com/QuanBlue/k9w/internal/store"
 )
 
-// AdminGroup and AppAdminGroup are the groups whose members administer k9w
-// (/api/admin/: accounts, settings, clusters, backups). k9w:admin is also admin
-// on every cluster whose access table does not say otherwise; k9w:app-admin
-// gets its cluster rights from the access tables only (kube.IsAppAdmin).
-const (
-	AdminGroup    = kube.AdminGroup
-	AppAdminGroup = kube.AppAdminGroup
-)
+// AdminGroup (k9w:super-admin) is the group whose members administer k9w
+// (/api/admin/: accounts, settings, clusters, backups). It is also admin on
+// every cluster whose access table does not say otherwise. The k9w cluster
+// admins of the access tables use the Scoped routes (guard_admin.go).
+const AdminGroup = kube.AdminGroup
 
 // AdminStepUpWindow is how recent the two-factor verification must be for an account
 // change: shorter than the general StepUpWindow, since these changes hand out
@@ -29,14 +27,20 @@ const AdminStepUpWindow = 5 * time.Minute
 
 // Errors of the admin API.
 var (
-	ErrAdminRequired   = &Error{Status: http.StatusForbidden, Code: "admin_required", Message: "only members of " + AdminGroup + " or " + AppAdminGroup + " can manage accounts"}
+	ErrAdminRequired = &Error{Status: http.StatusForbidden, Code: "admin_required", Message: "only members of " + AdminGroup + " can do this"}
+	// errScopedRequired refuses a Scoped route to an account that is neither a
+	// super-admin nor the k9w cluster admin of a cluster.
+	errScopedRequired  = &Error{Status: http.StatusForbidden, Code: "admin_required", Message: "only members of " + AdminGroup + " and the cluster admins of a cluster can do this"}
 	errUserNotFound    = &Error{Status: http.StatusNotFound, Code: "user_not_found", Message: "no such user"}
 	errUserExists      = &Error{Status: http.StatusConflict, Code: "user_exists", Message: "a user with this name already exists"}
 	errSelfChange      = &Error{Status: http.StatusConflict, Code: "self_change", Message: "you cannot change your own account here; ask another admin"}
 	errNothingToChange = &Error{Status: http.StatusBadRequest, Code: "bad_request", Message: "nothing to change"}
 	// ErrClusterAdminRequired refuses an account change that only a member of
 	// AdminGroup may make (see guardAccount).
-	ErrClusterAdminRequired = &Error{Status: http.StatusForbidden, Code: "cluster_admin_required", Message: "only members of " + AdminGroup + " can change an account that has, or would get, editor, admin or custom rights on a cluster"}
+	ErrClusterAdminRequired = &Error{Status: http.StatusForbidden, Code: "cluster_admin_required", Message: "only members of " + AdminGroup + " can change this account: it has, or would get, rights outside the clusters you administer, or rights a cluster admin cannot give"}
+	// errGroupsSuperOnly refuses a change of an account's groups by a cluster
+	// admin: a group's rows reach every cluster.
+	errGroupsSuperOnly = &Error{Status: http.StatusForbidden, Code: "cluster_admin_required", Message: "only members of " + AdminGroup + " can give or change groups; a cluster admin gives access with rows of the access table"}
 )
 
 func invalid(code, msg string) *Error {
@@ -61,8 +65,9 @@ type AdminUser struct {
 	LinkExpiresAt *time.Time `json:"linkExpiresAt,omitempty"`
 	// Self marks the caller's own account, which the API does not change.
 	Self bool `json:"self,omitempty"`
-	// Locked: the account has editor, admin or custom rights (or AdminGroup) and the caller is not in
-	// AdminGroup, so every change of it is refused (only in the list).
+	// Locked: the caller is a cluster admin who may not change the account (it has
+	// rights outside their clusters, or rights they cannot give), so every
+	// change of it is refused (only in the list).
 	Locked bool `json:"locked,omitempty"`
 }
 
@@ -95,17 +100,19 @@ func adminUser(u store.User, self string) AdminUser {
 //
 // An admin cannot change their own account here, which also means the caller,
 // an enabled admin, always remains: no change can leave the server without one.
-// An account with editor, admin or custom rights can be created or changed only by a
-// member of AdminGroup (guardAccount), so a k9w:app-admin can remove neither
-// those rights nor their last holder.
+// The k9w cluster admins of the access tables use the user routes too, for the
+// accounts whose every right is one they could give on their clusters
+// (guardAccount): they see only the accounts with rights on their clusters,
+// create accounts without groups with a row on one of their clusters, and
+// never change groups.
 func (s *Service) AdminHandler() http.Handler {
 	mux := http.NewServeMux()
-	mux.Handle("GET /api/admin/users", s.admin(false, s.adminList))
+	mux.Handle("GET /api/admin/users", s.scoped(false, s.adminList))
 	mux.Handle("GET /api/admin/signin", s.admin(false, s.adminSignIn))
-	mux.Handle("POST /api/admin/users", s.admin(true, s.adminCreate))
-	mux.Handle("PATCH /api/admin/users/{name}", s.admin(true, s.adminPatch))
-	mux.Handle("DELETE /api/admin/users/{name}", s.admin(true, s.adminDelete))
-	mux.Handle("POST /api/admin/users/{name}/{op}", s.admin(true, s.adminOp))
+	mux.Handle("POST /api/admin/users", s.scoped(true, s.adminCreate))
+	mux.Handle("PATCH /api/admin/users/{name}", s.scoped(true, s.adminPatch))
+	mux.Handle("DELETE /api/admin/users/{name}", s.scoped(true, s.adminDelete))
+	mux.Handle("POST /api/admin/users/{name}/{op}", s.scoped(true, s.adminOp))
 	mux.Handle("/api/admin/", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { WriteError(w, errNotFound) }))
 	return mux
 }
@@ -113,12 +120,23 @@ func (s *Service) AdminHandler() http.Handler {
 type adminFunc func(w http.ResponseWriter, r *http.Request, sess Session) error
 
 // AdminOnly guards an admin API handler outside this package with the same
-// checks as the account API: a session in k9w:admin, and for writes the
+// checks as the account API: a session in k9w:super-admin, and for writes the
 // Origin, the CSRF token, a JSON body (if any, at most 64 KiB) and a TOTP
 // step-up within AdminStepUpWindow. An error h returns is written with
 // WriteError.
 func (s *Service) AdminOnly(write bool, h func(w http.ResponseWriter, r *http.Request, sess Session) error) http.Handler {
 	return s.admin(write, h)
+}
+
+// Scoped is AdminOnly for a route the k9w cluster admins of the access tables
+// may call too: the handler limits what they do to their clusters (ScopeOf).
+func (s *Service) Scoped(write bool, h func(w http.ResponseWriter, r *http.Request, sess Session) error) http.Handler {
+	return s.scoped(write, h)
+}
+
+// ScopedBody is AdminOnlyBody for a Scoped route.
+func (s *Service) ScopedBody(maxBody int64, h func(w http.ResponseWriter, r *http.Request, sess Session) error) http.Handler {
+	return s.adminWith(adminMode{write: true, stepUp: true, maxBody: maxBody, scoped: true}, h)
 }
 
 // AdminOnlyBody is AdminOnly for a write whose JSON body may be up to maxBody
@@ -142,7 +160,7 @@ func (s *Service) AdminActionBody(maxBody int64, h func(w http.ResponseWriter, r
 
 // AdminUpload is AdminOnly for a write whose body is a multipart/form-data
 // upload of up to maxBody bytes (a backup file), with every other check
-// unchanged: the session in k9w:admin, the Origin, the CSRF token and the
+// unchanged: the session in k9w:super-admin, the Origin, the CSRF token and the
 // step-up within AdminStepUpWindow. The handler reads the parts itself.
 func (s *Service) AdminUpload(maxBody int64, h func(w http.ResponseWriter, r *http.Request, sess Session) error) http.Handler {
 	return s.adminWith(adminMode{write: true, stepUp: true, maxBody: maxBody, multipart: true}, h)
@@ -154,10 +172,16 @@ type adminMode struct {
 	maxBody       int64
 	// multipart takes a multipart/form-data body instead of JSON.
 	multipart bool
+	// scoped lets the k9w cluster admins of the access tables in (Scoped).
+	scoped bool
 }
 
 func (s *Service) admin(write bool, h adminFunc) http.Handler {
 	return s.adminWith(adminMode{write: write, stepUp: write, maxBody: maxAuthBody}, h)
+}
+
+func (s *Service) scoped(write bool, h adminFunc) http.Handler {
+	return s.adminWith(adminMode{write: write, stepUp: write, maxBody: maxAuthBody, scoped: true}, h)
 }
 
 func (s *Service) adminWith(m adminMode, h adminFunc) http.Handler {
@@ -174,12 +198,20 @@ func (s *Service) adminCheck(w http.ResponseWriter, r *http.Request, m adminMode
 	if err != nil {
 		return err
 	}
-	if !kube.IsAppAdmin(sess.Groups) {
+	sc := Scope{Super: IsSuperAdmin(sess)}
+	if !sc.Super && m.scoped {
+		sc = s.scopeOf(r.Context(), sess)
+	}
+	if !sc.Any() {
 		if m.write {
 			s.audit.Record(audit.Event{Time: s.now(), User: sess.Username, SourceIP: s.ClientIP(r), Action: audit.FeatureDenied, Resource: "users", Name: nameOrEmpty(r.PathValue("name")), Outcome: audit.Denied})
 		}
+		if m.scoped {
+			return errScopedRequired
+		}
 		return ErrAdminRequired
 	}
+	r = r.WithContext(context.WithValue(r.Context(), scopeKey{}, sc))
 	if m.write {
 		if err := s.checkOrigin(r, false); err != nil {
 			return err
@@ -241,27 +273,31 @@ func (s *Service) adminList(w http.ResponseWriter, r *http.Request, sess Session
 		s.log.Error("admin: listing users", "err", err)
 		return ErrUnavailable
 	}
-	// What the caller may not touch, so that the console can say so: nothing
-	// for a member of AdminGroup.
-	locked := func(string, []string) bool { return false }
-	if !IsClusterAdmin(sess) {
-		locked = s.clusterRightsCheck(r.Context())
-	}
-	allowed := s.groups.Allowed()
-	lockedGroups := []string{}
-	for _, g := range allowed {
-		if locked("", []string{g}) {
-			lockedGroups = append(lockedGroups, g)
-		}
-	}
+	sc := ScopeOf(r)
 	out := make([]AdminUser, 0, len(us))
+	if sc.Super {
+		for _, u := range us {
+			a := adminUser(u, sess.Username)
+			a.SuspectPasskeys = s.passkeyStats(u).suspect
+			out = append(out, a)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"users": out, "groups": s.groups.Allowed(), "adminGroup": AdminGroup, "lockedGroups": []string{}, "scope": sc})
+		return nil
+	}
+	// A cluster admin sees the accounts with rights on its clusters, not the
+	// super-admins (every table gives them a row), and no group: it gives none.
+	holds := s.rightsCheck(r.Context())
 	for _, u := range us {
+		rights := holds(u.Username, u.Groups)
+		if kube.IsSuperAdmin(u.Groups) || !rights.Touches(sc.Clusters) {
+			continue
+		}
 		a := adminUser(u, sess.Username)
 		a.SuspectPasskeys = s.passkeyStats(u).suspect
-		a.Locked = locked(u.Username, u.Groups)
+		a.Locked = !manages(sc, u.Groups, rights)
 		out = append(out, a)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"users": out, "groups": allowed, "adminGroup": AdminGroup, "lockedGroups": lockedGroups})
+	writeJSON(w, http.StatusOK, map[string]any{"users": out, "groups": []string{}, "adminGroup": AdminGroup, "lockedGroups": []string{}, "scope": sc})
 	return nil
 }
 
@@ -278,6 +314,9 @@ func (s *Service) checkGroups(groups []string) error {
 type createRequest struct {
 	Username string   `json:"username"`
 	Groups   []string `json:"groups"`
+	// Access, when set, gives the new account a row in one access table. A
+	// cluster admin must send it, for a cluster it administers, and no groups.
+	Access *NewAccess `json:"access,omitempty"`
 	// Password was the initial password of older releases: it is refused
 	// with an explanation.
 	Password string `json:"password,omitempty"`
@@ -291,13 +330,54 @@ type enrollLinkOut struct {
 	ExpiresAt time.Time `json:"expiresAt"`
 }
 
+// NewAccess is the access-table row of a new account: a role in some
+// namespaces of one cluster (an empty list: all namespaces).
+type NewAccess struct {
+	Cluster    string   `json:"cluster"`
+	Role       string   `json:"role"`
+	Namespaces []string `json:"namespaces"`
+}
+
+// AssignFunc adds the row of a new account to the access table of a cluster,
+// as sess (a cluster admin's change is limited to what it may give). The app
+// sets it (SetAssign); nil: Access is refused.
+type AssignFunc func(r *http.Request, sess Session, username string, a NewAccess) error
+
+// SetAssign sets how a new account gets its access row. Call it before serving.
+func (s *Service) SetAssign(fn AssignFunc) { s.assign = fn }
+
+// validCluster reports whether id can name a cluster in an audit note.
+func validCluster(id string) bool {
+	return id != "" && len(id) <= 63 && kube.ValidNamespace(id)
+}
+
+var errNoAssign = invalid("bad_request", "this server cannot give access to clusters here")
+
 func (s *Service) adminCreate(w http.ResponseWriter, r *http.Request, sess Session) error {
 	var req createRequest
 	if err := decode(r, &req, false); err != nil {
 		return err
 	}
 	u, link, err := s.create(r, sess, req)
-	s.adminRecord(r, sess, audit.UserAdd, req.Username, err)
+	if err == nil && req.Access != nil {
+		if err = s.assign(r, sess, req.Username, *req.Access); err != nil {
+			// The account without its row is of no use, and a cluster admin
+			// could not see or delete it: it goes.
+			if derr := s.users.Delete(r.Context(), req.Username); derr != nil && !errors.Is(derr, store.ErrNotFound) {
+				s.log.Error("admin: removing an account whose access could not be given", "err", derr)
+			}
+			s.invalidate(req.Username)
+		}
+	}
+	detail := ""
+	if req.Access != nil && validCluster(req.Access.Cluster) {
+		detail = "cluster=" + req.Access.Cluster
+	}
+	o, d := outcomeOf(err)
+	if d != "" {
+		detail = strings.TrimSpace(d + " " + detail)
+	}
+	s.audit.Record(audit.Event{Time: s.now(), User: sess.Username, SourceIP: s.ClientIP(r), Action: audit.UserAdd, Resource: "users", Name: nameOrEmpty(req.Username), Outcome: o, Detail: detail})
 	if err != nil {
 		return err
 	}
@@ -314,8 +394,27 @@ func (s *Service) create(r *http.Request, sess Session, req createRequest) (stor
 	if req.Password != "" {
 		return store.User{}, none, errNoInitialPassword
 	}
-	if err := s.checkGroups(req.Groups); err != nil {
-		return store.User{}, none, err
+	sc := ScopeOf(r)
+	if !sc.Super {
+		switch {
+		case len(req.Groups) > 0:
+			return store.User{}, none, errGroupsSuperOnly
+		case req.Access == nil:
+			return store.User{}, none, invalid("access_required", "give the new account a role on a cluster you administer (access)")
+		case !sc.Has(req.Access.Cluster):
+			return store.User{}, none, ErrClusterAdminRequired
+		}
+	}
+	if req.Access != nil && s.assign == nil {
+		return store.User{}, none, errNoAssign
+	}
+	if sc.Super || len(req.Groups) > 0 {
+		if err := s.checkGroups(req.Groups); err != nil {
+			return store.User{}, none, err
+		}
+	}
+	if req.Groups == nil {
+		req.Groups = []string{}
 	}
 	token, link, err := NewEnrollLink(req.Username, s.now())
 	if err != nil {
@@ -326,12 +425,17 @@ func (s *Service) create(r *http.Request, sess Session, req createRequest) (stor
 	// lock of the groups API: a group deleted meanwhile must not be given.
 	s.groupsMu.Lock()
 	defer s.groupsMu.Unlock()
-	if err := s.checkGroups(req.Groups); err != nil {
-		return store.User{}, none, err
+	if len(req.Groups) > 0 {
+		if err := s.checkGroups(req.Groups); err != nil {
+			return store.User{}, none, err
+		}
 	}
-	// The name counts too: an access table may already name it.
-	if err := s.guardAccount(r.Context(), sess, req.Username, req.Groups); err != nil {
-		return store.User{}, none, err
+	// The name counts too: an access table may already name it. A cluster
+	// admin makes only accounts that no table names yet.
+	if !sc.Super {
+		if rights := s.rightsCheck(r.Context())(req.Username, nil); rights.Unknown || len(rights.Clusters) > 0 {
+			return store.User{}, none, ErrClusterAdminRequired
+		}
 	}
 	switch err := s.users.Create(r.Context(), u); {
 	case errors.Is(err, store.ErrExists):
@@ -383,7 +487,7 @@ func (s *Service) adminPatch(w http.ResponseWriter, r *http.Request, sess Sessio
 	}
 	out := map[string]any{"user": adminUser(u, sess.Username)}
 	if secured {
-		if p := s.promotedDone(r, sess, name, link); len(p) > 0 {
+		if p := s.promotedDone(r, sess, name, link, false); len(p) > 0 {
 			out["promoted"] = p
 		}
 	}
@@ -396,6 +500,9 @@ func (s *Service) adminPatch(w http.ResponseWriter, r *http.Request, sess Sessio
 func (s *Service) patch(r *http.Request, sess Session, name string, req patchRequest) (_ store.User, secured bool, link *enrollLinkOut, err error) {
 	if name == sess.Username {
 		return store.User{}, false, nil, errSelfChange
+	}
+	if req.Groups != nil && !ScopeOf(r).Super {
+		return store.User{}, false, nil, errGroupsSuperOnly
 	}
 	var promotes func(string, []string, []string) bool
 	if req.Groups != nil {
@@ -564,6 +671,12 @@ func (s *Service) adminOp(w http.ResponseWriter, r *http.Request, sess Session) 
 // The guard runs inside the write, on the record being replaced and on its
 // result: a refused change writes nothing.
 func (s *Service) guardedUpdate(r *http.Request, sess Session, name string, fn func(*store.User)) (store.User, error) {
+	if !ScopeOf(r).Super {
+		// First, so that a cluster admin learns nothing of names it may not change.
+		if err := s.guardExisting(r.Context(), sess, name); err != nil {
+			return store.User{}, err
+		}
+	}
 	u, err := s.users.Update(r.Context(), name, func(u *store.User) error {
 		before := slices.Clone(u.Groups)
 		fn(u)

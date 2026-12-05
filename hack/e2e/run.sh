@@ -322,7 +322,7 @@ add_users() { # users file
   E2E_SCOPED_PW="e2e-$(pw)"
   export E2E_VIEWER_PW E2E_ADMIN_PW E2E_SCOPED_PW
   printf '%s\n' "$E2E_VIEWER_PW" | "$bin" user add "$E2E_VIEWER" --group k9w:viewer --password --users-file "$1" >/dev/null
-  printf '%s\n' "$E2E_ADMIN_PW" | "$bin" user add "$E2E_ADMIN" --group k9w:admin --password --users-file "$1" >/dev/null
+  printf '%s\n' "$E2E_ADMIN_PW" | "$bin" user add "$E2E_ADMIN" --group k9w:super-admin --password --users-file "$1" >/dev/null
   printf '%s\n' "$E2E_SCOPED_PW" | "$bin" user add "$E2E_SCOPED" --group k9w:viewer --password --users-file "$1" >/dev/null
   # Since assess-1 D3 a new install gives viewers and editors no namespace until an administrator
   # assigns some: give the groups all namespaces of the primary cluster, as the specs expect.

@@ -20,7 +20,7 @@ func ent(subject, name, role string, ns ...string) AccessEntry {
 	return AccessEntry{Subject: subject, Name: name, Role: role, Namespaces: ns}
 }
 
-var allowlist = []string{"k9w:viewer", "k9w:editor", "k9w:admin", "ops"}
+var allowlist = []string{"k9w:viewer", "k9w:editor", "k9w:super-admin", "ops"}
 
 func TestComputeGrants(t *testing.T) {
 	table := []AccessEntry{
@@ -46,7 +46,7 @@ func TestComputeGrants(t *testing.T) {
 		{"custom group is impersonated as it is", "al", []string{"ops"}, []string{"ops"}, true, RoleCustom},
 		{"no match: no access", "carol", []string{"nobody"}, nil, false, ""},
 		{"a user entry does not match a group of that name", "dev", nil, nil, false, ""},
-		{"k9w:admin without a row is admin on all namespaces, with the rest", "root", []string{"k9w:admin", "k9w:viewer"}, []string{"k9w:admin", "k9w:viewer"}, true, RoleAdmin},
+		{"k9w:super-admin without a row is admin on all namespaces, with the rest", "root", []string{"k9w:super-admin", "k9w:viewer"}, []string{"k9w:admin", "k9w:viewer"}, true, RoleAdmin},
 		{"k9w:app-admin has no rights of its own", "pat", []string{"k9w:app-admin"}, nil, false, ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -56,17 +56,17 @@ func TestComputeGrants(t *testing.T) {
 			}
 		})
 	}
-	if g := Compute(nil, "root", []string{"k9w:admin"}, allowlist); !slices.Equal(g.Groups, []string{"k9w:admin"}) || !g.All {
+	if g := Compute(nil, "root", []string{"k9w:super-admin"}, allowlist); !slices.Equal(g.Groups, []string{"k9w:admin"}) || !g.All {
 		t.Fatalf("an admin with an empty table: %+v", g)
 	}
-	// assess-1 D4: the k9w:admin row can be lowered on one cluster.
+	// assess-1 D4: the k9w:super-admin row can be lowered on one cluster.
 	prod := []AccessEntry{ent(SubjectGroup, AdminGroup, RoleViewer)}
-	if g := Compute(prod, "root", []string{"k9w:admin"}, allowlist); !slices.Equal(g.Groups, []string{"k9w:viewer"}) || g.Role != RoleViewer {
-		t.Fatalf("k9w:admin lowered to viewer: %+v", g)
+	if g := Compute(prod, "root", []string{"k9w:super-admin"}, allowlist); !slices.Equal(g.Groups, []string{"k9w:viewer"}) || g.Role != RoleViewer {
+		t.Fatalf("k9w:super-admin lowered to viewer: %+v", g)
 	}
 	none := AccessEntry{Subject: SubjectGroup, Name: AdminGroup, Role: RoleAdmin, Namespaces: []string{}, None: true}
-	if g := Compute([]AccessEntry{none}, "root", []string{"k9w:admin"}, allowlist); !g.None() {
-		t.Fatalf("k9w:admin without namespaces: %+v", g)
+	if g := Compute([]AccessEntry{none}, "root", []string{"k9w:super-admin"}, allowlist); !g.None() {
+		t.Fatalf("k9w:super-admin without namespaces: %+v", g)
 	}
 	// assess-1 D3: an entry without namespaces gives nothing.
 	pending := AccessEntry{Subject: SubjectGroup, Name: "k9w:editor", Role: RoleEditor, Namespaces: []string{}, None: true}
@@ -105,7 +105,7 @@ func TestCleanAccess(t *testing.T) {
 	if err != nil || len(good) != 2 || good[1].Name != "bob" || !slices.Equal(good[1].Namespaces, []string{"a", "b"}) {
 		t.Fatalf("%+v %v", good, err)
 	}
-	// The k9w:admin row: admin on all namespaces is what no row means, so it is
+	// The k9w:super-admin row: admin on all namespaces is what no row means, so it is
 	// not stored; any other row for it is.
 	if got, err := CleanAccess([]AccessEntry{ent(SubjectGroup, AdminGroup, RoleAdmin)}, allowlist); err != nil || len(got) != 0 {
 		t.Fatalf("implicit admin row: %+v %v", got, err)
@@ -160,7 +160,7 @@ func TestCleanAccess(t *testing.T) {
 }
 
 func TestMigrateAccess(t *testing.T) {
-	got := MigrateAccess([]string{"k9w:admin", "k9w:app-admin", "k9w:editor", "ops", "k9w:viewer", "system:x", "k9w:ns:a:viewer"})
+	got := MigrateAccess([]string{"k9w:super-admin", "k9w:app-admin", "k9w:editor", "ops", "k9w:viewer", "system:x", "k9w:ns:a:viewer"})
 	// assess-1 D3: viewers and editors get no namespaces until an admin assigns them.
 	want := []AccessEntry{
 		{Subject: SubjectGroup, Name: "k9w:editor", Role: RoleEditor, Namespaces: []string{}, None: true},
@@ -174,8 +174,8 @@ func TestMigrateAccess(t *testing.T) {
 	if !slices.Equal(g.Groups, []string{"ops"}) {
 		t.Fatalf("%+v", g)
 	}
-	// assess-1 D4: k9w:admin keeps admin on all namespaces (the implicit row).
-	if g := Compute(got, "root", []string{"k9w:admin"}, allowlist); !slices.Equal(g.Groups, []string{"k9w:admin"}) || !g.All || g.Role != RoleAdmin {
+	// assess-1 D4: k9w:super-admin keeps admin on all namespaces (the implicit row).
+	if g := Compute(got, "root", []string{"k9w:super-admin"}, allowlist); !slices.Equal(g.Groups, []string{"k9w:admin"}) || !g.All || g.Role != RoleAdmin {
 		t.Fatalf("admin after the migration: %+v", g)
 	}
 	// Without a store the allowlist keeps its roles on all namespaces.
@@ -240,7 +240,7 @@ func TestRBACManifestBindings(t *testing.T) {
 			}
 		}
 	}
-	for _, g := range []string{"k9w:ns:team-a:viewer", "k9w:ns:team-a:editor", "k9w:ns:team-b:editor", "k9w:ns:team-c:admin", "ops", "k9w:admin"} {
+	for _, g := range []string{"k9w:ns:team-a:viewer", "k9w:ns:team-a:editor", "k9w:ns:team-b:editor", "k9w:ns:team-c:admin", "ops", "k9w:super-admin"} {
 		if !slices.Contains(names, g) {
 			t.Errorf("%s cannot be impersonated: %v", g, names)
 		}
@@ -330,9 +330,9 @@ func TestResolveFromTheTableOnly(t *testing.T) {
 	if got := r.Visible(stranger); len(got) != 0 {
 		t.Fatalf("%+v", got)
 	}
-	// k9w:admin reaches every cluster whose table has no k9w:admin row, as admin
+	// k9w:super-admin reaches every cluster whose table has no k9w:super-admin row, as admin
 	// on all namespaces (plus what its other groups get there).
-	root := kube.Identity{Username: "root", Groups: []string{"k9w:admin", "k9w:viewer"}, Cluster: "prod"}
+	root := kube.Identity{Username: "root", Groups: []string{"k9w:super-admin", "k9w:viewer"}, Cluster: "prod"}
 	if res, err := r.Resolve(root); err != nil || !slices.Contains(res.Identity.Groups, "k9w:admin") || res.Grant.Role != RoleAdmin {
 		t.Fatalf("%+v %v", res.Identity, err)
 	}
@@ -366,7 +366,7 @@ func TestPrimaryAccessMigrationAndPersistence(t *testing.T) {
 		t.Fatal("stale right after the migration")
 	}
 	// Administrators keep what they have; viewers wait for their namespaces.
-	if g := Compute(tab, "root", []string{"k9w:admin"}, allowlist); !slices.Equal(g.Groups, []string{"k9w:admin"}) || !g.All {
+	if g := Compute(tab, "root", []string{"k9w:super-admin"}, allowlist); !slices.Equal(g.Groups, []string{"k9w:admin"}) || !g.All {
 		t.Fatalf("%+v", g)
 	}
 	if g := Compute(tab, "al", []string{"k9w:viewer"}, allowlist); !g.None() {
@@ -413,7 +413,7 @@ func TestPrimaryAccessMigrationAndPersistence(t *testing.T) {
 	if _, err := r3.Resolve(kube.Identity{Username: "al", Groups: []string{"k9w:viewer"}}); !errors.Is(err, ErrNoAccess) {
 		t.Fatalf("%v", err)
 	}
-	if _, err := r3.Resolve(kube.Identity{Username: "root", Groups: []string{"k9w:admin"}}); err != nil {
+	if _, err := r3.Resolve(kube.Identity{Username: "root", Groups: []string{"k9w:super-admin"}}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -484,7 +484,7 @@ func TestAccessFromSpec(t *testing.T) {
 	if err != nil || len(a.Access) != 2 || a.Access[1].Role != RoleViewer || !a.Access[1].None || a.RBACStale {
 		t.Fatalf("%+v %v", a, err)
 	}
-	// A new cluster without a table is for k9w:admin only (its implicit row).
+	// A new cluster without a table is for k9w:super-admin only (its implicit row).
 	b, err := r.Add(ctx, Spec{ID: "b", Server: remote.srv.URL, CAData: remote.ca(), Token: "t"}, false)
 	if err != nil || len(b.Access) != 1 || b.Access[0].Name != AdminGroup {
 		t.Fatalf("%+v %v", b, err)

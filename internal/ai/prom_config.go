@@ -62,7 +62,7 @@ type PrometheusConfig struct {
 	InsecureSkipTLSVerify bool `json:"insecureSkipTLSVerify"`
 	// Timeout of one query, "10s" when empty; 1s to 60s.
 	Timeout string `json:"timeout"`
-	// AllowRawPromQL lets members of k9w:admin send their own PromQL through
+	// AllowRawPromQL lets members of k9w:super-admin send their own PromQL through
 	// the assistant. PromQL is not subject to Kubernetes RBAC: off by default.
 	AllowRawPromQL bool `json:"allowRawPromQL"`
 

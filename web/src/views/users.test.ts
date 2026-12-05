@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isAdmin, type AdminGroup, type AdminUser, type Me } from "../api";
+import { isAdmin, isClusterAdmin, isSuperAdmin, type AdminGroup, type AdminUser, type Me } from "../api";
 import { parseCommand } from "../command";
 import { usernameProblem } from "../components/AccountDialogs";
 import {
@@ -34,10 +34,10 @@ describe("users view", () => {
   });
 
   it("makes one row per account, the own one marked, keyed by the plain name", () => {
-    const rows = userRows([u({}), u({ username: "root", groups: ["k9w:admin", "k9w:viewer"], self: true, recoveryCodes: 8 })]);
+    const rows = userRows([u({}), u({ username: "root", groups: ["k9w:super-admin", "k9w:viewer"], self: true, recoveryCodes: 8 })]);
     expect(rows.map((r) => [r.name, r.cells])).toEqual([
       ["alice", ["alice", "k9w:viewer", "enrolled", 10, "Active"]],
-      ["root", ["root(*)", "k9w:admin,k9w:viewer", "enrolled", 8, "Active"]],
+      ["root", ["root(*)", "k9w:super-admin,k9w:viewer", "enrolled", 8, "Active"]],
     ]);
   });
 
@@ -74,9 +74,16 @@ describe("users view", () => {
 
   it("is for admins in local mode only", () => {
     const me = (mode: "dev" | "local", groups: string[]) => ({ username: "x", groups, mode, features: {}, csrfToken: "" }) as unknown as Me;
-    expect(isAdmin(me("local", ["k9w:admin"]))).toBe(true);
+    expect(isAdmin(me("local", ["k9w:super-admin"]))).toBe(true);
     expect(isAdmin(me("local", ["k9w:viewer"]))).toBe(false);
-    expect(isAdmin(me("dev", ["k9w:admin"]))).toBe(false);
+    expect(isAdmin(me("dev", ["k9w:super-admin"]))).toBe(false);
+    // A k9w cluster admin opens the console, not as a super-admin; the server's word wins over the groups.
+    const ca = { ...me("local", []), adminClusters: ["prod"] } as Me;
+    expect([isAdmin(ca), isSuperAdmin(ca), isClusterAdmin(ca)]).toEqual([true, false, true]);
+    expect(isSuperAdmin({ ...me("local", ["k9w:super-admin"]), superAdmin: false } as Me)).toBe(false);
+    expect(isClusterAdmin({ ...me("local", ["k9w:super-admin"]), adminClusters: ["prod"] } as Me)).toBe(false);
+    // The old name is not an administrator.
+    expect(isAdmin(me("local", ["k9w:admin"]))).toBe(false);
   });
 
   it("parses :users and :passwd (:users opens the Users section of the admin console)", () => {

@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-var testAllowlist = []string{"k9w:viewer", "k9w:editor", "k9w:admin"}
+var testAllowlist = []string{"k9w:viewer", "k9w:editor", "k9w:super-admin"}
 
 func TestConfigDocValidation(t *testing.T) {
 	const okProvider = `{"id":"claude","label":"Claude","type":"anthropic","models":[{"id":"claude-opus-5-5","effort":"medium"}]}`
@@ -93,7 +93,7 @@ func TestConfigDocDefaultsAndRoundTrip(t *testing.T) {
 	if p.Label != "c" || p.BaseURL != configOpenAIBase || p.Redact == nil || !*p.Redact || p.Models[0].Label != "m" {
 		t.Fatalf("defaults not applied: %+v", p)
 	}
-	if out.Limits.ToolCallsPerTurn != DefaultToolCallsPerTurn || strings.Join(out.AllowedGroups, ",") != "k9w:editor,k9w:admin" {
+	if out.Limits.ToolCallsPerTurn != DefaultToolCallsPerTurn || strings.Join(out.AllowedGroups, ",") != "k9w:editor,k9w:super-admin" {
 		t.Fatalf("defaults: %+v", out)
 	}
 	if out.GroupLimits == nil || out.UserLimits == nil {

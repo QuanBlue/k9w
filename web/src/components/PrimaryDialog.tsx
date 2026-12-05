@@ -19,7 +19,7 @@ export function PrimaryDialog(props: {
   context: SettingInfo | undefined;
   /** In a cluster the Helm chart owns the settings. */
   managed: boolean;
-  /** The caller is not in k9w:admin: the connection is read-only. */
+  /** The caller is not in k9w:super-admin: the connection is read-only. */
   restricted?: boolean;
   onSave: (v: PrimaryValues) => void;
   onCancel: () => void;
@@ -122,7 +122,7 @@ export function PrimaryDialog(props: {
             Saving restarts k9w. You then have 60 s to confirm the new connection; if you do not, or k9w cannot reach the cluster, it goes back to the previous one.
           </div>
           <Show when={props.restricted}>
-            <div class="cl-hint" role="note" aria-label="Connection for k9w:admin only">
+            <div class="cl-hint" role="note" aria-label="Connection for k9w:super-admin only">
               {CONNECTION_ADMIN_ONLY}
             </div>
           </Show>

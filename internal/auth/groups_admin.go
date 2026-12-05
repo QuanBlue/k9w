@@ -109,7 +109,7 @@ func (s *Service) SetGroupMembers(r *http.Request, sess Session, group string, a
 			s.adminRecord(r, sess, audit.UserGroups, name, err)
 		}
 		if err == nil && secured {
-			promoted = append(promoted, s.promotedDone(r, sess, name, link)...)
+			promoted = append(promoted, s.promotedDone(r, sess, name, link, false)...)
 		}
 		return err
 	}

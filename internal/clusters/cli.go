@@ -62,7 +62,7 @@ users file. --groups limits the cluster to those k9w groups (default: all);
 --insecure accepts an http server or insecure-skip-tls-verify.
 A label (at most 16 of A-Z, a-z, 0-9, space, '.', '_' and '-') and a colour (red, orange,
 yellow, green, blue or magenta) tell a cluster apart in the header and in ":ctx".
-An access entry is {"subject":"user"|"group","name":N,"role":"viewer"|"editor"|"admin"|"custom",
+An access entry is {"subject":"user"|"group","name":N,"role":"viewer"|"editor"|"admin"|"custom"|"cluster-admin",
 "namespaces":[...]} (empty: all namespaces) or with "none":true (no namespace yet).
 Without --users-file the Secrets of the pod's namespace (k9w-clusters, k9w-keys) are used.
 A running k9w reads the clusters when it starts: restart it to pick up a change made here.
@@ -332,7 +332,7 @@ func (c *cli) list() error {
 }
 
 // showAccess prints the table k9w applies to a cluster: the stored one, with
-// the implicit k9w:admin row.
+// the implicit k9w:super-admin row.
 func (c *cli) showAccess(id string) error {
 	table, err := c.reg.Access(id)
 	if err != nil {

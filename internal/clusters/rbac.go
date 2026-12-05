@@ -11,6 +11,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/QuanBlue/k9w/internal/kube"
+	"github.com/QuanBlue/k9w/internal/roles"
 )
 
 // RBACManifest is the YAML an admin applies to a cluster that k9w is going to
@@ -219,8 +220,38 @@ func bindingsYAML(table []AccessEntry) string {
 # and delete the ones you no longer want.
 `)
 	if wide[RoleAdmin] {
-		w("---\n# Admins on all namespaces (the k9w:admin row, unless the table lowers it, and every\n# other admin entry without namespaces): cluster-admin, kube-system included.\n")
+		w("---\n# Admins on all namespaces (the k9w:super-admin row, unless the table lowers it, and every\n# other admin entry without namespaces): cluster-admin, kube-system included.\n")
 		binding("ClusterRoleBinding", "k9w-admin", "", "cluster-admin", "ClusterRole", roleGroup(RoleAdmin))
+	}
+	if wide[RoleClusterAdmin] {
+		w(`---
+# k9w cluster admins (the cluster-admin row of the access table; NOT the Kubernetes
+# ClusterRole cluster-admin): the ClusterRole admin, and a read of nodes, namespaces,
+# volumes, storage classes and CRDs. RBAC cannot leave namespaces out of a binding:
+# k9w itself keeps these accounts out of kube-system and the protected namespaces
+# and refuses their RBAC, admission and other cluster-scoped writes.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: k9w-cluster-read
+  labels:
+    ` + managedLabel + `
+rules:
+  - apiGroups: [""]
+    resources: [nodes, namespaces, persistentvolumes]
+    verbs: [get, list, watch]
+  - apiGroups: [storage.k8s.io]
+    resources: [storageclasses]
+    verbs: [get, list, watch]
+  - apiGroups: [apiextensions.k8s.io]
+    resources: [customresourcedefinitions]
+    verbs: [get, list, watch]
+  - apiGroups: [metrics.k8s.io]
+    resources: [nodes, pods]
+    verbs: [get, list]
+`)
+		binding("ClusterRoleBinding", "k9w-cluster-admin", "", "admin", "ClusterRole", roles.ClusterAdmin)
+		binding("ClusterRoleBinding", "k9w-cluster-admin-read", "", "k9w-cluster-read", "ClusterRole", roles.ClusterAdmin)
 	}
 	if wide[RoleViewer] {
 		w("---\n# Viewers on all namespaces: the built-in \"view\" role (read most things, no Secrets).\n")

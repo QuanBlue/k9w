@@ -157,11 +157,11 @@ export function settingsErrorText(e: unknown): string {
     case "stepup_required":
       return "cancelled: a change needs a two-factor verification";
     case "admin_required":
-      return "only members of k9w:admin or k9w:app-admin can change the settings";
+      return "only members of k9w:super-admin can change the settings";
     case "nothing_to_change":
       return "nothing to change: these are the values in use";
     case "groups_admin":
-      return `the group allowlist must keep k9w:admin: ${e.message}`;
+      return `the group allowlist must keep k9w:super-admin: ${e.message}`;
     case "groups_in_use":
       return `a group is still in use, so it cannot leave the allowlist: ${e.message}`;
     case "cluster_unreachable":

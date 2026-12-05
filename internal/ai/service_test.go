@@ -206,7 +206,7 @@ func newEnv(t *testing.T, mods ...func(*Config, *Options)) *env {
 			{ID: "fake", Type: "anthropic", key: "test-key", Models: []ModelConfig{{ID: "m1", Label: "M1", Effort: "high", MaxTokens: 1000}, {ID: "m2", Label: "M2"}}},
 			{ID: "other", Type: "openai", Models: []ModelConfig{{ID: "x"}}},
 		},
-		AllowedGroups: []string{"k9w:editor", "k9w:admin"},
+		AllowedGroups: []string{"k9w:editor", "k9w:super-admin"},
 		Limits:        Limits{ToolCallsPerTurn: 25},
 	}
 	e.prov = &fakeProv{t: t}
@@ -505,7 +505,7 @@ func TestSameUsernameDifferentGroupsIsAnotherIdentity(t *testing.T) {
 	e := newEnv(t)
 	e.script(stepText("hi"))
 	c := convOf(e.ask(idAlice, "", "q"))
-	other := kube.Identity{Username: "alice", Groups: []string{"k9w:admin"}}
+	other := kube.Identity{Username: "alice", Groups: []string{"k9w:super-admin"}}
 	wantShape(t, e.ask(other, c, "x"), "done:error/not_found")
 }
 

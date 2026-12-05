@@ -17,7 +17,7 @@ import (
 
 func TestLoginTOTPSessionFlow(t *testing.T) {
 	h := newHarness(t, nil)
-	secret := h.addUser("alice", []string{"k9w:admin"}, true)
+	secret := h.addUser("alice", []string{"k9w:super-admin"}, true)
 	b := h.browser()
 
 	rr := b.login("alice", testPassword)
@@ -59,7 +59,7 @@ func TestLoginTOTPSessionFlow(t *testing.T) {
 	if rr.Code != 200 || m["username"] != "alice" || m["stepUpValidUntil"] == nil {
 		t.Fatalf("me: %d %v", rr.Code, m)
 	}
-	if !slices.Equal(toStrings(m["groups"]), []string{"k9w:admin"}) {
+	if !slices.Equal(toStrings(m["groups"]), []string{"k9w:super-admin"}) {
 		t.Fatalf("groups %v", m["groups"])
 	}
 	// Completing TOTP at login counts as a step-up.

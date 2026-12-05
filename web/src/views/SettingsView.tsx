@@ -42,7 +42,7 @@ const SOURCE_TITLES: Record<SettingSource, string> = {
   web: "set from this page (settings.json); removing it brings back the flag, environment or default",
 };
 
-const GROUPS_ADMIN_ONLY = "Only members of k9w:admin can change the group allowlist.";
+const GROUPS_ADMIN_ONLY = "Only members of k9w:super-admin can change the group allowlist.";
 const inputId = (key: string) => `set-in-${key}`;
 const rowId = (key: string) => `set-row-${key}`;
 
@@ -55,7 +55,7 @@ function knownOptions(s: SettingInfo, fromUsers: readonly string[]): { options: 
 export function SettingsSection(props: { store: SettingsStore; section: SectionId }): JSX.Element {
   const env = useEnv();
   const st = props.store;
-  /** The group allowlist is for k9w:admin to change: a group in it can have a row with cluster-admin rights. */
+  /** The group allowlist is for k9w:super-admin to change: a group in it can have a row with cluster-admin rights. */
   const adminOnly = (s: SettingInfo) => s.key === "groups" && !env.me.groups.includes(ADMIN_GROUP);
   let list!: HTMLDivElement;
   const [sel, setSel] = createSignal(0);

@@ -153,11 +153,12 @@ func (s *Server) RecheckCluster(id string) {
 	}
 }
 
-// clusterDetail adds the cluster to the audit note of an action on a
-// cluster other than the primary one. Ids are DNS labels, valid in a note.
+// clusterDetail adds the cluster to the audit note of an action on a cluster,
+// the primary one ("default") included: the audit log of a k9w cluster admin
+// keeps the events that name its clusters. Ids are DNS labels, valid in a note.
 func clusterDetail(detail, cluster string) string {
 	if cluster == "" {
-		return detail
+		cluster = clusters.DefaultID
 	}
 	if detail == "" {
 		return "cluster=" + cluster

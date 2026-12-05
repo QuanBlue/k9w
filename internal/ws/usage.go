@@ -55,7 +55,7 @@ func volumeKind(kind int) bool { return kind == extPVCs || kind == extPVs }
 // from the operator's stats token, so a table shows it only for claims that id
 // lists itself (persistentvolumeclaims). A volume's figures are those of its
 // claim, which id may not be allowed to read: the persistentvolumes table shows
-// them to k9w:admin only, and is the server's plain table for everyone else.
+// them to k9w:super-admin only, and is the server's plain table for everyone else.
 func (h *Hub) extKind(gvr kube.GVR, src Source, id kube.Identity) int {
 	if gvr.Group != "" || gvr.Version != "v1" {
 		return extNone

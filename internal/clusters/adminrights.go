@@ -8,58 +8,100 @@ import (
 	"github.com/QuanBlue/k9w/internal/kube"
 )
 
-// AdminRights reads the access tables once and answers whether an account (its
-// name and its own groups; name "" asks about the groups alone) has, on any
-// cluster, rights that only k9w:admin may hand out (assess-1 D4): the editor or
-// admin role in any namespace (a new pod can take any service account of its
-// namespace, and k9w does not know what those may do), or a custom row, whose
-// RBAC bindings k9w does not know. When the tables cannot be read, every account
-// counts. It decides who may change the account (auth.SetClusterRights), not
-// what the account may do.
-func (r *Registry) AdminRights(ctx context.Context) func(username string, member []string) bool {
+// SetProtected names the protected namespaces (--protected-namespaces): with
+// kube-system they are the namespaces a k9w cluster admin never reaches nor
+// grants (Delegable). Call it before serving.
+func (r *Registry) SetProtected(namespaces []string) {
+	r.protected = slices.Clone(namespaces)
+}
+
+// Excluded reports whether a k9w cluster admin may not grant ns: kube-system or
+// a protected namespace.
+func (r *Registry) Excluded(ns string) bool {
+	return ns == ExcludedNamespace || slices.Contains(r.protected, ns)
+}
+
+// Rights reads the access tables once and answers, for any account (its name
+// and its own groups; name "" asks about the groups alone), where it has rights
+// (kube.Rights): the clusters whose table gives it anything, those where it is
+// the k9w cluster admin, and those where it holds a right a cluster admin cannot
+// give (Delegable). When the tables cannot be read every answer is Unknown. It
+// decides who may change the account (auth), not what the account may do.
+func (r *Registry) Rights(ctx context.Context) func(username string, member []string) kube.Rights {
 	r.wmu.Lock()
 	err := r.freshLocked(ctx)
 	r.wmu.Unlock()
 	if err != nil || r.Unread() {
-		r.opt.Logger.Warn("clusters: cannot read the access tables; treating every account as a cluster administrator", "err", err)
-		return func(string, []string) bool { return true }
+		r.opt.Logger.Warn("clusters: cannot read the access tables; only super-admins may change accounts", "err", err)
+		return func(string, []string) kube.Rights { return kube.Rights{Unknown: true} }
 	}
-	r.mu.RLock()
-	entries := []*entry{r.primary}
-	for _, e := range r.entries {
-		entries = append(entries, e)
+	return r.rightsNow()
+}
+
+// rightsNow is Rights from the tables as they are in memory.
+func (r *Registry) rightsNow() func(username string, member []string) kube.Rights {
+	type table struct {
+		id      string
+		entries []AccessEntry
 	}
-	r.mu.RUnlock()
-	tables := make([][]AccessEntry, len(entries))
-	for i, e := range entries {
-		tables[i] = r.accessOf(e).entries
+	var tables []table
+	for _, e := range append([]*entry{r.primary}, r.sorted()...) {
+		tables = append(tables, table{e.id, r.accessOf(e).entries})
 	}
 	allowed := r.groupSource().Allowed()
-	return func(username string, member []string) bool {
-		return slices.ContainsFunc(tables, func(t []AccessEntry) bool {
-			return adminGrant(Compute(t, username, member, allowed))
-		})
+	return func(username string, member []string) kube.Rights {
+		var out kube.Rights
+		for _, t := range tables {
+			has, admin, wide, writes := false, false, false, false
+			for _, e := range Effective(t.entries) {
+				match := (e.Subject == SubjectUser && e.Name == username) || (e.Subject == SubjectGroup && slices.Contains(member, e.Name))
+				if !match || e.None || checkEntry(e, allowed) != nil {
+					continue
+				}
+				has = true
+				admin = admin || e.Role == RoleClusterAdmin
+				wide = wide || !Delegable(e, r.Excluded)
+				writes = writes || e.Role != RoleViewer
+			}
+			if has {
+				out.Clusters = append(out.Clusters, t.id)
+			}
+			if admin {
+				out.Admin = append(out.Admin, t.id)
+			}
+			if wide {
+				out.Wide = append(out.Wide, t.id)
+			}
+			if writes {
+				out.Writes = append(out.Writes, t.id)
+			}
+		}
+		return out
 	}
 }
 
-// ErrAdminRows refuses a change that only a cluster administrator may make
-// (Spec.KeepAdminRows).
-var ErrAdminRows = errors.New("clusters: this changes an access row with the editor, admin or custom role")
+// AdminOf lists the clusters whose k9w cluster admin the account is, from the
+// tables as they are in memory (for /api/me; the admin API reads Rights).
+func (r *Registry) AdminOf(username string, member []string) []string {
+	if r.Unread() {
+		return nil
+	}
+	return r.rightsNow()(username, member).Admin
+}
 
-// rowGrantsAdmin reports whether only a cluster administrator may add, change
-// or remove an access row, whoever it names: every row but a viewer's and one
-// that gives nothing ("none"). See AdminRights.
-func rowGrantsAdmin(e AccessEntry) bool { return !e.None && e.Role != RoleViewer }
+// ErrAdminRows refuses a change that only a super-admin may make (Spec.Delegated).
+var ErrAdminRows = errors.New("clusters: only a super-admin may add, change or remove this access row")
 
-// sameAdminRows reports whether two tables have the same rows that only a
-// cluster administrator may change, the implicit k9w:admin row included: lowering or
-// removing a row that restricts k9w:admin brings that row back, so it counts. A
-// nil table is the table of a cluster nobody has edited.
-func sameAdminRows(a, b []AccessEntry) bool {
+// sameKeptRows reports whether two tables have the same rows that a k9w
+// cluster admin may not change (every row but those of Delegable), the
+// implicit k9w:super-admin row included: lowering or removing a row that
+// restricts k9w:super-admin brings that row back, so it counts. A nil table is
+// the table of a cluster nobody has edited.
+func (r *Registry) sameKeptRows(a, b []AccessEntry) bool {
 	rows := func(t []AccessEntry) []AccessEntry {
 		out := []AccessEntry{}
 		for _, e := range Effective(t) {
-			if rowGrantsAdmin(e) {
+			if !Delegable(e, r.Excluded) {
 				out = append(out, e)
 			}
 		}
@@ -69,13 +111,14 @@ func sameAdminRows(a, b []AccessEntry) bool {
 	return slices.EqualFunc(rows(a), rows(b), entryEqual)
 }
 
-// adminGrant reports whether a grant holds more than viewer roles (see AdminRights).
-func adminGrant(g Grant) bool {
-	return slices.ContainsFunc(g.Groups, func(name string) bool {
-		if _, role, ok := kube.ParseNSGroup(name); ok {
-			return role != RoleViewer
+// AddedUsers are the users that rows of next name and rows of prev do not: a
+// k9w cluster admin may name only accounts that exist (the caller checks).
+func AddedUsers(prev, next []AccessEntry) []string {
+	var out []string
+	for _, e := range next {
+		if e.Subject == SubjectUser && !slices.ContainsFunc(prev, func(p AccessEntry) bool { return p.Subject == SubjectUser && p.Name == e.Name }) && !slices.Contains(out, e.Name) {
+			out = append(out, e.Name)
 		}
-		// k9w:admin, k9w:editor and custom groups.
-		return name != roleGroup(RoleViewer)
-	})
+	}
+	return out
 }

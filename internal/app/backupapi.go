@@ -71,7 +71,7 @@ const (
 
 // backupAPI serves /api/admin/backup: export, and import with a preview and
 // a confirmation (docs/api.md, docs/decisions/0016-backup-restore.md). Every
-// route needs k9w:admin; export, preview and restore also need the CSRF token
+// route needs k9w:super-admin; export, preview and restore also need the CSRF token
 // and a step-up within 5 minutes, and the restore one made after its preview.
 type backupAPI struct {
 	svc     *auth.Service
@@ -176,13 +176,13 @@ func (b *backupAPI) envName() string {
 
 // errBackupClusterAdmin: a backup holds every account (password hashes, second
 // factors) and the signing keys, and a restore replaces them, so either is a way
-// to take over a k9w:admin account.
+// to take over a k9w:super-admin account.
 var errBackupClusterAdmin = &auth.Error{Status: http.StatusForbidden, Code: auth.ErrClusterAdminRequired.Code,
 	Message: "only members of " + auth.AdminGroup + " can export, check or restore a backup: it holds every account and the signing keys"}
 
-// clusterAdmin refuses, and records as act, a session outside k9w:admin.
+// clusterAdmin refuses, and records as act, a session outside k9w:super-admin.
 func (b *backupAPI) clusterAdmin(r *http.Request, sess auth.Session, act audit.Action) error {
-	if auth.IsClusterAdmin(sess) {
+	if auth.IsSuperAdmin(sess) {
 		return nil
 	}
 	b.record(r, sess, act, audit.Denied, "reason="+errBackupClusterAdmin.Code)

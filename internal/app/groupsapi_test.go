@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/store"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -77,7 +78,7 @@ func TestGroupsCreateClusterWide(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := f.Values["groups"]; !strings.Contains(got, "team-a:dev") || !strings.Contains(got, "k9w:admin") {
+	if got := f.Values["groups"]; !strings.Contains(got, "team-a:dev") || !strings.Contains(got, "k9w:super-admin") {
 		t.Fatalf("groups setting %q", got)
 	}
 	if sup.restarts() != 0 {
@@ -206,7 +207,7 @@ func TestGroupsDelete(t *testing.T) {
 	expect(t, c.post(groupsPath, `{"name":"team-a","role":"edit","namespaces":["ns1"]}`), 201, "")
 	expect(t, c.post(groupPath("team-a", "/members"), `{"add":["bob"]}`), 200, "")
 
-	expect(t, c.do(http.MethodDelete, groupPath("k9w:admin", ""), ""), 409, "group_builtin")
+	expect(t, c.do(http.MethodDelete, groupPath("k9w:super-admin", ""), ""), 409, "group_builtin")
 	r := c.do(http.MethodDelete, groupPath("team-a", ""), "")
 	expect(t, r, 409, "group_in_use")
 	if !strings.Contains(string(r.body), "bob") {
@@ -237,7 +238,12 @@ func TestGroupsMembers(t *testing.T) {
 	e, _ := newSettingsEnvRBAC(t, true, nil, fake.NewSimpleClientset())
 	c := adminClient(t, e)
 	e.addUser("bob", "k9w:viewer")
-	e.addUser("amy", "k9w:viewer")
+	// amy has nothing but an editor row in dev: a k9w cluster admin could hold
+	// her link.
+	e.addUser("amy")
+	if _, err := e.app.Clusters.SetAccess(context.Background(), clusters.DefaultID, append(defaultRows(t, e), clusters.AccessEntry{Subject: clusters.SubjectUser, Name: "amy", Role: clusters.RoleEditor, Namespaces: []string{"dev"}})); err != nil {
+		t.Fatal(err)
+	}
 	expect(t, c.post(groupsPath, `{"name":"ops","role":"view"}`), 201, "")
 
 	epoch := func(n string) int64 {
@@ -256,8 +262,9 @@ func TestGroupsMembers(t *testing.T) {
 	if m := strs(g["members"]); len(m) != 2 {
 		t.Fatalf("%v", m)
 	}
-	// ops has a custom row, so its new members gained rights: sessions ended, and
-	// neither had a second factor, so each got an enrollment link.
+	// ops has a custom row, more than a viewer's: sessions ended, and both get a
+	// new enrollment link (bob had only viewer, amy rights a cluster admin could
+	// have given).
 	added := epoch("bob")
 	if added <= before {
 		t.Fatal("epoch not bumped")
@@ -335,4 +342,14 @@ func TestGroupsNeedAdminStepUpAndSettings(t *testing.T) {
 	if r := a.do(http.MethodGet, groupsPath, ""); r.status != 200 {
 		t.Fatalf("%d %s", r.status, r.body)
 	}
+}
+
+// defaultRows is the access table of the primary cluster now.
+func defaultRows(t *testing.T, e *env) []clusters.AccessEntry {
+	t.Helper()
+	rows, err := e.app.Clusters.Access(clusters.DefaultID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rows
 }

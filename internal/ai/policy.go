@@ -8,7 +8,7 @@ package ai
 // <reason>". The model gets that as a tool error, the person a short "blocked
 // by policy" note, and the audit log an ai_policy_refused event.
 //
-// It holds for every person, k9w:admin included: the assistant never proposes
+// It holds for every person, k9w:super-admin included: the assistant never proposes
 // these, an administrator can do them by hand in the UI or with kubectl. Reads
 // are not restricted here (secret masking applies as before).
 

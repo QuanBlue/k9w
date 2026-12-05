@@ -44,6 +44,7 @@ func newClusterEnvDir(t *testing.T, dataDir string, extra ...string) *env {
 	a, err := New(context.Background(), cfg, Deps{
 		Factory: f, UsersBackend: ub, KeysBackend: store.NewMemoryBackend(), Audit: ab, Now: clk.Now,
 		PasswordParams: cheap, RecheckInterval: 20 * time.Millisecond, Version: "v0.0.0-test",
+		ClusterTest: fakeClusterTest, ClusterRateLimit: envClusterLimit,
 	})
 	if err != nil {
 		t.Fatal(err)

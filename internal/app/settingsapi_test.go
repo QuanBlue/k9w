@@ -128,7 +128,7 @@ func newSettingsEnvDeps(t *testing.T, withSup bool, check func(context.Context, 
 
 func adminClient(t *testing.T, e *env) *client {
 	t.Helper()
-	e.addUser("root", "k9w:admin")
+	e.addUser("root", "k9w:super-admin")
 	c := e.client()
 	c.enroll("root")
 	return c
@@ -242,7 +242,7 @@ func TestSettingsPutErrors(t *testing.T) {
 		{"no change", `{"values":{"read-only":"true"}}`, 400, "nothing_to_change", ""},
 		{"null of nothing", `{"values":{"read-only":null}}`, 400, "nothing_to_change", ""},
 		{"groups without admin", `{"values":{"groups":"k9w:viewer,k9w:editor"}}`, 409, "groups_admin", ""},
-		{"groups in use", `{"values":{"groups":"k9w:admin,k9w:viewer"}}`, 409, "groups_in_use", "group k9w:editor is still used by: alice, carol"},
+		{"groups in use", `{"values":{"groups":"k9w:super-admin,k9w:viewer"}}`, 409, "groups_in_use", "group k9w:editor is still used by: alice, carol"},
 		{"empty groups", `{"values":{"groups":""}}`, 400, "invalid_setting", "groups"},
 		{"listen taken", `{"values":{"listen":"` + busy.Addr().String() + `"}}`, 400, "listen_unavailable", ""},
 		{"cluster down", `{"values":{"context":"other"}}`, 400, "cluster_unreachable", "the cluster is not reachable"},

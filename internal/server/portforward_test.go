@@ -366,7 +366,7 @@ func TestPortForwardEndToEnd(t *testing.T) {
 	if e.cluster.streams() != 0 {
 		t.Fatal("a stream was opened before any request")
 	}
-	if got := lastAudit(t, e.rec); got != "alice port_forward success v1/pods default web-0 op=start id="+f.ID+" port=8080" {
+	if got := lastAudit(t, e.rec); got != "alice port_forward success v1/pods default web-0 op=start id="+f.ID+" port=8080"+" cluster=default" {
 		t.Fatalf("audit %q", got)
 	}
 
@@ -493,7 +493,7 @@ func TestPortForwardService(t *testing.T) {
 	if v.Pod != "web-0" || v.Port != 8080 || v.Service != "web" || !strings.HasPrefix(v.URL, "http://127.0.0.1:8080/a/k9w/_pf/") {
 		t.Fatalf("%+v", v)
 	}
-	if got := lastAudit(t, e.rec); got != "alice port_forward success v1/pods default web-0 op=start id="+v.ID+" port=8080 service=web" {
+	if got := lastAudit(t, e.rec); got != "alice port_forward success v1/pods default web-0 op=start id="+v.ID+" port=8080 service=web"+" cluster=default" {
 		t.Fatalf("audit %q", got)
 	}
 	path := strings.TrimPrefix(v.URL, "http://127.0.0.1:8080")
@@ -525,7 +525,7 @@ func TestPortForwardService(t *testing.T) {
 }
 
 func TestPortForwardGates(t *testing.T) {
-	admin := kube.Identity{Username: "root", Groups: []string{"k9w:admin"}}
+	admin := kube.Identity{Username: "root", Groups: []string{"k9w:super-admin"}}
 	tests := []struct {
 		name   string
 		flags  []string
@@ -610,7 +610,7 @@ func TestPortForwardOff(t *testing.T) {
 	if w.Code != 403 || errorCode(t, w) != "feature_disabled" || len(e.api.calls()) != 0 {
 		t.Fatalf("create: %d %s %q", w.Code, w.Body, e.api.calls())
 	}
-	if got := lastAudit(t, e.rec); got != "alice feature_denied denied v1/pods/portforward default web-0 op=start port=8080" {
+	if got := lastAudit(t, e.rec); got != "alice feature_denied denied v1/pods/portforward default web-0 op=start port=8080"+" cluster=default" {
 		t.Fatalf("audit %q", got)
 	}
 	for _, c := range []struct{ method, path string }{{"GET", "/api/portforward"}, {"DELETE", "/api/portforward/abc"}} {

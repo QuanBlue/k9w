@@ -52,7 +52,7 @@ type Info struct {
 // hideServer blanks the API server URL of every cluster for a user who is not
 // an administrator of k9w: it is topology they do not need.
 func hideServer(in Info, groups []string) Info {
-	if !kube.IsAppAdmin(groups) {
+	if !kube.IsSuperAdmin(groups) {
 		in.Server = ""
 	}
 	return in
@@ -186,6 +186,8 @@ type Registry struct {
 	opt     Options
 	store   *Store // nil: clusters cannot be added
 	primary *entry
+	// protected are the protected namespaces (SetProtected).
+	protected []string
 
 	wmu sync.Mutex // one change at a time
 
@@ -420,7 +422,7 @@ func (r *Registry) Resolve(id kube.Identity) (Resolved, error) {
 	if member == nil {
 		member = id.Groups
 	}
-	if r.stale() && !kube.IsAppAdmin(member) {
+	if r.stale() && !kube.IsSuperAdmin(member) {
 		// Access may have been taken away on another replica: refuse.
 		return Resolved{}, ErrNoAccess
 	}
@@ -678,8 +680,8 @@ func (r *Registry) Add(ctx context.Context, spec Spec, force bool) (AdminInfo, e
 	if err != nil {
 		return AdminInfo{}, err
 	}
-	if spec.KeepAdminRows && !sameAdminRows(nil, table) {
-		return AdminInfo{}, ErrAdminRows
+	if spec.Delegated {
+		return AdminInfo{}, ErrAdminRows // adding a cluster is for super-admins
 	}
 	look, err := cleanLook(Look{}.apply(spec))
 	if err != nil {
@@ -785,7 +787,7 @@ func (r *Registry) Update(ctx context.Context, id string, spec Spec, force bool)
 	if err != nil {
 		return AdminInfo{}, err
 	}
-	if given && spec.KeepAdminRows && !sameAdminRows(oldAcc.entries, table) {
+	if given && spec.Delegated && !r.sameKeptRows(oldAcc.entries, table) {
 		return AdminInfo{}, ErrAdminRows
 	}
 	if given {
@@ -839,17 +841,10 @@ func (r *Registry) Update(ctx context.Context, id string, spec Spec, force bool)
 
 // Remove deletes a stored cluster.
 func (r *Registry) Remove(ctx context.Context, id string) error {
-	return r.remove(ctx, id, false)
+	return r.remove(ctx, id)
 }
 
-// RemoveKeepingAdminRows is Remove for a caller outside AdminGroup: removing a
-// cluster drops its table, so it is refused (ErrAdminRows) unless the rows that
-// grant cluster-admin rights are those of a cluster nobody has edited.
-func (r *Registry) RemoveKeepingAdminRows(ctx context.Context, id string) error {
-	return r.remove(ctx, id, true)
-}
-
-func (r *Registry) remove(ctx context.Context, id string, keepAdminRows bool) error {
+func (r *Registry) remove(ctx context.Context, id string) error {
 	if r.store == nil {
 		return ErrNoStore
 	}
@@ -861,9 +856,6 @@ func (r *Registry) remove(ctx context.Context, id string, keepAdminRows bool) er
 	e := r.lookup(id)
 	if e == nil || e.primary {
 		return ErrUnknown
-	}
-	if keepAdminRows && !sameAdminRows(r.accessOf(e).entries, nil) {
-		return ErrAdminRows
 	}
 	if err := r.store.Delete(ctx, id); err != nil && !errors.Is(err, ErrUnknown) {
 		return err

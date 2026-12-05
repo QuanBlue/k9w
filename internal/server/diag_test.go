@@ -129,18 +129,18 @@ func TestDiagScopedAndAdmin(t *testing.T) {
 		t.Errorf("events are read with a field selector, in the namespace: %v", api.paths)
 	}
 	// An administrator sees the protected namespace.
-	ea, _ := diagEnv(t, "k9w:admin")
+	ea, _ := diagEnv(t, "k9w:super-admin")
 	if w, rep := getDiag(t, ea, "/api/diag"); !strings.Contains(w.Body.String(), "vault-0") || rep.Pods.Counts["total"] != 2 {
 		t.Errorf("admin: %s", w.Body)
 	}
 }
 
 // A report is not shared between identities with the same key but another
-// protect decision: a user who lost k9w:admin but keeps an all-namespaces
+// protect decision: a user who lost k9w:super-admin but keeps an all-namespaces
 // admin entry in the access table is impersonated with the same groups.
 func TestDiagReportNotSharedAcrossProtectDecisions(t *testing.T) {
 	api := newDiagAPI(t)
-	id := kube.Identity{Username: "alice", Groups: []string{"k9w:admin"}}
+	id := kube.Identity{Username: "alice", Groups: []string{"k9w:super-admin"}}
 	e := newEnvFor(t, api.srv.URL, false, &writeAuth{id: &id}, "--protected-namespaces=k9w")
 	table := []clusters.AccessEntry{{Subject: "user", Name: "alice", Role: "admin", Namespaces: []string{}}}
 	if _, err := e.s.clusters.SetAccess(context.Background(), "default", table); err != nil {

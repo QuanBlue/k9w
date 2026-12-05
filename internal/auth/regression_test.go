@@ -64,8 +64,8 @@ func TestRecreatedAccountRejectsOldCookies(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	newSecret := h.addUser("alice", []string{"k9w:admin"}, true)
-	h.addUser("bob", []string{"k9w:admin"}, false)
+	newSecret := h.addUser("alice", []string{"k9w:super-admin"}, true)
+	h.addUser("bob", []string{"k9w:super-admin"}, false)
 	h.clock.Advance(DefaultUserCacheTTL)
 
 	oldCookie := full.cookie

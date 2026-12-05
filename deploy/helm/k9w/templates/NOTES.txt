@@ -66,7 +66,7 @@ every namespace. Test it in the admin console, section AI, "Test connection".
 Authentication is {{ .Values.ai.metrics.prometheus.auth.type }} but ai.metrics.prometheus.auth.existingSecret is empty: store the secret in the admin console.
 {{- end }}
 {{- if .Values.ai.metrics.prometheus.allowRawPromQL }}
-WARNING: allowRawPromQL is on: members of k9w:admin can read the metrics of every namespace with their own PromQL.
+WARNING: allowRawPromQL is on: members of k9w:super-admin can read the metrics of every namespace with their own PromQL.
 {{- end }}
 {{- if .Values.ai.metrics.prometheus.insecureSkipTLSVerify }}
 WARNING: the certificate of the Prometheus is NOT checked (insecureSkipTLSVerify). Prefer caConfigMap.
@@ -232,4 +232,4 @@ account is in the user extra k9w.io/user of the API server's audit log. Do not b
 anything. Anyone who can create pods or read Secrets in {{ .Release.Namespace }} can act as k9w:
 treat this namespace as a cluster-admin boundary (docs/security.md "Impersonation").
 Viewers and editors of a new install have no namespace until an administrator assigns some
-(:admin clusters, x on "default"); k9w:admin is admin on all namespaces unless its row is lowered there.
+(:admin clusters, x on "default"); k9w:super-admin is admin on all namespaces unless its row is lowered there.

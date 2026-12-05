@@ -374,7 +374,7 @@ Press `:`. `Enter` runs the command, `Esc` closes the bar. A grey suggestion app
 | `:rbac <namespace>/<role>` | The rules of a namespaced Role |
 | `:can-i` `[namespace]` (`:cani`) | What you may do in a namespace: the resource and verb table of [RBAC rules](#rbac-rules), cluster-wide grants included. `:ns` and the number keys of namespaces switch it |
 | `:can-i <verb> <resource> [name]` | One check, answered `yes` or `no` in the status line, e.g. `:can-i delete deploy -n team`; `-n all` asks about all namespaces |
-| `:can-i ... --as <user>` | The same about another k9w account (members of `k9w:admin` or `k9w:app-admin`) |
+| `:can-i ... --as <user>` | The same about another k9w account (members of `k9w:super-admin`) |
 | `:ctx` `:context` `:cluster` | Cluster picker (see Clusters below): the clusters you may use, with status and version |
 | `:ctx <id>` | Switch to cluster `<id>` (ids autocomplete; a display name that is unique works too). `:ctx default` is the primary cluster |
 | `:theme` | Theme picker (see below) |
@@ -385,7 +385,7 @@ Press `:`. `Enter` runs the command, `Esc` closes the bar. A grey suggestion app
 | `:logout-all` | Sign out of every session of this account (with login) |
 | `:passwd` `:password` | Change your password (with login); every session of the account ends |
 | `:passkeys` `:passkey` | My passkeys (with login): the keys are listed under [My passkeys](#my-passkeys) |
-| `:admin` `[section]` | The admin console (local and in-cluster mode, members of `k9w:admin`); also the Admin toolbar button. Sections: `users`, `audit`, `security`, `server`, `ai`, `clusters`, `stats`, `backup` |
+| `:admin` `[section]` | The admin console (local and in-cluster mode, members of `k9w:super-admin`, and k9w cluster admins for `users`, `audit`, `clusters` and `stats` of their clusters); also the Admin toolbar button. Sections: `users`, `audit`, `security`, `server`, `ai`, `clusters`, `stats`, `backup` |
 | `:users` `:accounts` | Admin console, Users section |
 | `:audit` | Admin console, Audit log section |
 | `:settings` | Admin console, Security section |
@@ -430,15 +430,15 @@ There is no toolbar: press `?` to see the keys (a dim `? keys` hint sits at the 
 | `h` `l` `←` `→` | Fold / unfold a group |
 | `n` | New group |
 | `i` | What a group can do: the group under the cursor (a user: their first group), with its limits, its rows per cluster and what the STATUS and ACCESS warnings mean; pages `1` `2` `3` add the access-table roles and a comparison of the built-in groups. Also `ⓘ Roles` above the table, `info` on a group row, `ⓘ` or `i` beside a group in the user dialogs and in the add-members dialog. `Esc` or a click outside closes |
-| `m` | Add members to the group. The dialog also has `<New user>` (`a` outside the filter field): the add-user dialog opens over it with the group ticked, shows the enrollment link once, and returns with the new user listed as added (`k9w:app-admin` only for groups it may change). `Esc` closes the topmost dialog |
+| `m` | Add members to the group. The dialog also has `<New user>` (`a` outside the filter field): the add-user dialog opens over it with the group ticked, shows the enrollment link once, and returns with the new user listed as added. `Esc` closes the topmost dialog |
 | `-` | Remove the user from the group |
 | `D` | Delete the group |
 
 Every change needs a two-factor verification from the last 5 minutes; k9w asks for it when it is older. Your own account, marked `(*)`, cannot be changed here.
 
-**Cluster rights are for `k9w:admin` only.** For a `k9w:app-admin` who is not in `k9w:admin`, an account or a group with `editor`, `admin` or `custom` rights on a cluster is read-only: its row buttons are off (the tooltip says why), its keys answer with the reason, its groups cannot be ticked in the add and edit dialogs, and a line above the table lists them. `n` (new group) and `D` on such a group answer with the reason. In Clusters, `a` (add) is off, `e` changes only the display name of a remote cluster and shows the primary cluster's connection read-only, the Access dialog shows rows other than `viewer` read-only and does not save a change that adds one, and a cluster with edited rows of that kind cannot be deleted. In Server settings the group allowlist is read-only. The rules are in [security.md](security.md#who-may-change-a-cluster-administrator).
+**A k9w cluster admin** (a `cluster-admin` row in a cluster's access table; not the Kubernetes ClusterRole) sees only the Users, Audit log, Clusters and Statistics sections, for its own clusters; the other sections are not shown. In Users it sees the accounts with rights on its clusters; one it may not manage (rights elsewhere, or more than viewer or editor in listed namespaces) is read-only: its row buttons are off (the tooltip says why) and its keys answer with the reason. `a` opens a dialog for a new account with a cluster it administers, a role (`viewer` or `editor`) and namespaces; groups cannot be changed. In Clusters, `a` (add), `D` (delete) and `y` (manifest) are off, `e` changes only the display name, label and colour, and the Access dialog lets it add, change and remove only `viewer` and `editor` rows of users in listed namespaces (never `kube-system` or a protected namespace); other rows are read-only. Audit log and Statistics show its clusters' events only. The rules are in [security.md](security.md#who-may-change-a-cluster-administrator).
 
-**New links after a change that gives rights.** When a change of groups or of an access table gives an account `editor`, `admin` or `custom` rights (or `k9w:admin`), its sessions end. If it had not finished enrolling, or had a link or temporary password pending, the old one stops working and k9w shows a new link, once, to hand over (one dialog per account).
+**New links after a change that gives rights.** When a change of groups or of an access table gives an account a new cluster, more than a viewer's rights on a cluster, the cluster admin role or a right only a super-admin gives (or `k9w:super-admin`), or takes it out of the reach of a cluster admin who could manage it, its sessions end. If it had not finished enrolling, or had a link or temporary password pending, the old one stops working and k9w shows a new link, once, to hand over (one dialog per account; a cluster admin who may no longer manage the account is told a link was made but not shown it, and a super-admin resets the account).
 
 ### Clusters (`:admin clusters`, section 6)
 
@@ -446,7 +446,7 @@ The primary cluster (k9w's own kubeconfig, id `default`, marked primary, listed 
 
 | Key | Action |
 |---|---|
-| `a` | Add a cluster: the form below (`k9w:admin` only) |
+| `a` | Add a cluster: the form below (`k9w:super-admin` only) |
 | `e` | Edit the cluster (credentials stay unless you fill them). On the primary cluster: its kubeconfig path and context, saved as settings (summary, restart, confirm within 60 s or roll back); in a cluster it says that k9w uses its in-cluster service account and the Helm chart owns it |
 | `t` | Test the connection of the cluster (the primary included): version, whether the credentials can impersonate, warnings |
 | `x` | Access: who may use the cluster, with which role and in which namespaces (the dialog below). The primary cluster has one too |
@@ -461,7 +461,7 @@ The form has the id (add only), the display name, the credentials as `kubeconfig
 
 
 
-The Access dialog (`x`) is a table of entries: a subject (user or group), its name (completed from the known users and groups, other names can be typed), a role (`viewer`, `editor`, `admin`) and the namespaces (`all`, or chips: type a namespace, `Enter` or a comma adds it, `Backspace` on an empty box removes the last one; names are completed from the namespaces you can list). `k9w:admin` is the fixed first row. `Add entry` adds a row, `<x>` removes one, `Save` stores the table (a step-up; audit `cluster_access_update`) and `Esc` leaves, asking first when there are changes. A saved change that makes the RBAC manifest differ opens the manifest straight away. In Users, the line under the table says which clusters the selected user or group reaches, with the role and the namespaces.
+The Access dialog (`x`) is a table of entries: a subject (user or group), its name (completed from the known users and groups, other names can be typed), a role (`viewer`, `editor`, `admin`) and the namespaces (`all`, or chips: type a namespace, `Enter` or a comma adds it, `Backspace` on an empty box removes the last one; names are completed from the namespaces you can list). `k9w:super-admin` is the fixed first row. `Add entry` adds a row, `<x>` removes one, `Save` stores the table (a step-up; audit `cluster_access_update`) and `Esc` leaves, asking first when there are changes. A saved change that makes the RBAC manifest differ opens the manifest straight away. In Users, the line under the table says which clusters the selected user or group reaches, with the role and the namespaces.
 
 
 ### AI admin section (`:aiadmin`, section 5)

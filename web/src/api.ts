@@ -54,11 +54,15 @@ export interface Me {
   access?: MeAccess;
   /** The access table gives this account nothing on the selected cluster: no other field of the cluster is set. */
   noAccess?: boolean;
+  /** A member of k9w:super-admin: the whole admin console. Absent on older servers (read the groups then). */
+  superAdmin?: boolean;
+  /** The clusters this account is the k9w cluster admin of (the access-table role "cluster-admin"). */
+  adminClusters?: string[];
 }
 
 /** The highest role of the account, whether a role covers every namespace, and the namespaces of its namespace-scoped roles. */
 export interface MeAccess {
-  role: AccessRole | "custom";
+  role: AccessRole | "custom" | "cluster-admin";
   all: boolean;
   namespaces: string[];
   nsRoles?: Record<string, AccessRole>;
@@ -70,7 +74,8 @@ export type AccessRole = "viewer" | "editor" | "admin";
 export interface AccessEntry {
   subject: "user" | "group";
   name: string;
-  role: AccessRole | "custom";
+  /** "cluster-admin": the k9w cluster admin of this cluster (not the Kubernetes ClusterRole of that name). */
+  role: AccessRole | "custom" | "cluster-admin";
   /** Empty: all namespaces, unless none is set. */
   namespaces: string[];
   /** No namespace yet (assess-1 D3): the entry gives nothing until an administrator assigns namespaces. */
@@ -561,7 +566,7 @@ export function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-// ---- account administration (members of k9w:admin or k9w:app-admin, local mode) ----
+// ---- account administration (super-admins and k9w cluster admins, local mode) ----
 
 /** An account as the admin API shows it: never a hash or a secret. */
 export interface AdminUser {
@@ -581,16 +586,21 @@ export interface AdminUser {
   suspectPasskeys?: number;
   /** The caller's own account, which the API does not change. */
   self?: boolean;
-  /** Has editor, admin or custom rights (or k9w:admin) and the caller is not in k9w:admin: the API refuses every change. */
+  /** The caller is a k9w cluster admin and the account has rights it could not give (on another cluster, a role
+   * other than viewer or editor on listed namespaces, a group row) or is an administrator: the API refuses every change. */
   locked?: boolean;
 }
 
-export const ADMIN_GROUP = "k9w:admin";
-/** Administers k9w without Kubernetes rights of its own (assess-1 D4): those come from the access tables. */
-export const APP_ADMIN_GROUP = "k9w:app-admin";
-/** Why a k9w:app-admin cannot change an account or a group with editor, admin or custom rights. */
-export const CLUSTER_ADMIN_ONLY = "it has editor, admin or custom rights on a cluster: only members of k9w:admin can change it";
-export const isAdmin = (me: Me) => me.mode === "local" && (me.groups.includes(ADMIN_GROUP) || me.groups.includes(APP_ADMIN_GROUP));
+/** Everything in k9w (the old k9w:admin, renamed). */
+export const ADMIN_GROUP = "k9w:super-admin";
+/** Why a k9w cluster admin cannot change an account. */
+export const CLUSTER_ADMIN_ONLY = "it has rights you could not give, on another cluster or beyond viewer and editor on listed namespaces, or is an administrator: only members of k9w:super-admin can change it";
+/** A member of k9w:super-admin, in local mode: the whole admin console. */
+export const isSuperAdmin = (me: Me) => me.mode === "local" && (me.superAdmin ?? me.groups.includes(ADMIN_GROUP));
+/** The k9w cluster admin of some clusters and no super-admin: Users, Audit log, Clusters and Statistics, for those clusters. */
+export const isClusterAdmin = (me: Me) => me.mode === "local" && !isSuperAdmin(me) && (me.adminClusters?.length ?? 0) > 0;
+/** May open the admin console. */
+export const isAdmin = (me: Me) => isSuperAdmin(me) || isClusterAdmin(me);
 
 const userPath = (name: string) => `/api/admin/users/${encodeURIComponent(name)}`;
 
@@ -640,6 +650,8 @@ export interface PromotedLink {
   url?: string;
   expiresAt?: string;
   failed?: boolean;
+  /** Secured with a new link the caller may not have (the account has rights outside what it administers). */
+  hidden?: boolean;
 }
 
 /** A one-time link with which its owner chooses a password. */
@@ -650,10 +662,21 @@ export interface EnrollLink {
 export const signInStatus = (o: { background?: boolean } = {}) => request<SignInStatus>("/api/admin/signin", o);
 
 export const listUsers = (o: { background?: boolean } = {}) =>
-  request<{ users: AdminUser[]; groups: string[]; adminGroup: string; lockedGroups?: string[] }>("/api/admin/users", o);
-/** The answer carries the only copy of the new user's enrollment link. */
-export const createUser = (username: string, groups: string[]) =>
-  request<{ user: AdminUser; enroll: EnrollLink }>("/api/admin/users", { method: "POST", body: { username, groups } });
+  request<{ users: AdminUser[]; groups: string[]; adminGroup: string; lockedGroups?: string[]; scope?: AdminScope }>("/api/admin/users", o);
+/** What the caller administers: everything, or the clusters it is the k9w cluster admin of. */
+export interface AdminScope {
+  super: boolean;
+  clusters: string[] | null;
+}
+/** The access row of a new account: a role in some namespaces of one cluster. */
+export interface NewAccess {
+  cluster: string;
+  role: "viewer" | "editor";
+  namespaces: string[];
+}
+/** The answer carries the only copy of the new user's enrollment link. A k9w cluster admin gives no groups and an access row. */
+export const createUser = (username: string, groups: string[], access?: NewAccess) =>
+  request<{ user: AdminUser; enroll: EnrollLink }>("/api/admin/users", { method: "POST", body: access ? { username, groups, access } : { username, groups } });
 export const patchUser = (name: string, change: { groups?: string[]; disabled?: boolean }) =>
   request<{ user: AdminUser; promoted?: PromotedLink[] }>(userPath(name), { method: "PATCH", body: change });
 export const deleteUser = (name: string) => request<object>(userPath(name), { method: "DELETE" });

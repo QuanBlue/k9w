@@ -1,4 +1,4 @@
-// :users — account and group administration for members of k9w:admin or k9w:app-admin (local mode). A k9s-style
+// :users — account and group administration for members of k9w:super-admin or k9w cluster admins (local mode). A k9s-style
 // table: by default a tree, Group -> users (v toggles the flat list of accounts); every change
 // is a key (or a header hint, or a button) that opens a dialog. Changes need a recent two-factor
 // step-up, asked for by withStepUp. The table is re-read every few seconds, so changes made
@@ -6,7 +6,6 @@
 
 import { batch, createEffect, createMemo, createSignal, onCleanup, Show, type JSX } from "solid-js";
 import {
-  ADMIN_GROUP,
   ApiError,
   CLUSTER_ADMIN_ONLY,
   type PromotedLink,
@@ -17,6 +16,7 @@ import {
   errorText,
   groupMembers,
   isAdmin,
+  isSuperAdmin,
   listAdminClusters,
   listGroups,
   listUsers,
@@ -33,7 +33,8 @@ import {
 import { groupReachSummary, reachSummary } from "../access";
 import { isGroupAction, MANAGED_GROUPS_TEXT } from "../adminSettings";
 import { withStepUp } from "../auth/stepup";
-import { EnrollLinkDialog, PromotedLinksDialog, UserDialog } from "../components/AccountDialogs";
+import { EnrollLinkDialog, PromotedLinksDialog, ScopedUserDialog, UserDialog } from "../components/AccountDialogs";
+import { BUILTIN_GROUPS } from "../roles";
 import { RowActions, type BarItem } from "../components/AdminBar";
 import { ConfirmDialog } from "../components/Dialogs";
 import { GroupDialog, MembersDialog } from "../components/GroupDialogs";
@@ -50,7 +51,7 @@ export { userStatus };
 
 const REFRESH_MS = 5000;
 /** A new group gets a custom access row, which can grant cluster-admin rights. */
-const GROUP_CREATE_ADMIN_ONLY = "only members of k9w:admin can create a group (it gets a custom access row)";
+const GROUP_CREATE_ADMIN_ONLY = "only members of k9w:super-admin can create a group (it gets a custom access row)";
 
 /** The route resource of the view: /ns/_/users. */
 export const USERS_RES = "users";
@@ -101,6 +102,7 @@ export function passkeyHostLine(s: SignInStatus | null): string {
 type Dlg =
   | { k: "promoted"; links: PromotedLink[] }
   | { k: "add"; initial: string[] }
+  | { k: "addScoped" }
   | { k: "groups"; u: AdminUser }
   | { k: "group" }
   | { k: "members"; g: AdminGroup }
@@ -118,7 +120,7 @@ function adminError(what: string, e: unknown): string {
   if (e instanceof ApiError) {
     if (e.code === "groups_managed") return `${what}: ${MANAGED_GROUPS_TEXT}`;
     if (e.code === "stepup_required") return `${what}: cancelled, it needs a two-factor verification`;
-    if (e.code === "admin_required") return `${what}: only members of k9w:admin or k9w:app-admin can manage accounts`;
+    if (e.code === "admin_required") return `${what}: only members of k9w:super-admin can do this`;
     if (e.code === "self_change") return `${what}: not on your own account (ask another admin; :passwd changes your password)`;
     if (e.code === "last_group") return `${what}: that would leave the user in no group; add them to another group first`;
     return `${what}: ${e.message}`;
@@ -136,10 +138,12 @@ export function UsersView(): JSX.Element {
   const env = useEnv();
   const m = createTableModel();
   onCleanup(() => m.dispose());
-  const [err, setErr] = createSignal<string | null>(isAdmin(env.me) ? null : "account administration is for members of k9w:admin or k9w:app-admin, in local mode");
+  const [err, setErr] = createSignal<string | null>(isAdmin(env.me) ? null : "account administration is for members of k9w:super-admin and k9w cluster admins, in local mode");
   const [users, setUsers] = createSignal<AdminUser[]>([]);
   const [groups, setGroups] = createSignal<string[]>([]);
-  /** Groups only a k9w:admin may give or change; empty for a k9w:admin. */
+  /** A k9w cluster admin: the accounts with rights on its clusters, no groups (the server sends none). */
+  const scoped = !isSuperAdmin(env.me);
+  /** Groups the caller may not give or change; empty (groups are for super-admins, and a cluster admin has none to give). */
   const [lockedGroups, setLockedGroups] = createSignal<string[]>([]);
   const anyLocked = () => lockedGroups().length > 0 || users().some((u) => u.locked);
   /** The clusters with their access tables, for the read-only "reach" line; empty when they could not be read. */
@@ -218,13 +222,14 @@ export function UsersView(): JSX.Element {
     }
     inflight = true;
     // In a cluster the groups are the chart's (no groups API): the flat list, without an error.
-    const readGroups: Promise<{ groups: AdminGroup[] } | { error: string } | { managed: true }> = env.me.inCluster
+    // A k9w cluster admin has no groups to manage: the flat list, without an error.
+    const readGroups: Promise<{ groups: AdminGroup[] } | { error: string } | { managed: true }> = env.me.inCluster || scoped
       ? Promise.resolve({ managed: true })
       : listGroups({ background }).then((r) => ({ groups: r.groups }), (e: unknown) => ({ error: errorText(e) }));
     // Only for the reach line: a failure leaves it empty, it is not an error of this view.
     listAdminClusters({ background }).then((r) => alive && setClusters(r.clusters), () => {});
-    // The sign-in waits, for the bar and the STATUS column; a failure leaves them out.
-    signInStatus({ background }).then(
+    // The sign-in waits, for the bar and the STATUS column (super-admins only); a failure leaves them out.
+    (scoped ? Promise.reject(new Error("super-admins only")) : signInStatus({ background })).then(
       (r) => {
         if (!alive) return;
         setSignin(r);
@@ -303,7 +308,7 @@ export function UsersView(): JSX.Element {
   /** The group of the row under the cursor, else the first one. */
   function showRoles() {
     const c = cur();
-    const g = c?.group?.name ?? c?.user?.groups[0] ?? groups()[0];
+    const g = c?.group?.name ?? c?.user?.groups[0] ?? groups()[0] ?? BUILTIN_GROUPS[0];
     if (g) setAbout(g);
   }
 
@@ -381,6 +386,7 @@ export function UsersView(): JSX.Element {
       case "roleInfo":
         return showRoles();
       case "userAdd": {
+        if (scoped) return setDlg({ k: "addScoped" });
         const here = cur()?.group?.name;
         const usable = (x: string) => groups().includes(x) && !lockedGroups().includes(x);
         const initial = here && usable(here) ? [here] : ["k9w:viewer"].filter(usable);
@@ -390,10 +396,12 @@ export function UsersView(): JSX.Element {
         // Enter on a group row folds it; on a user, edits the groups.
         const c = cur();
         if (c?.group && !c.user) return setOpen(c.group, collapsed().has(c.group.name));
+        if (scoped) return;
         if ((u = target("edit groups"))) setDlg({ k: "groups", u });
         return;
       }
       case "userGroups":
+        if (scoped) return env.flash("edit groups: groups are for members of k9w:super-admin to give", "warn");
         if ((u = target("edit groups"))) setDlg({ k: "groups", u });
         return;
       case "treeToggle":
@@ -407,9 +415,10 @@ export function UsersView(): JSX.Element {
         return setOpen(c.group, b.action === "expand", !c.user);
       }
       case "groupAdd":
-        if (!env.me.groups.includes(ADMIN_GROUP)) return env.flash(`new group: ${GROUP_CREATE_ADMIN_ONLY}`, "warn");
+        if (scoped) return env.flash(`new group: ${GROUP_CREATE_ADMIN_ONLY}`, "warn");
         return setDlg({ k: "group" });
       case "groupMembers":
+        if (scoped) return env.flash("add members: groups are for members of k9w:super-admin", "warn");
         if (!(g = groupHere("add members"))) return;
         if (lockedGroups().includes(g.name)) return env.flash(`add members: ${g.name}: ${CLUSTER_ADMIN_ONLY}`, "warn");
         setAdded([]);
@@ -566,7 +575,7 @@ export function UsersView(): JSX.Element {
       // Nothing is allowed on your own account: the server refuses it, so no buttons.
       if (user.self) return [];
       const items: BarItem[] = [
-        { key: "e", label: "groups", title: "Edit groups (e)", onClick: go("userGroups") },
+        { key: "e", label: "groups", title: scoped ? "Groups are for members of k9w:super-admin" : "Edit groups (e)", disabled: scoped, onClick: go("userGroups") },
         { key: "p", label: "passwd", title: "Reset password (p)", onClick: go("userPassword") },
         { key: "t", label: "2fa", title: "Reset 2FA (t)", onClick: go("userReset2fa") },
         { key: "x", label: "signout", title: "End sessions (x)", onClick: go("userRevoke") },
@@ -653,7 +662,7 @@ export function UsersView(): JSX.Element {
             </Show>
             <Show when={anyLocked()}>
               <div class="us-reach" role="note" aria-label="Cluster administrators">
-                <b>k9w:admin only:</b> accounts and groups with editor, admin or custom rights on a cluster ({lockedGroups().join(", ")}) are read-only for you.
+                <b>k9w:super-admin only:</b> the accounts marked locked have rights you could not give (on another cluster, beyond viewer and editor in listed namespaces) or are administrators: they are read-only for you.
               </div>
             </Show>
             <Show when={reachLine()}>
@@ -683,6 +692,26 @@ export function UsersView(): JSX.Element {
                 void (async () => {
                   try {
                     const r = await withStepUp(() => createUser(name, gs));
+                    setDlg({ k: "link", user: name, link: r.enroll, created: true });
+                  } catch (e) {
+                    env.flash(adminError("add user", e), "err");
+                    focusGrid();
+                  }
+                  load(false);
+                })();
+              }}
+            />
+          ) : d.k === "addScoped" ? (
+            <ScopedUserDialog
+              clusters={env.me.adminClusters ?? []}
+              cluster={env.me.clusterId}
+              existing={users().map((u) => u.username)}
+              onCancel={close}
+              onSave={(name, access) => {
+                setDlg(null);
+                void (async () => {
+                  try {
+                    const r = await withStepUp(() => createUser(name, [], access));
                     setDlg({ k: "link", user: name, link: r.enroll, created: true });
                   } catch (e) {
                     env.flash(adminError("add user", e), "err");
@@ -779,7 +808,7 @@ export function UsersView(): JSX.Element {
         {(g) => (
           <RoleInfoDialog
             group={g}
-            groups={groups()}
+            groups={groups().length > 0 ? groups() : BUILTIN_GROUPS}
             details={glist() ?? []}
             clusters={clusters()}
             onClose={() => {

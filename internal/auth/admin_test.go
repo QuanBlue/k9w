@@ -71,7 +71,7 @@ func TestAdminListShowsAccountsWithoutSecrets(t *testing.T) {
 	if !lb.Users[1].Self || lb.Users[0].Self || !lb.Users[0].TOTP || lb.Users[0].RecoveryCodes == 0 {
 		t.Fatalf("flags: %+v", lb.Users)
 	}
-	if !slices.Equal(lb.Groups, []string{"k9w:admin", "k9w:app-admin", "k9w:editor", "k9w:viewer"}) {
+	if !slices.Equal(lb.Groups, []string{"k9w:editor", "k9w:super-admin", "k9w:viewer"}) {
 		t.Fatalf("groups: %v", lb.Groups)
 	}
 }

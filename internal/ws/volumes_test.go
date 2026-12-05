@@ -173,7 +173,7 @@ func TestVolumeRowsPVCAndPV(t *testing.T) {
 }
 
 // USED on the persistentvolumes table comes from the operator's token and is the
-// claim's figure, which the viewer may not be allowed to read: only k9w:admin gets
+// claim's figure, which the viewer may not be allowed to read: only k9w:super-admin gets
 // it. Everyone else gets the server's plain table and starts no poll.
 func TestVolumeUsedOnPVsIsForAdmins(t *testing.T) {
 	src := newFakeSource([]kube.Row{pvRow("v1", "pv-a", "app/data")})
@@ -208,7 +208,7 @@ func TestVolumeUsedOnPVsIsForAdmins(t *testing.T) {
 	}
 	// An admin gets the figures.
 	s3, r3 := newSub(t, "3")
-	if err := h.Subscribe(kube.Identity{Username: "root", Groups: []string{"k9w:admin"}}, pvGVR, "", s3); err != nil {
+	if err := h.Subscribe(kube.Identity{Username: "root", Groups: []string{"k9w:super-admin"}}, pvGVR, "", s3); err != nil {
 		t.Fatal(err)
 	}
 	if f := r3.next(t); f.T != "cols" || len(f.Cols) != 10 {
@@ -233,7 +233,7 @@ func TestVolumeHiddenClaimShowsNA(t *testing.T) {
 	defer h.Close()
 	s, r := newSub(t, "1")
 	// Only admins get the figures at all; the hidden claim is a second line of defence.
-	if err := h.Subscribe(kube.Identity{Username: "eve", Groups: []string{"k9w:admin"}}, pvGVR, "", s); err != nil {
+	if err := h.Subscribe(kube.Identity{Username: "eve", Groups: []string{"k9w:super-admin"}}, pvGVR, "", s); err != nil {
 		t.Fatal(err)
 	}
 	r.next(t)
@@ -246,7 +246,7 @@ func TestVolumeHiddenClaimShowsNA(t *testing.T) {
 
 	// An admin sees both.
 	s2, r2 := newSub(t, "2")
-	if err := h.Subscribe(kube.Identity{Username: "root", Groups: []string{"k9w:admin"}}, pvGVR, "", s2); err != nil {
+	if err := h.Subscribe(kube.Identity{Username: "root", Groups: []string{"k9w:super-admin"}}, pvGVR, "", s2); err != nil {
 		t.Fatal(err)
 	}
 	r2.next(t)

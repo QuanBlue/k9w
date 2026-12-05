@@ -31,7 +31,7 @@ const KEEP = "unchanged, leave empty to keep";
 export function ClusterDialog(props: {
   /** The cluster being edited; absent: add one. */
   cluster?: AdminCluster;
-  /** The caller is not in k9w:admin: on an edit only the name can change. */
+  /** The caller is not in k9w:super-admin: on an edit only the name can change. */
   restricted?: boolean;
   /** Runs the connection test with the form's credentials. Throws the API error. */
   onTest: (f: ClusterForm) => Promise<ClusterTest>;
@@ -218,7 +218,7 @@ export function ClusterDialog(props: {
             <div class="cl-hint">{edit ? "who may use this cluster is set with the access action (x) of its row" : "a new cluster is open to administrators only: set who may use it with the access action (x) after adding it"}</div>
           </div>
 
-          {/* Everything the cluster is connected with: off as one for a k9w:app-admin. */}
+          {/* Everything the cluster is connected with: off as one for a k9w cluster admin. */}
           <fieldset class="cl-conn" disabled={props.restricted} title={props.restricted ? CONNECTION_ADMIN_ONLY : undefined}>
           <span class="cl-label" id="cl-auth-label">
             Credentials
@@ -407,7 +407,7 @@ export function ClusterDialog(props: {
         </div>
 
         <Show when={props.restricted}>
-          <div class="cl-hint" role="note" aria-label="Connection for k9w:admin only">
+          <div class="cl-hint" role="note" aria-label="Connection for k9w:super-admin only">
             {CONNECTION_ADMIN_ONLY}
           </div>
         </Show>

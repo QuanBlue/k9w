@@ -270,7 +270,12 @@ func TestActionGates(t *testing.T) {
 				if got := api.calls(); len(got) != 0 {
 					t.Fatalf("API writes %q", got)
 				}
-				want := strings.Join(strings.Fields(c.audit), " ")
+				// Refusals before the session is known name no cluster.
+				tag := " cluster=default"
+				if c.name == "csrf" || c.name == "unauthenticated" {
+					tag = ""
+				}
+				want := strings.Join(strings.Fields(c.audit+tag), " ")
 				lines := actionAudit(e)
 				if len(lines) != 1 || strings.Join(strings.Fields(lines[0]), " ") != want {
 					t.Fatalf("audit %q, want %q", lines, want)
@@ -371,7 +376,7 @@ func TestActions(t *testing.T) {
 					}
 				}
 			}
-			want := strings.Join(strings.Fields(tt.audit), " ")
+			want := strings.Join(strings.Fields(tt.audit+" cluster=default"), " ")
 			lines := actionAudit(e)
 			if len(lines) != 1 || strings.Join(strings.Fields(lines[0]), " ") != want {
 				t.Fatalf("audit %q, want %q", lines, want)
@@ -413,7 +418,7 @@ func TestTriggerCronJob(t *testing.T) {
 		m.OwnerReferences[0].Kind != "CronJob" || m.OwnerReferences[0].UID != "cj-uid" || !m.OwnerReferences[0].Controller || job.Spec["template"] == nil {
 		t.Fatalf("job %s", api.body(0))
 	}
-	if lines := actionAudit(e); len(lines) != 1 || !strings.HasSuffix(lines[0], "job="+res.Job) {
+	if lines := actionAudit(e); len(lines) != 1 || !strings.HasSuffix(lines[0], "job="+res.Job+" cluster=default") {
 		t.Fatalf("audit %q", lines)
 	}
 }
@@ -515,7 +520,7 @@ func TestDrain(t *testing.T) {
 		if len(api.calls()) != 0 {
 			t.Fatalf("writes %q", api.calls())
 		}
-		if lines := actionAudit(e); !slices.Equal(lines, []string{"node_drain success v1/nodes  n1 dryrun"}) {
+		if lines := actionAudit(e); !slices.Equal(lines, []string{"node_drain success v1/nodes  n1 dryrun cluster=default"}) {
 			t.Fatalf("audit %q", lines)
 		}
 	})
@@ -573,7 +578,7 @@ func TestDrain(t *testing.T) {
 				t.Fatalf("eviction %s lacks %s", api.body(1), s)
 			}
 		}
-		if lines := actionAudit(e); !slices.Equal(lines, []string{"node_drain unknown v1/nodes  n1 start pods=4", "node_drain success v1/nodes  n1 evicted=2 of=2 skipped=2"}) {
+		if lines := actionAudit(e); !slices.Equal(lines, []string{"node_drain unknown v1/nodes  n1 start pods=4 cluster=default", "node_drain success v1/nodes  n1 evicted=2 of=2 skipped=2 cluster=default"}) {
 			t.Fatalf("audit %q", lines)
 		}
 	})
@@ -593,7 +598,7 @@ func TestDrain(t *testing.T) {
 		if got["web-1"] != "evicted" || got["web-2"] != "blocked" {
 			t.Fatalf("results %v", got)
 		}
-		if lines := actionAudit(e); !slices.Equal(lines, []string{"node_drain unknown v1/nodes  n1 start pods=4", "node_drain failure v1/nodes  n1 evicted=1 of=2 skipped=2 reason=timeout left=default/web-2"}) {
+		if lines := actionAudit(e); !slices.Equal(lines, []string{"node_drain unknown v1/nodes  n1 start pods=4 cluster=default", "node_drain failure v1/nodes  n1 evicted=1 of=2 skipped=2 reason=timeout left=default/web-2 cluster=default"}) {
 			t.Fatalf("audit %q", lines)
 		}
 	})
@@ -740,13 +745,13 @@ func TestDrain(t *testing.T) {
 		if w.Code != 403 || errorCode(t, w) != "forbidden" || len(api.calls()) != 1 {
 			t.Fatalf("%d %s %q", w.Code, w.Body, api.calls())
 		}
-		if lines := actionAudit(e); !slices.Equal(lines, []string{"node_drain denied v1/nodes  forbidden"}) {
+		if lines := actionAudit(e); !slices.Equal(lines, []string{"node_drain denied v1/nodes  forbidden cluster=default"}) {
 			t.Fatalf("audit %q", lines)
 		}
 	})
 
 	t.Run("protected namespace", func(t *testing.T) {
-		admin := kube.Identity{Username: "root", Groups: []string{"k9w:admin"}}
+		admin := kube.Identity{Username: "root", Groups: []string{"k9w:super-admin"}}
 		for _, dry := range []string{`{"dryRun":true}`, `{}`} {
 			// Even a pod the drain would leave in place counts.
 			e, api := newActionsEnv(t, &writeAuth{stepUp: true}, rw, "--protected-namespaces=vault")
@@ -785,9 +790,9 @@ func TestDrain(t *testing.T) {
 }
 
 // Cordon and uncordon of a node that runs a pod of a protected namespace follow
-// the rule of the drain: only k9w:admin, with the same refusal and audit line.
+// the rule of the drain: only k9w:super-admin, with the same refusal and audit line.
 func TestCordonProtectedPods(t *testing.T) {
-	admin := kube.Identity{Username: "root", Groups: []string{"k9w:admin"}}
+	admin := kube.Identity{Username: "root", Groups: []string{"k9w:super-admin"}}
 	for _, verb := range []string{"cordon", "uncordon"} {
 		e, api := newActionsEnv(t, &writeAuth{stepUp: true}, "--read-only=false", "--protected-namespaces=vault")
 		api.add("default", "web-1", "ReplicaSet", "")
@@ -803,7 +808,7 @@ func TestCordonProtectedPods(t *testing.T) {
 			t.Fatalf("%s: audit %q", verb, lines)
 		}
 
-		// A node without protected pods, and k9w:admin, are not affected.
+		// A node without protected pods, and k9w:super-admin, are not affected.
 		e, api = newActionsEnv(t, &writeAuth{stepUp: true}, "--read-only=false", "--protected-namespaces=vault")
 		api.add("default", "web-1", "ReplicaSet", "")
 		if w := e.do("POST", "/api/"+verb+"/"+nodePath, "", true); w.Code != 200 || len(api.calls()) != 1 {

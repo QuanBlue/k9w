@@ -209,7 +209,7 @@ func (s *Server) gate(w http.ResponseWriter, r *http.Request, a attempt) {
 	// Protected namespaces and RBAC objects come first: they answer the same
 	// to a request that would also be refused for another reason.
 	// A target the check cannot read is refused, never let through unchecked.
-	if s.protect.Enabled() {
+	if s.protect.Applies(id) {
 		gvr, perr := kube.ParseGVR(ev.Resource)
 		if perr != nil {
 			finish(audit.Failure)

@@ -193,7 +193,14 @@ export function StatsSection(): JSX.Element {
             <Tile id="st-sessions" label="Active sessions" value={String(t().activeSessions)} sub="now" />
           </div>
 
-          <Show when={!v()!.ai}>
+          <Show when={v()!.clusters}>
+            {(cs) => (
+              <p class="st-note" role="note" id="stats-scope">
+                Counted from the audit events of {cs().join(", ")} (the clusters you administer). Sign-ins, sessions and the assistant name no cluster: they are for members of k9w:super-admin.
+              </p>
+            )}
+          </Show>
+          <Show when={!v()!.ai && !v()!.clusters}>
             <p class="st-note">The assistant is off on this server: the AI numbers stay empty.</p>
           </Show>
 

@@ -103,7 +103,7 @@ func TestSharedImportRefuses(t *testing.T) {
 		}
 	}
 	// Other groups than the account has are not taken on trust.
-	got, err := r.b.svc.ImportSession(alter(func(s *sharedSession) { s.Groups = []string{"k9w:admin"} }))
+	got, err := r.b.svc.ImportSession(alter(func(s *sharedSession) { s.Groups = []string{"k9w:super-admin"} }))
 	if err != nil {
 		t.Fatal(err)
 	}

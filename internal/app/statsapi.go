@@ -2,7 +2,9 @@ package app
 
 import (
 	"net/http"
+	"time"
 
+	"github.com/QuanBlue/k9w/internal/audit"
 	"github.com/QuanBlue/k9w/internal/auth"
 	"github.com/QuanBlue/k9w/internal/stats"
 )
@@ -10,6 +12,10 @@ import (
 // statsAPI serves GET /api/admin/stats?range=24h|7d|30d (admin only, read
 // only): the series, totals and top lists of the Statistics section.
 type statsAPI struct {
+	// read reads the audit log: the statistics of a cluster admin are counted
+	// from its clusters' events. Nil: a cluster admin has none.
+	read     auditRead
+	now      func() time.Time
 	c        *stats.Collector
 	prices   stats.PriceFunc // nil without the assistant
 	sessions func() int
@@ -17,7 +23,7 @@ type statsAPI struct {
 }
 
 func (a *statsAPI) mount(mux *http.ServeMux, svc *auth.Service) {
-	mux.Handle("GET /api/admin/stats", svc.AdminOnly(false, a.get))
+	mux.Handle("GET /api/admin/stats", svc.Scoped(false, a.get))
 }
 
 func (a *statsAPI) get(w http.ResponseWriter, r *http.Request, _ auth.Session) error {
@@ -27,6 +33,9 @@ func (a *statsAPI) get(w http.ResponseWriter, r *http.Request, _ auth.Session) e
 	}
 	if !stats.ParseRange(rng) {
 		return &auth.Error{Status: http.StatusBadRequest, Code: "bad_request", Message: "range must be 24h, 7d or 30d"}
+	}
+	if sc := auth.ScopeOf(r); !sc.Super {
+		return a.scoped(w, rng, sc.Clusters)
 	}
 	n := 0
 	if a.sessions != nil {
@@ -40,5 +49,31 @@ func (a *statsAPI) get(w http.ResponseWriter, r *http.Request, _ auth.Session) e
 		stats.Result
 		AI bool `json:"ai"`
 	}{res, a.ai})
+	return nil
+}
+
+// scoped answers the statistics of a k9w cluster admin: counted from the audit
+// events of its clusters (stats.FromEntries), without the assistant.
+func (a *statsAPI) scoped(w http.ResponseWriter, rng string, clusters []string) error {
+	now := time.Now()
+	if a.now != nil {
+		now = a.now()
+	}
+	var entries []audit.Entry
+	if a.read != nil {
+		var err error
+		if entries, err = scopedEntries(a.read, clusters, stats.RangeStart(rng, now)); err != nil {
+			return &auth.Error{Status: http.StatusInternalServerError, Code: "audit_unavailable", Message: "cannot read the audit log"}
+		}
+	}
+	res, err := stats.FromEntries(entries, rng, now)
+	if err != nil {
+		return &auth.Error{Status: http.StatusBadRequest, Code: "bad_request", Message: err.Error()}
+	}
+	writeAuditJSON(w, struct {
+		stats.Result
+		AI       bool     `json:"ai"`
+		Clusters []string `json:"clusters"`
+	}{res, false, clusters})
 	return nil
 }

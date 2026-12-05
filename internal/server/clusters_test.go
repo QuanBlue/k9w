@@ -84,7 +84,7 @@ func newScopeEnvWith(t *testing.T, id kube.Identity, svc *ai.Service, opts ...fu
 	if err != nil {
 		t.Fatal(err)
 	}
-	groups := clusters.StaticGroups{"k9w:viewer", "k9w:editor", "k9w:admin", "k9w:ops"}
+	groups := clusters.StaticGroups{"k9w:viewer", "k9w:editor", "k9w:super-admin", "k9w:ops"}
 	f, err := kube.NewImpersonatingFactory(&rest.Config{Host: e.primary.srv.URL}, "primary-ctx", groups, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -96,7 +96,7 @@ func newScopeEnvWith(t *testing.T, id kube.Identity, svc *ai.Service, opts ...fu
 	e.reg = clusters.New(f, st, clusters.Options{Groups: groups, Net: &clusters.NetPolicy{AllowLoopback: true}, Test: func(context.Context, clusters.Credentials) clusters.TestResult { return clusters.TestResult{OK: true} }})
 	yes := true
 	opsOnly := []string{"k9w:ops"}
-	everyone := []string{"k9w:viewer", "k9w:editor", "k9w:admin", "k9w:ops"}
+	everyone := []string{"k9w:viewer", "k9w:editor", "k9w:super-admin", "k9w:ops"}
 	for _, c := range []struct {
 		id     string
 		api    *recordingAPI
@@ -232,7 +232,7 @@ func TestClustersList(t *testing.T) {
 	if strings.Contains(body, "token") || strings.Contains(body, "allowedGroups") {
 		t.Fatalf("admin details in the user list: %s", body)
 	}
-	e.auth.id = kube.Identity{Username: "root", Groups: []string{"k9w:admin"}}
+	e.auth.id = kube.Identity{Username: "root", Groups: []string{"k9w:super-admin"}}
 	if body := e.get("/api/clusters").Body.String(); !strings.Contains(body, `"id":"ops"`) || !strings.Contains(body, `"server":"`+e.prod.srv.URL+`"`) {
 		t.Fatalf("admin does not see every cluster with its server: %s", body)
 	}

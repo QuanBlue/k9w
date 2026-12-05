@@ -248,7 +248,7 @@ func TestUnreadClustersStoreGivesAdministratorsOnly(t *testing.T) {
 	if _, err := a.Clusters.Resolve(kube.Identity{Username: "al", Groups: []string{"k9w:viewer"}}); !errors.Is(err, clusters.ErrNoAccess) {
 		t.Errorf("a viewer of the allowlist has access: %v", err)
 	}
-	if _, err := a.Clusters.Resolve(kube.Identity{Username: "root", Groups: []string{"k9w:admin"}}); err != nil {
+	if _, err := a.Clusters.Resolve(kube.Identity{Username: "root", Groups: []string{"k9w:super-admin"}}); err != nil {
 		t.Errorf("an administrator has no access: %v", err)
 	}
 }

@@ -474,8 +474,9 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		adm := http.NewServeMux()
 		adm.Handle("/api/admin/", svc.AdminHandler())
 		if list := auditRoute(cfg, sinks); list != nil {
-			adm.Handle("GET /api/admin/audit", svc.AdminOnly(false, list))
-			adm.Handle("GET /api/admin/audit/actions", svc.AdminOnly(false, auditActions))
+			// A cluster admin reads the events of its clusters (auditHandler).
+			adm.Handle("GET /api/admin/audit", svc.Scoped(false, list))
+			adm.Handle("GET /api/admin/audit/actions", svc.Scoped(false, auditActions))
 		}
 		if cfg.Mode == config.ModeInCluster {
 			// Settings and groups come from the chart values: shown, not edited.
@@ -501,7 +502,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 					res, err := reg.Resolve(id)
 					return res.Identity, err
 				},
-				grant: reg.GrantGroup, forget: reg.ForgetGroup, rights: reg.AdminRights,
+				grant: reg.GrantGroup, forget: reg.ForgetGroup,
 				store: func() *settings.Store {
 					if d.Supervisor == nil {
 						return nil
@@ -522,13 +523,24 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		if err != nil {
 			return fail(err)
 		}
-		// Who only a k9w:admin may change: the access tables say.
-		svc.SetClusterRights(reg.AdminRights)
-		(&clustersAPI{
+		// Who administers which cluster, and who may change which account: the
+		// access tables say.
+		reg.SetProtected(cfg.ProtectedNamespaces)
+		svc.SetRights(reg.Rights)
+		ca := &clustersAPI{
 			reg: reg, svc: svc, audit: opts.Audit, now: now, log: log,
 			limit:   newNetLimiter(cmp.Or(d.ClusterRateLimit, netLimitPerMinute), time.Minute),
 			problem: clustersProblem,
-		}).mount(adm)
+			userExists: func(ctx context.Context, name string) (bool, error) {
+				_, err := a.users.Get(ctx, name)
+				if errors.Is(err, store.ErrNotFound) {
+					return false, nil
+				}
+				return err == nil, err
+			},
+		}
+		svc.SetAssign(ca.assign)
+		ca.mount(adm)
 		// Scheduled backups to object storage and restores from the bucket
 		// (ADR 0017); the routes answer "not configured" without a bucket.
 		// One backup slot per process: an export, check or restore of the
@@ -550,7 +562,8 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 			}
 			return out
 		}
-		sa := &statsAPI{c: a.stats, sessions: svc.ActiveSessions, ai: a.ai != nil}
+		auditRead, _ := auditReader(cfg, sinks)
+		sa := &statsAPI{c: a.stats, sessions: svc.ActiveSessions, ai: a.ai != nil, read: auditRead, now: now}
 		if a.ai != nil {
 			sa.prices = a.ai.ModelPrice
 		}
@@ -892,6 +905,19 @@ func (a *App) newAuthService(ctx context.Context, cfg *config.Config, d Deps, sh
 	})
 	if err != nil {
 		return nil, fmt.Errorf("integrity key: %w", err)
+	}
+	// k9w:admin is k9w:super-admin now, and k9w:app-admin is gone: store the
+	// new names, and say who lost the old global role.
+	if mig, err := users.MigrateGroupNames(ctx); err != nil {
+		log.Warn("group names of an older release could not be migrated in the users store; they are migrated when read", "err", err)
+	} else {
+		if len(mig.SuperAdmins) > 0 {
+			log.Info("upgrade: members of k9w:admin are now members of k9w:super-admin", "users", strings.Join(mig.SuperAdmins, ","))
+		}
+		if len(mig.AppAdmins) > 0 {
+			log.Warn("upgrade: k9w:app-admin no longer exists; these accounts lost it and keep only their access rows. A super-admin can make them the cluster admin of a cluster (role cluster-admin in its access table)", "users", strings.Join(mig.AppAdmins, ","))
+			al.Record(audit.Event{Action: audit.UserGroups, Resource: "users", Outcome: audit.Success, Detail: fmt.Sprintf("reason=upgrade lost=k9w:app-admin users=%d", len(mig.AppAdmins))})
+		}
 	}
 	if keys.IntegrityPending {
 		// First start with an integrity key: sign what exists, once.

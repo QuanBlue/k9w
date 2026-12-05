@@ -42,9 +42,9 @@ func TestCLILifecycleFileStore(t *testing.T) {
 		code  int
 		out   string
 	}{
-		{testPassword + "\n", []string{"add", "alice", "--password", "--group", "k9w:admin", ff}, 0, "user alice created"},
+		{testPassword + "\n", []string{"add", "alice", "--password", "--group", "k9w:super-admin", ff}, 0, "user alice created"},
 		{testPassword + "\r\n", []string{"add", "bob", "--password", "--group", "k9w:viewer", "--group=k9w:editor", "--users-file", path}, 0, "user bob created"},
-		{testPassword + "\n", []string{"add", "alice", "--password", "--group", "k9w:admin", ff}, 1, ""},
+		{testPassword + "\n", []string{"add", "alice", "--password", "--group", "k9w:super-admin", ff}, 1, ""},
 		{"", []string{"list", ff}, 0, "alice"},
 		{"another-fake-password\n", []string{"passwd", "alice", ff}, 0, "password changed"},
 		{"", []string{"disable", "alice", ff}, 0, "disabled"},
@@ -53,6 +53,9 @@ func TestCLILifecycleFileStore(t *testing.T) {
 		{"", []string{"delete", "bob", ff}, 0, "user bob deleted"},
 		{"", []string{"delete", "bob", ff}, 1, ""},
 		{"", []string{"disable", "nobody", ff}, 1, ""},
+		// Scripts of older releases: the old group names are migrated with a note.
+		{testPassword + "\n", []string{"add", "old", "--password", "--group", "k9w:admin", "--group", "k9w:app-admin", ff}, 0, "user old created with groups k9w:super-admin"},
+		{testPassword + "\n", []string{"add", "old2", "--password", "--group", "k9w:app-admin", ff}, 1, ""},
 	}
 	for _, s := range steps {
 		r := runCLI(t, deps, s.stdin, s.args...)
@@ -145,7 +148,7 @@ func TestCLIRejects(t *testing.T) {
 		{"flag without value", "", []string{"add", "x", "--password", "--group"}, 2, "needs a value"},
 		{"missing name", "", []string{"passwd"}, 2, "wrong number"},
 		{"extra args", "", []string{"list", "x"}, 2, "wrong number"},
-		{"group on passwd", "", []string{"passwd", "x", "--group", "k9w:admin"}, 2, "only valid with add"},
+		{"group on passwd", "", []string{"passwd", "x", "--group", "k9w:super-admin"}, 2, "only valid with add"},
 		{"no group", testPassword, []string{"add", "carol"}, 1, "at least one --group"},
 		{"system:masters", testPassword, []string{"add", "carol", "--password", "--group", "system:masters"}, 1, "system:"},
 		{"system:authenticated", testPassword, []string{"add", "carol", "--password", "--group", "system:authenticated"}, 1, "system:"},
@@ -213,7 +216,7 @@ func TestCLIAccountEndedHook(t *testing.T) {
 		}}
 	ff := "--users-file=" + path
 	for _, args := range [][]string{
-		{"add", "alice", "--password", "--group", "k9w:admin", ff}, {"passwd", "alice", ff}, {"disable", "alice", ff},
+		{"add", "alice", "--password", "--group", "k9w:super-admin", ff}, {"passwd", "alice", ff}, {"disable", "alice", ff},
 		{"enable", "alice", ff}, {"reset-2fa", "alice", ff}, {"delete", "alice", ff}, {"disable", "nobody", ff},
 	} {
 		runCLI(t, deps, testPassword+"\n", args...)

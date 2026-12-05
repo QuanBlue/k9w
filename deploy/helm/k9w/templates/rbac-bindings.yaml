@@ -63,7 +63,9 @@ rules:
     resources: [leases]
     verbs: [create, delete, deletecollection, patch, update]
 {{- range $group, $role := .Values.rbac.defaultBindings }}
-{{- if has $group $.Values.auth.groups }}
+{{- /* k9w:admin is the group k9w impersonates for the row of k9w:super-admin (the
+allowlist names k9w:super-admin, never k9w:admin). */}}
+{{- if or (has $group $.Values.auth.groups) (and (eq $group "k9w:admin") (has "k9w:super-admin" $.Values.auth.groups)) }}
 {{- $name := printf "%s-%s" $cluster ($group | trimPrefix "k9w:" | replace ":" "-") }}
 {{- if eq $role "edit" }}
 {{- if $.Values.rbac.editorClusterWide }}

@@ -47,7 +47,7 @@ func TestCLIAddListTestDelete(t *testing.T) {
 	uf := filepath.Join(dir, "users.json")
 	kc := kubeconfigFile(t, dir, remote.srv.URL, remote.ca(), "cli-secret-token")
 
-	r := runCLI(t, uf, "add", "--id", "prod", "--name", "Production", "--kubeconfig", kc, "--groups", "k9w:editor,k9w:admin")
+	r := runCLI(t, uf, "add", "--id", "prod", "--name", "Production", "--kubeconfig", kc, "--groups", "k9w:editor,k9w:super-admin")
 	if r.code != 0 || !strings.Contains(r.stdout, "cluster prod added") {
 		t.Fatalf("add: %+v", r)
 	}
@@ -209,7 +209,7 @@ func TestCLIAccess(t *testing.T) {
 	uf := filepath.Join(dir, "users.json")
 	// No table yet: the migration of the allowlist, viewers and editors without namespaces.
 	r := runCLI(t, uf, "access", "default")
-	if r.code != 0 || !strings.Contains(r.stdout, "k9w:admin") || !strings.Contains(r.stdout, "k9w:viewer  viewer  none") {
+	if r.code != 0 || !strings.Contains(r.stdout, "k9w:super-admin") || !strings.Contains(r.stdout, "k9w:viewer       viewer  none") {
 		t.Fatalf("show: %+v", r)
 	}
 	table := filepath.Join(dir, "access.json")
@@ -217,12 +217,12 @@ func TestCLIAccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	r = runCLI(t, uf, "access", "default", "--set", table)
-	if r.code != 0 || !strings.Contains(r.stdout, "k9w:viewer  viewer  all") || !strings.Contains(r.stdout, "bob         editor  team-a") ||
+	if r.code != 0 || !strings.Contains(r.stdout, "k9w:viewer       viewer  all") || !strings.Contains(r.stdout, "bob              editor  team-a") ||
 		!strings.Contains(r.stderr, `"action":"cluster_access_update"`) || !strings.Contains(r.stderr, `"outcome":"success"`) {
 		t.Fatalf("set: %+v", r)
 	}
 	// Stored: a second run reads it back.
-	if r = runCLI(t, uf, "access", "default"); !strings.Contains(r.stdout, "bob         editor  team-a") {
+	if r = runCLI(t, uf, "access", "default"); !strings.Contains(r.stdout, "bob              editor  team-a") {
 		t.Fatalf("read back: %+v", r)
 	}
 	for _, bad := range []string{`{}`, `[{"subject":"group","name":"system:masters","role":"viewer","namespaces":[]}]`, `[{"subject":"user","name":"bob","role":"viewer","namespaces":[],"x":1}]`} {

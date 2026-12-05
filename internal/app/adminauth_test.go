@@ -270,7 +270,7 @@ func TestGroupChangesAndAccountCallsShareALock(t *testing.T) {
 	run("create account", func() resp { return c.post("/api/admin/users", `{"username":"zed","groups":["k9w:viewer"]}`) })
 	run("patch groups", func() resp { return c.do(http.MethodPatch, "/api/admin/users/bob", `{"groups":["k9w:editor"]}`) })
 	run("settings groups", func() resp {
-		return put(c, `{"values":{"groups":"k9w:admin,k9w:editor,k9w:viewer,extra"}}`)
+		return put(c, `{"values":{"groups":"k9w:super-admin,k9w:editor,k9w:viewer,extra"}}`)
 	})
 	run("create group", func() resp { return c.post(groupsPath, `{"name":"lockg","role":"view"}`) })
 }

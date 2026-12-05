@@ -117,7 +117,7 @@ the CLI inside the pod. `add` prints a one-time enrollment link: open it to choo
 password and set up the second factor (72 hours, once).
 
 ```sh
-kubectl -n k9w exec deploy/k9w -- k9w user add alice --group k9w:admin
+kubectl -n k9w exec deploy/k9w -- k9w user add alice --group k9w:super-admin
 # non-interactive, with a password you provide: one line on stdin
 printf '%s\n' "$PASSWORD" | kubectl -n k9w exec -i deploy/k9w -- k9w user add bob --group k9w:viewer --password
 kubectl -n k9w exec deploy/k9w -- k9w user list
@@ -155,7 +155,7 @@ second process in the pod. See [Memory](#memory).
 
 ## Admin console in a cluster
 
-Members of `k9w:admin` open it with `:admin`. In a cluster its **Users**, **AI**,
+Members of `k9w:super-admin` open it with `:admin`; a k9w cluster admin (a `cluster-admin` row in a cluster's access table) opens its Users, Audit log, Clusters and Statistics sections, limited to its clusters. In a cluster its **Users**, **AI**,
 **Clusters**, **Statistics** and **Backup** sections work: manage accounts, set up the
 assistant, add remote clusters (stored in the Secret `k9w-clusters`, with the credentials
 encrypted), read the usage charts, and export or restore the whole state ([Backup and restore](#backup-and-restore)).
@@ -186,14 +186,14 @@ encrypted), read the usage charts, and export or restore the whole state ([Backu
 
 ## Who may use a cluster: the access table
 
-Every cluster has an access table in the admin console (Admin > Clusters, `x` on the row): which user or group may use it, with which role (`viewer`, `editor`, `admin`) and in which namespaces. An account that no entry names has no access: the cluster is hidden for it and its API answers `403`. k9w impersonates the groups the table gives, `k9w:viewer`, `k9w:editor` or `k9w:admin` for a role on all namespaces and `k9w:ns:<namespace>:<role>` for a role in a namespace, and the cluster's RBAC does the enforcing. `k9w:admin` is admin on all namespaces unless the table has a `k9w:admin` row of its own; `k9w:app-admin` administers k9w with no Kubernetes rights of its own, and gives others only `viewer` rows ([who may give cluster rights](security.md#who-may-change-a-cluster-administrator)). A new row, and every viewer or editor row of the migration, has no namespace until you assign some (the console warns when you pick all namespaces). The same table can be shown and set from a shell: `kubectl -n <ns> exec deploy/<release>-k9w -- k9w cluster access default` (add `--set -` and the JSON on standard input to replace it; restart k9w afterwards). The model and its limits are in [security.md](security.md#authorisation-per-cluster-user-and-group); the contract is api.md G.5.
+Every cluster has an access table in the admin console (Admin > Clusters, `x` on the row): which user or group may use it, with which role (`viewer`, `editor`, `admin`, `cluster-admin`) and in which namespaces. An account that no entry names has no access: the cluster is hidden for it and its API answers `403`. k9w impersonates the groups the table gives, `k9w:viewer`, `k9w:editor` or `k9w:super-admin` for a role on all namespaces and `k9w:ns:<namespace>:<role>` for a role in a namespace, and the cluster's RBAC does the enforcing. `k9w:super-admin` is admin on all namespaces unless the table has a `k9w:super-admin` row of its own; a `cluster-admin` row makes its subject the k9w cluster admin of that cluster, who gives others only `viewer` and `editor` rows in listed namespaces and manages the accounts of that cluster ([the k9w cluster admin](security.md#k9w-cluster-admin), [who may give cluster rights](security.md#who-may-change-a-cluster-administrator)). A new row, and every viewer or editor row of the migration, has no namespace until you assign some (the console warns when you pick all namespaces). The same table can be shown and set from a shell: `kubectl -n <ns> exec deploy/<release>-k9w -- k9w cluster access default` (add `--set -` and the JSON on standard input to replace it; restart k9w afterwards). The model and its limits are in [security.md](security.md#authorisation-per-cluster-user-and-group); the contract is api.md G.5.
 
 In a cluster, the primary cluster is the one k9w runs in, and what k9w may impersonate and what the groups may do there is the chart's RBAC:
 
-- **Cluster-wide roles work as before.** The chart binds `k9w:viewer`, `k9w:editor` and `k9w:admin` (`rbac.defaultBindings`), so a table with viewer, editor or admin on all namespaces needs nothing more.
+- **Cluster-wide roles work as before.** The chart binds `k9w:viewer`, `k9w:editor` and `k9w:admin` (`rbac.defaultBindings`; `k9w:admin` is the group impersonated for an admin row on all namespaces, kept under its old name so applied bindings keep working), so a table with viewer, editor or admin on all namespaces needs nothing more. The `cluster-admin` role (the k9w cluster admin, not the Kubernetes ClusterRole) is impersonated as `k9w:cluster-admin`, which the chart may impersonate but does not bind: apply the manifest that Admin > Clusters generates for that cluster (`y`), the primary one included, before the role works (it binds the ClusterRoles `admin` and `k9w-cluster-read`).
 - **Namespace roles need two things you provide.** Set `rbac.accessNamespaces` to the namespaces you will use (`helm upgrade --set 'rbac.accessNamespaces={team-a,team-b}'`) so that k9w may impersonate `k9w:ns:team-a:viewer` and so on, and bind those groups to roles in the namespaces. The console builds the bindings for you: `GET /api/admin/clusters/default/rbac.yaml`, or `y` on the `default` row, shows the manifest for the table as it is now (`kubectl -n team-a create rolebinding` equivalents for each listed namespace and role). Its impersonator `ClusterRole` is named `k9w-impersonator` too: apply only the bindings from it, or let it replace the chart's role if you manage the allowlist yourself.
 - **After a change in the table the console says "RBAC manifest out of date"** until you apply the manifest and press Applied. Until then the cluster does not know the new bindings.
-- **Upgrade.** A cluster with no stored table gets one from the `auth.groups` allowlist (the primary cluster) or `allowedGroups` (a remote one). Since assess-1, `k9w:viewer` and `k9w:editor` become rows **without namespaces**: viewers and editors of such a cluster see nothing until you assign namespaces, `k9w:admin` keeps admin on all namespaces, and any other allowlisted group is kept as it is. A table you saved before keeps its rows. See [Upgrading to the install user](#upgrading-to-the-install-user).
+- **Upgrade.** A cluster with no stored table gets one from the `auth.groups` allowlist (the primary cluster) or `allowedGroups` (a remote one). Since assess-1, `k9w:viewer` and `k9w:editor` become rows **without namespaces**: viewers and editors of such a cluster see nothing until you assign namespaces, `k9w:super-admin` keeps admin on all namespaces, and any other allowlisted group is kept as it is. A table you saved before keeps its rows. See [Upgrading to the install user](#upgrading-to-the-install-user).
 - **Remote clusters** get their own manifest from the console (`y` on the row); in it the impersonator role names exactly the groups the table can produce.
 
 ## Values
@@ -207,7 +207,7 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 | `auth.totpIssuer` | `k9w` | Account name prefix an authenticator app shows (1 to 64 characters, no `:`) |
 | `auth.sessionIdleTimeout` | `30m` | Go duration, never above the absolute timeout |
 | `auth.sessionAbsoluteTimeout` | `12h` | At most 12 hours |
-| `auth.groups` | `[k9w:viewer, k9w:editor, k9w:admin, k9w:app-admin]` | Group allowlist: `K9W_GROUPS` and the `resourceNames` of the impersonate ClusterRole (`k9w:app-admin` is never impersonated, so it is left out there). `system:*` and `kubeadm:*` are refused |
+| `auth.groups` | `[k9w:viewer, k9w:editor, k9w:super-admin]` | Group allowlist: `K9W_GROUPS` and the `resourceNames` of the impersonate ClusterRole (with `k9w:super-admin` it also lists `k9w:admin` and `k9w:cluster-admin`, the groups impersonated for admin and cluster-admin rows). The old names `k9w:admin` and `k9w:app-admin` in values of an older release are migrated: `k9w:admin` is read as `k9w:super-admin`, `k9w:app-admin` is dropped. `system:*` and `kubeadm:*` are refused |
 | `ai.allowCidrs` / `ai.denyCidrs` | `[]` / `[]` | Where a model provider may be (`K9W_AI_ALLOW_CIDRS`, `K9W_AI_DENY_CIDRS`). Link-local and cloud metadata addresses are always refused, loopback and k9w's own cluster unless allowed; private addresses are allowed so a model server on the LAN works (list the pod and service networks in `denyCidrs` if no provider lives there, or the word `private`). A proxy from `HTTPS_PROXY` is honoured and checked |
 | `clusters.allowCidrs` / `denyCidrs` | `[]` / `[]` | Where a remote cluster's API server may be (`K9W_CLUSTER_ALLOW_CIDRS`, `K9W_CLUSTER_DENY_CIDRS`; also read by `k9w cluster` in the pod). Link-local (metadata service) and unspecified addresses are always refused; loopback and k9w's own API server are refused unless allowed. The word `private` in `denyCidrs` refuses the private ranges (10/8, 172.16/12, 192.168/16, 100.64/10, fc00::/7) |
 | `networkPolicy.egressToClusters` | `[]` | Egress to remote clusters' API servers: a list of `{cidrs: [...], ports: [...]}` (ports default to `[443, 6443]`) |
@@ -231,7 +231,7 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 | `rbac.namespaces` | `[]` | Namespaces where `k9w:editor` gets `<release>-edit` through a RoleBinding. Empty: editors only read. The release namespace is refused |
 | `rbac.editorClusterWide` | `false` | Bind `<release>-edit` cluster-wide instead (still no Secrets) |
 | `rbac.accessNamespaces` | `[]` | Namespaces for the [access table](#who-may-use-a-cluster-the-access-table): each adds `k9w:ns:<namespace>:viewer`, `:editor` and `:admin` to the groups the impersonate ClusterRole allows. Without it a namespace-scoped entry in the console is refused by the API server (`403`) because k9w may not impersonate its group. The chart creates no bindings for these groups |
-| `protectedNamespaces` | `[]` | Extra namespaces only `k9w:admin` may reach through k9w (`K9W_PROTECTED_NAMESPACES`); k9w always protects the namespace it runs in (`POD_NAMESPACE`); the variable is only set when this list is not empty |
+| `protectedNamespaces` | `[]` | Extra namespaces only `k9w:super-admin` may reach through k9w (`K9W_PROTECTED_NAMESPACES`); k9w always protects the namespace it runs in (`POD_NAMESPACE`); the variable is only set when this list is not empty |
 | `serviceAccount.name` | `""` | Run as this existing ServiceAccount of the release namespace: the chart creates none and binds its roles (and the state guard exemption) to it. Every pod that runs as it gets k9w's rights, which include impersonating the groups of `auth.groups`, so use an account of its own; `default` is refused |
 | `serviceAccount.annotations` | `{}` | Of the account the chart creates; refused with `serviceAccount.name` |
 | `extraEnv` | `[]` | More environment variables of the container. `K9W_*`, `POD_NAME` and `POD_NAMESPACE` are refused: use the values above |
@@ -388,7 +388,7 @@ There are two ways to set the assistant up. They can be mixed: the file gives th
            models:
              - {id: claude-opus-5-5, label: Claude Opus 5.5}
              - {id: claude-haiku-5-5, label: Claude Haiku 5.5}
-       allowedGroups: [k9w:editor, k9w:admin]
+       allowedGroups: [k9w:editor, k9w:super-admin]
    networkPolicy:
      ai:
        enabled: true
@@ -420,7 +420,7 @@ Notes:
 - **Usage counters are in the Secret `k9w-ai-usage`.** The admin console shows one total, and daily token limits hold over restarts and over all replicas, give or take about 10 seconds of use ([details](security.md#keys-and-settings-stored-on-the-web)). Conversations are stored encrypted in the Secrets `k9w-conv-0` … `k9w-conv-15` (key `conv-key` in `k9w-keys`) for up to 7 days without use, at most 10 per user; any replica continues them and a restart keeps them ([ADR 0014](decisions/0014-central-conversations.md)).
 - **Do not put API keys in `ai.config`.** It is a ConfigMap, readable by anyone who can read ConfigMaps in the namespace. The file format has no key field, and unknown fields are rejected. Use `apiKeyFile` (with `ai.existingSecret`) or `apiKeyEnv` (with `ai.env` and a `secretKeyRef`).
 - **Egress.** `networkPolicy.ai.enabled=true` adds a rule for TCP on `networkPolicy.ai.ports` (default 443); with `networkPolicy.ai.to` empty it allows any address, because a public provider has no stable address. Narrow it with `networkPolicy.ai.to` (an `ipBlock` for a provider range, or a `namespaceSelector` and `podSelector` for a model inside the cluster, with the matching `ports`, such as 11434 for Ollama). **On the default values the switch changes nothing for a provider on 443 or 6443:** the API server rule has no `networkPolicy.apiServer.cidrs`, so it already lets the pod reach any address on those ports, and `ai.to` does not narrow them. Only once `apiServer.cidrs` is set does the AI rule decide: then, with `networkPolicy.ai.enabled=false`, the assistant cannot reach its provider (unless `extraEgress` allows it). If you reach the provider through a proxy, set `HTTPS_PROXY` and `NO_PROXY` in `ai.env`, and allow egress to the proxy instead.
-- **Who may use it.** `allowedGroups` in the file (default `k9w:editor` and `k9w:admin`, every entry starting with `k9w:`). Groups should also be in `auth.groups`, or nobody has them.
+- **Who may use it.** `allowedGroups` in the file (default `k9w:editor` and `k9w:super-admin`, every entry starting with `k9w:`). Groups should also be in `auth.groups`, or nobody has them.
 - **Writes.** With `features.readOnly=true` (the default), a proposal is shown as an explanation and cannot be confirmed. With `readOnly=false` a person can confirm it, after a two-factor step-up.
 - **Cost.** `limits.requestsPerMinute` and `limits.tokensPerDay` default to 20 requests per minute and 2 000 000 tokens per day per user when the configuration does not set them; an admin can change both in the console (section AI). Written as `0` a limit means unlimited, which is what configurations saved before these defaults hold. Set a spending cap at the provider too.
 - **Memory.** The assistant adds nothing to idle memory. A conversation holds up to 1 MiB (long ones are compacted before that), and a pod keeps at most 100 in memory; the `192Mi` limit needs no change.
@@ -429,7 +429,7 @@ Notes:
 
 The assistant can read metrics history (CPU, memory, restarts, throttling, OOM kills, network, disk, volume usage) from a Prometheus, or a server that speaks its API (Thanos, VictoriaMetrics, Mimir). Without it the assistant still works; it has no history, only what the API server gives (`usage`, events, logs). **What it needs there:** cAdvisor (the kubelet's `/metrics/cadvisor`), kube-state-metrics and node-exporter scraped by that Prometheus (kube-prometheus-stack and most agents do). If a series is missing, the answer is "no data" and the assistant says an exporter may be missing.
 
-**PromQL does not know Kubernetes permissions**, so k9w never lets the model write a query: it fills fixed templates and, before each query, checks that the person may list the pods (or nodes) it names. Node metrics show every namespace's load on the node. See [security.md](security.md#metrics-from-a-prometheus) before you turn it on. Raw PromQL for `k9w:admin` is a separate switch, off by default.
+**PromQL does not know Kubernetes permissions**, so k9w never lets the model write a query: it fills fixed templates and, before each query, checks that the person may list the pods (or nodes) it names. Node metrics show every namespace's load on the node. See [security.md](security.md#metrics-from-a-prometheus) before you turn it on. Raw PromQL for `k9w:super-admin` is a separate switch, off by default.
 
 ```yaml
 ai:
@@ -461,7 +461,7 @@ networkPolicy:
 | `ai.metrics.prometheus.caConfigMap` | `""` | Existing ConfigMap with the key `ca.crt`, mounted at `/etc/k9w/ai/prom-ca/` |
 | `ai.metrics.prometheus.insecureSkipTLSVerify` | `false` | Do not check the server certificate. Prefer the CA |
 | `ai.metrics.prometheus.timeout` | `10s` | One query, 1s to 60s |
-| `ai.metrics.prometheus.allowRawPromQL` | `false` | k9w:admin may send their own PromQL (audited as `ai_metrics_raw`; Kubernetes permissions do not apply) |
+| `ai.metrics.prometheus.allowRawPromQL` | `false` | k9w:super-admin may send their own PromQL (audited as `ai_metrics_raw`; Kubernetes permissions do not apply) |
 | `networkPolicy.prometheus.enabled`, `.to`, `.ports` | `false`, `[]`, `[9090]` | Egress to the Prometheus. With `to` empty: any address on the ports (an error with `networkPolicy.strict`) |
 
 The address is checked like a model provider's (`ai.allowCidrs`, `ai.denyCidrs`): in a cluster, loopback and k9w's own API server are refused, private addresses (the usual place of a Prometheus) are allowed, and no redirect is followed. The values are rendered into the ConfigMap `<fullname>-ai` together with `ai.config`; a configuration saved in the admin console replaces the file completely, but the console form carries the Prometheus along, so saving there keeps it. Test it in the admin console, section AI, block "Metrics (Prometheus)", button "Test connection" (it asks for the build info, or a trivial query).
@@ -771,10 +771,11 @@ From assess-1 on, k9w impersonates `k9w:install:<release namespace>` (in local m
    Admin > Clusters, `x`, then for each row type namespaces or click `none` to make it `all`.
    From a shell: `printf '%s' '[{"subject":"group","name":"k9w:viewer","role":"viewer","namespaces":[]}]' | kubectl -n <ns> exec -i deploy/<release>-k9w -- k9w cluster access default --set -`
    (then restart k9w).
-5. **Administrators.** `k9w:admin` keeps admin on all namespaces of every cluster. To make one administrator
-   a viewer on a production cluster: move the account from `k9w:admin` to `k9w:app-admin` (Admin > Users) and
-   give it a `viewer` row on that cluster and the rows it should have elsewhere; or, to lower every
-   `k9w:admin` member there, add a `k9w:admin` row with role `viewer` to that cluster's table.
+5. **Administrators.** `k9w:super-admin` (the old `k9w:admin`) keeps admin on all namespaces of every cluster. To lower
+   every super-admin on a production cluster, add a `k9w:super-admin` row with role `viewer` to that cluster's table.
+   `k9w:app-admin` no longer exists: an upgrade removes it from its members and logs a warning naming them
+   (`upgrade: k9w:app-admin no longer exists`); give each a `cluster-admin` row on the clusters they should
+   administer, or put them in `k9w:super-admin`.
 6. **`kubeadm:` groups** are refused in `auth.groups`, `--groups` and accounts, like `system:` ones.
 
 ```sh
@@ -1101,7 +1102,7 @@ the installation the backup comes from and warns when it is another one.
 A backup restores anywhere ([runbook, step 4](#runbook)): `--users-file` selects local mode,
 `--namespace` a cluster. The pods pick the restored state up without a restart.
 
-**In the admin console.** The **Backup** section (`:backup`, `k9w:admin` and a two-factor
+**In the admin console.** The **Backup** section (`:backup`, `k9w:super-admin` and a two-factor
 verification) does the same from the browser, through the pod's own ServiceAccount. **Export**
 (`e`) downloads the file; the stored AI conversations go in only when you check **Include
 stored AI conversations** (unchecked by default). **Import** (`i`) uploads one (at most 64 MiB; a larger one, or a

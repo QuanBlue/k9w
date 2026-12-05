@@ -146,7 +146,7 @@ var connectionKeys = []string{"kubeconfig", "context"}
 var errSettingsConnectionAdmin = &auth.Error{Status: http.StatusForbidden, Code: auth.ErrClusterAdminRequired.Code,
 	Message: "only members of " + auth.AdminGroup + " can change the kubeconfig and context of the primary cluster"}
 
-// denied records a settings change refused to a caller outside k9w:admin.
+// denied records a settings change refused to a caller outside k9w:super-admin.
 func (s *settingsAPI) denied(r *http.Request, sess auth.Session, keys []string) {
 	s.audit.Record(audit.Event{Time: s.now(), User: sess.Username, SourceIP: s.svc.ClientIP(r), Action: audit.SettingsChange, Resource: "settings", Name: strings.Join(keys, ","), Outcome: audit.Denied, Detail: "reason=" + auth.ErrClusterAdminRequired.Code})
 }
@@ -221,7 +221,7 @@ func (s *settingsAPI) put(w http.ResponseWriter, r *http.Request, sess auth.Sess
 	}
 	// Any write of them counts, a reset or the value they have now included: a
 	// web value overrides the flags from then on.
-	if !auth.IsClusterAdmin(sess) {
+	if !auth.IsSuperAdmin(sess) {
 		var conn []string
 		for _, k := range connectionKeys {
 			if _, ok := req.Values[k]; ok {
@@ -289,7 +289,7 @@ func (s *settingsAPI) put(w http.ResponseWriter, r *http.Request, sess auth.Sess
 	}
 	// A group added to the allowlist can bring back a custom access row, and
 	// one taken out loses its rows.
-	if slices.Contains(changed, "groups") && !auth.IsClusterAdmin(sess) {
+	if slices.Contains(changed, "groups") && !auth.IsSuperAdmin(sess) {
 		s.denied(r, sess, changed)
 		return errSettingsGroupsAdmin
 	}
@@ -361,8 +361,8 @@ func (s *settingsAPI) confirm(w http.ResponseWriter, r *http.Request, sess auth.
 	if s.sup == nil {
 		return errSettingsUnavailable
 	}
-	// Confirming keeps the connection as it was changed: k9w:admin's call.
-	if p := s.sup.Pending(); p != nil && !auth.IsClusterAdmin(sess) && slices.ContainsFunc(p.Keys, func(k string) bool { return slices.Contains(connectionKeys, k) }) {
+	// Confirming keeps the connection as it was changed: k9w:super-admin's call.
+	if p := s.sup.Pending(); p != nil && !auth.IsSuperAdmin(sess) && slices.ContainsFunc(p.Keys, func(k string) bool { return slices.Contains(connectionKeys, k) }) {
 		s.denied(r, sess, p.Keys)
 		return errSettingsConnectionAdmin
 	}
@@ -383,8 +383,8 @@ func (s *settingsAPI) confirm(w http.ResponseWriter, r *http.Request, sess auth.
 // checkGroups refuses an allowlist without an admin group, or without a group a
 // user still has: that user could no longer act in the cluster.
 func (s *settingsAPI) checkGroups(ctx context.Context, groups []string) error {
-	if !slices.Contains(groups, auth.AdminGroup) && !slices.Contains(groups, auth.AppAdminGroup) {
-		return settingsErr(http.StatusConflict, "groups_admin", "the allowlist must contain "+auth.AdminGroup+" or "+auth.AppAdminGroup)
+	if !slices.Contains(groups, auth.AdminGroup) {
+		return settingsErr(http.StatusConflict, "groups_admin", "the allowlist must contain "+auth.AdminGroup)
 	}
 	users, err := s.users.List(ctx)
 	if err != nil {

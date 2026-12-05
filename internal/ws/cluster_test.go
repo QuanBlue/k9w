@@ -23,7 +23,7 @@ func clusterServer(t *testing.T, src *fakeSource, fs *fakeStreamer) (*httptest.S
 	hd := &Handler{
 		Hub: h, Origin: srv.URL, MaxSubs: 8, ExecEnabled: true, Dev: true,
 		Identify: func(r *http.Request) (kube.Identity, error) {
-			return kube.Identity{Username: "u", Groups: []string{"k9w:admin"}, Cluster: r.URL.Query().Get("cluster")}, nil
+			return kube.Identity{Username: "u", Groups: []string{"k9w:super-admin"}, Cluster: r.URL.Query().Get("cluster")}, nil
 		},
 		Streams: func(kube.Identity) (Streamer, error) { return fs, nil },
 	}

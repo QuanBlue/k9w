@@ -7,15 +7,15 @@
 // changes the kubeconfig and context settings (the settings store: summary, restart, confirm or roll back).
 
 import { createEffect, createSignal, onCleanup, Show, type JSX } from "solid-js";
-import { ADMIN_ROWS_ONLY, adminRows, CONNECTION_ADMIN_ONLY } from "../access";
+import { adminRows, CONNECTION_ADMIN_ONLY } from "../access";
 import {
-  ADMIN_GROUP,
   addCluster,
   ApiError,
   deleteCluster,
   errorText,
   failedTest,
   isAdmin,
+  isSuperAdmin,
   listAdminClusters,
   markRbacApplied,
   putClusterAccess,
@@ -51,13 +51,17 @@ const PRIMARY_KEYS = ["kubeconfig", "context"] as const;
 
 export function ClustersView(props: { store: SettingsStore }): JSX.Element {
   const env = useEnv();
-  const restricted = () => !env.me.groups.includes(ADMIN_GROUP);
+  // A k9w cluster admin: its clusters only (the server lists no other), their name, label, colour,
+  // test and the viewer or editor rows it may give.
+  const restricted = () => !isSuperAdmin(env.me);
   /** Deleting a cluster drops its table: not for this caller when its rows that grant cluster-admin rights were edited. */
   const keptRows = (c: AdminCluster) => restricted() && adminRows(c.access) !== adminRows([]);
+  /** Deleting a cluster is for super-admins. */
+  const noDelete = (c: AdminCluster) => restricted() || keptRows(c);
   const st = props.store;
   const m = createTableModel();
   onCleanup(() => m.dispose());
-  const [err, setErr] = createSignal<string | null>(isAdmin(env.me) ? null : "cluster administration is for members of k9w:admin or k9w:app-admin, in local mode");
+  const [err, setErr] = createSignal<string | null>(isAdmin(env.me) ? null : "cluster administration is for members of k9w:super-admin and k9w cluster admins, in local mode");
   const [list, setList] = createSignal<AdminCluster[]>([]);
   const [writable, setWritable] = createSignal(true);
   const [problem, setProblem] = createSignal("");
@@ -131,7 +135,7 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
   function adminError(what: string, e: unknown): string {
     if (e instanceof ApiError) {
       if (e.code === "stepup_required") return `${what}: cancelled, it needs a two-factor verification`;
-      if (e.code === "admin_required") return `${what}: only members of k9w:admin or k9w:app-admin can manage clusters`;
+      if (e.code === "admin_required") return `${what}: only members of k9w:super-admin can do this`;
       if (e.code === "clusters_unavailable") return `${what}: ${e.message}`;
       return `${what}: ${e.message}`;
     }
@@ -236,6 +240,7 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
         if (canWrite("add cluster")) openForm();
         return;
       case "clusterEdit":
+        if (cur()?.primary && restricted()) return void env.flash(`edit: ${CONNECTION_ADMIN_ONLY} Press m for the label and colour.`, "warn");
         if (cur()?.primary) return openPrimary();
         if (canWrite("edit cluster") && (c = target("edit"))) openForm(c);
         return;
@@ -252,11 +257,12 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
         load(false);
         return;
       case "clusterRbac":
+        if (restricted()) return void env.flash("RBAC YAML: the manifest is for members of k9w:super-admin to apply", "warn");
         setRbac(cur()?.id ?? "");
         return;
       case "clusterDelete": {
         if (!canWrite("delete cluster") || !(c = target("delete"))) return;
-        if (keptRows(c)) return void env.flash(`delete cluster: ${c.id}: ${ADMIN_ROWS_ONLY}`, "warn");
+        if (noDelete(c)) return void env.flash(`delete cluster: ${c.id}: ${CONNECTION_ADMIN_ONLY}`, "warn");
         return setDlg({ k: "confirm", id: c.id });
       }
       case "select":
@@ -280,7 +286,7 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
 
   async function onSave(f: ClusterForm, force: boolean): Promise<SaveFailure | null> {
     const edit = dlgCluster();
-    // Without k9w:admin only the name, label and colour go: anything of the connection is refused.
+    // A k9w cluster admin sends only the name, label and colour: anything of the connection is refused.
     const full = clusterBody(f, !!edit, force, edit);
     const body = edit && restricted() ? { displayName: f.displayName.trim() || undefined, label: full.label, color: full.color } : full;
     try {
@@ -374,7 +380,7 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
     // Open is Enter and a double click. The primary's connection is not stored here: test and edit only.
     if (c.primary) {
       return [
-        { key: "e", label: "edit", title: "Edit the kubeconfig and context (e)", onClick: go("clusterEdit") },
+        { key: "e", label: "edit", title: restricted() ? CONNECTION_ADMIN_ONLY : "Edit the kubeconfig and context (e)", disabled: restricted(), onClick: go("clusterEdit") },
         { key: "x", label: "access", title: "Who may use the cluster (x)", disabled: !writable(), onClick: go("clusterAccess") },
         { key: "m", label: "mark", title: "Header label and colour (m)", disabled: !writable(), onClick: go("clusterLook") },
         { key: "t", label: "test", title: "Test the connection (t)", onClick: go("clusterTest") },
@@ -385,7 +391,7 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
       { key: "x", label: "access", title: "Who may use the cluster (x)", disabled: !writable(), onClick: go("clusterAccess") },
       { key: "m", label: "mark", title: "Header label and colour (m)", disabled: !writable(), onClick: go("clusterLook") },
       { key: "t", label: "test", title: "Test the connection (t)", onClick: go("clusterTest") },
-      { key: "^d", label: "delete", title: keptRows(c) ? ADMIN_ROWS_ONLY : "Delete the cluster (ctrl-d)", danger: true, disabled: !writable() || keptRows(c), onClick: go("clusterDelete") },
+      { key: "^d", label: "delete", title: noDelete(c) ? CONNECTION_ADMIN_ONLY : "Delete the cluster (ctrl-d)", danger: true, disabled: !writable() || noDelete(c), onClick: go("clusterDelete") },
     ];
   }
 

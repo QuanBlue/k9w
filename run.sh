@@ -149,7 +149,7 @@ cp "$root/bin/k9w" "$state/k9w.new" && mv -f "$state/k9w.new" "$state/k9w"
 
 if [ "$mode" = local ] && ! "$state/k9w" user list --users-file "$state/users.json" 2>/dev/null | tail -n +2 | grep -q .; then
   echo "local mode has no users yet. Create one (it asks for the password), then rerun ./run.sh --local:"
-  echo "  .run/k9w user add <name> --group k9w:admin --users-file .run/users.json"
+  echo "  .run/k9w user add <name> --group k9w:super-admin --users-file .run/users.json"
 fi
 
 echo "starting: k9w ${args[*]}"

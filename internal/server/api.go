@@ -124,7 +124,21 @@ func (s *Server) handleMeDenied(w http.ResponseWriter, r *http.Request, id kube.
 		"username": id.Username, "groups": groups, "csrfToken": s.auth.CSRFToken(r), "mode": mode, "version": s.version,
 		"basePath": s.cfg.BasePath, "noAccess": true, "expiresAt": expiresAt, "idleExpiresAt": idleExpiresAt,
 		"features": s.cfg.Features, "inCluster": s.cfg.Mode == config.ModeInCluster,
+		"superAdmin": !s.cfg.Dev && kube.IsSuperAdmin(groups), "adminClusters": s.adminClusters(id.Username, groups),
 	})
+}
+
+// adminClusters are the clusters whose k9w cluster admin the account is (its
+// own groups), for the admin console; never nil.
+func (s *Server) adminClusters(username string, groups []string) []string {
+	var out []string
+	if !s.cfg.Dev && s.clusters != nil {
+		out = s.clusters.AdminOf(username, groups)
+	}
+	if out == nil {
+		out = []string{}
+	}
+	return out
 }
 
 func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, id kube.Identity) {
@@ -195,7 +209,13 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, id kube.Identi
 		// ProtectedNamespaces is told to those who may write in them only (the
 		// others do not see them at all): a bulk confirm asks more for them.
 		ProtectedNamespaces []string `json:"protectedNamespaces,omitempty"`
-	}{id.Username, groups, features, s.auth.CSRFToken(r), mode, sc.info.DisplayName, s.version, k8s, stepUp, s.cfg.BasePath, sc.info.ID, accessOf(sc), ai, expiresAt, idleExpiresAt, s.cfg.Mode == config.ModeInCluster, s.protectedFor(id)})
+		// SuperAdmin: the account is in k9w:super-admin. AdminClusters are the
+		// clusters it is the k9w cluster admin of: the admin console shows their
+		// sections; the server checks every request again.
+		SuperAdmin    bool     `json:"superAdmin"`
+		AdminClusters []string `json:"adminClusters"`
+	}{id.Username, groups, features, s.auth.CSRFToken(r), mode, sc.info.DisplayName, s.version, k8s, stepUp, s.cfg.BasePath, sc.info.ID, accessOf(sc), ai, expiresAt, idleExpiresAt, s.cfg.Mode == config.ModeInCluster, s.protectedFor(id),
+		!s.cfg.Dev && kube.IsSuperAdmin(groups), s.adminClusters(id.Username, groups)})
 }
 
 // protectedFor is the protected namespaces to name to id: an administrator on

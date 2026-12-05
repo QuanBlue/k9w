@@ -6,310 +6,365 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/config"
-	"github.com/QuanBlue/k9w/internal/settings"
 	"k8s.io/client-go/kubernetes/fake"
 )
 
-// A k9w:app-admin cannot become, or take over, an account with cluster-admin
-// rights through the group members either; the access tables of the running
-// server say who has them.
-func TestAppAdminGroupMembers(t *testing.T) {
-	e, _ := newSettingsEnvRBAC(t, true, nil, fake.NewSimpleClientset())
-	e.addUser("root", "k9w:admin", "k9w:viewer")
-	e.addUser("bob", "k9w:viewer")
-	e.addUser("pat", "k9w:app-admin")
-	if _, err := e.app.Clusters.SetAccess(context.Background(), clusters.DefaultID, []clusters.AccessEntry{
-		{Subject: clusters.SubjectGroup, Name: "k9w:editor", Role: clusters.RoleEditor},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	c := e.client()
-	c.enroll("pat")
-
-	for _, tc := range [][2]string{
-		{"k9w:admin", `{"add":["bob"]}`},
-		{"k9w:admin", `{"remove":["root"]}`},
-		{"k9w:viewer", `{"remove":["root"]}`},
-		{"k9w:app-admin", `{"add":["root"]}`},
-		{"k9w:editor", `{"add":["bob"]}`},
-		// One refused name refuses the whole call.
-		{"k9w:app-admin", `{"add":["bob","root"]}`},
-	} {
-		expect(t, c.post(groupPath(tc[0], "/members"), tc[1]), 403, "cluster_admin_required")
-	}
-	for name, want := range map[string][]string{"root": {"k9w:admin", "k9w:viewer"}, "bob": {"k9w:viewer"}} {
-		if u, err := e.users.Get(context.Background(), name); err != nil || !slices.Equal(u.Groups, want) {
-			t.Fatalf("%s: %v %v", name, u.Groups, err)
-		}
-	}
-	if a := e.audit.String(); !strings.Contains(a, "reason=cluster_admin_required") {
-		t.Fatalf("no audit line: %s", a)
-	}
-	expect(t, c.post(groupPath("k9w:app-admin", "/members"), `{"add":["bob"]}`), 200, "")
-	r := c.do(http.MethodGet, "/api/admin/users", "")
-	if got := strs(r.json()["lockedGroups"]); !slices.Equal(got, []string{"k9w:admin", "k9w:editor"}) {
-		t.Fatalf("lockedGroups %v", got)
-	}
+// row is one access-table row in JSON.
+func row(subject, name, role, ns string) string {
+	return `{"subject":"` + subject + `","name":"` + name + `","role":"` + role + `","namespaces":[` + ns + `]}`
 }
 
-// A backup holds every account and the signing keys: only k9w:admin may take
-// one out or put one back.
-func TestAppAdminBackupRefused(t *testing.T) {
-	e, _ := newBackupEnv(t, 0)
-	e.addUser("pat", "k9w:app-admin")
-	c := e.client()
-	c.enroll("pat")
-	expect(t, c.exportBackup(false), 403, "cluster_admin_required")
-	expect(t, c.upload("/api/admin/backup/preview", [2]string{"passphrase", backupPass}, [2]string{"file", "x"}), 403, "cluster_admin_required")
-	expect(t, c.post("/api/admin/backup/restore", `{"token":"x","confirm":"restore"}`), 403, "cluster_admin_required")
-	for _, action := range []string{"backup_export", "backup_preview", "backup_restore"} {
-		if !strings.Contains(e.audit.String(), `"`+action+`"`) {
-			t.Fatalf("no %s audit line", action)
-		}
-	}
-	if r := c.do(http.MethodGet, "/api/admin/backup", ""); r.status != 200 {
-		t.Fatalf("info: %d %s", r.status, r.body)
-	}
+func table(rows ...string) string { return `{"access":[` + strings.Join(rows, ",") + `]}` }
+
+// scopedEnv has root (k9w:super-admin), the cluster prod (a fake API server)
+// whose access table makes pat its k9w cluster admin, and pat, bob, carol
+// signed in or enrolled: bob has viewer in dev on prod, carol editor in dev on
+// the primary cluster.
+func scopedEnv(t *testing.T) (e *env, root, pat *client) {
+	t.Helper()
+	return scopedEnvOf(t, newEnv(t))
 }
 
-func TestAppAdminBucketRestoreRefused(t *testing.T) {
-	e := newBucketEnv(t, true)
-	e.addUser("pat", "k9w:app-admin")
-	c := e.client()
-	c.enroll("pat")
-	body := identityBody("k9w/k9w-backup-20261201-000000.k9wb", e.id, "")
-	expect(t, c.post("/api/admin/backup/bucket/preview", body), 403, "cluster_admin_required")
-	expect(t, c.post("/api/admin/backup/bucket/restore", body), 403, "cluster_admin_required")
-}
-
-// A k9w:app-admin can add, change or remove viewer and "none" rows only, on any
-// cluster, and no cluster connection; k9w:admin can everything.
-func TestAppAdminAccessRows(t *testing.T) {
-	e := newEnv(t)
-	e.addUser("root", "k9w:admin")
-	e.addUser("pat", "k9w:app-admin")
-	if _, err := e.app.Clusters.SetAccess(context.Background(), clusters.DefaultID, []clusters.AccessEntry{
-		{Subject: clusters.SubjectUser, Name: "amy", Role: clusters.RoleEditor, Namespaces: []string{"dev"}},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	root, pat := e.client(), e.client()
+// scopedEnvOf is scopedEnv in the app e.
+func scopedEnvOf(t *testing.T, e *env) (_ *env, root, pat *client) {
+	t.Helper()
+	e.addUser("root", "k9w:super-admin")
+	e.addUser("pat")
+	e.addUser("bob")
+	e.addUser("carol", "k9w:viewer")
+	root, pat = e.client(), e.client()
 	root.enroll("root")
-	pat.enroll("pat")
+	// Enrolled before it gains rights: a promotion replaces the password of an
+	// account without a second factor.
+	secret, codes := pat.enroll("pat")
 	remote := newFakeKube(t)
-	const kept = `{"subject":"user","name":"amy","role":"editor","namespaces":["dev"]}`
-	row := func(subject, name, role, ns string) string {
-		return `{"subject":"` + subject + `","name":"` + name + `","role":"` + role + `","namespaces":[` + ns + `]}`
+	expect(t, root.post(clustersPath, addBody("prod", remote.srv.URL, "")), 201, "")
+	expect(t, root.do("PUT", clustersPath+"/prod", table(row("user", "pat", "cluster-admin", ""), row("user", "bob", "viewer", `"dev"`))), 200, "")
+	expect(t, root.do("PUT", clustersPath+"/default", table(row("user", "carol", "editor", `"dev"`))), 200, "")
+	// Its first right beyond a viewer's ended its sessions: sign in again.
+	if r := pat.me(); r.status != 401 {
+		t.Fatalf("pat's session survived the promotion: %d", r.status)
 	}
-	table := func(rows ...string) string { return `{"access":[` + strings.Join(rows, ",") + `]}` }
-	def := clustersPath + "/default"
+	pat = e.client()
+	pat.totp = secret
+	if r := pat.login("pat", testPassword); r.status != 200 {
+		t.Fatalf("login: %d %s", r.status, r.body)
+	}
+	expect(t, pat.post("/api/auth/totp", `{"recoveryCode":"`+codes[0]+`"}`), 200, "")
+	pat.me()
+	pat.stepUp()
+	return e, root, pat
+}
 
+func deniedLine(e *env, action string) bool {
+	return slices.ContainsFunc(strings.Split(e.audit.String(), "\n"), func(l string) bool {
+		return strings.Contains(l, `"`+action+`"`) && strings.Contains(l, "denied") && strings.Contains(l, "reason=cluster_admin_required")
+	})
+}
+
+// The k9w cluster admin of prod changes, on prod, the user rows it may give
+// (viewer or editor in listed namespaces, never kube-system or a protected
+// namespace), its name, label and colour, and tests it; nothing else.
+func TestClusterAdminAccessRows(t *testing.T) {
+	e, root, pat := scopedEnv(t)
+	prod := clustersPath + "/prod"
+	self := row("user", "pat", "cluster-admin", "")
+	bob := row("user", "bob", "viewer", `"dev"`)
+
+	if r := pat.me(); !slices.Equal(strs(r.json()["adminClusters"]), []string{"prod"}) || r.json()["superAdmin"] != false {
+		t.Fatalf("me: %s", r.body)
+	}
 	for what, body := range map[string]string{
-		"itself admin":      table(kept, row("user", "pat", "admin", "")),
-		"itself editor":     table(kept, row("user", "pat", "editor", "")),
-		"kube-system":       table(kept, row("user", "pat", "editor", `"kube-system"`)),
-		"its group":         table(kept, row("group", "k9w:app-admin", "admin", "")),
-		"namespace editor":  table(kept, row("user", "pat", "editor", `"dev"`)),
-		"namespace admin":   table(kept, row("user", "pat", "admin", `"dev"`)),
-		"remove a row":      table(),
-		"change a row":      table(row("user", "amy", "admin", `"dev"`)),
-		"widen a row":       table(row("user", "amy", "editor", `"dev","qa"`)),
-		"a row to none":     table(`{"subject":"user","name":"amy","role":"editor","namespaces":[],"none":true}`),
-		"lower k9w:admin":   table(kept, row("group", "k9w:admin", "viewer", "")),
-		"the old field":     `{"allowedGroups":["k9w:editor"]}`,
-		"beside a safe row": table(kept, row("group", "k9w:viewer", "viewer", ""), row("user", "bob", "admin", "")),
+		"all namespaces":        table(self, bob, row("user", "carol", "viewer", "")),
+		"kube-system":           table(self, bob, row("user", "carol", "viewer", `"kube-system"`)),
+		"kube-system beside":    table(self, row("user", "bob", "editor", `"dev","kube-system"`)),
+		"namespace admin":       table(self, bob, row("user", "carol", "admin", `"dev"`)),
+		"another cluster admin": table(self, bob, row("user", "carol", "cluster-admin", "")),
+		"itself wider":          table(self, bob, row("user", "pat", "admin", "")),
+		"a group row":           table(self, bob, row("group", "k9w:viewer", "viewer", `"dev"`)),
+		"remove itself":         table(bob),
+		"lower super-admin":     table(self, bob, row("group", "k9w:super-admin", "viewer", "")),
+		"the old field":         `{"allowedGroups":["k9w:viewer"]}`,
 	} {
-		if r := pat.do("PUT", def, body); r.status != 403 || r.code() != "cluster_admin_required" {
+		if r := pat.do("PUT", prod, body); r.status != 403 || r.code() != "cluster_admin_required" {
 			t.Errorf("%s: %d %s", what, r.status, r.body)
 		}
 	}
-	if got, _ := e.app.Clusters.Access(clusters.DefaultID); len(got) != 1 || got[0].Name != "amy" || got[0].Role != clusters.RoleEditor {
+	// A custom row is checked first: no group here may have one.
+	expect(t, pat.do("PUT", prod, table(self, bob, `{"subject":"group","name":"k9w:viewer","role":"custom","namespaces":[]}`)), 400, "invalid_cluster")
+	// A row for a name that has no account: somebody could get the name later.
+	expect(t, pat.do("PUT", prod, table(self, bob, row("user", "ghost", "viewer", `"dev"`))), 400, "invalid_cluster")
+	// Another cluster, whatever the change.
+	expect(t, pat.do("PUT", clustersPath+"/default", table(row("user", "carol", "viewer", `"dev"`))), 403, "cluster_admin_required")
+	expect(t, pat.do("PUT", clustersPath+"/default", `{"label":"X"}`), 403, "cluster_admin_required")
+	if got, _ := e.app.Clusters.Access("prod"); len(got) != 2 {
 		t.Fatalf("the table changed: %+v", got)
 	}
-	// Viewer and "none" rows are the app administrator's to add, change and remove.
-	waiting := `{"subject":"user","name":"cat","role":"viewer","namespaces":[],"none":true}`
-	expect(t, pat.do("PUT", def, table(kept, row("user", "pat", "viewer", ""), row("user", "bob", "viewer", `"dev"`), waiting)), 200, "")
-	expect(t, pat.do("PUT", def, table(kept, row("user", "bob", "viewer", `"qa","kube-system"`))), 200, "")
-	expect(t, pat.do("PUT", def, table(kept)), 200, "")
 
-	// A cluster and its connection are k9w:admin's: adding one, and any of its
-	// server or credentials.
-	expect(t, pat.post(clustersPath, addBody("mine", remote.srv.URL, "")), 403, "cluster_admin_required")
-	expect(t, root.post(clustersPath, addBody("prod", remote.srv.URL, "")), 201, "")
+	// What it may do.
+	expect(t, pat.do("PUT", prod, table(self, row("user", "bob", "editor", `"dev","qa"`), row("user", "carol", "viewer", `"dev"`))), 200, "")
+	expect(t, pat.do("PUT", prod, table(self, bob)), 200, "")
+	expect(t, pat.do("PUT", prod, `{"displayName":"Production"}`), 200, "")
+	expect(t, pat.do("PUT", prod, `{"label":"PROD","color":"red"}`), 200, "")
+	expect(t, pat.post(prod+"/test", `{}`), 200, "")
+
+	// The connection, adding, removing, the manifest: super-admins only.
 	for what, body := range map[string]string{
-		"server":     `{"server":"` + remote.srv.URL + `","token":"` + clusterToken + `"}`,
+		"server":     `{"server":"https://10.0.0.1","token":"` + clusterToken + `"}`,
 		"token":      `{"token":"other-token"}`,
 		"kubeconfig": `{"kubeconfig":"apiVersion: v1"}`,
-		"context":    `{"context":"other"}`,
-		"ca":         `{"caData":"x"}`,
-		"client key": `{"clientCert":"x","clientKey":"y"}`,
 		"tls":        `{"insecure":false}`,
-		"beside":     `{"displayName":"Production","token":"other-token","force":true}`,
+		"beside":     `{"displayName":"P","token":"other-token","force":true}`,
 	} {
-		if r := pat.do("PUT", clustersPath+"/prod", body); r.status != 403 || r.code() != "cluster_admin_required" {
+		if r := pat.do("PUT", prod, body); r.status != 403 || r.code() != "cluster_admin_required" {
 			t.Errorf("%s: %d %s", what, r.status, r.body)
 		}
 	}
-	expect(t, pat.do("PUT", def, `{"kubeconfig":"apiVersion: v1"}`), 403, "cluster_admin_required")
-	expect(t, pat.do("PUT", clustersPath+"/prod", table(row("user", "pat", "editor", `"dev"`))), 403, "cluster_admin_required")
-	// Its name, its label and colour, and viewer rows stay the app administrator's.
-	expect(t, pat.do("PUT", clustersPath+"/prod", `{"displayName":"Production"}`), 200, "")
-	expect(t, pat.do("PUT", clustersPath+"/prod", `{"label":"PROD","color":"red"}`), 200, "")
-	expect(t, pat.do("PUT", clustersPath+"/prod", table(row("user", "pat", "viewer", ""))), 200, "")
-	expect(t, root.do("PUT", clustersPath+"/prod", table(row("user", "amy", "admin", `"dev"`))), 200, "")
-	expect(t, pat.do("DELETE", clustersPath+"/prod", ""), 403, "cluster_admin_required")
-	expect(t, root.do("DELETE", clustersPath+"/prod", ""), 204, "")
-	expect(t, root.post(clustersPath, addBody("temp", remote.srv.URL, "")), 201, "")
-	expect(t, pat.do("DELETE", clustersPath+"/temp", ""), 204, "")
-	expect(t, root.do("PUT", def, table(row("user", "pat", "admin", ""))), 200, "")
+	expect(t, pat.post(prod+"/test", `{"token":"other-token"}`), 403, "cluster_admin_required")
+	expect(t, pat.post(clustersPath, addBody("mine", "https://10.0.0.1", "")), 403, "admin_required")
+	expect(t, pat.post(clustersPath+"/test", addBody("mine", "https://10.0.0.1", "")), 403, "admin_required")
+	expect(t, pat.do("DELETE", prod, ""), 403, "admin_required")
+	expect(t, pat.post(prod+"/rbac-applied", `{}`), 403, "admin_required")
+	expect(t, pat.do("GET", prod+"/rbac.yaml", ""), 403, "admin_required")
+	expect(t, pat.post(clustersPath+"/default/test", `{}`), 403, "cluster_admin_required")
 
-	for _, action := range []string{"cluster_add", "cluster_update", "cluster_access_update"} {
-		if !slices.ContainsFunc(strings.Split(e.audit.String(), "\n"), func(l string) bool {
-			return strings.Contains(l, `"`+action+`"`) && strings.Contains(l, "denied") && strings.Contains(l, "reason=cluster_admin_required")
-		}) {
+	// The list: its cluster only, without its server.
+	r := pat.do("GET", clustersPath, "")
+	list, _ := r.json()["clusters"].([]any)
+	if len(list) != 1 || list[0].(map[string]any)["id"] != "prod" || list[0].(map[string]any)["server"] != nil && list[0].(map[string]any)["server"] != "" {
+		t.Fatalf("list: %s", r.body)
+	}
+	for _, action := range []string{"cluster_update", "cluster_access_update"} {
+		if !deniedLine(e, action) {
 			t.Errorf("no denied %s audit line", action)
 		}
 	}
+	// The super-admin still does everything.
+	expect(t, root.do("PUT", prod, table(self, bob, row("user", "carol", "admin", ""))), 200, "")
 }
 
-// Creating a group gives it a custom row, deleting one takes its rows, and the
-// allowlist decides which custom rows count: all for k9w:admin.
-func TestAppAdminGroupsAndAllowlist(t *testing.T) {
-	e, sup := newSettingsEnvRBAC(t, true, nil, fake.NewSimpleClientset())
-	e.addUser("pat", "k9w:app-admin")
-	root := adminClient(t, e)
-	pat := e.client()
-	pat.enroll("pat")
-	expect(t, root.post(groupsPath, `{"name":"ops","role":"view"}`), 201, "")
-	expect(t, pat.post(groupsPath, `{"name":"mine","role":"view"}`), 403, "cluster_admin_required")
-	expect(t, pat.do(http.MethodDelete, groupPath("ops", ""), ""), 403, "cluster_admin_required")
-	expect(t, put(pat, `{"values":{"groups":"k9w:admin,k9w:viewer,k9w:editor,k9w:app-admin,extra"}}`), 403, "cluster_admin_required")
-	if sup.restarts() != 0 {
-		t.Fatal("restarted")
-	}
-	for _, action := range []string{"group_create", "group_delete", "settings_change"} {
-		if !slices.ContainsFunc(strings.Split(e.audit.String(), "\n"), func(l string) bool {
-			return strings.Contains(l, `"`+action+`"`) && strings.Contains(l, "denied") && strings.Contains(l, "reason=cluster_admin_required")
-		}) {
-			t.Errorf("no denied %s audit line", action)
+// The admin sections of a cluster admin: the accounts with rights on its
+// clusters, its clusters' audit events and statistics; none of the others.
+func TestClusterAdminSections(t *testing.T) {
+	// In a cluster: the audit log is read from memory.
+	e, root, pat := scopedEnvOf(t, newClusterEnv(t, "--cluster-allow-cidrs=127.0.0.0/8"))
+	for _, path := range []string{"/api/admin/settings", "/api/admin/groups", "/api/admin/backup", "/api/admin/ai", "/api/admin/signin"} {
+		if r := pat.do("GET", path, ""); r.status != 403 || r.code() != "admin_required" {
+			t.Errorf("%s: %d %s", path, r.status, r.body)
 		}
 	}
-	// Other settings stay the app administrator's.
-	expect(t, put(pat, `{"values":{"log-level":"debug"}}`), 202, "")
-	expect(t, root.do(http.MethodDelete, groupPath("ops", ""), ""), 204, "")
-}
+	expect(t, pat.post(groupPath("k9w:viewer", "/members"), `{"add":["bob"]}`), 403, "admin_required")
+	expect(t, put(pat, `{"values":{"log-level":"debug"}}`), 403, "admin_required")
 
-// The kubeconfig and context of the primary cluster say as what k9w acts: only
-// k9w:admin sets, resets or confirms them.
-func TestAppAdminPrimaryConnectionSettings(t *testing.T) {
-	e, sup := newSettingsEnv(t, true, func(context.Context, *config.Config) error { return nil })
-	e.addUser("pat", "k9w:app-admin")
-	pat := e.client()
-	pat.enroll("pat")
-	for _, body := range []string{
-		`{"values":{"kubeconfig":"/tmp/other"}}`,
-		`{"values":{"context":"other"}}`,
-		`{"values":{"kubeconfig":null}}`,
-		`{"values":{"context":null,"log-level":"debug"}}`,
-	} {
-		expect(t, put(pat, body), 403, "cluster_admin_required")
+	// Users: bob (prod only) is its; carol (primary cluster) and root are not.
+	r := pat.do("GET", "/api/admin/users", "")
+	var names []string
+	for _, u := range r.json()["users"].([]any) {
+		m := u.(map[string]any)
+		names = append(names, m["username"].(string))
+		if m["username"] == "bob" && m["locked"] == true || m["username"] == "pat" && m["locked"] != true {
+			t.Fatalf("locked: %s", r.body)
+		}
 	}
-	if f, err := sup.Store().Load(); err != nil || len(f.Values) != 0 || sup.restarts() != 0 {
-		t.Fatalf("something was written: %+v %v", f, err)
+	if !slices.Equal(names, []string{"bob", "pat"}) {
+		t.Fatalf("users %v", names)
 	}
-	if !slices.ContainsFunc(strings.Split(e.audit.String(), "\n"), func(l string) bool {
-		return strings.Contains(l, `"settings_change"`) && strings.Contains(l, "denied") && strings.Contains(l, "reason=cluster_admin_required")
+	expect(t, pat.post("/api/admin/users/bob/reset-password", `{}`), 200, "")
+	expect(t, pat.post("/api/admin/users/carol/reset-password", `{}`), 403, "cluster_admin_required")
+	expect(t, pat.post("/api/admin/users/root/reset-2fa", `{}`), 403, "cluster_admin_required")
+	expect(t, pat.do("DELETE", "/api/admin/users/carol", ""), 403, "cluster_admin_required")
+	expect(t, pat.do("PATCH", "/api/admin/users/bob", `{"groups":["k9w:viewer"]}`), 403, "cluster_admin_required")
+
+	// A new account with a row on prod; none on another cluster.
+	expect(t, pat.post("/api/admin/users", `{"username":"dan","access":{"cluster":"prod","role":"editor","namespaces":["dev"]}}`), 201, "")
+	if got, _ := e.app.Clusters.Access("prod"); !slices.ContainsFunc(got, func(a clusters.AccessEntry) bool {
+		return a.Name == "dan" && a.Role == clusters.RoleEditor && slices.Equal(a.Namespaces, []string{"dev"})
 	}) {
-		t.Error("no denied audit line")
+		t.Fatalf("no row for dan: %+v", got)
 	}
-	// A change of k9w:admin that waits for its confirmation.
-	if _, err := sup.Store().Update(func(f *settings.File) error {
-		f.Values = map[string]string{"context": "other"}
-		f.Pending = &settings.Pending{Previous: map[string]string{}, Deadline: time.Now().Add(time.Hour), Keys: []string{"context"}}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
+	expect(t, pat.post("/api/admin/users", `{"username":"eli","access":{"cluster":"default","role":"viewer","namespaces":["dev"]}}`), 403, "cluster_admin_required")
+	expect(t, pat.post("/api/admin/users", `{"username":"eli","access":{"cluster":"prod","role":"viewer","namespaces":["kube-system"]}}`), 403, "cluster_admin_required")
+	expect(t, pat.post("/api/admin/users", `{"username":"eli","access":{"cluster":"prod","role":"admin","namespaces":["dev"]}}`), 403, "cluster_admin_required")
+	if _, err := e.users.Get(context.Background(), "eli"); err == nil {
+		t.Fatal("eli stays without a row")
 	}
-	expect(t, pat.post("/api/admin/settings/confirm", `{}`), 403, "cluster_admin_required")
-	if sup.Pending() == nil {
-		t.Fatal("confirmed")
+	// Deleting an account drops its rows: a later account of that name gets nothing.
+	expect(t, pat.do("DELETE", "/api/admin/users/dan", ""), 204, "")
+	if got, _ := e.app.Clusters.Access("prod"); slices.ContainsFunc(got, func(a clusters.AccessEntry) bool { return a.Name == "dan" }) {
+		t.Fatalf("dan's row stays: %+v", got)
+	}
+
+	// The audit log: the events of prod only.
+	r = pat.do("GET", "/api/admin/audit?limit=1000", "")
+	if r.status != 200 {
+		t.Fatalf("audit: %d %s", r.status, r.body)
+	}
+	events, _ := r.json()["events"].([]any)
+	if len(events) == 0 {
+		t.Fatal("no events of prod")
+	}
+	for _, ev := range events {
+		m := ev.(map[string]any)
+		detail, _ := m["detail"].(string)
+		if !(m["resource"] == "clusters" && m["name"] == "prod") && !strings.Contains(detail, "cluster=prod") {
+			t.Fatalf("an event of something else: %v", m)
+		}
+	}
+	all := root.do("GET", "/api/admin/audit?limit=1000", "")
+	if n, _ := all.json()["events"].([]any); len(n) <= len(events) {
+		t.Fatalf("the super-admin sees %d events, the cluster admin %d", len(n), len(events))
+	}
+	// The statistics: counted from those events.
+	r = pat.do("GET", "/api/admin/stats?range=24h", "")
+	if r.status != 200 || !slices.Equal(strs(r.json()["clusters"]), []string{"prod"}) || r.json()["ai"] != false {
+		t.Fatalf("stats: %d %s", r.status, r.body)
 	}
 }
 
-// An enrollment link a k9w:app-admin holds does not survive the account gaining
-// rights, whether through a group or through an access table.
+// Gaining rights the holder of an account's link could not give replaces the
+// link; the new link goes to the caller only when it may manage the account.
 func TestPromotionReplacesEnrollmentLinks(t *testing.T) {
-	e := newEnv(t)
-	ctx := context.Background()
-	e.addUser("root", "k9w:admin")
-	e.addUser("pat", "k9w:app-admin")
-	root, pat := e.client(), e.client()
-	root.enroll("root")
-	pat.enroll("pat")
-	created := func(name string) string {
-		t.Helper()
-		r := pat.post("/api/admin/users", `{"username":"`+name+`","groups":["k9w:viewer"]}`)
-		expect(t, r, 201, "")
-		return linkToken(t, r.json()["enroll"])
-	}
+	e, root, pat := scopedEnv(t)
 	usable := func(token string) bool {
 		t.Helper()
 		return e.client().post("/api/auth/enroll-link", `{"token":"`+token+`"}`).status == 200
 	}
-	promoted := func(r resp) map[string]string {
+	promoted := func(r resp) map[string]map[string]any {
 		t.Helper()
-		out := map[string]string{}
+		out := map[string]map[string]any{}
 		list, _ := r.json()["promoted"].([]any)
 		for _, p := range list {
-			out[p.(map[string]any)["username"].(string)] = linkToken(t, p)
+			m := p.(map[string]any)
+			out[m["username"].(string)] = m
 		}
 		return out
 	}
-
-	// Through a group's members.
-	eve := created("eve")
-	r := root.post(groupPath("k9w:editor", "/members"), `{"add":["eve"]}`)
+	// pat makes eve on prod and holds her link.
+	r := pat.post("/api/admin/users", `{"username":"eve","access":{"cluster":"prod","role":"viewer","namespaces":["dev"]}}`)
+	expect(t, r, 201, "")
+	eve := linkToken(t, r.json()["enroll"])
+	// The super-admin gives eve a row on the primary cluster: pat's link dies.
+	r = root.do("PUT", clustersPath+"/default", table(row("user", "carol", "editor", `"dev"`), row("user", "eve", "viewer", `"dev"`)))
 	expect(t, r, 200, "")
 	links := promoted(r)
-	if usable(eve) || len(links) != 1 || !usable(links["eve"]) {
-		t.Fatalf("members: %s", r.body)
+	if usable(eve) || len(links) != 1 || !usable(linkToken(t, links["eve"])) {
+		t.Fatalf("super-admin: %s", r.body)
 	}
-
-	// Through an access table: a row for one namespace is enough.
-	bob, cat := created("bob"), created("cat")
-	r = root.do("PUT", clustersPath+"/default", `{"access":[{"subject":"group","name":"k9w:viewer","role":"viewer","namespaces":[]},{"subject":"user","name":"bob","role":"editor","namespaces":["dev"]}]}`)
+	// root makes fay on the primary cluster; pat gives her a row on prod: her
+	// link is replaced, and pat does not get the new one.
+	r = root.post("/api/admin/users", `{"username":"fay","groups":["k9w:viewer"],"access":{"cluster":"default","role":"viewer","namespaces":["dev"]}}`)
+	expect(t, r, 201, "")
+	fay := linkToken(t, r.json()["enroll"])
+	r = pat.do("PUT", clustersPath+"/prod", table(row("user", "pat", "cluster-admin", ""), row("user", "bob", "viewer", `"dev"`), row("user", "fay", "viewer", `"dev"`)))
 	expect(t, r, 200, "")
 	links = promoted(r)
-	if usable(bob) || !usable(cat) || len(links) != 1 || !usable(links["bob"]) {
-		t.Fatalf("access table: %s", r.body)
+	if usable(fay) || len(links) != 1 || links["fay"]["hidden"] != true || links["fay"]["url"] != nil {
+		t.Fatalf("cluster admin: %s", r.body)
 	}
-	// Saved again: bob holds the rights already.
-	r = root.do("PUT", clustersPath+"/default", `{"access":[{"subject":"group","name":"k9w:viewer","role":"viewer","namespaces":[]},{"subject":"user","name":"bob","role":"admin","namespaces":["dev"]}]}`)
+	// bob, not yet enrolled, goes from viewer to editor: a new link, which pat
+	// may have (it still manages bob). fay keeps hers.
+	r = pat.do("PUT", clustersPath+"/prod", table(row("user", "pat", "cluster-admin", ""), row("user", "bob", "editor", `"dev"`), row("user", "fay", "viewer", `"dev"`)))
 	expect(t, r, 200, "")
-	if l := promoted(r); len(l) != 0 || !usable(links["bob"]) {
-		t.Fatalf("no new promotion: %s", r.body)
+	if l := promoted(r); len(l) != 1 || l["bob"]["url"] == nil || l["bob"]["hidden"] == true {
+		t.Fatalf("viewer to editor: %s", r.body)
 	}
-	u, err := e.users.Get(ctx, "bob")
-	if err != nil || u.PasswordHash != "" || u.Enroll == nil {
-		t.Fatalf("bob: %+v %v", u, err)
+	// Saved again: nothing new.
+	r = pat.do("PUT", clustersPath+"/prod", table(row("user", "pat", "cluster-admin", ""), row("user", "bob", "editor", `"dev"`), row("user", "fay", "viewer", `"dev"`)))
+	expect(t, r, 200, "")
+	if l := promoted(r); len(l) != 0 {
+		t.Fatalf("no new promotion: %s", r.body)
 	}
 	if a := e.audit.String(); !strings.Contains(a, "reason=promoted") {
 		t.Fatal("no audit line")
 	}
 }
 
-// linkToken is the token in the url of an enrollment link answer.
+// A backup holds every account and the signing keys: super-admins only.
+func TestClusterAdminBackupRefused(t *testing.T) {
+	e, _ := newBackupEnv(t, 0)
+	e.addUser("pat")
+	if _, err := e.app.Clusters.SetAccess(context.Background(), clusters.DefaultID, []clusters.AccessEntry{{Subject: clusters.SubjectUser, Name: "pat", Role: clusters.RoleClusterAdmin, Namespaces: []string{}}}); err != nil {
+		t.Fatal(err)
+	}
+	c := e.client()
+	c.enroll("pat")
+	expect(t, c.exportBackup(false), 403, "admin_required")
+	expect(t, c.upload("/api/admin/backup/preview", [2]string{"passphrase", backupPass}, [2]string{"file", "x"}), 403, "admin_required")
+	expect(t, c.post("/api/admin/backup/restore", `{"token":"x","confirm":"restore"}`), 403, "admin_required")
+	expect(t, c.do(http.MethodGet, "/api/admin/backup", ""), 403, "admin_required")
+}
+
+func TestClusterAdminBucketRestoreRefused(t *testing.T) {
+	e := newBucketEnv(t, true)
+	e.addUser("pat")
+	if _, err := e.app.Clusters.SetAccess(context.Background(), clusters.DefaultID, []clusters.AccessEntry{{Subject: clusters.SubjectUser, Name: "pat", Role: clusters.RoleClusterAdmin, Namespaces: []string{}}}); err != nil {
+		t.Fatal(err)
+	}
+	c := e.client()
+	c.enroll("pat")
+	body := identityBody("k9w/k9w-backup-20261201-000000.k9wb", e.id, "")
+	expect(t, c.post("/api/admin/backup/bucket/preview", body), 403, "admin_required")
+	expect(t, c.post("/api/admin/backup/bucket/restore", body), 403, "admin_required")
+}
+
+// Groups, the allowlist and the primary connection settings are super-admin
+// only; old group names are migrated where they are read.
+func TestClusterAdminGroupsAndSettings(t *testing.T) {
+	e, sup := newSettingsEnvRBAC(t, true, nil, fake.NewSimpleClientset())
+	e.addUser("pat")
+	if _, err := e.app.Clusters.SetAccess(context.Background(), clusters.DefaultID, []clusters.AccessEntry{{Subject: clusters.SubjectUser, Name: "pat", Role: clusters.RoleClusterAdmin, Namespaces: []string{}}}); err != nil {
+		t.Fatal(err)
+	}
+	pat := e.client()
+	pat.enroll("pat")
+	expect(t, pat.post(groupsPath, `{"name":"mine","role":"view"}`), 403, "admin_required")
+	expect(t, put(pat, `{"values":{"groups":"k9w:super-admin,k9w:viewer,extra"}}`), 403, "admin_required")
+	expect(t, put(pat, `{"values":{"context":"other"}}`), 403, "admin_required")
+	if sup.restarts() != 0 {
+		t.Fatal("restarted")
+	}
+	root := adminClient(t, e)
+	// The allowlist must keep k9w:super-admin.
+	expect(t, put(root, `{"values":{"groups":"k9w:viewer,k9w:editor"}}`), 409, "groups_admin")
+}
+
+// Old installs: k9w:admin members are super-admins, k9w:app-admin members lose
+// the role and keep their rows.
+func TestUpgradeMigratesAdminGroups(t *testing.T) {
+	e, _ := newSettingsEnv(t, true, func(context.Context, *config.Config) error { return nil })
+	e.addUser("old", "k9w:admin", "k9w:viewer")
+	e.addUser("app", "k9w:app-admin")
+	if _, err := e.app.Clusters.SetAccess(context.Background(), clusters.DefaultID, []clusters.AccessEntry{{Subject: clusters.SubjectUser, Name: "app", Role: clusters.RoleViewer, Namespaces: []string{"dev"}}}); err != nil {
+		t.Fatal(err)
+	}
+	u, err := e.users.Get(context.Background(), "old")
+	if err != nil || !slices.Equal(u.Groups, []string{"k9w:super-admin", "k9w:viewer"}) {
+		t.Fatalf("old: %v %v", u.Groups, err)
+	}
+	if u, _ := e.users.Get(context.Background(), "app"); len(u.Groups) != 0 {
+		t.Fatalf("app keeps %v", u.Groups)
+	}
+	old, app := e.client(), e.client()
+	old.enroll("old")
+	app.enroll("app")
+	expect(t, old.do("GET", "/api/admin/settings", ""), 200, "")
+	expect(t, app.do("GET", "/api/admin/users", ""), 403, "admin_required")
+	if r := app.me(); r.status != 200 || r.json()["noAccess"] == true {
+		t.Fatalf("app lost its row: %s", r.body)
+	}
+}
+
+// linkToken is the token of an enrollment link in JSON ({url, expiresAt}).
 func linkToken(t *testing.T, v any) string {
 	t.Helper()
 	m, _ := v.(map[string]any)
 	url, _ := m["url"].(string)
-	_, token, ok := strings.Cut(url, "#enroll=")
-	if !ok {
-		t.Fatalf("no link: %v", v)
+	_, token, ok := strings.Cut(url, "/#enroll=")
+	if !ok || token == "" {
+		t.Fatalf("no link in %v", v)
 	}
 	return token
 }

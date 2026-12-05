@@ -1,22 +1,24 @@
 // Who may use a cluster, with which role, in which namespaces (Admin > Clusters, key x). A table of
 // entries: subject (user or group), name (completed from the known users and groups), role, and the
-// namespaces ("all", "none" or chips). The k9w:admin row is admin on all namespaces unless it is
+// namespaces ("all", "none" or chips). The k9w:super-admin row is admin on all namespaces unless it is
 // lowered here (assess-1 D4); it can be changed but not removed (without it the server gives that
 // default). A new row has no namespaces ("none") until some are typed or "all" is picked, and a row
 // on all namespaces is warned about (assess-1 D3). Save needs a step-up and answers with the table
 // the server stored; the cluster's RBAC is what enforces it, so a change also makes the RBAC
-// manifest out of date.
+// manifest out of date. The role "cluster-admin" is the k9w cluster admin (shown so, never as the
+// Kubernetes ClusterRole of that name): super-admins give it. A k9w cluster admin edits only user rows
+// with viewer or editor in listed namespaces; every other row is read-only for it.
 
 import { createSignal, For, Index, onMount, Show, type JSX } from "solid-js";
-import { getNamespaces, listGroups, listUsers, type AccessEntry, type AccessRole, type AdminCluster } from "../api";
-import { ADMIN_GROUP, ADMIN_ROWS_ONLY, adminRows, allNamespacesRow, cleanTable, effective, grantsClusterAdmin, nameProblem, nsProblem, ROLE_NOTE, ROLES, tableProblem } from "../access";
+import { getNamespaces, listGroups, listUsers, type AccessEntry, type AdminCluster } from "../api";
+import { ADMIN_GROUP, ADMIN_ROWS_ONLY, adminRows, ALL_ROLES, allNamespacesRow, cleanTable, effective, grantsClusterAdmin, nameProblem, nsProblem, ROLE_NOTE, roleName, tableProblem } from "../access";
 import { Modal, useDiscardGuard } from "./Dialogs";
 import { Hints } from "./MenuBox";
 
 interface Row {
   subject: "user" | "group";
   name: string;
-  role: AccessRole | "custom";
+  role: AccessEntry["role"];
   namespaces: string[];
   /** No namespace yet: the row gives nothing. */
   none: boolean;
@@ -28,9 +30,11 @@ const rowOf = (e: AccessEntry): Row => ({ subject: e.subject, name: e.name, role
 /** The rows as entries: a half-typed namespace counts. */
 const entries = (rows: readonly Row[]): AccessEntry[] =>
   cleanTable(
-    rows.map((r) => ({ subject: r.subject, name: r.name, role: r.role as AccessRole, namespaces: r.draft.trim() ? [...r.namespaces, r.draft.trim()] : r.namespaces, none: r.none && !r.draft.trim() })),
+    rows.map((r) => ({ subject: r.subject, name: r.name, role: r.role, namespaces: r.draft.trim() ? [...r.namespaces, r.draft.trim()] : r.namespaces, none: r.none && !r.draft.trim() })),
   );
 const isAdminRow = (r: Row) => r.subject === "group" && r.name.trim() === ADMIN_GROUP;
+/** A role on all namespaces by itself: no namespaces to pick. */
+const wholeCluster = (role: Row["role"]) => role === "custom" || role === "cluster-admin";
 
 const HINTS = [
   ["tab", "next"],
@@ -40,7 +44,7 @@ const HINTS = [
 
 export function AccessDialog(props: {
   cluster: AdminCluster;
-  /** The caller is not in k9w:admin: rows that grant cluster-admin rights are read-only and none can be added. */
+  /** The caller is a k9w cluster admin: only user rows with viewer or editor in listed namespaces can be added or changed. */
   restricted?: boolean;
   /** Saves the table; resolves with an error text, or null when it is stored (the caller closes the dialog). */
   onSave: (access: AccessEntry[]) => Promise<string | null>;
@@ -86,9 +90,9 @@ export function AccessDialog(props: {
     if (p) return setErr(`namespace "${v}": ${p}`);
     patch(i, { namespaces: r.namespaces.includes(v) ? r.namespaces : [...r.namespaces, v], none: false, draft: "" });
   };
-  /** The only k9w:admin row cannot go: without it the server gives k9w:admin admin on all namespaces. */
+  /** The only k9w:super-admin row cannot go: without it the server gives k9w:super-admin admin on all namespaces. */
   const lastAdmin = (i: number) => isAdminRow(rows()[i]!) && rows().filter(isAdminRow).length === 1;
-  /** The rows on every namespace, kube-system included (the default k9w:admin row aside). */
+  /** The rows on every namespace, kube-system included (the default k9w:super-admin row aside). */
   const wide = () => entries(rows()).filter((e) => e.name !== "" && allNamespacesRow(e));
 
   async function save() {
@@ -137,7 +141,7 @@ export function AccessDialog(props: {
               {(r, i) => (
                 // A fieldset disables every control of a read-only row at once.
                 <fieldset class="ac-row" role="row" disabled={fixed.has(r())} title={fixed.has(r()) ? ADMIN_ROWS_ONLY : undefined}>
-                  <select aria-label={`row ${i + 1} subject`} value={r().subject} disabled={r().role === "custom"} onChange={(e) => patch(i, { subject: e.currentTarget.value as Row["subject"] })}>
+                  <select aria-label={`row ${i + 1} subject`} value={r().subject} disabled={r().role === "custom" || !!props.restricted} onChange={(e) => patch(i, { subject: e.currentTarget.value as Row["subject"] })}>
                     <option value="user">user</option>
                     <option value="group">group</option>
                   </select>
@@ -153,23 +157,45 @@ export function AccessDialog(props: {
                     value={r().name}
                     onInput={(e) => patch(i, { name: e.currentTarget.value })}
                   />
-                  <select aria-label={`row ${i + 1} role`} title={ROLE_NOTE[r().role]} value={r().role} onChange={(e) => patch(i, { role: e.currentTarget.value as Row["role"] })}>
+                  <select
+                    aria-label={`row ${i + 1} role`}
+                    title={ROLE_NOTE[r().role]}
+                    value={r().role}
+                    onChange={(e) => {
+                      const role = e.currentTarget.value as Row["role"];
+                      // A cluster admin is on all namespaces.
+                      patch(i, role === "cluster-admin" ? { role, namespaces: [], none: false, draft: "" } : { role });
+                    }}
+                  >
                     <Show when={r().role === "custom"}>
                       <option value="custom">custom</option>
                     </Show>
                     <Show when={r().role !== "custom"}>
-                      <For each={ROLES}>{(x) => <option value={x}>{x}</option>}</For>
+                      <For each={props.restricted && !fixed.has(r()) ? ALL_ROLES.filter((x) => x === "viewer" || x === "editor") : ALL_ROLES}>
+                        {(x) => (
+                          <option value={x} title={ROLE_NOTE[x]}>
+                            {roleName(x)}
+                          </option>
+                        )}
+                      </For>
                     </Show>
                   </select>
-                  <div class="ac-ns" classList={{ "ac-ns-off": r().role === "custom" }}>
+                  <div class="ac-ns" classList={{ "ac-ns-off": wholeCluster(r().role) }}>
                     <Show when={r().namespaces.length === 0 && r().draft === ""}>
-                      <Show when={r().role !== "custom"} fallback={<span class="ac-all">all</span>}>
+                      <Show when={!wholeCluster(r().role)} fallback={<span class="ac-all">all</span>}>
                         <button
                           type="button"
                           class="ac-all ac-scope"
                           classList={{ "ac-none": r().none }}
                           aria-label={`row ${i + 1} scope: ${r().none ? "no namespace" : "all namespaces"}`}
-                          title={r().none ? "No namespace yet: the row gives nothing. Click for all namespaces, or type some." : "All namespaces, kube-system included. Click for none."}
+                          title={
+                            props.restricted
+                              ? "No namespace yet: type the namespaces (a k9w cluster admin gives no row on all namespaces)."
+                              : r().none
+                                ? "No namespace yet: the row gives nothing. Click for all namespaces, or type some."
+                                : "All namespaces, kube-system included. Click for none."
+                          }
+                          disabled={!!props.restricted && r().none}
                           onClick={() => patch(i, { none: !r().none })}
                         >
                           {r().none ? "none" : "all"}
@@ -186,7 +212,7 @@ export function AccessDialog(props: {
                         </span>
                       )}
                     </For>
-                    <Show when={r().role !== "custom"}>
+                    <Show when={!wholeCluster(r().role)}>
                       <input
                         class="ac-nsin"
                         aria-label={`row ${i + 1} add namespace`}
@@ -227,13 +253,18 @@ export function AccessDialog(props: {
             </Index>
           </div>
           <Show when={props.restricted}>
-            <div class="cl-hint" classList={{ "cl-err": refused() }} role="note" aria-label="Rows for k9w:admin only">
+            <div class="cl-hint" classList={{ "cl-err": refused() }} role="note" aria-label="Rows for k9w:super-admin only">
               {ADMIN_ROWS_ONLY}
             </div>
           </Show>
           <Show when={wide().length > 0}>
             <div class="cl-warn" role="note">
               On all namespaces, kube-system and the other system namespaces included: {wide().map((e) => `${e.name} (${e.role})`).join(", ")}. An editor there is close to cluster-admin; list the namespaces instead unless that is meant.
+            </div>
+          </Show>
+          <Show when={rows().some((r) => r.role === "cluster-admin")}>
+            <div class="cl-hint" role="note">
+              k9w cluster admin: manages this cluster's accounts in k9w and gives them viewer or editor in listed namespaces. On the cluster it is the ClusterRole admin with kube-system and the protected namespaces kept out by k9w. It is not the Kubernetes ClusterRole cluster-admin.
             </div>
           </Show>
           <Show when={rows().some((r) => r.role === "custom")}>

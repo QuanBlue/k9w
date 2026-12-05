@@ -28,7 +28,7 @@ func TestDeletePropagation(t *testing.T) {
 			t.Errorf("%s: options %s, want %s", tt.body, got, want)
 		}
 		evs := e.rec.Events()
-		if len(evs) != 1 || evs[0].Detail != tt.detail {
+		if len(evs) != 1 || evs[0].Detail != strings.TrimSpace(tt.detail+" cluster=default") {
 			t.Errorf("%s: audit %+v", tt.body, evs)
 		}
 	}
@@ -63,7 +63,7 @@ func TestBulkRowsPassTheGateOneByOne(t *testing.T) {
 }
 
 func TestMeNamesProtectedNamespacesToAdminsOnly(t *testing.T) {
-	admin := protectedEnv(t, "k9w:admin")
+	admin := protectedEnv(t, "k9w:super-admin")
 	if w := admin.do("GET", "/api/me", "", true); !strings.Contains(w.Body.String(), `"protectedNamespaces":["k9w","other-prot"]`) {
 		t.Fatalf("admin: %d %s", w.Code, w.Body)
 	}

@@ -90,7 +90,7 @@ func (s *Server) subjectOf(w http.ResponseWriter, r *http.Request, caller kube.I
 		writeError(w, http.StatusBadRequest, "bad_request", "this server has no accounts to ask about")
 		return subject{}, false
 	}
-	if !kube.IsAppAdmin(caller.AccountGroups()) {
+	if !kube.IsSuperAdmin(caller.AccountGroups()) {
 		s.record(ev)
 		writeError(w, http.StatusForbidden, "admin_required", "only k9w administrators may check another account")
 		return subject{}, false
@@ -234,7 +234,7 @@ func (s *Server) subjectClient(w http.ResponseWriter, r *http.Request, sub subje
 // k9wRefuses says why k9w refuses a request that Kubernetes RBAC allows.
 func (s *Server) k9wRefuses(id kube.Identity, a kube.Access) string {
 	write := !slices.Contains(readVerbs, a.Verb)
-	if s.protect.Enabled() {
+	if s.protect.Applies(id) {
 		gvr := kube.GVR{Group: a.Group, Version: "v1", Resource: a.Resource}
 		if msg := s.protect.Target(id, gvr, a.Namespace, a.Name, write); msg != "" {
 			return msg

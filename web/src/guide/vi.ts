@@ -436,7 +436,7 @@ export const vi: Section[] = [
               [":can-i <verb> <resource>", "Kiểm tra một việc, trả lời yes hoặc no, ví dụ `:can-i delete deploy -n team`"],
             ],
           },
-          { tip: "Thành viên `k9w:admin` và `k9w:app-admin` thêm `--as <user>` để xem tài khoản khác; lần kiểm tra được ghi audit." },
+          { tip: "Thành viên `k9w:super-admin` thêm `--as <user>` để xem tài khoản khác; lần kiểm tra được ghi audit." },
         ],
       },
     ],
@@ -665,7 +665,7 @@ export const vi: Section[] = [
             list: [
               "PodDisruptionBudget có thể giữ pod: k9w thử lại đến hết timeout, hiện lần thử và lý do.",
               "`<Stop>`, `Esc` hoặc uncordon dừng drain. Mỗi node một drain tại một thời điểm.",
-              "Chỉ `k9w:admin` được drain node có pod thuộc namespace được bảo vệ.",
+              "Chỉ `k9w:super-admin` được drain node có pod thuộc namespace được bảo vệ.",
               "Rollback hiện image sẽ đổi trước, áp dụng như `kubectl rollout undo`; `Enter` xem một revision.",
               "Set image có một ô cho mỗi container và init container.",
             ],
@@ -786,7 +786,7 @@ export const vi: Section[] = [
   {
     id: "admin",
     title: "Bảng quản trị",
-    summary: "Cho thành viên `k9w:admin` và `k9w:app-admin`: `:admin` hoặc nút Admin.",
+    summary: "Cho thành viên `k9w:super-admin`, và k9w cluster admin cho các cluster của mình: `:admin` hoặc nút Admin.",
     blocks: [
       {
         keys: [
@@ -803,16 +803,16 @@ export const vi: Section[] = [
           ["?", "Mọi phím của mục"],
         ],
       },
-      { h: "Hai nhóm admin" },
-      { text: "`k9w:app-admin` vận hành k9w và không có quyền Kubernetes của riêng mình (bảng quyền truy cập của từng cluster cấp quyền). `k9w:admin` còn làm được những việc có thể biến ai đó thành quản trị cụm." },
-      { text: "Tài khoản quản trị cụm là tài khoản thuộc `k9w:admin`, hoặc được cấp `admin` hay `editor` trên mọi namespace hoặc `kube-system`, hoặc một nhóm custom. Chỉ `k9w:admin` được:" },
+      { h: "Super-admin và k9w cluster admin" },
+      { text: "`k9w:super-admin` (trước đây là `k9w:admin`) quản trị toàn bộ k9w. k9w cluster admin là tài khoản có vai trò `cluster-admin` trong bảng quyền truy cập của một cluster; đó không phải ClusterRole `cluster-admin` của Kubernetes." },
+      { text: "Trên cluster của mình, k9w cluster admin có ClusterRole `admin` ở mọi nơi trừ `kube-system` và các namespace được bảo vệ, và đọc được node, namespace và volume. Trong bảng quản trị nó được:" },
       {
         list: [
-          "Tạo, sửa, xoá, khoá, mở khoá chờ, đăng xuất hoặc đặt lại tài khoản như vậy.",
-          "Thêm, sửa, bỏ dòng quyền `editor`, `admin` hay `custom` ở bất kỳ đâu (app admin chỉ cấp `viewer`), hoặc xoá cluster có dòng như vậy đã chỉnh.",
-          "Thêm cluster, đổi kết nối hay thông tin xác thực của nó, hoặc đổi kubeconfig và context chính.",
-          "Tạo nhóm, xoá nhóm có dòng như vậy, hoặc đổi danh sách nhóm được phép.",
-          "Xuất, kiểm tra và khôi phục sao lưu (app admin vẫn xem trạng thái và chạy ngay).",
+          "Tạo tài khoản với `viewer` hoặc `editor` trong các namespace được liệt kê của cluster đó.",
+          "Đặt lại, khoá, đăng xuất hoặc xoá tài khoản mà mọi quyền đều nằm trên các cluster của nó.",
+          "Thêm, sửa, bỏ dòng `viewer` và `editor` của người dùng trong các namespace được liệt kê.",
+          "Đổi tên, gắn nhãn, đổi màu và kiểm tra các cluster của mình; xem sự kiện audit và thống kê của chúng.",
+          "Mọi việc khác (cài đặt, AI, sao lưu, nhóm, thông tin xác thực, các dòng khác) chỉ dành cho `k9w:super-admin`.",
         ],
       },
       { tip: "Khi chạy trong cụm, Security và Server chỉ đọc (là giá trị Helm), còn công cụ nhóm cần chế độ local." },
@@ -855,7 +855,7 @@ export const vi: Section[] = [
           { steps: ["Nhấn `n`.", "Đặt tên (ví dụ `team-a:dev`), chọn view, edit, admin hoặc cluster-admin, và phạm vi.", "k9w tạo RBAC binding; thêm người bằng `m`."] },
           {
             list: [
-              "Nhóm có sẵn (`k9w:viewer`, `k9w:editor`, `k9w:admin`, `k9w:app-admin`) không xoá được, mỗi người còn ít nhất một nhóm, và bạn không sửa được tài khoản của chính mình ở đây.",
+              "Nhóm có sẵn (`k9w:viewer`, `k9w:editor`, `k9w:super-admin`) không xoá được, mỗi người còn ít nhất một nhóm, và bạn không sửa được tài khoản của chính mình ở đây.",
               "Có cảnh báo sau khi đổi tên máy chủ: những người đó đăng nhập bằng mã rồi thêm lại passkey.",
               "`k9w user` trên máy chủ làm được việc tương tự từ dòng lệnh.",
               "Khi được thêm quyền, tài khoản bị đăng xuất; nếu chưa đăng ký xong, hệ thống tạo link mới để gửi lại.",
@@ -966,8 +966,8 @@ export const vi: Section[] = [
           { h: "Bảng quyền truy cập" },
           {
             list: [
-              "Vai trò: `viewer`, `editor`, `admin`, trên mọi namespace hoặc một danh sách. Dòng mới là `none` đến khi bạn chọn. Dòng khác `viewer` cần `k9w:admin`.",
-              "`k9w:admin` là admin mọi nơi trừ khi dòng của nó được đổi; `k9w:app-admin` không có quyền Kubernetes riêng.",
+              "Vai trò: `viewer`, `editor`, `admin`, `cluster-admin`, trên mọi namespace hoặc một danh sách. Dòng mới là `none` đến khi bạn chọn. k9w cluster admin chỉ cấp `viewer` và `editor` trong các namespace được liệt kê.",
+              "`k9w:super-admin` là admin mọi nơi trừ khi dòng của nó được đổi; `cluster-admin` biến một tài khoản thành k9w cluster admin của cluster đó.",
               "Người không có tên thì không thấy cluster. `out of date` nghĩa là: áp dụng lại manifest rồi bấm `Applied`.",
             ],
           },
@@ -978,7 +978,7 @@ export const vi: Section[] = [
               "Từ chối plugin `exec` và `auth-provider`, đường dẫn tệp, `proxy-url`, path trong URL, địa chỉ nội bộ (`SSRF protection`) và chính cụm k9w đang chạy.",
               "Thêm, sửa, kiểm tra cần xác minh hai lớp; 5 lần mỗi phút. Cluster ngừng hay hoạt động lại được ghi audit.",
               "Dòng `default` (cụm của k9w) sửa kubeconfig, xác nhận trong 60 giây. `k9w cluster` làm tương tự từ dòng lệnh.",
-              "Thêm cluster hay đổi kết nối của nó cần `k9w:admin`; app admin được đổi tên, gắn nhãn và kiểm tra kết nối.",
+              "Thêm cluster hay đổi kết nối của nó cần `k9w:super-admin`; k9w cluster admin được đổi tên, gắn nhãn và kiểm tra cluster của mình.",
             ],
           },
         ],
@@ -1002,7 +1002,7 @@ export const vi: Section[] = [
       {
         id: "backup",
         title: "Backup",
-        summary: "`:backup`: toàn bộ trạng thái trong một tệp mã hoá. Chỉ `k9w:admin`.",
+        summary: "`:backup`: toàn bộ trạng thái trong một tệp mã hoá. Chỉ `k9w:super-admin`.",
         blocks: [
           {
             keys: [

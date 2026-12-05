@@ -1519,7 +1519,8 @@ On every cluster it acts as the signed-in user, exactly as on the primary one: i
 the install user `k9w:install:<name>` with the groups the access table gives, and the account in the
 user extra `k9w.io/user`, so the cluster's own RBAC decides. The credentials need the `impersonate`
 verb on `users` (that one name), `userextras/k9w.io/user` and `groups` there; the connection test checks
-it, and sets `impersonatesAnyUser` when they may impersonate any user (too wide).
+it, and sets `impersonatesAnyUser` when they may impersonate any user (too wide). A remote cluster whose
+credentials cannot impersonate is served with a **shared identity** instead (G.6).
 
 ### G.1 The cluster selector
 
@@ -1569,7 +1570,8 @@ namespace-scoped roles. `server` is returned to admins only; for everyone else i
 ]}
 ```
 
-`label` and `color` are there when an administrator gave the cluster one (G.3).
+`label` and `color` are there when an administrator gave the cluster one (G.3). `sharedIdentity` is `true` for
+a cluster served with a shared identity (G.6); the picker and the header say so.
 
 `status` is `ok`, `unreachable` or `unknown` (not checked yet). It is the result of a cached health
 check (`/readyz` with k9w's own credentials, at most every 30 s per cluster, in the background), not
@@ -1624,7 +1626,10 @@ comes out**: no answer, no audit line and no log line carries a token, key, kube
  "insecure":false,
  "access":[{"subject":"group","name":"k9w:ops","role":"editor","namespaces":[]}],   // the table, G.5
  "allowedGroups":["k9w:ops"],    // derived: the group subjects of the table
- "rbacStale":false,              // the access table changed after the manifest was applied on the cluster
+ "rbacStale":false,              // the access table changed after the manifest was applied on the cluster (always false in shared mode)
+ "mode":"shared",                // "impersonation" or "shared" (G.6); absent until the first reading
+ "ceiling":{...},                // shared mode only: what the kubeconfig can back (G.6)
+ "accessExceeds":["","the kubeconfig can only read in team-b"],   // shared mode only: per row of "access", why it exceeds the ceiling ("" = it does not)
  "rbacHash":"3f2a9c01d4e5b678",  // of the manifest the table gives now
  "createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z",
  // the monitor's last snapshot (G.4); absent until the first check, and never in /api/clusters
@@ -1639,7 +1644,9 @@ comes out**: no answer, no audit line and no log line carries a token, key, kube
  "version":"v1.34.0",
  "canImpersonate":true,          // SelfSubjectAccessReviews: impersonate the install user, its extra k9w.io/user and the groups
  "impersonatesAnyUser":false,    // true: the credentials may impersonate any user (system:kube-controller-manager is asked); a warning too
- "warnings":[],                  // e.g. cannot impersonate, no CA given, unverified connection
+ "warnings":[],                  // e.g. cannot impersonate, no CA given, unverified connection, the shared-identity audit note
+ "mode":"shared",                // how k9w would serve the cluster (G.6); absent when it could not be told
+ "ceiling":{...},                // shared mode only (G.6)
  "error":"..."}                  // only when ok is false; never contains a credential
 ```
 
@@ -1655,10 +1662,10 @@ cannot change the `id`.
 
 **Add and update test first.** Unless `force` is true, the connection must work (`ok`); otherwise
 `502 cluster_unreachable` with the test: `{"error":{"code":"cluster_unreachable","message":"..."},"test":TestResult}`.
-A cluster whose credentials cannot impersonate (`canImpersonate:false`) is saved, with the warning:
-its users get `403` from that cluster until the credentials are granted `impersonate`.
+A cluster whose credentials cannot impersonate (`canImpersonate:false`) is saved in shared-identity mode (G.6),
+and the test says so with the audit warning. Saving an access table above its ceiling is `400 access_above_ceiling`.
 
-Errors: `400 invalid_cluster` (the message names the field), `409 cluster_exists`, `404
+Errors: `400 invalid_cluster` (the message names the field), `400 access_above_ceiling` (G.6), `409 cluster_exists`, `404
 unknown_cluster`, `409 store_conflict`, `507 state_full` (the clusters Secret is at 1 MiB),
 `429 rate_limited` (below), `501 clusters_unavailable`
 (nowhere to store; the message says why, as `storeProblem` does), `503 unavailable`.
@@ -1782,6 +1789,40 @@ enforces it.
   `k9w cluster access <id> [--set FILE|-]` shows and replaces a table from a shell.
 - The primary cluster's table is stored in `clusters.json` too, as a sealed record (a changed file is refused: the
   primary then admits administrators only). Without a store (dev mode) it is derived from the `groups` allowlist.
+
+### G.6 Shared identity
+
+A remote cluster whose credentials may not impersonate is served in **shared-identity mode**: every user calls
+it as the kubeconfig's own identity, without `Impersonate-*` headers, and k9w enforces each user's role itself
+(the model and its limits: [security.md](security.md#shared-identity)). The cluster's Kubernetes audit log then
+shows only the kubeconfig's name; per-user attribution is k9w's audit log. The mode is read when a cluster is
+added, tested or updated, every 5 minutes by the monitor, and when the cluster refuses a write (`403`).
+
+```jsonc
+// Ceiling, in AdminCluster and TestResult when "mode" is "shared"
+{"known":true,                     // false: the reading failed; nobody has access until one succeeds
+ "checkedAt":"2026-01-01T00:00:00Z",
+ "error":"...",                    // why it is not known
+ "identity":"system:serviceaccount:k9w-system:low",   // the kubeconfig's user (SelfSubjectReview)
+ "wide":"viewer",                  // the most the kubeconfig backs on all namespaces: none, viewer, editor, admin, cluster-admin
+ "wideReason":"create pods",       // what it lacks for the next role
+ "listed":true,                    // false: it may not list namespaces; the kubeconfig context's namespace was used
+ "namespaces":[{"name":"team-a","max":"editor","reason":"get secrets"}],   // the readable namespaces and their ceiling
+ "hidden":1}                       // namespaces it cannot read at all; not offered
+```
+
+- **The effective right** of an account is the lower of its rows and the ceiling, per namespace. A row on all
+  namespaces above `wide` is cut down to `wide` plus what each namespace allows; `kube-system` and the
+  protected namespaces stay out of a `cluster-admin` row's reach. `custom` rows give nothing.
+- **Saving** (`POST`, `PUT`, `PUT .../access`, `k9w cluster access --set`) refuses a new or changed row above the
+  ceiling, whoever saves it: `400 {"error":{"code":"access_above_ceiling","message":"access: entry 2 (user bob,
+  editor in team-b): above what the kubeconfig can back: the kubeconfig can only read in team-b"}}`. Rows stored
+  before the ceiling dropped are kept and listed in `accessExceeds`.
+- **Namespaces.** `GET /api/namespaces` on such a cluster lists only the namespaces of the ceiling.
+- **Requests.** Anything the effective role does not allow is `403` from k9w (the cluster never sees it); a
+  websocket stream that is refused ends with the same reason. `GET /api/cani` answers from the same rules.
+- **RBAC manifest.** `GET .../rbac.yaml` gives comments only, plus, for rows above the ceiling, the bindings the
+  kubeconfig's subject would need. `rbacStale` is always `false`.
 
 ## Appendix H. Cluster diagnostic
 

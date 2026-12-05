@@ -7,6 +7,24 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Added: shared identity for kubeconfigs that cannot impersonate
+
+- **A remote cluster whose credentials may not impersonate now works.** k9w tells it apart
+  automatically (on add, test, edit, every 5 minutes and after a refused write) and serves it in
+  shared-identity mode: every user calls it as the kubeconfig, and k9w enforces each user's role
+  itself, in the client transport under every path (REST, writes, watches, logs, shells, port
+  forwards, the assistant's tools, the overview, `:can-i`). The cluster list, `k9w cluster list`
+  (new MODE column), the connection test, the picker and the access dialog say "shared identity"
+  and warn that the cluster's Kubernetes audit log shows only the kubeconfig's name.
+- **A ceiling per namespace.** What the kubeconfig can do is read with SelfSubjectRulesReview per
+  namespace and cluster-wide; a role can only be given where the kubeconfig has all it needs. The
+  access dialog greys out the others with the reason, and the API refuses them with
+  `400 access_above_ceiling`, for super-admins and cluster admins alike. Rows saved before the
+  ceiling dropped are kept, marked (`accessExceeds`) and capped. An unknown ceiling gives nobody
+  access. Namespaces the kubeconfig cannot read are hidden.
+- **The RBAC manifest** of such a cluster has no impersonation bindings; it says what the
+  kubeconfig would need for the rows above its ceiling.
+
 ### Changed: `k9w:super-admin` and per-cluster k9w cluster admins
 
 - **`k9w:admin` is renamed `k9w:super-admin`.** The upgrade migrates the name everywhere it is

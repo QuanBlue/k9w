@@ -1,7 +1,7 @@
 // The user guide (English only). content.test.ts checks its shape, links and tags.
 // `x` renders as a key or command, [[id]] as a link to that section. `need` (need.ts) hides a
 // section, block or row from a reader who lacks the role or whose server has the feature off.
-import { CLUSTER_COLUMNS, CLUSTER_TERMS } from "../glossary";
+import { CLUSTER_COLUMNS, CLUSTER_TERMS, USER_COLUMNS } from "../glossary";
 import type { Section } from "./content";
 
 export const en: Section[] = [
@@ -924,7 +924,9 @@ export const en: Section[] = [
               ["/", "Filter"],
             ],
           },
-          { text: "With the mouse: a user row has one `edit` button. It opens Edit user, with the account's groups, 2FA and status and these actions with their keys; a key works there too. A group row keeps `info`, `add member` and `delete`." },
+          { text: "With the mouse: a user row has one `edit` button. It opens Edit user, with the account's groups, 2FA and status and these actions as a menu: `j` `k` move, `Enter` runs, a key works there too. A group row keeps `info`, `add member` and `delete`." },
+          { h: "Columns" },
+          { glossary: USER_COLUMNS },
           { text: "A k9w cluster admin sees only the accounts with rights on its clusters, and changes only those whose every right is one it could give.", need: "!super-admin" },
           { h: "How to add a person" },
           {
@@ -976,13 +978,13 @@ export const en: Section[] = [
               ["y", "RBAC YAML to apply there", "super-admin"],
               ["Ctrl-d", "Delete (type the id)", "super-admin"],
               ["r", "Read again"],
-              ["i", "What the columns and terms mean"],
+              ["i", "What the columns and terms mean, on the page of the column under the mouse"],
               ["Enter", "Open the cluster"],
             ],
           },
-          { text: "With the mouse: a row has one `edit` button. It opens Edit cluster, with the name, server, mode, status, RBAC state and mark, and these actions with their keys; a key works there too. The notices above the table lead with the clusters they are about: a click on one moves the cursor to it." },
+          { text: "With the mouse: a row has one `edit` button. It opens Edit cluster, with the name, server, mode, status, RBAC state and mark, and these actions as a menu: `j` `k` move, `Enter` runs, a key works there too. The notices above the table lead with the clusters they are about: a click on one moves the cursor to it." },
           { h: "Columns" },
-          { table: CLUSTER_COLUMNS },
+          { glossary: CLUSTER_COLUMNS },
           { h: "Terms" },
           { table: CLUSTER_TERMS },
           { h: "How to add a cluster", need: "super-admin" },

@@ -251,6 +251,17 @@ export const uiShot = async (page, name) => {
   await page.screenshot({ path: `${process.env.E2E_UI_SHOTS ?? SHOTS}/${name}.png` });
 };
 
+/** The same UI screenshot in a dark and a light theme (name-k9s.png, name-k9w-light.png); the theme is put back. */
+export const themeShots = async (page, name, themes = ["k9s", "k9w-light"]) => {
+  const was = await page.evaluate(() => document.documentElement.dataset.theme ?? "");
+  for (const t of themes) {
+    await page.evaluate((th) => (document.documentElement.dataset.theme = th), t);
+    await page.waitForTimeout(150);
+    await page.screenshot({ path: `${process.env.E2E_UI_SHOTS ?? SHOTS}/${name}-${t}.png` });
+  }
+  await page.evaluate((th) => (th ? (document.documentElement.dataset.theme = th) : delete document.documentElement.dataset.theme), was);
+};
+
 /** A same-origin API call from the page, with the session's CSRF token. */
 export async function api(page, method, path, body) {
   return page.evaluate(

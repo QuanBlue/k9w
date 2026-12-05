@@ -37,11 +37,11 @@ import { ConfirmDialog } from "../components/Dialogs";
 import { PrimaryDialog, type PrimaryValues } from "../components/PrimaryDialog";
 import { LookDialog } from "../components/LookDialog";
 import { RbacDialog } from "../components/RbacDialog";
-import { CLUSTER_COLS, clusterBody, clusterRows, errorDetail, lookClass, modeClass, modeText, statusClass, statusLabel, testSummary, type ClusterForm, type Look } from "../clusters";
+import { CLUSTER_COLS, clusterBody, clusterRows, errorDetail, lookClass, modeClass, modeText, rbacClass, statusClass, statusLabel, testSummary, type ClusterForm, type Look } from "../clusters";
 import { ClusterMark } from "../components/ClusterMark";
 import { EditModal } from "../components/EditModal";
-import { GlossaryDialog } from "../components/GlossaryDialog";
-import { CLUSTER_COLUMNS, CLUSTER_TERMS } from "../glossary";
+import { columnUnderMouse, GlossaryDialog } from "../components/GlossaryDialog";
+import { CLUSTER_PAGES, pageOfColumn } from "../glossary";
 import { visible } from "../text/visible";
 import type { Action, Binding } from "../keys";
 import { DEFAULT_ROUTE } from "../router";
@@ -52,7 +52,7 @@ import { focusGrid, tableKeys, TableFrame } from "./TableView";
 
 const REFRESH_MS = 60_000;
 
-type Dlg = { k: "info" } | { k: "form"; cluster?: AdminCluster } | { k: "confirm"; id: string } | { k: "primary" } | { k: "access"; cluster: AdminCluster } | { k: "promoted"; links: PromotedLink[]; then?: () => void } | { k: "look"; cluster: AdminCluster };
+type Dlg = { k: "info"; page: number } | { k: "form"; cluster?: AdminCluster } | { k: "confirm"; id: string } | { k: "primary" } | { k: "access"; cluster: AdminCluster } | { k: "promoted"; links: PromotedLink[]; then?: () => void } | { k: "look"; cluster: AdminCluster };
 
 const PRIMARY_KEYS = ["kubeconfig", "context"] as const;
 
@@ -264,7 +264,8 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
         load(false);
         return;
       case "clusterInfo":
-        return setDlg({ k: "info" });
+        // On the page of the column under the mouse, else the overview.
+        return setDlg({ k: "info", page: Math.max(0, pageOfColumn(CLUSTER_PAGES, columnUnderMouse())) });
       case "clusterRbac":
         if (restricted()) return void env.flash("RBAC YAML: the manifest is for members of k9w:super-admin to apply", "warn");
         setRbac(cur()?.id ?? "");
@@ -489,6 +490,7 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
   const cellClass = (col: string, text: string, key: string): string | undefined => {
     if (col === "STATUS") return statusClass(text);
     if (col === "MODE") return modeClass(text);
+    if (col === "RBAC") return rbacClass(text);
     if (col === "MARK" && text !== "") return `cl-markc ${lookClass(list().find((x) => x.id === key)?.color)}`.trimEnd();
     return undefined;
   };
@@ -552,14 +554,7 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
       <Show when={dlg()} keyed>
         {(d) =>
           d.k === "info" ? (
-            <GlossaryDialog
-              title="Clusters: columns and terms"
-              parts={[
-                { h: "Columns", rows: CLUSTER_COLUMNS },
-                { h: "Terms", rows: CLUSTER_TERMS },
-              ]}
-              onClose={close}
-            />
+            <GlossaryDialog title="Clusters: columns and terms" pages={CLUSTER_PAGES} start={d.page} onClose={close} />
           ) : d.k === "primary" ? (
             <PrimaryDialog kubeconfig={setting("kubeconfig")} context={setting("context")} managed={st.readOnly()} restricted={restricted()} onSave={savePrimary} onCancel={close} />
           ) : d.k === "promoted" ? (
@@ -606,9 +601,9 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
                 head={[
                   ["Name", visible(c().displayName)],
                   ["Server", visible(c().server)],
-                  ["Mode", modeText(c())],
-                  ["Status", statusLabel(c().status)],
-                  ["RBAC", rbacCell(c())],
+                  ["Mode", <span class={modeClass(modeText(c()))}>{modeText(c())}</span>],
+                  ["Status", <span class={statusClass(c().status)}>{statusLabel(c().status)}</span>],
+                  ["RBAC", <span class={rbacClass(rbacCell(c()))}>{rbacCell(c())}</span>],
                   ["Mark", c().label || c().color ? <ClusterMark cluster={c()} /> : "none (m sets one)"],
                 ]}
                 items={clusterItems(id)}

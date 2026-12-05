@@ -146,7 +146,9 @@ describe("the role info dialog", () => {
     expect(textOf(root)).toContain("cluster-admin (k9w cluster admin)");
     expect(textOf(root)).toContain("Not the Kubernetes ClusterRole cluster-admin");
     key("3");
-    expect(textOf(root)).toContain("k9w cluster admin");
+    // Short heads, the full group name in the tooltip.
+    expect(textOf(root)).toContain("super-admincluster admineditorviewer");
+    expect(findAll(root, "th").map((t) => t.props.title)).toContain("k9w cluster admin");
     expect(textOf(root)).toContain("Backup: status, run, export, check or restore✓×××");
   });
 });

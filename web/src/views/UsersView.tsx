@@ -46,7 +46,7 @@ import { createTableModel } from "../table/model";
 import type { Col, Row } from "../ws/protocol";
 import { useEnv } from "./env";
 import { focusGrid, tableKeys, TableFrame } from "./TableView";
-import { hasSecondFactor, userStatus } from "./userStatus";
+import { hasSecondFactor, userStatus, userStatusClass } from "./userStatus";
 
 export { userStatus };
 
@@ -846,9 +846,24 @@ export function UsersView(): JSX.Element {
               <EditModal
                 title={`Edit user ${u().username}`}
                 head={[
-                  ["Groups", u().groups.length ? u().groups.join(", ") : "—"],
-                  ["2FA", hasSecondFactor(u()) ? `enrolled, recovery codes ${u().recoveryCodes}` : "not set up"],
-                  ["Status", userStatus(u()) + (waiting().has(u().username) ? ", sign-in wait" : "")],
+                  ["Groups", u().groups.length ? u().groups.join(", ") : <span class="cl-dim">—</span>],
+                  [
+                    "2FA",
+                    hasSecondFactor(u()) ? (
+                      <>
+                        <span class="cl-ok">enrolled</span>, recovery codes {u().recoveryCodes}
+                      </>
+                    ) : (
+                      <span class="cl-warnc">not set up</span>
+                    ),
+                  ],
+                  [
+                    "Status",
+                    <span class={userStatusClass(userStatus(u()))}>
+                      {userStatus(u())}
+                      {waiting().has(u().username) ? <span class="cl-warnc">, sign-in wait</span> : ""}
+                    </span>,
+                  ],
                 ]}
                 items={userItems(uid)}
                 note={u().locked ? `${u().username}: ${CLUSTER_ADMIN_ONLY}` : undefined}

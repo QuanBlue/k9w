@@ -8,6 +8,7 @@
 
 import { en } from "./en";
 import type { Need } from "./need";
+import type { GColumn } from "../glossary";
 
 /** Key or command (or name), what it does; the optional third element tags the row. */
 export type Row = [string, string, Need?];
@@ -22,6 +23,8 @@ type Body =
   | { list: string[] }
   /** Key or command, what it does. */
   | { keys: Row[] }
+  /** Columns of an admin table, each with one line and its values (glossary.ts). */
+  | { glossary: readonly GColumn[] }
   /** Name, meaning. */
   | { table: Row[] }
   /** One or two sentences. */

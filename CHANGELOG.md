@@ -24,6 +24,11 @@ change flags, chart values or the API.
   ssh session, a CI step, a supervisor): it read stdin to its end to refuse a piped password. It
   now reads it only when it is a regular file, or a pipe or socket with data within 200 ms; a
   terminal or a character device such as `/dev/null` is not read.
+- **A k9w cluster admin could add a row naming an administrator** (a viewer row for a super-admin,
+  say). It gave nothing new, but the users list already hides administrators from cluster admins.
+  A new or changed row that names a super-admin or a k9w cluster admin of any cluster is now
+  refused with `403 access_names_administrator`, shown in the access dialog. Such rows a
+  super-admin saved stay when a cluster admin saves the table with them unchanged.
 
 ### Fixed: `k9w cluster` and the install name
 

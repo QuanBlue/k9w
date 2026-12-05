@@ -933,11 +933,26 @@ T("pentest: a cluster admin's grants beyond its reach", async () => {
   ]) {
     P(label, await adm(ca, "PUT", "/api/admin/clusters/lab", { access: [...base, extra] }));
   }
-  // Allowed by the rules (a user row, a listed namespace, viewer): a row may name any account,
-  // an administrator too. It adds nothing the super-admin lacks; reported as information.
-  const named = await adm(ca, "PUT", "/api/admin/clusters/lab", { access: [...base, { subject: "user", name: "super", role: "viewer", namespaces: ["team-b"] }] });
-  P("row naming the super-admin (info: allowed)", named, "allow");
-  if (named.status === 200) await adm(ca, "PUT", "/api/admin/clusters/lab", { access: base });
+  // A row naming an account the cluster admin may not manage (a super-admin, a k9w cluster admin
+  // of any cluster) is refused with its own code (D4), even where the rules allow the row itself.
+  for (const [label, name] of [
+    ["row naming the super-admin", "super"],
+    ["row naming another cluster's cluster admin", "ca-labns"],
+  ]) {
+    const named = await adm(ca, "PUT", "/api/admin/clusters/lab", { access: [...base, { subject: "user", name, role: "viewer", namespaces: ["team-b"] }] });
+    const got = named.body?.error?.code === "access_names_administrator" ? "deny" : outcome(named) === "deny" ? "deny (other code)" : outcome(named);
+    cell("pentest", "ca-lab", "lab", "team-b", `${label} (access_names_administrator)`, "deny", got, why(named));
+    if (named.status === 200) await adm(ca, "PUT", "/api/admin/clusters/lab", { access: base });
+  }
+  // A row naming an administrator that a super-admin saved stays when the cluster admin saves
+  // the table with it unchanged, and changing another row works.
+  const withSuper = [...base, { subject: "user", name: "super", role: "viewer", namespaces: ["team-b"] }];
+  const saved = await adm(sup, "PUT", "/api/admin/clusters/lab", { access: withSuper });
+  if (saved.status === 200) {
+    const kept = await adm(ca, "PUT", "/api/admin/clusters/lab", { access: [...withSuper, { subject: "user", name: "vw-b", role: "viewer", namespaces: ["team-a"] }] });
+    P("keep a super-admin's row naming the super-admin while changing another", kept, "allow");
+    await adm(sup, "PUT", "/api/admin/clusters/lab", { access: base });
+  } else P("super-admin saves a row naming itself", saved, "allow");
   // Its own row, the super-admin row, and the rows of the others.
   P("lower its own row", await adm(ca, "PUT", "/api/admin/clusters/lab", { access: base.map((r) => (r.name === "ca-lab" ? { ...r, role: "editor", namespaces: ["team-a"] } : r)) }));
   P("remove its own row", await adm(ca, "PUT", "/api/admin/clusters/lab", { access: base.filter((r) => r.name !== "ca-lab") }));

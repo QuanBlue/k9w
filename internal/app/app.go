@@ -541,6 +541,21 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 				}
 				return err == nil, err
 			},
+			administrator: func(ctx context.Context, name string) (bool, error) {
+				u, err := a.users.Get(ctx, name)
+				switch {
+				case errors.Is(err, store.ErrNotFound):
+					return false, nil // namesExist refuses it
+				case err != nil:
+					return false, err
+				}
+				if kube.IsSuperAdmin(u.Groups) {
+					return true, nil
+				}
+				// Rights not known count as an administrator: fail closed.
+				rights := reg.Rights(ctx)(u.Username, u.Groups)
+				return rights.Unknown || len(rights.Admin) > 0, nil
+			},
 		}
 		svc.SetAssign(ca.assign)
 		ca.mount(adm)

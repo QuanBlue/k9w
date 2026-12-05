@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 
 	"github.com/QuanBlue/k9w/internal/kube"
 )
@@ -150,4 +151,29 @@ func (r *Registry) TopRole(username string, member []string) string {
 		}
 	}
 	return top
+}
+
+// ChangedRows are the rows of next that no row of prev equals (a new row, or
+// one whose role or namespaces changed), compared as they are stored (names
+// trimmed, namespaces sorted): a row a k9w cluster admin sends back unchanged
+// is not among them.
+func ChangedRows(prev, next []AccessEntry) []AccessEntry {
+	norm := func(e AccessEntry) AccessEntry {
+		e.Name = strings.TrimSpace(e.Name)
+		ns := make([]string, 0, len(e.Namespaces))
+		for _, n := range e.Namespaces {
+			ns = append(ns, strings.TrimSpace(n))
+		}
+		slices.Sort(ns)
+		e.Namespaces = slices.Compact(ns)
+		return e
+	}
+	var out []AccessEntry
+	for _, e := range next {
+		e = norm(e)
+		if !slices.ContainsFunc(prev, func(p AccessEntry) bool { return entryEqual(norm(p), e) }) {
+			out = append(out, e)
+		}
+	}
+	return out
 }

@@ -247,19 +247,37 @@ type opened struct {
 	lock *store.RestoreLock
 }
 
-func openUsers(usersFile string) (opened, error) {
-	var ub, kb, lb store.Backend
+// The Secret backends of the pod, as variables for the tests.
+var (
+	inClusterBackends      = store.InClusterBackends
+	inClusterSecretBackend = store.InClusterSecretBackend
+	// newCLIUserStore makes the signed store of the accounts.
+	newCLIUserStore = store.NewUserStoreWithKeys
+)
+
+// cliBackends opens the backends of the users, the keys and the sign-in
+// limits: files next to usersFile, or the Secrets of the pod's namespace. A
+// variable for the tests.
+var cliBackends = func(usersFile string) (ub, kb, lb store.Backend, err error) {
 	if usersFile != "" {
-		ub, kb = store.NewFileBackend(usersFile), store.NewFileBackend(store.DefaultKeysFile(usersFile))
-		lb = store.NewFileBackend(store.DefaultLoginsFile(usersFile))
-	} else {
-		var err error
-		if ub, kb, err = store.InClusterBackends(""); err != nil {
-			return opened{}, fmt.Errorf("not in a cluster (use --users-file for local use): %w", err)
-		}
-		if lb, err = store.InClusterSecretBackend("", store.LoginsSecretName); err != nil {
-			return opened{}, err
-		}
+		return store.NewFileBackend(usersFile), store.NewFileBackend(store.DefaultKeysFile(usersFile)),
+			store.NewFileBackend(store.DefaultLoginsFile(usersFile)), nil
+	}
+	uc, kc, err := inClusterBackends("")
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("not in a cluster (use --users-file for local use): %w", err)
+	}
+	lc, err := inClusterSecretBackend("", store.LoginsSecretName)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return uc, kc, lc, nil
+}
+
+func openUsers(usersFile string) (opened, error) {
+	ub, kb, lb, err := cliBackends(usersFile)
+	if err != nil {
+		return opened{}, err
 	}
 	// The records are signed with the integrity key, so the CLI needs the keys
 	// too; a record it wrote without a MAC would be refused by the server.
@@ -267,7 +285,7 @@ func openUsers(usersFile string) (opened, error) {
 	if err != nil {
 		return opened{}, fmt.Errorf("reading the keys: %w", err)
 	}
-	users, err := store.NewUserStoreWithKeys(ub, keys, func(name string) {
+	users, err := newCLIUserStore(ub, keys, func(name string) {
 		fmt.Fprintf(os.Stderr, "k9w user: the record of %q fails its integrity check (changed outside k9w)\n", name)
 	})
 	if err != nil {
@@ -341,7 +359,7 @@ func (c *cli) dispatch(a cliArgs) error {
 		if err != nil {
 			return err
 		}
-		h, err := HashPassword(pw, c.deps.PasswordParams)
+		h, err := hashPasswordFn(pw, c.deps.PasswordParams)
 		if err != nil {
 			return err
 		}
@@ -421,7 +439,7 @@ func (c *cli) add(a cliArgs) error {
 		if err != nil {
 			return err
 		}
-		if u.PasswordHash, err = HashPassword(pw, c.deps.PasswordParams); err != nil {
+		if u.PasswordHash, err = hashPasswordFn(pw, c.deps.PasswordParams); err != nil {
 			return err
 		}
 		u.MustChangePassword = a.temporary

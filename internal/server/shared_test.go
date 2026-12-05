@@ -306,8 +306,12 @@ func TestUnknownModeAnswers503(t *testing.T) {
 	if w := do("/ws?cluster=low", true); w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), `"cluster_checking"`) {
 		t.Fatalf("WebSocket: %d %s", w.Code, w.Body)
 	}
-	if seen := e.api.take(); len(seen) > 0 {
-		t.Fatalf("requests reached the cluster: %v", seen)
+	// The health checks of the cluster (its own credential) run beside; no user
+	// request may reach it (and openAPI fails the test on any impersonation).
+	for _, p := range e.api.take() {
+		if !strings.HasSuffix(p, "/readyz") && !strings.HasSuffix(p, "/version") && !strings.HasSuffix(p, "/nodes") && !strings.HasSuffix(p, "/namespaces/kube-system") {
+			t.Fatalf("a request reached the cluster: %s", p)
+		}
 	}
 	e.as("nobody")
 	if w := do("/api/object/_/v1/pods/team-a/p1?cluster=low", false); w.Code != http.StatusNotFound {

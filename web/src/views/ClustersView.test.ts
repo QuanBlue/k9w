@@ -1,0 +1,612 @@
+import { createSignal } from "solid-js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError, type AdminCluster, type ClusterTest, type SettingInfo, type SettingsState } from "../api";
+import type { Binding } from "../keys";
+import { createComponent, createNode, render, textOf } from "../test/renderer";
+import { ClustersView } from "./ClustersView";
+import { EnvCtx, type Env, type ViewHandle } from "./env";
+import type { SettingsStore } from "./settingsStore";
+
+const h = vi.hoisted(() => ({
+  listAdminClusters: vi.fn(),
+  addCluster: vi.fn(),
+  updateCluster: vi.fn(),
+  deleteCluster: vi.fn(),
+  testNewCluster: vi.fn(),
+  testStoredCluster: vi.fn(),
+  putClusterAccess: vi.fn(),
+  markRbacApplied: vi.fn(),
+  withStepUp: vi.fn((fn: () => Promise<unknown>) => fn()),
+  focusGrid: vi.fn(),
+  tableKeys: vi.fn((..._a: unknown[]) => false),
+  frameProps: null as any,
+  toolbarProps: null as any,
+  rowActionsProps: null as any,
+  clusterDlgProps: null as any,
+  primaryDlgProps: null as any,
+  accessDlgProps: null as any,
+  lookDlgProps: null as any,
+  promotedDlgProps: null as any,
+  confirmDlgProps: null as any,
+  rbacDlgProps: null as any,
+}));
+
+vi.mock("../api", async (orig) => ({
+  ...(await orig<typeof import("../api")>()),
+  listAdminClusters: (...a: unknown[]) => h.listAdminClusters(...a),
+  addCluster: (...a: unknown[]) => h.addCluster(...a),
+  updateCluster: (...a: unknown[]) => h.updateCluster(...a),
+  deleteCluster: (...a: unknown[]) => h.deleteCluster(...a),
+  testNewCluster: (...a: unknown[]) => h.testNewCluster(...a),
+  testStoredCluster: (...a: unknown[]) => h.testStoredCluster(...a),
+  putClusterAccess: (...a: unknown[]) => h.putClusterAccess(...a),
+  markRbacApplied: (...a: unknown[]) => h.markRbacApplied(...a),
+}));
+
+vi.mock("../auth/stepup", () => ({
+  withStepUp: (fn: () => Promise<unknown>) => h.withStepUp(fn),
+}));
+
+vi.mock("./TableView", () => ({
+  focusGrid: () => h.focusGrid(),
+  tableKeys: (...a: unknown[]) => h.tableKeys(...a),
+  TableFrame: (p: any) => {
+    h.frameProps = p;
+    void p.error;
+    return p.bar ?? null;
+  },
+}));
+
+vi.mock("../components/AdminBar", () => ({
+  ToolbarActions: (p: any) => {
+    h.toolbarProps = p;
+    return null;
+  },
+  RowActions: (p: any) => {
+    h.rowActionsProps = p;
+    return null;
+  },
+}));
+
+vi.mock("../components/ClusterDialog", () => ({
+  ClusterDialog: (p: any) => {
+    h.clusterDlgProps = p;
+    void p.cluster;
+    void p.restricted;
+    return null;
+  },
+}));
+
+vi.mock("../components/PrimaryDialog", () => ({
+  PrimaryDialog: (p: any) => {
+    h.primaryDlgProps = p;
+    void p.kubeconfig;
+    void p.context;
+    void p.managed;
+    void p.restricted;
+    return null;
+  },
+}));
+
+vi.mock("../components/AccessDialog", () => ({
+  AccessDialog: (p: any) => {
+    h.accessDlgProps = p;
+    void p.cluster;
+    void p.restricted;
+    return null;
+  },
+}));
+
+vi.mock("../components/LookDialog", () => ({
+  LookDialog: (p: any) => {
+    h.lookDlgProps = p;
+    void p.cluster;
+    return null;
+  },
+}));
+
+vi.mock("../components/AccountDialogs", () => ({
+  PromotedLinksDialog: (p: any) => {
+    h.promotedDlgProps = p;
+    void p.links;
+    return null;
+  },
+}));
+
+vi.mock("../components/Dialogs", () => ({
+  ConfirmDialog: (p: any) => {
+    h.confirmDlgProps = p;
+    void p.title;
+    void p.confirmLabel;
+    void p.danger;
+    void p.typeName;
+    return p.message ?? null;
+  },
+}));
+
+vi.mock("../components/RbacDialog", () => ({
+  RbacDialog: (p: any) => {
+    h.rbacDlgProps = p;
+    void p.cluster;
+    void p.stale;
+    void p.shared;
+    void p.onApplied;
+    void p.onFlash;
+    return null;
+  },
+}));
+
+function makeCluster(overrides: Partial<AdminCluster> = {}): AdminCluster {
+  return {
+    id: "prod",
+    displayName: "Production",
+    server: "https://prod.example.com:6443",
+    mode: "impersonation",
+    primary: false,
+    status: "ok",
+    version: "v1.30.0",
+    access: [],
+    rbacStale: false,
+    ...overrides,
+  };
+}
+
+function makeStore(opts: { state?: SettingsState | null; readOnly?: boolean } = {}) {
+  const [state, setState] = createSignal<SettingsState | null>(
+    opts.state === undefined
+      ? {
+          settings: [
+            { key: "kubeconfig", group: "network", kind: "string", value: "/old/kc", default: "", source: "web", confirm: false, help: "" },
+            { key: "context", group: "network", kind: "string", value: "old-ctx", default: "", source: "default", confirm: false, help: "" },
+          ],
+          restartedAt: "t1",
+          file: "/data/settings.json",
+          pending: null,
+        }
+      : opts.state,
+  );
+  const [error, setError] = createSignal<string | null>(null);
+  const edits = new Map<string, string | null>();
+  const requestSave = vi.fn();
+  const store = {
+    state,
+    error,
+    readOnly: () => opts.readOnly ?? false,
+    changes: () => [...edits.entries()].map(([key, value]) => ({ key, value })),
+    edit: vi.fn((s: SettingInfo, v: string | null) => edits.set(s.key, v)),
+    unedit: vi.fn((k: string) => edits.delete(k)),
+    requestSave,
+  } as unknown as SettingsStore;
+  return { store, setState, setError, edits, requestSave };
+}
+
+function setup(opts: { groups?: string[]; adminClusters?: string[]; mode?: string; store?: SettingsStore } = {}) {
+  let view: ViewHandle | null = null;
+  const flash = vi.fn();
+  const navigate = vi.fn();
+  const env = {
+    me: {
+      username: "admin",
+      groups: opts.groups ?? ["k9w:super-admin"],
+      adminClusters: opts.adminClusters,
+      mode: opts.mode ?? "local",
+      features: {},
+      csrfToken: "",
+    },
+    router: { navigate },
+    flash,
+    setView: (v: ViewHandle | null) => {
+      view = v;
+    },
+  } as unknown as Env;
+  const s = opts.store ? { store: opts.store, setState: vi.fn(), setError: vi.fn(), edits: new Map(), requestSave: vi.fn() } : makeStore();
+  const root = createNode("root");
+  const dispose = render(
+    () =>
+      createComponent(EnvCtx.Provider as any, {
+        value: env,
+        get children() {
+          return createComponent(ClustersView as any, { store: s.store });
+        },
+      }) as any,
+    root,
+  );
+  return { root, env, flash, navigate, storeWrap: s, view: () => view!, dispose };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  h.listAdminClusters.mockReset();
+  h.addCluster.mockReset();
+  h.updateCluster.mockReset();
+  h.deleteCluster.mockReset();
+  h.testNewCluster.mockReset();
+  h.testStoredCluster.mockReset();
+  h.putClusterAccess.mockReset();
+  h.markRbacApplied.mockReset();
+  h.withStepUp.mockImplementation((fn: () => Promise<unknown>) => fn());
+  h.focusGrid.mockReset();
+  h.tableKeys.mockReset().mockReturnValue(false);
+  h.frameProps = null;
+  h.toolbarProps = null;
+  h.rowActionsProps = null;
+  h.clusterDlgProps = null;
+  h.primaryDlgProps = null;
+  h.accessDlgProps = null;
+  h.lookDlgProps = null;
+  h.promotedDlgProps = null;
+  h.confirmDlgProps = null;
+  h.rbacDlgProps = null;
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+describe("ClustersView", () => {
+  it("loads clusters, renders banners/cellClass/rowActions/toolbar, handles periodic refresh, inflight coalescing, and non-admin state", async () => {
+    const primary = makeCluster({ id: "default", displayName: "Primary", primary: true, mode: "shared", lastError: "dial timeout" });
+    const remote = makeCluster({ id: "prod", rbacStale: true });
+
+    let resolveFirst!: (v: unknown) => void;
+    h.listAdminClusters
+      .mockImplementationOnce(() => new Promise((r) => (resolveFirst = r)))
+      .mockResolvedValue({ clusters: [primary, remote], writable: true });
+
+    const t = setup();
+    // While first load is inflight: background load is ignored, non-background sets reread=true
+    await vi.advanceTimersByTimeAsync(60_000);
+    t.view().act({ action: "clusterRefresh" } as Binding, {} as KeyboardEvent);
+    expect(h.listAdminClusters).toHaveBeenCalledTimes(1);
+
+    resolveFirst({ clusters: [primary, remote], writable: false, storeProblem: "read-only volume" });
+    await vi.advanceTimersByTimeAsync(10);
+    // reread triggered a second load
+    expect(h.listAdminClusters).toHaveBeenCalledTimes(2);
+    expect(textOf(t.root)).toContain("RBAC manifest out of date: prod");
+    expect(textOf(t.root)).toContain("Shared identity: default");
+    expect(textOf(t.root)).toContain("dial timeout");
+    expect(h.focusGrid).toHaveBeenCalled();
+
+    // cellClass covers STATUS, MODE, and other columns
+    expect(h.frameProps.cellClass("STATUS", "ok")).toBeTruthy();
+    expect(h.frameProps.cellClass("MODE", "shared identity")).toBeTruthy();
+    expect(h.frameProps.cellClass("NAME", "prod")).toBeUndefined();
+
+    // rowActions for primary, remote, and unknown uid
+    const rowRoot = createNode("ra");
+    const d1 = render(() => h.frameProps.rowActions("default"), rowRoot);
+    expect(h.rowActionsProps.items).toHaveLength(4);
+    h.rowActionsProps.items[3].onClick(); // test on primary
+    d1();
+    await vi.advanceTimersByTimeAsync(10);
+
+    const d2 = render(() => h.frameProps.rowActions("prod"), rowRoot);
+    expect(h.rowActionsProps.items).toHaveLength(5);
+    d2();
+
+    const d3 = render(() => h.frameProps.rowActions("missing"), rowRoot);
+    expect(h.rowActionsProps.items).toEqual([]);
+    d3();
+
+    // tableKeys short-circuit
+    h.tableKeys.mockReturnValueOnce(true);
+    t.view().act({ action: "clusterAdd" } as Binding, {} as KeyboardEvent);
+    expect(h.clusterDlgProps).toBeNull();
+
+    // Toolbar clicks & onActivate (open cluster)
+    h.toolbarProps.items[0].onClick();
+    expect(h.clusterDlgProps?.cluster).toBeUndefined();
+    h.clusterDlgProps.onCancel();
+    h.toolbarProps.items[1].onClick();
+    expect(h.accessDlgProps?.cluster.id).toBe("default");
+    h.accessDlgProps.onCancel();
+
+    h.frameProps.onActivate();
+    expect(t.navigate).toHaveBeenCalledWith(expect.objectContaining({ cluster: "default" }));
+
+    t.dispose();
+
+    // Non-admin user gets error banner, empty rowActions, and no clusters ctx
+    h.listAdminClusters.mockReset();
+    const tNon = setup({ groups: ["k9w:viewer"] });
+    expect(h.listAdminClusters).not.toHaveBeenCalled();
+    expect(h.frameProps.error).toContain("cluster administration is for members");
+    expect(tNon.view().ctxs).not.toContain("clusters");
+    const dNon = render(() => h.frameProps.rowActions("default"), rowRoot);
+    expect(h.rowActionsProps.items).toEqual([]);
+    dNon();
+    tNon.dispose();
+  });
+
+  it("handles primary cluster edit via settingsStore (loading, unchanged, save, error, cancel)", async () => {
+    const primary = makeCluster({ id: "default", primary: true });
+    h.listAdminClusters.mockResolvedValue({ clusters: [primary], writable: true });
+
+    // Store still loading
+    const loadingStore = makeStore({ state: null });
+    const t0 = setup({ store: loadingStore.store });
+    await vi.advanceTimersByTimeAsync(10);
+    t0.view().act({ action: "clusterEdit" } as Binding, {} as KeyboardEvent);
+    expect(t0.flash).toHaveBeenLastCalledWith("the settings are still loading", "warn");
+    t0.dispose();
+
+    // Loaded store: unchanged -> warn; changed + reset web setting -> requestSave + onAfter; store error -> flash & drop
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    t.view().act({ action: "clusterEdit" } as Binding, {} as KeyboardEvent);
+    expect(h.primaryDlgProps).toBeTruthy();
+
+    // Unchanged values
+    h.primaryDlgProps.onSave({ kubeconfig: "/old/kc", context: "old-ctx" });
+    expect(t.flash).toHaveBeenLastCalledWith("the connection is unchanged", "warn");
+
+    // Change kubeconfig to "" (source=web -> reset to null) and context to "new-ctx"
+    t.view().act({ action: "clusterEdit" } as Binding, {} as KeyboardEvent);
+    h.primaryDlgProps.onSave({ kubeconfig: "", context: "new-ctx" });
+    expect(t.storeWrap.requestSave).toHaveBeenCalledTimes(1);
+    const [onAfter, onCancel] = t.storeWrap.requestSave.mock.calls[0]!;
+    onAfter();
+    expect(h.listAdminClusters).toHaveBeenCalled();
+
+    // Trigger store error while primaryEdits is active
+    t.view().act({ action: "clusterEdit" } as Binding, {} as KeyboardEvent);
+    h.primaryDlgProps.onSave({ kubeconfig: "/new/kc", context: "old-ctx" });
+    t.storeWrap.setError("restart failed");
+    expect(t.flash).toHaveBeenLastCalledWith("restart failed", "err");
+
+    // Cancel callback drops edits cleanly even when called twice
+    onCancel();
+
+    // Missing setting keys in store are skipped gracefully
+    t.storeWrap.setState({ settings: [], restartedAt: "t1", file: "", pending: null });
+    t.view().act({ action: "clusterEdit" } as Binding, {} as KeyboardEvent);
+    h.primaryDlgProps.onSave({ kubeconfig: "/x", context: "y" });
+    expect(t.flash).toHaveBeenLastCalledWith("the connection is unchanged", "warn");
+
+    t.dispose();
+  });
+
+  it("handles add/edit/test/access/look/rbac/delete dialogs and all API error codes", async () => {
+    const primary = makeCluster({ id: "default", primary: true });
+    const remote = makeCluster({ id: "prod", rbacStale: true });
+    h.listAdminClusters.mockResolvedValue({ clusters: [primary, remote], writable: true });
+
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+
+    // Primary cannot be deleted (target() warns)
+    t.view().act({ action: "clusterDelete" } as Binding, {} as KeyboardEvent);
+    expect(t.flash).toHaveBeenLastCalledWith(expect.stringContaining("primary cluster"), "warn");
+
+    // Select remote "prod"
+    h.frameProps.m.selectKeyWhere((r: any) => r.uid === "prod");
+
+    // Test stored cluster: ok+impersonate (info), ok+warnings (warn), and all adminError branches
+    const okTest: ClusterTest = { ok: true, canImpersonate: true, mode: "impersonation", version: "v1.30", warnings: [] };
+    h.testStoredCluster.mockResolvedValueOnce(okTest);
+    t.view().act({ action: "clusterTest" } as Binding, {} as KeyboardEvent);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(t.flash).toHaveBeenLastCalledWith(expect.stringContaining("prod:"), "info");
+
+    h.testStoredCluster.mockResolvedValueOnce({ ...okTest, warnings: ["slow"] });
+    t.view().act({ action: "clusterTest" } as Binding, {} as KeyboardEvent);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(t.flash).toHaveBeenLastCalledWith(expect.stringContaining("(slow)"), "warn");
+
+    for (const err of [
+      new ApiError(401, "stepup_required", "step up"),
+      new ApiError(403, "admin_required", "admin only"),
+      new ApiError(503, "clusters_unavailable", "store offline"),
+      new ApiError(500, "internal", "boom"),
+      new Error("network down"),
+    ]) {
+      h.testStoredCluster.mockRejectedValueOnce(err);
+      t.view().act({ action: "clusterTest" } as Binding, {} as KeyboardEvent);
+      await vi.advanceTimersByTimeAsync(10);
+      expect(t.flash).toHaveBeenLastCalledWith(expect.stringContaining("test prod:"), "err");
+    }
+
+    // Add cluster form: onTest (new), onRbac, onSave errors (failedTest, invalid_cluster, cluster_exists, stepup_required, generic), and success
+    t.view().act({ action: "clusterAdd" } as Binding, {} as KeyboardEvent);
+    const form = {
+      id: "stage",
+      displayName: "Staging",
+      server: "https://stage.example.com",
+      auth: "token" as const,
+      token: "tok",
+      ca: "",
+      cert: "",
+      key: "",
+      kubeconfig: "",
+      context: "",
+      insecure: false,
+      label: "",
+      color: "",
+    };
+    h.testNewCluster.mockResolvedValueOnce(okTest);
+    await expect(h.clusterDlgProps.onTest(form)).resolves.toEqual(okTest);
+
+    // Open generic RBAC manifest from add dialog (cluster undefined -> "")
+    h.clusterDlgProps.onRbac();
+    expect(h.rbacDlgProps?.cluster).toBeUndefined();
+    expect(h.rbacDlgProps?.onApplied).toBeUndefined();
+    h.rbacDlgProps.onCancel();
+
+    const failTestErr = new ApiError(502, "cluster_unreachable", "502 test failed", undefined, { test: { ok: false, error: "refused" } });
+    h.addCluster.mockRejectedValueOnce(failTestErr);
+    expect(await h.clusterDlgProps.onSave(form, false)).toEqual(expect.objectContaining({ test: { ok: false, error: "refused" } }));
+
+    h.addCluster.mockRejectedValueOnce(new ApiError(400, "invalid_cluster", "bad url"));
+    expect(await h.clusterDlgProps.onSave(form, false)).toEqual({ text: "bad url" });
+
+    h.addCluster.mockRejectedValueOnce(new ApiError(409, "cluster_exists", "exists"));
+    expect(await h.clusterDlgProps.onSave(form, false)).toEqual({ field: "id", text: "a cluster with this id already exists" });
+
+    h.addCluster.mockRejectedValueOnce(new ApiError(401, "stepup_required", "stepup"));
+    expect(await h.clusterDlgProps.onSave(form, false)).toEqual({ text: "cancelled: saving needs a two-factor verification" });
+
+    h.addCluster.mockRejectedValueOnce(new Error("500 oops"));
+    expect(await h.clusterDlgProps.onSave(form, false)).toEqual({ text: "oops" });
+
+    h.addCluster.mockResolvedValueOnce({ cluster: makeCluster({ id: "stage" }) });
+    expect(await h.clusterDlgProps.onSave(form, true)).toBeNull();
+    expect(t.flash).toHaveBeenLastCalledWith("cluster stage added: :ctx stage opens it");
+
+    // Edit cluster form: onTest (stored), onSave success
+    t.view().act({ action: "clusterEdit" } as Binding, {} as KeyboardEvent);
+    h.testStoredCluster.mockResolvedValueOnce(okTest);
+    await expect(h.clusterDlgProps.onTest(form)).resolves.toEqual(okTest);
+    h.updateCluster.mockResolvedValueOnce({ cluster: remote });
+    expect(await h.clusterDlgProps.onSave(form, false)).toBeNull();
+    expect(t.flash).toHaveBeenLastCalledWith("cluster prod saved");
+
+    // Access dialog: stepup error, generic error, success (non-stale), success (stale + promoted links -> onClose opens RBAC)
+    t.view().act({ action: "clusterAccess" } as Binding, {} as KeyboardEvent);
+    h.putClusterAccess.mockRejectedValueOnce(new ApiError(401, "stepup_required", "stepup"));
+    expect(await h.accessDlgProps.onSave([])).toContain("two-factor verification");
+    h.putClusterAccess.mockRejectedValueOnce(new Error("500 bad"));
+    expect(await h.accessDlgProps.onSave([])).toBe("bad");
+
+    h.putClusterAccess.mockResolvedValueOnce({ cluster: { ...remote, rbacStale: false } });
+    expect(await h.accessDlgProps.onSave([])).toBeNull();
+    expect(t.flash).toHaveBeenLastCalledWith("access to prod saved");
+
+    // Calling onAccessSave when dlg is no longer "access" returns null
+    expect(await h.accessDlgProps.onSave([])).toBeNull();
+
+    t.view().act({ action: "clusterAccess" } as Binding, {} as KeyboardEvent);
+    h.putClusterAccess.mockResolvedValueOnce({
+      cluster: { ...remote, rbacStale: true },
+      promoted: [{ username: "bob", link: "https://k9w/setup/1", expiresAt: "2026-12-06T00:00:00Z" }],
+    });
+    expect(await h.accessDlgProps.onSave([])).toBeNull();
+    expect(h.promotedDlgProps?.links).toHaveLength(1);
+    h.promotedDlgProps.onClose();
+    expect(h.rbacDlgProps?.cluster).toBe("prod");
+
+    // RBAC dialog onApplied: success and failure
+    h.markRbacApplied.mockResolvedValueOnce({});
+    expect(await h.rbacDlgProps.onApplied()).toBe(true);
+    expect(t.flash).toHaveBeenLastCalledWith("prod: the RBAC manifest is recorded as applied");
+
+    h.markRbacApplied.mockRejectedValueOnce(new Error("denied"));
+    expect(await h.rbacDlgProps.onApplied()).toBe(false);
+    expect(t.flash).toHaveBeenLastCalledWith(expect.stringContaining("mark applied:"), "err");
+    h.rbacDlgProps.onCancel();
+
+    // clusterRbac action directly
+    t.view().act({ action: "clusterRbac" } as Binding, {} as KeyboardEvent);
+    expect(h.rbacDlgProps?.cluster).toBe("prod");
+    h.rbacDlgProps.onCancel();
+
+    // Look dialog: stepup error, generic error, success, and stale call
+    t.view().act({ action: "clusterLook" } as Binding, {} as KeyboardEvent);
+    h.updateCluster.mockRejectedValueOnce(new ApiError(401, "stepup_required", "stepup"));
+    expect(await h.lookDlgProps.onSave({ label: "PROD", color: "red" })).toContain("two-factor verification");
+    h.updateCluster.mockRejectedValueOnce(new Error("500 fail"));
+    expect(await h.lookDlgProps.onSave({ label: "PROD", color: "red" })).toBe("fail");
+    h.updateCluster.mockResolvedValueOnce({ cluster: remote });
+    expect(await h.lookDlgProps.onSave({ label: "PROD", color: "red" })).toBeNull();
+    expect(t.flash).toHaveBeenLastCalledWith(expect.stringContaining("header label of prod saved"));
+    expect(await h.lookDlgProps.onSave({ label: "PROD", color: "red" })).toBeNull();
+
+    // Delete dialog: cancel, confirm success, confirm error
+    t.view().act({ action: "clusterDelete" } as Binding, {} as KeyboardEvent);
+    expect(h.confirmDlgProps?.typeName).toBe("prod");
+    h.confirmDlgProps.onCancel();
+
+    h.deleteCluster.mockResolvedValueOnce({});
+    t.view().act({ action: "clusterDelete" } as Binding, {} as KeyboardEvent);
+    h.confirmDlgProps.onConfirm();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(t.flash).toHaveBeenLastCalledWith("cluster prod deleted");
+
+    h.deleteCluster.mockRejectedValueOnce(new Error("cannot delete"));
+    t.view().act({ action: "clusterDelete" } as Binding, {} as KeyboardEvent);
+    h.confirmDlgProps.onConfirm();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(t.flash).toHaveBeenLastCalledWith(expect.stringContaining("delete:"), "err");
+
+    t.dispose();
+  });
+
+  it("handles restricted cluster-admin, read-only store, empty list, load errors, and stale unmount", async () => {
+    const primary = makeCluster({ id: "default", primary: true });
+    const remote = makeCluster({ id: "prod" });
+    h.listAdminClusters.mockResolvedValue({ clusters: [primary, remote], writable: true });
+
+    // Restricted cluster admin (not super-admin, but has adminClusters)
+    const tr = setup({ groups: ["k9w:viewer"], adminClusters: ["prod"] });
+    await vi.advanceTimersByTimeAsync(10);
+
+    tr.view().act({ action: "clusterAdd" } as Binding, {} as KeyboardEvent);
+    expect(tr.flash).toHaveBeenLastCalledWith(expect.stringContaining("add cluster:"), "warn");
+    tr.view().act({ action: "clusterEdit" } as Binding, {} as KeyboardEvent);
+    expect(tr.flash).toHaveBeenLastCalledWith(expect.stringContaining("Press m for the label and colour"), "warn");
+    tr.view().act({ action: "clusterRbac" } as Binding, {} as KeyboardEvent);
+    expect(tr.flash).toHaveBeenLastCalledWith(expect.stringContaining("RBAC YAML:"), "warn");
+
+    // Select remote prod: delete is forbidden for restricted admin; edit sends only displayName/label/color
+    h.frameProps.m.selectKeyWhere((r: any) => r.uid === "prod");
+    tr.view().act({ action: "clusterDelete" } as Binding, {} as KeyboardEvent);
+    expect(tr.flash).toHaveBeenLastCalledWith(expect.stringContaining("delete cluster: prod:"), "warn");
+
+    tr.view().act({ action: "clusterEdit" } as Binding, {} as KeyboardEvent);
+    h.updateCluster.mockResolvedValueOnce({ cluster: remote });
+    await h.clusterDlgProps.onSave({
+      id: "prod",
+      displayName: "  New Prod  ",
+      server: "https://ignored",
+      auth: "token",
+      token: "",
+      ca: "",
+      cert: "",
+      key: "",
+      kubeconfig: "",
+      context: "",
+      insecure: false,
+      label: "PROD",
+      color: "red",
+    }, false);
+    expect(h.updateCluster).toHaveBeenCalledWith("prod", { displayName: "New Prod", label: "PROD", color: "red" });
+    tr.dispose();
+
+    // Read-only store (writable: false without storeProblem -> default message)
+    h.listAdminClusters.mockResolvedValueOnce({ clusters: [remote], writable: false });
+    const tro = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(textOf(tro.root)).toContain("the clusters cannot be saved here");
+    tro.view().act({ action: "clusterAdd" } as Binding, {} as KeyboardEvent);
+    expect(tro.flash).toHaveBeenLastCalledWith(expect.stringContaining("the clusters cannot be saved here"), "err");
+    tro.dispose();
+
+    // Load error on first load + empty list actions
+    h.listAdminClusters.mockRejectedValueOnce(new Error("server down"));
+    const te = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.frameProps.error).toContain("cannot read the clusters: server down");
+    for (const a of ["clusterEdit", "clusterAccess", "clusterLook", "clusterTest", "clusterDelete", "select"]) {
+      te.view().act({ action: a } as Binding, {} as KeyboardEvent);
+    }
+    te.view().act({ action: "clusterRbac" } as Binding, {} as KeyboardEvent);
+    expect(h.rbacDlgProps?.cluster).toBeUndefined();
+    te.dispose();
+
+    // Stale resolve and reject after cleanup
+    let resLate!: (v: unknown) => void;
+    h.listAdminClusters.mockImplementationOnce(() => new Promise((r) => (resLate = r)));
+    const ts1 = setup();
+    ts1.dispose();
+    resLate({ clusters: [remote], writable: true });
+    await vi.advanceTimersByTimeAsync(10);
+
+    let rejLate!: (e: unknown) => void;
+    h.listAdminClusters.mockImplementationOnce(() => new Promise((_, rej) => (rejLate = rej)));
+    const ts2 = setup();
+    ts2.dispose();
+    rejLate(new Error("late"));
+    await vi.advanceTimersByTimeAsync(10);
+  });
+});

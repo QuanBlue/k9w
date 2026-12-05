@@ -259,5 +259,20 @@ describe("logs of all containers", () => {
     r.sync("/ns/default/pods/p1/yaml", "", { k9w: 1, stack: ["/invalid-path"], child: false });
     expect(r.back()).toBe(true);
     expect(r.route()).toEqual(DEFAULT_ROUTE);
+
+    // parseRoute rejects container name > 63 chars
+    expect(parseRoute("/ns/default/pods/p1/logs", `?c=${"a".repeat(64)}`)).toBeNull();
+
+    // setGuard: disposing an overwritten guard does not clear the newer guard;
+    // sync with guard allows same route and allows when guard returns true
+    const g1 = () => false;
+    const g2 = () => true;
+    const off1 = r.setGuard(g1);
+    const off2 = r.setGuard(g2);
+    off1(); // g1 is no longer active -> leaves g2 intact
+    r.sync("/ns/_/overview", "", null); // same route -> guard not blocking
+    r.sync("/ns/default/pods", "", null); // different route, g2 returns true -> moves
+    expect(r.route()).toEqual({ ns: "default", resource: "pods" });
+    off2();
   });
 });

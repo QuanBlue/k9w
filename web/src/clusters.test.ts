@@ -220,4 +220,33 @@ describe("the label and colour in the add / edit form", () => {
   it("the picker's filter finds a label", () => {
     expect(matchClusters([primary, { ...prod, label: "zq" }], "zq").map((c) => c.id)).toEqual(["prod"]);
   });
+
+  it("ceilingText and testSummary cover shared mode and all ceiling variants", async () => {
+    const { ceilingText, testSummary } = await import("./clusters");
+    expect(ceilingText(undefined)).toContain("not known");
+    expect(ceilingText({ known: false, wide: "none", namespaces: [], hidden: 0 })).toContain("nobody has access");
+    expect(ceilingText({ known: false, error: "403", wide: "none", namespaces: [], hidden: 0 })).toContain("(403)");
+    expect(ceilingText({ known: true, wide: "none", namespaces: [], hidden: 0 })).toBe("no role can be given");
+    expect(
+      ceilingText({
+        known: true,
+        wide: "viewer",
+        namespaces: [
+          { name: "team-a", max: "editor" },
+          { name: "team-b", max: "viewer" },
+          { name: "team-c", max: "admin" },
+        ],
+        hidden: 1,
+      }),
+    ).toBe("up to viewer on all namespaces, admin in team-c, editor in team-a; 1 namespace hidden");
+    expect(ceilingText({ known: true, wide: "none", namespaces: [{ name: "a", max: "viewer" }], hidden: 2 })).toBe(
+      "up to viewer in a; 2 namespaces hidden",
+    );
+    expect(testSummary({ ok: true, mode: "shared", version: "v1.30", ceiling: { known: true, wide: "admin", namespaces: [], hidden: 0 } })).toContain(
+      "ok v1.30",
+    );
+    expect(testSummary({ ok: true, mode: "shared", ceiling: { known: true, wide: "none", namespaces: [], hidden: 0 } })).toContain(
+      "no role can be given",
+    );
+  });
 });

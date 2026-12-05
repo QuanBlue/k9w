@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { at, NOW, REPORT } from "./test/overview";
 import { age, blocksOf, cpuText, filterRows, healthText, memText, objectDescribe, objectList, selectable, stepBlock } from "./overview";
 
@@ -72,5 +72,18 @@ describe("where a row leads", () => {
     expect(objectDescribe({ kind: "Deployment", namespace: "shop", name: "web" }, reg)).toEqual({ ns: "shop", resource: "deployments", name: "web", view: "describe" });
     expect(objectList({ kind: "Widget", namespace: "shop", name: "x" }, reg)).toBeNull();
     expect(objectList({ kind: "Pod", name: "no-namespace" }, reg)).toBeNull();
+  });
+
+  it("getOverview fetches /api/overview and stepBlock returns from when all blocks are hidden", async () => {
+    const { getOverview, stepBlock, BLOCKS } = await import("./overview");
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ nodes: [], work: [], changes: [], notes: [] }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const rep = await getOverview();
+    expect(rep.nodes).toEqual([]);
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/api/overview"), expect.objectContaining({ headers: expect.objectContaining({ "X-K9w-Background": "1" }) }));
+    vi.unstubAllGlobals();
+
+    expect(stepBlock(2, 1, BLOCKS.map(() => true))).toBe(2);
+    expect(objectList({ kind: "Pod", namespace: "shop", name: "p1" }, { byGroupResource: () => undefined })).toBeNull();
   });
 });

@@ -238,3 +238,89 @@ describe("logoState", () => {
     expect(logoState(undefined, null)).toBe("");
   });
 });
+
+describe("createDiag", () => {
+  it("polls on scope/cluster change, handles visibility, errors, 403 namespace_protected, and stale responses", async () => {
+    const { createRoot, createSignal } = await import("solid-js");
+    const { vi } = await import("vitest");
+    const { createDiag, POLL_MS } = await import("./diag");
+
+    vi.useFakeTimers();
+    let visState: "visible" | "hidden" = "visible";
+    const visListeners = new Set<() => void>();
+    vi.stubGlobal("document", {
+      get visibilityState() {
+        return visState;
+      },
+      addEventListener: (t: string, f: () => void) => t === "visibilitychange" && visListeners.add(f),
+      removeEventListener: (t: string, f: () => void) => t === "visibilitychange" && visListeners.delete(f),
+    });
+
+    let mode: "ok" | "403" | "500" | "hold" = "ok";
+    let releaseHold!: () => void;
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      urls.push(String(url));
+      if (mode === "hold") await new Promise<void>((r) => (releaseHold = r));
+      if (mode === "403") return new Response(JSON.stringify({ error: { code: "namespace_protected", message: "protected" } }), { status: 403 });
+      if (mode === "500") return new Response(JSON.stringify({ error: { code: "err", message: "boom" } }), { status: 500 });
+      return new Response(JSON.stringify({ summary: { severity: "ok", items: 0 }, items: [] }), { status: 200 });
+    });
+
+    const [scope, setScope] = createSignal("");
+    const [cluster, setCluster] = createSignal<string | undefined>("default");
+    let store!: ReturnType<typeof createDiag>;
+    const dispose = createRoot((d) => {
+      store = createDiag(scope, cluster);
+      return d;
+    });
+
+    // Initial debounced read (250ms)
+    await vi.advanceTimersByTimeAsync(250);
+    expect(urls[0]).toContain("/api/diag");
+    expect(store.report()?.summary.severity).toBe("ok");
+    expect(store.failed()).toBe(false);
+
+    // Next poll while hidden reschedules without fetching; then visible fetches
+    visState = "hidden";
+    const beforePoll = urls.length;
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    expect(urls.length).toBe(beforePoll);
+
+    visState = "visible";
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    expect(urls.length).toBe(beforePoll + 1);
+
+    // visibilitychange after > POLL_MS/2 triggers a read
+    await vi.advanceTimersByTimeAsync(POLL_MS / 2 + 100);
+    visListeners.forEach((f) => f());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(urls.length).toBeGreaterThan(beforePoll + 1);
+
+    // Scope change with ns query param + 500 error sets failed(true) but keeps report
+    mode = "500";
+    setScope("prod");
+    await vi.advanceTimersByTimeAsync(250);
+    expect(urls.at(-1)).toContain("?ns=prod");
+    expect(store.failed()).toBe(true);
+    expect(store.report()).not.toBeNull();
+
+    // 403 namespace_protected clears report
+    mode = "403";
+    setCluster("other");
+    await vi.advanceTimersByTimeAsync(250);
+    expect(store.report()).toBeNull();
+    expect(store.failed()).toBe(true);
+
+    // Stale response dropped when disposed mid-flight
+    mode = "hold";
+    store.refresh();
+    await vi.advanceTimersByTimeAsync(0);
+    dispose();
+    releaseHold();
+    await vi.advanceTimersByTimeAsync(0);
+
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+});

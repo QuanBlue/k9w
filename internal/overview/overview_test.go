@@ -342,3 +342,221 @@ func TestComputeForbiddenPartial(t *testing.T) {
 		t.Errorf("%d %v", len(rep.Namespaces), rep.Notes)
 	}
 }
+
+func TestRulesEdgeCases(t *testing.T) {
+	old := ts(time.Hour)
+	// Failed pod with empty reason uses ReasonFailed and lastFinish across State and LastState.
+	failedPod := pod(t, `{"metadata":{"name":"f1","namespace":"n","creationTimestamp":"`+old+`"},"status":{"phase":"Failed","containerStatuses":[{"name":"c1","state":{"terminated":{"finishedAt":"`+ts(10*time.Minute)+`"}},"lastState":{"terminated":{"finishedAt":"`+ts(5*time.Minute)+`"}}}]}}`)
+	if it := classifyPod(failedPod, now); it == nil || it.Reason != ReasonFailed || !it.Since.Equal(now.Add(-5*time.Minute)) {
+		t.Fatalf("failed pod: %+v", it)
+	}
+
+	// Pending pod with no PodScheduled=False falls back to waiting container reason.
+	pendingWaiting := pod(t, `{"metadata":{"name":"p1","namespace":"n","creationTimestamp":"`+ts(10*time.Minute)+`"},"status":{"phase":"Pending","containerStatuses":[{"name":"c","state":{"waiting":{"reason":"ContainerCreating"}}}]}}`)
+	if it := classifyPod(pendingWaiting, now); it == nil || it.Reason != ReasonPending || !strings.Contains(it.Message, "container c: ContainerCreating") {
+		t.Fatalf("pending waiting: %+v", it)
+	}
+
+	// Workload being deleted is ignored; paused workload appends "(rollout paused)".
+	delW := workload(t, "Deployment", `{"metadata":{"name":"del","namespace":"n","deletionTimestamp":"`+ts(time.Minute)+`"},"spec":{"replicas":2},"status":{"readyReplicas":0}}`)
+	if it := classifyWorkload(delW, now); it != nil {
+		t.Fatalf("deleting workload: %+v", it)
+	}
+	pausedW := workload(t, "Deployment", `{"metadata":{"name":"p","namespace":"n"},"spec":{"replicas":2,"paused":true},"status":{"readyReplicas":1}}`)
+	if it := classifyWorkload(pausedW, now); it == nil || !strings.Contains(it.Message, "(rollout paused)") {
+		t.Fatalf("paused workload: %+v", it)
+	}
+
+	// changes truncates at MaxChanges.
+	var manyW []workloadJSON
+	for i := 0; i < MaxChanges+3; i++ {
+		manyW = append(manyW, workload(t, "Deployment", fmt.Sprintf(`{"metadata":{"name":"d-%02d","namespace":"n","creationTimestamp":%q,"managedFields":[{"manager":"helm","operation":"Update","time":%q,"fieldsV1":{"f:spec":{"f:replicas":{}}}}]},"spec":{"replicas":1}}`, i, ts(48*time.Hour), ts(time.Duration(i+1)*time.Minute))))
+	}
+	if ch := changes(manyW, now); len(ch) != MaxChanges {
+		t.Fatalf("changes len = %d, want %d", len(ch), MaxChanges)
+	}
+
+	// PVC not pending / too recent returns nil.
+	var boundPVC pvcJSON
+	_ = json.Unmarshal([]byte(`{"metadata":{"name":"ok","namespace":"n","creationTimestamp":"`+ts(time.Hour)+`"},"status":{"phase":"Bound"}}`), &boundPVC)
+	if it := classifyPVC(boundPVC, now, nil); it != nil {
+		t.Fatalf("bound pvc: %+v", it)
+	}
+
+	// Job with message and zero LastTransitionTime falls back to creationTimestamp; healthy job returns nil.
+	var failJob jobJSON
+	_ = json.Unmarshal([]byte(`{"metadata":{"name":"j1","namespace":"n","creationTimestamp":"`+ts(30*time.Minute)+`"},"status":{"conditions":[{"type":"Failed","status":"True","reason":"DeadlineExceeded","message":"too slow"}]}}`), &failJob)
+	if it := classifyJob(failJob); it == nil || !strings.Contains(it.Message, "(too slow)") || !it.Since.Equal(now.Add(-30*time.Minute)) {
+		t.Fatalf("failed job: %+v", it)
+	}
+	var okJob jobJSON
+	_ = json.Unmarshal([]byte(`{"metadata":{"name":"j2","namespace":"n"},"status":{"conditions":[{"type":"Complete","status":"True"}]}}`), &okJob)
+	if it := classifyJob(okJob); it != nil {
+		t.Fatalf("complete job: %+v", it)
+	}
+
+	// Node with no Ready condition, and node with Ready=False + LastTransitionTime + spec managedField for cordon.
+	var noCondNode nodeJSON
+	_ = json.Unmarshal([]byte(`{"metadata":{"name":"n-nocond","creationTimestamp":"`+ts(time.Hour)+`"}}`), &noCondNode)
+	if its := classifyNode(noCondNode); len(its) != 1 || its[0].Message != "has no Ready condition" {
+		t.Fatalf("no cond node: %+v", its)
+	}
+	var cordonedNode nodeJSON
+	_ = json.Unmarshal([]byte(`{"metadata":{"name":"n2","creationTimestamp":"`+ts(2*time.Hour)+`","managedFields":[{"manager":"kubectl","time":"`+ts(15*time.Minute)+`","fieldsV1":{"f:spec":{"f:unschedulable":{}}}}]},"spec":{"unschedulable":true},"status":{"conditions":[{"type":"Ready","status":"False","reason":"KubeletNotReady","lastTransitionTime":"`+ts(20*time.Minute)+`"}]}}`), &cordonedNode)
+	its := classifyNode(cordonedNode)
+	if len(its) != 2 || !its[0].Since.Equal(now.Add(-20*time.Minute)) || !its[1].Since.Equal(now.Add(-15*time.Minute)) {
+		t.Fatalf("cordoned node: %+v", its)
+	}
+
+	// summariseNodes with unknown node in usage map -> "no node reports its usage", plus metricsNote(nil) and 403.
+	if cl := summariseNodes([]nodeJSON{noCondNode}, map[string]kube.Usage{"other": {CPU: 10, Mem: 10}}, nil); cl.MetricsNote != "no node reports its usage" {
+		t.Fatalf("no usage alloc: %+v", cl)
+	}
+	if got := metricsNote(nil); got != "metrics-server is not available" {
+		t.Fatalf("metricsNote(nil) = %q", got)
+	}
+	if got := metricsNote(&kube.StatusError{Code: http.StatusForbidden}); got != "you may not read the node metrics" {
+		t.Fatalf("metricsNote(403) = %q", got)
+	}
+
+	// groupEvents: Normal skipped, EventTime fallback, Series LastObservedTime + Count, tie-break by reason, truncation at MaxGroups.
+	var evs []eventJSON
+	addEv := func(js string) {
+		var e eventJSON
+		if err := json.Unmarshal([]byte(js), &e); err != nil {
+			t.Fatal(err)
+		}
+		evs = append(evs, e)
+	}
+	addEv(`{"metadata":{"namespace":"n"},"type":"Normal","reason":"Pulled","lastTimestamp":"` + ts(time.Minute) + `"}`)
+	addEv(`{"metadata":{"namespace":"n","creationTimestamp":"` + ts(10*time.Minute) + `"},"type":"Warning","reason":"SeriesEv","eventTime":"` + ts(5*time.Minute) + `","count":1,"series":{"count":7,"lastObservedTime":"` + ts(time.Minute) + `"}}`)
+	for i := 0; i < MaxGroups+2; i++ {
+		addEv(fmt.Sprintf(`{"metadata":{"namespace":"n","creationTimestamp":%q},"type":"Warning","reason":"R%02d","count":2}`, ts(2*time.Minute), i))
+	}
+	grouped := groupEvents(evs, now)
+	if len(grouped) != MaxGroups || grouped[0].Reason != "SeriesEv" || grouped[0].Occurrences != 7 || !grouped[0].Newest.Equal(now.Add(-time.Minute)) {
+		t.Fatalf("grouped: %+v", grouped)
+	}
+	if grouped[1].Reason != "R00" || grouped[2].Reason != "R01" {
+		t.Fatalf("tie-break order: %+v %+v", grouped[1], grouped[2])
+	}
+
+	// shortAge branches and capText truncation.
+	if shortAge(-time.Second) != "0s" || shortAge(30*time.Second) != "30s" || shortAge(72*time.Hour) != "3d" {
+		t.Fatalf("shortAge: %q %q %q", shortAge(-time.Second), shortAge(30*time.Second), shortAge(72*time.Hour))
+	}
+	long := strings.Repeat("a", maxText+20)
+	if got := capText(long); !strings.HasSuffix(got, "…") || len([]rune(got)) > maxText+1 {
+		t.Fatalf("capText len=%d got=%q", len(got), got)
+	}
+
+	// sortItems: kind tie-breaker and MaxItems truncation.
+	var manyItems []Item
+	manyItems = append(manyItems, Item{Severity: SevCrit, Kind: "Pod", Name: "b", Since: now})
+	manyItems = append(manyItems, Item{Severity: SevCrit, Kind: "Deployment", Name: "a", Since: now})
+	for i := 0; i < MaxItems; i++ {
+		manyItems = append(manyItems, Item{Severity: SevWarn, Kind: "Pod", Name: fmt.Sprintf("p-%03d", i), Since: now.Add(-time.Minute)})
+	}
+	sorted, trunc := sortItems(manyItems)
+	if !trunc || len(sorted) != MaxItems || sorted[0].Kind != "Deployment" || sorted[1].Kind != "Pod" {
+		t.Fatalf("sortItems: trunc=%v len=%d first=%+v second=%+v", trunc, len(sorted), sorted[0], sorted[1])
+	}
+}
+
+type pagedReader struct {
+	fakeReader
+	fail      map[string]error
+	podUseErr error
+	listPages map[string]func(cont string) (*kube.RawList, error)
+}
+
+func (p *pagedReader) ListPage(ctx context.Context, gvr kube.GVR, ns string, sel kube.Selectors, limit int, cont string) (*kube.RawList, error) {
+	if fn := p.listPages[gvr.Resource]; fn != nil {
+		return fn(cont)
+	}
+	if err := p.fail[gvr.Resource]; err != nil {
+		return nil, err
+	}
+	return p.fakeReader.ListPage(ctx, gvr, ns, sel, limit, cont)
+}
+
+func (p *pagedReader) PodMetrics(ctx context.Context, ns string, sel kube.Selectors) (map[string]kube.Usage, error) {
+	if p.podUseErr != nil {
+		return nil, p.podUseErr
+	}
+	return p.fakeReader.PodMetrics(ctx, ns, sel)
+}
+
+func TestComputeEdgeCases(t *testing.T) {
+	// 1. PVCs, Jobs, StorageClasses (WaitForFirstConsumer), hidden podUse key, default Now, and MaxRows truncation.
+	f := fixture()
+	f.objs["storageclasses"] = []string{`{"metadata":{"name":"wfc"},"volumeBindingMode":"WaitForFirstConsumer"}`}
+	f.objs["persistentvolumeclaims"] = []string{
+		`{"metadata":{"name":"stuck","namespace":"team-a","creationTimestamp":"` + ts(10*time.Minute) + `"},"spec":{"storageClassName":"std"},"status":{"phase":"Pending"}}`,
+		`{"metadata":{"name":"waiting","namespace":"team-a","creationTimestamp":"` + ts(10*time.Minute) + `"},"spec":{"storageClassName":"wfc"},"status":{"phase":"Pending"}}`,
+	}
+	f.objs["jobs"] = []string{
+		`{"metadata":{"name":"nightly","namespace":"team-a","creationTimestamp":"` + ts(20*time.Minute) + `"},"status":{"conditions":[{"type":"Failed","status":"True","reason":"BackoffLimitExceeded"}]}}`,
+	}
+	f.podUse["hidden-ns/p"] = kube.Usage{CPU: 50, Mem: 100}
+	for i := 0; i < MaxRows+2; i++ {
+		f.objs["namespaces"] = append(f.objs["namespaces"], fmt.Sprintf(`{"metadata":{"name":"zns-%03d"}}`, i))
+	}
+	rep := Compute(context.Background(), f, Options{Hide: func(ns string) bool { return ns == "vault" }})
+	if rep.At.IsZero() || !rep.NamespacesTruncated || len(rep.Namespaces) != MaxRows {
+		t.Fatalf("default Now / MaxRows: at=%v trunc=%v len=%d", rep.At, rep.NamespacesTruncated, len(rep.Namespaces))
+	}
+	var foundPVC, foundJob bool
+	for _, it := range rep.Attention {
+		if it.Kind == "PersistentVolumeClaim" && it.Name == "stuck" {
+			foundPVC = true
+		}
+		if it.Kind == "Job" && it.Name == "nightly" {
+			foundJob = true
+		}
+	}
+	if !foundPVC || !foundJob {
+		t.Fatalf("expected PVC and Job in attention: %+v", rep.Attention)
+	}
+
+	// 2. Non-forbidden errors on nodes, namespaces, pods, and podMetrics error.
+	pr := &pagedReader{
+		fakeReader: fakeReader{objs: map[string][]string{}, denied: map[string]bool{}},
+		fail: map[string]error{
+			"pods":       &kube.StatusError{Code: http.StatusInternalServerError},
+			"nodes":      &kube.StatusError{Code: http.StatusInternalServerError},
+			"namespaces": &kube.StatusError{Code: http.StatusInternalServerError},
+		},
+		podUseErr: &kube.StatusError{Code: http.StatusServiceUnavailable},
+	}
+	rep = Compute(context.Background(), pr, Options{Now: func() time.Time { return now }})
+	joined := strings.Join(rep.Notes, "|")
+	for _, want := range []string{"pods could not be read", "nodes could not be read", "namespaces could not be read"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("missing note %q in %q", want, joined)
+		}
+	}
+
+	// 3. Truncated nodes (410 Gone on page 2) and truncated namespaces (exceeds maxPages).
+	pr2 := &pagedReader{
+		fakeReader: fakeReader{objs: map[string][]string{}, denied: map[string]bool{}},
+		listPages: map[string]func(cont string) (*kube.RawList, error){
+			"nodes": func(cont string) (*kube.RawList, error) {
+				if cont == "" {
+					return &kube.RawList{Items: []json.RawMessage{json.RawMessage(`{"metadata":{"name":"n1"}}`)}, Continue: "p2"}, nil
+				}
+				return nil, &kube.StatusError{Code: http.StatusGone}
+			},
+			"namespaces": func(cont string) (*kube.RawList, error) {
+				return &kube.RawList{Items: []json.RawMessage{json.RawMessage(`{"metadata":{"name":"a"}}`)}, Continue: "more"}, nil
+			},
+		},
+	}
+	rep = Compute(context.Background(), pr2, Options{Now: func() time.Time { return now }})
+	joined = strings.Join(rep.Notes, "|")
+	for _, want := range []string{"more nodes than are read", "more namespaces than are read"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("missing truncation note %q in %q", want, joined)
+		}
+	}
+}

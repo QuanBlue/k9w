@@ -7,6 +7,9 @@ import (
 	"syscall"
 )
 
+// flock is a package var so tests can exercise EINTR retry and error paths.
+var flock = syscall.Flock
+
 // Lock takes an exclusive advisory lock on path, creating it if needed, and
 // returns the function that releases it. The lock lives on a separate file
 // because a data file is replaced by rename, which would leave a lock on the
@@ -18,7 +21,7 @@ func Lock(path string) (func(), error) {
 		return nil, err
 	}
 	for {
-		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX)
+		err = flock(int(f.Fd()), syscall.LOCK_EX)
 		if err != syscall.EINTR {
 			break
 		}
@@ -28,7 +31,7 @@ func Lock(path string) (func(), error) {
 		return nil, err
 	}
 	return func() {
-		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		_ = flock(int(f.Fd()), syscall.LOCK_UN)
 		f.Close()
 	}, nil
 }

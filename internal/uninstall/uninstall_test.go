@@ -115,3 +115,36 @@ func TestRunNeedsNames(t *testing.T) {
 		t.Fatal("no error without Secret names")
 	}
 }
+
+func TestRunDeploymentListError(t *testing.T) {
+	cs := fake.NewSimpleClientset()
+	cs.PrependReactor("list", "deployments", func(ktesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("list failed")
+	})
+	if err := Run(context.Background(), cs, opts()); err == nil {
+		t.Fatal("expected error when listing deployments fails")
+	}
+}
+
+func TestRunPVCGetAndDeleteErrors(t *testing.T) {
+	cs := fake.NewSimpleClientset(claim("r-k9w-audit", labels("r")))
+	cs.PrependReactor("get", "persistentvolumeclaims", func(a ktesting.Action) (bool, runtime.Object, error) {
+		if a.(ktesting.GetAction).GetName() == "r-k9w-data" {
+			return true, nil, errors.New("get failed")
+		}
+		return false, nil, nil
+	})
+	cs.PrependReactor("delete", "persistentvolumeclaims", func(a ktesting.Action) (bool, runtime.Object, error) {
+		if a.(ktesting.DeleteAction).GetName() == "r-k9w-audit" {
+			return true, nil, errors.New("delete failed")
+		}
+		return false, nil, nil
+	})
+	err := Run(context.Background(), cs, opts())
+	if err == nil {
+		t.Fatal("expected joined error from PVC get and delete failures")
+	}
+	if got, want := left(t, cs), []string{"r-k9w-audit"}; !slices.Equal(got, want) {
+		t.Errorf("left %v, want %v", got, want)
+	}
+}

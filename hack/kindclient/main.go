@@ -53,9 +53,9 @@ type client struct {
 }
 
 var (
-	now    = time.Now
-	after  = time.After
-	osExit = os.Exit
+	now              = time.Now
+	after            = time.After
+	osExit           = os.Exit
 	stdout io.Writer = os.Stdout
 )
 

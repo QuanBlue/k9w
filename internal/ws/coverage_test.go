@@ -21,8 +21,8 @@ type stubCodedErr struct {
 	code   string
 }
 
-func (e stubCodedErr) Error() string   { return e.code }
-func (e stubCodedErr) HTTPStatus() int { return e.status }
+func (e stubCodedErr) Error() string     { return e.code }
+func (e stubCodedErr) HTTPStatus() int   { return e.status }
 func (e stubCodedErr) ErrorCode() string { return e.code }
 
 func TestClientAndClusterSourceAdapters(t *testing.T) {
@@ -186,8 +186,10 @@ func TestHandlerBucketCloseAllShutdownAndServeErrors(t *testing.T) {
 
 	// ServeHTTP with codedError from Identify.
 	h2 := &Handler{
-		Origin:   "https://k9w.example",
-		Identify: func(*http.Request) (kube.Identity, error) { return kube.Identity{}, stubCodedErr{http.StatusLocked, "locked"} },
+		Origin: "https://k9w.example",
+		Identify: func(*http.Request) (kube.Identity, error) {
+			return kube.Identity{}, stubCodedErr{http.StatusLocked, "locked"}
+		},
 	}
 	rec = httptest.NewRecorder()
 	h2.ServeHTTP(rec, req)

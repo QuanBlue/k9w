@@ -257,11 +257,14 @@ func (f *fakeHTTPStream) Read(p []byte) (int, error) {
 	f.buf = f.buf[n:]
 	return n, nil
 }
-func (f *fakeHTTPStream) Write(p []byte) (int, error) { f.buf = append(f.buf, p...); return len(p), nil }
-func (f *fakeHTTPStream) Close() error                { return nil }
-func (f *fakeHTTPStream) Reset() error                { return nil }
-func (f *fakeHTTPStream) Headers() http.Header        { return nil }
-func (f *fakeHTTPStream) Identifier() uint32          { return 1 }
+func (f *fakeHTTPStream) Write(p []byte) (int, error) {
+	f.buf = append(f.buf, p...)
+	return len(p), nil
+}
+func (f *fakeHTTPStream) Close() error         { return nil }
+func (f *fakeHTTPStream) Reset() error         { return nil }
+func (f *fakeHTTPStream) Headers() http.Header { return nil }
+func (f *fakeHTTPStream) Identifier() uint32   { return 1 }
 
 type fakeHTTPConn struct{ closed chan struct{} }
 
@@ -274,9 +277,9 @@ func (f *fakeHTTPConn) Close() error {
 	}
 	return nil
 }
-func (f *fakeHTTPConn) CloseChan() <-chan bool               { return nil }
-func (f *fakeHTTPConn) SetIdleTimeout(time.Duration)         {}
-func (f *fakeHTTPConn) RemoveStreams(...httpstream.Stream)   {}
+func (f *fakeHTTPConn) CloseChan() <-chan bool             { return nil }
+func (f *fakeHTTPConn) SetIdleTimeout(time.Duration)       {}
+func (f *fakeHTTPConn) RemoveStreams(...httpstream.Stream) {}
 
 func TestPortForwardHelpers(t *testing.T) {
 	var allowPF atomic.Bool

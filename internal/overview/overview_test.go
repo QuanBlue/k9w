@@ -465,9 +465,9 @@ func TestRulesEdgeCases(t *testing.T) {
 
 type pagedReader struct {
 	fakeReader
-	fail       map[string]error
-	podUseErr  error
-	listPages  map[string]func(cont string) (*kube.RawList, error)
+	fail      map[string]error
+	podUseErr error
+	listPages map[string]func(cont string) (*kube.RawList, error)
 }
 
 func (p *pagedReader) ListPage(ctx context.Context, gvr kube.GVR, ns string, sel kube.Selectors, limit int, cont string) (*kube.RawList, error) {

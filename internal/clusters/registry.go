@@ -443,7 +443,11 @@ type Resolved struct {
 // one); ErrNoAccess: the table gives the account nothing there; ErrChecking:
 // the stored cluster's mode is not read yet (ReadModes). The dev identity
 // has the primary cluster and nothing is impersonated.
-func (r *Registry) Resolve(id kube.Identity) (Resolved, error) {
+func (r *Registry) Resolve(id kube.Identity) (Resolved, error) { return r.resolve(id, false) }
+
+// resolve is Resolve; listing lets a stored cluster whose mode is not known yet
+// through (Visible lists it: only requests to it answer ErrChecking).
+func (r *Registry) resolve(id kube.Identity, listing bool) (Resolved, error) {
 	e := r.lookup(id.Cluster)
 	if e == nil || e.home.Load() {
 		return Resolved{}, ErrUnknown
@@ -466,7 +470,7 @@ func (r *Registry) Resolve(id kube.Identity) (Resolved, error) {
 	if g.None() {
 		return Resolved{}, ErrNoAccess
 	}
-	if !e.primary && e.shared.Load() == nil {
+	if !listing && !e.primary && e.shared.Load() == nil {
 		// The mode is not known yet (just after a start, or new credentials the
 		// cluster did not answer for): impersonation may be refused by a
 		// credential that may not impersonate, and a shared identity is not
@@ -529,7 +533,7 @@ func (r *Registry) Visible(id kube.Identity) []Info {
 	for _, e := range append([]*entry{r.primary}, r.sorted()...) {
 		id := id
 		id.Cluster = e.id
-		if res, err := r.Resolve(id); err == nil {
+		if res, err := r.resolve(id, true); err == nil {
 			info := res.Info
 			info.Status, info.Version = r.info(e, true).Status, r.info(e, false).Version
 			out = append(out, info)

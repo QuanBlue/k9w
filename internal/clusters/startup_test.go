@@ -44,6 +44,18 @@ func TestModeIsReadBeforeServing(t *testing.T) {
 	if mode, _ := r.Mode("low"); mode != "" {
 		t.Fatalf("mode %q before the reading: it is not kept", mode)
 	}
+	// The picker still lists it for alice (only requests to it wait), not for bob.
+	listed := func(id kube.Identity) bool {
+		for _, i := range r.Visible(id) {
+			if i.ID == "low" {
+				return true
+			}
+		}
+		return false
+	}
+	if !listed(alice) || listed(bob) {
+		t.Fatalf("listed for alice %v, bob %v", listed(alice), listed(bob))
+	}
 
 	r.ReadModes(ctx, 0)
 	res, err := r.Resolve(alice)

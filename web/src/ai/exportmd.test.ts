@@ -89,15 +89,26 @@ describe("toMarkdown remaining item kinds", () => {
       [
         { kind: "note", text: "Stopped." },
         { kind: "notice", text: "Rate limited" },
+        { kind: "notice" },
+        { kind: "user" },
+        { kind: "user", text: "line1\n\nline2 `unclosed" },
+        { kind: "answer" },
+        { kind: "text" },
         { kind: "tool", tool: { call: "1", name: "get_pod", target: "pod/a", state: "start" } },
         { kind: "tool" },
         { kind: "question" },
         { kind: "proposal" },
+        { kind: "proposal", proposal: { id: "p1", kind: "custom_act", gvr: "v1/pods", namespace: "ns", name: "a" } },
+        { kind: "proposal", outcome: "custom_out", proposal: { id: "p2", kind: "scale", gvr: "apps/v1/deployments", namespace: "ns", name: "b" } },
       ] as any,
-      { date: new Date("2026-12-05T00:00:00Z") },
+      { date: new Date("2026-02-05T00:00:00Z") },
     );
     expect(md).toContain("_Stopped._");
     expect(md).toContain("_Rate limited_");
     expect(md).toContain("- read: pod/a (running)");
+    expect(md).toContain("> line1\n>\n> line2 `unclosed");
+    expect(md).toContain("custom_act pods/ns/a (pending)");
+    expect(md).toContain("Scale deployments/ns/b (custom_out)");
+    expect(toMarkdown([{ kind: "tool", tool: { call: "1", name: "get_pod", target: "pod/a", state: "ok" } }], { date: new Date("2026-02-05T00:00:00Z") })).toContain("- read: pod/a (ok)");
   });
 });

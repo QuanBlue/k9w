@@ -622,5 +622,32 @@ describe("aiStore remaining branch coverage", () => {
     release();
     await p;
     expect(st3.loadError()).toBe("");
+
+    // !alive when resync() and reload() resolve
+    let relGet!: () => void;
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url.includes("/api/ai/config")) return ok({ models: [MODEL], readOnly: false, toolCallsPerTurn: 10, userKeys: false });
+      await new Promise<void>((r) => (relGet = r));
+      return { ok: true, status: 200, text: async () => JSON.stringify({ id: "c1", running: false, items: [] }) } as any;
+    });
+    const fw = fakeWs();
+    const st4 = aiStore(fw.ws);
+    await st4.load();
+    st4.ask("hi");
+    fw.emit({ t: "ai", ev: "conv", conv: "c1" });
+    fw.emit({ t: "err", code: "x", message: "cut", reason: "disconnected" });
+    st4.dispose();
+    relGet();
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+
+    const fw2 = fakeWs();
+    const st5 = aiStore(fw2.ws);
+    await st5.load();
+    st5.ask("hi");
+    fw2.emit({ t: "ai", ev: "conv", conv: "c1" });
+    fw2.emit({ t: "ai", ev: "done", end: "error", code: "conflict" });
+    st5.dispose();
+    relGet();
+    for (let i = 0; i < 6; i++) await Promise.resolve();
   });
 });

@@ -47,5 +47,12 @@ describe("toolFacts edge cases", () => {
       { k: "error", v: "no detail" },
       { k: "took", v: "-" },
     ]);
+    expect(toolFacts({ call: "2", name: "list_pods", target: "pods", state: "ok", note: "", ms: 5 })).toEqual([
+      { k: "status", v: "ran, ok" },
+      { k: "tool", v: "list_pods" },
+      { k: "target", v: "pods" },
+      { k: "result", v: "ok" },
+      { k: "took", v: "5 ms" },
+    ]);
   });
 });

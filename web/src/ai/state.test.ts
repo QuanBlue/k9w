@@ -276,5 +276,36 @@ describe("state remaining edge cases", () => {
 
     const same = reduce(base, { type: "event", ev: { ev: "unknown_ev" } as any });
     expect(same).toBe(base);
+
+    // withText on a last text item with undefined text and undefined at
+    const t1 = reduce({ ...base, items: [{ kind: "text" }] }, { type: "event", ev: { ev: "text", text: "hi" }, at: 100 });
+    expect(t1.items[0]).toEqual({ kind: "text", text: "hi", at: 100, end: 100 });
+
+    // pendingProposal / pendingQuestion when item lacks payload
+    expect(pendingProposal({ ...base, waiting: "proposal", items: [{ kind: "proposal" }] })).toBeNull();
+    expect(pendingQuestion({ ...base, waiting: "question", items: [{ kind: "question" }] })).toBeNull();
+
+    // onEvent with missing payloads is a no-op; text event with turn & missing text; done with missing end & guard_blocked
+    const withTurn = { ...base, turn: { t0: 10, last: 10, chars: 0 } };
+    expect(reduce(withTurn, { type: "event", ev: { ev: "conv" }, at: 20 }).conv).toBe("");
+    expect(reduce(withTurn, { type: "event", ev: { ev: "text" }, at: 20 }).items).toEqual([]);
+    expect(reduce(withTurn, { type: "event", ev: { ev: "tool" }, at: 20 }).items).toEqual([]);
+    expect(reduce(withTurn, { type: "event", ev: { ev: "question" }, at: 20 }).items).toEqual([]);
+    expect(reduce(withTurn, { type: "event", ev: { ev: "proposal" }, at: 20 }).items).toEqual([]);
+    expect(reduce(withTurn, { type: "event", ev: { ev: "sys" }, at: 20 }).items).toEqual([]);
+    const doneNoEnd = reduce(withTurn, { type: "event", ev: { ev: "done" }, at: 20 });
+    expect(doneNoEnd.running).toBe(false);
+    const blocked = reduce(withTurn, { type: "event", ev: { ev: "done", end: "error", code: "blocked", note: "blocked" }, at: 20 });
+    expect(blocked.items[0]).toEqual({ kind: "notice", text: "blocked" });
+
+    // restore with missing optional fields
+    const restored = reduce(base, { type: "restore", snap: { id: "c1", running: false } as any });
+    expect(restored.items).toEqual([]);
+    expect(restored.waiting).toBe("");
+    expect(restored.usage).toEqual({ in: 0, out: 0 });
+
+    // decided when there is no pending proposal
+    const dec = reduce(base, { type: "decided", outcome: "rejected" });
+    expect(dec.items).toEqual([]);
   });
 });

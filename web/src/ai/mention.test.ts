@@ -193,6 +193,8 @@ describe("mention remaining edge cases", () => {
       { text: " and @nope/x!" },
     ]);
     expect(pieces("@nope/x", reg)).toEqual([{ text: "@nope/x" }]);
+    expect(pieces("", reg)).toEqual([{ text: "" }]);
+    expect(pieces("@pod/web", reg)).toEqual([{ text: "@pod/web", chip: true }]);
 
     const entries = kindEntries(reg, "");
     expect(entries.map((e) => e.label)).toEqual(["endpoints", "widgets.custom.io"]);

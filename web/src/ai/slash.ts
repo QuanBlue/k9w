@@ -127,8 +127,7 @@ function argSuggestions(cmd: Cmd, arg: string, ctx: SlashCtx): Suggestion[] {
 /** The popup entries for the input, empty when it is not a slash command being typed. */
 export function suggest(input: string, ctx: SlashCtx): Suggestion[] {
   if (!input.startsWith("/") || input.startsWith("//")) return [];
-  const m = /^\/(\S*)(\s[\s\S]*)?$/.exec(input);
-  if (!m) return [];
+  const m = /^\/(\S*)(\s[\s\S]*)?$/.exec(input)!;
   if (m[2] === undefined) return nameSuggestions(m[1]!, ctx);
   const cmd = findCmd(m[1]!);
   if (!cmd) return [];

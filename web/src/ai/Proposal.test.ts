@@ -222,5 +222,46 @@ describe("ProposalCard", () => {
     expect(textOf(rootDone)).toContain("forbidden");
     expect(textOf(rootDone)).toContain("? → ?");
     dDone();
+
+    // apply with missing before/after + busy conflict force button + helm_rollback with missing revisions
+    const root2 = createNode("root");
+    const d2 = render(
+      () =>
+        createComponent(ProposalCard as any, {
+          card: { ...baseCard, gvr: "v1/pods", kind: "apply", executable: true, expires: new Date(NOW + 60_000).toISOString(), before: undefined, after: undefined },
+          now: NOW,
+          pending: true,
+          busy: true,
+          armed: true,
+          conflict: "manager conflict",
+          typed: "",
+          onTyped: vi.fn(),
+          onConfirm: vi.fn(),
+          onForce: vi.fn(),
+          onReject: vi.fn(),
+        }) as any,
+      root2,
+    );
+    expect(textOf(root2)).toContain("working…");
+    d2();
+
+    const root3 = createNode("root");
+    const d3 = render(
+      () =>
+        createComponent(ProposalCard as any, {
+          card: { ...baseCard, kind: "helm_rollback", revisionFrom: undefined, revisionTo: undefined },
+          now: NOW,
+          pending: false,
+          busy: false,
+          armed: true,
+          typed: "",
+          onTyped: vi.fn(),
+          onConfirm: vi.fn(),
+          onReject: vi.fn(),
+        }) as any,
+      root3,
+    );
+    expect(textOf(root3)).toContain("? → ?");
+    d3();
   });
 });

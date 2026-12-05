@@ -79,7 +79,7 @@ export default function KeysDialog(props: KeysDialogProps): JSX.Element {
 
   return (
     <Modal title="My API keys" onCancel={() => props.onClose(changed)}>
-      <div ref={root} class="aikeys auth-form acct-form" tabindex="-1">
+      <div ref={(el) => (root = el)} class="aikeys auth-form acct-form" tabindex="-1">
         <p class="acct-hint">
           Your own key is used for your questions instead of the shared one, and counts against your own limits. It is stored encrypted on the server and never shown again.
         </p>
@@ -121,7 +121,7 @@ export default function KeysDialog(props: KeysDialogProps): JSX.Element {
                           API key for {r.label}
                         </label>
                         <input
-                          ref={input}
+                          ref={(el) => (input = el)}
                           id={`aikey-${r.id}`}
                           class="aikeys-input"
                           type="password"

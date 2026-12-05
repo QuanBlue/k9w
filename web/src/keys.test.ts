@@ -174,4 +174,9 @@ describe("shell keys", () => {
   it("the shell exit chord is shown in the header hints", () => {
     expect(bindingsFor(shell).some((b) => b.action === "leave" && b.hint)).toBe(true);
   });
+  it("displayKey formats space and ctrl-space", async () => {
+    const { displayKey } = await import("./keys");
+    expect(displayKey(" ")).toBe("space");
+    expect(displayKey("C- ")).toBe("ctrl-space");
+  });
 });

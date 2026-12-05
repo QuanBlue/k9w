@@ -144,4 +144,36 @@ describe("rows only a k9w:super-admin may change", () => {
     expect(adminRows([kept])).not.toBe(adminRows([]));
     expect(adminRows([e("user", "amy", "admin", ["dev", "qa"])])).not.toBe(adminRows([kept]));
   });
+
+  it("groupReachSummary, nsCeiling, and ceilingProblem cover all ceiling and role combinations", async () => {
+    const { groupReachSummary, nsCeiling, ceilingProblem } = await import("./access");
+    expect(groupReachSummary([], "ops")).toBe("no cluster");
+    expect(
+      groupReachSummary(
+        [
+          { id: "c1", access: [e("group", "ops", "editor", ["dev"])] } as any,
+          { id: "c2", access: [e("user", "amy", "admin")] } as any,
+          { id: "c3" } as any,
+        ],
+        "ops",
+      ),
+    ).toBe("c1: editor in dev");
+
+    const ceil = { known: true, wide: "viewer" as const, namespaces: [{ name: "dev", max: "editor" as const }, { name: "bad", max: "none" as const }], hidden: 0 };
+    expect(nsCeiling(ceil, "dev")).toBe(2);
+    expect(nsCeiling(ceil, "other")).toBe(1);
+    expect(ceilingProblem(undefined, "admin", [])).toBe("");
+    expect(ceilingProblem(ceil, "admin", [], true)).toBe("");
+    expect(ceilingProblem({ ...ceil, known: false }, "viewer", [])).toContain("not known yet");
+    expect(ceilingProblem(ceil, "custom", ["dev"])).toContain("impersonation");
+    expect(ceilingProblem(ceil, "viewer", [])).toBe("");
+    expect(ceilingProblem({ ...ceil, wide: "none" }, "viewer", [])).toContain("no right on all namespaces");
+    expect(ceilingProblem({ ...ceil, wide: "viewer" }, "editor", [])).toContain("can only read");
+    expect(ceilingProblem({ ...ceil, wide: "editor" }, "admin", [])).toContain("can read and edit");
+    expect(ceilingProblem({ ...ceil, wide: "cluster-admin" }, "admin", [])).toContain("can administer namespaces");
+    expect(ceilingProblem({ ...ceil, wide: "admin" }, "admin", [])).toBe("");
+    expect(ceilingProblem(ceil, "editor", ["dev"])).toBe("");
+    expect(ceilingProblem(ceil, "admin", ["dev", "bad"])).toContain("in dev");
+    expect(ceilingProblem(ceil, "admin", ["dev", "bad"])).toContain("cannot read in bad");
+  });
 });

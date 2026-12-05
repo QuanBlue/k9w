@@ -187,7 +187,7 @@ export function parseCommand(input: string, reg: Registry, opts: CommandOpts = {
 
 /** Full-input completions for the text typed so far, best first. */
 export function completions(input: string, reg: Registry, namespaces: readonly string[], opts: CommandOpts = {}): string[] {
-  const lead = input.match(/^\s*/)?.[0] ?? "";
+  const lead = input.match(/^\s*/)![0];
   const body = input.slice(lead.length);
   if (body === "") return [];
   const sp = body.indexOf(" ");

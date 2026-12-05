@@ -177,3 +177,15 @@ describe("assistant frames", () => {
     expect(parseFrame('{"id":"7","t":"ai","ev":3}')).toBeNull();
   });
 });
+
+describe("aiKey remaining actions and optionKey", () => {
+  it("maps aiTools, returns null for unhandled action, and formats optionKey", async () => {
+    const { optionKey } = await import("./input");
+    expect(aiKey(ev("t"), idle)).toEqual({ cmd: "tools" });
+    expect(aiKey(ev("n"), idle)).toBeNull();
+    expect(aiKey(ev(":"), idle)).toBeNull();
+    expect(aiKey(ev("f", { ctrlKey: true }), idle)).toEqual({ cmd: "scroll", by: "pageDown" });
+    expect(optionKey(0)).toBe("1");
+    expect(optionKey(3)).toBe("4");
+  });
+});

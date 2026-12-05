@@ -51,8 +51,9 @@ setSessionRotatedHandler(() => {
   tabs?.postMessage("rotated");
 });
 
-function Root(): JSX.Element {
-  const [st, setSt] = createSignal<AuthState>(enrollToken ? { s: "link", token: enrollToken } : { s: "loading" });
+export function Root(props: { enroll?: string } = {}): JSX.Element {
+  const initialEnroll = props.enroll ?? enrollToken;
+  const [st, setSt] = createSignal<AuthState>(initialEnroll ? { s: "link", token: initialEnroll } : { s: "loading" });
   const dispatch = (ev: AuthEvent) => {
     // Whose browser state this is must be settled before the app of this account is built.
     if (ev.e === "me") claimUser(ev.me.username);

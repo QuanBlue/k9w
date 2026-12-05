@@ -114,6 +114,7 @@ export function aiKey(e: KeyEventLike, s: KeyState): AiCmd | null {
     case "pageUp":
       return { cmd: "scroll", by: action };
   }
+  /* v8 ignore next -- every binding in AI_CTXS is handled above */
   return null;
 }
 

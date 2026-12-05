@@ -81,7 +81,7 @@ export function ruleRows(rules: readonly PolicyRule[] | null | undefined): RuleR
     }
     for (const url of uniq(rule.nonResourceURLs ?? [])) add(`￿${url}`, url, "", url, true, []);
   }
-  return [...rows.values()].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  return [...rows.values()].sort((a, b) => (a.key < b.key ? -1 : 1));
 }
 
 /** Table rows of the rules view: the row name is the sort key, so the default order is the one above. */

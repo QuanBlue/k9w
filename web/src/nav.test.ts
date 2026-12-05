@@ -88,4 +88,8 @@ describe("xray routes and command", () => {
     expect(deriveStack(r)).toEqual([]);
     expect(crumbsFor({ route: r, stack: [] }).map((c) => c.label)).toEqual(["xray", "deployments"]);
   });
+
+  it("handles sparse diff frames in ownedFrame", () => {
+    expect(ownedFrame({ id: "1", t: "diff" }, "u1")).toEqual({ id: "1", t: "diff", add: [], upd: [], del: [] });
+  });
 });

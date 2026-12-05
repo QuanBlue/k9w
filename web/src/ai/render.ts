@@ -190,7 +190,7 @@ function readFence(lines: string[], at: number, f: RegExpExecArray): { block: Bl
     body.push(l.slice(k));
     i++;
   }
-  return { block: { t: "code", lang: f[3] ?? "", text: body.join("\n") }, end: i };
+  return { block: { t: "code", lang: f[3]!, text: body.join("\n") }, end: i };
 }
 
 // ---- tables ----

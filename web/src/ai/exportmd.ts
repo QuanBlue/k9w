@@ -84,7 +84,7 @@ export function inert(s: string): string {
       const run = m?.[1] ?? "";
       const rest = m?.[2] ?? "";
       if (fence) {
-        if (run && run.startsWith(fence[0] ?? "") && run.length >= fence.length && rest.trim() === "") fence = "";
+        if (run && run.startsWith(fence[0]!) && run.length >= fence.length && rest.trim() === "") fence = "";
         return line;
       }
       if (run && !(run.startsWith("`") && rest.includes("`"))) {

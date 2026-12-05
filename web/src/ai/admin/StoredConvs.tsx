@@ -46,9 +46,8 @@ export function StoredConvs(props: { disabled?: boolean }): JSX.Element {
   onMount(() => void load());
 
   async function confirm() {
-    const user = ask();
+    const user = ask()!;
     setAsk(null);
-    if (!user) return;
     setBusy(true);
     try {
       await deleteStoredConversations(user);

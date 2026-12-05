@@ -29,4 +29,9 @@ describe("filter", () => {
     expect(parseFilter("")).toBeNull();
     expect(matches("anything", null)).toBe(true);
   });
+
+  it("handles missing text entries and default name getter for fuzzy filter", () => {
+    expect(filterKeys(["missing"], text, "api")).toEqual([]);
+    expect(filterKeys(order, text, "-f api")).toEqual([]);
+  });
 });

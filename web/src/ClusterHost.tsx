@@ -85,7 +85,7 @@ function Failed(props: { id: string; error: unknown; onRetry: () => void; onDefa
         {unknown() ? `cluster "${props.id}" does not exist, or you may not use it` : `cannot reach cluster "${props.id}": ${errorText(props.error)}`}
       </Banner>
       <div class="cluster-gone">
-        <button ref={btn} type="button" class="btn" onClick={() => props.onRetry()}>
+        <button ref={(el) => (btn = el)} type="button" class="btn" onClick={() => props.onRetry()}>
           &lt;Retry&gt;
         </button>{" "}
         <button type="button" class="btn btn-dim" onClick={() => props.onDefault()}>
@@ -107,7 +107,7 @@ export function ClusterMissing(props: { id: string; onDefault: () => void }): JS
         Unknown cluster "{props.id}": it does not exist, it was removed, or you may not use it (the access table of the cluster does not list you). Nothing was sent to it.
       </Banner>
       <div class="cluster-gone">
-        <button ref={btn} type="button" class="btn" onClick={() => props.onDefault()}>
+        <button ref={(el) => (btn = el)} type="button" class="btn" onClick={() => props.onDefault()}>
           &lt;Back to the default cluster&gt;
         </button>
       </div>
@@ -152,7 +152,7 @@ function NoAccess(props: { id: string; me: Me; router: Router; onLoggedOut: () =
             </>
           )}
         </For>
-        <button ref={first} type="button" class="btn btn-dim" onClick={() => void signOut()}>
+        <button ref={(el) => (first = el)} type="button" class="btn btn-dim" onClick={() => void signOut()}>
           &lt;Sign out&gt;
         </button>
       </div>

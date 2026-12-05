@@ -163,3 +163,31 @@ describe("answer renderer", () => {
     });
   });
 });
+
+describe("render remaining edge cases", () => {
+  it("handles escaped delimiters in bold, unclosed backticks in table cells, partial table delimiters, and tight list termination", () => {
+    expect(inline("**bold \\* still bold**")).toEqual([{ t: "b", s: "bold \\* still bold" }]);
+
+    const tbl = parseBlocks("| A | B |\n| - | - |\n| `unclosed | ok |");
+    expect(tbl[0]).toMatchObject({ t: "table" });
+
+    const streaming = parseBlocks("| A | B |\n| -");
+    expect(streaming[0]).toMatchObject({ t: "table", partial: true });
+
+    const listThenPara = parseBlocks("- item\nnot indented");
+    expect(listThenPara).toEqual([
+      { t: "ul", items: [[{ t: "text", s: "item" }]] },
+      { t: "p", inl: [{ t: "text", s: "not indented" }] },
+    ]);
+
+    // inline code/underline before newline, underscore followed by word char, tab-indented fence, streaming table delim, empty task item, trailing blank line in list
+    expect(inline("*a `x`\nb*")).toEqual([{ t: "text", s: "*a " }, { t: "code", s: "x" }, { t: "text", s: "\nb*" }]);
+    expect(inline("_foo_bar_")).toEqual([{ t: "i", c: [{ t: "text", s: "foo_bar" }] }]);
+    expect(inline("`c`\nnext")).toEqual([{ t: "code", s: "c" }, { t: "text", s: "\nnext" }]);
+    expect(inline("<u>u</u>\nnext")).toEqual([{ t: "u", c: [{ t: "text", s: "u" }] }, { t: "text", s: "\nnext" }]);
+    expect(parseBlocks("  ```\n\tx\n  ```")).toEqual([{ t: "code", lang: "", text: "x" }]);
+    expect(parseBlocks("| A | B |\n|---")[0]).toMatchObject({ t: "table", partial: true, rows: [] });
+    expect(parseBlocks("| A | B |\n| :")[0]).toMatchObject({ t: "table", partial: true, rows: [] });
+    expect(parseBlocks("- [ ]\n\n")).toEqual([{ t: "ul", items: [[]], checks: [false] }]);
+  });
+});

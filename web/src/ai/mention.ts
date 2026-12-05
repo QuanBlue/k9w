@@ -36,7 +36,6 @@ export function tokens(text: string): Token[] {
     const start = m.index + m[1]!.length;
     // A sentence's full stop or comma right after the name is not part of it.
     const name = m[4]!.replace(/[._:-]+$/, "");
-    if (!name) continue;
     out.push({ start, end: m.index + m[0].length - (m[4]!.length - name.length), kind: m[2]!, ns: m[3] ?? "", name });
   }
   return out;

@@ -13,7 +13,7 @@ describe("parseCanI", () => {
     expect(parseCanI(["GET", "Secrets", "db", "-n", "all"])).toEqual({ ns: "", check: { verb: "get", resource: "secrets", name: "db" } });
   });
   it("refuses what it cannot mean", () => {
-    for (const bad of [["delete"], ["a", "b"], ["all"], ["--as"], ["--as", "a/b"], ["--as", ".."], ["-n"], ["Bad_NS"], ["get", "pods", "x", "y"], ["team", "-n", "other"]]) {
+    for (const bad of [["delete"], ["a", "b"], ["all"], ["--as"], ["--as", "a/b"], ["--as", ".."], ["-n"], ["-n", "Bad_NS"], ["Bad_NS"], ["get", "pods", "x", "y"], ["team", "-n", "other"]]) {
       expect(parseCanI(bad), bad.join(" ")).toHaveProperty("error");
     }
   });

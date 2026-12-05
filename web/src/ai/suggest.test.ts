@@ -41,3 +41,10 @@ describe("rotate", () => {
     expect(rotate([], 0, 3)).toEqual([]);
   });
 });
+
+describe("suggest services starter", () => {
+  it("returns service-specific starters", () => {
+    const s = starters({ gvr: "v1/services", namespace: "shop", name: "api" }, 4);
+    expect(s[0]).toContain("endpoints");
+  });
+});

@@ -144,4 +144,164 @@ describe("sign-in refusals and failures", () => {
     expect(recentFailuresText(f!)).toMatch(/^3 failed sign-ins on your account since your last sign-in, the last at .+\. If that was not you, change your password\.$/);
     expect(recentFailuresText({ count: 1, last: "bad" })).toBe("1 failed sign-in on your account since your last sign-in. If that was not you, change your password.");
   });
+
+  it("covers session loss holding, restore running, cluster gone, parseRetryAfter, role predicates, and REST wrappers", async () => {
+    const api = await import("./api");
+
+    // parseRetryAfter: null, seconds, HTTP date future/past, invalid
+    expect(api.parseRetryAfter(null, 1000)).toBeUndefined();
+    expect(api.parseRetryAfter("30", 1000)).toBe(30);
+    expect(api.parseRetryAfter("0", 1000)).toBe(0);
+    const future = new Date(10_000).toUTCString();
+    expect(api.parseRetryAfter(future, 5_000)).toBe(5);
+    expect(api.parseRetryAfter(new Date(1_000).toUTCString(), 5_000)).toBe(0);
+    expect(api.parseRetryAfter("not-a-date", 1000)).toBeUndefined();
+
+    // holdSessionLoss, sessionLossHeld, reportSessionLost
+    const lost = vi.fn();
+    api.setSessionLostHandler(lost);
+    expect(api.sessionLossHeld()).toBe(false);
+    const rel = api.holdSessionLoss();
+    expect(api.sessionLossHeld()).toBe(true);
+    api.reportSessionLost("unauthenticated");
+    expect(lost).not.toHaveBeenCalled();
+    rel();
+    rel(); // idempotent
+    expect(api.sessionLossHeld()).toBe(false);
+    expect(lost).toHaveBeenCalledWith("unauthenticated");
+    api.reportSessionLost("totp_required");
+    expect(lost).toHaveBeenCalledWith("totp_required");
+    api.setSessionLostHandler(undefined);
+
+    // reportClusterGone
+    const gone = vi.fn();
+    api.setClusterGoneHandler(gone);
+    api.reportClusterGone("prod");
+    api.reportClusterGone();
+    expect(gone).toHaveBeenCalledWith("prod");
+    api.setClusterGoneHandler(undefined);
+
+    // isSuperAdmin, isClusterAdmin, isAdmin
+    const baseMe = { username: "u", groups: [] as string[], features: { readOnly: false, exec: true, secretReveal: true, portForward: true }, csrfToken: "" };
+    expect(api.isSuperAdmin({ ...baseMe, mode: "local", superAdmin: true })).toBe(true);
+    expect(api.isSuperAdmin({ ...baseMe, mode: "local", groups: [api.ADMIN_GROUP] })).toBe(true);
+    expect(api.isClusterAdmin({ ...baseMe, mode: "local", adminClusters: ["c1"] })).toBe(true);
+    expect(api.isAdmin({ ...baseMe, mode: "local", adminClusters: ["c1"] })).toBe(true);
+    expect(api.isAdmin({ ...baseMe, mode: "dev" })).toBe(false);
+
+    // 503 restore_in_progress + setRestoreRunningHandler
+    const onRestore = vi.fn();
+    api.setRestoreRunningHandler(onRestore);
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ error: { code: "restore_in_progress", message: "restoring" } }), { status: 503 }));
+    await expect(api.request("/api/foo")).rejects.toThrow("restoring");
+    expect(onRestore).toHaveBeenCalledTimes(1);
+    api.setRestoreRunningHandler(undefined);
+
+    // Exercise all REST wrappers against a recording fetch
+    const calls: { url: string; method: string; body?: string }[] = [];
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      calls.push({ url: String(url), method: init?.method ?? "GET", body: typeof init?.body === "string" ? init.body : undefined });
+      if (String(url).includes("/rbac.yaml")) return new Response("apiVersion: rbac.authorization.k8s.io/v1", { status: 200 });
+      return new Response(JSON.stringify({ items: [], namespaces: ["default"], resources: [], users: [], groups: [], clusters: [], sessions: [], ok: true }), { status: 200 });
+    });
+
+    api.setCsrfToken("tok");
+    expect(api.featuresFor("default")).toBeUndefined();
+    await api.getMe();
+    expect(api.featuresFor("default")).toBeUndefined();
+    await api.getSession();
+    await api.getNamespaces();
+    await api.getResources();
+
+    const gvr = { group: "apps", version: "v1", resource: "deployments" };
+    const core = { group: "", version: "v1", resource: "pods" };
+    expect(api.objectPath(gvr, "dev", "web")).toBe("apps/v1/deployments/dev/web");
+    expect(api.objectPath(core, "_", "n1")).toBe("_/v1/pods/_/n1");
+    await api.getObjectYaml("v1/pods/dev/p1");
+    await api.getObjectJson("v1/pods/dev/p1", { background: true });
+    await api.getDescribe("v1/pods/dev/p1");
+    await api.getXRay(gvr, "dev", "web", { background: true });
+    await api.getXRay(core, "dev", undefined);
+    await api.objectAction("restart", "apps/v1/deployments/dev/web");
+    await api.revealSecret("v1/secrets/dev/s1");
+    await api.revealSecretJson("v1/secrets/dev/s1");
+    await api.applyYaml("v1/pods/dev/p1", "kind: Pod", true);
+    await api.deleteObject("v1/pods/dev/p1", true, undefined, "Foreground");
+    await api.scaleObject("apps/v1/deployments/dev/web", 3);
+    await api.restartObject("apps/v1/deployments/dev/web");
+
+    await api.getHelmHistory("dev", "app");
+    await api.getHelmManifest("dev", "app", 2);
+    await api.getHelmManifest("dev", "app");
+    await api.getHelmNotes("dev", "app", 2);
+    await api.getHelmNotes("dev", "app");
+    await api.getHelmValues("dev", "app", { rev: 2, all: true });
+    await api.getHelmValues("dev", "app");
+    await api.rollbackHelm("dev", "app", 1);
+    await api.uninstallHelm("dev", "app");
+
+    await api.createPortForward({ namespace: "dev", pod: "p1", port: 8080 });
+    await api.listPortForwards({ background: true });
+    await api.stopPortForward("pf-1");
+
+    await api.getCanIRules("dev", "alice");
+    await api.getCanIRules("dev");
+    await api.getCanI({ namespace: "dev", verb: "get", group: "", resource: "pods", name: "p1", user: "alice" });
+    await api.getCanI({ namespace: "dev", verb: "list", group: "apps", resource: "deployments" });
+
+    await api.getAuthMethods();
+    await api.login("u", "p");
+    await api.enrollLinkInfo("tok");
+    await api.redeemEnrollLink("tok", "pw");
+    await api.listSessions();
+    await api.endSession("s1");
+    await api.choosePassword("old", "new");
+    await api.verifyTotp("123456");
+    await api.verifyRecovery("REC-1");
+    await api.enrollStart();
+    await api.enrollConfirm("123456", "pw");
+    await api.logout();
+    await api.logoutAll();
+
+    await api.signInStatus();
+    await api.listUsers();
+    await api.createUser("bob", ["devs"]);
+    await api.patchUser("bob", { disabled: true });
+    await api.deleteUser("bob");
+    await api.userOp("bob", "unlock");
+    await api.listGroups();
+    await api.createGroup("ops", "view", ["dev"]);
+    await api.deleteGroup("ops");
+    await api.groupMembers("ops", { add: ["bob"] });
+    await api.listAudit({ user: "bob" });
+    await api.auditActions();
+
+    await api.getSettings();
+    await api.putSettings({ a: "1" });
+    await api.getBackupSettings();
+    await api.putBackupSettings({ b: "2" });
+    await api.testBackupSettings({ b: "2" });
+    await api.confirmSettings();
+    await api.changePassword("old", "new");
+
+    await api.listClusters();
+    await api.listAdminClusters();
+    await api.addCluster({ id: "c2", name: "C2", mode: "shared" } as any);
+    await api.updateCluster("c2", { name: "C2b" } as any);
+    await api.putClusterAccess("c2", []);
+    await api.markRbacApplied("c2");
+    await api.deleteCluster("c2");
+    await api.testNewCluster({ name: "C2" } as any);
+    await api.testStoredCluster("c2");
+
+    // getClusterRbacYaml (with and without id, plus error)
+    expect(await api.getClusterRbacYaml("c2")).toContain("rbac");
+    expect(await api.getClusterRbacYaml()).toContain("rbac");
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ error: { code: "err", message: "no rbac" } }), { status: 404 }));
+    await expect(api.getClusterRbacYaml("c2")).rejects.toThrow("HTTP 404");
+
+    expect(calls.length).toBeGreaterThan(50);
+    vi.unstubAllGlobals();
+    api.setCsrfToken("");
+  });
 });

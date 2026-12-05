@@ -13,17 +13,17 @@ import (
 // D3 of the authorization test: the check for a piped password never blocks on
 // an open stdin nobody writes to, and still refuses a password that was piped.
 func TestNoPasswordOnStdinNeverBlocks(t *testing.T) {
-	check := func(t *testing.T, f *os.File) (error, time.Duration) {
+	check := func(t *testing.T, f *os.File) (time.Duration, error) {
 		t.Helper()
 		done := make(chan error, 1)
 		start := time.Now()
 		go func() { done <- noPasswordOnStdin(f) }()
 		select {
 		case err := <-done:
-			return err, time.Since(start)
+			return time.Since(start), err
 		case <-time.After(5 * time.Second):
 			t.Fatal("noPasswordOnStdin blocked")
-			return nil, 0
+			return 0, nil
 		}
 	}
 
@@ -34,7 +34,7 @@ func TestNoPasswordOnStdinNeverBlocks(t *testing.T) {
 		}
 		defer r.Close()
 		defer w.Close() // open for the whole check: an ssh or CI stdin
-		err, d := check(t, r)
+		d, err := check(t, r)
 		if err != nil || d > 2*time.Second {
 			t.Fatalf("%v after %v", err, d)
 		}
@@ -49,7 +49,7 @@ func TestNoPasswordOnStdinNeverBlocks(t *testing.T) {
 			t.Fatal(err)
 		}
 		w.Close()
-		if err, _ := check(t, r); err == nil || !strings.Contains(err.Error(), "--password") {
+		if _, err := check(t, r); err == nil || !strings.Contains(err.Error(), "--password") {
 			t.Fatalf("a piped password was not refused: %v", err)
 		}
 	})
@@ -63,7 +63,7 @@ func TestNoPasswordOnStdinNeverBlocks(t *testing.T) {
 		if _, err := w.WriteString("s3cret"); err != nil {
 			t.Fatal(err)
 		}
-		if err, _ := check(t, r); err == nil {
+		if _, err := check(t, r); err == nil {
 			t.Fatal("a piped password was not refused")
 		}
 	})
@@ -75,7 +75,7 @@ func TestNoPasswordOnStdinNeverBlocks(t *testing.T) {
 		defer r.Close()
 		w.WriteString("\n\r\n")
 		w.Close()
-		if err, _ := check(t, r); err != nil {
+		if _, err := check(t, r); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -89,7 +89,7 @@ func TestNoPasswordOnStdinNeverBlocks(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer f.Close()
-		if err, _ := check(t, f); err == nil {
+		if _, err := check(t, f); err == nil {
 			t.Fatal("a password in a file was not refused")
 		}
 	})
@@ -99,7 +99,7 @@ func TestNoPasswordOnStdinNeverBlocks(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer f.Close()
-		if err, d := check(t, f); err != nil || d > time.Second {
+		if d, err := check(t, f); err != nil || d > time.Second {
 			t.Fatalf("%v after %v", err, d)
 		}
 	})

@@ -1278,14 +1278,14 @@ T("live: a revoked token, then the cluster deleted under open sockets", async ()
     if (r1.status !== 200) break;
     await sleep(1000);
   }
-  L("vw-b", "read after the token is revoked", "deny", outcome(r1), why(r1));
+  // Refused by the API server (401), or hidden once the monitor saw the refused credential (D2).
+  L("vw-b", "read after the token is revoked", "deny", outcome(r1) === "hidden" ? "deny" : outcome(r1), why(r1));
   const t = await adm(sup, "POST", "/api/admin/clusters/dead/test", {});
   cell("live", "super", "dead", "", "test says it fails", "deny", t.body?.ok ? "allow" : "deny", JSON.stringify(t.body).slice(0, 200));
   const c = (await adm(sup, "GET", "/api/admin/clusters")).body.clusters.find((x) => x.id === "dead");
-  // A failed test does not drop the ceiling read before; the monitor's next round does (info).
-  // Nobody gets anything either way: the API server refuses the revoked token.
-  const kept = c.ceiling?.known ? "kept" : "unknown";
-  cell("live", "super", "dead", "", "ceiling after a failed test (info)", kept, kept, JSON.stringify(c.ceiling ?? {}).slice(0, 200));
+  // A test refused with 401/403 drops the ceiling read before, and the admin view says why (D2).
+  const dropped = c.ceiling && !c.ceiling.known && /refused the kubeconfig's credential/.test(c.ceiling.error ?? "") ? "unknown, credential refused" : "kept";
+  cell("live", "super", "dead", "", "ceiling after a refused test", "unknown, credential refused", dropped, JSON.stringify(c.ceiling ?? {}).slice(0, 200));
   // Deleted under an open socket of the super-admin (on lab-ro, re-added below) and of vw-b.
   await wsOpen(vw, "dead", "dead", [{ op: "sub", id: "d", gvr: "v1/configmaps", ns: "team-b" }]);
   await sleep(1500);

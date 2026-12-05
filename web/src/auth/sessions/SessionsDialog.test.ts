@@ -1,0 +1,222 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createComponent, createNode, findAll, render, textOf, type Node } from "../../test/renderer";
+import SessionsDialog from "./SessionsDialog";
+
+const flush = () => new Promise<void>((r) => setImmediate(r));
+
+function jsonRes(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+}
+function errRes(code: string, message: string, status: number) {
+  return jsonRes({ error: { code, message } }, status);
+}
+
+const session = (over: Record<string, unknown> = {}) => ({
+  id: "s1",
+  current: false,
+  createdAt: "2026-03-04T10:00:00Z",
+  lastSeenAt: "2026-03-04T10:05:00Z",
+  address: "10.0.0.1",
+  agent: "Firefox",
+  ...over,
+});
+
+describe("SessionsDialog", () => {
+  beforeEach(() => {
+    vi.stubGlobal("document", {
+      activeElement: null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  function mount() {
+    const root = createNode("root");
+    const onClose = vi.fn();
+    const dispose = render(() => createComponent(SessionsDialog as any, { onClose }) as any, root);
+    const body = findAll(root, "div").find((d) => String(d.props.class).includes("sessions"))!;
+    const scrollIntoView = vi.fn();
+    (body as any).closest = () => null;
+    (body as any).querySelector = (sel: string) => {
+      if (sel === ".passkeys-list") return findAll(root, "div").find((d) => d.props.class === "passkeys-list") ?? null;
+      const m = sel.match(/\[data-row="(\d+)"\]/);
+      if (m) {
+        const row = findAll(root, "div").find((d) => d.props["data-row"] === Number(m[1]));
+        if (row) (row as any).scrollIntoView = scrollIntoView;
+        return row ?? null;
+      }
+      return null;
+    };
+    const key = (k: string, opts: Record<string, unknown> = {}) => {
+      const e = {
+        key: k,
+        ctrlKey: false,
+        metaKey: false,
+        altKey: false,
+        target: body,
+        preventDefault: vi.fn(),
+        stopPropagation: vi.fn(),
+        ...opts,
+      };
+      body.props.onKeyDown(e);
+      return e;
+    };
+    return { root, body, onClose, key, scrollIntoView, dispose };
+  }
+
+  it("shows loading, renders sessions with fallbacks, handles keyboard/click navigation and close", async () => {
+    let resolveList!: (r: Response) => void;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        () =>
+          new Promise<Response>((r) => {
+            resolveList = r;
+          }),
+      ),
+    );
+    const t = mount();
+    expect(textOf(t.root)).toContain("Loading");
+
+    resolveList(
+      jsonRes({
+        idleSeconds: 1800,
+        sessions: [session({ id: "cur", current: true }), session({ id: "other", address: "", agent: "" })],
+      }),
+    );
+    await flush();
+
+    expect(textOf(t.root)).toContain("30 min without activity");
+    expect(textOf(t.root)).toContain("10.0.0.1 · Firefox (this session)");
+    expect(textOf(t.root)).toContain("unknown address · unknown browser");
+
+    // Ignored keys (add/rename/unrelated) and move outside list
+    expect(t.key("a").preventDefault).not.toHaveBeenCalled();
+    expect(t.key("r").preventDefault).not.toHaveBeenCalled();
+    expect(t.key("x").preventDefault).not.toHaveBeenCalled();
+    expect(t.key("j", { target: { tagName: "DIV", closest: () => null } }).preventDefault).not.toHaveBeenCalled();
+
+    // Trying to end the current session via 'd' shows note
+    const dCur = t.key("d");
+    expect(dCur.preventDefault).toHaveBeenCalled();
+    expect(textOf(t.root)).toContain("this is the session you are using");
+
+    // Move down with 'j' selects second row and scrolls it into view
+    const jEv = t.key("j");
+    expect(jEv.preventDefault).toHaveBeenCalled();
+    expect(t.scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+
+    // Click first row selects it back, then click second row
+    const rows = findAll(t.root, "div").filter((d) => d.props.role === "option");
+    rows[0]!.props.onClick();
+    expect(rows[0]!.props["aria-selected"]).toBe(true);
+    rows[1]!.props.onClick();
+    expect(rows[1]!.props["aria-selected"]).toBe(true);
+
+    // Pressing 'd' on other session opens ConfirmDialog with fallback text, Cancel closes it
+    t.key("d");
+    expect(textOf(t.root)).toContain("End session");
+    expect(textOf(t.root)).toContain("unknown browser");
+    expect(textOf(t.root)).toContain("an unknown address");
+    const cancelBtn = findAll(t.root, "button").find((b) => textOf(b).includes("Cancel"))!;
+    cancelBtn.props.onClick();
+    await flush();
+    expect(textOf(t.root)).not.toContain("Sign out");
+
+    // Close button calls onClose; Modal backdrop also calls onClose
+    const closeBtn = findAll(t.root, "button").find((b) => textOf(b).includes("Close"))!;
+    closeBtn.props.onClick();
+    const backdrop = findAll(t.root, "div").find((d) => String(d.props.class).includes("menu-backdrop"))!;
+    backdrop.props.onMouseDown({ target: backdrop, currentTarget: backdrop });
+    expect(t.onClose).toHaveBeenCalledTimes(2);
+    t.dispose();
+
+    // Missing idleSeconds falls back to 0 min
+    vi.stubGlobal("fetch", vi.fn(async () => jsonRes({ sessions: [] })));
+    const tEmpty = mount();
+    await flush();
+    expect(textOf(tEmpty.root)).toContain("0 min without activity");
+    tEmpty.dispose();
+  });
+
+  it("ends a session, handles session_not_found, generic end error, and busy guard", async () => {
+    let deleteCall = 0;
+    let holdDelete: ((r: Response) => void) | undefined;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/auth/sessions" && (!init?.method || init.method === "GET")) {
+          return jsonRes({ idleSeconds: 600, sessions: [session({ id: "s2", address: "1.2.3.4", agent: "Chrome" })] });
+        }
+        deleteCall++;
+        if (deleteCall === 1) {
+          return new Promise<Response>((r) => {
+            holdDelete = r;
+          });
+        }
+        if (deleteCall === 2) return errRes("session_not_found", "gone", 404);
+        return errRes("internal", "boom", 500);
+      }),
+    );
+
+    const t = mount();
+    await flush();
+
+    // Open confirm via End session button and confirm
+    const endBtn = () => findAll(t.root, "button").find((b) => textOf(b).includes("End session"))!;
+    endBtn().props.onClick();
+    expect(textOf(t.root)).toContain("Chrome");
+    expect(textOf(t.root)).toContain("1.2.3.4");
+    const submitConfirm = () => findAll(t.root, "form")[0]!.props.onSubmit({ preventDefault: vi.fn() });
+    submitConfirm();
+
+    // While busy, pressing 'd' is ignored
+    t.key("d");
+    expect(textOf(t.root)).not.toContain("Sign out");
+
+    holdDelete!(jsonRes({}));
+    await flush();
+    expect(textOf(t.root)).toContain("session ended");
+
+    // Second delete -> session_not_found
+    endBtn().props.onClick();
+    submitConfirm();
+    await flush();
+    expect(textOf(t.root)).toContain("that session had ended already");
+
+    // Third delete -> 500 error
+    endBtn().props.onClick();
+    submitConfirm();
+    await flush();
+    expect(textOf(t.root)).toContain("500 boom");
+    t.dispose();
+  });
+
+  it("handles initial load failure, empty list focus fallback, and unmount while loading", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => errRes("internal", "down", 500)));
+    const t1 = mount();
+    await flush();
+    expect(textOf(t1.root)).toContain("500 down");
+    expect(textOf(t1.root)).not.toContain("Loading");
+    t1.dispose();
+
+    // Unmount before initial fetch resolves hits !alive guard
+    let resolveLate!: (r: Response) => void;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        () =>
+          new Promise<Response>((r) => {
+            resolveLate = r;
+          }),
+      ),
+    );
+    const t2 = mount();
+    t2.dispose();
+    resolveLate(jsonRes({ idleSeconds: 60, sessions: [] }));
+    await flush();
+  });
+});

@@ -24,6 +24,7 @@ describe("auth state machine", () => {
   it("a temporary password: login -> choose a new password -> TOTP enrollment -> app", () => {
     let st = run([{ e: "me401", code: "unauthenticated" }, { e: "login", next: "change_password", user: "bob" }]);
     expect(st).toEqual({ s: "changePw", user: "bob" });
+    expect(run([{ e: "login", next: "change_password" }])).toEqual({ s: "changePw" });
     // The password step hands over to the next one with the same event.
     expect(run([{ e: "login", next: "enroll_totp", user: "bob" }], st)).toEqual({ s: "enroll", user: "bob" });
     expect(run([{ e: "login", next: "totp", user: "bob" }], st)).toEqual({ s: "totp", user: "bob" });
@@ -88,6 +89,7 @@ describe("auth state machine", () => {
     expect(run([{ e: "me401", code: "unauthenticated" }], st).s).toBe("recovery");
     st = run([{ e: "codesSaved" }], st);
     expect(st).toEqual({ s: "loading" });
+    expect(run([{ e: "codesSaved" }], st)).toEqual({ s: "loading" });
     expect(run([{ e: "me", me: me("local") }], st).s).toBe("app");
   });
 

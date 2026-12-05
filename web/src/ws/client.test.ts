@@ -418,4 +418,92 @@ describe("WsClient streams (logs, exec)", () => {
     FakeWS.last!.open();
     expect(FakeWS.last!.sent).toEqual([]);
   });
+
+  it("rebind() is a no-op for same URL and resets socket/subs for a new URL", () => {
+    const c = make("ws://x/ws");
+    c.start();
+    FakeWS.last!.open();
+    c.subscribe("v1/pods", "d", () => {});
+    c.rebind("ws://x/ws");
+    expect(c.state()).toBe("open");
+    c.rebind("ws://y/ws?cluster=b");
+    expect(c.state()).toBe("closed");
+    c.start();
+    expect(FakeWS.last!.url).toBe("ws://y/ws?cluster=b");
+    FakeWS.last!.open();
+    expect(FakeWS.last!.sent).toEqual([]);
+  });
+
+  it("retryNow() skips backoff when closed, and ignores when open, stopped, or gating", async () => {
+    const c = make();
+    // stopped -> ignored
+    c.retryNow();
+    expect(c.state()).toBe("closed");
+
+    c.start();
+    FakeWS.last!.open();
+    // open -> ignored
+    const before = FakeWS.count;
+    c.retryNow();
+    expect(FakeWS.count).toBe(before);
+
+    // closed with gate that throws -> retries via scheduleReconnect
+    let rejectGate!: (e: Error) => void;
+    c.gate = () => new Promise((_, rej) => (rejectGate = rej));
+    FakeWS.last!.close();
+    c.retryNow(); // starts gating
+    c.retryNow(); // already gating -> ignored
+    rejectGate(new Error("network"));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(c.state()).toBe("closed");
+    expect(c.retryAt()).not.toBeNull();
+
+    // now gate resolves ok and retryNow connects immediately
+    c.gate = async () => "ok";
+    c.retryNow();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(c.state()).toBe("connecting");
+  });
+
+  it("handles stats, fieldSelector, Uint8Array sendData, non-exec resize, bad binary/JSON frames, and unknown_cluster", () => {
+    const c = make();
+    c.start();
+    FakeWS.last!.open();
+    const got: unknown[] = [];
+    const unsub = c.stats((f) => got.push(f));
+    expect(FakeWS.last!.sent.at(-1)).toEqual({ op: "stats", id: "1" });
+    FakeWS.last!.recv({ id: "1", t: "stats", cpu: 10, mem: 20 });
+    expect(got).toHaveLength(1);
+    unsub();
+    expect(FakeWS.last!.sent.at(-1)).toEqual({ op: "unsub", id: "1" });
+
+    c.subscribe("v1/pods", "d", () => {}, { fieldSelector: "metadata.name=p" });
+    expect(FakeWS.last!.sent.at(-1)).toEqual({ op: "sub", id: "2", gvr: "v1/pods", ns: "d", fieldSelector: "metadata.name=p" });
+
+    const h = c.openStream({ op: "logs", ns: "d", pod: "p", container: "c", follow: true, previous: false }, { onFrame: () => {} });
+    h.sendData(new Uint8Array([65, 66]));
+    expect(FakeWS.last!.bin.length).toBe(1);
+    h.resize(80, 24);
+    expect(FakeWS.last!.sent.at(-1)).toEqual({ op: "resize", id: h.id, cols: 80, rows: 24 });
+    h.close();
+    h.resize(90, 30); // closed -> no-op
+    h.sendData("ignored");
+
+    // Bad binary frame and bad JSON frame are ignored
+    FakeWS.last!.recvBinary(new Uint8Array([0]));
+    FakeWS.last!.onmessage?.({ data: "not-json" } as MessageEvent);
+    // Connection-level error and unknown_cluster
+    FakeWS.last!.recv({ id: "", t: "err", code: 404, reason: "unknown_cluster", message: "gone" });
+    expect(c.lastError()).toBe("404 gone");
+    // Connection-level non-err frame
+    FakeWS.last!.recv({ id: "", t: "end" });
+    // AI done frame removes stream
+    const aiFrames: string[] = [];
+    const ah = c.openStream({ op: "ai", prompt: "hi", cluster: "default", ns: "d", kind: "pods", context: {} } as never, { onFrame: (f) => aiFrames.push(f.t) });
+    FakeWS.last!.recv({ id: ah.id, t: "ai", ev: "done" });
+    expect(aiFrames).toEqual(["ai"]);
+    ah.close(); // already removed
+  });
 });

@@ -6,6 +6,7 @@ describe("stream errors", () => {
     expect(streamErrorText(400, 'container "a" in pod "b" is waiting to start: ContainerCreating')).toBe('container "a" in pod "b" is waiting to start: ContainerCreating');
     expect(streamErrorText(403, 'pods "b" is forbidden')).toBe('refused by Kubernetes (403): pods "b" is forbidden');
     expect(streamErrorText(502, "")).toBe("error 502");
+    expect(streamErrorText(0, "")).toBe("unknown error");
   });
   it("says a container is not running in plain words", () => {
     expect(shellErrorText(502, 'exec failed: unable to upgrade connection: container not found ("main")')).toBe("cannot open a shell: the container is not running");

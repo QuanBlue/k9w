@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearReturnTo, rememberReturnTo, safeReturnTo, takeReturnTo } from "./returnTo";
 
 describe("safeReturnTo: open-redirect table", () => {
@@ -69,6 +69,30 @@ describe("safeReturnTo: open-redirect table", () => {
 
   it("refuses values that are not strings", () => {
     for (const v of [undefined, null, 5, {}, ["/ns"]]) expect(safeReturnTo(v, "")).toBeNull();
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("refuses when URL parsing throws or resolves to another origin", () => {
+    vi.stubGlobal(
+      "URL",
+      class {
+        constructor() {
+          throw new TypeError("bad url");
+        }
+      },
+    );
+    expect(safeReturnTo("/ns/default", "")).toBeNull();
+
+    vi.stubGlobal(
+      "URL",
+      class {
+        origin = "http://evil.example";
+        pathname = "/ns/default";
+        search = "";
+      },
+    );
+    expect(safeReturnTo("/ns/default", "")).toBeNull();
   });
 });
 

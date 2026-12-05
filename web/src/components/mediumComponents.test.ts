@@ -93,7 +93,7 @@ describe("Help", () => {
   const bindings: Binding[] = [
     { keys: ["d"], action: "describe", help: "Describe", group: "resource", ctx: "table" },
     { keys: ["l"], action: "logs", help: "Logs", group: "resource", ctx: "table" },
-    { keys: ["1", "2", "3", "4", "5"], action: "ns", help: "Namespace", group: "navigation", ctx: "global" },
+    { keys: ["1", "2", "3", "4", "5"], action: "nsFav", help: "Namespace", group: "navigation", ctx: "global" },
     { keys: ["?"], action: "help", help: "Help", group: "general", ctx: "global" },
   ];
 
@@ -149,6 +149,15 @@ describe("Help", () => {
     expect(textOf(root)).toContain("SLASH COMMANDS");
     expect(textOf(root)).toContain("//text");
     dispose();
+
+    // Non-Assistant title without commands prop uses default {}
+    const root2 = createNode("root");
+    const dispose2 = render(
+      () => createComponent(Help as any, { title: "Nodes", bindings: [], onClose: () => {} }) as any,
+      root2,
+    );
+    expect(textOf(root2)).toContain("COMMANDS");
+    dispose2();
   });
 });
 
@@ -157,7 +166,7 @@ describe("LookDialog", () => {
 
   it("validates label, submits trimmed look, shows server error, and guards cancel", async () => {
     const root = createNode("root");
-    const onSave = vi.fn(async () => "server rejected");
+    const onSave = vi.fn<() => Promise<string | null>>(async () => "server rejected");
     const onCancel = vi.fn();
     const dispose = render(
       () => createComponent(LookDialog as any, { cluster, onSave, onCancel }) as any,
@@ -201,6 +210,15 @@ describe("LookDialog", () => {
     await Promise.resolve();
     await Promise.resolve();
     dispose();
+
+    // Cluster with undefined label and color defaults to empty strings
+    const root2 = createNode("root");
+    const d2 = render(
+      () => createComponent(LookDialog as any, { cluster: { id: "dev" } as AdminCluster, onSave: async () => null, onCancel: () => {} }) as any,
+      root2,
+    );
+    expect(findAll(root2, "input")[0]!.props.value).toBe("");
+    d2();
   });
 });
 
@@ -355,5 +373,17 @@ describe("RbacDialog", () => {
     expect(textOf(root2)).toContain("Shared identity");
     expect(textOf(root2)).toContain("cannot read the manifest");
     dispose2();
+
+    // Generic (no cluster) successful load uses k9w-rbac.yaml
+    h.getClusterRbacYaml.mockResolvedValueOnce("kind: ClusterRole");
+    const root3 = createNode("root");
+    const dispose3 = render(
+      () => createComponent(RbacDialog as any, { onCancel: () => {} }) as any,
+      root3,
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(textOf(root3)).toContain("k9w-rbac.yaml");
+    dispose3();
   });
 });

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { dots, levelOf, loadHistory, push, PULSE_MIN_WIDTH, PULSE_RESERVE_FROM, pulseFits, saveHistory, shown, summary, yRange } from "./pulse";
 
@@ -51,6 +51,7 @@ describe("pulse chart", () => {
 describe("pulse summary and history", () => {
   it("summarises the known samples", () => {
     expect(summary([10, null, 30])).toEqual({ now: 30, avg: 20, max: 30 });
+    expect(summary([10, null])).toEqual({ now: null, avg: 10, max: 10 });
     expect(summary([null, null])).toEqual({ now: null, avg: null, max: null });
   });
 
@@ -74,5 +75,20 @@ describe("pulse summary and history", () => {
     m.set("k9w.pulse", "{not json");
     expect(loadHistory(2000, store)).toEqual([]);
     expect(loadHistory(2000, undefined)).toEqual([]);
+
+    // Default tabStore() uses sessionStorage when available, and saveHistory swallows storage errors
+    vi.stubGlobal("sessionStorage", {
+      getItem: (k: string) => m.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        if (v.includes("throw")) throw new Error("quota");
+        m.set(k, v);
+      },
+    });
+    saveHistory([{ cpu: 5, mem: 6 }], 1000);
+    expect(loadHistory(2000)).toEqual([{ cpu: 5, mem: 6 }]);
+    expect(() => saveHistory([{ cpu: "throw" }], 1000)).not.toThrow();
+    vi.unstubAllGlobals();
   });
 });
+
+afterEach(() => vi.unstubAllGlobals());

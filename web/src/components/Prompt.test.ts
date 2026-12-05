@@ -105,6 +105,11 @@ describe("Prompt", () => {
     input.props.onKeyDown(eEsc);
     expect(onCancel).toHaveBeenCalledTimes(1);
 
+    // Other keys (e.g. "x") are ignored without preventDefault
+    const eOther = { key: "x", preventDefault: vi.fn(), currentTarget: input };
+    input.props.onKeyDown(eOther);
+    expect(eOther.preventDefault).not.toHaveBeenCalled();
+
     // Blur: when activeElement === input (window blur), does not call onLeave; otherwise calls onLeave
     activeEl = input;
     input.props.onBlur();

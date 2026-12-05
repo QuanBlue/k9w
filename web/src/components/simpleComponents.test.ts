@@ -130,6 +130,22 @@ describe("SaveBar", () => {
     setHide(true);
     expect(findAll(root, "button")).toHaveLength(0);
     dispose();
+
+    // Default optional classes omitted
+    const root2 = createNode("root");
+    const d2 = render(
+      () =>
+        createComponent(SaveBar as any, {
+          status: "no changes",
+          canSave: false,
+          canDiscard: false,
+          onSave: () => {},
+          onDiscard: () => {},
+        }) as any,
+      root2,
+    );
+    expect(textOf(root2)).toContain("no changes");
+    d2();
   });
 });
 
@@ -205,6 +221,14 @@ describe("MenuBox, DialogBox, and Hints", () => {
     expect(textOf(root2)).toContain("esc");
     expect(textOf(root2)).toContain("cancel");
     d2();
+
+    const root3 = createNode("root");
+    const d3 = render(
+      () => createComponent(DialogBox as any, { title: "Plain", titleId: "p-id", children: "hi" }) as any,
+      root3,
+    );
+    expect(textOf(root3)).toContain("Plain");
+    d3();
   });
 });
 
@@ -307,6 +331,22 @@ describe("PrimaryDialog", () => {
     );
     expect(textOf(r2)).toContain("kubeconfig /etc/k, context ctx1.");
     d2();
+
+    const r4 = createNode("root");
+    const d4 = render(
+      () =>
+        createComponent(PrimaryDialog as any, {
+          kubeconfig: undefined,
+          context: undefined,
+          managed: false,
+          restricted: true,
+          onSave: () => {},
+          onCancel,
+        }) as any,
+      r4,
+    );
+    expect(textOf(r4)).toContain("path on the machine k9w runs on ()");
+    d4();
 
     const r3 = createNode("root");
     const d3 = render(

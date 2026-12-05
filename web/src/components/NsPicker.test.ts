@@ -115,8 +115,10 @@ describe("NsPicker", () => {
     // No match message when filter matches nothing
     input.props.onInput({ currentTarget: { value: "zzzzzz" } });
     expect(textOf(root)).toContain('no namespace matches "zzzzzz"');
-    // Enter with empty list does nothing
+    // Enter and movement with empty list do nothing
     const prevCount = onPick.mock.calls.length;
+    fireKey("j");
+    fireKey("Enter", { target: input });
     fireKey("Enter");
     expect(onPick).toHaveBeenCalledTimes(prevCount);
 

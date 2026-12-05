@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Node as BaseNode } from "../test/renderer";
-import type { AutoPair, ThemePref } from "../theme";
+import type { AutoPair } from "../theme";
 
 interface ExtraNode extends BaseNode {
   blur: ReturnType<typeof vi.fn>;
@@ -8,7 +8,7 @@ interface ExtraNode extends BaseNode {
 }
 
 const themeMock = vi.hoisted(() => ({
-  pref: "auto" as ThemePref,
+  pref: "auto",
   pair: { dark: "dark", light: "light" } as AutoPair,
   previewTheme: vi.fn(),
   setTheme: vi.fn(),
@@ -127,9 +127,10 @@ describe("ThemePicker", () => {
     fireKey("Enter", { target: input });
     expect(focusList).toHaveBeenCalled();
 
-    // Filter with no match shows message and Enter does not keep
+    // Filter with no match shows message and movement/Enter do not keep
     input.props.onInput({ currentTarget: { value: "zzzzzz-no-theme" } });
     expect(textOf(root)).toContain('no theme matches "zzzzzz-no-theme"');
+    fireKey("j");
     fireKey("Enter");
     expect(themeMock.setTheme).not.toHaveBeenCalled();
 

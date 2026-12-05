@@ -516,10 +516,10 @@ func TestClusterEdgeCasesAndErrors(t *testing.T) {
 		t.Fatal("expected probes sent")
 	}
 	podCreateMode.Store(2)
-	_ = <-cl.probes(ctx, "r2", p, 10*time.Millisecond)
+	<-cl.probes(ctx, "r2", p, 10*time.Millisecond)
 	cctx5, cancel5 := context.WithCancel(ctx)
 	cancel5()
-	_ = <-cl.probes(cctx5, "r3", p, time.Minute)
+	<-cl.probes(cctx5, "r3", p, time.Minute)
 }
 
 func TestServerLifecycleAndProcMetrics(t *testing.T) {

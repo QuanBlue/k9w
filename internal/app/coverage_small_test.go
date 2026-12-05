@@ -29,7 +29,7 @@ import (
 
 type stubVolStats struct{}
 
-func (stubVolStats) Acquire() func()                                     { return func() {} }
+func (stubVolStats) Acquire() func()                                        { return func() {} }
 func (stubVolStats) Snapshot() (map[string]volstats.Usage, <-chan struct{}) { return nil, nil }
 
 type recAuditor struct {

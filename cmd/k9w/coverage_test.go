@@ -438,7 +438,6 @@ func TestSupervisorUserBackupAndS3Helpers(t *testing.T) {
 		t.Fatal("expected kubeconfig error")
 	}
 	var clBuf bytes.Buffer
-	type nopWC struct{ *bytes.Buffer }
 	aud, done := cliAuditor(&where{inPod: true}, io.Discard, func() (io.WriteCloser, error) {
 		return struct {
 			io.Writer

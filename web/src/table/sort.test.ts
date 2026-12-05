@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Row, TableFrame } from "../ws/protocol";
 import { TableData } from "./data";
-import { naturalCompare, parseAge, sortValue, toggleSort } from "./sort";
+import { naturalCompare, parseAge, parseSort, sortParam, sortValue, toggleSort } from "./sort";
 import { rowState, stateCols } from "./status";
 
 const cols: TableFrame = {
@@ -186,5 +186,22 @@ describe("CPU and MEM order", () => {
     expect(d.order).toEqual(["b", "c", "a"]);
     d.apply({ id: "1", t: "diff", upd: [{ uid: "a", ns: "d", name: "a", cells: ["a", 1] }, { uid: "c", ns: "d", name: "c", cells: ["c", "n/a"] }] });
     expect(d.order).toEqual(["a", "b", "c"]);
+
+    // hasUsage returns false when no row has a numeric value
+    const d2 = new TableData();
+    d2.apply({ id: "1", t: "cols", cols: [{ name: "Name", priority: 0 }, { name: "CPU", priority: 0 }] });
+    d2.apply({ id: "1", t: "rows", rows: [{ uid: "a", ns: "d", name: "a", cells: ["a", "n/a"] }] });
+    expect(d2.hasUsage("CPU")).toBe(false);
+    expect(d2.hasUsage("MEM")).toBe(false);
+  });
+
+  it("formats and parses sort params", () => {
+    expect(sortParam({ col: "", desc: false })).toBe("");
+    expect(sortParam({ col: "AGE", desc: false })).toBe("AGE");
+    expect(sortParam({ col: "AGE", desc: true })).toBe("-AGE");
+    expect(parseSort("")).toEqual({ col: "", desc: false });
+    expect(parseSort("AGE")).toEqual({ col: "AGE", desc: false });
+    expect(parseSort("-AGE")).toEqual({ col: "AGE", desc: true });
+    expect(parseSort("-")).toEqual({ col: "", desc: false });
   });
 });

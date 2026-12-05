@@ -13,6 +13,10 @@ describe("defaultCols", () => {
     expect(defaultCols(events, true)).toHaveLength(8);
     const pods = cols("Name", "Ready", "IP*");
     expect(named(pods, defaultCols(pods, false))).toEqual(["Name", "Ready"]);
+    const eventsNoCount = cols("Last Seen", "Reason", "Object", "Message");
+    expect(named(eventsNoCount, defaultCols(eventsNoCount, false))).toEqual(["Last Seen", "Reason", "Object", "Message"]);
+    const eventsWithCount = cols("Last Seen", "Reason", "Object", "Count", "Message");
+    expect(named(eventsWithCount, defaultCols(eventsWithCount, false))).toEqual(["Last Seen", "Reason", "Object", "Count", "Message"]);
   });
 });
 
@@ -28,6 +32,11 @@ describe("narrowCols", () => {
   it("leaves a wide, fitting or unmeasured frame alone", () => {
     expect(narrowCols(pods, all, widths, 200)).toBe(all);
     expect(narrowCols(pods, all, widths, 0)).toBe(all);
+  });
+  it("caps MESSAGE width, breaks unknown-column ties by index, and handles missing widths/cols", () => {
+    const ev = cols("Last Seen", "Message", "ExtraA", "ExtraB");
+    expect(named(ev, narrowCols(ev, [0, 1, 2, 3], [8, 80, 10, 10], 55))).toEqual(["Last Seen", "Message", "ExtraA"]);
+    expect(narrowCols(cols("Name"), [0, 99], [40], 20)).toEqual([0]);
   });
 });
 

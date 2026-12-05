@@ -96,6 +96,15 @@ describe("TableModel", () => {
       expect(m.highlight("2")).toBeNull();
       expect(m.highlight("1")).toBeNull();
 
+      // Update and delete the same row in one diff frame
+      m.apply({
+        id: "1",
+        t: "diff",
+        upd: [{ uid: "2", ns: "d", name: "b", cells: ["b2"] }],
+        del: ["2"],
+      });
+      expect(m.row("2")()).toBeUndefined();
+
       // toggleSort (descFirst and missing column) & setSort
       expect(m.toggleSort("NOPE")).toBe(false);
       expect(m.toggleSort("NAME", true)).toBe(true);
@@ -108,10 +117,10 @@ describe("TableModel", () => {
       // Clear with keep=true vs keep=false
       m.setFilter("a");
       expect(m.keys()).toEqual(["1"]);
-      m.setFilter("^a$"); // regex filter exercises data.fields()
+      m.setFilter("^a2$"); // regex filter exercises data.fields()
       expect(m.keys()).toEqual(["1"]);
       m.clear(false, true);
-      expect(m.filter()).toBe("^a$");
+      expect(m.filter()).toBe("^a2$");
       m.clear(true, false);
       expect(m.filter()).toBe("");
       expect(m.total()).toBe(0);

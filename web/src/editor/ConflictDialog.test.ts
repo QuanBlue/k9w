@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createComponent, createNode, findAll, render, textOf, type Node } from "../test/renderer";
+import { createComponent, createNode, findAll, render, textOf } from "../test/renderer";
 import ConflictDialog from "./ConflictDialog";
 
 import { createEffect } from "solid-js";

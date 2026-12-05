@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { statusClass } from "./status";
+import { rowState, stateCols, statusClass } from "./status";
 
 describe("statusClass", () => {
   it.each([
@@ -16,7 +16,13 @@ describe("statusClass", () => {
     ["Evicted", "st-err"],
     ["Completed", "st-done"],
     ["Terminating", "st-term"],
+    ["Ready,SchedulingDisabled", "st-warn"],
   ])("%s -> %s", (s, c) => {
     expect(statusClass(s)).toBe(c);
+  });
+
+  it("handles non-ratio completions gracefully", () => {
+    const jobs = stateCols([{ name: "COMPLETIONS", priority: 0 }]);
+    expect(rowState(jobs, ["-"])).toBe("st-ok");
   });
 });

@@ -27,4 +27,14 @@ describe("empty table text", () => {
     expect(whereOf("k9w-e2e/multi", true)).toBe("k9w-e2e/multi");
     expect(whereOf("", true)).toBeUndefined();
   });
+  it("reports missing namespaces and empty label-filtered results", () => {
+    expect(emptyText({ missingNs: "ghost", total: 0, filter: "", what: "Pods" })).toEqual({
+      text: 'Namespace "ghost" not found',
+      hint: "<0> lists all namespaces, :ns the ones that exist",
+    });
+    expect(emptyText({ total: 0, filter: "-l app=web", what: "Pods", where: "namespace default" })).toEqual({
+      text: "No Pods match /-l app=web in namespace default",
+      hint: "<esc> clears the filter",
+    });
+  });
 });

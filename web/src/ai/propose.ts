@@ -3,7 +3,7 @@
 // to carry out. The server compares the request with the proposal it stored; nothing here
 // is trusted for what really happened.
 
-import { ApiError, applyYaml, deleteObject, objectPath, restartObject, rollbackHelm, scaleObject } from "../api";
+import { ApiError, applyYaml, deleteObject, objectPath, restartObject, rollbackHelm, scaleObject, serverMessage } from "../api";
 import { withStepUp } from "../auth/stepup";
 import { writeErrorText } from "../writes";
 import { visible } from "./safe";
@@ -96,7 +96,7 @@ export async function execute(c: Card, force = false): Promise<Result> {
     if (e instanceof ApiError) {
       if (e.code === "apply_conflict" && c.kind === "apply" && !force) return { outcome: "failed", detail: cut(e.message), conflict: e.message };
       // The card is no longer usable: the object changed since it was made, or the server does not know it.
-      if (e.code === "proposal_stale") return { outcome: "failed", detail: cut(e.message || STALE_TEXT) };
+      if (e.code === "proposal_stale") return { outcome: "failed", detail: cut(serverMessage(e) || STALE_TEXT) };
       if (e.code === "proposal_mismatch") return { outcome: "failed", detail: MISMATCH_TEXT };
       // The server could not store that the card was used, so it ran nothing (the card may count as used now).
       if (e.code === "proposal_unavailable") return { outcome: "failed", detail: UNAVAILABLE_TEXT };

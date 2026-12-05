@@ -296,7 +296,26 @@ describe("propose remaining edge cases", () => {
       typeName: false,
       expires: new Date(Date.now() + 60_000).toISOString(),
     });
-    expect(res).toEqual({ outcome: "failed", detail: "HTTP 409" });
+    expect(res).toEqual({ outcome: "failed", detail: STALE_TEXT });
+    // No JSON body at all: the status text ("Conflict") is not shown either.
+    vi.stubGlobal("fetch", async () => new Response("<html>", { status: 409, statusText: "Conflict" }));
+    const card = {
+      id: "p3",
+      kind: "restart" as const,
+      gvr: "apps/v1/deployments",
+      namespace: "default",
+      name: "api",
+      reason: "",
+      risk: "",
+      undo: "",
+      executable: true,
+      typeName: false,
+      expires: new Date(Date.now() + 60_000).toISOString(),
+    };
+    // A non-JSON 409 keeps the status as its code, so it is not a stale proposal: the generic write error.
+    const plain = await execute(card);
+    expect(plain.outcome).toBe("failed");
+    expect(plain.detail).not.toBe(STALE_TEXT);
     vi.unstubAllGlobals();
     setCsrfToken("");
   });

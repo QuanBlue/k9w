@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, deleteObject, enrollConfirm, errorText, keepRecentFailures, recentFailuresText, takeRecentFailures, waitText, getMe, getObjectJson, lastRequestAt, setCsrfToken, setSessionLostHandler, setSessionRotatedHandler, stepUp } from "./api";
+import { ApiError, deleteObject, enrollConfirm, errorText, keepRecentFailures, recentFailuresText, takeRecentFailures, waitText, getMe, getObjectJson, lastRequestAt, serverMessage, setCsrfToken, setSessionLostHandler, setSessionRotatedHandler, stepUp } from "./api";
 
 type Call = { path: string; token?: string; body?: unknown };
 
@@ -345,5 +345,16 @@ describe("sign-in refusals and failures", () => {
     expect(calls.length).toBeGreaterThan(50);
     vi.unstubAllGlobals();
     api.setCsrfToken("");
+  });
+});
+
+describe("serverMessage", () => {
+  it("returns only the text the server wrote, never the filled-in status", () => {
+    expect(serverMessage(new ApiError(409, "proposal_stale", "changed", undefined, { error: { code: "proposal_stale", message: "changed" } }))).toBe("changed");
+    expect(serverMessage(new ApiError(409, "proposal_stale", "HTTP 409", undefined, { error: { code: "proposal_stale", message: "" } }))).toBe("");
+    expect(serverMessage(new ApiError(409, "proposal_stale", "HTTP 409", undefined, { error: { code: "proposal_stale" } }))).toBe("");
+    expect(serverMessage(new ApiError(409, "409", "Conflict", undefined, { message: "top-level" }))).toBe("");
+    expect(serverMessage(new ApiError(409, "409", "Conflict"))).toBe("");
+    expect(serverMessage(new ApiError(409, "x", "m", undefined, { error: { message: 7 } }))).toBe("");
   });
 });

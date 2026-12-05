@@ -23,6 +23,12 @@ change flags, chart values or the API.
   `X-K9w-Cluster` headers) answered for the first value; it now answers 400 `bad_request`, as a
   query and a header that differ already did. The WebSocket upgrade ignored that conflict and
   opened on the primary cluster; it now refuses it the same way.
+- **Editors could not open a shell on a cluster bound by k9w's manifest.** `k9w-edit` (the
+  manifest of Admin > Clusters > `y`, the groups API and the Helm chart) left out the `get` on
+  `pods/exec`, `pods/attach`, `pods/portforward` and `pods/proxy` that the built-in `edit` grants
+  in the rule it shares with Secrets. A shell is a WebSocket upgrade, a GET, so Kubernetes refused
+  it (`cannot get resource "pods/exec"`). The role now has that `get`, still with no Secrets.
+  Apply the manifest (or upgrade the chart) again.
 
 ### Added: shared identity for kubeconfigs that cannot impersonate
 

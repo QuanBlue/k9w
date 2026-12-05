@@ -3,6 +3,7 @@ package clusters
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -184,6 +185,30 @@ func TestRegistryRBACManifest(t *testing.T) {
 	}
 	if y, err = r.RBACManifest(DefaultID); err != nil || !strings.Contains(y, "name: k9w-admin\n") || strings.Contains(y, "name: k9w-viewer\n") || !strings.Contains(y, `resourceNames: ["k9w:install:local"]`) {
 		t.Fatalf("the primary cluster has a manifest too: %v: %s", err, y)
+	}
+}
+
+// An editor opens a shell: since Kubernetes 1.30 the exec is a WebSocket upgrade,
+// a GET on pods/exec (with create too), and the built-in edit grants that get in
+// the rule it shares with Secrets, which k9w-edit leaves out.
+func TestEditRoleAllowsTheShellButNoSecrets(t *testing.T) {
+	allows := func(verb, res string) bool {
+		for _, r := range EditRole().Rules {
+			if slices.Contains(r.APIGroups, "") && slices.Contains(r.Resources, res) && slices.Contains(r.Verbs, verb) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, res := range []string{"pods/exec", "pods/attach", "pods/portforward"} {
+		if !allows("get", res) || !allows("create", res) {
+			t.Errorf("k9w-edit: get and create on %s", res)
+		}
+	}
+	for _, v := range []string{"get", "list", "watch"} {
+		if allows(v, "secrets") {
+			t.Errorf("k9w-edit: %s secrets", v)
+		}
 	}
 }
 

@@ -31,7 +31,7 @@ mkdir -p ~/.config/k9w
 k9w user add alice --group k9w:super-admin --users-file ~/.config/k9w/users.json
 ```
 
-This prints a one-time enrollment link for `http://localhost:8080` (change it with `--url` or `K9W_EXTERNAL_URL`). Open it once the server runs: you choose the password there, then set up the second factor. The link works once, for 72 hours; `k9w user link alice` makes a new one.
+This prints a one-time enrollment link for `http://localhost:8080` (change it with `--url` or `K9W_EXTERNAL_URL`). Open it once the server runs: you choose the password there, then set up the second factor. The link works once, for 72 hours; `k9w user link alice` makes a new one. Without `--password`, a password piped to `add` is refused (pass `--password`), but `add` never waits on its input: stdin is read only when it is a file, or a pipe that has data within 200 ms; a terminal, `/dev/null` or a pipe nobody writes to (an ssh session, a CI step) is not read.
 
 For scripts, `--password` reads the password from standard input instead; it is never taken from a flag value or an environment variable. On a terminal you are asked twice without echo. When stdin is a pipe, the first line is the password:
 

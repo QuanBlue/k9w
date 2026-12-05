@@ -20,6 +20,10 @@ change flags, chart values or the API.
   credential, or the monitor's check, is refused by the API server with 401 or 403, a
   shared-identity cluster's ceiling is now marked unknown at once (nobody has access, as before)
   and Admin > Clusters says the credential was refused, instead of the ceiling read before.
+- **`k9w user add` without `--password` could hang** when stdin was open but not a terminal (an
+  ssh session, a CI step, a supervisor): it read stdin to its end to refuse a piped password. It
+  now reads it only when it is a regular file, or a pipe or socket with data within 200 ms; a
+  terminal or a character device such as `/dev/null` is not read.
 
 ### Fixed: `k9w cluster` and the install name
 

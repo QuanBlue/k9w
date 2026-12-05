@@ -954,9 +954,9 @@ func TestDescribeWorkloadsCoverage(t *testing.T) {
 		"apiVersion": "apps/v1", "kind": "StatefulSet",
 		"metadata": map[string]any{"name": "db", "namespace": "default"},
 		"spec": map[string]any{
-			"selector":            map[string]any{"matchLabels": map[string]any{"app": "db"}},
-			"podManagementPolicy": "Parallel",
-			"updateStrategy":      map[string]any{"type": "RollingUpdate", "rollingUpdate": map[string]any{"partition": 1, "maxUnavailable": "1"}},
+			"selector":                             map[string]any{"matchLabels": map[string]any{"app": "db"}},
+			"podManagementPolicy":                  "Parallel",
+			"updateStrategy":                       map[string]any{"type": "RollingUpdate", "rollingUpdate": map[string]any{"partition": 1, "maxUnavailable": "1"}},
 			"persistentVolumeClaimRetentionPolicy": map[string]any{"whenDeleted": "Delete", "whenScaled": "Retain"},
 			"volumeClaimTemplates": []any{
 				map[string]any{"metadata": map[string]any{"name": "data"}, "spec": map[string]any{"storageClassName": "fast", "resources": map[string]any{"requests": map[string]any{"storage": "10Gi"}}, "accessModes": []any{"ReadWriteOnce"}}},

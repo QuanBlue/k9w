@@ -805,3 +805,241 @@ func TestSmallFilesExtraCoverage(t *testing.T) {
 
 // Keep bytes import used if needed
 var _ = bytes.NewReader
+
+func TestHelmAndTableAndRulesExtraCoverage(t *testing.T) {
+	// helm.go: decodeReleaseJSON bad gzip, labelVersion invalid, parseHelmTime invalid, summarize bad payload/json
+	badGzip := base64.StdEncoding.EncodeToString([]byte{0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0x01})
+	if _, err := decodeReleaseJSON(base64.StdEncoding.EncodeToString([]byte(badGzip))); err == nil {
+		t.Fatal("expected bad gzip error")
+	}
+	if labelVersion(map[string]string{"version": "0"}) != 0 || labelVersion(map[string]string{"version": "abc"}) != 0 {
+		t.Fatal("labelVersion invalid should be 0")
+	}
+	if !parseHelmTime("not-a-time").IsZero() {
+		t.Fatal("parseHelmTime invalid should be zero")
+	}
+	hBadB64 := summarize("default", &helmSecret{Data: map[string]string{"release": "!!!bad!!!"}})
+	if !strings.Contains(hBadB64.Description, "cannot decode") {
+		t.Fatalf("summarize bad b64 = %+v", hBadB64)
+	}
+	badJSON := base64.StdEncoding.EncodeToString([]byte(encodeReleaseJSON([]byte("{bad"))))
+	hBadJSON := summarize("default", &helmSecret{Data: map[string]string{"release": badJSON}})
+	if !strings.Contains(hBadJSON.Description, "cannot decode") {
+		t.Fatalf("summarize bad json = %+v", hBadJSON)
+	}
+
+	// helm.go: ValuesYAML nil config + error, coalesce empty dep name + non-map override, deepCopy []any, MaskedNotes empty + collectSensitive slice/json.Number/float64
+	hr := &HelmRelease{
+		Notes:  "pass=secret1234 num=98765 flt=12345.5 arr=mysecretval",
+		config: map[string]any{"password": "secret1234", "api_key": json.Number("98765"), "token": float64(12345.5), "auth": []any{"mysecretval"}, "sub": "not-a-map"},
+		chart: chartDoc{
+			Values: map[string]any{"list": []any{"a", "b"}},
+			Dependencies: []chartDoc{
+				{Metadata: struct {
+					Name       string `json:"name"`
+					Version    string `json:"version"`
+					AppVersion string `json:"appVersion"`
+				}{Name: ""}},
+				{Metadata: struct {
+					Name       string `json:"name"`
+					Version    string `json:"version"`
+					AppVersion string `json:"appVersion"`
+				}{Name: "sub"}},
+			},
+		},
+	}
+	if got := hr.MaskedNotes(); strings.Contains(got, "secret1234") || strings.Contains(got, "98765") || strings.Contains(got, "12345.5") || strings.Contains(got, "mysecretval") {
+		t.Fatalf("MaskedNotes leaked secret: %q", got)
+	}
+	if got := (&HelmRelease{}).MaskedNotes(); got != "" {
+		t.Fatalf("empty MaskedNotes = %q", got)
+	}
+	if y, err := (&HelmRelease{}).ValuesYAML(false); err != nil || strings.TrimSpace(y) != "{}" {
+		t.Fatalf("empty ValuesYAML = %q %v", y, err)
+	}
+	if y, err := hr.ValuesYAML(true); err != nil || !strings.Contains(y, "list:") {
+		t.Fatalf("all ValuesYAML = %q %v", y, err)
+	}
+	if _, err := (&HelmRelease{config: map[string]any{"bad": func() {}}}).ValuesYAML(false); err == nil {
+		t.Fatal("expected ValuesYAML marshal error")
+	}
+
+	// helm.go: listRevisionMeta pagination + missing ns fallback, HelmReleases 404/500, WatchHelm error + Next error/bookmark/invalid/resync 404/500, HelmHistory error/404/500, HelmGet error/404/500/decodeRelease error
+	var listPage int
+	var secretMode string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Query().Get("watch") == "1" {
+			if secretMode == "watch-err" {
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = io.WriteString(w, `{"kind":"Status","code":403,"message":"denied"}`)
+				return
+			}
+			_, _ = io.WriteString(w, `{"type":"BOOKMARK","object":{}}`+"\n")
+			_, _ = io.WriteString(w, `{"type":"ADDED","object":{"metadata":{"name":"not-helm","namespace":"default"}}}`+"\n")
+			_, _ = io.WriteString(w, `{"type":"ERROR","object":{"reason":"Expired","message":"gone"}}`+"\n")
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/secrets") {
+			if secretMode == "list-err" {
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = io.WriteString(w, `{"kind":"Status","code":500,"message":"list fail"}`)
+				return
+			}
+			if secretMode == "empty" {
+				_, _ = io.WriteString(w, `{"items":[]}`)
+				return
+			}
+			listPage++
+			if listPage == 1 && secretMode == "paged" {
+				_, _ = io.WriteString(w, `{"metadata":{"continue":"c1","resourceVersion":"1"},"items":[{"metadata":{"name":"sh.helm.release.v1.r1.v1","labels":{"owner":"helm","name":"r1","version":"1","status":"deployed"}}}]}`)
+				return
+			}
+			_, _ = io.WriteString(w, `{"metadata":{"resourceVersion":"2"},"items":[{"metadata":{"name":"sh.helm.release.v1.r2.v1","namespace":"default","labels":{"owner":"helm","name":"r2","version":"1","status":"deployed"}}}]}`)
+			return
+		}
+		if strings.Contains(r.URL.Path, "/secrets/") {
+			switch secretMode {
+			case "get-404":
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = io.WriteString(w, `{"kind":"Status","code":404,"message":"gone"}`)
+			case "get-500":
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = io.WriteString(w, `{"kind":"Status","code":500,"message":"boom"}`)
+			case "get-bad":
+				_, _ = io.WriteString(w, `{"metadata":{"name":"sh.helm.release.v1.r2.v1"},"data":{"release":"!!!bad!!!"}}`)
+			case "get-badjson":
+				_, _ = io.WriteString(w, `{"metadata":{"name":"sh.helm.release.v1.r2.v1"},"data":{"release":"`+badJSON+`"}}`)
+			default:
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = io.WriteString(w, `{"kind":"Status","code":404,"message":"gone"}`)
+			}
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/selfsubjectrulesreviews") || strings.HasSuffix(r.URL.Path, "/selfsubjectaccessreviews") {
+			switch secretMode {
+			case "status-500":
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = io.WriteString(w, `{"kind":"Status","code":500,"message":"err"}`)
+			case "bad-json":
+				_, _ = io.WriteString(w, `{not-json`)
+			}
+			return
+		}
+	}))
+	defer srv.Close()
+
+	c, err := newClient(&rest.Config{Host: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	secretMode = "paged"
+	if rels, _, err := c.HelmReleases(context.Background(), "default"); err != nil || len(rels) != 0 {
+		t.Fatalf("HelmReleases paged+404 = %+v %v", rels, err)
+	}
+	secretMode = "get-500"
+	if _, _, err := c.HelmReleases(context.Background(), "default"); err == nil {
+		t.Fatal("expected HelmReleases 500 error")
+	}
+	secretMode = "watch-err"
+	if _, err := c.WatchHelm(context.Background(), "default", "1"); err == nil {
+		t.Fatal("expected WatchHelm 403 error")
+	}
+	secretMode = ""
+	hw, err := c.WatchHelm(context.Background(), "default", "1")
+	if err != nil {
+		t.Fatalf("WatchHelm: %v", err)
+	}
+	if _, err := hw.Next(); err == nil {
+		t.Fatal("expected WatchHelm ERROR event")
+	}
+	_ = hw.Close()
+
+	// HelmHistory error paths
+	secretMode = "list-err"
+	if _, err := c.HelmHistory(context.Background(), "default", "r2"); err == nil {
+		t.Fatal("expected HelmHistory list error")
+	}
+	secretMode = "get-404"
+	if _, err := c.HelmHistory(context.Background(), "default", "r2"); err == nil {
+		t.Fatal("expected HelmHistory 404")
+	}
+	secretMode = "get-500"
+	if _, err := c.HelmHistory(context.Background(), "default", "r2"); err == nil {
+		t.Fatal("expected HelmHistory 500")
+	}
+
+	// HelmGet error paths
+	secretMode = "list-err"
+	if _, err := c.HelmGet(context.Background(), "default", "r2", 0); err == nil {
+		t.Fatal("expected HelmGet list error")
+	}
+	secretMode = "empty"
+	if _, err := c.HelmGet(context.Background(), "default", "r2", 0); err == nil {
+		t.Fatal("expected HelmGet not found")
+	}
+	secretMode = "get-404"
+	if _, err := c.HelmGet(context.Background(), "default", "r2", 0); err == nil {
+		t.Fatal("expected HelmGet latest 404")
+	}
+	secretMode = "get-500"
+	if _, err := c.HelmGet(context.Background(), "default", "r2", 1); err == nil {
+		t.Fatal("expected HelmGet 500")
+	}
+	secretMode = "get-bad"
+	if _, err := c.HelmGet(context.Background(), "default", "r2", 1); err == nil {
+		t.Fatal("expected HelmGet decode b64 error")
+	}
+	secretMode = "get-badjson"
+	if _, err := c.HelmGet(context.Background(), "default", "r2", 1); err == nil {
+		t.Fatal("expected HelmGet decode json error")
+	}
+
+	// rules.go & access.go: readOnly, 500, bad JSON, transport error
+	ro := c.ReadOnly()
+	if _, err := ro.Rules(context.Background(), "default"); !errors.Is(err, ErrReadOnly) {
+		t.Fatalf("ro.Rules = %v", err)
+	}
+	if _, err := ro.Can(context.Background(), Access{Verb: "get", Resource: "pods"}); !errors.Is(err, ErrReadOnly) {
+		t.Fatalf("ro.Can = %v", err)
+	}
+	secretMode = "status-500"
+	if _, err := c.Rules(context.Background(), "default"); err == nil {
+		t.Fatal("expected Rules 500")
+	}
+	if _, err := c.Can(context.Background(), Access{Verb: "get", Resource: "pods"}); err == nil {
+		t.Fatal("expected Can 500")
+	}
+	secretMode = "bad-json"
+	if _, err := c.Rules(context.Background(), "default"); err == nil {
+		t.Fatal("expected Rules bad JSON")
+	}
+	if _, err := c.Can(context.Background(), Access{Verb: "get", Resource: "pods"}); err == nil {
+		t.Fatal("expected Can bad JSON")
+	}
+
+	// table.go: decodeTable error for all 5 GVR switches, Watcher.decode for nodes/PVs/jobs, Watcher.Next unexpected EOF / non-Table / ERROR with code 0
+	for _, gvr := range []GVR{podsGVR, nodesGVR, PVsGVR, jobsGVR, {Version: "v1", Resource: "configmaps"}} {
+		if _, err := decodeTable(json.NewDecoder(strings.NewReader("{bad")), gvr); err == nil {
+			t.Errorf("expected decodeTable error for %v", gvr)
+		}
+	}
+	for _, gvr := range []GVR{nodesGVR, PVsGVR, jobsGVR} {
+		w := &Watcher{gvr: gvr, dec: json.NewDecoder(strings.NewReader(`{"type":"ADDED","object":{"kind":"Table","rows":[]}}`))}
+		if _, err := w.Next(); err != nil {
+			t.Errorf("Watcher.Next %v: %v", gvr, err)
+		}
+	}
+	wCut := &Watcher{dec: json.NewDecoder(strings.NewReader(`{"type":`))}
+	if _, err := wCut.Next(); err == nil || !strings.Contains(err.Error(), "watch stream cut") {
+		t.Fatalf("wCut.Next = %v", err)
+	}
+	wNotTable := &Watcher{dec: json.NewDecoder(strings.NewReader(`{"type":"ADDED","object":{"kind":"List"}}`))}
+	if _, err := wNotTable.Next(); !errors.Is(err, errNoTable) {
+		t.Fatalf("wNotTable.Next = %v", err)
+	}
+	wErrZero := &Watcher{dec: json.NewDecoder(strings.NewReader(`{"type":"ERROR","object":{"message":"oops"}}`))}
+	if _, err := wErrZero.Next(); err == nil {
+		t.Fatalf("wErrZero.Next expected error")
+	}
+}

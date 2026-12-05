@@ -375,7 +375,7 @@ func (b *backupSettingsAPI) check(ctx context.Context, c *backupCandidate, forTe
 	}
 	ocfg := objstore.Config{
 		Endpoint: oc.Endpoint, Bucket: oc.Bucket, Region: oc.Region, PathStyle: oc.PathStyle,
-		CAFile: oc.CAFile, STSCAFile: oc.STSCAFile, AllowHTTP: oc.AllowHTTP, Creds: p, UserAgent: "k9w/" + b.version,
+		CAFile: oc.CAFile, STSCAFile: oc.STSCAFile, AllowHTTP: oc.AllowHTTP, Creds: p, UserAgent: "k9w/" + b.version, Log: b.log,
 		HTTP: b.http,
 	}
 	if b.np != nil && b.http == nil {

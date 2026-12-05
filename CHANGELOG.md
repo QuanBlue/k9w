@@ -7,6 +7,14 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Fixed: object storage retries a dropped request
+
+- A backup upload, a safety backup, a download, a listing or a check that meets a connection
+  reset, a cut answer, a timeout, HTTP 429 or a 5xx is sent again, up to 3 attempts with a short
+  wait (about 0.2 s, then 0.6 s). A refusal (403, 404, other 4xx) is not, nor a cancelled request.
+  Each retry logs one warning without credentials. The upload is still all or nothing: every
+  attempt sends the whole signed body, and when all fail nothing is written.
+
 ### Fixed: the overview layout
 
 - The summary fills the frame: its cards share the full height, each list shows as many rows as fit,

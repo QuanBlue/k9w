@@ -106,7 +106,7 @@ func newObjBackup(cfg *config.Config, d Deps, activity store.Backend, al audit.A
 	ob := &objBackup{cfg: oc, recipients: recipients}
 	ob.bucket = d.ObjectBackupBucket
 	if ob.bucket == nil {
-		c, err := newObjectClientWith(oc, "k9w/"+d.Version, provider, np)
+		c, err := newObjectClientWith(oc, "k9w/"+d.Version, provider, np, log)
 		if err != nil {
 			return nil, err
 		}
@@ -188,10 +188,10 @@ func objProvider(oc config.ObjectBackup, creds *credsStore, log *slog.Logger) (o
 
 // newObjectClientWith is the S3 client of oc with the credentials of creds;
 // np, if set, checks every address it connects to (and its proxy's).
-func newObjectClientWith(oc config.ObjectBackup, ua string, creds objstore.Provider, np *netguard.Policy) (*objstore.Client, error) {
+func newObjectClientWith(oc config.ObjectBackup, ua string, creds objstore.Provider, np *netguard.Policy, log *slog.Logger) (*objstore.Client, error) {
 	ocfg := objstore.Config{
 		Endpoint: oc.Endpoint, Bucket: oc.Bucket, Region: oc.Region, PathStyle: oc.PathStyle,
-		CAFile: oc.CAFile, STSCAFile: oc.STSCAFile, AllowHTTP: oc.AllowHTTP, Creds: creds, UserAgent: ua,
+		CAFile: oc.CAFile, STSCAFile: oc.STSCAFile, AllowHTTP: oc.AllowHTTP, Creds: creds, UserAgent: ua, Log: log,
 	}
 	if np != nil {
 		ocfg.Dial, ocfg.Proxy = np.DialContext, np.GuardProxy(http.ProxyFromEnvironment)

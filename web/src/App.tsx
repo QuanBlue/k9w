@@ -975,7 +975,7 @@ export function App(props: AppProps): JSX.Element {
                 {(_ns) => <PulsesView route={untrack(route)} />}
               </Match>
               <Match when={spec().kind === "overview"}>
-                <OverviewView route={route()} />
+                <OverviewView route={route()} cluster={clusterInfo()} />
               </Match>
               <Match when={spec().kind === "bookmarks"}>
                 <BookmarksView />

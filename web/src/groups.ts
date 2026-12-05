@@ -151,6 +151,21 @@ export function treeRows(tree: readonly TreeRow[]): Row[] {
   });
 }
 
+/**
+ * The member rows drawn with `└─` (the last of their group as shown, after the filter and the sort);
+ * the others get `├─`. keys is the shown order, parent gives a row's group row (undefined for a group).
+ */
+export function lastMembers(keys: readonly string[], parent: (key: string) => string | undefined): Set<string> {
+  const out = new Set<string>();
+  keys.forEach((k, i) => {
+    const p = parent(k);
+    if (p === undefined) return;
+    const next = keys[i + 1];
+    if (next === undefined || parent(next) !== p) out.add(k);
+  });
+  return out;
+}
+
 /** Expand/collapse state: the set of collapsed group names (default: all expanded). */
 export function toggled(collapsed: ReadonlySet<string>, group: string): Set<string> {
   const s = new Set(collapsed);

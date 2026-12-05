@@ -993,7 +993,7 @@ test("the sidebar keeps the keyboard when the AI section finishes loading: j and
   await page.locator("#admin-side").focus();
   await expect.poll(() => adminFocus(page)).toBe("sidebar");
   // The AI section reads its settings from the server and used to take the focus when they arrived.
-  for (const id of ["audit", "security", "server", "ai"]) {
+  for (const id of ["clusters", "security", "server", "ai"]) {
     await page.keyboard.press("j");
     await expect(page.locator(`#side-${id}`)).toHaveClass(/active/);
   }
@@ -1001,7 +1001,7 @@ test("the sidebar keeps the keyboard when the AI section finishes loading: j and
   await page.waitForTimeout(800);
   expect(await adminFocus(page)).toBe("sidebar");
   await page.keyboard.press("j");
-  await expect(page.locator("#side-clusters")).toHaveClass(/active/);
+  await expect(page.locator("#side-backup")).toHaveClass(/active/);
   await page.keyboard.press("k");
   await page.keyboard.press("k");
   await expect(page.locator("#side-server")).toHaveClass(/active/);

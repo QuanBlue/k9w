@@ -20,8 +20,8 @@ export interface VirtualTableProps {
   label: string;
   onActivate?: (key: string) => void;
   empty?: JSX.Element;
-  /** An extra class for a cell, from its column name (upper case) and text. */
-  cellClass?: (col: string, text: string) => string | undefined;
+  /** An extra class for a cell, from its column name (upper case), its text and the key of its row. */
+  cellClass?: (col: string, text: string, key: string) => string | undefined;
   /** Buttons shown on the selected or hovered row (the admin console). */
   rowActions?: (key: string) => JSX.Element;
   /** Rows can be marked for a bulk action: a click with ctrl or shift marks. */
@@ -77,7 +77,7 @@ export function VirtualTable(props: VirtualTableProps): JSX.Element {
   /** A name with the characters a "-f" filter matched marked. */
   const marked = (text: string, needle: string) =>
     fuzzyRuns(text, fuzzyMatch(text, needle) ?? []).map((r) => (r.hit ? <mark class="fz">{r.text}</mark> : r.text));
-  const cellExtra = (col: string, text: string) => [usedClass(col, text), props.cellClass?.(col, text)].filter(Boolean).join(" ");
+  const cellExtra = (col: string, text: string, key: string) => [usedClass(col, text), props.cellClass?.(col, text, key)].filter(Boolean).join(" ");
   const numeric = createMemo(() => new Set(shown().filter((ci) => isNumericCol(m.cols()[ci] ?? { name: "", priority: 0 }))));
 
   const sortIdx = createMemo(() => {
@@ -222,7 +222,7 @@ export function VirtualTable(props: VirtualTableProps): JSX.Element {
                       return (
                         <div
                           role="gridcell"
-                          class={`td${numeric().has(ci) ? " num" : ""} ${cellExtra(m.cols()[ci]?.name.toUpperCase() ?? "", text())}`.trimEnd()}
+                          class={`td${numeric().has(ci) ? " num" : ""} ${cellExtra(m.cols()[ci]?.name.toUpperCase() ?? "", text(), k)}`.trimEnd()}
                           title={props.rowActions && text().length > 12 ? text() : undefined}
                         >
                           {m.fuzzy() && m.cols()[ci]?.name.toUpperCase() === "NAME" ? marked(text(), m.fuzzy()) : text()}

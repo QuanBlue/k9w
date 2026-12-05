@@ -1,13 +1,14 @@
 // Admin > Clusters: the primary cluster and the remote clusters an admin added, as a k9s-style
-// table (ID NAME SERVER AUTH STATUS VERSION NODES CPU MEM LATENCY ACCESS RBAC UPDATED LAST ERROR; the
-// monitor's snapshot fills the middle ones). Every action is a key and a toolbar button: a add,
-// e edit, x access, t test, y RBAC YAML, ctrl-d delete, Enter open (switch to that cluster). Changes need
+// table (ID NAME MARK SERVER AUTH MODE STATUS VERSION NODES CPU MEM LATENCY ACCESS RBAC UPDATED LAST ERROR; the
+// monitor's snapshot fills the middle ones). Every action is a key; a row has one edit button that opens a
+// modal with its actions (EditModal), and the toolbar has add and access. a add,
+// e edit, x access, m mark, t test, y RBAC YAML, i what the columns mean, ctrl-d delete, Enter open (switch to that cluster). Changes need
 // a recent two-factor step-up (withStepUp); the table is re-read every minute, as the monitor checks.
 // The primary cluster is the one k9w runs with: it is tested and opened like the others, and its edit
 // changes the kubeconfig and context settings (the settings store: summary, restart, confirm or roll back).
 
-import { createEffect, createSignal, onCleanup, Show, type JSX } from "solid-js";
-import { adminRows, CONNECTION_ADMIN_ONLY } from "../access";
+import { createEffect, createSignal, For, onCleanup, Show, type JSX } from "solid-js";
+import { adminRows, CONNECTION_ADMIN_ONLY, rbacCell } from "../access";
 import {
   addCluster,
   ApiError,
@@ -36,7 +37,12 @@ import { ConfirmDialog } from "../components/Dialogs";
 import { PrimaryDialog, type PrimaryValues } from "../components/PrimaryDialog";
 import { LookDialog } from "../components/LookDialog";
 import { RbacDialog } from "../components/RbacDialog";
-import { CLUSTER_COLS, clusterBody, clusterRows, errorDetail, modeClass, SHARED_AUDIT_NOTE, statusClass, testSummary, type ClusterForm, type Look } from "../clusters";
+import { CLUSTER_COLS, clusterBody, clusterRows, errorDetail, lookClass, modeClass, modeText, statusClass, statusLabel, testSummary, type ClusterForm, type Look } from "../clusters";
+import { ClusterMark } from "../components/ClusterMark";
+import { EditModal } from "../components/EditModal";
+import { GlossaryDialog } from "../components/GlossaryDialog";
+import { CLUSTER_COLUMNS, CLUSTER_TERMS } from "../glossary";
+import { visible } from "../text/visible";
 import type { Action, Binding } from "../keys";
 import { DEFAULT_ROUTE } from "../router";
 import { createTableModel } from "../table/model";
@@ -46,7 +52,7 @@ import { focusGrid, tableKeys, TableFrame } from "./TableView";
 
 const REFRESH_MS = 60_000;
 
-type Dlg = { k: "form"; cluster?: AdminCluster } | { k: "confirm"; id: string } | { k: "primary" } | { k: "access"; cluster: AdminCluster } | { k: "promoted"; links: PromotedLink[]; then?: () => void } | { k: "look"; cluster: AdminCluster };
+type Dlg = { k: "info" } | { k: "form"; cluster?: AdminCluster } | { k: "confirm"; id: string } | { k: "primary" } | { k: "access"; cluster: AdminCluster } | { k: "promoted"; links: PromotedLink[]; then?: () => void } | { k: "look"; cluster: AdminCluster };
 
 const PRIMARY_KEYS = ["kubeconfig", "context"] as const;
 
@@ -257,6 +263,8 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
       case "clusterRefresh":
         load(false);
         return;
+      case "clusterInfo":
+        return setDlg({ k: "info" });
       case "clusterRbac":
         if (restricted()) return void env.flash("RBAC YAML: the manifest is for members of k9w:super-admin to apply", "warn");
         setRbac(cur()?.id ?? "");
@@ -373,28 +381,83 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
     act({ action } as Binding);
   }
 
-  function rowItems(uid: string): BarItem[] {
-    if (!isAdmin(env.me)) return [];
+  /** The actions on a cluster, in its edit modal: what the keys do to the row. */
+  function clusterItems(uid: string): BarItem[] {
     const c = list().find((x) => x.id === uid);
     if (!c) return [];
     const go = (action: Action) => () => onRow(uid, action);
-    // Open is Enter and a double click. The primary's connection is not stored here: test and edit only.
-    if (c.primary) {
-      return [
-        { key: "e", label: "edit", title: restricted() ? CONNECTION_ADMIN_ONLY : "Edit the kubeconfig and context (e)", disabled: restricted(), onClick: go("clusterEdit") },
-        { key: "x", label: "access", title: "Who may use the cluster (x)", disabled: !writable(), onClick: go("clusterAccess") },
-        { key: "m", label: "mark", title: "Header label and colour (m)", disabled: !writable(), onClick: go("clusterLook") },
-        { key: "t", label: "test", title: "Test the connection (t)", onClick: go("clusterTest") },
-      ];
-    }
+    // Open is Enter and a double click. The primary's connection is not stored here: no delete.
     return [
-      { key: "e", label: "edit", title: "Edit (e)", disabled: !writable(), onClick: go("clusterEdit") },
+      c.primary
+        ? { key: "e", label: "edit connection", title: restricted() ? CONNECTION_ADMIN_ONLY : "Edit the kubeconfig and context (e)", disabled: restricted(), onClick: go("clusterEdit") }
+        : { key: "e", label: "edit connection", title: "Edit (e)", disabled: !writable(), onClick: go("clusterEdit") },
       { key: "x", label: "access", title: "Who may use the cluster (x)", disabled: !writable(), onClick: go("clusterAccess") },
       { key: "m", label: "mark", title: "Header label and colour (m)", disabled: !writable(), onClick: go("clusterLook") },
       { key: "t", label: "test", title: "Test the connection (t)", onClick: go("clusterTest") },
-      { key: "^d", label: "delete", title: noDelete(c) ? CONNECTION_ADMIN_ONLY : "Delete the cluster (ctrl-d)", danger: true, disabled: !writable() || noDelete(c), onClick: go("clusterDelete") },
+      {
+        key: "^d",
+        label: "delete",
+        title: noDelete(c) ? CONNECTION_ADMIN_ONLY : "Delete the cluster (ctrl-d)",
+        danger: true,
+        hidden: c.primary,
+        disabled: !writable() || noDelete(c),
+        onClick: go("clusterDelete"),
+      },
     ];
   }
+
+  /** The row whose edit modal is open; null when none is. */
+  const [editing, setEditing] = createSignal<string | null>(null);
+  // The cluster went away (deleted elsewhere): no modal for it.
+  createEffect(() => {
+    const e = editing();
+    if (e !== null && !list().some((x) => x.id === e)) setEditing(null);
+  });
+
+  /** The button of one row: edit, which opens the modal with the actions. */
+  function rowItems(uid: string): BarItem[] {
+    if (!isAdmin(env.me)) return [];
+    if (!list().some((x) => x.id === uid)) return [];
+    return [
+      {
+        label: "edit",
+        title: `Edit cluster ${uid}`,
+        onClick: () => {
+          m.selectKeyWhere((r) => r.uid === uid);
+          setEditing(uid);
+        },
+      },
+    ];
+  }
+
+  /** Puts the cursor on a cluster's row (a chip in a notice). */
+  function goTo(id: string) {
+    m.selectKeyWhere((r) => r.uid === id);
+    focusGrid();
+  }
+
+  /** The ids of the clusters a notice is about, as chips that move the cursor to their row. */
+  const chips = (cs: readonly AdminCluster[]) => (
+    <span class="cl-chips">
+      <For each={cs}>
+        {(c, i) => (
+          <>
+            <button type="button" tabindex="-1" class="cl-chip" title={`Go to ${c.id}`} onMouseDown={(e) => e.preventDefault()} onClick={() => goTo(c.id)}>
+              {c.id}
+            </button>
+            <ClusterMark cluster={c} />
+            {i() < cs.length - 1 ? "," : ""}
+          </>
+        )}
+      </For>
+    </span>
+  );
+
+  const more = () => (
+    <button type="button" tabindex="-1" class="linklike" title="What the columns and terms mean (i)" onMouseDown={(e) => e.preventDefault()} onClick={() => act({ action: "clusterInfo" } as Binding)}>
+      (i) more
+    </button>
+  );
 
   const toolbar = (): BarItem[] => [
     {
@@ -423,7 +486,12 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
     }),
   );
 
-  const cellClass = (col: string, text: string): string | undefined => (col === "STATUS" ? statusClass(text) : col === "MODE" ? modeClass(text) : undefined);
+  const cellClass = (col: string, text: string, key: string): string | undefined => {
+    if (col === "STATUS") return statusClass(text);
+    if (col === "MODE") return modeClass(text);
+    if (col === "MARK" && text !== "") return `cl-markc ${lookClass(list().find((x) => x.id === key)?.color)}`.trimEnd();
+    return undefined;
+  };
 
   return (
     <>
@@ -444,13 +512,18 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
               <Show when={isAdmin(env.me)} fallback={<span />}>
                 <ToolbarActions label="Cluster actions" items={toolbar()} />
               </Show>
+              <span class="role-hint">
+                <button type="button" tabindex="-1" class="linklike" title="What the columns and terms mean (i)" onMouseDown={(e) => e.preventDefault()} onClick={() => act({ action: "clusterInfo" } as Binding)}>
+                  ⓘ Columns (i)
+                </button>
+              </span>
               <p class="set-keyhint">? keys</p>
             </div>
             <Show when={list().filter((x) => x.rbacStale)} keyed>
               {(stale) => (
                 <Show when={stale.length > 0}>
-                  <div class="cl-warn cl-stale" role="status">
-                    RBAC manifest out of date: {stale.map((x) => x.id).join(", ")}. The access table changed after the manifest was applied on the cluster. Select the row and press y to view it, apply it with <code>kubectl apply -f</code>, then record it as applied.
+                  <div class="cl-warn cl-stale cl-note" role="status" aria-label="RBAC manifest out of date">
+                    <span aria-hidden="true">⚠</span> {chips(stale)} <span>· RBAC manifest out of date — y view · apply with kubectl · mark applied</span> {more()}
                   </div>
                 </Show>
               )}
@@ -458,8 +531,8 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
             <Show when={list().filter((x) => x.mode === "shared")} keyed>
               {(shared) => (
                 <Show when={shared.length > 0}>
-                  <div class="cl-warn cl-shared" role="status" aria-label="Shared identity">
-                    Shared identity: {shared.map((x) => x.id).join(", ")}. The kubeconfig may not impersonate, so {SHARED_AUDIT_NOTE} Roles above what the kubeconfig can back are greyed out in the access dialog (x).
+                  <div class="cl-warn cl-shared cl-note" role="status" aria-label="Shared identity">
+                    <span aria-hidden="true">ⓘ</span> {chips(shared)} <span>· shared identity — Kubernetes audits them as the kubeconfig, not per user</span> {more()}
                   </div>
                 </Show>
               )}
@@ -478,7 +551,16 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
       />
       <Show when={dlg()} keyed>
         {(d) =>
-          d.k === "primary" ? (
+          d.k === "info" ? (
+            <GlossaryDialog
+              title="Clusters: columns and terms"
+              parts={[
+                { h: "Columns", rows: CLUSTER_COLUMNS },
+                { h: "Terms", rows: CLUSTER_TERMS },
+              ]}
+              onClose={close}
+            />
+          ) : d.k === "primary" ? (
             <PrimaryDialog kubeconfig={setting("kubeconfig")} context={setting("context")} managed={st.readOnly()} restricted={restricted()} onSave={savePrimary} onCancel={close} />
           ) : d.k === "promoted" ? (
             <PromotedLinksDialog
@@ -513,6 +595,32 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
             />
           )
         }
+      </Show>
+      <Show when={editing()} keyed>
+        {(id) => (
+          // The list is re-read every minute: the modal follows the cluster.
+          <Show when={list().find((x) => x.id === id)}>
+            {(c) => (
+              <EditModal
+                title={`Edit cluster ${c().id}`}
+                head={[
+                  ["Name", visible(c().displayName)],
+                  ["Server", visible(c().server)],
+                  ["Mode", modeText(c())],
+                  ["Status", statusLabel(c().status)],
+                  ["RBAC", rbacCell(c())],
+                  ["Mark", c().label || c().color ? <ClusterMark cluster={c()} /> : "none (m sets one)"],
+                ]}
+                items={clusterItems(id)}
+                note={!writable() ? `Read-only: ${problem() || "the clusters cannot be saved here"}.` : undefined}
+                onClose={() => {
+                  setEditing(null);
+                  focusGrid();
+                }}
+              />
+            )}
+          </Show>
+        )}
       </Show>
       <Show when={rbac() !== null}>
         <RbacDialog

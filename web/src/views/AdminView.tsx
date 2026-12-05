@@ -53,7 +53,7 @@ function Hidden(): JSX.Element {
   env.setView({ ctxs: ["global"], helpTitle: "Admin", act: () => {} });
   return (
     <Frame title={{ name: "Admin" }}>
-      <Banner level="err">this section is for members of k9w:super-admin; a k9w cluster admin has Users, Audit log, Clusters and Statistics</Banner>
+      <Banner level="err">this section is for members of k9w:super-admin; a k9w cluster admin has Users, Clusters, Statistics and Audit log</Banner>
     </Frame>
   );
 }

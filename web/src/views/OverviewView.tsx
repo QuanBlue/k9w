@@ -16,7 +16,8 @@
 // helpers are in overview.ts, the charts in OverviewCharts.tsx.
 
 import { createEffect, createMemo, createSignal, For, Index, onCleanup, onMount, Show, type JSX } from "solid-js";
-import { errorText } from "../api";
+import { errorText, type ClusterInfo } from "../api";
+import { ClusterMark } from "../components/ClusterMark";
 import { Banner, Frame } from "../components/Frame";
 import type { Binding } from "../keys";
 import { OVERVIEW_RES } from "../names";
@@ -57,7 +58,8 @@ import "./overview.css";
 const TOP_ATTENTION = 3;
 const TOP_NAMESPACES = 5;
 
-export default function OverviewView(props: { route: Route }): JSX.Element {
+/** cluster: the cluster shown, for its mark on the cluster block (the label and colour an administrator gave it). */
+export default function OverviewView(props: { route: Route; cluster?: Pick<ClusterInfo, "label" | "color"> }): JSX.Element {
   const env = useEnv();
   const [report, setReport] = createSignal<OverviewReport | null>(null);
   const [err, setErr] = createSignal<string | null>(null);
@@ -325,7 +327,7 @@ export default function OverviewView(props: { route: Route }): JSX.Element {
               <Index each={BLOCKS}>
                 {(bl, i) => (
                   <Show when={!hidden()[i]}>
-                    <Card n={i + 1} title={bl().title} data={all()![i]!} active={card() === i} onOpen={() => openDetail(i)}>
+                    <Card n={i + 1} title={bl().title} data={all()![i]!} mark={props.cluster} active={card() === i} onOpen={() => openDetail(i)}>
                       <CardBody i={i} data={all()![i]!} report={report()!} reasons={reasons()} failing={failingCount()} open={openDetail} />
                     </Card>
                   </Show>
@@ -336,6 +338,7 @@ export default function OverviewView(props: { route: Route }): JSX.Element {
             <Block
               n={detail() + 1}
               title={BLOCKS[detail()]!.title}
+              mark={props.cluster}
               data={all()![detail()]!}
               rows={shown(detail())}
               filter={[only() ? onlyLabel(only()) : "", filters()[detail()] ?? ""].filter(Boolean).join(" ")}
@@ -378,7 +381,7 @@ export default function OverviewView(props: { route: Route }): JSX.Element {
 }
 
 /** A card of the summary: a click opens its detail. */
-function Card(props: { n: number; title: string; data: BlockData; active: boolean; onOpen: () => void; children: JSX.Element }): JSX.Element {
+function Card(props: { n: number; title: string; data: BlockData; mark?: Pick<ClusterInfo, "label" | "color">; active: boolean; onOpen: () => void; children: JSX.Element }): JSX.Element {
   const count = () => (props.data.id === "cluster" ? "" : `[${props.data.rows.filter((r) => !r.heading && r.target).length}]`);
   return (
     <section
@@ -391,6 +394,10 @@ function Card(props: { n: number; title: string; data: BlockData; active: boolea
     >
       <div class="ov-title">
         <span class="ov-num">{props.n}</span> <span class="t-name">{props.title}</span>
+        <Show when={props.data.id === "cluster"}>
+          {" "}
+          <ClusterMark cluster={props.mark} />
+        </Show>
         <span class="t-count">{count()}</span>
       </div>
       <div class="ov-body">{props.children}</div>
@@ -498,13 +505,17 @@ function RowView(props: { row: OvRow; data: BlockData; selected?: boolean; onCli
 }
 
 /** The detail of a block: its full list, with the cursor. */
-function Block(props: { n: number; title: string; data: BlockData; rows: OvRow[]; filter: string; selected?: string; top?: JSX.Element; onPick: (key: string) => void; onOpen: (key: string) => void }): JSX.Element {
+function Block(props: { n: number; title: string; data: BlockData; mark?: Pick<ClusterInfo, "label" | "color">; rows: OvRow[]; filter: string; selected?: string; top?: JSX.Element; onPick: (key: string) => void; onOpen: (key: string) => void }): JSX.Element {
   const count = () => (props.data.id === "cluster" ? "" : `[${props.rows.filter((r) => !r.heading).length}]`);
   const kv = () => props.data.id === "cluster";
   return (
     <section class={`ov-block ov-detail-block ov-active ov-${props.data.id}`} data-block={props.data.id} aria-label={props.title}>
       <div class="ov-title">
         <span class="ov-num">{props.n}</span> <span class="t-name">{props.title}</span>
+        <Show when={props.data.id === "cluster"}>
+          {" "}
+          <ClusterMark cluster={props.mark} />
+        </Show>
         <span class="t-count">{count()}</span>
         <Show when={props.filter}>
           <span class="t-filter"> &lt;/{props.filter}&gt;</span>

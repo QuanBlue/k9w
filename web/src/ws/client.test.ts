@@ -420,7 +420,7 @@ describe("WsClient streams (logs, exec)", () => {
   });
 
   it("rebind() is a no-op for same URL and resets socket/subs for a new URL", () => {
-    const c = make("ws://x/ws");
+    const c = make();
     c.start();
     FakeWS.last!.open();
     c.subscribe("v1/pods", "d", () => {});
@@ -505,5 +505,17 @@ describe("WsClient streams (logs, exec)", () => {
     FakeWS.last!.recv({ id: ah.id, t: "ai", ev: "done" });
     expect(aiFrames).toEqual(["ai"]);
     ah.close(); // already removed
+  });
+
+  it("ignores callbacks from a superseded socket", () => {
+    const c = make();
+    c.start();
+    const oldWs = FakeWS.last!;
+    c.stop();
+    oldWs.open();
+    oldWs.recv({ id: "", t: "err", code: 500, message: "late" });
+    oldWs.close();
+    expect(c.state()).toBe("closed");
+    expect(c.lastError()).toBeNull();
   });
 });

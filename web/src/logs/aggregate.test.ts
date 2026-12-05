@@ -262,7 +262,7 @@ describe("aggregated logs", () => {
   it("retries failed pod reads and handles query rejection, stale frames, rate_limited watch, and watch errors", async () => {
     let failRead = 0;
     const t = setup({
-      getPod: async (_ns, name) => {
+      getPod: async () => {
         failRead++;
         if (failRead === 1) throw new Error("transient");
         if (failRead === 2) throw "string-err";

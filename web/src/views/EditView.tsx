@@ -240,7 +240,7 @@ export function EditView(props: { route: Route; res: ResourceInfo }): JSX.Elemen
       <Show when={busy()}>
         <Banner level="info">Applying…</Banner>
       </Show>
-      <div ref={host} class="editor-host" />
+      <div ref={(el) => (host = el)} class="editor-host" />
       <Show when={phase() === "ready"}>
         <div class="editor-mode" aria-live="off">
           {mode()}

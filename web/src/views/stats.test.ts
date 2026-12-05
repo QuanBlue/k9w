@@ -1,0 +1,238 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createComponent, createNode, findAll, render, textOf } from "../test/renderer";
+import { EnvCtx, type Env, type ViewHandle } from "./env";
+import { StatsSection } from "./StatsView";
+import type { StatsView } from "../stats/api";
+
+const h = vi.hoisted(() => ({
+  getStats: vi.fn(),
+}));
+
+vi.mock("../stats/api", async (orig) => ({
+  ...(await orig<typeof import("../stats/api")>()),
+  getStats: (...a: unknown[]) => h.getStats(...a),
+}));
+
+vi.mock("../components/Frame", () => ({
+  Frame: (p: { title?: any; children: unknown }) => {
+    void p.title?.name;
+    void p.title?.scope;
+    return p.children;
+  },
+  Banner: (p: { children: unknown }) => p.children,
+}));
+
+vi.mock("../stats/charts", () => ({
+  BarChart: (p: any) => {
+    void p.times;
+    void p.step;
+    void p.series;
+    return null;
+  },
+  BarList: (p: any) => {
+    void p.rows;
+    return null;
+  },
+  LineChart: (p: any) => {
+    void p.times;
+    void p.step;
+    void p.lines;
+    return null;
+  },
+  ShareBar: (p: any) => {
+    void p.parts;
+    return null;
+  },
+}));
+
+function makeStats(overrides: Partial<StatsView> = {}): StatsView {
+  return {
+    range: "7d",
+    step: "day",
+    since: "2026-11-28T00:00:00Z",
+    persistent: true,
+    ai: true,
+    priced: true,
+    unpricedTokens: 0,
+    points: [
+      { t: "2026-12-04T00:00:00Z", tokensIn: 100, tokensOut: 50, questions: 3, turns: 4, cost: 0.12, p50: 200, p95: 500, loginsOk: 5, loginsFailed: 1, sessions: 2 },
+      { t: "2026-12-05T00:00:00Z", tokensIn: 0, tokensOut: 0, questions: 0, turns: 0, cost: 0, p50: 0, p95: 0, loginsOk: 0, loginsFailed: 0, sessions: 0 },
+    ],
+    totals: {
+      questions: 3,
+      turns: 4,
+      tokensIn: 100,
+      tokensOut: 50,
+      cost: 0.12,
+      p50: 200,
+      p95: 500,
+      errorRate: 0,
+      loginsOk: 5,
+      loginsFailed: 1,
+      activeSessions: 2,
+      actions: 0,
+      refused: 0,
+      toolCalls: 0,
+      outcomes: { done: 3, failed: 1 },
+    },
+    top: {
+      users: [{ name: "alice", tokensIn: 100, tokensOut: 50, questions: 3, cost: 0.12 }],
+      models: [{ name: "gpt-4o", tokensIn: 100, tokensOut: 50, questions: 3, cost: 0.12 }],
+      tools: [{ name: "get_pod", count: 2 }],
+      proposals: [{ name: "done", count: 1 }],
+      actions: [{ name: "delete", count: 1 }],
+      refused: [
+        { name: "forbidden", count: 2 },
+        { name: "custom_reason", count: 1 },
+      ],
+    },
+    ...overrides,
+  };
+}
+
+function setup() {
+  let view: ViewHandle | null = null;
+  const back = vi.fn();
+  const env = {
+    back,
+    setView: (v: ViewHandle | null) => (view = v),
+  } as unknown as Env;
+  const root = createNode("root");
+  const dispose = render(
+    () =>
+      createComponent(EnvCtx.Provider as any, {
+        value: env,
+        get children() {
+          return createComponent(StatsSection as any, {});
+        },
+      }) as any,
+    root,
+  );
+  return { root, back, dispose, view: () => view! };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  h.getStats.mockReset();
+  vi.stubGlobal("document", { querySelector: () => null, activeElement: null });
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe("StatsSection", () => {
+  it("loads stats, renders all panels/tones/notes, switches ranges, refreshes, scrolls, and polls", async () => {
+    h.getStats.mockResolvedValueOnce(makeStats());
+    const t = setup();
+    expect(textOf(t.root)).toContain("Loading the statistics");
+
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.getStats).toHaveBeenCalledWith("7d", { background: false });
+    expect(textOf(t.root)).toContain("AI usage");
+    expect(textOf(t.root)).toContain("estimate");
+
+    // Clicking the active range is a no-op
+    const rangeBtns = findAll(t.root, "button").filter((b) => b.props.class === "tool st-range");
+    rangeBtns[1]!.props.onClick(); // 7d again
+    expect(h.getStats).toHaveBeenCalledTimes(1);
+
+    // Switch to 24h via button, with unpriced tokens + warn errorRate + warn logins + clusters note
+    h.getStats.mockResolvedValueOnce(
+      makeStats({
+        range: "24h",
+        step: "hour",
+        priced: true,
+        unpricedTokens: 500,
+        clusters: ["prod", "staging"],
+        totals: { ...makeStats().totals, errorRate: 0.05, loginsOk: 1, loginsFailed: 5 },
+      }),
+    );
+    rangeBtns[0]!.props.onClick();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.getStats).toHaveBeenLastCalledWith("24h", { background: false });
+    expect(textOf(t.root)).toContain("500 tokens without a price left out");
+    expect(textOf(t.root)).toContain("prod, staging");
+
+    // Switch to 30d via keyboard act, with priced=false, ai=false, empty, errorRate >= 0.1
+    h.getStats.mockResolvedValueOnce(
+      makeStats({
+        range: "30d",
+        priced: false,
+        ai: false,
+        points: [],
+        totals: { ...makeStats().totals, questions: 0, turns: 0, tokensIn: 0, tokensOut: 0, loginsOk: 0, loginsFailed: 0, activeSessions: 0, errorRate: 0.2, outcomes: {} },
+        top: { users: [{ name: "bob", tokensIn: 10, tokensOut: 5, questions: 1, cost: 0 }], models: [{ name: "m", tokensIn: 10, tokensOut: 5, questions: 1, cost: 0 }], tools: [], proposals: [], actions: [], refused: [] },
+      }),
+    );
+    t.view().act({ action: "statsMonth", key: "m", desc: "", ctx: "stats" } as any, {} as KeyboardEvent);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.getStats).toHaveBeenLastCalledWith("30d", { background: false });
+    expect(textOf(t.root)).toContain("no price set");
+    expect(textOf(t.root)).toContain("The assistant is off on this server");
+    expect(textOf(t.root)).toContain("no data yet");
+
+    // Keyboard range keys: statsDay, statsWeek, statsRefresh, escape, scroll keys
+    h.getStats.mockResolvedValue(makeStats());
+    t.view().act({ action: "statsDay", key: "d", desc: "", ctx: "stats" } as any, {} as KeyboardEvent);
+    await vi.advanceTimersByTimeAsync(10);
+    t.view().act({ action: "statsWeek", key: "w", desc: "", ctx: "stats" } as any, {} as KeyboardEvent);
+    await vi.advanceTimersByTimeAsync(10);
+    t.view().act({ action: "statsRefresh", key: "r", desc: "", ctx: "stats" } as any, {} as KeyboardEvent);
+    await vi.advanceTimersByTimeAsync(10);
+    // Refresh button click
+    const refreshBtn = findAll(t.root, "button").find((b) => b.props.class === "tool st-refresh")!;
+    refreshBtn.props.onClick();
+    await vi.advanceTimersByTimeAsync(10);
+
+    // Attach scroll methods to stats-root ref node
+    const statsRoot = findAll(t.root, "div").find((d) => d.props.id === "stats-root") as any;
+    statsRoot.clientHeight = 500;
+    statsRoot.scrollHeight = 2000;
+    statsRoot.scrollBy = vi.fn();
+    statsRoot.scrollTo = vi.fn();
+
+    t.view().act({ action: "down", key: "j", desc: "", ctx: "stats" } as any, {} as KeyboardEvent);
+    t.view().act({ action: "up", key: "k", desc: "", ctx: "stats" } as any, {} as KeyboardEvent);
+    t.view().act({ action: "pageDown", key: "C-f", desc: "", ctx: "stats" } as any, {} as KeyboardEvent);
+    t.view().act({ action: "pageUp", key: "C-b", desc: "", ctx: "stats" } as any, {} as KeyboardEvent);
+    t.view().act({ action: "top", key: "g", desc: "", ctx: "stats" } as any, {} as KeyboardEvent);
+    t.view().act({ action: "bottom", key: "G", desc: "", ctx: "stats" } as any, {} as KeyboardEvent);
+    expect(statsRoot.scrollBy).toHaveBeenCalledTimes(4);
+    expect(statsRoot.scrollTo).toHaveBeenCalledTimes(2);
+
+    t.view().act({ action: "escape", key: "Escape", desc: "", ctx: "stats" } as any, {} as KeyboardEvent);
+    expect(t.back).toHaveBeenCalled();
+
+    // Background poll fires after 30s
+    const before = h.getStats.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(h.getStats.mock.calls.length).toBe(before + 1);
+    expect(h.getStats).toHaveBeenLastCalledWith("7d", { background: true });
+
+    t.dispose();
+  });
+
+  it("handles load errors and ignores stale responses", async () => {
+    let resolveFirst!: (v: StatsView) => void;
+    let rejectSecond!: (e: Error) => void;
+    h.getStats
+      .mockImplementationOnce(() => new Promise((r) => (resolveFirst = r)))
+      .mockImplementationOnce(() => new Promise((_r, j) => (rejectSecond = j)));
+
+    const t = setup();
+    // Trigger a second load before first resolves -> first becomes stale
+    t.view().act({ action: "statsDay", key: "d", desc: "", ctx: "stats" } as any, {} as KeyboardEvent);
+    resolveFirst(makeStats());
+    await vi.advanceTimersByTimeAsync(10);
+    // Still loading because first was stale
+    expect(textOf(t.root)).toContain("Loading the statistics");
+
+    // Second rejects -> shows error
+    rejectSecond(new Error("stats unavailable"));
+    await vi.advanceTimersByTimeAsync(10);
+    expect(textOf(t.root)).toContain("stats unavailable");
+
+    t.dispose();
+  });
+});

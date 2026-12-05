@@ -92,7 +92,7 @@ export default function OverviewView(props: { route: Route }): JSX.Element {
   const hidden = () => (all() ?? []).map((b) => !!b.hidden);
   const shown = (i: number): OvRow[] => {
     const b = all()?.[i];
-    return b ? filterRows(b.rows, filters()[i] ?? "") : [];
+    return b ? filterRows(b.rows, filters()[i]!) : [];
   };
   /** The selected row of block i: the remembered one, else the first that can be. */
   const current = (i: number): OvRow | undefined => {
@@ -127,10 +127,9 @@ export default function OverviewView(props: { route: Route }): JSX.Element {
 
   // ---- what Enter and d do ----
   function remember() {
-    env.rememberCursor(path, String(block()), current(block())?.key ?? "");
+    env.rememberCursor(path, String(block()), current(block())!.key);
   }
-  function open(t: Target | undefined, describe: boolean) {
-    if (!t) return;
+  function open(t: Target, describe: boolean) {
     const cluster = env.router.route().cluster;
     switch (t.to) {
       case "diag":
@@ -165,8 +164,8 @@ export default function OverviewView(props: { route: Route }): JSX.Element {
   }
   const act1 = (describe: boolean) => {
     const row = current(block());
-    if (!row) return;
-    if (describe && row.target?.to !== "object") return env.flash("d describes an object: pick a row of blocks 1 or 4", "warn");
+    if (!row?.target) return;
+    if (describe && row.target.to !== "object") return env.flash("d describes an object: pick a row of blocks 1 or 4", "warn");
     open(row.target, describe);
   };
 
@@ -211,7 +210,7 @@ export default function OverviewView(props: { route: Route }): JSX.Element {
       act,
       filter: {
         label: `Filter ${title.toLowerCase()}`,
-        value: () => filters()[block()] ?? "",
+        value: () => filters()[block()]!,
         set: (v) => setFilters((f) => f.map((x, j) => (j === block() ? v : x))),
       },
       numHints: BLOCKS.map((bl, j) => ({ key: String(j + 1), label: bl.title, num: true, press: String(j + 1), active: j === i })),
@@ -230,7 +229,7 @@ export default function OverviewView(props: { route: Route }): JSX.Element {
           {report() ? `could not read the overview again (${visible(err()!)}): showing the last one` : `cannot read the overview: ${visible(err()!)}`}
         </Banner>
       </Show>
-      <div ref={root} id="main-grid" class="ov-grid" classList={{ "ov-no-cluster": hidden()[2] }} tabindex="0" role="group" aria-label="Cluster overview">
+      <div ref={(el) => (root = el)} id="main-grid" class="ov-grid" classList={{ "ov-no-cluster": hidden()[2] }} tabindex="0" role="group" aria-label="Cluster overview">
         <Show when={all()} fallback={<Show when={!err()}><div class="ov-loading">Reading the cluster…</div></Show>}>
           <Index each={BLOCKS}>
             {(bl, i) => (
@@ -240,7 +239,7 @@ export default function OverviewView(props: { route: Route }): JSX.Element {
                   title={bl().title}
                   data={all()![i]!}
                   rows={shown(i)}
-                  filter={filters()[i] ?? ""}
+                  filter={filters()[i]!}
                   active={block() === i}
                   selected={current(i)?.key}
                   onPick={(key) => pick(i, key)}

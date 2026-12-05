@@ -91,8 +91,5 @@ describe("regex filters", () => {
     // '$' matches empty at end of string (reach(0, text, at + 1, next) === true)
     const end = compileRegex("$");
     expect("test" in end && end.test("abc")).toBe(true);
-    // gen wraparound
-    const wrapped = compileRegex("ab", 2);
-    expect("test" in wrapped && wrapped.test("xxab")).toBe(true);
   });
 });

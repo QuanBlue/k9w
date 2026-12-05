@@ -87,7 +87,7 @@ export function ProposalCard(props: ProposalProps): JSX.Element {
           </Fact>
         </Show>
         <Show when={c().impact}>
-          <Fact k="impact">{visible(c().impact!)}</Fact>
+          <Fact k="impact">{visible(c().impact ?? "")}</Fact>
         </Show>
         <For each={c().warnings ?? []}>
           {(w) => (
@@ -140,14 +140,14 @@ export function ProposalCard(props: ProposalProps): JSX.Element {
 
       <Show when={props.detail && props.outcome}>
         <div class="ai-detail" classList={{ "ai-detail-err": props.outcome === "failed" }}>
-          {visible(props.detail!)}
+          {visible(props.detail ?? "")}
         </div>
       </Show>
 
       <Show when={props.conflict && live() && !expired()}>
         <div class="ai-conflict" role="alert">
           <p>Other field managers own fields this change touches:</p>
-          <pre>{visible(props.conflict!)}</pre>
+          <pre>{visible(props.conflict ?? "")}</pre>
           <p>Force apply takes ownership of these fields. The other managers (kubectl, a controller) may change them back on their next apply.</p>
         </div>
       </Show>

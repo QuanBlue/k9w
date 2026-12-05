@@ -98,10 +98,10 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
   const v = () => st.view();
   const ro = () => st.readOnly();
   const rows = createMemo(() => cursorRows(st.form()));
-  const current = (): Cursor => rows()[Math.min(sel(), rows().length - 1)]!;
+  const current = (): Cursor | undefined => rows()[Math.min(sel(), rows().length - 1)];
   const isSel = (id: string) => current()?.id === id;
   const status = createMemo(() => (v() ? statusLine(v()!) : null));
-  const groups = () => v()!.groups;
+  const groups = () => v()?.groups ?? [];
   const nChanges = () => st.changes().length;
   const probs = () => st.problems();
   const bad = (path: string) => problemAt(probs(), path);
@@ -141,14 +141,17 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
 
   function move(to: number) {
     const n = rows().length;
+    if (n === 0) return;
     const i = Math.min(Math.max(to, 0), n - 1);
     setSel(i);
     document.getElementById(rows()[i]!.id)?.scrollIntoView({ block: "nearest" });
   }
   const moveTo = (id: string) => {
-    move(rows().findIndex((r) => r.id === id));
+    const i = rows().findIndex((r) => r.id === id);
+    if (i >= 0) move(i);
   };
-  function focusRow(c: Cursor) {
+  function focusRow(c: Cursor | undefined) {
+    if (!c) return;
     queueMicrotask(() => {
       const el = document.getElementById(c.id)?.querySelector<HTMLElement>(".aia-first");
       el?.focus();
@@ -191,11 +194,12 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
    * against the provider as typed.
    */
   function runCheck(p: number, mi: number) {
-    const prov = st.form().providers[p]!;
-    const m = prov.models[mi]!;
+    const prov = st.form().providers[p];
+    const m = prov?.models[mi];
+    if (!prov || !m) return;
     const id = prov.id.trim();
     const mid = m.id.trim();
-    const savedProv = v()!.config.providers.find((x) => x.id === id);
+    const savedProv = (v()?.config.providers ?? []).find((x) => x.id === id);
     const asSaved = !!savedProv && savedProv.type === prov.type && savedProv.allowInsecure === prov.allowInsecure && sameBase(prov.type, savedProv.baseURL, prov.baseURL) && savedProv.models.some((x) => x.id === mid);
     if (asSaved) return void st.check(id, mid);
     const keyEl = document.getElementById(`aia-key-p${p}`) as HTMLInputElement | null;
@@ -323,7 +327,7 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
   }
 
   async function submitKey(p: number, input: HTMLInputElement) {
-    const id = st.form().providers[p]!.id.trim();
+    const id = st.form().providers[p]?.id.trim() ?? "";
     if (await st.setKey(id, input)) env.flash(`key of ${id} saved: it is never shown again`);
   }
 
@@ -347,8 +351,9 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
   }
 
   async function confirmAsk() {
-    const a = ask()!;
+    const a = ask();
     setAsk(null);
+    if (!a) return;
     if (a.kind === "provider") {
       st.edit((f) => removeProvider(f, a.p));
       move(sel());
@@ -431,8 +436,8 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
 
   function MetricsSection(): JSX.Element {
     const m = () => st.form().metrics;
-    const savedProm = () => v()!.config.metrics?.prometheus ?? null;
-    const secretState = () => v()!.metricsSecret ?? "";
+    const savedProm = () => v()?.config.metrics?.prometheus ?? null;
+    const secretState = () => v()?.metricsSecret ?? "";
     const res = () => st.metricsCheck();
     const resText = () => {
       const r = res();
@@ -629,8 +634,8 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
     if (a.kind === "metricsSecret") {
       return <p>Delete the stored secret of the Prometheus? The metrics tool then fails to authenticate until a secret is set again.</p>;
     }
-    const id = st.form().providers[a.p]!.id.trim();
-    const n = v()!.userKeys[id] ?? 0;
+    const id = st.form().providers[a.p]?.id.trim() ?? "";
+    const n = v()?.userKeys[id] ?? 0;
     return (
       <>
         <p>
@@ -705,14 +710,14 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
               {(p, i) => {
                 const rid = `aia-row-p${i}`;
                 const note = () => st.keyNote()[p().id.trim()] ?? "";
-                const savedProv = () => v()!.config.providers.some((x) => x.id === p().id.trim());
-                const nUser = () => v()!.userKeys[p().id.trim()] ?? 0;
+                const savedProv = () => (v()?.config.providers ?? []).some((x) => x.id === p().id.trim());
+                const nUser = () => v()?.userKeys[p().id.trim()] ?? 0;
                 // The model list of this provider: asked for when the base URL and the key are there.
                 const keyEl = () => document.getElementById(`aia-key-p${i}`) as HTMLInputElement | null;
                 const [typed, setTyped] = createSignal(false);
                 const [tick, setTick] = createSignal(0);
                 const plan = createMemo(() =>
-                  planList(p(), { typedKey: typed(), tick: tick(), saved: v()!.config.providers.find((x) => x.id === p().id.trim()), keyState: keyOf(p().id) }),
+                  planList(p(), { typedKey: typed(), tick: tick(), saved: (v()?.config.providers ?? []).find((x) => x.id === p().id.trim()), keyState: keyOf(p().id) }),
                 );
                 const list = createModelList({ plan, run: (req) => st.listModels(req, keyEl()) });
                 const listed = () => loadedModels(list.state());
@@ -741,7 +746,7 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
                   const d = draft();
                   const why = addModelProblem(st.form(), i, d);
                   if (why) return setAddErr(why);
-                  const savedProv = v()!.config.providers.find((x) => x.id === p().id.trim());
+                  const savedProv = (v()?.config.providers ?? []).find((x) => x.id === p().id.trim());
                   const cp = checkPlan(p(), { typedKey: (keyEl()?.value.trim() ?? "") !== "", saved: savedProv, keyState: keyOf(p().id) });
                   if (!cp.req) return setAddErr(cp.problem);
                   setAdding(true);
@@ -851,7 +856,7 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
                         </label>
                       </div>
                     </div>
-                    <Show when={endpointChanged(p(), v()!.config.providers.find((x) => x.id === p().id.trim()))}>
+                    <Show when={endpointChanged(p(), (v()?.config.providers ?? []).find((x) => x.id === p().id.trim()))}>
                       <p class="aia-dim aia-note aia-rebind" role="note">
                         Changing the type, base URL or allow http moves this provider to another server. Saving deletes its stored shared key and everyone&apos;s personal keys, and a key from the config file stops applying; enter the key again afterwards.
                       </p>
@@ -917,7 +922,7 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
                         class="tool aia-load-models"
                         tabindex="-1"
                         disabled={ro() || !plan().req || list.state().kind === "loading"}
-                        title={plan().req ? "Ask the provider for its model list (L)" : plan().hint}
+                        title={plan().req ? "Ask the provider for its model list (L)" : plan().hint || "Enter the base URL first"}
                         onClick={() => list.refresh()}
                       >
                         ↻ load models

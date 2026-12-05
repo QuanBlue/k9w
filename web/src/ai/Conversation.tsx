@@ -1215,10 +1215,10 @@ ${open() ? "click to hide the details" : "click for the details (t: all)"}`}
 
   return (
     <Frame title={{ name: "Assistant", scope: model()?.label, hint: frameHint() }} class="ai-frame">
-      <div ref={(el) => (root = el)} class="ai-root" classList={{ "ai-root-full": full() }} tabindex="-1" onClick={clickToInput}>
+      <div ref={root} class="ai-root" classList={{ "ai-root-full": full() }} tabindex="-1" onClick={clickToInput}>
         <Show when={full() && ready() && hasProvider(info())}>
           <nav
-            ref={(el) => (sideEl = el)}
+            ref={sideEl}
             class="ai-side"
             classList={{ "ai-side-focus": sideFocus() }}
             tabindex="-1"
@@ -1231,7 +1231,7 @@ ${open() ? "click to hide the details" : "click for the details (t: all)"}`}
             </div>
             <Show when={sideQ() !== null}>
               <input
-                ref={(el) => (sideFilterEl = el)}
+                ref={sideFilterEl}
                 class="ai-side-filter"
                 placeholder="filter"
                 aria-label="Filter the conversations"
@@ -1414,7 +1414,7 @@ ${dataNote(m())}`} onMouseDown={(e) => e.preventDefault()} onClick={() => setPic
                     </div>
                   </div>
                 </Show>
-                <div ref={(el) => (logEl = el)} class="ai-log" role="log" aria-live="polite" aria-relevant="additions" onScroll={onScroll}>
+                <div ref={logEl} class="ai-log" role="log" aria-live="polite" aria-relevant="additions" onScroll={onScroll}>
                   <Show when={shown().hidden > 0}>
                     <div class="ai-dim">… {shown().hidden} earlier items are not shown</div>
                   </Show>
@@ -1481,7 +1481,7 @@ ${dataNote(m())}`} onMouseDown={(e) => e.preventDefault()} onClick={() => setPic
                   <div class="menu-title dialog-title" aria-hidden="true">
                     <span class="mt-name">{menuTitle()}</span>(<span class="mt-count">{rows().length}</span>)
                   </div>
-                  <div ref={(el) => (slashEl = el)} class="ai-slash-list" classList={{ "ai-mention-list": menuKind() === "mention" }} role="listbox" aria-label={menuTitle()}>
+                  <div ref={slashEl} class="ai-slash-list" classList={{ "ai-mention-list": menuKind() === "mention" }} role="listbox" aria-label={menuTitle()}>
                     <For each={rows()}>
                       {(x, i) => (
                         <div
@@ -1516,12 +1516,12 @@ ${dataNote(m())}`} onMouseDown={(e) => e.preventDefault()} onClick={() => setPic
                     ❯
                   </span>
                   <div class="ai-inwrap">
-                  <div ref={(el) => (mirrorEl = el)} class="ai-mirror" aria-hidden="true">
+                  <div ref={mirrorEl} class="ai-mirror" aria-hidden="true">
                     <For each={pieces(draft(), props.reg())}>{(p) => (p.chip ? <span class="ai-mention">{p.text}</span> : p.text)}</For>
                     {"\u200b"}
                   </div>
                   <textarea
-                    ref={(el) => (input = el)}
+                    ref={input}
                     class="ai-input"
                     rows="1"
                     maxLength={MAX_INPUT}

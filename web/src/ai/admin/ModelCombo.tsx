@@ -36,23 +36,24 @@ export function ModelCombo(p: ModelComboProps): JSX.Element {
    * input, or above it when there is no room below.
    */
   function place() {
-    const r = input!.getBoundingClientRect();
+    if (!input || !ul) return;
+    const r = input.getBoundingClientRect();
     const gap = 2;
     const room = 8;
-    ul!.style.left = `${r.left}px`;
-    ul!.style.minWidth = `${r.width}px`;
-    ul!.style.maxHeight = "";
-    const h = ul!.offsetHeight;
+    ul.style.left = `${r.left}px`;
+    ul.style.minWidth = `${r.width}px`;
+    ul.style.maxHeight = "";
+    const h = ul.offsetHeight;
     const below = window.innerHeight - r.bottom - gap - room;
     const above = r.top - gap - room;
     if (h <= below || below >= above) {
-      ul!.style.top = `${r.bottom + gap}px`;
-      ul!.style.bottom = "";
-      if (h > below) ul!.style.maxHeight = `${Math.max(below, 80)}px`;
+      ul.style.top = `${r.bottom + gap}px`;
+      ul.style.bottom = "";
+      if (h > below) ul.style.maxHeight = `${Math.max(below, 80)}px`;
     } else {
-      ul!.style.top = "";
-      ul!.style.bottom = `${window.innerHeight - r.top + gap}px`;
-      if (h > above) ul!.style.maxHeight = `${Math.max(above, 80)}px`;
+      ul.style.top = "";
+      ul.style.bottom = `${window.innerHeight - r.top + gap}px`;
+      if (h > above) ul.style.maxHeight = `${Math.max(above, 80)}px`;
     }
   }
   createEffect(() => {
@@ -74,6 +75,7 @@ export function ModelCombo(p: ModelComboProps): JSX.Element {
   };
   const moveHi = (to: number) => {
     const n = match().shown.length;
+    if (n === 0) return;
     const i = (to + n) % n;
     setHi(i);
     document.getElementById(optId(i))?.scrollIntoView({ block: "nearest" });
@@ -110,7 +112,7 @@ export function ModelCombo(p: ModelComboProps): JSX.Element {
   return (
     <div class="aia-combo" classList={{ "aia-combo-has": p.models().length > 0 }}>
       <input
-        ref={(el) => (input = el)}
+        ref={input}
         id={p.inputId}
         class="set-input aia-mid aia-first"
         role="combobox"
@@ -162,7 +164,7 @@ export function ModelCombo(p: ModelComboProps): JSX.Element {
         </span>
       </Show>
       <Show when={visible()}>
-        <ul ref={(el) => (ul = el)} id={listId} class="aia-combo-list" role="listbox" aria-label="Models of the provider">
+        <ul ref={ul} id={listId} class="aia-combo-list" role="listbox" aria-label="Models of the provider">
           <For each={match().shown}>
             {(m, i) => (
               <li

@@ -5,7 +5,6 @@
 import type { ApiResource } from "./api";
 
 export interface ResourceInfo extends ApiResource {
-  shortNames: string[];
   /** URL segment: plural for core and unambiguous resources, "resource.group" otherwise. */
   urlName: string;
   /** Wire gvr; the core group segment is omitted (docs/api.md A.2). */
@@ -70,7 +69,7 @@ export class Registry {
     const plurals = new Map<string, number>();
     for (const r of kept) plurals.set(r.resource, (plurals.get(r.resource) ?? 0) + 1);
     this.list = kept.map((r) => {
-      const unique = plurals.get(r.resource) === 1;
+      const unique = (plurals.get(r.resource) ?? 0) === 1;
       const urlName = r.group === "" || unique ? r.resource : `${r.resource}.${r.group}`;
       const gvr = r.group === "" ? `${r.version}/${r.resource}` : `${r.group}/${r.version}/${r.resource}`;
       return { ...r, shortNames: r.shortNames ?? [], urlName, gvr, title: titleOf(r) };
@@ -114,7 +113,7 @@ export class Registry {
     const tiers: ((r: ResourceInfo) => boolean)[] = [
       (r) => r.resource === n,
       (r) => r.kind.toLowerCase() === n,
-      (r) => r.shortNames.includes(n),
+      (r) => (r.shortNames ?? []).includes(n),
     ];
     for (const t of tiers) {
       const hit = pick(this.list.filter(t));
@@ -126,7 +125,7 @@ export class Registry {
       const head = n.slice(0, dot);
       const group = n.slice(dot + 1);
       const hit = this.list.find(
-        (r) => r.group === group && (r.resource === head || r.kind.toLowerCase() === head || r.shortNames.includes(head)),
+        (r) => r.group === group && (r.resource === head || r.kind.toLowerCase() === head || (r.shortNames ?? []).includes(head)),
       );
       if (hit) return { ok: hit };
     }
@@ -144,7 +143,7 @@ export class Registry {
     for (const r of this.list) {
       out.add(r.urlName);
       out.add(r.kind.toLowerCase());
-      for (const s of r.shortNames) out.add(s);
+      for (const s of r.shortNames ?? []) out.add(s);
     }
     for (const [a, target] of Object.entries(BUILTIN_ALIASES)) if (this.resolve(target)) out.add(a);
     return [...out];

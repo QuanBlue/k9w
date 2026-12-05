@@ -84,10 +84,10 @@ function Words(props: { text: string }): JSX.Element {
 
 function Ref(props: { id: string }): JSX.Element {
   const g = useContext(GuideCtx)!;
-  const at = () => placeOf(g.sections(), props.id)!;
+  const at = () => placeOf(g.sections(), props.id);
   return (
     <button type="button" class="guide-ref" onClick={() => g.follow(props.id)}>
-      <Marked text={`${at().num} ${at().title}`} />
+      <Marked text={`${at()?.num ?? ""} ${at()?.title ?? props.id}`} />
     </button>
   );
 }
@@ -322,7 +322,8 @@ export function Guide(props: GuideProps): JSX.Element {
     body.focus({ preventScroll: true });
   }
   function follow(id: string) {
-    const to = placeOf(sections(), id)!;
+    const to = placeOf(sections(), id);
+    if (!to) return;
     back.push({ sec: at(), top: body.scrollTop });
     open(to.sec, to.sub);
   }
@@ -426,12 +427,14 @@ export function Guide(props: GuideProps): JSX.Element {
     else if (inToc && (e.key === "g" || e.key === "Home")) moveToc(0);
     else if (inToc && (e.key === "G" || e.key === "End")) moveToc(entries().length - 1);
     else if (inToc && (e.key === "Enter" || e.key === "l" || e.key === "ArrowRight")) {
-      open(here!.sec, here!.sub);
+      if (here) open(here.sec, here.sub);
     } else if (inToc && (e.key === "h" || e.key === "ArrowLeft")) {
       // To the section of the row, or to the one before it when already there.
-      const sec = here!.sub ? here!.sec : Math.max(0, here!.sec - 1);
-      setTc(Math.max(0, entries().findIndex((x) => x.sec === sec && x.sub === "")));
-      showCursor();
+      if (here) {
+        const sec = here.sub ? here.sec : Math.max(0, here.sec - 1);
+        setTc(Math.max(0, entries().findIndex((x) => x.sec === sec && x.sub === "")));
+        showCursor();
+      }
     } else if (e.key === "j" || e.key === "ArrowDown") scroll(row);
     else if (e.key === "k" || e.key === "ArrowUp") scroll(-row);
     else if (e.key === "PageDown" || e.key === " ") scroll(page);
@@ -540,7 +543,7 @@ export function Guide(props: GuideProps): JSX.Element {
               <div class="guide-search" role="search">
                 <span aria-hidden="true">/</span>
                 <input
-                  ref={(el) => (input = el)}
+                  ref={input}
                   type="text"
                   aria-label={ui().search}
                   placeholder={ui().search}
@@ -563,7 +566,7 @@ export function Guide(props: GuideProps): JSX.Element {
             <div style={{ width: `${read()}%` }} />
           </div>
           <div class="guide-cols" classList={{ "show-toc": pane() === "toc" }}>
-            <nav ref={(el) => (nav = el)} class="guide-toc guide-pane" classList={{ focus: pane() === "toc" }} aria-label={ui().contents}>
+            <nav ref={nav} class="guide-toc guide-pane" classList={{ focus: pane() === "toc" }} aria-label={ui().contents}>
               <h2 class="help-h">{ui().contents}</h2>
               <div class="guide-toc-scroll">
                 <ul role="tree">
@@ -628,7 +631,7 @@ export function Guide(props: GuideProps): JSX.Element {
               class="guide-body guide-pane"
               classList={{ focus: pane() === "body" }}
               onMouseDown={() => setPane("body")}
-              ref={(el) => (body = el)}
+              ref={body}
               tabindex="0"
               role="document"
               aria-labelledby="guide-h"

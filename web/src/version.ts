@@ -6,13 +6,8 @@ import { createSignal } from "solid-js";
 
 declare const __K9W_VERSION__: string | undefined;
 
-/** Normalizes a build-time version string to "dev" when missing or empty. */
-export function resolveBundleVersion(v: unknown): string {
-  return typeof v === "string" && v !== "" ? v : "dev";
-}
-
 /** The version baked in by the build (K9W_VERSION, set by `make web`); "dev" when none was given. */
-export const BUNDLE_VERSION: string = resolveBundleVersion(__K9W_VERSION__);
+export const BUNDLE_VERSION: string = typeof __K9W_VERSION__ === "string" && __K9W_VERSION__ !== "" ? __K9W_VERSION__ : "dev";
 
 const UNKNOWN = new Set(["", "dev", "unknown", "n/a"]);
 

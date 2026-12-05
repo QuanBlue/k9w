@@ -15,7 +15,7 @@ export interface ShownTracker {
   allowed(id: string, repeat: boolean): boolean;
 }
 
-export function shownTracker(clock: () => number = () => Date.now()): ShownTracker {
+export function shownTracker(clock: () => number = Date.now): ShownTracker {
   const first = new Map<string, number>();
   const waitMs = (id: string) => {
     const at = first.get(id);

@@ -192,7 +192,7 @@ const fLimits = (l: Partial<RateLimits> | undefined): FLimits => ({ requestsPerM
 
 const fRows = (m: Record<string, RateLimits> | null | undefined): FRow[] =>
   Object.entries(m ?? {})
-    .sort(([a], [b]) => (a < b ? -1 : 1))
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .map(([name, l]) => ({ name, limits: fLimits(l) }));
 
 /** The form of a document from the server; missing parts (an empty configuration) become empty. */
@@ -264,17 +264,10 @@ export function toDoc(f: FForm): AIConfigDoc {
       allowInsecure: p.allowInsecure,
       redact: p.redact,
       allowUserKeys: p.allowUserKeys,
-      models: p.models.map((m) => {
-        const ctx = count(m.contextTokens ?? "");
-        return { id: m.id.trim(), label: m.label.trim(), effort: m.effort, maxTokens: count(m.maxTokens), ...(ctx ? { contextTokens: ctx } : {}), ...priced(m) };
-      }),
+      models: p.models.map((m) => ({ id: m.id.trim(), label: m.label.trim(), effort: m.effort, maxTokens: count(m.maxTokens), ...(count(m.contextTokens ?? "") ? { contextTokens: count(m.contextTokens ?? "") } : {}), ...priced(m) })),
     })),
     allowedGroups: [...f.allowedGroups],
-    limits: (() => {
-      const ca = count(f.limits.compactAt ?? "");
-      const kt = count(f.limits.keepToolResults ?? "");
-      return { ...rate(f.limits), toolCallsPerTurn: count(f.limits.toolCallsPerTurn), ...(ca ? { compactAt: ca } : {}), ...(kt ? { keepToolResults: kt } : {}) };
-    })(),
+    limits: { ...rate(f.limits), toolCallsPerTurn: count(f.limits.toolCallsPerTurn), ...(count(f.limits.compactAt ?? "") ? { compactAt: count(f.limits.compactAt ?? "") } : {}), ...(count(f.limits.keepToolResults ?? "") ? { keepToolResults: count(f.limits.keepToolResults ?? "") } : {}) },
     ownKeyLimits: rate(f.ownKeyLimits),
     groupLimits: rowsToMap(f.groupLimits),
     userLimits: rowsToMap(f.userLimits),

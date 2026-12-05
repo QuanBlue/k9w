@@ -29,7 +29,7 @@ export function parseGvr(gvr: string): { group: string; version: string; resourc
 
 /** What a card is about, for the one-line title: kind/namespace/name. */
 export function targetOf(c: Pick<Card, "kind" | "namespace" | "name" | "gvr">): string {
-  const res = c.kind === "helm_rollback" ? "helm" : c.gvr.split("/").pop()!;
+  const res = c.kind === "helm_rollback" ? "helm" : (c.gvr.split("/").pop() ?? c.gvr);
   return visible([res, c.namespace, c.name].filter(Boolean).join("/"));
 }
 

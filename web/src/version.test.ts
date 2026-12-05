@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BUNDLE_VERSION, noteServerVersion, resolveBundleVersion, updateAvailable, versionStale } from "./version";
+import { BUNDLE_VERSION, noteServerVersion, updateAvailable, versionStale } from "./version";
 
 describe("versionStale", () => {
   it("is true when two real versions differ", () => {
@@ -26,9 +26,6 @@ describe("versionStale", () => {
 describe("noteServerVersion", () => {
   it("is dev under test, so nothing is raised until a real bundle version is given", () => {
     expect(BUNDLE_VERSION).toBe("dev");
-    expect(resolveBundleVersion("v1.2.3")).toBe("v1.2.3");
-    expect(resolveBundleVersion("")).toBe("dev");
-    expect(resolveBundleVersion(undefined)).toBe("dev");
     noteServerVersion("v9.9.9");
     expect(updateAvailable()).toBe(false);
   });

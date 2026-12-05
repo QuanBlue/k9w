@@ -109,7 +109,7 @@ export interface DrainLine {
 /** Splits the text read so far into whole lines of JSON and what is left over. */
 export function ndjson<T>(buffer: string): { lines: T[]; rest: string } {
   const parts = buffer.split("\n");
-  const rest = parts.pop()!;
+  const rest = parts.pop() ?? "";
   return { lines: parts.filter((p) => p.trim() !== "").map((p) => JSON.parse(p) as T), rest };
 }
 

@@ -29,13 +29,16 @@ function useBox(): [() => Box, (el: HTMLElement) => void] {
   return [() => ({ ...BOX, w: w() }), ref];
 }
 
-function Legend(props: { items: { label: string; color: string }[] }): JSX.Element {
+function Legend(props: { items: { label: string; color: string; extra?: string }[] }): JSX.Element {
   return (
     <ul class="sc-legend" aria-hidden="true">
       <For each={props.items}>
         {(it) => (
           <li>
             <span class="sc-swatch" style={{ background: it.color }} /> {it.label}
+            <Show when={it.extra}>
+              <span class="sc-legend-extra"> {it.extra}</span>
+            </Show>
           </li>
         )}
       </For>
@@ -44,19 +47,21 @@ function Legend(props: { items: { label: string; color: string }[] }): JSX.Eleme
 }
 
 /** The box that follows the hovered column: the time and one line per series. */
-function Tip(props: { box: Box; i: number; n: number; when: string; rows: { label: string; color: string; value: string }[] }): JSX.Element {
-  const pct = () => ((props.box.l + (props.i + 0.5) * (plotW(props.box) / Math.max(props.n, 1))) / props.box.w) * 100;
+function Tip(props: { box: Box; i: number | null; n: number; when: string; rows: { label: string; color: string; value: string }[] }): JSX.Element {
+  const pct = () => ((props.box.l + ((props.i ?? 0) + 0.5) * (plotW(props.box) / Math.max(props.n, 1))) / props.box.w) * 100;
   return (
-    <div class="sc-tip" role="status" style={{ left: `${pct()}%`, transform: pct() < 50 ? "translateX(-12%)" : "translateX(-88%)" }}>
-      <b>{props.when}</b>
-      <For each={props.rows}>
-        {(r) => (
-          <div>
-            <span class="sc-swatch" style={{ background: r.color }} /> {r.label}: <b>{r.value}</b>
-          </div>
-        )}
-      </For>
-    </div>
+    <Show when={props.i !== null}>
+      <div class="sc-tip" role="status" style={{ left: `${pct()}%`, transform: pct() < 50 ? "translateX(-12%)" : "translateX(-88%)" }}>
+        <b>{props.when}</b>
+        <For each={props.rows}>
+          {(r) => (
+            <div>
+              <span class="sc-swatch" style={{ background: r.color }} /> {r.label}: <b>{r.value}</b>
+            </div>
+          )}
+        </For>
+      </div>
+    </Show>
   );
 }
 
@@ -131,15 +136,13 @@ export function BarChart(props: { label: string; times: number[]; step: "hour" |
               )}
             </For>
           </svg>
-          <Show when={h.i() !== null}>
-            <Tip
-              box={box()}
-              i={h.i()!}
-              n={n()}
-              when={fmtWhen(props.times[h.i()!]!, props.step)}
-              rows={props.series.map((s) => ({ label: s.label, color: s.color, value: props.fmt(s.values[h.i()!] ?? 0) + (props.unit ?? "") }))}
-            />
-          </Show>
+          <Tip
+            box={box()}
+            i={h.i()}
+            n={n()}
+            when={h.i() === null ? "" : fmtWhen(props.times[h.i()!]!, props.step)}
+            rows={h.i() === null ? [] : props.series.map((s) => ({ label: s.label, color: s.color, value: props.fmt(s.values[h.i()!] ?? 0) + (props.unit ?? "") }))}
+          />
         </div>
       </Show>
     </figure>
@@ -182,15 +185,13 @@ export function LineChart(props: { label: string; times: number[]; step: "hour" 
               )}
             </For>
           </svg>
-          <Show when={h.i() !== null}>
-            <Tip
-              box={box()}
-              i={h.i()!}
-              n={n()}
-              when={fmtWhen(props.times[h.i()!]!, props.step)}
-              rows={props.lines.map((l) => ({ label: l.label, color: l.color, value: l.values[h.i()!] === null ? "no data" : props.fmt(l.values[h.i()!]!) }))}
-            />
-          </Show>
+          <Tip
+            box={box()}
+            i={h.i()}
+            n={n()}
+            when={h.i() === null ? "" : fmtWhen(props.times[h.i()!]!, props.step)}
+            rows={h.i() === null ? [] : props.lines.map((l) => ({ label: l.label, color: l.color, value: l.values[h.i()!] === null ? "no data" : props.fmt(l.values[h.i()!]!) }))}
+          />
         </div>
       </Show>
     </figure>

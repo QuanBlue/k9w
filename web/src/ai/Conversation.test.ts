@@ -32,6 +32,14 @@ vi.mock("solid-js/web", () => ({
   },
 }));
 
+vi.mock("./guard", async (importOriginal) => {
+  const mod = await importOriginal<typeof import("./guard")>();
+  return {
+    ...mod,
+    shownTracker: (clock?: () => number) => mod.shownTracker(clock ?? (() => Date.now())),
+  };
+});
+
 import { Conversation, type Mode } from "./Conversation";
 
 const MODELS: ModelInfo[] = [

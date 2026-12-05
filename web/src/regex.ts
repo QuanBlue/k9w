@@ -238,7 +238,7 @@ function holds(a: Assert, text: string, at: number): boolean {
   return a === "word" ? edge : !edge;
 }
 
-function runner(prog: Inst[], genLimit = 0xfffffff0): (text: string) => boolean {
+function runner(prog: Inst[]): (text: string) => boolean {
   const seen = new Uint32Array(prog.length);
   let gen = 0;
   let now: number[] = [];
@@ -264,7 +264,7 @@ function runner(prog: Inst[], genLimit = 0xfffffff0): (text: string) => boolean 
   }
 
   function step(): void {
-    if (++gen > genLimit) {
+    if (++gen > 0xfffffff0) {
       seen.fill(0);
       gen = 1;
     }
@@ -291,10 +291,10 @@ function runner(prog: Inst[], genLimit = 0xfffffff0): (text: string) => boolean 
 }
 
 /** A matcher for lower-cased text, or why the pattern cannot be used. */
-export function compileRegex(pattern: string, genLimit?: number): { test: (text: string) => boolean } | { error: string } {
+export function compileRegex(pattern: string): { test: (text: string) => boolean } | { error: string } {
   if (pattern.length > MAX_PATTERN) return { error: `the expression is longer than ${MAX_PATTERN} characters` };
   try {
-    return { test: runner(compile(new Parser(pattern).parse()), genLimit) };
+    return { test: runner(compile(new Parser(pattern).parse())) };
   } catch (e) {
     return { error: (e as Error).message };
   }

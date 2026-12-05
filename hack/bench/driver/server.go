@@ -21,6 +21,11 @@ import (
 // clockTicks is USER_HZ, the unit of the CPU times in /proc/<pid>/stat.
 const clockTicks = 100
 
+var (
+	serverStopTimeout = 15 * time.Second
+	sampleInterval    = 250 * time.Millisecond
+)
+
 // server is a running k9w process.
 type server struct {
 	cmd  *exec.Cmd
@@ -83,7 +88,7 @@ func (s *server) stop() {
 	_ = s.cmd.Process.Signal(syscall.SIGTERM)
 	select {
 	case <-s.done:
-	case <-time.After(15 * time.Second):
+	case <-time.After(serverStopTimeout):
 		_ = s.cmd.Process.Kill()
 		<-s.done
 	}
@@ -160,7 +165,7 @@ func (s *server) sample() *sampler {
 	sm := &sampler{stop: make(chan struct{}), done: make(chan struct{})}
 	go func() {
 		defer close(sm.done)
-		t := time.NewTicker(250 * time.Millisecond)
+		t := time.NewTicker(sampleInterval)
 		defer t.Stop()
 		for {
 			if v := s.memKiB("VmRSS"); v > 0 {

@@ -71,10 +71,15 @@ type presetResult struct {
 	Browser      json.RawMessage `json:"browser,omitempty"`
 }
 
+var (
+	runFunc   = run
+	fatalFunc = log.Fatal
+)
+
 func main() {
 	log.SetFlags(log.Ltime)
-	if err := run(os.Args[1:]); err != nil {
-		log.Fatal(err)
+	if err := runFunc(os.Args[1:]); err != nil {
+		fatalFunc(err)
 	}
 }
 

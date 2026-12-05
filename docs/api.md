@@ -1559,7 +1559,9 @@ Any signed-in user (in dev mode too, where only the primary cluster exists).
 The clusters the user may see: those whose access table (G.5) lists the user or one of its groups,
 the primary one included (members of `k9w:super-admin` see all). A user the table does not list does not see
 the cluster at all, and its API and websocket answer `404 unknown_cluster`, as for a cluster that does
-not exist (the primary cluster answers `403 cluster_forbidden`). `role` is the user's
+not exist (the primary cluster answers `403 cluster_forbidden`). A stored cluster whose mode (impersonation or
+shared identity) is not known yet, just after a start or while it does not answer, gives a user it grants
+`503 cluster_checking` with `Retry-After: 5` on its API and websocket upgrade; nothing is sent to it. `role` is the user's
 highest role there, `all` says whether a role covers every namespace and `namespaces` lists those of the
 namespace-scoped roles. `server` is returned to admins only; for everyone else it is empty.
 

@@ -31,7 +31,9 @@ type lowPrivAPI struct {
 	canList     bool
 	impersonate bool
 	fail        bool
-	reviews     int
+	// revoked answers 401 to everything, as a revoked token gets.
+	revoked bool
+	reviews int
 }
 
 func newLowPrivAPI(t *testing.T) *lowPrivAPI {
@@ -42,6 +44,11 @@ func newLowPrivAPI(t *testing.T) *lowPrivAPI {
 		w.Header().Set("Content-Type", "application/json")
 		if r.Header.Get("Impersonate-User") != "" {
 			t.Errorf("impersonation reached a low-privilege cluster: %s %s", r.Method, r.URL.Path)
+		}
+		if a.revoked {
+			w.WriteHeader(http.StatusUnauthorized)
+			io.WriteString(w, `{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"Unauthorized","code":401,"message":"Unauthorized"}`)
+			return
 		}
 		if a.fail && strings.Contains(r.URL.Path, "authorization") {
 			w.WriteHeader(http.StatusInternalServerError)

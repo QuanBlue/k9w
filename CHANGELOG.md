@@ -7,6 +7,20 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Fixed: follow-ups of the multi-cluster authorization test
+
+- **A shared-identity cluster was refused for a while after every restart.** Its mode is kept in
+  memory only, so until the monitor's first round it was served by impersonation, which its
+  kubeconfig may not do (`403 … cannot impersonate resource "users"`). k9w now reads the mode of
+  every remote cluster before it listens, in parallel, at most about 5 seconds each. A cluster
+  still not known answers `503 cluster_checking` ("checking this cluster's credentials, try again
+  in a moment") to the users it grants, on the API and the WebSocket, and sends nothing; the
+  monitor reads it again every round. The mode is still not written to disk.
+- **A refused credential left the old ceiling on show.** When a connection test of the stored
+  credential, or the monitor's check, is refused by the API server with 401 or 403, a
+  shared-identity cluster's ceiling is now marked unknown at once (nobody has access, as before)
+  and Admin > Clusters says the credential was refused, instead of the ceiling read before.
+
 ### Fixed: `k9w cluster` and the install name
 
 - **`k9w cluster add` and `test` asked about the wrong user.** The CLI always tested whether a

@@ -210,6 +210,7 @@ func TestAStoredHomeClusterIsRefusedAfterItsCheck(t *testing.T) {
 	if err := r.Load(ctx); err != nil {
 		t.Fatal(err)
 	}
+	r.ReadModes(ctx, 0)
 	admin := kube.Identity{Username: "root", Groups: []string{AdminGroup}}
 	for _, id := range []string{"alias", "other"} {
 		r.probe(ctx, r.lookup(id))

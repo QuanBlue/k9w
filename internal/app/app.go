@@ -665,10 +665,14 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 	return a, nil
 }
 
-// StartMonitor starts the polling of every cluster (internal/clusters
-// monitor) until ctx ends or the app is closed. New does not start it: a test
-// app has no cluster to poll.
+// StartMonitor reads the mode of every stored cluster, then starts the
+// polling of every cluster (internal/clusters monitor) until ctx ends or the
+// app is closed. New does not start it: a test app has no cluster to poll.
 func (a *App) StartMonitor(ctx context.Context) {
+	// Before the server listens: the mode of every stored cluster, so that a
+	// restart does not serve a shared-identity cluster by impersonation (each
+	// cluster is waited for at most clusters.StartupModeTimeout, in parallel).
+	a.Clusters.ReadModes(ctx, 0)
 	ctx, a.monCancel = context.WithCancel(ctx)
 	a.Clusters.StartMonitor(ctx)
 }

@@ -96,9 +96,9 @@ type Ceiling struct {
 }
 
 // sharedState is the mode of a cluster and, in shared-identity mode, its ceiling.
-// It is replaced as a whole. A cluster whose mode is not known yet is served by
-// impersonation: if its credential may not impersonate, the cluster refuses
-// every request (fail closed) until the first reading.
+// It is replaced as a whole. A cluster whose mode is not known yet (nil) is not
+// served: Resolve answers ErrChecking (503) until the first reading, read for
+// every cluster before the server listens (ReadModes) and then by the monitor.
 type sharedState struct {
 	mode    string
 	ceiling *Ceiling

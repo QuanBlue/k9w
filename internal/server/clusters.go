@@ -32,6 +32,12 @@ type scope struct {
 var errNoClusterAccess = &AuthError{Status: http.StatusForbidden, Code: "cluster_forbidden", Message: "you have no access to this cluster"}
 var errUnknownCluster = &AuthError{Status: http.StatusNotFound, Code: "unknown_cluster", Message: "unknown cluster"}
 
+// errClusterChecking answers, for an account the table grants, a stored cluster
+// whose credentials are still being checked (its mode, impersonation or shared
+// identity, is not known yet: just after a start, or when it did not answer).
+// Nothing is sent to it meanwhile (fail closed); the client tries again.
+var errClusterChecking = &AuthError{Status: http.StatusServiceUnavailable, Code: "cluster_checking", Message: "checking this cluster's credentials, try again in a moment"}
+
 // resolve turns the account of id into its identity on the cluster id names:
 // the groups that are impersonated come from the access table of that cluster
 // alone (see clusters.Registry.Resolve), so every client, watch and cache keyed
@@ -42,6 +48,8 @@ func (s *Server) resolve(id kube.Identity) (clusters.Resolved, error) {
 	switch {
 	case errors.Is(err, clusters.ErrNoAccess) && id.Cluster == "":
 		return res, errNoClusterAccess
+	case errors.Is(err, clusters.ErrChecking):
+		return res, errClusterChecking
 	case err != nil:
 		return res, errUnknownCluster
 	}
@@ -95,6 +103,9 @@ func (s *Server) scopedFor(w http.ResponseWriter, r *http.Request, id kube.Ident
 		return r, id, true
 	}
 	if err != nil {
+		if err == errClusterChecking {
+			w.Header().Set("Retry-After", "5")
+		}
 		writeAuthError(w, err)
 		return r, id, false
 	}

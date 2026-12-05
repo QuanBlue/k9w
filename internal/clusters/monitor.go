@@ -77,6 +77,9 @@ func (r *Registry) probeAs(parent context.Context, e *entry, seq uint64) {
 	if err != nil {
 		status = StatusUnreachable
 		h.LastError, h.LastErrorAt = errorClass(err), &now
+		// The credential itself was refused: a ceiling read with it before no
+		// longer holds (D2 of the authorization test).
+		r.markRefused(e, refusedCode(err))
 	} else {
 		h.LatencyMs = time.Since(start).Milliseconds()
 		if v, err := e.factory.ServerVersion(ctx); err == nil {

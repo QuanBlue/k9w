@@ -855,7 +855,7 @@ test("admin console: :admin opens the sidebar, 2/3/4/5 switch sections, Tab move
   await loaded(page, 2);
 
   for (const [key, id, text] of [
-    ["2", "audit", "Audit"],
+    ["2", "clusters", "Clusters"],
     ["3", "security", "Security"],
     ["4", "server", "Server"],
   ]) {
@@ -2114,16 +2114,21 @@ test("admin: a cluster's label and colour show in the header, in :ctx and in :ab
   await signIn(viewer);
   await expect(page.locator(".auth-title")).toHaveText("Two-factor verification");
   await page.fill("#totp-code", await nextTotp(viewer.secret));
+  await expect(page.locator(".auth-title")).toHaveCount(0);
+  await page.goto(`${BASE}/ns/${NS}/pods`);
   await loaded(page);
   const seen = (await api(page, "GET", "/api/clusters")).body.clusters.find((c) => c.id === "default");
   expect(seen).toMatchObject({ label: "PROD", color: "red" });
   await expect(mark).toHaveText("PROD");
   await command(page, "overview");
+  await expect(page.locator(".ov-block").first()).toBeVisible();
   if (await page.locator('.ov-block[data-block="cluster"]').count()) await expect(ovMark).toHaveText("PROD");
   await signOut();
   await signIn(admin);
   await expect(page.locator(".auth-title")).toHaveText("Two-factor verification");
   await page.fill("#totp-code", await nextTotp(admin.secret));
+  await expect(page.locator(".auth-title")).toHaveCount(0);
+  await page.goto(`${BASE}/ns/${NS}/pods`);
   await loaded(page);
 
   // The add form takes them too: a cluster nothing answers for, saved anyway.

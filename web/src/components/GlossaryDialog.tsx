@@ -31,7 +31,8 @@ export function GlossaryList(props: { rows: readonly Row[] }): JSX.Element {
 
 export function GlossaryDialog(props: { title: string; parts: readonly { h: string; rows: readonly Row[] }[]; onClose: () => void }): JSX.Element {
   let close!: HTMLButtonElement;
-  onMount(() => close.focus());
+  // The Close button takes the keys; the glossary stays at its top.
+  onMount(() => close.focus({ preventScroll: true }));
   return (
     <Modal title={props.title} onCancel={props.onClose} class="dialog-glossary" foot={<Hints items={[["esc", "close"]]} />}>
       <For each={props.parts}>

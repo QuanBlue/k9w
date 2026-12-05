@@ -246,7 +246,10 @@ export async function expectOptions(trigger, labels) {
 export const xshot = (page, name) => page.screenshot({ path: `${SHOTS}/x-k9w-${name}.png` });
 
 /** A screenshot of the admin console's Users and Clusters UI, kept apart when E2E_UI_SHOTS names a directory. */
-export const uiShot = (page, name) => page.screenshot({ path: `${process.env.E2E_UI_SHOTS ?? SHOTS}/${name}.png` });
+export const uiShot = async (page, name) => {
+  await page.waitForTimeout(500); // a dialog fades in
+  await page.screenshot({ path: `${process.env.E2E_UI_SHOTS ?? SHOTS}/${name}.png` });
+};
 
 /** A same-origin API call from the page, with the session's CSRF token. */
 export async function api(page, method, path, body) {

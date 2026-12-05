@@ -90,10 +90,13 @@ type pending struct {
 
 // ---- ids and text ----
 
+// randRead is the source of the random bits of newID (a variable for tests).
+var randRead = rand.Read
+
 // newID returns 128 random bits as hex.
 func newID() string {
 	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
+	if _, err := randRead(b[:]); err != nil {
 		panic("ai: no randomness: " + err.Error())
 	}
 	return hex.EncodeToString(b[:])

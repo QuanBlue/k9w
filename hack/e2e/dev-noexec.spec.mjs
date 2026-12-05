@@ -25,10 +25,10 @@ test("the app opens on the overview's summary; a card, a tile or a chip opens it
   await expect(page.locator("#main-grid.ov-grid.ov-summary")).toBeFocused();
   for (const id of ["attention", "namespaces", "cluster", "events"]) await expect(ovBlock(id)).toBeVisible();
   // The summary: the tiles, and each card's chart with its numbers beside it; no long list.
-  await expect(page.locator(".ov-kpis [data-kpi=failing]")).toContainText(/Failing pods\s*[1-9]/, { timeout: 90_000 });
+  await expect(page.locator(".ov-kpis [data-kpi=failing]")).toContainText(/Failing pods:?\s*[1-9]/, { timeout: 90_000 });
   await expect(page.locator(".ov-kpis [data-kpi=failing]")).toHaveClass(/lv-crit/);
-  await expect(page.locator(".ov-kpis [data-kpi=nodes]")).toContainText(/Nodes ready\s*\d+\/\d+/);
-  await expect(page.locator(".ov-kpis [data-kpi=pods]")).toContainText(/Pods running\s*\d+\/\d+/);
+  await expect(page.locator(".ov-kpis [data-kpi=nodes]")).toContainText(/Nodes ready:?\s*\d+\/\d+/);
+  await expect(page.locator(".ov-kpis [data-kpi=pods]")).toContainText(/Pods running:?\s*\d+\/\d+/);
   await expect(ovBlock("cluster")).toContainText(/\d+\/\d+ ready/);
   await expect(ovBlock("cluster")).toContainText("Version");
   await expect(ovBlock("cluster").getByRole("img", { name: /^CPU: .* of .* cores/ })).toBeVisible();
@@ -37,8 +37,14 @@ test("the app opens on the overview's summary; a card, a tile or a chip opens it
   await expect(ovBlock("events").getByRole("img", { name: /^Warnings per 5 minutes over the last hour/ })).toBeVisible();
   await expect(ovBlock("events").getByRole("img", { name: /^Changes per 5 minutes over the last hour/ })).toBeVisible();
   await expect(ovBlock("events")).toContainText(/\d+ Warning events in \d+ reasons, \d+ changed workloads/);
-  expect(await ovBlock("attention").locator(".ov-tr:not(.ov-th)").count()).toBeLessThanOrEqual(3);
-  expect(await ovBlock("namespaces").locator(".ov-tr:not(.ov-th)").count()).toBeLessThanOrEqual(5);
+  // The cards fill the frame and no card's rows spill out of it.
+  for (const id of ["attention", "namespaces", "events"]) {
+    const spill = await ovBlock(id).evaluate((card) => {
+      const bottom = card.getBoundingClientRect().bottom;
+      return [...card.querySelectorAll(".ov-tr")].some((r) => r.getBoundingClientRect().bottom > bottom + 1);
+    });
+    expect(spill, `${id} rows spill`).toBe(false);
+  }
   await expect(ovBlock("namespaces").locator(".ov-tr:not(.ov-th)").first().locator(".ov-minibar")).toHaveCount(2);
   // It fits a laptop screen (1400 x 820 here): no scrolling.
   expect(await page.evaluate(() => document.scrollingElement.scrollHeight <= innerHeight + 1)).toBe(true);
@@ -50,7 +56,7 @@ test("the app opens on the overview's summary; a card, a tile or a chip opens it
   await expect(page.locator("#main-grid.ov-detail")).toBeVisible();
   await expect(ovBlock("attention").locator('.ov-chip[data-reason="failing"]')).toHaveAttribute("aria-pressed", "true");
   await expect(ovBlock("attention").locator(".ov-title")).toContainText("</failing pods>");
-  for (const r of await ovBlock("attention").locator(".ov-tr:not(.ov-th)").allInnerTexts()) expect(r).toMatch(/^Pod/);
+  for (const r of await ovBlock("attention").locator(".ov-tr:not(.ov-th)").allInnerTexts()) expect(r).toMatch(/\S+\/\S+/); // namespace/name (KIND is dropped when every row is a Pod)
   // Back and Forward as for any view.
   await page.goBack();
   await expect(page).toHaveURL(/\/ns\/_\/overview$/);

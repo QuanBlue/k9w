@@ -7,6 +7,19 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Fixed: the overview layout
+
+- The summary fills the frame: its cards share the full height, each list shows as many rows as fit,
+  and "+N more" appears only when rows are really cut. The warnings chart grows with its card.
+- A card you may not read leaves no hole: with three cards, Needs attention takes the left at full
+  height and the other two stack on the right; two cards sit side by side.
+- A column that is n/a on every row (CPU and memory without metrics) is hidden, with one dim note;
+  KIND gets the width of its longest value, or is dropped (and named in the header) when every row
+  is of one kind.
+- The look follows the rest of the app: thin frames with centred titles like the other panes,
+  tiles and chips as plain text with a coloured number, and orange or red only where something
+  needs a look.
+
 ### Fixed: small web details
 
 - `:ctx` picker: wider, with a MODE column, so names and marks are no longer cut.
@@ -18,8 +31,7 @@ change flags, chart values or the API.
 ### Changed: the cluster overview reads at a glance
 
 - **Summary first.** The overview opens on a summary that fits one screen: the tiles and four
-  compact cards, each with its chart and no long list (the three worst rows of Needs attention,
-  the first five namespaces). Opening a card (a click, `Enter` on the focused card, or `1`-`4`)
+  cards, each with its chart and the rows that fit. Opening a card (a click, `Enter` on the focused card, or `1`-`4`)
   shows its full list at its own address, `/ns/_/overview/<block>`; a tile or a chip opens it
   already filtered (`?only=failing`, `?only=<reason>`). `Esc`, Back and Forward work as for any
   view, and `Esc` returns to the summary with the card still focused.

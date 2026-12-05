@@ -1,7 +1,7 @@
 // Shared helpers for the browser e2e suite.
 import { execFileSync } from "node:child_process";
 import { createHmac } from "node:crypto";
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { expect } from "@playwright/test";
 
 /** Base path the server runs under ("" or "/a/k9w"), and the app URL without a trailing slash. */
@@ -479,4 +479,44 @@ export async function exerciseSplitter(page, { handle, pane, key, grows, reopen,
   expect(await stored()).toBeNull();
   await reopen();
   expect(Math.abs((await width()) - w0)).toBeLessThanOrEqual(3);
+}
+
+/**
+ * Screenshots of the overview on the page (signed in, on the summary) for the record, when
+ * E2E_OVERVIEW_SHOTS_V2 names a directory: 1920x1080 and 1366x768 in each theme (the default dark
+ * one and a light one unless told), then the detail of `detail` (a block id) at 1920x1080 dark.
+ * The page ends where it started, in the default theme.
+ */
+export async function overviewShots(page, name, { themes = ["k9s", "k9w-light"], detail } = {}) {
+  const dir = process.env.E2E_OVERVIEW_SHOTS_V2;
+  if (!dir) return;
+  mkdirSync(dir, { recursive: true });
+  const start = page.url();
+  const size = page.viewportSize();
+  const ready = async () => {
+    await expect(page.locator(".ov-kpis")).toBeVisible({ timeout: 30_000 });
+    await page.waitForTimeout(600); // the cards measure their rows
+  };
+  for (const theme of themes) {
+    await page.evaluate((t) => localStorage.setItem("k9w.theme", t), theme);
+    for (const [width, height] of [
+      [1920, 1080],
+      [1366, 768],
+    ]) {
+      await page.setViewportSize({ width, height });
+      await page.reload();
+      await ready();
+      await page.screenshot({ path: `${dir}/${name}-summary-${theme}-${width}x${height}.png` });
+    }
+  }
+  await page.evaluate(() => localStorage.removeItem("k9w.theme"));
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  if (detail) {
+    await page.goto(start.replace(/\/overview(\?.*)?$/, `/overview/${detail}`));
+    await ready();
+    await page.screenshot({ path: `${dir}/${name}-detail-${detail}-k9s-1920x1080.png` });
+  }
+  await page.setViewportSize(size);
+  await page.goto(start);
+  await ready();
 }

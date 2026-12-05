@@ -1,8 +1,9 @@
 // :overview, the page k9w opens on (and after :ctx). A summary first: a strip of tiles (nodes,
-// pods, failing pods, warnings, CPU and memory) and four compact cards, each with its chart and no
-// long list: 1 what needs attention (counts by reason, the three worst rows), 2 the namespaces (the
-// five first), 3 the cluster (gauges, the pods by phase, the health as badges), 4 the Warning
-// events and the changes of the last hour (columns per 5 minutes and the totals). Opening a card
+// pods, failing pods, warnings, CPU and memory) and up to four cards that fill the frame (a grid
+// that reflows when one is hidden), each list showing the rows that fit: 1 what needs attention
+// (counts by reason, the worst rows), 2 the namespaces, 3 the cluster (gauges, the pods by phase,
+// the health as badges), 4 the Warning events and the changes of the last hour (columns per 5
+// minutes, the totals, the newest rows). Opening a card
 // (a click, Enter on the focused card, or its key 1-4) shows its detail, the full list, at its own
 // address /ns/_/overview/<block>, so Esc, Back and Forward work as for any child view; a tile or
 // a reason chip opens the detail with a preset (?only=failing, ?only=<reason>).
@@ -39,7 +40,8 @@ import {
   REFRESH_MS,
   selectable,
   stepBlock,
-  topRows,
+  fitRows,
+  summaryLayout,
   type BlockData,
   type Kpi,
   type OverviewReport,
@@ -132,6 +134,8 @@ export default function OverviewView(props: { route: Route; cluster?: Pick<Clust
     const r = report();
     return r ? reasonCounts(r) : [];
   });
+  // The grid of the summary for the cards shown: no empty slot when one is hidden.
+  const layout = createMemo(() => summaryLayout(BLOCKS.filter((_, i) => !hidden()[i]).map((bl) => bl.id)));
   const failingCount = () => byReason(all()?.[0]?.rows ?? [], ONLY_FAILING).length;
   const shown = (i: number): OvRow[] => {
     const b = all()?.[i];
@@ -315,7 +319,8 @@ export default function OverviewView(props: { route: Route; cluster?: Pick<Clust
         ref={root}
         id="main-grid"
         class="ov-grid"
-        classList={{ "ov-summary": detail() < 0, "ov-detail": detail() >= 0, "ov-no-cluster": hidden()[2] }}
+        classList={{ "ov-summary": detail() < 0, "ov-detail": detail() >= 0 }}
+        style={detail() < 0 ? { "--ov-gcols": layout().cols, "--ov-grows": layout().rows, "--ov-areas": layout().areas } : undefined}
         tabindex="0"
         role="group"
         aria-label={detail() < 0 ? "Cluster overview" : `Cluster overview: ${BLOCKS[detail()]!.title}`}
@@ -327,7 +332,7 @@ export default function OverviewView(props: { route: Route; cluster?: Pick<Clust
               <Index each={BLOCKS}>
                 {(bl, i) => (
                   <Show when={!hidden()[i]}>
-                    <Card n={i + 1} title={bl().title} data={all()![i]!} mark={props.cluster} active={card() === i} onOpen={() => openDetail(i)}>
+                    <Card n={i + 1} title={bl().title} data={all()![i]!} area={layout().area[bl().id]} mark={props.cluster} active={card() === i} onOpen={() => openDetail(i)}>
                       <CardBody i={i} data={all()![i]!} report={report()!} reasons={reasons()} failing={failingCount()} open={openDetail} />
                     </Card>
                   </Show>
@@ -381,19 +386,20 @@ export default function OverviewView(props: { route: Route; cluster?: Pick<Clust
 }
 
 /** A card of the summary: a click opens its detail. */
-function Card(props: { n: number; title: string; data: BlockData; mark?: Pick<ClusterInfo, "label" | "color">; active: boolean; onOpen: () => void; children: JSX.Element }): JSX.Element {
+function Card(props: { n: number; title: string; data: BlockData; area?: string; mark?: Pick<ClusterInfo, "label" | "color">; active: boolean; onOpen: () => void; children: JSX.Element }): JSX.Element {
   const count = () => (props.data.id === "cluster" ? "" : `[${props.data.rows.filter((r) => !r.heading && r.target).length}]`);
   return (
     <section
       class={`ov-block ov-card ov-${props.data.id}`}
       classList={{ "ov-active": props.active }}
+      style={props.area ? { "--ov-area": props.area } : undefined}
       data-block={props.data.id}
       aria-label={`${props.title} (${props.n} or Enter opens it in full)`}
       onMouseDown={(e) => e.preventDefault()}
       onClick={props.onOpen}
     >
       <div class="ov-title">
-        <span class="ov-num">{props.n}</span> <span class="t-name">{props.title}</span>
+        <span class="ov-num">&lt;{props.n}&gt;</span> <span class="t-name">{props.title}</span>
         <Show when={props.data.id === "cluster"}>
           {" "}
           <ClusterMark cluster={props.mark} />
@@ -405,64 +411,84 @@ function Card(props: { n: number; title: string; data: BlockData; mark?: Pick<Cl
   );
 }
 
-/** What a summary card holds: block 1 the counts by reason and its worst rows, 2 the first namespaces, 3 the cluster, 4 the last hour. */
+/** What a summary card holds: block 1 the counts by reason and as many rows as fit, 2 as many namespaces as fit, 3 the cluster, 4 the last hour. */
 function CardBody(props: { i: number; data: BlockData; report: OverviewReport; reasons: ReturnType<typeof reasonCounts>; failing: number; open: (i: number, opts?: { only?: string; key?: string }) => void }): JSX.Element {
-  const more = (shown: number, total: number) => (total > shown ? `+${total - shown} more` : "");
   switch (props.data.id) {
-    case "attention": {
-      const top = () => topRows(props.data.rows, TOP_ATTENTION);
-      const total = () => props.data.rows.length;
+    case "attention":
       return (
         <>
           <ReasonChips items={props.reasons} active="" failing={props.failing} onPick={(r) => props.open(0, { only: r })} always />
-          <Rows data={props.data} rows={top()} open={(key) => props.open(0, { key })} />
-          <Show when={total() === 0}>
-            <div class="ov-empty">{props.data.empty}</div>
-          </Show>
-          <div class="ov-more">{more(top().length, total())}</div>
+          <Rows data={props.data} rows={props.data.rows} fallback={TOP_ATTENTION} open={(key) => props.open(0, { key })} />
         </>
       );
-    }
-    case "namespaces": {
-      const top = () => props.data.rows.slice(0, TOP_NAMESPACES);
-      return (
-        <>
-          <Rows data={props.data} rows={top()} open={(key) => props.open(1, { key })} />
-          <div class="ov-more">{more(top().length, props.data.rows.length)}</div>
-        </>
-      );
-    }
+    case "namespaces":
+      return <Rows data={props.data} rows={props.data.rows} fallback={TOP_NAMESPACES} open={(key) => props.open(1, { key })} />;
     case "cluster":
       return <Rows data={props.data} rows={props.data.rows} open={(key) => props.open(2, { key })} />;
     case "events": {
       const warnings = () => props.report.events.reduce((n, g) => n + g.count, 0);
       return (
         <>
-          <Timeline report={props.report} />
+          <Timeline report={props.report} grow />
           <div class="ov-more ov-totals">
-            {warnings()} Warning events in {props.report.events.length} reasons, {props.report.changes.length} changed workloads in the last hour
+            <b>{warnings()}</b> Warning events in <b>{props.report.events.length}</b> reasons, <b>{props.report.changes.length}</b> changed workloads in the last hour
           </div>
+          <Rows data={props.data} rows={props.data.rows} fallback={0} open={(key) => props.open(3, { key })} />
         </>
       );
     }
   }
 }
 
-/** Rows without a cursor (a summary card); a click opens the detail on the row. */
-function Rows(props: { data: BlockData; rows: OvRow[]; open: (key: string) => void }): JSX.Element {
+/** How many lines of rows fit in el, measured as it resizes; null until measured (or without ResizeObserver). */
+function useLines(): [() => number | null, (el: HTMLElement) => void] {
+  const [lines, setLines] = createSignal<number | null>(null);
+  const ref = (el: HTMLElement) => {
+    if (typeof ResizeObserver === "undefined" || typeof getComputedStyle !== "function") return;
+    const set = () => {
+      const row = parseFloat(getComputedStyle(el).getPropertyValue("--row-h")) || 18;
+      setLines(Math.max(0, Math.floor(el.clientHeight / row)));
+    };
+    const ro = new ResizeObserver(set);
+    ro.observe(el);
+    onCleanup(() => ro.disconnect());
+  };
+  return [lines, ref];
+}
+
+/**
+ * The rows of a card, without a cursor: as many as fit its height, and "+N more" only when some
+ * are cut. A click opens the detail on the row. The cluster card shows all its rows.
+ */
+function Rows(props: { data: BlockData; rows: OvRow[]; fallback?: number; open: (key: string) => void }): JSX.Element {
   const kv = () => props.data.id === "cluster";
+  const [lines, measure] = useLines();
+  // The note takes a line of its own; "+N more" counts only the real rows cut, not sub-headings.
+  const fit = () => {
+    if (kv()) return { shown: props.rows.length, more: 0 };
+    const l = lines();
+    const f = fitRows(props.rows.length, l === null || !props.data.note ? l : l - 1, props.fallback ?? props.rows.length);
+    return { shown: f.shown, more: props.rows.slice(f.shown).filter((r) => !r.heading).length };
+  };
   return (
-    <>
-      <Show when={!kv() && props.rows.length > 0 && props.data.header.some((h) => h)}>
+    <div class="ov-rows" classList={{ "ov-rows-fill": !kv() }} ref={measure} style={props.data.cardCols ? { "--ov-cols": props.data.cardCols } : undefined}>
+      <Show when={!kv() && props.rows.length > 0 && props.data.header.some((h) => h) && fit().shown > 0}>
         <div class="ov-tr ov-th" aria-hidden="true">
-          <For each={props.data.header}>{(h, i) => <span class="ov-td" classList={{ num: props.data.num?.includes(i()) }}>{h}</span>}</For>
+          <For each={props.data.header.slice(0, props.data.cardCells ?? props.data.header.length)}>
+            {(h, i) => (
+              <span class="ov-td" classList={{ num: props.data.num?.includes(i()) }}>
+                {h}
+              </span>
+            )}
+          </For>
         </div>
       </Show>
-      <For each={props.rows}>
+      <For each={props.rows.slice(0, fit().shown)}>
         {(row) => (
           <RowView
             row={row}
             data={props.data}
+            cells={props.data.cardCells}
             onClick={(e) => {
               e.stopPropagation();
               props.open(row.key);
@@ -470,11 +496,20 @@ function Rows(props: { data: BlockData; rows: OvRow[]; open: (key: string) => vo
           />
         )}
       </For>
-    </>
+      <Show when={props.rows.length === 0 && !kv()}>
+        <div class="ov-empty">{props.data.empty}</div>
+      </Show>
+      <Show when={fit().more > 0}>
+        <div class="ov-more">+{fit().more} more</div>
+      </Show>
+      <Show when={props.data.note}>
+        <div class="ov-more ov-note-line">{props.data.note}</div>
+      </Show>
+    </div>
   );
 }
 
-function RowView(props: { row: OvRow; data: BlockData; selected?: boolean; onClick?: (e: MouseEvent) => void; onDblClick?: () => void }): JSX.Element {
+function RowView(props: { row: OvRow; data: BlockData; cells?: number; selected?: boolean; onClick?: (e: MouseEvent) => void; onDblClick?: () => void }): JSX.Element {
   const kv = () => props.data.id === "cluster";
   const row = () => props.row;
   return (
@@ -488,7 +523,7 @@ function RowView(props: { row: OvRow; data: BlockData; selected?: boolean; onCli
       onClick={(e) => props.onClick?.(e)}
       onDblClick={() => props.onDblClick?.()}
     >
-      <For each={row().cells}>
+      <For each={props.cells === undefined ? row().cells : row().cells.slice(0, props.cells)}>
         {(c, i) => (
           <span class="ov-td" classList={{ num: !kv() && props.data.num?.includes(i()), "ov-barcell": row().bars?.[i()] !== undefined }}>
             <Show when={!(row().viz && i() === 1)} fallback={<Viz row={row()} />}>
@@ -509,9 +544,9 @@ function Block(props: { n: number; title: string; data: BlockData; mark?: Pick<C
   const count = () => (props.data.id === "cluster" ? "" : `[${props.rows.filter((r) => !r.heading).length}]`);
   const kv = () => props.data.id === "cluster";
   return (
-    <section class={`ov-block ov-detail-block ov-active ov-${props.data.id}`} data-block={props.data.id} aria-label={props.title}>
+    <section class={`ov-block ov-detail-block ov-active ov-${props.data.id}`} style={props.data.cols ? { "--ov-cols": props.data.cols } : undefined} data-block={props.data.id} aria-label={props.title}>
       <div class="ov-title">
-        <span class="ov-num">{props.n}</span> <span class="t-name">{props.title}</span>
+        <span class="ov-num">&lt;{props.n}&gt;</span> <span class="t-name">{props.title}</span>
         <Show when={props.data.id === "cluster"}>
           {" "}
           <ClusterMark cluster={props.mark} />
@@ -542,6 +577,9 @@ function Block(props: { n: number; title: string; data: BlockData; mark?: Pick<C
             />
           )}
         </For>
+        <Show when={props.data.note}>
+          <div class="ov-more ov-note-line">{props.data.note}</div>
+        </Show>
       </div>
     </section>
   );
@@ -561,10 +599,10 @@ function Viz(props: { row: OvRow }): JSX.Element {
 }
 
 /** Block 4's chart: the Warning events and the changes per 5 minutes of the last hour. */
-function Timeline(props: { report: OverviewReport }): JSX.Element {
+function Timeline(props: { report: OverviewReport; grow?: boolean }): JSX.Element {
   const warnings = () => warningTimeline(props.report);
   return (
-    <div class="ov-timeline">
+    <div class="ov-timeline" classList={{ "ov-timeline-grow": !!props.grow }}>
       <Show when={warnings()}>{(w) => <Columns label="Warnings" values={w()} color="var(--pending)" unit="events" />}</Show>
       <Columns label="Changes" values={changeTimeline(props.report)} color="var(--std)" unit="changes" />
       <div class="ov-cols-axis" aria-hidden="true">

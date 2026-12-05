@@ -37,31 +37,51 @@ type scriptBE struct {
 	saveErr      func(n int) error
 	// empty answers every read with a snapshot without data, and takes every write.
 	empty bool
+	// view, when set, changes what a read returns.
+	view func(store.Snapshot) store.Snapshot
 }
 
 func (b *scriptBE) Load(ctx context.Context) (store.Snapshot, error) {
 	b.mu.Lock()
 	b.loads++
-	n := b.loads
+	n, loadErr, view := b.loads, b.loadErr, b.view
 	b.mu.Unlock()
-	if b.loadErr != nil {
-		if err := b.loadErr(n); err != nil {
+	if loadErr != nil {
+		if err := loadErr(n); err != nil {
 			return store.Snapshot{}, err
 		}
 	}
 	if b.empty {
 		return store.Snapshot{}, nil
 	}
-	return b.Backend.Load(ctx)
+	s, err := b.Backend.Load(ctx)
+	if err == nil && view != nil {
+		s = view(s)
+	}
+	return s, err
+}
+
+// set changes the behaviour under the lock (the monitor may be reading).
+func (b *scriptBE) set(fn func(b *scriptBE)) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	fn(b)
+}
+
+// counts returns the reads and writes so far.
+func (b *scriptBE) counts() (loads, saves int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.loads, b.saves
 }
 
 func (b *scriptBE) Save(ctx context.Context, base store.Snapshot, data map[string][]byte) error {
 	b.mu.Lock()
 	b.saves++
-	n := b.saves
+	n, saveErr := b.saves, b.saveErr
 	b.mu.Unlock()
-	if b.saveErr != nil {
-		if err := b.saveErr(n); err != nil {
+	if saveErr != nil {
+		if err := saveErr(n); err != nil {
 			return err
 		}
 	}

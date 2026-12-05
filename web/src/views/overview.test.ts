@@ -1,6 +1,6 @@
-// Mounts the real OverviewView (src/test/renderer.ts) on a canned report: the keys move between
-// blocks and rows, Enter and d go where the row says, and the report is read again while the
-// page is visible only.
+// Mounts the real OverviewView (src/test/renderer.ts) on a canned report: the summary's cards
+// open their details (child views of their own address), the keys move between cards and rows,
+// Enter and d go where the row says, and the report is read again while the page is visible only.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Binding } from "../keys";
 import { BINDINGS } from "../keys";
@@ -34,8 +34,10 @@ let onVis: (() => void) | undefined;
 function setup() {
   const history = { state: null, pushState() {}, replaceState() {}, back() {}, go() {} };
   const router = createRouter(history, "/ns/_/overview");
-  const start = router.route();
-  const nav = vi.spyOn(router, "navigate");
+  // Overview addresses move the router (the summary and its details are this view); others leave
+  // it, which unmounts it in the app: here they are only recorded.
+  const go = router.navigate.bind(router);
+  const nav = vi.spyOn(router, "navigate").mockImplementation((r, o) => (r.resource === "overview" ? go(r, o) : undefined));
   let view: ViewHandle | null = null;
   const cursors = new Map<string, { ns: string; name: string }>();
   const flash = vi.fn();
@@ -55,7 +57,11 @@ function setup() {
       createComponent(EnvCtx.Provider as any, {
         value: env,
         get children() {
-          return createComponent(OverviewView as any, { route: start });
+          return createComponent(OverviewView as any, {
+            get route() {
+              return router.route();
+            },
+          });
         },
       }) as any,
     root,
@@ -64,7 +70,7 @@ function setup() {
     const b = BINDINGS.find((x) => view!.ctxs.includes(x.ctx) && x.keys.includes(key)) as Binding;
     view!.act(b, { key, shiftKey } as KeyboardEvent);
   };
-  return { root, nav, press, view: () => view!, cursors, flash, dispose };
+  return { root, nav, press, view: () => view!, cursors, flash, dispose, router, back: env.back as ReturnType<typeof vi.fn> };
 }
 
 beforeEach(() => {
@@ -88,13 +94,34 @@ afterEach(() => {
 });
 
 describe("overview view", () => {
-  it("shows the four blocks and moves with 1-4, Tab and j/k", async () => {
+  it("opens on the summary: the cards, no long list; Tab moves the focus, Enter opens the card", async () => {
     const t = setup();
     await tick();
     const text = textOf(t.root);
-    for (const s of ["Needs attention", "Namespaces", "Cluster & nodes", "Warning events & changes", "shop/web-1", "CrashLoopBackOff", "3/3 ready, 1 cordoned", "scaled to 3"]) expect(text).toContain(s);
+    for (const s of ["Needs attention", "Namespaces", "Cluster & nodes", "Warning events & changes", "shop/web-1", "CrashLoopBackOff", "3/3 ready, 1 cordoned", "2 Warning events in 1 reasons, 1 changed workloads"]) expect(text).toContain(s);
+    expect(text).not.toContain("scaled to 3"); // the changes are listed in the detail only
     expect(t.view().ctxs).toEqual(["global", "nav", "overview"]);
-    // Enter on the first row of block 1: the pod's list, filtered to it, cursor on it, as a child view.
+    expect(t.view().filter).toBeUndefined();
+    t.press("Tab");
+    expect(t.view().numHints!.find((x) => x.active)!.key).toBe("2");
+    t.press("j");
+    t.press("k");
+    t.press("Enter");
+    expect(t.nav).toHaveBeenLastCalledWith({ ns: "_", resource: "overview", name: "namespaces" }, { child: true });
+    // The card is remembered for the way back.
+    expect(t.cursors.get("/ns/_/overview")).toEqual({ ns: "1", name: "" });
+    expect(t.router.route().name).toBe("namespaces");
+    expect(textOf(t.root)).toContain("empty");
+    t.dispose();
+  });
+
+  it("opens a detail with 1-4; there the rows act, and 1-4 and Tab switch details in place", async () => {
+    const t = setup();
+    await tick();
+    t.press("1");
+    expect(t.nav).toHaveBeenLastCalledWith({ ns: "_", resource: "overview", name: "attention" }, { child: true });
+    await tick();
+    // Enter on the first row: the pod's list, filtered to it, cursor on it, as a child view.
     t.press("Enter");
     expect(t.nav).toHaveBeenLastCalledWith({ ns: "shop", resource: "pods", filter: "web-1" }, { child: true });
     expect(t.cursors.get("/ns/shop/pods")).toEqual({ ns: "shop", name: "web-1" });
@@ -102,29 +129,48 @@ describe("overview view", () => {
     t.press("j");
     t.press("d");
     expect(t.nav).toHaveBeenLastCalledWith({ ns: "_", resource: "nodes", name: "n2", view: "describe" }, { child: true });
-    // 2: namespaces; Enter opens the pods of the namespace.
+    // 2: namespaces in place; Enter opens the pods of the namespace.
     t.press("2");
+    expect(t.nav).toHaveBeenLastCalledWith({ ns: "_", resource: "overview", name: "namespaces" }, { replace: true });
     t.press("Enter");
     expect(t.nav).toHaveBeenLastCalledWith({ ns: "shop", resource: "pods" }, { child: true });
-    // Tab: the cluster block; its Health row opens the diagnostic (!).
+    // Tab: the cluster; its Health row opens the diagnostic (!).
     t.press("Tab");
     t.press("G");
     t.press("Enter");
     expect(h.pressed).toEqual(["!"]);
-    // Shift-Tab back to namespaces, Tab twice to events: Enter on the event group opens its object.
-    t.press("Tab", true);
+    // 4: the events; Enter on the event group opens its object, and the row is remembered.
     t.press("4");
+    await tick();
+    expect(textOf(t.root)).toContain("scaled to 3");
     t.press("Enter");
     expect(t.nav).toHaveBeenLastCalledWith({ ns: "shop", resource: "pods", filter: "web-1" }, { child: true });
-    // The cursor block and row are remembered for Esc back to the overview.
-    expect(t.cursors.get("/ns/_/overview")).toEqual({ ns: "3", name: "e|BackOff" });
+    expect(t.cursors.get("/ns/_/overview/events")).toEqual({ ns: "3", name: "e|BackOff" });
+    // Esc without a filter: back (to the summary).
+    t.press("Escape");
+    expect(t.back).toHaveBeenCalled();
     t.dispose();
   });
 
-  it("filters the block with the cursor; Esc clears the filter first", async () => {
+  it("c and the chips open Needs attention with a preset, which filters it", async () => {
+    const t = setup();
+    await tick();
+    t.press("c");
+    expect(t.nav).toHaveBeenLastCalledWith({ ns: "_", resource: "overview", name: "attention", only: "CrashLoopBackOff" }, { child: true });
+    await tick();
+    expect(textOf(t.root)).not.toContain("n2");
+    t.press("c");
+    expect(t.nav).toHaveBeenLastCalledWith({ ns: "_", resource: "overview", name: "attention", only: "Cordoned" }, { replace: true });
+    t.press("c");
+    expect(t.nav).toHaveBeenLastCalledWith({ ns: "_", resource: "overview", name: "attention" }, { replace: true });
+    t.dispose();
+  });
+
+  it("filters a detail; Esc clears the filter first", async () => {
     const t = setup();
     await tick();
     t.press("2");
+    await tick();
     t.view().filter!.set("empty");
     await tick();
     expect(textOf(t.root)).not.toContain("1.5"); // the shop row's CPU is filtered out
@@ -132,6 +178,7 @@ describe("overview view", () => {
     expect(t.nav).toHaveBeenLastCalledWith({ ns: "empty", resource: "pods" }, { child: true });
     t.press("Escape");
     expect(t.view().filter!.value()).toBe("");
+    expect(t.back).not.toHaveBeenCalled();
     t.dispose();
   });
 

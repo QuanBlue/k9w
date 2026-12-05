@@ -20,3 +20,5 @@ export const XRAY_RES = "k9w-xray";
 
 /** The route resource of the cluster overview, the page k9w opens on: /ns/_/overview (not a Kubernetes resource). */
 export const OVERVIEW_RES = "overview";
+/** The blocks of the overview, each a detail of its own: /ns/_/overview/<block> (BLOCKS of overview.ts). */
+export const OVERVIEW_BLOCKS: readonly string[] = ["attention", "namespaces", "cluster", "events"];

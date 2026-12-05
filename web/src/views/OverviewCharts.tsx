@@ -6,7 +6,7 @@
 
 import { For, Show, type JSX } from "solid-js";
 import type { Kpi, Level, Part, ReasonCount } from "../overview";
-import { SLOT_MS, SLOTS } from "../overview";
+import { ONLY_FAILING, SLOT_MS, SLOTS } from "../overview";
 import { fmtCount, niceTicks, shares, stackColumns, type Box } from "../stats/chart";
 
 const pct = (v: number) => `${Math.round(Math.min(Math.max(v, 0), 1) * 1000) / 10}%`;
@@ -20,8 +20,8 @@ export function MiniBar(props: { share: number; level?: Level; class?: string })
   );
 }
 
-/** The strip of tiles above the blocks. A click on a tile picks the block that says more. */
-export function KpiStrip(props: { items: Kpi[]; onPick: (block: number) => void }): JSX.Element {
+/** The strip of tiles above the blocks. A click on a tile opens the detail that says more, with its preset. */
+export function KpiStrip(props: { items: Kpi[]; onPick: (k: Kpi) => void }): JSX.Element {
   return (
     <ul class="ov-kpis" aria-label="Cluster at a glance">
       <For each={props.items}>
@@ -31,7 +31,7 @@ export function KpiStrip(props: { items: Kpi[]; onPick: (block: number) => void 
             data-kpi={k.key}
             title={k.title}
             onMouseDown={(e) => e.preventDefault()}
-            onClick={() => k.block !== undefined && props.onPick(k.block)}
+            onClick={() => props.onPick(k)}
           >
             <span class="ov-kpi-label">{k.label}</span>
             <span class="ov-kpi-value">{k.value}</span>
@@ -117,15 +117,33 @@ export function Badges(props: { items: { label: string; level: Level }[] }): JSX
   );
 }
 
-/** The counts by reason above block 1: a chip each, a bar of its share; a click (or c) filters the list. */
-export function ReasonChips(props: { items: ReasonCount[]; active: string; onPick: (reason: string) => void }): JSX.Element {
+/** The counts by reason of block 1: a chip each, a bar of its share; a click (or c) shows that reason only. */
+export function ReasonChips(props: { items: ReasonCount[]; active: string; onPick: (reason: string) => void; always?: boolean; failing?: number }): JSX.Element {
   const max = () => Math.max(1, ...props.items.map((r) => r.count));
+  const pick = (e: MouseEvent, reason: string) => {
+    e.stopPropagation(); // not the click of the card around
+    props.onPick(reason);
+  };
   return (
-    <Show when={props.items.length > 1 || props.active}>
+    <Show when={props.items.length > 1 || props.active || (props.always && props.items.length > 0)}>
       <div class="ov-chips" role="toolbar" aria-label="Filter by reason (c)">
-        <button type="button" class="ov-chip" classList={{ on: !props.active }} aria-pressed={!props.active} tabindex="-1" onMouseDown={(e) => e.preventDefault()} onClick={() => props.onPick("")}>
+        <button type="button" class="ov-chip" classList={{ on: !props.active }} aria-pressed={!props.active} tabindex="-1" onMouseDown={(e) => e.preventDefault()} onClick={(e) => pick(e, "")}>
           All <b>{props.items.reduce((n, r) => n + r.count, 0)}</b>
         </button>
+        <Show when={props.failing}>
+          <button
+            type="button"
+            class="ov-chip lv-crit"
+            classList={{ on: props.active === ONLY_FAILING }}
+            aria-pressed={props.active === ONLY_FAILING}
+            tabindex="-1"
+            data-reason={ONLY_FAILING}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={(e) => pick(e, props.active === ONLY_FAILING ? "" : ONLY_FAILING)}
+          >
+            Failing pods <b>{props.failing}</b>
+          </button>
+        </Show>
         <For each={props.items}>
           {(r) => (
             <button
@@ -136,7 +154,7 @@ export function ReasonChips(props: { items: ReasonCount[]; active: string; onPic
               tabindex="-1"
               data-reason={r.reason}
               onMouseDown={(e) => e.preventDefault()}
-              onClick={() => props.onPick(props.active === r.reason ? "" : r.reason)}
+              onClick={(e) => pick(e, props.active === r.reason ? "" : r.reason)}
             >
               {r.reason} <b>{r.count}</b>
               <MiniBar share={r.count / max()} level={r.level} />

@@ -167,6 +167,8 @@ export interface OvRow {
   faded?: boolean;
   /** The reason chip the row counts in (block 1). */
   group?: string;
+  /** A failing pod (block 1): what the "Failing pods" tile counts. */
+  failing?: boolean;
   /** A sub-heading inside a block (block 4: events, then changes): not a row the cursor stops on. */
   heading?: boolean;
   target?: Target;
@@ -218,6 +220,8 @@ const objName = (o: { namespace?: string; name: string }) => (o.namespace ? `${o
 
 /** A restart row older than this is faded: it is history, not a current problem. */
 export const OLD_RESTART_MS = 3600_000;
+/** A pod that only restarts counts as failing while its last restart is this recent (the server's RecentRestart). */
+export const RECENT_RESTART_MS = 15 * 60_000;
 
 /** The order of the reasons, the worst first (the server sorts the rows the same way: crit, warnings, restarts). */
 const REASON_RANK = ["CrashLoopBackOff", "ImagePullBackOff", "CreateContainerConfigError", "OOMKilled", "NotReady", "Failed", "Error", "Evicted", "Pending", "Cordoned", "Restarts"];
@@ -251,6 +255,7 @@ function attention(r: OverviewReport, now: number): BlockData {
     cells: [it.kind, objName(it), it.reason, age(it.since, now), it.message],
     faded: it.reason === "Restarts" && now - Date.parse(it.since) > OLD_RESTART_MS,
     group: it.reason,
+    failing: it.kind === "Pod" && (it.reason !== "Restarts" || now - Date.parse(it.since) < RECENT_RESTART_MS),
     target: { to: "object", object: { kind: it.kind, namespace: it.namespace, name: it.name } },
   }));
   return { id: "attention", header: ["KIND", "NAMESPACE/NAME", "REASON", "AGE", "MESSAGE"], num: [3], rows, empty: r.limited ? "Nothing needs attention in your namespaces." : "Nothing needs attention." };
@@ -421,8 +426,9 @@ export interface Kpi {
   level: Level;
   /** A usage share 0..1 drawn as a small gauge. */
   gauge?: number;
-  /** The block a click on the tile picks (0-3). */
+  /** The detail a click on the tile opens (0-3), and its preset. */
   block?: number;
+  only?: string;
   title: string;
 }
 
@@ -444,7 +450,7 @@ export function kpis(r: OverviewReport): Kpi[] {
   const total = r.pods ? r.pods.total : running;
   out.push({ key: "pods", label: "Pods running", value: `${running}/${total}`, level: "ok", block: 1, title: `${running} of ${total} pods running${r.limited ? " in your namespaces" : ""}` });
   const failing = r.namespaces.reduce((n, x) => n + x.failing, 0);
-  out.push({ key: "failing", label: "Failing pods", value: String(failing), level: failing > 0 ? "crit" : "ok", block: 0, title: `${failing} failing pods` });
+  out.push({ key: "failing", label: "Failing pods", value: String(failing), level: failing > 0 ? "crit" : "ok", block: 0, only: "failing", title: `${failing} failing pods` });
   const warnings = r.events.reduce((n, g) => n + g.count, 0);
   out.push({ key: "warnings", label: "Warnings 1h", value: String(warnings), level: warnings > 0 ? "warn" : "ok", block: 3, title: `${warnings} Warning events in the last hour` });
   if (c) {
@@ -476,10 +482,23 @@ export function filterRows(rows: readonly OvRow[], filter: string): OvRow[] {
   return rows.filter((r) => r.heading || matches(r.cells.join(" ").toLowerCase(), f));
 }
 
-/** The rows of block 1 with the reason of a chip ("" = all). */
-export function byReason(rows: readonly OvRow[], reason: string): OvRow[] {
-  return reason ? rows.filter((r) => r.group === reason) : [...rows];
+/** The preset of the attention detail that shows the failing pods (else a preset is a reason). */
+export const ONLY_FAILING = "failing";
+
+/** The rows of block 1 under a preset: a reason of a chip, "failing", or "" (all). */
+export function byReason(rows: readonly OvRow[], only: string): OvRow[] {
+  if (!only) return [...rows];
+  return rows.filter((r) => (only === ONLY_FAILING ? r.failing : r.group === only));
 }
+
+/** The words of a preset in a title: "failing pods", "reason CrashLoopBackOff". */
+export const onlyLabel = (only: string) => (only === ONLY_FAILING ? "failing pods" : `reason ${only}`);
+
+/** The block of a detail address (/ns/_/overview/<id>), or -1. */
+export const blockIndex = (id: string | undefined): number => BLOCKS.findIndex((b) => b.id === id);
+
+/** The summary of block 1: the first few rows (the worst first), not the faded ones. */
+export const topRows = (rows: readonly OvRow[], n: number): OvRow[] => rows.filter((r) => !r.heading && !r.faded).slice(0, n);
 
 /** The reason "c" moves to: the next chip, then all again. */
 export function nextReason(reasons: readonly string[], cur: string): string {

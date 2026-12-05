@@ -181,8 +181,8 @@
 }
 /* Narrow screens: the blocks stack, each with room for a few rows; the page scrolls. */
 @media (max-width: 900px) {
-  .ov-grid,
-  .ov-grid.ov-no-cluster {
+  .ov-grid.ov-summary,
+  .ov-grid.ov-summary.ov-no-cluster {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: none;
     grid-auto-rows: minmax(calc(var(--row-h) * 8), auto);
@@ -192,7 +192,7 @@
       "cl"
       "ev";
   }
-  .ov-block {
+  .ov-summary .ov-block {
     max-height: calc(var(--row-h) * 14);
   }
 }
@@ -481,4 +481,58 @@
   color: var(--dim);
   font-size: 0.85em;
   line-height: 1;
+}
+
+/* ---- Summary first: compact cards sized to their content; the page fits a laptop screen ---- */
+.ov-grid.ov-summary {
+  grid-template-rows: auto auto;
+  align-content: start;
+}
+.ov-card {
+  cursor: pointer;
+  min-height: 0;
+}
+.ov-card .ov-body {
+  overflow: hidden;
+}
+.ov-card:hover {
+  border-color: var(--border);
+}
+.ov-card .ov-tr {
+  width: 100%;
+  min-width: 0;
+}
+.ov-card.ov-attention .ov-tr {
+  --ov-cols: 5ch minmax(14ch, 1fr) 17ch 5ch;
+}
+.ov-card.ov-attention .ov-td:nth-child(5) {
+  display: none; /* the message: in the detail */
+}
+.ov-card.ov-namespaces .ov-tr {
+  min-width: 0;
+}
+.ov-more {
+  color: var(--dim);
+  min-height: var(--row-h);
+  line-height: var(--row-h);
+}
+.ov-totals {
+  white-space: normal;
+}
+/* A detail: one block fills the page. */
+.ov-grid.ov-detail {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-areas: "d";
+}
+.ov-grid.ov-detail .ov-block {
+  grid-area: d;
+}
+.ov-detail .ov-cluster .ov-tr {
+  width: auto;
+}
+@media (max-width: 900px) {
+  .ov-grid.ov-summary {
+    grid-template-rows: none;
+  }
 }

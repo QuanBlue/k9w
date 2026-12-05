@@ -9,9 +9,15 @@ change flags, chart values or the API.
 
 ### Changed: the cluster overview reads at a glance
 
-- **A strip of tiles** above the blocks: nodes ready, pods running, failing pods, Warning events in
+- **Summary first.** The overview opens on a summary that fits one screen: the tiles and four
+  compact cards, each with its chart and no long list (the three worst rows of Needs attention,
+  the first five namespaces). Opening a card (a click, `Enter` on the focused card, or `1`-`4`)
+  shows its full list at its own address, `/ns/_/overview/<block>`; a tile or a chip opens it
+  already filtered (`?only=failing`, `?only=<reason>`). `Esc`, Back and Forward work as for any
+  view, and `Esc` returns to the summary with the card still focused.
+- **A strip of tiles** above the cards: nodes ready, pods running, failing pods, Warning events in
   the last hour, CPU and memory with a small gauge. A tile is coloured only when it needs a look;
-  a click goes to the block that says more.
+  a click opens the detail that says more ("Failing pods": Needs attention, failing pods only).
 - **Needs attention** counts its rows by reason in chips above the list (click, or `c` to cycle);
   the worst reasons come first and restarts last, and a restart over an hour old is faded.
 - **Namespaces**: CPU and memory have inline bars scaled to the largest namespace, the number

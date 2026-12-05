@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { at, NOW, REPORT } from "./test/overview";
-import { age, blocksOf, byReason, changeTimeline, cpuText, filterRows, healthBadges, healthText, kpis, memText, nextReason, objectDescribe, objectList, reasonCounts, selectable, stepBlock, warningTimeline, type OverviewReport } from "./overview";
+import { OVERVIEW_BLOCKS } from "./names";
+import { age, blockIndex, BLOCKS, blocksOf, byReason, ONLY_FAILING, onlyLabel, topRows, changeTimeline, cpuText, filterRows, healthBadges, healthText, kpis, memText, nextReason, objectDescribe, objectList, reasonCounts, selectable, stepBlock, warningTimeline, type OverviewReport } from "./overview";
 
 
 const reg = {
@@ -75,6 +76,13 @@ describe("where a row leads", () => {
   });
 });
 
+describe("the details of the overview", () => {
+  it("has one address per block", () => {
+    expect(BLOCKS.map((b) => b.id)).toEqual(OVERVIEW_BLOCKS);
+    expect([blockIndex("attention"), blockIndex("events"), blockIndex(undefined), blockIndex("pods")]).toEqual([0, 3, -1, -1]);
+  });
+});
+
 describe("the charts of the overview", () => {
   const rich: OverviewReport = {
     ...REPORT,
@@ -104,6 +112,11 @@ describe("the charts of the overview", () => {
     const rows = blocksOf(rich, NOW)[0]!.rows;
     expect(byReason(rows, "Restarts").map((r) => r.cells[1])).toEqual(["shop/old", "shop/new"]);
     expect(byReason(rows, "").length).toBe(5);
+    // "Failing pods": the pods the tile counts, not the old restarts nor the node.
+    expect(byReason(rows, ONLY_FAILING).map((r) => r.cells[1])).toEqual(["shop/web-1", "shop/new", "shop/wait"]);
+    expect([onlyLabel(ONLY_FAILING), onlyLabel("Pending")]).toEqual(["failing pods", "reason Pending"]);
+    // The summary card: the three worst rows, never a faded one.
+    expect(topRows(rows, 3).map((r) => r.cells[1])).toEqual(["shop/web-1", "n2", "shop/new"]); // the rows in the order of the report
     // A restart older than an hour is faded; a recent one is not.
     expect(rows.filter((r) => r.faded).map((r) => r.cells[1])).toEqual(["shop/old"]);
     expect([nextReason(["A", "B"], ""), nextReason(["A", "B"], "A"), nextReason(["A", "B"], "B"), nextReason([], "A"), nextReason(["A"], "gone")]).toEqual(["A", "B", "", "", "A"]);

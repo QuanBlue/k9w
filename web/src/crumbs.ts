@@ -18,7 +18,7 @@ function routeOf(path: string): Route | null {
 
 function labels(r: Route, prev: Route | null): string[] {
   if (r.resource === BOOKMARKS_RES) return ["bookmarks"];
-  if (r.resource === OVERVIEW_RES && r.ns === "_") return ["overview"];
+  if (r.resource === OVERVIEW_RES && r.ns === "_") return r.name === undefined ? ["overview"] : [r.name];
   if (r.resource === XRAY_RES) return ["xray", r.name ?? ""];
   if (r.resource === CANI_RES) return r.name === undefined ? [CANI_RES] : [CANI_RES, r.name];
   const res = r.resource.split(".")[0]!;

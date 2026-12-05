@@ -28,7 +28,7 @@ describe("admin routes", () => {
     expect(adminSpec({ ns: "_", resource: "nodes" })).toBeNull();
     expect(parseSection(undefined)).toBeNull();
     expect(sectionsFor(true).map((s) => s.id)).toContain("security");
-    expect(sectionsFor(false).map((s) => s.id)).toEqual(["users", "audit", "clusters", "stats"]);
+    expect(sectionsFor(false).map((s) => s.id)).toEqual(["users", "clusters", "stats", "audit"]);
   });
   it("knows the section aliases and steps between sections", () => {
     expect(parseSection("settings")).toBe("security");

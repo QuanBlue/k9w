@@ -31,6 +31,7 @@ const h = vi.hoisted(() => ({
   membersDlgProps: null as any,
   confirmDlgProps: null as any,
   roleInfoDlgProps: null as any,
+  editModalProps: null as any,
 }));
 
 vi.mock("../api", async (orig) => ({
@@ -129,6 +130,16 @@ vi.mock("../components/Dialogs", () => ({
   },
 }));
 
+vi.mock("../components/EditModal", () => ({
+  EditModal: (p: any) => {
+    h.editModalProps = p;
+    void p.title;
+    void p.items;
+    void p.note;
+    return p.head.map((row: any) => row[1]);
+  },
+}));
+
 vi.mock("../components/RoleInfoDialog", () => ({
   RoleInfoDialog: (p: any) => {
     h.roleInfoDlgProps = p;
@@ -221,6 +232,7 @@ beforeEach(() => {
   h.membersDlgProps = null;
   h.confirmDlgProps = null;
   h.roleInfoDlgProps = null;
+  h.editModalProps = null;
 });
 
 afterEach(() => {
@@ -512,8 +524,21 @@ describe("UsersView", () => {
         h.roleInfoDlgProps.onClose();
       }
       if (uid === "u:k9w:viewer/alice") {
-        h.rowActionsProps.items[1].onClick(); // passwd button -> onRow
+        // One "edit" button on a user row: it opens the edit modal with the user's facts and actions.
+        expect(h.rowActionsProps.items.map((i: any) => i.label)).toEqual(["edit"]);
+        h.rowActionsProps.items[0].onClick();
+        expect(h.editModalProps.title).toBe("Edit user alice");
+        expect(h.editModalProps.note).toBeUndefined();
+        expect(textOf(t.root)).toContain("k9w:viewer, team:dev");
+        expect(textOf(t.root)).toContain("enrolled, recovery codes 5");
+        const labels = h.editModalProps.items.map((i: any) => i.label);
+        expect(labels).toEqual(["edit groups", "reset password", "reset 2FA", "sign out", "clear sign-in waits", "disable", "remove from k9w:viewer", "delete"]);
+        h.editModalProps.items.find((i: any) => i.label === "reset password").onClick(); // -> onRow passwd
+        expect(h.confirmDlgProps.title).toBe("Reset password");
         h.confirmDlgProps.onCancel();
+        const focused = h.focusGrid.mock.calls.length;
+        h.editModalProps.onClose();
+        expect(h.focusGrid.mock.calls.length).toBe(focused + 1);
       }
       d();
     }
@@ -546,7 +571,15 @@ describe("UsersView", () => {
     act("userDelete");
     expect(t.flash).toHaveBeenLastCalledWith(expect.stringContaining("chief:"), "warn");
     const dLocked = render(() => h.frameProps.rowActions("chief"), raRoot);
-    expect(h.rowActionsProps.items.every((i: any) => i.disabled)).toBe(true);
+    // A locked account still has its edit button; every action in the modal is off, with the reason.
+    expect(h.rowActionsProps.items.map((i: any) => i.label)).toEqual(["edit"]);
+    h.rowActionsProps.items[0].onClick();
+    expect(h.editModalProps.title).toBe("Edit user chief");
+    expect(h.editModalProps.note).toMatch(/^chief: /);
+    expect(h.editModalProps.items.length).toBeGreaterThan(0);
+    expect(h.editModalProps.items.every((i: any) => i.disabled && i.title === h.editModalProps.note.slice("chief: ".length))).toBe(true);
+    expect(h.editModalProps.items.map((i: any) => i.label)).toContain("remove from group"); // flat list: no group
+    h.editModalProps.onClose();
     dLocked();
 
     // Switch back to tree

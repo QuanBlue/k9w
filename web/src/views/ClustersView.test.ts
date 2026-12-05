@@ -29,6 +29,7 @@ const h = vi.hoisted(() => ({
   promotedDlgProps: null as any,
   confirmDlgProps: null as any,
   rbacDlgProps: null as any,
+  editModalProps: null as any,
 }));
 
 vi.mock("../api", async (orig) => ({
@@ -121,6 +122,16 @@ vi.mock("../components/Dialogs", () => ({
     void p.danger;
     void p.typeName;
     return p.message ?? null;
+  },
+}));
+
+vi.mock("../components/EditModal", () => ({
+  EditModal: (p: any) => {
+    h.editModalProps = p;
+    void p.title;
+    void p.items;
+    void p.note;
+    return p.head.map((row: any) => row[1]);
   },
 }));
 
@@ -237,6 +248,7 @@ beforeEach(() => {
   h.promotedDlgProps = null;
   h.confirmDlgProps = null;
   h.rbacDlgProps = null;
+  h.editModalProps = null;
 });
 
 afterEach(() => {
@@ -264,8 +276,8 @@ describe("ClustersView", () => {
     await vi.advanceTimersByTimeAsync(10);
     // reread triggered a second load
     expect(h.listAdminClusters).toHaveBeenCalledTimes(2);
-    expect(textOf(t.root)).toContain("RBAC manifest out of date: prod");
-    expect(textOf(t.root)).toContain("Shared identity: default");
+    expect(textOf(t.root)).toContain("prod · RBAC manifest out of date — y view · apply with kubectl · mark applied");
+    expect(textOf(t.root)).toContain("default · shared identity — Kubernetes audits them as the kubeconfig, not per user");
     expect(textOf(t.root)).toContain("dial timeout");
     expect(h.focusGrid).toHaveBeenCalled();
 
@@ -277,13 +289,29 @@ describe("ClustersView", () => {
     // rowActions for primary, remote, and unknown uid
     const rowRoot = createNode("ra");
     const d1 = render(() => h.frameProps.rowActions("default"), rowRoot);
-    expect(h.rowActionsProps.items).toHaveLength(4);
-    h.rowActionsProps.items[3].onClick(); // test on primary
+    // One "edit" button per row; it opens the edit modal with the cluster's facts and actions.
+    expect(h.rowActionsProps.items.map((i: any) => i.label)).toEqual(["edit"]);
+    h.rowActionsProps.items[0].onClick();
+    expect(h.editModalProps.title).toBe("Edit cluster default");
+    expect(h.editModalProps.note).toBeUndefined(); // the reread made the store writable again
+    const primaryItems = h.editModalProps.items;
+    expect(primaryItems.map((i: any) => i.label)).toEqual(["edit connection", "access", "mark", "test", "delete"]);
+    expect(primaryItems[4].hidden).toBe(true); // the primary has no delete
+    expect(primaryItems[0].title).toBe("Edit the kubeconfig and context (e)");
+    primaryItems[3].onClick(); // test on primary
     d1();
     await vi.advanceTimersByTimeAsync(10);
+    const focused = h.focusGrid.mock.calls.length;
+    h.editModalProps.onClose();
+    expect(h.focusGrid.mock.calls.length).toBe(focused + 1);
 
     const d2 = render(() => h.frameProps.rowActions("prod"), rowRoot);
-    expect(h.rowActionsProps.items).toHaveLength(5);
+    h.rowActionsProps.items[0].onClick();
+    expect(h.editModalProps.title).toBe("Edit cluster prod");
+    expect(h.editModalProps.items).toHaveLength(5);
+    expect(h.editModalProps.items[4].hidden).toBe(false);
+    expect(h.editModalProps.items[0].title).toBe("Edit (e)");
+    h.editModalProps.onClose();
     d2();
 
     const d3 = render(() => h.frameProps.rowActions("missing"), rowRoot);
@@ -300,11 +328,11 @@ describe("ClustersView", () => {
     expect(h.clusterDlgProps?.cluster).toBeUndefined();
     h.clusterDlgProps.onCancel();
     h.toolbarProps.items[1].onClick();
-    expect(h.accessDlgProps?.cluster.id).toBe("default");
+    expect(h.accessDlgProps?.cluster.id).toBe("prod"); // the row the last edit button selected
     h.accessDlgProps.onCancel();
 
     h.frameProps.onActivate();
-    expect(t.navigate).toHaveBeenCalledWith(expect.objectContaining({ cluster: "default" }));
+    expect(t.navigate).toHaveBeenCalledWith(expect.objectContaining({ cluster: "prod" }));
 
     t.dispose();
 

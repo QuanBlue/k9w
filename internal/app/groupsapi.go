@@ -93,7 +93,12 @@ type groupsAPI struct {
 	// decide what it may do); a group that is deleted leaves every table. Nil: none.
 	grant  func(ctx context.Context, group string) error
 	forget func(ctx context.Context, group string) error
-	log    *slog.Logger
+	// primaryGroups are the groups k9w impersonates on the primary cluster for
+	// a member of a group (its access table: role groups such as k9w:admin or
+	// k9w:ns:<ns>:<role>, the group itself for a custom row). Nil: the group
+	// itself, as before there were access tables.
+	primaryGroups func(group string) []string
+	log           *slog.Logger
 }
 
 // lock serialises the changes that depend on the allowlist: this API, the
@@ -158,12 +163,21 @@ type bindingView struct {
 	Role      string `json:"role"`
 	Namespace string `json:"namespace"`
 	Managed   bool   `json:"managed"`
+	// Subject is the group the binding names: the group itself, or a role
+	// group k9w impersonates for it (k9w:admin, k9w:ns:<ns>:<role>, ...).
+	Subject string `json:"subject"`
 }
 
 type groupView struct {
-	Name      string        `json:"name"`
-	Builtin   bool          `json:"builtin"`
-	Members   []string      `json:"members"`
+	Name    string   `json:"name"`
+	Builtin bool     `json:"builtin"`
+	Members []string `json:"members"`
+	// Impersonates are the groups k9w impersonates on the primary cluster for
+	// a member of the group (from that cluster's access table); empty: the
+	// table gives the group nothing there.
+	Impersonates []string `json:"impersonates"`
+	// Bindings are the bindings of those groups and of the group's own name:
+	// what a member gets on the primary cluster.
 	Bindings  []bindingView `json:"bindings"`
 	RBACError string        `json:"rbacError"`
 }
@@ -173,6 +187,9 @@ type snapshot struct {
 	bindings map[string][]bindingView // by group
 	rbacErr  string
 	members  map[string][]string
+	// primary maps a group to the groups k9w impersonates for it on the
+	// primary cluster (groupsAPI.primaryGroups); nil: the group itself.
+	primary func(group string) []string
 }
 
 func (g *groupsAPI) snapshot(ctx context.Context) (*snapshot, error) {
@@ -180,7 +197,7 @@ func (g *groupsAPI) snapshot(ctx context.Context) (*snapshot, error) {
 	if err != nil {
 		return nil, groupsErr(http.StatusServiceUnavailable, "unavailable", "cannot read the users")
 	}
-	sn := &snapshot{bindings: map[string][]bindingView{}, members: map[string][]string{}}
+	sn := &snapshot{bindings: map[string][]bindingView{}, members: map[string][]string{}, primary: g.primaryGroups}
 	for _, u := range us {
 		for _, gr := range u.Groups {
 			sn.members[gr] = append(sn.members[gr], u.Username)
@@ -216,7 +233,7 @@ func (g *groupsAPI) collect(ctx context.Context, cs kubernetes.Interface, sn *sn
 				continue
 			}
 			sn.bindings[s.Name] = append(sn.bindings[s.Name], bindingView{
-				Kind: kind, Name: name, Role: ref.Name, Namespace: ns, Managed: labels[labelManagedBy] == managedByValue,
+				Kind: kind, Name: name, Role: ref.Name, Namespace: ns, Managed: labels[labelManagedBy] == managedByValue, Subject: s.Name,
 			})
 		}
 	}
@@ -241,14 +258,45 @@ func (g *groupsAPI) collect(ctx context.Context, cs kubernetes.Interface, sn *sn
 	return nil
 }
 
+// view is what a group gives on the primary cluster. k9w never impersonates a
+// group's own name there (a custom row of the access table aside): it
+// impersonates the role groups the table maps the group to, so the bindings
+// shown are theirs (k9w:super-admin without a row of its own is admin on all
+// namespaces, k9w:admin, which the Helm chart binds to cluster-admin), with any
+// binding that names the group itself.
 func (sn *snapshot) view(name string) groupView {
 	v := groupView{Name: name, Builtin: slices.Contains(builtinGroups, name), RBACError: sn.rbacErr,
-		Members: sn.members[name], Bindings: sn.bindings[name]}
+		Members: sn.members[name], Impersonates: []string{name}}
+	if sn.primary != nil {
+		v.Impersonates = slices.Clone(sn.primary(name))
+	}
 	if v.Members == nil {
 		v.Members = []string{}
 	}
-	if v.Bindings == nil {
-		v.Bindings = []bindingView{}
+	v.Bindings = []bindingView{}
+	seen := map[string]bool{}
+	for _, gr := range append(slices.Clone(v.Impersonates), name) {
+		if seen[gr] {
+			continue
+		}
+		seen[gr] = true
+		v.Bindings = append(v.Bindings, sn.bindings[gr]...)
+	}
+	sort.SliceStable(v.Bindings, func(i, j int) bool {
+		a, b := v.Bindings[i], v.Bindings[j]
+		if a.Kind != b.Kind {
+			return a.Kind < b.Kind
+		}
+		if a.Namespace != b.Namespace {
+			return a.Namespace < b.Namespace
+		}
+		if a.Name != b.Name {
+			return a.Name < b.Name
+		}
+		return a.Subject < b.Subject
+	})
+	if v.Impersonates == nil {
+		v.Impersonates = []string{}
 	}
 	return v
 }

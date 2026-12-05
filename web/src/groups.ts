@@ -1,6 +1,8 @@
-// Group management (admin console, Users section): the pure parts. A group is an
-// impersonation group name; its permissions come from Kubernetes RBAC bindings that k9w
-// makes when the group is created. The Users section shows Group -> users as a tree.
+// Group management (admin console, Users section): the pure parts. A group's rights on a
+// cluster come from that cluster's access table: k9w impersonates the role groups its rows map
+// the group to (k9w:viewer, k9w:admin, k9w:ns:<ns>:<role>, ...; the group itself for a custom
+// row), and the Kubernetes RBAC bindings of those groups decide. ACCESS shows them for the
+// primary cluster. The Users section shows Group -> users as a tree.
 
 import type { AdminGroup, AdminUser, GroupBinding } from "./api";
 import { hasSecondFactor, userStatus } from "./views/userStatus";
@@ -74,7 +76,7 @@ export function bindingSummary(bindings: readonly GroupBinding[]): string {
 
 /** Prefix of the ACCESS text when the bindings could not be read (shown dimmed). */
 export const RBAC_UNKNOWN = "RBAC unknown";
-/** Prefix of the ACCESS text for a group nothing in RBAC grants anything to (shown as a warning). */
+/** Prefix of the ACCESS text for a group whose impersonated groups nothing in RBAC binds (shown as a warning). */
 export const NO_BINDING = "⚠ no RBAC binding";
 
 /** The ACCESS cell of a group row. */

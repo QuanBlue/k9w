@@ -3689,7 +3689,8 @@ button.link:hover {
   padding: 0;
   min-width: 0;
   display: grid;
-  grid-template-columns: 9ch minmax(14ch, 1fr) 17ch minmax(18ch, 1.4fr) 6ch;
+  /* The role column fits its longest choice, "k9w cluster admin" (17ch), with the padding, gap and caret. */
+  grid-template-columns: 9ch minmax(14ch, 1fr) 22ch minmax(18ch, 1.4fr) 6ch;
   gap: 6px 1.5ch;
   align-items: start;
 }

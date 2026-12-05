@@ -557,3 +557,25 @@ func TestGrantAndForgetGroup(t *testing.T) {
 		t.Fatalf("%+v", tab)
 	}
 }
+
+// PrimaryGroups maps a group to what k9w impersonates for it on the primary
+// cluster: the role groups of its rows, k9w:admin for k9w:super-admin without
+// a row of its own, nothing for a group the table does not name.
+func TestPrimaryGroups(t *testing.T) {
+	ctx := context.Background()
+	r, _, _ := accessRegistry(t)
+	table := []AccessEntry{ent(SubjectGroup, "k9w:viewer", RoleViewer), ent(SubjectGroup, "k9w:editor", RoleEditor, "team-a")}
+	if _, err := r.SetAccess(ctx, DefaultID, table); err != nil {
+		t.Fatal(err)
+	}
+	for g, want := range map[string][]string{
+		"k9w:super-admin": {"k9w:admin"},
+		"k9w:viewer":      {"k9w:viewer"},
+		"k9w:editor":      {"k9w:ns:team-a:editor"},
+		"nobody":          nil,
+	} {
+		if got := r.PrimaryGroups(g); !slices.Equal(got, want) {
+			t.Errorf("%s: %v, want %v", g, got, want)
+		}
+	}
+}

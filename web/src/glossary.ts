@@ -185,7 +185,7 @@ export const USER_COLUMNS: readonly GColumn[] = [
   { name: "GROUPS", line: "The account's groups, which give its rights." },
   {
     name: "ACCESS",
-    line: "Groups tree: what the group's binding gives on the primary cluster.",
+    line: "Groups tree: what its impersonated groups get on the primary cluster.",
     values: [
       {
         label: "Group rows",
@@ -225,8 +225,8 @@ export const USER_COLUMNS: readonly GColumn[] = [
       {
         label: "Group rows",
         values: [
-          v("Bound", "ok", "a binding names the group", "nothing"),
-          v("No binding", "warn", "nothing names the group", "apply the RBAC manifest (Clusters, y)"),
+          v("Bound", "ok", "a binding names a group k9w impersonates for it", "nothing"),
+          v("No binding", "warn", "nothing binds the groups k9w impersonates for it", "apply the RBAC manifest (Clusters, y)"),
           v("RBAC error", "err", "the bindings could not be read", "let k9w list RoleBindings"),
         ],
       },

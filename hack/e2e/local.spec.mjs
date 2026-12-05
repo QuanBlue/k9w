@@ -1426,6 +1426,9 @@ test("admin: the groups tree creates a group with its RBAC binding, adds and rem
 
   // The tree: a row per group, its users under it; built-in groups are marked; k9w:viewer has the viewer.
   await expect(grp("k9w:super-admin")).toContainText("[built-in]");
+  // k9w:super-admin has no binding of its own name: k9w impersonates k9w:admin for it, which the fixtures bind.
+  await expect(grp("k9w:super-admin")).toContainText("Bound");
+  await expect(grp("k9w:super-admin")).not.toContainText("no RBAC binding");
   await expect(grp("k9w:viewer")).toContainText("Bound");
   await expect(page.locator(".menu")).toContainText("Add group");
   await expect(row(page, viewer.name)).toHaveCount(1);
@@ -1991,6 +1994,21 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
   await choose(page.getByRole("combobox", { name: "row 2 subject" }), "group");
   await page.fill('[aria-label="row 2 name"]', "k9w:viewer");
   await dialog().getByLabel("row 2 scope: no namespace").click();
+  await expect(dialog().getByLabel("row 2 scope: all namespaces")).toBeVisible();
+  // The longest role, "k9w cluster admin", shows whole in its column, at 1920×1080 and 1366×768.
+  const role2 = page.getByRole("combobox", { name: "row 2 role" });
+  const size = page.viewportSize();
+  await choose(role2, "cluster-admin");
+  for (const [width, height] of [[1920, 1080], [1366, 768]]) {
+    await page.setViewportSize({ width, height });
+    await expect(role2).toHaveText(/k9w cluster admin/);
+    const fit = await role2.locator(".k-sel-text").evaluate((el) => el.scrollWidth <= el.clientWidth);
+    expect(fit, `role cut at ${width}x${height}`).toBe(true);
+    await xshot(page, `access-role-${width}`);
+  }
+  await page.setViewportSize(size);
+  // Back to viewer: the row stays on all namespaces (a cluster admin row cleared none).
+  await choose(role2, "viewer");
   await expect(dialog().getByLabel("row 2 scope: all namespaces")).toBeVisible();
   await dialog().getByRole("button", { name: "<Save>" }).click();
   await stepUpIfAsked(flash());

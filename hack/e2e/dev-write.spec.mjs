@@ -366,6 +366,8 @@ test("Ctrl-d deletes after the name is typed; a wrong name keeps Delete disabled
   await page.keyboard.press("Control+d");
   const d = dialog();
   await expect(d).toContainText(`Delete ConfigMap ${NS}/k9w-delete-me?`);
+  // The propagation note shows once, under the select, not again in the message.
+  await expect(d.getByText("Dependents are deleted in the background.")).toHaveCount(1);
   const del = d.getByRole("button", { name: "<Delete>" });
   await expect(del).toBeDisabled();
   await expect(page.locator("#confirm-name")).toBeFocused();

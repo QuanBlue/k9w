@@ -1,11 +1,8 @@
-// The in-app user guide (":guide"), in English (en.ts) and Vietnamese (vi.ts). Plain data
-// so that tests can check both languages share one structure. In a text, `x` renders as a
-// key or command and [[id]] as a link to that section. Keep it in step with docs/keybindings.md.
+// The in-app user guide (":guide"), in English (en.ts). Plain data, so that tests can check it.
+// In a text, `x` renders as a key or command and [[id]] as a link to that section. Keep it in
+// step with docs/keybindings.md.
 
 import { en } from "./en";
-import { vi } from "./vi";
-
-export type Lang = "en" | "vi";
 
 export type Block =
   /** A short paragraph. */
@@ -15,9 +12,9 @@ export type Block =
   /** Numbered how-to steps. */
   | { steps: string[] }
   | { list: string[] }
-  /** Key or command, what it does. The first column is the same in every language. */
+  /** Key or command, what it does. */
   | { keys: [string, string][] }
-  /** Name, meaning. Both columns may be translated. */
+  /** Name, meaning. */
   | { table: [string, string][] }
   /** One or two sentences. */
   | { tip: string }
@@ -33,17 +30,12 @@ export interface Section {
   children?: Section[];
 }
 
-export const LANGS: { id: Lang; name: string }[] = [
-  { id: "en", name: "English" },
-  { id: "vi", name: "Tiếng Việt" },
-];
-
 /** Sections with their subsections, parents first (depth-first). */
 export function flatten(secs: Section[]): Section[] {
   return secs.flatMap((s) => [s, ...(s.children ?? [])]);
 }
 
-export const GUIDE: Record<Lang, Section[]> = { en, vi };
+export const GUIDE: Section[] = en;
 
 export interface Place {
   /** Index of the top-level section. */
@@ -82,34 +74,4 @@ export function inline(text: string): Part[] {
       if (/^\[\[[a-z]+\]\]$/.test(t)) return { code: false, text: "", ref: t.slice(2, -2) };
       return { code: false, text: t };
     });
-}
-
-const LANG_KEY = "k9w.guide.lang";
-
-/** The saved language, else the browser's (Vietnamese when it prefers it), else English. */
-export function guideLang(store: Pick<Storage, "getItem"> | null = safeStorage(), langs: readonly string[] = browserLangs()): Lang {
-  const saved = store?.getItem(LANG_KEY);
-  if (saved === "en" || saved === "vi") return saved;
-  return langs.some((l) => l.toLowerCase().startsWith("vi")) ? "vi" : "en";
-}
-
-export function saveGuideLang(l: Lang, store: Pick<Storage, "setItem"> | null = safeStorage()): void {
-  try {
-    store?.setItem(LANG_KEY, l);
-  } catch {
-    // private mode or storage full: the choice lasts for this page only
-  }
-}
-
-function safeStorage(): Storage | null {
-  try {
-    return typeof localStorage === "undefined" ? null : localStorage;
-  } catch {
-    return null;
-  }
-}
-
-function browserLangs(): readonly string[] {
-  if (typeof navigator === "undefined") return [];
-  return navigator.languages?.length ? navigator.languages : [navigator.language ?? ""];
 }

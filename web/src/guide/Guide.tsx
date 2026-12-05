@@ -3,65 +3,40 @@
 
 import { createContext, createEffect, createMemo, createSignal, For, Match, onCleanup, onMount, Show, Switch, useContext, type JSX } from "solid-js";
 import { DialogBox } from "../components/MenuBox";
-import { GUIDE, guideLang, inline, placeOf, saveGuideLang, type Block, type Lang, type Section } from "./content";
+import { GUIDE, inline, placeOf, type Block, type Section } from "./content";
 import { sectionFor, type GuideFrom } from "./from";
 import { find, ranges, units } from "./search";
 import { parts } from "./style";
 
-type HintId = "scroll" | "section" | "tab" | "jump" | "search" | "next" | "link" | "lang" | "keys" | "close";
+type HintId = "scroll" | "section" | "tab" | "jump" | "search" | "next" | "link" | "keys" | "close";
 
 const UI = {
-  en: {
-    title: "User guide",
-    contents: "CONTENTS",
-    side: "Tab ⇄ content",
-    search: "Search the guide",
-    none: "no match",
-    tip: "Tip",
-    warn: "Warning",
-    keyHead: ["Key", "What it does"],
-    progress: "Read",
-    hints: {
-      scroll: ["j/k", "scroll"],
-      section: ["h/l", "section"],
-      tab: ["tab", "contents/content"],
-      jump: ["1-9", "jump"],
-      search: ["/", "search"],
-      next: ["n/N", "next/previous"],
-      link: ["f", "links"],
-      lang: ["L", "Tiếng Việt"],
-      keys: ["?", "keys"],
-      close: ["esc", "close"],
-    },
+  title: "User guide",
+  contents: "CONTENTS",
+  side: "Tab ⇄ content",
+  search: "Search the guide",
+  none: "no match",
+  tip: "Tip",
+  warn: "Warning",
+  keyHead: ["Key", "What it does"],
+  progress: "Read",
+  hints: {
+    scroll: ["j/k", "scroll"],
+    section: ["h/l", "section"],
+    tab: ["tab", "contents/content"],
+    jump: ["1-9", "jump"],
+    search: ["/", "search"],
+    next: ["n/N", "next/previous"],
+    link: ["f", "links"],
+    keys: ["?", "keys"],
+    close: ["esc", "close"],
   },
-  vi: {
-    title: "Hướng dẫn sử dụng",
-    contents: "MỤC LỤC",
-    side: "Tab ⇄ nội dung",
-    search: "Tìm trong hướng dẫn",
-    none: "không thấy",
-    tip: "Mẹo",
-    warn: "Lưu ý",
-    keyHead: ["Phím", "Tác dụng"],
-    progress: "Đã đọc",
-    hints: {
-      scroll: ["j/k", "cuộn"],
-      section: ["h/l", "chuyển mục"],
-      tab: ["tab", "mục lục/nội dung"],
-      jump: ["1-9", "tới mục"],
-      search: ["/", "tìm"],
-      next: ["n/N", "tiếp/trước"],
-      link: ["f", "liên kết"],
-      lang: ["L", "English"],
-      keys: ["?", "phím tắt"],
-      close: ["esc", "đóng"],
-    },
-  },
-} satisfies Record<Lang, unknown>;
-const HINT_ORDER: HintId[] = ["scroll", "section", "tab", "jump", "search", "next", "link", "lang", "keys", "close"];
+};
+const HINT_ORDER: HintId[] = ["scroll", "section", "tab", "jump", "search", "next", "link", "keys", "close"];
 
 interface Ctx {
-  lang: () => Lang;
+  /** The sections shown. */
+  sections: () => Section[];
   query: () => string;
   /** The keys of the lines that match, and the one n/N is on. */
   hits: () => Set<string>;
@@ -106,7 +81,7 @@ function Words(props: { text: string }): JSX.Element {
 
 function Ref(props: { id: string }): JSX.Element {
   const g = useContext(GuideCtx)!;
-  const at = () => placeOf(GUIDE[g.lang()], props.id);
+  const at = () => placeOf(g.sections(), props.id);
   return (
     <button type="button" class="guide-ref" onClick={() => g.follow(props.id)}>
       <Marked text={`${at()?.num ?? ""} ${at()?.title ?? props.id}`} />
@@ -142,10 +117,9 @@ function useLine() {
 }
 
 function BlockView(props: { block: Block; id: string }): JSX.Element {
-  const g = useContext(GuideCtx)!;
   const line = useLine();
   const b = props.block;
-  const ui = () => UI[g.lang()];
+  const ui = () => UI;
   const table = (rows: [string, string][], keys: boolean) => (
     <table class={`guide-keys${keys ? "" : " guide-names"}`}>
       <Show when={keys}>
@@ -247,7 +221,6 @@ export function Guide(props: GuideProps): JSX.Element {
   let body!: HTMLDivElement;
   let input: HTMLInputElement | undefined;
   let nav!: HTMLElement;
-  const [lang, setLang] = createSignal<Lang>(guideLang());
   const [at, setAt] = createSignal(0);
   /** The subsection under the top of the body, "" while the section's own text is on top. */
   const [sub, setSub] = createSignal("");
@@ -263,8 +236,8 @@ export function Guide(props: GuideProps): JSX.Element {
   /** Where links were followed from, for Backspace. */
   const back: { sec: number; top: number }[] = [];
 
-  const sections = () => GUIDE[lang()];
-  const ui = () => UI[lang()];
+  const sections = () => GUIDE;
+  const ui = () => UI;
   const cur = () => sections()[at()]!;
   const allUnits = createMemo(() => units(sections()));
   const matches = createMemo(() => find(allUnits(), query()));
@@ -395,12 +368,6 @@ export function Guide(props: GuideProps): JSX.Element {
     setHit(-1);
     focusBody();
   }
-  function toggleLang() {
-    const next: Lang = lang() === "en" ? "vi" : "en";
-    setLang(next);
-    setHit(-1);
-    saveGuideLang(next);
-  }
   function scroll(dy: number | "top" | "end") {
     if (dy === "top") body.scrollTop = 0;
     else if (dy === "end") body.scrollTop = body.scrollHeight;
@@ -415,7 +382,6 @@ export function Guide(props: GuideProps): JSX.Element {
     search: openSearch,
     next: () => nextHit(1),
     link: () => nextLink(1),
-    lang: toggleLang,
     keys: () => props.onHelp(),
     close: () => props.onClose(),
   };
@@ -479,7 +445,6 @@ export function Guide(props: GuideProps): JSX.Element {
     else if (e.key === "f") nextLink(1);
     else if (e.key === "F") nextLink(-1);
     else if (e.key === "Backspace") goBack();
-    else if (e.key === "L") toggleLang();
     else if (e.key === "?") props.onHelp();
     else if (e.key === "Escape" && searching()) clearSearch();
     else if (e.key === "Escape" || e.key === "q") props.onClose();
@@ -511,7 +476,7 @@ export function Guide(props: GuideProps): JSX.Element {
     return { top: `${top.num} ${top.title}`, sub: inner ? `${inner.num} ${inner.title}` : "" };
   };
 
-  const ctx: Ctx = { lang, query, hits: hitKeys, current, follow };
+  const ctx: Ctx = { sections, query, hits: hitKeys, current, follow };
 
   return (
     <div
@@ -519,7 +484,7 @@ export function Guide(props: GuideProps): JSX.Element {
       role="dialog"
       aria-modal="true"
       aria-labelledby="guide-title"
-      lang={lang()}
+      lang="en"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) {
           e.preventDefault();
@@ -660,7 +625,7 @@ export function Guide(props: GuideProps): JSX.Element {
               aria-labelledby="guide-h"
               onScroll={syncSub}
             >
-              {/* Keyed: a section (and a language) is built anew, so its blocks never carry over. */}
+              {/* Keyed: a section is built anew, so its blocks never carry over. */}
               <Show when={cur()} keyed>
                 {(s) => (
                   <>

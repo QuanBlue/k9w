@@ -86,7 +86,7 @@ Admins add remote clusters; everyone switches between the ones they may use with
 
 ![In-app user guide](../../site/img/guide.webp)
 
-`:guide` opens the user guide, in English or Vietnamese.
+`:guide` opens the user guide.
 
 ![A light theme](../../site/img/theme-light.webp)
 

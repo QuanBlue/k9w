@@ -72,7 +72,6 @@ describe("the initial bundle", () => {
     "guide/Guide.tsx",
     "guide/content.ts",
     "guide/en.ts",
-    "guide/vi.ts",
     "guide/search.ts",
     "ai/Host.tsx",
     "ai/Conversation.tsx",

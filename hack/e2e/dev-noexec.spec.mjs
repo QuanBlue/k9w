@@ -160,7 +160,7 @@ test("port forwarding is off without --feature-port-forward: no hint, no key, no
   expect(w.requests.some((r) => /assets\/PortForward/.test(r))).toBe(false);
 });
 
-test("user guide: :guide, sections, language, and back and forth with the key help", async () => {
+test("user guide: :guide, sections, and back and forth with the key help", async () => {
   await page.goto(`${BASE}/ns/${NS}/pods`);
   await loaded(page);
   const guide = page.locator(".dialog-guide");
@@ -183,9 +183,7 @@ test("user guide: :guide, sections, language, and back and forth with the key he
   await expect(guide.locator(".guide-body.focus")).toHaveCount(1);
   await page.keyboard.press("4");
   await expect(heading).toHaveText("4. Describe and YAML");
-  await page.keyboard.press("Shift+L");
-  await expect(heading).toHaveText("4. Describe và YAML");
-  await expect(guide.locator(".guide-toc")).toContainText("Bắt đầu");
+  // English only: L no longer switches the language.
   await page.keyboard.press("Shift+L");
   await expect(heading).toHaveText("4. Describe and YAML");
 

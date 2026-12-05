@@ -44,6 +44,13 @@ change flags, chart values or the API.
   that check for the group name `k9w:admin` in `k9w user list` or `/api/me` must look for
   `k9w:super-admin`. A downgrade to an older release does not know `k9w:super-admin`: restore a
   backup made before the upgrade instead.
+
+### Changed: the user guide is English only
+
+- The in-app guide (`:guide`) no longer has a Vietnamese version: the `L` key, the language
+  hint and the saved choice are gone (a stored `k9w.guide.lang` is removed on the next load).
+  The assistant still answers in the language you write in.
+
 ### Changed: dropdowns in k9w's own look
 
 - Every dropdown of the web UI was the browser's own `<select>` or `<datalist>` pop-up (white,

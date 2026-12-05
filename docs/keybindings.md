@@ -4,7 +4,7 @@ k9w follows k9s conventions where a browser allows it. This page lists every key
 
 Inside the app, `?` opens a help overlay generated from the same key table the code uses, so it always matches the current view.
 
-`:guide` (or `g` in the help overlay, which opens it at the section of the view you are in) opens the user guide: a task-oriented manual in English and Vietnamese (`web/src/guide/en.ts`, `vi.ts`). It has nine sections; the contents on the left show the subsections of the current one, and a line at the top says where you are and how far you have read. On a narrow screen the contents are behind `Tab` or the `☰` button. The guide is a separate chunk loaded on first use; the first visit points at it once in the status line (`k9w.guide.seen`).
+`:guide` (or `g` in the help overlay, which opens it at the section of the view you are in) opens the user guide: a task-oriented manual in English (`web/src/guide/en.ts`). It has nine sections; the contents on the left show the subsections of the current one, and a line at the top says where you are and how far you have read. On a narrow screen the contents are behind `Tab` or the `☰` button. The guide is a separate chunk loaded on first use; the first visit points at it once in the status line (`k9w.guide.seen`).
 
 | Key | In the guide |
 |---|---|
@@ -12,11 +12,10 @@ Inside the app, `?` opens a help overlay generated from the same key table the c
 | `h` `l` `[` `]` | Previous, next section (in the contents: to the section, open the row) |
 | `Tab` | Contents ⇄ text |
 | `1`-`9` | Jump to a section |
-| `/` | Search titles and text in the current language (accents and case are ignored); `Enter` goes to the first match |
+| `/` | Search titles and text (accents and case are ignored); `Enter` goes to the first match |
 | `n` `N` | Next, previous match |
 | `f` `Shift-f` | Focus the next, previous link in view; `Enter` follows it |
 | `Backspace` | Back to where the link was followed from |
-| `L` | Language (kept as `k9w.guide.lang`; the first choice follows the browser) |
 | `?` | Key help instead |
 | `Esc` | Clear the search, else close (`q` closes; so does a click outside) |
 
@@ -415,7 +414,7 @@ Press `:`. `Enter` runs the command, `Esc` closes the bar. A grey suggestion app
 | `:pulses [namespace\|all]` `:pulse` `:pu` | The Pulses dashboard (see below): a tile per kind of object with healthy/unhealthy counts and their history |
 | `:bm` `:bookmarks` | The [bookmarks](#bookmarks-bm) of this browser |
 | `:help` `:h` `:?` | Help overlay |
-| `:guide` `:manual` `:tutorial` `:docs` | User guide, in English or Vietnamese (see below) |
+| `:guide` `:manual` `:tutorial` `:docs` | User guide (see below) |
 | `:about` `:version` | About k9w: version, license, repository and author. `s` opens the repository on GitHub to star it, `c` copies its URL, `Esc` closes |
 | `:rbac` | Open the ClusterRoles list (`Enter` on a row shows its rules, see [RBAC rules](#rbac-rules)) |
 | `:rbac <clusterrole>` | The rules of that ClusterRole, e.g. `:rbac view`; `Esc` returns to the ClusterRoles list |

@@ -1,4 +1,4 @@
-// The user guide in English. Same sections, blocks and keys as vi.ts (content.test.ts checks it).
+// The user guide (English only). content.test.ts checks its shape and links.
 // `x` renders as a key or command, [[id]] as a link to that section.
 import type { Section } from "./content";
 

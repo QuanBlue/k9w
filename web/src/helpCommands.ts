@@ -42,7 +42,7 @@ const COMMANDS: Row[] = [
   [":logout-all", "Sign out everywhere"],
   [":q", "How to leave: k9w runs in a browser tab (also :quit)"],
   [":help", "This help"],
-  [":guide", "User guide (English / Tiếng Việt)"],
+  [":guide", "User guide"],
   [":about", "About k9w: version, license, repository (also :version)"],
 ];
 

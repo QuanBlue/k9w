@@ -442,6 +442,11 @@ func (c *cli) setAccess(a cliArgs) error {
 	if table == nil {
 		return errors.New("the table is not a JSON array")
 	}
+	// The CLI's registry reads no mode by itself (no background checks): read the
+	// mode and ceiling of a remote cluster now, so that a row above what a
+	// shared-identity kubeconfig can back is refused here as on the web. A cluster
+	// that does not answer keeps an unread mode (the server caps such rows).
+	_ = c.reg.Recheck(c.ctx, a.id)
 	if err := c.reg.StoreAccess(c.ctx, a.id, table); err != nil {
 		return err
 	}

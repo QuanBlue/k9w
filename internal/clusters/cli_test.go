@@ -274,3 +274,34 @@ func TestCLIRBACManifest(t *testing.T) {
 		t.Errorf("no id: %+v", r)
 	}
 }
+
+// `k9w cluster access --set` refuses a row above a shared-identity kubeconfig's
+// ceiling, as the admin console does: the CLI's registry reads no mode by itself,
+// so it used to store any row (each run opens a new registry).
+func TestCLIAccessRefusesRowsAboveTheCeiling(t *testing.T) {
+	a := newLowPrivAPI(t)
+	labRights(a)
+	dir := t.TempDir()
+	uf := filepath.Join(dir, "users.json")
+	kc := kubeconfigFile(t, dir, a.srv.URL, string(pemOf(a.srv)), "low-token")
+	if r := runCLI(t, uf, "add", "--id", "low", "--kubeconfig", kc); r.code != 0 {
+		t.Fatalf("add: %+v", r)
+	}
+	table := filepath.Join(dir, "access.json")
+	for _, c := range []struct {
+		row  string
+		code int
+	}{
+		{`{"subject":"user","name":"bob","role":"editor","namespaces":["team-b"]}`, 1},
+		{`{"subject":"user","name":"bob","role":"cluster-admin","namespaces":[]}`, 1},
+		{`{"subject":"user","name":"bob","role":"editor","namespaces":["team-a"]}`, 0},
+	} {
+		if err := os.WriteFile(table, []byte("["+c.row+"]"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		r := runCLI(t, uf, "access", "low", "--set", table)
+		if r.code != c.code || c.code == 1 && !strings.Contains(r.stderr, "above what the kubeconfig can back") {
+			t.Errorf("%s: %+v", c.row, r)
+		}
+	}
+}

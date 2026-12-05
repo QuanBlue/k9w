@@ -16,6 +16,9 @@ change flags, chart values or the API.
   then the pod's namespace, as the server does.
 - **`k9w cluster rbac <id>`** prints the RBAC manifest of a cluster's access table from a shell, as
   Admin > Clusters > `y` does.
+- **`k9w cluster access --set` saved rows above a shared-identity ceiling.** The CLI did not read
+  the cluster's mode before saving, so it stored rows the web refuses (`access_above_ceiling`);
+  the server still capped them. It now reads the mode and ceiling first and refuses them too.
 
 ### Added: shared identity for kubeconfigs that cannot impersonate
 

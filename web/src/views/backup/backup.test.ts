@@ -13,6 +13,8 @@ const h = vi.hoisted(() => ({
   /** When set, previewBackup and exportBackup wait for it. */
   gate: undefined as Promise<void> | undefined,
   cancelled: [] as string[],
+  exportError: undefined as Error | undefined,
+  cancelError: undefined as Error | undefined,
 }));
 
 vi.mock("./api", async (orig) => {
@@ -23,6 +25,7 @@ vi.mock("./api", async (orig) => {
     exportBackup: async (pass: string, conv: boolean) => {
       h.exports.push({ pass, conv });
       if (h.gate) await h.gate;
+      if (h.exportError) throw h.exportError;
       return { blob: new Blob(["x"]), name: "k9w-backup-20261202-101010.k9wb" };
     },
     previewBackup: async (file: { name: string; size: number }, pass: string) => {
@@ -31,7 +34,11 @@ vi.mock("./api", async (orig) => {
       if (h.previewError) throw h.previewError;
       return answer();
     },
-    cancelPreview: async (tok: string) => (h.cancelled.push(tok), {}),
+    cancelPreview: async (tok: string) => {
+      h.cancelled.push(tok);
+      if (h.cancelError) throw h.cancelError;
+      return {};
+    },
     saveBlob: (_b: Blob, name: string) => void h.saved.push(name),
     sha256Hex: async () => "ab".repeat(32),
   };
@@ -101,6 +108,8 @@ beforeEach(() => {
   h.previewError = undefined;
   h.gate = undefined;
   h.cancelled.length = 0;
+  h.exportError = undefined;
+  h.cancelError = undefined;
   view = null;
   vi.stubGlobal("document", { activeElement: null, getElementById: () => null, querySelector: () => null, querySelectorAll: () => [], addEventListener() {}, removeEventListener() {} });
 });
@@ -472,5 +481,120 @@ describe("helpers", () => {
     const cut = await readRestore(mk(JSON.stringify({ start: { name: "s.k9wb" } }) + "\n"), () => {});
     expect(cut.ok).toBe(false);
     expect(cut.unknown).toBe(true);
+  });
+});
+
+describe("export, import and preview: the remaining paths", () => {
+  const mountD = (c: (p: any) => unknown, props: Record<string, unknown>) => {
+    const root = createNode("root");
+    const dispose = render(() => createComponent(EnvCtx.Provider as any, { value: env, get children() { return createComponent(c as any, props); } }) as any, root);
+    return { root, dispose };
+  };
+  const PASS = "correct horse battery staple";
+  const fill = (root: Node) => {
+    (byId(root, "bk-pass") as Node & { value: string }).value = PASS;
+    (byId(root, "bk-pass2") as Node & { value: string }).value = PASS;
+  };
+
+  it("export: a second submit while it runs does nothing; a failure says why and keeps the dialog; Close after the download", async () => {
+    let open!: () => void;
+    h.gate = new Promise((ok) => (open = ok));
+    const onClose = vi.fn();
+    const root = mount(ExportDialog, { onClose });
+    fill(root);
+    void submit(root);
+    void submit(root);
+    await flush();
+    expect(h.exports).toHaveLength(1);
+    h.exportError = new Error("disk full");
+    open();
+    await flush();
+    expect(errText(root)).toContain("disk full");
+    expect(h.saved).toEqual([]);
+    h.gate = undefined;
+    h.exportError = undefined;
+    fill(root);
+    await submit(root);
+    await flush();
+    expect(h.saved).toEqual(["k9w-backup-20261202-101010.k9wb"]);
+    findAll(root, "button").find((b) => textOf(b).includes("Close"))!.props.onClick();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("export: closed while it runs, the file is not saved", async () => {
+    let open!: () => void;
+    h.gate = new Promise((ok) => (open = ok));
+    const d = mountD(ExportDialog, { onClose() {} });
+    fill(d.root);
+    void submit(d.root);
+    await flush();
+    d.dispose();
+    open();
+    await flush();
+    expect(h.saved).toEqual([]);
+  });
+
+  it("import: one check at a time, a wrong passphrase in words, and a cancel of a dropped check that fails quietly", async () => {
+    let open!: () => void;
+    h.gate = new Promise((ok) => (open = ok));
+    const root = mount(ImportDialog, { maxUpload: 1000, onPreview() {}, onCancel() {} });
+    byId(root, "bk-file").props.onChange({ currentTarget: { files: [{ name: "b.k9wb", size: 500 }] } });
+    (byId(root, "bk-ipass") as Node & { value: string }).value = PASS;
+    void submit(root);
+    void submit(root);
+    await flush();
+    expect(h.previews).toHaveLength(1);
+    h.previewError = new ApiError(400, "wrong_passphrase", "bad");
+    open();
+    await flush();
+    expect(errText(root)).toBe("wrong passphrase (or the file's header was changed)");
+    h.gate = undefined;
+    h.previewError = undefined;
+
+    h.gate = new Promise((ok) => (open = ok));
+    h.cancelError = new Error("gone");
+    const d = mountD(ImportDialog, { maxUpload: 1000, onPreview() {}, onCancel() {} });
+    byId(d.root, "bk-file").props.onChange({ currentTarget: { files: [{ name: "b.k9wb", size: 500 }] } });
+    (byId(d.root, "bk-ipass") as Node & { value: string }).value = PASS;
+    void submit(d.root);
+    await flush();
+    d.dispose();
+    open();
+    await flush();
+    expect(h.cancelled).toEqual(["tok"]);
+  });
+
+  it("preview: the modes without a directory, empty lists, no version, settings.json, a cluster that does not answer without a reason", () => {
+    const a = answer();
+    a.preview.backup = { ...a.preview.backup, mode: "in-cluster", dir: undefined, version: "", settings: true, aiProviders: undefined } as any;
+    a.preview.current = { ...a.preview.current, mode: "", dir: undefined, aiProviders: [] } as any;
+    a.preview.reach = [{ id: "c1", name: "Prod", ok: false }] as any;
+    const root = mount(PreviewDialog, { a, onGo() {}, onCancel() {} });
+    const row = (name: string) => textOf(findAll(root, "tr").find((n) => n.props["data-row"] === name)!);
+    expect(row("mode")).toBe("modein-cluster-");
+    expect(row("made by")).toBe("made byk9w -k9w v1");
+    expect(row("AI providers")).toBe("AI providers--");
+    expect(row("settings.json")).toBe("settings.jsonyes-");
+    expect(textOf(root)).toContain("c1 (Prod): does not answer: ");
+  });
+
+  it("preview: a namespace, a list of providers, settings.json here; import: a plain error, a pick with no file", async () => {
+    const a = answer();
+    a.preview.backup = { ...a.preview.backup, mode: "in-cluster", namespace: "k9w", aiProviders: ["openai", "ollama"] } as any;
+    a.preview.current = { ...a.preview.current, settings: true } as any;
+    const root = mount(PreviewDialog, { a, onGo() {}, onCancel() {} });
+    const row = (name: string) => textOf(findAll(root, "tr").find((n) => n.props["data-row"] === name)!);
+    expect(row("mode")).toBe("modein-cluster (namespace k9w)local (/data)");
+    expect(row("AI providers")).toBe("AI providersopenai, ollama-");
+    expect(row("settings.json")).toBe("settings.json-yes");
+
+    const imp = mount(ImportDialog, { maxUpload: 1000, onPreview() {}, onCancel() {} });
+    byId(imp, "bk-file").props.onChange({ currentTarget: { files: [] } });
+    byId(imp, "bk-file").props.onChange({ currentTarget: { files: [{ name: "b.k9wb", size: 500 }] } });
+    (byId(imp, "bk-ipass") as Node & { value: string }).value = PASS;
+    h.previewError = new ApiError(413, "too_large", "too large");
+    await submit(imp);
+    await flush();
+    expect(errText(imp)).toContain("too large");
   });
 });

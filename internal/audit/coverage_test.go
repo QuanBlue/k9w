@@ -209,5 +209,6 @@ func TestWebhookEdgeCases(t *testing.T) {
 	if _, _, err := wBadTok.post([]byte("x")); err == nil || !strings.Contains(err.Error(), "token file:") {
 		t.Fatalf("expected token file error, got %v", err)
 	}
+	Nop{}.Record(Event{})
 	_ = io.Discard
 }

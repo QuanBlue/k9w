@@ -11,7 +11,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/QuanBlue/k9w/internal/store"
 )
@@ -61,7 +60,7 @@ func TestCentralCollectorEdgeCases(t *testing.T) {
 	}
 
 	var wrapped bool
-	c := NewMemory()
+	c := open(store.NewMemoryBackend(), KindMemory, 0, nil, slog.New(slog.DiscardHandler))
 	c.WrapBackend(func(b store.Backend) store.Backend {
 		wrapped = true
 		return b
@@ -73,7 +72,7 @@ func TestCentralCollectorEdgeCases(t *testing.T) {
 	// change: CASBackoff cancelled context on retry
 	ctx, cancel := context.WithCancel(context.Background())
 	var calls atomic.Int32
-	cCancel := newCollector(&stubBackend{
+	cCancel := open(&stubBackend{
 		loadFn: func(context.Context) (store.Snapshot, error) {
 			return store.Snapshot{Data: nil}, nil // also covers snap.Data == nil
 		},
@@ -83,24 +82,24 @@ func TestCentralCollectorEdgeCases(t *testing.T) {
 			}
 			return store.ErrConflict
 		},
-	}, KindMemory, 0, slog.New(slog.DiscardHandler))
+	}, KindMemory, 0, nil, slog.New(slog.DiscardHandler))
 	if _, err := cCancel.change(ctx, func(*document) bool { return true }); !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected context.Canceled, got %v", err)
 	}
 
 	// change: encode error when limit is impossibly small
-	cTiny := newCollector(&stubBackend{
+	cTiny := open(&stubBackend{
 		loadFn: func(context.Context) (store.Snapshot, error) { return store.Snapshot{}, nil },
-	}, KindSecret, 1, slog.New(slog.DiscardHandler))
+	}, KindSecret, 1, nil, slog.New(slog.DiscardHandler))
 	if _, err := cTiny.change(context.Background(), func(*document) bool { return true }); err == nil {
 		t.Fatal("expected encode limit error")
 	}
 
 	// change: exhausted CASAttempts -> ErrConflict
-	cConflict := newCollector(&stubBackend{
+	cConflict := open(&stubBackend{
 		loadFn: func(context.Context) (store.Snapshot, error) { return store.Snapshot{}, nil },
 		saveFn: func(context.Context, store.Snapshot, map[string][]byte) error { return store.ErrConflict },
-	}, KindMemory, 0, slog.New(slog.DiscardHandler))
+	}, KindMemory, 0, nil, slog.New(slog.DiscardHandler))
 	if _, err := cConflict.change(context.Background(), func(*document) bool { return true }); !errors.Is(err, store.ErrConflict) {
 		t.Fatalf("expected ErrConflict, got %v", err)
 	}
@@ -117,9 +116,9 @@ func TestCentralCollectorEdgeCases(t *testing.T) {
 	}
 	goodJSON := filepath.Join(dir, "good.json")
 	_ = os.WriteFile(goodJSON, []byte(`{"version":1}`), 0o600)
-	cFail := newCollector(&stubBackend{
+	cFail := open(&stubBackend{
 		loadFn: func(context.Context) (store.Snapshot, error) { return store.Snapshot{}, errors.New("load fail") },
-	}, KindMemory, 0, slog.New(slog.DiscardHandler))
+	}, KindMemory, 0, nil, slog.New(slog.DiscardHandler))
 	if _, err := cFail.Import(context.Background(), goodJSON); err == nil {
 		t.Fatal("expected Import change error")
 	}
@@ -200,8 +199,8 @@ func TestQueryAndStatsHelpers(t *testing.T) {
 	if !ParseRange("24h") || ParseRange("invalid") {
 		t.Fatal("ParseRange unexpected result")
 	}
-	if got := percentile([]int{1}, 2.0); got != durBounds[len(durBounds)-1] {
-		t.Fatalf("percentile fallback = %d", got)
+	if got := quantile([]int{1}, 2.0); got != durBounds[len(durBounds)-1] {
+		t.Fatalf("quantile fallback = %d", got)
 	}
 
 	// rows tie-breaker on Questions when tokens match
@@ -240,12 +239,12 @@ func TestQueryAndStatsHelpers(t *testing.T) {
 
 	// Refuse + Start twice + failing Flush in Start & Close
 	var flushes atomic.Int32
-	c := newCollector(&stubBackend{
+	c := open(&stubBackend{
 		loadFn: func(context.Context) (store.Snapshot, error) {
 			flushes.Add(1)
 			return store.Snapshot{}, errors.New("store down")
 		},
-	}, KindFile, 0, slog.New(slog.DiscardHandler))
+	}, KindFile, 0, nil, slog.New(slog.DiscardHandler))
 	c.Refuse("forbidden")
 	c.Start(func() int { return 3 })
 	c.Start(nil) // second Start is a no-op

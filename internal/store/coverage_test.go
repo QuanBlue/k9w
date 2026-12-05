@@ -281,27 +281,27 @@ func TestUserCloneUsersSizeAndSealErrors(t *testing.T) {
 	}
 }
 
-type failingBackend struct {
+type covFailingBackend struct {
 	loadErr error
 	saveErr error
 	snap    Snapshot
 }
 
-func (f *failingBackend) Load(context.Context) (Snapshot, error) {
+func (f *covFailingBackend) Load(context.Context) (Snapshot, error) {
 	if f.loadErr != nil {
 		return Snapshot{}, f.loadErr
 	}
 	return f.snap, nil
 }
 
-func (f *failingBackend) Save(context.Context, Snapshot, map[string][]byte) error {
+func (f *covFailingBackend) Save(context.Context, Snapshot, map[string][]byte) error {
 	return f.saveErr
 }
 
 func TestStoreErrorPathsAndEdgeCases(t *testing.T) {
 	ctx := context.Background()
 	boom := errors.New("backend down")
-	fb := &failingBackend{loadErr: boom}
+	fb := &covFailingBackend{loadErr: boom}
 
 	// UsersSize & List propagate backend Load errors.
 	if _, err := UsersSize(ctx, NewUserStore(fb)); !errors.Is(err, boom) {
@@ -316,21 +316,23 @@ func TestStoreErrorPathsAndEdgeCases(t *testing.T) {
 	if _, err := NewRevocations(fb).Load(ctx, now); !errors.Is(err, boom) {
 		t.Fatalf("Revocations.Load err = %v", err)
 	}
-	badRev := &failingBackend{snap: Snapshot{Data: map[string][]byte{keyRevoked: []byte("{bad")}}}
+	badRev := &covFailingBackend{snap: Snapshot{Data: map[string][]byte{keyRevoked: []byte("{bad")}}}
 	if _, err := NewRevocations(badRev).Load(ctx, now); !errors.Is(err, ErrCorrupt) {
 		t.Fatalf("Revocations.Load corrupt = %v", err)
 	}
 	// Duplicate SessionRef (raw ID and already-hashed ref) merges Rot, Exp, User.
 	rawID := "sess-merge-test"
 	ref := SessionRef(rawID)
-	exp1 := now.Add(time.Minute).Unix()
-	exp2 := now.Add(2 * time.Minute).Unix()
-	mergeJSON := []byte(`{"` + rawID + `":{"exp":` + string([]byte(time.Unix(exp1, 0).Format(""))) + `,"rot":false,"user":"alice"}}`)
-	_ = mergeJSON
 	memRev := NewMemoryBackend()
-	_ = memRev.Save(ctx, Snapshot{}, map[string][]byte{
-		keyRevoked: []byte(`{"` + rawID + `":{"exp":9999999991,"rot":false,"user":"alice"},"` + ref + `":{"exp":9999999999,"rot":true,"user":""}}`),
-	})
+	initSnap, err := memRev.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := memRev.Save(ctx, initSnap, map[string][]byte{
+		keyRevoked: []byte(`{"` + rawID + `":{"e":9999999991,"r":false,"u":"alice"},"` + ref + `":{"e":9999999999,"r":true,"u":""}}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
 	loaded, err := NewRevocations(memRev).Load(ctx, now)
 	if err != nil || !loaded[ref].Rotated || loaded[ref].User != "alice" {
 		t.Fatalf("merged revocations = %+v %v", loaded, err)
@@ -339,7 +341,7 @@ func TestStoreErrorPathsAndEdgeCases(t *testing.T) {
 		t.Fatalf("Revoke load err = %v", err)
 	}
 	// Conflict + cancelled context hits CASBackoff error path.
-	conflictB := &failingBackend{saveErr: ErrConflict}
+	conflictB := &covFailingBackend{saveErr: ErrConflict}
 	cctx, cancel := context.WithCancel(ctx)
 	cancel()
 	if err := NewRevocations(conflictB).Revoke(cctx, rawID, Revocation{Expires: now.Add(time.Minute)}, now); !errors.Is(err, context.Canceled) {
@@ -370,13 +372,105 @@ func TestStoreErrorPathsAndEdgeCases(t *testing.T) {
 	}
 
 	// MigrateGroupNames, MigrateIntegrity, FinishIntegrityMigration error paths.
-	if _, err := MigrateGroupNames(ctx, fb, nil); !errors.Is(err, boom) {
+	if _, err := NewUserStore(fb).MigrateGroupNames(ctx); !errors.Is(err, boom) {
 		t.Fatalf("MigrateGroupNames err = %v", err)
 	}
-	if _, err := MigrateIntegrity(ctx, NewUserStore(fb)); !errors.Is(err, boom) {
+	signedFB, err := NewSignedUserStore(fb, IntegrityOptions{Key: make([]byte, 32)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := signedFB.MigrateIntegrity(ctx); !errors.Is(err, boom) {
 		t.Fatalf("MigrateIntegrity err = %v", err)
 	}
-	if err := FinishIntegrityMigration(ctx, fb); !errors.Is(err, boom) {
+	if err := signedFB.FinishIntegrityMigration(ctx, fb); !errors.Is(err, boom) {
 		t.Fatalf("FinishIntegrityMigration err = %v", err)
+	}
+}
+
+func TestStoreRemainingCoverage(t *testing.T) {
+	ctx := context.Background()
+	boom := errors.New("boom")
+	key := make([]byte, 32)
+	for i := range key {
+		key[i] = byte(i + 1)
+	}
+
+	// MigrateGroupNames on signed store (hits u.Ver++ and s.in.advance).
+	mem := NewMemoryBackend()
+	signed, err := NewSignedUserStore(mem, IntegrityOptions{Key: key})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := signed.Create(ctx, User{Username: "alice", Groups: []string{"k9w:admin"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := signed.Create(ctx, User{Username: "bob", Groups: []string{"k9w:app-admin"}}); err != nil {
+		t.Fatal(err)
+	}
+	mig, err := signed.MigrateGroupNames(ctx)
+	if err != nil || len(mig.SuperAdmins) != 1 || len(mig.AppAdmins) != 1 {
+		t.Fatalf("MigrateGroupNames signed = %+v %v", mig, err)
+	}
+	// List with two users hits sorting both ways.
+	if list, err := signed.List(ctx); err != nil || len(list) != 2 || list[0].Username != "alice" {
+		t.Fatalf("List = %+v %v", list, err)
+	}
+
+	// MigrateGroupNames mutate save failure.
+	snap, _ := mem.Load(ctx)
+	badSaveB := &covFailingBackend{snap: Snapshot{Data: map[string][]byte{
+		"carol": []byte(`{"username":"carol","groups":["k9w:admin"]}`),
+	}}, saveErr: boom}
+	if _, err := NewUserStore(badSaveB).MigrateGroupNames(ctx); !errors.Is(err, boom) {
+		t.Fatalf("MigrateGroupNames save err = %v", err)
+	}
+	_ = snap
+
+	// MigrateIntegrity & FinishIntegrityMigration on unsigned store -> no-op.
+	if n, err := NewUserStore(mem).MigrateIntegrity(ctx); err != nil || n != 0 {
+		t.Fatalf("unsigned MigrateIntegrity = %d %v", n, err)
+	}
+	if err := NewUserStore(mem).FinishIntegrityMigration(ctx, mem); err != nil {
+		t.Fatalf("unsigned FinishIntegrityMigration = %v", err)
+	}
+
+	// MigrateIntegrity with tampered record (bad == true) and corrupt JSON (err != nil).
+	memTamper := NewMemoryBackend()
+	s0, _ := memTamper.Load(ctx)
+	_ = memTamper.Save(ctx, s0, map[string][]byte{
+		"tampered": []byte(`{"username":"tampered","mac":"wrong"}`),
+	})
+	signedMig, _ := NewSignedUserStore(memTamper, IntegrityOptions{Key: key, Migrating: true})
+	if n, err := signedMig.MigrateIntegrity(ctx); err != nil || n != 0 {
+		t.Fatalf("MigrateIntegrity tampered = %d %v", n, err)
+	}
+	s1, _ := memTamper.Load(ctx)
+	_ = memTamper.Save(ctx, s1, map[string][]byte{"corrupt": []byte("{bad")})
+	if _, err := signedMig.MigrateIntegrity(ctx); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("MigrateIntegrity corrupt = %v", err)
+	}
+
+	// FinishIntegrityMigration Save error and ErrConflict exhaustion.
+	if err := signedMig.FinishIntegrityMigration(ctx, &covFailingBackend{saveErr: boom}); !errors.Is(err, boom) {
+		t.Fatalf("FinishIntegrityMigration save err = %v", err)
+	}
+	if err := signedMig.FinishIntegrityMigration(ctx, &covFailingBackend{saveErr: ErrConflict}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("FinishIntegrityMigration conflict = %v", err)
+	}
+
+	// SecretBackend edge cases: statusError > 300 chars, bad base.meta, bad obj.Metadata, bad URL.
+	sb := &SecretBackend{namespace: "ns", name: "sec", url: "://bad", client: &http.Client{}}
+	longMsg := strings.Repeat("x", 350)
+	if err := sb.statusError("GET", http.StatusInternalServerError, []byte(`{"reason":"Err","message":"`+longMsg+`"}`)); err == nil || len(err.Error()) > 400 {
+		t.Fatalf("statusError long msg = %v", err)
+	}
+	if err := sb.Save(ctx, Snapshot{Version: "1", meta: []byte("{bad")}, nil); err == nil {
+		t.Fatal("expected bad meta error")
+	}
+	if err := sb.Save(ctx, Snapshot{Version: "1", meta: []byte(`{"metadata":"not-an-obj"}`)}, nil); err == nil {
+		t.Fatal("expected bad metadata object error")
+	}
+	if err := sb.Save(ctx, Snapshot{Version: "1", meta: []byte(`{"metadata":{"name":"sec"}}`)}, map[string][]byte{"a": []byte("1")}); err == nil {
+		t.Fatal("expected bad URL do error")
 	}
 }

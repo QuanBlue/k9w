@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 )
 
 type pfErrBackend struct {
+	mu        sync.Mutex
 	loadErr   error
 	saveErr   error
 	nilData   bool
@@ -28,6 +30,8 @@ type pfErrBackend struct {
 }
 
 func (b *pfErrBackend) Load(context.Context) (store.Snapshot, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	if b.loadErr != nil {
 		return store.Snapshot{}, b.loadErr
 	}
@@ -38,6 +42,8 @@ func (b *pfErrBackend) Load(context.Context) (store.Snapshot, error) {
 }
 
 func (b *pfErrBackend) Save(_ context.Context, _ store.Snapshot, data map[string][]byte) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	if b.conflicts > 0 {
 		b.conflicts--
 		return store.ErrConflict
@@ -47,6 +53,14 @@ func (b *pfErrBackend) Save(_ context.Context, _ store.Snapshot, data map[string
 	}
 	b.data = maps.Clone(data)
 	return nil
+}
+
+func (b *pfErrBackend) setErrs(loadErr, saveErr error, conflicts int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.loadErr = loadErr
+	b.saveErr = saveErr
+	b.conflicts = conflicts
 }
 
 type fakeHijacker struct {
@@ -244,8 +258,17 @@ func TestTunnelCoverage(t *testing.T) {
 	m.ServeHTTP(rec, req)
 
 	// Real httptest server for WebSocket upgrade: wrong subprotocol, echo + ping + normal close, and forward end cutting active tunnel.
-	srv := httptest.NewServer(m)
-	defer srv.Close()
+	var handlerWG sync.WaitGroup
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handlerWG.Add(1)
+		defer handlerWG.Done()
+		m.ServeHTTP(w, r)
+	}))
+	defer func() {
+		srv.Close()
+		m.Close()
+		handlerWG.Wait()
+	}()
 	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + TunnelPath
 
 	// Wrong subprotocol -> closed with StatusProtocolError.
@@ -261,6 +284,10 @@ func TestTunnelCoverage(t *testing.T) {
 	if err == nil {
 		_, _, _ = cBad.Read(context.Background())
 		_ = cBad.CloseNow()
+	}
+	// Wait for the single MaxConns slot to be released by the server handler.
+	for deadline := time.Now().Add(2 * time.Second); len(f.slots) > 0 && time.Now().Before(deadline); {
+		time.Sleep(5 * time.Millisecond)
 	}
 
 	// Good subprotocol: echo bytes, let at least one ping fire, then close pod side so pipeTunnel closes normally.
@@ -294,6 +321,9 @@ func TestTunnelCoverage(t *testing.T) {
 	close(podDone)
 	_, _, _ = cGood.Read(context.Background())
 	_ = cGood.CloseNow()
+	for deadline := time.Now().Add(2 * time.Second); len(f.slots) > 0 && time.Now().Before(deadline); {
+		time.Sleep(5 * time.Millisecond)
+	}
 
 	// Forward ended while tunnel is open -> context.AfterFunc closes with TunnelEnded.
 	dialFn = func(context.Context) (net.Conn, error) {
@@ -308,12 +338,17 @@ func TestTunnelCoverage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ws dial 2: %v", err)
 	}
-	_, _ = m.Stop(context.Background(), "alice", info.ID)
+	// Cancel f.ctx directly before closing pod conns so pipeTunnel's AfterFunc
+	// deterministically sends the TunnelEnded close frame (without racing f.closeConns).
+	if f, _ := m.lookup(context.Background(), tcpTok); f != nil {
+		f.cancel(&Ended{ReasonStopped})
+	}
 	_, _, err = cEnd.Read(context.Background())
 	if websocket.CloseStatus(err) != TunnelEnded {
 		t.Fatalf("expected TunnelEnded close, got %v", err)
 	}
 	_ = cEnd.CloseNow()
+	_, _ = m.Stop(context.Background(), "alice", info.ID)
 
 	// Dial returning *Ended ends the forward and returns 404.
 	_, tokEnd, _ := m.Create(context.Background(), Spec{
@@ -406,16 +441,14 @@ func TestRecordsAndSharedCoverage(t *testing.T) {
 	}
 
 	// update save error and CAS conflict exhaustion.
-	eb.loadErr = nil
-	eb.saveErr = errors.New("disk full")
+	eb.setErrs(nil, errors.New("disk full"), 0)
 	if err := recs.update(context.Background(), func(m map[string]Record) (bool, error) {
 		m["k2"] = Record{ID: "2"}
 		return true, nil
 	}); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("saveErr: %v", err)
 	}
-	eb.saveErr = nil
-	eb.conflicts = store.CASAttempts + 1
+	eb.setErrs(nil, nil, store.CASAttempts+1)
 	if err := recs.update(context.Background(), func(m map[string]Record) (bool, error) {
 		m["k3"] = Record{ID: "3"}
 		return true, nil

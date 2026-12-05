@@ -2040,6 +2040,175 @@ test("admin: a cluster's label and colour show in the header, in :ctx and in :ab
   await signOut();
 });
 
+// A kubeconfig that may not impersonate (a ServiceAccount of the second cluster with edit in the test
+// namespace, view in a namespace of its own, the namespace list, nothing else) is served with a shared
+// identity: the list and the test say so, the access dialog greys out the roles the kubeconfig cannot
+// back, the server refuses a row above it, and a viewer there reads a config map but no Secret.
+test("admin: a kubeconfig that cannot impersonate gets a shared identity, capped by what it may do", async () => {
+  const second = process.env.E2E_SECOND_KUBECONFIG;
+  test.skip(!second, "E2E_SECOND_KUBECONFIG is not set");
+  test.setTimeout(300_000);
+  const dialog = () => page.getByRole("dialog");
+  const id = "e2e-shared";
+  const ro = "k9w-e2e-ro";
+  const sa = "k9w-e2e-lowpriv";
+  const q = (path) => `${path}${path.includes("?") ? "&" : "?"}cluster=${id}`;
+  const k2 = (args, input) => execFileSync("kubectl", args, { input, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, KUBECONFIG: second } });
+  const binding = (kind, name, ns, role) => `apiVersion: rbac.authorization.k8s.io/v1
+kind: ${kind}
+metadata: {name: ${name}${ns ? `, namespace: ${ns}` : ""}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: ${role}}
+subjects: [{kind: ServiceAccount, name: ${sa}, namespace: ${NS}}]`;
+  const objects = [
+    `apiVersion: v1\nkind: Namespace\nmetadata: {name: ${ro}}`,
+    `apiVersion: v1\nkind: ServiceAccount\nmetadata: {name: ${sa}, namespace: ${NS}}`,
+    `apiVersion: v1\nkind: ConfigMap\nmetadata: {name: e2e-ro-cm, namespace: ${ro}}\ndata: {a: b}`,
+    `apiVersion: v1\nkind: Secret\nmetadata: {name: e2e-ro-secret, namespace: ${ro}}\nstringData: {a: b}`,
+    `apiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRole\nmetadata: {name: ${sa}-ns}\nrules: [{apiGroups: [""], resources: [namespaces], verbs: [get, list, watch]}]`,
+    binding("RoleBinding", `${sa}-edit`, NS, "edit"),
+    binding("RoleBinding", `${sa}-view`, ro, "view"),
+    binding("ClusterRoleBinding", `${sa}-ns`, "", `${sa}-ns`),
+  ].join("\n---\n");
+  const totp = async (u) => {
+    await page.goto("about:blank");
+    await page.context().clearCookies();
+    await page.goto(`${BASE}/ns/_/admin/clusters`);
+    await signIn(u);
+    await expect(page.locator(".auth-title")).toHaveText("Two-factor verification");
+    await page.fill("#totp-code", await nextTotp(u.secret));
+    await expect(page.locator(".auth-title")).toHaveCount(0);
+  };
+  // Tests, adds and updates share 5 a minute per administrator: wait out a 429.
+  const call = async (method, path, body) => {
+    for (;;) {
+      const r = await api(page, method, path, body);
+      if (r.status !== 429) return r;
+      const wait = Number(/in (\d+) s/.exec(r.body.error.message)?.[1] ?? 30);
+      await page.waitForTimeout((wait + 1) * 1000);
+    }
+  };
+  let added = false;
+  try {
+    k2(["apply", "-f", "-"], objects);
+    const jp = (p) => k2(["config", "view", "--raw", "--minify", "-o", `jsonpath={${p}}`]);
+    const token = k2(["-n", NS, "create", "token", sa, "--duration=1h"]).trim();
+    const kubeconfig = `apiVersion: v1
+kind: Config
+clusters:
+- name: lab
+  cluster:
+    server: ${jp(".clusters[0].cluster.server")}
+    certificate-authority-data: ${jp(".clusters[0].cluster.certificate-authority-data")}
+contexts:
+- name: lowpriv
+  context: {cluster: lab, user: lowpriv, namespace: ${NS}}
+current-context: lowpriv
+users:
+- name: lowpriv
+  user: {token: ${token}}
+`;
+    await totp(admin);
+
+    // The test, before anything is saved, tells the mode and the ceiling.
+    const t = await call("POST", "/api/admin/clusters/test", { id, kubeconfig });
+    expect(t.status, JSON.stringify(t.body)).toBe(200);
+    expect(t.body).toMatchObject({ ok: true, canImpersonate: false, mode: "shared" });
+    expect(t.body.warnings.join(" ")).toContain("Kubernetes audit log shows only the kubeconfig's name");
+    expect(t.body.warnings.join(" ")).not.toMatch(/may not impersonate/);
+
+    const add = await call("POST", "/api/admin/clusters", { id, displayName: "Low privilege", kubeconfig });
+    expect(add.status, JSON.stringify(add.body)).toBe(201);
+    added = true;
+    const info = () => api(page, "GET", "/api/admin/clusters").then((r) => r.body.clusters.find((c) => c.id === id));
+    const c = await info();
+    expect(c.mode).toBe("shared");
+    expect(c.rbacStale).toBe(false);
+    expect(c.ceiling).toMatchObject({ known: true, identity: `system:serviceaccount:${NS}:${sa}`, wide: "none", listed: true });
+    const max = Object.fromEntries(c.ceiling.namespaces.map((n) => [n.name, n.max]));
+    expect(max).toEqual({ [NS]: "editor", [ro]: "viewer" });
+    expect(c.ceiling.hidden).toBeGreaterThan(0); // kube-system and the others: not offered
+    // The implicit super-admin row (admin on all namespaces) is above it: kept, marked.
+    expect(c.access[0]).toMatchObject({ name: "k9w:super-admin", role: "admin", namespaces: [] });
+    expect(c.accessExceeds[0]).toContain("all namespaces");
+
+    // A row above the ceiling is refused, whoever asks; one within it is saved.
+    for (const extra of [
+      { subject: "user", name: viewer.name, role: "editor", namespaces: [ro] },
+      { subject: "user", name: viewer.name, role: "admin", namespaces: [NS] },
+      { subject: "user", name: viewer.name, role: "viewer", namespaces: [] },
+      { subject: "user", name: viewer.name, role: "viewer", namespaces: ["kube-system"] },
+    ]) {
+      const r = await call("PUT", `/api/admin/clusters/${id}`, { access: [...c.access, extra] });
+      expect(r.status, JSON.stringify(extra)).toBe(400);
+      expect(r.body.error.code).toBe("access_above_ceiling");
+    }
+    const ok = await call("PUT", `/api/admin/clusters/${id}`, { access: [...c.access, { subject: "user", name: viewer.name, role: "viewer", namespaces: [ro] }] });
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+
+    // The list: MODE says shared identity (a wide column), with the audit warning.
+    await command(page, "admin clusters");
+    await expect(title(page)).toContainText("Clusters");
+    await loaded(page, 1);
+    await page.keyboard.press("r"); // the page opened on Clusters before the add: read again
+    await expect(row(page, id)).toBeVisible();
+    await page.keyboard.press("w");
+    await expect(row(page, id)).toContainText("shared identity");
+    await expect(rows(page).first()).toContainText("impersonation");
+    await expect(page.getByRole("status", { name: "Shared identity" })).toContainText("audit log shows only the kubeconfig's name");
+    await row(page, id).click();
+    for (const theme of ["k9s", "k9w-light"]) {
+      await page.evaluate((th) => (document.documentElement.dataset.theme = th), theme);
+      await page.screenshot({ path: `${process.env.E2E_SHOTS || "/tmp"}/clusters-shared-identity-${theme}.png` });
+    }
+
+    // The access dialog: the roles the kubeconfig cannot back in the row's namespace are greyed out, with the reason.
+    await page.keyboard.press("x");
+    await expect(dialog()).toContainText("Shared identity");
+    await expect(dialog()).toContainText("Exceeds the kubeconfig's rights");
+    await dialog().getByRole("combobox", { name: "row 2 role" }).click();
+    const off = page.locator('[aria-disabled="true"]');
+    await expect(off.filter({ hasText: "editor" }).first()).toBeVisible();
+    await expect(off.filter({ hasText: `the kubeconfig can only read in ${ro}` }).first()).toBeVisible();
+    for (const theme of ["k9s", "k9w-light"]) {
+      await page.evaluate((th) => (document.documentElement.dataset.theme = th), theme);
+      await page.screenshot({ path: `${process.env.E2E_SHOTS || "/tmp"}/access-shared-ceiling-${theme}.png` });
+    }
+    // A greyed role cannot be picked: the row keeps viewer.
+    await off.filter({ hasText: "editor" }).first().click({ force: true });
+    await page.keyboard.press("Escape");
+    await expect(dialog().getByRole("combobox", { name: "row 2 role" })).toContainText("viewer");
+    await page.keyboard.press("Escape");
+    await expect(dialog()).toHaveCount(0);
+    await signOut();
+
+    // The viewer, on that cluster: its namespace only, a config map yes, a Secret no; k9w refuses it.
+    await totp(viewer);
+    const ns = await api(page, "GET", q("/api/namespaces"));
+    expect(ns.body.namespaces).toEqual([ro]);
+    const clusters = (await api(page, "GET", "/api/clusters")).body.clusters;
+    expect(clusters.find((x) => x.id === id)).toMatchObject({ sharedIdentity: true, role: "viewer" });
+    expect((await api(page, "GET", q(`/api/object/_/v1/configmaps/${ro}/e2e-ro-cm`))).status).toBe(200);
+    const sec = await api(page, "GET", q(`/api/object/_/v1/secrets/${ro}/e2e-ro-secret`));
+    expect(sec.status).toBe(403);
+    expect((await api(page, "GET", q(`/api/object/_/v1/configmaps/${NS}/e2e-ro-cm`))).status).toBe(403);
+    const cani = await api(page, "GET", q(`/api/cani?namespace=${ro}`));
+    expect(cani.status).toBe(200);
+    expect(JSON.stringify(cani.body.resourceRules)).not.toContain("secrets");
+    await signOut();
+  } finally {
+    if (added) {
+      await totp(admin);
+      expect((await api(page, "DELETE", `/api/admin/clusters/${id}`)).status).toBe(204);
+      await signOut();
+    }
+    try {
+      k2(["delete", "--ignore-not-found", "-f", "-"], objects);
+    } catch {
+      // best effort
+    }
+  }
+});
+
 test("an account whose groups left the allowlist gets an access-denied message, not the login form", async () => {
   test.setTimeout(150_000);
   await signIn(admin);

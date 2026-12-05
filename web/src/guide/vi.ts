@@ -17,11 +17,13 @@ export const vi: Section[] = [
         ],
       },
       { h: "Phút đầu tiên" },
+      { text: "k9w mở ra ở trang tổng quan cụm ([[health]]): những gì cần chú ý, các namespace của bạn, các node và cảnh báo gần đây. Hãy bắt đầu từ đó." },
       {
         keys: [
-          [":pods", "Mở danh sách pod (gõ `:` rồi `pods`, rồi `Enter`)"],
+          ["1-4 Tab", "Chọn một khối của trang tổng quan: cần chú ý, namespace, cụm, sự kiện"],
           ["j k", "Di chuyển con trỏ xuống, lên"],
-          ["Enter", "Mở dòng đang chọn"],
+          ["Enter", "Mở dòng đang chọn: pod lỗi trong danh sách của nó, các pod của một namespace"],
+          [":pods", "Mở danh sách pod (gõ `:` rồi `pods`, rồi `Enter`)"],
           ["Esc", "Quay lại một cấp"],
           ["?", "Phím tắt của màn hình hiện tại"],
           [":guide", "Hướng dẫn này"],
@@ -228,9 +230,9 @@ export const vi: Section[] = [
           { h: "Cách chuyển cluster" },
           {
             steps: [
-              "Nhấn `:` rồi gõ `ctx`, hoặc bấm tên cluster trên header.",
+              "Nhấn `:` rồi gõ `ctx`, hoặc bấm nút `⇄` cạnh tên cluster trên header.",
               "Di chuyển bằng `j` `k`; `/` để lọc. Mỗi dòng cho biết trạng thái và phiên bản.",
-              "Nhấn `Enter` để chuyển, `Esc` để đóng. `:ctx prod` chuyển ngay.",
+              "Nhấn `Enter` để chuyển, `Esc` để đóng. `:ctx prod` chuyển ngay. Cluster mới mở ra ở trang tổng quan của nó.",
             ],
           },
           {
@@ -244,9 +246,22 @@ export const vi: Section[] = [
       },
       {
         id: "health",
-        title: "Pulses và tình trạng cụm",
-        summary: "Bảng tổng quan theo loại, và một dòng chẩn đoán trên header.",
+        title: "Tổng quan, Pulses và tình trạng cụm",
+        summary: "Trang k9w mở ra, bảng tổng quan theo loại, và một dòng chẩn đoán trên header.",
         blocks: [
+          { h: "Tổng quan cụm" },
+          { text: "k9w mở ra ở trang này, khi chuyển cluster cũng vậy; `:overview` hoặc bấm tên cluster để quay lại. Bốn khối: những gì cần chú ý (crash loop, lỗi kéo image, OOM kill, pod Pending lâu, workload thiếu bản sao, node, PVC đang chờ, Job lỗi), mỗi namespace một dòng, cụm và các node, sự kiện Warning và thay đổi trong một giờ qua. Trang được đọc lại mỗi 10 giây, bằng quyền của bạn: nếu bạn chỉ có quyền ở vài namespace thì chỉ các namespace đó được tính." },
+          {
+            keys: [
+              [":overview", "Mở trang (cũng là `:ov`, `:home`)"],
+              ["1-4", "Đến một khối; `Tab` và `shift-Tab` cũng được"],
+              ["j k", "Di chuyển trong khối"],
+              ["Enter", "Mở dòng: đối tượng trong danh sách của nó với con trỏ ở đó, các pod của một namespace, các node"],
+              ["d", "Describe đối tượng của dòng"],
+              ["/", "Lọc khối"],
+              ["Esc", "Xóa bộ lọc, nếu không thì quay lại"],
+            ],
+          },
           { h: "Pulses" },
           {
             keys: [

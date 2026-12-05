@@ -9,7 +9,7 @@ import { ApiError, errorText, getMe, listClusters, logout, setClusterGoneHandler
 import { BASE } from "./base";
 import { DEFAULT_CLUSTER } from "./cluster";
 import { Banner, Frame } from "./components/Frame";
-import type { Router } from "./router";
+import { DEFAULT_ROUTE, type Router } from "./router";
 import { wsURL, type WsClient } from "./ws/client";
 
 export interface ClusterHostProps {
@@ -41,7 +41,7 @@ export function ClusterHost(props: ClusterHostProps): JSX.Element {
 }
 
 function leave(router: Router) {
-  router.navigate({ cluster: DEFAULT_CLUSTER, ns: "default", resource: "pods" }, { replace: true });
+  router.navigate({ cluster: DEFAULT_CLUSTER, ...DEFAULT_ROUTE }, { replace: true });
 }
 
 function ClusterApp(props: ClusterHostProps & { id: string }): JSX.Element {
@@ -146,7 +146,7 @@ function NoAccess(props: { id: string; me: Me; router: Router; onLoggedOut: () =
         <For each={open()}>
           {(c) => (
             <>
-              <button type="button" class="btn" onClick={() => props.router.navigate({ cluster: c.id, ns: "default", resource: "pods" })}>
+              <button type="button" class="btn" onClick={() => props.router.navigate({ cluster: c.id, ...DEFAULT_ROUTE })}>
                 &lt;Open {c.id}&gt;
               </button>{" "}
             </>

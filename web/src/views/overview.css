@@ -1,0 +1,186 @@
+/* ---- Cluster overview (:overview, the landing page): four framed blocks in the theme's colours ---- */
+.ov-grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  gap: calc(var(--row-h) / 2 + 2px) 10px;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  grid-template-rows: minmax(0, 3fr) minmax(0, 2fr);
+  grid-template-areas:
+    "att ns"
+    "ev cl";
+  padding-top: calc(var(--row-h) / 2);
+  overflow: auto;
+}
+.ov-grid.ov-no-cluster {
+  grid-template-areas:
+    "att ns"
+    "ev ns";
+}
+.ov-grid:focus-visible {
+  outline: none; /* the active block shows the focus */
+}
+.ov-attention {
+  grid-area: att;
+}
+.ov-namespaces {
+  grid-area: ns;
+}
+.ov-cluster {
+  grid-area: cl;
+}
+.ov-events {
+  grid-area: ev;
+}
+/* A block: a k9s frame with its number and title in the top border. */
+.ov-block {
+  position: relative;
+  min-width: 0;
+  min-height: calc(var(--row-h) * 4);
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--sep);
+  padding: calc(var(--row-h) / 2) 1ch 4px;
+}
+.ov-active {
+  border-color: var(--border);
+}
+#main-grid:focus .ov-active,
+#main-grid:focus-within .ov-active {
+  border-color: var(--border-focus);
+}
+.ov-title {
+  position: absolute;
+  top: calc(var(--row-h) / -2);
+  left: 1ch;
+  max-width: calc(100% - 2ch);
+  padding: 0 1ch;
+  background: var(--bg);
+  color: var(--title);
+  font-weight: bold;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  user-select: none;
+}
+.ov-num {
+  color: var(--menu-num);
+}
+.ov-active .ov-title .t-name {
+  color: var(--title-hl);
+}
+.ov-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.ov-tr {
+  --rc: var(--std);
+  display: grid;
+  grid-template-columns: var(--ov-cols);
+  height: var(--row-h);
+  line-height: var(--row-h);
+  min-width: 100%;
+  width: max-content;
+  color: var(--rc);
+  cursor: default;
+}
+.ov-attention {
+  --ov-cols: 11ch minmax(18ch, 30ch) 17ch 5ch minmax(20ch, 1fr);
+}
+.ov-namespaces {
+  --ov-cols: minmax(14ch, 1fr) 6ch 9ch 11ch 7ch 8ch; /* numbers keep 2ch on the right */
+}
+.ov-cluster {
+  --ov-cols: 9ch minmax(0, 1fr);
+}
+.ov-events {
+  --ov-cols: 6ch 22ch minmax(18ch, 32ch) 5ch minmax(20ch, 1fr);
+}
+.ov-cluster .ov-tr {
+  width: auto;
+}
+.ov-th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg);
+  color: var(--text);
+  font-weight: bold;
+  user-select: none;
+}
+.ov-td {
+  min-width: 0;
+  padding: 0 6px 0 2px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.ov-td.num {
+  text-align: right;
+  padding: 0 2ch 0 0;
+}
+.ov-kv .ov-td:first-child {
+  color: var(--info-label);
+}
+.ov-tr.lv-warn {
+  --rc: var(--pending);
+}
+.ov-tr.lv-crit {
+  --rc: var(--error);
+}
+.ov-tr.lv-dim {
+  --rc: var(--dim);
+}
+.ov-tr.ov-link {
+  cursor: pointer;
+}
+/* The cursor bar, in the row colour, as in the lists; only the active block shows it. */
+.ov-tr.sel {
+  background: var(--rc);
+  color: var(--cursor-fg);
+}
+.ov-tr.sel .ov-td:first-child {
+  color: inherit;
+}
+.ov-tr.ov-head {
+  color: var(--title);
+  font-weight: bold;
+}
+.ov-tr.ov-head .ov-td:first-child {
+  grid-column: 1 / -1;
+}
+.ov-tr.ov-head.lv-dim {
+  color: var(--dim);
+  font-weight: normal;
+}
+.ov-empty,
+.ov-loading {
+  color: var(--dim);
+  padding: 4px 2px;
+}
+.ov-foot {
+  flex: none;
+  color: var(--dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Narrow screens: the blocks stack, each with room for a few rows; the page scrolls. */
+@media (max-width: 900px) {
+  .ov-grid,
+  .ov-grid.ov-no-cluster {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    grid-auto-rows: minmax(calc(var(--row-h) * 8), auto);
+    grid-template-areas:
+      "att"
+      "ns"
+      "cl"
+      "ev";
+  }
+  .ov-block {
+    max-height: calc(var(--row-h) * 14);
+  }
+}

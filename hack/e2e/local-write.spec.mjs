@@ -461,8 +461,39 @@ test("access table: a viewer in one namespace sees and does only that, an editor
     await sp.goto(`${BASE}/`);
     await signIn(sp, scoped);
     await enroll(sp, scoped);
-    await expect(title(sp)).toContainText(`(${NS})`); // the app moved it from "default" to its namespace
+    // It opens on the overview, counted over its namespace only: no other namespace, no nodes block (no RBAC on nodes).
+    await expect(sp).toHaveURL(/\/ns\/_\/overview$/);
+    await expect(title(sp)).toContainText("your namespaces");
     await expect(sp.locator("dl.info")).toContainText(`viewer in ${NS}`);
+    const ovBlock = (id) => sp.locator(`[data-block="${id}"]`);
+    await expect(ovBlock("namespaces")).toContainText(NS, { timeout: 30_000 });
+    await expect(ovBlock("cluster")).toHaveCount(0);
+    expect(await sp.locator("#main-grid").innerText()).not.toMatch(/kube-system|local-path-storage/);
+    const ov = await api(sp, "GET", "/api/overview");
+    expect(ov.status).toBe(200);
+    expect(ov.body.limited).toBe(true);
+    expect(ov.body.cluster ?? null).toBeNull();
+    expect([...new Set((ov.body.namespaces ?? []).map((r) => r.name))]).toEqual([NS]);
+    for (const it of ov.body.attention ?? []) expect(it.namespace).toBe(NS);
+    for (const g of ov.body.events ?? []) expect(g.object?.namespace ?? NS).toBe(NS);
+    for (const c of ov.body.changes ?? []) expect(c.namespace).toBe(NS);
+    const OV_SHOTS = process.env.E2E_OVERVIEW_SHOTS ?? "/tmp/overview-shots";
+    await sp.screenshot({ path: `${OV_SHOTS}/overview-limited-dark-wide.png` });
+    await sp.setViewportSize({ width: 760, height: 1000 });
+    await sp.screenshot({ path: `${OV_SHOTS}/overview-limited-dark-narrow.png` });
+    await sp.evaluate(() => localStorage.setItem("k9w.theme", "solarized-light"));
+    await sp.reload();
+    await expect(ovBlock("namespaces")).toContainText(NS, { timeout: 30_000 });
+    await sp.screenshot({ path: `${OV_SHOTS}/overview-limited-light-narrow.png` });
+    await sp.setViewportSize({ width: 1400, height: 820 });
+    await sp.screenshot({ path: `${OV_SHOTS}/overview-limited-light-wide.png` });
+    await sp.evaluate(() => localStorage.removeItem("k9w.theme"));
+    // Its pods, by the namespaces block.
+    await sp.keyboard.press("2");
+    await filter(sp, `^${NS}\\s`); // the filter matches the row's cells joined by spaces
+    await sp.keyboard.press("Enter");
+    await expect(sp).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
+    await expect(title(sp)).toContainText(`(${NS})`);
     await loaded(sp);
     expect(await sp.locator("#main-grid .tbody [role=row] [role=gridcell]:first-child").allInnerTexts()).toContain("multi");
     const nsList = await api(sp, "GET", "/api/namespaces");

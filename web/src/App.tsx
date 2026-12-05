@@ -37,7 +37,7 @@ import { ContainersList, ResourceList } from "./views/TableView";
 import { EditView } from "./views/EditView";
 import { isRoleRes, RBAC_GROUP } from "./rbac";
 import { assistantOn } from "./ai/visibility";
-import { PULSES_RES, XRAY_RES } from "./names";
+import { OVERVIEW_RES, PULSES_RES, XRAY_RES } from "./names";
 import { deniedActions, isRestartable } from "./writes";
 import { forgetLinks, PF_RES } from "./portforward";
 import { updateAvailable, UPDATE_TEXT } from "./version";
@@ -54,6 +54,8 @@ const AdminView = lazyView(() => import("./views/AdminView").then((m) => ({ defa
 const PulsesView = lazyView(() => import("./views/PulsesView").then((m) => ({ default: m.PulsesView })), "Pulses", "the Pulses dashboard");
 const HelmHistory = lazyView(() => import("./views/HelmHistory").then((m) => ({ default: m.HelmHistory })), "History", "the Helm release history");
 const XRayView = lazyView(() => import("./views/XRayView").then((m) => ({ default: m.XRayView })), "XRay", "the xray view");
+// The cluster overview, the page k9w opens on, is a chunk too: the table chunk stays the first paint of a list.
+const OverviewView = lazyView(() => import("./views/OverviewView"), "Overview", "the cluster overview");
 const RulesView = lazyView(() => import("./views/RulesView").then((m) => ({ default: m.RulesView })), "Rules", "the rules view");
 const ThemePicker = lazyDialog(
   () => import("./components/ThemePicker").then((m) => ({ default: m.ThemePicker })),
@@ -152,6 +154,7 @@ type ViewSpec =
   | { kind: "xray"; res: ResourceInfo }
   | { kind: "admin"; section: AdminSection }
   | { kind: "pulses" }
+  | { kind: "overview" }
   | { kind: "bookmarks" }
   | { kind: "portforwards" }
   | { kind: "cani" }
@@ -309,7 +312,7 @@ export function App(props: AppProps): JSX.Element {
       return;
     }
     setCtxOpen(false);
-    router.navigate({ cluster: id, ns: "default", resource: "pods" });
+    router.navigate({ cluster: id, ns: CLUSTER_NS, resource: OVERVIEW_RES });
   }
 
   onMount(async () => {
@@ -317,7 +320,7 @@ export function App(props: AppProps): JSX.Element {
     ws.start();
     // Said before the first-visit hint, which keeps quiet while there is a message.
     const unknown = router.takeUnknownPath();
-    if (unknown) setFlash(`k9w has no page "${visible(unknown).slice(0, 80)}": showing pods in default`, "warn");
+    if (unknown) setFlash(`k9w has no page "${visible(unknown).slice(0, 80)}": showing the overview`, "warn");
     try {
       setReg(new Registry(await getResources()));
     } catch (e) {
@@ -376,6 +379,15 @@ export function App(props: AppProps): JSX.Element {
     // Neither are the bookmarks: /ns/_/k9w-bookmarks.
     if (r.resource === BOOKMARKS_RES) {
       return r.name === undefined ? { kind: "bookmarks" } : { kind: "error", message: "bookmarks have no object views; open them with :bm" };
+    }
+    // Nor is the cluster overview: /ns/_/overview.
+    if (r.resource === OVERVIEW_RES) {
+      if (r.name !== undefined) return { kind: "error", message: "the overview has no object views; open it with :overview" };
+      if (r.ns !== CLUSTER_NS) {
+        queueMicrotask(() => router.navigate({ ...r, ns: CLUSTER_NS, filter: undefined, sort: undefined }, { replace: true }));
+        return { kind: "loading" };
+      }
+      return { kind: "overview" };
     }
     // The Pulses dashboard is not a Kubernetes resource either: /ns/<namespace>/pulses.
     if (r.resource === PULSES_RES) {
@@ -662,6 +674,9 @@ export function App(props: AppProps): JSX.Element {
       case "bookmarks":
         router.navigate({ ns: CLUSTER_NS, resource: BOOKMARKS_RES });
         return;
+      case "overview":
+        router.navigate({ ns: CLUSTER_NS, resource: OVERVIEW_RES });
+        return;
       case "xray": {
         const ns = c.ns === undefined ? lastNs() : c.ns === "" ? ALL_NS : c.ns;
         if (!c.res.namespaced) return;
@@ -898,7 +913,7 @@ export function App(props: AppProps): JSX.Element {
         >
           Skip to the view
         </button>
-        <Header me={env.me} cluster={clusterInfo()} onCluster={() => runCommand("ctx")} usage={usage()} usageHistory={usageHistory()} diag={diag.report()} diagFailed={diag.failed()} onDiag={openDiag} nsHints={active()?.numHints ?? nsHints()} hints={hints()} onLogout={() => doLogout(false)} onPasskeys={() => runCommand("passkeys")} onPress={press} />
+        <Header me={env.me} cluster={clusterInfo()} onCluster={() => runCommand("ctx")} onOverview={() => runCommand("overview")} usage={usage()} usageHistory={usageHistory()} diag={diag.report()} diagFailed={diag.failed()} onDiag={openDiag} nsHints={active()?.numHints ?? nsHints()} hints={hints()} onLogout={() => doLogout(false)} onPasskeys={() => runCommand("passkeys")} onPress={press} />
         <Show when={prompt()} keyed>
           {(kind) => (
             <Prompt
@@ -955,6 +970,9 @@ export function App(props: AppProps): JSX.Element {
               {/* Keyed by the namespace: choosing another one in the view starts the dashboard afresh. */}
               <Match when={spec().kind === "pulses" && route().ns} keyed>
                 {(_ns) => <PulsesView route={untrack(route)} />}
+              </Match>
+              <Match when={spec().kind === "overview"}>
+                <OverviewView route={untrack(route)} />
               </Match>
               <Match when={spec().kind === "bookmarks"}>
                 <BookmarksView />

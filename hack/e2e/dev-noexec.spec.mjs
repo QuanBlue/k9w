@@ -13,6 +13,76 @@ test.beforeAll(async ({ browser }) => {
 });
 test.afterAll(async () => page?.close());
 
+// The page k9w opens on: the cluster overview. The fixtures have a crash-looping pod.
+const OV_SHOTS = process.env.E2E_OVERVIEW_SHOTS ?? "/tmp/overview-shots";
+const ovBlock = (id) => page.locator(`[data-block="${id}"]`);
+
+test("the app opens on the cluster overview; Enter on a failing pod lands on it in its list", async () => {
+  test.setTimeout(150_000);
+  await page.goto(`${BASE}/`);
+  await expect(page).toHaveURL(/\/ns\/_\/overview$/);
+  await expect(title(page)).toContainText("Overview");
+  await expect(page.locator("#main-grid.ov-grid")).toBeFocused();
+  for (const id of ["attention", "namespaces", "cluster", "events"]) await expect(ovBlock(id)).toBeVisible();
+  // The crash loop is listed (the report is read again every 10 s until it is).
+  const crashy = ovBlock("attention").locator(".ov-tr", { hasText: `${NS}/crashy` });
+  await expect(crashy).toBeVisible({ timeout: 90_000 });
+  await expect(crashy).toContainText(/CrashLoopBackOff|Restarts|Error/);
+  await expect(ovBlock("namespaces")).toContainText(NS);
+  await expect(ovBlock("cluster")).toContainText(/\d+\/\d+ ready/);
+  await expect(ovBlock("cluster")).toContainText("Version");
+  await page.screenshot({ path: `${OV_SHOTS}/overview-admin-dark-wide.png` });
+  // The keys of the view are in the help.
+  await page.keyboard.press("?");
+  await expect(page.locator(".dialog-help")).toContainText("Next block");
+  await page.keyboard.press("Escape");
+  // / filters the block with the cursor; Enter opens the pod in its list, filtered to it, the cursor on it.
+  await filter(page, `${NS}/crashy`); // the namespace too: other runs on the cluster have a crashy of their own
+  await expect(ovBlock("attention").locator(".ov-tr.sel")).toContainText(`${NS}/crashy`);
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods\\?filter=crashy$`));
+  await expect(title(page)).toContainText(`Pods(${NS})`);
+  await expect(row(page, "crashy")).toHaveAttribute("aria-selected", "true");
+  // Esc: back to the overview, the cursor where it was.
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(/\/ns\/_\/overview$/);
+  await expect(ovBlock("attention").locator(".ov-tr.sel")).toContainText(`${NS}/crashy`);
+  // d describes it.
+  await page.keyboard.press("d");
+  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods/crashy/describe$`));
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(/\/ns\/_\/overview$/);
+  // 2: the namespaces; Enter opens the pods of the one under the cursor.
+  await page.keyboard.press("2");
+  await filter(page, `^${NS}\\s`); // the filter matches the row's cells joined by spaces
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
+  await loaded(page);
+  // :ov and a click on the cluster name go back to it.
+  await command(page, "ov");
+  await expect(page).toHaveURL(/\/ns\/_\/overview$/);
+  await command(page, "pods");
+  await page.locator("header .hdr-cluster").click();
+  await expect(page).toHaveURL(/\/ns\/_\/overview$/);
+  await expect(page.locator("header .hdr-switch")).toBeVisible();
+  // Narrow: the blocks stack. A light theme too.
+  await expect(crashy).toBeVisible();
+  await page.setViewportSize({ width: 760, height: 1000 });
+  await page.screenshot({ path: `${OV_SHOTS}/overview-admin-dark-narrow.png`, fullPage: true });
+  const [a, n] = [await ovBlock("attention").boundingBox(), await ovBlock("namespaces").boundingBox()];
+  expect(n.y).toBeGreaterThan(a.y + a.height - 1);
+  await page.evaluate(() => localStorage.setItem("k9w.theme", "solarized-light"));
+  await page.reload();
+  await expect(ovBlock("attention").locator(".ov-tr", { hasText: `${NS}/crashy` })).toBeVisible({ timeout: 30_000 });
+  await page.screenshot({ path: `${OV_SHOTS}/overview-admin-light-narrow.png`, fullPage: true });
+  await page.setViewportSize({ width: 1400, height: 820 });
+  await page.screenshot({ path: `${OV_SHOTS}/overview-admin-light-wide.png` });
+  await page.evaluate(() => localStorage.removeItem("k9w.theme"));
+  await page.reload();
+  await expect(title(page)).toContainText("Overview");
+});
+
 test("s shows the disabled message and sends no exec", async () => {
   await page.goto(`${BASE}/ns/${NS}/pods`);
   await expect(title(page)).toContainText(`Pods(${NS})`);

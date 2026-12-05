@@ -12,7 +12,7 @@
 import { createSignal, type Accessor } from "solid-js";
 import { stripBase } from "./base";
 import { clusterOfRoute, DEFAULT_CLUSTER, isClusterId, setCurrentCluster } from "./cluster";
-import { isNamespace, isResourceName, XRAY_RES } from "./names";
+import { isNamespace, isResourceName, OVERVIEW_RES, XRAY_RES } from "./names";
 
 export const VIEWS = ["describe", "yaml", "pods", "containers", "logs", "shell", "edit", "decode", "history", "values", "rules", "jobs", "xray"] as const;
 export type View = (typeof VIEWS)[number];
@@ -39,7 +39,8 @@ export interface Route {
   sort?: string;
 }
 
-export const DEFAULT_ROUTE: Route = { ns: "default", resource: "pods" };
+/** The page k9w opens on (an address without a page, and :ctx): the cluster overview. */
+export const DEFAULT_ROUTE: Route = { ns: "_", resource: OVERVIEW_RES };
 
 const OBJECT_NAME = /^[^\s/\\\u0000-\u001f\u007f]{1,253}$/;
 const CONTAINER = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
@@ -73,6 +74,8 @@ export function parseRoute(pathname: string, search = ""): Route | null {
     if (id === undefined || !isClusterId(id)) return null;
     cluster = clusterOfRoute(id);
     segs = segs.slice(2);
+    // /c/<cluster> alone: the overview of that cluster.
+    if (segs.length === 0) return cluster ? { cluster, ...DEFAULT_ROUTE } : null;
   }
   if (segs.length < 3 || segs.length > 5 || segs[0] !== "ns") return null;
   let dec: string[];

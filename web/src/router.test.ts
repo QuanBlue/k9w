@@ -81,8 +81,8 @@ describe("parseRoute / formatRoute", () => {
 
 describe("resolve", () => {
   it("redirects / and junk to the default view", () => {
-    expect(resolve("/")).toEqual({ route: { ns: "default", resource: "pods" }, redirect: "/ns/default/pods" });
-    expect(resolve("/nope")).toMatchObject({ redirect: "/ns/default/pods" });
+    expect(resolve("/")).toEqual({ route: { ns: "_", resource: "overview" }, redirect: "/ns/_/overview" });
+    expect(resolve("/nope")).toMatchObject({ redirect: "/ns/_/overview" });
   });
   it("canonicalises a trailing slash and stray query parameters", () => {
     expect(resolve("/ns/x/pods/")).toEqual({ route: { ns: "x", resource: "pods" }, redirect: "/ns/x/pods" });
@@ -106,8 +106,8 @@ describe("createRouter", () => {
   it("replaces / on start, pushes on navigate, follows popstate", () => {
     const { h, calls } = fakeHistory();
     const r = createRouter(h, "/");
-    expect(calls).toEqual(["replace /ns/default/pods"]);
-    expect(r.route()).toEqual({ ns: "default", resource: "pods" });
+    expect(calls).toEqual(["replace /ns/_/overview"]);
+    expect(r.route()).toEqual({ ns: "_", resource: "overview" });
 
     r.navigate({ ns: "team-a", resource: "pods" });
     expect(calls.at(-1)).toBe("push /ns/team-a/pods");
@@ -172,7 +172,7 @@ describe.each(["", "/k9w", "/a/k9w"])("createRouter under base %j", (base) => {
   it("prefixes history URLs and strips incoming paths", () => {
     const fh = fakeHistory();
     const r = createRouter(fh.h, base + "/", "", base);
-    expect(fh.calls).toEqual([`replace ${base}/ns/default/pods`]);
+    expect(fh.calls).toEqual([`replace ${base}/ns/_/overview`]);
     fh.setPop((url, state) => {
       const [p, q] = url.split("?");
       r.sync(p!, q ? "?" + q : "", state);
@@ -210,7 +210,7 @@ describe.each(["", "/k9w", "/a/k9w"])("createRouter under base %j", (base) => {
     r.popTo(0);
     expect(fh.calls.at(-1)).toBe(`push ${base}/ns/d/deployments`);
     r.sync(`${base}/nope`, "", null);
-    expect(fh.calls.at(-1)).toBe(`replace ${base}/ns/default/pods`);
+    expect(fh.calls.at(-1)).toBe(`replace ${base}/ns/_/overview`);
   });
 });
 
@@ -218,11 +218,11 @@ describe("createRouter outside the base", () => {
   it("treats a path outside the base as / (no prefix match without a segment boundary)", () => {
     const fh = fakeHistory();
     const r = createRouter(fh.h, "/a/k9wX/ns/x/pods", "", "/a/k9w");
-    expect(r.route()).toEqual({ ns: "default", resource: "pods" });
-    expect(fh.calls).toEqual(["replace /a/k9w/ns/default/pods"]);
+    expect(r.route()).toEqual({ ns: "_", resource: "overview" });
+    expect(fh.calls).toEqual(["replace /a/k9w/ns/_/overview"]);
     const g = fakeHistory();
     createRouter(g.h, "/a/k9w", "", "/a/k9w");
-    expect(g.calls).toEqual(["replace /a/k9w/ns/default/pods"]);
+    expect(g.calls).toEqual(["replace /a/k9w/ns/_/overview"]);
   });
 });
 

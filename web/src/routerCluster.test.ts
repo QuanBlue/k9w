@@ -48,15 +48,20 @@ describe("the /c/<cluster> prefix", () => {
     expect(resolve("/c/default/ns/x/pods")).toEqual({ route: { ns: "x", resource: "pods" }, redirect: "/ns/x/pods" });
   });
 
-  it.each(["/c", "/c/", "/c/prod", "/c/prod/ns/x", "/c/Prod/ns/x/pods", "/c/-a/ns/x/pods", "/c/a_b/ns/x/pods", "/c/" + "a".repeat(41) + "/ns/x/pods", "/c/prod/c/prod/ns/x/pods", "/c/prod/pods"])(
+  it.each(["/c", "/c/", "/c/prod/ns/x", "/c/Prod/ns/x/pods", "/c/-a/ns/x/pods", "/c/a_b/ns/x/pods", "/c/" + "a".repeat(41) + "/ns/x/pods", "/c/prod/c/prod/ns/x/pods", "/c/prod/pods"])(
     "rejects %s",
     (p) => {
       expect(parseRoute(p)).toBeNull();
     },
   );
 
+  it("opens the overview of a cluster named alone", () => {
+    expect(parseRoute("/c/prod")).toEqual({ cluster: "prod", ns: "_", resource: "overview" });
+    expect(resolve("/c/prod/")).toMatchObject({ redirect: "/c/prod/ns/_/overview" });
+  });
+
   it("redirects an invalid prefix to the default route", () => {
-    expect(resolve("/c/BAD/ns/x/pods")).toMatchObject({ redirect: "/ns/default/pods" });
+    expect(resolve("/c/BAD/ns/x/pods")).toMatchObject({ redirect: "/ns/_/overview" });
   });
 
   it("formats the prefix only for a remote cluster, and parses what it formats", () => {

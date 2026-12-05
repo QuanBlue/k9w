@@ -115,6 +115,9 @@ export type Action =
   | "pulseJump"
   | "pulseNext"
   | "pulseNs"
+  | "ovBlock"
+  | "ovNext"
+  | "ovRefresh"
   | "adminSection"
   | "adminFocus"
   | "adminConfirm"
@@ -189,6 +192,7 @@ export type Action =
  * - users: account and group administration (:users, members of k9w:super-admin or k9w cluster admins); u clears sign-in waits; the groups tree keys n m - D v h l
  * - clusters: the Clusters section of the admin console (add, edit, test, delete; Enter opens the cluster)
  * - pulses: the Pulses dashboard (:pulses): 0-9 open a tile, Tab / Shift-Tab and the arrows move, n picks the namespace, Enter opens
+ * - overview: the cluster overview (:overview, the page k9w opens on): 1-4 and Tab / Shift-Tab pick the block, Enter opens, d describes, / filters the block, r reads again
  * - assist: "a" opens the assistant; added by the app to table, describe/YAML and logs views
  *   when the server has the assistant on
  * - ai: inside the assistant (panel or :ai view); its keys are handled by the assistant itself,
@@ -239,6 +243,7 @@ export type KeyCtx =
   | "users"
   | "clusters"
   | "pulses"
+  | "overview"
   | "assist"
   | "ai"
   | "admin"
@@ -388,6 +393,14 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["l", "ArrowRight"], action: "right", help: "Tile to the right", ctx: "pulses", group: "navigation" },
   { keys: ["Enter"], action: "select", help: "Open the tile's resource", ctx: "pulses", group: "resource", hint: true },
   { keys: ["Escape"], action: "escape", help: "Back", ctx: "pulses", group: "general", hint: true },
+  // cluster overview (:overview, the landing page); j k g G and the page keys come from the nav context
+  { keys: digits(1, 4), action: "ovBlock", help: "Block 1 Needs attention, 2 Namespaces, 3 Cluster & nodes, 4 Events & changes", ctx: "overview", group: "navigation" },
+  { keys: ["Tab"], action: "ovNext", help: "Next block (Shift-Tab: previous)", ctx: "overview", group: "navigation", hint: true },
+  { keys: ["Enter"], action: "select", help: "Open: the object in its list, a namespace's pods, the nodes", ctx: "overview", group: "resource", hint: true },
+  { keys: ["d"], action: "describe", help: "Describe the object of the row", ctx: "overview", group: "resource", hint: true },
+  { keys: ["/"], action: "filter", help: "Filter the block (regex; ! inverts)", ctx: "overview", group: "general", hint: true },
+  { keys: ["r"], action: "ovRefresh", help: "Read the overview again", ctx: "overview", group: "general" },
+  { keys: ["Escape"], action: "escape", help: "Clear the block's filter / back", ctx: "overview", group: "general" },
   // admin console, Clusters section (Enter opens the cluster: the "select" action)
   { keys: ["a"], action: "clusterAdd", help: "Add cluster", ctx: "clusters", group: "resource", hint: true },
   { keys: ["e"], action: "clusterEdit", help: "Edit cluster", ctx: "clusters", group: "resource", hint: true },

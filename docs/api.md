@@ -2107,3 +2107,60 @@ Members of `k9w:super-admin` only, on every route (others: `403 cluster_admin_re
 
 `user` is empty for scheduled runs and the CLI, and the admin for `manual`. `name` is the
 object's file name (the prefix is configuration).
+
+## Appendix L. Cluster overview
+
+`GET /api/overview`: the page k9w opens on (`:overview`). A signed-in session; the cluster is
+chosen as for every cluster API (G.1). It is read with the **caller's own identity**
+(impersonation), so the cluster's RBAC decides what it holds. A background call
+(`X-K9w-Background`); the page asks every 10 s while it is visible.
+
+```jsonc
+{
+  "at": "2026-12-04T12:00:00Z",
+  "limited": false,                 // true: counted over the caller's namespaces only (below)
+  "attention": [{"severity":"crit","kind":"Pod","namespace":"shop","name":"web-1",
+                 "reason":"CrashLoopBackOff","message":"container web restarts in a loop (7 restarts)",
+                 "since":"2026-12-04T11:40:00Z"}],
+  "attentionTruncated": false,
+  "namespaces": [{"name":"shop","pods":12,"failing":1,"workloads":3,"cpu":1500,"mem":536870912}],
+  "cluster": {"version":"v1.31.0","nodes":3,"ready":3,"cordoned":1,
+              "cpu":{"used":1500,"alloc":12000},"mem":{"used":4294967296,"alloc":25769803776},
+              "metricsNote":"",              // why CPU and memory are absent (no metrics-server, no access)
+              "health":{"severity":"warn","sections":{"nodes":"info","pods":"warn","api":"ok","events":"warn"},"failingPods":2}},
+  "events": [{"reason":"BackOff","count":3,"occurrences":40,"newest":"2026-12-04T11:59:00Z",
+              "object":{"kind":"Pod","namespace":"shop","name":"web-1"},"message":"Back-off restarting failed container"}],
+  "changes": [{"kind":"Deployment","namespace":"shop","name":"web","what":"scaled to 3","by":"kubectl","at":"2026-12-04T11:50:00Z"}],
+  "notes": ["you may not list jobs in shop: not counted"]
+}
+```
+
+- **Needs attention** (first match wins per pod): `Failed` or `Evicted`; `CrashLoopBackOff`,
+  `ImagePullBackOff`/`ErrImagePull` and `CreateContainerConfigError` (`crit`); `OOMKilled` as the
+  last state within 1 h (`crit`); `Pending` for more than 1 min, with the scheduler's reason
+  (`warn`); 5 restarts or more with the last one within 24 h (`warn`). Deployments, StatefulSets and
+  DaemonSets with fewer ready than desired (`warn`; none ready: `crit`). Nodes NotReady (`crit`) or
+  cordoned (`warn`). PVCs `Pending` for more than 1 min (not those of a `WaitForFirstConsumer`
+  class waiting for a pod). Jobs with the `Failed` condition. Pods being deleted and completed
+  pods are skipped.
+- **Namespaces**: one row per namespace (empty ones included when the namespaces can be listed),
+  failing first. `cpu` (millicores) and `mem` (bytes) only with metrics-server.
+- **Cluster**: absent when the caller may not list the nodes. `health` is the diagnostic of
+  Appendix H in short (from its shared cache); a section the caller may not read says `no_access`.
+- **Events and changes**: Warning events of the last hour grouped by reason; changes of the last
+  hour from the objects' `managedFields` (the scale subresource or a `spec` change; status updates
+  are not changes).
+- **Partial results.** A list that is refused, fails or times out (5 s per read) leaves its part
+  out and adds a line to `notes`; a list cut by the caps adds one too. The answer is still `200`.
+- **Namespace-limited accounts** (no role on all namespaces, not dev mode): the report is read
+  namespace by namespace over the namespaces of their roles (at most 25, protected ones left out),
+  never with a cluster-wide list, so nothing of another namespace is counted or named, whatever the
+  cluster would let them list. Nodes and storage classes are still asked for (cluster-scoped); the
+  health line then covers only the nodes and the API server.
+- **Cost.** Per scope (the whole cluster, or each namespace): pods (500 x 8 pages), Deployments,
+  StatefulSets, DaemonSets, PVCs and Jobs (500 x 4 each), Warning events (500 x 4) and pod metrics;
+  once: nodes (200 x 5), node metrics, storage classes and, for the whole cluster, the namespaces
+  (500 x 2). At most 6 reads at a time. One report per identity, cluster and scope is **shared for
+  8 s** between all callers and tabs (at most 8 computations at once, 512 reports kept).
+- Errors: `405` for another method, `401` without a session, `504 timeout` when the shared report
+  could not be computed in time.

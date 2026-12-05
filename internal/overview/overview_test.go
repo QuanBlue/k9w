@@ -1,0 +1,344 @@
+package overview
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/QuanBlue/k9w/internal/kube"
+)
+
+var now = time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+
+func ts(d time.Duration) string { return now.Add(-d).Format(time.RFC3339) }
+
+func pod(t *testing.T, js string) podJSON {
+	t.Helper()
+	var p podJSON
+	if err := json.Unmarshal([]byte(js), &p); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestClassifyPod(t *testing.T) {
+	old := ts(time.Hour)
+	cases := []struct {
+		name, js, reason, sev string
+	}{
+		{"crash loop", `{"metadata":{"name":"a","namespace":"n","creationTimestamp":"` + old + `"},"status":{"phase":"Running","containerStatuses":[{"name":"c","restartCount":7,"state":{"waiting":{"reason":"CrashLoopBackOff"}},"lastState":{"terminated":{"reason":"Error","finishedAt":"` + ts(time.Minute) + `"}}}]}}`, ReasonCrashLoop, SevCrit},
+		{"image pull", `{"metadata":{"name":"a","namespace":"n","creationTimestamp":"` + old + `"},"status":{"phase":"Pending","containerStatuses":[{"name":"c","image":"nope:1","state":{"waiting":{"reason":"ErrImagePull"}}}]}}`, ReasonImagePull, SevCrit},
+		{"oom in the last state", `{"metadata":{"name":"a","namespace":"n","creationTimestamp":"` + old + `"},"status":{"phase":"Running","containerStatuses":[{"name":"c","restartCount":1,"state":{"running":{}},"lastState":{"terminated":{"reason":"OOMKilled","finishedAt":"` + ts(10*time.Minute) + `"}}}]}}`, ReasonOOM, SevCrit},
+		{"pending with its age", `{"metadata":{"name":"a","namespace":"n","creationTimestamp":"` + ts(5*time.Minute) + `"},"status":{"phase":"Pending","conditions":[{"type":"PodScheduled","status":"False","reason":"Unschedulable","message":"0/1 nodes are available"}]}}`, ReasonPending, SevWarn},
+		{"high restarts", `{"metadata":{"name":"a","namespace":"n","creationTimestamp":"` + old + `"},"status":{"phase":"Running","containerStatuses":[{"name":"c","restartCount":6,"state":{"running":{}},"lastState":{"terminated":{"reason":"Error","finishedAt":"` + ts(2*time.Hour) + `"}}}]}}`, ReasonRestarts, SevWarn},
+		{"evicted", `{"metadata":{"name":"a","namespace":"n","creationTimestamp":"` + old + `"},"status":{"phase":"Failed","reason":"Evicted","message":"low on memory"}}`, ReasonEvicted, SevWarn},
+		{"config error", `{"metadata":{"name":"a","namespace":"n","creationTimestamp":"` + old + `"},"status":{"phase":"Pending","containerStatuses":[{"name":"c","state":{"waiting":{"reason":"CreateContainerConfigError","message":"secret \"x\" not found"}}}]}}`, ReasonConfig, SevCrit},
+	}
+	for _, c := range cases {
+		it := classifyPod(pod(t, c.js), now)
+		if it == nil || it.Reason != c.reason || it.Severity != c.sev || it.Kind != "Pod" || it.Namespace != "n" || it.Since.IsZero() {
+			t.Errorf("%s: %+v", c.name, it)
+		}
+	}
+	quiet := []struct{ name, js string }{
+		{"succeeded", `{"metadata":{"name":"a","creationTimestamp":"` + old + `"},"status":{"phase":"Succeeded"}}`},
+		{"pending a few seconds", `{"metadata":{"name":"a","creationTimestamp":"` + ts(20*time.Second) + `"},"status":{"phase":"Pending"}}`},
+		{"being deleted", `{"metadata":{"name":"a","creationTimestamp":"` + old + `","deletionTimestamp":"` + ts(0) + `"},"status":{"phase":"Running","containerStatuses":[{"name":"c","state":{"waiting":{"reason":"CrashLoopBackOff"}}}]}}`},
+		{"old restarts", `{"metadata":{"name":"a","creationTimestamp":"` + ts(72*time.Hour) + `"},"status":{"phase":"Running","containerStatuses":[{"name":"c","restartCount":9,"state":{"running":{}},"lastState":{"terminated":{"reason":"Error","finishedAt":"` + ts(48*time.Hour) + `"}}}]}}`},
+		{"old oom, few restarts", `{"metadata":{"name":"a","creationTimestamp":"` + ts(72*time.Hour) + `"},"status":{"phase":"Running","containerStatuses":[{"name":"c","restartCount":1,"state":{"running":{}},"lastState":{"terminated":{"reason":"OOMKilled","finishedAt":"` + ts(3*time.Hour) + `"}}}]}}`},
+		{"one restart", `{"metadata":{"name":"a","creationTimestamp":"` + old + `"},"status":{"phase":"Running","containerStatuses":[{"name":"c","restartCount":1,"state":{"running":{}},"lastState":{"terminated":{"reason":"Error","finishedAt":"` + ts(time.Minute) + `"}}}]}}`},
+	}
+	for _, c := range quiet {
+		if it := classifyPod(pod(t, c.js), now); it != nil {
+			t.Errorf("%s: %+v", c.name, it)
+		}
+	}
+}
+
+func workload(t *testing.T, kind, js string) workloadJSON {
+	t.Helper()
+	var w workloadJSON
+	if err := json.Unmarshal([]byte(js), &w); err != nil {
+		t.Fatal(err)
+	}
+	w.Kind = kind
+	return w
+}
+
+func TestClassifyWorkloadAndChanges(t *testing.T) {
+	short := workload(t, "Deployment", `{"metadata":{"name":"web","namespace":"n","creationTimestamp":"`+ts(48*time.Hour)+`"},"spec":{"replicas":3},"status":{"readyReplicas":1,"conditions":[{"type":"Available","status":"False","lastTransitionTime":"`+ts(4*time.Minute)+`"}]}}`)
+	if it := classifyWorkload(short, now); it == nil || it.Severity != SevWarn || it.Message != "1 of 3 ready" || !it.Since.Equal(now.Add(-4*time.Minute)) {
+		t.Errorf("%+v", it)
+	}
+	none := workload(t, "StatefulSet", `{"metadata":{"name":"db","namespace":"n"},"spec":{"replicas":2},"status":{}}`)
+	if it := classifyWorkload(none, now); it == nil || it.Severity != SevCrit {
+		t.Errorf("%+v", it)
+	}
+	ds := workload(t, "DaemonSet", `{"metadata":{"name":"agent","namespace":"n"},"status":{"desiredNumberScheduled":3,"numberReady":2}}`)
+	if it := classifyWorkload(ds, now); it == nil || !strings.Contains(it.Message, "2 of 3") {
+		t.Errorf("%+v", it)
+	}
+	for _, w := range []workloadJSON{
+		workload(t, "Deployment", `{"metadata":{"name":"ok"},"spec":{"replicas":2},"status":{"readyReplicas":2}}`),
+		workload(t, "Deployment", `{"metadata":{"name":"zero"},"spec":{"replicas":0},"status":{}}`),
+		workload(t, "DaemonSet", `{"metadata":{"name":"nowhere"},"status":{"desiredNumberScheduled":0}}`),
+	} {
+		if it := classifyWorkload(w, now); it != nil {
+			t.Errorf("%s: %+v", w.Metadata.Name, it)
+		}
+	}
+
+	mf := func(manager, sub string, d time.Duration, spec bool) string {
+		fields := `{"f:metadata":{}}`
+		if spec {
+			fields = `{"f:spec":{"f:replicas":{}}}`
+		}
+		return fmt.Sprintf(`{"manager":%q,"operation":"Update","subresource":%q,"time":%q,"fieldsV1":%s}`, manager, sub, ts(d), fields)
+	}
+	ws := []workloadJSON{
+		workload(t, "Deployment", `{"metadata":{"name":"scaled","namespace":"n","creationTimestamp":"`+ts(48*time.Hour)+`","managedFields":[`+mf("kubectl", "scale", 5*time.Minute, true)+`,`+mf("kube-controller-manager", "status", time.Minute, false)+`]},"spec":{"replicas":4}}`),
+		workload(t, "Deployment", `{"metadata":{"name":"rolled","namespace":"n","creationTimestamp":"`+ts(48*time.Hour)+`","annotations":{"deployment.kubernetes.io/revision":"7"},"managedFields":[`+mf("helm", "", 20*time.Minute, true)+`]}}`),
+		workload(t, "StatefulSet", `{"metadata":{"name":"restarted","namespace":"n","creationTimestamp":"`+ts(48*time.Hour)+`","managedFields":[`+mf("kubectl-rollout", "", 2*time.Minute, true)+`]}}`),
+		workload(t, "Deployment", `{"metadata":{"name":"new","namespace":"n","creationTimestamp":"`+ts(30*time.Minute)+`","managedFields":[`+mf("kubectl-client-side-apply", "", 30*time.Minute, true)+`]}}`),
+		workload(t, "Deployment", `{"metadata":{"name":"old","namespace":"n","creationTimestamp":"`+ts(48*time.Hour)+`","managedFields":[`+mf("helm", "", 3*time.Hour, true)+`]}}`),
+		workload(t, "Deployment", `{"metadata":{"name":"meta-only","namespace":"n","creationTimestamp":"`+ts(48*time.Hour)+`","managedFields":[`+mf("kube-controller-manager", "", time.Minute, false)+`]}}`),
+	}
+	got := changes(ws, now)
+	var lines []string
+	for _, c := range got {
+		lines = append(lines, c.Name+": "+c.What+" by "+c.By)
+	}
+	want := []string{"restarted: restarted or rolled back by kubectl-rollout", "scaled: scaled to 4 by kubectl", "rolled: rolled out revision 7 by helm", "new: created by kubectl-client-side-apply"}
+	if strings.Join(lines, "\n") != strings.Join(want, "\n") {
+		t.Errorf("got\n%s\nwant\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestClassifyClaimsJobsNodes(t *testing.T) {
+	var p pvcJSON
+	_ = json.Unmarshal([]byte(`{"metadata":{"name":"data","namespace":"n","creationTimestamp":"`+ts(10*time.Minute)+`"},"spec":{"storageClassName":"standard"},"status":{"phase":"Pending"}}`), &p)
+	if it := classifyPVC(p, now, map[string]bool{}); it == nil || it.Kind != "PersistentVolumeClaim" {
+		t.Errorf("%+v", it)
+	}
+	// Binding on first use and no pod yet: waiting as it should.
+	if it := classifyPVC(p, now, map[string]bool{"standard": true}); it != nil {
+		t.Errorf("%+v", it)
+	}
+	p.Metadata.Annotations = map[string]string{"volume.kubernetes.io/selected-node": "n1"}
+	if it := classifyPVC(p, now, map[string]bool{"standard": true}); it == nil {
+		t.Error("a claim a pod waits for is a problem")
+	}
+	var j jobJSON
+	_ = json.Unmarshal([]byte(`{"metadata":{"name":"backup","namespace":"n"},"status":{"conditions":[{"type":"Failed","status":"True","reason":"BackoffLimitExceeded","lastTransitionTime":"`+ts(time.Hour)+`"}]}}`), &j)
+	if it := classifyJob(j); it == nil || !strings.Contains(it.Message, "BackoffLimitExceeded") {
+		t.Errorf("%+v", it)
+	}
+	var n nodeJSON
+	_ = json.Unmarshal([]byte(`{"metadata":{"name":"n1"},"spec":{"unschedulable":true},"status":{"conditions":[{"type":"Ready","status":"False","reason":"KubeletNotReady"}],"allocatable":{"cpu":"2","memory":"4Gi"}}}`), &n)
+	its := classifyNode(n)
+	if len(its) != 2 || its[0].Reason != ReasonNotReady || its[0].Severity != SevCrit || its[1].Reason != ReasonCordoned {
+		t.Errorf("%+v", its)
+	}
+	cl := summariseNodes([]nodeJSON{n}, map[string]kube.Usage{"n1": {CPU: 500, Mem: 1 << 30}}, nil)
+	if cl.Nodes != 1 || cl.Ready != 0 || cl.Cordoned != 1 || cl.CPU == nil || cl.CPU.Used != 500 || cl.CPU.Alloc != 2000 || cl.Mem.Alloc != 4<<30 {
+		t.Errorf("%+v", cl)
+	}
+	if cl := summariseNodes([]nodeJSON{n}, nil, &kube.StatusError{Code: 404}); cl.CPU != nil || cl.MetricsNote != "metrics-server is not installed" {
+		t.Errorf("%+v", cl)
+	}
+}
+
+func TestGroupEvents(t *testing.T) {
+	ev := func(reason, name string, d time.Duration, count int) eventJSON {
+		var e eventJSON
+		_ = json.Unmarshal([]byte(fmt.Sprintf(`{"metadata":{"namespace":"n"},"type":"Warning","reason":%q,"message":"m %s","count":%d,"lastTimestamp":%q,"involvedObject":{"kind":"Pod","name":%q}}`, reason, name, count, ts(d), name)), &e)
+		return e
+	}
+	got := groupEvents([]eventJSON{ev("BackOff", "a", 10*time.Minute, 3), ev("BackOff", "b", time.Minute, 5), ev("FailedMount", "c", 2*time.Minute, 1), ev("Old", "d", 2*time.Hour, 50)}, now)
+	if len(got) != 2 || got[0].Reason != "BackOff" || got[0].Count != 2 || got[0].Occurrences != 8 || got[0].Object.Name != "b" || got[0].Object.Namespace != "n" || got[1].Reason != "FailedMount" {
+		t.Errorf("%+v", got)
+	}
+}
+
+// ---- Compute ----
+
+// fakeReader answers lists from objects by GVR and namespace; denied GVRs answer 403.
+type fakeReader struct {
+	mu      sync.Mutex
+	objs    map[string][]string // resource -> raw items (with their namespace)
+	denied  map[string]bool     // resource -> 403
+	calls   []string            // "resource ns"
+	podUse  map[string]kube.Usage
+	nodeUse map[string]kube.Usage
+}
+
+func (f *fakeReader) ListPage(_ context.Context, gvr kube.GVR, ns string, _ kube.Selectors, _ int, _ string) (*kube.RawList, error) {
+	f.mu.Lock()
+	f.calls = append(f.calls, gvr.Resource+" "+ns)
+	f.mu.Unlock()
+	if f.denied[gvr.Resource] {
+		return nil, &kube.StatusError{Code: http.StatusForbidden, Reason: "Forbidden"}
+	}
+	out := &kube.RawList{}
+	for _, raw := range f.objs[gvr.Resource] {
+		var m struct {
+			Metadata struct {
+				Namespace string `json:"namespace"`
+			} `json:"metadata"`
+		}
+		_ = json.Unmarshal([]byte(raw), &m)
+		if ns == "" || m.Metadata.Namespace == ns {
+			out.Items = append(out.Items, json.RawMessage(raw))
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeReader) NodeMetrics(context.Context, kube.Selectors) (map[string]kube.Usage, error) {
+	if f.nodeUse == nil {
+		return nil, &kube.StatusError{Code: http.StatusServiceUnavailable}
+	}
+	return f.nodeUse, nil
+}
+
+func (f *fakeReader) PodMetrics(_ context.Context, ns string, _ kube.Selectors) (map[string]kube.Usage, error) {
+	out := map[string]kube.Usage{}
+	for k, v := range f.podUse {
+		if ns == "" || strings.HasPrefix(k, ns+"/") {
+			out[k] = v
+		}
+	}
+	return out, nil
+}
+
+func fixture() *fakeReader {
+	crash := func(ns, name string) string {
+		return `{"metadata":{"name":"` + name + `","namespace":"` + ns + `","creationTimestamp":"` + ts(time.Hour) + `"},"status":{"phase":"Running","containerStatuses":[{"name":"c","restartCount":9,"state":{"waiting":{"reason":"CrashLoopBackOff"}}}]}}`
+	}
+	ok := func(ns, name string) string {
+		return `{"metadata":{"name":"` + name + `","namespace":"` + ns + `","creationTimestamp":"` + ts(time.Hour) + `"},"status":{"phase":"Running"}}`
+	}
+	return &fakeReader{
+		objs: map[string][]string{
+			"pods":        {crash("team-a", "a-crashy"), ok("team-a", "a-web"), crash("team-b", "b-secret-crashy"), ok("vault", "vault-0"), crash("vault", "vault-1")},
+			"deployments": {`{"metadata":{"name":"a-web","namespace":"team-a"},"spec":{"replicas":1},"status":{"readyReplicas":1}}`, `{"metadata":{"name":"b-api","namespace":"team-b"},"spec":{"replicas":2},"status":{"readyReplicas":0}}`},
+			"events":      {`{"metadata":{"namespace":"team-b"},"type":"Warning","reason":"BackOff","message":"b secret","lastTimestamp":"` + ts(time.Minute) + `","involvedObject":{"kind":"Pod","name":"b-secret-crashy"}}`, `{"metadata":{"namespace":"team-a"},"type":"Warning","reason":"BackOff","message":"a","lastTimestamp":"` + ts(2*time.Minute) + `","involvedObject":{"kind":"Pod","name":"a-crashy"}}`},
+			"namespaces":  {`{"metadata":{"name":"team-a"}}`, `{"metadata":{"name":"team-b"}}`, `{"metadata":{"name":"empty"}}`, `{"metadata":{"name":"vault"}}`},
+			"nodes":       {`{"metadata":{"name":"n1"},"status":{"conditions":[{"type":"Ready","status":"True"}],"allocatable":{"cpu":"4","memory":"8Gi"}}}`},
+		},
+		denied:  map[string]bool{},
+		podUse:  map[string]kube.Usage{"team-a/a-web": {CPU: 100, Mem: 1 << 20}, "team-b/b-api": {CPU: 900, Mem: 1 << 30}},
+		nodeUse: map[string]kube.Usage{"n1": {CPU: 1000, Mem: 2 << 30}},
+	}
+}
+
+func TestComputeWholeCluster(t *testing.T) {
+	f := fixture()
+	// A pod that restarted often but runs now: listed, but not a failing pod of its namespace.
+	f.objs["pods"] = append(f.objs["pods"], `{"metadata":{"name":"a-flappy","namespace":"team-a","creationTimestamp":"`+ts(48*time.Hour)+`"},"status":{"phase":"Running","containerStatuses":[{"name":"c","restartCount":6,"ready":true,"state":{"running":{}},"lastState":{"terminated":{"reason":"Error","finishedAt":"`+ts(2*time.Hour)+`"}}}]}}`)
+	hide := func(ns string) bool { return ns == "vault" }
+	rep := Compute(context.Background(), f, Options{Hide: hide, Now: func() time.Time { return now }})
+	b, _ := json.Marshal(rep)
+	if strings.Contains(string(b), "vault") {
+		t.Errorf("a hidden namespace leaked: %s", b)
+	}
+	if rep.Limited || len(rep.Attention) != 4 { // two crash loops, b-api with none ready, a-flappy's restarts
+		t.Errorf("%+v", rep.Attention)
+	}
+	names := map[string]NSRow{}
+	for _, r := range rep.Namespaces {
+		names[r.Name] = r
+	}
+	// A crash loop caught while it runs: restarted minutes ago, it counts as failing.
+	f2 := fixture()
+	f2.objs["pods"] = []string{`{"metadata":{"name":"a-loop","namespace":"team-a","creationTimestamp":"` + ts(48*time.Hour) + `"},"status":{"phase":"Running","containerStatuses":[{"name":"c","restartCount":6,"state":{"running":{}},"lastState":{"terminated":{"reason":"Error","finishedAt":"` + ts(3*time.Minute) + `"}}}]}}`}
+	if r := Compute(context.Background(), f2, Options{Now: func() time.Time { return now }}); r.Namespaces[0].Name != "team-a" || r.Namespaces[0].Failing != 1 {
+		t.Errorf("recent restart: %+v", r.Namespaces)
+	}
+	if len(names) != 3 || names["empty"].Pods != 0 || names["team-a"].Pods != 3 || names["team-a"].Failing != 1 || names["team-b"].Workloads != 1 || *names["team-b"].CPU != 900 || *names["empty"].CPU != 0 {
+		t.Errorf("%+v", rep.Namespaces)
+	}
+	// The failing namespaces first.
+	if rep.Namespaces[2].Name != "empty" {
+		t.Errorf("%+v", rep.Namespaces)
+	}
+	if rep.Cluster == nil || rep.Cluster.Nodes != 1 || rep.Cluster.Ready != 1 || rep.Cluster.CPU.Used != 1000 || rep.Cluster.CPU.Alloc != 4000 {
+		t.Errorf("%+v", rep.Cluster)
+	}
+	if len(rep.Events) != 1 || rep.Events[0].Count != 2 || rep.Events[0].Object.Name != "b-secret-crashy" {
+		t.Errorf("%+v", rep.Events)
+	}
+	if len(rep.Notes) != 0 {
+		t.Errorf("%v", rep.Notes)
+	}
+	// One list per kind for the whole cluster.
+	for _, c := range f.calls {
+		if !strings.HasSuffix(c, " ") {
+			t.Errorf("a namespaced read for the whole cluster: %q", c)
+		}
+	}
+}
+
+// A namespace-scoped identity is read in its namespaces only: no list of the
+// whole cluster, and nothing of another namespace in the report, even when the
+// cluster would let it list more.
+func TestComputeNamespaceLimited(t *testing.T) {
+	f := fixture()
+	rep := Compute(context.Background(), f, Options{Namespaces: []string{"team-a"}, Now: func() time.Time { return now }})
+	b, _ := json.Marshal(rep)
+	for _, leak := range []string{"team-b", "b-secret", "b-api", "vault", "empty"} {
+		if strings.Contains(string(b), leak) {
+			t.Errorf("%s leaked: %s", leak, b)
+		}
+	}
+	if !rep.Limited || len(rep.Namespaces) != 1 || rep.Namespaces[0].Pods != 2 || rep.Namespaces[0].Failing != 1 || *rep.Namespaces[0].CPU != 100 {
+		t.Errorf("%+v", rep.Namespaces)
+	}
+	if len(rep.Attention) != 1 || rep.Attention[0].Name != "a-crashy" {
+		t.Errorf("%+v", rep.Attention)
+	}
+	for _, c := range f.calls {
+		res, ns, _ := strings.Cut(c, " ")
+		clusterScoped := res == "nodes" || res == "storageclasses"
+		if res == "namespaces" || (!clusterScoped && ns != "team-a") {
+			t.Errorf("read %q", c)
+		}
+	}
+	// Nodes the cluster lets it read: shown; refused: the block is left out, without a note.
+	if rep.Cluster == nil {
+		t.Error("readable nodes are shown")
+	}
+	f.denied["nodes"] = true
+	rep = Compute(context.Background(), f, Options{Namespaces: []string{"team-a"}, Now: func() time.Time { return now }})
+	if rep.Cluster != nil || len(rep.Notes) != 0 {
+		t.Errorf("%+v %v", rep.Cluster, rep.Notes)
+	}
+}
+
+// A list the identity may not read leaves its part out, with a note; the rest is there.
+func TestComputeForbiddenPartial(t *testing.T) {
+	f := fixture()
+	f.denied["deployments"], f.denied["jobs"] = true, true
+	rep := Compute(context.Background(), f, Options{Namespaces: []string{"team-a", "team-b"}, Now: func() time.Time { return now }})
+	want := []string{"you may not list deployments in team-a, team-b: not counted", "you may not list jobs in team-a, team-b: not counted"}
+	if strings.Join(rep.Notes, "|") != strings.Join(want, "|") {
+		t.Errorf("%q", rep.Notes)
+	}
+	if len(rep.Attention) != 2 || len(rep.Namespaces) != 2 {
+		t.Errorf("%+v", rep)
+	}
+	// Too many namespaces: the first ones, and a note.
+	var many []string
+	for i := 0; i < MaxNamespaces+3; i++ {
+		many = append(many, fmt.Sprintf("ns-%02d", i))
+	}
+	rep = Compute(context.Background(), &fakeReader{objs: map[string][]string{}, denied: map[string]bool{}}, Options{Namespaces: many, Now: func() time.Time { return now }})
+	if len(rep.Namespaces) != MaxNamespaces || !strings.Contains(strings.Join(rep.Notes, "|"), fmt.Sprintf("first %d of your %d", MaxNamespaces, MaxNamespaces+3)) {
+		t.Errorf("%d %v", len(rep.Namespaces), rep.Notes)
+	}
+}

@@ -7,7 +7,7 @@ import type { ForwardTarget } from "../components/PortForwardDialog";
 import { ConfirmDialog, ScaleDialog } from "../components/Dialogs";
 import { isBindingRes, RBAC_GROUP, roleRefTarget } from "../rbac";
 import { isBulkAction, SINGLE_ONLY, type BulkAction, type BulkRow } from "../bulk";
-import { PROPAGATION_TEXT, PropagationField } from "../components/Propagation";
+import { PropagationField } from "../components/Propagation";
 import { buildContainerRows, CONTAINER_COLS, type PodLike } from "../containers";
 import { aggregatesLogs, enterAction, podQueryFor, type PodQuery } from "../drill";
 import { favourites } from "../favs";
@@ -799,7 +799,7 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
               danger
               confirmLabel="Delete"
               typeName={d.row.name}
-              message={<p>Delete {rowText(d.row)}? {PROPAGATION_TEXT[propagation()]}</p>}
+              message={<p>Delete {rowText(d.row)}?</p>}
               extra={<PropagationField value={propagation()} onChange={setPropagation} />}
               onCancel={closeDlg}
               onConfirm={() => {

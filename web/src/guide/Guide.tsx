@@ -3,8 +3,11 @@
 
 import { createContext, createEffect, createMemo, createSignal, For, Match, onCleanup, onMount, Show, Switch, useContext, type JSX } from "solid-js";
 import { DialogBox } from "../components/MenuBox";
-import { GUIDE, inline, placeOf, type Block, type Section } from "./content";
+import { DEFAULT_CLUSTER } from "../cluster";
+import { featuresFor, type Me } from "../api";
+import { GUIDE, inline, placeOf, type Block, type Row, type Section } from "./content";
 import { sectionFor, type GuideFrom } from "./from";
+import { guideFor, hiddenNote, nearest, readerOf } from "./need";
 import { find, ranges, units } from "./search";
 import { parts } from "./style";
 
@@ -120,7 +123,7 @@ function BlockView(props: { block: Block; id: string }): JSX.Element {
   const line = useLine();
   const b = props.block;
   const ui = () => UI;
-  const table = (rows: [string, string][], keys: boolean) => (
+  const table = (rows: Row[], keys: boolean) => (
     <table class={`guide-keys${keys ? "" : " guide-names"}`}>
       <Show when={keys}>
         <thead>
@@ -215,6 +218,8 @@ export interface GuideProps {
   onHelp: () => void;
   /** The view whose key help led here: open its section. */
   from?: GuideFrom;
+  /** The reader: the guide shows only what this account can do (need.ts); all of it when absent. */
+  me?: Me;
 }
 
 export function Guide(props: GuideProps): JSX.Element {
@@ -236,7 +241,11 @@ export function Guide(props: GuideProps): JSX.Element {
   /** Where links were followed from, for Backspace. */
   const back: { sec: number; top: number }[] = [];
 
-  const sections = () => GUIDE;
+  // What this reader can do, read when the guide opens: it does not follow a cluster switch.
+  const reader = readerOf(props.me, undefined, props.me && (featuresFor(props.me.clusterId ?? DEFAULT_CLUSTER) ?? props.me.features));
+  const view = guideFor(GUIDE, reader);
+  const note = hiddenNote(view, reader);
+  const sections = () => view.secs;
   const ui = () => UI;
   const cur = () => sections()[at()]!;
   const allUnits = createMemo(() => units(sections()));
@@ -457,7 +466,7 @@ export function Guide(props: GuideProps): JSX.Element {
     document.addEventListener("keydown", onKey, true);
     queueMicrotask(() => {
       body.focus({ preventScroll: true }); // after the prompt hands focus back
-      const to = props.from && placeOf(sections(), sectionFor(props.from));
+      const to = props.from && placeOf(sections(), nearest(GUIDE, sections(), sectionFor(props.from)));
       if (to) showAt(to.sec, to.sub);
       else measure();
     });
@@ -612,6 +621,9 @@ export function Guide(props: GuideProps): JSX.Element {
                     )}
                   </For>
                 </ul>
+                <Show when={note}>
+                  <p class="guide-hidden">{note}</p>
+                </Show>
               </div>
               <p class="side-hint">{ui().side}</p>
             </nav>

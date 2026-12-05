@@ -208,15 +208,17 @@ test("user guide contents: only the current section is expanded; jump, links and
   const crumb = guide.locator(".guide-crumb");
   await command(page, "guide");
   await expect(heading).toHaveText("1. Getting started");
-  await expect(children).toHaveText([/Common tasks/, /Signing in/, /Passkeys, sessions and lockout/]);
+  // Dev mode has no sign-in, and this server no shell nor port forwarding: those subsections are left out.
+  await expect(children).toHaveText([/Common tasks/]);
   await page.keyboard.press("5");
-  await expect(children).toHaveText([/Logs/, /Shell/, /Port forwarding/]);
+  await expect(children).toHaveText([/Logs/]);
+  await expect(guide.locator(".guide-hidden")).toHaveText(/hidden: .*off on this server/);
   await expect(guide.locator('.guide-toc-item[aria-expanded="true"]')).toHaveText(/Logs and shell/);
   // The contents never scroll sideways: long titles wrap.
   expect(await guide.locator(".guide-toc-scroll").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
-  await children.filter({ hasText: "Port forwarding" }).click();
+  await children.filter({ hasText: "Logs" }).click();
   await expect(crumb).toContainText("5 Logs and shell");
-  await expect(crumb).toContainText("5.3 Port forwarding");
+  await expect(crumb).toContainText("5.1 Logs");
   // f focuses a link in view, Enter follows it, Backspace comes back.
   await page.keyboard.press("1");
   await expect(heading).toHaveText("1. Getting started");
@@ -241,7 +243,7 @@ test("user guide contents: only the current section is expanded; jump, links and
   await expect(guide.locator(".guide-toc")).toBeVisible();
   await guide.locator(".guide-toc-item", { hasText: "Themes" }).click();
   await expect(guide.locator(".guide-toc")).toBeHidden();
-  await expect(heading).toHaveText("8. Themes");
+  await expect(heading).toHaveText("7. Themes"); // numbered as shown: no admin console in dev mode
   await page.setViewportSize(size);
   await page.keyboard.press("Escape");
 });
@@ -256,12 +258,12 @@ test("user guide search: /, Enter, n and N, marks, Esc clears first", async () =
   await expect(guide).toBeVisible();
   await page.keyboard.press("/");
   await expect(input).toBeFocused();
-  await page.keyboard.type("drain");
+  await page.keyboard.type("logs");
   await expect(count).toHaveText(/^0\/\d+$/);
   await page.keyboard.press("Enter");
   await expect(count).toHaveText(/^1\/\d+$/);
   await expect(guide.locator('[data-hit="current"]')).toBeInViewport();
-  await expect(guide.locator(".guide-mark").first()).toHaveText(/drain/i);
+  await expect(guide.locator(".guide-mark").first()).toHaveText(/logs/i);
   await page.keyboard.press("n");
   await expect(count).toHaveText(/^2\/\d+$/);
   await page.keyboard.press("N");

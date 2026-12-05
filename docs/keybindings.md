@@ -6,6 +6,8 @@ Inside the app, `?` opens a help overlay generated from the same key table the c
 
 `:guide` (or `g` in the help overlay, which opens it at the section of the view you are in) opens the user guide: a task-oriented manual in English (`web/src/guide/en.ts`). It has nine sections; the contents on the left show the subsections of the current one, and a line at the top says where you are and how far you have read. On a narrow screen the contents are behind `Tab` or the `☰` button. The guide is a separate chunk loaded on first use; the first visit points at it once in the status line (`k9w.guide.seen`).
 
+The guide shows only what the reader can do. Sections, paragraphs and single key rows that need a higher role, or a feature the server has off (writes, shell, port forwarding, Secret reveal, the assistant, passkeys at this address, sign-in in dev mode), are left out of the contents, the text and the search. A dim line under the contents then says that some parts are hidden, naming the reader's role or "off on this server". The role is the highest the account has anywhere, on any cluster or namespace, so the guide does not change on a cluster switch: viewer, editor, admin, k9w cluster admin (who sees the four admin sections of that role), `k9w:super-admin`. Dev mode counts as the server kubeconfig's role (usually admin), with no sign-in and no admin console. The sections are numbered in the order shown, so `1`-`9` always match the contents. A link to a hidden section is shown as its title, without a link, and `g` from the key help of a view whose section is hidden opens the nearest shown one. This is help text, not a security boundary: the server checks every request.
+
 | Key | In the guide |
 |---|---|
 | `j` `k` `↓` `↑` `g` `G` `Ctrl-f` `Ctrl-b` | Scroll; in the contents, move |
@@ -215,7 +217,7 @@ The XRay is read-only and is read again every few seconds. It is read with your 
 
 ### Namespace shortcuts
 
-`0` shows all namespaces. `1` is `default`. `2` to `9` are the namespaces you visited most recently in this browser, newest first. The header shows the current assignment. Only namespace names are stored, in the browser's local storage. The shortcuts exist only on top-level lists of namespaced resources, not in drill-down lists or the containers list.
+`0` shows all namespaces. `1` is `default`. `2` to `9` are the namespaces you visited most recently on the current cluster in this browser, newest first (each cluster keeps its own). The header shows the current assignment. Only namespace names are stored, in the browser's local storage. The shortcuts exist only on top-level lists of namespaced resources, not in drill-down lists or the containers list.
 
 ## Describe and YAML
 

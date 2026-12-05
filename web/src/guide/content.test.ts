@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { flatten, GUIDE, inline, placeOf, type Block } from "./content";
 
-const texts = (b: Block): string[] => Object.values(b).flat(2) as string[];
+/** The texts of a block, without its tags. */
+const texts = (b: Block): string[] => {
+  if ("keys" in b) return b.keys.flatMap((r) => [r[0], r[1]]);
+  if ("table" in b) return b.table.flatMap((r) => [r[0], r[1]]);
+  return Object.entries(b).flatMap(([k, v]) => (k === "need" ? [] : [v].flat()));
+};
 const all = () => flatten(GUIDE).flatMap((s) => [s.title, s.summary, ...s.blocks.flatMap(texts)].map((t) => [s.id, t] as const));
 const refs = (t: string) => inline(t).flatMap((p) => (p.ref ? [p.ref] : []));
 

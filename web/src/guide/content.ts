@@ -1,30 +1,42 @@
 // The in-app user guide (":guide"), in English (en.ts). Plain data, so that tests can check it.
 // In a text, `x` renders as a key or command and [[id]] as a link to that section. Keep it in
 // step with docs/keybindings.md.
+//
+// Tags: `need` on a Section, a Block or a key/table row (its third element) names what a reader
+// must have to see it (need.ts: a role such as "editor", a feature such as "exec"). Untagged
+// content is for everyone. A list or steps block is tagged as a whole: split it to tag a part.
 
 import { en } from "./en";
+import type { Need } from "./need";
 
-export type Block =
+/** Key or command (or name), what it does; the optional third element tags the row. */
+export type Row = [string, string, Need?];
+
+type Body =
   /** A short paragraph. */
   | { text: string }
-  /** A heading inside a section, such as "How to add a cluster". */
+  /** A heading inside a section, such as "How to add a cluster". It goes when its blocks do. */
   | { h: string }
   /** Numbered how-to steps. */
   | { steps: string[] }
   | { list: string[] }
   /** Key or command, what it does. */
-  | { keys: [string, string][] }
+  | { keys: Row[] }
   /** Name, meaning. */
-  | { table: [string, string][] }
+  | { table: Row[] }
   /** One or two sentences. */
   | { tip: string }
   | { warn: string };
+
+export type Block = Body & { need?: Need };
 
 export interface Section {
   id: string;
   title: string;
   /** One line at the top of the section. */
   summary: string;
+  /** What a reader must have to see the section at all. */
+  need?: Need;
   blocks: Block[];
   /** Subsections: shown under the section in the body and indented in the contents. */
   children?: Section[];

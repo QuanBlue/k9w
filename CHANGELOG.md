@@ -45,11 +45,23 @@ change flags, chart values or the API.
   `k9w:super-admin`. A downgrade to an older release does not know `k9w:super-admin`: restore a
   backup made before the upgrade instead.
 
-### Changed: the user guide is English only
+### Changed: the user guide is English only and shows what you can do
 
 - The in-app guide (`:guide`) no longer has a Vietnamese version: the `L` key, the language
   hint and the saved choice are gone (a stored `k9w.guide.lang` is removed on the next load).
   The assistant still answers in the language you write in.
+- The guide shows only what you can do: sections, paragraphs and key rows that need a higher role
+  than your highest one on any cluster, or a feature the server has off (writes, shell, port
+  forwarding, Secret reveal, the assistant, passkeys, sign-in in dev mode), are left out of the
+  contents, the text and the search, with one dim line under the contents saying why. A viewer
+  no longer sees `ctrl-d` or `s` (scale) in Lists; a k9w cluster admin sees its four admin
+  sections and not the super-admin keys. Sections are numbered as shown; a link to a hidden
+  section is plain text. `/api/me` has `topRole`, the highest access-table role on any cluster.
+- The guide is up to date with this release: the cluster overview (its four blocks, what needs
+  attention, `r`), `k9w:super-admin` and the k9w cluster admin (the `cluster-admin` row, the
+  sections each sees, adding scoped accounts, the upgrade from `k9w:admin`/`k9w:app-admin`), the
+  backup storage settings keys, recent namespaces per cluster, the cluster label in its colour,
+  and two-factor set-up started again in a second tab.
 
 ### Changed: dropdowns in k9w's own look
 

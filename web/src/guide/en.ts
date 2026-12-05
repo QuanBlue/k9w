@@ -1,5 +1,6 @@
-// The user guide (English only). content.test.ts checks its shape and links.
-// `x` renders as a key or command, [[id]] as a link to that section.
+// The user guide (English only). content.test.ts checks its shape, links and tags.
+// `x` renders as a key or command, [[id]] as a link to that section. `need` (need.ts) hides a
+// section, block or row from a reader who lacks the role or whose server has the feature off.
 import type { Section } from "./content";
 
 export const en: Section[] = [
@@ -44,31 +45,33 @@ export const en: Section[] = [
               ["/ crash", "Keep the rows that mention `crash`"],
               ["d", "Why is it failing? Describe the row, with its events"],
               ["l p", "Its logs, or the logs of the instance that crashed"],
-              ["s", "A shell in the pod"],
+              ["s", "A shell in the pod", "exec"],
               ["shift-x", "What belongs to it ([[related]])"],
               ["shift-j", "Who owns it: pod, ReplicaSet, Deployment"],
               ["!", "Is the cluster healthy? ([[health]])"],
               [":can-i", "What am I allowed to do here?"],
               ["shift-b", "Keep this view as a bookmark"],
-              ["a", "Ask the assistant, when it is on ([[assistant]])"],
+              ["a", "Ask the assistant ([[assistant]])", "ai"],
             ],
           },
           { h: "Coming from k9s?" },
           {
             list: [
               "`w` shows wide columns, not `ctrl-w` (browsers close the tab with it).",
-              "`ctrl-a` marks every row shown.",
-              "`ctrl-shift-x` closes a shell, and `:q` does not quit.",
+              "`:q` does not quit: close the tab.",
               "`:ctx` switches between the clusters your administrator added.",
-              "`shift-f` makes a link, not a local port.",
             ],
           },
+          { list: ["`ctrl-a` marks every row shown."], need: "write" },
+          { list: ["`ctrl-shift-x` closes a shell."], need: "exec" },
+          { list: ["`shift-f` makes a link, not a local port."], need: "pf" },
         ],
       },
       {
         id: "account",
         title: "Signing in",
         summary: "A user name, a password and a second factor: an authenticator code or a passkey.",
+        need: "login",
         blocks: [
           { h: "How to set up a new account" },
           {
@@ -79,23 +82,25 @@ export const en: Section[] = [
               "Save the recovery codes: each signs you in once if you lose the phone or the key.",
             ],
           },
+          { tip: "Started the set-up again, in a second tab or after a reload? The authenticator secret stays the same until you finish, so a code your app already shows works." },
           { warn: "A link that says it was already used, though you did not use it: tell your administrator." },
           {
             keys: [
               [":logout", "Sign out of this session (also the `logout` button in the header)"],
               [":logout-all", "Sign out everywhere; also deletes your stored assistant conversations"],
               [":passwd", "Change your password; every session ends"],
-              [":passkeys", "My passkeys ([[security]])"],
+              [":passkeys", "My passkeys ([[security]])", "passkeys"],
               [":sessions", "Where you are signed in"],
             ],
           },
-          { text: "k9w acts as you towards Kubernetes: you see and change only what your RBAC allows. A 403 means Kubernetes refused. A password reset sends you a new link. In dev mode there is no sign-in: k9w uses the server's kubeconfig." },
+          { text: "k9w acts as you towards Kubernetes: you see and change only what your RBAC allows. A 403 means Kubernetes refused. A password reset sends you a new link." },
         ],
       },
       {
         id: "security",
         title: "Passkeys, sessions and lockout",
         summary: "How long you stay signed in, when k9w asks again, and what to do when it makes you wait.",
+        need: "login",
         blocks: [
           { h: "Sessions" },
           {
@@ -107,15 +112,17 @@ export const en: Section[] = [
           },
           { h: "Two-factor again (step-up)" },
           { text: "A change, a shell, a Secret reveal or a port forward needs a code or passkey from the last 15 minutes; account and administration changes, 5 minutes. A \"Verify it's you\" dialog asks, then runs the action." },
-          { h: "Passkeys" },
+          { h: "Passkeys", need: "passkeys" },
           {
             keys: [
               ["a", "In `:passkeys`: add one (name it after the device); at most 10"],
               ["r", "Rename"],
               ["d ctrl-d", "Delete; your other sessions end"],
             ],
+            need: "passkeys",
           },
           {
+            need: "passkeys",
             list: [
               "A passkey must verify you (PIN, fingerprint or face) to be added or to confirm an action.",
               "It needs HTTPS at a host name, or `localhost`, and works only at the name it was made for. At an IP address use the authenticator app.",
@@ -123,7 +130,7 @@ export const en: Section[] = [
               "An account that started with a passkey cannot add an authenticator app later. You cannot delete your only second factor.",
             ],
           },
-          { tip: "Add a second passkey or keep the app: a recovery code signs you in but cannot confirm changes." },
+          { tip: "Add a second passkey or keep the app: a recovery code signs you in but cannot confirm changes.", need: "passkeys" },
           { h: "Locked out" },
           {
             list: [
@@ -183,8 +190,8 @@ export const en: Section[] = [
               [":ns <name>", "Switch namespace, same resource"],
               [":ctx", "Cluster picker ([[multicluster]])"],
               [":ctx <id>", "Switch to that cluster"],
-              [":helm", "Helm releases ([[helm]])"],
-              [":pf", "Your port forwards ([[portforward]])"],
+              [":helm", "Helm releases ([[helm]])", "admin"],
+              [":pf", "Your port forwards ([[portforward]])", "pf"],
               [":pulses [ns|all]", "Dashboard of the cluster ([[health]])"],
               [":bm", "Your bookmarks ([[filters]])"],
               [":rbac", "ClusterRoles; `:rbac <clusterrole>` or `:rbac <ns>/<role>` shows its rules"],
@@ -199,25 +206,26 @@ export const en: Section[] = [
               [":help", "Help overlay"],
               [":guide", "This guide"],
               [":about", "Version, license and repository"],
-              [":logout", "Sign out; `:logout-all` signs out everywhere"],
-              [":sessions", "Where you are signed in"],
-              [":passwd", "Change your password"],
-              [":passkeys", "My passkeys"],
-              [":ai", "The assistant, full screen (when it is on)"],
-              [":aikeys", "My API keys for the assistant"],
+              [":logout", "Sign out; `:logout-all` signs out everywhere", "login"],
+              [":sessions", "Where you are signed in", "login"],
+              [":passwd", "Change your password", "login"],
+              [":passkeys", "My passkeys", "passkeys"],
+              [":ai", "The assistant, full screen", "ai"],
+              [":aikeys", "My API keys for the assistant", "ai"],
               [":q", "Only says to close the tab"],
             ],
           },
-          { h: "Administration" },
+          { h: "Administration", need: "cluster-admin" },
           {
+            need: "cluster-admin",
             keys: [
               [":admin", "Admin console ([[admin]]); `:admin <section>` opens one section"],
               [":users", "Users"],
               [":audit", "Audit log"],
-              [":settings", "Security"],
-              [":aiadmin", "AI"],
+              [":settings", "Security", "super-admin"],
+              [":aiadmin", "AI", "super-admin"],
               [":stats", "Statistics"],
-              [":backup", "Backup"],
+              [":backup", "Backup", "super-admin"],
             ],
           },
           { text: "A resource can be typed as its plural (`deployments`), kind (`deployment`), short name (`deploy`) or `resource.group` when two groups share a name." },
@@ -240,8 +248,9 @@ export const en: Section[] = [
           {
             list: [
               "The cluster is part of the address (`/c/<id>/...`): each tab can show another, and bookmarks keep it.",
-              "A short label and a colour, if your administrator set them, tell production from a lab: in the header, the picker and `:about`. `/` in the picker also matches the label.",
+              "A short label in a colour, if your administrator set one, tells production from a lab: in the header, the picker and `:about`. `/` in the picker also matches the label.",
               "Your role can differ between clusters and namespaces; a cluster you are not given is not listed.",
+              "The namespace keys `2`-`9` are kept per cluster: each cluster has its own recent namespaces.",
             ],
           },
         ],
@@ -252,7 +261,16 @@ export const en: Section[] = [
         summary: "The page k9w opens on, a dashboard of every kind, and a one-line diagnostic in the header.",
         blocks: [
           { h: "Cluster overview" },
-          { text: "k9w opens on it, and so does a cluster switch; `:overview` or a click on the cluster name comes back. Four blocks: what needs attention (crash loops, image pull errors, OOM kills, long Pending pods, short workloads, nodes, pending claims, failed Jobs), one row per namespace, the cluster and its nodes, the warning events and changes of the last hour. It is read every 10 seconds, with your permissions: if you are limited to some namespaces, only those are counted." },
+          { text: "k9w opens on it, every time and after a cluster switch (`:ctx`); a deep link or a bookmark still opens its own page. `:overview` or a click on the cluster name in the header comes back. It is read again every 10 seconds while the tab is visible, with your permissions." },
+          {
+            table: [
+              ["1 Needs attention", "Pods in CrashLoopBackOff, ImagePullBackOff, ErrImagePull or CreateContainerConfigError, OOMKilled in the last hour, Pending over a minute (with the reason), Failed or Evicted, or restarted 5 times or more with one in the last day; workloads with fewer ready than desired; nodes NotReady or cordoned; Pending claims; failed Jobs"],
+              ["2 Namespaces", "Pods, failing pods, workloads, CPU and memory per namespace, failing ones first. A pod that only restarts counts as failing while its last restart is under 15 minutes old"],
+              ["3 Cluster & nodes", "Version, nodes ready, CPU and memory, and the health line of the diagnostic (`!`). Hidden if you may not read nodes"],
+              ["4 Warning events & changes", "Warning events of the last hour by reason, with the count and the newest object; rollouts, scales and spec changes"],
+            ],
+          },
+          { text: "If you are limited to some namespaces you see only those: nothing else is counted, and the title says \"your namespaces\"." },
           {
             keys: [
               [":overview", "Open it (also `:ov`, `:home`)"],
@@ -260,8 +278,9 @@ export const en: Section[] = [
               ["j k", "Move in the block"],
               ["Enter", "Open the row: the object in its list with the cursor on it, a namespace's pods, the nodes"],
               ["d", "Describe the object of the row"],
-              ["/", "Filter the block"],
-              ["Esc", "Clear the filter, else back"],
+              ["/", "Filter the block (regular expression, `!` inverts)"],
+              ["r", "Read it again now"],
+              ["Esc", "Clear the filter, else back; from a list opened here, back to the same row"],
             ],
           },
           { h: "Pulses" },
@@ -283,7 +302,7 @@ export const en: Section[] = [
               ["j k", "Move through the findings, worst first"],
               ["Tab", "Switch between the summary and the findings"],
               ["Enter", "Open the object"],
-              ["a", "Ask the assistant about the findings"],
+              ["a", "Ask the assistant about the findings", "ai"],
               ["r", "Read again"],
               ["Esc", "Close"],
             ],
@@ -307,20 +326,21 @@ export const en: Section[] = [
           ["d / y", "Describe / YAML ([[text]])"],
           ["l p", "Logs, previous logs (pods and containers)"],
           ["shift-l", "Logs of all containers of a pod"],
-          ["s", "Shell into a pod or container"],
-          ["shift-f", "Port forward a pod, container or Service"],
+          ["s", "Shell into a pod or container", "exec"],
+          ["shift-f", "Port forward a pod, container or Service", "pf"],
           ["shift-j", "Jump to the owner of the row"],
           ["shift-x", "XRay of a pod, workload or service"],
           ["shift-b", "Bookmark this list"],
-          ["space", "Mark the row ([[bulk]])"],
-          ["e ctrl-d", "Edit, delete (when you may write)"],
+          ["space", "Mark the row ([[bulk]])", "write"],
+          ["e ctrl-d", "Edit, delete ([[writes]])", "write"],
+          ["s", "Workloads: scale", "write"],
           ["0-9", "Namespace shortcuts"],
           ["!", "Cluster diagnostic"],
-          ["a", "The assistant"],
+          ["a", "The assistant", "ai"],
         ],
       },
       { h: "Namespace shortcuts" },
-      { text: "`0` is all namespaces, `1` is `default`, `2`-`9` are the ones you visited most recently in this browser. The header lists them." },
+      { text: "`0` is all namespaces, `1` is `default`, `2`-`9` are the ones you visited most recently on this cluster, in this browser. The header lists them." },
       { h: "What you see" },
       {
         list: [
@@ -374,6 +394,7 @@ export const en: Section[] = [
         id: "bulk",
         title: "Mark rows and act on many",
         summary: "Mark rows as in k9s, then one write key acts on all of them.",
+        need: "write",
         blocks: [
           {
             keys: [
@@ -384,7 +405,7 @@ export const en: Section[] = [
               ["ctrl-click shift-click", "Mouse: a row, or a range"],
               ["ctrl-d", "Delete all marked"],
               ["ctrl-k s r", "Kill pods, scale, restart all marked"],
-              ["c u", "Nodes: cordon, uncordon all marked"],
+              ["c u", "Nodes: cordon, uncordon all marked", "admin"],
             ],
           },
           { h: "How to delete many objects" },
@@ -439,7 +460,8 @@ export const en: Section[] = [
               ["shift-j", "The owner's list, cursor on the owner"],
               ["shift-x", "XRay tree; or `:xray <resource> [namespace|all]`, e.g. `:xray deploy`"],
               ["Enter", "In XRay: containers, logs or describe"],
-              ["d y l p s", "Act on the line"],
+              ["d y l p", "Act on the line: describe, YAML, logs"],
+              ["s", "A shell in the pod of the line", "exec"],
               ["/", "Filter the tree"],
             ],
           },
@@ -453,7 +475,7 @@ export const en: Section[] = [
               [":can-i <verb> <resource>", "One check, answered yes or no, e.g. `:can-i delete deploy -n team`"],
             ],
           },
-          { tip: "Members of `k9w:super-admin` add `--as <user>` to check another account; the check is audited." },
+          { tip: "Members of `k9w:super-admin` add `--as <user>` to check another account; the check is audited.", need: "super-admin" },
         ],
       },
     ],
@@ -470,9 +492,9 @@ export const en: Section[] = [
           ["n / shift-n", "Next / previous match"],
           ["w", "Toggle line wrap"],
           ["h ← / l →", "Scroll sideways"],
-          ["e", "Edit the object ([[editor]])"],
-          ["x", "Decode a Secret (when reveal is on)"],
-          ["a", "Ask the assistant about it"],
+          ["e", "Edit the object ([[editor]])", "write"],
+          ["x", "Decode a Secret", "reveal"],
+          ["a", "Ask the assistant about it", "ai"],
           ["Esc", "Clear the search, else go back"],
         ],
       },
@@ -489,7 +511,11 @@ export const en: Section[] = [
     id: "logsshell",
     title: "Logs and shell",
     summary: "Read what containers print, open a terminal in one, or reach its ports.",
-    blocks: [{ text: "All three act as you, so your RBAC decides, and each is audited: [[logs]], [[shell]], [[portforward]]." }],
+    blocks: [
+      { text: "Each acts as you, so your RBAC decides, and each is audited: [[logs]]." },
+      { text: "A shell ([[shell]]) needs the shell feature of the server.", need: "exec" },
+      { text: "Port forwarding ([[portforward]]) needs that feature of the server.", need: "pf" },
+    ],
     children: [
       {
         id: "logs",
@@ -533,6 +559,7 @@ export const en: Section[] = [
         id: "shell",
         title: "Shell",
         summary: "`s` on a pod or container opens a terminal (bash, else sh).",
+        need: "exec",
         blocks: [
           {
             keys: [
@@ -556,6 +583,7 @@ export const en: Section[] = [
         id: "portforward",
         title: "Port forwarding",
         summary: "Reach a port of a pod through a link made by k9w (a browser cannot open a local port).",
+        need: "pf",
         blocks: [
           { h: "How to open a web page of a pod" },
           {
@@ -602,31 +630,34 @@ export const en: Section[] = [
     summary: "Edit, delete, scale and restart, when the server allows writes.",
     blocks: [
       {
+        need: "write",
         keys: [
           ["e", "Edit the YAML ([[editor]])"],
           ["ctrl-d", "Delete; type the name, choose the propagation ([[bulk]])"],
           ["ctrl-k", "Kill a pod (force delete)"],
           ["s", "Scale (deployments, statefulsets, replicasets); on pods `s` is the shell"],
           ["r", "Rollout restart (deployments, statefulsets, daemonsets)"],
-          ["x", "Decode a Secret (needs `--feature-secret-reveal`)"],
           ["space", "Mark rows to act on many ([[bulk]])"],
         ],
       },
+      { keys: [["x", "Decode a Secret (needs `--feature-secret-reveal`)"]], need: "reveal" },
       {
+        need: "write",
         list: [
           "k9w is read-only by default (`--read-only=false` turns writes on); Kubernetes RBAC still decides.",
-          "A change needs a two-factor check from the last 15 minutes ([[security]]).",
           "With the viewer role the header says `[RO]` and `?` marks the keys as not allowed.",
-          "Protected namespaces can be changed by administrators only.",
+          "Protected namespaces can be changed by `k9w:super-admin` only.",
         ],
       },
-      { tip: "In a dialog `Enter` confirms and `Esc` cancels. Delete stays disabled until the typed name matches." },
+      { list: ["A change needs a two-factor check from the last 15 minutes ([[security]])."], need: ["write", "login"] },
+      { tip: "In a dialog `Enter` confirms and `Esc` cancels. Delete stays disabled until the typed name matches.", need: "write" },
     ],
     children: [
       {
         id: "editor",
         title: "The YAML editor",
         summary: "A vim editor on the object: `i` to type, `Esc` back to normal mode.",
+        need: "write",
         blocks: [
           {
             keys: [
@@ -648,8 +679,9 @@ export const en: Section[] = [
           },
           { text: "Changes to status or bookkeeping alone do not count as a conflict, and there is no force." },
           { h: "Unsaved changes" },
-          { text: "Leaving the editor, or the Security, Server or AI section of the admin console, with unsaved edits asks first, whichever way you leave: `<Save>` (`<Apply>`), `<Discard>` or `<Cancel>`. If saving fails you stay. Closing the tab shows the browser's own prompt." },
-          { tip: "A Secret opens with its real values and needs the reveal feature." },
+          { text: "Leaving the editor with unsaved edits asks first, whichever way you leave: `<Save>` (`<Apply>`), `<Discard>` or `<Cancel>`. If saving fails you stay. Closing the tab shows the browser's own prompt." },
+          { text: "The Security, Server, AI and backup storage pages of the admin console ask the same.", need: "super-admin" },
+          { tip: "A Secret opens with its real values and needs the reveal feature.", need: "reveal" },
         ],
       },
       {
@@ -659,18 +691,19 @@ export const en: Section[] = [
         blocks: [
           {
             keys: [
-              ["c", "Node: cordon (no new pods)"],
-              ["u", "Node: uncordon"],
-              ["r", "Node: drain"],
-              ["i", "Set images of a pod, workload or CronJob"],
+              ["c", "Node: cordon (no new pods)", ["write", "admin"]],
+              ["u", "Node: uncordon", ["write", "admin"]],
+              ["r", "Node: drain", ["write", "admin"]],
+              ["i", "Set images of a pod, workload or CronJob", "write"],
               ["h", "Rollout history (read only)"],
-              ["r", "In the history: roll back to that revision"],
-              ["t", "CronJob: run a Job now"],
-              ["s", "CronJob: suspend or resume"],
+              ["r", "In the history: roll back to that revision", "write"],
+              ["t", "CronJob: run a Job now", "write"],
+              ["s", "CronJob: suspend or resume", "write"],
             ],
           },
-          { h: "How to drain a node" },
+          { h: "How to drain a node", need: ["write", "admin"] },
           {
+            need: ["write", "admin"],
             steps: [
               "Press `r` on the node and set grace period, timeout, DaemonSets, emptyDir data, unmanaged pods.",
               "Read the plan: pods to evict, pods that stay, pods that block.",
@@ -679,10 +712,16 @@ export const en: Section[] = [
             ],
           },
           {
+            need: ["write", "admin"],
             list: [
               "A PodDisruptionBudget can hold a pod: k9w retries until the timeout and shows attempt and reason.",
               "`<Stop>`, `Esc` or an uncordon stops the drain. One drain per node at a time.",
               "Only `k9w:super-admin` may drain a node with pods of a protected namespace.",
+            ],
+          },
+          {
+            need: "write",
+            list: [
               "Rolling back shows the image changes first, as `kubectl rollout undo` would apply them; `Enter` shows a revision.",
               "Set image has one field per container and init container.",
             ],
@@ -693,19 +732,21 @@ export const en: Section[] = [
         id: "helm",
         title: "Helm releases",
         summary: "`:helm` lists the latest revision of each release.",
+        // A release is stored in Secrets: viewers and editors cannot read them.
+        need: "admin",
         blocks: [
           {
             keys: [
               ["r", "History of the release"],
               ["d", "Release notes"],
               ["y", "Manifest (Secrets masked)"],
-              ["v", "Values; in values: yours or all (needs `--feature-secret-reveal`)"],
+              ["v", "Values; in values: yours or all (needs `--feature-secret-reveal`)", "reveal"],
               ["Enter", "Values, after a second `Enter`; in the history: that revision"],
-              ["ctrl-d", "Uninstall (type the name)"],
+              ["ctrl-d", "Uninstall (type the name)", "write"],
             ],
           },
-          { h: "How to roll back" },
-          { steps: ["Press `r` on the release.", "Move to the revision you want.", "Press `r` again and confirm."] },
+          { h: "How to roll back", need: "write" },
+          { steps: ["Press `r` on the release.", "Move to the revision you want.", "Press `r` again and confirm."], need: "write" },
           { warn: "Values often hold passwords. Uninstall and rollback need writes turned on." },
         ],
       },
@@ -713,6 +754,7 @@ export const en: Section[] = [
         id: "assistant",
         title: "The AI assistant",
         summary: "Ask what is wrong: it reads the cluster as you, and never changes anything by itself.",
+        need: "ai",
         blocks: [
           { h: "How to ask" },
           {
@@ -728,8 +770,8 @@ export const en: Section[] = [
             keys: [
               ["enter", "Send (`shift-enter`: new line)"],
               ["1-4", "Answer a question with an option (input empty)"],
-              ["y n", "Confirm or reject a proposal (input not focused)"],
-              ["f", "Force apply after a field conflict"],
+              ["y n", "Confirm or reject a proposal (input not focused)", "write"],
+              ["f", "Force apply after a field conflict", "write"],
               ["ctrl-c", "Stop the answer; else empty the input, then close"],
               ["m ctrl-o", "Choose the model"],
               ["shift-tab", "Next model"],
@@ -743,8 +785,9 @@ export const en: Section[] = [
               ["/", "Slash commands ([[aimore]])"],
             ],
           },
-          { h: "Proposals" },
+          { h: "Proposals", need: "write" },
           {
+            need: "write",
             list: [
               "The card shows facts and a diff from the cluster; the assistant's own words are marked as not checked by k9w.",
               "A \"caution\" line (system namespace, very large scale-up), a delete or a rollback make you type the name.",
@@ -765,6 +808,7 @@ export const en: Section[] = [
         id: "aimore",
         title: "Assistant: commands and history",
         summary: "Slash commands, mentions, quotes, memory and your own API key.",
+        need: "ai",
         blocks: [
           {
             keys: [
@@ -804,25 +848,30 @@ export const en: Section[] = [
     id: "admin",
     title: "Admin console",
     summary: "For members of `k9w:super-admin`, and k9w cluster admins for their clusters: `:admin` or the Admin button.",
+    need: "cluster-admin",
     blocks: [
       {
         keys: [
-          ["1", "Users ([[users]])"],
-          ["2", "Audit log ([[audit]])"],
-          ["3", "Security ([[server]])"],
-          ["4", "Server"],
-          ["5", "AI ([[ai]])"],
-          ["6", "Clusters ([[clusters]])"],
-          ["7", "Statistics ([[stats]])"],
-          ["8", "Backup ([[backup]])"],
+          ["1", "Users ([[users]])", "super-admin"],
+          ["2", "Audit log ([[audit]])", "super-admin"],
+          ["3", "Security ([[server]])", "super-admin"],
+          ["4", "Server", "super-admin"],
+          ["5", "AI ([[ai]])", "super-admin"],
+          ["6", "Clusters ([[clusters]])", "super-admin"],
+          ["7", "Statistics ([[stats]])", "super-admin"],
+          ["8", "Backup ([[backup]])", "super-admin"],
+          ["1", "Users ([[users]])", "!super-admin"],
+          ["2", "Audit log ([[audit]])", "!super-admin"],
+          ["3", "Clusters ([[clusters]])", "!super-admin"],
+          ["4", "Statistics ([[stats]])", "!super-admin"],
           ["Tab", "Sidebar or content"],
           ["j k", "In the sidebar: pick; `Enter` opens"],
           ["?", "Every key of the section"],
         ],
       },
       { h: "Super-admins and k9w cluster admins" },
-      { text: "`k9w:super-admin` (called `k9w:admin` before) administers all of k9w. A k9w cluster admin is an account with the `cluster-admin` role in one cluster's access table; it is not the Kubernetes ClusterRole `cluster-admin`." },
-      { text: "On its cluster a k9w cluster admin has the ClusterRole `admin` everywhere but `kube-system` and the protected namespaces, and reads nodes, namespaces and volumes. In the console it may:" },
+      { text: "`k9w:super-admin` (called `k9w:admin` before) administers all of k9w and sees the eight sections. A k9w cluster admin is an account with the `cluster-admin` role in one cluster's access table; it is not the Kubernetes ClusterRole `cluster-admin`. It sees four sections: Users, Audit log, Clusters and Statistics, numbered `1`-`4`." },
+      { text: "On its cluster a k9w cluster admin has the ClusterRole `admin` everywhere but `kube-system` and the protected namespaces, and reads nodes, namespaces and volumes; no RBAC or other cluster-wide changes. In the console it may:" },
       {
         list: [
           "Create accounts with `viewer` or `editor` in listed namespaces of its cluster.",
@@ -832,7 +881,16 @@ export const en: Section[] = [
           "Everything else (settings, AI, backups, groups, credentials, other rows) is for `k9w:super-admin` only.",
         ],
       },
-      { tip: "Inside a cluster, Security and Server are read-only (they are Helm values) and group tools need local mode." },
+      { h: "Coming from k9w:admin and k9w:app-admin", need: "super-admin" },
+      {
+        need: "super-admin",
+        list: [
+          "The upgrade renames `k9w:admin` to `k9w:super-admin` everywhere it is stored; the old name is still read.",
+          "`k9w:app-admin` is gone: its members kept their accounts and rows but lost the group (a warning in the log names them).",
+          "To let one of them run a cluster again, give a `cluster-admin` row in that cluster's access table (`x` in [[clusters]]), then apply its RBAC YAML (`y`), the primary cluster's too.",
+        ],
+      },
+      { tip: "Inside a cluster, Security and Server are read-only (they are Helm values) and group tools need local mode.", need: "super-admin" },
     ],
     children: [
       {
@@ -843,38 +901,53 @@ export const en: Section[] = [
           {
             keys: [
               ["a", "Add a user; shows an enrollment link once"],
-              ["e", "Edit groups"],
+              ["e", "Edit groups", "super-admin"],
               ["s", "Disable or enable"],
               ["p", "New link for a new password"],
               ["t", "Reset two-factor: app, passkeys, recovery codes"],
               ["u", "Clear the sign-in waits (also `k9w user unlock`)"],
               ["x", "Sign the user out everywhere"],
               ["Ctrl-d", "Delete"],
-              ["v", "Tree or flat list"],
-              ["h l", "Fold, unfold a group"],
-              ["n", "New group"],
-              ["m", "Add members to the group; `a` there creates a new user"],
+              ["v", "Tree or flat list", "super-admin"],
+              ["h l", "Fold, unfold a group", "super-admin"],
+              ["n", "New group", "super-admin"],
+              ["m", "Add members to the group; `a` there creates a new user", "super-admin"],
               ["i", "What each group and role can do, and what its warnings mean"],
-              ["-", "Remove from the group"],
-              ["D", "Delete an empty custom group"],
+              ["-", "Remove from the group", "super-admin"],
+              ["D", "Delete an empty custom group", "super-admin"],
               ["/", "Filter"],
             ],
           },
+          { text: "A k9w cluster admin sees only the accounts with rights on its clusters, and changes only those whose every right is one it could give.", need: "!super-admin" },
           { h: "How to add a person" },
           {
+            need: "super-admin",
             steps: [
               "Press `a`, type the name and tick the groups.",
               "Send the link over a safe channel: it works once, for 72 hours, and you never learn the password.",
               "Check that the right person used it.",
             ],
           },
-          { h: "How to add a group (local mode)" },
-          { steps: ["Press `n`.", "Name it (e.g. `team-a:dev`), pick view, edit, admin or cluster-admin, and the scope.", "k9w creates the RBAC binding; add people with `m`."] },
           {
+            need: "!super-admin",
+            steps: [
+              "Press `a` and type the name.",
+              "Pick one of your clusters, `viewer` or `editor`, and the namespaces (not `kube-system` or a protected one).",
+              "Send the link over a safe channel: it works once, for 72 hours, and you never learn the password. The account has no group, only that row.",
+            ],
+          },
+          { h: "How to add a group (local mode)", need: ["super-admin", "local"] },
+          { steps: ["Press `n`.", "Name it (e.g. `team-a:dev`), pick view, edit, admin or cluster-admin, and the scope.", "k9w creates the RBAC binding; add people with `m`."], need: ["super-admin", "local"] },
+          {
+            need: "super-admin",
             list: [
               "The built-in groups (`k9w:viewer`, `k9w:editor`, `k9w:super-admin`) cannot be deleted, a user keeps at least one group, and you cannot change your own account here.",
-              "A warning after a host name change: those users sign in with a code and add a passkey again.",
               "`k9w user` on the server's host does the same from a shell.",
+            ],
+          },
+          {
+            list: [
+              "A warning after a host name change: those users sign in with a code and add a passkey again.",
               "Given more rights, an account is signed out; if it had not finished enrolling, a new link is made to send again.",
             ],
           },
@@ -901,12 +974,14 @@ export const en: Section[] = [
               "With several replicas it lists one replica's recent events. The full log is the pods' output or your `audit.webhook.url`.",
             ],
           },
+          { text: "A k9w cluster admin sees the events of its clusters only.", need: "!super-admin" },
         ],
       },
       {
         id: "server",
         title: "Security and Server",
         summary: "The server settings you can change from the web.",
+        need: "super-admin",
         blocks: [
           {
             keys: [
@@ -927,6 +1002,7 @@ export const en: Section[] = [
         id: "ai",
         title: "AI",
         summary: "`:aiadmin`: providers, models, shared keys, who may use the assistant, and limits.",
+        need: "super-admin",
         blocks: [
           {
             keys: [
@@ -959,19 +1035,21 @@ export const en: Section[] = [
         blocks: [
           {
             keys: [
-              ["a", "Add a cluster"],
-              ["e", "Edit"],
+              ["a", "Add a cluster", "super-admin"],
+              ["e", "Edit the connection", "super-admin"],
+              ["e", "Edit the name, label and colour (not of the primary cluster: use `m`)", "!super-admin"],
               ["x", "Access table"],
               ["t", "Test the connection"],
-              ["m", "Header label and colour (also in the add and edit forms; `k9w cluster look <id> --label PROD --color red` from a shell)"],
-              ["y", "RBAC YAML to apply there"],
-              ["Ctrl-d", "Delete (type the id)"],
+              ["m", "Header label and its colour (also in the add and edit forms; `k9w cluster look <id> --label PROD --color red` from a shell)"],
+              ["y", "RBAC YAML to apply there", "super-admin"],
+              ["Ctrl-d", "Delete (type the id)", "super-admin"],
               ["r", "Read again"],
               ["Enter", "Open the cluster"],
             ],
           },
-          { h: "How to add a cluster" },
+          { h: "How to add a cluster", need: "super-admin" },
           {
+            need: "super-admin",
             steps: [
               "Press `a`; give an id (it becomes `/c/<id>/`) and a name.",
               "Paste a kubeconfig and pick a context, or give a token or client certificate with server URL and CA.",
@@ -984,18 +1062,31 @@ export const en: Section[] = [
           {
             list: [
               "Roles: `viewer`, `editor`, `admin`, `cluster-admin`, on all namespaces or a list. A new row has `none` until you choose. A k9w cluster admin gives only `viewer` and `editor` in listed namespaces.",
-              "`k9w:super-admin` is admin everywhere unless its row is changed; `cluster-admin` makes a k9w cluster admin of that cluster.",
-              "People not named do not see the cluster. `out of date` means: apply the manifest again, then `Applied`.",
+              "People not named do not see the cluster.",
             ],
           },
-          { warn: "A row on all namespaces includes `kube-system`. `insecure` is for throwaway clusters only." },
           {
+            need: "super-admin",
+            list: [
+              "`k9w:super-admin` is admin everywhere unless its row is changed.",
+              "`cluster-admin` (a user or group, all namespaces) makes a k9w cluster admin of that cluster. Apply the RBAC YAML (`y`) afterwards, the primary cluster's too: the chart does not bind `k9w:cluster-admin`.",
+              "`out of date` means: apply the manifest again, then `Applied`.",
+            ],
+          },
+          { warn: "A row on all namespaces includes `kube-system`. `insecure` is for throwaway clusters only.", need: "super-admin" },
+          {
+            need: "super-admin",
             list: [
               "The credentials must be able to `impersonate` k9w's user and the groups; credentials are never shown again.",
               "`exec` and `auth-provider` plugins, file paths, `proxy-url`, URL paths, internal addresses (`SSRF protection`) and the cluster k9w runs in are refused.",
-              "Adding, editing and testing need two-factor; 5 tries a minute. A cluster going down or back is audited.",
               "The `default` row (k9w's own) edits its kubeconfig with a 60-second confirm. `k9w cluster` does the same from a shell.",
+            ],
+          },
+          {
+            list: [
+              "Adding, editing and testing need two-factor; 5 tries a minute. A cluster going down or back is audited.",
               "Adding a cluster or changing its connection needs `k9w:super-admin`; a k9w cluster admin may rename, label and test its own.",
+              "The label is shown in its colour in the header, the picker and `:about`; there is no colour stripe.",
             ],
           },
         ],
@@ -1014,12 +1105,14 @@ export const en: Section[] = [
             ],
           },
           { text: "Hover a bar for exact numbers. Cost is an estimate from the prices set on each model ([[ai]]). Only counts and names are kept, never messages or secrets, for 90 days; without a volume or cluster they are lost at restart." },
+          { text: "A k9w cluster admin sees the statistics of its clusters only.", need: "!super-admin" },
         ],
       },
       {
         id: "backup",
         title: "Backup",
         summary: "`:backup`: the whole state in one encrypted file. `k9w:super-admin` only.",
+        need: "super-admin",
         blocks: [
           {
             keys: [
@@ -1063,8 +1156,22 @@ export const en: Section[] = [
           { text: "With `backup.objectStorage.*` set, backups go to S3-compatible storage, encrypted to age public keys. To restore one you paste its secret key (`AGE-SECRET-KEY-1…`); it is not stored." },
           { h: "Storage settings" },
           {
+            keys: [
+              ["c", "Open the object storage settings"],
+              ["j k", "Pick a setting"],
+              ["Enter", "Edit it", "local"],
+              ["r", "Remove the web value (back to the flag or default)", "local"],
+              ["u", "Undo this row", "local"],
+              ["t", "Test the values on screen", "local"],
+              ["s", "Save (k9w restarts for a moment)", "local"],
+              ["d", "Discard the edits", "local"],
+              ["Esc", "Back to Backup"],
+            ],
+          },
+          {
+            need: "local",
             steps: [
-              "Press `c` (`k9w:super-admin` only): endpoint, bucket, prefix, schedule, keep, age public keys, access key.",
+              "Press `c`: endpoint, bucket, prefix, schedule, keep, age public keys, access key.",
               "Edit like Security and Server: Enter edits, `r` removes the web value, `u` undoes, `d` discards.",
               "Press `t` to test the values on screen: a small object is written, listed and deleted.",
               "Press `s` to save; k9w restarts for a moment. The secret key is stored encrypted and never shown again.",
@@ -1100,8 +1207,10 @@ export const en: Section[] = [
     blocks: [
       { h: "I am new, where do I start?" },
       { text: "[[tasks]], then press `?` on every screen." },
-      { h: "Why can't I sign in?" },
-      { text: "Wait as the screen says, or ask an administrator to clear it. Over plain `http://` Safari does not keep the sign-in: use HTTPS, Chrome or Firefox." },
+      { h: "Why can't I sign in?", need: "login" },
+      { text: "Wait as the screen says, or ask an administrator to clear it. Over plain `http://` Safari does not keep the sign-in: use HTTPS, Chrome or Firefox.", need: "login" },
+      { h: "Why does the guide not show everything?" },
+      { text: "It shows what you can do: parts that need a higher role, anywhere you have one, or a feature that is off on this server are left out. The line under the contents says so." },
       { h: "Why can't I see a cluster or namespace?" },
       { text: "The access table does not give it to you. Check with `:can-i` and ask your administrator." },
       { h: "Why is a key missing from the header?" },

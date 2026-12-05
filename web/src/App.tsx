@@ -1229,6 +1229,7 @@ export function App(props: AppProps): JSX.Element {
         </Show>
         <Show when={guideOpen()}>
           <Guide
+            me={env.me}
             from={guideFrom()}
             onHelp={() => {
               setGuideFrom(undefined);

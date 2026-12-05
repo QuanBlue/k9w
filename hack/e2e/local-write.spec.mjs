@@ -595,6 +595,67 @@ test("access table: a viewer in one namespace sees and does only that, an editor
   await signOut(page);
 });
 
+test("user guide by role: a viewer, an editor and a super-admin see different contents (screenshots, dark)", async ({ browser }) => {
+  test.setTimeout(240_000);
+  // An editor of its own: the k9w:editor row of the primary cluster gives all namespaces.
+  const editor = { name: "e2e-guide-editor", pw: `birch-meadow-${Date.now()}`, secret: "", recovery: [] };
+  const cli = (args, input) => execFileSync(env("E2E_BIN"), ["user", ...args, "--users-file", env("E2E_USERS_FILE")], { input, stdio: "pipe" });
+  cli(["add", editor.name, "--group", "k9w:editor", "--password"], `${editor.pw}\n`);
+  const open = async (u, first) => {
+    const pg = await browser.newPage({ viewport: { width: 1400, height: 820 }, colorScheme: "dark" });
+    await pg.goto(`${BASE}/ns/${NS}/pods`);
+    await signIn(pg, u);
+    if (first) await enroll(pg, u);
+    else {
+      await expect(pg.locator(".auth-title")).toHaveText("Two-factor verification");
+      await pg.fill("#totp-code", await nextTotp(u.secret));
+    }
+    await loaded(pg);
+    await command(pg, "guide");
+    const guide = pg.locator(".dialog-guide");
+    await expect(guide).toBeVisible();
+    const titles = await guide.locator(".guide-toc-item:not(.guide-toc-child) .guide-toc-title").allInnerTexts();
+    return { pg, guide, titles };
+  };
+  const shown = {};
+  try {
+    for (const [who, u, first] of [["viewer", viewer, false], ["editor", editor, true], ["super-admin", admin, false]]) {
+      const { pg, guide, titles } = await open(u, first);
+      shown[who] = { pg, guide, titles };
+      await xshot(pg, `guide-${who}-dark`);
+    }
+    const { viewer: v, editor: e, "super-admin": s } = shown;
+    // The console is in the super-admin's contents only; sections are numbered as shown.
+    expect(s.titles).toContain("Admin console");
+    expect(v.titles).not.toContain("Admin console");
+    expect(e.titles).not.toContain("Admin console");
+    expect(v.titles.length).toBeLessThan(s.titles.length);
+    // The note names the role; this server has the shell and port forwarding off.
+    await expect(v.guide.locator(".guide-hidden")).toContainText("(viewer)");
+    await expect(e.guide.locator(".guide-hidden")).toContainText("(editor)");
+    await expect(s.guide.locator(".guide-hidden")).toHaveText("Some parts are hidden: they are off on this server.");
+    // Key rows: the scale row of Lists for those who write only.
+    for (const x of [v, e, s]) await x.pg.keyboard.press("3");
+    await expect(v.guide.locator(".guide-body")).not.toContainText("Workloads: scale");
+    await expect(e.guide.locator(".guide-body")).toContainText("Workloads: scale");
+    await expect(s.guide.locator(".guide-body")).toContainText("Workloads: scale");
+    // The search finds only what is shown: Helm uninstall needs Secrets and writes.
+    for (const x of [v, s]) {
+      await x.pg.keyboard.press("/");
+      await x.pg.keyboard.type("uninstall");
+    }
+    await expect(v.guide.locator(".guide-count")).toHaveText("no match");
+    await expect(s.guide.locator(".guide-count")).toHaveText(/^0\/\d+$/);
+  } finally {
+    for (const x of Object.values(shown)) await x.pg.close();
+    try {
+      cli(["delete", editor.name]);
+    } catch {
+      // already gone
+    }
+  }
+});
+
 test("no console errors and no CSP violations", async () => {
   await expectClean(page, w, [/Failed to load resource: the server responded with a status of (401|403|409)/]);
 });

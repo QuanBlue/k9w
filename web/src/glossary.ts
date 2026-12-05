@@ -185,7 +185,7 @@ export const USER_COLUMNS: readonly GColumn[] = [
   { name: "GROUPS", line: "The account's groups, which give its rights." },
   {
     name: "ACCESS",
-    line: "Groups tree: what the group gives on the primary cluster: the bindings of the groups k9w impersonates for it there.",
+    line: "Groups tree: what its impersonated groups get on the primary cluster.",
     values: [
       {
         label: "Group rows",

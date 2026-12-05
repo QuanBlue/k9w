@@ -139,8 +139,9 @@ func TestClusterSettingsAreReadOnly(t *testing.T) {
 		t.Fatalf("readOnly/hint/pending: %s", r.body)
 	}
 	rows, _ := m["settings"].([]any)
-	if len(rows) != len(settings.Keys) {
-		t.Fatalf("%d rows, want %d", len(rows), len(settings.Keys))
+	// The backup keys are in Admin > Backup (backupSettingsAPI).
+	if want := len(settings.Keys) - len(settings.InGroup(settings.GroupBackup)); len(rows) != want {
+		t.Fatalf("%d rows, want %d", len(rows), want)
 	}
 	byKey := map[string]map[string]any{}
 	for _, x := range rows {
@@ -166,6 +167,33 @@ func TestClusterSettingsAreReadOnly(t *testing.T) {
 	if r2 := c.do(http.MethodGet, "/api/admin/settings", ""); string(r2.body) != string(r.body) {
 		t.Fatalf("settings changed:\n%s\n%s", r.body, r2.body)
 	}
+}
+
+// In a cluster the object storage settings of Admin > Backup are read-only:
+// the chart's values with the source helm, never a secret, the values snippet;
+// a save or a test is refused, and a cluster admin sees none of it.
+func TestClusterBackupSettingsAreReadOnly(t *testing.T) {
+	e := newClusterEnv(t)
+	c := adminClient(t, e)
+	r := c.do(http.MethodGet, backupSettingsPath, "")
+	expect(t, r, 200, "")
+	m := r.json()
+	if m["readOnly"] != true || !strings.Contains(m["hint"].(string), "Helm") || !strings.Contains(m["helm"].(string), "objectStorage:") {
+		t.Fatalf("managed backup settings: %s", r.body)
+	}
+	if strings.Contains(string(r.body), `"source":"web"`) {
+		t.Fatalf("a cluster has no web values: %s", r.body)
+	}
+	body := `{"values":{"backup-s3-bucket":"x","backup-s3-access-key-id":"AKIAX","backup-s3-secret-access-key":"` + testSecret + `"}}`
+	expect(t, c.do(http.MethodPut, backupSettingsPath, body), 409, "settings_managed")
+	expect(t, c.post(backupSettingsPath+"/test", body), 409, "settings_managed")
+	if r2 := c.do(http.MethodGet, backupSettingsPath, ""); string(r2.body) != string(r.body) || strings.Contains(string(r2.body), testSecret) {
+		t.Fatalf("backup settings changed: %s then %s", r.body, r2.body)
+	}
+	e.addUser("pat")
+	pat := e.client()
+	pat.enroll("pat")
+	expect(t, pat.do(http.MethodGet, backupSettingsPath, ""), 403, "cluster_admin_required")
 }
 
 func TestClusterSettingsNeedAdmin(t *testing.T) {

@@ -597,3 +597,136 @@ test("n: an export with the stored AI conversations (checked by keyboard): they 
   expect(await conversations()).toEqual([conv2]);
   await expectClean(page, w, [/status of (400|401|409|429|503)/]);
 });
+
+// The object storage settings on the web (Admin > Backup, c): a super-admin moves the scheduled
+// backups to another prefix with an access key typed on the page, tests the values (a wrong key
+// fails at the write, the right one passes and leaves no probe), saves (k9w restarts in-process),
+// runs a backup now and finds it under the new prefix. The secret is never shown, logged or audited.
+test("o: storage settings on the web: test, save, run now under the new prefix", async () => {
+  test.setTimeout(180_000);
+  const SECRET = env("E2E_S3_SECRET");
+  await gotoBackup();
+  await page.keyboard.press("c");
+  const list = page.locator("#settings-list");
+  await expect(list).toBeFocused();
+  await expect(page.locator("#set-row-backup-s3-bucket")).toContainText("flag");
+  await expect(page.locator("#set-row-backup-s3-secret-access-key")).toContainText("read from the files");
+  await expect(page.locator("#set-in-backup-s3-bucket")).toHaveValue(BUCKET);
+  await expect(page.locator("#set-in-backup-s3-secret-access-key")).toHaveAttribute("type", "password");
+  await expect(page.locator("#set-in-backup-s3-secret-access-key")).toHaveValue("");
+
+  // A wrong access key: the test stops at the write, with the storage's words.
+  await page.fill("#set-in-backup-s3-prefix", "web/");
+  await page.fill("#set-in-backup-s3-access-key-id", "wrong-access-key");
+  await page.fill("#set-in-backup-s3-secret-access-key", SECRET);
+  await page.locator("#set-in-backup-s3-secret-access-key").press("Enter");
+  await expect(list).toBeFocused();
+  await s3("POST", "/_reset");
+  await page.keyboard.press("t");
+  await stepUpIfAsked();
+  const result = page.locator("[data-storage-test]");
+  await expect(result.locator("[data-test-ok]")).toHaveAttribute("data-test-ok", "false", { timeout: 30_000 });
+  await expect(result.locator('[data-step="write"]')).toContainText(/403|AccessDenied/);
+  // The right key: write, list and delete pass; no probe is left in the bucket.
+  await page.fill("#set-in-backup-s3-access-key-id", "e2e-access-key");
+  await page.locator("#set-in-backup-s3-access-key-id").press("Enter");
+  await page.keyboard.press("t");
+  await stepUpIfAsked();
+  await expect(result.locator("[data-test-ok]")).toHaveAttribute("data-test-ok", "true", { timeout: 30_000 });
+  for (const step of ["settings", "write", "list", "delete"]) await expect(result.locator(`[data-step="${step}"]`)).toContainText("✓");
+  expect((await stored()).filter((o) => o.key.includes("k9w-storage-test"))).toHaveLength(0);
+  const reqs = await s3("GET", "/_requests");
+  expect(reqs.some((r) => r.method === "DELETE" && r.key.startsWith("web/.k9w-storage-test-"))).toBe(true);
+  expect(await page.locator("body").innerText()).not.toContain(SECRET);
+  await bothThemes("storage-local-edit");
+
+  // Save: the summary masks the secret; k9w restarts; the rows say web.
+  await page.keyboard.press("s");
+  await expect(dlg()).toContainText("backup-s3-prefix");
+  await expect(dlg()).toContainText("••••••••");
+  await expect(dlg()).not.toContainText(SECRET);
+  await page.keyboard.press("Enter");
+  await stepUpIfAsked();
+  await expect(page.getByText("settings saved: k9w restarted")).toBeVisible({ timeout: 90_000 });
+  await expect(page.locator("#set-row-backup-s3-prefix")).toContainText("web");
+  await expect(page.locator("#set-row-backup-s3-secret-access-key")).toContainText("stored encrypted");
+  await expect(page.locator("#set-in-backup-s3-access-key-id")).toHaveValue("e2e-access-key");
+  await bothThemes("storage-local-saved");
+  const creds = readFileSync(join(dirname(USERS), "backup-s3-credentials.json"), "utf8");
+  expect(creds).toContain("e2e-access-key");
+  expect(creds).not.toContain(SECRET);
+
+  // Back in the section: run now goes to the new prefix with the stored key.
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#backup-root")).toBeFocused();
+  await expect(page.locator("[data-bucket-storage]")).toContainText("web/");
+  await page.keyboard.press("n");
+  await stepUpIfAsked(10_000);
+  await expect(runBanner()).toContainText("Backup done", { timeout: 60_000 });
+  await expect(rowsOf().first().locator("td").first()).toHaveText(/^k9w-backup-\d{8}-\d{6}\.k9wb$/);
+  expect((await stored()).some((o) => /^web\/k9w-backup-\d{8}-\d{6}\.k9wb$/.test(o.key))).toBe(true);
+  await bothThemes("storage-local-run");
+
+  // Audited without the secret; the server output never holds it.
+  await expect.poll(() => serverLog()).toMatch(new RegExp(`"user":"${admin.name}"[^\\n]*"action":"backup_settings"[^\\n]*backup-s3-prefix=web/`));
+  expect(serverLog()).toMatch(/"action":"backup_settings"[^\n]*credentials=changed/);
+  expect(serverLog()).toMatch(/"action":"backup_storage_test"[^\n]*failed=write/);
+  expect(serverLog()).toMatch(/"action":"backup_storage_test"[^\n]*result=ok/);
+  expect(serverLog()).not.toContain(SECRET);
+  expect(w.received.join("\n")).not.toContain(SECRET);
+});
+
+// How the page looks in a cluster, where the chart owns the values: the answer of a server in a
+// cluster (readOnly, the source helm, no secret, the Helm values), played to this page.
+test("p: storage settings in a cluster: read-only, source helm, the Helm values to copy", async () => {
+  const helm = [
+    "backup:",
+    "  objectStorage:",
+    "    enabled: true",
+    '    endpoint: "https://s3.eu-west-1.amazonaws.com"',
+    '    bucket: "acme-k9w-backups"',
+    '    prefix: "k9w/"',
+    "    recipients:",
+    '      - "age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p"',
+    "    credentials:",
+    '      existingSecret: "k9w-backup-s3"',
+    "networkPolicy:",
+    "  objectStorage:",
+    "    to: []",
+    "    ports: []",
+    "    stsTo: []",
+    "",
+  ].join("\n");
+  const row = (key, value, kind = "string", over = {}) => ({ key, group: "backup", value, default: "", source: value ? "helm" : "default", confirm: false, kind, help: `scheduled backups: ${key}`, ...over });
+  const state = {
+    settings: [
+      row("backup-enabled", "true", "bool", { default: "true" }),
+      row("backup-s3-endpoint", "https://s3.eu-west-1.amazonaws.com"),
+      row("backup-s3-bucket", "acme-k9w-backups"),
+      row("backup-schedule", "0 2 * * *", "string", { default: "0 2 * * *", source: "default" }),
+      row("backup-recipients", "age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p", "list"),
+      row("backup-s3-access-key-id", "", "string", { source: "helm", note: "from the Secret of backup.objectStorage.credentials.existingSecret" }),
+      row("backup-s3-secret-access-key", "", "secret", { source: "helm", set: true, note: "from the Secret of backup.objectStorage.credentials.existingSecret" }),
+    ],
+    pending: null,
+    file: "",
+    restartedAt: new Date().toISOString(),
+    readOnly: true,
+    hint: "In a cluster these settings come from the Helm chart values (backup.objectStorage), so the app and Helm never disagree: change them with helm upgrade. The snippet below holds the values in use.",
+    helm,
+  };
+  await page.route("**/api/admin/backup/settings", (r) => (r.request().method() === "GET" ? r.fulfill({ json: state }) : r.continue()));
+  await gotoBackup();
+  await page.keyboard.press("c");
+  await expect(page.locator("#settings-list")).toBeFocused();
+  await expect(page.locator("#set-row-backup-s3-bucket")).toContainText("helm");
+  await expect(page.locator("#set-in-backup-s3-bucket")).toHaveCount(0);
+  await expect(page.locator("[data-helm-snippet]")).toContainText("existingSecret");
+  await expect(page.locator('[data-act="test"]')).toHaveCount(0);
+  await page.keyboard.press("t");
+  await expect(page.getByText(/come from the Helm chart values/).first()).toBeVisible();
+  await bothThemes("storage-cluster-readonly");
+  await page.unroute("**/api/admin/backup/settings");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#backup-root")).toBeFocused();
+});

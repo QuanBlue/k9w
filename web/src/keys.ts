@@ -136,6 +136,8 @@ export type Action =
   | "backupImport"
   | "backupRun"
   | "backupRefresh"
+  | "backupConfigure"
+  | "backupTest"
   | "aiaEdit"
   | "aiaAdd"
   | "aiaModel"
@@ -246,6 +248,7 @@ export type KeyCtx =
   | "aiadmin"
   | "stats"
   | "backup"
+  | "backupStorage"
   | "pf"
   | "pfview";
 
@@ -437,6 +440,8 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["n"], action: "backupRun", help: "Run a backup to object storage now", ctx: "backup", group: "resource", hint: true },
   { keys: ["Enter"], action: "select", help: "Restore from the backup in the bucket under the cursor", ctx: "backup", group: "resource", hint: true },
   { keys: ["r"], action: "backupRefresh", help: "Read the bucket's status and backups again", ctx: "backup", group: "resource", hint: true },
+  { keys: ["c"], action: "backupConfigure", help: "Object storage settings: where the scheduled backups go", ctx: "backup", group: "resource", hint: true },
+  { keys: ["t"], action: "backupTest", help: "Test the storage with the values on screen (nothing is saved)", ctx: "backupStorage", group: "resource", hint: true },
   { keys: ["Escape"], action: "escape", help: "Back", ctx: "backup", group: "general", hint: true },
   // describe / YAML
   { keys: ["/"], action: "filter", help: "Search", ctx: "text", group: "general", hint: true },

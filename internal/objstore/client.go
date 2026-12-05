@@ -44,6 +44,11 @@ type Config struct {
 	AllowHTTP bool
 	Creds     Provider
 	UserAgent string
+	// Dial and Proxy, when set, replace the transport's dialer and proxy
+	// function: the address policy (internal/netguard) of an endpoint typed
+	// in the admin console. Ignored with HTTP.
+	Dial  func(ctx context.Context, network, addr string) (net.Conn, error)
+	Proxy func(*http.Request) (*url.URL, error)
 	// HTTP replaces the client (tests).
 	HTTP *http.Client
 	Now  func() time.Time
@@ -122,6 +127,12 @@ func New(cfg Config) (*Client, error) {
 	if hc == nil {
 		tr := http.DefaultTransport.(*http.Transport).Clone()
 		tr.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+		if cfg.Dial != nil {
+			tr.DialContext = cfg.Dial
+		}
+		if cfg.Proxy != nil {
+			tr.Proxy = cfg.Proxy
+		}
 		if cfg.CAFile != "" {
 			pem, err := os.ReadFile(cfg.CAFile)
 			if err != nil {

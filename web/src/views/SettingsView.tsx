@@ -17,6 +17,7 @@ import {
   MANAGED_SETTINGS_TEXT,
   needsConfirm,
   normalize,
+  PAIRED_KEYS,
   parseList,
   sameValue,
   showValue,
@@ -27,19 +28,20 @@ import {
 } from "../adminSettings";
 import { ConfirmDialog, LeaveDialog } from "../components/Dialogs";
 import { Banner, Frame } from "../components/Frame";
-import type { Binding } from "../keys";
+import type { Binding, KeyCtx } from "../keys";
 import { DialogBox } from "../components/MenuBox";
 import { useEnv } from "./env";
 import { ChoiceField, DurationField, fitsFields, MultiSelect } from "./SettingFields";
 import type { SettingsStore } from "./settingsStore";
 
-const TITLES: Record<SectionId, string> = { security: "Security", server: "Server" };
+const TITLES: Record<SectionId, string> = { security: "Security", server: "Server", backup: "Object storage" };
 
 const SOURCE_TITLES: Record<SettingSource, string> = {
   default: "the built-in default: no flag, environment variable or web value sets it",
   env: "set by an environment variable",
   flag: "set by a command-line flag",
   web: "set from this page (settings.json); removing it brings back the flag, environment or default",
+  helm: "set by the Helm chart's values: change it with helm upgrade",
 };
 
 const GROUPS_ADMIN_ONLY = "Only members of k9w:super-admin can change the group allowlist.";
@@ -52,7 +54,17 @@ function knownOptions(s: SettingInfo, fromUsers: readonly string[]): { options: 
   return { options: groupOptions(parseList(s.value), parseList(s.default), fromUsers, [ADMIN_GROUP]), required: [ADMIN_GROUP] };
 }
 
-export function SettingsSection(props: { store: SettingsStore; section: SectionId }): JSX.Element {
+export function SettingsSection(props: {
+  store: SettingsStore;
+  section: SectionId;
+  /** Esc goes here instead of back in the history (a form inside another section); unsaved edits ask first. */
+  onBack?: () => void;
+  /** More key contexts, and their actions: onAct returns true when it took the key. */
+  extraCtxs?: readonly KeyCtx[];
+  onAct?: (b: Binding) => boolean;
+  /** Shown under the list (a test's result, a Helm snippet). */
+  below?: JSX.Element;
+}): JSX.Element {
   const env = useEnv();
   const st = props.store;
   /** The group allowlist is for k9w:super-admin to change: a group in it can have a row with cluster-admin rights. */
@@ -134,13 +146,20 @@ export function SettingsSection(props: { store: SettingsStore; section: SectionI
     });
   }
 
+  /** The row and the one set and removed with it (the access key id and its secret). */
+  const withPair = (s: SettingInfo): SettingInfo[] => {
+    const other = PAIRED_KEYS[s.key];
+    const o = other ? flat().find((x) => x.key === other) : undefined;
+    return o ? [s, o] : [s];
+  };
+
   function toggleReset(s: SettingInfo) {
-    if (edited(s) === null) return st.unedit(s.key);
+    if (edited(s) === null) return withPair(s).forEach((x) => st.unedit(x.key));
     if (s.source !== "web") {
       const from = s.source === "default" ? "the default" : s.source === "env" ? "the environment" : "a flag";
       return env.flash(`${s.key} has no web value to remove: it comes from ${from}. ↺ default sets the default instead`, "warn");
     }
-    st.edit(s, null);
+    for (const x of withPair(s)) st.edit(x, null);
   }
 
   const atDefault = (s: SettingInfo) => edited(s) !== null && sameValue(s.kind, valueOf(s), s.default);
@@ -154,7 +173,8 @@ export function SettingsSection(props: { store: SettingsStore; section: SectionI
   function act(b: Binding) {
     const s = current();
     // A cluster's settings are the chart's: moving and reading work, nothing edits.
-    if (st.readOnly() && b.action.startsWith("setting")) return env.flash(MANAGED_SETTINGS_TEXT, "warn");
+    if (props.onAct?.(b)) return;
+    if (st.readOnly() && b.action.startsWith("setting")) return env.flash(st.state()?.hint || MANAGED_SETTINGS_TEXT, "warn");
     switch (b.action) {
       case "down":
         return move(sel() + 1);
@@ -181,6 +201,11 @@ export function SettingsSection(props: { store: SettingsStore; section: SectionI
         st.discard();
         return env.flash("edits discarded");
       case "escape":
+        if (props.onBack) {
+          if (count() === 0) return props.onBack();
+          setPicking(null);
+          return setLeave({ go: props.onBack });
+        }
         // With unsaved edits the router's guard asks first.
         return env.back();
     }
@@ -188,7 +213,7 @@ export function SettingsSection(props: { store: SettingsStore; section: SectionI
 
   createEffect(() =>
     env.setView({
-      ctxs: ["global", "nav", "settings"],
+      ctxs: ["global", "nav", "settings", ...(props.extraCtxs ?? [])],
       labels: {},
       helpTitle: TITLES[props.section],
       act,
@@ -240,6 +265,11 @@ export function SettingsSection(props: { store: SettingsStore; section: SectionI
       <div class="set-wrap">
       <Show when={!st.readOnly()}>
         <p class="set-keyhint">? keys</p>
+      </Show>
+      <Show when={props.section === "backup" && !st.readOnly()}>
+        <p class="set-note">
+          <span aria-hidden="true">ⓘ </span>Values saved here override the flags and environment. Saving restarts k9w for a moment (your session stays); <b>t</b> tests the values on screen first.
+        </p>
       </Show>
       <Show when={props.section === "server" && !st.readOnly()}>
         <p class="set-note">
@@ -310,6 +340,11 @@ export function SettingsSection(props: { store: SettingsStore; section: SectionI
                           <span id={helpId} class="set-help" title={s.help}>
                             {describe(s.help).text}
                           </span>
+                          <Show when={s.note}>
+                            <span class="set-help set-from" data-note>
+                              {s.note}
+                            </span>
+                          </Show>
                           <span class="set-meta">
                             <Show when={describe(s.help).env}>{(e) => <span>{e()} · </span>}</Show>
                             <span>default {showValue(s.kind, s.default)}</span>
@@ -317,7 +352,7 @@ export function SettingsSection(props: { store: SettingsStore; section: SectionI
                               <span class="set-was"> · falls back to the flag, environment or default</span>
                             </Show>
                             <Show when={dirty(s) && !reset()}>
-                              <span class="set-was"> · was {showValue(s.kind, s.value)}</span>
+                              <span class="set-was"> · was {s.kind === "secret" ? (s.set ? "set" : "not set") : showValue(s.kind, s.value)}</span>
                             </Show>
                           </span>
                           <Show when={problem()}>
@@ -332,7 +367,7 @@ export function SettingsSection(props: { store: SettingsStore; section: SectionI
                         fallback={
                           <span class="set-edit">
                             <span class="set-value">
-                              {showValue(s.kind, s.value)}
+                              {s.kind === "secret" ? (s.set ? "set" : "not set") : showValue(s.kind, s.value)}
                             </span>
                           </span>
                         }
@@ -371,12 +406,13 @@ export function SettingsSection(props: { store: SettingsStore; section: SectionI
                                   <input
                                     id={inputId(s.key)}
                                     class="set-input"
+                                    type={s.kind === "secret" ? "password" : "text"}
                                     value={valueOf(s)}
                                     disabled={reset()}
-                                    autocomplete="off"
+                                    autocomplete={s.kind === "secret" ? "new-password" : "off"}
                                     autocapitalize="off"
                                     spellcheck={false}
-                                    placeholder={s.kind === "list" ? "comma-separated" : ""}
+                                    placeholder={s.kind === "list" ? "comma-separated" : s.kind === "secret" ? (s.set ? "stored · type to replace" : "not set") : ""}
                                     aria-describedby={helpId}
                                     aria-invalid={problem() !== ""}
                                     onFocus={selectRow}
@@ -465,7 +501,7 @@ export function SettingsSection(props: { store: SettingsStore; section: SectionI
                             type="button"
                             class="tool set-ico"
                             tabindex="-1"
-                            disabled={reset() || adminOnly(s) || atDefault(s) || (!dirty(s) && s.source !== "web" && sameValue(s.kind, s.value, s.default))}
+                            disabled={reset() || adminOnly(s) || s.kind === "secret" || atDefault(s) || (!dirty(s) && s.source !== "web" && sameValue(s.kind, s.value, s.default))}
                             title={adminOnly(s) ? GROUPS_ADMIN_ONLY : `Reset to default: set the edit to ${showValue(s.kind, s.default)}`}
                             aria-label={`Reset ${s.key} to default`}
                             onMouseDown={(e) => e.preventDefault()}
@@ -516,6 +552,7 @@ export function SettingsSection(props: { store: SettingsStore; section: SectionI
           )}
         </For>
       </div>
+      {props.below}
       <Show when={st.error()}>
         <div class="auth-err set-error" role="alert">
           {st.error()}

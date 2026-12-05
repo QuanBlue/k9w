@@ -144,7 +144,18 @@ function Facts(props: { s: BucketStatus; now: number }): JSX.Element {
 }
 
 /** The panel. Its keys (n, r, Enter, the cursor) are handled by the section through the model. */
-export function BucketPanel(props: { m: BucketModel; /** No restore for this account. */ locked?: boolean; onRestore: () => void; onRun: () => void; onRefresh: () => void }): JSX.Element {
+export function BucketPanel(props: {
+  m: BucketModel;
+  /** No restore (and no storage settings) for this account. */
+  locked?: boolean;
+  /** k9w runs in a cluster: the storage comes from the Helm values. */
+  inCluster?: boolean;
+  onRestore: () => void;
+  onRun: () => void;
+  onRefresh: () => void;
+  /** Opens the object storage settings (c). */
+  onConfigure?: () => void;
+}): JSX.Element {
   const m = () => props.m;
   const st = () => m().status();
   const [now, setNow] = createSignal(Date.now());
@@ -169,9 +180,29 @@ export function BucketPanel(props: { m: BucketModel; /** No restore for this acc
       </Show>
       <Show when={st() && !st()!.enabled}>
         <p data-bucket-off>
-          Scheduled backups to object storage are <b>not configured</b>. Turn them on with <code>backup.objectStorage.enabled</code> in the Helm values (endpoint, bucket, the age public keys to encrypt to, and a credentials Secret or an IRSA role), or with
-          <code>--backup-s3-bucket</code> and its companions in local mode. See docs/deploy.md, “Scheduled backups to object storage”.
+          Scheduled backups to object storage are <b>not configured</b>.{" "}
+          <Show
+            when={props.inCluster}
+            fallback={
+              <Show when={!props.locked} fallback={<>Only members of k9w:super-admin can set them.</>}>
+                Set them here: <b>c</b> opens the storage settings (endpoint, bucket, access key, the age public keys to encrypt to), with a test before you save. Flags and environment variables (<code>--backup-s3-bucket</code> and its companions) work too.
+              </Show>
+            }
+          >
+            Turn them on with <code>backup.objectStorage.enabled</code> in the Helm values (endpoint, bucket, the age public keys to encrypt to, and a credentials Secret or an IRSA role);{" "}
+            <Show when={!props.locked}>
+              <b>c</b> shows the settings and a values snippet.
+            </Show>
+          </Show>{" "}
+          See docs/deploy.md, “Scheduled backups to object storage”.
         </p>
+        <Show when={!props.locked && props.onConfigure}>
+          <div class="bk-actions">
+            <button type="button" class="btn" onClick={() => props.onConfigure?.()} title="Object storage settings (c)" data-act="configure-off">
+              &lt;Storage settings&gt;
+            </button>
+          </div>
+        </Show>
       </Show>
       <Show when={st()?.enabled ? st() : undefined}>
         {(s) => (
@@ -193,7 +224,12 @@ export function BucketPanel(props: { m: BucketModel; /** No restore for this acc
               <button type="button" class="btn btn-dim" onClick={() => props.onRefresh()} title="Read the status and the list again (r)" data-act="refresh">
                 &lt;Refresh&gt;
               </button>
-              <span class="bk-keys">n run now · j k move · Enter restore · r refresh</span>
+              <Show when={!props.locked && props.onConfigure}>
+                <button type="button" class="btn btn-dim" onClick={() => props.onConfigure?.()} title="Object storage settings (c)" data-act="configure">
+                  &lt;Settings&gt;
+                </button>
+              </Show>
+              <span class="bk-keys">n run now · j k move · Enter restore · r refresh · c settings</span>
             </div>
             <Show when={m().listError()}>
               <Banner level="err">{m().listError()}</Banner>

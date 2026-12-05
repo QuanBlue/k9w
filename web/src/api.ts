@@ -763,9 +763,11 @@ export const auditActions = () => request<{ actions: string[]; outcomes: string[
 
 // ---- server settings (admin console) ----
 
-export type SettingGroup = "features" | "sessions" | "access" | "network";
-export type SettingSource = "default" | "env" | "flag" | "web";
-export type SettingKind = "bool" | "duration" | "string" | "list";
+export type SettingGroup = "features" | "sessions" | "access" | "network" | "backup";
+/** helm: in a cluster, set by the chart's values (Admin > Backup). */
+export type SettingSource = "default" | "env" | "flag" | "web" | "helm";
+/** secret: write-only (the object storage's secret access key); the server only says whether it is set. */
+export type SettingKind = "bool" | "duration" | "string" | "list" | "secret";
 
 export interface SettingInfo {
   key: string;
@@ -780,6 +782,10 @@ export interface SettingInfo {
   help: string;
   /** The only values the setting accepts, when they are a fixed set (a dropdown); absent for free text. */
   options?: string[];
+  /** A secret: whether one is stored (its value is never sent). */
+  set?: boolean;
+  /** Where the value comes from, when the source alone does not say it (the object storage's credentials). */
+  note?: string;
 }
 
 export interface PendingSettings {
@@ -801,12 +807,36 @@ export interface SettingsState {
   ignored?: string[];
   /** An unusable settings file that was moved aside; the settings it held are not in use. */
   setAside?: string;
+  /** Admin > Backup in a cluster: the Helm values that give these settings. */
+  helm?: string;
+  /** Admin > Backup in local mode: where the access key is stored (sealed). */
+  credentialsFile?: string;
 }
 
 export const getSettings = (o: { background?: boolean } = {}) => request<SettingsState>("/api/admin/settings", o);
 /** A value of null removes the web override. The answer is 202: the server restarts. */
 export const putSettings = (values: Record<string, string | null>) =>
   request<{ restarting: boolean; confirmBy: string | null; url: string }>("/api/admin/settings", { method: "PUT", body: { values } });
+/** Admin > Backup: where the scheduled backups go (k9w:super-admin only). Same shapes as the settings. */
+export const getBackupSettings = (o: { background?: boolean } = {}) => request<SettingsState>("/api/admin/backup/settings", o);
+export const putBackupSettings = (values: Record<string, string | null>) =>
+  request<{ restarting: boolean; confirmBy: string | null; url: string }>("/api/admin/backup/settings", { method: "PUT", body: { values } });
+
+export interface StorageTestStep {
+  step: "settings" | "write" | "list" | "delete";
+  ok: boolean;
+  message: string;
+}
+export interface StorageTestResult {
+  ok: boolean;
+  steps: StorageTestStep[];
+  endpoint: string;
+  bucket: string;
+  prefix: string;
+}
+/** Tests the storage with the saved values and these edits (nothing is saved): a probe object is written, listed and deleted. */
+export const testBackupSettings = (values: Record<string, string | null>) =>
+  request<StorageTestResult>("/api/admin/backup/settings/test", { method: "POST", body: { values } });
 export const confirmSettings = () => request<object>("/api/admin/settings/confirm", { method: "POST", body: {} });
 
 /** Changes the caller's password; every session of the account ends, this one too. */

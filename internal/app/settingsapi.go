@@ -117,6 +117,10 @@ type pendingView struct {
 func (s *settingsAPI) rows(web map[string]string) []settingRow {
 	rows := make([]settingRow, 0, len(settings.Keys))
 	for _, k := range settings.Keys {
+		if k.Group == settings.GroupBackup {
+			// Admin > Backup shows and edits them (backupSettingsAPI).
+			continue
+		}
 		src := s.cfg.Sources[k.Name]
 		if _, ok := web[k.Name]; ok {
 			src = "web"
@@ -246,8 +250,13 @@ func (s *settingsAPI) put(w http.ResponseWriter, r *http.Request, sess auth.Sess
 	diff := map[string]*string{}
 	next := f.Clone().Values
 	for _, name := range sortedKeys(req.Values) {
-		if _, ok := settings.Lookup(name); !ok {
+		k, ok := settings.Lookup(name)
+		if !ok {
 			return settingsErr(http.StatusBadRequest, "unknown_setting", fmt.Sprintf("%q is not an editable setting", name))
+		}
+		if k.Group == settings.GroupBackup {
+			// Only a super-admin changes them, in Admin > Backup, after a test.
+			return settingsErr(http.StatusBadRequest, "unknown_setting", fmt.Sprintf("%q is changed in Admin > Backup (PUT /api/admin/backup/settings)", name))
 		}
 		v := req.Values[name]
 		switch {

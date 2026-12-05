@@ -3,12 +3,13 @@
 
 import { ApiError, type SettingGroup, type SettingInfo, type SettingKind } from "./api";
 
-export type SettingsSection = "security" | "server";
+export type SettingsSection = "security" | "server" | "backup";
 
-/** Security = sessions + access; Server = features + network, in this order. */
+/** Security = sessions + access; Server = features + network, in this order; Backup's object storage = backup. */
 export const SECTION_GROUPS: Record<SettingsSection, readonly SettingGroup[]> = {
   security: ["sessions", "access"],
   server: ["features", "network"],
+  backup: ["backup"],
 };
 
 export const GROUP_TITLES: Record<SettingGroup, string> = {
@@ -16,6 +17,7 @@ export const GROUP_TITLES: Record<SettingGroup, string> = {
   access: "Access",
   features: "Features",
   network: "Network",
+  backup: "Scheduled backups to object storage",
 };
 
 /** Edits by key: a new value, or null to remove the web override. A key with no edit is unchanged. */
@@ -84,7 +86,9 @@ export function changes(settings: readonly SettingInfo[], edits: Edits): Change[
     const to = edits[s.key]!;
     if (to !== null && sameValue(s.kind, to, s.value)) continue;
     if (to === null && s.source !== "web") continue;
-    out.push({ key: s.key, kind: s.kind, from: s.value, to: to === null ? null : normalize(s.kind, to), confirm: s.confirm });
+    // A secret's value never comes from the server: "from" says only whether one is stored.
+    const from = s.kind === "secret" ? (s.set ? "set" : "") : s.value;
+    out.push({ key: s.key, kind: s.kind, from, to: to === null ? null : normalize(s.kind, to), confirm: s.confirm });
   }
   return out;
 }
@@ -99,6 +103,7 @@ export const needsConfirm = (cs: readonly Change[]): boolean => cs.some((c) => c
 
 /** A value as people read it in a summary. */
 export function showValue(kind: SettingKind, v: string): string {
+  if (kind === "secret") return v === "" ? "(not set)" : "••••••••";
   if (kind === "bool") return normalize(kind, v) === "true" ? "on" : "off";
   if (kind === "duration") {
     const t = parseDuration(v);
@@ -106,6 +111,12 @@ export function showValue(kind: SettingKind, v: string): string {
   }
   return v === "" ? "(empty)" : v;
 }
+
+/** Settings set and removed together: the object storage's access key id and its secret. */
+export const PAIRED_KEYS: Readonly<Record<string, string>> = {
+  "backup-s3-access-key-id": "backup-s3-secret-access-key",
+  "backup-s3-secret-access-key": "backup-s3-access-key-id",
+};
 
 /** The primary cluster's connection: still settings keys, but edited in Admin > Clusters, not in a section. */
 export const PRIMARY_KEYS: readonly string[] = ["kubeconfig", "context"];
@@ -175,7 +186,13 @@ export function settingsErrorText(e: unknown): string {
     case "confirm_expired":
       return "the time to confirm has passed: the previous settings come back";
     case "settings_managed":
-      return MANAGED_SETTINGS_TEXT;
+      return e.message.includes("backup.objectStorage") ? e.message : MANAGED_SETTINGS_TEXT;
+    case "endpoint_refused":
+      return `the endpoint is refused (nothing was changed): ${e.message}`;
+    case "backup_credentials":
+      return `no access key: ${e.message}`;
+    case "cluster_admin_required":
+      return e.message;
     case "groups_managed":
       return MANAGED_GROUPS_TEXT;
     default:

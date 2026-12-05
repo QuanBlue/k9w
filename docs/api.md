@@ -2068,13 +2068,42 @@ Errors are those of J.4, and also:
 Audited as `backup_restore` with `source=s3` in the detail. A failure before anything was
 written is audited with `reason=<code>`.
 
-### J.6 Audit actions
+### J.6 Storage settings: `/api/admin/backup/settings`
+
+Members of `k9w:super-admin` only, on every route (others: `403 cluster_admin_required`).
+
+- `GET` answers the shape of `GET /api/admin/settings`: `settings` rows of the group `backup`
+  (`backup-enabled`, `backup-s3-endpoint`, `backup-s3-bucket`, `backup-s3-region`,
+  `backup-s3-prefix`, `backup-s3-path-style`, `backup-s3-allow-http`, `backup-schedule`,
+  `backup-keep`, `backup-catchup`, `backup-recipients`, `backup-include-conversations`), then
+  `backup-s3-access-key-id` and `backup-s3-secret-access-key` (`kind: "secret"`, `value` always
+  empty, `set` whether one is stored; `note` says where the credentials come from), `restartedAt`,
+  and in local mode `file` and `credentialsFile`. In a cluster: `readOnly: true`, `hint`, the
+  source `helm` for every value not at its default, and `helm`, the chart values that give them.
+- `PUT` (step-up) takes `{"values": {"key": "value" | null}}` like the settings: `null` removes the
+  web value; the access key id and its secret are set together (a new secret alone keeps the
+  stored id) and removed together. The values are loaded as the restart would load them, then,
+  when the backups are on, the schedule, the age keys, the credentials, the endpoint (bucket name,
+  `https`, or `http` with `backup-s3-allow-http`) and its addresses (the clusters' address policy,
+  `endpoint_refused`) are checked. `202 {"restarting": true, "confirmBy": null, "url": …}`: k9w
+  restarts in-process. Errors: `400 invalid_setting`, `unknown_setting`, `backup_credentials`,
+  `nothing_to_change`, `endpoint_refused`; `409 change_pending` (a network change of the Server
+  section waits for its confirmation), `409 settings_managed` in a cluster.
+- `POST /test` (step-up; five a minute per admin, `429 rate_limited`) takes the same body and saves
+  nothing: with the saved values and these edits it writes the object
+  `<prefix>.k9w-storage-test-<random>`, lists it and deletes it (also when the listing fails).
+  `200 {"ok", "steps": [{"step": "settings"|"write"|"list"|"delete", "ok", "message"}],
+  "endpoint", "bucket", "prefix"}`; `400 backup_off` when the values leave the backups off.
+
+### J.7 Audit actions
 
 | Action | When | Detail |
 |---|---|---|
 | `backup_upload` | every upload: `trigger=schedule` (also catch-up and retries), `manual` (J.3) or `cli` | success: `trigger=… bytes=… sha256=<16 hex>… deleted=<n> conversations=included\|excluded` (and ` prune=failed`); failure: `trigger=… error=<storage error code>` |
 | `backup_bucket_preview` | J.4 | see J.4 |
 | `backup_restore` | J.5 and `k9w restore --from s3://…` | `source=s3 sha256=…` |
+| `backup_settings` | J.6 `PUT` (also refused: `denied`, or `failure` with `reason=`) | `key=<new> was=<old>` per value, and `credentials=changed\|removed`; never the secret |
+| `backup_storage_test` | J.6 `POST /test` | `endpoint=<host> bucket=… result=ok` or `failed=<step>`, or `reason=<code>` |
 
 `user` is empty for scheduled runs and the CLI, and the admin for `manual`. `name` is the
 object's file name (the prefix is configuration).

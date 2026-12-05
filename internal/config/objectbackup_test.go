@@ -102,3 +102,31 @@ func TestObjectBackupConfig(t *testing.T) {
 		t.Fatalf("bad env: %v", err)
 	}
 }
+
+// --backup-enabled=false (or K9W_BACKUP_ENABLED=false) pauses the scheduled
+// backups and keeps the rest; a later flag (the web overlay) turns them on.
+// In local mode the access key may come from the admin console, so the flags
+// need none.
+func TestObjectBackupEnabledFlag(t *testing.T) {
+	env := map[string]string{
+		"K9W_EXTERNAL_URL": "https://k9w.example.com", "K9W_BACKUP_S3_ENDPOINT": "https://s3.example.com",
+		"K9W_BACKUP_S3_BUCKET": "b-1", "K9W_BACKUP_RECIPIENTS": "age1xxxx", "K9W_BACKUP_ENABLED": "false",
+	}
+	load := func(args ...string) (*Config, error) {
+		return Load(append([]string{"--kubeconfig=/unused", "--users-file=/tmp/u.json"}, args...), func(k string) string { return env[k] }, io.Discard)
+	}
+	c, err := load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.ObjectBackup.Enabled() || !c.ObjectBackup.Disabled || c.ObjectBackup.Bucket != "b-1" || c.Sources["backup-enabled"] != "env" {
+		t.Fatalf("%+v %v", c.ObjectBackup, c.Sources["backup-enabled"])
+	}
+	if c, err = load("--backup-enabled=false", "--backup-enabled"); err != nil || !c.ObjectBackup.Enabled() {
+		t.Fatalf("later flag: %v %+v", err, c)
+	}
+	env["K9W_BACKUP_ENABLED"] = "maybe"
+	if _, err := load(); err == nil || !strings.Contains(err.Error(), "K9W_BACKUP_ENABLED") {
+		t.Fatalf("bad env: %v", err)
+	}
+}

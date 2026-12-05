@@ -1133,6 +1133,13 @@ The backups are encrypted to **age public keys**, so k9w can write them but cann
 The private keys stay with you, outside the cluster. Someone who reads the bucket, or the
 cluster's Secrets, learns nothing from the backups.
 
+In a cluster the admin console's **Backup** section shows these settings read-only (`c`, members
+of `k9w:super-admin`): each value with the source `helm`, never a secret, and the values snippet that
+gives them, with the `networkPolicy.objectStorage` entries and the credentials Secret or IRSA
+role to fill in. There is no web override in a cluster, so the app and the chart never disagree:
+change them with `helm upgrade`. In local mode they are editable there
+([local-mode.md](local-mode.md#scheduled-backups-to-object-storage)).
+
 How it runs:
 
 - Exactly one pod makes each scheduled backup: daily at 02:00 UTC by default, a slot missed

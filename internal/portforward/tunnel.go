@@ -30,10 +30,9 @@ const TunnelProtocol = "k9w.tcp.v1"
 // the close says why.
 const TunnelEnded = websocket.StatusPolicyViolation
 
-const (
-	tunnelPing      = 30 * time.Second
-	tunnelReadLimit = 1 << 20
-)
+var tunnelPing = 30 * time.Second
+
+const tunnelReadLimit = 1 << 20
 
 // serveTunnel answers TunnelPath. A GET without an upgrade only says whether
 // the token is that of a live TCP forward (204), so that the client can fail

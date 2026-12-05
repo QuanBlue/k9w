@@ -9,6 +9,7 @@ package auth
 // most once.
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -62,6 +63,8 @@ type sharedChallengeStore struct {
 	log  *slog.Logger
 	seal func(aad, data []byte) ([]byte, error)
 	open func(aad, sealed []byte) ([]byte, error)
+	// timeout bounds one change of the shared document; zero is challengeTimeout.
+	timeout time.Duration
 }
 
 // challengeName names the challenge of k without giving away the session ID.
@@ -136,7 +139,8 @@ func (cs *sharedChallengeStore) take(ctx context.Context, k challengeKey, p payl
 func (cs *sharedChallengeStore) change(ctx context.Context, now time.Time, edit func(map[string]challengeRecord) bool) error {
 	// A client that goes away must not leave a challenge that can be asked for
 	// again.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), challengeTimeout)
+	timeout := cmp.Or(cs.timeout, challengeTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
 	var err error
 	for attempt := range store.CASAttempts {

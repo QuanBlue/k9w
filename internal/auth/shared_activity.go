@@ -53,6 +53,8 @@ type activitySync struct {
 	log   *slog.Logger
 	step  time.Duration
 	every time.Duration
+	// timeout bounds one read or write of the shared document.
+	timeout time.Duration
 
 	mu      sync.Mutex
 	pending map[string]activityRecord
@@ -70,7 +72,7 @@ type activitySync struct {
 
 func newActivitySync(b store.Backend, idle time.Duration, now func() time.Time, log *slog.Logger) *activitySync {
 	step := min(maxActivityStep, idle/4)
-	return &activitySync{b: b, now: now, log: log, step: step, every: min(maxActivityEvery, step/2),
+	return &activitySync{b: b, now: now, log: log, step: step, every: min(maxActivityEvery, step/2), timeout: activityTimeout,
 		pending: map[string]activityRecord{}, queued: map[string]activityRecord{}, meta: map[string]sessionMeta{}}
 }
 
@@ -122,7 +124,7 @@ func (a *activitySync) describe(ref string, m sessionMeta) {
 
 // sessionsOf returns the described sessions of user that any replica wrote.
 func (a *activitySync) sessionsOf(ctx context.Context, user string) map[string]seenSession {
-	ctx, cancel := context.WithTimeout(ctx, activityTimeout)
+	ctx, cancel := context.WithTimeout(ctx, a.timeout)
 	defer cancel()
 	snap, err := a.b.Load(ctx)
 	if err != nil {
@@ -187,7 +189,7 @@ func (a *activitySync) flush() {
 }
 
 func (a *activitySync) write(batch map[string]activityRecord) error {
-	ctx, cancel := context.WithTimeout(context.Background(), activityTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), a.timeout)
 	defer cancel()
 	for attempt := range store.CASAttempts {
 		if err := store.CASBackoff(ctx, attempt); err != nil {
@@ -287,7 +289,7 @@ func decodeActivity(raw []byte) map[string]activityRecord {
 
 // lookup returns the shared last activity of sid.
 func (a *activitySync) lookup(ctx context.Context, sid string) (time.Time, bool) {
-	ctx, cancel := context.WithTimeout(ctx, activityTimeout)
+	ctx, cancel := context.WithTimeout(ctx, a.timeout)
 	defer cancel()
 	snap, err := a.b.Load(ctx)
 	if err != nil {

@@ -10,6 +10,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// pollFn is unix.Poll; a variable so that a test can interrupt it.
+var pollFn = unix.Poll
+
 // readyWithin reports whether a read of f would not block within d: it has data,
 // or its writer is gone (EOF). It never reads.
 func readyWithin(f *os.File, d time.Duration) bool {
@@ -20,7 +23,7 @@ func readyWithin(f *os.File, d time.Duration) bool {
 		if left < 0 {
 			left = 0
 		}
-		n, err := unix.Poll(fds, int(left.Milliseconds()))
+		n, err := pollFn(fds, int(left.Milliseconds()))
 		if errors.Is(err, unix.EINTR) {
 			continue
 		}

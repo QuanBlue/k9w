@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -152,47 +153,58 @@ func TestWatchEndsAtOnceThenClosed(t *testing.T) {
 // The messages of a watch whose loop is busy wait; a watch that ends meanwhile
 // drops them (the fetch goroutine returns instead of blocking).
 func TestFetchStopsWhenTheWatchEnds(t *testing.T) {
+	// busyWatch is a watch whose loop is stuck sending a diff to a subscriber
+	// that does not take it, so that the messages of fetch queue up.
+	busyWatch := func(t *testing.T, retryBase time.Duration) (*Hub, *fakeSource, *fakeStream, *watch, chan struct{}) {
+		src := newFakeSource([]kube.Row{testRow("u1", "a", "x")})
+		h := hubOf(src, HubOptions{RetryBase: retryBase, Tick: time.Second, SlowList: 100 * time.Hour})
+		gate := make(chan struct{})
+		s, r := newSub(t, "a")
+		send := s.Send
+		var block atomic.Bool
+		s.Send = func(b []byte) {
+			send(b)
+			if block.Load() {
+				<-gate
+			}
+		}
+		_ = h.Subscribe(kube.DevIdentity(), pods, "default", s)
+		r.snapshot(t)
+		st := <-src.streams
+		w := onlyWatch(t, h)
+		block.Store(true)
+		st.ev <- kube.Event{Type: kube.Added, Rows: []kube.Row{testRow("u2", "b", "x")}}
+		time.Sleep(2 * time.Second) // the tick sends the diff: the loop blocks
+		synctest.Wait()
+		return h, src, st, w, gate
+	}
 	t.Run("events", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
-			src := newFakeSource([]kube.Row{testRow("u1", "a", "x")})
-			h := hubOf(src, HubOptions{Tick: 100 * time.Hour, SlowList: 100 * time.Hour})
-			s, r := newSub(t, "a")
-			_ = h.Subscribe(kube.DevIdentity(), pods, "default", s)
-			r.snapshot(t)
-			st := <-src.streams
-			w := onlyWatch(t, h)
-			w.mu.Lock() // the loop blocks on the first message
-			for range 6 {
+			h, _, st, w, gate := busyWatch(t, time.Hour)
+			for range 5 {
 				st.ev <- kube.Event{Type: kube.Modified}
 			}
-			synctest.Wait() // one taken, four queued, one being sent
+			synctest.Wait() // four queued, one being sent
 			w.cancel()
-			synctest.Wait()
-			w.mu.Unlock()
+			synctest.Wait() // fetch gave up the send
+			close(gate)
 			h.Close()
 		})
 	})
 	t.Run("stale", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
-			src := newFakeSource([]kube.Row{testRow("u1", "a", "x")})
-			h := hubOf(src, HubOptions{RetryBase: time.Second, Tick: 100 * time.Hour, SlowList: 100 * time.Hour})
-			s, r := newSub(t, "a")
-			_ = h.Subscribe(kube.DevIdentity(), pods, "default", s)
-			r.snapshot(t)
-			st := <-src.streams
-			w := onlyWatch(t, h)
-			w.mu.Lock()
-			for range 5 {
+			h, src, st, w, gate := busyWatch(t, time.Second)
+			for range 4 {
 				st.ev <- kube.Event{Type: kube.Modified}
 			}
-			synctest.Wait() // one taken, four queued: the queue is full
+			synctest.Wait() // four queued: the queue is full
 			src.setListErr(&kube.StatusError{Code: http.StatusServiceUnavailable, Message: "down"})
 			st.ev <- io.ErrUnexpectedEOF // re-list after a pause, which fails
 			time.Sleep(time.Hour)        // past the pause
 			synctest.Wait()              // sending the stale frame
 			w.cancel()
-			synctest.Wait()
-			w.mu.Unlock()
+			synctest.Wait() // fetch gave up the send
+			close(gate)
 			h.Close()
 		})
 	})
@@ -294,8 +306,9 @@ func TestEvictOwnWatchesOnly(t *testing.T) {
 	t.Cleanup(h.Close)
 	alice, bob := kube.Identity{Username: "alice"}, kube.Identity{Username: "bob"}
 	for _, id := range []kube.Identity{alice, bob} {
-		s, _ := newSub(t, "a")
+		s, r := newSub(t, "a")
 		_ = h.Subscribe(id, pods, "default", s)
+		r.snapshot(t)
 		h.Unsubscribe(s) // lingers
 	}
 	s, _ := newSub(t, "b")
@@ -522,3 +535,36 @@ func TestClientSourceHelmWatchError(t *testing.T) {
 	}
 }
 
+
+// A removed cluster also ends the watches and stats polls that linger without
+// a subscriber, and stops their linger timers.
+func TestDropClusterEndsLingering(t *testing.T) {
+	src := &statsSource{metricsSource: newMetricsSource(newFakeSource())}
+	h := hubOf(src, HubOptions{UsageInterval: time.Hour, Linger: time.Hour})
+	t.Cleanup(h.Close)
+	s, r := newSub(t, "a")
+	if err := h.Subscribe(kube.DevIdentity(), pods, "default", s); err != nil {
+		t.Fatal(err)
+	}
+	if f := r.next(t); f.T != "cols" {
+		t.Fatalf("got %+v", f)
+	}
+	h.Unsubscribe(s)
+	st, _ := newSub(t, "st")
+	if err := h.SubscribeStats(kube.DevIdentity(), st); err != nil {
+		t.Fatal(err)
+	}
+	h.Unsubscribe(st)
+	h.mu.Lock()
+	lingering := len(h.watches) == 1 && len(h.stats) == 1
+	h.mu.Unlock()
+	if !lingering {
+		t.Fatal("nothing lingers")
+	}
+	h.DropCluster("")
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.watches) != 0 || len(h.stats) != 0 {
+		t.Fatalf("%d watches, %d polls left", len(h.watches), len(h.stats))
+	}
+}

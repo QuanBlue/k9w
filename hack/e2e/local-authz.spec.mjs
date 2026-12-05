@@ -1324,12 +1324,13 @@ T("live: a server restart keeps sessions, tables and ceilings", async () => {
   const L = (who, c, ns, label, expected, r) => cell("live", who, c, ns, label, expected, outcome(r), why(r));
   await stepup(U["ed-a"]);
   L("ed-a", "lab", "team-a", "write after restart", "allow", await call(U["ed-a"], "POST", q("/api/scale/apps/v1/deployments/team-a/authz-web", "lab"), { replicas: 2 }));
-  // The mode of a remote cluster is not stored: until the monitor's first round reads it, a
-  // shared cluster is served by impersonation, which its credentials may not do (fail closed).
-  // Recorded: how long it takes to work again (a design decision in the report).
+  // The mode of a remote cluster is not stored, but it is read before the server listens (D1):
+  // right after a restart a shared cluster answers, or at worst 503 cluster_checking, never the
+  // impersonation 403 ("cannot impersonate resource users").
   const t0 = Date.now();
   const first = await call(U["vw-b"], "GET", q("/api/object/_/v1/configmaps/team-b/authz-cm", "lab-ns"));
-  cell("live", "vw-b", "lab-ns", "team-b", "read on a shared cluster right after restart (info: fails closed)", outcome(first), outcome(first), why(first));
+  const firstOk = outcome(first) === "allow" || (first.status === 503 && first.body?.error?.code === "cluster_checking");
+  cell("live", "vw-b", "lab-ns", "team-b", "read on a shared cluster right after restart (served, or 503 cluster_checking)", "allow", firstOk ? "allow" : "deny", why(first));
   let rd = first;
   while (outcome(rd) !== "allow" && Date.now() - t0 < 400_000) {
     await sleep(5000);

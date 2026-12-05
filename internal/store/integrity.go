@@ -110,6 +110,10 @@ func NewUserStoreWithKeys(b Backend, keys *Keys, onViolation func(name string)) 
 	return NewSignedUserStore(b, IntegrityOptions{Key: keys.Integrity, Migrating: keys.IntegrityPending, OnViolation: onViolation})
 }
 
+// integritySign is a hook for tests: Sign only fails for values that cannot be
+// encoded, which a stored record never is.
+var integritySign = integrity.Sign
+
 func userDomain(name string) string { return "user/" + name }
 
 // signUser sets u.MAC. A store without integrity leaves it empty.
@@ -118,7 +122,7 @@ func (s *UserStore) signUser(u *User) error {
 	if s.in == nil {
 		return nil
 	}
-	mac, err := integrity.Sign(s.in.key, userDomain(u.Username), *u)
+	mac, err := integritySign(s.in.key, userDomain(u.Username), *u)
 	if err != nil {
 		return err
 	}

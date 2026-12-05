@@ -77,7 +77,7 @@ func LoadOrCreateKeys(ctx context.Context, b Backend) (*Keys, error) {
 			v := data[k]
 			if len(v) == 0 {
 				nk := make([]byte, KeySize)
-				if _, err := rand.Read(nk); err != nil {
+				if _, err := randRead(nk); err != nil {
 					return nil, err
 				}
 				data[k] = nk

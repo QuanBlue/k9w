@@ -796,27 +796,27 @@ describe("Conversation", () => {
     // /history: error then success, navigation, delete error, delete current conv, open
     listFail = true;
     await run("/history");
-    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(0);
     expect(textOf(m.root)).toContain("list err");
     m.key("Escape");
 
     listFail = false;
     await run("/history");
-    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(0);
     m.patch();
     m.key("j");
     m.key("k");
     delFail = true;
     m.key("d");
-    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(0);
     expect(textOf(m.root)).toContain("del err");
 
     delFail = false;
     m.key("d"); // deletes c1 (current conv -> calls newConversation)
-    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(0);
     expect(m.st.store.newConversation).toHaveBeenCalled();
     m.key("Enter"); // opens c2
-    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(0);
     expect(m.st.store.open).toHaveBeenCalledWith("c2");
 
     await run("/new");

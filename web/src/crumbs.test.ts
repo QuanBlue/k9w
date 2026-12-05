@@ -4,14 +4,14 @@ import { crumbsFor } from "./crumbs";
 describe("crumbsFor", () => {
   it("formats special routes: bookmarks, overview, xray, cani, admin", () => {
     expect(crumbsFor({ route: { ns: "_", resource: "k9w-bookmarks" }, stack: [] })).toEqual([{ label: "bookmarks", at: -1 }]);
-    expect(crumbsFor({ route: { ns: "_", resource: "k9w-overview" }, stack: [] })).toEqual([{ label: "overview", at: -1 }]);
+    expect(crumbsFor({ route: { ns: "_", resource: "overview" }, stack: [] })).toEqual([{ label: "overview", at: -1 }]);
     expect(crumbsFor({ route: { ns: "default", resource: "k9w-xray" }, stack: [] })).toEqual([
       { label: "xray", at: -1 },
       { label: "", at: -1 },
     ]);
     expect(crumbsFor({ route: { ns: "default", resource: "k9w-xray", name: "pods" }, stack: [] }).map((c) => c.label)).toEqual(["xray", "pods"]);
-    expect(crumbsFor({ route: { ns: "default", resource: "k9w-cani" }, stack: [] }).map((c) => c.label)).toEqual(["k9w-cani"]);
-    expect(crumbsFor({ route: { ns: "default", resource: "k9w-cani", name: "bob" }, stack: [] }).map((c) => c.label)).toEqual(["k9w-cani", "bob"]);
+    expect(crumbsFor({ route: { ns: "default", resource: "can-i" }, stack: [] }).map((c) => c.label)).toEqual(["can-i"]);
+    expect(crumbsFor({ route: { ns: "default", resource: "can-i", name: "bob" }, stack: [] }).map((c) => c.label)).toEqual(["can-i", "bob"]);
     expect(crumbsFor({ route: { ns: "_", resource: "admin", name: "audit" }, stack: [] }).map((c) => c.label)).toEqual(["admin", "audit"]);
   });
 

@@ -76,10 +76,23 @@ describe("KeysDialog", () => {
     await vi.waitFor(() => expect(textOf(forms[0]!)).toContain("save failed"));
     expect(input.value).toBe("");
 
-    // 3) valid key -> success, reloads list, shows Delete button
+    // 3) valid key -> success, reloads list, shows Delete button (and ignores concurrent submit while busy)
     putFail = false;
+    let releasePut: (() => void) | null = null;
+    const origFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (init?.method === "PUT" && !releasePut) {
+        await new Promise<void>((r) => (releasePut = r));
+      }
+      return origFetch(url, init);
+    });
     input.value = "sk-good";
     forms[0]!.props.onSubmit({ preventDefault: vi.fn() });
+    // Concurrent submit while busy() is non-empty is ignored
+    forms[0]!.props.onSubmit({ preventDefault: vi.fn() });
+    await vi.waitFor(() => expect(releasePut).not.toBeNull());
+    releasePut!();
+    vi.stubGlobal("fetch", origFetch);
     await vi.waitFor(() => expect(textOf(root)).toContain("key saved"));
     await vi.waitFor(() => expect(findAll(root, "button").some((b) => textOf(b).includes("Delete"))).toBe(true));
 
@@ -89,9 +102,20 @@ describe("KeysDialog", () => {
     delBtn().props.onClick();
     await vi.waitFor(() => expect(textOf(root)).toContain("delete failed"));
 
-    // 5) delete success
+    // 5) delete success (and ignores concurrent delete while busy)
     delFail = false;
+    let releaseDel: (() => void) | null = null;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (init?.method === "DELETE" && !releaseDel) {
+        await new Promise<void>((r) => (releaseDel = r));
+      }
+      return origFetch(url, init);
+    });
     delBtn().props.onClick();
+    delBtn().props.onClick();
+    await vi.waitFor(() => expect(releaseDel).not.toBeNull());
+    releaseDel!();
+    vi.stubGlobal("fetch", origFetch);
     await vi.waitFor(() => expect(textOf(root)).toContain("key deleted"));
 
     // 6) submitting shared-only form is a no-op
@@ -101,9 +125,10 @@ describe("KeysDialog", () => {
     const closeBtn = findAll(root, "button").find((b) => textOf(b).includes("Close"))!;
     closeBtn.props.onClick();
     expect(onClose).toHaveBeenCalledWith(true);
-    // Modal Escape / backdrop cancel also calls onClose
-    const backdrop = findAll(root, "div").find((d) => typeof d.props.onClick === "function");
-    backdrop?.props.onClick({ target: backdrop, currentTarget: backdrop });
+    // Modal backdrop mousedown calls onCancel -> onClose(true)
+    const modal = findAll(root, "div").find((d) => "data-modal" in d.props)!;
+    modal.props.onMouseDown({ target: modal, preventDefault: vi.fn() });
+    expect(onClose).toHaveBeenCalledTimes(2);
     dispose();
   });
 

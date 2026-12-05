@@ -512,4 +512,16 @@ describe("Guide", () => {
     expect(textOf(find(g.root, (n) => hasClass(n, "guide-hidden"))!)).toContain("off on this server");
     g.dispose();
   });
+
+  it("handles subsection elements without data-sub on scroll", async () => {
+    const admin: Me = { username: "a", groups: [], features: ON, csrfToken: "", mode: "local", superAdmin: true };
+    const g = mountGuide({ me: admin });
+    await flush();
+    g.body.querySelectorAll = () => [{ dataset: {}, getBoundingClientRect: () => ({ top: 0, bottom: 20 }) }];
+    g.body.scrollTop = 300;
+    g.body.clientHeight = 200;
+    g.body.scrollHeight = 500;
+    g.body.props.onScroll();
+    g.dispose();
+  });
 });

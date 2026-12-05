@@ -86,6 +86,7 @@ var viewRules = []ResourceRule{
 // EditRules are the rules of the ClusterRole k9w-edit (clusters.EditRole, whose
 // test keeps the two the same).
 var EditRules = []ResourceRule{
+	rr([]string{"get"}, []string{""}, "pods/attach", "pods/exec", "pods/portforward", "pods/proxy"),
 	rr(writeVerbs, []string{""}, "pods", "pods/attach", "pods/exec", "pods/portforward", "pods/proxy"),
 	rr(writeVerbs, []string{""}, "configmaps", "endpoints", "persistentvolumeclaims", "persistentvolumeclaims/status", "replicationcontrollers", "replicationcontrollers/scale", "serviceaccounts", "services", "services/proxy"),
 	rr(writeVerbs, []string{"apps"}, "daemonsets", "deployments", "deployments/rollback", "deployments/scale", "replicasets", "replicasets/scale", "statefulsets", "statefulsets/scale"),

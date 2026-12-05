@@ -2,8 +2,8 @@
 # Browser e2e: the real k9w binary against a kind cluster, in dev mode (with
 # and without --feature-exec, with the write actions and with port forwarding) and in
 # local mode (read-only, with the write actions, with port forwarding, with passkeys). Usage:
-#   hack/e2e/run.sh [dev-exec|dev-noexec|dev-write|local|local-write|dev-pf|local-pf|local-passkey|local-backup|dev-ai|dev-ai-readonly|local-ai|local-webkit ...]
-#   (default: all but local-webkit, which needs WebKit: npx playwright install webkit). The three AI modes start hack/e2e/fake-llm.mjs, a scripted model
+#   hack/e2e/run.sh [dev-exec|dev-noexec|dev-write|local|local-write|dev-pf|local-pf|local-passkey|local-backup|dev-ai|dev-ai-readonly|local-ai|local-webkit|local-authz ...]
+#   (default: all but local-webkit, which needs WebKit: npx playwright install webkit, and local-authz, which needs E2E_SECOND_KUBECONFIG). The three AI modes start hack/e2e/fake-llm.mjs, a scripted model
 #   provider, on a free port and point a temporary --ai-config at it. local-backup starts
 #   hack/e2e/fake-s3.mjs, a scripted S3-compatible storage, for the scheduled backups, and the
 #   scripted model provider too (stored AI conversations to leave out of a backup or keep).
@@ -409,6 +409,22 @@ run_mode() {
       # E2E_SEED_STATS=1: 60 days of made-up usage in stats.json, to look at the Statistics charts.
       [ -z "${E2E_SEED_STATS:-}" ] || node "$here/seed-stats.mjs" "$work/local-ai"
       start_server "$mode" --kubeconfig="$E2E_KUBECONFIG" --users-file "$E2E_USERS_FILE" --read-only=false --feature-ai --ai-config "$ai_config" --cluster-allow-cidrs 127.0.0.0/8
+      ;;
+    local-authz)
+      # Several clusters, kubeconfigs and users (local-authz.spec.mjs): the second cluster comes in four
+      # times through ServiceAccounts the spec makes (impersonation, view only, per namespace, revoked).
+      if [ -z "${E2E_SECOND_KUBECONFIG:-}" ]; then
+        echo "error: local-authz needs E2E_SECOND_KUBECONFIG (a second kind cluster)" >&2
+        result[$mode]=1
+        return 0
+      fi
+      start_fake || { result[$mode]=1; return 0; }
+      export E2E_USERS_FILE="$work/local-authz/users.json" E2E_BIN="$bin" E2E_INSTALL_NAME=e2e-authz E2E_AUTHZ_PROTECTED=authz-locked
+      mkdir -p "$work/local-authz"
+      # The spec makes its own accounts; this one only makes the users file exist.
+      printf '%s\n' "e2e-$(pw)" | "$bin" user add e2e-authz-boot --group k9w:super-admin --password --users-file "$E2E_USERS_FILE" >/dev/null
+      start_server "$mode" --kubeconfig="$E2E_KUBECONFIG" --users-file "$E2E_USERS_FILE" --read-only=false --feature-exec --feature-port-forward \
+        --feature-ai --ai-config "$ai_config" --cluster-allow-cidrs 127.0.0.0/8 --protected-namespaces "$E2E_AUTHZ_PROTECTED" --install-name "$E2E_INSTALL_NAME"
       ;;
     *)
       echo "unknown mode $mode" >&2

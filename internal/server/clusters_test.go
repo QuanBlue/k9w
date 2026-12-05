@@ -147,6 +147,10 @@ func TestClusterScoping(t *testing.T) {
 		{"header", "/api/namespaces", []string{ClusterHeader, "prod"}, 200, `"prod"`},
 		{"query and the same header", "/api/namespaces?cluster=prod", []string{ClusterHeader, "prod"}, 200, `"prod"`},
 		{"query and another header", "/api/namespaces?cluster=prod", []string{ClusterHeader, "default"}, 400, "bad_request"},
+		// Repeated values are refused, even the same twice: one reader taking the
+		// first and another the last would act on two clusters.
+		{"the query twice", "/api/namespaces?cluster=default&cluster=prod", nil, 400, "bad_request"},
+		{"the same query twice", "/api/namespaces?cluster=prod&cluster=prod", nil, 400, "bad_request"},
 		{"unknown cluster", "/api/namespaces?cluster=nope", nil, 404, `"unknown cluster"`},
 		{"unknown cluster in the header", "/api/resources", []string{ClusterHeader, "nope"}, 404, `"unknown cluster"`},
 		// A stored cluster the groups may not see answers as one that does
@@ -303,6 +307,20 @@ func TestWebSocketClusterSelector(t *testing.T) {
 		w := e.get(target, "Origin", "http://127.0.0.1:8080")
 		if w.Code != 404 || errorCode(t, w) != "unknown_cluster" {
 			t.Fatalf("%s: %d %s", target, w.Code, w.Body)
+		}
+	}
+	// The upgrade refuses a cluster named twice, like the APIs (it used to drop
+	// the error and serve the primary cluster).
+	for _, tt := range []struct {
+		target string
+		hdr    []string
+	}{
+		{"/ws?cluster=default&cluster=prod", nil},
+		{"/ws?cluster=prod", []string{ClusterHeader, "default"}},
+	} {
+		w := e.get(tt.target, append([]string{"Origin", "http://127.0.0.1:8080"}, tt.hdr...)...)
+		if w.Code != 400 || errorCode(t, w) != "bad_request" {
+			t.Fatalf("%s %v: %d %s", tt.target, tt.hdr, w.Code, w.Body)
 		}
 	}
 	// A visible cluster passes the check (this plain request is then refused

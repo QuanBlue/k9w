@@ -158,6 +158,9 @@ func EditRole() *rbacv1.ClusterRole {
 	return &rbacv1.ClusterRole{
 		ObjectMeta: metav1.ObjectMeta{Name: EditRoleName, Labels: map[string]string{"app.kubernetes.io/managed-by": "k9w-access"}},
 		Rules: []rbacv1.PolicyRule{
+			// The built-in edit reads these with Secrets in one rule; without it the
+			// shell is refused: its WebSocket upgrade is a GET on pods/exec.
+			{APIGroups: []string{""}, Resources: []string{"pods/attach", "pods/exec", "pods/portforward", "pods/proxy"}, Verbs: []string{"get"}},
 			rule([]string{""}, "pods", "pods/attach", "pods/exec", "pods/portforward", "pods/proxy"),
 			rule([]string{""}, "configmaps", "endpoints", "persistentvolumeclaims", "persistentvolumeclaims/status", "replicationcontrollers", "replicationcontrollers/scale", "serviceaccounts", "services", "services/proxy"),
 			rule([]string{"apps"}, "daemonsets", "deployments", "deployments/rollback", "deployments/scale", "replicasets", "replicasets/scale", "statefulsets", "statefulsets/scale"),
@@ -271,6 +274,10 @@ metadata:
   labels:
     ` + managedLabel + `
 rules:
+  # The built-in edit reads these together with Secrets; a shell's WebSocket upgrade is a GET.
+  - apiGroups: [""]
+    resources: [pods/attach, pods/exec, pods/portforward, pods/proxy]
+    verbs: [get]
   - apiGroups: [""]
     resources: [pods, pods/attach, pods/exec, pods/portforward, pods/proxy]
     verbs: [create, delete, deletecollection, patch, update]

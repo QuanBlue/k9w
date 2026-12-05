@@ -78,3 +78,35 @@ func TestClusterCommandHelpAndDispatch(t *testing.T) {
 		t.Fatal("the usage does not list the command")
 	}
 }
+
+// The CLI tests connections as the server's install user: K9W_INSTALL_NAME, else
+// k9w's namespace in a pod, else "local" (it used to be "local" always, so a test
+// of a credential pinned to another install's user said it could not impersonate).
+func TestClusterDepsInstallName(t *testing.T) {
+	for _, c := range []struct {
+		env  map[string]string
+		want string
+	}{
+		{map[string]string{}, "local"},
+		{map[string]string{"K9W_INSTALL_NAME": "team-x"}, "team-x"},
+		{map[string]string{"KUBERNETES_SERVICE_HOST": "10.96.0.1", "POD_NAMESPACE": "k9w-prod"}, "k9w-prod"},
+		{map[string]string{"KUBERNETES_SERVICE_HOST": "10.96.0.1", "POD_NAMESPACE": "k9w-prod", "K9W_INSTALL_NAME": "blue"}, "blue"},
+	} {
+		_, deps, done, err := clusterDeps([]string{"list"}, io.Discard, func(k string) string { return c.env[k] }, noLog)
+		if err != nil {
+			t.Fatalf("%v: %v", c.env, err)
+		}
+		done()
+		if deps.Install != c.want {
+			t.Errorf("%v: install %q, want %q", c.env, deps.Install, c.want)
+		}
+	}
+	if _, _, _, err := clusterDeps([]string{"list"}, io.Discard, func(k string) string {
+		if k == "K9W_INSTALL_NAME" {
+			return "Bad_Name"
+		}
+		return ""
+	}, noLog); err == nil || !strings.Contains(err.Error(), "K9W_INSTALL_NAME") {
+		t.Errorf("bad name: %v", err)
+	}
+}

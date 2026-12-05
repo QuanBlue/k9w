@@ -7,6 +7,29 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Fixed: `k9w cluster` and the install name
+
+- **`k9w cluster add` and `test` asked about the wrong user.** The CLI always tested whether a
+  credential may impersonate `k9w:install:local`, whatever the server's `--install-name`
+  (`K9W_INSTALL_NAME`, or k9w's namespace in a pod), so a credential pinned to the real install
+  user was reported as unable to impersonate (shared identity). It now reads `K9W_INSTALL_NAME`,
+  then the pod's namespace, as the server does.
+- **`k9w cluster rbac <id>`** prints the RBAC manifest of a cluster's access table from a shell, as
+  Admin > Clusters > `y` does.
+- **`k9w cluster access --set` saved rows above a shared-identity ceiling.** The CLI did not read
+  the cluster's mode before saving, so it stored rows the web refuses (`access_above_ceiling`);
+  the server still capped them. It now reads the mode and ceiling first and refuses them too.
+- **A cluster named twice in one request is refused.** `?cluster=a&cluster=b` (or two
+  `X-K9w-Cluster` headers) answered for the first value; it now answers 400 `bad_request`, as a
+  query and a header that differ already did. The WebSocket upgrade ignored that conflict and
+  opened on the primary cluster; it now refuses it the same way.
+- **Editors could not open a shell on a cluster bound by k9w's manifest.** `k9w-edit` (the
+  manifest of Admin > Clusters > `y`, the groups API and the Helm chart) left out the `get` on
+  `pods/exec`, `pods/attach`, `pods/portforward` and `pods/proxy` that the built-in `edit` grants
+  in the rule it shares with Secrets. A shell is a WebSocket upgrade, a GET, so Kubernetes refused
+  it (`cannot get resource "pods/exec"`). The role now has that `get`, still with no Secrets.
+  Apply the manifest (or upgrade the chart) again.
+
 ### Added: shared identity for kubeconfigs that cannot impersonate
 
 - **A remote cluster whose credentials may not impersonate now works.** k9w tells it apart

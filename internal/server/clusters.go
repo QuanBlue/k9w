@@ -48,10 +48,17 @@ func (s *Server) resolve(id kube.Identity) (clusters.Resolved, error) {
 	return res, nil
 }
 
-var errConflictingCluster = errors.New("the cluster is named twice, differently")
+// errConflictingCluster answers a request that names its cluster more than once
+// (two ?cluster= values, two headers, or a value and a header that differ): the
+// handlers, the audit and any proxy in front could each read a different one.
+var errConflictingCluster = &AuthError{Status: http.StatusBadRequest, Code: "bad_request", Message: "the cluster is named twice, differently"}
 
 // clusterSelector reads the cluster a request names.
 func clusterSelector(r *http.Request) (string, error) {
+	qs, hs := r.URL.Query()["cluster"], r.Header.Values(ClusterHeader)
+	if len(qs) > 1 || len(hs) > 1 {
+		return "", errConflictingCluster
+	}
 	q, h := r.URL.Query().Get("cluster"), r.Header.Get(ClusterHeader)
 	if q != "" && h != "" && q != h {
 		return "", errConflictingCluster
@@ -114,7 +121,10 @@ func (s *Server) identifyScoped(r *http.Request) (kube.Identity, error) {
 	if err != nil {
 		return id, err
 	}
-	sel, _ := clusterSelector(r)
+	sel, err := clusterSelector(r)
+	if err != nil {
+		return kube.Identity{}, err
+	}
 	if sel == clusters.DefaultID {
 		sel = ""
 	}

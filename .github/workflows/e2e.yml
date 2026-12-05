@@ -26,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false # one failing mode must not hide the others
       matrix:
-        mode: [dev-exec, dev-noexec, dev-write, local, local-write, dev-pf, local-pf, local-passkey, local-backup, dev-ai, dev-ai-readonly, local-ai, local-webkit]
+        mode: [dev-exec, dev-noexec, dev-write, local, local-write, dev-pf, local-pf, local-passkey, local-backup, dev-ai, dev-ai-readonly, local-ai, local-webkit, local-authz]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -54,6 +54,15 @@ jobs:
           kubectl_version: v1.34.0 # renovate: datasource=github-releases depName=kubernetes/kubernetes
           cluster_name: k9w-e2e # context kind-k9w-e2e: run.sh refuses anything but kind-*
           wait: 120s
+      # local-authz adds a second cluster four times (impersonation, shared identities): a second kind
+      # cluster in its own kubeconfig, so the current context stays the first one.
+      - name: second kind cluster (local-authz)
+        if: matrix.mode == 'local-authz'
+        run: |
+          # The same node image as the first cluster (kind-action above).
+          kind create cluster --name k9w-lab --kubeconfig "$RUNNER_TEMP/lab.kubeconfig" --wait 120s \
+            --image kindest/node:v1.34.0@sha256:7416a61b42b1662ca6ca89f02028ac133a309a2a30ba309614e8ec94d976dc5a
+          echo "E2E_SECOND_KUBECONFIG=$RUNNER_TEMP/lab.kubeconfig" >> "$GITHUB_ENV"
       - name: metrics-server (CPU and memory columns)
         run: bash hack/metrics-server.sh install
       - name: Build bin/k9w

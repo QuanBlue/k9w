@@ -750,12 +750,17 @@ func (r *Registry) Add(ctx context.Context, spec Spec, force bool) (AdminInfo, e
 			return AdminInfo{}, err
 		}
 	}
-	if err := r.vet(ctx, creds, force); err != nil {
+	reached, err := r.vet(ctx, creds, force)
+	if err != nil {
 		return AdminInfo{}, err
 	}
-	mode, merr := r.readMode(ctx, creds)
-	if merr != nil {
-		mode = nil // not known: served by impersonation until the monitor reads it
+	// A cluster saved while it does not answer (force) is not read now, which
+	// would wait for the dial to time out: the monitor reads it.
+	var mode *sharedState
+	if reached {
+		if m, merr := r.readMode(ctx, creds); merr == nil {
+			mode = m // else not known: served by impersonation until the monitor reads it
+		}
 	}
 	if err := checkCeiling(mode, nil, table); err != nil {
 		return AdminInfo{}, err
@@ -852,19 +857,28 @@ func (r *Registry) Update(ctx context.Context, id string, spec Spec, force bool)
 		return AdminInfo{}, err
 	}
 	changed := creds != st.Creds
+	reached := old.status != StatusUnreachable
 	if changed {
 		if err := r.checkServer(ctx, creds); err != nil {
 			return AdminInfo{}, err
 		}
-		if err := r.vet(ctx, creds, force); err != nil {
+		if reached, err = r.vet(ctx, creds, force); err != nil {
 			return AdminInfo{}, err
 		}
 	}
-	// An edit reads the mode and ceiling again (of the new credentials, if they changed).
-	mode, merr := r.readMode(ctx, creds)
-	if changed {
+	// An edit reads the mode and ceiling again (of the new credentials, if they
+	// changed), unless the cluster does not answer: the monitor reads it then.
+	var mode *sharedState
+	merr := errUnreached
+	if reached {
+		mode, merr = r.readMode(ctx, creds)
+	}
+	switch {
+	case changed:
 		mode = settleMode(nil, mode, merr)
-	} else {
+	case !reached:
+		mode = old.shared.Load() // a cluster that is down keeps what was read last
+	default:
 		mode = settleMode(old.shared.Load(), mode, merr)
 	}
 	if given {
@@ -984,21 +998,26 @@ func (e *UnreachableError) Unwrap() error { return ErrUnreachable }
 // cannot be told apart from it (home.go), and, unless force is set, a cluster
 // that does not answer. The test runs with force as well: the identity of the
 // cluster is checked either way.
-func (r *Registry) vet(ctx context.Context, c Credentials, force bool) error {
+// vet tests the credentials before they are saved; reached tells whether the
+// cluster answered.
+func (r *Registry) vet(ctx context.Context, c Credentials, force bool) (reached bool, err error) {
 	res := r.test(ctx, c)
 	switch r.homeVerdict(ctx, res) {
 	case HomeYes:
-		return invalid("server", "%s", ErrHomeCluster)
+		return false, invalid("server", "%s", ErrHomeCluster)
 	case HomeUnknown:
 		if res.OK {
-			return invalid("server", "%s", ErrHomeUnknown)
+			return false, invalid("server", "%s", ErrHomeUnknown)
 		}
 	}
 	if !force && !res.OK {
-		return &UnreachableError{Result: res}
+		return false, &UnreachableError{Result: res}
 	}
-	return nil
+	return res.OK, nil
 }
+
+// errUnreached: the mode was not read because the cluster does not answer.
+var errUnreached = errors.New("the cluster does not answer")
 
 // ErrHomeCluster is why a cluster is refused when it is the one k9w runs in.
 var ErrHomeCluster = errors.New("this is the cluster k9w runs in; it is already the primary cluster")

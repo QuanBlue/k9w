@@ -101,6 +101,7 @@ export function ClusterPicker(props: {
           <span />
           <span>ID</span>
           <span>NAME</span>
+          <span>MODE</span>
           <span>STATUS</span>
           <span>VERSION</span>
           <span>SERVER</span>
@@ -122,18 +123,20 @@ export function ClusterPicker(props: {
               >
                 <span class="cp-mark">{c.id === props.current ? "*" : ""}</span>
                 <span class="cp-id">{c.id}</span>
-                <span class="cp-name">
-                  <ClusterMark cluster={c} /> {visible(c.displayName)}
-                  <Show when={c.sharedIdentity}>
-                    {" "}
+                <span class="cp-name" title={visible(c.displayName)}>
+                  <ClusterMark cluster={c} />
+                  <span class="cp-dname">{visible(c.displayName)}</span>
+                </span>
+                <span class="cp-mode">
+                  <Show when={c.sharedIdentity} fallback={<span class="cl-dim">-</span>}>
                     <span class="cl-warnc cp-shared" title={`Shared identity: ${SHARED_AUDIT_NOTE}`}>
-                      [{SHARED_IDENTITY}]
+                      {SHARED_IDENTITY}
                     </span>
                   </Show>
                 </span>
                 <span class={`cp-status cl-${c.status === "ok" ? "ok" : c.status === "unreachable" ? "bad" : "dim"}`}>{statusLabel(c.status)}</span>
                 <span class="cp-ver">{c.version ?? "-"}</span>
-                <span class="cp-server">{c.server}</span>
+                <span class="cp-server" title={c.server}>{c.server}</span>
               </div>
             )}
           </For>

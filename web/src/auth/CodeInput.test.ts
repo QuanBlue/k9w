@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSignal } from "solid-js";
-import { createComponent, createNode, findAll, render, textOf, type Node } from "../test/renderer";
+import { createComponent, createNode, findAll, render, textOf } from "../test/renderer";
 import { CodeInput, codeDigits, codeEnd, editCode, type CodeEdit } from "./CodeInput";
 
 describe("codeDigits", () => {

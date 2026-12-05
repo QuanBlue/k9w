@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createComponent, createNode, findAll, render, textOf, type Node } from "../../test/renderer";
+import { createComponent, createNode, findAll, render, textOf } from "../../test/renderer";
 import SessionsDialog from "./SessionsDialog";
 
 const flush = () => new Promise<void>((r) => setImmediate(r));
@@ -130,7 +130,7 @@ describe("SessionsDialog", () => {
     const closeBtn = findAll(t.root, "button").find((b) => textOf(b).includes("Close"))!;
     closeBtn.props.onClick();
     const backdrop = findAll(t.root, "div").find((d) => String(d.props.class).includes("menu-backdrop"))!;
-    backdrop.props.onMouseDown({ target: backdrop, currentTarget: backdrop });
+    backdrop.props.onMouseDown({ target: backdrop, currentTarget: backdrop, preventDefault: vi.fn() });
     expect(t.onClose).toHaveBeenCalledTimes(2);
     t.dispose();
 

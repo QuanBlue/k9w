@@ -96,7 +96,7 @@ describe("credentials for the server", () => {
       ...made,
       response: { clientDataJSON: bytes(3), attestationObject: bytes(4) },
     } as unknown as PublicKeyCredential;
-    expect(attestationJSON(noTransports).response.transports).toEqual([]);
+    expect((attestationJSON(noTransports).response as { transports: string[] }).transports).toEqual([]);
   });
 
   it("encodes an assertion, leaving out an empty user handle", () => {

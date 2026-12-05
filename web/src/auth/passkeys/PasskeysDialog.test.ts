@@ -178,7 +178,7 @@ describe("PasskeysDialog", () => {
     const closeBtn = findAll(t.root, "button").find((b) => textOf(b).includes("Close"))!;
     closeBtn.props.onClick();
     const backdrop = findAll(t.root, "div").find((d) => String(d.props.class).includes("menu-backdrop"))!;
-    backdrop.props.onMouseDown({ target: backdrop, currentTarget: backdrop });
+    backdrop.props.onMouseDown({ target: backdrop, currentTarget: backdrop, preventDefault: vi.fn() });
     expect(t.onClose).toHaveBeenCalledTimes(2);
     t.dispose();
   });
@@ -301,7 +301,7 @@ describe("PasskeysDialog", () => {
     // Close CodesDialog via Modal backdrop (onCancel)
     const backdrops = () => findAll(t.root, "div").filter((d) => String(d.props.class).includes("menu-backdrop"));
     const lastBackdrop = () => backdrops()[backdrops().length - 1]!;
-    lastBackdrop().props.onMouseDown({ target: lastBackdrop(), currentTarget: lastBackdrop() });
+    lastBackdrop().props.onMouseDown({ target: lastBackdrop(), currentTarget: lastBackdrop(), preventDefault: vi.fn() });
     await flush();
     expect(textOf(t.root)).not.toContain("Save your recovery codes");
 
@@ -316,7 +316,7 @@ describe("PasskeysDialog", () => {
 
     // Reopen AddDialog, cancel via backdrop, then reopen and succeed without recovery codes
     addBtn().props.onClick();
-    lastBackdrop().props.onMouseDown({ target: lastBackdrop(), currentTarget: lastBackdrop() });
+    lastBackdrop().props.onMouseDown({ target: lastBackdrop(), currentTarget: lastBackdrop(), preventDefault: vi.fn() });
     await flush();
     expect(textOf(t.root)).not.toContain("Add a passkey");
 
@@ -409,13 +409,13 @@ describe("PasskeysDialog", () => {
     expect(textOf(t.root)).toContain("Add a passkey");
     const backdrops = () => findAll(t.root, "div").filter((d) => String(d.props.class).includes("menu-backdrop"));
     const lastBackdrop = () => backdrops()[backdrops().length - 1]!;
-    lastBackdrop().props.onMouseDown({ target: lastBackdrop(), currentTarget: lastBackdrop() });
+    lastBackdrop().props.onMouseDown({ target: lastBackdrop(), currentTarget: lastBackdrop(), preventDefault: vi.fn() });
     await flush();
 
     // Click Rename button, close via backdrop, then reopen
     const renameBtn = () => findAll(t.root, "button").find((b) => textOf(b).includes("Rename"))!;
     renameBtn().props.onClick();
-    lastBackdrop().props.onMouseDown({ target: lastBackdrop(), currentTarget: lastBackdrop() });
+    lastBackdrop().props.onMouseDown({ target: lastBackdrop(), currentTarget: lastBackdrop(), preventDefault: vi.fn() });
     await flush();
     expect(textOf(t.root)).not.toContain("Rename passkey");
 

@@ -67,6 +67,24 @@ type fileFormat struct {
 	Data    map[string][]byte `json:"data"`
 }
 
+// Hooks for tests: none of these fails on a file that was just opened or on
+// the data the code passes.
+var (
+	statOpenFile      = func(fh *os.File) (fs.FileInfo, error) { return fh.Stat() }
+	readAll           = io.ReadAll
+	jsonMarshalIndent = json.MarshalIndent
+	createTemp        = func(dir, pattern string) (tempFile, error) { return os.CreateTemp(dir, pattern) }
+)
+
+// tempFile is the part of *os.File that writeFileAtomic uses.
+type tempFile interface {
+	Name() string
+	Chmod(os.FileMode) error
+	Write([]byte) (int, error)
+	Sync() error
+	Close() error
+}
+
 func (f *FileBackend) read() (fileFormat, error) {
 	fh, err := os.Open(f.path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -76,7 +94,7 @@ func (f *FileBackend) read() (fileFormat, error) {
 		return fileFormat{}, err
 	}
 	defer fh.Close()
-	st, err := fh.Stat()
+	st, err := statOpenFile(fh)
 	if err != nil {
 		return fileFormat{}, err
 	}
@@ -86,7 +104,7 @@ func (f *FileBackend) read() (fileFormat, error) {
 	if st.Mode().Perm()&0o077 != 0 {
 		return fileFormat{}, fmt.Errorf("store: %s has mode %04o; it holds credentials and must not be accessible to group or others (chmod 600)", f.path, st.Mode().Perm())
 	}
-	b, err := io.ReadAll(io.LimitReader(fh, maxFileBytes+1))
+	b, err := readAll(io.LimitReader(fh, maxFileBytes+1))
 	if err != nil {
 		return fileFormat{}, err
 	}
@@ -130,7 +148,7 @@ func (f *FileBackend) Save(_ context.Context, base Snapshot, data map[string][]b
 	if data == nil {
 		data = map[string][]byte{}
 	}
-	b, err := json.MarshalIndent(fileFormat{Version: cur.Version + 1, Data: data}, "", "  ")
+	b, err := jsonMarshalIndent(fileFormat{Version: cur.Version + 1, Data: data}, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -144,7 +162,7 @@ func (f *FileBackend) Save(_ context.Context, base Snapshot, data map[string][]b
 // syncs it and renames it over path.
 func writeFileAtomic(path string, b []byte) (err error) {
 	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
+	tmp, err := createTemp(dir, "."+filepath.Base(path)+".tmp-*")
 	if err != nil {
 		return err
 	}

@@ -77,7 +77,7 @@ func ConvFileBackends(dir string) ([]Backend, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	st, err := os.Stat(dir)
+	st, err := osStat(dir)
 	if err != nil {
 		return nil, err
 	}
@@ -110,6 +110,12 @@ func InClusterConvBackends(namespace string) ([]Backend, error) {
 
 // saNamespaceFile is where the kubelet mounts the pod's namespace.
 const saNamespaceFile = "/var/run/secrets/kubernetes.io/serviceaccount/namespace"
+
+// Hooks for tests: neither fails for the values the code passes.
+var (
+	jsonMarshal = json.Marshal
+	osStat      = os.Stat
+)
 
 var (
 	inClusterConfigFn = rest.InClusterConfig
@@ -382,14 +388,14 @@ func (s *SecretBackend) Save(ctx context.Context, base Snapshot, data map[string
 	rv, _ := json.Marshal(base.Version)
 	meta["resourceVersion"] = rv
 	delete(meta, "managedFields")
-	mb, err := json.Marshal(meta)
+	mb, err := jsonMarshal(meta)
 	if err != nil {
 		return err
 	}
 	obj.Metadata = mb
 	obj.APIVersion, obj.Kind = "v1", "Secret"
 	obj.Data = data
-	body, err := json.Marshal(obj)
+	body, err := jsonMarshal(obj)
 	if err != nil {
 		return err
 	}

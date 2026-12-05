@@ -365,6 +365,27 @@ These are ordinary forms. `Tab` and `Enter` behave as in any web form. There are
 | Verify it's you (step-up) | Code field and `<Verify>`, or `<Use passkey>`; `<Cancel>`; `Esc` cancels |
 | Cannot reach the API / Access denied | `<Retry>`; the first screen also retries by itself after 5 seconds |
 
+### Dropdowns in forms
+
+Every choice in a form (the access table's subject and role, a cluster's colour and context, the
+delete dialog's propagation, the port forward's port and type, the audit log's filters, the AI
+page's provider type, effort and metrics authentication) is k9w's own dropdown, drawn in the
+theme. Text fields with suggestions (the access table's name and namespaces) open the same list
+under the field as you type; free text stays allowed.
+
+| Key | Action |
+|---|---|
+| `Enter` `Space` `↓` `↑` | Open the list (on a text field: `↓`) |
+| `j` `k` `↑` `↓` | Move (on a text field or in the filter, the arrows only: letters are text) |
+| `PgUp` `PgDn` `Home` `End` | A page, first, last (`Home`/`End` stay with the text in a text field) |
+| `Enter` `Space` | Pick (`Space` not on a text field) |
+| a letter | Jump to the next option starting with it |
+| `/` | Filter the list (shown from the start on a long one) |
+| `Esc` | Close the list; the dialog stays. A second `Esc` closes the dialog |
+| `Tab` | Close the list and move on |
+
+A click outside closes the list. Options that cannot be chosen are shown dim, with the reason.
+
 ### My passkeys
 
 Opened with `:passkeys` or the `passkeys` button next to your name.

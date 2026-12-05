@@ -1,13 +1,14 @@
 // Port forwarding (k9s shift-f): the dialog picks a port of a pod or Service,
 // asks the server for a forward and shows its link. Its own chunk.
 
-import { createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { createSignal, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { ApiError, createPortForward, getObjectJson, objectPath, type PortForward } from "../api";
 import { withStepUp } from "../auth/stepup";
 import type { PodLike } from "../containers";
 import { parsePort, podPorts, rememberLink, safeLink, servicePorts, tunnelCommand, type PortChoice, type ServiceLike } from "../portforward";
 import { writeErrorText } from "../writes";
 import { Modal } from "./Dialogs";
+import { Select } from "./Select";
 import { Hints } from "./MenuBox";
 import "./portforward.css";
 
@@ -182,29 +183,18 @@ export default function PortForwardDialog(props: { target: ForwardTarget; onClos
                 when={(choices()?.length ?? 0) > 0}
                 fallback={<span class="pf-note">{choices() === null ? "reading…" : "none declared: type a port"}</span>}
               >
-                <select
+                <Select
                   id="pf-choice"
-                  onChange={(e) => {
-                    const i = Number(e.currentTarget.value);
+                  value={String(listed())}
+                  options={[...(choices() ?? []).map((c, i) => ({ value: String(i), label: c.label })), ...(listed() < 0 ? [{ value: "-1", label: "another port" }] : [])]}
+                  onChange={(v) => {
+                    const i = Number(v);
                     const c = choices()?.[i];
                     if (!c) return;
                     setPicked(i);
                     setTyped(String(c.port));
                   }}
-                >
-                  <For each={choices()}>
-                    {(c, i) => (
-                      <option value={i()} selected={listed() === i()}>
-                        {c.label}
-                      </option>
-                    )}
-                  </For>
-                  <Show when={listed() < 0}>
-                    <option value="-1" selected>
-                      another port
-                    </option>
-                  </Show>
-                </select>
+                />
               </Show>
               <label for="pf-port">{pod ? "Container port:" : "Port:"}</label>
               <input
@@ -217,10 +207,15 @@ export default function PortForwardDialog(props: { target: ForwardTarget; onClos
                 onInput={(e) => setTyped(e.currentTarget.value.trim())}
               />
               <label for="pf-type">Type:</label>
-              <select id="pf-type" onChange={(e) => setTcp(e.currentTarget.value === "tcp")}>
-                <option value="http">HTTP (open in the browser)</option>
-                <option value="tcp">TCP (k9w command line)</option>
-              </select>
+              <Select
+                id="pf-type"
+                value={tcp() ? "tcp" : "http"}
+                options={[
+                  { value: "http", label: "HTTP (open in the browser)" },
+                  { value: "tcp", label: "TCP (k9w command line)" },
+                ]}
+                onChange={(v) => setTcp(v === "tcp")}
+              />
             </div>
             <Show when={error()}>
               <p class="pf-error" role="alert">

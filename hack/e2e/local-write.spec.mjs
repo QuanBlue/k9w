@@ -429,6 +429,12 @@ test("access table: a viewer in one namespace sees and does only that, an editor
     await expect(dlg().getByLabel(`row ${last} scope: no namespace`)).toBeVisible();
     await dlg().getByLabel(`row ${last} name`).fill(scoped.name);
     await dlg().getByLabel(`row ${last} add namespace`).fill(NS);
+    // The namespaces are suggested in k9w's own list (not the browser's); Esc closes it, not the dialog.
+    const suggest = page.getByRole("listbox", { name: "Suggestions" });
+    await expect(suggest.getByRole("option", { name: NS, exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(suggest).toHaveCount(0);
+    await expect(dlg()).toContainText("Access to default");
     await page.keyboard.press("Enter");
     await expect(dlg().locator(".ac-chip")).toContainText(NS);
     await accessShot(page, "dialog");

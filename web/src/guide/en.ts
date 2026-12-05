@@ -166,6 +166,7 @@ export const en: Section[] = [
       { text: "A view opened with `:`, a namespace key `0`-`9` or a typed URL starts a new stack, as in k9s: `Esc` has nowhere to go, but the browser's Back button works. The mouse works too: click selects, double-click opens, the wheel moves the cursor." },
       { tip: "Keys do not fire while you type in a field, the terminal or the YAML editor. `Esc` leaves the field." },
       { tip: "Keys typed while a dialog is still loading are kept for it: text and the first `Enter` go into its field, `Esc` cancels." },
+      { tip: "A dropdown in a form opens with `Enter`, `Space` or `↓`: `j`/`k` or the arrows move, `Enter` picks, a letter jumps, `/` filters a long list. `Esc` closes the list first, then the dialog." },
     ],
     children: [
       {

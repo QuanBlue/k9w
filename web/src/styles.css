@@ -2587,19 +2587,6 @@ button.link:hover {
 .propagation-row label {
   margin-top: 0;
 }
-.propagation select {
-  background: var(--input-bg);
-  border: 1px solid var(--input-border);
-  color: var(--text);
-  font: inherit;
-  padding: 3px 8px;
-  height: 28px;
-}
-.propagation select:focus-visible {
-  outline: none;
-  border-color: var(--title);
-  box-shadow: 0 0 0 1px var(--title);
-}
 .propagation-note {
   margin: 4px 0;
 }
@@ -2878,17 +2865,9 @@ button.link:hover {
   font: inherit;
   color: var(--menu-key);
 }
-.audit-pick select {
-  font: inherit;
-  color: var(--text);
-  background: var(--input-bg);
-  border: 1px solid var(--input-border);
+.audit-pick .k-select {
   height: var(--row-h);
   max-width: 24ch;
-}
-.audit-pick select:focus-visible {
-  outline: none;
-  border-color: var(--title);
 }
 .audit-note {
   margin-left: auto;
@@ -3491,7 +3470,7 @@ button.link:hover {
   min-width: 0;
 }
 .cl-ctl > input:not([type="checkbox"]):not([type="radio"]),
-.cl-ctl > select,
+.cl-ctl > .k-select,
 .cl-area {
   box-sizing: border-box;
   width: 100%;
@@ -3503,7 +3482,7 @@ button.link:hover {
   border-radius: 0;
   padding: 3px 8px;
 }
-.cl-ctl > select {
+.cl-ctl > .k-select {
   height: 28px;
 }
 .cl-area {
@@ -3513,7 +3492,7 @@ button.link:hover {
   line-height: 1.35;
 }
 .cl-ctl > input:focus-visible,
-.cl-ctl > select:focus-visible,
+.cl-ctl > .k-select:focus-visible,
 .cl-area:focus-visible {
   outline: none;
   border-color: var(--title);
@@ -3664,7 +3643,7 @@ button.link:hover {
   padding: 0;
   min-width: 0;
   display: grid;
-  grid-template-columns: 9ch minmax(14ch, 1fr) 11ch minmax(18ch, 1.4fr) 6ch;
+  grid-template-columns: 9ch minmax(14ch, 1fr) 17ch minmax(18ch, 1.4fr) 6ch;
   gap: 6px 1.5ch;
   align-items: start;
 }
@@ -3675,17 +3654,21 @@ button.link:hover {
 .ac-fixed {
   color: var(--dim);
 }
-.ac-row select,
+.ac-row .k-select,
 .ac-row input {
   box-sizing: border-box;
   min-width: 0;
   font: inherit;
   color: var(--text);
 }
-.ac-row > select,
+.ac-row > .k-select,
 .ac-row > input {
   width: 100%;
   height: 28px;
+}
+.ac-row > .k-select {
+  gap: 0.5ch;
+  padding: 0 0.75ch;
 }
 .ac-ns {
   display: flex;
@@ -3856,7 +3839,7 @@ button.link:hover {
   gap: 6px;
   align-items: center;
 }
-.role-tabs select {
+.role-tabs .k-select {
   margin-left: auto;
 }
 .role-body {

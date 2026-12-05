@@ -7,6 +7,7 @@ import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, 
 import { auditActions, errorText, listAudit, type AuditEvent, type AuditQuery } from "../api";
 import { AUDIT_COLS, AUDIT_PAGE, auditRows, auditSourceNote, cycle, eventKey, mergeHead, outcomeClass, shortTime } from "../adminAudit";
 import { Modal } from "../components/Dialogs";
+import { Select } from "../components/Select";
 import type { Binding } from "../keys";
 import { createTableModel } from "../table/model";
 import { useEnv } from "./env";
@@ -243,15 +244,16 @@ export function AuditView(): JSX.Element {
 
 function Picker(props: { label: string; key: string; value: () => string; options: () => string[]; onPick: (v: string) => void }): JSX.Element {
   return (
-    <label class="audit-pick">
+    <div class="audit-pick">
       <span class="audit-pick-name">
         {props.label} <kbd>{props.key}</kbd>
       </span>
-      <select
+      <Select
         value={props.value()}
         aria-label={`Filter by ${props.label}`}
-        onChange={(e) => {
-          props.onPick(e.currentTarget.value);
+        options={[{ value: "", label: "all" }, ...props.options()]}
+        onChange={(v) => {
+          props.onPick(v);
           focusGrid();
         }}
         onKeyDown={(e) => {
@@ -260,19 +262,8 @@ function Picker(props: { label: string; key: string; value: () => string; option
             focusGrid();
           }
         }}
-      >
-        <option value="" selected={props.value() === ""}>
-          all
-        </option>
-        <For each={props.options()}>
-          {(o) => (
-            <option value={o} selected={props.value() === o}>
-              {o}
-            </option>
-          )}
-        </For>
-      </select>
-    </label>
+      />
+    </div>
   );
 }
 

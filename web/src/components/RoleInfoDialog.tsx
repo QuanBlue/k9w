@@ -8,6 +8,7 @@ import type { AdminCluster, AdminGroup } from "../api";
 import { groupAccess, groupStatus } from "../groups";
 import { ACCESS_ROLES, CAPABILITIES, CLUSTER_ADMIN_INFO, COLUMNS, groupInfo, isBuiltinGroup, SCOPE_RULE, SIGN_IN_RULE, WARNINGS } from "../roles";
 import { Modal } from "./Dialogs";
+import { Select } from "./Select";
 import { Hints } from "./MenuBox";
 
 const PAGES = ["This group", "Access roles", "Compare"] as const;
@@ -64,15 +65,7 @@ export function RoleInfoDialog(props: {
               </button>
             )}
           </For>
-          <select aria-label="Group" value={group()} onChange={(e) => setGroup(e.currentTarget.value)}>
-            <For each={props.groups}>
-              {(g) => (
-                <option value={g} selected={g === group()}>
-                  {g}
-                </option>
-              )}
-            </For>
-          </select>
+          <Select aria-label="Group" value={group()} options={props.groups} onChange={setGroup} />
         </div>
 
         <div class="role-body" tabindex="0">

@@ -6,6 +6,7 @@ import { nsProblem, SCOPED_OUT_NAMESPACE } from "../access";
 import { createSignal, For, onMount, Show, type JSX } from "solid-js";
 import { isDirty } from "../dirty";
 import { Modal, useDiscardGuard } from "./Dialogs";
+import { Select } from "./Select";
 
 /** What each default group lets a user do; other allowlisted groups show without a note. */
 const GROUP_NOTES: Record<string, string> = {
@@ -293,14 +294,17 @@ export function ScopedUserDialog(props: {
             {nameErr() || "lowercase letters, digits, '.', '_' and '-'"}
           </div>
           <label for="acct-cluster">Cluster</label>
-          <select id="acct-cluster" value={cluster()} onChange={(e) => setCluster(e.currentTarget.value)}>
-            <For each={props.clusters}>{(c) => <option value={c}>{c}</option>}</For>
-          </select>
+          <Select id="acct-cluster" value={cluster()} options={props.clusters} onChange={setCluster} />
           <label for="acct-role">Role</label>
-          <select id="acct-role" value={role()} onChange={(e) => setRole(e.currentTarget.value as NewAccess["role"])}>
-            <option value="viewer">viewer: read most objects, not Secrets</option>
-            <option value="editor">editor: change workloads and config, not Secrets</option>
-          </select>
+          <Select
+            id="acct-role"
+            value={role()}
+            options={[
+              { value: "viewer", label: "viewer", note: "read most objects, not Secrets" },
+              { value: "editor", label: "editor", note: "change workloads and config, not Secrets" },
+            ]}
+            onChange={(v) => setRole(v as NewAccess["role"])}
+          />
           <label for="acct-ns">Namespaces</label>
           <input id="acct-ns" autocomplete="off" autocapitalize="off" spellcheck={false} placeholder="team-a, team-b" value={ns()} onInput={(e) => setNs(e.currentTarget.value)} />
           <div class="acct-hint" classList={{ "acct-bad": nsErr() !== "" }}>

@@ -3,6 +3,7 @@
 
 import type { JSX } from "solid-js";
 import type { Propagation } from "../api";
+import { Select } from "./Select";
 
 export const PROPAGATION_TEXT: Record<Propagation, string> = {
   Background: "Dependents are deleted in the background.",
@@ -15,11 +16,7 @@ export function PropagationField(props: { value: Propagation; onChange: (p: Prop
     <div class="propagation">
       <div class="propagation-row">
         <label for="propagation">Propagation:</label>
-        <select id="propagation" value={props.value} onChange={(e) => props.onChange(e.currentTarget.value as Propagation)}>
-          <option value="Background">Background</option>
-          <option value="Foreground">Foreground</option>
-          <option value="Orphan">Orphan</option>
-        </select>
+        <Select id="propagation" value={props.value} options={["Background", "Foreground", "Orphan"]} onChange={(v) => props.onChange(v as Propagation)} />
       </div>
       <p class="propagation-note" classList={{ "confirm-warn": props.value === "Orphan" }}>
         {PROPAGATION_TEXT[props.value]}

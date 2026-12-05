@@ -5,7 +5,7 @@ import { spawn } from "node:child_process";
 import { connect } from "node:net";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
-import { BASE, command, expectClean, loaded, ORIGIN, PREFIX, rows, selectRow, title, trackCsp, watch, xshot } from "./lib.mjs";
+import { BASE, choose, command, expectOptions, expectClean, loaded, ORIGIN, PREFIX, rows, selectRow, title, trackCsp, watch, xshot } from "./lib.mjs";
 
 test.describe.configure({ mode: "serial" });
 
@@ -33,9 +33,9 @@ test("a Service forward is served on the separate origin", async () => {
   await loaded(page);
   await selectRow(page, "pf-web");
   await page.keyboard.press("Shift+F");
-  await expect(dialog().locator("#pf-choice option")).toHaveText(["http: 80 → http"]);
+  await expectOptions(dialog().locator("#pf-choice"), ["http: 80 → http"]);
   await expect(dialog().locator("#pf-port")).toHaveValue("80");
-  await page.keyboard.press("Enter");
+  await dialog().locator("#pf-port").press("Enter");
   // The pod behind the Service, and the port the Service port leads to.
   await expect(dialog()).toContainText(`Forwarding to ${PFNS}/pf-web, port 8080.`);
   link = await dialog().locator(".pf-url").inputValue();
@@ -71,7 +71,7 @@ test("the containers view offers that container's ports", async () => {
   await loaded(page, 2);
   await selectRow(page, "echo");
   await page.keyboard.press("Shift+F");
-  await expect(dialog().locator("#pf-choice option")).toHaveText(["echo: 8081 (echo)"]);
+  await expectOptions(dialog().locator("#pf-choice"), ["echo: 8081 (echo)"]);
   await expect(dialog().locator("#pf-port")).toHaveValue("8081");
   // A port can be typed; one that is not a number cannot be sent.
   await dialog().locator("#pf-port").fill("x");
@@ -112,7 +112,7 @@ test("a TCP forward is used with k9w port-forward and ends with :pf", async () =
   await selectRow(page, "pf-web");
   await page.keyboard.press("Shift+F");
   await expect(dialog().locator("#pf-port")).toHaveValue("80");
-  await dialog().locator("#pf-type").selectOption("tcp");
+  await choose(dialog().locator("#pf-type"), "tcp");
   await dialog().getByRole("button", { name: "<OK>" }).click();
   await expect(dialog().getByLabel("Port forward command")).toHaveValue("k9w port-forward --local-port 8080");
   await expect(dialog().getByRole("link", { name: "download" })).toHaveAttribute("href", "https://github.com/QuanBlue/k9w/releases");

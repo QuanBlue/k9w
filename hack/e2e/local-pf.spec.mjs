@@ -4,7 +4,7 @@
 // stops it, and the other forward ends with the session. The pod is
 // fixtures-pf.yaml: port 8080 a small web page, port 8081 echoes the request.
 import { expect, test } from "@playwright/test";
-import { api, BASE, command, COOKIE, enroll, expectClean, loaded, nextTotp, ORIGIN, PREFIX, rows, selectRow, serverLog, signIn, signOut, title, trackCsp, watch, xshot } from "./lib.mjs";
+import { api, BASE, command, COOKIE, enroll, expectClean, expectOptions, loaded, nextTotp, ORIGIN, PREFIX, rows, selectRow, serverLog, signIn, signOut, title, trackCsp, watch, xshot } from "./lib.mjs";
 
 test.describe.configure({ mode: "serial" });
 
@@ -95,7 +95,7 @@ test("admin: shift-f asks for a step-up and gives a link", async () => {
   await selectRow(page, "pf-web");
   await expect(page.locator(".menu")).toContainText("Port-Forward");
   await page.keyboard.press("Shift+F");
-  await expect(dialog().locator("#pf-choice option")).toHaveText(["web: 8080 (http)", "echo: 8081 (echo)"]);
+  await expectOptions(dialog().locator("#pf-choice"), ["web: 8080 (http)", "echo: 8081 (echo)"]);
   await expect(dialog().locator("#pf-port")).toHaveValue("8080");
   await xshot(page, "pf-dialog");
   await page.keyboard.press("Enter");

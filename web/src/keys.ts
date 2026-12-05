@@ -518,6 +518,7 @@ interface ElementLike {
   type?: string;
   isContentEditable?: boolean;
   closest?: (sel: string) => unknown;
+  getAttribute?: (name: string) => string | null;
 }
 
 const NON_TEXT_INPUTS = new Set(["button", "checkbox", "radio", "submit", "reset", "range", "color", "file", "image"]);
@@ -529,6 +530,8 @@ export function isTypingTarget(t: EventTarget | null): boolean {
   if (el.isContentEditable) return true;
   const tag = el.tagName.toUpperCase();
   if (tag === "TEXTAREA" || tag === "SELECT") return true;
+  // k9w's own dropdown (components/Select.tsx) stands in for a <select>: its keys are its own.
+  if (tag === "BUTTON" && el.getAttribute?.("role") === "combobox") return true;
   if (tag === "INPUT") return !NON_TEXT_INPUTS.has((el.type ?? "text").toLowerCase());
   // xterm.js keeps focus on a hidden textarea, but guard the whole terminal too.
   if (typeof el.closest === "function" && el.closest(".xterm")) return true;

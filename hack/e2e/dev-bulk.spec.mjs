@@ -2,7 +2,7 @@
 // ctrl-a, ctrl-\), the typed count, a row that fails while the others succeed, and
 // the propagation choice of delete.
 import { expect, test } from "@playwright/test";
-import { BASE, expectClean, filter, kubectl, kubectlApply, loaded, NS, row, rows, selectRow, serverLog, title, trackCsp, watch, xshot } from "./lib.mjs";
+import { BASE, choose, expectClean, filter, kubectl, kubectlApply, loaded, NS, row, rows, selectRow, serverLog, title, trackCsp, watch, xshot } from "./lib.mjs";
 
 test.describe.configure({ mode: "serial" });
 
@@ -191,7 +191,22 @@ test("delete with orphan propagation leaves the ReplicaSet; the audit line says 
   expect(rs()).not.toBe("");
   await page.keyboard.press("Control+d");
   await expect(dialog()).toContainText("Dependents are deleted in the background.");
-  await dialog().locator("#propagation").selectOption("Orphan");
+  // The propagation dropdown by the keyboard: Esc closes its list, not the dialog.
+  const prop = dialog().locator("#propagation");
+  await prop.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("listbox", { name: "Choices" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("listbox")).toHaveCount(0);
+  await expect(dialog()).toContainText("Dependents are deleted in the background.");
+  await expect(prop).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("j");
+  await page.keyboard.press("j");
+  await page.keyboard.press("Enter");
+  await expect(prop).toHaveAttribute("data-value", "Orphan");
+  await choose(prop, "Foreground");
+  await choose(prop, "Orphan");
   await expect(dialog()).toContainText("left running, without an owner");
   await dialog().locator("#confirm-name").fill("bulk-orphan");
   await page.keyboard.press("Enter");

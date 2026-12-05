@@ -822,6 +822,7 @@ export function App(props: AppProps): JSX.Element {
       return;
     }
     if (document.querySelector("[data-modal]")) return; // a confirmation dialog handles its own keys
+    if (document.querySelector("[data-popup]")) return; // so does an open dropdown (components/Select.tsx)
     if (themeOpen() || ctxOpen()) return; // the pickers handle their own keys
     if (guideOpen()) return; // so does the guide
     if (prompt()) {

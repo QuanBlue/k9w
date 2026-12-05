@@ -485,7 +485,6 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
   }
 
   const enterLabel = (): string => {
-    if (helm()) return "Values";
     switch (enterAction(listRes())) {
       case "containers":
         return "Containers";
@@ -493,8 +492,6 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
         return "Pods";
       case "switchNs":
         return "Switch namespace (pods)";
-      case "logs":
-        return "Logs";
       case "rules":
         return "Rules";
       case "jobs":

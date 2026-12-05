@@ -22,6 +22,7 @@ const h = vi.hoisted(() => ({
   actionDlgProps: null as any,
   bulkDlgProps: null as any,
   fwdDlgProps: null as any,
+  lazyLoaders: [] as { loader: () => Promise<unknown>; onCancel: (p: any) => void }[],
 }));
 
 vi.mock("../test/renderer", async (orig) => {
@@ -69,16 +70,41 @@ vi.mock("../components/Frame", () => ({
 vi.mock("../table/VirtualTable", () => ({
   VirtualTable: (p: any) => {
     h.vtProps = p;
+    void p.label;
+    void p.cellClass;
+    void p.rowActions;
+    void p.markable;
     return p.empty ?? null;
   },
 }));
 
 vi.mock("../components/Lazy", () => ({
-  lazyDialog: (_loader: unknown, label: string) => (p: any) => {
-    if (label.includes("bulk")) h.bulkDlgProps = p;
-    else if (label.includes("port forward")) h.fwdDlgProps = p;
-    else h.actionDlgProps = p;
-    return null;
+  lazyDialog: (loader: () => Promise<unknown>, label: string, onCancel: (p: any) => void) => {
+    h.lazyLoaders.push({ loader, onCancel });
+    return (p: any) => {
+      if (label.includes("bulk")) {
+        h.bulkDlgProps = p;
+        void p.action;
+        void p.rows;
+        void p.res;
+        void p.what;
+        void p.hidden;
+        void p.protectedNamespaces;
+        void p.flash;
+      } else if (label.includes("port forward")) {
+        h.fwdDlgProps = p;
+        void p.target;
+      } else {
+        h.actionDlgProps = p;
+        void p.kind;
+        void p.res;
+        void p.path;
+        void p.name;
+        void p.title;
+        void p.flash;
+      }
+      return null;
+    };
   },
 }));
 
@@ -337,17 +363,19 @@ describe("ResourceList", () => {
     act("nsFav", "9"); // missing
     expect(t.flash).toHaveBeenLastCalledWith("no namespace on <9>", "warn");
 
-    // Delete dialog -> submit
+    // Delete dialog -> type confirmation name & submit
     act("delete");
-    expect(textOf(t.root)).toContain("Delete Pod default/p2");
+    expect(textOf(t.root)).toContain("Delete Pod default/p1");
+    findAll(t.root, "input")[0]!.props.onInput({ currentTarget: { value: "p1" } });
     findAll(t.root, "form")[0]!.props.onSubmit({ preventDefault() {} });
     await vi.advanceTimersByTimeAsync(10);
     expect(h.deleteObject).toHaveBeenCalled();
 
-    // Kill dialog -> submit with error to exercise write() catch
+    // Kill dialog -> type confirmation name & submit with error to exercise write() catch
     h.deleteObject.mockRejectedValueOnce(new Error("forbidden"));
     act("kill");
-    expect(textOf(t.root)).toContain("Kill Pod default/p2");
+    expect(textOf(t.root)).toContain("Kill Pod default/p1");
+    findAll(t.root, "input")[0]!.props.onInput({ currentTarget: { value: "p1" } });
     findAll(t.root, "form")[0]!.props.onSubmit({ preventDefault() {} });
     await vi.advanceTimersByTimeAsync(10);
     expect(t.flash).toHaveBeenLastCalledWith(expect.stringContaining("forbidden"), "err");
@@ -557,7 +585,7 @@ describe("ResourceList", () => {
     tp.dispose();
 
     // Helm release: label filter notice, select -> values, values key (enabled + disabled), uninstall
-    const th = mountList("/ns/default/helm?f=-l%20app%3Dx", helmRes);
+    const th = mountList("/ns/default/helm?filter=-l%20app%3Dx", helmRes);
     expect(textOf(th.root)).toContain("Label filters do not apply to Helm releases");
     th.frame({ id: "1", t: "cols", cols: [{ name: "NAME", priority: 0 }] });
     th.frame({ id: "1", t: "rows", rows: [{ uid: "h1", ns: "default", name: "rel1", cells: ["rel1"] }] });
@@ -566,23 +594,191 @@ describe("ResourceList", () => {
     th.view().act({ action: "values" } as Binding, {} as KeyboardEvent);
     expect(th.navigate).toHaveBeenLastCalledWith({ ns: "default", resource: "helm", name: "rel1", view: "values" }, { child: true });
     th.view().act({ action: "delete" } as Binding, {} as KeyboardEvent);
+    findAll(th.root, "input")[0]!.props.onInput({ currentTarget: { value: "rel1" } });
     findAll(th.root, "form")[0]!.props.onSubmit({ preventDefault() {} });
     await vi.advanceTimersByTimeAsync(10);
     expect(h.uninstallHelm).toHaveBeenCalledWith("default", "rel1");
     th.dispose();
 
+    // Helm values disabled
+    const thOff = mountList("/ns/default/helm", helmRes, { features: { secretReveal: false } });
+    thOff.frame({ id: "1", t: "cols", cols: [{ name: "NAME", priority: 0 }] });
+    thOff.frame({ id: "1", t: "rows", rows: [{ uid: "h1", ns: "default", name: "rel1", cells: ["rel1"] }] });
+    thOff.view().act({ action: "values" } as Binding, {} as KeyboardEvent);
+    expect(thOff.flash).toHaveBeenLastCalledWith(expect.any(String), "err");
+    thOff.dispose();
+
     // Invalid label selector notice + disabled write action
-    const tbad = mountList("/ns/default/pods?f=-l%20%3D%3D%3D", podRes, { features: { readOnly: true } });
+    const tbad = mountList("/ns/default/pods?filter=-l%20%3D%3D%3D", podRes, { features: { readOnly: true } });
     expect(textOf(tbad.root)).toContain("Invalid label selector");
     tbad.frame({ id: "1", t: "cols", cols: [{ name: "NAME", priority: 0 }] });
     tbad.frame({ id: "1", t: "rows", rows: [{ uid: "p1", ns: "default", name: "p1", cells: ["p1"] }] });
     tbad.view().act({ action: "delete" } as Binding, {} as KeyboardEvent);
     expect(tbad.flash).toHaveBeenLastCalledWith(expect.any(String), "err");
     tbad.dispose();
+
+    // Exercise lazyDialog loaders and onCancel callbacks
+    for (const item of h.lazyLoaders) {
+      const onClose = vi.fn();
+      item.onCancel({ onClose });
+      expect(onClose).toHaveBeenCalled();
+      await item.loader();
+    }
+  });
+
+  it("covers sort URL sync, explain, empty-table actions, roles, services, cluster jumpOwner, drill edge cases", async () => {
+    const podRes = reg.byGroupResource("", "pods")!;
+    // Sort in URL + sortName action + explain callback on 400 vs 500
+    const ts = mountList("/ns/default/pods?filter=-l%20app%3Dx&sort=-NAME", podRes);
+    ts.frame({ id: "1", t: "cols", cols: [{ name: "NAME", priority: 0 }] });
+    ts.frame({ id: "1", t: "err", code: 400, message: "bad" });
+    expect(textOf(ts.root)).toContain("The cluster refused the label filter.");
+    ts.frame({ id: "1", t: "err", code: 500, message: "oops" });
+    expect(textOf(ts.root)).not.toContain("The cluster refused the label filter.");
+    ts.view().act({ action: "sortName" } as Binding, {} as KeyboardEvent);
+    ts.dispose();
+
+    // Empty table: all row-requiring actions no-op cleanly
+    const te = mountList("/ns/default/pods", podRes);
+    for (const a of ["select", "markRow", "describe", "yaml", "logs", "prevLogs", "allLogs", "shell", "edit", "delete", "values", "history", "rules", "jumpOwner", "xray", "portForward"]) {
+      te.view().act({ action: a } as Binding, {} as KeyboardEvent);
+    }
+    expect(te.view().selection?.()).toBeUndefined();
+    te.dispose();
+
+    // Roles enterLabel ("Rules") & Service portForward (kind: "service") & namespaced RoleBinding
+    const roleRes = reg.byGroupResource("rbac.authorization.k8s.io", "roles")!;
+    const tr = mountList("/ns/default/roles", roleRes);
+    expect(tr.view().labels?.select).toBe("Rules");
+    tr.frame({ id: "1", t: "cols", cols: [{ name: "NAME", priority: 0 }] });
+    tr.frame({ id: "1", t: "rows", rows: [{ uid: "r1", ns: "default", name: "r1", cells: ["r1"] }] });
+    tr.view().act({ action: "select" } as Binding, {} as KeyboardEvent);
+    expect(tr.navigate).toHaveBeenLastCalledWith({ ns: "default", resource: "roles", name: "r1", view: "rules" }, { child: true });
+    tr.dispose();
+
+    const svcRes = reg.byGroupResource("", "services")!;
+    const tsvc = mountList("/ns/default/services", svcRes);
+    tsvc.frame({ id: "1", t: "cols", cols: [{ name: "NAME", priority: 0 }] });
+    tsvc.frame({ id: "1", t: "rows", rows: [{ uid: "s1", ns: "default", name: "s1", cells: ["s1"] }] });
+    tsvc.view().act({ action: "portForward" } as Binding, {} as KeyboardEvent);
+    expect(h.fwdDlgProps?.target).toEqual({ kind: "service", ns: "default", name: "s1" });
+    tsvc.dispose();
+
+    const rbRes = reg.byGroupResource("rbac.authorization.k8s.io", "rolebindings")!;
+    const trb2 = mountList("/ns/default/rolebindings", rbRes);
+    trb2.frame({ id: "1", t: "cols", cols: [{ name: "NAME", priority: 0 }] });
+    trb2.frame({ id: "1", t: "rows", rows: [{ uid: "1", ns: "default", name: "rb1", cells: ["rb1"] }] });
+    h.getObjectJson.mockResolvedValueOnce({ object: { metadata: { namespace: "default" }, roleRef: { kind: "Role", name: "edit-role" } } });
+    trb2.view().act({ action: "rules" } as Binding, {} as KeyboardEvent);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(trb2.navigate).toHaveBeenLastCalledWith({ ns: "default", resource: "roles", name: "edit-role", view: "rules" }, { child: true });
+    trb2.dispose();
+
+    // jumpOwner with cluster prefix and stale route
+    const tc = mountList("/c/prod/ns/default/pods", podRes);
+    tc.frame({ id: "1", t: "cols", cols: [{ name: "NAME", priority: 0 }] });
+    tc.frame({ id: "1", t: "rows", rows: [{ uid: "1", ns: "default", name: "p1", cells: ["p1"] }] });
+    h.getObjectJson.mockResolvedValueOnce({ object: { metadata: { namespace: "default", ownerReferences: [{ controller: true, apiVersion: "apps/v1", kind: "ReplicaSet", name: "rs1" }] } } });
+    tc.view().act({ action: "jumpOwner" } as Binding, {} as KeyboardEvent);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(tc.navigate).toHaveBeenLastCalledWith({ cluster: "prod", ns: "default", resource: "replicasets" }, { child: true });
+
+    let resolveStale!: (v: unknown) => void;
+    h.getObjectJson.mockImplementationOnce(() => new Promise((r) => (resolveStale = r)));
+    tc.view().act({ action: "jumpOwner" } as Binding, {} as KeyboardEvent);
+    tc.router.navigate({ cluster: "prod", ns: "default", resource: "services" });
+    resolveStale({ object: { metadata: {} } });
+    await vi.advanceTimersByTimeAsync(10);
+    tc.dispose();
+
+    // Drill-down: joinSelectors error (selErr) and stale resolve/reject (!alive)
+    const depRes = reg.byGroupResource("apps", "deployments")!;
+    h.getObjectJson.mockResolvedValueOnce({
+      object: { metadata: { namespace: "default", name: "web" }, spec: { selector: { matchLabels: { app: "web" } } } },
+    });
+    const longSel = Array.from({ length: 102 }, (_, i) => `k${String(i).padStart(3, "0")}=v${String(i).padStart(3, "0")}`).join(",");
+    const tdSel = mountList(`/ns/default/deployments/web/pods?filter=${encodeURIComponent("-l " + longSel)}`, depRes);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(textOf(tdSel.root)).toContain("The filter is not applied");
+    tdSel.dispose();
+
+    let resDrill!: (v: unknown) => void;
+    h.getObjectJson.mockImplementationOnce(() => new Promise((r) => (resDrill = r)));
+    const td1 = mountList("/ns/default/deployments/web/pods", depRes);
+    td1.dispose();
+    resDrill({ object: {} });
+    await vi.advanceTimersByTimeAsync(10);
+
+    let rejDrill!: (e: unknown) => void;
+    h.getObjectJson.mockImplementationOnce(() => new Promise((_, rej) => (rejDrill = rej)));
+    const td2 = mountList("/ns/default/deployments/web/pods", depRes);
+    td2.dispose();
+    rejDrill(new Error("late"));
+    await vi.advanceTimersByTimeAsync(10);
   });
 });
 
 describe("ContainersList", () => {
+  it("covers stale resolve/reject, initial error, empty actions, tableKeys, and portForward disabled", async () => {
+    // Initial error (first === true) + empty row actions + tableKeys + portForward disabled
+    h.getObjectJson.mockRejectedValueOnce(new Error("boom"));
+    const t = makeEnv("/ns/_/pods/web-0/containers", { exec: true, portForward: false });
+    const initialRoute = t.router.route();
+    const root = createNode("root");
+    const dispose = render(
+      () =>
+        createComponent(EnvCtx.Provider as any, {
+          value: t.env,
+          get children() {
+            return createComponent(ContainersList as any, { route: initialRoute });
+          },
+        }) as any,
+      root,
+    );
+    await vi.advanceTimersByTimeAsync(10);
+    expect(textOf(root)).toContain("cannot read pod web-0: boom");
+    expect(t.view().ctxs).not.toContain("pf");
+    t.view().act({ action: "select" } as Binding, {} as KeyboardEvent);
+    t.view().act({ action: "portForward" } as Binding, {} as KeyboardEvent);
+    t.view().act({ action: "down" } as Binding, {} as KeyboardEvent);
+    h.vtProps.onActivate();
+    dispose();
+
+    // Stale resolve and reject after cleanup
+    let resC!: (v: unknown) => void;
+    h.getObjectJson.mockImplementationOnce(() => new Promise((r) => (resC = r)));
+    const t2 = makeEnv("/ns/default/pods/web-0/containers");
+    const d2 = render(
+      () =>
+        createComponent(EnvCtx.Provider as any, {
+          value: t2.env,
+          get children() {
+            return createComponent(ContainersList as any, { route: t2.router.route() });
+          },
+        }) as any,
+      createNode("root"),
+    );
+    d2();
+    resC({ object: { spec: { containers: [] } } });
+    await vi.advanceTimersByTimeAsync(10);
+
+    let rejC!: (e: unknown) => void;
+    h.getObjectJson.mockImplementationOnce(() => new Promise((_, rej) => (rejC = rej)));
+    const t3 = makeEnv("/ns/default/pods/web-0/containers");
+    const d3 = render(
+      () =>
+        createComponent(EnvCtx.Provider as any, {
+          value: t3.env,
+          get children() {
+            return createComponent(ContainersList as any, { route: t3.router.route() });
+          },
+        }) as any,
+      createNode("root"),
+    );
+    d3();
+    rejC(new Error("late"));
+    await vi.advanceTimersByTimeAsync(10);
+  });
   it("loads containers, restores cursor, coalesces diffs, handles errors and all actions", async () => {
     let resolve2!: (v: unknown) => void;
     h.getObjectJson

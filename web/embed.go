@@ -12,9 +12,12 @@ import (
 //go:embed all:dist
 var dist embed.FS
 
+// subFS is fs.Sub; a var so a test can make it fail.
+var subFS = fs.Sub
+
 // FS returns the built frontend rooted at the dist directory.
 func FS() fs.FS {
-	sub, err := fs.Sub(dist, "dist")
+	sub, err := subFS(dist, "dist")
 	if err != nil {
 		// Cannot happen: "dist" is a fixed, embedded directory.
 		panic(err)

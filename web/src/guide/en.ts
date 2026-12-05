@@ -262,12 +262,13 @@ export const en: Section[] = [
         blocks: [
           { h: "Cluster overview" },
           { text: "k9w opens on it, every time and after a cluster switch (`:ctx`); a deep link or a bookmark still opens its own page. `:overview` or a click on the cluster name in the header comes back. It is read again every 10 seconds while the tab is visible, with your permissions." },
+          { text: "A strip of tiles runs across the top: nodes ready, pods running, failing pods, Warning events in the last hour, and CPU and memory with a small gauge. A tile is coloured only when it needs a look (orange, red); click one to go to the block that says more. Every chart has its numbers beside it." },
           {
             table: [
-              ["1 Needs attention", "Pods in CrashLoopBackOff, ImagePullBackOff, ErrImagePull or CreateContainerConfigError, OOMKilled in the last hour, Pending over a minute (with the reason), Failed or Evicted, or restarted 5 times or more with one in the last day; workloads with fewer ready than desired; nodes NotReady or cordoned; Pending claims; failed Jobs"],
-              ["2 Namespaces", "Pods, failing pods, workloads, CPU and memory per namespace, failing ones first. A pod that only restarts counts as failing while its last restart is under 15 minutes old"],
-              ["3 Cluster & nodes", "Version, nodes ready, CPU and memory, and the health line of the diagnostic (`!`). Hidden if you may not read nodes"],
-              ["4 Warning events & changes", "Warning events of the last hour by reason, with the count and the newest object; rollouts, scales and spec changes"],
+              ["1 Needs attention", "Pods in CrashLoopBackOff, ImagePullBackOff, ErrImagePull or CreateContainerConfigError, OOMKilled in the last hour, Pending over a minute (with the reason), Failed or Evicted, or restarted 5 times or more with one in the last day; workloads with fewer ready than desired; nodes NotReady or cordoned; Pending claims; failed Jobs. The worst first, restarts last; a restart over an hour old is faded. Chips above the list count the rows by reason: click one, or press `c`, to show that reason only"],
+              ["2 Namespaces", "Pods, failing pods, workloads, CPU and memory per namespace, the failing first, then the busiest; CPU and memory have a bar scaled to the largest namespace, and namespaces without pods are dim. A pod that only restarts counts as failing while its last restart is under 15 minutes old"],
+              ["3 Cluster & nodes", "Version, nodes ready, CPU and memory as gauges of used against allocatable (a tick marks the requests of the scheduled pods), a bar of the pods by phase (Running, Pending, CrashLoop, Failed, Succeeded) and the health of the diagnostic (`!`) as badges. Hidden if you may not read nodes"],
+              ["4 Warning events & changes", "Columns of the Warning events and the changes per 5 minutes over the last hour, the newest on the right; below, the Warning events by reason, with the count and the newest object, and the rollouts, scales and spec changes"],
             ],
           },
           { text: "If you are limited to some namespaces you see only those: nothing else is counted, and the title says \"your namespaces\"." },
@@ -279,8 +280,9 @@ export const en: Section[] = [
               ["Enter", "Open the row: the object in its list with the cursor on it, a namespace's pods, the nodes"],
               ["d", "Describe the object of the row"],
               ["/", "Filter the block (regular expression, `!` inverts)"],
+              ["c", "Needs attention: show the next reason only, then all again"],
               ["r", "Read it again now"],
-              ["Esc", "Clear the filter, else back; from a list opened here, back to the same row"],
+              ["Esc", "Clear the filter, then the reason, else back; from a list opened here, back to the same row"],
             ],
           },
           { h: "Pulses" },

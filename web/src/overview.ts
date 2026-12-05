@@ -52,6 +52,25 @@ export interface OvCluster {
   mem?: OvAmount;
   metricsNote?: string;
   health?: OvHealth;
+  /** Millicores and bytes over all the nodes; requests of the scheduled pods (whole-cluster reports only). */
+  allocatable?: OvResources;
+  requests?: OvResources;
+}
+
+export interface OvResources {
+  cpu: number;
+  mem: number;
+}
+
+/** The pods read by phase; a crash-looping pod is counted in crashLoop only. */
+export interface OvPods {
+  total: number;
+  running: number;
+  pending: number;
+  failed: number;
+  succeeded: number;
+  crashLoop: number;
+  unknown: number;
 }
 
 export interface OvObject {
@@ -90,6 +109,10 @@ export interface OverviewReport {
   cluster?: OvCluster;
   events: OvEventGroup[];
   changes: OvChange[];
+  /** Absent from an older server. */
+  pods?: OvPods;
+  /** Warning events per 5 minutes of the last hour, the oldest first. */
+  warningTimeline?: number[];
   notes: string[];
 }
 
@@ -118,10 +141,32 @@ export type Target =
 
 export type Level = "ok" | "warn" | "crit" | "dim";
 
+/** A small chart drawn in place of a cell's text (the text stays, for the filter and screen readers). */
+export type Viz =
+  | { kind: "gauge"; label: string; used: number; alloc: number; req?: number; text: string }
+  | { kind: "stack"; label: string; parts: Part[] }
+  | { kind: "badges"; items: { label: string; level: Level }[] };
+
+export interface Part {
+  key: string;
+  label: string;
+  value: number;
+  /** A CSS colour (a theme variable). */
+  color: string;
+}
+
 export interface OvRow {
   key: string;
   level: Level;
   cells: string[];
+  /** Per column: a bar of this share (0..1) drawn before the cell's text. */
+  bars?: Record<number, number>;
+  /** Drawn instead of the second cell (the cluster block). */
+  viz?: Viz;
+  /** Shown faded: a restart long ago, behind the current problems. */
+  faded?: boolean;
+  /** The reason chip the row counts in (block 1). */
+  group?: string;
   /** A sub-heading inside a block (block 4: events, then changes): not a row the cursor stops on. */
   heading?: boolean;
   target?: Target;
@@ -171,30 +216,100 @@ export function percent(a: OvAmount): number {
 
 const objName = (o: { namespace?: string; name: string }) => (o.namespace ? `${o.namespace}/${o.name}` : o.name);
 
+/** A restart row older than this is faded: it is history, not a current problem. */
+export const OLD_RESTART_MS = 3600_000;
+
+/** The order of the reasons, the worst first (the server sorts the rows the same way: crit, warnings, restarts). */
+const REASON_RANK = ["CrashLoopBackOff", "ImagePullBackOff", "CreateContainerConfigError", "OOMKilled", "NotReady", "Failed", "Error", "Evicted", "Pending", "Cordoned", "Restarts"];
+const rank = (reason: string) => {
+  const i = REASON_RANK.indexOf(reason);
+  return i < 0 ? REASON_RANK.length - 1.5 : i; // an unknown reason (a pod's own Failed reason) before Restarts
+};
+
+export interface ReasonCount {
+  reason: string;
+  count: number;
+  level: Level;
+}
+
+/** The rows of block 1 counted by reason, the worst reason first: the chips above the list. */
+export function reasonCounts(r: OverviewReport): ReasonCount[] {
+  const by = new Map<string, ReasonCount>();
+  for (const it of r.attention) {
+    const c = by.get(it.reason) ?? { reason: it.reason, count: 0, level: "warn" as Level };
+    c.count++;
+    if (it.severity === "crit") c.level = "crit";
+    by.set(it.reason, c);
+  }
+  return [...by.values()].sort((a, b) => rank(a.reason) - rank(b.reason) || b.count - a.count || a.reason.localeCompare(b.reason));
+}
+
 function attention(r: OverviewReport, now: number): BlockData {
   const rows: OvRow[] = r.attention.map((it) => ({
     key: `${it.kind}|${it.namespace ?? ""}|${it.name}|${it.reason}`,
     level: it.severity === "crit" ? "crit" : "warn",
     cells: [it.kind, objName(it), it.reason, age(it.since, now), it.message],
+    faded: it.reason === "Restarts" && now - Date.parse(it.since) > OLD_RESTART_MS,
+    group: it.reason,
     target: { to: "object", object: { kind: it.kind, namespace: it.namespace, name: it.name } },
   }));
   return { id: "attention", header: ["KIND", "NAMESPACE/NAME", "REASON", "AGE", "MESSAGE"], num: [3], rows, empty: r.limited ? "Nothing needs attention in your namespaces." : "Nothing needs attention." };
 }
 
 function namespaces(r: OverviewReport): BlockData {
-  const rows: OvRow[] = r.namespaces.map((n) => ({
-    key: n.name,
-    level: n.failing > 0 ? "crit" : n.pods === 0 && n.workloads === 0 ? "dim" : "ok",
-    cells: [n.name, String(n.pods), String(n.failing), String(n.workloads), n.cpu === undefined ? "n/a" : cpuText(n.cpu), n.mem === undefined ? "n/a" : memText(n.mem)],
-    target: { to: "namespace", ns: n.name },
-  }));
+  // The failing first, then the busiest; the CPU and MEM bars are scaled to the column's largest.
+  const list = [...r.namespaces].sort((a, b) => b.failing - a.failing || b.pods - a.pods || a.name.localeCompare(b.name));
+  const maxCpu = Math.max(0, ...list.map((n) => n.cpu ?? 0));
+  const maxMem = Math.max(0, ...list.map((n) => n.mem ?? 0));
+  const share = (v: number | undefined, max: number) => (v === undefined || max <= 0 ? undefined : v / max);
+  const rows: OvRow[] = list.map((n) => {
+    const bars: Record<number, number> = {};
+    const c = share(n.cpu, maxCpu);
+    const m = share(n.mem, maxMem);
+    if (c !== undefined) bars[4] = c;
+    if (m !== undefined) bars[5] = m;
+    return {
+      key: n.name,
+      level: n.failing > 0 ? "crit" : n.pods === 0 ? "dim" : "ok",
+      cells: [n.name, String(n.pods), String(n.failing), String(n.workloads), n.cpu === undefined ? "n/a" : cpuText(n.cpu), n.mem === undefined ? "n/a" : memText(n.mem)],
+      bars,
+      target: { to: "namespace", ns: n.name },
+    };
+  });
   return { id: "namespaces", header: ["NAMESPACE", "PODS", "FAILING", "WORKLOADS", "CPU", "MEM"], num: [1, 2, 3, 4, 5], rows, empty: "No namespace to show." };
 }
 
-function usage(a: OvAmount | undefined, text: (n: number) => string, unit: string, note: string | undefined): [string, Level] {
+/** The level of a usage: 75% and more is a warning, 90% critical. */
+export const usageLevel = (p: number): Level => (p >= 90 ? "crit" : p >= 75 ? "warn" : "ok");
+
+function usage(a: OvAmount | undefined, text: (n: number) => string, unit: string, note: string | undefined, req: number | undefined): [string, Level] {
   if (!a) return [`n/a${note ? ` (${note})` : ""}`, "dim"];
   const p = percent(a);
-  return [`${text(a.used)} of ${text(a.alloc)}${unit} (${p}%)`, p >= 90 ? "crit" : p >= 75 ? "warn" : "ok"];
+  const r = req !== undefined && a.alloc > 0 ? `, requests ${Math.round((req / a.alloc) * 100)}%` : "";
+  return [`${text(a.used)} of ${text(a.alloc)}${unit} (${p}%${r})`, usageLevel(p)];
+}
+
+/** The parts of the pod phase bar, in their order and theme colours. */
+export function podParts(p: OvPods): Part[] {
+  return [
+    { key: "running", label: "Running", value: p.running, color: "var(--on)" },
+    { key: "pending", label: "Pending", value: p.pending, color: "var(--pending)" },
+    { key: "crashLoop", label: "CrashLoop", value: p.crashLoop, color: "var(--error)" },
+    { key: "failed", label: "Failed", value: p.failed, color: "var(--kill)" },
+    { key: "succeeded", label: "Succeeded", value: p.succeeded, color: "var(--completed)" },
+    { key: "unknown", label: "Unknown", value: p.unknown, color: "var(--dim)" },
+  ].filter((x) => x.value > 0 || x.key !== "unknown");
+}
+
+const sevLevel = (s: string): Level => (s === "crit" ? "crit" : s === "warn" ? "warn" : s === "ok" || s === "info" ? "ok" : "dim");
+
+/** The health as badges: one per part of the diagnostic, with its state in words. */
+export function healthBadges(h: OvHealth): { label: string; level: Level }[] {
+  return HEALTH_PARTS.filter((p) => h.sections[p]).map((p) => {
+    const s = h.sections[p]!;
+    const word = s === "info" ? "ok" : s === "no_access" ? "no access" : s === "timeout" ? "timed out" : s === "error" ? "n/a" : s;
+    return { label: `${p} ${word}${p === "pods" && h.failingPods > 0 ? ` (${h.failingPods} failing)` : ""}`, level: sevLevel(s) };
+  });
 }
 
 const HEALTH_PARTS = ["nodes", "pods", "events", "api"];
@@ -214,8 +329,10 @@ function cluster(r: OverviewReport): BlockData {
   const c = r.cluster;
   if (!c) return { id: "cluster", header: ["", ""], rows: [], empty: "", hidden: true };
   const nodesLevel: Level = c.ready < c.nodes ? "crit" : c.cordoned > 0 ? "warn" : "ok";
-  const [cpu, cpuLevel] = usage(c.cpu, cpuText, " cores", c.metricsNote);
-  const [mem, memLevel] = usage(c.mem, memText, "", c.metricsNote);
+  const [cpu, cpuLevel] = usage(c.cpu, cpuText, " cores", c.metricsNote, c.requests?.cpu);
+  const [mem, memLevel] = usage(c.mem, memText, "", c.metricsNote, c.requests?.mem);
+  const gauge = (label: string, a: OvAmount | undefined, req: number | undefined, text: string): Viz | undefined =>
+    a ? { kind: "gauge", label, used: a.used, alloc: a.alloc, req, text } : undefined;
   const rows: OvRow[] = [
     { key: "version", level: "ok", cells: ["Version", c.version || "n/a"] },
     {
@@ -224,12 +341,27 @@ function cluster(r: OverviewReport): BlockData {
       cells: ["Nodes", `${c.ready}/${c.nodes} ready${c.cordoned ? `, ${c.cordoned} cordoned` : ""}${c.truncated ? " (more not read)" : ""}`],
       target: { to: "nodes" },
     },
-    { key: "cpu", level: cpuLevel, cells: ["CPU", cpu], target: { to: "nodes" } },
-    { key: "mem", level: memLevel, cells: ["Memory", mem], target: { to: "nodes" } },
+    { key: "cpu", level: cpuLevel, cells: ["CPU", cpu], viz: gauge("CPU", c.cpu, c.requests?.cpu, cpu), target: { to: "nodes" } },
+    { key: "mem", level: memLevel, cells: ["Memory", mem], viz: gauge("Memory", c.mem, c.requests?.mem, mem), target: { to: "nodes" } },
   ];
+  if (r.pods && r.pods.total > 0) {
+    const parts = podParts(r.pods);
+    rows.push({
+      key: "pods",
+      level: r.pods.crashLoop + r.pods.failed > 0 ? "warn" : "ok",
+      cells: ["Pods", parts.filter((p) => p.value > 0).map((p) => `${p.label} ${p.value}`).join(", ")],
+      viz: { kind: "stack", label: `Pods by phase, ${r.pods.total} in all`, parts },
+    });
+  }
   if (c.health) {
     const h = c.health;
-    rows.push({ key: "health", level: h.severity === "crit" ? "crit" : h.severity === "warn" ? "warn" : "ok", cells: ["Health", `${healthText(h)} (! for details)`], target: { to: "diag" } });
+    rows.push({
+      key: "health",
+      level: h.severity === "crit" ? "crit" : h.severity === "warn" ? "warn" : "ok",
+      cells: ["Health", `${healthText(h)} (! for details)`],
+      viz: { kind: "badges", items: [{ label: sevLevel(h.severity) === "ok" ? "healthy" : h.severity, level: sevLevel(h.severity) }, ...healthBadges(h)] },
+      target: { to: "diag" },
+    });
   }
   return { id: "cluster", header: ["", ""], rows, empty: "" };
 }
@@ -259,6 +391,79 @@ function events(r: OverviewReport, now: number): BlockData {
   return { id: "events", header: ["", "REASON / CHANGE", "OBJECT", "AGE", "MESSAGE"], num: [3], rows, empty: "" };
 }
 
+/** The slots of the timelines: 12 of 5 minutes, the oldest first. */
+export const SLOTS = 12;
+export const SLOT_MS = 5 * 60_000;
+
+/** The changes of the report per slot of the last hour (counted at their time, against the report's). */
+export function changeTimeline(r: OverviewReport): number[] {
+  const out = new Array<number>(SLOTS).fill(0);
+  const ref = Date.parse(r.at);
+  for (const c of r.changes) {
+    const d = Math.max(0, ref - Date.parse(c.at));
+    if (!Number.isFinite(d) || d > SLOTS * SLOT_MS) continue;
+    out[SLOTS - 1 - Math.min(Math.floor(d / SLOT_MS), SLOTS - 1)]!++;
+  }
+  return out;
+}
+
+/** The Warning events per slot (a report from an older server has none: null). */
+export function warningTimeline(r: OverviewReport): number[] | null {
+  const t = r.warningTimeline;
+  return t && t.length === SLOTS ? t : null;
+}
+
+export interface Kpi {
+  key: string;
+  label: string;
+  value: string;
+  /** "ok" stays neutral; only a tile that needs attention is coloured. */
+  level: Level;
+  /** A usage share 0..1 drawn as a small gauge. */
+  gauge?: number;
+  /** The block a click on the tile picks (0-3). */
+  block?: number;
+  title: string;
+}
+
+/** The tiles of the strip above the blocks. */
+export function kpis(r: OverviewReport): Kpi[] {
+  const out: Kpi[] = [];
+  const c = r.cluster;
+  if (c) {
+    out.push({
+      key: "nodes",
+      label: "Nodes ready",
+      value: `${c.ready}/${c.nodes}`,
+      level: c.ready < c.nodes ? "crit" : c.cordoned > 0 ? "warn" : "ok",
+      block: 2,
+      title: `${c.ready} of ${c.nodes} nodes ready${c.cordoned ? `, ${c.cordoned} cordoned` : ""}`,
+    });
+  }
+  const running = r.pods ? r.pods.running : r.namespaces.reduce((n, x) => n + x.pods, 0);
+  const total = r.pods ? r.pods.total : running;
+  out.push({ key: "pods", label: "Pods running", value: `${running}/${total}`, level: "ok", block: 1, title: `${running} of ${total} pods running${r.limited ? " in your namespaces" : ""}` });
+  const failing = r.namespaces.reduce((n, x) => n + x.failing, 0);
+  out.push({ key: "failing", label: "Failing pods", value: String(failing), level: failing > 0 ? "crit" : "ok", block: 0, title: `${failing} failing pods` });
+  const warnings = r.events.reduce((n, g) => n + g.count, 0);
+  out.push({ key: "warnings", label: "Warnings 1h", value: String(warnings), level: warnings > 0 ? "warn" : "ok", block: 3, title: `${warnings} Warning events in the last hour` });
+  if (c) {
+    for (const [key, label, a] of [["cpu", "CPU", c.cpu], ["mem", "Memory", c.mem]] as const) {
+      const p = a ? percent(a) : undefined;
+      out.push({
+        key,
+        label,
+        value: p === undefined ? "n/a" : `${p}%`,
+        level: p === undefined ? "dim" : usageLevel(p) === "ok" ? "ok" : usageLevel(p),
+        gauge: a && a.alloc > 0 ? Math.min(a.used / a.alloc, 1) : undefined,
+        block: 2,
+        title: p === undefined ? `${label}: ${c.metricsNote || "no metrics"}` : `${label} used: ${p}% of allocatable`,
+      });
+    }
+  }
+  return out;
+}
+
 /** The four blocks of a report, in BLOCKS order. */
 export function blocksOf(r: OverviewReport, now: number): BlockData[] {
   return [attention(r, now), namespaces(r), cluster(r), events(r, now)];
@@ -269,6 +474,18 @@ export function filterRows(rows: readonly OvRow[], filter: string): OvRow[] {
   const f = parseFilter(filter);
   if (!f) return [...rows];
   return rows.filter((r) => r.heading || matches(r.cells.join(" ").toLowerCase(), f));
+}
+
+/** The rows of block 1 with the reason of a chip ("" = all). */
+export function byReason(rows: readonly OvRow[], reason: string): OvRow[] {
+  return reason ? rows.filter((r) => r.group === reason) : [...rows];
+}
+
+/** The reason "c" moves to: the next chip, then all again. */
+export function nextReason(reasons: readonly string[], cur: string): string {
+  if (!reasons.length) return "";
+  const i = reasons.indexOf(cur);
+  return i < 0 ? reasons[0]! : i === reasons.length - 1 ? "" : reasons[i + 1]!;
 }
 
 /** The rows the cursor stops on. */

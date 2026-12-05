@@ -90,7 +90,15 @@
   --ov-cols: 11ch minmax(18ch, 30ch) 17ch 5ch minmax(20ch, 1fr);
 }
 .ov-namespaces {
-  --ov-cols: minmax(14ch, 1fr) 6ch 9ch 11ch 7ch 8ch; /* numbers keep 2ch on the right */
+  --ov-cols: minmax(12ch, 1fr) 6ch 9ch 11ch 12ch 13ch; /* numbers keep 2ch on the right */
+}
+/* Every row as wide as the block (not its own content), so the 1fr column lines up row to row. */
+.ov-namespaces .ov-tr {
+  width: 100%;
+  min-width: 63ch;
+}
+.ov-namespaces .ov-minibar {
+  width: 4ch;
 }
 .ov-cluster {
   --ov-cols: 9ch minmax(0, 1fr);
@@ -135,6 +143,10 @@
 }
 .ov-tr.ov-link {
   cursor: pointer;
+}
+/* A restart long ago: history, behind the current problems (the cursor bar shows it in full). */
+.ov-tr.ov-faded:not(.sel) {
+  opacity: 0.55;
 }
 /* The cursor bar, in the row colour, as in the lists; only the active block shows it. */
 .ov-tr.sel {
@@ -183,4 +195,290 @@
   .ov-block {
     max-height: calc(var(--row-h) * 14);
   }
+}
+
+/* ---- The charts (OverviewCharts.tsx): theme colours only, numbers always beside them ---- */
+.ov-minibar {
+  display: inline-block;
+  position: relative;
+  width: 6ch;
+  height: 0.6em;
+  margin-right: 1ch;
+  vertical-align: middle;
+  background: var(--sep);
+  --bar: var(--std);
+}
+.ov-minibar > i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--bar);
+}
+.lv-warn > .ov-minibar,
+.ov-minibar.lv-warn {
+  --bar: var(--pending);
+}
+.lv-crit > .ov-minibar,
+.ov-minibar.lv-crit {
+  --bar: var(--error);
+}
+.ov-tr.sel .ov-minibar {
+  --bar: var(--cursor-fg);
+  background: transparent;
+  outline: 1px solid var(--cursor-fg);
+}
+.ov-td.ov-barcell {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+/* The strip of tiles above the blocks: neutral, coloured only when a tile needs attention. */
+.ov-kpis {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 1ch;
+  margin: 2px 0 calc(var(--row-h) / 2 + 2px);
+  padding: 0;
+  list-style: none;
+}
+.ov-kpi {
+  --kc: var(--text);
+  display: flex;
+  align-items: baseline;
+  gap: 1ch;
+  padding: 1px 1ch;
+  border: 1px solid var(--sep);
+  line-height: var(--row-h);
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+.ov-kpi-label {
+  color: var(--dim);
+}
+.ov-kpi-value {
+  color: var(--kc);
+  font-weight: bold;
+}
+.ov-kpi.lv-warn {
+  --kc: var(--pending);
+  border-color: var(--pending);
+}
+.ov-kpi.lv-crit {
+  --kc: var(--error);
+  border-color: var(--error);
+}
+.ov-kpi.lv-dim {
+  --kc: var(--dim);
+}
+.ov-kpi-bar {
+  align-self: center;
+  margin: 0;
+  --bar: var(--text);
+}
+.ov-kpi:hover {
+  border-color: var(--border);
+}
+
+/* Block 3: gauges, the pods by phase, the health as badges. */
+.ov-tr.ov-viz {
+  height: auto;
+  min-height: var(--row-h);
+}
+.ov-tr.ov-viz .ov-td {
+  white-space: normal;
+}
+.ov-gauge {
+  display: flex;
+  align-items: center;
+  gap: 1ch;
+  min-width: 0;
+}
+.ov-gauge-bar {
+  position: relative;
+  flex: 0 1 18ch;
+  min-width: 8ch;
+  height: 0.75em;
+  background: var(--sep);
+  --bar: var(--std);
+}
+.ov-gauge-bar.lv-warn {
+  --bar: var(--pending);
+}
+.ov-gauge-bar.lv-crit {
+  --bar: var(--error);
+}
+.ov-gauge-bar > i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--bar);
+}
+.ov-gauge-req {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--text);
+}
+.ov-gauge-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ov-tr.sel .ov-gauge-bar,
+.ov-tr.sel .ov-stack-bar {
+  outline: 1px solid var(--cursor-fg);
+}
+.ov-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 3px 0;
+}
+.ov-stack-bar {
+  display: block;
+  width: 100%;
+  max-width: 40ch;
+  height: 0.75em;
+  background: var(--sep);
+}
+.ov-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1.5ch;
+  line-height: var(--row-h);
+}
+.ov-legend b {
+  color: var(--text);
+}
+.ov-zero {
+  color: var(--dim);
+}
+.ov-swatch {
+  display: inline-block;
+  width: 0.8em;
+  height: 0.8em;
+  margin-right: 0.5ch;
+  vertical-align: -0.05em;
+}
+.ov-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 1ch;
+  padding: 1px 0;
+}
+.ov-badge {
+  --bc: var(--on);
+  padding: 0 0.75ch;
+  border: 1px solid var(--bc);
+  color: var(--bc);
+  line-height: calc(var(--row-h) - 4px);
+  white-space: nowrap;
+}
+.ov-badge.lv-warn {
+  --bc: var(--pending);
+}
+.ov-badge.lv-crit {
+  --bc: var(--error);
+}
+.ov-badge.lv-dim {
+  --bc: var(--dim);
+}
+.ov-tr.sel .ov-badge,
+.ov-tr.sel .ov-legend b {
+  --bc: var(--cursor-fg);
+  color: var(--cursor-fg);
+}
+
+/* Block 1: the counts by reason; a click (or c) shows one reason only. */
+.ov-chips {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 1ch;
+  padding: 2px 0 4px;
+}
+.ov-chip {
+  --cc: var(--std);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.75ch;
+  padding: 0 0.75ch;
+  border: 1px solid var(--sep);
+  background: transparent;
+  color: var(--cc);
+  font: inherit;
+  line-height: calc(var(--row-h) - 2px);
+  cursor: pointer;
+}
+.ov-chip b {
+  color: var(--text);
+}
+.ov-chip .ov-minibar {
+  width: 4ch;
+  margin: 0;
+}
+.ov-chip.lv-warn {
+  --cc: var(--pending);
+}
+.ov-chip.lv-crit {
+  --cc: var(--error);
+}
+.ov-chip:hover {
+  border-color: var(--border);
+}
+.ov-chip.on {
+  border-color: var(--cc);
+  outline: 1px solid var(--cc);
+}
+
+/* Block 4: the last hour in columns of 5 minutes. */
+.ov-timeline {
+  flex: none;
+  display: grid;
+  grid-template-columns: 10ch minmax(12ch, 40ch) auto;
+  gap: 2px 1ch;
+  align-items: center;
+  padding: 2px 0 4px;
+}
+.ov-cols-chart {
+  display: contents;
+}
+.ov-cols-label {
+  color: var(--dim);
+}
+.ov-cols-svg {
+  display: block;
+  width: 100%;
+  height: calc(var(--row-h) * 1.25);
+}
+.ov-cols-base {
+  stroke: var(--sep);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+.ov-cols-hit {
+  fill: transparent;
+}
+.ov-cols-hit:hover {
+  fill: var(--sep);
+  fill-opacity: 0.5;
+}
+.ov-cols-total {
+  color: var(--dim);
+  white-space: nowrap;
+}
+.ov-cols-total b {
+  color: var(--text);
+}
+.ov-cols-axis {
+  grid-column: 2;
+  display: flex;
+  justify-content: space-between;
+  color: var(--dim);
+  font-size: 0.85em;
+  line-height: 1;
 }

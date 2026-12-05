@@ -31,6 +31,28 @@ test("the app opens on the cluster overview; Enter on a failing pod lands on it 
   await expect(ovBlock("namespaces")).toContainText(NS);
   await expect(ovBlock("cluster")).toContainText(/\d+\/\d+ ready/);
   await expect(ovBlock("cluster")).toContainText("Version");
+  // The strip of tiles, and the charts of the blocks, each named and with its numbers beside it.
+  await expect(page.locator(".ov-kpis [data-kpi=failing]")).toContainText(/Failing pods\s*[1-9]/);
+  await expect(page.locator(".ov-kpis [data-kpi=failing]")).toHaveClass(/lv-crit/);
+  await expect(page.locator(".ov-kpis [data-kpi=nodes]")).toContainText(/Nodes ready\s*\d+\/\d+/);
+  await expect(page.locator(".ov-kpis [data-kpi=pods]")).toContainText(/Pods running\s*\d+\/\d+/);
+  await expect(ovBlock("cluster").getByRole("img", { name: /^CPU: .* of .* cores/ })).toBeVisible();
+  await expect(ovBlock("cluster").getByRole("img", { name: /^Pods by phase, \d+ in all: Running \d+/ })).toBeVisible();
+  await expect(ovBlock("cluster").locator(".ov-badge").first()).toBeVisible();
+  await expect(ovBlock("events").getByRole("img", { name: /^Warnings per 5 minutes over the last hour/ })).toBeVisible();
+  await expect(ovBlock("events").getByRole("img", { name: /^Changes per 5 minutes over the last hour/ })).toBeVisible();
+  await expect(ovBlock("namespaces").locator(".ov-tr", { hasText: NS }).first().locator(".ov-minibar")).toHaveCount(2);
+  // c shows one reason of block 1 at a time (its chip pressed), Esc shows them all again.
+  const chips = ovBlock("attention").locator(".ov-chip");
+  await expect(chips.first()).toHaveAttribute("aria-pressed", "true"); // All
+  await page.keyboard.press("c");
+  const on = ovBlock("attention").locator(".ov-chip[data-reason][aria-pressed=true]");
+  await expect(on).toHaveCount(1);
+  const reason = await on.getAttribute("data-reason");
+  for (const r of await ovBlock("attention").locator(".ov-tr:not(.ov-th)").allInnerTexts()) expect(r).toContain(reason);
+  await page.keyboard.press("Escape");
+  await expect(chips.first()).toHaveAttribute("aria-pressed", "true");
+  await expect(page).toHaveURL(/\/ns\/_\/overview$/);
   await page.screenshot({ path: `${OV_SHOTS}/overview-admin-dark-wide.png` });
   // The keys of the view are in the help.
   await page.keyboard.press("?");

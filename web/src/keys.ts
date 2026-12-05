@@ -118,6 +118,7 @@ export type Action =
   | "ovBlock"
   | "ovNext"
   | "ovRefresh"
+  | "ovReason"
   | "adminSection"
   | "adminFocus"
   | "adminConfirm"
@@ -192,7 +193,7 @@ export type Action =
  * - users: account and group administration (:users, members of k9w:super-admin or k9w cluster admins); u clears sign-in waits; the groups tree keys n m - D v h l
  * - clusters: the Clusters section of the admin console (add, edit, test, delete; Enter opens the cluster)
  * - pulses: the Pulses dashboard (:pulses): 0-9 open a tile, Tab / Shift-Tab and the arrows move, n picks the namespace, Enter opens
- * - overview: the cluster overview (:overview, the page k9w opens on): 1-4 and Tab / Shift-Tab pick the block, Enter opens, d describes, / filters the block, r reads again
+ * - overview: the cluster overview (:overview, the page k9w opens on): 1-4 and Tab / Shift-Tab pick the block, Enter opens, d describes, / filters the block, c cycles the reason chips, r reads again
  * - assist: "a" opens the assistant; added by the app to table, describe/YAML and logs views
  *   when the server has the assistant on
  * - ai: inside the assistant (panel or :ai view); its keys are handled by the assistant itself,
@@ -399,6 +400,7 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["Enter"], action: "select", help: "Open: the object in its list, a namespace's pods, the nodes", ctx: "overview", group: "resource", hint: true },
   { keys: ["d"], action: "describe", help: "Describe the object of the row", ctx: "overview", group: "resource", hint: true },
   { keys: ["/"], action: "filter", help: "Filter the block (regex; ! inverts)", ctx: "overview", group: "general", hint: true },
+  { keys: ["c"], action: "ovReason", help: "Needs attention: show one reason (cycle)", ctx: "overview", group: "resource", hint: true },
   { keys: ["r"], action: "ovRefresh", help: "Read the overview again", ctx: "overview", group: "general" },
   { keys: ["Escape"], action: "escape", help: "Clear the block's filter / back", ctx: "overview", group: "general" },
   // admin console, Clusters section (Enter opens the cluster: the "select" action)

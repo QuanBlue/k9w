@@ -135,7 +135,8 @@ export function StatsSection(): JSX.Element {
   const o = (k: string) => v()?.totals.outcomes[k] ?? 0;
   const t = () => v()!.totals;
   const costNote = () => {
-    const x = v()!;
+    const x = v();
+    if (!x) return "";
     if (!x.priced) return "no price set";
     return x.unpricedTokens > 0 ? `${fmtCount(x.unpricedTokens)} tokens without a price left out` : "estimate";
   };

@@ -25,7 +25,7 @@ export function HelmHistory(props: { route: Route }): JSX.Element {
   const ns = () => props.route.ns;
   const name = () => props.route.name!;
   const path = () => formatRoute(props.route);
-  let reload!: () => void;
+  let reload: () => void = () => {};
 
   createEffect(
     on(path, () => {

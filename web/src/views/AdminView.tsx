@@ -149,7 +149,7 @@ function Console(props: { section: () => AdminSection }): JSX.Element {
         <div class="side-title" aria-hidden="true">
           <span class="t-name">Admin</span>
         </div>
-        <ul id="admin-side" ref={(el) => (side = el)} class="side-list" tabindex="0" role="listbox" aria-label="Admin sections" aria-activedescendant={`side-${section()}`}>
+        <ul id="admin-side" ref={side} class="side-list" tabindex="0" role="listbox" aria-label="Admin sections" aria-activedescendant={`side-${section()}`}>
           <For each={SECTIONS}>
             {(s, i) => (
               <li id={`side-${s.id}`} role="option" aria-selected={s.id === section()} class="side-item" classList={{ active: s.id === section() }} onClick={() => go(s.id)}>

@@ -293,7 +293,7 @@ function DetailDialog(props: { e: AuditEvent; onClose: () => void }): JSX.Elemen
         </For>
       </dl>
       <div class="row">
-        <button ref={(el) => (ok = el)} type="button" class="btn" onClick={() => props.onClose()}>
+        <button ref={ok} type="button" class="btn" onClick={() => props.onClose()}>
           &lt;Close&gt;
         </button>
       </div>

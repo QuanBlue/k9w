@@ -29,7 +29,7 @@ export default function RolloutHistory(props: { route: Route; res: ResourceInfo 
   const name = () => props.route.name!;
   const path = () => objectPath(props.res, ns(), name());
   const what = () => `${props.res.kind} ${ns()}/${name()}`;
-  let reload!: () => void;
+  let reload: () => void = () => {};
 
   createEffect(
     on(

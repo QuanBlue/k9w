@@ -5,6 +5,7 @@ describe("crumbsFor", () => {
   it("formats special routes: bookmarks, overview, xray, cani, admin", () => {
     expect(crumbsFor({ route: { ns: "_", resource: "k9w-bookmarks" }, stack: [] })).toEqual([{ label: "bookmarks", at: -1 }]);
     expect(crumbsFor({ route: { ns: "_", resource: "overview" }, stack: [] })).toEqual([{ label: "overview", at: -1 }]);
+    expect(crumbsFor({ route: { ns: "_", resource: "overview", name: "nodes" }, stack: [] })).toEqual([{ label: "nodes", at: -1 }]);
     expect(crumbsFor({ route: { ns: "default", resource: "k9w-xray" }, stack: [] })).toEqual([
       { label: "xray", at: -1 },
       { label: "", at: -1 },

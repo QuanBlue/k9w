@@ -283,3 +283,78 @@ describe("the summary fills the frame", () => {
     expect(blocksOf(REPORT, NOW)[0]!.cols!.startsWith("5ch ")).toBe(true); // Pod, Node: "KIND" itself
   });
 });
+
+describe("overview: the rarer reports", () => {
+  const clusterRows = (r: OverviewReport) => blocksOf(r, NOW)[2]!.rows;
+  const cell = (r: OverviewReport, key: string) => clusterRows(r).find((x) => x.key === key);
+
+  it("an empty summary still has one area", () => {
+    expect(summaryLayout([])).toEqual({ cols: "1fr", rows: "1fr", areas: '"."', area: {} });
+  });
+
+  it("orders unknown reasons before Restarts, then by count, then by name", () => {
+    const item = (reason: string) => ({ severity: "warn" as const, kind: "Pod", namespace: "a", name: reason, reason, message: "", since: at(1) });
+    const r: OverviewReport = { ...REPORT, attention: [item("Restarts"), item("Zeta"), item("Alpha"), item("Beta"), item("Beta"), item("Pending")] };
+    expect(reasonCounts(r).map((c) => `${c.reason}:${c.count}`)).toEqual(["Pending:1", "Beta:2", "Alpha:1", "Zeta:1", "Restarts:1"]);
+  });
+
+  it("a cluster with nodes down, more not read, no metrics, no health and quiet pods", () => {
+    const r: OverviewReport = {
+      ...REPORT,
+      events: [],
+      changes: [],
+      pods: { total: 2, running: 2, pending: 0, crashLoop: 0, failed: 0, succeeded: 0, unknown: 0 },
+      cluster: { version: "", nodes: 3, ready: 2, cordoned: 0, truncated: true, metricsNote: "metrics-server is not installed" },
+    };
+    expect(cell(r, "version")!.cells[1]).toBe("n/a");
+    expect(cell(r, "nodes")).toMatchObject({ level: "crit", cells: ["Nodes", "2/3 ready (more not read)"] });
+    expect(cell(r, "cpu")).toMatchObject({ level: "dim", cells: ["CPU", "n/a (metrics-server is not installed)"], viz: undefined });
+    expect(cell(r, "pods")!.level).toBe("ok");
+    expect(cell(r, "health")).toBeUndefined();
+    const ev = blocksOf(r, NOW)[3]!.rows.map((x) => x.cells[0]);
+    expect(ev).toEqual(["Warning events, last hour (0)", "  none", "Changed workloads, last hour (0)", "  none"]);
+    const k = kpis(r);
+    expect(k.find((x) => x.key === "nodes")!.level).toBe("crit");
+    expect(k.find((x) => x.key === "cpu")).toMatchObject({ value: "n/a", level: "dim", title: "CPU: metrics-server is not installed" });
+
+    const bare: OverviewReport = { ...r, cluster: { nodes: 1, ready: 1, cordoned: 0 } };
+    expect(cell(bare, "nodes")!.level).toBe("ok");
+    expect(cell(bare, "mem")!.cells[1]).toBe("n/a");
+    expect(kpis(bare).find((x) => x.key === "mem")).toMatchObject({ level: "dim", title: "Memory: no metrics" });
+    expect(kpis(bare).find((x) => x.key === "nodes")!.level).toBe("ok");
+  });
+
+  it("health rows and badges for every severity and state", () => {
+    const h = (severity: "ok" | "info" | "warn" | "crit", sections: Record<string, string>) => ({ ...REPORT, cluster: { ...REPORT.cluster!, health: { severity, sections, failingPods: 0 } } });
+    const crit = cell(h("crit", { nodes: "crit", pods: "timeout", events: "error", api: "skipped" }), "health")!;
+    expect(crit.level).toBe("crit");
+    expect(crit.viz).toEqual({
+      kind: "badges",
+      items: [
+        { label: "crit", level: "crit" },
+        { label: "nodes crit", level: "crit" },
+        { label: "pods timed out", level: "dim" },
+        { label: "events n/a", level: "dim" },
+        { label: "api skipped", level: "dim" },
+      ],
+    });
+    const ok = cell(h("ok", { nodes: "ok" }), "health")!;
+    expect(ok.level).toBe("ok");
+    expect((ok.viz as { items: unknown[] }).items[0]).toEqual({ label: "healthy", level: "ok" });
+  });
+
+  it("an object of an unknown kind has no describe view", () => {
+    const reg = { byGroupResource: () => undefined };
+    expect(objectDescribe({ kind: "Widget", namespace: "a", name: "w" }, reg as never)).toBeNull();
+  });
+});
+
+describe("overview: a limited report without pod counts", () => {
+  it("counts the pods of the namespaces, says so, and an empty filter keeps every row", () => {
+    const r: OverviewReport = { ...REPORT, limited: true, attention: [], pods: undefined };
+    expect(kpis(r).find((x) => x.key === "pods")).toMatchObject({ value: "4/4", title: "4 of 4 pods running in your namespaces" });
+    expect(blocksOf(r, NOW)[0]!.empty).toBe("Nothing needs attention in your namespaces.");
+    const rows = blocksOf(REPORT, NOW)[3]!.rows;
+    expect(filterRows(rows, "")).toEqual(rows);
+  });
+});

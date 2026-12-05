@@ -18,7 +18,7 @@ interface Opened {
   closed: boolean;
 }
 
-function setup(opts: { containers?: (pod: string) => string[]; cap?: number; query?: AggregateOpts["query"]; getPod?: AggregateOpts["getPod"]; onePod?: string; init?: string[] } = {}) {
+function setup(opts: { containers?: (pod: string) => string[]; cap?: number; query?: AggregateOpts["query"]; getPod?: AggregateOpts["getPod"]; onePod?: string; init?: string[]; noClock?: boolean; onOpen?: (o: Opened) => void } = {}) {
   const opened: Opened[] = [];
   const subs: { gvr: string; ns: string; sel?: string; onFrame: (f: TableFrame) => void; off: boolean }[] = [];
   const got: string[] = [];
@@ -38,6 +38,7 @@ function setup(opts: { containers?: (pod: string) => string[]; cap?: number; que
       openStream: (msg: StreamOpen, h: StreamHandlers) => {
         const o: Opened = { msg: msg as Omit<LogsMsg, "id">, h, closed: false };
         opened.push(o);
+        opts.onOpen?.(o);
         return { id: String(opened.length), sendData: () => {}, resize: () => {}, close: () => void (o.closed = true) };
       },
     },
@@ -53,7 +54,7 @@ function setup(opts: { containers?: (pod: string) => string[]; cap?: number; que
       }),
     cap: opts.cap ?? 1000,
     onePod: opts.onePod,
-    now: () => Date.now(),
+    ...(opts.noClock ? {} : { now: () => Date.now() }),
   });
   const table = (f: Record<string, unknown>) => subs.at(-1)!.onFrame({ id: "1", ...f } as unknown as TableFrame);
   const live = () => opened.filter((o) => !o.closed);
@@ -320,5 +321,160 @@ describe("all containers of one pod", () => {
     expect(t.agg.info().notice).toMatch(/not all containers/);
     t.table({ t: "diff", del: ["web-a"] });
     expect(t.agg.info().notice).toBe("Pod web-a is not there. It is picked up if it appears.");
+  });
+});
+
+describe("aggregated logs: less common turns", () => {
+  it("a pod with no spec has no containers", () => {
+    expect(logContainers({} as PodLike)).toEqual([]);
+    expect(logContainers({ spec: {} } as PodLike, true)).toEqual([]);
+  });
+
+  it("uses the real clock when none is given", async () => {
+    vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
+    const t = setup({ noClock: true });
+    await t.start([row("a")]);
+    t.send(t.stream("a"), { t: "log", lines: ["x"] });
+    vi.setSystemTime(new Date("2026-01-01T00:00:09Z"));
+    expect((t.stream("a").h.onReconnect!() as LogsMsg).sinceSeconds).toBe(10);
+  });
+
+  it("two pods of one name (a StatefulSet replacement) both get followed", async () => {
+    const t = setup();
+    await t.start([row("db-0", "Running", 0, "u1"), row("db-0", "Running", 0, "u2"), row("a")]);
+    expect(t.live().map((o) => o.msg.pod)).toEqual(["a", "db-0", "db-0"]);
+  });
+
+  it("says a watch error once, with its code", async () => {
+    const t = setup();
+    await t.start([row("a")]);
+    t.table({ t: "err", code: 500, message: "broken" });
+    t.table({ t: "err", code: 500, message: "broken" });
+    expect(t.agg.info().problem).toBe("cannot watch the pods: 500 broken");
+    expect(t.errors).toEqual(["cannot watch the pods: 500 broken"]);
+  });
+
+  it("waits for the last page of a snapshot, and takes a page with no snapshot start as it is", async () => {
+    const t = setup();
+    t.agg.start(TAIL, t.sink);
+    await t.settle();
+    t.table({ t: "cols", cols: COLS });
+    t.table({ t: "rows", rows: [row("a")], more: true });
+    expect(t.agg.info().extra).toBe("");
+    t.table({ t: "rows", rows: [row("b")] });
+    await t.settle();
+    expect(t.agg.info().extra).toBe("<2 pods, 2 containers>");
+    // a further page without a cols frame first drops nothing
+    t.table({ t: "rows", rows: [row("c")] });
+    await t.settle();
+    expect(t.live().map((o) => o.msg.pod)).toEqual(["a", "b", "c"]);
+  });
+
+  it("a status column the watch does not send reads as empty", async () => {
+    const t = setup();
+    t.agg.start(TAIL, t.sink);
+    await t.settle();
+    t.table({ t: "cols", cols: [{ name: "NAME", priority: 0 }] });
+    t.table({ t: "rows", rows: [{ uid: "a", ns: "d", name: "a", cells: ["a"] }] });
+    await t.settle();
+    // not Running: an ended stream is not resumed
+    t.send(t.stream("a"), { t: "end" });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(t.opened).toHaveLength(1);
+  });
+
+  it("a pod that goes before its streams opened leaves no marker", async () => {
+    let answer!: (p: PodLike) => void;
+    const t = setup({ getPod: () => new Promise<PodLike>((r) => (answer = r)) });
+    await t.start([row("a")]);
+    t.table({ t: "diff", del: ["a"] });
+    answer({ spec: { containers: [{ name: "app" }] } } as PodLike);
+    await t.settle();
+    expect(t.opened).toHaveLength(0);
+    expect(t.buf.length).toBe(0);
+  });
+
+  it("a pod read that fails after the pod went, or after dispose, is not reported", async () => {
+    let fail!: (e: Error) => void;
+    const t = setup({ getPod: () => new Promise<PodLike>((_, f) => (fail = f)) });
+    await t.start([row("a")]);
+    t.table({ t: "diff", del: ["a"] });
+    fail(new Error("late"));
+    await t.settle();
+    expect(t.agg.info().problem).toBeNull();
+
+    let answer!: (p: PodLike) => void;
+    const u = setup({ getPod: () => new Promise<PodLike>((r) => (answer = r)) });
+    await u.start([row("a")]);
+    u.agg.dispose();
+    answer({ spec: { containers: [{ name: "app" }] } } as PodLike);
+    await u.settle();
+    expect(u.opened).toHaveLength(0);
+  });
+
+  it("ignores other stream frames", async () => {
+    const t = setup();
+    await t.start([row("a")]);
+    t.send(t.stream("a"), { t: "exit", code: 0 });
+    expect(t.buf.length).toBe(0);
+    expect(t.live()).toHaveLength(1);
+  });
+
+  it("a head range does not retry a dropped connection, but retries other failures", async () => {
+    const t = setup();
+    await t.start([row("a"), row("b")], HEAD);
+    t.send(t.stream("a"), { t: "err", code: 0, reason: "disconnected", message: "gone" });
+    t.send(t.stream("b"), { t: "err", code: 500, message: "boom" });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(t.opened.map((o) => o.msg.pod)).toEqual(["a", "b", "b"]);
+  });
+
+  it("after a head range was cut, a pod running again opens nothing", async () => {
+    const t = setup({ cap: 3 });
+    await t.start([row("a"), row("b")], HEAD);
+    t.send(t.stream("a"), { t: "end" });
+    t.send(t.stream("b"), { t: "log", lines: ["1", "2", "3"] });
+    expect(t.cuts()).toBe(1);
+    t.table({ t: "diff", upd: [row("a", "Running", 1)] });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(t.opened).toHaveLength(2);
+  });
+
+  it("stops opening streams once a head range is cut while it opens them", async () => {
+    // A stream that answers at once (as a mock can) fills the budget during the fill.
+    const t = setup({ cap: 3, containers: () => ["app", "side"], onOpen: (o) => o.msg.container === "app" && o.h.onFrame({ id: "x", t: "log", lines: ["1", "2", "3"] } as StreamFrame) });
+    await t.start([row("a")], HEAD);
+    expect(t.opened.map((o) => o.msg.container)).toEqual(["app"]);
+    expect(t.cuts()).toBe(1);
+  });
+
+  it("one pod: no count before the pod list is read", async () => {
+    let q!: (v: { ns: string; fieldSelector: string; label: string }) => void;
+    const t = setup({ onePod: "web-a", query: () => new Promise((r) => (q = r)) });
+    t.agg.start(TAIL, t.sink);
+    expect(t.agg.info()).toEqual({ extra: "", notice: null, problem: null });
+    q({ ns: "d", fieldSelector: "metadata.name=web-a", label: "web-a" });
+    await t.settle();
+    expect(t.subs).toHaveLength(1);
+  });
+
+  it("capped with every pod followed says not all of their containers are", async () => {
+    const t = setup({ containers: () => Array.from({ length: MAX_STREAMS + 1 }, (_, i) => `c${i}`) });
+    await t.start([row("a")]);
+    expect(t.agg.info().notice).toBe(`Capped at ${MAX_STREAMS} log streams: following 1 of 1 pods, not all of their containers.`);
+  });
+
+  it("a query answered after dispose starts no watch; one with no selector watches everything", async () => {
+    let q!: (v: { ns: string; label: string }) => void;
+    const t = setup({ query: () => new Promise((r) => (q = r)) });
+    t.agg.start(TAIL, t.sink);
+    t.agg.dispose();
+    q({ ns: "d", label: "" });
+    await t.settle();
+    expect(t.subs).toHaveLength(0);
+
+    const u = setup({ query: async () => ({ ns: "d", label: "all" }) });
+    await u.start([row("a")]);
+    expect(u.subs).toMatchObject([{ gvr: "v1/pods", ns: "d", sel: "" }]);
   });
 });

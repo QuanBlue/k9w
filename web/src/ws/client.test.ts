@@ -50,6 +50,8 @@ describe("WsClient", () => {
     expect(wsURL({ protocol: "https:", host: "k9w.example" })).toBe("wss://k9w.example/ws");
     expect(wsURL({ protocol: "http:", host: "localhost:5173" })).toBe("ws://localhost:5173/ws");
     expect(wsURL({ protocol: "https:", host: "admin.example" }, "/a/k9w")).toBe("wss://admin.example/a/k9w/ws");
+    expect(wsURL({ protocol: "https:", host: "k" }, "", "prod eu")).toBe("wss://k/ws?cluster=prod%20eu");
+    expect(wsURL({ protocol: "https:", host: "k" }, "", "")).toBe("wss://k/ws");
   });
 
   it("backs off exponentially with a cap", () => {
@@ -517,5 +519,123 @@ describe("WsClient streams (logs, exec)", () => {
     oldWs.close();
     expect(c.state()).toBe("closed");
     expect(c.lastError()).toBeNull();
+  });
+});
+
+describe("WsClient: less common turns", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    FakeWS.count = 0;
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("start() twice opens one socket; restart and sessionReplaced do nothing while stopped", () => {
+    const c = make();
+    c.start();
+    c.start();
+    expect(FakeWS.count).toBe(1);
+    c.stop();
+    c.restart();
+    c.sessionReplaced();
+    expect(FakeWS.count).toBe(1);
+    expect(c.state()).toBe("closed");
+  });
+
+  it("restart waits for a reconnect that is asking the gate", async () => {
+    const c = make();
+    let answer!: (v: "ok") => void;
+    c.gate = () => new Promise((r) => (answer = r));
+    c.start();
+    FakeWS.last!.open();
+    FakeWS.last!.close();
+    await vi.advanceTimersByTimeAsync(1_000); // the gate is asked
+    c.restart(); // gating: the reconnect opens the new socket itself
+    expect(FakeWS.count).toBe(1);
+    answer("ok");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(FakeWS.count).toBe(2);
+  });
+
+  it("a stop while the gate is asked opens no socket", async () => {
+    const c = make();
+    let answer!: (v: "ok") => void;
+    c.gate = () => new Promise((r) => (answer = r));
+    c.start();
+    FakeWS.last!.open();
+    FakeWS.last!.close();
+    await vi.advanceTimersByTimeAsync(1_000);
+    c.stop();
+    answer("ok");
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(FakeWS.count).toBe(1);
+  });
+
+  it("an unsubscribe of stats after its err frame sends nothing", () => {
+    const c = make();
+    c.start();
+    const ws = FakeWS.last!;
+    ws.open();
+    const got: string[] = [];
+    const off = c.stats((f) => got.push(f.t));
+    ws.recv({ id: "1", t: "err", code: 500, message: "no metrics" });
+    off();
+    expect(got).toEqual(["err"]);
+    expect(ws.sent.filter((m) => (m as { op: string }).op === "unsub")).toEqual([]);
+  });
+
+  it("resize and close of a stream that is not live yet send nothing", () => {
+    const c = make();
+    c.start();
+    const ws = FakeWS.last!;
+    const h = c.openStream({ op: "exec", ns: "d", pod: "p", container: "", command: ["sh"], cols: 80, rows: 24 }, { onFrame: () => {} });
+    h.resize(100, 30);
+    h.close();
+    ws.open();
+    expect(ws.sent).toEqual([]);
+  });
+
+  it("a rate limit or a slow consumer as the first frame is retried", () => {
+    const c = make();
+    c.start();
+    const ws = FakeWS.last!;
+    ws.open();
+    const got: string[] = [];
+    c.subscribe("v1/pods", "d", (f) => got.push(f.t));
+    c.subscribe("v1/nodes", "", (f) => got.push(f.t));
+    ws.recv({ id: "1", t: "err", code: 429, reason: "rate_limited", message: "slow down" });
+    ws.recv({ id: "2", t: "err", code: 503, reason: "client_too_slow", message: "behind" });
+    vi.advanceTimersByTime(Math.max(RATE_RETRY_MS[0]!, SLOW_RETRY_MS[0]!));
+    expect(got).toEqual([]);
+    expect(ws.sent.filter((m) => (m as { op: string }).op === "sub").map((m) => (m as { id: string }).id)).toEqual(["1", "2", "1", "2"]);
+  });
+
+  it("a rate-limited subscription asked again after the session was replaced goes on a new socket", () => {
+    const c = make();
+    c.start();
+    const ws = FakeWS.last!;
+    ws.open();
+    c.subscribe("v1/pods", "d", () => {});
+    const shell = c.openStream({ op: "exec", ns: "d", pod: "p", container: "", command: ["sh"], cols: 80, rows: 24 }, { onFrame: () => {} });
+    ws.recv({ id: "1", t: "err", code: 429, reason: "rate_limited", message: "slow down" });
+    c.sessionReplaced(); // the shell keeps the socket for now
+    expect(FakeWS.last).toBe(ws);
+    vi.advanceTimersByTime(RATE_RETRY_MS[0]!);
+    expect(FakeWS.last).not.toBe(ws);
+    shell.close();
+  });
+
+  it("drops frames of a kind that does not belong to a subscription or a stream", () => {
+    const c = make();
+    c.start();
+    const ws = FakeWS.last!;
+    ws.open();
+    const subGot: string[] = [];
+    const streamGot: string[] = [];
+    c.subscribe("v1/pods", "d", (f) => subGot.push(f.t));
+    const h = c.openStream({ op: "logs", ns: "d", pod: "p", container: "c", follow: true, previous: false }, { onFrame: (f) => streamGot.push(f.t) });
+    ws.recv({ id: "1", t: "log", lines: ["x"] });
+    ws.recv({ id: h.id, t: "rows", rows: [] });
+    expect(subGot).toEqual([]);
+    expect(streamGot).toEqual([]);
   });
 });

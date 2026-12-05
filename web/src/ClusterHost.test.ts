@@ -77,13 +77,14 @@ describe("ClusterHost", () => {
   });
 
   it("switches clusters: shows loading, handles generic & unknown_cluster errors with retry/default, and renders NoAccess", async () => {
-    let meMode: "err" | "unknown" | "noAccess" | "ok" = "err";
+    let meMode: "err" | "checking" | "unknown" | "noAccess" | "ok" = "err";
     let listFail = false;
     let logoutFail = false;
     vi.stubGlobal("fetch", async (url: string) => {
       const u = String(url);
       if (u.includes("/api/me")) {
         if (meMode === "err") return new Response(JSON.stringify({ error: { code: "err", message: "timeout" } }), { status: 500 });
+        if (meMode === "checking") return new Response(JSON.stringify({ error: { code: "cluster_checking", message: "reading its credentials" } }), { status: 503 });
         if (meMode === "unknown") return new Response(JSON.stringify({ error: { code: "unknown_cluster", message: "gone" } }), { status: 400 });
         if (meMode === "noAccess") return new Response(JSON.stringify({ ...ME, clusterId: "prod", noAccess: true }), { status: 200 });
         return new Response(JSON.stringify({ ...ME, clusterId: "prod" }), { status: 200 });
@@ -110,6 +111,11 @@ describe("ClusterHost", () => {
     // 1) Initial switching banner -> generic error -> Retry & Default cluster
     (window.location as any).pathname = "/c/prod/ns/_/overview";
     await vi.waitFor(() => expect(textOf(root)).toContain('cannot reach cluster "prod"'));
+    // just started: its credentials are being read, the cluster is not unreachable
+    meMode = "checking";
+    findAll(root, "button").find((b) => textOf(b).includes("Retry"))!.props.onClick();
+    await vi.waitFor(() => expect(textOf(root)).toContain('cluster "prod": 503 reading its credentials'));
+    expect(textOf(root)).not.toContain("cannot reach");
     meMode = "unknown";
     // Test unknown_cluster error message in Failed directly (use 404 without triggering unknown_cluster on default)
     findAll(root, "button").find((b) => textOf(b).includes("Retry"))!.props.onClick();

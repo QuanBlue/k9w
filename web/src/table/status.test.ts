@@ -24,5 +24,7 @@ describe("statusClass", () => {
   it("handles non-ratio completions gracefully", () => {
     const jobs = stateCols([{ name: "COMPLETIONS", priority: 0 }]);
     expect(rowState(jobs, ["-"])).toBe("st-ok");
+    expect(rowState(jobs, ["1/3"])).toBe("st-warn");
+    expect(rowState(jobs, ["3/3"])).toBe("st-done");
   });
 });

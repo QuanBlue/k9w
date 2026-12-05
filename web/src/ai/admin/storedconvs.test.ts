@@ -107,6 +107,15 @@ describe("stored conversations in the admin console", () => {
     await flush();
     expect(s.flash).toHaveBeenCalledWith("not deleted", "err");
 
+    // A confirm given twice deletes once.
+    delSpy.mockClear();
+    delBtn.props.onClick();
+    const submit = find(s.root, (n) => n.tag === "form")!.props.onSubmit;
+    submit({ preventDefault: vi.fn() });
+    submit({ preventDefault: vi.fn() });
+    await flush();
+    expect(delSpy).toHaveBeenCalledTimes(1);
+
     s.dispose();
   });
 

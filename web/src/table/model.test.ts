@@ -17,6 +17,9 @@ describe("TableModel", () => {
       expect(m.row("missing")()).toBeUndefined();
       m.move(1); // empty -> no-op
       m.markRange(); // empty -> no-op
+      expect(m.toggleSort("NAME")).toBe(true); // nothing selected to keep in view
+      m.setSort({ col: "", desc: false });
+      m.clearMarks(); // none: no change
 
       m.apply({
         id: "1",
@@ -113,6 +116,23 @@ describe("TableModel", () => {
       expect(m.sort()).toEqual({ col: "NAME", desc: true });
       m.setSort({ col: "NAME", desc: false });
       expect(m.sort()).toEqual({ col: "NAME", desc: false });
+
+      // Unmarking the anchor forgets it: a range then marks only the selected row
+      m.apply({ id: "1", t: "diff", add: [{ uid: "3", ns: "d", name: "c", cells: ["c"] }, { uid: "4", ns: "d", name: "d", cells: ["d"] }] });
+      expect(m.keys()).toEqual(["1", "3", "4"]);
+      m.toggleMark("3");
+      m.toggleMark("3");
+      expect(m.isMarked("3")).toBe(false);
+      m.select(2);
+      m.markRange();
+      expect(m.markedRows().map((r) => r.key)).toEqual(["4"]);
+      // While a new snapshot loads, a mark stays but has no row to give yet
+      m.apply({ id: "1", t: "cols", cols: [{ name: "NAME", priority: 0 }] });
+      expect(m.markedCount()).toBe(1);
+      expect(m.markedRows()).toEqual([]);
+      m.apply({ id: "1", t: "rows", rows: [{ uid: "4", ns: "d", name: "d", cells: ["d"] }, { uid: "1", ns: "d", name: "a", cells: ["a2"] }] });
+      expect(m.markedRows().map((r) => r.key)).toEqual(["4"]);
+      m.clearMarks();
 
       // Clear with keep=true vs keep=false
       m.setFilter("a");

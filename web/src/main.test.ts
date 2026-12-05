@@ -375,4 +375,92 @@ describe("main root", () => {
     h.dispose = renderNode(() => createComponent(Root as any, { enroll: "tok123" }) as any, h.root);
     for (let i = 0; i < 10; i++) await Promise.resolve();
   });
+
+  it("a failed probe, sign-in answers that are not session codes, a plain switch of account, the expiry re-check and a restore said twice", async () => {
+    vi.useFakeTimers();
+    const now = new Date("2026-06-01T12:00:00Z").getTime();
+    vi.setSystemTime(now);
+    const env = stubBrowser();
+    const err = (status: number, code: string) => jsonRes({ error: { code, message: code } }, status);
+    let me: () => Response = () => err(401, "unauthenticated");
+    let probes = 0;
+    vi.stubGlobal("fetch", async (path: string) => {
+      const p = String(path);
+      if (p.endsWith("/api/session")) return (probes++, jsonRes({ error: { code: "internal", message: "down" } }, 500));
+      if (p.endsWith("/api/trigger-restore")) return err(503, "restore_in_progress");
+      return me();
+    });
+    const screen = (name: string) => findAll(h.root!, "div").some((d) => d.props["data-screen"] === name);
+    const settle = async () => {
+      for (let i = 0; i < 30; i++) await Promise.resolve();
+    };
+
+    const { Root } = await import("./main");
+    const api = await import("./api");
+    h.root = createNode("root");
+    h.dispose = renderNode(() => createComponent(Root as any, {}) as any, h.root);
+    await settle();
+    // the probe failed: /api/me decided, and its 401 is the sign-in screen
+    expect(probes).toBe(1);
+    expect(screen("login")).toBe(true);
+
+    // a second factor left with "switch account": a plain sign-in screen
+    h.dispatch!({ e: "login", next: "totp", user: "alice" });
+    h.dispatch!({ e: "switchAccount" });
+    expect(screen("login")).toBe(true);
+
+    // a 401 that is not about the session is an error, not a sign-in
+    me = () => err(401, "invalid_credentials");
+    h.dispatch!({ e: "login", next: "ok" });
+    await settle();
+    expect(screen("error")).toBe(true);
+
+    // signed in, with the session ending in a minute
+    const end = new Date(now + 60_000).toISOString();
+    me = () => jsonRes({ username: "alice", csrfToken: "t", mode: "local", expiresAt: end });
+    h.onRetry!();
+    await settle();
+    expect(h.clusterProps).toBeDefined();
+    // denied without a reason from the server
+    h.clusterProps.onDenied(new api.ApiError(403, "forbidden", ""));
+    expect(screen("denied")).toBe(true);
+    h.clusterProps = undefined;
+    h.onRetry!();
+    await settle();
+    expect(h.clusterProps).toBeDefined();
+    let checks = 0;
+    me = () => (checks++, jsonRes({ username: "alice", csrfToken: "t", mode: "local", expiresAt: end }));
+    await vi.advanceTimersByTimeAsync(60_000 + 500);
+    expect(checks).toBe(1);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(checks).toBe(2);
+    // the session is gone at the next look: no more looks
+    me = () => (checks++, err(401, "unauthenticated"));
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(checks).toBe(3);
+    expect(screen("login")).toBe(true);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(checks).toBe(3);
+
+    // a restore said twice polls once; a 503 polls again, then the page loads anew
+    let polls = 0;
+    me = () => (polls++, polls === 1 ? err(503, "restore_in_progress") : jsonRes({}));
+    await expect(api.request("/api/trigger-restore")).rejects.toThrow();
+    await expect(api.request("/api/trigger-restore")).rejects.toThrow();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(polls).toBe(1);
+    expect(env.loc.reload).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(polls).toBe(2);
+    expect(env.loc.reload).toHaveBeenCalledOnce();
+  });
+
+  it("an enrollment link shows the account setup with its token", async () => {
+    stubBrowser();
+    vi.stubGlobal("fetch", async () => jsonRes({ authenticated: false }));
+    const { Root } = await import("./main");
+    h.root = createNode("root");
+    h.dispose = renderNode(() => createComponent(Root as any, { enroll: "tok-9" }) as any, h.root);
+    await vi.waitFor(() => expect(h.dispatch).toBeDefined());
+  });
 });

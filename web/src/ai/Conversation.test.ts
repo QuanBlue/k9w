@@ -958,4 +958,269 @@ describe("Conversation", () => {
 
     m.dispose();
   });
+
+  it("covers remaining Conversation keyboard, popup, history, picker, sidebar, proposal, and transcript edge cases", async () => {
+    let failList = false;
+    const convs: ConversationSummary[] = [
+      { id: "c1", title: "Alpha pod", updated: new Date().toISOString(), model: "openai/gpt-4" },
+      { id: "c2", title: "Alpha node", updated: new Date().toISOString(), model: "openai/gpt-4" },
+    ];
+    vi.stubGlobal("fetch", async () =>
+      failList
+        ? new Response(JSON.stringify({ error: { code: "err", message: "boom" } }), { status: 500 })
+        : new Response(JSON.stringify({ conversations: convs }), { status: 200 }),
+    );
+
+    // 1) Long transcript (> 500 items) shows "... N earlier items are not shown"
+    const manyItems = Array.from({ length: 600 }, (_, i) => ({ kind: "note" as const, text: `n${i}` }));
+    const m = mountConv({ mode: "panel", state: { conv: "c1", items: manyItems } });
+    m.patch();
+    expect(textOf(m.root)).toContain("earlier items are not shown");
+
+    // 2) onKey guards: defaultPrevented, isComposing, outside panel
+    m.key("a", { defaultPrevented: true });
+    m.key("a", { isComposing: true });
+    m.key("a"); // outside panel -> ignored
+
+    // Focus inside twice (setInsideNow early return when already true) + focusout to inside node
+    m.focusInside();
+    m.focusInside();
+    const rootDiv = walk(m.root).find((n) => hasClass(n, "ai-root"))! as any;
+    const ta = m.textarea()!;
+    rootDiv.contains = (x: unknown) => x === ta;
+    rootDiv.dispatchEvent?.({ type: "focusout", relatedTarget: ta });
+
+    // 3) clickToInput with active text selection returns early; also when picking / histOpen / proposal
+    const origGetSel = window.getSelection;
+    (window as any).getSelection = () => ({ isCollapsed: false, toString: () => "selected text" });
+    rootDiv.props.onClick({ target: rootDiv });
+    (window as any).getSelection = origGetSel;
+
+    // 4) Slash popup: ArrowDown to row 1 (scrollIntoView effect) + Enter on runnable command (/help)
+    m.type("/help");
+    m.patch();
+    m.key("ArrowDown", { target: ta });
+    await Promise.resolve();
+    m.key("Enter", { target: ta });
+    expect(walk(m.root).some((n) => hasClass(n, "ai-help"))).toBe(true);
+
+    // 5) @ mention MAX_MENTIONS limit in pickMention
+    m.type("@pod/a @pod/b @pod/c @pod/d @pod/e @pod/f");
+    m.patch();
+    // Open history (empty list first -> Enter and d on empty list hit !c guards), then Escape
+    failList = true;
+    m.type("/history");
+    m.key("Escape", { target: ta });
+    m.key("Enter", { target: ta });
+    await vi.waitFor(() => expect(walk(m.root).some((n) => hasClass(n, "ai-hist"))).toBe(true));
+    m.key("j", { ctrlKey: true }); // ctrlKey ignored in histOpen
+    m.key("x"); // unhandled key in histOpen
+    m.key("Enter"); // empty hist -> !c guard
+    m.key("d"); // empty hist -> !c guard
+    // clickToInput while histOpen returns early
+    rootDiv.props.onClick({ target: rootDiv });
+    // Close history via MenuBox close button
+    const closeHist = walk(m.root).find((n) => hasClass(n, "ai-hist"));
+    const closeHistBtn = closeHist && findAll(closeHist, "button").find((b) => hasClass(b, "menu-close"));
+    closeHistBtn?.props.onClick?.();
+    m.key("Escape");
+
+    // Open history with 2 items, click item when st.open throws -> shows error
+    failList = false;
+    (m.st.store.open as any).mockRejectedValueOnce(new Error("open failed"));
+    m.type("/history");
+    m.key("Escape", { target: ta });
+    m.key("Enter", { target: ta });
+    await vi.waitFor(() => expect(textOf(m.root)).toContain("Alpha node"));
+    const histItems = walk(m.root).filter((n) => hasClass(n, "ai-hist-item"));
+    histItems[1]!.props.onClick();
+    await vi.waitFor(() => expect(textOf(m.root)).toContain("open failed"));
+
+    // 6) Model picker: ctrlKey, unhandled key, Enter, click item, and close button
+    m.type("/model");
+    m.key("Escape", { target: ta });
+    m.key("Enter", { target: ta });
+    expect(walk(m.root).some((n) => hasClass(n, "ai-models"))).toBe(true);
+    m.key("j", { ctrlKey: true });
+    m.key("z"); // unhandled key
+    m.key("Enter"); // chooses current model
+    expect(walk(m.root).some((n) => hasClass(n, "ai-models"))).toBe(false);
+
+    // Reopen model picker and click an option directly + close via onClose
+    m.type("/model");
+    m.key("Escape", { target: ta });
+    m.key("Enter", { target: ta });
+    const mItems = walk(m.root).filter((n) => hasClass(n, "ai-model-item"));
+    mItems[0]!.props.onClick();
+    m.type("/model");
+    m.key("Escape", { target: ta });
+    m.key("Enter", { target: ta });
+    const pickBox = walk(m.root).find((n) => hasClass(n, "ai-models"))!;
+    findAll(pickBox, "button").find((b) => hasClass(b, "menu-close"))?.props.onClick?.();
+    m.key("Escape");
+
+    // 7) Tool row Enter / Space passthrough in onKey
+    const fakeToolRow = createNode("div") as any;
+    fakeToolRow.classList = { contains: (c: string) => c === "ai-tool-row" };
+    m.key("Enter", { target: fakeToolRow });
+    m.key(" ", { target: fakeToolRow });
+
+    // 8) Proposal arrival without typeName focuses root when draft is empty; force with no proposal/conflict
+    m.type("");
+    m.st.setState((s) => ({
+      ...s,
+      waiting: "proposal",
+      items: [
+        ...s.items,
+        {
+          kind: "proposal",
+          proposal: {
+            id: "p-focus",
+            kind: "restart",
+            gvr: "apps/v1/deployments",
+            namespace: "shop",
+            name: "web",
+            reason: "r",
+            risk: "low",
+            undo: "u",
+            executable: true,
+            typeName: false,
+            expires: new Date(Date.now() + 60_000).toISOString(),
+          },
+        },
+      ],
+    }));
+    await Promise.resolve();
+    // force ("f") immediately is blocked by tooSoon or no conflict
+    m.key("f");
+
+    // 9) Full-screen sidebar: loadSide error, fuzzy sort with 2 matches, ctrlKey, filter typing, Escape with filter, openFromSide(0) and already-open conv
+    failList = true;
+    const mFull = mountConv({ mode: "full", state: { conv: "c1" } });
+    await Promise.resolve();
+    await Promise.resolve();
+    mFull.dispose();
+
+    failList = false;
+    const mFull2 = mountConv({ mode: "full", state: { conv: "c1" } });
+    await vi.waitFor(() => expect(textOf(mFull2.root)).toContain("Alpha pod"));
+    mFull2.patch();
+    const side = walk(mFull2.root).find((n) => hasClass(n, "ai-side"))!;
+    mFull2.key("j", { target: side, ctrlKey: true }); // ignored
+    mFull2.key("/", { target: side });
+    mFull2.patch();
+    const filt = findAll(mFull2.root, "input").find((i) => hasClass(i, "ai-side-filter"))!;
+    filt.props.onInput({ currentTarget: { value: "Alpha" } }); // matches both -> exercises sort comparator
+    mFull2.key("x", { target: filt }); // typing in filter returns early
+    mFull2.key("Enter", { target: filt });
+    mFull2.key("Escape", { target: side }); // clears sideQ when sideQ !== null
+    mFull2.key("g", { target: side });
+    mFull2.key("Enter", { target: side }); // at === 0 -> newFromSide
+    mFull2.key("j", { target: side });
+    mFull2.key("Enter", { target: side }); // c1 === conv -> focusInput
+
+    mFull2.dispose();
+    m.dispose();
+  });
+
+  it("covers slash scrollIntoView, mention MAX_MENTIONS, keyboard shortcuts (a/ctrl-c/x/shift-tab), proposal buttons, and MenuBox backdrop close", async () => {
+    const convs: ConversationSummary[] = [
+      { id: "c1", title: "Alpha pod", updated: new Date().toISOString(), model: "openai/gpt-4" },
+    ];
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ conversations: convs }), { status: 200 }));
+
+    const m = mountConv({
+      mode: "panel",
+      state: {
+        conv: "c1",
+        items: [
+          {
+            kind: "proposal",
+            proposal: {
+              id: "p1",
+              kind: "apply",
+              gvr: "apps/v1/deployments",
+              namespace: "shop",
+              name: "web",
+              before: "a: 1\n",
+              after: "a: 2\n",
+              reason: "r",
+              risk: "low",
+              undo: "u",
+              executable: true,
+              typeName: false,
+              expires: new Date(Date.now() + 60_000).toISOString(),
+            },
+          },
+        ],
+        waiting: "proposal",
+      },
+    });
+    m.focusInside();
+    m.patch();
+    const ta = m.textarea()!;
+
+    // 1) ProposalCard buttons: Confirm, Reject, and Force apply (when conflict exists)
+    const propBtns = () => walk(m.root).filter((n) => n.tag === "button");
+    propBtns().find((b) => textOf(b).includes("Confirm"))!.props.onClick();
+    propBtns().find((b) => textOf(b).includes("Reject"))!.props.onClick();
+    m.st.setConflicts({ p1: "conflict" });
+    propBtns().find((b) => textOf(b).includes("Force apply"))!.props.onClick();
+
+    // 2) Slash popup with multiple rows -> ArrowDown hits scrollIntoView on row 1 (line 380)
+    m.type("/");
+    m.patch();
+    const slashList = walk(m.root).find((n) => hasClass(n, "ai-slash-list"))! as any;
+    const selRow = { scrollIntoView: vi.fn() };
+    slashList.querySelector = () => selRow;
+    m.key("ArrowDown", { target: ta });
+    await Promise.resolve();
+    expect(selRow.scrollIntoView).toHaveBeenCalled();
+    m.key("Escape", { target: ta });
+
+    // 3) Keyboard shortcuts when not typing: other input target (833), unbound key (852), a (close 861), ctrl-c (stop 863), x (chip 890), shift-tab with 1 model (929)
+    const otherInput = createNode("input") as any;
+    otherInput.tagName = "INPUT";
+    m.key("j", { target: otherInput });
+    m.key("?"); // unbound -> !cmd
+    m.key("a"); // close
+    expect(m.callbacks.onClose).toHaveBeenCalled();
+    m.st.setState((s) => ({ ...s, running: true }));
+    m.key("c", { ctrlKey: true }); // stop
+    expect(m.st.store.stop).toHaveBeenCalled();
+    m.st.setState((s) => ({ ...s, running: false }));
+    m.key("x"); // dismiss chip
+    m.key("x"); // chip already dismissed
+    m.st.setInfo({ ...INFO, models: [INFO.models[0]!] });
+    m.key("Tab", { shiftKey: true }); // cycleModel with < 2 models
+
+    // 4) History & Model picker MenuBox onClose (via backdrop or Escape) and hist item onMouseDown
+    m.type("/history");
+    m.key("Escape", { target: ta });
+    m.key("Enter", { target: ta });
+    await vi.waitFor(() => expect(textOf(m.root)).toContain("Alpha pod"));
+    const histItem = walk(m.root).find((n) => hasClass(n, "ai-hist-item"))!;
+    histItem.props.onMouseDown({ preventDefault: vi.fn() });
+    const histClose = walk(m.root).find((n) => hasClass(n, "ai-hist"))!;
+    findAll(histClose, "button").forEach((b) => b.props.onClick?.());
+    m.key("Escape");
+
+    m.type("/model");
+    m.key("Escape", { target: ta });
+    m.key("Enter", { target: ta });
+    const pickClose = walk(m.root).find((n) => hasClass(n, "ai-models"))!;
+    findAll(pickClose, "button").forEach((b) => b.props.onClick?.());
+    m.key("Escape");
+
+    // 5) Full-screen sidebar: Enter on already-open conv (c1 === conv -> focusInput, line 612)
+    const mFull = mountConv({ mode: "full", state: { conv: "c1" } });
+    await vi.waitFor(() => expect(textOf(mFull.root)).toContain("Alpha pod"));
+    mFull.patch();
+    const side = walk(mFull.root).find((n) => hasClass(n, "ai-side"))!;
+    mFull.key("j", { target: side });
+    mFull.key("Enter", { target: side }); // c1 === conv -> focusInput
+    mFull.dispose();
+
+    m.dispose();
+  });
 });

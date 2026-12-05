@@ -1426,6 +1426,9 @@ test("admin: the groups tree creates a group with its RBAC binding, adds and rem
 
   // The tree: a row per group, its users under it; built-in groups are marked; k9w:viewer has the viewer.
   await expect(grp("k9w:super-admin")).toContainText("[built-in]");
+  // k9w:super-admin has no binding of its own name: k9w impersonates k9w:admin for it, which the fixtures bind.
+  await expect(grp("k9w:super-admin")).toContainText("Bound");
+  await expect(grp("k9w:super-admin")).not.toContainText("no RBAC binding");
   await expect(grp("k9w:viewer")).toContainText("Bound");
   await expect(page.locator(".menu")).toContainText("Add group");
   await expect(row(page, viewer.name)).toHaveCount(1);

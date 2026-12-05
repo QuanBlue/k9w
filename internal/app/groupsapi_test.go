@@ -353,3 +353,112 @@ func defaultRows(t *testing.T, e *env) []clusters.AccessEntry {
 	}
 	return rows
 }
+
+// groupViewEnv is a snapshot of the bindings in cs, with the primary cluster's
+// access table mapping a group to the groups k9w impersonates for it.
+func groupViewEnv(t *testing.T, table []clusters.AccessEntry, allowed []string, objs ...runtime.Object) *snapshot {
+	t.Helper()
+	sn := &snapshot{bindings: map[string][]bindingView{}, members: map[string][]string{},
+		primary: func(g string) []string { return clusters.Compute(table, "", []string{g}, allowed).Groups }}
+	if err := (&groupsAPI{}).collect(context.Background(), fake.NewSimpleClientset(objs...), sn); err != nil {
+		t.Fatal(err)
+	}
+	return sn
+}
+
+func crb(name, role string, groups ...string) *rbacv1.ClusterRoleBinding {
+	b := &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: name}, RoleRef: rbacv1.RoleRef{Kind: "ClusterRole", Name: role}}
+	for _, g := range groups {
+		b.Subjects = append(b.Subjects, rbacv1.Subject{Kind: rbacv1.GroupKind, Name: g})
+	}
+	return b
+}
+
+// The group view describes what k9w impersonates on the primary cluster, never
+// the bindings of the group's own name alone: k9w:super-admin without a row of
+// its own is admin on all namespaces, impersonated as k9w:admin.
+func TestGroupViewSuperAdminThroughAdminBinding(t *testing.T) {
+	allowed := []string{"k9w:viewer", "k9w:editor", "k9w:super-admin"}
+	table := []clusters.AccessEntry{{Subject: clusters.SubjectGroup, Name: "k9w:viewer", Role: clusters.RoleViewer, Namespaces: []string{}}}
+	sn := groupViewEnv(t, table, allowed, crb("k9w-admin", "cluster-admin", "k9w:admin"))
+	v := sn.view("k9w:super-admin")
+	if !slices.Equal(v.Impersonates, []string{"k9w:admin"}) {
+		t.Fatalf("impersonates %v", v.Impersonates)
+	}
+	if len(v.Bindings) != 1 || v.Bindings[0].Name != "k9w-admin" || v.Bindings[0].Role != "cluster-admin" || v.Bindings[0].Subject != "k9w:admin" {
+		t.Fatalf("bindings %+v", v.Bindings)
+	}
+	// k9w:viewer is in the table, but nothing binds k9w:viewer: no binding.
+	if v := sn.view("k9w:viewer"); !slices.Equal(v.Impersonates, []string{"k9w:viewer"}) || len(v.Bindings) != 0 {
+		t.Fatalf("%+v", v)
+	}
+}
+
+// A custom group with a namespace row gets the bindings of k9w:ns:<ns>:<role>,
+// plus any binding that names the group itself.
+func TestGroupViewCustomGroupNamespaceRow(t *testing.T) {
+	allowed := []string{"k9w:viewer", "k9w:editor", "k9w:super-admin", "team"}
+	table := []clusters.AccessEntry{{Subject: clusters.SubjectGroup, Name: "team", Role: clusters.RoleEditor, Namespaces: []string{"team-a"}}}
+	rb := &rbacv1.RoleBinding{
+		ObjectMeta: metav1.ObjectMeta{Name: "k9w-access-team-a-editor", Namespace: "team-a"},
+		RoleRef:    rbacv1.RoleRef{Kind: "ClusterRole", Name: clusters.EditRoleName},
+		Subjects:   []rbacv1.Subject{{Kind: rbacv1.GroupKind, Name: "k9w:ns:team-a:editor"}},
+	}
+	// The group's own name, bound directly (a group made before the access tables).
+	own := &rbacv1.RoleBinding{
+		ObjectMeta: metav1.ObjectMeta{Name: "k9w-group-team", Namespace: "team-b", Labels: map[string]string{labelManagedBy: managedByValue}},
+		RoleRef:    rbacv1.RoleRef{Kind: "ClusterRole", Name: "view"},
+		Subjects:   []rbacv1.Subject{{Kind: rbacv1.GroupKind, Name: "team"}},
+	}
+	// Another namespace's role group is not the team's.
+	other := crb("unrelated", "view", "k9w:ns:team-c:viewer")
+	sn := groupViewEnv(t, table, allowed, rb, own, other)
+	v := sn.view("team")
+	if !slices.Equal(v.Impersonates, []string{"k9w:ns:team-a:editor"}) {
+		t.Fatalf("impersonates %v", v.Impersonates)
+	}
+	if len(v.Bindings) != 2 {
+		t.Fatalf("bindings %+v", v.Bindings)
+	}
+	if b := v.Bindings[0]; b.Namespace != "team-a" || b.Role != clusters.EditRoleName || b.Subject != "k9w:ns:team-a:editor" || b.Managed {
+		t.Fatalf("%+v", b)
+	}
+	if b := v.Bindings[1]; b.Namespace != "team-b" || b.Subject != "team" || !b.Managed {
+		t.Fatalf("%+v", b)
+	}
+}
+
+// A group the table gives nothing, with no binding of its own: no binding.
+// One the table gives a role whose group nothing binds: no binding either.
+func TestGroupViewUnboundGroup(t *testing.T) {
+	allowed := []string{"k9w:viewer", "k9w:editor", "k9w:super-admin", "ops", "qa"}
+	table := []clusters.AccessEntry{{Subject: clusters.SubjectGroup, Name: "qa", Role: clusters.RoleViewer, Namespaces: []string{"qa"}}}
+	sn := groupViewEnv(t, table, allowed, crb("k9w-admin", "cluster-admin", "k9w:admin"))
+	if v := sn.view("ops"); len(v.Impersonates) != 0 || len(v.Bindings) != 0 || v.Impersonates == nil || v.Bindings == nil {
+		t.Fatalf("%+v", v)
+	}
+	if v := sn.view("qa"); !slices.Equal(v.Impersonates, []string{"k9w:ns:qa:viewer"}) || len(v.Bindings) != 0 {
+		t.Fatalf("%+v", v)
+	}
+	// Without a primary table (nil), the group stands for itself.
+	sn.primary = nil
+	if v := sn.view("k9w:admin"); !slices.Equal(v.Impersonates, []string{"k9w:admin"}) || len(v.Bindings) != 1 {
+		t.Fatalf("%+v", v)
+	}
+}
+
+// Through the API: the server's primary table has no k9w:super-admin row, so
+// the group shows the binding of k9w:admin.
+func TestGroupsListSuperAdminSeesAdminBinding(t *testing.T) {
+	cs := fake.NewSimpleClientset(crb("k9w-admin", "cluster-admin", "k9w:admin"))
+	e, _ := newSettingsEnvRBAC(t, true, nil, cs)
+	c := adminClient(t, e)
+	g := groupEntry(t, c.do(http.MethodGet, groupsPath, ""), "k9w:super-admin")
+	if !slices.Equal(strs(g["impersonates"]), []string{"k9w:admin"}) {
+		t.Fatalf("%v", g)
+	}
+	bs := g["bindings"].([]any)
+	if len(bs) != 1 || bs[0].(map[string]any)["subject"] != "k9w:admin" {
+		t.Fatalf("%v", g)
+	}
+}

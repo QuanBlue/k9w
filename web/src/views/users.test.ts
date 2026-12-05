@@ -148,6 +148,18 @@ describe("users view", () => {
     expect(accessClass("edit · cluster")).toBeUndefined();
   });
 
+  it("counts the bindings of the groups k9w impersonates, not only the group's own name", () => {
+    // k9w:super-admin without a row of its own is impersonated as k9w:admin: its binding is the group's.
+    const g = {
+      bindings: [{ kind: "ClusterRoleBinding" as const, name: "k9w-admin", role: "cluster-admin", namespace: "", managed: false, subject: "k9w:admin" }],
+      impersonates: ["k9w:admin"],
+    };
+    expect(groupAccess(g)).toBe("cluster-admin");
+    expect(groupStatus(g)).toBe("Bound");
+    const unbound = { bindings: [], impersonates: ["k9w:ns:qa:viewer"] };
+    expect(groupAccess(unbound)).toBe("⚠ no RBAC binding");
+  });
+
   it("checks group and namespace names like the server", () => {
     expect(groupNameProblem("")).toBe("");
     for (const ok of ["team-a:dev", "a", "k9w:viewer", "e2e:team", "a.b_c-d"]) expect(groupNameProblem(ok), ok).toBe("");

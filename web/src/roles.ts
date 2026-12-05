@@ -144,8 +144,8 @@ export const SCOPE_RULE = "A row covers all namespaces or the namespaces listed.
 
 /** The STATUS and ACCESS texts of the Users view that need an explanation, and what to do. */
 export const WARNINGS: readonly { text: string; means: string; fix: string }[] = [
-  { text: "Bound", means: "Kubernetes on the primary cluster has a binding that names the group.", fix: "Nothing to fix." },
-  { text: "No binding", means: "Also shown as \"no RBAC binding\": nothing on the primary cluster names the group.", fix: "In Clusters press y and apply the RBAC manifest; for a group of your own, create a RoleBinding or ClusterRoleBinding." },
+  { text: "Bound", means: "On the primary cluster a binding names a group k9w impersonates for this group: the role group of its access-table row (k9w:admin for k9w:super-admin without a row of its own), or the group itself for a custom row.", fix: "Nothing to fix." },
+  { text: "No binding", means: "Also shown as \"no RBAC binding\": nothing on the primary cluster binds the groups k9w impersonates for this group, or its access table gives it nothing.", fix: "In Clusters press y and apply the RBAC manifest; for a group of your own, create a RoleBinding or ClusterRoleBinding." },
   { text: "RBAC error", means: "The bindings could not be read.", fix: "Check that k9w may list RoleBindings and ClusterRoleBindings." },
   { text: "no cluster", means: "No access table names the account or group.", fix: "In Clusters press x and add a row with a role and namespaces." },
   { text: "Pending 2FA", means: "The account has no second factor yet.", fix: "The user signs in and sets one up." },

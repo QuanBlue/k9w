@@ -31,6 +31,9 @@ change flags, chart values or the API.
 - Users roles dialog, Columns page: the same layout, with STATUS values split into user rows and group rows. The stray comma before "sign-in wait" is gone. The guide shows both glossaries the same way.
 - Roles dialog tables in the k9s table style: no cell borders or coloured columns, a bold head over a thin rule, ✓ green and × dim. The viewed group's column is tinted and the open tab is a calmer colour.
 - The row edit modal (Users, Clusters) is a k9s menu: `<e> Edit connection` rows with a cursor bar (j/k, arrows, Tab, mouse), Enter or the key runs, and delete comes last in red. The facts read like the header (`Name:`), coloured as the table colours them.
+- The delete dialog says "Dependents are deleted in the background." once, under the Propagation choice, not again in the question.
+- Clusters access dialog: the Role column is wide enough for "k9w cluster admin", which was cut to "k9w cluster …".
+- Users, group rows: ACCESS and STATUS show what k9w impersonates for the group on the primary cluster (the role groups of its access-table rows, such as k9w:admin or k9w:ns:<ns>:<role>, plus bindings of the group's own name). k9w:super-admin is no longer flagged "⚠ no RBAC binding" when the cluster binds only k9w:admin.
 
 ### Changed: the cluster overview reads at a glance
 

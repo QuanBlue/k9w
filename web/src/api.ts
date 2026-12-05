@@ -703,12 +703,17 @@ export interface GroupBinding {
   namespace: string;
   /** Made by k9w (carries the managed-by=k9w label). */
   managed: boolean;
+  /** The group the binding names: the group itself, or a role group k9w impersonates for it (k9w:admin, k9w:ns:<ns>:<role>, ...). */
+  subject?: string;
 }
 
 export interface AdminGroup {
   name: string;
   builtin: boolean;
   members: string[];
+  /** The groups k9w impersonates on the primary cluster for a member, from its access table; [] when the table gives the group nothing. */
+  impersonates?: string[];
+  /** The bindings of those groups and of the group's own name: what a member gets on the primary cluster. */
   bindings: GroupBinding[];
   /** Why the bindings could not be read; they are [] then. */
   rbacError?: string;

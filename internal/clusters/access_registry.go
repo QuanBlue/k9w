@@ -328,6 +328,19 @@ func (r *Registry) Access(id string) ([]AccessEntry, error) {
 	return cloneAccess(r.accessOf(e).entries), nil
 }
 
+// PrimaryGroups are the groups k9w impersonates on the primary cluster for a
+// member of group, from that cluster's access table (its implicit
+// k9w:super-admin row included): the role groups (k9w:viewer, k9w:admin,
+// k9w:ns:<ns>:<role>, ...) or the group itself for a custom row. Empty: the
+// table gives the group nothing. k9w never impersonates the group's own name
+// unless a custom row says so.
+func (r *Registry) PrimaryGroups(group string) []string {
+	if r.primary == nil {
+		return nil
+	}
+	return Compute(r.appliedTable(r.primary), "", []string{group}, r.groupSource().Allowed()).Groups
+}
+
 // accessFromSpec is the table a spec carries: access, or the old allowedGroups
 // as the table that gives those groups the role they had. given is false when
 // the spec has neither; a spec with both is refused.

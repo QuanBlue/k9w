@@ -1,0 +1,257 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Registry } from "../resources";
+import { createRouter, type Route } from "../router";
+import { DISCOVERY } from "../test/fixtures";
+import { createComponent, createNode, render } from "../test/renderer";
+import { EnvCtx, type Env, type ViewHandle } from "./env";
+import { XRayView } from "./XRayView";
+import type { XRayTree } from "../xray";
+
+const h = vi.hoisted(() => ({
+  getXRay: vi.fn(),
+  openShell: vi.fn(),
+  frameProps: null as any,
+}));
+
+vi.mock("../api", async (orig) => ({
+  ...(await orig<typeof import("../api")>()),
+  getXRay: (...a: unknown[]) => h.getXRay(...a),
+}));
+
+vi.mock("../components/Frame", () => ({
+  Banner: (p: { children: unknown }) => p.children,
+}));
+
+vi.mock("./TableView", async (orig) => ({
+  ...(await orig<typeof import("./TableView")>()),
+  focusGrid: vi.fn(),
+  openShell: (...a: unknown[]) => h.openShell(...a),
+  TableFrame: (p: any) => {
+    h.frameProps = p;
+    return p.bar ?? null;
+  },
+}));
+
+const reg = new Registry(DISCOVERY);
+const deployRes = reg.byGroupResource("apps", "deployments")!;
+
+const sampleTree: XRayTree = {
+  nodes: [
+    {
+      kind: "Deployment",
+      group: "apps",
+      resource: "deployments",
+      ns: "default",
+      name: "web",
+      status: "ok",
+      children: [
+        {
+          kind: "Pod",
+          group: "",
+          resource: "pods",
+          ns: "default",
+          name: "web-0",
+          status: "ok",
+          children: [
+            { kind: "Container", name: "app", status: "ok" },
+          ],
+        },
+        {
+          kind: "Namespace",
+          group: "",
+          resource: "namespaces",
+          name: "default",
+          status: "ok",
+        },
+        {
+          kind: "ServiceAccount",
+          name: "missing-res",
+          status: "warn",
+        },
+      ],
+    },
+  ],
+};
+
+function setup(route: Route, cursor?: { ns: string; name: string }) {
+  const history = { state: null, pushState() {}, replaceState() {}, back() {}, go() {} };
+  const router = createRouter(history, "/ns/default/deployments");
+  const navigate = vi.spyOn(router, "navigate");
+  let view: ViewHandle | null = null;
+  const flash = vi.fn();
+  const rememberCursor = vi.fn();
+  const env = {
+    reg,
+    router,
+    flash,
+    back: vi.fn(),
+    setView: (v: ViewHandle | null) => (view = v),
+    rememberCursor,
+    recallCursor: vi.fn(() => cursor),
+  } as unknown as Env;
+  const root = createNode("root");
+  const dispose = render(
+    () =>
+      createComponent(EnvCtx.Provider as any, {
+        value: env,
+        get children() {
+          return createComponent(XRayView as any, { route, res: deployRes });
+        },
+      }) as any,
+    root,
+  );
+  return { env, root, navigate, flash, rememberCursor, dispose, view: () => view! };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.stubGlobal("document", { hidden: false });
+  h.getXRay.mockReset();
+  h.openShell.mockReset();
+  h.frameProps = null;
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe("XRayView", () => {
+  it("loads tree, restores cursor, polls with hidden-tab skip, deduplicates unchanged trees, and handles all key actions", async () => {
+    const updatedTree: XRayTree = {
+      truncated: true,
+      nodes: [
+        {
+          ...sampleTree.nodes[0]!,
+          status: "warn",
+        },
+      ],
+    };
+    h.getXRay
+      .mockResolvedValueOnce(sampleTree)
+      .mockResolvedValueOnce(sampleTree) // unchanged -> skipped
+      .mockResolvedValueOnce(updatedTree)
+      .mockRejectedValueOnce(new Error("poll failed"));
+
+    const t = setup({ ns: "default", resource: "deployments", name: "web", view: "xray" }, { ns: "", name: "00001" });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.getXRay).toHaveBeenCalledTimes(1);
+    expect(h.frameProps.scope).toBe("default/web");
+    expect(h.frameProps.extra).toBe("<deployment>");
+    expect(h.frameProps.label).toBe("XRay of Deployments default/web");
+    // Cursor restored to 00001 (Pod web-0)
+    expect(h.frameProps.m.selectedRow()?.name).toBe("00001");
+
+    // Sort action warns
+    t.view().act({ action: "sortName", key: "N", desc: "", ctx: "table" } as any, {} as KeyboardEvent);
+    expect(t.flash).toHaveBeenCalledWith("the xray keeps its tree order", "warn");
+
+    // On Pod: select -> containers, describe -> describe, yaml -> yaml, logs -> logs, prevLogs -> prevLogs, shell -> openShell
+    t.view().act({ action: "select", key: "Enter", desc: "", ctx: "res" } as any, {} as KeyboardEvent);
+    expect(t.navigate).toHaveBeenLastCalledWith({ ns: "default", resource: "pods", name: "web-0", view: "containers" }, { child: true });
+
+    t.view().act({ action: "describe", key: "d", desc: "", ctx: "res" } as any, {} as KeyboardEvent);
+    expect(t.navigate).toHaveBeenLastCalledWith({ ns: "default", resource: "pods", name: "web-0", view: "describe" }, { child: true });
+
+    t.view().act({ action: "yaml", key: "y", desc: "", ctx: "res" } as any, {} as KeyboardEvent);
+    expect(t.navigate).toHaveBeenLastCalledWith({ ns: "default", resource: "pods", name: "web-0", view: "yaml" }, { child: true });
+
+    t.view().act({ action: "logs", key: "l", desc: "", ctx: "pod" } as any, {} as KeyboardEvent);
+    expect(t.navigate).toHaveBeenLastCalledWith({ ns: "default", resource: "pods", name: "web-0", view: "logs" }, { child: true });
+
+    t.view().act({ action: "prevLogs", key: "p", desc: "", ctx: "pod" } as any, {} as KeyboardEvent);
+    expect(t.navigate).toHaveBeenLastCalledWith({ ns: "default", resource: "pods", name: "web-0", view: "logs", previous: true }, { child: true });
+
+    t.view().act({ action: "shell", key: "s", desc: "", ctx: "pod" } as any, {} as KeyboardEvent);
+    expect(h.openShell).toHaveBeenLastCalledWith(t.env, { ns: "default", resource: "pods", name: "web-0", view: "shell" });
+
+    // Move down to Container "app"
+    t.view().act({ action: "down", key: "j", desc: "", ctx: "table" } as any, {} as KeyboardEvent);
+    expect(h.frameProps.m.selectedRow()?.name).toBe("00002");
+
+    // On Container: select -> logs with container, describe -> warn container has no object, shell -> openShell with container
+    t.view().act({ action: "select", key: "Enter", desc: "", ctx: "res" } as any, {} as KeyboardEvent);
+    expect(t.navigate).toHaveBeenLastCalledWith({ ns: "default", resource: "pods", name: "web-0", view: "logs", container: "app" }, { child: true });
+
+    t.view().act({ action: "describe", key: "d", desc: "", ctx: "res" } as any, {} as KeyboardEvent);
+    expect(t.flash).toHaveBeenLastCalledWith("a container has no object of its own: l shows its logs", "warn");
+
+    t.view().act({ action: "shell", key: "s", desc: "", ctx: "pod" } as any, {} as KeyboardEvent);
+    expect(h.openShell).toHaveBeenLastCalledWith(t.env, { ns: "default", resource: "pods", name: "web-0", view: "shell", container: "app" });
+
+    // Move down to cluster-scoped Namespace node (no ns -> "_")
+    t.view().act({ action: "down", key: "j", desc: "", ctx: "table" } as any, {} as KeyboardEvent);
+    t.view().act({ action: "describe", key: "d", desc: "", ctx: "res" } as any, {} as KeyboardEvent);
+    expect(t.navigate).toHaveBeenLastCalledWith({ ns: "_", resource: "namespaces", name: "default", view: "describe" }, { child: true });
+
+    // Move down to non-resource node ("missing-res")
+    t.view().act({ action: "down", key: "j", desc: "", ctx: "table" } as any, {} as KeyboardEvent);
+    t.view().act({ action: "describe", key: "d", desc: "", ctx: "res" } as any, {} as KeyboardEvent);
+    expect(t.flash).toHaveBeenLastCalledWith("no object on this line", "warn");
+    t.view().act({ action: "logs", key: "l", desc: "", ctx: "pod" } as any, {} as KeyboardEvent);
+    expect(t.flash).toHaveBeenLastCalledWith("logs exist only for pods and containers", "warn");
+    t.view().act({ action: "shell", key: "s", desc: "", ctx: "pod" } as any, {} as KeyboardEvent);
+    expect(t.flash).toHaveBeenLastCalledWith("a shell exists only for pods and containers", "warn");
+
+    // Move to top (Deployment): select -> describe
+    t.view().act({ action: "top", key: "g", desc: "", ctx: "table" } as any, {} as KeyboardEvent);
+    t.view().act({ action: "select", key: "Enter", desc: "", ctx: "res" } as any, {} as KeyboardEvent);
+    expect(t.navigate).toHaveBeenLastCalledWith({ ns: "default", resource: "deployments", name: "web", view: "describe" }, { child: true });
+
+    // Hidden tab skips poll
+    vi.stubGlobal("document", { hidden: true });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(h.getXRay).toHaveBeenCalledTimes(1);
+
+    // Visible tab polls (unchanged) then polls again (changed + truncated)
+    vi.stubGlobal("document", { hidden: false });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(h.getXRay).toHaveBeenCalledTimes(2);
+
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(h.getXRay).toHaveBeenCalledTimes(3);
+    expect(h.frameProps.bar).toBeTruthy();
+
+    // Poll failure after initial load keeps rows and sets error
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(h.getXRay).toHaveBeenCalledTimes(4);
+    expect(h.frameProps.error).toContain("poll failed");
+
+    t.dispose();
+  });
+
+  it("handles whole-resource xray (_xray), empty selection, errors, and unmount during inflight", async () => {
+    h.getXRay.mockRejectedValueOnce(new Error("boom"));
+    const t = setup({ ns: "_all", resource: "k9w-xray", name: "deployments" });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.frameProps.scope).toBe("all");
+    expect(h.frameProps.error).toContain("cannot read the xray: boom");
+
+    // Empty selection warnings
+    t.view().act({ action: "describe", key: "d", desc: "", ctx: "res" } as any, {} as KeyboardEvent);
+    expect(t.flash).toHaveBeenLastCalledWith("no object on this line", "warn");
+    t.view().act({ action: "logs", key: "l", desc: "", ctx: "pod" } as any, {} as KeyboardEvent);
+    expect(t.flash).toHaveBeenLastCalledWith("logs exist only for pods and containers", "warn");
+    t.view().act({ action: "shell", key: "s", desc: "", ctx: "pod" } as any, {} as KeyboardEvent);
+    expect(t.flash).toHaveBeenLastCalledWith("a shell exists only for pods and containers", "warn");
+
+    // Unhandled action is no-op
+    t.view().act({ action: "unknown" as any, key: "?", desc: "", ctx: "res" } as any, {} as KeyboardEvent);
+    t.dispose();
+
+    // Unmount before resolve / reject
+    let resFn!: (v: unknown) => void;
+    let rejFn!: (e: unknown) => void;
+    h.getXRay.mockImplementationOnce(() => new Promise((r) => (resFn = r)));
+    const t2 = setup({ ns: "_", resource: "k9w-xray", name: "deployments" });
+    expect(h.frameProps.label).toBe("XRay of Deployments ");
+    t2.dispose();
+    resFn(sampleTree);
+    await vi.advanceTimersByTimeAsync(10);
+
+    h.getXRay.mockImplementationOnce(() => new Promise((_r, j) => (rejFn = j)));
+    const t3 = setup({ ns: "_", resource: "k9w-xray", name: "deployments" });
+    t3.dispose();
+    rejFn(new Error("late"));
+    await vi.advanceTimersByTimeAsync(10);
+  });
+});

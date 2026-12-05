@@ -1,0 +1,944 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createSignal } from "solid-js";
+import type { SettingInfo, SettingsState } from "../api";
+import type { Binding } from "../keys";
+import { createRouter } from "../router";
+import { createComponent, createNode, findAll, render, textOf } from "../test/renderer";
+import { EnvCtx, type Env, type ViewHandle } from "./env";
+import { ChoiceField, DurationField, fitsFields, MultiSelect } from "./SettingFields";
+import { createSettingsStore, type SettingsApi } from "./settingsStore";
+import { PendingBanner, SettingsOverlays, SettingsSection } from "./SettingsView";
+
+const h = vi.hoisted(() => ({
+  getSettings: vi.fn(),
+  putSettings: vi.fn(),
+  confirmSettings: vi.fn(),
+  getMe: vi.fn(),
+  listUsers: vi.fn(),
+  withStepUp: vi.fn((fn: () => Promise<unknown>) => fn()),
+}));
+
+vi.mock("../api", async (orig) => ({
+  ...(await orig<typeof import("../api")>()),
+  getSettings: (...a: unknown[]) => h.getSettings(...a),
+  putSettings: (...a: unknown[]) => h.putSettings(...a),
+  confirmSettings: (...a: unknown[]) => h.confirmSettings(...a),
+  getMe: (...a: unknown[]) => h.getMe(...a),
+  listUsers: (...a: unknown[]) => h.listUsers(...a),
+}));
+
+vi.mock("../auth/stepup", () => ({
+  withStepUp: (fn: () => Promise<unknown>) => h.withStepUp(fn),
+}));
+
+vi.mock("../components/Frame", () => ({
+  Frame: (p: { title?: any; children: unknown }) => {
+    void p.title?.name;
+    void p.title?.count;
+    return p.children;
+  },
+  Banner: (p: { children: unknown }) => p.children,
+}));
+
+vi.mock("../components/MenuBox", () => ({
+  Hints: () => null,
+  MenuBox: (p: { title?: unknown; count?: unknown; titleId?: unknown; onClose?: unknown; foot?: unknown; children: unknown }) => {
+    void p.title;
+    void p.count;
+    void p.titleId;
+    void p.onClose;
+    void p.foot;
+    return p.children;
+  },
+  DialogBox: (p: { title?: unknown; danger?: unknown; children: unknown }) => {
+    void p.title;
+    void p.danger;
+    return p.children;
+  },
+}));
+
+const setting = (o: Partial<SettingInfo> & { key: string }): SettingInfo => ({
+  section: "security",
+  group: "sessions",
+  kind: "string",
+  value: "",
+  default: "",
+  source: "default",
+  help: "Help text. (env K9W_TEST)",
+  ...o,
+});
+
+function makeEnv(groups: string[] = ["k9w:super-admin"]) {
+  const history = { state: null, pushState() {}, replaceState() {}, back() {}, go() {} };
+  const router = createRouter(history, "/admin/security");
+  const flash = vi.fn();
+  const back = vi.fn();
+  let view: ViewHandle | null = null;
+  const env = {
+    router,
+    me: { username: "admin", groups, mode: "local", features: {}, csrfToken: "" },
+    flash,
+    back,
+    setView: (v: ViewHandle | null) => (view = v),
+  } as unknown as Env;
+  return { env, router, flash, back, view: () => view! };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  h.getSettings.mockReset();
+  h.putSettings.mockReset();
+  h.confirmSettings.mockReset();
+  h.getMe.mockReset().mockResolvedValue({});
+  h.listUsers.mockReset().mockResolvedValue({ groups: ["team:dev"], users: [{ username: "a", groups: ["team:ops"] }] });
+  h.withStepUp.mockImplementation((fn: () => Promise<unknown>) => fn());
+  vi.stubGlobal("location", { origin: "https://k9w.local" });
+  vi.stubGlobal("window", { addEventListener: vi.fn(), removeEventListener: vi.fn() });
+  vi.stubGlobal("document", {
+    activeElement: null,
+    getElementById: vi.fn(() => ({ focus: vi.fn(), select: vi.fn(), scrollIntoView: vi.fn() })),
+    querySelector: () => null,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  });
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe("settingsStore", () => {
+  it("loads, edits, saves, polls restart, confirms, handles rollback and errors", async () => {
+    const { env, flash } = makeEnv();
+    const s1 = setting({ key: "log-level", value: "info", default: "info", source: "default" });
+    const baseState: SettingsState = {
+      settings: [s1],
+      restartedAt: "t1",
+      file: "/data/settings.json",
+    };
+
+    const api: SettingsApi = {
+      get: (...a: any[]) => h.getSettings(...a),
+      put: (...a: any[]) => h.putSettings(...a),
+      managedText: "managed by helm",
+    };
+
+    let store!: ReturnType<typeof createSettingsStore>;
+    const root = createNode("root");
+    const dispose = render(() => {
+      store = createSettingsStore(env, api);
+      return null;
+    }, root);
+
+    // Initial reload failure sets loadError
+    h.getSettings.mockRejectedValueOnce(new Error("offline"));
+    await store.reload();
+    expect(store.loadError()).toContain("offline");
+
+    // Successful reload clears loadError
+    h.getSettings.mockResolvedValueOnce(baseState);
+    await store.reload();
+    expect(store.loadError()).toBeNull();
+    expect(store.state()).toEqual(baseState);
+
+    // requestSave with no changes warns
+    store.requestSave();
+    expect(flash).toHaveBeenCalledWith("nothing to save: no setting was changed", "warn");
+
+    // Edit, unedit, edit, discard
+    store.edit(s1, "debug");
+    expect(store.changes()).toHaveLength(1);
+    store.unedit("log-level");
+    expect(store.changes()).toHaveLength(0);
+    store.edit(s1, "debug");
+    store.discard();
+    expect(store.changes()).toHaveLength(0);
+
+    // applySummary with null summary is a no-op
+    await store.applySummary();
+
+    // requestSave + cancelSummary invokes cancelled callback
+    store.edit(s1, "debug");
+    const onCancel = vi.fn();
+    store.requestSave(undefined, onCancel);
+    expect(store.summary()).toHaveLength(1);
+    store.cancelSummary();
+    expect(store.summary()).toBeNull();
+    expect(onCancel).toHaveBeenCalled();
+
+    // applySummary put failure sets error
+    store.requestSave();
+    h.putSettings.mockRejectedValueOnce(new Error("bad value"));
+    await store.applySummary();
+    expect(store.error()).toContain("bad value");
+
+    // applySummary success -> waits for restart (error, then same restartedAt, then new restartedAt)
+    const onAfter = vi.fn();
+    store.requestSave(onAfter);
+    h.putSettings.mockResolvedValueOnce({ url: "https://k9w.local", confirmBy: "2026-12-05T13:00:00Z" });
+    h.getSettings
+      .mockRejectedValueOnce(new Error("restarting"))
+      .mockResolvedValueOnce(baseState) // same restartedAt
+      .mockResolvedValueOnce({ ...baseState, restartedAt: "t2", pending: { keys: ["log-level"], secondsLeft: 30 } });
+
+    const applyPromise = store.applySummary();
+    await vi.advanceTimersByTimeAsync(1000); // error
+    await vi.advanceTimersByTimeAsync(1000); // same t1
+    await vi.advanceTimersByTimeAsync(1000); // new t2
+    await applyPromise;
+    expect(onAfter).toHaveBeenCalled();
+    expect(flash).toHaveBeenCalledWith("k9w restarted: confirm the new settings before the time runs out", "warn");
+    expect(store.secondsLeft()).toBe(30);
+
+    // Pending poll runs after 5s
+    h.getSettings.mockResolvedValueOnce({ ...baseState, restartedAt: "t2", pending: { keys: ["log-level"], secondsLeft: 25 } });
+    await vi.advanceTimersByTimeAsync(5000);
+
+    // confirm() error then success
+    h.confirmSettings.mockRejectedValueOnce(new Error("expired"));
+    h.getSettings.mockResolvedValueOnce({ ...baseState, restartedAt: "t2", pending: { keys: ["log-level"], secondsLeft: 20 } });
+    await store.confirm();
+    expect(flash).toHaveBeenLastCalledWith(expect.stringContaining("expired"), "err");
+
+    h.confirmSettings.mockResolvedValueOnce({});
+    h.getSettings.mockResolvedValueOnce({ ...baseState, restartedAt: "t2" });
+    await store.confirm();
+    expect(flash).toHaveBeenLastCalledWith("settings confirmed: they stay");
+
+    // Auto-rollback when pending countdown reaches 0
+    h.getSettings.mockResolvedValueOnce({ ...baseState, restartedAt: "t2", pending: { keys: ["log-level"], secondsLeft: 1 } });
+    await store.reload();
+    h.getSettings.mockResolvedValueOnce({ ...baseState, restartedAt: "t3" });
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(flash).toHaveBeenCalledWith("the new settings were not confirmed in time: k9w rolled back to the previous ones", "warn");
+
+    // Moved origin: sets restart.moved = true and returns without polling
+    store.edit(s1, "warn");
+    store.requestSave();
+    h.putSettings.mockResolvedValueOnce({ url: "https://other.example" });
+    await store.applySummary();
+    expect(store.restart()?.moved).toBe(true);
+    h.getSettings.mockResolvedValueOnce({ ...baseState, restartedAt: "t3" });
+    store.dismissRestart();
+    expect(store.restart()).toBeNull();
+    await vi.advanceTimersByTimeAsync(10);
+
+    // Restart timeout -> failed=true -> retryRestart
+    store.edit(s1, "error");
+    store.requestSave();
+    h.putSettings.mockResolvedValueOnce({ url: "https://k9w.local" });
+    h.getSettings.mockRejectedValue(new Error("down"));
+    const p2 = store.applySummary();
+    await vi.advanceTimersByTimeAsync(95_000);
+    await p2;
+    expect(store.restart()?.failed).toBe(true);
+
+    // retryRestart succeeds on next poll
+    h.getSettings.mockReset().mockResolvedValueOnce({ ...baseState, restartedAt: "t4" });
+    store.retryRestart();
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(store.restart()).toBeNull();
+
+    // Read-only mode blocks edit and requestSave
+    h.getSettings.mockResolvedValueOnce({ ...baseState, readOnly: true, hint: "helm owns it" });
+    await store.reload();
+    store.edit(s1, "info");
+    expect(flash).toHaveBeenLastCalledWith("helm owns it", "warn");
+    store.requestSave();
+    expect(flash).toHaveBeenLastCalledWith("helm owns it", "warn");
+
+    // loadError banner
+    const { env: envErr } = makeEnv();
+    h.getSettings.mockRejectedValueOnce(new Error("cannot connect"));
+    const rootErr = createNode("root");
+    const dErr = render(
+      () =>
+        createComponent(EnvCtx.Provider as any, {
+          value: envErr,
+          get children() {
+            const st = createSettingsStore(envErr);
+            void st.reload();
+            return createComponent(SettingsSection as any, { store: st, section: "backup" });
+          },
+        }) as any,
+      rootErr,
+    );
+    await vi.advanceTimersByTimeAsync(10);
+    expect(textOf(rootErr)).toContain("cannot connect");
+    dErr();
+
+    dispose();
+  });
+
+  it("retryRestart reloads when no prior retry exists", async () => {
+    const { env } = makeEnv();
+    let store!: ReturnType<typeof createSettingsStore>;
+    const root = createNode("root");
+    const dispose = render(() => {
+      store = createSettingsStore(env);
+      return null;
+    }, root);
+    h.getSettings.mockResolvedValueOnce({ settings: [] });
+    store.retryRestart();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.getSettings).toHaveBeenCalledTimes(1);
+    // loadError banner
+    const { env: envErr } = makeEnv();
+    h.getSettings.mockRejectedValueOnce(new Error("cannot connect"));
+    const rootErr = createNode("root");
+    const dErr = render(
+      () =>
+        createComponent(EnvCtx.Provider as any, {
+          value: envErr,
+          get children() {
+            const st = createSettingsStore(envErr);
+            void st.reload();
+            return createComponent(SettingsSection as any, { store: st, section: "backup" });
+          },
+        }) as any,
+      rootErr,
+    );
+    await vi.advanceTimersByTimeAsync(10);
+    expect(textOf(rootErr)).toContain("cannot connect");
+    dErr();
+
+    dispose();
+  });
+});
+
+describe("SettingFields", () => {
+  it("DurationField handles valid/invalid input, external updates, focus, and keyboard navigation", async () => {
+    expect(fitsFields("1h30m")).toBe(true);
+    expect(fitsFields("not-a-dur")).toBe(false);
+
+    const [val, setVal] = createSignal("1h30m");
+    const onChange = vi.fn();
+    const onFocus = vi.fn();
+    const onDone = vi.fn();
+    const root = createNode("root");
+    const dispose = render(
+      () =>
+        createComponent(DurationField as any, {
+          id: "dur",
+          get value() {
+            return val();
+          },
+          disabled: false,
+          describedBy: "help",
+          invalid: false,
+          onChange,
+          onFocus,
+          onDone,
+        }) as any,
+      root,
+    );
+
+    const inputs = findAll(root, "input");
+    expect(inputs).toHaveLength(4);
+    const select = vi.fn();
+    inputs[0]!.props.onFocus({ currentTarget: { select } });
+    expect(onFocus).toHaveBeenCalled();
+    expect(select).toHaveBeenCalled();
+
+    // Valid edit
+    inputs[1]!.props.onInput({ currentTarget: { value: "2" } });
+    expect(onChange).toHaveBeenLastCalledWith("2h30m0s");
+
+    // External update with same value is ignored; different value updates fields
+    setVal("2h30m");
+    setVal("15m");
+    expect(inputs[2]!.props.value).toBe("15");
+
+    // Invalid edit
+    inputs[0]!.props.onInput({ currentTarget: { value: "abc" } });
+    expect(onChange).toHaveBeenLastCalledWith("invalid duration");
+    expect(textOf(root)).toContain("whole numbers, 0 or more");
+
+    // KeyDown: Enter, Escape, Shift+Tab on first, Tab on last, regular Tab on first (no-op)
+    const pd = vi.fn();
+    inputs[0]!.props.onKeyDown({ key: "Enter", shiftKey: false, preventDefault: pd });
+    inputs[0]!.props.onKeyDown({ key: "Escape", shiftKey: false, preventDefault: pd });
+    inputs[0]!.props.onKeyDown({ key: "Tab", shiftKey: true, preventDefault: pd });
+    inputs[3]!.props.onKeyDown({ key: "Tab", shiftKey: false, preventDefault: pd });
+    inputs[0]!.props.onKeyDown({ key: "Tab", shiftKey: false, preventDefault: pd });
+    expect(onDone).toHaveBeenCalledTimes(4);
+
+    // loadError banner
+    const { env: envErr } = makeEnv();
+    h.getSettings.mockRejectedValueOnce(new Error("cannot connect"));
+    const rootErr = createNode("root");
+    const dErr = render(
+      () =>
+        createComponent(EnvCtx.Provider as any, {
+          value: envErr,
+          get children() {
+            const st = createSettingsStore(envErr);
+            void st.reload();
+            return createComponent(SettingsSection as any, { store: st, section: "backup" });
+          },
+        }) as any,
+      rootErr,
+    );
+    await vi.advanceTimersByTimeAsync(10);
+    expect(textOf(rootErr)).toContain("cannot connect");
+    dErr();
+
+    dispose();
+
+    // Fallback when initial value does not fit fields
+    const root2 = createNode("root");
+    const d2 = render(
+      () =>
+        createComponent(DurationField as any, {
+          id: "dur2",
+          value: "bad",
+          disabled: false,
+          describedBy: "h",
+          invalid: true,
+          onChange() {},
+          onFocus() {},
+          onDone() {},
+        }) as any,
+      root2,
+    );
+    expect(findAll(root2, "input")[0]!.props.value).toBe("0");
+    d2();
+  });
+
+  it("MultiSelect handles toggle, chips, keyboard nav, mouse, and focusOut", async () => {
+    const [open, setOpen] = createSignal(false);
+    const [selected, setSelected] = createSignal<string[]>(["k9w:super-admin", "team:a"]);
+    const onToggle = vi.fn();
+    const onOpen = vi.fn(() => setOpen(true));
+    const onClose = vi.fn(() => setOpen(false));
+    const onFocus = vi.fn();
+
+    const root = createNode("root");
+    const dispose = render(
+      () =>
+        createComponent(MultiSelect as any, {
+          id: "ms",
+          label: "groups",
+          options: ["k9w:super-admin", "team:a", "team:b"],
+          get selected() {
+            return selected();
+          },
+          required: ["k9w:super-admin"],
+          disabled: false,
+          get open() {
+            return open();
+          },
+          describedBy: "h",
+          onToggle,
+          onOpen,
+          onClose,
+          onFocus,
+        }) as any,
+      root,
+    );
+
+    const btn = findAll(root, "button")[0]!;
+    btn.props.onMouseDown({ preventDefault: vi.fn() });
+    btn.props.onFocus();
+    expect(onFocus).toHaveBeenCalled();
+
+    // Remove chip click
+    const removeSpan = findAll(root, "span").find((s) => s.props.class === "set-chip-x")!;
+    const stopPropagation = vi.fn();
+    removeSpan.props.onClick({ stopPropagation });
+    expect(stopPropagation).toHaveBeenCalled();
+    expect(onToggle).toHaveBeenCalledWith("team:a");
+
+    // Open menu
+    btn.props.onClick();
+    expect(onOpen).toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(10);
+
+    const ul = findAll(root, "ul")[0]!;
+    const keyEv = (key: string, extra: Record<string, unknown> = {}) => ({ key, preventDefault: vi.fn(), stopPropagation: vi.fn(), ...extra });
+    ul.props.onKeyDown(keyEv("j", { ctrlKey: true })); // ignored
+    ul.props.onKeyDown(keyEv("j"));
+    ul.props.onKeyDown(keyEv("ArrowDown"));
+    ul.props.onKeyDown(keyEv("k"));
+    ul.props.onKeyDown(keyEv("ArrowUp"));
+    ul.props.onKeyDown(keyEv("G"));
+    ul.props.onKeyDown(keyEv(" "));
+    expect(onToggle).toHaveBeenLastCalledWith("team:b");
+    ul.props.onKeyDown(keyEv("g"));
+    ul.props.onKeyDown(keyEv("End"));
+    ul.props.onKeyDown(keyEv("Home"));
+
+    // Option mouseDown & click
+    const lis = findAll(root, "li");
+    lis[1]!.props.onMouseDown({ preventDefault: vi.fn() });
+    lis[1]!.props.onClick();
+    expect(onToggle).toHaveBeenLastCalledWith("team:a");
+
+    // FocusOut outside closes; inside stays open
+    const wrap = findAll(root, "div")[0] as any;
+    wrap.contains = (n: unknown) => n === "inside";
+    wrap.props.onFocusOut({ relatedTarget: "inside" });
+    expect(open()).toBe(true);
+    wrap.props.onFocusOut({ relatedTarget: "outside" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    // Reopen and close via button click and via Escape
+    btn.props.onClick();
+    expect(open()).toBe(true);
+    btn.props.onClick();
+    expect(open()).toBe(false);
+
+    btn.props.onClick();
+    findAll(root, "ul")[0]!.props.onKeyDown(keyEv("Escape"));
+    expect(open()).toBe(false);
+
+    // Empty selected shows "none"
+    setSelected([]);
+    expect(textOf(root)).toContain("none");
+
+    // loadError banner
+    const { env: envErr } = makeEnv();
+    h.getSettings.mockRejectedValueOnce(new Error("cannot connect"));
+    const rootErr = createNode("root");
+    const dErr = render(
+      () =>
+        createComponent(EnvCtx.Provider as any, {
+          value: envErr,
+          get children() {
+            const st = createSettingsStore(envErr);
+            void st.reload();
+            return createComponent(SettingsSection as any, { store: st, section: "backup" });
+          },
+        }) as any,
+      rootErr,
+    );
+    await vi.advanceTimersByTimeAsync(10);
+    expect(textOf(rootErr)).toContain("cannot connect");
+    dErr();
+
+    dispose();
+  });
+
+  it("ChoiceField handles pick, keyboard nav, mouse, and focusOut", async () => {
+    const [open, setOpen] = createSignal(false);
+    const [val, setVal] = createSignal("");
+    const onPick = vi.fn((o: string) => setVal(o));
+    const onOpen = vi.fn(() => setOpen(true));
+    const onClose = vi.fn(() => setOpen(false));
+    const onFocus = vi.fn();
+
+    const root = createNode("root");
+    const dispose = render(
+      () =>
+        createComponent(ChoiceField as any, {
+          id: "cf",
+          label: "log-level",
+          options: ["debug", "info", "warn"],
+          get value() {
+            return val();
+          },
+          disabled: false,
+          get open() {
+            return open();
+          },
+          describedBy: "h",
+          invalid: false,
+          onPick,
+          onOpen,
+          onClose,
+          onFocus,
+        }) as any,
+      root,
+    );
+
+    expect(textOf(root)).toContain("none");
+    const btn = findAll(root, "button")[0]!;
+    btn.props.onMouseDown({ preventDefault: vi.fn() });
+    btn.props.onFocus();
+    expect(onFocus).toHaveBeenCalled();
+
+    btn.props.onClick();
+    await vi.advanceTimersByTimeAsync(10);
+
+    const ul = findAll(root, "ul")[0]!;
+    const keyEv = (key: string, extra: Record<string, unknown> = {}) => ({ key, preventDefault: vi.fn(), stopPropagation: vi.fn(), ...extra });
+    ul.props.onKeyDown(keyEv("j", { ctrlKey: true }));
+    ul.props.onKeyDown(keyEv("j"));
+    ul.props.onKeyDown(keyEv("ArrowDown"));
+    ul.props.onKeyDown(keyEv("k"));
+    ul.props.onKeyDown(keyEv("ArrowUp"));
+    ul.props.onKeyDown(keyEv("G"));
+    ul.props.onKeyDown(keyEv("g"));
+    ul.props.onKeyDown(keyEv("End"));
+    ul.props.onKeyDown(keyEv("Enter"));
+    expect(onPick).toHaveBeenLastCalledWith("warn");
+    expect(open()).toBe(false);
+
+    // Reopen, click option
+    btn.props.onClick();
+    const lis = findAll(root, "li");
+    lis[1]!.props.onMouseDown({ preventDefault: vi.fn() });
+    lis[1]!.props.onClick();
+    expect(onPick).toHaveBeenLastCalledWith("info");
+
+    // Reopen, test focusOut and Escape and button toggle close
+    btn.props.onClick();
+    const wrap = findAll(root, "div")[0] as any;
+    wrap.contains = (n: unknown) => n === "in";
+    wrap.props.onFocusOut({ relatedTarget: "in" });
+    expect(open()).toBe(true);
+    wrap.props.onFocusOut({ relatedTarget: "out" });
+    expect(open()).toBe(false);
+
+    btn.props.onClick();
+    findAll(root, "ul")[0]!.props.onKeyDown(keyEv("Escape"));
+    expect(open()).toBe(false);
+
+    btn.props.onClick();
+    btn.props.onClick();
+    expect(open()).toBe(false);
+
+    // loadError banner
+    const { env: envErr } = makeEnv();
+    h.getSettings.mockRejectedValueOnce(new Error("cannot connect"));
+    const rootErr = createNode("root");
+    const dErr = render(
+      () =>
+        createComponent(EnvCtx.Provider as any, {
+          value: envErr,
+          get children() {
+            const st = createSettingsStore(envErr);
+            void st.reload();
+            return createComponent(SettingsSection as any, { store: st, section: "backup" });
+          },
+        }) as any,
+      rootErr,
+    );
+    await vi.advanceTimersByTimeAsync(10);
+    expect(textOf(rootErr)).toContain("cannot connect");
+    dErr();
+
+    dispose();
+  });
+});
+
+describe("SettingsSection, PendingBanner, SettingsOverlays", () => {
+  it("renders all setting kinds, handles edits/resets/undo/discard/leave/overlays/banners", async () => {
+    const { env, router, flash, back, view } = makeEnv(["k9w:super-admin"]);
+    const settings: SettingInfo[] = [
+      setting({ key: "read-only", section: "security", group: "sessions", kind: "bool", value: "false", default: "false", source: "web" }),
+      setting({ key: "session-ttl", section: "security", group: "sessions", kind: "duration", value: "1h", default: "24h", source: "env" }),
+      setting({ key: "idle-timeout", section: "security", group: "sessions", kind: "duration", value: "weird", default: "30m", source: "flag" }),
+      setting({ key: "log-level", section: "security", group: "sessions", kind: "string", options: ["debug", "info"], value: "info", default: "info", source: "default" }),
+      setting({ key: "groups", section: "security", group: "sessions", kind: "list", value: "k9w:super-admin", default: "k9w:super-admin", source: "web" }),
+      setting({ key: "trusted-proxies", section: "security", group: "sessions", kind: "list", value: "", default: "", source: "default", confirm: true, note: "Extra note" }),
+      setting({ key: "backup-s3-secret-access-key", section: "security", group: "sessions", kind: "secret", value: "", default: "", source: "web", set: true }),
+      setting({ key: "backup-s3-access-key-id", section: "security", group: "sessions", kind: "string", value: "AKIA", default: "", source: "web" }),
+      setting({ key: "external-url", section: "security", group: "sessions", kind: "string", value: "https://a", default: "", source: "web", confirm: true }),
+    ];
+
+    const state: SettingsState = {
+      settings,
+      restartedAt: "t1",
+      file: "/data/settings.json",
+      ignored: ["old-key"],
+      setAside: "/data/settings.json.bad",
+      pending: { keys: ["external-url"], secondsLeft: 8 },
+    };
+    h.getSettings.mockResolvedValue(state);
+
+    let store!: ReturnType<typeof createSettingsStore>;
+    const onBack = vi.fn();
+    const onAct = vi.fn(() => false);
+    const root = createNode("root");
+    const dispose = render(
+      () =>
+        createComponent(EnvCtx.Provider as any, {
+          value: env,
+          get children() {
+            store = createSettingsStore(env);
+            void store.reload();
+            return [
+              createComponent(PendingBanner as any, { store }),
+              createComponent(SettingsSection as any, { store, section: "security", onBack, onAct }),
+              createComponent(SettingsOverlays as any, { store }),
+            ];
+          },
+        }) as any,
+      root,
+    );
+
+    await vi.advanceTimersByTimeAsync(20);
+    expect(textOf(root)).toContain("old-key");
+    expect(textOf(root)).toContain("/data/settings.json.bad");
+    expect(textOf(root)).toContain("Confirm the new settings");
+
+    // PendingBanner confirm button
+    const confirmBtn = findAll(root, "button").find((b) => textOf(b).includes("Confirm"))!;
+    confirmBtn.props.onMouseDown({ preventDefault: vi.fn() });
+    h.confirmSettings.mockResolvedValueOnce({});
+    confirmBtn.props.onClick();
+    await vi.advanceTimersByTimeAsync(10);
+
+    // Keyboard navigation
+    const act = (action: string) => view().act({ action, key: "", desc: "", ctx: "settings" } as Binding, {} as KeyboardEvent);
+    act("down");
+    act("up");
+    act("bottom");
+    act("top");
+    act("pageDown");
+    act("pageUp");
+
+    // Edit bool (row 0) via settingEdit and via checkbox click
+    act("top");
+    act("settingEdit");
+    expect(store.changes().some((c) => c.key === "read-only")).toBe(true);
+    const checkbox = findAll(root, "button").find((b) => b.props.role === "checkbox")!;
+    checkbox.props.onMouseDown({ preventDefault: vi.fn() });
+    checkbox.props.onClick();
+
+    // Row click outside input/button
+    const row0 = findAll(root, "div").find((d) => d.props.id === "set-row-read-only")!;
+    row0.props.onClick({ target: { closest: () => null } });
+
+    // settingReset on web source -> sets null; again -> unedits
+    act("settingReset");
+    expect(store.edits()["read-only"]).toBeNull();
+    act("settingEdit"); // edited===null -> unedits and toggles
+    act("settingReset");
+    act("settingReset"); // unedits null
+
+    // settingReset on env/flag/default sources -> warns
+    act("down"); // session-ttl (env)
+    act("settingReset");
+    expect(flash).toHaveBeenLastCalledWith(expect.stringContaining("the environment"), "warn");
+    act("down"); // idle-timeout (flag)
+    act("settingReset");
+    expect(flash).toHaveBeenLastCalledWith(expect.stringContaining("a flag"), "warn");
+    act("down"); // log-level (default)
+    act("settingReset");
+    expect(flash).toHaveBeenLastCalledWith(expect.stringContaining("the default"), "warn");
+
+    // settingEdit on options row opens ChoiceField picker; settingUndo when not dirty warns
+    act("settingUndo");
+    expect(flash).toHaveBeenLastCalledWith("log-level has no edit to undo", "warn");
+    act("settingEdit"); // opens picking for log-level
+    // Edit log-level to invalid option to exercise problemOf
+    store.edit(settings[3]!, "invalid");
+    expect(textOf(root)).toContain("Expected");
+    act("settingUndo"); // undoes and closes picking
+
+    // Edit trusted-proxies (invalid CIDR -> problemOf) and idle-timeout (invalid duration -> problemOf)
+    store.edit(settings[5]!, "not-a-cidr");
+    expect(textOf(root)).toContain("not-a-cidr");
+    store.edit(settings[2]!, "bad-dur");
+    expect(textOf(root)).toContain("Expected");
+    store.edit(settings[1]!, "0s"); // durationProblems limit
+
+    // Row action buttons (reset to default, undo, remove web value)
+    const resetDefaultBtn = findAll(root, "button").find((b) => b.props["aria-label"] === "Reset session-ttl to default")!;
+    resetDefaultBtn.props.onMouseDown({ preventDefault: vi.fn() });
+    resetDefaultBtn.props.onClick();
+    const undoBtn = findAll(root, "button").find((b) => b.props["aria-label"] === "Undo the edit of session-ttl")!;
+    undoBtn.props.onMouseDown({ preventDefault: vi.fn() });
+    undoBtn.props.onClick();
+    const removeWebBtn = findAll(root, "button").find((b) => b.props["aria-label"] === "Remove the web value of backup-s3-access-key-id")!;
+    removeWebBtn.props.onMouseDown({ preventDefault: vi.fn() });
+    removeWebBtn.props.onClick();
+    // Paired key backup-s3-secret-access-key also set to null
+    expect(store.edits()["backup-s3-secret-access-key"]).toBeNull();
+
+    // MultiSelect open, toggle (required + non-required), close inside SettingsSection
+    const groupsBtn = findAll(root, "button").find((b) => b.props.id === "set-in-groups")!;
+    groupsBtn.props.onClick();
+    const groupLis = findAll(root, "li");
+    groupLis[0]!.props.onClick(); // required k9w:super-admin -> no-op
+    groupLis[1]!.props.onClick(); // non-required -> edits
+    groupsBtn.props.onClick(); // closes
+
+    // ChoiceField open, pick, close inside SettingsSection
+    const logBtn = findAll(root, "button").find((b) => b.props.id === "set-in-log-level")!;
+    logBtn.props.onClick();
+    findAll(root, "li")[0]!.props.onClick(); // picks debug and closes
+
+    // DurationField onChange inside SettingsSection
+    const durInput = findAll(root, "input").find((i) => i.props.id === "set-in-session-ttl")!;
+    durInput.props.onInput({ currentTarget: { value: "2" } });
+
+    // settingEdit on plain text row focuses input
+    act("top");
+    for (let k = 0; k < 5; k++) act("down"); // trusted-proxies
+    act("settingEdit");
+    await vi.advanceTimersByTimeAsync(10);
+
+    // Text input onInput & onKeyDown
+    const textInput = findAll(root, "input").find((i) => i.props.id === "set-in-trusted-proxies")!;
+    textInput.props.onFocus();
+    textInput.props.onInput({ currentTarget: { value: "10.0.0.0/8" } });
+    textInput.props.onKeyDown({ key: "Enter", preventDefault: vi.fn() });
+
+    // SaveBar save -> opens SettingsOverlays ConfirmDialog (with confirm & external-url warning)
+    store.edit(settings[8]!, "https://b");
+    act("settingSave");
+    expect(textOf(root)).toContain("These settings change");
+    expect(textOf(root)).toContain("Changing external-url");
+    // Cancel summary
+    const cancelSum = findAll(root, "button").find((b) => textOf(b).includes("Cancel"))!;
+    cancelSum.props.onClick();
+    expect(store.summary()).toBeNull();
+
+    // SaveBar save button click
+    const saveBarBtn = findAll(root, "button").find((b) => textOf(b).includes("Save") && !textOf(b).includes("restart"))!;
+    saveBarBtn.props.onClick();
+    const cancelSum2 = findAll(root, "button").find((b) => textOf(b).includes("Cancel"))!;
+    cancelSum2.props.onClick();
+
+    // LeaveDialog onSave
+    act("escape");
+    const leaveSave = findAll(root, "button").find((b) => textOf(b).includes("Save"))!;
+    leaveSave.props.onClick();
+    // Confirm save with error to render st.error() banner
+    h.putSettings.mockRejectedValueOnce(new Error("rejected by server"));
+    findAll(root, "form")[0]!.props.onSubmit({ preventDefault() {} });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(textOf(root)).toContain("rejected by server");
+
+    // Escape with dirty edits and onBack -> opens LeaveDialog; test cancel, discard
+    act("escape");
+    expect(textOf(root)).toContain("Leaving drops what you changed here");
+    // Cancel leave
+    const leaveBtns1 = findAll(root, "button").filter((b) => textOf(b).includes("Cancel") || textOf(b).includes("Discard") || textOf(b).includes("Save"));
+    leaveBtns1.find((b) => textOf(b).includes("Cancel"))!.props.onClick();
+    // Trigger leave again via router guard
+    router.navigate({ ns: "_", resource: "pods" });
+    const leaveBtns2 = findAll(root, "button");
+    leaveBtns2.find((b) => textOf(b).includes("Discard"))!.props.onClick();
+    expect(store.changes()).toHaveLength(0);
+
+    // Discard when clean warns
+    act("settingDiscard");
+    expect(flash).toHaveBeenLastCalledWith("no edits to discard", "warn");
+
+    // Escape when clean calls onBack
+    act("escape");
+    expect(onBack).toHaveBeenCalled();
+
+    // beforeunload handler
+    const unload = (window.addEventListener as any).mock.calls.find((c: any[]) => c[0] === "beforeunload")[1];
+    const ev = { preventDefault: vi.fn(), returnValue: "x" };
+    unload(ev); // count=0 -> no-op
+    expect(ev.preventDefault).not.toHaveBeenCalled();
+    store.edit(settings[0]!, "true");
+    unload(ev); // count>0 -> preventDefault
+    expect(ev.preventDefault).toHaveBeenCalled();
+
+    // Discard when dirty flashes "edits discarded"
+    act("settingDiscard");
+    expect(flash).toHaveBeenLastCalledWith("edits discarded");
+
+    // RestartOverlay states: in-progress, moved, failed
+    store.edit(settings[0]!, "true");
+    store.requestSave();
+    h.putSettings.mockResolvedValueOnce({ url: "https://moved.example" });
+    await store.applySummary();
+    expect(textOf(root)).toContain("https://moved.example");
+    const closeBtn = findAll(root, "button").find((b) => textOf(b).includes("Close"))!;
+    closeBtn.props.onClick();
+
+    // Failed restart overlay with Try again button
+    store.edit(settings[0]!, "true");
+    store.requestSave();
+    h.putSettings.mockResolvedValueOnce({ url: "https://k9w.local" });
+    h.getSettings.mockRejectedValue(new Error("down"));
+    const pFail = store.applySummary();
+    await vi.advanceTimersByTimeAsync(95_000);
+    await pFail;
+    expect(textOf(root)).toContain("No answer in 90 s");
+    const retryBtn = findAll(root, "button").find((b) => textOf(b).includes("Try again"))!;
+    h.getSettings.mockReset().mockResolvedValueOnce({ ...state, restartedAt: "t99" });
+    retryBtn.props.onClick();
+    await vi.advanceTimersByTimeAsync(1500);
+
+    // onAct returning true short-circuits act
+    onAct.mockReturnValueOnce(true);
+    act("down");
+    expect(back).not.toHaveBeenCalled();
+
+    // loadError banner
+    const { env: envErr } = makeEnv();
+    h.getSettings.mockRejectedValueOnce(new Error("cannot connect"));
+    const rootErr = createNode("root");
+    const dErr = render(
+      () =>
+        createComponent(EnvCtx.Provider as any, {
+          value: envErr,
+          get children() {
+            const st = createSettingsStore(envErr);
+            void st.reload();
+            return createComponent(SettingsSection as any, { store: st, section: "backup" });
+          },
+        }) as any,
+      rootErr,
+    );
+    await vi.advanceTimersByTimeAsync(10);
+    expect(textOf(rootErr)).toContain("cannot connect");
+    dErr();
+
+    dispose();
+  });
+
+  it("renders readOnly, non-super-admin groups note, server/backup sections, and listUsers failure", async () => {
+    h.listUsers.mockRejectedValueOnce(new Error("forbidden"));
+    const { env, flash, back, view } = makeEnv(["k9w:viewer"]);
+    const sGroup = setting({ key: "groups", section: "server", group: "network", kind: "list", value: "k9w:super-admin", default: "k9w:super-admin", source: "helm" });
+    const sSecret = setting({ key: "backup-secret-key", section: "server", group: "network", kind: "secret", value: "", default: "", source: "helm", set: false });
+    h.getSettings.mockResolvedValueOnce({ settings: [sGroup, sSecret], readOnly: true });
+
+    let store!: ReturnType<typeof createSettingsStore>;
+    const root = createNode("root");
+    const dispose = render(
+      () =>
+        createComponent(EnvCtx.Provider as any, {
+          value: env,
+          get children() {
+            store = createSettingsStore(env);
+            void store.reload();
+            return createComponent(SettingsSection as any, { store, section: "server" });
+          },
+        }) as any,
+      root,
+    );
+
+    await vi.advanceTimersByTimeAsync(20);
+    expect(textOf(root)).toContain("Only members of k9w:super-admin");
+    expect(textOf(root)).toContain("not set");
+
+    view().act({ action: "settingSave", key: "s", desc: "", ctx: "settings" } as Binding, {} as KeyboardEvent);
+    expect(flash).toHaveBeenCalledWith(expect.any(String), "warn");
+
+    view().act({ action: "escape", key: "Escape", desc: "", ctx: "settings" } as Binding, {} as KeyboardEvent);
+    expect(back).toHaveBeenCalled();
+
+    // loadError banner
+    const { env: envErr } = makeEnv();
+    h.getSettings.mockRejectedValueOnce(new Error("cannot connect"));
+    const rootErr = createNode("root");
+    const dErr = render(
+      () =>
+        createComponent(EnvCtx.Provider as any, {
+          value: envErr,
+          get children() {
+            const st = createSettingsStore(envErr);
+            void st.reload();
+            return createComponent(SettingsSection as any, { store: st, section: "backup" });
+          },
+        }) as any,
+      rootErr,
+    );
+    await vi.advanceTimersByTimeAsync(10);
+    expect(textOf(rootErr)).toContain("cannot connect");
+    dErr();
+
+    dispose();
+  });
+});

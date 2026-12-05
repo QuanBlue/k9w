@@ -48,7 +48,7 @@
   --sep: light-dark(#dcd6c8, #10243a);
   --on: light-dark(#2b7a2e, #32cd32);
   --off: light-dark(#676d76, #9a9a9a);
-  --scrim: light-dark(rgba(60, 50, 35, 0.3), rgba(0, 0, 0, 0.65));
+  --scrim: light-dark(rgba(60, 50, 35, 0.6), rgba(0, 0, 0, 0.83));
   --input-bg: light-dark(#fcfbf8, #0b0b0b);
   --input-border: light-dark(#8b8f96, #3a4a5a);
   --btn-fg: light-dark(#ffffff, #000000); /* text on a hovered/focused button */
@@ -1126,15 +1126,15 @@ body.splitting .admin-main {
   background: var(--rc);
   color: var(--cursor-fg);
 }
-/* A row marked for a bulk action (space): tinted, with a thin bar at its left edge (no wider
-   than the cell padding, so no text is covered); under the cursor, a frame. */
+/* A row marked for a bulk action (space), as k9s does: its text in the mark colour on a faint tint,
+   with no frame or bar, so a run of marked rows reads as a list and not as a box. Under the cursor
+   a marked row keeps the cursor bar and gets a mark-coloured edge on its left. */
 .tr.mk:not(.sel) {
-  background: color-mix(in srgb, var(--title-hl) 24%, transparent);
-  box-shadow: inset 2px 0 0 var(--title-hl);
+  color: var(--title-hl);
+  background: color-mix(in srgb, var(--title-hl) 10%, transparent);
 }
 .tr.sel.mk {
-  outline: 2px solid var(--title-hl);
-  outline-offset: -2px;
+  box-shadow: inset 4px 0 0 var(--title-hl);
 }
 /* Empty list: the headers stay; a quiet note sits in the free area, a third of the way down. */
 .empty {
@@ -2715,11 +2715,15 @@ button.link:hover {
   color: var(--dim);
 }
 .td.tree-user {
-  padding-left: 3ch;
+  padding-left: 1ch;
 }
+/* A tree as in XRay: ├─ for a member, └─ for the last one of its group. */
 .td.tree-user::before {
-  content: "\2514\00a0";
+  content: "\251c\2500\00a0";
   color: var(--dim);
+}
+.td.tree-user.last::before {
+  content: "\2514\2500\00a0";
 }
 .tr.sel .td.grp-dim,
 .tr.sel .td.tree-user::before {
@@ -3400,13 +3404,31 @@ button.link:hover {
   white-space: nowrap;
 }
 .cluster-picker {
-  --menu-w: min(112ch, 100%);
+  --menu-w: min(150ch, 100%);
 }
 .cp-row {
   display: grid;
-  grid-template-columns: 2ch minmax(8ch, 24ch) minmax(10ch, 1fr) 12ch 10ch minmax(12ch, 1fr);
-  column-gap: 2ch;
+  grid-template-columns: 2ch minmax(8ch, 18ch) minmax(18ch, 1.5fr) 16ch 12ch 9ch minmax(20ch, 1fr);
+  column-gap: 3ch;
+  align-items: center;
   white-space: nowrap;
+}
+.picker-item.cp-row {
+  padding-top: 3px;
+  padding-bottom: 3px;
+}
+.cp-name {
+  display: flex;
+  align-items: center;
+  gap: 1ch;
+}
+.cp-name > .cl-mark {
+  flex: none;
+}
+.cp-dname {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .cp-row > span {
   min-width: 0;
@@ -3854,7 +3876,7 @@ button.link:hover {
   align-self: flex-start;
 }
 .dialog-confirm.role-info {
-  width: min(900px, 96vw);
+  width: min(1040px, 96vw);
   max-width: 96vw;
 }
 .role-tabs {
@@ -3866,42 +3888,343 @@ button.link:hover {
 .role-tabs .k-select {
   margin-left: auto;
 }
+/* The open page: a calm tint of the title colour and a rule under it, in every theme. */
+.role-tabs .btn[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--title) 16%, var(--bg));
+  color: var(--title);
+  font-weight: bold;
+  box-shadow: inset 0 -2px 0 var(--title);
+}
+/* One fixed height for every page: switching pages does not resize the dialog. */
 .role-body {
-  max-height: min(58vh, 560px);
+  height: min(58vh, 560px);
   overflow: auto;
   text-align: left;
+  padding-right: 4px;
 }
 .role-body h4 {
-  margin: 8px 0 2px;
+  margin: 12px 0 4px;
+  padding-bottom: 2px;
   color: var(--info-label);
+  border-bottom: 1px solid var(--input-border);
+}
+.role-body > p:first-child + h4,
+.role-body h4:first-child {
+  margin-top: 6px;
 }
 .role-body p,
 .role-body ul,
 .role-body dl {
   margin: 2px 0;
+  line-height: 1.45;
 }
 .role-body ul {
   list-style: none;
   padding: 0;
 }
+.role-body ul[aria-label="Cannot"] li {
+  color: var(--error);
+}
+.role-body dt {
+  font-weight: bold;
+  margin-top: 4px;
+}
 .role-body dd {
   margin: 0 0 4px 16px;
+  color: var(--dim);
 }
 .role-now {
   color: var(--title);
   font-weight: bold;
 }
-.role-table {
+/* The tables of the role and glossary dialogs, in the k9s table style: no cell borders, no coloured
+   columns; the head bold in the table-header colour over a thin rule; rows apart by a faint rule. */
+.role-table,
+.gl-values {
   border-collapse: collapse;
   width: 100%;
+  margin-top: 6px;
 }
 .role-table th,
-.role-table td {
-  border: 1px solid var(--input-border);
-  padding: 2px 8px;
+.role-table td,
+.gl-values td {
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--sep) 60%, transparent);
+  padding: 4px 1.5ch 4px 0;
   text-align: left;
   vertical-align: top;
+  line-height: 1.45;
+  color: var(--text);
+  font-weight: normal;
 }
+/* The head stays in view while the table scrolls, on the plain background. */
+.role-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg);
+  font-weight: bold;
+  border-bottom-color: var(--sep);
+  white-space: nowrap;
+}
+/* The role name of Access roles: bold, in the text colour. */
+.role-table tbody th {
+  font-weight: bold;
+  min-width: 12ch;
+}
+.role-compare thead th:not(:first-child),
 .role-compare td {
   text-align: center;
+  padding-left: 1ch;
+  padding-right: 1ch;
+}
+.role-compare td.role-yes {
+  color: var(--on);
+}
+.role-compare td.role-no {
+  color: var(--dim);
+}
+/* The column of the group being viewed: a faint tint, its head in the title colour. */
+.role-compare .role-mine {
+  background: color-mix(in srgb, var(--title) 9%, transparent);
+}
+.role-compare thead th.role-mine {
+  background: color-mix(in srgb, var(--title) 9%, var(--bg));
+  color: var(--title);
+}
+
+/* The edit modal of an admin row (EditModal): the facts like the header's info block, then the
+   actions as a k9s menu with a cursor bar. */
+.edit-head {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 1px 1ch;
+  margin: 2px 0 10px;
+}
+.edit-head dt {
+  color: var(--info-label);
+}
+.edit-head dd {
+  margin: 0;
+  color: var(--text);
+  font-weight: bold;
+  overflow-wrap: anywhere;
+}
+.edit-menu {
+  outline: none;
+  border-top: 1px solid var(--sep);
+  padding-top: 4px;
+}
+.edit-act {
+  display: grid;
+  grid-template-columns: 10ch 1fr;
+  padding: 0 1ch;
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+.edit-act .ea-key {
+  color: var(--menu-key);
+}
+.edit-act.danger .ea-label {
+  color: var(--error);
+}
+.edit-act.off {
+  cursor: default;
+}
+.edit-act.off .ea-key,
+.edit-act.off .ea-label {
+  color: var(--dim);
+}
+.edit-act:not(.sel):not(.off):hover {
+  background: color-mix(in srgb, var(--cursor-bg) 28%, transparent);
+}
+/* The cursor bar: lit when the menu has the focus, a tint of it when not. */
+.edit-act.sel {
+  background: color-mix(in srgb, var(--cursor-bg) 28%, transparent);
+}
+.edit-menu:focus .edit-act.sel {
+  background: var(--cursor-bg);
+}
+.edit-menu:focus .edit-act.sel .ea-key,
+.edit-menu:focus .edit-act.sel .ea-label {
+  color: var(--cursor-fg);
+}
+.edit-menu:focus .edit-act.sel.off .ea-label {
+  opacity: 0.7;
+}
+.edit-rule {
+  border-top: 1px solid color-mix(in srgb, var(--sep) 70%, transparent);
+  margin: 4px 0;
+}
+.edit-why {
+  color: var(--dim);
+  margin: 6px 0 0;
+}
+.edit-note {
+  color: var(--pending);
+  margin: 6px 0 0;
+}
+
+/* A glossary (Admin > Clusters ⓘ Columns, page 4 of the Users role dialog, the guide): a column is
+   its name and one line, then its values as a small table of chips in the table's colours. */
+.gl-filter {
+  margin-left: auto;
+  width: 22ch;
+}
+.gl-lead {
+  color: var(--dim);
+}
+.role-body .gl-lead {
+  margin: 2px 0 8px;
+}
+.gl-col {
+  padding: 6px 0 8px;
+  line-height: 1.45;
+}
+.gl-col + .gl-col {
+  border-top: 1px solid color-mix(in srgb, var(--sep) 60%, transparent);
+}
+.gl-head {
+  display: flex;
+  gap: 2ch;
+  align-items: baseline;
+}
+.gl-name {
+  flex: none;
+  min-width: 15ch;
+  color: var(--info-label);
+  font-weight: bold;
+  text-transform: uppercase;
+}
+.gl-line {
+  color: var(--text);
+}
+.gl-sub {
+  margin: 4px 0 0 17ch;
+  color: var(--dim);
+}
+/* One layout for every column: the chips, meanings and actions line up down the page. */
+.gl-values {
+  width: calc(100% - 17ch);
+  table-layout: fixed;
+  margin: 2px 0 0 17ch;
+}
+.gl-values .gl-v {
+  width: 28ch;
+}
+.gl-values .gl-means {
+  width: 45%;
+}
+.gl-values tr:last-child td {
+  border-bottom: 0;
+}
+.gl-values td {
+  padding-top: 2px;
+  padding-bottom: 2px;
+}
+.gl-values .gl-v {
+  white-space: nowrap;
+}
+.gl-values .gl-todo {
+  color: var(--dim);
+}
+/* A value as the table shows it, in the table's colour. */
+.gl-chip {
+  display: inline-block;
+  padding: 0 0.6ch;
+  border: 1px solid color-mix(in srgb, currentColor 35%, transparent);
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  font-weight: bold;
+  white-space: nowrap;
+}
+.gl-ok {
+  color: var(--on);
+}
+.gl-warn {
+  color: var(--pending);
+}
+.gl-err {
+  color: var(--error);
+}
+.gl-dim {
+  color: var(--dim);
+}
+.gl-plain {
+  color: var(--text);
+}
+/* Terms: a short definition list, the term bold. */
+.gl-terms {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0 3ch;
+  margin: 0;
+  line-height: 1.45;
+}
+.role-body .gl-terms dt,
+.role-body .gl-terms dd {
+  margin: 0;
+  padding: 6px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--sep) 60%, transparent);
+}
+.role-body .gl-terms dt {
+  font-weight: bold;
+  color: var(--text);
+}
+.role-body .gl-terms dd {
+  color: var(--text);
+}
+@media (max-width: 760px) {
+  .gl-head {
+    flex-direction: column;
+    gap: 0;
+  }
+  .gl-sub,
+  .gl-values {
+    margin-left: 2ch;
+  }
+  .gl-values {
+    width: calc(100% - 2ch);
+  }
+  .gl-values .gl-v {
+    width: 40%;
+  }
+}
+
+/* Admin > Clusters: the MARK cell in the mark's colour; the notices, one line per issue. */
+.td.cl-markc {
+  font-weight: bold;
+}
+.td.cl-markc[class*="look-"] {
+  color: var(--look);
+}
+.tr.sel .td.cl-markc {
+  color: inherit;
+}
+.cl-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 1ch;
+}
+.cl-chip {
+  font: inherit;
+  font-weight: bold;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  text-decoration: underline dotted;
+}
+.cl-chip:hover {
+  text-decoration: underline;
+}
+.cl-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0 0.5ch;
+}
+.adm-toolbar .role-hint {
+  margin-left: auto;
 }

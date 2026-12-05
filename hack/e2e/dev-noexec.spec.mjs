@@ -17,69 +17,128 @@ test.afterAll(async () => page?.close());
 const OV_SHOTS = process.env.E2E_OVERVIEW_SHOTS ?? "/tmp/overview-shots";
 const ovBlock = (id) => page.locator(`[data-block="${id}"]`);
 
-test("the app opens on the cluster overview; Enter on a failing pod lands on it in its list", async () => {
-  test.setTimeout(150_000);
+test("the app opens on the overview's summary; a card, a tile or a chip opens its detail", async () => {
+  test.setTimeout(180_000);
   await page.goto(`${BASE}/`);
   await expect(page).toHaveURL(/\/ns\/_\/overview$/);
   await expect(title(page)).toContainText("Overview");
-  await expect(page.locator("#main-grid.ov-grid")).toBeFocused();
+  await expect(page.locator("#main-grid.ov-grid.ov-summary")).toBeFocused();
   for (const id of ["attention", "namespaces", "cluster", "events"]) await expect(ovBlock(id)).toBeVisible();
-  // The crash loop is listed (the report is read again every 10 s until it is).
+  // The summary: the tiles, and each card's chart with its numbers beside it; no long list.
+  await expect(page.locator(".ov-kpis [data-kpi=failing]")).toContainText(/Failing pods:?\s*[1-9]/, { timeout: 90_000 });
+  await expect(page.locator(".ov-kpis [data-kpi=failing]")).toHaveClass(/lv-crit/);
+  await expect(page.locator(".ov-kpis [data-kpi=nodes]")).toContainText(/Nodes ready:?\s*\d+\/\d+/);
+  await expect(page.locator(".ov-kpis [data-kpi=pods]")).toContainText(/Pods running:?\s*\d+\/\d+/);
+  await expect(ovBlock("cluster")).toContainText(/\d+\/\d+ ready/);
+  await expect(ovBlock("cluster")).toContainText("Version");
+  await expect(ovBlock("cluster").getByRole("img", { name: /^CPU: .* of .* cores/ })).toBeVisible();
+  await expect(ovBlock("cluster").getByRole("img", { name: /^Pods by phase, \d+ in all: Running \d+/ })).toBeVisible();
+  await expect(ovBlock("cluster").locator(".ov-badge").first()).toBeVisible();
+  await expect(ovBlock("events").getByRole("img", { name: /^Warnings per 5 minutes over the last hour/ })).toBeVisible();
+  await expect(ovBlock("events").getByRole("img", { name: /^Changes per 5 minutes over the last hour/ })).toBeVisible();
+  await expect(ovBlock("events")).toContainText(/\d+ Warning events? in \d+ reasons?, \d+ changed workloads?/);
+  // The cards fill the frame and no card's rows spill out of it.
+  for (const id of ["attention", "namespaces", "events"]) {
+    const spill = await ovBlock(id).evaluate((card) => {
+      const bottom = card.getBoundingClientRect().bottom;
+      return [...card.querySelectorAll(".ov-tr")].some((r) => r.getBoundingClientRect().bottom > bottom + 1);
+    });
+    expect(spill, `${id} rows spill`).toBe(false);
+  }
+  await expect(ovBlock("namespaces").locator(".ov-tr:not(.ov-th)").first().locator(".ov-minibar")).toHaveCount(2);
+  // It fits a laptop screen (1400 x 820 here): no scrolling.
+  expect(await page.evaluate(() => document.scrollingElement.scrollHeight <= innerHeight + 1)).toBe(true);
+  await page.screenshot({ path: `${OV_SHOTS}/overview-summary-dark-wide.png` });
+
+  // The "Failing pods" tile opens Needs attention with the failing pods only; Esc comes back, the card focused.
+  await page.locator(".ov-kpis [data-kpi=failing]").click();
+  await expect(page).toHaveURL(/\/ns\/_\/overview\/attention\?only=failing$/);
+  await expect(page.locator("#main-grid.ov-detail")).toBeVisible();
+  await expect(ovBlock("attention").locator('.ov-chip[data-reason="failing"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(ovBlock("attention").locator(".ov-title")).toContainText("</failing pods>");
+  for (const r of await ovBlock("attention").locator(".ov-tr:not(.ov-th)").allInnerTexts()) expect(r).toMatch(/\S+\/\S+/); // namespace/name (KIND is dropped when every row is a Pod)
+  // Back and Forward as for any view.
+  await page.goBack();
+  await expect(page).toHaveURL(/\/ns\/_\/overview$/);
+  await page.goForward();
+  await expect(page).toHaveURL(/\/ns\/_\/overview\/attention\?only=failing$/);
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(/\/ns\/_\/overview$/);
+  await expect(page.locator('.ov-card.ov-active[data-block="attention"]')).toBeVisible();
+
+  // A reason chip opens the detail with that reason; c moves to the next one.
+  const chip = ovBlock("attention").locator(".ov-chip[data-reason]:not([data-reason=failing])").first();
+  const reason = await chip.getAttribute("data-reason");
+  await chip.click();
+  await expect(page).toHaveURL(new RegExp(`/ns/_/overview/attention\\?only=${reason}$`));
+  for (const r of await ovBlock("attention").locator(".ov-tr:not(.ov-th)").allInnerTexts()) expect(r).toContain(reason);
+  await page.keyboard.press("c");
+  await expect(page).not.toHaveURL(new RegExp(`only=${reason}$`));
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(/\/ns\/_\/overview$/);
+
+  // Tab moves the focus between the cards, Enter opens the focused one: the full list.
+  await page.keyboard.press("Tab");
+  await expect(page.locator('.ov-card.ov-active[data-block="namespaces"]')).toBeVisible();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/ns\/_\/overview\/attention$/);
   const crashy = ovBlock("attention").locator(".ov-tr", { hasText: `${NS}/crashy` });
   await expect(crashy).toBeVisible({ timeout: 90_000 });
   await expect(crashy).toContainText(/CrashLoopBackOff|Restarts|Error/);
-  await expect(ovBlock("namespaces")).toContainText(NS);
-  await expect(ovBlock("cluster")).toContainText(/\d+\/\d+ ready/);
-  await expect(ovBlock("cluster")).toContainText("Version");
-  await page.screenshot({ path: `${OV_SHOTS}/overview-admin-dark-wide.png` });
+  await page.screenshot({ path: `${OV_SHOTS}/overview-detail-attention-dark-wide.png` });
   // The keys of the view are in the help.
   await page.keyboard.press("?");
   await expect(page.locator(".dialog-help")).toContainText("Next block");
   await page.keyboard.press("Escape");
-  // / filters the block with the cursor; Enter opens the pod in its list, filtered to it, the cursor on it.
+  // / filters the detail; Enter opens the pod in its list, filtered to it, the cursor on it.
   await filter(page, `${NS}/crashy`); // the namespace too: other runs on the cluster have a crashy of their own
   await expect(ovBlock("attention").locator(".ov-tr.sel")).toContainText(`${NS}/crashy`);
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods\\?filter=crashy$`));
   await expect(title(page)).toContainText(`Pods(${NS})`);
   await expect(row(page, "crashy")).toHaveAttribute("aria-selected", "true");
-  // Esc: back to the overview, the cursor where it was.
+  // Esc: back to the detail, the cursor where it was.
   await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
-  await expect(page).toHaveURL(/\/ns\/_\/overview$/);
+  await expect(page).toHaveURL(/\/ns\/_\/overview\/attention$/);
   await expect(ovBlock("attention").locator(".ov-tr.sel")).toContainText(`${NS}/crashy`);
   // d describes it.
   await page.keyboard.press("d");
   await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods/crashy/describe$`));
   await page.keyboard.press("Escape");
-  await expect(page).toHaveURL(/\/ns\/_\/overview$/);
-  // 2: the namespaces; Enter opens the pods of the one under the cursor.
+  await expect(page).toHaveURL(/\/ns\/_\/overview\/attention$/);
+  // 2 switches to the namespaces in full; Enter opens the pods of the one under the cursor.
   await page.keyboard.press("2");
+  await expect(page).toHaveURL(/\/ns\/_\/overview\/namespaces$/);
+  await expect(ovBlock("namespaces")).toContainText(NS);
   await filter(page, `^${NS}\\s`); // the filter matches the row's cells joined by spaces
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
   await loaded(page);
-  // :ov and a click on the cluster name go back to it.
+  // :ov and a click on the cluster name go back to the summary.
   await command(page, "ov");
   await expect(page).toHaveURL(/\/ns\/_\/overview$/);
   await command(page, "pods");
   await page.locator("header .hdr-cluster").click();
   await expect(page).toHaveURL(/\/ns\/_\/overview$/);
   await expect(page.locator("header .hdr-switch")).toBeVisible();
-  // Narrow: the blocks stack. A light theme too.
-  await expect(crashy).toBeVisible();
+  // Narrow: the cards stack. A light theme too.
   await page.setViewportSize({ width: 760, height: 1000 });
-  await page.screenshot({ path: `${OV_SHOTS}/overview-admin-dark-narrow.png`, fullPage: true });
+  await page.screenshot({ path: `${OV_SHOTS}/overview-summary-dark-narrow.png`, fullPage: true });
   const [a, n] = [await ovBlock("attention").boundingBox(), await ovBlock("namespaces").boundingBox()];
   expect(n.y).toBeGreaterThan(a.y + a.height - 1);
   await page.evaluate(() => localStorage.setItem("k9w.theme", "solarized-light"));
   await page.reload();
-  await expect(ovBlock("attention").locator(".ov-tr", { hasText: `${NS}/crashy` })).toBeVisible({ timeout: 30_000 });
-  await page.screenshot({ path: `${OV_SHOTS}/overview-admin-light-narrow.png`, fullPage: true });
+  await expect(ovBlock("cluster").getByRole("img", { name: /^Pods by phase/ })).toBeVisible({ timeout: 30_000 });
+  await page.screenshot({ path: `${OV_SHOTS}/overview-summary-light-narrow.png`, fullPage: true });
   await page.setViewportSize({ width: 1400, height: 820 });
-  await page.screenshot({ path: `${OV_SHOTS}/overview-admin-light-wide.png` });
+  await page.screenshot({ path: `${OV_SHOTS}/overview-summary-light-wide.png` });
+  await page.keyboard.press("3");
+  await expect(page).toHaveURL(/\/ns\/_\/overview\/cluster$/);
+  await page.screenshot({ path: `${OV_SHOTS}/overview-detail-cluster-light-wide.png` });
   await page.evaluate(() => localStorage.removeItem("k9w.theme"));
-  await page.reload();
+  await page.goto(`${BASE}/`);
   await expect(title(page)).toContainText("Overview");
 });
 

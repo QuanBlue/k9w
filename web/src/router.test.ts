@@ -66,6 +66,14 @@ describe("parseRoute / formatRoute", () => {
     expect(parseRoute(path)).toBeNull();
   });
 
+  it("keeps the preset of an overview detail, and only there", () => {
+    expect(parseRoute("/ns/_/overview/attention", "?only=CrashLoopBackOff")).toEqual({ ns: "_", resource: "overview", name: "attention", only: "CrashLoopBackOff" });
+    expect(formatRoute({ ns: "_", resource: "overview", name: "attention", only: "failing" })).toBe("/ns/_/overview/attention?only=failing");
+    expect(parseRoute("/ns/_/overview/attention", "?only=%3Cscript%3E")).toEqual({ ns: "_", resource: "overview", name: "attention" });
+    expect(parseRoute("/ns/default/pods/web", "?only=failing")).toEqual({ ns: "default", resource: "pods", name: "web" });
+    expect(formatRoute({ ns: "_", resource: "overview", only: "failing" })).toBe("/ns/_/overview");
+  });
+
   it("rejects a bad container", () => {
     expect(parseRoute("/ns/d/pods/p/logs", "?c=Bad_Name")).toBeNull();
   });

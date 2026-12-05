@@ -35,14 +35,15 @@ describe("admin routes", () => {
     expect(parseSection("Accounts")).toBe("users");
     expect(parseSection("x")).toBeNull();
     expect(stepSection("users", -1)).toBe("users");
-    expect(stepSection("users", 1)).toBe("audit");
+    expect(stepSection("users", 1)).toBe("clusters");
+    expect(stepSection("clusters", 1)).toBe("security");
     expect(stepSection("server", 1)).toBe("ai");
-    expect(stepSection("ai", 1)).toBe("clusters");
+    expect(stepSection("ai", 1)).toBe("backup");
     expect(parseSection("Clusters")).toBe("clusters");
     expect(parseSection("statistics")).toBe("stats");
-    expect(stepSection("clusters", 1)).toBe("stats");
-    expect(stepSection("stats", 1)).toBe("backup");
-    expect(stepSection("backup", 1)).toBe("backup");
+    expect(stepSection("backup", 1)).toBe("stats");
+    expect(stepSection("stats", 1)).toBe("audit");
+    expect(stepSection("audit", 1)).toBe("audit");
     expect(parseSection("backups")).toBe("backup");
   });
   it("has a crumb for the section", () => {

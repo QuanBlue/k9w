@@ -10,8 +10,13 @@ import { ACCESS_ROLES, CAPABILITIES, CLUSTER_ADMIN_INFO, COLUMNS, groupInfo, isB
 import { Modal } from "./Dialogs";
 import { Select } from "./Select";
 import { Hints } from "./MenuBox";
+import { GlossaryColumns } from "./GlossaryDialog";
+import { USER_COLUMNS } from "../glossary";
 
-const PAGES = ["This group", "Access roles", "Compare"] as const;
+const PAGES = ["This group", "Access roles", "Compare", "Columns"] as const;
+
+/** A short head of the Compare table: "super-admin" for "k9w:super-admin"; the full name is its tooltip. */
+export const shortHead = (g: string): string => g.replace(/^k9w[: ]/, "");
 
 /** One line per cluster: what the table gives the group itself. */
 export function groupRows(clusters: readonly AdminCluster[], group: string): { id: string; text: string }[] {
@@ -46,15 +51,16 @@ export function RoleInfoDialog(props: {
   onMount(() => first.focus());
 
   return (
-    <Modal title={`Roles: ${group()}`} onCancel={props.onClose} class="role-info" foot={<Hints items={[["1 2 3", "page"], ["tab", "next"], ["esc", "close"]]} />}>
+    <Modal title={`Roles: ${group()}`} onCancel={props.onClose} class="role-info" foot={<Hints items={[["1-4", "page"], ["tab", "next"], ["esc", "close"]]} />}>
       <div
         class="auth-form role-form"
         onKeyDown={(e) => {
-          const n = ["1", "2", "3"].indexOf(e.key);
+          const n = ["1", "2", "3", "4"].indexOf(e.key);
           if (n < 0 || e.ctrlKey || e.metaKey || e.altKey) return;
           e.preventDefault();
           e.stopPropagation();
           setPage(n);
+          (e.currentTarget as HTMLElement | undefined)?.querySelectorAll<HTMLElement>(".role-tabs button")[n]?.focus();
         }}
       >
         <div class="role-tabs" role="group" aria-label="Pages">
@@ -166,7 +172,13 @@ export function RoleInfoDialog(props: {
               <thead>
                 <tr>
                   <th>Capability</th>
-                  <For each={COLUMNS}>{(g) => <th>{g}</th>}</For>
+                  <For each={COLUMNS}>
+                    {(g) => (
+                      <th title={g} classList={{ "role-mine": g === group() }} aria-label={g}>
+                        {shortHead(g)}
+                      </th>
+                    )}
+                  </For>
                 </tr>
               </thead>
               <tbody>
@@ -174,12 +186,23 @@ export function RoleInfoDialog(props: {
                   {(c) => (
                     <tr>
                       <th>{c.label}</th>
-                      <For each={c.who}>{(yes) => <td aria-label={yes ? "yes" : "no"}>{yes ? "✓" : "×"}</td>}</For>
+                      <For each={c.who}>
+                        {(yes, i) => (
+                          <td aria-label={yes ? "yes" : "no"} classList={{ "role-yes": yes, "role-no": !yes, "role-mine": COLUMNS[i()] === group() }}>
+                            {yes ? "✓" : "×"}
+                          </td>
+                        )}
+                      </For>
                     </tr>
                   )}
                 </For>
               </tbody>
             </table>
+          </Show>
+
+          <Show when={page() === 3}>
+            <p class="gl-lead">What the columns of the Users table show, and what their values mean.</p>
+            <GlossaryColumns columns={USER_COLUMNS} />
           </Show>
         </div>
 

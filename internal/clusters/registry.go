@@ -168,6 +168,9 @@ type entry struct {
 
 	// shared is the mode and ceiling (ceiling.go); nil until the first reading.
 	shared atomic.Pointer[sharedState]
+	// modeErr says why the last reading of the mode failed (nil: it did not):
+	// the admin view shows it while the mode is not known.
+	modeErr atomic.Pointer[string]
 	// ceilMu: one reading of the ceiling at a time; ceilAt is when the last one
 	// was installed and refusedAt when a refused write last asked for one (Unix ns).
 	ceilMu    sync.Mutex
@@ -273,6 +276,9 @@ func New(primary *kube.Factory, st *Store, o Options) *Registry {
 	}
 	r := &Registry{opt: o, store: st, entries: map[string]*entry{}}
 	r.primary = (&entry{id: DefaultID, primary: true, factory: primary, status: StatusUnknown}).startLife()
+	if primary != nil {
+		primary.SetForbiddenNote(func() string { return r.staleNote(DefaultID) })
+	}
 	return r
 }
 
@@ -395,6 +401,8 @@ func (r *Registry) build(c Stored) (*kube.Factory, error) {
 		return nil, err
 	}
 	f.UseAllowlist(src)
+	id := c.ID
+	f.SetForbiddenNote(func() string { return r.staleNote(id) })
 	return f, nil
 }
 
@@ -410,6 +418,11 @@ func (r *Registry) lookup(clusterID string) *entry {
 // ErrNoAccess is returned for a cluster that exists but whose access table gives
 // the account nothing. The server answers 403.
 var ErrNoAccess = errors.New("clusters: no access to this cluster")
+
+// ErrChecking is returned for a stored cluster the account has access to whose
+// mode (impersonation or shared identity) is not known yet: the credentials are
+// being checked. The server answers 503.
+var ErrChecking = errors.New("clusters: checking this cluster's credentials, try again in a moment")
 
 // Resolved is a cluster as one account may use it.
 type Resolved struct {
@@ -427,9 +440,14 @@ type Resolved struct {
 // id carries the account (Username, Groups = the account's own groups, or
 // Member, once resolved) and the cluster (Cluster; "" or "default" is the
 // primary one). ErrUnknown: no such cluster (or the dev identity on a stored
-// one); ErrNoAccess: the table gives the account nothing there. The dev identity
+// one); ErrNoAccess: the table gives the account nothing there; ErrChecking:
+// the stored cluster's mode is not read yet (ReadModes). The dev identity
 // has the primary cluster and nothing is impersonated.
-func (r *Registry) Resolve(id kube.Identity) (Resolved, error) {
+func (r *Registry) Resolve(id kube.Identity) (Resolved, error) { return r.resolve(id, false) }
+
+// resolve is Resolve; listing lets a stored cluster whose mode is not known yet
+// through (Visible lists it: only requests to it answer ErrChecking).
+func (r *Registry) resolve(id kube.Identity, listing bool) (Resolved, error) {
 	e := r.lookup(id.Cluster)
 	if e == nil || e.home.Load() {
 		return Resolved{}, ErrUnknown
@@ -451,6 +469,14 @@ func (r *Registry) Resolve(id kube.Identity) (Resolved, error) {
 	g := Compute(r.appliedTable(e), id.Username, member, r.groupSource().Allowed())
 	if g.None() {
 		return Resolved{}, ErrNoAccess
+	}
+	if !listing && !e.primary && e.shared.Load() == nil {
+		// The mode is not known yet (just after a start, or new credentials the
+		// cluster did not answer for): impersonation may be refused by a
+		// credential that may not impersonate, and a shared identity is not
+		// known to be safe. Nothing is tried until it is read (fail closed).
+		// Only an account the table grants learns this; others get ErrNoAccess.
+		return Resolved{}, ErrChecking
 	}
 	out := id
 	out.Member = slices.Clone(member)
@@ -507,7 +533,7 @@ func (r *Registry) Visible(id kube.Identity) []Info {
 	for _, e := range append([]*entry{r.primary}, r.sorted()...) {
 		id := id
 		id.Cluster = e.id
-		if res, err := r.Resolve(id); err == nil {
+		if res, err := r.resolve(id, true); err == nil {
 			info := res.Info
 			info.Status, info.Version = r.info(e, true).Status, r.info(e, false).Version
 			out = append(out, info)
@@ -580,6 +606,9 @@ func (r *Registry) adminInfo(e *entry) AdminInfo {
 			a.AccessExceeds = exceeds(ss, a.Access)
 			a.RBACStale = false // nothing to apply: see the manifest's explanation
 		}
+	} else if why := e.modeErr.Load(); why != nil {
+		// Not known: the view says why the reading failed (Mode stays "").
+		a.Ceiling = &Ceiling{Error: *why, Namespaces: []NamespaceCeiling{}, Wide: "none"}
 	}
 	a.AuthKind = e.stored.Creds.AuthKind()
 	a.FromKubeconfig = e.stored.Creds.FromKubeconfig
@@ -652,6 +681,14 @@ func (r *Registry) Test(ctx context.Context, id string, spec Spec) (TestResult, 
 			res.Warnings = append(res.Warnings, "cannot tell whether the cluster would be served by impersonation or with a shared identity: "+err.Error())
 		}
 		res.withMode(st)
+	} else if res.refused != 0 && base != nil && *base == c {
+		// The stored credential was refused: the ceiling read with it before no
+		// longer holds (D2 of the authorization test).
+		e := r.lookup(id)
+		r.markRefused(e, res.refused)
+		if st := r.sharedOf(e); st.shared() {
+			res.withMode(st)
+		}
 	}
 	return res, nil
 }
@@ -759,7 +796,7 @@ func (r *Registry) Add(ctx context.Context, spec Spec, force bool) (AdminInfo, e
 	var mode *sharedState
 	if reached {
 		if m, merr := r.readMode(ctx, creds); merr == nil {
-			mode = m // else not known: served by impersonation until the monitor reads it
+			mode = m // else not known: ErrChecking until the monitor reads it
 		}
 	}
 	if err := checkCeiling(mode, nil, table); err != nil {
@@ -899,7 +936,7 @@ func (r *Registry) Update(ctx context.Context, id string, spec Spec, force bool)
 	}
 	e := newEntry(st, f)
 	// The old state (same credentials), so that installing the new one below tells
-	// whether rights changed. New credentials start unknown (impersonation).
+	// whether rights changed. New credentials start unknown (ErrChecking).
 	if !changed {
 		e.shared.Store(old.shared.Load())
 	}

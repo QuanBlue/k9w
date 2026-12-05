@@ -3,7 +3,7 @@ import type { AdminCluster } from "./api";
 import { rowState, stateCols } from "./table/status";
 import { ago, CLUSTER_COLS, clusterBody, clusterRows, emptyForm, errorDetail, errorText, latencyText, nodesText, pctText, formOf, formProblems, matchClusters, splitFieldError, statusClass, statusLabel, testSummary, labelProblem, lookClass } from "./clusters";
 
-const rowStateOf = (status: string) => rowState(stateCols(CLUSTER_COLS), ["id", "name", "server", "auth", "mode", status]);
+const rowStateOf = (status: string) => rowState(stateCols(CLUSTER_COLS), ["id", "name", "", "server", "auth", "mode", status]);
 
 const primary: AdminCluster = { id: "default", displayName: "kind-k9w", server: "https://127.0.0.1:6443", primary: true, status: "ok", version: "v1.34.0" };
 const prod: AdminCluster = {
@@ -30,15 +30,15 @@ describe("status label", () => {
 describe("cluster rows", () => {
   it("lists the primary cluster first, marked, with no groups or age", () => {
     const rows = clusterRows([primary, prod], Date.parse("2026-01-01T02:00:00Z"));
-    expect(rows[0]!.cells).toEqual(["default (primary)", "kind-k9w", "https://127.0.0.1:6443", "kubeconfig", "impersonation", "ok", "v1.34.0", "-", "-", "-", "-", "admins only", "ok", "-", "-"]);
-    expect(rows[1]!.cells).toEqual(["prod", "Production", "https://k8s.example.com:6443", "token", "-", "unreachable", "-", "-", "-", "-", "-", "3 entries (1 in namespaces)", "out of date", "2h", "-"]);
+    expect(rows[0]!.cells).toEqual(["default (primary)", "kind-k9w", "", "https://127.0.0.1:6443", "kubeconfig", "impersonation", "ok", "v1.34.0", "-", "-", "-", "-", "admins only", "ok", "-", "-"]);
+    expect(rows[1]!.cells).toEqual(["prod", "Production", "", "https://k8s.example.com:6443", "token", "-", "unreachable", "-", "-", "-", "-", "-", "3 entries (1 in namespaces)", "out of date", "2h", "-"]);
     expect(rows.map((r) => r.uid)).toEqual(["default", "prod"]);
   });
 
   it("says all for a cluster without groups, and colours the status", () => {
     const row = clusterRows([{ ...prod, access: [], rbacStale: false, fromKubeconfig: true, authKind: "clientCert" }])[0]!;
-    expect(row.cells.slice(3, 7)).toEqual(["kubeconfig (cert)", "-", "unreachable", "-"]);
-    expect(row.cells.slice(11, 13)).toEqual(["admins only", "ok"]);
+    expect(row.cells.slice(4, 8)).toEqual(["kubeconfig (cert)", "-", "unreachable", "-"]);
+    expect(row.cells.slice(12, 14)).toEqual(["admins only", "ok"]);
     expect([statusClass("ok"), statusClass("unreachable"), statusClass("unknown"), statusClass("x")]).toEqual(["cl-ok", "cl-bad", "cl-dim", undefined]);
   });
 
@@ -59,8 +59,8 @@ describe("monitoring columns", () => {
 
   it("fills NODES, CPU, MEM and LATENCY from the snapshot", () => {
     const cells = clusterRows([healthy])[0]!.cells;
-    expect(cells.slice(7, 11)).toEqual(["1/1", "12%", "41%", "35ms"]);
-    expect(CLUSTER_COLS.map((c) => c.name).slice(7, 11)).toEqual(["NODES", "CPU", "MEM", "LATENCY"]);
+    expect(cells.slice(8, 12)).toEqual(["1/1", "12%", "41%", "35ms"]);
+    expect(CLUSTER_COLS.map((c) => c.name).slice(8, 12)).toEqual(["NODES", "CPU", "MEM", "LATENCY"]);
     expect(CLUSTER_COLS[CLUSTER_COLS.length - 1]!.name).toBe("LAST ERROR");
   });
 
@@ -274,5 +274,14 @@ describe("the label and colour in the add / edit form", () => {
     ).toContain("certificate and key again");
     expect(testSummary({ ok: false, canImpersonate: false } as any)).toBe("failed: no answer");
     expect(ceilingText({ known: true, listed: true, wide: "unknown" as any, namespaces: [{ name: "a", max: "viewer" }], hidden: 0 })).toContain("viewer in a");
+  });
+});
+
+describe("the MARK column", () => {
+  it("shows the label, else the colour, next to the name", () => {
+    expect(CLUSTER_COLS.map((c) => c.name).slice(0, 4)).toEqual(["ID", "NAME", "MARK", "SERVER"]);
+    expect(clusterRows([{ ...prod, label: "PROD", color: "red" }])[0]!.cells[2]).toBe("PROD");
+    expect(clusterRows([{ ...prod, color: "blue" }])[0]!.cells[2]).toBe("blue");
+    expect(clusterRows([prod])[0]!.cells[2]).toBe("");
   });
 });

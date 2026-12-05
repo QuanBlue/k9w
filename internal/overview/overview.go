@@ -125,7 +125,36 @@ type Cluster struct {
 	// MetricsNote says why there is no usage ("metrics-server is not available").
 	MetricsNote string  `json:"metricsNote,omitempty"`
 	Health      *Health `json:"health,omitempty"`
+	// Allocatable is the sum over all the nodes read; Requests the requests of
+	// the pods scheduled on them (whole-cluster reports only: a namespace-scoped
+	// report would set a part against the whole). CPU in millicores, memory in bytes.
+	Allocatable *Resources `json:"allocatable,omitempty"`
+	Requests    *Resources `json:"requests,omitempty"`
 }
+
+// Resources is an amount of CPU (millicores) and memory (bytes).
+type Resources struct {
+	CPU int64 `json:"cpu"`
+	Mem int64 `json:"mem"`
+}
+
+// PodCounts counts the pods read by phase. A pod in a crash loop is counted in
+// CrashLoop only, so the parts add up to Total.
+type PodCounts struct {
+	Total     int `json:"total"`
+	Running   int `json:"running"`
+	Pending   int `json:"pending"`
+	Failed    int `json:"failed"`
+	Succeeded int `json:"succeeded"`
+	CrashLoop int `json:"crashLoop"`
+	Unknown   int `json:"unknown"`
+}
+
+// Buckets is how many TimelineStep slots the timelines of the last EventWindow have.
+const (
+	TimelineStep = 5 * time.Minute
+	Buckets      = int(EventWindow / TimelineStep)
+)
 
 // Object names an object.
 type Object struct {
@@ -168,6 +197,11 @@ type Report struct {
 	Cluster             *Cluster     `json:"cluster,omitempty"`
 	Events              []EventGroup `json:"events"`
 	Changes             []Change     `json:"changes"`
+	// Pods counts the pods read (in the identity's scope) by phase.
+	Pods PodCounts `json:"pods"`
+	// WarningTimeline is how many Warning events last happened in each
+	// TimelineStep of the last EventWindow, the oldest first (Buckets slots).
+	WarningTimeline []int `json:"warningTimeline"`
 	// Notes are what could not be read or was cut, in plain words.
 	Notes []string `json:"notes"`
 }
@@ -230,6 +264,7 @@ type collected struct {
 	nodeUseErr error
 	nodesErr   error
 	nsErr      error
+	podsRead   bool // every pod list was read (perhaps cut)
 	reads      []read
 }
 
@@ -400,6 +435,12 @@ func Compute(ctx context.Context, r Reader, o Options) *Report {
 		c.nsNames = scopes
 	}
 	wg.Wait()
+	c.podsRead = true
+	for _, rd := range c.reads {
+		if rd.what == "pods" && rd.err != nil {
+			c.podsRead = false
+		}
+	}
 
 	rep.Notes = append(rep.Notes, readNotes(c.reads, o.Namespaces != nil)...)
 	build(rep, c, now)
@@ -469,11 +510,17 @@ func build(rep *Report, c *collected, now time.Time) {
 		row(ns)
 	}
 	var items []Item
+	var req Resources
 	for _, p := range c.pods {
 		r := row(p.Metadata.Namespace)
 		if p.Status.Phase != "Succeeded" && p.Status.Phase != "Failed" {
 			r.Pods++
+			if p.Spec.NodeName != "" {
+				cpu, mem := p.requests()
+				req.CPU, req.Mem = req.CPU+cpu, req.Mem+mem
+			}
 		}
+		countPod(&rep.Pods, p)
 		if it := classifyPod(p, now); it != nil {
 			// Restarts long ago: worth a look, but the pod runs; it is not a failing pod. A
 			// restart in the last minutes is a crash loop caught while running.
@@ -541,6 +588,9 @@ func build(rep *Report, c *collected, now time.Time) {
 
 	if c.nodesErr == nil {
 		rep.Cluster = summariseNodes(c.nodes, c.nodeUse, c.nodeUseErr)
+		if !rep.Limited && c.podsRead && rep.Cluster.Allocatable != nil {
+			rep.Cluster.Requests = &req
+		}
 	} else if !isForbidden(c.nodesErr) {
 		rep.Notes = append(rep.Notes, "nodes could not be read")
 	}
@@ -548,6 +598,7 @@ func build(rep *Report, c *collected, now time.Time) {
 		rep.Notes = append(rep.Notes, "namespaces could not be read: only those with objects are listed")
 	}
 	rep.Events = groupEvents(c.events, now)
+	rep.WarningTimeline = warningTimeline(c.events, now)
 	rep.Changes = changes(c.workloads, now)
 }
 
@@ -556,6 +607,10 @@ func sortItems(items []Item) ([]Item, bool) {
 		a, b := items[i], items[j]
 		if (a.Severity == SevCrit) != (b.Severity == SevCrit) {
 			return a.Severity == SevCrit
+		}
+		// Restarts long ago are the least of the problems: after every other warning.
+		if (a.Reason == ReasonRestarts) != (b.Reason == ReasonRestarts) {
+			return b.Reason == ReasonRestarts
 		}
 		if !a.Since.Equal(b.Since) {
 			return a.Since.After(b.Since) // the newest problem first

@@ -23,10 +23,11 @@ when the two disagree.
 ## Install with Helm
 
 The chart's default image tag is its appVersion: `ghcr.io/quanblue/k9w:0.1.0`
-(linux/amd64 and arm64) for this release, so no tag needs to be set. To run the newest
-build instead, set `image.tag=edge`: `edge` follows the `master` branch. It moves, so pin
-it with `image.digest`, or set `image.pullPolicy=Always` to get the newest build when the
-pod restarts. Images are signed: [verify the image](security.md#verify-the-image).
+(linux/amd64 and arm64). This page describes `master`, and the chart in a checkout of
+`master` is ahead of that release, so set `image.tag=edge` with it: `edge` follows the
+`master` branch. It moves, so pin it with `image.digest`, or set `image.pullPolicy=Always`
+to get the newest build when the pod restarts. To run 0.1.0 instead, use the chart attached
+to that release and the docs at its tag. Images are signed: [verify the image](security.md#verify-the-image).
 
 Each GitHub release also has the packaged chart (`k9w-<version>.tgz`); `helm install`
 takes it in place of `deploy/helm/k9w`. From the release after 0.1.0 the package is signed:
@@ -34,6 +35,7 @@ takes it in place of `deploy/helm/k9w`. From the release after 0.1.0 the package
 
 ```sh
 helm install k9w deploy/helm/k9w -n k9w --create-namespace \
+  --set image.tag=edge \
   --set externalURL=https://k9w.example.com
 ```
 
@@ -41,6 +43,7 @@ With an Ingress (TLS is required; rendering fails without `ingress.tls.secretNam
 
 ```sh
 helm install k9w deploy/helm/k9w -n k9w --create-namespace \
+  --set image.tag=edge \
   --set externalURL=https://k9w.example.com \
   --set ingress.enabled=true --set ingress.className=<class> \
   --set ingress.tls.secretName=k9w-tls
@@ -80,8 +83,8 @@ patches:
 
 ## Install with Kustomize
 
-The base and the overlays name the image `ghcr.io/quanblue/k9w:0.1.0`. To run `edge`
-(the `master` branch) instead, add this to the `kustomization.yaml` of the overlay you
+The base and the overlays name the image `ghcr.io/quanblue/k9w:0.1.0`. In a checkout of
+`master` they are ahead of that release: to run them with `edge`, add this to the `kustomization.yaml` of the overlay you
 apply:
 
 ```yaml
@@ -155,7 +158,7 @@ second process in the pod. See [Memory](#memory).
 
 ## Admin console in a cluster
 
-Members of `k9w:super-admin` open it with `:admin`; a k9w cluster admin (a `cluster-admin` row in a cluster's access table) opens its Users, Audit log, Clusters and Statistics sections, limited to its clusters. In a cluster its **Users**, **AI**,
+Members of `k9w:super-admin` open it with `:admin`; a k9w cluster admin (a `cluster-admin` row in a cluster's access table) opens its Users, Clusters, Statistics and Audit log sections, limited to its clusters. In a cluster its **Users**, **AI**,
 **Clusters**, **Statistics** and **Backup** sections work: manage accounts, set up the
 assistant, add remote clusters (stored in the Secret `k9w-clusters`, with the credentials
 encrypted), read the usage charts, and export or restore the whole state ([Backup and restore](#backup-and-restore)).
@@ -186,7 +189,7 @@ encrypted), read the usage charts, and export or restore the whole state ([Backu
 
 ## Who may use a cluster: the access table
 
-Every cluster has an access table in the admin console (Admin > Clusters, `x` on the row): which user or group may use it, with which role (`viewer`, `editor`, `admin`, `cluster-admin`) and in which namespaces. An account that no entry names has no access: the cluster is hidden for it and its API answers `403`. k9w impersonates the groups the table gives, `k9w:viewer`, `k9w:editor` or `k9w:super-admin` for a role on all namespaces and `k9w:ns:<namespace>:<role>` for a role in a namespace, and the cluster's RBAC does the enforcing. `k9w:super-admin` is admin on all namespaces unless the table has a `k9w:super-admin` row of its own; a `cluster-admin` row makes its subject the k9w cluster admin of that cluster, who gives others only `viewer` and `editor` rows in listed namespaces and manages the accounts of that cluster ([the k9w cluster admin](security.md#k9w-cluster-admin), [who may give cluster rights](security.md#who-may-change-a-cluster-administrator)). A new row, and every viewer or editor row of the migration, has no namespace until you assign some (the console warns when you pick all namespaces). The same table can be shown and set from a shell: `kubectl -n <ns> exec deploy/<release>-k9w -- k9w cluster access default` (add `--set -` and the JSON on standard input to replace it; restart k9w afterwards). The model and its limits are in [security.md](security.md#authorisation-per-cluster-user-and-group); the contract is api.md G.5. A remote cluster whose credentials cannot impersonate is served with a shared identity, where k9w enforces the roles and caps them to what the credentials can do (api.md G.6).
+Every cluster has an access table in the admin console (Admin > Clusters, `x` on the row): which user or group may use it, with which role (`viewer`, `editor`, `admin`, `cluster-admin`) and in which namespaces. An account that no entry names has no access: the cluster is hidden for it and its API answers `403`. k9w impersonates the groups the table gives, `k9w:viewer`, `k9w:editor` or `k9w:admin` (for an admin row) for a role on all namespaces, `k9w:cluster-admin` for a k9w cluster admin, and `k9w:ns:<namespace>:<role>` for a role in a namespace, and the cluster's RBAC does the enforcing. `k9w:super-admin` is admin on all namespaces unless the table has a `k9w:super-admin` row of its own; a `cluster-admin` row makes its subject the k9w cluster admin of that cluster, who gives others only `viewer` and `editor` rows in listed namespaces and manages the accounts of that cluster ([the k9w cluster admin](security.md#k9w-cluster-admin), [who may give cluster rights](security.md#who-may-change-a-cluster-administrator)). A new row, and every viewer or editor row of the migration, has no namespace until you assign some (the console warns when you pick all namespaces). The same table can be shown and set from a shell: `kubectl -n <ns> exec deploy/<release>-k9w -- k9w cluster access default` (add `--set -` and the JSON on standard input to replace it; restart k9w afterwards). The model and its limits are in [security.md](security.md#authorisation-per-cluster-user-and-group); the contract is api.md G.5. A remote cluster whose credentials cannot impersonate is served with a shared identity, where k9w enforces the roles and caps them to what the credentials can do (api.md G.6).
 
 In a cluster, the primary cluster is the one k9w runs in, and what k9w may impersonate and what the groups may do there is the chart's RBAC:
 
@@ -1331,7 +1334,7 @@ backups are kept, the age public keys, the last run and the warning of a failed 
 now (a two-factor verification may be asked), `j` `k` move along the backups in the bucket and `r` reads
 them again. `Enter` on one asks for its age secret key, shows the preview (nothing is written), asks for
 the typed namespace and a new verification (made after the preview) and restores, then signs everyone out, as with a file. The key is not stored by the
-server. When the feature is off, the panel says how to turn it on. See [keybindings](keybindings.md#backup-backup-section-8).
+server. When the feature is off, the panel says how to turn it on. See [keybindings](keybindings.md#backup-backup-section-6).
 
 Memory: a backup is built in memory before the upload (a few MiB for most installations; at
 most the size of the `k9w-*` Secrets). The default 192Mi limit has room for it.

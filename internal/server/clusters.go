@@ -32,6 +32,12 @@ type scope struct {
 var errNoClusterAccess = &AuthError{Status: http.StatusForbidden, Code: "cluster_forbidden", Message: "you have no access to this cluster"}
 var errUnknownCluster = &AuthError{Status: http.StatusNotFound, Code: "unknown_cluster", Message: "unknown cluster"}
 
+// errClusterChecking answers, for an account the table grants, a stored cluster
+// whose credentials are still being checked (its mode, impersonation or shared
+// identity, is not known yet: just after a start, or when it did not answer).
+// Nothing is sent to it meanwhile (fail closed); the client tries again.
+var errClusterChecking = &AuthError{Status: http.StatusServiceUnavailable, Code: "cluster_checking", Message: "checking this cluster's credentials, try again in a moment"}
+
 // resolve turns the account of id into its identity on the cluster id names:
 // the groups that are impersonated come from the access table of that cluster
 // alone (see clusters.Registry.Resolve), so every client, watch and cache keyed
@@ -42,16 +48,25 @@ func (s *Server) resolve(id kube.Identity) (clusters.Resolved, error) {
 	switch {
 	case errors.Is(err, clusters.ErrNoAccess) && id.Cluster == "":
 		return res, errNoClusterAccess
+	case errors.Is(err, clusters.ErrChecking):
+		return res, errClusterChecking
 	case err != nil:
 		return res, errUnknownCluster
 	}
 	return res, nil
 }
 
-var errConflictingCluster = errors.New("the cluster is named twice, differently")
+// errConflictingCluster answers a request that names its cluster more than once
+// (two ?cluster= values, two headers, or a value and a header that differ): the
+// handlers, the audit and any proxy in front could each read a different one.
+var errConflictingCluster = &AuthError{Status: http.StatusBadRequest, Code: "bad_request", Message: "the cluster is named twice, differently"}
 
 // clusterSelector reads the cluster a request names.
 func clusterSelector(r *http.Request) (string, error) {
+	qs, hs := r.URL.Query()["cluster"], r.Header.Values(ClusterHeader)
+	if len(qs) > 1 || len(hs) > 1 {
+		return "", errConflictingCluster
+	}
 	q, h := r.URL.Query().Get("cluster"), r.Header.Get(ClusterHeader)
 	if q != "" && h != "" && q != h {
 		return "", errConflictingCluster
@@ -88,6 +103,9 @@ func (s *Server) scopedFor(w http.ResponseWriter, r *http.Request, id kube.Ident
 		return r, id, true
 	}
 	if err != nil {
+		if err == errClusterChecking {
+			w.Header().Set("Retry-After", "5")
+		}
 		writeAuthError(w, err)
 		return r, id, false
 	}
@@ -114,7 +132,10 @@ func (s *Server) identifyScoped(r *http.Request) (kube.Identity, error) {
 	if err != nil {
 		return id, err
 	}
-	sel, _ := clusterSelector(r)
+	sel, err := clusterSelector(r)
+	if err != nil {
+		return kube.Identity{}, err
+	}
 	if sel == clusters.DefaultID {
 		sel = ""
 	}

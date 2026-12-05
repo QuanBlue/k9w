@@ -50,6 +50,9 @@ type TestResult struct {
 	// without trusting them: they tell whether the cluster is the one k9w runs
 	// in (home.go).
 	ServerCerts []*x509.Certificate `json:"-"`
+	// refused is 401 or 403 when the API server refused the credential (0
+	// otherwise): a stored cluster then drops its ceiling (markRefused).
+	refused int
 }
 
 const testTimeout = 10 * time.Second
@@ -87,6 +90,7 @@ func testCredentials(ctx context.Context, c Credentials, userAgent string, np *N
 	v, err := cs.Discovery().ServerVersion()
 	if err != nil {
 		res.Error = "cannot read /version: " + errorClass(err)
+		res.refused = refusedCode(err)
 		return res
 	}
 	res.OK, res.Version = true, v.GitVersion

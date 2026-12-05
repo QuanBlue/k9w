@@ -422,7 +422,7 @@ type identityKey struct{}
 func (s *Server) rememberIdentity(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id, err := s.identifyScoped(r)
-		if errors.Is(err, errNoClusterAccess) || errors.Is(err, errUnknownCluster) {
+		if errors.Is(err, errNoClusterAccess) || errors.Is(err, errUnknownCluster) || errors.Is(err, errConflictingCluster) || errors.Is(err, errClusterChecking) {
 			writeAuthError(w, err)
 			return
 		}

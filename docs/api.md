@@ -33,7 +33,7 @@ Kubernetes errors are passed through with their HTTP status (403 stays 403).
 | GET | `/api/diag` | quick cluster diagnostic for the header (Appendix H); `?ns=<namespace>` scopes pods and events |
 | GET | `/api/object/{group}/{version}/{resource}/{ns}/{name}` | full object as YAML (`?format=yaml`) or JSON |
 | GET | `/api/describe/...` | describe-style text (object + related events) |
-| GET | `/api/xray/{group}/{version}/{resource}/{ns}[/{name}]` | related-objects tree of one object, or of every object of the resource in `ns` (`_all`: all namespaces). Resources: pods, services, deployments, statefulsets, daemonsets, replicasets, jobs, cronjobs (else `400`). `{"nodes":[{kind, group?, version?, resource?, ns?, name, status?, children?}], "truncated"?}`; referenced ConfigMaps, Secrets, claims and accounts are names from the pod spec and are not read; a related list the user may not read is a node of kind `Note`; protected namespaces are refused in the path and left out of `_all` |
+| GET | `/api/xray/{group}/{version}/{resource}/{ns}[/{name}]` | related-objects tree of one object, or of every object of the resource in `ns` (`_all`: all namespaces; for a user whose roles are limited to namespaces, those namespaces, each read on its own, as the lists do). Resources: pods, services, deployments, statefulsets, daemonsets, replicasets, jobs, cronjobs (else `400`). `{"nodes":[{kind, group?, version?, resource?, ns?, name, status?, children?}], "truncated"?}`; referenced ConfigMaps, Secrets, claims and accounts are names from the pod spec and are not read; a related list the user may not read is a node of kind `Note`; protected namespaces are refused in the path and left out of `_all` |
 | PUT | `/api/object/...` | replace the object with the edited YAML (field manager `k9w`) |
 | DELETE | `/api/object/...` | delete; body `{gracePeriodSeconds?, force?}` |
 | POST | `/api/scale/...` | `{replicas}` |
@@ -366,7 +366,7 @@ the name (`user_add`, `user_groups`, `user_disable`, `user_enable`, `user_passwd
 
 **Cluster administrators (`403 cluster_admin_required`).** A caller who is not in `k9w:super-admin` cannot create, change (groups, disable, enable), delete, reset, sign out or unlock an account that has, or would get, rights it could not give itself (for a k9w cluster admin: anything but viewer or editor rows of a user on its clusters' listed namespaces), nor change such an account through `POST /api/admin/groups/{name}/members` (one refused name refuses the whole call). What counts: [security.md](security.md#who-may-change-a-cluster-administrator). For such a caller `GET /api/admin/users` marks those accounts `locked: true`; `lockedGroups` is empty. The audit line has outcome `denied`, detail `reason=cluster_admin_required`.
 
-The same answer, from a k9w cluster admin, for: `POST /api/admin/clusters`; `PUT /api/admin/clusters/{id}` of a cluster it does not administer, with a kubeconfig, server, credential or TLS field, or whose table adds, changes or removes anything but a `viewer` or `editor` row of an existing user in listed namespaces (never `kube-system` or a protected namespace); `DELETE /api/admin/clusters/{id}`; the groups routes; `PUT /api/admin/settings` that names `kubeconfig` or `context` (any value, `null` included) or changes `groups`; and `POST /api/admin/settings/confirm` of a pending change of `kubeconfig` or `context`.
+The same answer, from a k9w cluster admin, for: `POST /api/admin/clusters`; `PUT /api/admin/clusters/{id}` of a cluster it does not administer, with a kubeconfig, server, credential or TLS field, or whose table adds, changes or removes anything but a `viewer` or `editor` row of an existing user in listed namespaces (never `kube-system` or a protected namespace); a new or changed row of such a table that names an administrator (a super-admin or a k9w cluster admin of any cluster) answers `403 access_names_administrator` instead; `DELETE /api/admin/clusters/{id}`; the groups routes; `PUT /api/admin/settings` that names `kubeconfig` or `context` (any value, `null` included) or changes `groups`; and `POST /api/admin/settings/confirm` of a pending change of `kubeconfig` or `context`.
 
 **Accounts that gain rights.** `PATCH /api/admin/users/{name}`, `POST /api/admin/groups/{name}/members`, `POST /api/admin/clusters` and `PUT /api/admin/clusters/{id}` end the sessions of an account the change gives a new cluster, more than a viewer's rights on a cluster, the cluster admin role or a right only a super-admin gives, or takes out of the reach of a cluster admin who could manage it, and drop its pending enrollment link or temporary password. For each account that had not finished enrolling, or had one of those pending, the answer carries `promoted: [{username, url, expiresAt}]` with a new one-time link (the only copy; `{username, hidden: true}` when the caller may not manage the account afterwards: a super-admin resets it); `{username, failed: true}` means that could not be done and the password has to be reset. The field is left out when it is empty.
 
@@ -1559,7 +1559,9 @@ Any signed-in user (in dev mode too, where only the primary cluster exists).
 The clusters the user may see: those whose access table (G.5) lists the user or one of its groups,
 the primary one included (members of `k9w:super-admin` see all). A user the table does not list does not see
 the cluster at all, and its API and websocket answer `404 unknown_cluster`, as for a cluster that does
-not exist (the primary cluster answers `403 cluster_forbidden`). `role` is the user's
+not exist (the primary cluster answers `403 cluster_forbidden`). A stored cluster whose mode (impersonation or
+shared identity) is not known yet, just after a start or while it does not answer, gives a user it grants
+`503 cluster_checking` with `Retry-After: 5` on its API and websocket upgrade; nothing is sent to it. `role` is the user's
 highest role there, `all` says whether a role covers every namespace and `namespaces` lists those of the
 namespace-scoped roles. `server` is returned to admins only; for everyone else it is empty.
 
@@ -2170,10 +2172,14 @@ chosen as for every cluster API (G.1). It is read with the **caller's own identi
   "cluster": {"version":"v1.31.0","nodes":3,"ready":3,"cordoned":1,
               "cpu":{"used":1500,"alloc":12000},"mem":{"used":4294967296,"alloc":25769803776},
               "metricsNote":"",              // why CPU and memory are absent (no metrics-server, no access)
-              "health":{"severity":"warn","sections":{"nodes":"info","pods":"warn","api":"ok","events":"warn"},"failingPods":2}},
+              "health":{"severity":"warn","sections":{"nodes":"info","pods":"warn","api":"ok","events":"warn"},"failingPods":2},
+              "allocatable":{"cpu":12000,"mem":25769803776},  // over all the nodes read
+              "requests":{"cpu":4200,"mem":8589934592}},      // whole-cluster reports only
   "events": [{"reason":"BackOff","count":3,"occurrences":40,"newest":"2026-12-04T11:59:00Z",
               "object":{"kind":"Pod","namespace":"shop","name":"web-1"},"message":"Back-off restarting failed container"}],
   "changes": [{"kind":"Deployment","namespace":"shop","name":"web","what":"scaled to 3","by":"kubectl","at":"2026-12-04T11:50:00Z"}],
+  "pods": {"total":40,"running":35,"pending":1,"failed":1,"succeeded":2,"crashLoop":1,"unknown":0},
+  "warningTimeline": [0,0,1,0,0,2,0,0,0,1,3,4],  // Warning events per 5 min, the oldest first
   "notes": ["you may not list jobs in shop: not counted"]
 }
 ```
@@ -2182,7 +2188,8 @@ chosen as for every cluster API (G.1). It is read with the **caller's own identi
   `ImagePullBackOff`/`ErrImagePull` and `CreateContainerConfigError` (`crit`); `OOMKilled` as the
   last state within 1 h (`crit`); `Pending` for more than 1 min, with the scheduler's reason
   (`warn`); 5 restarts or more with the last one within 24 h (`warn`). Deployments, StatefulSets and
-  DaemonSets with fewer ready than desired (`warn`; none ready: `crit`). Nodes NotReady (`crit`) or
+  DaemonSets with fewer ready than desired (`warn`; none ready: `crit`). Sorted `crit` first, then
+  the other warnings, then `Restarts`, each the newest first. Nodes NotReady (`crit`) or
   cordoned (`warn`). PVCs `Pending` for more than 1 min (not those of a `WaitForFirstConsumer`
   class waiting for a pod). Jobs with the `Failed` condition. Pods being deleted and completed
   pods are skipped.
@@ -2190,9 +2197,15 @@ chosen as for every cluster API (G.1). It is read with the **caller's own identi
   failing first. `cpu` (millicores) and `mem` (bytes) only with metrics-server.
 - **Cluster**: absent when the caller may not list the nodes. `health` is the diagnostic of
   Appendix H in short (from its shared cache); a section the caller may not read says `no_access`.
+  `allocatable` sums the nodes' allocatable; `requests` sums the requests of the pods scheduled on a
+  node and not finished (per pod the containers' sum, or its largest init container if more). It is
+  left out for a namespace-limited report and when the pods could not be listed.
+- **Pods** (`pods`): the pods read, in the caller's scope, by phase; a pod with a container in
+  `CrashLoopBackOff` is counted in `crashLoop` only, so the parts add up to `total`.
 - **Events and changes**: Warning events of the last hour grouped by reason; changes of the last
   hour from the objects' `managedFields` (the scale subresource or a `spec` change; status updates
-  are not changes).
+  are not changes). `warningTimeline` counts the same Warning events (once each, at the last time
+  they happened) per 5 minutes over the hour, 12 slots, the oldest first.
 - **Partial results.** A list that is refused, fails or times out (5 s per read) leaves its part
   out and adds a line to `notes`; a list cut by the caps adds one too. The answer is still `200`.
 - **Namespace-limited accounts** (no role on all namespaces, not dev mode): the report is read

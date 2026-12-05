@@ -490,8 +490,22 @@ func (c *conn) cleanup() {
 		st.cancel()
 	}
 	c.wg.Wait()
-	_ = c.ws.Close(websocket.StatusNormalClosure, "")
+	// Close waits up to 5 s for the client's close frame; a client that is not
+	// reading (a stuck tab, a test) would hold a shutdown's drain that long.
+	closed := make(chan struct{})
+	go func() {
+		_ = c.ws.Close(websocket.StatusNormalClosure, "")
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-time.After(closeWait):
+		_ = c.ws.CloseNow()
+	}
 }
+
+// closeWait bounds how long a closing connection waits for the client's answer.
+const closeWait = time.Second
 
 func (c *conn) writer(ctx context.Context) {
 	for {

@@ -91,7 +91,7 @@ describe("the ceiling", () => {
 
   it("says shared identity in the table and the test", () => {
     const cells = clusterRows([cluster])[0]!.cells;
-    expect(cells[4]).toBe("shared identity");
+    expect(cells[5]).toBe("shared identity");
     expect(cells).toContain("n/a"); // no RBAC manifest to apply
     expect(cells.some((c) => String(c).includes("2 above the kubeconfig"))).toBe(true);
     expect(modeText({ primary: true })).toBe("impersonation");

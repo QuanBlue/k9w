@@ -45,7 +45,7 @@
   --sep: #44475a;
   --on: #50fa7b;
   --off: #7f90c4; /* #6272a4, lifted for AA */
-  --scrim: rgba(0, 0, 0, 0.6);
+  --scrim: rgba(0, 0, 0, 0.78);
   --input-bg: #21222c;
   --input-border: #6272a4;
   --btn-fg: #282a36;
@@ -113,7 +113,7 @@
   --sep: #3b4252;
   --on: #a3be8c;
   --off: #919cb3; /* #4c566a, lifted for AA */
-  --scrim: rgba(0, 0, 0, 0.55);
+  --scrim: rgba(0, 0, 0, 0.73);
   --input-bg: #3b4252;
   --input-border: #4c566a;
   --btn-fg: #2e3440;
@@ -181,7 +181,7 @@
   --sep: #3c3836;
   --on: #b8bb26;
   --off: #a89984;
-  --scrim: rgba(0, 0, 0, 0.55);
+  --scrim: rgba(0, 0, 0, 0.73);
   --input-bg: #1d2021;
   --input-border: #665c54;
   --btn-fg: #282828;
@@ -249,7 +249,7 @@
   --sep: #073642;
   --on: #859900;
   --off: #7b9299; /* #586e75, lifted for AA */
-  --scrim: rgba(0, 0, 0, 0.55);
+  --scrim: rgba(0, 0, 0, 0.73);
   --input-bg: #073642;
   --input-border: #586e75;
   --btn-fg: #002b36;
@@ -317,7 +317,7 @@
   --sep: #eee8d5;
   --on: #677900; /* #859900, lifted for AA */
   --off: #657373; /* #93a1a1, lifted for AA */
-  --scrim: rgba(0, 43, 54, 0.3);
+  --scrim: rgba(0, 43, 54, 0.45);
   --input-bg: #fdf6e3;
   --input-border: #93a1a1;
   --btn-fg: #fdf6e3;
@@ -385,7 +385,7 @@
   --sep: #313244;
   --on: #a6e3a1;
   --off: #80859e; /* #7f849c, lifted for AA */
-  --scrim: rgba(17, 17, 27, 0.6);
+  --scrim: rgba(17, 17, 27, 0.78);
   --input-bg: #181825;
   --input-border: #585b70;
   --btn-fg: #1e1e2e;
@@ -453,7 +453,7 @@
   --sep: #ccd0da;
   --on: #187f00; /* #40a02b, lifted for AA */
   --off: #696c82; /* #6c6f85, lifted for AA */
-  --scrim: rgba(76, 79, 105, 0.3);
+  --scrim: rgba(76, 79, 105, 0.45);
   --input-bg: #e6e9ef;
   --input-border: #9ca0b0;
   --btn-fg: #eff1f5;
@@ -521,7 +521,7 @@
   --sep: #3e4451;
   --on: #98c379;
   --off: #8c93a1; /* #5c6370, lifted for AA */
-  --scrim: rgba(0, 0, 0, 0.55);
+  --scrim: rgba(0, 0, 0, 0.73);
   --input-bg: #21252b;
   --input-border: #4b5263;
   --btn-fg: #282c34;
@@ -589,7 +589,7 @@
   --sep: #292e42;
   --on: #9ece6a;
   --off: #7a81aa; /* #737aa2, lifted for AA */
-  --scrim: rgba(0, 0, 0, 0.55);
+  --scrim: rgba(0, 0, 0, 0.73);
   --input-bg: #16161e;
   --input-border: #3b4261;
   --btn-fg: #1a1b26;
@@ -657,7 +657,7 @@
   --sep: #d0d7de;
   --on: #1a7f37;
   --off: #59636e;
-  --scrim: rgba(31, 35, 40, 0.35);
+  --scrim: rgba(31, 35, 40, 0.5);
   --input-bg: #f6f8fa;
   --input-border: #8c959f;
   --btn-fg: #ffffff;
@@ -726,7 +726,7 @@
   --sep: #ebdbb2;
   --on: #757004; /* #79740e, lifted for AA */
   --off: #786b60; /* #7c6f64, lifted for AA */
-  --scrim: rgba(60, 56, 54, 0.3);
+  --scrim: rgba(60, 56, 54, 0.45);
   --input-bg: #f9f5d7;
   --input-border: #a89984;
   --btn-fg: #fbf1c7;
@@ -794,7 +794,7 @@
   --sep: #3a3d4b;
   --on: #bad761;
   --off: #a8adb3; /* #888d94, lifted for AA */
-  --scrim: rgba(0, 0, 0, 0.55);
+  --scrim: rgba(0, 0, 0, 0.73);
   --input-bg: #1e1f2b;
   --input-border: #535763;
   --btn-fg: #282a3a;
@@ -862,7 +862,7 @@
   --sep: #403e41;
   --on: #a9dc76;
   --off: #939193; /* #727072, lifted for AA */
-  --scrim: rgba(0, 0, 0, 0.55);
+  --scrim: rgba(0, 0, 0, 0.73);
   --input-bg: #221f22;
   --input-border: #5b595c;
   --btn-fg: #2d2a2e;
@@ -930,7 +930,7 @@
   --sep: #3a4449;
   --on: #a2e57b;
   --off: #8d999b; /* #6b7678, lifted for AA */
-  --scrim: rgba(0, 0, 0, 0.55);
+  --scrim: rgba(0, 0, 0, 0.73);
   --input-bg: #1d2528;
   --input-border: #545f62;
   --btn-fg: #273136;
@@ -998,7 +998,7 @@
   --sep: #403838;
   --on: #adda78;
   --off: #958b8c; /* #72696a, lifted for AA */
-  --scrim: rgba(0, 0, 0, 0.55);
+  --scrim: rgba(0, 0, 0, 0.73);
   --input-bg: #211c1c;
   --input-border: #5b5353;
   --btn-fg: #2c2525;
@@ -1066,7 +1066,7 @@
   --sep: #363537;
   --on: #7bd88f;
   --off: #8a888d; /* #69676c, lifted for AA */
-  --scrim: rgba(0, 0, 0, 0.55);
+  --scrim: rgba(0, 0, 0, 0.73);
   --input-bg: #191919;
   --input-border: #525053;
   --btn-fg: #222222;
@@ -1134,7 +1134,7 @@
   --sep: #414559;
   --on: #a6d189;
   --off: #949cb9; /* #838ba7, lifted for AA */
-  --scrim: rgba(0, 0, 0, 0.55);
+  --scrim: rgba(0, 0, 0, 0.73);
   --input-bg: #292c3c;
   --input-border: #51576d;
   --btn-fg: #303446;
@@ -1202,7 +1202,7 @@
   --sep: #363a4f;
   --on: #a6da95;
   --off: #878ea9; /* #8087a2, lifted for AA */
-  --scrim: rgba(0, 0, 0, 0.55);
+  --scrim: rgba(0, 0, 0, 0.73);
   --input-bg: #1e2030;
   --input-border: #494d64;
   --btn-fg: #24273a;
@@ -1270,7 +1270,7 @@
   --sep: #26233a;
   --on: #4789a5; /* #31748f, lifted for AA */
   --off: #827e9b; /* #6e6a86, lifted for AA */
-  --scrim: rgba(0, 0, 0, 0.55);
+  --scrim: rgba(0, 0, 0, 0.73);
   --input-bg: #1f1d2e;
   --input-border: #403d52;
   --btn-fg: #191724;
@@ -1338,7 +1338,7 @@
   --sep: #393552;
   --on: #4293b4; /* #3e8fb0, lifted for AA */
   --off: #8b87a4; /* #6e6a86, lifted for AA */
-  --scrim: rgba(0, 0, 0, 0.55);
+  --scrim: rgba(0, 0, 0, 0.73);
   --input-bg: #2a273f;
   --input-border: #44415a;
   --btn-fg: #232136;
@@ -1406,7 +1406,7 @@
   --sep: #3d484d;
   --on: #a7c080;
   --off: #929f96; /* #859289, lifted for AA */
-  --scrim: rgba(0, 0, 0, 0.55);
+  --scrim: rgba(0, 0, 0, 0.73);
   --input-bg: #232a2e;
   --input-border: #475258;
   --btn-fg: #2d353b;
@@ -1474,7 +1474,7 @@
   --sep: #2a2a37;
   --on: #98bb6c;
   --off: #88877f; /* #727169, lifted for AA */
-  --scrim: rgba(0, 0, 0, 0.55);
+  --scrim: rgba(0, 0, 0, 0.73);
   --input-bg: #16161d;
   --input-border: #54546d;
   --btn-fg: #1f1f28;
@@ -1542,7 +1542,7 @@
   --sep: #1b2230;
   --on: #aad94c;
   --off: #757b86; /* #565b66, lifted for AA */
-  --scrim: rgba(0, 0, 0, 0.55);
+  --scrim: rgba(0, 0, 0, 0.73);
   --input-bg: #070a0f;
   --input-border: #273747;
   --btn-fg: #0b0e14;
@@ -1610,7 +1610,7 @@
   --sep: #2a3040;
   --on: #d5ff80;
   --off: #808b9d; /* #707a8c, lifted for AA */
-  --scrim: rgba(0, 0, 0, 0.55);
+  --scrim: rgba(0, 0, 0, 0.73);
   --input-bg: #1a1f29;
   --input-border: #33415e;
   --btn-fg: #1f2430;
@@ -1678,7 +1678,7 @@
   --sep: #0b2942;
   --on: #addb67;
   --off: #6d8282; /* #637777, lifted for AA */
-  --scrim: rgba(0, 0, 0, 0.55);
+  --scrim: rgba(0, 0, 0, 0.73);
   --input-bg: #010e1a;
   --input-border: #1d3b53;
   --btn-fg: #011627;
@@ -1746,7 +1746,7 @@
   --sep: #32374d;
   --on: #c3e88d;
   --off: #8b92bb; /* #676e95, lifted for AA */
-  --scrim: rgba(0, 0, 0, 0.55);
+  --scrim: rgba(0, 0, 0, 0.73);
   --input-bg: #202331;
   --input-border: #444267;
   --btn-fg: #292d3e;
@@ -1814,7 +1814,7 @@
   --sep: #292e42;
   --on: #9ece6a;
   --off: #838eba; /* #565f89, lifted for AA */
-  --scrim: rgba(0, 0, 0, 0.55);
+  --scrim: rgba(0, 0, 0, 0.73);
   --input-bg: #1f2335;
   --input-border: #364a82;
   --btn-fg: #24283b;
@@ -1882,7 +1882,7 @@
   --sep: #1f2630;
   --on: #7ee787;
   --off: #8b949e;
-  --scrim: rgba(0, 0, 0, 0.55);
+  --scrim: rgba(0, 0, 0, 0.73);
   --input-bg: #010409;
   --input-border: #30363d;
   --btn-fg: #0d1117;
@@ -1950,7 +1950,7 @@
   --sep: #2e303e;
   --on: #29d398;
   --off: #8083a8; /* #6c6f93, lifted for AA */
-  --scrim: rgba(0, 0, 0, 0.55);
+  --scrim: rgba(0, 0, 0, 0.73);
   --input-bg: #16161c;
   --input-border: #3d3f52;
   --btn-fg: #1c1e26;
@@ -2018,7 +2018,7 @@
   --sep: #262626;
   --on: #42be65;
   --off: #7f7f7f; /* #6f6f6f, lifted for AA */
-  --scrim: rgba(0, 0, 0, 0.55);
+  --scrim: rgba(0, 0, 0, 0.73);
   --input-bg: #0f0f0f;
   --input-border: #393939;
   --btn-fg: #161616;
@@ -2086,7 +2086,7 @@
   --sep: #1e2132;
   --on: #b4be82;
   --off: #7b8099; /* #6b7089, lifted for AA */
-  --scrim: rgba(0, 0, 0, 0.55);
+  --scrim: rgba(0, 0, 0, 0.73);
   --input-bg: #0f1117;
   --input-border: #272c42;
   --btn-fg: #161821;
@@ -2154,7 +2154,7 @@
   --sep: #0d3a58;
   --on: #3ad900;
   --off: #2d9eff; /* #0088ff, lifted for AA */
-  --scrim: rgba(0, 0, 0, 0.55);
+  --scrim: rgba(0, 0, 0, 0.73);
   --input-bg: #15232d;
   --input-border: #1f4662;
   --btn-fg: #193549;
@@ -2222,7 +2222,7 @@
   --sep: #dfdad9;
   --on: #286983;
   --off: #736e7f; /* #9893a5, lifted for AA */
-  --scrim: rgba(44, 41, 61, 0.35);
+  --scrim: rgba(44, 41, 61, 0.5);
   --input-bg: #f2e9e1;
   --input-border: #cecacd;
   --btn-fg: #faf4ed;
@@ -2290,7 +2290,7 @@
   --sep: #e6e2cc;
   --on: #677900; /* #8da101, lifted for AA */
   --off: #697467; /* #939f91, lifted for AA */
-  --scrim: rgba(46, 53, 57, 0.35);
+  --scrim: rgba(46, 53, 57, 0.5);
   --input-bg: #f4f0d9;
   --input-border: #e0dcc7;
   --btn-fg: #fdf6e3;
@@ -2358,7 +2358,7 @@
   --sep: #e7e8e9;
   --on: #578000; /* #86b300, lifted for AA */
   --off: #6e757d; /* #8a9199, lifted for AA */
-  --scrim: rgba(46, 49, 51, 0.35);
+  --scrim: rgba(46, 49, 51, 0.5);
   --input-bg: #f3f4f5;
   --input-border: #d3d5d8;
   --btn-fg: #fcfcfc;
@@ -2426,7 +2426,7 @@
   --sep: #e5e5e6;
   --on: #318332; /* #50a14f, lifted for AA */
   --off: #727379; /* #a0a1a7, lifted for AA */
-  --scrim: rgba(28, 29, 33, 0.35);
+  --scrim: rgba(28, 29, 33, 0.5);
   --input-bg: #f0f0f0;
   --input-border: #d3d3d4;
   --btn-fg: #fafafa;
@@ -2494,7 +2494,7 @@
   --sep: #c4c8da;
   --on: #516d32; /* #587539, lifted for AA */
   --off: #5c638a; /* #848cb5, lifted for AA */
-  --scrim: rgba(28, 48, 96, 0.35);
+  --scrim: rgba(28, 48, 96, 0.5);
   --input-bg: #ebecf1; /* #d0d5e3, lightened for AA */
   --input-border: #b7c1e3;
   --btn-fg: #e1e2e7;
@@ -2562,7 +2562,7 @@
   --sep: #e6dfdd;
   --on: #00814f; /* #269d69, lifted for AA */
   --off: #756f70; /* #a59fa0, lifted for AA */
-  --scrim: rgba(21, 18, 21, 0.35);
+  --scrim: rgba(21, 18, 21, 0.5);
   --input-bg: #eee7e5;
   --input-border: #cfc7c5;
   --btn-fg: #faf4f2;
@@ -2630,7 +2630,7 @@
   --sep: #d0d0d0;
   --on: #007e00; /* #008700, lifted for AA */
   --off: #6c6c6c; /* #878787, lifted for AA */
-  --scrim: rgba(34, 34, 34, 0.35);
+  --scrim: rgba(34, 34, 34, 0.5);
   --input-bg: #e4e4e4;
   --input-border: #bcbcbc;
   --btn-fg: #eeeeee;
@@ -2698,7 +2698,7 @@
   --sep: #dbdbdb;
   --on: #398119; /* #448c27, lifted for AA */
   --off: #717171; /* #777777, lifted for AA */
-  --scrim: rgba(0, 0, 0, 0.35);
+  --scrim: rgba(0, 0, 0, 0.5);
   --input-bg: #ededed;
   --input-border: #bfdbfe;
   --btn-fg: #f7f7f7;
@@ -2766,7 +2766,7 @@
   --sep: #dcd5ac;
   --on: #597238; /* #6f894e, lifted for AA */
   --off: #6b6a61; /* #8a8980, lifted for AA */
-  --scrim: rgba(42, 42, 50, 0.35);
+  --scrim: rgba(42, 42, 50, 0.5);
   --input-bg: #e5ddb0;
   --input-border: #c9cbd1;
   --btn-fg: #f2ecbc;

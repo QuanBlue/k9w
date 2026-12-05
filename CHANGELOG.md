@@ -7,6 +7,131 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Fixed: the overview layout
+
+- The summary fills the frame: its cards share the full height, each list shows as many rows as fit,
+  and "+N more" appears only when rows are really cut. The warnings chart grows with its card.
+- A card you may not read leaves no hole: with three cards, Needs attention takes the left at full
+  height and the other two stack on the right; two cards sit side by side.
+- A column that is n/a on every row (CPU and memory without metrics) is hidden, with one dim note;
+  KIND gets the width of its longest value, or is dropped (and named in the header) when every row
+  is of one kind.
+- The look follows the rest of the app: thin frames with centred titles like the other panes,
+  tiles and chips as plain text with a coloured number, and orange or red only where something
+  needs a look.
+
+### Fixed: small web details
+
+- `:ctx` picker: wider, with a MODE column, so names and marks are no longer cut.
+- Marked rows (space) look like k9s: the text in the mark colour on a faint tint, no frame.
+- Every modal dims the page behind it more, in every theme.
+- Roles dialog: one fixed height for every page, the open page highlighted, readable tables.
+- Opening the admin console on a dev-mode server says why it is not there (no sign-in, no accounts) and how to start a server that has it.
+- Clusters `ⓘ Columns (i)`: pages (Overview, Connection, Capacity, Access, Terms) with number keys and one fixed height. Each column has one short line, then its values as chips in the table's colours with what they mean and what to do. `i` with the mouse over a column opens that column's page. `/` filters across the pages.
+- Users roles dialog, Columns page: the same layout, with STATUS values split into user rows and group rows. The stray comma before "sign-in wait" is gone. The guide shows both glossaries the same way.
+- Roles dialog tables in the k9s table style: no cell borders or coloured columns, a bold head over a thin rule, ✓ green and × dim. The viewed group's column is tinted and the open tab is a calmer colour.
+- The row edit modal (Users, Clusters) is a k9s menu: `<e> Edit connection` rows with a cursor bar (j/k, arrows, Tab, mouse), Enter or the key runs, and delete comes last in red. The facts read like the header (`Name:`), coloured as the table colours them.
+
+### Changed: the cluster overview reads at a glance
+
+- **Summary first.** The overview opens on a summary that fits one screen: the tiles and four
+  cards, each with its chart and the rows that fit. Opening a card (a click, `Enter` on the focused card, or `1`-`4`)
+  shows its full list at its own address, `/ns/_/overview/<block>`; a tile or a chip opens it
+  already filtered (`?only=failing`, `?only=<reason>`). `Esc`, Back and Forward work as for any
+  view, and `Esc` returns to the summary with the card still focused.
+- **A strip of tiles** above the cards: nodes ready, pods running, failing pods, Warning events in
+  the last hour, CPU and memory with a small gauge. A tile is coloured only when it needs a look;
+  a click opens the detail that says more ("Failing pods": Needs attention, failing pods only).
+- **Needs attention** counts its rows by reason in chips above the list (click, or `c` to cycle);
+  the worst reasons come first and restarts last, and a restart over an hour old is faded.
+- **Namespaces**: CPU and memory have inline bars scaled to the largest namespace, the number
+  beside; sorted by failing pods, then pods; namespaces without pods are dim.
+- **Cluster & nodes**: CPU and memory as gauges of used against allocatable with a tick at the
+  requests, a bar of the pods by phase, and the health as badges.
+- **Warning events & changes**: columns per 5 minutes over the last hour above the lists.
+- `GET /api/overview` adds `pods` (by phase), `warningTimeline` (12 slots of 5 minutes) and
+  `cluster.allocatable` and `cluster.requests` (whole-cluster reports only), from the lists it
+  already reads. `Restarts` rows now sort after every other warning, so the cap cuts them first.
+
+### Changed: the admin console's Users and Clusters
+
+- **One `edit` button per row.** In Admin > Users a user row had up to eight small buttons, and
+  in Admin > Clusters a row had five. Each row now has one `edit` button. It opens an "Edit user"
+  or "Edit cluster" modal with a short header (groups, 2FA and status; or name, server, mode,
+  status, RBAC and mark) and every action of the row as a button with its key. A button, or its
+  key pressed in the modal, runs what the table key runs: the same step-up, confirmations and
+  errors. The modal dims the page and closes on Esc or a click outside, and Tab moves between its
+  buttons. Group rows keep their buttons. The table keys are unchanged.
+- **The groups tree is drawn as a tree.** Members show `├─`, and the last member of each group
+  shows `└─`, as in XRay. Before, every member showed `└`. The glyph is still left out of the text
+  that the filter and sort read.
+- **Admin sections are reordered.** The order is now 1 Users, 2 Clusters, 3 Security, 4 Server,
+  5 AI, 6 Backup, 7 Statistics, 8 Audit log: access first, then settings, then monitoring. A k9w
+  cluster admin sees Users, Clusters, Statistics, Audit log. `/admin` still opens Users.
+- **The cluster mark shows in more places.** The label and colour set with `m` now also show on
+  the overview's cluster block and in a new MARK column of Admin > Clusters. Before, they showed
+  only in the header, the picker and `:about`.
+- **The Clusters notices are short.** There is one line per issue, and it starts with the cluster
+  ids, for example `⚠ lab · RBAC manifest out of date — y view · apply with kubectl · mark
+  applied`. A click on an id moves the cursor to that row.
+- **`ⓘ Columns (i)` in Admin > Clusters.** It opens a glossary of every column and its values,
+  and of the terms (primary cluster, access table, RBAC manifest, ceiling, Save anyway). The
+  guide shows the same text. The Users role dialog (`i`) has a new Columns page.
+
+### Fixed: follow-ups of the multi-cluster authorization test
+
+- **A shared-identity cluster was refused for a while after every restart.** Its mode is kept in
+  memory only, so until the monitor's first round it was served by impersonation, which its
+  kubeconfig may not do (`403 … cannot impersonate resource "users"`). k9w now reads the mode of
+  every remote cluster before it listens, in parallel, at most about 5 seconds each. A cluster
+  still not known answers `503 cluster_checking` ("checking this cluster's credentials, try again
+  in a moment") to the users it grants, on the API and the WebSocket, and sends nothing; the
+  monitor reads it again every round. The mode is still not written to disk.
+- **A refused credential left the old ceiling on show.** When a connection test of the stored
+  credential, or the monitor's check, is refused by the API server with 401 or 403, a
+  shared-identity cluster's ceiling is now marked unknown at once (nobody has access, as before)
+  and Admin > Clusters says the credential was refused, instead of the ceiling read before.
+- **`k9w user add` without `--password` could hang** when stdin was open but not a terminal (an
+  ssh session, a CI step, a supervisor): it read stdin to its end to refuse a piped password. It
+  now reads it only when it is a regular file, or a pipe or socket with data within 200 ms; a
+  terminal or a character device such as `/dev/null` is not read.
+- **A k9w cluster admin could add a row naming an administrator** (a viewer row for a super-admin,
+  say). It gave nothing new, but the users list already hides administrators from cluster admins.
+  A new or changed row that names a super-admin or a k9w cluster admin of any cluster is now
+  refused with `403 access_names_administrator`, shown in the access dialog. Such rows a
+  super-admin saved stay when a cluster admin saves the table with them unchanged.
+- **The xray of all namespaces was refused for a user limited to namespaces** (`403`, a list across
+  all namespaces its roles do not give), while the lists fan out per namespace. It now reads each
+  of the user's namespaces the same way and shows nothing of the others.
+- **A refusal caused by an out-of-date RBAC manifest now says so.** After a row changes on an
+  impersonation cluster, its new role group is not bound until an administrator applies the
+  manifest (k9w still does not apply it). While k9w knows the manifest is out of date, a `403` from
+  the API server on that cluster keeps its status and adds "this cluster's RBAC manifest is out of
+  date … a k9w administrator must apply it" to the message, on the REST API and the WebSocket.
+
+### Fixed: `k9w cluster` and the install name
+
+- **`k9w cluster add` and `test` asked about the wrong user.** The CLI always tested whether a
+  credential may impersonate `k9w:install:local`, whatever the server's `--install-name`
+  (`K9W_INSTALL_NAME`, or k9w's namespace in a pod), so a credential pinned to the real install
+  user was reported as unable to impersonate (shared identity). It now reads `K9W_INSTALL_NAME`,
+  then the pod's namespace, as the server does.
+- **`k9w cluster rbac <id>`** prints the RBAC manifest of a cluster's access table from a shell, as
+  Admin > Clusters > `y` does.
+- **`k9w cluster access --set` saved rows above a shared-identity ceiling.** The CLI did not read
+  the cluster's mode before saving, so it stored rows the web refuses (`access_above_ceiling`);
+  the server still capped them. It now reads the mode and ceiling first and refuses them too.
+- **A cluster named twice in one request is refused.** `?cluster=a&cluster=b` (or two
+  `X-K9w-Cluster` headers) answered for the first value; it now answers 400 `bad_request`, as a
+  query and a header that differ already did. The WebSocket upgrade ignored that conflict and
+  opened on the primary cluster; it now refuses it the same way.
+- **Editors could not open a shell on a cluster bound by k9w's manifest.** `k9w-edit` (the
+  manifest of Admin > Clusters > `y`, the groups API and the Helm chart) left out the `get` on
+  `pods/exec`, `pods/attach`, `pods/portforward` and `pods/proxy` that the built-in `edit` grants
+  in the rule it shares with Secrets. A shell is a WebSocket upgrade, a GET, so Kubernetes refused
+  it (`cannot get resource "pods/exec"`). The role now has that `get`, still with no Secrets.
+  Apply the manifest (or upgrade the chart) again.
+
 ### Added: shared identity for kubeconfigs that cannot impersonate
 
 - **A remote cluster whose credentials may not impersonate now works.** k9w tells it apart
@@ -121,6 +246,7 @@ change flags, chart values or the API.
 - The console's add and edit forms of a cluster have the label and colour, and both now show
   wherever the cluster is named: the header, the `:ctx` picker (whose filter finds a label) and
   `:about`.
+
 ### Changed: the cluster name in the header opens the overview
 
 - A click on the cluster name in the header opens the cluster overview; the cluster picker is the

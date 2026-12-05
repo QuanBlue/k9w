@@ -2,6 +2,7 @@
 // one line of the guide: a title, a paragraph, a step or a table row.
 
 import { inline, placeOf, type Block, type Section } from "./content";
+import { glossaryText } from "../glossary";
 
 /** Folds a text for comparison, one character for one, so that positions stay the same. */
 export function fold(s: string): string {
@@ -50,6 +51,7 @@ function blockUnits(b: Block): [string, string][] {
   if ("warn" in b) return [["", b.warn]];
   if ("steps" in b) return b.steps.map((t, i) => [`:${i}`, t]);
   if ("list" in b) return b.list.map((t, i) => [`:${i}`, t]);
+  if ("glossary" in b) return b.glossary.map((c, i) => [`:${i}`, glossaryText(c)]);
   return ("keys" in b ? b.keys : b.table).map(([k, d], i) => [`:${i}`, `${k} ${d}`]);
 }
 

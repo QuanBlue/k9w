@@ -3,7 +3,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
-import { atList, ADMIN_SECTIONS, api, BASE, choose, command, expectOptions, COOKIE, editUserRecord, exerciseSplitter, expectClean, expectTabKeepsSection, filter, headers, kubectl, loaded, names, nextTotp, NS, PREFIX, row, rows, selectRow, shot, title, trackCsp, waitTerm, watch, xshot } from "./lib.mjs";
+import { atList, ADMIN_SECTIONS, api, BASE, choose, command, expectOptions, COOKIE, editUserRecord, exerciseSplitter, expectClean, expectTabKeepsSection, filter, headers, kubectl, loaded, names, nextTotp, NS, overviewShots, PREFIX, row, rows, selectRow, shot, title, themeShots, trackCsp, uiShot, waitTerm, watch, xshot } from "./lib.mjs";
 import { applyNavFixtures, NAV, NAV_SECRET } from "./nav-fixtures.mjs";
 
 test.describe.configure({ mode: "serial" });
@@ -442,6 +442,8 @@ test("admin: :users adds a user with an enrollment link, edits, enables, deletes
 
   // Delete it: the name must be typed.
   await totpLogin(admin, "Overview"); // signed in at /, so on the overview
+  // The overview of a super-admin on the primary, for the record (E2E_OVERVIEW_SHOTS_V2).
+  await overviewShots(page, "admin", { themes: ["k9s", "k9w-light", "one-dark"], detail: "attention" });
   await command(page, "users");
   await loaded(page, 3);
   // fresh is under two groups: the filter leaves two rows, either one is the user.
@@ -541,7 +543,7 @@ test("admin: a k9w cluster admin creates an editor of one namespace on its clust
     await command(page, "guide");
     const guide = page.locator(".dialog-guide");
     await guide.locator(".guide-toc-item", { hasText: "Admin console" }).click();
-    await expect(guide.locator(".guide-toc-child")).toHaveText([/Users/, /Audit log/, /Clusters/, /Statistics/]);
+    await expect(guide.locator(".guide-toc-child")).toHaveText([/Users/, /Clusters/, /Statistics/, /Audit log/]);
     await expect(guide.locator(".guide-hidden")).toContainText("(k9w cluster admin)");
     await expect(guide.locator(".guide-body")).not.toContainText("k9w:app-admin");
     await page.emulateMedia({ colorScheme: "dark" });
@@ -550,7 +552,7 @@ test("admin: a k9w cluster admin creates an editor of one namespace on its clust
     await page.keyboard.press("Escape");
     await expect(guide).toHaveCount(0);
     await page.goto(`${BASE}/ns/_/admin/backup`);
-    await expect(page.locator(".banner.err")).toContainText("a k9w cluster admin has Users, Audit log, Clusters and Statistics");
+    await expect(page.locator(".banner.err")).toContainText("a k9w cluster admin has Users, Clusters, Statistics and Audit log");
 
     // The server refuses the rest, whatever the page offers.
     for (const [method, path, body, code] of [
@@ -855,7 +857,7 @@ test("admin console: :admin opens the sidebar, 2/3/4/5 switch sections, Tab move
   await loaded(page, 2);
 
   for (const [key, id, text] of [
-    ["2", "audit", "Audit"],
+    ["2", "clusters", "Clusters"],
     ["3", "security", "Security"],
     ["4", "server", "Server"],
   ]) {
@@ -969,6 +971,23 @@ test("admin console: the users table fits its pane, has no fold button, and a so
   };
 
   await fits("loaded");
+  // Drawn as a tree: ├─ on every member but the last of its group, └─ on the last; the glyph is not in the text.
+  const glyphs = await grid.evaluate((g) =>
+    [...g.querySelectorAll(".tbody [role=row]")].map((r) => {
+      const c = r.querySelector("[role=gridcell]");
+      return { group: /^[▾▸]/.test(c.textContent), glyph: getComputedStyle(c, "::before").content.replace(/"/g, ""), text: c.textContent };
+    }),
+  );
+  let members = 0;
+  glyphs.forEach((r, i) => {
+    if (r.group) return;
+    members++;
+    const lastOfGroup = i === glyphs.length - 1 || glyphs[i + 1].group;
+    expect(r.glyph, `${r.text}: ${lastOfGroup ? "last" : "middle"} member`).toBe(lastOfGroup ? "└─ " : "├─ ");
+    expect(r.text).not.toMatch(/[├└]/);
+  });
+  expect(members).toBeGreaterThan(1);
+  await uiShot(page, "users-tree");
   // The buttons of a group row: add member and delete, no fold or unfold; they stay clear of the STATUS cell.
   await grid.locator(".tbody [role=row]", { hasText: "k9w:viewer (" }).click();
   await expect(page.locator(".tr.sel .adm-row-acts")).toBeVisible();
@@ -980,7 +999,7 @@ test("admin console: the users table fits its pane, has no fold button, and a so
     return { actsLeft: acts.left, statusRight: status.right };
   });
   expect(clear.actsLeft).toBeGreaterThanOrEqual(clear.statusRight - 1);
-  // The user rows have the most buttons: they fit too.
+  // A user row has one button, edit: it fits too.
   await grid.locator(".tbody [role=row]", { hasText: viewer.name }).first().click();
   await fits("a user row selected");
   await expect(page.locator(".tr.sel .adm-row-acts")).toBeVisible();
@@ -1626,18 +1645,90 @@ test("admin: the Users and Audit keys (no toolbar): New user, New group, Add mem
   await expect(grp(group)).toHaveCount(0);
   expect(() => kubectl("get", "rolebinding", bindingName, "-n", NS)).toThrow();
 
-  // Delete the user with its row button: Cancel keeps it, the typed name deletes it.
+  // A user row has one button, edit: it opens Edit user with the facts and every action and its key.
   await row(page, user).first().click();
-  await btn(row(page, user).first(), "delete").click();
+  const userRow = row(page, user).first();
+  await expect(userRow.locator(".adm-row-acts button")).toHaveCount(1);
+  const editModal = page.locator(".dialog-edit");
+  await btn(userRow, "edit").click();
+  await expect(editModal).toContainText(`Edit user ${user}`);
+  await expect(editModal.locator(".edit-head")).toContainText("k9w:viewer");
+  await expect(editModal.locator(".edit-head")).toContainText("not set up");
+  await expect(editModal.locator(".edit-head")).toContainText("Link pending");
+  // In the tree: remove from its group; no clear sign-in waits (it has none); disable (it is enabled).
+  // A k9s menu: one row per action, the key in angle brackets, the dangerous ones last.
+  expect((await editModal.locator(".edit-act[data-action]").allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim())).toEqual([
+    "<e> Edit groups",
+    "<p> Reset password",
+    "<t> Reset 2FA",
+    "<x> Sign out",
+    "<s> Disable",
+    "<-> Remove from k9w:viewer",
+    "<ctrl-d> Delete",
+  ]);
+  await expect(editModal.locator(".edit-act.danger")).toHaveCount(2);
+  // The menu has the focus and the cursor is on the first row; j and Tab move it, k moves back.
+  await expect(editModal.locator(".edit-menu")).toBeFocused();
+  await expect(editModal.locator(".edit-act.sel")).toHaveAttribute("data-action", "e");
+  await page.keyboard.press("j");
+  await expect(editModal.locator(".edit-act.sel")).toHaveAttribute("data-action", "p");
+  await page.keyboard.press("Tab");
+  await expect(editModal.locator(".edit-act.sel")).toHaveAttribute("data-action", "t");
+  await page.keyboard.press("k");
+  await page.keyboard.press("k");
+  await uiShot(page, "users-edit-modal");
+  await themeShots(page, "users-edit-modal");
+  // Esc closes it; so does a click outside.
+  await page.keyboard.press("Escape");
+  await expect(editModal).toHaveCount(0);
+  await btn(userRow, "edit").click();
+  await expect(editModal).toBeVisible();
+  await page.mouse.click(5, 5);
+  await expect(editModal).toHaveCount(0);
+  // A key inside the modal runs the table's action: x asks to end the sessions.
+  await btn(userRow, "edit").click();
+  await page.keyboard.press("x");
+  await expect(editModal).toHaveCount(0);
+  await expect(dialog()).toContainText("End sessions");
+  await dialog().getByRole("button", { name: "<Cancel>" }).click();
+  await expect(dialog()).toHaveCount(0);
+
+  // Delete the user from its edit modal: Cancel keeps it, the typed name deletes it.
+  await btn(userRow, "edit").click();
+  await editModal.locator('.edit-act[data-action="^d"]').click();
   await expect(dialog()).toContainText("Delete user");
   await dialog().getByRole("button", { name: "<Cancel>" }).click();
   await expect(row(page, user)).toHaveCount(1);
-  await btn(row(page, user).first(), "delete").click();
+  await btn(row(page, user).first(), "edit").click();
+  await page.keyboard.press("Control+d");
+  await expect(dialog()).toContainText("Delete user");
   await page.fill("#confirm-name", user);
   await dialog().getByRole("button", { name: "<Delete>" }).click();
   await stepUpIfAsked(flash());
   await expect(flash()).toContainText(`user ${user} deleted`);
   await expect(row(page, user)).toHaveCount(0);
+
+  // The roles dialog: k9s-style tables; Compare marks the viewed group's column; Columns lists each column's values.
+  await page.getByRole("button", { name: "ⓘ Roles (i)" }).click();
+  const roles = dialog();
+  await expect(roles).toContainText("Roles: ");
+  await choose(roles.getByRole("combobox", { name: "Group" }), "k9w:viewer");
+  await expect(roles).toContainText("Roles: k9w:viewer");
+  await roles.locator(".role-tabs button").first().focus();
+  await page.keyboard.press("2");
+  await expect(roles.locator(".role-tabs button", { hasText: "Access roles" })).toHaveAttribute("aria-pressed", "true");
+  await themeShots(page, "roles-access-roles");
+  await page.keyboard.press("3");
+  await expect(roles.locator(".role-compare thead th.role-mine")).toHaveCount(1);
+  await expect(roles.locator(".role-compare td.role-yes").first()).toHaveText("✓");
+  await themeShots(page, "roles-compare");
+  await page.keyboard.press("4");
+  const status = roles.locator('.gl-col[aria-label="STATUS"]');
+  await expect(status.locator(".gl-sub")).toHaveText(["User rows:", "Group rows:"]);
+  await expect(status.locator(".gl-chip", { hasText: "sign-in wait" })).toHaveText("sign-in wait");
+  await themeShots(page, "users-glossary-columns");
+  await page.keyboard.press("Escape");
+  await expect(dialog()).toHaveCount(0);
 
   // Audit: Enter opens the details of the selected event, x clears a filter.
   await command(page, "audit");
@@ -1705,11 +1796,63 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
   await expect(dialog()).toHaveCount(0);
   const primaryRow = rows(page).first();
   await primaryRow.click();
-  await expect(primaryRow.getByRole("button", { name: "test", exact: true })).toBeVisible();
-  await expect(primaryRow.getByRole("button", { name: "edit", exact: true })).toBeVisible();
-  await expect(primaryRow.getByRole("button", { name: "delete", exact: true })).toHaveCount(0);
-  // Edit on the primary opens its connection: the kubeconfig path k9w runs with (nothing is saved here).
+  // One button on the row, edit: the modal holds the actions (the primary one has no delete).
+  await expect(primaryRow.locator(".adm-row-acts button")).toHaveCount(1);
   await primaryRow.getByRole("button", { name: "edit", exact: true }).click();
+  const clEdit = page.locator(".dialog-edit");
+  await expect(clEdit).toContainText("Edit cluster default");
+  for (const fact of ["Name", "Server", "Mode", "Status", "RBAC", "Mark"]) await expect(clEdit.locator(".edit-head dt", { hasText: fact })).toHaveCount(1);
+  await expect(clEdit.locator(".edit-head")).toContainText("impersonation");
+  await expect(clEdit.locator(".edit-head .cl-ok")).toHaveText("ok");
+  expect((await clEdit.locator(".edit-act[data-action]").allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim())).toEqual(["<e> Edit connection", "<x> Access", "<m> Mark", "<t> Test"]);
+  await themeShots(page, "clusters-edit-modal");
+  await page.keyboard.press("Escape");
+  await expect(clEdit).toHaveCount(0);
+  // The glossary: pages with number keys, one fixed height; the bar button opens the overview.
+  await page.getByRole("button", { name: "ⓘ Columns (i)" }).click();
+  await expect(dialog()).toContainText("Clusters: columns and terms");
+  const tab = (name) => dialog().locator(".role-tabs button", { hasText: name });
+  const body = dialog().locator(".gl-body");
+  await expect(tab("Overview")).toHaveAttribute("aria-pressed", "true");
+  const height = (await body.boundingBox()).height;
+  const pages = [
+    ["1", "Overview", []],
+    ["2", "Connection", ["MODE", "STATUS", "LATENCY", "LAST ERROR", "AUTH", "SERVER"]],
+    ["3", "Capacity", ["VERSION", "NODES", "CPU, MEM"]],
+    ["4", "Access", ["ACCESS", "RBAC", "MARK", "ID", "NAME", "UPDATED"]],
+    ["5", "Terms", []],
+  ];
+  for (const [key, name, cols] of pages) {
+    await page.keyboard.press(key);
+    await expect(tab(name)).toHaveAttribute("aria-pressed", "true");
+    if (cols.length) expect(await body.locator(".gl-name").allInnerTexts()).toEqual(cols);
+    expect((await body.boundingBox()).height).toBe(height);
+    await themeShots(page, `clusters-glossary-${key}-${name.toLowerCase()}`);
+  }
+  await expect(body.locator(".gl-terms dt", { hasText: "Save anyway" })).toBeVisible();
+  // The values are chips in the table's colours: RBAC out of date is a warning.
+  await page.keyboard.press("4");
+  await expect(body.locator('.gl-col[aria-label="RBAC"] .gl-chip.gl-warn')).toHaveText("out of date");
+  // / filters across the pages; Esc drops the filter, then closes.
+  await page.keyboard.press("/");
+  await page.keyboard.type("kubectl");
+  await expect(body.locator(".gl-name")).toHaveText(["RBAC"]);
+  await page.keyboard.press("Escape");
+  await expect(dialog()).toHaveCount(1);
+  await expect(tab("Access")).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Escape");
+  await expect(dialog()).toHaveCount(0);
+  // The key i with the mouse over a column opens that column's page; a click outside closes it.
+  await page.locator('[role="columnheader"]', { hasText: /^LATENCY/ }).hover();
+  await page.keyboard.press("i");
+  await expect(dialog()).toContainText("Clusters: columns and terms");
+  await expect(tab("Connection")).toHaveAttribute("aria-pressed", "true");
+  await page.mouse.click(5, 5);
+  await expect(dialog()).toHaveCount(0);
+  // Edit connection, from the modal, opens the primary's connection: the kubeconfig path k9w runs with (nothing is saved here).
+  await primaryRow.getByRole("button", { name: "edit", exact: true }).click();
+  await clEdit.locator('.edit-act[data-action="e"]').click();
+  await expect(clEdit).toHaveCount(0);
   await expect(dialog()).toContainText("Edit cluster default");
   expect((await page.locator("#pc-kubeconfig").inputValue()).length).toBeGreaterThan(0);
   await expect(page.locator("#pc-context")).toBeVisible();
@@ -1920,8 +2063,14 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
   await expect(page).toHaveURL(`${BASE}/ns/_/overview`);
   await expect(picker).toHaveCount(0);
   await expect(page.locator("dl.info")).not.toContainText("Same kind");
-  // The keyboard: j/k and /, Enter.
-  await command(page, "ctx");
+  // The keyboard: j/k and /, Enter. The switch reloads the view, and a ":" pressed while it does is
+  // lost: press it again until the prompt opens.
+  await expect(async () => {
+    await page.keyboard.press(":");
+    await expect(page.locator(".prompt input")).toBeFocused({ timeout: 2_000 });
+  }).toPass({ timeout: 20_000 });
+  await page.keyboard.type("ctx");
+  await page.keyboard.press("Enter");
   await expect(picker).toBeVisible();
   await page.keyboard.press("/");
   await page.keyboard.type("same");
@@ -1932,7 +2081,13 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
   await expect(title(page)).toContainText("Overview"); // the switch reloads the view: a key pressed meanwhile is lost
   await command(page, "ctx default");
   await expect(page).toHaveURL(`${BASE}/ns/_/overview`);
-  await command(page, "ctx nope");
+  // The switch reloads the view again: retry the ":" as above.
+  await expect(async () => {
+    await page.keyboard.press(":");
+    await expect(page.locator(".prompt input")).toBeFocused({ timeout: 2_000 });
+  }).toPass({ timeout: 20_000 });
+  await page.keyboard.type("ctx nope");
+  await page.keyboard.press("Enter");
   await expect(flash()).toContainText('unknown cluster "nope"');
 
   // Delete: the id is typed; the console keeps the cluster of the URL.
@@ -2008,6 +2163,44 @@ test("admin: a cluster's label and colour show in the header, in :ctx and in :ab
   await expect(dialog().locator(".about-rows .cl-mark")).toHaveText("PROD");
   await page.keyboard.press("Escape");
   await expect(dialog()).toHaveCount(0);
+  // The overview's cluster block shows it too.
+  await command(page, "overview");
+  const ovMark = page.locator('.ov-block[data-block="cluster"] .ov-title .cl-mark');
+  await expect(ovMark).toHaveText("PROD");
+  await expect(ovMark).toHaveClass(/look-red/);
+  await uiShot(page, "overview-card-mark");
+  // And the MARK column of Admin > Clusters, in its colour, and the row's edit modal.
+  await command(page, "admin clusters");
+  await loaded(page, 1);
+  const markCell = rows(page).first().locator(".td.cl-markc");
+  await expect(markCell).toHaveText("PROD");
+  await expect(markCell).toHaveClass(/look-red/);
+  await rows(page).first().getByRole("button", { name: "edit", exact: true }).click();
+  await expect(page.locator(".dialog-edit .edit-head .cl-mark")).toHaveText("PROD");
+  await uiShot(page, "clusters-edit-modal");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".dialog-edit")).toHaveCount(0);
+  // Every role that sees the cluster gets the mark: a viewer's /api/clusters, header and overview.
+  await signOut();
+  await signIn(viewer);
+  await expect(page.locator(".auth-title")).toHaveText("Two-factor verification");
+  await page.fill("#totp-code", await nextTotp(viewer.secret));
+  await expect(page.locator(".auth-title")).toHaveCount(0);
+  await page.goto(`${BASE}/ns/${NS}/pods`);
+  await loaded(page);
+  const seen = (await api(page, "GET", "/api/clusters")).body.clusters.find((c) => c.id === "default");
+  expect(seen).toMatchObject({ label: "PROD", color: "red" });
+  await expect(mark).toHaveText("PROD");
+  await command(page, "overview");
+  await expect(page.locator(".ov-block").first()).toBeVisible();
+  if (await page.locator('.ov-block[data-block="cluster"]').count()) await expect(ovMark).toHaveText("PROD");
+  await signOut();
+  await signIn(admin);
+  await expect(page.locator(".auth-title")).toHaveText("Two-factor verification");
+  await page.fill("#totp-code", await nextTotp(admin.secret));
+  await expect(page.locator(".auth-title")).toHaveCount(0);
+  await page.goto(`${BASE}/ns/${NS}/pods`);
+  await loaded(page);
 
   // The add form takes them too: a cluster nothing answers for, saved anyway.
   await command(page, "admin clusters");
@@ -2167,7 +2360,20 @@ users:
     await page.keyboard.press("w");
     await expect(row(page, id)).toContainText("shared identity");
     await expect(rows(page).first()).toContainText("impersonation");
-    await expect(page.getByRole("status", { name: "Shared identity" })).toContainText("audit log shows only the kubeconfig's name");
+    // The notice is one short line that leads with the clusters; a click on a chip moves the cursor there.
+    const sharedNote = page.getByRole("status", { name: "Shared identity" });
+    await expect(sharedNote).toContainText("shared identity — Kubernetes audits them as the kubeconfig, not per user");
+    await expect(sharedNote.locator(".cl-chip", { hasText: id })).toBeVisible();
+    await expect(sharedNote.getByRole("button", { name: "(i) more" })).toBeVisible();
+    await rows(page).first().click();
+    await sharedNote.locator(".cl-chip", { hasText: id }).click();
+    await expect(row(page, id)).toHaveAttribute("aria-selected", "true");
+    await uiShot(page, "clusters-notices");
+    await sharedNote.getByRole("button", { name: "(i) more" }).click();
+    await expect(dialog()).toContainText("Clusters: columns and terms");
+    await uiShot(page, "clusters-glossary");
+    await page.keyboard.press("Escape");
+    await expect(dialog()).toHaveCount(0);
     await row(page, id).click();
     for (const theme of ["k9s", "k9w-light"]) {
       await page.evaluate((th) => (document.documentElement.dataset.theme = th), theme);

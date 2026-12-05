@@ -7,16 +7,19 @@
 # "all" takes about half an hour: before the pictures, "shoot warm" records the header's CPU
 # and memory history for 17 minutes (SHOTS_WARM_MINUTES), so that its graphs are full.
 #
-# It needs a kind cluster with metrics-server (hack/metrics-server.sh) and NO namespace "shop":
-# it creates that namespace (hack/shots/demo.yaml plus two Helm releases) and deletes it in
-# "down", with every other object it made. The binary is not built here (run make build first).
+# It needs a kind cluster with metrics-server (hack/metrics-server.sh) and NO namespaces "shop",
+# "billing", "media" or "observability": it creates them (hack/shots/demo.yaml, overview.yaml and
+# two Helm releases) and deletes them in "down", with every other object it made. A cluster with
+# worker nodes gives the overview more to show. The binary is not built here (make build first).
 # Tools: kubectl, helm, node, Playwright (npm ci in hack/e2e, or SHOTS_PLAYWRIGHT=<dir that has
 # node_modules/playwright>), ImageMagick "convert" with WebP and GIF support. Chromium may need
 # extra shared libraries; point LD_LIBRARY_PATH at them.
 #
 # Env: SHOTS_KUBECONFIG         kubeconfig of the demo cluster (required for "up")
 #      SHOTS_REMOTE_KUBECONFIG  a second kind cluster, shown as "staging" in the cluster shots
-#                             (required for the cluster shots; nothing is created on it)
+#                             (required for the cluster shots). Two namespaces and a
+#                             ServiceAccount that may not impersonate are created on it, for
+#                             the shared-identity cluster "lab"; "down" removes them.
 #      SHOTS_BIN                the binary (default bin/k9w)
 #      SHOTS_WORK             scratch directory (default /tmp/k9w-shots); removed by "down"
 #      SHOTS_REWRITE          "from=to,..." text replaced in API answers, for node names
@@ -74,15 +77,22 @@ up() {
   cp "$root/hack/shots/model.mjs" "$work/model.mjs"
 
   echo "== demo objects"
-  if kc get namespace shop >/dev/null 2>&1; then echo "error: namespace shop exists already; not touching it" >&2; exit 1; fi
+  local n
+  for n in shop billing media observability; do
+    if kc get namespace "$n" >/dev/null 2>&1; then echo "error: namespace $n exists already; not touching it" >&2; exit 1; fi
+  done
   touch "$work/created-shop"
   kc create -f "$root/hack/shots/demo.yaml" >/dev/null 2>&1 || kc create -f "$root/hack/shots/demo.yaml"
   kc apply --server-side --field-manager=k9w -f "$root/hack/shots/payments-sync-config.yaml" >/dev/null
+  kc apply -f "$root/hack/shots/overview.yaml" >/dev/null
+  [ ! -f "$work/staging.kubeconfig" ] || shared_identity
   # Local mode impersonates the k9w groups: bind the ones nobody has bound yet.
   : >"$work/created-bindings"
   local pair group role bound
   bound="$(kc get clusterrolebindings -o jsonpath='{range .items[*].subjects[*]}{.name}{"\n"}{end}')"
-  for pair in viewer:view editor:edit admin:cluster-admin; do
+  # k9w impersonates k9w:admin for the super-admins' row; the Users section looks for a binding
+  # of the group's own name, k9w:super-admin, so that one is bound too.
+  for pair in viewer:view editor:edit admin:cluster-admin super-admin:cluster-admin; do
     group="k9w:${pair%%:*}" role="${pair#*:}"
     grep -qxF "$group" <<<"$bound" && continue
     kc create clusterrolebinding "k9w-demo-${pair%%:*}" --clusterrole="$role" --group="$group" >/dev/null
@@ -102,6 +112,9 @@ up() {
   local d
   for d in api checkout mailer search web worker; do kc -n shop rollout status "deploy/$d" --timeout=240s >/dev/null; done
   kc -n shop wait --for=condition=Ready pod/toolbox --timeout=120s >/dev/null
+  for d in billing/invoices media/transcoder observability/collector; do
+    kc -n "${d%/*}" rollout status "deploy/${d#*/}" --timeout=240s >/dev/null
+  done
 
   echo "== servers"
   cat >"$work/ai.yaml" <<EOF
@@ -127,6 +140,9 @@ EOF
     (cd "$work/local" && printf '%s\n' "$pw" | "$work/k9w" user add "$name" "${args[@]}" --password --users-file users.json >/dev/null)
     echo "$name $pw" >>"$work/passwords"
   done
+  # Who may use k9w's own cluster, besides the super-admins (set before the server starts).
+  (cd "$work/local" && printf '%s' '[{"subject":"group","name":"k9w:editor","role":"editor","namespaces":[]},{"subject":"group","name":"k9w:viewer","role":"viewer","namespaces":[]}]' |
+    "$work/k9w" cluster access default --set - --users-file users.json >/dev/null)
   start local "$work/local" "$work/k9w" serve --listen "127.0.0.1:$local_port" --external-url "http://127.0.0.1:$local_port" \
     --kubeconfig kubeconfig --users-file users.json --read-only=false --feature-exec --feature-ai
   wait_url "http://127.0.0.1:$model_port/v1/models" model
@@ -134,6 +150,39 @@ EOF
   wait_url "http://127.0.0.1:$ai_port/healthz" ai
   wait_url "http://127.0.0.1:$local_port/healthz" local
   echo "ready; metrics need a minute before CPU and MEM show"
+}
+
+# A kubeconfig of the second cluster that may not impersonate: edit in "preview", view in
+# "docs-site", and the namespace list. k9w serves such a cluster with a shared identity.
+shared_identity() {
+  local k=(kubectl --kubeconfig "$work/staging.kubeconfig") n
+  for n in preview docs-site; do
+    if "${k[@]}" get namespace "$n" >/dev/null 2>&1; then echo "error: namespace $n exists on the second cluster; not touching it" >&2; exit 1; fi
+  done
+  touch "$work/created-shared"
+  "${k[@]}" create namespace preview >/dev/null
+  "${k[@]}" create namespace docs-site >/dev/null
+  "${k[@]}" -n preview create serviceaccount k9w-shared >/dev/null
+  "${k[@]}" -n preview create rolebinding k9w-demo-shared-edit --clusterrole=edit --serviceaccount=preview:k9w-shared >/dev/null
+  "${k[@]}" -n docs-site create rolebinding k9w-demo-shared-view --clusterrole=view --serviceaccount=preview:k9w-shared >/dev/null
+  "${k[@]}" create clusterrole k9w-demo-nslist --verb=get,list,watch --resource=namespaces >/dev/null
+  "${k[@]}" create clusterrolebinding k9w-demo-nslist --clusterrole=k9w-demo-nslist --serviceaccount=preview:k9w-shared >/dev/null
+  cat >"$work/shared.kubeconfig" <<EOF
+apiVersion: v1
+kind: Config
+clusters:
+- name: lab
+  cluster:
+    server: $("${k[@]}" config view --raw --minify -o jsonpath='{.clusters[0].cluster.server}')
+    certificate-authority-data: $("${k[@]}" config view --raw --minify -o jsonpath='{.clusters[0].cluster.certificate-authority-data}')
+contexts:
+- name: lab
+  context: {cluster: lab, user: lab, namespace: preview}
+current-context: lab
+users:
+- name: lab
+  user: {token: $("${k[@]}" -n preview create token k9w-shared --duration=24h)}
+EOF
 }
 
 shoot() {
@@ -151,10 +200,16 @@ down() {
     if tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null | grep -qE "$work/(k9w|model.mjs)"; then kill "$pid" || true; fi
   done
   if [ -f "$work/local/kubeconfig" ]; then
-    if [ -f "$work/created-shop" ]; then kc delete namespace shop --ignore-not-found --timeout=180s; fi
+    if [ -f "$work/created-shop" ]; then kc delete namespace shop billing media observability --ignore-not-found --timeout=180s; fi
     if [ -f "$work/created-bindings" ]; then
       while read -r name; do kc delete clusterrolebinding "$name" --ignore-not-found; done <"$work/created-bindings"
     fi
+  fi
+  if [ -f "$work/created-shared" ]; then
+    local k=(kubectl --kubeconfig "$work/staging.kubeconfig")
+    "${k[@]}" delete clusterrolebinding k9w-demo-nslist --ignore-not-found
+    "${k[@]}" delete clusterrole k9w-demo-nslist --ignore-not-found
+    "${k[@]}" delete namespace preview docs-site --ignore-not-found --timeout=180s
   fi
   rm -rf "$work"
 }

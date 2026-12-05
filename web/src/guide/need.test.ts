@@ -146,9 +146,9 @@ describe("the guide for a reader", () => {
 
   it("shows a k9w cluster admin its four sections and not the super-admin keys", () => {
     const v = guideFor(GUIDE, clusterAdmin);
-    expect(sec(v.secs, "admin")?.children?.map((c) => c.id)).toEqual(["users", "audit", "clusters", "stats"]);
+    expect(sec(v.secs, "admin")?.children?.map((c) => c.id)).toEqual(["users", "clusters", "stats", "audit"]);
     const admin = rowsOf(sec(v.secs, "admin"));
-    expect(admin.filter((r) => /^\d /.test(r)).map((r) => r.replace(/ \(.*/, ""))).toEqual(["1 Users", "2 Audit log", "3 Clusters", "4 Statistics"]);
+    expect(admin.filter((r) => /^\d /.test(r)).map((r) => r.replace(/ \(.*/, ""))).toEqual(["1 Users", "2 Clusters", "3 Statistics", "4 Audit log"]);
     expect(rowKeys(sec(v.secs, "users"))).not.toContain("n");
     expect(rowKeys(sec(v.secs, "users"))).toContain("a");
     expect(rowKeys(sec(v.secs, "clusters"))).not.toContain("y");

@@ -109,6 +109,8 @@ func (p *replicaPair) reload(t *testing.T) {
 	if err := p.b.Reload(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	// A cluster the reload added is read as the monitor reads it at once.
+	p.b.ReadModes(context.Background(), 0)
 }
 
 var bobOnProd = kube.Identity{Username: "bob", Groups: []string{"k9w:viewer"}, Cluster: "prod"}

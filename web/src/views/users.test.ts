@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import { isAdmin, isClusterAdmin, isSuperAdmin, type AdminGroup, type AdminUser, type Me } from "../api";
 import { parseCommand } from "../command";
 import { usernameProblem } from "../components/AccountDialogs";
+import { keyMatches, keyText, menuOrder, rowLabel, stepCursor } from "../components/EditModal";
+import { CLUSTER_COLS } from "../clusters";
+import { CLUSTER_COLUMNS, CLUSTER_PAGES, columnMatches, pageOfColumn, USER_COLUMNS, type GColumn } from "../glossary";
 import {
   accessClass,
   addableUsers,
@@ -10,16 +13,18 @@ import {
   groupAccess,
   groupNameProblem,
   groupStatus,
+  lastMembers,
   namespaceProblem,
   parseNamespaces,
   rbacPreview,
   toggled,
+  TREE_COLS,
   treeRows,
   withOpen,
 } from "../groups";
 import { Registry } from "../resources";
 import { DISCOVERY } from "../test/fixtures";
-import { signInLine, userRows, userStatus } from "./UsersView";
+import { signInLine, userRows, userStatus, USERS_COLS } from "./UsersView";
 
 const u = (o: Partial<AdminUser>): AdminUser => ({ username: "alice", groups: ["k9w:viewer"], totp: true, passkeys: 0, recoveryCodes: 10, disabled: false, ...o });
 
@@ -167,5 +172,74 @@ describe("users view", () => {
   it("offers the users that are not in the group, never the own account", () => {
     const us = [u({ username: "a" }), u({ username: "b" }), u({ username: "me", self: true })];
     expect(addableUsers(us, { members: ["a"] }).map((x) => x.username)).toEqual(["b"]);
+  });
+});
+
+describe("the groups tree glyphs", () => {
+  const parent: Record<string, string | undefined> = { "g:a": undefined, "u:a/x": "g:a", "u:a/y": "g:a", "u:a/z": "g:a", "g:b": undefined, "u:b/x": "g:b", "g:c": undefined };
+  const p = (k: string) => parent[k];
+  it("draws └─ on the last member of each group as shown, ├─ on the others", () => {
+    expect([...lastMembers(["g:a", "u:a/x", "u:a/y", "u:a/z", "g:b", "u:b/x", "g:c"], p)]).toEqual(["u:a/z", "u:b/x"]);
+  });
+  it("follows the order and the filter of the table", () => {
+    expect([...lastMembers(["g:a", "u:a/z", "u:a/x"], p)]).toEqual(["u:a/x"]);
+    expect([...lastMembers(["u:a/y", "u:b/x"], p)]).toEqual(["u:a/y", "u:b/x"]);
+    expect(lastMembers([], p).size).toBe(0);
+  });
+});
+
+describe("the edit modal's keys", () => {
+  const ev = (key: string, o: Partial<KeyboardEvent> = {}) => ({ key, ctrlKey: false, metaKey: false, altKey: false, ...o });
+  it("presses an action by its key, ctrl-d for ^d", () => {
+    expect(keyMatches("x", ev("x"))).toBe(true);
+    expect(keyMatches("x", ev("x", { ctrlKey: true }))).toBe(false);
+    expect(keyMatches("^d", ev("d", { ctrlKey: true }))).toBe(true);
+    expect(keyMatches("^d", ev("d"))).toBe(false);
+    expect(keyMatches("D", ev("d"))).toBe(false);
+    expect(keyMatches("-", ev("-"))).toBe(true);
+    expect(keyMatches(undefined, ev("x"))).toBe(false);
+    expect(keyMatches("x", ev("x", { altKey: true }))).toBe(false);
+  });
+});
+
+describe("the edit modal's menu", () => {
+  const it0 = (label: string, o: object = {}) => ({ label, onClick: () => {}, ...o });
+  it("lists the dangerous actions last and leaves hidden ones out", () => {
+    const rows = menuOrder([it0("delete", { danger: true, key: "^d" }), it0("edit", { key: "e" }), it0("gone", { hidden: true }), it0("test", { key: "t" })]);
+    expect(rows.map((r) => r.label)).toEqual(["edit", "test", "delete"]);
+  });
+  it("wraps the cursor and draws keys and labels as a k9s menu", () => {
+    expect(stepCursor(0, -1, 4)).toBe(3);
+    expect(stepCursor(3, 1, 4)).toBe(0);
+    expect(stepCursor(0, 1, 0)).toBe(0);
+    expect(keyText("^d")).toBe("ctrl-d");
+    expect(rowLabel("edit connection")).toBe("Edit connection");
+  });
+});
+
+describe("the column glossaries", () => {
+  const named = (cols: readonly GColumn[]) => cols.flatMap((c) => c.name.split(", "));
+  it("explains every column of the Clusters table and of the Users table", () => {
+    for (const c of CLUSTER_COLS) expect(named(CLUSTER_COLUMNS), c.name).toContain(c.name);
+    for (const c of [...USERS_COLS, ...TREE_COLS]) expect(named(USER_COLUMNS), c.name).toContain(c.name);
+  });
+  it("keeps each column to one short line, values as chips", () => {
+    for (const c of [...CLUSTER_COLUMNS, ...USER_COLUMNS]) {
+      expect(c.line.split(/\s+/).length, c.name).toBeLessThanOrEqual(12);
+      for (const g of c.values ?? []) for (const x of g.values) expect(x.v, c.name).not.toMatch(/^[,\s]/);
+    }
+  });
+  it("opens on the page of a column, else the overview", () => {
+    expect(CLUSTER_PAGES[pageOfColumn(CLUSTER_PAGES, "RBAC")]?.title).toBe("Access");
+    expect(CLUSTER_PAGES[pageOfColumn(CLUSTER_PAGES, "mem")]?.title).toBe("Capacity");
+    expect(CLUSTER_PAGES[pageOfColumn(CLUSTER_PAGES, "LAST ERROR")]?.title).toBe("Connection");
+    expect(pageOfColumn(CLUSTER_PAGES, "")).toBe(-1);
+    expect(pageOfColumn(CLUSTER_PAGES, "NOPE")).toBe(-1);
+  });
+  it("filters on the name, the line and the values", () => {
+    const rbac = CLUSTER_COLUMNS.find((c) => c.name === "RBAC")!;
+    expect(columnMatches(rbac, "out of date")).toBe(true);
+    expect(columnMatches(rbac, "kubectl")).toBe(true);
+    expect(columnMatches(rbac, "latency")).toBe(false);
   });
 });

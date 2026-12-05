@@ -169,3 +169,45 @@ func TestJobRowsCarryTheirController(t *testing.T) {
 		t.Fatalf("%+v", table.Rows)
 	}
 }
+
+// D5 of the authorization test: an all-namespace tree for an account limited to
+// namespaces reads each of them (never a cluster-wide list) and shows nothing
+// of another namespace.
+func TestXRayInReadsEachNamespace(t *testing.T) {
+	var paths []string
+	c := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		switch r.URL.Path {
+		case "/api/v1/namespaces/team-a/services":
+			io.WriteString(w, `{"items":[{"metadata":{"namespace":"team-a","name":"web"},"spec":{"selector":{"app":"web"}}}]}`)
+		case "/api/v1/namespaces/team-b/services":
+			io.WriteString(w, `{"items":[{"metadata":{"namespace":"team-b","name":"api"},"spec":{"selector":{"app":"api"}}}]}`)
+		case "/api/v1/namespaces/team-a/pods":
+			// An object of another namespace in the answer is never shown.
+			io.WriteString(w, `{"items":[{"metadata":{"namespace":"team-a","name":"a","labels":{"app":"web"}},"spec":{}},
+				{"metadata":{"namespace":"other","name":"stray","labels":{"app":"web"}},"spec":{}}]}`)
+		case "/api/v1/namespaces/team-b/pods":
+			io.WriteString(w, `{"items":[{"metadata":{"namespace":"team-b","name":"b","labels":{"app":"api"}},"spec":{}}]}`)
+		default:
+			w.WriteHeader(http.StatusForbidden)
+			io.WriteString(w, `{"kind":"Status","code":403,"reason":"Forbidden"}`)
+		}
+	}))
+	tree, err := c.XRayIn(context.Background(), servicesGVR, []string{"team-a", "team-b"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(xrayLines(tree.Nodes, 0), "\n"); got != "Service web\n Pod a\nService api\n Pod b" {
+		t.Fatalf("tree:\n%s", got)
+	}
+	for _, p := range paths {
+		if !strings.HasPrefix(p, "/api/v1/namespaces/team-") {
+			t.Fatalf("a list outside the namespaces: %s", p)
+		}
+	}
+	// No namespace: an empty tree, nothing asked.
+	paths = nil
+	if tree, err := c.XRayIn(context.Background(), servicesGVR, nil, nil); err != nil || len(tree.Nodes) != 0 || len(paths) != 0 {
+		t.Fatalf("%+v %v %v", tree, err, paths)
+	}
+}

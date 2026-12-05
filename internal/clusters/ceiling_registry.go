@@ -3,8 +3,13 @@ package clusters
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
 	"slices"
+	"sync"
 	"time"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
 	"github.com/QuanBlue/k9w/internal/kube"
 )
@@ -30,8 +35,9 @@ func (r *Registry) readMode(ctx context.Context, c Credentials) (*sharedState, e
 		return r.opt.ReadMode(ctx, c)
 	}
 	if r.opt.Test != nil {
-		// A test that replaced the connection test did not ask for a mode.
-		return nil, errNoReading
+		// A test that replaced the connection test did not ask for a mode: its
+		// clusters are served by impersonation.
+		return &sharedState{mode: ModeImpersonation}, nil
 	}
 	cfg := restConfig(c, r.opt.UserAgent, r.opt.Net)
 	cfg.Timeout = testTimeout
@@ -56,12 +62,83 @@ func settleMode(prev, read *sharedState, err error) *sharedState {
 	if !prev.shared() {
 		return prev
 	}
-	now := time.Now()
-	return &sharedState{mode: ModeShared, ceiling: &Ceiling{Error: err.Error(), CheckedAt: &now, Namespaces: []NamespaceCeiling{}, Wide: "none"}}
+	return unknownCeiling(ceilingErrorText(err))
 }
 
-// errNoReading: the mode was not read (see readMode).
-var errNoReading = errors.New("the kubeconfig's rights were not read")
+// unknownCeiling is a shared-identity state whose ceiling is not known: it
+// gives nobody anything; why says what the admin view shows.
+func unknownCeiling(why string) *sharedState {
+	now := time.Now()
+	return &sharedState{mode: ModeShared, ceiling: &Ceiling{Error: why, CheckedAt: &now, Namespaces: []NamespaceCeiling{}, Wide: "none"}}
+}
+
+// refusedCode is 401 or 403 when err is the API server refusing the credential
+// (or the request made with it), 0 otherwise.
+func refusedCode(err error) int {
+	var st apierrors.APIStatus
+	var ke *kube.StatusError
+	code := 0
+	switch {
+	case err == nil:
+	case errors.As(err, &ke):
+		code = ke.Code
+	case errors.As(err, &st):
+		code = int(st.Status().Code)
+	}
+	if code == http.StatusUnauthorized || code == http.StatusForbidden {
+		return code
+	}
+	return 0
+}
+
+// credentialRefused is what the admin view says when the API server refused the
+// kubeconfig's credential (D2 of the authorization test): the ceiling read
+// before is dropped, not shown as if it still held.
+func credentialRefused(code int) string {
+	if code == http.StatusUnauthorized {
+		return fmt.Sprintf("the API server refused the kubeconfig's credential (HTTP %d): it is invalid, expired or revoked; nobody has access until it works again", code)
+	}
+	return fmt.Sprintf("the API server refused the kubeconfig's credential (HTTP %d): it may no longer read its own rights; nobody has access until it can", code)
+}
+
+// ceilingErrorText says why a reading failed, without what the server sent.
+func ceilingErrorText(err error) string {
+	if code := refusedCode(err); code != 0 {
+		return credentialRefused(code)
+	}
+	var st apierrors.APIStatus
+	var ke *kube.StatusError
+	if errors.As(err, &st) || errors.As(err, &ke) {
+		return "cannot read the kubeconfig's rights: " + errorClass(err)
+	}
+	return err.Error()
+}
+
+// markRefused is told that the API server refused the stored credential of a
+// cluster with 401 or 403 (a failed test, or the monitor's check): a known
+// ceiling is dropped (nobody has access, and the admin view says why) and read
+// again at the next round. Impersonation stays: the cluster refuses everything
+// such a credential sends anyway.
+func (r *Registry) markRefused(e *entry, code int) {
+	if e == nil || e.primary || code == 0 {
+		return
+	}
+	e.ceilMu.Lock()
+	defer e.ceilMu.Unlock()
+	why := credentialRefused(code)
+	prev := e.shared.Load()
+	switch {
+	case prev == nil:
+		e.modeErr.Store(&why)
+		return
+	case !prev.shared():
+		return
+	case prev.ceiling != nil && !prev.ceiling.Known && prev.ceiling.Error == why:
+		return
+	}
+	r.opt.Logger.Warn("clusters: the API server refused the kubeconfig's credential; the ceiling is not known", "cluster", e.id, "code", code)
+	r.applyMode(e, unknownCeiling(why), true)
+}
 
 // applyMode installs st on e: the factory's mode and the state Resolve reads.
 // Users whose rights change lose what they have open (not on a new entry: nobody
@@ -124,11 +201,59 @@ func (r *Registry) recheck(ctx context.Context, e *entry) *sharedState {
 	defer e.ceilMu.Unlock()
 	read, err := r.readMode(ctx, e.stored.Creds)
 	if err != nil {
-		r.opt.Logger.Warn("clusters: cannot read the kubeconfig's rights", "cluster", e.id, "reason", err.Error())
+		r.opt.Logger.Warn("clusters: cannot read the kubeconfig's rights", "cluster", e.id, "reason", ceilingErrorText(err))
+		why := ceilingErrorText(err)
+		e.modeErr.Store(&why)
+	} else {
+		e.modeErr.Store(nil)
 	}
 	st := settleMode(e.shared.Load(), read, err)
 	r.applyMode(e, st, true)
 	return st
+}
+
+// StartupModeTimeout bounds the reading of one cluster's mode by ReadModes.
+const StartupModeTimeout = 5 * time.Second
+
+// ReadModes reads the mode and ceiling of every stored cluster, in parallel,
+// each bounded by timeout (StartupModeTimeout when 0): call it before serving,
+// so that a restart does not serve a shared-identity cluster by impersonation
+// (D1 of the authorization test). A cluster still not known afterwards (it
+// did not answer in time) answers ErrChecking until the monitor reads it.
+// Nothing is kept on disk: a mode read before could be stale.
+func (r *Registry) ReadModes(ctx context.Context, timeout time.Duration) {
+	if timeout <= 0 {
+		timeout = StartupModeTimeout
+	}
+	r.mu.RLock()
+	list := make([]*entry, 0, len(r.entries))
+	for _, e := range r.entries {
+		list = append(list, e)
+	}
+	r.mu.RUnlock()
+	var wg sync.WaitGroup
+	for _, e := range list {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			c, cancel := context.WithTimeout(ctx, timeout)
+			defer cancel()
+			// The entry's life too: a cluster removed meanwhile stops its reading.
+			stop := context.AfterFunc(e.life, cancel)
+			defer stop()
+			r.recheck(c, e)
+		}()
+	}
+	wg.Wait()
+	unknown := 0
+	for _, e := range list {
+		if e.shared.Load() == nil {
+			unknown++
+		}
+	}
+	if unknown > 0 {
+		r.opt.Logger.Warn("clusters: some clusters' credentials could not be checked at the start; they answer 503 until the monitor reads them", "clusters", unknown)
+	}
 }
 
 // Recheck reads the mode and ceiling of cluster id again now (an add, test or
@@ -162,6 +287,12 @@ func (r *Registry) CeilingRefused(id string) {
 func (r *Registry) ceilingDue(e *entry) bool {
 	if e.primary {
 		return false
+	}
+	// Not known (never read, or the reading failed): every round, not every
+	// CeilingInterval, so that a cluster that was down at the start or whose
+	// credential was refused is served again soon after it answers.
+	if st := e.shared.Load(); st == nil || (st.shared() && (st.ceiling == nil || !st.ceiling.Known)) {
+		return true
 	}
 	at := e.ceilAt.Load()
 	return at == 0 || time.Since(time.Unix(0, at)) >= CeilingInterval
@@ -239,4 +370,10 @@ func FixedCeiling(wide kube.Level, ns map[string]kube.Level) func(context.Contex
 		}
 		return &sharedState{mode: ModeShared, ceiling: c}, nil
 	}
+}
+
+// FailedReading is an Options.ReadMode for tests of other packages: every
+// reading fails with err, so a new cluster's mode stays unknown.
+func FailedReading(err error) func(context.Context, Credentials) (*sharedState, error) {
+	return func(context.Context, Credentials) (*sharedState, error) { return nil, err }
 }

@@ -1,6 +1,7 @@
 // The user guide (English only). content.test.ts checks its shape, links and tags.
 // `x` renders as a key or command, [[id]] as a link to that section. `need` (need.ts) hides a
 // section, block or row from a reader who lacks the role or whose server has the feature off.
+import { CLUSTER_COLUMNS, CLUSTER_TERMS, USER_COLUMNS } from "../glossary";
 import type { Section } from "./content";
 
 export const en: Section[] = [
@@ -22,9 +23,9 @@ export const en: Section[] = [
       { text: "k9w opens on the cluster overview ([[health]]): what needs attention, your namespaces, the nodes and the recent warnings. Start there." },
       {
         keys: [
-          ["1-4 Tab", "Pick a block of the overview: attention, namespaces, cluster, events"],
+          ["1-4 Tab", "Open a card of the overview in full (attention, namespaces, cluster, events); Tab focuses the next"],
           ["j k", "Move the cursor down and up"],
-          ["Enter", "Open the row under the cursor: the failing pod in its list, a namespace's pods"],
+          ["Enter", "Open the focused card; in a card's detail, the row under the cursor: the failing pod in its list, a namespace's pods"],
           [":pods", "Open the pod list (type `:` then `pods`, then `Enter`)"],
           ["Esc", "Go back one level"],
           ["?", "The keys of the view you are in"],
@@ -262,25 +263,31 @@ export const en: Section[] = [
         blocks: [
           { h: "Cluster overview" },
           { text: "k9w opens on it, every time and after a cluster switch (`:ctx`); a deep link or a bookmark still opens its own page. `:overview` or a click on the cluster name in the header comes back. It is read again every 10 seconds while the tab is visible, with your permissions." },
+          { text: "It opens as a summary that fits one screen: a strip of tiles (nodes ready, pods running, failing pods, Warning events in the last hour, CPU and memory with a small gauge), then the cards, which fill the screen. A tile is coloured only when it needs a look (orange, red). Every chart has its numbers beside it." },
+          { text: "Each card lists as many rows as fit its height, and says \"+N more\" only when some are cut. A card you may not read is left out and the others take its place: with three, Needs attention takes the left at full height. A column that is n/a on every row (CPU and memory without metrics) is hidden, with one dim note below the list; the KIND column is dropped when every row is of one kind, and the header names it." },
+          { text: "Open a card to see it in full: click it, press its number `1`-`4`, or focus it with `Tab` and press `Enter`. A tile or a chip opens the matching detail already filtered: \"Failing pods\" shows Needs attention with the failing pods only, a reason chip that reason only. The detail has its own address (`/ns/_/overview/attention?only=failing`), so `Esc`, Back and Forward work as anywhere else; `Esc` comes back to the summary with the same card focused." },
           {
             table: [
-              ["1 Needs attention", "Pods in CrashLoopBackOff, ImagePullBackOff, ErrImagePull or CreateContainerConfigError, OOMKilled in the last hour, Pending over a minute (with the reason), Failed or Evicted, or restarted 5 times or more with one in the last day; workloads with fewer ready than desired; nodes NotReady or cordoned; Pending claims; failed Jobs"],
-              ["2 Namespaces", "Pods, failing pods, workloads, CPU and memory per namespace, failing ones first. A pod that only restarts counts as failing while its last restart is under 15 minutes old"],
-              ["3 Cluster & nodes", "Version, nodes ready, CPU and memory, and the health line of the diagnostic (`!`). Hidden if you may not read nodes"],
-              ["4 Warning events & changes", "Warning events of the last hour by reason, with the count and the newest object; rollouts, scales and spec changes"],
+              ["1 Needs attention", "Card: chips with the counts by reason (and the failing pods) and the worst rows that fit. In full: pods in CrashLoopBackOff, ImagePullBackOff, ErrImagePull or CreateContainerConfigError, OOMKilled in the last hour, Pending over a minute (with the reason), Failed or Evicted, or restarted 5 times or more with one in the last day; workloads with fewer ready than desired; nodes NotReady or cordoned; Pending claims; failed Jobs. The worst first, restarts last; a restart over an hour old is faded. Chips above the list count the rows by reason: click one, or press `c`, to show that reason only"],
+              ["2 Namespaces", "Card: the first ones that fit. In full: pods, failing pods, workloads, CPU and memory per namespace, the failing first, then the busiest; CPU and memory have a bar scaled to the largest namespace, and namespaces without pods are dim. A pod that only restarts counts as failing while its last restart is under 15 minutes old"],
+              ["3 Cluster & nodes", "Version, nodes ready, CPU and memory as gauges of used against allocatable (a tick marks the requests of the scheduled pods), a bar of the pods by phase (Running, Pending, CrashLoop, Failed, Succeeded) and the health of the diagnostic (`!`) as badges. Hidden if you may not read nodes"],
+              ["4 Warning events & changes", "Card: columns of the Warning events and the changes per 5 minutes over the last hour, the newest on the right, the totals and the newest rows that fit. In full, below the columns: the Warning events by reason, with the count and the newest object, and the rollouts, scales and spec changes"],
             ],
           },
           { text: "If you are limited to some namespaces you see only those: nothing else is counted, and the title says \"your namespaces\"." },
           {
             keys: [
               [":overview", "Open it (also `:ov`, `:home`)"],
-              ["1-4", "Go to a block; `Tab` and `shift-Tab` too"],
-              ["j k", "Move in the block"],
-              ["Enter", "Open the row: the object in its list with the cursor on it, a namespace's pods, the nodes"],
+              ["1-4", "Open that card in full (in a detail: switch to another)"],
+              ["Tab", "Focus the next card (`shift-Tab` the previous; `j k` too); in a detail, the next detail"],
+              ["Enter", "Open the focused card"],
+              ["j k", "In a detail: move in the list"],
+              ["Enter", "In a detail: open the row, the object in its list with the cursor on it, a namespace's pods, the nodes"],
               ["d", "Describe the object of the row"],
               ["/", "Filter the block (regular expression, `!` inverts)"],
+              ["c", "Needs attention in full: show the next reason only, then all again"],
               ["r", "Read it again now"],
-              ["Esc", "Clear the filter, else back; from a list opened here, back to the same row"],
+              ["Esc", "In a detail: clear the filter, else back to the summary; from a list opened here, back to the same row"],
             ],
           },
           { h: "Pulses" },
@@ -853,24 +860,24 @@ export const en: Section[] = [
       {
         keys: [
           ["1", "Users ([[users]])", "super-admin"],
-          ["2", "Audit log ([[audit]])", "super-admin"],
+          ["2", "Clusters ([[clusters]])", "super-admin"],
           ["3", "Security ([[server]])", "super-admin"],
           ["4", "Server", "super-admin"],
           ["5", "AI ([[ai]])", "super-admin"],
-          ["6", "Clusters ([[clusters]])", "super-admin"],
+          ["6", "Backup ([[backup]])", "super-admin"],
           ["7", "Statistics ([[stats]])", "super-admin"],
-          ["8", "Backup ([[backup]])", "super-admin"],
+          ["8", "Audit log ([[audit]])", "super-admin"],
           ["1", "Users ([[users]])", "!super-admin"],
-          ["2", "Audit log ([[audit]])", "!super-admin"],
-          ["3", "Clusters ([[clusters]])", "!super-admin"],
-          ["4", "Statistics ([[stats]])", "!super-admin"],
+          ["2", "Clusters ([[clusters]])", "!super-admin"],
+          ["3", "Statistics ([[stats]])", "!super-admin"],
+          ["4", "Audit log ([[audit]])", "!super-admin"],
           ["Tab", "Sidebar or content"],
           ["j k", "In the sidebar: pick; `Enter` opens"],
           ["?", "Every key of the section"],
         ],
       },
       { h: "Super-admins and k9w cluster admins" },
-      { text: "`k9w:super-admin` (called `k9w:admin` before) administers all of k9w and sees the eight sections. A k9w cluster admin is an account with the `cluster-admin` role in one cluster's access table; it is not the Kubernetes ClusterRole `cluster-admin`. It sees four sections: Users, Audit log, Clusters and Statistics, numbered `1`-`4`." },
+      { text: "`k9w:super-admin` (called `k9w:admin` before) administers all of k9w and sees the eight sections. A k9w cluster admin is an account with the `cluster-admin` role in one cluster's access table; it is not the Kubernetes ClusterRole `cluster-admin`. It sees four sections: Users, Clusters, Statistics and Audit log, numbered `1`-`4`." },
       { text: "On its cluster a k9w cluster admin has the ClusterRole `admin` everywhere but `kube-system` and the protected namespaces, and reads nodes, namespaces and volumes; no RBAC or other cluster-wide changes. In the console it may:" },
       {
         list: [
@@ -912,12 +919,15 @@ export const en: Section[] = [
               ["h l", "Fold, unfold a group", "super-admin"],
               ["n", "New group", "super-admin"],
               ["m", "Add members to the group; `a` there creates a new user", "super-admin"],
-              ["i", "What each group and role can do, and what its warnings mean"],
+              ["i", "What each group and role can do, what its warnings mean, and what the columns show"],
               ["-", "Remove from the group", "super-admin"],
               ["D", "Delete an empty custom group", "super-admin"],
               ["/", "Filter"],
             ],
           },
+          { text: "With the mouse: a user row has one `edit` button. It opens Edit user, with the account's groups, 2FA and status and these actions as a menu: `j` `k` move, `Enter` runs, a key works there too. A group row keeps `info`, `add member` and `delete`." },
+          { h: "Columns" },
+          { glossary: USER_COLUMNS },
           { text: "A k9w cluster admin sees only the accounts with rights on its clusters, and changes only those whose every right is one it could give.", need: "!super-admin" },
           { h: "How to add a person" },
           {
@@ -954,27 +964,73 @@ export const en: Section[] = [
         ],
       },
       {
-        id: "audit",
-        title: "Audit log",
-        summary: "Who did what, newest first.",
+        id: "clusters",
+        title: "Clusters",
+        summary: "`:admin clusters`: add clusters and decide who may use them.",
         blocks: [
           {
             keys: [
-              ["/", "Search"],
-              ["u c o", "Filter by user, action, outcome"],
-              ["x", "Clear the filters"],
-              ["Enter", "The whole event"],
-              ["m", "Older events"],
+              ["a", "Add a cluster", "super-admin"],
+              ["e", "Edit the connection", "super-admin"],
+              ["e", "Edit the name, label and colour (not of the primary cluster: use `m`)", "!super-admin"],
+              ["x", "Access table"],
+              ["t", "Test the connection"],
+              ["m", "Header label and its colour (also in the add and edit forms; `k9w cluster look <id> --label PROD --color red` from a shell)"],
+              ["y", "RBAC YAML to apply there", "super-admin"],
+              ["Ctrl-d", "Delete (type the id)", "super-admin"],
+              ["r", "Read again"],
+              ["i", "What the columns and terms mean, on the page of the column under the mouse"],
+              ["Enter", "Open the cluster"],
+            ],
+          },
+          { text: "With the mouse: a row has one `edit` button. It opens Edit cluster, with the name, server, mode, status, RBAC state and mark, and these actions as a menu: `j` `k` move, `Enter` runs, a key works there too. The notices above the table lead with the clusters they are about: a click on one moves the cursor to it." },
+          { h: "Columns" },
+          { glossary: CLUSTER_COLUMNS },
+          { h: "Terms" },
+          { table: CLUSTER_TERMS },
+          { h: "How to add a cluster", need: "super-admin" },
+          {
+            need: "super-admin",
+            steps: [
+              "Press `a`; give an id (it becomes `/c/<id>/`) and a name.",
+              "Paste a kubeconfig and pick a context, or give a token or client certificate with server URL and CA.",
+              "Press `Test`, then `Save` (or `Save anyway`).",
+              "Apply the RBAC YAML (`y`) on that cluster as its administrator.",
+              "Open the access table (`x`) and give users or groups a role and namespaces.",
+            ],
+          },
+          { h: "Access table" },
+          {
+            list: [
+              "Roles: `viewer`, `editor`, `admin`, `cluster-admin`, on all namespaces or a list. A new row has `none` until you choose. A k9w cluster admin gives only `viewer` and `editor` in listed namespaces.",
+              "People not named do not see the cluster.",
+              "`shared identity` (MODE column): the cluster's credentials cannot impersonate. Everyone uses the kubeconfig, k9w enforces the roles, and roles above what the kubeconfig can do are greyed out with the reason. A row marked `exceeds the kubeconfig's rights` is kept but capped.",
+            ],
+          },
+          {
+            need: "super-admin",
+            list: [
+              "`k9w:super-admin` is admin everywhere unless its row is changed.",
+              "`cluster-admin` (a user or group, all namespaces) makes a k9w cluster admin of that cluster. Apply the RBAC YAML (`y`) afterwards, the primary cluster's too: the chart does not bind `k9w:cluster-admin`.",
+              "`out of date` means: apply the manifest again, then `Applied`.",
+            ],
+          },
+          { warn: "A row on all namespaces includes `kube-system`. `insecure` is for throwaway clusters only.", need: "super-admin" },
+          {
+            need: "super-admin",
+            list: [
+              "Credentials that may `impersonate` k9w's user and the groups let the cluster's RBAC enforce each role; others give a shared identity, where the cluster's audit log shows only the kubeconfig's name. Credentials are never shown again.",
+              "`exec` and `auth-provider` plugins, file paths, `proxy-url`, URL paths, internal addresses (`SSRF protection`) and the cluster k9w runs in are refused.",
+              "The `default` row (k9w's own) edits its kubeconfig with a 60-second confirm. `k9w cluster` does the same from a shell.",
             ],
           },
           {
             list: [
-              "The first page refreshes every 5 seconds while at the top; the note above the table says what you see.",
-              "In a cluster with one replica and a volume it is the audit file; without, the last 5000 events in memory.",
-              "With several replicas it lists one replica's recent events. The full log is the pods' output or your `audit.webhook.url`.",
+              "Adding, editing and testing need two-factor; 5 tries a minute. A cluster going down or back is audited.",
+              "Adding a cluster or changing its connection needs `k9w:super-admin`; a k9w cluster admin may rename, label and test its own.",
+              "The label is shown in its colour in the header, the picker, `:about`, the overview's cluster block and the MARK column; there is no colour stripe.",
             ],
           },
-          { text: "A k9w cluster admin sees the events of its clusters only.", need: "!super-admin" },
         ],
       },
       {
@@ -1026,87 +1082,6 @@ export const en: Section[] = [
             ],
           },
           { warn: "Deleting a provider deletes its shared and personal keys when you save." },
-        ],
-      },
-      {
-        id: "clusters",
-        title: "Clusters",
-        summary: "`:admin clusters`: add clusters and decide who may use them.",
-        blocks: [
-          {
-            keys: [
-              ["a", "Add a cluster", "super-admin"],
-              ["e", "Edit the connection", "super-admin"],
-              ["e", "Edit the name, label and colour (not of the primary cluster: use `m`)", "!super-admin"],
-              ["x", "Access table"],
-              ["t", "Test the connection"],
-              ["m", "Header label and its colour (also in the add and edit forms; `k9w cluster look <id> --label PROD --color red` from a shell)"],
-              ["y", "RBAC YAML to apply there", "super-admin"],
-              ["Ctrl-d", "Delete (type the id)", "super-admin"],
-              ["r", "Read again"],
-              ["Enter", "Open the cluster"],
-            ],
-          },
-          { h: "How to add a cluster", need: "super-admin" },
-          {
-            need: "super-admin",
-            steps: [
-              "Press `a`; give an id (it becomes `/c/<id>/`) and a name.",
-              "Paste a kubeconfig and pick a context, or give a token or client certificate with server URL and CA.",
-              "Press `Test`, then `Save` (or `Save anyway`).",
-              "Apply the RBAC YAML (`y`) on that cluster as its administrator.",
-              "Open the access table (`x`) and give users or groups a role and namespaces.",
-            ],
-          },
-          { h: "Access table" },
-          {
-            list: [
-              "Roles: `viewer`, `editor`, `admin`, `cluster-admin`, on all namespaces or a list. A new row has `none` until you choose. A k9w cluster admin gives only `viewer` and `editor` in listed namespaces.",
-              "People not named do not see the cluster.",
-              "`shared identity` (MODE column): the cluster's credentials cannot impersonate. Everyone uses the kubeconfig, k9w enforces the roles, and roles above what the kubeconfig can do are greyed out with the reason. A row marked `exceeds the kubeconfig's rights` is kept but capped.",
-            ],
-          },
-          {
-            need: "super-admin",
-            list: [
-              "`k9w:super-admin` is admin everywhere unless its row is changed.",
-              "`cluster-admin` (a user or group, all namespaces) makes a k9w cluster admin of that cluster. Apply the RBAC YAML (`y`) afterwards, the primary cluster's too: the chart does not bind `k9w:cluster-admin`.",
-              "`out of date` means: apply the manifest again, then `Applied`.",
-            ],
-          },
-          { warn: "A row on all namespaces includes `kube-system`. `insecure` is for throwaway clusters only.", need: "super-admin" },
-          {
-            need: "super-admin",
-            list: [
-              "Credentials that may `impersonate` k9w's user and the groups let the cluster's RBAC enforce each role; others give a shared identity, where the cluster's audit log shows only the kubeconfig's name. Credentials are never shown again.",
-              "`exec` and `auth-provider` plugins, file paths, `proxy-url`, URL paths, internal addresses (`SSRF protection`) and the cluster k9w runs in are refused.",
-              "The `default` row (k9w's own) edits its kubeconfig with a 60-second confirm. `k9w cluster` does the same from a shell.",
-            ],
-          },
-          {
-            list: [
-              "Adding, editing and testing need two-factor; 5 tries a minute. A cluster going down or back is audited.",
-              "Adding a cluster or changing its connection needs `k9w:super-admin`; a k9w cluster admin may rename, label and test its own.",
-              "The label is shown in its colour in the header, the picker and `:about`; there is no colour stripe.",
-            ],
-          },
-        ],
-      },
-      {
-        id: "stats",
-        title: "Statistics",
-        summary: "`:stats`: charts of use: assistant, sign-ins and audited actions (UTC).",
-        blocks: [
-          {
-            keys: [
-              ["d w m", "24 hours, 7 days, 30 days"],
-              ["r", "Read again"],
-              ["j k", "Scroll"],
-              ["Esc", "Back"],
-            ],
-          },
-          { text: "Hover a bar for exact numbers. Cost is an estimate from the prices set on each model ([[ai]]). Only counts and names are kept, never messages or secrets, for 90 days; without a volume or cluster they are lost at restart." },
-          { text: "A k9w cluster admin sees the statistics of its clusters only.", need: "!super-admin" },
         ],
       },
       {
@@ -1181,6 +1156,47 @@ export const en: Section[] = [
           { text: "In a cluster this page is read-only: the values come from the Helm chart, and it shows the Helm values to copy." },
           { warn: "Keep the age secret keys outside the cluster, two in two places: without one no backup opens." },
           { warn: "`helm uninstall` deletes everything k9w stored in the cluster (accounts, keys, clusters, conversations, statistics, its volumes). Back up first, or set `uninstall.keepData=true` with `helm upgrade` before you uninstall." },
+        ],
+      },
+      {
+        id: "stats",
+        title: "Statistics",
+        summary: "`:stats`: charts of use: assistant, sign-ins and audited actions (UTC).",
+        blocks: [
+          {
+            keys: [
+              ["d w m", "24 hours, 7 days, 30 days"],
+              ["r", "Read again"],
+              ["j k", "Scroll"],
+              ["Esc", "Back"],
+            ],
+          },
+          { text: "Hover a bar for exact numbers. Cost is an estimate from the prices set on each model ([[ai]]). Only counts and names are kept, never messages or secrets, for 90 days; without a volume or cluster they are lost at restart." },
+          { text: "A k9w cluster admin sees the statistics of its clusters only.", need: "!super-admin" },
+        ],
+      },
+      {
+        id: "audit",
+        title: "Audit log",
+        summary: "Who did what, newest first.",
+        blocks: [
+          {
+            keys: [
+              ["/", "Search"],
+              ["u c o", "Filter by user, action, outcome"],
+              ["x", "Clear the filters"],
+              ["Enter", "The whole event"],
+              ["m", "Older events"],
+            ],
+          },
+          {
+            list: [
+              "The first page refreshes every 5 seconds while at the top; the note above the table says what you see.",
+              "In a cluster with one replica and a volume it is the audit file; without, the last 5000 events in memory.",
+              "With several replicas it lists one replica's recent events. The full log is the pods' output or your `audit.webhook.url`.",
+            ],
+          },
+          { text: "A k9w cluster admin sees the events of its clusters only.", need: "!super-admin" },
         ],
       },
     ],

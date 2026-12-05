@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { at, NOW, REPORT } from "./test/overview";
-import { age, blocksOf, cpuText, filterRows, healthText, memText, objectDescribe, objectList, selectable, stepBlock } from "./overview";
+import { OVERVIEW_BLOCKS } from "./names";
+import { fitRows, summaryLayout } from "./overview";
+import { age, blockIndex, BLOCKS, blocksOf, byReason, ONLY_FAILING, onlyLabel, topRows, changeTimeline, cpuText, filterRows, healthBadges, healthText, kpis, memText, nextReason, objectDescribe, objectList, reasonCounts, selectable, stepBlock, warningTimeline, type OverviewReport } from "./overview";
 
 
 const reg = {
@@ -120,5 +122,164 @@ describe("where a row leads", () => {
     expect(blocks.find((b) => b.id === "cluster")!.rows[2]!.level).toBe("crit");
     expect(blocks.find((b) => b.id === "cluster")!.rows[3]!.level).toBe("warn");
     expect(blocks.find((b) => b.id === "events")!.rows.some((r) => r.key === "e|BackOff" && r.level === "warn")).toBe(true);
+  });
+});
+
+describe("the details of the overview", () => {
+  it("has one address per block", () => {
+    expect(BLOCKS.map((b) => b.id)).toEqual(OVERVIEW_BLOCKS);
+    expect([blockIndex("attention"), blockIndex("events"), blockIndex(undefined), blockIndex("pods")]).toEqual([0, 3, -1, -1]);
+  });
+});
+
+describe("the charts of the overview", () => {
+  const rich: OverviewReport = {
+    ...REPORT,
+    attention: [
+      ...REPORT.attention,
+      { severity: "warn", kind: "Pod", namespace: "shop", name: "old", reason: "Restarts", message: "restarted 9 times, the last 12h ago", since: at(12 * 3600) },
+      { severity: "warn", kind: "Pod", namespace: "shop", name: "new", reason: "Restarts", message: "restarted 6 times, the last 5m ago", since: at(300) },
+      { severity: "warn", kind: "Pod", namespace: "shop", name: "wait", reason: "Pending", message: "unschedulable", since: at(600) },
+    ],
+    namespaces: [
+      { name: "quiet", pods: 0, failing: 0, workloads: 1, cpu: 0, mem: 0 },
+      { name: "busy", pods: 9, failing: 0, workloads: 3, cpu: 500, mem: 2 ** 30 },
+      ...REPORT.namespaces,
+    ],
+    cluster: { ...REPORT.cluster!, requests: { cpu: 2000, mem: 2 ** 30 }, allocatable: { cpu: 4000, mem: 8 * 2 ** 30 } },
+    pods: { total: 14, running: 10, pending: 1, failed: 1, succeeded: 1, crashLoop: 1, unknown: 0 },
+    warningTimeline: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1],
+  };
+
+  it("counts block 1 by reason, the worst first, and a chip filters it", () => {
+    expect(reasonCounts(rich).map((r) => [r.reason, r.count, r.level])).toEqual([
+      ["CrashLoopBackOff", 1, "crit"],
+      ["Pending", 1, "warn"],
+      ["Cordoned", 1, "warn"],
+      ["Restarts", 2, "warn"],
+    ]);
+    const rows = blocksOf(rich, NOW)[0]!.rows;
+    expect(byReason(rows, "Restarts").map((r) => r.cells[1])).toEqual(["shop/old", "shop/new"]);
+    expect(byReason(rows, "").length).toBe(5);
+    // "Failing pods": the pods the tile counts, not the old restarts nor the node.
+    expect(byReason(rows, ONLY_FAILING).map((r) => r.cells[1])).toEqual(["shop/web-1", "shop/new", "shop/wait"]);
+    expect([onlyLabel(ONLY_FAILING), onlyLabel("Pending")]).toEqual(["failing pods", "reason Pending"]);
+    // The summary card: the three worst rows, never a faded one.
+    expect(topRows(rows, 3).map((r) => r.cells[1])).toEqual(["shop/web-1", "n2", "shop/new"]); // the rows in the order of the report
+    // A restart older than an hour is faded; a recent one is not.
+    expect(rows.filter((r) => r.faded).map((r) => r.cells[1])).toEqual(["shop/old"]);
+    expect([nextReason(["A", "B"], ""), nextReason(["A", "B"], "A"), nextReason(["A", "B"], "B"), nextReason([], "A"), nextReason(["A"], "gone")]).toEqual(["A", "B", "", "", "A"]);
+  });
+
+  it("sorts the namespaces by failing, then pods, with bars scaled to the column and the empty ones dim", () => {
+    const ns = blocksOf(rich, NOW)[1]!.rows;
+    expect(ns.map((r) => [r.key, r.level])).toEqual([
+      ["shop", "crit"],
+      ["busy", "ok"],
+      ["empty", "dim"],
+      ["quiet", "dim"],
+    ]);
+    expect(ns[0]!.bars).toEqual({ 4: 1, 5: 1 });
+    expect(ns[1]!.bars).toEqual({ 4: 500 / 1500, 5: 1 / 3 });
+    expect(ns[2]!.bars).toEqual({}); // no metrics: no bar, "n/a"
+  });
+
+  it("draws the cluster as gauges, a pod phase bar and health badges", () => {
+    const cl = blocksOf(rich, NOW)[2]!.rows;
+    const cpu = cl.find((r) => r.key === "cpu")!;
+    expect(cpu.cells[1]).toBe("1 of 4 cores (25%, requests 50%)");
+    expect(cpu.viz).toMatchObject({ kind: "gauge", used: 1000, alloc: 4000, req: 2000 });
+    const pods = cl.find((r) => r.key === "pods")!;
+    expect(pods.cells[1]).toBe("Running 10, Pending 1, CrashLoop 1, Failed 1, Succeeded 1");
+    expect(pods.viz).toMatchObject({ kind: "stack" });
+    expect(cl.find((r) => r.key === "health")!.viz).toEqual({
+      kind: "badges",
+      items: [
+        { label: "warn", level: "warn" },
+        { label: "nodes ok", level: "ok" },
+        { label: "pods warn (1 failing)", level: "warn" },
+        { label: "events no access", level: "dim" },
+        { label: "api ok", level: "ok" },
+      ],
+    });
+    expect(healthBadges({ severity: "ok", sections: {}, failingPods: 0 })).toEqual([]);
+    // Without the pod counts (an older server), no phase bar.
+    expect(blocksOf(REPORT, NOW)[2]!.rows.some((r) => r.key === "pods")).toBe(false);
+  });
+
+  it("puts the tiles in a strip, coloured only when they need attention", () => {
+    expect(kpis(rich).map((k) => [k.key, k.value, k.level])).toEqual([
+      ["nodes", "3/3", "warn"], // one cordoned
+      ["pods", "10/14", "ok"],
+      ["failing", "1", "crit"],
+      ["warnings", "2", "warn"],
+      ["cpu", "25%", "ok"],
+      ["mem", "88%", "warn"],
+    ]);
+    expect(kpis(rich).find((k) => k.key === "cpu")!.gauge).toBe(0.25);
+    // A user who may not read the nodes: no node, CPU or memory tile.
+    expect(kpis({ ...rich, cluster: undefined }).map((k) => k.key)).toEqual(["pods", "failing", "warnings"]);
+    const quiet = kpis({ ...rich, namespaces: [], events: [], cluster: { ...rich.cluster!, cordoned: 0, cpu: undefined, mem: undefined, metricsNote: "metrics-server is not installed" } });
+    expect(quiet.map((k) => [k.key, k.value, k.level])).toEqual([
+      ["nodes", "3/3", "ok"],
+      ["pods", "10/14", "ok"],
+      ["failing", "0", "ok"],
+      ["warnings", "0", "ok"],
+      ["cpu", "n/a", "dim"],
+      ["mem", "n/a", "dim"],
+    ]);
+  });
+
+  it("counts the changes per 5 minutes of the last hour, the oldest first", () => {
+    const r: OverviewReport = { ...rich, at: at(0), changes: [at(60), at(240), at(600), at(3599), at(4000)].map((t, i) => ({ kind: "Deployment", namespace: "shop", name: `d${i}`, what: "spec changed", at: t })) };
+    expect(changeTimeline(r)).toEqual([1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 2]); // 10 min ago is in the 10-15 min slot
+    expect(warningTimeline(rich)).toEqual(rich.warningTimeline);
+    expect(warningTimeline(REPORT)).toBeNull();
+  });
+});
+
+describe("the summary fills the frame", () => {
+  it("lays the cards out with no empty slot, whichever are shown", () => {
+    expect(summaryLayout(["attention", "namespaces", "cluster", "events"])).toMatchObject({ cols: "3fr 2fr", rows: "1fr 1fr", areas: '"att ns" "ev cl"' });
+    // No nodes: Needs attention at full height on the left, the other two stacked on the right.
+    expect(summaryLayout(["attention", "namespaces", "events"])).toEqual({ cols: "3fr 2fr", rows: "1fr 1fr", areas: '"att ns" "att ev"', area: { attention: "att", namespaces: "ns", events: "ev" } });
+    // Given its lines, the top right card takes those (at most half) and the one below the rest.
+    expect(summaryLayout(["attention", "namespaces", "events"], { namespaces: 5 }).rows).toBe("min(calc(var(--row-h) * 5), 50%) 1fr");
+    expect(summaryLayout(["attention", "namespaces", "events"], { namespaces: 2 }).rows).toBe("min(calc(var(--row-h) * 4), 50%) 1fr");
+    expect(summaryLayout(["attention", "namespaces", "cluster", "events"], { namespaces: 5 }).rows).toBe("1fr 1fr");
+    expect(summaryLayout(["attention", "events"])).toMatchObject({ rows: "1fr", areas: '"att ev"' });
+    expect(summaryLayout(["namespaces", "events"])).toMatchObject({ cols: "1fr 1fr", areas: '"ns ev"' });
+    expect(summaryLayout(["events"])).toMatchObject({ cols: "1fr", areas: '"ev"' });
+  });
+
+  it("shows as many rows as fit, and +N more only when some are cut", () => {
+    expect(fitRows(4, 10, 3)).toEqual({ shown: 4, more: 0 }); // header + 4 rows fit in 10 lines
+    expect(fitRows(9, 10, 3)).toEqual({ shown: 9, more: 0 }); // exactly
+    expect(fitRows(10, 10, 3)).toEqual({ shown: 8, more: 2 }); // a line for "+2 more"
+    expect(fitRows(30, 1, 3)).toEqual({ shown: 0, more: 30 });
+    expect(fitRows(30, null, 3)).toEqual({ shown: 3, more: 27 }); // not measured: the fallback
+    expect(fitRows(2, null, 3)).toEqual({ shown: 2, more: 0 });
+  });
+
+  it("leaves out the columns that are n/a on every row, with a note", () => {
+    const r: OverviewReport = { ...REPORT, namespaces: REPORT.namespaces.map(({ cpu: _c, mem: _m, ...n }) => n) };
+    const ns = blocksOf(r, NOW)[1]!;
+    expect(ns.header).toEqual(["NAMESPACE", "PODS", "FAILING", "WORKLOADS"]);
+    expect(ns.rows[0]!.cells).toEqual(["shop", "4", "1", "2"]);
+    expect(ns.note).toBe("no metrics: CPU and MEM hidden");
+    expect(ns.cols).toBe("minmax(12ch, 1fr) 6ch 9ch 11ch");
+    // With metrics on some rows the columns stay, n/a where a namespace has none.
+    expect(blocksOf(REPORT, NOW)[1]!.note).toBeUndefined();
+  });
+
+  it("drops the KIND column when every row is of one kind, else gives it the longest kind's width", () => {
+    const pods: OverviewReport = { ...REPORT, attention: REPORT.attention.filter((a) => a.kind === "Pod") };
+    const att = blocksOf(pods, NOW)[0]!;
+    expect(att.header.slice(0, 2)).toEqual(["POD (NAMESPACE/NAME)", "REASON"]);
+    expect(att.rows[0]!.cells.slice(0, 3)).toEqual(["shop/web-1", "CrashLoopBackOff", "5m"]);
+    expect([att.num, att.cardCells]).toEqual([[2], 3]);
+    const mixed = blocksOf({ ...REPORT, attention: [...REPORT.attention, { severity: "warn", kind: "PersistentVolumeClaim", namespace: "shop", name: "data", reason: "Pending", message: "pending", since: at(600) }] }, NOW)[0]!;
+    expect(mixed.cols!.startsWith("22ch ")).toBe(true);
+    expect(blocksOf(REPORT, NOW)[0]!.cols!.startsWith("5ch ")).toBe(true); // Pod, Node: "KIND" itself
   });
 });

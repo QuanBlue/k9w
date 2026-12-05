@@ -37,6 +37,8 @@ export interface Route {
   filter?: string;
   /** The order of a list: a column name in upper case, "-" first for descending; absent: the default. */
   sort?: string;
+  /** A detail of the overview (/ns/_/overview/<block>): its preset, a reason or "failing". */
+  only?: string;
 }
 
 /** The page k9w opens on (an address without a page, and :ctx): the cluster overview. */
@@ -49,6 +51,8 @@ export const ALL_CONTAINERS = "*";
 const CONTROL = /[\u0000-\u001f\u007f]/;
 /** Longer than any selector the server takes ("-l " and 1024 characters). */
 export const MAX_FILTER = 1100;
+/** The preset of an overview detail: a reason ("CrashLoopBackOff") or "failing". */
+const ONLY = /^[A-Za-z][A-Za-z0-9._-]{0,62}$/;
 
 /** Routes whose view is a table that keeps its filter and order in the address (not the xray, a tree). */
 export function hasListState(r: Pick<Route, "name" | "view">): boolean {
@@ -114,6 +118,10 @@ export function parseRoute(pathname: string, search = ""): Route | null {
       r.revision = Number(rev);
     }
   }
+  if (r.resource === OVERVIEW_RES && r.name !== undefined) {
+    const o = new URLSearchParams(search).get("only");
+    if (o && ONLY.test(o)) r.only = o;
+  }
   if (hasListState(r)) {
     const q = new URLSearchParams(search);
     // A value the address bar cannot mean (too long, control characters) is dropped, not an error.
@@ -143,6 +151,7 @@ export function formatRoute(r: Route): string {
   if ((r.view === "logs" || r.view === "shell") && r.container) q.push(`c=${encodeURIComponent(r.container)}`);
   if (r.view === "logs" && r.previous) q.push("prev=1");
   if (r.view === "values" && r.revision) q.push(`rev=${r.revision}`);
+  if (r.only && r.resource === OVERVIEW_RES && r.name !== undefined) q.push(`only=${encodeQuery(r.only)}`);
   if (r.filter && hasListState(r)) q.push(`filter=${encodeQuery(r.filter)}`);
   if (r.sort && hasListState(r)) q.push(`sort=${encodeQuery(r.sort)}`);
   return q.length ? `${p}?${q.join("&")}` : p;

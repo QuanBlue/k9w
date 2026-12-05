@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -95,6 +96,17 @@ type sharedEnv struct {
 // kubeconfig can back editor in team-a, viewer in team-b, nothing in staging.
 func newSharedEnv(t *testing.T) *sharedEnv {
 	t.Helper()
+	return newSharedEnvWith(t, true)
+}
+
+// newSharedEnvWith is newSharedEnv; without read, the cluster's mode cannot be
+// read (it stays unknown, as just after a start when it did not answer).
+func newSharedEnvWith(t *testing.T, read bool) *sharedEnv {
+	t.Helper()
+	readMode := clusters.FixedCeiling(kube.LevelNone, map[string]kube.Level{"team-a": kube.LevelEditor, "team-b": kube.LevelViewer, "staging": kube.LevelNone})
+	if !read {
+		readMode = clusters.FailedReading(errors.New("no answer in time"))
+	}
 	e := &sharedEnv{api: newOpenAPI(t)}
 	primary := newRecordingAPI(t, "primary")
 	cfg, err := config.Load([]string{"--kubeconfig=/kc", "--users-file=/u", "--external-url", "http://127.0.0.1:8080", "--read-only=false"}, func(string) string { return "" }, io.Discard)
@@ -112,7 +124,7 @@ func newSharedEnv(t *testing.T) *sharedEnv {
 	}
 	e.reg = clusters.New(f, st, clusters.Options{Groups: groups, Net: &clusters.NetPolicy{AllowLoopback: true},
 		Test:     func(context.Context, clusters.Credentials) clusters.TestResult { return clusters.TestResult{OK: true} },
-		ReadMode: clusters.FixedCeiling(kube.LevelNone, map[string]kube.Level{"team-a": kube.LevelEditor, "team-b": kube.LevelViewer, "staging": kube.LevelNone})})
+		ReadMode: readMode})
 	yes := true
 	table := []clusters.AccessEntry{
 		{Subject: "user", Name: "ed", Role: "editor", Namespaces: []string{"team-a"}},
@@ -257,5 +269,93 @@ func TestSharedIdentityNamespacesAndInfo(t *testing.T) {
 	// A row in staging (hidden) gives nothing: an account with only that has no access.
 	if _, err := e.reg.AddRow(context.Background(), "low", clusters.AccessEntry{Subject: "user", Name: "st", Role: "viewer", Namespaces: []string{"staging"}}, false); err == nil {
 		t.Fatal("a row in a namespace the kubeconfig cannot read was saved")
+	}
+}
+
+// TestUnknownModeAnswers503: while a stored cluster's mode is not known (just
+// after a start, before its credentials answered), a granted account gets 503
+// cluster_checking on REST and on the WebSocket upgrade, nothing reaches the
+// cluster (no impersonation is tried), and an account without a row still gets
+// the 404 of a cluster it cannot see.
+func TestUnknownModeAnswers503(t *testing.T) {
+	e := newSharedEnvWith(t, false)
+	if mode, _ := e.reg.Mode("low"); mode != "" {
+		t.Fatalf("mode %q", mode)
+	}
+	do := func(target string, upgrade bool) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("GET", target, nil)
+		r.Host = "127.0.0.1:8080"
+		r.Header.Set("Origin", "http://127.0.0.1:8080")
+		if upgrade {
+			r.Header.Set("Connection", "Upgrade")
+			r.Header.Set("Upgrade", "websocket")
+			r.Header.Set("Sec-WebSocket-Version", "13")
+			r.Header.Set("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+		}
+		w := httptest.NewRecorder()
+		e.s.Handler().ServeHTTP(w, r)
+		return w
+	}
+	e.as("ed")
+	e.api.take()
+	w := do("/api/object/_/v1/pods/team-a/p1?cluster=low", false)
+	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), `"cluster_checking"`) ||
+		!strings.Contains(w.Body.String(), "checking this cluster's credentials, try again in a moment") || w.Header().Get("Retry-After") == "" {
+		t.Fatalf("REST: %d %s %v", w.Code, w.Body, w.Header())
+	}
+	if w := do("/ws?cluster=low", true); w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), `"cluster_checking"`) {
+		t.Fatalf("WebSocket: %d %s", w.Code, w.Body)
+	}
+	// The health checks of the cluster (its own credential) run beside; no user
+	// request may reach it (and openAPI fails the test on any impersonation).
+	for _, p := range e.api.take() {
+		if !strings.HasSuffix(p, "/readyz") && !strings.HasSuffix(p, "/version") && !strings.HasSuffix(p, "/nodes") && !strings.HasSuffix(p, "/namespaces/kube-system") {
+			t.Fatalf("a request reached the cluster: %s", p)
+		}
+	}
+	e.as("nobody")
+	if w := do("/api/object/_/v1/pods/team-a/p1?cluster=low", false); w.Code != http.StatusNotFound {
+		t.Fatalf("an account without a row: %d %s", w.Code, w.Body)
+	}
+}
+
+// TestXRayAllNamespacesFansOut: an all-namespace xray for an account limited to
+// namespaces reads each of them, never a cluster-wide list (which its role does
+// not give), and nothing of another namespace reaches the cluster (D5).
+func TestXRayAllNamespacesFansOut(t *testing.T) {
+	e := newSharedEnv(t)
+	// The pod lists only: health checks of the cluster run beside.
+	pods := func() (out []string) {
+		for _, p := range e.api.take() {
+			if strings.HasSuffix(p, "/pods") {
+				out = append(out, p)
+			}
+		}
+		return out
+	}
+	e.as("ed")
+	e.api.take()
+	w := do(e.s, "GET", "/api/xray/_/v1/pods/_all?cluster=low", "127.0.0.1:8080")
+	if w.Code != 200 {
+		t.Fatalf("xray: %d %s", w.Code, w.Body)
+	}
+	seen := pods()
+	want := map[string]bool{"GET /api/v1/namespaces/team-a/pods": true, "GET /api/v1/namespaces/team-b/pods": true}
+	for _, p := range seen {
+		if !want[p] {
+			t.Errorf("unexpected request: %s", p)
+		}
+		delete(want, p)
+	}
+	if len(want) > 0 {
+		t.Fatalf("not read: %v (seen %v)", want, seen)
+	}
+	// One namespace only: vi has team-a.
+	e.as("vi")
+	if w := do(e.s, "GET", "/api/xray/_/v1/pods/_all?cluster=low", "127.0.0.1:8080"); w.Code != 200 {
+		t.Fatalf("xray: %d %s", w.Code, w.Body)
+	}
+	if seen := pods(); len(seen) != 1 || seen[0] != "GET /api/v1/namespaces/team-a/pods" {
+		t.Fatalf("requests: %v", seen)
 	}
 }

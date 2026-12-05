@@ -107,6 +107,13 @@ func TestOverviewEndpoint(t *testing.T) {
 	if rep.Cluster == nil || rep.Cluster.Version != "v1.31.0" || rep.Cluster.Nodes != 1 || rep.Cluster.Ready != 0 || rep.Cluster.Health == nil || rep.Cluster.Health.Severity != "crit" || rep.Cluster.MetricsNote == "" {
 		t.Errorf("cluster: %+v", rep.Cluster)
 	}
+	// The charts: the pods of the namespaces shown (not the protected one) and the Warning timeline.
+	if rep.Pods.Total != 2 || rep.Pods.CrashLoop != 2 || len(rep.WarningTimeline) != overview.Buckets {
+		t.Errorf("pods %+v timeline %v", rep.Pods, rep.WarningTimeline)
+	}
+	if rep.Cluster == nil || rep.Cluster.Requests == nil || rep.Cluster.Allocatable == nil || rep.Cluster.Allocatable.CPU != 2000 {
+		t.Errorf("requests: %+v", rep.Cluster)
+	}
 	// Forbidden jobs: a quiet note, without the API server's wording.
 	if !strings.Contains(strings.Join(rep.Notes, "|"), "you may not list jobs") || strings.Contains(body, "cannot list resource") {
 		t.Errorf("notes %q", rep.Notes)
@@ -152,6 +159,10 @@ func TestOverviewNamespaceLimited(t *testing.T) {
 	}
 	if !rep.Limited || len(rep.Namespaces) != 1 || rep.Namespaces[0].Name != "app" || rep.Namespaces[0].Failing != 1 {
 		t.Errorf("%s", body)
+	}
+	// The pods of app only, and no requests set against the whole cluster.
+	if rep.Pods.Total != 1 || rep.Cluster == nil || rep.Cluster.Requests != nil {
+		t.Errorf("pods %+v cluster %+v", rep.Pods, rep.Cluster)
 	}
 	if len(rep.Attention) != 2 || rep.Attention[0].Kind != "Node" && rep.Attention[1].Kind != "Node" {
 		t.Errorf("the crash loop of app and the node: %+v", rep.Attention)

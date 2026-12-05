@@ -3,7 +3,8 @@ package server
 // GET /api/xray/{group}/{version}/{resource}/{ns}[/{name}]: the tree of one
 // object, or of every object of a resource in a namespace ("_all": in all of
 // them). A protected namespace in the path is refused by s.api (denyPath); an
-// all-namespaces tree leaves the protected ones out.
+// all-namespaces tree leaves the protected ones out; for an account limited to
+// namespaces it is the tree of those namespaces, each read on its own.
 
 import (
 	"net/http"
@@ -35,7 +36,20 @@ func (s *Server) handleXRay(w http.ResponseWriter, r *http.Request, id kube.Iden
 	if !ok {
 		return
 	}
-	tree, err := c.XRay(r.Context(), gvr, ns, name, s.protect.HiddenNamespace(id))
+	hide := s.protect.HiddenNamespace(id)
+	var tree *kube.XRayTree
+	if ns == "" && name == "" {
+		// An account limited to namespaces may not list across all of them: the
+		// tree reads each of its namespaces, as the lists do (D5 of the
+		// authorization test). nss is nil for an account on every namespace.
+		if nss := s.overviewNamespaces(r, id); nss != nil {
+			tree, err = c.XRayIn(r.Context(), gvr, nss, hide)
+		} else {
+			tree, err = c.XRay(r.Context(), gvr, "", "", hide)
+		}
+	} else {
+		tree, err = c.XRay(r.Context(), gvr, ns, name, hide)
+	}
 	if err != nil {
 		s.kubeError(w, r, err)
 		return

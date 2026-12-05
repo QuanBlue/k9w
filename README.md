@@ -18,7 +18,7 @@ Read-only by default, Kubernetes RBAC decides, no database, no CDN, no telemetry
 ![Kubernetes](https://img.shields.io/badge/Kubernetes-1.29%2B-326CE5?logo=kubernetes&logoColor=white)
 ![Docker](https://img.shields.io/badge/image-distroless-2496ED?logo=docker&logoColor=white)
 
-**[Website](https://k9w.thanhquan.dev/)** · [Demo & Screenshots](docs/demo) · [Docs](#documentation) · [Issues](https://github.com/QuanBlue/k9w/issues)
+**[Website](https://k9w.dev/)** · [Demo & Screenshots](docs/demo) · [Docs](#documentation) · [Issues](https://github.com/QuanBlue/k9w/issues)
 
 <p align="center">
   <img src="docs/demo/assets/demo.gif" alt="k9w demo: browsing a Kubernetes cluster from the keyboard" width="800">
@@ -32,38 +32,38 @@ Read-only by default, Kubernetes RBAC decides, no database, no CDN, no telemetry
 ## Why k9w
 
 - **The k9s workflow, in a browser.** `j`/`k` to move, `/` to filter, `:` for commands, `Enter` to drill down, `shift-j` to the owner, `shift-x` for the XRay of a workload. New to the keys? Click the key hints, the toolbar and the column headers.
-- **Small.** About 13 MB to pull (amd64), a 34 MB static binary, 83 KB of gzipped initial JavaScript. See [Footprint](#footprint).
+- **Small.** About 16 MB to pull (amd64), a 41 MB static binary, 111 KB of gzipped initial JavaScript. See [Footprint](#footprint).
 - **Secure by default.** Read-only, shell off, Secret values masked, AI off, two-factor (TOTP or passkey) required. Every risky capability is opt-in and enforced by the server.
-- **No second permission system.** Each request impersonates the signed-in user, so Kubernetes RBAC decides what that user may do.
+- **Kubernetes RBAC decides.** Each request impersonates one k9w user with the groups the cluster's access table gives your account. Only for a kubeconfig that cannot impersonate does k9w [enforce the roles itself](docs/security.md#shared-identity).
 - **Self-contained.** One binary, no database, no CDN assets, no telemetry. It calls the Kubernetes API servers you configure and, only if you turn on the AI assistant, your model provider.
 
 ## Features
 
 **Browse**
 
-- Opens on a cluster overview (`:overview`): what needs attention (failing pods, short workloads, nodes, pending claims, failed Jobs), a row per namespace, the nodes and their usage, and the warning events and changes of the last hour; read with your own permissions, `Enter` goes to the object.
+- Opens on a cluster overview (`:overview`): summary tiles and four cards with charts (what needs attention, the namespaces, the cluster and its nodes, warning events and changes of the last hour). A card opens its full table; it is read with your own rights, so you see only what they allow.
 - Any resource, custom resources included, through API discovery and the Table API, with live watches and a virtualised table.
-- Sort, filter (`/`, a `!` prefix inverts), command bar (`:`) with completion, namespace favourites on `0`-`9`.
+- Sort, filter (`/`: text or regular expression, a `!` prefix inverts), command bar (`:`) with completion, namespace favourites on `0`-`9`.
 - Label selectors (`/-l app=web,tier!=db`, applied by the cluster) and fuzzy name match (`/-f`); filter and order are part of the address.
-- Drill down (deployment, pods, containers, logs) with breadcrumbs and deep-linkable URLs.
+- Drill down (deployment, pods, containers, logs) with breadcrumbs and deep-linkable URLs; jump to a row's owner (`shift-j`) or open the XRay tree of a workload (`shift-x`).
 - Logs of all pods of a Deployment, StatefulSet, DaemonSet, ReplicaSet, Job or Service (`l`): one view with a `pod/container` prefix that follows rollouts (up to 20 containers).
 - Bookmarks: keep a list view under a name (`Shift-b`), open it again from `:bm`; stored in the browser only.
 - Describe and YAML; logs with range presets, previous container, wrap, timestamps and autoscroll.
 - CPU and memory columns and header charts (needs metrics-server).
 - Cluster diagnostic in the header: one line that says whether the cluster is healthy (nodes, failing pods, API server, recent warnings), with a detail panel on `!`; read with your own permissions.
 - Used space of PVCs and PVs (`USED`, `%USED`) from the kubelets, off by default (`--volume-stats`; needs only `nodes/stats`, never `nodes/proxy`).
-- 43 themes, an in-app user guide (`:guide`), and a `?` help generated from the key table.
+- 43 themes, an in-app user guide (`:guide`, in English, showing only what your role and the server's features allow), and a `?` help generated from the key table.
 
 **Operate**
 
 - Interactive shell in a container (`--feature-exec`).
+- Mark rows (`space`) to delete, kill, scale, restart, cordon or uncordon them together.
 - Edit (as `kubectl edit`: removed lines are removed, a concurrent change is never overwritten), delete and kill (type the name), scale, rollout restart (`--read-only=false`).
 - Nodes: cordon, uncordon and drain (Eviction API, PodDisruptionBudgets respected, live progress). Workloads: set image, rollout history and undo. CronJobs: trigger, suspend and resume. The history is a read; the rest need `--read-only=false`.
 - Secret decode, and editing Secrets together with writes (`--feature-secret-reveal`).
 - Helm releases (`:helm`) without the Helm SDK: list, history, notes and manifest; values need the reveal flag, rollback and uninstall need writes.
-- `:can-i`: what you, or for administrators another account, may do in a namespace
-- Raw TCP port forwarding with `k9w port-forward`, for databases and other protocols
-- Port forwarding to a pod or Service over HTTP and WebSocket (`shift-f`, `:pf`; `--feature-port-forward`): a random link that ends with your session, with the pod's page in a sandbox ([details](docs/security.md#port-forwarding)).
+- `:can-i`: what you, or for super-admins another account, may do in a namespace.
+- Port forwarding to a pod or Service over HTTP and WebSocket (`shift-f`, `:pf`; `--feature-port-forward`): a random link that ends with your session, with the pod's page in a sandbox; for databases and other protocols, a raw TCP forward through `k9w port-forward` ([details](docs/security.md#port-forwarding)).
 - The YAML editor is vim (always on, starts in normal mode; `:w`, `:wq`, `:q`, `Ctrl-s`), and long lines wrap.
 - Leaving the YAML editor or an admin form with unsaved changes asks: save (or apply), discard or cancel.
 
@@ -71,10 +71,10 @@ Read-only by default, Kubernetes RBAC decides, no database, no CDN, no telemetry
 
 - Local users with a password and a second factor, TOTP or a passkey (WebAuthn: fingerprint, face, screen lock or security key; `:passkeys`), recovery codes, idle and absolute session timeouts, `:passwd`. Passkeys need HTTPS at a host name, or `localhost`.
 - Built-in groups `k9w:viewer`, `k9w:editor` and `k9w:super-admin`, per-cluster access tables, and k9w cluster admins who manage the accounts of their own clusters.
-- Admin console (`:admin`): Users, Audit log, Security, Server, AI, Clusters, Statistics and Backup (export and restore the whole state as one encrypted file). In a cluster, the audit log view holds recent events only, Security and Server are read-only, and creating groups works in [local mode](docs/local-mode.md) only.
-- Several clusters: admins add remote clusters, users switch with `:ctx`, and each tab keeps its cluster in the URL.
+- Admin console (`:admin`): Users, Clusters, Security, Server, AI, Backup, Statistics and Audit log (export and restore the whole state as one encrypted file). In a cluster, the audit log view holds recent events only, Security and Server are read-only, and creating groups works in [local mode](docs/local-mode.md) only.
+- Several clusters: super-admins add remote clusters, users switch with `:ctx`, and each tab keeps its cluster in the URL. A kubeconfig that cannot impersonate works too, with a [shared identity](docs/security.md#shared-identity) and a role ceiling per namespace.
 - In a cluster: statistics, assistant token budgets and conversations (encrypted), lockouts and port forwards are [kept in Secrets](docs/deploy.md#where-k9w-keeps-its-data), so they survive restarts and show one total; [several replicas](docs/deploy.md#replicas) without a database; and an [audit log](docs/deploy.md#audit-log) sent to a webhook or, with one replica, kept on a volume. In local mode the same state is files next to the users file ([local mode](docs/local-mode.md)).
-- [Backup and restore](docs/deploy.md#backup-and-restore) of the whole state as one encrypted file (`k9w backup`, `k9w restore`, or the admin console), across clusters and local mode, with a safety backup before a restore; optional [scheduled backups to S3-compatible storage](docs/deploy.md#scheduled-backups-to-object-storage), encrypted to age public keys that never enter the cluster.
+- [Backup and restore](docs/deploy.md#backup-and-restore) of the whole state as one encrypted file (`k9w backup`, `k9w restore`, or the admin console), across clusters and local mode, with a safety backup before a restore; optional [scheduled backups to S3-compatible storage](docs/deploy.md#scheduled-backups-to-object-storage), encrypted to age public keys that never enter the cluster. Their settings are edited in the admin console in local mode and come from Helm values in a cluster.
 
 **AI assistant** (off by default)
 
@@ -86,6 +86,9 @@ Read-only by default, Kubernetes RBAC decides, no database, no CDN, no telemetry
 ## Screenshots
 
 <table>
+  <tr>
+    <td colspan="2"><img src="site/img/overview.webp" alt="Cluster overview with summary cards and charts"><br><sub>Cluster overview</sub></td>
+  </tr>
   <tr>
     <td width="50%"><img src="site/img/pods.webp" alt="Pod list with live status and resource usage"><br><sub>Pods</sub></td>
     <td width="50%"><img src="site/img/ai.webp" alt="AI assistant investigating a workload"><br><sub>AI assistant (captured with a scripted model server)</sub></td>
@@ -117,6 +120,8 @@ Open `http://127.0.0.1:8080`. Another kubeconfig needs `=`: `--dev-kubeconfig=/p
 
 ### 2. Container image, with login (local mode)
 
+These commands use the `edge` image, built from `master`, which this README describes. The `0.1.0` release is older and its commands differ: follow the [README of that tag](https://github.com/QuanBlue/k9w/blob/v0.1.0/README.md).
+
 Local mode adds accounts, two-factor and impersonation. It is meant for development and testing on your own machine. Open it in Chrome or Firefox: Safari and other WebKit browsers refuse the sign-in cookie over plain http. The commands below are for Linux (`--network host` also lets the container reach a kind cluster on `127.0.0.1`).
 
 ```sh
@@ -125,31 +130,32 @@ mkdir -p ~/.config/k9w
 # Create the first account; this prints a one-time link to open once the server runs.
 docker run --rm -it --user "$(id -u):$(id -g)" \
   -v "$HOME/.config/k9w:/data" \
-  ghcr.io/quanblue/k9w:0.1.0 \
+  ghcr.io/quanblue/k9w:edge \
   user add admin --group k9w:super-admin --users-file /data/users.json --url http://localhost:8080
 
 # Start the server, then open http://localhost:8080
 docker run --rm --network host --user "$(id -u):$(id -g)" \
   -v "$HOME/.config/k9w:/data" \
   -v "$HOME/.kube/config:/kube/config:ro" \
-  ghcr.io/quanblue/k9w:0.1.0 \
+  ghcr.io/quanblue/k9w:edge \
   serve --kubeconfig /kube/config --users-file /data/users.json \
   --external-url http://localhost:8080
 ```
 
-Use the `edge` tag instead for the newest build of `master`. Images are signed: [how to verify](docs/security.md#verify-the-image).
+`edge` moves with `master`; pin a digest to stay on one build. Images are signed: [how to verify](docs/security.md#verify-the-image).
 
 - The kubeconfig identity must be allowed to impersonate users and groups, and your cluster needs [RBAC for the k9w groups](docs/local-mode.md#permissions-for-your-users). A cluster-admin kubeconfig can already impersonate.
 - The kubeconfig must be self-contained inside the container: certificate files referenced by path are not mounted, and the image has no other programs, so an `exec` credential plugin cannot run.
 
 ### 3. In a cluster (Helm)
 
-Needs Kubernetes 1.29 or later and TLS in front of k9w (Ingress or Gateway API). The chart runs the image of its own version (`0.1.0`); `--set image.tag=edge` runs the newest build of `master` instead.
+Needs Kubernetes 1.29 or later and TLS in front of k9w (Ingress or Gateway API). The chart in a checkout of `master` is ahead of the last release, so set `image.tag=edge`; for `0.1.0`, use the chart attached to [that release](https://github.com/QuanBlue/k9w/releases/tag/v0.1.0).
 
 ```sh
 git clone https://github.com/QuanBlue/k9w
 cd k9w
 helm install k9w deploy/helm/k9w -n k9w --create-namespace \
+  --set image.tag=edge \
   --set externalURL=https://k9w.example.com \
   --set ingress.enabled=true --set ingress.className=<class> \
   --set ingress.tls.secretName=k9w-tls
@@ -159,6 +165,8 @@ kubectl -n k9w exec deploy/k9w -- k9w user add alice --group k9w:super-admin
 ```
 
 Gateway API, Kustomize, sub paths, NetworkPolicy, RBAC and backups: [docs/deploy.md](docs/deploy.md).
+`helm uninstall` also deletes the data k9w stored in the cluster; set `uninstall.keepData=true` to keep it
+([uninstall](docs/deploy.md#uninstall)).
 Back up the whole state into one encrypted file with `k9w backup`, and restore it, here or in
 another cluster or local mode, with `k9w restore` ([runbook](docs/deploy.md#backup-and-restore)), or from
 the admin console's Backup section (`:backup`).
@@ -220,11 +228,12 @@ Commands:
 | Command | What it does |
 |---|---|
 | `k9w serve` | Run the web server |
-| `k9w user` | Manage accounts: `add`, `list`, `passwd`, `disable`, `enable`, `reset-2fa`, `delete` |
-| `k9w cluster` | Manage remote clusters from the command line (`k9w cluster -h`) |
+| `k9w user` | Manage accounts: `add`, `link`, `list`, `passwd`, `disable`, `enable`, `reset-2fa`, `unlock`, `delete` |
+| `k9w cluster` | Manage clusters from the command line: `list`, `add`, `delete`, `test`, `access`, `look`, `rbac` |
 | `k9w settings show\|reset` | Print or remove the settings saved in the admin console (local mode) |
 | `k9w ai check` | Send one small request to each configured model |
 | `k9w backup`, `k9w restore` | Write an encrypted backup of the whole state, or replace the state with one ([deploy.md](docs/deploy.md#backup-and-restore)). `k9w backup keygen` makes an age key, `k9w backup list` lists a bucket |
+| `k9w port-forward` | On your own computer: the local end of a TCP port forward made in the web UI |
 | `k9w version` | Print version information |
 
 The mode follows from the flags: `--dev-kubeconfig` is dev mode, `--kubeconfig` with `--users-file` is local mode, and neither inside a pod is in-cluster mode. Main `serve` flags (`k9w serve -h` lists all of them):
@@ -235,7 +244,7 @@ The mode follows from the flags: `--dev-kubeconfig` is dev mode, `--kubeconfig` 
 | `--external-url` | none | URL browsers use, may include a sub path; required outside dev mode; `https` unless loopback |
 | `--context` | current | Kubeconfig context (dev and local mode) |
 | `--groups` | the three built-in groups | Allowlist of groups k9w may impersonate |
-| `--session-idle-timeout` | `12h` | End idle sessions (never above the absolute timeout) |
+| `--session-idle-timeout` | `30m` | End idle sessions (never above the absolute timeout) |
 | `--session-absolute-timeout` | `12h` | End sessions this long after login |
 | `--exec-idle-timeout` | `15m` | Close a shell with no input |
 | `--exec-max-lifetime` | `4h` | Close a shell that has been open this long |
@@ -275,19 +284,19 @@ Full reference: [docs/keybindings.md](docs/keybindings.md).
 - **First release: v0.1.0** ([changelog](CHANGELOG.md)). `ghcr.io/quanblue/k9w` is published for linux/amd64 and linux/arm64: version tags for releases, `edge` from `master`. Images are signed with cosign ([verify](docs/security.md#verify-the-image)).
 - **In-cluster mode** has been tested on kind behind Envoy Gateway. It has not run on a production or managed cluster. In the admin console the Audit log shows only the latest 5000 events since the pod started unless a volume is set (the full log is the pod's stdout), Security and Server are read-only (change them with Helm values), and creating groups is for local mode.
 - **One replica by default.** [Several replicas](docs/deploy.md#replicas) are new: tested by unit tests, a two-server test and an integration test on kind, not under load or with node failures. The admin sees one set of totals and any replica continues an assistant conversation; the per-address sign-in limit and the assistant's requests per minute are approximate ([limits](docs/security.md#replicas)).
-- **Central state, stored conversations and backups** are on `master` and `edge`, not in a release yet ([changelog](CHANGELOG.md)). They have unit, end-to-end and integration tests (a fake S3 server, and MinIO), and have not run on a production cluster or against AWS, R2 or GCS ([what is not verified](docs/security.md#not-implemented-or-not-verified-yet)).
+- **Much of this README is on `master` and `edge` only**, not in a release yet, among it the cluster overview, the current roles, central state, stored conversations and backups ([changelog](CHANGELOG.md)). State and backups have unit, end-to-end and integration tests (a fake S3 server, and MinIO), and have not run on a production cluster or against AWS, R2 or GCS ([what is not verified](docs/security.md#not-implemented-or-not-verified-yet)).
 - **No independent security review** or penetration test.
 - **The AI assistant** has been tested only against scripted model servers. No test calls a real provider.
-- **Port forwarding** carries HTTP and WebSocket only. Applications that need cookies or local storage, or that load files from absolute paths such as `/static/app.js`, do not work; use `kubectl port-forward` for them.
+- **Port forwarding in the browser** carries HTTP and WebSocket only. Applications that need cookies or local storage, or that load files from absolute paths such as `/static/app.js`, do not work there; use a TCP forward (`k9w port-forward`) or `kubectl port-forward` for them.
 - **Not implemented:** OIDC, passwordless sign-in.
 
 ### Footprint
 
 | Measure | Value |
 |---|---|
-| Initial JavaScript, gzipped (2026-12-01) | 83.2 KB (budget 150 KB) |
-| Static binary with the UI (2026-12-01, linux/amd64) | 34 MB |
-| Image download, compressed (`edge` image published on 2026-12-01) | about 13 MB (amd64), 11 MB (arm64) |
+| Initial JavaScript, gzipped (2026-12-06) | 110.8 KB (budget 150 KB) |
+| Static binary with the UI (2026-12-06, linux/amd64) | 41 MB |
+| Image download, compressed (`edge` image published on 2026-12-05) | about 16 MB (amd64), 15 MB (arm64) |
 | Memory, dev mode on a 1-node kind cluster, 39 pods (2026-11-29, not re-measured) | about 28 MB idle, 33 MB with one viewer |
 
 A password login uses argon2id with 64 MiB, so memory rises for a moment during each login.

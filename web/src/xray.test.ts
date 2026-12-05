@@ -55,5 +55,6 @@ describe("xrayRows", () => {
   it("gives equal siblings their own uid", () => {
     const { rows } = xrayRows({ nodes: [{ kind: "Pod", name: "a" }, { kind: "Pod", name: "a" }] }, false);
     expect(new Set(rows.map((r) => r.uid)).size).toBe(2);
+    expect(xrayCols(false).map((c) => c.name)).toEqual(["NAME", "KIND", "STATUS"]);
   });
 });

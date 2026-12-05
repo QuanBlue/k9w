@@ -1,10 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   addBookmark,
   BOOKMARK_COLS,
   bookmarkRows,
   cleanName,
   defaultName,
+  describeRoute,
   loadBookmarks,
   MAX_BOOKMARKS,
   parseStore,
@@ -173,5 +174,37 @@ describe("bookmarks in the app", () => {
   it("reads as bookmarks in the breadcrumbs", () => {
     const crumbs = crumbsFor({ route: { ns: "a", resource: "pods" }, stack: ["/ns/_/k9w-bookmarks"] });
     expect(crumbs.map((c) => c.label)).toEqual(["bookmarks", "pods"]);
+  });
+
+  it("covers browserStore, default id, ascending sort, empty name, and invalid bookmark path", () => {
+    // browserStore when localStorage is undefined (default in node)
+    expect(loadBookmarks()).toEqual([]);
+    expect(saveBookmarks([])).toBe(false);
+    // browserStore when localStorage throws
+    vi.stubGlobal("localStorage", {
+      getItem: () => {
+        throw new Error("denied");
+      },
+      setItem: () => {
+        throw new Error("denied");
+      },
+    });
+    expect(loadBookmarks()).toEqual([]);
+    expect(saveBookmarks([])).toBe(false);
+    // browserStore getter throwing
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      get() {
+        throw new Error("blocked");
+      },
+    });
+    expect(loadBookmarks()).toEqual([]);
+    vi.unstubAllGlobals();
+
+    const added = addBookmark([], "My pods", "/ns/default/pods");
+    expect("list" in added && added.list[0]!.id.length).toBeGreaterThan(0);
+    expect(addBookmark([], "   ", "/ns/default/pods")).toHaveProperty("error");
+    expect(describeRoute({ ns: "default", resource: "pods", sort: "NAME" }).sort).toBe("NAME");
+    expect(bookmarkRows([{ id: "bad", name: "bad", path: "/not-a-route" }])).toEqual([]);
   });
 });

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setCsrfToken } from "../api";
 import { finishStepUp, stepUpPending } from "../auth/stepup";
-import { ACTION_TITLES, confirmBlock, countdown, cut, execute, isExpired, MISMATCH_TEXT, msLeft, parseGvr, PROPOSAL_HEADER, STALE_TEXT, targetOf, UNAVAILABLE_TEXT } from "./propose";
+import { ACTION_TITLES, confirmBlock, countdown, cut, execute, isExpired, MISMATCH_TEXT, msLeft, parseGvr, PROPOSAL_HEADER, STALE_TEXT, targetOf, UNAVAILABLE_TEXT, writeCall } from "./propose";
 import type { Card } from "./wire";
 
 const NOW = Date.parse("2026-11-29T10:00:00Z");
@@ -259,5 +259,45 @@ describe("proposal facts", () => {
     expect(confirmBlock(del, "WEB", NOW)).toBe("type web to confirm");
     expect(confirmBlock(del, "web", NOW)).toBeNull();
     expect(confirmBlock({ ...del, expires: later(-1) }, "web", NOW)).toBe("expired");
+  });
+});
+
+describe("propose remaining edge cases", () => {
+  it("formats helm_rollback target, rejects missing revisionTo, and falls back to STALE_TEXT on empty message", async () => {
+    expect(targetOf({ kind: "helm_rollback", gvr: "", namespace: "ns", name: "rel" })).toBe("helm/ns/rel");
+    expect(() =>
+      writeCall({
+        id: "p1",
+        kind: "helm_rollback",
+        gvr: "",
+        namespace: "ns",
+        name: "rel",
+        reason: "",
+        risk: "",
+        undo: "",
+        executable: true,
+        typeName: false,
+        expires: new Date(Date.now() + 60_000).toISOString(),
+      }),
+    ).toThrow("revision");
+
+    setCsrfToken("csrf-1");
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ error: { code: "proposal_stale", message: "" } }), { status: 409 }));
+    const res = await execute({
+      id: "p2",
+      kind: "restart",
+      gvr: "apps/v1/deployments",
+      namespace: "default",
+      name: "api",
+      reason: "",
+      risk: "",
+      undo: "",
+      executable: true,
+      typeName: false,
+      expires: new Date(Date.now() + 60_000).toISOString(),
+    });
+    expect(res).toEqual({ outcome: "failed", detail: "HTTP 409" });
+    vi.unstubAllGlobals();
+    setCsrfToken("");
   });
 });

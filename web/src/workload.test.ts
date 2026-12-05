@@ -5,11 +5,15 @@ import {
   DRAIN_DEFAULTS,
   drainBody,
   drainFormError,
+  getRollout,
   imageChanges,
   imageError,
   ndjson,
+  planDrain,
   rolloutRows,
   runDrain,
+  setImages,
+  undoRollout,
   type DrainLine,
   type Revision,
 } from "./workload";
@@ -110,5 +114,42 @@ describe("rollout history", () => {
     const to = { ...rev(1, "nginx:1"), images: [{ name: "app", image: "nginx:1" }, { name: "new", image: "n:1" }] };
     expect(imageChanges(from, to)).toEqual(["app: nginx:2 → nginx:1", "new: added with n:1", "side: removed"]);
     expect(imageChanges(from, from)).toEqual(["app: nginx:2 (unchanged)", "side: s:1 (unchanged)"]);
+    expect(imageChanges(undefined, to)).toEqual(["app: added with nginx:1", "new: added with n:1"]);
+  });
+
+  it("covers fallback fields, rollout unknown age, and workload API helpers", async () => {
+    expect(containersOf({ group: "", resource: "pods" }, { spec: { containers: [{}] } })).toEqual([{ name: "", image: "", init: false }]);
+    const rows = rolloutRows("ns", [{ revision: 1, name: "r1", created: "bad", images: [], changeCause: "", current: false }], 0);
+    expect(rows[0]!.cells[2]).toBe("<unknown>");
+    expect(rows[0]!.cells[4]).toBe("<none>");
+
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      calls.push(url);
+      return new Response(JSON.stringify({ revisions: [], revision: 2, pods: [], unschedulable: false }));
+    });
+    await setImages("apps/v1/namespaces/ns/deployments/web", [{ name: "app", image: "nginx:2", init: false }]);
+    await planDrain("v1/nodes/n1", DRAIN_DEFAULTS);
+    await getRollout("apps/v1/namespaces/ns/deployments/web");
+    await undoRollout("apps/v1/namespaces/ns/deployments/web", 2);
+    expect(calls).toHaveLength(4);
+    vi.unstubAllGlobals();
+  });
+
+  it("handles reader error in runDrain as outcome_unknown", async () => {
+    vi.stubGlobal("fetch", async () => ({
+      ok: true,
+      status: 200,
+      headers: new Headers(),
+      body: {
+        getReader: () => ({
+          read: async () => {
+            throw new Error("reset");
+          },
+        }),
+      },
+    }));
+    await expect(runDrain("v1/nodes/n1", DRAIN_DEFAULTS, new AbortController().signal, () => {})).rejects.toThrow("outcome_unknown" in {} ? "" : "connection ended");
+    vi.unstubAllGlobals();
   });
 });

@@ -2,7 +2,7 @@
 // the RBAC role the server generates.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { accessRolesMarkdown, ACCESS_ROLES, BUILTIN_GROUPS, capabilitiesMarkdown, CAPABILITIES, CLUSTER_ADMIN_INFO, COLUMNS, EDIT_RESOURCES, EDIT_VERBS, GROUP_INFO } from "./roles";
+import { accessRolesMarkdown, ACCESS_ROLES, BUILTIN_GROUPS, capabilitiesMarkdown, CAPABILITIES, CLUSTER_ADMIN_INFO, COLUMNS, CUSTOM_GROUP_INFO, EDIT_RESOURCES, EDIT_VERBS, GROUP_INFO, groupInfo } from "./roles";
 
 const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 
@@ -32,5 +32,7 @@ describe("roles", () => {
     expect(ACCESS_ROLES.filter((r) => r.givenBy.includes("cluster admin")).map((r) => r.role)).toEqual(["none", "viewer", "editor"]);
     expect(BUILTIN_GROUPS).not.toContain("k9w:admin");
     expect(Object.keys(GROUP_INFO)).toEqual([...BUILTIN_GROUPS]);
+    expect(groupInfo("k9w:viewer")).toBe(GROUP_INFO["k9w:viewer"]);
+    expect(groupInfo("team-custom")).toBe(CUSTOM_GROUP_INFO);
   });
 });

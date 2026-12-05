@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { crumbsFor } from "./crumbs";
-import { createRouter, deriveStack, formatRoute, parseRoute, resolve, type HistoryLike } from "./router";
+import { createRouter, DEFAULT_ROUTE, deriveStack, formatRoute, parseRoute, resolve, type HistoryLike } from "./router";
 
 function fakeHistory() {
   // A tiny in-memory history with back() that fires the router's sync like popstate.
@@ -232,5 +232,32 @@ describe("logs of all containers", () => {
     expect(parseRoute("/ns/d/pods/p/logs", "?c=*&prev=1")!.previous).toBeUndefined();
     expect(parseRoute("/ns/d/pods/p/shell", "?c=*")).toBeNull();
     expect(formatRoute({ ns: "d", resource: "pods", name: "p", view: "logs", container: "*" })).toBe("/ns/d/pods/p/logs?c=*");
+  });
+
+  it("covers takeUnknownPath, /c/default, and popTo/back edge cases", () => {
+    expect(parseRoute("/c/default")).toBeNull();
+    const h = { state: null as unknown, pushState(s: unknown) { this.state = s; }, replaceState(s: unknown) { this.state = s; }, back() {} };
+    const r = createRouter(h, "/not-a-valid-route", "");
+    expect(r.takeUnknownPath()).toBe("/not-a-valid-route");
+    expect(r.takeUnknownPath()).toBeUndefined();
+
+    // stack with query string and invalid entry
+    r.sync("/ns/default/pods/p1/yaml", "", { k9w: 1, stack: ["/invalid-path", "/ns/default/pods?sort=NAME"], child: false });
+    r.popTo(-1);
+    r.popTo(99);
+    // popTo last stack entry delegates to back()
+    r.popTo(1);
+    expect(r.route()).toEqual({ ns: "default", resource: "pods", sort: "NAME" });
+    // popTo earlier entry with query string and invalid entry
+    r.sync("/ns/default/pods/p1/yaml", "", { k9w: 1, stack: ["/ns/default/pods?sort=NAME", "/ns/default/pods"], child: false });
+    r.popTo(0);
+    expect(r.route()).toEqual({ ns: "default", resource: "pods", sort: "NAME" });
+    r.sync("/ns/default/pods/p1/yaml", "", { k9w: 1, stack: ["/invalid-path", "/ns/default/pods"], child: false });
+    r.popTo(0);
+    expect(r.route()).toEqual(DEFAULT_ROUTE);
+    // back() with invalid parent falls back to DEFAULT_ROUTE
+    r.sync("/ns/default/pods/p1/yaml", "", { k9w: 1, stack: ["/invalid-path"], child: false });
+    expect(r.back()).toBe(true);
+    expect(r.route()).toEqual(DEFAULT_ROUTE);
   });
 });

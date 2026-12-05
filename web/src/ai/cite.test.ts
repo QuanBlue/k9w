@@ -114,3 +114,24 @@ describe("context meter", () => {
     expect(ctxTitle({ used: 1500, max: 8000 })).toContain("1,500 of 8,000");
   });
 });
+
+describe("pickSelection fallbacks", () => {
+  it("uses default getSelection when omitted and falls back to getBoundingClientRect when rects are empty", () => {
+    const node = {};
+    const root = { contains: (n: unknown) => n === node } as unknown as Element;
+    expect(pickSelection(root)).toBeNull();
+
+    const sel = {
+      rangeCount: 1,
+      isCollapsed: false,
+      anchorNode: node,
+      focusNode: node,
+      toString: () => "› quoted line",
+      getRangeAt: () => ({
+        getClientRects: () => [],
+        getBoundingClientRect: () => ({ right: 42, bottom: 84 }),
+      }),
+    } as unknown as Selection;
+    expect(pickSelection(root, sel)).toEqual({ text: "quoted line", x: 42, y: 84 });
+  });
+});

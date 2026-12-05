@@ -171,5 +171,22 @@ describe("nsChoices", () => {
     expect(nsChoices(null, ["", "default", "x"], "").map((c) => c.value)).toEqual(["", "default", "x"]);
     expect(nsChoices(null, ["", "default"], "other").map((c) => c.value)).toEqual(["other"]);
     expect(nsChoices(null, ["", "default"], "Bad Name!")).toEqual([]);
+    expect(nsChoices(["a", "b"], [], "", false).map((c) => c.value)).toEqual(["a", "b"]);
+  });
+
+  it("handles non-ratio ready without desired, rows before cols, and deleting ok rows", () => {
+    const judge = classifier("ready", [{ name: "READY", priority: 0 }]);
+    expect(judge(["not-a-ratio"])).toBe("ok");
+    const judgeNaN = classifier("ready", [{ name: "READY", priority: 0 }, { name: "DESIRED", priority: 0 }]);
+    expect(judgeNaN(["bad", "3"])).toBe("ok");
+
+    const t = new Tally("pod");
+    t.apply({ id: "1", t: "rows", rows: [{ uid: "u1", ns: "d", name: "p1", cells: ["p1", "Running"] }] });
+    expect(t.ok).toBe(0);
+    t.apply({ id: "1", t: "cols", cols: [{ name: "NAME", priority: 0 }, { name: "STATUS", priority: 0 }] });
+    t.apply({ id: "1", t: "rows", rows: [{ uid: "u1", ns: "d", name: "p1", cells: ["p1", "Running"] }] });
+    expect(t.ok).toBe(1);
+    t.apply({ id: "1", t: "diff", del: ["u1"] });
+    expect(t.ok).toBe(0);
   });
 });

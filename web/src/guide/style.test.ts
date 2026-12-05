@@ -8,6 +8,7 @@ describe("classify", () => {
     for (const k of ["Esc", "Enter", "shift-n", "ctrl-c", "j", "←", "0-9", "PgUp", "F5"]) expect(classify(k)).toBe("key");
     for (const v of ["--flag", "a=b", "<ns>", "30s", '"x"']) expect(classify(v)).toBe("val");
     for (const r of ["Pods", "Deployments,", "Containers", "Anything"]) expect(classify(r)).toBe("res");
+    for (const s of [".", ",", ";", "..."]) expect(classify(s)).toBe("sep");
   });
 });
 

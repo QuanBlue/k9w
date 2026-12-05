@@ -37,3 +37,15 @@ describe("tool line details", () => {
     expect(r.map((x) => x.k)).toEqual(["status", "tool", "target"]);
   });
 });
+
+describe("toolFacts edge cases", () => {
+  it("handles empty target, error with no note, and missing duration", () => {
+    expect(toolFacts({ call: "1", name: "list_pods", target: "", state: "error" })).toEqual([
+      { k: "status", v: "failed" },
+      { k: "tool", v: "list_pods" },
+      { k: "target", v: "-" },
+      { k: "error", v: "no detail" },
+      { k: "took", v: "-" },
+    ]);
+  });
+});

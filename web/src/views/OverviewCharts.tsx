@@ -1,4 +1,5 @@
-// The small charts of the overview (OverviewView.tsx): the tiles of the strip, a usage gauge,
+// The small charts of the overview (OverviewView.tsx), drawn as the header draws its meters: the
+// tiles of the strip (text, coloured only when they need a look), a usage gauge,
 // the pod phase bar, health badges, the reason chips of block 1 and the columns of the last
 // hour of block 4. Hand-written SVG and CSS coloured by theme variables; every chart has a label
 // for screen readers and its numbers in text beside it, so none reads by colour alone. The
@@ -33,7 +34,7 @@ export function KpiStrip(props: { items: Kpi[]; onPick: (k: Kpi) => void }): JSX
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => props.onPick(k)}
           >
-            <span class="ov-kpi-label">{k.label}</span>
+            <span class="ov-kpi-label">{k.label}:</span>
             <span class="ov-kpi-value">{k.value}</span>
             <Show when={k.gauge !== undefined}>
               <MiniBar share={k.gauge!} level={k.level} class="ov-kpi-bar" />
@@ -117,9 +118,8 @@ export function Badges(props: { items: { label: string; level: Level }[] }): JSX
   );
 }
 
-/** The counts by reason of block 1: a chip each, a bar of its share; a click (or c) shows that reason only. */
+/** The counts by reason of block 1, as text with coloured numbers; a click (or c) shows that reason only. */
 export function ReasonChips(props: { items: ReasonCount[]; active: string; onPick: (reason: string) => void; always?: boolean; failing?: number }): JSX.Element {
-  const max = () => Math.max(1, ...props.items.map((r) => r.count));
   const pick = (e: MouseEvent, reason: string) => {
     e.stopPropagation(); // not the click of the card around
     props.onPick(reason);
@@ -157,7 +157,6 @@ export function ReasonChips(props: { items: ReasonCount[]; active: string; onPic
               onClick={(e) => pick(e, props.active === r.reason ? "" : r.reason)}
             >
               {r.reason} <b>{r.count}</b>
-              <MiniBar share={r.count / max()} level={r.level} />
             </button>
           )}
         </For>

@@ -3,7 +3,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
-import { atList, ADMIN_SECTIONS, api, BASE, choose, command, expectOptions, COOKIE, editUserRecord, exerciseSplitter, expectClean, expectTabKeepsSection, filter, headers, kubectl, loaded, names, nextTotp, NS, PREFIX, row, rows, selectRow, shot, title, themeShots, trackCsp, uiShot, waitTerm, watch, xshot } from "./lib.mjs";
+import { atList, ADMIN_SECTIONS, api, BASE, choose, command, expectOptions, COOKIE, editUserRecord, exerciseSplitter, expectClean, expectTabKeepsSection, filter, headers, kubectl, loaded, names, nextTotp, NS, overviewShots, PREFIX, row, rows, selectRow, shot, title, themeShots, trackCsp, uiShot, waitTerm, watch, xshot } from "./lib.mjs";
 import { applyNavFixtures, NAV, NAV_SECRET } from "./nav-fixtures.mjs";
 
 test.describe.configure({ mode: "serial" });
@@ -442,6 +442,8 @@ test("admin: :users adds a user with an enrollment link, edits, enables, deletes
 
   // Delete it: the name must be typed.
   await totpLogin(admin, "Overview"); // signed in at /, so on the overview
+  // The overview of a super-admin on the primary, for the record (E2E_OVERVIEW_SHOTS_V2).
+  await overviewShots(page, "admin", { themes: ["k9s", "k9w-light", "one-dark"], detail: "attention" });
   await command(page, "users");
   await loaded(page, 3);
   // fresh is under two groups: the filter leaves two rows, either one is the user.
@@ -2079,7 +2081,13 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
   await expect(title(page)).toContainText("Overview"); // the switch reloads the view: a key pressed meanwhile is lost
   await command(page, "ctx default");
   await expect(page).toHaveURL(`${BASE}/ns/_/overview`);
-  await command(page, "ctx nope");
+  // The switch reloads the view again: retry the ":" as above.
+  await expect(async () => {
+    await page.keyboard.press(":");
+    await expect(page.locator(".prompt input")).toBeFocused({ timeout: 2_000 });
+  }).toPass({ timeout: 20_000 });
+  await page.keyboard.type("ctx nope");
+  await page.keyboard.press("Enter");
   await expect(flash()).toContainText('unknown cluster "nope"');
 
   // Delete: the id is typed; the console keeps the cluster of the URL.

@@ -3,7 +3,7 @@
 // needs a step-up after a recovery-code login and then succeeds.
 import { execFileSync } from "node:child_process";
 import { expect, test } from "@playwright/test";
-import { api, BASE, command, enroll, expectClean, filter, kubectl, kubectlApply, loaded, nextTotp, NS, row, rows, selectRow, serverLog, SHOTS, setYaml, signIn, signOut, title, trackCsp, watch, xshot } from "./lib.mjs";
+import { api, BASE, command, enroll, expectClean, filter, kubectl, kubectlApply, loaded, nextTotp, NS, overviewShots, row, rows, selectRow, serverLog, SHOTS, setYaml, signIn, signOut, title, trackCsp, watch, xshot } from "./lib.mjs";
 
 test.describe.configure({ mode: "serial" });
 
@@ -489,17 +489,11 @@ test("access table: a viewer in one namespace sees and does only that, an editor
     // The pod counts are those of its namespace: as many as the namespace row's.
     expect(ov.body.pods.total).toBeGreaterThanOrEqual(ov.body.namespaces[0].pods);
     expect(ov.body.warningTimeline).toHaveLength(12);
-    const OV_SHOTS = process.env.E2E_OVERVIEW_SHOTS ?? "/tmp/overview-shots";
-    await sp.screenshot({ path: `${OV_SHOTS}/overview-limited-dark-wide.png` });
-    await sp.setViewportSize({ width: 760, height: 1000 });
-    await sp.screenshot({ path: `${OV_SHOTS}/overview-limited-dark-narrow.png` });
-    await sp.evaluate(() => localStorage.setItem("k9w.theme", "solarized-light"));
-    await sp.reload();
-    await expect(ovBlock("namespaces")).toContainText(NS, { timeout: 30_000 });
-    await sp.screenshot({ path: `${OV_SHOTS}/overview-limited-light-narrow.png` });
-    await sp.setViewportSize({ width: 1400, height: 820 });
-    await sp.screenshot({ path: `${OV_SHOTS}/overview-limited-light-wide.png` });
-    await sp.evaluate(() => localStorage.removeItem("k9w.theme"));
+    // No nodes: three cards, Needs attention at full height on the left, no empty slot.
+    const [att, nsb, ev] = [await ovBlock("attention").boundingBox(), await ovBlock("namespaces").boundingBox(), await ovBlock("events").boundingBox()];
+    expect(att.height).toBeGreaterThan(nsb.height + ev.height);
+    expect(ev.y).toBeGreaterThan(nsb.y + nsb.height - 1);
+    await overviewShots(sp, "viewer-namespace", { detail: "namespaces" });
     // Its pods, by the namespaces block.
     await sp.keyboard.press("2");
     await filter(sp, `^${NS}\\s`); // the filter matches the row's cells joined by spaces

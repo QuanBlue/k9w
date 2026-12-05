@@ -1,49 +1,38 @@
-/* ---- Cluster overview (:overview, the landing page): four framed blocks in the theme's colours ---- */
+/* ---- Cluster overview (:overview, the landing page), in the theme's colours ----
+   Drawn as the rest of the app is: k9s frames with the title in the top border (as Frame), text
+   in the table colours, meters as the header draws them. Only what needs a look is coloured. */
+
+/* The summary: the cards fill the frame. The grid comes from summaryLayout (overview.ts) for the
+   cards shown, so a hidden card leaves no empty slot. */
 .ov-grid {
   flex: 1;
   min-height: 0;
   display: grid;
-  gap: calc(var(--row-h) / 2 + 2px) 10px;
-  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
-  grid-template-rows: minmax(0, 3fr) minmax(0, 2fr);
-  grid-template-areas:
-    "att ns"
-    "ev cl";
+  gap: calc(var(--row-h) / 2 + 2px) 1ch;
   padding-top: calc(var(--row-h) / 2);
   overflow: auto;
 }
-.ov-grid.ov-no-cluster {
-  grid-template-areas:
-    "att ns"
-    "ev ns";
+.ov-grid.ov-summary {
+  grid-template-columns: var(--ov-gcols, 3fr 2fr);
+  grid-template-rows: var(--ov-grows, 1fr 1fr);
+  grid-template-areas: var(--ov-areas, "att ns" "ev cl");
+}
+.ov-summary .ov-card {
+  grid-area: var(--ov-area, auto);
 }
 .ov-grid:focus-visible {
-  outline: none; /* the active block shows the focus */
+  outline: none; /* the active card shows the focus */
 }
-.ov-attention {
-  grid-area: att;
-}
-.ov-namespaces {
-  grid-area: ns;
-}
-.ov-cluster {
-  grid-area: cl;
-}
-.ov-events {
-  grid-area: ev;
-}
-/* A block: a k9s frame with its number and title in the top border. */
+
+/* A card or a detail: a thin frame with its key and title in the top border. */
 .ov-block {
   position: relative;
   min-width: 0;
   min-height: calc(var(--row-h) * 4);
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--sep);
-  padding: calc(var(--row-h) / 2) 1ch 4px;
-}
-.ov-active {
-  border-color: var(--border);
+  border: 1px solid var(--border);
+  padding: calc(var(--row-h) / 2) 1ch 2px;
 }
 #main-grid:focus .ov-active,
 #main-grid:focus-within .ov-active {
@@ -52,9 +41,10 @@
 .ov-title {
   position: absolute;
   top: calc(var(--row-h) / -2);
-  left: 1ch;
+  left: 50%;
+  transform: translateX(-50%);
   max-width: calc(100% - 2ch);
-  padding: 0 1ch;
+  padding: 0 6px;
   background: var(--bg);
   color: var(--title);
   font-weight: bold;
@@ -74,7 +64,27 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
+  display: flex;
+  flex-direction: column;
 }
+.ov-card {
+  cursor: pointer;
+  min-height: 0;
+}
+.ov-card .ov-body {
+  overflow: hidden;
+}
+/* The rows of a card take the room left; Rows measures it and shows as many as fit. */
+.ov-rows {
+  flex: none;
+}
+.ov-rows.ov-rows-fill {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* ---- Rows, as the tables draw them ---- */
 .ov-tr {
   --rc: var(--std);
   display: grid;
@@ -86,19 +96,15 @@
   color: var(--rc);
   cursor: default;
 }
-.ov-attention {
-  --ov-cols: 11ch minmax(18ch, 30ch) 17ch 5ch minmax(20ch, 1fr);
-}
-.ov-namespaces {
-  --ov-cols: minmax(12ch, 1fr) 6ch 9ch 11ch 12ch 13ch; /* numbers keep 2ch on the right */
-}
-/* Every row as wide as the block (not its own content), so the 1fr column lines up row to row. */
+.ov-card .ov-tr,
 .ov-namespaces .ov-tr {
   width: 100%;
-  min-width: 63ch;
 }
-.ov-namespaces .ov-minibar {
-  width: 4ch;
+.ov-attention {
+  --ov-cols: 11ch minmax(18ch, 32ch) 18ch 5ch minmax(20ch, 1fr);
+}
+.ov-namespaces {
+  --ov-cols: minmax(12ch, 1fr) 6ch 9ch 11ch 13ch 14ch;
 }
 .ov-cluster {
   --ov-cols: 9ch minmax(0, 1fr);
@@ -144,11 +150,14 @@
 .ov-tr.ov-link {
   cursor: pointer;
 }
+.ov-card .ov-tr.ov-link:hover {
+  background: color-mix(in srgb, var(--rc) 14%, transparent);
+}
 /* A restart long ago: history, behind the current problems (the cursor bar shows it in full). */
 .ov-tr.ov-faded:not(.sel) {
   opacity: 0.55;
 }
-/* The cursor bar, in the row colour, as in the lists; only the active block shows it. */
+/* The cursor bar, in the row colour, as in the lists. */
 .ov-tr.sel {
   background: var(--rc);
   color: var(--cursor-fg);
@@ -170,7 +179,21 @@
 .ov-empty,
 .ov-loading {
   color: var(--dim);
-  padding: 4px 2px;
+  padding: 0 2px;
+  line-height: var(--row-h);
+}
+.ov-more {
+  flex: none;
+  color: var(--dim);
+  min-height: var(--row-h);
+  line-height: var(--row-h);
+  padding: 0 2px;
+}
+.ov-totals {
+  white-space: normal;
+}
+.ov-totals b {
+  color: var(--counter);
 }
 .ov-foot {
   flex: none;
@@ -179,83 +202,35 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* Narrow screens: the blocks stack, each with room for a few rows; the page scrolls. */
-@media (max-width: 900px) {
-  .ov-grid.ov-summary,
-  .ov-grid.ov-summary.ov-no-cluster {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: none;
-    grid-auto-rows: minmax(calc(var(--row-h) * 8), auto);
-    grid-template-areas:
-      "att"
-      "ns"
-      "cl"
-      "ev";
-  }
-  .ov-summary .ov-block {
-    max-height: calc(var(--row-h) * 14);
-  }
+
+/* A detail: one block fills the frame. */
+.ov-grid.ov-detail {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
 }
 
-/* ---- The charts (OverviewCharts.tsx): theme colours only, numbers always beside them ---- */
-.ov-minibar {
-  display: inline-block;
-  position: relative;
-  width: 6ch;
-  height: 0.6em;
-  margin-right: 1ch;
-  vertical-align: middle;
-  background: var(--sep);
-  --bar: var(--std);
-}
-.ov-minibar > i {
-  position: absolute;
-  inset: 0 auto 0 0;
-  background: var(--bar);
-}
-.lv-warn > .ov-minibar,
-.ov-minibar.lv-warn {
-  --bar: var(--pending);
-}
-.lv-crit > .ov-minibar,
-.ov-minibar.lv-crit {
-  --bar: var(--error);
-}
-.ov-tr.sel .ov-minibar {
-  --bar: var(--cursor-fg);
-  background: transparent;
-  outline: 1px solid var(--cursor-fg);
-}
-.ov-td.ov-barcell {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-}
-
-/* The strip of tiles above the blocks: neutral, coloured only when a tile needs attention. */
+/* ---- The strip: "Label: value" as the header's info, the meters as the header's ---- */
 .ov-kpis {
   flex: none;
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 1ch;
-  margin: 2px 0 calc(var(--row-h) / 2 + 2px);
-  padding: 0;
+  gap: 0 3ch;
+  margin: 0;
+  padding: 0 1ch;
   list-style: none;
+  line-height: var(--row-h);
 }
 .ov-kpi {
   --kc: var(--text);
-  display: flex;
-  align-items: baseline;
+  display: inline-flex;
+  align-items: center;
   gap: 1ch;
-  padding: 1px 1ch;
-  border: 1px solid var(--sep);
-  line-height: var(--row-h);
   cursor: pointer;
   user-select: none;
   white-space: nowrap;
 }
 .ov-kpi-label {
-  color: var(--dim);
+  color: var(--info-label);
 }
 .ov-kpi-value {
   color: var(--kc);
@@ -263,25 +238,83 @@
 }
 .ov-kpi.lv-warn {
   --kc: var(--pending);
-  border-color: var(--pending);
 }
 .ov-kpi.lv-crit {
   --kc: var(--error);
-  border-color: var(--error);
 }
 .ov-kpi.lv-dim {
   --kc: var(--dim);
 }
-.ov-kpi-bar {
-  align-self: center;
-  margin: 0;
-  --bar: var(--text);
-}
-.ov-kpi:hover {
-  border-color: var(--border);
+.ov-kpi:hover .ov-kpi-label {
+  text-decoration: underline;
 }
 
-/* Block 3: gauges, the pods by phase, the health as badges. */
+/* ---- Meters: tight "|" bars as a terminal font draws them (the header's CPU and MEM) ---- */
+.ov-minibar {
+  --bar: var(--on);
+  display: inline-block;
+  position: relative;
+  width: 6ch;
+  height: calc(var(--row-h) - 8px);
+  margin-right: 1ch;
+  vertical-align: middle;
+}
+.ov-minibar > i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: repeating-linear-gradient(90deg, var(--bar) 0 2px, transparent 2px 3px);
+}
+.ov-kpi .ov-minibar {
+  --bar: var(--on);
+  width: 10ch;
+  margin: 0;
+}
+.ov-kpi .ov-minibar::before,
+.ov-kpi .ov-minibar::after {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text);
+  font-weight: bold;
+  line-height: 1;
+}
+.ov-kpi .ov-minibar::before {
+  content: "[";
+  left: -1ch;
+}
+.ov-kpi .ov-minibar::after {
+  content: "]";
+  right: -1ch;
+}
+.ov-kpi .ov-minibar {
+  margin: 0 1ch;
+}
+.ov-minibar.lv-warn,
+.lv-warn > .ov-minibar {
+  --bar: var(--pending);
+}
+.ov-minibar.lv-crit,
+.lv-crit > .ov-minibar {
+  --bar: var(--error);
+}
+.ov-minibar.lv-dim {
+  --bar: var(--dim);
+}
+/* In the namespaces' CPU and MEM: a bar in the row colour, scaled to the column. */
+.ov-namespaces .ov-minibar {
+  --bar: var(--rc);
+  width: 4ch;
+}
+.ov-tr.sel .ov-minibar {
+  --bar: var(--cursor-fg);
+}
+.ov-td.ov-barcell {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+/* ---- Cluster & nodes: meters with the requests, the pods by phase, the health in words ---- */
 .ov-tr.ov-viz {
   height: auto;
   min-height: var(--row-h);
@@ -296,12 +329,29 @@
   min-width: 0;
 }
 .ov-gauge-bar {
+  --bar: var(--on);
   position: relative;
-  flex: 0 1 18ch;
-  min-width: 8ch;
-  height: 0.75em;
-  background: var(--sep);
-  --bar: var(--std);
+  flex: 0 1 14ch;
+  min-width: 6ch;
+  height: calc(var(--row-h) - 8px);
+  margin: 0 1ch;
+}
+.ov-gauge-bar::before,
+.ov-gauge-bar::after {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text);
+  font-weight: bold;
+  line-height: 1;
+}
+.ov-gauge-bar::before {
+  content: "[";
+  left: -1ch;
+}
+.ov-gauge-bar::after {
+  content: "]";
+  right: -1ch;
 }
 .ov-gauge-bar.lv-warn {
   --bar: var(--pending);
@@ -312,7 +362,7 @@
 .ov-gauge-bar > i {
   position: absolute;
   inset: 0 auto 0 0;
-  background: var(--bar);
+  background: repeating-linear-gradient(90deg, var(--bar) 0 2px, transparent 2px 3px);
 }
 .ov-gauge-req {
   position: absolute;
@@ -324,37 +374,45 @@
 }
 .ov-gauge-text {
   min-width: 0;
+  color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.ov-tr.sel .ov-gauge-bar,
-.ov-tr.sel .ov-stack-bar {
-  outline: 1px solid var(--cursor-fg);
+.ov-tr.sel .ov-gauge-bar {
+  --bar: var(--cursor-fg);
+}
+.ov-tr.sel .ov-gauge-bar::before,
+.ov-tr.sel .ov-gauge-bar::after,
+.ov-tr.sel .ov-gauge-text {
+  color: var(--cursor-fg);
 }
 .ov-stack {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 3px 0;
+  padding: 4px 0 0;
 }
 .ov-stack-bar {
   display: block;
   width: 100%;
   max-width: 40ch;
-  height: 0.75em;
-  background: var(--sep);
+  height: calc(var(--row-h) - 10px);
 }
 .ov-legend {
   display: flex;
   flex-wrap: wrap;
-  gap: 0 1.5ch;
+  gap: 0 2ch;
   line-height: var(--row-h);
-}
-.ov-legend b {
   color: var(--text);
 }
+.ov-legend b {
+  color: var(--counter);
+}
 .ov-zero {
+  color: var(--dim);
+}
+.ov-zero b {
   color: var(--dim);
 }
 .ov-swatch {
@@ -367,16 +425,18 @@
 .ov-badges {
   display: flex;
   flex-wrap: wrap;
-  gap: 2px 1ch;
-  padding: 1px 0;
+  gap: 0 2ch;
 }
 .ov-badge {
   --bc: var(--on);
-  padding: 0 0.75ch;
-  border: 1px solid var(--bc);
   color: var(--bc);
-  line-height: calc(var(--row-h) - 4px);
   white-space: nowrap;
+}
+.ov-badge:first-child::before {
+  content: "[";
+}
+.ov-badge:first-child::after {
+  content: "]";
 }
 .ov-badge.lv-warn {
   --bc: var(--pending);
@@ -388,38 +448,36 @@
   --bc: var(--dim);
 }
 .ov-tr.sel .ov-badge,
+.ov-tr.sel .ov-legend,
 .ov-tr.sel .ov-legend b {
   --bc: var(--cursor-fg);
   color: var(--cursor-fg);
 }
 
-/* Block 1: the counts by reason; a click (or c) shows one reason only. */
+/* ---- Needs attention: the counts by reason, as text with coloured numbers ---- */
 .ov-chips {
   flex: none;
   display: flex;
   flex-wrap: wrap;
-  gap: 3px 1ch;
-  padding: 2px 0 4px;
+  gap: 0 2ch;
+  padding: 0 0 2px;
+  line-height: var(--row-h);
 }
 .ov-chip {
-  --cc: var(--std);
+  --cc: var(--counter);
   display: inline-flex;
-  align-items: center;
+  align-items: baseline;
   gap: 0.75ch;
-  padding: 0 0.75ch;
-  border: 1px solid var(--sep);
+  padding: 0 0.5ch;
+  border: 0;
   background: transparent;
-  color: var(--cc);
+  color: var(--menu-text);
   font: inherit;
-  line-height: calc(var(--row-h) - 2px);
+  line-height: var(--row-h);
   cursor: pointer;
 }
 .ov-chip b {
-  color: var(--text);
-}
-.ov-chip .ov-minibar {
-  width: 4ch;
-  margin: 0;
+  color: var(--cc);
 }
 .ov-chip.lv-warn {
   --cc: var(--pending);
@@ -428,35 +486,64 @@
   --cc: var(--error);
 }
 .ov-chip:hover {
-  border-color: var(--border);
+  color: var(--text);
+  text-decoration: underline;
 }
+/* The one shown: the cursor bar of the lists. */
 .ov-chip.on {
-  border-color: var(--cc);
-  outline: 1px solid var(--cc);
+  background: var(--cursor-bg);
+  color: var(--cursor-fg);
+}
+.ov-chip.on b {
+  color: inherit;
+}
+.ov-card .ov-chip.on {
+  background: transparent; /* the summary shows them all: no reason is picked there */
+  color: var(--menu-text);
+}
+.ov-card .ov-chip.on b {
+  color: var(--cc);
 }
 
-/* Block 4: the last hour in columns of 5 minutes. */
+/* ---- Warning events & changes: the last hour in columns of 5 minutes ---- */
 .ov-timeline {
   flex: none;
   display: grid;
-  grid-template-columns: 10ch minmax(12ch, 40ch) auto;
+  grid-template-columns: 10ch minmax(12ch, 48ch) auto;
+  grid-template-rows: auto auto auto;
   gap: 2px 1ch;
   align-items: center;
   padding: 2px 0 4px;
+}
+/* In its card the chart grows with the card, within reason: up to half of it, the lists below. */
+.ov-timeline.ov-timeline-grow {
+  flex: 1 1 0;
+  min-height: calc(var(--row-h) * 4);
+  max-height: calc(var(--row-h) * 12);
+  grid-template-columns: 10ch minmax(12ch, 72ch) auto;
+  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: stretch;
 }
 .ov-cols-chart {
   display: contents;
 }
 .ov-cols-label {
-  color: var(--dim);
+  color: var(--info-label);
+  align-self: center;
 }
 .ov-cols-svg {
   display: block;
   width: 100%;
   height: calc(var(--row-h) * 1.25);
 }
+.ov-timeline-grow .ov-cols-svg {
+  height: 100%;
+  min-height: calc(var(--row-h) * 1.25);
+  max-height: calc(var(--row-h) * 6);
+  align-self: end;
+}
 .ov-cols-base {
-  stroke: var(--sep);
+  stroke: var(--dim);
   stroke-width: 1;
   vector-effect: non-scaling-stroke;
 }
@@ -464,75 +551,35 @@
   fill: transparent;
 }
 .ov-cols-hit:hover {
-  fill: var(--sep);
-  fill-opacity: 0.5;
+  fill: var(--dim);
+  fill-opacity: 0.2;
 }
 .ov-cols-total {
   color: var(--dim);
   white-space: nowrap;
+  align-self: center;
 }
 .ov-cols-total b {
-  color: var(--text);
+  color: var(--counter);
 }
 .ov-cols-axis {
   grid-column: 2;
   display: flex;
   justify-content: space-between;
   color: var(--dim);
-  font-size: 0.85em;
-  line-height: 1;
+  line-height: 1.2;
 }
 
-/* ---- Summary first: compact cards sized to their content; the page fits a laptop screen ---- */
-.ov-grid.ov-summary {
-  grid-template-rows: auto auto;
-  align-content: start;
-}
-.ov-card {
-  cursor: pointer;
-  min-height: 0;
-}
-.ov-card .ov-body {
-  overflow: hidden;
-}
-.ov-card:hover {
-  border-color: var(--border);
-}
-.ov-card .ov-tr {
-  width: 100%;
-  min-width: 0;
-}
-.ov-card.ov-attention .ov-tr {
-  --ov-cols: 5ch minmax(14ch, 1fr) 17ch 5ch;
-}
-.ov-card.ov-attention .ov-td:nth-child(5) {
-  display: none; /* the message: in the detail */
-}
-.ov-card.ov-namespaces .ov-tr {
-  min-width: 0;
-}
-.ov-more {
-  color: var(--dim);
-  min-height: var(--row-h);
-  line-height: var(--row-h);
-}
-.ov-totals {
-  white-space: normal;
-}
-/* A detail: one block fills the page. */
-.ov-grid.ov-detail {
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr);
-  grid-template-areas: "d";
-}
-.ov-grid.ov-detail .ov-block {
-  grid-area: d;
-}
-.ov-detail .ov-cluster .ov-tr {
-  width: auto;
-}
+/* Narrow screens: the cards stack in their order, each with room for a few rows; the page scrolls. */
 @media (max-width: 900px) {
   .ov-grid.ov-summary {
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: none;
+    grid-template-areas: none;
+    grid-auto-rows: minmax(calc(var(--row-h) * 9), auto);
+  }
+  .ov-grid.ov-summary .ov-card {
+    grid-area: auto;
+    max-height: calc(var(--row-h) * 14);
   }
 }

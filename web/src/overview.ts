@@ -184,6 +184,66 @@ export interface BlockData {
   empty: string;
   /** The block is not shown (the cluster block of a user who may not read the nodes). */
   hidden?: boolean;
+  /** The grid columns of its rows (CSS grid-template-columns), in the detail and in the summary card. */
+  cols?: string;
+  cardCols?: string;
+  /** How many cells of a row the summary card shows (the message is for the detail). */
+  cardCells?: number;
+  /** One dim line under the list: why columns are left out ("no metrics: CPU and MEM hidden"). */
+  note?: string;
+}
+
+export type AreaName = "att" | "ns" | "cl" | "ev";
+const AREA: Record<BlockId, AreaName> = { attention: "att", namespaces: "ns", cluster: "cl", events: "ev" };
+
+export interface SummaryLayout {
+  /** grid-template-columns, grid-template-rows and grid-template-areas of the summary. */
+  cols: string;
+  rows: string;
+  areas: string;
+  /** The grid area of each card shown. */
+  area: Partial<Record<BlockId, AreaName>>;
+}
+
+/**
+ * The grid of the summary for the cards shown, filling the frame with no empty slot: four in two
+ * rows (attention and namespaces above, events and cluster below); three with the first one on the
+ * left at full height and the other two stacked on the right; two side by side; one alone.
+ */
+export function summaryLayout(shown: readonly BlockId[], need: Partial<Record<BlockId, number>> = {}): SummaryLayout {
+  const area: SummaryLayout["area"] = {};
+  for (const id of shown) area[id] = AREA[id];
+  const a = shown.map((id) => AREA[id]);
+  const wide = shown[0] === "attention" ? "3fr 2fr" : "1fr 1fr"; // the attention list has the long columns
+  switch (a.length) {
+    case 4:
+      return { cols: "3fr 2fr", rows: "1fr 1fr", areas: '"att ns" "ev cl"', area };
+    case 3: {
+      // The top right card takes the lines it needs (at most half), the one below it the rest.
+      const n = need[shown[1]!];
+      const rows = n === undefined ? "1fr 1fr" : `min(calc(var(--row-h) * ${Math.max(n, 4)}), 50%) 1fr`;
+      return { cols: wide, rows, areas: `"${a[0]} ${a[1]}" "${a[0]} ${a[2]}"`, area };
+    }
+    case 2:
+      return { cols: wide, rows: "1fr", areas: `"${a[0]} ${a[1]}"`, area };
+    default:
+      return { cols: "1fr", rows: "1fr", areas: a.length ? `"${a[0]}"` : '"."', area };
+  }
+}
+
+/**
+ * The rows a list of a card shows in `lines` lines of height (its header line included): all of
+ * them if they fit, else as many as leave a line for "+N more". null (not measured): `fallback`.
+ */
+export function fitRows(total: number, lines: number | null, fallback: number): { shown: number; more: number } {
+  if (lines === null) {
+    const shown = Math.min(total, fallback);
+    return { shown, more: total - shown };
+  }
+  const room = Math.max(0, lines - 1); // the header
+  if (total <= room) return { shown: total, more: 0 };
+  const shown = Math.max(0, room - 1); // the "+N more" line
+  return { shown, more: total - shown };
 }
 
 /** "45s", "12m", "3h", "4d". */
@@ -249,16 +309,30 @@ export function reasonCounts(r: OverviewReport): ReasonCount[] {
 }
 
 function attention(r: OverviewReport, now: number): BlockData {
+  // One kind only (pods, mostly): no KIND column; else as wide as the longest kind.
+  const kinds = new Set(r.attention.map((it) => it.kind));
+  const sameKind = kinds.size === 1;
+  const kindW = `${Math.min(Math.max(4, ...[...kinds].map((k) => k.length)) + 1, 22)}ch`;
   const rows: OvRow[] = r.attention.map((it) => ({
     key: `${it.kind}|${it.namespace ?? ""}|${it.name}|${it.reason}`,
     level: it.severity === "crit" ? "crit" : "warn",
-    cells: [it.kind, objName(it), it.reason, age(it.since, now), it.message],
+    cells: [...(sameKind ? [] : [it.kind]), objName(it), it.reason, age(it.since, now), it.message],
     faded: it.reason === "Restarts" && now - Date.parse(it.since) > OLD_RESTART_MS,
     group: it.reason,
     failing: it.kind === "Pod" && (it.reason !== "Restarts" || now - Date.parse(it.since) < RECENT_RESTART_MS),
     target: { to: "object", object: { kind: it.kind, namespace: it.namespace, name: it.name } },
   }));
-  return { id: "attention", header: ["KIND", "NAMESPACE/NAME", "REASON", "AGE", "MESSAGE"], num: [3], rows, empty: r.limited ? "Nothing needs attention in your namespaces." : "Nothing needs attention." };
+  const kind = sameKind ? "" : `${kindW} `;
+  return {
+    id: "attention",
+    header: [...(sameKind ? [] : ["KIND"]), sameKind ? `${[...kinds][0]!.toUpperCase()} (NAMESPACE/NAME)` : "NAMESPACE/NAME", "REASON", "AGE", "MESSAGE"],
+    num: [sameKind ? 2 : 3],
+    rows,
+    cols: `${kind}minmax(18ch, 32ch) 18ch 5ch minmax(20ch, 1fr)`,
+    cardCols: `${kind}minmax(14ch, 1fr) 18ch 5ch`,
+    cardCells: sameKind ? 3 : 4,
+    empty: r.limited ? "Nothing needs attention in your namespaces." : "Nothing needs attention.",
+  };
 }
 
 function namespaces(r: OverviewReport): BlockData {
@@ -267,21 +341,37 @@ function namespaces(r: OverviewReport): BlockData {
   const maxCpu = Math.max(0, ...list.map((n) => n.cpu ?? 0));
   const maxMem = Math.max(0, ...list.map((n) => n.mem ?? 0));
   const share = (v: number | undefined, max: number) => (v === undefined || max <= 0 ? undefined : v / max);
+  // A column that says n/a on every row (no metrics) is left out, with one note instead.
+  const cpuCol = list.some((n) => n.cpu !== undefined);
+  const memCol = list.some((n) => n.mem !== undefined);
   const rows: OvRow[] = list.map((n) => {
     const bars: Record<number, number> = {};
-    const c = share(n.cpu, maxCpu);
-    const m = share(n.mem, maxMem);
-    if (c !== undefined) bars[4] = c;
-    if (m !== undefined) bars[5] = m;
-    return {
-      key: n.name,
-      level: n.failing > 0 ? "crit" : n.pods === 0 ? "dim" : "ok",
-      cells: [n.name, String(n.pods), String(n.failing), String(n.workloads), n.cpu === undefined ? "n/a" : cpuText(n.cpu), n.mem === undefined ? "n/a" : memText(n.mem)],
-      bars,
-      target: { to: "namespace", ns: n.name },
-    };
+    const cells = [n.name, String(n.pods), String(n.failing), String(n.workloads)];
+    if (cpuCol) {
+      const c = share(n.cpu, maxCpu);
+      if (c !== undefined) bars[cells.length] = c;
+      cells.push(n.cpu === undefined ? "n/a" : cpuText(n.cpu));
+    }
+    if (memCol) {
+      const m = share(n.mem, maxMem);
+      if (m !== undefined) bars[cells.length] = m;
+      cells.push(n.mem === undefined ? "n/a" : memText(n.mem));
+    }
+    return { key: n.name, level: n.failing > 0 ? "crit" : n.pods === 0 ? "dim" : "ok", cells, bars, target: { to: "namespace", ns: n.name } };
   });
-  return { id: "namespaces", header: ["NAMESPACE", "PODS", "FAILING", "WORKLOADS", "CPU", "MEM"], num: [1, 2, 3, 4, 5], rows, empty: "No namespace to show." };
+  const header = ["NAMESPACE", "PODS", "FAILING", "WORKLOADS", ...(cpuCol ? ["CPU"] : []), ...(memCol ? ["MEM"] : [])];
+  const gone = [...(cpuCol ? [] : ["CPU"]), ...(memCol ? [] : ["MEM"])];
+  const cols = `minmax(12ch, 1fr) 6ch 9ch 11ch${cpuCol ? " 13ch" : ""}${memCol ? " 14ch" : ""}`;
+  return {
+    id: "namespaces",
+    header,
+    num: header.map((_, i) => i).slice(1),
+    rows,
+    cols,
+    cardCols: cols,
+    empty: "No namespace to show.",
+    note: list.length && gone.length ? `no metrics: ${gone.join(" and ")} hidden` : undefined,
+  };
 }
 
 /** The level of a usage: 75% and more is a warning, 90% critical. */
@@ -393,7 +483,7 @@ function events(r: OverviewReport, now: number): BlockData {
     });
   }
   if (!r.changes.length) rows.push({ key: "c-none", level: "dim", heading: true, cells: ["  none"] });
-  return { id: "events", header: ["", "REASON / CHANGE", "OBJECT", "AGE", "MESSAGE"], num: [3], rows, empty: "" };
+  return { id: "events", header: ["", "REASON / CHANGE", "OBJECT", "AGE", "MESSAGE"], num: [3], rows, empty: "", cardCols: "11ch 22ch minmax(14ch, 1fr) 5ch", cardCells: 4 };
 }
 
 /** The slots of the timelines: 12 of 5 minutes, the oldest first. */

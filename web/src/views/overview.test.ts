@@ -98,7 +98,7 @@ describe("overview view", () => {
     const t = setup();
     await tick();
     const text = textOf(t.root);
-    for (const s of ["Needs attention", "Namespaces", "Cluster & nodes", "Warning events & changes", "shop/web-1", "CrashLoopBackOff", "3/3 ready, 1 cordoned", "2 Warning events in 1 reasons, 1 changed workloads"]) expect(text).toContain(s);
+    for (const s of ["Needs attention", "Namespaces", "Cluster & nodes", "Warning events & changes", "shop/web-1", "CrashLoopBackOff", "3/3 ready, 1 cordoned", "2 Warning events in 1 reason, 1 changed workload"]) expect(text).toContain(s);
     expect(text).not.toContain("scaled to 3"); // the changes are listed in the detail only
     expect(t.view().ctxs).toEqual(["global", "nav", "overview"]);
     expect(t.view().filter).toBeUndefined();

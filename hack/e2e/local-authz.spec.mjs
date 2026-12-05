@@ -15,7 +15,7 @@ import { execFileSync } from "node:child_process";
 import { request as httpRequest } from "node:http";
 import { readFileSync, writeFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
-import { BASE, ORIGIN, SHOTS, command, editUserRecord, nextTotp, restartServer, serverLog } from "./lib.mjs";
+import { BASE, ORIGIN, SHOTS, command, editUserRecord, nextTotp, overviewShots, restartServer, serverLog } from "./lib.mjs";
 
 test.describe.configure({ mode: "serial" });
 
@@ -1448,6 +1448,25 @@ T("UI: the guide and the cluster picker by role", async () => {
     await page.screenshot({ path: `${SHOTS}/authz-ctx-${name}.png` });
     await page.keyboard.press("Escape");
   }
+});
+
+// The overview of lab-ro, a shared identity with view everywhere and no node or metrics rights: no
+// cluster card, Needs attention takes the left at full height, and the namespaces card hides its
+// all-n/a CPU and MEM columns behind one note.
+T("UI: the overview of a view-only shared cluster", async () => {
+  test.setTimeout(300_000);
+  const { page } = U.super;
+  await page.goto(`${BASE}/c/lab-ro/ns/_/overview`);
+  await expect(page.locator(".ov-kpis")).toBeVisible({ timeout: 30_000 });
+  const cards = await page.locator(".ov-summary .ov-card").evaluateAll((els) => els.map((e) => e.getAttribute("data-block")));
+  cell("overview", "super", "lab-ro", "", "summary cards", "attention,namespaces,events", cards.join(","));
+  const box = async (b) => page.locator(`.ov-card[data-block="${b}"]`).boundingBox();
+  const [att, ns, ev] = [await box("attention"), await box("namespaces"), await box("events")];
+  const stacked = !!(att && ns && ev) && att.height > ns.height + ev.height - 4 && ev.y > ns.y && ns.x > att.x;
+  cell("overview", "super", "lab-ro", "", "three cards: attention left, the rest stacked", "yes", stacked ? "yes" : "no", JSON.stringify({ att, ns, ev }));
+  const nsText = await page.locator('.ov-card[data-block="namespaces"]').innerText();
+  cell("overview", "super", "lab-ro", "", "n/a columns hidden behind a note", "yes", /no metrics/.test(nsText) && !/\bn\/a\b/.test(nsText) ? "yes" : "no", nsText.replace(/\s+/g, " ").slice(0, 160));
+  await overviewShots(page, "shared-view-only", { detail: "namespaces" });
 });
 
 // ---------------------------------------------------------------- the end

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { at, NOW, REPORT } from "./test/overview";
 import { OVERVIEW_BLOCKS } from "./names";
+import { fitRows, summaryLayout } from "./overview";
 import { age, blockIndex, BLOCKS, blocksOf, byReason, ONLY_FAILING, onlyLabel, topRows, changeTimeline, cpuText, filterRows, healthBadges, healthText, kpis, memText, nextReason, objectDescribe, objectList, reasonCounts, selectable, stepBlock, warningTimeline, type OverviewReport } from "./overview";
 
 
@@ -186,5 +187,51 @@ describe("the charts of the overview", () => {
     expect(changeTimeline(r)).toEqual([1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 2]); // 10 min ago is in the 10-15 min slot
     expect(warningTimeline(rich)).toEqual(rich.warningTimeline);
     expect(warningTimeline(REPORT)).toBeNull();
+  });
+});
+
+describe("the summary fills the frame", () => {
+  it("lays the cards out with no empty slot, whichever are shown", () => {
+    expect(summaryLayout(["attention", "namespaces", "cluster", "events"])).toMatchObject({ cols: "3fr 2fr", rows: "1fr 1fr", areas: '"att ns" "ev cl"' });
+    // No nodes: Needs attention at full height on the left, the other two stacked on the right.
+    expect(summaryLayout(["attention", "namespaces", "events"])).toEqual({ cols: "3fr 2fr", rows: "1fr 1fr", areas: '"att ns" "att ev"', area: { attention: "att", namespaces: "ns", events: "ev" } });
+    // Given its lines, the top right card takes those (at most half) and the one below the rest.
+    expect(summaryLayout(["attention", "namespaces", "events"], { namespaces: 5 }).rows).toBe("min(calc(var(--row-h) * 5), 50%) 1fr");
+    expect(summaryLayout(["attention", "namespaces", "events"], { namespaces: 2 }).rows).toBe("min(calc(var(--row-h) * 4), 50%) 1fr");
+    expect(summaryLayout(["attention", "namespaces", "cluster", "events"], { namespaces: 5 }).rows).toBe("1fr 1fr");
+    expect(summaryLayout(["attention", "events"])).toMatchObject({ rows: "1fr", areas: '"att ev"' });
+    expect(summaryLayout(["namespaces", "events"])).toMatchObject({ cols: "1fr 1fr", areas: '"ns ev"' });
+    expect(summaryLayout(["events"])).toMatchObject({ cols: "1fr", areas: '"ev"' });
+  });
+
+  it("shows as many rows as fit, and +N more only when some are cut", () => {
+    expect(fitRows(4, 10, 3)).toEqual({ shown: 4, more: 0 }); // header + 4 rows fit in 10 lines
+    expect(fitRows(9, 10, 3)).toEqual({ shown: 9, more: 0 }); // exactly
+    expect(fitRows(10, 10, 3)).toEqual({ shown: 8, more: 2 }); // a line for "+2 more"
+    expect(fitRows(30, 1, 3)).toEqual({ shown: 0, more: 30 });
+    expect(fitRows(30, null, 3)).toEqual({ shown: 3, more: 27 }); // not measured: the fallback
+    expect(fitRows(2, null, 3)).toEqual({ shown: 2, more: 0 });
+  });
+
+  it("leaves out the columns that are n/a on every row, with a note", () => {
+    const r: OverviewReport = { ...REPORT, namespaces: REPORT.namespaces.map(({ cpu: _c, mem: _m, ...n }) => n) };
+    const ns = blocksOf(r, NOW)[1]!;
+    expect(ns.header).toEqual(["NAMESPACE", "PODS", "FAILING", "WORKLOADS"]);
+    expect(ns.rows[0]!.cells).toEqual(["shop", "4", "1", "2"]);
+    expect(ns.note).toBe("no metrics: CPU and MEM hidden");
+    expect(ns.cols).toBe("minmax(12ch, 1fr) 6ch 9ch 11ch");
+    // With metrics on some rows the columns stay, n/a where a namespace has none.
+    expect(blocksOf(REPORT, NOW)[1]!.note).toBeUndefined();
+  });
+
+  it("drops the KIND column when every row is of one kind, else gives it the longest kind's width", () => {
+    const pods: OverviewReport = { ...REPORT, attention: REPORT.attention.filter((a) => a.kind === "Pod") };
+    const att = blocksOf(pods, NOW)[0]!;
+    expect(att.header.slice(0, 2)).toEqual(["POD (NAMESPACE/NAME)", "REASON"]);
+    expect(att.rows[0]!.cells.slice(0, 3)).toEqual(["shop/web-1", "CrashLoopBackOff", "5m"]);
+    expect([att.num, att.cardCells]).toEqual([[2], 3]);
+    const mixed = blocksOf({ ...REPORT, attention: [...REPORT.attention, { severity: "warn", kind: "PersistentVolumeClaim", namespace: "shop", name: "data", reason: "Pending", message: "pending", since: at(600) }] }, NOW)[0]!;
+    expect(mixed.cols!.startsWith("22ch ")).toBe(true);
+    expect(blocksOf(REPORT, NOW)[0]!.cols!.startsWith("5ch ")).toBe(true); // Pod, Node: "KIND" itself
   });
 });

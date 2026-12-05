@@ -558,6 +558,9 @@ func TestComputeEdgeCases(t *testing.T) {
 		if !strings.Contains(joined, want) {
 			t.Errorf("missing truncation note %q in %q", want, joined)
 		}
+	}
+}
+
 // The charts of the page: the pods by phase, the requests against allocatable and the
 // Warning events per five minutes.
 func TestPodCountsRequestsTimeline(t *testing.T) {

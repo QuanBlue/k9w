@@ -130,12 +130,6 @@ func TestPortForwardCommand(t *testing.T) {
 			t.Fatal("still connected")
 		}
 	}
-	// If pipeTunnel's AfterFunc lost the race with f.closeConns() and dropped
-	// the TunnelEnded close frame, one more dial hits 404 (errForwardEnded) and
-	// ends the listener; if the listener already closed, Dial fails harmlessly.
-	if c, err := net.DialTimeout("tcp", addr, time.Second); err == nil {
-		_ = c.Close()
-	}
 	select {
 	case code := <-done:
 		if code != 1 || !strings.Contains(errs.String(), "has ended") {

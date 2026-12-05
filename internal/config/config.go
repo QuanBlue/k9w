@@ -646,7 +646,10 @@ func (c *Config) validatePortForwardOrigin() error {
 	if err != nil {
 		return fmt.Errorf("--port-forward-origin: %w", err)
 	}
-	u, _ := url.Parse(o)
+	u, err := url.Parse(o)
+	if err != nil {
+		return fmt.Errorf("--port-forward-origin: %w", err)
+	}
 	if c.Dev && !isLoopbackHost(u.Hostname()) {
 		return fmt.Errorf("dev mode: --port-forward-origin %q must point to a loopback host", o)
 	}
@@ -1038,6 +1041,9 @@ func ParseExternalURL(s string) (*url.URL, error) {
 	}
 	if u.User != nil {
 		return nil, fmt.Errorf("%q: credentials are not allowed", s)
+	}
+	if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" {
+		return nil, fmt.Errorf("%q: must not have a query or fragment", s)
 	}
 	if p := u.Port(); p != "" {
 		if n, err := strconv.ParseUint(p, 10, 16); err != nil || n == 0 {

@@ -140,13 +140,18 @@ func pipeTunnel(f *forward, c *websocket.Conn, pod io.ReadWriteCloser) {
 	client := websocket.NetConn(ctx, c, websocket.MessageBinary)
 	c.SetReadLimit(tunnelReadLimit) // NetConn lifts it
 
-	stop := context.AfterFunc(f.ctx, func() {
+	endTunnel := func() {
 		reason := "port forward ended"
 		var ended *Ended
 		if errors.As(context.Cause(f.ctx), &ended) {
 			reason += ": " + ended.Reason
 		}
 		_ = c.Close(TunnelEnded, reason)
+	}
+	endSent := make(chan struct{})
+	stop := context.AfterFunc(f.ctx, func() {
+		defer close(endSent)
+		endTunnel()
 	})
 	defer stop()
 
@@ -165,8 +170,15 @@ func pipeTunnel(f *forward, c *websocket.Conn, pod io.ReadWriteCloser) {
 	for {
 		select {
 		case <-done:
-			if context.Cause(f.ctx) == nil {
+			switch {
+			case context.Cause(f.ctx) == nil:
 				_ = c.Close(websocket.StatusNormalClosure, "closed")
+			case stop():
+				// The end of the forward closed the pod side before the
+				// AfterFunc ran: the client must still learn why.
+				endTunnel()
+			default:
+				<-endSent // the caller's CloseNow must not cut it short
 			}
 			return
 		case <-t.C:

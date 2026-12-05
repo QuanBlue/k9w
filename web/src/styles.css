@@ -2715,11 +2715,15 @@ button.link:hover {
   color: var(--dim);
 }
 .td.tree-user {
-  padding-left: 3ch;
+  padding-left: 1ch;
 }
+/* A tree as in XRay: ├─ for a member, └─ for the last one of its group. */
 .td.tree-user::before {
-  content: "\2514\00a0";
+  content: "\251c\2500\00a0";
   color: var(--dim);
+}
+.td.tree-user.last::before {
+  content: "\2514\2500\00a0";
 }
 .tr.sel .td.grp-dim,
 .tr.sel .td.tree-user::before {
@@ -3904,4 +3908,107 @@ button.link:hover {
 }
 .role-compare td {
   text-align: center;
+}
+
+/* The edit modal of an admin row (EditModal): the facts, then the actions with their keys. */
+.dialog-confirm.dialog-edit {
+  width: min(620px, 100%);
+}
+.edit-modal:focus {
+  outline: none;
+}
+.edit-head {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 2px 2ch;
+  margin: 4px 0 8px;
+}
+.edit-head dt {
+  color: var(--dim);
+}
+.edit-head dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.edit-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1.5ch;
+}
+.edit-act kbd {
+  font: inherit;
+  color: var(--menu-key);
+}
+.edit-act:hover:not(:disabled) kbd,
+.edit-act:focus-visible kbd,
+.edit-act:disabled kbd {
+  color: inherit;
+}
+.edit-note {
+  color: var(--pending);
+  margin: 8px 0 0;
+}
+
+/* A glossary dialog (Admin > Clusters ⓘ Columns, the Users role dialog). */
+.dialog-confirm.dialog-glossary {
+  width: min(820px, 100%);
+}
+.glossary-h {
+  margin: 8px 0 4px;
+  color: var(--title);
+  font-size: inherit;
+}
+.glossary {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 2ch;
+  margin: 0;
+}
+.glossary dt {
+  font-weight: bold;
+  color: var(--info-label);
+}
+.glossary dd {
+  margin: 0;
+}
+.glossary code {
+  color: var(--title-hl);
+}
+
+/* Admin > Clusters: the MARK cell in the mark's colour; the notices, one line per issue. */
+.td.cl-markc {
+  font-weight: bold;
+}
+.td.cl-markc[class*="look-"] {
+  color: var(--look);
+}
+.tr.sel .td.cl-markc {
+  color: inherit;
+}
+.cl-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 1ch;
+}
+.cl-chip {
+  font: inherit;
+  font-weight: bold;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  text-decoration: underline dotted;
+}
+.cl-chip:hover {
+  text-decoration: underline;
+}
+.cl-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0 0.5ch;
+}
+.adm-toolbar .role-hint {
+  margin-left: auto;
 }

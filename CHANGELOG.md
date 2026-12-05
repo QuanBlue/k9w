@@ -7,6 +7,31 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Changed: the admin console's Users and Clusters
+
+- **One `edit` button per row.** In Admin > Users a user row had up to eight small buttons, and
+  in Admin > Clusters a row had five. Each row now has one `edit` button. It opens an "Edit user"
+  or "Edit cluster" modal with a short header (groups, 2FA and status; or name, server, mode,
+  status, RBAC and mark) and every action of the row as a button with its key. A button, or its
+  key pressed in the modal, runs what the table key runs: the same step-up, confirmations and
+  errors. The modal dims the page and closes on Esc or a click outside, and Tab moves between its
+  buttons. Group rows keep their buttons. The table keys are unchanged.
+- **The groups tree is drawn as a tree.** Members show `├─`, and the last member of each group
+  shows `└─`, as in XRay. Before, every member showed `└`. The glyph is still left out of the text
+  that the filter and sort read.
+- **Admin sections are reordered.** The order is now 1 Users, 2 Clusters, 3 Security, 4 Server,
+  5 AI, 6 Backup, 7 Statistics, 8 Audit log: access first, then settings, then monitoring. A k9w
+  cluster admin sees Users, Clusters, Statistics, Audit log. `/admin` still opens Users.
+- **The cluster mark shows in more places.** The label and colour set with `m` now also show on
+  the overview's cluster block and in a new MARK column of Admin > Clusters. Before, they showed
+  only in the header, the picker and `:about`.
+- **The Clusters notices are short.** There is one line per issue, and it starts with the cluster
+  ids, for example `⚠ lab · RBAC manifest out of date — y view · apply with kubectl · mark
+  applied`. A click on an id moves the cursor to that row.
+- **`ⓘ Columns (i)` in Admin > Clusters.** It opens a glossary of every column and its values,
+  and of the terms (primary cluster, access table, RBAC manifest, ceiling, Save anyway). The
+  guide shows the same text. The Users role dialog (`i`) has a new Columns page.
+
 ### Fixed: follow-ups of the multi-cluster authorization test
 
 - **A shared-identity cluster was refused for a while after every restart.** Its mode is kept in

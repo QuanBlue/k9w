@@ -6,7 +6,8 @@
 // visible, not while the tab is hidden. Rendering helpers are in overview.ts.
 
 import { createEffect, createMemo, createSignal, For, Index, onCleanup, onMount, Show, type JSX } from "solid-js";
-import { errorText } from "../api";
+import { errorText, type ClusterInfo } from "../api";
+import { ClusterMark } from "../components/ClusterMark";
 import { Banner, Frame } from "../components/Frame";
 import type { Binding } from "../keys";
 import {
@@ -30,7 +31,8 @@ import { visible } from "../text/visible";
 import { useEnv } from "./env";
 import "./overview.css";
 
-export default function OverviewView(props: { route: Route }): JSX.Element {
+/** cluster: the cluster shown, for its mark on the cluster block (the label and colour an administrator gave it). */
+export default function OverviewView(props: { route: Route; cluster?: Pick<ClusterInfo, "label" | "color"> }): JSX.Element {
   const env = useEnv();
   const path = formatRoute(props.route);
   const [report, setReport] = createSignal<OverviewReport | null>(null);
@@ -238,6 +240,7 @@ export default function OverviewView(props: { route: Route }): JSX.Element {
                 <Block
                   n={i + 1}
                   title={bl().title}
+                  mark={props.cluster}
                   data={all()![i]!}
                   rows={shown(i)}
                   filter={filters()[i] ?? ""}
@@ -284,6 +287,8 @@ function Block(props: {
   selected?: string;
   onPick: (key: string) => void;
   onOpen: (key: string) => void;
+  /** The mark of the cluster, on the cluster block. */
+  mark?: Pick<ClusterInfo, "label" | "color">;
 }): JSX.Element {
   const count = () => {
     const n = props.rows.filter((r) => !r.heading).length;
@@ -294,6 +299,10 @@ function Block(props: {
     <section class={`ov-block ov-${props.data.id}`} classList={{ "ov-active": props.active }} data-block={props.data.id} aria-label={props.title}>
       <div class="ov-title" onMouseDown={(e) => e.preventDefault()} onClick={() => props.onPick(props.selected ?? "")}>
         <span class="ov-num">{props.n}</span> <span class="t-name">{props.title}</span>
+        <Show when={props.data.id === "cluster"}>
+          {" "}
+          <ClusterMark cluster={props.mark} />
+        </Show>
         <span class="t-count">{count()}</span>
         <Show when={props.filter}>
           <span class="t-filter"> &lt;/{props.filter}&gt;</span>

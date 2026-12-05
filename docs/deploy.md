@@ -155,7 +155,7 @@ second process in the pod. See [Memory](#memory).
 
 ## Admin console in a cluster
 
-Members of `k9w:super-admin` open it with `:admin`; a k9w cluster admin (a `cluster-admin` row in a cluster's access table) opens its Users, Audit log, Clusters and Statistics sections, limited to its clusters. In a cluster its **Users**, **AI**,
+Members of `k9w:super-admin` open it with `:admin`; a k9w cluster admin (a `cluster-admin` row in a cluster's access table) opens its Users, Clusters, Statistics and Audit log sections, limited to its clusters. In a cluster its **Users**, **AI**,
 **Clusters**, **Statistics** and **Backup** sections work: manage accounts, set up the
 assistant, add remote clusters (stored in the Secret `k9w-clusters`, with the credentials
 encrypted), read the usage charts, and export or restore the whole state ([Backup and restore](#backup-and-restore)).

@@ -245,6 +245,9 @@ export async function expectOptions(trigger, labels) {
 
 export const xshot = (page, name) => page.screenshot({ path: `${SHOTS}/x-k9w-${name}.png` });
 
+/** A screenshot of the admin console's Users and Clusters UI, kept apart when E2E_UI_SHOTS names a directory. */
+export const uiShot = (page, name) => page.screenshot({ path: `${process.env.E2E_UI_SHOTS ?? SHOTS}/${name}.png` });
+
 /** A same-origin API call from the page, with the session's CSRF token. */
 export async function api(page, method, path, body) {
   return page.evaluate(
@@ -324,7 +327,7 @@ export async function signOut(page) {
   await expect(page.locator("#login-user")).toBeVisible();
 }
 
-export const ADMIN_SECTIONS = ["users", "audit", "security", "server", "ai", "clusters", "stats", "backup"];
+export const ADMIN_SECTIONS = ["users", "clusters", "security", "server", "ai", "backup", "stats", "audit"];
 
 /** Where the keyboard is in the admin console: the sidebar, the section, the assistant. */
 export const adminFocus = (page) =>

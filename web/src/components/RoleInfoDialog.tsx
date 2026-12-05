@@ -10,8 +10,10 @@ import { ACCESS_ROLES, CAPABILITIES, CLUSTER_ADMIN_INFO, COLUMNS, groupInfo, isB
 import { Modal } from "./Dialogs";
 import { Select } from "./Select";
 import { Hints } from "./MenuBox";
+import { GlossaryList } from "./GlossaryDialog";
+import { USER_COLUMNS } from "../glossary";
 
-const PAGES = ["This group", "Access roles", "Compare"] as const;
+const PAGES = ["This group", "Access roles", "Compare", "Columns"] as const;
 
 /** One line per cluster: what the table gives the group itself. */
 export function groupRows(clusters: readonly AdminCluster[], group: string): { id: string; text: string }[] {
@@ -46,11 +48,11 @@ export function RoleInfoDialog(props: {
   onMount(() => first.focus());
 
   return (
-    <Modal title={`Roles: ${group()}`} onCancel={props.onClose} class="role-info" foot={<Hints items={[["1 2 3", "page"], ["tab", "next"], ["esc", "close"]]} />}>
+    <Modal title={`Roles: ${group()}`} onCancel={props.onClose} class="role-info" foot={<Hints items={[["1-4", "page"], ["tab", "next"], ["esc", "close"]]} />}>
       <div
         class="auth-form role-form"
         onKeyDown={(e) => {
-          const n = ["1", "2", "3"].indexOf(e.key);
+          const n = ["1", "2", "3", "4"].indexOf(e.key);
           if (n < 0 || e.ctrlKey || e.metaKey || e.altKey) return;
           e.preventDefault();
           e.stopPropagation();
@@ -180,6 +182,11 @@ export function RoleInfoDialog(props: {
                 </For>
               </tbody>
             </table>
+          </Show>
+
+          <Show when={page() === 3}>
+            <p>What the columns of the Users table show:</p>
+            <GlossaryList rows={USER_COLUMNS} />
           </Show>
         </div>
 

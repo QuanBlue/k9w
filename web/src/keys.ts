@@ -82,6 +82,7 @@ export type Action =
   | "clusterTest"
   | "clusterRbac"
   | "clusterRefresh"
+  | "clusterInfo"
   | "clusterDelete"
   | "userGroups"
   | "userToggle"
@@ -410,8 +411,9 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["y"], action: "clusterRbac", help: "RBAC YAML", ctx: "clusters", group: "resource", hint: true },
   { keys: ["C-d"], action: "clusterDelete", help: "Delete cluster", ctx: "clusters", group: "resource", hint: true },
   { keys: ["r"], action: "clusterRefresh", help: "Read the clusters and their status again", ctx: "clusters", group: "resource" },
+  { keys: ["i"], action: "clusterInfo", help: "What the columns and terms mean", ctx: "clusters", group: "resource", hint: true },
   // admin console
-  { keys: digits(1, 8), action: "adminSection", help: "Section 1 Users, 2 Audit, 3 Security, 4 Server, 5 AI, 6 Clusters, 7 Statistics, 8 Backup", ctx: "admin", group: "navigation" },
+  { keys: digits(1, 8), action: "adminSection", help: "Section 1 Users, 2 Clusters, 3 Security, 4 Server, 5 AI, 6 Backup, 7 Statistics, 8 Audit", ctx: "admin", group: "navigation" },
   { keys: ["Tab"], action: "adminFocus", help: "Next pane (Shift-Tab: back)", ctx: "admin", group: "navigation", hint: true },
   { keys: ["C"], action: "adminConfirm", help: "Confirm the pending settings", ctx: "admin", group: "general" },
   { keys: ["Enter"], action: "select", help: "Open the section", ctx: "adminSide", group: "navigation", hint: true },

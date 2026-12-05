@@ -36,10 +36,11 @@ import { withStepUp } from "../auth/stepup";
 import { EnrollLinkDialog, PromotedLinksDialog, ScopedUserDialog, UserDialog } from "../components/AccountDialogs";
 import { BUILTIN_GROUPS } from "../roles";
 import { RowActions, type BarItem } from "../components/AdminBar";
+import { EditModal } from "../components/EditModal";
 import { ConfirmDialog } from "../components/Dialogs";
 import { GroupDialog, MembersDialog } from "../components/GroupDialogs";
 import { RoleInfoDialog } from "../components/RoleInfoDialog";
-import { accessClass, addableUsers, buildTree, CLOSED, groupUid, OPEN, TREE_COLS, treeRows, withOpen, type TreeRow } from "../groups";
+import { accessClass, addableUsers, buildTree, CLOSED, groupUid, lastMembers, OPEN, TREE_COLS, treeRows, withOpen, type TreeRow } from "../groups";
 import type { Action, Binding } from "../keys";
 import { createTableModel } from "../table/model";
 import type { Col, Row } from "../ws/protocol";
@@ -565,27 +566,57 @@ export function UsersView(): JSX.Element {
     act({ action } as Binding);
   }
 
-  /** The buttons of one row: what the keys do to a user or a group, as small buttons. */
+  /** The user of a row (in the tree, a member row; in the flat list, the account), and its tree row. */
+  function rowUser(uid: string): { user?: AdminUser; t?: TreeRow } {
+    const t = tree() ? byUid().get(uid) : undefined;
+    return { user: t ? (t.kind === "user" ? t.user : undefined) : users().find((u) => u.username === uid), t };
+  }
+
+  /** The actions on a user row, in its edit modal: what the keys do to the user. */
+  function userItems(uid: string): BarItem[] {
+    const { user, t } = rowUser(uid);
+    if (!user || user.self) return [];
+    const go = (action: Action) => () => onRow(uid, action);
+    const items: BarItem[] = [
+      { key: "e", label: "edit groups", title: scoped ? "Groups are for members of k9w:super-admin" : "Edit groups (e)", disabled: scoped, onClick: go("userGroups") },
+      { key: "p", label: "reset password", title: "Reset password (p)", onClick: go("userPassword") },
+      { key: "t", label: "reset 2FA", title: "Reset 2FA (t)", onClick: go("userReset2fa") },
+      { key: "x", label: "sign out", title: "End sessions (x)", onClick: go("userRevoke") },
+      { key: "u", label: "clear sign-in waits", title: "Clear sign-in waits (u)", hidden: !waiting().has(user.username), onClick: go("userUnlock") },
+      { key: "s", label: user.disabled ? "enable" : "disable", title: `${user.disabled ? "Enable" : "Disable"} (s)`, onClick: go("userToggle") },
+      { key: "-", label: t ? `remove from ${t.group.name}` : "remove from group", title: "Remove from this group (-)", hidden: !t, onClick: go("memberRemove"), danger: true },
+      { key: "^d", label: "delete", title: "Delete the account (ctrl-d)", onClick: go("userDelete"), danger: true },
+    ];
+    // Shown, but off, with the reason: the server refuses each of them.
+    return user.locked ? items.map((i) => ({ ...i, disabled: true, title: CLUSTER_ADMIN_ONLY })) : items;
+  }
+
+  /** The row whose edit modal is open; null when none is. */
+  const [editing, setEditing] = createSignal<string | null>(null);
+  // The account went away (deleted elsewhere) or the mode changed under it: no modal for it.
+  createEffect(() => {
+    const e = editing();
+    if (e !== null && !rowUser(e).user) setEditing(null);
+  });
+
+  /** The buttons of one row: one edit button on a user, the group's own buttons on a group. */
   function rowItems(uid: string): BarItem[] {
     if (!isAdmin(env.me)) return [];
-    const t = tree() ? byUid().get(uid) : undefined;
-    const user = t ? (t.kind === "user" ? t.user : undefined) : users().find((u) => u.username === uid);
+    const { user, t } = rowUser(uid);
     const go = (action: Action) => () => onRow(uid, action);
     if (user) {
-      // Nothing is allowed on your own account: the server refuses it, so no buttons.
+      // Nothing is allowed on your own account: the server refuses it, so no button.
       if (user.self) return [];
-      const items: BarItem[] = [
-        { key: "e", label: "groups", title: scoped ? "Groups are for members of k9w:super-admin" : "Edit groups (e)", disabled: scoped, onClick: go("userGroups") },
-        { key: "p", label: "passwd", title: "Reset password (p)", onClick: go("userPassword") },
-        { key: "t", label: "2fa", title: "Reset 2FA (t)", onClick: go("userReset2fa") },
-        { key: "x", label: "signout", title: "End sessions (x)", onClick: go("userRevoke") },
-        { key: "u", label: "unlock", title: "Clear sign-in waits (u)", hidden: !waiting().has(user.username), onClick: go("userUnlock") },
-        { key: "s", label: user.disabled ? "enable" : "disable", title: `${user.disabled ? "Enable" : "Disable"} (s)`, onClick: go("userToggle") },
-        { key: "-", label: "remove", title: "Remove from this group (-)", hidden: !t, onClick: go("memberRemove"), danger: true },
-        { key: "^d", label: "delete", title: "Delete the account (ctrl-d)", onClick: go("userDelete"), danger: true },
+      return [
+        {
+          label: "edit",
+          title: `Edit user ${user.username}`,
+          onClick: () => {
+            m.selectKeyWhere((r) => r.uid === uid);
+            setEditing(uid);
+          },
+        },
       ];
-      // Shown, but off, with the reason: the server refuses each of them.
-      return user.locked ? items.map((i) => ({ ...i, disabled: true, title: CLUSTER_ADMIN_ONLY })) : items;
     }
     if (!t || t.kind !== "group") return [];
     const g = t.group;
@@ -615,9 +646,12 @@ export function UsersView(): JSX.Element {
     }),
   );
 
-  const cellClass = (col: string, text: string): string | undefined => {
+  /** The member rows that end their group as shown: drawn `└─`, the others `├─` (CSS, so the glyph is not in the text the filter and sort read). */
+  const lastKeys = createMemo(() => (tree() ? lastMembers(m.keys(), (k) => m.row(k)()?.parent) : new Set<string>()));
+
+  const cellClass = (col: string, text: string, key: string): string | undefined => {
     if (!tree()) return undefined;
-    if (col === "NAME") return text.startsWith(OPEN) || text.startsWith(CLOSED) ? "grp" : "tree-user";
+    if (col === "NAME") return text.startsWith(OPEN) || text.startsWith(CLOSED) ? "grp" : lastKeys().has(key) ? "tree-user last" : "tree-user";
     if (col === "ACCESS") return accessClass(text);
     return undefined;
   };
@@ -803,6 +837,29 @@ export function UsersView(): JSX.Element {
             <EnrollLinkDialog user={s.user} url={s.link.url} expiresAt={s.link.expiresAt} created onClose={() => setSub(null)} />
           )
         }
+      </Show>
+      <Show when={editing()} keyed>
+        {(uid) => (
+          // The row is re-read every few seconds: the modal follows it, and closes when it is gone.
+          <Show when={rowUser(uid).user}>
+            {(u) => (
+              <EditModal
+                title={`Edit user ${u().username}`}
+                head={[
+                  ["Groups", u().groups.length ? u().groups.join(", ") : "—"],
+                  ["2FA", hasSecondFactor(u()) ? `enrolled, recovery codes ${u().recoveryCodes}` : "not set up"],
+                  ["Status", userStatus(u()) + (waiting().has(u().username) ? ", sign-in wait" : "")],
+                ]}
+                items={userItems(uid)}
+                note={u().locked ? `${u().username}: ${CLUSTER_ADMIN_ONLY}` : undefined}
+                onClose={() => {
+                  setEditing(null);
+                  focusGrid();
+                }}
+              />
+            )}
+          </Show>
+        )}
       </Show>
       <Show when={about()} keyed>
         {(g) => (

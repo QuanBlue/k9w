@@ -9,7 +9,7 @@ import type { Col, Row } from "./ws/protocol";
 
 // AUTH, ACCESS and UPDATED are the wide columns (w): the monitor's columns need the room. MODE says
 // how k9w serves the cluster: by impersonation, or with the kubeconfig's shared identity.
-export const CLUSTER_COLS: Col[] = ["ID", "NAME", "SERVER", "AUTH", "MODE", "STATUS", "VERSION", "NODES", "CPU", "MEM", "LATENCY", "ACCESS", "RBAC", "UPDATED", "LAST ERROR"].map((name) => ({
+export const CLUSTER_COLS: Col[] = ["ID", "NAME", "MARK", "SERVER", "AUTH", "MODE", "STATUS", "VERSION", "NODES", "CPU", "MEM", "LATENCY", "ACCESS", "RBAC", "UPDATED", "LAST ERROR"].map((name) => ({
   name,
   priority: name === "AUTH" || name === "ACCESS" || name === "UPDATED" ? 1 : 0,
 }));
@@ -67,6 +67,9 @@ export const SHARED_AUDIT_NOTE =
 /** The ID cell: the primary cluster says so. */
 export const idText = (c: ClusterInfo): string => (c.primary ? `${c.id} (primary)` : c.id);
 
+/** The MARK cell: the label an administrator gave the cluster, else its colour; "" without a mark. */
+export const markText = (c: Pick<ClusterInfo, "label" | "color">): string => c.label || c.color || "";
+
 /** Table rows; the row name is the cluster id. */
 export function clusterRows(cs: readonly AdminCluster[], now = Date.now()): Row[] {
   return cs.map((c) => ({
@@ -76,6 +79,7 @@ export function clusterRows(cs: readonly AdminCluster[], now = Date.now()): Row[
     cells: [
       idText(c),
       c.displayName,
+      markText(c),
       c.server,
       authText(c),
       modeText(c),

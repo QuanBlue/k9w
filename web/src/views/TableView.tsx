@@ -144,7 +144,7 @@ export function TableFrame(props: {
   onActivate?: () => void;
   /** A bar between the banners and the table (the audit filters). */
   bar?: JSX.Element;
-  cellClass?: (col: string, text: string) => string | undefined;
+  cellClass?: (col: string, text: string, key: string) => string | undefined;
   /** Buttons on the selected or hovered row (the admin console). */
   rowActions?: (key: string) => JSX.Element;
   /** Rows can be marked for a bulk action. */

@@ -407,7 +407,7 @@ test("access table: a viewer in one namespace sees and does only that, an editor
     original = (await api(page, "GET", "/api/admin/clusters")).body.clusters.find((c) => c.id === "default").access;
     expect(original.map((e) => `${e.subject}:${e.name}:${e.role}:${e.namespaces.length}`)).toEqual(expect.arrayContaining(["group:k9w:viewer:viewer:0", "group:k9w:editor:editor:0"]));
     await row(page, "default (primary)").click();
-    await expect(rows(page).first().getByRole("button", { name: "access", exact: true })).toBeVisible();
+    await expect(rows(page).first().getByRole("button", { name: "edit", exact: true })).toBeVisible();
     await page.keyboard.press("x");
     await expect(dlg()).toContainText("Access to default");
     // assess-1 D4: the k9w:super-admin row is the first, editable but not removable (without it k9w:super-admin is admin everywhere).

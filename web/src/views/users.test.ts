@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import { isAdmin, isClusterAdmin, isSuperAdmin, type AdminGroup, type AdminUser, type Me } from "../api";
 import { parseCommand } from "../command";
 import { usernameProblem } from "../components/AccountDialogs";
+import { keyMatches } from "../components/EditModal";
+import { CLUSTER_COLS } from "../clusters";
+import { CLUSTER_COLUMNS, USER_COLUMNS } from "../glossary";
 import {
   accessClass,
   addableUsers,
@@ -10,16 +13,18 @@ import {
   groupAccess,
   groupNameProblem,
   groupStatus,
+  lastMembers,
   namespaceProblem,
   parseNamespaces,
   rbacPreview,
   toggled,
+  TREE_COLS,
   treeRows,
   withOpen,
 } from "../groups";
 import { Registry } from "../resources";
 import { DISCOVERY } from "../test/fixtures";
-import { signInLine, userRows, userStatus } from "./UsersView";
+import { signInLine, userRows, userStatus, USERS_COLS } from "./UsersView";
 
 const u = (o: Partial<AdminUser>): AdminUser => ({ username: "alice", groups: ["k9w:viewer"], totp: true, passkeys: 0, recoveryCodes: 10, disabled: false, ...o });
 
@@ -167,5 +172,40 @@ describe("users view", () => {
   it("offers the users that are not in the group, never the own account", () => {
     const us = [u({ username: "a" }), u({ username: "b" }), u({ username: "me", self: true })];
     expect(addableUsers(us, { members: ["a"] }).map((x) => x.username)).toEqual(["b"]);
+  });
+});
+
+describe("the groups tree glyphs", () => {
+  const parent: Record<string, string | undefined> = { "g:a": undefined, "u:a/x": "g:a", "u:a/y": "g:a", "u:a/z": "g:a", "g:b": undefined, "u:b/x": "g:b", "g:c": undefined };
+  const p = (k: string) => parent[k];
+  it("draws └─ on the last member of each group as shown, ├─ on the others", () => {
+    expect([...lastMembers(["g:a", "u:a/x", "u:a/y", "u:a/z", "g:b", "u:b/x", "g:c"], p)]).toEqual(["u:a/z", "u:b/x"]);
+  });
+  it("follows the order and the filter of the table", () => {
+    expect([...lastMembers(["g:a", "u:a/z", "u:a/x"], p)]).toEqual(["u:a/x"]);
+    expect([...lastMembers(["u:a/y", "u:b/x"], p)]).toEqual(["u:a/y", "u:b/x"]);
+    expect(lastMembers([], p).size).toBe(0);
+  });
+});
+
+describe("the edit modal's keys", () => {
+  const ev = (key: string, o: Partial<KeyboardEvent> = {}) => ({ key, ctrlKey: false, metaKey: false, altKey: false, ...o });
+  it("presses an action by its key, ctrl-d for ^d", () => {
+    expect(keyMatches("x", ev("x"))).toBe(true);
+    expect(keyMatches("x", ev("x", { ctrlKey: true }))).toBe(false);
+    expect(keyMatches("^d", ev("d", { ctrlKey: true }))).toBe(true);
+    expect(keyMatches("^d", ev("d"))).toBe(false);
+    expect(keyMatches("D", ev("d"))).toBe(false);
+    expect(keyMatches("-", ev("-"))).toBe(true);
+    expect(keyMatches(undefined, ev("x"))).toBe(false);
+    expect(keyMatches("x", ev("x", { altKey: true }))).toBe(false);
+  });
+});
+
+describe("the column glossaries", () => {
+  it("explains every column of the Clusters table and of the Users table", () => {
+    const named = (rows: readonly (readonly [string, string, unknown?])[]) => rows.flatMap((r) => r[0].split(", "));
+    for (const c of CLUSTER_COLS) expect(named(CLUSTER_COLUMNS), c.name).toContain(c.name);
+    for (const c of [...USERS_COLS, ...TREE_COLS]) expect(named(USER_COLUMNS), c.name).toContain(c.name);
   });
 });

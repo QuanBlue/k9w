@@ -119,12 +119,22 @@ func (s *Service) record(user string, ip netip.Addr, a audit.Action, o audit.Out
 	s.audit.Record(audit.Event{Time: s.now(), User: user, SourceIP: ip, Action: a, Outcome: o})
 }
 
+// The steps of a login that fail only when the system's randomness does, as
+// variables for the tests.
+var (
+	handlerSessionID   = newSessionID
+	setCookieFn        = (*Service).setCookie
+	newTOTPKeyFn       = newTOTPKey
+	newRecoveryCodesFn = newRecoveryCodes
+	hashPasswordFn     = HashPassword
+)
+
 func newPayload(u store.User, st stage, now time.Time) (payload, error) {
-	sid, err := newSessionID()
+	sid, err := handlerSessionID()
 	if err != nil {
 		return payload{}, err
 	}
-	lid, err := newSessionID()
+	lid, err := handlerSessionID()
 	if err != nil {
 		return payload{}, err
 	}
@@ -226,7 +236,7 @@ func (s *Service) handleLogin(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if err := s.setCookie(w, p, now); err != nil {
+	if err := setCookieFn(s, w, p, now); err != nil {
 		return err
 	}
 	var recent recentFailures
@@ -443,7 +453,7 @@ func (s *Service) handleTOTP(w http.ResponseWriter, r *http.Request) error {
 		// code is not a TOTP verification, so it does not.
 		np.StepUp = now.Unix()
 	}
-	if err := s.setCookie(w, np, now); err != nil {
+	if err := setCookieFn(s, w, np, now); err != nil {
 		return err
 	}
 	out := map[string]any{"next": "done"}
@@ -538,11 +548,11 @@ func (s *Service) handleEnroll(w http.ResponseWriter, r *http.Request) error {
 		secret, url := p.Pending, ""
 		if secret != "" {
 			url = otpauthURL(s.issuer, p.User, secret)
-		} else if secret, url, err = newTOTPKey(s.issuer, p.User); err != nil {
+		} else if secret, url, err = newTOTPKeyFn(s.issuer, p.User); err != nil {
 			return err
 		}
 		p.Pending = secret
-		if err := s.setCookie(w, p, now); err != nil {
+		if err := setCookieFn(s, w, p, now); err != nil {
 			return err
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"secret": secret, "otpauthUrl": url, "passwordRequired": fromSession})
@@ -574,7 +584,7 @@ func (s *Service) handleEnroll(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	codes, hashes, err := newRecoveryCodes(p.User)
+	codes, hashes, err := newRecoveryCodesFn(p.User)
 	if err != nil {
 		return err
 	}
@@ -609,7 +619,7 @@ func (s *Service) handleEnroll(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	np.StepUp = now.Unix()
-	if err := s.setCookie(w, np, now); err != nil {
+	if err := setCookieFn(s, w, np, now); err != nil {
 		return err
 	}
 	out := map[string]any{"recoveryCodes": codes}
@@ -669,7 +679,7 @@ func (s *Service) completeStepUp(w http.ResponseWriter, r *http.Request, try log
 		return s.codeError(w, try, err, sess.Username, ip, audit.StepUp, now)
 	}
 	p.StepUp, p.Seen = now.Unix(), now.Unix()
-	if err := s.setCookie(w, p, now); err != nil {
+	if err := setCookieFn(s, w, p, now); err != nil {
 		return err
 	}
 	try.succeed(now)
@@ -683,7 +693,7 @@ func (s *Service) completeStepUp(w http.ResponseWriter, r *http.Request, try log
 // copies of the old cookie gain nothing from a step-up. The issue time, and
 // with it the absolute timeout, does not move.
 func (s *Service) rotate(ctx context.Context, old payload, now time.Time) (payload, error) {
-	sid, err := newSessionID()
+	sid, err := handlerSessionID()
 	if err != nil {
 		return payload{}, err
 	}

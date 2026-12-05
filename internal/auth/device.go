@@ -36,6 +36,13 @@ const (
 	deviceVersion    = 1
 )
 
+// deviceRandRead fills the device ID and the nonce of the cookie; a variable
+// for the tests.
+var deviceRandRead = rand.Read
+
+// deviceMarshal encodes the entries of the cookie; a variable for the tests.
+var deviceMarshal = json.Marshal
+
 // deviceEntry is one account known on this browser.
 type deviceEntry struct {
 	User  string `json:"u"`
@@ -128,7 +135,7 @@ func (s *Service) rememberDevice(w http.ResponseWriter, r *http.Request, u store
 	})
 	if id == "" {
 		b := make([]byte, 16)
-		if _, err := rand.Read(b); err != nil {
+		if _, err := deviceRandRead(b); err != nil {
 			s.log.Error("auth: making a device ID", "err", err)
 			return
 		}
@@ -138,14 +145,14 @@ func (s *Service) rememberDevice(w http.ResponseWriter, r *http.Request, u store
 	if over := len(entries) - maxDeviceEntries; over > 0 {
 		entries = entries[over:]
 	}
-	pt, err := json.Marshal(devicePayload{V: deviceVersion, Entries: entries})
+	pt, err := deviceMarshal(devicePayload{V: deviceVersion, Entries: entries})
 	if err != nil {
 		return
 	}
 	a := s.codec.aeads[0]
 	out := make([]byte, 1+a.NonceSize(), 1+a.NonceSize()+len(pt)+a.Overhead())
 	out[0] = cookieVersion
-	if _, err := rand.Read(out[1:]); err != nil {
+	if _, err := deviceRandRead(out[1:]); err != nil {
 		return
 	}
 	out = a.Seal(out, out[1:1+a.NonceSize()], pt, s.deviceAAD())

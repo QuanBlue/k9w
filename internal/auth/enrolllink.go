@@ -31,11 +31,14 @@ const enrollFragment = "#enroll="
 
 var errInvalidLink = &Error{Status: http.StatusForbidden, Code: "invalid_link", Message: "this link was already used, replaced or has expired; ask an administrator for a new one"}
 
+// enrollRandRead fills the secret of a link; a variable for the tests.
+var enrollRandRead = rand.Read
+
 // NewEnrollLink makes a link for the account name: the token to hand to its
 // owner and what to store in the record. now fixes the expiry.
 func NewEnrollLink(name string, now time.Time) (token string, link *store.EnrollLink, err error) {
 	b := make([]byte, 32)
-	if _, err := rand.Read(b); err != nil {
+	if _, err := enrollRandRead(b); err != nil {
 		return "", nil, err
 	}
 	secret := base64.RawURLEncoding.EncodeToString(b)
@@ -134,7 +137,7 @@ func (s *Service) handleEnrollLink(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return busy()
 	}
-	hash, err := HashPassword(*req.Password, s.params)
+	hash, err := hashPasswordFn(*req.Password, s.params)
 	release()
 	if err != nil {
 		return err
@@ -173,7 +176,7 @@ func (s *Service) handleEnrollLink(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return err
 	}
-	if err := s.setCookie(w, p, now); err != nil {
+	if err := setCookieFn(s, w, p, now); err != nil {
 		return err
 	}
 	s.record(u.Username, ip, audit.EnrollLink, audit.Success)

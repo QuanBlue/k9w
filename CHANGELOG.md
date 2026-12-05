@@ -14,6 +14,10 @@ change flags, chart values or the API.
 - Every modal dims the page behind it more, in every theme.
 - Roles dialog: one fixed height for every page, the open page highlighted, readable tables.
 - Opening the admin console on a dev-mode server says why it is not there (no sign-in, no accounts) and how to start a server that has it.
+- Clusters `ⓘ Columns (i)`: pages (Overview, Connection, Capacity, Access, Terms) with number keys and one fixed height. Each column has one short line, then its values as chips in the table's colours with what they mean and what to do. `i` with the mouse over a column opens that column's page. `/` filters across the pages.
+- Users roles dialog, Columns page: the same layout, with STATUS values split into user rows and group rows. The stray comma before "sign-in wait" is gone. The guide shows both glossaries the same way.
+- Roles dialog tables in the k9s table style: no cell borders or coloured columns, a bold head over a thin rule, ✓ green and × dim. The viewed group's column is tinted and the open tab is a calmer colour.
+- The row edit modal (Users, Clusters) is a k9s menu: `<e> Edit connection` rows with a cursor bar (j/k, arrows, Tab, mouse), Enter or the key runs, and delete comes last in red. The facts read like the header (`Name:`), coloured as the table colours them.
 
 ### Changed: the cluster overview reads at a glance
 

@@ -10,3 +10,6 @@ export function userStatus(u: AdminUser, now = Date.now()): string {
   const status = hasSecondFactor(u) ? "Active" : "Pending 2FA";
   return u.suspectPasskeys ? `${status}, passkey disabled` : status;
 }
+
+/** The colour of a STATUS text, as the table colours the row: Active green, the rest amber. */
+export const userStatusClass = (status: string): string => (status === "Active" ? "cl-ok" : "cl-warnc");

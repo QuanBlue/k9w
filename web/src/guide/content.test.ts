@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { flatten, GUIDE, inline, placeOf, type Block } from "./content";
+import { glossaryText } from "../glossary";
 
 /** The texts of a block, without its tags. */
 const texts = (b: Block): string[] => {
   if ("keys" in b) return b.keys.flatMap((r) => [r[0], r[1]]);
   if ("table" in b) return b.table.flatMap((r) => [r[0], r[1]]);
+  if ("glossary" in b) return b.glossary.map(glossaryText);
   return Object.entries(b).flatMap(([k, v]) => (k === "need" ? [] : [v].flat()));
 };
 const all = () => flatten(GUIDE).flatMap((s) => [s.title, s.summary, ...s.blocks.flatMap(texts)].map((t) => [s.id, t] as const));

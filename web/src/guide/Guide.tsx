@@ -3,6 +3,7 @@
 
 import { createContext, createEffect, createMemo, createSignal, For, Match, onCleanup, onMount, Show, Switch, useContext, type JSX } from "solid-js";
 import { DialogBox } from "../components/MenuBox";
+import { GlossaryColumns } from "../components/GlossaryDialog";
 import { DEFAULT_CLUSTER } from "../cluster";
 import { featuresFor, type Me } from "../api";
 import { GUIDE, inline, placeOf, type Block, type Row, type Section } from "./content";
@@ -183,6 +184,7 @@ function BlockView(props: { block: Block; id: string }): JSX.Element {
       <Match when={"list" in b && b}>{(x) => <ul class="guide-list">{items(x().list)}</ul>}</Match>
       <Match when={"keys" in b && b}>{(x) => table(x().keys, true)}</Match>
       <Match when={"table" in b && b}>{(x) => table(x().table, false)}</Match>
+      <Match when={"glossary" in b && b}>{(x) => <GlossaryColumns columns={x().glossary} attrs={(i) => line(`${props.id}:${i}`)} />}</Match>
     </Switch>
   );
 }

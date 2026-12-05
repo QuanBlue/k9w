@@ -3,7 +3,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
-import { atList, ADMIN_SECTIONS, api, BASE, choose, command, expectOptions, COOKIE, editUserRecord, exerciseSplitter, expectClean, expectTabKeepsSection, filter, headers, kubectl, loaded, names, nextTotp, NS, PREFIX, row, rows, selectRow, shot, title, trackCsp, uiShot, waitTerm, watch, xshot } from "./lib.mjs";
+import { atList, ADMIN_SECTIONS, api, BASE, choose, command, expectOptions, COOKIE, editUserRecord, exerciseSplitter, expectClean, expectTabKeepsSection, filter, headers, kubectl, loaded, names, nextTotp, NS, PREFIX, row, rows, selectRow, shot, title, themeShots, trackCsp, uiShot, waitTerm, watch, xshot } from "./lib.mjs";
 import { applyNavFixtures, NAV, NAV_SECRET } from "./nav-fixtures.mjs";
 
 test.describe.configure({ mode: "serial" });
@@ -1654,20 +1654,28 @@ test("admin: the Users and Audit keys (no toolbar): New user, New group, Add mem
   await expect(editModal.locator(".edit-head")).toContainText("not set up");
   await expect(editModal.locator(".edit-head")).toContainText("Link pending");
   // In the tree: remove from its group; no clear sign-in waits (it has none); disable (it is enabled).
-  expect((await editModal.locator("button.edit-act").allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim())).toEqual([
-    "e edit groups",
-    "p reset password",
-    "t reset 2FA",
-    "x sign out",
-    "s disable",
-    "- remove from k9w:viewer",
-    "ctrl-d delete",
+  // A k9s menu: one row per action, the key in angle brackets, the dangerous ones last.
+  expect((await editModal.locator(".edit-act[data-action]").allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim())).toEqual([
+    "<e> Edit groups",
+    "<p> Reset password",
+    "<t> Reset 2FA",
+    "<x> Sign out",
+    "<s> Disable",
+    "<-> Remove from k9w:viewer",
+    "<ctrl-d> Delete",
   ]);
-  // The first button has the focus, Tab moves to the next.
-  await expect(editModal.locator("button.edit-act").first()).toBeFocused();
+  await expect(editModal.locator(".edit-act.danger")).toHaveCount(2);
+  // The menu has the focus and the cursor is on the first row; j and Tab move it, k moves back.
+  await expect(editModal.locator(".edit-menu")).toBeFocused();
+  await expect(editModal.locator(".edit-act.sel")).toHaveAttribute("data-action", "e");
+  await page.keyboard.press("j");
+  await expect(editModal.locator(".edit-act.sel")).toHaveAttribute("data-action", "p");
   await page.keyboard.press("Tab");
-  await expect(editModal.locator("button.edit-act").nth(1)).toBeFocused();
+  await expect(editModal.locator(".edit-act.sel")).toHaveAttribute("data-action", "t");
+  await page.keyboard.press("k");
+  await page.keyboard.press("k");
   await uiShot(page, "users-edit-modal");
+  await themeShots(page, "users-edit-modal");
   // Esc closes it; so does a click outside.
   await page.keyboard.press("Escape");
   await expect(editModal).toHaveCount(0);
@@ -1685,7 +1693,7 @@ test("admin: the Users and Audit keys (no toolbar): New user, New group, Add mem
 
   // Delete the user from its edit modal: Cancel keeps it, the typed name deletes it.
   await btn(userRow, "edit").click();
-  await editModal.getByRole("button", { name: /delete$/ }).click();
+  await editModal.locator('.edit-act[data-action="^d"]').click();
   await expect(dialog()).toContainText("Delete user");
   await dialog().getByRole("button", { name: "<Cancel>" }).click();
   await expect(row(page, user)).toHaveCount(1);
@@ -1697,6 +1705,28 @@ test("admin: the Users and Audit keys (no toolbar): New user, New group, Add mem
   await stepUpIfAsked(flash());
   await expect(flash()).toContainText(`user ${user} deleted`);
   await expect(row(page, user)).toHaveCount(0);
+
+  // The roles dialog: k9s-style tables; Compare marks the viewed group's column; Columns lists each column's values.
+  await page.getByRole("button", { name: "ⓘ Roles (i)" }).click();
+  const roles = dialog();
+  await expect(roles).toContainText("Roles: ");
+  await choose(roles.getByRole("combobox", { name: "Group" }), "k9w:viewer");
+  await expect(roles).toContainText("Roles: k9w:viewer");
+  await roles.locator(".role-tabs button").first().focus();
+  await page.keyboard.press("2");
+  await expect(roles.locator(".role-tabs button", { hasText: "Access roles" })).toHaveAttribute("aria-pressed", "true");
+  await themeShots(page, "roles-access-roles");
+  await page.keyboard.press("3");
+  await expect(roles.locator(".role-compare thead th.role-mine")).toHaveCount(1);
+  await expect(roles.locator(".role-compare td.role-yes").first()).toHaveText("✓");
+  await themeShots(page, "roles-compare");
+  await page.keyboard.press("4");
+  const status = roles.locator('.gl-col[aria-label="STATUS"]');
+  await expect(status.locator(".gl-sub")).toHaveText(["User rows:", "Group rows:"]);
+  await expect(status.locator(".gl-chip", { hasText: "sign-in wait" })).toHaveText("sign-in wait");
+  await themeShots(page, "users-glossary-columns");
+  await page.keyboard.press("Escape");
+  await expect(dialog()).toHaveCount(0);
 
   // Audit: Enter opens the details of the selected event, x clears a filter.
   await command(page, "audit");
@@ -1771,22 +1801,55 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
   await expect(clEdit).toContainText("Edit cluster default");
   for (const fact of ["Name", "Server", "Mode", "Status", "RBAC", "Mark"]) await expect(clEdit.locator(".edit-head dt", { hasText: fact })).toHaveCount(1);
   await expect(clEdit.locator(".edit-head")).toContainText("impersonation");
-  expect((await clEdit.locator("button.edit-act").allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim())).toEqual(["e edit connection", "x access", "m mark", "t test"]);
+  await expect(clEdit.locator(".edit-head .cl-ok")).toHaveText("ok");
+  expect((await clEdit.locator(".edit-act[data-action]").allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim())).toEqual(["<e> Edit connection", "<x> Access", "<m> Mark", "<t> Test"]);
+  await themeShots(page, "clusters-edit-modal");
   await page.keyboard.press("Escape");
   await expect(clEdit).toHaveCount(0);
-  // The glossary: the bar button and the key i, every column explained; Esc and a click outside close it.
+  // The glossary: pages with number keys, one fixed height; the bar button opens the overview.
   await page.getByRole("button", { name: "ⓘ Columns (i)" }).click();
   await expect(dialog()).toContainText("Clusters: columns and terms");
-  for (const t of ["MODE", "RBAC", "LAST ERROR", "Primary cluster", "Save anyway"]) await expect(dialog().locator(".glossary dt", { hasText: t }).first()).toBeVisible();
+  const tab = (name) => dialog().locator(".role-tabs button", { hasText: name });
+  const body = dialog().locator(".gl-body");
+  await expect(tab("Overview")).toHaveAttribute("aria-pressed", "true");
+  const height = (await body.boundingBox()).height;
+  const pages = [
+    ["1", "Overview", []],
+    ["2", "Connection", ["MODE", "STATUS", "LATENCY", "LAST ERROR", "AUTH", "SERVER"]],
+    ["3", "Capacity", ["VERSION", "NODES", "CPU, MEM"]],
+    ["4", "Access", ["ACCESS", "RBAC", "MARK", "ID", "NAME", "UPDATED"]],
+    ["5", "Terms", []],
+  ];
+  for (const [key, name, cols] of pages) {
+    await page.keyboard.press(key);
+    await expect(tab(name)).toHaveAttribute("aria-pressed", "true");
+    if (cols.length) expect(await body.locator(".gl-name").allInnerTexts()).toEqual(cols);
+    expect((await body.boundingBox()).height).toBe(height);
+    await themeShots(page, `clusters-glossary-${key}-${name.toLowerCase()}`);
+  }
+  await expect(body.locator(".gl-terms dt", { hasText: "Save anyway" })).toBeVisible();
+  // The values are chips in the table's colours: RBAC out of date is a warning.
+  await page.keyboard.press("4");
+  await expect(body.locator('.gl-col[aria-label="RBAC"] .gl-chip.gl-warn')).toHaveText("out of date");
+  // / filters across the pages; Esc drops the filter, then closes.
+  await page.keyboard.press("/");
+  await page.keyboard.type("kubectl");
+  await expect(body.locator(".gl-name")).toHaveText(["RBAC"]);
+  await page.keyboard.press("Escape");
+  await expect(dialog()).toHaveCount(1);
+  await expect(tab("Access")).toHaveAttribute("aria-pressed", "true");
   await page.keyboard.press("Escape");
   await expect(dialog()).toHaveCount(0);
+  // The key i with the mouse over a column opens that column's page; a click outside closes it.
+  await page.locator('[role="columnheader"]', { hasText: /^LATENCY/ }).hover();
   await page.keyboard.press("i");
   await expect(dialog()).toContainText("Clusters: columns and terms");
+  await expect(tab("Connection")).toHaveAttribute("aria-pressed", "true");
   await page.mouse.click(5, 5);
   await expect(dialog()).toHaveCount(0);
   // Edit connection, from the modal, opens the primary's connection: the kubeconfig path k9w runs with (nothing is saved here).
   await primaryRow.getByRole("button", { name: "edit", exact: true }).click();
-  await clEdit.getByRole("button", { name: /edit connection$/ }).click();
+  await clEdit.locator('.edit-act[data-action="e"]').click();
   await expect(clEdit).toHaveCount(0);
   await expect(dialog()).toContainText("Edit cluster default");
   expect((await page.locator("#pc-kubeconfig").inputValue()).length).toBeGreaterThan(0);

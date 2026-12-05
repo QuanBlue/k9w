@@ -195,6 +195,7 @@ export function guideFor(all: Section[], r: Reader): View {
     if ("steps" in b) return { steps: b.steps.map(fix) };
     if ("list" in b) return { list: b.list.map(fix) };
     if ("keys" in b) return { keys: b.keys.map(([k, d]) => [k, fix(d)]) };
+    if ("glossary" in b) return { glossary: b.glossary };
     return { table: b.table.map(([k, d]) => [fix(k), fix(d)]) };
   };
   const fixSection = (s: Section): Section => ({ ...s, summary: fix(s.summary), blocks: s.blocks.map(fixBlock), ...(s.children ? { children: s.children.map(fixSection) } : {}) });

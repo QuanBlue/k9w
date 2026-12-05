@@ -100,6 +100,9 @@ export function clusterRows(cs: readonly AdminCluster[], now = Date.now()): Row[
 /** CSS class of a MODE cell: shared identity is a warning. */
 export const modeClass = (text: string): string | undefined => (text === SHARED_IDENTITY ? "cl-warnc" : undefined);
 
+/** CSS class of an RBAC cell: out of date is a warning, n/a is dim. */
+export const rbacClass = (text: string): string | undefined => (text === "out of date" ? "cl-warnc" : text === "n/a" ? "cl-dim" : undefined);
+
 /** CSS class of a STATUS cell. */
 export function statusClass(text: string): string | undefined {
   return text === "ok" ? "cl-ok" : text === "unreachable" ? "cl-bad" : text === "unknown" ? "cl-dim" : undefined;

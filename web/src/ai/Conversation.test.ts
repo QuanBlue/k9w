@@ -800,7 +800,8 @@ describe("Conversation", () => {
     await run("/history");
     await vi.advanceTimersByTimeAsync(0);
     expect(textOf(m.root)).toContain("list err");
-    m.key("Escape");
+    const histBackdrop = walk(m.root).find((n) => hasClass(n, "menu-backdrop"))!;
+    histBackdrop.props.onMouseDown({ target: histBackdrop, currentTarget: histBackdrop, preventDefault() {} });
 
     listFail = false;
     await run("/history");
@@ -877,7 +878,10 @@ describe("Conversation", () => {
     m.key("2"); // Claude -> picks and closes
     expect(m.st.store.setModel).toHaveBeenCalledWith("anthropic/claude");
 
-    // open via status button and press 'a' for keys
+    // open via status button, close via backdrop click, then reopen and press 'a' for keys
+    findAll(m.root, "button").find((b) => hasClass(b, "ai-model"))!.props.onClick();
+    const modelBackdrop = walk(m.root).find((n) => hasClass(n, "menu-backdrop"))!;
+    modelBackdrop.props.onMouseDown({ target: modelBackdrop, currentTarget: modelBackdrop, preventDefault() {} });
     findAll(m.root, "button").find((b) => hasClass(b, "ai-model"))!.props.onClick();
     m.key("a");
     expect(m.callbacks.onKeys).toHaveBeenCalled();

@@ -320,6 +320,17 @@ describe("createDiag", () => {
     releaseHold();
     await vi.advanceTimersByTimeAsync(0);
 
+    // Default cluster argument + logoState with crit and ok reports
+    const dispose2 = createRoot((d) => {
+      createDiag(() => "");
+      return d;
+    });
+    dispose2();
+    expect(logoState("unreachable", null)).toBe("logo-crit");
+    expect(logoState("ok", null)).toBe("");
+    expect(logoState("ok", report())).toBe("");
+    expect(logoState("ok", report({ severity: "crit", nodes: sec("crit", { total: 1, notReady: 1 }) }))).toBe("logo-crit");
+
     vi.useRealTimers();
     vi.unstubAllGlobals();
   });

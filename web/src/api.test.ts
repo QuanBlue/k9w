@@ -294,11 +294,53 @@ describe("sign-in refusals and failures", () => {
     await api.testNewCluster({ name: "C2" } as any);
     await api.testStoredCluster("c2");
 
-    // getClusterRbacYaml (with and without id, plus error)
+    // getClusterRbacYaml (with and without id, plus HTTP error and network error)
     expect(await api.getClusterRbacYaml("c2")).toContain("rbac");
     expect(await api.getClusterRbacYaml()).toContain("rbac");
     vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ error: { code: "err", message: "no rbac" } }), { status: 404 }));
     await expect(api.getClusterRbacYaml("c2")).rejects.toThrow("HTTP 404");
+    vi.stubGlobal("fetch", async () => { throw new TypeError("offline"); });
+    await expect(api.getClusterRbacYaml("c2")).rejects.toThrow("server unreachable");
+
+    // refreshSession failure during 401 retry + /api/me retry while rotating is in flight
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ username: "alice", csrfToken: "tok" }), { status: 200 }));
+    await api.getMe();
+
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/api/fail-me")) return new Response(JSON.stringify({ error: { code: "unauthenticated", message: "nope" } }), { status: 401 });
+      if (url.endsWith("/api/me")) return new Response(JSON.stringify({ error: { code: "unauthenticated", message: "gone" } }), { status: 401 });
+      return new Response("{}", { status: 200 });
+    });
+    await expect(api.request("/api/fail-me")).rejects.toThrow("nope");
+
+    let releaseRot!: () => void;
+    const rotGate = new Promise<void>((r) => { releaseRot = r; });
+    let meResolveFirst!: () => void;
+    const meHold = new Promise<void>((r) => { meResolveFirst = r; });
+    let step = 0;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/auth/stepup")) {
+        meResolveFirst();
+        await rotGate;
+        return new Response(JSON.stringify({ csrfToken: "new-tok" }), { status: 200 });
+      }
+      if (url.endsWith("/api/me")) {
+        step++;
+        if (step === 1) {
+          await meHold;
+          return new Response(JSON.stringify({ error: { code: "unauthenticated", message: "rotated" } }), { status: 401 });
+        }
+        return new Response(JSON.stringify({ username: "alice", csrfToken: "new-tok" }), { status: 200 });
+      }
+      return new Response("{}", { status: 200 });
+    });
+    const meP = api.request<{ username: string }>("/api/me");
+    const rotP = api.stepUp("pw");
+    releaseRot();
+    await rotP;
+    expect((await meP).username).toBe("alice");
 
     expect(calls.length).toBeGreaterThan(50);
     vi.unstubAllGlobals();

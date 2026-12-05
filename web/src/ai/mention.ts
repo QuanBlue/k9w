@@ -89,7 +89,7 @@ export function pieces(text: string, reg: Resolver | null | undefined): Piece[] 
     at = t.end;
   }
   if (at < text.length) out.push({ text: text.slice(at) });
-  return out.length ? out : [{ text }];
+  return out;
 }
 
 /** The "@..." the caret is in (no space between the "@" and the caret), or null. */

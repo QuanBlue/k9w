@@ -77,13 +77,17 @@ describe("groups edge cases", () => {
 
     const tree = buildTree(
       [{ username: "bob", groups: ["team"], self: false, totp: true, passkeys: 0, recoveryCodes: 0, locked: false, disabled: false }],
-      [{ name: "team", builtin: false, members: ["bob"], bindings: [] }],
-      new Set(),
+      [
+        { name: "team", builtin: false, members: ["bob"], bindings: [] },
+        { name: "k9w:admin", builtin: true, members: ["bob"], bindings: [] },
+      ],
+      new Set(["k9w:admin"]),
     );
     const tr = treeRows(tree);
-    expect(tr).toHaveLength(2);
+    expect(tr).toHaveLength(3);
     expect(tr[0]!.sortText).toEqual({ 0: "team" });
     expect(tr[1]!.parent).toBe(tr[0]!.uid);
+    expect(tr[2]!.cells[0]).toContain("[built-in]");
 
     const s1 = toggled(new Set(), "g1");
     expect(s1.has("g1")).toBe(true);

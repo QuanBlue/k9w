@@ -317,12 +317,44 @@ describe("ShellView full coverage", () => {
     cbs.onFrame({ id: "1", t: "exit", code: 0 } as any);
     expect(t5.back).not.toHaveBeenCalled();
 
-    // Confirm dialog cancel
+    // Confirm dialog cancel & confirm
     const t6 = setup("/ns/default/pods/web-0/shell?c=app");
     await vi.advanceTimersByTimeAsync(10);
     const cancel = findAll(t6.root, "button").find((b) => textOf(b).includes("Cancel"))!;
     cancel.props.onClick();
     expect(t6.back).toHaveBeenCalled();
     t6.dispose();
+
+    const t7 = setup("/ns/default/pods/web-0/shell?c=app");
+    await vi.advanceTimersByTimeAsync(10);
+    findAll(t7.root, "form")[0]!.props.onSubmit({ preventDefault() {} });
+    await vi.advanceTimersByTimeAsync(20);
+    expect(t7.openStream).toHaveBeenCalled();
+    t7.dispose();
+
+    // Picker onPick arms shell and navigates
+    h.getObjectJson.mockResolvedValueOnce({ object: { spec: { containers: [{ name: "a" }, { name: "b" }] } } });
+    const t8 = setup("/ns/default/pods/web-0/shell");
+    await vi.advanceTimersByTimeAsync(10);
+    h.pickerProps.onPick("b");
+    expect(t8.env.router.route().container).toBe("b");
+    t8.dispose();
+
+    // Unmount during step-up ignores late resolution
+    let resStepUp!: (ok: boolean) => void;
+    h.requestStepUp.mockImplementationOnce(() => new Promise((r) => (resStepUp = r)));
+    const t9 = setup("/ns/default/pods/web-0/shell?c=app", { armed: true });
+    await vi.advanceTimersByTimeAsync(20);
+    t9.cbs().onFrame({ id: "1", t: "err", code: 401, reason: "stepup_required", message: "step up" } as any);
+    t9.dispose();
+    resStepUp(true);
+    await vi.advanceTimersByTimeAsync(10);
+
+    // Unmount while begin() is awaiting xterm import
+    const t10 = setup("/ns/default/pods/web-0/shell?c=app", { armed: true });
+    t10.dispose();
+    await vi.advanceTimersByTimeAsync(20);
+    await Promise.resolve();
+    await Promise.resolve();
   });
 });

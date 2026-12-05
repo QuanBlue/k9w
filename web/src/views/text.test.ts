@@ -1,3 +1,4 @@
+import { createEffect } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { objectPath } from "../api";
 import { HELM_GROUP } from "../helm";
@@ -75,18 +76,24 @@ vi.mock("../text/wrap", async (orig) => ({
 
 vi.mock("../components/Frame", () => ({
   Frame: (p: { title?: any; children: unknown }) => {
-    void p.title?.name;
-    void p.title?.scope;
-    void p.title?.filter;
-    void p.title?.count;
-    void p.title?.extra;
+    createEffect(() => {
+      void p.title?.name;
+      void p.title?.scope;
+      void p.title?.filter;
+      void p.title?.count;
+      void p.title?.extra;
+    });
     return p.children;
   },
   Banner: (p: { children: unknown }) => p.children,
 }));
 
 vi.mock("../components/EdgeCues", () => ({
-  EdgeCues: () => null,
+  EdgeCues: (p: any) => {
+    void p.cues;
+    void p.width;
+    return null;
+  },
 }));
 
 const reg = new Registry(DISCOVERY);
@@ -372,5 +379,38 @@ describe("TextView", () => {
     await vi.advanceTimersByTimeAsync(10);
     expect(textOf(t5.root)).toContain("boom");
     t5.dispose();
+
+    // Stale resolve and reject after cleanup + copy with missing posOf + showLine scrolling
+    let resLate!: (v: unknown) => void;
+    h.getDescribe.mockImplementationOnce(() => new Promise((r) => (resLate = r)));
+    const t6 = setup({ ns: "default", resource: "pods", name: "p1", view: "describe" }, podRes, "describe");
+    t6.dispose();
+    resLate({ text: "late" });
+    await vi.advanceTimersByTimeAsync(10);
+
+    let rejLate!: (e: unknown) => void;
+    h.getDescribe.mockImplementationOnce(() => new Promise((_, rej) => (rejLate = rej)));
+    const t7 = setup({ ns: "default", resource: "pods", name: "p1", view: "describe" }, podRes, "describe");
+    t7.dispose();
+    rejLate(new Error("late"));
+    await vi.advanceTimersByTimeAsync(10);
+
+    // Copy when posOf returns null + search scrolling to far-down line
+    const big = Array.from({ length: 80 }, (_, i) => `line ${i} ${i === 60 ? "NEEDLE" : ""}`).join("\n");
+    h.getDescribe.mockResolvedValueOnce({ text: big });
+    const t8 = setup({ ns: "default", resource: "pods", name: "p1", view: "describe" }, podRes, "describe");
+    await vi.advanceTimersByTimeAsync(10);
+    t8.view().filter!.set("NEEDLE");
+    t8.view().filter!.set("NO_MATCH_AT_ALL");
+    h.posOf.mockReturnValueOnce(null);
+    (document.getSelection as any).mockReturnValueOnce({
+      isCollapsed: false,
+      rangeCount: 1,
+      getRangeAt: () => ({ startContainer: {}, startOffset: 0, endContainer: {}, endOffset: 1 }),
+    });
+    const setData = vi.fn();
+    t8.el.props.onCopy({ clipboardData: { setData }, preventDefault: vi.fn() });
+    expect(setData).not.toHaveBeenCalled();
+    t8.dispose();
   });
 });

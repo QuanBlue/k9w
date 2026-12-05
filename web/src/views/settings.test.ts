@@ -177,6 +177,7 @@ describe("settingsStore", () => {
     const onAfter = vi.fn();
     store.requestSave(onAfter);
     h.putSettings.mockResolvedValueOnce({ url: "https://k9w.local", confirmBy: "2026-12-05T13:00:00Z" });
+    h.getMe.mockRejectedValueOnce(new Error("me fail"));
     h.getSettings
       .mockRejectedValueOnce(new Error("restarting"))
       .mockResolvedValueOnce(baseState) // same restartedAt
@@ -941,5 +942,97 @@ describe("SettingsSection, PendingBanner, SettingsOverlays", () => {
     dErr();
 
     dispose();
+  });
+
+  it("covers waitRestart disposal, empty section, LeaveDialog save/discard, RestartOverlay non-http URL, and duration limits", async () => {
+    // Disposal while waitRestart is awaiting api.get exits cleanly
+    const { env: envW } = makeEnv();
+    const sOne = setting({ key: "log-level", group: "sessions", kind: "string", value: "info", default: "info", source: "web" });
+    h.getSettings.mockResolvedValueOnce({ settings: [sOne], restartedAt: "t1", file: "/data/settings.json", pending: null });
+    let stW!: ReturnType<typeof createSettingsStore>;
+    const dWait = render(() => {
+      stW = createSettingsStore(envW);
+      return createNode("div");
+    }, createNode("root"));
+    await stW.reload();
+    stW.edit(sOne, "debug");
+    stW.requestSave();
+    let resPoll!: (v: unknown) => void;
+    h.putSettings.mockResolvedValueOnce({ url: "https://k9w.local" });
+    h.getSettings.mockImplementationOnce(() => new Promise((r) => (resPoll = r)));
+    const pWait = stW.applySummary();
+    await vi.advanceTimersByTimeAsync(1000);
+    dWait();
+    resPoll({ settings: [], restartedAt: "t9", file: "", pending: null });
+    await pWait;
+
+    // Empty section: move() with 0 rows + router guard with 0 changes
+    const { env: envEmpty, router: rEmpty, view: viewEmpty } = makeEnv();
+    h.getSettings.mockResolvedValueOnce({ settings: [], restartedAt: "t1", file: "/data/settings.json", pending: null });
+    const dEmpty = render(
+      () =>
+        createComponent(EnvCtx.Provider as any, {
+          value: envEmpty,
+          get children() {
+            const stE = createSettingsStore(envEmpty);
+            void stE.reload();
+            return createComponent(SettingsSection as any, { store: stE, section: "server" });
+          },
+        }) as any,
+      createNode("root"),
+    );
+    await vi.advanceTimersByTimeAsync(20);
+    viewEmpty().act({ action: "down" } as Binding, {} as KeyboardEvent);
+    rEmpty.navigate({ ns: "_", resource: "pods" });
+    dEmpty();
+
+    // LeaveDialog onSave & onDiscard + RestartOverlay with non-http URL + editRow on reset (null) + duration limit problem
+    const { env: envL, router: rL, view: viewL } = makeEnv(["k9w:super-admin"]);
+    const sDur = setting({ key: "session-ttl", group: "sessions", kind: "duration", value: "1h", default: "24h", source: "web" });
+    const sStr = setting({ key: "external-url", group: "sessions", kind: "string", value: "https://a", default: "", source: "web" });
+    h.getSettings.mockResolvedValue({ settings: [sDur, sStr], restartedAt: "t1", file: "/data/settings.json", pending: null });
+    let stL!: ReturnType<typeof createSettingsStore>;
+    const rootL = createNode("root");
+    const dL = render(
+      () =>
+        createComponent(EnvCtx.Provider as any, {
+          value: envL,
+          get children() {
+            stL = createSettingsStore(envL);
+            void stL.reload();
+            return [
+              createComponent(SettingsSection as any, { store: stL, section: "security" }),
+              createComponent(SettingsOverlays as any, { store: stL }),
+            ];
+          },
+        }) as any,
+      rootL,
+    );
+    await vi.advanceTimersByTimeAsync(20);
+    // Duration limit problem (0 -> durProblems)
+    const durIn = findAll(rootL, "input")[0]!;
+    durIn.props.onInput({ currentTarget: { value: "0" } });
+    // Edit row after reset (edited === null -> unedit)
+    stL.edit(sStr, null);
+    viewL().act({ action: "down" } as Binding, {} as KeyboardEvent);
+    viewL().act({ action: "settingEdit" } as Binding, {} as KeyboardEvent);
+    // Make an edit so guard opens LeaveDialog -> onSave, then onDiscard
+    stL.edit(sStr, "https://changed");
+    rL.navigate({ ns: "_", resource: "pods" });
+    const saveBtn = findAll(rootL, "button").filter((b) => textOf(b).includes("Save")).at(-1)!;
+    saveBtn.props.onClick();
+    stL.cancelSummary();
+    rL.navigate({ ns: "_", resource: "pods" });
+    const discardBtn = findAll(rootL, "button").filter((b) => textOf(b).includes("Discard")).at(-1)!;
+    discardBtn.props.onClick();
+    // RestartOverlay with non-http URL fallback
+    stL.edit(sStr, "https://b");
+    stL.requestSave();
+    h.putSettings.mockResolvedValueOnce({ url: "localhost:8080", moved: true });
+    const pMove = stL.applySummary();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(textOf(rootL)).toContain("localhost:8080");
+    dL();
+    await pMove;
   });
 });

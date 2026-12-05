@@ -80,6 +80,8 @@ func newViewer(url string, header http.Header) *viewer {
 	return &viewer{url: url, header: header, loaded: make(chan struct{}), byType: map[string]int64{}, drops: map[string]int{}, seen: map[string]time.Time{}}
 }
 
+var viewerReconnectDelay = 500 * time.Millisecond
+
 // run keeps the subscription open until ctx ends, reconnecting like the app.
 func (v *viewer) run(ctx context.Context) {
 	for ctx.Err() == nil {
@@ -91,7 +93,7 @@ func (v *viewer) run(ctx context.Context) {
 		v.drops[reason]++
 		v.mu.Unlock()
 		select {
-		case <-time.After(500 * time.Millisecond):
+		case <-time.After(viewerReconnectDelay):
 		case <-ctx.Done():
 			return
 		}

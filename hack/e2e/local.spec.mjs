@@ -494,6 +494,8 @@ test("admin: a k9w cluster admin creates an editor of one namespace on its clust
   const other = second ? "default" : "e2e-none";
   const q = (path) => `${path}${path.includes("?") ? "&" : "?"}cluster=${target}`;
   const fresh = async () => {
+    // Leave the app first: a socket that reconnects after the cookies went logs a 401.
+    await page.goto("about:blank");
     await page.context().clearCookies();
     await page.goto(`${BASE}/ns/_/admin/users`);
   };

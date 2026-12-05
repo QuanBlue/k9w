@@ -348,5 +348,8 @@ func (r *Registry) RBACManifest(id string) (string, error) {
 	if e == nil {
 		return "", ErrUnknown
 	}
+	if st := r.sharedOf(e); st.shared() {
+		return sharedManifest(id, st, r.accessOf(e).entries), nil
+	}
 	return r.manifest(id, r.accessOf(e).entries), nil
 }

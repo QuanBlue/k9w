@@ -6,7 +6,7 @@
 
 import { createEffect, createMemo, createSignal, For, on, onMount, Show, type JSX } from "solid-js";
 import { errorText, type AdminCluster, type ClusterTest } from "../api";
-import { emptyForm, formOf, formProblems, LOOK_COLORS, splitFieldError, type AuthMode, type ClusterForm, type FormField } from "../clusters";
+import { ceilingText, emptyForm, formOf, formProblems, LOOK_COLORS, SHARED_IDENTITY, splitFieldError, type AuthMode, type ClusterForm, type FormField } from "../clusters";
 import { CONNECTION_ADMIN_ONLY } from "../access";
 import { parseKubeconfig } from "../kubeconfig";
 import { isDirty } from "../dirty";
@@ -411,7 +411,21 @@ export function ClusterDialog(props: {
                   <span class="cl-test-k"> version </span>
                   <span>{t().version ?? "-"}</span>
                   <span class="cl-test-k"> · canImpersonate </span>
-                  <span class={t().canImpersonate ? "cl-ok" : "cl-bad"}>{t().canImpersonate ? "yes" : "NO"}</span>
+                  <span class={t().canImpersonate ? "cl-ok" : t().mode === "shared" ? "cl-warnc" : "cl-bad"}>{t().canImpersonate ? "yes" : "NO"}</span>
+                  <Show when={t().mode}>
+                    <span class="cl-test-k"> · mode </span>
+                    <span class={t().mode === "shared" ? "cl-warnc" : "cl-ok"}>{t().mode === "shared" ? SHARED_IDENTITY : "impersonation"}</span>
+                  </Show>
+                </Show>
+                <Show when={t().ok && t().mode === "shared"}>
+                  <div class="cl-test-ceil" aria-label="What the kubeconfig can back">
+                    <span class="cl-test-k">roles k9w can give: </span>
+                    {ceilingText(t().ceiling)}
+                    <Show when={t().ceiling?.identity}>
+                      <span class="cl-test-k"> · kubeconfig identity </span>
+                      {t().ceiling?.identity}
+                    </Show>
+                  </div>
                 </Show>
                 <Show when={!t().ok}>
                   <span> {t().error ?? "no answer"}</span>

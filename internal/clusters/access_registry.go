@@ -34,6 +34,9 @@ func (r *Registry) accessOf(e *entry) *accessState {
 // the one the admin applied.
 func (r *Registry) rbacState(e *entry, st *accessState) (hash string, stale bool) {
 	hash = ManifestHash(r.manifest(e.id, st.entries))
+	if r.sharedOf(e).shared() {
+		return hash, false // nothing to apply for the table: the kubeconfig's identity is used as it is
+	}
 	return hash, st.applied != AppliedBaseline && st.applied != hash
 }
 
@@ -241,6 +244,10 @@ func (r *Registry) storeAccessLocked(ctx context.Context, id string, clean []Acc
 		return nil, ErrUnknown
 	}
 	old := r.accessOf(e)
+	// A new row above what the kubeconfig of a shared-identity cluster can back is refused.
+	if err := checkCeiling(r.sharedOf(e), old.entries, clean); err != nil {
+		return nil, err
+	}
 	next := &accessState{entries: clean, applied: r.settled(e, old)}
 	if applied != nil {
 		next.applied = *applied

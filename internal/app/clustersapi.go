@@ -166,9 +166,13 @@ var errNoSuchUser = &auth.Error{Status: http.StatusBadRequest, Code: "invalid_cl
 func (c *clustersAPI) clusterError(err error) *auth.Error {
 	var inv *clusters.InvalidError
 	var unr *clusters.UnreachableError
+	var ceil *clusters.CeilingError
 	switch {
 	case errors.Is(err, clusters.ErrAdminRows):
 		return errAdminRows
+	case errors.As(err, &ceil):
+		// Shared-identity mode: the row gives more than the kubeconfig can back.
+		return &auth.Error{Status: http.StatusBadRequest, Code: "access_above_ceiling", Message: ceil.Error()}
 	case errors.As(err, &inv):
 		return &auth.Error{Status: http.StatusBadRequest, Code: "invalid_cluster", Message: inv.Error()}
 	case errors.As(err, &unr):

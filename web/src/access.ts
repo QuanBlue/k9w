@@ -12,7 +12,7 @@
 // Kubernetes ClusterRole cluster-admin: on the cluster it is the ClusterRole admin, with
 // kube-system and the protected namespaces kept out by k9w.
 
-import type { AccessEntry, AccessRole, AdminCluster, Me, MeAccess } from "./api";
+import type { AccessEntry, AccessRole, AdminCluster, Ceiling, Me, MeAccess } from "./api";
 
 export const ADMIN_GROUP = "k9w:super-admin";
 /** The group k9w impersonates for a cluster-admin row: never a row's subject. */
@@ -143,8 +143,10 @@ export const ADMIN_ROWS_ONLY =
 export const CONNECTION_ADMIN_ONLY = "Only members of k9w:super-admin can add or delete a cluster or change its kubeconfig, server or credentials.";
 
 /** The ACCESS cell of the clusters table: "3 entries", "admins only". */
-export function accessCell(c: Pick<AdminCluster, "access">): string {
+export function accessCell(c: Pick<AdminCluster, "access" | "accessExceeds">): string {
   const rows = effective(c.access);
+  const over = (c.accessExceeds ?? []).filter((x) => x !== "").length;
+  if (over > 0) return `${accessCell({ access: c.access })}, ${over} above the kubeconfig`;
   if (rows.every((e) => isAdminRow(e) && e.role === "admin" && e.namespaces.length === 0 && !e.none)) return "admins only";
   const n = rows.length;
   const scoped = rows.filter((e) => e.namespaces.length > 0).length;
@@ -153,8 +155,8 @@ export function accessCell(c: Pick<AdminCluster, "access">): string {
   return `${n} ${n === 1 ? "entry" : "entries"}${notes.length > 0 ? ` (${notes.join(", ")})` : ""}`;
 }
 
-/** The RBAC cell: "ok", or "out of date" when the manifest changed since it was applied. */
-export const rbacCell = (c: Pick<AdminCluster, "rbacStale">): string => (c.rbacStale ? "out of date" : "ok");
+/** The RBAC cell: "ok", or "out of date" when the manifest changed since it was applied; "n/a" with a shared identity (nothing to apply). */
+export const rbacCell = (c: Pick<AdminCluster, "rbacStale" | "mode">): string => (c.mode === "shared" ? "n/a" : c.rbacStale ? "out of date" : "ok");
 
 // ---- what an account reaches ----
 
@@ -232,4 +234,46 @@ export function roleLabel(me: Pick<Me, "access"> | null | undefined): string {
   if (!a || (a.all && a.namespaces.length === 0)) return "";
   const r: Reach = { role: a.role as AccessRole, all: a.all, ns: a.nsRoles ?? Object.fromEntries(a.namespaces.map((n) => [n, a.role as AccessRole])) };
   return reachText(r);
+}
+
+// ---- shared identity: the ceiling ----
+
+// A cluster whose kubeconfig may not impersonate runs with a shared identity: every user calls it as
+// the kubeconfig, and k9w enforces the roles. The server refuses a new row above what the kubeconfig
+// can back (its "ceiling", per namespace and on all namespaces) and marks the rows that exceed it
+// (accessExceeds); the dialog greys out those roles with the same reason. The server decides; this
+// only keeps the form from offering what it would refuse.
+
+const WIDE_NEED: Record<string, number> = { viewer: 1, editor: 2, "cluster-admin": 4, admin: 5 };
+const WIDE_HAS: Record<string, number> = { none: 0, viewer: 1, editor: 2, "cluster-admin": 4, admin: 5 };
+const NS_NEED: Record<string, number> = { viewer: 1, editor: 2, admin: 3 };
+
+const canOnly = (level: number): string =>
+  level <= 0 ? "cannot read" : level === 1 ? "can only read" : level === 2 ? "can read and edit, not administer" : level < 5 ? "can administer namespaces, not everything" : "can do everything";
+
+/** The ceiling in one namespace, as a rank (0 none, 1 viewer, 2 editor, 3 admin): its own, or that of all namespaces for one not read. */
+export function nsCeiling(c: Ceiling, ns: string): number {
+  const n = c.namespaces.find((x) => x.name === ns);
+  if (n) return NS_NEED[n.max] ?? 0;
+  return Math.min(WIDE_HAS[c.wide] ?? 0, 3);
+}
+
+/**
+ * Why role on a row with these namespaces is above what the kubeconfig can back ("" when it is not):
+ * "the kubeconfig can only read in team-a". A row with no namespace yet gives nothing and is never above;
+ * custom always is (its rights are impersonated bindings). The server's clusters.rowExcess.
+ */
+export function ceilingProblem(c: Ceiling | undefined, role: AccessEntry["role"], namespaces: readonly string[], none = false): string {
+  if (!c || none) return "";
+  if (!c.known) return "the kubeconfig's rights are not known yet";
+  if (role === "custom") return "the custom role needs impersonation; with a shared identity it gives nothing";
+  if (namespaces.length === 0 || role === "cluster-admin") {
+    const has = WIDE_HAS[c.wide] ?? 0;
+    if (has >= (WIDE_NEED[role] ?? 99)) return "";
+    return has === 0 ? "the kubeconfig has no right on all namespaces" : `the kubeconfig ${canOnly(has)} on the whole cluster`;
+  }
+  return namespaces
+    .filter((ns) => nsCeiling(c, ns) < (NS_NEED[role] ?? 99))
+    .map((ns) => `the kubeconfig ${canOnly(nsCeiling(c, ns))} in ${ns}`)
+    .join("; ");
 }

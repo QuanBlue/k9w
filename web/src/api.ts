@@ -865,6 +865,40 @@ export interface ClusterInfo {
   role?: string;
   all?: boolean;
   namespaces?: string[];
+  /**
+   * Shared-identity mode: the kubeconfig may not impersonate, so every user calls the cluster as the
+   * kubeconfig's own identity and k9w enforces the roles; the cluster's audit log names only the kubeconfig.
+   */
+  sharedIdentity?: boolean;
+}
+
+/** How k9w serves a joined cluster: by impersonation, or with the kubeconfig's shared identity. */
+export type ClusterMode = "impersonation" | "shared";
+
+/** The ceiling of one namespace: the highest role the kubeconfig can back there. */
+export interface NamespaceCeiling {
+  name: string;
+  max: "viewer" | "editor" | "admin";
+  /** What the next role up lacks ("get secrets, ..."). */
+  reason?: string;
+}
+
+/** What the kubeconfig of a shared-identity cluster can back (docs/api.md, appendix G). */
+export interface Ceiling {
+  /** The last reading succeeded; an unknown ceiling gives nobody anything. */
+  known: boolean;
+  checkedAt?: string;
+  error?: string;
+  /** The kubeconfig's user name: what the cluster's audit log shows for every k9w user. */
+  identity?: string;
+  /** The highest role of a row on all namespaces: none, viewer, editor, cluster-admin or admin. */
+  wide: string;
+  wideReason?: string;
+  /** The namespaces were listed (false: the kubeconfig context's namespace only). */
+  listed: boolean;
+  /** The namespaces the kubeconfig can read; the others are hidden. */
+  namespaces: NamespaceCeiling[];
+  hidden: number;
 }
 
 export const listClusters = (o: { background?: boolean } = {}) => request<{ clusters: ClusterInfo[] }>("/api/clusters", o);
@@ -882,6 +916,12 @@ export interface AdminCluster extends ClusterInfo {
   /** The RBAC manifest changed since the admin last said it was applied. */
   rbacStale?: boolean;
   rbacHash?: string;
+  /** Absent until the first reading. */
+  mode?: ClusterMode;
+  /** Shared-identity mode only. */
+  ceiling?: Ceiling;
+  /** Per row of access (same order): why it gives more than the kubeconfig can back, "" when it does not. */
+  accessExceeds?: string[];
   createdAt?: string;
   updatedAt?: string;
   // The monitor's last snapshot (absent until the first check).
@@ -922,6 +962,9 @@ export interface ClusterTest {
   impersonatesAnyUser?: boolean;
   warnings: string[];
   error?: string;
+  /** How k9w would serve the cluster; absent when it could not be told. */
+  mode?: ClusterMode;
+  ceiling?: Ceiling;
 }
 
 const clusterPath = (id: string) => `/api/admin/clusters/${encodeURIComponent(id)}`;

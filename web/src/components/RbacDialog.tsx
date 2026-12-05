@@ -4,12 +4,15 @@
 import { createSignal, onMount, Show, type JSX } from "solid-js";
 import { errorText, getClusterRbacYaml } from "../api";
 import { Modal } from "./Dialogs";
+import { SHARED_AUDIT_NOTE } from "../clusters";
 
 export function RbacDialog(props: {
   /** The stored cluster the manifest is for; absent: the generic manifest. */
   cluster?: string;
   /** The manifest changed since it was last applied: say so, and offer to record that it was applied. */
   stale?: boolean;
+  /** The cluster runs with a shared identity: the manifest explains instead of binding (nothing to record as applied). */
+  shared?: boolean;
   /** Records that the manifest was applied (the caller asks for the step-up); resolves true when it is stored. */
   onApplied?: () => Promise<boolean>;
   onCancel: () => void;
@@ -47,9 +50,18 @@ export function RbacDialog(props: {
   return (
     <Modal title={props.cluster ? `RBAC YAML for ${props.cluster}` : "RBAC YAML"} onCancel={props.onCancel}>
       <div class="rbac">
-        <p class="cl-hint">
-          Apply this to the cluster (<code>kubectl apply -f {file()}</code>) as an admin of it, then use the ServiceAccount token or certificate subject it names. k9w impersonates its users and groups; the cluster's RBAC decides what each may do.
-        </p>
+        <Show
+          when={props.shared}
+          fallback={
+            <p class="cl-hint">
+              Apply this to the cluster (<code>kubectl apply -f {file()}</code>) as an admin of it, then use the ServiceAccount token or certificate subject it names. k9w impersonates its users and groups; the cluster's RBAC decides what each may do.
+            </p>
+          }
+        >
+          <p class="cl-warn" role="note">
+            Shared identity: the kubeconfig of this cluster may not impersonate, so {SHARED_AUDIT_NOTE} Bindings of k9w groups would be pointless here; the manifest says what the kubeconfig would need for more roles.
+          </p>
+        </Show>
         <Show when={props.stale}>
           <div class="cl-warn" role="alert">
             The RBAC manifest is out of date: the access table changed after the manifest was last applied, so the cluster does not enforce it yet. Copy or download this manifest and run{" "}

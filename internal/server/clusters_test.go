@@ -37,6 +37,9 @@ func newRecordingAPI(t *testing.T, ns string) *recordingAPI {
 		a.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
+		case "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews":
+			// The credential may impersonate: the cluster is served by impersonation.
+			io.WriteString(w, `{"status":{"allowed":true}}`)
 		case "/version":
 			io.WriteString(w, `{"gitVersion":"v1.`+ns+`.0"}`)
 		case "/readyz":

@@ -8,10 +8,16 @@
 // manifest out of date. The role "cluster-admin" is the k9w cluster admin (shown so, never as the
 // Kubernetes ClusterRole of that name): super-admins give it. A k9w cluster admin edits only user rows
 // with viewer or editor in listed namespaces; every other row is read-only for it.
+//
+// A cluster with a shared identity (its kubeconfig may not impersonate: k9w enforces the roles) has a
+// ceiling: the roles above what the kubeconfig can back in a row's namespaces are greyed out, with the
+// reason, and the rows saved before the ceiling dropped are marked "above the kubeconfig's rights" (kept,
+// and capped by the server; nothing is rewritten). The namespaces offered are those the kubeconfig reads.
 
 import { createSignal, For, Index, onMount, Show, type JSX } from "solid-js";
 import { getNamespaces, listGroups, listUsers, type AccessEntry, type AdminCluster } from "../api";
-import { ADMIN_GROUP, ADMIN_ROWS_ONLY, adminRows, ALL_ROLES, allNamespacesRow, cleanTable, effective, grantsClusterAdmin, nameProblem, nsProblem, ROLE_NOTE, roleName, tableProblem } from "../access";
+import { ADMIN_GROUP, ADMIN_ROWS_ONLY, adminRows, ALL_ROLES, allNamespacesRow, ceilingProblem, cleanTable, effective, grantsClusterAdmin, nameProblem, nsProblem, ROLE_NOTE, roleName, tableProblem } from "../access";
+import { SHARED_AUDIT_NOTE } from "../clusters";
 import { Modal, useDiscardGuard } from "./Dialogs";
 import { Hints } from "./MenuBox";
 import { Combobox, Select } from "./Select";
@@ -64,13 +70,34 @@ export function AccessDialog(props: {
   /** The rows that were there and are read-only for this caller. */
   const fixed = new WeakSet<Row>(props.restricted ? rows().filter((r) => grantsClusterAdmin(entries([r])[0]!)) : []);
   const refused = () => !!props.restricted && adminRows(entries(rows())) !== adminRows(props.cluster.access);
+  /** Shared identity: the ceiling of the kubeconfig decides which roles can be given. */
+  const shared = props.cluster.mode === "shared";
+  const ceiling = shared ? props.cluster.ceiling : undefined;
+  /** The rows as they were, to tell a kept row (which may exceed) from a new or changed one (which may not). */
+  const before = new Set(entries(rows()).map((e) => JSON.stringify(e)));
+  /** Why row i gives more than the kubeconfig can back, "" when it does not (shared identity only). */
+  const over = (i: number): string => {
+    if (!shared) return "";
+    const e = entries([rows()[i]!])[0]!;
+    return ceilingProblem(ceiling, e.role, e.namespaces, e.none);
+  };
+  /** The role options of row i: those above the ceiling greyed out with the reason. */
+  const roleOptions = (i: number, list: readonly AccessEntry["role"][]) =>
+    list.map((x) => {
+      const r = rows()[i]!;
+      const ns = r.draft.trim() ? [...r.namespaces, r.draft.trim()] : r.namespaces;
+      const why = shared ? ceilingProblem(ceiling, x, x === "cluster-admin" ? [] : ns, x !== "cluster-admin" && r.none && ns.length === 0) : "";
+      return { value: x, label: roleName(x), disabled: why !== "", note: why || undefined };
+    });
 
   onMount(() => {
     add.focus();
     // Hints only: a name can be typed that is not listed (a user of the identity provider, a group of the cluster).
     listUsers({ background: true }).then((r) => setUsers(r.users.map((u) => u.username)), () => {});
     listGroups({ background: true }).then((r) => setGroups(r.groups.map((g) => g.name)), () => {});
-    getNamespaces().then(setSpaces, () => {});
+    // With a shared identity only the namespaces the kubeconfig reads can be given.
+    if (ceiling?.known) setSpaces(ceiling.namespaces.map((n) => n.name));
+    else getNamespaces().then(setSpaces, () => {});
   });
 
   const patch = (i: number, p: Partial<Row>) => {
@@ -103,6 +130,12 @@ export function AccessDialog(props: {
     const p = tableProblem(all);
     if (p) return setErr(p);
     if (refused()) return setErr(ADMIN_ROWS_ONLY);
+    // A new or changed row above the kubeconfig's rights is refused by the server: say so first.
+    for (const [i, e] of all.entries()) {
+      if (!shared || before.has(JSON.stringify(e))) continue;
+      const why = ceilingProblem(ceiling, e.role, e.namespaces, e.none);
+      if (why) return setErr(`row ${i + 1} (${e.name}): ${roleName(e.role)} is above what the kubeconfig can back: ${why}`);
+    }
     setBusy(true);
     const msg = await props.onSave(all);
     setBusy(false);
@@ -120,8 +153,19 @@ export function AccessDialog(props: {
           }}
         >
           <p class="cl-hint">
-            Who may use this cluster, with which role. Nobody listed has no access: the cluster is hidden from them; a row with no namespaces ("none") gives nothing yet. {ADMIN_GROUP} is admin on all namespaces unless its row is lowered here. The roles are enforced by the cluster's own RBAC (see the RBAC YAML), so a change needs the manifest applied there.
+            Who may use this cluster, with which role. Nobody listed has no access: the cluster is hidden from them; a row with no namespaces ("none") gives nothing yet. {ADMIN_GROUP} is admin on all namespaces unless its row is lowered here.{" "}
+            {shared
+              ? "This cluster runs with a shared identity: k9w enforces the roles itself, and only what the kubeconfig can back may be given."
+              : "The roles are enforced by the cluster's own RBAC (see the RBAC YAML), so a change needs the manifest applied there."}
           </p>
+          <Show when={shared}>
+            <div class="cl-warn" role="note" aria-label="Shared identity">
+              Shared identity: {SHARED_AUDIT_NOTE}{" "}
+              {ceiling?.known
+                ? `The kubeconfig${ceiling.identity ? ` (${ceiling.identity})` : ""} can back ${ceiling.wide === "none" ? "no role on all namespaces" : `${ceiling.wide} on all namespaces`}${ceiling.namespaces.length > 0 ? `; ${ceiling.namespaces.map((n) => `${n.max} in ${n.name}`).join(", ")}` : ""}${ceiling.hidden > 0 ? `; ${ceiling.hidden} namespace(s) it cannot read are hidden` : ""}.`
+                : `The kubeconfig's rights are not known${ceiling?.error ? ` (${ceiling.error})` : ""}: nobody has access until they are.`}
+            </div>
+          </Show>
           <div class="ac-table" role="table" aria-label="Access entries">
             <div class="ac-row ac-head" role="row">
               <span role="columnheader">Subject</span>
@@ -133,7 +177,7 @@ export function AccessDialog(props: {
             <Index each={rows()}>
               {(r, i) => (
                 // A fieldset disables every control of a read-only row at once.
-                <fieldset class="ac-row" role="row" disabled={fixed.has(r())} title={fixed.has(r()) ? ADMIN_ROWS_ONLY : undefined}>
+                <fieldset class="ac-row" classList={{ "ac-over": over(i) !== "" }} role="row" disabled={fixed.has(r())} title={fixed.has(r()) ? ADMIN_ROWS_ONLY : over(i) ? `above the kubeconfig's rights: ${over(i)}` : undefined}>
                   <Select aria-label={`row ${i + 1} subject`} value={r().subject} options={SUBJECTS} disabled={r().role === "custom" || !!props.restricted} onChange={(v) => patch(i, { subject: v as Row["subject"] })} />
                   <Combobox
                     class="ac-name"
@@ -147,12 +191,13 @@ export function AccessDialog(props: {
                   />
                   <Select
                     aria-label={`row ${i + 1} role`}
-                    title={ROLE_NOTE[r().role]}
+                    title={over(i) ? `${ROLE_NOTE[r().role]} — above the kubeconfig's rights: ${over(i)}` : ROLE_NOTE[r().role]}
+                    aria-invalid={over(i) !== ""}
                     value={r().role}
                     options={
                       r().role === "custom"
                         ? ["custom"]
-                        : (props.restricted && !fixed.has(r()) ? ALL_ROLES.filter((x) => x === "viewer" || x === "editor") : ALL_ROLES).map((x) => ({ value: x, label: roleName(x) }))
+                        : roleOptions(i, props.restricted && !fixed.has(r()) ? ALL_ROLES.filter((x) => x === "viewer" || x === "editor") : ALL_ROLES)
                     }
                     onChange={(v) => {
                       const role = v as Row["role"];
@@ -232,6 +277,18 @@ export function AccessDialog(props: {
               )}
             </Index>
           </div>
+          <Show when={rows().map((_, i) => over(i)).some((x) => x !== "")}>
+            <div class="cl-warn" role="note" aria-label="Rows above the kubeconfig's rights">
+              Exceeds the kubeconfig's rights (kept; k9w caps what these rows give to what the kubeconfig can back):
+              <For each={rows().map((r, i) => ({ r, i, why: over(i) })).filter((x) => x.why !== "")}>
+                {(x) => (
+                  <div class="ac-over-line">
+                    row {x.i + 1} ({x.r.name || "?"}, {roleName(x.r.role)}): {x.why}
+                  </div>
+                )}
+              </For>
+            </div>
+          </Show>
           <Show when={props.restricted}>
             <div class="cl-hint" classList={{ "cl-err": refused() }} role="note" aria-label="Rows for k9w:super-admin only">
               {ADMIN_ROWS_ONLY}

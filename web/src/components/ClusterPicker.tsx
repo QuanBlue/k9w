@@ -4,7 +4,7 @@
 
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
 import type { ClusterInfo } from "../api";
-import { matchClusters, statusLabel } from "../clusters";
+import { matchClusters, SHARED_AUDIT_NOTE, SHARED_IDENTITY, statusLabel } from "../clusters";
 import { ClusterMark } from "./ClusterMark";
 import { Hints, MenuBox } from "./MenuBox";
 import { visible } from "../text/visible";
@@ -124,6 +124,12 @@ export function ClusterPicker(props: {
                 <span class="cp-id">{c.id}</span>
                 <span class="cp-name">
                   <ClusterMark cluster={c} /> {visible(c.displayName)}
+                  <Show when={c.sharedIdentity}>
+                    {" "}
+                    <span class="cl-warnc cp-shared" title={`Shared identity: ${SHARED_AUDIT_NOTE}`}>
+                      [{SHARED_IDENTITY}]
+                    </span>
+                  </Show>
                 </span>
                 <span class={`cp-status cl-${c.status === "ok" ? "ok" : c.status === "unreachable" ? "bad" : "dim"}`}>{statusLabel(c.status)}</span>
                 <span class="cp-ver">{c.version ?? "-"}</span>

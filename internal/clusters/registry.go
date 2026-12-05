@@ -47,6 +47,10 @@ type Info struct {
 	Role       string   `json:"role,omitempty"`
 	All        bool     `json:"all,omitempty"`
 	Namespaces []string `json:"namespaces,omitempty"`
+	// SharedIdentity: the cluster is served in shared-identity mode (ceiling.go):
+	// every k9w user calls it as the kubeconfig's own identity, so its Kubernetes
+	// audit log names only the kubeconfig; k9w's audit log names the user.
+	SharedIdentity bool `json:"sharedIdentity,omitempty"`
 }
 
 // hideServer blanks the API server URL of every cluster for a user who is not
@@ -74,8 +78,16 @@ type AdminInfo struct {
 	Access    []AccessEntry `json:"access"`
 	RBACStale bool          `json:"rbacStale"`
 	RBACHash  string        `json:"rbacHash"`
-	CreatedAt time.Time     `json:"createdAt"`
-	UpdatedAt time.Time     `json:"updatedAt"`
+	// Mode is "impersonation" or "shared" (ceiling.go); "" until the first
+	// reading. Ceiling is what the kubeconfig can back, in shared-identity mode.
+	Mode    string   `json:"mode,omitempty"`
+	Ceiling *Ceiling `json:"ceiling,omitempty"`
+	// AccessExceeds says, per row of Access (same order), why the row gives more
+	// than the kubeconfig can back ("" when it does not); shared-identity mode only.
+	// Such a row is kept and capped, never rewritten.
+	AccessExceeds []string  `json:"accessExceeds,omitempty"`
+	CreatedAt     time.Time `json:"createdAt"`
+	UpdatedAt     time.Time `json:"updatedAt"`
 }
 
 // Options of New.
@@ -117,6 +129,8 @@ type Options struct {
 	// administrators have access. Changes read the store first and fail with
 	// store.ErrConflict when it changes under them.
 	MaxStale time.Duration
+	// ReadMode replaces the reading of a cluster's mode and ceiling, for tests.
+	ReadMode func(context.Context, Credentials) (*sharedState, error)
 	// Install is the install name (kube.InstallUser): the user every cluster's
 	// factory impersonates and the manifest lets the credential impersonate.
 	// "" is kube.DefaultInstallName.
@@ -151,6 +165,14 @@ type entry struct {
 	// a newer one is dropped.
 	started, published uint64
 	health             Health
+
+	// shared is the mode and ceiling (ceiling.go); nil until the first reading.
+	shared atomic.Pointer[sharedState]
+	// ceilMu: one reading of the ceiling at a time; ceilAt is when the last one
+	// was installed and refusedAt when a refused write last asked for one (Unix ns).
+	ceilMu    sync.Mutex
+	ceilAt    atomic.Int64
+	refusedAt atomic.Int64
 
 	// stop ends the monitor of this entry; guarded by Registry.wmu.
 	stop context.CancelFunc
@@ -426,7 +448,7 @@ func (r *Registry) Resolve(id kube.Identity) (Resolved, error) {
 		// Access may have been taken away on another replica: refuse.
 		return Resolved{}, ErrNoAccess
 	}
-	g := Compute(r.accessOf(e).entries, id.Username, member, r.groupSource().Allowed())
+	g := Compute(r.appliedTable(e), id.Username, member, r.groupSource().Allowed())
 	if g.None() {
 		return Resolved{}, ErrNoAccess
 	}
@@ -474,7 +496,7 @@ func (r *Registry) info(e *entry, refresh bool) Info {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	l := e.lookNow()
-	return Info{ID: e.id, DisplayName: e.display(), Server: e.server(), Primary: e.primary, Label: l.Label, Color: l.Color, Status: e.status, Version: e.version}
+	return Info{ID: e.id, DisplayName: e.display(), Server: e.server(), Primary: e.primary, Label: l.Label, Color: l.Color, Status: e.status, Version: e.version, SharedIdentity: r.sharedOf(e).shared()}
 }
 
 // Visible lists the clusters the account may use, the primary one first when it
@@ -548,7 +570,16 @@ func (r *Registry) adminInfo(e *entry) AdminInfo {
 	a.AllowedGroups = groupNames(st.entries)
 	a.RBACHash, a.RBACStale = r.rbacState(e, st)
 	if e.primary {
+		a.Mode = ModeImpersonation
 		return a
+	}
+	if ss := r.sharedOf(e); ss != nil {
+		a.Mode = ss.mode
+		if ss.shared() {
+			a.Ceiling = cloneCeiling(ss.ceiling)
+			a.AccessExceeds = exceeds(ss, a.Access)
+			a.RBACStale = false // nothing to apply: see the manifest's explanation
+		}
 	}
 	a.AuthKind = e.stored.Creds.AuthKind()
 	a.FromKubeconfig = e.stored.Creds.FromKubeconfig
@@ -609,6 +640,18 @@ func (r *Registry) Test(ctx context.Context, id string, spec Spec) (TestResult, 
 		if res.OK {
 			res.Warnings = append(res.Warnings, ErrHomeUnknown.Error())
 		}
+	}
+	if res.OK {
+		var st *sharedState
+		if base != nil && *base == c {
+			// The stored cluster as it is: its ceiling is read again and installed.
+			st = r.recheck(ctx, r.lookup(id))
+		} else if read, err := r.readMode(ctx, c); err == nil {
+			st = read
+		} else {
+			res.Warnings = append(res.Warnings, "cannot tell whether the cluster would be served by impersonation or with a shared identity: "+err.Error())
+		}
+		res.withMode(st)
 	}
 	return res, nil
 }
@@ -707,7 +750,19 @@ func (r *Registry) Add(ctx context.Context, spec Spec, force bool) (AdminInfo, e
 			return AdminInfo{}, err
 		}
 	}
-	if err := r.vet(ctx, creds, force); err != nil {
+	reached, err := r.vet(ctx, creds, force)
+	if err != nil {
+		return AdminInfo{}, err
+	}
+	// A cluster saved while it does not answer (force) is not read now, which
+	// would wait for the dial to time out: the monitor reads it.
+	var mode *sharedState
+	if reached {
+		if m, merr := r.readMode(ctx, creds); merr == nil {
+			mode = m // else not known: served by impersonation until the monitor reads it
+		}
+	}
+	if err := checkCeiling(mode, nil, table); err != nil {
 		return AdminInfo{}, err
 	}
 	now := r.opt.Now().UTC()
@@ -720,6 +775,9 @@ func (r *Registry) Add(ctx context.Context, spec Spec, force bool) (AdminInfo, e
 		return AdminInfo{}, err
 	}
 	e := newEntry(st, f)
+	if mode != nil {
+		r.applyMode(e, mode, false)
+	}
 	r.mu.Lock()
 	r.entries[st.ID] = e
 	r.mu.Unlock()
@@ -799,11 +857,32 @@ func (r *Registry) Update(ctx context.Context, id string, spec Spec, force bool)
 		return AdminInfo{}, err
 	}
 	changed := creds != st.Creds
+	reached := old.status != StatusUnreachable
 	if changed {
 		if err := r.checkServer(ctx, creds); err != nil {
 			return AdminInfo{}, err
 		}
-		if err := r.vet(ctx, creds, force); err != nil {
+		if reached, err = r.vet(ctx, creds, force); err != nil {
+			return AdminInfo{}, err
+		}
+	}
+	// An edit reads the mode and ceiling again (of the new credentials, if they
+	// changed), unless the cluster does not answer: the monitor reads it then.
+	var mode *sharedState
+	merr := errUnreached
+	if reached {
+		mode, merr = r.readMode(ctx, creds)
+	}
+	switch {
+	case changed:
+		mode = settleMode(nil, mode, merr)
+	case !reached:
+		mode = old.shared.Load() // a cluster that is down keeps what was read last
+	default:
+		mode = settleMode(old.shared.Load(), mode, merr)
+	}
+	if given {
+		if err := checkCeiling(mode, oldAcc.entries, table); err != nil {
 			return AdminInfo{}, err
 		}
 	}
@@ -817,12 +896,20 @@ func (r *Registry) Update(ctx context.Context, id string, spec Spec, force bool)
 		return AdminInfo{}, err
 	}
 	e := newEntry(st, f)
+	// The old state (same credentials), so that installing the new one below tells
+	// whether rights changed. New credentials start unknown (impersonation).
+	if !changed {
+		e.shared.Store(old.shared.Load())
+	}
 	prev := old.lookNow()
 	e.look.Store(&prev)
 	r.mu.Lock()
 	r.entries[id] = e
 	r.mu.Unlock()
 	stopEntry(old)
+	if mode != nil {
+		r.applyMode(e, mode, !changed)
+	}
 	r.startEntry(e)
 	if spec.Label != nil || spec.Color != nil {
 		if err := r.setLookLocked(ctx, e, look); err != nil {
@@ -911,21 +998,26 @@ func (e *UnreachableError) Unwrap() error { return ErrUnreachable }
 // cannot be told apart from it (home.go), and, unless force is set, a cluster
 // that does not answer. The test runs with force as well: the identity of the
 // cluster is checked either way.
-func (r *Registry) vet(ctx context.Context, c Credentials, force bool) error {
+// vet tests the credentials before they are saved; reached tells whether the
+// cluster answered.
+func (r *Registry) vet(ctx context.Context, c Credentials, force bool) (reached bool, err error) {
 	res := r.test(ctx, c)
 	switch r.homeVerdict(ctx, res) {
 	case HomeYes:
-		return invalid("server", "%s", ErrHomeCluster)
+		return false, invalid("server", "%s", ErrHomeCluster)
 	case HomeUnknown:
 		if res.OK {
-			return invalid("server", "%s", ErrHomeUnknown)
+			return false, invalid("server", "%s", ErrHomeUnknown)
 		}
 	}
 	if !force && !res.OK {
-		return &UnreachableError{Result: res}
+		return false, &UnreachableError{Result: res}
 	}
-	return nil
+	return res.OK, nil
 }
+
+// errUnreached: the mode was not read because the cluster does not answer.
+var errUnreached = errors.New("the cluster does not answer")
 
 // ErrHomeCluster is why a cluster is refused when it is the one k9w runs in.
 var ErrHomeCluster = errors.New("this is the cluster k9w runs in; it is already the primary cluster")

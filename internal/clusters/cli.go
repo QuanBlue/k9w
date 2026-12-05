@@ -12,6 +12,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"text/tabwriter"
 	"time"
 
@@ -318,17 +319,57 @@ func (c *cli) record(act audit.Action, id string, err error) error {
 	return err
 }
 
+// list prints the stored clusters. MODE is read from each cluster now (as
+// the server does on its start): "impersonation", "shared identity" (the
+// kubeconfig may not impersonate: every user is sent as the kubeconfig's own
+// identity, see ceiling.go), or "unknown" when the cluster did not answer.
 func (c *cli) list() error {
+	stored := c.reg.Stored()
+	modes := make([]string, len(stored))
+	var wg sync.WaitGroup
+	for i, a := range stored {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			modes[i] = "unknown"
+			e := c.reg.lookup(a.ID)
+			if e == nil {
+				return
+			}
+			ctx, cancel := context.WithTimeout(c.ctx, 15*time.Second)
+			defer cancel()
+			if st, err := c.reg.readMode(ctx, e.stored.Creds); err == nil {
+				modes[i] = modeName(st.mode)
+			}
+		}()
+	}
+	wg.Wait()
 	w := tabwriter.NewWriter(c.stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "ID\tNAME\tSERVER\tAUTH\tGROUPS\tUPDATED")
-	for _, a := range c.reg.Stored() {
+	fmt.Fprintln(w, "ID\tNAME\tSERVER\tAUTH\tMODE\tGROUPS\tUPDATED")
+	shared := false
+	for i, a := range stored {
 		groups := "all"
 		if len(a.AllowedGroups) > 0 {
 			groups = strings.Join(a.AllowedGroups, ",")
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", a.ID, a.DisplayName, a.Server, a.AuthKind, groups, a.UpdatedAt.Format(time.RFC3339))
+		shared = shared || modes[i] == modeName(ModeShared)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", a.ID, a.DisplayName, a.Server, a.AuthKind, modes[i], groups, a.UpdatedAt.Format(time.RFC3339))
 	}
-	return w.Flush()
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	if shared {
+		fmt.Fprintf(c.stdout, "warning: %s\n", SharedAuditNote)
+	}
+	return nil
+}
+
+// modeName is how the CLI names a mode.
+func modeName(m string) string {
+	if m == ModeShared {
+		return "shared identity"
+	}
+	return m
 }
 
 // showAccess prints the table k9w applies to a cluster: the stored one, with
@@ -521,6 +562,21 @@ func (c *cli) test(a cliArgs) error {
 		imp = "NO"
 	}
 	fmt.Fprintf(c.stdout, "ok, version %s, can impersonate users and groups: %s\n", res.Version, imp)
+	if res.Mode != "" {
+		fmt.Fprintf(c.stdout, "mode: %s\n", modeName(res.Mode))
+	}
+	if cl := res.Ceiling; cl != nil && cl.Known {
+		if cl.Identity != "" {
+			fmt.Fprintf(c.stdout, "kubeconfig identity: %s\n", cl.Identity)
+		}
+		fmt.Fprintf(c.stdout, "highest role k9w can give on all namespaces: %s\n", cl.Wide)
+		for _, n := range cl.Namespaces {
+			fmt.Fprintf(c.stdout, "  %s: up to %s\n", n.Name, n.Max)
+		}
+		if cl.Hidden > 0 {
+			fmt.Fprintf(c.stdout, "  %d namespace(s) the kubeconfig cannot read are hidden\n", cl.Hidden)
+		}
+	}
 	for _, w := range res.Warnings {
 		fmt.Fprintf(c.stdout, "warning: %s\n", w)
 	}

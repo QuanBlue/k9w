@@ -1063,6 +1063,7 @@ export const en: Section[] = [
             list: [
               "Roles: `viewer`, `editor`, `admin`, `cluster-admin`, on all namespaces or a list. A new row has `none` until you choose. A k9w cluster admin gives only `viewer` and `editor` in listed namespaces.",
               "People not named do not see the cluster.",
+              "`shared identity` (MODE column): the cluster's credentials cannot impersonate. Everyone uses the kubeconfig, k9w enforces the roles, and roles above what the kubeconfig can do are greyed out with the reason. A row marked `exceeds the kubeconfig's rights` is kept but capped.",
             ],
           },
           {
@@ -1077,7 +1078,7 @@ export const en: Section[] = [
           {
             need: "super-admin",
             list: [
-              "The credentials must be able to `impersonate` k9w's user and the groups; credentials are never shown again.",
+              "Credentials that may `impersonate` k9w's user and the groups let the cluster's RBAC enforce each role; others give a shared identity, where the cluster's audit log shows only the kubeconfig's name. Credentials are never shown again.",
               "`exec` and `auth-provider` plugins, file paths, `proxy-url`, URL paths, internal addresses (`SSRF protection`) and the cluster k9w runs in are refused.",
               "The `default` row (k9w's own) edits its kubeconfig with a 60-second confirm. `k9w cluster` does the same from a shell.",
             ],

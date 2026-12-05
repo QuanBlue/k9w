@@ -230,6 +230,8 @@ describe("ShellView full coverage", () => {
 
     t.dispose();
     expect(h.termMocks.dispose).toHaveBeenCalled();
+    // The resize observer is let go on unmount (it is made after an await).
+    expect(h.roDisconnect).toHaveBeenCalledTimes(1);
   });
 
   it("handles all stream error reasons and step-up flow", async () => {

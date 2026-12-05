@@ -407,4 +407,69 @@ describe("store.ts edge cases", () => {
     expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/api/me"), expect.any(Object));
     vi.unstubAllGlobals();
   });
+
+  it("fromDoc/toDoc/addListedModels cover priceIn, priceOut, and optional compactAt/keepToolResults", () => {
+    const f = fromDoc({
+      providers: [
+        {
+          id: "p1",
+          label: "P1",
+          type: "openai",
+          baseURL: "",
+          allowInsecure: false,
+          redact: true,
+          allowUserKeys: false,
+          models: [
+            { id: "m1", label: "M1", effort: "", maxTokens: 0, contextTokens: 64000, priceIn: 2.5, priceOut: 7.5 },
+            {} as any,
+          ],
+        },
+        { id: "p2" } as any,
+      ],
+      limits: { requestsPerMinute: 0, tokensPerDay: 0, toolCallsPerTurn: 0 },
+    });
+    expect(f.providers[0]!.models[0]!.priceIn).toBe("2.5");
+    expect(f.providers[0]!.models[0]!.priceOut).toBe("7.5");
+    expect(f.providers[0]!.models[1]!.id).toBe("");
+
+    // toDoc with undefined compactAt / keepToolResults / contextTokens vs set
+    const doc = toDoc({
+      ...f,
+      providers: [{ ...f.providers[0]!, models: [{ id: "m1", label: "M1", effort: "", maxTokens: "" }] }],
+      limits: { requestsPerMinute: "", tokensPerDay: "", toolCallsPerTurn: "" },
+    });
+    expect(doc.limits.compactAt).toBeUndefined();
+    expect(doc.limits.keepToolResults).toBeUndefined();
+    expect(doc.providers[0]!.models[0]!.contextTokens).toBeUndefined();
+
+    const doc2 = toDoc({
+      ...f,
+      limits: { requestsPerMinute: "", tokensPerDay: "", toolCallsPerTurn: "", compactAt: "80", keepToolResults: "3" },
+    });
+    expect(doc2.limits.compactAt).toBe(80);
+    expect(doc2.limits.keepToolResults).toBe(3);
+
+    // addListedModels keeps rows that have only priceIn or priceOut set, and drops completely empty rows with undefined optionals
+    const withPriceOnly = fromDoc({
+      providers: [
+        {
+          id: "p1",
+          label: "P1",
+          type: "openai",
+          baseURL: "",
+          allowInsecure: false,
+          redact: true,
+          allowUserKeys: false,
+          models: [
+            { id: "", label: "", effort: "", maxTokens: 0, priceIn: 1 },
+            { id: "", label: "", effort: "", maxTokens: 0, priceOut: 2 },
+            { id: "", label: "", effort: "", maxTokens: 0 },
+          ],
+        },
+      ],
+    });
+    const res = addListedModels(withPriceOnly, 0, [{ id: "m2" }]);
+    expect(res.added).toBe(1);
+    expect(res.form.providers[0]!.models).toHaveLength(3);
+  });
 });

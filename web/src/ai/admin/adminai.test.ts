@@ -806,4 +806,307 @@ describe("AdminAI", () => {
 
     m.cleanup();
   });
+
+  it("covers remaining UI branches: pre-dirty keep, reset/delete failures, metrics web secret, singular/plural labels, and addAll edge cases", async () => {
+    // 1) Pre-populated dirty store skips initial reload() on mount.
+    const api1 = makeApi(
+      sampleView({
+        source: "none",
+        keys: { claude: "web", oai: "none" },
+        userKeys: { claude: 1, oai: 2 },
+        groups: ["devs"],
+        metricsSecret: "web",
+        config: {
+          providers: [
+            {
+              id: "claude",
+              label: "Claude",
+              type: "anthropic",
+              baseURL: "",
+              allowInsecure: false,
+              redact: true,
+              allowUserKeys: false,
+              models: [{ id: "claude-sonnet", label: "Sonnet", effort: "", maxTokens: 4096 }],
+            },
+            {
+              id: "oai",
+              label: "OpenAI",
+              type: "openai",
+              baseURL: "",
+              allowInsecure: false,
+              redact: true,
+              allowUserKeys: false,
+              models: [{ id: "gpt-4o", label: "", effort: "", maxTokens: 4096 }],
+            },
+          ],
+          allowedGroups: [],
+          limits: { requestsPerMinute: 0, tokensPerDay: 0, toolCallsPerTurn: 0 },
+          ownKeyLimits: { requestsPerMinute: 0, tokensPerDay: 0 },
+          groupLimits: { devs: { requestsPerMinute: 5, tokensPerDay: 0 } },
+          userLimits: {},
+          guard: { maxRepeatedTools: 0, maxWallSeconds: 0, maxConsecutiveErrors: 0 },
+          metrics: { prometheus: { url: "https://prom.local", authType: "bearer", username: "", insecure: false, timeout: "" } },
+        },
+      }),
+      {
+        setKey: vi.fn(async () => {
+          throw new Error("key err");
+        }),
+        deleteKey: vi.fn(async () => {
+          throw new Error("del key err");
+        }),
+        reset: vi.fn(async () => {
+          throw new Error("reset err");
+        }),
+        setMetricsSecret: vi.fn(async () => {
+          throw new Error("msec err");
+        }),
+        deleteMetricsSecret: vi.fn(async () => {
+          throw new Error("del msec err");
+        }),
+        checkMetrics: vi.fn(async () => ({ ok: true, ms: 7 })),
+      },
+    );
+
+    const m = mountAdmin({ api: api1 });
+    await flush();
+
+    // Verify openai placeholder, freeGroups empty (devs already in groupLimits), metricsSecret === "web"
+    expect(all(m.root, (n) => hasClass(n, "aia-url")).some((n) => String(n.props.placeholder).includes("api.openai.com"))).toBe(true);
+    expect(textOf(m.root)).toContain("delete secret");
+
+    // aiaReset when source === "none" warns "no configuration was saved on the web"
+    m.act("aiaReset");
+    expect(m.flash).toHaveBeenCalledWith(expect.stringContaining("no configuration was saved on the web"), "warn");
+
+    // aiaAddAll before models are loaded warns "load models first"
+    m.act("aiaAddAll");
+    expect(m.flash).toHaveBeenCalledWith(expect.stringContaining("no model is listed yet"), "warn");
+
+    // aiaCheck when cursor is on provider row (not model row) checks model 0
+    m.act("aiaCheck");
+    await flush();
+
+    // onFieldKey with ctrlKey on list is ignored
+    const listEl = find(m.root, (n) => n.props["aria-label"] === "AI settings")!;
+    listEl.props["on:keydown"]({ key: "L", ctrlKey: true, metaKey: false, altKey: false, target: listEl, preventDefault: vi.fn(), stopPropagation: vi.fn() });
+
+    // aiaAddModel when getElementById returns null is a no-op
+    const origGetById = document.getElementById;
+    (document as any).getElementById = () => null;
+    m.act("aiaAddModel");
+    (document as any).getElementById = origGetById;
+
+    // submitKey failure (setKey throws -> returns false, no flash)
+    const keyInput = decorateNode(find(m.root, (n) => hasClass(n, "aia-key-input"))!);
+    keyInput.value = "sk-fail";
+    const keySetBtn = find(m.root, (n) => hasClass(n, "aia-key-set"))!;
+    keySetBtn.parentElement = { querySelector: () => keyInput };
+    keySetBtn.props.onClick({ currentTarget: keySetBtn });
+    await flush();
+
+    // submitMetricsSecret failure
+    const mkeyInput = decorateNode(find(m.root, (n) => hasClass(n, "aia-mkey-input"))!);
+    mkeyInput.value = "tok-fail";
+    const mkeySetBtn = find(m.root, (n) => hasClass(n, "aia-mkey-set"))!;
+    mkeySetBtn.parentElement = { querySelector: () => mkeyInput };
+    mkeySetBtn.props.onClick({ currentTarget: mkeySetBtn });
+    await flush();
+
+    // checkMetrics with no version
+    const mCheckBtn = all(m.root, (n) => n.tag === "button").find((b) => textOf(b).includes("Test connection"))!;
+    mCheckBtn.props.onClick();
+    await flush();
+    expect(textOf(m.root)).toContain("ok, 7 ms");
+
+    // deleteMetricsSecret failure via confirm dialog
+    find(m.root, (n) => hasClass(n, "aia-mkey-del"))!.props.onClick();
+    find(m.root, (n) => n.tag === "form")!.props.onSubmit({ preventDefault: vi.fn() });
+    await flush();
+
+    // deleteKey failure via confirm dialog
+    find(m.root, (n) => hasClass(n, "aia-key-del"))!.props.onClick();
+    find(m.root, (n) => n.tag === "form")!.props.onSubmit({ preventDefault: vi.fn() });
+    await flush();
+
+    // Delete provider confirm text: singular (1 person has), plural (2 people have), and "(new)" for empty id
+    const delProvBtns = () => all(m.root, (n) => hasClass(n, "aia-prov")).map((p) => all(p, (n) => n.tag === "button").find((b) => textOf(b).trim() === "delete")!);
+    delProvBtns()[0]!.props.onClick();
+    expect(textOf(m.root)).toContain("1 person has");
+    all(m.root, (n) => n.tag === "button").find((b) => textOf(b).includes("Cancel"))!.props.onClick();
+
+    delProvBtns()[1]!.props.onClick();
+    expect(textOf(m.root)).toContain("2 people have");
+    all(m.root, (n) => n.tag === "button").find((b) => textOf(b).includes("Cancel"))!.props.onClick();
+
+    m.act("aiaAdd"); // adds blank provider with id === ""
+    delProvBtns()[2]!.props.onClick();
+    expect(textOf(m.root)).toContain("(new)");
+    all(m.root, (n) => n.tag === "button").find((b) => textOf(b).includes("Cancel"))!.props.onClick();
+
+    // LeaveDialog with exactly 1 change ("1 change" singular)
+    const m2 = mountAdmin({ api: makeApi(sampleView({ source: "web" }), { reset: vi.fn(async () => { throw new Error("reset err"); }) }) });
+    await flush();
+    // reset failure via confirm dialog
+    find(m2.root, (n) => hasClass(n, "aia-reset"))!.props.onClick();
+    find(m2.root, (n) => n.tag === "form")!.props.onSubmit({ preventDefault: vi.fn() });
+    await flush();
+
+    // Make 1 change and trigger leave guard ("1 change" singular), then 2 changes ("2 changes" plural)
+    m2.keep.store!.edit((f) => ({ ...f, limits: { ...f.limits, requestsPerMinute: "99" } }));
+    const go = vi.fn();
+    expect(m2.getGuard()!("/other", go)).toBe(false);
+    expect(textOf(m2.root)).toContain("1 change");
+    all(m2.root, (n) => n.tag === "button").findLast((b) => textOf(b).includes("Cancel"))!.props.onClick();
+    m2.keep.store!.edit((f) => ({ ...f, ownKeyLimits: { ...f.ownKeyLimits, requestsPerMinute: "50" } }));
+    expect(m2.getGuard()!("/other", go)).toBe(false);
+    expect(textOf(m2.root)).toContain("2 changes");
+
+    // Mount a second AdminAI sharing the same dirty keep store -> skips reload()
+    const reloadSpy = vi.spyOn(m2.keep.store!, "reload");
+    const m3 = mountAdmin({ keep: m2.keep });
+    await flush();
+    expect(reloadSpy).not.toHaveBeenCalled();
+
+    m3.cleanup();
+    m2.cleanup();
+    m.cleanup();
+  });
+
+  it("covers model row check err, addAll when already present, combo pick label fill/keep, metricsSecret empty, groupPick, and null DOM refs", async () => {
+    const api = makeApi(
+      sampleView({
+        keys: { claude: "web" },
+        metricsSecret: undefined as any,
+        groups: ["devs", "ops"],
+        config: {
+          providers: [
+            {
+              id: "claude",
+              label: "Claude",
+              type: "anthropic",
+              baseURL: "",
+              allowInsecure: false,
+              redact: true,
+              allowUserKeys: false,
+              models: [{ id: "claude-sonnet", label: "", effort: "", maxTokens: 4096 }],
+            },
+            {
+              id: "local",
+              label: "Local",
+              type: "openai-compatible",
+              baseURL: "",
+              allowInsecure: false,
+              redact: true,
+              allowUserKeys: false,
+              models: [],
+            },
+          ],
+          allowedGroups: [],
+          limits: { requestsPerMinute: 0, tokensPerDay: 0, toolCallsPerTurn: 0 },
+          ownKeyLimits: { requestsPerMinute: 0, tokensPerDay: 0 },
+          groupLimits: {},
+          userLimits: {},
+          guard: { maxRepeatedTools: 0, maxWallSeconds: 0, maxConsecutiveErrors: 0 },
+          metrics: undefined as any,
+        },
+      }),
+      {
+        check: vi.fn(async () => ({ ok: false, error: "bad key" })),
+        models: vi.fn(async () => [
+          { id: "claude-sonnet", label: "Sonnet" },
+          { id: "claude-haiku", label: "Haiku" },
+          { id: "claude-opus", label: "Opus" },
+        ]),
+      },
+    );
+    const m = mountAdmin({ api });
+    await flush();
+
+    // 1) Toggle Prometheus on with bearer auth when saved config had no metrics (hits savedProm ?? null and metricsSecret ?? "")
+    const promToggle = find(find(m.root, (n) => hasClass(n, "aia-metrics"))!, (n) => n.tag === "input")!;
+    promToggle.props.onChange({ currentTarget: { checked: true } });
+    m.keep.store!.edit((f) => ({ ...f, metrics: { ...f.metrics!, authType: "bearer" } }));
+    await flush();
+    expect(find(m.root, (n) => hasClass(n, "aia-mkey-input"))!.props.placeholder).toContain("paste it");
+
+    // 2) Move to model row (p0m0) and run aiaCheck -> err state renders "failed: bad key"
+    find(m.root, (n) => n.props.id === "aia-row-p0m0")!.props.onClick();
+    m.act("aiaCheck");
+    await flush();
+    expect(textOf(m.root)).toContain("failed: bad key");
+
+    // 3) Load models, then aiaAddAll until all listed models are already in the list
+    m.act("aiaLoad");
+    await flush();
+    m.act("aiaAddAll");
+    m.act("aiaAddAll");
+    expect(m.flash).toHaveBeenCalledWith(expect.stringContaining("already"), "warn");
+
+    // 4) Pick from existing model row ModelCombo when label is empty -> fills label
+    const mrow = find(m.root, (n) => n.props.id === "aia-row-p0m0")!;
+    const mCombo = decorateNode(find(mrow, (n) => n.props.role === "combobox")!);
+    mCombo.props.onFocus();
+    const mUl = find(mrow, (n) => n.tag === "ul") as any;
+    if (mUl) {
+      mUl.style = {};
+      mUl.offsetHeight = 80;
+    }
+    const mOpt = all(mrow, (n) => n.props.role === "option")[0]!;
+    mOpt.props.onMouseDown({ preventDefault: vi.fn() });
+    await flush();
+    expect(m.keep.store!.form().providers[0]!.models[0]!.label).toBe("Sonnet");
+
+    // 5) Pick from add-row ModelCombo when draft.label is already non-empty -> keeps draft label
+    const provCard = find(m.root, (n) => hasClass(n, "aia-prov"))!;
+    const addRow = find(provCard, (n) => hasClass(n, "aia-addmrow"))!;
+    const addLabelInput = all(addRow, (n) => n.tag === "input")[1]!;
+    addLabelInput.props.onInput({ currentTarget: { value: "Custom" } });
+    const addCombo = decorateNode(find(addRow, (n) => n.props.role === "combobox")!);
+    addCombo.props.onFocus();
+    const addUl = find(addRow, (n) => n.tag === "ul") as any;
+    if (addUl) {
+      addUl.style = {};
+      addUl.offsetHeight = 80;
+    }
+    all(addRow, (n) => n.props.role === "option")[0]!.props.onMouseDown({ preventDefault: vi.fn() });
+    await flush();
+
+    // 6) Group dropdown: open Select and pick "ops" so freeGroups().includes(groupPick()) is true
+    const groupBtn = decorateNode(find(m.root, (n) => n.props.id === "aia-add-group")!);
+    groupBtn.props.onClick({ detail: 1 });
+    await flush();
+    const opsOpt = all(m.root, (n) => n.props.role === "option").find((o) => textOf(o).trim() === "ops");
+    opsOpt?.props.onMouseDown?.({ preventDefault: vi.fn() });
+    opsOpt?.props.onClick?.({ preventDefault: vi.fn() });
+    await flush();
+
+    // 7) Null getElementById during aiaModel (addModelRow !el), submitAdd (keyEl null), runCheck (keyEl null), and keyBusy effect
+    const origGetById = document.getElementById;
+    (document as any).getElementById = () => null;
+    m.act("aiaModel");
+    // Trigger draft check with null keyEl on provider 1 (openai-compatible, empty baseURL -> !cp.req)
+    const prov1 = all(m.root, (n) => hasClass(n, "aia-prov"))[1]!;
+    const addRow1 = find(prov1, (n) => hasClass(n, "aia-addmrow"))!;
+    find(addRow1, (n) => n.props.role === "combobox")!.props.onInput({ currentTarget: { value: "m-local" } });
+    find(addRow1, (n) => hasClass(n, "aia-add-model"))!.props.onClick();
+    // Run check on an unsaved model of provider 0 with null keyEl
+    m.keep.store!.edit((f) => ({
+      ...f,
+      providers: f.providers.map((p, idx) => (idx === 0 ? { ...p, models: [...p.models, { id: "unsaved-m", label: "", effort: "", maxTokens: "" }] } : p)),
+    }));
+    find(m.root, (n) => n.props.id === "aia-row-p0m1")!.props.onClick();
+    m.act("aiaCheck");
+    await flush();
+    // Trigger keyBusy change while keyEl() is null
+    const keyInput = decorateNode(find(m.root, (n) => hasClass(n, "aia-key-input"))!);
+    keyInput.value = "sk-ok";
+    const keySetBtn = find(m.root, (n) => hasClass(n, "aia-key-set"))!;
+    keySetBtn.parentElement = { querySelector: () => keyInput };
+    keySetBtn.props.onClick({ currentTarget: keySetBtn });
+    await flush();
+    (document as any).getElementById = origGetById;
+
+    m.cleanup();
+  });
 });

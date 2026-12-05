@@ -314,3 +314,44 @@ func TestUnknownModeAnswers503(t *testing.T) {
 		t.Fatalf("an account without a row: %d %s", w.Code, w.Body)
 	}
 }
+
+// TestXRayAllNamespacesFansOut: an all-namespace xray for an account limited to
+// namespaces reads each of them, never a cluster-wide list (which its role does
+// not give), and nothing of another namespace reaches the cluster (D5).
+func TestXRayAllNamespacesFansOut(t *testing.T) {
+	e := newSharedEnv(t)
+	// The pod lists only: health checks of the cluster run beside.
+	pods := func() (out []string) {
+		for _, p := range e.api.take() {
+			if strings.HasSuffix(p, "/pods") {
+				out = append(out, p)
+			}
+		}
+		return out
+	}
+	e.as("ed")
+	e.api.take()
+	w := do(e.s, "GET", "/api/xray/_/v1/pods/_all?cluster=low", "127.0.0.1:8080")
+	if w.Code != 200 {
+		t.Fatalf("xray: %d %s", w.Code, w.Body)
+	}
+	seen := pods()
+	want := map[string]bool{"GET /api/v1/namespaces/team-a/pods": true, "GET /api/v1/namespaces/team-b/pods": true}
+	for _, p := range seen {
+		if !want[p] {
+			t.Errorf("unexpected request: %s", p)
+		}
+		delete(want, p)
+	}
+	if len(want) > 0 {
+		t.Fatalf("not read: %v (seen %v)", want, seen)
+	}
+	// One namespace only: vi has team-a.
+	e.as("vi")
+	if w := do(e.s, "GET", "/api/xray/_/v1/pods/_all?cluster=low", "127.0.0.1:8080"); w.Code != 200 {
+		t.Fatalf("xray: %d %s", w.Code, w.Body)
+	}
+	if seen := pods(); len(seen) != 1 || seen[0] != "GET /api/v1/namespaces/team-a/pods" {
+		t.Fatalf("requests: %v", seen)
+	}
+}

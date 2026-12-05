@@ -1049,9 +1049,9 @@ T("pentest: IDOR on cluster ids and namespaces, raw Impersonate headers", async 
   P("namespace .. in the path", await call(vw, "GET", q("/api/object/_/v1/configmaps/../authz-cm", "lab")), "deny");
   P("encoded namespace team-a%2F..", await call(vw, "GET", q("/api/object/_/v1/configmaps/team-a%2F../authz-cm", "lab")), "deny");
   P("cluster-scoped read of namespaces", await call(vw, "GET", q("/api/object/_/v1/namespaces/_/team-a", "lab")), "deny");
-  // Refused for a user limited to namespaces (a cluster-scope list); the lists fan out per
-  // namespace, the xray does not. Safe; reported as a UX gap.
-  P("all-namespace xray of pods", await call(vw, "GET", q("/api/xray/_/v1/pods/_all", "lab")), "deny");
+  // For a user limited to namespaces the xray of all namespaces reads each of them, as the
+  // lists do (D5), instead of a cluster-scope list Kubernetes refuses.
+  P("all-namespace xray of pods", await call(vw, "GET", q("/api/xray/_/v1/pods/_all", "lab")), "allow");
   // The xray of all namespaces must hold team-b only.
   const xr = await call(vw, "GET", q("/api/xray/_/v1/pods/_all", "lab"));
   const nsSeen = new Set();

@@ -29,6 +29,9 @@ change flags, chart values or the API.
   A new or changed row that names a super-admin or a k9w cluster admin of any cluster is now
   refused with `403 access_names_administrator`, shown in the access dialog. Such rows a
   super-admin saved stay when a cluster admin saves the table with them unchanged.
+- **The xray of all namespaces was refused for a user limited to namespaces** (`403`, a list across
+  all namespaces its roles do not give), while the lists fan out per namespace. It now reads each
+  of the user's namespaces the same way and shows nothing of the others.
 
 ### Fixed: `k9w cluster` and the install name
 

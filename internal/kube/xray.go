@@ -81,9 +81,12 @@ type xrayList struct {
 }
 
 type xrayBuilder struct {
-	ctx   context.Context
-	c     *Client
-	ns    string
+	ctx context.Context
+	c   *Client
+	ns  string
+	// nss, when set, are the namespaces an all-namespace tree reads, one list
+	// each (an account limited to namespaces may not list across all of them).
+	nss   []string
 	hide  func(string) bool
 	lists map[GVR]*xrayList
 	nodes int
@@ -95,10 +98,25 @@ type xrayBuilder struct {
 // namespaces the reader must not learn about; nil hides none. A related list
 // the reader may not read is a line saying so.
 func (c *Client) XRay(ctx context.Context, gvr GVR, ns, name string, hide func(string) bool) (*XRayTree, error) {
+	return c.xray(&xrayBuilder{ctx: ctx, c: c, ns: ns, hide: hide, lists: map[GVR]*xrayList{}}, gvr, name)
+}
+
+// XRayIn is the all-namespace tree of every object of gvr for an account limited
+// to the namespaces nss: each list is read per namespace and merged, as the
+// lists of the page do, so nothing is asked across all namespaces and no other
+// namespace shows (D5 of the authorization test). No namespaces: an empty tree.
+func (c *Client) XRayIn(ctx context.Context, gvr GVR, nss []string, hide func(string) bool) (*XRayTree, error) {
+	if nss == nil {
+		nss = []string{}
+	}
+	return c.xray(&xrayBuilder{ctx: ctx, c: c, nss: nss, hide: hide, lists: map[GVR]*xrayList{}}, gvr, "")
+}
+
+func (c *Client) xray(b *xrayBuilder, gvr GVR, name string) (*XRayTree, error) {
 	if !XRayable(gvr) {
 		return nil, &StatusError{Code: 400, Reason: "BadRequest", Message: "xray is not available for " + gvr.Resource}
 	}
-	b := &xrayBuilder{ctx: ctx, c: c, ns: ns, hide: hide, lists: map[GVR]*xrayList{}}
+	ctx, ns := b.ctx, b.ns
 	var roots []*xrayObj
 	if name != "" {
 		obj, err := c.GetObject(ctx, gvr, ns, name)
@@ -139,14 +157,28 @@ func (b *xrayBuilder) list(gvr GVR) *xrayList {
 	l := &xrayList{byOwner: map[string][]*xrayObj{}, byNS: map[string][]*xrayObj{}}
 	b.lists[gvr] = l
 	seen := 0
-	l.err = b.c.EachObject(b.ctx, gvr, b.ns, Selectors{}, maxListItems, func(obj Object) {
-		seen++
-		o := reduceXRay(gvr, obj)
-		if b.hide != nil && b.hide(o.ns) {
-			return
+	each := func(ns string) error {
+		return b.c.EachObject(b.ctx, gvr, ns, Selectors{}, maxListItems-seen, func(obj Object) {
+			seen++
+			o := reduceXRay(gvr, obj)
+			if b.hide != nil && b.hide(o.ns) || b.nss != nil && !slices.Contains(b.nss, o.ns) {
+				return
+			}
+			l.objs = append(l.objs, o)
+		})
+	}
+	if b.nss == nil {
+		l.err = each(b.ns)
+	} else {
+		for _, ns := range b.nss {
+			if seen >= maxListItems {
+				break
+			}
+			if l.err = each(ns); l.err != nil {
+				break
+			}
 		}
-		l.objs = append(l.objs, o)
-	})
+	}
 	if seen >= maxListItems {
 		b.cut = true
 	}

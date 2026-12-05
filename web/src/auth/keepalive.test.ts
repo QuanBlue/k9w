@@ -66,6 +66,44 @@ describe("keep-alive", () => {
     expect(n).toBe(1);
   });
 
+  it("clears inflight when a ping fails so later activity can ping again", async () => {
+    let calls = 0;
+    const on = createKeepAlive({
+      now: () => 120_000,
+      lastRequest: () => 0,
+      ping: () => (++calls === 1 ? Promise.reject(new Error("offline")) : Promise.resolve()),
+    });
+    on();
+    await flush();
+    on();
+    await flush();
+    expect(calls).toBe(2);
+  });
+
+  it("uses Date.now and window by default", async () => {
+    let pinged = 0;
+    const on = createKeepAlive({ lastRequest: () => 0, ping: () => (++pinged, Promise.resolve()) });
+    on();
+    await flush();
+    expect(pinged).toBe(1);
+
+    const added: string[] = [];
+    const removed: string[] = [];
+    const prevWindow = globalThis.window;
+    (globalThis as any).window = {
+      addEventListener: (ev: string) => added.push(ev),
+      removeEventListener: (ev: string) => removed.push(ev),
+    };
+    try {
+      const off = installKeepAlive(() => {});
+      expect(added).toEqual([...ACTIVITY_EVENTS]);
+      off();
+      expect(removed).toEqual([...ACTIVITY_EVENTS]);
+    } finally {
+      (globalThis as any).window = prevWindow;
+    }
+  });
+
   it("listens in the capture phase for every activity event and uninstalls", () => {
     const added: string[] = [];
     const removed: string[] = [];

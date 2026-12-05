@@ -14,6 +14,9 @@ import (
 	"time"
 )
 
+// statFile stats an open file; tests replace it to make Stat fail.
+var statFile = (*os.File).Stat
+
 // MaxFileSize is the size at which File rotates.
 const MaxFileSize = 10 << 20
 
@@ -45,7 +48,7 @@ func (w *File) open() error {
 	if err != nil {
 		return err
 	}
-	st, err := f.Stat()
+	st, err := statFile(f)
 	if err != nil {
 		_ = f.Close()
 		return err
@@ -194,7 +197,7 @@ func eachLineNewestFirst(path string, fn func([]byte) bool) error {
 		return err
 	}
 	defer f.Close()
-	st, err := f.Stat()
+	st, err := statFile(f)
 	if err != nil {
 		return err
 	}

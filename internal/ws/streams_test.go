@@ -505,12 +505,13 @@ func TestExecSession(t *testing.T) {
 	if err != nil || id != "t1" || string(payload) != "hi\r\n" {
 		t.Fatalf("output %q %q %v", id, payload, err)
 	}
+	// The fake reads sizes in its own goroutine. A resize that arrives while
+	// the first size is still queued replaces it (the latest size wins, see
+	// TestResizeLatestWins), so wait until the shell has taken the first one.
+	waitUntil(t, "the first size", func() bool { return len(fs.gotSizes()) == 1 })
 	write(t, c, `{"op":"resize","id":"t1","cols":140,"rows":50}`)
 	write(t, c, `{"op":"resize","id":"nope","cols":140,"rows":50}`) // ignored
-	deadline := time.Now().Add(2 * time.Second)
-	for len(fs.gotSizes()) < 2 && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitUntil(t, "the resize", func() bool { return len(fs.gotSizes()) >= 2 })
 	if s := fs.gotSizes(); fmt.Sprint(s) != "[{120 40} {140 50}]" {
 		t.Fatalf("sizes %v", s)
 	}
@@ -518,7 +519,8 @@ func TestExecSession(t *testing.T) {
 	if f := readFrame(t, c); f.T != "exit" || f.ID != "t1" || f.Code != 7 {
 		t.Fatalf("got %+v", f)
 	}
-	time.Sleep(50 * time.Millisecond)
+	// exec.end is recorded after the exit frame is queued (runExec).
+	waitUntil(t, "exec.end", func() bool { return len(aud.events()) >= 2 })
 	evs := aud.events()
 	if len(evs) != 2 || evs[0].Action != "exec.start" || evs[0].Outcome != "started" || evs[1].Action != "exec.end" ||
 		evs[1].Outcome != "exited" || evs[1].ExitCode == nil || *evs[1].ExitCode != 7 ||

@@ -18,9 +18,11 @@ import (
 	"github.com/QuanBlue/k9w/internal/kube"
 )
 
+// pingInterval is how often a socket is pinged (a var for tests).
+var pingInterval = 30 * time.Second
+
 // Connection limits.
 const (
-	pingInterval = 30 * time.Second
 	writeTimeout = 10 * time.Second
 	// One message: an assistant turn of ai.MaxTurnBytes plus the envelope
 	// around it (op, id of up to maxIDLen). Also bounds one stdin frame.
@@ -500,12 +502,15 @@ func (c *conn) cleanup() {
 	select {
 	case <-closed:
 	case <-time.After(closeWait):
-		_ = c.ws.CloseNow()
+		// Stop waiting. CloseNow would not help: once Close has started, the
+		// library makes it wait for the same handshake (up to 5 s). Close ends
+		// the connection by itself when that wait is over.
 	}
 }
 
-// closeWait bounds how long a closing connection waits for the client's answer.
-const closeWait = time.Second
+// closeWait bounds how long a closing connection waits for the client's answer
+// (a var for tests).
+var closeWait = time.Second
 
 func (c *conn) writer(ctx context.Context) {
 	for {

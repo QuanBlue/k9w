@@ -344,6 +344,9 @@ func (c *client) do(ctx context.Context, method, path, csrf string, body any) (i
 	return resp.StatusCode, e.Error.Code, nil
 }
 
+// wsDial is websocket.Dial; tests replace it.
+var wsDial = websocket.Dial
+
 // listPods subscribes to v1/pods and reads the initial list. It returns the
 // name of a pod in deleteNS, if one was listed.
 func (c *client) listPods(ctx context.Context, ns, deleteNS string) (string, error) {
@@ -352,7 +355,7 @@ func (c *client) listPods(ctx context.Context, ns, deleteNS string) (string, err
 	h.Set("Origin", c.origin)
 	// coder/websocket wants the context, not http.Client.Timeout, to bound the dial.
 	hc := &http.Client{Transport: c.hc.Transport, Jar: c.hc.Jar}
-	conn, resp, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{HTTPClient: hc, HTTPHeader: h})
+	conn, resp, err := wsDial(ctx, wsURL, &websocket.DialOptions{HTTPClient: hc, HTTPHeader: h})
 	if err != nil {
 		if resp != nil {
 			return "", fmt.Errorf("dial: HTTP %d: %w", resp.StatusCode, err)

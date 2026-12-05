@@ -346,7 +346,8 @@ func randomPassword() string {
 
 func ms(d time.Duration) float64 { return float64(d) / float64(time.Millisecond) }
 
-func pause(ctx context.Context, d time.Duration) error {
+// pause is sleep; tests replace it to end the run at a given pause.
+var pause = func(ctx context.Context, d time.Duration) error {
 	select {
 	case <-time.After(d):
 		return nil

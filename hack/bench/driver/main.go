@@ -74,6 +74,8 @@ type presetResult struct {
 var (
 	runFunc   = run
 	fatalFunc = log.Fatal
+	// metricsWait is how long a run waits for metrics-server to see the pods.
+	metricsWait = 3 * time.Minute
 )
 
 func main() {
@@ -147,7 +149,7 @@ func run(args []string) error {
 		}
 		log.Printf("cluster ready in %.0f s (a pod object is %d bytes)", pr.SetupSeconds, pr.PodBytes)
 		// metrics-server needs two scrapes of the new pods before it reports them.
-		if err := cl.waitMetrics(ctx, p.Pods, 3*time.Minute); err != nil {
+		if err := cl.waitMetrics(ctx, p.Pods, metricsWait); err != nil {
 			log.Printf("warning: %v", err)
 		}
 		for _, n := range o.viewers {

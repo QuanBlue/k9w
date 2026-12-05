@@ -82,6 +82,9 @@ func newViewer(url string, header http.Header) *viewer {
 
 var viewerReconnectDelay = 500 * time.Millisecond
 
+// wsDial is websocket.Dial; tests replace it.
+var wsDial = websocket.Dial
+
 // run keeps the subscription open until ctx ends, reconnecting like the app.
 func (v *viewer) run(ctx context.Context) {
 	for ctx.Err() == nil {
@@ -104,7 +107,7 @@ func (v *viewer) run(ctx context.Context) {
 func (v *viewer) session(ctx context.Context) string {
 	dctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	c, resp, err := websocket.Dial(dctx, v.url, &websocket.DialOptions{HTTPHeader: v.header})
+	c, resp, err := wsDial(dctx, v.url, &websocket.DialOptions{HTTPHeader: v.header})
 	if err != nil {
 		if resp != nil {
 			return fmt.Sprintf("connect refused: %d", resp.StatusCode)

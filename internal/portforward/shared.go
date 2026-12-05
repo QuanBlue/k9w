@@ -12,15 +12,17 @@ import (
 // publishes their activity and bytes, ends them when their record is gone, and
 // whoever removes a record reports its end.
 
-const (
+// Vars, not consts, so that tests can run the sweeper fast.
+var (
 	// syncEvery is how often a Manager that holds forwards looks whether their
 	// records are still there: what ends a stream stopped on another replica.
 	syncEvery = 2 * time.Second
 	// pushEvery is how often activity and byte counts are published.
 	pushEvery = 15 * time.Second
-	// removeTimeout bounds one removal.
-	removeTimeout = 10 * time.Second
 )
+
+// removeTimeout bounds one removal.
+const removeTimeout = 10 * time.Second
 
 // total is f as the deployment knows it: the central counts plus what is not
 // published yet.

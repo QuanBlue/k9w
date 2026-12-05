@@ -59,7 +59,7 @@ describe("MultiLogsView", () => {
   it("builds a single-pod aggregate feed and disposes it on cleanup", async () => {
     h.dispose.mockReset();
     h.getObjectJson.mockReset();
-    const route: Route = { ns: "prod", resource: "pods", name: "api-0", view: "multilogs" };
+    const route: Route = { ns: "prod", resource: "pods", name: "api-0", view: "logs" };
     const res = { group: "", version: "v1", resource: "pods", kind: "Pod", urlName: "pods", namespaced: true } as ResourceInfo;
 
     const { ws, dispose } = mount(route, res);
@@ -94,7 +94,7 @@ describe("MultiLogsView", () => {
     h.dispose.mockReset();
     h.getObjectJson.mockReset();
     h.podQueryFor.mockReset();
-    const route: Route = { ns: "default", resource: "deployments", name: "web", view: "multilogs" };
+    const route: Route = { ns: "default", resource: "deployments", name: "web", view: "logs" };
     const res = { group: "apps", version: "v1", resource: "deployments", kind: "Deployment", urlName: "deployments", namespaced: true } as ResourceInfo;
 
     const { dispose } = mount(route, res);

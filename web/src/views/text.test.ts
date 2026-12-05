@@ -325,14 +325,14 @@ describe("TextView", () => {
   it("handles Helm notes, manifest, and values (ask, reveal, toggle all values, disabled)", async () => {
     // Notes (empty text fallback)
     h.getHelmNotes.mockResolvedValueOnce({ text: "", revision: 3 });
-    const t1 = setup({ ns: "default", resource: "helm", name: "rel", view: "notes", revision: 3 }, helmRes, "notes");
+    const t1 = setup({ ns: "default", resource: "helm", name: "rel", revision: 3 }, helmRes, "notes");
     await vi.advanceTimersByTimeAsync(10);
     expect(textOf(t1.root)).toContain("This release has no notes.");
     t1.dispose();
 
     // Manifest (masked)
     h.getHelmManifest.mockResolvedValueOnce({ yaml: "kind: Secret\n", masked: true, revision: 2 });
-    const t2 = setup({ ns: "default", resource: "helm", name: "rel", view: "manifest" }, helmRes, "manifest");
+    const t2 = setup({ ns: "default", resource: "helm", name: "rel" }, helmRes, "manifest");
     await vi.advanceTimersByTimeAsync(10);
     expect(textOf(t2.root)).toContain("Secret values in this manifest are hidden");
     t2.dispose();

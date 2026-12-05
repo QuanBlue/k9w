@@ -13,7 +13,7 @@ describe("env helpers", () => {
     expect(() =>
       render(() => {
         useEnv();
-        return null;
+        return createNode("div");
       }, root),
     ).toThrow("EnvCtx missing");
 
@@ -65,7 +65,7 @@ describe("gone helpers", () => {
     let g1: (() => string) | undefined;
     const d1 = render(() => {
       g1 = useGone(env, res, "default", "web-0", false);
-      return null;
+      return createNode("div");
     }, root);
     expect(subscribe).not.toHaveBeenCalled();
     expect(g1!()).toBe("");
@@ -74,7 +74,7 @@ describe("gone helpers", () => {
     let g2: (() => string) | undefined;
     const d2 = render(() => {
       g2 = useGone(env, res, "default", "web-0", true);
-      return null;
+      return createNode("div");
     }, root);
     expect(subscribe).toHaveBeenCalledWith("/v1/pods", "default", expect.any(Function), { fieldSelector: "metadata.name=web-0" });
     onFrame!({ id: "1", t: "rows", rows: [{ uid: "u1", ns: "default", name: "web-0", cells: [] }] });
@@ -97,7 +97,7 @@ describe("userStatus", () => {
     const now = Date.parse("2026-12-05T12:00:00Z");
     expect(userStatus({ ...base, linkExpiresAt: "2026-12-05T13:00:00Z" }, now)).toBe("Link pending");
     expect(userStatus({ ...base, linkExpiresAt: "2026-12-05T11:00:00Z" }, now)).toBe("Link expired");
-    expect(userStatus({ ...base, totp: true, suspectPasskeys: true }, now)).toBe("Active, passkey disabled");
-    expect(userStatus({ ...base, totp: false, suspectPasskeys: true }, now)).toBe("Pending 2FA, passkey disabled");
+    expect(userStatus({ ...base, totp: true, suspectPasskeys: 1 }, now)).toBe("Active, passkey disabled");
+    expect(userStatus({ ...base, totp: false, suspectPasskeys: 1 }, now)).toBe("Pending 2FA, passkey disabled");
   });
 });

@@ -58,12 +58,12 @@ vi.mock("../components/MenuBox", () => ({
 }));
 
 const setting = (o: Partial<SettingInfo> & { key: string }): SettingInfo => ({
-  section: "security",
   group: "sessions",
   kind: "string",
   value: "",
   default: "",
   source: "default",
+  confirm: false,
   help: "Help text. (env K9W_TEST)",
   ...o,
 });
@@ -115,6 +115,7 @@ describe("settingsStore", () => {
       settings: [s1],
       restartedAt: "t1",
       file: "/data/settings.json",
+      pending: null,
     };
 
     const api: SettingsApi = {
@@ -127,7 +128,7 @@ describe("settingsStore", () => {
     const root = createNode("root");
     const dispose = render(() => {
       store = createSettingsStore(env, api);
-      return null;
+      return createNode("div");
     }, root);
 
     // Initial reload failure sets loadError
@@ -276,7 +277,7 @@ describe("settingsStore", () => {
     const root = createNode("root");
     const dispose = render(() => {
       store = createSettingsStore(env);
-      return null;
+      return createNode("div");
     }, root);
     h.getSettings.mockResolvedValueOnce({ settings: [] });
     store.retryRestart();
@@ -626,15 +627,15 @@ describe("SettingsSection, PendingBanner, SettingsOverlays", () => {
   it("renders all setting kinds, handles edits/resets/undo/discard/leave/overlays/banners", async () => {
     const { env, router, flash, back, view } = makeEnv(["k9w:super-admin"]);
     const settings: SettingInfo[] = [
-      setting({ key: "read-only", section: "security", group: "sessions", kind: "bool", value: "false", default: "false", source: "web" }),
-      setting({ key: "session-ttl", section: "security", group: "sessions", kind: "duration", value: "1h", default: "24h", source: "env" }),
-      setting({ key: "idle-timeout", section: "security", group: "sessions", kind: "duration", value: "weird", default: "30m", source: "flag" }),
-      setting({ key: "log-level", section: "security", group: "sessions", kind: "string", options: ["debug", "info"], value: "info", default: "info", source: "default" }),
-      setting({ key: "groups", section: "security", group: "sessions", kind: "list", value: "k9w:super-admin", default: "k9w:super-admin", source: "web" }),
-      setting({ key: "trusted-proxies", section: "security", group: "sessions", kind: "list", value: "", default: "", source: "default", confirm: true, note: "Extra note" }),
-      setting({ key: "backup-s3-secret-access-key", section: "security", group: "sessions", kind: "secret", value: "", default: "", source: "web", set: true }),
-      setting({ key: "backup-s3-access-key-id", section: "security", group: "sessions", kind: "string", value: "AKIA", default: "", source: "web" }),
-      setting({ key: "external-url", section: "security", group: "sessions", kind: "string", value: "https://a", default: "", source: "web", confirm: true }),
+      setting({ key: "read-only", group: "sessions", kind: "bool", value: "false", default: "false", source: "web" }),
+      setting({ key: "session-ttl", group: "sessions", kind: "duration", value: "1h", default: "24h", source: "env" }),
+      setting({ key: "idle-timeout", group: "sessions", kind: "duration", value: "weird", default: "30m", source: "flag" }),
+      setting({ key: "log-level", group: "sessions", kind: "string", options: ["debug", "info"], value: "info", default: "info", source: "default" }),
+      setting({ key: "groups", group: "sessions", kind: "list", value: "k9w:super-admin", default: "k9w:super-admin", source: "web" }),
+      setting({ key: "trusted-proxies", group: "sessions", kind: "list", value: "", default: "", source: "default", confirm: true, note: "Extra note" }),
+      setting({ key: "backup-s3-secret-access-key", group: "sessions", kind: "secret", value: "", default: "", source: "web", set: true }),
+      setting({ key: "backup-s3-access-key-id", group: "sessions", kind: "string", value: "AKIA", default: "", source: "web" }),
+      setting({ key: "external-url", group: "sessions", kind: "string", value: "https://a", default: "", source: "web", confirm: true }),
     ];
 
     const state: SettingsState = {
@@ -643,7 +644,7 @@ describe("SettingsSection, PendingBanner, SettingsOverlays", () => {
       file: "/data/settings.json",
       ignored: ["old-key"],
       setAside: "/data/settings.json.bad",
-      pending: { keys: ["external-url"], secondsLeft: 8 },
+      pending: { keys: ["external-url"], secondsLeft: 8, deadline: "2026-12-05T12:00:08Z" },
     };
     h.getSettings.mockResolvedValue(state);
 
@@ -681,7 +682,7 @@ describe("SettingsSection, PendingBanner, SettingsOverlays", () => {
     await vi.advanceTimersByTimeAsync(10);
 
     // Keyboard navigation
-    const act = (action: string) => view().act({ action, key: "", desc: "", ctx: "settings" } as Binding, {} as KeyboardEvent);
+    const act = (action: string) => view().act({ action } as Binding, {} as KeyboardEvent);
     act("down");
     act("up");
     act("bottom");
@@ -890,8 +891,8 @@ describe("SettingsSection, PendingBanner, SettingsOverlays", () => {
   it("renders readOnly, non-super-admin groups note, server/backup sections, and listUsers failure", async () => {
     h.listUsers.mockRejectedValueOnce(new Error("forbidden"));
     const { env, flash, back, view } = makeEnv(["k9w:viewer"]);
-    const sGroup = setting({ key: "groups", section: "server", group: "network", kind: "list", value: "k9w:super-admin", default: "k9w:super-admin", source: "helm" });
-    const sSecret = setting({ key: "backup-secret-key", section: "server", group: "network", kind: "secret", value: "", default: "", source: "helm", set: false });
+    const sGroup = setting({ key: "groups", group: "network", kind: "list", value: "k9w:super-admin", default: "k9w:super-admin", source: "helm" });
+    const sSecret = setting({ key: "backup-secret-key", group: "network", kind: "secret", value: "", default: "", source: "helm", set: false });
     h.getSettings.mockResolvedValueOnce({ settings: [sGroup, sSecret], readOnly: true });
 
     let store!: ReturnType<typeof createSettingsStore>;
@@ -913,10 +914,10 @@ describe("SettingsSection, PendingBanner, SettingsOverlays", () => {
     expect(textOf(root)).toContain("Only members of k9w:super-admin");
     expect(textOf(root)).toContain("not set");
 
-    view().act({ action: "settingSave", key: "s", desc: "", ctx: "settings" } as Binding, {} as KeyboardEvent);
+    view().act({ action: "settingSave" } as Binding, {} as KeyboardEvent);
     expect(flash).toHaveBeenCalledWith(expect.any(String), "warn");
 
-    view().act({ action: "escape", key: "Escape", desc: "", ctx: "settings" } as Binding, {} as KeyboardEvent);
+    view().act({ action: "escape" } as Binding, {} as KeyboardEvent);
     expect(back).toHaveBeenCalled();
 
     // loadError banner

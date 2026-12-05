@@ -52,13 +52,15 @@ vi.mock("./TableView", () => ({
 
 const sampleForward: PortForward = {
   id: "pf-1",
+  cluster: "default",
   namespace: "default",
   pod: "web-0",
   port: 8080,
-  created: "2026-01-01T00:00:00Z",
-  lastUsed: "2026-01-01T00:01:00Z",
-  idleSeconds: 60,
-  expiresInSeconds: 840,
+  createdAt: "2026-01-01T00:00:00Z",
+  expiresAt: "2026-01-01T00:15:00Z",
+  lastActiveAt: "2026-01-01T00:01:00Z",
+  bytesIn: 0,
+  bytesOut: 0,
 };
 
 function setup() {
@@ -153,7 +155,7 @@ describe("PortForwardsView", () => {
     expect(t.flash).toHaveBeenCalledWith("stopped the port forward to default/web-0:8080");
 
     // delete + confirm 404 ApiError
-    h.stopPortForward.mockRejectedValueOnce(new ApiError(404, "not found"));
+    h.stopPortForward.mockRejectedValueOnce(new ApiError(404, "not_found", "not found"));
     t.view().act({ action: "delete" } as Binding, {} as KeyboardEvent);
     h.confirmProps.onConfirm();
     await vi.advanceTimersByTimeAsync(10);

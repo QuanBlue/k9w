@@ -5,7 +5,7 @@ import { DISCOVERY } from "../test/fixtures";
 import { createComponent, createNode, render } from "../test/renderer";
 import { EnvCtx, type Env, type ViewHandle } from "./env";
 import { XRayView } from "./XRayView";
-import type { XRayTree } from "../xray";
+import type { XTree } from "../xray";
 
 const h = vi.hoisted(() => ({
   getXRay: vi.fn(),
@@ -35,7 +35,7 @@ vi.mock("./TableView", async (orig) => ({
 const reg = new Registry(DISCOVERY);
 const deployRes = reg.byGroupResource("apps", "deployments")!;
 
-const sampleTree: XRayTree = {
+const sampleTree: XTree = {
   nodes: [
     {
       kind: "Deployment",
@@ -117,7 +117,7 @@ afterEach(() => {
 
 describe("XRayView", () => {
   it("loads tree, restores cursor, polls with hidden-tab skip, deduplicates unchanged trees, and handles all key actions", async () => {
-    const updatedTree: XRayTree = {
+    const updatedTree: XTree = {
       truncated: true,
       nodes: [
         {

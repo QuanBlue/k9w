@@ -45,7 +45,7 @@ const fullReg = {
   }),
 };
 
-function setup(opts: { ns?: string; cluster?: string; reg?: typeof fullReg; recalled?: { ns: string; name: string } } = {}) {
+function setup(opts: { ns?: string; cluster?: string; reg?: { byGroupResource: (group: string, resource: string) => unknown }; recalled?: { ns: string; name: string } } = {}) {
   let view: ViewHandle | null = null;
   const flash = vi.fn();
   const back = vi.fn();

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HELM_GROUP } from "../helm";
 import type { Binding } from "../keys";
 import { Registry, type ResourceInfo } from "../resources";
-import { createRouter, type Route } from "../router";
+import { createRouter } from "../router";
 import { createTableModel } from "../table/model";
 import { DISCOVERY } from "../test/fixtures";
 import { createComponent, createNode, findAll, render, textOf } from "../test/renderer";
@@ -295,7 +295,7 @@ describe("ResourceList", () => {
     });
     expect(t.view().selection?.()).toEqual({ ns: "default", name: "p2" });
 
-    const act = (action: string, key = "") => t.view().act({ action, key, desc: "", ctx: "res" } as Binding, { key } as KeyboardEvent);
+    const act = (action: string, key = "") => t.view().act({ action } as Binding, { key } as KeyboardEvent);
 
     // Filter commit and escape clear
     t.view().filter!.set("p1");

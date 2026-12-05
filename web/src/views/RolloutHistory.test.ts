@@ -46,8 +46,8 @@ vi.mock("./TableView", () => ({
 const deployRes = { group: "apps", version: "v1", resource: "deployments", kind: "Deployment", urlName: "deployments", namespaced: true } as ResourceInfo;
 
 const revisions: Revision[] = [
-  { revision: 3, name: "web-rev3", current: true, age: "1m", created: "2026-01-03T00:00:00Z", images: [{ container: "app", image: "nginx:1.25" }], changeCause: "bump nginx" },
-  { revision: 2, name: "web-rev2", current: false, age: "1h", created: "2026-01-02T00:00:00Z", images: [{ container: "app", image: "nginx:1.24" }], changeCause: "" },
+  { revision: 3, name: "web-rev3", current: true, created: "2026-01-03T00:00:00Z", images: [{ name: "app", image: "nginx:1.25" }], changeCause: "bump nginx" },
+  { revision: 2, name: "web-rev2", current: false, created: "2026-01-02T00:00:00Z", images: [{ name: "app", image: "nginx:1.24" }], changeCause: "" },
 ];
 
 function setup(opts: { features?: Record<string, boolean> } = {}) {
@@ -167,7 +167,7 @@ describe("RolloutHistory", () => {
 
   it("handles missing current revision, disabled undo, empty selection, errors, inflight, and stale responses", async () => {
     // Only non-current revision (no `from`)
-    const noCurrent: Revision[] = [{ revision: 1, name: "web-rev1", current: false, age: "2h", created: "2026-01-01T00:00:00Z", images: [{ container: "app", image: "nginx:1.23" }], changeCause: "" }];
+    const noCurrent: Revision[] = [{ revision: 1, name: "web-rev1", current: false, created: "2026-01-01T00:00:00Z", images: [{ name: "app", image: "nginx:1.23" }], changeCause: "" }];
     h.getRollout.mockResolvedValueOnce({ revisions: noCurrent });
     const t0 = setup();
     await vi.advanceTimersByTimeAsync(10);

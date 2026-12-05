@@ -74,6 +74,7 @@ afterEach(() => {
 describe("CanIView", () => {
   it("loads rules, renders status notes for all flag combinations, and wires table keys", async () => {
     const base: CanIRules = {
+      cluster: "default",
       user: "alice",
       namespace: "default",
       resourceRules: [{ verbs: ["get", "list"], apiGroups: [""], resources: ["pods"] }],
@@ -84,7 +85,7 @@ describe("CanIView", () => {
     };
     h.getCanIRules.mockResolvedValueOnce(base);
 
-    const t = setup({ ns: "default", resource: "cani", view: "cani" });
+    const t = setup({ ns: "default", resource: "cani" });
     await flush();
 
     expect(h.getCanIRules).toHaveBeenCalledWith("default", undefined);
@@ -106,7 +107,7 @@ describe("CanIView", () => {
 
     // readOnly + incomplete + named subject
     h.getCanIRules.mockResolvedValueOnce({ ...base, user: "sa:bot", readOnly: true, incomplete: true });
-    t.setRoute({ ns: "prod", resource: "cani", name: "sa:bot", view: "cani" });
+    t.setRoute({ ns: "prod", resource: "cani", name: "sa:bot" });
     await flush();
     expect(h.frameProps.scope).toBe("sa:bot@prod");
     expect(textOf(t.root)).toContain("This server is read-only");
@@ -114,14 +115,14 @@ describe("CanIView", () => {
 
     // noAccess with explicit reason
     h.getCanIRules.mockResolvedValueOnce({ ...base, noAccess: true, readOnly: true, reason: "namespace denied" });
-    t.setRoute({ ns: "kube-system", resource: "cani", name: "bob", view: "cani" });
+    t.setRoute({ ns: "kube-system", resource: "cani", name: "bob" });
     await flush();
     expect(textOf(t.root)).toContain("k9w refuses this account here: namespace denied.");
     expect(textOf(t.root)).not.toContain("This server is read-only");
 
     // noAccess without reason (fallback text)
     h.getCanIRules.mockResolvedValueOnce({ ...base, noAccess: true, reason: undefined });
-    t.setRoute({ ns: "ops", resource: "cani", view: "cani" });
+    t.setRoute({ ns: "ops", resource: "cani" });
     await flush();
     expect(textOf(t.root)).toContain("k9w refuses this account here: no access.");
 
@@ -130,12 +131,12 @@ describe("CanIView", () => {
 
   it("renders error messages for both self and named subjects", async () => {
     h.getCanIRules.mockRejectedValueOnce(new Error("denied"));
-    const t = setup({ ns: "default", resource: "cani", view: "cani" });
+    const t = setup({ ns: "default", resource: "cani" });
     await flush();
     expect(h.frameProps.error).toContain("cannot read the rules of your account in default: denied");
 
     h.getCanIRules.mockRejectedValueOnce(new Error("forbidden"));
-    t.setRoute({ ns: "prod", resource: "cani", name: "svc-a", view: "cani" });
+    t.setRoute({ ns: "prod", resource: "cani", name: "svc-a" });
     await flush();
     expect(h.frameProps.error).toContain("cannot read the rules of svc-a in prod: forbidden");
 
@@ -145,9 +146,10 @@ describe("CanIView", () => {
   it("ignores stale responses after cleanup on both resolve and reject", async () => {
     let resolveFirst!: (v: CanIRules) => void;
     h.getCanIRules.mockImplementationOnce(() => new Promise<CanIRules>((r) => (resolveFirst = r)));
-    const t1 = setup({ ns: "default", resource: "cani", view: "cani" });
+    const t1 = setup({ ns: "default", resource: "cani" });
     t1.dispose();
     resolveFirst({
+      cluster: "default",
       user: "late",
       namespace: "default",
       resourceRules: [],
@@ -161,7 +163,7 @@ describe("CanIView", () => {
 
     let rejectSecond!: (e: unknown) => void;
     h.getCanIRules.mockImplementationOnce(() => new Promise<CanIRules>((_, rej) => (rejectSecond = rej)));
-    const t2 = setup({ ns: "default", resource: "cani", view: "cani" });
+    const t2 = setup({ ns: "default", resource: "cani" });
     t2.dispose();
     rejectSecond(new Error("late error"));
     await flush();

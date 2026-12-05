@@ -210,8 +210,8 @@ describe("BookmarksView", () => {
 
     // Matching storage key loads bookmarks (diff path)
     h.bookmarks = [
-      { id: "b1", name: "Web Pods", path: "/ns/default/pods", created: "2026-01-01T00:00:00Z" },
-      { id: "b2", name: "Staging Deploys", path: "/c/stage/ns/app/deployments", created: "2026-01-02T00:00:00Z" },
+      { id: "b1", name: "Web Pods", path: "/ns/default/pods" },
+      { id: "b2", name: "Staging Deploys", path: "/c/stage/ns/app/deployments" },
     ];
     for (const fn of h.storageListeners) fn({ key: "k9w.bookmarks.test" } as StorageEvent);
     expect(textOf(t.root)).not.toContain("No bookmarks yet");
@@ -274,8 +274,8 @@ describe("BookmarksView", () => {
 
   it("recalls cursor on initial mount", () => {
     h.bookmarks = [
-      { id: "b1", name: "First", path: "/ns/default/pods", created: "2026-01-01T00:00:00Z" },
-      { id: "b2", name: "Second", path: "/ns/default/services", created: "2026-01-02T00:00:00Z" },
+      { id: "b1", name: "First", path: "/ns/default/pods" },
+      { id: "b2", name: "Second", path: "/ns/default/services" },
     ];
     const t = setupView({ recalled: { ns: "", name: "b2" } });
     expect(h.frameProps.m.selectedKey()).toBe("b2");

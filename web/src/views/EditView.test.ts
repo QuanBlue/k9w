@@ -44,7 +44,7 @@ vi.mock("../auth/stepup", () => ({
 
 vi.mock("../writes", async (orig) => ({
   ...(await orig<typeof import("../writes")>()),
-  takeReveal: (...args: unknown[]) => h.takeReveal(...args),
+  takeReveal: () => h.takeReveal(),
 }));
 
 vi.mock("../editor/cm", () => ({

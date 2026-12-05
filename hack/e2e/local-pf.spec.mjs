@@ -98,7 +98,8 @@ test("admin: shift-f asks for a step-up and gives a link", async () => {
   await expectOptions(dialog().locator("#pf-choice"), ["web: 8080 (http)", "echo: 8081 (echo)"]);
   await expect(dialog().locator("#pf-port")).toHaveValue("8080");
   await xshot(page, "pf-dialog");
-  await page.keyboard.press("Enter");
+  // On the port field: after the list was looked at, the focus may not be back in the form yet.
+  await dialog().locator("#pf-port").press("Enter");
   await expect(page.getByRole("dialog").filter({ hasText: "Verify it's you" })).toBeVisible();
   await page.fill("#stepup-code", await nextTotp(admin.secret));
   await expect(dialog().locator(".pf-url")).toBeVisible();

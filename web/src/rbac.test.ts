@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { NO, rbacRows, roleRefTarget, ruleRows, shortName, verbClass, YES } from "./rbac";
+import { isBindingRes, isRoleRes, NO, RBAC_GROUP, rbacRows, roleRefTarget, ruleRows, shortName, verbClass, YES } from "./rbac";
 
 const cells = (r: ReturnType<typeof rbacRows>[number]) => r.cells.map(String);
 
@@ -112,5 +112,17 @@ describe("roleRefTarget", () => {
     expect(roleRefTarget(null)).toBeNull();
     expect(roleRefTarget({ roleRef: { kind: "Role", name: "r" } })).toBeNull();
     expect(roleRefTarget({ roleRef: { kind: "Other", name: "r" } })).toBeNull();
+  });
+
+  it("handles missing verbs and identifies RBAC role and binding resources", () => {
+    const rows = ruleRows([{ apiGroups: [""], resources: ["pods"] }, { apiGroups: [""], resources: ["configmaps"], verbs: ["get"] }]);
+    expect(rows.map((r) => r.resource)).toEqual(["configmaps", "pods"]);
+    expect(isRoleRes({ group: RBAC_GROUP, resource: "roles" })).toBe(true);
+    expect(isRoleRes({ group: RBAC_GROUP, resource: "clusterroles" })).toBe(true);
+    expect(isRoleRes({ group: "", resource: "roles" })).toBe(false);
+    expect(isRoleRes({ group: RBAC_GROUP, resource: "rolebindings" })).toBe(false);
+    expect(isBindingRes({ group: RBAC_GROUP, resource: "rolebindings" })).toBe(true);
+    expect(isBindingRes({ group: RBAC_GROUP, resource: "clusterrolebindings" })).toBe(true);
+    expect(isBindingRes({ group: RBAC_GROUP, resource: "roles" })).toBe(false);
   });
 });

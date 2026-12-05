@@ -1,6 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadBookmarks, saveBookmarks, setBookmarkOwner, storageKey } from "./bookmarks";
 import { claimUser, clearUserState } from "./userState";
+
+afterEach(() => vi.unstubAllGlobals());
 
 function mem() {
   const m = new Map<string, string>();
@@ -45,6 +47,33 @@ describe("browser state of an account", () => {
     expect(loadBookmarks(s, "")).toEqual([]);
     setBookmarkOwner("ann");
     expect(loadBookmarks(s, "")).toEqual([mark]);
+    setBookmarkOwner("");
+  });
+
+  it("reads browser storage when window exists and tolerates disabled storage", () => {
+    // window is undefined in node by default
+    expect(() => claimUser("ann")).not.toThrow();
+    expect(() => clearUserState()).not.toThrow();
+
+    const local = mem();
+    const session = mem();
+    vi.stubGlobal("window", { localStorage: local, sessionStorage: session });
+    claimUser("ann");
+    expect(local.getItem("k9w.owner:/")).toBe("ann");
+    session.setItem("k9w.pulse", "1");
+    clearUserState();
+    expect(session.getItem("k9w.pulse")).toBeNull();
+
+    vi.stubGlobal("window", {
+      get localStorage() {
+        throw new Error("blocked");
+      },
+      get sessionStorage() {
+        throw new Error("blocked");
+      },
+    });
+    expect(() => claimUser("bob")).not.toThrow();
+    expect(() => clearUserState()).not.toThrow();
     setBookmarkOwner("");
   });
 });

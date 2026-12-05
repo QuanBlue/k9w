@@ -39,4 +39,20 @@ describe("saved width", () => {
     saveFrac("k9w.t", null);
     expect(loadFrac("k9w.t")).toBeNull();
   });
+  it("tolerates throwing storage", () => {
+    vi.stubGlobal("localStorage", {
+      getItem: () => {
+        throw new Error("denied");
+      },
+      setItem: () => {
+        throw new Error("denied");
+      },
+      removeItem: () => {
+        throw new Error("denied");
+      },
+    });
+    expect(loadFrac("k9w.t")).toBeNull();
+    expect(() => saveFrac("k9w.t", 0.5)).not.toThrow();
+    vi.unstubAllGlobals();
+  });
 });

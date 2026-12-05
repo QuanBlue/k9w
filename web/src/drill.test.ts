@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildContainerRows, containerRefs, humanAge } from "./containers";
-import { enterAction, labelSelectorString, podQueryFor } from "./drill";
+import { aggregatesLogs, drillsToPods, enterAction, labelSelectorString, podQueryFor } from "./drill";
 
 const R = (group: string, resource: string) => ({ group, resource });
 
@@ -122,5 +122,41 @@ describe("containers view builder", () => {
     expect(humanAge(5 * 3600_000)).toBe("5h");
     expect(humanAge(3 * 86400_000)).toBe("3d");
     expect(humanAge(800 * 86400_000)).toBe("2y");
+  });
+
+  it("covers fallback container states, missing port numbers, empty refs, and drill helpers", () => {
+    const rows = buildContainerRows(
+      {
+        spec: {
+          containers: [
+            { name: "c1", ports: [{}] },
+            { name: "c2" },
+            { name: "c3" },
+            { name: "c4" },
+          ],
+        },
+        status: {
+          containerStatuses: [
+            { name: "c1", state: { waiting: {} } },
+            { name: "c2", state: { terminated: { exitCode: 137 } } },
+            { name: "c3", state: { terminated: {} } },
+            { name: "c4", state: {} },
+          ],
+        },
+      },
+      now,
+    );
+    expect(rows.map((r) => r.cells[3])).toEqual(["Waiting", "Terminated(137)", "Terminated(?)", "Pending"]);
+    expect(rows[0]!.cells[7]).toBe("?");
+    expect(containerRefs({})).toEqual([]);
+
+    expect(enterAction({ group: "rbac.authorization.k8s.io", resource: "roles" })).toBe("rules");
+    expect(enterAction({ group: "rbac.authorization.k8s.io", resource: "clusterroles" })).toBe("rules");
+    expect(aggregatesLogs({ group: "", resource: "services" })).toBe(true);
+    expect(aggregatesLogs({ group: "apps", resource: "deployments" })).toBe(true);
+    expect(aggregatesLogs({ group: "", resource: "pods" })).toBe(false);
+    expect(drillsToPods({ group: "", resource: "nodes" })).toBe(true);
+    expect(drillsToPods({ group: "", resource: "pods" })).toBe(false);
+    expect(podQueryFor({ group: "", resource: "nodes" }, {})).toEqual({ ns: "", fieldSelector: "spec.nodeName=", label: "node=" });
   });
 });

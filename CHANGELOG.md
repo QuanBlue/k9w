@@ -19,6 +19,10 @@ change flags, chart values or the API.
 - **`k9w cluster access --set` saved rows above a shared-identity ceiling.** The CLI did not read
   the cluster's mode before saving, so it stored rows the web refuses (`access_above_ceiling`);
   the server still capped them. It now reads the mode and ceiling first and refuses them too.
+- **A cluster named twice in one request is refused.** `?cluster=a&cluster=b` (or two
+  `X-K9w-Cluster` headers) answered for the first value; it now answers 400 `bad_request`, as a
+  query and a header that differ already did. The WebSocket upgrade ignored that conflict and
+  opened on the primary cluster; it now refuses it the same way.
 
 ### Added: shared identity for kubeconfigs that cannot impersonate
 

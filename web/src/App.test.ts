@@ -175,10 +175,12 @@ function makeWs() {
 
 let keyListeners = new Set<(e: any) => void>();
 let docListeners = new Map<string, Set<(...a: any[]) => void>>();
+let winListeners = new Map<string, Set<(...a: any[]) => void>>();
 
 function setupDom() {
   keyListeners.clear();
   docListeners.clear();
+  winListeners.clear();
   const storage = new Map<string, string>();
   const sStorage = new Map<string, string>();
   vi.stubGlobal("localStorage", {
@@ -197,9 +199,12 @@ function setupDom() {
     location: { protocol: "https:", host: "localhost", pathname: "/ns/default/pods", search: "" },
     addEventListener: (t: string, f: any) => {
       if (t === "keydown") keyListeners.add(f);
+      if (!winListeners.has(t)) winListeners.set(t, new Set());
+      winListeners.get(t)!.add(f);
     },
     removeEventListener: (t: string, f: any) => {
       if (t === "keydown") keyListeners.delete(f);
+      winListeners.get(t)?.delete(f);
     },
   });
   vi.stubGlobal(
@@ -301,7 +306,7 @@ function mountApp(opts: { path?: string; me?: Me; fetchOver?: Record<string, () 
   stubFetch(opts.fetchOver);
   const { history } = makeHist(opts.path ?? "/ns/default/pods");
   const router = createRouter(history, opts.path ?? "/ns/default/pods", "", "");
-  const { ws, emitStats } = makeWs();
+  const { ws, emitStats, setStatus, setLastError } = makeWs();
   const onLoggedOut = vi.fn();
   const onDenied = vi.fn();
   const root = createNode("root");
@@ -310,7 +315,7 @@ function mountApp(opts: { path?: string; me?: Me; fetchOver?: Record<string, () 
     root,
   );
   activeDispose = dispose;
-  return { root, router, ws, emitStats, onLoggedOut, onDenied, dispose };
+  return { root, router, ws, emitStats, setStatus, setLastError, onLoggedOut, onDenied, dispose };
 }
 
 afterEach(() => {
@@ -720,5 +725,203 @@ describe("App shell", () => {
     press("d", { altKey: true });
 
     m.dispose();
+  });
+
+  it("covers cluster error/recheck/unreachable polling, discovery fallback, route redirects, logout/can-i errors, filter/prompt/help/stepup/tab keys, and ws states", async () => {
+    vi.useFakeTimers();
+
+    // 1) Discovery failure + 403 forbidden clusters + env.reg before load
+    const m1 = mountApp({
+      path: "/ns/default/pods",
+      me: { ...ADMIN_ME, mode: "dev" },
+      fetchOver: {
+        "/api/resources": () => new Response(JSON.stringify({ error: { code: "err", message: "disc down" } }), { status: 500 }),
+        "/api/clusters": () => new Response(JSON.stringify({ error: { code: "forbidden", message: "no access" } }), { status: 403 }),
+      },
+    });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(captured.env!.reg.byUrlName("pods")).toBeDefined();
+    expect(m1.onDenied).toHaveBeenCalled();
+    expect(textOf(m1.root)).toContain("API discovery failed");
+
+    // Dev mode logout & :aikeys flash warnings
+    captured.headerProps.onLogout();
+    expect(textOf(m1.root)).toContain("dev mode has no login");
+    press(":");
+    captured.promptProps.onSubmit("aikeys");
+    expect(textOf(m1.root)).toContain("dev mode has no accounts, so there are no personal API keys");
+    m1.dispose();
+
+    // 2) Unknown cluster recheck (1500ms) -> unreachable cluster poll (5000ms) + all redirects + logout/can-i failures + keyboard handlers
+    let clusterCalls = 0;
+    const rbacRes = [
+      ...RESOURCES,
+      { group: "rbac.authorization.k8s.io", version: "v1", resource: "clusterroles", kind: "ClusterRole", namespaced: false, verbs: ["get", "list"], shortNames: ["cr"] },
+      { group: "rbac.authorization.k8s.io", version: "v1", resource: "roles", kind: "Role", namespaced: true, verbs: ["get", "list"], shortNames: [] },
+    ];
+    const m2 = mountApp({
+      path: "/ns/_/users",
+      fetchOver: {
+        "/api/resources": () => new Response(JSON.stringify({ resources: rbacRes }), { status: 200 }),
+        "/api/clusters": () => {
+          clusterCalls++;
+          const st = clusterCalls === 1 ? "unknown" : "unreachable";
+          return new Response(JSON.stringify({ clusters: [{ id: "default", displayName: "Default", status: st }] }), { status: 200 });
+        },
+        "/api/auth/logout": () => new Response(JSON.stringify({ error: { code: "err", message: "logout fail" } }), { status: 500 }),
+        "/api/cani": () => new Response(JSON.stringify({ error: { code: "err", message: "cani fail" } }), { status: 500 }),
+      },
+    });
+    await vi.advanceTimersByTimeAsync(10);
+    // /ns/_/users redirected via adminSpec
+    expect(m2.router.route().resource).toBe("admin");
+    // Unknown cluster recheck at 1500ms -> becomes unreachable -> 5000ms interval polls again
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(clusterCalls).toBeGreaterThanOrEqual(2);
+    const beforeUnreach = clusterCalls;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(clusterCalls).toBeGreaterThan(beforeUnreach);
+
+    // Redirects: overview in non-_, pulses in _, can-i in _ and all
+    m2.router.navigate({ ns: "default", resource: "overview" });
+    await Promise.resolve();
+    expect(m2.router.route().ns).toBe("_");
+    m2.router.navigate({ ns: "_", resource: "pulses" });
+    await Promise.resolve();
+    expect(m2.router.route().ns).not.toBe("_");
+    m2.router.navigate({ ns: "_", resource: "can-i" });
+    await Promise.resolve();
+    expect(m2.router.route().ns).not.toBe("_");
+
+    // Switch namespace on can-i: "" warns, "shop" navigates
+    const runCmd = (cmd: string) => {
+      press(":");
+      captured.promptProps.onSubmit(cmd);
+    };
+    runCmd("ns all");
+    expect(textOf(m2.root)).toContain("rules are listed for one namespace");
+    runCmd("ns shop");
+    expect(m2.router.route()).toMatchObject({ ns: "shop", resource: "can-i" });
+
+    // :can-i check error
+    runCmd("can-i get pods");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(textOf(m2.root)).toContain("cannot check");
+
+    // :ns (no arg) -> namespaces; :rbac & :rbac admin
+    runCmd("ns");
+    expect(m2.router.route().resource).toBe("namespaces");
+    runCmd("rbac");
+    expect(m2.router.route().resource).toBe("clusterroles");
+    runCmd("rbac admin");
+    expect(m2.router.route()).toMatchObject({ resource: "clusterroles", name: "admin", view: "rules" });
+
+    // Sign out failure
+    captured.headerProps.onLogout();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(textOf(m2.root)).toContain("sign out failed");
+
+    // Flash cleared on viewKey change after > 500ms
+    await vi.advanceTimersByTimeAsync(600);
+    m2.router.navigate({ ns: "default", resource: "pods" });
+    expect(textOf(m2.root)).not.toContain("sign out failed");
+
+    // Register a view with filter (labels: false) and panes
+    const goPane = vi.fn();
+    let filterVal = "";
+    captured.env!.setView({
+      ctxs: ["global", "nav", "table", "nsKeys"],
+      helpTitle: "Pods",
+      act: vi.fn(),
+      filter: {
+        label: "Filter",
+        labels: false,
+        value: () => filterVal,
+        set: (v: string) => (filterVal = v),
+        commit: vi.fn(),
+      },
+      panes: { current: () => 0, count: 2, go: goPane },
+    });
+
+    // Filter prompt "/" with -l label filter on non-label view -> clears & flashes warn
+    press("/");
+    expect(captured.promptProps.kind).toBe("/");
+    expect(captured.promptProps.label).toBe("Filter");
+    expect(captured.promptProps.initial).toBe("");
+    captured.promptProps.onInput("-l app=web");
+    captured.promptProps.onSubmit("-l app=web");
+    expect(filterVal).toBe("");
+    expect(textOf(m2.root)).toContain("label filters (-l)");
+
+    // Command prompt ":" suggest getter
+    press(":");
+    expect(captured.promptProps.suggest("po")).toContain("pods");
+    captured.promptProps.onCancel();
+
+    // leavePrompt with pointerHeld=false and pointerHeld=true
+    press(":");
+    captured.promptProps.onLeave();
+    await vi.advanceTimersByTimeAsync(10);
+    press(":");
+    winListeners.get("pointerdown")?.forEach((f) => f({ type: "pointerdown" }));
+    captured.promptProps.onLeave();
+    winListeners.get("pointerup")?.forEach((f) => f({ type: "pointerup" }));
+    await vi.advanceTimersByTimeAsync(10);
+
+    // Escape closes open prompt when target is not typing
+    press(":");
+    press("Escape");
+
+    // assistKey: "a" opens AI panel, second "a" focuses AI; Tab cycles panes & focuses assistant
+    const aiEl = { focus: vi.fn() };
+    const origQS = document.querySelector;
+    (document as any).querySelector = (s: string) => (s.includes("ai-input") ? aiEl : null);
+    press("a");
+    press("a");
+    expect(aiEl.focus).toHaveBeenCalled();
+    press("Tab");
+    expect(goPane).toHaveBeenCalledWith(1);
+    press("Tab", { shiftKey: true });
+    expect(aiEl.focus).toHaveBeenCalledTimes(2);
+    (document as any).querySelector = origQS;
+
+    // Help open: "?" opens help, inspect getters, "g" switches to guide; reopen and press Escape
+    press("?");
+    expect(captured.helpProps).not.toBeNull();
+    expect(captured.helpProps.title).toBe("Pods");
+    expect(captured.helpProps.bindings.length).toBeGreaterThan(0);
+    expect(captured.helpProps.labels).toBeUndefined();
+    expect(captured.helpProps.hidden).toBeUndefined();
+    expect(captured.helpProps.denied).toBeDefined();
+    expect(captured.helpProps.commands).toMatchObject({ ai: true, admin: true });
+    press("g");
+    expect(captured.dialogs.has("the user guide")).toBe(true);
+    captured.dialogs.get("the user guide").onClose();
+    press("?");
+    press("Escape");
+
+    // Step-up overlay Escape cancels step-up
+    (document as any).querySelector = (s: string) => (s === "[data-stepup]" ? {} : null);
+    press("Escape");
+    press("a");
+    (document as any).querySelector = origQS;
+
+    // WS connecting & closed states
+    m2.setStatus("connecting");
+    expect(textOf(m2.root)).toContain("connecting");
+    m2.setStatus("closed");
+    expect(textOf(m2.root)).toContain("offline, reconnecting");
+    m2.setStatus("open");
+
+    // Skip-link keyboard handler
+    const skipBtn = findAll(m2.root, "button").find((b) => String(b.props.class ?? "").includes("skip-link"))!;
+    const skipEnter = { key: "Enter", preventDefault: vi.fn(), stopPropagation: vi.fn() };
+    skipBtn.props["on:keydown"](skipEnter);
+    expect(skipEnter.preventDefault).toHaveBeenCalled();
+    const skipOther = { key: "a", preventDefault: vi.fn(), stopPropagation: vi.fn() };
+    skipBtn.props["on:keydown"](skipOther);
+    expect(skipOther.preventDefault).not.toHaveBeenCalled();
+
+    m2.dispose();
   });
 });

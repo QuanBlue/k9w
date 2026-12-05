@@ -18,7 +18,7 @@ interface Opened {
   closed: boolean;
 }
 
-function setup(opts: { containers?: (pod: string) => string[]; cap?: number; query?: AggregateOpts["query"]; onePod?: string; init?: string[] } = {}) {
+function setup(opts: { containers?: (pod: string) => string[]; cap?: number; query?: AggregateOpts["query"]; getPod?: AggregateOpts["getPod"]; onePod?: string; init?: string[] } = {}) {
   const opened: Opened[] = [];
   const subs: { gvr: string; ns: string; sel?: string; onFrame: (f: TableFrame) => void; off: boolean }[] = [];
   const got: string[] = [];
@@ -45,10 +45,12 @@ function setup(opts: { containers?: (pod: string) => string[]; cap?: number; que
     kind: "deployment",
     fileName: "deployment-web",
     query: opts.query ?? (async () => ({ ns: "d", labelSelector: "app=web", label: "app=web" })),
-    getPod: async (_, name) => {
-      got.push(name);
-      return { spec: { initContainers: (opts.init ?? []).map((n) => ({ name: n })), containers: (opts.containers?.(name) ?? ["app"]).map((n) => ({ name: n })) } } as PodLike;
-    },
+    getPod:
+      opts.getPod ??
+      (async (_, name) => {
+        got.push(name);
+        return { spec: { initContainers: (opts.init ?? []).map((n) => ({ name: n })), containers: (opts.containers?.(name) ?? ["app"]).map((n) => ({ name: n })) } } as PodLike;
+      }),
     cap: opts.cap ?? 1000,
     onePod: opts.onePod,
     now: () => Date.now(),
@@ -252,6 +254,49 @@ describe("aggregated logs", () => {
     t.agg.dispose();
     expect(t.live()).toHaveLength(0);
     expect(t.subs[0]!.off).toBe(true);
+    // Frames after dispose are ignored
+    t.table({ t: "diff", add: [row("b")] });
+    t.send(t.opened[0]!, { t: "log", lines: ["late"] });
+  });
+
+  it("retries failed pod reads and handles query rejection, stale frames, rate_limited watch, and watch errors", async () => {
+    let failRead = 0;
+    const t = setup({
+      getPod: async (_ns, name) => {
+        failRead++;
+        if (failRead === 1) throw new Error("transient");
+        if (failRead === 2) throw "string-err";
+        return { spec: { containers: [{ name: "app" }] } };
+      },
+    });
+    await t.start([row("a")]);
+    expect(t.agg.info().problem).toContain("cannot read pod a: transient");
+    await vi.advanceTimersByTimeAsync(1000);
+    await t.settle();
+    expect(t.agg.info().problem).toContain("cannot read pod a: string-err");
+    await vi.advanceTimersByTimeAsync(2000);
+    await t.settle();
+    expect(t.live()).toHaveLength(1);
+
+    // Stale frame and unknown del are ignored
+    t.table({ t: "stale", code: 503, message: "lag" });
+    t.table({ t: "diff", del: ["missing-uid"] });
+    // Rate-limited watch retries after 2s; hard watch error sets problem
+    t.table({ t: "err", code: 429, reason: "rate_limited", message: "slow down" });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(t.subs).toHaveLength(2);
+    t.table({ t: "err", code: 0, message: "broken" });
+    expect(t.agg.info().problem).toBe("cannot watch the pods: broken");
+
+    // Query rejection resets asked and reports problem
+    const qErr = setup({ query: async () => Promise.reject(new Error("boom")) });
+    qErr.agg.start(TAIL, qErr.sink);
+    await qErr.settle();
+    expect(qErr.agg.info().problem).toContain("cannot read");
+    const qStr = setup({ query: async () => Promise.reject("raw") });
+    qStr.agg.start(TAIL, qStr.sink);
+    await qStr.settle();
+    expect(qStr.agg.info().problem).toContain("raw");
   });
 });
 

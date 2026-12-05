@@ -42,15 +42,19 @@ describe("LogBuffer", () => {
   it("filters incrementally, with ! inversion, and keeps marker lines", () => {
     const b = new LogBuffer(100);
     b.push(["INFO a", "ERROR b", "INFO c"]);
+    expect(b.filterText).toBe("");
     b.setFilter("error");
+    expect(b.filterText).toBe("error");
     expect(texts(b)).toEqual(["ERROR b"]);
     b.push(["error d", "INFO e"]);
     expect(texts(b)).toEqual(["ERROR b", "error d"]);
     b.mark("── stream ended ──");
     expect(texts(b)).toEqual(["ERROR b", "error d", "── stream ended ──"]);
     b.setFilter("!info");
+    expect(b.filterText).toBe("!info");
     expect(texts(b)).toEqual(["ERROR b", "error d", "── stream ended ──"]);
     b.setFilter("");
+    expect(b.filterText).toBe("");
     expect(b.length).toBe(6);
   });
 

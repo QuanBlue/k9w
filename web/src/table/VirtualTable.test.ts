@@ -1,0 +1,276 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createRoot } from "solid-js";
+import type { Node as BaseNode } from "../test/renderer";
+
+interface DomNode extends BaseNode {
+  clientWidth: number;
+  clientHeight: number;
+  scrollWidth: number;
+  scrollLeft: number;
+  scrollTop: number;
+  offsetWidth: number;
+  style: { setProperty: ReturnType<typeof vi.fn>; props: Record<string, string> };
+  listeners: Map<string, Set<(e: unknown) => void>>;
+  addEventListener: (type: string, fn: (e: unknown) => void) => void;
+  removeEventListener: (type: string, fn: (e: unknown) => void) => void;
+  getBoundingClientRect: () => { width: number; height: number };
+  querySelectorAll: (sel: string) => DomNode[];
+}
+
+const domState = vi.hoisted(() => ({
+  clientWidth: 1000,
+  clientHeight: 380,
+  scrollWidth: 1200,
+  scrollLeft: 50,
+  probeWidth: 400, // 400 / 50 = 8px per char
+  actWidths: [] as number[],
+  roCallbacks: [] as (() => void)[],
+  roDisconnect: vi.fn(),
+}));
+
+vi.mock("../test/renderer", async (orig) => {
+  const mod = await orig<typeof import("../test/renderer")>();
+  const enhance = (n: BaseNode): DomNode => {
+    const propsMap: Record<string, string> = {};
+    const listeners = new Map<string, Set<(e: unknown) => void>>();
+    const dn = n as DomNode;
+    Object.defineProperties(dn, {
+      clientWidth: { get: () => domState.clientWidth, configurable: true },
+      clientHeight: { get: () => domState.clientHeight, configurable: true },
+      scrollWidth: { get: () => domState.scrollWidth, configurable: true },
+      scrollLeft: { get: () => domState.scrollLeft, configurable: true },
+    });
+    dn.scrollTop = 0;
+    dn.offsetWidth = 0;
+    dn.style = {
+      props: propsMap,
+      setProperty: vi.fn((k: string, v: string) => {
+        propsMap[k] = v;
+      }),
+    };
+    dn.listeners = listeners;
+    dn.addEventListener = (type, fn) => {
+      let s = listeners.get(type);
+      if (!s) listeners.set(type, (s = new Set()));
+      s.add(fn);
+    };
+    dn.removeEventListener = (type, fn) => listeners.get(type)?.delete(fn);
+    dn.getBoundingClientRect = () => ({ width: domState.probeWidth, height: 18 });
+    dn.querySelectorAll = () =>
+      domState.actWidths.map((w) => ({ offsetWidth: w }) as unknown as DomNode);
+    return dn;
+  };
+  return {
+    ...mod,
+    createElement: (tag: string) => enhance(mod.createElement(tag)),
+  };
+});
+
+import { createComponent, createNode, findAll, render, textOf } from "../test/renderer";
+import { createTableModel, ROW_H } from "./model";
+import { VirtualTable } from "./VirtualTable";
+
+const allNodes = (n: BaseNode, pred: (x: BaseNode) => boolean): BaseNode[] => [
+  ...(pred(n) ? [n] : []),
+  ...n.kids.flatMap((k) => allNodes(k, pred)),
+];
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  domState.clientWidth = 1000;
+  domState.clientHeight = 380;
+  domState.scrollWidth = 1200;
+  domState.scrollLeft = 50;
+  domState.probeWidth = 400;
+  domState.actWidths = [];
+  domState.roCallbacks = [];
+  domState.roDisconnect = vi.fn();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(cb: () => void) {
+        domState.roCallbacks.push(cb);
+      }
+      observe() {}
+      disconnect() {
+        domState.roDisconnect();
+      }
+    },
+  );
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+function feedSample(m: ReturnType<typeof createTableModel>) {
+  m.apply({
+    id: "1",
+    t: "cols",
+    cols: [
+      { name: "NAME", priority: 0 },
+      { name: "READY", priority: 0 },
+      { name: "STATUS", priority: 0 },
+      { name: "RESTARTS", priority: 0 },
+      { name: "AGE", priority: 0 },
+    ],
+  });
+  m.apply({
+    id: "1",
+    t: "rows",
+    rows: [
+      { uid: "u1", ns: "default", name: "alpha-long-pod-name", cells: ["alpha-long-pod-name", "1/1", "Running", 0, "5m"] },
+      { uid: "u2", ns: "default", name: "beta-pod", cells: ["beta-pod", "0/1", "CrashLoopBackOff", 4, "10s"] },
+    ],
+  });
+}
+
+describe("VirtualTable", () => {
+  it("renders headers, rows, live AGE ticking, sorting, selection, marking, activation, wheel, and scroll", async () => {
+    let m!: ReturnType<typeof createTableModel>;
+    const onActivate = vi.fn();
+    const cellClass = vi.fn((col: string) => (col === "STATUS" ? "custom-st" : undefined));
+    const root = createNode("root");
+
+    const dispose = createRoot((d) => {
+      m = createTableModel();
+      feedSample(m);
+      const rDispose = render(
+        () =>
+          createComponent(VirtualTable as any, {
+            model: m,
+            id: "pods",
+            label: "Pods",
+            markable: true,
+            onActivate,
+            cellClass,
+          }) as any,
+        root,
+      );
+      return () => {
+        rDispose();
+        m.dispose();
+        d();
+      };
+    });
+
+    const grid = allNodes(root, (n) => n.props.role === "grid")[0] as DomNode;
+    expect(grid.props["aria-label"]).toBe("Pods");
+    expect(grid.props["aria-multiselectable"]).toBe(true);
+    expect(grid.style.props["--vis-right"]).toBe("150px");
+
+    // Headers: click sorts ascending then descending
+    const headers = allNodes(root, (n) => n.props.role === "columnheader");
+    expect(headers.map(textOf)).toEqual(["NAME", "READY", "STATUS", "RESTARTS", "AGE"]);
+    headers[0]!.props.onClick();
+    expect(headers[0]!.props["aria-sort"]).toBe("ascending");
+    expect(textOf(headers[0]!)).toBe("NAME↑");
+    headers[0]!.props.onClick();
+    expect(headers[0]!.props["aria-sort"]).toBe("descending");
+    expect(textOf(headers[0]!)).toBe("NAME↓");
+
+    // Live AGE ticks once a second
+    vi.advanceTimersByTime(2000);
+    const rows = () => [...new Set(allNodes(root, (n) => n.props.role === "row" && n.props["data-key"] !== undefined))];
+    const rowByKey = (k: string) => rows().find((r) => r.props["data-key"] === k)!;
+    expect(rows()).toHaveLength(2);
+    expect(textOf(rowByKey("u2"))).toContain("12s");
+
+    // Row mouseDown prevents default on shift/ctrl/meta when markable
+    const prevent = vi.fn();
+    rowByKey("u1").props.onMouseDown({ shiftKey: true, ctrlKey: false, metaKey: false, preventDefault: prevent });
+    expect(prevent).toHaveBeenCalledTimes(1);
+
+    // Click selects, ctrl+click toggles mark, shift+click marks range, dblclick activates
+    rowByKey("u1").props.onClick({ shiftKey: false, ctrlKey: true, metaKey: false });
+    expect(m.isMarked("u1")).toBe(true);
+    expect(rowByKey("u1").props["data-marked"]).toBe("");
+    expect(rowByKey("u1").props["aria-description"]).toBe("marked");
+
+    rowByKey("u2").props.onClick({ shiftKey: true, ctrlKey: false, metaKey: false });
+    expect(m.isMarked("u2")).toBe(true);
+
+    rowByKey("u2").props.onDblClick();
+    expect(onActivate).toHaveBeenCalledWith("u2");
+
+    // Fuzzy filter marks matching characters in NAME
+    m.setFilter("-f al");
+    expect(findAll(root, "mark").length).toBeGreaterThan(0);
+    m.setFilter("");
+
+    // Wheel moves selection; modified or zero wheel events are ignored
+    const wheelListeners = [...(grid.listeners.get("wheel") ?? [])];
+    expect(wheelListeners).toHaveLength(1);
+    const wheel = wheelListeners[0]!;
+    const p1 = vi.fn();
+    wheel({ shiftKey: true, ctrlKey: false, metaKey: false, deltaY: 100, deltaMode: 0, timeStamp: 10, preventDefault: p1 });
+    expect(p1).not.toHaveBeenCalled();
+
+    m.select(0);
+    const p2 = vi.fn();
+    wheel({ shiftKey: false, ctrlKey: false, metaKey: false, deltaY: 100, deltaMode: 0, timeStamp: 20, preventDefault: p2 });
+    expect(p2).toHaveBeenCalledTimes(1);
+    expect(m.selectedIndex()).toBe(1);
+
+    // Highlight class via diff update
+    m.apply({ id: "1", t: "diff", upd: [{ uid: "u1", ns: "default", name: "alpha-long-pod-name", cells: ["alpha-long-pod-name", "1/1", "Running", 1, "5m"] }] });
+    expect(rowByKey("u1").props.class).toContain("hl-mod");
+
+    // onScrollRequest updates scrollTop and re-measures
+    m.onScrollRequest?.(ROW_H * 2);
+    expect(grid.scrollTop).toBe(ROW_H * 2);
+
+    // Narrow viewport switches to narrowCols
+    domState.clientWidth = 300;
+    domState.roCallbacks.forEach((cb) => cb());
+    expect(allNodes(root, (n) => n.props.role === "columnheader").length).toBeLessThanOrEqual(5);
+
+    dispose();
+    expect(domState.roDisconnect).toHaveBeenCalled();
+    expect(m.onScrollRequest).toBeUndefined();
+  });
+
+  it("supports rowActions width measurement, non-markable clicks, and empty state", async () => {
+    let m!: ReturnType<typeof createTableModel>;
+    const root = createNode("root");
+    domState.actWidths = [120];
+
+    const dispose = createRoot((d) => {
+      m = createTableModel();
+      m.apply({ id: "1", t: "cols", cols: [{ name: "NAME", priority: 0 }] });
+      m.apply({ id: "1", t: "rows", rows: [] });
+      const rDispose = render(
+        () =>
+          createComponent(VirtualTable as any, {
+            model: m,
+            id: "adm",
+            label: "Admin",
+            empty: "Nothing here",
+            rowActions: (k: string) => `act-${k}`,
+          }) as any,
+        root,
+      );
+      return () => {
+        rDispose();
+        m.dispose();
+        d();
+      };
+    });
+
+    expect(textOf(root)).toContain("Nothing here");
+
+    // Add a row with long name (>12 chars) to exercise title tooltip and rowActions
+    m.apply({ id: "1", t: "rows", rows: [{ uid: "a1", ns: "", name: "very-long-account-name", cells: ["very-long-account-name"] }] });
+    await Promise.resolve();
+
+    const row = allNodes(root, (n) => n.props.role === "row" && n.props["data-key"] === "a1")[0]!;
+    row.props.onClick({ shiftKey: false, ctrlKey: true, metaKey: false });
+    expect(m.isMarked("a1")).toBe(false);
+    expect(textOf(row)).toContain("act-a1");
+    const cell = allNodes(row, (n) => n.props.role === "gridcell")[0]!;
+    expect(cell.props.title).toBe("very-long-account-name");
+
+    dispose();
+  });
+});

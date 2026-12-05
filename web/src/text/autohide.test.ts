@@ -25,10 +25,12 @@ describe("hideWhenIdle", () => {
     expect(hide).toHaveBeenCalledTimes(1);
   });
 
-  it("hides at once when the tab is hidden", () => {
+  it("hides at once when the tab is hidden, but ignores visible visibilitychange", () => {
     const doc = fakeDoc();
     const hide = vi.fn();
     hideWhenIdle(hide, doc, 1000);
+    doc.dispatchEvent(new Event("visibilitychange"));
+    expect(hide).not.toHaveBeenCalled();
     doc.visibilityState = "hidden";
     doc.dispatchEvent(new Event("visibilitychange"));
     expect(hide).toHaveBeenCalledTimes(1);

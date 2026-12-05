@@ -610,7 +610,9 @@ test("user guide by role: a viewer, an editor and a super-admin see different co
       await expect(pg.locator(".auth-title")).toHaveText("Two-factor verification");
       await pg.fill("#totp-code", await nextTotp(u.secret));
     }
-    await loaded(pg);
+    // Signed in: the list need not load (the access-table test may have left the viewer no namespace).
+    await expect(pg.locator(".auth-title")).toHaveCount(0);
+    await expect(title(pg)).toBeVisible();
     await command(pg, "guide");
     const guide = pg.locator(".dialog-guide");
     await expect(guide).toBeVisible();

@@ -330,8 +330,9 @@ func TestAccessRecheckExecVerbAndNoAnswer(t *testing.T) {
 	}
 	as.mu.Lock()
 	defer as.mu.Unlock()
-	// Two questions (create or get) per check.
-	if asked := len(as.asked) - n; asked < 2*maxUnverified {
+	// Two questions (create or get) per check. A check already running when
+	// the cluster broke asked its first question before n was read.
+	if asked := len(as.asked) - n; asked < 2*maxUnverified-1 {
 		t.Fatalf("closed after %d questions", asked)
 	}
 }

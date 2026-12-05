@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, type AdminCluster, type AdminGroup, type AdminUser, type SignInStatus } from "../api";
+import { ApiError, CLUSTER_ADMIN_ONLY, type AdminCluster, type AdminGroup, type AdminUser, type SignInStatus } from "../api";
 import { CLOSED, OPEN } from "../groups";
 import type { Binding } from "../keys";
 import { createComponent, createNode, findAll, render, textOf } from "../test/renderer";
 import { EnvCtx, type Env, type ViewHandle } from "./env";
-import { passkeyHostLine, signInLine, UsersView } from "./UsersView";
+import { passkeyHostLine, signInLine, userRows, userStatus, UsersView } from "./UsersView";
+import { BUILTIN_GROUPS } from "../roles";
 
 const h = vi.hoisted(() => ({
   listUsers: vi.fn(),
@@ -694,5 +695,169 @@ describe("UsersView", () => {
     tst2.dispose();
     rejStale(new Error("late"));
     await vi.advanceTimersByTimeAsync(10);
+  });
+});
+
+describe("UsersView: the rest of the rows, lines and modal", () => {
+  const act = (t: ReturnType<typeof setup>, action: string) => t.view().act({ action } as Binding, {} as KeyboardEvent);
+
+  it("formats the STATUS cell of a waiting account and every wording of the sign-in line", () => {
+    expect(userRows([uAlice], new Set(["alice"]))[0]!.cells[4]).toBe(`${userStatus(uAlice)}, sign-in wait`);
+    expect(userRows([uAlice])[0]!.cells[4]).not.toContain("sign-in wait");
+    const now = Date.parse("2026-12-05T10:00:00Z");
+    const line = signInLine(
+      {
+        delayed: [
+          { username: "a", addresses: 2, devices: 1, overCap: true, capUntil: "2026-12-05T10:00:30Z", failures: 9 },
+          { username: "b", addresses: 0, devices: 0, overCap: true, failures: 9 },
+          { username: "c", addresses: 0, devices: 0, overCap: false, failures: 1 },
+        ],
+        unknownNames: 2,
+        cap: 30,
+        capPer: "1h0m0s",
+      },
+      now,
+    );
+    expect(line).toContain("a (2 addresses, 1 known device, over 30 failures per hour: new devices wait ");
+    expect(line).toContain("b (over 30 failures per hour: new devices wait )");
+    expect(line).toContain("c ()");
+    expect(line).toContain("2 names that are not accounts");
+    expect(signInLine({ delayed: [], unknownNames: 0, cap: 30, capPer: "1h0m0s" })).toBe("");
+    // An older server sends no stranded list.
+    expect(passkeyHostLine({ delayed: [], unknownNames: 0, cap: 30, capPer: "1h0m0s", passkeys: { here: 0, hereAccounts: 0, hereOnly: [], orphaned: 1, rpId: "x" } as any })).toBe(
+      "1 passkey made for another host name cannot be used at x.",
+    );
+  });
+
+  it("draws the edit modal's head for every kind of account, and closes it when the account goes", async () => {
+    const uNone: AdminUser = { username: "nogroup", groups: [], totp: false, passkeys: 0, recoveryCodes: 0, disabled: true };
+    h.listUsers.mockResolvedValue({ users: [uSelf, uAlice, uNone], groups: ["k9w:viewer", "team:dev"] });
+    h.listGroups.mockRejectedValue(new Error("no groups"));
+    h.signInStatus.mockResolvedValue({ delayed: [{ username: "nogroup", addresses: 1, devices: 0, overCap: false, failures: 1 }], unknownNames: 0, cap: 30, capPer: "1h0m0s" });
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.frameProps.label).toBe("User accounts");
+    // The flat list: roles of the account's first group; its own account cannot be edited.
+    h.frameProps.m.selectKeyWhere((r: any) => r.uid === "alice");
+    act(t, "roleInfo");
+    expect(h.roleInfoDlgProps.group).toBe("k9w:viewer");
+    expect(h.roleInfoDlgProps.details).toEqual([]); // the groups could not be read
+    h.roleInfoDlgProps.onClose();
+    h.frameProps.m.selectKeyWhere((r: any) => r.uid === "admin");
+    act(t, "userGroups");
+    expect(t.flash).toHaveBeenLastCalledWith(expect.stringContaining("not on your own account"), "warn");
+    expect(h.userDlgProps).toBeNull();
+    // Enter on its own account: no groups dialog either.
+    t.flash.mockClear();
+    act(t, "select");
+    expect(t.flash).toHaveBeenLastCalledWith(expect.stringContaining("not on your own account"), "warn");
+    expect(h.userDlgProps).toBeNull();
+
+    const ra = createNode("ra");
+    const d = render(() => h.frameProps.rowActions("nogroup"), ra);
+    h.rowActionsProps.items[0].onClick();
+    expect(h.editModalProps.items.find((i: any) => i.key === "s").label).toBe("enable");
+    expect(h.editModalProps.items.find((i: any) => i.key === "e").title).toBe("Edit groups (e)");
+    const head = textOf(t.root);
+    expect(head).toContain("—");
+    expect(head).toContain("not set up");
+    expect(head).toContain(", sign-in wait");
+    d();
+    // nogroup is deleted elsewhere: the modal closes on the next read.
+    h.listUsers.mockResolvedValue({ users: [uSelf, uAlice], groups: ["k9w:viewer", "team:dev"] });
+    await vi.advanceTimersByTimeAsync(5_010); // the next read
+    expect(textOf(t.root)).not.toContain("not set up");
+    t.dispose();
+  });
+
+  it("role info falls back to the first group, then to the built-in ones; group titles and members of a locked group", async () => {
+    h.listUsers.mockResolvedValue({ users: [], groups: [] });
+    h.listGroups.mockResolvedValue({ groups: [] });
+    const t0 = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.frameProps.label).toBe("Groups and their users");
+    act(t0, "roleInfo");
+    expect(h.roleInfoDlgProps.group).toBe(BUILTIN_GROUPS[0]);
+    expect(h.roleInfoDlgProps.groups).toEqual(BUILTIN_GROUPS);
+    h.roleInfoDlgProps.onClose();
+    // An empty tree: nothing under the cursor.
+    act(t0, "groupMembers");
+    expect(t0.flash).toHaveBeenLastCalledWith("add members: select a group or one of its users", "warn");
+    t0.dispose();
+
+    h.listUsers.mockResolvedValue({ users: [], groups: ["team:dev"] });
+    const t1 = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    act(t1, "roleInfo");
+    expect(h.roleInfoDlgProps.group).toBe("team:dev");
+    h.roleInfoDlgProps.onClose();
+    t1.dispose();
+
+    const gTwo: AdminGroup = { name: "team:two", builtin: false, members: ["alice", "bob"], bindings: [] };
+    h.listUsers.mockResolvedValue({ users: [uAlice, uBob], groups: ["team:two", "team:empty", "team:locked"], lockedGroups: ["team:locked"] });
+    h.listGroups.mockResolvedValue({ groups: [gTwo, gEmpty, gLocked] });
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    const ra = createNode("ra");
+    const titles = (uid: string) => {
+      const d = render(() => h.frameProps.rowActions(uid), ra);
+      const out = h.rowActionsProps.items.map((i: any) => i.title);
+      d();
+      return out;
+    };
+    expect(titles("g:team:locked")).toEqual(["What this group can do (i)", CLUSTER_ADMIN_ONLY, CLUSTER_ADMIN_ONLY]);
+    expect(titles("g:team:empty")[2]).toBe("Delete the group (D)");
+    expect(titles("g:team:two")[2]).toBe("team:two still has members: remove them first");
+    // The group buttons run the keys of the group row.
+    const dg = render(() => h.frameProps.rowActions("g:team:two"), ra);
+    h.rowActionsProps.items[1].onClick();
+    expect(h.membersDlgProps.group).toBe("team:two");
+    h.membersDlgProps.onCancel();
+    h.rowActionsProps.items[2].onClick();
+    expect(t.flash).toHaveBeenLastCalledWith(expect.stringContaining("still has 2 members"), "warn");
+    dg();
+    // The last member of a group is drawn as the last branch.
+    expect(h.frameProps.cellClass("NAME", "bob", "u:team:two/bob")).toBe("tree-user last");
+    h.frameProps.m.selectKeyWhere((r: any) => r.uid === "g:team:two");
+    act(t, "groupDelete");
+    expect(t.flash).toHaveBeenLastCalledWith(expect.stringContaining("still has 2 members (alice, bob)"), "warn");
+    // The members dialog of a group that becomes locked while it is open: no new account from it.
+    act(t, "groupMembers");
+    expect(h.membersDlgProps.newUserOff).toBe("");
+    h.listUsers.mockResolvedValue({ users: [uAlice, uBob], groups: ["team:two", "team:empty", "team:locked"], lockedGroups: ["team:locked", "team:two"] });
+    await vi.advanceTimersByTimeAsync(5_010); // the next read
+    expect(h.membersDlgProps.newUserOff).toBe(CLUSTER_ADMIN_ONLY);
+    t.dispose();
+  });
+
+  it("reset password with no link, a scoped admin's edit modal, and add for a non-admin", async () => {
+    h.listUsers.mockResolvedValue({ users: [uAlice], groups: ["k9w:viewer"] });
+    h.listGroups.mockResolvedValue({ groups: [gViewer] });
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    h.frameProps.m.selectKeyWhere((r: any) => r.uid === "u:k9w:viewer/alice");
+    act(t, "userPassword");
+    h.userOp.mockResolvedValueOnce({});
+    h.confirmDlgProps.onConfirm();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.userOp).toHaveBeenCalledWith("alice", "reset-password");
+    expect(h.enrollDlgProps).toBeNull();
+    t.dispose();
+
+    h.listUsers.mockResolvedValue({ users: [uAlice], groups: [] });
+    const ts = setup({ groups: ["k9w:viewer"], adminClusters: ["prod"] });
+    await vi.advanceTimersByTimeAsync(10);
+    const ra = createNode("ra");
+    const d = render(() => h.frameProps.rowActions("alice"), ra);
+    h.rowActionsProps.items[0].onClick();
+    expect(h.editModalProps.items[0]).toMatchObject({ label: "edit groups", title: "Groups are for members of k9w:super-admin", disabled: true });
+    d();
+    ts.dispose();
+
+    // The view's act for a viewer (the users keys are not bound for them): the scoped dialog, with no clusters.
+    const tv = setup({ groups: ["k9w:viewer"] });
+    act(tv, "userAdd");
+    expect(h.scopedDlgProps.clusters).toEqual([]);
+    tv.dispose();
   });
 });

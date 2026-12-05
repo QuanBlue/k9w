@@ -82,3 +82,22 @@ describe("export", () => {
     expect(toMarkdown([{ kind: "user", text: "a‮b" }], { date: new Date() })).toContain("‹U+202E›");
   });
 });
+
+describe("toMarkdown remaining item kinds", () => {
+  it("renders note/notice items, running tool, and skips empty tool/question/proposal", () => {
+    const md = toMarkdown(
+      [
+        { kind: "note", text: "Stopped." },
+        { kind: "notice", text: "Rate limited" },
+        { kind: "tool", tool: { call: "1", name: "get_pod", target: "pod/a", state: "start" } },
+        { kind: "tool" },
+        { kind: "question" },
+        { kind: "proposal" },
+      ] as any,
+      { date: new Date("2026-12-05T00:00:00Z") },
+    );
+    expect(md).toContain("_Stopped._");
+    expect(md).toContain("_Rate limited_");
+    expect(md).toContain("- read: pod/a (running)");
+  });
+});

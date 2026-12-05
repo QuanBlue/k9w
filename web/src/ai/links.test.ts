@@ -58,3 +58,11 @@ describe("jumps from cards", () => {
     expect(cardRoute(card({ gvr: "junk" }), reg)).toBeNull();
   });
 });
+
+describe("links edge cases", () => {
+  it("returns null for yaml/describe without object name and helm_rollback without release info", () => {
+    const emptyReg = { list: [], resolve: () => undefined, byGroupResource: () => undefined } as any;
+    expect(toolLink("yaml pod", emptyReg)).toBeNull();
+    expect(cardRoute({ kind: "helm_rollback", gvr: "", namespace: "default", name: "rel" }, emptyReg)).toBeNull();
+  });
+});

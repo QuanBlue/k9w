@@ -263,3 +263,18 @@ describe("revision", () => {
     expect(s.rev).toBe("");
   });
 });
+
+describe("state remaining edge cases", () => {
+  it("covers defaultNote default, pendingProposalIndex/pendingQuestion empty cases, and unknown event", async () => {
+    const { defaultNote, pendingProposalIndex, pendingQuestion } = await import("./state");
+    expect(defaultNote("answer")).toBe("");
+
+    const base = emptyConv();
+    expect(pendingProposalIndex({ ...base, waiting: "proposal", items: [{ kind: "text", text: "x" }] })).toBe(-1);
+    expect(pendingQuestion({ ...base, waiting: "question", items: [{ kind: "answer", text: "yes" }] })).toBeNull();
+    expect(pendingQuestion({ ...base, waiting: "question", items: [{ kind: "text", text: "x" }] })).toBeNull();
+
+    const same = reduce(base, { type: "event", ev: { ev: "unknown_ev" } as any });
+    expect(same).toBe(base);
+  });
+});

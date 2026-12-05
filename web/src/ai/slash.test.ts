@@ -111,3 +111,9 @@ describe("arguments", () => {
     expect([...cleanGoal("x".repeat(MAX_GOAL + 20))]).toHaveLength(MAX_GOAL);
   });
 });
+
+describe("slash argSuggestions fallback", () => {
+  it("returns empty suggestions for commands without argument completions", () => {
+    expect(suggest("/help extra", { models: [], namespaces: [] })).toEqual([]);
+  });
+});

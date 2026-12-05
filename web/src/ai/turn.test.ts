@@ -108,3 +108,11 @@ describe("the detail line under a tool", () => {
     expect(toolBrief(tool("ok"))).toBe("get_logs web-0/app → ok");
   });
 });
+
+describe("formatMsShort >= 10s", () => {
+  it("delegates 10s and above to formatElapsed", async () => {
+    const { formatMsShort } = await import("./turn");
+    expect(formatMsShort(12_000)).toBe("12s");
+    expect(formatMsShort(65_000)).toBe("1m 05s");
+  });
+});

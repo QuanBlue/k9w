@@ -35,3 +35,15 @@ describe("ctx meter", () => {
     expect(usageLabel({ in: 0, out: 0 })).toBe("");
   });
 });
+
+describe("ctxWarn and ctxTitle", () => {
+  it("flags warning above CTX_WARN and formats tooltip title", async () => {
+    const { ctxWarn, ctxTitle, usageTitle } = await import("./context");
+    expect(ctxWarn(null)).toBe(false);
+    expect(ctxWarn({ used: 75, max: 100 })).toBe(false);
+    expect(ctxWarn({ used: 76, max: 100 })).toBe(true);
+    expect(ctxTitle(null)).toBe("");
+    expect(ctxTitle({ used: 1000, max: 10000 })).toContain("1,000 of 10,000");
+    expect(usageTitle).toContain("Tokens billed");
+  });
+});

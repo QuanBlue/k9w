@@ -163,3 +163,21 @@ describe("answer renderer", () => {
     });
   });
 });
+
+describe("render remaining edge cases", () => {
+  it("handles escaped delimiters in bold, unclosed backticks in table cells, partial table delimiters, and tight list termination", () => {
+    expect(inline("**bold \\* still bold**")).toEqual([{ t: "b", s: "bold \\* still bold" }]);
+
+    const tbl = parseBlocks("| A | B |\n| - | - |\n| `unclosed | ok |");
+    expect(tbl[0]).toMatchObject({ t: "table" });
+
+    const streaming = parseBlocks("| A | B |\n| -");
+    expect(streaming[0]).toMatchObject({ t: "table", partial: true });
+
+    const listThenPara = parseBlocks("- item\nnot indented");
+    expect(listThenPara).toEqual([
+      { t: "ul", items: [[{ t: "text", s: "item" }]] },
+      { t: "p", inl: [{ t: "text", s: "not indented" }] },
+    ]);
+  });
+});

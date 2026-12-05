@@ -236,7 +236,7 @@ describe("logs of all containers", () => {
 
   it("covers takeUnknownPath, /c/default, and popTo/back edge cases", () => {
     expect(parseRoute("/c/default")).toBeNull();
-    const h = { state: null as unknown, pushState(s: unknown) { this.state = s; }, replaceState(s: unknown) { this.state = s; }, back() {} };
+    const h = { state: null as unknown, pushState(s: unknown) { this.state = s; }, replaceState(s: unknown) { this.state = s; }, back() {}, go() {} };
     const r = createRouter(h, "/not-a-valid-route", "");
     expect(r.takeUnknownPath()).toBe("/not-a-valid-route");
     expect(r.takeUnknownPath()).toBeUndefined();
@@ -260,8 +260,9 @@ describe("logs of all containers", () => {
     expect(r.back()).toBe(true);
     expect(r.route()).toEqual(DEFAULT_ROUTE);
 
-    // parseRoute rejects container name > 63 chars
+    // parseRoute rejects container name > 63 chars and ignores empty ?c=
     expect(parseRoute("/ns/default/pods/p1/logs", `?c=${"a".repeat(64)}`)).toBeNull();
+    expect(parseRoute("/ns/default/pods/p1/logs", "?c=")!.container).toBeUndefined();
 
     // setGuard: disposing an overwritten guard does not clear the newer guard;
     // sync with guard allows same route and allows when guard returns true

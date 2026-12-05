@@ -5,6 +5,7 @@
 import type { ApiResource } from "./api";
 
 export interface ResourceInfo extends ApiResource {
+  shortNames: string[];
   /** URL segment: plural for core and unambiguous resources, "resource.group" otherwise. */
   urlName: string;
   /** Wire gvr; the core group segment is omitted (docs/api.md A.2). */

@@ -189,5 +189,10 @@ describe("render remaining edge cases", () => {
     expect(parseBlocks("| A | B |\n|---")[0]).toMatchObject({ t: "table", partial: true, rows: [] });
     expect(parseBlocks("| A | B |\n| :")[0]).toMatchObject({ t: "table", partial: true, rows: [] });
     expect(parseBlocks("- [ ]\n\n")).toEqual([{ t: "ul", items: [[]], checks: [false] }]);
+    // unclosed backtick inside emphasis + nesting depth limit (>= 4)
+    expect(inline("*a `unclosed*")).toEqual([{ t: "i", c: [{ t: "text", s: "a `unclosed" }] }]);
+    expect(inline("**~~*<u>__deep__</u>*~~**")).toEqual([
+      { t: "strong", c: [{ t: "del", c: [{ t: "i", c: [{ t: "u", c: [{ t: "text", s: "__deep__" }] }] }] }] },
+    ]);
   });
 });

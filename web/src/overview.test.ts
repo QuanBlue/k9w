@@ -79,7 +79,7 @@ describe("where a row leads", () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ nodes: [], work: [], changes: [], notes: [] }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
     const rep = await getOverview();
-    expect(rep.nodes).toEqual([]);
+    expect(rep.notes).toEqual([]);
     expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/api/overview"), expect.objectContaining({ headers: expect.objectContaining({ "X-K9w-Background": "1" }) }));
     vi.unstubAllGlobals();
 

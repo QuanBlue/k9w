@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { firstUsable, keyNote, pickUsable, UNAVAILABLE, usable } from "./models";
 import type { ModelInfo } from "./wire";
 
-const m = (ref: string, extra: Partial<ModelInfo> = {}): ModelInfo => ({ ref, label: ref, ...extra });
+const m = (ref: string, extra: Partial<ModelInfo> = {}): ModelInfo => ({ ref, label: ref, provider: "p", redact: false, ...extra });
 
 describe("ai/models", () => {
   it("usable returns false only when unavailable is truthy", () => {

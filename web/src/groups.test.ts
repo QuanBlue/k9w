@@ -10,8 +10,8 @@ describe("groups edge cases", () => {
   it("deduplicates namespaces in bindingSummary", () => {
     expect(
       bindingSummary([
-        { kind: "RoleBinding", name: "b1", role: "edit", namespace: "shop" },
-        { kind: "RoleBinding", name: "b2", role: "edit", namespace: "shop" },
+        { kind: "RoleBinding", name: "b1", role: "edit", namespace: "shop", managed: false },
+        { kind: "RoleBinding", name: "b2", role: "edit", namespace: "shop", managed: false },
       ]),
     ).toBe("edit · ns shop");
   });
@@ -19,8 +19,8 @@ describe("groups edge cases", () => {
   it("skips unknown members and marks self in buildTree", () => {
     const rows = buildTree(
       [
-        { username: "ann", groups: ["team"], self: true, totp: true, passkeys: 0, recoveryCodes: 4, locked: false, mustChangePw: false, createdAt: "", lastLoginAt: "" },
-        { username: "bob", groups: ["team"], self: false, totp: false, passkeys: 0, recoveryCodes: 0, locked: false, mustChangePw: false, createdAt: "", lastLoginAt: "" },
+        { username: "ann", groups: ["team"], self: true, totp: true, passkeys: 0, recoveryCodes: 4, locked: false, disabled: false },
+        { username: "bob", groups: ["team"], self: false, totp: false, passkeys: 0, recoveryCodes: 0, locked: false, disabled: false },
       ],
       [{ name: "team", builtin: false, members: ["ann", "bob", "ghost"], bindings: [] }],
       new Set(),
@@ -69,21 +69,25 @@ describe("groups edge cases", () => {
 
     expect(groupAccess({ bindings: [], rbacError: "forbidden" })).toBe(`${RBAC_UNKNOWN}: forbidden`);
     expect(groupAccess({ bindings: [] })).toBe(NO_BINDING);
-    expect(groupAccess({ bindings: [{ kind: "ClusterRoleBinding", role: "view", namespace: "", name: "b1" }] })).toBe("view · cluster");
-    expect(groupAccess({ bindings: [{ kind: "ClusterRoleBinding", role: "cluster-admin", namespace: "", name: "b2" }, { kind: "RoleBinding", role: "edit", namespace: "dev", name: "b3" }] })).toBe("cluster-admin; edit · ns dev");
+    expect(groupAccess({ bindings: [{ kind: "ClusterRoleBinding", role: "view", namespace: "", name: "b1", managed: false }] })).toBe("view · cluster");
+    expect(groupAccess({ bindings: [{ kind: "ClusterRoleBinding", role: "cluster-admin", namespace: "", name: "b2", managed: false }, { kind: "RoleBinding", role: "edit", namespace: "dev", name: "b3", managed: false }] })).toBe("cluster-admin; edit · ns dev");
     expect(groupStatus({ bindings: [], rbacError: "err" })).toBe("RBAC error");
     expect(groupStatus({ bindings: [] })).toBe("No binding");
-    expect(groupStatus({ bindings: [{ kind: "ClusterRoleBinding", role: "view", namespace: "", name: "b1" }] })).toBe("Bound");
+    expect(groupStatus({ bindings: [{ kind: "ClusterRoleBinding", role: "view", namespace: "", name: "b1", managed: false }] })).toBe("Bound");
 
     const tree = buildTree(
-      [{ username: "bob", groups: ["team"], self: false, totp: true, passkeys: 0, recoveryCodes: 0, locked: false, mustChangePw: false, createdAt: "", lastLoginAt: "" }],
-      [{ name: "team", builtin: false, members: ["bob"], bindings: [] }],
-      new Set(),
+      [{ username: "bob", groups: ["team"], self: false, totp: true, passkeys: 0, recoveryCodes: 0, locked: false, disabled: false }],
+      [
+        { name: "team", builtin: false, members: ["bob"], bindings: [] },
+        { name: "k9w:admin", builtin: true, members: ["bob"], bindings: [] },
+      ],
+      new Set(["k9w:admin"]),
     );
     const tr = treeRows(tree);
-    expect(tr).toHaveLength(2);
+    expect(tr).toHaveLength(3);
     expect(tr[0]!.sortText).toEqual({ 0: "team" });
     expect(tr[1]!.parent).toBe(tr[0]!.uid);
+    expect(tr[2]!.cells[0]).toContain("[built-in]");
 
     const s1 = toggled(new Set(), "g1");
     expect(s1.has("g1")).toBe(true);

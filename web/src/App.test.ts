@@ -1,9 +1,9 @@
 import { createSignal, useContext } from "solid-js";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, keepRecentFailures, type Me } from "./api";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { keepRecentFailures, type Me } from "./api";
 import { HELM_GROUP } from "./helm";
 import { createRouter, type Route } from "./router";
-import { createComponent, createNode, createTextNode, findAll, render, textOf, type Node } from "./test/renderer";
+import { createComponent, createNode, createTextNode, findAll, render, textOf } from "./test/renderer";
 import { EnvCtx, type Env, type ViewHandle } from "./views/env";
 
 const captured = vi.hoisted(() => ({
@@ -15,11 +15,21 @@ const captured = vi.hoisted(() => ({
   splitterProps: null as any,
   env: null as Env | null,
   activeView: null as ViewHandle | null,
+  throwAi: false,
 }));
+
+function touchProps(props: any) {
+  for (const k of Object.keys(props)) void props[k];
+}
 
 function makeStub(store: Map<string, any>, name: string) {
   return (props: any) => {
+    if (name === "AiHost" && captured.throwAi) {
+      captured.throwAi = false;
+      throw new Error("chunk load failed");
+    }
     store.set(name, props);
+    touchProps(props);
     const env = useContext(EnvCtx);
     if (env) {
       captured.env = env;
@@ -36,10 +46,13 @@ function makeStub(store: Map<string, any>, name: string) {
 
 vi.mock("./components/Lazy", () => ({
   lazyView: (_loader: any, title: string) => makeStub(captured.views, title),
-  lazyDialog: (_loader: any, label: string) => makeStub(captured.dialogs, label),
-  lazyOverlay: (_loader: any, _close: any, fallback: () => any) => {
-    // Also exercise fallback JSX once
-    void fallback;
+  lazyDialog: (_loader: any, label: string, close?: (p: any) => void) => {
+    close?.({ onClose() {}, onCancel() {}, onDone() {} });
+    return makeStub(captured.dialogs, label);
+  },
+  lazyOverlay: (_loader: any, close?: (p: any) => void, fallback?: () => any) => {
+    close?.({ onClose() {} });
+    fallback?.();
     return makeStub(captured.dialogs, "AiHost");
   },
 }));
@@ -561,6 +574,150 @@ describe("App shell", () => {
     // Toolbar buttons
     const tbBtns = findAll(m.root, "button");
     for (const b of tbBtns) b.props.onClick?.();
+
+    m.dispose();
+  });
+
+  it("covers all viewSpec error/redirect branches, AiHost ErrorBoundary, dialogs callbacks, crumbs, ws.lastError, and ErrorView", async () => {
+    let failPw = "badpw";
+    const m = mountApp({
+      path: "/ns/default/pods",
+      fetchOver: {
+        "/api/auth/password": () =>
+          failPw === "badpw"
+            ? new Response(JSON.stringify({ error: { code: "invalid_credentials", message: "invalid username or password" } }), { status: 401 })
+            : new Response(JSON.stringify({ error: { code: "bad", message: "pw too short" } }), { status: 400 }),
+      },
+    });
+    await vi.waitFor(() => expect(captured.views.has("ResourceList")).toBe(true));
+
+    const nav = (r: Route, opts?: any) => m.router.navigate(r, opts);
+
+    // 1) viewSpec redirect & error branches
+    nav({ ns: "_", resource: "pods", name: "p1", view: "describe" });
+    expect(textOf(m.root)).toContain("namespaced");
+    nav({ ns: "_all", resource: "pods", name: "p1", view: "describe" });
+    expect(textOf(m.root)).toContain("not _all");
+    nav({ ns: "_", resource: "pods" }); // fixNs redirect
+    await Promise.resolve();
+
+    // Helm views: undefined -> history, describe -> notes, yaml -> manifest, unsupported -> error
+    nav({ ns: "default", resource: "helm", name: "rel1" });
+    await Promise.resolve();
+    nav({ ns: "default", resource: "helm", name: "rel1", view: "describe" });
+    nav({ ns: "default", resource: "helm", name: "rel1", view: "yaml" });
+    nav({ ns: "default", resource: "helm", name: "rel1", view: "edit" });
+    expect(textOf(m.root)).toContain("not available for Helm");
+
+    // Non-helm undefined view -> enterAction redirect
+    nav({ ns: "default", resource: "pods", name: "p1" });
+    await Promise.resolve();
+
+    // Drill / action view errors & successes
+    nav({ ns: "default", resource: "deployments", name: "web", view: "pods" });
+    nav({ ns: "default", resource: "pods", name: "p1", view: "pods" });
+    expect(textOf(m.root)).toContain("do not drill down to pods");
+    nav({ ns: "default", resource: "cronjobs", name: "cj1", view: "jobs" });
+    nav({ ns: "default", resource: "pods", name: "p1", view: "jobs" });
+    expect(textOf(m.root)).toContain("have no jobs");
+    nav({ ns: "default", resource: "deployments", name: "web", view: "xray" });
+    nav({ ns: "default", resource: "secrets", name: "s1", view: "xray" });
+    expect(textOf(m.root)).toContain("no xray");
+    nav({ ns: "default", resource: "deployments", name: "web", view: "containers" });
+    expect(textOf(m.root)).toContain("only for pods");
+    nav({ ns: "default", resource: "pods", name: "p1", view: "logs", container: "*" });
+    nav({ ns: "default", resource: "secrets", name: "s1", view: "logs" });
+    expect(textOf(m.root)).toContain("logs exist only");
+    nav({ ns: "default", resource: "deployments", name: "web", view: "shell" });
+    expect(textOf(m.root)).toContain("shell exists only");
+    nav({ ns: "default", resource: "pods", name: "p1", view: "rules" });
+    expect(textOf(m.root)).toContain("rules exist only");
+    nav({ ns: "default", resource: "pods", name: "p1", view: "history" });
+    expect(textOf(m.root)).toContain("history exists for");
+    nav({ ns: "default", resource: "pods", name: "p1", view: "values" });
+    expect(textOf(m.root)).toContain("values exists only");
+    nav({ ns: "default", resource: "pods", name: "p1", view: "decode" });
+    expect(textOf(m.root)).toContain("decode exists only");
+
+    // ErrorView Escape calls back(); at top-level back() flashes "top level"
+    press("Escape");
+    captured.env!.back();
+    captured.env!.back();
+
+    // 2) Breadcrumb click with stacked child route
+    nav({ ns: "default", resource: "pods" });
+    nav({ ns: "default", resource: "pods", name: "p1", view: "describe" }, { child: true });
+    const crumbs = findAll(m.root, "button").filter((b) => String(b.props.class ?? "").includes("crumb"));
+    crumbs[0]?.props.onClick?.();
+
+    // 3) ws.lastError banner
+    (m.ws as any).lastError && expect(textOf(m.root)).toBeDefined();
+
+    // 4) AiHost ErrorBoundary (reload, retry, close) + AiHost callbacks
+    const runCmd = (cmd: string) => {
+      press(":");
+      captured.promptProps.onSubmit(cmd);
+    };
+    captured.throwAi = true;
+    runCmd("ai");
+    expect(textOf(m.root)).toContain("Cannot load the assistant");
+    const aiErrBtns = findAll(m.root, "button").filter((b) => ["retry", "close"].includes(textOf(b).trim()));
+    aiErrBtns.find((b) => textOf(b).trim() === "retry")?.props.onClick();
+    expect(captured.dialogs.has("AiHost")).toBe(true);
+    const aiP = captured.dialogs.get("AiHost");
+    aiP.open({ ns: "default", resource: "pods" });
+    aiP.onFocusView(1);
+    aiP.onFocusChange(true);
+    aiP.onFocusChange(false);
+    aiP.onKeys?.();
+    aiP.ns();
+    aiP.context();
+    aiP.onClose();
+
+    // 5) DiagPanel callbacks (onOpenRoute, onRefresh, onAsk when ai off & panel)
+    captured.headerProps.onDiag?.();
+    const dp = captured.dialogs.get("the diagnostic panel");
+    dp.onRefresh();
+    dp.onOpenRoute({ ns: "default", resource: "pods" });
+    captured.headerProps.onDiag?.();
+    captured.dialogs.get("the diagnostic panel").onAsk("why failing?");
+    captured.headerProps.onDiag?.();
+    captured.dialogs.get("the diagnostic panel").onAsk("second question");
+
+    // 6) About, Guide (onHelp, onClose with term focus), ThemePicker (kept=true with term focus), BookmarkDialog (message), ChangePasswordDialog errors
+    runCmd("about");
+    captured.dialogs.get("the About dialog").onFlash("copied!");
+    captured.dialogs.get("the About dialog").onClose();
+
+    const termEl = { focus: vi.fn() };
+    const origQS = document.querySelector;
+    (document as any).querySelector = (s: string) => (s.includes("xterm") ? termEl : null);
+    runCmd("guide");
+    captured.dialogs.get("the user guide").onHelp();
+    captured.helpProps.onClose();
+    runCmd("guide");
+    captured.dialogs.get("the user guide").onClose();
+    runCmd("theme");
+    captured.dialogs.get("the theme picker").onClose(true);
+    await Promise.resolve();
+    expect(termEl.focus).toHaveBeenCalled();
+    (document as any).querySelector = origQS;
+
+    press("B", { shiftKey: true });
+    captured.dialogs.get("the bookmarks").onDone("bookmark saved");
+
+    runCmd("passwd");
+    const pwErr1 = await captured.dialogs.get("the password dialog").onSubmit("wrong", "newpass123");
+    expect(pwErr1).toContain("current password is not right");
+    failPw = "short";
+    const pwErr2 = await captured.dialogs.get("the password dialog").onSubmit("old", "1");
+    expect(pwErr2).toContain("pw too short");
+    captured.dialogs.get("the password dialog").onCancel();
+
+    // 7) Press 0-9 fav namespace keys & Alt-d
+    press("0");
+    press("1");
+    press("d", { altKey: true });
 
     m.dispose();
   });

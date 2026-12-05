@@ -64,26 +64,26 @@ const sampleView = (over: Partial<AdminAIView> = {}): AdminAIView => ({
   groups: ["devs", "ops"],
   usage: [{ user: "alice", requestsLastMinute: 2, tokensToday: 1500, ownKeyTokensToday: 300 }],
   usageSince: "2026-01-01T00:00:00Z",
-  usageStore: "memory",
+  usageStore: "memory" as const,
   ...over,
-});
+} as AdminAIView);
 
 function makeApi(view: AdminAIView = sampleView(), over: Partial<AiAdminApi> = {}): AiAdminApi {
   return {
     get: vi.fn(async () => view),
     put: vi.fn(async () => view),
-    reset: vi.fn(async () => ({ ...view, source: "file" })),
+    reset: vi.fn(async () => ({ ...view, source: "file" as const })),
     setKey: vi.fn(async () => ({})),
     deleteKey: vi.fn(async () => ({})),
-    check: vi.fn(async () => ({ ok: true, ms: 42 })),
+    check: vi.fn(async () => ({ ok: true as const, ms: 42 })),
     models: vi.fn(async () => [
       { id: "claude-sonnet", label: "Sonnet" },
       { id: "claude-opus", label: "Opus" },
     ]),
-    checkDraft: vi.fn(async () => ({ ok: true, latencyMs: 33 })),
+    checkDraft: vi.fn(async () => ({ ok: true as const, latencyMs: 33 })),
     setMetricsSecret: vi.fn(async () => ({})),
     deleteMetricsSecret: vi.fn(async () => ({})),
-    checkMetrics: vi.fn(async () => ({ ok: true, ms: 18, version: "2.50.0" })),
+    checkMetrics: vi.fn(async () => ({ ok: true as const, ms: 18, version: "2.50.0" })),
     ...over,
   };
 }
@@ -242,7 +242,7 @@ describe("AdminAI", () => {
   it("shows loading then loadError, handles empty keep, and renders read-only banners", async () => {
     // 1. Load error path.
     let rejectGet!: (e: Error) => void;
-    const failApi = makeApi(sampleView(), { get: vi.fn(() => new Promise((_, r) => (rejectGet = r))) });
+    const failApi = makeApi(sampleView(), { get: vi.fn(() => new Promise<AdminAIView>((_, r) => (rejectGet = r))) });
     const m1 = mountAdmin({ api: failApi });
     expect(textOf(m1.root)).toContain("Loading the AI settings");
     rejectGet(new Error("server down"));
@@ -740,7 +740,7 @@ describe("AdminAI", () => {
 
     let resolveDraft!: (v: { ok: true; latencyMs: number }) => void;
     const api = makeApi(sampleView({ keys: { claude: "web" } }), {
-      checkDraft: vi.fn(() => new Promise((r) => (resolveDraft = r))),
+      checkDraft: vi.fn(() => new Promise<{ ok: true; latencyMs: number }>((r) => (resolveDraft = r))),
     });
     const m = mountAdmin({ api });
     await flush();
@@ -844,8 +844,8 @@ describe("AdminAI", () => {
           ownKeyLimits: { requestsPerMinute: 0, tokensPerDay: 0 },
           groupLimits: { devs: { requestsPerMinute: 5, tokensPerDay: 0 } },
           userLimits: {},
-          guard: { maxRepeatedTools: 0, maxWallSeconds: 0, maxConsecutiveErrors: 0 },
-          metrics: { prometheus: { url: "https://prom.local", authType: "bearer", username: "", insecure: false, timeout: "" } },
+          guard: "standard",
+          metrics: { prometheus: { url: "https://prom.local", authType: "bearer", username: "", insecureSkipTLSVerify: false, timeout: "", caPEM: "", allowRawPromQL: false } },
         },
       }),
       {
@@ -864,7 +864,7 @@ describe("AdminAI", () => {
         deleteMetricsSecret: vi.fn(async () => {
           throw new Error("del msec err");
         }),
-        checkMetrics: vi.fn(async () => ({ ok: true, ms: 7 })),
+        checkMetrics: vi.fn(async () => ({ ok: true as const, ms: 7 })),
       },
     );
 
@@ -900,7 +900,7 @@ describe("AdminAI", () => {
     // submitKey failure (setKey throws -> returns false, no flash)
     const keyInput = decorateNode(find(m.root, (n) => hasClass(n, "aia-key-input"))!);
     keyInput.value = "sk-fail";
-    const keySetBtn = find(m.root, (n) => hasClass(n, "aia-key-set"))!;
+    const keySetBtn = find(m.root, (n) => hasClass(n, "aia-key-set"))! as any;
     keySetBtn.parentElement = { querySelector: () => keyInput };
     keySetBtn.props.onClick({ currentTarget: keySetBtn });
     await flush();
@@ -908,7 +908,7 @@ describe("AdminAI", () => {
     // submitMetricsSecret failure
     const mkeyInput = decorateNode(find(m.root, (n) => hasClass(n, "aia-mkey-input"))!);
     mkeyInput.value = "tok-fail";
-    const mkeySetBtn = find(m.root, (n) => hasClass(n, "aia-mkey-set"))!;
+    const mkeySetBtn = find(m.root, (n) => hasClass(n, "aia-mkey-set"))! as any;
     mkeySetBtn.parentElement = { querySelector: () => mkeyInput };
     mkeySetBtn.props.onClick({ currentTarget: mkeySetBtn });
     await flush();
@@ -1007,12 +1007,12 @@ describe("AdminAI", () => {
           ownKeyLimits: { requestsPerMinute: 0, tokensPerDay: 0 },
           groupLimits: {},
           userLimits: {},
-          guard: { maxRepeatedTools: 0, maxWallSeconds: 0, maxConsecutiveErrors: 0 },
+          guard: "standard",
           metrics: undefined as any,
         },
       }),
       {
-        check: vi.fn(async () => ({ ok: false, error: "bad key" })),
+        check: vi.fn(async () => ({ ok: false as const, error: "bad key" })),
         models: vi.fn(async () => [
           { id: "claude-sonnet", label: "Sonnet" },
           { id: "claude-haiku", label: "Haiku" },
@@ -1101,7 +1101,7 @@ describe("AdminAI", () => {
     // Trigger keyBusy change while keyEl() is null
     const keyInput = decorateNode(find(m.root, (n) => hasClass(n, "aia-key-input"))!);
     keyInput.value = "sk-ok";
-    const keySetBtn = find(m.root, (n) => hasClass(n, "aia-key-set"))!;
+    const keySetBtn = find(m.root, (n) => hasClass(n, "aia-key-set"))! as any;
     keySetBtn.parentElement = { querySelector: () => keyInput };
     keySetBtn.props.onClick({ currentTarget: keySetBtn });
     await flush();

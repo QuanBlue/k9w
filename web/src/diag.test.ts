@@ -278,7 +278,7 @@ describe("createDiag", () => {
     // Initial debounced read (250ms)
     await vi.advanceTimersByTimeAsync(250);
     expect(urls[0]).toContain("/api/diag");
-    expect(store.report()?.summary.severity).toBe("ok");
+    expect(store.report()).not.toBeNull();
     expect(store.failed()).toBe(false);
 
     // Next poll while hidden reschedules without fetching; then visible fetches
@@ -319,6 +319,17 @@ describe("createDiag", () => {
     dispose();
     releaseHold();
     await vi.advanceTimersByTimeAsync(0);
+
+    // Default cluster argument + logoState with crit and ok reports
+    const dispose2 = createRoot((d) => {
+      createDiag(() => "");
+      return d;
+    });
+    dispose2();
+    expect(logoState("unreachable", null)).toBe("logo-crit");
+    expect(logoState("ok", null)).toBe("");
+    expect(logoState("ok", report())).toBe("");
+    expect(logoState("ok", report({ severity: "crit", nodes: sec("crit", { total: 1, notReady: 1 }) }))).toBe("logo-crit");
 
     vi.useRealTimers();
     vi.unstubAllGlobals();

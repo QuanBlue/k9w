@@ -342,3 +342,72 @@ func TestComputeForbiddenPartial(t *testing.T) {
 		t.Errorf("%d %v", len(rep.Namespaces), rep.Notes)
 	}
 }
+
+// The charts of the page: the pods by phase, the requests against allocatable and the
+// Warning events per five minutes.
+func TestPodCountsRequestsTimeline(t *testing.T) {
+	f := fixture()
+	sched := func(ns, name, phase, spec string) string {
+		return `{"metadata":{"name":"` + name + `","namespace":"` + ns + `","creationTimestamp":"` + ts(time.Hour) + `"},"spec":` + spec + `,"status":{"phase":"` + phase + `"}}`
+	}
+	f.objs["pods"] = append(f.objs["pods"],
+		// 250m + 250m of containers, an init container of 1 core: 1 core; 64Mi + 64Mi.
+		sched("team-a", "a-req", "Running", `{"nodeName":"n1","containers":[{"resources":{"requests":{"cpu":"250m","memory":"64Mi"}}},{"resources":{"requests":{"cpu":"250m","memory":"64Mi"}}}],"initContainers":[{"resources":{"requests":{"cpu":"1"}}}]}`),
+		// Not scheduled, or done: reserves nothing.
+		sched("team-a", "a-wait", "Pending", `{"containers":[{"resources":{"requests":{"cpu":"2"}}}]}`),
+		sched("team-a", "a-done", "Succeeded", `{"nodeName":"n1","containers":[{"resources":{"requests":{"cpu":"2"}}}]}`),
+		sched("team-b", "b-gone", "Failed", `{"nodeName":"n1"}`),
+		// A hidden namespace's pods are neither counted nor requested.
+		sched("vault", "vault-2", "Running", `{"nodeName":"n1","containers":[{"resources":{"requests":{"cpu":"3"}}}]}`),
+	)
+	ev := func(reason string, d time.Duration) string {
+		return `{"metadata":{"namespace":"team-a"},"type":"Warning","reason":"` + reason + `","lastTimestamp":"` + ts(d) + `","involvedObject":{"kind":"Pod","name":"x"}}`
+	}
+	f.objs["events"] = append(f.objs["events"], ev("A", 7*time.Minute), ev("B", 59*time.Minute), ev("C", 61*time.Minute))
+	rep := Compute(context.Background(), f, Options{Hide: func(ns string) bool { return ns == "vault" }, Now: func() time.Time { return now }})
+	want := PodCounts{Total: 7, Running: 2, Pending: 1, Failed: 1, Succeeded: 1, CrashLoop: 2}
+	if rep.Pods != want {
+		t.Errorf("pods %+v, want %+v", rep.Pods, want)
+	}
+	if c := rep.Cluster; c == nil || c.Allocatable == nil || *c.Allocatable != (Resources{CPU: 4000, Mem: 8 << 30}) || c.Requests == nil || *c.Requests != (Resources{CPU: 1000, Mem: 128 << 20}) {
+		t.Errorf("cluster %+v", rep.Cluster)
+	}
+	// The two fixture events (1 and 2 minutes ago) and A in the newest slots, B in the oldest.
+	tl := rep.WarningTimeline
+	if len(tl) != Buckets || Buckets != 12 || tl[11] != 2 || tl[10] != 1 || tl[0] != 1 {
+		t.Errorf("timeline %v", tl)
+	}
+	sum := 0
+	for _, n := range tl {
+		sum += n
+	}
+	total := 0
+	for _, g := range rep.Events {
+		total += g.Count
+	}
+	if sum != total {
+		t.Errorf("the slots add up to %d, the groups to %d", sum, total)
+	}
+	// A namespace-scoped report counts its own pods and sets no requests against the whole cluster.
+	lim := Compute(context.Background(), f, Options{Namespaces: []string{"team-a"}, Now: func() time.Time { return now }})
+	if lim.Pods.Total != 5 || lim.Cluster == nil || lim.Cluster.Requests != nil || lim.Cluster.Allocatable == nil {
+		t.Errorf("limited %+v %+v", lim.Pods, lim.Cluster)
+	}
+	// Pods not readable: no requests (a zero would read as an idle cluster).
+	f.denied["pods"] = true
+	if r := Compute(context.Background(), f, Options{Now: func() time.Time { return now }}); r.Cluster == nil || r.Cluster.Requests != nil || r.Pods.Total != 0 {
+		t.Errorf("pods denied %+v", r.Cluster)
+	}
+}
+
+// Restarts come after every other warning, whatever their age, so the list cut keeps the rest.
+func TestSortItemsRestartsLast(t *testing.T) {
+	items, _ := sortItems([]Item{
+		{Severity: SevWarn, Reason: ReasonRestarts, Name: "r", Since: now},
+		{Severity: SevWarn, Reason: ReasonPending, Name: "p", Since: now.Add(-time.Hour)},
+		{Severity: SevCrit, Reason: ReasonCrashLoop, Name: "c", Since: now.Add(-2 * time.Hour)},
+	})
+	if items[0].Name != "c" || items[1].Name != "p" || items[2].Name != "r" {
+		t.Errorf("%+v", items)
+	}
+}

@@ -3529,6 +3529,16 @@ button.link:hover {
   border-left: 2px solid var(--pending);
   padding-left: 1ch;
 }
+/* a cell or word that warns without a frame: the MODE "shared identity" */
+.cl-warnc {
+  color: var(--pending);
+}
+.tr.sel .td.cl-warnc {
+  color: inherit;
+}
+.cl-test-ceil {
+  color: var(--text);
+}
 .cl-test {
   padding: 4px 8px;
   border: 1px solid var(--input-border);
@@ -3635,6 +3645,14 @@ button.link:hover {
   min-width: 0;
   max-height: calc(100vh - var(--row-h) * 16);
   overflow: auto;
+}
+/* a row above what the kubeconfig of a shared-identity cluster can back: its role is marked */
+.ac-over > .k-select:nth-child(3) {
+  border-color: var(--pending);
+  color: var(--pending);
+}
+.ac-over-line {
+  padding-left: 1ch;
 }
 .ac-row {
   /* A read-only entry is a disabled fieldset: no frame of its own. */

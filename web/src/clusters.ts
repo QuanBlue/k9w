@@ -2,13 +2,14 @@
 // body and checks, and the filter of the picker. Credentials never come back from the API, so
 // nothing here has one except the form being typed.
 
-import type { AdminCluster, ClusterBody, ClusterInfo } from "./api";
+import type { AdminCluster, ClusterBody, ClusterInfo, ClusterTest } from "./api";
 import { accessCell, rbacCell } from "./access";
 import { DEFAULT_CLUSTER, isClusterId } from "./cluster";
 import type { Col, Row } from "./ws/protocol";
 
-// AUTH, ACCESS and UPDATED are the wide columns (w): the monitor's columns need the room.
-export const CLUSTER_COLS: Col[] = ["ID", "NAME", "SERVER", "AUTH", "STATUS", "VERSION", "NODES", "CPU", "MEM", "LATENCY", "ACCESS", "RBAC", "UPDATED", "LAST ERROR"].map((name) => ({
+// AUTH, ACCESS and UPDATED are the wide columns (w): the monitor's columns need the room. MODE says
+// how k9w serves the cluster: by impersonation, or with the kubeconfig's shared identity.
+export const CLUSTER_COLS: Col[] = ["ID", "NAME", "SERVER", "AUTH", "MODE", "STATUS", "VERSION", "NODES", "CPU", "MEM", "LATENCY", "ACCESS", "RBAC", "UPDATED", "LAST ERROR"].map((name) => ({
   name,
   priority: name === "AUTH" || name === "ACCESS" || name === "UPDATED" ? 1 : 0,
 }));
@@ -53,6 +54,16 @@ export function errorDetail(c: AdminCluster | undefined, now = Date.now()): stri
   return `${c.id}: ${c.lastError}${at}`;
 }
 
+/** The MODE cell: "impersonation", "shared identity" (the kubeconfig may not impersonate), "-" before the first reading. */
+export const modeText = (c: Pick<AdminCluster, "mode" | "primary">): string =>
+  c.mode === "shared" ? SHARED_IDENTITY : c.mode === "impersonation" || c.primary ? "impersonation" : "-";
+
+export const SHARED_IDENTITY = "shared identity";
+
+/** What shared-identity mode means for the cluster's audit log, said wherever the mode is shown. */
+export const SHARED_AUDIT_NOTE =
+  "every k9w user calls the cluster as the kubeconfig's own identity, so the cluster's Kubernetes audit log shows only the kubeconfig's name; per-user attribution is k9w's audit log. k9w enforces each user's role itself.";
+
 /** The ID cell: the primary cluster says so. */
 export const idText = (c: ClusterInfo): string => (c.primary ? `${c.id} (primary)` : c.id);
 
@@ -67,6 +78,7 @@ export function clusterRows(cs: readonly AdminCluster[], now = Date.now()): Row[
       c.displayName,
       c.server,
       authText(c),
+      modeText(c),
       c.status,
       c.version ?? "-",
       nodesText(c),
@@ -80,6 +92,9 @@ export function clusterRows(cs: readonly AdminCluster[], now = Date.now()): Row[
     ],
   }));
 }
+
+/** CSS class of a MODE cell: shared identity is a warning. */
+export const modeClass = (text: string): string | undefined => (text === SHARED_IDENTITY ? "cl-warnc" : undefined);
 
 /** CSS class of a STATUS cell. */
 export function statusClass(text: string): string | undefined {
@@ -268,7 +283,30 @@ export function formProblems(f: ClusterForm, edit: boolean, orig?: AdminCluster)
 }
 
 /** One line for a connection test result: "ok v1.34.0, can impersonate users and groups". */
-export function testSummary(t: { ok: boolean; version?: string; canImpersonate: boolean; impersonatesAnyUser?: boolean; error?: string }): string {
+export function testSummary(t: Pick<ClusterTest, "ok" | "version" | "canImpersonate" | "impersonatesAnyUser" | "error" | "mode" | "ceiling">): string {
   if (!t.ok) return `failed: ${t.error ?? "no answer"}`;
+  if (t.mode === "shared") return `ok${t.version ? ` ${t.version}` : ""}, ${SHARED_IDENTITY}: ${ceilingText(t.ceiling)}`;
   return `ok${t.version ? ` ${t.version}` : ""}, ${t.canImpersonate ? "can impersonate users and groups" : "CANNOT impersonate"}${t.impersonatesAnyUser ? "; may impersonate ANY user (too wide: limit users/impersonate to k9w's own)" : ""}`;
 }
+
+/** The ceiling in a few words: "up to editor in team-a, viewer in team-b; 1 namespace hidden". */
+export function ceilingText(c: ClusterTest["ceiling"]): string {
+  if (!c) return "the kubeconfig's rights are not known";
+  if (!c.known) return `the kubeconfig's rights could not be read${c.error ? ` (${c.error})` : ""}: nobody has access`;
+  const parts: string[] = [];
+  if (c.wide !== "none") parts.push(`${c.wide} on all namespaces`);
+  const byRole = new Map<string, string[]>();
+  for (const n of c.namespaces) byRole.set(n.max, [...(byRole.get(n.max) ?? []), n.name]);
+  for (const role of ["admin", "editor", "viewer"]) {
+    const ns = byRole.get(role);
+    // A namespace role the role on all namespaces already covers is not repeated.
+    if (ns && (WIDE_RANK[c.wide] ?? 0) < (NS_RANK[role] ?? 0)) parts.push(`${role} in ${ns.join(", ")}`);
+  }
+  let out = parts.length > 0 ? `up to ${parts.join(", ")}` : "no role can be given";
+  if (c.hidden > 0) out += `; ${c.hidden} namespace${c.hidden === 1 ? "" : "s"} hidden`;
+  return out;
+}
+
+/** The ceiling on all namespaces ("admin" there is everything), and in one namespace, in comparable ranks. */
+const WIDE_RANK: Record<string, number> = { viewer: 1, editor: 2, "cluster-admin": 4, admin: 5 };
+const NS_RANK: Record<string, number> = { viewer: 1, editor: 2, admin: 3 };

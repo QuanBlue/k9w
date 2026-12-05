@@ -36,7 +36,7 @@ import { ConfirmDialog } from "../components/Dialogs";
 import { PrimaryDialog, type PrimaryValues } from "../components/PrimaryDialog";
 import { LookDialog } from "../components/LookDialog";
 import { RbacDialog } from "../components/RbacDialog";
-import { CLUSTER_COLS, clusterBody, clusterRows, errorDetail, statusClass, testSummary, type ClusterForm, type Look } from "../clusters";
+import { CLUSTER_COLS, clusterBody, clusterRows, errorDetail, modeClass, SHARED_AUDIT_NOTE, statusClass, testSummary, type ClusterForm, type Look } from "../clusters";
 import type { Action, Binding } from "../keys";
 import { DEFAULT_ROUTE } from "../router";
 import { createTableModel } from "../table/model";
@@ -225,7 +225,7 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
 
   function showTest(id: string, t: ClusterTest) {
     const warn = t.warnings?.length ? ` (${t.warnings.join("; ")})` : "";
-    env.flash(`${id}: ${testSummary(t)}${warn}`, t.ok && t.canImpersonate && !t.warnings?.length ? "info" : "warn");
+    env.flash(`${id}: ${testSummary(t)}${warn}`, t.ok && (t.canImpersonate || t.mode === "shared") && !t.warnings?.length ? "info" : "warn");
   }
 
   function open(c: AdminCluster) {
@@ -423,7 +423,7 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
     }),
   );
 
-  const cellClass = (col: string, text: string): string | undefined => (col === "STATUS" ? statusClass(text) : undefined);
+  const cellClass = (col: string, text: string): string | undefined => (col === "STATUS" ? statusClass(text) : col === "MODE" ? modeClass(text) : undefined);
 
   return (
     <>
@@ -451,6 +451,15 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
                 <Show when={stale.length > 0}>
                   <div class="cl-warn cl-stale" role="status">
                     RBAC manifest out of date: {stale.map((x) => x.id).join(", ")}. The access table changed after the manifest was applied on the cluster. Select the row and press y to view it, apply it with <code>kubectl apply -f</code>, then record it as applied.
+                  </div>
+                </Show>
+              )}
+            </Show>
+            <Show when={list().filter((x) => x.mode === "shared")} keyed>
+              {(shared) => (
+                <Show when={shared.length > 0}>
+                  <div class="cl-warn cl-shared" role="status" aria-label="Shared identity">
+                    Shared identity: {shared.map((x) => x.id).join(", ")}. The kubeconfig may not impersonate, so {SHARED_AUDIT_NOTE} Roles above what the kubeconfig can back are greyed out in the access dialog (x).
                   </div>
                 </Show>
               )}
@@ -509,6 +518,7 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
         <RbacDialog
           cluster={rbac() || undefined}
           stale={!!list().find((x) => x.id === rbac())?.rbacStale}
+          shared={list().find((x) => x.id === rbac())?.mode === "shared"}
           onApplied={rbac() ? () => onApplied(rbac()!) : undefined}
           onFlash={env.flash}
           onCancel={() => setRbac(null)}

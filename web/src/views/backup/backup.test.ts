@@ -511,6 +511,8 @@ describe("export, import and preview: the remaining paths", () => {
     await flush();
     expect(errText(root)).toContain("disk full");
     expect(h.saved).toEqual([]);
+    byId(root, "bk-pass2").props.onInput();
+    expect(textOf(root)).not.toContain("disk full");
     h.gate = undefined;
     h.exportError = undefined;
     fill(root);

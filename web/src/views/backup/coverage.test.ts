@@ -531,6 +531,48 @@ describe("BackupSection, PreviewDialog, and RestoreDialog full coverage", () => 
     dUnk();
   });
 
+  it("restore: no window events to hold, a matching safety checksum, Esc signs in after written parts or an unknown end, a lock left on failure", async () => {
+    const onClose = vi.fn();
+    const esc = (root: ReturnType<typeof createNode>) =>
+      findAll(root, "div").find((x) => x.props["data-modal"] !== undefined)!.props.onKeyDown?.({ key: "Escape", preventDefault: vi.fn(), stopPropagation: vi.fn() });
+    const run = async (res: Response) => {
+      h.fetchMock.mockResolvedValueOnce(res);
+      const root = createNode("root");
+      const dispose = render(() => createComponent(RestoreDialog as any, { a: samplePreview, word: "RESTORE", onClose }), root);
+      await vi.advanceTimersByTimeAsync(50);
+      return { root, dispose };
+    };
+
+    // A window without addEventListener: the unload guard is skipped, the restore still runs.
+    vi.stubGlobal("window", { location: { replace: h.replaceMock, origin: "https://k9w.local" } });
+    vi.stubGlobal("crypto", { subtle: { digest: async () => new Uint8Array(32).buffer } });
+    const same = await run(
+      ndjsonResponse([
+        JSON.stringify({ start: { name: "safe.k9wb" } }),
+        JSON.stringify({ safety: btoa("x") }),
+        JSON.stringify({ safetyDone: { name: "safe.k9wb", sha256: "00".repeat(32) } }),
+        JSON.stringify({ failed: { part: "groups", message: "io error", written: ["users"], lockReleased: true } }),
+      ]),
+    );
+    expect(textOf(same.root)).not.toContain("differs from the one the server sent");
+    esc(same.root);
+    expect(h.replaceMock).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
+    same.dispose();
+
+    const unk = await run(new Response(null));
+    esc(unk.root);
+    expect(h.replaceMock).toHaveBeenCalledTimes(2);
+    unk.dispose();
+
+    const locked = await run(ndjsonResponse([JSON.stringify({ failed: { message: "bad checksum", written: [], lockReleased: false } })]));
+    expect(textOf(locked.root)).toContain("Nothing was written; the state is as it was (the lock expires within 10 minutes).");
+    esc(locked.root);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(h.replaceMock).toHaveBeenCalledTimes(2);
+    locked.dispose();
+  });
+
   it("covers BackupSection error banner, restoreLock, StorageSettings toggle, scroll keys, toolbar buttons, and locked restoreFromBucket", async () => {
     const { env, flash, view } = makeEnv(["k9w:super-admin"]);
     // First load fails -> error banner; bucket disabled
@@ -726,7 +768,7 @@ describe("BackupSection: the remaining paths", () => {
   it("with listed objects k and G move the cursor; the panel's refresh reads the bucket again", async () => {
     let reads = 0;
     route({
-      "/api/admin/backup": () => jsonResponse(info()),
+      "/api/admin/backup": () => jsonResponse(info({ dir: undefined })),
       "/api/admin/backup/bucket": () => (reads++, jsonResponse(bucketOn)),
       "/api/admin/backup/bucket/objects": () => jsonResponse(objects),
     });
@@ -735,6 +777,7 @@ describe("BackupSection: the remaining paths", () => {
     const sel = () => findAll(t.root, "tr").find((r) => r.props["aria-selected"] === true || r.props.classList?.sel)?.props["data-key"];
     const rows = () => findAll(t.root, "tr").filter((r) => r.props["data-key"] !== undefined);
     expect(rows().length).toBe(3);
+    expect(textOf(t.root)).toContain("local · data directory ");
     t.view().act({ action: "bottom" } as Binding, {} as KeyboardEvent);
     const last = sel();
     t.view().act({ action: "up" } as Binding, {} as KeyboardEvent);

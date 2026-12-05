@@ -13,6 +13,12 @@ vi.mock("./Dialogs", () => ({
   useDiscardGuard: (_dirty: unknown, cancel: () => void) => ({ request: cancel, dialog: () => null }),
 }));
 vi.mock("./MenuBox", () => ({ Hints: () => null }));
+// The themed dropdowns are tested on their own (Select.test.ts): here their props are what counts.
+const selects = vi.hoisted(() => [] as Array<{ "aria-label"?: string; options: Array<string | { value: string }> }>);
+vi.mock("./Select", () => ({
+  Select: (p: (typeof selects)[number]) => (selects.push(p), null),
+  Combobox: () => null,
+}));
 vi.mock("../api", async (orig) => ({
   ...(await orig<typeof import("../api")>()),
   listUsers: () => new Promise(() => {}),
@@ -79,7 +85,10 @@ describe("the access table", () => {
     expect(textOf(root)).toContain("not the Kubernetes ClusterRole cluster-admin");
   });
   it("offers a super-admin the k9w cluster admin role, and a cluster admin viewer and editor only", () => {
-    const roleOpts = (root: Node, row: number) => findAll(findAll(root, "fieldset")[row]!, "option").map((o) => o.props.value).filter((v) => v !== "user" && v !== "group");
+    const roleOpts = (_root: Node, row: number) => {
+      const p = selects.filter((x) => x["aria-label"] === `row ${row + 1} role`).at(-1)!;
+      return p.options.map((o) => (typeof o === "string" ? o : o.value));
+    };
     expect(roleOpts(mount(AccessDialog, { cluster, onSave: async () => null, onCancel() {} }), 1)).toEqual(["viewer", "editor", "admin", "cluster-admin"]);
     expect(roleOpts(mount(AccessDialog, { cluster, restricted: true, onSave: async () => null, onCancel() {} }), 1)).toEqual(["viewer", "editor"]);
   });

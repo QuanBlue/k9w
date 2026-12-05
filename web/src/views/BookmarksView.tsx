@@ -56,7 +56,7 @@ function NameDialog(props: { title: string; initial: string; note: JSX.Element; 
         >
           <div class="confirm-msg">{props.note}</div>
           <label for="bookmark-name">Name:</label>
-          <input ref={input} id="bookmark-name" autocomplete="off" spellcheck={false} maxlength={MAX_NAME} value={name()} onInput={(e) => setName(e.currentTarget.value)} />
+          <input ref={(el) => (input = el)} id="bookmark-name" autocomplete="off" spellcheck={false} maxlength={MAX_NAME} value={name()} onInput={(e) => setName(e.currentTarget.value)} />
           <Show when={props.error}>
             <p class="confirm-warn" role="alert">
               {props.error}

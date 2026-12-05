@@ -1,0 +1,234 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Binding } from "../keys";
+import type { ResourceInfo } from "../resources";
+import type { Route } from "../router";
+import { createComponent, createNode, render, textOf } from "../test/renderer";
+import type { Revision } from "../workload";
+import { EnvCtx, type Env, type ViewHandle } from "./env";
+import RolloutHistory from "./RolloutHistory";
+
+const h = vi.hoisted(() => ({
+  getRollout: vi.fn(),
+  undoRollout: vi.fn(),
+  withStepUp: vi.fn((fn: () => Promise<unknown>) => fn()),
+  focusGrid: vi.fn(),
+  tableKeys: vi.fn(),
+  frameProps: null as any,
+  confirmProps: null as any,
+}));
+
+vi.mock("../workload", async (orig) => ({
+  ...(await orig<typeof import("../workload")>()),
+  getRollout: (...args: unknown[]) => h.getRollout(...args),
+  undoRollout: (...args: unknown[]) => h.undoRollout(...args),
+}));
+
+vi.mock("../auth/stepup", () => ({
+  withStepUp: (fn: () => Promise<unknown>) => h.withStepUp(fn),
+}));
+
+vi.mock("../components/Dialogs", () => ({
+  ConfirmDialog: (props: any) => {
+    h.confirmProps = props;
+    return createNode("confirm");
+  },
+}));
+
+vi.mock("./TableView", () => ({
+  focusGrid: () => h.focusGrid(),
+  tableKeys: (...args: unknown[]) => h.tableKeys(...args),
+  TableFrame: (props: any) => {
+    h.frameProps = props;
+    return createNode("table-frame", `${props.title} ${props.scope} ${props.label} ${props.error ?? ""}`);
+  },
+}));
+
+const deployRes = { group: "apps", version: "v1", resource: "deployments", kind: "Deployment", urlName: "deployments", namespaced: true } as ResourceInfo;
+
+const revisions: Revision[] = [
+  { revision: 3, name: "web-rev3", current: true, created: "2026-01-03T00:00:00Z", images: [{ name: "app", image: "nginx:1.25" }], changeCause: "bump nginx" },
+  { revision: 2, name: "web-rev2", current: false, created: "2026-01-02T00:00:00Z", images: [{ name: "app", image: "nginx:1.24" }], changeCause: "" },
+];
+
+function setup(opts: { features?: Record<string, boolean> } = {}) {
+  let view: ViewHandle | null = null;
+  const flash = vi.fn();
+  const env = {
+    me: { features: opts.features ?? { write: true } },
+    setView: (v: ViewHandle | null) => {
+      view = v;
+    },
+    flash,
+    back: vi.fn(),
+  } as unknown as Env;
+  const route: Route = { ns: "default", resource: "deployments", name: "web", view: "history" };
+  const root = createNode("root");
+  const dispose = render(
+    () =>
+      createComponent(EnvCtx.Provider as any, {
+        value: env,
+        get children() {
+          return createComponent(RolloutHistory as any, { route, res: deployRes });
+        },
+      }) as any,
+    root,
+  );
+  return { root, env, flash, view: () => view!, dispose };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  h.getRollout.mockReset();
+  h.undoRollout.mockReset();
+  h.withStepUp.mockClear();
+  h.focusGrid.mockReset();
+  h.tableKeys.mockReset();
+  h.tableKeys.mockReturnValue(false);
+  h.frameProps = null;
+  h.confirmProps = null;
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+describe("RolloutHistory", () => {
+  it("loads revisions, selects previous revision, shows details, sorts, and undoes", async () => {
+    h.getRollout.mockResolvedValue({ revisions });
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+
+    expect(h.getRollout).toHaveBeenCalledWith("apps/v1/deployments/default/web");
+    // Default selection is newest non-current revision (2)
+    expect(h.frameProps.m.selectedRow()?.name).toBe("2");
+    expect(h.focusGrid).toHaveBeenCalled();
+
+    // Refresh preserves selection
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(h.getRollout).toHaveBeenCalledTimes(2);
+    expect(h.frameProps.m.selectedRow()?.name).toBe("2");
+
+    // sortName flashes ascending and descending
+    t.view().act({ action: "sortName" } as Binding, {} as KeyboardEvent);
+    expect(t.flash).toHaveBeenLastCalledWith("sorted by REVISION ascending");
+    t.view().act({ action: "sortName" } as Binding, {} as KeyboardEvent);
+    expect(t.flash).toHaveBeenLastCalledWith("sorted by REVISION descending");
+
+    // tableKeys handled -> short-circuit
+    h.tableKeys.mockReturnValueOnce(true);
+    t.view().act({ action: "select" } as Binding, {} as KeyboardEvent);
+    expect(t.flash).toHaveBeenCalledTimes(2);
+
+    // select on revision 2 (no changeCause)
+    t.view().act({ action: "select" } as Binding, {} as KeyboardEvent);
+    expect(t.flash).toHaveBeenLastCalledWith("revision 2 (web-rev2): nginx:1.24");
+
+    // undo opens ConfirmDialog with from & to
+    t.view().act({ action: "undo" } as Binding, {} as KeyboardEvent);
+    expect(h.confirmProps?.title).toBe("Rollback");
+    const msgRoot = createNode("msg");
+    const msgDispose = render(() => h.confirmProps.message, msgRoot);
+    expect(textOf(msgRoot)).toContain("from revision 3 to revision 2?");
+    expect(textOf(msgRoot)).toContain("nginx:1.24");
+    msgDispose();
+    h.confirmProps.onCancel();
+    expect(h.undoRollout).not.toHaveBeenCalled();
+
+    // undo confirm success
+    h.undoRollout.mockResolvedValueOnce(undefined);
+    t.view().act({ action: "undo" } as Binding, {} as KeyboardEvent);
+    h.confirmProps.onConfirm();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.undoRollout).toHaveBeenCalledWith("apps/v1/deployments/default/web", 2);
+    expect(t.flash).toHaveBeenCalledWith("rolled Deployment default/web back to revision 2");
+
+    // undo confirm error
+    h.undoRollout.mockRejectedValueOnce(new Error("forbidden"));
+    t.view().act({ action: "undo" } as Binding, {} as KeyboardEvent);
+    h.confirmProps.onConfirm();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(t.flash).toHaveBeenCalledWith(expect.stringContaining("forbidden"), "err");
+
+    // Select revision 3 (current, with changeCause)
+    h.frameProps.m.selectKeyWhere((row: any) => row.name === "3");
+    t.view().act({ action: "select" } as Binding, {} as KeyboardEvent);
+    expect(t.flash).toHaveBeenLastCalledWith("revision 3 (web-rev3): nginx:1.25 — bump nginx");
+
+    // undo on current revision warns
+    t.view().act({ action: "undo" } as Binding, {} as KeyboardEvent);
+    expect(t.flash).toHaveBeenLastCalledWith("revision 3 is the current one: choose another to roll back to", "warn");
+
+    // unknown action does nothing
+    t.view().act({ action: "other" as any } as Binding, {} as KeyboardEvent);
+
+    t.dispose();
+  });
+
+  it("handles missing current revision, disabled undo, empty selection, errors, inflight, and stale responses", async () => {
+    // Only non-current revision (no `from`)
+    const noCurrent: Revision[] = [{ revision: 1, name: "web-rev1", current: false, created: "2026-01-01T00:00:00Z", images: [{ name: "app", image: "nginx:1.23" }], changeCause: "" }];
+    h.getRollout.mockResolvedValueOnce({ revisions: noCurrent });
+    const t0 = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    t0.view().act({ action: "undo" } as Binding, {} as KeyboardEvent);
+    const msgRoot = createNode("msg");
+    const msgDispose = render(() => h.confirmProps.message, msgRoot);
+    expect(textOf(msgRoot)).toContain("Roll Deployment default/web back to revision 1?");
+    expect(textOf(msgRoot)).not.toContain("from revision");
+    msgDispose();
+    t0.dispose();
+
+    // Only current revision (no non-current default)
+    h.getRollout.mockResolvedValueOnce({ revisions: [revisions[0]!] });
+    const t1 = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    t1.dispose();
+
+    // First load empty, second load populated (first=false, sel=undefined)
+    h.getRollout.mockResolvedValueOnce({ revisions: [] }).mockResolvedValueOnce({ revisions });
+    const tEmpty = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.frameProps.m.selectedRow()).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(h.frameProps.m.selectedRow()?.name).toBe("3");
+    tEmpty.dispose();
+
+    // Initial error & subsequent error & disabled undo & empty selection
+    h.getRollout.mockRejectedValueOnce(new Error("down"));
+    const t2 = setup({ features: { readOnly: true } });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.frameProps.error).toContain("cannot read the rollout history of web: down");
+    t2.view().act({ action: "select" } as Binding, {} as KeyboardEvent);
+    t2.view().act({ action: "undo" } as Binding, {} as KeyboardEvent);
+    expect(t2.flash).toHaveBeenCalledWith(expect.any(String), "err");
+
+    h.getRollout.mockRejectedValueOnce(new Error("still down"));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(h.frameProps.error).toContain("still down");
+    t2.dispose();
+
+    // Enabled undo with no row + inflight guard + stale resolve
+    let resolvePending!: (v: { revisions: Revision[] }) => void;
+    h.getRollout.mockImplementationOnce(() => new Promise((r) => (resolvePending = r)));
+    const t3 = setup({ features: { write: true } });
+    const callsBefore = h.getRollout.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(h.getRollout).toHaveBeenCalledTimes(callsBefore);
+    h.confirmProps = null;
+    t3.view().act({ action: "undo" } as Binding, {} as KeyboardEvent);
+    expect(h.confirmProps).toBeNull();
+    t3.dispose();
+    resolvePending({ revisions });
+    await vi.advanceTimersByTimeAsync(10);
+
+    // Stale reject
+    let rejectPending!: (e: unknown) => void;
+    h.getRollout.mockImplementationOnce(() => new Promise((_, rej) => (rejectPending = rej)));
+    const t4 = setup();
+    t4.dispose();
+    rejectPending(new Error("late"));
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.frameProps.error).toBeNull();
+  });
+});

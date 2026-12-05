@@ -28,3 +28,4 @@ kubeconfig
 
 # ./run.sh state: binary copy, logs, local-mode users
 /.run/
+web/coverage/

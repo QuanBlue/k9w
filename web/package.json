@@ -13,7 +13,8 @@
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json",
     "test": "vitest run",
     "size": "node scripts/size.mjs",
-    "mock": "node mock/server.mjs"
+    "mock": "node mock/server.mjs",
+    "coverage": "vitest run --coverage"
   },
   "dependencies": {
     "@codemirror/commands": "6.11.2",
@@ -30,6 +31,7 @@
   "devDependencies": {
     "@types/node": "26.6.11",
     "@types/ws": "8.18.2",
+    "@vitest/coverage-v8": "5.1.2",
     "jsqr": "1.4.0",
     "typescript": "7.0.2",
     "vite": "8.4.0",

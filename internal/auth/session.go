@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/cipher"
 	"crypto/hmac"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -112,7 +111,7 @@ func (c *codec) seal(p payload) (string, error) {
 	a := c.aeads[0]
 	out := make([]byte, 1+a.NonceSize(), 1+a.NonceSize()+len(pt)+a.Overhead())
 	out[0] = cookieVersion
-	if _, err := rand.Read(out[1:]); err != nil {
+	if _, err := entropyRead(out[1:]); err != nil {
 		return "", err
 	}
 	out = a.Seal(out, out[1:1+a.NonceSize()], pt, c.aad)
@@ -185,7 +184,7 @@ func (s Session) StepUpAt() time.Time { return unixTime(s.p.StepUp) }
 
 func newSessionID() (string, error) {
 	b := make([]byte, 18)
-	if _, err := rand.Read(b); err != nil {
+	if _, err := entropyRead(b); err != nil {
 		return "", err
 	}
 	return base64.RawURLEncoding.EncodeToString(b), nil

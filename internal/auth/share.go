@@ -8,7 +8,6 @@ import (
 	"context"
 	"crypto/cipher"
 	"crypto/hmac"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -81,7 +80,7 @@ func (s *Service) SealShared(aad, data []byte) ([]byte, error) {
 		return nil, err
 	}
 	out := make([]byte, a.NonceSize(), a.NonceSize()+len(data)+a.Overhead())
-	if _, err := rand.Read(out); err != nil {
+	if _, err := entropyRead(out); err != nil {
 		return nil, err
 	}
 	return a.Seal(out, out, data, aad), nil

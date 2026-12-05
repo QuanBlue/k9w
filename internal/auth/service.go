@@ -22,6 +22,10 @@ import (
 	"github.com/QuanBlue/k9w/internal/store"
 )
 
+// entropyRead fills b with random bytes. A variable so that a test can make it
+// fail: crypto/rand.Read itself never returns an error.
+var entropyRead = rand.Read
+
 // Cookie, header and timing constants.
 const (
 	// CookieName is the session cookie at the root (Path=/).
@@ -302,7 +306,7 @@ func New(o Options) (*Service, error) {
 	// Unknown users are verified against this hash, made with the current
 	// parameters, so they cost the same time as real ones.
 	rnd := make([]byte, 24)
-	if _, err := rand.Read(rnd); err != nil {
+	if _, err := entropyRead(rnd); err != nil {
 		return nil, err
 	}
 	dummy, err := HashPassword(base64.RawStdEncoding.EncodeToString(rnd), params)

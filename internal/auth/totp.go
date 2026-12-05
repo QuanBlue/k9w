@@ -1,7 +1,6 @@
 package auth
 
 import (
-	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
@@ -29,7 +28,7 @@ const (
 // newTOTPKey returns a fresh base32 secret and its otpauth:// URL.
 func newTOTPKey(issuer, account string) (secret, url string, err error) {
 	raw := make([]byte, totpSecretSize)
-	if _, err := rand.Read(raw); err != nil {
+	if _, err := entropyRead(raw); err != nil {
 		return "", "", err
 	}
 	k, err := totp.Generate(totp.GenerateOpts{
@@ -155,7 +154,7 @@ const (
 func newRecoveryCodes(username string) (codes, hashes []string, err error) {
 	for range recoveryCodeCount {
 		raw := make([]byte, recoveryCodeLen)
-		if _, err := rand.Read(raw); err != nil {
+		if _, err := entropyRead(raw); err != nil {
 			return nil, nil, err
 		}
 		var sb strings.Builder

@@ -159,7 +159,7 @@ describe("rows only a k9w:super-admin may change", () => {
       ),
     ).toBe("c1: editor in dev");
 
-    const ceil = { known: true, wide: "viewer" as const, namespaces: [{ name: "dev", max: "editor" as const }, { name: "bad", max: "none" as const }], hidden: 0 };
+    const ceil = { known: true, listed: true, wide: "viewer" as const, namespaces: [{ name: "dev", max: "editor" as const }, { name: "bad", max: "none" as any }], hidden: 0 };
     expect(nsCeiling(ceil, "dev")).toBe(2);
     expect(nsCeiling(ceil, "other")).toBe(1);
     expect(ceilingProblem(undefined, "admin", [])).toBe("");

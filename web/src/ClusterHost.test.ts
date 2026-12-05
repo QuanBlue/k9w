@@ -1,8 +1,8 @@
 import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, reportClusterGone, type Me } from "./api";
+import { reportClusterGone, type Me } from "./api";
 import { setCurrentCluster } from "./cluster";
-import { createComponent, createNode, createTextNode, findAll, render, textOf, type Node } from "./test/renderer";
+import { createComponent, createNode, createTextNode, findAll, render, textOf } from "./test/renderer";
 
 vi.mock("./App", () => ({
   App: (props: { me: Me; router: unknown; ws: unknown; onLoggedOut: unknown; onDenied?: unknown }) => {
@@ -162,7 +162,7 @@ describe("ClusterHost", () => {
         }) as any,
       root,
     );
-    const btn = findAll(root, "button")[0]! as Node & { focus: ReturnType<typeof vi.fn> };
+    const btn = findAll(root, "button")[0]! as any;
     btn.focus = vi.fn();
     setId("c2");
     expect(btn.focus).toHaveBeenCalled();

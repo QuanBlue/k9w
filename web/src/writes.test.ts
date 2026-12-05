@@ -194,8 +194,8 @@ describe("deniedActions", () => {
 describe("decodeSecret edge cases", () => {
   it("gates Helm values behind secretReveal", () => {
     const helm = { group: "", resource: "helm" };
-    expect(disabledReason("values", helm, { readOnly: false, secretReveal: false, portForward: true, shell: true })).toContain("Helm values");
-    expect(disabledReason("values", helm, { readOnly: false, secretReveal: true, portForward: true, shell: true })).toBeNull();
+    expect(disabledReason("values", helm, { readOnly: false, secretReveal: false, portForward: true, exec: true })).toContain("Helm values");
+    expect(disabledReason("values", helm, { readOnly: false, secretReveal: true, portForward: true, exec: true })).toBeNull();
   });
   it("quotes special keys, uses strip chomp without trailing newline, and tolerates missing values", () => {
     const out = decodeSecret({

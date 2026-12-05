@@ -236,7 +236,7 @@ describe("logs of all containers", () => {
 
   it("covers takeUnknownPath, /c/default, and popTo/back edge cases", () => {
     expect(parseRoute("/c/default")).toBeNull();
-    const h = { state: null as unknown, pushState(s: unknown) { this.state = s; }, replaceState(s: unknown) { this.state = s; }, back() {} };
+    const h = { state: null as unknown, pushState(s: unknown) { this.state = s; }, replaceState(s: unknown) { this.state = s; }, back() {}, go() {} };
     const r = createRouter(h, "/not-a-valid-route", "");
     expect(r.takeUnknownPath()).toBe("/not-a-valid-route");
     expect(r.takeUnknownPath()).toBeUndefined();

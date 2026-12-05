@@ -37,10 +37,14 @@ import {
 import { createModelList, modelsStatus, planList, sameBase, storedKey } from "./models";
 import { createAiAdminStore, realApi, type AiAdminApi } from "./store";
 
-const baseView = (over: Partial<AdminAIView> = {}): AdminAIView => ({
-  enabled: true,
-  writable: true,
-  source: "web",
+const baseView = (over: Partial<AdminAIView> = {}): AdminAIView =>
+  ({
+    enabled: true,
+    writable: true,
+    source: "web",
+    file: "",
+    userKeys: {},
+    usageStore: "memory",
   config: {
     providers: [
       {
@@ -67,7 +71,7 @@ const baseView = (over: Partial<AdminAIView> = {}): AdminAIView => ({
   usage: [],
   usageSince: "2026-01-01T00:00:00Z",
   ...over,
-});
+} as AdminAIView);
 
 function fakeApi(over: Partial<AiAdminApi> = {}): AiAdminApi {
   const v = baseView();
@@ -77,12 +81,12 @@ function fakeApi(over: Partial<AiAdminApi> = {}): AiAdminApi {
     reset: vi.fn(async () => v),
     setKey: vi.fn(async () => ({})),
     deleteKey: vi.fn(async () => ({})),
-    check: vi.fn(async () => ({ ok: true, ms: 12 })),
+    check: vi.fn(async () => ({ ok: true as const, ms: 12 })),
     models: vi.fn(async () => []),
-    checkDraft: vi.fn(async () => ({ ok: true, latencyMs: 15 })),
+    checkDraft: vi.fn(async () => ({ ok: true as const, latencyMs: 15 })),
     setMetricsSecret: vi.fn(async () => ({})),
     deleteMetricsSecret: vi.fn(async () => ({})),
-    checkMetrics: vi.fn(async () => ({ ok: true, ms: 10 })),
+    checkMetrics: vi.fn(async () => ({ ok: true as const, ms: 10 })),
     ...over,
   };
 }
@@ -353,8 +357,8 @@ describe("store.ts edge cases", () => {
       deleteMetricsSecret: vi.fn(async () => {
         throw new Error("cannot delete secret");
       }),
-      checkMetrics: vi.fn(async () => ({ ok: true, ms: 9 })),
-      check: vi.fn(() => new Promise((res) => (resolveCheck = res))),
+      checkMetrics: vi.fn(async () => ({ ok: true as const, ms: 9 })),
+      check: vi.fn(() => new Promise<any>((res) => (resolveCheck = res))),
     });
 
     const store = createRoot(() => createAiAdminStore(api));

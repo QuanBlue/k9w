@@ -213,7 +213,7 @@ describe("keys held for a loading dialog", () => {
     press("Enter");
     const reqSubmit = vi.fn();
     const prevented = field();
-    prevented.el.dispatchEvent = () => false;
+    prevented.el.dispatchEvent = vi.fn(() => false);
     (prevented.el as { form: unknown }).form = { querySelector: () => null, requestSubmit: reqSubmit };
     mountWith(prevented.el);
     expect(reqSubmit).not.toHaveBeenCalled();
@@ -222,7 +222,7 @@ describe("keys held for a loading dialog", () => {
     holdKeys(() => {});
     press("Enter");
     const disabledBtn = field();
-    disabledBtn.el.dispatchEvent = () => true;
+    disabledBtn.el.dispatchEvent = vi.fn(() => true);
     (disabledBtn.el as { form: unknown }).form = { querySelector: () => ({ disabled: true }), requestSubmit: reqSubmit };
     mountWith(disabledBtn.el);
     expect(reqSubmit).not.toHaveBeenCalled();
@@ -230,7 +230,7 @@ describe("keys held for a loading dialog", () => {
     holdKeys(() => {});
     press("Enter");
     const noBtn = field();
-    noBtn.el.dispatchEvent = () => true;
+    noBtn.el.dispatchEvent = vi.fn(() => true);
     (noBtn.el as { form: unknown }).form = { querySelector: () => null, requestSubmit: reqSubmit };
     mountWith(noBtn.el);
     expect(reqSubmit).toHaveBeenCalledWith(undefined);
@@ -240,10 +240,10 @@ describe("keys held for a loading dialog", () => {
     press("a");
     press("b");
     const blurOnInput = field();
-    blurOnInput.el.dispatchEvent = () => {
+    blurOnInput.el.dispatchEvent = vi.fn(() => {
       doc.activeElement = body;
       return true;
-    };
+    });
     mountWith(blurOnInput.el);
     expect(blurOnInput.el.value).toBe("a");
   });

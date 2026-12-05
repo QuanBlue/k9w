@@ -156,7 +156,7 @@ describe("the API calls", () => {
     expect(isServiceRes({ group: "", resource: "services" })).toBe(true);
     expect(isServiceRes({ group: "apps", resource: "services" })).toBe(false);
     expect(podPorts({ spec: { containers: [{ name: "app", ports: [{ containerPort: 8080 }] }] } })).toEqual([{ port: 8080, label: "app: 8080" }]);
-    const rows = forwardRows([{ id: "f1", namespace: "ns", pod: "p1", port: 80, tcp: true, cluster: "default", createdAt: "bad", lastActiveAt: "bad", bytesIn: 0, bytesOut: 0 }], 0);
+    const rows = forwardRows([{ id: "f1", namespace: "ns", pod: "p1", port: 80, tcp: true, cluster: "default", createdAt: "bad", lastActiveAt: "bad", expiresAt: "bad", bytesIn: 0, bytesOut: 0 }], 0);
     expect(rows[0]!.cells[3]).toBe("tcp");
     expect(localPortFor(80)).toBe(8080);
     expect(localPortFor(5432)).toBe(5432);

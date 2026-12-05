@@ -404,18 +404,18 @@ describe("aiStore full lifecycle and edge cases", () => {
     const st = aiStore(f.ws);
 
     st.ask("q0");
-    f.opened.at(-1)!.h.onFrame({ id: "1", t: "err", code: "bad", message: "bad msg" } as StreamFrame);
+    f.opened.at(-1)!.h.onFrame({ id: "1", t: "err", code: "bad", message: "bad msg" } as unknown as StreamFrame);
     expect(st.state().items.at(-1)).toMatchObject({ kind: "summary" });
 
     st.ask("q0b");
-    f.opened.at(-1)!.h.onFrame({ id: "1", t: "err", code: "E42" } as StreamFrame);
+    f.opened.at(-1)!.h.onFrame({ id: "1", t: "err", code: "E42" } as unknown as StreamFrame);
     expect(st.state().items.some((i) => i.kind === "note" && i.text === "error E42")).toBe(true);
 
     st.ask("q0c");
     f.opened.at(-1)!.h.onFrame({ id: "1", t: "ping" } as unknown as StreamFrame);
     expect(st.state().running).toBe(true);
 
-    f.opened.at(-1)!.h.onFrame({ id: "1", t: "err", code: "x", reason: "disconnected" } as StreamFrame);
+    f.opened.at(-1)!.h.onFrame({ id: "1", t: "err", code: "x", reason: "disconnected" } as unknown as StreamFrame);
     expect(st.state().running).toBe(false);
 
     st.ask("q0d");
@@ -426,19 +426,19 @@ describe("aiStore full lifecycle and edge cases", () => {
     expect(session.getItem("k9w.ai.conv")).toBe("c1");
     const snap = { id: "c1", rev: "2.bb", model: "p/m", items: [{ kind: "user", text: "resynced" }], waiting: "", running: false, usage: { in: 1, out: 1 } };
     fakeFetch([new Response(JSON.stringify(snap), { status: 200 })]);
-    f.opened.at(-1)!.h.onFrame({ id: "1", t: "err", code: "x", reason: "disconnected" } as StreamFrame);
+    f.opened.at(-1)!.h.onFrame({ id: "1", t: "err", code: "x", reason: "disconnected" } as unknown as StreamFrame);
     await vi.waitFor(() => expect(st.state().rev).toBe("2.bb"));
 
     st.ask("q2");
     fakeFetch([err(404, "not_found")]);
-    f.opened.at(-1)!.h.onFrame({ id: "1", t: "err", code: "x", reason: "disconnected" } as StreamFrame);
+    f.opened.at(-1)!.h.onFrame({ id: "1", t: "err", code: "x", reason: "disconnected" } as unknown as StreamFrame);
     await vi.waitFor(() => expect(st.state().conv).toBe(""));
     expect(session.getItem("k9w.ai.conv")).toBeNull();
 
     st.ask("q3");
     f.emit({ ev: "conv", conv: "c3" });
     fakeFetch([err(500, "internal")]);
-    f.opened.at(-1)!.h.onFrame({ id: "1", t: "err", code: "x", reason: "disconnected" } as StreamFrame);
+    f.opened.at(-1)!.h.onFrame({ id: "1", t: "err", code: "x", reason: "disconnected" } as unknown as StreamFrame);
     await vi.waitFor(() => expect(st.state().running).toBe(false));
     expect(st.state().conv).toBe("c3");
 
@@ -483,18 +483,18 @@ describe("aiStore full lifecycle and edge cases", () => {
     expect(f.opened).toHaveLength(1);
 
     f.emit({ ev: "conv", conv: "c1" });
-    f.emit({ ev: "question", question: { id: "q1", prompt: "Which?", options: ["optA", "optB"], allowOther: true } });
+    f.emit({ ev: "question", question: { id: "q1", text: "Which?", options: ["optA", "optB"] } });
     f.emit({ ev: "done", end: "question" });
     st.answer("", 0);
     expect(f.opened.at(-1)!.open.ai).toMatchObject({ kind: "answer", question: "q1", choice: 0, text: "" });
     expect(st.state().items.some((i) => i.kind === "answer" && i.text === "optA")).toBe(true);
 
-    f.emit({ ev: "question", question: { id: "q2", prompt: "Which?", options: ["optA"], allowOther: true } });
+    f.emit({ ev: "question", question: { id: "q2", text: "Which?", options: ["optA"] } });
     f.emit({ ev: "done", end: "question" });
     st.answer("", 5);
     expect(st.state().items.some((i) => i.kind === "answer" && i.text === "6")).toBe(true);
 
-    f.emit({ ev: "question", question: { id: "q3", prompt: "Free?", options: [], allowOther: true } });
+    f.emit({ ev: "question", question: { id: "q3", text: "Free?", options: [] } });
     f.emit({ ev: "done", end: "question" });
     st.answer("custom text");
     expect(f.opened.at(-1)!.open.ai).toMatchObject({ kind: "answer", question: "q3", text: "custom text" });
@@ -626,7 +626,7 @@ describe("aiStore remaining branch coverage", () => {
     // !alive when resync() and reload() resolve
     let relGet!: () => void;
     vi.stubGlobal("fetch", async (url: string) => {
-      if (url.includes("/api/ai/config")) return ok({ models: [MODEL], readOnly: false, toolCallsPerTurn: 10, userKeys: false });
+      if (url.includes("/api/ai/config")) return new Response(JSON.stringify({ models: [{ ref: "p/m", label: "M", provider: "p", redact: false }], readOnly: false, toolCallsPerTurn: 10, userKeys: false }), { status: 200 });
       await new Promise<void>((r) => (relGet = r));
       return { ok: true, status: 200, text: async () => JSON.stringify({ id: "c1", running: false, items: [] }) } as any;
     });
@@ -634,8 +634,8 @@ describe("aiStore remaining branch coverage", () => {
     const st4 = aiStore(fw.ws);
     await st4.load();
     st4.ask("hi");
-    fw.emit({ t: "ai", ev: "conv", conv: "c1" });
-    fw.emit({ t: "err", code: "x", message: "cut", reason: "disconnected" });
+    fw.emit({ ev: "conv", conv: "c1" });
+    fw.opened.at(-1)!.h.onFrame({ id: "1", t: "err", code: "x", message: "cut", reason: "disconnected" } as unknown as StreamFrame);
     st4.dispose();
     relGet();
     for (let i = 0; i < 6; i++) await Promise.resolve();
@@ -644,8 +644,8 @@ describe("aiStore remaining branch coverage", () => {
     const st5 = aiStore(fw2.ws);
     await st5.load();
     st5.ask("hi");
-    fw2.emit({ t: "ai", ev: "conv", conv: "c1" });
-    fw2.emit({ t: "ai", ev: "done", end: "error", code: "conflict" });
+    fw2.emit({ ev: "conv", conv: "c1" });
+    fw2.emit({ ev: "done", end: "error", code: "conflict" });
     st5.dispose();
     relGet();
     for (let i = 0; i < 6; i++) await Promise.resolve();

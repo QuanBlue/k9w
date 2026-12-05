@@ -1,9 +1,9 @@
 import { createSignal, useContext } from "solid-js";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, keepRecentFailures, type Me } from "./api";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { keepRecentFailures, type Me } from "./api";
 import { HELM_GROUP } from "./helm";
 import { createRouter, type Route } from "./router";
-import { createComponent, createNode, createTextNode, findAll, render, textOf, type Node } from "./test/renderer";
+import { createComponent, createNode, createTextNode, findAll, render, textOf } from "./test/renderer";
 import { EnvCtx, type Env, type ViewHandle } from "./views/env";
 
 const captured = vi.hoisted(() => ({

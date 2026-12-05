@@ -114,8 +114,8 @@ describe("arguments", () => {
 
 describe("slash argSuggestions fallback", () => {
   it("returns empty suggestions for commands without argument completions and preserves tie-break order", () => {
-    expect(suggest("/help extra", { models: [], namespaces: [] })).toEqual([]);
-    const ties = suggest("/ns a", { models: [], namespaces: ["aa", "ab"] });
+    expect(suggest("/help extra", { models: [], namespaces: [], keys: false })).toEqual([]);
+    const ties = suggest("/ns a", { models: [], namespaces: ["aa", "ab"], keys: false });
     expect(ties.map((s) => s.label)).toEqual(["aa", "ab", "all"]);
   });
 });

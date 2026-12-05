@@ -154,7 +154,9 @@ function makeStore(initial?: Partial<ConvState>, initInfo?: AiInfo | null) {
     stop: vi.fn(),
     compact: vi.fn(),
     newConversation: vi.fn(() => setState((s) => ({ ...emptyConv(s.model) }))),
-    open: vi.fn(async (id: string) => setState((s) => ({ ...s, conv: id }))),
+    open: vi.fn(async (id: string) => {
+      setState((s) => ({ ...s, conv: id }));
+    }),
     scope: vi.fn((sc) => setState((s) => ({ ...s, ...(sc.ns !== undefined ? { ns: sc.ns } : {}), ...(sc.goal !== undefined ? { goal: sc.goal } : {}) }))),
     dispose: vi.fn(),
   };
@@ -214,7 +216,7 @@ function setupGlobals(): Env {
       return el;
     },
     body: { appendChild: vi.fn() },
-    execCommand: (...args: any[]) => env.execCommand(...args),
+    execCommand: (...args: any[]) => (env.execCommand as any)(...args),
   });
   vi.stubGlobal("window", {
     innerWidth: 1000,
@@ -225,7 +227,7 @@ function setupGlobals(): Env {
   });
   vi.stubGlobal("getSelection", () => env.selection);
   vi.stubGlobal("matchMedia", () => ({ matches: env.reduced }));
-  vi.stubGlobal("navigator", { clipboard: { writeText: (...args: any[]) => env.clipboardWrite(...args) } });
+  vi.stubGlobal("navigator", { clipboard: { writeText: (...args: any[]) => (env.clipboardWrite as any)(...args) } });
   vi.stubGlobal("URL", {
     createObjectURL: vi.fn(() => {
       const u = `blob:test-${env.createdUrls.length}`;
@@ -600,7 +602,7 @@ describe("Conversation", () => {
           { kind: "tool", at: now - 2000, end: now - 1500, tool: { call: "t2", name: "yaml", target: "yaml pod shop/web-1", state: "ok", note: "ok", ms: 450 } },
           { kind: "tool", tool: { call: "t3", name: "logs", target: "logs web-1", state: "error", note: "denied" } },
           { kind: "text", at: now - 1000, end: now, text: "All good.\n\nWant me to restart?" },
-          { kind: "summary", text: "Done in 3s", tone: "done", at: now - 3000, end: now },
+          { kind: "summary", text: "Done in 3s", tone: "ok", at: now - 3000, end: now },
           { kind: "note", text: "Stopped." },
           { kind: "notice", text: "Blocked." },
           { kind: "sys", text: "Compacted." },

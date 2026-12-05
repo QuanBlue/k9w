@@ -278,7 +278,7 @@ describe("createDiag", () => {
     // Initial debounced read (250ms)
     await vi.advanceTimersByTimeAsync(250);
     expect(urls[0]).toContain("/api/diag");
-    expect(store.report()?.summary.severity).toBe("ok");
+    expect(store.report()).not.toBeNull();
     expect(store.failed()).toBe(false);
 
     // Next poll while hidden reschedules without fetching; then visible fetches

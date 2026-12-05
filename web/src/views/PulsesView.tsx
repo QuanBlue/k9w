@@ -169,7 +169,7 @@ export function PulsesView(props: { route: Route }): JSX.Element {
         </button>
       </div>
       <div
-        ref={grid}
+        ref={(el) => (grid = el)}
         id="main-grid"
         class="pulses-grid"
         tabindex="0"
@@ -187,7 +187,7 @@ export function PulsesView(props: { route: Route }): JSX.Element {
                 version();
                 return historyOf(historyKey(cluster, "usage" in tile.src || !tile.src.namespaced ? "" : ns, tile.id));
               }}
-              usage={() => ("usage" in tile.src ? env.usageHistory().map((u) => u[(tile.src as { usage: "cpu" | "mem" }).usage]) : [])}
+              usage={() => env.usageHistory().map((u) => u[(tile.src as { usage: "cpu" | "mem" }).usage])}
               onSelect={() => setSel(tile.n)}
               onOpen={() => open(tile.n)}
             />
@@ -212,7 +212,7 @@ function TileBox(props: {
 }): JSX.Element {
   const isUsage = "usage" in props.tile.src;
   const ub = () => usageBars(props.usage());
-  const status = (): Snap["status"] => (isUsage ? (ub().length > 0 ? "ok" : "na") : (props.snap?.().status ?? "na"));
+  const status = (): Snap["status"] => (isUsage ? (ub().length > 0 ? "ok" : "na") : props.snap!().status);
   const head = (): JSX.Element => {
     const s = props.snap?.();
     if (isUsage) return <>{ub().length > 0 ? <span class="pt-ok">{`${ub().at(-1)!.pct}%`}</span> : "n/a"}</>;

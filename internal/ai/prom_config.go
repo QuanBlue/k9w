@@ -304,6 +304,9 @@ func (p *PrometheusConfig) authHeader(secret string) string {
 	return ""
 }
 
+// systemCertPool loads the system roots; a variable so that a test can fail it.
+var systemCertPool = x509.SystemCertPool
+
 // newPromHTTP is the client of a Prometheus: every connection goes through the
 // address policy pol (nil: DefaultNetPolicy), on the address that is dialed; no
 // redirect is followed; the certificate check uses the system roots plus
@@ -314,7 +317,7 @@ func newPromHTTP(pol *netguard.Policy, p *PrometheusConfig) (*http.Client, error
 	}
 	tc := &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: p.InsecureSkipTLSVerify} //nolint:gosec // an admin's explicit, warned choice
 	if p.CAPEM != "" {
-		pool, err := x509.SystemCertPool()
+		pool, err := systemCertPool()
 		if err != nil || pool == nil {
 			pool = x509.NewCertPool()
 		}

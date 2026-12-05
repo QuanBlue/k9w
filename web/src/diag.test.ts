@@ -331,6 +331,23 @@ describe("createDiag", () => {
     expect(logoState("ok", report())).toBe("");
     expect(logoState("ok", report({ severity: "crit", nodes: sec("crit", { total: 1, notReady: 1 }) }))).toBe("logo-crit");
 
+    // Additional pure-function branches: statusNote error, api timeout, ago numeric/NaN, resultText error/api-no-checks, columnWidths caps/short row, listRoute missing, askText ok-finding
+    const { summaryLine, ago, resultText, columnWidths, listRoute, askText } = await import("./diag");
+    const errSec = { status: "error" as const, severity: "ok" as const, findings: [] };
+    const toSec = { status: "timeout" as const, severity: "warn" as const, findings: [] };
+    const okSec = { status: "ok" as const, severity: "ok" as const, counts: {}, findings: [{ severity: "ok" as const, kind: "Fine", message: "ok" }] };
+    const rep = { at: "", namespace: "", severity: "warn" as const, nodes: errSec, pods: okSec, events: okSec, api: toSec, latency: { requests: 0, p50Ms: 0, p95Ms: 0, errorPct: 0 } };
+    expect(summaryLine(rep).notes).toContain("nodes: n/a");
+    expect(summaryLine(rep).text).toContain("API timed out");
+    expect(ago(1000, 6000)).toBe("5s");
+    expect(ago("not-a-date", 6000)).toBe("");
+    expect(resultText("nodes", errSec)).toBe("not available");
+    expect(resultText("nodes", toSec)).toBe("timed out");
+    expect(resultText("api", okSec)).toBe("");
+    expect(columnWidths(["A", "B"], [["1"]], [10])).toEqual([3, 3]);
+    expect(listRoute("pods", "", { byGroupResource: () => undefined })).toBeNull();
+    expect(askText(rep)).not.toContain("Fine");
+
     vi.useRealTimers();
     vi.unstubAllGlobals();
   });

@@ -249,5 +249,30 @@ describe("the label and colour in the add / edit form", () => {
     expect(testSummary({ ok: true, canImpersonate: false, mode: "shared", ceiling: { known: true, listed: true, wide: "none", namespaces: [], hidden: 0 } })).toContain(
       "no role can be given",
     );
+
+    const { authText, latencyText, modeClass, formOf, formProblems, emptyForm } = await import("./clusters");
+    expect(authText({ primary: false, fromKubeconfig: true, authKind: "clientCert" } as any)).toBe("kubeconfig (cert)");
+    expect(authText({ primary: false, fromKubeconfig: true, authKind: "token" } as any)).toBe("kubeconfig (token)");
+    expect(authText({ primary: false, fromKubeconfig: false, authKind: "clientCert" } as any)).toBe("client cert");
+    expect(authText({ primary: false, fromKubeconfig: false, authKind: "other" } as any)).toBe("-");
+    expect(latencyText({ checkedAt: "2026-01-01T00:00:00Z" } as any)).toBe("0ms");
+    expect(modeClass("shared identity")).toBe("cl-warnc");
+    expect(modeClass("impersonation")).toBeUndefined();
+    expect(formOf({ id: "c1", displayName: "C1", server: "https://a", fromKubeconfig: true, authKind: "token" } as any).mode).toBe("kubeconfig");
+    expect(formOf({ id: "c2", displayName: "C2", server: "https://a", fromKubeconfig: false, authKind: "clientCert" } as any).mode).toBe("clientCert");
+    expect(formProblems({ ...emptyForm(), id: "c1", displayName: "x".repeat(65), mode: "clientCert", server: "https://a" }, false)).toMatchObject({
+      displayName: expect.stringContaining("64"),
+      clientCert: expect.stringContaining("certificate"),
+      clientKey: expect.stringContaining("key"),
+    });
+    expect(
+      formProblems(
+        { ...emptyForm(), id: "c1", mode: "clientCert", server: "https://new" },
+        true,
+        { id: "c1", server: "https://old", insecure: false, hasCA: false } as any,
+      ).clientCert,
+    ).toContain("certificate and key again");
+    expect(testSummary({ ok: false, canImpersonate: false } as any)).toBe("failed: no answer");
+    expect(ceilingText({ known: true, listed: true, wide: "unknown" as any, namespaces: [{ name: "a", max: "viewer" }], hidden: 0 })).toContain("viewer in a");
   });
 });

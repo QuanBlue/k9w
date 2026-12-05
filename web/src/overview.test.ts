@@ -85,5 +85,40 @@ describe("where a row leads", () => {
 
     expect(stepBlock(2, 1, BLOCKS.map(() => true))).toBe(2);
     expect(objectList({ kind: "Pod", namespace: "shop", name: "p1" }, { byGroupResource: () => undefined })).toBeNull();
+
+    // Additional overview formatting/branch coverage
+    const { percent } = await import("./overview");
+    expect(age("not-a-date", 1000)).toBe("");
+    expect(percent({ used: 5, alloc: 0 })).toBe(0);
+    expect(healthText({ severity: "info", sections: { nodes: "no_access", pods: "timeout", events: "error", api: "ok" }, failingPods: 0 })).toContain("nodes no access");
+    expect(healthText({ severity: "warn", sections: {}, failingPods: 0 })).toBe("warn");
+    const blocks = blocksOf(
+      {
+        at: "2026-01-01T00:00:00Z",
+        limited: false,
+        attention: [],
+        namespaces: [{ name: "empty", pods: 0, failing: 0, workloads: 0 }],
+        cluster: {
+          version: "",
+          nodes: 2,
+          ready: 2,
+          cordoned: 1,
+          truncated: true,
+          cpu: { used: 950, alloc: 1000 },
+          mem: { used: 800, alloc: 1000 },
+          metricsNote: undefined,
+          health: { severity: "warn", sections: { pods: "warn" }, failingPods: 1 },
+        },
+        events: [{ reason: "BackOff", count: 2, occurrences: 2, newest: "2026-01-01T00:00:00Z", message: "restarting" }],
+        changes: [{ kind: "Deployment", namespace: "shop", name: "web", what: "updated", at: "2026-01-01T00:00:00Z" }],
+        notes: [],
+      },
+      Date.parse("2026-01-01T00:01:00Z"),
+    );
+    expect(blocks.find((b) => b.id === "namespaces")!.rows[0]!.level).toBe("dim");
+    expect(blocks.find((b) => b.id === "cluster")!.rows[1]!.level).toBe("warn");
+    expect(blocks.find((b) => b.id === "cluster")!.rows[2]!.level).toBe("crit");
+    expect(blocks.find((b) => b.id === "cluster")!.rows[3]!.level).toBe("warn");
+    expect(blocks.find((b) => b.id === "events")!.rows.some((r) => r.key === "e|BackOff" && r.level === "warn")).toBe(true);
   });
 });

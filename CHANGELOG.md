@@ -32,6 +32,11 @@ change flags, chart values or the API.
 - **The xray of all namespaces was refused for a user limited to namespaces** (`403`, a list across
   all namespaces its roles do not give), while the lists fan out per namespace. It now reads each
   of the user's namespaces the same way and shows nothing of the others.
+- **A refusal caused by an out-of-date RBAC manifest now says so.** After a row changes on an
+  impersonation cluster, its new role group is not bound until an administrator applies the
+  manifest (k9w still does not apply it). While k9w knows the manifest is out of date, a `403` from
+  the API server on that cluster keeps its status and adds "this cluster's RBAC manifest is out of
+  date … a k9w administrator must apply it" to the message, on the REST API and the WebSocket.
 
 ### Fixed: `k9w cluster` and the install name
 

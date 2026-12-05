@@ -276,6 +276,9 @@ func New(primary *kube.Factory, st *Store, o Options) *Registry {
 	}
 	r := &Registry{opt: o, store: st, entries: map[string]*entry{}}
 	r.primary = (&entry{id: DefaultID, primary: true, factory: primary, status: StatusUnknown}).startLife()
+	if primary != nil {
+		primary.SetForbiddenNote(func() string { return r.staleNote(DefaultID) })
+	}
 	return r
 }
 
@@ -398,6 +401,8 @@ func (r *Registry) build(c Stored) (*kube.Factory, error) {
 		return nil, err
 	}
 	f.UseAllowlist(src)
+	id := c.ID
+	f.SetForbiddenNote(func() string { return r.staleNote(id) })
 	return f, nil
 }
 

@@ -141,10 +141,12 @@ func IsIdentityError(err error) bool {
 // dev identity with the kubeconfig credentials. An impersonating factory
 // serves only user identities, each through impersonation.
 type Factory struct {
-	base    *rest.Config
-	dev     bool
-	cluster string
-	allowed map[string]bool
+	base *rest.Config
+	// forbidNote is SetForbiddenNote's function; nil: none.
+	forbidNote atomic.Pointer[func() string]
+	dev        bool
+	cluster    string
+	allowed    map[string]bool
 	// live, when set, replaces allowed: the allowlist the server changes at
 	// run time.
 	live GroupSource
@@ -439,7 +441,8 @@ func (f *Factory) impersonatedConfig(user, account string, groups []string) *res
 		if inner != nil {
 			rt = inner(rt)
 		}
-		return &impersonationGuard{next: rt, user: user, account: account, groups: slices.Clone(groups)}
+		// Outside the guard: a 403 of the API server may carry a note (SetForbiddenNote).
+		return &noteGuard{next: &impersonationGuard{next: rt, user: user, account: account, groups: slices.Clone(groups)}, note: f.forbiddenNote}
 	}
 	return cfg
 }

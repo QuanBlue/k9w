@@ -1178,6 +1178,9 @@ T("live: a downgrade, a removal and a second tab while the user works", async ({
   // Kubernetes (fail closed, docs/clusters.md); the owner applies it.
   const before = await call(ed, "GET", q("/api/object/_/v1/configmaps/team-a/authz-cm", "lab"), undefined, {}, tab2);
   L("tab 2 read after downgrade, manifest not yet applied", "deny", outcome(before), why(before));
+  // The refusal keeps Kubernetes' status and says the manifest is out of date (D6).
+  const says = before.status === 403 && /RBAC manifest is out of date/.test(before.body?.error?.message ?? "");
+  L("that refusal says the RBAC manifest is out of date", "allow", says ? "allow" : "deny", why(before));
   await applyRbac("lab", k2);
   L("open socket closed on downgrade", "allow", st.closed?.code === 1008 ? "allow" : "deny", `${JSON.stringify(st.closed)} after ${Date.now() - t0} ms`);
   const sc = await call(ed, "POST", q("/api/scale/apps/v1/deployments/team-a/authz-web", "lab"), { replicas: 2 }, {}, tab2);

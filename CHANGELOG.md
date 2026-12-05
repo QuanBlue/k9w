@@ -7,6 +7,14 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Fixed: small web details
+
+- `:ctx` picker: wider, with a MODE column, so names and marks are no longer cut.
+- Marked rows (space) look like k9s: the text in the mark colour on a faint tint, no frame.
+- Every modal dims the page behind it more, in every theme.
+- Roles dialog: one fixed height for every page, the open page highlighted, readable tables.
+- Opening the admin console on a dev-mode server says why it is not there (no sign-in, no accounts) and how to start a server that has it.
+
 ### Changed: the cluster overview reads at a glance
 
 - **Summary first.** The overview opens on a summary that fits one screen: the tiles and four

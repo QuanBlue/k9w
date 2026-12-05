@@ -604,6 +604,11 @@ export const isSuperAdmin = (me: Me) => me.mode === "local" && (me.superAdmin ??
 export const isClusterAdmin = (me: Me) => me.mode === "local" && !isSuperAdmin(me) && (me.adminClusters?.length ?? 0) > 0;
 /** May open the admin console. */
 export const isAdmin = (me: Me) => isSuperAdmin(me) || isClusterAdmin(me);
+/** Why the admin console does not open: not an administrator, or a dev-mode server, which has no sign-in. */
+export const adminDenied = (me: Me): string =>
+  me.mode === "local"
+    ? "the admin console is for members of k9w:super-admin and k9w cluster admins"
+    : "this server runs in dev mode (no sign-in, no accounts): start it with --users-file, or ./run.sh --local, to use the admin console";
 
 const userPath = (name: string) => `/api/admin/users/${encodeURIComponent(name)}`;
 

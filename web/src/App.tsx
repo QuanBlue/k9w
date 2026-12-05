@@ -2,7 +2,7 @@
 // flash line, help. Views register a ViewHandle that drives key dispatch.
 
 import { createComputed, createEffect, createMemo, createSignal, ErrorBoundary, For, Match, on, onCleanup, onMount, Show, Switch, untrack, type JSX } from "solid-js";
-import { ApiError, changePassword, errorText, featuresFor, getCanI, getNamespaces, getResources, isAdmin, listClusters, logout, logoutAll, recentFailuresText, takeRecentFailures, type ClusterInfo, type Me } from "./api";
+import { ApiError, changePassword, errorText, featuresFor, getCanI, getNamespaces, getResources, adminDenied, isAdmin, listClusters, logout, logoutAll, recentFailuresText, takeRecentFailures, type ClusterInfo, type Me } from "./api";
 import { DEFAULT_CLUSTER } from "./cluster";
 import { lazyDialog, lazyOverlay, lazyView } from "./components/Lazy";
 import { CANI_RES, checkTarget, type CanIArgs } from "./cani";
@@ -702,7 +702,7 @@ export function App(props: AppProps): JSX.Element {
         return;
       case "admin":
         if (!isAdmin(props.me)) {
-          setFlash(props.me.mode === "local" ? "the admin console is for members of k9w:super-admin and k9w cluster admins" : "dev mode has no accounts, audit log or settings to manage", "warn");
+          setFlash(adminDenied(props.me), "warn");
           return;
         }
         // Inside the console a section change replaces the entry, so Esc still leaves the console.

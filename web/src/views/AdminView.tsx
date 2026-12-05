@@ -7,7 +7,7 @@
 
 import { createEffect, createSignal, For, Match, onCleanup, onMount, Show, Switch, type JSX } from "solid-js";
 import { adminRoute, sectionsFor, stepSection, type AdminSection } from "../admin";
-import { isAdmin, isSuperAdmin } from "../api";
+import { adminDenied, isAdmin, isSuperAdmin } from "../api";
 import type { AiKeep } from "../ai/admin/keep";
 import { Banner, Frame } from "../components/Frame";
 import type { Hint } from "../components/Header";
@@ -42,7 +42,7 @@ function Denied(): JSX.Element {
   env.setView({ ctxs: ["global", "ended"], helpTitle: "Admin", act: (b) => b.action === "escape" && env.back() });
   return (
     <Frame title={{ name: "Admin" }}>
-      <Banner level="err">{env.me.mode === "local" ? "the admin console is for members of k9w:super-admin and k9w cluster admins" : "dev mode has no accounts, audit log or settings to manage"}</Banner>
+      <Banner level="err">{adminDenied(env.me)}</Banner>
     </Frame>
   );
 }

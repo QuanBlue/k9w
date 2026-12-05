@@ -54,6 +54,15 @@ func clusterDeps(args []string, stderr io.Writer, getenv func(string) string, co
 			args = append([]string{"--users-file", f}, args...)
 		}
 	}
+	// The install name decides the user the connection test asks about: the server's own
+	// (K9W_INSTALL_NAME, which the chart sets; else k9w's namespace in a pod, "local" outside).
+	mode := config.ModeLocal
+	if !hasUsersFile(args) && getenv("KUBERNETES_SERVICE_HOST") != "" {
+		mode = config.ModeInCluster
+	}
+	if deps.Install, err = config.InstallName(getenv("K9W_INSTALL_NAME"), mode, getenv); err != nil {
+		return nil, deps, done, fmt.Errorf("K9W_INSTALL_NAME: %w", err)
+	}
 	if !hasUsersFile(args) && getenv("KUBERNETES_SERVICE_HOST") != "" {
 		// In a cluster k9w must not be pointed at its own API server.
 		if ip, err := netip.ParseAddr(getenv("KUBERNETES_SERVICE_HOST")); err == nil {

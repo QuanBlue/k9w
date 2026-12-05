@@ -32,6 +32,10 @@ type CLIDeps struct {
 	// Groups is the impersonation allowlist (K9W_GROUPS, as for the server);
 	// nil is the default groups.
 	Groups []string
+	// Install is the install name of the server (K9W_INSTALL_NAME; in a pod its
+	// namespace): the user k9w:install:<name> the connection test asks about and
+	// the RBAC manifest names. "" is the default name, "local".
+	Install string
 	// Allow and Deny are the --cluster-allow-cidrs and --cluster-deny-cidrs of
 	// the server; Own is k9w's own cluster address when it runs in a cluster.
 	Allow, Deny []netip.Prefix
@@ -56,6 +60,8 @@ commands:
                                              in FILE ("-": standard input), as the admin console does
   look <id> [--label L] [--color C]          show the label and colour of a cluster ("default" is
                                              k9w's own), or set them ("" removes one)
+  rbac <id>                                  print the RBAC manifest of a cluster's access table, as
+                                             Admin > Clusters > y does (impersonation mode)
 
 The kubeconfig is checked as on the web: no exec plugin, no file reference, no
 proxy. Its credentials are sealed with the key in the keys file next to the
@@ -161,7 +167,7 @@ func parseArgs(args []string) (cliArgs, error) {
 	}
 	a.cmd = pos[0]
 	want := 0
-	if a.cmd == "delete" || a.cmd == "access" || a.cmd == "look" {
+	if a.cmd == "delete" || a.cmd == "access" || a.cmd == "look" || a.cmd == "rbac" {
 		want = 1
 	}
 	if a.cmd == "test" && a.kubeconfig == "" {
@@ -192,7 +198,7 @@ func RunCommand(ctx context.Context, args []string, stdout, stderr io.Writer, de
 		return 2
 	}
 	switch a.cmd {
-	case "list", "add", "delete", "test", "access", "look":
+	case "list", "add", "delete", "test", "access", "look", "rbac":
 	default:
 		fmt.Fprintf(stderr, "k9w cluster: unknown command %q\n\n%s", a.cmd, clusterUsage)
 		return 2
@@ -269,7 +275,7 @@ func openRegistry(ctx context.Context, usersFile string, deps CLIDeps) (*Registr
 	}
 	// Local: a kind cluster listens on 127.0.0.1. In a cluster: no loopback.
 	policy := &NetPolicy{Allow: deps.Allow, Deny: deps.Deny, AllowLoopback: local, Own: deps.Own}
-	r := New(nil, st, Options{Groups: StaticGroups(groups), Net: policy, NoBackgroundChecks: true, UserAgent: "k9w-cli"})
+	r := New(nil, st, Options{Groups: StaticGroups(groups), Net: policy, NoBackgroundChecks: true, UserAgent: "k9w-cli", Install: deps.Install})
 	if err := r.Load(ctx); err != nil {
 		return nil, fmt.Errorf("reading the clusters: %w", err)
 	}
@@ -296,6 +302,8 @@ func (c *cli) run(a cliArgs) error {
 			return c.showAccess(a.id)
 		}
 		return c.record(audit.ClusterAccessUpdate, a.id, c.setAccess(a))
+	case "rbac":
+		return c.rbac(a.id)
 	case "look":
 		if a.label == nil && a.color == nil {
 			return c.showLook(a.id)
@@ -391,6 +399,18 @@ func (c *cli) showAccess(id string) error {
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", e.Subject, e.Name, e.Role, ns)
 	}
 	return w.Flush()
+}
+
+// rbac prints the manifest of the cluster's access table (GET
+// /api/admin/clusters/{id}/rbac.yaml). The CLI does not read a cluster's mode, so
+// it is the impersonation manifest; a shared-identity cluster needs none.
+func (c *cli) rbac(id string) error {
+	y, err := c.reg.RBACManifest(id)
+	if err != nil {
+		return err
+	}
+	_, err = io.WriteString(c.stdout, y)
+	return err
 }
 
 // setAccess replaces the table of a cluster with the JSON array in a.set, checked

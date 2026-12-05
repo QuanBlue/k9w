@@ -7,6 +7,16 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Fixed: `k9w cluster` and the install name
+
+- **`k9w cluster add` and `test` asked about the wrong user.** The CLI always tested whether a
+  credential may impersonate `k9w:install:local`, whatever the server's `--install-name`
+  (`K9W_INSTALL_NAME`, or k9w's namespace in a pod), so a credential pinned to the real install
+  user was reported as unable to impersonate (shared identity). It now reads `K9W_INSTALL_NAME`,
+  then the pod's namespace, as the server does.
+- **`k9w cluster rbac <id>`** prints the RBAC manifest of a cluster's access table from a shell, as
+  Admin > Clusters > `y` does.
+
 ### Added: shared identity for kubeconfigs that cannot impersonate
 
 - **A remote cluster whose credentials may not impersonate now works.** k9w tells it apart

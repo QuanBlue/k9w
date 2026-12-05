@@ -240,3 +240,37 @@ func TestCLIAccess(t *testing.T) {
 		t.Errorf("no id: %+v", r)
 	}
 }
+
+// `k9w cluster rbac` prints the manifest of a table, with the install user of the
+// server (CLIDeps.Install), not always the default one.
+func TestCLIRBACManifest(t *testing.T) {
+	dir := t.TempDir()
+	uf := filepath.Join(dir, "users.json")
+	table := filepath.Join(dir, "access.json")
+	if err := os.WriteFile(table, []byte(`[{"subject":"user","name":"bob","role":"editor","namespaces":["team-a"]}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r := runCLI(t, uf, "access", "default", "--set", table); r.code != 0 {
+		t.Fatalf("set: %+v", r)
+	}
+	var out, errb bytes.Buffer
+	code := RunCommand(context.Background(), []string{"rbac", "default", "--users-file", uf}, &out, &errb, CLIDeps{Install: "team-x"})
+	if code != 0 {
+		t.Fatalf("rbac: %d %s", code, errb.String())
+	}
+	y := out.String()
+	for _, want := range []string{`"k9w:install:team-x"`, `"k9w:ns:team-a:editor"`, "kind: RoleBinding", "namespace: team-a"} {
+		if !strings.Contains(y, want) {
+			t.Errorf("manifest lacks %s:\n%s", want, y)
+		}
+	}
+	if strings.Contains(y, "k9w:install:local") {
+		t.Errorf("manifest names the default install user:\n%s", y)
+	}
+	if r := runCLI(t, uf, "rbac", "nope"); r.code != 1 {
+		t.Errorf("unknown cluster: %+v", r)
+	}
+	if r := runCLI(t, uf, "rbac"); r.code != 2 {
+		t.Errorf("no id: %+v", r)
+	}
+}

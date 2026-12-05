@@ -33,7 +33,7 @@ Verified so far: unit tests, an end-to-end run in Chromium against a kind cluste
 | Actor | Can |
 |---|---|
 | Unauthenticated network client | Reach the login endpoints and the static files, and use a [port forward](#port-forwarding) whose link they have |
-| Authenticated user | Do what the RBAC of `k9w:<name>` and their groups allows, within the features the server enables |
+| Authenticated user | Do what the RBAC of the groups the cluster's access table gives the account allows (in [shared identity](#shared-identity) mode, what k9w's own role check allows), within the features the server enables |
 | Malicious web page in a user's browser | Make the browser send requests, open WebSockets, try DNS rebinding |
 | Another application on the same host, when k9w runs under a sub path | Run script in k9w's origin, if that application has an XSS bug or is hostile; see [Sub path and a shared origin](#sub-path-and-a-shared-origin) |
 | Operator with `kubectl exec` into the k9w pod | Run `k9w user ...` and read the pod's Secrets, if RBAC allows |
@@ -131,7 +131,7 @@ k9w itself.
 ### Out of scope
 
 - A compromised browser, or malware on the user's machine.
-- A malicious cluster administrator, or anyone who can already act as `k9w:<name>` through other means.
+- A malicious cluster administrator, or anyone who can already impersonate k9w's install user and role groups through other means.
 - A compromised API server, or etcd read without encryption at rest.
 - Denial of service by a client that holds many connections.
 - Supply-chain attacks on dependencies beyond what CI checks today.

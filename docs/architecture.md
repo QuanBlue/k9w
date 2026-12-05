@@ -11,9 +11,9 @@ Browser (SolidJS)
    v
 k9w (single Go binary, 1 or more replicas)
    |  dev mode:      kubeconfig identity, no login
-   |  local/cluster: impersonates user=k9w:<name>, groups=[k9w:<role>...]
+   |  local/cluster: impersonates user=k9w:install:<name>, groups=[k9w:<role>...]
    v
-kube-apiserver  -- Kubernetes RBAC decides everything
+kube-apiserver  -- Kubernetes RBAC decides
                    (the primary cluster, and any remote cluster an admin added)
 
 k9w --HTTPS--> model provider   (only with --feature-ai; see "AI assistant")
@@ -23,9 +23,9 @@ k9w is one Go binary with the built frontend embedded through `go:embed`. It tal
 
 **Built.** Routes live under the base path, the path of `--external-url` (`""` for `https://k9w.example.com`, `/a/k9w` for `https://admin.example.com/a/k9w`): `<base>/api/...`, `<base>/ws`, `<base>/assets/...`, `<base>/healthz`, `<base>/readyz`, and the single-page app under `<base>/` with deep links such as `<base>/ns/default/pods`. `GET <base>` redirects to `<base>/`, anything else outside the base path is `404`, and `/healthz` and `/readyz` are also answered at the root for probes. A wrapper in `internal/server` checks the prefix on a segment boundary, refuses non-canonical paths, and hands the rest of the stack root-relative paths. The frontend is built with relative asset URLs (Vite `base: "./"`); the server inserts `<base href="<base>/">` into `index.html`, and the app reads the base from it once (`web/src/base.ts`) for `fetch`, the WebSocket URL and the history router. One binary therefore serves any base path chosen at deploy time. The reverse proxy must forward the full path unchanged. `make dev` (Vite on 5173) serves at the root only. Details in [api.md](api.md) D.1 and [ADR 0004](decisions/0004-base-path.md).
 
-Because the backend never decides what a user may do, there is no authorization layer in k9w. Kubernetes RBAC is the only one.
+For cluster objects Kubernetes RBAC decides: k9w only chooses, from the cluster's access table, which groups to impersonate, and adds refusals on top (feature flags, protected namespaces, the limits of a k9w cluster admin). The exception is a remote cluster whose credentials cannot impersonate, where nothing on the cluster tells users apart and k9w enforces the roles itself ([shared identity](security.md#shared-identity)).
 
-**Built:** browsing every resource kind the cluster serves (through API discovery, so custom resources too), describe, YAML with Secret masking, drill-down, logs, an interactive shell, port forwarding over HTTP, edit, delete, scale, restart, cordon and drain, rollout history and undo, set image, CronJob trigger and suspend, Secret reveal, Helm releases, login with local accounts and TOTP or passkeys, impersonation, an admin console, several clusters, an AI assistant, an audit log, and a Helm chart with a generated Kustomize base. **Not implemented:** OIDC, passwordless sign-in.
+**Built:** a cluster overview, browsing every resource kind the cluster serves (through API discovery, so custom resources too), describe, YAML with Secret masking, drill-down, XRay, logs, an interactive shell, port forwarding over HTTP and raw TCP, bulk actions, edit, delete, scale, restart, cordon and drain, rollout history and undo, set image, CronJob trigger and suspend, Secret reveal, Helm releases, login with local accounts and TOTP or passkeys, impersonation, an admin console, several clusters, an AI assistant, an audit log, and a Helm chart with a generated Kustomize base. **Not implemented:** OIDC, passwordless sign-in.
 
 ## Run modes
 
@@ -34,9 +34,9 @@ Because the backend never decides what a user may do, there is no authorization 
 | Flags | `--dev-kubeconfig[=PATH]` | `--kubeconfig=PATH --users-file=PATH --external-url URL` | none; chosen when `KUBERNETES_SERVICE_HOST` is set; `--external-url` required |
 | Status | Built | Built | Built; installed with the Helm chart and tested on kind behind Envoy Gateway; not run on a production or managed cluster |
 | Login | None | Password, then TOTP or a passkey | Password, then TOTP or a passkey |
-| Kubernetes identity | The kubeconfig user | Impersonated `k9w:<name>` through the kubeconfig identity | Impersonated `k9w:<name>` through the pod's ServiceAccount |
+| Kubernetes identity | The kubeconfig user | Impersonated `k9w:install:<name>` through the kubeconfig identity | Impersonated `k9w:install:<name>` through the pod's ServiceAccount |
 | User store | None | JSON file and a keys file, mode `0600` (plus `ai.json` and `clusters.json`) | Secrets `k9w-users` and `k9w-keys` in the pod's namespace (plus `k9w-ai` and `k9w-clusters`) |
-| Admin console | None | All seven sections | Users, AI, Clusters and Statistics. Audit log (unless the chart's `persistence.enabled`), Server settings and group management need local mode |
+| Admin console | None | All eight sections | Users, Clusters, AI, Backup, Statistics and Audit log (recent events only without a volume). Security and Server are read-only; creating groups needs local mode |
 | Binding | `127.0.0.1` only | `--listen`, default `127.0.0.1:8080` | `--listen` |
 | Intended use | Building and trying the UI | Development and testing of login and impersonation | A shared deployment (see the limits in [security.md](security.md#not-implemented-or-not-verified-yet)) |
 
@@ -51,9 +51,9 @@ Each rule below exists to keep memory flat as the cluster grows. Measured on 202
 | Measure | Value |
 |---|---|
 | Memory, dev mode on a 1-node kind cluster with 39 pods | about 28 MB idle, about 33 MB with one viewer |
-| Static binary with the UI (linux/amd64) | 34 MB (34,414,752 bytes) |
-| Image download, compressed (the published `edge` image) | about 13 MB amd64, 11 MB arm64 |
-| Initial JavaScript, gzipped | 83.2 KB (budget 150 KB) |
+| Static binary with the UI (linux/amd64) | 41 MB (40,976,544 bytes) |
+| Image download, compressed (the published `edge` image) | about 16 MB amd64, 15 MB arm64 |
+| Initial JavaScript, gzipped | 110.8 KB (budget 150 KB) |
 
 A password login uses argon2id with 64 MiB, so memory rises for a moment during each login. Measurements with up to 20,000 pods are in [benchmark.md](benchmark.md).
 
@@ -167,7 +167,7 @@ Idle memory does not grow when nobody uses the assistant. The service starts wit
 - The URL mirrors the view: `[/c/<cluster>]/ns/<namespace>/<resource>[/<name>[/<view>]]`, with `?c=<container>` and `&prev=1` for logs and shell, and `?filter=` and `&sort=` for lists. Views can be bookmarked and the back button works. The stack behind `Esc` and the breadcrumbs travels in the browser history state, and is derived for a deep link.
 - Key bindings live in one table (`web/src/keys.ts`). The header hints and the `?` overlay are generated from it. See [keybindings.md](keybindings.md).
 - xterm.js is loaded only when a shell opens, and CodeMirror only when the YAML editor opens. Describe and YAML views use a small hand-written highlighter, and logs use a hand-written list.
-- No UI component library, no CSS framework, and nothing loaded from a CDN. The initial JavaScript bundle (before lazy chunks) has a budget of 150 KB gzipped, checked in CI (`make size`). It measures 90.5 KB. Everything a first table does not need is a chunk of its own, fetched with `import()` when it is first opened: the admin console, Pulses, the rules and Helm history views, rarely used dialogs, the guide, the assistant, the editor and the terminal. `web/src/components/Lazy.tsx` is the one way to do it for views and dialogs (keys keep working while a chunk loads, and a chunk that cannot be fetched says so), and `web/src/bundle.test.ts` fails when a static import brings one of them back.
+- No UI component library, no CSS framework, and nothing loaded from a CDN. The initial JavaScript bundle (before lazy chunks) has a budget of 150 KB gzipped, checked in CI (`make size`). It measures 110.8 KB. Everything a first table does not need is a chunk of its own, fetched with `import()` when it is first opened: the admin console, Pulses, the rules and Helm history views, rarely used dialogs, the guide, the assistant, the editor and the terminal. `web/src/components/Lazy.tsx` is the one way to do it for views and dialogs (keys keep working while a chunk loads, and a chunk that cannot be fetched says so), and `web/src/bundle.test.ts` fails when a static import brings one of them back.
 - The login screens, QR code (generated in the browser), recovery code screen and step-up dialog are part of the same bundle.
 
 ## WebSocket behavior
@@ -184,7 +184,8 @@ One socket per tab, bound to one cluster, with JSON text frames and binary frame
 
 ```
 cmd/k9w/                 main, serve and its restart supervisor, user, cluster, settings, ai check,
-                         backup and restore (files, s3://, backup list and keygen), version
+                         backup and restore (files, s3://, backup list and keygen), port-forward,
+                         uninstall-cleanup, version
 internal/
   ai/                    AI assistant: providers (Anthropic, OpenAI-compatible), tools, agent loop,
                          conversations (sealed shards), proposals, secret filter
@@ -198,6 +199,7 @@ internal/
   config/                flags, environment, validation
   diag/                  the quick cluster diagnostic of the header
   integrity/             HMAC over stored records
+  overview/              the report of the cluster overview
   netguard/              address policy of outbound connections to remote clusters and model providers
   kube/                  client factory and impersonation guard, discovery, Table list/watch,
                          objects, writes, describe, logs, exec and port-forward streams, metrics, Helm releases,
@@ -206,9 +208,12 @@ internal/
   objstore/              small S3 client (SigV4, STS web identity) used by objbackup and the bucket CLI
   portforward/           port forwards, their shared records, and the sandboxed HTTP proxy under /_pf/
   protect/               protected namespaces
+  roles/                 the names of k9w's built-in groups
   server/                HTTP router, middleware, security headers, static files, /api/ai
   settings/              the settings saved in the admin console (local mode)
   stats/                 statistics of the admin console, hourly buckets
+  uninstall/             deletes k9w's data at `helm uninstall`
+  filelock/              locks of the files of local mode
   store/                 user, key and other stores: JSON files (local) and Secrets (in-cluster)
   volstats/              used space of persistent volumes, read from the kubelets
   ws/                    WebSocket hub, protocol, watch reference counting, log, exec and assistant streams

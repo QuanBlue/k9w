@@ -52,6 +52,7 @@ change flags, chart values or the API.
 - `GET /api/overview` adds `pods` (by phase), `warningTimeline` (12 slots of 5 minutes) and
   `cluster.allocatable` and `cluster.requests` (whole-cluster reports only), from the lists it
   already reads. `Restarts` rows now sort after every other warning, so the cap cuts them first.
+
 ### Changed: the admin console's Users and Clusters
 
 - **One `edit` button per row.** In Admin > Users a user row had up to eight small buttons, and
@@ -245,6 +246,7 @@ change flags, chart values or the API.
 - The console's add and edit forms of a cluster have the label and colour, and both now show
   wherever the cluster is named: the header, the `:ctx` picker (whose filter finds a label) and
   `:about`.
+
 ### Changed: the cluster name in the header opens the overview
 
 - A click on the cluster name in the header opens the cluster overview; the cluster picker is the

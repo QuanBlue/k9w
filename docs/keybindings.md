@@ -73,27 +73,36 @@ The YAML editor, the Security and Server sections of the admin console and its A
 
 k9w opens on the cluster overview, and so does a cluster switch (`:ctx`). A deep link, a bookmark or a sign-in link still opens its own page. `:overview` (`:ov`, `:home`) or a click on the cluster name in the header comes back to it; the `⇄` button next to the name opens the [cluster picker](#cluster-picker-ctx). The overview is read again every 10 seconds while the tab is visible.
 
-It has four framed blocks (side by side on a wide screen, stacked on a narrow one):
+It opens on a summary that fits one screen: a strip of tiles (nodes ready, pods running, failing pods, Warning events of the last hour, CPU and memory) above up to four cards, each with its chart and the rows that fit. A tile is coloured only when it needs a look; a click on it opens the card's detail that says more ("Failing pods" opens Needs attention filtered to them).
 
-1. **Needs attention**: pods in CrashLoopBackOff, ImagePullBackOff or ErrImagePull, CreateContainerConfigError, OOMKilled in the last hour, Pending for over a minute (with the scheduler's reason), Failed or Evicted, or restarted 5 times or more with a restart in the last day; Deployments, StatefulSets and DaemonSets with fewer ready than desired; nodes NotReady or cordoned; PVCs Pending; failed Jobs. Each row shows the kind, namespace/name, reason and age.
-2. **Namespaces**: pods, failing pods, workloads, CPU and memory per namespace, failing ones first.
-3. **Cluster & nodes**: version, nodes ready/total, CPU and memory (or why they are not available), and the health line of the [diagnostic](#cluster-diagnostic) (`!`). Hidden for an account that may not read the nodes.
-4. **Warning events & changes**: Warning events of the last hour grouped by reason, with the count and the newest object; rollouts, scales and spec changes of the last hour.
+1. **Needs attention**: pods in CrashLoopBackOff, ImagePullBackOff or ErrImagePull, CreateContainerConfigError, OOMKilled in the last hour, Pending for over a minute (with the scheduler's reason), Failed or Evicted, or restarted 5 times or more with a restart in the last day; Deployments, StatefulSets and DaemonSets with fewer ready than desired; nodes NotReady or cordoned; PVCs Pending; failed Jobs. Chips count the rows by reason; the worst come first and restarts last.
+2. **Namespaces**: pods, failing pods, workloads, CPU and memory per namespace, failing ones first, with bars for CPU and memory (the columns are left out without metrics).
+3. **Cluster & nodes**: version, nodes ready/total, CPU and memory used against allocatable with a mark at the requests (or why they are not available), the pods by phase, and the health of the [diagnostic](#cluster-diagnostic) (`!`) as badges. Hidden for an account that may not read the nodes.
+4. **Warning events & changes**: warnings and changes per 5 minutes of the last hour, then Warning events grouped by reason, with the count and the newest object, and rollouts, scales and spec changes.
 
-An account limited to some namespaces sees only those: the server counts nothing else, and the title says "your namespaces".
+A card opens its detail, the full list, at its own address (`/ns/_/overview/<block>`), so Back and Forward work. An account limited to some namespaces sees only those: the server counts nothing else, and the title says "your namespaces".
 
-| Key | Action |
+| Key | In the summary |
 |---|---|
-| `1`-`4` | Go to that block |
-| `Tab` `Shift-Tab` | Next, previous block |
-| `j` `k` `↓` `↑` `g` `G` | Move in the block |
-| `Enter` or a click | Open: the object in its list (filtered to it, the cursor on it), a namespace's pods, the nodes, the diagnostic |
-| `d` | Describe the object of the row |
-| `/` | Filter the block (regex; `!` inverts) |
+| `1`-`4`, or a click on a card | Open that card's detail |
+| `Tab` `Shift-Tab` `j` `k` `↓` `↑` | Next, previous card |
+| `Enter` | Open the focused card |
+| `c` | Open Needs attention with one reason only |
 | `r` | Read the overview again now |
-| `Esc` | Clear the block's filter, else back |
+| `Esc` | Back |
 
-`Esc` from a list opened here comes back to the overview, the cursor on the same row.
+| Key | In a detail |
+|---|---|
+| `j` `k` `↓` `↑` `g` `G` | Move |
+| `Enter` or a double click | Open: the object in its list (filtered to it, the cursor on it), a namespace's pods, the nodes, the diagnostic |
+| `d` | Describe the object of the row |
+| `/` | Filter the rows (regex; `!` inverts) |
+| `c` | Needs attention: the next reason, then all again |
+| `1`-`4` `Tab` `Shift-Tab` | Switch to another detail |
+| `r` | Read the overview again now |
+| `Esc` | Clear the filter, else back to the summary, the card still focused |
+
+`Esc` from a list opened here comes back to the detail, the cursor on the same row.
 
 ## Lists
 
@@ -478,7 +487,7 @@ There is no toolbar: press `?` to see the keys (a dim `? keys` hint sits at the 
 | `v` | Groups tree / flat list |
 | `h` `l` `←` `→` | Fold / unfold a group |
 | `n` | New group |
-| `i` | What a group can do: the group under the cursor (a user: their first group), with its limits, its rows per cluster and what the STATUS and ACCESS warnings mean; pages `1` `2` `3` add the access-table roles and a comparison of the built-in groups. Also `ⓘ Roles` above the table, `info` on a group row, `ⓘ` or `i` beside a group in the user dialogs and in the add-members dialog. `Esc` or a click outside closes |
+| `i` | What a group can do: the group under the cursor (a user: their first group), with its limits, its rows per cluster and what the STATUS and ACCESS warnings mean; pages `2` `3` `4` add the access-table roles, a comparison of the built-in groups and the table's columns. Also `ⓘ Roles` above the table, `info` on a group row, `ⓘ` or `i` beside a group in the user dialogs and in the add-members dialog. `Esc` or a click outside closes |
 | `m` | Add members to the group. The dialog also has `<New user>` (`a` outside the filter field): the add-user dialog opens over it with the group ticked, shows the enrollment link once, and returns with the new user listed as added. `Esc` closes the topmost dialog |
 | `-` | Remove the user from the group |
 | `D` | Delete the group |
@@ -503,7 +512,7 @@ The primary cluster (k9w's own kubeconfig, id `default`, marked primary, listed 
 | `y` | RBAC YAML: the manifest to apply on the cluster (built from its access table; the generic one in the Add dialog), in a dialog with `Copy` and `Download`. When it is out of date the dialog says so, repeats the `kubectl apply -f` command and has an `Applied` button that records it (a step-up). The Add dialog has the same `RBAC YAML` button |
 | `Ctrl-d` | Delete (type the id to confirm); users with the cluster open get `Unknown cluster` |
 | `r` | Read the clusters and their status again |
-| `i` | What the columns and terms mean: a glossary of every column and its values (also the `ⓘ Columns (i)` button) |
+| `i` | What the columns and terms mean: a glossary of every column and its values (also the `ⓘ Columns (i)` button): number keys turn the pages, `/` filters across them, and `i` with the mouse over a column opens its page |
 | `/` | Filter the table |
 | `Enter` | Open the cluster: switch to it (pods of `default`) |
 
@@ -511,7 +520,7 @@ The form has the id (add only), the display name, the credentials as `kubeconfig
 
 
 
-The Access dialog (`x`) is a table of entries: a subject (user or group), its name (completed from the known users and groups, other names can be typed), a role (`viewer`, `editor`, `admin`) and the namespaces (`all`, or chips: type a namespace, `Enter` or a comma adds it, `Backspace` on an empty box removes the last one; names are completed from the namespaces you can list). `k9w:super-admin` is the fixed first row. `Add entry` adds a row, `<x>` removes one, `Save` stores the table (a step-up; audit `cluster_access_update`) and `Esc` leaves, asking first when there are changes. A saved change that makes the RBAC manifest differ opens the manifest straight away. In Users, the line under the table says which clusters the selected user or group reaches, with the role and the namespaces.
+The Access dialog (`x`) is a table of entries: a subject (user or group), its name (completed from the known users and groups, other names can be typed), a role (`viewer`, `editor`, `admin`, or `cluster-admin`, shown as k9w cluster admin: super-admins only, on all namespaces) and the namespaces (`all`, or chips: type a namespace, `Enter` or a comma adds it, `Backspace` on an empty box removes the last one; names are completed from the namespaces you can list). The first row is `k9w:super-admin`: it cannot be removed, but its role and namespaces can be changed. On a shared-identity cluster, roles above what the kubeconfig can back are greyed out with the reason. `Add entry` adds a row, `<x>` removes one, `Save` stores the table (a step-up; audit `cluster_access_update`) and `Esc` leaves, asking first when there are changes. A saved change that makes the RBAC manifest differ opens the manifest straight away. In Users, the line under the table says which clusters the selected user or group reaches, with the role and the namespaces.
 
 
 ### AI admin section (`:aiadmin`, section 5)
@@ -840,7 +849,7 @@ The assistant reads its keys itself, because most of them mean something else wh
 | Describe is generic | k9w does not depend on `kubectl` code; see [ADR 0002](decisions/0002-m1-m3-contract.md) |
 | `Ctrl-f` and `Ctrl-b` page, and replace the browser's find shortcut while a view has focus | They are the k9s paging keys; `PageDown` and `PageUp` also work |
 | `Ctrl-Shift-X` closes a running shell | k9s suspends itself for a shell; a browser tab cannot, and `Esc` must reach programs in the terminal. `exit` and `Ctrl-d` also work |
-| `Shift-f` makes an HTTP link, not a local port | A browser cannot listen on a port; only HTTP and WebSocket work, see [Port forwarding](#port-forwarding) |
+| `Shift-f` makes a link, not a local port | A browser cannot listen on a port: in the browser only HTTP and WebSocket work, and a TCP forward needs the `k9w port-forward` command, see [Port forwarding](#port-forwarding) |
 | `Esc` at the top of the stack says so instead of doing nothing silently | A view opened with `:` starts a new stack in both; k9w explains why it stays |
 | Themes are picked in the page (`:theme`) | k9s reads skins from files; k9w ships 43 themes, follows the OS until you choose, and previews before you keep one |
 

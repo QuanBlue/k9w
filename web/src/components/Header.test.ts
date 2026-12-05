@@ -1,0 +1,206 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ClusterInfo, Me } from "../api";
+import { noteSession } from "../auth/sessionEnd";
+import type { Binding } from "../keys";
+import { createComponent, createNode, findAll, render, textOf, type Node } from "../test/renderer";
+import { columns, Header, hintsFrom, ROWS } from "./Header";
+
+vi.mock("./Pulse", () => ({
+  Meter: (p: { name: string; samples: unknown; now: number | null }) => {
+    const el = createNode("meter");
+    el.props = { name: p.name, samples: p.samples, now: p.now };
+    return el;
+  },
+  Pulse: (p: { history: unknown }) => {
+    const el = createNode("pulse");
+    el.props = { history: p.history };
+    return el;
+  },
+}));
+
+vi.mock("./Diag", () => ({
+  DiagLineView: (p: { report: unknown; failed: boolean; onOpen: () => void }) => {
+    const el = createNode("diagline");
+    el.props = { report: p.report, failed: p.failed, onOpen: p.onOpen };
+    return el;
+  },
+}));
+
+vi.mock("./Logo", () => ({
+  Logo: (p: { class?: string }) => {
+    const el = createNode("logo");
+    el.props = { class: p.class };
+    return el;
+  },
+}));
+
+function mount(props: Parameters<typeof Header>[0]): { root: Node; dispose: () => void } {
+  const root = createNode("root");
+  const dispose = render(() => createComponent(Header as any, props as any) as any, root);
+  return { root, dispose };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-01-01T10:00:00Z"));
+  noteSession(undefined);
+});
+
+afterEach(() => {
+  noteSession(undefined);
+  vi.useRealTimers();
+});
+
+describe("hintsFrom and columns", () => {
+  it("filters, overrides labels, and sorts hints", () => {
+    const bindings: Binding[] = [
+      { keys: ["d"], action: "describe", help: "Describe", hint: true, ctx: "table", group: "resource" },
+      { keys: ["C-d"], action: "delete", help: "Delete", hint: true, ctx: "table", group: "resource" },
+      { keys: ["s"], action: "shell", help: "Shell", hint: true, ctx: "table", group: "resource" },
+      { keys: ["j"], action: "down", help: "Down", hint: false, ctx: "table", group: "navigation" },
+    ];
+    const hs = hintsFrom(bindings, { describe: "Inspect" }, ["shell"]);
+    expect(hs.map((h) => [h.label, h.press])).toEqual([
+      ["Delete", "C-d"],
+      ["Inspect", "d"],
+    ]);
+  });
+
+  it("chunks items into columns of ROWS", () => {
+    expect(ROWS).toBe(6);
+    expect(columns([1, 2, 3, 4, 5, 6, 7])).toEqual([[1, 2, 3, 4, 5, 6], [7]]);
+    expect(columns([1, 2, 3], 2)).toEqual([[1, 2], [3]]);
+  });
+});
+
+describe("Header", () => {
+  const baseMe: Me = {
+    username: "alice",
+    groups: [],
+    csrfToken: "tok",
+    mode: "local",
+    cluster: "prod",
+    clusterId: "prod-1",
+    version: "v1.0.0",
+    k8sVersion: "v1.31.0",
+    features: { readOnly: false, exec: true, secretReveal: false, portForward: false },
+    access: { role: "editor", namespaces: ["dev"], all: false },
+  };
+
+  const cluster: ClusterInfo = {
+    id: "prod-1",
+    displayName: "Production",
+    server: "https://prod:6443",
+    primary: true,
+    status: "ok",
+    version: "v1.31.0",
+    label: "PROD",
+    color: "red",
+  };
+
+  it("renders full header, access modes, buttons, hints, usage meters, diag, and session countdown", () => {
+    noteSession({ expiresAt: new Date(Date.now() + 3600_000).toISOString() });
+    const onOverview = vi.fn();
+    const onCluster = vi.fn();
+    const onPasskeys = vi.fn();
+    const onLogout = vi.fn();
+    const onPress = vi.fn();
+    const onDiag = vi.fn();
+
+    const { root, dispose } = mount({
+      me: baseMe,
+      cluster,
+      onOverview,
+      onCluster,
+      onPasskeys,
+      onLogout,
+      onPress,
+      onDiag,
+      usage: { cpu: 42, mem: null },
+      usageHistory: [{ cpu: 40, mem: 60 }],
+      nsHints: [{ key: "0", label: "all", press: "0", num: true, active: true }],
+      hints: [
+        { key: "d", label: "Describe", press: "d" },
+        { key: "?", label: "Help" },
+      ],
+    });
+
+    const text = textOf(root);
+    expect(text).toContain("Production");
+    expect(text).toContain("[RW+shell]");
+    expect(text).toContain("PROD");
+    expect(text).toContain("[ok]");
+    expect(text).toContain("alice");
+    expect(text).toContain("editor");
+    expect(text).toContain("session ends in");
+
+    // Overview, switch cluster, passkeys, logout buttons
+    const overviewBtn = findAll(root, "button").find((b) => b.props.class === "link hdr-cluster")!;
+    const pd = vi.fn();
+    overviewBtn.props.onMouseDown({ preventDefault: pd });
+    overviewBtn.props.onClick();
+    expect(onOverview).toHaveBeenCalledTimes(1);
+
+    const switchBtn = findAll(root, "button").find((b) => b.props.class === "link hdr-switch")!;
+    switchBtn.props.onMouseDown({ preventDefault: pd });
+    switchBtn.props.onClick();
+    expect(onCluster).toHaveBeenCalledTimes(1);
+
+    findAll(root, "button").find((b) => b.props.class === "link hdr-passkeys")!.props.onClick();
+    expect(onPasskeys).toHaveBeenCalledTimes(1);
+
+    findAll(root, "button").find((b) => b.props.class === "link logout")!.props.onClick();
+    expect(onLogout).toHaveBeenCalledTimes(1);
+
+    // Hint buttons
+    const menuBtns = findAll(root, "button").filter((b) => b.props.class === "menu-btn");
+    expect(menuBtns).toHaveLength(3);
+    menuBtns[0]!.props.onMouseDown({ preventDefault: pd });
+    menuBtns[0]!.props.onClick();
+    expect(onPress).toHaveBeenCalledWith("0");
+    expect(menuBtns[2]!.props.disabled).toBe(true);
+    menuBtns[2]!.props.onClick();
+    expect(onPress).toHaveBeenCalledTimes(1);
+
+    // Diag callback
+    findAll(root, "diagline")[0]!.props.onOpen();
+    expect(onDiag).toHaveBeenCalledTimes(1);
+
+    // Usage meters rendered for both CPU (now=42) and MEM (history has 60)
+    expect(findAll(root, "meter")).toHaveLength(2);
+
+    // Timer tick updates countdown
+    vi.advanceTimersByTime(1000);
+    dispose();
+  });
+
+  it("handles null me, read-only/viewer access, unreachable/other cluster status, and n/a usage", () => {
+    const empty = mount({ me: null, nsHints: [], hints: [] });
+    expect(textOf(empty.root)).toContain("n/a");
+    expect(textOf(empty.root)).toContain("…");
+    expect(findAll(empty.root, "meter")).toHaveLength(0);
+    empty.dispose();
+
+    const roViewer = mount({
+      me: { ...baseMe, features: { readOnly: false, exec: true, secretReveal: false, portForward: false }, access: { role: "viewer", namespaces: [], all: true } },
+      cluster: { ...cluster, status: "unreachable", version: undefined },
+      nsHints: [],
+      hints: [],
+    });
+    expect(textOf(roViewer.root)).toContain("[RO]");
+    expect(textOf(roViewer.root)).not.toContain("+shell");
+    expect(findAll(roViewer.root, "span").some((s) => s.props.class === "cl-status cl-bad")).toBe(true);
+    roViewer.dispose();
+
+    const roFeat = mount({
+      me: { ...baseMe, clusterId: undefined, features: { readOnly: true, exec: false, secretReveal: false, portForward: false }, access: undefined },
+      cluster: { ...cluster, status: "unknown" as any },
+      onCluster: vi.fn(),
+      nsHints: [],
+      hints: [],
+    });
+    expect(textOf(roFeat.root)).toContain("[RO]");
+    expect(findAll(roFeat.root, "span").some((s) => s.props.class === "cl-status cl-dim")).toBe(true);
+    roFeat.dispose();
+  });
+});

@@ -29,10 +29,11 @@ vi.mock("../portforward", async (orig) => ({
 
 vi.mock("./Dialogs", async () => {
   const { createElement, insert, setProp } = await import("../test/renderer");
+  const { createRenderEffect } = await import("solid-js");
   return {
     Modal: (p: { title: string; class?: string; onCancel: () => void; children: unknown; foot?: unknown }) => {
       const el = createElement("div");
-      setProp(el, "data-title", p.title);
+      createRenderEffect(() => setProp(el, "data-title", p.title));
       setProp(el, "class", p.class);
       setProp(el, "onCancel", p.onCancel);
       insert(el, () => p.children);
@@ -291,5 +292,55 @@ describe("PortForwardDialog", () => {
     dispose2();
     resolveObj({ object: { spec: { ports: [{ port: 80 }] } } });
     await flush();
+  });
+});
+
+describe("PortForwardDialog: the rest", () => {
+  const mountDlg = (target: Record<string, string>, onClose = vi.fn()) => {
+    const root = createNode("root");
+    const dispose = render(() => createComponent(PortForwardDialog as any, { target, onClose }) as any, root);
+    return { root, dispose, onClose };
+  };
+
+  it("lists a service's ports, says the forward limit as is, then shows the link and closes", async () => {
+    h.getObjectJson.mockResolvedValueOnce({ object: { spec: { ports: [{ name: "web", port: 80 }, { port: 443 }] } } });
+    const t = mountDlg({ kind: "service", ns: "default", name: "api" });
+    await flush();
+    const input = findAll(t.root, "input")[0]!;
+    expect(input.props.value).toBe("80");
+    expect(findAll(t.root, "div")[0]!.props["data-title"]).toBe("Port forward service default/api");
+
+    h.createPortForward.mockRejectedValueOnce(new ApiError(429, "too_many_port_forwards", "you have 10 forwards"));
+    findAll(t.root, "form")[0]!.props.onSubmit({ preventDefault: vi.fn() });
+    await flush();
+    expect(textOf(t.root)).toContain("you have 10 forwards");
+
+    h.createPortForward.mockResolvedValueOnce({ id: "pf-1", namespace: "default", pod: "api-0", port: 80 });
+    findAll(t.root, "form")[0]!.props.onSubmit({ preventDefault: vi.fn() });
+    await flush();
+    expect(findAll(t.root, "div")[0]!.props["data-title"]).toBe("Port forward started");
+    findAll(t.root, "button").find((b) => textOf(b).includes("Close"))!.props.onClick();
+    expect(t.onClose).toHaveBeenCalledTimes(1);
+    t.dispose();
+  });
+
+  it("closed while the forward is made: neither the link nor the error is shown", async () => {
+    for (const settle of ["resolve", "reject"] as const) {
+      h.getObjectJson.mockResolvedValueOnce({ object: { spec: { ports: [{ port: 80 }] } } });
+      const t = mountDlg({ kind: "service", ns: "default", name: "api" });
+      await flush();
+      let done!: (v: unknown) => void;
+      let fail!: (e: unknown) => void;
+      h.createPortForward.mockImplementationOnce(() => new Promise((ok, no) => ((done = ok), (fail = no))));
+      findAll(t.root, "form")[0]!.props.onSubmit({ preventDefault: vi.fn() });
+      await flush();
+      t.dispose();
+      if (settle === "resolve") done({ id: "pf-2", namespace: "default", pod: "api-0", port: 80, url: "https://pf/2" });
+      else fail(new Error("late"));
+      await flush();
+      expect(textOf(t.root)).not.toContain("late");
+      expect(textOf(t.root)).not.toContain("Forwarding to");
+    }
+    expect(h.rememberLink).toHaveBeenCalledWith("pf-2", "https://pf/2");
   });
 });

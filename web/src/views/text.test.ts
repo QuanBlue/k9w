@@ -414,3 +414,43 @@ describe("TextView", () => {
     t8.dispose();
   });
 });
+
+describe("TextView: the last paths", () => {
+  const act = (t: { view: () => ViewHandle }, action: string) => t.view().act({ action, key: "", desc: "", ctx: "text" } as any, {} as KeyboardEvent);
+
+  it("an answer without text shows one empty line; n with no search says nothing; reveal when nothing asks does nothing", async () => {
+    h.getDescribe.mockResolvedValueOnce({});
+    const t = setup({ ns: "default", resource: "pods", name: "web-0", view: "describe" }, podRes, "describe");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(findAll(t.root, "div").filter((d) => d.props.class === "tl")).toHaveLength(1);
+    act(t, "searchNext");
+    expect(t.flash).not.toHaveBeenCalled();
+    act(t, "reveal");
+    expect(h.getDescribe).toHaveBeenCalledTimes(1);
+    t.dispose();
+  });
+
+  it("two hits on a line, a search from below every hit starts at the first, wrapped lines scroll only vertically, no probe width", async () => {
+    const text = ["a b a", ...Array.from({ length: 60 }, (_, i) => `line ${i}`)].join("\n");
+    h.getDescribe.mockResolvedValueOnce({ text });
+    const t = setup({ ns: "default", resource: "pods", name: "web-0", view: "describe" }, podRes, "describe");
+    await vi.advanceTimersByTimeAsync(10);
+    const probe = findAll(t.root, "span").find((s) => s.props.class === "probe") as any;
+    probe.getBoundingClientRect = () => ({ width: 0 });
+    t.el.props.onScroll();
+
+    t.el.scrollTop = 900;
+    t.view().filter!.set("a b");
+    expect(t.el.scrollTop).toBeLessThan(900);
+    t.view().filter!.set("a");
+    const marks = () => findAll(t.root, "span").filter((s) => /m-(hit|cur)/.test(String(s.props.class))).length;
+    expect(marks()).toBeGreaterThanOrEqual(2);
+
+    act(t, "wrap");
+    t.el.scrollTop = 0;
+    t.el.scrollLeft = 0;
+    act(t, "searchNext");
+    expect(t.el.scrollLeft).toBe(0);
+    t.dispose();
+  });
+});

@@ -218,3 +218,33 @@ describe("ClusterDialog", () => {
     dispose();
   });
 });
+
+describe("ClusterDialog: placeholders and a test without warnings", () => {
+  const fields = (root: Node) => [...findAll(root, "input"), ...findAll(root, "textarea")];
+  const ph = (root: Node, id: string) => fields(root).find((n) => n.props.id === id)?.props.placeholder;
+
+  it("a new cluster shows examples in every credential field; an edit of a kubeconfig cluster keeps the stored one", async () => {
+    const t = mount({ onTest: vi.fn(async (): Promise<ClusterTest> => ({ ok: false, canImpersonate: false })), onSave: vi.fn(async () => null), onCancel: vi.fn() });
+    const radios = () => findAll(t.root, "input").filter((i) => i.props.name === "cl-mode");
+    expect(ph(t.root, "cl-kc")).toContain("apiVersion: v1");
+    radios()[1]!.props.onChange();
+    expect(ph(t.root, "cl-ca")).toContain("(PEM; empty: the system roots)");
+    expect(ph(t.root, "cl-token")).toBe("a bearer token that may impersonate users and groups");
+    radios()[2]!.props.onChange();
+    expect(ph(t.root, "cl-cert")).toBe("-----BEGIN CERTIFICATE-----");
+    expect(ph(t.root, "cl-key")).toBe("-----BEGIN PRIVATE KEY-----");
+    t.dispose();
+
+    const e = mount({
+      cluster: { id: "lab", displayName: "Lab", server: "https://lab:6443", authKind: "token", fromKubeconfig: true, primary: false, status: "ok" } as AdminCluster,
+      onTest: vi.fn(async (): Promise<ClusterTest> => ({ ok: false, canImpersonate: false })),
+      onSave: vi.fn(async () => null),
+      onCancel: vi.fn(),
+    });
+    expect(ph(e.root, "cl-kc")).not.toContain("apiVersion");
+    await findAll(e.root, "button").find((b) => textOf(b).includes("Test"))!.props.onClick();
+    expect(textOf(e.root)).toContain("no answer");
+    expect(findAll(e.root, "div").filter((d) => d.props.class === "cl-test-warn")).toHaveLength(0);
+    e.dispose();
+  });
+});

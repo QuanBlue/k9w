@@ -254,3 +254,28 @@ describe("DiagPanel", () => {
     expect(cancelAnimationFrame).toHaveBeenCalled();
   });
 });
+
+describe("DiagPanel: rows that open nothing", () => {
+  it("Enter on a check the registry cannot list, on the API check, and on a finding without an object opens nothing; other keys do nothing", () => {
+    const onOpenRoute = vi.fn();
+    const onClose = vi.fn();
+    const props = { reg: new Registry([]), aiOn: false, onClose, onOpenRoute, onRefresh: vi.fn(), onAsk: vi.fn() };
+    const a = mount({ ...props, report: makeReport() } as DiagPanelProps);
+    const diag = (root: Node) => findAll(root, "div").find((d) => d.props.class === "diag")!;
+    const key = (root: Node, k: string) => diag(root).props.onKeyDown({ key: k, ctrlKey: false, metaKey: false, altKey: false, preventDefault: vi.fn(), stopPropagation: vi.fn() });
+    key(a.root, "Enter"); // nodes: no nodes resource in this registry
+    key(a.root, "j");
+    key(a.root, "j"); // the API check cannot open
+    key(a.root, "Enter");
+    key(a.root, "x");
+    expect(onOpenRoute).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    a.dispose();
+
+    const b = mount({ ...props, report: makeReport({ severity: "warn", pods: { status: "ok", severity: "warn", findings: [{ kind: "restarts", message: "a pod restarts", severity: "warn" }] } } as any) } as DiagPanelProps);
+    expect(textOf(b.root)).toContain("a pod restarts");
+    key(b.root, "Enter");
+    expect(onOpenRoute).not.toHaveBeenCalled();
+    b.dispose();
+  });
+});

@@ -21,17 +21,23 @@ describe("w9s → k9w storage migration", () => {
     const s = fakeStorage({
       "w9s.theme": "w9s-light",
       "w9s.theme.auto": '{"dark":"nord","light":"w9s-light"}',
-      "w9s.guide.lang": "vi",
-      "k9w.guide.lang": "en",
+      "w9s.guide.seen": "1",
+      "k9w.guide.seen": "2",
       other: "x",
     });
     migrateStorage(s);
     expect(Object.fromEntries(s.m)).toEqual({
       "k9w.theme": "k9w-light",
       "k9w.theme.auto": '{"dark":"nord","light":"k9w-light"}',
-      "k9w.guide.lang": "en",
+      "k9w.guide.seen": "2",
       other: "x",
     });
+  });
+
+  it("removes the guide language, old and new (the guide is English only)", () => {
+    const s = fakeStorage({ "w9s.guide.lang": "vi", "k9w.guide.lang": "vi", "k9w.theme": "nord" });
+    migrateStorage(s);
+    expect(Object.fromEntries(s.m)).toEqual({ "k9w.theme": "nord" });
   });
 
   it("is a no-op without old keys", () => {

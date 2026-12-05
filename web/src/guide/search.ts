@@ -1,5 +1,5 @@
-// Search of the user guide: case and Vietnamese accents are ignored ("dang nhap" finds
-// "Đăng nhập"). A match is one line of the guide: a title, a paragraph, a step or a table row.
+// Search of the user guide: case and accents are ignored ("resume" finds "résumé"). A match is
+// one line of the guide: a title, a paragraph, a step or a table row.
 
 import { inline, placeOf, type Block, type Section } from "./content";
 

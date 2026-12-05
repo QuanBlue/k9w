@@ -125,6 +125,7 @@ func (s *Server) handleMeDenied(w http.ResponseWriter, r *http.Request, id kube.
 		"basePath": s.cfg.BasePath, "noAccess": true, "expiresAt": expiresAt, "idleExpiresAt": idleExpiresAt,
 		"features": s.cfg.Features, "inCluster": s.cfg.Mode == config.ModeInCluster,
 		"superAdmin": !s.cfg.Dev && kube.IsSuperAdmin(groups), "adminClusters": s.adminClusters(id.Username, groups),
+		"topRole": s.topRole(id.Username, groups),
 	})
 }
 
@@ -214,8 +215,20 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, id kube.Identi
 		// sections; the server checks every request again.
 		SuperAdmin    bool     `json:"superAdmin"`
 		AdminClusters []string `json:"adminClusters"`
+		// TopRole is the highest access-table role of the account on any cluster,
+		// for the user guide only (it hides what the account can do nowhere).
+		TopRole string `json:"topRole"`
 	}{id.Username, groups, features, s.auth.CSRFToken(r), mode, sc.info.DisplayName, s.version, k8s, stepUp, s.cfg.BasePath, sc.info.ID, accessOf(sc), ai, expiresAt, idleExpiresAt, s.cfg.Mode == config.ModeInCluster, s.protectedFor(id),
-		!s.cfg.Dev && kube.IsSuperAdmin(groups), s.adminClusters(id.Username, groups)})
+		!s.cfg.Dev && kube.IsSuperAdmin(groups), s.adminClusters(id.Username, groups), s.topRole(id.Username, groups)})
+}
+
+// topRole is the highest access-table role of the account on any cluster
+// (clusters.Registry.TopRole); "" in dev mode or when nothing gives it a role.
+func (s *Server) topRole(username string, groups []string) string {
+	if s.cfg.Dev || s.clusters == nil {
+		return ""
+	}
+	return s.clusters.TopRole(username, groups)
 }
 
 // protectedFor is the protected namespaces to name to id: an administrator on

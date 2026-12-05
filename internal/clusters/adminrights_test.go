@@ -134,6 +134,22 @@ func TestRightsReadsEveryTable(t *testing.T) {
 	if got := r.AdminOf("pat", nil); !slices.Equal(got, []string{DefaultID}) {
 		t.Fatalf("AdminOf %v", got)
 	}
+	for _, tt := range []struct {
+		name   string
+		groups []string
+		want   string
+	}{
+		{"bob", nil, RoleEditor},
+		{"pat", nil, RoleClusterAdmin},
+		{"sys", nil, RoleViewer},
+		{"amy", viewer, RoleViewer},
+		{"amy", nil, ""},
+		{"", []string{kube.AdminGroup}, RoleAdmin}, // the implicit super-admin row
+	} {
+		if got := r.TopRole(tt.name, tt.groups); got != tt.want {
+			t.Errorf("TopRole %s %v = %q, want %q", tt.name, tt.groups, got, tt.want)
+		}
+	}
 }
 
 // A store that cannot be read says nothing about who has rights: every answer

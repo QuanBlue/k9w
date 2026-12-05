@@ -1755,7 +1755,9 @@ enforces it.
 - **`cluster-admin`** (a user or group, all namespaces, given by a super-admin only) makes the subject the k9w cluster
   admin of the cluster ([security.md](security.md#k9w-cluster-admin)); it is impersonated as `k9w:cluster-admin`, which
   the manifest binds to the ClusterRoles `admin` and `k9w-cluster-read`. `/api/me` gains `superAdmin` (bool) and
-  `adminClusters` (the clusters the account administers).
+  `adminClusters` (the clusters the account administers), and `topRole`: the highest role any table gives the
+  account on any cluster (`viewer`, `editor`, `admin` or `cluster-admin`; a `custom` row counts as `editor`; `""`
+  for none or in dev mode). Only the user guide reads it, to hide what the account can do nowhere.
 - **`"none":true`** names an account or group without giving it anything. The migration makes viewer and editor
   rows like that.
 - **What is impersonated.** Only what the table gives, never the account's other groups: a role on all

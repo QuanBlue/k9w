@@ -122,3 +122,32 @@ func AddedUsers(prev, next []AccessEntry) []string {
 	}
 	return out
 }
+
+// TopRole is the highest access-table role the account holds on any cluster
+// ("viewer", "editor", "admin" or "cluster-admin"; a custom row counts as
+// "editor": its bindings are unknown to k9w, and it usually writes), "" when no
+// table gives it anything or the tables are not read.
+// It only shapes the user guide; every request is checked on its own.
+func (r *Registry) TopRole(username string, member []string) string {
+	if r.Unread() {
+		return ""
+	}
+	allowed := r.groupSource().Allowed()
+	top := ""
+	for _, e := range append([]*entry{r.primary}, r.sorted()...) {
+		for _, a := range Effective(r.accessOf(e).entries) {
+			match := (a.Subject == SubjectUser && a.Name == username) || (a.Subject == SubjectGroup && slices.Contains(member, a.Name))
+			if !match || a.None || checkEntry(a, allowed) != nil {
+				continue
+			}
+			role := a.Role
+			if role == RoleCustom {
+				role = RoleEditor
+			}
+			if roleRank(role) > roleRank(top) {
+				top = role
+			}
+		}
+	}
+	return top
+}

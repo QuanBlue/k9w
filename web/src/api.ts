@@ -58,6 +58,9 @@ export interface Me {
   superAdmin?: boolean;
   /** The clusters this account is the k9w cluster admin of (the access-table role "cluster-admin"). */
   adminClusters?: string[];
+  /** The highest access-table role on any cluster ("" for none or in dev mode); custom counts as editor.
+   * Absent on older servers. Only the user guide reads it. */
+  topRole?: "" | AccessRole | "cluster-admin";
 }
 
 /** The highest role of the account, whether a role covers every namespace, and the namespaces of its namespace-scoped roles. */

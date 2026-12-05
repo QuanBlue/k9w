@@ -4,7 +4,9 @@ k9w follows k9s conventions where a browser allows it. This page lists every key
 
 Inside the app, `?` opens a help overlay generated from the same key table the code uses, so it always matches the current view.
 
-`:guide` (or `g` in the help overlay, which opens it at the section of the view you are in) opens the user guide: a task-oriented manual in English and Vietnamese (`web/src/guide/en.ts`, `vi.ts`). It has nine sections; the contents on the left show the subsections of the current one, and a line at the top says where you are and how far you have read. On a narrow screen the contents are behind `Tab` or the `☰` button. The guide is a separate chunk loaded on first use; the first visit points at it once in the status line (`k9w.guide.seen`).
+`:guide` (or `g` in the help overlay, which opens it at the section of the view you are in) opens the user guide: a task-oriented manual in English (`web/src/guide/en.ts`). It has nine sections; the contents on the left show the subsections of the current one, and a line at the top says where you are and how far you have read. On a narrow screen the contents are behind `Tab` or the `☰` button. The guide is a separate chunk loaded on first use; the first visit points at it once in the status line (`k9w.guide.seen`).
+
+The guide shows only what the reader can do. Sections, paragraphs and single key rows that need a higher role, or a feature the server has off (writes, shell, port forwarding, Secret reveal, the assistant, passkeys at this address, sign-in in dev mode), are left out of the contents, the text and the search. A dim line under the contents then says that some parts are hidden, naming the reader's role or "off on this server". The role is the highest the account has anywhere, on any cluster or namespace, so the guide does not change on a cluster switch: viewer, editor, admin, k9w cluster admin (who sees the four admin sections of that role), `k9w:super-admin`. Dev mode counts as the server kubeconfig's role (usually admin), with no sign-in and no admin console. The sections are numbered in the order shown, so `1`-`9` always match the contents. A link to a hidden section is shown as its title, without a link, and `g` from the key help of a view whose section is hidden opens the nearest shown one. This is help text, not a security boundary: the server checks every request.
 
 | Key | In the guide |
 |---|---|
@@ -12,11 +14,10 @@ Inside the app, `?` opens a help overlay generated from the same key table the c
 | `h` `l` `[` `]` | Previous, next section (in the contents: to the section, open the row) |
 | `Tab` | Contents ⇄ text |
 | `1`-`9` | Jump to a section |
-| `/` | Search titles and text in the current language (accents and case are ignored); `Enter` goes to the first match |
+| `/` | Search titles and text (accents and case are ignored); `Enter` goes to the first match |
 | `n` `N` | Next, previous match |
 | `f` `Shift-f` | Focus the next, previous link in view; `Enter` follows it |
 | `Backspace` | Back to where the link was followed from |
-| `L` | Language (kept as `k9w.guide.lang`; the first choice follows the browser) |
 | `?` | Key help instead |
 | `Esc` | Clear the search, else close (`q` closes; so does a click outside) |
 
@@ -216,7 +217,7 @@ The XRay is read-only and is read again every few seconds. It is read with your 
 
 ### Namespace shortcuts
 
-`0` shows all namespaces. `1` is `default`. `2` to `9` are the namespaces you visited most recently in this browser, newest first. The header shows the current assignment. Only namespace names are stored, in the browser's local storage. The shortcuts exist only on top-level lists of namespaced resources, not in drill-down lists or the containers list.
+`0` shows all namespaces. `1` is `default`. `2` to `9` are the namespaces you visited most recently on the current cluster in this browser, newest first (each cluster keeps its own). The header shows the current assignment. Only namespace names are stored, in the browser's local storage. The shortcuts exist only on top-level lists of namespaced resources, not in drill-down lists or the containers list.
 
 ## Describe and YAML
 
@@ -415,7 +416,7 @@ Press `:`. `Enter` runs the command, `Esc` closes the bar. A grey suggestion app
 | `:pulses [namespace\|all]` `:pulse` `:pu` | The Pulses dashboard (see below): a tile per kind of object with healthy/unhealthy counts and their history |
 | `:bm` `:bookmarks` | The [bookmarks](#bookmarks-bm) of this browser |
 | `:help` `:h` `:?` | Help overlay |
-| `:guide` `:manual` `:tutorial` `:docs` | User guide, in English or Vietnamese (see below) |
+| `:guide` `:manual` `:tutorial` `:docs` | User guide (see below) |
 | `:about` `:version` | About k9w: version, license, repository and author. `s` opens the repository on GitHub to star it, `c` copies its URL, `Esc` closes |
 | `:rbac` | Open the ClusterRoles list (`Enter` on a row shows its rules, see [RBAC rules](#rbac-rules)) |
 | `:rbac <clusterrole>` | The rules of that ClusterRole, e.g. `:rbac view`; `Esc` returns to the ClusterRoles list |

@@ -1,8 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Features, Me } from "../api";
 import { flatten, GUIDE, inline, placeOf, type Block, type Section } from "./content";
 import { sectionFor } from "./from";
-import { ATOMS, blocked, EVERYONE, guideFor, hiddenNote, levelOf, nearest, readerOf, type Need } from "./need";
+import { ATOMS, blocked, EVERYONE, guideFor, hiddenNote, levelOf, nearest, passkeysHere, readerOf, type Need } from "./need";
 import { find, units } from "./search";
 
 const ON: Features = { readOnly: false, exec: true, secretReveal: true, portForward: true, ai: true };
@@ -29,6 +29,8 @@ describe("the reader", () => {
     expect(levelOf(me({ superAdmin: true }))).toBe("super-admin");
     expect(levelOf(me({ groups: ["k9w:super-admin"], superAdmin: undefined }))).toBe("super-admin");
     expect(levelOf(me({ adminClusters: ["a"] }))).toBe("cluster-admin");
+    expect(levelOf(me({ adminClusters: undefined, topRole: "cluster-admin" }))).toBe("cluster-admin");
+    expect(levelOf(me({ mode: "dev", access: { role: "cluster-admin", all: true, namespaces: [] } }))).toBe("admin");
     // The selected cluster says viewer, another cluster gives editor: editor.
     expect(levelOf(me({ topRole: "editor", access: { role: "viewer", all: true, namespaces: [] } }))).toBe("editor");
     expect(levelOf(me({ topRole: "admin" }))).toBe("admin");
@@ -220,5 +222,51 @@ describe("the section of a view, for a reader", () => {
     expect(nearest(GUIDE, none, "users")).toBe("writes");
     expect(nearest(GUIDE, none, "admin")).toBe("writes");
     expect(nearest(GUIDE, none, "nope")).toBe("start");
+    expect(nearest(GUIDE, [], "nope")).toBe("nope");
+    expect(nearest(GUIDE, [], "logs")).toBe("logs");
+    expect(nearest(GUIDE, [{ id: "other", title: "Other", summary: "", blocks: [] }], "logs")).toBe("other");
+  });
+});
+
+describe("passkeysHere and edge cases", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("allows passkeys only in a secure context on localhost or a hostname", () => {
+    expect(passkeysHere()).toBe(false);
+    vi.stubGlobal("PublicKeyCredential", function () {});
+    vi.stubGlobal("window", { isSecureContext: false, location: { hostname: "localhost" } });
+    expect(passkeysHere()).toBe(false);
+    vi.stubGlobal("window", { isSecureContext: true, location: { hostname: "localhost" } });
+    expect(passkeysHere()).toBe(true);
+    vi.stubGlobal("window", { isSecureContext: true, location: { hostname: "k9w.example.com" } });
+    expect(passkeysHere()).toBe(true);
+    vi.stubGlobal("window", { isSecureContext: true, location: { hostname: "127.0.0.1" } });
+    expect(passkeysHere()).toBe(false);
+    vi.stubGlobal("window", { isSecureContext: true, location: { hostname: "[::1]" } });
+    expect(passkeysHere()).toBe(false);
+    vi.stubGlobal("window", { isSecureContext: true, location: { hostname: "::1" } });
+    expect(passkeysHere()).toBe(false);
+  });
+
+  it("reports both role and feature hidden note, drops empty tables, and keeps unknown refs as ids", () => {
+    const r = readerOf(me({ topRole: "viewer", features: OFF }), here);
+    const v = guideFor(GUIDE, r);
+    expect(hiddenNote(v, r)).toBe("Some parts are hidden: they need more than your role (viewer), or are off on this server.");
+
+    const custom: Section[] = [
+      {
+        id: "s",
+        title: "S",
+        summary: "see [[missing]]",
+        blocks: [
+          { table: [["a", "b", "super-admin"]] },
+          { keys: [["k", "d", "super-admin"]] },
+          { text: "ref [[missing]]" },
+        ],
+      },
+    ];
+    const filtered = guideFor(custom, viewer);
+    expect(filtered.secs[0]!.summary).toBe("see missing");
+    expect(filtered.secs[0]!.blocks).toEqual([{ text: "ref missing" }]);
   });
 });

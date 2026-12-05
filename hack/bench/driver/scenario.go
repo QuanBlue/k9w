@@ -19,12 +19,16 @@ import (
 
 // The server allows 16 sockets per user. Dev mode has one user, so more
 // viewers than that sign in as several accounts (local mode).
-const (
+var (
 	maxPerUser     = 16
 	viewersPerUser = 10
 	loadTimeout    = 3 * time.Minute
 	warmup         = 5 * time.Second
 	probeEvery     = 2 * time.Second
+	idlePause      = 3 * time.Second
+	peakPause      = 2 * time.Second
+	probeLead      = 5 * time.Second
+	nodeBin        = "node"
 )
 
 // scenario is one measurement: n viewers of the pods of all namespaces.
@@ -65,7 +69,7 @@ type scenario struct {
 }
 
 // quietLimit is how long a measurement waits for a quiet machine (-max-load).
-const quietLimit = 10 * time.Minute
+var quietLimit = 10 * time.Minute
 
 func median(v []float64) float64 { return summarize(v).P50 }
 
@@ -105,7 +109,7 @@ func runScenario(ctx context.Context, o options, cl *cluster, p preset, n int) (
 		return nil, err
 	}
 	defer srv.stop()
-	if err := pause(ctx, 3*time.Second); err != nil {
+	if err := pause(ctx, idlePause); err != nil {
 		return nil, err
 	}
 	sc.IdleRSSMiB = round1(float64(srv.memKiB("VmRSS")) / 1024)
@@ -197,7 +201,7 @@ func runScenario(ctx context.Context, o options, cl *cluster, p preset, n int) (
 	}
 	window := srv.sample()
 	cpu0, t0 := srv.cpuTime(), time.Now()
-	probes := cl.probes(ctx, name, p, o.duration-5*time.Second)
+	probes := cl.probes(ctx, name, p, o.duration-probeLead)
 	err = pause(ctx, o.duration)
 	cpu1, t1 := srv.cpuTime(), time.Now()
 	for _, v := range viewers {
@@ -211,7 +215,7 @@ func runScenario(ctx context.Context, o options, cl *cluster, p preset, n int) (
 	sc.SteadyRSSMiB = median(rss)
 	sc.CPUPercent = round1(100 * (cpu1 - cpu0).Seconds() / t1.Sub(t0).Seconds())
 	sc.DropsInWindow = countDrops(viewers) - dropsBefore
-	if err := pause(ctx, 2*time.Second); err != nil {
+	if err := pause(ctx, peakPause); err != nil {
 		return sc, err
 	}
 	sc.PeakRSSMiB = round1(float64(srv.memKiB("VmHWM")) / 1024)
@@ -318,7 +322,7 @@ func runBrowser(ctx context.Context, o options, cl *cluster, p preset) (json.Raw
 	defer stop()
 	bctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(bctx, "node", o.browser)
+	cmd := exec.CommandContext(bctx, nodeBin, o.browser)
 	cmd.Env = append(os.Environ(), "BENCH_URL="+srv.base, "BENCH_PODS="+strconv.Itoa(p.Pods))
 	var stdout bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, os.Stderr

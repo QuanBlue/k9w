@@ -18,7 +18,7 @@ Read-only by default, Kubernetes RBAC decides, no database, no CDN, no telemetry
 ![Kubernetes](https://img.shields.io/badge/Kubernetes-1.29%2B-326CE5?logo=kubernetes&logoColor=white)
 ![Docker](https://img.shields.io/badge/image-distroless-2496ED?logo=docker&logoColor=white)
 
-**[Website](https://k9w.thanhquan.dev/)** · [Demo & Screenshots](docs/demo) · [Docs](#documentation) · [Issues](https://github.com/QuanBlue/k9w/issues)
+**[Website](https://k9w.dev/)** · [Demo & Screenshots](docs/demo) · [Docs](#documentation) · [Issues](https://github.com/QuanBlue/k9w/issues)
 
 <p align="center">
   <img src="docs/demo/assets/demo.gif" alt="k9w demo: browsing a Kubernetes cluster from the keyboard" width="800">

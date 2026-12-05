@@ -10,7 +10,7 @@ import { LOGO } from "./Logo";
 
 export const REPO_URL = "https://github.com/QuanBlue/k9w";
 export const AUTHOR_URL = "https://github.com/QuanBlue";
-const SITE_URL = "https://k9w.thanhquan.dev/";
+const SITE_URL = "https://k9w.dev/";
 const K9S_URL = "https://k9scli.io";
 
 type Row = { key: string; value: string; href?: string };

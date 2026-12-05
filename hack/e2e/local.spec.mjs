@@ -2018,7 +2018,13 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
   await expect(title(page)).toContainText("Overview"); // the switch reloads the view: a key pressed meanwhile is lost
   await command(page, "ctx default");
   await expect(page).toHaveURL(`${BASE}/ns/_/overview`);
-  await command(page, "ctx nope");
+  // The switch reloads the view again: retry the ":" as above.
+  await expect(async () => {
+    await page.keyboard.press(":");
+    await expect(page.locator(".prompt input")).toBeFocused({ timeout: 2_000 });
+  }).toPass({ timeout: 20_000 });
+  await page.keyboard.type("ctx nope");
+  await page.keyboard.press("Enter");
   await expect(flash()).toContainText('unknown cluster "nope"');
 
   // Delete: the id is typed; the console keeps the cluster of the URL.

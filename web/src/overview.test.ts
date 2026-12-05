@@ -195,6 +195,10 @@ describe("the summary fills the frame", () => {
     expect(summaryLayout(["attention", "namespaces", "cluster", "events"])).toMatchObject({ cols: "3fr 2fr", rows: "1fr 1fr", areas: '"att ns" "ev cl"' });
     // No nodes: Needs attention at full height on the left, the other two stacked on the right.
     expect(summaryLayout(["attention", "namespaces", "events"])).toEqual({ cols: "3fr 2fr", rows: "1fr 1fr", areas: '"att ns" "att ev"', area: { attention: "att", namespaces: "ns", events: "ev" } });
+    // Given its lines, the top right card takes those (at most half) and the one below the rest.
+    expect(summaryLayout(["attention", "namespaces", "events"], { namespaces: 5 }).rows).toBe("min(calc(var(--row-h) * 5), 50%) 1fr");
+    expect(summaryLayout(["attention", "namespaces", "events"], { namespaces: 2 }).rows).toBe("min(calc(var(--row-h) * 4), 50%) 1fr");
+    expect(summaryLayout(["attention", "namespaces", "cluster", "events"], { namespaces: 5 }).rows).toBe("1fr 1fr");
     expect(summaryLayout(["attention", "events"])).toMatchObject({ rows: "1fr", areas: '"att ev"' });
     expect(summaryLayout(["namespaces", "events"])).toMatchObject({ cols: "1fr 1fr", areas: '"ns ev"' });
     expect(summaryLayout(["events"])).toMatchObject({ cols: "1fr", areas: '"ev"' });

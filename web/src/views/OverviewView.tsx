@@ -135,7 +135,15 @@ export default function OverviewView(props: { route: Route; cluster?: Pick<Clust
     return r ? reasonCounts(r) : [];
   });
   // The grid of the summary for the cards shown: no empty slot when one is hidden.
-  const layout = createMemo(() => summaryLayout(BLOCKS.filter((_, i) => !hidden()[i]).map((bl) => bl.id)));
+  // The namespaces card asks for its lines: its rows, the header, the note, the title and padding.
+  const layout = createMemo(() => {
+    const ns = all()?.[1];
+    const need = ns && !ns.hidden ? { namespaces: ns.rows.length + 1 + (ns.note ? 1 : 0) + 3 } : {};
+    return summaryLayout(
+      BLOCKS.filter((_, i) => !hidden()[i]).map((bl) => bl.id),
+      need,
+    );
+  });
   const failingCount = () => byReason(all()?.[0]?.rows ?? [], ONLY_FAILING).length;
   const shown = (i: number): OvRow[] => {
     const b = all()?.[i];
@@ -431,7 +439,7 @@ function CardBody(props: { i: number; data: BlockData; report: OverviewReport; r
         <>
           <Timeline report={props.report} grow />
           <div class="ov-more ov-totals">
-            <b>{warnings()}</b> Warning events in <b>{props.report.events.length}</b> reasons, <b>{props.report.changes.length}</b> changed workloads in the last hour
+            <b>{warnings()}</b> Warning {warnings() === 1 ? "event" : "events"} in <b>{props.report.events.length}</b> {props.report.events.length === 1 ? "reason" : "reasons"}, <b>{props.report.changes.length}</b> changed {props.report.changes.length === 1 ? "workload" : "workloads"} in the last hour
           </div>
           <Rows data={props.data} rows={props.data.rows} fallback={0} open={(key) => props.open(3, { key })} />
         </>

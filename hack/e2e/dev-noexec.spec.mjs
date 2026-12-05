@@ -36,7 +36,7 @@ test("the app opens on the overview's summary; a card, a tile or a chip opens it
   await expect(ovBlock("cluster").locator(".ov-badge").first()).toBeVisible();
   await expect(ovBlock("events").getByRole("img", { name: /^Warnings per 5 minutes over the last hour/ })).toBeVisible();
   await expect(ovBlock("events").getByRole("img", { name: /^Changes per 5 minutes over the last hour/ })).toBeVisible();
-  await expect(ovBlock("events")).toContainText(/\d+ Warning events in \d+ reasons, \d+ changed workloads/);
+  await expect(ovBlock("events")).toContainText(/\d+ Warning events? in \d+ reasons?, \d+ changed workloads?/);
   // The cards fill the frame and no card's rows spill out of it.
   for (const id of ["attention", "namespaces", "events"]) {
     const spill = await ovBlock(id).evaluate((card) => {

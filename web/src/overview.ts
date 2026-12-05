@@ -210,7 +210,7 @@ export interface SummaryLayout {
  * rows (attention and namespaces above, events and cluster below); three with the first one on the
  * left at full height and the other two stacked on the right; two side by side; one alone.
  */
-export function summaryLayout(shown: readonly BlockId[]): SummaryLayout {
+export function summaryLayout(shown: readonly BlockId[], need: Partial<Record<BlockId, number>> = {}): SummaryLayout {
   const area: SummaryLayout["area"] = {};
   for (const id of shown) area[id] = AREA[id];
   const a = shown.map((id) => AREA[id]);
@@ -218,8 +218,12 @@ export function summaryLayout(shown: readonly BlockId[]): SummaryLayout {
   switch (a.length) {
     case 4:
       return { cols: "3fr 2fr", rows: "1fr 1fr", areas: '"att ns" "ev cl"', area };
-    case 3:
-      return { cols: wide, rows: "1fr 1fr", areas: `"${a[0]} ${a[1]}" "${a[0]} ${a[2]}"`, area };
+    case 3: {
+      // The top right card takes the lines it needs (at most half), the one below it the rest.
+      const n = need[shown[1]!];
+      const rows = n === undefined ? "1fr 1fr" : `min(calc(var(--row-h) * ${Math.max(n, 4)}), 50%) 1fr`;
+      return { cols: wide, rows, areas: `"${a[0]} ${a[1]}" "${a[0]} ${a[2]}"`, area };
+    }
     case 2:
       return { cols: wide, rows: "1fr", areas: `"${a[0]} ${a[1]}"`, area };
     default:
@@ -479,7 +483,7 @@ function events(r: OverviewReport, now: number): BlockData {
     });
   }
   if (!r.changes.length) rows.push({ key: "c-none", level: "dim", heading: true, cells: ["  none"] });
-  return { id: "events", header: ["", "REASON / CHANGE", "OBJECT", "AGE", "MESSAGE"], num: [3], rows, empty: "", cardCols: "6ch 22ch minmax(14ch, 1fr) 5ch", cardCells: 4 };
+  return { id: "events", header: ["", "REASON / CHANGE", "OBJECT", "AGE", "MESSAGE"], num: [3], rows, empty: "", cardCols: "11ch 22ch minmax(14ch, 1fr) 5ch", cardCells: 4 };
 }
 
 /** The slots of the timelines: 12 of 5 minutes, the oldest first. */

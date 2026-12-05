@@ -857,7 +857,9 @@ func (r *Registry) Update(ctx context.Context, id string, spec Spec, force bool)
 		return AdminInfo{}, err
 	}
 	changed := creds != st.Creds
+	old.mu.Lock() // the monitor writes the status
 	reached := old.status != StatusUnreachable
+	old.mu.Unlock()
 	if changed {
 		if err := r.checkServer(ctx, creds); err != nil {
 			return AdminInfo{}, err

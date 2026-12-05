@@ -77,12 +77,18 @@ function ClusterApp(props: ClusterHostProps & { id: string }): JSX.Element {
 function Failed(props: { id: string; error: unknown; onRetry: () => void; onDefault: () => void }): JSX.Element {
   // A 404 unknown_cluster is also reported through the handler, which swaps this for the notice.
   const unknown = () => props.error instanceof ApiError && props.error.code === "unknown_cluster";
+  // 503 cluster_checking: just after a start, the cluster's credentials are still being read.
+  const checking = () => props.error instanceof ApiError && props.error.code === "cluster_checking";
   let btn!: HTMLButtonElement;
   onMount(() => btn.focus());
   return (
     <Frame title={{ name: "Cluster", scope: props.id }}>
       <Banner level="err">
-        {unknown() ? `cluster "${props.id}" does not exist, or you may not use it` : `cannot reach cluster "${props.id}": ${errorText(props.error)}`}
+        {unknown()
+          ? `cluster "${props.id}" does not exist, or you may not use it`
+          : checking()
+            ? `cluster "${props.id}": ${errorText(props.error)}`
+            : `cannot reach cluster "${props.id}": ${errorText(props.error)}`}
       </Banner>
       <div class="cluster-gone">
         <button ref={btn} type="button" class="btn" onClick={() => props.onRetry()}>

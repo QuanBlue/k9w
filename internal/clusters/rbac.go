@@ -360,3 +360,21 @@ func (r *Registry) RBACManifest(id string) (string, error) {
 	}
 	return r.manifest(id, r.accessOf(e).entries), nil
 }
+
+// StaleManifestNote is added to a refusal of the API server on a cluster whose
+// RBAC manifest is out of date (D6 of the authorization test).
+const StaleManifestNote = "k9w: this cluster's RBAC manifest is out of date (its access table changed since the manifest was applied), so Kubernetes may not grant this role yet; a k9w administrator must apply it (Admin > Clusters, y)"
+
+// staleNote is StaleManifestNote when k9w knows that the manifest of cluster id
+// is out of date (an impersonation cluster whose table changed since it was
+// applied), "" otherwise. It is asked only when the API server refused a request.
+func (r *Registry) staleNote(id string) string {
+	e := r.lookup(id)
+	if e == nil || e.home.Load() || (!e.primary && e.shared.Load() == nil) {
+		return ""
+	}
+	if _, stale := r.rbacState(e, r.accessOf(e)); stale {
+		return StaleManifestNote
+	}
+	return ""
+}

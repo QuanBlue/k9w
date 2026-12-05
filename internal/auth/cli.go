@@ -476,17 +476,37 @@ func (c *cli) printLink(a cliArgs, token string, link *store.EnrollLink) {
 		a.name, link.Expires.Format(time.RFC3339), note, EnrollURL(base, token))
 }
 
+// stdinPeek is how long noPasswordOnStdin waits for data on a pipe.
+const stdinPeek = 200 * time.Millisecond
+
 // noPasswordOnStdin refuses a password piped to a command that makes a link:
-// a script written for older releases must not be silently ignored.
+// a script written for older releases must not be silently ignored. It never
+// blocks on an open stdin that nobody writes to (an ssh session, a CI step, a
+// supervisor): a regular file is read, a pipe or socket only when it has data
+// (or its end) within stdinPeek, and a terminal or a character device such as
+// /dev/null is not checked at all (D3 of the authorization test).
 func noPasswordOnStdin(stdin io.Reader) error {
 	if stdin == nil {
 		return nil
 	}
-	if f, ok := stdin.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
-		return nil
+	ready := func() bool { return true }
+	if f, ok := stdin.(*os.File); ok {
+		st, err := f.Stat()
+		switch {
+		case err != nil, term.IsTerminal(int(f.Fd())):
+			return nil
+		case st.Mode().IsRegular():
+		case st.Mode()&(os.ModeNamedPipe|os.ModeSocket) != 0:
+			ready = func() bool { return readyWithin(f, stdinPeek) }
+		default:
+			return nil // a character device (/dev/null), a directory: nothing piped
+		}
 	}
 	b := make([]byte, 1)
 	for {
+		if !ready() {
+			return nil
+		}
 		n, err := stdin.Read(b)
 		if n > 0 && b[0] != '\n' && b[0] != '\r' {
 			return errors.New("there is input on stdin, but add now prints a one-time enrollment link and reads no password: pass --password to set the password from stdin")

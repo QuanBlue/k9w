@@ -933,11 +933,26 @@ T("pentest: a cluster admin's grants beyond its reach", async () => {
   ]) {
     P(label, await adm(ca, "PUT", "/api/admin/clusters/lab", { access: [...base, extra] }));
   }
-  // Allowed by the rules (a user row, a listed namespace, viewer): a row may name any account,
-  // an administrator too. It adds nothing the super-admin lacks; reported as information.
-  const named = await adm(ca, "PUT", "/api/admin/clusters/lab", { access: [...base, { subject: "user", name: "super", role: "viewer", namespaces: ["team-b"] }] });
-  P("row naming the super-admin (info: allowed)", named, "allow");
-  if (named.status === 200) await adm(ca, "PUT", "/api/admin/clusters/lab", { access: base });
+  // A row naming an account the cluster admin may not manage (a super-admin, a k9w cluster admin
+  // of any cluster) is refused with its own code (D4), even where the rules allow the row itself.
+  for (const [label, name] of [
+    ["row naming the super-admin", "super"],
+    ["row naming another cluster's cluster admin", "ca-labns"],
+  ]) {
+    const named = await adm(ca, "PUT", "/api/admin/clusters/lab", { access: [...base, { subject: "user", name, role: "viewer", namespaces: ["team-b"] }] });
+    const got = named.body?.error?.code === "access_names_administrator" ? "deny" : outcome(named) === "deny" ? "deny (other code)" : outcome(named);
+    cell("pentest", "ca-lab", "lab", "team-b", `${label} (access_names_administrator)`, "deny", got, why(named));
+    if (named.status === 200) await adm(ca, "PUT", "/api/admin/clusters/lab", { access: base });
+  }
+  // A row naming an administrator that a super-admin saved stays when the cluster admin saves
+  // the table with it unchanged, and changing another row works.
+  const withSuper = [...base, { subject: "user", name: "super", role: "viewer", namespaces: ["team-b"] }];
+  const saved = await adm(sup, "PUT", "/api/admin/clusters/lab", { access: withSuper });
+  if (saved.status === 200) {
+    const kept = await adm(ca, "PUT", "/api/admin/clusters/lab", { access: [...withSuper, { subject: "user", name: "vw-b", role: "viewer", namespaces: ["team-a"] }] });
+    P("keep a super-admin's row naming the super-admin while changing another", kept, "allow");
+    await adm(sup, "PUT", "/api/admin/clusters/lab", { access: base });
+  } else P("super-admin saves a row naming itself", saved, "allow");
   // Its own row, the super-admin row, and the rows of the others.
   P("lower its own row", await adm(ca, "PUT", "/api/admin/clusters/lab", { access: base.map((r) => (r.name === "ca-lab" ? { ...r, role: "editor", namespaces: ["team-a"] } : r)) }));
   P("remove its own row", await adm(ca, "PUT", "/api/admin/clusters/lab", { access: base.filter((r) => r.name !== "ca-lab") }));
@@ -1034,9 +1049,9 @@ T("pentest: IDOR on cluster ids and namespaces, raw Impersonate headers", async 
   P("namespace .. in the path", await call(vw, "GET", q("/api/object/_/v1/configmaps/../authz-cm", "lab")), "deny");
   P("encoded namespace team-a%2F..", await call(vw, "GET", q("/api/object/_/v1/configmaps/team-a%2F../authz-cm", "lab")), "deny");
   P("cluster-scoped read of namespaces", await call(vw, "GET", q("/api/object/_/v1/namespaces/_/team-a", "lab")), "deny");
-  // Refused for a user limited to namespaces (a cluster-scope list); the lists fan out per
-  // namespace, the xray does not. Safe; reported as a UX gap.
-  P("all-namespace xray of pods", await call(vw, "GET", q("/api/xray/_/v1/pods/_all", "lab")), "deny");
+  // For a user limited to namespaces the xray of all namespaces reads each of them, as the
+  // lists do (D5), instead of a cluster-scope list Kubernetes refuses.
+  P("all-namespace xray of pods", await call(vw, "GET", q("/api/xray/_/v1/pods/_all", "lab")), "allow");
   // The xray of all namespaces must hold team-b only.
   const xr = await call(vw, "GET", q("/api/xray/_/v1/pods/_all", "lab"));
   const nsSeen = new Set();
@@ -1163,6 +1178,9 @@ T("live: a downgrade, a removal and a second tab while the user works", async ({
   // Kubernetes (fail closed, docs/clusters.md); the owner applies it.
   const before = await call(ed, "GET", q("/api/object/_/v1/configmaps/team-a/authz-cm", "lab"), undefined, {}, tab2);
   L("tab 2 read after downgrade, manifest not yet applied", "deny", outcome(before), why(before));
+  // The refusal keeps Kubernetes' status and says the manifest is out of date (D6).
+  const says = before.status === 403 && /RBAC manifest is out of date/.test(before.body?.error?.message ?? "");
+  L("that refusal says the RBAC manifest is out of date", "allow", says ? "allow" : "deny", why(before));
   await applyRbac("lab", k2);
   L("open socket closed on downgrade", "allow", st.closed?.code === 1008 ? "allow" : "deny", `${JSON.stringify(st.closed)} after ${Date.now() - t0} ms`);
   const sc = await call(ed, "POST", q("/api/scale/apps/v1/deployments/team-a/authz-web", "lab"), { replicas: 2 }, {}, tab2);
@@ -1260,14 +1278,14 @@ T("live: a revoked token, then the cluster deleted under open sockets", async ()
     if (r1.status !== 200) break;
     await sleep(1000);
   }
-  L("vw-b", "read after the token is revoked", "deny", outcome(r1), why(r1));
+  // Refused by the API server (401), or hidden once the monitor saw the refused credential (D2).
+  L("vw-b", "read after the token is revoked", "deny", outcome(r1) === "hidden" ? "deny" : outcome(r1), why(r1));
   const t = await adm(sup, "POST", "/api/admin/clusters/dead/test", {});
   cell("live", "super", "dead", "", "test says it fails", "deny", t.body?.ok ? "allow" : "deny", JSON.stringify(t.body).slice(0, 200));
   const c = (await adm(sup, "GET", "/api/admin/clusters")).body.clusters.find((x) => x.id === "dead");
-  // A failed test does not drop the ceiling read before; the monitor's next round does (info).
-  // Nobody gets anything either way: the API server refuses the revoked token.
-  const kept = c.ceiling?.known ? "kept" : "unknown";
-  cell("live", "super", "dead", "", "ceiling after a failed test (info)", kept, kept, JSON.stringify(c.ceiling ?? {}).slice(0, 200));
+  // A test refused with 401/403 drops the ceiling read before, and the admin view says why (D2).
+  const dropped = c.ceiling && !c.ceiling.known && /refused the kubeconfig's credential/.test(c.ceiling.error ?? "") ? "unknown, credential refused" : "kept";
+  cell("live", "super", "dead", "", "ceiling after a refused test", "unknown, credential refused", dropped, JSON.stringify(c.ceiling ?? {}).slice(0, 200));
   // Deleted under an open socket of the super-admin (on lab-ro, re-added below) and of vw-b.
   await wsOpen(vw, "dead", "dead", [{ op: "sub", id: "d", gvr: "v1/configmaps", ns: "team-b" }]);
   await sleep(1500);
@@ -1306,12 +1324,13 @@ T("live: a server restart keeps sessions, tables and ceilings", async () => {
   const L = (who, c, ns, label, expected, r) => cell("live", who, c, ns, label, expected, outcome(r), why(r));
   await stepup(U["ed-a"]);
   L("ed-a", "lab", "team-a", "write after restart", "allow", await call(U["ed-a"], "POST", q("/api/scale/apps/v1/deployments/team-a/authz-web", "lab"), { replicas: 2 }));
-  // The mode of a remote cluster is not stored: until the monitor's first round reads it, a
-  // shared cluster is served by impersonation, which its credentials may not do (fail closed).
-  // Recorded: how long it takes to work again (a design decision in the report).
+  // The mode of a remote cluster is not stored, but it is read before the server listens (D1):
+  // right after a restart a shared cluster answers, or at worst 503 cluster_checking, never the
+  // impersonation 403 ("cannot impersonate resource users").
   const t0 = Date.now();
   const first = await call(U["vw-b"], "GET", q("/api/object/_/v1/configmaps/team-b/authz-cm", "lab-ns"));
-  cell("live", "vw-b", "lab-ns", "team-b", "read on a shared cluster right after restart (info: fails closed)", outcome(first), outcome(first), why(first));
+  const firstOk = outcome(first) === "allow" || (first.status === 503 && first.body?.error?.code === "cluster_checking");
+  cell("live", "vw-b", "lab-ns", "team-b", "read on a shared cluster right after restart (served, or 503 cluster_checking)", "allow", firstOk ? "allow" : "deny", why(first));
   let rd = first;
   while (outcome(rd) !== "allow" && Date.now() - t0 < 400_000) {
     await sleep(5000);

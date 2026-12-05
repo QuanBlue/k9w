@@ -40,6 +40,11 @@ type clustersAPI struct {
 	// userExists says whether an account exists: a cluster admin may name only
 	// existing accounts in rows. Nil: none does.
 	userExists func(ctx context.Context, name string) (bool, error)
+	// administrator says whether an account is one a k9w cluster admin may not
+	// manage: a super-admin, or a k9w cluster admin of any cluster (the accounts
+	// its users list hides). A cluster admin may not name it in a new or changed
+	// row. Nil: none is.
+	administrator func(ctx context.Context, name string) (bool, error)
 }
 
 // The k9w cluster admin of a cluster may list it, test it as stored, change its
@@ -155,6 +160,11 @@ var errAdminRows = &auth.Error{Status: http.StatusForbidden, Code: auth.ErrClust
 // errNotYours refuses a cluster the caller does not administer.
 var errNotYours = &auth.Error{Status: http.StatusForbidden, Code: auth.ErrClusterAdminRequired.Code,
 	Message: "you are not the cluster admin of this cluster"}
+
+// errNamesAdministrator refuses a new or changed row a cluster admin sends that
+// names an account it may not manage (D4 of the authorization test).
+var errNamesAdministrator = &auth.Error{Status: http.StatusForbidden, Code: "access_names_administrator",
+	Message: "access: a new or changed row names an administrator (a super-admin or a k9w cluster admin), whose rows only a super-admin may add or change"}
 
 // errNoSuchUser refuses a row a cluster admin adds for an account that does not exist.
 var errNoSuchUser = &auth.Error{Status: http.StatusBadRequest, Code: "invalid_cluster",
@@ -612,11 +622,29 @@ func (c *clustersAPI) rbacApplied(w http.ResponseWriter, r *http.Request, sess a
 
 // namesExist refuses a table that names, in a user row the table of cluster id
 // does not have yet, an account that does not exist: a cluster admin cannot
-// leave a row for a name somebody may get later.
+// leave a row for a name somebody may get later. It also refuses a new or
+// changed row naming an administrator; rows sent back unchanged are kept.
 func (c *clustersAPI) namesExist(ctx context.Context, id string, next []clusters.AccessEntry) error {
 	cur, err := c.reg.Access(id)
 	if err != nil {
 		return c.clusterError(err)
+	}
+	if c.administrator != nil {
+		for _, e := range clusters.ChangedRows(cur, next) {
+			// A row a cluster admin may not give at all keeps its own refusal
+			// (cluster_admin_required, from the registry).
+			if e.Subject != clusters.SubjectUser || !clusters.Delegable(e, c.reg.Excluded) {
+				continue
+			}
+			adm, err := c.administrator(ctx, e.Name)
+			if err != nil {
+				c.log.Error("clusters: reading an account", "err", err)
+				return &auth.Error{Status: http.StatusServiceUnavailable, Code: "unavailable", Message: "the accounts cannot be read right now"}
+			}
+			if adm {
+				return errNamesAdministrator
+			}
+		}
 	}
 	for _, name := range clusters.AddedUsers(cur, next) {
 		ok := false

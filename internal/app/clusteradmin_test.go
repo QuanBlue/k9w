@@ -368,3 +368,41 @@ func linkToken(t *testing.T, v any) string {
 	}
 	return token
 }
+
+// D4 of the authorization test: a k9w cluster admin may not add or change a row
+// that names an administrator (a super-admin, or a k9w cluster admin of any
+// cluster: the accounts its users list hides), 403 access_names_administrator;
+// such a row a super-admin saved stays when the cluster admin sends it back
+// unchanged, and may be removed.
+func TestClusterAdminMayNotNameAdministrators(t *testing.T) {
+	e, root, pat := scopedEnv(t)
+	prod := clustersPath + "/prod"
+	self := row("user", "pat", "cluster-admin", "")
+	bob := row("user", "bob", "viewer", `"dev"`)
+	e.addUser("dana")
+	// dana is the cluster admin of the primary cluster.
+	expect(t, root.do("PUT", clustersPath+"/default", table(row("user", "carol", "editor", `"dev"`), row("user", "dana", "cluster-admin", ""))), 200, "")
+
+	for what, body := range map[string]string{
+		"a super-admin":                   table(self, bob, row("user", "root", "viewer", `"dev"`)),
+		"another cluster's cluster admin": table(self, bob, row("user", "dana", "viewer", `"dev"`)),
+		"itself, in a namespace":          table(self, bob, row("user", "pat", "editor", `"dev"`)),
+	} {
+		if r := pat.do("PUT", prod, body); r.status != 403 || r.code() != "access_names_administrator" {
+			t.Errorf("%s: %d %s", what, r.status, r.body)
+		}
+	}
+	if got, _ := e.app.Clusters.Access("prod"); len(got) != 2 {
+		t.Fatalf("the table changed: %+v", got)
+	}
+	// An ordinary account is still fine.
+	expect(t, pat.do("PUT", prod, table(self, bob, row("user", "carol", "viewer", `"dev"`))), 200, "")
+
+	// A super-admin saved a row for root: the cluster admin keeps it as it is
+	// (namespaces in another order count as unchanged) while it changes others.
+	expect(t, root.do("PUT", prod, table(self, bob, row("user", "root", "viewer", `"dev","qa"`))), 200, "")
+	expect(t, pat.do("PUT", prod, table(self, row("user", "bob", "editor", `"dev"`), row("user", "root", "viewer", `"qa","dev"`))), 200, "")
+	// Changing it is refused; removing it is not.
+	expect(t, pat.do("PUT", prod, table(self, bob, row("user", "root", "editor", `"dev","qa"`))), 403, "access_names_administrator")
+	expect(t, pat.do("PUT", prod, table(self, bob)), 200, "")
+}

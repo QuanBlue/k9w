@@ -7,6 +7,37 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Fixed: follow-ups of the multi-cluster authorization test
+
+- **A shared-identity cluster was refused for a while after every restart.** Its mode is kept in
+  memory only, so until the monitor's first round it was served by impersonation, which its
+  kubeconfig may not do (`403 … cannot impersonate resource "users"`). k9w now reads the mode of
+  every remote cluster before it listens, in parallel, at most about 5 seconds each. A cluster
+  still not known answers `503 cluster_checking` ("checking this cluster's credentials, try again
+  in a moment") to the users it grants, on the API and the WebSocket, and sends nothing; the
+  monitor reads it again every round. The mode is still not written to disk.
+- **A refused credential left the old ceiling on show.** When a connection test of the stored
+  credential, or the monitor's check, is refused by the API server with 401 or 403, a
+  shared-identity cluster's ceiling is now marked unknown at once (nobody has access, as before)
+  and Admin > Clusters says the credential was refused, instead of the ceiling read before.
+- **`k9w user add` without `--password` could hang** when stdin was open but not a terminal (an
+  ssh session, a CI step, a supervisor): it read stdin to its end to refuse a piped password. It
+  now reads it only when it is a regular file, or a pipe or socket with data within 200 ms; a
+  terminal or a character device such as `/dev/null` is not read.
+- **A k9w cluster admin could add a row naming an administrator** (a viewer row for a super-admin,
+  say). It gave nothing new, but the users list already hides administrators from cluster admins.
+  A new or changed row that names a super-admin or a k9w cluster admin of any cluster is now
+  refused with `403 access_names_administrator`, shown in the access dialog. Such rows a
+  super-admin saved stay when a cluster admin saves the table with them unchanged.
+- **The xray of all namespaces was refused for a user limited to namespaces** (`403`, a list across
+  all namespaces its roles do not give), while the lists fan out per namespace. It now reads each
+  of the user's namespaces the same way and shows nothing of the others.
+- **A refusal caused by an out-of-date RBAC manifest now says so.** After a row changes on an
+  impersonation cluster, its new role group is not bound until an administrator applies the
+  manifest (k9w still does not apply it). While k9w knows the manifest is out of date, a `403` from
+  the API server on that cluster keeps its status and adds "this cluster's RBAC manifest is out of
+  date … a k9w administrator must apply it" to the message, on the REST API and the WebSocket.
+
 ### Fixed: `k9w cluster` and the install name
 
 - **`k9w cluster add` and `test` asked about the wrong user.** The CLI always tested whether a

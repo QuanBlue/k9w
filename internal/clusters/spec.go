@@ -26,6 +26,8 @@ import (
 	"unicode/utf8"
 
 	"k8s.io/client-go/tools/clientcmd"
+
+	"github.com/QuanBlue/k9w/internal/kube"
 )
 
 // DefaultID is the id of the primary cluster. It cannot be used for a stored one.
@@ -119,6 +121,10 @@ type Credentials struct {
 	Insecure      bool   `json:"insecure,omitempty"`
 	// FromKubeconfig records where the data came from (informational).
 	FromKubeconfig bool `json:"fromKubeconfig,omitempty"`
+	// Namespace is the namespace of the kubeconfig's context: in shared-identity
+	// mode (ceiling.go) the one namespace k9w looks at when the credential may not
+	// list namespaces. Not a credential.
+	Namespace string `json:"namespace,omitempty"`
 }
 
 // AuthKind is "token" or "clientCert".
@@ -222,6 +228,7 @@ func resolve(spec Spec, base *Credentials) (Credentials, error) {
 		}
 		if manual {
 			c.FromKubeconfig = false
+			c.Namespace = ""
 		}
 		c.Insecure = insecure
 		if base != nil {
@@ -332,11 +339,14 @@ func fromKubeconfig(kc, ctxName string, insecure bool) (Credentials, error) {
 	case cl.InsecureSkipTLSVerify && !insecure:
 		return c, invalid("kubeconfig", "insecure-skip-tls-verify is refused; give the CA, or set insecure to accept it")
 	}
+	if cx.Namespace != "" && !kube.ValidNamespace(cx.Namespace) {
+		return c, invalid("kubeconfig", "context %q names an invalid namespace", name)
+	}
 	c = Credentials{
 		Server: cl.Server, CAData: string(cl.CertificateAuthorityData), TLSServerName: cl.TLSServerName,
 		SkipTLS: cl.InsecureSkipTLSVerify, Token: au.Token,
 		ClientCert: string(au.ClientCertificateData), ClientKey: string(au.ClientKeyData),
-		FromKubeconfig: true,
+		FromKubeconfig: true, Namespace: cx.Namespace,
 	}
 	return c, nil
 }

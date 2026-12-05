@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -165,6 +166,12 @@ type Factory struct {
 	verMu sync.Mutex
 	ver   string
 	verAt time.Time
+
+	// shared: the cluster is served in shared-identity mode (shared.go): every
+	// account with the factory's own credential, k9w enforcing the roles.
+	shared    atomic.Bool
+	sharedMu  sync.Mutex
+	onRefused func()
 }
 
 func loadKubeconfig(path, context string) (*rest.Config, string, error) {
@@ -268,9 +275,9 @@ func (f *Factory) SetInstall(name string) error {
 }
 
 // ImpersonatedUser is the user this factory impersonates for every account
-// ("" in dev mode).
+// ("" in dev mode and in shared-identity mode).
 func (f *Factory) ImpersonatedUser() string {
-	if f.dev {
+	if f.dev || f.shared.Load() {
 		return ""
 	}
 	return f.user
@@ -309,6 +316,9 @@ func (f *Factory) For(id Identity) (*Client, error) {
 	if f.dev {
 		return nil, ErrNoImpersonation
 	}
+	if f.shared.Load() {
+		return f.sharedFor(id)
+	}
 	user, groups, err := f.check(id)
 	if err != nil {
 		return nil, err
@@ -328,6 +338,10 @@ func (f *Factory) For(id Identity) (*Client, error) {
 func (f *Factory) CheckIdentity(id Identity) error {
 	if id.Dev || f.dev {
 		return ErrNoImpersonation
+	}
+	if f.shared.Load() {
+		_, err := sharedPolicyOf(id)
+		return err
 	}
 	_, _, err := f.check(id)
 	return err
@@ -567,6 +581,13 @@ func (c *clientCache) add(key string, cl *Client) *Client {
 		delete(c.items, last.Value.(*cacheEntry).key)
 	}
 	return cl
+}
+
+func (c *clientCache) clear() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.ll.Init()
+	clear(c.items)
 }
 
 func (c *clientCache) len() int {

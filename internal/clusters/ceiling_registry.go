@@ -1,0 +1,242 @@
+package clusters
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"time"
+
+	"github.com/QuanBlue/k9w/internal/kube"
+)
+
+// ceilingTimeout bounds one reading of the mode and ceiling of a cluster.
+const ceilingTimeout = 30 * time.Second
+
+// refusedGap is the least time between two readings asked for by refused writes.
+const refusedGap = 10 * time.Second
+
+// sharedOf is the mode and ceiling of e; nil: not known yet (impersonation),
+// and always for the primary cluster.
+func (r *Registry) sharedOf(e *entry) *sharedState {
+	if e == nil || e.primary {
+		return nil
+	}
+	return e.shared.Load()
+}
+
+// readMode reads the mode and ceiling of the credentials c.
+func (r *Registry) readMode(ctx context.Context, c Credentials) (*sharedState, error) {
+	if r.opt.ReadMode != nil {
+		return r.opt.ReadMode(ctx, c)
+	}
+	if r.opt.Test != nil {
+		// A test that replaced the connection test did not ask for a mode.
+		return nil, errNoReading
+	}
+	cfg := restConfig(c, r.opt.UserAgent, r.opt.Net)
+	cfg.Timeout = testTimeout
+	cfg.ContentType = "application/json"
+	cs, err := kube.NewClientset(cfg)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, ceilingTimeout)
+	defer cancel()
+	return readCeiling(ctx, cs, r.InstallUser(), c.Namespace)
+}
+
+// settleMode is the state to keep after a reading: the one read, or, when the
+// reading failed, the previous one, with an unknown ceiling if it was shared
+// (fail closed). Impersonation stays: the cluster's RBAC refuses what the
+// credential may not do.
+func settleMode(prev, read *sharedState, err error) *sharedState {
+	if err == nil {
+		return read
+	}
+	if !prev.shared() {
+		return prev
+	}
+	now := time.Now()
+	return &sharedState{mode: ModeShared, ceiling: &Ceiling{Error: err.Error(), CheckedAt: &now, Namespaces: []NamespaceCeiling{}, Wide: "none"}}
+}
+
+// errNoReading: the mode was not read (see readMode).
+var errNoReading = errors.New("the kubeconfig's rights were not read")
+
+// applyMode installs st on e: the factory's mode and the state Resolve reads.
+// Users whose rights change lose what they have open (not on a new entry: nobody
+// has anything open on it).
+func (r *Registry) applyMode(e *entry, st *sharedState, notify bool) {
+	if e == nil || e.primary {
+		return
+	}
+	prev := e.shared.Swap(st)
+	e.ceilAt.Store(time.Now().UnixNano())
+	if e.factory != nil {
+		id := e.id
+		e.factory.SetShared(st.shared(), func() { r.CeilingRefused(id) })
+	}
+	if notify && !sameMode(prev, st) {
+		if st != nil && prev != nil {
+			r.opt.Logger.Info("clusters: mode or ceiling changed", "cluster", e.id, "mode", st.mode)
+		}
+		r.accessChanged(e.id)
+	}
+}
+
+// sameMode reports whether two states give the same rights. Not known yet
+// (nil) is served by impersonation.
+func sameMode(a, b *sharedState) bool {
+	if a == nil {
+		a = &sharedState{mode: ModeImpersonation}
+	}
+	if b == nil {
+		b = &sharedState{mode: ModeImpersonation}
+	}
+	switch {
+	case a.mode != b.mode:
+		return false
+	case a.mode != ModeShared:
+		return true
+	}
+	ca, cb := a.ceiling, b.ceiling
+	if ca == nil || cb == nil {
+		return ca == cb
+	}
+	if ca.Known != cb.Known || ca.wide != cb.wide || len(ca.ns) != len(cb.ns) {
+		return false
+	}
+	for k, v := range ca.ns {
+		if w, ok := cb.ns[k]; !ok || w != v {
+			return false
+		}
+	}
+	return true
+}
+
+// recheck reads the mode and ceiling of a stored cluster again and installs
+// them. One reading at a time per cluster.
+func (r *Registry) recheck(ctx context.Context, e *entry) *sharedState {
+	if e == nil || e.primary {
+		return nil
+	}
+	e.ceilMu.Lock()
+	defer e.ceilMu.Unlock()
+	read, err := r.readMode(ctx, e.stored.Creds)
+	if err != nil {
+		r.opt.Logger.Warn("clusters: cannot read the kubeconfig's rights", "cluster", e.id, "reason", err.Error())
+	}
+	st := settleMode(e.shared.Load(), read, err)
+	r.applyMode(e, st, true)
+	return st
+}
+
+// Recheck reads the mode and ceiling of cluster id again now (an add, test or
+// edit does it by itself).
+func (r *Registry) Recheck(ctx context.Context, id string) error {
+	e := r.lookup(id)
+	if e == nil || e.primary {
+		return ErrUnknown
+	}
+	r.recheck(ctx, e)
+	return nil
+}
+
+// CeilingRefused is told that a cluster refused a write k9w let through in
+// shared-identity mode: the credential may have lost rights, so the ceiling is
+// read again at once (at most every refusedGap).
+func (r *Registry) CeilingRefused(id string) {
+	e := r.lookup(id)
+	if e == nil || e.primary || r.opt.NoBackgroundChecks {
+		return
+	}
+	now := time.Now().UnixNano()
+	last := e.refusedAt.Load()
+	if now-last < int64(refusedGap) || !e.refusedAt.CompareAndSwap(last, now) {
+		return
+	}
+	go r.recheck(e.life, e)
+}
+
+// ceilingDue reports whether the monitor should read the ceiling of e again.
+func (r *Registry) ceilingDue(e *entry) bool {
+	if e.primary {
+		return false
+	}
+	at := e.ceilAt.Load()
+	return at == 0 || time.Since(time.Unix(0, at)) >= CeilingInterval
+}
+
+// exceeds is, per row of the effective table, why it gives more than the ceiling
+// ("" when it does not); nil outside shared-identity mode.
+func exceeds(st *sharedState, table []AccessEntry) []string {
+	if !st.shared() {
+		return nil
+	}
+	out := make([]string, len(table))
+	for i, e := range table {
+		out[i] = rowExcess(e, st.ceiling)
+	}
+	return out
+}
+
+// appliedTable is the table Resolve computes grants from: as it is, or capped
+// at the ceiling in shared-identity mode.
+func (r *Registry) appliedTable(e *entry) []AccessEntry {
+	t := r.accessOf(e).entries
+	if st := r.sharedOf(e); st.shared() {
+		return capTable(t, st.ceiling, r.Excluded)
+	}
+	return t
+}
+
+// Mode is the mode of cluster id ("" when not known yet; the primary cluster is
+// always served by impersonation) and its ceiling in shared-identity mode.
+func (r *Registry) Mode(id string) (string, *Ceiling) {
+	e := r.lookup(id)
+	if e == nil {
+		return "", nil
+	}
+	if e.primary {
+		return ModeImpersonation, nil
+	}
+	st := e.shared.Load()
+	if st == nil {
+		return "", nil
+	}
+	return st.mode, st.ceiling
+}
+
+// cloneCeiling copies a ceiling for an answer.
+func cloneCeiling(c *Ceiling) *Ceiling {
+	if c == nil {
+		return nil
+	}
+	out := *c
+	out.Namespaces = slices.Clone(c.Namespaces)
+	return &out
+}
+
+// FixedCeiling is an Options.ReadMode for tests of other packages: every
+// cluster is in shared-identity mode with this ceiling (wide on the whole
+// cluster, ns per namespace, the namespaces listed).
+func FixedCeiling(wide kube.Level, ns map[string]kube.Level) func(context.Context, Credentials) (*sharedState, error) {
+	return func(context.Context, Credentials) (*sharedState, error) {
+		now := time.Now()
+		c := &Ceiling{Known: true, CheckedAt: &now, wide: wide, Wide: wideLevelName(wide), Listed: true, ns: map[string]kube.Level{}, Namespaces: []NamespaceCeiling{}}
+		names := make([]string, 0, len(ns))
+		for n := range ns {
+			names = append(names, n)
+		}
+		slices.Sort(names)
+		for _, n := range names {
+			c.ns[n] = ns[n]
+			if ns[n] == kube.LevelNone {
+				c.Hidden++
+				continue
+			}
+			c.Namespaces = append(c.Namespaces, NamespaceCeiling{Name: n, Max: levelRole(ns[n])})
+		}
+		return &sharedState{mode: ModeShared, ceiling: c}, nil
+	}
+}

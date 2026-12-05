@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -32,6 +33,12 @@ type TestResult struct {
 	// cluster admin. The current manifest limits users to the install user.
 	ImpersonatesAnyUser bool     `json:"impersonatesAnyUser"`
 	Warnings            []string `json:"warnings"`
+	// Mode is how k9w would serve the cluster: "impersonation", or "shared"
+	// (the credential may not impersonate: every user is sent as its own
+	// identity, see ceiling.go); "" when it could not be told. Ceiling is what
+	// the credential can back, in shared-identity mode.
+	Mode    string   `json:"mode,omitempty"`
+	Ceiling *Ceiling `json:"ceiling,omitempty"`
 	// Error says why OK is false, without credentials: a short class of failure,
 	// never the text the server sent.
 	Error string `json:"error,omitempty"`
@@ -199,3 +206,24 @@ func errorClass(err error) string {
 // that does not speak TLS (authz-8 of assessment 1). Telling them apart would
 // make a test a port scan of the addresses the policy allows.
 const Unreachable = "cannot reach the server: refused, no answer in time, the name does not resolve, or it is not a TLS server"
+
+// withMode adds the mode and the ceiling to a test result. In shared-identity
+// mode the warnings that the credential may not impersonate are replaced by
+// what that mode means.
+func (res *TestResult) withMode(st *sharedState) {
+	if st == nil {
+		return
+	}
+	res.Mode = st.mode
+	if !st.shared() {
+		return
+	}
+	res.Ceiling = cloneCeiling(st.ceiling)
+	res.Warnings = slices.DeleteFunc(res.Warnings, func(w string) bool {
+		return strings.Contains(w, "may not impersonate") && strings.Contains(w, "until the manifest is applied")
+	})
+	res.Warnings = append(res.Warnings, SharedAuditNote)
+	if c := st.ceiling; c != nil && !c.Known {
+		res.Warnings = append(res.Warnings, "the kubeconfig's rights could not be read ("+c.Error+"): nobody has access until they are")
+	}
+}

@@ -216,6 +216,9 @@ func stopEntry(e *entry) {
 func (r *Registry) monitor(ctx context.Context, e *entry) {
 	failures := 0
 	for {
+		if r.ceilingDue(e) {
+			r.recheck(ctx, e)
+		}
 		r.probe(ctx, e)
 		e.mu.Lock()
 		ok := e.status == StatusOK

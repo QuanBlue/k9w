@@ -151,7 +151,7 @@ func TestClusterAdminAccessRows(t *testing.T) {
 func TestClusterAdminSections(t *testing.T) {
 	// In a cluster: the audit log is read from memory.
 	e, root, pat := scopedEnvOf(t, newClusterEnv(t, "--cluster-allow-cidrs=127.0.0.0/8"))
-	for _, path := range []string{"/api/admin/settings", "/api/admin/groups", "/api/admin/backup", "/api/admin/ai", "/api/admin/signin"} {
+	for _, path := range []string{"/api/admin/settings", "/api/admin/groups", "/api/admin/backup", backupSettingsPath, "/api/admin/ai", "/api/admin/signin"} {
 		if r := pat.do("GET", path, ""); r.status != 403 || r.code() != "admin_required" {
 			t.Errorf("%s: %d %s", path, r.status, r.body)
 		}

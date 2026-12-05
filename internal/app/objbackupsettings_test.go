@@ -168,17 +168,19 @@ const backupSettingsPath = "/api/admin/backup/settings"
 // refused on every route, and the refused change is audited.
 func TestBackupSettingsSuperAdminOnly(t *testing.T) {
 	e, sup, fb, url := newBackupSettingsEnv(t)
+	// A cluster admin is refused the same way (TestClusterAdminSections).
 	e.addUser("pat")
 	pat := e.client()
 	pat.enroll("pat")
 	body := backupBody(t, url, agePublic(t), nil)
-	expect(t, pat.do(http.MethodGet, backupSettingsPath, ""), 403, "cluster_admin_required")
-	expect(t, pat.do(http.MethodPut, backupSettingsPath, body), 403, "cluster_admin_required")
-	expect(t, pat.post(backupSettingsPath+"/test", body), 403, "cluster_admin_required")
+	expect(t, pat.do(http.MethodGet, backupSettingsPath, ""), 403, "admin_required")
+	expect(t, pat.do(http.MethodPut, backupSettingsPath, body), 403, "admin_required")
+	expect(t, pat.post(backupSettingsPath+"/test", body), 403, "admin_required")
 	if sup.restarts() != 0 || fb.count() != 0 || len(fb.auths) != 0 {
-		t.Fatal("an app-admin reached the storage or the settings")
+		t.Fatal("a non-admin reached the storage or the settings")
 	}
-	if !strings.Contains(e.audit.String(), `"action":"backup_settings"`) || !strings.Contains(e.audit.String(), `"outcome":"denied"`) {
+	// The admin console's guard refuses it first (feature_denied), before the storage's own check.
+	if !strings.Contains(e.audit.String(), `"user":"pat"`) || !strings.Contains(e.audit.String(), `"outcome":"denied"`) {
 		t.Fatalf("refused change not audited: %s", e.audit.String())
 	}
 	e.addUser("eve", "k9w:editor")

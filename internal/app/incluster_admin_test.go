@@ -193,7 +193,7 @@ func TestClusterBackupSettingsAreReadOnly(t *testing.T) {
 	e.addUser("pat")
 	pat := e.client()
 	pat.enroll("pat")
-	expect(t, pat.do(http.MethodGet, backupSettingsPath, ""), 403, "cluster_admin_required")
+	expect(t, pat.do(http.MethodGet, backupSettingsPath, ""), 403, "admin_required")
 }
 
 func TestClusterSettingsNeedAdmin(t *testing.T) {

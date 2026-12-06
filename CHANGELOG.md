@@ -7,6 +7,21 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Changed: the overview stays where you are, and its cards resize
+
+- A click on the overview only focuses: the card, and the row clicked gets the cursor. A tile, a
+  reason chip or a column of the timeline filters its card in place. Enter, `1`-`4` or a double
+  click open a card in full, with its filter; `Esc` comes back to the same card.
+- The borders between the cards drag, as in k9s (also the arrows on a focused border); a double
+  click resets one. The sizes are kept per layout in the browser, and the lists show the rows
+  that fit.
+- Hovering a 5-minute column of Warning events & changes (or `←` `→` on the focused chart) shows
+  its time window, the counts, the main reasons and objects and the changed workloads. The
+  overview API adds `warningTop`, the top 3 reasons and objects per slot.
+- Without metrics the header keeps its CPU and Memory charts, empty and marked n/a; why (no
+  metrics-server, or no RBAC to read node metrics) is in their tooltips and in a short dim line
+  under them.
+
 ### Changed: less memory
 
 - Idle: the assistant's guard patterns and prompt index are built the first time they are used,

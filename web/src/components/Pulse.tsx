@@ -131,8 +131,9 @@ export function Pulse(props: { history: readonly Usage[] }): JSX.Element {
     <div ref={el} class="pulse" aria-label="Cluster usage over time">
       <Show when={wide()}>
         <div class="pulse-stack">
-          <Metric name="CPU" what="CPU in use" samples={cpu()} na={na()} />
-          <Metric name="Memory" what="Memory in use" samples={mem()} na={na()} />
+          {/* n/a: an empty plot (the dim floor only), not the samples of before. */}
+          <Metric name="CPU" what="CPU in use" samples={na() ? [] : cpu()} na={na()} />
+          <Metric name="Memory" what="Memory in use" samples={na() ? [] : mem()} na={na()} />
         </div>
       </Show>
     </div>

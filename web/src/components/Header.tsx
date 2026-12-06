@@ -101,9 +101,11 @@ function Col(props: { hints: Hint[]; num?: boolean; first?: boolean; onPress?: (
 }
 
 function UsageRow(props: { name: string; history: readonly Usage[]; now: number | null; key: "cpu" | "mem" }): JSX.Element {
+  // n/a: nothing known now (the newest sample has neither value) or ever; why is in the tooltip.
+  const na = () => props.now === null && (metricsMissing(props.history) || !props.history.some((u) => u[props.key] !== null));
   return (
-    <dd classList={{ na: props.now === null && !props.history.some((u) => u[props.key] !== null) }} title={props.now === null && !props.history.some((u) => u[props.key] !== null) ? NO_METRICS_REASON : undefined}>
-      <Show when={props.now !== null || props.history.some((u) => u[props.key] !== null)} fallback="n/a">
+    <dd classList={{ na: na() }} data-usage={props.key} title={props.now === null && metricsMissing(props.history) ? NO_METRICS_REASON : undefined}>
+      <Show when={!na()} fallback="n/a">
         <Meter name={props.name} samples={props.history.map((u) => u[props.key])} now={props.now} />
       </Show>
     </dd>

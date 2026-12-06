@@ -219,6 +219,8 @@ export default function OverviewView(props: { route: Route; cluster?: Pick<Clust
     if (opts.key !== undefined) setSel((s) => s.map((v, j) => (j === i ? opts.key! : v)));
     setCard(i);
     env.rememberCursor(summaryPath(), String(i), sel()[i] ?? "");
+    // The row clicked on the summary is the detail's cursor too (also if the view is built again).
+    if (detail() < 0 && sel()[i]) env.rememberCursor(detailPath(i), String(i), sel()[i]!);
     const to: Route = { ...base(), name: BLOCKS[i]!.id, ...(i === 0 && opts.only ? { only: opts.only } : {}) };
     env.router.navigate(to, detail() >= 0 ? { replace: true } : { child: true });
     queueMicrotask(() => {

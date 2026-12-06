@@ -78,11 +78,13 @@ describe("pulse summary and history", () => {
 });
 
 describe("no metrics", () => {
-  it("is missing only once samples came and none has a value", () => {
+  it("is missing when the newest sample has neither value", () => {
     expect(metricsMissing([])).toBe(false); // nothing read yet: still waiting, not missing
     expect(metricsMissing([{ cpu: null, mem: null }])).toBe(true);
     expect(metricsMissing([{ cpu: null, mem: null }, { cpu: null, mem: 40 }])).toBe(false);
     expect(metricsMissing([{ cpu: 12, mem: null }])).toBe(false);
+    // Switched to a cluster without metrics: the older samples (another cluster's) do not count.
+    expect(metricsMissing([{ cpu: 12, mem: 30 }, { cpu: null, mem: null }])).toBe(true);
   });
   it("names both causes: no metrics-server, or no RBAC to read node metrics", () => {
     expect(NO_METRICS_REASON).toMatch(/metrics-server/);

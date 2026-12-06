@@ -619,15 +619,17 @@ body.splitting .ov-card {
   color: var(--text);
   line-height: var(--row-h);
   pointer-events: none;
-  white-space: nowrap;
 }
 .ov-tip-when {
   color: var(--title);
   font-weight: bold;
+  white-space: nowrap;
 }
+/* Long names wrap (with a hanging indent) rather than being cut. */
 .ov-tip-line {
-  overflow: hidden;
-  text-overflow: ellipsis;
+  padding-left: 2ch;
+  text-indent: -2ch;
+  overflow-wrap: anywhere;
 }
 .ov-tip-line.lv-warn {
   color: var(--pending);

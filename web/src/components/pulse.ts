@@ -24,9 +24,14 @@ export function pulseFits(width: number): boolean {
 export const NO_METRICS_REASON =
   "Cluster CPU and memory are n/a: k9w reads them from the metrics API (metrics.k8s.io). Either the cluster has no metrics-server (or it is not ready), or the identity k9w uses for this cluster may not list node metrics (RBAC: list nodes in the metrics.k8s.io group).";
 
-/** No CPU or memory in any sample read: the metrics API is missing or not allowed (none read yet is not "missing"). */
+/**
+ * The newest sample has neither CPU nor memory: the metrics API of the cluster shown is missing
+ * or not allowed (nothing read yet is not "missing"). The history of the tab can hold another
+ * cluster's samples from before a switch, so only the newest one tells.
+ */
 export function metricsMissing(history: readonly { cpu: number | null; mem: number | null }[]): boolean {
-  return history.length > 0 && !history.some((u) => known(u.cpu) || known(u.mem));
+  const last = history[history.length - 1];
+  return !!last && !known(last.cpu) && !known(last.mem);
 }
 
 /** k9s-like thresholds: under 70% fine, under 90% warning, else hot. */

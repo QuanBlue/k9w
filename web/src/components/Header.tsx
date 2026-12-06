@@ -10,6 +10,7 @@ import { ClusterMark } from "./ClusterMark";
 import { Logo } from "./Logo";
 import { visible } from "../text/visible";
 import { Meter, Pulse } from "./Pulse";
+import { metricsMissing, NO_METRICS_REASON } from "./pulse";
 import { DiagLineView } from "./Diag";
 import { logoState, type DiagReport } from "../diag";
 import { clockText, countdownText, phaseAt, sessionEnd } from "../auth/sessionEnd";
@@ -100,12 +101,45 @@ function Col(props: { hints: Hint[]; num?: boolean; first?: boolean; onPress?: (
 }
 
 function UsageRow(props: { name: string; history: readonly Usage[]; now: number | null; key: "cpu" | "mem" }): JSX.Element {
+  // n/a: nothing known now (the newest sample has neither value) or ever; why is in the tooltip.
+  const na = () => props.now === null && (metricsMissing(props.history) || !props.history.some((u) => u[props.key] !== null));
   return (
-    <dd classList={{ na: props.now === null && !props.history.some((u) => u[props.key] !== null) }}>
-      <Show when={props.now !== null || props.history.some((u) => u[props.key] !== null)} fallback="n/a">
+    <dd classList={{ na: na() }} data-usage={props.key} title={props.now === null && metricsMissing(props.history) ? NO_METRICS_REASON : undefined}>
+      <Show when={!na()} fallback="n/a">
         <Meter name={props.name} samples={props.history.map((u) => u[props.key])} now={props.now} />
       </Show>
     </dd>
+  );
+}
+
+/** The cluster has no metrics: one short dim line under the charts; its tooltip, or a click on (?), says why. */
+function NoMetrics(): JSX.Element {
+  const [open, setOpen] = createSignal(false);
+  let el!: HTMLSpanElement;
+  // Open, it closes on a click elsewhere or Esc.
+  createEffect(() => {
+    if (!open()) return;
+    const away = (e: Event) => !el.contains(e.target as Node) && setOpen(false);
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    document.addEventListener("pointerdown", away, true);
+    document.addEventListener("keydown", esc, true);
+    onCleanup(() => {
+      document.removeEventListener("pointerdown", away, true);
+      document.removeEventListener("keydown", esc, true);
+    });
+  });
+  return (
+    <span ref={el} class="pulse-nometrics" title={NO_METRICS_REASON}>
+      no metrics: CPU/MEM n/a{" "}
+      <button type="button" class="link pulse-why" tabindex="-1" aria-expanded={open()} aria-label="Why are CPU and memory n/a?" onMouseDown={(e) => e.preventDefault()} onClick={() => setOpen(!open())}>
+        (?)
+      </button>
+      <Show when={open()}>
+        <span class="pulse-why-text" role="note" onClick={() => setOpen(false)}>
+          {NO_METRICS_REASON}
+        </span>
+      </Show>
+    </span>
   );
 }
 
@@ -201,9 +235,14 @@ export function Header(props: HeaderProps): JSX.Element {
       {/* The charts, and under them the one-line cluster diagnostic. */}
       <div class="pulse-col">
         <Pulse history={props.usageHistory ?? []} />
-        <Show when={props.onDiag}>
-          <DiagLineView report={props.diag ?? null} failed={props.diagFailed ?? false} onOpen={() => props.onDiag?.()} />
-        </Show>
+        <div class="pulse-foot">
+          <Show when={metricsMissing(props.usageHistory ?? [])}>
+            <NoMetrics />
+          </Show>
+          <Show when={props.onDiag}>
+            <DiagLineView report={props.diag ?? null} failed={props.diagFailed ?? false} onOpen={() => props.onDiag?.()} />
+          </Show>
+        </div>
       </div>
       <span class="sr-only">k9w</span>
       {/* The logo, and under it how long the login has left, counting down. */}

@@ -23,7 +23,7 @@ export const en: Section[] = [
       { text: "k9w opens on the cluster overview ([[health]]): what needs attention, your namespaces, the nodes and the recent warnings. Start there." },
       {
         keys: [
-          ["1-4 Tab", "Open a card of the overview in full (attention, namespaces, cluster, events); Tab focuses the next"],
+          ["1-4 Tab", "Open a card of the overview in full (attention, namespaces, cluster, events); Tab focuses the next. A click only focuses a card; a double click opens it"],
           ["j k", "Move the cursor down and up"],
           ["Enter", "Open the focused card; in a card's detail, the row under the cursor: the failing pod in its list, a namespace's pods"],
           [":pods", "Open the pod list (type `:` then `pods`, then `Enter`)"],
@@ -265,7 +265,10 @@ export const en: Section[] = [
           { text: "k9w opens on it, every time and after a cluster switch (`:ctx`); a deep link or a bookmark still opens its own page. `:overview` or a click on the cluster name in the header comes back. It is read again every 10 seconds while the tab is visible, with your permissions." },
           { text: "It opens as a summary that fits one screen: a strip of tiles (nodes ready, pods running, failing pods, Warning events in the last hour, CPU and memory with a small gauge), then the cards, which fill the screen. A tile is coloured only when it needs a look (orange, red). Every chart has its numbers beside it." },
           { text: "Each card lists as many rows as fit its height, and says \"+N more\" only when some are cut. A card you may not read is left out and the others take its place: with three, Needs attention takes the left at full height. A column that is n/a on every row (CPU and memory without metrics) is hidden, with one dim note below the list; the KIND column is dropped when every row is of one kind, and the header names it." },
-          { text: "Open a card to see it in full: click it, press its number `1`-`4`, or focus it with `Tab` and press `Enter`. A tile or a chip opens the matching detail already filtered: \"Failing pods\" shows Needs attention with the failing pods only, a reason chip that reason only. The detail has its own address (`/ns/_/overview/attention?only=failing`), so `Esc`, Back and Forward work as anywhere else; `Esc` comes back to the summary with the same card focused." },
+          { text: "A click never leaves the summary: it focuses the card, and a row clicked gets the cursor. A tile, a reason chip or a column of the chart filters its card in place: \"Failing pods\" shows Needs attention with the failing pods only, a chip that reason only (`c` cycles them), a column the events and changes of those 5 minutes; click it again, or press `Esc`, for every row." },
+          { text: "Open a card to see it in full: press `Enter` on the focused card (`Tab` moves the focus), its number `1`-`4`, or double-click it (a row: the detail with the cursor on it). The detail keeps the card's filter and has its own address (`/ns/_/overview/attention?only=failing`), so `Esc`, Back and Forward work as anywhere else; `Esc` comes back to the summary with the same card focused." },
+          { text: "The borders between the cards are splitters, as in k9s: drag one to give a card more room (each card keeps its title and a few rows), and the lists show as many rows as now fit. Double-click a border for its default size. The sizes are kept in this browser, per layout (four, three or two cards)." },
+          { text: "Hover a column of the Warning events & changes chart (or focus the chart and use `←` `→`) to see its 5 minutes: the clock time and how long ago, the number of warnings with their main reasons and objects, and the changes with the workloads changed." },
           {
             table: [
               ["1 Needs attention", "Card: chips with the counts by reason (and the failing pods) and the worst rows that fit. In full: pods in CrashLoopBackOff, ImagePullBackOff, ErrImagePull or CreateContainerConfigError, OOMKilled in the last hour, Pending over a minute (with the reason), Failed or Evicted, or restarted 5 times or more with one in the last day; workloads with fewer ready than desired; nodes NotReady or cordoned; Pending claims; failed Jobs. The worst first, restarts last; a restart over an hour old is faded. Chips above the list count the rows by reason: click one, or press `c`, to show that reason only"],
@@ -1241,7 +1244,7 @@ export const en: Section[] = [
       { h: "Why w and not ctrl-w?" },
       { text: "Browsers use `ctrl-w` to close the tab." },
       { h: "CPU and MEM say n/a?" },
-      { text: "No metrics-server, or you may not read node metrics." },
+      { text: "No metrics-server (or it is not ready), or the identity k9w uses for the cluster may not read node metrics (RBAC on `metrics.k8s.io`). The header keeps the CPU and Memory charts, empty and marked n/a, with a dim \"no metrics\" line under them: hover it, or click its `(?)`, for the reason." },
       { h: "Which version is this?" },
       { text: "`:about` shows version, license and repository; `s` there opens it." },
     ],

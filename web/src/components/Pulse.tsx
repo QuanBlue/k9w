@@ -12,7 +12,7 @@
 
 import { createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
 import type { Usage } from "./Header";
-import { dots, levelOf, pulseFits, shown, summary, type Level } from "./pulse";
+import { dots, levelOf, metricsMissing, NO_METRICS_REASON, pulseFits, shown, summary, type Level } from "./pulse";
 
 function pct(v: number | null): string {
   return v === null ? "n/a" : `${v}%`;
@@ -54,7 +54,7 @@ export function Meter(props: { name: string; samples: readonly (number | null)[]
   );
 }
 
-function Metric(props: { name: string; what: string; samples: (number | null)[] }): JSX.Element {
+function Metric(props: { name: string; what: string; samples: (number | null)[]; na?: boolean }): JSX.Element {
   let box!: HTMLDivElement;
   let probe!: HTMLSpanElement;
   const [size, setSize] = createSignal({ w: 0, h: 0, ch: 0, row: 0 });
@@ -84,8 +84,10 @@ function Metric(props: { name: string; what: string; samples: (number | null)[] 
   return (
     <figure
       class={`pulse-metric pl-${level()}`}
-      aria-label={`${props.what}: ${pct(s().now)} now, average ${pct(s().avg)}, peak ${pct(s().max)}`}
-      title={`${props.what} of the whole cluster, in percent of what its nodes can allocate. One column every 15 s, newest on the right; the height is zoomed to the recent values, not 0-100%.`}
+      classList={{ "pulse-metric-na": !!props.na }}
+      data-metric={props.name.toLowerCase()}
+      aria-label={props.na ? `${props.what}: n/a. ${NO_METRICS_REASON}` : `${props.what}: ${pct(s().now)} now, average ${pct(s().avg)}, peak ${pct(s().max)}`}
+      title={props.na ? NO_METRICS_REASON : `${props.what} of the whole cluster, in percent of what its nodes can allocate. One column every 15 s, newest on the right; the height is zoomed to the recent values, not 0-100%.`}
     >
       <figcaption class="pulse-head" aria-hidden="true">
         <span class="pulse-title">
@@ -104,7 +106,7 @@ function Metric(props: { name: string; what: string; samples: (number | null)[] 
             </svg>
           )}
         </Show>
-        <Show when={g() && !g()!.shown}>
+        <Show when={g() && !g()!.shown && !props.na}>
           <span class="pulse-wait">collecting…</span>
         </Show>
       </div>
@@ -122,19 +124,17 @@ export function Pulse(props: { history: readonly Usage[] }): JSX.Element {
   });
   const cpu = () => props.history.map((u) => u.cpu);
   const mem = () => props.history.map((u) => u.mem);
-  const known = () => props.history.some((u) => u.cpu !== null || u.mem !== null);
+  // No metrics: the charts stay, empty with a dim floor, and say n/a; why is in their tooltip
+  // and in the notice under them (Header), not over the charts.
+  const na = () => metricsMissing(props.history);
   return (
     <div ref={el} class="pulse" aria-label="Cluster usage over time">
       <Show when={wide()}>
-        <Show
-          when={known() || props.history.length === 0}
-          fallback={<p class="pulse-na">cluster usage n/a (needs metrics-server and RBAC to read node metrics)</p>}
-        >
-          <div class="pulse-stack">
-            <Metric name="CPU" what="CPU in use" samples={cpu()} />
-            <Metric name="Memory" what="Memory in use" samples={mem()} />
-          </div>
-        </Show>
+        <div class="pulse-stack">
+          {/* n/a: an empty plot (the dim floor only), not the samples of before. */}
+          <Metric name="CPU" what="CPU in use" samples={na() ? [] : cpu()} na={na()} />
+          <Metric name="Memory" what="Memory in use" samples={na() ? [] : mem()} na={na()} />
+        </div>
       </Show>
     </div>
   );

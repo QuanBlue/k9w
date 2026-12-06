@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { at, NOW, REPORT } from "./test/overview";
 import { OVERVIEW_BLOCKS } from "./names";
-import { fitRows, summaryLayout } from "./overview";
+import { bySlot, countsText, fitRows, slotChanged, slotOf, slotTop, slotWindow, SLOT_MS, SLOTS } from "./overview";
 import { age, blockIndex, BLOCKS, blocksOf, byReason, ONLY_FAILING, onlyLabel, topRows, changeTimeline, cpuText, filterRows, healthBadges, healthText, kpis, memText, nextReason, objectDescribe, objectList, reasonCounts, selectable, stepBlock, warningTimeline, type OverviewReport } from "./overview";
 
 
@@ -191,19 +191,6 @@ describe("the charts of the overview", () => {
 });
 
 describe("the summary fills the frame", () => {
-  it("lays the cards out with no empty slot, whichever are shown", () => {
-    expect(summaryLayout(["attention", "namespaces", "cluster", "events"])).toMatchObject({ cols: "3fr 2fr", rows: "1fr 1fr", areas: '"att ns" "ev cl"' });
-    // No nodes: Needs attention at full height on the left, the other two stacked on the right.
-    expect(summaryLayout(["attention", "namespaces", "events"])).toEqual({ cols: "3fr 2fr", rows: "1fr 1fr", areas: '"att ns" "att ev"', area: { attention: "att", namespaces: "ns", events: "ev" } });
-    // Given its lines, the top right card takes those (at most half) and the one below the rest.
-    expect(summaryLayout(["attention", "namespaces", "events"], { namespaces: 5 }).rows).toBe("min(calc(var(--row-h) * 5), 50%) 1fr");
-    expect(summaryLayout(["attention", "namespaces", "events"], { namespaces: 2 }).rows).toBe("min(calc(var(--row-h) * 4), 50%) 1fr");
-    expect(summaryLayout(["attention", "namespaces", "cluster", "events"], { namespaces: 5 }).rows).toBe("1fr 1fr");
-    expect(summaryLayout(["attention", "events"])).toMatchObject({ rows: "1fr", areas: '"att ev"' });
-    expect(summaryLayout(["namespaces", "events"])).toMatchObject({ cols: "1fr 1fr", areas: '"ns ev"' });
-    expect(summaryLayout(["events"])).toMatchObject({ cols: "1fr", areas: '"ev"' });
-  });
-
   it("shows as many rows as fit, and +N more only when some are cut", () => {
     expect(fitRows(4, 10, 3)).toEqual({ shown: 4, more: 0 }); // header + 4 rows fit in 10 lines
     expect(fitRows(9, 10, 3)).toEqual({ shown: 9, more: 0 }); // exactly
@@ -233,5 +220,44 @@ describe("the summary fills the frame", () => {
     const mixed = blocksOf({ ...REPORT, attention: [...REPORT.attention, { severity: "warn", kind: "PersistentVolumeClaim", namespace: "shop", name: "data", reason: "Pending", message: "pending", since: at(600) }] }, NOW)[0]!;
     expect(mixed.cols!.startsWith("22ch ")).toBe(true);
     expect(blocksOf(REPORT, NOW)[0]!.cols!.startsWith("5ch ")).toBe(true); // Pod, Node: "KIND" itself
+  });
+});
+
+describe("the timeline's slots", () => {
+  it("says a slot's time window in clock time and minutes ago", () => {
+    const t = Date.UTC(2026, 11, 4, 15, 0);
+    const utc = (x: number) => new Date(x).toISOString().slice(11, 16);
+    expect(slotWindow(0, t, utc)).toBe("14:00–14:05 (60–55m ago)");
+    expect(slotWindow(7, t, utc)).toBe("14:35–14:40 (25–20m ago)");
+    expect(slotWindow(SLOTS - 1, t, utc)).toBe("14:55–15:00 (5m ago–now)");
+    // The default is the local clock: HH:MM.
+    expect(slotWindow(3, t)).toMatch(/^\d\d:\d\d–\d\d:\d\d \(45–40m ago\)$/);
+  });
+
+  it("puts a time in the slot the server counts it in", () => {
+    expect(slotOf(NOW, NOW)).toBe(SLOTS - 1);
+    expect(slotOf(NOW, NOW - SLOT_MS - 1)).toBe(SLOTS - 2);
+    expect(slotOf(NOW, NOW - SLOTS * SLOT_MS)).toBe(0);
+    expect(slotOf(NOW, NOW - SLOTS * SLOT_MS - 1)).toBe(-1);
+    expect(slotOf(NOW, Number.NaN)).toBe(-1);
+    expect(slotOf(NOW, NOW + 5000)).toBe(SLOTS - 1); // a clock ahead: now
+  });
+
+  it("names what a slot had most, and filters block 4 to it", () => {
+    const top = Array.from({ length: SLOTS }, () => null) as (null | { reasons: { name: string; count: number }[]; objects?: { name: string; count: number }[] })[];
+    top[11] = { reasons: [{ name: "BackOff", count: 10 }, { name: "UnexpectedJob", count: 2 }], objects: [{ name: "Pod/shop/web-1", count: 10 }] };
+    const r = { ...REPORT, warningTop: top };
+    expect(slotTop(r, 11)?.reasons.length).toBe(2);
+    expect(slotTop(r, 5)).toBeNull();
+    expect(slotTop(REPORT, 11)).toBeNull(); // an older server: none
+    expect(countsText(slotTop(r, 11)!.reasons)).toBe("BackOff ×10, UnexpectedJob ×2");
+    // The change of 10 minutes ago is in slot 10.
+    expect(slotChanged(r, 10)).toEqual([{ name: "Deployment/shop/web", count: 1 }]);
+    expect(slotChanged(r, 11)).toEqual([]);
+    const ev = blocksOf(r, NOW)[3]!.rows;
+    const keys = (rows: { key: string }[]) => rows.map((x) => x.key);
+    expect(keys(bySlot(ev, r, -1))).toEqual(keys(ev));
+    expect(keys(bySlot(ev, r, 11))).toEqual(["h-events", "e|BackOff", "h-changes"]);
+    expect(keys(bySlot(ev, r, 10))).toEqual(["h-events", "h-changes", "c|Deployment|shop|web"]);
   });
 });

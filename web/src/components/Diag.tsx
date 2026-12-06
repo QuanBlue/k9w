@@ -22,8 +22,10 @@ export function DiagLineView(props: { report: DiagReport | null; failed: boolean
   let box!: HTMLDivElement;
   const [wide, setWide] = createSignal(false);
   onMount(() => {
-    const ro = new ResizeObserver(() => setWide(pulseFits(box.clientWidth)));
-    ro.observe(box);
+    // The row it sits in (under the charts, beside the no-metrics notice) decides, not its own width.
+    const row = box.parentElement ?? box;
+    const ro = new ResizeObserver(() => setWide(pulseFits(row.clientWidth)));
+    ro.observe(row);
     onCleanup(() => ro.disconnect());
   });
   const now = useNow();

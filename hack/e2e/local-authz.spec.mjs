@@ -13,7 +13,7 @@
 // and the changes made while users work follow. Every mismatch is listed at the end.
 import { execFileSync } from "node:child_process";
 import { request as httpRequest } from "node:http";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import { BASE, ORIGIN, SHOTS, command, editUserRecord, nextTotp, overviewShots, restartServer, serverLog } from "./lib.mjs";
 
@@ -1480,6 +1480,42 @@ T("UI: the overview of a view-only shared cluster", async () => {
   cell("overview", "super", "lab-ro", "", "three cards: attention left, the rest stacked", "yes", stacked ? "yes" : "no", JSON.stringify({ att, ns, ev }));
   const nsText = await page.locator('.ov-card[data-block="namespaces"]').innerText();
   cell("overview", "super", "lab-ro", "", "n/a columns hidden behind a note", "yes", /no metrics/.test(nsText) && !/\bn\/a\b/.test(nsText) ? "yes" : "no", nsText.replace(/\s+/g, " ").slice(0, 160));
+  // The header keeps its CPU and Memory charts without metrics: empty, "n/a" in dim, the reason
+  // in their tooltips and in one dim line under them, not over the charts.
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  const metric = (m) => page.locator(`header .pulse-metric[data-metric="${m}"]`);
+  await expect(metric("cpu")).toBeVisible({ timeout: 45_000 });
+  await expect(metric("cpu")).toHaveClass(/pulse-metric-na/, { timeout: 45_000 });
+  const head = { cpu: await metric("cpu").locator(".pulse-head").innerText(), memory: await metric("memory").locator(".pulse-head").innerText() };
+  const pulseText = await page.locator("header .pulse").innerText();
+  const why = await metric("cpu").getAttribute("title");
+  const notice = page.locator("header .pulse-foot .pulse-nometrics");
+  const charts = /^CPU\s+n\/a/.test(head.cpu) && /^Memory\s+n\/a/.test(head.memory) && !/metrics-server|RBAC|cluster usage/.test(pulseText) && /RBAC/.test(why ?? "") && /metrics-server/.test(why ?? "");
+  cell("overview", "super", "lab-ro", "", "header charts kept, n/a, the reason not inside them", "yes", charts ? "yes" : "no", JSON.stringify({ head, pulseText: pulseText.slice(0, 120), why }));
+  const noticeOk = (await notice.isVisible()) && /no metrics: CPU\/MEM n\/a/.test(await notice.innerText()) && /RBAC/.test((await notice.getAttribute("title")) ?? "") && /RBAC/.test((await page.locator('header dd[data-usage="cpu"]').getAttribute("title")) ?? "");
+  cell("overview", "super", "lab-ro", "", "a dim no-metrics line under the charts, the meters' tooltips", "yes", noticeOk ? "yes" : "no", await notice.innerText().catch(() => "missing"));
+  await notice.locator(".pulse-why").click();
+  const whyOpen = await page.locator("header .pulse-why-text").isVisible();
+  await page.keyboard.press("Escape");
+  const whyClosed = (await page.locator("header .pulse-why-text").count()) === 0;
+  cell("overview", "super", "lab-ro", "", "(?) shows the reason, Esc hides it", "yes", whyOpen && whyClosed ? "yes" : "no", JSON.stringify({ whyOpen, whyClosed }));
+  const v3 = process.env.E2E_OVERVIEW_SHOTS_V3;
+  if (v3) {
+    mkdirSync(v3, { recursive: true });
+    for (const theme of ["k9s", "k9w-light"]) {
+      await page.evaluate((t) => localStorage.setItem("k9w.theme", t), theme);
+      for (const [width, height] of [
+        [1920, 1080],
+        [1366, 768],
+      ]) {
+        await page.setViewportSize({ width, height });
+        await page.reload();
+        await expect(metric("cpu")).toHaveClass(/pulse-metric-na/, { timeout: 45_000 });
+        await page.locator("header").screenshot({ path: `${v3}/header-nometrics-${theme}-${width}.png` });
+      }
+    }
+    await page.evaluate(() => localStorage.removeItem("k9w.theme"));
+  }
   await overviewShots(page, "shared-view-only", { detail: "namespaces" });
 });
 

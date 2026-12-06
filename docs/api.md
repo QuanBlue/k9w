@@ -2180,6 +2180,8 @@ chosen as for every cluster API (G.1). It is read with the **caller's own identi
   "changes": [{"kind":"Deployment","namespace":"shop","name":"web","what":"scaled to 3","by":"kubectl","at":"2026-12-04T11:50:00Z"}],
   "pods": {"total":40,"running":35,"pending":1,"failed":1,"succeeded":2,"crashLoop":1,"unknown":0},
   "warningTimeline": [0,0,1,0,0,2,0,0,0,1,3,4],  // Warning events per 5 min, the oldest first
+  "warningTop": [null, …, {"reasons":[{"name":"BackOff","count":3},{"name":"Unhealthy","count":1}],
+                 "objects":[{"name":"Pod/shop/web-1","count":3}]}],  // per slot: top 3 reasons and objects
   "notes": ["you may not list jobs in shop: not counted"]
 }
 ```
@@ -2205,7 +2207,9 @@ chosen as for every cluster API (G.1). It is read with the **caller's own identi
 - **Events and changes**: Warning events of the last hour grouped by reason; changes of the last
   hour from the objects' `managedFields` (the scale subresource or a `spec` change; status updates
   are not changes). `warningTimeline` counts the same Warning events (once each, at the last time
-  they happened) per 5 minutes over the hour, 12 slots, the oldest first.
+  they happened) per 5 minutes over the hour, 12 slots, the oldest first. `warningTop` has, for each of those
+  slots, its 3 most frequent reasons and objects (`Kind/namespace/name`) with their counts, the
+  most first; `null` for an empty slot (the chart's tooltip).
 - **Partial results.** A list that is refused, fails or times out (5 s per read) leaves its part
   out and adds a line to `notes`; a list cut by the caps adds one too. The answer is still `200`.
 - **Namespace-limited accounts** (no role on all namespaces, not dev mode): the report is read

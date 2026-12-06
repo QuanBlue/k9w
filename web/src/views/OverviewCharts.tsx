@@ -5,9 +5,10 @@
 // for screen readers and its numbers in text beside it, so none reads by colour alone. The
 // geometry comes from the Statistics charts (stats/chart.ts).
 
-import { For, Show, type JSX } from "solid-js";
+import { createEffect, createSignal, For, Show, type JSX } from "solid-js";
+import { Portal } from "solid-js/web";
 import type { Kpi, Level, Part, ReasonCount } from "../overview";
-import { ONLY_FAILING, SLOT_MS, SLOTS } from "../overview";
+import { ONLY_FAILING, SLOTS } from "../overview";
 import { fmtCount, niceTicks, shares, stackColumns, type Box } from "../stats/chart";
 
 const pct = (v: number) => `${Math.round(Math.min(Math.max(v, 0), 1) * 1000) / 10}%`;
@@ -21,8 +22,8 @@ export function MiniBar(props: { share: number; level?: Level; class?: string })
   );
 }
 
-/** The strip of tiles above the blocks. A click on a tile opens the detail that says more, with its preset. */
-export function KpiStrip(props: { items: Kpi[]; onPick: (k: Kpi) => void }): JSX.Element {
+/** The strip of tiles above the blocks. A click on a tile focuses the card that says more, with its preset; a double click opens its detail. */
+export function KpiStrip(props: { items: Kpi[]; onPick: (k: Kpi) => void; onOpen?: (k: Kpi) => void }): JSX.Element {
   return (
     <ul class="ov-kpis" aria-label="Cluster at a glance">
       <For each={props.items}>
@@ -33,6 +34,7 @@ export function KpiStrip(props: { items: Kpi[]; onPick: (k: Kpi) => void }): JSX
             title={k.title}
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => props.onPick(k)}
+            onDblClick={() => props.onOpen?.(k)}
           >
             <span class="ov-kpi-label">{k.label}:</span>
             <span class="ov-kpi-value">{k.value}</span>
@@ -167,11 +169,14 @@ export function ReasonChips(props: { items: ReasonCount[]; active: string; onPic
 
 const BOX: Box = { w: 120, h: 22, l: 0, r: 0, t: 1, b: 1 };
 
-/** Columns of the last hour, 5 minutes each, the newest on the right; the total beside. */
-export function Columns(props: { label: string; values: number[]; color: string; unit: string }): JSX.Element {
+/**
+ * Columns of the last hour, 5 minutes each, the newest on the right; the total beside. `hi` is
+ * the column under the pointer or the keyboard (a faint band, the bar brighter), `pinned` the one
+ * the rows are filtered to; the Timeline around says what a column holds.
+ */
+export function Columns(props: { label: string; values: number[]; color: string; unit: string; hi?: number | null; pinned?: number; onHover?: (i: number | null) => void; onPick?: (i: number) => void }): JSX.Element {
   const total = () => props.values.reduce((a, b) => a + b, 0);
   const cols = () => stackColumns([props.values], props.values.length, niceTicks(Math.max(...props.values, 0), 2).max, BOX);
-  const ago = (i: number) => (SLOTS - i) * (SLOT_MS / 60_000);
   return (
     <div class="ov-cols-chart">
       <span class="ov-cols-label">{props.label}</span>
@@ -179,11 +184,21 @@ export function Columns(props: { label: string; values: number[]; color: string;
         <line class="ov-cols-base" x1="0" x2={BOX.w} y1={BOX.h - BOX.b} y2={BOX.h - BOX.b} />
         <For each={cols()}>
           {(c, i) => (
-            <g>
-              <For each={c.segs}>{(s) => <rect x={c.x} y={s.y} width={c.w} height={s.h} fill={props.color} />}</For>
-              <rect class="ov-cols-hit" x={c.x} y="0" width={c.w} height={BOX.h}>
-                <title>{`${props.values[i()]} ${props.unit}, ${ago(i())}–${ago(i()) - 5} min ago`}</title>
-              </rect>
+            <g class="ov-cols-slot" classList={{ hi: props.hi === i(), pinned: props.pinned === i() }} data-slot={i()}>
+              <rect class="ov-cols-band" x={c.x} y="0" width={c.w} height={BOX.h} />
+              <For each={c.segs}>{(s) => <rect class="ov-cols-bar" x={c.x} y={s.y} width={c.w} height={s.h} fill={props.color} />}</For>
+              <rect
+                class="ov-cols-hit"
+                x={c.x}
+                y="0"
+                width={c.w}
+                height={BOX.h}
+                onMouseEnter={() => props.onHover?.(i())}
+                onClick={(e) => {
+                  e.stopPropagation(); // not the click of the card around
+                  props.onPick?.(i());
+                }}
+              />
             </g>
           )}
         </For>
@@ -191,6 +206,90 @@ export function Columns(props: { label: string; values: number[]; color: string;
       <span class="ov-cols-total">
         <b>{fmtCount(total())}</b> {props.unit}
       </span>
+    </div>
+  );
+}
+
+/** What the tooltip of a timeline slot says, line by line (OverviewView fills it from the report). */
+export interface SlotInfo {
+  window: string;
+  lines: { text: string; level?: Level; dim?: boolean }[];
+}
+
+/**
+ * Block 4's chart: the Warning events and the changes per 5 minutes of the last hour. Hovering a
+ * column (or the empty slot of one), or ←/→ while the chart has the focus, shows a themed
+ * tooltip with the slot's time window, its counts and what happened most; a click filters the
+ * rows to that slot (again: all). The tooltip lives on the body, fixed, so the card's overflow
+ * never clips it, and is kept inside the window.
+ */
+export function Timeline(props: { warnings: number[] | null; changes: number[]; grow?: boolean; pinned: number; info: (i: number) => SlotInfo; onPick: (i: number) => void }): JSX.Element {
+  const [hi, setHi] = createSignal<number | null>(null);
+  const [kbd, setKbd] = createSignal(false);
+  let box!: HTMLDivElement;
+  let tip: HTMLDivElement | undefined;
+  const at = () => hi() ?? (kbd() ? Math.max(props.pinned, 0) : null);
+  const place = () => {
+    const i = at();
+    const svg = box?.querySelector(".ov-cols-svg");
+    if (i === null || !tip || !svg) return;
+    const r = svg.getBoundingClientRect();
+    const b = box.getBoundingClientRect();
+    const x = r.left + ((i + 0.5) / SLOTS) * r.width;
+    const w = tip.offsetWidth;
+    const h = tip.offsetHeight;
+    const left = Math.max(4, Math.min(window.innerWidth - w - 4, x - w / 2));
+    // Above the chart when there is room, else below it.
+    const top = b.top - h - 6 >= 4 ? b.top - h - 6 : Math.min(window.innerHeight - h - 4, b.bottom + 6);
+    tip.style.left = `${Math.round(left)}px`;
+    tip.style.top = `${Math.round(top)}px`;
+  };
+  createEffect(() => {
+    if (at() === null) return;
+    props.info(at()!); // re-place when the text changes
+    queueMicrotask(place);
+  });
+  const key = (e: KeyboardEvent) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    e.stopPropagation(); // the chart's own keys, not the app's
+    const cur = at() ?? (e.key === "ArrowLeft" ? SLOTS : -1);
+    setKbd(true);
+    setHi(Math.max(0, Math.min(SLOTS - 1, cur + (e.key === "ArrowLeft" ? -1 : 1))));
+  };
+  return (
+    <div
+      ref={box}
+      class="ov-timeline"
+      classList={{ "ov-timeline-grow": !!props.grow }}
+      tabindex="0"
+      aria-label="The last hour per 5 minutes: ← → move between the slots, a click shows the rows of one"
+      onMouseLeave={() => !kbd() && setHi(null)}
+      onMouseMove={() => setKbd(false)}
+      onMouseDown={(e) => {
+        e.preventDefault();
+        box.focus({ preventScroll: true }); // the arrows move from here on
+      }}
+      onBlur={() => {
+        setKbd(false);
+        setHi(null);
+      }}
+      on:keydown={key}
+    >
+      <Show when={props.warnings}>{(w) => <Columns label="Warnings" values={w()} color="var(--pending)" unit="events" hi={at()} pinned={props.pinned} onHover={setHi} onPick={props.onPick} />}</Show>
+      <Columns label="Changes" values={props.changes} color="var(--std)" unit="changes" hi={at()} pinned={props.pinned} onHover={setHi} onPick={props.onPick} />
+      <div class="ov-cols-axis" aria-hidden="true">
+        <span>60m ago</span>
+        <span>now</span>
+      </div>
+      <Show when={at() !== null}>
+        <Portal>
+          <div ref={tip} class="ov-tip" role="tooltip" data-slot={at()}>
+            <div class="ov-tip-when">{props.info(at()!).window}</div>
+            <For each={props.info(at()!).lines}>{(l) => <div class={`ov-tip-line lv-${l.level ?? "ok"}`} classList={{ "ov-tip-dim": !!l.dim }}>{l.text}</div>}</For>
+          </div>
+        </Portal>
+      </Show>
     </div>
   );
 }

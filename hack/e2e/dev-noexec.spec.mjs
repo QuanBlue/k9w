@@ -17,7 +17,7 @@ test.afterAll(async () => page?.close());
 const OV_SHOTS = process.env.E2E_OVERVIEW_SHOTS ?? "/tmp/overview-shots";
 const ovBlock = (id) => page.locator(`[data-block="${id}"]`);
 
-test("the app opens on the overview's summary; a card, a tile or a chip opens its detail", async () => {
+test("the app opens on the overview's summary; a tile or a chip filters in place, Enter or a double click opens the detail", async () => {
   test.setTimeout(180_000);
   await page.goto(`${BASE}/`);
   await expect(page).toHaveURL(/\/ns\/_\/overview$/);
@@ -50,8 +50,15 @@ test("the app opens on the overview's summary; a card, a tile or a chip opens it
   expect(await page.evaluate(() => document.scrollingElement.scrollHeight <= innerHeight + 1)).toBe(true);
   await page.screenshot({ path: `${OV_SHOTS}/overview-summary-dark-wide.png` });
 
-  // The "Failing pods" tile opens Needs attention with the failing pods only; Esc comes back, the card focused.
+  // The "Failing pods" tile filters Needs attention in place (the address stays) and focuses it;
+  // a double click opens the detail with the failing pods only; Esc comes back, the card focused.
+  await page.keyboard.press("Tab"); // another card first
   await page.locator(".ov-kpis [data-kpi=failing]").click();
+  await expect(page).toHaveURL(/\/ns\/_\/overview$/);
+  await expect(page.locator('.ov-card.ov-active[data-block="attention"]')).toBeVisible();
+  await expect(ovBlock("attention").locator('.ov-chip[data-reason="failing"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(ovBlock("attention").locator(".ov-title")).toContainText("</failing pods>");
+  await page.locator(".ov-kpis [data-kpi=failing]").dblclick();
   await expect(page).toHaveURL(/\/ns\/_\/overview\/attention\?only=failing$/);
   await expect(page.locator("#main-grid.ov-detail")).toBeVisible();
   await expect(ovBlock("attention").locator('.ov-chip[data-reason="failing"]')).toHaveAttribute("aria-pressed", "true");
@@ -66,15 +73,23 @@ test("the app opens on the overview's summary; a card, a tile or a chip opens it
   await expect(page).toHaveURL(/\/ns\/_\/overview$/);
   await expect(page.locator('.ov-card.ov-active[data-block="attention"]')).toBeVisible();
 
-  // A reason chip opens the detail with that reason; c moves to the next one.
+  // A reason chip filters the card in place; Enter opens the detail with that reason; c moves to the next one.
   const chip = ovBlock("attention").locator(".ov-chip[data-reason]:not([data-reason=failing])").first();
   const reason = await chip.getAttribute("data-reason");
   await chip.click();
+  await expect(page).toHaveURL(/\/ns\/_\/overview$/);
+  await expect(chip).toHaveAttribute("aria-pressed", "true");
+  for (const r of await ovBlock("attention").locator(".ov-tr:not(.ov-th)").allInnerTexts()) expect(r).toContain(reason);
+  await page.keyboard.press("Enter");
   await expect(page).toHaveURL(new RegExp(`/ns/_/overview/attention\\?only=${reason}$`));
   for (const r of await ovBlock("attention").locator(".ov-tr:not(.ov-th)").allInnerTexts()) expect(r).toContain(reason);
   await page.keyboard.press("c");
   await expect(page).not.toHaveURL(new RegExp(`only=${reason}$`));
   await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(/\/ns\/_\/overview$/);
+  // "All" shows every reason again, in place.
+  await ovBlock("attention").locator(".ov-chip:not([data-reason])").click();
+  await expect(ovBlock("attention").locator(".ov-chip:not([data-reason])")).toHaveAttribute("aria-pressed", "true");
   await expect(page).toHaveURL(/\/ns\/_\/overview$/);
 
   // Tab moves the focus between the cards, Enter opens the focused one: the full list.

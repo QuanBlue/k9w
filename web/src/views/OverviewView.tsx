@@ -3,20 +3,25 @@
 // that reflows when one is hidden), each list showing the rows that fit: 1 what needs attention
 // (counts by reason, the worst rows), 2 the namespaces, 3 the cluster (gauges, the pods by phase,
 // the health as badges), 4 the Warning events and the changes of the last hour (columns per 5
-// minutes, the totals, the newest rows). Opening a card
-// (a click, Enter on the focused card, or its key 1-4) shows its detail, the full list, at its own
-// address /ns/_/overview/<block>, so Esc, Back and Forward work as for any child view; a tile or
-// a reason chip opens the detail with a preset (?only=failing, ?only=<reason>).
+// minutes, the totals, the newest rows). A click only focuses: the card, and the row under the
+// pointer gets the cursor; a tile, a reason chip or a column of the chart filters its card in
+// place. The address never changes on a click. Opening a card (Enter on the focused card, its key
+// 1-4, or a double click) shows its detail, the full list, at its own address
+// /ns/_/overview/<block>, so Esc, Back and Forward work as for any child view, with the card's
+// filter as a preset (?only=failing, ?only=<reason>). The borders between the cards are
+// splitters: drag them (or focus one and use the arrows), double-click one for its default; the
+// sizes are kept per layout in localStorage (overviewSplit.ts).
 //
 // Summary keys: 1-4 open a detail, Tab / Shift-Tab and j k move between the cards, Enter opens
-// the focused one, c opens Needs attention with the next reason. Detail keys: j k (and the other
+// the focused one, c shows Needs attention's next reason in place, Esc clears the focused card's
+// filter. Detail keys: j k (and the other
 // nav keys) move, Enter opens what the row names, d describes it, / filters, c cycles the reason
 // (Needs attention), 1-4 and Tab switch to another detail, Esc clears the filter, else goes back
 // to the summary with the card still focused. The report (GET /api/overview) is read every 10 s
 // while the page is visible, not while the tab is hidden; summary and detail share it. Rendering
 // helpers are in overview.ts, the charts in OverviewCharts.tsx.
 
-import { createEffect, createMemo, createSignal, For, Index, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack, type JSX } from "solid-js";
 import { errorText, type ClusterInfo } from "../api";
 import { ClusterMark } from "../components/ClusterMark";
 import { Banner, Frame } from "../components/Frame";
@@ -27,7 +32,9 @@ import {
   blockIndex,
   blocksOf,
   byReason,
+  bySlot,
   changeTimeline,
+  countsText,
   filterRows,
   getOverview,
   kpis,
@@ -39,9 +46,11 @@ import {
   reasonCounts,
   REFRESH_MS,
   selectable,
+  slotChanged,
+  slotTop,
+  slotWindow,
   stepBlock,
   fitRows,
-  summaryLayout,
   type BlockData,
   type Kpi,
   type OverviewReport,
@@ -53,7 +62,8 @@ import { pressKey } from "../pressKey";
 import { CLUSTER_NS, formatRoute, type Route } from "../router";
 import { visible } from "../text/visible";
 import { useEnv } from "./env";
-import { Badges, Columns, Gauge, KpiStrip, MiniBar, ReasonChips, StackBar } from "./OverviewCharts";
+import { clampShare, flexPair, loadSizes, saveSizes, summaryColumns, type Sizes } from "../overviewSplit";
+import { Badges, Gauge, KpiStrip, MiniBar, ReasonChips, StackBar, Timeline, type SlotInfo } from "./OverviewCharts";
 import "./overview.css";
 
 /** How many rows the summary cards of blocks 1 and 2 show. */
@@ -75,9 +85,16 @@ export default function OverviewView(props: { route: Route; cluster?: Pick<Clust
   const detailPath = (i: number) => formatRoute({ ...base(), name: BLOCKS[i]!.id });
 
   // The focused card of the summary, the selected row's key in each detail, each detail's filter.
-  const [card, setCard] = createSignal(Math.min(Math.max(Number(env.recallCursor(summaryPath())?.ns) || 0, 0), BLOCKS.length - 1));
-  const [sel, setSel] = createSignal<string[]>(["", "", "", ""]);
+  // The summary remembers its focused card and the row clicked in it (its cursor), so the card
+  // and row are still there when Esc comes back from a detail or another view.
+  const savedSummary = env.recallCursor(summaryPath());
+  const [card, setCard] = createSignal(Math.min(Math.max(Number(savedSummary?.ns) || 0, 0), BLOCKS.length - 1));
+  const [sel, setSel] = createSignal<string[]>(BLOCKS.map((_, i) => (i === card() && savedSummary?.name) || ""));
   const [filters, setFilters] = createSignal<string[]>(["", "", "", ""]);
+  // The in-place filters of the summary: Needs attention's reason (a chip, a tile, c) and the
+  // slot of the timeline a column click picked (-1: all), which the detail of block 4 shares.
+  const [sumOnly, setSumOnly] = createSignal("");
+  const [slot, setSlot] = createSignal(-1);
   if (detail() >= 0) {
     const saved = env.recallCursor(detailPath(detail()));
     if (saved?.name) setSel((s) => s.map((v, i) => (i === detail() ? saved.name : v)));
@@ -134,21 +151,53 @@ export default function OverviewView(props: { route: Route; cluster?: Pick<Clust
     const r = report();
     return r ? reasonCounts(r) : [];
   });
-  // The grid of the summary for the cards shown: no empty slot when one is hidden.
-  // The namespaces card asks for its lines: its rows, the header, the note, the title and padding.
-  const layout = createMemo(() => {
-    const ns = all()?.[1];
-    const need = ns && !ns.hidden ? { namespaces: ns.rows.length + 1 + (ns.note ? 1 : 0) + 3 } : {};
-    return summaryLayout(
-      BLOCKS.filter((_, i) => !hidden()[i]).map((bl) => bl.id),
-      need,
-    );
+  // The columns of the summary for the cards shown: no empty slot when one is hidden. The
+  // namespaces card asks for its lines: its rows, the header, the note, the title and padding.
+  // Kept while the shape is the same, so a refresh does not build the cards again.
+  const layout = createMemo(
+    () => {
+      const ns = all()?.[1];
+      const need = ns && !ns.hidden ? { namespaces: ns.rows.length + 1 + (ns.note ? 1 : 0) + 3 } : {};
+      return summaryColumns(
+        BLOCKS.filter((_, i) => !hidden()[i]).map((bl) => bl.id),
+        need,
+      );
+    },
+    undefined,
+    { equals: (a, b) => a.shape === b.shape && a.topBasis.join() === b.topBasis.join() },
+  );
+  const shape = createMemo(() => layout().shape);
+  const columns = createMemo(() => {
+    shape();
+    return untrack(() => layout().cols);
   });
+  // The sizes the borders were dragged to, for this shape (another shape starts from its defaults).
+  const [sizes, setSizes] = createSignal<Sizes>({});
+  createEffect(() => setSizes(loadSizes(shape(), layout().splitters)));
+  const setSize = (id: string, f: number | null, save: boolean) => {
+    const next = { ...sizes() };
+    if (f === null) delete next[id];
+    else next[id] = f;
+    setSizes(next);
+    if (save) saveSizes(shape(), next);
+  };
+  const colFlex = (ci: number) => {
+    const f = sizes().col;
+    return flexPair(f ?? layout().colDefault)[ci === 0 ? 0 : 1];
+  };
+  const cardFlex = (ci: number, ri: number) => {
+    const f = sizes()[`row${ci}`];
+    if (f !== undefined) return flexPair(f)[ri === 0 ? 0 : 1];
+    const basis = layout().topBasis[ci];
+    if (basis && (layout().cols[ci]?.length ?? 0) > 1) return ri === 0 ? `0 0 ${basis}` : "1 1 0px";
+    return "1 1 0px";
+  };
   const failingCount = () => byReason(all()?.[0]?.rows ?? [], ONLY_FAILING).length;
   const shown = (i: number): OvRow[] => {
     const b = all()?.[i];
     if (!b) return [];
-    return filterRows(i === 0 ? byReason(b.rows, only()) : b.rows, filters()[i] ?? "");
+    const rows = i === 0 ? byReason(b.rows, only()) : i === 3 ? bySlot(b.rows, report()!, slot()) : b.rows;
+    return filterRows(rows, filters()[i] ?? "");
   };
   /** The selected row of detail i: the remembered one, else the first that can be. */
   const current = (i: number): OvRow | undefined => {
@@ -169,13 +218,47 @@ export default function OverviewView(props: { route: Route; cluster?: Pick<Clust
     }
     if (opts.key !== undefined) setSel((s) => s.map((v, j) => (j === i ? opts.key! : v)));
     setCard(i);
-    env.rememberCursor(summaryPath(), String(i), "");
+    env.rememberCursor(summaryPath(), String(i), sel()[i] ?? "");
+    // The row clicked on the summary is the detail's cursor too (also if the view is built again).
+    if (detail() < 0 && sel()[i]) env.rememberCursor(detailPath(i), String(i), sel()[i]!);
     const to: Route = { ...base(), name: BLOCKS[i]!.id, ...(i === 0 && opts.only ? { only: opts.only } : {}) };
     env.router.navigate(to, detail() >= 0 ? { replace: true } : { child: true });
     queueMicrotask(() => {
       root?.focus?.({ preventScroll: true });
       scrollToCursor();
     });
+  }
+  /** A click in the summary: focus card i (and put the cursor on the row `key`), never navigate. */
+  function focusCard(i: number, key?: string) {
+    if (hidden()[i]) return;
+    if (key !== undefined) setSel((s) => s.map((v, j) => (j === i ? key : v)));
+    setCard(i);
+    env.rememberCursor(summaryPath(), String(i), sel()[i] ?? "");
+    root?.focus?.({ preventScroll: true });
+  }
+  /** The summary's Enter, 1-4 and double click: the detail, with the card's in-place filter as its preset. */
+  const openCard = (i: number, key?: string) => openDetail(i, { ...(i === 0 && sumOnly() ? { only: sumOnly() } : {}), ...(key !== undefined ? { key } : {}) });
+  /** A column of the timeline: its rows only, or all again. */
+  function pickSlot(i: number) {
+    setSlot(slot() === i ? -1 : i);
+    if (detail() < 0) focusCard(3);
+  }
+  /** What the tooltip of slot i says. */
+  function slotInfo(i: number): SlotInfo {
+    const r = report()!;
+    const w = warningTimeline(r);
+    const top = slotTop(r, i);
+    const ch = changeTimeline(r)[i] ?? 0;
+    const changed = slotChanged(r, i);
+    const lines: SlotInfo["lines"] = [];
+    if (w) {
+      const n = w[i] ?? 0;
+      lines.push({ text: `${n} ${n === 1 ? "warning" : "warnings"}${top?.reasons.length ? `: ${countsText(top.reasons)}` : ""}`, level: n ? "warn" : "dim" });
+      if (top?.objects?.length) lines.push({ text: `on ${countsText(top.objects)}`, dim: true });
+    }
+    lines.push({ text: `${ch} ${ch === 1 ? "change" : "changes"}${changed.length ? `: ${countsText(changed)}` : ""}`, level: ch ? "ok" : "dim" });
+    lines.push({ text: slot() === i ? "click: every row again" : "click: the rows of these 5 minutes", dim: true });
+    return { window: slotWindow(i, Date.parse(r.at)), lines };
   }
   function pickRow(key: string) {
     const i = detail();
@@ -251,16 +334,21 @@ export default function OverviewView(props: { route: Route; cluster?: Pick<Clust
     const d = detail();
     switch (b.action) {
       case "ovBlock":
-        return openDetail(Number(e.key) - 1);
+        return d < 0 ? openCard(Number(e.key) - 1) : openDetail(Number(e.key) - 1);
       case "ovNext":
         if (d < 0) return setCard(stepBlock(card(), e.shiftKey ? -1 : 1, hidden()));
         return openDetail(stepBlock(d, e.shiftKey ? -1 : 1, hidden()));
       case "ovReason": {
         const to = nextReason(
           reasons().map((r) => r.reason),
-          only(),
+          d < 0 ? sumOnly() : only(),
         );
         env.flash(to ? `needs attention: ${to} only (c: the next reason)` : "needs attention: every reason");
+        if (d < 0) {
+          // The summary: in place, on its card.
+          setSumOnly(to);
+          return focusCard(0);
+        }
         return openDetail(0, { only: to });
       }
       case "ovRefresh":
@@ -279,12 +367,15 @@ export default function OverviewView(props: { route: Route; cluster?: Pick<Clust
       case "bottom":
         return move("bottom");
       case "select":
-        return d < 0 ? openDetail(card()) : act1(false);
+        return d < 0 ? openCard(card()) : act1(false);
       case "describe":
         if (d < 0) return env.flash("d describes a row: open a card first (Enter)", "warn");
         return act1(true);
       case "escape":
         if (d >= 0 && filters()[d]) return setFilter("");
+        // The summary: Esc first clears the focused card's in-place filter.
+        if (d < 0 && card() === 0 && sumOnly()) return setSumOnly("");
+        if (d < 0 && card() === 3 && slot() >= 0) return setSlot(-1);
         return env.back();
     }
   }
@@ -314,6 +405,14 @@ export default function OverviewView(props: { route: Route; cluster?: Pick<Clust
   });
 
   const scope = () => env.me.cluster || env.router.cluster();
+  // A tile: on the summary it focuses its card and applies its preset there (a double click opens
+  // the detail); in a detail it switches to that detail, as 1-4 do.
+  const kpiPick = (k: Kpi) => {
+    if (k.block === undefined) return;
+    if (detail() >= 0) return openDetail(k.block, { only: k.only });
+    if (k.block === 0) setSumOnly(k.only ?? "");
+    focusCard(k.block);
+  };
   const kpiOpen = (k: Kpi) => k.block !== undefined && openDetail(k.block, { only: k.only });
   return (
     <Frame title={{ name: "Overview", scope: scope(), extra: report()?.limited ? "your namespaces" : undefined }}>
@@ -322,13 +421,12 @@ export default function OverviewView(props: { route: Route; cluster?: Pick<Clust
           {report() ? `could not read the overview again (${visible(err()!)}): showing the last one` : `cannot read the overview: ${visible(err()!)}`}
         </Banner>
       </Show>
-      <Show when={report()}>{(r) => <KpiStrip items={kpis(r())} onPick={kpiOpen} />}</Show>
+      <Show when={report()}>{(r) => <KpiStrip items={kpis(r())} onPick={kpiPick} onOpen={kpiOpen} />}</Show>
       <div
         ref={root}
         id="main-grid"
         class="ov-grid"
         classList={{ "ov-summary": detail() < 0, "ov-detail": detail() >= 0 }}
-        style={detail() < 0 ? { "--ov-gcols": layout().cols, "--ov-grows": layout().rows, "--ov-areas": layout().areas } : undefined}
         tabindex="0"
         role="group"
         aria-label={detail() < 0 ? "Cluster overview" : `Cluster overview: ${BLOCKS[detail()]!.title}`}
@@ -337,15 +435,59 @@ export default function OverviewView(props: { route: Route; cluster?: Pick<Clust
           <Show
             when={detail() >= 0}
             fallback={
-              <Index each={BLOCKS}>
-                {(bl, i) => (
-                  <Show when={!hidden()[i]}>
-                    <Card n={i + 1} title={bl().title} data={all()![i]!} area={layout().area[bl().id]} mark={props.cluster} active={card() === i} onOpen={() => openDetail(i)}>
-                      <CardBody i={i} data={all()![i]!} report={report()!} reasons={reasons()} failing={failingCount()} open={openDetail} />
-                    </Card>
-                  </Show>
+              <For each={columns()}>
+                {(col, ci) => (
+                  <>
+                    <Show when={ci() > 0}>
+                      <Split dir="col" share={sizes().col} label="Resize the columns" onSet={(f, save) => setSize("col", f, save)} />
+                    </Show>
+                    <div class="ov-col" style={{ "--ov-flex": colFlex(ci()) }} data-col={ci()}>
+                      <For each={col}>
+                        {(id, ri) => {
+                          const i = blockIndex(id);
+                          return (
+                            <>
+                              <Show when={ri() > 0}>
+                                <Split dir="row" share={sizes()[`row${ci()}`]} label="Resize the cards above and below" onSet={(f, save) => setSize(`row${ci()}`, f, save)} />
+                              </Show>
+                              <Card
+                                n={i + 1}
+                                title={BLOCKS[i]!.title}
+                                data={all()![i]!}
+                                flex={cardFlex(ci(), ri())}
+                                mark={props.cluster}
+                                active={card() === i}
+                                filter={i === 0 && sumOnly() ? onlyLabel(sumOnly()) : i === 3 && slot() >= 0 && report() ? slotWindow(slot(), Date.parse(report()!.at)) : ""}
+                                onFocus={() => focusCard(i)}
+                                onOpen={() => openCard(i)}
+                              >
+                                <CardBody
+                                  i={i}
+                                  data={all()![i]!}
+                                  report={report()!}
+                                  reasons={reasons()}
+                                  failing={failingCount()}
+                                  selected={sel()[i] ?? ""}
+                                  only={sumOnly()}
+                                  slot={slot()}
+                                  onOnly={(r) => {
+                                    setSumOnly(r);
+                                    focusCard(0);
+                                  }}
+                                  slotInfo={slotInfo}
+                                  onSlot={pickSlot}
+                                  pick={(key) => focusCard(i, key)}
+                                  open={(key) => openCard(i, key)}
+                                />
+                              </Card>
+                            </>
+                          );
+                        }}
+                      </For>
+                    </div>
+                  </>
                 )}
-              </Index>
+              </For>
             }
           >
             <Block
@@ -354,13 +496,13 @@ export default function OverviewView(props: { route: Route; cluster?: Pick<Clust
               mark={props.cluster}
               data={all()![detail()]!}
               rows={shown(detail())}
-              filter={[only() ? onlyLabel(only()) : "", filters()[detail()] ?? ""].filter(Boolean).join(" ")}
+              filter={[only() ? onlyLabel(only()) : "", detail() === 3 && slot() >= 0 && report() ? slotWindow(slot(), Date.parse(report()!.at)) : "", filters()[detail()] ?? ""].filter(Boolean).join(" ")}
               selected={current(detail())?.key}
               top={
                 detail() === 0 ? (
                   <ReasonChips items={reasons()} active={only()} failing={failingCount()} onPick={(r) => openDetail(0, { only: r })} />
                 ) : detail() === 3 && report() ? (
-                  <Timeline report={report()!} />
+                  <Timeline warnings={warningTimeline(report()!)} changes={changeTimeline(report()!)} pinned={slot()} info={slotInfo} onPick={pickSlot} />
                 ) : undefined
               }
               onPick={pickRow}
@@ -380,7 +522,7 @@ export default function OverviewView(props: { route: Route; cluster?: Pick<Clust
               <Show when={r().limited}>
                 <span> · counted over your namespaces only</span>
               </Show>
-              <span class="ov-note"> · {detail() < 0 ? "Enter, a click or 1-4 open a card in full" : "Esc: back to the summary"}</span>
+              <span class="ov-note"> · {detail() < 0 ? "a click focuses · Enter, a double click or 1-4 open a card in full · drag a border to resize (double click: reset)" : "Esc: back to the summary"}</span>
               <For each={r().notes}>{(n) => <span class="ov-note"> · {visible(n)}</span>}</For>
               <Show when={r().attentionTruncated || r().namespacesTruncated}>
                 <span class="ov-note"> · the lists are cut: filter with / or open the resource lists</span>
@@ -393,18 +535,34 @@ export default function OverviewView(props: { route: Route; cluster?: Pick<Clust
   );
 }
 
-/** A card of the summary: a click opens its detail. */
-function Card(props: { n: number; title: string; data: BlockData; area?: string; mark?: Pick<ClusterInfo, "label" | "color">; active: boolean; onOpen: () => void; children: JSX.Element }): JSX.Element {
+/** A card of the summary: a click focuses it, a double click (or Enter) opens its detail. */
+function Card(props: {
+  n: number;
+  title: string;
+  data: BlockData;
+  flex: string;
+  mark?: Pick<ClusterInfo, "label" | "color">;
+  active: boolean;
+  filter: string;
+  onFocus: () => void;
+  onOpen: () => void;
+  children: JSX.Element;
+}): JSX.Element {
   const count = () => (props.data.id === "cluster" ? "" : `[${props.data.rows.filter((r) => !r.heading && r.target).length}]`);
   return (
     <section
       class={`ov-block ov-card ov-${props.data.id}`}
       classList={{ "ov-active": props.active }}
-      style={props.area ? { "--ov-area": props.area } : undefined}
+      style={{ "--ov-flex": props.flex }}
       data-block={props.data.id}
-      aria-label={`${props.title} (${props.n} or Enter opens it in full)`}
+      aria-label={`${props.title} (${props.n}, Enter or a double click opens it in full)`}
       onMouseDown={(e) => e.preventDefault()}
-      onClick={props.onOpen}
+      onClick={() => props.onFocus()}
+      onDblClick={(e) => {
+        // A row opens with its own cursor; the chips and the chart filter, quickly clicked or not.
+        if ((e.target as Element).closest?.(".ov-chips, .ov-timeline, .ov-tr.ov-link")) return;
+        props.onOpen();
+      }}
     >
       <div class="ov-title">
         <span class="ov-num">&lt;{props.n}&gt;</span> <span class="t-name">{props.title}</span>
@@ -413,35 +571,56 @@ function Card(props: { n: number; title: string; data: BlockData; area?: string;
           <ClusterMark cluster={props.mark} />
         </Show>
         <span class="t-count">{count()}</span>
+        <Show when={props.filter}>
+          <span class="t-filter"> &lt;/{props.filter}&gt;</span>
+        </Show>
       </div>
       <div class="ov-body">{props.children}</div>
     </section>
   );
 }
 
-/** What a summary card holds: block 1 the counts by reason and as many rows as fit, 2 as many namespaces as fit, 3 the cluster, 4 the last hour. */
-function CardBody(props: { i: number; data: BlockData; report: OverviewReport; reasons: ReturnType<typeof reasonCounts>; failing: number; open: (i: number, opts?: { only?: string; key?: string }) => void }): JSX.Element {
+/**
+ * What a summary card holds: block 1 the counts by reason and as many rows as fit, 2 as many
+ * namespaces as fit, 3 the cluster, 4 the last hour. A click on a row puts the cursor on it, on a
+ * chip or a column filters the card in place.
+ */
+function CardBody(props: {
+  i: number;
+  data: BlockData;
+  report: OverviewReport;
+  reasons: ReturnType<typeof reasonCounts>;
+  failing: number;
+  selected: string;
+  only: string;
+  slot: number;
+  onOnly: (reason: string) => void;
+  slotInfo: (i: number) => SlotInfo;
+  onSlot: (i: number) => void;
+  pick: (key: string) => void;
+  open: (key: string) => void;
+}): JSX.Element {
   switch (props.data.id) {
     case "attention":
       return (
         <>
-          <ReasonChips items={props.reasons} active="" failing={props.failing} onPick={(r) => props.open(0, { only: r })} always />
-          <Rows data={props.data} rows={props.data.rows} fallback={TOP_ATTENTION} open={(key) => props.open(0, { key })} />
+          <ReasonChips items={props.reasons} active={props.only} failing={props.failing} onPick={props.onOnly} always />
+          <Rows data={props.data} rows={byReason(props.data.rows, props.only)} fallback={TOP_ATTENTION} selected={props.selected} pick={props.pick} open={props.open} />
         </>
       );
     case "namespaces":
-      return <Rows data={props.data} rows={props.data.rows} fallback={TOP_NAMESPACES} open={(key) => props.open(1, { key })} />;
+      return <Rows data={props.data} rows={props.data.rows} fallback={TOP_NAMESPACES} selected={props.selected} pick={props.pick} open={props.open} />;
     case "cluster":
-      return <Rows data={props.data} rows={props.data.rows} open={(key) => props.open(2, { key })} />;
+      return <Rows data={props.data} rows={props.data.rows} selected={props.selected} pick={props.pick} open={props.open} />;
     case "events": {
       const warnings = () => props.report.events.reduce((n, g) => n + g.count, 0);
       return (
         <>
-          <Timeline report={props.report} grow />
+          <Timeline warnings={warningTimeline(props.report)} changes={changeTimeline(props.report)} grow pinned={props.slot} info={props.slotInfo} onPick={props.onSlot} />
           <div class="ov-more ov-totals">
             <b>{warnings()}</b> Warning {warnings() === 1 ? "event" : "events"} in <b>{props.report.events.length}</b> {props.report.events.length === 1 ? "reason" : "reasons"}, <b>{props.report.changes.length}</b> changed {props.report.changes.length === 1 ? "workload" : "workloads"} in the last hour
           </div>
-          <Rows data={props.data} rows={props.data.rows} fallback={0} open={(key) => props.open(3, { key })} />
+          <Rows data={props.data} rows={bySlot(props.data.rows, props.report, props.slot)} fallback={0} selected={props.selected} pick={props.pick} open={props.open} />
         </>
       );
     }
@@ -465,10 +644,11 @@ function useLines(): [() => number | null, (el: HTMLElement) => void] {
 }
 
 /**
- * The rows of a card, without a cursor: as many as fit its height, and "+N more" only when some
- * are cut. A click opens the detail on the row. The cluster card shows all its rows.
+ * The rows of a card: as many as fit its height (measured again as a border is dragged), and
+ * "+N more" only when some are cut. A click puts the cursor on a row, a double click opens the
+ * detail on it. The cluster card shows all its rows.
  */
-function Rows(props: { data: BlockData; rows: OvRow[]; fallback?: number; open: (key: string) => void }): JSX.Element {
+function Rows(props: { data: BlockData; rows: OvRow[]; fallback?: number; selected: string; pick: (key: string) => void; open: (key: string) => void }): JSX.Element {
   const kv = () => props.data.id === "cluster";
   const [lines, measure] = useLines();
   // The note takes a line of its own; "+N more" counts only the real rows cut, not sub-headings.
@@ -497,7 +677,14 @@ function Rows(props: { data: BlockData; rows: OvRow[]; fallback?: number; open: 
             row={row}
             data={props.data}
             cells={props.data.cardCells}
+            selected={!row.heading && !!row.target && row.key === props.selected}
             onClick={(e) => {
+              e.stopPropagation();
+              if (!row.heading && row.target) props.pick(row.key);
+              else props.pick(props.selected); // a heading: the card only
+            }}
+            onDblClick={(e) => {
+              if (row.heading || !row.target) return;
               e.stopPropagation();
               props.open(row.key);
             }}
@@ -517,7 +704,7 @@ function Rows(props: { data: BlockData; rows: OvRow[]; fallback?: number; open: 
   );
 }
 
-function RowView(props: { row: OvRow; data: BlockData; cells?: number; selected?: boolean; onClick?: (e: MouseEvent) => void; onDblClick?: () => void }): JSX.Element {
+function RowView(props: { row: OvRow; data: BlockData; cells?: number; selected?: boolean; onClick?: (e: MouseEvent) => void; onDblClick?: (e: MouseEvent) => void }): JSX.Element {
   const kv = () => props.data.id === "cluster";
   const row = () => props.row;
   return (
@@ -529,7 +716,7 @@ function RowView(props: { row: OvRow; data: BlockData; cells?: number; selected?
       data-key={row().key}
       onMouseDown={(e) => e.preventDefault()}
       onClick={(e) => props.onClick?.(e)}
-      onDblClick={() => props.onDblClick?.()}
+      onDblClick={(e) => props.onDblClick?.(e)}
     >
       <For each={props.cells === undefined ? row().cells : row().cells.slice(0, props.cells)}>
         {(c, i) => (
@@ -606,17 +793,104 @@ function Viz(props: { row: OvRow }): JSX.Element {
   }
 }
 
-/** Block 4's chart: the Warning events and the changes per 5 minutes of the last hour. */
-function Timeline(props: { report: OverviewReport; grow?: boolean }): JSX.Element {
-  const warnings = () => warningTimeline(props.report);
+/**
+ * A border between two cards (dir "row": the one above and the one below) or between the two
+ * columns ("col"), k9s-like: drag it, or focus it and use the arrows; a double click puts it back.
+ * It sizes its two neighbours (the elements before and after it) as shares of both, each kept
+ * at its minimum: a card its title and about 3 rows, a column 30 columns of text.
+ */
+function Split(props: { dir: "col" | "row"; share: number | undefined; label: string; onSet: (f: number | null, save: boolean) => void }): JSX.Element {
+  let el!: HTMLDivElement;
+  const horiz = () => props.dir === "col";
+  const size = (e: Element | null) => {
+    const r = e?.getBoundingClientRect();
+    return r ? (horiz() ? r.width : r.height) : 0;
+  };
+  const sides = () => [size(el.previousElementSibling), size(el.nextElementSibling)] as const;
+  const unit = () => {
+    const css = getComputedStyle(el);
+    const row = parseFloat(css.getPropertyValue("--row-h")) || 18;
+    const probe = document.createElement("span");
+    probe.style.cssText = "position:absolute;visibility:hidden;width:10ch;height:0";
+    el.appendChild(probe);
+    const ch = probe.getBoundingClientRect().width / 10 || 8;
+    probe.remove();
+    return { row, ch };
+  };
+  const mins = () => {
+    const u = unit();
+    return horiz() ? { min: 30 * u.ch, step: 2 * u.ch } : { min: 6 * u.row, step: u.row };
+  };
+  const [now, setNow] = createSignal(50);
+  const aria = () => {
+    const [a, b] = sides();
+    if (a + b > 0) setNow(Math.round((a / (a + b)) * 100));
+  };
+  createEffect(() => {
+    void props.share; // a new share: measure again on the next frame
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(aria);
+  });
+  let drag: { pos: number; a: number; total: number; min: number; f?: number } | null = null;
+  const onDown = (e: PointerEvent) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    el.setPointerCapture?.(e.pointerId);
+    const [a, b] = sides();
+    drag = { pos: horiz() ? e.clientX : e.clientY, a, total: a + b, min: mins().min };
+    document.body.classList.add("splitting", horiz() ? "splitting-col" : "splitting-row");
+    el.classList.add("dragging");
+  };
+  const onMove = (e: PointerEvent) => {
+    if (!drag) return;
+    const d = (horiz() ? e.clientX : e.clientY) - drag.pos;
+    drag.f = clampShare(drag.a + d, drag.total, drag.min, drag.min);
+    props.onSet(drag.f, false);
+  };
+  const onUp = (e: PointerEvent) => {
+    if (!drag) return;
+    const f = drag.f;
+    drag = null;
+    if (el.hasPointerCapture?.(e.pointerId)) el.releasePointerCapture(e.pointerId);
+    document.body.classList.remove("splitting", "splitting-col", "splitting-row");
+    el.classList.remove("dragging");
+    if (f !== undefined) props.onSet(f, true);
+  };
+  const onKey = (e: KeyboardEvent) => {
+    const back = horiz() ? "ArrowLeft" : "ArrowUp";
+    const fwd = horiz() ? "ArrowRight" : "ArrowDown";
+    if (e.key !== back && e.key !== fwd && e.key !== "Home") return;
+    e.preventDefault();
+    e.stopPropagation(); // the border's own keys, not the app's
+    if (e.key === "Home") return props.onSet(null, true);
+    const [a, b] = sides();
+    const m = mins();
+    props.onSet(clampShare(a + (e.key === fwd ? m.step : -m.step), a + b, m.min, m.min), true);
+  };
+  onCleanup(() => document.body?.classList.remove("splitting", "splitting-col", "splitting-row"));
   return (
-    <div class="ov-timeline" classList={{ "ov-timeline-grow": !!props.grow }}>
-      <Show when={warnings()}>{(w) => <Columns label="Warnings" values={w()} color="var(--pending)" unit="events" />}</Show>
-      <Columns label="Changes" values={changeTimeline(props.report)} color="var(--std)" unit="changes" />
-      <div class="ov-cols-axis" aria-hidden="true">
-        <span>60m ago</span>
-        <span>now</span>
-      </div>
-    </div>
+    <div
+      ref={el}
+      class={`ov-split ov-split-${props.dir}`}
+      role="separator"
+      tabindex="0"
+      aria-orientation={horiz() ? "vertical" : "horizontal"}
+      aria-label={`${props.label} (drag, or the arrows; double click: back to the default)`}
+      aria-valuemin="0"
+      aria-valuemax="100"
+      aria-valuenow={now()}
+      title="Drag to resize · double click: the default size"
+      onMouseDown={(e) => e.preventDefault()} // a click takes no focus: the keys stay with the cards
+      onClick={(e) => e.stopPropagation()}
+      onPointerDown={onDown}
+      onPointerMove={onMove}
+      onPointerUp={onUp}
+      onPointerCancel={onUp}
+      onDblClick={(e) => {
+        e.stopPropagation();
+        props.onSet(null, true);
+      }}
+      on:keydown={onKey}
+    />
   );
 }

@@ -2,8 +2,9 @@
    Drawn as the rest of the app is: k9s frames with the title in the top border (as Frame), text
    in the table colours, meters as the header draws them. Only what needs a look is coloured. */
 
-/* The summary: the cards fill the frame. The grid comes from summaryLayout (overview.ts) for the
-   cards shown, so a hidden card leaves no empty slot. */
+/* The summary: the cards fill the frame, in columns (summaryColumns in overviewSplit.ts) for the
+   cards shown, so a hidden card leaves no empty slot. The gaps between them are the splitters;
+   their sizes are flex shares the view sets in --ov-flex. */
 .ov-grid {
   flex: 1;
   min-height: 0;
@@ -13,12 +14,55 @@
   overflow: auto;
 }
 .ov-grid.ov-summary {
-  grid-template-columns: var(--ov-gcols, 3fr 2fr);
-  grid-template-rows: var(--ov-grows, 1fr 1fr);
-  grid-template-areas: var(--ov-areas, "att ns" "ev cl");
+  display: flex;
+  flex-direction: row;
+  gap: 0;
 }
-.ov-summary .ov-card {
-  grid-area: var(--ov-area, auto);
+.ov-col {
+  flex: var(--ov-flex, 1 1 0px);
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.ov-col > .ov-card {
+  flex: var(--ov-flex, 1 1 0px);
+  /* Its title and about three rows, whatever the border says. */
+  min-height: calc(var(--row-h) * 6);
+}
+/* A splitter (OverviewView.tsx Split): the gap itself, a line in the theme's focus colour on
+   hover, while dragged and on keyboard focus, as the admin console's divider. */
+.ov-split {
+  flex: none;
+  position: relative;
+  z-index: 1;
+  outline: none;
+  touch-action: none;
+  background: none;
+}
+.ov-split-col {
+  width: 1ch;
+  cursor: col-resize;
+}
+.ov-split-row {
+  height: calc(var(--row-h) / 2 + 2px);
+  cursor: row-resize;
+}
+.ov-split-col:hover,
+.ov-split-col.dragging,
+.ov-split-col:focus-visible {
+  background: linear-gradient(var(--border-focus), var(--border-focus)) center / 3px 100% no-repeat;
+}
+.ov-split-row:hover,
+.ov-split-row.dragging,
+.ov-split-row:focus-visible {
+  background: linear-gradient(var(--border-focus), var(--border-focus)) center / 100% 3px no-repeat;
+}
+body.splitting-row {
+  cursor: row-resize;
+}
+body.splitting .ov-card {
+  pointer-events: none;
 }
 .ov-grid:focus-visible {
   outline: none; /* the active card shows the focus */
@@ -497,13 +541,6 @@
 .ov-chip.on b {
   color: inherit;
 }
-.ov-card .ov-chip.on {
-  background: transparent; /* the summary shows them all: no reason is picked there */
-  color: var(--menu-text);
-}
-.ov-card .ov-chip.on b {
-  color: var(--cc);
-}
 
 /* ---- Warning events & changes: the last hour in columns of 5 minutes ---- */
 .ov-timeline {
@@ -549,10 +586,57 @@
 }
 .ov-cols-hit {
   fill: transparent;
+  cursor: pointer;
 }
-.ov-cols-hit:hover {
-  fill: var(--dim);
-  fill-opacity: 0.2;
+/* The slot under the pointer (or the arrows): a faint band across both rows, the bar brighter;
+   the slot the rows are filtered to keeps a fainter band. */
+.ov-cols-band {
+  fill: transparent;
+}
+.ov-cols-slot.pinned .ov-cols-band {
+  fill: var(--border-focus);
+  fill-opacity: 0.14;
+}
+.ov-cols-slot.hi .ov-cols-band {
+  fill: var(--text);
+  fill-opacity: 0.12;
+}
+.ov-cols-slot.hi .ov-cols-bar {
+  filter: brightness(1.3) saturate(1.2);
+}
+.ov-timeline:focus-visible {
+  outline: 1px dotted var(--border-focus);
+  outline-offset: 1px;
+}
+/* The tooltip of a slot: a small k9s frame on the body (never clipped by the card). */
+.ov-tip {
+  position: fixed;
+  z-index: 60;
+  max-width: min(60ch, calc(100vw - 8px));
+  padding: 2px 1ch;
+  border: 1px solid var(--border-focus);
+  background: var(--bg);
+  color: var(--text);
+  line-height: var(--row-h);
+  pointer-events: none;
+}
+.ov-tip-when {
+  color: var(--title);
+  font-weight: bold;
+  white-space: nowrap;
+}
+/* Long names wrap (with a hanging indent) rather than being cut. */
+.ov-tip-line {
+  padding-left: 2ch;
+  text-indent: -2ch;
+  overflow-wrap: anywhere;
+}
+.ov-tip-line.lv-warn {
+  color: var(--pending);
+}
+.ov-tip-line.lv-dim,
+.ov-tip-dim {
+  color: var(--dim);
 }
 .ov-cols-total {
   color: var(--dim);
@@ -573,13 +657,18 @@
 /* Narrow screens: the cards stack in their order, each with room for a few rows; the page scrolls. */
 @media (max-width: 900px) {
   .ov-grid.ov-summary {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: none;
-    grid-template-areas: none;
-    grid-auto-rows: minmax(calc(var(--row-h) * 9), auto);
+    flex-direction: column;
+    gap: calc(var(--row-h) / 2 + 2px) 0;
+  }
+  .ov-col {
+    display: contents;
+  }
+  .ov-split {
+    display: none;
   }
   .ov-grid.ov-summary .ov-card {
-    grid-area: auto;
+    flex: none;
+    min-height: calc(var(--row-h) * 9);
     max-height: calc(var(--row-h) * 14);
   }
 }

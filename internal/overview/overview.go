@@ -156,6 +156,22 @@ const (
 	Buckets      = int(EventWindow / TimelineStep)
 )
 
+// SlotTopN is how many reasons and objects a timeline slot names.
+const SlotTopN = 3
+
+// NameCount is a name and how many Warning events it had in a slot.
+type NameCount struct {
+	Name  string `json:"name"`
+	Count int    `json:"count"`
+}
+
+// SlotTop is what happened most in one slot of the Warning timeline. An
+// object is named "Kind/namespace/name" ("Kind/name" without a namespace).
+type SlotTop struct {
+	Reasons []NameCount `json:"reasons"`
+	Objects []NameCount `json:"objects,omitempty"`
+}
+
 // Object names an object.
 type Object struct {
 	Kind      string `json:"kind"`
@@ -202,6 +218,9 @@ type Report struct {
 	// WarningTimeline is how many Warning events last happened in each
 	// TimelineStep of the last EventWindow, the oldest first (Buckets slots).
 	WarningTimeline []int `json:"warningTimeline"`
+	// WarningTop is, for each slot of WarningTimeline, its most frequent
+	// reasons and objects (SlotTopN of each); null for an empty slot.
+	WarningTop []*SlotTop `json:"warningTop"`
 	// Notes are what could not be read or was cut, in plain words.
 	Notes []string `json:"notes"`
 }
@@ -581,7 +600,7 @@ func build(rep *Report, c *collected, now time.Time) {
 		rep.Notes = append(rep.Notes, "namespaces could not be read: only those with objects are listed")
 	}
 	rep.Events = groupEvents(c.events, now)
-	rep.WarningTimeline = warningTimeline(c.events, now)
+	rep.WarningTimeline, rep.WarningTop = warningTimeline(c.events, now)
 	rep.Changes = changes(c.workloads, now)
 }
 

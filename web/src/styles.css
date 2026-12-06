@@ -604,13 +604,6 @@ body.splitting .admin-main {
   transform: translateY(-50%);
   color: var(--dim);
 }
-.pulse-na {
-  color: var(--dim);
-}
-.pulse-na {
-  margin: 0;
-  align-self: center;
-}
 /* On a desktop window the charts keep their room (PULSE_MIN_WIDTH in pulse.ts): a long
    hint list (the admin pages, the assistant) loses its right-hand columns instead. */
 @media (min-width: 1280px) {
@@ -633,8 +626,53 @@ body.splitting .admin-main {
 }
 
 /* ---- Cluster diagnostic (Diag.tsx): the header line and its panel ---- */
-.diag-box {
+/* Under the charts: the no-metrics notice (Header.tsx NoMetrics), then the diagnostic line. */
+.pulse-foot {
   flex: none;
+  height: var(--row-h);
+  min-width: 0;
+  display: flex;
+  justify-content: flex-end;
+  gap: 2ch;
+}
+.pulse-foot > .diag-box {
+  min-width: 0;
+}
+.pulse-nometrics {
+  flex: none;
+  position: relative;
+  color: var(--dim);
+  line-height: var(--row-h);
+  white-space: nowrap;
+}
+.pulse-why {
+  color: var(--dim);
+}
+.pulse-why:hover {
+  color: var(--text);
+}
+/* The full reason, over the charts only while asked for: a themed note under the line. */
+.pulse-why-text {
+  position: absolute;
+  z-index: 30;
+  top: 100%;
+  right: 0;
+  width: 46ch;
+  padding: 2px 1ch;
+  border: 1px solid var(--border-focus);
+  background: var(--bg);
+  color: var(--text);
+  white-space: normal;
+  line-height: 1.35;
+}
+/* No metrics: the charts keep their frame and size, the label says n/a in dim. */
+.pulse-metric-na .pulse-title,
+.pulse-metric-na .pulse-value {
+  color: var(--dim);
+  font-weight: normal;
+}
+.diag-box {
+  flex: 0 1 auto;
   height: var(--row-h);
   min-width: 0;
   display: flex;

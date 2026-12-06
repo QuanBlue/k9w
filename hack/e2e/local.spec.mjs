@@ -1,7 +1,7 @@
 // Local mode (local accounts + TOTP) with --feature-exec. The steps build on
 // each other (enrollment, sessions), so this file runs serially.
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import { atList, ADMIN_SECTIONS, api, BASE, choose, command, expectOptions, COOKIE, editUserRecord, exerciseSplitter, expectClean, expectTabKeepsSection, filter, headers, kubectl, loaded, names, nextTotp, NS, overviewShots, PREFIX, row, rows, selectRow, shot, title, themeShots, trackCsp, uiShot, waitTerm, watch, xshot } from "./lib.mjs";
 import { applyNavFixtures, NAV, NAV_SECRET } from "./nav-fixtures.mjs";
@@ -932,6 +932,203 @@ test("admin console: the divider between the sidebar and the content drags, is k
   // Tab still goes sidebar, content: the divider is not a stop.
   await page.keyboard.press("Tab");
   await expect(page.locator("#admin-side")).toBeFocused();
+});
+
+test("overview: a click focuses in place, Enter or a double click opens; the borders between the cards drag, are kept, reset; a slot of the timeline says what it holds", async () => {
+  test.setTimeout(240_000);
+  const size = page.viewportSize();
+  const v3 = process.env.E2E_OVERVIEW_SHOTS_V3;
+  if (v3) mkdirSync(v3, { recursive: true });
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  const card = (id) => page.locator(`.ov-card[data-block="${id}"]`);
+  const ready = async () => {
+    await expect(page.locator(".ov-kpis")).toBeVisible({ timeout: 30_000 });
+    await expect(card("namespaces").locator(".ov-tr.ov-link").first()).toBeVisible({ timeout: 30_000 });
+    await page.waitForTimeout(300); // the cards measure their rows
+  };
+  await page.goto(`${BASE}/ns/_/overview`);
+  await page.evaluate(() => localStorage.removeItem("k9w.overview.sizes"));
+  await page.reload();
+  await ready();
+  for (const id of ["attention", "namespaces", "cluster", "events"]) await expect(card(id)).toBeVisible();
+
+  // A click on a row: the address stays, its card is focused and the row has the cursor.
+  const nsRow = card("namespaces").locator(".ov-tr.ov-link").nth(1);
+  const nsName = (await nsRow.locator(".ov-td").first().innerText()).trim();
+  await nsRow.click();
+  await expect(page).toHaveURL(/\/ns\/_\/overview$/);
+  await expect(page.locator('.ov-card.ov-active[data-block="namespaces"]')).toBeVisible();
+  await expect(nsRow).toHaveClass(/\bsel\b/);
+  // A click on another card's title: that card, still no navigation.
+  await card("cluster").locator(".ov-title").click();
+  await expect(page).toHaveURL(/\/ns\/_\/overview$/);
+  await expect(page.locator('.ov-card.ov-active[data-block="cluster"]')).toBeVisible();
+  // Back on the namespaces: Enter opens it in full, the cursor on the row clicked; Esc comes back to the same card.
+  await nsRow.click();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/ns\/_\/overview\/namespaces$/);
+  await expect(page.locator(".ov-detail-block .ov-tr.sel")).toContainText(nsName);
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(/\/ns\/_\/overview$/);
+  await expect(page.locator('.ov-card.ov-active[data-block="namespaces"]')).toBeVisible();
+  // A double click opens a card too.
+  await card("attention").locator(".ov-title").dblclick();
+  await expect(page).toHaveURL(/\/ns\/_\/overview\/attention$/);
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(/\/ns\/_\/overview$/);
+  await expect(page.locator('.ov-card.ov-active[data-block="attention"]')).toBeVisible();
+  await ready();
+  if (v3) for (const theme of ["k9s", "k9w-light"]) {
+    await page.evaluate((t) => localStorage.setItem("k9w.theme", t), theme);
+    await page.reload();
+    await ready();
+    await page.screenshot({ path: `${v3}/overview-default-${theme}-1920x1080.png` });
+  }
+
+  // The borders: one between the columns, one in each column.
+  const col = page.locator(".ov-summary > .ov-split-col");
+  const row1 = page.locator('.ov-col[data-col="1"] > .ov-split-row');
+  await expect(col).toHaveCount(1);
+  await expect(page.locator(".ov-split-row")).toHaveCount(2);
+  await expect(col).toHaveAttribute("role", "separator");
+  // Each row border sits between its column's cards, never above the first (a card's CSS order
+  // once moved it to the top, over the title of the card below).
+  const misplaced = await page.evaluate(() =>
+    [...document.querySelectorAll(".ov-col")].flatMap((c) => {
+      const kids = [...c.children].map((e) => ({ split: e.classList.contains("ov-split-row"), r: e.getBoundingClientRect() }));
+      return kids.flatMap((k, i) => {
+        if (!k.split) return [];
+        const above = kids.slice(0, i).filter((x) => !x.split).at(-1);
+        const below = kids.slice(i + 1).find((x) => !x.split);
+        return above && below && above.r.bottom <= k.r.top + 1 && k.r.bottom <= below.r.top + 1 ? [] : [c.getAttribute("data-col")];
+      });
+    }),
+  );
+  expect(misplaced).toEqual([]);
+  const box = async (id) => (await card(id).boundingBox());
+  const drag = async (h, dx, dy) => {
+    const b = await h.boundingBox();
+    const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + dx / 2, y + dy / 2, { steps: 5 });
+    await page.mouse.move(x + dx, y + dy, { steps: 5 });
+    await page.mouse.up();
+  };
+  const nsShown = async () => card("namespaces").locator(".ov-tr:not(.ov-th)").count();
+  const nsMore = async () => {
+    const t = await card("namespaces").locator(".ov-more:not(.ov-note-line)").allInnerTexts();
+    const m = t.join(" ").match(/\+(\d+) more/);
+    return m ? Number(m[1]) : 0;
+  };
+  const total = Number((await card("namespaces").locator(".ov-title .t-count").innerText()).replace(/\D/g, ""));
+  const a0 = await box("attention");
+  const n0 = await box("namespaces");
+  const shown0 = await nsShown();
+  expect(shown0 + (await nsMore())).toBe(total);
+  // Drag the column border right: Needs attention gets wider by as much.
+  await drag(col, 200, 0);
+  const a1 = await box("attention");
+  expect(Math.abs(a1.width - a0.width - 200), `attention ${a0.width} -> ${a1.width}`).toBeLessThanOrEqual(4);
+  expect(await page.evaluate(() => document.body.classList.contains("splitting"))).toBe(false);
+  expect(await page.evaluate(() => String(getSelection()))).toBe("");
+  // Drag the right column's border up: the namespaces card gets shorter and shows fewer rows, the rest in "+N more".
+  await drag(row1, 0, -(n0.height - 160));
+  const n1 = await box("namespaces");
+  expect(n1.height).toBeLessThan(n0.height - 100);
+  await expect.poll(nsShown).toBeLessThan(shown0);
+  const shown1 = await nsShown();
+  await expect.poll(nsMore).toBe(total - shown1);
+  expect(await nsMore()).toBeGreaterThan(0);
+  // No card below its title and a few rows, however far the border goes.
+  await drag(row1, 0, -2000);
+  expect((await box("namespaces")).height).toBeGreaterThanOrEqual(5 * 18);
+  await drag(row1, 0, 2000);
+  expect((await box("cluster")).height).toBeGreaterThanOrEqual(5 * 18);
+  await drag(row1, 0, -2000);
+  await drag(row1, 0, n1.height - (await box("namespaces")).height);
+  const n2 = await box("namespaces");
+  expect(Math.abs(n2.height - n1.height), `${n1.height} -> ${n2.height}`).toBeLessThanOrEqual(18); // back to about where it was (a row)
+  expect(await page.evaluate(() => localStorage.getItem("k9w.overview.sizes"))).toMatch(/"col":0\.\d+.*"row1":0\.\d+/);
+  // A click on a border takes no focus and opens nothing.
+  await col.click();
+  await expect(page).toHaveURL(/\/ns\/_\/overview$/);
+  // A reload keeps the sizes.
+  await page.reload();
+  await ready();
+  expect(Math.abs((await box("attention")).width - a1.width)).toBeLessThanOrEqual(3);
+  expect(Math.abs((await box("namespaces")).height - n2.height)).toBeLessThanOrEqual(3);
+  if (v3) for (const theme of ["k9s", "k9w-light"]) {
+    await page.evaluate((t) => localStorage.setItem("k9w.theme", t), theme);
+    await page.reload();
+    await ready();
+    await row1.hover();
+    await page.screenshot({ path: `${v3}/overview-resized-${theme}-1920x1080.png` });
+  }
+  await page.evaluate(() => localStorage.removeItem("k9w.theme"));
+  await page.reload();
+  await ready();
+  // The keyboard: focus a border, the arrows move it.
+  await col.focus();
+  const before = (await box("attention")).width;
+  await page.keyboard.press("ArrowLeft");
+  expect((await box("attention")).width).toBeLessThan(before - 4);
+  await expect(page).toHaveURL(/\/ns\/_\/overview$/);
+  // A double click puts each border back to its default.
+  await col.dblclick();
+  await row1.dblclick();
+  expect(Math.abs((await box("attention")).width - a0.width)).toBeLessThanOrEqual(3);
+  expect(Math.abs((await box("namespaces")).height - n0.height)).toBeLessThanOrEqual(3);
+  await expect.poll(nsShown).toBe(shown0);
+  expect(await page.evaluate(() => localStorage.getItem("k9w.overview.sizes"))).toBeNull();
+
+  // The timeline: hovering a slot shows its time window and counts in a tooltip, kept in the window.
+  const svg = card("events").locator(".ov-cols-svg").first();
+  const s = await svg.boundingBox();
+  await page.mouse.move(s.x + s.width * (11.5 / 12), s.y + s.height / 2);
+  const tip = page.locator(".ov-tip");
+  await expect(tip).toBeVisible();
+  await expect(tip).toHaveAttribute("data-slot", "11");
+  await expect(tip.locator(".ov-tip-when")).toHaveText(/^\d\d:\d\d–\d\d:\d\d \(5m ago–now\)$/);
+  await expect(tip).toContainText(/\d+ (warnings?|changes?)/);
+  await expect(card("events").locator('.ov-cols-slot.hi[data-slot="11"]')).toHaveCount(2); // the band across both rows
+  const t = await tip.boundingBox();
+  expect(t.x).toBeGreaterThanOrEqual(0);
+  expect(t.x + t.width).toBeLessThanOrEqual(1920);
+  if (v3) for (const theme of ["k9s", "k9w-light"]) {
+    await page.evaluate((th) => localStorage.setItem("k9w.theme", th), theme);
+    await page.reload();
+    await ready();
+    const sb = await card("events").locator(".ov-cols-svg").first().boundingBox();
+    // A slot with warnings, if there is one: the newest with a bar.
+    const slots = await card("events").locator(".ov-cols-chart").first().locator(".ov-cols-slot").evaluateAll((gs) => gs.map((g) => g.querySelectorAll(".ov-cols-bar").length));
+    const i = Math.max(0, slots.lastIndexOf(1) >= 0 ? slots.lastIndexOf(1) : 11);
+    await page.mouse.move(sb.x + sb.width * ((i + 0.5) / 12), sb.y + sb.height / 2);
+    await expect(page.locator(".ov-tip")).toBeVisible();
+    const cb = await card("events").boundingBox();
+    await page.screenshot({ path: `${v3}/timeline-hover-${theme}.png`, clip: { x: Math.max(0, cb.x - 40), y: Math.max(0, cb.y - 160), width: Math.min(1920 - Math.max(0, cb.x - 40), cb.width + 80), height: Math.min(1080 - Math.max(0, cb.y - 160), cb.height + 200) } });
+  }
+  await page.evaluate(() => localStorage.removeItem("k9w.theme"));
+  await page.reload();
+  await ready();
+  // ←/→ on the focused chart move between the slots, with the same tooltip.
+  await card("events").locator(".ov-timeline").focus();
+  await page.keyboard.press("ArrowLeft");
+  await expect(page.locator(".ov-tip")).toHaveAttribute("data-slot", "11");
+  await page.keyboard.press("ArrowLeft");
+  await expect(page.locator(".ov-tip")).toHaveAttribute("data-slot", "10");
+  await expect(page.locator(".ov-tip .ov-tip-when")).toHaveText(/\(10–5m ago\)$/);
+  await expect(page).toHaveURL(/\/ns\/_\/overview$/);
+  // A click on a slot filters the card in place; again: every row.
+  const sb = await card("events").locator(".ov-cols-svg").first().boundingBox();
+  await page.mouse.click(sb.x + sb.width * (11.5 / 12), sb.y + sb.height / 2);
+  await expect(page).toHaveURL(/\/ns\/_\/overview$/);
+  await expect(card("events").locator(".ov-title .t-filter")).toContainText("5m ago–now");
+  await page.mouse.click(sb.x + sb.width * (11.5 / 12), sb.y + sb.height / 2);
+  await expect(card("events").locator(".ov-title .t-filter")).toHaveCount(0);
+  await expect(page).toHaveURL(/\/ns\/_\/overview$/);
+  await page.mouse.move(5, 5);
+  await page.setViewportSize(size);
 });
 
 test("admin console: Tab cycles sidebar and content in every section without changing the section or flickering", async () => {

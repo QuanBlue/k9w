@@ -284,4 +284,24 @@ describe("the MARK column", () => {
     expect(clusterRows([{ ...prod, color: "blue" }])[0]!.cells[2]).toBe("blue");
     expect(clusterRows([prod])[0]!.cells[2]).toBe("");
   });
+
+  it("rbacClass warns on a stale manifest and dims n/a", async () => {
+    const { rbacClass } = await import("./clusters");
+    expect(rbacClass("out of date")).toBe("cl-warnc");
+    expect(rbacClass("n/a")).toBe("cl-dim");
+    expect(rbacClass("applied")).toBeUndefined();
+  });
+
+  it("a new client-cert cluster needs only what is missing of the certificate and key", async () => {
+    const { formProblems, emptyForm } = await import("./clusters");
+    const base = { ...emptyForm(), id: "c1", mode: "clientCert" as const, server: "https://a" };
+    expect(formProblems({ ...base, clientCert: "C" }, false)).toEqual({ clientKey: "the client key is required" });
+    expect(formProblems({ ...base, clientKey: "K" }, false)).toEqual({ clientCert: "the client certificate is required" });
+    expect(formProblems({ ...base, clientCert: "C", clientKey: "K" }, false)).toEqual({});
+  });
+
+  it("ceilingText leaves out a namespace role of a name it does not know", async () => {
+    const { ceilingText } = await import("./clusters");
+    expect(ceilingText({ known: true, listed: true, wide: "unknown" as any, namespaces: [{ name: "a", max: "viewer" }], hidden: 0 })).toBe("up to unknown on all namespaces, viewer in a");
+  });
 });

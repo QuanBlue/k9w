@@ -92,4 +92,14 @@ describe("regex filters", () => {
     const end = compileRegex("$");
     expect("test" in end && end.test("abc")).toBe(true);
   });
+
+  it("stays correct when the visit counter wraps around", () => {
+    // A tiny limit makes the counter wrap many times within one text and across calls.
+    const r = compileRegex("a(b|c)*d", 3);
+    const plain = compileRegex("a(b|c)*d");
+    if (!("test" in r) || !("test" in plain)) throw new Error("bad pattern");
+    for (const t of ["abd", "acbcd", "xxabcbcbd", "abce", "ad", "a", "bcd", "zzzzzzzzzzzzzzzzzzzad"]) expect(r.test(t)).toBe(plain.test(t));
+    expect(r.test("xxabcbcbd")).toBe(true);
+    expect(r.test("abce")).toBe(false);
+  });
 });

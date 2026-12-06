@@ -53,6 +53,38 @@ describe("TableData: rows paging", () => {
   });
 });
 
+describe("TableData: odds and ends", () => {
+  it("a page repeating an unchanged row keeps its place", () => {
+    const d = new TableData();
+    d.apply(cols);
+    d.apply({ id: "1", t: "rows", rows: [row("a", "a"), row("b", "b")], more: true });
+    const ch = d.apply({ id: "1", t: "rows", rows: [row("a", "a")] });
+    expect(ch.updated).toEqual(["a"]);
+    expect(names(d)).toEqual(["a", "b"]);
+  });
+  it("rows with no figure keep name order among themselves, after the others", () => {
+    const d = new TableData();
+    d.apply({ id: "1", t: "cols", cols: [{ name: "NAME", priority: 0 }, { name: "CPU", priority: 0 }] });
+    d.apply({ id: "1", t: "rows", rows: [{ uid: "c", ns: "d", name: "c", cells: ["c", "n/a"] }, { uid: "a", ns: "d", name: "a", cells: ["a", "n/a"] }, { uid: "b", ns: "d", name: "b", cells: ["b", "5m"] }] });
+    d.setSort({ col: "CPU", desc: false });
+    expect(names(d)).toEqual(["b", "a", "c"]);
+  });
+  it("the default order reversed is by name, descending", () => {
+    const d = new TableData();
+    d.apply(cols);
+    d.apply({ id: "1", t: "rows", rows: [row("a", "a"), row("c", "c"), row("b", "b")] });
+    d.setSort({ col: "", desc: true });
+    expect(names(d)).toEqual(["c", "b", "a"]);
+  });
+  it("keeps the reason of an error frame, and fields of an unknown row are empty", () => {
+    const d = new TableData();
+    d.apply(cols);
+    d.apply({ id: "1", t: "err", code: 403, message: "no", reason: "rbac" } as TableFrame);
+    expect(d.error).toEqual({ code: 403, message: "no", reason: "rbac" });
+    expect(d.fields("nope")).toBe("");
+  });
+});
+
 describe("TableData: snapshot replace", () => {
   it("a repeated cols frame drops all rows and restarts loading", () => {
     const d = new TableData();
@@ -172,6 +204,17 @@ describe("TableData: a tree keeps its members under their parent when sorted", (
     expect(uids(d)).toBe("g:a u:a/kim g:b u:b/amy u:b/zed");
     d.setSort({ col: "NAME", desc: true });
     expect(uids(d)).toBe("g:b u:b/zed u:b/amy g:a u:a/kim");
+  });
+  it("a parent sorts before its member whichever comes first", () => {
+    for (const given of [[m("a", 1, "kim", 1, "Pending 2FA"), g("a", 1, "No binding")], [g("a", 1, "No binding"), m("a", 1, "kim", 1, "Pending 2FA")]]) {
+      const d = new TableData();
+      d.apply(tcols);
+      d.apply({ id: "1", t: "rows", rows: given });
+      for (const desc of [false, true]) {
+        d.setSort({ col: "STATUS", desc });
+        expect(uids(d)).toBe("g:a u:a/kim");
+      }
+    }
   });
   it("by another column, members stay under their group", () => {
     const d = load();

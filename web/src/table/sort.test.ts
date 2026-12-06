@@ -52,6 +52,11 @@ describe("parseAge / sortValue", () => {
     expect(sortValue("READY", "1/2")).toBe(0.5);
     expect(sortValue("NAME", "Web")).toBe("web");
   });
+  it("restarts with no number sort first, ready with no ratio as text, 0/0 as zero", () => {
+    expect(sortValue("COUNT", "-")).toBe(-1);
+    expect(sortValue("READY", "0/0")).toBe(0);
+    expect(sortValue("READY", "n/a")).toBe("n/a");
+  });
   it("toggleSort reverses on the same column", () => {
     expect(toggleSort({ col: "", desc: false }, "AGE")).toEqual({ col: "AGE", desc: false });
     expect(toggleSort({ col: "AGE", desc: false }, "AGE")).toEqual({ col: "AGE", desc: true });
@@ -127,6 +132,9 @@ describe("TableData sorting", () => {
     expect(naturalCompare("a2", "a10")).toBe(-1);
     expect(naturalCompare("a10", "a2")).toBe(1);
     expect(naturalCompare("a01", "a1")).not.toBe(0);
+    // same value, different zero padding: the plain string order decides, both ways
+    expect(naturalCompare("a01", "a1")).toBe(-1);
+    expect(naturalCompare("a1", "a01")).toBe(1);
     expect(naturalCompare("web-7f6b-x", "web-7f6b-x")).toBe(0);
     expect(naturalCompare("x99999999999999999999", "x100000000000000000000")).toBe(-1);
     expect(naturalCompare("abc", "abcd")).toBe(-1);

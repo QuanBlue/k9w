@@ -2,6 +2,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { ApiError } from "../api";
 import { requestStepUp, stepUpPending } from "./stepup";
 
+const autofill = vi.hoisted(() => ({ value: "" }));
+
 vi.mock("../test/renderer", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../test/renderer")>();
   return {
@@ -9,6 +11,11 @@ vi.mock("../test/renderer", async (importOriginal) => {
     createElement: (tag: string) => {
       const n = actual.createElement(tag) as any;
       n.select = vi.fn();
+      // A browser that filled the saved sign-in in before the screen got the focus.
+      if (autofill.value && tag === "input") {
+        n.value = autofill.value;
+        n.focus = vi.fn();
+      }
       return n;
     },
   };
@@ -165,6 +172,20 @@ describe("LoginScreen", () => {
       methods: { totp: true, passkey: false, recovery: true, enrolled: true, webauthn: { available: false } },
     });
     dispose();
+  });
+
+  it("puts the caret in the password when the browser filled the name in", () => {
+    autofill.value = "alice";
+    try {
+      const root = createNode("root");
+      const dispose = render(() => createComponent(LoginScreen as any, { dispatch: vi.fn() }) as any, root);
+      const input = (id: string) => findAll(root, "input").find((i) => i.props.id === id)! as any;
+      expect(input("login-pass").focus).toHaveBeenCalledOnce();
+      expect(input("login-user").focus).not.toHaveBeenCalled();
+      dispose();
+    } finally {
+      autofill.value = "";
+    }
   });
 });
 
@@ -673,6 +694,38 @@ describe("EnrollScreen", () => {
     await flush();
     expect(dispatch3).toHaveBeenCalledWith({ e: "me401", code: "unauthenticated" });
     d3();
+  });
+
+  it("enrolls a passkey from the enrollment screen and goes on with its recovery codes", async () => {
+    const made = {
+      id: "AQI",
+      rawId: bytes(1, 2),
+      type: "public-key",
+      response: { clientDataJSON: bytes(3), attestationObject: bytes(4), getTransports: () => ["internal"] },
+    } as unknown as PublicKeyCredential;
+    vi.stubGlobal("navigator", { credentials: { create: vi.fn(async () => made) } });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/auth/methods") return jsonRes({ totp: false, passkey: false, recovery: false, enrolled: false, webauthn: { available: true } });
+        if (url.endsWith("register/begin"))
+          return jsonRes({ publicKey: { rp: { id: "localhost", name: "k9w" }, challenge: "AQ", user: { id: "Ag", name: "alice", displayName: "alice" }, pubKeyCredParams: [{ type: "public-key", alg: -7 }] } });
+        if (url.endsWith("register/finish")) return jsonRes({ id: "pk-1", recoveryCodes: ["r1"] });
+        return jsonRes({ secret: "JBSWY3DPEHPK3PXP", otpauthUrl: "otpauth://totp/k9w:alice?secret=JBSWY3DPEHPK3PXP" });
+      }),
+    );
+    const root = createNode("root");
+    const dispatch = vi.fn();
+    const dispose = render(() => createComponent(EnrollScreen as any, { dispatch }) as any, root);
+    await flush();
+    findAll(root, "button").find((b) => textOf(b) === "Use a passkey instead")!.props.onClick();
+    await flush();
+    const label = findAll(root, "input").find((i) => i.props.id === "passkey-label")! as any;
+    label.value = "Laptop";
+    await findAll(root, "form").at(-1)!.props.onSubmit({ preventDefault: vi.fn() });
+    await flush();
+    expect(dispatch).toHaveBeenCalledWith({ e: "enrolled", codes: ["r1"] });
+    dispose();
   });
 });
 

@@ -351,4 +351,53 @@ describe("createDiag", () => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
   });
+
+  it("drops an answer that a newer read overtook", async () => {
+    const { createRoot } = await import("solid-js");
+    const { vi } = await import("vitest");
+    const { createDiag } = await import("./diag");
+    vi.useFakeTimers();
+    vi.stubGlobal("document", { visibilityState: "visible", addEventListener: () => {}, removeEventListener: () => {} });
+    const held: { ok: (r: Response) => void; fail: (e: Error) => void }[] = [];
+    vi.stubGlobal("fetch", () => new Promise<Response>((ok, fail) => held.push({ ok, fail })));
+    let store!: ReturnType<typeof createDiag>;
+    const dispose = createRoot((d) => {
+      store = createDiag(() => "");
+      return d;
+    });
+    // a minimal answer whose body reads in a microtask, so advancing the fake clock settles it
+    const answer = (ns: string) => ({ ok: true, status: 200, text: async () => JSON.stringify(report({ namespace: ns })) }) as unknown as Response;
+    // an older answer, good or failed, is dropped once a newer read has answered
+    for (const old of ["answer", "failure"]) {
+      held.length = 0;
+      store.refresh(); // older read
+      store.refresh(); // newer read
+      await vi.advanceTimersByTimeAsync(0);
+      expect(held).toHaveLength(2);
+      held[1]!.ok(answer("new"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(store.report()?.namespace).toBe("new");
+      if (old === "answer") held[0]!.ok(answer("old"));
+      else held[0]!.fail(new TypeError("offline"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(store.report()?.namespace).toBe("new");
+      expect(store.failed()).toBe(false);
+    }
+    dispose();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+});
+
+describe("diag odds and ends", () => {
+  it("an API section that could not be read adds nothing to the line", () => {
+    expect(problemParts(report({ api: { status: "error", severity: "info", findings: [] } }))).toEqual([]);
+  });
+  it("counts every check as passing when the failed count is missing", () => {
+    expect(summaryRows(report({ api: ok({ checks: 4 }) }))[3]!.result).toBe("4/4 checks pass");
+  });
+  it("sevIcon has an icon per severity", async () => {
+    const { sevIcon } = await import("./diag");
+    expect(["ok", "info", "warn", "crit"].map((s) => sevIcon(s as Sev))).toEqual(["●", "·", "▲", "✖"]);
+  });
 });

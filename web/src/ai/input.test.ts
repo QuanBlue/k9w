@@ -188,4 +188,16 @@ describe("aiKey remaining actions and optionKey", () => {
     expect(optionKey(0)).toBe("1");
     expect(optionKey(3)).toBe("4");
   });
+
+  it("a key bound in the assistant's contexts to an action it has no command for is not its", () => {
+    // Every binding today has a command; one added later without one must fall through.
+    const extra = { keys: ["F9"], action: "describe", help: "test only", ctx: "nav", group: "general" } as unknown as (typeof BINDINGS)[number];
+    (BINDINGS as (typeof BINDINGS)[number][]).push(extra);
+    try {
+      expect(aiKey(ev("F9"), idle)).toBeNull();
+    } finally {
+      (BINDINGS as (typeof BINDINGS)[number][]).pop();
+    }
+    expect(BINDINGS.includes(extra)).toBe(false);
+  });
 });

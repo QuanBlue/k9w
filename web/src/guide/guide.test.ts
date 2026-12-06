@@ -524,4 +524,16 @@ describe("Guide", () => {
     g.body.props.onScroll();
     g.dispose();
   });
+
+  it("shows the column glossary of the account administration to an administrator", async () => {
+    const admin: Me = { username: "a", groups: [], features: ON, csrfToken: "", mode: "local", superAdmin: true };
+    const g = mountGuide({ me: admin, from: { title: "Users", ctxs: [] } });
+    await flush();
+    expect(textOf(g.root)).toContain("The account; (*) marks your own.");
+    const cols = all(g.root, (n) => hasClass(n, "gl-col"));
+    expect(cols.length).toBeGreaterThan(0);
+    // each column is a line of the guide: search can find it and jump to it
+    expect(cols.every((c) => typeof c.props["data-u"] === "string" && c.props["data-u"] !== "")).toBe(true);
+    g.dispose();
+  });
 });

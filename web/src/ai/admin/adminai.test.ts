@@ -1110,3 +1110,41 @@ describe("AdminAI", () => {
     m.cleanup();
   });
 });
+
+describe("AdminAI: before the settings load, odd providers, repeated confirms", () => {
+  it("the list keys do nothing while the settings load", async () => {
+    const api = makeApi(sampleView(), { get: vi.fn(() => new Promise<AdminAIView>(() => {})) });
+    const m = mountAdmin({ api });
+    for (const a of ["down", "up", "top", "bottom", "pageDown", "aiaEdit"]) expect(() => m.act(a)).not.toThrow();
+    expect(textOf(m.root)).toContain("Loading the AI settings");
+    m.cleanup();
+  });
+
+  it("a provider of a type this page does not know has nothing to load models with", async () => {
+    const view = sampleView();
+    const odd = { ...view.config.providers[0]!, id: "odd", type: "future-llm" as never };
+    const m = mountAdmin({ api: makeApi(sampleView({ config: { ...view.config, providers: [odd] } })) });
+    await flush();
+    const load = find(m.root, (n) => hasClass(n, "aia-load-models"))!;
+    expect(load.props.title).toBe("Enter the base URL first");
+    expect(load.props.disabled).toBe(true);
+    m.cleanup();
+  });
+
+  it("a confirm given twice acts once", async () => {
+    const m = mountAdmin();
+    await flush();
+    m.act("top");
+    m.act("aiaDelete");
+    const submit = find(m.root, (n) => n.tag === "form")!.props.onSubmit;
+    submit({ preventDefault: vi.fn() });
+    await flush();
+    expect(m.keep.store!.form().providers).toHaveLength(0);
+    m.keep.store!.discard();
+    expect(m.keep.store!.form().providers).toHaveLength(1);
+    submit({ preventDefault: vi.fn() });
+    await flush();
+    expect(m.keep.store!.form().providers).toHaveLength(1);
+    m.cleanup();
+  });
+});

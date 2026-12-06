@@ -3,7 +3,7 @@ import { createSignal } from "solid-js";
 import { createComponent, createElement, createNode, findAll, insert, render, textOf, type Node } from "../test/renderer";
 import { DISCOVERY } from "../test/fixtures";
 import { Registry } from "../resources";
-import { prefillAssistant } from "./prefill";
+import { prefillAssistant, prefillText } from "./prefill";
 import { emptyConv, type ConvState } from "./state";
 import type { Store } from "./store";
 import type { AiInfo, Card, ConversationSummary, ModelInfo, ViewContext } from "./wire";
@@ -37,6 +37,16 @@ vi.mock("./guard", async (importOriginal) => {
   return {
     ...mod,
     shownTracker: (clock?: () => number) => mod.shownTracker(clock ?? (() => Date.now())),
+  };
+});
+
+const apiHook = vi.hoisted(() => ({ list: null as null | (() => Promise<any>), del: null as null | ((id: string) => Promise<any>) }));
+vi.mock("./api", async (importOriginal) => {
+  const mod = await importOriginal<typeof import("./api")>();
+  return {
+    ...mod,
+    listConversations: () => (apiHook.list ? apiHook.list() : mod.listConversations()),
+    deleteConversation: (id: string) => (apiHook.del ? apiHook.del(id) : mod.deleteConversation(id)),
   };
 });
 
@@ -257,6 +267,8 @@ function mountConv(opts: {
   namespaces?: string[];
   ns?: string;
   listObjects?: (gvr: string, ns: string, on: (f: any) => void) => () => void;
+  noNamespaces?: boolean;
+  noNs?: boolean;
 } = {}) {
   const env = setupGlobals();
   const reg = opts.reg === undefined ? new Registry(DISCOVERY) : opts.reg;
@@ -289,8 +301,8 @@ function mountConv(opts: {
         onFocusView: callbacks.onFocusView,
         onFocusChange: callbacks.onFocusChange,
         onKeys: callbacks.onKeys,
-        namespaces: () => opts.namespaces ?? ["default", "shop", "kube-system"],
-        ns: () => opts.ns ?? "shop",
+        namespaces: opts.noNamespaces ? undefined : () => opts.namespaces ?? ["default", "shop", "kube-system"],
+        ns: opts.noNs ? undefined : () => opts.ns ?? "shop",
         listObjects: opts.listObjects,
       }) as any,
     root,
@@ -1235,6 +1247,407 @@ describe("Conversation", () => {
     mFull.key("Enter", { target: side }); // c1 === conv -> focusInput
     mFull.dispose();
 
+    m.dispose();
+  });
+});
+
+describe("Conversation: the object link of a proposal", () => {
+  beforeEach(() => {
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ conversations: [] }), { status: 200 }));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("opens the object of the card clicked, also on a decided card and with another one pending", () => {
+    const old: Card = { ...CARD, id: "old-1", name: "old-cfg" };
+    const cur: Card = { ...CARD, id: "cur-1", name: "new-cfg" };
+    const m = mountConv({
+      state: { conv: "c1", waiting: "proposal", items: [{ kind: "proposal", proposal: old, outcome: "done" }, { kind: "proposal", proposal: cur }] },
+    });
+    const links = findAll(m.root, "button").filter((b) => hasClass(b, "ai-card-target"));
+    expect(links).toHaveLength(2);
+    links[0]!.props.onClick();
+    expect(m.callbacks.open).toHaveBeenLastCalledWith(expect.objectContaining({ name: "old-cfg", ns: "default" }));
+    links[1]!.props.onClick();
+    expect(m.callbacks.open).toHaveBeenLastCalledWith(expect.objectContaining({ name: "new-cfg" }));
+
+    // nothing pending: the decided card still opens its object
+    m.st.setState((s) => ({ ...s, waiting: "" }));
+    m.callbacks.open.mockClear();
+    findAll(m.root, "button").filter((b) => hasClass(b, "ai-card-target"))[0]!.props.onClick();
+    expect(m.callbacks.open).toHaveBeenCalledWith(expect.objectContaining({ name: "old-cfg" }));
+    m.dispose();
+  });
+});
+
+describe("Conversation: less common turns", () => {
+  const flush = async () => {
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+  };
+  const byClass = (root: Node, cls: string) => walk(root).filter((n) => hasClass(n, cls));
+  beforeEach(() => {
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ conversations: [] }), { status: 200 }));
+  });
+  afterEach(() => {
+    apiHook.list = null;
+    apiHook.del = null;
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("without a provider there is no input: the keys that would fill or empty it change only the draft", async () => {
+    prefillAssistant("@po");
+    const m = mountConv({ info: { models: [], readOnly: false, toolCallsPerTurn: 0, userKeys: false } });
+    m.focusInside();
+    await flush();
+    expect(m.textarea()).toBeUndefined();
+    expect(textOf(m.root)).toContain("No AI provider");
+    // the prefill was taken (once) although there is nowhere to show it
+    expect(prefillText()).toBeNull();
+    // Enter in the mention list with the "input" (none) as the target: accepts the kind in the draft
+    expect(m.key("Enter", { target: undefined }).preventDefault).toHaveBeenCalled();
+    // ctrl-c with a draft and the "input" (none) as the target: clears the draft
+    expect(m.key("c", { ctrlKey: true, target: undefined }).preventDefault).toHaveBeenCalled();
+    // alt-1 on the welcome screen fills the draft; alt-6 has no starter in the panel and does nothing
+    expect(m.key("1", { altKey: true, code: "Digit1" }).preventDefault).toHaveBeenCalled();
+    expect(m.key("6", { altKey: true, code: "Digit6" }).preventDefault).not.toHaveBeenCalled();
+    // ctrl-l: a new conversation
+    m.key("l", { ctrlKey: true });
+    expect(m.st.store.newConversation).toHaveBeenCalledTimes(1);
+    // m opens the (empty) model list; Enter picks nothing and closes it
+    m.key("m");
+    m.key("Enter");
+    expect(m.st.store.setModel).not.toHaveBeenCalled();
+    m.dispose();
+  });
+
+  it("without a provider the scroll keys do nothing (there is no transcript to scroll)", () => {
+    const m = mountConv({ info: { models: [], readOnly: false, toolCallsPerTurn: 0, userKeys: false } });
+    m.focusInside();
+    for (const k of ["j", "k", "G", "g", "PageUp"]) expect(() => m.key(k)).not.toThrow();
+    m.dispose();
+  });
+
+  it("before the server answers the focus goes to the panel, and keys other than Esc are left alone", async () => {
+    const m = mountConv({ info: undefined });
+    await flush();
+    expect((m.aiRoot() as any).focus).toHaveBeenCalled();
+    m.focusInside();
+    expect(m.key("j").preventDefault).not.toHaveBeenCalled();
+    expect(m.callbacks.onClose).not.toHaveBeenCalled();
+    // focus moving to another element inside the panel keeps it "inside"
+    m.callbacks.onFocusChange.mockClear();
+    m.focusOut(m.logEl() ?? m.aiRoot());
+    expect(m.callbacks.onFocusChange).not.toHaveBeenCalled();
+    m.dispose();
+  });
+
+  it("without a registry, a context or a namespace: plain questions, plain tool lines and cards without links", async () => {
+    const m = mountConv({
+      reg: null,
+      context: null,
+      state: {
+        conv: "c1",
+        items: [
+          { kind: "user" },
+          { kind: "text" },
+          { kind: "tool", tool: { call: "a", name: "ask_user", target: "a question", state: "ok" } },
+          { kind: "tool", tool: { call: "p", name: "propose_action", target: "a change", state: "ok" } },
+          { kind: "proposal", proposal: CARD, outcome: "rejected" },
+          { kind: "note" },
+          { kind: "notice" },
+          { kind: "sys" },
+          { kind: "summary", text: "done", tone: "ok" },
+        ],
+      },
+    });
+    m.focusInside();
+    const text = textOf(m.root);
+    expect(text).toContain("a question");
+    expect(text).not.toContain("reading a question");
+    expect(text).not.toContain("read a change");
+    expect(byClass(m.root, "ai-card-target").every((n) => n.tag !== "button")).toBe(true);
+    // the closing line is the text before the summary; it has no words
+    m.type("/copy");
+    m.key("Enter", { target: m.textarea() });
+    expect(textOf(m.root)).toContain("there is no answer to copy yet");
+    // a question: nothing to mention, no chip
+    m.type("why @pod/web-1");
+    m.key("Enter", { target: m.textarea() });
+    expect(m.st.store.ask).toHaveBeenCalledWith("why @pod/web-1", undefined, []);
+    m.type("/context");
+    m.key("Enter", { target: m.textarea() });
+    m.patch();
+    expect(textOf(m.root)).toContain("no context: nothing is selected");
+    // a tool line click on its link does not fold it
+    const row = byClass(m.root, "ai-tool-row")[0]!;
+    const before = row.props["aria-expanded"];
+    row.props.onClick({ target: { closest: () => ({}) } });
+    m.patch();
+    expect(byClass(m.root, "ai-tool-row")[0]!.props["aria-expanded"]).toBe(before);
+    m.dispose();
+  });
+
+  it("a question waiting without its card says only to type; less motion keeps the spinner still", () => {
+    const m = mountConv({ state: { conv: "c1", waiting: "question", items: [{ kind: "user", text: "hi" }] } });
+    expect((m.textarea() as any).props.placeholder).toBe("type your answer");
+    m.env.reduced = true;
+    m.st.setState((s) => ({ ...s, waiting: "", running: true, turn: { t0: Date.now() } as any }));
+    m.patch();
+    const spin = byClass(m.root, "ai-spin")[0]!;
+    const first = textOf(spin);
+    expect(byClass(m.root, "ai-live")).toHaveLength(1);
+    expect(textOf(byClass(m.root, "ai-spin")[0]!)).toBe(first);
+    m.dispose();
+  });
+
+  it("/context on a cluster-wide view, dropped, dropped again and asked about", async () => {
+    const m = mountConv({ context: { gvr: "", namespace: "", name: "", view: "overview" } as ViewContext });
+    m.focusInside();
+    const run = (c: string) => {
+      m.type(c);
+      m.key("Enter", { target: m.textarea() });
+      m.patch();
+    };
+    run("/context");
+    expect(textOf(m.root)).toContain("context: cluster · overview");
+    run("/context off");
+    run("/context off");
+    expect(textOf(m.root)).toContain("context dropped");
+    run("/context");
+    expect(textOf(m.root)).toContain("context is off: /context on restores it");
+    m.dispose();
+  });
+
+  it("mentions with no namespace anywhere, cluster-wide kinds, and object lists that are large or odd", () => {
+    let feed: ((f: any) => void) | undefined;
+    const listObjects = vi.fn((_g: string, _n: string, cb: (f: any) => void) => ((feed = cb), () => {}));
+    const m = mountConv({ noNamespaces: true, noNs: true, listObjects });
+    m.focusInside();
+    m.type("/ns ");
+    expect(walk(m.root).some((n) => hasClass(n, "ai-slash-list"))).toBe(true);
+    m.type("@node/");
+    expect(listObjects).toHaveBeenLastCalledWith("v1/nodes", "", expect.any(Function));
+    expect(textOf(m.root)).toContain("Node");
+    expect(textOf(byClass(m.root, "mt-name")[0]!)).toBe("Nodes");
+    m.type("@pod/");
+    expect(listObjects).toHaveBeenLastCalledWith("v1/pods", "", expect.any(Function));
+    expect(textOf(byClass(m.root, "mt-name")[0]!)).toBe("Pods in all namespaces");
+    const rows = Array.from({ length: 5001 }, (_, i) => ({ uid: `u${i}`, ns: "a", name: `p${String(i).padStart(5, "0")}` }));
+    feed!({ t: "rows", rows, more: false });
+    feed!({ t: "diff", add: [{ uid: "x", ns: "a", name: "late" }] });
+    feed!({ t: "diff" });
+    feed!({ t: "cols", cols: [] });
+    m.patch();
+    expect(textOf(m.root)).not.toContain("late");
+    m.dispose();
+  });
+
+  it("picking a sixth mention from the list says the limit", () => {
+    let feed: ((f: any) => void) | undefined;
+    const listObjects = vi.fn((_g: string, _n: string, cb: (f: any) => void) => ((feed = cb), () => {}));
+    const m = mountConv({ listObjects });
+    m.focusInside();
+    m.type("@pod/a @pod/b @pod/c @pod/d @pod/e @pod/");
+    feed!({ t: "rows", rows: [{ uid: "1", ns: "shop", name: "web-1" }], more: false });
+    m.patch();
+    const ta = m.textarea()!;
+    m.key("Enter", { target: ta });
+    expect(textOf(m.root)).toContain("5 mentions at most per question");
+    expect((ta as any).props.value).toBe("@pod/a @pod/b @pod/c @pod/d @pod/e @pod/");
+    m.dispose();
+  });
+
+  it("keys in an open list that it does not take, in the name field, and q with nothing selected", () => {
+    const named: Card = { ...CARD, id: "named-1", typeName: true };
+    const m = mountConv();
+    m.focusInside();
+    const ta = m.textarea()!;
+    m.type("/");
+    expect(m.key("x", { ctrlKey: true, target: ta }).preventDefault).not.toHaveBeenCalled();
+    expect(m.key("a", { target: ta }).preventDefault).not.toHaveBeenCalled();
+    m.type("");
+    m.key("q");
+    expect(byClass(m.root, "ai-quote")).toHaveLength(0);
+    m.st.setState((s) => ({ ...s, conv: "c1", waiting: "proposal", items: [{ kind: "proposal", proposal: named }] }));
+    m.patch();
+    const name = byClass(m.root, "ai-name")[0]!;
+    expect(name).toBeDefined();
+    expect(m.key("x", { target: name }).preventDefault).not.toHaveBeenCalled();
+    m.dispose();
+  });
+
+  it("Shift-Tab stays on the only usable model", () => {
+    const m = mountConv({ info: { ...INFO, models: [MODELS[0]!, MODELS[2]!] } });
+    m.focusInside();
+    m.key("Tab", { shiftKey: true });
+    expect(m.st.store.setModel).not.toHaveBeenCalled();
+    m.dispose();
+  });
+
+  it("a card seen long ago is armed at once; an expired one says so; a held y on a new card is quiet", async () => {
+    vi.useFakeTimers();
+    const old: Card = { ...CARD, id: "seen-long-ago", expires: new Date(Date.now() - 1000).toISOString() };
+    const m = mountConv();
+    m.focusInside();
+    m.type("draft stays");
+    (m.aiRoot() as any).focus.mockClear();
+    m.st.setState((s) => ({ ...s, conv: "c1", waiting: "proposal", items: [{ kind: "proposal", proposal: old }] }));
+    await vi.advanceTimersByTimeAsync(0);
+    // the draft is kept: the focus stays where it is
+    expect((m.aiRoot() as any).focus).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(10_000);
+    m.st.setState((s) => ({ ...s, waiting: "", items: [] }));
+    m.st.setState((s) => ({ ...s, waiting: "proposal", items: [{ kind: "proposal", proposal: old }] }));
+    m.patch();
+    m.key("y");
+    expect(textOf(m.root)).toContain("this proposal has expired");
+    expect(m.st.store.confirm).not.toHaveBeenCalled();
+
+    const fresh: Card = { ...CARD, id: "brand-new-card" };
+    m.st.setState((s) => ({ ...s, items: [{ kind: "proposal", proposal: fresh }] }));
+    m.patch();
+    m.key("y", { repeat: true });
+    expect(textOf(m.root)).not.toContain("just appeared");
+    expect(m.st.store.confirm).not.toHaveBeenCalled();
+    m.dispose();
+  });
+
+  it("history and side lists: missing lists, the current one, deletes, failures that are not errors, untitled rows", async () => {
+    const t = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
+    const convs: ConversationSummary[] = [
+      { id: "c1", title: "", updated: t(1), model: "openai/gpt-4" },
+      { id: "c2", title: "Other", updated: t(2), model: "openai/gpt-4" },
+    ];
+    // the welcome screen: no list in the answer, then an open that fails with a bare value
+    apiHook.list = async () => ({});
+    const w = mountConv();
+    await flush();
+    apiHook.list = async () => ({ conversations: convs });
+    w.dispose();
+    const m = mountConv();
+    m.focusInside();
+    await vi.waitFor(() => expect(byClass(m.root, "ai-rec").length).toBe(2));
+    expect(textOf(m.root)).toContain("(untitled)");
+    (m.st.store.open as any).mockRejectedValueOnce("gone");
+    byClass(m.root, "ai-rec")[0]!.props.onClick();
+    await flush();
+    m.patch();
+    expect(textOf(m.root)).toContain("cannot open that conversation: gone");
+
+    const run = async (c: string) => {
+      m.type(c);
+      m.key("Enter", { target: m.textarea() });
+      await flush();
+      m.patch();
+    };
+    m.st.setState((s) => ({ ...s, conv: "c1" }));
+    await run("/history");
+    expect(textOf(m.root)).toContain("* (untitled)");
+    // Enter on the current one: nothing to open
+    m.key("Enter");
+    await flush();
+    expect(m.st.store.open).toHaveBeenCalledTimes(1);
+    await run("/history");
+    m.key("j");
+    (m.st.store.open as any).mockRejectedValueOnce("gone again");
+    m.key("Enter");
+    await flush();
+    m.patch();
+    expect(textOf(m.root)).toContain("cannot open that conversation: gone again");
+    await run("/history");
+    m.key("j");
+    apiHook.del = async () => ({});
+    m.key("d");
+    await flush();
+    m.patch();
+    expect(m.st.store.newConversation).not.toHaveBeenCalled();
+    expect(byClass(m.root, "ai-hist-item").map((n) => textOf(n))).toEqual([expect.stringContaining("(untitled)")]);
+    apiHook.del = async () => Promise.reject("locked");
+    m.key("d");
+    await flush();
+    m.patch();
+    expect(textOf(m.root)).toContain("cannot delete it: locked");
+    m.key("Escape");
+    apiHook.list = async () => ({});
+    await run("/history");
+    expect(textOf(m.root)).toContain("no conversations");
+    m.key("Escape");
+    apiHook.list = async () => Promise.reject("offline");
+    await run("/history");
+    expect(textOf(m.root)).toContain("cannot read the conversations: offline");
+    m.key("Escape");
+    // the model name and its list ignore the mouse press
+    const pd = vi.fn();
+    byClass(m.root, "ai-model")[0]!.props.onMouseDown({ preventDefault: pd });
+    expect(pd).toHaveBeenCalled();
+    m.dispose();
+  });
+
+  it("the full-screen list: no list in the answer, the current row, untitled filtering, Enter on no match, other keys", async () => {
+    apiHook.list = async () => ({});
+    const f0 = mountConv({ mode: "full" });
+    await flush();
+    f0.patch();
+    expect(textOf(f0.root)).toContain("Conversations (0)");
+    f0.focusInside();
+    f0.key("Tab");
+    await flush();
+    f0.dispose();
+
+    apiHook.list = async () => ({
+      conversations: [
+        { id: "c1", title: "", updated: new Date().toISOString(), model: "openai/gpt-4" },
+        { id: "c2", title: "alpha", updated: new Date(Date.now() - 1000).toISOString(), model: "openai/gpt-4" },
+      ],
+    });
+    const m = mountConv({ mode: "full", state: { conv: "c1" } });
+    m.focusInside();
+    await vi.waitFor(() => {
+      m.patch();
+      expect(textOf(m.root)).toContain("Conversations (2)");
+    });
+    expect(textOf(byClass(m.root, "ai-side")[0]!)).toContain("(untitled)");
+    // Tab from the input: the list, on the current conversation
+    m.key("Tab");
+    await flush();
+    m.patch();
+    const side = byClass(m.root, "ai-side")[0]!;
+    side.props["on:focusin"]?.();
+    m.patch();
+    expect(byClass(m.root, "ai-side-row").findIndex((n) => hasClass(n, "sel") || n.props.classList?.sel)).toBe(1);
+    const pd = vi.fn();
+    byClass(m.root, "ai-side-new")[0]!.props.onMouseDown({ preventDefault: pd });
+    expect(pd).toHaveBeenCalled();
+    byClass(m.root, "ai-side-row")[1]!.props.onMouseDown({ preventDefault: pd });
+    expect(pd).toHaveBeenCalledTimes(2);
+    // a key the list does not use
+    expect(m.key("x", { target: side }).preventDefault).not.toHaveBeenCalled();
+    // filter: the untitled row has no letters to match
+    m.key("/", { target: side });
+    await flush();
+    m.patch();
+    const filter = byClass(m.root, "ai-side-filter")[0]!;
+    filter.props.onInput({ currentTarget: { value: "a" } });
+    m.patch();
+    expect(byClass(m.root, "ai-side-row")).toHaveLength(2);
+    filter.props.onInput({ currentTarget: { value: "zzz" } });
+    m.patch();
+    expect(textOf(m.root)).toContain("no match");
+    m.key("Enter", { target: byClass(m.root, "ai-side-filter")[0]! });
+    m.patch();
+    expect(byClass(m.root, "ai-side-row").findIndex((n) => n.props.classList?.sel)).toBe(0);
+    m.dispose();
+  });
+
+  it("the quote button reads the transcript when the selection changes", () => {
+    const m = mountConv({ state: { conv: "c1", items: [{ kind: "text", text: "some answer" }] } });
+    const before = byClass(m.root, "ai-cite-btn").length;
+    m.env.docListeners.get("selectionchange")?.forEach((fn) => fn({}));
+    m.patch();
+    expect(byClass(m.root, "ai-cite-btn")).toHaveLength(before);
     m.dispose();
   });
 });

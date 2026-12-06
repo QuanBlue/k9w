@@ -190,6 +190,8 @@ describe("rows only a k9w:super-admin may change", () => {
     expect(groupReachSummary([{ id: "c4", access: [{ subject: "group", name: "ops", role: "viewer", namespaces: [], none: true }] } as any], "ops")).toBe("no cluster");
     expect(reachOf([{ subject: "user", name: "amy", role: "unknown" as any, namespaces: ["dev"] }], "amy", [])?.ns).toEqual({});
     expect(reachText({ role: "viewer", all: false, ns: { a: "unknown" as any, b: "viewer" } })).toContain("viewer in b");
+    // a role it does not rank sorts last, on either side of the comparison
+    expect(reachText({ role: "viewer", all: false, ns: { b: "viewer", a: "unknown" as any, c: "editor" } })).toBe("editor in c; viewer in b; unknown in a");
     expect(nsCeiling({ ...ceil, wide: "unknown" as any }, "other")).toBe(0);
     expect(ceilingProblem({ ...ceil, wide: "unknown" as any }, "unknown" as any, [])).toContain("no right");
     expect(ceilingProblem(ceil, "unknown" as any, ["dev"])).toContain("in dev");

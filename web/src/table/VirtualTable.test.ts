@@ -194,6 +194,18 @@ describe("VirtualTable", () => {
     rowByKey("u2").props.onDblClick();
     expect(onActivate).toHaveBeenCalledWith("u2");
 
+    // Ctrl and Cmd presses keep the browser from selecting text too; Cmd+click toggles a mark like Ctrl
+    const prevent2 = vi.fn();
+    rowByKey("u1").props.onMouseDown({ shiftKey: false, ctrlKey: true, metaKey: false, preventDefault: prevent2 });
+    rowByKey("u1").props.onMouseDown({ shiftKey: false, ctrlKey: false, metaKey: true, preventDefault: prevent2 });
+    rowByKey("u1").props.onMouseDown({ shiftKey: false, ctrlKey: false, metaKey: false, preventDefault: prevent2 });
+    expect(prevent2).toHaveBeenCalledTimes(2);
+    rowByKey("u1").props.onClick({ shiftKey: false, ctrlKey: false, metaKey: true });
+    expect(m.isMarked("u1")).toBe(false);
+    rowByKey("u1").props.onClick({ shiftKey: false, ctrlKey: false, metaKey: false });
+    expect(m.isMarked("u1")).toBe(false);
+    expect(m.selectedKey()).toBe("u1");
+
     // Fuzzy filter marks matching characters in NAME
     m.setFilter("-f al");
     expect(findAll(root, "mark").length).toBeGreaterThan(0);
@@ -211,6 +223,11 @@ describe("VirtualTable", () => {
     const p2 = vi.fn();
     wheel({ shiftKey: false, ctrlKey: false, metaKey: false, deltaY: 100, deltaMode: 0, timeStamp: 20, preventDefault: p2 });
     expect(p2).toHaveBeenCalledTimes(1);
+    expect(m.selectedIndex()).toBe(1);
+    // a small trackpad step is taken from the page but moves nothing until it adds up to a row
+    const p3 = vi.fn();
+    wheel({ shiftKey: false, ctrlKey: false, metaKey: false, deltaY: -10, deltaMode: 0, timeStamp: 30, preventDefault: p3 });
+    expect(p3).toHaveBeenCalledTimes(1);
     expect(m.selectedIndex()).toBe(1);
 
     // Highlight class via diff update
@@ -271,6 +288,23 @@ describe("VirtualTable", () => {
     const cell = allNodes(row, (n) => n.props.role === "gridcell")[0]!;
     expect(cell.props.title).toBe("very-long-account-name");
 
+    dispose();
+  });
+
+  it("says No resources when the list is empty and no text was given", () => {
+    const root = createNode("root");
+    const dispose = createRoot((d) => {
+      const m = createTableModel();
+      m.apply({ id: "1", t: "cols", cols: [{ name: "NAME", priority: 0 }] });
+      m.apply({ id: "1", t: "rows", rows: [] });
+      const rDispose = render(() => createComponent(VirtualTable as any, { model: m, id: "x", label: "X" }) as any, root);
+      return () => {
+        rDispose();
+        m.dispose();
+        d();
+      };
+    });
+    expect(textOf(root)).toContain("No resources");
     dispose();
   });
 });

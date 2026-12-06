@@ -64,6 +64,89 @@ describe("API client and replaced sessions", () => {
     expect(lost).toEqual([]);
   });
 
+  it("a write refused during a step-up waits for it, then repeats with the new token", async () => {
+    const s = fakeServer();
+    await getMe();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let writeSent!: () => void;
+    const sent = new Promise<void>((r) => (writeSent = r));
+    const inner = globalThis.fetch;
+    vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
+      if (path === "/api/object/x" && s.calls.every((c) => c.path !== "/api/object/x")) {
+        // the first try left with the old token; the step-up rotates the session before it is answered
+        await inner(path, init);
+        writeSent();
+        await gate;
+        return new Response(JSON.stringify({ error: { code: "csrf_failed" } }), { status: 403 });
+      }
+      if (path === "/api/auth/stepup") {
+        await sent;
+        const res = await inner(path, init);
+        release();
+        return res;
+      }
+      return inner(path, init);
+    });
+    const write = deleteObject("x");
+    const stepping = stepUp("123456");
+    await Promise.all([write, stepping]);
+    const writes = s.calls.filter((c) => c.path === "/api/object/x");
+    expect(writes).toHaveLength(2);
+    expect(writes[1]!.token).toBe(s.token);
+    expect(lost).toEqual([]);
+  });
+
+  it("a step-up refused for its CSRF token refreshes the token and repeats itself", async () => {
+    const s = fakeServer();
+    await getMe();
+    s.rotate(); // another tab replaced the session: the step-up leaves with a stale token
+    await stepUp("123456");
+    const ups = s.calls.filter((c) => c.path === "/api/auth/stepup");
+    expect(ups.map((c) => c.token)).toEqual(["t1", "t1+"]);
+    expect(s.token).toBe("t1++");
+  });
+
+  it("repeats a refused write after a refresh whose answer has no CSRF token", async () => {
+    const calls: { path: string; token?: string }[] = [];
+    let first = true;
+    vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
+      calls.push({ path, token: (init.headers as Record<string, string>)["X-CSRF-Token"] });
+      if (path === "/api/me") {
+        const body = calls.length === 1 ? { username: "alice", csrfToken: "t1" } : { username: "alice" };
+        return new Response(JSON.stringify(body), { status: 200 });
+      }
+      if (first) {
+        first = false;
+        return new Response(JSON.stringify({ error: { code: "csrf_failed" } }), { status: 403 });
+      }
+      return new Response("", { status: 200 }); // an empty body reads as {}
+    });
+    await getMe();
+    await expect(deleteObject("x")).resolves.toEqual({});
+    expect(calls).toEqual([
+      { path: "/api/me", token: undefined },
+      { path: "/api/object/x", token: "t1" },
+      { path: "/api/me", token: undefined },
+      { path: "/api/object/x", token: undefined },
+    ]);
+  });
+
+  it("sends the delete propagation, the new user's access, and reads a missing resource list as empty", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    vi.stubGlobal("fetch", async (_path: string, init: RequestInit) => {
+      bodies.push(init.body ? JSON.parse(init.body as string) : undefined);
+      return new Response("{}", { status: 200 });
+    });
+    const api = await import("./api");
+    await deleteObject("x", false, undefined, "Orphan");
+    await deleteObject("x", false, undefined, "Background");
+    const access = { cluster: "prod", role: "viewer" as const, namespaces: ["dev"] };
+    await api.createUser("bob", [], access);
+    expect(bodies).toEqual([{ propagationPolicy: "Orphan" }, {}, { username: "bob", groups: [], access }]);
+    expect(await api.getResources()).toEqual([]);
+  });
+
   it("does not repeat a request as another account", async () => {
     const s = fakeServer();
     await getMe();

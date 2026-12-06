@@ -333,3 +333,37 @@ func TestNodePods(t *testing.T) {
 		t.Fatalf("calls=%d counts %v", calls, got)
 	}
 }
+
+// A list is read item by item: other keys before or after "items" are
+// skipped, a null or empty list is no items, and a broken one is an error.
+func TestDecodeItems(t *testing.T) {
+	for _, tt := range []struct {
+		body string
+		want []string
+		bad  bool
+	}{
+		{body: `{"kind":"PodMetricsList","metadata":{"resourceVersion":"1","x":[1,{"a":2}]},"items":[{"n":"a"},{"n":"b"}],"after":true}`, want: []string{"a", "b"}},
+		{body: `{"items":[{"n":"a"}],"metadata":{}}`, want: []string{"a"}},
+		{body: `{"kind":"List","items":null}`},
+		{body: `{"items":[]}`},
+		{body: `{}`},
+		{body: `{"items":{"n":"a"}}`, bad: true},
+		{body: `[{"n":"a"}]`, bad: true},
+		{body: `{"items":[{"n":"a"},`, bad: true},
+	} {
+		var got []string
+		err := decodeItems(json.NewDecoder(strings.NewReader(tt.body)), func(dec *json.Decoder) error {
+			var it struct {
+				N string `json:"n"`
+			}
+			if err := dec.Decode(&it); err != nil {
+				return err
+			}
+			got = append(got, it.N)
+			return nil
+		})
+		if (err != nil) != tt.bad || (!tt.bad && strings.Join(got, ",") != strings.Join(tt.want, ",")) {
+			t.Errorf("%s: got %v, %v", tt.body, got, err)
+		}
+	}
+}

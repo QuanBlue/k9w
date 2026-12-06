@@ -340,8 +340,15 @@ func (u usageQ) usage() Usage { return Usage{CPU: u.CPU.MilliValue(), Mem: u.Mem
 // PodMetrics returns current pod usage from metrics.k8s.io, summed over
 // containers and keyed by "namespace/name".
 func (c *Client) PodMetrics(ctx context.Context, ns string, sel Selectors) (map[string]Usage, error) {
-	var list struct {
-		Items []struct {
+	q := url.Values{}
+	metricsSelectors(sel).apply(q)
+	p := []string{"apis", "metrics.k8s.io", "v1beta1"}
+	if ns != "" {
+		p = append(p, "namespaces", ns)
+	}
+	out := map[string]Usage{}
+	err := getItems(ctx, c, append(p, "pods"), q, "application/json", func(dec *json.Decoder) error {
+		var it struct {
 			Metadata struct {
 				Name      string `json:"name"`
 				Namespace string `json:"namespace"`
@@ -349,19 +356,10 @@ func (c *Client) PodMetrics(ctx context.Context, ns string, sel Selectors) (map[
 			Containers []struct {
 				Usage usageQ `json:"usage"`
 			} `json:"containers"`
-		} `json:"items"`
-	}
-	q := url.Values{}
-	metricsSelectors(sel).apply(q)
-	p := []string{"apis", "metrics.k8s.io", "v1beta1"}
-	if ns != "" {
-		p = append(p, "namespaces", ns)
-	}
-	if err := getJSON(ctx, c, append(p, "pods"), q, "application/json", &list); err != nil {
-		return nil, err
-	}
-	out := make(map[string]Usage, len(list.Items))
-	for _, it := range list.Items {
+		}
+		if err := dec.Decode(&it); err != nil {
+			return err
+		}
 		// Sum the quantities, then round once, as kubectl top does.
 		var sum usageQ
 		for _, ct := range it.Containers {
@@ -369,28 +367,34 @@ func (c *Client) PodMetrics(ctx context.Context, ns string, sel Selectors) (map[
 			sum.Memory.Add(ct.Usage.Memory)
 		}
 		out[it.Metadata.Namespace+"/"+it.Metadata.Name] = sum.usage()
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return out, nil
 }
 
 // NodeMetrics returns current node usage from metrics.k8s.io by node name.
 func (c *Client) NodeMetrics(ctx context.Context, sel Selectors) (map[string]Usage, error) {
-	var list struct {
-		Items []struct {
+	q := url.Values{}
+	metricsSelectors(sel).apply(q)
+	out := map[string]Usage{}
+	err := getItems(ctx, c, []string{"apis", "metrics.k8s.io", "v1beta1", "nodes"}, q, "application/json", func(dec *json.Decoder) error {
+		var it struct {
 			Metadata struct {
 				Name string `json:"name"`
 			} `json:"metadata"`
 			Usage usageQ `json:"usage"`
-		} `json:"items"`
-	}
-	q := url.Values{}
-	metricsSelectors(sel).apply(q)
-	if err := getJSON(ctx, c, []string{"apis", "metrics.k8s.io", "v1beta1", "nodes"}, q, "application/json", &list); err != nil {
-		return nil, err
-	}
-	out := make(map[string]Usage, len(list.Items))
-	for _, it := range list.Items {
+		}
+		if err := dec.Decode(&it); err != nil {
+			return err
+		}
 		out[it.Metadata.Name] = it.Usage.usage()
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return out, nil
 }

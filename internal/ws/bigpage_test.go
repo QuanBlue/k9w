@@ -115,3 +115,59 @@ func TestPageLargerThanSendQueueKeepsConnection(t *testing.T) {
 	write(t, c, `{"op":"sub","id":"b","gvr":"v1/pods","ns":"default"}`)
 	rows("b")
 }
+
+// A snapshot encodes, frame by frame, what rowsBodies encodes at once, then
+// its tail.
+func TestSnapshotFramesMatchRowsBodies(t *testing.T) {
+	entries := func(n, cell int) []entry {
+		var out []entry
+		for i := range n {
+			out = append(out, mustEntry(t, fmt.Sprint("u", i), fmt.Sprint("n", i), strings.Repeat("x", cell)))
+		}
+		return out
+	}
+	stale := staleBody(http.StatusBadGateway, "down")
+	for _, rows := range [][]entry{nil, entries(3, 10), entries(2*kube.PageSize+7, 10), entries(5, maxDiffBytes/3)} {
+		for _, more := range []bool{false, true} {
+			for _, tail := range [][]byte{nil, stale} {
+				raw := make([][]byte, len(rows))
+				for i := range rows {
+					raw[i] = rows[i].row
+				}
+				sn := newSnapshot(raw, more, tail)
+				want := rowsBodies(rows, more)
+				if tail != nil {
+					want = append(want, tail)
+				}
+				if sn.frames() != len(want) {
+					t.Fatalf("%d rows, more %v: %d frames, want %d", len(rows), more, sn.frames(), len(want))
+				}
+				for i := range want {
+					if got := sn.frame(i); string(got) != string(want[i]) {
+						t.Fatalf("%d rows, more %v: frame %d differs", len(rows), more, i)
+					}
+				}
+			}
+		}
+	}
+}
+
+// A tick of many events (a metrics poll) does not leave a map of that size
+// behind; a small one is cleared and reused.
+func TestResetPending(t *testing.T) {
+	w := &watch{pending: map[string]pend{}}
+	for i := range pendingKeep + 1 {
+		w.pending[fmt.Sprint(i)] = pend{}
+	}
+	big := w.pending
+	w.resetPendingLocked()
+	if len(w.pending) != 0 || len(big) != pendingKeep+1 {
+		t.Fatalf("big tick: pending %d, old map %d", len(w.pending), len(big))
+	}
+	w.pending["a"] = pend{}
+	small := w.pending
+	w.resetPendingLocked()
+	if len(w.pending) != 0 || len(small) != 0 {
+		t.Fatalf("small tick: the map is not cleared in place")
+	}
+}

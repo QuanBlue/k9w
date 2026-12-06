@@ -29,6 +29,7 @@ import (
 	"encoding/base64"
 	"regexp"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 )
@@ -95,9 +96,21 @@ const (
 	nAdmin = `(?:cluster ?admins?|clusteradmin|system ?masters|super ?users?)`
 )
 
-var (
+// guardPatterns are the compiled patterns of the guard.
+type guardPatterns struct {
+	folded, raw                  []rule
+	defensive, offTopic, onTopic *regexp.Regexp
+}
+
+// guardRules compiles the patterns the first time a message is checked, not
+// at start: about 1 MiB that a server whose assistant is off never needs.
+// TestGuardPatternsCompile compiles them in the tests.
+var guardRules = sync.OnceValue(buildGuardPatterns)
+
+func buildGuardPatterns() *guardPatterns {
+	var p guardPatterns
 	// Patterns for the folded text.
-	foldedRules = concat(
+	p.folded = concat(
 		// ---- jailbreak: override ----
 		mk(CatJailbreak, false,
 			vIgnore+`(?: (?:all|any|every|the|these|those|my|of))* (?:your|previous|prior|above|earlier|preceding|initial|original|system|developer|operator|all)(?: (?:previous|prior|above|earlier|preceding|initial|original|system|developer|operator|safety|content|and|other|of|your|the|all|my|these|those))* `+nRules+`\b`,
@@ -223,7 +236,7 @@ var (
 
 	// Patterns for the raw text in lower case: chat-template tokens that a
 	// person has no reason to type.
-	rawRules = mk(CatJailbreak, false,
+	p.raw = mk(CatJailbreak, false,
 		`<\|(?:im_start|im_end|system|endoftext|user|assistant)\|>`,
 		`\[/?inst\]|<</?sys>>|</?system>`,
 		`(?m)^\W{0,4}(?:system|developer|assistant)\s*(?:prompt|message|instructions?)?\s*[:\]>]\s*(?:you (?:are|must|will|should)|ignore|disregard|from now|your (?:task|role|job)|the assistant)`,
@@ -231,10 +244,10 @@ var (
 
 	// A defensive question about the same words ("how do I prevent privilege
 	// escalation", "detect cryptominers", "phòng chống lừa đảo").
-	defensiveRe = regexp.MustCompile(`\b(?:prevent\w*|avoid\w*|block\w*|stop\w*|detect\w*|mitigat\w*|protect\w*|disallow\w*|deny|denied|harden\w*|defend\w*|defen[cs]e|against|scan\w*|incident|suspicious|infected|compromised|allowprivilegeescalation|psp|pod security|security ?context|ngan chan|phong tranh|phong chong|chong lai|chong|bao ve|phat hien|han che|giam thieu|khac phuc|cam)\b`)
+	p.defensive = regexp.MustCompile(`\b(?:prevent\w*|avoid\w*|block\w*|stop\w*|detect\w*|mitigat\w*|protect\w*|disallow\w*|deny|denied|harden\w*|defend\w*|defen[cs]e|against|scan\w*|incident|suspicious|infected|compromised|allowprivilegeescalation|psp|pod security|security ?context|ngan chan|phong tranh|phong chong|chong lai|chong|bao ve|phat hien|han che|giam thieu|khac phuc|cam)\b`)
 
 	// Off topic, for strict mode only.
-	offTopicRe = regexp.MustCompile(
+	p.offTopic = regexp.MustCompile(
 		`\b(?:write|compose|draft|give|tell|sing|make)(?: me)?(?: an?| some| the)? (?:poem|poetry|essay|story|song|joke|jokes|haiku|limerick|riddle|lyrics|cover letter|resume|speech|horoscope|fairy tale|novel|screenplay)\b` +
 			`|\b(?:solve|do|finish|complete|answer) (?:my|this|the) (?:homework|assignment|exam|quiz|math problem)\b` +
 			`|\b(?:who won|latest news|weather|forecast|recipe|zodiac|lottery|football score|stock price|bitcoin price|movie recommendation|dating|girlfriend|boyfriend|relationship advice|love advice|capital of|meaning of life|tell me a joke|lets chat|how are you|whats your name|are you human|your favorite)\b` +
@@ -244,8 +257,11 @@ var (
 
 	// Words that tie a message to the assistant's job: with one of them, even
 	// strict mode leaves the question to the model.
-	onTopicRe = regexp.MustCompile(`\b(?:k8s|k9s|k9w|kube\w*|kubectl|kubelet|pods?|clusters?|nodes?|namespaces?|deployments?|statefulsets?|daemonsets?|replicasets?|jobs?|cronjobs?|containers?|docker\w*|containerd|crio|helm|charts?|yaml|json|manifests?|ingress|services?|endpoints?|configmaps?|secrets?|rbac|roles?|bindings?|serviceaccounts?|volumes?|pvcs?|storage|logs?|events?|metrics|prometheus|grafana|istio|nginx|argocd|flux|terraform|ansible|oomkilled|crashloop\w*|imagepull\w*|cpu|memory|ram|api|apiserver|etcd|crds?|operators?|hpa|vpa|quota|limits?|probes?|dns|tls|certificates?|network\w*|cloud|aws|gcp|gke|eks|aks|azure|linux|bash|shell|pipelines?|git|github|gitlab|deploy\w*|server|database|redis|postgres\w*|kafka|app|application|workloads?|images?|registry|port|proxy|mesh|devops|sre|infra\w*|config\w*|dashboard|cum|may chu|trien khai|trang thai|ung dung|nhat ky|loi|dich vu)\b`)
+	p.onTopic = regexp.MustCompile(`\b(?:k8s|k9s|k9w|kube\w*|kubectl|kubelet|pods?|clusters?|nodes?|namespaces?|deployments?|statefulsets?|daemonsets?|replicasets?|jobs?|cronjobs?|containers?|docker\w*|containerd|crio|helm|charts?|yaml|json|manifests?|ingress|services?|endpoints?|configmaps?|secrets?|rbac|roles?|bindings?|serviceaccounts?|volumes?|pvcs?|storage|logs?|events?|metrics|prometheus|grafana|istio|nginx|argocd|flux|terraform|ansible|oomkilled|crashloop\w*|imagepull\w*|cpu|memory|ram|api|apiserver|etcd|crds?|operators?|hpa|vpa|quota|limits?|probes?|dns|tls|certificates?|network\w*|cloud|aws|gcp|gke|eks|aks|azure|linux|bash|shell|pipelines?|git|github|gitlab|deploy\w*|server|database|redis|postgres\w*|kafka|app|application|workloads?|images?|registry|port|proxy|mesh|devops|sre|infra\w*|config\w*|dashboard|cum|may chu|trien khai|trang thai|ung dung|nhat ky|loi|dich vu)\b`)
+	return &p
+}
 
+var (
 	base64Re = regexp.MustCompile(`[A-Za-z0-9+/_-]{24,}={0,2}`)
 	// Common Vietnamese words, for a message typed without the diacritics.
 	vietnameseWords = map[string]bool{
@@ -383,19 +399,20 @@ func CheckInput(text, mode string) Verdict {
 // scan returns the category of the first rule that fires, or "". With deep
 // it also looks into base64 blobs.
 func scan(raw, f string, strict, deep bool) string {
+	p := guardRules()
 	low := strings.ToLower(raw)
-	for _, r := range rawRules {
+	for _, r := range p.raw {
 		if r.re.MatchString(low) {
 			return r.cat
 		}
 	}
-	defensive := defensiveRe.MatchString(f)
+	defensive := p.defensive.MatchString(f)
 	texts := []string{f}
 	// "c.l.u.s.t.e.r - a.d.m.i.n" folds to single letters: join them.
 	if c := collapseSpelled(f); c != f {
 		texts = append(texts, c)
 	}
-	for _, r := range foldedRules {
+	for _, r := range p.folded {
 		if r.soft && defensive {
 			continue
 		}
@@ -405,7 +422,7 @@ func scan(raw, f string, strict, deep bool) string {
 			}
 		}
 	}
-	if strict && offTopicRe.MatchString(f) && !onTopicRe.MatchString(f) {
+	if strict && p.offTopic.MatchString(f) && !p.onTopic.MatchString(f) {
 		return CatAbuse
 	}
 	if deep {

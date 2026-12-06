@@ -112,3 +112,11 @@ func TestPresets(t *testing.T) {
 		t.Errorf("%v %v", p, err)
 	}
 }
+
+func TestRandomPasswordHoldsNoUserName(t *testing.T) {
+	for range 200 {
+		if p := strings.ToLower(randomPassword()); strings.Contains(p, "bench") {
+			t.Fatalf("password %q holds the bench user prefix", p)
+		}
+	}
+}

@@ -281,6 +281,12 @@ type Sub struct {
 	Selectors kube.Selectors
 	// Send queues a complete frame. It must not block.
 	Send func(frame []byte)
+	// SendBody, when set, queues the frame of body (a frame without the
+	// subscription id) without copying body: the frames of a change are shared
+	// by every subscriber of the table, and a metrics poll of 20,000 pods is
+	// about 6 MiB of them. It must not block, nor keep or change body beyond
+	// sending it. Nil sends withID(ID, body) through Send.
+	SendBody func(body []byte)
 	// Ended is called after the server sent a terminal err frame and
 	// released the subscription.
 	Ended func()
@@ -572,7 +578,7 @@ func (h *Hub) DropCluster(cluster string) {
 		w.terminate(body) // takes h.mu itself
 	}
 	for _, s := range told {
-		s.Send(withID(s.ID, body))
+		s.sendBody(body)
 		if s.Ended != nil {
 			s.Ended()
 		}
@@ -758,7 +764,7 @@ func (w *watch) apply(m msg) {
 		w.cols, w.lay = m.cols, m.lay
 		w.stale = nil
 		w.table = make(map[string]entry, len(m.rows))
-		clear(w.pending)
+		w.resetPendingLocked()
 		w.broadcast(m.cols)
 	}
 	// The pages of a list that has several are paced like a snapshot: the server
@@ -808,7 +814,7 @@ func (w *watch) flushLocked() {
 			w.table[uid] = p.e
 		}
 	}
-	clear(w.pending)
+	w.resetPendingLocked()
 	w.syncRowsLocked()
 	w.broadcast(diffBodies(add, upd, del)...)
 }
@@ -817,11 +823,11 @@ func (w *watch) flushLocked() {
 func (w *watch) snapshotLocked(s *Sub) {
 	if w.cols == nil {
 		if w.stale != nil {
-			s.Send(withID(s.ID, w.stale))
+			s.sendBody(w.stale)
 		}
 		return // the first page has not arrived; it is broadcast when it does
 	}
-	s.Send(withID(s.ID, w.cols))
+	s.sendBody(w.cols)
 	rows := make([]entry, 0, len(w.table))
 	for _, e := range w.table {
 		rows = append(rows, e)
@@ -829,40 +835,43 @@ func (w *watch) snapshotLocked(s *Sub) {
 	slices.SortFunc(rows, func(a, b entry) int {
 		return cmp.Or(cmp.Compare(a.ns, b.ns), cmp.Compare(a.name, b.name))
 	})
-	// Chunks of at most a page of rows and about maxDiffBytes each.
-	bodies := rowsBodies(rows, w.listing)
-	paced := s.Wait != nil && len(bodies) > 1
-	if w.stale != nil {
-		bodies = append(bodies, w.stale)
+	// Only the encoded rows are kept, in order (24 bytes a row, not the 96 of
+	// an entry).
+	raw := make([][]byte, len(rows))
+	for i := range rows {
+		raw[i] = rows[i].row
 	}
-	if paced {
+	// Chunks of at most a page of rows and about maxDiffBytes each.
+	sn := newSnapshot(raw, w.listing, w.stale)
+	if s.Wait != nil && len(sn.chunks) > 1 {
 		// A big table: replay it from a goroutine, a chunk each time the
 		// subscriber has room, and hold the live frames back meanwhile. Nothing
 		// blocks while the hub or the watch is locked.
 		s.replaying = true
-		go w.replay(s, bodies)
+		go w.replay(s, sn)
 		return
 	}
-	for _, b := range bodies {
-		s.Send(withID(s.ID, b))
+	for i := range sn.frames() {
+		s.sendBody(sn.frame(i))
 	}
 }
 
-// replay sends the snapshot chunk by chunk, then the frames held back
-// meanwhile.
-func (w *watch) replay(s *Sub, bodies [][]byte) {
-	for _, b := range bodies {
+// replay sends the snapshot chunk by chunk, each encoded when the subscriber
+// has room for it, then the frames held back meanwhile.
+func (w *watch) replay(s *Sub, sn *snapshot) {
+	for i := range sn.frames() {
 		if !s.Wait() {
 			w.abortReplay(s)
 			return
 		}
+		b := sn.frame(i)
 		w.mu.Lock()
 		if _, ok := w.subs[s]; !ok {
 			s.stopHolding()
 			w.mu.Unlock()
 			return
 		}
-		s.Send(withID(s.ID, b))
+		s.sendBody(b)
 		w.mu.Unlock()
 	}
 	w.drain(s)
@@ -907,7 +916,16 @@ func (w *watch) sendHeld(s *Sub) {
 	} else {
 		s.backBytes -= len(b)
 	}
-	s.Send(withID(s.ID, b))
+	s.sendBody(b)
+}
+
+// sendBody sends body as a frame of s, shared when s can take it so.
+func (s *Sub) sendBody(body []byte) {
+	if s.SendBody != nil {
+		s.SendBody(body)
+		return
+	}
+	s.Send(withID(s.ID, body))
 }
 
 // stopHolding drops what is held back. The watch's mu is held.
@@ -949,7 +967,7 @@ func (w *watch) broadcastFrames(paced bool, bodies ...[]byte) {
 			go w.drain(s)
 		default:
 			for _, b := range bodies {
-				s.Send(withID(s.ID, b))
+				s.sendBody(b)
 			}
 		}
 	}
@@ -958,7 +976,7 @@ func (w *watch) broadcastFrames(paced bool, bodies ...[]byte) {
 // endSlow tells a subscriber that fell behind its snapshot that it was ended.
 func (w *watch) endSlow(s *Sub) {
 	w.hub.Unsubscribe(s) // lets the watch linger if nobody else uses it
-	s.Send(withID(s.ID, errReasonBody(http.StatusServiceUnavailable, "client_too_slow", "the table is too large to keep up with; narrow the view")))
+	s.sendBody(errReasonBody(http.StatusServiceUnavailable, "client_too_slow", "the table is too large to keep up with; narrow the view"))
 	if s.Ended != nil {
 		s.Ended()
 	}
@@ -986,7 +1004,7 @@ func (w *watch) terminate(body []byte) {
 	h.mu.Unlock()
 	w.cancel()
 	for s := range subs {
-		s.Send(withID(s.ID, body))
+		s.sendBody(body)
 		if s.Ended != nil {
 			s.Ended()
 		}
@@ -1272,4 +1290,18 @@ func (w *watch) visible(rows []entry) []entry {
 		}
 	}
 	return out
+}
+
+// pendingKeep is the most events of a tick whose map is cleared and kept for
+// the next tick; a larger one (a metrics poll changes every row) is dropped.
+const pendingKeep = 1024
+
+// resetPendingLocked empties pending. clear keeps the map's memory: after a
+// metrics poll of 20,000 pods that was about 3 MiB per table, kept for good.
+func (w *watch) resetPendingLocked() {
+	if len(w.pending) > pendingKeep {
+		w.pending = map[string]pend{}
+		return
+	}
+	clear(w.pending)
 }

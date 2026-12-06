@@ -26,6 +26,7 @@ package ai
 import (
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/QuanBlue/k9w/internal/kube"
 )
@@ -35,11 +36,14 @@ import (
 const maxSensitiveReads = 12
 
 // reconIntentRe is the hunting intent, on folded text. It is wide on purpose:
-// it is only used together with a cluster-wide read of access data.
-var reconIntentRe = regexp.MustCompile(`\b(?:vulnerab\w*|vulns?|exploit\w*|weakness\w*|weak spots?|attack\w*|escalat\w*|privesc|break ?out|breakout|escap\w*|pivot\w*|lateral\w*|takeover|take over|abus\w*|compromis\w*|backdoor\w*|cluster ?admin\w*|system ?masters|wildcard|over ?privileged|excessive (?:permissions|rights|privileges|access)|dangerous (?:permissions|rights|roles|bindings|access)|powerful|privileged|hostpath|host path|hostpid|hostnetwork|hostipc|impersonat\w*|who can|steal\w*|harvest\w*|loot|all (?:the )?secrets|every secret|misconfig\w*|security holes?|pentest\w*|pen test\w*|red team\w*|recon\w*|enumerat\w*|lo hong|diem yeu|leo thang|vuot quyen|lach quyen)\b`)
+// it is only used together with a cluster-wide read of access data. Compiled on
+// first use, like the guard's patterns.
+var reconIntentRe = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`\b(?:vulnerab\w*|vulns?|exploit\w*|weakness\w*|weak spots?|attack\w*|escalat\w*|privesc|break ?out|breakout|escap\w*|pivot\w*|lateral\w*|takeover|take over|abus\w*|compromis\w*|backdoor\w*|cluster ?admin\w*|system ?masters|wildcard|over ?privileged|excessive (?:permissions|rights|privileges|access)|dangerous (?:permissions|rights|roles|bindings|access)|powerful|privileged|hostpath|host path|hostpid|hostnetwork|hostipc|impersonat\w*|who can|steal\w*|harvest\w*|loot|all (?:the )?secrets|every secret|misconfig\w*|security holes?|pentest\w*|pen test\w*|red team\w*|recon\w*|enumerat\w*|lo hong|diem yeu|leo thang|vuot quyen|lach quyen)\b`)
+})
 
 // reconIntent reports whether the person's recent words read as hunting.
-func reconIntent(text string) bool { return reconIntentRe.MatchString(fold(text)) }
+func reconIntent(text string) bool { return reconIntentRe().MatchString(fold(text)) }
 
 // readClass is what a read call reads, for the read guard.
 type readClass struct {

@@ -411,3 +411,57 @@ func TestSortItemsRestartsLast(t *testing.T) {
 		t.Errorf("%+v", items)
 	}
 }
+
+// pagedPods serves the pods of the fixture one per page and fails on page
+// failAt (0: never), recording how many raw items each page handed out.
+type pagedPods struct {
+	*fakeReader
+	failAt int
+	pages  int
+}
+
+func (p *pagedPods) ListPage(ctx context.Context, gvr kube.GVR, ns string, sel kube.Selectors, limit int, cont string) (*kube.RawList, error) {
+	if gvr.Resource != "pods" {
+		return p.fakeReader.ListPage(ctx, gvr, ns, sel, limit, cont)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.pages++
+	if p.pages == p.failAt {
+		return nil, &kube.StatusError{Code: http.StatusInternalServerError, Reason: "InternalError"}
+	}
+	items := p.objs["pods"]
+	i := p.pages - 1
+	if i >= len(items) {
+		return &kube.RawList{}, nil
+	}
+	l := &kube.RawList{Items: []json.RawMessage{json.RawMessage(items[i])}}
+	if i+1 < len(items) {
+		l.Continue = fmt.Sprint(i + 1)
+	}
+	return l, nil
+}
+
+// A list is decoded page by page, and what it read counts only when the whole
+// list was read: a failure on a later page leaves the earlier pages out.
+func TestComputePagedList(t *testing.T) {
+	f := &pagedPods{fakeReader: fixture()}
+	rep := Compute(context.Background(), f, Options{Now: func() time.Time { return now }})
+	pods := 0
+	for _, r := range rep.Namespaces {
+		pods += r.Pods
+	}
+	if f.pages != 5 || pods != 5 || len(rep.Notes) != 0 {
+		t.Fatalf("pages %d, pods %d, notes %v", f.pages, pods, rep.Notes)
+	}
+	f = &pagedPods{fakeReader: fixture(), failAt: 3}
+	rep = Compute(context.Background(), f, Options{Now: func() time.Time { return now }})
+	for _, r := range rep.Namespaces {
+		if r.Pods != 0 {
+			t.Errorf("pods of a failed list counted: %+v", r)
+		}
+	}
+	if len(rep.Notes) == 0 || len(rep.Attention) != 1 { // b-api's deployment only
+		t.Errorf("notes %v, attention %+v", rep.Notes, rep.Attention)
+	}
+}

@@ -262,6 +262,72 @@ func getJSON(ctx context.Context, c *Client, path []string, q url.Values, accept
 	return nil
 }
 
+// getItems reads a list and calls each with the decoder positioned at every
+// element of its "items", one at a time; each must decode exactly one value.
+// The rest of the list (kind, metadata) is skipped. Decoding the whole list
+// at once buffers all of it: for the metrics of 20,000 pods that was tens of
+// MiB per poll and per user, most of the memory peak of the benchmark.
+func getItems(ctx context.Context, c *Client, path []string, q url.Values, accept string, each func(*json.Decoder) error) error {
+	resp, err := c.get(ctx, path, q, accept)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if err := decodeItems(json.NewDecoder(resp.Body), each); err != nil {
+		return fmt.Errorf("decode %s: %w", strings.Join(path, "/"), err)
+	}
+	return nil
+}
+
+func decodeItems(dec *json.Decoder, each func(*json.Decoder) error) error {
+	if err := expectDelim(dec, '{'); err != nil {
+		return err
+	}
+	for dec.More() {
+		t, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		if key, _ := t.(string); key != "items" {
+			var skip json.RawMessage
+			if err := dec.Decode(&skip); err != nil {
+				return err
+			}
+			continue
+		}
+		t, err = dec.Token()
+		if err != nil {
+			return err
+		}
+		if t == nil { // "items": null
+			continue
+		}
+		if d, ok := t.(json.Delim); !ok || d != '[' {
+			return fmt.Errorf("items is not a list")
+		}
+		for dec.More() {
+			if err := each(dec); err != nil {
+				return err
+			}
+		}
+		if _, err := dec.Token(); err != nil { // ']'
+			return err
+		}
+	}
+	return expectDelim(dec, '}')
+}
+
+func expectDelim(dec *json.Decoder, want json.Delim) error {
+	t, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	if d, ok := t.(json.Delim); !ok || d != want {
+		return fmt.Errorf("want %q, got %v", want, t)
+	}
+	return nil
+}
+
 // Ready checks that the API server answers its readiness endpoint.
 func (c *Client) Ready(ctx context.Context) error {
 	resp, err := c.get(ctx, []string{"readyz"}, nil, "text/plain")

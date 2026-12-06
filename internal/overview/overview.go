@@ -306,58 +306,41 @@ func Compute(ctx context.Context, r Reader, o Options) *Report {
 			fn(cctx)
 		}()
 	}
-	// list reads one kind in one scope and decodes each item it keeps.
-	list := func(what string, gvr kube.GVR, ns string, sel kube.Selectors, page, pages int, each func(json.RawMessage)) {
-		do(func(ctx context.Context) {
-			var items []json.RawMessage
-			trunc, err := listAll(ctx, r, gvr, ns, sel, page, pages, func(raw json.RawMessage) { items = append(items, raw) })
-			c.mu.Lock()
-			defer c.mu.Unlock()
-			c.reads = append(c.reads, read{what: what, ns: ns, err: err, trunc: trunc})
-			if err == nil {
-				for _, it := range items {
-					each(it)
-				}
-			}
-		})
-	}
 	keep := func(ns string) bool { return !hide(ns) }
 	for _, ns := range scopes {
-		list("pods", podsGVR, ns, kube.Selectors{}, PodPage, PodPages, func(raw json.RawMessage) {
-			var p podJSON
-			if json.Unmarshal(raw, &p) == nil && keep(p.Metadata.Namespace) {
-				c.pods = append(c.pods, p)
-			}
+		do(func(ctx context.Context) {
+			listKind(ctx, r, c, "pods", podsGVR, ns, kube.Selectors{}, PodPage, PodPages, &c.pods, func(raw json.RawMessage, p *podJSON) bool {
+				return json.Unmarshal(raw, p) == nil && keep(p.Metadata.Namespace)
+			})
 		})
 		for _, w := range []struct {
 			kind string
 			gvr  kube.GVR
 		}{{"Deployment", deployGVR}, {"StatefulSet", stsGVR}, {"DaemonSet", dsGVR}} {
-			list(strings.ToLower(w.kind)+"s", w.gvr, ns, kube.Selectors{}, WorkloadPage, WorkloadPages, func(raw json.RawMessage) {
-				var x workloadJSON
-				if json.Unmarshal(raw, &x) == nil && keep(x.Metadata.Namespace) {
+			do(func(ctx context.Context) {
+				listKind(ctx, r, c, strings.ToLower(w.kind)+"s", w.gvr, ns, kube.Selectors{}, WorkloadPage, WorkloadPages, &c.workloads, func(raw json.RawMessage, x *workloadJSON) bool {
+					if json.Unmarshal(raw, x) != nil || !keep(x.Metadata.Namespace) {
+						return false
+					}
 					x.Kind = w.kind
-					c.workloads = append(c.workloads, x)
-				}
+					return true
+				})
 			})
 		}
-		list("persistent volume claims", pvcsGVR, ns, kube.Selectors{}, WorkloadPage, WorkloadPages, func(raw json.RawMessage) {
-			var x pvcJSON
-			if json.Unmarshal(raw, &x) == nil && keep(x.Metadata.Namespace) {
-				c.pvcs = append(c.pvcs, x)
-			}
+		do(func(ctx context.Context) {
+			listKind(ctx, r, c, "persistent volume claims", pvcsGVR, ns, kube.Selectors{}, WorkloadPage, WorkloadPages, &c.pvcs, func(raw json.RawMessage, x *pvcJSON) bool {
+				return json.Unmarshal(raw, x) == nil && keep(x.Metadata.Namespace)
+			})
 		})
-		list("jobs", jobsGVR, ns, kube.Selectors{}, WorkloadPage, WorkloadPages, func(raw json.RawMessage) {
-			var x jobJSON
-			if json.Unmarshal(raw, &x) == nil && keep(x.Metadata.Namespace) {
-				c.jobs = append(c.jobs, x)
-			}
+		do(func(ctx context.Context) {
+			listKind(ctx, r, c, "jobs", jobsGVR, ns, kube.Selectors{}, WorkloadPage, WorkloadPages, &c.jobs, func(raw json.RawMessage, x *jobJSON) bool {
+				return json.Unmarshal(raw, x) == nil && keep(x.Metadata.Namespace)
+			})
 		})
-		list("events", eventsGVR, ns, warningOnly, EventPage, EventPages, func(raw json.RawMessage) {
-			var e eventJSON
-			if json.Unmarshal(raw, &e) == nil && keep(e.Metadata.Namespace) && keep(e.InvolvedObject.Namespace) {
-				c.events = append(c.events, e)
-			}
+		do(func(ctx context.Context) {
+			listKind(ctx, r, c, "events", eventsGVR, ns, warningOnly, EventPage, EventPages, &c.events, func(raw json.RawMessage, e *eventJSON) bool {
+				return json.Unmarshal(raw, e) == nil && keep(e.Metadata.Namespace) && keep(e.InvolvedObject.Namespace)
+			})
 		})
 		do(func(ctx context.Context) {
 			use, err := r.PodMetrics(ctx, ns, kube.Selectors{})
@@ -632,6 +615,26 @@ func sortItems(items []Item) ([]Item, bool) {
 func isForbidden(err error) bool {
 	se, ok := kube.AsStatus(err)
 	return ok && (se.Code == http.StatusForbidden || se.Code == http.StatusUnauthorized)
+}
+
+// listKind reads one kind in one scope. Each item is decoded as its page
+// arrives, so only one page of raw objects is held at a time, not the whole
+// list; what decode keeps joins *into (a field of c) when the whole list was
+// read. The read is recorded either way.
+func listKind[T any](ctx context.Context, r Reader, c *collected, what string, gvr kube.GVR, ns string, sel kube.Selectors, page, pages int, into *[]T, decode func(json.RawMessage, *T) bool) {
+	var kept []T
+	trunc, err := listAll(ctx, r, gvr, ns, sel, page, pages, func(raw json.RawMessage) {
+		var v T
+		if decode(raw, &v) {
+			kept = append(kept, v)
+		}
+	})
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.reads = append(c.reads, read{what: what, ns: ns, err: err, trunc: trunc})
+	if err == nil {
+		*into = append(*into, kept...)
+	}
 }
 
 // listAll reads pages of gvr until the end or maxPages; truncated says there was more.

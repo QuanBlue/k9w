@@ -51,7 +51,7 @@ func (h *Hub) SubscribeStats(id kube.Identity, s *Sub) error {
 	st.subs[s] = struct{}{}
 	s.st = st
 	if st.last != nil {
-		s.Send(withID(s.ID, st.last))
+		s.sendBody(st.last)
 	}
 	return nil
 }
@@ -111,7 +111,7 @@ func (h *Hub) runStats(ctx context.Context, st *statsPoll) {
 			h.mu.Lock()
 			st.last = body
 			for s := range st.subs {
-				s.Send(withID(s.ID, body))
+				s.sendBody(body)
 			}
 			h.mu.Unlock()
 		}

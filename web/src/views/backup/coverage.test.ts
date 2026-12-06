@@ -531,6 +531,48 @@ describe("BackupSection, PreviewDialog, and RestoreDialog full coverage", () => 
     dUnk();
   });
 
+  it("restore: no window events to hold, a matching safety checksum, Esc signs in after written parts or an unknown end, a lock left on failure", async () => {
+    const onClose = vi.fn();
+    const esc = (root: ReturnType<typeof createNode>) =>
+      findAll(root, "div").find((x) => x.props["data-modal"] !== undefined)!.props.onKeyDown?.({ key: "Escape", preventDefault: vi.fn(), stopPropagation: vi.fn() });
+    const run = async (res: Response) => {
+      h.fetchMock.mockResolvedValueOnce(res);
+      const root = createNode("root");
+      const dispose = render(() => createComponent(RestoreDialog as any, { a: samplePreview, word: "RESTORE", onClose }), root);
+      await vi.advanceTimersByTimeAsync(50);
+      return { root, dispose };
+    };
+
+    // A window without addEventListener: the unload guard is skipped, the restore still runs.
+    vi.stubGlobal("window", { location: { replace: h.replaceMock, origin: "https://k9w.local" } });
+    vi.stubGlobal("crypto", { subtle: { digest: async () => new Uint8Array(32).buffer } });
+    const same = await run(
+      ndjsonResponse([
+        JSON.stringify({ start: { name: "safe.k9wb" } }),
+        JSON.stringify({ safety: btoa("x") }),
+        JSON.stringify({ safetyDone: { name: "safe.k9wb", sha256: "00".repeat(32) } }),
+        JSON.stringify({ failed: { part: "groups", message: "io error", written: ["users"], lockReleased: true } }),
+      ]),
+    );
+    expect(textOf(same.root)).not.toContain("differs from the one the server sent");
+    esc(same.root);
+    expect(h.replaceMock).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
+    same.dispose();
+
+    const unk = await run(new Response(null));
+    esc(unk.root);
+    expect(h.replaceMock).toHaveBeenCalledTimes(2);
+    unk.dispose();
+
+    const locked = await run(ndjsonResponse([JSON.stringify({ failed: { message: "bad checksum", written: [], lockReleased: false } })]));
+    expect(textOf(locked.root)).toContain("Nothing was written; the state is as it was (the lock expires within 10 minutes).");
+    esc(locked.root);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(h.replaceMock).toHaveBeenCalledTimes(2);
+    locked.dispose();
+  });
+
   it("covers BackupSection error banner, restoreLock, StorageSettings toggle, scroll keys, toolbar buttons, and locked restoreFromBucket", async () => {
     const { env, flash, view } = makeEnv(["k9w:super-admin"]);
     // First load fails -> error banner; bucket disabled
@@ -669,5 +711,97 @@ describe("BackupSection, PreviewDialog, and RestoreDialog full coverage", () => 
     expect(flashLocked).toHaveBeenCalledWith(expect.any(String), "warn");
     dLocked();
     void flash;
+  });
+});
+
+describe("BackupSection: the remaining paths", () => {
+  const route = (map: Record<string, () => Response>) =>
+    h.fetchMock.mockImplementation(async (url: string) => {
+      const path = String(url).split("?")[0]!;
+      const k = Object.keys(map).find((p) => path.endsWith(p));
+      if (!k) throw new Error(`unexpected ${path}`);
+      return map[k]!();
+    });
+  const info = (over: Record<string, unknown> = {}) => ({ mode: "local", dir: "/data", externalURL: "", confirm: "RESTORE", maxUpload: 1024, previewTTL: 300, safetyOnDisk: true, ...over });
+  const bucketOn = {
+    enabled: true,
+    endpoint: "http://s3",
+    bucket: "bk",
+    prefix: "k9w/",
+    credentials: "files",
+    recipients: [],
+    last: null,
+  };
+  const objects = { bucket: "bk", prefix: "k9w/", objects: [0, 1, 2].map((i) => ({ key: `k9w/k9w-backup-2026120${i}-020000.k9wb`, size: 10, lastModified: "2026-12-02T02:00:05Z", kind: "scheduled" })) };
+
+  function mountSection(groups: string[] = ["k9w:super-admin"], inCluster = false) {
+    const e = makeEnv(groups);
+    (e.env.me as any).inCluster = inCluster;
+    const root = createNode("root");
+    const dispose = render(
+      () =>
+        createComponent(EnvCtx.Provider as any, {
+          value: e.env,
+          get children() {
+            return createComponent(BackupSection as any, {});
+          },
+        }) as any,
+      root,
+    );
+    return { ...e, root, dispose };
+  }
+
+  it("a cluster admin may not open the storage settings; a namespace and a lock of the CLI are named", async () => {
+    route({
+      "/api/admin/backup": () => jsonResponse(info({ mode: "in-cluster", namespace: "k9w", restoreLock: { by: "", until: "2026-12-05T12:00:00Z" } })),
+      "/api/admin/backup/bucket": () => jsonResponse({ enabled: false }),
+    });
+    const t = mountSection(["k9w:viewer"], true);
+    await vi.advanceTimersByTimeAsync(20);
+    expect(textOf(t.root)).toContain("namespace k9w");
+    expect(textOf(t.root)).toContain("started by the CLI");
+    t.view().act({ action: "backupConfigure" } as Binding, {} as KeyboardEvent);
+    expect(t.flash).toHaveBeenCalledWith(expect.stringContaining("k9w:super-admin"), "warn");
+    t.dispose();
+  });
+
+  it("with listed objects k and G move the cursor; the panel's refresh reads the bucket again", async () => {
+    let reads = 0;
+    route({
+      "/api/admin/backup": () => jsonResponse(info({ dir: undefined })),
+      "/api/admin/backup/bucket": () => (reads++, jsonResponse(bucketOn)),
+      "/api/admin/backup/bucket/objects": () => jsonResponse(objects),
+    });
+    const t = mountSection();
+    await vi.advanceTimersByTimeAsync(20);
+    const sel = () => findAll(t.root, "tr").find((r) => r.props["aria-selected"] === true || r.props.classList?.sel)?.props["data-key"];
+    const rows = () => findAll(t.root, "tr").filter((r) => r.props["data-key"] !== undefined);
+    expect(rows().length).toBe(3);
+    expect(textOf(t.root)).toContain("local · data directory ");
+    t.view().act({ action: "bottom" } as Binding, {} as KeyboardEvent);
+    const last = sel();
+    t.view().act({ action: "up" } as Binding, {} as KeyboardEvent);
+    expect(sel()).not.toBe(last);
+    const before = reads;
+    findAll(t.root, "button").find((b) => b.props["data-act"] === "refresh")!.props.onClick();
+    await vi.advanceTimersByTimeAsync(20);
+    expect(reads).toBe(before + 1);
+    t.dispose();
+  });
+
+  it("the import before the info came uses the default upload limit", async () => {
+    route({
+      "/api/admin/backup": () => {
+        throw new Error("down");
+      },
+      "/api/admin/backup/bucket": () => jsonResponse({ enabled: false }),
+    });
+    const t = mountSection();
+    await vi.advanceTimersByTimeAsync(20);
+    t.view().act({ action: "backupImport" } as Binding, {} as KeyboardEvent);
+    findAll(t.root, "input").find((i) => i.props.type === "file")!.props.onChange({ currentTarget: { files: [{ name: "big.k9wb", size: (64 << 20) + 1 }] } });
+    findAll(t.root, "form")[0]!.props.onSubmit({ preventDefault: vi.fn() });
+    expect(textOf(t.root)).toContain("the file is larger than 64");
+    t.dispose();
   });
 });

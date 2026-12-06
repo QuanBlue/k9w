@@ -98,8 +98,8 @@ describe("RoleInfoDialog", () => {
     const form = findAll(root, "div").find((n) => String(n.props.class ?? "").includes("role-form"))!;
     const pd = vi.fn();
     const sp = vi.fn();
-    // Ignored keys: non-1/2/3 and modifier keys
-    form.props.onKeyDown({ key: "4", ctrlKey: false, metaKey: false, altKey: false, preventDefault: pd, stopPropagation: sp });
+    // Ignored keys: non-1..4 and modifier keys
+    form.props.onKeyDown({ key: "5", ctrlKey: false, metaKey: false, altKey: false, preventDefault: pd, stopPropagation: sp });
     form.props.onKeyDown({ key: "2", ctrlKey: true, metaKey: false, altKey: false, preventDefault: pd, stopPropagation: sp });
     expect(pd).not.toHaveBeenCalled();
 
@@ -117,6 +117,11 @@ describe("RoleInfoDialog", () => {
     expect(p2).toContain("Capability");
     expect(p2).toContain("✓");
     expect(p2).toContain("×");
+
+    // Key "4" switches to the Columns glossary page of the Users table
+    form.props.onKeyDown({ key: "4", ctrlKey: false, metaKey: false, altKey: false, preventDefault: pd, stopPropagation: sp });
+    expect(textOf(root)).toContain("What the columns of the Users table show");
+    expect(textOf(root)).not.toContain("Capability");
 
     // Click page tab buttons to switch back to page 0
     const tabBtns = findAll(root, "button").filter((b) => textOf(b).startsWith("1 ") || textOf(b).startsWith("2 "));

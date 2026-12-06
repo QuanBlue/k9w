@@ -456,3 +456,45 @@ describe("LogsView", () => {
     t.dispose();
   });
 });
+
+describe("LogsView: the last paths", () => {
+  it("a head that fits, frames it does not know, a scroll at the bottom, left with no probe width, a scroll right after a restart", () => {
+    const t = setup({ ns: "default", resource: "pods", name: "web-0", view: "logs", container: "app" });
+    const act = (action: string, key = "") => t.view().act({ action } as Binding, { key } as KeyboardEvent);
+    t.cbs().onFrame({ t: "log", lines: ["2026-12-05T10:00:00Z a", "2026-12-05T10:00:01Z b"] });
+    flushRaf();
+    // Frames other than log, end and err change nothing.
+    t.cbs().onFrame({ t: "hello" });
+    expect(textOf(t.root)).not.toContain("stream ended");
+
+    // At the bottom, a user scroll keeps the autoscroll on: the next line still scrolls into view.
+    t.el.scrollTop = 900;
+    t.el.props.onScroll();
+
+    // No probe width: left still moves by a default character width.
+    h.probeWidth = 0;
+    act("columnLock");
+    act("right");
+    expect(t.el.scrollLeft).toBeGreaterThan(0);
+
+    // A restart empties the buffer; a scroll before the next frame reads the old layout and stops at the first missing line.
+    const headIdx = PRESETS.findIndex((p) => p.head);
+    act("tail", String(headIdx));
+    t.el.scrollTop = 3;
+    t.el.props.onScroll();
+    expect(textOf(t.root)).not.toContain("10:00:01Z b");
+    // A head page that fits is kept whole and the stream goes on.
+    t.cbs().onFrame({ t: "log", lines: ["2026-12-05T10:00:02Z c"] });
+    flushRaf();
+    expect(textOf(t.root)).not.toContain("the rest is cut");
+    t.dispose();
+  });
+
+  it("a pod without containers streams with no container named", async () => {
+    h.getObjectJson.mockResolvedValueOnce({ object: { spec: {} } });
+    const t = setup({ ns: "default", resource: "pods", name: "p0", view: "logs" });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(t.openStream).toHaveBeenCalledWith(expect.objectContaining({ container: "" }), expect.any(Object));
+    t.dispose();
+  });
+});

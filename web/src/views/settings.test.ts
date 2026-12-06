@@ -1036,3 +1036,87 @@ describe("SettingsSection, PendingBanner, SettingsOverlays", () => {
     await pMove;
   });
 });
+
+describe("SettingFields: empty lists and values it cannot show", () => {
+  const keyEv = (key: string) => ({ key, preventDefault: vi.fn(), stopPropagation: vi.fn() });
+
+  it("a value from outside that is no duration leaves the fields as they were", () => {
+    const [val, setVal] = createSignal("1h");
+    const root = createNode("root");
+    const dispose = render(() => createComponent(DurationField as any, { id: "d", get value() { return val(); }, disabled: false, invalid: false, onChange() {}, onFocus() {}, onDone() {} }) as any, root);
+    const before = findAll(root, "input").map((i) => i.props.value);
+    setVal("not-a-duration");
+    expect(findAll(root, "input").map((i) => i.props.value)).toEqual(before);
+    dispose();
+  });
+
+  it("with no options, Space toggles nothing, and Enter closes without a pick", async () => {
+    const onToggle = vi.fn();
+    const onPick = vi.fn();
+    const onClose = vi.fn();
+    const base = { id: "x", label: "x", options: [], disabled: false, open: true, invalid: false, onOpen() {}, onClose, onFocus() {} };
+    const r1 = createNode("root");
+    const d1 = render(() => createComponent(MultiSelect as any, { ...base, selected: [], required: [], onToggle }) as any, r1);
+    await vi.advanceTimersByTimeAsync(10);
+    const ul1 = findAll(r1, "ul")[0]!;
+    ul1.props.onKeyDown(keyEv(" "));
+    ul1.props.onKeyDown(keyEv("Enter"));
+    expect(onToggle).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledTimes(1);
+    d1();
+
+    const r2 = createNode("root");
+    const d2 = render(() => createComponent(ChoiceField as any, { ...base, value: "", onPick }) as any, r2);
+    await vi.advanceTimersByTimeAsync(10);
+    findAll(r2, "ul")[0]!.props.onKeyDown(keyEv("Enter"));
+    expect(onPick).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledTimes(2);
+    d2();
+  });
+});
+
+describe("SettingsSection: the last rows", () => {
+  it("a duration out of its limits, a changed stored secret, the allowlist reset of a non-admin, clicks on controls, keys in a text field", async () => {
+    const { env } = makeEnv(["k9w:viewer"]);
+    const sDur = setting({ key: "exec-idle-timeout", group: "sessions", kind: "duration", value: "1h", default: "1h", source: "web" });
+    const sSecret = setting({ key: "backup-s3-secret-access-key", group: "sessions", kind: "secret", value: "", default: "", source: "web", set: true });
+    const sGroups = setting({ key: "groups", group: "sessions", kind: "list", value: "k9w:super-admin,team", default: "k9w:super-admin", source: "web" });
+    const sUrl = setting({ key: "external-url", group: "sessions", kind: "string", value: "https://a", default: "", source: "web" });
+    h.getSettings.mockResolvedValueOnce({ settings: [sDur, sSecret, sGroups, sUrl], restartedAt: "t1", file: "/data/settings.json", pending: null });
+    let st!: ReturnType<typeof createSettingsStore>;
+    const root = createNode("root");
+    const dispose = render(
+      () =>
+        createComponent(EnvCtx.Provider as any, {
+          value: env,
+          get children() {
+            st = createSettingsStore(env);
+            void st.reload();
+            return createComponent(SettingsSection as any, { store: st, section: "security" });
+          },
+        }) as any,
+      root,
+    );
+    await vi.advanceTimersByTimeAsync(20);
+
+    st.edit(sDur, "0s");
+    expect(textOf(root)).toContain("Must be between 1 s and 24 h.");
+    st.edit(sSecret, "new-secret");
+    expect(textOf(root)).toContain("· was set");
+    const reset = findAll(root, "button").find((b) => b.props["aria-label"] === "Reset groups to default")!;
+    expect(reset.props.title).toBe("Only members of k9w:super-admin can change the group allowlist.");
+
+    const rows = findAll(root, "div").filter((d) => d.props.class === "set-row");
+    rows[0]!.props.onClick({ target: { closest: () => ({}) } });
+    await vi.advanceTimersByTimeAsync(1);
+
+    const url = findAll(root, "input").find((i) => i.props.value === "https://a")!;
+    const pd = vi.fn();
+    url.props.onKeyDown({ key: "a", preventDefault: pd });
+    expect(pd).not.toHaveBeenCalled();
+    url.props.onKeyDown({ key: "Escape", preventDefault: pd });
+    url.props.onKeyDown({ key: "Tab", preventDefault: pd });
+    expect(pd).toHaveBeenCalledTimes(2);
+    dispose();
+  });
+});

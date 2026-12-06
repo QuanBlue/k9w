@@ -398,3 +398,60 @@ describe("Combobox", () => {
     dispose();
   });
 });
+
+describe("Select and Combobox: the last keys", () => {
+  it("Enter on a hovered disabled option and on the current one changes nothing; a letter with no match stays; type-ahead forgets after a pause", () => {
+    vi.useFakeTimers();
+    const t = mountSelect(["a", { value: "b", label: "b", disabled: "no" }, "c"], "a");
+    press(t.btn(), "Enter");
+    t.opts()[1]!.props.onMouseMove();
+    press(t.btn(), "Enter");
+    expect(t.onChange).not.toHaveBeenCalled();
+    expect(t.list()).toBeDefined();
+    t.opts()[0]!.props.onMouseMove();
+    press(t.btn(), "Enter");
+    expect(t.onChange).not.toHaveBeenCalled();
+    expect(t.list()).toBeUndefined();
+
+    press(t.btn(), " ");
+    const before = t.btn().props["aria-activedescendant"];
+    press(t.btn(), "z");
+    expect(t.btn().props["aria-activedescendant"]).toBe(before);
+    vi.advanceTimersByTime(700);
+    press(t.btn(), "c");
+    expect(t.btn().props["aria-activedescendant"]).toBe(t.opts()[2]!.props.id);
+    t.dispose();
+    vi.useRealTimers();
+  });
+
+  it("a long list shows an empty filter at once; Tab in the filter closes without taking the focus back", () => {
+    const t = mountSelect(Array.from({ length: 13 }, (_, i) => `o${i}`), "o0");
+    press(t.btn(), "Enter");
+    const filter = find(t.root, (n) => n.tag === "input")!;
+    expect(filter.props.value).toBe("");
+    press(filter, "Tab");
+    expect(t.list()).toBeUndefined();
+    t.dispose();
+  });
+
+  it("combobox: ↑ opens on the last suggestion; Enter on an option that went away picks nothing; a blur without onBlur closes", () => {
+    const root = createNode("root");
+    const onPick = vi.fn();
+    let setOpts!: (o: string[]) => void;
+    const dispose = render(() => {
+      const [o, so] = createSignal(["alpha", "beta", "gamma"]);
+      setOpts = so;
+      return createComponent(Combobox as any, { value: "", get options() { return o(); }, onInput() {}, onPick }) as any;
+    }, root);
+    const input = () => find(root, (n) => n.tag === "input")!;
+    const opts = () => all(root, (n) => n.props.role === "option");
+    press(input(), "ArrowUp");
+    expect(input().props["aria-activedescendant"]).toBe(opts()[2]!.props.id);
+    setOpts(["alpha"]);
+    press(input(), "Enter");
+    expect(onPick).not.toHaveBeenCalled();
+    input().props.onBlur({});
+    expect(input().props["aria-expanded"]).toBe(false);
+    dispose();
+  });
+});

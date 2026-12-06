@@ -74,7 +74,8 @@ describe("ClusterPicker", () => {
     expect(options).toHaveLength(3);
     expect(textOf(options[0]!)).toContain("*");
     expect(textOf(options[0]!)).toContain("PROD");
-    expect(textOf(options[1]!)).toContain("[shared identity]");
+    expect(textOf(options[1]!)).toContain("shared identity");
+    expect(findAll(options[1]!, "span").find((s) => s.props.class === "cl-warnc cp-shared")?.props.title).toMatch(/^Shared identity: /);
     expect(textOf(options[1]!)).toContain("-");
 
     const statuses = findAll(root, "span").filter((s) => String(s.props.class ?? "").startsWith("cp-status"));

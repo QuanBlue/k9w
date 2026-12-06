@@ -5,7 +5,7 @@ import { Registry, type ResourceInfo } from "../resources";
 import { createRouter } from "../router";
 import { createTableModel } from "../table/model";
 import { DISCOVERY } from "../test/fixtures";
-import { createComponent, createNode, findAll, render, textOf } from "../test/renderer";
+import { createComponent, createNode, findAll, render, textOf, type Node } from "../test/renderer";
 import { EnvCtx, type Env, type ViewHandle } from "./env";
 import { ContainersList, openShell, ResourceList, TableFrame, tableKeys } from "./TableView";
 
@@ -289,8 +289,9 @@ describe("tableKeys & openShell & TableFrame", () => {
 });
 
 describe("ResourceList", () => {
-  function mountList(url: string, res: ResourceInfo, opts: { features?: Record<string, boolean>; cursor?: { ns: string; name: string } } = {}) {
+  function mountList(url: string, res: ResourceInfo, opts: { features?: Record<string, boolean>; cursor?: { ns: string; name: string }; reg?: Registry } = {}) {
     const t = makeEnv(url, opts.features);
+    if (opts.reg) (t.env as { reg: Registry }).reg = opts.reg;
     if (opts.cursor) (t.env.recallCursor as any).mockReturnValue(opts.cursor);
     const initialRoute = t.router.route();
     const root = createNode("root");
@@ -716,6 +717,223 @@ describe("ResourceList", () => {
     rejDrill(new Error("late"));
     await vi.advanceTimersByTimeAsync(10);
   });
+  it("the rest: title marks, waiting banners, sort and filter addresses, enter labels, owners and roles without a namespace, late answers", async () => {
+    const A = (t: { view: () => ViewHandle }, action: string) => t.view().act({ action } as Binding, {} as KeyboardEvent);
+    const cols = { id: "1", t: "cols", cols: [{ name: "NAME", priority: 0 }] };
+    const rowsOf = (ns: string, ...names: string[]) => names.map((n) => ({ uid: n, ns, name: n, cells: [n] }));
+    const scaleInput = (root: Node) => findAll(root, "input").find((n) => n.props.id === "scale-replicas");
+
+    // TableFrame: a mark in the title, a stall while still loading, the rows that came so far, an error without a code.
+    {
+      const { env } = makeEnv();
+      const m = createTableModel();
+      m.apply(cols as any);
+      m.apply({ id: "1", t: "rows", rows: rowsOf("default", "p1", "p2"), more: true } as any);
+      m.toggleMark("p1");
+      m.apply({ id: "1", t: "stale", message: "watch paused" } as any);
+      const root = createNode("root");
+      const dispose = render(() => createComponent(EnvCtx.Provider as any, { value: env, get children() { return createComponent(TableFrame as any, { m, title: "Pods", label: "Pods" }); } }) as any, root);
+      expect(textOf(root)).toContain("Still waiting: watch paused. Trying again.");
+      expect(textOf(root)).toContain("Loading… 2 rows");
+      m.apply({ id: "1", t: "err", message: "down" } as any);
+      expect(textOf(root)).toContain("down. These rows are old.");
+      expect(textOf(root)).not.toContain(": down");
+      dispose();
+      m.dispose();
+    }
+
+    // The same sort key twice: descending.
+    {
+      const { env, flash } = makeEnv();
+      const m = createTableModel();
+      m.apply(cols as any);
+      tableKeys(env, m, { action: "sortName" } as Binding);
+      tableKeys(env, m, { action: "sortName" } as Binding);
+      expect(flash.mock.calls.map((c) => c[0])).toEqual(expect.arrayContaining([expect.stringContaining("descending"), expect.stringContaining("ascending")]));
+      m.dispose();
+      const u = createTableModel();
+      u.apply({ id: "1", t: "cols", cols: [{ name: "NAME", priority: 0 }, { name: "CPU", priority: 0 }] } as any);
+      u.apply({ id: "1", t: "rows", rows: [{ uid: "a", ns: "default", name: "a", cells: ["a", "10m"] }] } as any);
+      tableKeys(env, u, { action: "sortCpu" } as Binding);
+      expect(flash).toHaveBeenLastCalledWith("sorted by CPU descending");
+      u.dispose();
+    }
+
+    const podRes = reg.byGroupResource("", "pods")!;
+    // A sort taken out of the address: the model follows and writes nothing back; a second label filter keeps the focus.
+    {
+      const t = mountList("/ns/default/pods?sort=-NAME&filter=-l%20app%3Dx", podRes);
+      t.frame(cols);
+      t.frame({ id: "1", t: "rows", rows: rowsOf("default", "p1") });
+      const subs = t.subscribe.mock.calls.length;
+      t.navigate.mockClear();
+      t.router.navigate({ ...t.router.route(), sort: undefined }, { replace: true });
+      t.router.navigate({ ...t.router.route(), filter: "-l app=y" }, { replace: true });
+      expect(t.navigate).toHaveBeenCalledTimes(2);
+      expect(t.subscribe.mock.calls.length).toBe(subs + 1);
+      expect(t.subscribe.mock.calls.at(-1)![3]).toEqual({ labelSelector: "app=y" });
+      t.dispose();
+    }
+
+    // Marks: a marked row that went away while loading leaves nothing to delete; edit with a mark acts on the cursor's row.
+    {
+      const t = mountList("/ns/default/pods", podRes);
+      t.frame(cols);
+      t.frame({ id: "1", t: "rows", rows: rowsOf("default", "p1", "p2"), more: true });
+      A(t, "markRow");
+      t.frame({ id: "1", t: "diff", del: ["p1"] });
+      A(t, "delete");
+      expect(h.bulkDlgProps).toBeNull();
+      A(t, "edit");
+      expect(t.navigate).toHaveBeenLastCalledWith({ ns: "default", resource: "pods", name: "p2", view: "edit" }, { child: true });
+      t.dispose();
+    }
+
+    // Helm releases enter their values.
+    {
+      const t = mountList("/ns/default/helm", helmRes);
+      expect(t.view().labels?.select).toBe("Values");
+      t.dispose();
+    }
+
+    // Enter on a CronJob lists its jobs; on a ConfigMap it describes; on a cluster-scoped row the address has no namespace.
+    {
+      const t = mountList("/ns/default/cronjobs", reg.byGroupResource("batch", "cronjobs")!);
+      t.frame(cols);
+      t.frame({ id: "1", t: "rows", rows: rowsOf("default", "c1") });
+      A(t, "select");
+      expect(t.navigate).toHaveBeenLastCalledWith({ ns: "default", resource: "cronjobs", name: "c1", view: "jobs" }, { child: true });
+
+      // s: the answer comes after another dialog opened, so it opens nothing.
+      let ok!: (v: unknown) => void;
+      h.getObjectJson.mockImplementationOnce(() => new Promise((r) => (ok = r)));
+      A(t, "suspend");
+      A(t, "delete");
+      ok({ object: { spec: { suspend: true } } });
+      await vi.advanceTimersByTimeAsync(10);
+      expect(textOf(t.root)).toContain("Delete");
+      expect(textOf(t.root)).not.toContain("Resume");
+      t.dispose();
+
+      const tc = mountList("/ns/default/configmaps", reg.byGroupResource("", "configmaps")!);
+      tc.frame(cols);
+      tc.frame({ id: "1", t: "rows", rows: rowsOf("default", "cm1") });
+      A(tc, "select");
+      expect(tc.navigate).toHaveBeenLastCalledWith({ ns: "default", resource: "configmaps", name: "cm1", view: "describe" }, { child: true });
+      tc.dispose();
+
+      const tn = mountList("/ns/_/nodes", reg.byGroupResource("", "nodes")!);
+      tn.frame(cols);
+      tn.frame({ id: "1", t: "rows", rows: rowsOf("", "n1") });
+      A(tn, "describe");
+      expect(tn.navigate).toHaveBeenLastCalledWith({ ns: "_", resource: "nodes", name: "n1", view: "describe" }, { child: true });
+      tn.dispose();
+    }
+
+    // A CRD of a cluster-scoped kind opens its objects without a namespace.
+    {
+      const crdRes = reg.byGroupResource("apiextensions.k8s.io", "customresourcedefinitions")!;
+      const t = mountList("/ns/_/customresourcedefinitions", crdRes);
+      t.frame(cols);
+      t.frame({ id: "1", t: "rows", rows: rowsOf("", "clusterroles.rbac.authorization.k8s.io") });
+      A(t, "select");
+      expect(t.navigate).toHaveBeenLastCalledWith({ ns: "_", resource: "clusterroles" }, { child: true });
+      t.dispose();
+    }
+
+    // Owners: a Node (cluster-scoped), and a ReplicaSet of an object that names no namespace.
+    {
+      const t = mountList("/ns/default/pods", podRes);
+      t.frame(cols);
+      t.frame({ id: "1", t: "rows", rows: rowsOf("default", "p1") });
+      h.getObjectJson.mockResolvedValueOnce({ object: { metadata: { namespace: "default", ownerReferences: [{ controller: true, apiVersion: "v1", kind: "Node", name: "n1" }] } } });
+      A(t, "jumpOwner");
+      await vi.advanceTimersByTimeAsync(10);
+      expect(t.navigate).toHaveBeenLastCalledWith({ ns: "_", resource: "nodes" }, { child: true });
+      expect(t.rememberCursor).toHaveBeenLastCalledWith("/ns/_/nodes", "", "n1");
+      t.dispose();
+
+      const t2 = mountList("/ns/default/pods", podRes);
+      t2.frame(cols);
+      t2.frame({ id: "1", t: "rows", rows: rowsOf("default", "p1") });
+      h.getObjectJson.mockResolvedValueOnce({ object: { metadata: { ownerReferences: [{ controller: true, apiVersion: "apps/v1", kind: "ReplicaSet", name: "rs1" }] } } });
+      A(t2, "jumpOwner");
+      await vi.advanceTimersByTimeAsync(10);
+      expect(t2.navigate).toHaveBeenLastCalledWith({ ns: "_", resource: "replicasets" }, { child: true });
+      t2.dispose();
+    }
+
+    // Role rules of a binding: a ClusterRole has no namespace; without RBAC in discovery the plain names are used.
+    {
+      const rbRes = reg.byGroupResource("rbac.authorization.k8s.io", "rolebindings")!;
+      const t = mountList("/ns/default/rolebindings", rbRes, { reg: new Registry(DISCOVERY) });
+      t.frame(cols);
+      t.frame({ id: "1", t: "rows", rows: rowsOf("default", "rb1") });
+      h.getObjectJson.mockResolvedValueOnce({ object: { roleRef: { kind: "ClusterRole", name: "view" } } });
+      A(t, "rules");
+      await vi.advanceTimersByTimeAsync(10);
+      expect(t.navigate).toHaveBeenLastCalledWith({ ns: "_", resource: "clusterroles", name: "view", view: "rules" }, { child: true });
+      h.getObjectJson.mockResolvedValueOnce({ object: { metadata: { namespace: "default" }, roleRef: { kind: "Role", name: "edit" } } });
+      A(t, "rules");
+      await vi.advanceTimersByTimeAsync(10);
+      expect(t.navigate).toHaveBeenLastCalledWith({ ns: "default", resource: "roles", name: "edit", view: "rules" }, { child: true });
+      t.dispose();
+    }
+
+    // Drill-downs: a CronJob's jobs when discovery has no Jobs and the object has no uid; a node's pods (no label selector).
+    {
+      const noJobs = new Registry(DISCOVERY.filter((r) => r.resource !== "jobs"));
+      const cjRes = reg.byGroupResource("batch", "cronjobs")!;
+      h.getObjectJson.mockResolvedValueOnce({ object: { metadata: {} } });
+      const t = mountList("/ns/default/cronjobs/c1/jobs", cjRes, { reg: noJobs });
+      await vi.advanceTimersByTimeAsync(10);
+      expect(t.subscribe).toHaveBeenLastCalledWith(cjRes.gvr, "default", expect.any(Function), { labelSelector: undefined });
+      t.dispose();
+
+      const nodeRes = reg.byGroupResource("", "nodes")!;
+      h.getObjectJson.mockResolvedValueOnce({ object: { metadata: { name: "n1" } } });
+      const tn = mountList("/ns/_/nodes/n1/pods", nodeRes);
+      await vi.advanceTimersByTimeAsync(10);
+      expect(tn.subscribe.mock.calls.at(-1)![1]).toBe("");
+      expect(tn.subscribe.mock.calls.at(-1)![3].labelSelector).toBeUndefined();
+      tn.dispose();
+    }
+
+    // Scale: the count arrives after another dialog opened (both answers), and a spec without replicas.
+    {
+      const depRes = reg.byGroupResource("apps", "deployments")!;
+      const t = mountList("/ns/default/deployments", depRes);
+      t.frame(cols);
+      t.frame({ id: "1", t: "rows", rows: rowsOf("default", "web") });
+      let ok!: (v: unknown) => void;
+      h.getObjectJson.mockImplementationOnce(() => new Promise((r) => (ok = r)));
+      A(t, "scale");
+      A(t, "delete");
+      ok({ object: { spec: { replicas: 3 } } });
+      await vi.advanceTimersByTimeAsync(10);
+      expect(textOf(t.root)).toContain("Delete");
+      expect(scaleInput(t.root)).toBeUndefined();
+
+      let no!: (e: unknown) => void;
+      h.getObjectJson.mockImplementationOnce(() => new Promise((_, r) => (no = r)));
+      A(t, "scale");
+      A(t, "delete");
+      no(new Error("gone"));
+      await vi.advanceTimersByTimeAsync(10);
+      expect(scaleInput(t.root)).toBeUndefined();
+      t.dispose();
+
+      const t2 = mountList("/ns/default/deployments", depRes);
+      t2.frame(cols);
+      t2.frame({ id: "1", t: "rows", rows: rowsOf("default", "web") });
+      h.getObjectJson.mockResolvedValueOnce({ object: { spec: {} } });
+      A(t2, "scale");
+      await vi.advanceTimersByTimeAsync(10);
+      expect(scaleInput(t2.root)?.props.value).toBe("");
+      t2.dispose();
+    }
+  });
+
 });
 
 describe("ContainersList", () => {
@@ -825,6 +1043,23 @@ describe("ContainersList", () => {
     await vi.advanceTimersByTimeAsync(1000);
     expect(textOf(root)).toContain("cannot read pod web-0: reload err");
 
+    dispose();
+  });
+});
+
+describe("ContainersList: watch frames", () => {
+  it("reads the pod once for diffs that come close together, and not for other frames", async () => {
+    h.getObjectJson.mockResolvedValue({ object: { spec: { containers: [{ name: "c1" }] } } });
+    const t = makeEnv("/ns/default/pods/web-0/containers");
+    const root = createNode("root");
+    const dispose = render(() => createComponent(EnvCtx.Provider as any, { value: t.env, get children() { return createComponent(ContainersList as any, { route: t.router.route() }); } }) as any, root);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.getObjectJson).toHaveBeenCalledTimes(1);
+    t.frame({ id: "1", t: "rows", rows: [] });
+    t.frame({ id: "1", t: "diff" });
+    t.frame({ id: "1", t: "diff" });
+    await vi.advanceTimersByTimeAsync(1010);
+    expect(h.getObjectJson).toHaveBeenCalledTimes(2);
     dispose();
   });
 });

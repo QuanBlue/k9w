@@ -211,3 +211,41 @@ describe("AccessDialog", () => {
     m2.dispose();
   });
 });
+
+describe("AccessDialog: a known ceiling without details", () => {
+  const shared = (ceiling: AdminCluster["ceiling"], access: AdminCluster["access"]): AdminCluster => ({ ...baseCluster, mode: "shared", ceiling, access });
+
+  it("names the wide role alone, lists an unnamed row above it as ?, checks a typed namespace, and saves a row within it", async () => {
+    const onSave = vi.fn(async () => null);
+    const m = mount({
+      cluster: shared({ known: true, wide: "viewer", listed: true, namespaces: [], hidden: 0 }, [
+        { subject: "group", name: "k9w:super-admin", role: "viewer", namespaces: [] },
+        { subject: "user", name: "", role: "admin", namespaces: [] },
+      ]),
+      onSave,
+      onCancel: vi.fn(),
+    });
+    await Promise.resolve();
+    expect(textOf(m.root)).toContain("The kubeconfig can back viewer on all namespaces.");
+    expect(textOf(m.root)).toContain("row 2 (?, ");
+
+    findAll(m.root, "button").find((b) => b.props["aria-label"] === "remove row 2")!.props.onClick();
+    findAll(m.root, "button").find((b) => textOf(b).includes("Add entry"))!.props.onClick();
+    combos.filter((c) => c["aria-label"] === "row 2 name").at(-1)!.onInput("dana");
+    const ns = combos.filter((c) => c["aria-label"] === "row 2 add namespace").at(-1)!;
+    ns.onInput("dev");
+    const opts = selects.filter((s) => s["aria-label"] === "row 2 role").at(-1)!.options as { value: string; disabled: boolean }[];
+    expect(opts.find((o) => o.value === "viewer")!.disabled).toBe(false);
+    ns.onKeyDown({ key: "a" });
+    ns.onKeyDown({ key: "Enter", preventDefault: vi.fn(), stopPropagation: vi.fn() });
+    await findAll(m.root, "form")[0]!.props.onSubmit({ preventDefault: vi.fn() });
+    expect(onSave).toHaveBeenCalledTimes(1);
+    m.dispose();
+  });
+
+  it("rights not known and no reason given", () => {
+    const m = mount({ cluster: shared({ known: false, wide: "none", listed: false, namespaces: [], hidden: 0 }, [{ subject: "group", name: "k9w:super-admin", role: "admin", namespaces: [] }]), onSave: vi.fn(), onCancel: vi.fn() });
+    expect(textOf(m.root)).toContain("The kubeconfig's rights are not known: nobody has access until they are.");
+    m.dispose();
+  });
+});

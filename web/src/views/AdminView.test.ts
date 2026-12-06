@@ -152,7 +152,7 @@ describe("AdminView", () => {
     tLocal.dispose();
 
     const tDev = setup({ me: { mode: "dev", groups: [] } });
-    expect(textOf(tDev.root)).toContain("dev mode has no accounts");
+    expect(textOf(tDev.root)).toContain("this server runs in dev mode (no sign-in, no accounts)");
     tDev.dispose();
   });
 
@@ -187,7 +187,7 @@ describe("AdminView", () => {
 
     // adminSection keys: valid and out-of-range
     t.view().act({ action: "adminSection" } as Binding, { key: "2" } as KeyboardEvent);
-    expect(t.navigate).toHaveBeenLastCalledWith({ ns: "_", resource: "admin", name: "audit" }, { replace: true });
+    expect(t.navigate).toHaveBeenLastCalledWith({ ns: "_", resource: "admin", name: "clusters" }, { replace: true });
     t.view().act({ action: "adminSection" } as Binding, { key: "1" } as KeyboardEvent); // same section -> no-op
     t.view().act({ action: "adminSection" } as Binding, { key: "9" } as KeyboardEvent); // out of range -> no-op
 
@@ -244,7 +244,7 @@ describe("AdminView", () => {
     // Click sidebar item
     const items = findAll(t.root, "li");
     items[1]!.props.onClick();
-    expect(t.navigate).toHaveBeenLastCalledWith({ ns: "_", resource: "admin", name: "audit" }, { replace: true });
+    expect(t.navigate).toHaveBeenLastCalledWith({ ns: "_", resource: "admin", name: "clusters" }, { replace: true });
 
     // Focus returns to content
     adminDiv.props.onFocusIn({ target: { closest: () => null } });

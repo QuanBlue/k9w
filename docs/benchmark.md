@@ -116,7 +116,7 @@ On 2026-12-01 the first run, at build `3d098ae` ([raw data](../hack/bench/result
 
 The two runs had different background load, which moves the times and CPU shares; the disconnects do not depend on it.
 
-| 20,000 pods | Before | After |
+| 20,000 pods | Before (`3d098ae`) | After (`b287b45`, 2026-12-01) |
 |---|---:|---:|
 | Sockets dropped in 60 s, 1 / 10 / 50 viewers | 4 / 40 / 200 | 0 / 0 / 0 |
 | Watch events never received, 1 / 10 / 50 viewers | 1 / 10 / 80 | 0 / 0 / 0 |

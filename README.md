@@ -297,14 +297,14 @@ Full reference: [docs/keybindings.md](docs/keybindings.md).
 | Initial JavaScript, gzipped (2026-12-06) | 110.8 KB (budget 150 KB) |
 | Static binary with the UI (2026-12-06, linux/amd64) | 41 MB |
 | Image download, compressed (`edge` image published on 2026-12-06) | about 16 MB (amd64), 15 MB (arm64) |
-| Memory, dev mode on a 1-node kind cluster, 39 pods, with metrics-server (2026-12-06) | about 37 MB idle, 44 MB with one viewer |
+| Memory, dev mode on a 1-node kind cluster, 39 pods, with metrics-server (2026-12-06) | about 34 MB idle, 41 MB with one viewer on the Overview page (the default), 38 MB on the list of pods |
 
 A password login uses argon2id with 64 MiB, so memory rises for a moment during each login.
 
 Large clusters, measured on a fake cluster of 200 nodes and 20,000 pods ([docs/benchmark.md](docs/benchmark.md)):
 
-- One viewer of all pods: 116 MiB peak, 5% of a core, the first rows at once and the full table in 6 s; a new pod shows within 0.2 s (p95).
-- 50 viewers signed in as 5 users: 398 MiB peak and 21% of a core. Memory grows with each user who opens all pods, so [raise the chart's memory limit](docs/deploy.md#memory) for a cluster of this size.
+- One viewer of all pods: 83 MiB peak, 6% of a core, the first rows at once and the full table in 7 s; a new pod shows within 0.2 s (p95).
+- 50 viewers signed in as 5 users: 276 MiB peak and 19% of a core. Memory grows with each user who opens all pods, so [raise the chart's memory limit](docs/deploy.md#memory) for a cluster of this size.
 
 ## Development
 

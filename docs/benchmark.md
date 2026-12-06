@@ -54,25 +54,25 @@ Linux, Go and (for the browser run) Node are needed. The script installs `kwok` 
 
 Measured on 2026-12-06 on a laptop: Intel Core Ultra 5 225H (12 cores), 17.6 GiB, WSL2 (kernel 6.18). Go 1.27.4, Kubernetes v1.36.1, kwok v0.8.0, Chromium 159 headless.
 
-Everything ran on that one machine: API server, etcd, metrics-server, load driver, k9w and the browser. Other development work ran at the same time (1-minute load average about 4 to 13 during the measurements; each result file records it). Read times and CPU shares as indications, not as limits. There is no network latency and no TLS between k9w and the viewers.
+Everything ran on that one machine: API server, etcd, metrics-server, load driver, k9w and the browser. Other development work ran at the same time (1-minute load average about 5 to 21 during the measurements, and 10 to 21 during the 20,000-pod scenarios, where the script stopped waiting for a quieter machine after 10 minutes; each result file records it). Read times and CPU shares as indications, not as limits. There is no network latency and no TLS between k9w and the viewers.
 
 ## Results
 
-Build `cbd6755`, with the load driver of `c4bc27a`; raw data in [`hack/bench/results/2026-12-06-c4bc27a237bb.json`](../hack/bench/results/2026-12-06-c4bc27a237bb.json). No viewer was dropped and no watch event was missed in any scenario.
+Build `fa5093a`; raw data in [`hack/bench/results/2026-12-06-fa5093a616a3.json`](../hack/bench/results/2026-12-06-fa5093a616a3.json). No viewer was dropped and no watch event was missed in any scenario.
 
 ### Server
 
 | Pods | Viewers (users) | Memory idle / steady / peak (MiB) | CPU (% of one core) | API requests to load | API requests/s afterwards |
 |---:|---:|---:|---:|---:|---:|
-| 1,000 | 1 (1) | 35 / 44 / 46 | 0.6 | 11 | 0.12 |
-| 1,000 | 10 (1) | 35 / 45 / 46 | 0.9 | 11 | 0.12 |
-| 1,000 | 50 (5) | 36 / 63 / 71 | 2.1 | 60 | 0.38 |
-| 5,000 | 1 (1) | 36 / 59 / 59 | 1.4 | 50 | 0.12 |
-| 5,000 | 10 (1) | 36 / 52 / 70 | 1.9 | 51 | 0.12 |
-| 5,000 | 50 (5) | 37 / 122 / 158 | 5.9 | 260 | 0.38 |
-| 20,000 | 1 (1) | 38 / 108 / 116 | 5.3 | 200 | 0.17 |
-| 20,000 | 10 (1) | 38 / 95 / 176 | 6.1 | 201 | 0.17 |
-| 20,000 | 50 (5) | 39 / 242 / 398 | 20.5 | 1,010 | 0.43 |
+| 1,000 | 1 (1) | 34 / 37 / 41 | 0.7 | 10 | 0.12 |
+| 1,000 | 10 (1) | 33 / 41 / 42 | 0.8 | 11 | 0.12 |
+| 1,000 | 50 (5) | 34 / 59 / 63 | 2.8 | 60 | 0.38 |
+| 5,000 | 1 (1) | 34 / 47 / 51 | 1.7 | 50 | 0.12 |
+| 5,000 | 10 (1) | 34 / 48 / 51 | 1.8 | 51 | 0.12 |
+| 5,000 | 50 (5) | 34 / 99 / 108 | 5.6 | 260 | 0.38 |
+| 20,000 | 1 (1) | 35 / 72 / 83 | 5.8 | 201 | 0.17 |
+| 20,000 | 10 (1) | 35 / 72 / 97 | 7.2 | 201 | 0.17 |
+| 20,000 | 50 (5) | 36 / 201 / 276 | 18.6 | 1,010 | 0.43 |
 
 The API server load grows with users, not with viewers. After the first list, one watch per user stays open and the metrics are polled every 15 s.
 
@@ -80,32 +80,32 @@ The API server load grows with users, not with viewers. After the first list, on
 
 | Pods | Viewers | First rows, cold (ms) | Full table, cold (s) | Full table, warm p50 / p95 (s) | Watch latency p50 / p95 (ms) | KiB/s per viewer |
 |---:|---:|---:|---:|---:|---:|---:|
-| 1,000 | 1 | 25 | 0.22 | | 118 / 197 | 16 |
-| 1,000 | 10 | 22 | 0.20 | 0.01 / 0.01 | 135 / 196 | 16 |
-| 1,000 | 50 | 32 | 0.33 | 0.02 / 0.03 | 135 / 200 | 16 |
-| 5,000 | 1 | 31 | 1.2 | | 115 / 196 | 78 |
-| 5,000 | 10 | 21 | 1.1 | 0.04 / 0.04 | 142 / 206 | 78 |
-| 5,000 | 50 | 50 | 1.7 | 0.12 / 0.24 | 107 / 205 | 78 |
-| 20,000 | 1 | 30 | 5.8 | | 119 / 198 | 314 |
-| 20,000 | 10 | 27 | 5.4 | 0.25 / 0.25 | 89 / 199 | 313 |
-| 20,000 | 50 | 40 | 7.7 | 0.60 / 0.94 | 130 / 221 | 312 |
+| 1,000 | 1 | 25 | 0.21 | | 118 / 198 | 16 |
+| 1,000 | 10 | 23 | 0.22 | 0.005 / 0.005 | 125 / 188 | 16 |
+| 1,000 | 50 | 39 | 0.33 | 0.02 / 0.03 | 111 / 203 | 16 |
+| 5,000 | 1 | 28 | 1.4 | | 131 / 197 | 77 |
+| 5,000 | 10 | 23 | 1.2 | 0.03 / 0.03 | 120 / 206 | 79 |
+| 5,000 | 50 | 44 | 1.6 | 0.21 / 0.26 | 136 / 200 | 78 |
+| 20,000 | 1 | 91 | 6.8 | | 120 / 199 | 311 |
+| 20,000 | 10 | 46 | 13.0 | 0.18 / 0.18 | 119 / 206 | 310 |
+| 20,000 | 50 | 64 | 14.0 | 0.65 / 0.98 | 104 / 230 | 311 |
 
 Watch latency includes the 200 ms tick that coalesces events, so about 200 ms at p95 is by design.
 
 ### Browser, 20,000 pods
 
-The first rows appeared 0.24 s after navigation and the table was complete after 5.9 s. About 47 rows are in the DOM at any time. No socket was closed during the run.
+The first rows appeared 0.35 s after navigation and the table was complete after 7.5 s (load average 6 to 10 at the start and end of this run, 16 while it waited before it). About 47 rows are in the DOM at any time. No socket was closed during the run. The server peaked at 91 MiB.
 
 | | Name order | Sorted by CPU |
 |---|---:|---:|
-| Frame time scrolling 3 rows per frame, p50 / p95 / max (ms) | 17 / 17 / 50 | 17 / 17 / 50 |
-| Frame time jumping 100 rows per frame, p50 / p95 / max (ms) | 17 / 33 / 67 | not measured |
-| Long tasks in 40 s without input (count) | 0 | 0 |
-| Main thread busy in those 40 s | 1.5 s | 3.3 s |
-| Click on the column header to the sorted table | | 142 ms |
-| JavaScript heap | 24 MiB | 36 MiB |
+| Frame time scrolling 3 rows per frame, p50 / p95 / max (ms) | 17 / 17 / 33 | 17 / 17 / 150 |
+| Frame time jumping 100 rows per frame, p50 / p95 / max (ms) | 17 / 33 / 50 | not measured |
+| Long tasks in 40 s without input (count) | 0 | 1 (55 ms) |
+| Main thread busy in those 40 s | 2.0 s | 3.9 s |
+| Click on the column header to the sorted table | | 211 ms |
+| JavaScript heap | 31 MiB | 37 MiB |
 
-Sorting by CPU did not stutter in this run. The run of 2026-12-01, on the same machine with a load average up to 21, did (frames of 67 ms at p95), so a busy computer may still see it.
+Sorting by CPU stayed smooth at p95 in this run, but one frame while scrolling took 150 ms and one long task of 55 ms came without input. The run of 2026-12-01, on the same machine with a load average up to 21, stuttered more (frames of 67 ms at p95), so a busy computer may still see it.
 
 ## Found and fixed
 
@@ -129,9 +129,9 @@ With updates now arriving, the browser applied them row by row: with 20,000 rows
 
 ## Known limits
 
-- **Memory grows with users, not viewers.** Each user who opens all 20,000 pods has a cached table of their own. Five such users peaked at 398 MiB, above the chart's 192Mi limit. A second run of that scenario with `BENCH_GOMEMLIMIT=172MiB`, the soft limit k9w sets itself under 192Mi ([raw data](../hack/bench/results/2026-12-06-c4bc27a237bb-large50-gomemlimit172.json)), still peaked at 252 MiB, with 35% of a core instead of 21% and a p95 watch latency of 0.2 s. The default limit is too low for this (not tried in a pod); [raise it](deploy.md#memory).
+- **Memory grows with users, not viewers.** Each user who opens all 20,000 pods has a cached table of their own. Five such users peaked at 276 MiB, above the chart's 192Mi limit. A second run of that scenario with `BENCH_GOMEMLIMIT=172MiB`, the soft limit k9w sets itself under 192Mi ([raw data](../hack/bench/results/2026-12-06-fa5093a616a3-large50-gomemlimit172.json)), still peaked at 196 MiB, a few MiB above 192Mi, with 21% of a core (19% without the limit) and a p95 watch latency of 0.2 s. The default limit is too low for this, or too close to it (not tried in a pod); [raise it](deploy.md#memory).
 - **Ten users at most** can have the all-namespaces pods of 20,000 pods open at once: the caches are limited to 100,000 rows per user and 200,000 per process (250,000 up to v0.1). The next one gets `too_many_watches`.
 - **Bandwidth.** A metrics poll sends whole rows again: about 310 KiB/s per viewer at 20,000 pods (about 2.6 Mbit/s), without compression. A viewer on a slower link falls further behind with each poll, and after a few its table ends with a `client_too_slow` error that asks to narrow the view.
-- **First load.** Listing 20,000 pods takes 5 to 8 s (200 pages of 100 full objects). The first rows show at once.
+- **First load.** Listing 20,000 pods takes 7 to 14 s here (200 pages of 100 full objects; 7 s with one viewer, more on the busy machine of this run). The first rows show at once.
 - **Sorting by CPU or memory** costs about twice the main-thread time of name order at this size (table above), and stuttered on a busier machine.
 - **Not measured:** real clusters and kubelets, network latency, TLS, other resource types at this size, several large views in one tab, and windows longer than a minute.

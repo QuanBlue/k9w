@@ -16,6 +16,12 @@ change flags, chart values or the API.
   frame by frame as a viewer has room. The overview decodes each list page as it arrives.
   Benchmark at 20,000 pods with 50 viewers: peak 291 MiB instead of 406 MiB (196 instead of 216
   with `GOMEMLIMIT=172MiB`).
+### Fixed: a sign-in right after signing out is no longer undone
+
+- Signing out ends the session on the server before it answers, so the page could show the
+  sign-in form while the sign-out was still on its way. A sign-in made in that moment was then
+  thrown away: the late answer cleared its cookie and reset the form to "Signed out.". The form
+  now shows once the sign-out has been answered.
 
 ### Fixed: object storage retries a dropped request
 

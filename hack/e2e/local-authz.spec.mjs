@@ -195,10 +195,24 @@ async function call(u, method, path, body, headers = {}, page = u.page) {
   }
   return r;
 }
+/**
+ * A sign-in step. Until a browser is a known device for the account, its steps count against the
+ * limit per client address (20 at once, then one every 3 s: docs/security.md, "Rate limiting and
+ * lockout"), and every context here shares 127.0.0.1: enrolling the seven accounts alone takes 21.
+ * A 429 rate_limited is waited out with its Retry-After, as a person would; the body is a function
+ * when it holds a TOTP code, so that the retry sends a fresh one.
+ */
+async function authStep(u, path, body, page = u.page) {
+  for (let i = 0; ; i++) {
+    const r = await rawCall(u, "POST", path, typeof body === "function" ? await body() : body, {}, page);
+    if (r.status !== 429 || r.body?.error?.code !== "rate_limited" || i === 5) return r;
+    await sleep((Number(r.retryAfter) || 3) * 1000 + 250);
+  }
+}
 async function relogin(u, page = u.page) {
-  let r = await rawCall(u, "POST", "/api/auth/login", { username: u.name, password: u.pw }, {}, page);
+  let r = await authStep(u, "/api/auth/login", { username: u.name, password: u.pw }, page);
   expect(r.status, `sign-in of ${u.name}: ${why(r)}`).toBe(200);
-  r = await rawCall(u, "POST", "/api/auth/totp", { code: await nextTotp(u.secret) }, {}, page);
+  r = await authStep(u, "/api/auth/totp", async () => ({ code: await nextTotp(u.secret) }), page);
   expect(r.status, `TOTP of ${u.name}: ${why(r)}`).toBe(200);
 }
 async function rawCall(u, method, path, body, headers = {}, page = u.page) {
@@ -225,7 +239,7 @@ async function rawCall(u, method, path, body, headers = {}, page = u.page) {
       } catch {
         j = { text: text.slice(0, 300) };
       }
-      return { status: r.status, body: j };
+      return { status: r.status, body: j, retryAfter: r.headers.get("Retry-After") };
     },
     [method, path, body, headers],
   );
@@ -264,13 +278,13 @@ async function enroll(u, groups) {
     // not there
   }
   cli(["user", "add", u.name, ...groups.flatMap((g) => ["--group", g]), "--password"], `${u.pw}\n`);
-  let r = await call(u, "POST", "/api/auth/login", { username: u.name, password: u.pw });
+  let r = await authStep(u, "/api/auth/login", { username: u.name, password: u.pw });
   expect(r.status, why(r)).toBe(200);
   expect(r.body.next).toBe("enroll_totp");
-  r = await call(u, "POST", "/api/auth/totp/enroll", {});
+  r = await authStep(u, "/api/auth/totp/enroll", {});
   expect(r.status, why(r)).toBe(200);
   u.secret = r.body.secret;
-  r = await call(u, "POST", "/api/auth/totp/enroll", { code: await nextTotp(u.secret) });
+  r = await authStep(u, "/api/auth/totp/enroll", async () => ({ code: await nextTotp(u.secret) }));
   expect(r.status, why(r)).toBe(200);
 }
 
@@ -820,7 +834,7 @@ for (const name of MATRIX_USERS) {
 T("matrix: pending (never enrolled) gets nothing but the enrollment", async () => {
   // pending got its password from the CLI, then a row on lab: gaining rights before the
   // enrollment is done drops the password (a new enrollment link is made), so it cannot sign in.
-  const r = await call(pending, "POST", "/api/auth/login", { username: "pending", password: pending.pw });
+  const r = await authStep(pending, "/api/auth/login", { username: "pending", password: pending.pw });
   cell("read", "pending", "lab", "", "password sign-in after a grant, before enrolling", "deny", r.status === 200 ? "allow" : "deny", JSON.stringify(r.body));
   for (const [m, p, b] of [
     ["GET", "/api/me"],

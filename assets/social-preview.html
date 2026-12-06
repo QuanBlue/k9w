@@ -1,0 +1,79 @@
+<!doctype html>
+<!-- Source of assets/social-preview.png (1280x640): `node hack/social-preview.mjs`.
+     It uses the app's own font and a screenshot from site/img (demo data only). -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>k9w social preview</title>
+<style>
+@font-face { font-family: "K9w Mono"; src: url("../web/src/fonts/k9w-mono-regular.woff2") format("woff2"); font-weight: 400; }
+@font-face { font-family: "K9w Mono"; src: url("../web/src/fonts/k9w-mono-bold.woff2") format("woff2"); font-weight: 700; }
+:root { --bg: #08090a; --orange: #ffa500; --cyan: #4fd6ff; --blue: #3f8cff; --text: #f2f3f4; --muted: #9aa5b1; }
+* { box-sizing: border-box; margin: 0; }
+html, body { width: 1280px; height: 640px; overflow: hidden; background: var(--bg); }
+body { position: relative; font-family: "K9w Mono", "Cascadia Mono", Consolas, monospace; color: var(--text); }
+
+/* glow and a faint dot grid */
+.bg { position: absolute; inset: 0;
+  background:
+    radial-gradient(640px 420px at 6% 0%, rgba(255, 165, 0, .20), transparent 70%),
+    radial-gradient(700px 520px at 100% 100%, rgba(79, 214, 255, .13), transparent 70%),
+    radial-gradient(circle, rgba(255, 255, 255, .07) 1px, transparent 1.4px) 0 0 / 26px 26px; }
+.edge { position: absolute; left: 0; right: 0; top: 0; height: 5px; z-index: 5;
+  background: linear-gradient(90deg, var(--orange), #ffd27a 45%, var(--cyan)); }
+
+/* the app, tilted, bleeding off the right and bottom edges */
+.shot { position: absolute; left: 500px; top: 150px; width: 860px; height: 511px; border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, .18); overflow: hidden; background: #000;
+  transform: perspective(1700px) rotateY(-9deg) rotateX(2deg); transform-origin: 0 50%;
+  box-shadow: 0 0 0 1px rgba(255, 165, 0, .18), 0 30px 80px rgba(0, 0, 0, .75), -30px 0 90px rgba(255, 165, 0, .12); }
+.shot img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: 0 0; }
+.fade { position: absolute; left: 470px; top: 0; width: 120px; height: 640px;
+  background: linear-gradient(90deg, var(--bg) 8%, transparent); }
+
+.brand { position: absolute; left: 64px; top: 70px; display: flex; align-items: center; gap: 22px; }
+.mark { width: 84px; height: 84px; }
+.word { font-size: 92px; font-weight: 700; color: var(--orange); line-height: 1; letter-spacing: -2px; display: flex; align-items: flex-end; }
+.caret { display: inline-block; width: 24px; height: 62px; margin-left: 10px; margin-bottom: 8px; background: var(--cyan); }
+h1 { position: absolute; left: 64px; top: 205px; font-size: 40px; font-weight: 700; line-height: 1.15; letter-spacing: -.5px; width: 470px; }
+h1 span { color: var(--orange); }
+.lede { position: absolute; left: 64px; top: 330px; width: 400px; font-size: 19px; line-height: 1.55; color: var(--muted); }
+
+.keys { position: absolute; left: 64px; top: 452px; width: 420px; display: flex; flex-wrap: wrap; gap: 10px 10px; }
+.key { display: flex; align-items: center; gap: 9px; font-size: 16px; color: var(--muted); }
+.key b { font-weight: 700; color: var(--blue); }
+.key i { font-style: normal; color: var(--cyan); }
+
+.foot { position: absolute; left: 64px; bottom: 44px; display: flex; gap: 26px; font-size: 18px; }
+.foot .url { color: var(--orange); font-weight: 700; }
+.foot .gh { color: var(--muted); }
+</style>
+</head>
+<body>
+<div class="bg"></div>
+<div class="edge"></div>
+
+<div class="shot"><img src="../site/img/overview.webp" alt=""></div>
+<div class="fade"></div>
+
+<div class="brand">
+  <svg class="mark" viewBox="0 0 512 512" aria-hidden="true">
+    <rect width="512" height="512" rx="120" fill="#ffa500"/>
+    <path d="M168 120 L168 392 M352 120 L168 268 L352 392" fill="none" stroke="#000" stroke-width="76" stroke-linecap="round" stroke-linejoin="round"/>
+  </svg>
+  <div class="word">k9w<span class="caret"></span></div>
+</div>
+
+<h1>The <span>k9s</span> workflow,<br>in your browser.</h1>
+<p class="lede">Keyboard-first Kubernetes web UI. One binary, read-only by default, and the cluster's own RBAC decides.</p>
+
+<div class="keys">
+  <div class="key"><b>&lt;/&gt;</b> filter</div>
+  <div class="key"><b>&lt;:&gt;</b> command</div>
+  <div class="key"><b>&lt;d&gt;</b> describe</div>
+  <div class="key"><b>&lt;?&gt;</b> help</div>
+</div>
+
+<div class="foot"><span class="url">k9w.dev</span><span class="gh">github.com/QuanBlue/k9w</span></div>
+</body>
+</html>

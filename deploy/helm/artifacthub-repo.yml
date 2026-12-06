@@ -1,0 +1,4 @@
+# Artifact Hub repository metadata for oci://ghcr.io/quanblue/charts/k9w.
+# chart.yml pushes it to that repository under the tag "artifacthub.io"; the ID proves to
+# Artifact Hub that the publisher controls the registry (Verified Publisher).
+repositoryID: 50061f19-d833-41b5-a6f5-fa14e096cc20

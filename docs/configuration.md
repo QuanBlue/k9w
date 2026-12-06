@@ -1,0 +1,41 @@
+# Configuration
+
+
+Commands:
+
+| Command | What it does |
+|---|---|
+| `k9w serve` | Run the web server |
+| `k9w user` | Manage accounts: `add`, `link`, `list`, `passwd`, `disable`, `enable`, `reset-2fa`, `unlock`, `delete` |
+| `k9w cluster` | Manage clusters from the command line: `list`, `add`, `delete`, `test`, `access`, `look`, `rbac` |
+| `k9w settings show\|reset` | Print or remove the settings saved in the admin console (local mode) |
+| `k9w ai check` | Send one small request to each configured model |
+| `k9w backup`, `k9w restore` | Write an encrypted backup of the whole state, or replace the state with one ([deploy.md](deploy.md#backup-and-restore)). `k9w backup keygen` makes an age key, `k9w backup list` lists a bucket |
+| `k9w port-forward` | On your own computer: the local end of a TCP port forward made in the web UI |
+| `k9w version` | Print version information |
+
+The mode follows from the flags: `--dev-kubeconfig` is dev mode, `--kubeconfig` with `--users-file` is local mode, and neither inside a pod is in-cluster mode. Main `serve` flags (`k9w serve -h` lists all of them):
+
+| Flag | Default | Purpose |
+|---|---|---|
+| `--listen` | `127.0.0.1:8080` | Address to listen on (dev mode: `127.0.0.1` only) |
+| `--external-url` | none | URL browsers use, may include a sub path; required outside dev mode; `https` unless loopback |
+| `--context` | current | Kubeconfig context (dev and local mode) |
+| `--groups` | the three built-in groups | Allowlist of groups k9w may impersonate |
+| `--session-idle-timeout` | `30m` | End idle sessions (never above the absolute timeout) |
+| `--session-absolute-timeout` | `12h` | End sessions this long after login |
+| `--exec-idle-timeout` | `15m` | Close a shell with no input |
+| `--exec-max-lifetime` | `4h` | Close a shell that has been open this long |
+| `--max-shells-per-user` | `8` | Shells one user may have open at once, on each replica |
+| `--stream-recheck-interval` | `60s` | How often open shells, log follows and watches are checked against RBAC again |
+| `--port-forward-origin` | none | Separate origin for the pages of port forwards, routed to the same server (`https`, no path; recommended with `--feature-port-forward`) |
+| `--replicas` | `1` | In a cluster: how many replicas run; above 1 they learn of each other's sign-outs and settings and divide the per-minute limits. The chart sets it from `replicaCount` |
+| `--audit-file` | none | In a cluster with one replica: also write the audit log to this file on a volume |
+| `--audit-webhook-url` | none | Also post audit events to this `https` URL; `--audit-webhook-token-file`, `--audit-webhook-ca-file` |
+| `--backup-s3-bucket` | none | Turn on scheduled backups to S3-compatible storage; with `--backup-s3-endpoint`, `--backup-recipients` (age public keys), `--backup-s3-credentials-dir` or `--backup-s3-role-arn`, `--backup-schedule` (default `0 2 * * *` UTC), `--backup-keep` (14), `--backup-catchup` (6h). The chart sets them from `backup.objectStorage` |
+| `--trusted-proxies` | none | CIDRs whose `X-Forwarded-For` is trusted |
+| `--ai-config` | none | Assistant configuration file; optional with accounts, required in dev mode with `--feature-ai` |
+| `--volume-stats` | off | Show `USED` and `%USED` of volumes, read from the kubelets with a token that can only read node statistics ([docs](security.md#volume-statistics)); `--volume-stats-token-file`, `--volume-stats-ca-file`, `--volume-stats-insecure-skip-tls-verify`, `--volume-stats-port` and `--volume-stats-interval` tune it |
+| `--log-level` | `info` | `debug`, `info`, `warn`, `error` |
+
+Most flags also have a `K9W_*` environment variable (for example `K9W_FEATURE_EXEC`); flags win. In a cluster, set the matching [chart values](deploy.md#values). Assistant setup: [in a cluster](deploy.md#ai-assistant), [on your machine](local-mode.md#enable-the-ai-assistant).

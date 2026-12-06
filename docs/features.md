@@ -1,0 +1,48 @@
+# Features
+
+Everything k9w does today, on `master` and the `edge` image. The [README](../README.md) has the short version.
+
+
+**Browse**
+
+- Opens on a cluster overview (`:overview`): summary tiles and four cards with charts (what needs attention, the namespaces, the cluster and its nodes, warning events and changes of the last hour). A card opens its full table; it is read with your own rights, so you see only what they allow.
+- Any resource, custom resources included, through API discovery and the Table API, with live watches and a virtualised table.
+- Sort, filter (`/`: text or regular expression, a `!` prefix inverts), command bar (`:`) with completion, namespace favourites on `0`-`9`.
+- Label selectors (`/-l app=web,tier!=db`, applied by the cluster) and fuzzy name match (`/-f`); filter and order are part of the address.
+- Drill down (deployment, pods, containers, logs) with breadcrumbs and deep-linkable URLs; jump to a row's owner (`shift-j`) or open the XRay tree of a workload (`shift-x`).
+- Logs of all pods of a Deployment, StatefulSet, DaemonSet, ReplicaSet, Job or Service (`l`): one view with a `pod/container` prefix that follows rollouts (up to 20 containers).
+- Bookmarks: keep a list view under a name (`Shift-b`), open it again from `:bm`; stored in the browser only.
+- Describe and YAML; logs with range presets, previous container, wrap, timestamps and autoscroll.
+- CPU and memory columns and header charts (needs metrics-server).
+- Cluster diagnostic in the header: one line that says whether the cluster is healthy (nodes, failing pods, API server, recent warnings), with a detail panel on `!`; read with your own permissions.
+- Used space of PVCs and PVs (`USED`, `%USED`) from the kubelets, off by default (`--volume-stats`; needs only `nodes/stats`, never `nodes/proxy`).
+- 43 themes, an in-app user guide (`:guide`, in English, showing only what your role and the server's features allow), and a `?` help generated from the key table.
+
+**Operate**
+
+- Interactive shell in a container (`--feature-exec`).
+- Mark rows (`space`) to delete, kill, scale, restart, cordon or uncordon them together.
+- Edit (as `kubectl edit`: removed lines are removed, a concurrent change is never overwritten), delete and kill (type the name), scale, rollout restart (`--read-only=false`).
+- Nodes: cordon, uncordon and drain (Eviction API, PodDisruptionBudgets respected, live progress). Workloads: set image, rollout history and undo. CronJobs: trigger, suspend and resume. The history is a read; the rest need `--read-only=false`.
+- Secret decode, and editing Secrets together with writes (`--feature-secret-reveal`).
+- Helm releases (`:helm`) without the Helm SDK: list, history, notes and manifest; values need the reveal flag, rollback and uninstall need writes.
+- `:can-i`: what you, or for super-admins another account, may do in a namespace.
+- Port forwarding to a pod or Service over HTTP and WebSocket (`shift-f`, `:pf`; `--feature-port-forward`): a random link that ends with your session, with the pod's page in a sandbox; for databases and other protocols, a raw TCP forward through `k9w port-forward` ([details](security.md#port-forwarding)).
+- The YAML editor is vim (always on, starts in normal mode; `:w`, `:wq`, `:q`, `Ctrl-s`), and long lines wrap.
+- Leaving the YAML editor or an admin form with unsaved changes asks: save (or apply), discard or cancel.
+
+**Accounts and administration**
+
+- Local users with a password and a second factor, TOTP or a passkey (WebAuthn: fingerprint, face, screen lock or security key; `:passkeys`), recovery codes, idle and absolute session timeouts, `:passwd`. Passkeys need HTTPS at a host name, or `localhost`.
+- Built-in groups `k9w:viewer`, `k9w:editor` and `k9w:super-admin`, per-cluster access tables, and k9w cluster admins who manage the accounts of their own clusters.
+- Admin console (`:admin`): Users, Clusters, Security, Server, AI, Backup, Statistics and Audit log (export and restore the whole state as one encrypted file). In a cluster, the audit log view holds recent events only, Security and Server are read-only, and creating groups works in [local mode](local-mode.md) only.
+- Several clusters: super-admins add remote clusters, users switch with `:ctx`, and each tab keeps its cluster in the URL. A kubeconfig that cannot impersonate works too, with a [shared identity](security.md#shared-identity) and a role ceiling per namespace.
+- In a cluster: statistics, assistant token budgets and conversations (encrypted), lockouts and port forwards are [kept in Secrets](deploy.md#where-k9w-keeps-its-data), so they survive restarts and show one total; [several replicas](deploy.md#replicas) without a database; and an [audit log](deploy.md#audit-log) sent to a webhook or, with one replica, kept on a volume. In local mode the same state is files next to the users file ([local mode](local-mode.md)).
+- [Backup and restore](deploy.md#backup-and-restore) of the whole state as one encrypted file (`k9w backup`, `k9w restore`, or the admin console), across clusters and local mode, with a safety backup before a restore; optional [scheduled backups to S3-compatible storage](deploy.md#scheduled-backups-to-object-storage), encrypted to age public keys that never enter the cluster. Their settings are edited in the admin console in local mode and come from Helm values in a cluster.
+
+**AI assistant** (off by default)
+
+- Investigates a workload with your own permissions: objects, events, logs, usage and Helm history.
+- Cannot write. A fix is a proposal card with the real change, which you confirm or reject.
+- Anthropic, OpenAI and OpenAI-compatible endpoints (Ollama, vLLM, LM Studio, OpenRouter, LiteLLM, ...).
+- Optional metrics history from a Prometheus (or Thanos, VictoriaMetrics, Mimir): CPU, memory, restarts, throttling, OOM kills, network, disk. The model fills fixed query templates and k9w checks your permissions first; it needs cAdvisor, kube-state-metrics and node-exporter. See [security.md](security.md#metrics-from-a-prometheus).

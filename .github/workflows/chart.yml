@@ -80,6 +80,7 @@ jobs:
           [[ "$digest" == sha256:* ]] || { echo "no digest in the helm push output"; exit 1; }
           printf '%s' "$REGISTRY_TOKEN" | cosign login ghcr.io --username "$REGISTRY_USER" --password-stdin
           cosign sign --yes "ghcr.io/$owner/charts/k9w@$digest"
+          echo "OWNER=$owner" >> "$GITHUB_ENV"
           {
             echo "### Chart pushed"
             echo '```'
@@ -87,3 +88,27 @@ jobs:
             echo "digest: $digest"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: deploy/helm/artifacthub-repo.yml
+          sparse-checkout-cone-mode: false
+      # Artifact Hub reads deploy/helm/artifacthub-repo.yml from the tag "artifacthub.io" of the
+      # chart repository: its repositoryID gives the Verified Publisher label.
+      - name: Push the Artifact Hub metadata
+        env:
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ github.token }}
+          ORAS_VERSION: 1.4.0
+          ORAS_SHA256: d8e1dce2fd8ce996f1d901845b688eb0cf505a6082897606f053825bb47935d1
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsSLo oras.tar.gz "https://github.com/oras-project/oras/releases/download/v$ORAS_VERSION/oras_${ORAS_VERSION}_linux_amd64.tar.gz"
+          echo "$ORAS_SHA256  oras.tar.gz" | sha256sum -c -
+          tar -xzf oras.tar.gz oras
+          cp "$GITHUB_WORKSPACE/deploy/helm/artifacthub-repo.yml" artifacthub-repo.yml
+          printf '%s' "$REGISTRY_TOKEN" | ./oras login ghcr.io --username "$REGISTRY_USER" --password-stdin
+          ./oras push "ghcr.io/$OWNER/charts/k9w:artifacthub.io" \
+            --config /dev/null:application/vnd.cncf.artifacthub.config.v1+yaml \
+            artifacthub-repo.yml:application/vnd.cncf.artifacthub.repository-metadata.layer.v1.yaml

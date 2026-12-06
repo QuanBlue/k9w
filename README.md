@@ -13,6 +13,7 @@ Read-only by default, Kubernetes RBAC decides, no database, no CDN, no telemetry
 [![Last Commit](https://img.shields.io/github/last-commit/QuanBlue/k9w)](https://github.com/QuanBlue/k9w/commits)
 [![CI, e2e and image](https://github.com/QuanBlue/k9w/actions/workflows/image.yml/badge.svg?branch=master)](https://github.com/QuanBlue/k9w/actions/workflows/image.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-0a64d8)](LICENSE)
+[![Artifact Hub](https://img.shields.io/endpoint?url=https://artifacthub.io/badge/repository/k9w)](https://artifacthub.io/packages/helm/k9w/k9w)
 ![Go](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)
 ![SolidJS](https://img.shields.io/badge/SolidJS-1.9-2C4F7C?logo=solid&logoColor=white)
 ![Kubernetes](https://img.shields.io/badge/Kubernetes-1.29%2B-326CE5?logo=kubernetes&logoColor=white)
@@ -122,7 +123,7 @@ kubectl -n k9w exec deploy/k9w -- k9w user add alice --group k9w:super-admin
 
 No Ingress yet? For a quick trial, leave out the `ingress` flags, set `externalURL=http://localhost:8080`, and run `kubectl -n k9w port-forward svc/k9w 8080:80`. k9w only answers for the host in `externalURL`.
 
-Gateway API, values, backups and uninstalling: [docs/deploy.md](docs/deploy.md). Released charts are also on [Artifact Hub](https://artifacthub.io/packages/search?repo=k9w) (`oci://ghcr.io/quanblue/charts/k9w`).
+Gateway API, values, backups and uninstalling: [docs/deploy.md](docs/deploy.md). Released charts are also on [Artifact Hub](https://artifacthub.io/packages/helm/k9w/k9w) (`oci://ghcr.io/quanblue/charts/k9w`).
 
 ### Download the k9w program
 

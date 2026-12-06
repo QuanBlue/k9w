@@ -1,0 +1,78 @@
+# k9w
+
+**k9s for the web:** the keyboard-first k9s workflow for Kubernetes, in a browser tab.
+One static binary with a Go backend and an embedded frontend. Read-only by default,
+Kubernetes RBAC decides, no database, no CDN, no telemetry.
+
+[Website](https://k9w.dev/) · [GitHub](https://github.com/QuanBlue/k9w) ·
+[Deploy guide](https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md) ·
+[Security](https://github.com/QuanBlue/k9w/blob/master/docs/security.md)
+
+![k9w cluster overview](https://k9w.dev/img/overview.webp)
+
+> **Early development (v0.1).** k9w can read Secrets and open shells, and it has had no
+> independent security review. In-cluster mode has been tested on kind only. Read the
+> [security notes](https://github.com/QuanBlue/k9w/blob/master/docs/security.md) before you
+> expose it to anyone.
+
+## What it does
+
+- **The k9s keys in a browser:** `j`/`k`, `/` to filter, `:` for any resource (CRDs too),
+  `Enter` to drill down, `l` for logs, `shift-x` for the XRay of a workload.
+- **Kubernetes RBAC decides:** each request impersonates the signed-in user with the groups
+  of the cluster's access table. Built-in roles: viewer, editor, super-admin, and cluster
+  admins who manage only their own clusters.
+- **Accounts with two-factor** (TOTP or passkey), a fresh second factor for every write, an
+  audit log, an admin console and encrypted backups.
+- **AI assistant** (off by default): investigates with your own permissions, cannot write,
+  and proposes fixes you confirm or reject.
+
+## Install
+
+Kubernetes 1.29 or later, and TLS in front of k9w (an Ingress or Gateway API).
+
+```sh
+helm install k9w oci://ghcr.io/quanblue/charts/k9w -n k9w --create-namespace \
+  --set externalURL=https://k9w.example.com \
+  --set ingress.enabled=true --set ingress.className=<class> \
+  --set ingress.tls.secretName=k9w-tls
+
+# Prints a one-time link: open it to set your password and two-factor.
+kubectl -n k9w exec deploy/k9w -- k9w user add alice --group k9w:super-admin
+```
+
+With Gateway API, set `httpRoute.enabled=true` and `httpRoute.parentRefs` instead of the
+`ingress` values.
+
+No Ingress yet? For a quick trial, leave out the `ingress` values, set
+`externalURL=http://localhost:8080`, and run `kubectl -n k9w port-forward svc/k9w 8080:80`.
+k9w only answers for the host in `externalURL`.
+
+## Main values
+
+| Value | Default | Purpose |
+|---|---|---|
+| `externalURL` | `""` | URL browsers use (required); `https` unless loopback |
+| `features.readOnly` | `true` | Set `false` to allow edit, delete, scale, restart, drain |
+| `features.exec` | `false` | Shell into containers |
+| `features.secretReveal` | `false` | Show Secret values |
+| `features.portForward` | `false` | Port forwarding from the browser |
+| `ai.enabled` | `false` | The AI assistant (needs a model provider) |
+| `ingress.*`, `httpRoute.*` | off | How traffic reaches k9w |
+| `replicaCount` | `1` | Pods, 1 to 10; state is kept in Secrets, no database |
+| `networkPolicy.enabled` | `true` | Limit the pod's ports |
+
+Every value is described in `values.yaml` and checked by `values.schema.json`; the full
+reference is the [deploy guide](https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md#values).
+
+`helm uninstall` also deletes the data k9w stored in the cluster (accounts, settings); set
+`uninstall.keepData=true` to keep it.
+
+## Verify
+
+The chart on GHCR is signed with cosign (keyless) by the release workflow:
+[how to verify](https://github.com/QuanBlue/k9w/blob/master/docs/security.md#verify-the-chart).
+
+---
+
+Open source, Apache-2.0. Inspired by k9s. Not affiliated with k9s.

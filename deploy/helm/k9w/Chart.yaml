@@ -7,7 +7,8 @@ version: 0.1.0
 # Release tag v0.1.0 publishes the image as ghcr.io/<owner>/k9w:0.1.0 (no "v").
 appVersion: "0.1.0"
 kubeVersion: ">=1.29.0-0"
-home: https://github.com/QuanBlue/k9w
+home: https://k9w.dev
+icon: https://k9w.dev/assets/logo.svg
 sources:
   - https://github.com/QuanBlue/k9w
 keywords:
@@ -16,3 +17,10 @@ keywords:
   - k9s
 annotations:
   artifacthub.io/license: Apache-2.0
+  artifacthub.io/links: |
+    - name: Website
+      url: https://k9w.dev
+    - name: Deploy guide
+      url: https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md
+    - name: Security
+      url: https://github.com/QuanBlue/k9w/blob/master/docs/security.md

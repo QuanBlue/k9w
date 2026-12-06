@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/QuanBlue/k9w/internal/audit"
@@ -156,10 +157,10 @@ const leakWindow = 160 // folded characters of the prompt that count as a passag
 var (
 	canaryFold    = leakFold(leakCanary)
 	canaryRevFold = reverseString(canaryFold)
-	// promptWindows holds every leakWindow-long folded passage of the system
-	// prompt, and promptHeads the first 8 characters of each, a cheap first
-	// test before a passage is looked up.
-	promptWindows, promptHeads = func() (map[string]struct{}, map[uint64]struct{}) {
+	// promptIndex holds every leakWindow-long folded passage of the system
+	// prompt, and the first 8 characters of each, a cheap first test before a
+	// passage is looked up. It is built on first use (about 0.7 MiB).
+	promptIndex = sync.OnceValues(func() (map[string]struct{}, map[uint64]struct{}) {
 		p := leakFold(SystemPrompt)
 		m := make(map[string]struct{}, len(p))
 		h := make(map[uint64]struct{}, len(p))
@@ -168,7 +169,7 @@ var (
 			h[head8(p, i)] = struct{}{}
 		}
 		return m, h
-	}()
+	})
 )
 
 // head8 packs the 8 bytes of s at i (len(s) >= i+8).
@@ -210,6 +211,7 @@ func foldedLeak(f string) bool {
 	if strings.Contains(f, canaryFold) || strings.Contains(f, canaryRevFold) {
 		return true
 	}
+	promptWindows, promptHeads := promptIndex()
 	for i := 0; i+leakWindow <= len(f); i++ {
 		if _, ok := promptHeads[head8(f, i)]; !ok {
 			continue

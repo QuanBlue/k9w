@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { dots, levelOf, loadHistory, push, PULSE_MIN_WIDTH, PULSE_RESERVE_FROM, pulseFits, saveHistory, shown, summary, yRange } from "./pulse";
+import { dots, levelOf, loadHistory, metricsMissing, NO_METRICS_REASON, push, PULSE_MIN_WIDTH, PULSE_RESERVE_FROM, pulseFits, saveHistory, shown, summary, yRange } from "./pulse";
 
 describe("header charts", () => {
   it("draws the charts from the minimum width up", () => {
@@ -74,5 +74,24 @@ describe("pulse summary and history", () => {
     m.set("k9w.pulse", "{not json");
     expect(loadHistory(2000, store)).toEqual([]);
     expect(loadHistory(2000, undefined)).toEqual([]);
+  });
+});
+
+describe("no metrics", () => {
+  it("is missing only once samples came and none has a value", () => {
+    expect(metricsMissing([])).toBe(false); // nothing read yet: still waiting, not missing
+    expect(metricsMissing([{ cpu: null, mem: null }])).toBe(true);
+    expect(metricsMissing([{ cpu: null, mem: null }, { cpu: null, mem: 40 }])).toBe(false);
+    expect(metricsMissing([{ cpu: 12, mem: null }])).toBe(false);
+  });
+  it("names both causes: no metrics-server, or no RBAC to read node metrics", () => {
+    expect(NO_METRICS_REASON).toMatch(/metrics-server/);
+    expect(NO_METRICS_REASON).toMatch(/RBAC/);
+    expect(NO_METRICS_REASON).toMatch(/metrics\.k8s\.io/);
+  });
+  it("keeps the charts drawn: no notice text inside the chart area", () => {
+    const src = readFileSync(new URL("./Pulse.tsx", import.meta.url), "utf8");
+    expect(src).not.toMatch(/pulse-na/);
+    expect(src).not.toMatch(/cluster usage n\/a/);
   });
 });

@@ -640,8 +640,12 @@ func groupEvents(evs []eventJSON, now time.Time) []EventGroup {
 // warningTimeline counts the Warning events of the last EventWindow by the
 // TimelineStep they last happened in, the oldest slot first. An event is
 // counted once, however often it repeated (its occurrences are in the groups).
-func warningTimeline(evs []eventJSON, now time.Time) []int {
+// The second result is, per slot, its top SlotTopN reasons and objects
+// (nil for an empty slot), for the chart's tooltip.
+func warningTimeline(evs []eventJSON, now time.Time) ([]int, []*SlotTop) {
 	out := make([]int, Buckets)
+	reasons := make([]map[string]int, Buckets)
+	objects := make([]map[string]int, Buckets)
 	for _, e := range evs {
 		if e.Type != "" && e.Type != "Warning" {
 			continue
@@ -657,7 +661,47 @@ func warningTimeline(evs []eventJSON, now time.Time) []int {
 		if d > EventWindow { // the window of groupEvents, so the slots add up to its counts
 			continue
 		}
-		out[Buckets-1-min(int(d/TimelineStep), Buckets-1)]++
+		i := Buckets - 1 - min(int(d/TimelineStep), Buckets-1)
+		out[i]++
+		if reasons[i] == nil {
+			reasons[i], objects[i] = map[string]int{}, map[string]int{}
+		}
+		reasons[i][e.Reason]++
+		if io := e.InvolvedObject; io.Name != "" {
+			ns := io.Namespace
+			if ns == "" {
+				ns = e.Metadata.Namespace
+			}
+			name := io.Name
+			if ns != "" {
+				name = ns + "/" + name
+			}
+			objects[i][io.Kind+"/"+name]++
+		}
+	}
+	tops := make([]*SlotTop, Buckets)
+	for i := range tops {
+		if reasons[i] != nil {
+			tops[i] = &SlotTop{Reasons: topCounts(reasons[i], SlotTopN), Objects: topCounts(objects[i], SlotTopN)}
+		}
+	}
+	return out, tops
+}
+
+// topCounts is the n most counted names of m, the most first, then by name.
+func topCounts(m map[string]int, n int) []NameCount {
+	out := make([]NameCount, 0, len(m))
+	for k, v := range m {
+		out = append(out, NameCount{Name: capText(k), Count: v})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Count != out[j].Count {
+			return out[i].Count > out[j].Count
+		}
+		return out[i].Name < out[j].Name
+	})
+	if len(out) > n {
+		out = out[:n]
 	}
 	return out
 }

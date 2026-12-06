@@ -88,6 +88,16 @@ export interface OvEventGroup {
   message: string;
 }
 
+export interface NameCount {
+  name: string;
+  count: number;
+}
+
+export interface SlotTop {
+  reasons: NameCount[];
+  objects?: NameCount[];
+}
+
 export interface OvChange {
   kind: string;
   namespace: string;
@@ -113,6 +123,8 @@ export interface OverviewReport {
   pods?: OvPods;
   /** Warning events per 5 minutes of the last hour, the oldest first. */
   warningTimeline?: number[];
+  /** Per slot of warningTimeline: its top reasons and objects ("Kind/ns/name"); null when empty. Absent from an older server. */
+  warningTop?: (SlotTop | null)[];
   notes: string[];
 }
 
@@ -191,44 +203,6 @@ export interface BlockData {
   cardCells?: number;
   /** One dim line under the list: why columns are left out ("no metrics: CPU and MEM hidden"). */
   note?: string;
-}
-
-export type AreaName = "att" | "ns" | "cl" | "ev";
-const AREA: Record<BlockId, AreaName> = { attention: "att", namespaces: "ns", cluster: "cl", events: "ev" };
-
-export interface SummaryLayout {
-  /** grid-template-columns, grid-template-rows and grid-template-areas of the summary. */
-  cols: string;
-  rows: string;
-  areas: string;
-  /** The grid area of each card shown. */
-  area: Partial<Record<BlockId, AreaName>>;
-}
-
-/**
- * The grid of the summary for the cards shown, filling the frame with no empty slot: four in two
- * rows (attention and namespaces above, events and cluster below); three with the first one on the
- * left at full height and the other two stacked on the right; two side by side; one alone.
- */
-export function summaryLayout(shown: readonly BlockId[], need: Partial<Record<BlockId, number>> = {}): SummaryLayout {
-  const area: SummaryLayout["area"] = {};
-  for (const id of shown) area[id] = AREA[id];
-  const a = shown.map((id) => AREA[id]);
-  const wide = shown[0] === "attention" ? "3fr 2fr" : "1fr 1fr"; // the attention list has the long columns
-  switch (a.length) {
-    case 4:
-      return { cols: "3fr 2fr", rows: "1fr 1fr", areas: '"att ns" "ev cl"', area };
-    case 3: {
-      // The top right card takes the lines it needs (at most half), the one below it the rest.
-      const n = need[shown[1]!];
-      const rows = n === undefined ? "1fr 1fr" : `min(calc(var(--row-h) * ${Math.max(n, 4)}), 50%) 1fr`;
-      return { cols: wide, rows, areas: `"${a[0]} ${a[1]}" "${a[0]} ${a[2]}"`, area };
-    }
-    case 2:
-      return { cols: wide, rows: "1fr", areas: `"${a[0]} ${a[1]}"`, area };
-    default:
-      return { cols: "1fr", rows: "1fr", areas: a.length ? `"${a[0]}"` : '"."', area };
-  }
 }
 
 /**
@@ -490,16 +464,76 @@ function events(r: OverviewReport, now: number): BlockData {
 export const SLOTS = 12;
 export const SLOT_MS = 5 * 60_000;
 
+/** The slot a time falls in, counted back from `ref` (the report's time), or -1 outside the last hour. As the server counts. */
+export function slotOf(ref: number, at: number): number {
+  const d = Math.max(0, ref - at);
+  if (!Number.isFinite(d) || d > SLOTS * SLOT_MS) return -1;
+  return SLOTS - 1 - Math.min(Math.floor(d / SLOT_MS), SLOTS - 1);
+}
+
 /** The changes of the report per slot of the last hour (counted at their time, against the report's). */
 export function changeTimeline(r: OverviewReport): number[] {
   const out = new Array<number>(SLOTS).fill(0);
   const ref = Date.parse(r.at);
   for (const c of r.changes) {
-    const d = Math.max(0, ref - Date.parse(c.at));
-    if (!Number.isFinite(d) || d > SLOTS * SLOT_MS) continue;
-    out[SLOTS - 1 - Math.min(Math.floor(d / SLOT_MS), SLOTS - 1)]!++;
+    const i = slotOf(ref, Date.parse(c.at));
+    if (i >= 0) out[i]!++;
   }
   return out;
+}
+
+/** The changes of slot i. */
+export function slotChanges(r: OverviewReport, i: number): OvChange[] {
+  const ref = Date.parse(r.at);
+  return r.changes.filter((c) => slotOf(ref, Date.parse(c.at)) === i);
+}
+
+/** What slot i of the Warning events had most: its reasons and objects (none from an older server). */
+export function slotTop(r: OverviewReport, i: number): SlotTop | null {
+  const t = r.warningTop;
+  return t && t.length === SLOTS ? (t[i] ?? null) : null;
+}
+
+const two = (n: number) => String(n).padStart(2, "0");
+/** "14:05", local time. */
+export const clock = (t: number): string => {
+  const d = new Date(t);
+  return `${two(d.getHours())}:${two(d.getMinutes())}`;
+};
+
+/**
+ * The time window of slot i of a report read at `at` (ms), in local clock time and in minutes
+ * ago: "14:05–14:10 (25–20m ago)"; the newest slot ends "now": "14:55–15:00 (5m ago–now)".
+ */
+export function slotWindow(i: number, at: number, fmt: (t: number) => string = clock): string {
+  const from = (SLOTS - i) * (SLOT_MS / 60_000);
+  const to = from - SLOT_MS / 60_000;
+  const range = `${fmt(at - from * 60_000)}–${fmt(at - to * 60_000)}`;
+  return `${range} (${to === 0 ? `${from}m ago–now` : `${from}–${to}m ago`})`;
+}
+
+/** "BackOff ×10, UnexpectedJob ×2". */
+export const countsText = (items: readonly NameCount[]): string => items.map((x) => `${x.name} ×${x.count}`).join(", ");
+
+/** The top changed workloads of slot i, the most changed first: "Deployment/ns/web ×2". */
+export function slotChanged(r: OverviewReport, i: number, n = 3): NameCount[] {
+  const m = new Map<string, number>();
+  for (const c of slotChanges(r, i)) {
+    const k = `${c.kind}/${objName(c)}`;
+    m.set(k, (m.get(k) ?? 0) + 1);
+  }
+  return [...m].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)).slice(0, n);
+}
+
+/**
+ * The rows of block 4 for one slot (a click on its column): the Warning reasons the slot had
+ * and the changes made in it; the headings stay. slot < 0: all.
+ */
+export function bySlot(rows: readonly OvRow[], r: OverviewReport, slot: number): OvRow[] {
+  if (slot < 0) return [...rows];
+  const reasons = new Set((slotTop(r, slot)?.reasons ?? []).map((x) => x.name));
+  const changed = new Set(slotChanges(r, slot).map((c) => `c|${c.kind}|${c.namespace}|${c.name}`));
+  return rows.filter((row) => row.heading || (row.key.startsWith("e|") ? reasons.has(row.key.slice(2)) : changed.has(row.key)));
 }
 
 /** The Warning events per slot (a report from an older server has none: null). */

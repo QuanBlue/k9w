@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -388,6 +389,17 @@ func TestPodCountsRequestsTimeline(t *testing.T) {
 	if sum != total {
 		t.Errorf("the slots add up to %d, the groups to %d", sum, total)
 	}
+	// Each slot with events names its reasons and objects; an empty slot is null.
+	top := rep.WarningTop
+	if len(top) != Buckets || top[5] != nil || top[10] == nil || top[0] == nil {
+		t.Fatalf("top %v", top)
+	}
+	if want := []NameCount{{Name: "A", Count: 1}}; !reflect.DeepEqual(top[10].Reasons, want) || !reflect.DeepEqual(top[10].Objects, []NameCount{{Name: "Pod/team-a/x", Count: 1}}) {
+		t.Errorf("slot 10 %+v", top[10])
+	}
+	if top[0].Reasons[0].Name != "B" {
+		t.Errorf("slot 0 %+v", top[0])
+	}
 	// A namespace-scoped report counts its own pods and sets no requests against the whole cluster.
 	lim := Compute(context.Background(), f, Options{Namespaces: []string{"team-a"}, Now: func() time.Time { return now }})
 	if lim.Pods.Total != 5 || lim.Cluster == nil || lim.Cluster.Requests != nil || lim.Cluster.Allocatable == nil {
@@ -463,5 +475,17 @@ func TestComputePagedList(t *testing.T) {
 	}
 	if len(rep.Notes) == 0 || len(rep.Attention) != 1 { // b-api's deployment only
 		t.Errorf("notes %v, attention %+v", rep.Notes, rep.Attention)
+	}
+}
+
+// A slot names at most SlotTopN reasons, the most frequent first, ties by name.
+func TestTopCounts(t *testing.T) {
+	got := topCounts(map[string]int{"b": 2, "a": 2, "c": 5, "d": 1}, SlotTopN)
+	want := []NameCount{{"c", 5}, {"a", 2}, {"b", 2}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("%v", got)
+	}
+	if got := topCounts(map[string]int{}, SlotTopN); len(got) != 0 {
+		t.Errorf("%v", got)
 	}
 }

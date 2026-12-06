@@ -1,5 +1,5 @@
 // Mounts the real OverviewView (src/test/renderer.ts) on a canned report: the summary's cards
-// open their details (child views of their own address), the keys move between cards and rows,
+// filter in place and open their details with Enter or 1-4 (child views of their own address), the keys move between cards and rows,
 // Enter and d go where the row says, and the report is read again while the page is visible only.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Binding } from "../keys";
@@ -152,10 +152,23 @@ describe("overview view", () => {
     t.dispose();
   });
 
-  it("c and the chips open Needs attention with a preset, which filters it", async () => {
+  it("c filters Needs attention in place on the summary; Enter opens it with that preset", async () => {
     const t = setup();
     await tick();
+    t.press("Tab"); // another card focused: c brings the focus back
     t.press("c");
+    expect(t.nav).not.toHaveBeenCalled(); // in place: the address stays
+    expect(t.view().numHints!.find((x) => x.active)!.key).toBe("1");
+    await tick();
+    expect(textOf(t.root)).toContain("/reason CrashLoopBackOff&gt;");
+    expect(textOf(t.root)).not.toContain("n2Cordoned"); // the cordoned node's row is filtered out
+    // Esc clears the card's filter first, without going back.
+    t.press("Escape");
+    await tick();
+    expect(t.back).not.toHaveBeenCalled();
+    expect(textOf(t.root)).not.toContain("/reason");
+    t.press("c");
+    t.press("Enter");
     expect(t.nav).toHaveBeenLastCalledWith({ ns: "_", resource: "overview", name: "attention", only: "CrashLoopBackOff" }, { child: true });
     await tick();
     expect(textOf(t.root)).not.toContain("n2");

@@ -876,6 +876,14 @@ cosign verify-blob "k9w-$version.tgz" --bundle "k9w-$version.tgz.sigstore.json" 
 
 The identity names `release.yml`, not `image.yml`. The signature covers the packaged chart only: pin the image it runs with `image.digest` after [verifying it](#verify-the-image).
 
+The chart on GHCR (`oci://ghcr.io/quanblue/charts/k9w`) is the same file, pushed and signed by digest by [chart.yml](../.github/workflows/chart.yml):
+
+```sh
+cosign verify ghcr.io/quanblue/charts/k9w:<version> \
+  --certificate-identity-regexp '^https://github.com/QuanBlue/k9w/\.github/workflows/chart\.yml@refs/(tags/v.*|heads/master)$' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
 ## Verify the program
 
 Releases after 0.1.0 attach the `k9w` program as archives, an SPDX SBOM per platform (`k9w_<version>_<os>_<arch>.spdx.json`, the Go modules in the binary), `SHA256SUMS` over all of them, and `SHA256SUMS.sigstore.json`: a keyless cosign signature of the checksums made by [release.yml](../.github/workflows/release.yml) on the version tag. Verify the signature first, then the checksum of what you downloaded:

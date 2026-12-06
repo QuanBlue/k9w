@@ -31,7 +31,9 @@ to that release and the docs at its tag. Images are signed: [verify the image](s
 
 Each GitHub release also has the packaged chart (`k9w-<version>.tgz`); `helm install`
 takes it in place of `deploy/helm/k9w`. From the release after 0.1.0 the package is signed:
-[verify the chart](security.md#verify-the-chart).
+[verify the chart](security.md#verify-the-chart). The released chart is also on GHCR as an
+OCI artifact, listed on [Artifact Hub](https://artifacthub.io/):
+`helm install k9w oci://ghcr.io/quanblue/charts/k9w --version <version> -n k9w --create-namespace`.
 
 ```sh
 helm install k9w deploy/helm/k9w -n k9w --create-namespace \

@@ -4,7 +4,7 @@ name: image
 # the GitHub release.
 #   push to main/master -> ghcr.io/<owner>/k9w:edge, :sha-<short>
 #   tag v1.2.3          -> :1.2.3, :1.2, :1, :latest (stable tags only), :sha-<short>, then the
-#                          release (release.yml)
+#                          release (release.yml) and the chart on GHCR (chart.yml)
 #   pull_request        -> build amd64 only, size check, no push
 #   workflow_dispatch   -> publishes only from main/master or a v* tag
 # Nothing is published unless ci.yml (tests, govulncheck, chart checks) and e2e.yml pass on the
@@ -262,3 +262,15 @@ jobs:
       version: ${{ needs.build.outputs.version }}
       commit: ${{ needs.build.outputs.commit }}
       date: ${{ needs.build.outputs.date }}
+
+  chart:
+    # The released chart also goes to oci://ghcr.io/<owner>/charts/k9w (chart.yml).
+    needs: release
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: read # download the release files
+      packages: write # push to ghcr.io
+      id-token: write # keyless signing of the pushed chart
+    uses: ./.github/workflows/chart.yml
+    with:
+      tag: ${{ github.ref_name }}

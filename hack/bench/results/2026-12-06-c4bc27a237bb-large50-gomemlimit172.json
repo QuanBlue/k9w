@@ -1,0 +1,114 @@
+{
+  "date": "2026-12-06T00:44:50Z",
+  "commit": "c4bc27a237bb",
+  "machine": {
+    "cpu": "Intel(R) Core(TM) Ultra 5 225H",
+    "cores": 12,
+    "memGiB": 17.6,
+    "kernel": "6.18.33.2-microsoft-standard-WSL2",
+    "loadAvgAtStart": "11.08 8.67 7.49",
+    "platform": "linux/amd64"
+  },
+  "versions": {
+    "go": "go1.27.4",
+    "k9w": "k9w v0.1.0-530-gcbd6755-dirty (commit cbd6755e991b, built 2026-12-05T23:01:59Z)",
+    "kubernetes": "v1.36.1",
+    "kwokctl": "kwokctl version v0.8.0 go1.27.4 (linux/amd64)",
+    "podsPerListPage": "100"
+  },
+  "settings": {
+    "steadySeconds": 60,
+    "port": 9106,
+    "goMemLimit": "172MiB"
+  },
+  "presets": [
+    {
+      "name": "large",
+      "nodes": 200,
+      "pods": 20000,
+      "namespaces": 50,
+      "churnPerSec": 20,
+      "setupSeconds": 105.3,
+      "podObjectBytes": 8376,
+      "scenarios": [
+        {
+          "viewers": 50,
+          "mode": "accounts",
+          "users": 5,
+          "idleRssMiB": 39.6,
+          "steadyRssMiB": 185.7,
+          "peakRssMiB": 251.6,
+          "cpuPercent": 35.1,
+          "coldFirstRowsMs": {
+            "n": 5,
+            "p50": 46.4,
+            "p95": 48.5,
+            "max": 48.5
+          },
+          "coldFullTableMs": {
+            "n": 5,
+            "p50": 7806.8,
+            "p95": 8051.4,
+            "max": 8051.4
+          },
+          "warmFirstRowsMs": {
+            "n": 45,
+            "p50": 1807.4,
+            "p95": 2084.1,
+            "max": 2109.7
+          },
+          "warmFullTableMs": {
+            "n": 45,
+            "p50": 1809.1,
+            "p95": 2086.2,
+            "max": 2111.7
+          },
+          "rowsInFirstSnapshot": 20000,
+          "watchLatencyMs": {
+            "n": 1400,
+            "p50": 126.6,
+            "p95": 193.2,
+            "max": 225.1
+          },
+          "probeCreateMs": {
+            "n": 28,
+            "p50": 7.4,
+            "p95": 20,
+            "max": 20.7
+          },
+          "probeEventsMissed": 0,
+          "wsBytesPerSecPerViewer": 319899,
+          "wsFramesPerSecPerViewer": 7.65,
+          "diffByteShare": 1,
+          "maxFrameBytes": 117638,
+          "churnCreatedPerSec": 19.6,
+          "viewerDropsInWindow": 0,
+          "serverSlowClientDrops": 0,
+          "apiRequestsWhileLoading": {
+            "seconds": 10.2,
+            "total": 1010,
+            "perSec": 98.99,
+            "byKind": {
+              "list pods": 1000,
+              "list pods.metrics.k8s.io": 5,
+              "watch pods": 5
+            }
+          },
+          "apiRequestsSteady": {
+            "seconds": 60,
+            "total": 26,
+            "perSec": 0.43,
+            "byKind": {
+              "get /readyz": 1,
+              "list nodes": 4,
+              "list nodes.metrics.k8s.io": 1,
+              "list pods.metrics.k8s.io": 20
+            }
+          },
+          "loadAvgAtStart": "5.77 9.54 8.41",
+          "loadAvgAtEnd": "8.29 9.47 8.47"
+        }
+      ]
+    }
+  ]
+}

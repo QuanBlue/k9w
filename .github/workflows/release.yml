@@ -127,4 +127,4 @@ jobs:
           gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP"/chart/*.tgz "$RUNNER_TEMP"/chart/*.tgz.sigstore.json \
             "$RUNNER_TEMP"/dist/k9w_* "$RUNNER_TEMP"/dist/SHA256SUMS "$RUNNER_TEMP"/dist/SHA256SUMS.sigstore.json \
             --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "k9w $GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" "${flags[@]}"
+            --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" "${flags[@]}"

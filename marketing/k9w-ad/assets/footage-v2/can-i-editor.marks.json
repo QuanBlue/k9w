@@ -1,0 +1,128 @@
+{
+ "duration": 7.07,
+ "viewport": {
+  "w": 1440,
+  "h": 855
+ },
+ "frames": 54,
+ "avgFps": 8.5,
+ "maxGapMs": 1000,
+ "realSeconds": 6.3,
+ "marks": [
+  {
+   "at": 0.67,
+   "label": "command bar open",
+   "box": {
+    "x": 11,
+    "y": 145,
+    "w": 1418,
+    "h": 26
+   },
+   "mouse": {
+    "x": 900,
+    "y": 600
+   }
+  },
+  {
+   "at": 1.37,
+   "label": "typed :can-i",
+   "box": {
+    "x": 11,
+    "y": 145,
+    "w": 1418,
+    "h": 26
+   },
+   "mouse": {
+    "x": 900,
+    "y": 600
+   }
+  },
+  {
+   "at": 2.03,
+   "label": "can-i: rights of demo-editor",
+   "box": {
+    "x": 22,
+    "y": 216,
+    "w": 1396,
+    "h": 589
+   },
+   "mouse": {
+    "x": 900,
+    "y": 600
+   }
+  },
+  {
+   "at": 2.31,
+   "label": "filter prompt open",
+   "box": {
+    "x": 11,
+    "y": 145,
+    "w": 1418,
+    "h": 26
+   },
+   "mouse": {
+    "x": 900,
+    "y": 600
+   }
+  },
+  {
+   "at": 3.55,
+   "label": "typed /pod|sec|dep",
+   "box": {
+    "x": 11,
+    "y": 145,
+    "w": 1418,
+    "h": 26
+   },
+   "mouse": {
+    "x": 900,
+    "y": 600
+   }
+  },
+  {
+   "at": 4.83,
+   "label": "filtered: pods, secrets, deployments",
+   "box": {
+    "x": 22,
+    "y": 212,
+    "w": 1396,
+    "h": 152
+   },
+   "mouse": {
+    "x": 441,
+    "y": 279
+   }
+  }
+ ],
+ "keys": [
+  {
+   "at": 0.4,
+   "key": ":"
+  },
+  {
+   "at": 0.7,
+   "key": "can-i",
+   "start": 0.7,
+   "end": 1.12
+  },
+  {
+   "at": 1.4,
+   "key": "Enter"
+  },
+  {
+   "at": 2.04,
+   "key": "/"
+  },
+  {
+   "at": 2.32,
+   "key": "pod|sec|dep",
+   "start": 2.32,
+   "end": 3.29
+  },
+  {
+   "at": 3.56,
+   "key": "Enter"
+  }
+ ],
+ "speedups": []
+}

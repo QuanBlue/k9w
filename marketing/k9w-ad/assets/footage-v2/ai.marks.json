@@ -1,0 +1,222 @@
+{
+ "duration": 13.6,
+ "viewport": {
+  "w": 1440,
+  "h": 855
+ },
+ "frames": 170,
+ "avgFps": 12.6,
+ "maxGapMs": 867,
+ "realSeconds": 13.5,
+ "marks": [
+  {
+   "at": 0.67,
+   "label": "command bar open",
+   "box": {
+    "x": 11,
+    "y": 145,
+    "w": 1418,
+    "h": 26
+   },
+   "mouse": {
+    "x": 900,
+    "y": 600
+   }
+  },
+  {
+   "at": 1.67,
+   "label": "typed :pods shop",
+   "box": {
+    "x": 11,
+    "y": 145,
+    "w": 1418,
+    "h": 26
+   },
+   "mouse": {
+    "x": 900,
+    "y": 600
+   }
+  },
+  {
+   "at": 1.95,
+   "label": "filter prompt open",
+   "box": {
+    "x": 11,
+    "y": 145,
+    "w": 1418,
+    "h": 26
+   },
+   "mouse": {
+    "x": 900,
+    "y": 600
+   }
+  },
+  {
+   "at": 2.42,
+   "label": "typed /pay",
+   "box": {
+    "x": 11,
+    "y": 145,
+    "w": 1418,
+    "h": 26
+   },
+   "mouse": {
+    "x": 900,
+    "y": 600
+   }
+  },
+  {
+   "at": 3.59,
+   "label": "payments-sync",
+   "box": {
+    "x": 22,
+    "y": 186,
+    "w": 1396,
+    "h": 18
+   },
+   "mouse": {
+    "x": 790,
+    "y": 195
+   }
+  },
+  {
+   "at": 4.03,
+   "label": "typed :ai",
+   "box": {
+    "x": 11,
+    "y": 145,
+    "w": 1418,
+    "h": 26
+   },
+   "mouse": {
+    "x": 790,
+    "y": 195
+   }
+  },
+  {
+   "at": 4.38,
+   "label": "assistant open",
+   "box": {
+    "x": 454,
+    "y": 456,
+    "w": 795,
+    "h": 18
+   },
+   "mouse": {
+    "x": 790,
+    "y": 195
+   }
+  },
+  {
+   "at": 8.04,
+   "label": "question typed",
+   "box": {
+    "x": 454,
+    "y": 456,
+    "w": 795,
+    "h": 18
+   },
+   "mouse": {
+    "x": 790,
+    "y": 195
+   }
+  },
+  {
+   "at": 8.57,
+   "label": "proposal card",
+   "box": {
+    "x": 430,
+    "y": 332,
+    "w": 817,
+    "h": 329
+   },
+   "mouse": {
+    "x": 790,
+    "y": 195
+   }
+  },
+  {
+   "at": 11.15,
+   "label": "mouse on Reject",
+   "box": {
+    "x": 563,
+    "y": 628,
+    "w": 106,
+    "h": 26
+   },
+   "mouse": {
+    "x": 616,
+    "y": 641
+   }
+  },
+  {
+   "at": 12.47,
+   "label": "proposal rejected",
+   "box": {
+    "x": 430,
+    "y": 298,
+    "w": 817,
+    "h": 297
+   },
+   "mouse": {
+    "x": 616,
+    "y": 641
+   }
+  }
+ ],
+ "keys": [
+  {
+   "at": 0.4,
+   "key": ":"
+  },
+  {
+   "at": 0.7,
+   "key": "pods shop",
+   "start": 0.7,
+   "end": 1.42
+  },
+  {
+   "at": 1.68,
+   "key": "Enter"
+  },
+  {
+   "at": 1.69,
+   "key": "/"
+  },
+  {
+   "at": 1.96,
+   "key": "pay",
+   "start": 1.96,
+   "end": 2.17
+  },
+  {
+   "at": 2.44,
+   "key": "Enter"
+  },
+  {
+   "at": 3.6,
+   "key": ":"
+  },
+  {
+   "at": 3.87,
+   "key": "ai",
+   "start": 3.87,
+   "end": 4.03
+  },
+  {
+   "at": 4.04,
+   "key": "Enter"
+  },
+  {
+   "at": 4.39,
+   "key": "Why is payments-sync crash looping?",
+   "start": 4.39,
+   "end": 7.79
+  },
+  {
+   "at": 8.05,
+   "key": "Enter"
+  }
+ ],
+ "speedups": []
+}

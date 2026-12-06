@@ -1,0 +1,196 @@
+{
+ "duration": 9.38,
+ "viewport": {
+  "w": 1440,
+  "h": 855
+ },
+ "frames": 234,
+ "avgFps": 24.1,
+ "maxGapMs": 383,
+ "realSeconds": 9.7,
+ "marks": [
+  {
+   "at": 0.67,
+   "label": "command bar open",
+   "box": {
+    "x": 11,
+    "y": 145,
+    "w": 1418,
+    "h": 26
+   },
+   "mouse": {
+    "x": 900,
+    "y": 600
+   }
+  },
+  {
+   "at": 1.71,
+   "label": "typed :pods shop",
+   "box": {
+    "x": 11,
+    "y": 145,
+    "w": 1418,
+    "h": 26
+   },
+   "mouse": {
+    "x": 900,
+    "y": 600
+   }
+  },
+  {
+   "at": 2.05,
+   "label": "filter prompt open",
+   "box": {
+    "x": 11,
+    "y": 145,
+    "w": 1418,
+    "h": 26
+   },
+   "mouse": {
+    "x": 900,
+    "y": 600
+   }
+  },
+  {
+   "at": 2.77,
+   "label": "typed /mailer",
+   "box": {
+    "x": 11,
+    "y": 145,
+    "w": 1418,
+    "h": 26
+   },
+   "mouse": {
+    "x": 900,
+    "y": 600
+   }
+  },
+  {
+   "at": 4.04,
+   "label": "viewer's pod row",
+   "box": {
+    "x": 22,
+    "y": 186,
+    "w": 1396,
+    "h": 18
+   },
+   "mouse": {
+    "x": 790,
+    "y": 195
+   }
+  },
+  {
+   "at": 4.39,
+   "label": "delete dialog",
+   "box": {
+    "x": 440,
+    "y": 305,
+    "w": 560,
+    "h": 245
+   },
+   "mouse": {
+    "x": 790,
+    "y": 195
+   }
+  },
+  {
+   "at": 5.89,
+   "label": "name typed in the confirm field",
+   "box": {
+    "x": 463,
+    "y": 389,
+    "w": 514,
+    "h": 28
+   },
+   "mouse": {
+    "x": 790,
+    "y": 195
+   }
+  },
+  {
+   "at": 6.15,
+   "label": "Verify it's you",
+   "box": {
+    "x": 500,
+    "y": 287,
+    "w": 440,
+    "h": 280
+   },
+   "mouse": {
+    "x": 790,
+    "y": 195
+   }
+  },
+  {
+   "at": 6.97,
+   "label": "403 forbidden toast: delete refused by Kubernetes (403): pods \"mailer-f467b9bcb-4cjqb\" is forbidden: User \"k9w:install:lo",
+   "box": {
+    "x": 89,
+    "y": 824,
+    "w": 812,
+    "h": 18
+   },
+   "mouse": {
+    "x": 790,
+    "y": 195
+   }
+  }
+ ],
+ "keys": [
+  {
+   "at": 0.4,
+   "key": ":"
+  },
+  {
+   "at": 0.7,
+   "key": "pods shop",
+   "start": 0.7,
+   "end": 1.46
+  },
+  {
+   "at": 1.73,
+   "key": "Enter"
+  },
+  {
+   "at": 1.79,
+   "key": "/"
+  },
+  {
+   "at": 2.06,
+   "key": "mailer",
+   "start": 2.06,
+   "end": 2.52
+  },
+  {
+   "at": 2.79,
+   "key": "Enter"
+  },
+  {
+   "at": 4.06,
+   "key": "Control+d"
+  },
+  {
+   "at": 4.42,
+   "key": "mailer-f467b9bcb-4cjqb",
+   "start": 4.42,
+   "end": 5.64
+  },
+  {
+   "at": 5.91,
+   "key": "Enter"
+  },
+  {
+   "at": 6.67,
+   "key": "<2FA code>",
+   "start": 6.67,
+   "end": 6.81
+  }
+ ],
+ "speedups": [
+  {
+   "from": 6.67,
+   "to": 6.81,
+   "factor": 4
+  }
+ ]
+}

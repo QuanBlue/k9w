@@ -1,0 +1,751 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=3840, height=2160" />
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+<style>
+@font-face { font-family: "Inter"; src: url("assets/fonts/inter-latin-400-normal.woff2") format("woff2"); font-weight: 400; font-style: normal; }
+@font-face { font-family: "Inter"; src: url("assets/fonts/inter-latin-500-normal.woff2") format("woff2"); font-weight: 500; font-style: normal; }
+@font-face { font-family: "Inter"; src: url("assets/fonts/inter-latin-600-normal.woff2") format("woff2"); font-weight: 600; font-style: normal; }
+@font-face { font-family: "Inter"; src: url("assets/fonts/inter-latin-700-normal.woff2") format("woff2"); font-weight: 700; font-style: normal; }
+@font-face { font-family: "Inter"; src: url("assets/fonts/inter-latin-800-normal.woff2") format("woff2"); font-weight: 800; font-style: normal; }
+@font-face { font-family: "JetBrains Mono"; src: url("assets/fonts/jetbrains-mono-latin-400-normal.woff2") format("woff2"); font-weight: 400; font-style: normal; }
+@font-face { font-family: "JetBrains Mono"; src: url("assets/fonts/jetbrains-mono-latin-500-normal.woff2") format("woff2"); font-weight: 500; font-style: normal; }
+@font-face { font-family: "JetBrains Mono"; src: url("assets/fonts/jetbrains-mono-latin-700-normal.woff2") format("woff2"); font-weight: 700; font-style: normal; }
+html, body { margin: 0; width: 3840px; height: 2160px; overflow: hidden; background: #08090a; }
+#root { position: relative; width: 3840px; height: 2160px; overflow: hidden; }
+#stage { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; zoom: 2; }
+:root { --fr-x: 300px; --fr-y: 34px; --fr-w: 1320px; --bar: 40px; --vp-x: 301px; --vp-y: 75px; --vp-w: 1318px; --vp-h: 782.6px; --cap-y: 879.6px; }
+/* Shared styles for build.py. Layout is authored on a 1920x1080 stage (#stage zooms it for 4K). */
+:root {
+  --ground: #08090a; --panel: #0f1011; --line: rgba(255, 255, 255, 0.1); --ink: #f7f8f8;
+  --muted: #9a9ea6; --brand: #ffa500; --ok: #4ade80; --bad: #ff5c5c; --warn: #facc15;
+  --font-display: "Inter", sans-serif; --font-mono: "JetBrains Mono", monospace;
+}
+* { margin: 0; padding: 0; box-sizing: border-box; }
+#stage { font-family: var(--font-display); color: var(--ink); }
+.clip { position: absolute; inset: 0; }
+.center { display: flex; flex-direction: column; align-items: center; justify-content: center; position: absolute; inset: 0; }
+.brand { color: var(--brand); } .ok { color: var(--ok); } .bad { color: var(--bad); } .dim { color: var(--muted); }
+.mono { font-family: var(--font-mono); }
+.hl { color: var(--brand) !important; }
+
+/* ---------- act 1: incident ---------- */
+#hook { position: absolute; inset: 0; transform-origin: 50% 50%; }
+#alertp { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  background: radial-gradient(circle at 50% 55%, rgba(255, 40, 40, 0.22), transparent 60%); }
+#clock { font-size: 230px; font-weight: 700; letter-spacing: -0.04em; }
+#clock small { font-size: 72px; color: var(--muted); margin-left: 24px; }
+#alert { position: relative; margin-top: 40px; display: flex; gap: 26px; align-items: center; padding: 26px 44px; border: 2px solid var(--bad);
+  border-radius: 18px; background: rgba(255, 92, 92, 0.12); font-size: 40px; }
+#alert .ring { position: absolute; inset: -2px; border: 3px solid var(--bad); border-radius: 18px; }
+#alert .dot { width: 24px; height: 24px; border-radius: 50%; background: var(--bad); box-shadow: 0 0 24px var(--bad); }
+#alert b { color: var(--bad); }
+#termp { position: absolute; inset: 0; opacity: 0; }
+#term { position: absolute; left: 50px; top: 60px; width: 1250px; height: 960px; border-radius: 14px; overflow: hidden;
+  background: #0c0d0f; border: 1px solid rgba(255, 255, 255, 0.14); box-shadow: 0 40px 120px rgba(0, 0, 0, 0.8); }
+.tbar { height: 44px; display: flex; align-items: center; gap: 10px; padding: 0 18px; background: #1c1d21; border-bottom: 1px solid #000; }
+.tbar i { width: 14px; height: 14px; border-radius: 50%; background: #ff5f57; }
+.tbar i:nth-child(2) { background: #febc2e; } .tbar i:nth-child(3) { background: #28c840; }
+.tbar span { flex: 1; text-align: center; margin-right: 80px; font-size: 18px; color: #8b8e95; font-family: var(--font-mono); }
+.tbody { padding: 30px 34px; font-size: 31px; line-height: 1.55; color: #e6e6e6; }
+.tl { opacity: 0; white-space: pre; }
+.tl .pr { color: var(--ok); font-weight: 700; }
+.to { opacity: 0; margin: 2px 0 14px; white-space: pre-wrap; }
+.to.err { color: var(--bad); } .to.warn { color: var(--warn); } .to.dim { color: #8b8e95; }
+.caret { display: inline-block; width: 15px; height: 32px; margin-left: 3px; vertical-align: -6px; background: #e6e6e6; }
+.caret.on { background: var(--brand); }
+#side { position: absolute; left: 1340px; top: 60px; width: 530px; }
+.kpi { padding: 18px 26px; margin-bottom: 18px; border-radius: 14px; background: var(--panel); border: 1px solid var(--line); }
+.kl { font-size: 22px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; }
+.kv { font-size: 68px; font-weight: 700; }
+.kpi.bad { border-color: rgba(255, 92, 92, 0.6); background: rgba(255, 92, 92, 0.08); }
+.kpi.bad .kv { color: var(--bad); }
+#toasts { margin-top: 10px; }
+.toast { display: flex; gap: 16px; align-items: flex-start; padding: 16px 20px; margin-bottom: 14px; border-radius: 14px;
+  background: #1a1d21; border: 1px solid rgba(255, 255, 255, 0.12); box-shadow: 0 18px 50px rgba(0, 0, 0, 0.7); opacity: 0; }
+.av { flex: none; width: 46px; height: 46px; border-radius: 10px; background: #4a154b; color: #fff; display: flex; align-items: center;
+  justify-content: center; font-size: 24px; font-weight: 800; }
+.tw { font-size: 21px; color: var(--muted); } .tw b { color: var(--ink); }
+.tt { font-size: 25px; font-weight: 600; margin-top: 2px; }
+#vignette { position: absolute; inset: 0; pointer-events: none; opacity: 0;
+  background: radial-gradient(ellipse at center, transparent 45%, rgba(255, 0, 0, 0.55) 100%); }
+#flash { position: absolute; inset: 0; background: #fff; opacity: 0; }
+#pain-line { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+  font-size: 86px; font-weight: 800; letter-spacing: -0.03em; text-align: center; }
+
+/* reveal */
+#wipe { position: absolute; inset: 0; background: var(--brand); z-index: 3; }
+#rv { background: radial-gradient(circle at 50% 45%, rgba(255, 165, 0, 0.16), transparent 55%); }
+#logo { width: 240px; height: 240px; filter: drop-shadow(0 0 40px rgba(255, 165, 0, 0.5)); }
+#name { font-size: 200px; font-weight: 800; letter-spacing: -0.05em; margin-top: 16px; line-height: 1; }
+#tag { font-size: 56px; color: var(--muted); margin-top: 22px; font-weight: 600; }
+
+/* ---------- footage ---------- */
+.frame { position: absolute; left: var(--fr-x); top: var(--fr-y); width: var(--fr-w); height: calc(var(--bar) + var(--vp-h) + 2px);
+  border-radius: 14px; overflow: hidden; border: 1px solid var(--line); background: var(--panel);
+  box-shadow: 0 40px 120px rgba(0, 0, 0, 0.75), 0 0 80px rgba(255, 165, 0, 0.06); }
+.bar { height: var(--bar); display: flex; align-items: center; gap: 10px; padding: 0 16px; background: #16171a; }
+.bar i { width: 13px; height: 13px; border-radius: 50%; background: #3a3b40; }
+.bar span { margin-left: 22px; padding: 3px 18px; border-radius: 8px; background: #0b0c0d; font-family: var(--font-mono); font-size: 17px; color: var(--muted); }
+.vp { position: absolute; left: var(--vp-x); top: var(--vp-y); width: var(--vp-w); height: var(--vp-h); overflow: hidden; z-index: 2;
+.cam { position: absolute; left: 0; top: 0; width: var(--vp-w); height: var(--vp-h); transform-origin: 0 0; }
+  border-radius: 0 0 13px 13px; opacity: 0; }
+video.fv, img.fv { position: absolute; inset: auto; left: 0; top: 0; width: var(--vp-w); height: var(--vp-h); object-fit: cover; }
+.cap { position: absolute; left: 0; right: 0; top: var(--cap-y); text-align: center; font-size: 50px; font-weight: 800; letter-spacing: -0.02em; z-index: 3; }
+.cap .sub { font-size: 29px; font-weight: 500; color: var(--muted); margin-top: 8px; letter-spacing: 0; }
+.ff { position: absolute; left: 1648px; top: 90px; padding: 10px 20px; border-radius: 999px; background: rgba(255, 165, 0, 0.14);
+  border: 2px solid var(--brand); color: var(--brand); font-family: var(--font-mono); font-size: 30px; font-weight: 700; opacity: 0; z-index: 4; }
+.kc { pointer-events: none; z-index: 4; }
+.kc span { position: absolute; left: 28px; top: 470px; min-width: 110px; max-width: 330px; padding: 14px 18px; border-radius: 14px; text-align: center;
+  background: var(--ink); color: #08090a; font-family: var(--font-mono); font-size: 32px; font-weight: 700; white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; box-shadow: 0 7px 0 #9a9ea6, 0 20px 40px rgba(0, 0, 0, 0.6), 0 0 40px rgba(255, 165, 0, 0.25); }
+#deny { position: absolute; left: 520px; top: 600px; z-index: 5; padding: 20px 32px; border-radius: 16px; background: rgba(40, 8, 8, 0.95);
+  border: 2px solid var(--bad); color: var(--bad); font-size: 36px; font-weight: 700; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.7), 0 0 50px rgba(255, 92, 92, 0.35); opacity: 0; }
+#deny span { font-size: 26px; color: #ffb4b4; font-weight: 500; }
+#s13c2 { opacity: 0; }
+
+/* can-i side by side */
+#ci-title { position: absolute; left: 0; right: 0; top: 70px; text-align: center; font-size: 64px; font-weight: 800; letter-spacing: -0.03em; }
+.half { position: absolute; left: 60px; width: 1800px; height: 372px; border-radius: 14px; overflow: hidden; border: 1px solid var(--line); background: var(--panel);
+  box-shadow: 0 30px 90px rgba(0, 0, 0, 0.7); }
+#h1 { top: 160px; } #h2 { top: 548px; }
+.hvp { position: absolute; left: 61px; width: 1798px; height: 330px; overflow: hidden; z-index: 2; }
+#hv1 { top: 201px; } #hv2 { top: 589px; }
+video.hv { position: absolute; inset: auto; left: 0; top: 0; width: 1798px; height: 1067.6px; }
+#cap8b { top: 945px; }
+#ci-title { top: 52px !important; }
+
+/* ---------- RBAC diagram ---------- */
+#rb-title { position: absolute; left: 0; right: 0; top: 100px; text-align: center; font-size: 70px; font-weight: 800; letter-spacing: -0.03em; line-height: 1.15; }
+.node { position: absolute; top: 420px; width: 380px; height: 330px; padding: 30px 28px; border-radius: 22px; background: var(--panel); border: 2px solid var(--line); text-align: center; }
+.node h3 { font-size: 40px; font-weight: 800; margin-bottom: 10px; }
+.node p { font-size: 26px; color: var(--muted); line-height: 1.35; }
+.nic { width: 64px; height: 64px; color: var(--brand); margin-bottom: 8px; }
+.nlogo { width: 64px; height: 64px; margin-bottom: 8px; }
+#n-user { left: 100px; } #n-k9w { left: 600px; border-color: var(--brand); box-shadow: 0 0 60px rgba(255, 165, 0, 0.2); } #n-api { left: 1100px; }
+.wire { position: absolute; top: 582px; width: 100px; height: 4px; background: rgba(255, 165, 0, 0.5); transform-origin: left center; }
+.wire::after { content: ""; position: absolute; right: -6px; top: -8px; border-left: 16px solid var(--brand); border-top: 10px solid transparent; border-bottom: 10px solid transparent; }
+#w1 { left: 490px; } #w2 { left: 990px; }
+.pkt { position: absolute; left: -2px; top: -5px; width: 14px; height: 14px; border-radius: 50%; background: #fff; box-shadow: 0 0 16px 4px var(--brand); }
+.verdict { position: absolute; left: 1540px; width: 320px; padding: 22px 26px; border-radius: 18px; font-family: var(--font-mono); font-size: 32px; font-weight: 700; }
+#v-ok { top: 450px; background: rgba(74, 222, 128, 0.12); border: 2px solid var(--ok); color: var(--ok); }
+#v-no { top: 620px; background: rgba(255, 92, 92, 0.12); border: 2px solid var(--bad); color: var(--bad); }
+#rb-foot { position: absolute; left: 0; right: 0; top: 850px; text-align: center; font-size: 34px; color: var(--muted); }
+
+/* checklist */
+#sec-title { position: absolute; left: 180px; top: 140px; font-size: 80px; font-weight: 800; letter-spacing: -0.03em; line-height: 1.1; }
+#checks { position: absolute; left: 180px; top: 400px; display: grid; grid-template-columns: 560px 560px; gap: 36px 60px; font-size: 40px; font-weight: 600; }
+.check { display: flex; align-items: center; gap: 22px; }
+.cic { flex: none; width: 46px; height: 46px; color: var(--brand); }
+.check span { flex: 1; }
+.check b { display: inline-flex; flex: none; width: 46px; height: 46px; border-radius: 50%; background: var(--ok); color: #08090a; align-items: center; justify-content: center; font-size: 28px; }
+.shield { position: absolute; left: 1430px; top: 290px; width: 360px; height: 360px; color: var(--brand); filter: drop-shadow(0 0 40px rgba(255, 165, 0, 0.4)); }
+
+/* AI title */
+.bigic { width: 130px; height: 130px; color: var(--brand); margin-bottom: 28px; filter: drop-shadow(0 0 30px rgba(255, 165, 0, 0.5)); }
+#ai-title { font-size: 96px; font-weight: 800; letter-spacing: -0.04em; text-align: center; line-height: 1.1; }
+#ai-sub { margin-top: 24px; font-size: 42px; color: var(--muted); }
+
+/* guardrails */
+#gr-title { position: absolute; left: 0; right: 0; top: 80px; text-align: center; font-size: 72px; font-weight: 800; letter-spacing: -0.03em; }
+#gr { position: absolute; left: 130px; right: 130px; top: 230px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 28px; perspective: 1200px; transform-origin: 50% 0%; }
+.g { padding: 30px 28px; height: 300px; border-radius: 22px; background: var(--panel); border: 1px solid var(--line); }
+.g.hot { border-color: rgba(255, 165, 0, 0.7); }
+.gic { width: 52px; height: 52px; color: var(--brand); margin-bottom: 18px; }
+.g h4 { font-size: 34px; font-weight: 800; line-height: 1.15; margin-bottom: 10px; }
+.g p { font-size: 26px; color: var(--muted); line-height: 1.35; }
+#gr-foot { position: absolute; left: 0; right: 0; bottom: 50px; text-align: center; font-size: 27px; color: var(--muted); }
+
+/* stats */
+#stats-title { position: absolute; left: 0; right: 0; top: 150px; text-align: center; font-size: 72px; font-weight: 800; letter-spacing: -0.03em; }
+#stats { position: absolute; left: 160px; right: 160px; top: 320px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 36px; }
+.stat { padding: 48px 28px; border-radius: 22px; background: var(--panel); border: 1px solid var(--line); text-align: center; }
+.stat .v { white-space: nowrap; font-size: 84px; font-weight: 800; letter-spacing: -0.04em; color: var(--brand); }
+.stat .l { font-size: 32px; color: var(--muted); margin-top: 12px; }
+#stats-foot { position: absolute; left: 0; right: 0; bottom: 200px; text-align: center; font-size: 28px; color: var(--muted); }
+
+/* CTA */
+#cta { background: radial-gradient(circle at 50% 40%, rgba(255, 165, 0, 0.14), transparent 55%); }
+#cta-logo { width: 150px; height: 150px; filter: drop-shadow(0 0 30px rgba(255, 165, 0, 0.5)); }
+#cta-url { font-size: 150px; font-weight: 800; letter-spacing: -0.04em; margin-top: 16px; line-height: 1.05; }
+#cta-line { font-size: 54px; font-weight: 700; margin-top: 10px; }
+#cta-cmd { margin-top: 34px; padding: 22px 40px; border-radius: 14px; background: var(--panel); border: 1px solid var(--line); font-size: 32px; min-width: 1150px; }
+#cta-meta { margin-top: 34px; font-size: 38px; color: var(--muted); }
+#cta-legal { position: absolute; left: 0; right: 0; bottom: 60px; text-align: center; font-size: 28px; color: var(--muted); }
+
+/* backdrop: lifts the black app screens off the background (slate gradient + faint grid) */
+#backdrop { position: absolute; inset: 0;
+  background:
+    radial-gradient(ellipse 70% 60% at 50% 42%, rgba(255, 165, 0, 0.10), transparent 70%),
+    linear-gradient(rgba(255, 255, 255, 0.035) 1px, transparent 1px) 0 0 / 48px 48px,
+    linear-gradient(90deg, rgba(255, 255, 255, 0.035) 1px, transparent 1px) 0 0 / 48px 48px,
+    linear-gradient(180deg, #161922 0%, #0d0f15 100%); }
+/* the app window: a light rim, an orange halo and a deep shadow */
+.frame, .half { border: none; box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.26), 0 0 0 7px rgba(255, 165, 0, 0.16),
+  0 0 90px rgba(255, 165, 0, 0.22), 0 40px 120px rgba(0, 0, 0, 0.85); }
+.bar { background: #23252b; }
+
+#deny { position: absolute; left: 610px; top: 300px; z-index: 5; padding: 26px 40px; border-radius: 18px; text-align: center; background: rgba(40, 8, 8, 0.95);
+  border: 2px solid var(--bad); box-shadow: 0 24px 70px rgba(0, 0, 0, 0.7), 0 0 60px rgba(255, 92, 92, 0.4); opacity: 0; }
+#deny b { display: block; color: var(--bad); font-family: var(--font-mono); font-size: 46px; font-weight: 700; }
+#deny span { display: block; margin-top: 8px; color: #ffc9c9; font-size: 28px; font-weight: 500; }
+#gr .g { transform-origin: 50% 50%; }
+#cb-clock { font-size: 200px; font-weight: 700; letter-spacing: -0.04em; }
+#cb-clock small { font-size: 64px; color: var(--muted); margin-left: 20px; }
+#cb-line { margin-top: 20px; font-size: 58px; font-weight: 800; letter-spacing: -0.02em; }
+.hcam { position: absolute; left: 0; top: 0; width: 1798px; height: 1067.6px; }
+.kc span i { font-style: normal; color: var(--brand); }
+.kc span b { font-weight: 700; }
+
+</style>
+</head>
+<body>
+<div id="root" data-composition-id="main" data-start="0" data-duration="95.54" data-width="3840" data-height="2160">
+<div id="stage">
+<div id="backdrop"></div>
+<section id="s1" class="clip" data-start="0" data-duration="8.6">
+<div id="hook">
+  <div id="alertp">
+    <div id="clock" class="mono">03:07<small>AM</small></div>
+    <div id="alert"><div class="ring"></div><span class="dot"></span><span><b>P1</b> · prod-eu · payments-sync · <b>CrashLoopBackOff</b></span></div>
+  </div>
+  <div id="termp">
+    <div id="term">
+      <div class="tbar"><i></i><i></i><i></i><span>oncall@laptop — zsh — 120×40</span></div>
+      <div class="tbody mono"><div class="tl" id="tl0"><span class="pr">❯</span> <span class="cmd" id="cmd0"></span><span class="caret" id="ca0"></span></div><div class="to dim" id="to0">✓ connected (attempt 2)</div><div class="tl" id="tl1"><span class="pr">❯</span> <span class="cmd" id="cmd1"></span><span class="caret" id="ca1"></span></div><div class="to err" id="to1">error: You must be logged in to the server (Unauthorized)</div><div class="tl" id="tl2"><span class="pr">❯</span> <span class="cmd" id="cmd2"></span><span class="caret" id="ca2"></span></div><div class="tl" id="tl3"><span class="pr">❯</span> <span class="cmd" id="cmd3"></span><span class="caret" id="ca3"></span></div><div class="to warn" id="to3">staging-eu</div><div class="tl" id="tl4"><span class="pr">❯</span> <span class="cmd" id="cmd4"></span><span class="caret" id="ca4"></span></div><div class="to dim" id="to4">Switched to context "prod-eu".</div><div class="tl" id="tl5"><span class="pr">❯</span> <span class="cmd" id="cmd5"></span><span class="caret" id="ca5"></span></div><div class="to err" id="to5">Error from server (Forbidden): pods "payments-sync-7d9f" is forbidden</div><div class="tl" id="tl6"><span class="pr">❯</span> <span class="cmd" id="cmd6"></span><span class="caret" id="ca6"></span></div><div class="to err" id="to6">Warning  BackOff  Back-off restarting failed container</div></div>
+    </div>
+    <div id="side">
+      <div class="kpi"><div class="kl">time</div><div class="kv mono" id="tclock">03:07</div></div>
+      <div class="kpi bad"><div class="kl">failed payments</div><div class="kv mono" id="fails">0</div></div>
+      <div id="toasts"><div class="toast" id="ts0"><div class="av">M</div><div><div class="tw"><b>Mai</b> <span>#incident</span></div><div class="tt">any update?? checkout is failing</div></div></div><div class="toast" id="ts1"><div class="av">C</div><div><div class="tw"><b>CEO</b> <span>#incident</span></div><div class="tt">Is checkout down? Customers are emailing.</div></div></div><div class="toast" id="ts2"><div class="av">L</div><div><div class="tw"><b>Lead</b> <span>DM</span></div><div class="tt">which cluster are you even on?</div></div></div><div class="toast" id="ts3"><div class="av">D</div><div><div class="tw"><b>Dev</b> <span>DM</span></div><div class="tt">can you share your screen?</div></div></div></div>
+    </div>
+  </div>
+  <div id="vignette"></div>
+  <div id="flash"></div>
+</div></section>
+<section id="s2" class="clip" data-start="8.6" data-duration="3.0"><div id="pain-line"><div id="pl1">Your best tool lives in one terminal.</div><div id="pl2" class="brand">Your team doesn't.</div></div></section>
+<section id="s3" class="clip" data-start="11.6" data-duration="5.0"><div id="wipe"></div><div id="rv" class="center"><img id="logo" src="assets/logo.svg" alt="k9w logo" /><div id="name">k9w</div><div id="tag">The k9s workflow. <span class="brand">In a browser tab.</span></div></div></section>
+<section id="s4" class="clip" data-start="16.6" data-duration="8.9"><div class="frame" id="s4f"><div class="bar"><i></i><i></i><i></i><span>https://k9w.example.com/ns/shop/pods</span></div></div><div class="cap" id="s4c">The k9s keys you already know.<div class="sub"><span class="mono">:</span> anything · <span class="mono">/</span> filter · <span class="mono">l</span> logs · <span class="mono">⇧X</span> xray</div></div><div class="ff" id="s4x">⏩ 4×</div></section>
+<div class="vp" id="s4vp"><div class="cam" id="s4cam"><video id="s4v0" class="clip fv" data-start="16.6" data-duration="8.9" data-media-start="0.5" src="assets/footage-v2/keys.mp4" muted playsinline></video></div></div>
+<div class="kc clip" id="s4k0" data-start="16.83" data-duration="1.39"><span><b id="s4k0t">:</b><i id="s4k0e"> ⏎</i></span></div>
+<div class="kc clip" id="s4k1" data-start="18.22" data-duration="1.82"><span><b id="s4k1t">/</b><i id="s4k1e"> ⏎</i></span></div>
+<div class="kc clip" id="s4k2" data-start="20.19" data-duration="1.0"><span>l</span></div>
+<div class="kc clip" id="s4k3" data-start="22.55" data-duration="0.41"><span>Esc</span></div>
+<div class="kc clip" id="s4k4" data-start="22.96" data-duration="1.0"><span>⇧ X</span></div>
+<section id="s5" class="clip" data-start="25.5" data-duration="5.48"><div class="frame" id="s5f"><div class="bar"><i></i><i></i><i></i><span>https://k9w.example.com/overview</span></div></div><div class="cap" id="s5c">Opens on what needs attention.<div class="sub">crash loops · OOM kills · pending pods · failing nodes</div></div><div class="ff" id="s5x">⏩ 4×</div></section>
+<div class="vp" id="s5vp"><div class="cam" id="s5cam"><video id="s5v0" class="clip fv" data-start="25.5" data-duration="5.48" data-media-start="0.3" src="assets/footage-v2/overview.mp4" muted playsinline></video></div></div>
+<div class="kc clip" id="s5k0" data-start="25.6" data-duration="2.2"><span><b id="s5k0t">:</b><i id="s5k0e"> ⏎</i></span></div>
+<div class="kc clip" id="s5k1" data-start="28.31" data-duration="1.0"><span>1</span></div>
+<section id="s6" class="clip" data-start="30.98" data-duration="7.8">
+<div id="rb-title">k9w doesn't invent permissions.<br /><span class="brand">Kubernetes RBAC decides.</span></div>
+<div class="node" id="n-user"><svg class="nic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+  <path d="m16 11 2 2 4-4" />
+  <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+  <circle cx="9" cy="7" r="4" />
+</svg><h3>alice</h3><p>password + 2FA</p><p>role here: <span class="mono hl">viewer</span></p></div>
+<div class="wire" id="w1"><div class="pkt" id="p1"></div></div>
+<div class="node" id="n-k9w"><img src="assets/logo.svg" class="nlogo" alt="" /><h3 class="brand">k9w</h3><p>impersonates with</p><p class="mono hl">group k9w:viewer</p><p class="dim">her name: audit only</p></div>
+<div class="wire" id="w2"><div class="pkt" id="p2"></div></div>
+<div class="node" id="n-api"><svg class="nic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+  <rect width="20" height="8" x="2" y="2" rx="2" ry="2" />
+  <rect width="20" height="8" x="2" y="14" rx="2" ry="2" />
+  <line x1="6" x2="6.01" y1="6" y2="6" />
+  <line x1="6" x2="6.01" y1="18" y2="18" />
+</svg><h3>API server</h3><p>your RBAC rules,</p><p>unchanged</p></div>
+<div class="verdict" id="v-ok">✓ get pods</div>
+<div class="verdict" id="v-no">✗ delete pods</div>
+<div id="rb-foot">k9w can only narrow what Kubernetes allows, never widen it.</div></section>
+<section id="s7" class="clip" data-start="38.78" data-duration="4.11"><div class="frame" id="s7f"><div class="bar"><i></i><i></i><i></i><span>signed in as demo-viewer · k9w:viewer</span></div></div><div class="cap" id="s7c">A viewer tries to delete a pod.<div class="sub">The refusal comes from <span class="brand">Kubernetes RBAC</span>, not from a hidden button.</div></div><div class="ff" id="s7x">⏩ 4×</div><div id="deny"><b>✗ Forbidden (403)</b><span>decided by Kubernetes RBAC, not by k9w</span></div></section>
+<div class="vp" id="s7vp"><div class="cam" id="s7cam"><video id="s7v0" class="clip fv" data-start="38.78" data-duration="2.35" data-media-start="3.6" src="assets/footage-v2/rbac-denied.mp4" muted playsinline></video><video id="s7v1" class="clip fv" data-start="41.13" data-duration="1.76" data-media-start="6.84" src="assets/footage-v2/rbac-denied.mp4" muted playsinline></video></div></div>
+<div class="kc clip" id="s7k0" data-start="39.24" data-duration="1.0"><span>Ctrl D</span></div>
+<div class="kc clip" id="s7k1" data-start="41.09" data-duration="1.0"><span>⏎</span></div>
+<section id="s8" class="clip" data-start="42.89" data-duration="4.89"><div class="frame" id="s8f"><div class="bar"><i></i><i></i><i></i><span>signed in as demo-editor · k9w:editor</span></div></div><div class="cap" id="s8c">Every write: prove it's you.<div class="sub">a fresh TOTP code or a passkey, checked by the server</div></div><div class="ff" id="s8x">⏩ 4×</div></section>
+<div class="vp" id="s8vp"><div class="cam" id="s8cam"><video id="s8v0" class="clip fv" data-start="42.89" data-duration="1.6" data-media-start="3.9" src="assets/footage-v2/stepup.mp4" muted playsinline></video><img id="s8i1" class="clip fv" data-start="44.49" data-duration="0.35" src="assets/footage-v2/stills/stepup-otp0.jpg" alt="" /><img id="s8i2" class="clip fv" data-start="44.84" data-duration="0.22" src="assets/footage-v2/stills/stepup-otp1.jpg" alt="" /><img id="s8i3" class="clip fv" data-start="45.06" data-duration="0.22" src="assets/footage-v2/stills/stepup-otp3.jpg" alt="" /><img id="s8i4" class="clip fv" data-start="45.28" data-duration="0.22" src="assets/footage-v2/stills/stepup-otp4.jpg" alt="" /><img id="s8i5" class="clip fv" data-start="45.5" data-duration="0.22" src="assets/footage-v2/stills/stepup-otp5.jpg" alt="" /><img id="s8i6" class="clip fv" data-start="45.72" data-duration="1.1" src="assets/footage-v2/stills/stepup-otp6.jpg" alt="" /><video id="s8v7" class="clip fv" data-start="46.82" data-duration="0.96" data-media-start="5.94" src="assets/footage-v2/stepup.mp4" muted playsinline></video></div></div>
+<div class="kc clip" id="s8k0" data-start="43.19" data-duration="0.34"><span>s</span></div>
+<div class="kc clip" id="s8k1" data-start="43.53" data-duration="0.33"><span>3</span></div>
+<div class="kc clip" id="s8k2" data-start="43.86" data-duration="1.0"><span>⏎</span></div>
+<section id="s9" class="clip" data-start="47.78" data-duration="3.3"><div class="frame" id="s9f"><div class="bar"><i></i><i></i><i></i><span>:admin · clusters · access</span></div></div><div class="cap" id="s9c">Access per cluster.<div class="sub">viewer · editor · cluster admins who manage only their own clusters</div></div><div class="ff" id="s9x">⏩ 4×</div></section>
+<div class="vp" id="s9vp"><div class="cam" id="s9cam"><video id="s9v0" class="clip fv" data-start="47.78" data-duration="3.3" data-media-start="4.0" src="assets/footage-v2/access.mp4" muted playsinline></video></div></div>
+<div class="kc clip" id="s9k0" data-start="48.03" data-duration="1.0"><span>x</span></div>
+<section id="s10" class="clip" data-start="51.08" data-duration="2.6"><div class="frame" id="s10f"><div class="bar"><i></i><i></i><i></i><span>:admin · audit log</span></div></div><div class="cap" id="s10c">Every action, audited.<div class="sub">who, what, where, allowed or denied</div></div><div class="ff" id="s10x">⏩ 4×</div></section>
+<div class="vp" id="s10vp"><div class="cam" id="s10cam"><video id="s10v0" class="clip fv" data-start="51.08" data-duration="2.6" data-media-start="4.3" src="assets/footage-v2/audit.mp4" muted playsinline></video></div></div>
+<div class="kc clip" id="s10k0" data-start="51.14" data-duration="1.0"><span>⏎</span></div>
+<section id="s11" class="clip" data-start="53.68" data-duration="5.2"><div id="sec-title">Secure by default.<br /><span class="brand">Not retrofitted.</span></div><div id="checks"><div class="check"><svg class="cic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0" />
+  <circle cx="12" cy="12" r="3" />
+</svg><span>Read-only until you say so</span><b>✓</b></div><div class="check"><svg class="cic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M12 19h8" />
+  <path d="m4 17 6-6-6-6" />
+</svg><span>Shell off</span><b>✓</b></div><div class="check"><svg class="cic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z" />
+  <circle cx="16.5" cy="7.5" r=".5" fill="currentColor" />
+</svg><span>Secrets masked</span><b>✓</b></div><div class="check"><svg class="cic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+  <rect x="6" y="2" width="12" height="20" rx="2" ry="2" />
+  <path d="M12 18h.01" />
+</svg><span>2FA or passkey</span><b>✓</b></div><div class="check"><svg class="cic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+  <rect width="20" height="8" x="2" y="2" rx="2" ry="2" />
+  <rect width="20" height="8" x="2" y="14" rx="2" ry="2" />
+  <line x1="6" x2="6.01" y1="6" y2="6" />
+  <line x1="6" x2="6.01" y1="18" y2="18" />
+</svg><span>Kubernetes RBAC decides</span><b>✓</b></div><div class="check"><svg class="cic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M15 12h-5" />
+  <path d="M15 8h-5" />
+  <path d="M19 17V5a2 2 0 0 0-2-2H4" />
+  <path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3" />
+</svg><span>Audit log</span><b>✓</b></div></div><svg class="shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" />
+  <path d="m9 12 2 2 4-4" />
+</svg></section>
+<section id="s12" class="clip" data-start="58.88" data-duration="2.5"><div class="center" id="ait"><svg class="bigic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M3 7V5a2 2 0 0 1 2-2h2" />
+  <path d="M17 3h2a2 2 0 0 1 2 2v2" />
+  <path d="M21 17v2a2 2 0 0 1-2 2h-2" />
+  <path d="M7 21H5a2 2 0 0 1-2-2v-2" />
+  <circle cx="12" cy="12" r="1" />
+  <path d="M18.944 12.33a1 1 0 0 0 0-.66 7.5 7.5 0 0 0-13.888 0 1 1 0 0 0 0 .66 7.5 7.5 0 0 0 13.888 0" />
+</svg><div id="ai-title">An on-call assistant. <span class="brand">With guardrails.</span></div><div id="ai-sub">off by default · you turn it on</div></div></section>
+<section id="s13" class="clip" data-start="61.38" data-duration="13.16"><div class="frame" id="s13f"><div class="bar"><i></i><i></i><i></i><span>:ai · payments-sync</span></div></div><div class="cap" id="s13c">It investigates with <span class="brand">your</span> permissions.<div class="sub">objects · events · logs · metrics · Helm history · <span class="dim">shown with a scripted model</span></div></div><div class="ff" id="s13x">⏩ 4×</div><div class="cap" id="s13c2">It proposes the exact change.<div class="sub"><span class="ok">You confirm</span> or <span class="bad">reject</span>. It never applies anything itself.</div></div></section>
+<div class="vp" id="s13vp"><div class="cam" id="s13cam"><video id="s13v0" class="clip fv" data-start="61.38" data-duration="4.9" data-media-start="0.3" src="assets/footage-v2/ai.mp4" muted playsinline></video><video id="s13v1" class="clip fv" data-start="66.28" data-duration="0.45" data-media-start="7.7" src="assets/footage-v2/ai.mp4" muted playsinline></video><img id="s13i2" class="clip fv" data-start="66.73" data-duration="0.6" src="assets/footage-v2/stills/ai-think1.jpg" alt="" /><img id="s13i3" class="clip fv" data-start="67.33" data-duration="0.6" src="assets/footage-v2/stills/ai-think2.jpg" alt="" /><img id="s13i4" class="clip fv" data-start="67.93" data-duration="0.6" src="assets/footage-v2/stills/ai-think3.jpg" alt="" /><img id="s13i5" class="clip fv" data-start="68.53" data-duration="0.6" src="assets/footage-v2/stills/ai-think4.jpg" alt="" /><img id="s13i6" class="clip fv" data-start="69.13" data-duration="0.5" src="assets/footage-v2/stills/ai-think5.jpg" alt="" /><video id="s13v7" class="clip fv" data-start="69.63" data-duration="4.91" data-media-start="8.29" src="assets/footage-v2/ai.mp4" muted playsinline></video></div></div>
+<div class="kc clip" id="s13k0" data-start="61.48" data-duration="1.29"><span><b id="s13k0t">:</b><i id="s13k0e"> ⏎</i></span></div>
+<div class="kc clip" id="s13k1" data-start="62.77" data-duration="1.75"><span><b id="s13k1t">/</b><i id="s13k1e"> ⏎</i></span></div>
+<div class="kc clip" id="s13k2" data-start="64.68" data-duration="1.44"><span><b id="s13k2t">:</b><i id="s13k2e"> ⏎</i></span></div>
+<div class="kc clip" id="s13k3" data-start="66.63" data-duration="1.0"><span>⏎</span></div>
+<section id="s13b" class="clip" data-start="74.54" data-duration="2.6"><div class="center" id="cb"><div id="cb-clock" class="mono">03:09<small>AM</small></div><div id="cb-line"><span class="ok">✓</span> Root cause found. <span class="dim">Not at 03:41.</span></div></div></section>
+<section id="s14" class="clip" data-start="77.14" data-duration="7.4"><div id="gr-title">An AI that <span class="brand">can't</span> touch prod.</div><div id="gr"><div class="g"><svg class="gic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0" />
+  <circle cx="12" cy="12" r="3" />
+</svg><h4>Reads only</h4><p>GET requests, as you. No shell, no writes.</p></div><div class="g"><svg class="gic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M18 11V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2" />
+  <path d="M14 10V4a2 2 0 0 0-2-2 2 2 0 0 0-2 2v2" />
+  <path d="M10 10.5V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2v8" />
+  <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15" />
+</svg><h4>You approve every fix</h4><p>A proposal with the real diff. Confirm or reject.</p></div><div class="g hot"><svg class="gic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" />
+  <path d="m4.243 5.21 14.39 12.472" />
+</svg><h4>Refuses escalation</h4><p>Enforced by the server, not by a prompt.</p></div><div class="g hot"><svg class="gic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+  <circle cx="12" cy="16" r="1" />
+  <rect x="3" y="10" width="18" height="12" rx="2" />
+  <path d="M7 10V7a5 5 0 0 1 10 0v3" />
+</svg><h4>Never touches RBAC</h4><p>No Roles, bindings, webhooks or tokens.</p></div><div class="g"><svg class="gic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8" />
+  <path d="M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+</svg><h4>Your model</h4><p>Anthropic, OpenAI, or Ollama / vLLM in your network.</p></div><div class="g"><svg class="gic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z" />
+  <circle cx="16.5" cy="7.5" r=".5" fill="currentColor" />
+</svg><h4>Secrets filtered</h4><p>Masked values. Credential patterns stripped.</p></div><div class="g"><svg class="gic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M13.744 17.736a6 6 0 1 1-7.48-7.48" />
+  <path d="M15 6h1v4" />
+  <path d="m6.134 14.768.866-.5 2 3.464" />
+  <circle cx="16" cy="8" r="6" />
+</svg><h4>Token budgets</h4><p>Limits, so an incident isn't a bill.</p></div><div class="g"><svg class="gic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M15 12h-5" />
+  <path d="M15 8h-5" />
+  <path d="M19 17V5a2 2 0 0 0-2-2H4" />
+  <path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3" />
+</svg><h4>Audited</h4><p>Every refused proposal is in the audit log.</p></div></div><div id="gr-foot">Off by default. Data you can read goes to the model provider you choose; credential filtering is best effort.</div></section>
+<section id="s15" class="clip" data-start="84.54" data-duration="5.0"><div id="stats-title">Small enough to forget about.</div><div id="stats">
+<div class="stat"><div class="v">~<span id="n1">0</span> MB</div><div class="l">container image</div></div>
+<div class="stat"><div class="v">~<span id="n2">0</span> MB</div><div class="l">RAM on the Overview</div></div>
+<div class="stat"><div class="v"><span id="n3">0</span> KB</div><div class="l">initial JavaScript</div></div>
+<div class="stat"><div class="v">0</div><div class="l">database · CDN · telemetry</div></div></div>
+<div id="stats-foot">amd64 image · RAM measured in dev mode on a 1-node kind cluster, 39 pods · JS gzipped</div></section>
+<section id="s16" class="clip" data-start="89.54" data-duration="6.0"><div class="center" id="cta"><img id="cta-logo" src="assets/logo.svg" alt="k9w logo" /><div id="cta-url">k9w<span class="brand">.dev</span></div>
+<div id="cta-line">Fast for you. <span class="brand">Safe for your team.</span></div><div id="cta-cmd" class="mono"><span class="ok">$</span> <span id="cmd"></span><span class="caret on"></span></div>
+<div id="cta-meta">Open source · Apache-2.0 · <span class="brand">★</span> github.com/QuanBlue/k9w</div></div>
+<div id="cta-legal">Inspired by k9s. Not affiliated with k9s. Early development (v0.1).</div></section>
+</div>
+<audio id="sx1" src="assets/sfx/impact-bass-2.mp3" data-start="0.15" data-duration="2.59" data-volume="0.4"></audio>
+<audio id="sx2" src="assets/sfx/notification.mp3" data-start="0.45" data-duration="2.46" data-volume="0.45"></audio>
+<audio id="sx3" src="assets/sfx/riser.mp3" data-start="1.6" data-duration="10.0" data-volume="0.22"></audio>
+<audio id="sx4" src="assets/sfx/key-press.mp3" data-start="2.57" data-duration="0.4" data-volume="0.18"></audio>
+<audio id="sx5" src="assets/sfx/key-press.mp3" data-start="3.29" data-duration="0.4" data-volume="0.18"></audio>
+<audio id="sx6" src="assets/sfx/error.mp3" data-start="3.67" data-duration="1.62" data-volume="0.16"></audio>
+<audio id="sx7" src="assets/sfx/key-press.mp3" data-start="4.01" data-duration="0.4" data-volume="0.18"></audio>
+<audio id="sx8" src="assets/sfx/key-press.mp3" data-start="4.73" data-duration="0.4" data-volume="0.18"></audio>
+<audio id="sx9" src="assets/sfx/key-press.mp3" data-start="5.45" data-duration="0.4" data-volume="0.18"></audio>
+<audio id="sx10" src="assets/sfx/key-press.mp3" data-start="6.17" data-duration="0.4" data-volume="0.18"></audio>
+<audio id="sx11" src="assets/sfx/error.mp3" data-start="6.55" data-duration="1.62" data-volume="0.16"></audio>
+<audio id="sx12" src="assets/sfx/key-press.mp3" data-start="6.89" data-duration="0.4" data-volume="0.18"></audio>
+<audio id="sx13" src="assets/sfx/error.mp3" data-start="7.27" data-duration="1.62" data-volume="0.16"></audio>
+<audio id="sx14" src="assets/sfx/pop.mp3" data-start="3.7" data-duration="0.5" data-volume="0.35"></audio>
+<audio id="sx15" src="assets/sfx/pop.mp3" data-start="4.9" data-duration="0.5" data-volume="0.35"></audio>
+<audio id="sx16" src="assets/sfx/pop.mp3" data-start="6.0" data-duration="0.5" data-volume="0.35"></audio>
+<audio id="sx17" src="assets/sfx/pop.mp3" data-start="7.0" data-duration="0.5" data-volume="0.35"></audio>
+<audio id="sx18" src="assets/sfx/glitch-1.mp3" data-start="8.05" data-duration="2.64" data-volume="0.35"></audio>
+<audio id="vo01" src="assets/vo2/vo01.wav" data-start="0.7" data-duration="2.155"></audio>
+<audio id="vo02" src="assets/vo2/vo02.wav" data-start="8.8" data-duration="3.2"></audio>
+<audio id="sx19" src="assets/sfx/impact-bass-1.mp3" data-start="11.95" data-duration="2.12" data-volume="0.55"></audio>
+<audio id="vo03" src="assets/vo2/vo03.wav" data-start="12.1" data-duration="4.523"></audio>
+<audio id="sx20" src="assets/sfx/key-press.mp3" data-start="18.16" data-duration="0.4" data-volume="0.22"></audio>
+<audio id="sx21" src="assets/sfx/key-press.mp3" data-start="16.83" data-duration="0.4" data-volume="0.22"></audio>
+<audio id="sx22" src="assets/sfx/key-press.mp3" data-start="19.04" data-duration="0.4" data-volume="0.22"></audio>
+<audio id="sx23" src="assets/sfx/key-press.mp3" data-start="18.22" data-duration="0.4" data-volume="0.22"></audio>
+<audio id="sx24" src="assets/sfx/key-press.mp3" data-start="20.19" data-duration="0.4" data-volume="0.22"></audio>
+<audio id="sx25" src="assets/sfx/key-press.mp3" data-start="22.55" data-duration="0.4" data-volume="0.22"></audio>
+<audio id="sx26" src="assets/sfx/key-press.mp3" data-start="22.96" data-duration="0.4" data-volume="0.22"></audio>
+<audio id="vo04a" src="assets/vo2/vo04a.wav" data-start="16.75" data-duration="1.408"></audio>
+<audio id="vo04b" src="assets/vo2/vo04b.wav" data-start="18.22" data-duration="1.237"></audio>
+<audio id="vo04c" src="assets/vo2/vo04c.wav" data-start="20.19" data-duration="1.173"></audio>
+<audio id="vo04d" src="assets/vo2/vo04d.wav" data-start="22.96" data-duration="2.261"></audio>
+<audio id="sx27" src="assets/sfx/whoosh-short.mp3" data-start="16.5" data-duration="0.6" data-volume="0.25"></audio>
+<audio id="sx28" src="assets/sfx/key-press.mp3" data-start="26.8" data-duration="0.4" data-volume="0.22"></audio>
+<audio id="sx29" src="assets/sfx/key-press.mp3" data-start="25.6" data-duration="0.4" data-volume="0.22"></audio>
+<audio id="sx30" src="assets/sfx/key-press.mp3" data-start="28.31" data-duration="0.4" data-volume="0.22"></audio>
+<audio id="vo05" src="assets/vo2/vo05.wav" data-start="25.7" data-duration="3.051"></audio>
+<audio id="sx31" src="assets/sfx/whoosh-short.mp3" data-start="25.4" data-duration="0.6" data-volume="0.25"></audio>
+<audio id="vo06" src="assets/vo2/vo06.wav" data-start="31.33" data-duration="7.659"></audio>
+<audio id="sx32" src="assets/sfx/whoosh.mp3" data-start="30.98" data-duration="0.57" data-volume="0.3"></audio>
+<audio id="sx33" src="assets/sfx/ping.mp3" data-start="35.58" data-duration="1.32" data-volume="0.25"></audio>
+<audio id="sx34" src="assets/sfx/error.mp3" data-start="36.28" data-duration="1.62" data-volume="0.3"></audio>
+<audio id="sx35" src="assets/sfx/whoosh-short.mp3" data-start="41.08" data-duration="0.6" data-volume="0.2"></audio>
+<audio id="sx36" src="assets/sfx/key-press.mp3" data-start="39.24" data-duration="0.4" data-volume="0.22"></audio>
+<audio id="sx37" src="assets/sfx/key-press.mp3" data-start="41.09" data-duration="0.4" data-volume="0.22"></audio>
+<audio id="vo07" src="assets/vo2/vo07.wav" data-start="39.33" data-duration="3.477"></audio>
+<audio id="sx38" src="assets/sfx/whoosh-short.mp3" data-start="38.68" data-duration="0.6" data-volume="0.25"></audio>
+<audio id="sx39" src="assets/sfx/error.mp3" data-start="41.26" data-duration="1.62" data-volume="0.35"></audio>
+<audio id="sx40" src="assets/sfx/key-press.mp3" data-start="44.84" data-duration="0.4" data-volume="0.3"></audio>
+<audio id="sx41" src="assets/sfx/key-press.mp3" data-start="45.06" data-duration="0.4" data-volume="0.3"></audio>
+<audio id="sx42" src="assets/sfx/key-press.mp3" data-start="45.28" data-duration="0.4" data-volume="0.3"></audio>
+<audio id="sx43" src="assets/sfx/key-press.mp3" data-start="45.5" data-duration="0.4" data-volume="0.3"></audio>
+<audio id="sx44" src="assets/sfx/key-press.mp3" data-start="45.72" data-duration="0.4" data-volume="0.3"></audio>
+<audio id="sx45" src="assets/sfx/key-press.mp3" data-start="43.19" data-duration="0.4" data-volume="0.22"></audio>
+<audio id="sx46" src="assets/sfx/key-press.mp3" data-start="43.53" data-duration="0.4" data-volume="0.22"></audio>
+<audio id="sx47" src="assets/sfx/key-press.mp3" data-start="43.86" data-duration="0.4" data-volume="0.22"></audio>
+<audio id="vo08" src="assets/vo2/vo08.wav" data-start="43.39" data-duration="2.219"></audio>
+<audio id="sx48" src="assets/sfx/whoosh-short.mp3" data-start="42.79" data-duration="0.6" data-volume="0.25"></audio>
+<audio id="sx49" src="assets/sfx/chime.mp3" data-start="46.99" data-duration="2.5" data-volume="0.3"></audio>
+<audio id="sx50" src="assets/sfx/key-press.mp3" data-start="48.03" data-duration="0.4" data-volume="0.22"></audio>
+<audio id="sx51" src="assets/sfx/click-soft.mp3" data-start="48.01" data-duration="0.37" data-volume="0.35"></audio>
+<audio id="vo09" src="assets/vo2/vo09.wav" data-start="47.98" data-duration="3.968"></audio>
+<audio id="sx52" src="assets/sfx/whoosh-short.mp3" data-start="47.68" data-duration="0.6" data-volume="0.25"></audio>
+<audio id="sx53" src="assets/sfx/key-press.mp3" data-start="51.14" data-duration="0.4" data-volume="0.22"></audio>
+<audio id="sx54" src="assets/sfx/whoosh-short.mp3" data-start="50.98" data-duration="0.6" data-volume="0.25"></audio>
+<audio id="sx55" src="assets/sfx/click-soft.mp3" data-start="54.33" data-duration="0.37" data-volume="0.25"></audio>
+<audio id="sx56" src="assets/sfx/click-soft.mp3" data-start="54.71" data-duration="0.37" data-volume="0.25"></audio>
+<audio id="sx57" src="assets/sfx/click-soft.mp3" data-start="55.09" data-duration="0.37" data-volume="0.25"></audio>
+<audio id="sx58" src="assets/sfx/click-soft.mp3" data-start="55.47" data-duration="0.37" data-volume="0.25"></audio>
+<audio id="sx59" src="assets/sfx/click-soft.mp3" data-start="55.85" data-duration="0.37" data-volume="0.25"></audio>
+<audio id="sx60" src="assets/sfx/click-soft.mp3" data-start="56.23" data-duration="0.37" data-volume="0.25"></audio>
+<audio id="vo10" src="assets/vo2/vo10.wav" data-start="53.98" data-duration="3.925"></audio>
+<audio id="vo11" src="assets/vo2/vo11.wav" data-start="59.08" data-duration="1.472"></audio>
+<audio id="sx61" src="assets/sfx/whoosh.mp3" data-start="58.88" data-duration="0.57" data-volume="0.3"></audio>
+<audio id="sx62" src="assets/sfx/whoosh-short.mp3" data-start="66.23" data-duration="0.6" data-volume="0.2"></audio>
+<audio id="sx63" src="assets/sfx/key-press.mp3" data-start="62.76" data-duration="0.4" data-volume="0.22"></audio>
+<audio id="sx64" src="assets/sfx/key-press.mp3" data-start="61.48" data-duration="0.4" data-volume="0.22"></audio>
+<audio id="sx65" src="assets/sfx/key-press.mp3" data-start="63.52" data-duration="0.4" data-volume="0.22"></audio>
+<audio id="sx66" src="assets/sfx/key-press.mp3" data-start="62.77" data-duration="0.4" data-volume="0.22"></audio>
+<audio id="sx67" src="assets/sfx/key-press.mp3" data-start="65.12" data-duration="0.4" data-volume="0.22"></audio>
+<audio id="sx68" src="assets/sfx/key-press.mp3" data-start="64.68" data-duration="0.4" data-volume="0.22"></audio>
+<audio id="sx69" src="assets/sfx/key-press.mp3" data-start="66.63" data-duration="0.4" data-volume="0.22"></audio>
+<audio id="sx70" src="assets/sfx/click-soft.mp3" data-start="72.49" data-duration="0.37" data-volume="0.35"></audio>
+<audio id="vo12" src="assets/vo2/vo12.wav" data-start="61.68" data-duration="4.352"></audio>
+<audio id="vo13" src="assets/vo2/vo13.wav" data-start="69.71" data-duration="2.837"></audio>
+<audio id="sx71" src="assets/sfx/whoosh-short.mp3" data-start="61.28" data-duration="0.6" data-volume="0.25"></audio>
+<audio id="sx72" src="assets/sfx/ping.mp3" data-start="69.91" data-duration="1.32" data-volume="0.3"></audio>
+<audio id="sx73" src="assets/sfx/chime.mp3" data-start="74.99" data-duration="2.5" data-volume="0.35"></audio>
+<audio id="sx74" src="assets/sfx/click-soft.mp3" data-start="77.74" data-duration="0.37" data-volume="0.3"></audio>
+<audio id="sx75" src="assets/sfx/click-soft.mp3" data-start="78.89" data-duration="0.37" data-volume="0.3"></audio>
+<audio id="sx76" src="assets/sfx/click-soft.mp3" data-start="81.49" data-duration="0.37" data-volume="0.3"></audio>
+<audio id="vo14" src="assets/vo2/vo14.wav" data-start="77.64" data-duration="6.229"></audio>
+<audio id="vo15" src="assets/vo2/vo15.wav" data-start="84.94" data-duration="3.285"></audio>
+<audio id="sx77" src="assets/sfx/whoosh-short.mp3" data-start="84.54" data-duration="0.6" data-volume="0.25"></audio>
+<audio id="vo16" src="assets/vo2/vo16.wav" data-start="90.44" data-duration="3.008"></audio>
+<audio id="sx78" src="assets/sfx/impact-bass-2.mp3" data-start="89.24" data-duration="2.59" data-volume="0.45"></audio>
+<audio id="bgm" src="assets/bgm/track2.wav" data-start="11.6" data-duration="83.94" data-volume="0.16"></audio>
+</div>
+<script>
+const tl = gsap.timeline({ paused: true });
+((T) => {
+
+tl.fromTo("#clock", { scale: 1.15, opacity: 1 }, { scale: 1, duration: 1.4, ease: "power2.out" }, T);
+tl.fromTo("#alert", { opacity: 0, y: 50 }, { opacity: 1, y: 0, duration: 0.35, ease: "back.out(2)" }, T + 0.45);
+tl.fromTo("#alert .ring", { scale: 1, opacity: 0.8 }, { scale: 1.25, opacity: 0, duration: 0.6, repeat: 2, ease: "power1.out" }, T + 0.5);
+tl.fromTo("#alertp", { x: 0 }, { x: 9, duration: 0.05, repeat: 9, yoyo: true, ease: "none" }, T + 0.5);
+tl.fromTo("#vignette", { opacity: 0 }, { opacity: 0.55, duration: 0.25, repeat: 3, yoyo: true, ease: "sine.inOut" }, T + 0.4);
+tl.to("#alertp", { opacity: 0, scale: 0.92, duration: 0.25, ease: "power2.in" }, T + 2.15);
+tl.fromTo("#termp", { opacity: 0, scale: 1.04 }, { opacity: 1, scale: 1, duration: 0.3, ease: "power2.out" }, T + 2.35);
+const clk = { m: 7 };
+tl.fromTo(clk, { m: 7 }, { m: 41, duration: 5.6, ease: "power1.in", onUpdate: () => { document.getElementById("tclock").textContent = "03:" + String(Math.round(clk.m)).padStart(2, "0"); } }, T + 2.5);
+const fl = { n: 0 };
+tl.fromTo(fl, { n: 0 }, { n: 4812, duration: 5.6, ease: "power2.in", onUpdate: () => { document.getElementById("fails").textContent = Math.round(fl.n).toLocaleString("en-US"); } }, T + 2.5);
+
+
+tl.fromTo("#tl0", { opacity: 0 }, { opacity: 1, duration: 0.01 }, T + 2.55);
+const c0 = { n: 0 }; const s0 = "vpn connect prod-eu";
+tl.fromTo(c0, { n: 0 }, { n: s0.length, duration: 0.32, ease: "none", onUpdate: () => { document.getElementById("cmd0").textContent = s0.slice(0, Math.round(c0.n)); } }, T + 2.57);
+tl.fromTo("#ca0", { opacity: 1 }, { opacity: 0, duration: 0.01 }, T + 3.15);
+tl.fromTo("#to0", { opacity: 0, x: -8 }, { opacity: 1, x: 0, duration: 0.12 }, T + 2.95);
+
+tl.fromTo("#tl1", { opacity: 0 }, { opacity: 1, duration: 0.01 }, T + 3.27);
+const c1 = { n: 0 }; const s1 = "kubectl get pods -n payments";
+tl.fromTo(c1, { n: 0 }, { n: s1.length, duration: 0.32, ease: "none", onUpdate: () => { document.getElementById("cmd1").textContent = s1.slice(0, Math.round(c1.n)); } }, T + 3.29);
+tl.fromTo("#ca1", { opacity: 1 }, { opacity: 0, duration: 0.01 }, T + 3.87);
+tl.fromTo("#to1", { opacity: 0, x: -8 }, { opacity: 1, x: 0, duration: 0.12 }, T + 3.67);
+tl.fromTo("#term", { x: 0 }, { x: 5, duration: 0.04, repeat: 5, yoyo: true, ease: "none", immediateRender: false }, T + 3.67);
+tl.fromTo("#vignette", { opacity: 0 }, { opacity: 0.32, duration: 0.15, yoyo: true, repeat: 1, immediateRender: false }, T + 3.67);
+
+tl.fromTo("#tl2", { opacity: 0 }, { opacity: 1, duration: 0.01 }, T + 3.99);
+const c2 = { n: 0 }; const s2 = "export KUBECONFIG=~/Downloads/prod-final-v2(1).yaml";
+tl.fromTo(c2, { n: 0 }, { n: s2.length, duration: 0.32, ease: "none", onUpdate: () => { document.getElementById("cmd2").textContent = s2.slice(0, Math.round(c2.n)); } }, T + 4.01);
+tl.fromTo("#ca2", { opacity: 1 }, { opacity: 0, duration: 0.01 }, T + 4.59);
+
+tl.fromTo("#tl3", { opacity: 0 }, { opacity: 1, duration: 0.01 }, T + 4.71);
+const c3 = { n: 0 }; const s3 = "kubectl config current-context";
+tl.fromTo(c3, { n: 0 }, { n: s3.length, duration: 0.32, ease: "none", onUpdate: () => { document.getElementById("cmd3").textContent = s3.slice(0, Math.round(c3.n)); } }, T + 4.73);
+tl.fromTo("#ca3", { opacity: 1 }, { opacity: 0, duration: 0.01 }, T + 5.31);
+tl.fromTo("#to3", { opacity: 0, x: -8 }, { opacity: 1, x: 0, duration: 0.12 }, T + 5.11);
+
+tl.fromTo("#tl4", { opacity: 0 }, { opacity: 1, duration: 0.01 }, T + 5.43);
+const c4 = { n: 0 }; const s4 = "kubectl config use-context prod-eu";
+tl.fromTo(c4, { n: 0 }, { n: s4.length, duration: 0.32, ease: "none", onUpdate: () => { document.getElementById("cmd4").textContent = s4.slice(0, Math.round(c4.n)); } }, T + 5.45);
+tl.fromTo("#ca4", { opacity: 1 }, { opacity: 0, duration: 0.01 }, T + 6.03);
+tl.fromTo("#to4", { opacity: 0, x: -8 }, { opacity: 1, x: 0, duration: 0.12 }, T + 5.83);
+
+tl.fromTo("#tl5", { opacity: 0 }, { opacity: 1, duration: 0.01 }, T + 6.15);
+const c5 = { n: 0 }; const s5 = "kubectl logs payments-sync-7d9f -n payments -p";
+tl.fromTo(c5, { n: 0 }, { n: s5.length, duration: 0.32, ease: "none", onUpdate: () => { document.getElementById("cmd5").textContent = s5.slice(0, Math.round(c5.n)); } }, T + 6.17);
+tl.fromTo("#ca5", { opacity: 1 }, { opacity: 0, duration: 0.01 }, T + 6.75);
+tl.fromTo("#to5", { opacity: 0, x: -8 }, { opacity: 1, x: 0, duration: 0.12 }, T + 6.55);
+tl.fromTo("#term", { x: 0 }, { x: 9, duration: 0.04, repeat: 5, yoyo: true, ease: "none", immediateRender: false }, T + 6.55);
+tl.fromTo("#vignette", { opacity: 0 }, { opacity: 0.6, duration: 0.15, yoyo: true, repeat: 1, immediateRender: false }, T + 6.55);
+
+tl.fromTo("#tl6", { opacity: 0 }, { opacity: 1, duration: 0.01 }, T + 6.87);
+const c6 = { n: 0 }; const s6 = "kubectl describe pod payments-sync-7d9f -n payments";
+tl.fromTo(c6, { n: 0 }, { n: s6.length, duration: 0.32, ease: "none", onUpdate: () => { document.getElementById("cmd6").textContent = s6.slice(0, Math.round(c6.n)); } }, T + 6.89);
+tl.fromTo("#ca6", { opacity: 1 }, { opacity: 0, duration: 0.01 }, T + 7.47);
+tl.fromTo("#to6", { opacity: 0, x: -8 }, { opacity: 1, x: 0, duration: 0.12 }, T + 7.27);
+tl.fromTo("#term", { x: 0 }, { x: 10, duration: 0.04, repeat: 5, yoyo: true, ease: "none", immediateRender: false }, T + 7.27);
+tl.fromTo("#vignette", { opacity: 0 }, { opacity: 0.67, duration: 0.15, yoyo: true, repeat: 1, immediateRender: false }, T + 7.27);
+tl.fromTo("#ts0", { opacity: 0, x: 380 }, { opacity: 1, x: 0, duration: 0.35, ease: "back.out(1.6)" }, T + 3.7);
+tl.fromTo("#ts1", { opacity: 0, x: 380 }, { opacity: 1, x: 0, duration: 0.35, ease: "back.out(1.6)" }, T + 4.9);
+tl.fromTo("#ts2", { opacity: 0, x: 380 }, { opacity: 1, x: 0, duration: 0.35, ease: "back.out(1.6)" }, T + 6.0);
+tl.fromTo("#ts3", { opacity: 0, x: 380 }, { opacity: 1, x: 0, duration: 0.35, ease: "back.out(1.6)" }, T + 7.0);
+
+tl.fromTo("#hook", { scale: 1 }, { scale: 1.06, duration: 5.6, ease: "power1.in" }, T + 2.5);
+tl.fromTo("#hook", { x: 0 }, { x: 12, duration: 0.04, repeat: 9, yoyo: true, ease: "none", immediateRender: false }, T + 7.9);
+tl.fromTo("#flash", { opacity: 0 }, { opacity: 0.85, duration: 0.06, yoyo: true, repeat: 3, ease: "none" }, T + 8.1);
+
+})(0);
+((T) => {
+
+tl.fromTo("#pl1", { opacity: 0, y: 24, filter: "blur(10px)" }, { opacity: 1, y: 0, filter: "blur(0px)", duration: 0.5, ease: "power3.out" }, T + 0.25);
+tl.fromTo("#pl2", { opacity: 0, y: 24, filter: "blur(10px)" }, { opacity: 1, y: 0, filter: "blur(0px)", duration: 0.5, ease: "power3.out" }, T + 1.55);
+tl.to("#pain-line", { opacity: 0, duration: 0.2 }, T + 2.75);
+})(8.6);
+((T) => {
+
+tl.fromTo("#wipe", { xPercent: -100 }, { xPercent: 0, duration: 0.3, ease: "power3.in" }, T);
+tl.to("#wipe", { xPercent: 100, duration: 0.35, ease: "power3.out" }, T + 0.32);
+tl.fromTo("#logo", { opacity: 0, scale: 0.2, rotation: -25 }, { opacity: 1, scale: 1, rotation: 0, duration: 0.6, ease: "back.out(2)" }, T + 0.4);
+tl.fromTo("#name", { opacity: 0, y: 40, scale: 1.25 }, { opacity: 1, y: 0, scale: 1, duration: 0.6, ease: "power3.out" }, T + 0.7);
+tl.fromTo("#tag", { opacity: 0, y: 30 }, { opacity: 1, y: 0, duration: 0.45, ease: "power3.out" }, T + 1.3);
+tl.fromTo("#rv", { scale: 1 }, { scale: 1.05, duration: 4.2, ease: "none" }, T + 0.4);
+tl.to("#rv", { opacity: 0, y: -30, duration: 0.25 }, T + 4.7);
+})(11.6);
+((T) => {
+
+tl.fromTo(["#s4f", "#s4vp"], { opacity: 0, y: 40, scale: 0.97 }, { opacity: 1, y: 0, scale: 1, duration: 0.4, ease: "power3.out" }, T);
+tl.fromTo("#s4cam", { x: 0, y: 0, scale: 1 }, { x: 0, y: 0, scale: 1, duration: 0.01 }, T);
+tl.fromTo("#s4c", { opacity: 0, y: 24 }, { opacity: 1, y: 0, duration: 0.35, ease: "power3.out" }, T + 0.2);
+tl.to(["#s4f", "#s4vp", "#s4c"], { opacity: 0, duration: 0.22 }, T + 8.68);
+tl.to("#s4cam", { x: 0, y: 0, scale: 1.4, duration: 0.9, ease: "power2.inOut" }, T + 0.05);
+tl.to("#s4cam", { x: 0, y: 0, scale: 1.0, duration: 0.9, ease: "power2.inOut" }, T + 3.2);
+const s4k0s = ":pods shop"; const s4k0o = { n: 1 };
+tl.fromTo(s4k0o, { n: 1 }, { n: s4k0s.length, duration: 1.13, ease: "none", onUpdate: () => { document.getElementById("s4k0t").textContent = s4k0s.slice(0, Math.round(s4k0o.n)); } }, T + 0.38);
+tl.fromTo("#s4k0e", { opacity: 0 }, { opacity: 1, duration: 0.08 }, T + 1.56);
+tl.fromTo("#s4k0 span", { scale: 1.12 }, { scale: 1, duration: 0.25, ease: "power2.out", immediateRender: false }, T + 1.56);
+tl.fromTo("#s4k0 span", { opacity: 0, scale: 0.6, y: 20 }, { opacity: 1, scale: 1, y: 0, duration: 0.16, ease: "back.out(3)" }, T + 0.23);
+const s4k1s = "/pay"; const s4k1o = { n: 1 };
+tl.fromTo(s4k1o, { n: 1 }, { n: s4k1s.length, duration: 0.62, ease: "none", onUpdate: () => { document.getElementById("s4k1t").textContent = s4k1s.slice(0, Math.round(s4k1o.n)); } }, T + 1.77);
+tl.fromTo("#s4k1e", { opacity: 0 }, { opacity: 1, duration: 0.08 }, T + 2.44);
+tl.fromTo("#s4k1 span", { scale: 1.12 }, { scale: 1, duration: 0.25, ease: "power2.out", immediateRender: false }, T + 2.44);
+tl.fromTo("#s4k1 span", { opacity: 0, scale: 0.6, y: 20 }, { opacity: 1, scale: 1, y: 0, duration: 0.16, ease: "back.out(3)" }, T + 1.62);
+tl.fromTo("#s4k2 span", { opacity: 0, scale: 0.6, y: 20 }, { opacity: 1, scale: 1, y: 0, duration: 0.16, ease: "back.out(3)" }, T + 3.59);
+tl.fromTo("#s4k3 span", { opacity: 0, scale: 0.6, y: 20 }, { opacity: 1, scale: 1, y: 0, duration: 0.16, ease: "back.out(3)" }, T + 5.95);
+tl.fromTo("#s4k4 span", { opacity: 0, scale: 0.6, y: 20 }, { opacity: 1, scale: 1, y: 0, duration: 0.16, ease: "back.out(3)" }, T + 6.36);
+
+})(16.6);
+((T) => {
+
+tl.fromTo(["#s5f", "#s5vp"], { opacity: 0, y: 40, scale: 0.97 }, { opacity: 1, y: 0, scale: 1, duration: 0.4, ease: "power3.out" }, T);
+tl.fromTo("#s5cam", { x: 0, y: 0, scale: 1 }, { x: 0, y: 0, scale: 1, duration: 0.01 }, T);
+tl.fromTo("#s5c", { opacity: 0, y: 24 }, { opacity: 1, y: 0, duration: 0.35, ease: "power3.out" }, T + 0.2);
+tl.to(["#s5f", "#s5vp", "#s5c"], { opacity: 0, duration: 0.22 }, T + 5.26);
+tl.to("#s5cam", { x: 0, y: 0, scale: 1.4, duration: 0.9, ease: "power2.inOut" }, T + 0.0);
+tl.to("#s5cam", { x: 0, y: 0, scale: 1.0, duration: 0.9, ease: "power2.inOut" }, T + 1.45);
+tl.to("#s5cam", { x: 0, y: -53.525, scale: 1.35, duration: 0.9, ease: "power2.inOut" }, T + 2.2);
+tl.to("#s5cam", { x: 0, y: 0, scale: 1.0, duration: 0.9, ease: "power2.inOut" }, T + 2.95);
+const s5k0s = ":overview"; const s5k0o = { n: 1 };
+tl.fromTo(s5k0o, { n: 1 }, { n: s5k0s.length, duration: 1.0, ease: "none", onUpdate: () => { document.getElementById("s5k0t").textContent = s5k0s.slice(0, Math.round(s5k0o.n)); } }, T + 0.25);
+tl.fromTo("#s5k0e", { opacity: 0 }, { opacity: 1, duration: 0.08 }, T + 1.3);
+tl.fromTo("#s5k0 span", { scale: 1.12 }, { scale: 1, duration: 0.25, ease: "power2.out", immediateRender: false }, T + 1.3);
+tl.fromTo("#s5k0 span", { opacity: 0, scale: 0.6, y: 20 }, { opacity: 1, scale: 1, y: 0, duration: 0.16, ease: "back.out(3)" }, T + 0.1);
+tl.fromTo("#s5k1 span", { opacity: 0, scale: 0.6, y: 20 }, { opacity: 1, scale: 1, y: 0, duration: 0.16, ease: "back.out(3)" }, T + 2.81);
+
+})(25.5);
+((T) => {
+
+tl.fromTo("#rb-title", { opacity: 0, y: 30, filter: "blur(8px)" }, { opacity: 1, y: 0, filter: "blur(0px)", duration: 0.45, ease: "power3.out" }, T + 0.1);
+tl.fromTo("#n-user", { opacity: 0, y: 40 }, { opacity: 1, y: 0, duration: 0.4, ease: "back.out(1.6)" }, T + 0.9);
+tl.fromTo("#w1", { scaleX: 0 }, { scaleX: 1, duration: 0.35, ease: "power2.out" }, T + 1.5);
+tl.fromTo("#n-k9w", { opacity: 0, y: 40 }, { opacity: 1, y: 0, duration: 0.4, ease: "back.out(1.6)" }, T + 1.8);
+tl.fromTo("#w2", { scaleX: 0 }, { scaleX: 1, duration: 0.35, ease: "power2.out" }, T + 3.0);
+tl.fromTo("#n-api", { opacity: 0, y: 40 }, { opacity: 1, y: 0, duration: 0.4, ease: "back.out(1.6)" }, T + 3.3);
+tl.fromTo("#p1", { x: 0, opacity: 1 }, { x: 96, duration: 0.5, ease: "power1.inOut", repeat: 3 }, T + 2.0);
+tl.fromTo("#p2", { x: 0, opacity: 1 }, { x: 96, duration: 0.5, ease: "power1.inOut", repeat: 3 }, T + 3.6);
+tl.fromTo("#v-ok", { opacity: 0, x: -30 }, { opacity: 1, x: 0, duration: 0.3, ease: "power3.out" }, T + 4.6);
+tl.fromTo("#v-no", { opacity: 0, x: -30 }, { opacity: 1, x: 0, duration: 0.3, ease: "power3.out" }, T + 5.3);
+tl.fromTo("#v-no", { x: 0 }, { x: 8, duration: 0.05, repeat: 5, yoyo: true, ease: "none", immediateRender: false }, T + 5.65);
+tl.fromTo("#rb-foot", { opacity: 0 }, { opacity: 1, duration: 0.35 }, T + 6.0);
+tl.to("#s6 > *", { opacity: 0, duration: 0.25 }, T + 7.55);
+})(30.98);
+((T) => {
+
+tl.fromTo(["#s7f", "#s7vp"], { opacity: 0, y: 40, scale: 0.97 }, { opacity: 1, y: 0, scale: 1, duration: 0.4, ease: "power3.out" }, T);
+tl.fromTo("#s7cam", { x: 0, y: 0, scale: 1 }, { x: 0, y: 0, scale: 1, duration: 0.01 }, T);
+tl.fromTo("#s7c", { opacity: 0, y: 24 }, { opacity: 1, y: 0, duration: 0.35, ease: "power3.out" }, T + 0.2);
+tl.to(["#s7f", "#s7vp", "#s7c"], { opacity: 0, duration: 0.22 }, T + 3.89);
+tl.fromTo("#s7vp", { filter: "brightness(1.8)" }, { filter: "brightness(1)", duration: 0.2, immediateRender: false }, T + 2.35);
+tl.to("#s7cam", { x: -296.55, y: -179.376, scale: 1.45, duration: 0.9, ease: "power2.inOut" }, T + 0.0);
+tl.to("#s7cam", { x: -102.511, y: -469.56, scale: 1.6, duration: 0.9, ease: "power2.inOut" }, T + 2.36);
+tl.to("#s7cam", { x: 0, y: 0, scale: 1, duration: 0.5, ease: "power2.inOut" }, T + 3.51);
+tl.fromTo("#s7k0 span", { opacity: 0, scale: 0.6, y: 20 }, { opacity: 1, scale: 1, y: 0, duration: 0.16, ease: "back.out(3)" }, T + 0.46);
+tl.fromTo("#s7k1 span", { opacity: 0, scale: 0.6, y: 20 }, { opacity: 1, scale: 1, y: 0, duration: 0.16, ease: "back.out(3)" }, T + 2.31);
+tl.fromTo("#deny", { opacity: 0, scale: 0.7, y: 20 }, { opacity: 1, scale: 1, y: 0, duration: 0.35, ease: "back.out(2.2)" }, T + 2.73);
+})(38.78);
+((T) => {
+
+tl.fromTo(["#s8f", "#s8vp"], { opacity: 0, y: 40, scale: 0.97 }, { opacity: 1, y: 0, scale: 1, duration: 0.4, ease: "power3.out" }, T);
+tl.fromTo("#s8cam", { x: 0, y: 0, scale: 1 }, { x: 0, y: 0, scale: 1, duration: 0.01 }, T);
+tl.fromTo("#s8c", { opacity: 0, y: 24 }, { opacity: 1, y: 0, duration: 0.35, ease: "power3.out" }, T + 0.2);
+tl.to(["#s8f", "#s8vp", "#s8c"], { opacity: 0, duration: 0.22 }, T + 4.67);
+tl.to("#s8cam", { x: -329.5, y: -199.054, scale: 1.5, duration: 0.9, ease: "power2.inOut" }, T + 0.0);
+tl.to("#s8cam", { x: 0, y: 0, scale: 1.4, duration: 0.9, ease: "power2.inOut" }, T + 3.94);
+tl.to("#s8cam", { x: 0, y: 0, scale: 1, duration: 0.5, ease: "power2.inOut" }, T + 4.29);
+tl.fromTo("#s8k0 span", { opacity: 0, scale: 0.6, y: 20 }, { opacity: 1, scale: 1, y: 0, duration: 0.16, ease: "back.out(3)" }, T + 0.3);
+tl.fromTo("#s8k1 span", { opacity: 0, scale: 0.6, y: 20 }, { opacity: 1, scale: 1, y: 0, duration: 0.16, ease: "back.out(3)" }, T + 0.64);
+tl.fromTo("#s8k2 span", { opacity: 0, scale: 0.6, y: 20 }, { opacity: 1, scale: 1, y: 0, duration: 0.16, ease: "back.out(3)" }, T + 0.97);
+
+})(42.89);
+((T) => {
+
+tl.fromTo(["#s9f", "#s9vp"], { opacity: 0, y: 40, scale: 0.97 }, { opacity: 1, y: 0, scale: 1, duration: 0.4, ease: "power3.out" }, T);
+tl.fromTo("#s9cam", { x: 0, y: 0, scale: 1 }, { x: 0, y: 0, scale: 1, duration: 0.01 }, T);
+tl.fromTo("#s9c", { opacity: 0, y: 24 }, { opacity: 1, y: 0, duration: 0.35, ease: "power3.out" }, T + 0.2);
+tl.to(["#s9f", "#s9vp", "#s9c"], { opacity: 0, duration: 0.22 }, T + 3.08);
+tl.to("#s9cam", { x: -197.7, y: -120.34, scale: 1.3, duration: 0.9, ease: "power2.inOut" }, T + 0.0);
+tl.to("#s9cam", { x: 0, y: 0, scale: 1, duration: 0.5, ease: "power2.inOut" }, T + 2.7);
+tl.fromTo("#s9k0 span", { opacity: 0, scale: 0.6, y: 20 }, { opacity: 1, scale: 1, y: 0, duration: 0.16, ease: "back.out(3)" }, T + 0.25);
+
+})(47.78);
+((T) => {
+
+tl.fromTo(["#s10f", "#s10vp"], { opacity: 0, y: 40, scale: 0.97 }, { opacity: 1, y: 0, scale: 1, duration: 0.4, ease: "power3.out" }, T);
+tl.fromTo("#s10cam", { x: 0, y: 0, scale: 1 }, { x: 0, y: 0, scale: 1, duration: 0.01 }, T);
+tl.fromTo("#s10c", { opacity: 0, y: 24 }, { opacity: 1, y: 0, duration: 0.35, ease: "power3.out" }, T + 0.2);
+tl.to(["#s10f", "#s10vp", "#s10c"], { opacity: 0, duration: 0.22 }, T + 2.38);
+tl.to("#s10cam", { x: 0, y: 0, scale: 1.4, duration: 0.9, ease: "power2.inOut" }, T + 0.0);
+tl.to("#s10cam", { x: 0, y: 0, scale: 1, duration: 0.5, ease: "power2.inOut" }, T + 2.0);
+tl.fromTo("#s10k0 span", { opacity: 0, scale: 0.6, y: 20 }, { opacity: 1, scale: 1, y: 0, duration: 0.16, ease: "back.out(3)" }, T + 0.06);
+
+})(51.08);
+((T) => {
+
+tl.fromTo("#sec-title", { opacity: 0, x: -40 }, { opacity: 1, x: 0, duration: 0.4, ease: "power3.out" }, T + 0.05);
+tl.fromTo("#s11 .shield", { opacity: 0, scale: 0.5, rotation: -15 }, { opacity: 1, scale: 1, rotation: 0, duration: 0.5, ease: "back.out(1.8)" }, T + 0.2);
+tl.fromTo("#checks .check", { opacity: 0, x: -50 }, { opacity: 1, x: 0, duration: 0.25, stagger: 0.38, ease: "power3.out" }, T + 0.5);
+tl.fromTo("#checks .check b", { scale: 0 }, { scale: 1, duration: 0.2, stagger: 0.38, ease: "back.out(3)" }, T + 0.65);
+tl.to("#s11 > *", { opacity: 0, duration: 0.25 }, T + 4.9);
+})(53.68);
+((T) => {
+
+tl.fromTo("#ait .bigic", { opacity: 0, scale: 0.4 }, { opacity: 1, scale: 1, duration: 0.4, ease: "back.out(2)" }, T);
+tl.fromTo("#ai-title", { opacity: 0, y: 30, filter: "blur(8px)" }, { opacity: 1, y: 0, filter: "blur(0px)", duration: 0.4, ease: "power3.out" }, T + 0.15);
+tl.fromTo("#ai-sub", { opacity: 0 }, { opacity: 1, duration: 0.25 }, T + 0.5);
+tl.to("#ait", { opacity: 0, scale: 1.08, duration: 0.25 }, T + 2.25);
+})(58.88);
+((T) => {
+
+tl.fromTo(["#s13f", "#s13vp"], { opacity: 0, y: 40, scale: 0.97 }, { opacity: 1, y: 0, scale: 1, duration: 0.4, ease: "power3.out" }, T);
+tl.fromTo("#s13cam", { x: 0, y: 0, scale: 1 }, { x: 0, y: 0, scale: 1, duration: 0.01 }, T);
+tl.fromTo("#s13c", { opacity: 0, y: 24 }, { opacity: 1, y: 0, duration: 0.35, ease: "power3.out" }, T + 0.2);
+tl.to(["#s13f", "#s13vp", "#s13c"], { opacity: 0, duration: 0.22 }, T + 12.94);
+tl.fromTo("#s13vp", { filter: "brightness(1.8)" }, { filter: "brightness(1)", duration: 0.2, immediateRender: false }, T + 4.9);
+tl.to("#s13cam", { x: 0, y: 0, scale: 1.4, duration: 0.9, ease: "power2.inOut" }, T + 0.05);
+tl.to("#s13cam", { x: -469.08, y: -232.462, scale: 1.45, duration: 0.9, ease: "power2.inOut" }, T + 3.75);
+tl.to("#s13cam", { x: -263.6, y: -31.558, scale: 1.4, duration: 0.9, ease: "power2.inOut" }, T + 5.35);
+tl.to("#s13cam", { x: -378.925, y: -226.512, scale: 1.35, duration: 0.9, ease: "power2.inOut" }, T + 8.26);
+tl.to("#s13cam", { x: -292.889, y: -469.56, scale: 1.6, duration: 0.9, ease: "power2.inOut" }, T + 10.56);
+tl.to("#s13cam", { x: 0, y: 0, scale: 1.0, duration: 0.9, ease: "power2.inOut" }, T + 12.16);
+const s13k0s = ":pods shop"; const s13k0o = { n: 1 };
+tl.fromTo(s13k0o, { n: 1 }, { n: s13k0s.length, duration: 1.08, ease: "none", onUpdate: () => { document.getElementById("s13k0t").textContent = s13k0s.slice(0, Math.round(s13k0o.n)); } }, T + 0.25);
+tl.fromTo("#s13k0e", { opacity: 0 }, { opacity: 1, duration: 0.08 }, T + 1.38);
+tl.fromTo("#s13k0 span", { scale: 1.12 }, { scale: 1, duration: 0.25, ease: "power2.out", immediateRender: false }, T + 1.38);
+tl.fromTo("#s13k0 span", { opacity: 0, scale: 0.6, y: 20 }, { opacity: 1, scale: 1, y: 0, duration: 0.16, ease: "back.out(3)" }, T + 0.1);
+const s13k1s = "/pay"; const s13k1o = { n: 1 };
+tl.fromTo(s13k1o, { n: 1 }, { n: s13k1s.length, duration: 0.55, ease: "none", onUpdate: () => { document.getElementById("s13k1t").textContent = s13k1s.slice(0, Math.round(s13k1o.n)); } }, T + 1.54);
+tl.fromTo("#s13k1e", { opacity: 0 }, { opacity: 1, duration: 0.08 }, T + 2.14);
+tl.fromTo("#s13k1 span", { scale: 1.12 }, { scale: 1, duration: 0.25, ease: "power2.out", immediateRender: false }, T + 2.14);
+tl.fromTo("#s13k1 span", { opacity: 0, scale: 0.6, y: 20 }, { opacity: 1, scale: 1, y: 0, duration: 0.16, ease: "back.out(3)" }, T + 1.39);
+const s13k2s = ":ai"; const s13k2o = { n: 1 };
+tl.fromTo(s13k2o, { n: 1 }, { n: s13k2s.length, duration: 0.24, ease: "none", onUpdate: () => { document.getElementById("s13k2t").textContent = s13k2s.slice(0, Math.round(s13k2o.n)); } }, T + 3.45);
+tl.fromTo("#s13k2e", { opacity: 0 }, { opacity: 1, duration: 0.08 }, T + 3.74);
+tl.fromTo("#s13k2 span", { scale: 1.12 }, { scale: 1, duration: 0.25, ease: "power2.out", immediateRender: false }, T + 3.74);
+tl.fromTo("#s13k2 span", { opacity: 0, scale: 0.6, y: 20 }, { opacity: 1, scale: 1, y: 0, duration: 0.16, ease: "back.out(3)" }, T + 3.3);
+tl.fromTo("#s13k3 span", { opacity: 0, scale: 0.6, y: 20 }, { opacity: 1, scale: 1, y: 0, duration: 0.16, ease: "back.out(3)" }, T + 5.25);
+tl.to("#s13c", { opacity: 0, duration: 0.2 }, T + 8.23);
+tl.fromTo("#s13c2", { opacity: 0, y: 24 }, { opacity: 1, y: 0, duration: 0.35 }, T + 8.43);
+tl.to("#s13c2", { opacity: 0, duration: 0.22 }, T + 12.94);
+})(61.38);
+((T) => {
+
+tl.fromTo("#cb-clock", { opacity: 0, scale: 1.2, filter: "blur(10px)" }, { opacity: 1, scale: 1, filter: "blur(0px)", duration: 0.45, ease: "power3.out" }, T);
+tl.fromTo("#cb-line", { opacity: 0, y: 30 }, { opacity: 1, y: 0, duration: 0.4, ease: "back.out(1.8)" }, T + 0.45);
+tl.to("#cb", { opacity: 0, duration: 0.25 }, T + 2.35);
+})(74.54);
+((T) => {
+
+tl.fromTo("#gr-title", { opacity: 0, y: 30 }, { opacity: 1, y: 0, duration: 0.4, ease: "power3.out" }, T + 0.05);
+tl.fromTo("#gr .g", { opacity: 0, y: 60, rotationX: -40 }, { opacity: 1, y: 0, rotationX: 0, duration: 0.35, stagger: 0.07, ease: "power3.out" }, T + 0.3);
+const G = (i) => `#gr .g:nth-child(${i + 1})`;
+const spot = (on, at) => {
+  tl.to("#gr .g", { opacity: 0.32, scale: 0.97, borderColor: "rgba(255,255,255,0.1)", boxShadow: "0 0 0 rgba(255,165,0,0)", duration: 0.3 }, at);
+  tl.to(on.map(G), { opacity: 1, scale: 1.04, borderColor: "rgba(255,165,0,0.9)", boxShadow: "0 0 50px rgba(255,165,0,0.35)", duration: 0.3 }, at);
+};
+spot([0], T + 1.2);
+spot([2, 3], T + 1.75);
+spot([4], T + 4.35);
+tl.to("#gr .g", { opacity: 1, scale: 1, borderColor: "rgba(255,255,255,0.1)", boxShadow: "0 0 0 rgba(255,165,0,0)", duration: 0.35 }, T + 6.5);
+tl.fromTo("#gr-foot", { opacity: 0 }, { opacity: 1, duration: 0.3 }, T + 3.0);
+tl.fromTo("#gr", { scale: 1 }, { scale: 1.02, duration: 3.6, ease: "none", transformOrigin: "50% 0%" }, T + 3.5);
+tl.to("#s14 > *", { opacity: 0, duration: 0.25 }, T + 7.1);
+})(77.14);
+((T) => {
+
+tl.fromTo("#stats-title", { opacity: 0, y: 30 }, { opacity: 1, y: 0, duration: 0.35, ease: "power3.out" }, T + 0.05);
+tl.fromTo("#stats .stat", { opacity: 0, y: 60, scale: 0.9 }, { opacity: 1, y: 0, scale: 1, duration: 0.4, stagger: 0.2, ease: "back.out(1.6)" }, T + 0.3);
+[["n1", 16], ["n2", 41], ["n3", 111]].forEach(([id, v], i) => { const o = { n: 0 }; tl.fromTo(o, { n: 0 }, { n: v, duration: 1.0, ease: "power2.out", onUpdate: () => { document.getElementById(id).textContent = Math.round(o.n); } }, T + 0.35 + i * 0.2); });
+tl.fromTo("#stats-foot", { opacity: 0 }, { opacity: 1, duration: 0.3 }, T + 1.2);
+tl.fromTo("#stats", { scale: 1 }, { scale: 1.04, duration: 3.5, ease: "none" }, T + 1.3);
+tl.to("#s15 > *", { opacity: 0, duration: 0.25 }, T + 4.75);
+})(84.54);
+((T) => {
+
+tl.fromTo("#cta-logo", { opacity: 0, scale: 0.3, rotation: 20 }, { opacity: 1, scale: 1, rotation: 0, duration: 0.5, ease: "back.out(2)" }, T);
+tl.fromTo("#cta-url", { opacity: 0, y: 30, scale: 1.2 }, { opacity: 1, y: 0, scale: 1, duration: 0.5, ease: "power3.out" }, T + 0.25);
+tl.fromTo("#cta-line", { opacity: 0, y: 20 }, { opacity: 1, y: 0, duration: 0.4, ease: "power3.out" }, T + 1.0);
+tl.fromTo("#cta-cmd", { opacity: 0 }, { opacity: 1, duration: 0.2 }, T + 1.6);
+const cmd = "helm install k9w deploy/helm/k9w -n k9w --create-namespace"; const c = { n: 0 };
+tl.fromTo(c, { n: 0 }, { n: cmd.length, duration: 1.2, ease: "none", onUpdate: () => { document.getElementById("cmd").textContent = cmd.slice(0, Math.round(c.n)); } }, T + 1.7);
+tl.fromTo("#cta-meta", { opacity: 0, y: 20 }, { opacity: 1, y: 0, duration: 0.35 }, T + 3.0);
+tl.fromTo("#cta-legal", { opacity: 0 }, { opacity: 1, duration: 0.3 }, T + 2.4);
+tl.fromTo("#cta", { scale: 1 }, { scale: 1.03, duration: 5.5, ease: "none" }, T + 0.3);
+})(89.54);
+window.__timelines = window.__timelines || {};
+window.__timelines["main"] = tl;
+tl.seek(0);
+</script>
+</body>
+</html>

@@ -1,0 +1,348 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=2160, height=3840" />
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+<style>
+@font-face { font-family: "Inter"; src: url("assets/fonts/inter-latin-400-normal.woff2") format("woff2"); font-weight: 400; }
+@font-face { font-family: "Inter"; src: url("assets/fonts/inter-latin-500-normal.woff2") format("woff2"); font-weight: 500; }
+@font-face { font-family: "Inter"; src: url("assets/fonts/inter-latin-600-normal.woff2") format("woff2"); font-weight: 600; }
+@font-face { font-family: "Inter"; src: url("assets/fonts/inter-latin-700-normal.woff2") format("woff2"); font-weight: 700; }
+@font-face { font-family: "Inter"; src: url("assets/fonts/inter-latin-800-normal.woff2") format("woff2"); font-weight: 800; }
+@font-face { font-family: "JetBrains Mono"; src: url("assets/fonts/jetbrains-mono-latin-400-normal.woff2") format("woff2"); font-weight: 400; }
+@font-face { font-family: "JetBrains Mono"; src: url("assets/fonts/jetbrains-mono-latin-500-normal.woff2") format("woff2"); font-weight: 500; }
+@font-face { font-family: "JetBrains Mono"; src: url("assets/fonts/jetbrains-mono-latin-700-normal.woff2") format("woff2"); font-weight: 700; }
+html, body { margin: 0; width: 2160px; height: 3840px; overflow: hidden; background: #08090a; }
+#root { position: relative; width: 2160px; height: 3840px; overflow: hidden; }
+#stage { position: absolute; left: 0; top: 0; width: 1080px; height: 1920px; zoom: 2; }
+:root { --fx: 30px; --fy: 680px; --fw: 1020px; --bar: 34px; --vx: 31px; --vy: 715px; --vw: 1018px; --vh: 604.4px; }
+/* 9:16 layout for build_tiktok.py. Stage is 1080x1920; keep reading content in y 150-1550, x 40-960. */
+:root { --ground: #08090a; --panel: #0f1011; --line: rgba(255, 255, 255, 0.1); --ink: #f7f8f8; --muted: #9a9ea6;
+  --brand: #ffa500; --ok: #4ade80; --bad: #ff5c5c; --warn: #facc15; }
+* { margin: 0; padding: 0; box-sizing: border-box; }
+#stage { font-family: "Inter", sans-serif; color: var(--ink); }
+.clip { position: absolute; inset: 0; }
+.mono { font-family: "JetBrains Mono", monospace; }
+.brand { color: var(--brand); } .ok { color: var(--ok); } .bad { color: var(--bad); }
+#backdrop { position: absolute; inset: 0;
+  background: radial-gradient(ellipse 80% 50% at 50% 45%, rgba(255, 165, 0, 0.10), transparent 70%),
+    linear-gradient(rgba(255, 255, 255, 0.035) 1px, transparent 1px) 0 0 / 48px 48px,
+    linear-gradient(90deg, rgba(255, 255, 255, 0.035) 1px, transparent 1px) 0 0 / 48px 48px,
+    linear-gradient(180deg, #161922 0%, #0d0f15 100%); }
+
+/* hook */
+#hook { position: absolute; inset: 0; transform-origin: 50% 45%; }
+#clock { position: absolute; left: 0; right: 0; top: 560px; text-align: center; font-size: 230px; font-weight: 700; letter-spacing: -0.04em; }
+#clock small { font-size: 70px; color: var(--muted); margin-left: 16px; }
+#alert { position: absolute; left: 70px; right: 70px; top: 860px; display: flex; gap: 20px; align-items: center; justify-content: center; padding: 26px 30px;
+  border: 2px solid var(--bad); border-radius: 18px; background: rgba(255, 92, 92, 0.14); font-size: 38px; }
+#alert .dot { flex: none; width: 24px; height: 24px; border-radius: 50%; background: var(--bad); box-shadow: 0 0 24px var(--bad); }
+#alert b { color: var(--bad); }
+#fails { position: absolute; left: 160px; right: 160px; top: 420px; display: flex; justify-content: space-between; align-items: center; padding: 14px 30px;
+  border-radius: 16px; border: 1px solid rgba(255, 92, 92, 0.6); background: rgba(255, 92, 92, 0.1); opacity: 0; }
+#fails .kl { font-size: 26px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; }
+#fails .kv { font-size: 64px; font-weight: 700; color: var(--bad); }
+#term { position: absolute; left: 40px; right: 40px; top: 560px; height: 880px; border-radius: 16px; overflow: hidden; background: #0c0d0f;
+  border: 1px solid rgba(255, 255, 255, 0.16); box-shadow: 0 40px 120px rgba(0, 0, 0, 0.8); opacity: 0; }
+.tbar { height: 44px; display: flex; align-items: center; gap: 10px; padding: 0 18px; background: #1c1d21; }
+.tbar i { width: 14px; height: 14px; border-radius: 50%; background: #ff5f57; }
+.tbar i:nth-child(2) { background: #febc2e; } .tbar i:nth-child(3) { background: #28c840; }
+.tbar span { flex: 1; text-align: center; margin-right: 70px; font-size: 20px; color: #8b8e95; font-family: "JetBrains Mono", monospace; }
+.tbody { padding: 26px 26px; font-size: 27px; line-height: 1.5; color: #e6e6e6; }
+.tl { opacity: 0; white-space: pre-wrap; word-break: break-all; }
+.tl .pr { color: var(--ok); font-weight: 700; }
+.to { opacity: 0; margin: 2px 0 16px; }
+.to.err { color: var(--bad); } .to.warn { color: var(--warn); }
+.toast { position: absolute; left: 80px; right: 80px; display: flex; gap: 18px; align-items: center; padding: 20px 24px; border-radius: 16px;
+  background: #1a1d21; border: 1px solid rgba(255, 255, 255, 0.14); box-shadow: 0 20px 60px rgba(0, 0, 0, 0.8); opacity: 0; }
+#ts0 { top: 1160px; } #ts1 { top: 1300px; }
+.av { flex: none; width: 60px; height: 60px; border-radius: 12px; background: #4a154b; display: flex; align-items: center; justify-content: center; font-size: 30px; font-weight: 800; }
+.tw { font-size: 24px; color: var(--muted); } .tw b { color: var(--ink); }
+.tt { font-size: 34px; font-weight: 700; margin-top: 2px; }
+#vignette { position: absolute; inset: 0; opacity: 0; background: radial-gradient(ellipse at center, transparent 40%, rgba(255, 0, 0, 0.55) 100%); }
+#flash { position: absolute; inset: 0; background: #fff; opacity: 0; }
+#line { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 30px; padding: 0 80px;
+  text-align: center; font-size: 84px; font-weight: 800; letter-spacing: -0.03em; line-height: 1.12; }
+
+/* reveal */
+#wipe { position: absolute; inset: 0; background: var(--brand); z-index: 3; }
+#rv { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  background: radial-gradient(circle at 50% 45%, rgba(255, 165, 0, 0.18), transparent 55%); }
+#logo { width: 260px; height: 260px; filter: drop-shadow(0 0 40px rgba(255, 165, 0, 0.5)); }
+#name { font-size: 220px; font-weight: 800; letter-spacing: -0.05em; line-height: 1; margin-top: 20px; }
+#tag { margin-top: 30px; text-align: center; font-size: 62px; font-weight: 700; color: var(--muted); line-height: 1.2; }
+
+/* footage */
+.cap { position: absolute; left: 50px; right: 50px; top: 370px; text-align: center; font-size: 66px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.1; z-index: 3; }
+.cap .sub { margin-top: 16px; font-size: 33px; font-weight: 500; color: var(--muted); letter-spacing: 0; line-height: 1.3; }
+#t6c2 { opacity: 0; }
+.frame { position: absolute; left: var(--fx); top: var(--fy); width: var(--fw); height: calc(var(--bar) + var(--vh) + 2px); border-radius: 14px; overflow: hidden;
+  background: var(--panel); box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.26), 0 0 0 7px rgba(255, 165, 0, 0.16), 0 0 90px rgba(255, 165, 0, 0.22), 0 40px 120px rgba(0, 0, 0, 0.85); }
+.bar { height: var(--bar); display: flex; align-items: center; gap: 9px; padding: 0 14px; background: #23252b; }
+.bar i { width: 12px; height: 12px; border-radius: 50%; background: #3a3b40; }
+.bar span { margin-left: 18px; padding: 2px 16px; border-radius: 8px; background: #0b0c0d; font-family: "JetBrains Mono", monospace; font-size: 18px; color: var(--muted); }
+.vp { position: absolute; left: var(--vx); top: var(--vy); width: var(--vw); height: var(--vh); overflow: hidden; z-index: 2; border-radius: 0 0 13px 13px; opacity: 0; }
+.cam { position: absolute; left: 0; top: 0; width: var(--vw); height: var(--vh); transform-origin: 0 0; }
+video.fv, img.fv { position: absolute; inset: auto; left: 0; top: 0; width: var(--vw); height: var(--vh); object-fit: cover; }
+.kc { display: flex; justify-content: center; align-items: flex-start; padding-top: 1395px; z-index: 4; }
+.kc span { padding: 18px 34px; border-radius: 16px; background: var(--ink); color: #08090a; font-family: "JetBrains Mono", monospace; font-size: 50px; font-weight: 700;
+  white-space: nowrap; box-shadow: 0 8px 0 #9a9ea6, 0 20px 40px rgba(0, 0, 0, 0.6), 0 0 50px rgba(255, 165, 0, 0.3); }
+.kc span i { font-style: normal; color: var(--brand); }
+#deny { position: absolute; left: 120px; right: 120px; top: 920px; z-index: 5; padding: 28px 30px; border-radius: 20px; text-align: center; background: rgba(40, 8, 8, 0.96);
+  border: 2px solid var(--bad); box-shadow: 0 24px 70px rgba(0, 0, 0, 0.7), 0 0 60px rgba(255, 92, 92, 0.4); opacity: 0; }
+#deny b { display: block; color: var(--bad); font-family: "JetBrains Mono", monospace; font-size: 54px; }
+#deny span { display: block; margin-top: 8px; color: #ffc9c9; font-size: 32px; }
+
+/* guardrails */
+#gt { position: absolute; left: 60px; right: 60px; top: 300px; text-align: center; font-size: 84px; font-weight: 800; letter-spacing: -0.03em; line-height: 1.1; }
+#gl { position: absolute; left: 70px; right: 70px; top: 610px; display: flex; flex-direction: column; gap: 34px; }
+.gr { display: flex; align-items: center; gap: 30px; padding: 30px 34px; border-radius: 22px; background: var(--panel); border: 1px solid rgba(255, 165, 0, 0.45);
+  box-shadow: 0 0 50px rgba(255, 165, 0, 0.12); }
+.gr .ic { flex: none; width: 76px; height: 76px; color: var(--brand); }
+.gr b { display: block; font-size: 50px; font-weight: 800; }
+.gr span { display: block; margin-top: 4px; font-size: 32px; color: var(--muted); }
+
+/* CTA */
+#cta { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; padding-top: 420px;
+  background: radial-gradient(circle at 50% 35%, rgba(255, 165, 0, 0.16), transparent 55%); }
+#cl { width: 200px; height: 200px; filter: drop-shadow(0 0 30px rgba(255, 165, 0, 0.5)); }
+#cu { margin-top: 24px; font-size: 170px; font-weight: 800; letter-spacing: -0.04em; line-height: 1; }
+#cs { margin-top: 40px; text-align: center; font-size: 70px; font-weight: 800; line-height: 1.15; }
+#repo { margin-top: 50px; display: flex; align-items: center; gap: 18px; padding: 20px 34px; border-radius: 18px; background: rgba(255, 165, 0, 0.1);
+  border: 2px solid rgba(255, 165, 0, 0.6); box-shadow: 0 0 50px rgba(255, 165, 0, 0.25); font-family: "JetBrains Mono", monospace; font-size: 40px; color: var(--ink); }
+#repo svg { width: 46px; height: 46px; color: var(--brand); }
+#repo b { color: var(--brand); font-weight: 700; }
+#cm { margin-top: 30px; font-size: 38px; color: var(--muted); }
+#legal { margin-top: 70px; text-align: center; font-size: 28px; color: var(--muted); line-height: 1.4; }
+
+</style>
+</head>
+<body>
+<div id="root" data-composition-id="main" data-start="0" data-duration="46.02" data-width="2160" data-height="3840">
+<div id="stage">
+<div id="backdrop"></div>
+<section id="t1" class="clip" data-start="0" data-duration="6.0"><div id="hook">
+<div id="clock" class="mono">03:07<small>AM</small></div>
+<div id="alert"><span class="dot"></span><span><b>P1</b> · payments-sync · <b>CrashLoopBackOff</b></span></div>
+<div id="fails"><span class="kl">failed payments</span><span class="kv mono" id="failn">0</span></div>
+<div id="term"><div class="tbar"><i></i><i></i><i></i><span>oncall@laptop — zsh</span></div><div class="tbody mono"><div class="tl" id="tl0"><span class="pr">❯</span> <span id="cmd0"></span></div><div class="to err" id="to0">error: You must be logged in (Unauthorized)</div><div class="tl" id="tl1"><span class="pr">❯</span> <span id="cmd1"></span></div><div class="tl" id="tl2"><span class="pr">❯</span> <span id="cmd2"></span></div><div class="to warn" id="to2">staging-eu</div><div class="tl" id="tl3"><span class="pr">❯</span> <span id="cmd3"></span></div><div class="to err" id="to3">Error from server (Forbidden)</div><div class="tl" id="tl4"><span class="pr">❯</span> <span id="cmd4"></span></div><div class="to err" id="to4">Back-off restarting failed container</div></div></div>
+<div class="toast" id="ts0"><div class="av">C</div><div><div class="tw"><b>CEO</b> #incident</div><div class="tt">Is checkout down??</div></div></div>
+<div class="toast" id="ts1"><div class="av">L</div><div><div class="tw"><b>Lead</b> DM</div><div class="tt">which cluster are you on?</div></div></div>
+<div id="vignette"></div><div id="flash"></div></div></section>
+<section id="t2" class="clip" data-start="6.0" data-duration="3.6"><div id="line"><div id="l1">Your best tool lives in one terminal.</div><div id="l2" class="brand">Your team doesn't.</div></div></section>
+<section id="t3" class="clip" data-start="9.6" data-duration="4.6"><div id="wipe"></div><div id="rv"><img id="logo" src="assets/logo.svg" alt="k9w logo" /><div id="name">k9w</div><div id="tag">The k9s workflow.<br /><span class="brand">In a browser tab.</span></div></div></section>
+<section id="t4" class="clip" data-start="14.2" data-duration="8.6"><div class="cap" id="t4c">The k9s keys<br />you already know.<div class="sub">in a browser tab, for the whole team</div></div><div class="frame" id="t4f"><div class="bar"><i></i><i></i><i></i><span>k9w · ns/shop/pods</span></div></div></section>
+<div class="vp" id="t4vp"><div class="cam" id="t4cam"><video id="t4v0" class="clip fv" data-start="14.2" data-duration="8.6" data-media-start="0.5" src="assets/footage-v2/keys.mp4" muted playsinline></video></div></div>
+<div class="kc clip" id="t4k0" data-start="14.43" data-duration="1.39"><span><b id="t4k0t">:</b><i id="t4k0e"> ⏎</i></span></div>
+<div class="kc clip" id="t4k1" data-start="15.82" data-duration="1.82"><span><b id="t4k1t">/</b><i id="t4k1e"> ⏎</i></span></div>
+<div class="kc clip" id="t4k2" data-start="17.79" data-duration="1.0"><span>l</span></div>
+<div class="kc clip" id="t4k3" data-start="20.15" data-duration="0.41"><span>Esc</span></div>
+<div class="kc clip" id="t4k4" data-start="20.56" data-duration="1.0"><span>⇧ X</span></div>
+<section id="t5" class="clip" data-start="22.8" data-duration="4.01"><div class="cap" id="t5c">A viewer tries<br />to delete a pod.<div class="sub"><span class="brand">Kubernetes RBAC</span> decides, not k9w</div></div><div class="frame" id="t5f"><div class="bar"><i></i><i></i><i></i><span>signed in as demo-viewer</span></div></div><div id="deny"><b>✗ Forbidden (403)</b><span>decided by Kubernetes RBAC</span></div></section>
+<div class="vp" id="t5vp"><div class="cam" id="t5cam"><video id="t5v0" class="clip fv" data-start="22.8" data-duration="2.35" data-media-start="3.6" src="assets/footage-v2/rbac-denied.mp4" muted playsinline></video><video id="t5v1" class="clip fv" data-start="25.15" data-duration="1.66" data-media-start="6.84" src="assets/footage-v2/rbac-denied.mp4" muted playsinline></video></div></div>
+<div class="kc clip" id="t5k0" data-start="23.26" data-duration="1.0"><span>Ctrl D</span></div>
+<div class="kc clip" id="t5k1" data-start="25.11" data-duration="1.0"><span>⏎</span></div>
+<section id="t6" class="clip" data-start="26.81" data-duration="7.61"><div class="cap" id="t6c">Ask the on-call AI.<div class="sub">it reads with <span class="brand">your</span> permissions · scripted model shown</div></div><div class="frame" id="t6f"><div class="bar"><i></i><i></i><i></i><span>:ai · payments-sync</span></div></div><div class="cap" id="t6c2">It proposes the fix.<br /><span class="brand">You decide.</span><div class="sub">confirm or reject · it never applies anything itself</div></div></section>
+<div class="vp" id="t6vp"><div class="cam" id="t6cam"><video id="t6v0" class="clip fv" data-start="26.81" data-duration="1.7" data-media-start="3.5" src="assets/footage-v2/ai.mp4" muted playsinline></video><video id="t6v1" class="clip fv" data-start="28.51" data-duration="0.45" data-media-start="7.7" src="assets/footage-v2/ai.mp4" muted playsinline></video><img class="clip fv" data-start="28.96" data-duration="0.45" src="assets/footage-v2/stills/ai-think1.jpg" alt="" /><img class="clip fv" data-start="29.41" data-duration="0.45" src="assets/footage-v2/stills/ai-think2.jpg" alt="" /><img class="clip fv" data-start="29.86" data-duration="0.45" src="assets/footage-v2/stills/ai-think3.jpg" alt="" /><img class="clip fv" data-start="30.31" data-duration="0.45" src="assets/footage-v2/stills/ai-think4.jpg" alt="" /><img class="clip fv" data-start="30.76" data-duration="0.45" src="assets/footage-v2/stills/ai-think5.jpg" alt="" /><video id="t6v7" class="clip fv" data-start="31.21" data-duration="1.31" data-media-start="8.29" src="assets/footage-v2/ai.mp4" muted playsinline></video><video id="t6v8" class="clip fv" data-start="32.52" data-duration="1.9" data-media-start="11.0" src="assets/footage-v2/ai.mp4" muted playsinline></video></div></div>
+<div class="kc clip" id="t6k0" data-start="26.91" data-duration="1.44"><span><b id="t6k0t">:</b><i id="t6k0e"> ⏎</i></span></div>
+<div class="kc clip" id="t6k1" data-start="28.86" data-duration="1.0"><span>⏎</span></div>
+<section id="t7" class="clip" data-start="34.42" data-duration="6.6"><div id="gt">An AI that <span class="brand">can't</span><br />touch prod.</div><div id="gl"><div class="gr"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0" />
+  <circle cx="12" cy="12" r="3" />
+</svg><div><b>Reads only</b><span>no shell, no writes</span></div></div><div class="gr"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" />
+  <path d="m4.243 5.21 14.39 12.472" />
+</svg><div><b>Refuses to escalate</b><span>enforced by the server</span></div></div><div class="gr"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+  <circle cx="12" cy="16" r="1" />
+  <rect x="3" y="10" width="18" height="12" rx="2" />
+  <path d="M7 10V7a5 5 0 0 1 10 0v3" />
+</svg><div><b>Never touches RBAC</b><span>no Roles, bindings or tokens</span></div></div><div class="gr"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8" />
+  <path d="M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+</svg><div><b>Runs on your model</b><span>Ollama / vLLM in your network</span></div></div></div></section>
+<section id="t8" class="clip" data-start="41.02" data-duration="5.0"><div id="cta"><img id="cl" src="assets/logo.svg" alt="k9w logo" /><div id="cu">k9w<span class="brand">.dev</span></div>
+<div id="cs">Fast for you.<br /><span class="brand">Safe for your team.</span></div><div id="repo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></svg><span>github.com/<b>QuanBlue/k9w</b></span></div><div id="cm">Open source · Apache-2.0</div>
+<div id="legal">Inspired by k9s. Not affiliated with k9s.<br />Early development (v0.1).</div></div></section>
+</div>
+<audio id="sx1" src="assets/sfx/key-press.mp3" data-start="1.9" data-duration="0.4" data-volume="0.18"></audio>
+<audio id="sx2" src="assets/sfx/error.mp3" data-start="2.28" data-duration="1.62" data-volume="0.14"></audio>
+<audio id="sx3" src="assets/sfx/key-press.mp3" data-start="2.62" data-duration="0.4" data-volume="0.18"></audio>
+<audio id="sx4" src="assets/sfx/key-press.mp3" data-start="3.34" data-duration="0.4" data-volume="0.18"></audio>
+<audio id="sx5" src="assets/sfx/key-press.mp3" data-start="4.06" data-duration="0.4" data-volume="0.18"></audio>
+<audio id="sx6" src="assets/sfx/error.mp3" data-start="4.44" data-duration="1.62" data-volume="0.14"></audio>
+<audio id="sx7" src="assets/sfx/key-press.mp3" data-start="4.78" data-duration="0.4" data-volume="0.18"></audio>
+<audio id="sx8" src="assets/sfx/error.mp3" data-start="5.16" data-duration="1.62" data-volume="0.14"></audio>
+<audio id="sx9" src="assets/sfx/pop.mp3" data-start="3.4" data-duration="0.5" data-volume="0.35"></audio>
+<audio id="sx10" src="assets/sfx/pop.mp3" data-start="4.6" data-duration="0.5" data-volume="0.35"></audio>
+<audio id="sx11" src="assets/sfx/impact-bass-2.mp3" data-start="0.05" data-duration="2.59" data-volume="0.4"></audio>
+<audio id="sx12" src="assets/sfx/notification.mp3" data-start="0.35" data-duration="2.46" data-volume="0.45"></audio>
+<audio id="sx13" src="assets/sfx/riser.mp3" data-start="1.4" data-duration="10.0" data-volume="0.2"></audio>
+<audio id="sx14" src="assets/sfx/glitch-1.mp3" data-start="5.5" data-duration="2.64" data-volume="0.35"></audio>
+<audio id="vo01" src="assets/vo2/vo01.wav" data-start="0.25" data-duration="2.155" data-volume="1"></audio>
+<audio id="vo02" src="assets/vo2/vo02.wav" data-start="6.15" data-duration="3.2" data-volume="1"></audio>
+<audio id="sx15" src="assets/sfx/impact-bass-1.mp3" data-start="9.9" data-duration="2.12" data-volume="0.55"></audio>
+<audio id="vo03" src="assets/vo2/vo03.wav" data-start="9.75" data-duration="4.523" data-volume="1"></audio>
+<audio id="sx16" src="assets/sfx/key-press.mp3" data-start="15.76" data-duration="0.4" data-volume="0.22"></audio>
+<audio id="sx17" src="assets/sfx/key-press.mp3" data-start="14.43" data-duration="0.4" data-volume="0.22"></audio>
+<audio id="sx18" src="assets/sfx/key-press.mp3" data-start="16.64" data-duration="0.4" data-volume="0.22"></audio>
+<audio id="sx19" src="assets/sfx/key-press.mp3" data-start="15.82" data-duration="0.4" data-volume="0.22"></audio>
+<audio id="sx20" src="assets/sfx/key-press.mp3" data-start="17.79" data-duration="0.4" data-volume="0.22"></audio>
+<audio id="sx21" src="assets/sfx/key-press.mp3" data-start="20.15" data-duration="0.4" data-volume="0.22"></audio>
+<audio id="sx22" src="assets/sfx/key-press.mp3" data-start="20.56" data-duration="0.4" data-volume="0.22"></audio>
+<audio id="sx23" src="assets/sfx/whoosh-short.mp3" data-start="14.1" data-duration="0.6" data-volume="0.25"></audio>
+<audio id="vo04a" src="assets/vo2/vo04a.wav" data-start="14.35" data-duration="1.408" data-volume="1"></audio>
+<audio id="vo04b" src="assets/vo2/vo04b.wav" data-start="15.82" data-duration="1.237" data-volume="1"></audio>
+<audio id="vo04c" src="assets/vo2/vo04c.wav" data-start="17.79" data-duration="1.173" data-volume="1"></audio>
+<audio id="vo04d" src="assets/vo2/vo04d.wav" data-start="20.56" data-duration="2.261" data-volume="1"></audio>
+<audio id="sx24" src="assets/sfx/key-press.mp3" data-start="23.26" data-duration="0.4" data-volume="0.22"></audio>
+<audio id="sx25" src="assets/sfx/key-press.mp3" data-start="25.11" data-duration="0.4" data-volume="0.22"></audio>
+<audio id="sx26" src="assets/sfx/whoosh-short.mp3" data-start="22.7" data-duration="0.6" data-volume="0.25"></audio>
+<audio id="vo07" src="assets/vo2/vo07.wav" data-start="23.1" data-duration="3.477" data-volume="1"></audio>
+<audio id="sx27" src="assets/sfx/error.mp3" data-start="25.28" data-duration="1.62" data-volume="0.35"></audio>
+<audio id="sx28" src="assets/sfx/key-press.mp3" data-start="27.35" data-duration="0.4" data-volume="0.22"></audio>
+<audio id="sx29" src="assets/sfx/key-press.mp3" data-start="26.91" data-duration="0.4" data-volume="0.22"></audio>
+<audio id="sx30" src="assets/sfx/key-press.mp3" data-start="28.86" data-duration="0.4" data-volume="0.22"></audio>
+<audio id="sx31" src="assets/sfx/whoosh-short.mp3" data-start="26.71" data-duration="0.6" data-volume="0.25"></audio>
+<audio id="vo12" src="assets/vo2/vo12.wav" data-start="27.01" data-duration="4.352" data-volume="1"></audio>
+<audio id="vo13" src="assets/vo2/vo13.wav" data-start="31.462" data-duration="2.837" data-volume="1"></audio>
+<audio id="sx32" src="assets/sfx/ping.mp3" data-start="31.49" data-duration="1.32" data-volume="0.3"></audio>
+<audio id="sx33" src="assets/sfx/click-soft.mp3" data-start="34.92" data-duration="0.37" data-volume="0.3"></audio>
+<audio id="sx34" src="assets/sfx/click-soft.mp3" data-start="36.17" data-duration="0.37" data-volume="0.3"></audio>
+<audio id="sx35" src="assets/sfx/click-soft.mp3" data-start="37.42" data-duration="0.37" data-volume="0.3"></audio>
+<audio id="sx36" src="assets/sfx/click-soft.mp3" data-start="38.67" data-duration="0.37" data-volume="0.3"></audio>
+<audio id="vo14" src="assets/vo2/vo14.wav" data-start="34.77" data-duration="6.229" data-volume="1"></audio>
+<audio id="sx37" src="assets/sfx/impact-bass-2.mp3" data-start="40.82" data-duration="2.59" data-volume="0.45"></audio>
+<audio id="vo16" src="assets/vo2/vo16.wav" data-start="41.62" data-duration="3.008" data-volume="1"></audio>
+<audio id="bgm" src="assets/bgm/track-tiktok.wav" data-start="9.6" data-duration="36.42" data-volume="0.16"></audio>
+</div>
+<script>
+const tl = gsap.timeline({ paused: true });
+((T) => {
+
+tl.fromTo("#clock", { scale: 1.3, opacity: 0 }, { scale: 1, opacity: 1, duration: 0.5, ease: "power3.out" }, T);
+tl.fromTo("#alert", { opacity: 0, y: 40 }, { opacity: 1, y: 0, duration: 0.3, ease: "back.out(2)" }, T + 0.35);
+tl.fromTo("#alert", { x: 0 }, { x: 8, duration: 0.05, repeat: 7, yoyo: true, ease: "none", immediateRender: false }, T + 0.4);
+tl.fromTo("#vignette", { opacity: 0 }, { opacity: 0.6, duration: 0.25, repeat: 3, yoyo: true }, T + 0.3);
+tl.to("#clock", { y: -380, scale: 0.5, duration: 0.45, ease: "power3.inOut" }, T + 1.5);
+tl.to("#alert", { y: -200, opacity: 0, duration: 0.35, ease: "power3.in" }, T + 1.45);
+tl.fromTo(["#term", "#fails"], { opacity: 0, y: 60 }, { opacity: 1, y: 0, duration: 0.35, ease: "power3.out" }, T + 1.65);
+const f = { n: 0 }; tl.fromTo(f, { n: 0 }, { n: 4812, duration: 4.0, ease: "power2.in", onUpdate: () => { document.getElementById("failn").textContent = Math.round(f.n).toLocaleString("en-US"); } }, T + 1.8);
+tl.fromTo("#hook", { scale: 1 }, { scale: 1.07, duration: 4.0, ease: "power1.in" }, T + 1.8);
+
+tl.fromTo("#tl0", { opacity: 0 }, { opacity: 1, duration: 0.01 }, T + 1.9);
+const c0 = { n: 0 }; const s0 = "kubectl get pods -n payments";
+tl.fromTo(c0, { n: 0 }, { n: s0.length, duration: 0.3, ease: "none", onUpdate: () => { document.getElementById("cmd0").textContent = s0.slice(0, Math.round(c0.n)); } }, T + 1.9);
+tl.fromTo("#to0", { opacity: 0 }, { opacity: 1, duration: 0.1 }, T + 2.28);
+tl.fromTo("#term", { x: 0 }, { x: 5, duration: 0.04, repeat: 5, yoyo: true, ease: "none", immediateRender: false }, T + 2.28);
+tl.fromTo("#tl1", { opacity: 0 }, { opacity: 1, duration: 0.01 }, T + 2.62);
+const c1 = { n: 0 }; const s1 = "export KUBECONFIG=~/Downloads/prod(1).yaml";
+tl.fromTo(c1, { n: 0 }, { n: s1.length, duration: 0.3, ease: "none", onUpdate: () => { document.getElementById("cmd1").textContent = s1.slice(0, Math.round(c1.n)); } }, T + 2.62);
+tl.fromTo("#tl2", { opacity: 0 }, { opacity: 1, duration: 0.01 }, T + 3.34);
+const c2 = { n: 0 }; const s2 = "kubectl config current-context";
+tl.fromTo(c2, { n: 0 }, { n: s2.length, duration: 0.3, ease: "none", onUpdate: () => { document.getElementById("cmd2").textContent = s2.slice(0, Math.round(c2.n)); } }, T + 3.34);
+tl.fromTo("#to2", { opacity: 0 }, { opacity: 1, duration: 0.1 }, T + 3.72);
+tl.fromTo("#tl3", { opacity: 0 }, { opacity: 1, duration: 0.01 }, T + 4.06);
+const c3 = { n: 0 }; const s3 = "kubectl logs payments-sync -p";
+tl.fromTo(c3, { n: 0 }, { n: s3.length, duration: 0.3, ease: "none", onUpdate: () => { document.getElementById("cmd3").textContent = s3.slice(0, Math.round(c3.n)); } }, T + 4.06);
+tl.fromTo("#to3", { opacity: 0 }, { opacity: 1, duration: 0.1 }, T + 4.44);
+tl.fromTo("#term", { x: 0 }, { x: 11, duration: 0.04, repeat: 5, yoyo: true, ease: "none", immediateRender: false }, T + 4.44);
+tl.fromTo("#tl4", { opacity: 0 }, { opacity: 1, duration: 0.01 }, T + 4.78);
+const c4 = { n: 0 }; const s4 = "kubectl describe pod payments-sync";
+tl.fromTo(c4, { n: 0 }, { n: s4.length, duration: 0.3, ease: "none", onUpdate: () => { document.getElementById("cmd4").textContent = s4.slice(0, Math.round(c4.n)); } }, T + 4.78);
+tl.fromTo("#to4", { opacity: 0 }, { opacity: 1, duration: 0.1 }, T + 5.16);
+tl.fromTo("#term", { x: 0 }, { x: 13, duration: 0.04, repeat: 5, yoyo: true, ease: "none", immediateRender: false }, T + 5.16);
+tl.fromTo("#ts0", { opacity: 0, x: 300 }, { opacity: 1, x: 0, duration: 0.3, ease: "back.out(1.6)" }, T + 3.4);
+tl.fromTo("#ts1", { opacity: 0, x: 300 }, { opacity: 1, x: 0, duration: 0.3, ease: "back.out(1.6)" }, T + 4.6);
+tl.fromTo("#hook", { x: 0 }, { x: 14, duration: 0.04, repeat: 9, yoyo: true, ease: "none", immediateRender: false }, T + 5.35);
+tl.fromTo("#flash", { opacity: 0 }, { opacity: 0.85, duration: 0.06, yoyo: true, repeat: 3, ease: "none" }, T + 5.55);
+})(0);
+((T) => {
+
+tl.fromTo("#l1", { opacity: 0, y: 30, filter: "blur(10px)" }, { opacity: 1, y: 0, filter: "blur(0px)", duration: 0.45, ease: "power3.out" }, T + 0.15);
+tl.fromTo("#l2", { opacity: 0, y: 30, filter: "blur(10px)" }, { opacity: 1, y: 0, filter: "blur(0px)", duration: 0.45, ease: "power3.out" }, T + 1.45);
+tl.to("#line", { opacity: 0, duration: 0.2 }, T + 3.35);
+})(6.0);
+((T) => {
+
+tl.fromTo("#wipe", { yPercent: 100 }, { yPercent: 0, duration: 0.28, ease: "power3.in" }, T);
+tl.to("#wipe", { yPercent: -100, duration: 0.32, ease: "power3.out" }, T + 0.3);
+tl.fromTo("#logo", { opacity: 0, scale: 0.2, rotation: -25 }, { opacity: 1, scale: 1, rotation: 0, duration: 0.55, ease: "back.out(2)" }, T + 0.35);
+tl.fromTo("#name", { opacity: 0, y: 40, scale: 1.25 }, { opacity: 1, y: 0, scale: 1, duration: 0.5, ease: "power3.out" }, T + 0.6);
+tl.fromTo("#tag", { opacity: 0, y: 30 }, { opacity: 1, y: 0, duration: 0.4, ease: "power3.out" }, T + 1.1);
+tl.fromTo("#rv", { scale: 1 }, { scale: 1.06, duration: 4.0, ease: "none" }, T + 0.35);
+tl.to("#rv", { opacity: 0, duration: 0.25 }, T + 4.35);
+})(9.6);
+((T) => {
+tl.fromTo(["#t4f", "#t4vp"], { opacity: 0, y: 60, scale: 0.96 }, { opacity: 1, y: 0, scale: 1, duration: 0.4, ease: "power3.out" }, T);
+tl.fromTo("#t4cam", { x: 0, y: 0, scale: 1 }, { x: 0, y: 0, scale: 1, duration: 0.01 }, T);
+tl.fromTo("#t4c", { opacity: 0, y: -30 }, { opacity: 1, y: 0, duration: 0.35, ease: "power3.out" }, T + 0.1);
+tl.to(["#t4f", "#t4vp", "#t4c"], { opacity: 0, duration: 0.2 }, T + 8.4);
+tl.to("#t4cam", { x: 0, y: -19.46, scale: 1.75, duration: 0.8, ease: "power2.inOut" }, T + 0.05);
+tl.to("#t4cam", { x: 0, y: -15.925, scale: 1.5, duration: 0.8, ease: "power2.inOut" }, T + 3.4);
+const t4k0s = ":pods shop"; const t4k0o = { n: 1 };
+tl.fromTo(t4k0o, { n: 1 }, { n: t4k0s.length, duration: 1.13, ease: "none", onUpdate: () => { document.getElementById("t4k0t").textContent = t4k0s.slice(0, Math.round(t4k0o.n)); } }, T + 0.38);
+tl.fromTo("#t4k0e", { opacity: 0 }, { opacity: 1, duration: 0.08 }, T + 1.56);
+tl.fromTo("#t4k0 span", { opacity: 0, scale: 0.6, y: 20 }, { opacity: 1, scale: 1, y: 0, duration: 0.16, ease: "back.out(3)" }, T + 0.23);
+const t4k1s = "/pay"; const t4k1o = { n: 1 };
+tl.fromTo(t4k1o, { n: 1 }, { n: t4k1s.length, duration: 0.62, ease: "none", onUpdate: () => { document.getElementById("t4k1t").textContent = t4k1s.slice(0, Math.round(t4k1o.n)); } }, T + 1.77);
+tl.fromTo("#t4k1e", { opacity: 0 }, { opacity: 1, duration: 0.08 }, T + 2.44);
+tl.fromTo("#t4k1 span", { opacity: 0, scale: 0.6, y: 20 }, { opacity: 1, scale: 1, y: 0, duration: 0.16, ease: "back.out(3)" }, T + 1.62);
+tl.fromTo("#t4k2 span", { opacity: 0, scale: 0.6, y: 20 }, { opacity: 1, scale: 1, y: 0, duration: 0.16, ease: "back.out(3)" }, T + 3.59);
+tl.fromTo("#t4k3 span", { opacity: 0, scale: 0.6, y: 20 }, { opacity: 1, scale: 1, y: 0, duration: 0.16, ease: "back.out(3)" }, T + 5.95);
+tl.fromTo("#t4k4 span", { opacity: 0, scale: 0.6, y: 20 }, { opacity: 1, scale: 1, y: 0, duration: 0.16, ease: "back.out(3)" }, T + 6.36);
+
+})(14.2);
+((T) => {
+tl.fromTo(["#t5f", "#t5vp"], { opacity: 0, y: 60, scale: 0.96 }, { opacity: 1, y: 0, scale: 1, duration: 0.4, ease: "power3.out" }, T);
+tl.fromTo("#t5cam", { x: 0, y: 0, scale: 1 }, { x: 0, y: 0, scale: 1, duration: 0.01 }, T);
+tl.fromTo("#t5c", { opacity: 0, y: -30 }, { opacity: 1, y: 0, duration: 0.35, ease: "power3.out" }, T + 0.1);
+tl.to(["#t5f", "#t5vp", "#t5c"], { opacity: 0, duration: 0.2 }, T + 3.81);
+tl.fromTo("#t5vp", { filter: "brightness(1.8)" }, { filter: "brightness(1)", duration: 0.2, immediateRender: false }, T + 2.35);
+tl.to("#t5cam", { x: -152.7, y: -92.982, scale: 1.3, duration: 0.8, ease: "power2.inOut" }, T + 0.0);
+tl.fromTo("#t5k0 span", { opacity: 0, scale: 0.6, y: 20 }, { opacity: 1, scale: 1, y: 0, duration: 0.16, ease: "back.out(3)" }, T + 0.46);
+tl.fromTo("#t5k1 span", { opacity: 0, scale: 0.6, y: 20 }, { opacity: 1, scale: 1, y: 0, duration: 0.16, ease: "back.out(3)" }, T + 2.31);
+tl.fromTo("#deny", { opacity: 0, scale: 0.7 }, { opacity: 1, scale: 1, duration: 0.35, ease: "back.out(2.2)" }, T + 2.68);
+})(22.8);
+((T) => {
+tl.fromTo(["#t6f", "#t6vp"], { opacity: 0, y: 60, scale: 0.96 }, { opacity: 1, y: 0, scale: 1, duration: 0.4, ease: "power3.out" }, T);
+tl.fromTo("#t6cam", { x: 0, y: 0, scale: 1 }, { x: 0, y: 0, scale: 1, duration: 0.01 }, T);
+tl.fromTo("#t6c", { opacity: 0, y: -30 }, { opacity: 1, y: 0, duration: 0.35, ease: "power3.out" }, T + 0.1);
+tl.to(["#t6f", "#t6vp", "#t6c"], { opacity: 0, duration: 0.2 }, T + 7.41);
+tl.fromTo("#t6vp", { filter: "brightness(1.8)" }, { filter: "brightness(1)", duration: 0.2, immediateRender: false }, T + 1.7);
+tl.fromTo("#t6vp", { filter: "brightness(1.8)" }, { filter: "brightness(1)", duration: 0.2, immediateRender: false }, T + 5.71);
+tl.to("#t6cam", { x: 0, y: -19.46, scale: 1.75, duration: 0.8, ease: "power2.inOut" }, T + 0.0);
+tl.to("#t6cam", { x: -441.133, y: -184.178, scale: 1.6, duration: 0.8, ease: "power2.inOut" }, T + 0.55);
+tl.to("#t6cam", { x: -441.133, y: -285.978, scale: 1.6, duration: 0.8, ease: "power2.inOut" }, T + 2.15);
+tl.to("#t6cam", { x: -441.133, y: -257.7, scale: 1.6, duration: 0.8, ease: "power2.inOut" }, T + 4.4);
+tl.to("#t6cam", { x: -441.133, y: -229.422, scale: 1.6, duration: 0.8, ease: "power2.inOut" }, T + 5.71);
+const t6k0s = ":ai"; const t6k0o = { n: 1 };
+tl.fromTo(t6k0o, { n: 1 }, { n: t6k0s.length, duration: 0.24, ease: "none", onUpdate: () => { document.getElementById("t6k0t").textContent = t6k0s.slice(0, Math.round(t6k0o.n)); } }, T + 0.25);
+tl.fromTo("#t6k0e", { opacity: 0 }, { opacity: 1, duration: 0.08 }, T + 0.54);
+tl.fromTo("#t6k0 span", { opacity: 0, scale: 0.6, y: 20 }, { opacity: 1, scale: 1, y: 0, duration: 0.16, ease: "back.out(3)" }, T + 0.1);
+tl.fromTo("#t6k1 span", { opacity: 0, scale: 0.6, y: 20 }, { opacity: 1, scale: 1, y: 0, duration: 0.16, ease: "back.out(3)" }, T + 2.05);
+tl.to("#t6c", { opacity: 0, duration: 0.2 }, T + 4.43);
+tl.fromTo("#t6c2", { opacity: 0, y: -30 }, { opacity: 1, y: 0, duration: 0.35 }, T + 4.63);
+tl.to("#t6c2", { opacity: 0, duration: 0.2 }, T + 7.41);
+})(26.81);
+((T) => {
+
+tl.fromTo("#gt", { opacity: 0, y: 30 }, { opacity: 1, y: 0, duration: 0.35, ease: "power3.out" }, T);
+tl.fromTo("#gl .gr", { opacity: 0, x: -60 }, { opacity: 1, x: 0, duration: 0.3, stagger: 1.25, ease: "back.out(1.6)" }, T + 0.5);
+tl.to(["#gt", "#gl"], { opacity: 0, duration: 0.2 }, T + 6.4);
+})(34.42);
+((T) => {
+
+tl.fromTo("#cl", { opacity: 0, scale: 0.3, rotation: 20 }, { opacity: 1, scale: 1, rotation: 0, duration: 0.5, ease: "back.out(2)" }, T);
+tl.fromTo("#cu", { opacity: 0, y: 30, scale: 1.2 }, { opacity: 1, y: 0, scale: 1, duration: 0.45, ease: "power3.out" }, T + 0.25);
+tl.fromTo("#cs", { opacity: 0, y: 20 }, { opacity: 1, y: 0, duration: 0.4 }, T + 0.8);
+tl.fromTo("#repo", { opacity: 0, y: 20, scale: 0.9 }, { opacity: 1, y: 0, scale: 1, duration: 0.4, ease: "back.out(1.6)" }, T + 1.15);
+tl.fromTo(["#cm", "#legal"], { opacity: 0 }, { opacity: 1, duration: 0.3 }, T + 1.4);
+tl.fromTo("#cta", { scale: 1 }, { scale: 1.04, duration: 4.6, ease: "none" }, T + 0.3);
+})(41.02);
+window.__timelines = window.__timelines || {};
+window.__timelines["main"] = tl;
+tl.seek(0);
+</script>
+</body>
+</html>

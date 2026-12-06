@@ -1,0 +1,128 @@
+{
+ "duration": 8.55,
+ "viewport": {
+  "w": 1440,
+  "h": 855
+ },
+ "frames": 107,
+ "avgFps": 13.8,
+ "maxGapMs": 1000,
+ "realSeconds": 7.8,
+ "marks": [
+  {
+   "at": 0.66,
+   "label": "command bar open",
+   "box": {
+    "x": 11,
+    "y": 145,
+    "w": 1418,
+    "h": 26
+   },
+   "mouse": {
+    "x": 900,
+    "y": 600
+   }
+  },
+  {
+   "at": 1.86,
+   "label": "typed :admin audit",
+   "box": {
+    "x": 11,
+    "y": 145,
+    "w": 1418,
+    "h": 26
+   },
+   "mouse": {
+    "x": 900,
+    "y": 600
+   }
+  },
+  {
+   "at": 3.3,
+   "label": "audit log: the editor's writes (restart, scale)",
+   "box": {
+    "x": 238,
+    "y": 210,
+    "w": 1180,
+    "h": 645
+   },
+   "mouse": {
+    "x": 710,
+    "y": 457
+   }
+  },
+  {
+   "at": 3.57,
+   "label": "filter prompt open",
+   "box": {
+    "x": 11,
+    "y": 145,
+    "w": 1418,
+    "h": 26
+   },
+   "mouse": {
+    "x": 710,
+    "y": 457
+   }
+  },
+  {
+   "at": 4.35,
+   "label": "typed /delete",
+   "box": {
+    "x": 11,
+    "y": 145,
+    "w": 1418,
+    "h": 26
+   },
+   "mouse": {
+    "x": 710,
+    "y": 457
+   }
+  },
+  {
+   "at": 5.84,
+   "label": "/delete: the viewer's denied delete",
+   "box": {
+    "x": 238,
+    "y": 210,
+    "w": 1180,
+    "h": 80
+   },
+   "mouse": {
+    "x": 710,
+    "y": 241
+   }
+  }
+ ],
+ "keys": [
+  {
+   "at": 0.4,
+   "key": ":"
+  },
+  {
+   "at": 0.69,
+   "key": "admin audit",
+   "start": 0.69,
+   "end": 1.61
+  },
+  {
+   "at": 1.87,
+   "key": "Enter"
+  },
+  {
+   "at": 3.3,
+   "key": "/"
+  },
+  {
+   "at": 3.58,
+   "key": "delete",
+   "start": 3.58,
+   "end": 4.09
+  },
+  {
+   "at": 4.36,
+   "key": "Enter"
+  }
+ ],
+ "speedups": []
+}

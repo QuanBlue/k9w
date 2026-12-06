@@ -1,0 +1,104 @@
+{
+ "duration": 5.78,
+ "viewport": {
+  "w": 1440,
+  "h": 855
+ },
+ "frames": 43,
+ "avgFps": 8.2,
+ "maxGapMs": 633,
+ "realSeconds": 5.2,
+ "marks": [
+  {
+   "at": 0.67,
+   "label": "command bar open",
+   "box": {
+    "x": 11,
+    "y": 145,
+    "w": 1418,
+    "h": 26
+   },
+   "mouse": {
+    "x": 900,
+    "y": 600
+   }
+  },
+  {
+   "at": 1.59,
+   "label": "typed :overview",
+   "box": {
+    "x": 11,
+    "y": 145,
+    "w": 1418,
+    "h": 26
+   },
+   "mouse": {
+    "x": 900,
+    "y": 600
+   }
+  },
+  {
+   "at": 1.98,
+   "label": "overview opens",
+   "box": {
+    "x": 22,
+    "y": 190,
+    "w": 1396,
+    "h": 593
+   },
+   "mouse": {
+    "x": 900,
+    "y": 600
+   }
+  },
+  {
+   "at": 2.95,
+   "label": "mouse over the attention card",
+   "box": {
+    "x": 22,
+    "y": 199,
+    "w": 833,
+    "h": 287
+   },
+   "mouse": {
+    "x": 438,
+    "y": 328
+   }
+  },
+  {
+   "at": 3.39,
+   "label": "1: the card in full",
+   "box": {
+    "x": 22,
+    "y": 199,
+    "w": 1396,
+    "h": 584
+   },
+   "mouse": {
+    "x": 438,
+    "y": 328
+   }
+  }
+ ],
+ "keys": [
+  {
+   "at": 0.4,
+   "key": ":"
+  },
+  {
+   "at": 0.69,
+   "key": "overview",
+   "start": 0.69,
+   "end": 1.34
+  },
+  {
+   "at": 1.6,
+   "key": "Enter"
+  },
+  {
+   "at": 3.11,
+   "key": "1"
+  }
+ ],
+ "speedups": []
+}

@@ -1,0 +1,182 @@
+{
+ "duration": 10.4,
+ "viewport": {
+  "w": 1440,
+  "h": 855
+ },
+ "frames": 74,
+ "avgFps": 7.2,
+ "maxGapMs": 2233,
+ "realSeconds": 10.3,
+ "marks": [
+  {
+   "at": 0.7,
+   "label": "starts on the overview",
+   "box": {
+    "x": 22,
+    "y": 190,
+    "w": 1396,
+    "h": 593
+   },
+   "mouse": {
+    "x": 900,
+    "y": 600
+   }
+  },
+  {
+   "at": 1,
+   "label": "command bar open",
+   "box": {
+    "x": 11,
+    "y": 145,
+    "w": 1418,
+    "h": 26
+   },
+   "mouse": {
+    "x": 900,
+    "y": 600
+   }
+  },
+  {
+   "at": 2.04,
+   "label": "typed :pods shop",
+   "box": {
+    "x": 11,
+    "y": 145,
+    "w": 1418,
+    "h": 26
+   },
+   "mouse": {
+    "x": 900,
+    "y": 600
+   }
+  },
+  {
+   "at": 2.1,
+   "label": "pods of shop",
+   "box": {
+    "x": 22,
+    "y": 168,
+    "w": 1396,
+    "h": 637
+   },
+   "mouse": {
+    "x": 900,
+    "y": 600
+   }
+  },
+  {
+   "at": 2.38,
+   "label": "filter prompt open",
+   "box": {
+    "x": 11,
+    "y": 145,
+    "w": 1418,
+    "h": 26
+   },
+   "mouse": {
+    "x": 900,
+    "y": 600
+   }
+  },
+  {
+   "at": 2.92,
+   "label": "typed /pay",
+   "box": {
+    "x": 11,
+    "y": 145,
+    "w": 1418,
+    "h": 26
+   },
+   "mouse": {
+    "x": 900,
+    "y": 600
+   }
+  },
+  {
+   "at": 4.07,
+   "label": "only payments-sync (CrashLoopBackOff) left",
+   "box": {
+    "x": 22,
+    "y": 186,
+    "w": 1396,
+    "h": 18
+   },
+   "mouse": {
+    "x": 790,
+    "y": 195
+   }
+  },
+  {
+   "at": 4.44,
+   "label": "l: logs of payments-sync",
+   "box": {
+    "x": 22,
+    "y": 192,
+    "w": 1396,
+    "h": 613
+   },
+   "mouse": {
+    "x": 790,
+    "y": 195
+   }
+  },
+  {
+   "at": 6.98,
+   "label": "Shift+X: XRay tree",
+   "box": {
+    "x": 22,
+    "y": 168,
+    "w": 1396,
+    "h": 637
+   },
+   "mouse": {
+    "x": 790,
+    "y": 195
+   }
+  }
+ ],
+ "keys": [
+  {
+   "at": 0.73,
+   "key": ":"
+  },
+  {
+   "at": 1.01,
+   "key": "pods shop",
+   "start": 1.01,
+   "end": 1.79
+  },
+  {
+   "at": 2.06,
+   "key": "Enter"
+  },
+  {
+   "at": 2.12,
+   "key": "/"
+  },
+  {
+   "at": 2.42,
+   "key": "pay",
+   "start": 2.42,
+   "end": 2.67
+  },
+  {
+   "at": 2.94,
+   "key": "Enter"
+  },
+  {
+   "at": 4.09,
+   "key": "l"
+  },
+  {
+   "at": 6.45,
+   "key": "Escape"
+  },
+  {
+   "at": 6.86,
+   "key": "Shift+X"
+  }
+ ],
+ "speedups": []
+}

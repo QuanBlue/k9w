@@ -1,0 +1,20 @@
+01	Three A M. Payments are down.
+02	Your best tool lives in one terminal. Your team doesn't.
+03	Meet k nine w. The k nine s workflow, in a browser tab.
+04a	Colon for anything.
+04b	Slash to filter.
+04c	L for logs.
+04d	Shift X, to see everything it touches.
+05	It opens on what's broken, before you even ask.
+06	k nine w doesn't invent its own permissions. Every request carries your role, and Kubernetes RBAC decides.
+07	A viewer tries to delete a pod. Kubernetes says no.
+08	Every write asks you to prove it's you.
+08b	Anyone can check exactly what they're allowed to do.
+09	Access is set per cluster. Every action lands in the audit log.
+10	Read only, shell off, secrets masked. Until you say otherwise.
+11	Then there's the assistant.
+12	Ask why a pod is crash looping. It reads with your permissions, never more.
+13	It proposes the exact fix. You decide.
+14	It can't write. It refuses to escalate, enforced by the server. And it can run on your own model.
+15	One small binary. No database. No telemetry.
+16	k nine w. Fast for you. Safe for your team.

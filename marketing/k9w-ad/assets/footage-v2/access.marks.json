@@ -1,0 +1,118 @@
+{
+ "duration": 7.87,
+ "viewport": {
+  "w": 1440,
+  "h": 855
+ },
+ "frames": 118,
+ "avgFps": 17,
+ "maxGapMs": 1000,
+ "realSeconds": 6.9,
+ "marks": [
+  {
+   "at": 0.66,
+   "label": "command bar open",
+   "box": {
+    "x": 11,
+    "y": 145,
+    "w": 1418,
+    "h": 26
+   },
+   "mouse": {
+    "x": 900,
+    "y": 600
+   }
+  },
+  {
+   "at": 1.33,
+   "label": "typed :admin",
+   "box": {
+    "x": 11,
+    "y": 145,
+    "w": 1418,
+    "h": 26
+   },
+   "mouse": {
+    "x": 900,
+    "y": 600
+   }
+  },
+  {
+   "at": 1.39,
+   "label": "admin console",
+   "box": {
+    "x": 11,
+    "y": 154,
+    "w": 208,
+    "h": 658
+   },
+   "mouse": {
+    "x": 900,
+    "y": 600
+   }
+  },
+  {
+   "at": 2.8,
+   "label": "Clusters section",
+   "box": {
+    "x": 227,
+    "y": 145,
+    "w": 1202,
+    "h": 667
+   },
+   "mouse": {
+    "x": 115,
+    "y": 195
+   }
+  },
+  {
+   "at": 4.23,
+   "label": "click on staging",
+   "box": {
+    "x": 238,
+    "y": 268,
+    "w": 1180,
+    "h": 18
+   },
+   "mouse": {
+    "x": 592,
+    "y": 277
+   }
+  },
+  {
+   "at": 4.59,
+   "label": "x: access table of staging",
+   "box": {
+    "x": 260,
+    "y": 213,
+    "w": 920,
+    "h": 429
+   },
+   "mouse": {
+    "x": 592,
+    "y": 277
+   }
+  }
+ ],
+ "keys": [
+  {
+   "at": 0.4,
+   "key": ":"
+  },
+  {
+   "at": 0.69,
+   "key": "admin",
+   "start": 0.69,
+   "end": 1.08
+  },
+  {
+   "at": 1.35,
+   "key": "Enter"
+  },
+  {
+   "at": 4.25,
+   "key": "x"
+  }
+ ],
+ "speedups": []
+}

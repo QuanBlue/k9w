@@ -342,8 +342,11 @@ func runBrowser(ctx context.Context, o options, cl *cluster, p preset) (json.Raw
 	return json.Marshal(res)
 }
 
+// randomPassword must not hold a user name: with a "bench-" prefix, a random
+// part that began with the user's digit ("bench-2…" for bench2) was refused,
+// since k9w ignores the dash when it looks for the name.
 func randomPassword() string {
-	return "bench-" + rand.Text()
+	return "pw-" + rand.Text()
 }
 
 func ms(d time.Duration) float64 { return float64(d) / float64(time.Millisecond) }

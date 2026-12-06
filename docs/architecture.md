@@ -50,8 +50,8 @@ Each rule below exists to keep memory flat as the cluster grows. Measured on 202
 
 | Measure | Value |
 |---|---|
-| Memory, dev mode on a 1-node kind cluster with 39 pods | about 37 MB idle, about 44 MB with one viewer |
-| Static binary with the UI (linux/amd64) | 41 MB (40,976,544 bytes) |
+| Memory, dev mode on a 1-node kind cluster with 39 pods | about 34 MB idle; about 41 MB with one viewer on the Overview page (the default), about 38 MB on the list of pods |
+| Static binary with the UI (linux/amd64) | 41 MB (41,025,696 bytes) |
 | Image download, compressed (the published `edge` image) | about 16 MB amd64, 15 MB arm64 |
 | Initial JavaScript, gzipped | 110.8 KB (budget 150 KB) |
 

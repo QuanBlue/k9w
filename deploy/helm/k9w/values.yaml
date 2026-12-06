@@ -385,7 +385,7 @@ extraVolumeMounts: []
 # in the server and a `k9w user add|passwd` hash in a second process at the same time.
 # The 96Mi request keeps k9w from being packed onto a full node and evicted first. The chart
 # refuses a memory limit below 128Mi, the least k9w can run with.
-# LARGE CLUSTERS: five users on 20,000 pods peak near 250 MiB, above this limit; set
+# LARGE CLUSTERS: five users on 20,000 pods peak near 200 MiB with a soft limit, 276 MiB without, above this limit; set
 # limits.memory to 512Mi there (docs/deploy.md "Memory"). An OOM kill drops shells and
 # resets the per-address sign-in limit.
 resources:

@@ -1012,7 +1012,7 @@ Whoever can write `k9w-logins` can clear or add lockouts, whoever can write `k9w
 
 **Uninstall.** `helm uninstall` deletes the state Secrets and the volumes the chart created through a `pre-delete` hook whose ServiceAccount may `patch` and `delete` those names only ([deploy.md](deploy.md#uninstall)). Whoever may uninstall the release may therefore destroy the state; whoever may create pods in the namespace could already do more. Deleted Secrets may live on in etcd snapshots and in backups.
 
-**Memory.** In dev mode on a 1-node kind cluster with 39 pods, k9w uses about 37 MB idle and about 44 MB with one viewer (measured 2026-12-06). A password login adds the 64 MiB argon2id hash for a moment, which is why only one hash runs at a time in the server; `k9w user` in the pod hashes too, so the chart's memory limit is 192Mi (in an earlier test, 128Mi was OOM-killed when the two overlapped).
+**Memory.** In dev mode on a 1-node kind cluster with 39 pods, k9w uses about 34 MB idle, about 41 MB with one viewer on the Overview page (the default) and about 38 MB on the list of pods (measured 2026-12-06). A password login adds the 64 MiB argon2id hash for a moment, which is why only one hash runs at a time in the server; `k9w user` in the pod hashes too, so the chart's memory limit is 192Mi (in an earlier test, 128Mi was OOM-killed when the two overlapped).
 
 **The assistant and memory.** A replica keeps at most 100 conversations of at most 1 MiB in memory, as a cache of the stored ones (in a cluster the Secrets `k9w-conv-0` … `k9w-conv-15`, in local mode the `conversations/` directory, in dev mode memory only). A restart loses only a turn that was running. Nothing is allocated for the assistant until someone uses it.
 

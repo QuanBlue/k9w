@@ -7,6 +7,16 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Changed: less memory
+
+- Idle: the assistant's guard patterns and prompt index are built the first time they are used,
+  not at start (about 1.8 MiB of heap, also when the assistant is off).
+- Large tables: the metrics of pods and nodes are read item by item instead of as one list; a
+  change is sent to every viewer of a table from one shared copy; a table's snapshot is encoded
+  frame by frame as a viewer has room. The overview decodes each list page as it arrives.
+  Benchmark at 20,000 pods with 50 viewers: peak 291 MiB instead of 406 MiB (196 instead of 216
+  with `GOMEMLIMIT=172MiB`).
+
 ### Fixed: object storage retries a dropped request
 
 - A backup upload, a safety backup, a download, a listing or a check that meets a connection

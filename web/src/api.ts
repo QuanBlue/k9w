@@ -518,8 +518,25 @@ export async function rotateSession(path: string, body: unknown): Promise<void> 
     rotating = undefined;
   }
 }
-export const logout = () => request<object>("/api/auth/logout", { method: "POST", body: {}, auth: true });
-export const logoutAll = () => request<object>("/api/auth/logout-all", { method: "POST", body: {}, auth: true });
+/**
+ * A sign-out. The server ends the session before it answers, so the socket closes and /api/me
+ * answers 401 while the request is still on its way: shown at once, that loss would put up a
+ * sign-in form, and the logout's answer would then clear the cookie of a sign-in made in it and
+ * reset the screen to "Signed out.". The loss is held until the answer; a logout that succeeds
+ * drops it (the caller goes to the sign-in screen), one that fails reports it.
+ */
+async function signOutOf(path: string): Promise<object> {
+  const release = holdSessionLoss();
+  try {
+    const r = await request<object>(path, { method: "POST", body: {}, auth: true });
+    heldCode = undefined;
+    return r;
+  } finally {
+    release();
+  }
+}
+export const logout = () => signOutOf("/api/auth/logout");
+export const logoutAll = () => signOutOf("/api/auth/logout-all");
 
 /** Failed sign-ins on the account since its previous sign-in, as the last step of a sign-in reports them. */
 export interface RecentFailures {

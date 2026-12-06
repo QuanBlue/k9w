@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, deleteObject, enrollConfirm, errorText, keepRecentFailures, recentFailuresText, takeRecentFailures, waitText, getMe, getObjectJson, lastRequestAt, setCsrfToken, setSessionLostHandler, setSessionRotatedHandler, stepUp } from "./api";
+import { ApiError, deleteObject, enrollConfirm, errorText, keepRecentFailures, recentFailuresText, takeRecentFailures, waitText, getMe, getObjectJson, lastRequestAt, setCsrfToken, setSessionLostHandler, setSessionRotatedHandler, stepUp, logout } from "./api";
 
 type Call = { path: string; token?: string; body?: unknown };
 
@@ -90,6 +90,41 @@ describe("API client and replaced sessions", () => {
     await enrollConfirm("123456");
     await enrollConfirm("123456", "fake-password");
     expect(s.calls.map((c) => c.body)).toEqual([{ code: "123456" }, { code: "123456", password: "fake-password" }]);
+  });
+
+  /** The server ends the session before it answers a logout: the socket and other calls see the
+   * loss while the logout is on its way. */
+  function slowLogout(status: number) {
+    let answer!: () => void;
+    const answered = new Promise<void>((r) => (answer = r));
+    vi.stubGlobal("fetch", async (path: string) => {
+      if (path === "/api/auth/logout") {
+        await answered;
+        return new Response(JSON.stringify(status === 200 ? {} : { error: { code: "internal" } }), { status });
+      }
+      return new Response(JSON.stringify({ error: { code: "unauthenticated" } }), { status: 401 });
+    });
+    return answer;
+  }
+
+  it("a logout keeps the session loss it causes from showing a sign-in form before it is answered", async () => {
+    const answer = slowLogout(200);
+    const out = logout();
+    await expect(deleteObject("x")).rejects.toMatchObject({ code: "unauthenticated" });
+    expect(lost).toEqual([]);
+    answer();
+    await out;
+    expect(lost).toEqual([]);
+  });
+
+  it("a logout that fails reports the loss it held", async () => {
+    const answer = slowLogout(500);
+    const out = logout();
+    await expect(deleteObject("x")).rejects.toMatchObject({ code: "unauthenticated" });
+    expect(lost).toEqual([]);
+    answer();
+    await expect(out).rejects.toBeInstanceOf(ApiError);
+    expect(lost).toEqual(["unauthenticated"]);
   });
 });
 

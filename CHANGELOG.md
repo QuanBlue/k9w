@@ -7,6 +7,13 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Fixed: a sign-in right after signing out is no longer undone
+
+- Signing out ends the session on the server before it answers, so the page could show the
+  sign-in form while the sign-out was still on its way. A sign-in made in that moment was then
+  thrown away: the late answer cleared its cookie and reset the form to "Signed out.". The form
+  now shows once the sign-out has been answered.
+
 ### Fixed: object storage retries a dropped request
 
 - A backup upload, a safety backup, a download, a listing or a check that meets a connection

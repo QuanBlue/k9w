@@ -19,3 +19,17 @@ func TestEmbedFSAndBuilt(t *testing.T) {
 		t.Fatalf("Built() = %v, want %v", got, want)
 	}
 }
+
+func TestFSPanicsWhenSubFails(t *testing.T) {
+	orig := subFS
+	t.Cleanup(func() { subFS = orig })
+	want := fs.ErrInvalid
+	subFS = func(fs.FS, string) (fs.FS, error) { return nil, want }
+	defer func() {
+		if r := recover(); r != want {
+			t.Fatalf("recover() = %v, want %v", r, want)
+		}
+	}()
+	FS()
+	t.Fatal("FS did not panic")
+}

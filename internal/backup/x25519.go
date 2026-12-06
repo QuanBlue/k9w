@@ -107,7 +107,7 @@ func (r *X25519Recipient) String() string {
 
 // GenerateIdentity makes a new key pair.
 func GenerateIdentity() (*X25519Identity, error) {
-	k, err := ecdh.X25519().GenerateKey(rand.Reader)
+	k, err := genX25519()
 	if err != nil {
 		return nil, err
 	}
@@ -192,7 +192,7 @@ func x25519WrapKey(shared, share, recipient []byte) ([]byte, error) {
 }
 
 func (r *X25519Recipient) wrap(fileKey []byte) (stanza, error) {
-	eph, err := ecdh.X25519().GenerateKey(rand.Reader)
+	eph, err := genX25519()
 	if err != nil {
 		return stanza{}, err
 	}
@@ -341,3 +341,6 @@ var lowOrderProbe = func() *ecdh.PrivateKey {
 	}
 	return k
 }()
+
+// genX25519 makes a new X25519 key; a var so a test can make it fail.
+var genX25519 = func() (*ecdh.PrivateKey, error) { return ecdh.X25519().GenerateKey(rand.Reader) }

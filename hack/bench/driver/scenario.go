@@ -70,7 +70,7 @@ type scenario struct {
 }
 
 // quietLimit is how long a measurement waits for a quiet machine (-max-load).
-const quietLimit = 10 * time.Minute
+var quietLimit = 10 * time.Minute
 
 func median(v []float64) float64 { return summarize(v).P50 }
 

@@ -277,6 +277,28 @@ func Path(usersFile string) string {
 	return filepath.Join(filepath.Dir(usersFile), FileName)
 }
 
+// lockFile is filelock.Lock; tests replace it to act like a platform without
+// file locks.
+var lockFile = filelock.Lock
+
+// tempFile is the part of *os.File that save writes through.
+type tempFile interface {
+	Name() string
+	Chmod(os.FileMode) error
+	Write([]byte) (int, error)
+	Sync() error
+	Close() error
+}
+
+// createTemp is os.CreateTemp; tests replace it to make the file fail.
+var createTemp = func(dir, pattern string) (tempFile, error) {
+	f, err := os.CreateTemp(dir, pattern)
+	if err != nil {
+		return nil, err
+	}
+	return f, nil
+}
+
 // LockPath is the lock file of the settings file at path. Every writer that
 // checks the file before it replaces it (the Store's writes, a restore) holds
 // it from the check to the rename, so no other write lands in between.
@@ -285,7 +307,7 @@ func LockPath(path string) string { return path + ".lock" }
 // lock takes the lock of the settings file at path. Off Unix there is no file
 // lock; the writes of one process are still serialized by the Store's mutex.
 func lock(path string) (func(), error) {
-	unlock, err := filelock.Lock(LockPath(path))
+	unlock, err := lockFile(LockPath(path))
 	if errors.Is(err, filelock.ErrUnsupported) {
 		return func() {}, nil
 	}
@@ -491,7 +513,7 @@ func save(path string, f *File, key []byte) error {
 		return err
 	}
 	b = append(b, '\n')
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".settings-*.tmp")
+	tmp, err := createTemp(filepath.Dir(path), ".settings-*.tmp")
 	if err != nil {
 		return err
 	}

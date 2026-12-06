@@ -32,6 +32,9 @@ const TunnelEnded = websocket.StatusPolicyViolation
 
 var tunnelPing = 30 * time.Second
 
+// afterFunc is context.AfterFunc; tests replace it to hold the call back.
+var afterFunc = context.AfterFunc
+
 const tunnelReadLimit = 1 << 20
 
 // serveTunnel answers TunnelPath. A GET without an upgrade only says whether
@@ -149,7 +152,7 @@ func pipeTunnel(f *forward, c *websocket.Conn, pod io.ReadWriteCloser) {
 		_ = c.Close(TunnelEnded, reason)
 	}
 	endSent := make(chan struct{})
-	stop := context.AfterFunc(f.ctx, func() {
+	stop := afterFunc(f.ctx, func() {
 		defer close(endSent)
 		endTunnel()
 	})

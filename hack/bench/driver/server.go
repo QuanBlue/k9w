@@ -24,6 +24,8 @@ const clockTicks = 100
 var (
 	serverStopTimeout = 15 * time.Second
 	sampleInterval    = 250 * time.Millisecond
+	// clearRefs is the file that resets the peak RSS of a process.
+	clearRefs = "/proc/%d/clear_refs"
 )
 
 // server is a running k9w process.
@@ -130,7 +132,7 @@ func statusKiB(status []byte, field string) int64 {
 
 // resetPeak makes VmHWM start again from the current RSS.
 func (s *server) resetPeak() error {
-	return os.WriteFile(fmt.Sprintf("/proc/%d/clear_refs", s.cmd.Process.Pid), []byte("5"), 0o200)
+	return os.WriteFile(fmt.Sprintf(clearRefs, s.cmd.Process.Pid), []byte("5"), 0o200)
 }
 
 // cpuTime is the user plus system time the process has used.

@@ -19,6 +19,9 @@ import (
 	"time"
 )
 
+// systemCertPool is x509.SystemCertPool; tests replace it to make it fail.
+var systemCertPool = x509.SystemCertPool
+
 // Credentials sign a request. They never appear in a log line or an error.
 type Credentials struct {
 	AccessKeyID, SecretAccessKey, SessionToken string
@@ -363,7 +366,7 @@ func STSTransport(caFile string) (*http.Transport, error) {
 	if caFile == "" {
 		return t, nil
 	}
-	pool, err := x509.SystemCertPool()
+	pool, err := systemCertPool()
 	if err != nil || pool == nil {
 		pool = x509.NewCertPool()
 	}

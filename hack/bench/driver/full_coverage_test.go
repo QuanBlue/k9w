@@ -123,6 +123,21 @@ func TestHelperProcess(t *testing.T) {
 				// Emit a diff matching probe 0 so latency is recorded.
 				_ = c.Write(r.Context(), websocket.MessageText, []byte(`{"t":"diff","add":[{"name":"bench-probe-small-2-0"}]}`))
 			}
+			if os.Getenv("K9W_BENCH_STREAM") == "1" {
+				// A steady stream of diffs, so that a measurement window sees bytes.
+				t := time.NewTicker(time.Millisecond)
+				defer t.Stop()
+				for {
+					select {
+					case <-t.C:
+						if c.Write(r.Context(), websocket.MessageText, []byte(`{"t":"diff","add":[{"name":"x"}]}`)) != nil {
+							return
+						}
+					case <-r.Context().Done():
+						return
+					}
+				}
+			}
 			if os.Getenv("K9W_BENCH_DROP_ONCE") == "1" {
 				_ = c.Close(websocket.StatusGoingAway, "drop")
 				return

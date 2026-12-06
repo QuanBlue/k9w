@@ -29,8 +29,10 @@ const (
 	kindChurn  = "churn"
 	kindProbe  = "probe"
 	probeNS    = "bench-000"
-	createJobs = 64
 )
+
+// createJobs is how many pods fill creates at once (a var for tests).
+var createJobs = 64
 
 type cluster struct {
 	cs    *kubernetes.Clientset

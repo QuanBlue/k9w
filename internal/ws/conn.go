@@ -412,8 +412,13 @@ func writeErr(w http.ResponseWriter, status int, code, message string) {
 
 type outFrame struct {
 	bin bool
-	b   []byte
+	// head, when set, is written before b in the same message: the id of a
+	// subscription, so that b can be a frame body shared by its subscribers.
+	head []byte
+	b    []byte
 }
+
+func (f outFrame) size() int64 { return int64(len(f.head) + len(f.b)) }
 
 type conn struct {
 	h       *Handler
@@ -504,6 +509,24 @@ func (c *conn) cleanup() {
 	}
 }
 
+// write sends f as one message.
+func (c *conn) write(ctx context.Context, typ websocket.MessageType, f outFrame) error {
+	if f.head == nil {
+		return c.ws.Write(ctx, typ, f.b)
+	}
+	w, err := c.ws.Writer(ctx, typ)
+	if err != nil {
+		return err
+	}
+	if _, err := w.Write(f.head); err != nil {
+		return err
+	}
+	if _, err := w.Write(f.b); err != nil {
+		return err
+	}
+	return w.Close()
+}
+
 // closeWait bounds how long a closing connection waits for the client's answer.
 const closeWait = time.Second
 
@@ -513,13 +536,13 @@ func (c *conn) writer(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case f := <-c.out:
-			c.queued.Add(-int64(len(f.b)))
+			c.queued.Add(-f.size())
 			typ := websocket.MessageText
 			if f.bin {
 				typ = websocket.MessageBinary
 			}
 			wctx, cancel := context.WithTimeout(ctx, writeTimeout)
-			err := c.ws.Write(wctx, typ, f.b)
+			err := c.write(wctx, typ, f)
 			cancel()
 			if err != nil {
 				c.cancel()
@@ -665,7 +688,7 @@ func (c *conn) enqueue(f []byte) { c.enqueueFrame(outFrame{b: f}) }
 // enqueueFrame queues a frame without blocking. A client that cannot keep
 // up is disconnected instead of letting the queue grow.
 func (c *conn) enqueueFrame(f outFrame) {
-	if c.queued.Add(int64(len(f.b))) > sendQueueBytes {
+	if c.queued.Add(f.size()) > sendQueueBytes {
 		c.slow()
 		return
 	}
@@ -832,6 +855,14 @@ func (c *conn) register(s *Sub) bool {
 		defer c.mu.Unlock()
 		if c.subs[s.ID] == s {
 			c.enqueue(f)
+		}
+	}
+	head := idHead(s.ID)
+	s.SendBody = func(body []byte) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.subs[s.ID] == s {
+			c.enqueueFrame(outFrame{head: head, b: body[1:]})
 		}
 	}
 	s.Ended = func() {

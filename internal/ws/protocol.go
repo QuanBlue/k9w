@@ -163,17 +163,25 @@ func ParseClientMsg(data []byte) (ClientMsg, error) {
 	return m, nil
 }
 
-// Frame bodies are encoded once without the id and prefixed per subscriber
-// by withID, so one encoding serves every subscriber of a watch.
+// Frame bodies are encoded once without the id, so one encoding serves every
+// subscriber of a watch: the id is put in front by withID, or, without a copy,
+// as the frame is written (Sub.SendBody).
 
 // withID turns body `{"t":...}` into `{"id":"<id>","t":...}`.
 func withID(id string, body []byte) []byte {
+	head := idHead(id)
+	out := make([]byte, 0, len(head)+len(body)-1)
+	out = append(out, head...)
+	return append(out, body[1:]...)
+}
+
+// idHead is what withID puts before body[1:]: `{"id":<id>,`.
+func idHead(id string) []byte {
 	q, _ := json.Marshal(id)
-	out := make([]byte, 0, len(q)+len(body)+7)
+	out := make([]byte, 0, len(q)+7)
 	out = append(out, `{"id":`...)
 	out = append(out, q...)
-	out = append(out, ',')
-	return append(out, body[1:]...)
+	return append(out, ',')
 }
 
 type wireCol struct {
@@ -234,11 +242,18 @@ func encodeRow(r *kube.Row) (entry, error) {
 	return entry{uid: m.UID, ns: m.Namespace, name: m.Name, claimNS: r.ClaimNamespace, row: b}, nil
 }
 
-func rowsBody(rows []entry, more bool) []byte {
+func rowsBody(rows []entry, more bool) []byte { return rowsBodyOf(rows, entryRow, more) }
+
+func entryRow(e entry) []byte { return e.row }
+
+func rawRow(b []byte) []byte { return b }
+
+// rowsBodyOf is a rows frame of the encoded rows row(r) of rows.
+func rowsBodyOf[T any](rows []T, row func(T) []byte, more bool) []byte {
 	var b bytes.Buffer
 	n := 32
 	for _, r := range rows {
-		n += len(r.row) + 1
+		n += len(row(r)) + 1
 	}
 	b.Grow(n)
 	b.WriteString(`{"t":"rows","rows":[`)
@@ -246,7 +261,7 @@ func rowsBody(rows []entry, more bool) []byte {
 		if i > 0 {
 			b.WriteByte(',')
 		}
-		b.Write(r.row)
+		b.Write(row(r))
 	}
 	b.WriteByte(']')
 	if more {
@@ -262,16 +277,60 @@ func rowsBody(rows []entry, more bool) []byte {
 // send queue of a connection, which would end it as too slow. No rows is one
 // empty frame.
 func rowsBodies(rows []entry, more bool) [][]byte {
-	var out [][]byte
+	chunks := rowChunks(rows, entryRow)
+	out := make([][]byte, len(chunks))
+	for i, c := range chunks {
+		out[i] = rowsBody(c, more || i < len(chunks)-1)
+	}
+	return out
+}
+
+// rowChunks cuts rows, without copying them, into the rows of the frames of
+// rowsBodies.
+func rowChunks[T any](rows []T, row func(T) []byte) [][]T {
+	var out [][]T
 	start, size := 0, 0
 	for i, r := range rows {
-		if n := i - start; n == kube.PageSize || (n > 0 && size+len(r.row) > maxDiffBytes) {
-			out = append(out, rowsBody(rows[start:i], true))
+		if n := i - start; n == kube.PageSize || (n > 0 && size+len(row(r)) > maxDiffBytes) {
+			out = append(out, rows[start:i])
 			start, size = i, 0
 		}
-		size += len(r.row) + 1
+		size += len(row(r)) + 1
 	}
-	return append(out, rowsBody(rows[start:], more))
+	return append(out, rows[start:])
+}
+
+// snapshot is the table as one subscriber is sent it, encoded one frame at a
+// time as it is sent. Encoded in advance, a table of 20,000 pods is about
+// 6 MiB of frames (twice that with the subscription id put in), held by every
+// viewer that opens it until all of it is sent: 45 viewers opening one table
+// at once made most of the memory peak of the 50-viewer benchmark. The rows
+// are the table's encoded rows, which are replaced, never changed in place.
+type snapshot struct {
+	chunks [][][]byte // the rows of each rows frame
+	more   bool       // the table is still being listed
+	tail   []byte     // sent after the rows (a stale frame), or nil
+}
+
+func newSnapshot(rows [][]byte, more bool, tail []byte) *snapshot {
+	return &snapshot{chunks: rowChunks(rows, rawRow), more: more, tail: tail}
+}
+
+// frames is the number of frames, the tail included.
+func (sn *snapshot) frames() int {
+	if sn.tail != nil {
+		return len(sn.chunks) + 1
+	}
+	return len(sn.chunks)
+}
+
+// frame encodes frame i, as rowsBodies would: rows frames, all but the last
+// with "more" (the last has more), then the tail.
+func (sn *snapshot) frame(i int) []byte {
+	if i < len(sn.chunks) {
+		return rowsBodyOf(sn.chunks[i], rawRow, sn.more || i < len(sn.chunks)-1)
+	}
+	return sn.tail
 }
 
 // diffBodies encodes a change as diff frames of at most kube.PageSize rows and

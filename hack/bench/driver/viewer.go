@@ -197,6 +197,7 @@ func (v *viewer) setCounting(on bool) {
 // login enrolls a new account in two-factor and returns its session cookie.
 func login(ctx context.Context, base, user, password string) (string, error) {
 	var cookie string
+	jar := map[string]string{}
 	post := func(path string, body, out any) error {
 		b, err := json.Marshal(body)
 		if err != nil {
@@ -224,12 +225,18 @@ func login(ctx context.Context, base, user, password string) (string, error) {
 			// The body of a refused login holds an error code, no secret.
 			return fmt.Errorf("%s: %d %s", path, resp.StatusCode, strings.TrimSpace(string(data)))
 		}
-		// The session cookie is Secure; a cookie jar would not send it over http.
+		// The cookies are Secure; a cookie jar would not send them over http.
+		// Keep every one by name: the session and the device cookie differ.
 		for _, c := range resp.Cookies() {
 			if c.Value != "" {
-				cookie = c.Name + "=" + c.Value
+				jar[c.Name] = c.Value
 			}
 		}
+		var pairs []string
+		for name, value := range jar {
+			pairs = append(pairs, name+"="+value)
+		}
+		cookie = strings.Join(pairs, "; ")
 		return json.Unmarshal(data, out)
 	}
 	var next struct {

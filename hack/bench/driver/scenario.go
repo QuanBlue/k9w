@@ -92,6 +92,13 @@ func runScenario(ctx context.Context, o options, cl *cluster, p preset, n int) (
 			}
 			users = append(users, u)
 		}
+		// A new install gives viewers no namespace until an administrator assigns
+		// some: give the group all namespaces, as dev mode reads them.
+		cmd := exec.CommandContext(ctx, o.k9w, "cluster", "access", "default", "--set", "-", "--users-file", file)
+		cmd.Stdin = strings.NewReader(`[{"subject":"group","name":"k9w:viewer","role":"viewer","namespaces":[]}]`)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return nil, fmt.Errorf("cluster access: %v: %s", err, out)
+		}
 		args = []string{"--kubeconfig=" + o.kubeconfig, "--users-file=" + file}
 	}
 	log.Printf("-- %s: %d viewers, %s mode, %d user(s)", p.Name, n, sc.Mode, sc.Users)

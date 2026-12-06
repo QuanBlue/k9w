@@ -991,6 +991,20 @@ test("overview: a click focuses in place, Enter or a double click opens; the bor
   await expect(col).toHaveCount(1);
   await expect(page.locator(".ov-split-row")).toHaveCount(2);
   await expect(col).toHaveAttribute("role", "separator");
+  // Each row border sits between its column's cards, never above the first (a card's CSS order
+  // once moved it to the top, over the title of the card below).
+  const misplaced = await page.evaluate(() =>
+    [...document.querySelectorAll(".ov-col")].flatMap((c) => {
+      const kids = [...c.children].map((e) => ({ split: e.classList.contains("ov-split-row"), r: e.getBoundingClientRect() }));
+      return kids.flatMap((k, i) => {
+        if (!k.split) return [];
+        const above = kids.slice(0, i).filter((x) => !x.split).at(-1);
+        const below = kids.slice(i + 1).find((x) => !x.split);
+        return above && below && above.r.bottom <= k.r.top + 1 && k.r.bottom <= below.r.top + 1 ? [] : [c.getAttribute("data-col")];
+      });
+    }),
+  );
+  expect(misplaced).toEqual([]);
   const box = async (id) => (await card(id).boundingBox());
   const drag = async (h, dx, dy) => {
     const b = await h.boundingBox();

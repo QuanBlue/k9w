@@ -455,7 +455,6 @@ export default function OverviewView(props: { route: Route; cluster?: Pick<Clust
                                 title={BLOCKS[i]!.title}
                                 data={all()![i]!}
                                 flex={cardFlex(ci(), ri())}
-                                order={i}
                                 mark={props.cluster}
                                 active={card() === i}
                                 filter={i === 0 && sumOnly() ? onlyLabel(sumOnly()) : i === 3 && slot() >= 0 && report() ? slotWindow(slot(), Date.parse(report()!.at)) : ""}
@@ -542,7 +541,6 @@ function Card(props: {
   title: string;
   data: BlockData;
   flex: string;
-  order: number;
   mark?: Pick<ClusterInfo, "label" | "color">;
   active: boolean;
   filter: string;
@@ -555,7 +553,7 @@ function Card(props: {
     <section
       class={`ov-block ov-card ov-${props.data.id}`}
       classList={{ "ov-active": props.active }}
-      style={{ "--ov-flex": props.flex, order: props.order }}
+      style={{ "--ov-flex": props.flex }}
       data-block={props.data.id}
       aria-label={`${props.title} (${props.n}, Enter or a double click opens it in full)`}
       onMouseDown={(e) => e.preventDefault()}

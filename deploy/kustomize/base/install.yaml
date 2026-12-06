@@ -7,9 +7,9 @@ metadata:
   labels:
     app.kubernetes.io/name: k9w
     app.kubernetes.io/instance: k9w
-    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/version: "0.1.1"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: k9w-0.1.0
+    helm.sh/chart: k9w-0.1.1
 ---
 # Source: k9w/templates/networkpolicy.yaml
 # Ingress: the HTTP port only, from networkPolicy.ingressFrom (any source if empty).
@@ -23,9 +23,9 @@ metadata:
   labels:
     app.kubernetes.io/name: k9w
     app.kubernetes.io/instance: k9w
-    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/version: "0.1.1"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: k9w-0.1.0
+    helm.sh/chart: k9w-0.1.1
 spec:
   podSelector:
     matchLabels:
@@ -64,9 +64,9 @@ metadata:
   labels:
     app.kubernetes.io/name: k9w
     app.kubernetes.io/instance: k9w
-    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/version: "0.1.1"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: k9w-0.1.0
+    helm.sh/chart: k9w-0.1.1
 # Mounted only into the k9w pod, which sets it explicitly.
 automountServiceAccountToken: false
 ---
@@ -81,9 +81,9 @@ metadata:
   labels:
     app.kubernetes.io/name: k9w
     app.kubernetes.io/instance: k9w
-    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/version: "0.1.1"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: k9w-0.1.0
+    helm.sh/chart: k9w-0.1.1
   annotations:
     helm.sh/resource-policy: keep
 type: Opaque
@@ -99,9 +99,9 @@ metadata:
   labels:
     app.kubernetes.io/name: k9w
     app.kubernetes.io/instance: k9w
-    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/version: "0.1.1"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: k9w-0.1.0
+    helm.sh/chart: k9w-0.1.1
   annotations:
     helm.sh/resource-policy: keep
 type: Opaque
@@ -117,9 +117,9 @@ metadata:
   labels:
     app.kubernetes.io/name: k9w
     app.kubernetes.io/instance: k9w
-    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/version: "0.1.1"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: k9w-0.1.0
+    helm.sh/chart: k9w-0.1.1
   annotations:
     helm.sh/resource-policy: keep
 type: Opaque
@@ -135,9 +135,9 @@ metadata:
   labels:
     app.kubernetes.io/name: k9w
     app.kubernetes.io/instance: k9w
-    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/version: "0.1.1"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: k9w-0.1.0
+    helm.sh/chart: k9w-0.1.1
   annotations:
     helm.sh/resource-policy: keep
 type: Opaque
@@ -153,9 +153,9 @@ metadata:
   labels:
     app.kubernetes.io/name: k9w
     app.kubernetes.io/instance: k9w
-    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/version: "0.1.1"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: k9w-0.1.0
+    helm.sh/chart: k9w-0.1.1
   annotations:
     helm.sh/resource-policy: keep
 type: Opaque
@@ -171,9 +171,9 @@ metadata:
   labels:
     app.kubernetes.io/name: k9w
     app.kubernetes.io/instance: k9w
-    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/version: "0.1.1"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: k9w-0.1.0
+    helm.sh/chart: k9w-0.1.1
   annotations:
     helm.sh/resource-policy: keep
 type: Opaque
@@ -189,9 +189,9 @@ metadata:
   labels:
     app.kubernetes.io/name: k9w
     app.kubernetes.io/instance: k9w
-    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/version: "0.1.1"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: k9w-0.1.0
+    helm.sh/chart: k9w-0.1.1
   annotations:
     helm.sh/resource-policy: keep
 type: Opaque
@@ -207,9 +207,9 @@ metadata:
   labels:
     app.kubernetes.io/name: k9w
     app.kubernetes.io/instance: k9w
-    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/version: "0.1.1"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: k9w-0.1.0
+    helm.sh/chart: k9w-0.1.1
   annotations:
     helm.sh/resource-policy: keep
 type: Opaque
@@ -225,9 +225,9 @@ metadata:
   labels:
     app.kubernetes.io/name: k9w
     app.kubernetes.io/instance: k9w
-    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/version: "0.1.1"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: k9w-0.1.0
+    helm.sh/chart: k9w-0.1.1
   annotations:
     helm.sh/resource-policy: keep
 type: Opaque
@@ -243,9 +243,9 @@ metadata:
   labels:
     app.kubernetes.io/name: k9w
     app.kubernetes.io/instance: k9w
-    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/version: "0.1.1"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: k9w-0.1.0
+    helm.sh/chart: k9w-0.1.1
   annotations:
     helm.sh/resource-policy: keep
 type: Opaque
@@ -261,9 +261,9 @@ metadata:
   labels:
     app.kubernetes.io/name: k9w
     app.kubernetes.io/instance: k9w
-    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/version: "0.1.1"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: k9w-0.1.0
+    helm.sh/chart: k9w-0.1.1
   annotations:
     helm.sh/resource-policy: keep
 type: Opaque
@@ -279,9 +279,9 @@ metadata:
   labels:
     app.kubernetes.io/name: k9w
     app.kubernetes.io/instance: k9w
-    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/version: "0.1.1"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: k9w-0.1.0
+    helm.sh/chart: k9w-0.1.1
   annotations:
     helm.sh/resource-policy: keep
 type: Opaque
@@ -297,9 +297,9 @@ metadata:
   labels:
     app.kubernetes.io/name: k9w
     app.kubernetes.io/instance: k9w
-    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/version: "0.1.1"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: k9w-0.1.0
+    helm.sh/chart: k9w-0.1.1
   annotations:
     helm.sh/resource-policy: keep
 type: Opaque
@@ -315,9 +315,9 @@ metadata:
   labels:
     app.kubernetes.io/name: k9w
     app.kubernetes.io/instance: k9w
-    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/version: "0.1.1"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: k9w-0.1.0
+    helm.sh/chart: k9w-0.1.1
   annotations:
     helm.sh/resource-policy: keep
 type: Opaque
@@ -333,9 +333,9 @@ metadata:
   labels:
     app.kubernetes.io/name: k9w
     app.kubernetes.io/instance: k9w
-    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/version: "0.1.1"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: k9w-0.1.0
+    helm.sh/chart: k9w-0.1.1
   annotations:
     helm.sh/resource-policy: keep
 type: Opaque
@@ -351,9 +351,9 @@ metadata:
   labels:
     app.kubernetes.io/name: k9w
     app.kubernetes.io/instance: k9w
-    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/version: "0.1.1"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: k9w-0.1.0
+    helm.sh/chart: k9w-0.1.1
   annotations:
     helm.sh/resource-policy: keep
 type: Opaque
@@ -369,9 +369,9 @@ metadata:
   labels:
     app.kubernetes.io/name: k9w
     app.kubernetes.io/instance: k9w
-    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/version: "0.1.1"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: k9w-0.1.0
+    helm.sh/chart: k9w-0.1.1
   annotations:
     helm.sh/resource-policy: keep
 type: Opaque
@@ -387,9 +387,9 @@ metadata:
   labels:
     app.kubernetes.io/name: k9w
     app.kubernetes.io/instance: k9w
-    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/version: "0.1.1"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: k9w-0.1.0
+    helm.sh/chart: k9w-0.1.1
   annotations:
     helm.sh/resource-policy: keep
 type: Opaque
@@ -405,9 +405,9 @@ metadata:
   labels:
     app.kubernetes.io/name: k9w
     app.kubernetes.io/instance: k9w
-    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/version: "0.1.1"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: k9w-0.1.0
+    helm.sh/chart: k9w-0.1.1
   annotations:
     helm.sh/resource-policy: keep
 type: Opaque
@@ -423,9 +423,9 @@ metadata:
   labels:
     app.kubernetes.io/name: k9w
     app.kubernetes.io/instance: k9w
-    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/version: "0.1.1"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: k9w-0.1.0
+    helm.sh/chart: k9w-0.1.1
   annotations:
     helm.sh/resource-policy: keep
 type: Opaque
@@ -441,9 +441,9 @@ metadata:
   labels:
     app.kubernetes.io/name: k9w
     app.kubernetes.io/instance: k9w
-    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/version: "0.1.1"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: k9w-0.1.0
+    helm.sh/chart: k9w-0.1.1
   annotations:
     helm.sh/resource-policy: keep
 type: Opaque
@@ -459,9 +459,9 @@ metadata:
   labels:
     app.kubernetes.io/name: k9w
     app.kubernetes.io/instance: k9w
-    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/version: "0.1.1"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: k9w-0.1.0
+    helm.sh/chart: k9w-0.1.1
   annotations:
     helm.sh/resource-policy: keep
 type: Opaque
@@ -477,9 +477,9 @@ metadata:
   labels:
     app.kubernetes.io/name: k9w
     app.kubernetes.io/instance: k9w
-    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/version: "0.1.1"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: k9w-0.1.0
+    helm.sh/chart: k9w-0.1.1
   annotations:
     helm.sh/resource-policy: keep
 type: Opaque
@@ -495,9 +495,9 @@ metadata:
   labels:
     app.kubernetes.io/name: k9w
     app.kubernetes.io/instance: k9w
-    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/version: "0.1.1"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: k9w-0.1.0
+    helm.sh/chart: k9w-0.1.1
   annotations:
     helm.sh/resource-policy: keep
 type: Opaque
@@ -513,9 +513,9 @@ metadata:
   labels:
     app.kubernetes.io/name: k9w
     app.kubernetes.io/instance: k9w
-    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/version: "0.1.1"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: k9w-0.1.0
+    helm.sh/chart: k9w-0.1.1
   annotations:
     helm.sh/resource-policy: keep
 type: Opaque
@@ -531,9 +531,9 @@ metadata:
   labels:
     app.kubernetes.io/name: k9w
     app.kubernetes.io/instance: k9w
-    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/version: "0.1.1"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: k9w-0.1.0
+    helm.sh/chart: k9w-0.1.1
   annotations:
     helm.sh/resource-policy: keep
 type: Opaque
@@ -548,9 +548,9 @@ metadata:
   labels:
     app.kubernetes.io/name: k9w
     app.kubernetes.io/instance: k9w
-    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/version: "0.1.1"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: k9w-0.1.0
+    helm.sh/chart: k9w-0.1.1
 aggregationRule:
   clusterRoleSelectors:
     - matchLabels:
@@ -566,9 +566,9 @@ metadata:
   labels:
     app.kubernetes.io/name: k9w
     app.kubernetes.io/instance: k9w
-    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/version: "0.1.1"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: k9w-0.1.0
+    helm.sh/chart: k9w-0.1.1
 rules:
   # The built-in edit reads these together with Secrets; a shell's WebSocket upgrade is a GET.
   - apiGroups: [""]
@@ -617,9 +617,9 @@ metadata:
   labels:
     app.kubernetes.io/name: k9w
     app.kubernetes.io/instance: k9w
-    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/version: "0.1.1"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: k9w-0.1.0
+    helm.sh/chart: k9w-0.1.1
 rules:
   - apiGroups: [""]
     resources: [users]
@@ -645,9 +645,9 @@ metadata:
   labels:
     app.kubernetes.io/name: k9w
     app.kubernetes.io/instance: k9w
-    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/version: "0.1.1"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: k9w-0.1.0
+    helm.sh/chart: k9w-0.1.1
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
@@ -666,9 +666,9 @@ metadata:
   labels:
     app.kubernetes.io/name: k9w
     app.kubernetes.io/instance: k9w
-    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/version: "0.1.1"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: k9w-0.1.0
+    helm.sh/chart: k9w-0.1.1
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
@@ -686,9 +686,9 @@ metadata:
   labels:
     app.kubernetes.io/name: k9w
     app.kubernetes.io/instance: k9w
-    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/version: "0.1.1"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: k9w-0.1.0
+    helm.sh/chart: k9w-0.1.1
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
@@ -706,9 +706,9 @@ metadata:
   labels:
     app.kubernetes.io/name: k9w
     app.kubernetes.io/instance: k9w
-    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/version: "0.1.1"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: k9w-0.1.0
+    helm.sh/chart: k9w-0.1.1
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
@@ -728,9 +728,9 @@ metadata:
   labels:
     app.kubernetes.io/name: k9w
     app.kubernetes.io/instance: k9w
-    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/version: "0.1.1"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: k9w-0.1.0
+    helm.sh/chart: k9w-0.1.1
 rules:
   - apiGroups: [""]
     resources: [secrets]
@@ -746,9 +746,9 @@ metadata:
   labels:
     app.kubernetes.io/name: k9w
     app.kubernetes.io/instance: k9w
-    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/version: "0.1.1"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: k9w-0.1.0
+    helm.sh/chart: k9w-0.1.1
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
@@ -767,9 +767,9 @@ metadata:
   labels:
     app.kubernetes.io/name: k9w
     app.kubernetes.io/instance: k9w
-    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/version: "0.1.1"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: k9w-0.1.0
+    helm.sh/chart: k9w-0.1.1
 spec:
   type: ClusterIP
   selector:
@@ -790,9 +790,9 @@ metadata:
   labels:
     app.kubernetes.io/name: k9w
     app.kubernetes.io/instance: k9w
-    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/version: "0.1.1"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: k9w-0.1.0
+    helm.sh/chart: k9w-0.1.1
 spec:
   # One pod (replicaCount), never two at once during a rollout: a single pod does
   # not watch for what another one changes.
@@ -825,7 +825,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: k9w
-          image: "ghcr.io/quanblue/k9w:0.1.0"
+          image: "ghcr.io/quanblue/k9w:0.1.1"
           imagePullPolicy: IfNotPresent
           args: [serve]
           env:
@@ -933,9 +933,9 @@ metadata:
   labels:
     app.kubernetes.io/name: k9w
     app.kubernetes.io/instance: k9w
-    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/version: "0.1.1"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: k9w-0.1.0
+    helm.sh/chart: k9w-0.1.1
 spec:
   failurePolicy: Fail
   matchConstraints:
@@ -978,9 +978,9 @@ metadata:
   labels:
     app.kubernetes.io/name: k9w
     app.kubernetes.io/instance: k9w
-    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/version: "0.1.1"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: k9w-0.1.0
+    helm.sh/chart: k9w-0.1.1
 spec:
   policyName: k9w-k9w-state
   validationActions: [Deny]

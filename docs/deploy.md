@@ -22,12 +22,12 @@ when the two disagree.
 
 ## Install with Helm
 
-The chart's default image tag is its appVersion: `ghcr.io/quanblue/k9w:0.1.0`
+The chart's default image tag is its appVersion: `ghcr.io/quanblue/k9w:0.1.1`
 (linux/amd64 and arm64). This page describes `master`, and the chart in a checkout of
 `master` is ahead of that release, so set `image.tag=edge` with it: `edge` follows the
 `master` branch. It moves, so pin it with `image.digest`, or set `image.pullPolicy=Always`
-to get the newest build when the pod restarts. To run 0.1.0 instead, use the chart attached
-to that release and the docs at its tag. Images are signed: [verify the image](security.md#verify-the-image).
+to get the newest build when the pod restarts. To run a release instead, use its chart
+(below) and the docs at its tag. Images are signed: [verify the image](security.md#verify-the-image).
 
 Each GitHub release also has the packaged chart (`k9w-<version>.tgz`); `helm install`
 takes it in place of `deploy/helm/k9w`. From the release after 0.1.0 the package is signed:
@@ -85,7 +85,7 @@ patches:
 
 ## Install with Kustomize
 
-The base and the overlays name the image `ghcr.io/quanblue/k9w:0.1.0`. In a checkout of
+The base and the overlays name the image `ghcr.io/quanblue/k9w:0.1.1`. In a checkout of
 `master` they are ahead of that release: to run them with `edge`, add this to the `kustomization.yaml` of the overlay you
 apply:
 

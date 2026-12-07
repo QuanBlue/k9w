@@ -287,7 +287,7 @@ k9w ai check --ai-config ai.yaml   # one tiny request per model; exit 0 when all
 k9w serve --kubeconfig ... --users-file ... --external-url http://localhost:8080 --feature-ai --ai-config ai.yaml
 ```
 
-Dev mode takes the same two flags (`k9w serve --dev-kubeconfig --feature-ai --ai-config ai.yaml`). Cost limits are off by default (`limits`, and per group, per user and for personal keys: `groupLimits`, `userLimits`, `ownKeyLimits`); set a spending cap at the provider.
+Dev mode takes the same two flags (`k9w serve --dev-kubeconfig --feature-ai --ai-config ai.yaml`). Limits that are not set default to 20 requests per minute and 2,000,000 tokens per day per user; an explicit `0` is unlimited. Change them with `limits`, and per group, per user and for personal keys with `groupLimits`, `userLimits` and `ownKeyLimits`; set a spending cap at the provider too.
 
 Where a provider may be is checked on every connection: link-local and cloud metadata addresses are always refused; loopback (a local Ollama) and private addresses are allowed in local mode. `--ai-deny-cidrs` (`K9W_AI_DENY_CIDRS`) refuses more ranges, `--ai-allow-cidrs` (`K9W_AI_ALLOW_CIDRS`) lifts a default refusal. A proxy from the environment is used and checked. A bad `--ai-config` file stops startup. In local mode only users whose groups are in `allowedGroups` (default `k9w:editor` and `k9w:super-admin`) may use the assistant; a `k9w:viewer` sees no assistant. Cluster data the user can read goes to the provider in the file. The assistant cannot write; a proposal can be confirmed only with `--read-only=false`, after a two-factor step-up. See [security.md](security.md#ai-assistant).
 

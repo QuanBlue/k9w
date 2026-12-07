@@ -640,7 +640,7 @@ The cluster is part of the address, so a tab keeps its cluster across reloads an
 
 ### Themes
 
-Dark: `k9s` (the k9s default skin), `dracula`, `nord`, `gruvbox-dark`, `solarized-dark`, `catppuccin-mocha`, `catppuccin-macchiato`, `catppuccin-frappe`, `one-dark`, `tokyo-night`, `tokyo-night-storm`, `monokai-pro`, `monokai-pro-octagon`, `monokai-pro-machine`, `monokai-pro-ristretto`, `monokai-pro-spectrum`, `rose-pine`, `rose-pine-moon`, `everforest-dark`, `kanagawa`, `ayu-dark`, `ayu-mirage`, `night-owl`, `material-palenight`, `github-dark`, `horizon`, `oxocarbon`, `iceberg`, `cobalt2`. Light: `k9w-light`, `solarized-light`, `gruvbox-light`, `catppuccin-latte`, `github-light`, `rose-pine-dawn`, `everforest-light`, `ayu-light`, `one-light`, `tokyo-night-day`, `monokai-pro-light`, `papercolor-light`, `alabaster`, `kanagawa-lotus`. `auto` is the default: k9s on a dark OS, k9w Light on a light one.
+Dark: `k9s` (the k9s default skin), `dracula`, `nord`, `gruvbox-dark`, `solarized-dark`, `catppuccin-mocha`, `catppuccin-macchiato`, `catppuccin-frappe`, `one-dark`, `tokyo-night`, `tokyo-night-storm`, `monokai-pro`, `monokai-pro-octagon`, `monokai-pro-machine`, `monokai-pro-ristretto`, `monokai-pro-spectrum`, `rose-pine`, `rose-pine-moon`, `everforest-dark`, `kanagawa`, `ayu-dark`, `ayu-mirage`, `night-owl`, `material-palenight`, `github-dark`, `horizon`, `oxocarbon`, `iceberg`, `cobalt2`. Light: `k9w-light`, `solarized-light`, `gruvbox-light`, `catppuccin-latte`, `github-light`, `rose-pine-dawn`, `everforest-light`, `ayu-light`, `one-light`, `tokyo-night-day`, `monokai-pro-light`, `papercolor-light`, `alabaster`, `kanagawa-lotus`. `k9s` is the default. `auto` follows the operating system: unless you choose otherwise, k9s on a dark one and k9w Light on a light one.
 
 The picker (`:theme`) lists them grouped Dark, Light, Auto, each with a strip of its colours. `j` `k` `↓` `↑` `g` `G` move and preview the theme on the whole page at once, an open shell included (the list scrolls); `/` filters the list by name (`Enter` returns to the list, `Esc` clears the filter, then closes); `Enter` keeps it; `a` makes the theme under the cursor the one Auto uses for its scheme (kept with `Enter`); `Esc` or `q` goes back to the previous theme.
 
@@ -823,6 +823,7 @@ The assistant reads its keys itself, because most of them mean something else wh
 | `f` | Force apply, after a proposal hit a field conflict (input not focused) |
 | `Ctrl-l` | New conversation (the old one is deleted on the server) |
 | `m` `Ctrl-o` | Model list: `j` `k` or `1`-`9`, `Enter` selects, `Esc` closes. The choice is kept in the browser (`k9w.ai.model`) |
+| `Shift-Tab` | Next model |
 | `z` `Ctrl-e` | Panel / full screen |
 | `x` | Drop the context chip (the chip is also a button) |
 | `q` | Quote the text selected in the transcript (input not focused); see Citing below |

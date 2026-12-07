@@ -1,7 +1,8 @@
 # Browser e2e
 
 Playwright tests that drive the real `bin/k9w` binary in Chromium against a
-kind cluster, in twelve server modes, and one in WebKit:
+kind cluster. `run.sh` runs twelve server modes by default; two more run on request,
+`local-webkit` (in WebKit) and `local-authz` (needs a second cluster):
 
 | Project      | Server                                                          | Spec                  |
 | ------------ | --------------------------------------------------------------- | --------------------- |
@@ -35,7 +36,7 @@ The three `ai` modes start `fake-llm.mjs` first (see [The fake model server](#th
 ## Run
 
 ```sh
-make e2e                                   # build, then all eleven modes
+make e2e                                   # build, then the twelve default modes
 E2E_KUBECONFIG=/path/to/kind.kubeconfig make e2e
 hack/e2e/run.sh local                      # one mode, binary already built
 ```

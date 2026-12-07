@@ -2,7 +2,7 @@
 
 This page describes what k9w protects, who it protects it from, and how each control works, as the code does it today. A list of what is not implemented or not verified is at the end. To report a vulnerability, see [SECURITY.md](../SECURITY.md).
 
-k9w can read Secrets and open shells in a cluster. The design rules are: safe defaults, Kubernetes RBAC as the only authorization layer, and no cluster data served without either dev mode or a login.
+k9w can read Secrets and open shells in a cluster. The design rules are: safe defaults; Kubernetes RBAC decides what a user may do, through impersonation (on a cluster used with a [shared identity](#shared-identity) there is no impersonation, and k9w enforces the roles itself, within what that one credential allows); and no cluster data served without either dev mode or a login. k9w adds its own refusals on top (features, protected namespaces, its own objects).
 
 ## Status
 
@@ -509,7 +509,7 @@ Prompts, answers, tool results and API keys are never written to the audit log o
 
 - **Redaction is best effort.** It finds common shapes (private keys, JWTs, bearer and `Authorization` values, AWS and some vendor token formats, passwords in URLs, and values whose key name contains `pass`, `secret`, `token`, `apikey`, `credential` or `auth`). It does not know a password that has no such name, or business data in a log line. It is applied to logs, describe output, YAML and manifests; table rows and event messages are not filtered. Secret values are not part of this: they are masked by the layer above, which does not depend on patterns.
 - **The Helm values tool passes the reveal gate except the step-up.** The assistant's `helm_values` tool exists only on a server started with `--feature-secret-reveal`; without it the tool is not offered and a call is refused. Each read is audited as `helm_values` with the release name and `via=ai`, the user's RBAC to read the release Secrets still applies, and the values are filtered by key name before they leave (also when `redact: false`). The assistant has no two-factor step-up for this read (the UI needs one), so it never gets the real values: everything under a key that looks like a credential is replaced, whole (a map or list too), and string values go through the secret filter, always (also when `redact: false`). Values the filter does not recognise still go to the model provider once the feature is on.
-- **No cost limit by default.** Set a spending cap at the provider. Use `limits` (and `groupLimits`, `userLimits`, `ownKeyLimits`) once the figures from `ai_turn` show what is normal.
+- **The default limits are not a budget.** Unset limits are 20 requests per minute and 2,000,000 tokens per day for each user (an explicit `0` is unlimited), with no total over all users. Set a spending cap at the provider, and tighten `limits` (and `groupLimits`, `userLimits`, `ownKeyLimits`) once the figures from `ai_turn` show what is normal.
 - **A person can confirm without reading.** The card shows the real change; k9w cannot make a person look at it.
 - **No step-up to use the assistant.** Reading is not a write, so a session that is valid can ask questions and send data to the provider. A stolen session cookie therefore has this extra reach.
 - **The provider is trusted with the data it receives.** k9w does not control its storage, retention or use.
@@ -636,7 +636,7 @@ Rules, in code:
 - A transport guard checks every outgoing request of a user client: exactly one `Impersonate-User` equal to the install user, the expected `Impersonate-Group` headers, exactly one `Impersonate-Extra-K9w.io%2fuser` equal to the account, and no `Impersonate-Uid` or other extra. Otherwise the request is not sent and fails with an error, so a bug cannot send a request with k9w's own credentials. This includes the exec transport.
 - A dev-mode factory refuses user identities and an impersonating factory refuses the dev identity. A kubeconfig that already impersonates someone is refused.
 - Watches and clients are keyed by identity. A watch opened for one user never feeds another.
-- k9w acts as itself, without impersonation, only for `/readyz` and `/version`, for its own stores (the four Secrets, in a cluster), for the role bindings of the admin console's group management (local mode; the acting admin's own right to `bind` the role is checked first, as that admin, so a group cannot grant more than the admin may), and for the health check and connection test of [remote clusters](#remote-clusters).
+- k9w acts as itself, without impersonation, only for `/readyz` and `/version`, for its own stores (in a cluster the Secrets `k9w-users`, `k9w-keys`, `k9w-ai`, `k9w-clusters`, `k9w-logins`, `k9w-activity`, `k9w-stats`, `k9w-ai-usage`, `k9w-portforwards`, `k9w-challenges`, `k9w-prefs`, `k9w-rightsizing`, `k9w-alerts`, `k9w-conv-0` … `15` and `k9w-history-0` … `7`; see [where k9w keeps its data](deploy.md#where-k9w-keeps-its-data)), for the reads behind features that are on (node health, the [object change history](#object-change-history), [right-sizing](#right-sizing), [Telegram alerts](#telegram-alerts), [volume statistics](#volume-statistics)), for the role bindings of the admin console's group management (local mode; the acting admin's own right to `bind` the role is checked first, as that admin, so a group cannot grant more than the admin may), and for the health check and connection test of [remote clusters](#remote-clusters).
 
 ### What Kubernetes does not do
 
@@ -927,8 +927,8 @@ Every image that [image.yml](../.github/workflows/image.yml) pushes (`:edge`, `:
 
 ```sh
 # A release: the identity names the tag.
-cosign verify ghcr.io/quanblue/k9w:0.1.0 \
-  --certificate-identity https://github.com/QuanBlue/k9w/.github/workflows/image.yml@refs/tags/v0.1.0 \
+cosign verify ghcr.io/quanblue/k9w:0.1.3 \
+  --certificate-identity https://github.com/QuanBlue/k9w/.github/workflows/image.yml@refs/tags/v0.1.3 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 
 # edge: built from the default branch. The identity ends in the branch's name:
@@ -943,10 +943,10 @@ The output names the digest that was verified (`docker-manifest-digest`). Deploy
 Each platform image also has its SPDX SBOM as a signed attestation, attached to the digest of the platform (not of the multi-arch index):
 
 ```sh
-digest=$(docker buildx imagetools inspect --raw ghcr.io/quanblue/k9w:0.1.0 |
+digest=$(docker buildx imagetools inspect --raw ghcr.io/quanblue/k9w:0.1.3 |
   jq -r '.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64") | .digest')
 cosign verify-attestation "ghcr.io/quanblue/k9w@$digest" --type spdxjson \
-  --certificate-identity https://github.com/QuanBlue/k9w/.github/workflows/image.yml@refs/tags/v0.1.0 \
+  --certificate-identity https://github.com/QuanBlue/k9w/.github/workflows/image.yml@refs/tags/v0.1.3 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com >attestation.json
 ```
 

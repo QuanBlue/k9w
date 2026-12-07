@@ -211,6 +211,13 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 | `externalURL` | `""` | URL browsers use. Empty: derived from `ingress.host`/`ingress.path` or `httpRoute.hostname`/`httpRoute.path`; set it only without them (a port-forward trial) or to the same address. `https://`; `http://` only for a loopback host. May carry a base path. Its host name is what [passkeys](#passkeys) belong to |
 | `replicaCount` | `1` | Number of pods, 1 to 10; see [Replicas](#replicas) |
 | `history.enabled` / `secrets` / `retentionDays` / `maxVersions` | `true` / `false` / `30` / `50` | The [object change history](security.md#object-change-history): the permissions it grants k9w, how long and how many versions per object are kept. **`secrets: true` lets k9w's token read every Secret**; Secrets are recorded only when an administrator also turns on Record Secret history in Admin > Security |
+| `rightsizing.enabled` / `sampleInterval` / `retentionDays` | `true` / `1m` / `7` | [Right-sizing](#right-sizing) suggestions, and the ClusterRole to list pods and pod metrics |
+| `alerts.enabled` | `false` | [Telegram alerts](#telegram-alerts) and the read-only assistant chat of one group |
+| `alerts.telegram.existingSecret` / `tokenKey` / `pollTimeout` | `""` / `token` / `30s` | The Secret with the bot token (required with `alerts.enabled`) and the long poll |
+| `alerts.rateLimit.questionsPerHour` / `questionsPerUserPerMinute` | `20` / `5` | Questions of the group to the assistant |
+| `alerts.publicURL` | `""` | The link in the messages; empty: `externalURL` |
+| `alerts.certificateExpiry` | `false` | The certificate rule: k9w's own account may then `list` the Secrets of every namespace |
+| `networkPolicy.telegram.enabled` / `to` / `ports` | `true` / `[]` / `[443]` | Egress to `api.telegram.org`, used only with `alerts.enabled`. `networkPolicy.strict` needs `to` |
 | `image.repository` / `tag` / `digest` / `pullPolicy` | `ghcr.io/quanblue/k9w` / appVersion / `""` / `IfNotPresent` | A digest wins over the tag |
 | `imagePullSecrets` | `[]` | |
 | `auth.totpIssuer` | `k9w` | Account name prefix an authenticator app shows (1 to 64 characters, no `:`) |
@@ -238,6 +245,7 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 | `trustedProxies` | `[]` | CIDRs or IPs whose `X-Forwarded-For` is trusted. Set to the ingress or gateway pods, or rate limits key on the proxy address. `0.0.0.0/0`, prefixes wider than an IPv4 /8 or IPv6 /7, and lists larger than two IPv4 /8s are refused. k9w warns (log, admin console, `:diag`) when a peer that is not listed sends forwarding headers. See [Trusted proxies](#trusted-proxies) |
 | `logLevel` | `info` | `debug`, `info`, `warn`, `error` |
 | `rbac.createDefaultBindings` | `true` | Create the ClusterRoleBindings below |
+| `rbac.nodeHealth` | `true` | k9w's own account may list nodes and node metrics (read-only), for the node and usage columns of the primary cluster in Admin > Clusters |
 | `rbac.defaultBindings` | `k9w:viewer: view`, `k9w:editor: edit`, `k9w:admin: cluster-admin` | group to ClusterRole; only groups in `auth.groups` are bound. `view` and `edit` mean the chart's `<release>-view` and `<release>-edit` (the built-ins without Secrets); see [Protecting k9w from its own users](security.md#protecting-k9w-from-its-own-users) |
 | `rbac.namespaces` | `[]` | Namespaces where `k9w:editor` gets `<release>-edit` through a RoleBinding. Empty: editors only read. The release namespace is refused |
 | `rbac.editorClusterWide` | `false` | Bind `<release>-edit` cluster-wide instead (still no Secrets unless `rbac.editorSecrets`) |
@@ -1267,7 +1275,7 @@ How it runs:
   and carry its origin tag: the scheduled ones and those of `k9w backup --to s3://BUCKET/PREFIX/`
   (the default name). To keep a CLI backup for good, give it a name of its own
   (`--to s3://BUCKET/PREFIX/before-upgrade.k9wb`) or another prefix; retention never touches those.
-  Objects without the tag (uploaded by hand, or by a k9w older than 0.2) are never deleted.
+  Objects without the tag (uploaded by hand or by another tool) are never deleted.
 - The stored AI conversations are left out unless `includeConversations: true`; whoever holds a
   backup and a private key then reads every user's conversations. Restoring a backup without
   them deletes the conversations stored at that time.

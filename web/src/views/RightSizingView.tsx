@@ -180,8 +180,9 @@ export default function RightSizingView(props: { route: Route }): JSX.Element {
             message={
               <>
                 <p>
-                  Change {list[0]!.kind} {list[0]!.namespace}/{list[0]!.name}? Its pods are replaced.
+                  Change {list[0]!.kind} {list[0]!.namespace}/{list[0]!.name}?
                 </p>
+                <p>Applying restarts the pods of this workload (rolling update) and may change their QoS class.</p>
                 <pre class="rs-diff">
                   <For each={list}>
                     {(r) => (

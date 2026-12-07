@@ -173,6 +173,7 @@ describe("RightSizingView", () => {
     const message = textOf(box);
     expect(message).toContain("requests.cpu: 500m -> 115m");
     expect(message).toContain("limits.cpu: 50m -> 115m");
+    expect(message).toContain("restarts the pods of this workload (rolling update) and may change their QoS class");
     h.confirmProps.onConfirm();
     await vi.advanceTimersByTimeAsync(10);
     expect(h.objectAction.mock.calls[0]![2].containers.map((c: { name: string }) => c.name)).toEqual(["app", "proxy"]);

@@ -127,7 +127,7 @@ func (a *App) newAlerts(cfg *config.Config, d Deps, central store.Backend, reg *
 	}
 	o := alerts.Options{
 		Backend: d.guard.wrap(b), TokenFile: cfg.Alerts.TokenFile,
-		APIBase: d.TelegramAPI, PollTimeout: cfg.Alerts.PollTimeout, PublicURL: public,
+		APIBase: d.TelegramAPI, Tick: d.AlertsTick, PollTimeout: cfg.Alerts.PollTimeout, PublicURL: public,
 		QuestionsPerHour: cfg.Alerts.QuestionsPerHour, QuestionsPerMinute: cfg.Alerts.QuestionsPerUserMinute,
 		Cluster: func() (kubernetes.Interface, error) { return reg.Primary().OwnClientset() },
 		Hidden:  protect.ForConfig(cfg).WithMaybeHome(reg.MaybeHome).HiddenIn(alerts.GroupIdentity{}.Kube()),

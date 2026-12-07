@@ -163,9 +163,11 @@ type Deps struct {
 	// UsersBackend set and HistoryBackends nil, in-memory ones.
 	HistoryBackends []store.Backend
 	// AlertsBackend replaces the store of the alerts (alerts.json, Secret
-	// k9w-alerts) and TelegramAPI the address of the Bot API, for tests.
+	// k9w-alerts), TelegramAPI the address of the Bot API and AlertsTick how
+	// often the alerts look at what is due, for tests.
 	AlertsBackend store.Backend
 	TelegramAPI   string
+	AlertsTick    time.Duration
 
 	// guard fences the stores a restore replaces; New sets it on its copy so
 	// that every store factory wraps what it returns.

@@ -21,6 +21,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/audit"
 	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/kube"
+	"github.com/QuanBlue/k9w/internal/stats"
 )
 
 const botToken = "987654:APP-SECRET-bot-token-value"
@@ -131,7 +132,7 @@ func newAlertsEnv(t *testing.T, tg *tgStub, prov ai.Provider) (*env, *config.Con
 	}
 	logs := &syncBuffer{}
 	e := newEnvDeps(t, "", func(d *Deps) {
-		d.TelegramAPI = tg.srv.URL
+		d.TelegramAPI, d.AlertsTick = tg.srv.URL, 20*time.Millisecond
 		d.Logger = debugLogger(logs)
 		d.AIConfig = &ai.Config{Providers: []ai.ProviderConfig{{ID: "local", Type: "openai", BaseURL: "http://ollama:11434/v1", AllowInsecure: true, Models: []ai.ModelConfig{{ID: "qwen"}}}}}
 		d.AIProvider = func(*ai.ProviderConfig) (ai.Provider, error) { return prov, nil }
@@ -276,6 +277,60 @@ func TestSecurityEvent(t *testing.T) {
 	}
 	// Without the alerts the log only passes through.
 	(&alertTee{next: audit.New(io.Discard)}).Record(e)
+}
+
+// The whole way of a security event: refusals past a threshold of the
+// statistics, the one suspected_attack audit line, and one message in the group.
+func TestSuspectedAttackReachesTheGroup(t *testing.T) {
+	tg := newTGStub(t)
+	e, _, _ := newAlertsEnv(t, tg, &groupProvider{})
+	e.addUser("root", "k9w:super-admin")
+	e.addUser("eve", "k9w:editor")
+	root, eve := e.client(), e.client()
+	root.enroll("root")
+	eve.enroll("eve")
+	code, _ := root.post("/api/admin/alerts/link-code", `{}`).json()["code"].(string)
+	tg.say("/link " + code)
+	tg.waitFor(t, "now linked")
+
+	overreach := func() {
+		t.Helper()
+		for range stats.OverThreshold {
+			expect(t, eve.do("GET", "/api/admin/stats", ""), 403, "admin_required")
+		}
+		if err := e.app.stats.Flush(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	told := func() (n int) {
+		tg.mu.Lock()
+		defer tg.mu.Unlock()
+		for _, m := range tg.sent {
+			if strings.Contains(m, "user overreach user eve") {
+				n++
+			}
+		}
+		return n
+	}
+	overreach()
+	if n := strings.Count(e.audit.String(), `"suspected_attack"`); n != 1 {
+		t.Fatalf("%d suspected_attack lines: %s", n, e.audit.String())
+	}
+	// Alerts of a kind wait for each other before they are sent: past that
+	// window once the event is stored.
+	for end := time.Now().Add(15 * time.Second); told() == 0 && time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+		e.clock.Advance(10 * time.Second)
+	}
+	tg.waitFor(t, "user overreach user eve")
+	// More of the same in the window is no second line and no second message.
+	overreach()
+	for range 20 {
+		e.clock.Advance(10 * time.Second)
+		time.Sleep(25 * time.Millisecond)
+	}
+	if n := told(); n != 1 {
+		t.Fatalf("%d messages: %q", n, tg.sent)
+	}
 }
 
 func debugLogger(w io.Writer) *slog.Logger {

@@ -7,6 +7,8 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-07
+
 ### Changed
 
 - Chart: an AI provider's key can be written in the provider itself
@@ -1061,7 +1063,8 @@ implemented or not verified.
 - Images are published with an SBOM and provenance, signed with cosign (keyless), and the SBOM
   is attested. How to verify them: [docs/security.md](docs/security.md#verify-the-image).
 
-[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.1.3...HEAD
+[0.1.3]: https://github.com/QuanBlue/k9w/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/QuanBlue/k9w/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/QuanBlue/k9w/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/QuanBlue/k9w/releases/tag/v0.1.0

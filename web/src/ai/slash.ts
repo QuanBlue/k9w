@@ -16,7 +16,7 @@ export const COMMANDS: readonly Cmd[] = [
   { name: "help", desc: "List the commands" },
   { name: "model", args: "[name]", desc: "Choose the model" },
   { name: "new", desc: "Start a new conversation (the old one stays in /history)" },
-  { name: "history", desc: "Reopen or delete an earlier conversation" },
+  { name: "history", desc: "Reopen, rename or delete an earlier conversation" },
   { name: "stop", desc: "Stop the running answer" },
   { name: "compact", desc: "Summarise the older turns now, to free the model's context window" },
   { name: "full", desc: "Show the assistant full screen" },

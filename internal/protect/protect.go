@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/kube"
 )
 
@@ -65,10 +66,37 @@ func mirrorsNamespace(gvr kube.GVR) bool {
 	return false
 }
 
+// Release describes how k9w's own namespace is protected when it is shared with
+// other software (chart value protect.releaseNamespace=objects): the namespace
+// is not hidden, k9w's own objects are, and the namespace is read-only for
+// everyone but k9w:super-admin. The zero value is the default, where the
+// namespace is one of the protected ones and hidden whole.
+type Release struct {
+	// Namespace is the namespace k9w runs in.
+	Namespace string
+	// Objects turns the mode on.
+	Objects bool
+	// Name is the Helm release; Fullname is the chart's fullname, the name of
+	// its Deployment and the prefix of every other object of the release.
+	Name, Fullname string
+	// Names are more exact object names (an existing ServiceAccount or claim).
+	Names []string
+}
+
+// ownPrefix names what k9w itself creates besides the objects of the chart:
+// its state Secrets (k9w-users, k9w-keys, k9w-conv-0 ...), which have fixed
+// names whatever the release is called, and anything an operator names after
+// them (k9w-backup-s3). Hiding too much is acceptable, hiding too little is not.
+const ownPrefix = "k9w"
+
+// helmSecretPrefix starts the name of a Helm release Secret.
+const helmSecretPrefix = "sh.helm.release.v1."
+
 // Policy is the set of protected namespaces. The zero value and nil protect
 // nothing.
 type Policy struct {
 	list []string
+	rel  Release
 	// maybeHome reports whether a stored cluster may be the one k9w runs in
 	// (clusters.Registry.MaybeHome): found to be, or not checked yet.
 	maybeHome func(cluster string) bool
@@ -85,6 +113,32 @@ func (p *Policy) WithMaybeHome(fn func(cluster string) bool) *Policy {
 	return p
 }
 
+// ForConfig returns the policy the configuration asks for: its protected
+// namespaces and, in objects mode, how k9w's own namespace is shared.
+func ForConfig(cfg *config.Config) *Policy {
+	p := New(cfg.ProtectedNamespaces)
+	if cfg.ReleaseObjects {
+		p.WithRelease(Release{
+			Namespace: cfg.ReleaseNamespace, Objects: true,
+			Name: cfg.ReleaseName, Fullname: cfg.ReleaseFullname, Names: cfg.ReleaseObjectNames,
+		})
+	}
+	return p
+}
+
+// WithRelease sets how k9w's own namespace is protected (see Release). Call it
+// before the policy is used.
+func (p *Policy) WithRelease(r Release) *Policy {
+	if p != nil && r.Objects && r.Namespace != "" {
+		p.rel = r
+	}
+	return p
+}
+
+// objects reports whether k9w's namespace is shared: shown, read-only, with
+// k9w's own objects hidden.
+func (p *Policy) objects() bool { return p != nil && p.rel.Objects }
+
 // New returns a policy for the namespaces; empty names are ignored.
 func New(namespaces []string) *Policy {
 	p := &Policy{}
@@ -97,7 +151,7 @@ func New(namespaces []string) *Policy {
 }
 
 // Enabled reports whether any namespace is protected.
-func (p *Policy) Enabled() bool { return p != nil && len(p.list) > 0 }
+func (p *Policy) Enabled() bool { return p != nil && (len(p.list) > 0 || p.objects()) }
 
 // Namespaces returns the protected namespaces.
 func (p *Policy) Namespaces() []string {
@@ -148,6 +202,43 @@ func (p *Policy) excluded(id kube.Identity, ns string) bool {
 	return p.home(id) && p.IsProtected(ns)
 }
 
+// sharedNS reports whether ns is k9w's own namespace in objects mode, for an
+// identity that is not a super-admin and is on the cluster k9w runs in.
+func (p *Policy) sharedNS(id kube.Identity, ns string) bool {
+	return p.objects() && ns == p.rel.Namespace && !IsAdmin(id) && p.home(id)
+}
+
+// matchBase reports whether name is base, or base followed by "-" or "." (the
+// objects of a release, and the events about them, which are named
+// "<object>.<hex>").
+func matchBase(name, base string) bool {
+	return base != "" && (name == base || (strings.HasPrefix(name, base) && len(name) > len(base) && (name[len(base)] == '-' || name[len(base)] == '.')))
+}
+
+// ownName reports whether name, in k9w's own namespace, is an object of k9w:
+// the chart's fullname and what follows it, the fixed "k9w" names of its state
+// Secrets, the Helm release Secrets, the extra names, and, for a Helm
+// release row, the release itself.
+func (p *Policy) ownName(gvr kube.GVR, name string) bool {
+	if name == "" {
+		return false
+	}
+	r := p.rel
+	switch {
+	case matchBase(name, r.Fullname), matchBase(name, ownPrefix),
+		strings.HasPrefix(name, helmSecretPrefix+r.Name+".v"),
+		slices.Contains(r.Names, name):
+		return true
+	}
+	return gvr == kube.HelmGVR && name == r.Name
+}
+
+// ownObject reports whether (ns, name) is an object of k9w that id must not
+// see in the shared namespace.
+func (p *Policy) ownObject(id kube.Identity, gvr kube.GVR, ns, name string) bool {
+	return p.sharedNS(id, ns) && p.ownName(gvr, name)
+}
+
 // hides reports whether lists may hide namespaces from id.
 func (p *Policy) hides(id kube.Identity) bool {
 	return p.Applies(id) && (ScopedAdmin(id) || p.home(id))
@@ -159,6 +250,18 @@ const ScopedOutNamespace = "kube-system"
 // ScopedMessage is the answer to a cluster admin's write of a cluster-scoped object.
 func ScopedMessage() string {
 	return "a cluster admin cannot change cluster-scoped objects through k9w: " + who
+}
+
+// ReadOnlyMessage is the answer to a write in k9w's own namespace when it is
+// shared with other software.
+func ReadOnlyMessage(ns string) string {
+	return "namespace " + ns + " is read-only because k9w runs there: " + who
+}
+
+// NotFoundMessage is the answer to a read of an object of k9w in the shared
+// namespace: it does not say what hides it.
+func NotFoundMessage(gvr kube.GVR, name string) string {
+	return gvr.Resource + " \"" + name + "\" not found"
 }
 
 // Message is the answer to a request for protected namespace ns.
@@ -195,6 +298,32 @@ func (p *Policy) Denied(id kube.Identity, ns string) (string, bool) {
 	return "", false
 }
 
+// DeniedWrite is Denied for a request that changes ns, or opens a shell, an
+// attach or a port forward in it: k9w's own namespace is also refused when it
+// is shared (objects mode).
+func (p *Policy) DeniedWrite(id kube.Identity, ns string) (string, bool) {
+	if msg, denied := p.Denied(id, ns); denied {
+		return msg, true
+	}
+	if p.sharedNS(id, ns) {
+		return ReadOnlyMessage(ns), true
+	}
+	return "", false
+}
+
+// DeniedObject is Denied for a read of one object (the logs of a pod): the
+// message ("" when the read may go on), and whether the object is only hidden,
+// to be answered as not found.
+func (p *Policy) DeniedObject(id kube.Identity, gvr kube.GVR, ns, name string) (msg string, notFound bool) {
+	if msg, denied := p.Denied(id, ns); denied {
+		return msg, false
+	}
+	if p.ownObject(id, gvr, ns, name) {
+		return NotFoundMessage(gvr, name), true
+	}
+	return "", false
+}
+
 // Target decides a request on one object. ns is the namespace (empty for a
 // cluster-scoped object), write says whether the request changes the cluster.
 // It returns the message to answer with, or "" when the request may go on.
@@ -210,15 +339,42 @@ func (p *Policy) Denied(id kube.Identity, ns string) (string, bool) {
 //
 // A ScopedAdmin is also refused every write of a cluster-scoped object.
 func (p *Policy) Target(id kube.Identity, gvr kube.GVR, ns, name string, write bool) string {
+	msg, _ := p.Refusal(id, gvr, ns, name, write)
+	return msg
+}
+
+// Refusal is Target that also says whether the answer should be "not found":
+// the request is a read of an object of k9w in the shared namespace (objects
+// mode), which must not be told apart from an object that does not exist.
+// Writes in the shared namespace are refused whatever the object (the
+// namespace is read-only, ReadOnlyMessage), and so is the write of its
+// Namespace object.
+func (p *Policy) Refusal(id kube.Identity, gvr kube.GVR, ns, name string, write bool) (msg string, notFound bool) {
 	if !p.Applies(id) {
-		return ""
+		return "", false
 	}
 	if p.excluded(id, ns) {
-		return Message(ns)
+		return Message(ns), false
 	}
 	if mirrorsNamespace(gvr) && p.excluded(id, name) {
-		return Message(name)
+		return Message(name), false
 	}
+	if write && mirrorsNamespace(gvr) && p.sharedNS(id, name) {
+		return ReadOnlyMessage(name), false
+	}
+	if p.sharedNS(id, ns) {
+		if write {
+			return ReadOnlyMessage(ns), false
+		}
+		if p.ownName(gvr, name) {
+			return NotFoundMessage(gvr, name), true
+		}
+	}
+	return p.refusal(id, gvr, ns, write), false
+}
+
+// refusal is the rest of Refusal: the RBAC, admission and cluster-scoped rules.
+func (p *Policy) refusal(id kube.Identity, gvr kube.GVR, ns string, write bool) string {
 	if write && gvr.Group == rbacGroup && slices.Contains(rbacResources, gvr.Resource) {
 		return RBACMessage()
 	}
@@ -247,16 +403,25 @@ func (p *Policy) Visible(id kube.Identity, namespaces []string) []string {
 	return out
 }
 
-// HiddenNamespace returns the function that says whether a namespace must stay
-// out of what id reads (a node's pods, a volume's claim), or nil when nothing
-// is hidden from id. Protected namespaces name namespaces of the cluster k9w
-// runs in only.
-func (p *Policy) HiddenNamespace(id kube.Identity) func(ns string) bool {
+// HiddenIn returns the function that says whether an object (namespace and
+// name) must stay out of what id reads (a node's pods, a volume's claim, the
+// pods and events an overview counts), or nil when nothing is hidden from id.
+// A hidden namespace hides everything in it; in objects mode only k9w's own
+// objects of its namespace are hidden. A name "" asks about the namespace only
+// (a namespace's own listing, the volumes of a metrics read). Protected
+// namespaces name namespaces of the cluster k9w runs in only.
+func (p *Policy) HiddenIn(id kube.Identity) func(ns, name string) bool {
 	if !p.hides(id) {
 		return nil
 	}
-	return func(ns string) bool { return p.excluded(id, ns) }
+	return func(ns, name string) bool {
+		return p.excluded(id, ns) || p.ownObject(id, kube.GVR{}, ns, name)
+	}
 }
+
+// ReadOnlyNamespace reports whether ns is k9w's own namespace shared with other
+// software (objects mode) for id: it is shown, but nothing in it may be written.
+func (p *Policy) ReadOnlyNamespace(id kube.Identity, ns string) bool { return p.sharedNS(id, ns) }
 
 // HiddenObject reports whether id must not see obj at all, a cluster-scoped
 // object that belongs to a protected namespace: a PersistentVolume bound to a
@@ -267,7 +432,8 @@ func (p *Policy) HiddenObject(id kube.Identity, gvr kube.GVR, obj kube.Object) b
 	if !p.hides(id) || gvr != kube.PVsGVR || obj == nil {
 		return false
 	}
-	return p.excluded(id, kube.ClaimNamespace(obj))
+	ns := kube.ClaimNamespace(obj)
+	return p.excluded(id, ns) || p.ownObject(id, kube.GVR{}, ns, kube.ClaimName(obj))
 }
 
 // Hidden returns the row filter of a Table watch of gvr for id: it reports
@@ -280,5 +446,5 @@ func (p *Policy) Hidden(id kube.Identity, gvr kube.GVR) func(ns, name string) bo
 	if mirrorsNamespace(gvr) {
 		return func(_, name string) bool { return p.excluded(id, name) }
 	}
-	return func(ns, _ string) bool { return p.excluded(id, ns) }
+	return func(ns, name string) bool { return p.excluded(id, ns) || p.ownObject(id, gvr, ns, name) }
 }

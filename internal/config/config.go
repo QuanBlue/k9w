@@ -127,6 +127,21 @@ type Config struct {
 	// k9w (reads, writes, logs, exec, Helm). In-cluster the default is k9w's
 	// own namespace; in dev and local mode it is empty.
 	ProtectedNamespaces []string
+	// ReleaseObjects is the --protect-release-namespace=objects mode: k9w's
+	// own namespace is shared with other software, so it stays visible and is
+	// read-only for everyone but k9w:super-admin, and only k9w's own objects
+	// (ReleaseName, ReleaseFullname, ReleaseObjectNames) are hidden. False: the
+	// whole namespace is hidden (the default).
+	ReleaseObjects bool
+	// ReleaseNamespace is the namespace k9w runs in, set with ReleaseObjects.
+	ReleaseNamespace string
+	// ReleaseName is the Helm release, ReleaseFullname the chart's fullname
+	// (the prefix of the names of its objects) and ReleaseObjectNames more
+	// exact object names (an existing ServiceAccount or claim); set by the
+	// chart, required with ReleaseObjects.
+	ReleaseName        string
+	ReleaseFullname    string
+	ReleaseObjectNames []string
 	// TOTPIssuer is the issuer in the otpauth label, issuer:username.
 	TOTPIssuer  string
 	SessionIdle time.Duration
@@ -316,6 +331,10 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 		aiConfig    = fs.String("ai-config", env("K9W_AI_CONFIG", ""), "path to the AI assistant configuration; required with --feature-ai in dev mode, optional with accounts (an admin can configure the assistant on the web) (env K9W_AI_CONFIG)")
 		proxies     = fs.String("trusted-proxies", env("K9W_TRUSTED_PROXIES", ""), "comma-separated CIDRs whose X-Forwarded-For is trusted (env K9W_TRUSTED_PROXIES)")
 		protectedNS = fs.String("protected-namespaces", env("K9W_PROTECTED_NAMESPACES", ""), "comma-separated namespaces only k9w administrators may reach through k9w; in a cluster they are added to k9w's own namespace, which is always protected; '-' alone protects nothing (env K9W_PROTECTED_NAMESPACES)")
+		relNS       = fs.String("protect-release-namespace", env("K9W_PROTECT_RELEASE_NAMESPACE", "namespace"), "in a cluster: namespace hides k9w's whole namespace from everyone but k9w administrators (the default); objects, for a namespace shared with other software, shows the namespace read-only and hides only k9w's own objects (needs --release-name and --release-fullname) (env K9W_PROTECT_RELEASE_NAMESPACE)")
+		relName     = fs.String("release-name", env("K9W_RELEASE_NAME", ""), "the Helm release name, for --protect-release-namespace=objects (env K9W_RELEASE_NAME)")
+		relFull     = fs.String("release-fullname", env("K9W_FULLNAME", ""), "the chart's fullname, the prefix of its objects' names, for --protect-release-namespace=objects (env K9W_FULLNAME)")
+		relNames    = fs.String("release-object-names", env("K9W_RELEASE_OBJECT_NAMES", ""), "comma-separated exact names of more objects of k9w in its namespace (an existing ServiceAccount or claim), for --protect-release-namespace=objects (env K9W_RELEASE_OBJECT_NAMES)")
 		allowCIDRs  = fs.String("cluster-allow-cidrs", env("K9W_CLUSTER_ALLOW_CIDRS", ""), "comma-separated CIDRs a remote cluster's API server may be in even where the default refuses them (loopback and k9w's own cluster when k9w runs in a cluster); link-local addresses stay refused (env K9W_CLUSTER_ALLOW_CIDRS)")
 		denyCIDRs   = fs.String("cluster-deny-cidrs", env("K9W_CLUSTER_DENY_CIDRS", ""), "comma-separated CIDRs a remote cluster's API server must not be in, in addition to link-local and unspecified addresses; the word private stands for 10/8, 172.16/12, 192.168/16, 100.64/10 and fc00::/7 (env K9W_CLUSTER_DENY_CIDRS)")
 		aiAllow     = fs.String("ai-allow-cidrs", env("K9W_AI_ALLOW_CIDRS", ""), "comma-separated CIDRs a model provider may be in even where the default refuses them (loopback when k9w runs in a cluster, k9w's own cluster); link-local and cloud metadata addresses stay refused (env K9W_AI_ALLOW_CIDRS)")
@@ -494,7 +513,25 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 	if c.InstallName, err = InstallName(*installName, c.Mode, getenv); err != nil {
 		return nil, fmt.Errorf("--install-name: %w", err)
 	}
-	if c.ProtectedNamespaces, err = ProtectedNamespaces(*protectedNS, c.Mode, getenv); err != nil {
+	if c.ReleaseObjects, err = parseReleaseMode(*relNS); err != nil {
+		return nil, fmt.Errorf("--protect-release-namespace: %w", err)
+	}
+	if c.ReleaseObjects {
+		if c.Mode != ModeInCluster || OwnNamespace(getenv) == "" {
+			return nil, errors.New("--protect-release-namespace=objects: only in a cluster, where k9w's namespace is known")
+		}
+		c.ReleaseNamespace = OwnNamespace(getenv)
+		c.ReleaseName, c.ReleaseFullname = strings.TrimSpace(*relName), strings.TrimSpace(*relFull)
+		if !validDNSLabel(c.ReleaseFullname) || c.ReleaseName == "" || strings.ContainsAny(c.ReleaseName, " /\t\n") {
+			return nil, errors.New("--protect-release-namespace=objects: needs --release-name and --release-fullname (the chart sets them)")
+		}
+		for _, n := range strings.Split(*relNames, ",") {
+			if n = strings.TrimSpace(n); n != "" {
+				c.ReleaseObjectNames = append(c.ReleaseObjectNames, n)
+			}
+		}
+	}
+	if c.ProtectedNamespaces, err = protectedNamespaces(*protectedNS, c.Mode, !c.ReleaseObjects, getenv); err != nil {
 		return nil, fmt.Errorf("--protected-namespaces: %w", err)
 	}
 	if c.ClusterAllowCIDRs, err = ParseNetRanges(*allowCIDRs); err != nil {
@@ -966,13 +1003,31 @@ func InstallName(v string, mode Mode, getenv func(string) string) (string, error
 // kube-system meant to add protection took away the one of k9w's own Secrets).
 // "-" alone is the only way to protect nothing.
 func ProtectedNamespaces(list string, mode Mode, getenv func(string) string) ([]string, error) {
+	return protectedNamespaces(list, mode, true, getenv)
+}
+
+// parseReleaseMode reads --protect-release-namespace: true for objects.
+func parseReleaseMode(v string) (bool, error) {
+	switch strings.TrimSpace(v) {
+	case "", "namespace":
+		return false, nil
+	case "objects":
+		return true, nil
+	}
+	return false, fmt.Errorf("%q: want namespace or objects", v)
+}
+
+// protectedNamespaces is ProtectedNamespaces; own says whether k9w's own
+// namespace is added (not in objects mode, where it is read-only but shown; a
+// namespace the list names itself is hidden whole in either mode).
+func protectedNamespaces(list string, mode Mode, own bool, getenv func(string) string) ([]string, error) {
 	list = strings.TrimSpace(list)
 	if list == "-" {
 		return nil, nil
 	}
 	var out []string
 	seen := map[string]bool{}
-	if mode == ModeInCluster {
+	if mode == ModeInCluster && own {
 		if ns := OwnNamespace(getenv); ns != "" {
 			out = append(out, ns)
 			seen[ns] = true

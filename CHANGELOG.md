@@ -7,6 +7,28 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Added
+
+- Chart: `protect.releaseNamespace` (`auto`, `namespace`, `objects`; env
+  `K9W_PROTECT_RELEASE_NAMESPACE`). When k9w is installed in a namespace shared with other
+  software (`monitoring`), `auto` now picks `objects`: the namespace is listed and readable, and
+  only k9w's own objects (by name: the chart's fullname, `k9w-...`, the Helm release Secrets
+  and the existing ServiceAccount and claims) are hidden from everyone but `k9w:super-admin`.
+  In a namespace made for k9w (named like the release, or `k9w`) nothing changes: the whole
+  namespace stays hidden.
+
+### Security
+
+- In `objects` mode the release namespace is read-only for everyone but `k9w:super-admin`:
+  no create, update, delete, scale, restart, rollback, eviction, shell or port forward there,
+  whatever the roles, because a pod created next to k9w can mount its Secrets or run as its
+  ServiceAccount. The refusal says so (`namespace <ns> is read-only because k9w runs there`).
+
+### Changed
+
+- The describe of a PersistentVolume shows `<hidden>` instead of `<in a protected namespace>`
+  for a claim k9w hides.
+
 ## [0.1.2] - 2026-12-07
 
 ### Added

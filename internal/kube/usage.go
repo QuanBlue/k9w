@@ -114,6 +114,7 @@ type pvObject struct {
 	Spec     struct {
 		ClaimRef *struct {
 			Namespace string `json:"namespace"`
+			Name      string `json:"name"`
 		} `json:"claimRef"`
 	} `json:"spec"`
 }
@@ -122,7 +123,17 @@ func (o *pvObject) reduce(r *Row) {
 	r.Object.Metadata = o.Metadata
 	if o.Spec.ClaimRef != nil {
 		r.ClaimNamespace = o.Spec.ClaimRef.Namespace
+		r.ClaimName = o.Spec.ClaimRef.Name
 	}
+}
+
+// ClaimName is the name of the claim a PersistentVolume object is bound to,
+// "" when none.
+func ClaimName(obj map[string]any) string {
+	spec, _ := obj["spec"].(map[string]any)
+	cr, _ := spec["claimRef"].(map[string]any)
+	n, _ := cr["name"].(string)
+	return n
 }
 
 // ClaimNamespace is the namespace of the claim a PersistentVolume object is
@@ -425,10 +436,11 @@ func (c *Client) NodePods(ctx context.Context) (map[string]int, error) {
 	return c.NodePodsExcept(ctx, nil)
 }
 
-// NodePodsExcept is NodePods without the pods of the namespaces hide reports
-// (protected namespaces, for a user who must not learn what runs there). With
-// hide set the rows carry their metadata so that the namespace is known.
-func (c *Client) NodePodsExcept(ctx context.Context, hide func(ns string) bool) (map[string]int, error) {
+// NodePodsExcept is NodePods without the pods hide reports (by namespace and
+// name: protected namespaces and k9w's own pods, for a user who must not learn
+// what runs there). With hide set the rows carry their metadata so that the
+// namespace and name are known.
+func (c *Client) NodePodsExcept(ctx context.Context, hide func(ns, name string) bool) (map[string]int, error) {
 	out := map[string]int{}
 	cont := ""
 	for {
@@ -442,6 +454,7 @@ func (c *Client) NodePodsExcept(ctx context.Context, hide func(ns string) bool) 
 				Object struct {
 					Metadata struct {
 						Namespace string `json:"namespace"`
+						Name      string `json:"name"`
 					} `json:"metadata"`
 				} `json:"object"`
 			} `json:"rows"`
@@ -466,7 +479,7 @@ func (c *Client) NodePodsExcept(ctx context.Context, hide func(ns string) bool) 
 			return nil, errNoTable
 		}
 		for _, r := range t.Rows {
-			if hide != nil && hide(r.Object.Metadata.Namespace) {
+			if hide != nil && hide(r.Object.Metadata.Namespace, r.Object.Metadata.Name) {
 				continue
 			}
 			var node string

@@ -3,6 +3,7 @@
 // scroll (h/l) with edge markers. No editor is loaded.
 // Decode (k9s "x") shows a Secret's values; they live only in this view.
 
+import { trackViewLoading } from "../viewLoad";
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack, type JSX } from "solid-js";
 import { errorText, getDescribe, getHelmManifest, getHelmNotes, getHelmValues, getObjectYaml, objectPath, revealSecretJson } from "../api";
 import { withStepUp } from "../auth/stepup";
@@ -36,6 +37,7 @@ export function TextView(props: { route: Route; res: ResourceInfo; kind: TextKin
   const [masked, setMasked] = createSignal(false);
   const [loading, setLoading] = createSignal(true);
   const [err, setErr] = createSignal<string | null>(null);
+  trackViewLoading(() => loading() && !err());
   const [query, setQuery] = createSignal("");
   const [cur, setCur] = createSignal(-1);
   const [vp, setVp] = createSignal({ top: 0, height: 0 }, { equals: (a, b) => a.top === b.top && a.height === b.height });
@@ -423,9 +425,6 @@ export function TextView(props: { route: Route; res: ResourceInfo; kind: TextKin
       </Show>
       <Show when={hvalues && !ask() && !err() && !loading()}>
         <Banner level="warn">{hvalues ? "Values in clear. They are not stored; leaving this view drops them." : "Secret values in clear. They are not stored; leaving this view drops them."}</Banner>
-      </Show>
-      <Show when={loading()}>
-        <Banner level="info">Loading…</Banner>
       </Show>
       <div class="scroll-wrap">
         <Show when={err()}>

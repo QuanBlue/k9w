@@ -14,6 +14,7 @@
 package overview
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -256,8 +257,10 @@ type Reader interface {
 type Options struct {
 	// Namespaces: nil reads the whole cluster; else only these namespaces, one by one.
 	Namespaces []string
-	// Hide reports namespaces the user must not learn about (protected namespaces); nil hides none.
-	Hide func(ns string) bool
+	// Hide reports objects (namespace and name) the user must not learn about
+	// (protected namespaces, k9w's own objects); nil hides none. A name "" asks
+	// about the namespace only.
+	Hide func(ns, name string) bool
 	// Timeout is the time box of each read (default 5 s).
 	Timeout time.Duration
 	Now     func() time.Time
@@ -319,12 +322,12 @@ func Compute(ctx context.Context, r Reader, o Options) *Report {
 	}
 	now := o.Now()
 	rep := &Report{At: now.UTC(), Limited: o.Namespaces != nil, Notes: []string{}}
-	hide := func(ns string) bool { return ns != "" && o.Hide != nil && o.Hide(ns) }
+	hide := func(ns, name string) bool { return ns != "" && o.Hide != nil && o.Hide(ns, name) }
 	scopes := []string{""}
 	if o.Namespaces != nil {
 		scopes = nil
 		for _, ns := range o.Namespaces {
-			if !hide(ns) {
+			if !hide(ns, "") {
 				scopes = append(scopes, ns)
 			}
 		}
@@ -347,11 +350,11 @@ func Compute(ctx context.Context, r Reader, o Options) *Report {
 			fn(cctx)
 		}()
 	}
-	keep := func(ns string) bool { return !hide(ns) }
+	keep := func(ns, name string) bool { return !hide(ns, name) }
 	for _, ns := range scopes {
 		do(func(ctx context.Context) {
 			listKind(ctx, r, c, "pods", podsGVR, ns, kube.Selectors{}, PodPage, PodPages, &c.pods, func(raw json.RawMessage, p *podJSON) bool {
-				return json.Unmarshal(raw, p) == nil && keep(p.Metadata.Namespace)
+				return json.Unmarshal(raw, p) == nil && keep(p.Metadata.Namespace, p.Metadata.Name)
 			})
 		})
 		for _, w := range []struct {
@@ -360,7 +363,7 @@ func Compute(ctx context.Context, r Reader, o Options) *Report {
 		}{{"Deployment", deployGVR}, {"StatefulSet", stsGVR}, {"DaemonSet", dsGVR}} {
 			do(func(ctx context.Context) {
 				listKind(ctx, r, c, strings.ToLower(w.kind)+"s", w.gvr, ns, kube.Selectors{}, WorkloadPage, WorkloadPages, &c.workloads, func(raw json.RawMessage, x *workloadJSON) bool {
-					if json.Unmarshal(raw, x) != nil || !keep(x.Metadata.Namespace) {
+					if json.Unmarshal(raw, x) != nil || !keep(x.Metadata.Namespace, x.Metadata.Name) {
 						return false
 					}
 					x.Kind = w.kind
@@ -370,17 +373,17 @@ func Compute(ctx context.Context, r Reader, o Options) *Report {
 		}
 		do(func(ctx context.Context) {
 			listKind(ctx, r, c, "persistent volume claims", pvcsGVR, ns, kube.Selectors{}, WorkloadPage, WorkloadPages, &c.pvcs, func(raw json.RawMessage, x *pvcJSON) bool {
-				return json.Unmarshal(raw, x) == nil && keep(x.Metadata.Namespace)
+				return json.Unmarshal(raw, x) == nil && keep(x.Metadata.Namespace, x.Metadata.Name)
 			})
 		})
 		do(func(ctx context.Context) {
 			listKind(ctx, r, c, "jobs", jobsGVR, ns, kube.Selectors{}, WorkloadPage, WorkloadPages, &c.jobs, func(raw json.RawMessage, x *jobJSON) bool {
-				return json.Unmarshal(raw, x) == nil && keep(x.Metadata.Namespace)
+				return json.Unmarshal(raw, x) == nil && keep(x.Metadata.Namespace, x.Metadata.Name)
 			})
 		})
 		do(func(ctx context.Context) {
 			listKind(ctx, r, c, "events", eventsGVR, ns, warningOnly, EventPage, EventPages, &c.events, func(raw json.RawMessage, e *eventJSON) bool {
-				return json.Unmarshal(raw, e) == nil && keep(e.Metadata.Namespace) && keep(e.InvolvedObject.Namespace)
+				return json.Unmarshal(raw, e) == nil && keep(e.Metadata.Namespace, e.Metadata.Name) && keep(cmp.Or(e.InvolvedObject.Namespace, e.Metadata.Namespace), e.InvolvedObject.Name)
 			})
 		})
 		do(func(ctx context.Context) {
@@ -444,7 +447,7 @@ func Compute(ctx context.Context, r Reader, o Options) *Report {
 						Name string `json:"name"`
 					} `json:"metadata"`
 				}
-				if json.Unmarshal(raw, &n) == nil && n.Metadata.Name != "" && keep(n.Metadata.Name) {
+				if json.Unmarshal(raw, &n) == nil && n.Metadata.Name != "" && keep(n.Metadata.Name, "") {
 					names = append(names, n.Metadata.Name)
 				}
 			})

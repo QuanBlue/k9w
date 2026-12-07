@@ -231,7 +231,7 @@
 }
 .aia-name {
   font-weight: bold;
-  color: var(--std);
+  color: var(--text);
   min-width: 14ch;
   padding-top: calc(var(--row-h) + 8px);
 }
@@ -410,7 +410,7 @@
 }
 .aia-guard-name {
   font-weight: bold;
-  color: var(--std);
+  color: var(--text);
 }
 .aia-guard-text {
   color: var(--dim);

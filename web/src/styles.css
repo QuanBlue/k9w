@@ -102,7 +102,9 @@
 
 /* K9w Mono: Cascadia Mono 2407.24 (the Windows Terminal font, SIL OFL 1.1, see
    fonts/OFL.txt), hinted TTF subset to Latin, punctuation, arrows, box drawing and
-   blocks, renamed as the OFL asks of modified fonts. One look on every OS; about 23 KB
+   blocks (and the ten braille spinner dots), renamed as the OFL asks of modified fonts. The
+   normal face is Cascadia Mono SemiLight (350) and is declared as 400, so ordinary text is
+   lighter than the Bold (700) used for emphasis. One look on every OS; about 23 KB
    per weight, fetched by the stylesheet (not the JS) and cached. */
 @font-face {
   font-family: "K9w Mono";
@@ -157,7 +159,9 @@ body {
   background: var(--bg);
   color: var(--text);
   font-family: "K9w Mono", "Cascadia Mono", Consolas, ui-monospace, "SF Mono", Menlo, "DejaVu Sans Mono", monospace;
-  font-size: 13px;
+  /* 12.5px: Cascadia is wide and Windows Chrome draws text heavier than Windows Terminal; with the SemiLight
+     body face this sits close to k9s. Row height stays 18px (ROW_H in table/model.ts). */
+  font-size: 12.5px;
   line-height: var(--row-h);
   /* A character grid: no ligatures, no kerning, no synthetic weights. */
   font-variant-ligatures: none;
@@ -719,7 +723,6 @@ body.splitting .admin-main {
   text-decoration: underline;
 }
 .diag-text {
-  font-weight: bold;
 }
 .diag-dim {
   color: var(--dim);
@@ -768,7 +771,7 @@ body.splitting .admin-main {
   overflow-y: auto;
 }
 .dg-tr {
-  --rc: var(--std);
+  --rc: var(--text);
   display: grid;
   grid-template-columns: var(--cols);
   height: var(--row-h);
@@ -1123,7 +1126,8 @@ body.splitting .admin-main {
 }
 /* --rc is the row colour; k9s draws the cursor bar in it (black bold text). */
 .tr {
-  --rc: var(--std);
+  --rc: var(--text);
+  --cur: var(--cursor-bg); /* the cursor bar of a plain row; status rows below bar in their own colour */
   display: grid;
   grid-template-columns: var(--cols);
   height: var(--row-h);
@@ -1159,29 +1163,35 @@ body.splitting .admin-main {
   color: var(--error);
 }
 .tr.st-ok {
-  --rc: var(--std);
+  --rc: var(--text);
 }
 .tr.st-warn {
   --rc: var(--pending);
+  --cur: var(--rc);
 }
 .tr.st-err {
   --rc: var(--error);
+  --cur: var(--rc);
 }
 .tr.st-done {
   --rc: var(--completed);
+  --cur: var(--rc);
 }
 .tr.st-term {
   --rc: var(--kill);
+  --cur: var(--rc);
 }
 .tr.hl-add {
   --rc: var(--add);
+  --cur: var(--rc);
 }
 .tr.hl-mod {
   --rc: var(--mod);
+  --cur: var(--rc);
 }
 /* k9s draws the cursor bar in the row colour with plain (not bold) dark text. */
 .tr.sel {
-  background: var(--rc);
+  background: var(--cur);
   color: var(--cursor-fg);
 }
 /* A row marked for a bulk action (space), as k9s does: its text in the mark colour on a faint tint,
@@ -1314,7 +1324,7 @@ body.splitting .admin-main {
   display: block;
   height: var(--row-h);
   white-space: pre;
-  color: var(--yaml-val);
+  color: var(--text);
 }
 .text-view.wrap .text-body {
   width: auto;
@@ -1330,11 +1340,11 @@ body.splitting .admin-main {
 .y-punct {
   color: var(--text);
 }
-/* k9s colours every YAML value alike (papayawhip). */
+/* Values stay neutral (white like k9s lists); only keys, comments and status carry colour. */
 .y-str,
 .y-num,
 .y-bool {
-  color: var(--yaml-val);
+  color: var(--text);
 }
 .y-com {
   color: var(--completed);
@@ -1461,6 +1471,19 @@ body.splitting .admin-main {
 .term-host.ended {
   opacity: 0.55;
 }
+/* The k9s shell bar: "<<K9w-Shell>> Pod: ns/name | Container: c", in the cursor colours. */
+.shell-banner {
+  flex: none;
+  align-self: flex-start;
+  max-width: 100%;
+  margin: 2px 2px 0;
+  padding: 0 1ch;
+  background: var(--cursor-bg);
+  color: var(--cursor-fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 /* xterm keeps its own CSS (lazy chunk); the fit addon subtracts this padding. */
 .term-host .xterm {
   height: 100%;
@@ -1485,7 +1508,7 @@ body.splitting .admin-main {
 }
 .picker-item {
   padding: 0 8px;
-  color: var(--std);
+  color: var(--text);
   cursor: default;
 }
 .picker-item.sel {
@@ -1837,7 +1860,7 @@ body.splitting .admin-main {
 }
 .guide-summary {
   margin: 0 0 12px;
-  color: var(--std);
+  color: var(--text);
   max-width: 90ch;
 }
 .guide-h4 {
@@ -1909,7 +1932,6 @@ body.splitting .admin-main {
 }
 .gk-cmd {
   color: var(--menu-num);
-  font-weight: bold;
 }
 .gk-val {
   color: var(--yaml-val);
@@ -2123,6 +2145,7 @@ button.link:hover {
   cursor: default;
 }
 .status-line {
+  position: relative;
   flex: 1 1 0;
   min-width: 0;
   display: flex;
@@ -2138,6 +2161,32 @@ button.link:hover {
   text-overflow: ellipsis;
 }
 /* The text plus the bar under it that runs out when the message goes. */
+.flash {
+  cursor: pointer;
+}
+/* A message opened in full: over the status line, wrapped, until Esc or a click. */
+.flash-full {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 4px);
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 40vh;
+  overflow: auto;
+  padding: 4px 1ch;
+  background: var(--bg);
+  border: 1px solid currentColor;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.flash-full-hint {
+  color: var(--dim);
+  align-self: flex-end;
+}
 .flash-body {
   position: relative;
   display: inline-block;
@@ -2234,7 +2283,6 @@ button.link:hover {
 }
 .intro-cmd {
   color: var(--text);
-  font-weight: bold;
   margin-bottom: 2px;
 }
 .intro-cmd .ps {
@@ -2354,7 +2402,7 @@ button.link:hover {
   margin: 0;
   color: var(--prompt);
 }
-.auth-form.auth-prompt > :not(label):not(input) {
+.auth-form.auth-prompt > :not(label):not(input):not(.pw-field) {
   grid-column: 1 / -1;
 }
 .auth-form.auth-prompt input:not([type="checkbox"]) {
@@ -2400,6 +2448,34 @@ button.link:hover {
 }
 .auth-form input:disabled {
   opacity: 0.5;
+}
+/* A password field with its eye button (PasswordInput) inside the box, on the right. */
+.pw-field {
+  position: relative;
+  display: flex;
+  min-width: 0;
+}
+.pw-field > input {
+  flex: 1;
+  min-width: 0;
+  padding-right: 2.6em !important;
+}
+.pw-eye {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 2px;
+  display: flex;
+  align-items: center;
+  padding: 0 6px;
+  background: none;
+  border: none;
+  color: var(--dim);
+  cursor: pointer;
+}
+.pw-eye:hover,
+.pw-eye[aria-pressed="true"] {
+  color: var(--title);
 }
 .auth-form .link {
   align-self: center;
@@ -2454,7 +2530,6 @@ button.link:hover {
   border: 1px solid var(--input-border);
   color: var(--text);
   font-size: 1.6em;
-  font-weight: bold;
 }
 .code-dot {
   color: var(--dim);
@@ -2723,7 +2798,6 @@ button.link:hover {
 .acct-group {
   flex: none;
   color: var(--title);
-  font-weight: bold;
   min-width: 11ch;
 }
 .acct-note {
@@ -2767,7 +2841,6 @@ button.link:hover {
 }
 /* The groups tree (Admin > Users): group rows bold, users indented under them. */
 .td.grp {
-  font-weight: bold;
 }
 .td.grp-dim {
   color: var(--dim);
@@ -2839,7 +2912,7 @@ button.link:hover {
   padding: 0 1ch;
   height: var(--row-h);
   cursor: pointer;
-  color: var(--std);
+  color: var(--text);
 }
 .side-item:hover {
   background: color-mix(in srgb, var(--menu-key) 18%, transparent);
@@ -3043,8 +3116,7 @@ button.link:hover {
   gap: 0 1.2ch;
 }
 .set-key {
-  color: var(--std);
-  font-weight: bold;
+  color: var(--text);
 }
 .set-tag,
 .set-edited {
@@ -3241,7 +3313,7 @@ button.link:hover {
   color: var(--pending);
 }
 .set-was {
-  color: var(--std);
+  color: var(--text);
 }
 .set-problem {
   color: var(--error);
@@ -3507,7 +3579,6 @@ button.link:hover {
   /* The whole id, wrapped: two long ids with a common start must not look alike. */
   white-space: normal;
   overflow-wrap: anywhere;
-  font-weight: bold;
 }
 .cp-server {
   color: var(--dim);
@@ -4045,7 +4116,6 @@ button.link:hover {
 }
 /* The role name of Access roles: bold, in the text colour. */
 .role-table tbody th {
-  font-weight: bold;
   min-width: 12ch;
 }
 .role-compare thead th:not(:first-child),
@@ -4303,4 +4373,101 @@ button.link:hover {
 }
 .adm-toolbar .role-hint {
   margin-left: auto;
+}
+/* A UI separator in the logs ("m" mark, "stream ended"...): a rule across the frame, label in the middle. */
+.ll-rule {
+  display: flex;
+  align-items: center;
+  gap: 1ch;
+  position: sticky;
+  left: 0;
+  width: 100%;
+}
+.ll-rule::before,
+.ll-rule::after {
+  content: "";
+  flex: 1 1 0;
+  border-top: 1px solid currentColor;
+  opacity: 0.6;
+}
+.ll-rule > span {
+  flex: none;
+  max-width: 90%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The text a "/" filter matched, in the visible table cells and log lines (TextView marks its search
+   with .m-hit/.m-cur, the same colours). On the cursor bar the stronger match colours keep it readable. */
+mark.fh {
+  background: var(--hit-bg);
+  color: var(--hit-fg);
+  font-weight: bold;
+  border-radius: 0;
+}
+/* The filter's matches in the tables (table/paintHits.ts), the same colours as the marks. */
+::highlight(filter-hit) {
+  background-color: var(--hit-bg);
+  color: var(--hit-fg);
+}
+.tr.sel .td::highlight(filter-hit) {
+  background-color: var(--match-bg);
+  color: var(--match-fg);
+}
+.tr.sel mark.fh,
+.ov-tr.sel mark.fh {
+  background: var(--match-bg);
+  color: var(--match-fg);
+}
+
+/* ---- A view that is loading: the previous screen stays, a spinner sits at the bottom ---- */
+.view-slot {
+  position: relative;
+}
+/* A still picture of the screen being replaced, over the new view until its data arrives. After a
+   moment it dims a little, so the wait reads as a wait. */
+.view-retained {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-gap);
+  background: var(--bg);
+  pointer-events: none;
+  user-select: none;
+  animation: view-dim 0.2s ease 0.3s forwards;
+}
+.view-retained > * {
+  flex: 1;
+  min-height: 0;
+}
+@keyframes view-dim {
+  to {
+    opacity: 0.6;
+  }
+}
+.view-spin {
+  position: absolute;
+  left: calc(var(--sp-inset) + 1ch);
+  bottom: 0;
+  z-index: 6;
+  padding: 0 1ch;
+  background: var(--bg);
+  color: var(--title);
+  line-height: var(--row-h);
+  pointer-events: none;
+  opacity: 0;
+  animation: view-spin-in 0.1s ease 0.3s forwards;
+}
+@keyframes view-spin-in {
+  to {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .view-retained {
+    animation: none;
+    opacity: 0.6;
+  }
 }

@@ -1,6 +1,7 @@
 package diag
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -14,6 +15,7 @@ var sel0 = kube.Selectors{}
 
 type eventJSON struct {
 	Metadata struct {
+		Name              string    `json:"name"`
 		Namespace         string    `json:"namespace"`
 		CreationTimestamp time.Time `json:"creationTimestamp"`
 	} `json:"metadata"`
@@ -127,7 +129,7 @@ func checkEvents(ctx context.Context, r Reader, o Options, now time.Time) (Secti
 		if json.Unmarshal(raw, &e) != nil {
 			return
 		}
-		if o.Hide != nil && (o.Hide(e.Metadata.Namespace) || o.Hide(e.InvolvedObject.Namespace)) {
+		if o.Hide != nil && (o.Hide(e.Metadata.Namespace, e.Metadata.Name) || o.Hide(cmp.Or(e.InvolvedObject.Namespace, e.Metadata.Namespace), e.InvolvedObject.Name)) {
 			return
 		}
 		evs = append(evs, e)

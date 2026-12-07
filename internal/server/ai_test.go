@@ -669,3 +669,48 @@ func TestProposalApplyConflictThenForce(t *testing.T) {
 		t.Fatalf("finish after another 409: %q", fp2.finished)
 	}
 }
+
+func TestAIRenameConversation(t *testing.T) {
+	svc := newTestService(t, testAIConfig(t, ""), &audit.Recorder{})
+	e := newAIEnv(t, svc, &writeAuth{stepUp: true}, nil)
+	conv := startConversation(t, svc, alice)
+	other := startConversation(t, svc, kube.Identity{Username: "bob", Groups: []string{"k9w:editor"}})
+	body := `{"title":"  Renamed  "}`
+
+	if w := e.do("PATCH", "/api/ai/conversations/"+conv, body, false); w.Code != 403 || errorCode(t, w) != "csrf_failed" {
+		t.Fatalf("without token: %d %s", w.Code, w.Body)
+	}
+	w := e.do("PATCH", "/api/ai/conversations/"+conv, body, true)
+	var sum ai.Summary
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &sum) != nil || sum.ID != conv || sum.Title != "Renamed" {
+		t.Fatalf("rename: %d %s", w.Code, w.Body)
+	}
+	w = e.do("GET", "/api/ai/conversations", "", false)
+	var list struct{ Conversations []ai.Summary }
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &list) != nil || len(list.Conversations) != 1 || list.Conversations[0].Title != "Renamed" {
+		t.Fatalf("list: %d %s", w.Code, w.Body)
+	}
+	// Another user's id and unknown ids are 404 and change nothing.
+	for _, id := range []string{other, "zz", "0123456789abcdef0123456789abcdef"} {
+		if w = e.do("PATCH", "/api/ai/conversations/"+id, body, true); w.Code != 404 || errorCode(t, w) != "not_found" {
+			t.Fatalf("PATCH %s: %d %s", id, w.Code, w.Body)
+		}
+	}
+	// Bad bodies and titles.
+	for _, b := range []string{``, `{}`, `{"title":""}`, `{"title":"  "}`, `{"title":"a\u0000b"}`, `{"title":"` + strings.Repeat("x", 81) + `"}`,
+		`{"title":"ok","x":1}`, `{"title":"ok"}{}`, `[]`} {
+		if w = e.do("PATCH", "/api/ai/conversations/"+conv, b, true); w.Code != 400 {
+			t.Fatalf("PATCH %q: %d %s", b, w.Code, w.Body)
+		}
+	}
+	if w = e.do("GET", "/api/ai/conversations", "", false); !strings.Contains(w.Body.String(), `"Renamed"`) {
+		t.Fatalf("title changed by a bad request: %s", w.Body)
+	}
+	// Delete then rename: gone.
+	if w = e.do("DELETE", "/api/ai/conversations/"+conv, "", true); w.Code != 204 {
+		t.Fatal(w.Code)
+	}
+	if w = e.do("PATCH", "/api/ai/conversations/"+conv, body, true); w.Code != 404 {
+		t.Fatalf("rename after delete: %d", w.Code)
+	}
+}

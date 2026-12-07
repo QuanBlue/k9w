@@ -553,6 +553,7 @@ func metricsNote(err error) string {
 
 type eventJSON struct {
 	Metadata struct {
+		Name              string    `json:"name"`
 		Namespace         string    `json:"namespace"`
 		CreationTimestamp time.Time `json:"creationTimestamp"`
 	} `json:"metadata"`

@@ -10,9 +10,9 @@ import { Banner, Frame } from "../components/Frame";
 import { streamErrorText } from "../ws/errors";
 import { Picker, type PickItem } from "../components/Picker";
 import { containerRefs, type PodLike } from "../containers";
-import { filterError } from "../filter";
+import { filterError, highlightSpans, parseFilter, spanRuns } from "../filter";
 import type { Binding } from "../keys";
-import { headRoom, linesText, markLine, PRESETS, rangeOf, saveName } from "../logs/actions";
+import { headRoom, linesText, markLine, PRESETS, ruleLabel, rangeOf, saveName } from "../logs/actions";
 import { LogBuffer, type LogLine } from "../logs/buffer";
 import type { FeedSink, LogFeed } from "../logs/feed";
 import { ALL_CONTAINERS, formatRoute, type Route } from "../router";
@@ -59,6 +59,15 @@ export function LogsView(props: { route: Route; source?: LogFeed }): JSX.Element
   const [full, setFull] = createSignal(false);
   const [cut, setCut] = createSignal(false);
   const [filter, setFilterSig] = createSignal("");
+  /** The filter whose matches are marked in the lines in view (none for an inverted filter). */
+  const markFilter = createMemo(() => parseFilter(filter()));
+  const lineText = (text: string | undefined) => {
+    if (!text) return text;
+    const f = markFilter();
+    if (!f) return text;
+    const spans = highlightSpans(text, f);
+    return spans.length === 0 ? text : spanRuns(text, spans).map((r) => (r.hit ? <mark class="fh">{r.text}</mark> : r.text));
+  };
   const [cpl, setCpl] = createSignal(200);
   const [hs, setHs] = createSignal({ left: 0, width: 0 }, { equals: (a, b) => a.left === b.left && a.width === b.width });
   const [cw, setCw] = createSignal(7.8);
@@ -553,7 +562,18 @@ export function LogsView(props: { route: Route; source?: LogFeed }): JSX.Element
               <For each={win().seqs}>
                 {(seq) => {
                   const l = () => win().info.get(seq);
+                  // A UI separator is a full-width rule with its label centred; without wrap it sticks to the
+                  // left edge at the frame's width, so the rule spans the visible frame at any horizontal scroll.
+                  const rule = () => (l()?.info ? ruleLabel(l()!.text) : undefined);
                   return (
+                    <Show
+                      when={rule() === undefined}
+                      fallback={
+                        <div class="ll ll-info ll-rule" style={{ height: `${LH}px`, width: wrap() || !hs().width ? undefined : `${hs().width}px` }} title={l()!.text}>
+                          <span>{rule()}</span>
+                        </div>
+                      }
+                    >
                     <div class="ll" classList={{ "ll-info": !!l()?.info }} style={{ height: `${(l()?.rows ?? 1) * LH}px` }}>
                       <Show when={prefix() && l()?.tag}>
                         <span class={`ll-tag ll-tag-${l()!.tag!.colour}`}>{l()!.tag!.text} </span>
@@ -561,8 +581,9 @@ export function LogsView(props: { route: Route; source?: LogFeed }): JSX.Element
                       <Show when={showTs() && l()?.ts}>
                         <span class="ll-ts">{l()!.ts} </span>
                       </Show>
-                      {l()?.text}
+                      {lineText(l()?.text)}
                     </div>
+                    </Show>
                   );
                 }}
               </For>

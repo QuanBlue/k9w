@@ -561,15 +561,15 @@ func TestNodePodCountsFilteredForHiddenNamespaces(t *testing.T) {
 type filteringSource struct {
 	*metricsSource
 	hidden int
-	last   func(string) bool
+	last   func(ns, name string) bool
 }
 
-func (f *filteringSource) NodePodsExcept(_ context.Context, hide func(string) bool) (map[string]int, error) {
+func (f *filteringSource) NodePodsExcept(_ context.Context, hide func(ns, name string) bool) (map[string]int, error) {
 	f.mm.Lock()
 	f.last = hide
 	f.mm.Unlock()
 	n := 12
-	if hide("k9w") {
+	if hide("k9w", "") {
 		n -= f.hidden
 	}
 	return map[string]int{"node-1": n}, nil
@@ -578,5 +578,5 @@ func (f *filteringSource) NodePodsExcept(_ context.Context, hide func(string) bo
 func (f *filteringSource) sawHide(ns string) bool {
 	f.mm.Lock()
 	defer f.mm.Unlock()
-	return f.last != nil && f.last(ns)
+	return f.last != nil && f.last(ns, "")
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { isAdmin, isClusterAdmin, isSuperAdmin, type AdminGroup, type AdminUser, type Me } from "../api";
 import { parseCommand } from "../command";
-import { usernameProblem } from "../components/AccountDialogs";
+import { oneRole, usernameProblem } from "../components/AccountDialogs";
 import { keyMatches, keyText, menuOrder, rowLabel, stepCursor } from "../components/EditModal";
 import { CLUSTER_COLS } from "../clusters";
 import { CLUSTER_COLUMNS, CLUSTER_PAGES, columnMatches, pageOfColumn, USER_COLUMNS, type GColumn } from "../glossary";
@@ -272,5 +272,14 @@ describe("chartGroups (k9w in a cluster: the tree from the chart's groups)", () 
     expect(groupStatus(gs[0]!)).toBe("Chart");
     const t = buildTree(users, gs, new Set());
     expect(t.filter((r) => r.kind === "user").map((r) => `${r.group.name}/${(r as any).user.username}`)).toEqual(["k9w:viewer/quanvnh", "k9w:editor/quanvnh", "k9w:super-admin/admin"]);
+  });
+});
+
+describe("oneRole", () => {
+  it("keeps only the highest built-in group, and every custom group", () => {
+    expect(oneRole(["k9w:viewer", "k9w:editor"])).toEqual(["k9w:editor"]);
+    expect(oneRole(["k9w:viewer", "k9w:super-admin", "team-a"])).toEqual(["k9w:super-admin", "team-a"]);
+    expect(oneRole(["team-a"])).toEqual(["team-a"]);
+    expect(oneRole([])).toEqual([]);
   });
 });

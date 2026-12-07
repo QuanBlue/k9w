@@ -544,7 +544,7 @@ func (d *describer) node() {
 	name := d.name()
 	var pods []Object
 	podsErr := d.opts.src.list(gvrPods, "", Selectors{Field: "spec.nodeName=" + escapeField(name) + ",status.phase!=Succeeded,status.phase!=Failed"}, func(p Object) {
-		if d.opts.hidden(str(p, "metadata", "namespace")) {
+		if d.opts.hidden(str(p, "metadata", "namespace"), str(p, "metadata", "name")) {
 			return // a pod of a protected namespace is not listed, nor counted in the totals
 		}
 		pods = append(pods, p)
@@ -1040,8 +1040,8 @@ func (d *describer) persistentVolume() {
 	} else {
 		d.w(level0, "Status:\t%v\n", str(d.obj, "status", "phase"))
 	}
-	if cr := mapAt(spec, "claimRef"); cr != nil && d.opts.hidden(str(cr, "namespace")) {
-		d.w(level0, "Claim:\t%s\n", "<in a protected namespace>")
+	if cr := mapAt(spec, "claimRef"); cr != nil && d.opts.hidden(str(cr, "namespace"), str(cr, "name")) {
+		d.w(level0, "Claim:\t%s\n", "<hidden>")
 	} else if cr != nil {
 		d.w(level0, "Claim:\t%s\n", str(cr, "namespace")+"/"+str(cr, "name"))
 	} else {

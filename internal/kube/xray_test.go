@@ -137,7 +137,7 @@ func TestXRayLeavesOutHiddenNamespaces(t *testing.T) {
 			t.Errorf("unexpected %s", r.URL.Path)
 		}
 	}))
-	tree, err := c.XRay(context.Background(), servicesGVR, "", "", func(ns string) bool { return ns == "k9w" })
+	tree, err := c.XRay(context.Background(), servicesGVR, "", "", func(ns, _ string) bool { return ns == "k9w" })
 	if err != nil {
 		t.Fatal(err)
 	}

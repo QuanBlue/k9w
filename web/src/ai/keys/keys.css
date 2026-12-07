@@ -13,7 +13,7 @@
 }
 .aikeys-name {
   font-weight: bold;
-  color: var(--std);
+  color: var(--text);
 }
 .aikeys-id {
   color: var(--dim);

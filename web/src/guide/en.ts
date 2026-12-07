@@ -824,7 +824,7 @@ export const en: Section[] = [
             keys: [
               ["/help", "List the commands"],
               ["/new", "New conversation"],
-              ["/history", "Reopen (`Enter`) or delete (`d`) one"],
+              ["/history", "Reopen (`Enter`), rename (`r`) or delete (`d`, asks first) one"],
               ["/stop", "Stop the answer"],
               ["/compact", "Summarise older turns now"],
               ["/model [name]", "Choose the model"],
@@ -844,7 +844,7 @@ export const en: Section[] = [
               "Click a read line to see tool, target, result and time; the data itself is not shown.",
               "`context 9%` is how full the model's window is; `used` counts billed tokens. Near 75% older turns are summarised.",
               "Conversations are stored encrypted, only you read them: 10 are kept, 7 days without use. Sign out everywhere deletes them.",
-              "In full screen the history is on the left (`Tab`, `j` `k`, `Enter`, `/`).",
+              "In full screen the history is on the left (`Tab`, `j` `k`, `Enter`, `/`, `r` rename, `d` delete); the ✎ and ✕ buttons of a row do the same. Rename: `Enter` saves, `Esc` cancels (1 to 80 characters).",
             ],
           },
           { h: "How to use your own key" },

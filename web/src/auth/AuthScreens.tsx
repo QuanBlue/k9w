@@ -12,6 +12,7 @@ import { Logo } from "../components/Logo";
 import { finishStepUp } from "./stepup";
 import { CODE_LENGTH, CodeInput } from "./CodeInput";
 import { MIN_PASSWORD } from "./password";
+import { PasswordInput } from "../components/PasswordInput";
 
 type Dispatch = (e: AuthEvent) => void;
 
@@ -249,7 +250,7 @@ export function LoginScreen(props: { dispatch: Dispatch; notice?: string }): JSX
         <label for="login-user">login:</label>
         <input ref={user} id="login-user" name="username" autocomplete="username" autocapitalize="off" spellcheck={false} required />
         <label for="login-pass">password:</label>
-        <input ref={pass} id="login-pass" name="password" type="password" autocomplete="current-password" required />
+        <PasswordInput ref={pass} id="login-pass" name="password" autocomplete="current-password" required />
         <ErrLine text={err()} limit={rl.text()} />
         <button type="submit" class="btn btn-primary" disabled={busy() || rl.wait() > 0}>
           {busy() ? "Signing in…" : "<Sign in>"}
@@ -487,11 +488,11 @@ export function ChangePasswordScreen(props: { dispatch: Dispatch; user?: string 
       </p>
       <form class="auth-form auth-prompt" onSubmit={submit} autocomplete="off">
         <label for="newpw-cur">temporary:</label>
-        <input ref={cur} id="newpw-cur" name="temporary" type="password" autocomplete="off" required />
+        <PasswordInput ref={cur} id="newpw-cur" name="temporary" autocomplete="off" required />
         <label for="newpw-new">new:</label>
-        <input ref={next} id="newpw-new" name="new-password" type="password" autocomplete="new-password" required />
+        <PasswordInput ref={next} id="newpw-new" name="new-password" autocomplete="new-password" required />
         <label for="newpw-again">again:</label>
-        <input ref={again} id="newpw-again" name="new-password-again" type="password" autocomplete="new-password" required />
+        <PasswordInput ref={again} id="newpw-again" name="new-password-again" autocomplete="new-password" required />
         <ErrLine text={err()} limit={rl.text()} />
         <button type="submit" class="btn btn-primary" disabled={busy() || rl.wait() > 0}>
           {busy() ? "Saving…" : "<Save password>"}
@@ -684,7 +685,7 @@ export function EnrollScreen(props: { dispatch: Dispatch; user?: string; methods
           />
           <Show when={needsPassword()}>
             <label for="enroll-pass">Your password</label>
-            <input ref={pass} id="enroll-pass" name="password" type="password" autocomplete="current-password" required />
+            <PasswordInput ref={pass} id="enroll-pass" name="password" autocomplete="current-password" required />
           </Show>
           <ErrLine text={err()} limit={rl.text()} />
           <button type="submit" class="btn" disabled={busy() || !secret() || rl.wait() > 0 || code().length !== CODE_LENGTH}>

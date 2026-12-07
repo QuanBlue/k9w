@@ -66,7 +66,7 @@
 /* The history of the full-screen view */
 .ai-side {
   flex: none;
-  width: 30ch;
+  width: var(--ai-side-w, 30ch);
   min-height: 0;
   display: flex;
   flex-direction: column;
@@ -491,7 +491,7 @@
   font-weight: bold;
 }
 .ai-answer {
-  color: var(--std);
+  color: var(--text);
 }
 
 /* the model's text */
@@ -783,7 +783,7 @@
 }
 .ai-tool-detail .ai-fv {
   margin: 0;
-  color: var(--std);
+  color: var(--text);
 }
 .ai-tool-detail .ai-fv-err {
   color: var(--error);
@@ -924,7 +924,7 @@
   padding: 1px 1ch;
   margin: 1px 0;
   font: inherit;
-  color: var(--std);
+  color: var(--text);
   cursor: pointer;
   border-left: 2px solid var(--sep);
 }
@@ -1234,6 +1234,17 @@
   background: var(--panel-bg);
   margin: 4px 0;
 }
+.ai-help-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 2ch;
+}
+.ai-help-close {
+  color: var(--dim);
+}
+.ai-help-close:hover {
+  color: var(--text);
+}
 .ai-log > .ai-help,
 .ai-log > .ai-sysnote {
   margin-left: calc(1ch + 2px);
@@ -1326,4 +1337,44 @@
 }
 .ai-ctx-warn {
   color: var(--pending);
+}
+
+/* Rename and delete of one conversation. */
+.ai-rename {
+  width: 100%;
+  min-width: 0;
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--filter);
+  padding: 0 0.5ch;
+}
+.ai-rename-err {
+  color: var(--err, #d44);
+  font-size: 0.85em;
+}
+.ai-row-act {
+  display: none;
+  gap: 1ch;
+  margin-left: auto;
+  padding-left: 1ch;
+}
+.ai-side-row,
+.ai-hist-item {
+  position: relative;
+}
+.ai-side-row .ai-row-act {
+  position: absolute;
+  top: 1px;
+  right: 1ch;
+}
+.ai-side-row:hover .ai-row-act,
+.ai-side-row.sel .ai-row-act,
+.ai-hist-item:hover .ai-row-act,
+.ai-hist-item.sel .ai-row-act {
+  display: inline-flex;
+}
+.ai-row-act .link {
+  color: inherit;
+  padding: 0;
 }

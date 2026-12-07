@@ -419,7 +419,7 @@ func (r *pollResult) values(kind int, e entry, hide func(ns, name string) bool) 
 			if e.u != nil {
 				key = e.u.claim
 			}
-			if ns, _, ok := strings.Cut(key, "/"); !ok || (hide != nil && hide(ns, "")) {
+			if ns, claim, ok := strings.Cut(key, "/"); !ok || (hide != nil && hide(ns, claim)) {
 				return cpu, mem, pods
 			}
 		}
@@ -534,10 +534,10 @@ func (w *watch) poll(ctx context.Context, ms MetricsSource, out chan<- pollResul
 // FilteredNodePods is implemented by sources that can leave the pods of some
 // namespaces out of the per-node counts.
 type FilteredNodePods interface {
-	NodePodsExcept(ctx context.Context, hide func(ns string) bool) (map[string]int, error)
+	NodePodsExcept(ctx context.Context, hide func(ns, name string) bool) (map[string]int, error)
 }
 
-func (s clientSource) NodePodsExcept(ctx context.Context, hide func(ns string) bool) (map[string]int, error) {
+func (s clientSource) NodePodsExcept(ctx context.Context, hide func(ns, name string) bool) (map[string]int, error) {
 	return s.c.NodePodsExcept(ctx, hide)
 }
 
@@ -553,7 +553,7 @@ func (w *watch) nodePods(ctx context.Context, ms MetricsSource) (map[string]int,
 	if !ok {
 		return nil, errors.New("node pod counts cannot be filtered")
 	}
-	return f.NodePodsExcept(ctx, func(ns string) bool { return w.hide(ns, "") })
+	return f.NodePodsExcept(ctx, w.hide)
 }
 
 func (w *watch) hasSubs() bool {

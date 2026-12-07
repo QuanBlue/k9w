@@ -290,11 +290,61 @@ function runner(prog: Inst[]): (text: string) => boolean {
   };
 }
 
-/** A matcher for lower-cased text, or why the pattern cannot be used. */
-export function compileRegex(pattern: string): { test: (text: string) => boolean } | { error: string } {
+/** Texts longer than this are not scanned for the spans to highlight (cost grows with its square). */
+const MAX_SPAN_TEXT = 400;
+
+/**
+ * The leftmost-longest non-empty matches in text, as [start, end) pairs, for highlighting. Same
+ * automaton as the matcher (no backtracking); one pass per start position, so only for short texts.
+ */
+function spanner(prog: Inst[]): (text: string) => [number, number][] {
+  /** Follows what takes no character from pcs at `at`; the character instructions reached, and whether the match was. */
+  function close(pcs: number[], text: string, at: number): { chars: number[]; done: boolean } {
+    const seen = new Set<number>();
+    const chars: number[] = [];
+    let done = false;
+    const todo = [...pcs];
+    while (todo.length > 0) {
+      const p = todo.pop()!;
+      if (seen.has(p)) continue;
+      seen.add(p);
+      const i = prog[p]!;
+      if (i.op === "match") done = true;
+      else if (i.op === "char") chars.push(p);
+      else if (i.op === "jmp") todo.push(i.x);
+      else if (i.op === "split") todo.push(i.y, i.x);
+      else if (holds(i.a, text, at)) todo.push(p + 1);
+    }
+    return { chars, done };
+  }
+  return (text) => {
+    const out: [number, number][] = [];
+    if (text.length > MAX_SPAN_TEXT) return out;
+    let s = 0;
+    while (s < text.length) {
+      let { chars, done } = close([0], text, s);
+      let end = done ? s : -1;
+      for (let at = s; at < text.length && chars.length > 0; at++) {
+        const c = text[at]!;
+        const nx = chars.filter((p) => (prog[p] as { p: Pred }).p(c)).map((p) => p + 1);
+        ({ chars, done } = close(nx, text, at + 1));
+        if (done) end = at + 1;
+      }
+      if (end > s) {
+        out.push([s, end]);
+        s = end;
+      } else s++;
+    }
+    return out;
+  };
+}
+
+/** A matcher for lower-cased text (and the spans it matches, to highlight), or why the pattern cannot be used. */
+export function compileRegex(pattern: string): { test: (text: string) => boolean; spans: (text: string) => [number, number][] } | { error: string } {
   if (pattern.length > MAX_PATTERN) return { error: `the expression is longer than ${MAX_PATTERN} characters` };
   try {
-    return { test: runner(compile(new Parser(pattern).parse())) };
+    const prog = compile(new Parser(pattern).parse());
+    return { test: runner(prog), spans: spanner(prog) };
   } catch (e) {
     return { error: (e as Error).message };
   }

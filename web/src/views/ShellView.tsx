@@ -239,6 +239,12 @@ export function ShellView(props: { route: Route }): JSX.Element {
           onCancel={() => env.back()}
         />
       </Show>
+      {/* As k9s: one bar over the terminal naming the pod and the container. */}
+      <Show when={phase() === "running" || phase() === "ended"}>
+        <div class="shell-banner" data-shell-banner>
+          {"<<K9w-Shell>>"} Pod: {ns()}/{pod()} | Container: {container() || "(default)"}
+        </div>
+      </Show>
       <div ref={host} class="term-host" classList={{ ended: phase() === "ended" }} aria-label={`Shell in ${scope()}`} />
       <div tabindex="-1" class="sr-only" ref={(e) => (frameEl = e)} aria-label="shell status">
         {endText()}

@@ -830,7 +830,7 @@ func newAssistant(cfg *config.Config, d Deps, usage store.Backend, reg *clusters
 				return nil, err
 			}
 			// Namespace protection holds for the assistant too.
-			return protect.New(cfg.ProtectedNamespaces).WithMaybeHome(reg.MaybeHome).GuardReader(id, c.ReadOnly()), nil
+			return protect.ForConfig(cfg).WithMaybeHome(reg.MaybeHome).GuardReader(id, c.ReadOnly()), nil
 		},
 		// A proposal card says up front what the person's own rights refuse.
 		Can: func(ctx context.Context, id kube.Identity, a kube.Access) (bool, error) {
@@ -848,7 +848,7 @@ func newAssistant(cfg *config.Config, d Deps, usage store.Backend, reg *clusters
 		SecretReveal: cfg.Features.SecretReveal,
 		// A proposal card says up front what the write gate will refuse.
 		Protect: func(id kube.Identity, gvr kube.GVR, ns, name string) string {
-			return protect.New(cfg.ProtectedNamespaces).WithMaybeHome(reg.MaybeHome).Target(id, gvr, ns, name, true)
+			return protect.ForConfig(cfg).WithMaybeHome(reg.MaybeHome).Target(id, gvr, ns, name, true)
 		},
 		Audit:       al,
 		Stats:       sc,

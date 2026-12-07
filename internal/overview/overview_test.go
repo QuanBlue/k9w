@@ -242,7 +242,7 @@ func TestComputeWholeCluster(t *testing.T) {
 	f := fixture()
 	// A pod that restarted often but runs now: listed, but not a failing pod of its namespace.
 	f.objs["pods"] = append(f.objs["pods"], `{"metadata":{"name":"a-flappy","namespace":"team-a","creationTimestamp":"`+ts(48*time.Hour)+`"},"status":{"phase":"Running","containerStatuses":[{"name":"c","restartCount":6,"ready":true,"state":{"running":{}},"lastState":{"terminated":{"reason":"Error","finishedAt":"`+ts(2*time.Hour)+`"}}}]}}`)
-	hide := func(ns string) bool { return ns == "vault" }
+	hide := func(ns, _ string) bool { return ns == "vault" }
 	rep := Compute(context.Background(), f, Options{Hide: hide, Now: func() time.Time { return now }})
 	b, _ := json.Marshal(rep)
 	if strings.Contains(string(b), "vault") {
@@ -365,7 +365,7 @@ func TestPodCountsRequestsTimeline(t *testing.T) {
 		return `{"metadata":{"namespace":"team-a"},"type":"Warning","reason":"` + reason + `","lastTimestamp":"` + ts(d) + `","involvedObject":{"kind":"Pod","name":"x"}}`
 	}
 	f.objs["events"] = append(f.objs["events"], ev("A", 7*time.Minute), ev("B", 59*time.Minute), ev("C", 61*time.Minute))
-	rep := Compute(context.Background(), f, Options{Hide: func(ns string) bool { return ns == "vault" }, Now: func() time.Time { return now }})
+	rep := Compute(context.Background(), f, Options{Hide: func(ns, _ string) bool { return ns == "vault" }, Now: func() time.Time { return now }})
 	want := PodCounts{Total: 7, Running: 2, Pending: 1, Failed: 1, Succeeded: 1, CrashLoop: 2}
 	if rep.Pods != want {
 		t.Errorf("pods %+v, want %+v", rep.Pods, want)
@@ -542,7 +542,7 @@ func TestNodeRowsPods(t *testing.T) {
 		}
 	}
 	// Hidden namespaces: the counts would be short, so none are given.
-	h := Compute(context.Background(), f, Options{Hide: func(ns string) bool { return ns == "vault" }, Now: func() time.Time { return now }})
+	h := Compute(context.Background(), f, Options{Hide: func(ns, _ string) bool { return ns == "vault" }, Now: func() time.Time { return now }})
 	if h.Cluster.NodeRows[0].Pods != nil {
 		t.Errorf("pods set with hidden namespaces")
 	}

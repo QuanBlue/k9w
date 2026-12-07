@@ -14,6 +14,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/QuanBlue/k9w/internal/audit"
 	"github.com/QuanBlue/k9w/internal/kube"
@@ -481,6 +483,60 @@ func (s *Service) Delete(id kube.Identity, convID string) bool {
 		s.log.Warn("ai: a stored conversation could not be deleted", "err", err)
 	}
 	return found || gone
+}
+
+// ErrBadTitle is returned by Rename for a title that is empty after trimming,
+// longer than 80 runes or has control characters.
+var ErrBadTitle = errors.New("ai: the title must be 1 to 80 characters without control characters")
+
+// cleanTitle trims title and checks it.
+func cleanTitle(title string) (string, error) {
+	t := strings.TrimSpace(title)
+	if n := utf8.RuneCountInString(t); n < 1 || n > 80 || !utf8.ValidString(t) {
+		return "", ErrBadTitle
+	}
+	for _, r := range t {
+		if unicode.IsControl(r) {
+			return "", ErrBadTitle
+		}
+	}
+	return t, nil
+}
+
+// Rename sets the title of one of id's conversations. ok is false when id has
+// no such conversation (another account's included). The stored copy is
+// updated with the same compare-and-swap as every save, so a rename on one
+// replica is not lost to a save on another; the last use (and with it the
+// retention) is not touched.
+func (s *Service) Rename(id kube.Identity, convID, title string) (sum Summary, ok bool, err error) {
+	title, err = cleanTitle(title)
+	if err != nil {
+		return Summary{}, true, err
+	}
+	key := id.Key()
+	for try := 0; try < 3; try++ {
+		if err := s.refresh(context.Background(), id, convID); err != nil {
+			return Summary{}, true, err
+		}
+		s.mu.Lock()
+		c := s.convs[convID]
+		if c == nil || c.key != key {
+			s.mu.Unlock()
+			return Summary{}, false, nil
+		}
+		c.title = title
+		sum = c.summary()
+		s.mu.Unlock()
+		if s.cs == nil {
+			return sum, true, nil
+		}
+		err = s.saveNow(c, false)
+		if !errors.Is(err, errConvConflict) {
+			return sum, true, err
+		}
+		// Changed elsewhere meanwhile: this copy was dropped; read it again.
+	}
+	return Summary{}, true, errConvConflict
 }
 
 // DropUser removes the conversations of a username that this replica holds

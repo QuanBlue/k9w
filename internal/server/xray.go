@@ -36,7 +36,7 @@ func (s *Server) handleXRay(w http.ResponseWriter, r *http.Request, id kube.Iden
 	if !ok {
 		return
 	}
-	hide := s.protect.HiddenNamespace(id)
+	hide := s.protect.HiddenIn(id)
 	var tree *kube.XRayTree
 	if ns == "" && name == "" {
 		// An account limited to namespaces may not list across all of them: the

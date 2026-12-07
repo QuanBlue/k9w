@@ -152,10 +152,10 @@ export function movedTo(url: string | undefined, here: string): boolean {
 
 /** In a cluster the settings are the Helm chart's: the console shows them and does not edit. */
 export const MANAGED_SETTINGS_TEXT = "In a cluster the settings come from the Helm chart values and cannot be changed here: run helm upgrade <release> <chart> --reuse-values --set <value> and the pod restarts.";
-export const MANAGED_GROUPS_TEXT = "In a cluster the group allowlist comes from the Helm chart values (groups): change it with helm upgrade --set, and create the RBAC bindings with Helm or kubectl.";
+export const MANAGED_GROUPS_TEXT = "In a cluster the groups come from the Helm chart (auth.groups): add or delete one with helm upgrade. Members are added here as usual.";
 
-/** The keys of the Users view that manage groups: in a cluster they explain instead of failing. */
-const GROUP_ACTIONS: readonly string[] = ["groupAdd", "groupDelete", "groupMembers", "memberRemove"];
+/** The keys of the Users view that create or delete groups: in a cluster they explain instead of failing (members are changed on the users). */
+const GROUP_ACTIONS: readonly string[] = ["groupAdd", "groupDelete"];
 export const isGroupAction = (action: string): boolean => GROUP_ACTIONS.includes(action);
 
 /** Whether the server reports its settings as read-only (a cluster). */

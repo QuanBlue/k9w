@@ -7,6 +7,7 @@ import { ApiError, enrollLinkInfo, errorText, redeemEnrollLink } from "../api";
 import { AuthBox, ErrLine, useRateLimit } from "./AuthScreens";
 import type { AuthEvent } from "./machine";
 import { MIN_PASSWORD } from "./password";
+import { PasswordInput } from "../components/PasswordInput";
 
 const DEAD = "This link was already used, has expired or was replaced. Ask your administrator for a new one.";
 
@@ -109,9 +110,9 @@ export default function LinkScreen(props: { token: string; dispatch: (ev: AuthEv
           <form class="auth-form auth-prompt" onSubmit={submit} autocomplete="off">
             <input type="text" name="username" autocomplete="username" value={user()} readOnly hidden />
             <label for="link-new">new:</label>
-            <input ref={next} id="link-new" name="new-password" type="password" autocomplete="new-password" required />
+            <PasswordInput ref={next} id="link-new" name="new-password" autocomplete="new-password" required />
             <label for="link-again">again:</label>
-            <input ref={again} id="link-again" name="new-password-again" type="password" autocomplete="new-password" required />
+            <PasswordInput ref={again} id="link-again" name="new-password-again" autocomplete="new-password" required />
             <ErrLine text={err()} limit={rl.text()} />
             <button type="submit" class="btn btn-primary" disabled={busy() || rl.wait() > 0}>
               {busy() ? "Saving…" : "<Save password>"}

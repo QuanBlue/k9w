@@ -104,8 +104,8 @@ func (s *Server) setUnschedulable(w http.ResponseWriter, r *http.Request, c *kub
 	}
 	// Cordoning a node that runs protected pods is the first step of a drain,
 	// so the rule of the drain applies: only k9w:super-admin.
-	if s.protect.HiddenNamespace(requestScope(r).id) != nil {
-		if _, err := s.planDrain(r, c, t.name, kube.DrainOptions{}); err != nil {
+	if s.protect.HiddenIn(requestScope(r).id) != nil {
+		if _, err := s.planDrain(r, c, t.name, kube.DrainOptions{}, false); err != nil {
 			return err
 		}
 	}
@@ -147,8 +147,11 @@ func (b drainRequest) options() (kube.DrainOptions, time.Duration, error) {
 
 // planDrain reads the pods of the node and applies the protect policy and the
 // filters. A caller outside k9w:super-admin may not drain, cordon or uncordon a node
-// that runs any pod of a protected namespace; the answer does not say which.
-func (s *Server) planDrain(r *http.Request, c *kube.Client, node string, o kube.DrainOptions) ([]kube.PlanPod, error) {
+// that runs any pod of a protected namespace or any pod of k9w; the answer does not
+// say which. A drain also refuses a node that runs any pod of k9w's namespace when
+// that is shared with other software (objects mode): the namespace is read-only,
+// and evicting a pod there is a write. Cordoning such a node is allowed.
+func (s *Server) planDrain(r *http.Request, c *kube.Client, node string, o kube.DrainOptions, drain bool) ([]kube.PlanPod, error) {
 	ctx, cancel := context.WithTimeout(r.Context(), apiTimeout)
 	defer cancel()
 	pods, err := c.PodsOnNode(ctx, node)
@@ -156,8 +159,11 @@ func (s *Server) planDrain(r *http.Request, c *kube.Client, node string, o kube.
 		return nil, err
 	}
 	plan := kube.PlanDrain(pods, o)
-	if hidden := s.protect.HiddenNamespace(requestScope(r).id); hidden != nil {
-		if slices.ContainsFunc(plan, func(p kube.PlanPod) bool { return hidden(p.Namespace) }) {
+	id := requestScope(r).id
+	if hidden := s.protect.HiddenIn(id); hidden != nil {
+		if slices.ContainsFunc(plan, func(p kube.PlanPod) bool {
+			return hidden(p.Namespace, p.Name) || (drain && p.Action == kube.PlanEvict && s.protect.ReadOnlyNamespace(id, p.Namespace))
+		}) {
 			auditEvent(r).Action = audit.ProtectedNamespaceDenied
 			return nil, &refusal{status: http.StatusForbidden, code: "namespace_protected", outcome: audit.Denied,
 				msg: "node " + node + " runs pods of a protected namespace: only k9w:super-admin may cordon, uncordon or drain it"}
@@ -223,7 +229,7 @@ func (s *Server) drainNode(w http.ResponseWriter, r *http.Request, c *kube.Clien
 	if err != nil {
 		return err
 	}
-	plan, err := s.planDrain(r, c, t.name, o)
+	plan, err := s.planDrain(r, c, t.name, o, true)
 	if err != nil {
 		return err
 	}
@@ -251,7 +257,7 @@ func (s *Server) drainNode(w http.ResponseWriter, r *http.Request, c *kube.Clien
 		return err
 	}
 	// Pods may have been scheduled before the cordon took effect: look again.
-	plan, err = s.planDrain(r, c, t.name, o)
+	plan, err = s.planDrain(r, c, t.name, o, true)
 	if err != nil {
 		var rf *refusal
 		if errors.As(err, &rf) {

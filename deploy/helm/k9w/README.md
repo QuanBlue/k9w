@@ -62,6 +62,7 @@ k9w only answers for the host in `externalURL`.
 | `ingress.*`, `httpRoute.*` | off | How traffic reaches k9w |
 | `replicaCount` | `1` | Pods, 1 to 10; state is kept in Secrets, no database |
 | `networkPolicy.enabled` | `true` | Limit the pod's ports |
+| `protect.releaseNamespace` | `auto` | `namespace` hides k9w's whole namespace from everyone but `k9w:super-admin`; `objects` (for a namespace shared with other software) shows it read-only and hides only k9w's own objects; `auto` picks `namespace` in a namespace named like the release or `k9w`, `objects` elsewhere |
 
 Every value is described in `values.yaml` and checked by `values.schema.json`; the full
 reference is the [deploy guide](https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md#values).

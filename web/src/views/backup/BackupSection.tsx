@@ -48,6 +48,7 @@ import { createBucketModel, restorable } from "./bucket";
 import { BucketPanel, BucketRestoreDialog, focusSoon, IdentityDialog } from "./BucketPanel";
 import { StorageSettings } from "./StorageSettings";
 import "./backup.css";
+import { PasswordInput } from "../../components/PasswordInput";
 
 export { partsText };
 
@@ -377,10 +378,10 @@ export function ExportDialog(props: { onClose: () => void }): JSX.Element {
         fallback={
           <form class="auth-form acct-form bk-form" onSubmit={submit}>
             <label for="bk-pass">Passphrase</label>
-            <input ref={pass} id="bk-pass" type="password" autocomplete="new-password" onInput={(e) => (setTyped(e.currentTarget.value), setErr(""))} />
+            <PasswordInput ref={pass} id="bk-pass" autocomplete="new-password" onInput={(e) => (setTyped(e.currentTarget.value), setErr(""))} />
             <StrengthHint value={typed()} />
             <label for="bk-pass2">Passphrase again</label>
-            <input ref={again} id="bk-pass2" type="password" autocomplete="new-password" onInput={() => setErr("")} />
+            <PasswordInput ref={again} id="bk-pass2" autocomplete="new-password" onInput={() => setErr("")} />
             <label class="bk-check">
               <input id="bk-conv" type="checkbox" checked={conv()} aria-describedby="bk-conv-why" onChange={(e) => setConv(e.currentTarget.checked)} /> Include stored AI conversations
             </label>
@@ -486,7 +487,7 @@ export function ImportDialog(props: { maxUpload: number; onCancel: () => void; o
         <input ref={fileEl} id="bk-file" type="file" accept=".k9wb,application/octet-stream" onChange={(e) => setFile(e.currentTarget.files?.[0] ?? null)} />
         <Show when={file()}>{(f) => <p class="acct-hint">{f().name} · {sizeText(f().size)}</p>}</Show>
         <label for="bk-ipass">Passphrase</label>
-        <input ref={pass} id="bk-ipass" type="password" autocomplete="off" />
+        <PasswordInput ref={pass} id="bk-ipass" autocomplete="off" />
         <p class="acct-hint">Nothing is written yet: the server decrypts and checks the file (format, every part, integrity, k9w version) and shows what a restore would change.</p>
         <div class="auth-err" role="alert">
           {err()}

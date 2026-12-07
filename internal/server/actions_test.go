@@ -31,6 +31,8 @@ type actionsAPI struct {
 	// afterCordon is added to the node when it is cordoned.
 	afterCordon string
 	cordoned    bool
+	// refused, if set, is called on every refused eviction.
+	refused func()
 }
 
 func (a *actionsAPI) calls() []string {
@@ -124,6 +126,9 @@ func newActionsAPI(t *testing.T) *actionsAPI {
 			if n := a.pdb[name]; n != 0 {
 				if n > 0 {
 					a.pdb[name] = n - 1
+				}
+				if a.refused != nil {
+					a.refused()
 				}
 				status(w, 429, "TooManyRequests", "Cannot evict pod as it would violate the pod's disruption budget.")
 				return
@@ -609,7 +614,9 @@ func TestDrain(t *testing.T) {
 		api.pdb["web-1"] = -1
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
-		time.AfterFunc(100*time.Millisecond, cancel)
+		// Cancelled once the drain is evicting: a fixed delay can end it before it
+		// starts on a loaded machine, and then the request fails another way.
+		api.refused = cancel
 		r := httptest.NewRequestWithContext(ctx, "POST", drain, nil)
 		r.Host, r.RemoteAddr = "127.0.0.1:8080", "192.0.2.7:5555"
 		r.Header.Set("X-CSRF-Token", "tok")

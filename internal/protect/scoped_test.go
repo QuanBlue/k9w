@@ -76,7 +76,7 @@ func TestScopedAdmin(t *testing.T) {
 		if h := p.Hidden(scoped, nsGVR); h == nil || !h("", "kube-system") || h("", "dev") {
 			t.Error("Hidden namespaces")
 		}
-		if h := p.HiddenNamespace(scoped); h == nil || !h("kube-system") {
+		if h := p.HiddenIn(scoped); h == nil || !h("kube-system", "") {
 			t.Error("HiddenNamespace")
 		}
 		pv := kube.Object{"spec": map[string]any{"claimRef": map[string]any{"namespace": "kube-system"}}}

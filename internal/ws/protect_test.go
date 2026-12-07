@@ -17,7 +17,7 @@ func TestProtectedNamespaceOps(t *testing.T) {
 	var asked []string
 	c, _ := streamServer(t, fs, func(h *Handler) {
 		h.ExecEnabled, h.Dev = true, true
-		h.Protect = func(_ kube.Identity, _, op, ns string) string {
+		h.Protect = func(_ kube.Identity, _, op, ns, _ string) string {
 			asked = append(asked, op+" "+ns)
 			if ns == "k9w" {
 				return "namespace k9w is protected: k9w:super-admin only"

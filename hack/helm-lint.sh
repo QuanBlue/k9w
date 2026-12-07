@@ -453,6 +453,62 @@ if [ "$(grep -c '^kind: RoleBinding$' "$out/rbac-namespaces.yaml")" != 3 ]; then
   fail=1
 fi
 grep -q 'K9W_PROTECTED_NAMESPACES' -A1 "$out/rbac-namespaces.yaml" && grep -A1 'K9W_PROTECTED_NAMESPACES' "$out/rbac-namespaces.yaml" | grep -q 'value: "k9w,vault"' || { echo "FAIL  rbac-namespaces: protected namespaces are not k9w,vault"; fail=1; }
+# protect.releaseNamespace: whole namespace in a namespace made for k9w, objects in a shared one.
+# env NAME VALUE FILE: the value of the env var NAME in the rendered Deployment ("" when absent).
+envval() { { grep -A1 -- "name: $1\$" "$3" || true; } | sed -n 's/^ *value: "\(.*\)"$/\1/p' | head -1; }
+tpl() { # name, release, namespace, helm args...
+  local name="$1" rel="$2" ns="$3"
+  shift 3
+  if helm template "$rel" "$chart" -n "$ns" "${url[@]}" "$@" >"$out/$name.yaml" 2>"$out/$name.err"; then
+    echo "ok    render  $name"
+  else
+    echo "FAIL  render  $name"; sed 's/^/      /' "$out/$name.err"; fail=1
+  fi
+}
+expect() { # name, variable, want
+  local got
+  got="$(envval "$2" x "$out/$1.yaml")"
+  [ "$got" = "$3" ] || { echo "FAIL  $1: $2 is '$got', want '$3'"; fail=1; }
+}
+expect defaults K9W_PROTECT_RELEASE_NAMESPACE namespace
+expect defaults K9W_RELEASE_NAME ""
+expect defaults K9W_FULLNAME ""
+tpl protect-own-ns k9w k9w
+tpl protect-release-ns prom prom
+tpl protect-shared prom monitoring
+tpl protect-shared-k9w-release k9w monitoring
+tpl protect-shared-forced-namespace prom monitoring --set protect.releaseNamespace=namespace
+tpl protect-own-ns-forced-objects prom prom --set protect.releaseNamespace=objects
+tpl protect-shared-lists prom monitoring --set 'protectedNamespaces={vault}' --set serviceAccount.name=prom-sa --set persistence.enabled=true --set persistence.existingClaim=my-data
+tpl protect-shared-lists-self prom monitoring --set 'protectedNamespaces={monitoring,vault}'
+tpl protect-own-ns-lists prom prom --set 'protectedNamespaces={vault}'
+for n in protect-own-ns protect-release-ns protect-shared-forced-namespace; do
+  expect $n K9W_PROTECT_RELEASE_NAMESPACE namespace
+  expect $n K9W_RELEASE_NAME ""
+done
+for n in protect-shared protect-shared-k9w-release protect-own-ns-forced-objects protect-shared-lists protect-shared-lists-self; do
+  expect $n K9W_PROTECT_RELEASE_NAMESPACE objects
+done
+expect protect-shared K9W_RELEASE_NAME prom
+expect protect-shared K9W_FULLNAME prom-k9w
+expect protect-shared K9W_PROTECTED_NAMESPACES ""
+expect protect-shared K9W_RELEASE_OBJECT_NAMES prom-k9w
+expect protect-shared-k9w-release K9W_RELEASE_NAME k9w
+expect protect-shared-k9w-release K9W_FULLNAME k9w
+# Shared: the release namespace is not in the protected list, only the namespaces named; one named
+# explicitly stays hidden whole. Not shared: it is added to the list (when one is set).
+expect protect-shared-lists K9W_PROTECTED_NAMESPACES vault
+expect protect-shared-lists K9W_RELEASE_OBJECT_NAMES prom-sa,my-data
+expect protect-shared-lists-self K9W_PROTECTED_NAMESPACES monitoring,vault
+expect protect-own-ns-lists K9W_PROTECTED_NAMESPACES prom,vault
+bad protect-bad-mode "releaseNamespace" "${url[@]}" --set protect.releaseNamespace=everything
+bad protect-typo "protect" "${url[@]}" --set protect.release=objects
+# The refusal of rbac.namespaces naming the release namespace holds in both modes.
+bad protect-shared-rbac-namespace "is the release namespace" "${url[@]}" -n monitoring --set 'rbac.namespaces={monitoring}'
+bad protect-own-rbac-namespace "is the release namespace" "${url[@]}" --set 'rbac.namespaces={k9w}'
+# The generated Kustomize base is a namespace made for k9w.
+grep -A1 'name: K9W_PROTECT_RELEASE_NAMESPACE$' "$root/deploy/kustomize/base/install.yaml" | grep -q 'value: "namespace"' || { echo "FAIL  kustomize-base: K9W_PROTECT_RELEASE_NAMESPACE is not namespace (run make kustomize)"; fail=1; }
+
 # editorClusterWide: a ClusterRoleBinding of the edit role and no RoleBinding for editors.
 grep -A14 'name: k9w-k9w-editor$' "$out/rbac-cluster-wide.yaml" | grep -q 'name: k9w-k9w-edit$' || { echo "FAIL  rbac-cluster-wide: editors are not bound cluster-wide"; fail=1; }
 

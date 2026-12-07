@@ -38,10 +38,10 @@ func hidingNode() Object {
 	}
 }
 
-func hideK9w(ns string) bool { return ns == "k9w" }
+func hideK9w(ns, _ string) bool { return ns == "k9w" }
 
 func TestNodeDescribeLeavesOutThePodsOfHiddenNamespaces(t *testing.T) {
-	render := func(hide func(string) bool) string {
+	render := func(hide func(ns, name string) bool) string {
 		return renderDescribe(hidingNode(), describeOptions{now: time.Unix(0, 0), loc: time.UTC, src: fakeDescribeSource{}, hideNS: hide})
 	}
 	all := render(nil)
@@ -75,14 +75,14 @@ func TestVolumeDescribeHidesAClaimInAHiddenNamespace(t *testing.T) {
 			"status": map[string]any{"phase": "Bound"},
 		}
 	}
-	render := func(ns string, hide func(string) bool) string {
+	render := func(ns string, hide func(ns, name string) bool) string {
 		return renderDescribe(pv(ns), describeOptions{now: time.Unix(0, 0), loc: time.UTC, hideNS: hide})
 	}
 	if got := render("k9w", nil); !strings.Contains(got, "k9w/data") {
 		t.Fatalf("unfiltered:\n%s", got)
 	}
 	got := render("k9w", hideK9w)
-	if strings.Contains(got, "k9w/data") || strings.Contains(got, "data") && strings.Contains(got, "Claim:\tk9w") || !strings.Contains(got, "protected namespace") {
+	if strings.Contains(got, "k9w/data") || strings.Contains(got, "data") && strings.Contains(got, "Claim:\tk9w") || !strings.Contains(got, "<hidden>") {
 		t.Fatalf("the claim of a protected namespace is shown:\n%s", got)
 	}
 	if got := render("default", hideK9w); !strings.Contains(got, "default/data") {

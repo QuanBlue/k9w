@@ -216,17 +216,18 @@ type entry struct {
 	uid, ns, name string
 	// claimNS is the namespace of a PersistentVolume's claim: a cluster-scoped
 	// row hidden where that namespace is (authz-7 of assessment 1).
-	claimNS string
-	row     []byte
-	u       *usage // extended tables only
+	claimNS, claimName string
+	row                []byte
+	u                  *usage // extended tables only
 }
 
-// scopeNS is the namespace that decides whether the row is hidden.
-func (e entry) scopeNS() string {
-	if e.ns == "" {
-		return e.claimNS
+// scope is the namespace and name that decide whether the row is hidden: the
+// row's own, or those of a volume's claim.
+func (e entry) scope() (ns, name string) {
+	if e.ns == "" && e.claimNS != "" {
+		return e.claimNS, e.claimName
 	}
-	return e.ns
+	return e.ns, e.name
 }
 
 func encodeRow(r *kube.Row) (entry, error) {
@@ -239,7 +240,7 @@ func encodeRow(r *kube.Row) (entry, error) {
 	if err != nil {
 		return entry{}, err
 	}
-	return entry{uid: m.UID, ns: m.Namespace, name: m.Name, claimNS: r.ClaimNamespace, row: b}, nil
+	return entry{uid: m.UID, ns: m.Namespace, name: m.Name, claimNS: r.ClaimNamespace, claimName: r.ClaimName, row: b}, nil
 }
 
 func rowsBody(rows []entry, more bool) []byte { return rowsBodyOf(rows, entryRow, more) }

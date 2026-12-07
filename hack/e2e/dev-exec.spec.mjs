@@ -398,7 +398,9 @@ test("l streams live logs with a container picker; t shows timestamps; p shows p
   // "0" above opened a new stream with an empty view: copy needs its lines, not the mark alone.
   await expect(lines.first()).toHaveText(/^sidecar line \d+$/);
   await page.keyboard.press("m");
-  await expect(page.locator(".log-view .ll-info").last()).toHaveText(/─ mark \d\d:\d\d:\d\d ─/);
+  // A full-width rule with the label centred; the line itself (copy, save) is "── mark hh:mm:ss ──".
+  await expect(page.locator(".log-view .ll-rule").last()).toHaveText(/^mark \d\d:\d\d:\d\d$/);
+  await expect(page.locator(".log-view .ll-rule").last()).toHaveAttribute("title", /^── mark \d\d:\d\d:\d\d ──$/);
   await page.keyboard.press("c");
   await expect(page.locator(".flash")).toContainText(/copied \d+ lines to the clipboard/);
   expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/sidecar line \d+\n/);

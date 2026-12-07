@@ -21,3 +21,5 @@ const convPath = (id: string) => `/api/ai/conversations/${encodeURIComponent(id)
 
 export const getConversation = (id: string) => request<Snapshot>(convPath(id));
 export const deleteConversation = (id: string) => request<object>(convPath(id), { method: "DELETE" });
+/** Sets the title of one conversation; the answer is its new summary. */
+export const renameConversation = (id: string, title: string) => request<ConversationSummary>(convPath(id), { method: "PATCH", body: { title } });

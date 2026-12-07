@@ -10,6 +10,7 @@ import { withStepUp } from "../stepup";
 import { beginRegistration, createCredential, deletePasskey, finishRegistration, labelProblem, listPasskeys, MAX_LABEL, passkeyError, passkeysSupported, renamePasskey, type Passkey, type PasskeyList } from "../webauthn";
 import { keyAction, nextName, whenText } from "./rows";
 import "./passkeys.css";
+import { PasswordInput } from "../../components/PasswordInput";
 
 export interface PasskeysDialogProps {
   onClose: () => void;
@@ -345,7 +346,7 @@ function AddDialog(props: { initial: string; onAdded: (label: string, codes: str
           <p class="acct-hint">A name you will recognise, such as the device it is on. Your browser then asks for your fingerprint, face, screen lock or security key.</p>
           <Show when={needsPassword()}>
             <label for="passkey-password">Your password</label>
-            <input ref={pass} id="passkey-password" type="password" autocomplete="current-password" />
+            <PasswordInput ref={pass} id="passkey-password" autocomplete="current-password" />
           </Show>
           <Show when={waiting()}>
             <p class="acct-hint" role="status">

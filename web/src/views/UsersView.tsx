@@ -294,6 +294,27 @@ export function UsersView(): JSX.Element {
   }
 
   /** change() for a change of groups: shows the new links of the accounts it gave rights to. */
+  /**
+   * Adds or removes members of a group. In a cluster the groups are the chart's and have no API
+   * of their own: the change is made on each user's groups, which the server allows.
+   */
+  async function membersChange(gname: string, ch: { add?: string[]; remove?: string[] }): Promise<{ promoted?: PromotedLink[] }> {
+    if (!env.me.inCluster) return groupMembers(gname, ch);
+    const promoted: PromotedLink[] = [];
+    const byName = new Map(users().map((u) => [u.username, u] as const));
+    for (const name of ch.add ?? []) {
+      const u = byName.get(name);
+      if (!u || u.groups.includes(gname)) continue;
+      promoted.push(...((await patchUser(name, { groups: [...u.groups, gname] })).promoted ?? []));
+    }
+    for (const name of ch.remove ?? []) {
+      const u = byName.get(name);
+      if (!u || !u.groups.includes(gname)) continue;
+      promoted.push(...((await patchUser(name, { groups: u.groups.filter((x) => x !== gname) })).promoted ?? []));
+    }
+    return { promoted };
+  }
+
   async function changeGroups(what: string, fn: () => Promise<{ promoted?: PromotedLink[] }>, done: string) {
     let links: PromotedLink[] | undefined;
     await change(what, async () => (links = (await fn()).promoted), done);
@@ -392,7 +413,8 @@ export function UsersView(): JSX.Element {
         if (scoped) return setDlg({ k: "addScoped" });
         const here = cur()?.group?.name;
         const usable = (x: string) => groups().includes(x) && !lockedGroups().includes(x);
-        const initial = here && usable(here) ? [here] : ["k9w:viewer"].filter(usable);
+        // A custom group under the cursor is preselected (alone); otherwise the lowest role, viewer.
+        const initial = here && usable(here) && !BUILTIN_GROUPS.includes(here as (typeof BUILTIN_GROUPS)[number]) ? [here] : ["k9w:viewer"].filter(usable);
         return setDlg({ k: "add", initial });
       }
       case "select": {
@@ -441,7 +463,7 @@ export function UsersView(): JSX.Element {
               Remove <b>{name}</b> from <b>{gname}</b>? Their sessions end and they sign in again without the access this group gives. The account stays.
             </p>
           ),
-          run: () => change("remove from group", () => groupMembers(gname, { remove: [name] }), `${name} removed from ${gname}; their sessions ended`),
+          run: () => change("remove from group", () => membersChange(gname, { remove: [name] }), `${name} removed from ${gname}; their sessions ended`),
         });
       }
       case "groupDelete": {
@@ -630,7 +652,8 @@ export function UsersView(): JSX.Element {
         key: "D",
         label: "delete",
         title: off ? CLUSTER_ADMIN_ONLY : g.members.length > 0 ? `${g.name} still has members: remove them first` : "Delete the group (D)",
-        hidden: !!g.builtin,
+        // The chart's groups (in a cluster) are deleted with helm upgrade, not here.
+        hidden: !!g.builtin || !!g.chart,
         disabled: off || g.members.length > 0,
         danger: true,
         onClick: go("groupDelete"),
@@ -800,7 +823,7 @@ export function UsersView(): JSX.Element {
               onCancel={close}
               onSave={(names) => {
                 close();
-                void changeGroups("add members", () => groupMembers(d.g.name, { add: names }), `${names.join(", ")} added to ${d.g.name}; their sessions ended`);
+                void changeGroups("add members", () => membersChange(d.g.name, { add: names }), `${names.join(", ")} added to ${d.g.name}; their sessions ended`);
               }}
             />
           ) : d.k === "confirm" ? (

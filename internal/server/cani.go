@@ -256,7 +256,7 @@ func (s *Server) k9wRefuses(id kube.Identity, a kube.Access) string {
 // hideProtected removes the names of namespaces protected from the caller out
 // of the rules that name namespaces; a rule left without a name is dropped.
 func (s *Server) hideProtected(caller kube.Identity, rules []kube.ResourceRule) []kube.ResourceRule {
-	hide := s.protect.HiddenNamespace(caller)
+	hide := s.protect.HiddenIn(caller)
 	if hide == nil {
 		return rules
 	}
@@ -267,7 +267,7 @@ func (s *Server) hideProtected(caller kube.Identity, rules []kube.ResourceRule) 
 			return res == "namespaces" || res == "projects"
 		})
 		if namesNamespaces && len(rule.ResourceNames) > 0 {
-			rule.ResourceNames = slices.DeleteFunc(slices.Clone(rule.ResourceNames), hide)
+			rule.ResourceNames = slices.DeleteFunc(slices.Clone(rule.ResourceNames), func(n string) bool { return hide(n, "") })
 			if len(rule.ResourceNames) == 0 {
 				continue
 			}

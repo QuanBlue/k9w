@@ -369,10 +369,12 @@ test("admin: :users adds a user with an enrollment link, edits, enables, deletes
   await page.locator("#main-grid .tbody [role=row]", { hasText: "k9w:viewer (" }).click();
   await page.keyboard.press("a");
   await expect(dialog()).toContainText("Add user");
+  // One role: viewer by default, a radio (editor includes viewer's reading).
+  await expect(dialog().getByRole("radio", { name: /k9w:super-admin/ })).not.toBeChecked();
   await page.fill("#acct-name", "Bad Name");
   await expect(dialog()).toContainText("only a-z");
   await page.fill("#acct-name", fresh.name);
-  await expect(dialog().getByRole("checkbox", { name: /k9w:viewer/ })).toBeChecked();
+  await expect(dialog().getByRole("radio", { name: /k9w:viewer/ })).toBeChecked();
   await dialog().getByRole("button", { name: "<Create>" }).click();
   await expect(dialog()).toContainText(`User ${fresh.name} created`);
   fresh.link = (await page.locator(".acct-password").innerText()).trim();
@@ -384,9 +386,10 @@ test("admin: :users adds a user with an enrollment link, edits, enables, deletes
   // Groups: the dialog changes them; the row follows.
   await selectRow(page, fresh.name);
   await page.keyboard.press("e");
-  await dialog().getByRole("checkbox", { name: /k9w:editor/ }).check();
+  await dialog().getByRole("radio", { name: /k9w:editor/ }).check();
   await dialog().getByRole("button", { name: "<Save>" }).click();
-  await expect(flash()).toContainText(`${fresh.name}: groups k9w:editor, k9w:viewer`);
+  await expect(flash()).toContainText(`${fresh.name}: groups k9w:editor`);
+  await expect(flash()).not.toContainText("k9w:viewer");
   // The account gained rights before it enrolled: the first link is dead, here is the one to hand over.
   await expect(dialog()).toContainText(`New password link for ${fresh.name}`);
   await expect(dialog()).toContainText("gained rights");
@@ -395,8 +398,8 @@ test("admin: :users adds a user with an enrollment link, edits, enables, deletes
   expect(fresh.link).not.toBe(oldLink);
   await dialog().getByRole("button", { name: "<Done>" }).click();
   await expect(dialog()).toHaveCount(0);
-  // The tree lists a user under each of its groups.
-  await expect(row(page, fresh.name)).toHaveCount(2);
+  // One role: the tree lists the user once, under k9w:editor.
+  await expect(row(page, fresh.name)).toHaveCount(1);
   await page.keyboard.press("Escape");
 
   // Enable the viewer the CLI disabled: no confirmation needed to give access back.
@@ -446,9 +449,9 @@ test("admin: :users adds a user with an enrollment link, edits, enables, deletes
   await overviewShots(page, "admin", { themes: ["k9s", "k9w-light", "one-dark"], detail: "attention" });
   await command(page, "users");
   await loaded(page, 3);
-  // fresh is under two groups: the filter leaves two rows, either one is the user.
+  // fresh has one role: the filter leaves its one row.
   await filter(page, fresh.name);
-  await expect(row(page, fresh.name)).toHaveCount(2);
+  await expect(row(page, fresh.name)).toHaveCount(1);
   await row(page, fresh.name).first().click();
   await page.keyboard.press("Control+d");
   await expect(dialog()).toContainText(`Delete the account ${fresh.name}?`);
@@ -1657,7 +1660,7 @@ test("admin: the groups tree creates a group with its RBAC binding, adds and rem
   await expect(grp(group)).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("a");
   await expect(dialog().getByRole("checkbox", { name: new RegExp(group) })).toBeChecked();
-  await expect(dialog().getByRole("checkbox", { name: /k9w:viewer/ })).not.toBeChecked();
+  await expect(dialog().getByRole("radio", { name: /k9w:viewer/ })).not.toBeChecked();
   await page.keyboard.press("Escape");
 
   // Add the viewer as a member.
@@ -1783,7 +1786,7 @@ test("admin: the Users and Audit keys (no toolbar): New user, New group, Add mem
   await page.keyboard.press("a");
   await expect(dialog()).toContainText("Add user");
   await page.fill("#acct-name", user);
-  await expect(dialog().getByRole("checkbox", { name: /k9w:viewer/ })).toBeChecked();
+  await expect(dialog().getByRole("radio", { name: /k9w:viewer/ })).toBeChecked();
   await dialog().getByRole("button", { name: "<Create>" }).click();
   await stepUpIfAsked(page.locator(".acct-password"));
   await expect(dialog()).toContainText(`User ${user} created`);
@@ -1798,12 +1801,12 @@ test("admin: the Users and Audit keys (no toolbar): New user, New group, Add mem
   await dialog().getByRole("button", { name: "<Cancel>" }).click(); // nothing changed: closes at once
   await expect(dialog()).toHaveCount(0);
   await row(page, user).dblclick();
-  await dialog().getByRole("checkbox", { name: /k9w:editor/ }).check();
+  await dialog().getByRole("radio", { name: /k9w:editor/ }).check();
   await dialog().getByRole("button", { name: "<Cancel>" }).click(); // changed: asks
   await expect(dialog().last()).toContainText("Discard the changes?");
   await dialog().last().getByRole("button", { name: "<Keep editing>" }).click();
   await expect(dialog()).toHaveCount(1);
-  await expect(dialog().getByRole("checkbox", { name: /k9w:editor/ })).toBeChecked();
+  await expect(dialog().getByRole("radio", { name: /k9w:editor/ })).toBeChecked();
   await page.keyboard.press("Escape");
   await dialog().last().getByRole("button", { name: "<Discard>" }).click();
   await expect(dialog()).toHaveCount(0);

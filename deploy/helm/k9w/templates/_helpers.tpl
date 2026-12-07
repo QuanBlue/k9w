@@ -206,9 +206,45 @@ has the whole audit log, which is their stdout and the webhook.
 {{- end -}}
 {{- end -}}
 
-{{/* Namespaces only k9w:super-admin may reach through k9w: the release namespace and protectedNamespaces. */}}
+{{/*
+How k9w protects its own namespace from everyone but k9w:super-admin (protect.releaseNamespace):
+"namespace" hides the whole namespace, "objects" shows it read-only and hides only k9w's own
+objects (for a namespace shared with other software). "auto" (the default) is "namespace" in a
+namespace made for k9w (named like the release, or "k9w") and "objects" anywhere else.
+Nil-safe for `--reuse-values`.
+*/}}
+{{- define "k9w.protectMode" -}}
+{{- $mode := (.Values.protect | default dict).releaseNamespace | default "auto" -}}
+{{- if eq $mode "auto" -}}
+{{- if or (eq .Release.Namespace .Release.Name) (eq .Release.Namespace "k9w") -}}namespace{{- else -}}objects{{- end -}}
+{{- else -}}
+{{- $mode -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Namespaces only k9w:super-admin may reach through k9w: protectedNamespaces, and the release
+namespace unless it is shared (protect mode "objects"; a namespace listed in protectedNamespaces
+stays hidden whole in both modes).
+*/}}
 {{- define "k9w.protectedNamespaces" -}}
+{{- if eq (include "k9w.protectMode" .) "objects" -}}
+{{- .Values.protectedNamespaces | uniq | join "," -}}
+{{- else -}}
 {{- concat (list .Release.Namespace) .Values.protectedNamespaces | uniq | join "," -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Names of k9w's own objects besides the ones that start with the chart's fullname or "k9w"
+(protect mode "objects"): an existing ServiceAccount, existing claims and an existing AI Secret.
+*/}}
+{{- define "k9w.ownObjectNames" -}}
+{{- $names := list (include "k9w.serviceAccountName" .) -}}
+{{- if .Values.persistence.existingClaim -}}{{- $names = append $names .Values.persistence.existingClaim -}}{{- end -}}
+{{- if ((.Values.audit).persistence).existingClaim -}}{{- $names = append $names .Values.audit.persistence.existingClaim -}}{{- end -}}
+{{- if ((.Values.ai).existingSecret) -}}{{- $names = append $names .Values.ai.existingSecret -}}{{- end -}}
+{{- $names | uniq | join "," -}}
 {{- end -}}
 
 {{- /*

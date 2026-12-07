@@ -144,8 +144,9 @@ type Reader interface {
 type Options struct {
 	// Namespace scopes pods and events; "" is all namespaces.
 	Namespace string
-	// Hide reports namespaces the user must not learn about (protected namespaces); nil hides none.
-	Hide func(ns string) bool
+	// Hide reports objects (namespace and name) the user must not learn about
+	// (protected namespaces, k9w's own objects); nil hides none.
+	Hide func(ns, name string) bool
 	// Timeout is the time box of each category (default 4 s).
 	Timeout time.Duration
 	Now     func() time.Time

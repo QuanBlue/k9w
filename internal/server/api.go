@@ -350,7 +350,7 @@ func (s *Server) handleDescribe(w http.ResponseWriter, r *http.Request, id kube.
 	if !ok {
 		return
 	}
-	if gvr == kube.PVsGVR && s.protect.HiddenNamespace(id) != nil {
+	if gvr == kube.PVsGVR && s.protect.HiddenIn(id) != nil {
 		obj, err := c.GetObject(r.Context(), gvr, ns, name)
 		if err != nil {
 			s.kubeError(w, r, err)
@@ -361,7 +361,7 @@ func (s *Server) handleDescribe(w http.ResponseWriter, r *http.Request, id kube.
 			return
 		}
 	}
-	text, err := c.DescribeHiding(r.Context(), gvr, ns, name, s.protect.HiddenNamespace(id))
+	text, err := c.DescribeHiding(r.Context(), gvr, ns, name, s.protect.HiddenIn(id))
 	if err != nil {
 		s.kubeError(w, r, err)
 		return

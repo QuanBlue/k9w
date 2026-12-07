@@ -279,9 +279,9 @@ describe("settings edits", () => {
   });
 
   it("knows the keys that manage groups", () => {
-    for (const a of ["groupAdd", "groupDelete", "groupMembers", "memberRemove"]) expect(isGroupAction(a)).toBe(true);
+    for (const a of ["groupAdd", "groupDelete"]) expect(isGroupAction(a)).toBe(true);
     // The tree is shown in a cluster too (read-only, from the chart's groups): v still switches it.
-    for (const a of ["userAdd", "userGroups", "select", "down", "treeToggle"]) expect(isGroupAction(a)).toBe(false);
+    for (const a of ["userAdd", "userGroups", "select", "down", "treeToggle", "groupMembers", "memberRemove"]) expect(isGroupAction(a)).toBe(false);
   });
 });
 

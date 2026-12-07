@@ -38,6 +38,18 @@ func (g *guardedReader) deny(ns string) error {
 	return nil
 }
 
+// denyRelease refuses a Helm release of a protected namespace, and k9w's own in
+// a shared one (as not found).
+func (g *guardedReader) denyRelease(ns, name string) error {
+	if err := g.deny(ns); err != nil {
+		return err
+	}
+	if g.p.ownObject(g.id, kube.HelmGVR, ns, name) {
+		return notFound404(NotFoundMessage(kube.HelmGVR, name))
+	}
+	return nil
+}
+
 func (g *guardedReader) ListTable(ctx context.Context, gvr kube.GVR, ns string, sel kube.Selectors, cont string) (*kube.Table, error) {
 	if err := g.deny(ns); err != nil {
 		return nil, err
@@ -50,11 +62,11 @@ func (g *guardedReader) ListTable(ctx context.Context, gvr kube.GVR, ns string, 
 		rows := t.Rows[:0:0]
 		for _, row := range t.Rows {
 			m := row.Meta()
-			ns := m.Namespace
-			if ns == "" {
-				ns = row.ClaimNamespace // a volume: hidden with its claim's namespace
+			ns, name := m.Namespace, m.Name
+			if ns == "" && row.ClaimNamespace != "" {
+				ns, name = row.ClaimNamespace, row.ClaimName // a volume: hidden with its claim
 			}
-			if !hide(ns, m.Name) {
+			if !hide(ns, name) {
 				rows = append(rows, row)
 			}
 		}
@@ -72,7 +84,10 @@ func (g *guardedReader) CanList(ctx context.Context, gvr kube.GVR, ns string) er
 }
 
 func (g *guardedReader) GetObject(ctx context.Context, gvr kube.GVR, ns, name string) (kube.Object, error) {
-	if msg := g.p.Target(g.id, gvr, ns, name, false); msg != "" {
+	if msg, notFound := g.p.Refusal(g.id, gvr, ns, name, false); msg != "" {
+		if notFound {
+			return nil, notFound404(msg)
+		}
 		return nil, forbidden(msg)
 	}
 	o, err := g.Reader.GetObject(ctx, gvr, ns, name)
@@ -83,13 +98,17 @@ func (g *guardedReader) GetObject(ctx context.Context, gvr kube.GVR, ns, name st
 }
 
 func notFound(gvr kube.GVR, name string) error {
-	return &kube.StatusError{Code: http.StatusNotFound, Reason: "NotFound", Message: gvr.Resource + " \"" + name + "\" not found"}
+	return notFound404(NotFoundMessage(gvr, name))
+}
+
+func notFound404(msg string) error {
+	return &kube.StatusError{Code: http.StatusNotFound, Reason: "NotFound", Message: msg}
 }
 
 // hiddenVolume reads a volume first, so that one in a protected namespace is
 // described as not found.
 func (g *guardedReader) hiddenVolume(ctx context.Context, gvr kube.GVR, name string) error {
-	if gvr != kube.PVsGVR || g.p.HiddenNamespace(g.id) == nil {
+	if gvr != kube.PVsGVR || g.p.HiddenIn(g.id) == nil {
 		return nil
 	}
 	o, err := g.Reader.GetObject(ctx, gvr, "", name)
@@ -103,16 +122,19 @@ func (g *guardedReader) hiddenVolume(ctx context.Context, gvr kube.GVR, name str
 }
 
 func (g *guardedReader) Describe(ctx context.Context, gvr kube.GVR, ns, name string) (string, error) {
-	if msg := g.p.Target(g.id, gvr, ns, name, false); msg != "" {
+	if msg, notFound := g.p.Refusal(g.id, gvr, ns, name, false); msg != "" {
+		if notFound {
+			return "", notFound404(msg)
+		}
 		return "", forbidden(msg)
 	}
 	if err := g.hiddenVolume(ctx, gvr, name); err != nil {
 		return "", err
 	}
 	// The node's pods and the claim of a volume come from other namespaces.
-	if hide := g.p.HiddenNamespace(g.id); hide != nil {
+	if hide := g.p.HiddenIn(g.id); hide != nil {
 		if d, ok := g.Reader.(interface {
-			DescribeHiding(ctx context.Context, gvr kube.GVR, ns, name string, hide func(string) bool) (string, error)
+			DescribeHiding(ctx context.Context, gvr kube.GVR, ns, name string, hide func(namespace, name string) bool) (string, error)
 		}); ok {
 			return d.DescribeHiding(ctx, gvr, ns, name, hide)
 		}
@@ -121,8 +143,11 @@ func (g *guardedReader) Describe(ctx context.Context, gvr kube.GVR, ns, name str
 }
 
 func (g *guardedReader) Logs(ctx context.Context, ns, pod string, o kube.LogOptions) (io.ReadCloser, error) {
-	if err := g.deny(ns); err != nil {
-		return nil, err
+	if msg, notFound := g.p.DeniedObject(g.id, kube.GVR{Version: "v1", Resource: "pods"}, ns, pod); msg != "" {
+		if notFound {
+			return nil, notFound404(msg)
+		}
+		return nil, forbidden(msg)
 	}
 	return g.Reader.Logs(ctx, ns, pod, o)
 }
@@ -138,13 +163,13 @@ func (g *guardedReader) PodMetrics(ctx context.Context, ns string, sel kube.Sele
 	// All namespaces: the keys are "namespace/name"; drop the protected ones
 	// (of the cluster k9w runs in), as the rows of every other all-namespace
 	// list are.
-	hide := g.p.HiddenNamespace(g.id)
+	hide := g.p.HiddenIn(g.id)
 	if hide == nil {
 		return m, nil
 	}
 	out := make(map[string]kube.Usage, len(m))
 	for k, u := range m {
-		if i := strings.IndexByte(k, '/'); i > 0 && hide(k[:i]) {
+		if i := strings.IndexByte(k, '/'); i > 0 && hide(k[:i], k[i+1:]) {
 			continue
 		}
 		out[k] = u
@@ -162,7 +187,7 @@ func (g *guardedReader) HelmReleases(ctx context.Context, ns string) ([]kube.Hel
 	}
 	out := rels[:0:0]
 	for _, h := range rels {
-		if !g.p.excluded(g.id, h.Namespace) {
+		if !g.p.excluded(g.id, h.Namespace) && !g.p.ownObject(g.id, kube.HelmGVR, h.Namespace, h.Name) {
 			out = append(out, h)
 		}
 	}
@@ -170,14 +195,14 @@ func (g *guardedReader) HelmReleases(ctx context.Context, ns string) ([]kube.Hel
 }
 
 func (g *guardedReader) HelmHistory(ctx context.Context, ns, name string) ([]kube.HelmInfo, error) {
-	if err := g.deny(ns); err != nil {
+	if err := g.denyRelease(ns, name); err != nil {
 		return nil, err
 	}
 	return g.Reader.HelmHistory(ctx, ns, name)
 }
 
 func (g *guardedReader) HelmGet(ctx context.Context, ns, name string, revision int) (*kube.HelmRelease, error) {
-	if err := g.deny(ns); err != nil {
+	if err := g.denyRelease(ns, name); err != nil {
 		return nil, err
 	}
 	return g.Reader.HelmGet(ctx, ns, name, revision)

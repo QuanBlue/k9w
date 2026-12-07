@@ -87,7 +87,7 @@ type xrayBuilder struct {
 	// nss, when set, are the namespaces an all-namespace tree reads, one list
 	// each (an account limited to namespaces may not list across all of them).
 	nss   []string
-	hide  func(string) bool
+	hide  func(ns, name string) bool
 	lists map[GVR]*xrayList
 	nodes int
 	cut   bool
@@ -95,9 +95,9 @@ type xrayBuilder struct {
 
 // XRay returns the tree of the object name of gvr in ns, or, with an empty
 // name, of every object of gvr in ns ("" = all namespaces). hide reports the
-// namespaces the reader must not learn about; nil hides none. A related list
+// objects (namespace and name) the reader must not learn about; nil hides none. A related list
 // the reader may not read is a line saying so.
-func (c *Client) XRay(ctx context.Context, gvr GVR, ns, name string, hide func(string) bool) (*XRayTree, error) {
+func (c *Client) XRay(ctx context.Context, gvr GVR, ns, name string, hide func(ns, name string) bool) (*XRayTree, error) {
 	return c.xray(&xrayBuilder{ctx: ctx, c: c, ns: ns, hide: hide, lists: map[GVR]*xrayList{}}, gvr, name)
 }
 
@@ -105,7 +105,7 @@ func (c *Client) XRay(ctx context.Context, gvr GVR, ns, name string, hide func(s
 // to the namespaces nss: each list is read per namespace and merged, as the
 // lists of the page do, so nothing is asked across all namespaces and no other
 // namespace shows (D5 of the authorization test). No namespaces: an empty tree.
-func (c *Client) XRayIn(ctx context.Context, gvr GVR, nss []string, hide func(string) bool) (*XRayTree, error) {
+func (c *Client) XRayIn(ctx context.Context, gvr GVR, nss []string, hide func(ns, name string) bool) (*XRayTree, error) {
 	if nss == nil {
 		nss = []string{}
 	}
@@ -161,7 +161,7 @@ func (b *xrayBuilder) list(gvr GVR) *xrayList {
 		return b.c.EachObject(b.ctx, gvr, ns, Selectors{}, maxListItems-seen, func(obj Object) {
 			seen++
 			o := reduceXRay(gvr, obj)
-			if b.hide != nil && b.hide(o.ns) || b.nss != nil && !slices.Contains(b.nss, o.ns) {
+			if b.hide != nil && b.hide(o.ns, o.name) || b.nss != nil && !slices.Contains(b.nss, o.ns) {
 				return
 			}
 			l.objs = append(l.objs, o)
@@ -246,7 +246,7 @@ func cannotList(gvr GVR, err error) string {
 }
 
 func (b *xrayBuilder) node(gvr GVR, o *xrayObj) *XRayNode {
-	if (b.hide != nil && b.hide(o.ns)) || !b.take() {
+	if (b.hide != nil && b.hide(o.ns, o.name)) || !b.take() {
 		return nil
 	}
 	n := &XRayNode{

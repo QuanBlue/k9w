@@ -918,6 +918,14 @@ been applied.
   (`propagation=Orphan`). A delete that carries an assistant proposal must not set it.
 - **Bulk actions** have no endpoint: the browser sends one request above per marked row, one
   after the other, so each passes every gate and writes its own audit line.
+- In a release namespace shared with other software (chart `protect.releaseNamespace=objects`, see
+  [security.md](security.md#1-protected-namespaces-enforced-in-k9w)) k9w's own objects answer
+  `404 not_found` on every read route, and any write in that namespace is refused with
+  `403 namespace_protected` (`namespace <ns> is read-only because k9w runs there`).
+- In a release namespace shared with other software (chart `protect.releaseNamespace=objects`, see
+  [security.md](security.md#1-protected-namespaces-enforced-in-k9w)) k9w's own objects answer
+  `404 not_found` on every read route, and any write in that namespace is refused with
+  `403 namespace_protected` (`namespace <ns> is read-only because k9w runs there`).
 - `/api/me` has `protectedNamespaces` for members of `k9w:super-admin` (and in
   dev mode) on the cluster k9w runs in, so the bulk confirm can ask more for them. Nobody else
   is told the names.
@@ -1187,14 +1195,15 @@ hexadecimal characters; anything else is `404 not_found`.
 | Request | Answer |
 |---|---|
 | `GET /api/ai/config` | `{"models":[{"ref","label","provider","redact","key","unavailable"}],"readOnly":bool,"toolCallsPerTurn":n,"userKeys":bool}`. `readOnly` true means proposals only explain what to do by hand. `key` is the API key a turn of this user would use with the model: `own`, `shared` or `none`. `unavailable: true` (left out otherwise) marks a model whose provider needs a key and has none; a turn with it ends with `no_key`. `userKeys: true` (left out otherwise) means at least one provider takes personal keys (F.7) |
-| `GET /api/ai/conversations` (also `GET`/`DELETE` of one) | These three take the cluster selector (`?cluster=` or `X-K9w-Cluster`, G.1): conversations belong to the cluster they were started on, and the primary cluster's are returned without a selector. `/api/ai/config` and `/api/ai/keys` are not scoped. |
+| `GET /api/ai/conversations` (also `GET`/`PATCH`/`DELETE` of one) | These four take the cluster selector (`?cluster=` or `X-K9w-Cluster`, G.1): conversations belong to the cluster they were started on, and the primary cluster's are returned without a selector. `/api/ai/config` and `/api/ai/keys` are not scoped. |
 | `GET /api/ai/conversations` | `{"conversations":[{"id","title","model","updated"}]}`, newest first; `[]` when none |
 | `GET /api/ai/conversations/{id}` | `{"id","model","rev","items":[...],"waiting":"" \| "question" \| "proposal","running":bool,"usage":{"in","out"},"ns"?,"goal"?}`; `"ctx"?` (`{"used","max"}`); each item has `kind` (`user`, `text`, `tool`, `question`, `answer`, `proposal`, `note`, `sys`), the matching `text`, `tool`, `question` or `proposal`, and for a decided proposal `outcome` (`done`, `failed`, `rejected`, `expired`) |
+| `PATCH /api/ai/conversations/{id}` | Body `{"title": "..."}` (at most 4 KiB, no other fields). The title is trimmed and must be 1 to 80 characters without control characters, else `400 bad_title` (`400 bad_request` for a body that is not that). `200` with the new summary `{"id","title","model","updated"}`; the last use, and so the 7-day retention, is not changed. It replaces the title taken from the first question. Stored with the same compare-and-swap as every save, so it works across replicas (`503 unavailable` if the store could not be written). Needs `X-CSRF-Token` |
 | `DELETE /api/ai/conversations/{id}` | `204`; the running turn of that conversation is stopped. Needs `X-CSRF-Token` like every state-changing request |
 
 Errors: `403 feature_disabled` ("the assistant is not enabled for this account") when the
 feature is off or the account may not use it; `404 not_found` for an unknown conversation
-(another user's included).
+(another user's included); this holds for `PATCH` and `DELETE` too. A conversation deleted on another replica or tab answers `404` on the next `GET`, `PATCH` or `DELETE`.
 
 ### F.3 Who may use it
 

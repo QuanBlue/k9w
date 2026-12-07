@@ -23,6 +23,8 @@ import { wireNs } from "./views/env";
 import { finishStepUp } from "./auth/stepup";
 import { enterView, stepFromView } from "./panes";
 import { bindingFor, bindingsFor, isTypingTarget, type KeyCtx } from "./keys";
+import { ContextMenuHost, installNativeGuard, openContextMenu, setRowMenuSource } from "./components/ContextMenu";
+import { rowMenuItems } from "./components/ctxmenu";
 import { isHelmRes } from "./helm";
 import { pressKey } from "./pressKey";
 import { FALLBACK, Registry, type ResourceInfo } from "./resources";
@@ -34,6 +36,8 @@ import { EnvCtx, type Env, type FlashLevel, type ViewHandle } from "./views/env"
 import { LogsView } from "./views/LogsView";
 import { ShellView } from "./views/ShellView";
 import { ContainersList, ResourceList } from "./views/TableView";
+import { LoadSpinner, PendingView } from "./components/LoadSpinner";
+import { restoreScrolls, retainable, RETAIN_MAX_MS, snapshotScreen, viewsLoading } from "./viewLoad";
 import { EditView } from "./views/EditView";
 import { isRoleRes, RBAC_GROUP } from "./rbac";
 import { assistantOn } from "./ai/visibility";
@@ -262,6 +266,23 @@ export function App(props: AppProps): JSX.Element {
     flashTimer = setTimeout(() => setFlashSig(null), FLASH_MS);
   }
   onCleanup(() => clearTimeout(flashTimer));
+  // A message clicked stays, in full (a long one is cut in the status line), until Esc or a click.
+  const [flashOpen, setFlashOpen] = createSignal<Flash | null>(null);
+  function openFlash(f: Flash) {
+    clearTimeout(flashTimer);
+    setFlashOpen(f);
+  }
+  createEffect(() => {
+    if (!flashOpen()) return;
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      setFlashOpen(null);
+    };
+    document.addEventListener("keydown", esc, true);
+    onCleanup(() => document.removeEventListener("keydown", esc, true));
+  });
 
   /** Reads the clusters again; the server answers from its cached health check, so this is cheap. */
   async function loadClusters(background = true): Promise<ClusterInfo[] | null> {
@@ -549,6 +570,37 @@ export function App(props: AppProps): JSX.Element {
   // A status line message belongs to the view it was said in: another view drops it, unless it
   // was said just now (a write that goes back as it reports).
   const viewKey = createMemo(() => [route().ns, route().resource, route().name, route().view].join("/"));
+
+  // A view that is loading (a list after ":pods", a namespace switch) does not blank the screen: the
+  // screen it replaces stays as a still copy, which cannot take a key or a click, so nothing acts on
+  // a stale row. The new view is mounted under it and takes the keys at once. The copy goes when the
+  // views report no load in progress (or after RETAIN_MAX_MS).
+  let slotEl!: HTMLDivElement;
+  const [kept, setKept] = createSignal<ReturnType<typeof snapshotScreen>>(null);
+  const screenKey = () => (spec().kind === "admin" ? "admin" : formatRoute(withoutListState(route())) + "|" + spec().kind);
+  let prevKind: string | undefined = untrack(() => spec().kind);
+  createComputed(
+    on(
+      screenKey,
+      () => {
+        const was = prevKind;
+        prevKind = untrack(() => spec().kind);
+        // Before the view is replaced: its DOM is still in the page. A copy already kept (the load goes on) stays.
+        if (untrack(kept) || !retainable(was) || !slotEl) return;
+        setKept(snapshotScreen(slotEl, (el) => el.classList.contains("view-retained") || el.classList.contains("view-spin")));
+      },
+      { defer: true },
+    ),
+  );
+  createEffect(() => {
+    screenKey();
+    if (viewsLoading() === 0) setKept(null);
+  });
+  createEffect(() => {
+    if (!kept()) return;
+    const t = setTimeout(() => setKept(null), RETAIN_MAX_MS);
+    onCleanup(() => clearTimeout(t));
+  });
   createEffect(
     on(
       viewKey,
@@ -825,6 +877,7 @@ export function App(props: AppProps): JSX.Element {
       }
       return;
     }
+    if (document.querySelector("[data-ctxmenu]")) return; // so does the right-click menu
     if (document.querySelector("[data-modal]")) return; // a confirmation dialog handles its own keys
     if (document.querySelector("[data-popup]")) return; // so does an open dropdown (components/Select.tsx)
     if (themeOpen() || ctxOpen()) return; // the pickers handle their own keys
@@ -894,6 +947,34 @@ export function App(props: AppProps): JSX.Element {
   const denied = createMemo(() => deniedActions(props.me.access, wireNs(route().ns)));
   const hints = createMemo(() => hintsFrom(bindingsFor(ctxs()), active()?.labels, [...(active()?.hidden ?? []), ...denied()]));
 
+  // Right click: the browser's menu stays off the app (except on fields, editors, the terminal and
+  // selected text), and a row of a list opens the actions its view offers. They come from the same
+  // bindings, labels and hidden/denied lists as the header hints; a choice presses the key, so it
+  // goes the way a typed key or a click on a hint goes (onKeyDown).
+  onCleanup(installNativeGuard());
+  setRowMenuSource((at) => {
+    const v = view();
+    if (!v) return;
+    const acts = rowMenuItems(bindingsFor(v.ctxs), v.labels, [...(v.hidden ?? []), ...denied()]);
+    const sel = v.selection?.();
+    openContextMenu({
+      x: at.x,
+      y: at.y,
+      title: sel?.name ?? v.helpTitle,
+      items: acts.map((a) => ({
+        label: a.label,
+        key: a.key,
+        danger: a.action === "delete" || a.action === "kill",
+        run: () => {
+          // The keys go to the view only while the table has the focus (not the assistant).
+          document.getElementById("main-grid")?.focus({ preventScroll: true });
+          setTimeout(() => press(a.press));
+        },
+      })),
+    });
+  });
+  onCleanup(() => setRowMenuSource(undefined));
+
   const connText = () => {
     const s = ws.state();
     if (s === "open") return "";
@@ -942,7 +1023,7 @@ export function App(props: AppProps): JSX.Element {
           )}
         </Show>
         <div class="split" classList={{ "split-panel": aiMode() === "panel" }}>
-        <div class="view-slot" classList={{ "view-hidden": aiMode() === "full" }}>
+        <div ref={slotEl} class="view-slot" classList={{ "view-hidden": aiMode() === "full" }}>
         {/* The admin console keeps its sidebar and focus when its section changes. */}
         {/* The filter and order of a list live in the address too, and do not rebuild it. */}
         <Show when={spec().kind === "admin" ? "admin" : formatRoute(withoutListState(route())) + "|" + spec().kind} keyed>
@@ -950,7 +1031,7 @@ export function App(props: AppProps): JSX.Element {
             <Switch>
               <Match when={spec().kind === "loading"}>
                 <Frame title={{ name: "k9w" }}>
-                  <Banner level="info">Loading resources…</Banner>
+                  <PendingView />
                 </Frame>
               </Match>
               <Match when={spec().kind === "error" && (spec() as { message: string }).message}>
@@ -1015,6 +1096,22 @@ export function App(props: AppProps): JSX.Element {
               </Match>
             </Switch>
           )}
+        </Show>
+        {/* The screen this one replaced stays as a still picture (dimmed after a moment) until the data is there. */}
+        <Show when={kept()}>
+          {(k) => (
+            <div
+              class="view-retained"
+              aria-hidden="true"
+              ref={(el) => {
+                for (const n of k().nodes) el.appendChild(n);
+                restoreScrolls(k().nodes, k().scrolls);
+              }}
+            />
+          )}
+        </Show>
+        <Show when={viewsLoading() > 0}>
+          <LoadSpinner />
         </Show>
         </div>
         <Show when={aiMode() !== "off" && aiOn()}>
@@ -1084,7 +1181,14 @@ export function App(props: AppProps): JSX.Element {
             {/* Keyed: a new message re-creates the bar, so its countdown starts again. */}
             <Show when={flash()} keyed fallback={<span class="flash" />}>
               {(f) => (
-                <span class={`flash flash-${f.level}`} role={f.level === "err" ? "alert" : "status"}>
+                <span
+                  class={`flash flash-${f.level}`}
+                  role={f.level === "err" ? "alert" : "status"}
+                  title={`${f.text}
+(click to keep it open)`}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => openFlash(f)}
+                >
                   <span class="flash-body">
                     {f.text}
                     <i class="flash-timer" style={{ "animation-duration": `${FLASH_MS}ms` }} aria-hidden="true" />
@@ -1093,7 +1197,19 @@ export function App(props: AppProps): JSX.Element {
               )}
             </Show>
             <Show when={ws.lastError()}>
-              <span class="flash flash-err">{ws.lastError()}</span>
+              {(err) => (
+                <span class="flash flash-err" title={err()} onMouseDown={(e) => e.preventDefault()} onClick={() => openFlash({ text: err(), level: "err" })}>
+                  {err()}
+                </span>
+              )}
+            </Show>
+            <Show when={flashOpen()}>
+              {(f) => (
+                <div class={`flash-full flash-${f().level}`} role="dialog" aria-label="Message" onMouseDown={(e) => e.preventDefault()} onClick={() => setFlashOpen(null)}>
+                  <span class="flash-full-text">{f().text}</span>
+                  <span class="flash-full-hint">Esc or click to close</span>
+                </div>
+              )}
             </Show>
             {/* In the status line, not floating over the buttons. */}
             <Show when={updateAvailable()}>
@@ -1170,6 +1286,7 @@ export function App(props: AppProps): JSX.Element {
             }}
           />
         </Show>
+        <ContextMenuHost />
         <Show when={ctxOpen()}>
           <ClusterPicker
             clusters={clusters()}

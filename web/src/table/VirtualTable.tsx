@@ -2,7 +2,9 @@
 // (plus overscan) is in the DOM. Rows are keyed by UID.
 
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { openRowMenu } from "../components/ContextMenu";
 import { fuzzyMatch, fuzzyRuns } from "../filter";
+import { paintHits } from "./paintHits";
 import { AGE_COLS, liveAge } from "./age";
 import { formatCell, usedClass } from "./format";
 import { NARROW_CH, narrowCols } from "./columns";
@@ -77,6 +79,15 @@ export function VirtualTable(props: VirtualTableProps): JSX.Element {
   /** A name with the characters a "-f" filter matched marked. */
   const marked = (text: string, needle: string) =>
     fuzzyRuns(text, fuzzyMatch(text, needle) ?? []).map((r) => (r.hit ? <mark class="fz">{r.text}</mark> : r.text));
+  // The "/" filter's matches are painted over the cells' text (paintHits: no elements added).
+  onMount(() => {
+    const stop = paintHits(el, ".tbody [role=gridcell]", m.textFilter) as (() => void) & { repaint?: () => void };
+    createEffect(() => {
+      m.textFilter();
+      stop.repaint?.();
+    });
+    onCleanup(stop);
+  });
   const cellExtra = (col: string, text: string, key: string) => [usedClass(col, text), props.cellClass?.(col, text, key)].filter(Boolean).join(" ");
   const numeric = createMemo(() => new Set(shown().filter((ci) => isNumericCol(m.cols()[ci] ?? { name: "", priority: 0 }))));
 
@@ -212,6 +223,12 @@ export function VirtualTable(props: VirtualTableProps): JSX.Element {
                     else if (e.ctrlKey || e.metaKey) m.toggleMark(k);
                   }}
                   onDblClick={() => props.onActivate?.(k)}
+                  onContextMenu={(e) => {
+                    // The cursor goes to the row first, as a click does: the actions are the row's.
+                    e.preventDefault();
+                    m.select(win().first + i());
+                    openRowMenu({ x: e.clientX, y: e.clientY });
+                  }}
                 >
                   <For each={shown()}>
                     {(ci) => {

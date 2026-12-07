@@ -42,11 +42,16 @@ func (s *Server) denyPath(w http.ResponseWriter, r *http.Request, id kube.Identi
 	} else if r.PathValue("ns") != "" {
 		gvr = kube.HelmGVR // /api/helm/{ns}/{name}/...
 	}
-	msg := s.protect.Target(id, gvr, ns, name, false)
+	msg, notFound := s.protect.Refusal(id, gvr, ns, name, false)
 	if msg == "" {
 		return false
 	}
 	s.auditProtected(id, s.clientIP(r), gvr.String(), ns, name)
+	if notFound {
+		// An object of k9w in the shared namespace: the answer does not say why.
+		writeError(w, http.StatusNotFound, "not_found", msg)
+		return true
+	}
 	writeError(w, http.StatusForbidden, "namespace_protected", msg)
 	return true
 }
@@ -59,18 +64,25 @@ func (s *Server) hiddenObject(w http.ResponseWriter, id kube.Identity, r *http.R
 	writeError(w, http.StatusNotFound, "not_found", gvr.Resource+" \""+name+"\" not found")
 }
 
-// wsProtect is ws.Handler.Protect.
-func (s *Server) wsProtect(id kube.Identity, ip, op, ns string) string {
-	msg, denied := s.protect.Denied(id, ns)
-	if !denied {
-		return ""
-	}
+// wsProtect is ws.Handler.Protect. Logs name a pod, which may be k9w's own in
+// a shared namespace; a shell is a write there (the namespace is read-only).
+func (s *Server) wsProtect(id kube.Identity, ip, op, ns, pod string) string {
+	var msg string
+	var denied bool
 	res := "v1/pods"
 	switch op {
 	case "logs":
 		res = "pods/log"
+		msg, _ = s.protect.DeniedObject(id, kube.GVR{Version: "v1", Resource: "pods"}, ns, pod)
+		denied = msg != ""
 	case "exec":
 		res = "pods/exec"
+		msg, denied = s.protect.DeniedWrite(id, ns)
+	default:
+		msg, denied = s.protect.Denied(id, ns)
+	}
+	if !denied {
+		return ""
 	}
 	s.auditProtected(id, ip, res, ns, "")
 	return msg

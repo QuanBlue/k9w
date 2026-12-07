@@ -2,7 +2,7 @@
 // only re-renders the rows it names; membership changes only touch the window.
 
 import { batch, createMemo, createSelector, createSignal, type Accessor, type Signal } from "solid-js";
-import { filterKeys, parseTableFilter } from "../filter";
+import { filterKeys, parseTableFilter, type ParsedFilter } from "../filter";
 import type { Col, Row, TableFrame } from "../ws/protocol";
 import { TableData, type TableError } from "./data";
 import { defaultCols } from "./columns";
@@ -32,6 +32,8 @@ export interface TableModel {
   setFilter(f: string): void;
   /** The text of an active "-f" filter (lower case), whose characters the NAME cells highlight; else "". */
   fuzzy: Accessor<string>;
+  /** The plain-text or expression filter (not inverted) whose matches the cells highlight; else null. */
+  textFilter: Accessor<ParsedFilter | null>;
   wide: Accessor<boolean>;
   setWide(w: boolean): void;
   sort: Accessor<SortSpec>;
@@ -111,6 +113,10 @@ export function createTableModel(): TableModel {
   const fuzzy = createMemo(() => {
     const f = parsed();
     return f?.kind === "fuzzy" ? f.needle : "";
+  });
+  const textFilter = createMemo(() => {
+    const f = parsed();
+    return f?.kind === "text" && !f.text.invert ? f.text : null;
   });
   const sc = createMemo(() => stateCols(cols()));
 
@@ -217,6 +223,7 @@ export function createTableModel(): TableModel {
     error,
     filter,
     fuzzy,
+    textFilter,
     wide,
     setWide,
     sort,

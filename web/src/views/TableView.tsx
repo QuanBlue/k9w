@@ -27,7 +27,7 @@ import { createTableModel, type TableModel } from "../table/model";
 import { VirtualTable } from "../table/VirtualTable";
 import { armReveal, armShell, disabledReason, hiddenActions, isPodRes, writeCtxs, writeErrorText } from "../writes";
 import { scopeOf, useEnv, wireNs, type Env } from "./env";
-import { count } from "../count";
+import { trackViewLoading } from "../viewLoad";
 
 const GRID_ID = "main-grid";
 // Set image and drain are forms of their own: a chunk fetched the first time one opens.
@@ -152,6 +152,8 @@ export function TableFrame(props: {
 }): JSX.Element {
   const m = props.m;
   const env = useEnv();
+  // The shell keeps the previous screen and shows its spinner while this one waits for its rows.
+  trackViewLoading(() => m.loading() && !m.error() && !props.error);
   const empty = () => emptyText({ total: m.total(), filter: m.filter(), what: props.title, where: whereOf(props.scope, !!props.namespaced), missingNs: props.namespaced ? env.missingNs?.() : undefined });
   // Rows that stopped updating say so, with their age.
   const [now, setNow] = createSignal(Date.now());
@@ -197,9 +199,6 @@ export function TableFrame(props: {
       </Show>
       <Show when={filterError(m.filter())}>
         <Banner level="err">{filterError(m.filter())}</Banner>
-      </Show>
-      <Show when={m.loading() && !m.error() && !props.error}>
-        <Banner level="info">Loading… {m.total() > 0 ? count(m.total(), "row") : ""}</Banner>
       </Show>
       {props.bar}
       <VirtualTable

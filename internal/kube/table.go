@@ -46,6 +46,8 @@ type Row struct {
 	// ClaimNamespace is the namespace of the claim a PersistentVolume is bound
 	// to ("" for other rows): the volume is hidden where that namespace is.
 	ClaimNamespace string `json:"-"`
+	// ClaimName is the name of that claim.
+	ClaimName string `json:"-"`
 	// Controller is the UID of the controlling owner, set for Jobs only (the
 	// Jobs of a CronJob are a view of their own).
 	Controller string `json:"-"`

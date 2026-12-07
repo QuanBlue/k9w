@@ -4,6 +4,7 @@
 import { createSignal, onMount, type JSX } from "solid-js";
 import { MIN_PASSWORD } from "../auth/password";
 import { Modal } from "./Dialogs";
+import { PasswordInput } from "./PasswordInput";
 
 /** :passwd: the current password, the new one twice. */
 export function ChangePasswordDialog(props: { onSubmit: (current: string, next: string) => Promise<string | null>; onCancel: () => void }): JSX.Element {
@@ -44,11 +45,11 @@ export function ChangePasswordDialog(props: { onSubmit: (current: string, next: 
     <Modal title="Change your password" onCancel={props.onCancel}>
       <form class="auth-form acct-form" onSubmit={submit}>
         <label for="pw-current">Current password</label>
-        <input ref={cur} id="pw-current" type="password" autocomplete="current-password" />
+        <PasswordInput ref={cur} id="pw-current" autocomplete="current-password" />
         <label for="pw-new">New password</label>
-        <input ref={next} id="pw-new" type="password" autocomplete="new-password" />
+        <PasswordInput ref={next} id="pw-new" autocomplete="new-password" />
         <label for="pw-again">New password again</label>
-        <input ref={again} id="pw-again" type="password" autocomplete="new-password" />
+        <PasswordInput ref={again} id="pw-again" autocomplete="new-password" />
         <p class="acct-hint">At least {MIN_PASSWORD} characters; a passphrase of a few words is easy to type and hard to guess. All your sessions end: you sign in again.</p>
         <div class="auth-err" role="alert">
           {err()}

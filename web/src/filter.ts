@@ -66,6 +66,8 @@ export interface ParsedFilter {
   invert: boolean;
   /** Set when the filter is a regular expression: used instead of the needle. */
   test?: (text: string) => boolean;
+  /** The spans of a lower-cased text the expression matches (to highlight). */
+  spans?: (text: string) => [number, number][];
   /** Why the expression cannot be used; the needle is then matched as plain text. */
   error?: string;
 }
@@ -89,7 +91,36 @@ export function parseFilter(raw: string): ParsedFilter | null {
   if (!forced && !LOOKS_LIKE_REGEX.test(s)) return f;
   // Not lower-cased first: \D, \W and \S mean the opposite of \d, \w and \s.
   const re = compileRegex(s);
-  return "error" in re ? { ...f, error: re.error } : { ...f, test: re.test };
+  return "error" in re ? { ...f, error: re.error } : { ...f, test: re.test, spans: re.spans };
+}
+
+/**
+ * The [start, end) spans of text a text filter matched: every occurrence of the needle, or the
+ * matches of the expression. None for no filter, an inverted one, or a label or fuzzy filter.
+ */
+export function highlightSpans(text: string, f: ParsedFilter | null): [number, number][] {
+  if (!f || f.invert || text === "") return [];
+  const lower = text.toLowerCase();
+  // A few characters change length when lower-cased: the spans would be off, so show none.
+  if (lower.length !== text.length) return [];
+  if (f.test) return f.spans ? f.spans(lower) : [];
+  const out: [number, number][] = [];
+  for (let at = lower.indexOf(f.needle); at >= 0 && f.needle !== ""; at = lower.indexOf(f.needle, at + f.needle.length)) out.push([at, at + f.needle.length]);
+  return out;
+}
+
+/** text cut at the spans: the highlighted pieces (hit) and the rest, in order, for rendering as text nodes and <mark>s. */
+export function spanRuns(text: string, spans: readonly [number, number][]): { text: string; hit: boolean }[] {
+  if (spans.length === 0) return [{ text, hit: false }];
+  const out: { text: string; hit: boolean }[] = [];
+  let at = 0;
+  for (const [a, b] of spans) {
+    if (a > at) out.push({ text: text.slice(at, a), hit: false });
+    out.push({ text: text.slice(a, b), hit: true });
+    at = b;
+  }
+  if (at < text.length) out.push({ text: text.slice(at), hit: false });
+  return out;
 }
 
 /** What is wrong with the regular expression of a filter, or null. */

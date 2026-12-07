@@ -739,7 +739,7 @@ func (w *watch) apply(m msg) {
 			if e.uid == "" {
 				continue
 			}
-			if w.hide != nil && w.hide(e.scopeNS(), e.name) {
+			if w.hide != nil && w.hide(e.scope()) {
 				// A row that becomes hidden (a volume bound to a claim in a
 				// protected namespace) leaves the table the subscribers have.
 				w.pending[e.uid] = pend{e: e, deleted: true}
@@ -1285,7 +1285,7 @@ func (w *watch) visible(rows []entry) []entry {
 	}
 	out := rows[:0:0]
 	for _, e := range rows {
-		if !w.hide(e.scopeNS(), e.name) {
+		if !w.hide(e.scope()) {
 			out = append(out, e)
 		}
 	}

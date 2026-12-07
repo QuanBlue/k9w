@@ -8,6 +8,10 @@ import { isTypingTarget } from "../keys";
 import { prefillText, takePrefill } from "./prefill";
 import { Banner, Frame } from "../components/Frame";
 import { Hint, Hints, MenuBox } from "../components/MenuBox";
+import { ConfirmDialog } from "../components/Dialogs";
+import { menuAt } from "../components/ContextMenu";
+import { Splitter } from "../components/Splitter";
+import { ApiError } from "../api";
 import { ago } from "../clusters";
 import { Logo } from "../components/Logo";
 import type { Registry } from "../resources";
@@ -21,7 +25,8 @@ import { keyNote, UNAVAILABLE, usable } from "./models";
 import { exportName, toMarkdown } from "./exportmd";
 import { rotate, starters } from "./suggest";
 import { cleanGoal, COMMANDS, matchModel, parseNs, parseSlash, suggest, type Cmd, type Suggestion } from "./slash";
-import { deleteConversation, listConversations } from "./api";
+import { deleteConversation, listConversations, renameConversation } from "./api";
+import { checkTitle, clampAfterDelete, withoutConv, withTitle } from "./convEdit";
 import { newestFirst } from "./recent";
 import { Markdown } from "./Markdown";
 import { ProposalCard } from "./Proposal";
@@ -165,7 +170,7 @@ export function Conversation(props: ConversationProps): JSX.Element {
    */
   function clickToInput(e: MouseEvent) {
     const t = e.target as HTMLElement | null;
-    if (!t || t.closest("button, a, input, textarea, select, label, [role=option], [contenteditable], .ai-tool-row, .ai-models, .ai-slash, .ai-side, [data-menu]")) return;
+    if (!t || t.closest("button, a, input, textarea, select, label, [role=option], [contenteditable], .ai-tool-row, .ai-models, .ai-slash, .ai-side, .splitter, [data-menu]")) return;
     const sel = window.getSelection();
     if (sel && !sel.isCollapsed && sel.toString().trim() !== "") return;
     if (picking() || histOpen() || s().waiting === "proposal") return;
@@ -516,9 +521,34 @@ export function Conversation(props: ConversationProps): JSX.Element {
       setLocals([]);
       setStick(true);
     } catch (e) {
-      say("err", "cannot open that conversation: " + String(e instanceof Error ? e.message : e));
+      openFailed(c, e);
     }
     focusInput();
+  }
+  /**
+   * A conversation that cannot be opened. One that is gone (deleted in another tab, or past its
+   * days) just leaves the lists, with a short note; any other error is said as it is.
+   */
+  function openFailed(c: ConversationSummary, e: unknown) {
+    if (e instanceof ApiError && e.status === 404) {
+      patchLists((l) => withoutConv(l, c.id));
+      setHistAt((a) => clampAfterDelete(a, hist().length));
+      setSideAt((a) => clampAfterDelete(a, sideRows().length, 1));
+      flashNote("That conversation no longer exists: it was removed from the list.");
+      return;
+    }
+    say("err", "cannot open that conversation: " + String(e instanceof Error ? e.message : e));
+  }
+  /** A note that goes away by itself after a few seconds (or with the next message). */
+  function flashNote(text: string) {
+    const l: Local = { kind: "info", text };
+    setLocals((x) => [...x, l]);
+    setStick(true);
+    setTimeout(() => setLocals((x) => x.filter((y) => y !== l)), 4000);
+  }
+  /** Closes the slash command list shown by /help. */
+  function closeHelp() {
+    setLocals((x) => x.filter((y) => y.kind !== "help"));
   }
   /** A starter question goes into the input (never sent by itself), with the caret at its end. */
   function fillInput(text: string) {
@@ -540,23 +570,133 @@ export function Conversation(props: ConversationProps): JSX.Element {
       setLocals([]);
       setStick(true);
     } catch (e) {
-      say("err", "cannot open that conversation: " + String(e instanceof Error ? e.message : e));
+      openFailed(c, e);
     }
     focusInput();
   }
 
-  async function deleteFromHistory(i: number) {
-    const c = hist()[i];
+  // ---- rename and delete of one conversation (the history and the side list share them) ----
+  const [editId, setEditId] = createSignal<string | null>(null);
+  const [editText, setEditText] = createSignal("");
+  const [editErr, setEditErr] = createSignal("");
+  const [askDel, setAskDel] = createSignal<ConversationSummary | null>(null);
+  let editBusy = false;
+  let editBack: () => void = () => {};
+
+  function startRename(c: ConversationSummary | undefined, back: () => void) {
+    if (!c) return;
+    editBack = back;
+    setEditErr("");
+    setEditText(c.title);
+    setEditId(c.id);
+  }
+  function endEdit() {
+    setEditId(null);
+    setEditErr("");
+    editBack();
+  }
+  function patchLists(f: (l: ConversationSummary[]) => ConversationSummary[]) {
+    setHist(f);
+    setSide(f);
+    setRecent(f);
+  }
+  async function commitRename() {
+    const id = editId();
+    if (!id || editBusy) return;
+    const r = checkTitle(editText());
+    if (!r.ok) return setEditErr(r.error);
+    editBusy = true;
+    try {
+      const sum = await renameConversation(id, r.title);
+      patchLists((l) => withTitle(l, id, sum.title ?? r.title));
+      endEdit();
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 404) {
+        patchLists((l) => withoutConv(l, id));
+        if (id === s().conv) st.newConversation();
+        say("err", "that conversation is gone");
+        endEdit();
+      } else {
+        setEditErr("cannot rename it: " + String(e instanceof Error ? e.message : e));
+      }
+    } finally {
+      editBusy = false;
+    }
+  }
+  /** The title field of a row: Enter saves, Esc cancels, nothing reaches the panel's keys. */
+  function renameField(): JSX.Element {
+    return (
+      <>
+        <input
+          class="ai-rename"
+          aria-label="Conversation title"
+          autocomplete="off"
+          spellcheck={false}
+          value={editText()}
+          ref={(el) => queueMicrotask(() => (el.focus({ preventScroll: true }), el.select()))}
+          onInput={(e) => (setEditText(e.currentTarget.value), setEditErr(""))}
+          onClick={(e) => e.stopPropagation()}
+          onKeyDown={(e) => {
+            e.stopPropagation();
+            if (e.isComposing) return;
+            if (e.key === "Enter") (e.preventDefault(), void commitRename());
+            else if (e.key === "Escape") (e.preventDefault(), endEdit());
+          }}
+        />
+        <Show when={editErr()}>
+          <span class="ai-rename-err">{editErr()}</span>
+        </Show>
+      </>
+    );
+  }
+  /** The mouse buttons of a row. */
+  function rowActions(c: ConversationSummary, back: () => void): JSX.Element {
+    return (
+      <span class="ai-row-act">
+        <button type="button" class="link" tabindex="-1" title="Rename (r)" aria-label="Rename" onMouseDown={(e) => e.preventDefault()} onClick={(e) => (e.stopPropagation(), startRename(c, back))}>
+          ✎
+        </button>
+        <button type="button" class="link" tabindex="-1" title="Delete (d)" aria-label="Delete" onMouseDown={(e) => e.preventDefault()} onClick={(e) => (e.stopPropagation(), setAskDel(c))}>
+          ✕
+        </button>
+      </span>
+    );
+  }
+  async function doDelete() {
+    const c = askDel();
+    setAskDel(null);
     if (!c) return;
     try {
       await deleteConversation(c.id);
     } catch (e) {
-      setHistErr("cannot delete it: " + String(e instanceof Error ? e.message : e));
-      return;
+      if (!(e instanceof ApiError && e.status === 404)) {
+        const msg = "cannot delete it: " + String(e instanceof Error ? e.message : e);
+        setHistErr(msg);
+        say("err", msg);
+        return;
+      }
     }
-    if (c.id === s().conv) st.newConversation();
-    setHist((l) => l.filter((x) => x.id !== c.id));
-    setHistAt((a) => Math.max(0, Math.min(a, hist().length - 1)));
+    if (c.id === s().conv) {
+      st.newConversation();
+      clearDraft();
+      setLocals([]);
+      setStick(true);
+    }
+    patchLists((l) => withoutConv(l, c.id));
+    setHistAt((a) => clampAfterDelete(a, hist().length));
+    setSideAt((a) => clampAfterDelete(a, sideRows().length, 1));
+    if (!histOpen()) (full() ? focusSide() : focusInput());
+  }
+  const backHist = () => {};
+  const backSide = () => queueMicrotask(() => sideEl?.focus({ preventScroll: true }));
+  /** The right-click menu of a conversation: the same three things as the keys <enter>, <r> and <d>. */
+  function convMenu(e: MouseEvent, c: ConversationSummary, open: () => void, back: () => void) {
+    menuAt(e, visible(c.title || "(untitled)"), [
+      { label: "Open", key: "enter", run: open },
+      { label: "Rename", key: "r", run: () => startRename(c, back) },
+      // The same confirmation as the key and the button.
+      { label: "Delete", key: "d", danger: true, run: () => setAskDel(c) },
+    ]);
   }
 
   // ---- full screen: the conversations on the left (a pane of the Tab cycle) ----
@@ -628,6 +768,12 @@ export function Conversation(props: ConversationProps): JSX.Element {
     if (e.key === "g" || e.key === "Home") return (consume(), setSideAt(0));
     if (e.key === "G" || e.key === "End") return (consume(), setSideAt(n - 1));
     if (e.key === "Enter") return (consume(), void openFromSide(sideAt()));
+    if (e.key === "r" || e.key === "d" || e.key === "Delete") {
+      const c = sideRows()[sideAt() - 1];
+      if (!c) return;
+      consume();
+      return e.key === "r" ? startRename(c, backSide) : setAskDel(c);
+    }
     if (e.key === "/") {
       consume();
       setSideQ("");
@@ -774,6 +920,8 @@ export function Conversation(props: ConversationProps): JSX.Element {
     // A dialog, the help, the guide or the theme picker on top owns the keys.
     if (document.querySelector("[data-modal], [data-stepup], .overlay")) return;
     const consume = () => (e.preventDefault(), e.stopPropagation());
+    // The title field of a conversation row has its own keys.
+    if ((e.target as HTMLElement | null)?.classList?.contains("ai-rename")) return;
 
     // The conversation list (/history).
     if (histOpen()) {
@@ -783,7 +931,8 @@ export function Conversation(props: ConversationProps): JSX.Element {
       if (e.key === "j" || e.key === "ArrowDown") setHistAt((i) => Math.min(n - 1, i + 1));
       else if (e.key === "k" || e.key === "ArrowUp") setHistAt((i) => Math.max(0, i - 1));
       else if (e.key === "Enter") void openFromHistory(histAt());
-      else if (e.key === "d" || e.key === "Delete") void deleteFromHistory(histAt());
+      else if (e.key === "d" || e.key === "Delete") setAskDel(hist()[histAt()] ?? null);
+      else if (e.key === "r") startRename(hist()[histAt()], backHist);
       else if (e.key === "Escape") (setHistOpen(false), focusInput());
       else handled = false;
       if (handled) consume();
@@ -831,6 +980,7 @@ export function Conversation(props: ConversationProps): JSX.Element {
       }
     }
     if (!typing && isTypingTarget(t)) return; // the command bar, a dialog field...
+    if (e.key === "Escape" && !e.ctrlKey && !e.altKey && !e.metaKey && locals().some((l) => l.kind === "help")) return (consume(), closeHelp());
     if (!ready()) {
       if (e.key === "Escape") (consume(), props.onClose());
       return;
@@ -1249,6 +1399,7 @@ ${open() ? "click to hide the details" : "click for the details (t: all)"}`}
                 aria-selected={s().conv === ""}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => newFromSide()}
+                onContextMenu={(e) => menuAt(e, "Conversations", [{ label: "New conversation", key: "enter", run: newFromSide }])}
               >
                 <span class="ai-side-t">+ New conversation</span>
               </div>
@@ -1262,9 +1413,20 @@ ${open() ? "click to hide the details" : "click for the details (t: all)"}`}
                     title={c.title}
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={() => void openFromSide(i() + 1)}
+                    onContextMenu={(e) => convMenu(e, c, () => void openFromSide(i() + 1), backSide)}
                   >
-                    <span class="ai-side-t">{visible(c.title || "(untitled)")}</span>
-                    <span class="ai-side-ago">{ago(c.updated)} ago</span>
+                    <Show
+                      when={editId() === c.id}
+                      fallback={
+                        <>
+                          <span class="ai-side-t">{visible(c.title || "(untitled)")}</span>
+                          <span class="ai-side-ago">{ago(c.updated)} ago</span>
+                          {rowActions(c, backSide)}
+                        </>
+                      }
+                    >
+                      {renameField()}
+                    </Show>
                   </div>
                 )}
               </For>
@@ -1272,10 +1434,12 @@ ${open() ? "click to hide the details" : "click for the details (t: all)"}`}
                 <div class="ai-dim ai-side-empty">no match</div>
               </Show>
             </div>
-            <div class="ai-side-foot ai-dim" title="j/k move · enter open · / filter · tab back to the input">
-              <b>j/k</b> <b>↵</b> open <b>/</b> filter
+            <div class="ai-side-foot ai-dim" title="j/k move · enter open · r rename · d delete · / filter · tab back to the input">
+              <b>j/k</b> <b>↵</b> open <b>r</b> <b>d</b> <b>/</b> filter
             </div>
           </nav>
+          {/* Drag to widen or narrow the history; a double click restores the default. */}
+          <Splitter storeKey="k9w.aiSideWidth" edge="start" cssVar="--ai-side-w" minSized={18} minOther={40} label="Conversations width" />
         </Show>
         <div class="ai-stage">
         <div class="ai-main">
@@ -1330,7 +1494,7 @@ ${dataNote(m())}`} onMouseDown={(e) => e.preventDefault()} onClick={() => setPic
                   count={hist().length}
                   class="ai-models ai-hist"
                   onClose={() => (setHistOpen(false), focusInput())}
-                  foot={<Hints items={[["j/k", "move"], ["enter", "open"], ["d", "delete"], ["esc", "back"]]} />}
+                  foot={<Hints items={[["j/k", "move"], ["enter", "open"], ["r", "rename"], ["d", "delete"], ["esc", "back"]]} />}
                 >
                 <div class="ai-menu-list" role="listbox" aria-label="Conversations">
                   <Show when={histErr()}>
@@ -1341,18 +1505,45 @@ ${dataNote(m())}`} onMouseDown={(e) => e.preventDefault()} onClick={() => setPic
                   </Show>
                   <For each={hist()}>
                     {(c, i) => (
-                      <div role="option" class="picker-item ai-model-item ai-hist-item mi-row" classList={{ sel: histAt() === i() }} aria-selected={histAt() === i()} onMouseDown={(e) => e.preventDefault()} onClick={() => void openFromHistory(i())}>
+                      <div role="option" class="picker-item ai-model-item ai-hist-item mi-row" classList={{ sel: histAt() === i() }} aria-selected={histAt() === i()} onMouseDown={(e) => e.preventDefault()} onClick={() => void openFromHistory(i())} onContextMenu={(e) => convMenu(e, c, () => void openFromHistory(i()), backHist)}>
                         <span class="mk mk-num">&lt;{i() + 1}&gt;</span>
-                        <span class="mi-main">
-                          {c.id === s().conv ? "* " : ""}
-                          {visible(c.title || "(untitled)")}
-                        </span>
-                        <span class="picker-note mi-side">{ago(c.updated)} ago</span>
+                        <Show
+                          when={editId() === c.id}
+                          fallback={
+                            <>
+                              <span class="mi-main">
+                                {c.id === s().conv ? "* " : ""}
+                                {visible(c.title || "(untitled)")}
+                              </span>
+                              <span class="picker-note mi-side">{ago(c.updated)} ago</span>
+                              {rowActions(c, backHist)}
+                            </>
+                          }
+                        >
+                          {renameField()}
+                        </Show>
                       </div>
                     )}
                   </For>
                 </div>
                 </MenuBox>
+              </Show>
+
+              <Show when={askDel()} keyed>
+                {(c) => (
+                  <ConfirmDialog
+                    title="Delete conversation"
+                    confirmLabel="Delete"
+                    danger
+                    message={
+                      <p>
+                        Delete <b>{visible(c.title || "(untitled)")}</b>? It cannot be read or continued afterwards. This cannot be undone.
+                      </p>
+                    }
+                    onConfirm={() => void doDelete()}
+                    onCancel={() => (setAskDel(null), histOpen() ? undefined : full() ? focusSide() : focusInput())}
+                  />
+                )}
               </Show>
 
               <Show when={picking()}>
@@ -1425,6 +1616,12 @@ ${dataNote(m())}`} onMouseDown={(e) => e.preventDefault()} onClick={() => setPic
                         when={l.kind !== "help"}
                         fallback={
                           <div class="ai-help" role="note" aria-label="Slash commands">
+                            <div class="ai-help-head">
+                              <span class="ai-dim">Slash commands</span>
+                              <button type="button" class="link ai-help-close" tabindex="-1" title="Close (esc)" aria-label="Close the help" onMouseDown={(e) => e.preventDefault()} onClick={(e) => (e.stopPropagation(), closeHelp(), focusInput())}>
+                                &lt;esc&gt; close ✕
+                              </button>
+                            </div>
                             <For each={COMMANDS}>
                               {(c) => (
                                 <div class="ai-help-row">

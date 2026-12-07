@@ -130,7 +130,7 @@ func checkPods(ctx context.Context, r Reader, o Options, now time.Time) (Section
 	var fs []Finding
 	trunc, err := listAll(ctx, r, podsGVR, o.Namespace, sel0, PodPage, PodPages, func(raw json.RawMessage) {
 		var p podJSON
-		if json.Unmarshal(raw, &p) != nil || (o.Hide != nil && o.Hide(p.Metadata.Namespace)) {
+		if json.Unmarshal(raw, &p) != nil || (o.Hide != nil && o.Hide(p.Metadata.Namespace, p.Metadata.Name)) {
 			return
 		}
 		s.Counts["total"]++

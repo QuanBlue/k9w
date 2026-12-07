@@ -895,6 +895,11 @@ spec:
             # Only k9w:super-admin reaches these through k9w, whatever RBAC allows. Without extra
             # namespaces the variable is left out: k9w then protects the namespace it runs in
             # (POD_NAMESPACE), wherever the manifests are applied.
+            # The release namespace: hidden whole (namespace), or, when it is shared with other
+            # software, shown read-only with only k9w's own objects hidden (objects: the release
+            # name, the chart's fullname and the other names identify them). See protect in values.yaml.
+            - name: K9W_PROTECT_RELEASE_NAMESPACE
+              value: "namespace"
             # Where a remote cluster's API server may be (see `clusters` in values.yaml); also
             # read by `k9w cluster`.
             - name: K9W_CLUSTER_ALLOW_CIDRS

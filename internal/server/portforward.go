@@ -391,7 +391,7 @@ func (s *Server) checkForward(account kube.Identity, key string, factory *kube.F
 		case res.Identity.Key() != key:
 			return &portforward.Ended{Reason: portforward.ReasonAccess}
 		}
-		if _, denied := s.protect.Denied(res.Identity, ns); denied {
+		if _, denied := s.protect.DeniedWrite(res.Identity, ns); denied {
 			return &portforward.Ended{Reason: portforward.ReasonAccess}
 		}
 		return nil

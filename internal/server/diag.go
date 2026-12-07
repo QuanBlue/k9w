@@ -37,7 +37,7 @@ func (s *Server) handleDiag(w http.ResponseWriter, r *http.Request, id kube.Iden
 	if !ok {
 		return
 	}
-	hide := s.protect.HiddenNamespace(id)
+	hide := s.protect.HiddenIn(id)
 	// The identity key leaves out the account's own groups, which decide the
 	// filter: a report is never shared across it.
 	key := id.Key() + "\x00" + strconv.FormatBool(hide != nil) + "\x00" + ns
@@ -55,7 +55,7 @@ func (s *Server) handleDiag(w http.ResponseWriter, r *http.Request, id kube.Iden
 }
 
 // diagReport is the shared report of id for the namespace scope ns ("" for all).
-func (s *Server) diagReport(ctx context.Context, id kube.Identity, c *kube.Client, ns string, hide func(string) bool) (*diag.Report, error) {
+func (s *Server) diagReport(ctx context.Context, id kube.Identity, c *kube.Client, ns string, hide func(ns, name string) bool) (*diag.Report, error) {
 	// The identity key leaves out the account's own groups, which decide the
 	// filter: a report is never shared across it.
 	key := id.Key() + "\x00" + strconv.FormatBool(hide != nil) + "\x00" + ns

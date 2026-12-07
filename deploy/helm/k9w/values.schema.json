@@ -295,6 +295,13 @@
       }
     },
     "protectedNamespaces": {"type": "array", "items": {"$ref": "#/definitions/namespace"}},
+    "protect": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "releaseNamespace": {"type": "string", "enum": ["auto", "namespace", "objects"], "description": "auto: namespace in a namespace made for k9w (named like the release, or k9w), objects in a shared one. namespace hides the whole release namespace from everyone but k9w:super-admin; objects shows it read-only and hides only k9w's own objects."}
+      }
+    },
     "clusters": {
       "type": "object",
       "additionalProperties": false,

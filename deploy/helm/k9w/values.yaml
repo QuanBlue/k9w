@@ -99,8 +99,22 @@ rbac:
   editorClusterWide: false
   accessNamespaces: []
 
-# Namespaces only k9w:super-admin may see (the release namespace always is).
+# Namespaces only k9w:super-admin may see, whole. The release namespace is one of them, unless it
+# is shared (protect.releaseNamespace below); a namespace listed here stays hidden whole either way.
 protectedNamespaces: []
+
+# How k9w keeps its own namespace (where its Secrets are) from everyone but k9w:super-admin.
+protect:
+  # auto: "namespace" when k9w has a namespace of its own (named like the release, or "k9w"),
+  #       "objects" when it is installed in a shared one (monitoring, ...).
+  # namespace: the whole release namespace is hidden: not listed, nothing in it readable.
+  # objects: the namespace is listed and readable, and read-only for everyone but k9w:super-admin
+  #          (no write, shell or port forward in it, whatever their roles); only k9w's own objects
+  #          are hidden from them: those named like the chart's fullname or "k9w" (or "k9w-..."),
+  #          the Helm release Secrets, and the existing ServiceAccount, claims and AI Secret you
+  #          name in serviceAccount.name, persistence.existingClaim, audit.persistence.existingClaim
+  #          and ai.existingSecret. Do not name other software's objects like these.
+  releaseNamespace: auto
 
 # Allowed / refused API server ranges for remote clusters.
 clusters:

@@ -39,9 +39,15 @@ export function headRoom(held: number, cap: number, n: number): number {
 const pad = (n: number) => String(n).padStart(2, "0");
 const hms = (d: Date) => `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 
-/** The separator "m" inserts. */
+/** The separator "m" inserts (what a copy or save holds; the view draws it as a full-width rule). */
 export function markLine(d: Date): string {
-  return `${"─".repeat(24)} mark ${hms(d)} ${"─".repeat(24)}`;
+  return `── mark ${hms(d)} ──`;
+}
+
+/** The label of a separator line ("── stream ended ──" gives "stream ended"), or undefined for any other line. */
+export function ruleLabel(text: string): string | undefined {
+  const m = /^─{1,}\s(.+?)\s─{1,}$/.exec(text);
+  return m ? m[1] : undefined;
 }
 
 /** The visible (filtered) lines as text, with timestamps and "pod/container" tags when they are shown. */

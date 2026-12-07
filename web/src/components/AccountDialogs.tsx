@@ -15,6 +15,16 @@ const GROUP_NOTES: Record<string, string> = {
   "k9w:super-admin": "everything in k9w, and admin on every cluster",
 };
 
+/** The built-in groups are levels, each including the one below: a user has one of them, or none (custom groups only). */
+const ROLES = ["k9w:viewer", "k9w:editor", "k9w:super-admin"] as const;
+const isRole = (g: string): boolean => (ROLES as readonly string[]).includes(g);
+
+/** One role only: of several built-in groups the highest is kept. */
+export function oneRole(groups: readonly string[]): string[] {
+  const top = [...ROLES].reverse().find((r) => groups.includes(r));
+  return groups.filter((g) => !isRole(g) || g === top);
+}
+
 const NAME_RE = /^[a-z0-9]([a-z0-9._-]{0,62}[a-z0-9])?$/;
 
 /** Why a username is not valid, or "" when it is; the same rule as the server. */
@@ -43,7 +53,7 @@ export function UserDialog(props: {
   let nameInput: HTMLInputElement | undefined;
   let firstBox: HTMLInputElement | undefined;
   const [name, setName] = createSignal(props.name ?? "");
-  const [picked, setPicked] = createSignal(new Set(props.initial));
+  const [picked, setPicked] = createSignal(new Set(oneRole(props.initial)));
   const adding = props.name === undefined;
   const nameErr = () => (adding ? (props.existing.includes(name()) ? "a user with this name exists" : usernameProblem(name())) : "");
   const changed = () => adding || picked().size !== props.initial.length || props.initial.some((g) => !picked().has(g));
@@ -53,10 +63,14 @@ export function UserDialog(props: {
   const guard = useDiscardGuard(() => isDirty(initial, { name: name(), picked: picked() }), () => props.onCancel());
   function toggle(g: string, on: boolean) {
     const s = new Set(picked());
+    // A role replaces the other role: they are levels, not additions.
+    if (on && isRole(g)) for (const r of ROLES) s.delete(r);
     if (on) s.add(g);
     else s.delete(g);
     setPicked(s);
   }
+  const roles = () => ROLES.filter((r) => props.groups.includes(r));
+  const others = () => props.groups.filter((g) => !isRole(g));
   return (
     <>
     <Modal title={adding ? "Add user" : `Groups of ${props.name}`} onCancel={guard.request}>
@@ -92,18 +106,19 @@ export function UserDialog(props: {
           </div>
         </Show>
         <fieldset class="acct-groups">
-          <legend>Groups</legend>
-          <For each={props.groups}>
+          <legend>Role</legend>
+          <For each={roles()}>
             {(g, i) => (
               <div class="acct-row">
                 <label class="check">
                   <input
-                    ref={(el) => i() === props.groups.findIndex((x) => !props.locked?.includes(x)) && (firstBox = el)}
-                    type="checkbox"
+                    ref={(el) => i() === roles().findIndex((x) => !props.locked?.includes(x)) && (firstBox = el)}
+                    type="radio"
+                    name="acct-role"
                     data-group={g}
                     checked={picked().has(g)}
                     disabled={props.locked?.includes(g)}
-                    onChange={(e) => toggle(g, e.currentTarget.checked)}
+                    onChange={(e) => e.currentTarget.checked && toggle(g, true)}
                   />
                   <span class="acct-group">{g}</span>
                   <Show when={GROUP_NOTES[g] || props.locked?.includes(g)}>
@@ -118,7 +133,40 @@ export function UserDialog(props: {
               </div>
             )}
           </For>
+          {/* Only custom groups, no built-in role: allowed, the custom group's bindings are all the user gets. */}
+          <Show when={others().length > 0}>
+            <div class="acct-row">
+              <label class="check">
+                <input type="radio" name="acct-role" data-group="" checked={!roles().some((r) => picked().has(r))} onChange={(e) => e.currentTarget.checked && setPicked(new Set([...picked()].filter((g) => !isRole(g))))} />
+                <span class="acct-group">none</span>
+                <span class="acct-note">only the groups below</span>
+              </label>
+            </div>
+          </Show>
         </fieldset>
+        <Show when={others().length > 0}>
+          <fieldset class="acct-groups">
+            <legend>Other groups</legend>
+            <For each={others()}>
+              {(g) => (
+                <div class="acct-row">
+                  <label class="check">
+                    <input type="checkbox" data-group={g} checked={picked().has(g)} disabled={props.locked?.includes(g)} onChange={(e) => toggle(g, e.currentTarget.checked)} />
+                    <span class="acct-group">{g}</span>
+                    <Show when={props.locked?.includes(g)}>
+                      <span class="acct-note">only members of k9w:super-admin can give it</span>
+                    </Show>
+                  </label>
+                  <Show when={props.onInfo}>
+                    <button type="button" class="linklike acct-info" aria-label={`About ${g}`} title="What this group can do (i)" onClick={() => props.onInfo!(g)}>
+                      ⓘ
+                    </button>
+                  </Show>
+                </div>
+              )}
+            </For>
+          </fieldset>
+        </Show>
         <Show when={!adding}>
           <p class="acct-hint">Saving ends the user's sessions: they sign in again with the new groups.</p>
         </Show>

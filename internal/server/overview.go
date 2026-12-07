@@ -46,7 +46,7 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request, id kube.
 	if !ok {
 		return
 	}
-	hide := s.protect.HiddenNamespace(id)
+	hide := s.protect.HiddenIn(id)
 	nss := s.overviewNamespaces(r, id)
 	// The health of the cluster, read meanwhile; shared with the header's diagnostic for the
 	// whole cluster. A namespace-scoped account gets the nodes and the API server only.

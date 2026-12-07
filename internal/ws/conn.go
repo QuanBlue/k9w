@@ -114,9 +114,9 @@ type Handler struct {
 	// AI runs assistant turns (op "ai"). Nil answers the op with 403.
 	AI Assistant
 	// Protect is asked before a subscription, log stream or shell in a
-	// namespace. It returns a message when id must not reach ns (and audits
+	// namespace (pod is the pod of the last two). It returns a message when id must not reach ns (and audits
 	// the refusal); the op then answers 403 namespace_protected. Nil allows all.
-	Protect func(id kube.Identity, ip, op, ns string) string
+	Protect func(id kube.Identity, ip, op, ns, pod string) string
 
 	mu      sync.Mutex
 	live    map[uint64]liveConn
@@ -674,7 +674,7 @@ func (c *conn) protected(m ClientMsg, op string) bool {
 	if c.h == nil || c.h.Protect == nil || m.NS == "" {
 		return false
 	}
-	msg := c.h.Protect(c.id, c.clientIP(), op, m.NS)
+	msg := c.h.Protect(c.id, c.clientIP(), op, m.NS, m.Pod)
 	if msg == "" {
 		return false
 	}

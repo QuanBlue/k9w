@@ -300,7 +300,7 @@ func TestNodePodsExcept(t *testing.T) {
 			`{"cells":["b","n1"],"object":{"metadata":{"namespace":"k9w"}}},`+
 			`{"cells":["c","n2"],"object":{"metadata":{"namespace":"k9w"}}}]}`)
 	}))
-	got, err := c.NodePodsExcept(context.Background(), func(ns string) bool { return ns == "k9w" })
+	got, err := c.NodePodsExcept(context.Background(), func(ns, _ string) bool { return ns == "k9w" })
 	if err != nil {
 		t.Fatal(err)
 	}

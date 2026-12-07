@@ -138,6 +138,19 @@ spec:
             - name: K9W_PROTECTED_NAMESPACES
               value: {{ include "k9w.protectedNamespaces" . | quote }}
             {{- end }}
+            # The release namespace: hidden whole (namespace), or, when it is shared with other
+            # software, shown read-only with only k9w's own objects hidden (objects: the release
+            # name, the chart's fullname and the other names identify them). See protect in values.yaml.
+            - name: K9W_PROTECT_RELEASE_NAMESPACE
+              value: {{ include "k9w.protectMode" . | quote }}
+            {{- if eq (include "k9w.protectMode" .) "objects" }}
+            - name: K9W_RELEASE_NAME
+              value: {{ .Release.Name | quote }}
+            - name: K9W_FULLNAME
+              value: {{ $fullname | quote }}
+            - name: K9W_RELEASE_OBJECT_NAMES
+              value: {{ include "k9w.ownObjectNames" . | quote }}
+            {{- end }}
             # Where a remote cluster's API server may be (see `clusters` in values.yaml); also
             # read by `k9w cluster`.
             - name: K9W_CLUSTER_ALLOW_CIDRS

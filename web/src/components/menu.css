@@ -215,4 +215,38 @@
   margin-top: 14px;
 }
 
+/* Right-click menu (ContextMenu.tsx): the same dim and frame, but the box sits at the pointer
+   instead of the middle, above every other pop-up. */
+.ctx-backdrop.menu-backdrop.menu-backdrop {
+  display: block;
+  padding: 0;
+  z-index: 60;
+}
+.ctx-box.menu-box {
+  position: absolute;
+  width: max-content;
+  min-width: 26ch;
+  max-width: calc(100vw - 16px);
+  outline: none;
+}
+.ctx-box .menu-body {
+  padding: 2px 0 4px;
+}
+.ctx-box .ctx-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 3ch;
+  padding: 0 1.5ch;
+  white-space: nowrap;
+}
+.ctx-box .ctx-key {
+  color: var(--menu-key);
+}
+.ctx-box .ctx-item.sel .ctx-key {
+  color: inherit;
+}
+.ctx-box .ctx-danger:not(.sel) .ctx-label {
+  color: var(--error);
+}
+
 /* The ":" and "/" prompt is the one exception: no dim behind it, the view stays as it is. */

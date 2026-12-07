@@ -76,3 +76,73 @@ func TestOwnNamespaceFromServiceAccountFile(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestProtectReleaseNamespace(t *testing.T) {
+	old := serviceAccountNamespaceFile
+	serviceAccountNamespaceFile = "/nonexistent/namespace"
+	t.Cleanup(func() { serviceAccountNamespaceFile = old })
+	base := []string{"--external-url", "https://k9w.example.com", "--listen", "0.0.0.0:8080"}
+	cluster := func(extra map[string]string) func(string) string {
+		m := map[string]string{"KUBERNETES_SERVICE_HOST": "10.0.0.1", "KUBERNETES_SERVICE_PORT": "443", "POD_NAMESPACE": "monitoring"}
+		for k, v := range extra {
+			m[k] = v
+		}
+		return env(m)
+	}
+	objects := map[string]string{"K9W_PROTECT_RELEASE_NAMESPACE": "objects", "K9W_RELEASE_NAME": "k9w", "K9W_FULLNAME": "k9w"}
+	with := func(extra map[string]string) map[string]string {
+		m := map[string]string{}
+		for k, v := range objects {
+			m[k] = v
+		}
+		for k, v := range extra {
+			m[k] = v
+		}
+		return m
+	}
+
+	for _, tt := range []struct {
+		name    string
+		args    []string
+		env     func(string) string
+		objects bool
+		want    []string
+		bad     bool
+	}{
+		{"default: the whole namespace", base, cluster(nil), false, []string{"monitoring"}, false},
+		{"namespace spelled out", base, cluster(map[string]string{"K9W_PROTECT_RELEASE_NAMESPACE": "namespace"}), false, []string{"monitoring"}, false},
+		{"objects: the namespace is not protected whole", base, cluster(objects), true, nil, false},
+		{"objects: others stay protected whole", append([]string{"--protected-namespaces", "vault"}, base...), cluster(objects), true, []string{"vault"}, false},
+		{"objects: a namespace listed by name is protected whole", append([]string{"--protected-namespaces", "monitoring,vault"}, base...), cluster(objects), true, []string{"monitoring", "vault"}, false},
+		{"objects by flag", append([]string{"--protect-release-namespace=objects", "--release-name=k9w", "--release-fullname=k9w"}, base...), cluster(nil), true, nil, false},
+		{"invalid value", base, cluster(map[string]string{"K9W_PROTECT_RELEASE_NAMESPACE": "auto"}), false, nil, true},
+		{"invalid value, other", base, cluster(map[string]string{"K9W_PROTECT_RELEASE_NAMESPACE": "Objects"}), false, nil, true},
+		{"objects without the release name", base, cluster(map[string]string{"K9W_PROTECT_RELEASE_NAMESPACE": "objects", "K9W_FULLNAME": "k9w"}), false, nil, true},
+		{"objects without the fullname", base, cluster(map[string]string{"K9W_PROTECT_RELEASE_NAMESPACE": "objects", "K9W_RELEASE_NAME": "k9w"}), false, nil, true},
+		{"objects outside a cluster", []string{"--kubeconfig=/kc", "--users-file=/u", "--external-url", "http://127.0.0.1:8080"}, env(objects), false, nil, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c, err := Load(tt.args, tt.env, io.Discard)
+			if tt.bad {
+				if err == nil {
+					t.Fatal("accepted")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.ReleaseObjects != tt.objects || !slices.Equal(c.ProtectedNamespaces, tt.want) {
+				t.Fatalf("objects=%v protected=%v, want %v %v", c.ReleaseObjects, c.ProtectedNamespaces, tt.objects, tt.want)
+			}
+			if tt.objects && (c.ReleaseNamespace != "monitoring" || c.ReleaseName != "k9w" || c.ReleaseFullname != "k9w") {
+				t.Fatalf("%q %q %q", c.ReleaseNamespace, c.ReleaseName, c.ReleaseFullname)
+			}
+		})
+	}
+
+	c, err := Load(base, cluster(with(map[string]string{"K9W_RELEASE_OBJECT_NAMES": "my-sa, my-claim,"})), io.Discard)
+	if err != nil || !slices.Equal(c.ReleaseObjectNames, []string{"my-sa", "my-claim"}) {
+		t.Fatalf("%v %v", c, err)
+	}
+}

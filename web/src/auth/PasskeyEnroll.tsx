@@ -6,6 +6,7 @@ import { ApiError } from "../api";
 import { ErrLine, useRateLimit } from "./AuthScreens";
 import type { AuthEvent } from "./machine";
 import { beginRegistration, createCredential, finishRegistration, labelProblem, MAX_LABEL, passkeyError } from "./webauthn";
+import { PasswordInput } from "../components/PasswordInput";
 
 export default function PasskeyEnroll(props: { dispatch: (e: AuthEvent) => void; children?: JSX.Element }): JSX.Element {
   let label!: HTMLInputElement;
@@ -79,7 +80,7 @@ export default function PasskeyEnroll(props: { dispatch: (e: AuthEvent) => void;
       <input ref={label} id="passkey-label" autocomplete="off" spellcheck={false} maxlength={MAX_LABEL} value="My passkey" />
       <Show when={needsPassword()}>
         <label for="passkey-pass">Your password</label>
-        <input ref={pass} id="passkey-pass" name="password" type="password" autocomplete="current-password" />
+        <PasswordInput ref={pass} id="passkey-pass" name="password" autocomplete="current-password" />
       </Show>
       <ErrLine text={err()} limit={rl.text()} />
       <button type="submit" class="btn btn-primary" disabled={busy() || rl.wait() > 0}>

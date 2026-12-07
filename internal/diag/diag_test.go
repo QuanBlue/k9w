@@ -377,7 +377,7 @@ func TestComputeHidesProtectedNamespaces(t *testing.T) {
 		`{"metadata":{"namespace":"secret-ns"},"type":"Warning","reason":"BackOff","lastTimestamp":"` + ts(time.Minute) + `","involvedObject":{"kind":"Pod","namespace":"secret-ns","name":"hidden-crash"}}`,
 		`{"metadata":{"namespace":"app"},"type":"Warning","reason":"BackOff","lastTimestamp":"` + ts(time.Minute) + `","involvedObject":{"kind":"Pod","namespace":"app","name":"crashy"}}`,
 	}}
-	hide := func(ns string) bool { return ns == "secret-ns" }
+	hide := func(ns, _ string) bool { return ns == "secret-ns" }
 	rep := Compute(context.Background(), f, Options{Hide: hide, Now: func() time.Time { return t0 }})
 	b, _ := json.Marshal(rep)
 	if strings.Contains(string(b), "hidden-crash") || strings.Contains(string(b), "secret-ns") {

@@ -185,8 +185,8 @@ type hidingReader struct {
 	hidden bool
 }
 
-func (h *hidingReader) DescribeHiding(_ context.Context, _ kube.GVR, _, _ string, hide func(string) bool) (string, error) {
-	h.hidden = hide != nil && hide("k9w") && !hide("default")
+func (h *hidingReader) DescribeHiding(_ context.Context, _ kube.GVR, _, _ string, hide func(ns, name string) bool) (string, error) {
+	h.hidden = hide != nil && hide("k9w", "x") && !hide("default", "x")
 	return "described", nil
 }
 
@@ -233,8 +233,8 @@ func TestDescribeHidesWhatTheProtectedNamespaceHolds(t *testing.T) {
 	if got, _ := p.GuardReader(remote, h).Describe(context.Background(), node, "", "n1"); got != "unfiltered" {
 		t.Fatalf("remote: %q", got)
 	}
-	if p.HiddenNamespace(admin) != nil || p.HiddenNamespace(editor) == nil || p.HiddenNamespace(remote) != nil || New(nil).HiddenNamespace(editor) != nil {
-		t.Fatal("HiddenNamespace")
+	if p.HiddenIn(admin) != nil || p.HiddenIn(editor) == nil || p.HiddenIn(remote) != nil || New(nil).HiddenIn(editor) != nil {
+		t.Fatal("HiddenIn")
 	}
 }
 

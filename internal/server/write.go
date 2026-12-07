@@ -217,9 +217,13 @@ func (s *Server) gate(w http.ResponseWriter, r *http.Request, a attempt) {
 			return
 		}
 		write := ev.Action != audit.SecretReveal && ev.Action != audit.HelmValues
-		if msg := s.protect.Target(id, gvr, ev.Namespace, ev.Name, write); msg != "" {
+		if msg, notFound := s.protect.Refusal(id, gvr, ev.Namespace, ev.Name, write); msg != "" {
 			ev.Action = audit.ProtectedNamespaceDenied
 			finish(audit.Denied)
+			if notFound {
+				writeError(w, http.StatusNotFound, "not_found", msg)
+				return
+			}
 			writeError(w, http.StatusForbidden, "namespace_protected", msg)
 			return
 		}

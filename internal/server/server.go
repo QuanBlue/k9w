@@ -277,7 +277,7 @@ func New(o Options) (*Server, error) {
 		aiKeys:        o.AIKeys,
 		prefs:         o.Prefs,
 		accounts:      o.Accounts,
-		protect:       protect.New(o.Config.ProtectedNamespaces).WithMaybeHome(o.Clusters.MaybeHome),
+		protect:       protect.ForConfig(o.Config).WithMaybeHome(o.Clusters.MaybeHome),
 		diag:          diag.NewCache(diagTTL, 8, 512),
 		overview:      diag.NewShared[*overview.Report](overviewTTL, 8, 512),
 		adminWarnings: o.AdminWarnings,

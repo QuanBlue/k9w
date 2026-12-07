@@ -54,11 +54,13 @@ func (s *Server) aiRoutes(mux *http.ServeMux) {
 		switch r.Method {
 		case http.MethodGet, http.MethodHead:
 			s.authed(s.aiConversation).ServeHTTP(w, r)
+		case http.MethodPatch:
+			s.authed(s.aiRename).ServeHTTP(w, r)
 		case http.MethodDelete:
 			// The CSRF middleware has already run: DELETE is state-changing.
 			s.authed(s.aiDelete).ServeHTTP(w, r)
 		default:
-			w.Header().Set("Allow", "GET, HEAD, DELETE")
+			w.Header().Set("Allow", "GET, HEAD, PATCH, DELETE")
 			writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
 		}
 	}))
@@ -181,6 +183,51 @@ func (s *Server) aiDelete(w http.ResponseWriter, r *http.Request, id kube.Identi
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+const maxRenameBody = 4 << 10
+
+// aiRename sets the title of one of the caller's conversations:
+// PATCH {"title": "..."}. The answer is the new summary.
+func (s *Server) aiRename(w http.ResponseWriter, r *http.Request, id kube.Identity) {
+	if s.ai == nil {
+		aiDisabled(w)
+		return
+	}
+	var ok bool
+	if _, id, ok = s.scoped(w, r, id); !ok {
+		return
+	}
+	if !s.ai.Allowed(id) {
+		aiDisabled(w)
+		return
+	}
+	conv := r.PathValue("id")
+	if !validHexID(conv) {
+		noConversation(w)
+		return
+	}
+	var req struct {
+		Title string `json:"title"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRenameBody))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil || dec.More() {
+		writeError(w, http.StatusBadRequest, "bad_request", "the body must be {\"title\": \"...\"}")
+		return
+	}
+	sum, found, err := s.ai.Rename(id, conv, req.Title)
+	switch {
+	case !found:
+		noConversation(w)
+	case errors.Is(err, ai.ErrBadTitle):
+		writeError(w, http.StatusBadRequest, "bad_title", err.Error())
+	case err != nil:
+		s.log.Warn("assistant conversation rename", "err", err)
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "the title could not be saved; try again")
+	default:
+		writeJSON(w, http.StatusOK, sum)
+	}
 }
 
 // dropOnLogout wraps the authentication handler: after a logout that

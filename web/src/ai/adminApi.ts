@@ -16,7 +16,8 @@ export const deleteAiConfig = async (): Promise<AdminAIView> =>
 export const putSharedKey = (provider: string, key: string) => withStepUp(() => request<object>(`${prov(provider)}/key`, { method: "PUT", body: { key } }));
 export const deleteSharedKey = (provider: string) => withStepUp(() => request<object>(`${prov(provider)}/key`, { method: "DELETE" }));
 /** CSRF, no step-up. */
-export const checkModel = (provider: string, model: string) => request<CheckResult>(`${prov(provider)}/check`, { method: "POST", body: { model } });
+// The probes use a stored key unless one is typed in the request: then the server asks for the step-up too.
+export const checkModel = (provider: string, model: string) => withStepUp(() => request<CheckResult>(`${prov(provider)}/check`, { method: "POST", body: { model } }));
 
 // ---- the Prometheus ----
 
@@ -72,7 +73,7 @@ export interface ModelsRequest {
   providerId?: string;
 }
 /** CSRF, no step-up: it changes nothing stored, and it runs while the person types. */
-export const listModels = async (req: ModelsRequest): Promise<ListedModel[]> => (await request<{ models?: ListedModel[] }>("/api/admin/ai/models", { method: "POST", body: req, background: true })).models ?? [];
+export const listModels = async (req: ModelsRequest): Promise<ListedModel[]> => (await withStepUp(() => request<{ models?: ListedModel[] }>("/api/admin/ai/models", { method: "POST", body: req, background: true }))).models ?? [];
 
 /** What check-draft takes: the provider as typed, plus the model to ask. */
 export interface DraftCheckRequest extends ModelsRequest {
@@ -81,7 +82,7 @@ export interface DraftCheckRequest extends ModelsRequest {
   maxTokens?: number;
 }
 /** CSRF, no step-up: the live check of one model of a provider that may not be saved yet. */
-export const checkDraft = (req: DraftCheckRequest) => request<DraftCheckResult>("/api/admin/ai/check-draft", { method: "POST", body: req });
+export const checkDraft = (req: DraftCheckRequest) => withStepUp(() => request<DraftCheckResult>("/api/admin/ai/check-draft", { method: "POST", body: req }));
 
 /** One account's stored conversations: how many and how big, never what they say (ADR 0014). */
 export interface StoredConversations {

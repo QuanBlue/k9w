@@ -12,6 +12,7 @@ export const SECTIONS = [
   { id: "security", title: "Security" },
   { id: "server", title: "Server" },
   { id: "ai", title: "AI" },
+  { id: "alerts", title: "Alerts" },
   { id: "backup", title: "Backup" },
   { id: "stats", title: "Statistics" },
   { id: "audit", title: "Audit log" },
@@ -27,7 +28,7 @@ export function sectionsFor(superAdmin: boolean): readonly (typeof SECTIONS)[num
   return superAdmin ? SECTIONS : SECTIONS.filter((s) => CLUSTER_ADMIN_SECTIONS.includes(s.id));
 }
 
-const ALIASES: Record<string, AdminSection> = { accounts: "users", settings: "security", aiadmin: "ai", statistics: "stats", backups: "backup", restore: "backup" };
+const ALIASES: Record<string, AdminSection> = { accounts: "users", settings: "security", aiadmin: "ai", statistics: "stats", telegram: "alerts", backups: "backup", restore: "backup" };
 
 /** A section by id or alias ("settings" is Security); null for anything else. */
 export function parseSection(s: string | undefined): AdminSection | null {

@@ -1,0 +1,306 @@
+package alerts
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/QuanBlue/k9w/internal/audit"
+	"github.com/QuanBlue/k9w/internal/store"
+)
+
+func last(t *testing.T, e *env) sentMessage {
+	t.Helper()
+	m := e.tg.messages()
+	if len(m) == 0 {
+		t.Fatal("nothing sent")
+	}
+	return m[len(m)-1]
+}
+
+func TestLinkAndIgnoreOtherChats(t *testing.T) {
+	e := newEnv(t, nil)
+
+	// Before linking, a question is not answered; "not linked" comes once a day.
+	e.deliver(t, update(groupID, 1, "/ask hello"), update(groupID, 1, "/ask again"), update(555, 1, "hi"))
+	if got := e.tg.messages(); len(got) != 2 || got[0].Text != notLinkedText || got[0].Chat != groupID || got[1].Chat != 555 {
+		t.Fatalf("not linked replies: %+v", got)
+	}
+	e.clock.add(25 * time.Hour)
+	e.deliver(t, update(groupID, 1, "/ask hello"))
+	if n := len(e.tg.messages()); n != 3 {
+		t.Fatalf("next day: %d messages", n)
+	}
+
+	code, expires, err := e.s.LinkCode(t.Context())
+	if err != nil || len(code) < 8 || expires.Sub(e.clock.now()) != 10*time.Minute {
+		t.Fatalf("code %q %v %v", code, expires, err)
+	}
+	v, err := e.s.View(t.Context())
+	if err != nil || v.Linked || v.CodeExpires == "" {
+		t.Fatalf("view: %+v %v", v, err)
+	}
+	if raw, _ := json.Marshal(v); strings.Contains(string(raw), code) || strings.Contains(string(raw), "SECRET") {
+		t.Fatalf("the view leaks the code or the token: %s", raw)
+	}
+	// A wrong code and a private chat do not link.
+	e.deliver(t, update(groupID, 1, "/link WRONGCODE"), update(555, 1, "/link "+code))
+	if v, _ := e.s.View(t.Context()); v.Linked {
+		t.Fatal("linked by a wrong code or a private chat")
+	}
+	e.deliver(t, update(groupID, 7, "/link@k9w_test_bot "+strings.ToLower(code)))
+	v, _ = e.s.View(t.Context())
+	if !v.Linked || v.ChatTitle != "Ops team" || !strings.Contains(last(t, e).Text, "linked") {
+		t.Fatalf("not linked: %+v", v)
+	}
+	if n := len(e.audit.events); n == 0 || e.audit.events[n-1].Action != audit.TelegramLink {
+		t.Fatalf("audit: %+v", e.audit.events)
+	}
+	// The code works once.
+	e.deliver(t, update(-1009, 1, "/link "+code))
+	if v, _ := e.s.View(t.Context()); v.ChatTitle != "Ops team" || last(t, e).Chat != -1009 || last(t, e).Text != notLinkedText {
+		t.Fatalf("reused code: %+v %+v", v, last(t, e))
+	}
+	// Questions of other chats never reach the assistant.
+	e.deliver(t, update(-1009, 1, "/ask what secrets are there"), update(555, 1, "@k9w_test_bot hi"))
+	if len(e.ai.questions) != 0 {
+		t.Fatalf("other chats asked: %+v", e.ai.questions)
+	}
+
+	if err := e.s.Unlink(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := e.s.View(t.Context()); v.Linked || e.ai.forgotten != 1 {
+		t.Fatalf("unlink: %+v forgotten %d", v, e.ai.forgotten)
+	}
+}
+
+func TestLinkCodeExpiresAndLocksOut(t *testing.T) {
+	e := newEnv(t, nil)
+	code, _, _ := e.s.LinkCode(t.Context())
+	e.clock.add(11 * time.Minute)
+	if ok, _ := e.s.useCode(t.Context(), code, tgChat{ID: groupID}, "1"); ok {
+		t.Fatal("expired code accepted")
+	}
+	code, _, _ = e.s.LinkCode(t.Context())
+	for range maxCodeTries {
+		_, _ = e.s.useCode(t.Context(), "NOPE", tgChat{ID: -1}, "1")
+	}
+	if ok, _ := e.s.useCode(t.Context(), code, tgChat{ID: groupID}, "1"); ok {
+		t.Fatal("code accepted after too many wrong ones")
+	}
+}
+
+func TestQuestionsOffsetThreadsAndAudit(t *testing.T) {
+	e := newEnv(t, nil)
+	e.linkGroup(t)
+	u := update(groupID, 7, "/ask why does web crash?")
+	e.deliver(t, u)
+	if len(e.ai.questions) != 1 {
+		t.Fatalf("questions: %+v", e.ai.questions)
+	}
+	q := e.ai.questions[0]
+	if q.Text != "why does web crash?" || q.Conv != "" || q.Identity.Role != RoleViewer || q.Asker != "telegram-7" {
+		t.Fatalf("question: %+v", q)
+	}
+	m := last(t, e)
+	if m.Text != "All pods are fine." || m.ReplyTo != u.Message.MessageID || m.Mode != "HTML" || len(m.Buttons) != 1 || m.Buttons[0].URL != "https://k9w.example.com/" {
+		t.Fatalf("answer: %+v", m)
+	}
+	a := e.audit.events[len(e.audit.events)-1]
+	if a.Action != audit.TelegramQuestion || a.Name != "Ann_Op_s" || a.Detail != "tg_user=7 group=-100555 len=19 tools=list" {
+		t.Fatalf("audit: %+v", a)
+	}
+	for _, ev := range e.audit.events {
+		if strings.Contains(ev.Detail+ev.Name, "crash") || strings.Contains(ev.Detail, "fine") {
+			t.Fatalf("the audit log has the question or the answer: %+v", ev)
+		}
+	}
+
+	// The offset moves past the update: it is not handled twice.
+	e.deliver(t)
+	if got := e.tg.offsets[len(e.tg.offsets)-1]; got != u.UpdateID+1 || len(e.ai.questions) != 1 {
+		t.Fatalf("offset %d, questions %d", got, len(e.ai.questions))
+	}
+
+	// A reply to the answer continues the conversation; a mention starts one.
+	reply := update(groupID, 8, "and the logs?")
+	reply.Message.ReplyTo = &tgMessage{MessageID: e.tg.nextID, From: &tgUser{ID: 42}, Text: "All pods are fine."}
+	e.deliver(t, reply, update(groupID, 8, "@K9W_test_bot, how many nodes?"), update(groupID, 8, "lunch anyone?"), update(groupID, 8, "/other"))
+	if len(e.ai.questions) != 3 || e.ai.questions[1].Conv != "conv-1" || e.ai.questions[2].Conv != "" || e.ai.questions[2].Text != "how many nodes?" {
+		t.Fatalf("follow-ups: %+v", e.ai.questions)
+	}
+}
+
+func TestRateLimits(t *testing.T) {
+	e := newEnv(t, func(o *Options) { o.QuestionsPerHour, o.QuestionsPerMinute = 3, 2 })
+	e.linkGroup(t)
+	e.deliver(t, update(groupID, 1, "/ask a"), update(groupID, 1, "/ask b"), update(groupID, 1, "/ask c"), update(groupID, 1, "/ask d"))
+	if len(e.ai.questions) != 2 {
+		t.Fatalf("per user: %d", len(e.ai.questions))
+	}
+	told := 0
+	for _, m := range e.tg.messages() {
+		if strings.Contains(m.Text, "a minute") {
+			told++
+		}
+	}
+	if told != 1 {
+		t.Fatalf("a flood is answered %d times", told)
+	}
+	e.deliver(t, update(groupID, 2, "/ask e"), update(groupID, 3, "/ask f"))
+	if len(e.ai.questions) != 3 {
+		t.Fatalf("group: %d", len(e.ai.questions))
+	}
+	refused := false
+	for _, m := range e.tg.messages() {
+		refused = refused || strings.Contains(m.Text, "an hour")
+	}
+	if !refused {
+		t.Fatal("the group limit is not told")
+	}
+	e.clock.add(61 * time.Minute)
+	e.deliver(t, update(groupID, 3, "/ask g"))
+	if len(e.ai.questions) != 4 {
+		t.Fatalf("after an hour: %d", len(e.ai.questions))
+	}
+}
+
+func TestChatOff(t *testing.T) {
+	e := newEnv(t, nil)
+	e.linkGroup(t)
+	st := DefaultSettings()
+	st.Chat = false
+	if _, err := e.s.PutSettings(t.Context(), st); err != nil {
+		t.Fatal(err)
+	}
+	e.deliver(t, update(groupID, 1, "/ask a"))
+	if len(e.ai.questions) != 0 || !strings.Contains(last(t, e).Text, "turned off") {
+		t.Fatalf("chat off: %+v", e.ai.questions)
+	}
+}
+
+func TestSupergroupMigration(t *testing.T) {
+	e := newEnv(t, nil)
+	e.linkGroup(t)
+	u := update(groupID, 1, "")
+	u.Message.MigrateToChatID = -100777
+	e.deliver(t, u)
+	l, _ := read[Link](t.Context(), e.s.o.Backend, keyLink)
+	if l.ChatID != -100777 {
+		t.Fatalf("chat id %d", l.ChatID)
+	}
+}
+
+func TestRenderSplitsAndEscapes(t *testing.T) {
+	got := Render("a <b> & **bold** and `x<y **no**`")
+	if len(got) != 1 || got[0] != "a &lt;b&gt; &amp; <b>bold</b> and <code>x&lt;y **no**</code>" {
+		t.Fatalf("escape: %q", got)
+	}
+	got = Render("Logs:\n```\n" + strings.Repeat("line <x>\n", 500) + "```\ndone")
+	if len(got) != 1 || !strings.Contains(got[0], "lines cut") || !strings.Contains(got[0], "<pre>line &lt;x&gt;") {
+		t.Fatalf("long code block: %q", got)
+	}
+	for _, in := range []string{
+		"```\n" + strings.Repeat(strings.Repeat("&", 300)+"\n", 40) + "```",
+		strings.Repeat("a long line of words <>&😀 ", 3000),
+		strings.Repeat(strings.Repeat("y", 500)+"\n", 100),
+	} {
+		got = Render(in)
+		if len(got) < 2 || len(got) > maxChunks {
+			t.Fatalf("chunks: %d", len(got))
+		}
+		for _, c := range got {
+			if units(c) > maxMessage || strings.Count(c, "<pre>") != strings.Count(c, "</pre>") {
+				t.Fatalf("chunk of %d units, pre %d/%d", units(c), strings.Count(c, "<pre>"), strings.Count(c, "</pre>"))
+			}
+		}
+	}
+	if !strings.Contains(got[len(got)-1], "was cut") {
+		t.Fatal("no cut note")
+	}
+}
+
+func TestPlainFallback(t *testing.T) {
+	e := newEnv(t, nil)
+	e.tg.fail["sendMessage"] = "parse"
+	c, _ := e.s.client()
+	if _, err := c.send(t.Context(), groupID, "<b>a &lt; b</b>", 0, nil); err != nil {
+		t.Fatal(err)
+	}
+	if m := last(t, e); m.Mode != "" || m.Text != "a < b" {
+		t.Fatalf("fallback: %+v", m)
+	}
+}
+
+func TestTokenNeverShows(t *testing.T) {
+	e := newEnv(t, nil)
+	e.linkGroup(t)
+	check := func(what, s string) {
+		t.Helper()
+		if strings.Contains(s, testToken) || strings.Contains(s, "SECRET-token") {
+			t.Fatalf("%s holds the token: %s", what, s)
+		}
+	}
+	// The server is gone: the transport error names the URL.
+	e.tg.Close()
+	err := e.s.SendTest(t.Context())
+	if err == nil {
+		t.Fatal("no error")
+	}
+	check("error", err.Error())
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	e.s.poll(ctx)
+	v, _ := e.s.View(t.Context())
+	raw, _ := json.Marshal(v)
+	check("view", string(raw))
+	check("logs", e.logs.String())
+	if v.Status.LastError == "" || !v.TokenSet {
+		t.Fatalf("status: %+v", v)
+	}
+	snap, _ := e.s.o.Backend.Load(t.Context())
+	for k, d := range snap.Data {
+		check("store "+k, string(d))
+	}
+	// An answer that echoes the token is scrubbed too.
+	f := newFakeTelegram(t)
+	f.fail["getMe"] = "Bad Request: " + testToken
+	c, _ := newClient(f.URL, testToken, nil)
+	_, err = c.getMe(t.Context())
+	check("api error", err.Error())
+
+	if _, err := newClient("", "not a token", nil); err == nil || strings.Contains(err.Error(), "not a token") {
+		t.Fatalf("bad token: %v", err)
+	}
+}
+
+func TestOnlyTheLeaderPolls(t *testing.T) {
+	shared := store.NewMemoryBackend()
+	build := func() *env {
+		return newEnv(t, func(o *Options) {
+			o.Backend, o.Now, o.LeaseTTL, o.PollTimeout, o.Tick = shared, time.Now, 600*time.Millisecond, time.Second, 20*time.Millisecond
+		})
+	}
+	wait := func(what string, ok func() bool) {
+		t.Helper()
+		for end := time.Now().Add(10 * time.Second); !ok(); time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatal("timed out: " + what)
+			}
+		}
+	}
+	a, b := build(), build()
+	a.s.Start()
+	wait("a polls", func() bool { return a.tg.pollCount() > 0 })
+	b.s.Start()
+	defer b.s.Close()
+	time.Sleep(1500 * time.Millisecond)
+	if n := b.tg.pollCount(); n != 0 {
+		t.Fatalf("the second replica polled %d times", n)
+	}
+	a.s.Close()
+	wait("b takes over", func() bool { return b.tg.pollCount() > 0 })
+}

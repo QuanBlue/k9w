@@ -930,9 +930,10 @@ export const en: Section[] = [
           ["3", "Security ([[server]])", "super-admin"],
           ["4", "Server", "super-admin"],
           ["5", "AI ([[ai]])", "super-admin"],
-          ["6", "Backup ([[backup]])", "super-admin"],
-          ["7", "Statistics ([[stats]])", "super-admin"],
-          ["8", "Audit log ([[audit]])", "super-admin"],
+          ["6", "Alerts ([[alerts]])", "super-admin"],
+          ["7", "Backup ([[backup]])", "super-admin"],
+          ["8", "Statistics ([[stats]])", "super-admin"],
+          ["9", "Audit log ([[audit]])", "super-admin"],
           ["1", "Users ([[users]])", "!super-admin"],
           ["2", "Clusters ([[clusters]])", "!super-admin"],
           ["3", "Statistics ([[stats]])", "!super-admin"],
@@ -943,7 +944,7 @@ export const en: Section[] = [
         ],
       },
       { h: "Super-admins and k9w cluster admins" },
-      { text: "`k9w:super-admin` (called `k9w:admin` before) administers all of k9w and sees the eight sections. A k9w cluster admin is an account with the `cluster-admin` role in one cluster's access table; it is not the Kubernetes ClusterRole `cluster-admin`. It sees four sections: Users, Clusters, Statistics and Audit log, numbered `1`-`4`." },
+      { text: "`k9w:super-admin` (called `k9w:admin` before) administers all of k9w and sees the nine sections. A k9w cluster admin is an account with the `cluster-admin` role in one cluster's access table; it is not the Kubernetes ClusterRole `cluster-admin`. It sees four sections: Users, Clusters, Statistics and Audit log, numbered `1`-`4`." },
       { text: "On its cluster a k9w cluster admin has the ClusterRole `admin` everywhere but `kube-system` and the protected namespaces, and reads nodes, namespaces and volumes; no RBAC or other cluster-wide changes. In the console it may:" },
       {
         list: [
@@ -1148,6 +1149,47 @@ export const en: Section[] = [
             ],
           },
           { warn: "Deleting a provider deletes its shared and personal keys when you save." },
+        ],
+      },
+      {
+        id: "alerts",
+        title: "Alerts",
+        summary: "`:admin alerts`: a Telegram group gets the alerts and can ask the assistant. `k9w:super-admin` only.",
+        need: "super-admin",
+        blocks: [
+          {
+            keys: [
+              ["l", "A one-time code to link the group"],
+              ["t", "Send a test message"],
+              ["u", "Unlink the group"],
+              ["s d", "Save, discard"],
+              ["r", "Read the status and the delivery log again"],
+              ["Esc", "Discard the changes, or back"],
+            ],
+          },
+          { h: "How to set up Telegram" },
+          {
+            steps: [
+              "In Telegram, open `@BotFather`, send `/newbot` and keep the token it gives.",
+              "Put the token in a Secret and set `alerts.enabled` and `alerts.telegram.existingSecret` in the Helm values.",
+              "Add the bot to one group.",
+              "Here, press `l`, then send `/link <code>` in the group within 10 minutes.",
+              "Press `t`: a test message arrives in the group.",
+            ],
+          },
+          { tip: "With BotFather's privacy mode on (the default), the bot sees commands such as `/ask` and replies to its messages. For plain @mentions, turn privacy mode off or make the bot a group admin, then add it again." },
+          { h: "Rules" },
+          {
+            list: [
+              "Crash loop, OOM killed, pod Failed, node not ready, volume almost full, certificate expiring and suspected attack. Each can be turned off and limited to namespaces.",
+              "Alerts of one kind within 2 minutes share a message. An open alert is repeated (every 4 hours by default) and a message says when it is resolved.",
+              "Volume alerts need `volumeStats.enabled`; certificate alerts need `alerts.certificateExpiry`.",
+              "The rules watch the primary cluster only.",
+            ],
+          },
+          { h: "Asking in the group" },
+          { text: "Send `/ask <question>`, reply to the bot, or press `Ask AI` under an alert. A reply continues the conversation. The assistant reads as the role and namespaces set here, never reads Secrets and changes nothing: for a change it points to k9w, where a person confirms." },
+          { warn: "Everyone in the group can ask and reads the answers, with or without a k9w account. What is sent to Telegram leaves your network." },
         ],
       },
       {

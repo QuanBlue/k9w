@@ -161,7 +161,7 @@ describe("the guide for a reader", () => {
   it("shows a super-admin everything, without the cluster admin's own variants, and no note", () => {
     const v = guideFor(GUIDE, superAdmin);
     expect(ids(v.secs)).toEqual(ids(GUIDE));
-    expect(rowsOf(sec(v.secs, "admin")).filter((r) => /^\d /.test(r))).toHaveLength(8);
+    expect(rowsOf(sec(v.secs, "admin")).filter((r) => /^\d /.test(r))).toHaveLength(9);
     expect(allText(v.secs)).not.toContain("A k9w cluster admin sees the events of its clusters only");
     expect(v.hidden).toEqual({ role: false, feature: false });
     expect(hiddenNote(v, superAdmin)).toBe("");

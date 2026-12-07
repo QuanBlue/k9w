@@ -55,6 +55,9 @@ const (
 	// right-sizing view reads (internal/rightsizing). It can be rebuilt, so a
 	// backup leaves it out.
 	RightSizingSecretName = "k9w-rightsizing"
+	// AlertsSecretName holds the alert rules, the linked Telegram group and
+	// what the poller remembers (internal/alerts). Never the bot token.
+	AlertsSecretName = "k9w-alerts"
 	// ConvSecretPrefix names the pool of ConvShards Secrets that hold the
 	// assistant's conversations, sealed: k9w-conv-0 ... k9w-conv-15
 	// (docs/decisions/0014-central-conversations.md).

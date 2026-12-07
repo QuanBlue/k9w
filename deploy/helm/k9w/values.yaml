@@ -162,6 +162,22 @@ volumeStats:
   insecureSkipTLSVerify: false
   caConfigMap: ""
 
+# Alerts in one Telegram group, which may also ask the assistant read-only questions
+# (docs/deploy.md, "Telegram alerts"). The rules and the linked group are set in Admin > Alerts.
+alerts:
+  enabled: false
+  telegram:
+    existingSecret: ""   # required: a Secret of this namespace holding the bot token
+    tokenKey: token
+    pollTimeout: 30s     # long poll, at most 50s
+  rateLimit:
+    questionsPerHour: 20            # for the group
+    questionsPerUserPerMinute: 5    # for one Telegram user
+  publicURL: ""          # the link in messages; empty: externalURL
+  # The certificate rule: lets k9w's own ServiceAccount list the Secrets of every
+  # namespace, to read the dates of the TLS certificates. Off by default.
+  certificateExpiry: false
+
 serviceAccount:
   name: ""   # empty: the chart creates one
   annotations: {}
@@ -224,6 +240,10 @@ networkPolicy:
     ports: [443]
   kubelet:
     cidrs: []
+  telegram:   # api.telegram.org (alerts.enabled); strict mode needs `to`
+    enabled: true
+    to: []    # e.g. [{ipBlock: {cidr: 149.154.160.0/20}}, {ipBlock: {cidr: 91.108.4.0/22}}]
+    ports: [443]
   objectStorage:
     to: []
     ports: []

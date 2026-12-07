@@ -68,6 +68,12 @@ func DefaultPrefsFile(usersFile string) string {
 	return filepath.Join(filepath.Dir(usersFile), "prefs.json")
 }
 
+// DefaultAlertsFile returns the store of the Telegram alerts that goes with a
+// users file: "alerts.json" in the same directory.
+func DefaultAlertsFile(usersFile string) string {
+	return filepath.Join(filepath.Dir(usersFile), "alerts.json")
+}
+
 type fileFormat struct {
 	Version uint64            `json:"version"`
 	Data    map[string][]byte `json:"data"`

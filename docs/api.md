@@ -2438,3 +2438,48 @@ A write action with the gates of [D.2](#d2-write-actions-milestone-m3), for depl
 ```
 
 Only `cpu` and `memory` are accepted; what is not named stays as it is. A container the workload does not have is `400 unknown_container`, a bad quantity `400 bad_request`. The answer is `{"containers":n}`; the audit line is `set_resources`.
+
+## Appendix O. Alerts
+
+`k9w:super-admin` only; absent in dev mode. The bot token has no route.
+
+| Route | Needs | Answer |
+|---|---|---|
+| `GET /api/admin/alerts` | admin | `{"enabled":false}` when alerts are off, else the view below |
+| `PUT /api/admin/alerts/settings` | CSRF, step-up | the stored settings; `400 invalid_settings` |
+| `POST /api/admin/alerts/link-code` | CSRF, step-up | `{"code":"…","expires":"…"}`, shown once |
+| `DELETE /api/admin/alerts/link` | CSRF, step-up | `204` |
+| `POST /api/admin/alerts/test` | CSRF | `204`; `409 not_linked`, `502 telegram_failed`, `429 rate_limited` (6 a minute) |
+
+While alerts are off the writing routes answer `409 alerts_disabled`.
+
+View:
+
+```json
+{"enabled":true,"tokenSet":true,"linked":true,"chatTitle":"Ops","linkedAt":"…","codeExpires":"…",
+ "status":{"replica":"…","botName":"…","lastPoll":"…","lastError":"…","lastErrorAt":"…",
+           "ruleErrors":{"certexpiry":"…"}},
+ "deliveries":[{"id":"…","at":"…","kind":"crashloop","state":"firing","count":2,
+                "items":["web/api-1: …"],"result":"sent","error":""}],
+ "open":2,"ai":true,"models":["provider/model"],"publicURL":"https://…/",
+ "limits":{"questionsPerHour":20,"questionsPerUserPerMinute":5},
+ "settings":{…}}
+```
+
+`state` is `firing`, `repeat`, `resolved` or `test`; `result` is `sent`, `failed` or `held` (the
+hourly limit). `deliveries` is newest first, at most 50.
+
+Settings:
+
+```json
+{"rules":{"crashloop":{"enabled":true,"include":[],"exclude":["dev"]},
+          "oomkilled":{"enabled":true},"podfailed":{"enabled":true,"threshold":10},
+          "nodenotready":{"enabled":true,"threshold":5},"pvcusage":{"enabled":false,"threshold":90},
+          "certexpiry":{"enabled":false,"threshold":14},"security":{"enabled":true}},
+ "repeatHours":4,"maxPerHour":20,"chat":true,
+ "identity":{"role":"viewer","namespaces":[]},"model":""}
+```
+
+Thresholds are minutes (`podfailed`, `nodenotready`), percent (`pvcusage`) and days
+(`certexpiry`). `role` is `viewer`, `editor` or `admin`; empty `namespaces` means every namespace
+the role allows; empty `model` means the first usable one.

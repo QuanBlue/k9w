@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/QuanBlue/k9w/internal/ai"
+	"github.com/QuanBlue/k9w/internal/alerts"
 	"github.com/QuanBlue/k9w/internal/auth"
 	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/prefs"
@@ -158,6 +159,11 @@ func check(b *Bundle) (Counts, error) {
 	if d, ok := b.Parts[PartPrefs]; ok {
 		if err := prefs.Check(d); err != nil {
 			return c, newerOr(err, m, "preferences")
+		}
+	}
+	if d, ok := b.Parts[PartAlerts]; ok {
+		if err := alerts.Check(d); err != nil {
+			return c, newerOr(err, m, "alerts")
 		}
 	}
 	ck := store.KeyOf(keys, store.DataKeyConv)

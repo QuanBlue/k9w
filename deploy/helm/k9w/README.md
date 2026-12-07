@@ -67,6 +67,7 @@ k9w only answers for the host in `externalURL`.
 | `history.secrets` | `false` | Let k9w's account list and watch Secrets, **so its token can read every Secret**. Needed for the Secret history, which an administrator also turns on in Admin > Security; only key names and a keyed hash per key are stored |
 | `rightsizing.enabled` | `true` | Suggestions for requests and limits (`:rightsizing`); k9w lists pods and pod metrics for it |
 | `rightsizing.sampleInterval`, `rightsizing.retentionDays` | `1m`, `7` | Sampling of metrics-server when no Prometheus is connected |
+| `alerts.enabled` | `false` | Alerts in a Telegram group, which can ask the assistant read-only questions; needs `alerts.telegram.existingSecret` |
 | `ingress.*`, `httpRoute.*` | off | How traffic reaches k9w |
 | `replicaCount` | `1` | Pods, 1 to 10; state is kept in Secrets, no database |
 | `networkPolicy.enabled` | `true` | Limit the pod's ports |

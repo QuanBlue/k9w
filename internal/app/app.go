@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/QuanBlue/k9w/internal/ai"
+	"github.com/QuanBlue/k9w/internal/alerts"
 	"github.com/QuanBlue/k9w/internal/audit"
 	"github.com/QuanBlue/k9w/internal/auth"
 	"github.com/QuanBlue/k9w/internal/backup"
@@ -161,6 +162,10 @@ type Deps struct {
 	// history (Secrets k9w-history-*, the history directory). With
 	// UsersBackend set and HistoryBackends nil, in-memory ones.
 	HistoryBackends []store.Backend
+	// AlertsBackend replaces the store of the alerts (alerts.json, Secret
+	// k9w-alerts) and TelegramAPI the address of the Bot API, for tests.
+	AlertsBackend store.Backend
+	TelegramAPI   string
 
 	// guard fences the stores a restore replaces; New sets it on its copy so
 	// that every store factory wraps what it returns.
@@ -200,6 +205,8 @@ type App struct {
 	history *history.Recorder
 	// rightSizing samples the usage of containers; nil when off.
 	rightSizing *rightsizing.Engine
+	// alerts sends to the Telegram group; nil unless --alerts is on.
+	alerts *alerts.Service
 	// prefs holds the accounts' UI preferences; nil in dev mode.
 	prefs *prefs.Store
 	// stopSync ends the polling of the shared stores; nil with one replica.
@@ -322,6 +329,10 @@ func (a *App) closeSteps(at func(step string)) {
 	run("restore watch", a.restore.stop)
 	// Before the audit sinks: a run cut short is audited.
 	run("object backups", a.objBackup.stop)
+	// Before the assistant: an answer of the group runs in it.
+	if a.alerts != nil {
+		run("alerts", a.alerts.Close)
+	}
 	// Before the assistant: a retry deletes through it.
 	run("conversation deletions", a.convRetry.stop)
 	if a.ai != nil {
@@ -424,8 +435,9 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 	}
 	coll.WrapBackend(d.guard.wrap)
 	a.stats = coll
-	var auditLog audit.Auditor = coll.Tee(audit.New(sinks.out))
-	// A security threshold crossed is one audit line, and nothing else.
+	tee := &alertTee{next: coll.Tee(audit.New(sinks.out))}
+	var auditLog audit.Auditor = tee
+	// A security threshold crossed is one audit line, which the alerts follow.
 	coll.SetAlert(func(al stats.Alert) { timedAuditor{auditLog, now}.Record(suspectedAttack(al)) })
 	fail := func(err error) (*App, error) {
 		a.Close()
@@ -457,6 +469,10 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		if a.rightSizing != nil {
 			a.rightSizing.SetPrometheus(promSource(svc))
 		}
+	}
+	vs, err := newVolumeStats(cfg, d, factory, log)
+	if err != nil {
+		return fail(err)
 	}
 	if cfg.Dev {
 		da, err := server.NewDevAuth()
@@ -649,6 +665,16 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		if a.ai != nil {
 			opts.AIKeys = a.aiAdmin
 		}
+		if cfg.Alerts.Enabled {
+			if a.alerts, err = a.newAlerts(cfg, d, central.alerts, reg, vs, opts.Audit, log, now); err != nil {
+				return fail(err)
+			}
+			tee.to.Store(a.alerts)
+		}
+		(&alertsAPI{
+			alerts: a.alerts, svc: svc, audit: opts.Audit, now: now, log: log,
+			limit: newNetLimiter(alertTestsPerMinute, time.Minute),
+		}).mount(adm)
 		benv := d.BackupEnv
 		if benv == nil {
 			benv = func() (*backup.Env, error) { return installationEnv(cfg) }
@@ -680,10 +706,6 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 	}
 	a.history = newHistory(ctx, cfg, d, factory, a.keys, log, now)
 	opts.History = a.history
-	vs, err := newVolumeStats(cfg, d, factory, log)
-	if err != nil {
-		return fail(err)
-	}
 	a.hub = ws.NewHub(ws.ClusterSource(reg.FactoryFor), ws.HubOptions{Logger: log, Volumes: vs})
 	opts.Hub = a.hub
 	srv, err := server.New(opts)

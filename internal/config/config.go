@@ -175,6 +175,9 @@ type Config struct {
 	// RightSizing is the sampling of the right-sizing view.
 	RightSizing RightSizing
 
+	// Alerts sends alerts to a Telegram group (--alerts).
+	Alerts Alerts
+
 	// ObjectBackup schedules backups to S3-compatible object storage
 	// (--backup-*); off without a bucket.
 	ObjectBackup ObjectBackup
@@ -367,6 +370,7 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 		return nil, err
 	}
 	rs, err := rightSizingFlags(fs, getenv, &f.RightSizing)
+	al, err := alertsFlags(fs, getenv)
 	if err != nil {
 		return nil, err
 	}
@@ -495,6 +499,7 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 		HistoryMaxVersions:    historyVersions,
 		VolumeStats:           *vs,
 		RightSizing:           *rs,
+		Alerts:                *al,
 		ObjectBackup:          *ob,
 		MaxSubscriptions:      12, // the Pulses dashboard holds eight table subscriptions, the header one more
 		MaxExecSessions:       2,
@@ -707,6 +712,10 @@ func (c *Config) Validate() error {
 	if err := c.RightSizing.validate(c.Features.RightSizing); err != nil {
 		return err
 	}
+	if err := c.Alerts.validate(c.Mode); err != nil {
+		return err
+	}
+	c.Alerts.TokenFile = strings.TrimSpace(c.Alerts.TokenFile)
 	if err := c.VolumeStats.validate(c.Mode); err != nil {
 		return err
 	}

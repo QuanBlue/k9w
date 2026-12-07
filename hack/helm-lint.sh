@@ -295,8 +295,8 @@ grep -q 'claimName: my-data' "$out/persistence-existing.yaml" || { echo "FAIL  p
 
 # k9w's own Secrets: every one is created, empty, and named in the rule that grants them
 # get and update, however many replicas run. No other rule grants Secrets, unless
-# history.secrets=true (checked below).
-state=(k9w-users k9w-keys k9w-ai k9w-clusters k9w-logins k9w-activity k9w-stats k9w-ai-usage k9w-portforwards k9w-challenges k9w-prefs k9w-rightsizing $(printf "k9w-conv-%d " $(seq 0 15)) $(printf "k9w-history-%d " $(seq 0 7)))
+# history.secrets=true or alerts.certificateExpiry=true (checked below).
+state=(k9w-users k9w-keys k9w-ai k9w-clusters k9w-logins k9w-activity k9w-stats k9w-ai-usage k9w-portforwards k9w-challenges k9w-prefs k9w-rightsizing k9w-alerts $(printf "k9w-conv-%d " $(seq 0 15)) $(printf "k9w-history-%d " $(seq 0 7)))
 names="$(printf '%s, ' "${state[@]}")"
 names="resourceNames: [${names%, }]"
 for r in defaults replicas ai ai-web-only port-forward kustomize-base; do
@@ -334,6 +334,21 @@ f="$out/defaults.yaml"
 grep -q '^  name: k9w-prefs$' "$f" || { echo "FAIL  defaults: Secret k9w-prefs missing"; fail=1; }
 grep -A1 -E 'resourceNames: \[.*k9w-prefs' "$f" | grep -q 'verbs: \[get, update\]$' || { echo "FAIL  defaults: no get, update on k9w-prefs"; fail=1; }
 [ "$(grep -cE 'resourceNames: \[.*k9w-prefs' "$f")" -ge 2 ] || { echo "FAIL  defaults: the state guard does not name k9w-prefs"; fail=1; }
+
+# Telegram alerts: off by default; on, the token is a mounted file of an existing Secret, the
+# rules have a read-only ClusterRole, and Secrets are listed only for the certificate rule.
+! grep -qE 'K9W_ALERTS|resources: \[pods, nodes\]$' "$out/defaults.yaml" || { echo "FAIL  defaults: alerts are on"; fail=1; }
+bad alerts-no-secret 'alerts.telegram.existingSecret' "${url[@]}" --set alerts.enabled=true
+bad alerts-token-value 'token' "${url[@]}" --set alerts.enabled=true --set alerts.telegram.token=123:abc
+good alerts "${url[@]}" --set alerts.enabled=true --set alerts.telegram.existingSecret=tg-bot --set alerts.publicURL=https://k9w.example.com
+f="$out/alerts.yaml"
+grep -q 'K9W_ALERTS_TELEGRAM_TOKEN_FILE' "$f" && grep -q 'secretName: tg-bot' "$f" || { echo "FAIL  alerts: the token Secret is not mounted"; fail=1; }
+grep -A1 'name: K9W_ALERTS_PUBLIC_URL' "$f" | grep -q 'https://k9w.example.com' || { echo "FAIL  alerts: no public URL"; fail=1; }
+grep -q 'resources: \[pods, nodes\]' "$f" || { echo "FAIL  alerts: no ClusterRole"; fail=1; }
+[ "$(grep -cE 'resources: .*secrets' "$f")" = 1 ] || { echo "FAIL  alerts: Secrets are granted without the certificate rule"; fail=1; }
+good alerts-certs "${url[@]}" --set alerts.enabled=true --set alerts.telegram.existingSecret=tg-bot --set alerts.certificateExpiry=true
+grep -A1 -E 'resources: \[secrets\]' "$out/alerts-certs.yaml" | grep -q 'verbs: \[list\]$' || { echo "FAIL  alerts-certs: no list of Secrets"; fail=1; }
+bad alerts-strict-open 'networkPolicy.telegram.to' "${url[@]}" --set alerts.enabled=true --set alerts.telegram.existingSecret=tg-bot --set networkPolicy.strict=true --set 'networkPolicy.apiServer.cidrs={10.0.0.1/32}' --set 'networkPolicy.ingressFrom[0].podSelector.matchLabels.app=ingress'
 
 # Without a cluster the Secrets are plain objects: no hooks (GitOps tools map pre-install
 # to a hook that deletes before it creates), and the admission policy keeps them.

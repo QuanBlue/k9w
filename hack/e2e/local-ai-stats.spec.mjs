@@ -165,7 +165,8 @@ test("b: a question to the assistant shows up as a question and as tokens, by us
   await expect(async () => {
     expect(Number((await tileValue("st-questions")).replace(/\D/g, ""))).toBeGreaterThanOrEqual(1);
   }).toPass();
-  await expect(page.locator(".sc-list-name", { hasText: ed.u.name })).toBeVisible();
+  // The user is in "Top users" (and in "Time of use by user" too).
+  await expect(page.getByRole("list", { name: "Top users" }).locator(".sc-list-name", { hasText: ed.u.name })).toBeVisible();
   await expect(page.locator(".sc-list-name", { hasText: "fake/fake-small" })).toBeVisible();
   await expect(page.locator("#stats-empty")).toHaveCount(0);
   expect(await page.locator(".st svg").count()).toBeGreaterThan(2);

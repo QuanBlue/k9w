@@ -366,10 +366,9 @@ body.splitting .ov-card {
    width, left-aligned, then the value right-aligned in the room left, so the bars start at one x. */
 .ov-barcell .ov-minibar {
   --bar: var(--rc);
-  /* 6ch in a card; wider in the full view, where the column grows with the screen. */
+  /* The rest of the cell, so that the bar ends under the right-aligned header. */
   flex: 1 1 6ch;
   min-width: 6ch;
-  max-width: 40ch;
   margin-right: 0;
   background: color-mix(in srgb, var(--dim) 22%, transparent);
 }
@@ -383,15 +382,15 @@ body.splitting .ov-card {
   --bar: var(--cursor-fg);
   background: color-mix(in srgb, var(--cursor-fg) 25%, transparent);
 }
-/* A bar column: its header right-aligned, over the end of the bar; the value and the bar keep
-   to the right edge, as the numbers do. */
+/* A bar column: the value on the left, the bar filling the rest; the header right-aligned, over
+   the end of the bar. */
 .ov-td.ov-barhead {
   text-align: right;
 }
 .ov-td.ov-barcell {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: flex-start;
 }
 .ov-bartext {
   flex: none;

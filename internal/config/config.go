@@ -370,6 +370,9 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 		return nil, err
 	}
 	rs, err := rightSizingFlags(fs, getenv, &f.RightSizing)
+	if err != nil {
+		return nil, err
+	}
 	al, err := alertsFlags(fs, getenv)
 	if err != nil {
 		return nil, err

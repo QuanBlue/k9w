@@ -196,6 +196,18 @@
   align-items: center;
   min-height: var(--row-h);
 }
+.sc-list li.sc-flag .sc-list-name,
+.sc-list li.sc-flag .sc-list-val,
+.sc-list li.sc-flag .sc-list-sub {
+  color: var(--error);
+}
+.sc-list li.sc-pick {
+  cursor: pointer;
+}
+.sc-list li.sc-pick:hover .sc-list-name,
+.sc-list li.sc-pick:focus-visible .sc-list-name {
+  text-decoration: underline;
+}
 .sc-list-name {
   overflow: hidden;
   text-overflow: ellipsis;

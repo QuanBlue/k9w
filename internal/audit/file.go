@@ -121,6 +121,7 @@ type Query struct {
 	Limit                 int       // events to return; 0 means 200, at most 1000
 	Before                time.Time // only events strictly older; zero means no bound
 	User, Action, Outcome string    // exact matches; empty means any
+	IP                    string    // exact source address; empty means any
 	Q                     string    // case-insensitive substring of user, action, resource, namespace, name, sourceIP or detail
 	// Clusters, when not nil, keeps the events of these clusters only
 	// (EntryCluster); an event that names no cluster is left out.
@@ -272,7 +273,7 @@ func (q Query) bounds() (limit int, needle string) {
 }
 
 func (q Query) match(e Entry, needle string) bool {
-	if q.User != "" && e.User != q.User || q.Action != "" && e.Action != q.Action || q.Outcome != "" && e.Outcome != q.Outcome {
+	if q.User != "" && e.User != q.User || q.Action != "" && e.Action != q.Action || q.Outcome != "" && e.Outcome != q.Outcome || q.IP != "" && e.SourceIP != q.IP {
 		return false
 	}
 	if q.Clusters != nil {

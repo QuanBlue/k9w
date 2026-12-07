@@ -73,7 +73,7 @@ func auditReader(cfg *config.Config, s *auditSinks) (auditRead, map[string]any) 
 func auditHandler(read auditRead, meta map[string]any) func(http.ResponseWriter, *http.Request, auth.Session) error {
 	return func(w http.ResponseWriter, r *http.Request, _ auth.Session) error {
 		v := r.URL.Query()
-		q := audit.Query{User: v.Get("user"), Action: v.Get("action"), Outcome: v.Get("outcome"), Q: v.Get("q")}
+		q := audit.Query{User: v.Get("user"), Action: v.Get("action"), Outcome: v.Get("outcome"), IP: v.Get("ip"), Q: v.Get("q")}
 		if sc := auth.ScopeOf(r); !sc.Super {
 			// A cluster admin reads the events of its clusters only.
 			q.Clusters = append([]string{}, sc.Clusters...)

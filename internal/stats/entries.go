@@ -29,7 +29,13 @@ func FromEntries(entries []audit.Entry, rng string, now time.Time) (Result, erro
 		c.Record(audit.Event{Time: t, User: e.User, Action: audit.ActionOf(e.Action), Outcome: audit.OutcomeOf(e.Outcome)})
 	}
 	cur = now
-	return c.Snapshot(context.Background(), rng, nil, 0)
+	res, err := c.Snapshot(context.Background(), rng, nil, 0)
+	if err == nil {
+		// Security events are of the whole installation, and many have no audit
+		// line: counted from the log of some clusters they would mislead.
+		res.Security = emptySecurity()
+	}
+	return res, err
 }
 
 // RangeStart is when the range rng ending at now starts (the zero time for an

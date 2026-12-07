@@ -1,4 +1,4 @@
-// Admin > Statistics: what the assistant, the logins and the audited actions did over the last
+// Admin > Statistics: what the assistant, the logins, the audited actions and the security events did over the last
 // 24 hours, 7 or 30 days, as tiles and charts. The numbers come from GET /api/admin/stats (counts
 // and durations only, kept by the server in hourly buckets). Keys: d 24h, w 7d, m 30d, r read again.
 
@@ -6,6 +6,8 @@ import { createEffect, createSignal, For, onCleanup, onMount, Show, type JSX } f
 import { errorText } from "../api";
 import { Banner, Frame } from "../components/Frame";
 import type { Binding } from "../keys";
+import { adminRoute } from "../admin";
+import { presetAuditFilter, type AuditPreset } from "../adminAudit";
 import { fmtCost, fmtCount, fmtDuration, fmtMs, fmtPct, fmtWhen } from "../stats/chart";
 import { DEFAULT_RANGE, getStats, isEmpty, RANGES, type Range, type StatsView, storeNote } from "../stats/api";
 import { BarChart, BarList, LineChart, ShareBar } from "../stats/charts";
@@ -32,6 +34,16 @@ const PROPOSALS: { key: string; label: string; color: string }[] = [
 ];
 
 const REFUSED: Record<string, string> = { forbidden: "forbidden", protected: "protected namespace", rate_limited: "rate limited", feature_disabled: "feature off" };
+
+/** The kinds of security events, in the order of the groups of the chart. */
+const SEC_GROUPS: { key: string; label: string; color: string; kinds: Record<string, string> }[] = [
+  { key: "guess", label: "credential guessing", color: "var(--error)", kinds: { failed_login: "failed login", failed_2fa: "failed 2FA", lockout: "lockout or limit" } },
+  { key: "reach", label: "overreach", color: "var(--pending)", kinds: { protected: "protected namespace", forbidden: "forbidden", feature_denied: "feature off" } },
+  { key: "odd", label: "abnormal requests", color: "var(--filter)", kinds: { csrf: "bad CSRF token", bad_origin: "foreign origin", bad_session: "dead session", ws_refused: "WebSocket refused", bad_body: "malformed body" } },
+  { key: "harm", label: "sabotage and AI", color: "var(--kill)", kinds: { mass_destructive: "mass destructive", ai_misuse: "AI misuse" } },
+];
+
+const secLabel = (kind: string) => SEC_GROUPS.map((g) => g.kinds[kind]).find(Boolean) ?? kind;
 
 function Tile(props: { label: string; value: string; sub?: string; tone?: "ok" | "warn" | "err"; note?: string; id?: string }): JSX.Element {
   return (
@@ -133,6 +145,13 @@ export function StatsSection(): JSX.Element {
   const step = () => v()?.step ?? "day";
   const series = (f: (p: StatsView["points"][number]) => number) => v()?.points.map(f) ?? [];
   const o = (k: string) => v()?.totals.outcomes[k] ?? 0;
+  const sec = () => v()!.security;
+  const flagged = () => sec().ips.filter((r) => r.flagged).length + sec().users.filter((r) => r.flagged).length;
+  const secRows = (rows: StatsView["security"]["ips"]) => rows.map((r) => ({ name: r.name, value: r.count, text: String(r.count), flagged: r.flagged, sub: r.flagged ? "flagged" : undefined }));
+  function openAudit(filter: AuditPreset) {
+    presetAuditFilter(filter);
+    env.router.navigate(adminRoute("audit"));
+  }
   const t = () => v()!.totals;
   const costNote = () => {
     const x = v();
@@ -193,6 +212,7 @@ export function StatsSection(): JSX.Element {
             <Tile id="st-sessions" label="Active sessions" value={String(t().activeSessions)} sub="now" />
             <Show when={!v()!.clusters}>
               <Tile id="st-use" label="Avg use / user" value={fmtDuration(v()!.use.avgPerUser)} sub={v()!.use.activeUsers > 0 ? `per active day ${fmtDuration(v()!.use.avgPerDay)}` : "no use yet"} />
+              <Tile id="st-security" label="Security events" value={fmtCount(sec().total)} sub={sec().flagged ? `${flagged()} flagged` : "nothing flagged"} tone={sec().flagged ? "err" : undefined} />
             </Show>
           </div>
 
@@ -308,6 +328,30 @@ export function StatsSection(): JSX.Element {
               <BarList label="Refused requests" color="var(--error)" rows={v()!.top.refused.map((x) => ({ name: REFUSED[x.name] ?? x.name, value: x.count, text: String(x.count) }))} empty="nothing was refused" />
             </Panel>
           </div>
+
+          <Show when={!v()!.clusters}>
+            <h2 class="st-h">Security events</h2>
+            <div class="st-grid">
+              <Panel title="Security events over time" sub="likely attacks and sabotage" wide>
+                <BarChart
+                  label="Security events"
+                  times={sec().points.map((p) => p.t)}
+                  step={step()}
+                  fmt={fmtCount}
+                  series={SEC_GROUPS.map((g) => ({ key: g.key, label: g.label, color: g.color, values: sec().points.map((p) => Object.keys(g.kinds).reduce((a, k) => a + (p.kinds[k] ?? 0), 0)) }))}
+                />
+              </Panel>
+              <Panel title="Security events by kind">
+                <BarList label="Security events by kind" color="var(--pending)" empty="no security event" rows={sec().kinds.map((x) => ({ name: secLabel(x.name), value: x.count, text: String(x.count) }))} />
+              </Panel>
+              <Panel title="Top suspicious IPs" sub="click for the audit log">
+                <BarList label="Top suspicious IPs" color="var(--pending)" empty="no address to show" rows={secRows(sec().ips)} onPick={(ip) => openAudit({ ip })} />
+              </Panel>
+              <Panel title="Top suspicious users" sub="click for the audit log">
+                <BarList label="Top suspicious users" color="var(--pending)" empty="no user to show" rows={secRows(sec().users)} onPick={(user) => openAudit({ user })} />
+              </Panel>
+            </div>
+          </Show>
         </Show>
       </div>
     </Frame>

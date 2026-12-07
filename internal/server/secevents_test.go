@@ -1,0 +1,91 @@
+package server
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/QuanBlue/k9w/internal/auth"
+)
+
+func securityEnv(t *testing.T) (*writeEnv, *[]string) {
+	t.Helper()
+	seen := &[]string{}
+	api := newWriteAPI(t)
+	e := newEnvWith(t, api.srv.URL, false, &writeAuth{stepUp: true}, func(o *Options) {
+		o.Security = func(kind, user, ip string) { *seen = append(*seen, kind+" "+user+" "+ip) }
+	}, "--read-only=false")
+	e.api = api
+	return e, seen
+}
+
+// The cluster's 403 is counted; a 404, a refused YAML and a success are not.
+func TestSecurityEventsOfWrites(t *testing.T) {
+	const ip = " alice 192.0.2.7"
+	e, seen := securityEnv(t)
+	for _, c := range []struct {
+		method, path, body string
+		csrf               bool
+		want               []string
+	}{
+		{"DELETE", "/api/object/_/v1/pods/default/forbidden", "", true, []string{"forbidden" + ip}},
+		{"DELETE", "/api/object/_/v1/pods/default/gone", "", true, nil},
+		{"DELETE", "/api/object/_/v1/pods/default/web-0", "", true, nil},
+		{"DELETE", "/api/object/_/v1/pods/default/web-0", "", false, []string{"csrf" + ip}},
+		{"DELETE", "/api/object/_/v1/pods/default/web-0", `{"force":`, true, []string{"bad_body" + ip}},
+		{"DELETE", "/api/object/_/v1/pods/default/web-0", `{"unknown":1}`, true, nil},
+	} {
+		*seen = nil
+		w := e.do(c.method, c.path, c.body, c.csrf)
+		if !slices.Equal(*seen, c.want) {
+			t.Errorf("%s %s %q: %d %s: %v, want %v", c.method, c.path, c.body, w.Code, w.Body, *seen, c.want)
+		}
+	}
+}
+
+func TestScaleToZeroIsNoted(t *testing.T) {
+	e, _ := securityEnv(t)
+	for _, body := range []string{`{"replicas":0}`, `{"replicas":2}`} {
+		if w := e.do("POST", "/api/scale/apps/v1/deployments/default/web", body, true); w.Code != 200 {
+			t.Fatalf("%d %s", w.Code, w.Body)
+		}
+	}
+	ev := e.rec.Events()
+	if len(ev) != 2 || ev[0].Detail != "replicas=0 cluster=default" || ev[1].Detail != "cluster=default" {
+		t.Fatalf("%+v", ev)
+	}
+}
+
+// A refused read the page makes on its own is not the user trying something,
+// and the code is read from an answer longer than what is kept.
+func TestSecurityForbiddenReads(t *testing.T) {
+	var n int
+	s := &Server{auth: &writeAuth{}, cfg: newTestServer(t, nil, "http://127.0.0.1:1").cfg,
+		security: func(string, string, string) { n++ }}
+	h := s.watchRefusals(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.ReadAll(r.Body)
+		if r.URL.Query().Has("off") {
+			writeError(w, http.StatusForbidden, "feature_disabled", "off")
+			return
+		}
+		writeError(w, http.StatusForbidden, "forbidden", strings.Repeat("x", 4*maxErrorBody))
+		w.(http.Flusher).Flush()
+	}))
+	get := func(target string, background bool) {
+		r := httptest.NewRequest(http.MethodGet, target, nil)
+		if background {
+			r.Header.Set(auth.BackgroundHeader, "1")
+		}
+		h.ServeHTTP(httptest.NewRecorder(), r)
+	}
+	get("/api/overview", false)
+	get("/api/overview", true)   // background
+	get("/api/x?off=1", false)   // counted from its audit line
+	get("/assets/app.js", false) // not the API
+	if n != 1 {
+		t.Fatalf("%d events", n)
+	}
+}

@@ -26,6 +26,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/overview"
 	"github.com/QuanBlue/k9w/internal/portforward"
 	"github.com/QuanBlue/k9w/internal/protect"
+	"github.com/QuanBlue/k9w/internal/stats"
 	"github.com/QuanBlue/k9w/internal/ws"
 )
 
@@ -157,6 +158,10 @@ type Options struct {
 	// Prefs stores the UI preferences of each account; nil (dev mode) keeps
 	// them in the browser only.
 	Prefs Prefs
+	// Security, when set, is told of the security events that have no audit
+	// line (security.go): the kind, the user and the client address, each
+	// empty when unknown. It must not block.
+	Security func(kind, user, ip string)
 	// Accounts reads a stored account, for can-i about another account
 	// (ErrNoAccount when there is none). Nil: only one's own rights.
 	Accounts func(ctx context.Context, name string) (Account, error)
@@ -182,6 +187,7 @@ type Server struct {
 	proposals proposals
 	aiKeys    AIKeys
 	prefs     Prefs
+	security  func(kind, user, ip string)
 	protect   *protect.Policy
 	accounts  func(ctx context.Context, name string) (Account, error)
 	diag      *diag.Cache
@@ -284,6 +290,7 @@ func New(o Options) (*Server, error) {
 		diag:          diag.NewCache(diagTTL, 8, 512),
 		overview:      diag.NewShared[*overview.Report](overviewTTL, 8, 512),
 		adminWarnings: o.AdminWarnings,
+		security:      o.Security,
 		hosts:         allowedHosts(o.Config),
 		csp:           contentSecurityPolicy(o.Config),
 		readyTTL:      5 * time.Second,
@@ -348,6 +355,13 @@ func New(o Options) (*Server, error) {
 		Auditor:         o.Auditor,
 		ClientIP:        s.clientIP,
 		AI:              assistant,
+		Refused: func(r *http.Request, upgrade bool, user string) {
+			kind := stats.SecForbidden
+			if upgrade {
+				kind = stats.SecWebSocket
+			}
+			s.noteSecurity(kind, user, s.clientIP(r))
+		},
 	}
 
 	if o.WSRecheckOpen != nil {
@@ -396,6 +410,8 @@ func New(o Options) (*Server, error) {
 
 	var h http.Handler = mux
 	h = s.checkCSRF(h)
+	// Between the two: it sees the CSRF refusals and knows the session.
+	h = s.watchRefusals(h)
 	if o.AuthMiddleware != nil {
 		h = o.AuthMiddleware(h)
 	}
@@ -432,6 +448,9 @@ func (s *Server) rememberIdentity(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id, err := s.identifyScoped(r)
 		if errors.Is(err, errNoClusterAccess) || errors.Is(err, errUnknownCluster) || errors.Is(err, errConflictingCluster) || errors.Is(err, errClusterChecking) {
+			if errors.Is(err, errNoClusterAccess) {
+				s.noteSecurity(stats.SecWebSocket, s.securityUser(r), s.clientIP(r))
+			}
 			writeAuthError(w, err)
 			return
 		}

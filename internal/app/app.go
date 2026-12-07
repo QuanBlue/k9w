@@ -402,6 +402,8 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 	coll.WrapBackend(d.guard.wrap)
 	a.stats = coll
 	var auditLog audit.Auditor = coll.Tee(audit.New(sinks.out))
+	// A security threshold crossed is one audit line, and nothing else.
+	coll.SetAlert(func(al stats.Alert) { timedAuditor{auditLog, now}.Record(suspectedAttack(al)) })
 	fail := func(err error) (*App, error) {
 		a.Close()
 		return nil, err
@@ -411,6 +413,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		Auditor:           WSAuditor{Auditor: auditLog, Now: now},
 		Audit:             timedAuditor{auditLog, now},
 		WSRecheckInterval: d.RecheckInterval,
+		Security:          coll.Security,
 	}
 	if cfg.Shared() {
 		opts.WSRecheckFresh = sharedRecheckFresh
@@ -1004,6 +1007,13 @@ func (a *App) newAuthService(ctx context.Context, cfg *config.Config, d Deps, sh
 		PasswordParams: d.PasswordParams,
 		AccountEnded:   a.deleteConversations(log, now),
 		Activity:       func(user string) { a.stats.Active(user) },
+		BadSession: func(user string, ip netip.Addr) {
+			addr := ""
+			if ip.IsValid() {
+				addr = ip.String()
+			}
+			a.stats.Security(stats.SecSession, user, addr)
+		},
 	})
 }
 

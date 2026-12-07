@@ -9,8 +9,11 @@
 // query shows the central totals plus what this process has not written yet
 // (central.go, docs/decisions/0015-central-state.md).
 //
+// Security events (security.go) add client addresses, as the audit log has
+// them.
+//
 // Nothing here stores content: no message, prompt, object name or secret. The
-// only strings are user names (already in the audit log), model references
+// only other strings are user names (already in the audit log), model references
 // ("provider/model"), tool names and action kinds, each set bounded (see the
 // Max constants; the surplus is counted as "other").
 //
@@ -101,6 +104,13 @@ type Bucket struct {
 	SessMax   int            `json:"s,omitempty"`
 	// Use is the time of use by user (use.go).
 	Use map[string]Use `json:"use,omitempty"`
+	// Security events by kind, by address and by user, and the names that
+	// crossed a threshold with the count that did (security.go).
+	Sec       map[string]int `json:"sec,omitempty"`
+	SecIPs    map[string]int `json:"sip,omitempty"`
+	SecUsers  map[string]int `json:"sus,omitempty"`
+	FlagIPs   map[string]int `json:"fip,omitempty"`
+	FlagUsers map[string]int `json:"fus,omitempty"`
 }
 
 // Collector aggregates the events. All methods are safe for concurrent use and
@@ -127,6 +137,12 @@ type Collector struct {
 	tools  map[string]struct{}
 	// use holds the stretches of use of this process not yet in a batch.
 	use map[string][]span
+	// sec holds the recent security counts by "<class> <name>" and minute not
+	// yet in a batch, secIP the last address of a user's destructive actions,
+	// and alert is told of a crossed threshold (security.go).
+	sec   map[string]map[int64]int
+	secIP map[string]string
+	alert func(Alert)
 	// pending is the batch being written. It never changes and stays until a
 	// write of it is confirmed.
 	pending *batch
@@ -343,9 +359,14 @@ func (c *Collector) Record(e audit.Event) {
 		return
 	}
 	act := e.Action.String()
+	// What a threshold reported is not itself counted.
+	if e.Action == audit.SuspectedAttack {
+		return
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	b := c.hourLocked()
+	c.auditSecurityLocked(b, e)
 	switch {
 	case e.Action == audit.Login:
 		if e.Outcome == audit.Success {
@@ -419,6 +440,7 @@ func merge(dst, src *Bucket) {
 	for _, k := range slices.Sorted(maps.Keys(src.Use)) {
 		dst.addUse(k, src.Use[k])
 	}
+	mergeSecurity(dst, src)
 }
 
 // bucketOf returns the bucket of m that starts at t, added when it is missing.

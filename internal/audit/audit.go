@@ -217,6 +217,12 @@ var (
 	// (can-i; Resource "users", Name the account). Asking about oneself is
 	// not recorded.
 	AccessCheck = Action{"access_check"}
+	// SuspectedAttack is a security threshold of the statistics crossed (User
+	// or SourceIP the one it is about, Resource "security", Detail
+	// "signal=<credential_guessing|ip_probing|user_overreach|mass_destructive>
+	// count=<n> window=<n>m"). It is written once per window; nothing is
+	// refused because of it.
+	SuspectedAttack = Action{"suspected_attack"}
 )
 
 // Actions returns every predefined action name, in declaration order.
@@ -229,7 +235,7 @@ func Actions() []string {
 		AIConfigChange, AIConfigReset, AIKeySet, AIKeyDelete, AIConvDelete, ClusterAdd, ClusterUpdate, ClusterRemove, ClusterAccessUpdate, ClusterRBACApplied, ClusterTest, AIProbe, ClusterDown, ClusterUp,
 		ProtectedNamespaceDenied, IntegrityMigrated, IntegrityViolation, AIBlocked, AILeakBlocked, AIMetricsRaw, AIPolicyRefused,
 		WebAuthnRegister, WebAuthnLogin, WebAuthnDelete, WebAuthnRename, BackupExport, BackupRestore, BackupPreview,
-		BackupUpload, BackupBucketPreview, AccessCheck, BackupSettings, BackupStorageTest}
+		BackupUpload, BackupBucketPreview, AccessCheck, BackupSettings, BackupStorageTest, SuspectedAttack}
 	out := make([]string, len(all))
 	for i, a := range all {
 		out[i] = a.String()

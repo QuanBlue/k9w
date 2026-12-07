@@ -479,7 +479,7 @@ same in all cases.
 
 | Method | Path | Answer |
 |---|---|---|
-| GET | `/api/admin/audit?limit=200&before=<RFC3339Nano>&user=&action=&outcome=&q=` | `{events: [{time, user, sourceIP, action, resource, namespace, name, outcome, detail?}], more, source, since?, cluster?, webhook?, replica?, replicas?}`, newest first; `limit` defaults to 200, at most 1000; `before` returns the next, older page; `user`, `action`, `outcome` match exactly; `q` is a case-insensitive substring of user, action, resource, namespace, name or sourceIP |
+| GET | `/api/admin/audit?limit=200&before=<RFC3339Nano>&user=&action=&outcome=&ip=&q=` | `{events: [{time, user, sourceIP, action, resource, namespace, name, outcome, detail?}], more, source, since?, cluster?, webhook?, replica?, replicas?}`, newest first; `limit` defaults to 200, at most 1000; `before` returns the next, older page; `user`, `action`, `outcome` and `ip` (the sourceIP) match exactly; `q` is a case-insensitive substring of user, action, resource, namespace, name or sourceIP |
 | GET | `/api/admin/audit/actions` | `{actions: [...], outcomes: ["success","failure","denied","unknown"]}` for the filter pickers |
 
 ### B.8a Statistics
@@ -524,6 +524,14 @@ not audited. It works in local mode and in a cluster.
     "avgPerUser": 5400,                  // seconds / activeUsers
     "avgPerDay": 2700                    // seconds per user and UTC day of use
   },
+  "security": {                          // likely attacks and sabotage (empty for a cluster admin)
+    "total": 41,
+    "flagged": true,                     // an address or a user crossed a threshold in the range
+    "points": [{"t": 1795000000, "kinds": {"failed_login": 3}}],  // the same steps as "points" above
+    "kinds": [{"name": "failed_login", "count": 21}],             // the largest first
+    "ips":   [{"name": "203.0.113.9", "count": 33, "flagged": true}],  // at most 10: flagged first, then by count, "other" last
+    "users": [{"name": "alice", "count": 8, "flagged": false}]
+  },
   "persisted": true,                     // false: in memory only, lost at a restart
   "store": "secret",                     // "secret" (cluster), "file" (local mode) or "memory"
   "stale": true,                         // only when the stored totals could not be read just now
@@ -538,7 +546,7 @@ off turn, `blocked` for the input guard, `policy` for a proposal refused by k9w'
 (`done` is confirmed, `rejected`, `expired`, `failed`), logins by outcome, the sessions in use,
 audited actions by kind (apply, delete, scale, restart, exec_start, logs, secret_reveal, helm_rollback,
 and the console's own changes), and refused requests (`forbidden`, `protected`, `rate_limited`,
-`feature_disabled`). Never collected: message text, prompts, object names, secrets. Bounds: 200 users, 50
+`feature_disabled`). Never collected: message text, prompts, object names, secrets, request bodies. Bounds: 200 users, 50
 models and 40 tools (the rest is counted as `other`). `cost` is an estimate from the USD per 1M
 input and output tokens the admin set per model (`priceIn`, `priceOut` of `AIConfigDoc`).
 Buckets are hourly for the last 48 hours and daily before, for 90 days. In a cluster they are in
@@ -547,6 +555,34 @@ to the users file; else in memory. The answer is the stored totals (read at most
 before) plus what the answering process has not written yet; another replica's counts arrive
 within about 30 seconds ([ADR 0015](decisions/0015-central-state.md)). `activeSessions` counts
 the sessions of every replica.
+
+`security` counts likely attacks and deliberate sabotage, in the same buckets and the same
+store. Of each event only the kind, the user name (if known) and the client address (the one of
+the audit log and the rate limits: `X-Forwarded-For` only from a trusted proxy) are kept.
+At most 50 addresses and 50 users per bucket; the rest is `other`.
+
+| `kind` | What |
+|---|---|
+| `failed_login`, `failed_2fa` | a wrong password (also at a password change), TOTP code, recovery code or passkey |
+| `lockout` | a lockout, a name's hourly cap, or a sign-in refused by a limit |
+| `protected` | `403 namespace_protected`, and k9w's own objects hidden as `404` |
+| `forbidden` | `403 forbidden`, `cluster_forbidden`, `admin_required` and the other role refusals, `access_above_ceiling`, a shell or log read the cluster refused. Not a `404`, a step-up asked for, or a background `GET` |
+| `feature_denied` | a switched-off feature (shell, port forward, writes, Secret reveal) |
+| `csrf`, `bad_origin` | a wrong or missing CSRF token, a foreign `Origin` |
+| `bad_session` | a forged cookie, or an ended or expired session used again (one cookie counts once in 10 s) |
+| `ws_refused` | a WebSocket upgrade refused for its origin or session |
+| `bad_body` | a changing request answered `400` whose body is not JSON |
+| `mass_destructive` | a user's 10 or more deletes, Helm uninstalls or scales to zero within 5 minutes (at most one per user in 5 minutes) |
+| `ai_misuse` | an assistant message blocked by the guard, or a request refused by policy |
+
+A name is **flagged**, and one `suspected_attack` audit line is written (`user` or `sourceIP`,
+detail `signal=... count=... window=...m`), when within 10 minutes an address has 20 failed or
+refused sign-ins (`credential_guessing`) or 30 `protected`, `forbidden`, `feature_denied` and
+abnormal events (`ip_probing`), or a user has 10 `protected`, `forbidden` and `feature_denied`
+events (`user_overreach`); and for a mass destructive burst. The thresholds count what all
+replicas saw, so a mark comes with the next write of the totals (within about 30 seconds), once
+per window. Nothing is blocked or sent elsewhere because of it; the line reaches the audit
+webhook like any other.
 
 `use` is the time of use. A user is active at each accepted request of theirs that counts as user
 activity, the one that slides the idle timeout: not a request with `X-K9w-Background`, not the

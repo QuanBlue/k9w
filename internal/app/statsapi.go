@@ -1,13 +1,25 @@
 package app
 
 import (
+	"fmt"
 	"net/http"
+	"net/netip"
 	"time"
 
 	"github.com/QuanBlue/k9w/internal/audit"
 	"github.com/QuanBlue/k9w/internal/auth"
 	"github.com/QuanBlue/k9w/internal/stats"
 )
+
+// suspectedAttack is the audit line of a crossed security threshold.
+func suspectedAttack(a stats.Alert) audit.Event {
+	ev := audit.Event{User: a.User, Action: audit.SuspectedAttack, Resource: "security", Outcome: audit.Denied,
+		Detail: fmt.Sprintf("signal=%s count=%d window=%dm", a.Signal, a.Count, int(a.Window/time.Minute))}
+	if ip, err := netip.ParseAddr(a.IP); err == nil {
+		ev.SourceIP = ip
+	}
+	return ev
+}
 
 // statsAPI serves GET /api/admin/stats?range=24h|7d|30d (admin only, read
 // only): the series, totals and top lists of the Statistics section.

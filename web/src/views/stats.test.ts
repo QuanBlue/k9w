@@ -3,9 +3,12 @@ import { createComponent, createNode, findAll, render, textOf } from "../test/re
 import { EnvCtx, type Env, type ViewHandle } from "./env";
 import { StatsSection } from "./StatsView";
 import type { StatsView } from "../stats/api";
+import { adminRoute } from "../admin";
+import { takeAuditPreset } from "../adminAudit";
 
 const h = vi.hoisted(() => ({
   getStats: vi.fn(),
+  lists: new Map<string, any>(),
 }));
 
 vi.mock("../stats/api", async (orig) => ({
@@ -31,6 +34,7 @@ vi.mock("../stats/charts", () => ({
   },
   BarList: (p: any) => {
     void p.rows;
+    h.lists.set(p.label, p);
     return null;
   },
   LineChart: (p: any) => {
@@ -94,6 +98,7 @@ function makeStats(overrides: Partial<StatsView> = {}): StatsView {
       ],
     },
     use: { users: [{ name: "alice", seconds: 4320, sessions: 2, days: 1, perSession: 2160, perDay: 4320 }], activeUsers: 1, seconds: 4320, avgPerUser: 4320, avgPerDay: 4320 },
+    security: { total: 0, flagged: false, points: [], kinds: [], ips: [], users: [] },
     ...overrides,
   };
 }
@@ -101,8 +106,10 @@ function makeStats(overrides: Partial<StatsView> = {}): StatsView {
 function setup() {
   let view: ViewHandle | null = null;
   const back = vi.fn();
+  const navigate = vi.fn();
   const env = {
     back,
+    router: { navigate },
     setView: (v: ViewHandle | null) => (view = v),
   } as unknown as Env;
   const root = createNode("root");
@@ -116,7 +123,7 @@ function setup() {
       }) as any,
     root,
   );
-  return { root, back, dispose, view: () => view! };
+  return { root, back, navigate, dispose, view: () => view! };
 }
 
 beforeEach(() => {
@@ -224,6 +231,46 @@ describe("StatsSection", () => {
     expect(h.getStats.mock.calls.length).toBe(before + 1);
     expect(h.getStats).toHaveBeenLastCalledWith("7d", { background: true });
 
+    t.dispose();
+  });
+
+  it("shows the security events, flags in red, and opens the audit log from a row", async () => {
+    const security = {
+      total: 12,
+      flagged: true,
+      points: [{ t: 1, kinds: { failed_login: 12 } }],
+      kinds: [
+        { name: "failed_login", count: 11 },
+        { name: "new_kind", count: 1 },
+      ],
+      ips: [{ name: "203.0.113.9", count: 11, flagged: true }],
+      users: [{ name: "ann", count: 1, flagged: false }],
+    };
+    h.getStats.mockResolvedValueOnce(makeStats({ security }));
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(textOf(t.root)).toContain("Security events");
+    expect(textOf(t.root)).toContain("1 flagged");
+    const tile = findAll(t.root, "div").find((d) => d.props.id === "st-security")!;
+    expect(textOf(tile)).toContain("12");
+    expect(h.lists.get("Security events by kind").rows.map((r: any) => r.name)).toEqual(["failed login", "new_kind"]);
+    expect(h.lists.get("Top suspicious IPs").rows).toEqual([{ name: "203.0.113.9", value: 11, text: "11", flagged: true, sub: "flagged" }]);
+    expect(h.lists.get("Top suspicious users").rows[0].flagged).toBe(false);
+
+    h.lists.get("Top suspicious IPs").onPick("203.0.113.9");
+    expect(takeAuditPreset()).toEqual({ ip: "203.0.113.9" });
+    h.lists.get("Top suspicious users").onPick("ann");
+    expect(takeAuditPreset()).toEqual({ user: "ann" });
+    expect(t.navigate).toHaveBeenCalledTimes(2);
+    expect(t.navigate).toHaveBeenLastCalledWith(adminRoute("audit"));
+    t.dispose();
+  });
+
+  it("has no security events for a cluster admin", async () => {
+    h.getStats.mockResolvedValueOnce(makeStats({ clusters: ["prod"] }));
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(textOf(t.root)).not.toContain("Security events");
     t.dispose();
   });
 

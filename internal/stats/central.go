@@ -69,6 +69,10 @@ type document struct {
 	// Recent are the latest stretches of use by user, so that what another
 	// replica reports late is not counted twice (use.go).
 	Recent map[string][]span `json:"recent,omitempty"`
+	// SecRecent are the recent security counts by "<class> <name>" and minute,
+	// SecMarked the minute a name was last marked (security.go).
+	SecRecent map[string]map[int64]int `json:"secRecent,omitempty"`
+	SecMarked map[string]int64         `json:"secMarked,omitempty"`
 }
 
 type applied struct {
@@ -83,6 +87,8 @@ type batch struct {
 	hours map[int64]*Bucket
 	days  map[int64]*Bucket
 	use   map[string][]span
+	sec   map[string]map[int64]int
+	secIP map[string]string
 }
 
 // New returns a collector whose central document is dir/stats.json; with an
@@ -126,7 +132,8 @@ func open(b store.Backend, kind string, limit int, now func() time.Time, log *sl
 	_, _ = rand.Read(id[:])
 	return &Collector{now: now, log: log, b: b, kind: kind, limit: limit, writer: hex.EncodeToString(id[:]),
 		hours: map[int64]*Bucket{}, days: map[int64]*Bucket{},
-		users: map[string]struct{}{}, models: map[string]struct{}{}, tools: map[string]struct{}{}, use: map[string][]span{}, started: now()}
+		users: map[string]struct{}{}, models: map[string]struct{}{}, tools: map[string]struct{}{}, use: map[string][]span{},
+		sec: map[string]map[int64]int{}, secIP: map[string]string{}, started: now()}
 }
 
 // Persisted reports whether the totals survive a restart.
@@ -185,12 +192,13 @@ func (c *Collector) take() *batch {
 	rollup(c.hours, c.days, c.now())
 	// Session samples that do not raise a peak are not worth a write.
 	maps.DeleteFunc(c.hours, func(t int64, b *Bucket) bool { return b.onlySample() && b.SessMax <= c.base.sessions(t) })
-	if len(c.hours) == 0 && len(c.days) == 0 && len(c.use) == 0 {
+	if len(c.hours) == 0 && len(c.days) == 0 && len(c.use) == 0 && len(c.sec) == 0 {
 		return nil
 	}
 	c.seq++
-	c.pending = &batch{seq: c.seq, since: c.started.Unix(), hours: c.hours, days: c.days, use: c.use}
+	c.pending = &batch{seq: c.seq, since: c.started.Unix(), hours: c.hours, days: c.days, use: c.use, sec: c.sec, secIP: c.secIP}
 	c.hours, c.days, c.use = map[int64]*Bucket{}, map[int64]*Bucket{}, map[string][]span{}
+	c.sec, c.secIP = map[string]map[int64]int{}, map[string]string{}
 	clear(c.users)
 	clear(c.models)
 	clear(c.tools)
@@ -200,7 +208,8 @@ func (c *Collector) take() *batch {
 // onlySample reports whether the bucket holds nothing but a session count.
 func (b *Bucket) onlySample() bool {
 	return len(b.Pairs) == 0 && len(b.Tools) == 0 && len(b.Outcomes) == 0 && len(b.Actions) == 0 &&
-		len(b.Refused) == 0 && len(b.Proposals) == 0 && len(b.Use) == 0 && b.LoginOK == 0 && b.LoginFail == 0 && b.Dur == nil
+		len(b.Refused) == 0 && len(b.Proposals) == 0 && len(b.Use) == 0 &&
+		len(b.Sec) == 0 && len(b.FlagIPs) == 0 && len(b.FlagUsers) == 0 && b.LoginOK == 0 && b.LoginFail == 0 && b.Dur == nil
 }
 
 // sessions is the session peak of the hour that starts at t; 0 without one.
@@ -261,12 +270,15 @@ func (c *Collector) change(ctx context.Context, edit func(*document) bool) (*doc
 
 // commit adds b to the central document, unless an earlier try already did.
 func (c *Collector) commit(ctx context.Context, b *batch) (*document, error) {
-	return c.change(ctx, func(d *document) bool {
+	var alerts []Alert
+	d, err := c.change(ctx, func(d *document) bool {
+		// Only those of the attempt that is written count.
+		alerts = nil
 		if d.Applied[c.writer].Seq >= b.seq {
 			return false
 		}
 		now := c.now()
-		d.add(b, now)
+		alerts = d.add(b, now)
 		if d.Applied == nil {
 			d.Applied = map[string]applied{}
 		}
@@ -274,6 +286,18 @@ func (c *Collector) commit(ctx context.Context, b *batch) (*document, error) {
 		d.pruneApplied(now)
 		return true
 	})
+	if err != nil {
+		return nil, err
+	}
+	c.mu.Lock()
+	tell := c.alert
+	c.mu.Unlock()
+	if tell != nil {
+		for _, a := range alerts {
+			tell(a)
+		}
+	}
+	return d, nil
 }
 
 // Import adds the statistics file at path, which an earlier version kept, to the
@@ -344,7 +368,8 @@ func (d *document) maps() (hours, days map[int64]*Bucket) {
 
 // add merges a batch into the document. The bounds on names hold for the whole
 // document: what does not fit next to the names in it is counted as "other".
-func (d *document) add(b *batch, now time.Time) {
+// It returns the security thresholds crossed with the batch.
+func (d *document) add(b *batch, now time.Time) []Alert {
 	hours, days := d.maps()
 	known := namesOf(hours, days)
 	into := func(dst, src map[int64]*Bucket) {
@@ -364,12 +389,14 @@ func (d *document) add(b *batch, now time.Time) {
 	if len(d.Recent) == 0 {
 		d.Recent = nil
 	}
+	alerts := d.accountSecurity(b, hours, now)
 	rollup(hours, days, now)
 	d.Version = fileVersion
 	d.Hours, d.Days = sortedBuckets(hours), sortedBuckets(days)
 	if d.Since == 0 {
 		d.Since = b.since
 	}
+	return alerts
 }
 
 func (d *document) pruneApplied(now time.Time) {
@@ -477,6 +504,8 @@ func (d *document) shrink() bool {
 		d.Days = nil
 	case len(d.Recent) > 0:
 		d.Recent = nil
+	case len(d.SecRecent) > 0:
+		d.SecRecent, d.SecMarked = nil, nil
 	case len(d.Applied) > 1:
 		d.Applied = nil
 	default:

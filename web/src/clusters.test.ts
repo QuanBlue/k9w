@@ -220,6 +220,61 @@ describe("the label and colour in the add / edit form", () => {
   it("the picker's filter finds a label", () => {
     expect(matchClusters([primary, { ...prod, label: "zq" }], "zq").map((c) => c.id)).toEqual(["prod"]);
   });
+
+  it("ceilingText and testSummary cover shared mode and all ceiling variants", async () => {
+    const { ceilingText, testSummary } = await import("./clusters");
+    expect(ceilingText(undefined)).toContain("not known");
+    expect(ceilingText({ known: false, listed: false, wide: "none", namespaces: [], hidden: 0 })).toContain("nobody has access");
+    expect(ceilingText({ known: false, listed: false, error: "403", wide: "none", namespaces: [], hidden: 0 })).toContain("(403)");
+    expect(ceilingText({ known: true, listed: true, wide: "none", namespaces: [], hidden: 0 })).toBe("no role can be given");
+    expect(
+      ceilingText({
+        known: true,
+        listed: true,
+        wide: "viewer",
+        namespaces: [
+          { name: "team-a", max: "editor" },
+          { name: "team-b", max: "viewer" },
+          { name: "team-c", max: "admin" },
+        ],
+        hidden: 1,
+      }),
+    ).toBe("up to viewer on all namespaces, admin in team-c, editor in team-a; 1 namespace hidden");
+    expect(ceilingText({ known: true, listed: true, wide: "none", namespaces: [{ name: "a", max: "viewer" }], hidden: 2 })).toBe(
+      "up to viewer in a; 2 namespaces hidden",
+    );
+    expect(testSummary({ ok: true, canImpersonate: false, mode: "shared", version: "v1.30", ceiling: { known: true, listed: true, wide: "admin", namespaces: [], hidden: 0 } })).toContain(
+      "ok v1.30",
+    );
+    expect(testSummary({ ok: true, canImpersonate: false, mode: "shared", ceiling: { known: true, listed: true, wide: "none", namespaces: [], hidden: 0 } })).toContain(
+      "no role can be given",
+    );
+
+    const { authText, latencyText, modeClass, formOf, formProblems, emptyForm } = await import("./clusters");
+    expect(authText({ primary: false, fromKubeconfig: true, authKind: "clientCert" } as any)).toBe("kubeconfig (cert)");
+    expect(authText({ primary: false, fromKubeconfig: true, authKind: "token" } as any)).toBe("kubeconfig (token)");
+    expect(authText({ primary: false, fromKubeconfig: false, authKind: "clientCert" } as any)).toBe("client cert");
+    expect(authText({ primary: false, fromKubeconfig: false, authKind: "other" } as any)).toBe("-");
+    expect(latencyText({ checkedAt: "2026-01-01T00:00:00Z" } as any)).toBe("0ms");
+    expect(modeClass("shared identity")).toBe("cl-warnc");
+    expect(modeClass("impersonation")).toBeUndefined();
+    expect(formOf({ id: "c1", displayName: "C1", server: "https://a", fromKubeconfig: true, authKind: "token" } as any).mode).toBe("kubeconfig");
+    expect(formOf({ id: "c2", displayName: "C2", server: "https://a", fromKubeconfig: false, authKind: "clientCert" } as any).mode).toBe("clientCert");
+    expect(formProblems({ ...emptyForm(), id: "c1", displayName: "x".repeat(65), mode: "clientCert", server: "https://a" }, false)).toMatchObject({
+      displayName: expect.stringContaining("64"),
+      clientCert: expect.stringContaining("certificate"),
+      clientKey: expect.stringContaining("key"),
+    });
+    expect(
+      formProblems(
+        { ...emptyForm(), id: "c1", mode: "clientCert", server: "https://new" },
+        true,
+        { id: "c1", server: "https://old", insecure: false, hasCA: false } as any,
+      ).clientCert,
+    ).toContain("certificate and key again");
+    expect(testSummary({ ok: false, canImpersonate: false } as any)).toBe("failed: no answer");
+    expect(ceilingText({ known: true, listed: true, wide: "unknown" as any, namespaces: [{ name: "a", max: "viewer" }], hidden: 0 })).toContain("viewer in a");
+  });
 });
 
 describe("the MARK column", () => {
@@ -228,5 +283,25 @@ describe("the MARK column", () => {
     expect(clusterRows([{ ...prod, label: "PROD", color: "red" }])[0]!.cells[2]).toBe("PROD");
     expect(clusterRows([{ ...prod, color: "blue" }])[0]!.cells[2]).toBe("blue");
     expect(clusterRows([prod])[0]!.cells[2]).toBe("");
+  });
+
+  it("rbacClass warns on a stale manifest and dims n/a", async () => {
+    const { rbacClass } = await import("./clusters");
+    expect(rbacClass("out of date")).toBe("cl-warnc");
+    expect(rbacClass("n/a")).toBe("cl-dim");
+    expect(rbacClass("applied")).toBeUndefined();
+  });
+
+  it("a new client-cert cluster needs only what is missing of the certificate and key", async () => {
+    const { formProblems, emptyForm } = await import("./clusters");
+    const base = { ...emptyForm(), id: "c1", mode: "clientCert" as const, server: "https://a" };
+    expect(formProblems({ ...base, clientCert: "C" }, false)).toEqual({ clientKey: "the client key is required" });
+    expect(formProblems({ ...base, clientKey: "K" }, false)).toEqual({ clientCert: "the client certificate is required" });
+    expect(formProblems({ ...base, clientCert: "C", clientKey: "K" }, false)).toEqual({});
+  });
+
+  it("ceilingText leaves out a namespace role of a name it does not know", async () => {
+    const { ceilingText } = await import("./clusters");
+    expect(ceilingText({ known: true, listed: true, wide: "unknown" as any, namespaces: [{ name: "a", max: "viewer" }], hidden: 0 })).toBe("up to unknown on all namespaces, viewer in a");
   });
 });

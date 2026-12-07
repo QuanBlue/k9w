@@ -75,4 +75,31 @@ describe("regex filters", () => {
     expect(filterError("")).toBeNull();
     expect(matches("a (web) b", parseFilter("(web"))).toBe(true);
   });
+
+  it("covers repeat-on-assert, lazy quantifier, escapes, class edge cases, empty match after char, and gen wrap", () => {
+    expect(compileRegex("^*")).toHaveProperty("error");
+    const lazy = compileRegex("a+?");
+    expect("test" in lazy && lazy.test("aaa")).toBe(true);
+    const esc = compileRegex("\\n");
+    expect("test" in esc && esc.test("a\nb")).toBe(true);
+    const bs = compileRegex("[\\b]");
+    expect("test" in bs && bs.test("a\bb")).toBe(true);
+    const clsDash1 = compileRegex("[\\d-a]");
+    expect("test" in clsDash1 && clsDash1.test("-") && clsDash1.test("5") && clsDash1.test("a")).toBe(true);
+    const clsDash2 = compileRegex("[a-\\d]");
+    expect("test" in clsDash2 && clsDash2.test("-") && clsDash2.test("5") && clsDash2.test("a")).toBe(true);
+    // '$' matches empty at end of string (reach(0, text, at + 1, next) === true)
+    const end = compileRegex("$");
+    expect("test" in end && end.test("abc")).toBe(true);
+  });
+
+  it("stays correct when the visit counter wraps around", () => {
+    // A tiny limit makes the counter wrap many times within one text and across calls.
+    const r = compileRegex("a(b|c)*d", 3);
+    const plain = compileRegex("a(b|c)*d");
+    if (!("test" in r) || !("test" in plain)) throw new Error("bad pattern");
+    for (const t of ["abd", "acbcd", "xxabcbcbd", "abce", "ad", "a", "bcd", "zzzzzzzzzzzzzzzzzzzad"]) expect(r.test(t)).toBe(plain.test(t));
+    expect(r.test("xxabcbcbd")).toBe(true);
+    expect(r.test("abce")).toBe(false);
+  });
 });

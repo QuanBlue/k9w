@@ -12,10 +12,12 @@ import (
 // takes 64 MiB. The chart refuses a lower limit (k9w.checkMemory).
 const minMemoryLimit = 128 << 20
 
+var readCgroupFile = os.ReadFile
+
 // applyMemoryLimit honours GOMEMLIMIT when set (the runtime reads it) and
 // otherwise derives a soft limit of 90% of the cgroup memory limit.
 func applyMemoryLimit(log *slog.Logger) {
-	limit, ok := cgroupMemoryLimit(os.ReadFile)
+	limit, ok := cgroupMemoryLimit(readCgroupFile)
 	if ok && limit < minMemoryLimit {
 		log.Warn("the memory limit is below the least k9w runs with: expect it to be OOM-killed at a sign-in; set 192Mi or more (docs/deploy.md, Memory)",
 			"limitBytes", limit, "minimumBytes", int64(minMemoryLimit))

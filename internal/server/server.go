@@ -71,10 +71,13 @@ func (e *AuthError) ErrorCode() string { return e.Code }
 // refuses it outside dev mode.
 type DevAuth struct{ csrf string }
 
+// randRead fills b with random bytes; a test replaces it to make it fail.
+var randRead = rand.Read
+
 // NewDevAuth creates a DevAuth with a random CSRF token.
 func NewDevAuth() (*DevAuth, error) {
 	tok := make([]byte, 32)
-	if _, err := rand.Read(tok); err != nil {
+	if _, err := randRead(tok); err != nil {
 		return nil, err
 	}
 	return &DevAuth{csrf: base64.RawURLEncoding.EncodeToString(tok)}, nil

@@ -144,4 +144,56 @@ describe("rows only a k9w:super-admin may change", () => {
     expect(adminRows([kept])).not.toBe(adminRows([]));
     expect(adminRows([e("user", "amy", "admin", ["dev", "qa"])])).not.toBe(adminRows([kept]));
   });
+
+  it("groupReachSummary, nsCeiling, and ceilingProblem cover all ceiling and role combinations", async () => {
+    const { groupReachSummary, nsCeiling, ceilingProblem } = await import("./access");
+    expect(groupReachSummary([], "ops")).toBe("no cluster");
+    expect(
+      groupReachSummary(
+        [
+          { id: "c1", access: [e("group", "ops", "editor", ["dev"])] } as any,
+          { id: "c2", access: [e("user", "amy", "admin")] } as any,
+          { id: "c3" } as any,
+        ],
+        "ops",
+      ),
+    ).toBe("c1: editor in dev");
+
+    const ceil = { known: true, listed: true, wide: "viewer" as const, namespaces: [{ name: "dev", max: "editor" as const }, { name: "bad", max: "none" as any }], hidden: 0 };
+    expect(nsCeiling(ceil, "dev")).toBe(2);
+    expect(nsCeiling(ceil, "other")).toBe(1);
+    expect(ceilingProblem(undefined, "admin", [])).toBe("");
+    expect(ceilingProblem(ceil, "admin", [], true)).toBe("");
+    expect(ceilingProblem({ ...ceil, known: false }, "viewer", [])).toContain("not known yet");
+    expect(ceilingProblem(ceil, "custom", ["dev"])).toContain("impersonation");
+    expect(ceilingProblem(ceil, "viewer", [])).toBe("");
+    expect(ceilingProblem({ ...ceil, wide: "none" }, "viewer", [])).toContain("no right on all namespaces");
+    expect(ceilingProblem({ ...ceil, wide: "viewer" }, "editor", [])).toContain("can only read");
+    expect(ceilingProblem({ ...ceil, wide: "editor" }, "admin", [])).toContain("can read and edit");
+    expect(ceilingProblem({ ...ceil, wide: "cluster-admin" }, "admin", [])).toContain("can administer namespaces");
+    expect(ceilingProblem({ ...ceil, wide: "admin" }, "admin", [])).toBe("");
+    expect(ceilingProblem(ceil, "editor", ["dev"])).toBe("");
+    expect(ceilingProblem(ceil, "admin", ["dev", "bad"])).toContain("in dev");
+    expect(ceilingProblem(ceil, "admin", ["dev", "bad"])).toContain("cannot read in bad");
+
+    // Additional edge cases: max lengths, nsText, single entry, unknown ranks, none-only group row
+    const { MAX_ENTRIES, MAX_NAMESPACES, nameProblem, tableProblem, nsText, accessCell, reachOf, reachText } = await import("./access");
+    expect(nameProblem("user", "a".repeat(129))).toContain("at most 128");
+    const many = Array.from({ length: MAX_ENTRIES + 1 }, (_, i) => e("user", `u${i}`, "viewer"));
+    expect(tableProblem(many)).toContain(`at most ${MAX_ENTRIES}`);
+    expect(tableProblem([e("user", "bad:user", "viewer")])).toContain("row 1:");
+    expect(tableProblem([e("user", "amy", "viewer", Array.from({ length: MAX_NAMESPACES + 1 }, (_, i) => `ns-${i}`))])).toContain(`at most ${MAX_NAMESPACES}`);
+    expect(nsText([], false)).toBe("all");
+    expect(nsText([], true)).toBe("none");
+    expect(nsText(["a", "b"])).toBe("a, b");
+    expect(accessCell({ access: [{ subject: "group", name: "k9w:super-admin", role: "viewer", namespaces: [] }] })).toBe("1 entry");
+    expect(groupReachSummary([{ id: "c4", access: [{ subject: "group", name: "ops", role: "viewer", namespaces: [], none: true }] } as any], "ops")).toBe("no cluster");
+    expect(reachOf([{ subject: "user", name: "amy", role: "unknown" as any, namespaces: ["dev"] }], "amy", [])?.ns).toEqual({});
+    expect(reachText({ role: "viewer", all: false, ns: { a: "unknown" as any, b: "viewer" } })).toContain("viewer in b");
+    // a role it does not rank sorts last, on either side of the comparison
+    expect(reachText({ role: "viewer", all: false, ns: { b: "viewer", a: "unknown" as any, c: "editor" } })).toBe("editor in c; viewer in b; unknown in a");
+    expect(nsCeiling({ ...ceil, wide: "unknown" as any }, "other")).toBe(0);
+    expect(ceilingProblem({ ...ceil, wide: "unknown" as any }, "unknown" as any, [])).toContain("no right");
+    expect(ceilingProblem(ceil, "unknown" as any, ["dev"])).toContain("in dev");
+  });
 });

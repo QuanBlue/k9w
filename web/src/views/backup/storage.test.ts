@@ -47,7 +47,7 @@ vi.mock("../../auth/stepup", () => ({
   },
 }));
 
-import { StorageSettings } from "./StorageSettings";
+import { STORAGE_MANAGED_TEXT, StorageSettings } from "./StorageSettings";
 
 const row = (key: string, over: Record<string, unknown> = {}) => ({
   key,
@@ -239,5 +239,25 @@ describe("the object storage settings", () => {
     press("settingEdit");
     expect(flash).toHaveBeenCalledWith(expect.stringContaining("backup.objectStorage"), "warn");
     expect(h.tests).toHaveLength(0);
+  });
+});
+
+describe("the object storage settings: the remaining wordings", () => {
+  it("a test with no prefix and a step it does not know; a read-only form with no hint", async () => {
+    const root = mount();
+    await flush();
+    h.testResult = { ok: true, endpoint: "e", bucket: "b", prefix: "", steps: [{ step: "future-step", ok: true, message: "fine" }] };
+    press("backupTest");
+    await flush();
+    const res = textOf(byAttr(root, "data-storage-test")!);
+    expect(res).toContain("prefix (none)");
+    expect(res).toContain("future-step: fine");
+
+    h.state = { ...cluster(), hint: undefined };
+    mount();
+    await flush();
+    flash.mockClear();
+    press("backupTest");
+    expect(flash).toHaveBeenCalledWith(STORAGE_MANAGED_TEXT, "warn");
   });
 });

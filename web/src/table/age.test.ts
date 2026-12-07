@@ -3,6 +3,7 @@ import { humanDuration, liveAge } from "./age";
 
 describe("humanDuration (API server format)", () => {
   it.each([
+    [-5, "0s"],
     [0, "0s"],
     [45, "45s"],
     [119, "119s"],
@@ -17,6 +18,7 @@ describe("humanDuration (API server format)", () => {
     [4 * 86400, "4d"],
     [400 * 86400, "400d"],
     [3 * 365 * 86400 + 10 * 86400, "3y10d"],
+    [3 * 365 * 86400, "3y"],
     [9 * 365 * 86400, "9y"],
   ])("%d s -> %s", (s, want) => {
     expect(humanDuration(s)).toBe(want);

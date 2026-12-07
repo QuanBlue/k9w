@@ -1,10 +1,11 @@
 // Mounts the lazy wrappers (src/test/renderer.ts): while a chunk is on its way and when it
 // cannot be fetched, the keys keep working and nothing is left empty.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createComponent, createNode, findAll, render, textOf, type Node } from "../test/renderer";
+import { ErrorBoundary } from "solid-js";
+import { createComponent, createElement, createNode, findAll, render, textOf, type Node } from "../test/renderer";
 import { EnvCtx, type Env, type ViewHandle } from "../views/env";
 import { chunkText } from "./ChunkFailed";
-import { lazyDialog, lazyView } from "./Lazy";
+import { lazyDialog, lazyOverlay, lazyView } from "./Lazy";
 
 vi.mock("./Frame", () => ({ Frame: (p: { children: unknown }) => p.children, Banner: (p: { children: unknown }) => p.children }));
 
@@ -181,5 +182,34 @@ describe("lazyDialog", () => {
     close.props.onClick();
     expect(onClose).toHaveBeenCalled();
     t.dispose();
+  });
+
+  it("lazyOverlay rethrows when no failed fallback is supplied", async () => {
+    const d = deferred();
+    const Overlay = lazyOverlay(
+      d.load,
+      (p) => p.onClose(),
+      () => createElement("span") as unknown as import("solid-js").JSX.Element,
+    );
+    const root = createNode("root");
+    let caught: unknown;
+    const dispose = render(
+      () =>
+        createComponent(ErrorBoundary as any, {
+          fallback: (err: unknown) => {
+            caught = err;
+            return createElement("div");
+          },
+          get children() {
+            return createComponent(Overlay as any, { name: "x", onClose() {} });
+          },
+        }) as any,
+      root,
+    );
+    d.reject();
+    await flush();
+    expect(caught).toBeInstanceOf(Error);
+    expect(held.size).toBe(0);
+    dispose();
   });
 });

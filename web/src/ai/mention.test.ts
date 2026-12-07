@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Registry } from "../resources";
-import { accept, activeToken, findMentions, fuzzy, kindEntries, nsEntries, objectEntries, pieces, stageOf, tokens } from "./mention";
+import { accept, activeToken, findMentions, fuzzy, kindEntries, kindToken, nsEntries, objectEntries, pieces, stageOf, tokens } from "./mention";
 
 const reg = new Registry([
   { group: "", version: "v1", resource: "pods", kind: "Pod", shortNames: ["po"], namespaced: true, verbs: ["get", "list"] },
@@ -166,5 +166,38 @@ describe("other namespaces", () => {
     const tok = activeToken(text, text.length)!;
     const next = accept(text, tok, { label: "ns kube-system", hint: "", desc: "", insert: "@pod/kube-system/", final: false });
     expect(next.text).toBe("why @pod/kube-system/");
+  });
+});
+
+describe("mention remaining edge cases", () => {
+  it("skips punctuation-only names, falls back to urlName in kindToken, and splits pieces with chips", () => {
+    expect(tokens("check @pod/... please")).toEqual([]);
+
+    const reg = {
+      list: [
+        { group: "", version: "v1", resource: "endpoints", kind: "Endpoints", urlName: "endpoints", gvr: "v1/endpoints", namespaced: true },
+        { group: "custom.io", version: "v1", resource: "widgets", kind: "Widget", urlName: "widgets.custom.io", gvr: "custom.io/v1/widgets", namespaced: false },
+      ],
+      resolve: (k: string) =>
+        k === "pod"
+          ? { ok: { group: "", version: "v1", resource: "pods", kind: "Pod", urlName: "pods", gvr: "v1/pods", namespaced: true } }
+          : k === "endpoints"
+            ? { ok: { group: "", version: "v1", resource: "endpoints", kind: "Endpoints", urlName: "endpoints", gvr: "v1/endpoints", namespaced: true } }
+            : undefined,
+    } as any;
+
+    expect(kindToken(reg.list[1], reg)).toBe("widgets.custom.io");
+    expect(pieces("see @pod/web and @nope/x!", reg)).toEqual([
+      { text: "see " },
+      { text: "@pod/web", chip: true },
+      { text: " and @nope/x!" },
+    ]);
+    expect(pieces("@nope/x", reg)).toEqual([{ text: "@nope/x" }]);
+    expect(pieces("", reg)).toEqual([{ text: "" }]);
+    expect(pieces("@pod/web", reg)).toEqual([{ text: "@pod/web", chip: true }]);
+
+    const entries = kindEntries(reg, "");
+    expect(entries.map((e) => e.label)).toEqual(["endpoints", "widgets.custom.io"]);
+    expect(entries[1]!.desc).toContain("cluster-wide");
   });
 });

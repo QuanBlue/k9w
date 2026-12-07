@@ -461,7 +461,7 @@ func formatParam(r *http.Request) (string, error) {
 // writeObject answers with obj as in B.3.
 func (s *Server) writeObject(w http.ResponseWriter, format string, obj kube.Object, masked bool) error {
 	if format == "yaml" {
-		y, err := kube.ToYAML(obj)
+		y, err := toYAML(obj)
 		if err != nil {
 			s.log.Error("yaml encoding failed", "err", err)
 			return &refusal{status: http.StatusInternalServerError, code: "internal", msg: "cannot render YAML", outcome: audit.Failure}

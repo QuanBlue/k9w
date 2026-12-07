@@ -52,6 +52,13 @@ type client struct {
 	sum    *summary
 }
 
+var (
+	now              = time.Now
+	after            = time.After
+	osExit           = os.Exit
+	stdout io.Writer = os.Stdout
+)
+
 func main() {
 	var (
 		ext       = flag.String("url", "", "external URL of k9w")
@@ -70,11 +77,11 @@ func main() {
 	if err != nil {
 		sum.Error = err.Error()
 	}
-	enc := json.NewEncoder(os.Stdout)
+	enc := json.NewEncoder(stdout)
 	enc.SetIndent("", "  ")
 	_ = enc.Encode(sum)
 	if err != nil {
-		os.Exit(1)
+		osExit(1)
 	}
 }
 
@@ -135,7 +142,7 @@ func run(ext, connect, caFile, user, secretFile, ns, crossURL, deleteNS string, 
 		if _, err := c.post(ctx, "/api/auth/totp/enroll", "", map[string]string{}, &start, 200); err != nil {
 			return fmt.Errorf("enroll start: %w", err)
 		}
-		code, err := totp.GenerateCode(start.Secret, time.Now())
+		code, err := totp.GenerateCode(start.Secret, now())
 		if err != nil {
 			return err
 		}
@@ -207,7 +214,7 @@ func run(ext, connect, caFile, user, secretFile, ns, crossURL, deleteNS string, 
 // for the next step once.
 func (c *client) answerTOTP(ctx context.Context, secret string) error {
 	for attempt := 0; attempt < 3; attempt++ {
-		code, err := totp.GenerateCode(secret, time.Now())
+		code, err := totp.GenerateCode(secret, now())
 		if err != nil {
 			return err
 		}
@@ -221,9 +228,9 @@ func (c *client) answerTOTP(ctx context.Context, secret string) error {
 		if st != 401 {
 			return fmt.Errorf("totp: HTTP %d", st)
 		}
-		wait := time.Duration(30-time.Now().Unix()%30)*time.Second + time.Second
+		wait := time.Duration(30-now().Unix()%30)*time.Second + time.Second
 		select {
-		case <-time.After(wait):
+		case <-after(wait):
 		case <-ctx.Done():
 			return ctx.Err()
 		}
@@ -337,6 +344,9 @@ func (c *client) do(ctx context.Context, method, path, csrf string, body any) (i
 	return resp.StatusCode, e.Error.Code, nil
 }
 
+// wsDial is websocket.Dial; tests replace it.
+var wsDial = websocket.Dial
+
 // listPods subscribes to v1/pods and reads the initial list. It returns the
 // name of a pod in deleteNS, if one was listed.
 func (c *client) listPods(ctx context.Context, ns, deleteNS string) (string, error) {
@@ -345,7 +355,7 @@ func (c *client) listPods(ctx context.Context, ns, deleteNS string) (string, err
 	h.Set("Origin", c.origin)
 	// coder/websocket wants the context, not http.Client.Timeout, to bound the dial.
 	hc := &http.Client{Transport: c.hc.Transport, Jar: c.hc.Jar}
-	conn, resp, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{HTTPClient: hc, HTTPHeader: h})
+	conn, resp, err := wsDial(ctx, wsURL, &websocket.DialOptions{HTTPClient: hc, HTTPHeader: h})
 	if err != nil {
 		if resp != nil {
 			return "", fmt.Errorf("dial: HTTP %d: %w", resp.StatusCode, err)

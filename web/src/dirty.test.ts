@@ -21,6 +21,7 @@ describe("dirty check", () => {
 
   it("compares Sets without regard to order", () => {
     expect(sameValue(new Set(["a", "b"]), new Set(["b", "a"]))).toBe(true);
+    expect(sameValue(new Set(["a", "b"]), new Set(["a", "c"]))).toBe(false);
     expect(sameValue(new Set(["a"]), new Set(["a", "b"]))).toBe(false);
     expect(sameValue(new Set(["a"]), ["a"])).toBe(false);
   });

@@ -63,5 +63,14 @@ describe("parseKubeconfig", () => {
     expect(parseKubeconfig("just some text")).toBeNull();
     expect(parseKubeconfig("{ not json")).toBeNull();
     expect(parseKubeconfig("contexts: [{name: a}, {name: b}]")).toBeNull();
+    expect(parseKubeconfig("contexts: not-a-list")).toBeNull();
+  });
+
+  it("handles unclosed quotes, empty values, and sparse JSON", () => {
+    expect(parseKubeconfig("current-context:\ncontexts:\n- name:\n- context:\n    cluster: a\n  name:\n- name: 'unclosed\n")).toEqual({
+      contexts: ["unclosed"],
+      current: "",
+    });
+    expect(parseKubeconfig(JSON.stringify({ "current-context": 42 }))).toEqual({ contexts: [], current: "" });
   });
 });

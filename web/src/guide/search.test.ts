@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { GUIDE, placeOf } from "./content";
 import { sectionFor } from "./from";
-import { find, fold, ranges, units } from "./search";
+import { find, fold, plain, ranges, units } from "./search";
 
 describe("guide search", () => {
   it("ignores case and accents, one character for one", () => {
@@ -25,6 +25,7 @@ describe("guide search", () => {
 
   it("searches the text of a link, and gives every line its own key", () => {
     expect(find(units(GUIDE), "5.3 Port forwarding").length).toBeGreaterThan(0);
+    expect(plain(GUIDE, "see [[unknown]]")).toBe("see unknown");
     const keys = units(GUIDE).map((u) => u.key);
     expect(new Set(keys).size).toBe(keys.length);
   });
@@ -34,6 +35,7 @@ describe("the section of a view", () => {
   it("follows the title of the key help, then its contexts", () => {
     expect(sectionFor({ title: "Overview", ctxs: ["global", "nav", "overview"] })).toBe("health");
     expect(sectionFor({ title: "Logs", ctxs: [] })).toBe("logs");
+    expect(sectionFor({ title: "Releases", ctxs: ["helm"] })).toBe("helm");
     expect(sectionFor({ title: "Pods", ctxs: ["table"] })).toBe("lists");
     expect(sectionFor({ title: "Describe", ctxs: ["text"] })).toBe("text");
     expect(sectionFor({ title: "", ctxs: [] })).toBe("start");

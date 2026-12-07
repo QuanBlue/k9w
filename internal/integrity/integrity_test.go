@@ -50,3 +50,26 @@ func TestCanonicalIgnoresMapOrder(t *testing.T) {
 		t.Fatalf("%s %s", a, b)
 	}
 }
+
+func TestErrors(t *testing.T) {
+	unmarshalable := make(chan int)
+	if _, err := Canonical(unmarshalable); err == nil {
+		t.Fatal("expected Canonical error for chan")
+	}
+	if _, err := Sign(key, "d", unmarshalable); err == nil {
+		t.Fatal("expected Sign error for chan")
+	}
+	if err := Verify([]byte("short"), "d", rec{}, "sig"); err == nil || errors.Is(err, ErrInvalid) {
+		t.Fatalf("expected key-length error from Verify, got %v", err)
+	}
+	if err := Verify(key, "d", unmarshalable, "sig"); err == nil || errors.Is(err, ErrInvalid) {
+		t.Fatalf("expected marshal error from Verify, got %v", err)
+	}
+
+	orig := jsonMarshal
+	t.Cleanup(func() { jsonMarshal = orig })
+	jsonMarshal = func(any) ([]byte, error) { return []byte("{"), nil }
+	if _, err := Canonical(rec{}); err == nil {
+		t.Fatal("expected Canonical decode error for malformed JSON")
+	}
+}

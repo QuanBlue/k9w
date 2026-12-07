@@ -896,3 +896,161 @@ describe("the section", () => {
     expect(h.statusCalls).toBe(s2);
   });
 });
+
+describe("the model: late and lost answers", () => {
+  it("a lost run that shows up running again is followed; one already running stays as it was", async () => {
+    h.status = enabled();
+    let t = 1_000_000;
+    const m = createBucketModel(() => t);
+    await m.load();
+    await m.runNow();
+    t += 13 * 60_000;
+    await vi.advanceTimersByTimeAsync(BUSY_MS);
+    expect(m.run()?.p).toBe("lost");
+    h.status = enabled({ running: { id: "run-1", trigger: "manual", at: "2026-12-02T10:00:00Z", ttlSeconds: 1800 } });
+    await m.load(true);
+    expect(m.run()).toMatchObject({ p: "running", id: "run-1", since: t });
+    t += 5_000;
+    await m.load(true);
+    expect(m.run()).toMatchObject({ p: "running", since: t - 5_000 });
+    m.dispose();
+  });
+
+  it("drops a list read that fails after the model is gone, and moves no cursor in an empty list", async () => {
+    h.status = enabled();
+    h.objects = [];
+    let fail!: (e: Error) => void;
+    h.listGates.push(new Promise<void>((_, r) => (fail = r)));
+    const m = createBucketModel();
+    const p = m.load();
+    await vi.advanceTimersByTimeAsync(0);
+    m.dispose();
+    fail(new Error("late"));
+    await p;
+    expect(m.listError()).toBe("");
+
+    const m2 = createBucketModel();
+    await m2.load();
+    m2.moveTo(3);
+    expect(m2.cursor()).toBe(0);
+    m2.dispose();
+  });
+});
+
+describe("the panel and dialogs: the remaining wordings", () => {
+  function mountD(c: (p: any) => unknown, props: Record<string, unknown> = {}): { root: Node; dispose: () => void } {
+    const root = createNode("root");
+    const dispose = render(
+      () =>
+        createComponent(EnvCtx.Provider as any, {
+          value: env,
+          get children() {
+            return createComponent(c as any, props);
+          },
+        }) as any,
+      root,
+    );
+    return { root, dispose };
+  }
+
+  it("words a run with and without its replica, key, size and error", () => {
+    const base = { id: "r", started: "2026-12-02T02:00:00Z" };
+    expect(runText({ ...base, trigger: "manual", ok: true } as any)).toBe("-, run now: uploaded ");
+    expect(runText({ ...base, trigger: "manual", by: "pod-1", ok: true, key: "k", bytes: 2048, deleted: 2, finished: "2026-12-02T02:00:05Z" } as any)).toMatch(/run now on pod-1: uploaded k \(2(\.0)? KiB\), 2 old removed$/);
+    expect(runText({ ...base, trigger: "schedule", by: "pod-2", ok: false } as any)).toBe("-, scheduled on pod-2: failed: unknown error");
+    expect(runText({ ...base, trigger: "schedule", ok: false, error: "x" } as any)).toBe("-, scheduled: failed: x");
+  });
+
+  it("the facts: no credentials named, a scheduled run going on, two keys; a run done without a key or an error", async () => {
+    h.status = enabled({ credentials: undefined, recipients: ["age1aaaa", "age1bbbb"], running: { id: "other", trigger: "schedule", at: "2026-12-02T02:00:00Z", ttlSeconds: 1800 } });
+    const m = createBucketModel();
+    await m.load();
+    const p = mountD(BucketPanel, { m, onRestore() {}, onRun() {}, onRefresh() {} });
+    const facts = textOf(byAttr(p.root, "data-bucket-facts")!);
+    expect(facts).toContain("running (scheduled, since");
+    expect(facts).not.toContain(", on ");
+    expect(facts).toContain("2 age public keys");
+    expect(facts).toContain("age1aaaa, age1bbbb");
+    expect(facts).toContain("-");
+    p.dispose();
+    m.dispose();
+
+    for (const [last, want] of [
+      [{ id: "run-1", trigger: "manual", ok: true }, "Backup done:  ("],
+      [{ id: "run-1", trigger: "manual", ok: false }, "The backup failed: unknown error"],
+    ] as const) {
+      h.status = enabled();
+      const m2 = createBucketModel();
+      await m2.load();
+      await m2.runNow();
+      h.status = enabled({ last });
+      await m2.load(true);
+      expect(m2.run()?.p).toBe("done");
+      const q = mountD(BucketPanel, { m: m2, onRestore() {}, onRun() {}, onRefresh() {} });
+      expect(textOf(q.root)).toContain(want);
+      q.dispose();
+      m2.dispose();
+    }
+  });
+
+  it("the key dialog: a second submit while checking does nothing; closing it drops the answer", async () => {
+    const obj = objs()[0] as unknown as BucketObject;
+    let open!: () => void;
+    h.gate = new Promise((ok) => (open = ok));
+    const onPreview = vi.fn();
+    const d = mountD(IdentityDialog, { obj, bucket: "b", onPreview, onCancel() {} });
+    byId(d.root, "bk-identity").value = KEY;
+    void submit(d.root);
+    void submit(d.root);
+    await flush();
+    expect(h.previews).toHaveLength(1);
+    d.dispose();
+    open();
+    await flush();
+    expect(onPreview).not.toHaveBeenCalled();
+  });
+
+  it("the restore: a 502 from the proxy is a lost answer; a failure with nothing written and the lock held; Esc after a failure that wrote", async () => {
+    const base = { objKey: "k9w/x.k9wb", identity: KEY, token: "t", sha256: "cd".repeat(32), word: "restore" };
+    const phase = (root: Node) => byAttr(root, "data-restore-phase")!.props["data-restore-phase"];
+    h.restoreError = new ApiError(502, "502", "bad gateway");
+    const a = mountD(BucketRestoreDialog, { ...base, onClose() {} });
+    await flush();
+    expect(phase(a.root)).toBe("unknown");
+    a.dispose();
+
+    h.restoreError = new ApiError(500, "500", "x", undefined, { error: "restore_failed", message: "x", written: [], lockReleased: false });
+    const b = mountD(BucketRestoreDialog, { ...base, onClose() {} });
+    await flush();
+    expect(textOf(b.root)).toContain("Nothing was written; the state is as it was (the lock expires within 10 minutes).");
+    b.dispose();
+
+    const replace = vi.fn();
+    vi.stubGlobal("window", { addEventListener() {}, removeEventListener() {}, location: { replace } });
+    h.restoreError = new ApiError(500, "500", "y", undefined, { error: "restore_failed", message: "y", written: ["users"], lockReleased: false });
+    const onClose = vi.fn();
+    const c = mountD(BucketRestoreDialog, { ...base, onClose });
+    await flush();
+    expect(phase(c.root)).toBe("failed");
+    overlay(c.root).props.onKeyDown(key("Escape"));
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
+    c.dispose();
+  });
+});
+
+describe("the panel: web identity and a cluster's unlocked hint", () => {
+  it("names a web identity, and tells a super-admin in a cluster that c shows the values", async () => {
+    h.status = enabled({ credentials: "web identity" });
+    const m = createBucketModel();
+    await m.load();
+    expect(textOf(mount(BucketPanel, { m, onRestore() {}, onRun() {}, onRefresh() {} }))).toContain("a web identity token (IRSA)");
+    m.dispose();
+    h.status = { enabled: false };
+    const off = createBucketModel();
+    await off.load();
+    const root = mount(BucketPanel, { m: off, inCluster: true, onRestore() {}, onRun() {}, onRefresh() {}, onConfigure() {} });
+    expect(textOf(byAttr(root, "data-bucket-off")!)).toContain("c shows the settings and a values snippet.");
+    off.dispose();
+  });
+});

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { crumbsFor } from "./crumbs";
-import { createRouter, deriveStack, formatRoute, parseRoute, resolve, type HistoryLike } from "./router";
+import { createRouter, DEFAULT_ROUTE, deriveStack, formatRoute, parseRoute, resolve, type HistoryLike } from "./router";
 
 function fakeHistory() {
   // A tiny in-memory history with back() that fires the router's sync like popstate.
@@ -240,5 +240,48 @@ describe("logs of all containers", () => {
     expect(parseRoute("/ns/d/pods/p/logs", "?c=*&prev=1")!.previous).toBeUndefined();
     expect(parseRoute("/ns/d/pods/p/shell", "?c=*")).toBeNull();
     expect(formatRoute({ ns: "d", resource: "pods", name: "p", view: "logs", container: "*" })).toBe("/ns/d/pods/p/logs?c=*");
+  });
+
+  it("covers takeUnknownPath, /c/default, and popTo/back edge cases", () => {
+    expect(parseRoute("/c/default")).toBeNull();
+    const h = { state: null as unknown, pushState(s: unknown) { this.state = s; }, replaceState(s: unknown) { this.state = s; }, back() {}, go() {} };
+    const r = createRouter(h, "/not-a-valid-route", "");
+    expect(r.takeUnknownPath()).toBe("/not-a-valid-route");
+    expect(r.takeUnknownPath()).toBeUndefined();
+
+    // stack with query string and invalid entry
+    r.sync("/ns/default/pods/p1/yaml", "", { k9w: 1, stack: ["/invalid-path", "/ns/default/pods?sort=NAME"], child: false });
+    r.popTo(-1);
+    r.popTo(99);
+    // popTo last stack entry delegates to back()
+    r.popTo(1);
+    expect(r.route()).toEqual({ ns: "default", resource: "pods", sort: "NAME" });
+    // popTo earlier entry with query string and invalid entry
+    r.sync("/ns/default/pods/p1/yaml", "", { k9w: 1, stack: ["/ns/default/pods?sort=NAME", "/ns/default/pods"], child: false });
+    r.popTo(0);
+    expect(r.route()).toEqual({ ns: "default", resource: "pods", sort: "NAME" });
+    r.sync("/ns/default/pods/p1/yaml", "", { k9w: 1, stack: ["/invalid-path", "/ns/default/pods"], child: false });
+    r.popTo(0);
+    expect(r.route()).toEqual(DEFAULT_ROUTE);
+    // back() with invalid parent falls back to DEFAULT_ROUTE
+    r.sync("/ns/default/pods/p1/yaml", "", { k9w: 1, stack: ["/invalid-path"], child: false });
+    expect(r.back()).toBe(true);
+    expect(r.route()).toEqual(DEFAULT_ROUTE);
+
+    // parseRoute rejects container name > 63 chars and ignores empty ?c=
+    expect(parseRoute("/ns/default/pods/p1/logs", `?c=${"a".repeat(64)}`)).toBeNull();
+    expect(parseRoute("/ns/default/pods/p1/logs", "?c=")!.container).toBeUndefined();
+
+    // setGuard: disposing an overwritten guard does not clear the newer guard;
+    // sync with guard allows same route and allows when guard returns true
+    const g1 = () => false;
+    const g2 = () => true;
+    const off1 = r.setGuard(g1);
+    const off2 = r.setGuard(g2);
+    off1(); // g1 is no longer active -> leaves g2 intact
+    r.sync("/ns/_/overview", "", null); // same route -> guard not blocking
+    r.sync("/ns/default/pods", "", null); // different route, g2 returns true -> moves
+    expect(r.route()).toEqual({ ns: "default", resource: "pods" });
+    off2();
   });
 });

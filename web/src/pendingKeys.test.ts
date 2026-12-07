@@ -170,4 +170,81 @@ describe("keys held for a loading dialog", () => {
     expect(press("Tab").preventDefault).toHaveBeenCalled();
     expect(press("ArrowDown").stopImmediatePropagation).toHaveBeenCalled();
   });
+
+  it("handles composing, release idempotency, disabled/readonly/textarea/number fields, and Enter variants", () => {
+    const release = holdKeys(() => {});
+    // composing key is ignored
+    const comp = press("a", { isComposing: true });
+    expect(comp.stopImmediatePropagation).not.toHaveBeenCalled();
+    release();
+    // calling release again is a no-op
+    release();
+
+    // disabled / readOnly input is not treated as a textField
+    holdKeys(() => {});
+    press("x");
+    const dis = field();
+    (dis.el as { disabled?: boolean }).disabled = true;
+    mountWith(dis.el);
+    vi.advanceTimersByTime(300);
+    expect(dis.el.value).toBe("");
+
+    // TEXTAREA receives keys and Enter does not submit a form
+    holdKeys(() => {});
+    press("h");
+    press("Enter");
+    const ta = field();
+    (ta.el as { tagName: string }).tagName = "TEXTAREA";
+    mountWith(ta.el);
+    expect(ta.el.value).toBe("h");
+
+    // number input has null selectionStart/End
+    holdKeys(() => {});
+    press("4");
+    press("2");
+    const num = field();
+    num.el.selectionStart = null as unknown as number;
+    num.el.selectionEnd = null as unknown as number;
+    mountWith(num.el);
+    expect(num.el.value).toBe("42");
+
+    // Enter prevented by keydown listener does not submit form
+    holdKeys(() => {});
+    press("Enter");
+    const reqSubmit = vi.fn();
+    const prevented = field();
+    prevented.el.dispatchEvent = vi.fn(() => false);
+    (prevented.el as { form: unknown }).form = { querySelector: () => null, requestSubmit: reqSubmit };
+    mountWith(prevented.el);
+    expect(reqSubmit).not.toHaveBeenCalled();
+
+    // Enter with form and disabled submit button does not submit; without button submits with undefined
+    holdKeys(() => {});
+    press("Enter");
+    const disabledBtn = field();
+    disabledBtn.el.dispatchEvent = vi.fn(() => true);
+    (disabledBtn.el as { form: unknown }).form = { querySelector: () => ({ disabled: true }), requestSubmit: reqSubmit };
+    mountWith(disabledBtn.el);
+    expect(reqSubmit).not.toHaveBeenCalled();
+
+    holdKeys(() => {});
+    press("Enter");
+    const noBtn = field();
+    noBtn.el.dispatchEvent = vi.fn(() => true);
+    (noBtn.el as { form: unknown }).form = { querySelector: () => null, requestSubmit: reqSubmit };
+    mountWith(noBtn.el);
+    expect(reqSubmit).toHaveBeenCalledWith(undefined);
+
+    // Focus moves away from textField mid-replay
+    holdKeys(() => {});
+    press("a");
+    press("b");
+    const blurOnInput = field();
+    blurOnInput.el.dispatchEvent = vi.fn(() => {
+      doc.activeElement = body;
+      return true;
+    });
+    mountWith(blurOnInput.el);
+    expect(blurOnInput.el.value).toBe("a");
+  });
 });

@@ -329,7 +329,7 @@ func (s *Server) handleObject(w http.ResponseWriter, r *http.Request, id kube.Id
 	}
 	masked := kube.Sanitize(gvr, obj)
 	if format == "yaml" {
-		y, err := kube.ToYAML(obj)
+		y, err := toYAML(obj)
 		if err != nil {
 			s.log.Error("yaml encoding failed", "err", err)
 			writeError(w, http.StatusInternalServerError, "internal", "cannot render YAML")
@@ -502,3 +502,6 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 func writeError(w http.ResponseWriter, status int, code, message string) {
 	writeJSON(w, status, map[string]any{"error": map[string]string{"code": code, "message": message}})
 }
+
+// toYAML renders an object as YAML; a test replaces it to make the rendering fail.
+var toYAML = kube.ToYAML

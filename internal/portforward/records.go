@@ -35,9 +35,11 @@ const (
 	// cannot make a replica read the store without end.
 	recordsMinGap = 500 * time.Millisecond
 
-	recordsReadTimeout  = 3 * time.Second
-	recordsWriteTimeout = 10 * time.Second
+	recordsReadTimeout = 3 * time.Second
 )
+
+// recordsWriteTimeout bounds one update of the records (a var for tests).
+var recordsWriteTimeout = 10 * time.Second
 
 // ErrUnavailable: the shared records of the forwards cannot be read or written.
 var ErrUnavailable = errors.New("portforward: the shared list of port forwards cannot be reached")

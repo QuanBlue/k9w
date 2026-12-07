@@ -208,7 +208,7 @@ func (r *Revocations) revoke(ctx context.Context, id string, rev Revocation, now
 			}
 		}
 		m[id] = revocationRecord{Exp: rev.Expires.Unix(), Rot: rev.Rotated, User: user}
-		raw, err := json.Marshal(m)
+		raw, err := jsonMarshal(m)
 		if err != nil {
 			return err
 		}

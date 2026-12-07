@@ -1,0 +1,500 @@
+import { createEffect } from "solid-js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Binding } from "../keys";
+import { PRESETS } from "../logs/actions";
+import type { FeedSink, LogFeed } from "../logs/feed";
+import { ALL_CONTAINERS, type Route } from "../router";
+import { createComponent, createNode, findAll, render, textOf } from "../test/renderer";
+import { EnvCtx, type Env, type ViewHandle } from "./env";
+import { LOG_CAP, LogsView } from "./LogsView";
+
+const h = vi.hoisted(() => ({
+  getObjectJson: vi.fn(),
+  pickerProps: null as any,
+  roCb: null as (() => void) | null,
+  roDisconnect: vi.fn(),
+  rafQueue: [] as FrameRequestCallback[],
+  nextRafId: 1,
+  winEl: null as any,
+  logEl: null as any,
+  probeWidth: 390,
+}));
+
+vi.mock("../test/renderer", async (orig) => {
+  const m = await orig<typeof import("../test/renderer")>();
+  return {
+    ...m,
+    createElement: (tag: string) => {
+      const n = m.createElement(tag) as any;
+      n.focus = vi.fn();
+      n.scrollTop = 0;
+      n.scrollLeft = 0;
+      n.clientHeight = 200;
+      n.clientWidth = 400;
+      n.scrollHeight = 1000;
+      n.scrollWidth = 600;
+      n.getBoundingClientRect = () => ({ width: h.probeWidth });
+      return n;
+    },
+  };
+});
+
+vi.mock("../api", async (orig) => ({
+  ...(await orig<typeof import("../api")>()),
+  getObjectJson: (...a: unknown[]) => h.getObjectJson(...a),
+}));
+
+vi.mock("../components/Frame", () => ({
+  Frame: (p: { title?: any; children: unknown }) => {
+    createEffect(() => {
+      void p.title?.name;
+      void p.title?.scope;
+      void p.title?.strong;
+      void p.title?.count;
+      void p.title?.extra;
+      void p.title?.filter;
+    });
+    return p.children;
+  },
+  Banner: (p: { children: unknown }) => p.children,
+}));
+
+vi.mock("../components/EdgeCues", () => ({
+  EdgeCues: (p: any) => {
+    createEffect(() => {
+      void p.cues;
+      void p.width;
+    });
+    return null;
+  },
+}));
+
+vi.mock("../components/Picker", () => ({
+  Picker: (p: any) => {
+    h.pickerProps = p;
+    void p.title;
+    void p.items;
+    return null;
+  },
+}));
+
+function flushRaf() {
+  const q = h.rafQueue.splice(0);
+  for (const cb of q) cb(performance.now());
+}
+
+function setup(route: Route, source?: LogFeed) {
+  let view: ViewHandle | null = null;
+  const flash = vi.fn();
+  const back = vi.fn();
+  const navigate = vi.fn();
+  const setFullScreen = vi.fn();
+  let streamCbs: { onFrame: (f: any) => void; onReconnect?: () => any } | null = null;
+  const streamClose = vi.fn();
+  const openStream = vi.fn((_msg: any, cbs: any) => {
+    streamCbs = cbs;
+    return { close: streamClose, sendData: vi.fn(), resize: vi.fn() };
+  });
+  const env = {
+    ws: { openStream },
+    router: { navigate },
+    flash,
+    back,
+    setFullScreen,
+    setView: (v: ViewHandle | null) => {
+      view = v;
+    },
+  } as unknown as Env;
+  const root = createNode("root");
+  const dispose = render(
+    () =>
+      createComponent(EnvCtx.Provider as any, {
+        value: env,
+        get children() {
+          return createComponent(LogsView as any, { route, source });
+        },
+      }) as any,
+    root,
+  );
+  const el = findAll(root, "div").find((d) => d.props.class === "log-view")! as any;
+  return {
+    root,
+    el,
+    env,
+    flash,
+    back,
+    navigate,
+    setFullScreen,
+    openStream,
+    streamClose,
+    cbs: () => streamCbs!,
+    view: () => view!,
+    dispose,
+  };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  h.getObjectJson.mockReset();
+  h.pickerProps = null;
+  h.roCb = null;
+  h.roDisconnect.mockReset();
+  h.rafQueue = [];
+  h.nextRafId = 1;
+  h.probeWidth = 390;
+
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(cb: () => void) {
+        h.roCb = cb;
+      }
+      observe() {}
+      disconnect() {
+        h.roDisconnect();
+      }
+    },
+  );
+  vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+    h.rafQueue.push(cb);
+    return h.nextRafId++;
+  });
+  vi.stubGlobal("cancelAnimationFrame", vi.fn());
+  vi.stubGlobal("KeyboardEvent", class {
+    constructor(public type: string) {}
+  });
+  vi.stubGlobal("navigator", {
+    clipboard: { writeText: vi.fn().mockResolvedValue(undefined) },
+  });
+  vi.stubGlobal("URL", {
+    createObjectURL: vi.fn(() => "blob:logs"),
+    revokeObjectURL: vi.fn(),
+  });
+  vi.stubGlobal("document", {
+    createElement: vi.fn(() => ({ href: "", download: "", click: vi.fn() })),
+  });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("LogsView", () => {
+  it("streams container logs, handles all actions, wrap/non-wrap layout, scroll/wheel, copy/save, reconnect, and end/err frames", async () => {
+    const t = setup({ ns: "default", resource: "pods", name: "web-0", view: "logs", container: "app" });
+    flushRaf();
+    expect(t.openStream).toHaveBeenCalledTimes(1);
+
+    // Push lines via stream
+    t.cbs().onFrame({
+      t: "log",
+      lines: [
+        "2026-12-05T10:00:00Z first line",
+        "2026-12-05T10:00:01Z " + "x".repeat(250),
+        "2026-12-05T10:00:02Z third line",
+      ],
+    });
+    flushRaf();
+    expect(textOf(t.root)).toContain("first line");
+
+    const act = (action: string, key = "") => t.view().act({ action } as Binding, { key } as KeyboardEvent);
+
+    // Copy (multi-line) success + error + single-line
+    act("copy");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(t.flash).toHaveBeenLastCalledWith("copied 3 lines to the clipboard");
+
+    (navigator.clipboard.writeText as any).mockRejectedValueOnce(new Error("denied"));
+    act("copy");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(t.flash).toHaveBeenLastCalledWith("copy failed: denied", "err");
+
+    // Save downloads blob and revokes after 10s
+    act("save");
+    expect(t.flash).toHaveBeenLastCalledWith(expect.stringContaining("saved 3 lines as "));
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:logs");
+
+    // Timestamps, wrap (binary search in win + anchor scroll when autoscroll off), columnLock, left/right, mark, scroll
+    act("timestamps");
+    flushRaf();
+    expect(textOf(t.root)).toContain("2026-12-05T10:00:00Z");
+
+    // Wheel while wrap off: vertical ignored, horizontal & shift+deltaY scroll left
+    const pd = vi.fn();
+    t.el.props.onWheel({ shiftKey: false, deltaX: 0, deltaY: 20, preventDefault: pd });
+    expect(pd).not.toHaveBeenCalled();
+    t.el.props.onWheel({ shiftKey: false, deltaX: 30, deltaY: 0, preventDefault: pd });
+    t.el.props.onWheel({ shiftKey: true, deltaX: 0, deltaY: 20, preventDefault: pd });
+    expect(pd).toHaveBeenCalledTimes(2);
+    expect(t.el.scrollLeft).toBe(50);
+
+    // Autoscroll resets scrollLeft when !colLock; keeps scrollLeft when colLock
+    flushRaf();
+    expect(t.el.scrollLeft).toBe(50); // no raf scheduled until frame runs
+    act("mark");
+    flushRaf();
+    expect(t.el.scrollLeft).toBe(0);
+
+    act("columnLock");
+    act("right");
+    act("left");
+    expect(t.el.scrollLeft).toBe(0);
+
+    // Scroll & navigation: up turns off autoscroll, down, pageDown, pageUp, top, bottom
+    act("up");
+    act("down");
+    act("pageDown");
+    act("pageUp");
+    act("top");
+    // Programmatic scroll (progTop matches) returns early; user scroll away from bottom while autoscroll is on turns off autoscroll
+    t.el.props.onScroll();
+    act("bottom");
+    t.el.scrollTop = 10;
+    t.el.props.onScroll();
+
+    // Frame with autoscroll off anchors to visible line (non-wrap)
+    t.cbs().onFrame({ t: "log", lines: ["2026-12-05T10:00:03Z fourth"] });
+    flushRaf();
+
+    // Toggle wrap on -> binary search + anchor in wrap mode; wheel ignored in wrap mode
+    act("wrap");
+    flushRaf();
+    t.el.props.onWheel({ shiftKey: false, deltaX: 30, deltaY: 0, preventDefault: pd });
+    expect(pd).toHaveBeenCalledTimes(2);
+    t.cbs().onFrame({ t: "log", lines: ["2026-12-05T10:00:04Z fifth"] });
+    flushRaf();
+    act("wrap");
+    flushRaf();
+
+    // Bottom & autoscroll toggle
+    act("bottom");
+    flushRaf();
+    act("autoscroll");
+    expect(t.flash).toHaveBeenLastCalledWith("Autoscroll off");
+    act("autoscroll");
+    expect(t.flash).toHaveBeenLastCalledWith("Autoscroll on");
+
+    // Toggle buttons in indicator bar
+    const btns = findAll(t.root, "button").filter((b) => b.props.class === "log-toggle");
+    btns[0]!.props.onMouseDown({ preventDefault: vi.fn() });
+    btns[0]!.props.onClick();
+
+    // Filter (valid + invalid regex banner) and Escape progression: fullScreen -> filter -> back
+    act("fullScreen");
+    expect(t.setFullScreen).toHaveBeenCalledWith(true);
+    t.view().filter!.set("[invalid");
+    expect(textOf(t.root)).toContain("Invalid regular expression");
+    act("escape"); // exits fullScreen
+    expect(t.setFullScreen).toHaveBeenLastCalledWith(false);
+    act("escape"); // clears filter
+    expect(t.view().filter!.value()).toBe("");
+    act("escape"); // calls back
+    expect(t.back).toHaveBeenCalled();
+
+    // Clear + single line copy
+    act("clear");
+    t.cbs().onFrame({ t: "log", lines: ["only one"] });
+    flushRaf();
+    act("copy");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(t.flash).toHaveBeenLastCalledWith("copied 1 line to the clipboard");
+
+    // onReconnect returns message with sinceSeconds
+    const rec = t.cbs().onReconnect!();
+    expect(rec).toEqual(expect.objectContaining({ op: "logs", sinceSeconds: expect.any(Number) }));
+    expect(rec.tailLines).toBeUndefined();
+
+    // Stream end & err frames (disconnected + generic)
+    t.cbs().onFrame({ t: "end" });
+    flushRaf();
+    expect(textOf(t.root)).toContain("stream ended");
+
+    t.cbs().onFrame({ t: "err", code: 0, reason: "disconnected", message: "" });
+    flushRaf();
+    expect(t.flash).toHaveBeenLastCalledWith("logs: connection lost", "err");
+
+    t.cbs().onFrame({ t: "err", code: 500, message: "kubelet down" });
+    flushRaf();
+    expect(t.flash).toHaveBeenLastCalledWith(expect.stringContaining("kubelet down"), "err");
+
+    // Tail preset: same preset while streaming is no-op; head preset cuts at LOG_CAP - 1 and onReconnect returns null
+    const headIdx = PRESETS.findIndex((p) => p.head);
+    expect(headIdx).toBeGreaterThanOrEqual(0);
+    act("tail", String(headIdx));
+    expect(t.openStream).toHaveBeenCalledTimes(2);
+    expect(t.cbs().onReconnect!()).toBeNull();
+    // Same preset while streaming is a no-op
+    act("tail", String(headIdx));
+    expect(t.openStream).toHaveBeenCalledTimes(2);
+    // Push LOG_CAP lines to trigger head cut
+    t.cbs().onFrame({ t: "log", lines: Array.from({ length: LOG_CAP }, (_, i) => `line-${i}`) });
+    act("bottom");
+    flushRaf();
+    expect(textOf(t.root)).toContain("the rest is cut");
+
+    // ResizeObserver callback with probeWidth=0 fallback
+    h.probeWidth = 0;
+    h.roCb?.();
+    flushRaf();
+
+    t.dispose();
+    expect(h.roDisconnect).toHaveBeenCalled();
+    expect(t.streamClose).toHaveBeenCalled();
+  });
+
+  it("resolves pod containers (single, multi with picker, previous, error, stale unmount)", async () => {
+    // 1. Single container starts streaming directly
+    h.getObjectJson.mockResolvedValueOnce({ object: { spec: { containers: [{ name: "only" }] } } });
+    const t1 = setup({ ns: "default", resource: "pods", name: "p1", view: "logs" });
+    // While resolving, view act is no-op
+    t1.view().act({ action: "down" } as Binding, {} as KeyboardEvent);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(t1.openStream).toHaveBeenCalledWith(expect.objectContaining({ container: "only" }), expect.any(Object));
+    t1.dispose();
+
+    // 2. Multiple containers (with init container) opens Picker with ALL_CONTAINERS; onPick navigates, onCancel goes back
+    h.getObjectJson.mockResolvedValueOnce({
+      object: { spec: { initContainers: [{ name: "init" }], containers: [{ name: "a" }, { name: "b" }] } },
+    });
+    const t2 = setup({ ns: "default", resource: "pods", name: "p2", view: "logs" });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.pickerProps.items).toEqual([
+      { value: "init", label: "init", note: "(init)" },
+      { value: "a", label: "a", note: undefined },
+      { value: "b", label: "b", note: undefined },
+      { value: ALL_CONTAINERS, label: "all containers", note: "(L)" },
+    ]);
+    h.pickerProps.onPick("a");
+    expect(t2.navigate).toHaveBeenCalledWith(expect.objectContaining({ container: "a" }), { replace: true });
+    h.pickerProps.onCancel();
+    expect(t2.back).toHaveBeenCalled();
+    t2.dispose();
+
+    // 3. Previous logs: no ALL_CONTAINERS in picker; previous end frame & onReconnect returns null & tail preset ignored
+    h.getObjectJson.mockResolvedValueOnce({ object: { spec: { containers: [{ name: "a" }, { name: "b" }] } } });
+    const tPrev = setup({ ns: "default", resource: "pods", name: "p2", view: "logs", previous: true });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.pickerProps.items.some((i: any) => i.value === ALL_CONTAINERS)).toBe(false);
+    tPrev.dispose();
+
+    const tPrevStream = setup({ ns: "_", resource: "pods", name: "p2", view: "logs", container: "a", previous: true });
+    expect(tPrevStream.cbs().onReconnect!()).toBeNull();
+    tPrevStream.view().act({ action: "tail" } as Binding, { key: "1" } as KeyboardEvent);
+    expect(tPrevStream.openStream).toHaveBeenCalledTimes(1);
+    tPrevStream.cbs().onFrame({ t: "end" });
+    flushRaf();
+    expect(textOf(tPrevStream.root)).toContain("end of previous logs");
+    tPrevStream.dispose();
+
+    // 4. getObjectJson error
+    h.getObjectJson.mockRejectedValueOnce(new Error("pod gone"));
+    const tErr = setup({ ns: "default", resource: "pods", name: "p3", view: "logs" });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(textOf(tErr.root)).toContain("pod gone");
+    tErr.dispose();
+
+    // 5. Stale resolve & reject after cleanup
+    let resLate!: (v: unknown) => void;
+    h.getObjectJson.mockImplementationOnce(() => new Promise((r) => (resLate = r)));
+    const ts1 = setup({ ns: "default", resource: "pods", name: "p4", view: "logs" });
+    ts1.dispose();
+    resLate({ object: { spec: { containers: [] } } });
+    await vi.advanceTimersByTimeAsync(10);
+
+    let rejLate!: (e: unknown) => void;
+    h.getObjectJson.mockImplementationOnce(() => new Promise((_, rej) => (rejLate = rej)));
+    const ts2 = setup({ ns: "default", resource: "pods", name: "p5", view: "logs" });
+    ts2.dispose();
+    rejLate(new Error("late"));
+    await vi.advanceTimersByTimeAsync(10);
+  });
+
+  it("supports aggregated LogFeed source (prefix toggle, tags, sink.draw/cut/error, feed banners)", () => {
+    let sink!: FeedSink;
+    const feedInfo = { extra: "<2 pods>", problem: "partial error", notice: "streaming 2 pods" };
+    const source: LogFeed = {
+      kind: "deployment",
+      scope: "default/web",
+      fileName: "deployment-web",
+      start: vi.fn((_preset, s) => {
+        sink = s;
+      }),
+      info: () => feedInfo,
+      dispose: vi.fn(),
+    };
+
+    const t = setup({ ns: "default", resource: "deployments", name: "web", view: "logs" }, source);
+    expect(source.start).toHaveBeenCalledTimes(1);
+    expect(t.view().ctxs).toContain("mlogs");
+
+    sink.buf.push(["2026-12-05T10:00:00Z hello"], { text: "web-0/app", colour: 1 });
+    sink.draw();
+    flushRaf();
+    expect(textOf(t.root)).toContain("web-0/app");
+    expect(textOf(t.root)).toContain("partial error");
+    expect(textOf(t.root)).toContain("streaming 2 pods");
+
+    // Prefix toggle off & on
+    t.view().act({ action: "prefix" } as Binding, {} as KeyboardEvent);
+    expect(t.flash).toHaveBeenLastCalledWith("Prefix off");
+    flushRaf();
+    expect(textOf(t.root)).not.toContain("web-0/app");
+
+    t.view().act({ action: "prefix" } as Binding, {} as KeyboardEvent);
+    expect(t.flash).toHaveBeenLastCalledWith("Prefix on");
+    flushRaf();
+
+    // sink.error and sink.cut
+    sink.error("pod lost");
+    expect(t.flash).toHaveBeenLastCalledWith("logs: pod lost", "err");
+    sink.cut();
+    flushRaf();
+
+    t.dispose();
+  });
+});
+
+describe("LogsView: the last paths", () => {
+  it("a head that fits, frames it does not know, a scroll at the bottom, left with no probe width, a scroll right after a restart", () => {
+    const t = setup({ ns: "default", resource: "pods", name: "web-0", view: "logs", container: "app" });
+    const act = (action: string, key = "") => t.view().act({ action } as Binding, { key } as KeyboardEvent);
+    t.cbs().onFrame({ t: "log", lines: ["2026-12-05T10:00:00Z a", "2026-12-05T10:00:01Z b"] });
+    flushRaf();
+    // Frames other than log, end and err change nothing.
+    t.cbs().onFrame({ t: "hello" });
+    expect(textOf(t.root)).not.toContain("stream ended");
+
+    // At the bottom, a user scroll keeps the autoscroll on: the next line still scrolls into view.
+    t.el.scrollTop = 900;
+    t.el.props.onScroll();
+
+    // No probe width: left still moves by a default character width.
+    h.probeWidth = 0;
+    act("columnLock");
+    act("right");
+    expect(t.el.scrollLeft).toBeGreaterThan(0);
+
+    // A restart empties the buffer; a scroll before the next frame reads the old layout and stops at the first missing line.
+    const headIdx = PRESETS.findIndex((p) => p.head);
+    act("tail", String(headIdx));
+    t.el.scrollTop = 3;
+    t.el.props.onScroll();
+    expect(textOf(t.root)).not.toContain("10:00:01Z b");
+    // A head page that fits is kept whole and the stream goes on.
+    t.cbs().onFrame({ t: "log", lines: ["2026-12-05T10:00:02Z c"] });
+    flushRaf();
+    expect(textOf(t.root)).not.toContain("the rest is cut");
+    t.dispose();
+  });
+
+  it("a pod without containers streams with no container named", async () => {
+    h.getObjectJson.mockResolvedValueOnce({ object: { spec: {} } });
+    const t = setup({ ns: "default", resource: "pods", name: "p0", view: "logs" });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(t.openStream).toHaveBeenCalledWith(expect.objectContaining({ container: "" }), expect.any(Object));
+    t.dispose();
+  });
+});

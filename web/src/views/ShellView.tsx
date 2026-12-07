@@ -35,8 +35,14 @@ export function ShellView(props: { route: Route }): JSX.Element {
   let term: Term | undefined;
   let handle: StreamHandle | undefined;
   let alive = true;
+  // Set up after the terminal loads (past an await, where onCleanup would not register).
+  let ro: ResizeObserver | undefined;
+  let raf = 0;
   onCleanup(() => {
     alive = false;
+    ro?.disconnect();
+    ro = undefined;
+    cancelAnimationFrame(raf);
     handle?.close();
     handle = undefined;
     term?.dispose();
@@ -123,16 +129,11 @@ export function ShellView(props: { route: Route }): JSX.Element {
     t.onData((d) => handle?.sendData(d));
     t.onBinary((d) => handle?.sendData(Uint8Array.from(d, (c) => c.charCodeAt(0) & 0xff)));
     t.onResize(({ cols, rows }) => handle?.resize(cols, rows));
-    let raf = 0;
-    const ro = new ResizeObserver(() => {
+    ro = new ResizeObserver(() => {
       cancelAnimationFrame(raf);
       raf = requestAnimationFrame(() => term?.fit());
     });
     ro.observe(host);
-    onCleanup(() => {
-      ro.disconnect();
-      cancelAnimationFrame(raf);
-    });
     open();
   }
 

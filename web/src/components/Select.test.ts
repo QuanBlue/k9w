@@ -208,12 +208,72 @@ describe("Select", () => {
     t.dispose();
   });
 
-  it("shows a value that is not in the list as it is, and labels from the options", () => {
-    const t = mountSelect([{ value: "", label: "(none)" }, "red"], "");
-    expect(textOf(t.btn())).toContain("(none)");
-    t.set("custom");
-    expect(textOf(t.btn())).toContain("custom");
-    t.dispose();
+  it("places the popup, handles mouse hover/mousedown, focusout, and closing when disabled", async () => {
+    const resizes = new Set<() => void>();
+    const scrolls = new Set<(e: unknown) => void>();
+    vi.stubGlobal("window", {
+      innerWidth: 1000,
+      innerHeight: 800,
+      addEventListener: (t: string, f: (e: unknown) => void) => {
+        if (t === "mousedown") downs.add(f);
+        if (t === "resize") resizes.add(f as () => void);
+        if (t === "scroll") scrolls.add(f);
+      },
+      removeEventListener: (t: string, f: (e: unknown) => void) => {
+        if (t === "mousedown") downs.delete(f);
+        if (t === "resize") resizes.delete(f as () => void);
+        if (t === "scroll") scrolls.delete(f);
+      },
+    });
+    const root = createNode("root");
+    let setDisabled!: (d: boolean) => void;
+    const dispose = render(() => {
+      const [dis, setD] = createSignal(false);
+      setDisabled = setD;
+      return createComponent(Select as any, {
+        "aria-label": "test",
+        value: "a",
+        options: ["a", "b", "c"],
+        get disabled() {
+          return dis();
+        },
+        onChange: () => {},
+      }) as any;
+    }, root);
+    const btn = find(root, (n) => n.tag === "button") as any;
+    btn.getBoundingClientRect = () => ({ left: 10, top: 20, right: 110, bottom: 40, width: 100, height: 20 });
+    press(btn, "Enter");
+    const pop = find(root, (n) => n.props["data-popup"] !== undefined) as any;
+    pop.isConnected = true;
+    pop.style = {};
+    pop.getBoundingClientRect = () => ({ left: 0, top: 0, width: 100, height: 80 });
+    all(root, () => true).forEach((n) => ((n as any).contains = (o: Node) => contains(n, o)));
+
+    await Promise.resolve();
+    expect(pop.style.minWidth).toBe("100px");
+    resizes.forEach((f) => f());
+    scrolls.forEach((f) => f({ target: {} }));
+
+    // Option hover and mousedown
+    const opts = all(root, (n) => n.props.role === "option");
+    const mdPrev = vi.fn();
+    opts[1]!.props.onMouseDown({ preventDefault: mdPrev });
+    expect(mdPrev).toHaveBeenCalledTimes(1);
+    opts[1]!.props.onMouseMove();
+    expect(btn.props["aria-activedescendant"]).toBe(opts[1]!.props.id);
+
+    // FocusOut inside popup keeps open; outside closes
+    btn.props.onFocusOut({ relatedTarget: opts[1] });
+    expect(find(root, (n) => n.props.role === "listbox")).toBeDefined();
+    btn.props.onFocusOut({ relatedTarget: {} });
+    expect(find(root, (n) => n.props.role === "listbox")).toBeUndefined();
+
+    // Opening then disabling closes popup
+    press(btn, "Enter");
+    expect(find(root, (n) => n.props.role === "listbox")).toBeDefined();
+    setDisabled(true);
+    expect(find(root, (n) => n.props.role === "listbox")).toBeUndefined();
+    dispose();
   });
 });
 
@@ -300,5 +360,98 @@ describe("Combobox", () => {
     mouseDown({ classList: { contains: () => false } });
     expect(t.input().props["aria-expanded"]).toBe(false);
     t.dispose();
+  });
+
+  it("toggles on click, handles blur, option hover/pick, and overflow notice", () => {
+    const onBlur = vi.fn();
+    const onPick = vi.fn();
+    const root = createNode("root");
+    const many = Array.from({ length: 205 }, (_, i) => `ns-${i}`);
+    const dispose = render(
+      () =>
+        createComponent(Combobox as any, {
+          "aria-label": "ns",
+          value: "",
+          options: many,
+          onInput: () => {},
+          onPick,
+          onBlur,
+        }) as any,
+      root,
+    );
+    const input = find(root, (n) => n.tag === "input")!;
+    input.props.onClick();
+    expect(input.props["aria-expanded"]).toBe(true);
+    expect(textOf(root)).toContain("5 more: keep typing");
+    const opts = all(root, (n) => n.props.role === "option");
+    opts[1]!.props.onMouseMove();
+    opts[1]!.props.onClick({ preventDefault() {} });
+    expect(onPick).toHaveBeenCalledWith("ns-1");
+
+    input.props.onClick();
+    expect(input.props["aria-expanded"]).toBe(true);
+    input.props.onClick();
+    expect(input.props["aria-expanded"]).toBe(false);
+
+    input.props.onBlur({});
+    expect(onBlur).toHaveBeenCalledTimes(1);
+    dispose();
+  });
+});
+
+describe("Select and Combobox: the last keys", () => {
+  it("Enter on a hovered disabled option and on the current one changes nothing; a letter with no match stays; type-ahead forgets after a pause", () => {
+    vi.useFakeTimers();
+    const t = mountSelect(["a", { value: "b", label: "b", disabled: "no" }, "c"], "a");
+    press(t.btn(), "Enter");
+    t.opts()[1]!.props.onMouseMove();
+    press(t.btn(), "Enter");
+    expect(t.onChange).not.toHaveBeenCalled();
+    expect(t.list()).toBeDefined();
+    t.opts()[0]!.props.onMouseMove();
+    press(t.btn(), "Enter");
+    expect(t.onChange).not.toHaveBeenCalled();
+    expect(t.list()).toBeUndefined();
+
+    press(t.btn(), " ");
+    const before = t.btn().props["aria-activedescendant"];
+    press(t.btn(), "z");
+    expect(t.btn().props["aria-activedescendant"]).toBe(before);
+    vi.advanceTimersByTime(700);
+    press(t.btn(), "c");
+    expect(t.btn().props["aria-activedescendant"]).toBe(t.opts()[2]!.props.id);
+    t.dispose();
+    vi.useRealTimers();
+  });
+
+  it("a long list shows an empty filter at once; Tab in the filter closes without taking the focus back", () => {
+    const t = mountSelect(Array.from({ length: 13 }, (_, i) => `o${i}`), "o0");
+    press(t.btn(), "Enter");
+    const filter = find(t.root, (n) => n.tag === "input")!;
+    expect(filter.props.value).toBe("");
+    press(filter, "Tab");
+    expect(t.list()).toBeUndefined();
+    t.dispose();
+  });
+
+  it("combobox: ↑ opens on the last suggestion; Enter on an option that went away picks nothing; a blur without onBlur closes", () => {
+    const root = createNode("root");
+    const onPick = vi.fn();
+    let setOpts!: (o: string[]) => void;
+    const dispose = render(() => {
+      const [o, so] = createSignal(["alpha", "beta", "gamma"]);
+      setOpts = so;
+      return createComponent(Combobox as any, { value: "", get options() { return o(); }, onInput() {}, onPick }) as any;
+    }, root);
+    const input = () => find(root, (n) => n.tag === "input")!;
+    const opts = () => all(root, (n) => n.props.role === "option");
+    press(input(), "ArrowUp");
+    expect(input().props["aria-activedescendant"]).toBe(opts()[2]!.props.id);
+    setOpts(["alpha"]);
+    press(input(), "Enter");
+    expect(onPick).not.toHaveBeenCalled();
+    input().props.onBlur({});
+    expect(input().props["aria-expanded"]).toBe(false);
+    dispose();
   });
 });

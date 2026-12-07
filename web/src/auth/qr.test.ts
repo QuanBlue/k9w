@@ -43,4 +43,11 @@ describe("QR encoder", () => {
   it("renders an SVG path", () => {
     expect(qrPath(encodeQr("a"))).toMatch(/^M\d+ \d+h1v1h-1z/);
   });
+
+  it("handles version 32 alignment spacing and rejects text too long for version 40", () => {
+    const q32 = encodeQr("a".repeat(1500));
+    expect(q32.version).toBe(32);
+    expect(q32.size).toBe(32 * 4 + 17);
+    expect(() => encodeQr("a".repeat(3000))).toThrow("text too long for a QR code");
+  });
 });

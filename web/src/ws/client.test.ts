@@ -50,6 +50,8 @@ describe("WsClient", () => {
     expect(wsURL({ protocol: "https:", host: "k9w.example" })).toBe("wss://k9w.example/ws");
     expect(wsURL({ protocol: "http:", host: "localhost:5173" })).toBe("ws://localhost:5173/ws");
     expect(wsURL({ protocol: "https:", host: "admin.example" }, "/a/k9w")).toBe("wss://admin.example/a/k9w/ws");
+    expect(wsURL({ protocol: "https:", host: "k" }, "", "prod eu")).toBe("wss://k/ws?cluster=prod%20eu");
+    expect(wsURL({ protocol: "https:", host: "k" }, "", "")).toBe("wss://k/ws");
   });
 
   it("backs off exponentially with a cap", () => {
@@ -417,5 +419,223 @@ describe("WsClient streams (logs, exec)", () => {
     c.start();
     FakeWS.last!.open();
     expect(FakeWS.last!.sent).toEqual([]);
+  });
+
+  it("rebind() is a no-op for same URL and resets socket/subs for a new URL", () => {
+    const c = make();
+    c.start();
+    FakeWS.last!.open();
+    c.subscribe("v1/pods", "d", () => {});
+    c.rebind("ws://x/ws");
+    expect(c.state()).toBe("open");
+    c.rebind("ws://y/ws?cluster=b");
+    expect(c.state()).toBe("closed");
+    c.start();
+    expect(FakeWS.last!.url).toBe("ws://y/ws?cluster=b");
+    FakeWS.last!.open();
+    expect(FakeWS.last!.sent).toEqual([]);
+  });
+
+  it("retryNow() skips backoff when closed, and ignores when open, stopped, or gating", async () => {
+    const c = make();
+    // stopped -> ignored
+    c.retryNow();
+    expect(c.state()).toBe("closed");
+
+    c.start();
+    FakeWS.last!.open();
+    // open -> ignored
+    const before = FakeWS.count;
+    c.retryNow();
+    expect(FakeWS.count).toBe(before);
+
+    // closed with gate that throws -> retries via scheduleReconnect
+    let rejectGate!: (e: Error) => void;
+    c.gate = () => new Promise((_, rej) => (rejectGate = rej));
+    FakeWS.last!.close();
+    c.retryNow(); // starts gating
+    c.retryNow(); // already gating -> ignored
+    rejectGate(new Error("network"));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(c.state()).toBe("closed");
+    expect(c.retryAt()).not.toBeNull();
+
+    // now gate resolves ok and retryNow connects immediately
+    c.gate = async () => "ok";
+    c.retryNow();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(c.state()).toBe("connecting");
+  });
+
+  it("handles stats, fieldSelector, Uint8Array sendData, non-exec resize, bad binary/JSON frames, and unknown_cluster", () => {
+    const c = make();
+    c.start();
+    FakeWS.last!.open();
+    const got: unknown[] = [];
+    const unsub = c.stats((f) => got.push(f));
+    expect(FakeWS.last!.sent.at(-1)).toEqual({ op: "stats", id: "1" });
+    FakeWS.last!.recv({ id: "1", t: "stats", cpu: 10, mem: 20 });
+    expect(got).toHaveLength(1);
+    unsub();
+    expect(FakeWS.last!.sent.at(-1)).toEqual({ op: "unsub", id: "1" });
+
+    c.subscribe("v1/pods", "d", () => {}, { fieldSelector: "metadata.name=p" });
+    expect(FakeWS.last!.sent.at(-1)).toEqual({ op: "sub", id: "2", gvr: "v1/pods", ns: "d", fieldSelector: "metadata.name=p" });
+
+    const h = c.openStream({ op: "logs", ns: "d", pod: "p", container: "c", follow: true, previous: false }, { onFrame: () => {} });
+    h.sendData(new Uint8Array([65, 66]));
+    expect(FakeWS.last!.bin.length).toBe(1);
+    h.resize(80, 24);
+    expect(FakeWS.last!.sent.at(-1)).toEqual({ op: "resize", id: h.id, cols: 80, rows: 24 });
+    h.close();
+    h.resize(90, 30); // closed -> no-op
+    h.sendData("ignored");
+
+    // Bad binary frame and bad JSON frame are ignored
+    FakeWS.last!.recvBinary(new Uint8Array([0]));
+    FakeWS.last!.onmessage?.({ data: "not-json" } as MessageEvent);
+    // Connection-level error and unknown_cluster
+    FakeWS.last!.recv({ id: "", t: "err", code: 404, reason: "unknown_cluster", message: "gone" });
+    expect(c.lastError()).toBe("404 gone");
+    // Connection-level non-err frame
+    FakeWS.last!.recv({ id: "", t: "end" });
+    // AI done frame removes stream
+    const aiFrames: string[] = [];
+    const ah = c.openStream({ op: "ai", prompt: "hi", cluster: "default", ns: "d", kind: "pods", context: {} } as never, { onFrame: (f) => aiFrames.push(f.t) });
+    FakeWS.last!.recv({ id: ah.id, t: "ai", ev: "done" });
+    expect(aiFrames).toEqual(["ai"]);
+    ah.close(); // already removed
+  });
+
+  it("ignores callbacks from a superseded socket", () => {
+    const c = make();
+    c.start();
+    const oldWs = FakeWS.last!;
+    c.stop();
+    oldWs.open();
+    oldWs.recv({ id: "", t: "err", code: 500, message: "late" });
+    oldWs.close();
+    expect(c.state()).toBe("closed");
+    expect(c.lastError()).toBeNull();
+  });
+});
+
+describe("WsClient: less common turns", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    FakeWS.count = 0;
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("start() twice opens one socket; restart and sessionReplaced do nothing while stopped", () => {
+    const c = make();
+    c.start();
+    c.start();
+    expect(FakeWS.count).toBe(1);
+    c.stop();
+    c.restart();
+    c.sessionReplaced();
+    expect(FakeWS.count).toBe(1);
+    expect(c.state()).toBe("closed");
+  });
+
+  it("restart waits for a reconnect that is asking the gate", async () => {
+    const c = make();
+    let answer!: (v: "ok") => void;
+    c.gate = () => new Promise((r) => (answer = r));
+    c.start();
+    FakeWS.last!.open();
+    FakeWS.last!.close();
+    await vi.advanceTimersByTimeAsync(1_000); // the gate is asked
+    c.restart(); // gating: the reconnect opens the new socket itself
+    expect(FakeWS.count).toBe(1);
+    answer("ok");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(FakeWS.count).toBe(2);
+  });
+
+  it("a stop while the gate is asked opens no socket", async () => {
+    const c = make();
+    let answer!: (v: "ok") => void;
+    c.gate = () => new Promise((r) => (answer = r));
+    c.start();
+    FakeWS.last!.open();
+    FakeWS.last!.close();
+    await vi.advanceTimersByTimeAsync(1_000);
+    c.stop();
+    answer("ok");
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(FakeWS.count).toBe(1);
+  });
+
+  it("an unsubscribe of stats after its err frame sends nothing", () => {
+    const c = make();
+    c.start();
+    const ws = FakeWS.last!;
+    ws.open();
+    const got: string[] = [];
+    const off = c.stats((f) => got.push(f.t));
+    ws.recv({ id: "1", t: "err", code: 500, message: "no metrics" });
+    off();
+    expect(got).toEqual(["err"]);
+    expect(ws.sent.filter((m) => (m as { op: string }).op === "unsub")).toEqual([]);
+  });
+
+  it("resize and close of a stream that is not live yet send nothing", () => {
+    const c = make();
+    c.start();
+    const ws = FakeWS.last!;
+    const h = c.openStream({ op: "exec", ns: "d", pod: "p", container: "", command: ["sh"], cols: 80, rows: 24 }, { onFrame: () => {} });
+    h.resize(100, 30);
+    h.close();
+    ws.open();
+    expect(ws.sent).toEqual([]);
+  });
+
+  it("a rate limit or a slow consumer as the first frame is retried", () => {
+    const c = make();
+    c.start();
+    const ws = FakeWS.last!;
+    ws.open();
+    const got: string[] = [];
+    c.subscribe("v1/pods", "d", (f) => got.push(f.t));
+    c.subscribe("v1/nodes", "", (f) => got.push(f.t));
+    ws.recv({ id: "1", t: "err", code: 429, reason: "rate_limited", message: "slow down" });
+    ws.recv({ id: "2", t: "err", code: 503, reason: "client_too_slow", message: "behind" });
+    vi.advanceTimersByTime(Math.max(RATE_RETRY_MS[0]!, SLOW_RETRY_MS[0]!));
+    expect(got).toEqual([]);
+    expect(ws.sent.filter((m) => (m as { op: string }).op === "sub").map((m) => (m as { id: string }).id)).toEqual(["1", "2", "1", "2"]);
+  });
+
+  it("a rate-limited subscription asked again after the session was replaced goes on a new socket", () => {
+    const c = make();
+    c.start();
+    const ws = FakeWS.last!;
+    ws.open();
+    c.subscribe("v1/pods", "d", () => {});
+    const shell = c.openStream({ op: "exec", ns: "d", pod: "p", container: "", command: ["sh"], cols: 80, rows: 24 }, { onFrame: () => {} });
+    ws.recv({ id: "1", t: "err", code: 429, reason: "rate_limited", message: "slow down" });
+    c.sessionReplaced(); // the shell keeps the socket for now
+    expect(FakeWS.last).toBe(ws);
+    vi.advanceTimersByTime(RATE_RETRY_MS[0]!);
+    expect(FakeWS.last).not.toBe(ws);
+    shell.close();
+  });
+
+  it("drops frames of a kind that does not belong to a subscription or a stream", () => {
+    const c = make();
+    c.start();
+    const ws = FakeWS.last!;
+    ws.open();
+    const subGot: string[] = [];
+    const streamGot: string[] = [];
+    c.subscribe("v1/pods", "d", (f) => subGot.push(f.t));
+    const h = c.openStream({ op: "logs", ns: "d", pod: "p", container: "c", follow: true, previous: false }, { onFrame: (f) => streamGot.push(f.t) });
+    ws.recv({ id: "1", t: "log", lines: ["x"] });
+    ws.recv({ id: h.id, t: "rows", rows: [] });
+    expect(subGot).toEqual([]);
+    expect(streamGot).toEqual([]);
   });
 });

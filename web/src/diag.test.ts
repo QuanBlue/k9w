@@ -238,3 +238,166 @@ describe("logoState", () => {
     expect(logoState(undefined, null)).toBe("");
   });
 });
+
+describe("createDiag", () => {
+  it("polls on scope/cluster change, handles visibility, errors, 403 namespace_protected, and stale responses", async () => {
+    const { createRoot, createSignal } = await import("solid-js");
+    const { vi } = await import("vitest");
+    const { createDiag, POLL_MS } = await import("./diag");
+
+    vi.useFakeTimers();
+    let visState: "visible" | "hidden" = "visible";
+    const visListeners = new Set<() => void>();
+    vi.stubGlobal("document", {
+      get visibilityState() {
+        return visState;
+      },
+      addEventListener: (t: string, f: () => void) => t === "visibilitychange" && visListeners.add(f),
+      removeEventListener: (t: string, f: () => void) => t === "visibilitychange" && visListeners.delete(f),
+    });
+
+    let mode: "ok" | "403" | "500" | "hold" = "ok";
+    let releaseHold!: () => void;
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      urls.push(String(url));
+      if (mode === "hold") await new Promise<void>((r) => (releaseHold = r));
+      if (mode === "403") return new Response(JSON.stringify({ error: { code: "namespace_protected", message: "protected" } }), { status: 403 });
+      if (mode === "500") return new Response(JSON.stringify({ error: { code: "err", message: "boom" } }), { status: 500 });
+      return new Response(JSON.stringify({ summary: { severity: "ok", items: 0 }, items: [] }), { status: 200 });
+    });
+
+    const [scope, setScope] = createSignal("");
+    const [cluster, setCluster] = createSignal<string | undefined>("default");
+    let store!: ReturnType<typeof createDiag>;
+    const dispose = createRoot((d) => {
+      store = createDiag(scope, cluster);
+      return d;
+    });
+
+    // Initial debounced read (250ms)
+    await vi.advanceTimersByTimeAsync(250);
+    expect(urls[0]).toContain("/api/diag");
+    expect(store.report()).not.toBeNull();
+    expect(store.failed()).toBe(false);
+
+    // Next poll while hidden reschedules without fetching; then visible fetches
+    visState = "hidden";
+    const beforePoll = urls.length;
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    expect(urls.length).toBe(beforePoll);
+
+    visState = "visible";
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    expect(urls.length).toBe(beforePoll + 1);
+
+    // visibilitychange after > POLL_MS/2 triggers a read
+    await vi.advanceTimersByTimeAsync(POLL_MS / 2 + 100);
+    visListeners.forEach((f) => f());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(urls.length).toBeGreaterThan(beforePoll + 1);
+
+    // Scope change with ns query param + 500 error sets failed(true) but keeps report
+    mode = "500";
+    setScope("prod");
+    await vi.advanceTimersByTimeAsync(250);
+    expect(urls.at(-1)).toContain("?ns=prod");
+    expect(store.failed()).toBe(true);
+    expect(store.report()).not.toBeNull();
+
+    // 403 namespace_protected clears report
+    mode = "403";
+    setCluster("other");
+    await vi.advanceTimersByTimeAsync(250);
+    expect(store.report()).toBeNull();
+    expect(store.failed()).toBe(true);
+
+    // Stale response dropped when disposed mid-flight
+    mode = "hold";
+    store.refresh();
+    await vi.advanceTimersByTimeAsync(0);
+    dispose();
+    releaseHold();
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Default cluster argument + logoState with crit and ok reports
+    const dispose2 = createRoot((d) => {
+      createDiag(() => "");
+      return d;
+    });
+    dispose2();
+    expect(logoState("unreachable", null)).toBe("logo-crit");
+    expect(logoState("ok", null)).toBe("");
+    expect(logoState("ok", report())).toBe("");
+    expect(logoState("ok", report({ severity: "crit", nodes: sec("crit", { total: 1, notReady: 1 }) }))).toBe("logo-crit");
+
+    // Additional pure-function branches: statusNote error, api timeout, ago numeric/NaN, resultText error/api-no-checks, columnWidths caps/short row, listRoute missing, askText ok-finding
+    const { summaryLine, ago, resultText, columnWidths, listRoute, askText } = await import("./diag");
+    const errSec = { status: "error" as const, severity: "ok" as const, findings: [] };
+    const toSec = { status: "timeout" as const, severity: "warn" as const, findings: [] };
+    const okSec = { status: "ok" as const, severity: "ok" as const, counts: {}, findings: [{ severity: "ok" as const, kind: "Fine", message: "ok" }] };
+    const rep = { at: "", namespace: "", severity: "warn" as const, nodes: errSec, pods: okSec, events: okSec, api: toSec, latency: { requests: 0, p50Ms: 0, p95Ms: 0, errorPct: 0 } };
+    expect(summaryLine(rep).notes).toContain("nodes: n/a");
+    expect(summaryLine(rep).text).toContain("API timed out");
+    expect(ago(1000, 6000)).toBe("5s");
+    expect(ago("not-a-date", 6000)).toBe("");
+    expect(resultText("nodes", errSec)).toBe("not available");
+    expect(resultText("nodes", toSec)).toBe("timed out");
+    expect(resultText("api", okSec)).toBe("");
+    expect(columnWidths(["A", "B"], [["1"]], [10])).toEqual([3, 3]);
+    expect(listRoute("pods", "", { byGroupResource: () => undefined })).toBeNull();
+    expect(askText(rep)).not.toContain("Fine");
+
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("drops an answer that a newer read overtook", async () => {
+    const { createRoot } = await import("solid-js");
+    const { vi } = await import("vitest");
+    const { createDiag } = await import("./diag");
+    vi.useFakeTimers();
+    vi.stubGlobal("document", { visibilityState: "visible", addEventListener: () => {}, removeEventListener: () => {} });
+    const held: { ok: (r: Response) => void; fail: (e: Error) => void }[] = [];
+    vi.stubGlobal("fetch", () => new Promise<Response>((ok, fail) => held.push({ ok, fail })));
+    let store!: ReturnType<typeof createDiag>;
+    const dispose = createRoot((d) => {
+      store = createDiag(() => "");
+      return d;
+    });
+    // a minimal answer whose body reads in a microtask, so advancing the fake clock settles it
+    const answer = (ns: string) => ({ ok: true, status: 200, text: async () => JSON.stringify(report({ namespace: ns })) }) as unknown as Response;
+    // an older answer, good or failed, is dropped once a newer read has answered
+    for (const old of ["answer", "failure"]) {
+      held.length = 0;
+      store.refresh(); // older read
+      store.refresh(); // newer read
+      await vi.advanceTimersByTimeAsync(0);
+      expect(held).toHaveLength(2);
+      held[1]!.ok(answer("new"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(store.report()?.namespace).toBe("new");
+      if (old === "answer") held[0]!.ok(answer("old"));
+      else held[0]!.fail(new TypeError("offline"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(store.report()?.namespace).toBe("new");
+      expect(store.failed()).toBe(false);
+    }
+    dispose();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+});
+
+describe("diag odds and ends", () => {
+  it("an API section that could not be read adds nothing to the line", () => {
+    expect(problemParts(report({ api: { status: "error", severity: "info", findings: [] } }))).toEqual([]);
+  });
+  it("counts every check as passing when the failed count is missing", () => {
+    expect(summaryRows(report({ api: ok({ checks: 4 }) }))[3]!.result).toBe("4/4 checks pass");
+  });
+  it("sevIcon has an icon per severity", async () => {
+    const { sevIcon } = await import("./diag");
+    expect(["ok", "info", "warn", "crit"].map((s) => sevIcon(s as Sev))).toEqual(["●", "·", "▲", "✖"]);
+  });
+});

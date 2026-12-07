@@ -29,8 +29,10 @@ const (
 	kindChurn  = "churn"
 	kindProbe  = "probe"
 	probeNS    = "bench-000"
-	createJobs = 64
 )
+
+// createJobs is how many pods fill creates at once (a var for tests).
+var createJobs = 64
 
 type cluster struct {
 	cs    *kubernetes.Clientset
@@ -126,6 +128,13 @@ func (c *cluster) fill(ctx context.Context, p preset) error {
 	return c.waitRunning(ctx, 10*time.Minute)
 }
 
+var (
+	createRetryDelay    = 200 * time.Millisecond
+	waitRunningInterval = 2 * time.Second
+	waitMetricsInterval = 3 * time.Second
+	churnKeepSeconds    = 5.0
+)
+
 // create creates a pod, retrying while the namespace has no default
 // ServiceAccount yet or the API server is busy.
 func (c *cluster) create(ctx context.Context, pod *corev1.Pod) error {
@@ -138,7 +147,7 @@ func (c *cluster) create(ctx context.Context, pod *corev1.Pod) error {
 		case apierrors.IsForbidden(err) && strings.Contains(err.Error(), "serviceaccount"),
 			apierrors.IsTooManyRequests(err), apierrors.IsServerTimeout(err), apierrors.IsTimeout(err):
 			select {
-			case <-time.After(time.Duration(min(attempt+1, 10)) * 200 * time.Millisecond):
+			case <-time.After(time.Duration(min(attempt+1, 10)) * createRetryDelay):
 			case <-ctx.Done():
 				return ctx.Err()
 			}
@@ -163,7 +172,7 @@ func (c *cluster) waitRunning(ctx context.Context, limit time.Duration) error {
 			return errors.New("pods are still pending")
 		}
 		select {
-		case <-time.After(2 * time.Second):
+		case <-time.After(waitRunningInterval):
 		case <-ctx.Done():
 			return ctx.Err()
 		}
@@ -182,7 +191,7 @@ func (c *cluster) waitMetrics(ctx context.Context, want int, limit time.Duration
 			}
 		}
 		select {
-		case <-time.After(3 * time.Second):
+		case <-time.After(waitMetricsInterval):
 		case <-ctx.Done():
 			return ctx.Err()
 		}
@@ -303,7 +312,7 @@ func (c *cluster) churn(ctx context.Context, p preset) (stop func() (created, de
 		created, deleted atomic.Int64
 		queue            = make(chan *corev1.Pod, 100000)
 	)
-	keep := int(p.ChurnRate * 5)
+	keep := int(p.ChurnRate * churnKeepSeconds)
 	wg.Go(func() {
 		t := time.NewTicker(time.Duration(float64(time.Second) / p.ChurnRate))
 		defer t.Stop()

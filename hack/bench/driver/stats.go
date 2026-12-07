@@ -92,8 +92,10 @@ func load1(avg string) float64 {
 	return v
 }
 
+var loadavgPath = "/proc/loadavg"
+
 func loadAvg() string {
-	b, err := os.ReadFile("/proc/loadavg")
+	b, err := os.ReadFile(loadavgPath)
 	if err != nil {
 		return ""
 	}

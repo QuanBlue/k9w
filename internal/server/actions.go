@@ -24,11 +24,14 @@ const (
 	maxDrainTimeout     = 10 * time.Minute
 	// maxImageChanges bounds one set image request.
 	maxImageChanges = 100
+)
+
+var (
 	// drainHeartbeat is the longest silence on a drain stream, so that a proxy
-	// does not take the connection for idle.
+	// does not take the connection for idle. A variable so that a test can shorten it.
 	drainHeartbeat = 10 * time.Second
 	// drainRecheck is how often a running drain checks that the session behind
-	// it is still valid.
+	// it is still valid. A variable so that a test can shorten it.
 	drainRecheck = 10 * time.Second
 )
 

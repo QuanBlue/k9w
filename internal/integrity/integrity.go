@@ -34,12 +34,14 @@ var (
 	ErrInvalid = errors.New("integrity: MAC does not match the record")
 )
 
+var jsonMarshal = json.Marshal
+
 // Canonical returns the canonical JSON of v: v encoded, decoded into generic
 // values and encoded again, so that object keys are sorted and the bytes do
 // not depend on struct field order or on insignificant whitespace. Numbers
 // keep their text.
 func Canonical(v any) ([]byte, error) {
-	b, err := json.Marshal(v)
+	b, err := jsonMarshal(v)
 	if err != nil {
 		return nil, err
 	}

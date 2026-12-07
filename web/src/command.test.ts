@@ -241,3 +241,36 @@ describe(":rbac", () => {
   it.each(["rbac a b", "rbac default/", "rbac a/b/c", "rbac BAD_NS/role"])("%s is an error", (input) => expect(parseCommand(input, reg)?.kind).toBe("error"));
   it("completes", () => expect(completions("rb", reg, [])).toContain("rbac"));
 });
+
+describe("remaining commands and completions", () => {
+  it("parses cani, overview, admin shortcuts, ai, passkeys, sessions, pf, and bad resource ns", () => {
+    expect(parseCommand("cani get pods", reg)).toEqual({ kind: "cani", check: { verb: "get", resource: "pods" } });
+    expect(parseCommand("cani delete", reg)?.kind).toBe("error");
+    expect(parseCommand("overview", reg)).toEqual({ kind: "overview" });
+    expect(parseCommand("ov extra", reg)?.kind).toBe("error");
+    expect(parseCommand("aiadmin", reg)).toEqual({ kind: "admin", section: "ai" });
+    expect(parseCommand("backup", reg)).toEqual({ kind: "admin", section: "backup" });
+    expect(parseCommand("backups extra", reg)?.kind).toBe("error");
+    expect(parseCommand("aikeys", reg, { ai: true })).toEqual({ kind: "aikeys" });
+    expect(parseCommand("aikeys extra", reg, { ai: true })?.kind).toBe("error");
+    expect(parseCommand("passwd", reg)).toEqual({ kind: "passwd" });
+    expect(parseCommand("passkeys", reg)).toEqual({ kind: "passkeys" });
+    expect(parseCommand("passkeys extra", reg)?.kind).toBe("error");
+    expect(parseCommand("sessions", reg)).toEqual({ kind: "sessions" });
+    expect(parseCommand("sessions extra", reg)?.kind).toBe("error");
+    expect(parseCommand("ai", reg, { ai: true })).toEqual({ kind: "ai" });
+    expect(parseCommand("assistant extra", reg, { ai: true })?.kind).toBe("error");
+    expect(parseCommand("pf", reg, { portForward: true })).toEqual({ kind: "portforwards" });
+    expect(parseCommand("pf extra", reg, { portForward: true })?.kind).toBe("error");
+    expect(parseCommand("pods BAD_NS", reg)?.kind).toBe("error");
+  });
+
+  it("completes feature commands, clusters, and stops on extra spaces", () => {
+    expect(completions("a", reg, [], { ai: true })).toContain("ai");
+    expect(completions("p", reg, [], { portForward: true })).toContain("pf");
+    expect(completions("ctx ", reg, [], { clusters: ["prod", "staging"] })).toEqual(["ctx prod", "ctx staging"]);
+    expect(completions("ctx ", reg, [])).toEqual([]);
+    expect(completions("xray pods default extra", reg, ["default"])).toEqual([]);
+    expect(completions("pods default extra", reg, ["default"])).toEqual([]);
+  });
+});

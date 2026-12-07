@@ -1,0 +1,274 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createNode, findAll, render, textOf, type Node } from "../test/renderer";
+import { BarChart, BarList, LineChart, ShareBar } from "./charts";
+import { fmtCount, fmtMs } from "./chart";
+
+afterEach(() => vi.unstubAllGlobals());
+
+function mount(fn: () => any): { root: Node; dispose: () => void } {
+  const root = createNode("root");
+  const dispose = render(fn, root);
+  return { root, dispose };
+}
+
+function keyEvent(key: string) {
+  let prevented = false;
+  let stopped = false;
+  return {
+    key,
+    preventDefault: () => (prevented = true),
+    stopPropagation: () => (stopped = true),
+    get prevented() {
+      return prevented;
+    },
+    get stopped() {
+      return stopped;
+    },
+  };
+}
+
+describe("BarChart", () => {
+  const times = [Date.UTC(2026, 10, 30, 12, 0) / 1000, Date.UTC(2026, 10, 30, 13, 0) / 1000, Date.UTC(2026, 10, 30, 14, 0) / 1000];
+
+  it("renders empty state when all values are zero", () => {
+    const { root, dispose } = mount(() => BarChart({ label: "Turns", times, step: "hour", series: [{ key: "a", label: "A", color: "var(--c1)", values: [0, 0, 0] }], fmt: fmtCount }));
+    expect(textOf(root)).toContain("no data yet");
+    expect(findAll(root, "svg")).toHaveLength(0);
+    dispose();
+  });
+
+  it("renders stacked bars, handles ResizeObserver, hover, keyboard navigation, and unit suffix", () => {
+    let observed: unknown;
+    let disconnected = false;
+    let roCb: (() => void) | undefined;
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(cb: () => void) {
+          roCb = cb;
+        }
+        observe(el: unknown) {
+          observed = el;
+        }
+        disconnect() {
+          disconnected = true;
+        }
+      },
+    );
+
+    const { root, dispose } = mount(() =>
+      BarChart({
+        label: "Tokens",
+        times,
+        step: "hour",
+        series: [
+          { key: "in", label: "In", color: "var(--c1)", values: [10, 0, 30] },
+          { key: "out", label: "Out", color: "var(--c2)", values: [5, 20] },
+        ],
+        fmt: fmtCount,
+        unit: " tok",
+      }),
+    );
+
+    const wrap = findAll(root, "div").find((n) => n.props.class === "sc-wrap")!;
+    expect(wrap.props["aria-label"]).toBe("Tokens: In 40, Out 25 in total");
+    expect(observed).toBe(wrap);
+
+    // Simulate resize measurements
+    (wrap as unknown as { clientWidth: number }).clientWidth = 500;
+    roCb!();
+    expect(findAll(root, "svg")[0]!.props.viewBox).toBe("0 0 500 190");
+
+    (wrap as unknown as { clientWidth: number }).clientWidth = 100;
+    roCb!();
+    expect(findAll(root, "svg")[0]!.props.viewBox).toBe("0 0 280 190");
+
+    // Hover first column (pct < 50 -> translateX(-12%))
+    const hits = findAll(root, "rect").filter((r) => r.props.class === "sc-hit");
+    expect(hits).toHaveLength(3);
+    hits[0]!.props.onMouseEnter();
+    let tip = findAll(root, "div").find((n) => n.props.class === "sc-tip")!;
+    expect(tip.props.style.transform).toBe("translateX(-12%)");
+    expect(textOf(tip)).toContain("2026-11-30 12:00 UTC");
+    expect(textOf(tip)).toContain("In: 10 tok");
+    expect(textOf(tip)).toContain("Out: 5 tok");
+
+    // Hover last column (pct >= 50 -> translateX(-88%), missing value in Out -> 0)
+    hits[2]!.props.onMouseEnter();
+    tip = findAll(root, "div").find((n) => n.props.class === "sc-tip")!;
+    expect(tip.props.style.transform).toBe("translateX(-88%)");
+    expect(textOf(tip)).toContain("Out: 0 tok");
+
+    // Mouse leave clears tooltip
+    wrap.props.onMouseLeave();
+    expect(findAll(root, "div").find((n) => n.props.class === "sc-tip")).toBeUndefined();
+
+    // Keyboard: non-arrow ignored
+    const enter = keyEvent("Enter");
+    wrap.props.onKeyDown(enter);
+    expect(enter.prevented).toBe(false);
+    expect(findAll(root, "div").find((n) => n.props.class === "sc-tip")).toBeUndefined();
+
+    // ArrowRight from null selects index 0
+    const right = keyEvent("ArrowRight");
+    wrap.props.onKeyDown(right);
+    expect(right.prevented && right.stopped).toBe(true);
+    expect(textOf(findAll(root, "div").find((n) => n.props.class === "sc-tip")!)).toContain("12:00 UTC");
+
+    // ArrowRight moves to index 1
+    wrap.props.onKeyDown(keyEvent("ArrowRight"));
+    expect(textOf(findAll(root, "div").find((n) => n.props.class === "sc-tip")!)).toContain("13:00 UTC");
+
+    // Blur clears tooltip
+    wrap.props.onBlur();
+    expect(findAll(root, "div").find((n) => n.props.class === "sc-tip")).toBeUndefined();
+
+    // ArrowLeft from null selects last index (2)
+    wrap.props.onKeyDown(keyEvent("ArrowLeft"));
+    expect(textOf(findAll(root, "div").find((n) => n.props.class === "sc-tip")!)).toContain("14:00 UTC");
+
+    dispose();
+    expect(disconnected).toBe(true);
+  });
+
+  it("works without ResizeObserver and with day step", () => {
+    vi.stubGlobal("ResizeObserver", undefined);
+    const dayTimes = [Date.UTC(2026, 10, 29) / 1000, Date.UTC(2026, 10, 30) / 1000];
+    const { root, dispose } = mount(() =>
+      BarChart({
+        label: "Daily",
+        times: dayTimes,
+        step: "day",
+        series: [{ key: "q", label: "Q", color: "var(--c1)", values: [4, 6] }],
+        fmt: fmtCount,
+      }),
+    );
+    const hits = findAll(root, "rect").filter((r) => r.props.class === "sc-hit");
+    hits[0]!.props.onMouseEnter();
+    expect(textOf(findAll(root, "div").find((n) => n.props.class === "sc-tip")!)).toContain("Q: 4");
+    expect(textOf(root)).toContain("11-30");
+    dispose();
+  });
+});
+
+describe("LineChart", () => {
+  const times = [Date.UTC(2026, 10, 29) / 1000, Date.UTC(2026, 10, 30) / 1000];
+
+  it("renders empty state when all values are null or zero", () => {
+    const { root, dispose } = mount(() =>
+      LineChart({
+        label: "Latency",
+        times,
+        step: "day",
+        lines: [{ key: "p50", label: "p50", color: "var(--c1)", values: [null, 0] }],
+        fmt: fmtMs,
+      }),
+    );
+    expect(textOf(root)).toContain("no data yet");
+    dispose();
+  });
+
+  it("renders lines, dots for positive values, and tooltip showing no data for nulls", () => {
+    const { root, dispose } = mount(() =>
+      LineChart({
+        label: "Latency",
+        times,
+        step: "day",
+        lines: [
+          { key: "p50", label: "p50", color: "var(--c1)", values: [500, null] },
+          { key: "p95", label: "p95", color: "var(--c2)", values: [1200, 2400] },
+        ],
+        fmt: fmtMs,
+      }),
+    );
+    const wrap = findAll(root, "div").find((n) => n.props.class === "sc-wrap")!;
+    expect(wrap.props["aria-label"]).toBe("Latency: p50, p95");
+    expect(findAll(root, "path")).toHaveLength(2);
+    // 3 non-null positive points -> 3 circles
+    expect(findAll(root, "circle")).toHaveLength(3);
+
+    const hits = findAll(root, "rect").filter((r) => r.props.class === "sc-hit");
+    hits[1]!.props.onMouseEnter();
+    const tip = findAll(root, "div").find((n) => n.props.class === "sc-tip")!;
+    expect(textOf(tip)).toContain("2026-11-30 (UTC day)");
+    expect(textOf(tip)).toContain("p50: no data");
+    expect(textOf(tip)).toContain("p95: 2.4s");
+
+    wrap.props.onMouseLeave();
+    expect(findAll(root, "div").find((n) => n.props.class === "sc-tip")).toBeUndefined();
+    wrap.props.onBlur();
+    dispose();
+  });
+});
+
+describe("ShareBar", () => {
+  it("renders custom empty text when total is zero", () => {
+    const { root, dispose } = mount(() =>
+      ShareBar({
+        label: "Outcomes",
+        parts: [{ key: "ok", label: "Done", color: "var(--ok)", value: 0 }],
+        empty: "no turns",
+      }),
+    );
+    expect(textOf(root)).toContain("no turns");
+    dispose();
+  });
+
+  it("renders segments for positive parts and marks zero parts in legend", () => {
+    const { root, dispose } = mount(() =>
+      ShareBar({
+        label: "Outcomes",
+        parts: [
+          { key: "ok", label: "Done", color: "var(--ok)", value: 3 },
+          { key: "err", label: "Failed", color: "var(--err)", value: 1 },
+          { key: "cancel", label: "Cancelled", color: "var(--dim)", value: 0 },
+        ],
+      }),
+    );
+    const svg = findAll(root, "svg")[0]!;
+    expect(svg.props["aria-label"]).toBe("Outcomes: Done 75%, Failed 25%");
+    const rects = findAll(root, "rect");
+    expect(rects).toHaveLength(2);
+    expect(rects[0]!.props.width).toBe(75);
+    expect(rects[1]!.props.x).toBe(75);
+    expect(textOf(rects[0]!)).toBe("Done: 3 (75%)");
+
+    const items = findAll(root, "li");
+    expect(items).toHaveLength(3);
+    expect(items[0]!.props.classList).toEqual({ "sc-zero": false });
+    expect(items[2]!.props.classList).toEqual({ "sc-zero": true });
+    dispose();
+  });
+});
+
+describe("BarList", () => {
+  it("renders empty fallback when there are no rows", () => {
+    const { root, dispose } = mount(() => BarList({ label: "Users", rows: [], color: "var(--c1)", empty: "nobody" }));
+    expect(textOf(root)).toContain("nobody");
+    dispose();
+  });
+
+  it("renders bars with optional sub text and zero-value bar width", () => {
+    const { root, dispose } = mount(() =>
+      BarList({
+        label: "Users",
+        color: "var(--c1)",
+        rows: [
+          { name: "alice", value: 100, text: "100", sub: "$1.20" },
+          { name: "bob", value: 1, text: "1" },
+          { name: "carol", value: 0, text: "0" },
+        ],
+      }),
+    );
+    const items = findAll(root, "li");
+    expect(items).toHaveLength(3);
+    expect(items[0]!.props.title).toBe("alice: 100 ($1.20)");
+    expect(items[1]!.props.title).toBe("bob: 1");
+    expect(textOf(items[0]!)).toContain("$1.20");
+    const bars = findAll(root, "i");
+    expect(bars[0]!.props.style.width).toBe("100%");
+    expect(bars[1]!.props.style.width).toBe("1.5%");
+    expect(bars[2]!.props.style.width).toBe("0%");
+    dispose();
+  });
+});

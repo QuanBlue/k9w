@@ -113,3 +113,15 @@ describe("placePopup", () => {
     expect(placePopup({ left: 0, top: 100, bottom: 128, width: 80 }, { w: 3000, h: 100 }, view).left).toBe(4);
   });
 });
+
+describe("listbox edge cases", () => {
+  const opts = [{ value: "a", label: "Alpha" }];
+  it("handles empty typeAhead, Alt+ArrowUp, Enter with active -1, and comboKey ctrl/meta", () => {
+    expect(typeAhead([], "a", 0)).toBe(-1);
+    expect(typeAhead(opts, "", 0)).toBe(-1);
+    expect(selectKey(true, false, opts, 0, { key: "ArrowUp", altKey: true })).toEqual({ act: { kind: "close" }, held: true });
+    expect(selectKey(true, false, opts, -1, { key: "Enter" })).toEqual({ act: { kind: "none" }, held: true });
+    expect(comboKey(true, opts, 0, { key: "ArrowDown", ctrlKey: true })).toEqual({ act: { kind: "none" }, held: false });
+    expect(comboKey(true, opts, 0, { key: "ArrowUp", altKey: true })).toEqual({ act: { kind: "close" }, held: true });
+  });
+});

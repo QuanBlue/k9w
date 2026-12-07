@@ -3,14 +3,26 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/pem"
+	"errors"
 	"io"
+	"math/big"
 	"net"
+	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/coder/websocket"
 
 	"github.com/QuanBlue/k9w/internal/portforward"
 )
@@ -164,5 +176,307 @@ func TestPortForwardCommandRefusals(t *testing.T) {
 		if code := runPortForward(context.Background(), args, strings.NewReader(""), &out, &errs, func(string) string { return "" }); code == 0 || out.Len() > 0 {
 			t.Errorf("%s: exit %d %s", name, code, errs.String())
 		}
+	}
+}
+
+func TestPortForwardFlagsAndHelpers(t *testing.T) {
+	noEnv := func(string) string { return "" }
+
+	// portForwardCommand --help returns 0 and prints usage.
+	var out, errs bytes.Buffer
+	if code := portForwardCommand([]string{"--help"}, strings.NewReader(""), &out, &errs, noEnv); code != 0 || !strings.Contains(errs.String(), "Usage: k9w port-forward") {
+		t.Fatalf("help: code=%d stderr=%q", code, errs.String())
+	}
+
+	// Unknown flag returns 2.
+	errs.Reset()
+	if code := runPortForward(context.Background(), []string{"--no-such-flag"}, strings.NewReader(""), &out, &errs, noEnv); code != 2 {
+		t.Fatalf("bad flag: code=%d", code)
+	}
+
+	// Out-of-range --local-port returns 1.
+	errs.Reset()
+	if code := runPortForward(context.Background(), []string{"--local-port", "70000"}, strings.NewReader(""), &out, &errs, noEnv); code != 1 || !strings.Contains(errs.String(), "--local-port") {
+		t.Fatalf("bad port: code=%d stderr=%q", code, errs.String())
+	}
+
+	// Missing --link-file returns 1.
+	errs.Reset()
+	if code := runPortForward(context.Background(), []string{"--link-file", filepath.Join(t.TempDir(), "missing")}, strings.NewReader(""), &out, &errs, noEnv); code != 1 {
+		t.Fatalf("missing link-file: code=%d", code)
+	}
+
+	// Valid --link-file with bad link returns 1 from parseForwardLink.
+	linkPath := filepath.Join(t.TempDir(), "link")
+	if err := os.WriteFile(linkPath, []byte("not-a-link\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	errs.Reset()
+	if code := runPortForward(context.Background(), []string{"--link-file", linkPath}, strings.NewReader(""), &out, &errs, noEnv); code != 1 || !strings.Contains(errs.String(), "not a port forward link") {
+		t.Fatalf("bad link from file: code=%d stderr=%q", code, errs.String())
+	}
+
+	// readForwardLink reads from stdin when not a terminal.
+	token := strings.Repeat("B", 43)
+	gotLink, err := readForwardLink("", strings.NewReader("http://127.0.0.1:8080/_pf/"+token+"/\nignored\n"), &errs, noEnv)
+	if err != nil || !strings.Contains(gotLink, token) {
+		t.Fatalf("readForwardLink stdin = %q %v", gotLink, err)
+	}
+
+	// tunnelClient: missing file, invalid PEM, valid PEM + CheckRedirect.
+	if _, err := tunnelClient(filepath.Join(t.TempDir(), "missing.pem")); err == nil {
+		t.Fatal("expected missing CA error")
+	}
+	badCA := filepath.Join(t.TempDir(), "bad.pem")
+	if err := os.WriteFile(badCA, []byte("not pem"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tunnelClient(badCA); err == nil || !strings.Contains(err.Error(), "holds no certificate") {
+		t.Fatalf("bad CA: %v", err)
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+	}, &x509.Certificate{SerialNumber: big.NewInt(1)}, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	goodCA := filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(goodCA, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	hc, err := tunnelClient(goodCA)
+	if err != nil {
+		t.Fatalf("valid CA: %v", err)
+	}
+	if err := hc.CheckRedirect(nil, nil); !errors.Is(err, http.ErrUseLastResponse) {
+		t.Fatalf("CheckRedirect = %v", err)
+	}
+
+	// Bad --ca-file fails in runPortForward.
+	errs.Reset()
+	if code := runPortForward(context.Background(), []string{"--ca-file", badCA}, strings.NewReader("http://127.0.0.1:8080/_pf/"+token+"/\n"), &out, &errs, noEnv); code != 1 {
+		t.Fatalf("bad ca-file: code=%d stderr=%q", code, errs.String())
+	}
+
+	// refused: 404, 502 text/plain, 502 html/empty.
+	if err := refused(&http.Response{StatusCode: http.StatusNotFound}); !errors.Is(err, errForwardEnded) {
+		t.Fatalf("404: %v", err)
+	}
+	rPlain := &http.Response{
+		StatusCode: http.StatusBadGateway,
+		Header:     http.Header{"Content-Type": {"text/plain; charset=utf-8"}},
+		Body:       io.NopCloser(strings.NewReader("pod refused\n")),
+	}
+	if err := refused(rPlain); err == nil || !strings.Contains(err.Error(), "pod refused") {
+		t.Fatalf("plain 502: %v", err)
+	}
+	rHTML := &http.Response{
+		StatusCode: http.StatusBadGateway,
+		Header:     http.Header{"Content-Type": {"text/html"}},
+		Body:       io.NopCloser(strings.NewReader("<html>nope</html>")),
+	}
+	if err := refused(rHTML); err == nil || !strings.Contains(err.Error(), "is this a k9w server") {
+		t.Fatalf("html 502: %v", err)
+	}
+}
+
+func TestPortForwardTunnelLifecycleAndErrors(t *testing.T) {
+	token := strings.Repeat("C", 43)
+	noEnv := func(string) string { return "" }
+
+	// Server that handles probe (204), then on WS sends TunnelEnded or normal close or 502.
+	var mode sync.Mutex
+	wsAction := "ended"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Upgrade") == "" {
+			mode.Lock()
+			act := wsAction
+			mode.Unlock()
+			if act == "probe500" {
+				w.Header().Set("Content-Type", "text/plain")
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = io.WriteString(w, "server broke")
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		mode.Lock()
+		act := wsAction
+		mode.Unlock()
+		if act == "http502" {
+			w.Header().Set("Content-Type", "text/plain")
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = io.WriteString(w, "dial failed")
+			return
+		}
+		c, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{portforward.TunnelProtocol}})
+		if err != nil {
+			return
+		}
+		defer c.CloseNow()
+		switch act {
+		case "ended":
+			_ = c.Close(portforward.TunnelEnded, "stopped")
+		case "normal":
+			_ = c.Close(websocket.StatusNormalClosure, "bye")
+		case "hold":
+			// Wait until client closes or request context ends.
+			_, _, _ = c.Read(r.Context())
+		case "flood":
+			_ = c.Write(r.Context(), websocket.MessageBinary, []byte("hello"))
+			_, _, _ = c.Read(r.Context())
+		}
+	}))
+	defer srv.Close()
+	link := srv.URL + "/_pf/" + token + "/"
+
+	// Probe returns 500 -> runPortForward fails with code 1.
+	mode.Lock()
+	wsAction = "probe500"
+	mode.Unlock()
+	var out, errs syncBuffer
+	if code := runPortForward(context.Background(), nil, strings.NewReader(link), &out, &errs, noEnv); code != 1 || !strings.Contains(errs.String(), "server broke") {
+		t.Fatalf("probe 500: code=%d stderr=%q", code, errs.String())
+	}
+
+	// Probe unreachable -> "cannot reach the server".
+	closedSrv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	closedLink := closedSrv.URL + "/_pf/" + token + "/"
+	closedSrv.Close()
+	if code := runPortForward(context.Background(), nil, strings.NewReader(closedLink), &out, &errs, noEnv); code != 1 || !strings.Contains(errs.String(), "cannot reach the server") {
+		t.Fatalf("probe unreachable: code=%d stderr=%q", code, errs.String())
+	}
+
+	// Listen port already busy -> fails with code 1.
+	mode.Lock()
+	wsAction = "hold"
+	mode.Unlock()
+	busy, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+	busyPort := strings.Split(busy.Addr().String(), ":")[1]
+	if code := runPortForward(context.Background(), []string{"--local-port", busyPort}, strings.NewReader(link), &out, &errs, noEnv); code != 1 {
+		t.Fatalf("busy port: code=%d", code)
+	}
+
+	// Clean ctx cancellation returns 0; also exercise normal close, 502 error logging, and client close (toPod).
+	ctx, cancel := context.WithCancel(context.Background())
+	out = syncBuffer{}
+	errs = syncBuffer{}
+	done := make(chan int, 1)
+	go func() {
+		done <- runPortForward(ctx, nil, strings.NewReader(link), &out, &errs, noEnv)
+	}()
+	var addr string
+	for addr == "" {
+		if m := regexp.MustCompile(`Forwarding from (\S+) `).FindStringSubmatch(out.String()); m != nil {
+			addr = m[1]
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	// 1) Client closes immediately (toPod path).
+	c1, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = c1.Close()
+
+	// 2) Server sends normal closure (fromPod non-TunnelEnded path).
+	mode.Lock()
+	wsAction = "normal"
+	mode.Unlock()
+	c2, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = c2.Read(make([]byte, 1))
+	_ = c2.Close()
+
+	// 3) Server answers 502 on WS upgrade -> logs "connection failed".
+	mode.Lock()
+	wsAction = "http502"
+	mode.Unlock()
+	c3, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = c3.Read(make([]byte, 1))
+	_ = c3.Close()
+
+	// 4) Cancel ctx while a connection is held open -> clean exit 0.
+	mode.Lock()
+	wsAction = "hold"
+	mode.Unlock()
+	c4, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c4.Close()
+	cancel()
+	if code := <-done; code != 0 {
+		t.Fatalf("cancel exit=%d stderr=%q", code, errs.String())
+	}
+	if !strings.Contains(errs.String(), "connection failed") {
+		t.Fatalf("expected connection failed log, got %q", errs.String())
+	}
+
+	// Deterministic TunnelEnded close frame ends runPortForward with code 1.
+	mode.Lock()
+	wsAction = "ended"
+	mode.Unlock()
+	ctx2, cancel2 := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel2()
+	out = syncBuffer{}
+	errs = syncBuffer{}
+	go func() {
+		done <- runPortForward(ctx2, nil, strings.NewReader(link), &out, &errs, noEnv)
+	}()
+	addr = ""
+	for addr == "" {
+		if m := regexp.MustCompile(`Forwarding from (\S+) `).FindStringSubmatch(out.String()); m != nil {
+			addr = m[1]
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	c5, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c5.Close()
+	if code := <-done; code != 1 || !strings.Contains(errs.String(), "has ended") {
+		t.Fatalf("TunnelEnded: code=%d stderr=%q", code, errs.String())
+	}
+
+	// serve returns Accept error when listener is closed without ctx cancel.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = ln.Close()
+	fl, _ := parseForwardLink(link, false)
+	tun := &tunnel{link: fl, hc: srv.Client()}
+	if err := tun.serve(context.Background(), ln, &errs); err == nil {
+		t.Fatal("expected Accept error from closed listener")
+	}
+
+	// connect returns raw dial error when server is unreachable.
+	closedFL, _ := parseForwardLink(closedLink, false)
+	badTun := &tunnel{link: closedFL, hc: &http.Client{}}
+	p1, p2 := net.Pipe()
+	_ = p2.Close()
+	defer p1.Close()
+	if err := badTun.connect(context.Background(), p1); err == nil {
+		t.Fatal("expected dial error")
 	}
 }

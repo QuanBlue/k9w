@@ -277,5 +277,37 @@ describe("router leave guard", () => {
     expect(r.route().name).toBe("users");
     expect(url()).toBe("/ns/_/admin/users");
   });
+
+  it("settingsErrorText formats all remaining error codes and fallbacks", async () => {
+    const { settingsErrorText } = await import("./adminSettings");
+    const { ApiError } = await import("./api");
+    expect(settingsErrorText(new ApiError(403, "stepup_required", "x"))).toContain("two-factor");
+    expect(settingsErrorText(new ApiError(403, "admin_required", "x"))).toContain("k9w:super-admin");
+    expect(settingsErrorText(new ApiError(400, "unknown_setting", "foo"))).toContain("foo");
+    expect(settingsErrorText(new ApiError(400, "nothing_pending", "x"))).toContain("nothing to confirm");
+    expect(settingsErrorText(new ApiError(400, "confirm_expired", "x"))).toContain("passed");
+    expect(settingsErrorText(new ApiError(400, "endpoint_refused", "bad"))).toContain("bad");
+    expect(settingsErrorText(new ApiError(400, "backup_credentials", "missing"))).toContain("missing");
+    expect(settingsErrorText(new ApiError(403, "cluster_admin_required", "need ca"))).toBe("need ca");
+    expect(settingsErrorText(new ApiError(500, "other", "boom"))).toBe("500 boom");
+    expect(settingsErrorText(new ApiError(0, "network", "offline"))).toBe("offline");
+    expect(settingsErrorText(new ApiError(409, "settings_managed", "backup.objectStorage is managed"))).toContain("backup.objectStorage");
+    expect(settingsErrorText("plain string")).toBe("plain string");
+    expect(settingsErrorText(new Error("err msg"))).toBe("err msg");
+
+    const { humanDuration, durationProblem, durationProblems, cidrProblem } = await import("./adminSettings");
+    expect(humanDuration(1.5)).toBe("1.5 s");
+    expect(durationProblem("session-absolute-timeout", 30)).toContain("at least 1 min");
+    expect(
+      durationProblems(
+        [{ key: "session-idle-timeout", section: "sessions", label: "Idle", kind: "duration", value: "30m", default: "30m", source: "file", description: "", help: "", restart: false } as any],
+        { "session-idle-timeout": "2m" },
+      ),
+    ).toEqual({});
+    expect(cidrProblem("::ffff:192.0.2.128/128")).toBe("");
+    expect(cidrProblem("::ffff:999.0.2.128")).toContain("not an IP");
+    expect(cidrProblem("1:2:3:4:5:6:7:8")).toBe("");
+    expect(cidrProblem("gggg::1")).toContain("not an IP");
+  });
 });
 

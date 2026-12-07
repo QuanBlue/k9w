@@ -59,5 +59,13 @@ export default defineConfig({
     include: ["src/**/*.test.ts"],
     environment: "node",
     server: { deps: { inline: [/solid-js/] } },
+    // `npm run coverage`: every source file counts, tested or not.
+    coverage: {
+      provider: "v8",
+      include: ["src/**/*.{ts,tsx}"],
+      exclude: ["src/**/*.test.ts", "src/test/**", "src/**/*.d.ts"],
+      reporter: ["text-summary", "json-summary", "html"],
+      reportsDirectory: "coverage",
+    },
   },
 });

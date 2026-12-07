@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createPortForward, listPortForwards, stopPortForward, type PortForward } from "./api";
 import { isClusterScoped } from "./cluster";
-import { forgetLinks, FORWARD_COLS, forwardRows, humanBytes, linkOf, parsePort, podPorts, rememberLink, safeLink, servicePorts } from "./portforward";
+import { forgetLinks, FORWARD_COLS, forwardRows, humanBytes, isServiceRes, linkOf, localPortFor, parsePort, podPorts, rememberLink, safeLink, servicePorts, tunnelCommand } from "./portforward";
 import { TableData } from "./table/data";
 
 const pod = {
@@ -150,5 +150,16 @@ describe("the API calls", () => {
     ]);
     expect(JSON.parse(calls[0]![1].body as string)).toEqual({ namespace: "team-a", service: "web", port: 80 });
     expect((calls[1]![1].headers as Record<string, string>)["X-K9w-Background"]).toBe("1");
+  });
+
+  it("identifies services, handles unnamed pod ports, tcp forwards, and tunnel commands", () => {
+    expect(isServiceRes({ group: "", resource: "services" })).toBe(true);
+    expect(isServiceRes({ group: "apps", resource: "services" })).toBe(false);
+    expect(podPorts({ spec: { containers: [{ name: "app", ports: [{ containerPort: 8080 }] }] } })).toEqual([{ port: 8080, label: "app: 8080" }]);
+    const rows = forwardRows([{ id: "f1", namespace: "ns", pod: "p1", port: 80, tcp: true, cluster: "default", createdAt: "bad", lastActiveAt: "bad", expiresAt: "bad", bytesIn: 0, bytesOut: 0 }], 0);
+    expect(rows[0]!.cells[3]).toBe("tcp");
+    expect(localPortFor(80)).toBe(8080);
+    expect(localPortFor(5432)).toBe(5432);
+    expect(tunnelCommand(80)).toBe("k9w port-forward --local-port 8080");
   });
 });

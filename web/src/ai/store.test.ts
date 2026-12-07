@@ -4,7 +4,7 @@ import type { StreamFrame } from "../ws/protocol";
 import type { StreamHandlers, WsClient } from "../ws/client";
 import { PROPOSAL_HEADER } from "./propose";
 import { pendingProposal } from "./state";
-import { aiStore, disposeAiStore } from "./store";
+import { aiStore, disposeAiStore, refreshAiInfo } from "./store";
 import type { AiEvent, Card } from "./wire";
 
 const card: Card = {
@@ -282,5 +282,372 @@ describe("the conversation a reload takes back", () => {
       expect(st.state().items.some((i) => "text" in i && i.text === "the old question")).toBe(false);
       disposeAiStore();
     }
+  });
+});
+
+
+describe("aiStore full lifecycle and edge cases", () => {
+  afterEach(() => {
+    disposeAiStore();
+    setCsrfToken("");
+    vi.unstubAllGlobals();
+  });
+
+  function memStorage(): Storage {
+    const m = new Map<string, string>();
+    return {
+      get length() {
+        return m.size;
+      },
+      clear: () => m.clear(),
+      getItem: (k) => m.get(k) ?? null,
+      key: (i) => [...m.keys()][i] ?? null,
+      removeItem: (k) => void m.delete(k),
+      setItem: (k, v) => void m.set(k, String(v)),
+    };
+  }
+
+  it("handles storage getters and writes throwing without crashing", async () => {
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      get() {
+        throw new Error("blocked");
+      },
+    });
+    Object.defineProperty(globalThis, "sessionStorage", {
+      configurable: true,
+      get() {
+        throw new Error("blocked");
+      },
+    });
+    const f = fakeWs();
+    const st = aiStore(f.ws);
+    st.setModel("p/m");
+    st.ask("hi");
+    f.emit({ ev: "conv", conv: "c1" });
+    expect(st.state().conv).toBe("c1");
+    delete (globalThis as any).localStorage;
+    delete (globalThis as any).sessionStorage;
+
+    const throwing: Storage = {
+      length: 0,
+      clear: () => {},
+      getItem: () => null,
+      key: () => null,
+      setItem: () => {
+        throw new Error("quota");
+      },
+      removeItem: () => {
+        throw new Error("quota");
+      },
+    };
+    vi.stubGlobal("localStorage", throwing);
+    vi.stubGlobal("sessionStorage", throwing);
+    st.setModel("p/m2");
+    st.newConversation();
+    expect(st.state().model).toBe("p/m2");
+  });
+
+  it("loads info, handles feature_disabled, errors with retry, refresh, and refreshAiInfo", async () => {
+    await expect(refreshAiInfo()).resolves.toBeUndefined();
+
+    const local = memStorage();
+    const session = memStorage();
+    session.setItem("k9w.ai.conv", "bad-conv");
+    vi.stubGlobal("localStorage", local);
+    vi.stubGlobal("sessionStorage", session);
+
+    let step = 0;
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url.includes("/api/ai/config")) {
+        step++;
+        if (step === 1) return err(500, "internal", "boom");
+        if (step === 2) return new Response(JSON.stringify({ models: [{ ref: "p/m1", label: "M1" }, { ref: "p/m2", label: "M2" }] }), { status: 200 });
+        if (step === 3) return new Response(JSON.stringify({ models: [{ ref: "p/m1", label: "M1", unavailable: true }, { ref: "p/m2", label: "M2" }] }), { status: 200 });
+        if (step === 4) return err(500, "internal", "refresh-err");
+        return err(403, "feature_disabled", "off");
+      }
+      return err(404, "not_found", "gone");
+    });
+
+    const f = fakeWs();
+    const st = aiStore(f.ws);
+    await st.load();
+    expect(st.loadError()).toContain("boom");
+
+    await st.load();
+    expect(st.loadError()).toBe("");
+    expect(st.model()?.ref).toBe("p/m1");
+    expect(session.getItem("k9w.ai.conv")).toBeNull();
+
+    await st.load();
+    await vi.waitFor(() => expect(st.state().model).toBe("p/m2"));
+
+    await refreshAiInfo();
+    expect(st.state().model).toBe("p/m2");
+
+    await st.refresh();
+    expect(st.state().model).toBe("p/m2");
+
+    const f2 = fakeWs();
+    const st2 = aiStore(f2.ws);
+    expect(st2).not.toBe(st);
+    expect(aiStore(f2.ws)).toBe(st2);
+    await st2.load();
+    expect(st2.info()).toBeNull();
+  });
+
+  it("handles disconnect resync, conflict reload, GONE, and post-dispose frames", async () => {
+    const session = memStorage();
+    vi.stubGlobal("sessionStorage", session);
+    const f = fakeWs();
+    const st = aiStore(f.ws);
+
+    st.ask("q0");
+    f.opened.at(-1)!.h.onFrame({ id: "1", t: "err", code: "bad", message: "bad msg" } as unknown as StreamFrame);
+    expect(st.state().items.at(-1)).toMatchObject({ kind: "summary" });
+
+    st.ask("q0b");
+    f.opened.at(-1)!.h.onFrame({ id: "1", t: "err", code: "E42" } as unknown as StreamFrame);
+    expect(st.state().items.some((i) => i.kind === "note" && i.text === "error E42")).toBe(true);
+
+    st.ask("q0c");
+    f.opened.at(-1)!.h.onFrame({ id: "1", t: "ping" } as unknown as StreamFrame);
+    expect(st.state().running).toBe(true);
+
+    f.opened.at(-1)!.h.onFrame({ id: "1", t: "err", code: "x", reason: "disconnected" } as unknown as StreamFrame);
+    expect(st.state().running).toBe(false);
+
+    st.ask("q0d");
+    f.emit({ ev: "done", end: "error", code: "conflict", note: "c" });
+
+    st.ask("q1");
+    f.emit({ ev: "conv", conv: "c1" });
+    expect(session.getItem("k9w.ai.conv")).toBe("c1");
+    const snap = { id: "c1", rev: "2.bb", model: "p/m", items: [{ kind: "user", text: "resynced" }], waiting: "", running: false, usage: { in: 1, out: 1 } };
+    fakeFetch([new Response(JSON.stringify(snap), { status: 200 })]);
+    f.opened.at(-1)!.h.onFrame({ id: "1", t: "err", code: "x", reason: "disconnected" } as unknown as StreamFrame);
+    await vi.waitFor(() => expect(st.state().rev).toBe("2.bb"));
+
+    st.ask("q2");
+    fakeFetch([err(404, "not_found")]);
+    f.opened.at(-1)!.h.onFrame({ id: "1", t: "err", code: "x", reason: "disconnected" } as unknown as StreamFrame);
+    await vi.waitFor(() => expect(st.state().conv).toBe(""));
+    expect(session.getItem("k9w.ai.conv")).toBeNull();
+
+    st.ask("q3");
+    f.emit({ ev: "conv", conv: "c3" });
+    fakeFetch([err(500, "internal")]);
+    f.opened.at(-1)!.h.onFrame({ id: "1", t: "err", code: "x", reason: "disconnected" } as unknown as StreamFrame);
+    await vi.waitFor(() => expect(st.state().running).toBe(false));
+    expect(st.state().conv).toBe("c3");
+
+    st.ask("q4");
+    fakeFetch([err(404, "not_found")]);
+    f.emit({ ev: "done", end: "error", code: "conflict", note: "conflict" });
+    await vi.waitFor(() => expect(st.state().conv).toBe(""));
+
+    st.ask("q5");
+    f.emit({ ev: "conv", conv: "c5" });
+    fakeFetch([err(500, "internal")]);
+    f.emit({ ev: "done", end: "error", code: "conflict", note: "conflict" });
+    await Promise.resolve();
+    expect(st.state().conv).toBe("c5");
+
+    st.ask("q6");
+    f.emit({ ev: "done", end: "error", code: "not_found", note: "gone" });
+    expect(session.getItem("k9w.ai.conv")).toBeNull();
+
+    const lastHandler = f.opened.at(-1)!.h;
+    st.dispose();
+    lastHandler.onFrame({ id: "1", t: "ai", ev: "text", text: "ignored" } as StreamFrame);
+  });
+
+  it("covers ask guards/options, answer, reject, stop guard, confirm guard, and open()", async () => {
+    const session = memStorage();
+    vi.stubGlobal("sessionStorage", session);
+    const f = fakeWs();
+    const st = aiStore(f.ws);
+
+    st.ask("   ");
+    st.answer("x");
+    st.reject("no");
+    await st.confirm();
+    st.stop();
+    expect(f.opened).toHaveLength(0);
+
+    st.scope({ ns: "prod", goal: "fix pods" });
+    st.ask("check it", { kind: "pod", name: "web-1" } as any, [{ kind: "Pod", name: "web-1", namespace: "prod" } as any]);
+    expect(f.opened[0]!.open.ai).toMatchObject({ kind: "ask", ns: "prod", goal: "fix pods", mentions: [{ kind: "Pod", name: "web-1", namespace: "prod" }] });
+    st.ask("second");
+    expect(f.opened).toHaveLength(1);
+
+    f.emit({ ev: "conv", conv: "c1" });
+    f.emit({ ev: "question", question: { id: "q1", text: "Which?", options: ["optA", "optB"] } });
+    f.emit({ ev: "done", end: "question" });
+    st.answer("", 0);
+    expect(f.opened.at(-1)!.open.ai).toMatchObject({ kind: "answer", question: "q1", choice: 0, text: "" });
+    expect(st.state().items.some((i) => i.kind === "answer" && i.text === "optA")).toBe(true);
+
+    f.emit({ ev: "question", question: { id: "q2", text: "Which?", options: ["optA"] } });
+    f.emit({ ev: "done", end: "question" });
+    st.answer("", 5);
+    expect(st.state().items.some((i) => i.kind === "answer" && i.text === "6")).toBe(true);
+
+    f.emit({ ev: "question", question: { id: "q3", text: "Free?", options: [] } });
+    f.emit({ ev: "done", end: "question" });
+    st.answer("custom text");
+    expect(f.opened.at(-1)!.open.ai).toMatchObject({ kind: "answer", question: "q3", text: "custom text" });
+
+    f.emit({ ev: "proposal", proposal: card });
+    f.emit({ ev: "done", end: "proposal" });
+    st.reject("  not now  ");
+    expect(st.details()["prop-1"]).toBe("not now");
+    expect(f.opened.at(-1)!.open.ai).toMatchObject({ kind: "result", proposal: "prop-1", outcome: "rejected", detail: "not now" });
+
+    f.emit({ ev: "proposal", proposal: { ...card, id: "prop-2" } });
+    f.emit({ ev: "done", end: "proposal" });
+    st.reject();
+    expect(st.details()["prop-2"]).toBeUndefined();
+    expect(f.opened.at(-1)!.open.ai).toMatchObject({ kind: "result", proposal: "prop-2", outcome: "rejected", detail: "" });
+
+    fakeFetch([
+      new Response(JSON.stringify({ models: [{ ref: "p/m1", label: "M1" }] }), { status: 200 }),
+      new Response(JSON.stringify({ id: "c-open", rev: "1.a", model: "p/m1", items: [], waiting: "", running: false, usage: { in: 0, out: 0 } }), { status: 200 }),
+      new Response(JSON.stringify({ id: "c-open2", rev: "1.b", model: "unknown/m", items: [], waiting: "", running: false, usage: { in: 0, out: 0 } }), { status: 200 }),
+    ]);
+    await st.load();
+    await st.open("c-open");
+    expect(st.state().conv).toBe("c-open");
+    expect(st.state().model).toBe("p/m1");
+    expect(session.getItem("k9w.ai.conv")).toBe("c-open");
+
+    await st.open("c-open2");
+    expect(st.state().conv).toBe("c-open2");
+    expect(st.state().model).toBe("p/m1");
+  });
+
+  it("handles disposal mid-flight in load, open, and confirm", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    vi.stubGlobal("fetch", async () => {
+      await held;
+      return new Response(JSON.stringify({ models: [{ ref: "p/m", label: "M" }] }), { status: 200 });
+    });
+    const st1 = aiStore(fakeWs().ws);
+    const p1 = st1.load();
+    st1.dispose();
+    release();
+    await p1;
+    expect(st1.info()).toBeUndefined();
+
+    let release2!: () => void;
+    const held2 = new Promise<void>((r) => (release2 = r));
+    vi.stubGlobal("fetch", async () => {
+      await held2;
+      return new Response(JSON.stringify({ id: "c9", rev: "1", model: "p/m", items: [], waiting: "", running: false, usage: { in: 0, out: 0 } }), { status: 200 });
+    });
+    const st2 = aiStore(fakeWs().ws);
+    const p2 = st2.open("c9");
+    st2.dispose();
+    release2();
+    await p2;
+    expect(st2.state().conv).toBe("");
+
+    setCsrfToken("csrf-1");
+    let release3!: () => void;
+    const held3 = new Promise<void>((r) => (release3 = r));
+    const { st: st3 } = withCard();
+    vi.stubGlobal("fetch", async () => {
+      await held3;
+      return new Response("{}", { status: 200 });
+    });
+    const p3 = st3.confirm();
+    st3.dispose();
+    release3();
+    await p3;
+    expect(st3.executing()).toBe(true);
+  });
+});
+
+describe("aiStore remaining branch coverage", () => {
+  afterEach(() => {
+    disposeAiStore();
+    vi.unstubAllGlobals();
+  });
+
+  it("keeps existing valid model on load/refresh, restores unknown snap model, handles !alive on load error, and open() before load()", async () => {
+    const m = new Map<string, string>([["k9w.ai.conv", "c-old"]]);
+    vi.stubGlobal("sessionStorage", {
+      length: 1,
+      clear: () => m.clear(),
+      getItem: (k: string) => m.get(k) ?? null,
+      key: () => null,
+      removeItem: (k: string) => void m.delete(k),
+      setItem: (k: string, v: string) => void m.set(k, v),
+    });
+
+    const f = fakeWs();
+    const st = aiStore(f.ws);
+    st.setModel("p/m1");
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url.includes("/api/ai/config")) return new Response(JSON.stringify({ models: [{ ref: "p/m1", label: "M1" }] }), { status: 200 });
+      return new Response(JSON.stringify({ id: "c-old", rev: "1", model: "gone/m", items: [], waiting: "", running: false, usage: { in: 0, out: 0 } }), { status: 200 });
+    });
+    await st.load();
+    expect(st.state().model).toBe("p/m1");
+    expect(st.state().conv).toBe("c-old");
+
+    // refresh when current model is still usable -> does not dispatch model change
+    await st.refresh();
+    expect(st.state().model).toBe("p/m1");
+
+    // open() when info() is undefined (before load)
+    const f2 = fakeWs();
+    const st2 = aiStore(f2.ws);
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ id: "c-early", rev: "1", model: "p/m1", items: [], waiting: "", running: false, usage: { in: 0, out: 0 } }), { status: 200 }));
+    await st2.open("c-early");
+    expect(st2.state().conv).toBe("c-early");
+
+    // !alive when doLoad throws
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    vi.stubGlobal("fetch", async () => {
+      await held;
+      return err(500, "boom", "fail");
+    });
+    const st3 = aiStore(fakeWs().ws);
+    const p = st3.load();
+    st3.dispose();
+    release();
+    await p;
+    expect(st3.loadError()).toBe("");
+
+    // !alive when resync() and reload() resolve
+    let relGet!: () => void;
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url.includes("/api/ai/config")) return new Response(JSON.stringify({ models: [{ ref: "p/m", label: "M", provider: "p", redact: false }], readOnly: false, toolCallsPerTurn: 10, userKeys: false }), { status: 200 });
+      await new Promise<void>((r) => (relGet = r));
+      return { ok: true, status: 200, text: async () => JSON.stringify({ id: "c1", running: false, items: [] }) } as any;
+    });
+    const fw = fakeWs();
+    const st4 = aiStore(fw.ws);
+    await st4.load();
+    st4.ask("hi");
+    fw.emit({ ev: "conv", conv: "c1" });
+    fw.opened.at(-1)!.h.onFrame({ id: "1", t: "err", code: "x", message: "cut", reason: "disconnected" } as unknown as StreamFrame);
+    st4.dispose();
+    relGet();
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+
+    const fw2 = fakeWs();
+    const st5 = aiStore(fw2.ws);
+    await st5.load();
+    st5.ask("hi");
+    fw2.emit({ ev: "conv", conv: "c1" });
+    fw2.emit({ ev: "done", end: "error", code: "conflict" });
+    st5.dispose();
+    relGet();
+    for (let i = 0; i < 6; i++) await Promise.resolve();
   });
 });

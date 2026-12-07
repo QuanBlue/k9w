@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Row, TableFrame } from "../ws/protocol";
 import { TableData } from "./data";
-import { naturalCompare, parseAge, sortValue, toggleSort } from "./sort";
+import { naturalCompare, parseAge, parseSort, sortParam, sortValue, toggleSort } from "./sort";
 import { rowState, stateCols } from "./status";
 
 const cols: TableFrame = {
@@ -51,6 +51,11 @@ describe("parseAge / sortValue", () => {
     expect(sortValue("RESTARTS", "3 (5m ago)")).toBe(3);
     expect(sortValue("READY", "1/2")).toBe(0.5);
     expect(sortValue("NAME", "Web")).toBe("web");
+  });
+  it("restarts with no number sort first, ready with no ratio as text, 0/0 as zero", () => {
+    expect(sortValue("COUNT", "-")).toBe(-1);
+    expect(sortValue("READY", "0/0")).toBe(0);
+    expect(sortValue("READY", "n/a")).toBe("n/a");
   });
   it("toggleSort reverses on the same column", () => {
     expect(toggleSort({ col: "", desc: false }, "AGE")).toEqual({ col: "AGE", desc: false });
@@ -127,6 +132,9 @@ describe("TableData sorting", () => {
     expect(naturalCompare("a2", "a10")).toBe(-1);
     expect(naturalCompare("a10", "a2")).toBe(1);
     expect(naturalCompare("a01", "a1")).not.toBe(0);
+    // same value, different zero padding: the plain string order decides, both ways
+    expect(naturalCompare("a01", "a1")).toBe(-1);
+    expect(naturalCompare("a1", "a01")).toBe(1);
     expect(naturalCompare("web-7f6b-x", "web-7f6b-x")).toBe(0);
     expect(naturalCompare("x99999999999999999999", "x100000000000000000000")).toBe(-1);
     expect(naturalCompare("abc", "abcd")).toBe(-1);
@@ -186,5 +194,22 @@ describe("CPU and MEM order", () => {
     expect(d.order).toEqual(["b", "c", "a"]);
     d.apply({ id: "1", t: "diff", upd: [{ uid: "a", ns: "d", name: "a", cells: ["a", 1] }, { uid: "c", ns: "d", name: "c", cells: ["c", "n/a"] }] });
     expect(d.order).toEqual(["a", "b", "c"]);
+
+    // hasUsage returns false when no row has a numeric value
+    const d2 = new TableData();
+    d2.apply({ id: "1", t: "cols", cols: [{ name: "Name", priority: 0 }, { name: "CPU", priority: 0 }] });
+    d2.apply({ id: "1", t: "rows", rows: [{ uid: "a", ns: "d", name: "a", cells: ["a", "n/a"] }] });
+    expect(d2.hasUsage("CPU")).toBe(false);
+    expect(d2.hasUsage("MEM")).toBe(false);
+  });
+
+  it("formats and parses sort params", () => {
+    expect(sortParam({ col: "", desc: false })).toBe("");
+    expect(sortParam({ col: "AGE", desc: false })).toBe("AGE");
+    expect(sortParam({ col: "AGE", desc: true })).toBe("-AGE");
+    expect(parseSort("")).toEqual({ col: "", desc: false });
+    expect(parseSort("AGE")).toEqual({ col: "AGE", desc: false });
+    expect(parseSort("-AGE")).toEqual({ col: "AGE", desc: true });
+    expect(parseSort("-")).toEqual({ col: "", desc: false });
   });
 });

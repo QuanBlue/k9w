@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest";
-import { isEmpty, normalizeStats, statsPath, storeNote } from "./api";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { getStats, isEmpty, normalizeStats, statsPath, storeNote } from "./api";
+
+afterEach(() => vi.unstubAllGlobals());
 
 describe("normalizeStats", () => {
   it("fills everything from nothing", () => {
@@ -60,5 +62,20 @@ describe("normalizeStats", () => {
   });
   it("builds the path", () => {
     expect(statsPath("24h")).toBe("/api/admin/stats?range=24h");
+  });
+  it("fetches and normalizes stats with optional background header", async () => {
+    const calls: { url: string; bg?: string }[] = [];
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      calls.push({ url, bg: (init?.headers as Record<string, string> | undefined)?.["X-K9w-Background"] });
+      return new Response(JSON.stringify({ range: "24h", step: "hour", totals: { turns: 2 } }));
+    });
+    const a = await getStats("24h");
+    const b = await getStats("7d", { background: true });
+    expect(a.totals.turns).toBe(2);
+    expect(b.range).toBe("24h");
+    expect(calls).toEqual([
+      { url: "/api/admin/stats?range=24h", bg: undefined },
+      { url: "/api/admin/stats?range=7d", bg: "1" },
+    ]);
   });
 });

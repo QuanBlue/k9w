@@ -93,6 +93,9 @@ var (
 	ErrWeakPass   = fmt.Errorf("backup: the passphrase must have at least %d characters", MinPassphrase)
 )
 
+// randRead is crypto/rand.Read; a var so a test can make it fail.
+var randRead = rand.Read
+
 // header is the plain part after the fixed prefix.
 type header struct {
 	Cipher     string   `json:"cipher"`
@@ -194,10 +197,10 @@ func kek(pass []byte, s stanza) []byte {
 
 func (p *Passphrase) wrap(fileKey []byte) (stanza, error) {
 	s := stanza{Type: "passphrase", KDF: "argon2id", Salt: make([]byte, 16), Time: p.time, MemoryKiB: p.memKiB, Threads: argonThreads, Nonce: make([]byte, chacha20poly1305.NonceSizeX)}
-	if _, err := rand.Read(s.Salt); err != nil {
+	if _, err := randRead(s.Salt); err != nil {
 		return s, err
 	}
-	if _, err := rand.Read(s.Nonce); err != nil {
+	if _, err := randRead(s.Nonce); err != nil {
 		return s, err
 	}
 	aead, err := chacha20poly1305.NewX(kek(p.pass, s))
@@ -325,11 +328,11 @@ func encrypt(w io.Writer, chunk int, recipients ...Recipient) (io.WriteCloser, e
 		return nil, err
 	}
 	fileKey := make([]byte, fileKeySize)
-	if _, err := rand.Read(fileKey); err != nil {
+	if _, err := randRead(fileKey); err != nil {
 		return nil, err
 	}
 	h := header{Cipher: cipherName, ChunkSize: chunk, Nonce: make([]byte, noncePrefix)}
-	if _, err := rand.Read(h.Nonce); err != nil {
+	if _, err := randRead(h.Nonce); err != nil {
 		return nil, err
 	}
 	for _, r := range recipients {

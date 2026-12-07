@@ -1,0 +1,1151 @@
+// Mounts AdminAI (src/test/renderer.ts) and exercises providers, models, keys, add-row checks,
+// groups, guardrails, Prometheus metrics, limits, usage, keyboard actions, and dialogs.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createRoot } from "solid-js";
+import { ApiError } from "../../api";
+import type { Binding } from "../../keys";
+import { createComponent, createNode, render, textOf, type Node } from "../../test/renderer";
+import { EnvCtx, type Env } from "../../views/env";
+import * as adminApi from "../adminApi";
+import AdminAI from "./AdminAI";
+import { emptyProm, type AdminAIView } from "./form";
+import type { AiKeep } from "./keep";
+import { createAiAdminStore, type AiAdminApi } from "./store";
+
+const find = (n: Node, pred: (n: Node) => boolean): Node | undefined => (pred(n) ? n : n.kids.map((k) => find(k, pred)).find(Boolean));
+const all = (n: Node, pred: (n: Node) => boolean): Node[] => [...(pred(n) ? [n] : []), ...n.kids.flatMap((k) => all(k, pred))];
+const classesOf = (n: Node): string[] => [
+  ...String(n.props.class ?? "").split(/\s+/).filter(Boolean),
+  ...Object.entries(n.props.classList ?? {}).filter(([, v]) => Boolean(v)).map(([k]) => k),
+];
+const hasClass = (n: Node, cls: string) => classesOf(n).includes(cls);
+
+const flush = async () => {
+  for (let i = 0; i < 12; i++) await Promise.resolve();
+};
+
+function selectOption(sel: Node, root: Node, index: number) {
+  const mk = (key: string) => ({ key, preventDefault: vi.fn(), stopPropagation: vi.fn() });
+  sel.props["on:keydown"](mk("Enter"));
+  sel.props["on:keydown"](mk("Home"));
+  for (let i = 0; i < index; i++) sel.props["on:keydown"](mk("ArrowDown"));
+  sel.props["on:keydown"](mk("Enter"));
+  void root;
+}
+
+const sampleView = (over: Partial<AdminAIView> = {}): AdminAIView => ({
+  enabled: true,
+  writable: true,
+  source: "web",
+  file: "/etc/k9w/ai.yaml",
+  config: {
+    providers: [
+      {
+        id: "claude",
+        label: "Claude",
+        type: "anthropic",
+        baseURL: "",
+        allowInsecure: false,
+        redact: true,
+        allowUserKeys: true,
+        models: [{ id: "claude-sonnet", label: "Sonnet", effort: "medium", maxTokens: 4096 }],
+      },
+    ],
+    allowedGroups: ["devs"],
+    limits: { requestsPerMinute: 10, tokensPerDay: 100000, toolCallsPerTurn: 12 },
+    ownKeyLimits: { requestsPerMinute: 20, tokensPerDay: 0 },
+    groupLimits: { devs: { requestsPerMinute: 15, tokensPerDay: 50000 } },
+    userLimits: { alice: { requestsPerMinute: 5, tokensPerDay: 10000 } },
+    guard: "standard",
+  },
+  keys: { claude: "web" },
+  userKeys: { claude: 2 },
+  metricsSecret: "web",
+  groups: ["devs", "ops"],
+  usage: [{ user: "alice", requestsLastMinute: 2, tokensToday: 1500, ownKeyTokensToday: 300 }],
+  usageSince: "2026-01-01T00:00:00Z",
+  usageStore: "memory" as const,
+  ...over,
+} as AdminAIView);
+
+function makeApi(view: AdminAIView = sampleView(), over: Partial<AiAdminApi> = {}): AiAdminApi {
+  return {
+    get: vi.fn(async () => view),
+    put: vi.fn(async () => view),
+    reset: vi.fn(async () => ({ ...view, source: "file" as const })),
+    setKey: vi.fn(async () => ({})),
+    deleteKey: vi.fn(async () => ({})),
+    check: vi.fn(async () => ({ ok: true as const, ms: 42 })),
+    models: vi.fn(async () => [
+      { id: "claude-sonnet", label: "Sonnet" },
+      { id: "claude-opus", label: "Opus" },
+    ]),
+    checkDraft: vi.fn(async () => ({ ok: true as const, latencyMs: 33 })),
+    setMetricsSecret: vi.fn(async () => ({})),
+    deleteMetricsSecret: vi.fn(async () => ({})),
+    checkMetrics: vi.fn(async () => ({ ok: true as const, ms: 18, version: "2.50.0" })),
+    ...over,
+  };
+}
+
+let activeEl: any = null;
+const bodyNode = createNode("body");
+const winListeners = new Map<string, Set<(e: any) => void>>();
+
+function decorateNode(n: Node): any {
+  const a = n as any;
+  if (!a.__patched) {
+    a.__patched = true;
+    a.focus = vi.fn(() => {
+      activeEl = a;
+    });
+    a.select = vi.fn();
+    a.scrollIntoView = vi.fn();
+    a.getBoundingClientRect = () => ({ left: 0, top: 100, bottom: 130, width: 200 });
+    if (a.value === undefined) a.value = String(n.props.value ?? "");
+    Object.defineProperty(a, "id", { get: () => n.props.id ?? "", configurable: true });
+    Object.defineProperty(a, "type", { get: () => n.props.type ?? "", configurable: true });
+    Object.defineProperty(a, "parentElement", { get: () => (n.parent ? decorateNode(n.parent) : null), configurable: true });
+    a.classList = { contains: (c: string) => hasClass(n, c) };
+    a.dataset = new Proxy({}, { get: (_, k) => (typeof k === "string" ? n.props[`data-${k}`] : undefined) });
+    a.querySelector = (sel: string) => {
+      const match = (x: Node) => {
+        if (sel.startsWith(".")) return hasClass(x, sel.slice(1));
+        if (sel === "input") return x.tag === "input";
+        return false;
+      };
+      const found = find(n, (x) => x !== n && match(x));
+      return found ? decorateNode(found) : null;
+    };
+    a.closest = (sel: string) => {
+      let cur: Node | undefined = n;
+      while (cur) {
+        if (sel.startsWith(".") ? hasClass(cur, sel.slice(1)) : cur.tag === sel) return decorateNode(cur);
+        cur = cur.parent;
+      }
+      return null;
+    };
+  }
+  return a;
+}
+
+class FakeHTMLInputElement {
+  static [Symbol.hasInstance](x: any) {
+    return x?.tag === "input";
+  }
+}
+
+beforeEach(() => {
+  activeEl = bodyNode;
+  winListeners.clear();
+  vi.spyOn(adminApi, "getStoredConversations").mockResolvedValue({ store: "memory", users: [] });
+  vi.stubGlobal("HTMLInputElement", FakeHTMLInputElement);
+  vi.stubGlobal("window", {
+    innerWidth: 1000,
+    innerHeight: 800,
+    addEventListener: (t: string, f: (e: any) => void) => {
+      if (!winListeners.has(t)) winListeners.set(t, new Set());
+      winListeners.get(t)!.add(f);
+    },
+    removeEventListener: (t: string, f: (e: any) => void) => {
+      winListeners.get(t)?.delete(f);
+    },
+  });
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+function mountAdmin(opts: { api?: AiAdminApi; keep?: AiKeep } = {}) {
+  const root = createNode("root");
+  vi.stubGlobal("document", {
+    body: bodyNode,
+    get activeElement() {
+      return activeEl;
+    },
+    getElementById: (id: string) => {
+      const found = find(root, (n) => n.props.id === id);
+      return found ? decorateNode(found) : null;
+    },
+    querySelector: (sel: string) => {
+      if (sel === "[data-modal]") {
+        const found = find(root, (n) => n.props["data-modal"] !== undefined);
+        return found ? decorateNode(found) : null;
+      }
+      return null;
+    },
+    querySelectorAll: () => [], // typedKeys(): no provider key typed
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  });
+
+  const flash = vi.fn();
+  const back = vi.fn();
+  let viewHandle: any = null;
+  let guardFn: ((to: string, go: () => void) => boolean) | null = null;
+  const setGuard = vi.fn((fn: (to: string, go: () => void) => boolean) => {
+    guardFn = fn;
+    return () => {
+      guardFn = null;
+    };
+  });
+  const env = {
+    flash,
+    back,
+    setView: vi.fn((v) => (viewHandle = v)),
+    router: { setGuard },
+  } as unknown as Env;
+
+  let storeDispose: (() => void) | undefined;
+  const keep: AiKeep =
+    opts.keep ??
+    (() => {
+      const k: AiKeep = {};
+      createRoot((d) => {
+        storeDispose = d;
+        k.store = createAiAdminStore(opts.api ?? makeApi());
+      });
+      return k;
+    })();
+
+  const dispose = render(
+    () =>
+      createComponent(EnvCtx.Provider as any, {
+        value: env,
+        get children() {
+          return createComponent(AdminAI as any, { keep }) as any;
+        },
+      }) as any,
+    root,
+  );
+
+  const act = (action: string) => viewHandle.act({ action } as Binding);
+  const cleanup = () => {
+    dispose();
+    storeDispose?.();
+    keep.dispose?.();
+  };
+
+  return {
+    root,
+    keep,
+    flash,
+    back,
+    act,
+    getGuard: () => guardFn,
+    cleanup,
+  };
+}
+
+describe("AdminAI", () => {
+  it("shows loading then loadError, handles empty keep, and renders read-only banners", async () => {
+    // 1. Load error path.
+    let rejectGet!: (e: Error) => void;
+    const failApi = makeApi(sampleView(), { get: vi.fn(() => new Promise<AdminAIView>((_, r) => (rejectGet = r))) });
+    const m1 = mountAdmin({ api: failApi });
+    expect(textOf(m1.root)).toContain("Loading the AI settings");
+    rejectGet(new Error("server down"));
+    await flush();
+    expect(textOf(m1.root)).toContain("server down");
+    m1.cleanup();
+
+    // 2. Empty keep creates its own store (mock fetch so realApi.get resolves).
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify(sampleView({ enabled: false, config: { ...sampleView().config, providers: [] }, usage: [] })), { status: 200, headers: { "content-type": "application/json" } })),
+    );
+    const emptyKeep: AiKeep = {};
+    const m2 = mountAdmin({ keep: emptyKeep });
+    await vi.waitFor(() => expect(emptyKeep.store?.view()).not.toBeNull());
+    await flush();
+    expect(emptyKeep.store).toBeDefined();
+    expect(textOf(m2.root)).toContain("The assistant is off, so this page is read-only");
+    expect(textOf(m2.root)).toContain("No provider yet.");
+    expect(textOf(m2.root)).toContain("Nobody has used the assistant today.");
+    // Editable actions flash OFF warning when disabled.
+    m2.act("aiaAdd");
+    expect(m2.flash).toHaveBeenCalledWith(expect.stringContaining("feature-ai"), "warn");
+    m2.cleanup();
+
+    // 3. Enabled but unwritable shows read-only banner and flashes storeProblem (and fallback).
+    const m3 = mountAdmin({ api: makeApi(sampleView({ enabled: true, writable: false, storeProblem: "read-only fs" })) });
+    await flush();
+    expect(textOf(m3.root)).toContain("read-only fs");
+    m3.act("aiaAdd");
+    expect(m3.flash).toHaveBeenCalledWith("read-only: read-only fs", "warn");
+    m3.cleanup();
+
+    const m4 = mountAdmin({ api: makeApi(sampleView({ enabled: true, writable: false, storeProblem: "" })) });
+    await flush();
+    m4.act("aiaSave");
+    expect(m4.flash).toHaveBeenCalledWith("read-only: changes cannot be saved", "warn");
+    m4.cleanup();
+  });
+
+  it("handles keyboard navigation, editing, checking, saving, discarding, resetting, and deleting", async () => {
+    const api = makeApi();
+    const m = mountAdmin({ api });
+    await flush();
+
+    // Navigation keys.
+    m.act("down");
+    m.act("up");
+    m.act("bottom");
+    m.act("top");
+    m.act("pageDown");
+    m.act("pageUp");
+    m.act("aiaEdit");
+    await flush();
+
+    // Escape calls env.back().
+    m.act("escape");
+    expect(m.back).toHaveBeenCalledTimes(1);
+
+    // Save/Discard when clean flash warnings.
+    m.act("aiaSave");
+    expect(m.flash).toHaveBeenCalledWith("nothing to save: no edits", "warn");
+    m.act("aiaDiscard");
+    expect(m.flash).toHaveBeenCalledWith("no edits to discard", "warn");
+
+    // Check saved model from provider row (mi = 0) and from model row.
+    m.act("top"); // provider 0
+    m.act("aiaCheck");
+    await flush();
+    expect(api.check).toHaveBeenCalledWith("claude", "claude-sonnet");
+    expect(textOf(m.root)).toContain("ok, 42 ms");
+
+    // Key focus & key delete confirmation.
+    m.act("aiaKey");
+    m.act("aiaKeyDelete");
+    expect(textOf(m.root)).toContain("Delete the shared key");
+    find(m.root, (n) => n.tag === "form")!.props.onSubmit({ preventDefault: vi.fn() });
+    await flush();
+    expect(api.deleteKey).toHaveBeenCalledWith("claude");
+    expect(m.flash).toHaveBeenCalledWith("shared key of claude deleted");
+
+    // Load models & addAll via act().
+    m.act("aiaLoad");
+    await flush();
+    expect(api.models).toHaveBeenCalled();
+    m.act("aiaAddAll");
+    expect(m.flash).toHaveBeenCalledWith("1 model added");
+    // Adding all again warns all are already in list.
+    m.act("aiaAddAll");
+    expect(m.flash).toHaveBeenCalledWith(expect.stringContaining("already"), "warn");
+
+    // Focus add model row via aiaModel.
+    m.act("aiaModel");
+
+    // Save edits and verify flash & saved state.
+    m.act("aiaSave");
+    await flush();
+    expect(api.put).toHaveBeenCalled();
+    expect(m.flash).toHaveBeenCalledWith("AI configuration saved: it applies now, no restart");
+
+    // Edit and discard.
+    m.act("aiaAdd");
+    expect(m.keep.store!.dirty()).toBe(true);
+    m.act("aiaDiscard");
+    expect(m.keep.store!.dirty()).toBe(false);
+    expect(m.flash).toHaveBeenCalledWith("edits discarded");
+
+    // Reset to file via confirm dialog (cancel first, then confirm).
+    m.act("aiaReset");
+    expect(textOf(m.root)).toContain("Reset to the file");
+    all(m.root, (n) => n.tag === "button").find((b) => textOf(b).includes("Cancel"))!.props.onClick();
+    m.act("aiaReset");
+    find(m.root, (n) => n.tag === "form")!.props.onSubmit({ preventDefault: vi.fn() });
+    await flush();
+    expect(api.reset).toHaveBeenCalled();
+    expect(m.flash).toHaveBeenCalledWith("back to the file configuration");
+
+    // Reset again when source is now "file" warns.
+    m.act("aiaReset");
+    expect(m.flash).toHaveBeenCalledWith("the configuration is the file already", "warn");
+
+    // Delete model row, delete limit row, and delete provider via confirm dialog.
+    m.act("top"); // provider 0
+    m.act("down"); // model 0
+    m.act("aiaDelete");
+    // Now provider 0 has no models -> aiaCheck warns.
+    m.act("top");
+    m.act("aiaCheck");
+    expect(m.flash).toHaveBeenCalledWith("this provider has no model to check", "warn");
+
+    // Move to groups row (not a provider, not deletable) and test warnings for provider-only actions.
+    find(m.root, (n) => n.props.id === "aia-row-groups")!.props.onClick();
+    m.act("aiaModel");
+    m.act("aiaKey");
+    m.act("aiaKeyDelete");
+    m.act("aiaCheck");
+    m.act("aiaLoad");
+    m.act("aiaAddAll");
+    m.act("aiaDelete");
+    expect(m.flash).toHaveBeenCalledWith("this row cannot be deleted", "warn");
+
+    // Focus group/user add rows.
+    m.act("aiaGroupRow");
+    m.act("aiaUserRow");
+
+    // Delete a limit row via aiaDelete.
+    find(m.root, (n) => n.props.id === "aia-row-lg0")!.props.onClick();
+    m.act("aiaDelete");
+
+    // Delete provider 0 via confirm dialog.
+    m.act("top");
+    m.act("aiaDelete");
+    expect(textOf(m.root)).toContain("2 people have one");
+    find(m.root, (n) => n.tag === "form")!.props.onSubmit({ preventDefault: vi.fn() });
+    await flush();
+    expect(m.keep.store!.form().providers).toHaveLength(0);
+
+    m.cleanup();
+  });
+
+  it("exercises provider inputs, model inputs, add-model checkDraft flow, and onFieldKey", async () => {
+    const api = makeApi(sampleView({ keys: { claude: "file" }, userKeys: { claude: 1 } }));
+    const m = mountAdmin({ api });
+    await flush();
+
+    // File key note and singular "1 personal key".
+    expect(textOf(m.root)).toContain("from the file");
+    expect(textOf(m.root)).toContain("1 personal key");
+
+    // Provider row inputs: id, label, type, baseURL, checkboxes.
+    const idInp = find(m.root, (n) => n.props["aria-label"] === "Provider id")!;
+    idInp.props.onInput({ currentTarget: { value: "claude" } });
+    const lblInp = find(m.root, (n) => n.props["aria-label"] === "Provider label")!;
+    lblInp.props.onInput({ currentTarget: { value: "Anthropic" } });
+
+    // Switch type to openai-compatible and edit baseURL -> triggers endpointChanged note.
+    const typeSel = find(m.root, (n) => hasClass(n, "aia-type"))!;
+    selectOption(typeSel, m.root, 2);
+    expect(textOf(m.root)).toContain("moves this provider to another server");
+
+    const urlInp = find(m.root, (n) => hasClass(n, "aia-url"))!;
+    urlInp.props.onInput({ currentTarget: { value: "http://localhost:11434/v1" } });
+
+    // Checkboxes: allow http, secret filter, personal keys.
+    const provCard = find(m.root, (n) => hasClass(n, "aia-prov"))!;
+    const checkboxes = all(provCard, (n) => n.tag === "input" && n.props.type === "checkbox");
+    checkboxes[0]!.props.onChange({ currentTarget: { checked: true } });
+    checkboxes[1]!.props.onChange({ currentTarget: { checked: false } });
+    checkboxes[2]!.props.onChange({ currentTarget: { checked: false } });
+
+    // Unsaved/changed model check runs live checkDraft (via check button).
+    const checkBtn = find(provCard, (n) => hasClass(n, "aia-check-btn"))!;
+    checkBtn.props.onClick();
+    await flush();
+    expect(api.checkDraft).toHaveBeenCalled();
+
+    // Shared key input & set button.
+    const keyInp = decorateNode(find(provCard, (n) => hasClass(n, "aia-key-input"))!);
+    keyInp.value = "sk-ant-test-123456";
+    keyInp.props.onInput({ currentTarget: keyInp });
+    const keySetBtn = find(provCard, (n) => hasClass(n, "aia-key-set"))!;
+    keySetBtn.props.onClick({ currentTarget: decorateNode(keySetBtn) });
+    await flush();
+    expect(api.setKey).toHaveBeenCalledWith("claude", "sk-ant-test-123456");
+
+    // Load models via button and exercise ModelCombo onPick/onInput/onOpen on existing model row.
+    find(provCard, (n) => hasClass(n, "aia-load-models"))!.props.onClick();
+    await flush();
+    const mrow = find(provCard, (n) => hasClass(n, "aia-mrow"))!;
+    mrow.props.onClick();
+    const mComboInp = decorateNode(find(mrow, (n) => n.props.role === "combobox")!);
+    mComboInp.props.onFocus();
+    const mUl = find(mrow, (n) => n.tag === "ul") as any;
+    if (mUl) {
+      mUl.style = {};
+      mUl.offsetHeight = 80;
+    }
+    mComboInp.props.onInput({ currentTarget: { value: "claude-opus" } });
+    const mOpts = all(mrow, (n) => n.props.role === "option");
+    if (mOpts[0]) mOpts[0].props.onMouseDown({ preventDefault: vi.fn() });
+    await flush();
+
+    // Edit model label, effort, maxTokens, contextTokens, priceIn, priceOut.
+    find(mrow, (n) => n.props["aria-label"] === "Model label")!.props.onInput({ currentTarget: { value: "" } });
+    find(mrow, (n) => n.props["aria-label"] === "Max tokens")!.props.onInput({ currentTarget: { value: "8192" } });
+    find(mrow, (n) => n.props["aria-label"] === "Context tokens")!.props.onInput({ currentTarget: { value: "128000" } });
+    find(mrow, (n) => n.props["aria-label"] === "Price per million input tokens (USD)")!.props.onInput({ currentTarget: { value: "3" } });
+    find(mrow, (n) => n.props["aria-label"] === "Price per million output tokens (USD)")!.props.onInput({ currentTarget: { value: "15" } });
+    const effSel = find(mrow, (n) => hasClass(n, "aia-effort"))!;
+    selectOption(effSel, mrow, 1);
+
+    // Add-model row: validation error, checkDraft fail, checkDraft throw, and checkDraft success.
+    const addRow = find(provCard, (n) => hasClass(n, "aia-addmrow"))!;
+    const addBtn = find(addRow, (n) => hasClass(n, "aia-add-model"))!;
+    // Empty model id -> validation problem.
+    addBtn.props.onClick();
+    expect(textOf(addRow)).toContain("model id");
+
+    // Fill draft fields.
+    const addCombo = decorateNode(find(addRow, (n) => n.props.role === "combobox")!);
+    addCombo.props.onFocus();
+    const addUl = find(addRow, (n) => n.tag === "ul") as any;
+    if (addUl) {
+      addUl.style = {};
+      addUl.offsetHeight = 80;
+    }
+    addCombo.props.onInput({ currentTarget: { value: "new-model" } });
+    addCombo.props.onBlur();
+    await flush();
+    find(addRow, (n) => n.props["aria-label"] === "New model label")!.props.onInput({ currentTarget: { value: "New" } });
+    find(addRow, (n) => n.props["aria-label"] === "New model max tokens")!.props.onInput({ currentTarget: { value: "2048" } });
+    find(addRow, (n) => n.props["aria-label"] === "New model context tokens")!.props.onInput({ currentTarget: { value: "32000" } });
+    const addEff = find(addRow, (n) => hasClass(n, "aia-effort"))!;
+    selectOption(addEff, addRow, 2);
+
+    // checkDraft ok:false
+    (api.checkDraft as any).mockResolvedValueOnce({ ok: false, error: "bad model" });
+    addBtn.props.onClick();
+    await flush();
+    expect(textOf(addRow)).toContain("check failed: bad model");
+
+    // checkDraft throws
+    (api.checkDraft as any).mockRejectedValueOnce(new Error("timeout"));
+    addBtn.props.onClick();
+    await flush();
+    expect(textOf(addRow)).toContain("timeout");
+
+    // checkDraft succeeds -> appends model and flashes.
+    (api.checkDraft as any).mockResolvedValueOnce({ ok: true, latencyMs: 25 });
+    addBtn.props.onClick();
+    await flush();
+    expect(m.flash).toHaveBeenCalledWith("new-model checked (25 ms) and added");
+
+    // on:mousedown and on:keydown on #aiadmin-list.
+    const listEl = decorateNode(find(m.root, (n) => n.props.id === "aiadmin-list")!);
+    const mdBtn = { target: decorateNode(addBtn), preventDefault: vi.fn() };
+    listEl.props["on:mousedown"](mdBtn);
+    expect(mdBtn.preventDefault).toHaveBeenCalled();
+    const mdDiv = { target: listEl, preventDefault: vi.fn() };
+    listEl.props["on:mousedown"](mdDiv);
+    expect(mdDiv.preventDefault).not.toHaveBeenCalled();
+
+    // L and A on listEl itself.
+    m.act("top");
+    listEl.props["on:keydown"]({ target: listEl, key: "L", ctrlKey: false, metaKey: false, altKey: false, preventDefault: vi.fn(), stopPropagation: vi.fn() });
+    listEl.props["on:keydown"]({ target: listEl, key: "A", ctrlKey: false, metaKey: false, altKey: false, preventDefault: vi.fn(), stopPropagation: vi.fn() });
+    // L on non-provider row warns.
+    find(m.root, (n) => n.props.id === "aia-row-groups")!.props.onClick();
+    listEl.props["on:keydown"]({ target: listEl, key: "L", ctrlKey: false, metaKey: false, altKey: false, preventDefault: vi.fn(), stopPropagation: vi.fn() });
+
+    // Escape in an input returns focus to list; Enter on checkbox is ignored; Enter on regular input focuses list.
+    const escEv = { target: decorateNode(lblInp), key: "Escape", preventDefault: vi.fn(), stopPropagation: vi.fn() };
+    listEl.props["on:keydown"](escEv);
+    expect(escEv.preventDefault).toHaveBeenCalled();
+    listEl.props["on:keydown"]({ target: decorateNode(checkboxes[0]!), key: "Enter", preventDefault: vi.fn(), stopPropagation: vi.fn() });
+    listEl.props["on:keydown"]({ target: decorateNode(lblInp), key: "Enter", preventDefault: vi.fn(), stopPropagation: vi.fn() });
+    // Enter on key input, add-row input, and add-user input.
+    listEl.props["on:keydown"]({ target: keyInp, key: "Enter", preventDefault: vi.fn(), stopPropagation: vi.fn() });
+    listEl.props["on:keydown"]({ target: decorateNode(addCombo), key: "Enter", preventDefault: vi.fn(), stopPropagation: vi.fn() });
+    const addUserInp = decorateNode(find(m.root, (n) => n.props.id === "aia-add-user")!);
+    addUserInp.value = "bob";
+    listEl.props["on:keydown"]({ target: addUserInp, key: "Enter", preventDefault: vi.fn(), stopPropagation: vi.fn() });
+    expect(m.keep.store!.form().userLimits.some((r) => r.name === "bob")).toBe(true);
+
+    // Remove model via button & delete provider via button.
+    find(mrow, (n) => hasClass(n, "aia-mdel"))!.props.onClick();
+    find(provCard, (n) => hasClass(n, "aia-del"))!.props.onClick();
+    expect(textOf(m.root)).toContain("Delete provider");
+
+    m.cleanup();
+  });
+
+  it("exercises groups, guardrails, Prometheus metrics, limits, conflict reload, LeaveDialog, and beforeunload", async () => {
+    const viewWithProm = sampleView({
+      config: {
+        ...sampleView().config,
+        metrics: { prometheus: { ...emptyProm(), url: "https://prom.local", authType: "bearer" } },
+      },
+      metricsSecret: "web",
+    });
+    const api = makeApi(viewWithProm);
+    const m = mountAdmin({ api });
+    await flush();
+
+    // Groups checkbox toggle.
+    const groupRow = find(m.root, (n) => n.props.id === "aia-row-groups")!;
+    const groupCb = find(groupRow, (n) => n.tag === "input")!;
+    groupCb.props.onChange({ currentTarget: { checked: false } });
+
+    // Guardrails radio -> "off" shows warning.
+    const guardRow = find(m.root, (n) => n.props.id === "aia-row-guard")!;
+    guardRow.props.onClick();
+    const offRadio = all(guardRow, (n) => n.tag === "input").find((i) => i.props.value === "off")!;
+    offRadio.props.onChange();
+    expect(textOf(m.root)).toContain("Guardrails are off");
+
+    // Metrics section: URL (plain http triggers warning & promMoved), authType -> basic, username, timeout,
+    // secret set/delete, CA PEM, insecureSkipTLSVerify, allowRawPromQL, Test connection (ok & err).
+    find(m.root, (n) => n.props.id === "aia-row-metrics")!.props.onClick();
+    find(m.root, (n) => n.props.id === "aia-prom-url")!.props.onInput({ currentTarget: { value: "http://prom.local:9090" } });
+    expect(textOf(m.root)).toContain("plain http");
+    expect(textOf(m.root)).toContain("moves this to another server");
+
+    const authSel = find(m.root, (n) => n.props.id === "aia-prom-auth")!;
+    selectOption(authSel, m.root, 2); // basic
+    find(m.root, (n) => n.props.id === "aia-prom-user")!.props.onInput({ currentTarget: { value: "admin" } });
+    find(m.root, (n) => n.props.id === "aia-prom-timeout")!.props.onInput({ currentTarget: { value: "15s" } });
+    find(m.root, (n) => n.props.id === "aia-prom-ca")!.props.onInput({ currentTarget: { value: "-----BEGIN CERTIFICATE-----\nX\n-----END CERTIFICATE-----" } });
+    find(m.root, (n) => n.props.id === "aia-prom-insecure")!.props.onChange({ currentTarget: { checked: true } });
+    find(m.root, (n) => n.props.id === "aia-prom-raw")!.props.onChange({ currentTarget: { checked: true } });
+    expect(textOf(m.root)).toContain("certificate of the Prometheus is not checked");
+    expect(textOf(m.root)).toContain("Raw PromQL is not limited");
+
+    // Set metrics secret via button and Enter key, then delete via confirm dialog.
+    const mKeyInp = decorateNode(find(m.root, (n) => n.props.id === "aia-prom-secret")!);
+    mKeyInp.value = "prom-pass-123";
+    const mKeyBtn = find(m.root, (n) => hasClass(n, "aia-mkey-set"))!;
+    mKeyBtn.props.onClick({ currentTarget: decorateNode(mKeyBtn) });
+    await flush();
+    expect(api.setMetricsSecret).toHaveBeenCalledWith("prom-pass-123");
+
+    const listEl = decorateNode(find(m.root, (n) => n.props.id === "aiadmin-list")!);
+    mKeyInp.value = "prom-pass-456";
+    listEl.props["on:keydown"]({ target: mKeyInp, key: "Enter", preventDefault: vi.fn(), stopPropagation: vi.fn() });
+    await flush();
+
+    find(m.root, (n) => hasClass(n, "aia-mkey-del"))!.props.onClick();
+    expect(textOf(m.root)).toContain("Delete the Prometheus secret");
+    find(m.root, (n) => n.tag === "form")!.props.onSubmit({ preventDefault: vi.fn() });
+    await flush();
+    expect(api.deleteMetricsSecret).toHaveBeenCalled();
+
+    // Test connection button (ok with version, then error).
+    const testBtn = find(m.root, (n) => n.props.id === "aia-prom-test")!;
+    testBtn.props.onClick();
+    await flush();
+    expect(textOf(m.root)).toContain("ok, 18 ms, Prometheus 2.50.0");
+
+    (api.checkMetrics as any).mockResolvedValueOnce({ ok: false, error: "conn refused" });
+    testBtn.props.onClick();
+    await flush();
+    expect(textOf(m.root)).toContain("failed: conn refused");
+
+    // Toggle Prometheus off.
+    find(m.root, (n) => n.props.id === "aia-prom-on")!.props.onChange({ currentTarget: { checked: false } });
+
+    // Global, own-key, group, and user limits.
+    const globRow = find(m.root, (n) => n.props.id === "aia-row-lim-global")!;
+    globRow.props.onClick();
+    const globInputs = all(globRow, (n) => n.tag === "input");
+    const globVals = ["5", "10000", "10", "80", "5"];
+    globInputs.forEach((inp, idx) => inp.props.onInput({ currentTarget: { value: globVals[idx] ?? "5" } }));
+
+    const ownRow = find(m.root, (n) => n.props.id === "aia-row-lim-own")!;
+    ownRow.props.onClick();
+    all(ownRow, (n) => n.tag === "input")[0]!.props.onInput({ currentTarget: { value: "30" } });
+
+    // Add group limit, edit it, remove it; add again when no free groups left warns.
+    const addGrpBtn = all(m.root, (n) => n.tag === "button").find((b) => textOf(b).includes("+ group limit"))!;
+    addGrpBtn.props.onClick(); // adds "ops"
+    addGrpBtn.props.onClick(); // no free groups left -> warns
+    const lg0 = find(m.root, (n) => n.props.id === "aia-row-lg0")!;
+    all(lg0, (n) => n.tag === "input")[0]!.props.onInput({ currentTarget: { value: "9" } });
+    find(lg0, (n) => n.tag === "button")!.props.onClick(); // remove button
+
+    // Add user limit button (invalid empty -> warns, valid -> adds).
+    const addUserBtn = all(m.root, (n) => n.tag === "button").find((b) => textOf(b).includes("+ user limit"))!;
+    const addUserInp = decorateNode(find(m.root, (n) => n.props.id === "aia-add-user")!);
+    addUserInp.value = "";
+    addUserBtn.props.onClick({ currentTarget: decorateNode(addUserBtn) });
+    addUserInp.value = "carol";
+    addUserBtn.props.onClick({ currentTarget: decorateNode(addUserBtn) });
+    expect(m.keep.store!.form().userLimits.some((r) => r.name === "carol")).toBe(true);
+
+    // SaveBar save -> conflict error shows reload button.
+    (api.put as any).mockRejectedValueOnce(new ApiError(409, "store_conflict", "conflict"));
+    find(m.root, (n) => hasClass(n, "aia-save"))!.props.onClick();
+    await flush();
+    expect(m.keep.store!.conflict()).toBe(true);
+    const reloadBtn = all(find(m.root, (n) => hasClass(n, "aia-error"))!, (n) => n.tag === "button")[0]!;
+    reloadBtn.props.onClick();
+    await flush();
+
+    // Make dirty again for beforeunload and LeaveDialog (cancel, save fail, save ok, discard).
+    const grpCb2 = find(find(m.root, (n) => n.props.id === "aia-row-groups")!, (n) => n.tag === "input")!;
+    grpCb2.props.onChange({ currentTarget: { checked: false } });
+    expect(m.keep.store!.dirty()).toBe(true);
+
+    const buEv = { preventDefault: vi.fn(), returnValue: "x" };
+    winListeners.get("beforeunload")?.forEach((f) => f(buEv));
+    expect(buEv.preventDefault).toHaveBeenCalled();
+    expect(buEv.returnValue).toBe("");
+
+    const go = vi.fn();
+    expect(m.getGuard()!("/other", go)).toBe(false);
+    // Cancel LeaveDialog.
+    const modalBtn = (label: string) => all(m.root, (n) => n.tag === "button").findLast((b) => textOf(b).includes(label))!;
+    modalBtn("Cancel").props.onClick();
+    // Reopen and Save (fails).
+    expect(m.getGuard()!("/other", go)).toBe(false);
+    (api.put as any).mockRejectedValueOnce(new Error("save boom"));
+    modalBtn("Save").props.onClick();
+    await flush();
+    expect(m.flash).toHaveBeenCalledWith("not saved, so you stay here: the form shows why", "err");
+    expect(go).not.toHaveBeenCalled();
+
+    // Reopen and Save (succeeds).
+    expect(m.getGuard()!("/other", go)).toBe(false);
+    modalBtn("Save").props.onClick();
+    await flush();
+    expect(go).toHaveBeenCalledTimes(1);
+
+    // Clean state: guard returns true and beforeunload does nothing.
+    expect(m.getGuard()!("/other", go)).toBe(true);
+    const buClean = { preventDefault: vi.fn(), returnValue: "x" };
+    winListeners.get("beforeunload")?.forEach((f) => f(buClean));
+    expect(buClean.preventDefault).not.toHaveBeenCalled();
+
+    // Dirty again -> LeaveDialog Discard.
+    grpCb2.props.onChange({ currentTarget: { checked: false } });
+    expect(m.getGuard()!("/other", go)).toBe(false);
+    modalBtn("Discard").props.onClick();
+    expect(go).toHaveBeenCalledTimes(2);
+    expect(m.keep.store!.dirty()).toBe(false);
+
+    // SaveBar discard button.
+    find(m.root, (n) => hasClass(n, "aia-discard"))!.props.onClick();
+
+    m.cleanup();
+  });
+
+  it("covers read-only action guards, 16-provider cap, checkPlan errors, row/button clicks, add-row pick, and focus guard", async () => {
+    // Return a stored conversation user so StoredConvs evaluates `disabled={ro()}`.
+    vi.spyOn(adminApi, "getStoredConversations").mockResolvedValue({
+      store: "memory",
+      users: [{ user: "alice", count: 1, bytes: 100 }],
+    });
+
+    // 1. Read-only view with 1 provider: every editable action warns and returns early.
+    const roView = sampleView({ enabled: false });
+    const mRo = mountAdmin({ api: makeApi(roView) });
+    await flush();
+    mRo.act("top");
+    for (const a of ["aiaModel", "aiaDelete", "aiaKey", "aiaKeyDelete", "aiaGroupRow", "aiaUserRow", "aiaReset", "aiaLoad", "aiaAddAll"]) {
+      mRo.act(a);
+    }
+    find(mRo.root, (n) => hasClass(n, "aia-add-model"))!.props.onClick();
+    expect(mRo.flash).toHaveBeenCalledWith(expect.stringContaining("feature-ai"), "warn");
+    mRo.cleanup();
+
+    // 2. Active element outside .admin-main prevents list ref from stealing focus.
+    const outside = createNode("button") as any;
+    outside.closest = () => null;
+    activeEl = outside;
+
+    let resolveDraft!: (v: { ok: true; latencyMs: number }) => void;
+    const api = makeApi(sampleView({ keys: { claude: "web" } }), {
+      checkDraft: vi.fn(() => new Promise<{ ok: true; latencyMs: number }>((r) => (resolveDraft = r))),
+    });
+    const m = mountAdmin({ api });
+    await flush();
+
+    // Click provider row, reset button, and delete-key button directly.
+    find(m.root, (n) => n.props.id === "aia-row-p0")!.props.onClick();
+    find(m.root, (n) => hasClass(n, "aia-reset"))!.props.onClick();
+    expect(textOf(m.root)).toContain("Reset to the file");
+    all(m.root, (n) => n.tag === "button").find((b) => textOf(b).includes("Cancel"))!.props.onClick();
+
+    find(m.root, (n) => hasClass(n, "aia-key-del"))!.props.onClick();
+    expect(textOf(m.root)).toContain("Delete the shared key");
+    all(m.root, (n) => n.tag === "button").find((b) => textOf(b).includes("Cancel"))!.props.onClick();
+
+    // Load models, then pick an option from add-row ModelCombo (covers add-row onPick).
+    m.act("aiaLoad");
+    await flush();
+    const provCard = find(m.root, (n) => hasClass(n, "aia-prov"))!;
+    const addRow = find(provCard, (n) => hasClass(n, "aia-addmrow"))!;
+    const addCombo = decorateNode(find(addRow, (n) => n.props.role === "combobox")!);
+    addCombo.props.onFocus();
+    const addUl = find(addRow, (n) => n.tag === "ul") as any;
+    if (addUl) {
+      addUl.style = {};
+      addUl.offsetHeight = 80;
+    }
+    const addOpts = all(addRow, (n) => n.props.role === "option");
+    expect(addOpts.length).toBeGreaterThan(1);
+    addOpts[1]!.props.onMouseDown({ preventDefault: vi.fn() }); // picks claude-opus
+    await flush();
+
+    // Trigger submitAdd -> while checkDraft is in flight, add the same model via aiaAddAll so post-check addModelProblem fails.
+    const addBtn = find(addRow, (n) => hasClass(n, "aia-add-model"))!;
+    addBtn.props.onClick();
+    m.act("aiaAddAll");
+    resolveDraft({ ok: true, latencyMs: 11 });
+    await flush();
+    expect(textOf(addRow)).toContain("already");
+
+    // Provider with openai-compatible and empty baseURL: runCheck and submitAdd hit !cp.req.
+    m.act("aiaAdd"); // adds provider 1 (default anthropic, no key)
+    // aiaKeyDelete on provider without web key warns.
+    m.act("aiaKeyDelete");
+    expect(m.flash).toHaveBeenCalledWith(expect.stringContaining("no key stored on the web"), "warn");
+
+    const prov1 = all(m.root, (n) => hasClass(n, "aia-prov"))[1]!;
+    const addRow1 = find(prov1, (n) => hasClass(n, "aia-addmrow"))!;
+    find(addRow1, (n) => n.props.role === "combobox")!.props.onInput({ currentTarget: { value: "m-new" } });
+    find(addRow1, (n) => hasClass(n, "aia-add-model"))!.props.onClick();
+    expect(textOf(addRow1)).toContain("enter the shared key");
+
+    // Add a model directly to provider 1 and run check -> !cp.req flashes problem.
+    m.keep.store!.edit((f) => ({
+      ...f,
+      providers: f.providers.map((p, idx) => (idx === 1 ? { ...p, models: [{ id: "m1", label: "", effort: "", maxTokens: "" }] } : p)),
+    }));
+    m.act("aiaCheck");
+    expect(m.flash).toHaveBeenCalledWith(expect.stringContaining("enter the shared key"), "warn");
+
+    // Adding providers up to 16 and one more flashes "at most 16 providers".
+    for (let k = 0; k < 16; k++) m.act("aiaAdd");
+    expect(m.flash).toHaveBeenCalledWith("at most 16 providers", "warn");
+
+    m.cleanup();
+  });
+
+  it("covers remaining UI branches: pre-dirty keep, reset/delete failures, metrics web secret, singular/plural labels, and addAll edge cases", async () => {
+    // 1) Pre-populated dirty store skips initial reload() on mount.
+    const api1 = makeApi(
+      sampleView({
+        source: "none",
+        keys: { claude: "web", oai: "none" },
+        userKeys: { claude: 1, oai: 2 },
+        groups: ["devs"],
+        metricsSecret: "web",
+        config: {
+          providers: [
+            {
+              id: "claude",
+              label: "Claude",
+              type: "anthropic",
+              baseURL: "",
+              allowInsecure: false,
+              redact: true,
+              allowUserKeys: false,
+              models: [{ id: "claude-sonnet", label: "Sonnet", effort: "", maxTokens: 4096 }],
+            },
+            {
+              id: "oai",
+              label: "OpenAI",
+              type: "openai",
+              baseURL: "",
+              allowInsecure: false,
+              redact: true,
+              allowUserKeys: false,
+              models: [{ id: "gpt-4o", label: "", effort: "", maxTokens: 4096 }],
+            },
+          ],
+          allowedGroups: [],
+          limits: { requestsPerMinute: 0, tokensPerDay: 0, toolCallsPerTurn: 0 },
+          ownKeyLimits: { requestsPerMinute: 0, tokensPerDay: 0 },
+          groupLimits: { devs: { requestsPerMinute: 5, tokensPerDay: 0 } },
+          userLimits: {},
+          guard: "standard",
+          metrics: { prometheus: { url: "https://prom.local", authType: "bearer", username: "", insecureSkipTLSVerify: false, timeout: "", caPEM: "", allowRawPromQL: false } },
+        },
+      }),
+      {
+        setKey: vi.fn(async () => {
+          throw new Error("key err");
+        }),
+        deleteKey: vi.fn(async () => {
+          throw new Error("del key err");
+        }),
+        reset: vi.fn(async () => {
+          throw new Error("reset err");
+        }),
+        setMetricsSecret: vi.fn(async () => {
+          throw new Error("msec err");
+        }),
+        deleteMetricsSecret: vi.fn(async () => {
+          throw new Error("del msec err");
+        }),
+        checkMetrics: vi.fn(async () => ({ ok: true as const, ms: 7 })),
+      },
+    );
+
+    const m = mountAdmin({ api: api1 });
+    await flush();
+
+    // Verify openai placeholder, freeGroups empty (devs already in groupLimits), metricsSecret === "web"
+    expect(all(m.root, (n) => hasClass(n, "aia-url")).some((n) => String(n.props.placeholder).includes("api.openai.com"))).toBe(true);
+    expect(textOf(m.root)).toContain("delete secret");
+
+    // aiaReset when source === "none" warns "no configuration was saved on the web"
+    m.act("aiaReset");
+    expect(m.flash).toHaveBeenCalledWith(expect.stringContaining("no configuration was saved on the web"), "warn");
+
+    // aiaAddAll before models are loaded warns "load models first"
+    m.act("aiaAddAll");
+    expect(m.flash).toHaveBeenCalledWith(expect.stringContaining("no model is listed yet"), "warn");
+
+    // aiaCheck when cursor is on provider row (not model row) checks model 0
+    m.act("aiaCheck");
+    await flush();
+
+    // onFieldKey with ctrlKey on list is ignored
+    const listEl = find(m.root, (n) => n.props["aria-label"] === "AI settings")!;
+    listEl.props["on:keydown"]({ key: "L", ctrlKey: true, metaKey: false, altKey: false, target: listEl, preventDefault: vi.fn(), stopPropagation: vi.fn() });
+
+    // aiaAddModel when getElementById returns null is a no-op
+    const origGetById = document.getElementById;
+    (document as any).getElementById = () => null;
+    m.act("aiaAddModel");
+    (document as any).getElementById = origGetById;
+
+    // submitKey failure (setKey throws -> returns false, no flash)
+    const keyInput = decorateNode(find(m.root, (n) => hasClass(n, "aia-key-input"))!);
+    keyInput.value = "sk-fail";
+    const keySetBtn = find(m.root, (n) => hasClass(n, "aia-key-set"))! as any;
+    keySetBtn.parentElement = { querySelector: () => keyInput };
+    keySetBtn.props.onClick({ currentTarget: keySetBtn });
+    await flush();
+
+    // submitMetricsSecret failure
+    const mkeyInput = decorateNode(find(m.root, (n) => hasClass(n, "aia-mkey-input"))!);
+    mkeyInput.value = "tok-fail";
+    const mkeySetBtn = find(m.root, (n) => hasClass(n, "aia-mkey-set"))! as any;
+    mkeySetBtn.parentElement = { querySelector: () => mkeyInput };
+    mkeySetBtn.props.onClick({ currentTarget: mkeySetBtn });
+    await flush();
+
+    // checkMetrics with no version
+    const mCheckBtn = all(m.root, (n) => n.tag === "button").find((b) => textOf(b).includes("Test connection"))!;
+    mCheckBtn.props.onClick();
+    await flush();
+    expect(textOf(m.root)).toContain("ok, 7 ms");
+
+    // deleteMetricsSecret failure via confirm dialog
+    find(m.root, (n) => hasClass(n, "aia-mkey-del"))!.props.onClick();
+    find(m.root, (n) => n.tag === "form")!.props.onSubmit({ preventDefault: vi.fn() });
+    await flush();
+
+    // deleteKey failure via confirm dialog
+    find(m.root, (n) => hasClass(n, "aia-key-del"))!.props.onClick();
+    find(m.root, (n) => n.tag === "form")!.props.onSubmit({ preventDefault: vi.fn() });
+    await flush();
+
+    // Delete provider confirm text: singular (1 person has), plural (2 people have), and "(new)" for empty id
+    const delProvBtns = () => all(m.root, (n) => hasClass(n, "aia-prov")).map((p) => all(p, (n) => n.tag === "button").find((b) => textOf(b).trim() === "delete")!);
+    delProvBtns()[0]!.props.onClick();
+    expect(textOf(m.root)).toContain("1 person has");
+    all(m.root, (n) => n.tag === "button").find((b) => textOf(b).includes("Cancel"))!.props.onClick();
+
+    delProvBtns()[1]!.props.onClick();
+    expect(textOf(m.root)).toContain("2 people have");
+    all(m.root, (n) => n.tag === "button").find((b) => textOf(b).includes("Cancel"))!.props.onClick();
+
+    m.act("aiaAdd"); // adds blank provider with id === ""
+    delProvBtns()[2]!.props.onClick();
+    expect(textOf(m.root)).toContain("(new)");
+    all(m.root, (n) => n.tag === "button").find((b) => textOf(b).includes("Cancel"))!.props.onClick();
+
+    // LeaveDialog with exactly 1 change ("1 change" singular)
+    const m2 = mountAdmin({ api: makeApi(sampleView({ source: "web" }), { reset: vi.fn(async () => { throw new Error("reset err"); }) }) });
+    await flush();
+    // reset failure via confirm dialog
+    find(m2.root, (n) => hasClass(n, "aia-reset"))!.props.onClick();
+    find(m2.root, (n) => n.tag === "form")!.props.onSubmit({ preventDefault: vi.fn() });
+    await flush();
+
+    // Make 1 change and trigger leave guard ("1 change" singular), then 2 changes ("2 changes" plural)
+    m2.keep.store!.edit((f) => ({ ...f, limits: { ...f.limits, requestsPerMinute: "99" } }));
+    const go = vi.fn();
+    expect(m2.getGuard()!("/other", go)).toBe(false);
+    expect(textOf(m2.root)).toContain("1 change");
+    all(m2.root, (n) => n.tag === "button").findLast((b) => textOf(b).includes("Cancel"))!.props.onClick();
+    m2.keep.store!.edit((f) => ({ ...f, ownKeyLimits: { ...f.ownKeyLimits, requestsPerMinute: "50" } }));
+    expect(m2.getGuard()!("/other", go)).toBe(false);
+    expect(textOf(m2.root)).toContain("2 changes");
+
+    // Mount a second AdminAI sharing the same dirty keep store -> skips reload()
+    const reloadSpy = vi.spyOn(m2.keep.store!, "reload");
+    const m3 = mountAdmin({ keep: m2.keep });
+    await flush();
+    expect(reloadSpy).not.toHaveBeenCalled();
+
+    m3.cleanup();
+    m2.cleanup();
+    m.cleanup();
+  });
+
+  it("covers model row check err, addAll when already present, combo pick label fill/keep, metricsSecret empty, groupPick, and null DOM refs", async () => {
+    const api = makeApi(
+      sampleView({
+        keys: { claude: "web" },
+        metricsSecret: undefined as any,
+        groups: ["devs", "ops"],
+        config: {
+          providers: [
+            {
+              id: "claude",
+              label: "Claude",
+              type: "anthropic",
+              baseURL: "",
+              allowInsecure: false,
+              redact: true,
+              allowUserKeys: false,
+              models: [{ id: "claude-sonnet", label: "", effort: "", maxTokens: 4096 }],
+            },
+            {
+              id: "local",
+              label: "Local",
+              type: "openai-compatible",
+              baseURL: "",
+              allowInsecure: false,
+              redact: true,
+              allowUserKeys: false,
+              models: [],
+            },
+          ],
+          allowedGroups: [],
+          limits: { requestsPerMinute: 0, tokensPerDay: 0, toolCallsPerTurn: 0 },
+          ownKeyLimits: { requestsPerMinute: 0, tokensPerDay: 0 },
+          groupLimits: {},
+          userLimits: {},
+          guard: "standard",
+          metrics: undefined as any,
+        },
+      }),
+      {
+        check: vi.fn(async () => ({ ok: false as const, error: "bad key" })),
+        models: vi.fn(async () => [
+          { id: "claude-sonnet", label: "Sonnet" },
+          { id: "claude-haiku", label: "Haiku" },
+          { id: "claude-opus", label: "Opus" },
+        ]),
+      },
+    );
+    const m = mountAdmin({ api });
+    await flush();
+
+    // 1) Toggle Prometheus on with bearer auth when saved config had no metrics (hits savedProm ?? null and metricsSecret ?? "")
+    const promToggle = find(find(m.root, (n) => hasClass(n, "aia-metrics"))!, (n) => n.tag === "input")!;
+    promToggle.props.onChange({ currentTarget: { checked: true } });
+    m.keep.store!.edit((f) => ({ ...f, metrics: { ...f.metrics!, authType: "bearer" } }));
+    await flush();
+    expect(find(m.root, (n) => hasClass(n, "aia-mkey-input"))!.props.placeholder).toContain("paste it");
+
+    // 2) Move to model row (p0m0) and run aiaCheck -> err state renders "failed: bad key"
+    find(m.root, (n) => n.props.id === "aia-row-p0m0")!.props.onClick();
+    m.act("aiaCheck");
+    await flush();
+    expect(textOf(m.root)).toContain("failed: bad key");
+
+    // 3) Load models, then aiaAddAll until all listed models are already in the list
+    m.act("aiaLoad");
+    await flush();
+    m.act("aiaAddAll");
+    m.act("aiaAddAll");
+    expect(m.flash).toHaveBeenCalledWith(expect.stringContaining("already"), "warn");
+
+    // 4) Pick from existing model row ModelCombo when label is empty -> fills label
+    const mrow = find(m.root, (n) => n.props.id === "aia-row-p0m0")!;
+    const mCombo = decorateNode(find(mrow, (n) => n.props.role === "combobox")!);
+    mCombo.props.onFocus();
+    const mUl = find(mrow, (n) => n.tag === "ul") as any;
+    if (mUl) {
+      mUl.style = {};
+      mUl.offsetHeight = 80;
+    }
+    const mOpt = all(mrow, (n) => n.props.role === "option")[0]!;
+    mOpt.props.onMouseDown({ preventDefault: vi.fn() });
+    await flush();
+    expect(m.keep.store!.form().providers[0]!.models[0]!.label).toBe("Sonnet");
+
+    // 5) Pick from add-row ModelCombo when draft.label is already non-empty -> keeps draft label
+    const provCard = find(m.root, (n) => hasClass(n, "aia-prov"))!;
+    const addRow = find(provCard, (n) => hasClass(n, "aia-addmrow"))!;
+    const addLabelInput = all(addRow, (n) => n.tag === "input")[1]!;
+    addLabelInput.props.onInput({ currentTarget: { value: "Custom" } });
+    const addCombo = decorateNode(find(addRow, (n) => n.props.role === "combobox")!);
+    addCombo.props.onFocus();
+    const addUl = find(addRow, (n) => n.tag === "ul") as any;
+    if (addUl) {
+      addUl.style = {};
+      addUl.offsetHeight = 80;
+    }
+    all(addRow, (n) => n.props.role === "option")[0]!.props.onMouseDown({ preventDefault: vi.fn() });
+    await flush();
+
+    // 6) Group dropdown: open Select and pick "ops" so freeGroups().includes(groupPick()) is true
+    const groupBtn = decorateNode(find(m.root, (n) => n.props.id === "aia-add-group")!);
+    groupBtn.props.onClick({ detail: 1 });
+    await flush();
+    const opsOpt = all(m.root, (n) => n.props.role === "option").find((o) => textOf(o).trim() === "ops");
+    opsOpt?.props.onMouseDown?.({ preventDefault: vi.fn() });
+    opsOpt?.props.onClick?.({ preventDefault: vi.fn() });
+    await flush();
+
+    // 7) Null getElementById during aiaModel (addModelRow !el), submitAdd (keyEl null), runCheck (keyEl null), and keyBusy effect
+    const origGetById = document.getElementById;
+    (document as any).getElementById = () => null;
+    m.act("aiaModel");
+    // Trigger draft check with null keyEl on provider 1 (openai-compatible, empty baseURL -> !cp.req)
+    const prov1 = all(m.root, (n) => hasClass(n, "aia-prov"))[1]!;
+    const addRow1 = find(prov1, (n) => hasClass(n, "aia-addmrow"))!;
+    find(addRow1, (n) => n.props.role === "combobox")!.props.onInput({ currentTarget: { value: "m-local" } });
+    find(addRow1, (n) => hasClass(n, "aia-add-model"))!.props.onClick();
+    // Run check on an unsaved model of provider 0 with null keyEl
+    m.keep.store!.edit((f) => ({
+      ...f,
+      providers: f.providers.map((p, idx) => (idx === 0 ? { ...p, models: [...p.models, { id: "unsaved-m", label: "", effort: "", maxTokens: "" }] } : p)),
+    }));
+    find(m.root, (n) => n.props.id === "aia-row-p0m1")!.props.onClick();
+    m.act("aiaCheck");
+    await flush();
+    // Trigger keyBusy change while keyEl() is null
+    const keyInput = decorateNode(find(m.root, (n) => hasClass(n, "aia-key-input"))!);
+    keyInput.value = "sk-ok";
+    const keySetBtn = find(m.root, (n) => hasClass(n, "aia-key-set"))! as any;
+    keySetBtn.parentElement = { querySelector: () => keyInput };
+    keySetBtn.props.onClick({ currentTarget: keySetBtn });
+    await flush();
+    (document as any).getElementById = origGetById;
+
+    m.cleanup();
+  });
+});
+
+describe("AdminAI: before the settings load, odd providers, repeated confirms", () => {
+  it("the list keys do nothing while the settings load", async () => {
+    const api = makeApi(sampleView(), { get: vi.fn(() => new Promise<AdminAIView>(() => {})) });
+    const m = mountAdmin({ api });
+    for (const a of ["down", "up", "top", "bottom", "pageDown", "aiaEdit"]) expect(() => m.act(a)).not.toThrow();
+    expect(textOf(m.root)).toContain("Loading the AI settings");
+    m.cleanup();
+  });
+
+  it("a provider of a type this page does not know has nothing to load models with", async () => {
+    const view = sampleView();
+    const odd = { ...view.config.providers[0]!, id: "odd", type: "future-llm" as never };
+    const m = mountAdmin({ api: makeApi(sampleView({ config: { ...view.config, providers: [odd] } })) });
+    await flush();
+    const load = find(m.root, (n) => hasClass(n, "aia-load-models"))!;
+    expect(load.props.title).toBe("Enter the base URL first");
+    expect(load.props.disabled).toBe(true);
+    m.cleanup();
+  });
+
+  it("a confirm given twice acts once", async () => {
+    const m = mountAdmin();
+    await flush();
+    m.act("top");
+    m.act("aiaDelete");
+    const submit = find(m.root, (n) => n.tag === "form")!.props.onSubmit;
+    submit({ preventDefault: vi.fn() });
+    await flush();
+    expect(m.keep.store!.form().providers).toHaveLength(0);
+    m.keep.store!.discard();
+    expect(m.keep.store!.form().providers).toHaveLength(1);
+    submit({ preventDefault: vi.fn() });
+    await flush();
+    expect(m.keep.store!.form().providers).toHaveLength(1);
+    m.cleanup();
+  });
+});

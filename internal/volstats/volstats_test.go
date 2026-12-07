@@ -7,6 +7,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -500,3 +501,190 @@ func TestKubeconfigCredentialsNeedVerifiedTLS(t *testing.T) {
 		t.Errorf("authorization %v", auth.Load())
 	}
 }
+
+func TestBuildAndCAEdgeCases(t *testing.T) {
+	if _, err := New(Setup{Port: 10250}); err == nil || !strings.Contains(err.Error(), "no cluster credentials") {
+		t.Fatalf("nil Base: %v", err)
+	}
+	if _, err := New(Setup{Base: restBase(), Port: 0}); err == nil || !strings.Contains(err.Error(), "invalid kubelet port") {
+		t.Fatalf("bad port: %v", err)
+	}
+	if _, err := New(Setup{Base: restBase(), Port: 10250, ServiceAccount: "sa"}); err == nil || !strings.Contains(err.Error(), "own client and namespace") {
+		t.Fatalf("sa without own/ns: %v", err)
+	}
+	// Valid ServiceAccount setup succeeds.
+	if p, err := New(Setup{Base: restBase(), Port: 10250, ServiceAccount: "sa", Namespace: "k9w", Own: fake.NewSimpleClientset()}); err != nil || p == nil {
+		t.Fatalf("valid sa: %v", err)
+	}
+	// Missing CAFile fails in both dedicated-token and base-credential paths.
+	if _, err := New(Setup{Base: restBase(), Port: 10250, TokenFile: "/tmp/t", CAFile: t.TempDir() + "/missing.pem"}); err == nil {
+		t.Fatal("expected caPool error for missing CAFile")
+	}
+	if _, err := New(Setup{Base: restBase(), Port: 10250, CAFile: t.TempDir() + "/missing.pem"}); err == nil {
+		t.Fatal("expected rest.TransportFor error for missing CAFile")
+	}
+	// Valid s.CAFile so caPool succeeds, but Base has missing CAFile so kube.NewClientset(nodeCfg) fails.
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer srv.Close()
+	caFile := writeCA(t, srv)
+	badBase := restBase()
+	badBase.TLSClientConfig.CAFile = t.TempDir() + "/missing-cluster-ca.pem"
+	if _, err := New(Setup{Base: badBase, Port: 10250, TokenFile: "/tmp/t", CAFile: caFile}); err == nil {
+		t.Fatal("expected NewClientset error for bad base CAFile")
+	}
+
+	// caPool branches: CAData, base CAFile (valid + missing), and non-cert PEM.
+	pemBytes, err := os.ReadFile(caFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pool, err := caPool("", &rest.Config{TLSClientConfig: rest.TLSClientConfig{CAData: pemBytes}}); err != nil || pool == nil {
+		t.Fatalf("caPool CAData: %v %v", pool, err)
+	}
+	if pool, err := caPool("", &rest.Config{TLSClientConfig: rest.TLSClientConfig{CAFile: caFile}}); err != nil || pool == nil {
+		t.Fatalf("caPool base CAFile: %v %v", pool, err)
+	}
+	if _, err := caPool("", &rest.Config{TLSClientConfig: rest.TLSClientConfig{CAFile: t.TempDir() + "/nope.pem"}}); err == nil {
+		t.Fatal("expected caPool error for missing base CAFile")
+	}
+	badPEM := t.TempDir() + "/empty.pem"
+	_ = os.WriteFile(badPEM, []byte("not a cert"), 0o600)
+	if _, err := caPool(badPEM, &rest.Config{}); err == nil || !strings.Contains(err.Error(), "no certificate") {
+		t.Fatalf("caPool invalid PEM: %v", err)
+	}
+}
+
+func TestDecodeAndKubeletEdgeCases(t *testing.T) {
+	// Summary with nil context triggers NewRequestWithContext error.
+	k := NewKubelet(http.DefaultTransport, 10250, time.Second)
+	var nilCtx context.Context
+	if _, err := k.Summary(nilCtx, netip.MustParseAddr("127.0.0.1")); err == nil {
+		t.Fatal("expected error for nil context")
+	}
+
+	// decodeSummary / decodePods / expectDelim error and edge branches.
+	if m, err := decodeSummary(strings.NewReader(`{"pods":null}`)); err != nil || len(m) != 0 {
+		t.Fatalf("pods null: %v %+v", err, m)
+	}
+	// Volume with empty name / negative used / zero capacity / oversized key is skipped.
+	longName := strings.Repeat("a", maxKeyLen)
+	if m, err := decodeSummary(strings.NewReader(`{"pods":[{"volume":[{"pvcRef":{"name":"","namespace":"n"},"usedBytes":1,"capacityBytes":2},{"pvcRef":{"name":"` + longName + `","namespace":"n"},"usedBytes":1,"capacityBytes":2},{"pvcRef":{"name":"ok","namespace":"n"},"usedBytes":-1,"capacityBytes":2}]}]}`)); err != nil || len(m) != 0 {
+		t.Fatalf("invalid volume entries should be skipped: %v %+v", err, m)
+	}
+	badInputs := []string{
+		`[]`,                  // expectDelim('{') mismatch
+		`{invalid`,            // dec.Token() error inside object
+		`{"other":`,           // dec.Decode(&skip) error
+		`{"other":1`,          // missing closing '}'
+		`{`,                   // EOF before closing '}'
+		`{]`,                  // mismatched closing delimiter
+		`{"pods":`,            // decodePods dec.Token() EOF
+		`{"pods":{}}`,         // decodePods not '['
+		`{"pods":[{"volume":`, // decodePods item decode error
+	}
+	for _, in := range badInputs {
+		if _, err := decodeSummary(strings.NewReader(in)); err == nil {
+			t.Errorf("decodeSummary(%q): expected error", in)
+		}
+	}
+}
+
+func TestPollerAndTokenEdgeCases(t *testing.T) {
+	// ListNodes error and pagination.
+	cs := fake.NewSimpleClientset()
+	cs.PrependReactor("list", "nodes", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("api down")
+	})
+	if _, err := ListNodes(cs)(context.Background()); err == nil || !strings.Contains(err.Error(), "api down") {
+		t.Fatalf("ListNodes err: %v", err)
+	}
+
+	cs2 := fake.NewSimpleClientset()
+	page := 0
+	cs2.PrependReactor("list", "nodes", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		page++
+		if page == 1 {
+			return true, &corev1.NodeList{
+				ListMeta: metav1.ListMeta{Continue: "tok2"},
+				Items:    []corev1.Node{{ObjectMeta: metav1.ObjectMeta{Name: "n1"}, Status: corev1.NodeStatus{Addresses: []corev1.NodeAddress{{Type: corev1.NodeInternalIP, Address: "10.0.0.1"}}}}},
+			}, nil
+		}
+		return true, &corev1.NodeList{
+			Items: []corev1.Node{{ObjectMeta: metav1.ObjectMeta{Name: "n2"}, Status: corev1.NodeStatus{Addresses: []corev1.NodeAddress{{Type: corev1.NodeInternalIP, Address: "10.0.0.2"}}}}},
+		}, nil
+	})
+	nodes, err := ListNodes(cs2)(context.Background())
+	if err != nil || len(nodes) != 2 {
+		t.Fatalf("paginated ListNodes: %v %+v", err, nodes)
+	}
+
+	// NewPoller default interval, run returning immediately on cancelled ctx, publish gen mismatch & recovery.
+	ctx, cancel := context.WithCancel(context.Background())
+	p := NewPoller(Options{
+		Nodes: func(context.Context) ([]Node, error) {
+			cancel()
+			return nil, nil
+		},
+	})
+	if p.opt.Interval != time.Minute {
+		t.Fatalf("default interval = %v", p.opt.Interval)
+	}
+	p.run(ctx, p.gen) // returns via ctx.Err() != nil after cycle
+
+	p.publish(p.gen+1, map[string]Usage{"a/b": {Used: 1}}, nil) // mismatched gen ignored
+	if snap, _ := p.Snapshot(); snap != nil {
+		t.Fatalf("mismatched gen published: %+v", snap)
+	}
+	p.publish(p.gen, nil, errors.New("boom"))
+	p.publish(p.gen, map[string]Usage{"a/b": {Used: 1}}, nil) // recovery path
+	if snap, _ := p.Snapshot(); snap["a/b"].Used != 1 || p.failing != "" {
+		t.Fatalf("recovery failed: snap=%+v failing=%q", snap, p.failing)
+	}
+
+	// RequestedToken error, empty token, and zero ExpirationTimestamp.
+	csErr := fake.NewSimpleClientset()
+	csErr.PrependReactor("create", "serviceaccounts", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("forbidden")
+	})
+	rt := NewRequestedToken(csErr, "ns", "sa")
+	if _, err := rt.Token(context.Background()); err == nil || !strings.Contains(err.Error(), "forbidden") {
+		t.Fatalf("CreateToken error: %v", err)
+	}
+
+	csEmpty := fake.NewSimpleClientset()
+	csEmpty.PrependReactor("create", "serviceaccounts", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, &authv1.TokenRequest{}, nil
+	})
+	if _, err := NewRequestedToken(csEmpty, "ns", "sa").Token(context.Background()); err == nil || !strings.Contains(err.Error(), "empty token") {
+		t.Fatalf("empty token: %v", err)
+	}
+
+	csZeroExp := fake.NewSimpleClientset()
+	csZeroExp.PrependReactor("create", "serviceaccounts", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, &authv1.TokenRequest{Status: authv1.TokenRequestStatus{Token: "tok-zero-exp"}}, nil
+	})
+	rtZero := NewRequestedToken(csZeroExp, "ns", "sa")
+	if tok, err := rtZero.Token(context.Background()); err != nil || tok != "tok-zero-exp" || rtZero.until.IsZero() {
+		t.Fatalf("zero exp: tok=%q err=%v until=%v", tok, err, rtZero.until)
+	}
+
+	// bearer.RoundTrip closes req.Body when TokenSource fails.
+	var closed atomic.Bool
+	req, _ := http.NewRequest(http.MethodPost, "https://example.invalid", closingReader{onClose: func() { closed.Store(true) }})
+	b := bearer{src: errTokenSource{err: errors.New("no token")}, next: http.DefaultTransport}
+	if _, err := b.RoundTrip(req); err == nil || !closed.Load() {
+		t.Fatalf("bearer error: err=%v closed=%v", err, closed.Load())
+	}
+}
+
+type errTokenSource struct{ err error }
+
+func (e errTokenSource) Token(context.Context) (string, error) { return "", e.err }
+
+type closingReader struct {
+	io.Reader
+	onClose func()
+}
+
+func (c closingReader) Read([]byte) (int, error) { return 0, io.EOF }
+func (c closingReader) Close() error             { c.onClose(); return nil }

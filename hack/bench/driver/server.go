@@ -21,6 +21,13 @@ import (
 // clockTicks is USER_HZ, the unit of the CPU times in /proc/<pid>/stat.
 const clockTicks = 100
 
+var (
+	serverStopTimeout = 15 * time.Second
+	sampleInterval    = 250 * time.Millisecond
+	// clearRefs is the file that resets the peak RSS of a process.
+	clearRefs = "/proc/%d/clear_refs"
+)
+
 // server is a running k9w process.
 type server struct {
 	cmd  *exec.Cmd
@@ -83,7 +90,7 @@ func (s *server) stop() {
 	_ = s.cmd.Process.Signal(syscall.SIGTERM)
 	select {
 	case <-s.done:
-	case <-time.After(15 * time.Second):
+	case <-time.After(serverStopTimeout):
 		_ = s.cmd.Process.Kill()
 		<-s.done
 	}
@@ -125,7 +132,7 @@ func statusKiB(status []byte, field string) int64 {
 
 // resetPeak makes VmHWM start again from the current RSS.
 func (s *server) resetPeak() error {
-	return os.WriteFile(fmt.Sprintf("/proc/%d/clear_refs", s.cmd.Process.Pid), []byte("5"), 0o200)
+	return os.WriteFile(fmt.Sprintf(clearRefs, s.cmd.Process.Pid), []byte("5"), 0o200)
 }
 
 // cpuTime is the user plus system time the process has used.
@@ -160,7 +167,7 @@ func (s *server) sample() *sampler {
 	sm := &sampler{stop: make(chan struct{}), done: make(chan struct{})}
 	go func() {
 		defer close(sm.done)
-		t := time.NewTicker(250 * time.Millisecond)
+		t := time.NewTicker(sampleInterval)
 		defer t.Stop()
 		for {
 			if v := s.memKiB("VmRSS"); v > 0 {

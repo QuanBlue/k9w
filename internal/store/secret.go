@@ -80,7 +80,7 @@ func ConvFileBackends(dir string) ([]Backend, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	st, err := os.Stat(dir)
+	st, err := osStat(dir)
 	if err != nil {
 		return nil, err
 	}
@@ -113,6 +113,17 @@ func InClusterConvBackends(namespace string) ([]Backend, error) {
 
 // saNamespaceFile is where the kubelet mounts the pod's namespace.
 const saNamespaceFile = "/var/run/secrets/kubernetes.io/serviceaccount/namespace"
+
+// Hooks for tests: neither fails for the values the code passes.
+var (
+	jsonMarshal = json.Marshal
+	osStat      = os.Stat
+)
+
+var (
+	inClusterConfigFn = rest.InClusterConfig
+	saNamespacePath   = saNamespaceFile
+)
 
 const (
 	secretRequestTimeout = 15 * time.Second
@@ -185,7 +196,7 @@ func NewSecretBackend(cfg *rest.Config, namespace, name string) (*SecretBackend,
 
 // InClusterNamespace returns the namespace the pod runs in.
 func InClusterNamespace() (string, error) {
-	b, err := os.ReadFile(saNamespaceFile)
+	b, err := os.ReadFile(saNamespacePath)
 	if err != nil {
 		return "", fmt.Errorf("store: cannot read pod namespace: %w", err)
 	}
@@ -195,7 +206,7 @@ func InClusterNamespace() (string, error) {
 // InClusterBackends returns the users and keys backends for a pod, using its
 // ServiceAccount and namespace. An empty namespace means the pod's own.
 func InClusterBackends(namespace string) (users, keys *SecretBackend, err error) {
-	cfg, err := rest.InClusterConfig()
+	cfg, err := inClusterConfigFn()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -216,7 +227,7 @@ func InClusterBackends(namespace string) (users, keys *SecretBackend, err error)
 // InClusterAIBackend returns the backend of Secret k9w-ai for a pod, like
 // InClusterBackends. It does not check that the Secret exists.
 func InClusterAIBackend(namespace string) (*SecretBackend, error) {
-	cfg, err := rest.InClusterConfig()
+	cfg, err := inClusterConfigFn()
 	if err != nil {
 		return nil, err
 	}
@@ -231,7 +242,7 @@ func InClusterAIBackend(namespace string) (*SecretBackend, error) {
 // InClusterClustersBackend returns the backend of Secret k9w-clusters for a
 // pod, like InClusterAIBackend. It does not check that the Secret exists.
 func InClusterClustersBackend(namespace string) (*SecretBackend, error) {
-	cfg, err := rest.InClusterConfig()
+	cfg, err := inClusterConfigFn()
 	if err != nil {
 		return nil, err
 	}
@@ -246,7 +257,7 @@ func InClusterClustersBackend(namespace string) (*SecretBackend, error) {
 // InClusterSecretBackend returns the backend of Secret name for a pod, like
 // InClusterAIBackend. It does not check that the Secret exists.
 func InClusterSecretBackend(namespace, name string) (*SecretBackend, error) {
-	cfg, err := rest.InClusterConfig()
+	cfg, err := inClusterConfigFn()
 	if err != nil {
 		return nil, err
 	}
@@ -380,14 +391,14 @@ func (s *SecretBackend) Save(ctx context.Context, base Snapshot, data map[string
 	rv, _ := json.Marshal(base.Version)
 	meta["resourceVersion"] = rv
 	delete(meta, "managedFields")
-	mb, err := json.Marshal(meta)
+	mb, err := jsonMarshal(meta)
 	if err != nil {
 		return err
 	}
 	obj.Metadata = mb
 	obj.APIVersion, obj.Kind = "v1", "Secret"
 	obj.Data = data
-	body, err := json.Marshal(obj)
+	body, err := jsonMarshal(obj)
 	if err != nil {
 		return err
 	}

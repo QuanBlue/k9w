@@ -16,6 +16,8 @@ describe("versionStale", () => {
     expect(versionStale("dev", "dev")).toBe(false);
     expect(versionStale("v0.4.0", "")).toBe(false);
     expect(versionStale("v0.4.0", undefined)).toBe(false);
+    expect(versionStale(undefined, "v0.4.0")).toBe(false);
+    expect(versionStale(null, "v0.4.0")).toBe(false);
     expect(versionStale("", "v0.4.0")).toBe(false);
     expect(versionStale("v0.4.0", "unknown")).toBe(false);
   });

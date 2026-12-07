@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, deleteObject, enrollConfirm, errorText, keepRecentFailures, recentFailuresText, takeRecentFailures, waitText, getMe, getObjectJson, lastRequestAt, setCsrfToken, setSessionLostHandler, setSessionRotatedHandler, stepUp, logout } from "./api";
+import { ApiError, deleteObject, enrollConfirm, errorText, keepRecentFailures, recentFailuresText, takeRecentFailures, waitText, getMe, getObjectJson, lastRequestAt, serverMessage, setCsrfToken, setSessionLostHandler, setSessionRotatedHandler, stepUp, logout } from "./api";
 
 type Call = { path: string; token?: string; body?: unknown };
 
@@ -62,6 +62,89 @@ describe("API client and replaced sessions", () => {
     await deleteObject("x");
     expect(s.calls.at(-1)).toMatchObject({ path: "/api/object/x", token: "t1+" });
     expect(lost).toEqual([]);
+  });
+
+  it("a write refused during a step-up waits for it, then repeats with the new token", async () => {
+    const s = fakeServer();
+    await getMe();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let writeSent!: () => void;
+    const sent = new Promise<void>((r) => (writeSent = r));
+    const inner = globalThis.fetch;
+    vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
+      if (path === "/api/object/x" && s.calls.every((c) => c.path !== "/api/object/x")) {
+        // the first try left with the old token; the step-up rotates the session before it is answered
+        await inner(path, init);
+        writeSent();
+        await gate;
+        return new Response(JSON.stringify({ error: { code: "csrf_failed" } }), { status: 403 });
+      }
+      if (path === "/api/auth/stepup") {
+        await sent;
+        const res = await inner(path, init);
+        release();
+        return res;
+      }
+      return inner(path, init);
+    });
+    const write = deleteObject("x");
+    const stepping = stepUp("123456");
+    await Promise.all([write, stepping]);
+    const writes = s.calls.filter((c) => c.path === "/api/object/x");
+    expect(writes).toHaveLength(2);
+    expect(writes[1]!.token).toBe(s.token);
+    expect(lost).toEqual([]);
+  });
+
+  it("a step-up refused for its CSRF token refreshes the token and repeats itself", async () => {
+    const s = fakeServer();
+    await getMe();
+    s.rotate(); // another tab replaced the session: the step-up leaves with a stale token
+    await stepUp("123456");
+    const ups = s.calls.filter((c) => c.path === "/api/auth/stepup");
+    expect(ups.map((c) => c.token)).toEqual(["t1", "t1+"]);
+    expect(s.token).toBe("t1++");
+  });
+
+  it("repeats a refused write after a refresh whose answer has no CSRF token", async () => {
+    const calls: { path: string; token?: string }[] = [];
+    let first = true;
+    vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
+      calls.push({ path, token: (init.headers as Record<string, string>)["X-CSRF-Token"] });
+      if (path === "/api/me") {
+        const body = calls.length === 1 ? { username: "alice", csrfToken: "t1" } : { username: "alice" };
+        return new Response(JSON.stringify(body), { status: 200 });
+      }
+      if (first) {
+        first = false;
+        return new Response(JSON.stringify({ error: { code: "csrf_failed" } }), { status: 403 });
+      }
+      return new Response("", { status: 200 }); // an empty body reads as {}
+    });
+    await getMe();
+    await expect(deleteObject("x")).resolves.toEqual({});
+    expect(calls).toEqual([
+      { path: "/api/me", token: undefined },
+      { path: "/api/object/x", token: "t1" },
+      { path: "/api/me", token: undefined },
+      { path: "/api/object/x", token: undefined },
+    ]);
+  });
+
+  it("sends the delete propagation, the new user's access, and reads a missing resource list as empty", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    vi.stubGlobal("fetch", async (_path: string, init: RequestInit) => {
+      bodies.push(init.body ? JSON.parse(init.body as string) : undefined);
+      return new Response("{}", { status: 200 });
+    });
+    const api = await import("./api");
+    await deleteObject("x", false, undefined, "Orphan");
+    await deleteObject("x", false, undefined, "Background");
+    const access = { cluster: "prod", role: "viewer" as const, namespaces: ["dev"] };
+    await api.createUser("bob", [], access);
+    expect(bodies).toEqual([{ propagationPolicy: "Orphan" }, {}, { username: "bob", groups: [], access }]);
+    expect(await api.getResources()).toEqual([]);
   });
 
   it("does not repeat a request as another account", async () => {
@@ -178,5 +261,218 @@ describe("sign-in refusals and failures", () => {
     expect(takeRecentFailures()).toBeUndefined();
     expect(recentFailuresText(f!)).toMatch(/^3 failed sign-ins on your account since your last sign-in, the last at .+\. If that was not you, change your password\.$/);
     expect(recentFailuresText({ count: 1, last: "bad" })).toBe("1 failed sign-in on your account since your last sign-in. If that was not you, change your password.");
+  });
+
+  it("covers session loss holding, restore running, cluster gone, parseRetryAfter, role predicates, and REST wrappers", async () => {
+    const api = await import("./api");
+
+    // parseRetryAfter: null, seconds, HTTP date future/past, invalid
+    expect(api.parseRetryAfter(null, 1000)).toBeUndefined();
+    expect(api.parseRetryAfter("30", 1000)).toBe(30);
+    expect(api.parseRetryAfter("0", 1000)).toBe(0);
+    const future = new Date(10_000).toUTCString();
+    expect(api.parseRetryAfter(future, 5_000)).toBe(5);
+    expect(api.parseRetryAfter(new Date(1_000).toUTCString(), 5_000)).toBe(0);
+    expect(api.parseRetryAfter("not-a-date", 1000)).toBeUndefined();
+
+    // holdSessionLoss, sessionLossHeld, reportSessionLost
+    const lost = vi.fn();
+    api.setSessionLostHandler(lost);
+    expect(api.sessionLossHeld()).toBe(false);
+    const rel = api.holdSessionLoss();
+    expect(api.sessionLossHeld()).toBe(true);
+    api.reportSessionLost("unauthenticated");
+    expect(lost).not.toHaveBeenCalled();
+    rel();
+    rel(); // idempotent
+    expect(api.sessionLossHeld()).toBe(false);
+    expect(lost).toHaveBeenCalledWith("unauthenticated");
+    api.reportSessionLost("totp_required");
+    expect(lost).toHaveBeenCalledWith("totp_required");
+    api.setSessionLostHandler(undefined);
+
+    // reportClusterGone
+    const gone = vi.fn();
+    api.setClusterGoneHandler(gone);
+    api.reportClusterGone("prod");
+    api.reportClusterGone();
+    expect(gone).toHaveBeenCalledWith("prod");
+    api.setClusterGoneHandler(undefined);
+
+    // isSuperAdmin, isClusterAdmin, isAdmin
+    const baseMe = { username: "u", groups: [] as string[], features: { readOnly: false, exec: true, secretReveal: true, portForward: true }, csrfToken: "" };
+    expect(api.isSuperAdmin({ ...baseMe, mode: "local", superAdmin: true })).toBe(true);
+    expect(api.isSuperAdmin({ ...baseMe, mode: "local", groups: [api.ADMIN_GROUP] })).toBe(true);
+    expect(api.isClusterAdmin({ ...baseMe, mode: "local", adminClusters: ["c1"] })).toBe(true);
+    expect(api.isAdmin({ ...baseMe, mode: "local", adminClusters: ["c1"] })).toBe(true);
+    expect(api.isAdmin({ ...baseMe, mode: "dev" })).toBe(false);
+
+    // 503 restore_in_progress + setRestoreRunningHandler
+    const onRestore = vi.fn();
+    api.setRestoreRunningHandler(onRestore);
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ error: { code: "restore_in_progress", message: "restoring" } }), { status: 503 }));
+    await expect(api.request("/api/foo")).rejects.toThrow("restoring");
+    expect(onRestore).toHaveBeenCalledTimes(1);
+    api.setRestoreRunningHandler(undefined);
+
+    // Exercise all REST wrappers against a recording fetch
+    const calls: { url: string; method: string; body?: string }[] = [];
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      calls.push({ url: String(url), method: init?.method ?? "GET", body: typeof init?.body === "string" ? init.body : undefined });
+      if (String(url).includes("/rbac.yaml")) return new Response("apiVersion: rbac.authorization.k8s.io/v1", { status: 200 });
+      return new Response(JSON.stringify({ items: [], namespaces: ["default"], resources: [], users: [], groups: [], clusters: [], sessions: [], ok: true }), { status: 200 });
+    });
+
+    api.setCsrfToken("tok");
+    expect(api.featuresFor("default")).toBeUndefined();
+    await api.getMe();
+    expect(api.featuresFor("default")).toBeUndefined();
+    await api.getSession();
+    await api.getNamespaces();
+    await api.getResources();
+
+    const gvr = { group: "apps", version: "v1", resource: "deployments" };
+    const core = { group: "", version: "v1", resource: "pods" };
+    expect(api.objectPath(gvr, "dev", "web")).toBe("apps/v1/deployments/dev/web");
+    expect(api.objectPath(core, "_", "n1")).toBe("_/v1/pods/_/n1");
+    await api.getObjectYaml("v1/pods/dev/p1");
+    await api.getObjectJson("v1/pods/dev/p1", { background: true });
+    await api.getDescribe("v1/pods/dev/p1");
+    await api.getXRay(gvr, "dev", "web", { background: true });
+    await api.getXRay(core, "dev", undefined);
+    await api.objectAction("restart", "apps/v1/deployments/dev/web");
+    await api.revealSecret("v1/secrets/dev/s1");
+    await api.revealSecretJson("v1/secrets/dev/s1");
+    await api.applyYaml("v1/pods/dev/p1", "kind: Pod", true);
+    await api.deleteObject("v1/pods/dev/p1", true, undefined, "Foreground");
+    await api.scaleObject("apps/v1/deployments/dev/web", 3);
+    await api.restartObject("apps/v1/deployments/dev/web");
+
+    await api.getHelmHistory("dev", "app");
+    await api.getHelmManifest("dev", "app", 2);
+    await api.getHelmManifest("dev", "app");
+    await api.getHelmNotes("dev", "app", 2);
+    await api.getHelmNotes("dev", "app");
+    await api.getHelmValues("dev", "app", { rev: 2, all: true });
+    await api.getHelmValues("dev", "app");
+    await api.rollbackHelm("dev", "app", 1);
+    await api.uninstallHelm("dev", "app");
+
+    await api.createPortForward({ namespace: "dev", pod: "p1", port: 8080 });
+    await api.listPortForwards({ background: true });
+    await api.stopPortForward("pf-1");
+
+    await api.getCanIRules("dev", "alice");
+    await api.getCanIRules("dev");
+    await api.getCanI({ namespace: "dev", verb: "get", group: "", resource: "pods", name: "p1", user: "alice" });
+    await api.getCanI({ namespace: "dev", verb: "list", group: "apps", resource: "deployments" });
+
+    await api.getAuthMethods();
+    await api.login("u", "p");
+    await api.enrollLinkInfo("tok");
+    await api.redeemEnrollLink("tok", "pw");
+    await api.listSessions();
+    await api.endSession("s1");
+    await api.choosePassword("old", "new");
+    await api.verifyTotp("123456");
+    await api.verifyRecovery("REC-1");
+    await api.enrollStart();
+    await api.enrollConfirm("123456", "pw");
+    await api.logout();
+    await api.logoutAll();
+
+    await api.signInStatus();
+    await api.listUsers();
+    await api.createUser("bob", ["devs"]);
+    await api.patchUser("bob", { disabled: true });
+    await api.deleteUser("bob");
+    await api.userOp("bob", "unlock");
+    await api.listGroups();
+    await api.createGroup("ops", "view", ["dev"]);
+    await api.deleteGroup("ops");
+    await api.groupMembers("ops", { add: ["bob"] });
+    await api.listAudit({ user: "bob" });
+    await api.auditActions();
+
+    await api.getSettings();
+    await api.putSettings({ a: "1" });
+    await api.getBackupSettings();
+    await api.putBackupSettings({ b: "2" });
+    await api.testBackupSettings({ b: "2" });
+    await api.confirmSettings();
+    await api.changePassword("old", "new");
+
+    await api.listClusters();
+    await api.listAdminClusters();
+    await api.addCluster({ id: "c2", name: "C2", mode: "shared" } as any);
+    await api.updateCluster("c2", { name: "C2b" } as any);
+    await api.putClusterAccess("c2", []);
+    await api.markRbacApplied("c2");
+    await api.deleteCluster("c2");
+    await api.testNewCluster({ name: "C2" } as any);
+    await api.testStoredCluster("c2");
+
+    // getClusterRbacYaml (with and without id, plus HTTP error and network error)
+    expect(await api.getClusterRbacYaml("c2")).toContain("rbac");
+    expect(await api.getClusterRbacYaml()).toContain("rbac");
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ error: { code: "err", message: "no rbac" } }), { status: 404 }));
+    await expect(api.getClusterRbacYaml("c2")).rejects.toThrow("HTTP 404");
+    vi.stubGlobal("fetch", async () => { throw new TypeError("offline"); });
+    await expect(api.getClusterRbacYaml("c2")).rejects.toThrow("server unreachable");
+
+    // refreshSession failure during 401 retry + /api/me retry while rotating is in flight
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ username: "alice", csrfToken: "tok" }), { status: 200 }));
+    await api.getMe();
+
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/api/fail-me")) return new Response(JSON.stringify({ error: { code: "unauthenticated", message: "nope" } }), { status: 401 });
+      if (url.endsWith("/api/me")) return new Response(JSON.stringify({ error: { code: "unauthenticated", message: "gone" } }), { status: 401 });
+      return new Response("{}", { status: 200 });
+    });
+    await expect(api.request("/api/fail-me")).rejects.toThrow("nope");
+
+    let releaseRot!: () => void;
+    const rotGate = new Promise<void>((r) => { releaseRot = r; });
+    let meResolveFirst!: () => void;
+    const meHold = new Promise<void>((r) => { meResolveFirst = r; });
+    let step = 0;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/auth/stepup")) {
+        meResolveFirst();
+        await rotGate;
+        return new Response(JSON.stringify({ csrfToken: "new-tok" }), { status: 200 });
+      }
+      if (url.endsWith("/api/me")) {
+        step++;
+        if (step === 1) {
+          await meHold;
+          return new Response(JSON.stringify({ error: { code: "unauthenticated", message: "rotated" } }), { status: 401 });
+        }
+        return new Response(JSON.stringify({ username: "alice", csrfToken: "new-tok" }), { status: 200 });
+      }
+      return new Response("{}", { status: 200 });
+    });
+    const meP = api.request<{ username: string }>("/api/me");
+    const rotP = api.stepUp("pw");
+    releaseRot();
+    await rotP;
+    expect((await meP).username).toBe("alice");
+
+    expect(calls.length).toBeGreaterThan(50);
+    vi.unstubAllGlobals();
+    api.setCsrfToken("");
+  });
+});
+
+describe("serverMessage", () => {
+  it("returns only the text the server wrote, never the filled-in status", () => {
+    expect(serverMessage(new ApiError(409, "proposal_stale", "changed", undefined, { error: { code: "proposal_stale", message: "changed" } }))).toBe("changed");
+    expect(serverMessage(new ApiError(409, "proposal_stale", "HTTP 409", undefined, { error: { code: "proposal_stale", message: "" } }))).toBe("");
+    expect(serverMessage(new ApiError(409, "proposal_stale", "HTTP 409", undefined, { error: { code: "proposal_stale" } }))).toBe("");
+    expect(serverMessage(new ApiError(409, "409", "Conflict", undefined, { message: "top-level" }))).toBe("");
+    expect(serverMessage(new ApiError(409, "409", "Conflict"))).toBe("");
+    expect(serverMessage(new ApiError(409, "x", "m", undefined, { error: { message: 7 } }))).toBe("");
   });
 });

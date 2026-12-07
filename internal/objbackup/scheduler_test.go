@@ -907,3 +907,284 @@ func TestFailedPruneWarns(t *testing.T) {
 		t.Fatalf("%+v", st)
 	}
 }
+
+type failingBackend struct {
+	loadErr   error
+	saveErr   error
+	nilData   bool
+	conflicts int
+	loads     int
+	saved     map[string][]byte
+}
+
+func (b *failingBackend) Load(context.Context) (store.Snapshot, error) {
+	b.loads++
+	if b.loadErr != nil {
+		return store.Snapshot{}, b.loadErr
+	}
+	if b.nilData {
+		return store.Snapshot{Data: nil}, nil
+	}
+	return store.Snapshot{Data: maps.Clone(b.saved)}, nil
+}
+
+func (b *failingBackend) Save(_ context.Context, _ store.Snapshot, data map[string][]byte) error {
+	if b.conflicts > 0 {
+		b.conflicts--
+		return store.ErrConflict
+	}
+	if b.saveErr != nil {
+		return b.saveErr
+	}
+	b.saved = maps.Clone(data)
+	return nil
+}
+
+type errBucket struct {
+	*memBucket
+	listErr error
+	headErr map[string]error
+	getRC   io.ReadCloser
+}
+
+func (e *errBucket) List(ctx context.Context, prefix string) ([]objstore.Object, error) {
+	if e.listErr != nil {
+		return nil, e.listErr
+	}
+	return e.memBucket.List(ctx, prefix)
+}
+
+func (e *errBucket) Head(ctx context.Context, key string) (objstore.Object, error) {
+	if err := e.headErr[key]; err != nil {
+		return objstore.Object{}, err
+	}
+	return e.memBucket.Head(ctx, key)
+}
+
+func (e *errBucket) Get(ctx context.Context, key string) (io.ReadCloser, int64, error) {
+	if e.getRC != nil {
+		return e.getRC, -1, nil
+	}
+	return e.memBucket.Get(ctx, key)
+}
+
+type namelessBucket struct{ Bucket }
+
+type errReader struct{ err error }
+
+func (e errReader) Read([]byte) (int, error) { return 0, e.err }
+func (e errReader) Close() error             { return nil }
+
+func TestCronAndStateEdgeCases(t *testing.T) {
+	for _, spec := range []string{"@hourly", "@weekly", "5/15 * * * *"} {
+		cr, err := ParseCron(spec)
+		if err != nil {
+			t.Fatalf("ParseCron(%q): %v", spec, err)
+		}
+		if cr.String() != spec {
+			t.Errorf("String = %q, want %q", cr.String(), spec)
+		}
+	}
+	// A zero Cron never matches any day.
+	if got := (&Cron{}).Next(time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)); !got.IsZero() {
+		t.Fatalf("zero Cron Next = %v", got)
+	}
+
+	// decodeState with corrupt JSON returns zero State.
+	if st := decodeState(map[string][]byte{DataKey: []byte("{bad")}); st.Run != nil || st.Last != nil {
+		t.Fatalf("corrupt state: %+v", st)
+	}
+
+	// Read and update error/conflict paths.
+	fb := &failingBackend{loadErr: errors.New("load boom")}
+	if _, err := Read(context.Background(), fb); err == nil {
+		t.Fatal("expected Read error")
+	}
+	if _, err := update(context.Background(), fb, func(*State) error { return nil }); err == nil {
+		t.Fatal("expected update load error")
+	}
+
+	// update with nil snap.Data and 1 conflict retry succeeds.
+	fb2 := &failingBackend{nilData: true, conflicts: 1}
+	if _, err := update(context.Background(), fb2, func(s *State) error { s.Attempts = 2; return nil }); err != nil {
+		t.Fatalf("update retry: %v", err)
+	}
+	// update exhausting CASAttempts returns store.ErrConflict.
+	fb3 := &failingBackend{conflicts: store.CASAttempts + 1}
+	if _, err := update(context.Background(), fb3, func(*State) error { return nil }); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("expected ErrConflict, got %v", err)
+	}
+	// update with cancelled context on backoff returns ctx.Err().
+	ctx, cancel := context.WithCancel(context.Background())
+	fb4 := &failingBackend{conflicts: 1}
+	cancel()
+	if _, err := update(ctx, fb4, func(*State) error { return nil }); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled, got %v", err)
+	}
+}
+
+func TestSchedulerEdgeCases(t *testing.T) {
+	f := newFixture(t)
+
+	// New validation: missing required fields, and nil Audit/Now defaults.
+	if _, err := New(Options{}); err == nil {
+		t.Fatal("expected New error for missing fields")
+	}
+	cr, _ := ParseCron(DefaultSchedule)
+	sDef, err := New(Options{
+		Bucket:     f.bucket,
+		Cron:       cr,
+		Keep:       1,
+		Recipients: []backup.Recipient{f.id.Recipient()},
+		Env:        func() (*backup.Env, error) { return f.env, nil },
+		State:      f.state,
+	})
+	if err != nil {
+		t.Fatalf("New defaults: %v", err)
+	}
+	if sDef.Warning() != "" {
+		t.Fatalf("uncached Warning = %q", sDef.Warning())
+	}
+
+	// Start/Stop loop exercises ticker and context cancellation.
+	sLoop := f.scheduler(t, "pod-loop", func(o *Options) {
+		o.Tick = 5 * time.Millisecond
+		o.Paused = func() bool { return true }
+	})
+	sLoop.Start()
+	time.Sleep(15 * time.Millisecond)
+	sLoop.Stop()
+
+	// Tick early exits: cancelled ctx, paused, zero Cron.Prev, failing state, already running.
+	cctx, ccancel := context.WithCancel(context.Background())
+	ccancel()
+	sDef.Tick(cctx)
+
+	sZero := f.scheduler(t, "pod-z", nil)
+	sZero.o.Cron = &Cron{}
+	sZero.Tick(context.Background())
+
+	sFailState := f.scheduler(t, "pod-f", func(o *Options) {
+		o.State = &failingBackend{loadErr: errors.New("state down")}
+	})
+	sFailState.Tick(context.Background())
+	if _, err := sFailState.Status(context.Background(), "ep", "creds"); err == nil {
+		t.Fatal("expected Status error")
+	}
+	sFailState.finish(context.Background(), &Claim{ID: "c1"}, Result{})
+
+	// begin() returning false in Tick and RunNow.
+	sBusy := f.scheduler(t, "pod-b", nil)
+	sBusy.running = true
+	sBusy.Tick(context.Background())
+	if _, err := sBusy.RunNow(context.Background(), "alice"); !errors.Is(err, ErrBusy) {
+		t.Fatalf("RunNow while running: %v", err)
+	}
+	sBusy.running = false
+
+	now := f.clk.now()
+	// upload: paused, Env error, and all nameTries existing.
+	sUp := f.scheduler(t, "pod-u", func(o *Options) {
+		o.Paused = func() bool { return true }
+	})
+	if _, err := sUp.upload(context.Background(), &Result{Started: now}); err == nil || !strings.Contains(err.Error(), "restore is in progress") {
+		t.Fatalf("paused upload: %v", err)
+	}
+	sUp.o.Paused = func() bool { return false }
+	sUp.o.Env = func() (*backup.Env, error) { return nil, errors.New("env boom") }
+	if _, err := sUp.upload(context.Background(), &Result{Started: now}); err == nil || !strings.Contains(err.Error(), "opening the installation") {
+		t.Fatalf("env err upload: %v", err)
+	}
+	sUp.o.Env = func() (*backup.Env, error) { return f.env, nil }
+	for i := range nameTries {
+		k := sUp.o.Prefix + backup.FileName(now.Add(time.Duration(i)*time.Second))
+		f.bucket.objects[k] = []byte("taken")
+	}
+	if _, err := sUp.upload(context.Background(), &Result{Started: now}); !objstore.IsExists(err) {
+		t.Fatalf("all nameTries taken: %v", err)
+	}
+
+	// prune: nil tag, List error, Head 404 (ignored) + Head 500 (reported).
+	if n, err := sUp.prune(context.Background(), "k", nil); n != 0 || err != nil {
+		t.Fatalf("nil tag prune: %d %v", n, err)
+	}
+	eb := &errBucket{memBucket: newBucket(), listErr: errors.New("list down"), headErr: map[string]error{}}
+	sPrune := f.scheduler(t, "pod-p", func(o *Options) { o.Bucket = eb })
+	if _, err := sPrune.prune(context.Background(), "k", func(k, s string) string { return "t" }); err == nil {
+		t.Fatal("expected prune list error")
+	}
+	eb.listErr = nil
+	k404 := sPrune.o.Prefix + "k9w-backup-20261201-010000.k9wb"
+	k500 := sPrune.o.Prefix + "k9w-backup-20261201-020000.k9wb"
+	eb.objects[k404] = []byte("x")
+	eb.objects[k500] = []byte("x")
+	eb.headErr[k404] = &objstore.Error{Op: "head", Status: 404, Code: "NoSuchKey"}
+	eb.headErr[k500] = &objstore.Error{Op: "head", Status: 500}
+	if _, err := sPrune.prune(context.Background(), "keep", func(k, s string) string { return "t" }); err == nil || !strings.Contains(err.Error(), "500") {
+		t.Fatalf("expected 500 head error, got %v", err)
+	}
+
+	// Status with active claim, nameless bucket, and overdue LastOK warning.
+	sWarn := f.scheduler(t, "pod-w", func(o *Options) { o.Bucket = namelessBucket{f.bucket} })
+	_, _ = update(context.Background(), f.state, func(st *State) error {
+		st.Run = &Claim{ID: "active-1", Trigger: TriggerManual, At: now, TTLSeconds: 600}
+		st.Last = &Result{OK: true, Finished: now.Add(-72 * time.Hour)}
+		st.LastOK = &Result{OK: true, Finished: now.Add(-72 * time.Hour)}
+		return nil
+	})
+	st, err := sWarn.Status(context.Background(), "ep", "creds")
+	if err != nil || st.Bucket != "" || st.Running == nil || !strings.Contains(st.Warning, "no backup to object storage since") {
+		t.Fatalf("Status overdue/active: %+v err=%v", st, err)
+	}
+
+	// ListBucket: List error, safety + scheduled + other kinds, sorting (LastModified + tie-break Key), and >maxHeads skip.
+	eb2 := &errBucket{memBucket: newBucket(), listErr: errors.New("list fail")}
+	if _, err := ListBucket(context.Background(), eb2, "k9w/"); err == nil {
+		t.Fatal("expected ListBucket error")
+	}
+	eb2.listErr = nil
+	t1 := now
+	t2 := now.Add(-time.Hour)
+	eb2.objects["k9w/safety/k9w-safety-20261202-010000.k9wb"] = []byte("s")
+	eb2.times["k9w/safety/k9w-safety-20261202-010000.k9wb"] = t1
+	eb2.objects["k9w/notes.txt"] = []byte("o")
+	eb2.times["k9w/notes.txt"] = t2
+	for i := 0; i < maxHeads+2; i++ {
+		k := fmt.Sprintf("k9w/k9w-backup-20261201-%06d.k9wb", i)
+		eb2.objects[k] = []byte("b")
+		eb2.times[k] = t2 // same LastModified exercises key tie-breaker
+	}
+	entries, err := ListBucket(context.Background(), eb2, "k9w/")
+	if err != nil || len(entries) != maxHeads+4 || entries[0].Kind != "safety" {
+		t.Fatalf("ListBucket: err=%v len=%d first=%+v", err, len(entries), entries[0])
+	}
+
+	// OpenObject: Get error, and stream read error -> StorageError (.Error and .Unwrap).
+	if _, err := OpenObject(context.Background(), eb2, "missing", 0, func(io.Reader) (*backup.Bundle, error) { return nil, nil }); err == nil {
+		t.Fatal("expected Get error")
+	}
+	streamErr := errors.New("conn reset")
+	eb2.getRC = errReader{err: streamErr}
+	_, err = OpenObject(context.Background(), eb2, "k", 1024, func(r io.Reader) (*backup.Bundle, error) {
+		_, rerr := io.ReadAll(r)
+		return nil, rerr
+	})
+	var se *StorageError
+	if !errors.As(err, &se) || se.Error() != "conn reset" || !errors.Is(se, streamErr) {
+		t.Fatalf("expected StorageError wrapping streamErr, got %v", err)
+	}
+
+	// metaValue non-printable replacement and errorCode branches.
+	if got := metaValue("a\nb\x7fc"); got != "a_b_c" {
+		t.Fatalf("metaValue = %q", got)
+	}
+	if got := errorCode(&objstore.Error{Status: 503}); got != "http-503" {
+		t.Fatalf("errorCode http-503 = %q", got)
+	}
+	if got := errorCode(backup.ErrBusy); got != "state-busy" {
+		t.Fatalf("errorCode ErrBusy = %q", got)
+	}
+	if got := errorCode(errors.New("bad web identity token")); got != "credentials" {
+		t.Fatalf("errorCode credentials = %q", got)
+	}
+}

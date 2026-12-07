@@ -64,6 +64,7 @@ describe("YAML colouring", () => {
       ["- ", "y-punct"],
       ["80", "y-num"],
     ]);
+    expect(cls("-")).toEqual([["-", "y-punct"]]);
     expect(cls("script: |").at(-1)).toEqual(["|", "y-punct"]);
     expect(cls("url: http://x:80/a")).toEqual([
       ["url", "y-key"],
@@ -91,6 +92,10 @@ describe("segments (colour + search highlight)", () => {
       ["web", "y-str m-hit"],
       ["web", "y-str m-cur"],
     ]);
+  });
+  it("returns tokens unchanged when there are no match ranges", () => {
+    const toks = tokenizeYaml("name: web");
+    expect(segments(toks, [])).toEqual(toks);
   });
   it("a match spanning tokens is split per token", () => {
     const segs = segments(tokenizeYaml("ab: cd"), [[1, 5]]);

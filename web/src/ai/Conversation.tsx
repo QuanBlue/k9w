@@ -39,7 +39,7 @@ import { confirmBlock } from "./propose";
 import { visible } from "./safe";
 import { pendingProposal, pendingQuestion, shownItems } from "./state";
 import type { Store } from "./store";
-import type { ConversationSummary, Item, ToolEvent, ViewContext } from "./wire";
+import type { Card, ConversationSummary, Item, ToolEvent, ViewContext } from "./wire";
 
 export type Mode = "panel" | "full";
 
@@ -901,16 +901,19 @@ export function Conversation(props: ConversationProps): JSX.Element {
   }
 
   function scroll(by: "down" | "up" | "top" | "bottom" | "pageDown" | "pageUp") {
+    // No provider: the panel shows a banner and there is no transcript to scroll.
+    if (!logEl) return;
     const page = Math.max(40, logEl.clientHeight - 36);
     const line = 36;
     const to = { down: logEl.scrollTop + line, up: logEl.scrollTop - line, pageDown: logEl.scrollTop + page, pageUp: logEl.scrollTop - page, top: 0, bottom: logEl.scrollHeight }[by];
     logEl.scrollTop = to;
   }
 
-  function openCard() {
-    const c = card();
-    const r = c ? cardRoute(c, props.reg()!) : null;
-    if (r) props.open(r);
+  /** The object of a card, the one clicked: a decided card keeps its link while another is pending. */
+  function cardOpener(c: Card): (() => void) | undefined {
+    const reg = props.reg();
+    const r = reg ? cardRoute(c, reg) : null;
+    return r ? () => props.open(r) : undefined;
   }
 
   // ---- keys: the assistant's own, in the capture phase so the page's shortcuts never see them ----
@@ -1320,7 +1323,7 @@ ${open() ? "click to hide the details" : "click for the details (t: all)"}`}
                 conflict={st.conflicts()[c().id]}
                 onForce={() => force()}
                 onReject={() => st.reject()}
-                onOpen={props.reg() && cardRoute(c(), props.reg()!) ? () => openCard() : undefined}
+                onOpen={cardOpener(c())}
                 hint={pending() ? hint() : undefined}
               />
             );

@@ -26,7 +26,7 @@ DEV_EXTERNAL_URL := http://localhost:5173
 # `make dev DEV_FLAGS=` runs with every feature at its safe default.
 DEV_FLAGS        ?= --feature-exec
 
-.PHONY: help build web dev test test-go test-web lint lint-go lint-web size vuln e2e bench image icons kustomize clean dist cross
+.PHONY: help build web dev test cover test-go test-web lint lint-go lint-web size vuln e2e bench image icons kustomize clean dist cross
 
 help: ## List targets
 	@awk 'BEGIN{FS=":.*## "} /^[a-zA-Z_-]+:.*## /{printf "  %-10s %s\n",$$1,$$2}' $(MAKEFILE_LIST)
@@ -62,6 +62,11 @@ test-go:
 
 test-web:
 	cd web && npm test
+
+cover: ## Unit-test coverage: Go (coverage.out) and frontend (web/coverage)
+	go test -coverprofile=coverage.out ./...
+	go tool cover -func=coverage.out | tail -1
+	cd web && npm run coverage
 
 lint: lint-go lint-web ## gofmt check, go vet, staticcheck, tsc --noEmit
 

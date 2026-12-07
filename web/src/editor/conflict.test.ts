@@ -55,4 +55,11 @@ describe("lineDiff", () => {
   it("ignores noise once removed", () => {
     expect(lineDiff(withoutNoise(doc("1", "a")), withoutNoise(doc("2", "a"))).every((l) => l.op === "…")).toBe(true);
   });
+  it("falls back to whole-block replacement when diff matrix exceeds MAX_CELLS", () => {
+    const a = Array.from({ length: 2001 }, (_, i) => `a${i}`).join("\n");
+    const b = Array.from({ length: 2001 }, (_, i) => `b${i}`).join("\n");
+    const d = lineDiff(a, b, 0);
+    expect(d.filter((l) => l.op === "-")).toHaveLength(2001);
+    expect(d.filter((l) => l.op === "+")).toHaveLength(2001);
+  });
 });

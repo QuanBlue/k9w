@@ -42,6 +42,7 @@ describe("parseSelector", () => {
     "n>x",
     `${"k".repeat(64)}=1`,
     `k=${"v".repeat(64)}`,
+    "app in (good, -bad)",
   ])("refuses %j", (input) => {
     const r = parseSelector(input);
     expect(r).toHaveProperty("error");

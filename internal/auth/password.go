@@ -1,7 +1,6 @@
 package auth
 
 import (
-	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
@@ -82,7 +81,7 @@ func (p PasswordParams) orDefault() PasswordParams {
 func HashPassword(pw string, p PasswordParams) (string, error) {
 	p = p.orDefault()
 	salt := make([]byte, p.SaltLen)
-	if _, err := rand.Read(salt); err != nil {
+	if _, err := entropyRead(salt); err != nil {
 		return "", err
 	}
 	key := argon2.IDKey([]byte(pw), salt, p.Time, p.Memory, p.Threads, p.KeyLen)

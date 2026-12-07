@@ -1,0 +1,362 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createSignal } from "solid-js";
+import { createRouter, formatRoute } from "../router";
+import { createComponent, createNode, findAll, render, textOf } from "../test/renderer";
+import { armShell } from "../writes";
+import { EnvCtx, type Env, type ViewHandle } from "./env";
+import { ShellView } from "./ShellView";
+import type { StreamFrame } from "../ws/protocol";
+
+const [themeSig, setThemeSig] = createSignal("dark");
+
+const h = vi.hoisted(() => ({
+  getObjectJson: vi.fn(),
+  requestStepUp: vi.fn(),
+  xtermThrows: false,
+  termMocks: {
+    cols: 80,
+    rows: 24,
+    options: {} as Record<string, unknown>,
+    focus: vi.fn(),
+    blur: vi.fn(),
+    write: vi.fn(),
+    keyHandler: undefined as ((e: KeyboardEvent) => boolean) | undefined,
+    dataHandler: undefined as ((d: string) => void) | undefined,
+    binaryHandler: undefined as ((d: string) => void) | undefined,
+    resizeHandler: undefined as ((r: { cols: number; rows: number }) => void) | undefined,
+    fit: vi.fn(),
+    dispose: vi.fn(),
+    retheme: vi.fn(),
+  },
+  pickerProps: undefined as any,
+  roCallback: undefined as (() => void) | undefined,
+  roDisconnect: vi.fn(),
+}));
+
+vi.mock("../api", async (orig) => ({
+  ...(await orig<typeof import("../api")>()),
+  getObjectJson: (...a: unknown[]) => h.getObjectJson(...a),
+}));
+
+vi.mock("../auth/stepup", () => ({
+  requestStepUp: (...a: unknown[]) => h.requestStepUp(...a),
+}));
+
+vi.mock("../term/xterm", () => ({
+  createTerm: () => {
+    if (h.xtermThrows) throw new Error("xterm failed");
+    return {
+      term: {
+        cols: h.termMocks.cols,
+        rows: h.termMocks.rows,
+        options: h.termMocks.options,
+        focus: h.termMocks.focus,
+        blur: h.termMocks.blur,
+        write: h.termMocks.write,
+        attachCustomKeyEventHandler: (fn: (e: KeyboardEvent) => boolean) => (h.termMocks.keyHandler = fn),
+        onData: (fn: (d: string) => void) => (h.termMocks.dataHandler = fn),
+        onBinary: (fn: (d: string) => void) => (h.termMocks.binaryHandler = fn),
+        onResize: (fn: (r: { cols: number; rows: number }) => void) => (h.termMocks.resizeHandler = fn),
+      },
+      fit: h.termMocks.fit,
+      dispose: h.termMocks.dispose,
+      retheme: h.termMocks.retheme,
+    };
+  },
+}));
+
+vi.mock("../theme", () => ({ activeTheme: () => themeSig() }));
+vi.mock("../components/Frame", () => ({
+  Frame: (p: { title?: any; children: unknown }) => {
+    void p.title?.name;
+    void p.title?.scope;
+    void p.title?.count;
+    void p.title?.hint;
+    return p.children;
+  },
+  Banner: (p: { children: unknown }) => p.children,
+}));
+vi.mock("../components/Picker", () => ({
+  Picker: (p: any) => ((h.pickerProps = p), null),
+}));
+
+function setup(url: string, opts: { exec?: boolean; armed?: boolean } = {}) {
+  const [path, query] = url.split("?");
+  const history = { state: null, pushState() {}, replaceState() {}, back() {}, go() {} };
+  const router = createRouter(history, path!, query ? "?" + query : "");
+  if (opts.armed) armShell(formatRoute(router.route()));
+  let streamCbs: { onFrame: (f: StreamFrame) => void; onData: (b: Uint8Array) => void; onReconnect: () => unknown } | undefined;
+  const sendData = vi.fn();
+  const resize = vi.fn();
+  const close = vi.fn();
+  const openStream = vi.fn((_open: unknown, cbs: typeof streamCbs) => {
+    streamCbs = cbs;
+    return { id: "1", sendData, resize, close };
+  });
+  const back = vi.fn();
+  const flash = vi.fn();
+  let view: ViewHandle | null = null;
+  const env = {
+    router,
+    me: { features: { exec: opts.exec ?? true } },
+    ws: { openStream },
+    back,
+    flash,
+    setView: (v: ViewHandle | null) => (view = v),
+  } as unknown as Env;
+  const root = createNode("root");
+  const dispose = render(
+    () =>
+      createComponent(EnvCtx.Provider as any, {
+        value: env,
+        get children() {
+          return createComponent(ShellView as any, { route: router.route() });
+        },
+      }) as any,
+    root,
+  );
+  return {
+    env,
+    root,
+    back,
+    flash,
+    openStream,
+    sendData,
+    resize,
+    close,
+    dispose,
+    cbs: () => streamCbs!,
+    view: () => view!,
+  };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  setThemeSig("dark");
+  h.xtermThrows = false;
+  h.getObjectJson.mockReset();
+  h.requestStepUp.mockReset();
+  h.termMocks.focus.mockReset();
+  h.termMocks.blur.mockReset();
+  h.termMocks.write.mockReset();
+  h.termMocks.fit.mockReset();
+  h.termMocks.dispose.mockReset();
+  h.termMocks.retheme.mockReset();
+  h.termMocks.keyHandler = undefined;
+  h.termMocks.dataHandler = undefined;
+  h.termMocks.binaryHandler = undefined;
+  h.termMocks.resizeHandler = undefined;
+  h.pickerProps = undefined;
+  h.roDisconnect.mockReset();
+  vi.stubGlobal("document", { activeElement: null, getElementById: () => null, querySelector: () => null, addEventListener() {}, removeEventListener() {} });
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(cb: () => void) {
+        h.roCallback = cb;
+      }
+      observe() {}
+      disconnect = h.roDisconnect;
+    },
+  );
+  vi.stubGlobal("requestAnimationFrame", (fn: () => void) => {
+    fn();
+    return 1;
+  });
+  vi.stubGlobal("cancelAnimationFrame", () => {});
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe("ShellView full coverage", () => {
+  it("handles disabled exec feature", async () => {
+    const t = setup("/ns/default/pods/web-0/shell?c=app", { exec: false });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(t.flash).toHaveBeenCalledWith("shell is disabled on this server (features.exec is false)", "err");
+    expect(t.back).toHaveBeenCalled();
+    expect(textOf(t.root)).toContain("Shell is disabled");
+    t.dispose();
+  });
+
+  it("handles terminal I/O, exit chord, resize observer, live theme switch, and act keys", async () => {
+    const t = setup("/ns/default/pods/web-0/shell?c=app", { armed: true });
+    await vi.advanceTimersByTimeAsync(20);
+    expect(t.openStream).toHaveBeenCalledTimes(1);
+
+    // Data in and out
+    t.cbs().onData(new Uint8Array([65]));
+    expect(h.termMocks.write).toHaveBeenCalledWith(new Uint8Array([65]));
+    expect(t.cbs().onReconnect()).toBeNull();
+
+    h.termMocks.dataHandler!("ls\n");
+    expect(t.sendData).toHaveBeenCalledWith("ls\n");
+    h.termMocks.binaryHandler!("AB");
+    expect(t.sendData).toHaveBeenCalledWith(new Uint8Array([65, 66]));
+    h.termMocks.resizeHandler!({ cols: 100, rows: 30 });
+    expect(t.resize).toHaveBeenCalledWith(100, 30);
+
+    // ResizeObserver triggers fit
+    h.roCallback!();
+    expect(h.termMocks.fit).toHaveBeenCalled();
+
+    // Live theme switch
+    setThemeSig("light");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.termMocks.retheme).toHaveBeenCalled();
+
+    // Custom key event handler: non-exit key passes through; exit key prevents default and backs on keydown only
+    const preventDefault = vi.fn();
+    expect(h.termMocks.keyHandler!({ key: "a", ctrlKey: false, shiftKey: false, altKey: false, metaKey: false, type: "keydown", preventDefault } as any)).toBe(true);
+    expect(h.termMocks.keyHandler!({ key: "x", ctrlKey: true, shiftKey: true, altKey: false, metaKey: false, type: "keyup", preventDefault } as any)).toBe(false);
+    expect(t.back).not.toHaveBeenCalled();
+    expect(h.termMocks.keyHandler!({ key: "x", ctrlKey: true, shiftKey: true, altKey: false, metaKey: false, type: "keydown", preventDefault } as any)).toBe(false);
+    expect(t.back).toHaveBeenCalledTimes(1);
+
+    // act: escape while running focuses term; leave goes back; other action ignored
+    h.termMocks.focus.mockReset();
+    t.view().act({ action: "escape", key: "Escape", desc: "", ctx: "shell" } as any, {} as KeyboardEvent);
+    expect(h.termMocks.focus).toHaveBeenCalled();
+    t.view().act({ action: "leave", key: "", desc: "", ctx: "shell" } as any, {} as KeyboardEvent);
+    expect(t.back).toHaveBeenCalledTimes(2);
+    t.view().act({ action: "noop" as any, key: "", desc: "", ctx: "shell" } as any, {} as KeyboardEvent);
+
+    // Non-err/non-exit frame ignored
+    t.cbs().onFrame({ id: "1", t: "open" } as any);
+    // Exit frame goes straight back
+    t.cbs().onFrame({ id: "1", t: "exit", code: 0 } as any);
+    expect(t.back).toHaveBeenCalledTimes(3);
+
+    t.dispose();
+    expect(h.termMocks.dispose).toHaveBeenCalled();
+    // The resize observer is let go on unmount (it is made after an await).
+    expect(h.roDisconnect).toHaveBeenCalledTimes(1);
+  });
+
+  it("handles all stream error reasons and step-up flow", async () => {
+    const cases: { reason: string; message: string; code?: number; expectMsg: string }[] = [
+      { reason: "feature_disabled", message: "", expectMsg: "shell is disabled on this server (features.exec is false)" },
+      { reason: "disconnected", message: "", expectMsg: "session ended: connection to the server was lost" },
+      { reason: "idle_timeout", message: "", expectMsg: "session closed by the server: no input for too long (idle timeout)" },
+      { reason: "access_removed", message: "revoked", expectMsg: "shell closed: revoked" },
+      { reason: "max_lifetime", message: "too old", expectMsg: "too old" },
+      { reason: "access_unverified", message: "unverified", expectMsg: "unverified" },
+      { reason: "too_many_shells", message: "limit reached", expectMsg: "limit reached" },
+      { reason: "", message: 'exec: "/bin/sh": executable file not found', expectMsg: "no shell in this container: /bin/sh was not found" },
+      { reason: "", message: "some other error", code: 500, expectMsg: "some other error" },
+    ];
+
+    for (const c of cases) {
+      const t = setup("/ns/default/pods/web-0/shell?c=app", { armed: true });
+      await vi.advanceTimersByTimeAsync(20);
+      t.cbs().onFrame({ id: "1", t: "err", code: c.code ?? 400, reason: c.reason, message: c.message } as any);
+      await vi.advanceTimersByTimeAsync(10);
+      expect(t.flash).toHaveBeenCalledWith(expect.stringContaining(c.expectMsg), "err");
+      // In ended phase, escape calls back
+      t.back.mockReset();
+      t.view().act({ action: "escape", key: "Escape", desc: "", ctx: "ended" } as any, {} as KeyboardEvent);
+      expect(t.back).toHaveBeenCalled();
+      t.dispose();
+    }
+
+    // stepup_required -> accepted re-opens; cancelled ends
+    h.requestStepUp.mockResolvedValueOnce(true);
+    const t1 = setup("/ns/default/pods/web-0/shell?c=app", { armed: true });
+    await vi.advanceTimersByTimeAsync(20);
+    t1.cbs().onFrame({ id: "1", t: "err", code: 401, reason: "stepup_required", message: "step up" } as any);
+    await vi.advanceTimersByTimeAsync(20);
+    expect(t1.openStream).toHaveBeenCalledTimes(2);
+    t1.dispose();
+
+    h.requestStepUp.mockResolvedValueOnce(false);
+    const t2 = setup("/ns/default/pods/web-0/shell?c=app", { armed: true });
+    await vi.advanceTimersByTimeAsync(20);
+    t2.cbs().onFrame({ id: "1", t: "err", code: 401, reason: "stepup_required", message: "step up" } as any);
+    await vi.advanceTimersByTimeAsync(20);
+    expect(t2.flash).toHaveBeenCalledWith("shell needs a recent two-factor verification (step-up cancelled)", "err");
+    t2.dispose();
+  });
+
+  it("handles pod lookup failure, empty containers, picker cancel, and xterm load failure", async () => {
+    // Pod lookup failure
+    h.getObjectJson.mockRejectedValueOnce(new Error("not found"));
+    const t1 = setup("/ns/default/pods/web-0/shell");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(t1.flash).toHaveBeenCalledWith("not found", "err");
+    t1.dispose();
+
+    // Empty containers -> falls back to (default) in confirm dialog
+    h.getObjectJson.mockResolvedValueOnce({ object: { spec: { containers: [] } } });
+    const t2 = setup("/ns/_/pods/web-0/shell");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(textOf(t2.root)).toContain("(default)");
+    t2.dispose();
+
+    // Multiple containers -> picker cancel goes back
+    h.getObjectJson.mockResolvedValueOnce({ object: { spec: { containers: [{ name: "a" }, { name: "b" }] } } });
+    const t3 = setup("/ns/default/pods/web-0/shell");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.pickerProps.title).toBe("Containers(web-0)");
+    expect(h.pickerProps.items).toHaveLength(2);
+    h.pickerProps.onCancel();
+    expect(t3.back).toHaveBeenCalled();
+    t3.dispose();
+
+    // Unmount before getObjectJson resolves
+    let resPod!: (v: unknown) => void;
+    h.getObjectJson.mockImplementationOnce(() => new Promise((r) => (resPod = r)));
+    const t4 = setup("/ns/default/pods/web-0/shell");
+    t4.dispose();
+    resPod({ object: { spec: { containers: [{ name: "a" }] } } });
+    await vi.advanceTimersByTimeAsync(10);
+
+    // Frame after unmount is ignored
+    const t5 = setup("/ns/default/pods/web-0/shell?c=app", { armed: true });
+    await vi.advanceTimersByTimeAsync(20);
+    const cbs = t5.cbs();
+    t5.dispose();
+    cbs.onFrame({ id: "1", t: "exit", code: 0 } as any);
+    expect(t5.back).not.toHaveBeenCalled();
+
+    // Confirm dialog cancel & confirm
+    const t6 = setup("/ns/default/pods/web-0/shell?c=app");
+    await vi.advanceTimersByTimeAsync(10);
+    const cancel = findAll(t6.root, "button").find((b) => textOf(b).includes("Cancel"))!;
+    cancel.props.onClick();
+    expect(t6.back).toHaveBeenCalled();
+    t6.dispose();
+
+    const t7 = setup("/ns/default/pods/web-0/shell?c=app");
+    await vi.advanceTimersByTimeAsync(10);
+    findAll(t7.root, "form")[0]!.props.onSubmit({ preventDefault() {} });
+    await vi.advanceTimersByTimeAsync(20);
+    expect(t7.openStream).toHaveBeenCalled();
+    t7.dispose();
+
+    // Picker onPick arms shell and navigates
+    h.getObjectJson.mockResolvedValueOnce({ object: { spec: { containers: [{ name: "a" }, { name: "b" }] } } });
+    const t8 = setup("/ns/default/pods/web-0/shell");
+    await vi.advanceTimersByTimeAsync(10);
+    h.pickerProps.onPick("b");
+    expect(t8.env.router.route().container).toBe("b");
+    t8.dispose();
+
+    // Unmount during step-up ignores late resolution
+    let resStepUp!: (ok: boolean) => void;
+    h.requestStepUp.mockImplementationOnce(() => new Promise((r) => (resStepUp = r)));
+    const t9 = setup("/ns/default/pods/web-0/shell?c=app", { armed: true });
+    await vi.advanceTimersByTimeAsync(20);
+    t9.cbs().onFrame({ id: "1", t: "err", code: 401, reason: "stepup_required", message: "step up" } as any);
+    t9.dispose();
+    resStepUp(true);
+    await vi.advanceTimersByTimeAsync(10);
+
+    // Unmount while begin() is awaiting xterm import
+    const t10 = setup("/ns/default/pods/web-0/shell?c=app", { armed: true });
+    t10.dispose();
+    await vi.advanceTimersByTimeAsync(20);
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+});

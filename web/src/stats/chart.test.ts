@@ -5,8 +5,11 @@ const box: Box = { w: 100, h: 60, l: 10, r: 0, t: 0, b: 10 }; // plot 90 x 50
 
 describe("niceTicks", () => {
   it("rounds the top up to 1, 2, 2.5, 5 times a power of ten", () => {
+    expect(niceTicks(4)).toEqual({ max: 4, ticks: [0, 1, 2, 3, 4] });
     expect(niceTicks(7)).toEqual({ max: 8, ticks: [0, 2, 4, 6, 8] });
     expect(niceTicks(100)).toEqual({ max: 100, ticks: [0, 25, 50, 75, 100] });
+    expect(niceTicks(16)).toEqual({ max: 20, ticks: [0, 5, 10, 15, 20] });
+    expect(niceTicks(28)).toEqual({ max: 30, ticks: [0, 10, 20, 30] });
     expect(niceTicks(9500)).toEqual({ max: 10000, ticks: [0, 2500, 5000, 7500, 10000] });
     expect(niceTicks(0.0042).max).toBeGreaterThanOrEqual(0.0042);
   });
@@ -27,7 +30,7 @@ describe("niceTicks", () => {
 
 describe("formats", () => {
   it("counts", () => {
-    expect([0, 950, 1234, 15_400, 3_400_000, 2.5e9].map(fmtCount)).toEqual(["0", "950", "1.2k", "15.4k", "3.4M", "2.5G"]);
+    expect([0, 950, 1234, 15_400, 150_400, 3_400_000, 2.5e9].map(fmtCount)).toEqual(["0", "950", "1.2k", "15.4k", "150k", "3.4M", "2.5G"]);
     expect(fmtCount(NaN)).toBe("0");
   });
   it("cost", () => {
@@ -82,10 +85,12 @@ describe("stackColumns", () => {
     expect(cols[0]!.x).toBeGreaterThanOrEqual(box.l);
     expect(cols[1]!.x + cols[1]!.w).toBeLessThanOrEqual(box.w);
   });
-  it("keeps a tiny value visible and skips zeros", () => {
-    const [c] = stackColumns([[0.0001], [0]], 1, 1000, box);
-    expect(c!.segs).toHaveLength(1);
-    expect(c!.segs[0]!.h).toBe(1);
+  it("keeps a tiny value visible, skips zeros, and treats missing entries as zero", () => {
+    const [c0, c1] = stackColumns([[0.0001], [0]], 2, 1000, box);
+    expect(c0!.segs).toHaveLength(1);
+    expect(c0!.segs[0]!.h).toBe(1);
+    expect(c1!.segs).toEqual([]);
+    expect(c1!.total).toBe(0);
   });
 });
 

@@ -80,6 +80,7 @@ describe("summary line", () => {
     const it: Item = { kind: "summary", tone: "ok", at: at - 12_000, end: at, usage: { in: 300, out: 40 } };
     expect(summaryHover(it)).toBe("done · 12s total · 300 in / 40 out tokens · 19:09:03");
     expect(summaryHover({ kind: "summary", tone: "stop" })).toBe("stopped");
+    expect(summaryHover({ kind: "summary", tone: "fail" })).toBe("failed");
   });
 });
 
@@ -106,5 +107,26 @@ describe("the detail line under a tool", () => {
     expect(toolBrief(tool("error", { note: "forbidden" }))).toBe("get_logs web-0/app → forbidden");
     expect(toolBrief(tool("start"))).toBe("get_logs web-0/app …");
     expect(toolBrief(tool("ok"))).toBe("get_logs web-0/app → ok");
+  });
+});
+
+describe("formatMsShort >= 10s", () => {
+  it("delegates 10s and above to formatElapsed and covers hover/phase/brief edge cases", async () => {
+    const { formatMsShort, phaseOf, toolHover, textHover, summaryHover, toolBrief } = await import("./turn");
+    expect(formatMsShort(0)).toBe("under 1 ms");
+    expect(formatMsShort(12_000)).toBe("12s");
+    expect(formatMsShort(65_000)).toBe("1m 05s");
+
+    expect(phaseOf([], "", null, 1000)).toEqual({ label: "thinking", stalled: false });
+    expect(toolHover({ kind: "tool" }, 1000)).toBe("");
+    expect(toolHover({ kind: "tool", tool: tool("start") }, 1000)).toBe("running");
+    expect(toolHover({ kind: "tool", tool: tool("ok"), at: 1000, end: 1500 }, 2000)).toContain("500 ms");
+    expect(toolHover({ kind: "tool", tool: tool("ok") }, 2000)).toBe("done");
+    expect(textHover({ kind: "text" }, false, 1000)).toBe("answer");
+    expect(summaryHover({ kind: "summary", tone: "stop" })).toBe("stopped");
+    expect(summaryHover({ kind: "summary", tone: "fail" })).toBe("failed");
+    expect(toolBrief({ call: "1", name: "", target: "", state: "start" })).toBe("…");
+    expect(toolBrief({ call: "1", name: "", target: "", state: "error" })).toBe("failed");
+    expect(toolBrief({ call: "1", name: "get", target: "pod/a", state: "error" })).toBe("get pod/a → failed");
   });
 });

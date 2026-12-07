@@ -166,17 +166,20 @@ func (p *Policy) denyFlag() string {
 
 // Check reports whether k9w may connect to a.
 func (p *Policy) Check(a netip.Addr) error {
+	if err := p.check(a); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (p *Policy) check(a netip.Addr) *BlockedError {
 	a = a.WithZone("").Unmap()
 	if !a.IsValid() {
 		return &BlockedError{a, "not an IP address"}
 	}
 	if v4, ok := Embedded(a); ok {
-		if err := p.Check(v4); err != nil {
-			var be *BlockedError
-			if errors.As(err, &be) {
-				return &BlockedError{a, "it carries the IPv4 address " + v4.String() + ": " + be.Reason}
-			}
-			return err
+		if be := p.check(v4); be != nil {
+			return &BlockedError{a, "it carries the IPv4 address " + v4.String() + ": " + be.Reason}
 		}
 	}
 	switch {

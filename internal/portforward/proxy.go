@@ -26,7 +26,7 @@ import (
 const Prefix = "/_pf/"
 
 // slotWait is how long a request waits when its forward has MaxRequests in flight.
-const slotWait = 10 * time.Second
+var slotWait = 10 * time.Second
 
 // idleConnTimeout closes a connection to the pod that no request uses.
 const idleConnTimeout = 30 * time.Second

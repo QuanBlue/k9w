@@ -1,6 +1,24 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, getMe, setCsrfToken, setSessionRotatedHandler } from "../api";
-import { assertionJSON, attestationJSON, creationOptions, deletePasskey, fromBase64url, labelProblem, passkeyError, passkeyLogin, passkeyStepUp, requestOptions, toBase64url } from "./webauthn";
+import {
+  assertionJSON,
+  attestationJSON,
+  beginRegistration,
+  createCredential,
+  creationOptions,
+  deletePasskey,
+  finishRegistration,
+  fromBase64url,
+  getAssertion,
+  labelProblem,
+  listPasskeys,
+  passkeyError,
+  passkeyLogin,
+  passkeyStepUp,
+  renamePasskey,
+  requestOptions,
+  toBase64url,
+} from "./webauthn";
 
 const bytes = (...b: number[]) => new Uint8Array(b).buffer;
 const list = (b: BufferSource | undefined) => [...new Uint8Array(b as ArrayBuffer | Uint8Array<ArrayBuffer>)];
@@ -74,6 +92,11 @@ describe("credentials for the server", () => {
       clientExtensionResults: {},
       response: { clientDataJSON: "Aw", attestationObject: "BA", transports: ["internal"] },
     });
+    const noTransports = {
+      ...made,
+      response: { clientDataJSON: bytes(3), attestationObject: bytes(4) },
+    } as unknown as PublicKeyCredential;
+    expect((attestationJSON(noTransports).response as { transports: string[] }).transports).toEqual([]);
   });
 
   it("encodes an assertion, leaving out an empty user handle", () => {
@@ -92,6 +115,8 @@ describe("what a failure says", () => {
     expect(passkeyError(dom("NotSupportedError"), "create")).toMatch(/cannot make/);
     expect(passkeyError(dom("AbortError"), "get")).toMatch(/cancelled/);
     expect(passkeyError(dom("UnknownError"), "get")).toBe("the passkey could not be used (UnknownError)");
+    expect(passkeyError(new Error("plain failure"), "get")).toBe("plain failure");
+    expect(passkeyError("raw string", "create")).toBe("raw string");
   });
 
   it("keeps the server's own text, and never talks about passwords for a refused passkey", () => {
@@ -170,5 +195,50 @@ describe("the calls", () => {
     fake();
     vi.stubGlobal("PublicKeyCredential", undefined);
     await expect(passkeyLogin()).rejects.toMatchObject({ code: "passkeys_unsupported" });
+  });
+
+  it("creates a credential and rejects null answers from navigator.credentials", async () => {
+    const create = vi.fn(async () => made);
+    const get = vi.fn(async () => null);
+    vi.stubGlobal("PublicKeyCredential", function () {});
+    vi.stubGlobal("navigator", { credentials: { create, get } });
+    const att = await createCredential({
+      rp: { id: "localhost", name: "k9w" },
+      challenge: "AQ",
+      user: { id: "Ag", name: "alice", displayName: "alice" },
+      pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+    });
+    expect(att.id).toBe("AQI");
+    expect(create).toHaveBeenCalledOnce();
+
+    create.mockResolvedValueOnce(null as any);
+    await expect(
+      createCredential({
+        rp: { id: "localhost", name: "k9w" },
+        challenge: "AQ",
+        user: { id: "Ag", name: "alice", displayName: "alice" },
+        pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+      }),
+    ).rejects.toMatchObject({ name: "NotAllowedError" });
+
+    await expect(getAssertion({ challenge: "AQ" })).rejects.toMatchObject({ name: "NotAllowedError" });
+  });
+
+  it("calls registration, list, and rename endpoints", async () => {
+    const s = fake();
+    await getMe();
+    await beginRegistration();
+    await finishRegistration("Laptop", { id: "AQI" }, "secret-pass");
+    await listPasskeys();
+    await renamePasskey("id-1", "New name");
+    expect(s.calls.map((c) => c.path)).toEqual([
+      "/api/me",
+      "/api/auth/webauthn/register/begin",
+      "/api/auth/webauthn/register/finish",
+      "/api/auth/webauthn/credentials",
+      "/api/auth/webauthn/credentials/rename",
+    ]);
+    expect(s.calls[2]!.body).toEqual({ label: "Laptop", credential: { id: "AQI" }, password: "secret-pass" });
+    expect(s.calls[4]!.body).toEqual({ id: "id-1", label: "New name" });
   });
 });

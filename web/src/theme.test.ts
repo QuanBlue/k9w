@@ -1,6 +1,6 @@
 /// <reference types="node" />
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseAuto, parsePref, resolve, rgbToHex } from "./theme";
 import { DEFAULT_AUTO, THEMES, themeId, type Scheme } from "./themes";
 
@@ -173,5 +173,118 @@ describe("theme choice", () => {
     expect(rgbToHex("rgba(30, 144, 255, 0.5)")).toBe("#1e90ff80");
     expect(rgbToHex("rgb(30 144 255 / 25%)")).toBe("#1e90ff40");
     expect(rgbToHex("rgba(0, 0, 0, 1)")).toBe("#000000");
+    expect(rgbToHex("#ff00aa")).toBe("#ff00aa");
+  });
+});
+
+describe("theme runtime and DOM integration", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+
+  function setupDom(opts: { initial?: Record<string, string>; matches?: boolean; withBody?: boolean; throwStorage?: boolean; withMatchMedia?: boolean } = {}) {
+    const store = new Map<string, string>(Object.entries(opts.initial ?? {}));
+    let mqChange: ((e: { matches: boolean }) => void) | undefined;
+    let loadCb: (() => void) | undefined;
+    const colorSchemeMeta = { content: "", setAttribute(k: string, v: string) { if (k === "content") this.content = v; } };
+    const themeColorMeta = { content: "" };
+    const rootEl = { dataset: {} as Record<string, string>, appendChild: vi.fn() };
+    const bodyEl = { appendChild: vi.fn() };
+
+    vi.stubGlobal("localStorage", opts.throwStorage ? {
+      getItem: () => { throw new Error("denied"); },
+      setItem: () => { throw new Error("denied"); },
+      removeItem: () => { throw new Error("denied"); },
+    } : {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+      removeItem: (k: string) => void store.delete(k),
+    });
+    vi.stubGlobal("window", {
+      matchMedia: opts.withMatchMedia === false ? undefined : () => ({
+        matches: opts.matches ?? true,
+        addEventListener: (_: string, cb: (e: { matches: boolean }) => void) => { mqChange = cb; },
+      }),
+      addEventListener: (ev: string, cb: () => void) => { if (ev === "load") loadCb = cb; },
+    });
+    vi.stubGlobal("document", {
+      documentElement: rootEl,
+      body: opts.withBody === false ? null : bodyEl,
+      querySelector: () => colorSchemeMeta,
+      querySelectorAll: () => [themeColorMeta],
+      createElement: () => ({ style: {} as Record<string, string>, remove: vi.fn() }),
+    });
+    vi.stubGlobal("getComputedStyle", () => ({ color: "rgb(17, 34, 51)" }));
+
+    return { store, rootEl, bodyEl, colorSchemeMeta, themeColorMeta, fireMq: (matches: boolean) => mqChange?.({ matches }), fireLoad: () => loadCb?.() };
+  }
+
+  it("migrates stored preferences, applies to DOM, handles setTheme, previewTheme, OS changes, and load", async () => {
+    vi.resetModules();
+    const dom = setupDom({ initial: { "k9w.theme": "light" }, matches: false });
+    const mod = await import("./theme");
+
+    // Migrated "light" -> "k9w-light"
+    expect(dom.store.get("k9w.theme")).toBe("k9w-light");
+    expect(dom.rootEl.dataset.theme).toBe("k9w-light");
+    expect(dom.colorSchemeMeta.content).toBe("light");
+    expect(dom.themeColorMeta.content).toBe("#112233");
+    expect(mod.describeTheme()).toBe("k9w Light");
+
+    // Window load re-applies theme
+    dom.fireLoad();
+    expect(dom.rootEl.dataset.theme).toBe("k9w-light");
+
+    // setTheme with auto and custom pair
+    const pair = { dark: "dracula", light: "github-light" };
+    mod.setTheme("auto", pair);
+    // "auto" is a choice now (k9s is the default and is stored as no key).
+    expect(dom.store.get("k9w.theme")).toBe("auto");
+    expect(dom.store.get("k9w.theme.auto")).toBe(JSON.stringify(pair));
+    expect(dom.rootEl.dataset.theme).toBe("github-light");
+    expect(mod.describeTheme()).toBe("auto (GitHub Light, from the OS)");
+
+    // OS scheme changes without preview
+    dom.fireMq(true);
+    expect(dom.rootEl.dataset.theme).toBe("dracula");
+
+    // previewTheme and OS scheme change while previewing
+    mod.previewTheme({ pref: "nord", pair });
+    expect(mod.activeTheme().id).toBe("nord");
+    expect(dom.rootEl.dataset.theme).toBe("nord");
+    dom.fireMq(false);
+    expect(dom.rootEl.dataset.theme).toBe("nord");
+
+    // clearing preview returns to stored choice
+    mod.previewTheme(null);
+    expect(dom.rootEl.dataset.theme).toBe("github-light");
+
+    // setTheme back to default auto pair removes AUTO_KEY
+    mod.setTheme("auto", DEFAULT_AUTO);
+    expect(dom.store.get("k9w.theme.auto")).toBeUndefined();
+    mod.setTheme("dracula");
+    expect(dom.store.get("k9w.theme")).toBe("dracula");
+  });
+
+  it("migrates invalid stored theme to the default, falls back to documentElement when body is null, and tolerates throwing storage", async () => {
+    vi.resetModules();
+    const dom = setupDom({ initial: { "k9w.theme": "nonexistent" }, withBody: false, withMatchMedia: false });
+    const mod = await import("./theme");
+    expect(dom.store.get("k9w.theme")).toBeUndefined();
+    expect(dom.rootEl.appendChild).toHaveBeenCalled();
+    expect(mod.themePref()).toBe("k9s"); // an unknown id falls back to the default theme
+
+    vi.resetModules();
+    setupDom({ throwStorage: true });
+    const mod2 = await import("./theme");
+    expect(() => mod2.setTheme("nord")).not.toThrow();
+  });
+
+  it("works without DOM (apply is a no-op)", async () => {
+    vi.resetModules();
+    const mod = await import("./theme");
+    expect(() => mod.setTheme("nord")).not.toThrow();
+    expect(mod.activeTheme().id).toBe("nord");
   });
 });

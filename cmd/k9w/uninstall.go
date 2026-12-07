@@ -15,6 +15,11 @@ import (
 	"k8s.io/client-go/rest"
 )
 
+var (
+	uninstallInClusterConfig = rest.InClusterConfig
+	uninstallRun             = uninstall.Run
+)
+
 // uninstallCommand is what the pre-delete hook of the chart runs: it removes
 // the state Secrets and volume claims of the release. It works in a pod only,
 // with that pod's ServiceAccount.
@@ -43,7 +48,7 @@ func uninstallCommand(args []string, stdout, stderr io.Writer, getenv func(strin
 		return 2
 	}
 	log := slog.New(slog.NewJSONHandler(stdout, nil))
-	cfg, err := rest.InClusterConfig()
+	cfg, err := uninstallInClusterConfig()
 	if err != nil {
 		log.Error("uninstall-cleanup runs in a pod only", "err", err)
 		return 1
@@ -55,7 +60,7 @@ func uninstallCommand(args []string, stdout, stderr io.Writer, getenv func(strin
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
-	err = uninstall.Run(ctx, cs, uninstall.Options{
+	err = uninstallRun(ctx, cs, uninstall.Options{
 		Namespace: *namespace, Release: *release, Secrets: splitNames(*secrets), Claims: splitNames(*claims), Log: log,
 	})
 	if err != nil {

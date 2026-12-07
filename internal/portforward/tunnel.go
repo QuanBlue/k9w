@@ -30,10 +30,12 @@ const TunnelProtocol = "k9w.tcp.v1"
 // the close says why.
 const TunnelEnded = websocket.StatusPolicyViolation
 
-const (
-	tunnelPing      = 30 * time.Second
-	tunnelReadLimit = 1 << 20
-)
+var tunnelPing = 30 * time.Second
+
+// afterFunc is context.AfterFunc; tests replace it to hold the call back.
+var afterFunc = context.AfterFunc
+
+const tunnelReadLimit = 1 << 20
 
 // serveTunnel answers TunnelPath. A GET without an upgrade only says whether
 // the token is that of a live TCP forward (204), so that the client can fail
@@ -141,13 +143,18 @@ func pipeTunnel(f *forward, c *websocket.Conn, pod io.ReadWriteCloser) {
 	client := websocket.NetConn(ctx, c, websocket.MessageBinary)
 	c.SetReadLimit(tunnelReadLimit) // NetConn lifts it
 
-	stop := context.AfterFunc(f.ctx, func() {
+	endTunnel := func() {
 		reason := "port forward ended"
 		var ended *Ended
 		if errors.As(context.Cause(f.ctx), &ended) {
 			reason += ": " + ended.Reason
 		}
 		_ = c.Close(TunnelEnded, reason)
+	}
+	endSent := make(chan struct{})
+	stop := afterFunc(f.ctx, func() {
+		defer close(endSent)
+		endTunnel()
 	})
 	defer stop()
 
@@ -166,8 +173,15 @@ func pipeTunnel(f *forward, c *websocket.Conn, pod io.ReadWriteCloser) {
 	for {
 		select {
 		case <-done:
-			if context.Cause(f.ctx) == nil {
+			switch {
+			case context.Cause(f.ctx) == nil:
 				_ = c.Close(websocket.StatusNormalClosure, "closed")
+			case stop():
+				// The end of the forward closed the pod side before the
+				// AfterFunc ran: the client must still learn why.
+				endTunnel()
+			default:
+				<-endSent // the caller's CloseNow must not cut it short
 			}
 			return
 		case <-t.C:

@@ -111,6 +111,15 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * The message the server itself wrote in its error body, or "" when it wrote none: ApiError's own
+ * message then holds the status text or "HTTP <status>", which a caller with a better text should not show.
+ */
+export function serverMessage(e: ApiError): string {
+  const m = (e.detail as { error?: { message?: unknown } } | undefined)?.error?.message;
+  return typeof m === "string" ? m : "";
+}
+
 /** 401 codes that mean "no full session": the app returns to the auth screens. */
 export const SESSION_CODES = new Set(["unauthenticated", "totp_required", "enroll_required", "password_change_required"]);
 

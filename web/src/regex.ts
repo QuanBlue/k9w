@@ -238,7 +238,7 @@ function holds(a: Assert, text: string, at: number): boolean {
   return a === "word" ? edge : !edge;
 }
 
-function runner(prog: Inst[]): (text: string) => boolean {
+function runner(prog: Inst[], genLimit: number): (text: string) => boolean {
   const seen = new Uint32Array(prog.length);
   let gen = 0;
   let now: number[] = [];
@@ -264,7 +264,7 @@ function runner(prog: Inst[]): (text: string) => boolean {
   }
 
   function step(): void {
-    if (++gen > 0xfffffff0) {
+    if (++gen > genLimit) {
       seen.fill(0);
       gen = 1;
     }
@@ -339,12 +339,15 @@ function spanner(prog: Inst[]): (text: string) => [number, number][] {
   };
 }
 
-/** A matcher for lower-cased text (and the spans it matches, to highlight), or why the pattern cannot be used. */
-export function compileRegex(pattern: string): { test: (text: string) => boolean; spans: (text: string) => [number, number][] } | { error: string } {
+/** When the visit counter of a matcher passes this, its marks are cleared and it starts again at 1. */
+const GEN_LIMIT = 0xfffffff0;
+
+/** A matcher for lower-cased text (and the spans it matches, to highlight), or why the pattern cannot be used. genLimit is for tests. */
+export function compileRegex(pattern: string, genLimit = GEN_LIMIT): { test: (text: string) => boolean; spans: (text: string) => [number, number][] } | { error: string } {
   if (pattern.length > MAX_PATTERN) return { error: `the expression is longer than ${MAX_PATTERN} characters` };
   try {
     const prog = compile(new Parser(pattern).parse());
-    return { test: runner(prog), spans: spanner(prog) };
+    return { test: runner(prog, genLimit), spans: spanner(prog) };
   } catch (e) {
     return { error: (e as Error).message };
   }

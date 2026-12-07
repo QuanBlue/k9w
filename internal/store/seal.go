@@ -11,11 +11,17 @@ import (
 // wrong additional data, or corrupt bytes. It says nothing more on purpose.
 var ErrDecrypt = errors.New("store: cannot decrypt")
 
+// Hooks for tests: the standard library never fails on these for valid input.
+var (
+	aesNewCipher = aes.NewCipher
+	randRead     = rand.Read
+)
+
 func newGCM(key []byte) (cipher.AEAD, error) {
 	if len(key) != KeySize {
 		return nil, errors.New("store: encryption key must be 32 bytes")
 	}
-	b, err := aes.NewCipher(key)
+	b, err := aesNewCipher(key)
 	if err != nil {
 		return nil, err
 	}
@@ -32,7 +38,7 @@ func Seal(key, aad, plaintext []byte) ([]byte, error) {
 		return nil, err
 	}
 	nonce := make([]byte, g.NonceSize())
-	if _, err := rand.Read(nonce); err != nil {
+	if _, err := randRead(nonce); err != nil {
 		return nil, err
 	}
 	return g.Seal(nonce, nonce, plaintext, aad), nil

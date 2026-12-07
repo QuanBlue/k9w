@@ -5,7 +5,6 @@ package store
 // both in the keys blob, and the checks and renumbering of the user records.
 
 import (
-	"crypto/rand"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -284,7 +283,7 @@ func RestampUsers(data, current map[string][]byte, key []byte) (map[string][]byt
 		if !ok || cur.ID != u.ID {
 			// The epochs this account reached after the backup are unknown.
 			var b [4]byte
-			if _, err := rand.Read(b[:]); err != nil {
+			if _, err := randRead(b[:]); err != nil {
 				return nil, err
 			}
 			step = 1<<32 + uint64(binary.BigEndian.Uint32(b[:]))

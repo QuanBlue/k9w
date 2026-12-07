@@ -167,7 +167,8 @@ func TestRefusedExecAudit(t *testing.T) {
 	if f := readFrame(t, c); f.T != "err" || f.Code != 403 {
 		t.Fatalf("got %+v", f)
 	}
-	time.Sleep(50 * time.Millisecond)
+	// The record is written after the error frame is queued (runExec).
+	waitUntil(t, "the record", func() bool { return len(aud.events()) > 0 })
 	evs := aud.events()
 	if len(evs) != 1 || evs[0].Action != "exec.start" || evs[0].Outcome != "denied: rbac" || evs[0].SessionID == "" {
 		t.Fatalf("audit %+v", evs)

@@ -16,6 +16,8 @@ describe("session end", () => {
     expect(sessionEnd()).toBe(T + 12 * 3600_000);
     noteSession({});
     expect(sessionEnd()).toBeUndefined();
+    noteSession(undefined);
+    expect(sessionEnd()).toBeUndefined();
   });
 
   it("warns 10 minutes before the end and is over at it", () => {

@@ -1,0 +1,70 @@
+import { describe, expect, it, vi } from "vitest";
+import { createComponent, createNode, findAll, render, textOf } from "../test/renderer";
+import ConflictDialog from "./ConflictDialog";
+
+import { createEffect } from "solid-js";
+import { createElement, insert, setProp } from "../test/renderer";
+vi.mock("../components/Dialogs", () => ({
+  Modal: (p: { title: string; class?: string; onCancel: () => void; children: unknown; foot?: unknown }) => {
+    const el = createElement("div");
+    setProp(el, "data-title", p.title);
+    setProp(el, "onCancel", p.onCancel);
+    createEffect(() => setProp(el, "class", p.class ?? ""));
+    const body = createElement("div");
+    insert(body, () => p.children);
+    const foot = createElement("div");
+    insert(foot, () => p.foot);
+    el.kids.push(body, foot);
+    return el;
+  },
+}));
+
+describe("ConflictDialog", () => {
+  it("focuses Keep editing on mount, toggles the diff view, and calls Reload / Keep editing", () => {
+    const root = createNode("root");
+    const onReload = vi.fn();
+    const onClose = vi.fn();
+    const theirs = Array.from({ length: 12 }, (_, i) => `line ${i}: old`).join("\n");
+    const mine = theirs.replace("line 0: old", "line 0: new").replace("line 11: old", "line 11: new");
+
+    const dispose = render(
+      () =>
+        createComponent(ConflictDialog as any, {
+          title: "Object changed",
+          message: "Pod was updated",
+          theirs,
+          mine,
+          onReload,
+          onClose,
+        }) as any,
+      root,
+    );
+
+    const buttons = () => findAll(root, "button");
+    expect(textOf(root)).toContain("Pod was updated.");
+    expect(buttons().map(textOf)).toEqual(["Reload", "Diff", "Keep editing"]);
+
+    // Toggle diff on: shows deletions, additions, and ellipsis separator
+    const diffBtn = () => buttons().find((b) => textOf(b) === "Diff" || textOf(b) === "Hide diff")!;
+    expect(diffBtn().props["aria-pressed"]).toBe(false);
+    diffBtn().props.onClick();
+    expect(diffBtn().props["aria-pressed"]).toBe(true);
+    expect(textOf(diffBtn())).toBe("Hide diff");
+    const pre = findAll(root, "pre")[0]!;
+    expect(textOf(pre)).toContain("- line 0: old");
+    expect(textOf(pre)).toContain("+ line 0: new");
+    expect(textOf(pre)).toContain("…");
+
+    // Toggle diff off
+    diffBtn().props.onClick();
+    expect(findAll(root, "pre")).toHaveLength(0);
+
+    // Reload and Keep editing buttons
+    buttons().find((b) => textOf(b) === "Reload")!.props.onClick();
+    expect(onReload).toHaveBeenCalledTimes(1);
+    buttons().find((b) => textOf(b) === "Keep editing")!.props.onClick();
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    dispose();
+  });
+});

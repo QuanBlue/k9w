@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { adminRoute, adminSpec, parseSection, stepSection } from "./admin";
+import { adminRoute, adminSpec, parseSection, sectionsFor, stepSection } from "./admin";
 import { AUDIT_COLS, auditQueryString, auditRows, auditSourceNote, cycle, eventKey, mergeHead, outcomeClass, shortTime } from "./adminAudit";
 import { changes, groupsOf, isGroupAction, isReadOnly, MANAGED_GROUPS_TEXT, MANAGED_SETTINGS_TEXT, movedTo, needsConfirm, normalize, putValues, secondsUntil, settingsErrorText, showValue, valueProblem, withEdit, withoutEdit } from "./adminSettings";
 import { ApiError, type AuditEvent, type SettingInfo } from "./api";
@@ -25,6 +25,10 @@ describe("admin routes", () => {
     expect(adminSpec({ ns: "_", resource: "admin", name: "audit", view: "yaml" })?.kind).toBe("error");
     expect(adminSpec({ ns: "default", resource: "pods" })).toBeNull();
     expect(adminSpec({ ns: "default", resource: "admin" })).toBeNull();
+    expect(adminSpec({ ns: "_", resource: "nodes" })).toBeNull();
+    expect(parseSection(undefined)).toBeNull();
+    expect(sectionsFor(true).map((s) => s.id)).toContain("security");
+    expect(sectionsFor(false).map((s) => s.id)).toEqual(["users", "clusters", "stats", "audit"]);
   });
   it("knows the section aliases and steps between sections", () => {
     expect(parseSection("settings")).toBe("security");
@@ -311,5 +315,14 @@ describe("audit source note", () => {
     expect(memory).toContain("logs -l app.kubernetes.io/name=k9w --prefix");
     const hooked = auditSourceNote({ source: "memory", cluster: true, replica: "k9w-a", replicas: 3, webhook: "collector:9000" });
     expect(hooked).toContain("goes to the webhook at collector:9000 and to the stdout of the pods");
+  });
+
+  it("fills empty strings for optional audit row fields", () => {
+    const rows = auditRows([
+      { time: "not-a-date", user: "ann", action: "login", resource: "session", outcome: "success" },
+      { time: "2026-01-02T03:04:05Z", user: "bob", action: "get", resource: "pods", namespace: "shop", name: "web", outcome: "denied", sourceIP: "10.0.0.1" },
+    ]);
+    expect(rows[0]!.cells.slice(4)).toEqual(["", "", "success", ""]);
+    expect(rows[1]!.cells.slice(4)).toEqual(["shop", "web", "denied", "10.0.0.1"]);
   });
 });

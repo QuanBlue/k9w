@@ -9,25 +9,6 @@ change flags, chart values or the API.
 
 ### Added
 
-- Alerts in a Telegram group (`alerts.enabled`, off by default): crash loops, OOM kills, pods
-  Failed, nodes not ready, volumes almost full, TLS certificates about to expire and suspected
-  attacks. Grouped, repeated while open, and followed by a "resolved" message. Set up in the new
-  Admin > Alerts section: link one group with a one-time code (`/link`), set the rules, send a
-  test message, read the status and the last 50 messages.
-- The linked group can ask the AI assistant (`/ask`, a reply or a mention, or "Ask AI" under an
-  alert). It reads as one role and namespace scope that the admin chooses (default `viewer`),
-  never reads Secrets, cannot change or propose anything, is rate limited, and every question is
-  audited without its text.
-- The bot token comes only from a Secret (`alerts.telegram.existingSecret`). The bot makes
-  outbound HTTPS requests only (long polling); with several replicas one of them does it.
-- Chart: values `alerts.*`, `networkPolicy.telegram`, a read-only ClusterRole `<cluster>-alerts`
-  when alerts are on (with `list` on Secrets only if `alerts.certificateExpiry`), and the new
-  state Secret `k9w-alerts`.
-
-## [0.1.3] - 2026-12-07
-
-### Added
-
 - Statistics: **Security events**, likely attacks and deliberate sabotage: failed sign-ins and
   2FA, lockouts, requests refused by protection, roles or the cluster, forged or dead sessions,
   CSRF and origin failures, refused WebSockets, malformed bodies, bursts of deletes and refused
@@ -35,17 +16,6 @@ change flags, chart values or the API.
   red and gets one `suspected_attack` line in the audit log; nothing is blocked or sent
   elsewhere. A click on a row opens the audit log filtered by it (`GET /api/admin/audit` takes
   `ip`). `GET /api/admin/stats` returns it as `security`.
-
-- Chart: `rbac.editorSecrets` (`none`, `namespaces`, `all`; default `none`). Lets the group
-  `k9w:editor` read Secrets (get, list, watch, never a write) through the ClusterRole
-  `<cluster>-secrets-read`: in `rbac.namespaces` (`namespaces`; fails with
-  `rbac.editorClusterWide`) or everywhere (`all`). k9w's own Secrets stay hidden from editors
-  in both `protect.releaseNamespace` modes; `all` rests on that hiding, which only holds while
-  people reach the cluster through k9w (docs/security.md "Editors and Secrets"). In `objects`
-  mode the Secrets the pod mounts (existing AI, Prometheus, backup and audit webhook Secrets,
-  the Ingress TLS Secret) are now hidden with k9w's own. Values are masked as for admins.
-  Namespace-scoped editors of the access table and remote clusters are unchanged. The guide
-  shows editors the Secret key.
 - Object change history: `shift-h` on a deployment, statefulset, daemonset, cronjob, job,
   configmap, secret, service, ingress, HPA, PVC, network policy, service account, role or
   binding lists how it changed, by whom (the k9w account, or "outside k9w" with the field
@@ -72,6 +42,35 @@ change flags, chart values or the API.
   read-only tool for the suggestions of one workload. Chart: `rightsizing.enabled` (on),
   `rightsizing.sampleInterval`, `rightsizing.retentionDays`, and a ClusterRole that lets k9w list
   pods and pod metrics.
+- Alerts in a Telegram group (`alerts.enabled`, off by default): crash loops, OOM kills, pods
+  Failed, nodes not ready, volumes almost full, TLS certificates about to expire and suspected
+  attacks. Grouped, repeated while open, and followed by a "resolved" message. Set up in the new
+  Admin > Alerts section: link one group with a one-time code (`/link`), set the rules, send a
+  test message, read the status and the last 50 messages.
+- The linked group can ask the AI assistant (`/ask`, a reply or a mention, or "Ask AI" under an
+  alert). It reads as one role and namespace scope that the admin chooses (default `viewer`),
+  never reads Secrets, cannot change or propose anything, is rate limited, and every question is
+  audited without its text.
+- The bot token comes only from a Secret (`alerts.telegram.existingSecret`). The bot makes
+  outbound HTTPS requests only (long polling); with several replicas one of them does it.
+- Chart: values `alerts.*`, `networkPolicy.telegram`, a read-only ClusterRole `<cluster>-alerts`
+  when alerts are on (with `list` on Secrets only if `alerts.certificateExpiry`), and the new
+  state Secret `k9w-alerts`.
+
+## [0.1.3] - 2026-12-07
+
+### Added
+
+- Chart: `rbac.editorSecrets` (`none`, `namespaces`, `all`; default `none`). Lets the group
+  `k9w:editor` read Secrets (get, list, watch, never a write) through the ClusterRole
+  `<cluster>-secrets-read`: in `rbac.namespaces` (`namespaces`; fails with
+  `rbac.editorClusterWide`) or everywhere (`all`). k9w's own Secrets stay hidden from editors
+  in both `protect.releaseNamespace` modes; `all` rests on that hiding, which only holds while
+  people reach the cluster through k9w (docs/security.md "Editors and Secrets"). In `objects`
+  mode the Secrets the pod mounts (existing AI, Prometheus, backup and audit webhook Secrets,
+  the Ingress TLS Secret) are now hidden with k9w's own. Values are masked as for admins.
+  Namespace-scoped editors of the access table and remote clusters are unchanged. The guide
+  shows editors the Secret key.
 
 - Statistics: the average time of use of each user. A tile "Avg use / user" (with the average
   per active day) and a card "Time of use by user" (per active day, with the total and the
@@ -1162,7 +1161,8 @@ implemented or not verified.
 - Images are published with an SBOM and provenance, signed with cosign (keyless), and the SBOM
   is attested. How to verify them: [docs/security.md](docs/security.md#verify-the-image).
 
-[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.1.3...HEAD
+[0.1.3]: https://github.com/QuanBlue/k9w/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/QuanBlue/k9w/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/QuanBlue/k9w/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/QuanBlue/k9w/releases/tag/v0.1.0

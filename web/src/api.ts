@@ -23,6 +23,8 @@ export interface Features {
   portForward: boolean;
   /** The assistant (:ai) is on for this account. Absent on older servers: off. */
   ai?: boolean;
+  /** Object changes are recorded (the Change history view). Absent: off. */
+  history?: boolean;
 }
 
 export interface Me {

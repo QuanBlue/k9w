@@ -2276,3 +2276,62 @@ chosen as for every cluster API (G.1). It is read with the **caller's own identi
   8 s** between all callers and tabs (at most 8 computations at once, 512 reports kept).
 - Errors: `405` for another method, `401` without a session, `504 timeout` when the shared report
   could not be computed in time.
+
+## Appendix M. Object change history
+
+How an object changed, in the cluster k9w runs in. `{t}` is `{group}/{version}/{resource}/{ns}/{name}`
+(`_` for the core group and for no namespace), as for the object routes. Tracked: deployments,
+statefulsets, daemonsets, cronjobs, jobs, configmaps, secrets, services, serviceaccounts,
+persistentvolumeclaims, ingresses, networkpolicies, horizontalpodautoscalers, roles,
+rolebindings, clusterroles and clusterrolebindings. Another resource answers `400`.
+
+### M.1 `GET /api/history/{t}`
+
+A read with the **caller's identity**: k9w first gets the object as the caller, so whoever may
+not read it (RBAC, a protected namespace, a hidden object) gets the same refusal and no history.
+A deleted object answers `404`.
+
+```jsonc
+{
+  "recording": true,              // false: nothing is recorded, "reason" says why
+  "reason": "",                   // "disabled", "remote" or "own" (k9w's own objects)
+  "watch": "ok",                  // changes outside k9w: "ok", "starting", "forbidden", "unavailable"
+  "restorable": true,             // false for Secrets
+  "current": {"hash": "9f2c…", "yaml": "…"},   // the object now, normalized
+  "versions": [                   // the newest first
+    {"id": "b1f0…", "time": "2026-12-07T10:00:00Z", "user": "alice", "via": "scale",
+     "changes": ["spec.replicas 3→5"], "hash": "9f2c…", "yaml": "…"},
+    {"id": "77aa…", "time": "2026-12-06T09:00:00Z", "user": "", "manager": "helm",
+     "changes": ["spec.template.spec.containers[web].image nginx:1.26→nginx:1.27"], "hash": "…", "yaml": "…"},
+    {"id": "0c3d…", "time": "2026-12-05T09:00:00Z", "user": "", "baseline": true, "changes": [], "hash": "…", "yaml": "…"}
+  ]
+}
+```
+
+- `user` empty: changed outside k9w; `manager` is the newest non-status entry of
+  `metadata.managedFields`, a hint only. `via` is the audit action of the write.
+- `baseline` is the oldest known state, recorded with the first change: it is nobody's change.
+- `yaml` is normalized: no `status`, `managedFields`, `resourceVersion`, `generation`, `uid`,
+  `creationTimestamp`, deletion fields, `last-applied-configuration` or
+  `deployment.kubernetes.io/revision`. A change of only those is no version. It is empty for an
+  object over 256 KiB.
+- A Secret's `data`, `stringData` and annotation values read `hmac:<16 hex>`.
+- At most 6 entries in `changes`, then `and N more`.
+
+### M.2 `POST /api/restore/{t}`
+
+```json
+{"version": "0c3d…", "current": "9f2c…"}
+```
+
+A write: CSRF, the write feature (`--read-only=false`), protection, step-up and the audit line
+`restore` (detail `version=<time>`), as for `PUT /api/object/{t}`; the update is sent with the
+caller's identity. The object keeps its metadata and `resourceVersion`; its labels, annotations
+and every other field but `status` become those of the version (a Service keeps its cluster IPs,
+a PVC its volume and storage class). `current` is `current.hash` of the read the user confirmed.
+
+Answers `200 {}`; `400 restore_unsupported` (a Secret, or a version too large to keep);
+`404 not_found` (the version is gone); `409 edit_conflict` (the object changed: read again and
+retry; nothing was written).
+
+`GET /api/me` has `features.history: true` while the history is on.

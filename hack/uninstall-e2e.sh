@@ -72,6 +72,7 @@ install() { # extra helm args...
 state_secrets=(k9w-users k9w-keys k9w-ai k9w-clusters k9w-logins k9w-activity k9w-stats
   k9w-ai-usage k9w-portforwards k9w-challenges k9w-prefs)
 for i in $(seq 0 15); do state_secrets+=("k9w-conv-$i"); done
+for i in $(seq 0 7); do state_secrets+=("k9w-history-$i"); done
 
 has_data() { # secret
   [ -n "$(k -n "$ns" get secret "$1" -o jsonpath='{.data}' 2>/dev/null)" ]

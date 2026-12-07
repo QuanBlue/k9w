@@ -151,3 +151,56 @@ subjects:
     name: {{ $sa }}
     namespace: {{ .Release.Namespace }}
 {{- end }}
+{{- $history := .Values.history | default dict }}
+{{- if ne (toString $history.enabled) "false" }}
+---
+# Object change history (history.enabled): k9w lists and watches these kinds with its own
+# account, to record changes made outside it. Read-only. Values of Secrets are never stored
+# (only a keyed hash per key), but list and watch do read them: history.secrets=false takes
+# that rule away, and Secrets then have no history.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $cluster }}-history
+  labels:
+    {{- include "k9w.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps, services, serviceaccounts, persistentvolumeclaims]
+    verbs: [list, watch]
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets, daemonsets]
+    verbs: [list, watch]
+  - apiGroups: [batch]
+    resources: [cronjobs, jobs]
+    verbs: [list, watch]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses, networkpolicies]
+    verbs: [list, watch]
+  - apiGroups: [autoscaling]
+    resources: [horizontalpodautoscalers]
+    verbs: [list, watch]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [roles, rolebindings, clusterroles, clusterrolebindings]
+    verbs: [list, watch]
+  {{- if ne (toString $history.secrets) "false" }}
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [list, watch]
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $cluster }}-history
+  labels:
+    {{- include "k9w.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $cluster }}-history
+subjects:
+  - kind: ServiceAccount
+    name: {{ $sa }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}

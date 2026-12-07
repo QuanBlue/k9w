@@ -57,6 +57,11 @@ const (
 	ConvSecretPrefix = "k9w-conv-"
 	// ConvShards is how many Secrets the conversations are spread over.
 	ConvShards = 16
+	// HistorySecretPrefix names the pool of HistoryShards Secrets that hold
+	// the object change history, sealed (internal/history).
+	HistorySecretPrefix = "k9w-history-"
+	// HistoryShards is how many Secrets the history is spread over.
+	HistoryShards = 8
 )
 
 // ConvSecretNames are the names of the conversation Secrets, in shard order.
@@ -64,6 +69,15 @@ func ConvSecretNames() []string {
 	out := make([]string, ConvShards)
 	for i := range out {
 		out[i] = ConvSecretPrefix + strconv.Itoa(i)
+	}
+	return out
+}
+
+// HistorySecretNames are the names of the history Secrets, in shard order.
+func HistorySecretNames() []string {
+	out := make([]string, HistoryShards)
+	for i := range out {
+		out[i] = HistorySecretPrefix + strconv.Itoa(i)
 	}
 	return out
 }

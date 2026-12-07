@@ -274,6 +274,7 @@ func (s *Server) gate(w http.ResponseWriter, r *http.Request, a attempt) {
 	if err = a.run(r, c, &ev); err == nil {
 		ps.report("done", "")
 		finish(audit.Success)
+		s.noteWrite(id.Cluster, c, ev)
 		return
 	}
 	var rf *refusal
@@ -353,6 +354,9 @@ func writeAction(method, path string) (audit.Action, string, bool) {
 	}
 	if rest, ok := strings.CutPrefix(path, "/api/restart/"); ok && method == http.MethodPost {
 		return audit.ObjectRestart, rest, true
+	}
+	if rest, ok := strings.CutPrefix(path, "/api/restore/"); ok && method == http.MethodPost {
+		return audit.ObjectRestore, rest, true
 	}
 	if method == http.MethodPost {
 		for _, op := range actionOps {

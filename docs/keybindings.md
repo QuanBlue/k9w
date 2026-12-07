@@ -701,6 +701,9 @@ The k9s keys, each only in its resource list. All but `h` need `--read-only=fals
 | `r` | Rollout history | Roll back to the selected revision. The cursor starts on the previous one; the dialog lists the image changes |
 | `Enter` | Rollout history | Show the revision's images and change cause in the status line |
 | `N` | Rollout history | Sort by revision (the table is newest first) |
+| `H` | Workloads, jobs, configmaps, secrets, services, ingresses, HPAs, PVCs, network policies, service accounts, roles and bindings | Change history of the object (`shift-h`): time, author, change, and the diff against the version before |
+| `r` | Change history | Restore the version under the cursor, after the diff from the object as it is (not for Secrets) |
+| `Enter` | Change history | Move to the diff, to scroll it |
 
 **Drain** opens a dialog: grace period (empty: each pod's own), timeout (120 s, at most 600), ignore DaemonSets (on), delete emptyDir data (off), force pods without a controller (off). `<OK>` shows what will happen and changes nothing: the pods to evict, those left in place and those that stop the drain. `<Drain>` is there only when nothing stops it; the focus is on `<Cancel>`. While it runs each pod shows its state; `<Stop>`, `Esc` or a click outside stops it and leaves the node cordoned.
 

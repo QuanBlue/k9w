@@ -38,11 +38,13 @@ type Features struct {
 	// AI is the assistant. It sends cluster data the user can read to a model
 	// provider, so it is off by default and needs Config.AIConfig.
 	AI bool `json:"ai"`
+	// History records how objects change (internal/history); on by default.
+	History bool `json:"history,omitempty"`
 }
 
 // DefaultFeatures returns the safe defaults from spec section 10.
 func DefaultFeatures() Features {
-	return Features{ReadOnly: true}
+	return Features{ReadOnly: true, History: true}
 }
 
 // Mode is how k9w reaches the cluster and authenticates users.
@@ -162,6 +164,10 @@ type Config struct {
 	// the namespace in a cluster (one release per namespace), "local" otherwise.
 	InstallName string
 
+	// HistoryRetention and HistoryMaxVersions bound the object change history
+	// (Features.History).
+	HistoryRetention   time.Duration
+	HistoryMaxVersions int
 	// VolumeStats reads the used space of volumes from the kubelets (--volume-stats).
 	VolumeStats VolumeStats
 
@@ -371,6 +377,17 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 	if f.AI, err = envBool("K9W_FEATURE_AI", f.AI); err != nil {
 		return nil, err
 	}
+	if f.History, err = envBool("K9W_HISTORY", f.History); err != nil {
+		return nil, err
+	}
+	historyDays, historyVersions := 30, 50
+	for name, v := range map[string]*int{"K9W_HISTORY_RETENTION_DAYS": &historyDays, "K9W_HISTORY_MAX_VERSIONS": &historyVersions} {
+		if s := getenv(name); s != "" {
+			if *v, err = strconv.Atoi(s); err != nil {
+				return nil, fmt.Errorf("%s: invalid number %q", name, s)
+			}
+		}
+	}
 	// A second factor is mandatory with accounts. The flag and env var stay only to
 	// refuse a configuration that still turns it off.
 	require2FA, err := envBool("K9W_REQUIRE_2FA", true)
@@ -409,6 +426,9 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 	fs.BoolVar(&f.SecretReveal, "feature-secret-reveal", f.SecretReveal, "allow revealing Secret values (and so editing Secrets); needs a two-factor step-up outside dev mode (env K9W_FEATURE_SECRET_REVEAL)")
 	fs.BoolVar(&f.PortForward, "feature-port-forward", f.PortForward, "allow port forwarding, an HTTP proxy to pod ports; needs a two-factor step-up outside dev mode (env K9W_FEATURE_PORT_FORWARD)")
 	fs.BoolVar(&f.AI, "feature-ai", f.AI, "enable the AI assistant: it sends cluster data the user can read to the model providers in --ai-config or the admin console (env K9W_FEATURE_AI)")
+	fs.BoolVar(&f.History, "history", f.History, "record how objects of k9w's own cluster change, through k9w and outside it; needs list and watch on those kinds (env K9W_HISTORY)")
+	fs.IntVar(&historyDays, "history-retention-days", historyDays, "how long a version of the object history is kept, 1 to 365 days (env K9W_HISTORY_RETENTION_DAYS)")
+	fs.IntVar(&historyVersions, "history-max-versions", historyVersions, "how many versions of one object the history keeps, 2 to 500 (env K9W_HISTORY_MAX_VERSIONS)")
 	fs.BoolVar(&require2FA, "require-2fa", require2FA, "removed: a second factor (TOTP or passkey) is always required with accounts; k9w refuses to start with =false (env K9W_REQUIRE_2FA)")
 	fs.StringVar(&totpIssuer, "totp-issuer", totpIssuer, "name authenticator apps show for the TOTP account, as issuer:username (env K9W_TOTP_ISSUER)")
 	fs.DurationVar(&idle, "session-idle-timeout", idle, "end sessions idle this long; default 30m, never above the absolute timeout (env K9W_SESSION_IDLE_TIMEOUT)")
@@ -423,6 +443,12 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 	}
 	if fs.NArg() > 0 {
 		return nil, fmt.Errorf("unexpected argument %q (use --dev-kubeconfig=PATH, with '=')", fs.Arg(0))
+	}
+	if historyDays < 1 || historyDays > 365 {
+		return nil, errors.New("--history-retention-days must be between 1 and 365")
+	}
+	if historyVersions < 2 || historyVersions > 500 {
+		return nil, errors.New("--history-max-versions must be between 2 and 500")
 	}
 	if !require2FA {
 		return nil, errors.New("--require-2fa=false (or K9W_REQUIRE_2FA=false) is no longer supported: a second factor (TOTP or passkey) is mandatory with accounts; remove the setting")
@@ -457,6 +483,8 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 
 		StreamRecheckInterval: streamRecheck,
 		Features:              f,
+		HistoryRetention:      time.Duration(historyDays) * 24 * time.Hour,
+		HistoryMaxVersions:    historyVersions,
 		VolumeStats:           *vs,
 		ObjectBackup:          *ob,
 		MaxSubscriptions:      12, // the Pulses dashboard holds eight table subscriptions, the header one more

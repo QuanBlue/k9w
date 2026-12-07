@@ -43,7 +43,7 @@ import { isRoleRes, RBAC_GROUP } from "./rbac";
 import { assistantOn } from "./ai/visibility";
 import { prefChanged } from "./prefsBus";
 import { OVERVIEW_BLOCKS, OVERVIEW_RES, PULSES_RES, XRAY_RES } from "./names";
-import { deniedActions, isRestartable } from "./writes";
+import { deniedActions, isHistoryRes, isRestartable } from "./writes";
 import { forgetLinks, PF_RES } from "./portforward";
 import { updateAvailable, UPDATE_TEXT } from "./version";
 import { adminRoute, adminSpec, type AdminSection } from "./admin";
@@ -107,6 +107,8 @@ const AiHost = lazyOverlay(
 );
 // The rollout history of a workload (h on its list) is a chunk of its own.
 const RolloutHistory = lazyView(() => import("./views/RolloutHistory"), "Rollout history", "the rollout history");
+// So is the change history of an object (shift-h).
+const ChangeHistory = lazyView(() => import("./views/ChangeHistory"), "Change history", "the change history");
 // "My API keys" (:aikeys) is another chunk: most people never open it.
 const KeysDialog = lazyDialog(
   () => import("./ai/keys/KeysDialog"),
@@ -155,6 +157,7 @@ type ViewSpec =
   | { kind: "edit"; res: ResourceInfo }
   | { kind: "helmhist"; res: ResourceInfo }
   | { kind: "rollout"; res: ResourceInfo }
+  | { kind: "changes"; res: ResourceInfo }
   | { kind: "rules"; res: ResourceInfo }
   | { kind: "xray"; res: ResourceInfo }
   | { kind: "admin"; section: AdminSection }
@@ -506,6 +509,8 @@ export function App(props: AppProps): JSX.Element {
         return isRoleRes(hit) ? { kind: "rules", res: hit } : { kind: "error", message: "rules exist only for Roles and ClusterRoles (:rbac)" };
       case "history":
         return isRestartable(hit) ? { kind: "rollout", res: hit } : { kind: "error", message: "history exists for Deployments, StatefulSets, DaemonSets and Helm releases (:helm)" };
+      case "changes":
+        return isHistoryRes(hit) ? { kind: "changes", res: hit } : { kind: "error", message: `no change history is recorded for ${hit.resource}` };
       case "values":
         return { kind: "error", message: "values exists only for Helm releases (:helm)" };
       case "decode":
@@ -1070,6 +1075,9 @@ export function App(props: AppProps): JSX.Element {
                 {(res) => (
                   <RolloutHistory route={untrack(route)} res={res()} />
                 )}
+              </Match>
+              <Match when={spec().kind === "changes" && (spec() as { res: ResourceInfo }).res}>
+                {(res) => <ChangeHistory route={untrack(route)} res={res()} />}
               </Match>
               <Match when={spec().kind === "xray" && (spec() as { res: ResourceInfo }).res}>
                 {(res) => <XRayView route={untrack(route)} res={res()} />}

@@ -288,6 +288,14 @@ spec:
             {{- end }}
             {{- end }}
             {{- end }}
+            # Object change history (`history` in values.yaml).
+            {{- $history := .Values.history | default dict }}
+            - name: K9W_HISTORY
+              value: {{ ne (toString $history.enabled) "false" | quote }}
+            - name: K9W_HISTORY_RETENTION_DAYS
+              value: {{ $history.retentionDays | default 30 | int | quote }}
+            - name: K9W_HISTORY_MAX_VERSIONS
+              value: {{ $history.maxVersions | default 50 | int | quote }}
             {{- if $vs.enabled }}
             # Used space of volumes (USED, %USED), read from the kubelets with short-lived tokens
             # of a ServiceAccount that can only read node statistics (`volumeStats` in values.yaml).

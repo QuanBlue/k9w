@@ -695,6 +695,35 @@ export const en: Section[] = [
         ],
       },
       {
+        id: "history",
+        title: "Change history",
+        summary: "Who changed an object, when and what, and how to go back.",
+        blocks: [
+          {
+            keys: [
+              ["shift-h", "On a workload, job, configmap, secret, service, ingress, HPA, PVC, network policy, service account, role or binding: its change history"],
+              ["enter", "In the history: move to the diff, to scroll it"],
+              ["r", "In the history: restore that version", "write"],
+            ],
+          },
+          {
+            list: [
+              "Each line is one change: time, author and what changed. Under the table is the diff against the version before.",
+              "A change made through k9w names the account. One made with `kubectl`, CI or Helm reads `outside k9w`, with the field manager when Kubernetes noted one.",
+              "Only what you may read now is shown. For a Secret you see which keys changed, never their values.",
+              "Kept for 30 days and 50 versions per object by default, for the cluster k9w runs in only.",
+            ],
+          },
+          {
+            need: "write",
+            list: [
+              "Restoring shows the diff from the object as it is, then updates it: labels, annotations and spec or data. Secrets cannot be restored.",
+              "If the object changed meanwhile nothing is written: look again and retry.",
+            ],
+          },
+        ],
+      },
+      {
         id: "operate",
         title: "Nodes, rollouts and CronJobs",
         summary: "Extra keys that appear only in the list they act on.",

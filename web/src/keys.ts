@@ -62,6 +62,8 @@ export type Action =
   | "reveal"
   | "values"
   | "history"
+  | "changes"
+  | "restore"
   | "rollback"
   | "cordon"
   | "uncordon"
@@ -236,6 +238,8 @@ export type KeyCtx =
   | "cronjob"
   | "rollout"
   | "rollouthist"
+  | "changes"
+  | "changeshist"
   | "helm"
   | "helmhist"
   | "hvalues"
@@ -340,6 +344,9 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["s"], action: "suspend", help: "Suspend / Resume", ctx: "cronjob", group: "resource", hint: true },
   { keys: ["h"], action: "history", help: "Rollout history", ctx: "rollout", group: "resource", hint: true },
   { keys: ["r"], action: "undo", help: "Roll back to...", ctx: "rollouthist", group: "resource", hint: true },
+  // the change history of an object (shift-h), and in it the restore of a version
+  { keys: ["H"], action: "changes", help: "Change history", ctx: "changes", group: "resource", hint: true },
+  { keys: ["r"], action: "restore", help: "Restore...", ctx: "changeshist", group: "resource", hint: true },
   // Helm (the k9s keys: v values, r history, Enter values; d notes, y manifest, ctrl-d uninstall)
   { keys: ["v"], action: "values", help: "Values", ctx: "helm", group: "resource", hint: true },
   { keys: ["r"], action: "history", help: "History", ctx: "helm", group: "resource", hint: true },

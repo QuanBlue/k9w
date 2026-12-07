@@ -18,6 +18,16 @@ export const isCronJobRes = (r: Res) => r.group === "batch" && r.resource === "c
 /** Their container images can be changed (not Jobs: the template is immutable). */
 export const hasImages = (r: Res) => isPodRes(r) || isCronJobRes(r) || isRestartable(r) || (r.group === "apps" && r.resource === "replicasets");
 
+const HISTORY_RESOURCES = new Set([
+  "/configmaps", "/secrets", "/services", "/serviceaccounts", "/persistentvolumeclaims",
+  "apps/deployments", "apps/statefulsets", "apps/daemonsets", "batch/cronjobs", "batch/jobs",
+  "networking.k8s.io/ingresses", "networking.k8s.io/networkpolicies", "autoscaling/horizontalpodautoscalers",
+  "rbac.authorization.k8s.io/roles", "rbac.authorization.k8s.io/rolebindings",
+  "rbac.authorization.k8s.io/clusterroles", "rbac.authorization.k8s.io/clusterrolebindings",
+]);
+/** The kinds whose changes are recorded (internal/history/kinds.go). */
+export const isHistoryRes = (r: Res) => HISTORY_RESOURCES.has(`${r.group}/${r.resource}`);
+
 /** Key contexts for the write actions on a list of r. */
 export function writeCtxs(r: Res): KeyCtx[] {
   // A Helm release is not an object: it can be uninstalled (ctrl-d), not edited.
@@ -59,6 +69,9 @@ export function disabledReason(action: Action, r: Res, f: Features): string | nu
     case "undo":
     case "rollback":
       return f.readOnly ? "rolling back is disabled on this server (read-only)" : null;
+    case "restore":
+      if (isSecretRes(r)) return "a Secret cannot be restored: its values are not recorded";
+      return f.readOnly ? "restoring is disabled on this server (read-only)" : null;
     case "values":
       return f.secretReveal ? null : "viewing Helm values is disabled on this server (they are treated like Secrets)";
     case "scale":
@@ -87,7 +100,7 @@ export function isViewer(access: MeAccess | undefined, ns: string): boolean {
   return access.role === "viewer" || (!access.all && ns !== "" && access.nsRoles?.[ns] === "viewer");
 }
 
-const NOT_FOR_VIEWERS: Action[] = [...WRITE_ACTIONS, "rollback", "values", "shell", "portForward"];
+const NOT_FOR_VIEWERS: Action[] = [...WRITE_ACTIONS, "restore", "rollback", "values", "shell", "portForward"];
 
 /** Actions left out of the hints for a read-only role. The keys still work: the
  * server refuses them, should the access table and the cluster disagree. */

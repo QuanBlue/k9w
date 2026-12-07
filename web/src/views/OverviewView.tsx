@@ -429,7 +429,7 @@ export default function OverviewView(props: { route: Route; cluster?: Pick<Clust
     const i = sec ? blockIndex(sec.getAttribute("data-block") ?? "") : -1;
     if (i < 0 || hidden()[i] || !sec) return;
     const keys: string[] = [];
-    sec.querySelectorAll(".ov-rows .ov-tr.ov-link").forEach((r) => {
+    sec.querySelectorAll(".ov-rows .ov-tr.ov-link:not(.ov-fact)").forEach((r) => {
       const k = r.getAttribute("data-key");
       if (k) keys.push(k);
     });
@@ -546,6 +546,9 @@ export default function OverviewView(props: { route: Route; cluster?: Pick<Clust
               }
               onPick={pickRow}
               onOpen={(key) => {
+                // A fact of the cluster block opens without taking the cursor.
+                const row = shown(detail()).find((r) => r.key === key);
+                if (row?.fact) return open(row.target, false);
                 pickRow(key);
                 act1(false);
               }}
@@ -731,11 +734,11 @@ function Rows(props: { data: BlockData; rows: OvRow[]; head?: OvRow; kv?: boolea
             data={props.data}
             cells={row.cardCells ?? props.data.cardCells}
             card
-            selected={!row.heading && !!row.target && row.key === props.selected}
+            selected={!row.heading && !!row.target && !row.fact && row.key === props.selected}
             onClick={(e) => {
               e.stopPropagation();
-              if (!row.heading && row.target) props.pick(row.key);
-              else props.pick(props.selected); // a heading: the card only
+              if (!row.heading && row.target && !row.fact) props.pick(row.key);
+              else props.pick(props.selected); // a heading or a fact: the card only
             }}
             onDblClick={(e) => {
               if (row.heading || !row.target) return;
@@ -783,7 +786,7 @@ function RowView(props: { row: OvRow; data: BlockData; cells?: number; card?: bo
     <div
       class={`ov-tr lv-${row().level}`}
       style={cols() ? { "--ov-cols": cols() } : undefined}
-      classList={{ sel: !!props.selected, "ov-head": !!row().heading, "ov-hgrid": !!row().heading && !!row().cols && row().cells.length > 1, "ov-kv": kv(), "ov-link": !!row().target, "ov-faded": !!row().faded, "ov-viz": !!row().viz }}
+      classList={{ sel: !!props.selected, "ov-head": !!row().heading, "ov-hgrid": !!row().heading && !!row().cols && row().cells.length > 1, "ov-kv": kv(), "ov-link": !!row().target, "ov-fact": !!row().fact, "ov-faded": !!row().faded, "ov-viz": !!row().viz }}
       role={row().heading ? "presentation" : "row"}
       aria-selected={row().heading ? undefined : !!props.selected}
       data-key={row().key}
@@ -846,8 +849,8 @@ function Block(props: { n: number; title: string; data: BlockData; mark?: Pick<C
             <RowView
               row={row}
               data={props.data}
-              selected={row.key === props.selected && !row.heading}
-              onClick={() => !row.heading && row.target && props.onPick(row.key)}
+              selected={row.key === props.selected && !row.heading && !row.fact}
+              onClick={() => !row.heading && row.target && !row.fact && props.onPick(row.key)}
               onDblClick={() => !row.heading && row.target && props.onOpen(row.key)}
             />
           )}

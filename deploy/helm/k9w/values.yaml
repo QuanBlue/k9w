@@ -97,6 +97,19 @@ rbac:
   # Where editors may write. Empty: read only. Enforce Pod Security admission there.
   namespaces: []
   editorClusterWide: false
+  # Whether editors (the groups bound to "edit" above) may read Secrets (get, list, watch; never
+  # write). k9w shows their values masked; "x" reveals them only with features.secretReveal.
+  #   none:       no (default).
+  #   namespaces: in the namespaces of rbac.namespaces, through RoleBindings of <release>-secrets-read.
+  #               Cannot go with editorClusterWide (use "all").
+  #   all:        in every namespace, through a ClusterRoleBinding (Kubernetes cannot leave a namespace
+  #               out). Safe only because k9w itself hides its own Secrets from editors, in both
+  #               protect.releaseNamespace modes. That is k9w's check, not Kubernetes': whoever uses
+  #               the editor group's identity on the cluster directly (kubectl, another client that
+  #               impersonates it) is not stopped by it. Use "all" only when people reach the cluster
+  #               through k9w alone. Editors then read every Secret of the other namespaces, the
+  #               ServiceAccount token Secrets and Helm release values included.
+  editorSecrets: none
   accessNamespaces: []
 
 # Namespaces only k9w:super-admin may see, whole. The release namespace is one of them, unless it

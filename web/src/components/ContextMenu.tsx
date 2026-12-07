@@ -128,9 +128,6 @@ function Menu(props: { m: CtxMenu }): JSX.Element {
         aria-label={props.m.title}
         style={{ left: `${pos().left}px`, top: `${pos().top}px`, "max-height": pos().maxH ? `${pos().maxH}px` : undefined }}
       >
-        <div class="menu-title dialog-title">
-          <span class="mt-name">{props.m.title}</span>
-        </div>
         <div class="menu-body">
           <For each={items}>
             {(it, i) => (

@@ -511,6 +511,7 @@ export const en: Section[] = [
       {
         list: [
           "Secret values show as `********`. Decoded values hide again after 60 seconds without input or when you switch tabs.",
+          "Who can read Secrets is Kubernetes' decision: an admin can, an editor only where the install gives the group `k9w:editor` that read (`rbac.editorSecrets`), a viewer never. k9w's own Secrets stay hidden from everyone but `k9w:super-admin`.",
           "Describe is made by k9w, so it differs from `kubectl describe` here and there.",
           "An object deleted while you read it is marked `[deleted]`.",
         ],
@@ -742,7 +743,7 @@ export const en: Section[] = [
         id: "helm",
         title: "Helm releases",
         summary: "`:helm` lists the latest revision of each release.",
-        // A release is stored in Secrets: viewers and editors cannot read them.
+        // A release is stored in Secrets: viewers cannot read them, and editors only where the install allows it (rbac.editorSecrets); the section stays for admins.
         need: "admin",
         blocks: [
           {

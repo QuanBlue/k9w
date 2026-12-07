@@ -227,10 +227,18 @@ func (p *Policy) ownName(gvr kube.GVR, name string) bool {
 	switch {
 	case matchBase(name, r.Fullname), matchBase(name, ownPrefix),
 		strings.HasPrefix(name, helmSecretPrefix+r.Name+".v"),
-		slices.Contains(r.Names, name):
+		r.named(name):
 		return true
 	}
 	return gvr == kube.HelmGVR && name == r.Name
+}
+
+// named reports whether name is one of the extra names, or the name of an event
+// about one ("<object>.<hex>").
+func (r Release) named(name string) bool {
+	return slices.ContainsFunc(r.Names, func(n string) bool {
+		return n != "" && (name == n || strings.HasPrefix(name, n+"."))
+	})
 }
 
 // ownObject reports whether (ns, name) is an object of k9w that id must not

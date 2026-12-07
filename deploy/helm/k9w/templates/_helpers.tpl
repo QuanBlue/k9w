@@ -182,6 +182,29 @@ touch. Also refuses duplicates.
 {{- end -}}
 
 {{/*
+rbac.editorSecrets: whether editors may read Secrets (none, namespaces or all), checked.
+"namespaces" binds the read in each rbac.namespaces entry; it cannot go with
+rbac.editorClusterWide (use "all"). "all" binds it cluster-wide, which Kubernetes cannot
+limit to some namespaces, so it needs the release namespace (k9w's own Secrets) to be hidden
+by k9w itself: protect.releaseNamespace "namespace" (the whole namespace) or "objects"
+(k9w's own objects). Both are the chart's own settings and are always one of the two, but
+the check keeps "all" from ever being rendered without them. Nil-safe for `--reuse-values`.
+*/}}
+{{- define "k9w.editorSecrets" -}}
+{{- $mode := ((.Values.rbac).editorSecrets) | default "none" | toString -}}
+{{- if not (has $mode (list "none" "namespaces" "all")) -}}
+{{- fail (printf "rbac.editorSecrets: %q is not none, namespaces or all" $mode) -}}
+{{- end -}}
+{{- if and (eq $mode "namespaces") .Values.rbac.editorClusterWide -}}
+{{- fail "rbac.editorSecrets=namespaces cannot go with rbac.editorClusterWide: editors write everywhere, so a read limited to rbac.namespaces would not match; use rbac.editorSecrets=all" -}}
+{{- end -}}
+{{- if and (eq $mode "all") (not (has (include "k9w.protectMode" .) (list "namespace" "objects"))) -}}
+{{- fail "rbac.editorSecrets=all needs k9w to hide its own Secrets: set protect.releaseNamespace to namespace or objects" -}}
+{{- end -}}
+{{- $mode -}}
+{{- end -}}
+
+{{/*
 k9w's own Secrets: its state, wherever the pod runs. The chart creates them
 empty and the Role lets k9w get and update these names only, so the two lists
 are one. Fixed names: one release per namespace. k9w-conv-0 to k9w-conv-15 hold the
@@ -237,13 +260,24 @@ stays hidden whole in both modes).
 
 {{/*
 Names of k9w's own objects besides the ones that start with the chart's fullname or "k9w"
-(protect mode "objects"): an existing ServiceAccount, existing claims and an existing AI Secret.
+(protect mode "objects"): an existing ServiceAccount, existing claims, and the existing Secrets the pod
+mounts (AI keys, Prometheus credentials, backup credentials, the audit webhook token, the Ingress TLS
+Secret).
 */}}
 {{- define "k9w.ownObjectNames" -}}
 {{- $names := list (include "k9w.serviceAccountName" .) -}}
 {{- if .Values.persistence.existingClaim -}}{{- $names = append $names .Values.persistence.existingClaim -}}{{- end -}}
 {{- if ((.Values.audit).persistence).existingClaim -}}{{- $names = append $names .Values.audit.persistence.existingClaim -}}{{- end -}}
 {{- if ((.Values.ai).existingSecret) -}}{{- $names = append $names .Values.ai.existingSecret -}}{{- end -}}
+{{- /* The other Secrets k9w mounts from its namespace: with rbac.editorSecrets an editor may read Secrets, so they are hidden too. */ -}}
+{{- $ai := .Values.ai | default dict -}}
+{{- $prom := (($ai.metrics | default dict).prometheus) | default dict -}}
+{{- if (($prom.auth) | default dict).existingSecret -}}{{- $names = append $names $prom.auth.existingSecret -}}{{- end -}}
+{{- $ob := ((.Values.backup | default dict).objectStorage) | default dict -}}
+{{- if (($ob.credentials) | default dict).existingSecret -}}{{- $names = append $names $ob.credentials.existingSecret -}}{{- end -}}
+{{- $hook := ((.Values.audit | default dict).webhook) | default dict -}}
+{{- if (($hook.tokenSecret) | default dict).name -}}{{- $names = append $names $hook.tokenSecret.name -}}{{- end -}}
+{{- if ((.Values.ingress | default dict).tls | default dict).secretName -}}{{- $names = append $names .Values.ingress.tls.secretName -}}{{- end -}}
 {{- $names | uniq | join "," -}}
 {{- end -}}
 

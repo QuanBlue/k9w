@@ -7,7 +7,20 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-07
+
 ### Added
+
+- Chart: `rbac.editorSecrets` (`none`, `namespaces`, `all`; default `none`). Lets the group
+  `k9w:editor` read Secrets (get, list, watch, never a write) through the ClusterRole
+  `<cluster>-secrets-read`: in `rbac.namespaces` (`namespaces`; fails with
+  `rbac.editorClusterWide`) or everywhere (`all`). k9w's own Secrets stay hidden from editors
+  in both `protect.releaseNamespace` modes; `all` rests on that hiding, which only holds while
+  people reach the cluster through k9w (docs/security.md "Editors and Secrets"). In `objects`
+  mode the Secrets the pod mounts (existing AI, Prometheus, backup and audit webhook Secrets,
+  the Ingress TLS Secret) are now hidden with k9w's own. Values are masked as for admins.
+  Namespace-scoped editors of the access table and remote clusters are unchanged. The guide
+  shows editors the Secret key.
 
 - Statistics: the average time of use of each user. A tile "Avg use / user" (with the average
   per active day) and a card "Time of use by user" (per active day, with the total and the
@@ -34,6 +47,19 @@ change flags, chart values or the API.
 
 - The describe of a PersistentVolume shows `<hidden>` instead of `<in a protected namespace>`
   for a claim k9w hides.
+
+- The right-click menu has no title and no opening animation, and a soft shadow. Rows of the
+  tables and lists and the items of pickers and menus get a faint wash under the pointer, as
+  on the Overview.
+
+### Fixed
+
+- Crash loops are found again on newer Kubernetes (1.37 in CI). Its kubelet keeps a container
+  that waits for its next start in the terminated state (reason `Error`) instead of waiting
+  with `CrashLoopBackOff`, so the diagnostics and the Overview missed it. A container that has
+  restarted and is terminated, in a pod that will start it again (`restartPolicy` `Always`, or
+  `OnFailure` with a failed exit), now counts as a crash loop; an init container only while it
+  fails.
 
 ## [0.1.2] - 2026-12-07
 

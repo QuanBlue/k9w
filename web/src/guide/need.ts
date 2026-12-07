@@ -18,7 +18,8 @@ export type Level = (typeof LEVELS)[number];
  * - a level (at least that role somewhere): editor, admin, cluster-admin (opens the admin console), super-admin;
  * - write: writes are on (`--read-only=false`) and the reader is at least an editor somewhere;
  * - exec, pf: the shell or port forwarding is on and the reader is at least an editor (pods/exec, pods/portforward);
- * - reveal: Secret reveal is on and the reader is at least an admin (viewer and editor cannot read Secrets);
+ * - reveal: Secret reveal is on and the reader is at least an editor (a viewer never reads Secrets; an editor does only where
+ *   the install lets the group k9w:editor read them, rbac.editorSecrets, which the page cannot tell: the server answers 403 otherwise);
  * - ai: the assistant is on for this account;
  * - login: there is a sign-in (not dev mode);
  * - passkeys: signed in, and passkeys work at this address (HTTPS or localhost, a host name);
@@ -108,7 +109,7 @@ export function readerOf(me: Me | undefined, where: Where = { passkeys: passkeys
     write: both(!features.readOnly, "editor"),
     exec: both(features.exec, "editor"),
     pf: both(features.portForward, "editor"),
-    reveal: both(features.secretReveal, "admin"),
+    reveal: both(features.secretReveal, "editor"),
     // Off on the server, or not allowed to this account (its group): the role then.
     ai: features.ai ? null : me.ai?.enabled && me.ai.configured ? "role" : "feature",
     login: dev ? "feature" : null,

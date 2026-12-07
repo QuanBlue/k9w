@@ -1537,6 +1537,15 @@ body.splitting .admin-main {
 .picker-item.sel .mk-num {
   color: var(--cursor-fg);
 }
+/* A faint wash under the pointer, as on the Overview: in the row colour, never on the cursor
+   bar or a header row. */
+.tr:not(.th):not(.sel):hover,
+.dg-tr:not(.dg-th):not(.sel):hover {
+  background: color-mix(in srgb, var(--rc) 10%, transparent);
+}
+.picker-item:not(.sel):hover {
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+}
 .picker-note {
   color: var(--completed);
 }

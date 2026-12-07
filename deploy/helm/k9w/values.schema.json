@@ -291,6 +291,7 @@
         },
         "namespaces": {"type": "array", "items": {"$ref": "#/definitions/namespace"}},
         "editorClusterWide": {"type": "boolean"},
+        "editorSecrets": {"enum": ["none", "namespaces", "all"], "description": "Whether editors may read Secrets (never write): none, in rbac.namespaces only, or in every namespace. all relies on k9w hiding its own Secrets (protect.releaseNamespace), not on Kubernetes; it cannot go with namespaces mode and editorClusterWide."},
         "accessNamespaces": {"type": "array", "items": {"$ref": "#/definitions/namespace"}}
       }
     },

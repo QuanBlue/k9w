@@ -231,14 +231,18 @@
 }
 .ctx-box.menu-box {
   position: absolute;
+  animation: none;
   background: color-mix(in srgb, var(--text) 9%, var(--bg));
   width: max-content;
   min-width: 26ch;
   max-width: calc(100vw - 16px);
   outline: none;
+  /* No title on the frame (the object is the row under the pointer) and only a soft shadow. */
+  padding-top: 4px;
+  box-shadow: 0 3px 10px color-mix(in srgb, #000 22%, transparent);
 }
 .ctx-box .menu-body {
-  padding: 2px 0 4px;
+  padding: 0 0 4px;
 }
 .ctx-box .ctx-item {
   font-weight: 400;

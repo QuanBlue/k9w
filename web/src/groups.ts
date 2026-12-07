@@ -37,7 +37,7 @@ export function parseNamespaces(text: string): string[] {
 
 export const ROLES = [
   { id: "view", note: "read-only: see most objects, not Secrets" },
-  { id: "edit", note: "change workloads and config, read Secrets" },
+  { id: "edit", note: "change workloads and config, not Secrets" },
   { id: "admin", note: "edit plus manage roles and bindings in a namespace" },
   { id: "cluster-admin", note: "everything, everywhere: dangerous", danger: true },
 ] as const;

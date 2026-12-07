@@ -115,6 +115,11 @@ good loopback-http --set externalURL=http://127.0.0.1:8080
 good viewer-only "${url[@]}" --set 'auth.groups={k9w:viewer}'
 good rbac-namespaces "${url[@]}" --set 'rbac.namespaces={a,b}' --set 'protectedNamespaces={vault}'
 good rbac-cluster-wide "${url[@]}" --set rbac.editorClusterWide=true
+good editor-secrets-none "${url[@]}" --set 'rbac.namespaces={a,b}' --set rbac.editorSecrets=none
+good editor-secrets-namespaces "${url[@]}" --set 'rbac.namespaces={a,b}' --set rbac.editorSecrets=namespaces
+good editor-secrets-namespaces-empty "${url[@]}" --set rbac.editorSecrets=namespaces
+good editor-secrets-all "${url[@]}" --set rbac.editorSecrets=all
+good editor-secrets-all-cluster-wide "${url[@]}" --set rbac.editorSecrets=all --set rbac.editorClusterWide=true
 good persistence "${url[@]}" --set persistence.enabled=true --set persistence.size=5Gi --set persistence.storageClass=fast
 good persistence-existing "${url[@]}" --set persistence.enabled=true --set persistence.existingClaim=my-data
 bad persistence-bad-size "size" "${url[@]}" --set persistence.enabled=true --set persistence.size=lots
@@ -508,6 +513,52 @@ bad protect-shared-rbac-namespace "is the release namespace" "${url[@]}" -n moni
 bad protect-own-rbac-namespace "is the release namespace" "${url[@]}" --set 'rbac.namespaces={k9w}'
 # The generated Kustomize base is a namespace made for k9w.
 grep -A1 'name: K9W_PROTECT_RELEASE_NAMESPACE$' "$root/deploy/kustomize/base/install.yaml" | grep -q 'value: "namespace"' || { echo "FAIL  kustomize-base: K9W_PROTECT_RELEASE_NAMESPACE is not namespace (run make kustomize)"; fail=1; }
+
+# rbac.editorSecrets: none renders nothing; namespaces a RoleBinding of <cluster>-secrets-read in each
+# rbac.namespaces entry (never the release namespace); all one ClusterRoleBinding. The role only reads.
+for n in defaults rbac-namespaces rbac-cluster-wide editor-secrets-none; do
+  if grep -q 'secrets-read' "$out/$n.yaml"; then echo "FAIL  $n: a Secrets read was rendered without rbac.editorSecrets"; fail=1; fi
+done
+# secbind FILE: the bindings of the Secrets role, one "Kind/namespace" per line ("-" for none).
+secbind() {
+  awk -v RS='---\n' '/roleRef:/ && /name: [a-z0-9-]*secrets-read\n/ {
+    kind = ($0 ~ /kind: ClusterRoleBinding/) ? "ClusterRoleBinding" : "RoleBinding"
+    ns = "-"
+    if (match($0, /namespace: [^\n]+/)) ns = substr($0, RSTART + 11, RLENGTH - 11)
+    print kind "/" ns
+  }' "$1" | sort | tr '\n' ' '
+}
+# secrole FILE: the rules of the ClusterRole of the Secrets read.
+secrole() {
+  awk -v RS='---\n' '/kind: ClusterRole\n/ && /name: k9w-k9w-secrets-read\n/ { print }' "$1" | sed -n '/^rules:/,$p'
+}
+for n in editor-secrets-namespaces editor-secrets-namespaces-empty editor-secrets-all editor-secrets-all-cluster-wide; do
+  [ "$(secrole "$out/$n.yaml" | grep -c 'resources:')" = 1 ] && secrole "$out/$n.yaml" | grep -q 'resources: \[secrets\]' || { echo "FAIL  $n: the ClusterRole k9w-k9w-secrets-read is not on secrets alone"; fail=1; }
+  [ "$(secrole "$out/$n.yaml" | grep -c 'verbs:')" = 1 ] && secrole "$out/$n.yaml" | grep -q 'verbs: \[get, list, watch\]$' || { echo "FAIL  $n: the Secrets role is not get, list, watch only"; fail=1; }
+done
+[ "$(secbind "$out/editor-secrets-namespaces.yaml")" = "RoleBinding/a RoleBinding/b " ] || { echo "FAIL  editor-secrets-namespaces: bindings: $(secbind "$out/editor-secrets-namespaces.yaml")"; fail=1; }
+[ -z "$(secbind "$out/editor-secrets-namespaces-empty.yaml")" ] || { echo "FAIL  editor-secrets-namespaces-empty: bindings: $(secbind "$out/editor-secrets-namespaces-empty.yaml")"; fail=1; }
+for n in editor-secrets-all editor-secrets-all-cluster-wide; do
+  [ "$(secbind "$out/$n.yaml")" = "ClusterRoleBinding/- " ] || { echo "FAIL  $n: bindings: $(secbind "$out/$n.yaml")"; fail=1; }
+done
+# Only the editor group is bound; the release namespace never gets a Secrets RoleBinding.
+for n in editor-secrets-namespaces editor-secrets-all; do
+  awk -v RS='---\n' '/roleRef:/ && /name: [a-z0-9-]*secrets-read\n/' "$out/$n.yaml" | grep -q 'name: "k9w:viewer"\|name: "k9w:admin"' && { echo "FAIL  $n: the Secrets role is bound to more than the editors"; fail=1; }
+  awk -v RS='---\n' '/kind: RoleBinding/ && /name: [a-z0-9-]*secrets-read\n/' "$out/$n.yaml" | grep -q 'namespace: k9w$' && { echo "FAIL  $n: a Secrets RoleBinding in the release namespace"; fail=1; }
+done
+# With "all", k9w hides its own Secrets itself in both protect modes (the editor sees the others).
+tpl editor-secrets-all-own-ns prom prom --set rbac.editorSecrets=all
+tpl editor-secrets-all-shared prom monitoring --set rbac.editorSecrets=all --set ai.existingSecret=my-ai --set ingress.enabled=true --set ingress.host=k9w.example.com --set ingress.tls.secretName=my-tls
+tpl editor-secrets-all-shared-forced-namespace prom monitoring --set rbac.editorSecrets=all --set protect.releaseNamespace=namespace
+expect editor-secrets-all-own-ns K9W_PROTECT_RELEASE_NAMESPACE namespace
+expect editor-secrets-all-shared K9W_PROTECT_RELEASE_NAMESPACE objects
+expect editor-secrets-all-shared-forced-namespace K9W_PROTECT_RELEASE_NAMESPACE namespace
+# In objects mode the Secrets the pod mounts are k9w's own objects too.
+expect editor-secrets-all-shared K9W_RELEASE_OBJECT_NAMES prom-k9w,my-ai,my-tls
+grep -q 'name: monitoring-prom-k9w-secrets-read$' "$out/editor-secrets-all-shared.yaml" || { echo "FAIL  editor-secrets-all-shared: no Secrets role"; fail=1; }
+bad editor-secrets-namespaces-cluster-wide "use rbac.editorSecrets=all" "${url[@]}" --set rbac.editorSecrets=namespaces --set rbac.editorClusterWide=true
+bad editor-secrets-bad-value "editorSecrets" "${url[@]}" --set rbac.editorSecrets=everything
+bad editor-secrets-namespaces-release-namespace "is the release namespace" "${url[@]}" --set rbac.editorSecrets=namespaces --set 'rbac.namespaces={k9w}'
 
 # editorClusterWide: a ClusterRoleBinding of the edit role and no RoleBinding for editors.
 grep -A14 'name: k9w-k9w-editor$' "$out/rbac-cluster-wide.yaml" | grep -q 'name: k9w-k9w-edit$' || { echo "FAIL  rbac-cluster-wide: editors are not bound cluster-wide"; fail=1; }

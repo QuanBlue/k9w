@@ -383,19 +383,15 @@ body.splitting .ov-card {
   --bar: var(--cursor-fg);
   background: color-mix(in srgb, var(--cursor-fg) 25%, transparent);
 }
-/* The header of a bar column: left, its label right-aligned in the value's 6ch. */
+/* A bar column: its header right-aligned, over the end of the bar; the value and the bar keep
+   to the right edge, as the numbers do. */
 .ov-td.ov-barhead {
-  text-align: left;
-}
-.ov-barhead-t {
-  display: inline-block;
-  width: 6ch;
   text-align: right;
 }
 .ov-td.ov-barcell {
   display: flex;
   align-items: center;
-  justify-content: flex-start;
+  justify-content: flex-end;
 }
 .ov-bartext {
   flex: none;

@@ -22,7 +22,7 @@ when the two disagree.
 
 ## Install with Helm
 
-The chart's default image tag is its appVersion: `ghcr.io/quanblue/k9w:0.1.2`
+The chart's default image tag is its appVersion: `ghcr.io/quanblue/k9w:0.1.3`
 (linux/amd64 and arm64). This page describes `master`, and the chart in a checkout of
 `master` is ahead of that release, so set `image.tag=edge` with it: `edge` follows the
 `master` branch. It moves, so pin it with `image.digest`, or set `image.pullPolicy=Always`
@@ -87,7 +87,7 @@ patches:
 
 ## Install with Kustomize
 
-The base and the overlays name the image `ghcr.io/quanblue/k9w:0.1.2`. In a checkout of
+The base and the overlays name the image `ghcr.io/quanblue/k9w:0.1.3`. In a checkout of
 `master` they are ahead of that release: to run them with `edge`, add this to the `kustomization.yaml` of the overlay you
 apply:
 
@@ -238,7 +238,8 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 | `rbac.createDefaultBindings` | `true` | Create the ClusterRoleBindings below |
 | `rbac.defaultBindings` | `k9w:viewer: view`, `k9w:editor: edit`, `k9w:admin: cluster-admin` | group to ClusterRole; only groups in `auth.groups` are bound. `view` and `edit` mean the chart's `<release>-view` and `<release>-edit` (the built-ins without Secrets); see [Protecting k9w from its own users](security.md#protecting-k9w-from-its-own-users) |
 | `rbac.namespaces` | `[]` | Namespaces where `k9w:editor` gets `<release>-edit` through a RoleBinding. Empty: editors only read. The release namespace is refused |
-| `rbac.editorClusterWide` | `false` | Bind `<release>-edit` cluster-wide instead (still no Secrets) |
+| `rbac.editorClusterWide` | `false` | Bind `<release>-edit` cluster-wide instead (still no Secrets unless `rbac.editorSecrets`) |
+| `rbac.editorSecrets` | `none` | Whether the group `k9w:editor` (the groups of `rbac.defaultBindings` bound to `edit`) may read Secrets: `get`, `list`, `watch` through the ClusterRole `<cluster>-secrets-read`, never a write. `none`: no. `namespaces`: in each namespace of `rbac.namespaces` (RoleBindings `<fullname>-editor-secrets`); the template fails with `rbac.editorClusterWide`. `all`: in every namespace (one ClusterRoleBinding), which Kubernetes cannot narrow, so k9w's own Secrets are hidden by k9w itself (both `protect.releaseNamespace` modes); read the limit in [Editors and Secrets](security.md#editors-and-secrets). It does not bind `k9w:ns:<ns>:editor` (namespace rows of the access table) or remote clusters |
 | `rbac.accessNamespaces` | `[]` | Namespaces for the [access table](#who-may-use-a-cluster-the-access-table): each adds `k9w:ns:<namespace>:viewer`, `:editor` and `:admin` to the groups the impersonate ClusterRole allows. Without it a namespace-scoped entry in the console is refused by the API server (`403`) because k9w may not impersonate its group. The chart creates no bindings for these groups |
 | `protectedNamespaces` | `[]` | Extra namespaces only `k9w:super-admin` may reach through k9w, hidden whole (`K9W_PROTECTED_NAMESPACES`); unless the release namespace is shared (`protect.releaseNamespace`) k9w also hides the namespace it runs in (`POD_NAMESPACE`); the variable is only set when this list is not empty. A namespace listed here stays hidden whole in both modes |
 | `protect.releaseNamespace` | `auto` | How k9w keeps its own namespace from everyone but `k9w:super-admin` (`K9W_PROTECT_RELEASE_NAMESPACE`). `namespace`: the whole namespace is hidden. `objects`: for a namespace shared with other software (`monitoring`): the namespace is listed and readable but **read-only** (no write, shell, port forward, drain eviction or rollback in it, whatever the roles), and only k9w's own objects are hidden. `auto`: `namespace` when the namespace is named like the release or `k9w`, `objects` anywhere else. See [Protecting k9w from its own users](security.md#1-protected-namespaces-enforced-in-k9w) |
@@ -308,6 +309,16 @@ namespaces, for example `kubectl label ns <namespace> pod-security.kubernetes.io
 and do not use `rbac.editorClusterWide` on a cluster where system namespaces
 cannot take that label. An access-table `admin` row on all namespaces is cluster-admin and
 is not limited by this.
+
+**Editors and Secrets.** By default editors cannot read Secrets. `rbac.editorSecrets=namespaces`
+lets `k9w:editor` read them in `rbac.namespaces`; `all` in every namespace, which is safe only
+because k9w hides its own Secrets from non-admins itself and holds only while people reach the
+cluster through k9w ([the limit](security.md#editors-and-secrets)). Values stay masked in k9w; `x`
+shows them when `features.secretReveal` is on, after a second factor, as for admins. In
+`protect.releaseNamespace=objects` the Secrets the pod mounts (`ai.existingSecret`, the Prometheus
+and backup credentials, the audit webhook token, the Ingress TLS Secret) are hidden with k9w's own;
+name any other Secret of k9w's you mount (`extraVolumes`, `extraEnv`) `k9w-...` or keep it out of the
+shared namespace.
 
 Not set on purpose: `GOMEMLIMIT`. k9w sets its Go memory limit to 90% of the cgroup
 memory limit by itself.

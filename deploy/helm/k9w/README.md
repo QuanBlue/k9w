@@ -22,6 +22,10 @@ Kubernetes RBAC decides, no database, no CDN, no telemetry.
 - **Kubernetes RBAC decides:** each request impersonates the signed-in user with the groups
   of the cluster's access table. Built-in roles: viewer, editor, super-admin, and cluster
   admins who manage only their own clusters.
+- **Editors read no Secrets by default.** `--set rbac.editorSecrets=namespaces` (in
+  `rbac.namespaces`) or `all` lets `k9w:editor` read them, never write, never k9w's own; `all`
+  relies on k9w hiding its own Secrets, so use it only when people reach the cluster through
+  k9w ([Editors and Secrets](https://github.com/QuanBlue/k9w/blob/master/docs/security.md#editors-and-secrets)).
 - **Accounts with two-factor** (TOTP or passkey), a fresh second factor for every write, an
   audit log, an admin console and encrypted backups.
 - **AI assistant** (off by default): investigates with your own permissions, cannot write,

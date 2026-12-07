@@ -14,7 +14,18 @@ rbac.defaultBindings are replaced by two chart-managed ClusterRoles:
 Editors get <cluster>-edit only through RoleBindings in rbac.namespaces (never
 the release namespace), plus read access everywhere through <cluster>-view; with
 rbac.editorClusterWide the edit role is bound cluster-wide instead.
+rbac.editorSecrets (none by default) adds a read of Secrets for editors, through the
+ClusterRole <cluster>-secrets-read: in each rbac.namespaces entry ("namespaces"), or
+everywhere ("all", allowed only because k9w itself hides its own Secrets, see
+k9w.editorSecrets).
 */ -}}
+{{- $editorSecrets := include "k9w.editorSecrets" . -}}
+{{- $secretsEditors := dict "n" 0 -}}
+{{- range $group, $role := .Values.rbac.defaultBindings }}
+{{- if and (eq $role "edit") (or (has $group $.Values.auth.groups) (and (eq $group "k9w:admin") (has "k9w:super-admin" $.Values.auth.groups))) }}
+{{- $_ := set $secretsEditors "n" (add (get $secretsEditors "n") 1) }}
+{{- end }}
+{{- end }}
 ---
 # What "view" grants (Secrets excluded by the built-in role), kept up to date by
 # the control plane through the aggregation labels.
@@ -66,6 +77,21 @@ rules:
   - apiGroups: [coordination.k8s.io]
     resources: [leases]
     verbs: [create, delete, deletecollection, patch, update]
+{{- if and (ne $editorSecrets "none") (gt (int (get $secretsEditors "n")) 0) }}
+---
+# Editors may read Secrets (rbac.editorSecrets={{ $editorSecrets }}): get, list and watch, nothing else.
+# Never a write, and never k9w's own Secrets: k9w hides those itself (docs/security.md).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $cluster }}-secrets-read
+  labels:
+    {{- include "k9w.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get, list, watch]
+{{- end }}
 {{- range $group, $role := .Values.rbac.defaultBindings }}
 {{- /* k9w:admin is the group k9w impersonates for the row of k9w:super-admin (the
 allowlist names k9w:super-admin, never k9w:admin). */}}
@@ -102,6 +128,44 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
   name: {{ $cluster }}-edit
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: {{ $group | quote }}
+{{- end }}
+{{- end }}
+{{- if eq $editorSecrets "all" }}
+---
+# rbac.editorSecrets=all: editors read the Secrets of every namespace. The release namespace
+# is covered by k9w's own hiding (protect.releaseNamespace), which RBAC cannot express.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $name }}-secrets
+  labels:
+    {{- include "k9w.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $cluster }}-secrets-read
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: {{ $group | quote }}
+{{- else if eq $editorSecrets "namespaces" }}
+{{- range $ns := $.Values.rbac.namespaces }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $fullname }}-{{ $group | trimPrefix "k9w:" | replace ":" "-" }}-secrets
+  namespace: {{ $ns }}
+  labels:
+    {{- include "k9w.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $cluster }}-secrets-read
 subjects:
   - apiGroup: rbac.authorization.k8s.io
     kind: Group

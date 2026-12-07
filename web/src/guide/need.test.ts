@@ -56,7 +56,8 @@ describe("the reader", () => {
     expect(ro.miss.exec).toBe("feature");
     expect(viewer.miss.write).toBe("role");
     expect(viewer.miss.exec).toBe("role");
-    expect(editor.miss.reveal).toBe("role"); // an editor reads no Secrets
+    expect(editor.miss.reveal).toBeNull(); // an editor may read Secrets where the install allows it (rbac.editorSecrets)
+    expect(viewer.miss.reveal).toBe("role"); // a viewer never does
     expect(readerOf(me({ features: { ...ON, ai: false }, ai: { enabled: true, configured: true } }), here).miss.ai).toBe("role");
     expect(readerOf(me({ features: { ...ON, ai: false } }), here).miss.ai).toBe("feature");
     expect(readerOf(me(), { passkeys: false }).miss.passkeys).toBe("feature");
@@ -119,12 +120,12 @@ describe("the guide for a reader", () => {
     expect(hiddenNote(v, viewer)).toContain("(viewer)");
   });
 
-  it("shows an editor the writes but not Secrets, Helm or the console", () => {
+  it("shows an editor the writes and the Secret key, but not Helm or the console", () => {
     const v = guideFor(GUIDE, editor);
     expect(rowsOf(sec(v.secs, "lists")).some((r) => r.startsWith("e ctrl-d"))).toBe(true);
     expect(ids(v.secs)).toContain("bulk");
     expect(ids(v.secs)).toContain("editor");
-    expect(rowKeys(sec(v.secs, "text"))).not.toContain("x");
+    expect(rowKeys(sec(v.secs, "text"))).toContain("x");
     expect(ids(v.secs)).not.toContain("helm");
     expect(ids(v.secs)).not.toContain("admin");
     // Cordon and drain need a cluster-wide admin.

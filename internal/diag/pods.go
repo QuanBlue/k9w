@@ -20,8 +20,44 @@ type cstate struct {
 	} `json:"waiting"`
 	Terminated *struct {
 		Reason     string    `json:"reason"`
+		ExitCode   int       `json:"exitCode"`
 		FinishedAt time.Time `json:"finishedAt"`
 	} `json:"terminated"`
+}
+
+// crashLooping reports whether a container restarts in a loop. Up to Kubernetes
+// 1.3x a container waiting for its next start says so (waiting, reason
+// CrashLoopBackOff); newer kubelets keep it in its terminated state (reason
+// Error) while it waits. So a container that has restarted and is terminated,
+// in a pod that will start it again, loops too. An init container that ended
+// well (exit 0) is done, whatever its restarts were.
+func crashLooping(c containerStatus, policy string, init bool) bool {
+	if w := c.State.Waiting; w != nil && w.Reason == "CrashLoopBackOff" {
+		return true
+	}
+	t := c.State.Terminated
+	if t == nil || c.RestartCount == 0 || policy == "Never" {
+		return false
+	}
+	if init || policy == "OnFailure" {
+		return t.ExitCode != 0
+	}
+	return true // Always (the default): any end is followed by a start
+}
+
+// crashLoop returns the first container of p that restarts in a loop, if any.
+func (p podJSON) crashLoop() (containerStatus, bool) {
+	for _, c := range p.Status.InitContainerStatuses {
+		if crashLooping(c, p.Spec.RestartPolicy, true) {
+			return c, true
+		}
+	}
+	for _, c := range p.Status.ContainerStatuses {
+		if crashLooping(c, p.Spec.RestartPolicy, false) {
+			return c, true
+		}
+	}
+	return containerStatus{}, false
 }
 
 type podJSON struct {
@@ -31,6 +67,9 @@ type podJSON struct {
 		CreationTimestamp time.Time  `json:"creationTimestamp"`
 		DeletionTimestamp *time.Time `json:"deletionTimestamp"`
 	} `json:"metadata"`
+	Spec struct {
+		RestartPolicy string `json:"restartPolicy"`
+	} `json:"spec"`
 	Status struct {
 		Phase                 string            `json:"phase"`
 		Reason                string            `json:"reason"`
@@ -70,10 +109,8 @@ func classifyPod(p podJSON, now time.Time) *Finding {
 		return mk(KindEvicted, "evicted")
 	}
 	all := append(append([]containerStatus{}, p.Status.InitContainerStatuses...), p.Status.ContainerStatuses...)
-	for _, c := range all {
-		if w := c.State.Waiting; w != nil && w.Reason == "CrashLoopBackOff" {
-			return mk(KindCrashLoop, fmt.Sprintf("container %s restarts in a loop (%d restarts)", c.Name, c.RestartCount))
-		}
+	if c, ok := p.crashLoop(); ok {
+		return mk(KindCrashLoop, fmt.Sprintf("container %s restarts in a loop (%d restarts)", c.Name, c.RestartCount))
 	}
 	for _, c := range all {
 		if w := c.State.Waiting; w != nil && (w.Reason == "ImagePullBackOff" || w.Reason == "ErrImagePull") {

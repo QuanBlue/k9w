@@ -148,10 +148,13 @@ describe("overview view", () => {
     expect(t.nav).toHaveBeenLastCalledWith({ ns: "_", resource: "overview", name: "namespaces" }, { replace: true });
     t.press("Enter");
     expect(t.nav).toHaveBeenLastCalledWith({ ns: "shop", resource: "pods" }, { child: true });
-    // Tab: the cluster; its Health row opens the diagnostic (!).
+    // Tab: the cluster. Its facts (Nodes, CPU, Health) never take the cursor: it sits on a node,
+    // and a double click on Health still opens the diagnostic (!).
     t.press("Tab");
-    t.press("G");
-    t.press("Enter");
+    t.press("g");
+    expect(rowNode(t.root, "health").props["aria-selected"]).toBe(false);
+    expect(rowNode(t.root, "nodes").props["aria-selected"]).toBe(false);
+    rowNode(t.root, "health").props.onDblClick();
     expect(h.pressed).toEqual(["!"]);
     // 4: the events; Enter on the event group opens its object, and the row is remembered.
     t.press("4");
@@ -451,7 +454,7 @@ describe("overview view: the rest of the page", () => {
     expect(t.flash.mock.calls.length).toBe(calls);
     t.press("3");
     await tick();
-    t.press("Enter");
+    rowNode(t.root, "nodes").props.onDblClick();
     expect(t.flash).toHaveBeenLastCalledWith("this cluster does not serve nodes", "warn");
     expect(t.nav).not.toHaveBeenCalledWith(expect.objectContaining({ resource: "nodes" }), expect.anything());
     t.dispose();
@@ -612,12 +615,12 @@ describe("overview view: card rows and detail notes", () => {
     await openFrom("attention", (c) => findAll(c, "button").find((b) => b.props["data-reason"] === "Cordoned")!, "attention");
     expect(t.router.route().only).toBe("Cordoned");
     await openFrom("attention", (c) => rowsOf(c).find((r) => r.props.role === "row")!, "attention");
-    // The cluster card: the nodes row; Enter opens the nodes.
+    // The cluster card: the nodes row opens the detail but takes no cursor (a fact); a double
+    // click on it there opens the nodes.
     await openFrom("cluster", (c) => rowsOf(c).find((r) => r.props["data-key"] === "nodes")!, "cluster");
-    expect(rowNode(t.root, "nodes").props["aria-selected"]).toBe(true);
-    t.press("Enter");
+    expect(rowNode(t.root, "nodes").props["aria-selected"]).toBe(false);
+    rowNode(t.root, "nodes").props.onDblClick();
     expect(t.nav).toHaveBeenLastCalledWith({ ns: "_", resource: "nodes" }, { child: true });
-    expect(t.cursors.get("/ns/_/overview/cluster")).toEqual({ ns: "2", name: "nodes" });
     // The events card: a row.
     await openFrom("events", (c) => rowsOf(c).find((r) => r.props.role === "row")!, "events");
     t.dispose();

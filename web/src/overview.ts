@@ -198,6 +198,8 @@ export interface OvRow {
   failing?: boolean;
   /** A sub-heading inside a block (block 4: events, then changes): not a row the cursor stops on. */
   heading?: boolean;
+  /** A fact of the cluster block (Nodes, CPU, ...): opens on a double click, never takes the cursor. */
+  fact?: boolean;
   target?: Target;
   /** A row with a grid of its own (the nodes of the cluster block): its columns in the detail and in the card. */
   cols?: string;
@@ -438,9 +440,10 @@ function cluster(r: OverviewReport, now: number): BlockData {
       level: nodesLevel,
       cells: ["Nodes", `${c.ready}/${c.nodes} ready${c.cordoned ? `, ${c.cordoned} cordoned` : ""}${c.truncated ? " (more not read)" : ""}`],
       target: { to: "nodes" },
+      fact: true,
     },
-    { key: "cpu", level: cpuLevel, cells: ["CPU", cpu], viz: gauge("CPU", c.cpu, c.requests?.cpu, cpu), target: { to: "nodes" } },
-    { key: "mem", level: memLevel, cells: ["Memory", mem], viz: gauge("Memory", c.mem, c.requests?.mem, mem), target: { to: "nodes" } },
+    { key: "cpu", level: cpuLevel, cells: ["CPU", cpu], viz: gauge("CPU", c.cpu, c.requests?.cpu, cpu), target: { to: "nodes" }, fact: true },
+    { key: "mem", level: memLevel, cells: ["Memory", mem], viz: gauge("Memory", c.mem, c.requests?.mem, mem), target: { to: "nodes" }, fact: true },
   ];
   if (r.pods && r.pods.total > 0) {
     const parts = podParts(r.pods);
@@ -459,6 +462,7 @@ function cluster(r: OverviewReport, now: number): BlockData {
       cells: ["Health", `${healthText(h)} (! for details)`],
       viz: { kind: "badges", items: [{ label: sevLevel(h.severity) === "ok" ? "healthy" : h.severity, level: sevLevel(h.severity) }, ...healthBadges(h)] },
       target: { to: "diag" },
+      fact: true,
     });
   }
   rows.push(...nodeRows(c.nodeRows ?? [], c.nodes, now));
@@ -732,7 +736,7 @@ export function nextReason(reasons: readonly string[], cur: string): string {
 }
 
 /** The rows the cursor stops on. */
-export const selectable = (rows: readonly OvRow[]): OvRow[] => rows.filter((r) => !r.heading && r.target);
+export const selectable = (rows: readonly OvRow[]): OvRow[] => rows.filter((r) => !r.heading && r.target && !r.fact);
 
 /** The block Tab (or Shift-Tab) moves to, skipping the hidden ones. */
 export function stepBlock(from: number, dir: 1 | -1, hidden: readonly boolean[]): number {

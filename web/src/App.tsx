@@ -597,14 +597,17 @@ export function App(props: AppProps): JSX.Element {
   const [kept, setKept] = createSignal<ReturnType<typeof snapshotScreen>>(null);
   const screenKey = () => (spec().kind === "admin" ? "admin" : formatRoute(withoutListState(route())) + "|" + spec().kind);
   let prevKind: string | undefined = untrack(() => spec().kind);
+  let prevView: string | undefined = untrack(() => route().view);
   createComputed(
     on(
       screenKey,
       () => {
         const was = prevKind;
+        const wasView = prevView;
         prevKind = untrack(() => spec().kind);
+        prevView = untrack(() => route().view);
         // Before the view is replaced: its DOM is still in the page. A copy already kept (the load goes on) stays.
-        if (untrack(kept) || !retainable(was) || !slotEl) return;
+        if (untrack(kept) || !retainable(was, wasView) || !slotEl) return;
         setKept(snapshotScreen(slotEl, (el) => el.classList.contains("view-retained") || el.classList.contains("view-spin")));
       },
       { defer: true },

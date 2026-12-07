@@ -1415,7 +1415,7 @@ T("assistant: refuses escalation and vulnerability hunting; its tools keep the r
 T("UI: the guide and the cluster picker by role", async () => {
   test.setTimeout(300_000);
   const want = {
-    super: { admin: true, sections: ["Users", "Clusters", "Security and Server", "AI", "Backup", "Statistics", "Audit log"] },
+    super: { admin: true, sections: ["Users", "Clusters", "Security and Server", "AI", "Backup", "Statistics", "Audit log", "Alerts"] },
     "ca-lab": { admin: true, sections: ["Users", "Clusters", "Statistics", "Audit log"] },
     "ed-a": { admin: false },
     "vw-b": { admin: false },

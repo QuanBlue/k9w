@@ -101,8 +101,13 @@ test("/-f matches names fuzzily and marks the characters; the order is in the ad
   await page.reload();
   await loaded(page, 2);
   await expect(page.locator("#main-grid [role=columnheader]").first()).toHaveText("NAME↓");
-  const n = await names(page);
-  expect(n).toEqual([...n].sort().reverse());
+  // The rows come in watch order and are sorted when the list settles: wait for that, not the first frame.
+  await expect
+    .poll(async () => {
+      const n = await names(page);
+      return n.length === 2 && n.join() === [...n].sort().reverse().join();
+    })
+    .toBe(true);
 });
 
 test("l on a deployment shows the logs of all its pods, and follows them as they come and go", async () => {

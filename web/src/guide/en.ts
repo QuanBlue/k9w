@@ -1152,47 +1152,6 @@ export const en: Section[] = [
         ],
       },
       {
-        id: "alerts",
-        title: "Alerts",
-        summary: "`:admin alerts`: a Telegram group gets the alerts and can ask the assistant. `k9w:super-admin` only.",
-        need: "super-admin",
-        blocks: [
-          {
-            keys: [
-              ["l", "A one-time code to link the group"],
-              ["t", "Send a test message"],
-              ["u", "Unlink the group"],
-              ["s d", "Save, discard"],
-              ["r", "Read the status and the delivery log again"],
-              ["Esc", "Discard the changes, or back"],
-            ],
-          },
-          { h: "How to set up Telegram" },
-          {
-            steps: [
-              "In Telegram, open `@BotFather`, send `/newbot` and keep the token it gives.",
-              "Put the token in a Secret and set `alerts.enabled` and `alerts.telegram.existingSecret` in the Helm values.",
-              "Add the bot to one group.",
-              "Here, press `l`, then send `/link <code>` in the group within 10 minutes.",
-              "Press `t`: a test message arrives in the group.",
-            ],
-          },
-          { tip: "With BotFather's privacy mode on (the default), the bot sees commands such as `/ask` and replies to its messages. For plain @mentions, turn privacy mode off or make the bot a group admin, then add it again." },
-          { h: "Rules" },
-          {
-            list: [
-              "Crash loop, OOM killed, pod Failed, node not ready, volume almost full, certificate expiring and suspected attack. Each can be turned off and limited to namespaces.",
-              "Alerts of one kind within 2 minutes share a message. An open alert is repeated (every 4 hours by default) and a message says when it is resolved.",
-              "Volume alerts need `volumeStats.enabled`; certificate alerts need `alerts.certificateExpiry`.",
-              "The rules watch the primary cluster only.",
-            ],
-          },
-          { h: "Asking in the group" },
-          { text: "Send `/ask <question>`, reply to the bot, or press `Ask AI` under an alert. A reply continues the conversation. The assistant reads as the role and namespaces set here, never reads Secrets and changes nothing: for a change it points to k9w, where a person confirms." },
-          { warn: "Everyone in the group can ask and reads the answers, with or without a k9w account. What is sent to Telegram leaves your network." },
-        ],
-      },
-      {
         id: "backup",
         title: "Backup",
         summary: "`:backup`: the whole state in one encrypted file. `k9w:super-admin` only.",
@@ -1306,6 +1265,47 @@ export const en: Section[] = [
             ],
           },
           { text: "A k9w cluster admin sees the events of its clusters only.", need: "!super-admin" },
+        ],
+      },
+      {
+        id: "alerts",
+        title: "Alerts",
+        summary: "`:admin alerts`: a Telegram group gets the alerts and can ask the assistant. `k9w:super-admin` only.",
+        need: "super-admin",
+        blocks: [
+          {
+            keys: [
+              ["l", "A one-time code to link the group"],
+              ["t", "Send a test message"],
+              ["u", "Unlink the group"],
+              ["s d", "Save, discard"],
+              ["r", "Read the status and the delivery log again"],
+              ["Esc", "Discard the changes, or back"],
+            ],
+          },
+          { h: "How to set up Telegram" },
+          {
+            steps: [
+              "In Telegram, open `@BotFather`, send `/newbot` and keep the token it gives.",
+              "Put the token in a Secret and set `alerts.enabled` and `alerts.telegram.existingSecret` in the Helm values.",
+              "Add the bot to one group.",
+              "Here, press `l`, then send `/link <code>` in the group within 10 minutes.",
+              "Press `t`: a test message arrives in the group.",
+            ],
+          },
+          { tip: "With BotFather's privacy mode on (the default), the bot sees commands such as `/ask` and replies to its messages. For plain @mentions, turn privacy mode off or make the bot a group admin, then add it again." },
+          { h: "Rules" },
+          {
+            list: [
+              "Crash loop, OOM killed, pod Failed, node not ready, volume almost full, certificate expiring and suspected attack. Each can be turned off and limited to namespaces.",
+              "Alerts of one kind within 2 minutes share a message. An open alert is repeated (every 4 hours by default) and a message says when it is resolved.",
+              "Volume alerts need `volumeStats.enabled`; certificate alerts need `alerts.certificateExpiry`.",
+              "The rules watch the primary cluster only.",
+            ],
+          },
+          { h: "Asking in the group" },
+          { text: "Send `/ask <question>`, reply to the bot, or press `Ask AI` under an alert. A reply continues the conversation. The assistant reads as the role and namespaces set here, never reads Secrets and changes nothing: for a change it points to k9w, where a person confirms." },
+          { warn: "Everyone in the group can ask and reads the answers, with or without a k9w account. What is sent to Telegram leaves your network." },
         ],
       },
     ],

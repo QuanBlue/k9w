@@ -31,4 +31,10 @@ describe("load counter", () => {
     expect(retainable("loading")).toBe(false);
     expect(retainable(undefined)).toBe(false);
   });
+  it("never keeps a screen that may show a Secret's values", () => {
+    expect(retainable("text", "decode")).toBe(false);
+    expect(retainable("edit", "edit")).toBe(false);
+    expect(retainable("text", "values")).toBe(false);
+    expect(retainable("text", "yaml")).toBe(true);
+  });
 });

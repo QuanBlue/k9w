@@ -19,9 +19,13 @@ export function spinnerAt(ms: number): string {
 /** Views that cannot be kept as a still copy (a terminal and live text are drawn on canvas or move by themselves). */
 const NOT_RETAINED = new Set(["shell", "logs", "multilogs", "loading", "error"]);
 
-/** Whether the screen of a view of this kind is kept while the next one loads. */
-export function retainable(kind: string | undefined): boolean {
-  return !!kind && !NOT_RETAINED.has(kind);
+/** Views that may show a Secret's values (decoded, revealed for editing, Helm values): their screen is
+ * never copied, so that leaving them drops the values from the page at once. */
+const SECRET_VIEWS = new Set(["decode", "edit", "values"]);
+
+/** Whether the screen of a view of this kind (and route view) is kept while the next one loads. */
+export function retainable(kind: string | undefined, view?: string): boolean {
+  return !!kind && !NOT_RETAINED.has(kind) && !SECRET_VIEWS.has(view ?? "");
 }
 
 /** Counts the views that report a load in progress, by owner (a view reports once however often it changes). */

@@ -36,7 +36,7 @@ const (
 // itself: all of them outside a cluster, and what a feature that is off would
 // need.
 type centralStores struct {
-	logins, activity, stats, aiUsage, forwards, challenges, prefs store.Backend
+	logins, activity, stats, aiUsage, forwards, challenges store.Backend
 	// conv are the shards of the assistant's conversations (ADR 0014).
 	conv []store.Backend
 }

@@ -7,14 +7,6 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
-## [0.1.3] - 2026-12-07
-
-### Changed
-
-- Chart: an AI provider's key can be written in the provider itself
-  (`ai.config.providers[].apiKey`); the chart moves it into the `<fullname>-ai-apikeys` Secret
-  and leaves only `apiKeyFile` in the ConfigMap. `ai.apiKeys` still works (e.g. for `--set`).
-
 ## [0.1.2] - 2026-12-07
 
 ### Added
@@ -30,8 +22,10 @@ change flags, chart values or the API.
 - Overview: the mouse wheel moves the cursor of a card or a detail, as in the resource tables.
 - Chart: `ingress.host` / `ingress.path` and `httpRoute.hostname` / `httpRoute.path` set the
   address; `externalURL` is derived from them (a sub path shares a domain).
-- Chart: `ai.apiKeys` (key name = provider id) creates the key Secret, no external Secret needed;
-  a key without a matching provider is refused.
+- Chart: an AI provider's key can be written in the provider (`ai.config.providers[].apiKey`),
+  or by provider id in `ai.apiKeys` (e.g. for `--set`); the chart moves it into the
+  `<fullname>-ai-apikeys` Secret and leaves only `apiKeyFile` in the ConfigMap. No external
+  Secret is needed; a key without a matching provider, or set twice, is refused.
 - Chart: `rbac.nodeHealth` (default on): k9w's own account may list nodes and node metrics, so
   Admin > Clusters shows NODES, CPU and MEM of the primary cluster.
 
@@ -1063,8 +1057,7 @@ implemented or not verified.
 - Images are published with an SBOM and provenance, signed with cosign (keyless), and the SBOM
   is attested. How to verify them: [docs/security.md](docs/security.md#verify-the-image).
 
-[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.1.3...HEAD
-[0.1.3]: https://github.com/QuanBlue/k9w/compare/v0.1.2...v0.1.3
+[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.1.2...HEAD
 [0.1.2]: https://github.com/QuanBlue/k9w/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/QuanBlue/k9w/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/QuanBlue/k9w/releases/tag/v0.1.0

@@ -22,7 +22,7 @@ when the two disagree.
 
 ## Install with Helm
 
-The chart's default image tag is its appVersion: `ghcr.io/quanblue/k9w:0.1.3`
+The chart's default image tag is its appVersion: `ghcr.io/quanblue/k9w:0.1.2`
 (linux/amd64 and arm64). This page describes `master`, and the chart in a checkout of
 `master` is ahead of that release, so set `image.tag=edge` with it: `edge` follows the
 `master` branch. It moves, so pin it with `image.digest`, or set `image.pullPolicy=Always`
@@ -87,7 +87,7 @@ patches:
 
 ## Install with Kustomize
 
-The base and the overlays name the image `ghcr.io/quanblue/k9w:0.1.3`. In a checkout of
+The base and the overlays name the image `ghcr.io/quanblue/k9w:0.1.2`. In a checkout of
 `master` they are ahead of that release: to run them with `edge`, add this to the `kustomization.yaml` of the overlay you
 apply:
 

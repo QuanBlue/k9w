@@ -805,11 +805,11 @@ test(":theme <name> switches and persists the theme, including an open terminal"
   expect(await page.evaluate(() => [document.documentElement.dataset.theme, localStorage.getItem("k9w.theme")])).toEqual(["k9w-light", "k9w-light"]);
   await loaded(page);
   await command(page, "theme auto nord github-light");
-  expect(await page.evaluate(() => [localStorage.getItem("k9w.theme"), JSON.parse(localStorage.getItem("k9w.theme.auto"))])).toEqual([null, { dark: "nord", light: "github-light" }]);
+  expect(await page.evaluate(() => [localStorage.getItem("k9w.theme"), JSON.parse(localStorage.getItem("k9w.theme.auto"))])).toEqual(["auto", { dark: "nord", light: "github-light" }]);
   const want = await page.evaluate(() => (matchMedia("(prefers-color-scheme: dark)").matches ? "nord" : "github-light"));
   expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe(want);
   await command(page, "theme auto k9s k9w-light");
-  expect(await page.evaluate(() => [localStorage.getItem("k9w.theme"), localStorage.getItem("k9w.theme.auto")])).toEqual([null, null]);
+  expect(await page.evaluate(() => [localStorage.getItem("k9w.theme"), localStorage.getItem("k9w.theme.auto")])).toEqual(["auto", null]);
   await command(page, "theme purple");
   await expect(flash()).toContainText('unknown theme "purple"');
 });
@@ -828,7 +828,8 @@ test(":theme picker: moving previews, Esc reverts, Enter keeps, reload keeps; it
   await page.keyboard.press("j"); // Dracula, previewed at once
   await expect(picker.locator("[role=option].sel")).toContainText("Dracula");
   await expect.poll(bg).toBe("rgb(40, 42, 54)");
-  expect(await page.evaluate(() => localStorage.getItem("k9w.theme"))).toBe("k9s");
+  // k9s is the default: nothing stored, and the preview stores nothing either.
+  expect(await page.evaluate(() => localStorage.getItem("k9w.theme"))).toBe(null);
   // Keys stay in the picker: ":" opens no prompt.
   await page.keyboard.press(":");
   await expect(page.locator(".prompt")).toHaveCount(0);

@@ -113,6 +113,15 @@
   font-style: normal;
   font-display: swap;
 }
+/* The cut before the lighter text: dark text on a cursor bar looks thinner than light text on the
+   page, so a highlighted row uses it to keep the weight of the rows around it. */
+@font-face {
+  font-family: "K9w Mono";
+  src: url("./fonts/k9w-mono-medium.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
 @font-face {
   font-family: "K9w Mono";
   src: url("./fonts/k9w-mono-bold.woff2") format("woff2");
@@ -1193,6 +1202,16 @@ body.splitting .admin-main {
 .tr.sel {
   background: var(--cur);
   color: var(--cursor-fg);
+}
+/* Dark on the bar reads thinner than the rows around it: one step heavier evens it out. */
+.tr.sel,
+.dg-tr.sel,
+.picker-item.sel,
+.edit-act.sel,
+.ov-tr.sel,
+.ai-side-row.sel,
+.ai-slash-row.sel {
+  font-weight: 500;
 }
 /* A row marked for a bulk action (space), as k9s does: its text in the mark colour on a faint tint,
    with no frame or bar, so a run of marked rows reads as a list and not as a box. Under the cursor

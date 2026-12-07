@@ -217,13 +217,21 @@
 
 /* Right-click menu (ContextMenu.tsx): the same dim and frame, but the box sits at the pointer
    instead of the middle, above every other pop-up. */
+/* The right-click menu is light, not a modal: the page behind keeps its look (no dim, no blur);
+   the backdrop is only there to catch the click that closes it. The menu itself sits on a
+   slightly lifted background. */
 .ctx-backdrop.menu-backdrop.menu-backdrop {
   display: block;
   padding: 0;
   z-index: 60;
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  animation: none;
 }
 .ctx-box.menu-box {
   position: absolute;
+  background: color-mix(in srgb, var(--text) 9%, var(--bg));
   width: max-content;
   min-width: 26ch;
   max-width: calc(100vw - 16px);
@@ -233,6 +241,7 @@
   padding: 2px 0 4px;
 }
 .ctx-box .ctx-item {
+  font-weight: 400;
   display: flex;
   justify-content: space-between;
   gap: 3ch;
@@ -241,6 +250,9 @@
 }
 .ctx-box .ctx-key {
   color: var(--menu-key);
+}
+.ctx-box .ctx-item.sel {
+  font-weight: 500;
 }
 .ctx-box .ctx-item.sel .ctx-key {
   color: inherit;

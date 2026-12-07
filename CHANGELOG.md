@@ -13,8 +13,8 @@ change flags, chart values or the API.
   2FA, lockouts, requests refused by protection, roles or the cluster, forged or dead sessions,
   CSRF and origin failures, refused WebSockets, malformed bodies, bursts of deletes and refused
   assistant requests, by kind, client address and user. An address or user past a threshold is
-  red and gets one `suspected_attack` line in the audit log; nothing is blocked or sent
-  elsewhere. A click on a row opens the audit log filtered by it (`GET /api/admin/audit` takes
+  red and gets one `suspected_attack` line in the audit log; nothing is blocked (the Telegram
+  alerts below can tell a group about it). A cluster refusal of a read is not counted. A click on a row opens the audit log filtered by it (`GET /api/admin/audit` takes
   `ip`). `GET /api/admin/stats` returns it as `security`.
 - Object change history: `shift-h` on a deployment, statefulset, daemonset, cronjob, job,
   configmap, secret, service, ingress, HPA, PVC, network policy, service account, role or

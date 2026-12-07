@@ -464,6 +464,9 @@ func apiNotFound(w http.ResponseWriter, _ *http.Request) {
 // errors (network, decoding) become 502 with a generic message.
 func (s *Server) kubeError(w http.ResponseWriter, r *http.Request, err error) {
 	if se, ok := kube.AsStatus(err); ok && se.Code >= 400 && se.Code < 600 {
+		if se.Code == http.StatusForbidden {
+			markClusterRefusal(r)
+		}
 		writeError(w, se.Code, snake(se.Reason), se.Message)
 		return
 	}

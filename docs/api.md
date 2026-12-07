@@ -566,7 +566,7 @@ At most 50 addresses and 50 users per bucket; the rest is `other`.
 | `failed_login`, `failed_2fa` | a wrong password (also at a password change), TOTP code, recovery code or passkey |
 | `lockout` | a lockout, a name's hourly cap, or a sign-in refused by a limit |
 | `protected` | `403 namespace_protected`, and k9w's own objects hidden as `404` |
-| `forbidden` | `403 forbidden`, `cluster_forbidden`, `admin_required` and the other role refusals, `access_above_ceiling`, a shell or log read the cluster refused. Not a `404`, a step-up asked for, or a background `GET` |
+| `forbidden` | k9w's own role refusals (`403 forbidden`, `cluster_forbidden`, `admin_required` and the others, `access_above_ceiling`), and what the cluster refused of a write, a shell, a port forward or a pod's logs. Not a read (list, get, watch, describe) the cluster refused, a `404`, a step-up asked for, or a background `GET` |
 | `feature_denied` | a switched-off feature (shell, port forward, writes, Secret reveal) |
 | `csrf`, `bad_origin` | a wrong or missing CSRF token, a foreign `Origin` |
 | `bad_session` | a forged cookie, or an ended or expired session used again (one cookie counts once in 10 s) |
@@ -581,8 +581,9 @@ refused sign-ins (`credential_guessing`) or 30 `protected`, `forbidden`, `featur
 abnormal events (`ip_probing`), or a user has 10 `protected`, `forbidden` and `feature_denied`
 events (`user_overreach`); and for a mass destructive burst. The thresholds count what all
 replicas saw, so a mark comes with the next write of the totals (within about 30 seconds), once
-per window. Nothing is blocked or sent elsewhere because of it; the line reaches the audit
-webhook like any other.
+per window. Nothing is blocked because of it. The line reaches the audit webhook like any
+other, and, with the [Telegram alerts](#appendix-o-alerts) on and their rule "Suspected attack"
+enabled, the linked group.
 
 `use` is the time of use. A user is active at each accepted request of theirs that counts as user
 activity, the one that slides the idle timeout: not a request with `X-K9w-Background`, not the

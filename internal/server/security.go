@@ -3,11 +3,13 @@ package server
 // Security events for the statistics (internal/stats, security.go). What k9w
 // refuses with an audit line is counted from that line; here is what has none,
 // read off the answer: a foreign origin, a bad CSRF token, a 403 of a role or
-// of the cluster, and a body that is not JSON. Only the kind, the user name and
-// the client address leave this file.
+// of the cluster, and a body that is not JSON. A read the cluster refuses is not
+// one: browsing past one's rights is no attempt to do more. Only the kind, the
+// user name and the client address leave this file.
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"mime"
@@ -31,6 +33,16 @@ const ceilingCode = "access_above_ceiling"
 
 // maxErrorBody is how much of an error answer is looked at for its code.
 const maxErrorBody = 512
+
+// clusterRefusal is the context key of a *bool that markClusterRefusal sets:
+// the 403 of this answer is the cluster's, not one of k9w's own gates.
+type clusterRefusal struct{}
+
+func markClusterRefusal(r *http.Request) {
+	if f, ok := r.Context().Value(clusterRefusal{}).(*bool); ok {
+		*f = true
+	}
+}
 
 // noteSecurity reports a security event; it never blocks.
 func (s *Server) noteSecurity(kind, user, ip string) {
@@ -67,6 +79,8 @@ func (s *Server) watchRefusals(next http.Handler) http.Handler {
 				r.Body = body
 			}
 		}
+		byCluster := new(bool)
+		r = r.WithContext(context.WithValue(r.Context(), clusterRefusal{}, byCluster))
 		next.ServeHTTP(rw, r)
 		switch rw.status {
 		case http.StatusBadRequest:
@@ -76,6 +90,9 @@ func (s *Server) watchRefusals(next http.Handler) http.Handler {
 				s.noteSecurity(stats.SecBadBody, s.securityUser(r), s.clientIP(r))
 			}
 		case http.StatusForbidden:
+			if *byCluster && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+				return
+			}
 			s.noteForbidden(r, rw.code())
 		}
 	})

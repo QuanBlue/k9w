@@ -89,3 +89,22 @@ func TestSecurityForbiddenReads(t *testing.T) {
 		t.Fatalf("%d events", n)
 	}
 }
+
+// A viewer browsing past their rights is not overreach: the cluster's 403 on a
+// read is not counted, while the same refusal of a write is. A read k9w's own
+// gates refuse still is (TestSecurityForbiddenReads).
+func TestSecurityClusterRefusedReadsAreNotCounted(t *testing.T) {
+	e, seen := securityEnv(t)
+	for _, path := range []string{
+		"/api/object/_/v1/configmaps/default/forbidden",
+		"/api/describe/_/v1/configmaps/default/forbidden",
+	} {
+		if w := e.do("GET", path, "", false); w.Code != http.StatusForbidden || len(*seen) != 0 {
+			t.Errorf("GET %s: %d %s: %v, want a 403 and no event", path, w.Code, w.Body, *seen)
+		}
+	}
+	if w := e.do("DELETE", "/api/object/_/v1/configmaps/default/forbidden", "", true); w.Code != http.StatusForbidden ||
+		!slices.Equal(*seen, []string{"forbidden alice 192.0.2.7"}) {
+		t.Errorf("DELETE: %d %s: %v", w.Code, w.Body, *seen)
+	}
+}

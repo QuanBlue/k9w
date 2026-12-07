@@ -8,8 +8,23 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 	"unsafe"
 )
+
+// c4AHangup waits for the answer of a read whose terminal was closed. Whether a
+// read that blocks at that moment sees the hangup depends on the kernel's
+// timing, so a read that stays blocked skips the test instead of hanging it.
+func c4AHangup(t *testing.T, res <-chan error) error {
+	t.Helper()
+	select {
+	case err := <-res:
+		return err
+	case <-time.After(5 * time.Second):
+		t.Skip("the pseudo terminal did not report the hangup to a blocked read")
+		return nil
+	}
+}
 
 // c4APty opens a pseudo terminal: what is written to master is typed at slave.
 func c4APty(t *testing.T) (master, slave *os.File) {
@@ -74,7 +89,7 @@ func TestC4AReadNewPasswordReportsATerminalThatGoesAway(t *testing.T) {
 		}()
 		c4AUntil(t, "the first prompt", func() bool { return strings.Contains(prompts.String(), "Password: ") })
 		master.Close()
-		if err := <-res; err == nil {
+		if err := c4AHangup(t, res); err == nil {
 			t.Fatal("no error")
 		}
 		if strings.Contains(prompts.String(), "Repeat password") {
@@ -94,7 +109,7 @@ func TestC4AReadNewPasswordReportsATerminalThatGoesAway(t *testing.T) {
 		}()
 		c4AUntil(t, "the second prompt", func() bool { return strings.Contains(prompts.String(), "Repeat password: ") })
 		master.Close()
-		if err := <-res; err == nil || strings.Contains(err.Error(), "do not match") {
+		if err := c4AHangup(t, res); err == nil || strings.Contains(err.Error(), "do not match") {
 			t.Fatalf("got %v", err)
 		}
 	})

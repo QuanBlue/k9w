@@ -455,7 +455,8 @@ export async function exerciseSplitter(page, { handle, pane, key, grows, reopen,
   // A reload keeps the width.
   await reopen();
   await expect(h).toBeVisible();
-  expect(Math.abs((await width()) - w1)).toBeLessThanOrEqual(3);
+  // The pane settles once the page has laid out after the reload.
+  await expect.poll(async () => Math.abs((await width()) - w1)).toBeLessThanOrEqual(3);
 
   // Clicking it takes no focus, and the keys stay where they were.
   const before = await page.evaluate(() => document.activeElement?.className ?? "");
@@ -486,10 +487,10 @@ export async function exerciseSplitter(page, { handle, pane, key, grows, reopen,
   // A double click restores the default.
   await reopen();
   await h.dblclick();
-  expect(Math.abs((await width()) - w0)).toBeLessThanOrEqual(3);
+  await expect.poll(async () => Math.abs((await width()) - w0)).toBeLessThanOrEqual(3);
   expect(await stored()).toBeNull();
   await reopen();
-  expect(Math.abs((await width()) - w0)).toBeLessThanOrEqual(3);
+  await expect.poll(async () => Math.abs((await width()) - w0)).toBeLessThanOrEqual(3);
 }
 
 /**

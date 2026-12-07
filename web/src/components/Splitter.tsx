@@ -6,6 +6,7 @@
 
 import { onCleanup, onMount, type JSX } from "solid-js";
 import { clampSplit, loadFrac, saveFrac, splitRange } from "../splitter";
+import { onPrefsApplied } from "../prefsBus";
 
 export interface SplitterProps {
   /** The localStorage key of the saved width. */
@@ -124,8 +125,16 @@ export function Splitter(props: SplitterProps): JSX.Element {
     watch();
     const mo = new MutationObserver(watch);
     mo.observe(parent(), { childList: true });
+    // The account's widths arrived after sign-in.
+    const offPrefs = onPrefsApplied(() => {
+      if (loadFrac(props.storeKey) === null) apply(null);
+      else restore();
+      aria();
+      refit();
+    });
     onCleanup(() => {
       mo.disconnect();
+      offPrefs();
       ro.disconnect();
       document.body.classList.remove("splitting");
     });

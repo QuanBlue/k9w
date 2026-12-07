@@ -16,7 +16,7 @@ Read-only by default, Kubernetes RBAC decides, no database, no CDN, no telemetry
 [![Artifact Hub](https://img.shields.io/endpoint?url=https://artifacthub.io/badge/repository/k9w)](https://artifacthub.io/packages/helm/k9w/k9w)
 ![Go](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)
 ![SolidJS](https://img.shields.io/badge/SolidJS-1.9-2C4F7C?logo=solid&logoColor=white)
-![Kubernetes](https://img.shields.io/badge/Kubernetes-1.29%2B-326CE5?logo=kubernetes&logoColor=white)
+![Kubernetes](https://img.shields.io/badge/Kubernetes-1.28%2B-326CE5?logo=kubernetes&logoColor=white)
 ![Docker](https://img.shields.io/badge/image-distroless-2496ED?logo=docker&logoColor=white)
 
 **[Website](https://k9w.dev/)** · [Demo & Screenshots](docs/demo) · [Docs](#documentation) · [Issues](https://github.com/QuanBlue/k9w/issues)
@@ -106,20 +106,22 @@ Details: [docs/local-mode.md](docs/local-mode.md).
 
 ### 3. In a cluster (Helm)
 
-Needs Kubernetes 1.29+ and TLS in front of k9w (an Ingress or Gateway API).
+Needs Kubernetes 1.28+ and TLS in front of k9w (an Ingress or Gateway API).
 
 ```sh
 git clone https://github.com/QuanBlue/k9w
 cd k9w
 helm install k9w deploy/helm/k9w -n k9w --create-namespace \
   --set image.tag=edge \
-  --set externalURL=https://k9w.example.com \
-  --set ingress.enabled=true --set ingress.className=<class> \
-  --set ingress.tls.secretName=k9w-tls
+  --set ingress.enabled=true --set ingress.host=k9w.example.com \
+  --set ingress.className=<class> --set ingress.tls.secretName=k9w-tls
 
 # Prints a one-time link: open it to set your password and two-factor.
 kubectl -n k9w exec deploy/k9w -- k9w user add alice --group k9w:super-admin
 ```
+
+To share a domain, add a sub path: `--set ingress.path=/k9w` serves k9w at
+`https://<host>/k9w`.
 
 No Ingress yet? For a quick trial, leave out the `ingress` flags, set `externalURL=http://localhost:8080`, and run `kubectl -n k9w port-forward svc/k9w 8080:80`. k9w only answers for the host in `externalURL`.
 
@@ -167,7 +169,7 @@ Full reference: [docs/keybindings.md](docs/keybindings.md).
 
 ## Project status
 
-- **Latest release: v0.1.1** ([changelog](CHANGELOG.md)). The `edge` image follows `master`.
+- **Latest release: v0.1.2** ([changelog](CHANGELOG.md)). The `edge` image follows `master`.
 - **In-cluster mode** has been tested on kind only, not on a production or managed cluster. Several replicas are new and not tested under load.
 - **No independent security review** or penetration test.
 - **The AI assistant** has been tested only against scripted model servers.

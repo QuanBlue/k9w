@@ -62,6 +62,12 @@ func DefaultClustersFile(usersFile string) string {
 	return filepath.Join(filepath.Dir(usersFile), "clusters.json")
 }
 
+// DefaultPrefsFile returns the store of the accounts' UI preferences that
+// goes with a users file: "prefs.json" in the same directory.
+func DefaultPrefsFile(usersFile string) string {
+	return filepath.Join(filepath.Dir(usersFile), "prefs.json")
+}
+
 type fileFormat struct {
 	Version uint64            `json:"version"`
 	Data    map[string][]byte `json:"data"`

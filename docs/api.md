@@ -181,6 +181,29 @@ Without a full session `/api/me` answers `401` with `error.code` one of
 (`totp_required` and `enroll_required` mean that a second factor, TOTP or passkey, must be
 given or enrolled; the codes keep their older names.)
 
+#### UI preferences: `/api/me/prefs`
+
+The signed-in account's UI preferences, so that they follow it to any browser (`internal/prefs`;
+Secret `k9w-prefs` in a cluster, `prefs.json` next to the users file in local mode).
+
+- `GET /api/me/prefs` → `{"prefs":{"k9w.theme":"dracula",...},"saved":true}`. `saved` is false
+  until the account first stored some.
+- `PUT /api/me/prefs` `{"prefs":{...}}` → `204`. Replaces the whole document; a key left out is
+  back at its default. Needs the CSRF token and a same-origin request like every other write.
+  Only these keys (the browser's localStorage keys) are taken, each with a checked value:
+  `k9w.theme` (a theme id or `auto`), `k9w.theme.auto` (`{"dark":id,"light":id}`),
+  `k9w.text.wrap` and `k9w.guide.seen` (`"1"`), `k9w.aiDockWidth` and `k9w.adminSideWidth`
+  (a fraction 0.05–0.95), `k9w.overview.sizes` (per layout, per border, a fraction) and
+  `k9w.ai.model`. Anything else is `400 invalid_prefs`; at most 8 KiB per account
+  (`413 too_large` for a larger body).
+- Dev mode has no accounts: both answer `501 prefs_unavailable`, and the browser keeps its own.
+  So does a cluster whose pod could not read `k9w-prefs` at start. A store that cannot be
+  read or written answers `503 unavailable`.
+
+The browser applies the server's document after sign-in (the server's wins; when it has
+none, the browser's current values are uploaded once), keeps localStorage as a cache so that
+the theme paints before sign-in, and sends a change one second after the last one.
+
 ### B.2 Authentication requests
 
 - `POST /api/auth/login`, `/api/auth/totp`, `/api/auth/totp/enroll`,
@@ -2174,7 +2197,9 @@ chosen as for every cluster API (G.1). It is read with the **caller's own identi
               "metricsNote":"",              // why CPU and memory are absent (no metrics-server, no access)
               "health":{"severity":"warn","sections":{"nodes":"info","pods":"warn","api":"ok","events":"warn"},"failingPods":2},
               "allocatable":{"cpu":12000,"mem":25769803776},  // over all the nodes read
-              "requests":{"cpu":4200,"mem":8589934592}},      // whole-cluster reports only
+              "requests":{"cpu":4200,"mem":8589934592},       // whole-cluster reports only
+              "nodeRows":[{"name":"n1","ready":true,"roles":["control-plane"],"version":"v1.31.0","since":"2026-11-01T08:00:00Z",
+                           "cpu":12,"mem":41,"pods":18}]},   // at most 50, NotReady and cordoned first; cpu/mem % of allocatable (absent without metrics); pods only for whole-cluster reports
   "events": [{"reason":"BackOff","count":3,"occurrences":40,"newest":"2026-12-04T11:59:00Z",
               "object":{"kind":"Pod","namespace":"shop","name":"web-1"},"message":"Back-off restarting failed container"}],
   "changes": [{"kind":"Deployment","namespace":"shop","name":"web","what":"scaled to 3","by":"kubectl","at":"2026-12-04T11:50:00Z"}],

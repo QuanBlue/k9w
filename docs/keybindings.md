@@ -851,10 +851,10 @@ The assistant reads its keys itself, because most of them mean something else wh
 | `Ctrl-Shift-X` closes a running shell | k9s suspends itself for a shell; a browser tab cannot, and `Esc` must reach programs in the terminal. `exit` and `Ctrl-d` also work |
 | `Shift-f` makes a link, not a local port | A browser cannot listen on a port: in the browser only HTTP and WebSocket work, and a TCP forward needs the `k9w port-forward` command, see [Port forwarding](#port-forwarding) |
 | `Esc` at the top of the stack says so instead of doing nothing silently | A view opened with `:` starts a new stack in both; k9w explains why it stays |
-| Themes are picked in the page (`:theme`) | k9s reads skins from files; k9w ships 43 themes, follows the OS until you choose, and previews before you keep one |
+| Themes are picked in the page (`:theme`) | k9s reads skins from files; k9w ships 43 themes, starts in the k9s skin, follows the OS with `:theme auto`, and previews before you keep one |
 
 ## Notes
 
-- The theme choice is kept in the browser's local storage as `k9w.theme` (a theme name; absent means auto) and the Auto pair as `k9w.theme.auto`. Old values `light` and `dark` are read as `k9w-light` and `k9s`.
+- The theme choice is kept in the browser's local storage as `k9w.theme` (a theme name or `auto`; absent means `k9s`) and the Auto pair as `k9w.theme.auto`, and with the account on the server (`/api/me/prefs`), so it follows you to another browser. Old values `light` and `dark` are read as `k9w-light` and `k9s`.
 - Feature flags decide what the server does, not what the page shows. A disabled feature is refused by the backend.
 - Step-up (a TOTP code or a passkey from the last 15 minutes) is required for the shell and every write when login is on. A login with a recovery code does not count. In dev mode there is no login and no step-up.

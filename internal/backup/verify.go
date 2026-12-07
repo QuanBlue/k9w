@@ -10,6 +10,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/ai"
 	"github.com/QuanBlue/k9w/internal/auth"
 	"github.com/QuanBlue/k9w/internal/clusters"
+	"github.com/QuanBlue/k9w/internal/prefs"
 	"github.com/QuanBlue/k9w/internal/settings"
 	"github.com/QuanBlue/k9w/internal/stats"
 	"github.com/QuanBlue/k9w/internal/store"
@@ -152,6 +153,11 @@ func check(b *Bundle) (Counts, error) {
 	if d, ok := b.Parts[PartAIUsage]; ok {
 		if err := ai.CheckUsage(d); err != nil {
 			return c, newerOr(err, m, "assistant usage")
+		}
+	}
+	if d, ok := b.Parts[PartPrefs]; ok {
+		if err := prefs.Check(d); err != nil {
+			return c, newerOr(err, m, "preferences")
 		}
 	}
 	ck := store.KeyOf(keys, store.DataKeyConv)

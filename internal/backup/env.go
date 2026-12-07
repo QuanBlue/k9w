@@ -14,6 +14,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/ai"
 	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/filelock"
+	"github.com/QuanBlue/k9w/internal/prefs"
 	"github.com/QuanBlue/k9w/internal/settings"
 	"github.com/QuanBlue/k9w/internal/stats"
 	"github.com/QuanBlue/k9w/internal/store"
@@ -34,6 +35,7 @@ const (
 	PartClusters = "clusters"
 	PartStats    = "stats"
 	PartAIUsage  = "ai-usage"
+	PartPrefs    = "prefs"
 	PartSettings = "settings"
 	// convPrefix + 0..15 are the conversation shards.
 	convPrefix = "conv-"
@@ -58,6 +60,7 @@ func parts() []part {
 		{PartClusters, true, clusters.StoreSchema, store.ClustersSecretName},
 		{PartStats, false, stats.Schema, store.StatsSecretName},
 		{PartAIUsage, false, ai.UsageSchema, store.AIUsageSecretName},
+		{PartPrefs, false, prefs.Schema, store.PrefsSecretName},
 	}
 	for i, n := range store.ConvSecretNames() {
 		out = append(out, part{convPrefix + strconv.Itoa(i), false, ai.ConvSchema, n})
@@ -119,7 +122,7 @@ func (e *Env) ConfirmWord() string {
 }
 
 // LocalEnv is the installation of a local-mode users file: everything next to
-// it (users.keys.json, ai.json, clusters.json, ai-usage.json, stats.json,
+// it (users.keys.json, ai.json, clusters.json, ai-usage.json, prefs.json, stats.json,
 // settings.json, conversations/).
 func LocalEnv(usersFile string) (*Env, error) {
 	if usersFile == "" {
@@ -143,6 +146,7 @@ func LocalEnv(usersFile string) (*Env, error) {
 		PartAI:       store.NewFileBackend(store.DefaultAIFile(usersFile)),
 		PartClusters: store.NewFileBackend(store.DefaultClustersFile(usersFile)),
 		PartAIUsage:  store.NewFileBackend(store.DefaultAIUsageFile(usersFile)),
+		PartPrefs:    store.NewFileBackend(store.DefaultPrefsFile(usersFile)),
 		PartStats:    &rawFile{path: filepath.Join(dir, stats.FileName), key: stats.DataKey},
 		PartSettings: &rawFile{path: settings.Path(usersFile), key: settingsKey, lock: settings.LockPath(settings.Path(usersFile))},
 	}

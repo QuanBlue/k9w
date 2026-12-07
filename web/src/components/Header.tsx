@@ -10,7 +10,7 @@ import { ClusterMark } from "./ClusterMark";
 import { Logo } from "./Logo";
 import { visible } from "../text/visible";
 import { Meter, Pulse } from "./Pulse";
-import { metricsMissing, NO_METRICS_REASON } from "./pulse";
+import { metricsMissing, NO_METRICS_REASON, usageAlert } from "./pulse";
 import { DiagLineView } from "./Diag";
 import { logoState, type DiagReport } from "../diag";
 import { clockText, countdownText, phaseAt, sessionEnd } from "../auth/sessionEnd";
@@ -145,6 +145,7 @@ function NoMetrics(): JSX.Element {
 
 export function Header(props: HeaderProps): JSX.Element {
   const me = () => props.me;
+  const alert = () => usageAlert(props.usage);
   // k9s appends [RW] or [RO] to the context; k9w adds +shell when exec is on. A viewer is [RO].
   const access = () => {
     const f = me()?.features;
@@ -247,9 +248,17 @@ export function Header(props: HeaderProps): JSX.Element {
       <span class="sr-only">k9w</span>
       {/* The logo, and under it how long the login has left, counting down. */}
       <div class="logo-col">
-        {/* Like k9s, the logo turns red when the
-            cluster is unreachable or the diagnostic finds something critical. */}
-        <Logo class={logoState(props.cluster?.status, props.diag ?? null)} />
+        {/* Like k9s, the logo turns red when the cluster is unreachable or the diagnostic finds
+            something critical, and yellow or red with an alert under it when the cluster's CPU or
+            memory passes 70% or 90%. */}
+        <Logo class={logoState(props.cluster?.status, props.diag ?? null) || (alert() ? `logo-${alert()!.level === "hot" ? "crit" : "warn"}` : "")} />
+        <Show when={alert()}>
+          {(a) => (
+            <span class={`usage-alert ua-${a().level}`} role="status" title="Cluster CPU / memory usage (the CPU and MEM meters): warning from 70%, critical from 90%">
+              {a().text}
+            </span>
+          )}
+        </Show>
         <Show when={me()?.mode === "local" && sessionEnd()}>
           {(end) => (
             <span

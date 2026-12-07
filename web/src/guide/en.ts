@@ -267,13 +267,13 @@ export const en: Section[] = [
           { text: "Each card lists as many rows as fit its height, and says \"+N more\" only when some are cut. A card you may not read is left out and the others take its place: with three, Needs attention takes the left at full height. A column that is n/a on every row (CPU and memory without metrics) is hidden, with one dim note below the list; the KIND column is dropped when every row is of one kind, and the header names it." },
           { text: "A click never leaves the summary: it focuses the card, and a row clicked gets the cursor. A tile, a reason chip or a column of the chart filters its card in place: \"Failing pods\" shows Needs attention with the failing pods only, a chip that reason only (`c` cycles them), a column the events and changes of those 5 minutes; click it again, or press `Esc`, for every row." },
           { text: "Open a card to see it in full: press `Enter` on the focused card (`Tab` moves the focus), its number `1`-`4`, or double-click it (a row: the detail with the cursor on it). The detail keeps the card's filter and has its own address (`/ns/_/overview/attention?only=failing`), so `Esc`, Back and Forward work as anywhere else; `Esc` comes back to the summary with the same card focused." },
-          { text: "The borders between the cards are splitters, as in k9s: drag one to give a card more room (each card keeps its title and a few rows), and the lists show as many rows as now fit. Double-click a border for its default size. The sizes are kept in this browser, per layout (four, three or two cards)." },
+          { text: "The borders between the cards are splitters, as in k9s: drag one to give a card more room (each card keeps its title and a few rows), and the lists show as many rows as now fit. Double-click a border for its default size. The mouse wheel moves the row cursor of the card under the pointer (and of a detail), as in the lists. The sizes are kept in this browser, per layout (four, three or two cards)." },
           { text: "Hover a column of the Warning events & changes chart (or focus the chart and use `←` `→`) to see its 5 minutes: the clock time and how long ago, the number of warnings with their main reasons and objects, and the changes with the workloads changed." },
           {
             table: [
               ["1 Needs attention", "Card: chips with the counts by reason (and the failing pods) and the worst rows that fit. In full: pods in CrashLoopBackOff, ImagePullBackOff, ErrImagePull or CreateContainerConfigError, OOMKilled in the last hour, Pending over a minute (with the reason), Failed or Evicted, or restarted 5 times or more with one in the last day; workloads with fewer ready than desired; nodes NotReady or cordoned; Pending claims; failed Jobs. The worst first, restarts last; a restart over an hour old is faded. Chips above the list count the rows by reason: click one, or press `c`, to show that reason only"],
-              ["2 Namespaces", "Card: the first ones that fit. In full: pods, failing pods, workloads, CPU and memory per namespace, the failing first, then the busiest; CPU and memory have a bar scaled to the largest namespace, and namespaces without pods are dim. A pod that only restarts counts as failing while its last restart is under 15 minutes old"],
-              ["3 Cluster & nodes", "Version, nodes ready, CPU and memory as gauges of used against allocatable (a tick marks the requests of the scheduled pods), a bar of the pods by phase (Running, Pending, CrashLoop, Failed, Succeeded) and the health of the diagnostic (`!`) as badges. Hidden if you may not read nodes"],
+              ["2 Namespaces", "Card: the first ones that fit. In full: pods, failing pods, workloads, CPU and memory per namespace, the failing first, then the busiest; CPU and memory have a bar scaled to the largest namespace, and namespaces without pods are dim. The bars have a fixed width, the value sits at their right. A pod that only restarts counts as failing while its last restart is under 15 minutes old"],
+              ["3 Cluster & nodes", "Version, nodes ready, CPU and memory as gauges of used against allocatable (a tick marks the requests of the scheduled pods), a bar of the pods by phase (Running, Pending, CrashLoop, Failed, Succeeded) and the health of the diagnostic (`!`) as badges. Below them a row per node (up to 50, the NotReady and cordoned first): status, CPU and memory as small bars when metrics-server answers, the pods, roles, version and age; the card shows as many as fit and `Enter` opens the node. Hidden if you may not read nodes"],
               ["4 Warning events & changes", "Card: columns of the Warning events and the changes per 5 minutes over the last hour, the newest on the right, the totals and the newest rows that fit. In full, below the columns: the Warning events by reason, with the count and the newest object, and the rollouts, scales and spec changes"],
             ],
           },
@@ -1207,14 +1207,14 @@ export const en: Section[] = [
   {
     id: "themes",
     title: "Themes",
-    summary: "Dark and light themes, kept in this browser.",
+    summary: "Dark and light themes, kept with your account.",
     blocks: [
       {
         keys: [
           [":theme", "Picker: `j` `k` preview, `/` filter, `Enter` keep, `Esc` back"],
           ["a", "In the picker: use it for Auto (dark or light)"],
           [":theme dracula", "Set one directly"],
-          [":theme auto", "Follow the system setting (default)"],
+          [":theme auto", "Follow the system setting (the default is k9s)"],
           [":theme auto dracula solarized-light", "Auto with your dark and light themes"],
         ],
       },

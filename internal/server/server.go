@@ -151,6 +151,9 @@ type Options struct {
 	// AIKeys stores personal API keys for the assistant; nil makes their
 	// routes answer 501 (dev mode, no store).
 	AIKeys AIKeys
+	// Prefs stores the UI preferences of each account; nil (dev mode) keeps
+	// them in the browser only.
+	Prefs Prefs
 	// Accounts reads a stored account, for can-i about another account
 	// (ErrNoAccount when there is none). Nil: only one's own rights.
 	Accounts func(ctx context.Context, name string) (Account, error)
@@ -175,6 +178,7 @@ type Server struct {
 	ai        *ai.Service
 	proposals proposals
 	aiKeys    AIKeys
+	prefs     Prefs
 	protect   *protect.Policy
 	accounts  func(ctx context.Context, name string) (Account, error)
 	diag      *diag.Cache
@@ -271,6 +275,7 @@ func New(o Options) (*Server, error) {
 		cfg: o.Config, kube: o.Kube, clusters: o.Clusters, auth: o.Auth, audit: o.Audit, log: o.Logger, version: o.Version,
 		ai:            o.AI,
 		aiKeys:        o.AIKeys,
+		prefs:         o.Prefs,
 		accounts:      o.Accounts,
 		protect:       protect.New(o.Config.ProtectedNamespaces).WithMaybeHome(o.Clusters.MaybeHome),
 		diag:          diag.NewCache(diagTTL, 8, 512),
@@ -372,6 +377,7 @@ func New(o Options) (*Server, error) {
 	mux.Handle("/api/xray/{group}/{version}/{resource}/{ns}/{name}", s.api(s.handleXRay))
 	s.aiRoutes(mux)
 	s.aiKeyRoutes(mux)
+	s.prefsRoutes(mux)
 	if o.AuthHandler != nil {
 		mux.Handle("/api/auth/", noStore(s.recheckOwnSockets(s.dropOnLogout(o.AuthHandler))))
 	}

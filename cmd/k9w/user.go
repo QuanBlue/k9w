@@ -15,6 +15,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/auth"
 	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/config"
+	"github.com/QuanBlue/k9w/internal/prefs"
 	"github.com/QuanBlue/k9w/internal/store"
 )
 
@@ -60,7 +61,7 @@ func userDeps(args []string, stderr io.Writer, getenv func(string) string, conta
 	deps := auth.CLIDeps{AllowedGroups: groups, AccountEnded: deleteConversations,
 		ExternalURL: getenv("K9W_EXTERNAL_URL"),
 		AccountDeleted: func(ctx context.Context, usersFile, username string) error {
-			return dropAccessRows(ctx, usersFile, username, groups)
+			return errors.Join(dropAccessRows(ctx, usersFile, username, groups), deletePrefs(ctx, usersFile, username))
 		}}
 	if !hasUsersFile(args) && getenv("KUBERNETES_SERVICE_HOST") != "" && !isHelp(args) {
 		w := stderr
@@ -149,6 +150,31 @@ func openContainerLog(self, exePath, fdPath string) (io.WriteCloser, error) {
 // deleted rows (authz-5 of assessment 1).
 func dropAccessRows(ctx context.Context, usersFile, username string, groups []string) error {
 	err := clusters.DropUserFromStores(ctx, usersFile, username, clusters.CLIDeps{Groups: groups})
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	return err
+}
+
+// deletePrefs deletes the UI preferences of an account: in prefs.json next to
+// usersFile, or in the Secret k9w-prefs in the cluster. None stored is not an
+// error.
+func deletePrefs(ctx context.Context, usersFile, username string) error {
+	var b store.Backend
+	if usersFile != "" {
+		f := store.DefaultPrefsFile(usersFile)
+		if _, err := os.Stat(f); errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		b = store.NewFileBackend(f)
+	} else {
+		sb, err := store.InClusterSecretBackend("", store.PrefsSecretName)
+		if err != nil {
+			return err
+		}
+		b = sb
+	}
+	err := prefs.New(b, nil).Delete(ctx, username)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil
 	}

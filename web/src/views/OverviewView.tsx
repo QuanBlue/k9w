@@ -50,6 +50,7 @@ import {
   slotTop,
   slotWindow,
   stepBlock,
+  stepKey,
   fitRows,
   type BlockData,
   type Kpi,
@@ -61,8 +62,10 @@ import {
 import { pressKey } from "../pressKey";
 import { CLUSTER_NS, formatRoute, type Route } from "../router";
 import { visible } from "../text/visible";
+import { createWheelStepper } from "../table/wheel";
 import { useEnv } from "./env";
 import { clampShare, flexPair, loadSizes, saveSizes, summaryColumns, type Sizes } from "../overviewSplit";
+import { onPrefsApplied } from "../prefsBus";
 import { Badges, Gauge, KpiStrip, MiniBar, ReasonChips, StackBar, Timeline, type SlotInfo } from "./OverviewCharts";
 import "./overview.css";
 
@@ -174,6 +177,8 @@ export default function OverviewView(props: { route: Route; cluster?: Pick<Clust
   // The sizes the borders were dragged to, for this shape (another shape starts from its defaults).
   const [sizes, setSizes] = createSignal<Sizes>({});
   createEffect(() => setSizes(loadSizes(shape(), layout().splitters)));
+  // The account's sizes arrived after sign-in.
+  onCleanup(onPrefsApplied(() => setSizes(loadSizes(untrack(shape), untrack(layout).splitters))));
   const setSize = (id: string, f: number | null, save: boolean) => {
     const next = { ...sizes() };
     if (f === null) delete next[id];
@@ -400,8 +405,33 @@ export default function OverviewView(props: { route: Route; cluster?: Pick<Clust
     });
   });
 
+  // The mouse wheel moves a row cursor, as in the resource tables (same thresholds): over a
+  // card of the summary that card's cursor (the card is focused in place, as a click does),
+  // over a detail its cursor, which scrolls the list to keep the row in view.
+  const wheelStep = createWheelStepper();
+  function onWheel(e: WheelEvent) {
+    if (e.shiftKey || e.ctrlKey || e.metaKey || e.deltaY === 0) return;
+    const el = e.target as Element | null;
+    e.preventDefault();
+    const n = wheelStep(e.deltaY, e.deltaMode, e.timeStamp);
+    if (n === 0) return;
+    if (detail() >= 0) return move(n);
+    const sec = el?.closest?.("[data-block]");
+    const i = sec ? blockIndex(sec.getAttribute("data-block") ?? "") : -1;
+    if (i < 0 || hidden()[i] || !sec) return;
+    const keys: string[] = [];
+    sec.querySelectorAll(".ov-rows .ov-tr.ov-link").forEach((r) => {
+      const k = r.getAttribute("data-key");
+      if (k) keys.push(k);
+    });
+    const to = stepKey(keys, sel()[i] || undefined, n);
+    focusCard(i, to);
+  }
   onMount(() => {
     root.focus({ preventScroll: true });
+    // Not passive, so preventDefault stops the native scroll.
+    root.addEventListener?.("wheel", onWheel, { passive: false });
+    onCleanup(() => root.removeEventListener?.("wheel", onWheel));
   });
 
   const scope = () => env.me.cluster || env.router.cluster();
@@ -610,8 +640,19 @@ function CardBody(props: {
       );
     case "namespaces":
       return <Rows data={props.data} rows={props.data.rows} fallback={TOP_NAMESPACES} selected={props.selected} pick={props.pick} open={props.open} />;
-    case "cluster":
-      return <Rows data={props.data} rows={props.data.rows} selected={props.selected} pick={props.pick} open={props.open} />;
+    case "cluster": {
+      // The gauges and facts in full, then the nodes in the room left: as many as fit.
+      const nodeHead = () => props.data.rows.find((r) => r.heading && r.cols && r.key === "h-nodelist");
+      const nodes = () => props.data.rows.filter((r) => r.cols && !r.heading);
+      return (
+        <>
+          <Rows data={props.data} rows={props.data.rows.filter((r) => !r.cols)} selected={props.selected} pick={props.pick} open={props.open} />
+          <Show when={nodes().length > 0}>
+            <Rows data={props.data} rows={nodes()} head={nodeHead()} kv={false} fallback={5} selected={props.selected} pick={props.pick} open={props.open} />
+          </Show>
+        </>
+      );
+    }
     case "events": {
       const warnings = () => props.report.events.reduce((n, g) => n + g.count, 0);
       return (
@@ -648,8 +689,8 @@ function useLines(): [() => number | null, (el: HTMLElement) => void] {
  * "+N more" only when some are cut. A click puts the cursor on a row, a double click opens the
  * detail on it. The cluster card shows all its rows.
  */
-function Rows(props: { data: BlockData; rows: OvRow[]; fallback?: number; selected: string; pick: (key: string) => void; open: (key: string) => void }): JSX.Element {
-  const kv = () => props.data.id === "cluster";
+function Rows(props: { data: BlockData; rows: OvRow[]; head?: OvRow; kv?: boolean; fallback?: number; selected: string; pick: (key: string) => void; open: (key: string) => void }): JSX.Element {
+  const kv = () => props.kv ?? props.data.id === "cluster";
   const [lines, measure] = useLines();
   // The note takes a line of its own; "+N more" counts only the real rows cut, not sub-headings.
   const fit = () => {
@@ -660,7 +701,10 @@ function Rows(props: { data: BlockData; rows: OvRow[]; fallback?: number; select
   };
   return (
     <div class="ov-rows" classList={{ "ov-rows-fill": !kv() }} ref={measure} style={props.data.cardCols ? { "--ov-cols": props.data.cardCols } : undefined}>
-      <Show when={!kv() && props.rows.length > 0 && props.data.header.some((h) => h) && fit().shown > 0}>
+      <Show when={props.head && props.rows.length > 0 && fit().shown > 0}>
+        <RowView row={props.head!} data={props.data} cells={props.head!.cardCells} card />
+      </Show>
+      <Show when={!props.head && !kv() && props.rows.length > 0 && props.data.header.some((h) => h) && fit().shown > 0}>
         <div class="ov-tr ov-th" aria-hidden="true">
           <For each={props.data.header.slice(0, props.data.cardCells ?? props.data.header.length)}>
             {(h, i) => (
@@ -676,7 +720,8 @@ function Rows(props: { data: BlockData; rows: OvRow[]; fallback?: number; select
           <RowView
             row={row}
             data={props.data}
-            cells={props.data.cardCells}
+            cells={row.cardCells ?? props.data.cardCells}
+            card
             selected={!row.heading && !!row.target && row.key === props.selected}
             onClick={(e) => {
               e.stopPropagation();
@@ -704,13 +749,16 @@ function Rows(props: { data: BlockData; rows: OvRow[]; fallback?: number; select
   );
 }
 
-function RowView(props: { row: OvRow; data: BlockData; cells?: number; selected?: boolean; onClick?: (e: MouseEvent) => void; onDblClick?: (e: MouseEvent) => void }): JSX.Element {
-  const kv = () => props.data.id === "cluster";
+function RowView(props: { row: OvRow; data: BlockData; cells?: number; card?: boolean; selected?: boolean; onClick?: (e: MouseEvent) => void; onDblClick?: (e: MouseEvent) => void }): JSX.Element {
   const row = () => props.row;
+  const kv = () => props.data.id === "cluster" && !row().cols;
+  const num = () => row().num ?? props.data.num;
+  const cols = () => (props.card ? row().cardCols : row().cols);
   return (
     <div
       class={`ov-tr lv-${row().level}`}
-      classList={{ sel: !!props.selected, "ov-head": !!row().heading, "ov-kv": kv(), "ov-link": !!row().target, "ov-faded": !!row().faded, "ov-viz": !!row().viz }}
+      style={cols() ? { "--ov-cols": cols() } : undefined}
+      classList={{ sel: !!props.selected, "ov-head": !!row().heading, "ov-hgrid": !!row().heading && !!row().cols && row().cells.length > 1, "ov-kv": kv(), "ov-link": !!row().target, "ov-faded": !!row().faded, "ov-viz": !!row().viz }}
       role={row().heading ? "presentation" : "row"}
       aria-selected={row().heading ? undefined : !!props.selected}
       data-key={row().key}
@@ -720,12 +768,14 @@ function RowView(props: { row: OvRow; data: BlockData; cells?: number; selected?
     >
       <For each={props.cells === undefined ? row().cells : row().cells.slice(0, props.cells)}>
         {(c, i) => (
-          <span class="ov-td" classList={{ num: !kv() && props.data.num?.includes(i()), "ov-barcell": row().bars?.[i()] !== undefined }}>
+          <span class="ov-td" classList={{ num: !kv() && num()?.includes(i()), "ov-barcell": row().bars?.[i()] !== undefined }}>
             <Show when={!(row().viz && i() === 1)} fallback={<Viz row={row()} />}>
               <Show when={row().bars?.[i()] !== undefined}>
-                <MiniBar share={row().bars![i()]!} />
+                <MiniBar share={row().bars![i()]!} level={row().barLevels?.[i()]} />
               </Show>
-              {visible(c)}
+              <Show when={row().bars?.[i()] !== undefined} fallback={visible(c)}>
+                <span class="ov-bartext">{visible(c)}</span>
+              </Show>
             </Show>
           </span>
         )}

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { at, NOW, REPORT } from "./test/overview";
 import { OVERVIEW_BLOCKS } from "./names";
-import { bySlot, countsText, fitRows, slotChanged, slotOf, slotTop, slotWindow, SLOT_MS, SLOTS } from "./overview";
-import { age, blockIndex, BLOCKS, blocksOf, byReason, ONLY_FAILING, onlyLabel, topRows, changeTimeline, cpuText, filterRows, healthBadges, healthText, kpis, memText, nextReason, objectDescribe, objectList, reasonCounts, selectable, stepBlock, warningTimeline, type OverviewReport } from "./overview";
+import { nodeRows, nodeStatus, stepKey, bySlot, countsText, fitRows, slotChanged, slotOf, slotTop, slotWindow, SLOT_MS, SLOTS } from "./overview";
+import { age, blockIndex, BLOCKS, blocksOf, byReason, ONLY_FAILING, onlyLabel, topRows, changeTimeline, cpuText, filterRows, healthBadges, healthText, kpis, memText, nextReason, objectDescribe, objectList, reasonCounts, selectable, stepBlock, warningTimeline, type OverviewReport, type OvRow } from "./overview";
 
 
 const reg = {
@@ -206,7 +206,7 @@ describe("the summary fills the frame", () => {
     expect(ns.header).toEqual(["NAMESPACE", "PODS", "FAILING", "WORKLOADS"]);
     expect(ns.rows[0]!.cells).toEqual(["shop", "4", "1", "2"]);
     expect(ns.note).toBe("no metrics: CPU and MEM hidden");
-    expect(ns.cols).toBe("minmax(12ch, 1fr) 6ch 9ch 11ch");
+    expect(ns.cols).toBe("minmax(12ch, 40ch) 6ch 9ch 11ch minmax(0, 1fr)");
     // With metrics on some rows the columns stay, n/a where a namespace has none.
     expect(blocksOf(REPORT, NOW)[1]!.note).toBeUndefined();
   });
@@ -259,5 +259,54 @@ describe("the timeline's slots", () => {
     expect(keys(bySlot(ev, r, -1))).toEqual(keys(ev));
     expect(keys(bySlot(ev, r, 11))).toEqual(["h-events", "e|BackOff", "h-changes"]);
     expect(keys(bySlot(ev, r, 10))).toEqual(["h-events", "h-changes", "c|Deployment|shop|web"]);
+  });
+});
+
+describe("the nodes of the cluster block", () => {
+  const nodes = [
+    { name: "cp1", ready: false, roles: ["control-plane"], version: "v1.31.0", since: at(5 * 86400), cpu: 95, mem: 40, pods: 12 },
+    { name: "w1", ready: true, cordoned: true, roles: ["worker"], version: "v1.31.0", since: at(7200), cpu: 50, mem: 80, pods: 3 },
+    { name: "w2", ready: true, since: at(60) },
+  ];
+  const withNodes: OverviewReport = { ...REPORT, cluster: { ...REPORT.cluster!, nodes: 3, nodeRows: nodes } };
+
+  it("adds a header and a row per node after the facts, each opening the node", () => {
+    const cl = blocksOf(withNodes, NOW)[2]!;
+    const keys = cl.rows.map((r) => r.key);
+    expect(keys.slice(-4)).toEqual(["h-nodelist", "node|cp1", "node|w1", "node|w2"]);
+    const [head, cp, w1, w2] = cl.rows.slice(-4) as [OvRow, OvRow, OvRow, OvRow];
+    expect(head.cells).toEqual(["NODE", "STATUS", "CPU", "MEM", "PODS", "ROLES", "VERSION", "AGE"]);
+    expect(head.heading).toBe(true);
+    expect(cp.cells).toEqual(["cp1", "NotReady", "95%", "40%", "12", "control-plane", "v1.31.0", "5d"]);
+    expect([cp.level, w1.level, w2.level]).toEqual(["crit", "warn", "ok"]);
+    expect(w1.cells[1]).toBe("Ready,Cordoned");
+    expect(cp.bars).toEqual({ 2: 0.95, 3: 0.4 });
+    expect(cp.barLevels).toEqual({ 2: "crit", 3: "ok" });
+    // A node without metrics: n/a, no bar.
+    expect(w2.cells.slice(2, 5)).toEqual(["n/a", "n/a", ""]);
+    expect(w2.bars).toEqual({});
+    expect(cp.target).toEqual({ to: "object", object: { kind: "Node", name: "cp1" } });
+    expect(selectable(cl.rows).map((r) => r.key)).toContain("node|w1");
+    expect(cp.cardCells).toBe(4);
+    expect(cp.cols!.split(" ").length).toBeGreaterThan(cp.cardCols!.split(" ").length);
+  });
+
+  it("leaves out the usage and pods columns when no node has them, and says when nodes are cut", () => {
+    const rows = nodeRows([{ name: "a", ready: true }, { name: "b", ready: true }], 5, NOW);
+    expect(rows[0]!.cells).toEqual(["NODE", "STATUS", "ROLES", "VERSION", "AGE"]);
+    expect(rows[1]!.cells).toEqual(["a", "Ready", "", "", ""]);
+    expect(rows[0]!.cardCells).toBe(3);
+    expect(rows[rows.length - 1]!.cells[0]).toContain("3 more nodes");
+    expect(nodeRows([], 0, NOW)).toEqual([]);
+    // An older server without nodeRows: the block is as before.
+    expect(blocksOf(REPORT, NOW)[2]!.rows.some((r) => r.cols)).toBe(false);
+    expect(nodeStatus({ name: "x", ready: false, cordoned: true })).toBe("NotReady,Cordoned");
+  });
+
+  it("steps a cursor over the keys of a card for the mouse wheel", () => {
+    const k = ["a", "b", "c"];
+    expect([stepKey(k, "a", 1), stepKey(k, "c", 1), stepKey(k, "b", -1), stepKey(k, "a", -1)]).toEqual(["b", "c", "a", "a"]);
+    expect([stepKey(k, undefined, 1), stepKey(k, "zz", -1), stepKey([], "a", 1)]).toEqual(["a", "c", undefined]);
+    expect(stepKey(k, "a", 5)).toBe("c");
   });
 });

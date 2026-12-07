@@ -43,6 +43,8 @@ it("marks the reconnect check as background, and the keep-alive not", async () =
   vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
     // The session probe of the page load comes before the first /api/me.
     if (path.endsWith("/api/session")) return new Response(JSON.stringify({ authenticated: true }));
+    // The account's preferences, read after sign-in (prefs.ts), are not session checks.
+    if (path.endsWith("/api/me/prefs")) return new Response(JSON.stringify({ prefs: {}, saved: true }));
     marks.push((init.headers as Record<string, string>)["X-K9w-Background"]);
     return new Response(JSON.stringify({ username: "alice", csrfToken: "t", mode: "local" }));
   });

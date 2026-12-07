@@ -35,6 +35,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/netguard"
 	"github.com/QuanBlue/k9w/internal/objbackup"
 	"github.com/QuanBlue/k9w/internal/portforward"
+	"github.com/QuanBlue/k9w/internal/prefs"
 	"github.com/QuanBlue/k9w/internal/protect"
 	"github.com/QuanBlue/k9w/internal/server"
 	"github.com/QuanBlue/k9w/internal/settings"
@@ -85,6 +86,10 @@ type Deps struct {
 	AIUsageBackend    store.Backend
 	ForwardsBackend   store.Backend
 	ChallengesBackend store.Backend
+	// PrefsBackend replaces the store of the accounts' UI preferences (Secret
+	// k9w-prefs, prefs.json). With UsersBackend set and PrefsBackend nil, an
+	// in-memory one.
+	PrefsBackend store.Backend
 	// ConvBackends replaces the store.ConvShards stores of the assistant's
 	// conversations (Secrets k9w-conv-*, the conversations directory). With
 	// UsersBackend set and ConvBackends nil, in-memory ones.
@@ -182,6 +187,8 @@ type App struct {
 	convRetry convRetry
 	sinks     *auditSinks
 	stats     *stats.Collector
+	// prefs holds the accounts' UI preferences; nil in dev mode.
+	prefs *prefs.Store
 	// stopSync ends the polling of the shared stores; nil with one replica.
 	stopSync func()
 	// keysBackend is the keys blob (k9w-keys, users.keys.json); restore
@@ -430,6 +437,10 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		a.convShards = func() ([]store.Backend, error) {
 			s, err := conversationShards(cfg, d, central.conv)
 			return d.guard.wrapAll(s), err
+		}
+		a.prefs = newPrefs(ctx, cfg, d, log, now)
+		if a.prefs != nil {
+			opts.Prefs = a.prefs
 		}
 		svc, err := a.newAuthService(ctx, cfg, d, central.auth(cfg), auditLog, log, now)
 		if err != nil {
@@ -978,7 +989,7 @@ func (a *App) newAuthService(ctx context.Context, cfg *config.Config, d Deps, sh
 	a.keys = keys
 	a.keysBackend = kb
 	return auth.New(auth.Options{
-		Users: aiUsers{Users: users, admin: func() *ai.Admin { return a.aiAdmin }, ended: a.deleteConversations(log, now), clusters: a.Clusters, log: log},
+		Users: aiUsers{Users: users, admin: func() *ai.Admin { return a.aiAdmin }, ended: a.deleteConversations(log, now), clusters: a.Clusters, prefs: a.prefs, log: log},
 		Keys:  keys, ExternalOrigin: cfg.Origin(), BasePath: cfg.BasePath,
 		IdleTimeout: cfg.SessionIdle, AbsoluteTimeout: cfg.SessionMax,
 		Issuer:         cfg.TOTPIssuer,

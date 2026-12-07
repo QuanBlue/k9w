@@ -37,6 +37,7 @@ import { ContainersList, ResourceList } from "./views/TableView";
 import { EditView } from "./views/EditView";
 import { isRoleRes, RBAC_GROUP } from "./rbac";
 import { assistantOn } from "./ai/visibility";
+import { prefChanged } from "./prefsBus";
 import { OVERVIEW_BLOCKS, OVERVIEW_RES, PULSES_RES, XRAY_RES } from "./names";
 import { deniedActions, isRestartable } from "./writes";
 import { forgetLinks, PF_RES } from "./portforward";
@@ -335,6 +336,7 @@ export function App(props: AppProps): JSX.Element {
       if (!flash() && !localStorage.getItem(GUIDE_SEEN)) {
         setFlash("new to k9w? :guide opens the user guide, ? the keys of this view");
         localStorage.setItem(GUIDE_SEEN, "1");
+        prefChanged();
       }
     } catch {
       // no storage: no hint

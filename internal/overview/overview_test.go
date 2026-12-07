@@ -489,3 +489,66 @@ func TestTopCounts(t *testing.T) {
 		t.Errorf("%v", got)
 	}
 }
+
+func TestNodeRows(t *testing.T) {
+	node := func(name, ready string, cordon bool, role string) nodeJSON {
+		var n nodeJSON
+		lbl := ""
+		if role != "" {
+			lbl = `"labels":{"node-role.kubernetes.io/` + role + `":""},`
+		}
+		_ = json.Unmarshal([]byte(fmt.Sprintf(`{"metadata":{%s"name":%q},"spec":{"unschedulable":%v},"status":{"conditions":[{"type":"Ready","status":%q}],"allocatable":{"cpu":"2","memory":"4Gi"},"nodeInfo":{"kubeletVersion":"v1.31.0"}}}`, lbl, name, cordon, ready)), &n)
+		return n
+	}
+	nodes := []nodeJSON{node("b", "True", false, "worker"), node("a", "True", true, ""), node("c", "False", false, "control-plane")}
+	use := map[string]kube.Usage{"b": {CPU: 500, Mem: 1 << 30}}
+	cl := summariseNodes(nodes, use, nil)
+	rows := cl.NodeRows
+	if len(rows) != 3 || rows[0].Name != "c" || rows[1].Name != "a" || rows[2].Name != "b" {
+		t.Fatalf("order %+v", rows)
+	}
+	if rows[0].CPU != nil || rows[2].CPU == nil || *rows[2].CPU != 25 || *rows[2].Mem != 25 {
+		t.Errorf("usage %+v", rows)
+	}
+	if rows[0].Version != "v1.31.0" || len(rows[0].Roles) != 1 || rows[0].Roles[0] != "control-plane" || !rows[1].Cordoned || rows[0].Ready {
+		t.Errorf("fields %+v", rows)
+	}
+	// No metrics: no usage, rows stay.
+	if r := summariseNodes(nodes, nil, &kube.StatusError{Code: 404}).NodeRows; len(r) != 3 || r[2].CPU != nil {
+		t.Errorf("no metrics %+v", r)
+	}
+	// Bounded.
+	many := make([]nodeJSON, 0, MaxNodeRows+10)
+	for i := 0; i < MaxNodeRows+10; i++ {
+		many = append(many, node(fmt.Sprintf("n%03d", i), "True", false, ""))
+	}
+	if cl := summariseNodes(many, nil, nil); len(cl.NodeRows) != MaxNodeRows || cl.Nodes != MaxNodeRows+10 {
+		t.Errorf("cap %d", len(cl.NodeRows))
+	}
+}
+
+func TestNodeRowsPods(t *testing.T) {
+	f := fixture()
+	f.objs["pods"] = append(f.objs["pods"],
+		`{"metadata":{"name":"p1","namespace":"team-a","creationTimestamp":"`+ts(time.Hour)+`"},"spec":{"nodeName":"n1"},"status":{"phase":"Running"}}`,
+		`{"metadata":{"name":"p2","namespace":"team-a","creationTimestamp":"`+ts(time.Hour)+`"},"spec":{"nodeName":"n1"},"status":{"phase":"Succeeded"}}`)
+	rep := Compute(context.Background(), f, Options{Now: func() time.Time { return now }})
+	if rep.Cluster == nil || len(rep.Cluster.NodeRows) == 0 || rep.Cluster.NodeRows[0].Pods == nil {
+		t.Fatalf("rows %+v", rep.Cluster)
+	}
+	for _, r := range rep.Cluster.NodeRows {
+		if r.Name == "n1" && *r.Pods < 1 {
+			t.Errorf("n1 pods %d", *r.Pods)
+		}
+	}
+	// Hidden namespaces: the counts would be short, so none are given.
+	h := Compute(context.Background(), f, Options{Hide: func(ns string) bool { return ns == "vault" }, Now: func() time.Time { return now }})
+	if h.Cluster.NodeRows[0].Pods != nil {
+		t.Errorf("pods set with hidden namespaces")
+	}
+	// A namespace-scoped report: none either.
+	l := Compute(context.Background(), f, Options{Namespaces: []string{"team-a"}, Now: func() time.Time { return now }})
+	if l.Cluster.NodeRows[0].Pods != nil {
+		t.Errorf("pods set when limited")
+	}
+}

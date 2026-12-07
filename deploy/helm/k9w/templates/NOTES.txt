@@ -1,235 +1,86 @@
 {{- $u := include "k9w.url" . | fromJson -}}
-k9w {{ .Chart.AppVersion }} is installed in namespace {{ .Release.Namespace }}.
-URL: {{ .Values.externalURL }}
+{{- $ns := .Release.Namespace -}}
+{{- $deploy := printf "deploy/%s" (include "k9w.fullname" .) -}}
+{{- $np := .Values.networkPolicy -}}
+{{- $prom := .Values.ai.metrics.prometheus -}}
+{{- $guard := and (ne (toString ((.Values.stateGuard).enabled)) "false") (semverCompare ">=1.30.0-0" .Capabilities.KubeVersion.Version) -}}
+k9w {{ .Chart.AppVersion }} is installed in namespace {{ $ns }}.
 
-There is no default account. Create the first one; this prints a one-time link to set its password and two-factor:
-
-  kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "k9w.fullname" . }} -- \
-    k9w user add <name> --group {{ first .Values.auth.groups }}
-{{- if $u.path }}
-
-Served under the sub path {{ $u.path }}. Other applications on {{ $u.host }} share the
-browser origin with k9w and can use its sessions if they are compromised. Prefer a
-dedicated host when write actions, Secret reveal or the shell are enabled.
-{{- if or (not .Values.features.readOnly) .Values.features.exec .Values.features.secretReveal .Values.features.portForward }}
-WARNING: write actions, shell, Secret reveal or port forwarding are enabled on a shared host.
-{{- end }}
-{{- end }}
-{{- if .Values.features.portForward }}
-{{- if .Values.portForwardOrigin }}
-
-Port forwarding is ON, served on {{ .Values.portForwardOrigin }}. Route that host to Service
-{{ include "k9w.fullname" . }}:{{ .Values.service.port }} over TLS yourself, keeping the Host header and WebSocket upgrades.
-{{- else }}
-
-Port forwarding is ON: forwarded pages are served below {{ .Values.externalURL }} in a sandbox.
-A separate host (portForwardOrigin) keeps them off the origin of k9w; see docs/security.md.
-{{- end }}
-{{- end }}
-{{- if and (not .Values.ingress.enabled) (not .Values.httpRoute.enabled) }}
-
-No Ingress or HTTPRoute was created. Route {{ $u.host }}{{ $u.path | default "/" }} to Service
-{{ include "k9w.fullname" . }}:{{ .Values.service.port }} over TLS, forwarding the path unchanged.
-{{- end }}
+╭─ NEXT STEPS ────────────────────────────────────────────────────
+│
+│  1. Create the first admin. It prints a one-time link to set the password and two-factor:
+│
+│       kubectl -n {{ $ns }} exec {{ $deploy }} -- k9w user add admin --group {{ ternary "k9w:super-admin" (first .Values.auth.groups) (has "k9w:super-admin" .Values.auth.groups) }}
+│
+│  2. Open the link, then sign in at {{ include "k9w.externalURL" . }}
 {{- if .Values.ai.enabled }}
-
-AI assistant is ON. Cluster data a user can read (YAML, events, logs, metrics, Helm
-values) is sent to the model providers of its configuration; secret filtering is best effort.
+│
 {{- if .Values.ai.config }}
-The providers come from ai.config. Check the keys and the connection:
-
-  kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "k9w.fullname" . }} -- k9w ai check
-
-An admin can replace this configuration on the web (admin console, section AI, key 5 or
-:aiadmin); a configuration saved there wins over ai.config until it is reset.
+│  3. Check the AI providers:
+│
+│       kubectl -n {{ $ns }} exec {{ $deploy }} -- k9w ai check
 {{- else }}
-ai.config is empty, so there is no provider yet. Sign in as an admin and open the admin
-console, section AI (key 5, or :aiadmin), to add providers, models and API keys. They are
-stored in the Secret k9w-ai, which this chart created empty.
-{{- end }}
-{{- if and .Values.networkPolicy.enabled (not .Values.networkPolicy.ai.enabled) }}
-{{- if .Values.networkPolicy.apiServer.cidrs }}
-NetworkPolicy: egress to the provider is not allowed. Set networkPolicy.ai.enabled=true
-(and networkPolicy.ai.to to narrow it) or add your own rule in networkPolicy.extraEgress.
-{{- else }}
-NetworkPolicy: networkPolicy.apiServer.cidrs is empty, so egress to ANY address on
-apiServer.ports is already allowed, a provider on 443 included. Set apiServer.cidrs and then
-networkPolicy.ai.enabled=true with networkPolicy.ai.to to restrict it.
+│  3. AI has no provider yet: add one in Admin console > AI.
 {{- end }}
 {{- end }}
-{{- if .Values.ai.metrics.prometheus.url }}
-Metrics: the assistant reads history from {{ .Values.ai.metrics.prometheus.url }} (tool query_metrics) with fixed query
-templates, after checking that the person may list the pods or nodes. Data exists only if
-cAdvisor, kube-state-metrics and node-exporter are scraped there. Node metrics show the load of
-every namespace. Test it in the admin console, section AI, "Test connection".
-{{- if and (ne .Values.ai.metrics.prometheus.auth.type "none") (not .Values.ai.metrics.prometheus.auth.existingSecret) }}
-Authentication is {{ .Values.ai.metrics.prometheus.auth.type }} but ai.metrics.prometheus.auth.existingSecret is empty: store the secret in the admin console.
+│
+╰────────────────────────────────────────────────────────────────
+{{- $w := list }}
+{{- if and (not .Values.ingress.enabled) (not .Values.httpRoute.enabled) }}
+{{- $w = append $w (printf "No Ingress/HTTPRoute: route %s%s to Service %s:%v over TLS yourself." $u.host ($u.path | default "/") (include "k9w.fullname" .) .Values.service.port) }}
 {{- end }}
-{{- if .Values.ai.metrics.prometheus.allowRawPromQL }}
-WARNING: allowRawPromQL is on: members of k9w:super-admin can read the metrics of every namespace with their own PromQL.
-{{- end }}
-{{- if .Values.ai.metrics.prometheus.insecureSkipTLSVerify }}
-WARNING: the certificate of the Prometheus is NOT checked (insecureSkipTLSVerify). Prefer caConfigMap.
-{{- end }}
-{{- if and .Values.networkPolicy.enabled (not .Values.networkPolicy.prometheus.enabled) }}
-NetworkPolicy: egress to the Prometheus is not allowed. Set networkPolicy.prometheus.enabled=true
-(and networkPolicy.prometheus.to / ports) or add your own rule in networkPolicy.extraEgress.
-{{- end }}
-{{- end }}
-{{- if and .Values.ai.config (not .Values.ai.existingSecret) }}
-ai.existingSecret is empty: the configuration must take keys from ai.env (apiKeyEnv), from
-the admin console, or use a provider without a key.
-{{- end }}
-{{- end }}
-{{- if and .Values.networkPolicy.enabled (not .Values.networkPolicy.ingressFrom) }}
-
-WARNING: networkPolicy.ingressFrom is empty, so any pod in the cluster may reach port 8080.
-Set it to your ingress controller or gateway pods (networkPolicy.strict=true makes this an error).
-{{- end }}
-{{- if and .Values.networkPolicy.enabled (not .Values.networkPolicy.apiServer.cidrs) }}
-
-WARNING: the NetworkPolicy does NOT restrict egress. networkPolicy.apiServer.cidrs is empty, so the
-pod may send data to ANY address on TCP {{ join ", " .Values.networkPolicy.apiServer.ports }}: a compromised pod could send its token, keys
-and your cluster data anywhere. Set it to the API server endpoint IPs; "NetworkPolicy" in
-docs/deploy.md has a strict example (networkPolicy.strict=true makes this an error).
-{{- end }}
-{{- if not .Values.networkPolicy.enabled }}
-
-WARNING: networkPolicy.enabled is false: nothing restricts who reaches k9w or where it connects.
-{{- end }}
-{{- if and (or .Values.ingress.enabled .Values.httpRoute.enabled) (not .Values.trustedProxies) }}
-
-WARNING: trustedProxies is empty, but an {{ if .Values.ingress.enabled }}Ingress{{ else }}HTTPRoute{{ end }} is in front of k9w. k9w then sees every
-request coming from the proxy: all users share one sign-in rate limit, and a single client can
-keep everyone from signing in. Set it to the addresses the proxy connects from (often the pod
-CIDR of the controller), e.g. --set 'trustedProxies={10.244.0.0/16}'. See "Trusted proxies" in
-docs/deploy.md.
-{{- end }}
-{{- if ne (toString .Values.service.type) "ClusterIP" }}
-
-WARNING: service.type={{ .Values.service.type }} exposes k9w's plain HTTP port. k9w serves no TLS itself: whatever
-reaches the Service directly sends passwords and sessions unencrypted. Put TLS in front of it.
-{{- end }}
-{{- if eq (toString ((.Values.resources).limits).memory) "192Mi" }}
-
-Memory: the limit is 192Mi. On a large cluster (thousands of pods, several users at once) set
-resources.limits.memory=512Mi: an OOM kill drops shells and resets the sign-in limits.
-{{- end }}
-{{- if and .Values.networkPolicy.enabled .Values.ai.enabled .Values.networkPolicy.ai.enabled (not .Values.networkPolicy.ai.to) }}
-
-WARNING: networkPolicy.ai.to is empty, so egress to the model provider is open to any address
-on networkPolicy.ai.ports. Narrow it if the provider has stable ranges or runs in the cluster
-(networkPolicy.strict=true makes this an error).
-{{- end }}
-{{- if .Values.volumeStats.enabled }}
-
-Volume statistics are ON: the USED and %USED columns of PersistentVolumeClaims and
-PersistentVolumes are read from the kubelets (port {{ .Values.volumeStats.port }}) with short-lived tokens of the ServiceAccount
-{{ include "k9w.fullname" . }}-volstats, which can only list nodes and read node statistics (nodes/stats).
-{{- if .Values.volumeStats.insecureSkipTLSVerify }}
-The kubelet certificates are NOT verified (volumeStats.insecureSkipTLSVerify): the stats-only
-token goes to whatever answers on a node address. Prefer volumeStats.caConfigMap.
-{{- else if not .Values.volumeStats.caConfigMap }}
-The kubelet certificates are verified against the cluster CA. Kubelets with self-signed
-certificates (kind, kubeadm) fail that and show n/a: see volumeStats.caConfigMap and
-volumeStats.insecureSkipTLSVerify.
-{{- end }}
-{{- if and .Values.networkPolicy.enabled (not .Values.networkPolicy.kubelet.cidrs) }}
-networkPolicy.kubelet.cidrs is empty: egress is open to any address on port {{ .Values.volumeStats.port }}
-(networkPolicy.strict=true makes this an error).
-{{- end }}
-{{- end }}
-{{- if ((.Values.backup).objectStorage).enabled }}
-
-Scheduled backups go to {{ .Values.backup.objectStorage.bucket }}/{{ .Values.backup.objectStorage.prefix }} ({{ .Values.backup.objectStorage.schedule }} UTC), encrypted to the age keys
-in backup.objectStorage.recipients.
-{{- if .Values.backup.objectStorage.includeConversations }}
-They include the stored AI conversations (includeConversations): whoever holds a backup
-and one of the private keys reads every user's conversations.
-{{- else }}
-They leave the stored AI conversations out (set includeConversations=true to keep them);
-restoring one deletes the conversations stored at that time.
-{{- end }}
-{{- end }}
-
-k9w keeps its state (accounts, keys, sign-ins, statistics, assistant settings and conversations,
-remote clusters) in the Secrets k9w-* of this namespace.
-{{- if eq (toString ((.Values.uninstall | default dict).keepData)) "true" }}
-`helm uninstall` KEEPS them and the volumes (uninstall.keepData).
-{{- else }}
-`helm uninstall` DELETES them, with the volumes this chart created: set uninstall.keepData=true
-(helm upgrade) before it to keep them (docs/deploy.md "Uninstall").
-{{- end }}
-Back the whole state up with `k9w backup`, or in the admin console (Backup), before
-upgrades, and turn on scheduled backups (backup.objectStorage); docs/deploy.md "Backup and restore".
-{{- if and (ne (toString ((.Values.stateGuard).enabled)) "false") (semverCompare ">=1.30.0-0" .Capabilities.KubeVersion.Version) }}
-An admission policy refuses to empty or delete these Secrets (stateGuard).
-{{- else }}
-WARNING: no admission policy protects these Secrets ({{ if semverCompare ">=1.30.0-0" .Capabilities.KubeVersion.Version }}stateGuard.enabled is false{{ else }}it needs Kubernetes 1.30{{ end }}):
-never replace or force-apply manifests that contain them, and never delete them.
-{{- end }}
-{{- $obs := include "k9w.objectStorage" . | fromJson }}
-{{- $ob := ((.Values.backup).objectStorage) | default dict }}
-{{- if $obs.on }}
-
-Scheduled backups to object storage are ON: {{ $ob.schedule | default "0 2 * * *" }} UTC, to
-{{ $ob.bucket }} (prefix {{ $ob.prefix | default "k9w/" }}) at {{ $ob.endpoint }}, the newest {{ $ob.keep | default 14 }} kept,
-encrypted to {{ len $ob.recipients }} age public key(s). k9w cannot read them. Keep the matching private keys
-(AGE-SECRET-KEY-1...) outside the cluster, at least two, in two places: without one, the
-backups are lost. Check the first run in the admin console (Backup, Object storage).
-{{- if and .Values.networkPolicy.enabled (not ((.Values.networkPolicy).objectStorage).to) }}
-WARNING: networkPolicy.objectStorage.to is empty, so egress to the storage is open to any address
-on its port (networkPolicy.strict=true makes this an error).
-{{- end }}
-{{- end }}
-{{- if .Values.persistence.enabled }}
-
-Persistence is ON: the audit log (audit.jsonl) is kept in
-{{ .Values.persistence.existingClaim | default (printf "%s-data" (include "k9w.fullname" .)) }}, mounted at /var/lib/k9w. The pod uses
-strategy Recreate so that the new pod can mount the volume.
-{{- else if gt (int .Values.replicaCount) 1 }}
-
-The Audit section of the admin console shows the latest 5000 events of the pod that answers.
-The full audit log is the stdout of the pods (kubectl logs -l app.kubernetes.io/name=k9w
---prefix){{ if ((.Values.audit).webhook).url }} and the webhook{{ else }}; set audit.webhook.url to collect it in one place{{ end }}.
-{{- else if not ((.Values.audit).persistence).enabled }}
-
-The Audit section of the admin console shows the latest 5000 events from memory; the full
-log is the pod's stdout. Set audit.persistence.enabled=true to keep it on a volume.
-{{- end }}
-{{- if ((.Values.audit).persistence).enabled }}
-
-The audit log is also written to the volume
-{{ .Values.audit.persistence.existingClaim | default (printf "%s-audit" (include "k9w.fullname" .)) }}, mounted at /var/lib/k9w-audit.
-{{- end }}
-{{- if ((.Values.audit).webhook).url }}
-
-Audit events are also posted to {{ .Values.audit.webhook.url }}. Dropped events are counted
-in the pod log; stdout always has all of them.
-{{- if .Values.networkPolicy.enabled }}
-{{- if not .Values.networkPolicy.audit.enabled }}
-NetworkPolicy: no rule allows egress to the webhook. Set networkPolicy.audit.enabled=true
-(and networkPolicy.audit.to / ports) or add your own rule in networkPolicy.extraEgress.
-{{- else if not .Values.networkPolicy.audit.to }}
-WARNING: networkPolicy.audit.to is empty, so egress to the webhook is open to any address on
-networkPolicy.audit.ports (networkPolicy.strict=true makes this an error).
-{{- end }}
-{{- end }}
+{{- if and $u.path (or (not .Values.features.readOnly) .Values.features.exec .Values.features.secretReveal .Values.features.portForward) }}
+{{- $w = append $w (printf "Sub path %s on a shared host with writes/shell/Secrets on: other apps on %s share k9w's origin." $u.path $u.host) }}
 {{- end }}
 {{- if gt (int .Values.replicaCount) 1 }}
+{{- $w = append $w "Several replicas: turn on cookie affinity in the ingress/gateway; scale only with replicaCount." }}
+{{- end }}
+{{- if and (or .Values.ingress.enabled .Values.httpRoute.enabled) (not .Values.trustedProxies) }}
+{{- $w = append $w "trustedProxies is empty: all users share one sign-in rate limit. Set it to the ingress controller's pod CIDR." }}
+{{- end }}
+{{- if ne (toString .Values.service.type) "ClusterIP" }}
+{{- $w = append $w (printf "service.type=%s exposes plain HTTP: put TLS in front of it." .Values.service.type) }}
+{{- end }}
+{{- if not $np.enabled }}
+{{- $w = append $w "networkPolicy.enabled is false: nothing limits who reaches k9w or where it connects." }}
+{{- else }}
+{{- if or (not $np.ingressFrom) (not $np.apiServer.cidrs) }}
+{{- $w = append $w "NetworkPolicy is loose (ingressFrom / apiServer.cidrs empty); docs/deploy.md \"NetworkPolicy\" shows a strict one." }}
+{{- end }}
+{{- if and .Values.ai.enabled $prom.url (not ($np.prometheus).enabled) }}
+{{- $w = append $w "AI cannot reach Prometheus: set networkPolicy.prometheus.enabled=true." }}
+{{- end }}
+{{- if and ((.Values.audit).webhook).url (not ($np.audit).enabled) }}
+{{- $w = append $w "The audit webhook is blocked: set networkPolicy.audit.enabled=true." }}
+{{- end }}
+{{- if and .Values.ai.enabled $np.apiServer.cidrs (not $np.ai.enabled) }}
+{{- $w = append $w "AI cannot reach its provider: set networkPolicy.ai.enabled=true." }}
+{{- end }}
+{{- end }}
+{{- if and .Values.ai.enabled $prom.url $prom.allowRawPromQL }}
+{{- $w = append $w "allowRawPromQL is on: super-admins can read every namespace's metrics." }}
+{{- end }}
+{{- if or (and .Values.ai.enabled $prom.url $prom.insecureSkipTLSVerify) (and .Values.volumeStats.enabled .Values.volumeStats.insecureSkipTLSVerify) }}
+{{- $w = append $w "TLS certificates are not verified (insecureSkipTLSVerify): prefer a caConfigMap." }}
+{{- end }}
+{{- if not $guard }}
+{{- $w = append $w (printf "k9w's Secrets are not protected from deletion (%s)." (ternary "needs Kubernetes 1.30" "stateGuard.enabled=false" (semverCompare "<1.30.0-0" .Capabilities.KubeVersion.Version))) }}
+{{- end }}
+{{- if $w }}
 
-{{ .Values.replicaCount }} replicas share sign-ins, statistics, assistant budgets and conversations, port forwards and
-passkey requests through those Secrets (docs/deploy.md "Replicas"). Shells, open tables and a running
-assistant turn are one WebSocket to one pod: turn on cookie affinity in your ingress controller or
-Gateway (the Service already sets sessionAffinity ClientIP). Without it everything still works; a
-reconnecting socket may reach another pod. A restore from the admin console needs the same pod for its
-preview and its confirmation.
-Change the number with replicaCount only, never with kubectl scale or an autoscaler.
+╭─ ⚠ WARNINGS ────────────────────────────────────────────────────
+{{- range $w }}
+│  • {{ . }}
+{{- end }}
+╰────────────────────────────────────────────────────────────────
 {{- end }}
 
-k9w impersonates one user, {{ include "k9w.installUser" . }}, with each person's k9w groups; the
-account is in the user extra k9w.io/user of the API server's audit log. Do not bind that user to
-anything. Anyone who can create pods or read Secrets in {{ .Release.Namespace }} can act as k9w:
-treat this namespace as a cluster-admin boundary (docs/security.md "Impersonation").
-Viewers and editors of a new install have no namespace until an administrator assigns some
-(:admin clusters, x on "default"); k9w:super-admin is admin on all namespaces unless its row is lowered there.
+Good to know:
+  - Anyone who can create pods or read Secrets in {{ $ns }} can act as k9w: treat it as cluster-admin.
+{{- if eq (toString ((.Values.uninstall | default dict).keepData)) "true" }}
+  - `helm uninstall` keeps k9w's data (uninstall.keepData=true).
+{{- else }}
+  - `helm uninstall` DELETES all k9w data (accounts, settings). Set uninstall.keepData=true to keep it.
+{{- end }}
+  - Back up before upgrades: Admin console > Backup, or `k9w backup` (docs: "Backup and restore").
+  - Docs: https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md

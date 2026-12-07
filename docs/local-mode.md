@@ -57,7 +57,7 @@ Rules:
 | `users.json.lock` | A lock file; the CLI and the server take it when writing, so neither loses the other's changes |
 | `settings.json.lock` | The lock file of `settings.json` (created at its first write); the server's writes and a restore take it, so a restore is not overwritten by a restart in progress |
 
-The same directory later gets `audit.jsonl` (a copy of the audit log, rotated to `audit.jsonl.1` above 10 MiB) and, when you use the features, `ai.json`, `clusters.json` (the remote clusters an admin adds), `settings.json` (settings saved in the console), `stats.json` (the counts and durations behind the Statistics section, written every 30 seconds and at shutdown, 90 days, no text) and `ai-usage.json` (the assistant's tokens per user and day, so a daily limit holds over a restart), `conversations/` (the assistant's conversations, see below) and `backup-schedule.json` (the state of [scheduled backups](#scheduled-backups-to-object-storage), when they are on). `k9w restore` also leaves `k9w-safety-<time>.k9wb` there.
+The same directory later gets `audit.jsonl` (a copy of the audit log, rotated to `audit.jsonl.1` above 10 MiB) and, when you use the features, `ai.json`, `clusters.json` (the remote clusters an admin adds), `settings.json` (settings saved in the console), `stats.json` (the counts and durations behind the Statistics section, written every 30 seconds and at shutdown, 90 days, no text) and `ai-usage.json` (the assistant's tokens per user and day, so a daily limit holds over a restart), `prefs.json` (each account's UI preferences: theme, line wrap, panel sizes), `conversations/` (the assistant's conversations, see below) and `backup-schedule.json` (the state of [scheduled backups](#scheduled-backups-to-object-storage), when they are on). `k9w restore` also leaves `k9w-safety-<time>.k9wb` there.
 
 Everything else a cluster keeps in Secrets is in memory in local mode and starts over when the server restarts: failed sign-ins and lockouts, session activity, port forwards and passkey challenges. There is one process, so no [replicas](deploy.md#replicas).
 
@@ -360,7 +360,7 @@ Conversations of the assistant are stored, so a restart keeps them: in `conversa
 ## Backup and restore
 
 `k9w backup --users-file users.json` writes everything in the directory that matters (keys,
-accounts, `ai.json`, `clusters.json`, `stats.json`, `ai-usage.json` and `settings.json`, and
+accounts, `ai.json`, `clusters.json`, `stats.json`, `ai-usage.json`, `prefs.json` and `settings.json`, and
 the conversations only with `--include-conversations`; not the audit log) into one encrypted file, `k9w-backup-<UTC time>.k9wb`, mode
 `0600`; the passphrase (at least 16 characters) is asked twice (`--passphrase-file` reads it).
 A backup without the conversations deletes the stored ones when it is restored. `k9w restore --users-file
@@ -410,7 +410,7 @@ scheduled backups and keeps the rest. A backup of the installation does not carr
 
 ## Reset and clean up
 
-To start over, stop the server and delete the users file, the keys file, the lock files, and `settings.json`, `ai.json`, `ai-usage.json`, `clusters.json`, `stats.json`, `backup-schedule.json`, the `conversations/` directory and `audit.jsonl` where present (keep the audit log, and a backup, if you need them). Sessions held by browsers stop working, because their key is gone. Delete the `k9w-safety-*.k9wb` files a restore left too: each holds every key.
+To start over, stop the server and delete the users file, the keys file, the lock files, and `settings.json`, `ai.json`, `ai-usage.json`, `prefs.json`, `clusters.json`, `stats.json`, `backup-schedule.json`, the `conversations/` directory and `audit.jsonl` where present (keep the audit log, and a backup, if you need them). Sessions held by browsers stop working, because their key is gone. Delete the `k9w-safety-*.k9wb` files a restore left too: each holds every key.
 
 ## Not covered
 

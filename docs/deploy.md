@@ -13,7 +13,7 @@ when the two disagree.
 
 ## Requirements
 
-- Kubernetes 1.29 or later.
+- Kubernetes 1.28 or later (the state guard policy needs 1.30).
 - TLS in front of k9w: an Ingress controller or a Gateway API implementation that ends
   TLS and forwards the request **path unchanged** (no prefix stripping, no rewrite).
 - An external URL that browsers use, for example `https://k9w.example.com`. It is
@@ -22,7 +22,7 @@ when the two disagree.
 
 ## Install with Helm
 
-The chart's default image tag is its appVersion: `ghcr.io/quanblue/k9w:0.1.1`
+The chart's default image tag is its appVersion: `ghcr.io/quanblue/k9w:0.1.2`
 (linux/amd64 and arm64). This page describes `master`, and the chart in a checkout of
 `master` is ahead of that release, so set `image.tag=edge` with it: `edge` follows the
 `master` branch. It moves, so pin it with `image.digest`, or set `image.pullPolicy=Always`
@@ -46,10 +46,12 @@ With an Ingress (TLS is required; rendering fails without `ingress.tls.secretNam
 ```sh
 helm install k9w deploy/helm/k9w -n k9w --create-namespace \
   --set image.tag=edge \
-  --set externalURL=https://k9w.example.com \
-  --set ingress.enabled=true --set ingress.className=<class> \
-  --set ingress.tls.secretName=k9w-tls
+  --set ingress.enabled=true --set ingress.host=k9w.example.com \
+  --set ingress.className=<class> --set ingress.tls.secretName=k9w-tls
 ```
+
+`ingress.host` (with `ingress.path` for a sub path) sets the address: `externalURL` is
+derived from it as `https://<host><path>` and can stay empty.
 
 With Gateway API instead, see [Gateway API](#gateway-api).
 
@@ -85,7 +87,7 @@ patches:
 
 ## Install with Kustomize
 
-The base and the overlays name the image `ghcr.io/quanblue/k9w:0.1.1`. In a checkout of
+The base and the overlays name the image `ghcr.io/quanblue/k9w:0.1.2`. In a checkout of
 `master` they are ahead of that release: to run them with `edge`, add this to the `kustomization.yaml` of the overlay you
 apply:
 
@@ -205,7 +207,7 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 
 | Value | Default | Meaning |
 |---|---|---|
-| `externalURL` | `""` (required) | URL browsers use. `https://`; `http://` only for a loopback host. May carry a base path. Its host name is what [passkeys](#passkeys) belong to |
+| `externalURL` | `""` | URL browsers use. Empty: derived from `ingress.host`/`ingress.path` or `httpRoute.hostname`/`httpRoute.path`; set it only without them (a port-forward trial) or to the same address. `https://`; `http://` only for a loopback host. May carry a base path. Its host name is what [passkeys](#passkeys) belong to |
 | `replicaCount` | `1` | Number of pods, 1 to 10; see [Replicas](#replicas) |
 | `image.repository` / `tag` / `digest` / `pullPolicy` | `ghcr.io/quanblue/k9w` / appVersion / `""` / `IfNotPresent` | A digest wins over the tag |
 | `imagePullSecrets` | `[]` | |
@@ -227,6 +229,7 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 | `streamRecheckInterval` | `60s` | How often open shells, log follows and watches are checked against RBAC again (`K9W_STREAM_RECHECK_INTERVAL`; 5s to 10m) |
 | `ai.enabled` | `false` | The AI assistant (`K9W_FEATURE_AI`, `K9W_AI_CONFIG`). Sends cluster data to a model provider. See [AI assistant](#ai-assistant) |
 | `ai.config` | `{}` | Optional. The assistant configuration as YAML (providers, models, `allowedGroups`, `limits`, `ownKeyLimits`, `groupLimits`, `userLimits`), stored in a ConfigMap and mounted at `/etc/k9w/ai/config.yaml`. No API keys. If set, it needs at least one provider. Empty: an admin configures the assistant in the admin console |
+| `ai.apiKeys` | `{}` | API keys by provider id (`{claude: sk-...}`). The chart stores them in the Secret `<fullname>-ai-apikeys`, mounts it at `/etc/k9w/ai/keys/` and gives each provider of `ai.config` with that id `apiKeyFile: /etc/k9w/ai/keys/<id>` unless it sets `apiKeyFile` or `apiKeyEnv`. Needs `ai.config`; excludes `ai.existingSecret`. The key is also in the Helm release Secret: keep such values files out of git |
 | `ai.existingSecret` | `""` | A Secret in the release namespace; each key is mounted read-only as a file under `/etc/k9w/ai/keys/` |
 | `ai.env` | `[]` | Extra container environment variables: a key for `apiKeyEnv`, or `HTTPS_PROXY` |
 | `trustedProxies` | `[]` | CIDRs or IPs whose `X-Forwarded-For` is trusted. Set to the ingress or gateway pods, or rate limits key on the proxy address. `0.0.0.0/0`, prefixes wider than an IPv4 /8 or IPv6 /7, and lists larger than two IPv4 /8s are refused. k9w warns (log, admin console, `:diag`) when a peer that is not listed sends forwarding headers. See [Trusted proxies](#trusted-proxies) |
@@ -244,9 +247,11 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 | `terminationGracePeriodSeconds` | `45` | How long a stopping pod may take; at least 35, which k9w uses for writes already sent and open shells |
 | `createNamespace` | `false` | Render a Namespace (used for the Kustomize base) |
 | `service.type` / `port` / `annotations` | `ClusterIP` / `80` / `{}` | |
-| `ingress.enabled` / `className` / `annotations` | `false` / `""` / `{}` | Host and path from `externalURL`, `pathType: Prefix` |
+| `ingress.enabled` / `className` / `annotations` | `false` / `""` / `{}` | `pathType: Prefix` |
+| `ingress.host` / `ingress.path` | `""` / `""` | The domain and an optional sub path (`/k9w`); `externalURL` becomes `https://<host><path>`. Empty host: host and path come from `externalURL` |
 | `ingress.tls.secretName` | `""` | Required when the Ingress is enabled |
 | `httpRoute.enabled` / `annotations` / `parentRefs` | `false` / `{}` / `[]` | Gateway API route; `parentRefs` required when enabled |
+| `httpRoute.hostname` / `httpRoute.path` | `""` / `""` | As `ingress.host` / `ingress.path`, for the HTTPRoute |
 | `networkPolicy.enabled` | `true` | |
 | `networkPolicy.ingressFrom` | `[]` | NetworkPolicy peers allowed to reach port 8080; empty allows any source (`helm install` prints a warning) |
 | `networkPolicy.apiServer.cidrs` / `ports` | `[]` / `[443, 6443]` | Egress to the API server; empty `cidrs` allows any address on those ports (warning) |
@@ -414,7 +419,7 @@ There are two ways to set the assistant up. They can be mixed: the file gives th
 What the chart does when `ai.enabled=true`:
 
 - Creates the ConfigMap `<fullname>-ai` (`k9w-ai` for a release called `k9w`; not the Secret of the same name) with `ai.config`, mounted read-only at `/etc/k9w/ai/config.yaml`, only when `ai.config` is not empty.
-- Mounts `ai.existingSecret` read-only at `/etc/k9w/ai/keys/`, if set.
+- Mounts `ai.existingSecret`, or the Secret it makes from `ai.apiKeys`, read-only at `/etc/k9w/ai/keys/`, if set.
 - Sets `K9W_FEATURE_AI=true`, and `K9W_AI_CONFIG=/etc/k9w/ai/config.yaml` when `ai.config` is set, then your `ai.env`.
 - Adds a checksum of the ConfigMap to the pod annotations (`checksum/ai-config`), so a changed `ai.config` restarts the pod. A changed Secret value does not: run `kubectl -n k9w rollout restart deploy/k9w`.
 - Refuses to render an `ai.config` without `providers`. With no `ai.config` at all it renders: there is simply no provider until an admin adds one. The configuration file itself is checked by k9w at start; a bad file, a missing key file or an empty environment variable stops the pod with a message that names the provider and the field, never the key.
@@ -423,7 +428,7 @@ Notes:
 
 - **The Secret `k9w-ai` is part of the install.** The chart always creates it (empty, `helm.sh/resource-policy: keep`) and grants `get` and `update` on it by name, as for `k9w-users` and `k9w-keys`, with no `create`. API keys set in the admin console or by users are stored in it, sealed with the `ai-key` of `k9w-keys` (added by k9w at its next start when the Secret lacks it). Read access to both Secrets can decrypt them; see [security.md](security.md#ai-assistant).
 - **Usage counters are in the Secret `k9w-ai-usage`.** The admin console shows one total, and daily token limits hold over restarts and over all replicas, give or take about 10 seconds of use ([details](security.md#keys-and-settings-stored-on-the-web)). Conversations are stored encrypted in the Secrets `k9w-conv-0` … `k9w-conv-15` (key `conv-key` in `k9w-keys`) for up to 7 days without use, at most 10 per user; any replica continues them and a restart keeps them ([ADR 0014](decisions/0014-central-conversations.md)).
-- **Do not put API keys in `ai.config`.** It is a ConfigMap, readable by anyone who can read ConfigMaps in the namespace. The file format has no key field, and unknown fields are rejected. Use `apiKeyFile` (with `ai.existingSecret`) or `apiKeyEnv` (with `ai.env` and a `secretKeyRef`).
+- **Do not put API keys in `ai.config`.** It is a ConfigMap, readable by anyone who can read ConfigMaps in the namespace. The file format has no key field, and unknown fields are rejected. Use `ai.apiKeys`, `apiKeyFile` (with `ai.existingSecret`) or `apiKeyEnv` (with `ai.env` and a `secretKeyRef`).
 - **Egress.** `networkPolicy.ai.enabled=true` adds a rule for TCP on `networkPolicy.ai.ports` (default 443); with `networkPolicy.ai.to` empty it allows any address, because a public provider has no stable address. Narrow it with `networkPolicy.ai.to` (an `ipBlock` for a provider range, or a `namespaceSelector` and `podSelector` for a model inside the cluster, with the matching `ports`, such as 11434 for Ollama). **On the default values the switch changes nothing for a provider on 443 or 6443:** the API server rule has no `networkPolicy.apiServer.cidrs`, so it already lets the pod reach any address on those ports, and `ai.to` does not narrow them. Only once `apiServer.cidrs` is set does the AI rule decide: then, with `networkPolicy.ai.enabled=false`, the assistant cannot reach its provider (unless `extraEgress` allows it). If you reach the provider through a proxy, set `HTTPS_PROXY` and `NO_PROXY` in `ai.env`, and allow egress to the proxy instead.
 - **Who may use it.** `allowedGroups` in the file (default `k9w:editor` and `k9w:super-admin`, every entry starting with `k9w:`). Groups should also be in `auth.groups`, or nobody has them.
 - **Writes.** With `features.readOnly=true` (the default), a proposal is shown as an explanation and cannot be confirmed. With `readOnly=false` a person can confirm it, after a two-factor step-up.
@@ -493,8 +498,9 @@ If every row shows `n/a`, read the log of the pod: `volume stats unavailable` na
 
 ## Sub paths
 
-The path of `externalURL` is the base path. The chart derives the route from it; there
-is no separate setting.
+Set `ingress.path` (or `httpRoute.path`) to share a domain with other applications;
+the address becomes `https://<host><path>`. With `externalURL` instead, its path is the
+base path.
 
 | `externalURL` | Route host | Route path | Cookie |
 |---|---|---|---|
@@ -504,8 +510,8 @@ is no separate setting.
 
 ```sh
 helm install k9w deploy/helm/k9w -n k9w --create-namespace \
-  --set externalURL=https://admin.a.com/a/k9w \
-  --set ingress.enabled=true --set ingress.tls.secretName=admin-tls
+  --set ingress.enabled=true --set ingress.host=admin.a.com --set ingress.path=/a/k9w \
+  --set ingress.tls.secretName=admin-tls
 ```
 
 The proxy must forward the full path, `/a/k9w/api/me` stays `/a/k9w/api/me`. Do not
@@ -741,6 +747,7 @@ several, and needs no database and no volume.
 | `k9w-activity` | Sessions in use and when they were last used, and the state of the scheduled backups (the claimed slot, the last runs) | no |
 | `k9w-portforwards` | Open port forwards (what is needed to serve them is encrypted) | no |
 | `k9w-challenges` | Passkey requests waiting for an answer (encrypted, 2 minutes) | no |
+| `k9w-prefs` | The UI preferences of each account (theme, line wrap, panel sizes, guide hint, assistant model), at most 8 KiB each. A pod starts without it; each browser then keeps its own | yes |
 | `k9w-conv-0` … `k9w-conv-15` | Assistant conversations and their waiting proposals (encrypted with `conv-key`, 7 days, at most 900 KiB each) | only when included (`--include-conversations`, the console's checkbox, `includeConversations`) |
 
 A pod does not start when one of those it needs cannot be read. Writes are small and rare:
@@ -828,7 +835,7 @@ ServiceAccount, Role, RoleBinding and NetworkPolicy are removed once it succeeds
 
 | What | After `helm uninstall` |
 |---|---|
-| Secrets `k9w-users`, `k9w-keys`, `k9w-ai`, `k9w-clusters`, `k9w-logins`, `k9w-activity`, `k9w-stats`, `k9w-ai-usage`, `k9w-portforwards`, `k9w-challenges`, `k9w-conv-0` … `15` | deleted by the hook |
+| Secrets `k9w-users`, `k9w-keys`, `k9w-ai`, `k9w-clusters`, `k9w-logins`, `k9w-activity`, `k9w-stats`, `k9w-ai-usage`, `k9w-portforwards`, `k9w-challenges`, `k9w-prefs`, `k9w-conv-0` … `15` | deleted by the hook |
 | Claims `<release>-k9w-data` and `-audit` the chart created (also when persistence is off by now) | deleted by the hook. A volume with `reclaimPolicy: Retain` stays: `kubectl get pv` |
 | Deployment, Service, ServiceAccounts, Ingress or HTTPRoute, NetworkPolicy, PodDisruptionBudget, ConfigMap, Roles and bindings, ClusterRoles and bindings, admission policy | deleted by Helm |
 | The namespace | kept: `kubectl delete namespace k9w` if nothing else is in it |
@@ -865,7 +872,7 @@ claims you made):
 ```sh
 kubectl delete validatingadmissionpolicybinding,validatingadmissionpolicy k9w-k9w-state
 kubectl -n k9w delete secret k9w-users k9w-keys k9w-ai k9w-clusters k9w-logins \
-  k9w-activity k9w-stats k9w-ai-usage k9w-portforwards k9w-challenges \
+  k9w-activity k9w-stats k9w-ai-usage k9w-portforwards k9w-challenges k9w-prefs \
   $(printf 'k9w-conv-%d ' $(seq 0 15))
 kubectl -n k9w delete deployment,service,serviceaccount,configmap,networkpolicy,role,rolebinding \
   -l app.kubernetes.io/name=k9w
@@ -952,7 +959,7 @@ An older k9w does not know what a newer one stored. Before going back:
   (`stateGuard.enabled=false`), nothing refuses them: never replace or force manifests that
   contain the Secrets. The policy and its binding are cluster-scoped: a deployer with limited
   rights (a CI role, an Argo CD project's resource allow list) needs these two kinds too.
-- **Kustomize on Kubernetes 1.29.** The base includes the policy, which 1.29 cannot apply.
+- **Kustomize on Kubernetes 1.28 or 1.29.** The base includes the policy, which they cannot apply.
   Remove it in your overlay:
 
   ```yaml

@@ -1,14 +1,13 @@
 /* Colours: the k9s default skin (dark) and k9w Light as light-dark(LIGHT, DARK) pairs.
-   Without data-theme, color-scheme follows prefers-color-scheme with no script; theme.ts sets
-   html[data-theme] to the chosen theme. The other themes are blocks in themes.css that set
-   the same variables. The selectors also match swatch elements in the theme picker.
+   Without data-theme (before theme.ts runs) the page is k9s, dark, whatever the OS prefers;
+   theme.ts sets html[data-theme] to the chosen theme (k9s when none was chosen). The other
+   themes are blocks in themes.css that set the same variables. The selectors also match swatch elements in the theme picker.
    Row height must match ROW_H in table/model.ts. Colours are only defined in theme blocks;
    theme.test.ts checks every variable and the contrast of the text/background pairs. */
 
 :root,
 [data-theme="k9s"],
 [data-theme="k9w-light"] {
-  color-scheme: light dark;
   --menu-text: light-dark(#60666f, #808080); /* grey: k9s draws menu text in dim grey (#636468 is under AA) */
   --bg: light-dark(#f4f1ea, #000000);
   --text: light-dark(#262a30, #ffffff);
@@ -72,6 +71,10 @@
   --term-bright-cyan: light-dark(#095a61, #34e2e2);
   --term-white: light-dark(#5e646c, #d3d7cf);
   --term-bright-white: light-dark(#3b4047, #eeeeec);
+}
+/* Before theme.ts sets data-theme: k9s (dark), whatever the OS prefers. */
+:root:not([data-theme]) {
+  color-scheme: dark;
 }
 [data-theme="k9s"] {
   color-scheme: dark;
@@ -456,6 +459,23 @@ body.splitting .admin-main {
 }
 .logo.logo-crit {
   color: var(--error);
+}
+.logo.logo-warn {
+  color: var(--pending);
+}
+/* k9s's "Warning Memory level!" under the logo: cluster CPU or memory from 70% / 90%. */
+.logo-col > .usage-alert {
+  line-height: var(--row-h);
+  padding: 0 0.6ch;
+  white-space: nowrap;
+  color: var(--bg);
+  font-weight: bold;
+}
+.usage-alert.ua-warn {
+  background: var(--pending);
+}
+.usage-alert.ua-hot {
+  background: var(--error);
 }
 .logo-col > .sess-end {
   line-height: var(--row-h);
@@ -3745,6 +3765,23 @@ button.link:hover {
   min-width: 0;
   font: inherit;
   color: var(--text);
+}
+/* A Combobox with a caret (the name column): the field fills it, the ▾ sits inside on the right. */
+.k-cmb {
+  position: relative;
+  display: block;
+  min-width: 0;
+}
+.k-cmb > input {
+  width: 100%;
+  padding-right: 2.5ch;
+}
+.k-cmb > .k-cmb-caret {
+  position: absolute;
+  right: 0.8ch;
+  top: 50%;
+  transform: translateY(-50%);
+  cursor: pointer;
 }
 .ac-row > .k-select,
 .ac-row > input {

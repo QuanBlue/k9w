@@ -18,6 +18,7 @@ import { findMatches, nextMatch, segments, tokenizeYaml } from "../text/highligh
 import { posOf, sliceLines } from "../text/select";
 import { visible } from "../text/visible";
 import { lineAt, prefixRows, readWrap, writeWrap } from "../text/wrap";
+import { onPrefsApplied } from "../prefsBus";
 import { ROW_H } from "../table/model";
 import { armReveal, decodeSecret, disabledReason, hiddenActions, isSecretRes, isViewer, takeReveal, writeErrorText } from "../writes";
 import { useEnv, wireNs } from "./env";
@@ -39,6 +40,8 @@ export function TextView(props: { route: Route; res: ResourceInfo; kind: TextKin
   const [cur, setCur] = createSignal(-1);
   const [vp, setVp] = createSignal({ top: 0, height: 0 }, { equals: (a, b) => a.top === b.top && a.height === b.height });
   const [wrap, setWrapSig] = createSignal(readWrap());
+  // The account's choice arrived after sign-in.
+  onCleanup(onPrefsApplied(() => setWrapSig(readWrap())));
   const [cpl, setCpl] = createSignal(200); // characters per row, for wrap
   const [hs, setHs] = createSignal({ left: 0, width: 0, cw: 7.6 }, { equals: (a, b) => a.left === b.left && a.width === b.width && a.cw === b.cw });
   let probe!: HTMLSpanElement;

@@ -6,6 +6,7 @@ import { createRoot, createSignal, type Accessor } from "solid-js";
 import { ApiError, errorText } from "../api";
 import type { StreamFrame } from "../ws/protocol";
 import type { StreamHandle, WsClient } from "../ws/client";
+import { prefChanged } from "../prefsBus";
 import { getAiInfo, getConversation } from "./api";
 import { pickUsable } from "./models";
 import { cut, execute } from "./propose";
@@ -195,6 +196,7 @@ function create(ws: WsClient): Store {
       dispatch({ type: "model", model: ref });
       try {
         store("local")?.setItem(MODEL_KEY, ref);
+        prefChanged();
       } catch {
         // not remembered
       }

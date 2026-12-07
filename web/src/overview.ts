@@ -42,6 +42,19 @@ export interface OvHealth {
   failingPods: number;
 }
 
+/** One node of the cluster block; usage as a percentage of the node's allocatable, each absent when not read. */
+export interface OvNode {
+  name: string;
+  ready: boolean;
+  cordoned?: boolean;
+  roles?: string[];
+  version?: string;
+  since?: string;
+  cpu?: number;
+  mem?: number;
+  pods?: number;
+}
+
 export interface OvCluster {
   version?: string;
   nodes: number;
@@ -52,6 +65,8 @@ export interface OvCluster {
   mem?: OvAmount;
   metricsNote?: string;
   health?: OvHealth;
+  /** A row per node (at most 50, the NotReady and cordoned first); absent from an older server. */
+  nodeRows?: OvNode[];
   /** Millicores and bytes over all the nodes; requests of the scheduled pods (whole-cluster reports only). */
   allocatable?: OvResources;
   requests?: OvResources;
@@ -184,6 +199,13 @@ export interface OvRow {
   /** A sub-heading inside a block (block 4: events, then changes): not a row the cursor stops on. */
   heading?: boolean;
   target?: Target;
+  /** A row with a grid of its own (the nodes of the cluster block): its columns in the detail and in the card. */
+  cols?: string;
+  cardCols?: string;
+  cardCells?: number;
+  num?: number[];
+  /** Per column with a bar: its level (the bar turns orange and red with the usage). */
+  barLevels?: Record<number, Level>;
 }
 
 export interface BlockData {
@@ -302,7 +324,7 @@ function attention(r: OverviewReport, now: number): BlockData {
     header: [...(sameKind ? [] : ["KIND"]), sameKind ? `${[...kinds][0]!.toUpperCase()} (NAMESPACE/NAME)` : "NAMESPACE/NAME", "REASON", "AGE", "MESSAGE"],
     num: [sameKind ? 2 : 3],
     rows,
-    cols: `${kind}minmax(18ch, 32ch) 18ch 5ch minmax(20ch, 1fr)`,
+    cols: `${kind}minmax(18ch, 64ch) 18ch 5ch minmax(20ch, 1fr)`,
     cardCols: `${kind}minmax(14ch, 1fr) 18ch 5ch`,
     cardCells: sameKind ? 3 : 4,
     empty: r.limited ? "Nothing needs attention in your namespaces." : "Nothing needs attention.",
@@ -335,7 +357,9 @@ function namespaces(r: OverviewReport): BlockData {
   });
   const header = ["NAMESPACE", "PODS", "FAILING", "WORKLOADS", ...(cpuCol ? ["CPU"] : []), ...(memCol ? ["MEM"] : [])];
   const gone = [...(cpuCol ? [] : ["CPU"]), ...(memCol ? [] : ["MEM"])];
-  const cols = `minmax(12ch, 1fr) 6ch 9ch 11ch${cpuCol ? " 13ch" : ""}${memCol ? " 14ch" : ""}`;
+  // The name column is capped and the room left stays after the last one; each CPU and MEM cell
+  // is a bar of 6ch, a space and the value in 6ch (see .ov-barcell).
+  const cols = `minmax(12ch, 40ch) 6ch 9ch 11ch${cpuCol ? " 13ch" : ""}${memCol ? " 13ch" : ""} minmax(0, 1fr)`;
   return {
     id: "namespaces",
     header,
@@ -394,7 +418,7 @@ export function healthText(h: OvHealth): string {
   return bad.length ? `${sev}: ${bad.join(", ")}` : sev === "ok" ? "healthy" : sev;
 }
 
-function cluster(r: OverviewReport): BlockData {
+function cluster(r: OverviewReport, now: number): BlockData {
   const c = r.cluster;
   if (!c) return { id: "cluster", header: ["", ""], rows: [], empty: "", hidden: true };
   const nodesLevel: Level = c.ready < c.nodes ? "crit" : c.cordoned > 0 ? "warn" : "ok";
@@ -432,7 +456,77 @@ function cluster(r: OverviewReport): BlockData {
       target: { to: "diag" },
     });
   }
+  rows.push(...nodeRows(c.nodeRows ?? [], c.nodes, now));
   return { id: "cluster", header: ["", ""], rows, empty: "" };
+}
+
+/** The status of a node in words, as kubectl says: "Ready", "NotReady", "Ready,Cordoned". */
+export function nodeStatus(n: OvNode): string {
+  return `${n.ready ? "Ready" : "NotReady"}${n.cordoned ? ",Cordoned" : ""}`;
+}
+
+/**
+ * The nodes of the cluster block: a header and a row per node, each in a grid of its own. The
+ * columns that no node has (usage without metrics, the pods) are left out; the card shows the
+ * first few cells (name, status, usage or the pods).
+ */
+export function nodeRows(list: OvNode[], total: number, now: number): OvRow[] {
+  if (!list.length) return [];
+  const hasUse = list.some((n) => n.cpu !== undefined && n.mem !== undefined);
+  const hasPods = list.some((n) => n.pods !== undefined);
+  // [header, width, right-aligned, shown in the card]
+  const spec: { h: string; w: string; num?: boolean }[] = [
+    { h: "NODE", w: "minmax(14ch, 40ch)" },
+    { h: "STATUS", w: "16ch" },
+    ...(hasUse ? [{ h: "CPU", w: "13ch", num: true }, { h: "MEM", w: "13ch", num: true }] : []),
+    ...(hasPods ? [{ h: "PODS", w: "6ch", num: true }] : []),
+    { h: "ROLES", w: "minmax(8ch, 24ch)" },
+    { h: "VERSION", w: "12ch" },
+    { h: "AGE", w: "5ch", num: true },
+  ];
+  const cols = `${spec.map((x) => x.w).join(" ")} minmax(0, 1fr)`;
+  const cardCells = hasUse ? 4 : 3;
+  const cardCols = `${spec.slice(0, cardCells).map((x) => x.w.replace("minmax(14ch, 40ch)", "minmax(10ch, 1fr)").replace("16ch", "14ch")).join(" ")}`;
+  const num = spec.map((x, i) => (x.num ? i : -1)).filter((i) => i >= 0);
+  const out: OvRow[] = [{ key: "h-nodelist", level: "ok", heading: true, cells: spec.map((x) => x.h), cols, cardCols, cardCells, num }];
+  for (const n of list) {
+    const bars: Record<number, number> = {};
+    const barLevels: Record<number, Level> = {};
+    const cells = [n.name, nodeStatus(n)];
+    if (hasUse) {
+      for (const v of [n.cpu, n.mem]) {
+        if (v !== undefined) {
+          bars[cells.length] = Math.min(Math.max(v, 0), 100) / 100;
+          barLevels[cells.length] = usageLevel(v);
+        }
+        cells.push(v === undefined ? "n/a" : `${v}%`);
+      }
+    }
+    if (hasPods) cells.push(n.pods === undefined ? "" : String(n.pods));
+    cells.push((n.roles ?? []).join(",") || "", n.version ?? "", n.since ? age(n.since, now) : "");
+    out.push({
+      key: `node|${n.name}`,
+      level: !n.ready ? "crit" : n.cordoned ? "warn" : "ok",
+      cells,
+      bars,
+      barLevels,
+      cols,
+      cardCols,
+      cardCells,
+      num,
+      target: { to: "object", object: { kind: "Node", name: n.name } },
+    });
+  }
+  if (list.length < total) out.push({ key: "node-more", level: "dim", heading: true, cells: [`  ${total - list.length} more nodes: open the nodes list`], cols: "minmax(0, 1fr)", cardCols: "minmax(0, 1fr)" });
+  return out;
+}
+
+/** The step of the cursor over the keys of a card or list: a wheel step, the keys in order; stays on an end. */
+export function stepKey(keys: readonly string[], current: string | undefined, by: number): string | undefined {
+  if (!keys.length) return undefined;
+  const at = current === undefined ? -1 : keys.indexOf(current);
+  if (at < 0) return keys[by > 0 ? 0 : keys.length - 1];
+  return keys[Math.min(keys.length - 1, Math.max(0, at + by))];
 }
 
 function events(r: OverviewReport, now: number): BlockData {
@@ -596,7 +690,7 @@ export function kpis(r: OverviewReport): Kpi[] {
 
 /** The four blocks of a report, in BLOCKS order. */
 export function blocksOf(r: OverviewReport, now: number): BlockData[] {
-  return [attention(r, now), namespaces(r), cluster(r), events(r, now)];
+  return [attention(r, now), namespaces(r), cluster(r, now), events(r, now)];
 }
 
 /** The rows a block shows under its filter (the list filter: text, regex, ! inverts). Headings stay. */

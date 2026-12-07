@@ -133,6 +133,8 @@ body.splitting .ov-card {
   --rc: var(--std);
   display: grid;
   grid-template-columns: var(--ov-cols);
+  /* Clear room between the columns (the cursor bar and a row's colour cover it). */
+  column-gap: 2ch;
   height: var(--row-h);
   line-height: var(--row-h);
   min-width: 100%;
@@ -145,19 +147,25 @@ body.splitting .ov-card {
   width: 100%;
 }
 .ov-attention {
-  --ov-cols: 11ch minmax(18ch, 32ch) 18ch 5ch minmax(20ch, 1fr);
+  --ov-cols: 11ch minmax(18ch, 64ch) 18ch 5ch minmax(20ch, 1fr);
 }
 .ov-namespaces {
-  --ov-cols: minmax(12ch, 1fr) 6ch 9ch 11ch 13ch 14ch;
+  --ov-cols: minmax(12ch, 40ch) 6ch 9ch 11ch 13ch 13ch minmax(0, 1fr);
 }
 .ov-cluster {
   --ov-cols: 9ch minmax(0, 1fr);
 }
 .ov-events {
-  --ov-cols: 6ch 22ch minmax(18ch, 32ch) 5ch minmax(20ch, 1fr);
+  --ov-cols: 6ch 22ch minmax(18ch, 64ch) 5ch minmax(20ch, 1fr);
 }
 .ov-cluster .ov-tr {
   width: auto;
+}
+.ov-cluster .ov-tr.ov-kv {
+  column-gap: 1ch;
+}
+.ov-cluster .ov-tr:not(.ov-kv) {
+  width: 100%;
 }
 .ov-th {
   position: sticky;
@@ -170,14 +178,13 @@ body.splitting .ov-card {
 }
 .ov-td {
   min-width: 0;
-  padding: 0 6px 0 2px;
+  padding: 0 2px;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 .ov-td.num {
   text-align: right;
-  padding: 0 2ch 0 0;
 }
 .ov-kv .ov-td:first-child {
   color: var(--info-label);
@@ -215,6 +222,13 @@ body.splitting .ov-card {
 }
 .ov-tr.ov-head .ov-td:first-child {
   grid-column: 1 / -1;
+}
+/* The header line of the nodes: column titles, not a sub-heading across the row. */
+.ov-tr.ov-head.ov-hgrid {
+  color: var(--text);
+}
+.ov-tr.ov-head.ov-hgrid .ov-td:first-child {
+  grid-column: auto;
 }
 .ov-tr.ov-head.lv-dim {
   color: var(--dim);
@@ -344,18 +358,36 @@ body.splitting .ov-card {
 .ov-minibar.lv-dim {
   --bar: var(--dim);
 }
-/* In the namespaces' CPU and MEM: a bar in the row colour, scaled to the column. */
-.ov-namespaces .ov-minibar {
+/* A cell with a bar (CPU and MEM of the namespaces and the nodes): the bar in a track of a fixed
+   width, left-aligned, then the value right-aligned in the room left, so the bars start at one x. */
+.ov-barcell .ov-minibar {
   --bar: var(--rc);
-  width: 4ch;
+  flex: none;
+  width: 6ch;
+  margin-right: 1ch;
+  background: color-mix(in srgb, var(--dim) 22%, transparent);
 }
-.ov-tr.sel .ov-minibar {
+.ov-barcell .ov-minibar.lv-warn {
+  --bar: var(--pending);
+}
+.ov-barcell .ov-minibar.lv-crit {
+  --bar: var(--error);
+}
+.ov-tr.sel .ov-barcell .ov-minibar {
   --bar: var(--cursor-fg);
+  background: color-mix(in srgb, var(--cursor-fg) 25%, transparent);
 }
 .ov-td.ov-barcell {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: flex-start;
+}
+.ov-bartext {
+  flex: 1;
+  min-width: 0;
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* ---- Cluster & nodes: meters with the requests, the pods by phase, the health in words ---- */

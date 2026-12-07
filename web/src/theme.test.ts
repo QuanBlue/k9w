@@ -143,9 +143,17 @@ describe("theme choice", () => {
     expect(parsePref("light")).toBe("k9w-light");
     expect(parsePref("dark")).toBe("k9s");
     expect(parsePref("auto")).toBe("auto");
-    expect(parsePref(null)).toBe("auto");
-    expect(parsePref("purple")).toBe("auto");
+    // No stored choice is k9s, not auto: "auto" is stored when chosen.
+    expect(parsePref(null)).toBe("k9s");
+    expect(parsePref("purple")).toBe("k9s");
     expect(themeId("Nord")).toBe("nord");
+  });
+  it("paints k9s (dark) before the script runs, whatever the OS prefers", () => {
+    const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+    expect(html).toContain('<meta name="color-scheme" content="dark" />');
+    expect(html).not.toContain("prefers-color-scheme");
+    expect(styles).toContain(":root:not([data-theme]) {\n  color-scheme: dark;\n}");
+    expect(styles).not.toMatch(/color-scheme:\s*light dark/);
   });
   it("parses the Auto pair, keeping each theme to its own scheme", () => {
     expect(parseAuto(null)).toEqual(DEFAULT_AUTO);

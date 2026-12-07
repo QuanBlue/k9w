@@ -2,6 +2,8 @@
 // its content): the width maths and the saved width. The component is components/Splitter.tsx.
 // The width is kept as a fraction of the container, so it survives a window resize.
 
+import { prefChanged } from "./prefsBus";
+
 /** The smallest and largest fraction a saved value may have. */
 const FRAC_MIN = 0.05;
 const FRAC_MAX = 0.95;
@@ -41,6 +43,7 @@ export function saveFrac(key: string, frac: number | null): void {
   try {
     if (frac === null) localStorage.removeItem(key);
     else localStorage.setItem(key, String(Math.round(frac * 10000) / 10000));
+    prefChanged();
   } catch {
     /* private mode: the width lasts until the page closes */
   }

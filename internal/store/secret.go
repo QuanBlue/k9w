@@ -48,6 +48,9 @@ const (
 	// ChallengesSecretName the passkey requests waiting for an answer.
 	ForwardsSecretName   = "k9w-portforwards"
 	ChallengesSecretName = "k9w-challenges"
+	// PrefsSecretName holds the UI preferences of each account (theme, line
+	// wrap, panel sizes): internal/prefs.
+	PrefsSecretName = "k9w-prefs"
 	// ConvSecretPrefix names the pool of ConvShards Secrets that hold the
 	// assistant's conversations, sealed: k9w-conv-0 ... k9w-conv-15
 	// (docs/decisions/0014-central-conversations.md).

@@ -262,20 +262,25 @@ export type ComboboxProps = Omit<JSX.InputHTMLAttributes<HTMLInputElement>, "val
   onInput: (value: string) => void;
   /** An option was taken from the list (the field's value is not set by itself). */
   onPick: (value: string) => void;
+  /** Draw a ▾ like a Select, for a field whose usual input is a pick from the list. */
+  caret?: boolean;
 };
 
 /**
  * A text field with suggestions, in place of <input list> + <datalist>: what is typed filters the
- * list; ↓ opens it, Enter takes the highlighted one; free text stays allowed. Other input
+ * list; a click or ↓ opens it with every option (the current value only marks one); Enter takes the
+ * highlighted one; free text stays allowed. Other input
  * attributes pass through; the field's own keys (onKeyDown) get what the list does not keep.
  */
 export function Combobox(props: ComboboxProps): JSX.Element {
-  const [own, rest] = splitProps(props, ["value", "options", "onInput", "onPick", "disabled", "onBlur"]);
+  const [own, rest] = splitProps(props, ["value", "options", "onInput", "onPick", "disabled", "onBlur", "caret"]);
   const listId = `kcmb-${createUniqueId()}`;
   const optId = (i: number) => `${listId}-${i}`;
   const [open, setOpen] = createSignal(false);
   const [active, setActive] = createSignal(-1);
-  const matches = createMemo(() => filterOpts(toOpts(own.options), own.value));
+  // Typing filters; a list opened by a click or a key shows every option, as a dropdown does.
+  const [typing, setTyping] = createSignal(false);
+  const matches = createMemo(() => filterOpts(toOpts(own.options), typing() ? own.value : ""));
   const shown = createMemo(() => matches().slice(0, MAX_SHOWN));
   const visible = () => open() && !own.disabled && shown().length > 0;
   let input: HTMLInputElement | undefined;
@@ -298,6 +303,7 @@ export function Combobox(props: ComboboxProps): JSX.Element {
     hold(e, r);
     const a = r.act;
     if (a.kind === "open") {
+      setTyping(false);
       setOpen(true);
       setActive(moveTo(shown(), -1, e.key === "ArrowUp" ? "last" : "first"));
     } else if (a.kind === "close") close();
@@ -308,8 +314,7 @@ export function Combobox(props: ComboboxProps): JSX.Element {
     }
   }
 
-  return (
-    <>
+  const field = (
       <input
         autocomplete="off"
         autocapitalize="off"
@@ -327,15 +332,41 @@ export function Combobox(props: ComboboxProps): JSX.Element {
         onInput={(e) => {
           // Emptied: no list over the form (↓ or a click shows them all).
           setOpen(e.currentTarget.value !== "");
+          setTyping(true);
           setActive(-1);
           own.onInput(e.currentTarget.value);
         }}
-        onClick={() => (visible() ? close() : setOpen(true))}
+        onClick={() => {
+          if (visible()) return close();
+          setTyping(false);
+          setOpen(true);
+        }}
         onBlur={(e) => {
           close();
           if (typeof own.onBlur === "function") (own.onBlur as (e: FocusEvent) => void)(e);
         }}
       />
+  );
+  return (
+    <>
+      <Show when={own.caret} fallback={field}>
+        <span class="k-cmb">
+          {field}
+          <span class="k-sel-caret k-cmb-caret" aria-hidden="true" onMouseDown={(e) => {
+            // The caret opens or closes the list like a Select, keeping the focus in the field.
+            e.preventDefault();
+            if (own.disabled) return;
+            input?.focus();
+            if (visible()) close();
+            else {
+              setTyping(false);
+              setOpen(true);
+            }
+          }}>
+            {visible() ? "▴" : "▾"}
+          </span>
+        </span>
+      </Show>
       <Show when={visible()}>
         <div ref={pop} class="k-pop" data-popup="">
           <ul id={listId} class="k-pop-list" role="listbox" aria-label="Suggestions">

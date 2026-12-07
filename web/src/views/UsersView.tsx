@@ -40,7 +40,7 @@ import { EditModal } from "../components/EditModal";
 import { ConfirmDialog } from "../components/Dialogs";
 import { GroupDialog, MembersDialog } from "../components/GroupDialogs";
 import { RoleInfoDialog } from "../components/RoleInfoDialog";
-import { accessClass, addableUsers, buildTree, CLOSED, groupUid, lastMembers, OPEN, TREE_COLS, treeRows, withOpen, type TreeRow } from "../groups";
+import { accessClass, addableUsers, buildTree, chartGroups, CLOSED, groupUid, lastMembers, OPEN, TREE_COLS, treeRows, withOpen, type TreeRow } from "../groups";
 import type { Action, Binding } from "../keys";
 import { createTableModel } from "../table/model";
 import type { Col, Row } from "../ws/protocol";
@@ -222,11 +222,13 @@ export function UsersView(): JSX.Element {
       return;
     }
     inflight = true;
-    // In a cluster the groups are the chart's (no groups API): the flat list, without an error.
-    // A k9w cluster admin has no groups to manage: the flat list, without an error.
-    const readGroups: Promise<{ groups: AdminGroup[] } | { error: string } | { managed: true }> = env.me.inCluster || scoped
+    // In a cluster the groups are the chart's (no groups API): the tree is built here from the chart's
+    // groups and the accounts, read-only. A k9w cluster admin has no groups to manage: the flat list.
+    const readGroups: Promise<{ groups: AdminGroup[] } | { error: string } | { managed: true } | { chart: true }> = scoped
       ? Promise.resolve({ managed: true })
-      : listGroups({ background }).then((r) => ({ groups: r.groups }), (e: unknown) => ({ error: errorText(e) }));
+      : env.me.inCluster
+        ? Promise.resolve({ chart: true })
+        : listGroups({ background }).then((r) => ({ groups: r.groups }), (e: unknown) => ({ error: errorText(e) }));
     // Only for the reach line: a failure leaves it empty, it is not an error of this view.
     listAdminClusters({ background }).then((r) => alive && setClusters(r.clusters), () => {});
     // The sign-in waits, for the bar and the STATUS column (super-admins only); a failure leaves them out.
@@ -246,7 +248,7 @@ export function UsersView(): JSX.Element {
           setUsers(r.users);
           setGroups(r.groups);
           setLockedGroups(r.lockedGroups ?? []);
-          setGlist("groups" in g ? g.groups : null);
+          setGlist("groups" in g ? g.groups : "chart" in g ? chartGroups(r.users, r.groups) : null);
         });
         rebuild();
         first = false;

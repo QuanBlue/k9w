@@ -80,14 +80,19 @@ export const RBAC_UNKNOWN = "RBAC unknown";
 export const NO_BINDING = "⚠ no RBAC binding";
 
 /** The ACCESS cell of a group row. */
-export function groupAccess(g: Pick<AdminGroup, "bindings" | "rbacError">): string {
+/** What a group of the chart shows in place of its bindings (they are the chart's rbac.defaultBindings). */
+export const CHART_ACCESS = "set by the chart (auth.groups, rbac.defaultBindings)";
+
+export function groupAccess(g: Pick<AdminGroup, "bindings" | "rbacError" | "chart">): string {
+  if (g.chart) return CHART_ACCESS;
   if (g.rbacError) return `${RBAC_UNKNOWN}: ${g.rbacError}`;
   if (g.bindings.length === 0) return NO_BINDING;
   return bindingSummary(g.bindings);
 }
 
 /** STATUS of a group row; the colour of the row follows it (Bound green, No binding amber, RBAC error red). */
-export function groupStatus(g: Pick<AdminGroup, "bindings" | "rbacError">): string {
+export function groupStatus(g: Pick<AdminGroup, "bindings" | "rbacError" | "chart">): string {
+  if (g.chart) return "Chart";
   if (g.rbacError) return "RBAC error";
   return g.bindings.length === 0 ? "No binding" : "Bound";
 }
@@ -109,6 +114,14 @@ export const memberUid = (g: string, u: string) => `u:${g}/${u}`;
 /** The NAME cell of a group row: `▾ k9w:editor (2)`, built-in ones marked. */
 export function groupLabel(g: Pick<AdminGroup, "name" | "builtin" | "members">, open: boolean): string {
   return `${open ? OPEN : CLOSED} ${g.name} (${g.members.length})${g.builtin ? " [built-in]" : ""}`;
+}
+
+/**
+ * The groups of a k9w in a cluster, where there is no groups API (the chart's auth.groups decide
+ * them): each allowed group with the accounts in it, read-only, so the tree still shows who is where.
+ */
+export function chartGroups(users: readonly AdminUser[], names: readonly string[]): AdminGroup[] {
+  return names.map((name) => ({ name, builtin: true, chart: true, bindings: [], members: users.filter((u) => u.groups.includes(name)).map((u) => u.username) }));
 }
 
 /** Group -> users, groups in the order given, members sorted by name; collapsed groups show no users. A user in several groups shows under each. */

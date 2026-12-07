@@ -160,12 +160,30 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
   }
   const provOf = (c: Cursor | undefined) => (c && (c.kind === "provider" || c.kind === "model") ? c.p : -1);
 
+  /** Shared keys typed but not yet stored with "set": provider row and key. */
+  function typedKeys(): { p: number; key: string }[] {
+    return [...document.querySelectorAll<HTMLInputElement>(".aia-key-input")]
+      .filter((el) => el.value.trim() !== "")
+      .map((el) => ({ p: Number(el.dataset.p), key: el.value }));
+  }
+
   async function doSave() {
     if (!editable()) return;
-    if (!st.dirty()) return env.flash("nothing to save: no edits", "warn");
-    if (await st.save()) {
+    const pending = typedKeys();
+    if (!st.dirty() && pending.length === 0) return env.flash("nothing to save: no edits", "warn");
+    if (st.dirty()) {
+      if (!(await st.save())) return;
       setSaved(true);
-      env.flash("AI configuration saved: it applies now, no restart");
+      if (pending.length === 0) return env.flash("AI configuration saved: it applies now, no restart");
+    }
+    // A key typed in a provider's field is saved with the configuration, after it: a provider
+    // saved just now then exists, and a changed address (which wipes stored keys) does not wipe it.
+    // The rows may have been rendered again by the save, so the key goes into the current field.
+    for (const { p, key } of pending) {
+      const el = document.getElementById(`aia-key-p${p}`) as HTMLInputElement | null;
+      if (!el) continue;
+      el.value = key;
+      await submitKey(p, el);
     }
   }
 

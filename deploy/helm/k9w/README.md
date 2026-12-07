@@ -29,20 +29,20 @@ Kubernetes RBAC decides, no database, no CDN, no telemetry.
 
 ## Install
 
-Kubernetes 1.29 or later, and TLS in front of k9w (an Ingress or Gateway API).
+Kubernetes 1.28 or later, and TLS in front of k9w (an Ingress or Gateway API).
 
 ```sh
 helm install k9w oci://ghcr.io/quanblue/charts/k9w -n k9w --create-namespace \
-  --set externalURL=https://k9w.example.com \
-  --set ingress.enabled=true --set ingress.className=<class> \
-  --set ingress.tls.secretName=k9w-tls
+  --set ingress.enabled=true --set ingress.host=k9w.example.com \
+  --set ingress.className=<class> --set ingress.tls.secretName=k9w-tls
 
 # Prints a one-time link: open it to set your password and two-factor.
 kubectl -n k9w exec deploy/k9w -- k9w user add alice --group k9w:super-admin
 ```
 
-With Gateway API, set `httpRoute.enabled=true` and `httpRoute.parentRefs` instead of the
-`ingress` values.
+To share a domain, add a sub path: `--set ingress.path=/k9w` serves k9w at
+`https://<host>/k9w`. With Gateway API, set `httpRoute.enabled=true`, `httpRoute.hostname`
+(and `httpRoute.path`) and `httpRoute.parentRefs` instead of the `ingress` values.
 
 No Ingress yet? For a quick trial, leave out the `ingress` values, set
 `externalURL=http://localhost:8080`, and run `kubectl -n k9w port-forward svc/k9w 8080:80`.
@@ -52,7 +52,8 @@ k9w only answers for the host in `externalURL`.
 
 | Value | Default | Purpose |
 |---|---|---|
-| `externalURL` | `""` | URL browsers use (required); `https` unless loopback |
+| `ingress.host`, `ingress.path` | `""` | Domain and optional sub path; the address becomes `https://<host><path>` |
+| `externalURL` | `""` | Only without an Ingress/HTTPRoute, e.g. `http://localhost:8080` |
 | `features.readOnly` | `true` | Set `false` to allow edit, delete, scale, restart, drain |
 | `features.exec` | `false` | Shell into containers |
 | `features.secretReveal` | `false` | Show Secret values |

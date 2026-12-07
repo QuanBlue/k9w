@@ -130,6 +130,26 @@ type Cluster struct {
 	// report would set a part against the whole). CPU in millicores, memory in bytes.
 	Allocatable *Resources `json:"allocatable,omitempty"`
 	Requests    *Resources `json:"requests,omitempty"`
+	// NodeRows is a row per node, at most MaxNodeRows: the NotReady first, then the cordoned.
+	NodeRows []NodeRow `json:"nodeRows,omitempty"`
+}
+
+// MaxNodeRows bounds the per-node rows of the cluster section.
+const MaxNodeRows = 50
+
+// NodeRow is one node in short. CPU and Mem are percentages of its allocatable, absent
+// without metrics for the node; Pods (the non-finished pods scheduled on it) is absent
+// when the pods were not read over the whole cluster.
+type NodeRow struct {
+	Name     string    `json:"name"`
+	Ready    bool      `json:"ready"`
+	Cordoned bool      `json:"cordoned,omitempty"`
+	Roles    []string  `json:"roles,omitempty"`
+	Version  string    `json:"version,omitempty"`
+	Since    time.Time `json:"since"`
+	CPU      *int      `json:"cpu,omitempty"`
+	Mem      *int      `json:"mem,omitempty"`
+	Pods     *int      `json:"pods,omitempty"`
 }
 
 // Resources is an amount of CPU (millicores) and memory (bytes).
@@ -267,24 +287,26 @@ type read struct {
 
 // collected is what the reads brought, before the rules run.
 type collected struct {
-	mu         sync.Mutex
-	pods       []podJSON
-	workloads  []workloadJSON
-	pvcs       []pvcJSON
-	jobs       []jobJSON
-	events     []eventJSON
-	nodes      []nodeJSON
-	nsNames    []string
-	waitFirst  map[string]bool // storage classes that bind on first use
-	scRead     bool
-	podUse     map[string]kube.Usage // "namespace/name"
-	podUseOK   bool
-	nodeUse    map[string]kube.Usage
-	nodeUseErr error
-	nodesErr   error
-	nsErr      error
-	podsRead   bool // every pod list was read (perhaps cut)
-	reads      []read
+	mu        sync.Mutex
+	pods      []podJSON
+	workloads []workloadJSON
+	pvcs      []pvcJSON
+	jobs      []jobJSON
+	events    []eventJSON
+	nodes     []nodeJSON
+	// podsPartial: pods behind a hidden namespace or past the page limit are not in pods.
+	podsPartial bool
+	nsNames     []string
+	waitFirst   map[string]bool // storage classes that bind on first use
+	scRead      bool
+	podUse      map[string]kube.Usage // "namespace/name"
+	podUseOK    bool
+	nodeUse     map[string]kube.Usage
+	nodeUseErr  error
+	nodesErr    error
+	nsErr       error
+	podsRead    bool // every pod list was read (perhaps cut)
+	reads       []read
 }
 
 // Compute reads the cluster (or the namespaces of o) and builds the report.
@@ -311,7 +333,7 @@ func Compute(ctx context.Context, r Reader, o Options) *Report {
 			scopes = scopes[:MaxNamespaces]
 		}
 	}
-	c := &collected{waitFirst: map[string]bool{}}
+	c := &collected{waitFirst: map[string]bool{}, podsPartial: o.Hide != nil}
 	sem := make(chan struct{}, parallel)
 	var wg sync.WaitGroup
 	do := func(fn func(context.Context)) {
@@ -441,6 +463,9 @@ func Compute(ctx context.Context, r Reader, o Options) *Report {
 	for _, rd := range c.reads {
 		if rd.what == "pods" && rd.err != nil {
 			c.podsRead = false
+		}
+		if rd.what == "pods" && rd.trunc {
+			c.podsPartial = true
 		}
 	}
 
@@ -592,6 +617,19 @@ func build(rep *Report, c *collected, now time.Time) {
 		rep.Cluster = summariseNodes(c.nodes, c.nodeUse, c.nodeUseErr)
 		if !rep.Limited && c.podsRead && rep.Cluster.Allocatable != nil {
 			rep.Cluster.Requests = &req
+			// Pods per node only when every pod was read: not behind a hidden namespace.
+			if !c.podsPartial {
+				perNode := map[string]int{}
+				for _, p := range c.pods {
+					if p.Spec.NodeName != "" && p.Status.Phase != "Succeeded" && p.Status.Phase != "Failed" {
+						perNode[p.Spec.NodeName]++
+					}
+				}
+				for i := range rep.Cluster.NodeRows {
+					n := perNode[rep.Cluster.NodeRows[i].Name]
+					rep.Cluster.NodeRows[i].Pods = &n
+				}
+			}
 		}
 	} else if !isForbidden(c.nodesErr) {
 		rep.Notes = append(rep.Notes, "nodes could not be read")

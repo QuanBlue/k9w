@@ -205,6 +205,8 @@ interface ReqOpts {
   raw?: boolean;
   /** A multipart body (an upload) instead of JSON; the browser sets its Content-Type. */
   form?: FormData;
+  /** Lets the request finish after the page is gone (a last save of the preferences). */
+  keepalive?: boolean;
 }
 
 export function parseRetryAfter(v: string | null, now = Date.now()): number | undefined {
@@ -281,6 +283,7 @@ async function send<T>(path: string, o: ReqOpts = {}): Promise<T> {
       cache: "no-store",
       body: o.form ?? (o.body === undefined ? undefined : JSON.stringify(o.body)),
       signal: o.signal,
+      keepalive: o.keepalive,
     });
   } catch {
     throw new ApiError(0, "network", "server unreachable");
@@ -734,6 +737,8 @@ export interface AdminGroup {
   bindings: GroupBinding[];
   /** Why the bindings could not be read; they are [] then. */
   rbacError?: string;
+  /** Made in the browser from the chart's groups (auth.groups) when k9w runs in a cluster: read-only, bindings not read. */
+  chart?: boolean;
 }
 
 const groupPath = (name: string) => `/api/admin/groups/${encodeURIComponent(name)}`;

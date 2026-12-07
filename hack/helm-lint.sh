@@ -58,6 +58,11 @@ helm lint --strict "$chart" --set externalURL=https://admin.example.com/a/k9w \
 echo "== render"
 good defaults "${url[@]}"
 good subpath --set externalURL=https://admin.example.com/a/k9w
+good ingress-host --set ingress.enabled=true --set ingress.host=k9w.example.com --set ingress.tls.secretName=k9w-tls
+good ingress-host-path --set ingress.enabled=true --set ingress.host=admin.example.com --set ingress.path=/a/k9w --set ingress.tls.secretName=k9w-tls
+good ingress-host-and-url --set externalURL=https://admin.example.com/k9w/ --set ingress.host=admin.example.com --set ingress.path=k9w
+good httproute-hostname --set httpRoute.enabled=true --set httpRoute.hostname=admin.example.com --set httpRoute.path=/m/k9w   --set 'httpRoute.parentRefs[0].name=public'
+good ai-apikeys "${url[@]}" --set ai.enabled=true --set ai.apiKeys.claude=sk-test   --set 'ai.config.providers[0].id=claude' --set 'ai.config.providers[0].type=anthropic' --set 'ai.config.providers[0].models[0].id=m'
 good ingress-root "${url[@]}" --set ingress.enabled=true --set ingress.className=nginx --set ingress.tls.secretName=k9w-tls
 good ingress-subpath --set externalURL=https://admin.example.com/a/k9w/ --set ingress.enabled=true --set ingress.tls.secretName=k9w-tls
 good httproute --set externalURL=https://admin.example.com/m/k9w --set httpRoute.enabled=true \
@@ -284,7 +289,7 @@ grep -q 'claimName: my-data' "$out/persistence-existing.yaml" || { echo "FAIL  p
 
 # k9w's own Secrets: every one is created, empty, and named in the only rule that grants
 # Secrets, with get and update, however many replicas run.
-state=(k9w-users k9w-keys k9w-ai k9w-clusters k9w-logins k9w-activity k9w-stats k9w-ai-usage k9w-portforwards k9w-challenges $(printf "k9w-conv-%d " $(seq 0 15)))
+state=(k9w-users k9w-keys k9w-ai k9w-clusters k9w-logins k9w-activity k9w-stats k9w-ai-usage k9w-portforwards k9w-challenges k9w-prefs $(printf "k9w-conv-%d " $(seq 0 15)))
 names="$(printf '%s, ' "${state[@]}")"
 names="resourceNames: [${names%, }]"
 for r in defaults replicas ai ai-web-only port-forward kustomize-base; do
@@ -299,6 +304,13 @@ for r in defaults replicas ai ai-web-only port-forward kustomize-base; do
   grep -A1 -F -- "$names" "$f" | grep -q 'verbs: \[get, update\]$' || { echo "FAIL  $r: the Secrets Role is not get, update"; fail=1; }
   ! awk '/^kind: Secret$/,/^---$/' "$f" | grep -qE '^(data|stringData):' || { echo "FAIL  $r: a Secret is not created empty"; fail=1; }
 done
+
+# The accounts' UI preferences (k9w-prefs): the Secret is rendered, the Role gets and updates
+# it by name, and the state guard names it (the uninstall Job reads the same list).
+f="$out/defaults.yaml"
+grep -q '^  name: k9w-prefs$' "$f" || { echo "FAIL  defaults: Secret k9w-prefs missing"; fail=1; }
+grep -A1 -E 'resourceNames: \[.*k9w-prefs' "$f" | grep -q 'verbs: \[get, update\]$' || { echo "FAIL  defaults: no get, update on k9w-prefs"; fail=1; }
+[ "$(grep -cE 'resourceNames: \[.*k9w-prefs' "$f")" -ge 2 ] || { echo "FAIL  defaults: the state guard does not name k9w-prefs"; fail=1; }
 
 # Without a cluster the Secrets are plain objects: no hooks (GitOps tools map pre-install
 # to a hook that deletes before it creates), and the admission policy keeps them.
@@ -395,6 +407,8 @@ if grep -v '^ *#' "$out"/ingress-*.yaml "$out/httproute.yaml" | grep -qiE 'rewri
   fail=1
 fi
 grep -q 'resourceNames:' "$out/defaults.yaml" || { echo "FAIL  impersonate ClusterRole has no resourceNames"; fail=1; }
+grep -q 'name: k9w-k9w-node-health' "$out/defaults.yaml" || { echo "FAIL  node-health ClusterRole missing by default"; fail=1; }
+helm template k9w "$chart" -n k9w "${url[@]}" --set rbac.nodeHealth=false | grep -q 'node-health' && { echo "FAIL  rbac.nodeHealth=false still renders node-health"; fail=1; }
 if grep -q 'name: .*-editor' "$out/viewer-only.yaml"; then
   echo "FAIL  viewer-only: an editor binding was rendered"
   fail=1
@@ -525,6 +539,14 @@ bad replicas "replicas" "${url[@]}" --set replicas=2
 bad unknown-key "additional properties" "${url[@]}" --set foo=bar
 bad ingress-no-tls "TLS is required" "${url[@]}" --set ingress.enabled=true
 bad ingress-http "must be https" --set externalURL=http://localhost:8080 --set ingress.enabled=true --set ingress.tls.secretName=x
+bad ingress-host-url-differ "differ" --set externalURL=https://x.example.com --set ingress.host=k9w.example.com
+bad route-ingress-differ "differ" --set ingress.host=a.example.com --set httpRoute.hostname=b.example.com
+bad ingress-host-scheme "host" --set ingress.host=https://k9w.example.com
+bad ingress-path-dotdot "path segments" --set ingress.host=a.example.com --set ingress.path=/a/../b
+bad ai-apikeys-and-secret "exclude each other" "${url[@]}" --set ai.enabled=true --set ai.apiKeys.claude=sk --set ai.existingSecret=x --set 'ai.config.providers[0].id=claude'
+bad ai-apikeys-no-config "ai.apiKeys needs ai.config" "${url[@]}" --set ai.enabled=true --set ai.apiKeys.claude=sk
+bad ai-apikeys-no-provider "no provider with id" "${url[@]}" --set ai.enabled=true --set ai.apiKeys.claude=sk --set 'ai.config.providers[0].id=other' --set 'ai.config.providers[0].type=openai'
+bad ai-apikeys-bad-id "Claude" "${url[@]}" --set ai.enabled=true --set ai.apiKeys.Claude=sk
 bad route-no-parent "parentRefs" "${url[@]}" --set httpRoute.enabled=true
 bad ai-config-no-providers "ai.config needs providers" "${url[@]}" --set ai.enabled=true --set 'ai.config.allowedGroups={k9w:super-admin}'
 bad ai-unknown-key "additional properties" "${url[@]}" --set ai.apiKey=x

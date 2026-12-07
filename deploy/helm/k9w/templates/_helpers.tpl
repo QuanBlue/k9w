@@ -85,10 +85,37 @@ password hash alone takes 64 MiB. No limit is allowed. Takes the limit, a quanti
 Parsed external URL as a dict: scheme, host (no port), path (base path, "" at the
 root). Fails with a clear message on bad input.
 */}}
+{{/*
+The address browsers use: externalURL, or https://<ingress.host><ingress.path>
+(httpRoute.hostname / httpRoute.path for Gateway API). When both are set they must agree.
+*/}}
+{{- define "k9w.externalURL" -}}
+{{- $ext := .Values.externalURL | default "" | trim -}}
+{{- $ing := .Values.ingress.host | default "" | trim -}}
+{{- $rt := .Values.httpRoute.hostname | default "" | trim -}}
+{{- $built := "" -}}
+{{- if $ing -}}
+{{- $p := trimAll "/" (.Values.ingress.path | default "" | trim) -}}
+{{- $built = printf "https://%s%s" $ing (ternary (printf "/%s" $p) "" (ne $p "")) -}}
+{{- end -}}
+{{- if $rt -}}
+{{- $p := trimAll "/" (.Values.httpRoute.path | default "" | trim) -}}
+{{- $r := printf "https://%s%s" $rt (ternary (printf "/%s" $p) "" (ne $p "")) -}}
+{{- if and $built (ne $built $r) -}}
+{{- fail (printf "ingress.host/path (%s) and httpRoute.hostname/path (%s) differ; set one of them" $built $r) -}}
+{{- end -}}
+{{- $built = $r -}}
+{{- end -}}
+{{- if and $ext $built (ne (trimSuffix "/" $ext) $built) -}}
+{{- fail (printf "externalURL %q and the host/path of the Ingress or HTTPRoute (%s) differ; leave externalURL empty" $ext $built) -}}
+{{- end -}}
+{{- $built | default $ext -}}
+{{- end -}}
+
 {{- define "k9w.url" -}}
-{{- $raw := .Values.externalURL | default "" | trim -}}
+{{- $raw := include "k9w.externalURL" . -}}
 {{- if not $raw -}}
-{{- fail "externalURL is required: the URL browsers use to reach k9w, e.g. --set externalURL=https://k9w.example.com (a path such as https://admin.example.com/a/k9w serves k9w under that sub path)" -}}
+{{- fail "externalURL is required: set ingress.host (and ingress.path for a sub path, e.g. host a.com, path /k9w), httpRoute.hostname, or externalURL (e.g. http://localhost:8080 for a port-forward trial)" -}}
 {{- end -}}
 {{- $u := urlParse $raw -}}
 {{- if not (has $u.scheme (list "https" "http")) -}}
@@ -161,7 +188,7 @@ are one. Fixed names: one release per namespace. k9w-conv-0 to k9w-conv-15 hold 
 assistant's conversations, sealed (ADR 0014).
 */}}
 {{- define "k9w.secretNames" -}}
-k9w-users k9w-keys k9w-ai k9w-clusters k9w-logins k9w-activity k9w-stats k9w-ai-usage k9w-portforwards k9w-challenges{{ range $i := until 16 }} k9w-conv-{{ $i }}{{ end }}
+k9w-users k9w-keys k9w-ai k9w-clusters k9w-logins k9w-activity k9w-stats k9w-ai-usage k9w-portforwards k9w-challenges k9w-prefs{{ range $i := until 16 }} k9w-conv-{{ $i }}{{ end }}
 {{- end -}}
 
 {{/*

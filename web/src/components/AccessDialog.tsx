@@ -181,6 +181,7 @@ export function AccessDialog(props: {
                   <Select aria-label={`row ${i + 1} subject`} value={r().subject} options={SUBJECTS} disabled={r().role === "custom" || !!props.restricted} onChange={(v) => patch(i, { subject: v as Row["subject"] })} />
                   <Combobox
                     class="ac-name"
+                    caret
                     aria-label={`row ${i + 1} name`}
                     options={r().subject === "user" ? users() : groups()}
                     placeholder={r().subject === "user" ? "username" : "group"}

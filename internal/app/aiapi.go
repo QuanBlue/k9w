@@ -19,6 +19,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/netguard"
+	"github.com/QuanBlue/k9w/internal/prefs"
 	"github.com/QuanBlue/k9w/internal/store"
 )
 
@@ -426,7 +427,9 @@ type aiUsers struct {
 	ended func(ctx context.Context, name string)
 	// clusters drops the rows of a deleted account from the access tables; nil: none.
 	clusters *clusters.Registry
-	log      *slog.Logger
+	// prefs holds the UI preferences of the accounts; nil: none.
+	prefs *prefs.Store
+	log   *slog.Logger
 }
 
 func (u aiUsers) dropKeys(ctx context.Context, name string) {
@@ -445,6 +448,8 @@ func (u aiUsers) Create(ctx context.Context, user store.User) error {
 		return err
 	}
 	u.dropKeys(ctx, user.Username)
+	// A new account does not inherit the preferences of a deleted one.
+	dropPrefs(ctx, u.prefs, user.Username, u.log)
 	return nil
 }
 
@@ -458,6 +463,7 @@ func (u aiUsers) Delete(ctx context.Context, name string) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 	defer cancel()
 	u.dropKeys(ctx, name)
+	dropPrefs(ctx, u.prefs, name, u.log)
 	if u.ended != nil {
 		u.ended(ctx, name)
 	}

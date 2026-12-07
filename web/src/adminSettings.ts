@@ -155,7 +155,7 @@ export const MANAGED_SETTINGS_TEXT = "In a cluster the settings come from the He
 export const MANAGED_GROUPS_TEXT = "In a cluster the group allowlist comes from the Helm chart values (groups): change it with helm upgrade --set, and create the RBAC bindings with Helm or kubectl.";
 
 /** The keys of the Users view that manage groups: in a cluster they explain instead of failing. */
-const GROUP_ACTIONS: readonly string[] = ["groupAdd", "groupDelete", "groupMembers", "memberRemove", "treeToggle"];
+const GROUP_ACTIONS: readonly string[] = ["groupAdd", "groupDelete", "groupMembers", "memberRemove"];
 export const isGroupAction = (action: string): boolean => GROUP_ACTIONS.includes(action);
 
 /** Whether the server reports its settings as read-only (a cluster). */

@@ -1,9 +1,9 @@
 {{- if .Values.httpRoute.enabled }}
 {{- $u := include "k9w.url" . | fromJson -}}
 {{- if not .Values.httpRoute.parentRefs }}
-{{- fail "httpRoute.enabled: set httpRoute.parentRefs to the Gateway (and its HTTPS listener) that serves externalURL" }}
+{{- fail "httpRoute.enabled: set httpRoute.parentRefs to the Gateway (and its HTTPS listener) that serves httpRoute.hostname" }}
 {{- end }}
-# Host and path come from externalURL; no URLRewrite filter: the full path is forwarded.
+# Host and path: httpRoute.hostname / httpRoute.path (or externalURL); no URLRewrite filter: the full path is forwarded.
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:

@@ -39,6 +39,22 @@ export function levelOf(v: number): Level {
   return v >= 90 ? "hot" : v >= 70 ? "warn" : "ok";
 }
 
+/**
+ * The k9s alert under the logo: "Warning Memory level!" from 70%, "Critical CPU level!" from
+ * 90%, for the cluster's current usage. The worse level wins; both at it are named together.
+ * null: both fine or unknown.
+ */
+export function usageAlert(u: { cpu: number | null; mem: number | null } | null | undefined): { level: Exclude<Level, "ok">; text: string } | null {
+  if (!u) return null;
+  const lv = (v: number | null) => (known(v) ? levelOf(v) : "ok");
+  const cpu = lv(u.cpu);
+  const mem = lv(u.mem);
+  const level = cpu === "hot" || mem === "hot" ? "hot" : cpu === "warn" || mem === "warn" ? "warn" : null;
+  if (!level) return null;
+  const what = [cpu === level ? "CPU" : "", mem === level ? "Memory" : ""].filter(Boolean).join(" and ");
+  return { level, text: `${level === "hot" ? "Critical" : "Warning"} ${what} level!` };
+}
+
 const known = (v: number | null | undefined): v is number => v !== null && v !== undefined && Number.isFinite(v);
 const clamp = (v: number) => Math.min(100, Math.max(0, v));
 

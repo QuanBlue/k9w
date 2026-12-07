@@ -1,19 +1,24 @@
 // Theme choice. The colours live in styles.css; this module sets html[data-theme] to the
-// active theme id before the first paint (main.tsx imports it first). Without a stored
-// choice the CSS alone follows prefers-color-scheme (k9s / k9w Light) until it runs.
-// Stored: k9w.theme = a theme id (absent: "auto"); k9w.theme.auto = {"dark":id,"light":id}.
+// active theme id before the first paint (main.tsx imports it first). Until it runs the CSS
+// shows the default, k9s (dark), whatever the OS prefers.
+// Stored: k9w.theme = a theme id or "auto" (absent: k9s); k9w.theme.auto = {"dark":id,"light":id}.
+// Both follow the account (prefs.ts): a change is reported to prefsBus, and the account's
+// values, written after sign-in, are read again here.
 
 import { createSignal } from "solid-js";
+import { onPrefsApplied, prefChanged } from "./prefsBus";
 import { DEFAULT_AUTO, themeById, themeId, type Scheme, type ThemeInfo } from "./themes";
 
 export type AutoPair = Record<Scheme, string>;
 
 export const THEME_KEY = "k9w.theme";
 export const AUTO_KEY = "k9w.theme.auto";
+/** The theme without a stored choice. */
+export const DEFAULT_THEME = "k9s";
 
-/** The stored preference: a theme id or "auto"; old "light"/"dark" map to k9w-light/k9s. */
+/** The stored preference: a theme id or "auto"; old "light"/"dark" map to k9w-light/k9s; none or unknown is k9s. */
 export function parsePref(v: unknown): string {
-  return themeId(v) ?? "auto";
+  return themeId(v) ?? DEFAULT_THEME;
 }
 
 export function parseAuto(v: unknown): AutoPair {
@@ -58,11 +63,11 @@ function write(key: string, v: string | null) {
 function load(): [string, AutoPair] {
   const raw = read(THEME_KEY);
   const pref = parsePref(raw);
-  if (hasDom && raw !== null && raw !== pref) write(THEME_KEY, pref === "auto" ? null : pref); // migrate
+  if (hasDom && raw !== null && raw !== pref) write(THEME_KEY, pref === DEFAULT_THEME ? null : pref); // migrate
   return [pref, parseAuto(read(AUTO_KEY))];
 }
 
-const [initPref, initPair] = hasDom ? load() : ["auto", { ...DEFAULT_AUTO }];
+const [initPref, initPair] = hasDom ? load() : [DEFAULT_THEME, { ...DEFAULT_AUTO }];
 const [pref, setPrefSig] = createSignal<string>(initPref);
 const [pair, setPairSig] = createSignal<AutoPair>(initPair);
 const [osDark, setOsDark] = createSignal(mq ? mq.matches : true);
@@ -97,9 +102,19 @@ export function setTheme(p: string, nextPair: AutoPair = pair()) {
   setPreviewSig(null);
   setPairSig(nextPair);
   setPrefSig(p);
-  write(THEME_KEY, p === "auto" ? null : p);
+  write(THEME_KEY, p === DEFAULT_THEME ? null : p);
   const isDefault = nextPair.dark === DEFAULT_AUTO.dark && nextPair.light === DEFAULT_AUTO.light;
   write(AUTO_KEY, isDefault ? null : JSON.stringify(nextPair));
+  prefChanged();
+}
+
+/** Shows the stored choice again: the account's preferences were written after sign-in. */
+export function reloadTheme() {
+  const [p, nextPair] = load();
+  show({ pref: p, pair: nextPair, osDark: osDark() });
+  setPreviewSig(null);
+  setPairSig(nextPair);
+  setPrefSig(p);
 }
 
 /** Shows a theme without storing it; null returns to the stored choice. */
@@ -121,6 +136,7 @@ mq?.addEventListener("change", (e) => {
 });
 if (hasDom) {
   apply(activeTheme());
+  onPrefsApplied(reloadTheme);
   // theme-color reads the resolved --bg: again once the stylesheet is surely in.
   window.addEventListener("load", () => apply(activeTheme()), { once: true });
 }

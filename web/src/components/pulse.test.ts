@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { dots, levelOf, loadHistory, metricsMissing, NO_METRICS_REASON, push, PULSE_MIN_WIDTH, PULSE_RESERVE_FROM, pulseFits, saveHistory, shown, summary, yRange } from "./pulse";
+import { dots, levelOf, loadHistory, usageAlert, metricsMissing, NO_METRICS_REASON, push, PULSE_MIN_WIDTH, PULSE_RESERVE_FROM, pulseFits, saveHistory, shown, summary, yRange } from "./pulse";
 
 describe("header charts", () => {
   it("draws the charts from the minimum width up", () => {
@@ -95,5 +95,19 @@ describe("no metrics", () => {
     const src = readFileSync(new URL("./Pulse.tsx", import.meta.url), "utf8");
     expect(src).not.toMatch(/pulse-na/);
     expect(src).not.toMatch(/cluster usage n\/a/);
+  });
+});
+
+describe("usageAlert", () => {
+  it("says nothing while both are under 70% or unknown", () => {
+    expect(usageAlert(undefined)).toBeNull();
+    expect(usageAlert({ cpu: 69, mem: null })).toBeNull();
+    expect(usageAlert({ cpu: null, mem: null })).toBeNull();
+  });
+  it("warns from 70% and is critical from 90%, as k9s", () => {
+    expect(usageAlert({ cpu: 20, mem: 70 })).toEqual({ level: "warn", text: "Warning Memory level!" });
+    expect(usageAlert({ cpu: 95, mem: 75 })).toEqual({ level: "hot", text: "Critical CPU level!" });
+    expect(usageAlert({ cpu: 80, mem: 85 })).toEqual({ level: "warn", text: "Warning CPU and Memory level!" });
+    expect(usageAlert({ cpu: 91, mem: 99 })).toEqual({ level: "hot", text: "Critical CPU and Memory level!" });
   });
 });

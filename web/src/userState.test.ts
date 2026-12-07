@@ -26,11 +26,12 @@ describe("browser state of an account", () => {
   it("drops the tab state when another account signs in, not when the same one returns", () => {
     const local = mem();
     const session = mem();
-    claimUser("ann", local, session, "");
+    // The answer says whether another account used the browser last (prefs.ts).
+    expect(claimUser("ann", local, session, "")).toBe(false);
     session.setItem("k9w.ai.conv", "c1");
-    claimUser("ann", local, session, "");
+    expect(claimUser("ann", local, session, "")).toBe(false);
     expect(session.getItem("k9w.ai.conv")).toBe("c1");
-    claimUser("bob", local, session, "");
+    expect(claimUser("bob", local, session, "")).toBe(true);
     expect(session.getItem("k9w.ai.conv")).toBeNull();
     setBookmarkOwner("");
   });

@@ -4,6 +4,7 @@
 // views/OverviewView.tsx.
 
 import type { BlockId } from "./overview";
+import { prefChanged } from "./prefsBus";
 
 export interface SummaryColumns {
   /** The cards of each column, top to bottom. */
@@ -125,6 +126,7 @@ export function saveSizes(shape: string, sizes: Sizes, store: Store | undefined 
   try {
     if (Object.keys(all).length) store.setItem(SIZES_KEY, JSON.stringify(all));
     else store.removeItem(SIZES_KEY);
+    prefChanged();
   } catch {
     /* private mode or full: the sizes last until the page closes */
   }

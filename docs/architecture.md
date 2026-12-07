@@ -252,6 +252,7 @@ The Helm chart under `deploy/helm/k9w` is the source of truth. The Kustomize bas
 | Statistics of the admin console | File `stats.json` or Secret `k9w-stats`; memory in dev mode without a data dir | Yes, in local mode and in a cluster |
 | Assistant token counters, cooldowns | File `ai-usage.json` or Secret `k9w-ai-usage`; memory in dev mode | Yes, in local mode and in a cluster |
 | Port forwards | Process memory; in a cluster, records in Secret `k9w-portforwards` | In a cluster: yes |
+| UI preferences of each account (theme, line wrap, panel sizes) | File `prefs.json` or Secret `k9w-prefs`, cached in each browser's localStorage; the browser only in dev mode | Yes, in local mode and in a cluster |
 | Watches, clients per identity | Process memory | No |
 | Assistant conversations, proposals waiting | Secrets `k9w-conv-0` … `k9w-conv-15` or files `conversations/conv-N.json`, sealed with `conv-key`; memory in dev mode; a running turn in process memory | Yes, except a running turn |
 | Assistant settings made on the web (providers, limits) and API keys, encrypted | File `ai.json` or Secret `k9w-ai`; the encryption key is `ai-key` in `k9w-keys` | Yes |

@@ -14,6 +14,7 @@ import { clearReturnTo, rememberReturnTo, takeReturnTo } from "./auth/returnTo";
 import { clockText, leftText, noteSession, phaseAt, sessionEnd } from "./auth/sessionEnd";
 import { createKeepAlive, installKeepAlive } from "./auth/keepalive";
 import { claimUser, clearUserState } from "./userState";
+import { startPrefsSync, stopPrefsSync } from "./prefs";
 import { reduce, type AuthEvent, type AuthState } from "./auth/machine";
 import { finishStepUp, stepUpPending } from "./auth/stepup";
 import { BASE, withBase } from "./base";
@@ -55,7 +56,13 @@ function Root(): JSX.Element {
   const [st, setSt] = createSignal<AuthState>(enrollToken ? { s: "link", token: enrollToken } : { s: "loading" });
   const dispatch = (ev: AuthEvent) => {
     // Whose browser state this is must be settled before the app of this account is built.
-    if (ev.e === "me") claimUser(ev.me.username);
+    if (ev.e === "me") {
+      const foreign = claimUser(ev.me.username);
+      // The account's UI preferences (theme, wrap, panel sizes); dev mode has no accounts.
+      if (ev.me.mode !== "dev") void startPrefsSync({ foreign });
+    }
+    // The session is gone: nothing more is sent (the next sign-in starts again).
+    if (ev.e === "expired" || ev.e === "denied" || ev.e === "loggedOut") stopPrefsSync();
     setSt((s) => reduce(s, ev, globalThis.location?.protocol === "http:"));
     // After the app is gone, so that nothing of it is written back.
     if (ev.e === "loggedOut") clearUserState();

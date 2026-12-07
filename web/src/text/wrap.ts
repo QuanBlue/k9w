@@ -1,6 +1,8 @@
 // Soft wrap for the describe/YAML view: how many rows each line takes at a given width,
 // and the stored on/off choice (k9s "w" in logs; here it lasts across views and reloads).
 
+import { prefChanged } from "../prefsBus";
+
 export const WRAP_KEY = "k9w.text.wrap";
 
 export function readWrap(): boolean {
@@ -15,6 +17,7 @@ export function writeWrap(on: boolean) {
   try {
     if (on) localStorage.setItem(WRAP_KEY, "1");
     else localStorage.removeItem(WRAP_KEY);
+    prefChanged();
   } catch {
     // storage disabled: the choice lasts for this view
   }

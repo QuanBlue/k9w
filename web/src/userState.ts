@@ -30,13 +30,18 @@ export function clearUserState(session: Store | null = browser("sessionStorage")
   dropSession(session);
 }
 
-/** Before the app of `user` is built: drops what another account left (each store knows its own owner). */
-export function claimUser(user: string, local = browser("localStorage"), session = browser("sessionStorage"), base: string = BASE) {
+/**
+ * Before the app of `user` is built: drops what another account left (each store knows its own owner).
+ * Answers whether another account used this browser last (its preferences are not this one's: prefs.ts).
+ */
+export function claimUser(user: string, local = browser("localStorage"), session = browser("sessionStorage"), base: string = BASE): boolean {
   setBookmarkOwner(user);
   const key = ownerKey(base);
+  let foreign = false;
   try {
     const was = local?.getItem(key);
-    if (was && was !== user) forgetRecent();
+    foreign = !!was && was !== user;
+    if (foreign) forgetRecent();
     local?.setItem(key, user);
     const tab = session?.getItem(key);
     if (tab && tab !== user) dropSession(session);
@@ -44,4 +49,5 @@ export function claimUser(user: string, local = browser("localStorage"), session
   } catch {
     // storage full or blocked
   }
+  return foreign;
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/QuanBlue/k9w/internal/kube"
@@ -18,6 +19,7 @@ type meta struct {
 	CreationTimestamp time.Time         `json:"creationTimestamp"`
 	DeletionTimestamp *time.Time        `json:"deletionTimestamp"`
 	Annotations       map[string]string `json:"annotations"`
+	Labels            map[string]string `json:"labels"`
 	ManagedFields     []managedField    `json:"managedFields"`
 }
 
@@ -445,6 +447,9 @@ type nodeJSON struct {
 	Status struct {
 		Conditions  []condition                  `json:"conditions"`
 		Allocatable map[string]resource.Quantity `json:"allocatable"`
+		NodeInfo    struct {
+			KubeletVersion string `json:"kubeletVersion"`
+		} `json:"nodeInfo"`
 	} `json:"status"`
 }
 
@@ -509,6 +514,7 @@ func summariseNodes(nodes []nodeJSON, use map[string]kube.Usage, useErr error) *
 	if all.CPU > 0 && all.Mem > 0 {
 		cl.Allocatable = &all
 	}
+	cl.NodeRows = nodeRows(nodes, alloc, use, useErr)
 	if useErr != nil || use == nil {
 		cl.MetricsNote = metricsNote(useErr)
 		return cl
@@ -718,4 +724,48 @@ func shortAge(d time.Duration) string {
 		return fmt.Sprintf("%dh", int(d.Hours()))
 	}
 	return fmt.Sprintf("%dd", int(d.Hours()/24))
+}
+
+// nodeRows is one bounded row per node: the NotReady first, then the cordoned, then by name.
+// The usage is a percentage of the node's allocatable, only for a node metrics-server reports.
+func nodeRows(nodes []nodeJSON, alloc map[string]kube.Usage, use map[string]kube.Usage, useErr error) []NodeRow {
+	rows := make([]NodeRow, 0, len(nodes))
+	for _, n := range nodes {
+		ready, _ := nodeReady(n)
+		row := NodeRow{Name: n.Metadata.Name, Ready: ready, Cordoned: n.Spec.Unschedulable, Version: n.Status.NodeInfo.KubeletVersion, Since: n.Metadata.CreationTimestamp.UTC()}
+		for k := range n.Metadata.Labels {
+			if role, ok := strings.CutPrefix(k, "node-role.kubernetes.io/"); ok && role != "" {
+				row.Roles = append(row.Roles, role)
+			}
+		}
+		sort.Strings(row.Roles)
+		if useErr == nil && use != nil {
+			u, okU := use[n.Metadata.Name]
+			a, okA := alloc[n.Metadata.Name]
+			if okU && okA && a.CPU > 0 && a.Mem > 0 {
+				cpu, mem := int(u.CPU*100/a.CPU), int(u.Mem*100/a.Mem)
+				row.CPU, row.Mem = &cpu, &mem
+			}
+		}
+		rows = append(rows, row)
+	}
+	rank := func(r NodeRow) int {
+		if !r.Ready {
+			return 0
+		}
+		if r.Cordoned {
+			return 1
+		}
+		return 2
+	}
+	sort.SliceStable(rows, func(i, j int) bool {
+		if ri, rj := rank(rows[i]), rank(rows[j]); ri != rj {
+			return ri < rj
+		}
+		return rows[i].Name < rows[j].Name
+	})
+	if len(rows) > MaxNodeRows {
+		rows = rows[:MaxNodeRows]
+	}
+	return rows
 }

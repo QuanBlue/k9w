@@ -255,3 +255,22 @@ describe("the column glossaries", () => {
     expect(columnMatches(rbac, "latency")).toBe(false);
   });
 });
+
+describe("chartGroups (k9w in a cluster: the tree from the chart's groups)", () => {
+  it("lists each allowed group with its accounts, read-only", async () => {
+    const { chartGroups, buildTree, groupAccess, groupStatus, CHART_ACCESS } = await import("../groups");
+    const u = (username: string, groups: string[]) => ({ username, groups, totp: true, recoveryCodes: 10 }) as any;
+    const users = [u("admin", ["k9w:super-admin"]), u("quanvnh", ["k9w:editor", "k9w:viewer"])];
+    const gs = chartGroups(users, ["k9w:viewer", "k9w:editor", "k9w:super-admin"]);
+    expect(gs.map((g) => [g.name, g.members])).toEqual([
+      ["k9w:viewer", ["quanvnh"]],
+      ["k9w:editor", ["quanvnh"]],
+      ["k9w:super-admin", ["admin"]],
+    ]);
+    expect(gs.every((g) => g.chart && g.builtin)).toBe(true);
+    expect(groupAccess(gs[0]!)).toBe(CHART_ACCESS);
+    expect(groupStatus(gs[0]!)).toBe("Chart");
+    const t = buildTree(users, gs, new Set());
+    expect(t.filter((r) => r.kind === "user").map((r) => `${r.group.name}/${(r as any).user.username}`)).toEqual(["k9w:viewer/quanvnh", "k9w:editor/quanvnh", "k9w:super-admin/admin"]);
+  });
+});

@@ -52,6 +52,35 @@ setSessionRotatedHandler(() => {
   tabs?.postMessage("rotated");
 });
 
+/**
+ * Keeps a notice (the session end, a restore) inside the bottom-right corner of the main frame,
+ * above its bottom border, instead of a fixed offset that lands on the border when the footer
+ * is taller or shorter. Without a frame (the sign-in screens) the CSS position stays.
+ */
+function insideFrame(el: HTMLElement): void {
+  if (typeof window === "undefined" || typeof document?.querySelector !== "function") return;
+  const place = () => {
+    const frame = document.querySelector<HTMLElement>(".frame");
+    if (!frame) {
+      el.style.removeProperty("bottom");
+      el.style.removeProperty("right");
+      return;
+    }
+    ro?.observe(frame); // the frame grows and shrinks with the footer's lines
+    const r = frame.getBoundingClientRect();
+    el.style.bottom = `${Math.max(4, window.innerHeight - r.bottom + 8)}px`;
+    el.style.right = `${Math.max(4, window.innerWidth - r.right + 8)}px`;
+    el.style.maxWidth = `${Math.max(200, r.width - 16)}px`;
+  };
+  const ro = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => place());
+  requestAnimationFrame(place);
+  window.addEventListener("resize", place);
+  onCleanup(() => {
+    window.removeEventListener("resize", place);
+    ro?.disconnect();
+  });
+}
+
 function Root(): JSX.Element {
   const [st, setSt] = createSignal<AuthState>(enrollToken ? { s: "link", token: enrollToken } : { s: "loading" });
   const dispatch = (ev: AuthEvent) => {
@@ -283,7 +312,7 @@ function Root(): JSX.Element {
       </Switch>
       <Show when={warning()}>
         {(end) => (
-          <div class="session-warn" role="status" aria-live="polite" data-session-warning>
+          <div class="session-warn" role="status" aria-live="polite" data-session-warning ref={insideFrame}>
             <span>
               Your session ends at {clockText(end())} ({leftText(end(), now())} left).
             </span>
@@ -297,7 +326,7 @@ function Root(): JSX.Element {
         )}
       </Show>
       <Show when={restoring()}>
-        <div class="session-warn" role="status" aria-live="polite" data-restore-wait>
+        <div class="session-warn" role="status" aria-live="polite" data-restore-wait ref={insideFrame}>
           <span>A restore of k9w's state is in progress; this page loads again when it ends (everyone signs in again).</span>
         </div>
       </Show>

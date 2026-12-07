@@ -411,6 +411,16 @@ func (p *Policy) Visible(id kube.Identity, namespaces []string) []string {
 	return out
 }
 
+// Own reports whether the object belongs to k9w itself, running in namespace
+// release: everything there, or in objects mode k9w's own objects of it.
+// Whoever asks, such objects have no change history.
+func (p *Policy) Own(release string, gvr kube.GVR, ns, name string) bool {
+	if p.objects() {
+		return ns == p.rel.Namespace && p.ownName(gvr, name)
+	}
+	return release != "" && ns == release
+}
+
 // HiddenIn returns the function that says whether an object (namespace and
 // name) must stay out of what id reads (a node's pods, a volume's claim, the
 // pods and events an overview counts), or nil when nothing is hidden from id.

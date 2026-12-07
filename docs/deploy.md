@@ -1,8 +1,9 @@
 # Deploying k9w in a cluster
 
 k9w runs as one pod (or [several](#replicas)) with a ServiceAccount that may only impersonate
-one user, `k9w:install:<release namespace>`, and the allowlisted groups, and read and update its own
-Secrets. Every request a user makes goes to the API server as that user with the groups the
+one user, `k9w:install:<release namespace>`, and the allowlisted groups, read and update its own
+Secrets, read node health, and list and watch the kinds of the object change history (`history`
+below; Secrets only with `history.secrets=true`). Every request a user makes goes to the API server as that user with the groups the
 cluster's access table gives the account, and the account's name in the user extra `k9w.io/user`,
 so Kubernetes RBAC decides what each user can do. The release namespace is a cluster-admin
 boundary: see [security.md](security.md#impersonation). See [security.md](security.md) for the threat model.
@@ -209,6 +210,7 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 |---|---|---|
 | `externalURL` | `""` | URL browsers use. Empty: derived from `ingress.host`/`ingress.path` or `httpRoute.hostname`/`httpRoute.path`; set it only without them (a port-forward trial) or to the same address. `https://`; `http://` only for a loopback host. May carry a base path. Its host name is what [passkeys](#passkeys) belong to |
 | `replicaCount` | `1` | Number of pods, 1 to 10; see [Replicas](#replicas) |
+| `history.enabled` / `secrets` / `retentionDays` / `maxVersions` | `true` / `false` / `30` / `50` | The [object change history](security.md#object-change-history): the permissions it grants k9w, how long and how many versions per object are kept. **`secrets: true` lets k9w's token read every Secret**; Secrets are recorded only when an administrator also turns on Record Secret history in Admin > Security |
 | `image.repository` / `tag` / `digest` / `pullPolicy` | `ghcr.io/quanblue/k9w` / appVersion / `""` / `IfNotPresent` | A digest wins over the tag |
 | `imagePullSecrets` | `[]` | |
 | `auth.totpIssuer` | `k9w` | Account name prefix an authenticator app shows (1 to 64 characters, no `:`) |
@@ -762,6 +764,7 @@ several, and needs no database and no volume.
 | `k9w-challenges` | Passkey requests waiting for an answer (encrypted, 2 minutes) | no |
 | `k9w-prefs` | The UI preferences of each account (theme, line wrap, panel sizes, guide hint, assistant model), at most 8 KiB each. A pod starts without it; each browser then keeps its own | yes |
 | `k9w-conv-0` … `k9w-conv-15` | Assistant conversations and their waiting proposals (encrypted with `conv-key`, 7 days, at most 900 KiB each) | only when included (`--include-conversations`, the console's checkbox, `includeConversations`) |
+| `k9w-history-0` … `k9w-history-7` | The object change history (compressed and encrypted, `history.retentionDays`, at most 900 KiB each). Without them the history is off | no |
 
 A pod does not start when one of those it needs cannot be read. Writes are small and rare:
 at most two statistics updates and six usage updates a minute from a pod that has something to
@@ -848,7 +851,7 @@ ServiceAccount, Role, RoleBinding and NetworkPolicy are removed once it succeeds
 
 | What | After `helm uninstall` |
 |---|---|
-| Secrets `k9w-users`, `k9w-keys`, `k9w-ai`, `k9w-clusters`, `k9w-logins`, `k9w-activity`, `k9w-stats`, `k9w-ai-usage`, `k9w-portforwards`, `k9w-challenges`, `k9w-prefs`, `k9w-conv-0` … `15` | deleted by the hook |
+| Secrets `k9w-users`, `k9w-keys`, `k9w-ai`, `k9w-clusters`, `k9w-logins`, `k9w-activity`, `k9w-stats`, `k9w-ai-usage`, `k9w-portforwards`, `k9w-challenges`, `k9w-prefs`, `k9w-conv-0` … `15`, `k9w-history-0` … `7` | deleted by the hook |
 | Claims `<release>-k9w-data` and `-audit` the chart created (also when persistence is off by now) | deleted by the hook. A volume with `reclaimPolicy: Retain` stays: `kubectl get pv` |
 | Deployment, Service, ServiceAccounts, Ingress or HTTPRoute, NetworkPolicy, PodDisruptionBudget, ConfigMap, Roles and bindings, ClusterRoles and bindings, admission policy | deleted by Helm |
 | The namespace | kept: `kubectl delete namespace k9w` if nothing else is in it |
@@ -886,7 +889,7 @@ claims you made):
 kubectl delete validatingadmissionpolicybinding,validatingadmissionpolicy k9w-k9w-state
 kubectl -n k9w delete secret k9w-users k9w-keys k9w-ai k9w-clusters k9w-logins \
   k9w-activity k9w-stats k9w-ai-usage k9w-portforwards k9w-challenges k9w-prefs \
-  $(printf 'k9w-conv-%d ' $(seq 0 15))
+  $(printf 'k9w-conv-%d ' $(seq 0 15)) $(printf 'k9w-history-%d ' $(seq 0 7))
 kubectl -n k9w delete deployment,service,serviceaccount,configmap,networkpolicy,role,rolebinding \
   -l app.kubernetes.io/name=k9w
 kubectl delete clusterrole,clusterrolebinding -l app.kubernetes.io/name=k9w,app.kubernetes.io/instance=k9w

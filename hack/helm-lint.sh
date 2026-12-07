@@ -293,9 +293,10 @@ grep -q 'claimName: my-data' "$out/persistence-existing.yaml" || { echo "FAIL  p
 ! grep -q 'kind: PersistentVolumeClaim' "$out/persistence-existing.yaml" || { echo "FAIL  persistence-existing: a PVC was created"; fail=1; }
 ! grep -q 'K9W_DATA_DIR' "$out/defaults.yaml" || { echo "FAIL  defaults: a data dir without persistence"; fail=1; }
 
-# k9w's own Secrets: every one is created, empty, and named in the only rule that grants
-# Secrets, with get and update, however many replicas run.
-state=(k9w-users k9w-keys k9w-ai k9w-clusters k9w-logins k9w-activity k9w-stats k9w-ai-usage k9w-portforwards k9w-challenges k9w-prefs $(printf "k9w-conv-%d " $(seq 0 15)))
+# k9w's own Secrets: every one is created, empty, and named in the rule that grants them
+# get and update, however many replicas run. No other rule grants Secrets, unless
+# history.secrets=true (checked below).
+state=(k9w-users k9w-keys k9w-ai k9w-clusters k9w-logins k9w-activity k9w-stats k9w-ai-usage k9w-portforwards k9w-challenges k9w-prefs $(printf "k9w-conv-%d " $(seq 0 15)) $(printf "k9w-history-%d " $(seq 0 7)))
 names="$(printf '%s, ' "${state[@]}")"
 names="resourceNames: [${names%, }]"
 for r in defaults replicas ai ai-web-only port-forward kustomize-base; do
@@ -310,6 +311,22 @@ for r in defaults replicas ai ai-web-only port-forward kustomize-base; do
   grep -A1 -F -- "$names" "$f" | grep -q 'verbs: \[get, update\]$' || { echo "FAIL  $r: the Secrets Role is not get, update"; fail=1; }
   ! awk '/^kind: Secret$/,/^---$/' "$f" | grep -qE '^(data|stringData):' || { echo "FAIL  $r: a Secret is not created empty"; fail=1; }
 done
+
+# Object change history: on by default, without Secrets; history.secrets=true adds one rule,
+# list and watch; the whole history can be turned off.
+good history-secrets "${url[@]}" --set history.secrets=true
+good history-off "${url[@]}" --set history.enabled=false
+good history-bounds "${url[@]}" --set history.retentionDays=7 --set history.maxVersions=10
+bad history-retention "retentionDays" "${url[@]}" --set history.retentionDays=0
+grep -q 'name: k9w-k9w-history$' "$out/defaults.yaml" || { echo "FAIL  defaults: no history ClusterRole"; fail=1; }
+f="$out/history-secrets.yaml"
+[ "$(grep -cE 'resources: .*secrets' "$f")" = 2 ] || { echo "FAIL  history-secrets: not exactly two rules grant Secrets"; fail=1; }
+grep -A1 -E 'resources: \[secrets\]$' "$f" | grep -q 'verbs: \[list, watch\]$' || { echo "FAIL  history-secrets: the history rule on Secrets is not list, watch"; fail=1; }
+good history-off-secrets "${url[@]}" --set history.enabled=false --set history.secrets=true
+[ "$(grep -cE 'resources: .*secrets' "$out/history-off-secrets.yaml")" = 1 ] || { echo "FAIL  history-off-secrets: Secrets are granted without the history"; fail=1; }
+! grep -q 'name: k9w-k9w-history$' "$out/history-off.yaml" || { echo "FAIL  history-off: the ClusterRole is rendered"; fail=1; }
+grep -A1 'name: K9W_HISTORY$' "$out/history-off.yaml" | grep -q 'value: "false"' || { echo "FAIL  history-off: K9W_HISTORY"; fail=1; }
+grep -A1 'name: K9W_HISTORY_RETENTION_DAYS$' "$out/history-bounds.yaml" | grep -q 'value: "7"' || { echo "FAIL  history-bounds: retention"; fail=1; }
 
 # The accounts' UI preferences (k9w-prefs): the Secret is rendered, the Role gets and updates
 # it by name, and the state guard names it (the uninstall Job reads the same list).

@@ -62,6 +62,8 @@ export type Action =
   | "reveal"
   | "values"
   | "history"
+  | "changes"
+  | "restore"
   | "rollback"
   | "cordon"
   | "uncordon"
@@ -128,6 +130,7 @@ export type Action =
   | "auditOutcome"
   | "auditClear"
   | "auditMore"
+  | "secretHistory"
   | "settingEdit"
   | "settingReset"
   | "settingUndo"
@@ -236,6 +239,8 @@ export type KeyCtx =
   | "cronjob"
   | "rollout"
   | "rollouthist"
+  | "changes"
+  | "changeshist"
   | "helm"
   | "helmhist"
   | "hvalues"
@@ -252,6 +257,7 @@ export type KeyCtx =
   | "adminSide"
   | "audit"
   | "settings"
+  | "secretHistory"
   | "aiadmin"
   | "stats"
   | "backup"
@@ -340,6 +346,9 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["s"], action: "suspend", help: "Suspend / Resume", ctx: "cronjob", group: "resource", hint: true },
   { keys: ["h"], action: "history", help: "Rollout history", ctx: "rollout", group: "resource", hint: true },
   { keys: ["r"], action: "undo", help: "Roll back to...", ctx: "rollouthist", group: "resource", hint: true },
+  // the change history of an object (shift-h), and in it the restore of a version
+  { keys: ["H"], action: "changes", help: "Change history", ctx: "changes", group: "resource", hint: true },
+  { keys: ["r"], action: "restore", help: "Restore...", ctx: "changeshist", group: "resource", hint: true },
   // Helm (the k9s keys: v values, r history, Enter values; d notes, y manifest, ctrl-d uninstall)
   { keys: ["v"], action: "values", help: "Values", ctx: "helm", group: "resource", hint: true },
   { keys: ["r"], action: "history", help: "History", ctx: "helm", group: "resource", hint: true },
@@ -431,6 +440,7 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["s"], action: "settingSave", help: "Save", ctx: "settings", group: "resource", hint: true },
   { keys: ["d"], action: "settingDiscard", help: "Discard the edits", ctx: "settings", group: "resource", hint: true },
   { keys: ["Escape"], action: "escape", help: "Back", ctx: "settings", group: "general", hint: true },
+  { keys: ["h"], action: "secretHistory", help: "Record Secret history on/off", ctx: "secretHistory", group: "resource", hint: true },
   // admin console, AI section: the cursor is a provider, a model, the groups or a limit row
   { keys: ["Enter"], action: "aiaEdit", help: "Edit the row", ctx: "aiadmin", group: "resource", hint: true },
   { keys: ["a"], action: "aiaAdd", help: "Add a provider", ctx: "aiadmin", group: "resource", hint: true },

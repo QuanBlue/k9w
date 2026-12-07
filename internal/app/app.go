@@ -31,6 +31,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/diag"
+	"github.com/QuanBlue/k9w/internal/history"
 	"github.com/QuanBlue/k9w/internal/kube"
 	"github.com/QuanBlue/k9w/internal/netguard"
 	"github.com/QuanBlue/k9w/internal/objbackup"
@@ -153,6 +154,11 @@ type Deps struct {
 	// BackupMaxUpload replaces the size limit of an uploaded backup (tests).
 	BackupMaxUpload int64
 
+	// HistoryBackends replaces the store.HistoryShards stores of the object
+	// history (Secrets k9w-history-*, the history directory). With
+	// UsersBackend set and HistoryBackends nil, in-memory ones.
+	HistoryBackends []store.Backend
+
 	// guard fences the stores a restore replaces; New sets it on its copy so
 	// that every store factory wraps what it returns.
 	guard *restoreGuard
@@ -187,6 +193,8 @@ type App struct {
 	convRetry convRetry
 	sinks     *auditSinks
 	stats     *stats.Collector
+	// history records object changes; nil when off.
+	history *history.Recorder
 	// prefs holds the accounts' UI preferences; nil in dev mode.
 	prefs *prefs.Store
 	// stopSync ends the polling of the shared stores; nil with one replica.
@@ -214,6 +222,9 @@ func (a *App) Flush() {
 		a.ai.FlushConversations()
 	}
 	_ = a.stats.Flush()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	a.history.Flush(ctx)
 }
 
 // pauseForRestore returns what a server does when a restore takes the lock:
@@ -312,6 +323,7 @@ func (a *App) closeSteps(at func(step string)) {
 	if a.Auth != nil {
 		run("auth", a.Auth.Close)
 	}
+	run("object history", a.history.Close)
 	run("stats", func() { _ = a.stats.Close() })
 	// Last: everything above may still write an audit line.
 	run("audit sinks", a.sinks.close)
@@ -608,6 +620,8 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 			sa.prices = a.ai.ModelPrice
 		}
 		sa.mount(adm, svc)
+		// a.history is built further down: the routes read it per request.
+		(&historyAPI{rec: func() *history.Recorder { return a.history }, svc: svc, audit: opts.Audit, now: now, log: log}).mount(adm)
 		a.stats.Start(svc.ActiveSessions)
 		if a.aiAdmin, err = a.newAIAdmin(ctx, cfg, d, svc.GroupPolicy().Allowed, aiFile, log, now, anp); err != nil {
 			return fail(err)
@@ -648,6 +662,8 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		opts.WSRecheck = ad.Recheck
 		opts.WSRecheckOpen = ad.RecheckOpen
 	}
+	a.history = newHistory(ctx, cfg, d, factory, a.keys, log, now)
+	opts.History = a.history
 	vs, err := newVolumeStats(cfg, d, factory, log)
 	if err != nil {
 		return fail(err)
@@ -704,6 +720,7 @@ func (a *App) StartMonitor(ctx context.Context) {
 	a.Clusters.ReadModes(ctx, 0)
 	ctx, a.monCancel = context.WithCancel(ctx)
 	a.Clusters.StartMonitor(ctx)
+	a.history.Start(ctx)
 }
 
 // clusterNetPolicy is the network policy of remote clusters (SSRF protection,

@@ -311,6 +311,16 @@
         "denyCidrs": {"description": "Ranges a remote API server must not be in; the word private stands for 10/8, 172.16/12, 192.168/16, 100.64/10 and fc00::/7.", "type": "array", "items": {"anyOf": [{"$ref": "#/definitions/cidr"}, {"const": "private"}]}}
       }
     },
+    "history": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"description": "Record how objects change and serve it in the History view.", "type": "boolean"},
+        "secrets": {"description": "Let k9w's own account list and watch every Secret (its token can then read them all), so that an administrator can turn on the Secret history in Admin > Security. Values are never stored. Default false.", "type": "boolean"},
+        "retentionDays": {"type": "integer", "minimum": 1, "maximum": 365},
+        "maxVersions": {"type": "integer", "minimum": 2, "maximum": 500}
+      }
+    },
     "volumeStats": {
       "type": "object",
       "additionalProperties": false,

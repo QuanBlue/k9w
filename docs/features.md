@@ -24,6 +24,7 @@ Everything k9w does today, on `master` and the `edge` image. The [README](../REA
 - Mark rows (`space`) to delete, kill, scale, restart, cordon or uncordon them together.
 - Edit (as `kubectl edit`: removed lines are removed, a concurrent change is never overwritten), delete and kill (type the name), scale, rollout restart (`--read-only=false`).
 - Nodes: cordon, uncordon and drain (Eviction API, PodDisruptionBudgets respected, live progress). Workloads: set image, rollout history and undo. CronJobs: trigger, suspend and resume. The history is a read; the rest need `--read-only=false`.
+- Change history of an object (`shift-h`): who changed what and when, also changes made outside k9w, with a diff and restore ([docs](security.md#object-change-history)).
 - Secret decode, and editing Secrets together with writes (`--feature-secret-reveal`).
 - Helm releases (`:helm`) without the Helm SDK: list, history, notes and manifest; values need the reveal flag, rollback and uninstall need writes.
 - `:can-i`: what you, or for super-admins another account, may do in a namespace.

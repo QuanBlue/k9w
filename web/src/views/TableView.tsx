@@ -25,7 +25,7 @@ import { lazyDialog } from "../components/Lazy";
 import { emptyText, whereOf } from "../table/empty";
 import { createTableModel, type TableModel } from "../table/model";
 import { VirtualTable } from "../table/VirtualTable";
-import { armReveal, armShell, disabledReason, hiddenActions, isPodRes, writeCtxs, writeErrorText } from "../writes";
+import { armReveal, armShell, disabledReason, hiddenActions, isHistoryRes, isPodRes, writeCtxs, writeErrorText } from "../writes";
 import { scopeOf, useEnv, wireNs, type Env } from "./env";
 import { trackViewLoading } from "../viewLoad";
 
@@ -370,6 +370,7 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
     if (xrayable(listRes())) c.push("xray");
     if (env.me.features.portForward && (isPods() || isServiceRes(listRes()))) c.push("pf");
     c.push(...writeCtxs(listRes()));
+    if (env.me.features.history && isHistoryRes(listRes())) c.push("changes");
     return c;
   });
 
@@ -638,6 +639,9 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
       }
       case "history":
         if (row) child(row, "history");
+        return;
+      case "changes":
+        if (row) child(row, "changes");
         return;
       case "rules":
         if (row) openRoleRules(row);

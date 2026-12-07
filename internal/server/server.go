@@ -22,6 +22,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/diag"
+	"github.com/QuanBlue/k9w/internal/history"
 	"github.com/QuanBlue/k9w/internal/kube"
 	"github.com/QuanBlue/k9w/internal/overview"
 	"github.com/QuanBlue/k9w/internal/portforward"
@@ -168,6 +169,8 @@ type Options struct {
 	// PortForwards, when set, keeps the port forwards where every replica reads
 	// them, so that any of them serves them. Auth must then be a SessionSharer.
 	PortForwards *portforward.Records
+	// History records and serves how objects changed; nil turns it off.
+	History *history.Recorder
 }
 
 // Server holds the HTTP handler and its dependencies.
@@ -203,6 +206,9 @@ type Server struct {
 	pfHosts map[string]bool
 	// pfShared: pf shares its forwards with other replicas.
 	pfShared bool
+	// history is nil when off; historyNotes bounds the writes being read back.
+	history      *history.Recorder
+	historyNotes chan struct{}
 
 	readyMu   sync.Mutex
 	readyAt   time.Time
@@ -294,6 +300,8 @@ func New(o Options) (*Server, error) {
 		hosts:         allowedHosts(o.Config),
 		csp:           contentSecurityPolicy(o.Config),
 		readyTTL:      5 * time.Second,
+		history:       o.History,
+		historyNotes:  make(chan struct{}, maxHistoryNotes),
 	}
 	s.readyFunc = s.kube.Ready
 	s.stopping, s.stop = context.WithCancel(context.Background())
@@ -387,6 +395,7 @@ func New(o Options) (*Server, error) {
 	mux.Handle("/api/scale/{group}/{version}/{resource}/{ns}/{name}", postOnly(s.write(opScale)))
 	mux.Handle("/api/restart/{group}/{version}/{resource}/{ns}/{name}", postOnly(s.write(opRestart)))
 	s.actionRoutes(mux)
+	s.historyRoutes(mux)
 	s.helmRoutes(mux)
 	s.portForwardRoutes(mux)
 	mux.Handle("/api/describe/{group}/{version}/{resource}/{ns}/{name}", s.api(s.handleDescribe))

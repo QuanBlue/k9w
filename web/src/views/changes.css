@@ -1,0 +1,39 @@
+/* The change history: a note above the table, the diff under it and in the restore dialog. */
+.chg-note {
+  color: var(--title);
+  padding: 0 1ch;
+}
+.chg-detail {
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 auto;
+  max-height: 50%;
+  min-height: 0;
+  border-top: 1px solid var(--body);
+}
+.chg-title {
+  color: var(--dim);
+  padding: 0 1ch;
+}
+.chg-diff {
+  font: inherit;
+  margin: 0;
+  padding: 0 1ch;
+  overflow: auto;
+  min-height: 0;
+}
+.chg-diff .dl-add {
+  color: var(--mod);
+}
+.chg-diff .dl-del {
+  color: var(--error);
+}
+.chg-diff .dl-hunk {
+  color: var(--menu-num);
+}
+.dialog-confirm:has(.chg-diff) {
+  width: min(1100px, 92vw);
+}
+.dialog-confirm .chg-diff {
+  max-height: 45vh;
+}

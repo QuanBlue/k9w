@@ -203,7 +203,29 @@
           "description": "Optional assistant configuration (--ai-config) without API keys. Empty: an admin configures the assistant on the web.",
           "type": "object",
           "properties": {
-            "providers": {"type": "array", "minItems": 1, "items": {"type": "object"}},
+            "providers": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "description": "One model provider. Unknown fields are refused here, before a mistyped key field (apiKeys) could put a key into the ConfigMap.",
+                "type": "object",
+                "properties": {
+                  "id": {"type": "string", "pattern": "^[a-z0-9-]{1,32}$"},
+                  "label": {"type": "string"},
+                  "type": {"type": "string", "enum": ["anthropic", "openai", "openai-compatible"]},
+                  "baseURL": {"type": "string"},
+                  "apiKey": {"description": "The API key. The chart moves it into a Secret; it never reaches the ConfigMap.", "type": "string", "minLength": 1},
+                  "apiKeyFile": {"type": "string"},
+                  "apiKeyEnv": {"type": "string"},
+                  "allowInsecure": {"type": "boolean"},
+                  "redact": {"type": "boolean"},
+                  "allowUserKeys": {"type": "boolean"},
+                  "models": {"type": "array", "items": {"type": "object"}}
+                },
+                "required": ["id"],
+                "additionalProperties": false
+              }
+            },
             "allowedGroups": {"type": "array", "items": {"type": "string", "pattern": "^k9w:.+$"}},
             "limits": {"type": "object"},
             "ownKeyLimits": {"type": "object"},

@@ -553,6 +553,7 @@ bad ai-apikeys-and-secret "exclude each other" "${url[@]}" --set ai.enabled=true
 bad ai-apikeys-no-config "ai.apiKeys needs ai.config" "${url[@]}" --set ai.enabled=true --set ai.apiKeys.claude=sk
 bad ai-apikeys-no-provider "no provider with id" "${url[@]}" --set ai.enabled=true --set ai.apiKeys.claude=sk --set 'ai.config.providers[0].id=other' --set 'ai.config.providers[0].type=openai'
 bad ai-apikeys-bad-id "Claude" "${url[@]}" --set ai.enabled=true --set ai.apiKeys.Claude=sk
+bad ai-apikeys-typo "apiKeys" "${url[@]}" --set ai.enabled=true --set 'ai.config.providers[0].id=claude' --set 'ai.config.providers[0].apiKeys=sk-typo'
 bad ai-apikey-twice "set twice" "${url[@]}" --set ai.enabled=true --set ai.apiKeys.claude=sk --set 'ai.config.providers[0].id=claude' --set 'ai.config.providers[0].apiKey=sk2'
 bad ai-apikey-and-file "excludes apiKeyFile" "${url[@]}" --set ai.enabled=true --set 'ai.config.providers[0].id=claude' --set 'ai.config.providers[0].apiKey=sk' --set 'ai.config.providers[0].apiKeyFile=/x'
 bad ai-apikey-and-secret "exclude each other" "${url[@]}" --set ai.enabled=true --set ai.existingSecret=x --set 'ai.config.providers[0].id=claude' --set 'ai.config.providers[0].apiKey=sk'

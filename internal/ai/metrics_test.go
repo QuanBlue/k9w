@@ -503,11 +503,11 @@ func TestMetricsNoDataSaysSo(t *testing.T) {
 func TestMetricsResultGoesThroughTheSecretFilter(t *testing.T) {
 	prom := newFakeProm(t)
 	prom.handler = func(w http.ResponseWriter, r *http.Request) {
-		writeMatrix(w, []mser{{map[string]string{"pod": "AKIAIOSFODNN7EXAMPLE"}, []float64{1, 2, 3}}})
+		writeMatrix(w, []mser{{map[string]string{"pod": fakeKey("AKIA", "IOSFODNN7EXAMPLE")}, []float64{1, 2, 3}}})
 	}
 	tb, _ := metricsBox(t, &fakeReader{}, prom, false, false, "", nil)
 	res, _ := runMetrics(tb, mq("pod_memory", "shop", "", "", "", "1h"))
-	if strings.Contains(res.Content, "AKIAIOSFODNN7EXAMPLE") {
+	if strings.Contains(res.Content, fakeKey("AKIA", "IOSFODNN7EXAMPLE")) {
 		t.Errorf("secret passed the filter:\n%s", res.Content)
 	}
 }

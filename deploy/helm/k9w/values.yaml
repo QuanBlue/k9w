@@ -40,12 +40,11 @@ streamRecheckInterval: 60s
 # Or in the values:
 #   ai:
 #     enabled: true
-#     apiKeys:
-#       claude: sk-ant-...        # key name = provider id
 #     config:
 #       providers:
 #         - id: claude
 #           type: anthropic       # anthropic, openai or openai-compatible
+#           apiKey: sk-ant-...    # stored in a Secret, not in the ConfigMap
 #           baseURL: ""           # optional: a gateway/proxy; default: the provider's API
 #           models:
 #             - {id: claude-opus-5-5, label: Claude Opus 5.5}
@@ -56,12 +55,12 @@ streamRecheckInterval: 60s
 #           models:
 #             - {id: qwen3}
 #       allowedGroups: [k9w:editor, k9w:super-admin]
-# Keep a values file with keys out of git, or use --set ai.apiKeys.claude=$KEY.
+# Keep a values file with keys out of git, or pass the key with --set ai.apiKeys.claude=$KEY.
 ai:
   enabled: false
   config: {}
-  apiKeys: {}
-  # Instead of apiKeys: an existing Secret mounted at /etc/k9w/ai/keys/ (use apiKeyFile).
+  apiKeys: {}   # {<provider id>: <key>}, the same as apiKey in the provider
+  # Instead of keys in the values: an existing Secret mounted at /etc/k9w/ai/keys/ (use apiKeyFile).
   existingSecret: ""
   env: []
   # Where a provider may be. Private ranges are allowed; `private` in denyCidrs refuses them.

@@ -7,6 +7,12 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Changed
+
+- Chart: an AI provider's key can be written in the provider itself
+  (`ai.config.providers[].apiKey`); the chart moves it into the `<fullname>-ai-apikeys` Secret
+  and leaves only `apiKeyFile` in the ConfigMap. `ai.apiKeys` still works (e.g. for `--set`).
+
 ## [0.1.2] - 2026-12-07
 
 ### Added

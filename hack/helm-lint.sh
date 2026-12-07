@@ -63,6 +63,7 @@ good ingress-host-path --set ingress.enabled=true --set ingress.host=admin.examp
 good ingress-host-and-url --set externalURL=https://admin.example.com/k9w/ --set ingress.host=admin.example.com --set ingress.path=k9w
 good httproute-hostname --set httpRoute.enabled=true --set httpRoute.hostname=admin.example.com --set httpRoute.path=/m/k9w   --set 'httpRoute.parentRefs[0].name=public'
 good ai-apikeys "${url[@]}" --set ai.enabled=true --set ai.apiKeys.claude=sk-test   --set 'ai.config.providers[0].id=claude' --set 'ai.config.providers[0].type=anthropic' --set 'ai.config.providers[0].models[0].id=m'
+good ai-provider-apikey "${url[@]}" --set ai.enabled=true --set 'ai.config.providers[0].id=claude' --set 'ai.config.providers[0].type=anthropic' --set 'ai.config.providers[0].apiKey=sk-inline' --set 'ai.config.providers[0].models[0].id=m'
 good ingress-root "${url[@]}" --set ingress.enabled=true --set ingress.className=nginx --set ingress.tls.secretName=k9w-tls
 good ingress-subpath --set externalURL=https://admin.example.com/a/k9w/ --set ingress.enabled=true --set ingress.tls.secretName=k9w-tls
 good httproute --set externalURL=https://admin.example.com/m/k9w --set httpRoute.enabled=true \
@@ -407,6 +408,11 @@ if grep -v '^ *#' "$out"/ingress-*.yaml "$out/httproute.yaml" | grep -qiE 'rewri
   fail=1
 fi
 grep -q 'resourceNames:' "$out/defaults.yaml" || { echo "FAIL  impersonate ClusterRole has no resourceNames"; fail=1; }
+# A provider's apiKey goes to the Secret only, the ConfigMap gets the file path.
+awk '/^kind: ConfigMap/,/^---/' "$out/ai-provider-apikey.yaml" | grep -q 'sk-inline' && { echo "FAIL  providers[].apiKey left in the ConfigMap"; fail=1; }
+awk '/^kind: ConfigMap/,/^---/' "$out/ai-provider-apikey.yaml" | grep -q 'apiKeyFile: /etc/k9w/ai/keys/claude' || { echo "FAIL  providers[].apiKey: no apiKeyFile"; fail=1; }
+grep -q "claude: \"$(printf sk-inline | base64)\"" "$out/ai-provider-apikey.yaml" || { echo "FAIL  providers[].apiKey not in the Secret"; fail=1; }
+grep -q 'checksum/ai-apikeys' "$out/ai-provider-apikey.yaml" || { echo "FAIL  providers[].apiKey: no checksum annotation"; fail=1; }
 grep -q 'name: k9w-k9w-node-health' "$out/defaults.yaml" || { echo "FAIL  node-health ClusterRole missing by default"; fail=1; }
 helm template k9w "$chart" -n k9w "${url[@]}" --set rbac.nodeHealth=false | grep -q 'node-health' && { echo "FAIL  rbac.nodeHealth=false still renders node-health"; fail=1; }
 if grep -q 'name: .*-editor' "$out/viewer-only.yaml"; then
@@ -547,6 +553,9 @@ bad ai-apikeys-and-secret "exclude each other" "${url[@]}" --set ai.enabled=true
 bad ai-apikeys-no-config "ai.apiKeys needs ai.config" "${url[@]}" --set ai.enabled=true --set ai.apiKeys.claude=sk
 bad ai-apikeys-no-provider "no provider with id" "${url[@]}" --set ai.enabled=true --set ai.apiKeys.claude=sk --set 'ai.config.providers[0].id=other' --set 'ai.config.providers[0].type=openai'
 bad ai-apikeys-bad-id "Claude" "${url[@]}" --set ai.enabled=true --set ai.apiKeys.Claude=sk
+bad ai-apikey-twice "set twice" "${url[@]}" --set ai.enabled=true --set ai.apiKeys.claude=sk --set 'ai.config.providers[0].id=claude' --set 'ai.config.providers[0].apiKey=sk2'
+bad ai-apikey-and-file "excludes apiKeyFile" "${url[@]}" --set ai.enabled=true --set 'ai.config.providers[0].id=claude' --set 'ai.config.providers[0].apiKey=sk' --set 'ai.config.providers[0].apiKeyFile=/x'
+bad ai-apikey-and-secret "exclude each other" "${url[@]}" --set ai.enabled=true --set ai.existingSecret=x --set 'ai.config.providers[0].id=claude' --set 'ai.config.providers[0].apiKey=sk'
 bad route-no-parent "parentRefs" "${url[@]}" --set httpRoute.enabled=true
 bad ai-config-no-providers "ai.config needs providers" "${url[@]}" --set ai.enabled=true --set 'ai.config.allowedGroups={k9w:super-admin}'
 bad ai-unknown-key "additional properties" "${url[@]}" --set ai.apiKey=x

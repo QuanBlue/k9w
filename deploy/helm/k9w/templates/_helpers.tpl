@@ -314,3 +314,30 @@ no bit operators, so the XOR goes bit by bit.
 {{- fail (printf $bad $short "bad checksum, a typo?") -}}
 {{- end -}}
 {{- end -}}
+
+{{/*
+The AI API keys written in the values, by provider id, as JSON: ai.config.providers[].apiKey
+(the simple way) and ai.apiKeys. They go into the <fullname>-ai-apikeys Secret, never into the
+ConfigMap. Empty when the assistant is off.
+*/}}
+{{- define "k9w.aiValueKeys" -}}
+{{- $keys := dict }}
+{{- if .Values.ai.enabled }}
+{{- range $id, $key := (.Values.ai.apiKeys | default dict) }}
+{{- $_ := set $keys (toString $id) $key }}
+{{- end }}
+{{- if and .Values.ai.config (kindIs "slice" .Values.ai.config.providers) }}
+{{- range .Values.ai.config.providers }}
+{{- if and (kindIs "map" .) (hasKey . "apiKey") }}
+{{- $id := toString .id }}
+{{- if not $id }}{{ fail "ai.config.providers[].apiKey: the provider has no id" }}{{ end }}
+{{- if not (toString .apiKey | trim) }}{{ fail (printf "ai.config.providers %s: apiKey is empty" $id) }}{{ end }}
+{{- if or .apiKeyFile .apiKeyEnv }}{{ fail (printf "ai.config.providers %s: apiKey excludes apiKeyFile and apiKeyEnv; use one" $id) }}{{ end }}
+{{- if hasKey $keys $id }}{{ fail (printf "ai.config.providers %s: the key is set twice (apiKey and ai.apiKeys.%s); use one" $id $id) }}{{ end }}
+{{- $_ := set $keys $id (toString .apiKey) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- toJson $keys }}
+{{- end }}

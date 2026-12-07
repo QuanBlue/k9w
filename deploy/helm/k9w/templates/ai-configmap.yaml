@@ -23,8 +23,8 @@
 {{- fail "ai.config needs providers: at least one provider with its models (see docs/deploy.md, AI assistant)" }}
 {{- end }}
 # The assistant configuration read by --ai-config. It holds no API key: keys are files
-# under /etc/k9w/ai/keys/ (ai.existingSecret) or environment variables (ai.env), or
-# are set in the admin console.
+# under /etc/k9w/ai/keys/ (providers[].apiKey, ai.apiKeys or ai.existingSecret),
+# environment variables (ai.env), or are set in the admin console.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -35,10 +35,11 @@ metadata:
 data:
   config.yaml: |
     {{- $cfg := deepCopy .Values.ai.config }}
-    {{- /* A provider without apiKeyFile/apiKeyEnv takes the key of its id from ai.apiKeys. */}}
-    {{- $keys := .Values.ai.apiKeys | default dict }}
+    {{- /* A key written in the values goes to the Secret: the provider reads it from its file. */}}
+    {{- $keys := include "k9w.aiValueKeys" . | fromJson }}
     {{- $provs := list }}
     {{- range $cfg.providers }}
+    {{- if kindIs "map" . }}{{ $_ := unset . "apiKey" }}{{ end }}
     {{- if and (kindIs "map" .) (hasKey $keys (toString .id)) (not .apiKeyFile) (not .apiKeyEnv) }}
     {{- $_ := set . "apiKeyFile" (printf "/etc/k9w/ai/keys/%s" .id) }}
     {{- end }}

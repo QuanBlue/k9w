@@ -12,10 +12,11 @@ export const SECTIONS = [
   { id: "security", title: "Security" },
   { id: "server", title: "Server" },
   { id: "ai", title: "AI" },
-  { id: "alerts", title: "Alerts" },
   { id: "backup", title: "Backup" },
   { id: "stats", title: "Statistics" },
   { id: "audit", title: "Audit log" },
+  // Last, so that the sections before it keep the keys they had before alerts existed.
+  { id: "alerts", title: "Alerts" },
 ] as const;
 
 export type AdminSection = (typeof SECTIONS)[number]["id"];

@@ -38,13 +38,14 @@ describe("admin routes", () => {
     expect(stepSection("users", 1)).toBe("clusters");
     expect(stepSection("clusters", 1)).toBe("security");
     expect(stepSection("server", 1)).toBe("ai");
-    expect(stepSection("ai", 1)).toBe("alerts");
-    expect(stepSection("alerts", 1)).toBe("backup");
+    expect(stepSection("ai", 1)).toBe("backup");
     expect(parseSection("Clusters")).toBe("clusters");
     expect(parseSection("statistics")).toBe("stats");
     expect(stepSection("backup", 1)).toBe("stats");
     expect(stepSection("stats", 1)).toBe("audit");
-    expect(stepSection("audit", 1)).toBe("audit");
+    // Alerts is last, so that the older sections keep their keys.
+    expect(stepSection("audit", 1)).toBe("alerts");
+    expect(stepSection("alerts", 1)).toBe("alerts");
     expect(parseSection("backups")).toBe("backup");
   });
   it("has a crumb for the section", () => {

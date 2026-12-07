@@ -782,6 +782,8 @@ export interface AuditQuery {
   action?: string;
   outcome?: string;
   /** Case-insensitive substring over user, action, resource, namespace, name and source IP. */
+  /** Exact source address. */
+  ip?: string;
   q?: string;
 }
 

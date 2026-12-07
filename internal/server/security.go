@@ -1,0 +1,181 @@
+package server
+
+// Security events for the statistics (internal/stats, security.go). What k9w
+// refuses with an audit line is counted from that line; here is what has none,
+// read off the answer: a foreign origin, a bad CSRF token, a 403 of a role or
+// of the cluster, and a body that is not JSON. Only the kind, the user name and
+// the client address leave this file.
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"mime"
+	"net/http"
+	"strings"
+
+	"github.com/QuanBlue/k9w/internal/auth"
+	"github.com/QuanBlue/k9w/internal/stats"
+)
+
+// forbiddenCodes are the refusals of a role, of k9w's or of the cluster.
+// namespace_protected and feature_disabled have audit lines and are counted
+// from those.
+var forbiddenCodes = map[string]bool{
+	"forbidden": true, "cluster_forbidden": true, "admin_required": true, "cluster_admin_required": true,
+	"bind_forbidden": true, "access_names_administrator": true,
+}
+
+// ceilingCode refuses an access row above what a cluster's credential backs.
+const ceilingCode = "access_above_ceiling"
+
+// maxErrorBody is how much of an error answer is looked at for its code.
+const maxErrorBody = 512
+
+// noteSecurity reports a security event; it never blocks.
+func (s *Server) noteSecurity(kind, user, ip string) {
+	if s.security != nil {
+		s.security(kind, user, ip)
+	}
+}
+
+// securityUser is the user of r, "" when it has no session.
+func (s *Server) securityUser(r *http.Request) string {
+	id, err := s.auth.Identify(r)
+	if err != nil {
+		return ""
+	}
+	return id.Username
+}
+
+// watchRefusals reads the security events off the answers of the API. It sits
+// inside the session middleware, so that the user is known.
+func (s *Server) watchRefusals(next http.Handler) http.Handler {
+	if s.security == nil {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if p := r.URL.Path; p != "/api" && !strings.HasPrefix(p, "/api/") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		rw := &refusalWriter{ResponseWriter: w}
+		var body *tapBody
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Body != nil {
+			if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); !strings.HasPrefix(mt, "multipart/") {
+				body = &tapBody{ReadCloser: r.Body}
+				r.Body = body
+			}
+		}
+		next.ServeHTTP(rw, r)
+		switch rw.status {
+		case http.StatusBadRequest:
+			if rw.code() == ceilingCode {
+				s.noteSecurity(stats.SecForbidden, s.securityUser(r), s.clientIP(r))
+			} else if body != nil && body.malformed() {
+				s.noteSecurity(stats.SecBadBody, s.securityUser(r), s.clientIP(r))
+			}
+		case http.StatusForbidden:
+			s.noteForbidden(r, rw.code())
+		}
+	})
+}
+
+func (s *Server) noteForbidden(r *http.Request, code string) {
+	var kind string
+	switch {
+	case code == "invalid_origin":
+		kind = stats.SecOrigin
+	case code == "csrf_failed":
+		// A cookie that no longer signs in is a bad session, counted by the
+		// auth middleware, not a second event.
+		if _, err := s.auth.Identify(r); err != nil && r.Header.Get("Cookie") != "" {
+			return
+		}
+		kind = stats.SecCSRF
+	case forbiddenCodes[code]:
+		// What the page reads on its own is not the user trying something.
+		if r.Method == http.MethodGet && r.Header.Get(auth.BackgroundHeader) != "" {
+			return
+		}
+		kind = stats.SecForbidden
+	default:
+		return
+	}
+	s.noteSecurity(kind, s.securityUser(r), s.clientIP(r))
+}
+
+// refusalWriter keeps the status and the start of an error answer.
+type refusalWriter struct {
+	http.ResponseWriter
+	status int
+	head   []byte
+}
+
+func (w *refusalWriter) WriteHeader(code int) {
+	if w.status == 0 && code >= http.StatusOK {
+		w.status = code
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *refusalWriter) Write(b []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	if w.status == http.StatusForbidden || w.status == http.StatusBadRequest {
+		w.head = append(w.head, b[:min(len(b), maxErrorBody-len(w.head))]...)
+	}
+	return w.ResponseWriter.Write(b)
+}
+
+// code is the error code of the answer ({"error":{"code":...}}).
+func (w *refusalWriter) code() string {
+	// Not a JSON decode: a long message leaves what is kept cut off.
+	_, rest, ok := bytes.Cut(w.head, []byte(`"code":"`))
+	if !ok {
+		return ""
+	}
+	code, _, ok := bytes.Cut(rest, []byte{'"'})
+	if !ok {
+		return ""
+	}
+	return string(code)
+}
+
+// Unwrap lets http.ResponseController reach the underlying writer.
+func (w *refusalWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w *refusalWriter) Flush() {
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+// tapBody keeps what the handler read of the body, for the one question whether
+// it was JSON. It is dropped with the request.
+type tapBody struct {
+	io.ReadCloser
+	seen bytes.Buffer
+	over bool
+}
+
+func (b *tapBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if b.seen.Len()+n > maxBodyBytes {
+		b.over = true
+	} else {
+		b.seen.Write(p[:n])
+	}
+	return n, err
+}
+
+// malformed reports a body that is not empty and not JSON.
+func (b *tapBody) malformed() bool {
+	// The rest, which a decoder that gave up did not read.
+	if _, err := io.Copy(io.Discard, io.LimitReader(b, maxBodyBytes+1)); err != nil || b.over {
+		return false
+	}
+	data := bytes.TrimSpace(b.seen.Bytes())
+	return len(data) > 0 && !json.Valid(data)
+}

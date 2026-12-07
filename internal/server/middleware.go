@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/QuanBlue/k9w/internal/auth"
+	"github.com/QuanBlue/k9w/internal/stats"
 )
 
 func (s *Server) securityHeaders(next http.Handler) http.Handler {
@@ -201,6 +202,7 @@ func (s *Server) checkSameOrigin(next http.Handler) http.Handler {
 			}
 			if foreign("Origin", origin) || foreign("Sec-Fetch-Site", "same-origin", "none") {
 				w.Header().Set("Cache-Control", "no-store")
+				s.noteSecurity(stats.SecOrigin, "", s.clientIP(r))
 				writeError(w, http.StatusForbidden, "invalid_origin", "cross-origin request refused")
 				return
 			}

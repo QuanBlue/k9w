@@ -62,6 +62,23 @@ export interface UseStats {
   avgPerDay: number;
 }
 
+export interface SecurityRow {
+  name: string;
+  count: number;
+  /** Crossed a threshold in the range. */
+  flagged: boolean;
+}
+
+/** Likely attacks and sabotage; empty for a cluster admin. */
+export interface SecurityStats {
+  total: number;
+  flagged: boolean;
+  points: { t: number; kinds: Record<string, number> }[];
+  kinds: TopCount[];
+  ips: SecurityRow[];
+  users: SecurityRow[];
+}
+
 export interface StatsView {
   /** Set for a k9w cluster admin: the numbers are counted from the audit events of these clusters only. */
   clusters?: string[];
@@ -83,6 +100,7 @@ export interface StatsView {
   unpricedTokens: number;
   ai: boolean;
   use: UseStats;
+  security: SecurityStats;
 }
 
 const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
@@ -120,6 +138,20 @@ const topCount = (o: Record<string, unknown>): TopCount => ({ name: str(o.name),
 
 const useRow = (o: Record<string, unknown>): UseRow => ({ name: str(o.name), seconds: num(o.seconds), sessions: num(o.sessions), days: num(o.days), perSession: num(o.perSession), perDay: num(o.perDay) });
 
+const securityRow = (o: Record<string, unknown>): SecurityRow => ({ name: str(o.name), count: num(o.count), flagged: o.flagged === true });
+
+function securityStats(v: unknown): SecurityStats {
+  const o = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
+  return {
+    total: num(o.total),
+    flagged: o.flagged === true,
+    points: arr(o.points, (p) => ({ t: num(p.t), kinds: rec(p.kinds) })),
+    kinds: arr(o.kinds, topCount),
+    ips: arr(o.ips, securityRow),
+    users: arr(o.users, securityRow),
+  };
+}
+
 /** Turns the JSON of the server into a StatsView; anything missing becomes empty. */
 export function normalizeStats(raw: unknown, range: Range): StatsView {
   const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
@@ -144,6 +176,7 @@ export function normalizeStats(raw: unknown, range: Range): StatsView {
     unpricedTokens: num(o.unpricedTokens),
     ai: o.ai === true,
     use: { users: arr(use.users, useRow), activeUsers: num(use.activeUsers), seconds: num(use.seconds), avgPerUser: num(use.avgPerUser), avgPerDay: num(use.avgPerDay) },
+    security: securityStats(o.security),
   };
 }
 
@@ -164,8 +197,8 @@ export async function getStats(range: Range, o: { background?: boolean } = {}): 
   return normalizeStats(await request<unknown>(statsPath(range), o), range);
 }
 
-/** True when there is nothing to draw: no AI turn, no login, no action in the range. */
+/** True when there is nothing to draw: no AI turn, no login, no action and no security event in the range. */
 export function isEmpty(v: StatsView): boolean {
   const t = v.totals;
-  return t.turns === 0 && t.loginsOk === 0 && t.loginsFailed === 0 && t.actions === 0 && t.refused === 0 && t.toolCalls === 0;
+  return t.turns === 0 && t.loginsOk === 0 && t.loginsFailed === 0 && t.actions === 0 && t.refused === 0 && t.toolCalls === 0 && v.security.total === 0;
 }

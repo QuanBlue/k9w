@@ -16,12 +16,31 @@ export const AUDIT_COLS: Col[] = [
 
 export const AUDIT_PAGE = 200;
 
+/** A filter another section asks the audit log to open with. */
+export interface AuditPreset {
+  user?: string;
+  ip?: string;
+}
+
+let preset: AuditPreset | null = null;
+
+export function presetAuditFilter(p: AuditPreset): void {
+  preset = p;
+}
+
+/** The filter handed over, once. */
+export function takeAuditPreset(): AuditPreset {
+  const p = preset ?? {};
+  preset = null;
+  return p;
+}
+
 /** Query string of a request: only the filters that are set. */
 export function auditQueryString(q: AuditQuery): string {
   const p = new URLSearchParams();
   p.set("limit", String(q.limit ?? AUDIT_PAGE));
   if (q.before) p.set("before", q.before);
-  for (const k of ["user", "action", "outcome", "q"] as const) {
+  for (const k of ["user", "action", "outcome", "ip", "q"] as const) {
     const v = q[k];
     if (v) p.set(k, v);
   }

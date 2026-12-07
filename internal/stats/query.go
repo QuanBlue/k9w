@@ -89,6 +89,8 @@ type Result struct {
 	Top    Top     `json:"top"`
 	// Use is the time of use by user (use.go); empty for a cluster admin.
 	Use UseStats `json:"use"`
+	// Security are the security events (security.go); empty for a cluster admin.
+	Security SecurityStats `json:"security"`
 	// Persisted: the totals survive a restart. Store says where they are
 	// ("secret", "file" or "memory"); Stale that they could not be read just now.
 	Persisted bool   `json:"persisted"`
@@ -174,6 +176,7 @@ func (c *Collector) Snapshot(ctx context.Context, rng string, prices PriceFunc, 
 	}
 	res.Top, res.Priced, res.UnpricedTokens = top(total, prices)
 	res.Use = useStats(acc)
+	res.Security = securityStats(acc, total)
 	return res, nil
 }
 

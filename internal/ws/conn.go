@@ -119,6 +119,10 @@ type Handler struct {
 	// namespace (pod is the pod of the last two). It returns a message when id must not reach ns (and audits
 	// the refusal); the op then answers 403 namespace_protected. Nil allows all.
 	Protect func(id kube.Identity, ip, op, ns, pod string) string
+	// Refused, when set, is told of a refusal that has no audit line to count
+	// it from: an upgrade refused for its origin or its session (upgrade
+	// true), or a shell the cluster refused (false). It must not block.
+	Refused func(r *http.Request, upgrade bool, user string)
 
 	mu      sync.Mutex
 	live    map[uint64]liveConn
@@ -281,14 +285,24 @@ type codedError interface {
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	refused := func() {
+		if h.Refused != nil {
+			h.Refused(r, true, "")
+		}
+	}
 	if !CheckOrigin(r.Header.Get("Origin"), h.Origin) {
+		refused()
 		writeErr(w, http.StatusForbidden, "forbidden_origin", "origin not allowed")
 		return
 	}
 	id, err := h.Identify(r)
 	if err != nil {
 		var ce codedError
-		if errors.As(err, &ce) && ce.HTTPStatus() >= 400 {
+		coded := errors.As(err, &ce) && ce.HTTPStatus() >= 400
+		if !coded || ce.HTTPStatus() == http.StatusUnauthorized || ce.HTTPStatus() == http.StatusForbidden {
+			refused()
+		}
+		if coded {
 			writeErr(w, ce.HTTPStatus(), ce.ErrorCode(), "authentication required")
 			return
 		}

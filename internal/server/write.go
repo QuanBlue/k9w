@@ -658,6 +658,10 @@ func (s *Server) scaleObject(w http.ResponseWriter, r *http.Request, c *kube.Cli
 		return badRequest("not_scalable", t.gvr.Resource+" have no scale subresource")
 	}
 	replicas := int32(*body.Replicas)
+	if replicas == 0 {
+		// The statistics count a scale to zero as destructive.
+		auditNote(r, "replicas=0")
+	}
 	if err := claimProposal(r, ai.Executed{Kind: ai.ActionScale, GVR: t.gvr.String(), Namespace: t.ns, Name: t.name, Replicas: &replicas}); err != nil {
 		return err
 	}

@@ -239,27 +239,49 @@ export function ShareBar(props: { label: string; parts: { key: string; label: st
   );
 }
 
-/** A horizontal bar list: name, bar, value. */
-export function BarList(props: { label: string; rows: { name: string; value: number; text: string; sub?: string }[]; color: string; empty?: string }): JSX.Element {
+/** A horizontal bar list: name, bar, value. A flagged row is red; with onPick a row (but "other") opens something. */
+export function BarList(props: {
+  label: string;
+  rows: { name: string; value: number; text: string; sub?: string; flagged?: boolean }[];
+  color: string;
+  empty?: string;
+  onPick?: (name: string) => void;
+}): JSX.Element {
   const max = () => Math.max(1, ...props.rows.map((r) => r.value));
   return (
     <Show when={props.rows.length > 0} fallback={<Empty text={props.empty} />}>
       <ul class="sc-list" aria-label={props.label}>
         <For each={props.rows}>
-          {(r) => (
-            <li title={`${r.name}: ${r.text}${r.sub ? ` (${r.sub})` : ""}`}>
-              <span class="sc-list-name">{r.name}</span>
-              <span class="sc-list-bar" aria-hidden="true">
-                <i style={{ width: `${Math.max((r.value / max()) * 100, r.value > 0 ? 1.5 : 0)}%`, background: props.color }} />
-              </span>
-              <span class="sc-list-val">
-                {r.text}
-                <Show when={r.sub}>
-                  <span class="sc-list-sub"> {r.sub}</span>
-                </Show>
-              </span>
-            </li>
-          )}
+          {(r) => {
+            const pick = () => (props.onPick && r.name !== "other" ? () => props.onPick!(r.name) : undefined);
+            return (
+              <li
+                title={`${r.name}: ${r.text}${r.sub ? ` (${r.sub})` : ""}`}
+                classList={{ "sc-flag": !!r.flagged, "sc-pick": !!pick() }}
+                tabindex={pick() ? 0 : undefined}
+                role={pick() ? "button" : undefined}
+                onClick={() => pick()?.()}
+                onKeyDown={(e) => {
+                  const go = pick();
+                  if (!go || (e.key !== "Enter" && e.key !== " ")) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  go();
+                }}
+              >
+                <span class="sc-list-name">{r.name}</span>
+                <span class="sc-list-bar" aria-hidden="true">
+                  <i style={{ width: `${Math.max((r.value / max()) * 100, r.value > 0 ? 1.5 : 0)}%`, background: r.flagged ? "var(--error)" : props.color }} />
+                </span>
+                <span class="sc-list-val">
+                  {r.text}
+                  <Show when={r.sub}>
+                    <span class="sc-list-sub"> {r.sub}</span>
+                  </Show>
+                </span>
+              </li>
+            );
+          }}
         </For>
       </ul>
     </Show>

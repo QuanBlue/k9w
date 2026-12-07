@@ -11,6 +11,14 @@ change flags, chart values or the API.
 
 ### Added
 
+- Statistics: **Security events**, likely attacks and deliberate sabotage: failed sign-ins and
+  2FA, lockouts, requests refused by protection, roles or the cluster, forged or dead sessions,
+  CSRF and origin failures, refused WebSockets, malformed bodies, bursts of deletes and refused
+  assistant requests, by kind, client address and user. An address or user past a threshold is
+  red and gets one `suspected_attack` line in the audit log; nothing is blocked or sent
+  elsewhere. A click on a row opens the audit log filtered by it (`GET /api/admin/audit` takes
+  `ip`). `GET /api/admin/stats` returns it as `security`.
+
 - Chart: `rbac.editorSecrets` (`none`, `namespaces`, `all`; default `none`). Lets the group
   `k9w:editor` read Secrets (get, list, watch, never a write) through the ClusterRole
   `<cluster>-secrets-read`: in `rbac.namespaces` (`namespaces`; fails with

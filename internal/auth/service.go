@@ -115,6 +115,10 @@ type Options struct {
 	// timeout: not a background request, not the WebSocket upgrade). It must
 	// return quickly.
 	Activity func(username string)
+	// BadSession, when set, is called when a request carries a session cookie
+	// that no longer signs in: forged, ended or expired. user is "" when the
+	// cookie cannot be opened. It must not block.
+	BadSession func(user string, ip netip.Addr)
 }
 
 // Service implements local-account authentication. It is safe for
@@ -178,6 +182,9 @@ type Service struct {
 	ended func(context.Context, string)
 	// active is Options.Activity, or nil.
 	active func(string)
+	// badSession is Options.BadSession, or nil; bad dedups what it is told.
+	badSession func(string, netip.Addr)
+	bad        badSessions
 }
 
 // GroupsMu is the lock under which a change to the group allowlist, or to the
@@ -352,7 +359,7 @@ func New(o Options) (*Service, error) {
 		refresh: min(refreshAfter, o.IdleTimeout/2),
 		table:   table, sessions: newSessionRegistry(maxSessions), revoked: o.Revocations, cache: &userCache{ttl: o.UserCacheTTL, m: map[string]cacheEntry{}},
 		issuer: o.Issuer, rp: newRelyingParty(origin), challenges: newChallengeStore(maxChallenges),
-		ended: o.AccountEnded, active: o.Activity,
+		ended: o.AccountEnded, active: o.Activity, badSession: o.BadSession,
 	}
 	if o.Shared == nil {
 		svc.guard = newLoginGuard(o.Logins, rl, o.Keys.CSRF, 0, o.Now, o.Logger)
@@ -748,6 +755,7 @@ func (s *Service) Middleware(next http.Handler) http.Handler {
 			// clear the new cookie the browser may already have.
 			if p, perr := s.readCookie(r); perr != nil || !s.rotated(p.SID) {
 				s.clearCookie(w)
+				s.noteBadSession(r, p.User)
 			}
 		}
 		next.ServeHTTP(w, r)

@@ -5,7 +5,7 @@
 
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack, type JSX } from "solid-js";
 import { auditActions, errorText, listAudit, type AuditEvent, type AuditQuery } from "../api";
-import { AUDIT_COLS, AUDIT_PAGE, auditRows, auditSourceNote, cycle, eventKey, mergeHead, outcomeClass, shortTime } from "../adminAudit";
+import { AUDIT_COLS, AUDIT_PAGE, auditRows, auditSourceNote, cycle, eventKey, mergeHead, outcomeClass, shortTime, takeAuditPreset } from "../adminAudit";
 import { Modal } from "../components/Dialogs";
 import { Select } from "../components/Select";
 import type { Binding } from "../keys";
@@ -25,12 +25,15 @@ export function AuditView(): JSX.Element {
   const [more, setMore] = createSignal(false);
   const [err, setErr] = createSignal<string | null>(null);
   const [q, setQ] = createSignal("");
-  const [user, setUser] = createSignal("");
+  const preset = takeAuditPreset();
+  const [user, setUser] = createSignal(preset.user ?? "");
+  /** Set from Statistics only: the events of one source address. */
+  const [ip, setIp] = createSignal(preset.ip ?? "");
   const [action, setAction] = createSignal("");
   const [outcome, setOutcome] = createSignal("");
   const [actions, setActions] = createSignal<string[]>([]);
   const [outcomes, setOutcomes] = createSignal<string[]>(DEFAULT_OUTCOMES);
-  const [users, setUsers] = createSignal<string[]>([]);
+  const [users, setUsers] = createSignal<string[]>(preset.user ? [preset.user] : []);
   const [detail, setDetail] = createSignal<AuditEvent | null>(null);
   /** In a cluster: what the list covers (the pod's memory since it started) and where the rest is. */
   const [sourceNote, setSourceNote] = createSignal<string | null>(null);
@@ -41,7 +44,7 @@ export function AuditView(): JSX.Element {
   let loadingMore = false;
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
 
-  const query = (): AuditQuery => ({ user: user(), action: action(), outcome: outcome(), q: q() });
+  const query = (): AuditQuery => ({ user: user(), action: action(), outcome: outcome(), ip: ip(), q: q() });
 
   function show(evs: AuditEvent[]) {
     const sel = m.selectedRow();
@@ -155,6 +158,7 @@ export function AuditView(): JSX.Element {
     setUser("");
     setAction("");
     setOutcome("");
+    setIp("");
     setQ("");
     refilter();
   }
@@ -206,6 +210,11 @@ export function AuditView(): JSX.Element {
       <Picker label="user" key="u" value={user} options={users} onPick={(v) => (setUser(v), refilter())} />
       <Picker label="action" key="c" value={action} options={actionOptions} onPick={(v) => (setAction(v), refilter())} />
       <Picker label="outcome" key="o" value={outcome} options={outcomes} onPick={(v) => (setOutcome(v), refilter())} />
+      <Show when={ip()}>
+        <button type="button" class="tool audit-ip" title="Remove the address filter (x clears all)" onClick={() => (setIp(""), refilter(), focusGrid())}>
+          ip: {ip()} ✕
+        </button>
+      </Show>
       <span class="audit-note">
         {events().length} loaded{more() ? ", older events available" : ""}
       </span>

@@ -517,6 +517,13 @@ not audited. It works in local mode and in a cluster.
     "tools": [{"name": "get_resource", "count": 9}], "actions": [{"name": "scale", "count": 2}],
     "refused": [{"name": "forbidden", "count": 1}], "proposals": [{"name": "done", "count": 1}]
   },
+  "use": {                               // time of use by user, in seconds (empty for a cluster admin)
+    "users": [{"name": "alice", "seconds": 5400, "sessions": 3, "days": 2, "perSession": 1800, "perDay": 2700}],  // by time, at most 10, "other" last
+    "activeUsers": 1,                    // named users with any use in the range ("other" left out)
+    "seconds": 5400,                     // their total
+    "avgPerUser": 5400,                  // seconds / activeUsers
+    "avgPerDay": 2700                    // seconds per user and UTC day of use
+  },
   "persisted": true,                     // false: in memory only, lost at a restart
   "store": "secret",                     // "secret" (cluster), "file" (local mode) or "memory"
   "stale": true,                         // only when the stored totals could not be read just now
@@ -540,6 +547,17 @@ to the users file; else in memory. The answer is the stored totals (read at most
 before) plus what the answering process has not written yet; another replica's counts arrive
 within about 30 seconds ([ADR 0015](decisions/0015-central-state.md)). `activeSessions` counts
 the sessions of every replica.
+
+`use` is the time of use. A user is active at each accepted request of theirs that counts as user
+activity, the one that slides the idle timeout: not a request with `X-K9w-Background`, not the
+WebSocket upgrade. Two activities at most 5 minutes apart are one stretch of use and the time
+between them counts; a longer silence counts nothing and the next activity starts a new session.
+It is per user, not per sign-in: two tabs or browsers at once count once. A lone request is a
+session of zero seconds, so a user with nothing else in the range is not listed. The replicas
+merge their stretches (the document keeps the last hour of them), so the same minutes seen by two
+replicas are counted once. `sessions` are the stretches that began in the range and `days` the
+UTC days with use. Stored per user in the hourly and daily buckets (`use` there), same 200 user
+bound as above.
 
 ### B.8b Backup
 

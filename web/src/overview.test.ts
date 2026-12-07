@@ -254,7 +254,9 @@ describe("the summary fills the frame", () => {
     expect(ns.header).toEqual(["NAMESPACE", "PODS", "FAILING", "WORKLOADS"]);
     expect(ns.rows[0]!.cells).toEqual(["shop", "4", "1", "2"]);
     expect(ns.note).toBe("no metrics: CPU and MEM hidden");
-    expect(ns.cols).toBe("minmax(12ch, 40ch) 6ch 9ch 11ch minmax(0, 1fr)");
+    expect(ns.cardCols).toBe("minmax(12ch, 40ch) 6ch 9ch 11ch minmax(0, 1fr)");
+    // The full view spreads the columns over the width.
+    expect(ns.cols).toBe("minmax(12ch, 3fr) minmax(6ch, 1fr) minmax(9ch, 1fr) minmax(11ch, 1fr)");
     // With metrics on some rows the columns stay, n/a where a namespace has none.
     expect(blocksOf(REPORT, NOW)[1]!.note).toBeUndefined();
   });

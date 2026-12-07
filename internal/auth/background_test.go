@@ -47,3 +47,24 @@ func TestBackgroundRequestsDoNotSlideIdleTimeout(t *testing.T) {
 		t.Fatal("expired cookie not cleared")
 	}
 }
+
+// Options.Activity hears the requests that slide the idle timeout, by account
+// name, and no others.
+func TestActivityCallback(t *testing.T) {
+	var got []string
+	h := newHarness(t, func(o *Options) { o.Activity = func(u string) { got = append(got, u) } })
+	secret := h.addUser("alice", []string{"k9w:viewer"}, true)
+	b := h.browser()
+	expect(t, b.do(http.MethodGet, "/api/me", ""), 401, "unauthenticated")
+	b.fullLogin("alice", secret)
+	got = nil
+	b.do(http.MethodGet, "/api/me", "", BackgroundHeader, "1")
+	b.do(http.MethodGet, "/ws", "")
+	if len(got) != 0 {
+		t.Fatalf("not activity: %v", got)
+	}
+	b.do(http.MethodGet, "/api/me", "")
+	if len(got) != 1 || got[0] != "alice" {
+		t.Fatalf("activity: %v", got)
+	}
+}

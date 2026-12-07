@@ -99,6 +99,8 @@ type Bucket struct {
 	LoginFail int            `json:"lfail,omitempty"`
 	Dur       []int          `json:"d,omitempty"`
 	SessMax   int            `json:"s,omitempty"`
+	// Use is the time of use by user (use.go).
+	Use map[string]Use `json:"use,omitempty"`
 }
 
 // Collector aggregates the events. All methods are safe for concurrent use and
@@ -123,6 +125,8 @@ type Collector struct {
 	users  map[string]struct{}
 	models map[string]struct{}
 	tools  map[string]struct{}
+	// use holds the stretches of use of this process not yet in a batch.
+	use map[string][]span
 	// pending is the batch being written. It never changes and stays until a
 	// write of it is confirmed.
 	pending *batch
@@ -412,6 +416,9 @@ func merge(dst, src *Bucket) {
 	// Every process samples the sessions of the whole deployment, so the
 	// peaks do not add up.
 	dst.SessMax = max(dst.SessMax, src.SessMax)
+	for _, k := range slices.Sorted(maps.Keys(src.Use)) {
+		dst.addUse(k, src.Use[k])
+	}
 }
 
 // bucketOf returns the bucket of m that starts at t, added when it is missing.

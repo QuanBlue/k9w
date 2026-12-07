@@ -34,7 +34,6 @@ import {
   byReason,
   bySlot,
   changeTimeline,
-  countsText,
   filterRows,
   getOverview,
   kpis,
@@ -255,14 +254,24 @@ export default function OverviewView(props: { route: Route; cluster?: Pick<Clust
     const top = slotTop(r, i);
     const ch = changeTimeline(r)[i] ?? 0;
     const changed = slotChanged(r, i);
+    // A count per line, then what it holds one per line with its count at the right: no list of
+    // names wrapped in the middle of one.
     const lines: SlotInfo["lines"] = [];
+    const items = (list: { name: string; count: number }[] | undefined, level?: SlotInfo["lines"][number]["level"]) => {
+      for (const x of list ?? []) lines.push({ text: x.name, count: `×${x.count}`, sub: true, level });
+    };
     if (w) {
       const n = w[i] ?? 0;
-      lines.push({ text: `${n} ${n === 1 ? "warning" : "warnings"}${top?.reasons.length ? `: ${countsText(top.reasons)}` : ""}`, level: n ? "warn" : "dim" });
-      if (top?.objects?.length) lines.push({ text: `on ${countsText(top.objects)}`, dim: true });
+      lines.push({ text: `${n} ${n === 1 ? "warning" : "warnings"}`, level: n ? "warn" : "dim", head: true });
+      items(top?.reasons, "warn");
+      if (top?.objects?.length) {
+        lines.push({ text: "on", dim: true, sub: true });
+        items(top.objects);
+      }
     }
-    lines.push({ text: `${ch} ${ch === 1 ? "change" : "changes"}${changed.length ? `: ${countsText(changed)}` : ""}`, level: ch ? "ok" : "dim" });
-    lines.push({ text: slot() === i ? "click: every row again" : "click: the rows of these 5 minutes", dim: true });
+    lines.push({ text: `${ch} ${ch === 1 ? "change" : "changes"}`, level: ch ? "ok" : "dim", head: true });
+    items(changed);
+    lines.push({ text: slot() === i ? "click: every row again" : "click: the rows of these 5 minutes", dim: true, hint: true });
     return { window: slotWindow(i, Date.parse(r.at)), lines };
   }
   function pickRow(key: string) {
@@ -708,8 +717,8 @@ function Rows(props: { data: BlockData; rows: OvRow[]; head?: OvRow; kv?: boolea
         <div class="ov-tr ov-th" aria-hidden="true">
           <For each={props.data.header.slice(0, props.data.cardCells ?? props.data.header.length)}>
             {(h, i) => (
-              <span class="ov-td" classList={{ num: props.data.num?.includes(i()) }}>
-                {h}
+              <span class="ov-td" classList={{ num: props.data.num?.includes(i()), "ov-barhead": barCols(props.rows).has(i()) }}>
+                <BarHead on={barCols(props.rows).has(i())} text={h} />
               </span>
             )}
           </For>
@@ -749,6 +758,22 @@ function Rows(props: { data: BlockData; rows: OvRow[]; head?: OvRow; kv?: boolea
   );
 }
 
+/** The columns of the rows that hold a bar. */
+function barCols(rows: readonly OvRow[]): Set<number> {
+  const out = new Set<number>();
+  for (const r of rows) for (const k of Object.keys(r.bars ?? {})) out.add(Number(k));
+  return out;
+}
+
+/** A header over a bar cell: the label in the value's width, so it stands over the numbers. */
+function BarHead(props: { on: boolean; text: string }): JSX.Element {
+  return (
+    <Show when={props.on} fallback={props.text}>
+      <span class="ov-barhead-t">{props.text}</span>
+    </Show>
+  );
+}
+
 function RowView(props: { row: OvRow; data: BlockData; cells?: number; card?: boolean; selected?: boolean; onClick?: (e: MouseEvent) => void; onDblClick?: (e: MouseEvent) => void }): JSX.Element {
   const row = () => props.row;
   const kv = () => props.data.id === "cluster" && !row().cols;
@@ -768,13 +793,12 @@ function RowView(props: { row: OvRow; data: BlockData; cells?: number; card?: bo
     >
       <For each={props.cells === undefined ? row().cells : row().cells.slice(0, props.cells)}>
         {(c, i) => (
-          <span class="ov-td" classList={{ num: !kv() && num()?.includes(i()), "ov-barcell": row().bars?.[i()] !== undefined }}>
+          <span class="ov-td" classList={{ num: !kv() && num()?.includes(i()), "ov-barcell": row().bars?.[i()] !== undefined, "ov-barhead": !!row().barCols?.includes(i()) }}>
             <Show when={!(row().viz && i() === 1)} fallback={<Viz row={row()} />}>
-              <Show when={row().bars?.[i()] !== undefined}>
-                <MiniBar share={row().bars![i()]!} level={row().barLevels?.[i()]} />
-              </Show>
-              <Show when={row().bars?.[i()] !== undefined} fallback={visible(c)}>
+              <Show when={row().bars?.[i()] !== undefined} fallback={<BarHead on={!!row().barCols?.includes(i())} text={visible(c)} />}>
+                {/* The value first, then its bar: the numbers line up at one x, read before the bar. */}
                 <span class="ov-bartext">{visible(c)}</span>
+                <MiniBar share={row().bars![i()]!} level={row().barLevels?.[i()]} />
               </Show>
             </Show>
           </span>
@@ -808,7 +832,13 @@ function Block(props: { n: number; title: string; data: BlockData; mark?: Pick<C
         </Show>
         <Show when={!kv() && props.data.header.some((h) => h)}>
           <div class="ov-tr ov-th" aria-hidden="true">
-            <For each={props.data.header}>{(h, i) => <span class="ov-td" classList={{ num: props.data.num?.includes(i()) }}>{h}</span>}</For>
+            <For each={props.data.header}>
+              {(h, i) => (
+                <span class="ov-td" classList={{ num: props.data.num?.includes(i()), "ov-barhead": barCols(props.rows).has(i()) }}>
+                  <BarHead on={barCols(props.rows).has(i())} text={h} />
+                </span>
+              )}
+            </For>
           </div>
         </Show>
         <For each={props.rows} fallback={<div class="ov-empty">{props.filter ? "No row matches the filter." : props.data.empty}</div>}>

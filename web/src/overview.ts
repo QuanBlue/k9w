@@ -206,6 +206,8 @@ export interface OvRow {
   num?: number[];
   /** Per column with a bar: its level (the bar turns orange and red with the usage). */
   barLevels?: Record<number, Level>;
+  /** A heading's columns over a bar cell: their label sits over the value, not over the bar. */
+  barCols?: number[];
 }
 
 export interface BlockData {
@@ -357,16 +359,19 @@ function namespaces(r: OverviewReport): BlockData {
   });
   const header = ["NAMESPACE", "PODS", "FAILING", "WORKLOADS", ...(cpuCol ? ["CPU"] : []), ...(memCol ? ["MEM"] : [])];
   const gone = [...(cpuCol ? [] : ["CPU"]), ...(memCol ? [] : ["MEM"])];
-  // The name column is capped and the room left stays after the last one; each CPU and MEM cell
-  // is a bar of 6ch, a space and the value in 6ch (see .ov-barcell).
-  const cols = `minmax(12ch, 40ch) 6ch 9ch 11ch${cpuCol ? " 13ch" : ""}${memCol ? " 13ch" : ""} minmax(0, 1fr)`;
+  // Each CPU and MEM cell is the value in 6ch, a space, then its bar (see .ov-barcell). The card
+  // keeps fixed widths, the name capped and the room left after the last column; the full view
+  // spreads the columns over the whole width, the bars growing with it.
+  const cardCols = `minmax(12ch, 40ch) 6ch 9ch 11ch${cpuCol ? " 13ch" : ""}${memCol ? " 13ch" : ""} minmax(0, 1fr)`;
+  const use = " minmax(13ch, 2fr)";
+  const cols = `minmax(12ch, 3fr) minmax(6ch, 1fr) minmax(9ch, 1fr) minmax(11ch, 1fr)${cpuCol ? use : ""}${memCol ? use : ""}`;
   return {
     id: "namespaces",
     header,
     num: header.map((_, i) => i).slice(1),
     rows,
     cols,
-    cardCols: cols,
+    cardCols,
     empty: "No namespace to show.",
     note: list.length && gone.length ? `no metrics: ${gone.join(" and ")} hidden` : undefined,
   };
@@ -488,7 +493,8 @@ export function nodeRows(list: OvNode[], total: number, now: number): OvRow[] {
   const cardCells = hasUse ? 4 : 3;
   const cardCols = `${spec.slice(0, cardCells).map((x) => x.w.replace("minmax(14ch, 40ch)", "minmax(10ch, 1fr)").replace("16ch", "14ch")).join(" ")}`;
   const num = spec.map((x, i) => (x.num ? i : -1)).filter((i) => i >= 0);
-  const out: OvRow[] = [{ key: "h-nodelist", level: "ok", heading: true, cells: spec.map((x) => x.h), cols, cardCols, cardCells, num }];
+  const barCols = spec.map((x, i) => (x.h === "CPU" || x.h === "MEM" ? i : -1)).filter((i) => i >= 0);
+  const out: OvRow[] = [{ key: "h-nodelist", level: "ok", heading: true, cells: spec.map((x) => x.h), cols, cardCols, cardCells, num, barCols }];
   for (const n of list) {
     const bars: Record<number, number> = {};
     const barLevels: Record<number, Level> = {};

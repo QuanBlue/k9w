@@ -93,6 +93,7 @@ function makeStats(overrides: Partial<StatsView> = {}): StatsView {
         { name: "custom_reason", count: 1 },
       ],
     },
+    use: { users: [{ name: "alice", seconds: 4320, sessions: 2, days: 1, perSession: 2160, perDay: 4320 }], activeUsers: 1, seconds: 4320, avgPerUser: 4320, avgPerDay: 4320 },
     ...overrides,
   };
 }
@@ -138,6 +139,10 @@ describe("StatsSection", () => {
     expect(h.getStats).toHaveBeenCalledWith("7d", { background: false });
     expect(textOf(t.root)).toContain("AI usage");
     expect(textOf(t.root)).toContain("estimate");
+    expect(textOf(t.root)).toContain("Avg use / user");
+    expect(textOf(t.root)).toContain("1h 12m");
+    expect(textOf(t.root)).toContain("per active day 1h 12m");
+    expect(textOf(t.root)).toContain("Time of use by user");
 
     // Clicking the active range is a no-op
     const rangeBtns = findAll(t.root, "button").filter((b) => b.props.class === "tool st-range");
@@ -160,6 +165,8 @@ describe("StatsSection", () => {
     expect(h.getStats).toHaveBeenLastCalledWith("24h", { background: false });
     expect(textOf(t.root)).toContain("500 tokens without a price left out");
     expect(textOf(t.root)).toContain("prod, staging");
+    // A cluster admin has no time of use: it is not counted from the audit log.
+    expect(textOf(t.root)).not.toContain("Avg use / user");
 
     // Switch to 30d via keyboard act, with priced=false, ai=false, empty, errorRate >= 0.1
     h.getStats.mockResolvedValueOnce(

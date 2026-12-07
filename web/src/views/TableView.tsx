@@ -144,6 +144,9 @@ export function TableFrame(props: {
   onActivate?: () => void;
   /** A bar between the banners and the table (the audit filters). */
   bar?: JSX.Element;
+  /** A line under the table, for what depends on the row under the cursor: it comes and goes
+   *  below the rows, so they never move. */
+  foot?: JSX.Element;
   cellClass?: (col: string, text: string, key: string) => string | undefined;
   /** Buttons on the selected or hovered row (the admin console). */
   rowActions?: (key: string) => JSX.Element;
@@ -218,6 +221,7 @@ export function TableFrame(props: {
           </>
         }
       />
+      {props.foot}
     </Frame>
   );
 }

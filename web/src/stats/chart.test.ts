@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fmtCost, fmtCount, fmtMs, fmtPct, fmtTick, fmtWhen, labelIndices, linePath, niceTicks, shares, stackColumns, type Box } from "./chart";
+import { fmtCost, fmtCount, fmtDuration, fmtMs, fmtPct, fmtTick, fmtWhen, labelIndices, linePath, niceTicks, shares, stackColumns, type Box } from "./chart";
 
 const box: Box = { w: 100, h: 60, l: 10, r: 0, t: 0, b: 10 }; // plot 90 x 50
 
@@ -38,6 +38,10 @@ describe("formats", () => {
   });
   it("durations", () => {
     expect([0, 850, 2400, 75_000].map(fmtMs)).toEqual(["-", "850ms", "2.4s", "1m15s"]);
+  });
+
+  it("formats a time of use", () => {
+    expect([0, -5, NaN, 45, 59.6, 60, 720, 3599, 3600, 4320, 86_340, 86_400, 183_600, 172_800].map(fmtDuration)).toEqual(["-", "-", "-", "45s", "1m", "1m", "12m", "1h", "1h", "1h 12m", "23h 59m", "1d", "2d 3h", "2d"]);
   });
   it("percentages", () => {
     expect([0, 0.0001, 0.0312, 0.5, 1].map(fmtPct)).toEqual(["0%", "<0.1%", "3.1%", "50%", "100%"]);

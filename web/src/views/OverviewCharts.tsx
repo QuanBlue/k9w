@@ -179,7 +179,10 @@ export function Columns(props: { label: string; values: number[]; color: string;
   const cols = () => stackColumns([props.values], props.values.length, niceTicks(Math.max(...props.values, 0), 2).max, BOX);
   return (
     <div class="ov-cols-chart">
-      <span class="ov-cols-label">{props.label}</span>
+      {/* In the chart's own colour: the two charts of the timeline tell apart at a glance. */}
+      <span class="ov-cols-label" style={{ color: props.color }}>
+        {props.label}
+      </span>
       <svg class="ov-cols-svg" viewBox={`0 0 ${BOX.w} ${BOX.h}`} preserveAspectRatio="none" role="img" aria-label={`${props.label} per 5 minutes over the last hour, the oldest first: ${props.values.join(", ")}; ${total()} in all`}>
         <line class="ov-cols-base" x1="0" x2={BOX.w} y1={BOX.h - BOX.b} y2={BOX.h - BOX.b} />
         <For each={cols()}>
@@ -210,10 +213,25 @@ export function Columns(props: { label: string; values: number[]; color: string;
   );
 }
 
+/** The colours of the timeline's two charts: Warning events orange, changes blue. */
+const WARN_COLOR = "var(--pending)";
+const CHANGE_COLOR = "var(--std)";
+
+/** The time axis under a chart of the timeline. */
+function Axis(): JSX.Element {
+  return (
+    <div class="ov-cols-axis" aria-hidden="true">
+      <span>60m ago</span>
+      <span>now</span>
+    </div>
+  );
+}
+
 /** What the tooltip of a timeline slot says, line by line (OverviewView fills it from the report). */
 export interface SlotInfo {
   window: string;
-  lines: { text: string; level?: Level; dim?: boolean }[];
+  /** head: a count ("5 warnings"); sub: one of what it holds, with its count at the right; hint: the last line, past a rule. */
+  lines: { text: string; level?: Level; dim?: boolean; count?: string; head?: boolean; sub?: boolean; hint?: boolean }[];
 }
 
 /**
@@ -261,7 +279,7 @@ export function Timeline(props: { warnings: number[] | null; changes: number[]; 
     <div
       ref={box}
       class="ov-timeline"
-      classList={{ "ov-timeline-grow": !!props.grow }}
+      classList={{ "ov-timeline-grow": !!props.grow, "ov-timeline-side": !props.grow }}
       tabindex="0"
       aria-label="The last hour per 5 minutes: ← → move between the slots, a click shows the rows of one"
       onMouseLeave={() => !kbd() && setHi(null)}
@@ -276,17 +294,45 @@ export function Timeline(props: { warnings: number[] | null; changes: number[]; 
       }}
       on:keydown={key}
     >
-      <Show when={props.warnings}>{(w) => <Columns label="Warnings" values={w()} color="var(--pending)" unit="events" hi={at()} pinned={props.pinned} onHover={setHi} onPick={props.onPick} />}</Show>
-      <Columns label="Changes" values={props.changes} color="var(--std)" unit="changes" hi={at()} pinned={props.pinned} onHover={setHi} onPick={props.onPick} />
-      <div class="ov-cols-axis" aria-hidden="true">
-        <span>60m ago</span>
-        <span>now</span>
-      </div>
+      {/* In the card the two charts stack; in the full view, where the width is to spare, they sit
+          side by side and taller, each with its own time axis. */}
+      <Show
+        when={!props.grow}
+        fallback={
+          <>
+            <Show when={props.warnings}>{(w) => <Columns label="Warnings" values={w()} color={WARN_COLOR} unit="events" hi={at()} pinned={props.pinned} onHover={setHi} onPick={props.onPick} />}</Show>
+            <Columns label="Changes" values={props.changes} color={CHANGE_COLOR} unit="changes" hi={at()} pinned={props.pinned} onHover={setHi} onPick={props.onPick} />
+            <Axis />
+          </>
+        }
+      >
+        <Show when={props.warnings}>
+          {(w) => (
+            <div class="ov-tl-pane">
+              <Columns label="Warnings" values={w()} color={WARN_COLOR} unit="events" hi={at()} pinned={props.pinned} onHover={setHi} onPick={props.onPick} />
+              <Axis />
+            </div>
+          )}
+        </Show>
+        <div class="ov-tl-pane">
+          <Columns label="Changes" values={props.changes} color={CHANGE_COLOR} unit="changes" hi={at()} pinned={props.pinned} onHover={setHi} onPick={props.onPick} />
+          <Axis />
+        </div>
+      </Show>
       <Show when={at() !== null}>
         <Portal>
           <div ref={tip} class="ov-tip" role="tooltip" data-slot={at()}>
             <div class="ov-tip-when">{props.info(at()!).window}</div>
-            <For each={props.info(at()!).lines}>{(l) => <div class={`ov-tip-line lv-${l.level ?? "ok"}`} classList={{ "ov-tip-dim": !!l.dim }}>{l.text}</div>}</For>
+            <For each={props.info(at()!).lines}>
+              {(l) => (
+                <div class={`ov-tip-line lv-${l.level ?? "ok"}`} classList={{ "ov-tip-dim": !!l.dim, "ov-tip-head": !!l.head, "ov-tip-sub": !!l.sub, "ov-tip-hint": !!l.hint }}>
+                  <span class="ov-tip-text">{l.text}</span>
+                  <Show when={l.count}>
+                    <span class="ov-tip-count">{l.count}</span>
+                  </Show>
+                </div>
+              )}
+            </For>
           </div>
         </Portal>
       </Show>

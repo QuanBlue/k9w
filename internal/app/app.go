@@ -1003,6 +1003,7 @@ func (a *App) newAuthService(ctx context.Context, cfg *config.Config, d Deps, sh
 		Now:            now,
 		PasswordParams: d.PasswordParams,
 		AccountEnded:   a.deleteConversations(log, now),
+		Activity:       func(user string) { a.stats.Active(user) },
 	})
 }
 

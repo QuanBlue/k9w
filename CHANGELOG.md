@@ -9,6 +9,12 @@ change flags, chart values or the API.
 
 ### Added
 
+- Statistics: the average time of use of each user. A tile "Avg use / user" (with the average
+  per active day) and a card "Time of use by user" (per active day, with the total and the
+  sessions). Use is counted per user from the requests that slide the idle timeout: stretches
+  of activity with at most 5 minutes between two requests, merged across replicas so that no
+  minute is counted twice. `GET /api/admin/stats` returns it as `use`.
+
 - Chart: `protect.releaseNamespace` (`auto`, `namespace`, `objects`; env
   `K9W_PROTECT_RELEASE_NAMESPACE`). When k9w is installed in a namespace shared with other
   software (`monitoring`), `auto` now picks `objects`: the namespace is listed and readable, and

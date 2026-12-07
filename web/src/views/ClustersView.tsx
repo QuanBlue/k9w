@@ -539,14 +539,18 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
                 </Show>
               )}
             </Show>
-            <Show when={errorDetail(list().find((x) => x.id === m.selectedKey()))} keyed>
-              {(d) => (
-                <div class="cl-lasterr" role="status">
-                  {d}
-                </div>
-              )}
-            </Show>
           </>
+        }
+        // The last error of the row under the cursor: under the table, so the rows stay put as the
+        // cursor moves on and off a cluster with an error.
+        foot={
+          <Show when={errorDetail(list().find((x) => x.id === m.selectedKey()))} keyed>
+            {(d) => (
+              <div class="cl-lasterr" role="status">
+                {d}
+              </div>
+            )}
+          </Show>
         }
         rowActions={(uid) => <RowActions label="Row actions" items={rowItems(uid)} />}
         onActivate={() => act({ action: "select" } as Binding)}

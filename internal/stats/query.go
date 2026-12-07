@@ -87,6 +87,8 @@ type Result struct {
 	Points []Point `json:"points"`
 	Totals Totals  `json:"totals"`
 	Top    Top     `json:"top"`
+	// Use is the time of use by user (use.go); empty for a cluster admin.
+	Use UseStats `json:"use"`
 	// Persisted: the totals survive a restart. Store says where they are
 	// ("secret", "file" or "memory"); Stale that they could not be read just now.
 	Persisted bool   `json:"persisted"`
@@ -155,6 +157,9 @@ func (c *Collector) Snapshot(ctx context.Context, rng string, prices PriceFunc, 
 		}
 		add(acc, maps.Values(c.hours))
 		add(acc, maps.Values(c.days))
+		// The stretches of use not written yet, counted against the recent ones
+		// of the central document: what both hold is not counted twice.
+		add(acc, slices.Values(c.unwrittenUse(written)))
 		c.mu.Unlock()
 	}
 	total := &Bucket{}
@@ -168,6 +173,7 @@ func (c *Collector) Snapshot(ctx context.Context, rng string, prices PriceFunc, 
 		res.Totals.ErrorRate = float64(res.Totals.Outcomes[OutFailed]) / float64(t)
 	}
 	res.Top, res.Priced, res.UnpricedTokens = top(total, prices)
+	res.Use = useStats(acc)
 	return res, nil
 }
 

@@ -66,6 +66,9 @@ type document struct {
 	Applied map[string]applied `json:"applied,omitempty"`
 	// Imported: the file an earlier version kept was added.
 	Imported bool `json:"imported,omitempty"`
+	// Recent are the latest stretches of use by user, so that what another
+	// replica reports late is not counted twice (use.go).
+	Recent map[string][]span `json:"recent,omitempty"`
 }
 
 type applied struct {
@@ -79,6 +82,7 @@ type batch struct {
 	since int64
 	hours map[int64]*Bucket
 	days  map[int64]*Bucket
+	use   map[string][]span
 }
 
 // New returns a collector whose central document is dir/stats.json; with an
@@ -122,7 +126,7 @@ func open(b store.Backend, kind string, limit int, now func() time.Time, log *sl
 	_, _ = rand.Read(id[:])
 	return &Collector{now: now, log: log, b: b, kind: kind, limit: limit, writer: hex.EncodeToString(id[:]),
 		hours: map[int64]*Bucket{}, days: map[int64]*Bucket{},
-		users: map[string]struct{}{}, models: map[string]struct{}{}, tools: map[string]struct{}{}, started: now()}
+		users: map[string]struct{}{}, models: map[string]struct{}{}, tools: map[string]struct{}{}, use: map[string][]span{}, started: now()}
 }
 
 // Persisted reports whether the totals survive a restart.
@@ -181,12 +185,12 @@ func (c *Collector) take() *batch {
 	rollup(c.hours, c.days, c.now())
 	// Session samples that do not raise a peak are not worth a write.
 	maps.DeleteFunc(c.hours, func(t int64, b *Bucket) bool { return b.onlySample() && b.SessMax <= c.base.sessions(t) })
-	if len(c.hours) == 0 && len(c.days) == 0 {
+	if len(c.hours) == 0 && len(c.days) == 0 && len(c.use) == 0 {
 		return nil
 	}
 	c.seq++
-	c.pending = &batch{seq: c.seq, since: c.started.Unix(), hours: c.hours, days: c.days}
-	c.hours, c.days = map[int64]*Bucket{}, map[int64]*Bucket{}
+	c.pending = &batch{seq: c.seq, since: c.started.Unix(), hours: c.hours, days: c.days, use: c.use}
+	c.hours, c.days, c.use = map[int64]*Bucket{}, map[int64]*Bucket{}, map[string][]span{}
 	clear(c.users)
 	clear(c.models)
 	clear(c.tools)
@@ -196,7 +200,7 @@ func (c *Collector) take() *batch {
 // onlySample reports whether the bucket holds nothing but a session count.
 func (b *Bucket) onlySample() bool {
 	return len(b.Pairs) == 0 && len(b.Tools) == 0 && len(b.Outcomes) == 0 && len(b.Actions) == 0 &&
-		len(b.Refused) == 0 && len(b.Proposals) == 0 && b.LoginOK == 0 && b.LoginFail == 0 && b.Dur == nil
+		len(b.Refused) == 0 && len(b.Proposals) == 0 && len(b.Use) == 0 && b.LoginOK == 0 && b.LoginFail == 0 && b.Dur == nil
 }
 
 // sessions is the session peak of the hour that starts at t; 0 without one.
@@ -350,6 +354,16 @@ func (d *document) add(b *batch, now time.Time) {
 	}
 	into(hours, b.hours)
 	into(days, b.days)
+	if len(b.use) > 0 {
+		if d.Recent == nil {
+			d.Recent = map[string][]span{}
+		}
+		account(d.Recent, b.use, hours, func(u string) string { return fold(known.users, MaxUsers, u) })
+	}
+	pruneRecent(d.Recent, now)
+	if len(d.Recent) == 0 {
+		d.Recent = nil
+	}
 	rollup(hours, days, now)
 	d.Version = fileVersion
 	d.Hours, d.Days = sortedBuckets(hours), sortedBuckets(days)
@@ -382,6 +396,9 @@ func namesOf(ms ...map[int64]*Bucket) names {
 			for t := range b.Tools {
 				n.tools[t] = struct{}{}
 			}
+			for u := range b.Use {
+				n.users[u] = struct{}{}
+			}
 		}
 	}
 	delete(n.users, Other)
@@ -401,6 +418,10 @@ func (n names) capped(b *Bucket) *Bucket {
 	out.Tools = nil
 	for _, t := range slices.Sorted(maps.Keys(b.Tools)) {
 		inc(&out.Tools, fold(n.tools, MaxTools, t), b.Tools[t])
+	}
+	out.Use = nil
+	for _, u := range slices.Sorted(maps.Keys(b.Use)) {
+		out.addUse(fold(n.users, MaxUsers, u), b.Use[u])
 	}
 	return &out
 }
@@ -454,6 +475,8 @@ func (d *document) shrink() bool {
 		d.Days[0].foldPairs(len(d.Days[0].Pairs) / 2)
 	case len(d.Days) == 1:
 		d.Days = nil
+	case len(d.Recent) > 0:
+		d.Recent = nil
 	case len(d.Applied) > 1:
 		d.Applied = nil
 	default:

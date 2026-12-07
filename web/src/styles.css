@@ -3758,7 +3758,9 @@ button.link:hover {
 /* Clusters: the full last error of the selected row, and the RBAC manifest dialog. */
 .cl-lasterr {
   flex: none;
-  padding: 2px 0 4px;
+  margin-top: 2px;
+  padding: 2px 0 2px;
+  border-top: 1px solid var(--sep);
   color: var(--error);
   overflow-wrap: anywhere;
   max-height: calc(var(--row-h) * 3);

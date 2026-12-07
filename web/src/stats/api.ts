@@ -40,6 +40,28 @@ export interface TopCount {
   count: number;
 }
 
+export interface UseRow {
+  name: string;
+  /** Seconds in the range. */
+  seconds: number;
+  sessions: number;
+  /** UTC days with any use. */
+  days: number;
+  perSession: number;
+  /** Seconds on an average day of use. */
+  perDay: number;
+}
+
+/** Time of use by user; every duration is in seconds. */
+export interface UseStats {
+  users: UseRow[];
+  activeUsers: number;
+  seconds: number;
+  avgPerUser: number;
+  /** The average time of one user on a day they used k9w. */
+  avgPerDay: number;
+}
+
 export interface StatsView {
   /** Set for a k9w cluster admin: the numbers are counted from the audit events of these clusters only. */
   clusters?: string[];
@@ -60,6 +82,7 @@ export interface StatsView {
   priced: boolean;
   unpricedTokens: number;
   ai: boolean;
+  use: UseStats;
 }
 
 const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
@@ -95,11 +118,14 @@ function point(o: Record<string, unknown>): StatPoint {
 const topRow = (o: Record<string, unknown>): TopRow => ({ name: str(o.name), questions: num(o.questions), tokensIn: num(o.tokensIn), tokensOut: num(o.tokensOut), cost: num(o.cost) });
 const topCount = (o: Record<string, unknown>): TopCount => ({ name: str(o.name), count: num(o.count) });
 
+const useRow = (o: Record<string, unknown>): UseRow => ({ name: str(o.name), seconds: num(o.seconds), sessions: num(o.sessions), days: num(o.days), perSession: num(o.perSession), perDay: num(o.perDay) });
+
 /** Turns the JSON of the server into a StatsView; anything missing becomes empty. */
 export function normalizeStats(raw: unknown, range: Range): StatsView {
   const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const tot = (o.totals && typeof o.totals === "object" ? o.totals : {}) as Record<string, unknown>;
   const top = (o.top && typeof o.top === "object" ? o.top : {}) as Record<string, unknown>;
+  const use = (o.use && typeof o.use === "object" ? o.use : {}) as Record<string, unknown>;
   const r = RANGES.includes(o.range as Range) ? (o.range as Range) : range;
   return {
     range: r,
@@ -117,6 +143,7 @@ export function normalizeStats(raw: unknown, range: Range): StatsView {
     priced: o.priced === true,
     unpricedTokens: num(o.unpricedTokens),
     ai: o.ai === true,
+    use: { users: arr(use.users, useRow), activeUsers: num(use.activeUsers), seconds: num(use.seconds), avgPerUser: num(use.avgPerUser), avgPerDay: num(use.avgPerDay) },
   };
 }
 

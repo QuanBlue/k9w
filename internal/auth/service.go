@@ -110,6 +110,11 @@ type Options struct {
 	// revoke-sessions): the assistant deletes its stored conversations. A
 	// deleted account goes through Users.Delete.
 	AccountEnded func(ctx context.Context, username string)
+	// Activity, when set, is called with the account name for every accepted
+	// request that counts as user activity (the one that slides the idle
+	// timeout: not a background request, not the WebSocket upgrade). It must
+	// return quickly.
+	Activity func(username string)
 }
 
 // Service implements local-account authentication. It is safe for
@@ -171,6 +176,8 @@ type Service struct {
 	assign AssignFunc
 	// ended is Options.AccountEnded, or nil.
 	ended func(context.Context, string)
+	// active is Options.Activity, or nil.
+	active func(string)
 }
 
 // GroupsMu is the lock under which a change to the group allowlist, or to the
@@ -345,7 +352,7 @@ func New(o Options) (*Service, error) {
 		refresh: min(refreshAfter, o.IdleTimeout/2),
 		table:   table, sessions: newSessionRegistry(maxSessions), revoked: o.Revocations, cache: &userCache{ttl: o.UserCacheTTL, m: map[string]cacheEntry{}},
 		issuer: o.Issuer, rp: newRelyingParty(origin), challenges: newChallengeStore(maxChallenges),
-		ended: o.AccountEnded,
+		ended: o.AccountEnded, active: o.Activity,
 	}
 	if o.Shared == nil {
 		svc.guard = newLoginGuard(o.Logins, rl, o.Keys.CSRF, 0, o.Now, o.Logger)
@@ -622,6 +629,9 @@ func (s *Service) authenticate(r *http.Request) (Session, error) {
 	sess, err := s.sessionFor(r.Context(), p, now, userActivity(r))
 	if err == nil && userActivity(r) {
 		s.noteSession(r, p, now)
+		if s.active != nil && sess.Username != "" {
+			s.active(sess.Username)
+		}
 	}
 	return sess, err
 }

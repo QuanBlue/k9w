@@ -222,6 +222,14 @@ func TestReplayOfALeavingSubscriber(t *testing.T) {
 	st := stream(t, src)
 
 	gate := make(chan bool)
+	// After a subscriber has left, whether its wait still takes the gate depends on
+	// timing: the send gives up instead of hanging the suite.
+	release := func() {
+		select {
+		case gate <- true:
+		case <-time.After(2 * time.Second):
+		}
+	}
 	s, r := newSub(t, "late")
 	s.Wait = func() bool { return <-gate }
 	_ = h.Subscribe(kube.DevIdentity(), pods, "default", s)
@@ -229,7 +237,7 @@ func TestReplayOfALeavingSubscriber(t *testing.T) {
 		t.Fatalf("got %+v", f)
 	}
 	h.Unsubscribe(s)
-	gate <- true // room, but s has left
+	release() // room, but s has left
 	r.none(t, 50*time.Millisecond)
 
 	// Held frames: s2 gets its snapshot, then leaves while the held diff waits.
@@ -257,7 +265,7 @@ func TestReplayOfALeavingSubscriber(t *testing.T) {
 		_, ok := w.subs[s2]
 		return !ok
 	})
-	gate <- true
+	release()
 	r2.none(t, 50*time.Millisecond)
 }
 

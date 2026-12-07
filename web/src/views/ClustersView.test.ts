@@ -59,7 +59,7 @@ vi.mock("./TableView", () => ({
   TableFrame: (p: any) => {
     h.frameProps = p;
     void p.error;
-    return p.bar ?? null;
+    return [p.bar ?? null, p.foot ?? null];
   },
 }));
 

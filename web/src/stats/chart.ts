@@ -42,6 +42,17 @@ export function fmtMs(ms: number): string {
   return `${Math.floor(s / 60)}m${String(s % 60).padStart(2, "0")}s`;
 }
 
+/** Seconds of use: 0 -> "-", 45 -> "45s", 720 -> "12m", 4320 -> "1h 12m", 183600 -> "2d 3h". */
+export function fmtDuration(sec: number): string {
+  if (!Number.isFinite(sec) || sec <= 0) return "-";
+  if (Math.round(sec) < 60) return `${Math.round(sec)}s`;
+  const tm = Math.round(sec / 60);
+  if (tm < 60) return `${tm}m`;
+  const h = Math.floor(tm / 60);
+  if (h < 24) return tm % 60 ? `${h}h ${tm % 60}m` : `${h}h`;
+  return h % 24 ? `${Math.floor(h / 24)}d ${h % 24}h` : `${Math.floor(h / 24)}d`;
+}
+
 /** 0.0312 -> "3.1%"; below 0.1% "<0.1%"; exactly 0 "0%". */
 export function fmtPct(r: number): string {
   if (!Number.isFinite(r) || r <= 0) return "0%";

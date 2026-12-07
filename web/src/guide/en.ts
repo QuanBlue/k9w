@@ -1174,7 +1174,7 @@ export const en: Section[] = [
               ["Esc", "Back"],
             ],
           },
-          { text: "Hover a bar for exact numbers. Cost is an estimate from the prices set on each model ([[ai]]). Only counts and names are kept, never messages or secrets, for 90 days; without a volume or cluster they are lost at restart." },
+          { text: "Hover a bar for exact numbers. Cost is an estimate from the prices set on each model ([[ai]]). `Avg use / user` and `Time of use by user` count the time people are active in k9w: requests at most 5 minutes apart are one stretch, background refreshes do not count. Only counts and names are kept, never messages or secrets, for 90 days; without a volume or cluster they are lost at restart." },
           { text: "A k9w cluster admin sees the statistics of its clusters only.", need: "!super-admin" },
         ],
       },

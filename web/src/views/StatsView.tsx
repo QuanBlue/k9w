@@ -6,7 +6,7 @@ import { createEffect, createSignal, For, onCleanup, onMount, Show, type JSX } f
 import { errorText } from "../api";
 import { Banner, Frame } from "../components/Frame";
 import type { Binding } from "../keys";
-import { fmtCost, fmtCount, fmtMs, fmtPct, fmtWhen } from "../stats/chart";
+import { fmtCost, fmtCount, fmtDuration, fmtMs, fmtPct, fmtWhen } from "../stats/chart";
 import { DEFAULT_RANGE, getStats, isEmpty, RANGES, type Range, type StatsView, storeNote } from "../stats/api";
 import { BarChart, BarList, LineChart, ShareBar } from "../stats/charts";
 import { useEnv } from "./env";
@@ -191,6 +191,9 @@ export function StatsSection(): JSX.Element {
             <Tile id="st-errors" label="Error rate" value={fmtPct(t().errorRate)} sub="failed turns" tone={t().errorRate >= 0.1 ? "err" : t().errorRate > 0 ? "warn" : undefined} />
             <Tile id="st-logins" label="Logins" value={`${fmtCount(t().loginsOk)} ok`} sub={`${fmtCount(t().loginsFailed)} failed`} tone={t().loginsFailed > t().loginsOk && t().loginsFailed > 0 ? "warn" : undefined} />
             <Tile id="st-sessions" label="Active sessions" value={String(t().activeSessions)} sub="now" />
+            <Show when={!v()!.clusters}>
+              <Tile id="st-use" label="Avg use / user" value={fmtDuration(v()!.use.avgPerUser)} sub={v()!.use.activeUsers > 0 ? `per active day ${fmtDuration(v()!.use.avgPerDay)}` : "no use yet"} />
+            </Show>
           </div>
 
           <Show when={v()!.clusters}>
@@ -288,6 +291,16 @@ export function StatsSection(): JSX.Element {
             <Panel title="Active sessions" sub="most seen in each step">
               <BarChart label="Active sessions" times={times()} step={step()} fmt={fmtCount} series={[{ key: "s", label: "sessions", color: "var(--title-hl)", values: series((p) => p.sessions) }]} />
             </Panel>
+            <Show when={!v()!.clusters}>
+              <Panel title="Time of use by user" sub="average per active day; total and sessions">
+                <BarList
+                  label="Time of use by user"
+                  color="var(--on)"
+                  empty="no use yet"
+                  rows={v()!.use.users.map((u) => ({ name: u.name, value: u.seconds, text: fmtDuration(u.perDay), sub: `${fmtDuration(u.seconds)} · ${u.sessions} ${u.sessions === 1 ? "session" : "sessions"}` }))}
+                />
+              </Panel>
+            </Show>
             <Panel title="Audited actions" sub="by kind">
               <BarList label="Audited actions" color="var(--pending)" rows={v()!.top.actions.map((x) => ({ name: x.name, value: x.count, text: String(x.count) }))} />
             </Panel>

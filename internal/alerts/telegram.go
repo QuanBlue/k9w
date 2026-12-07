@@ -1,0 +1,247 @@
+package alerts
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+	"time"
+)
+
+// A small client of the Telegram Bot API: long polling and a few calls, all
+// outbound HTTPS. The bot token is part of every request path, so no error
+// that leaves this file may carry a URL (see scrub).
+
+// DefaultAPIBase is where the Bot API is.
+const DefaultAPIBase = "https://api.telegram.org"
+
+const maxAPIResponse = 4 << 20
+
+// tokenRE is the form of a bot token. Anything else never goes into a path.
+var tokenRE = regexp.MustCompile(`^[0-9]{3,20}:[A-Za-z0-9_-]{10,100}$`)
+
+type client struct {
+	base  string
+	token string
+	hc    *http.Client
+}
+
+// newClient checks the token. hc nil uses a client that follows no redirect
+// (the token must not go to another address) and honours the proxy of the
+// environment.
+func newClient(base, token string, hc *http.Client) (*client, error) {
+	token = strings.TrimSpace(token)
+	if !tokenRE.MatchString(token) {
+		return nil, errors.New("the bot token does not look like a Telegram bot token")
+	}
+	if base == "" {
+		base = DefaultAPIBase
+	}
+	var c http.Client
+	if hc != nil {
+		c = *hc
+	}
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &client{base: strings.TrimRight(base, "/"), token: token, hc: &c}, nil
+}
+
+// apiError is an answer of the Bot API with ok=false.
+type apiError struct {
+	Code       int
+	Desc       string
+	RetryAfter time.Duration
+}
+
+func (e *apiError) Error() string { return fmt.Sprintf("telegram: %d %s", e.Code, e.Desc) }
+
+// scrub removes the token from a text and cuts it.
+func (c *client) scrub(s string) string {
+	s = strings.ReplaceAll(s, c.token, "***")
+	if _, secret, ok := strings.Cut(c.token, ":"); ok {
+		s = strings.ReplaceAll(s, secret, "***")
+	}
+	return clipRunes(s, 300)
+}
+
+// callTimeout bounds a call whose caller set no deadline of its own.
+const callTimeout = 20 * time.Second
+
+func (c *client) call(ctx context.Context, method string, params, out any) error {
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, callTimeout)
+		defer cancel()
+	}
+	body, err := json.Marshal(params)
+	if err != nil {
+		return errors.New("telegram: cannot encode the request")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/bot"+c.token+"/"+method, bytes.NewReader(body))
+	if err != nil {
+		return errors.New("telegram: cannot build the request")
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", "k9w")
+	resp, err := c.hc.Do(req)
+	if err != nil {
+		// A *url.Error prints the URL, and the URL holds the token.
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
+		return fmt.Errorf("telegram: %s failed: %s", method, c.scrub(err.Error()))
+	}
+	defer resp.Body.Close()
+	var r struct {
+		OK          bool            `json:"ok"`
+		Result      json.RawMessage `json:"result"`
+		ErrorCode   int             `json:"error_code"`
+		Description string          `json:"description"`
+		Parameters  struct {
+			RetryAfter int `json:"retry_after"`
+		} `json:"parameters"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxAPIResponse)).Decode(&r); err != nil {
+		return fmt.Errorf("telegram: %s: unreadable answer (HTTP %d)", method, resp.StatusCode)
+	}
+	if !r.OK {
+		code := r.ErrorCode
+		if code == 0 {
+			code = resp.StatusCode
+		}
+		return &apiError{Code: code, Desc: c.scrub(r.Description), RetryAfter: time.Duration(r.Parameters.RetryAfter) * time.Second}
+	}
+	if out == nil {
+		return nil
+	}
+	if err := json.Unmarshal(r.Result, out); err != nil {
+		return fmt.Errorf("telegram: %s: unexpected answer", method)
+	}
+	return nil
+}
+
+type tgUser struct {
+	ID        int64  `json:"id"`
+	IsBot     bool   `json:"is_bot"`
+	FirstName string `json:"first_name"`
+	LastName  string `json:"last_name"`
+	Username  string `json:"username"`
+}
+
+func (u tgUser) display() string {
+	if n := strings.TrimSpace(u.FirstName + " " + u.LastName); n != "" {
+		return n
+	}
+	return u.Username
+}
+
+type tgChat struct {
+	ID    int64  `json:"id"`
+	Type  string `json:"type"`
+	Title string `json:"title"`
+}
+
+type tgMessage struct {
+	MessageID       int64      `json:"message_id"`
+	From            *tgUser    `json:"from"`
+	Chat            tgChat     `json:"chat"`
+	Text            string     `json:"text"`
+	ReplyTo         *tgMessage `json:"reply_to_message"`
+	MigrateToChatID int64      `json:"migrate_to_chat_id"`
+}
+
+type tgCallback struct {
+	ID      string     `json:"id"`
+	From    tgUser     `json:"from"`
+	Message *tgMessage `json:"message"`
+	Data    string     `json:"data"`
+}
+
+type tgUpdate struct {
+	UpdateID int64       `json:"update_id"`
+	Message  *tgMessage  `json:"message"`
+	Callback *tgCallback `json:"callback_query"`
+}
+
+type button struct {
+	Text string `json:"text"`
+	Data string `json:"callback_data,omitempty"`
+	URL  string `json:"url,omitempty"`
+}
+
+func (c *client) getMe(ctx context.Context) (tgUser, error) {
+	var u tgUser
+	err := c.call(ctx, "getMe", struct{}{}, &u)
+	return u, err
+}
+
+func (c *client) getUpdates(ctx context.Context, offset int64, wait time.Duration) ([]tgUpdate, error) {
+	ctx, cancel := context.WithTimeout(ctx, wait+15*time.Second)
+	defer cancel()
+	var out []tgUpdate
+	err := c.call(ctx, "getUpdates", map[string]any{
+		"offset": offset, "timeout": int(wait / time.Second), "allowed_updates": []string{"message", "callback_query"},
+	}, &out)
+	return out, err
+}
+
+// send posts one message in HTML parse mode and returns its id. When Telegram
+// cannot parse the markup, or refuses a link button, it is sent again without.
+func (c *client) send(ctx context.Context, chat int64, html string, replyTo int64, buttons []button) (int64, error) {
+	p := map[string]any{"chat_id": chat, "text": html, "parse_mode": "HTML", "disable_web_page_preview": true}
+	if replyTo != 0 {
+		p["reply_to_message_id"] = replyTo
+		p["allow_sending_without_reply"] = true
+	}
+	if len(buttons) > 0 {
+		p["reply_markup"] = map[string]any{"inline_keyboard": [][]button{buttons}}
+	}
+	var m tgMessage
+	var err error
+	for try := 0; try < 3; try++ {
+		err = c.call(ctx, "sendMessage", p, &m)
+		var ae *apiError
+		if err == nil || !errors.As(err, &ae) {
+			break
+		}
+		switch {
+		case ae.Code == http.StatusTooManyRequests && ae.RetryAfter <= 30*time.Second:
+			select {
+			case <-ctx.Done():
+				return 0, ctx.Err()
+			case <-time.After(ae.RetryAfter):
+			}
+		case ae.Code == http.StatusBadRequest && strings.Contains(ae.Desc, "parse entities"):
+			delete(p, "parse_mode")
+			p["text"] = plain(html)
+		case ae.Code == http.StatusBadRequest && strings.Contains(strings.ToLower(ae.Desc), "url") && len(buttons) > 0:
+			var keep []button
+			for _, b := range buttons {
+				if b.URL == "" {
+					keep = append(keep, b)
+				}
+			}
+			delete(p, "reply_markup")
+			if len(keep) > 0 {
+				p["reply_markup"] = map[string]any{"inline_keyboard": [][]button{keep}}
+			}
+		default:
+			return 0, err
+		}
+	}
+	return m.MessageID, err
+}
+
+func (c *client) answerCallback(ctx context.Context, id, text string) error {
+	return c.call(ctx, "answerCallbackQuery", map[string]any{"callback_query_id": id, "text": clipRunes(text, 180)}, nil)
+}
+
+func (c *client) typing(ctx context.Context, chat int64) {
+	_ = c.call(ctx, "sendChatAction", map[string]any{"chat_id": chat, "action": "typing"}, nil)
+}

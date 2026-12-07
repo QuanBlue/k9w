@@ -1,0 +1,381 @@
+// Admin > Alerts (its own chunk): the Telegram group that receives the alerts, the rules, who the
+// assistant is for that group, and the last 50 messages. k9w:super-admin only. s saves, d discards,
+// l makes a link code, u unlinks, t sends a test message, r reads again. The bot token never
+// reaches the browser: the console only shows whether it is there.
+
+import { createSignal, For, Match, onCleanup, onMount, Show, Switch, type JSX } from "solid-js";
+import { errorText } from "../../api";
+import { withStepUp } from "../../auth/stepup";
+import { Modal } from "../../components/Dialogs";
+import { Banner, Frame } from "../../components/Frame";
+import { Select } from "../../components/Select";
+import type { Binding } from "../../keys";
+import { useEnv } from "../env";
+import {
+  getAlerts,
+  KIND_INFO,
+  KINDS,
+  newLinkCode,
+  parseList,
+  putAlertSettings,
+  sendTest,
+  unlinkGroup,
+  type AlertSettings,
+  type AlertsAnswer,
+  type AlertsView,
+  type Delivery,
+  type Kind,
+  type Role,
+  type Rule,
+} from "./api";
+import "./alerts.css";
+
+/** How often the status and the delivery log are read again. */
+const REFRESH_MS = 10_000;
+
+const when = (s?: string) => (s ? new Date(s).toLocaleString() : "never");
+
+const kindTitle = (k: Delivery["kind"]) => (k === "test" ? "Test message" : KIND_INFO[k].title);
+
+export default function AlertsSection(): JSX.Element {
+  const env = useEnv();
+  const [data, setData] = createSignal<AlertsAnswer | null>(null);
+  // The edited settings; null while nothing was changed.
+  const [draft, setDraft] = createSignal<AlertSettings | null>(null);
+  const [err, setErr] = createSignal("");
+  const [code, setCode] = createSignal<{ code: string; expires: string } | null>(null);
+  const [unlinking, setUnlinking] = createSignal(false);
+  let root: HTMLDivElement | undefined;
+
+  const view = (): AlertsView | null => {
+    const d = data();
+    return d?.enabled ? d : null;
+  };
+  const settings = (): AlertSettings | null => draft() ?? view()?.settings ?? null;
+
+  async function load(background = false) {
+    try {
+      const d = await getAlerts({ background });
+      setData(d);
+      setErr("");
+      if (d.enabled && d.linked) setCode(null);
+    } catch (e) {
+      setErr(errorText(e));
+    }
+  }
+  onMount(() => void load());
+  const timer = setInterval(() => void load(true), REFRESH_MS);
+  onCleanup(() => clearInterval(timer));
+
+  const edit = (change: (s: AlertSettings) => void) => {
+    const s = settings();
+    if (!s) return;
+    const next = structuredClone(s);
+    change(next);
+    setDraft(next);
+  };
+  const editRule = (k: Kind, r: Partial<Rule>) => edit((s) => void (s.rules[k] = { ...s.rules[k], ...r }));
+
+  async function run(what: () => Promise<unknown>, done: string) {
+    try {
+      await withStepUp(what);
+      if (done) env.flash(done);
+      await load();
+    } catch (e) {
+      env.flash(errorText(e), "err");
+    }
+  }
+
+  const save = () => {
+    const d = draft();
+    if (!d) return void env.flash("nothing to save", "warn");
+    void run(async () => {
+      await putAlertSettings(d);
+      setDraft(null);
+    }, "alert settings saved");
+  };
+  const discard = () => {
+    setDraft(null);
+    env.flash("changes discarded");
+  };
+  const link = () => void run(async () => setCode(await newLinkCode()), "");
+  const askUnlink = () => (view()?.linked ? setUnlinking(true) : void env.flash("no group is linked", "warn"));
+  const unlink = () => {
+    setUnlinking(false);
+    void run(unlinkGroup, "the group is unlinked");
+  };
+  const test = () => (view()?.linked ? void run(sendTest, "test message sent") : void env.flash("no group is linked", "warn"));
+
+  function act(b: Binding, e?: KeyboardEvent) {
+    if (unlinking()) return;
+    if (b.action === "escape") return draft() ? discard() : env.back();
+    if (b.action === "select") {
+      const target = e?.target as { closest?: (sel: string) => unknown } | null | undefined;
+      return void (typeof target?.closest === "function" ? (target.closest("button") as HTMLElement | null) : null)?.click();
+    }
+    switch (b.action) {
+      case "down":
+        return void root?.scrollBy({ top: 48 });
+      case "up":
+        return void root?.scrollBy({ top: -48 });
+      case "pageDown":
+        return void root?.scrollBy({ top: root.clientHeight - 48 });
+      case "pageUp":
+        return void root?.scrollBy({ top: 48 - root.clientHeight });
+      case "top":
+        return void root?.scrollTo({ top: 0 });
+      case "bottom":
+        return void root?.scrollTo({ top: root.scrollHeight });
+      case "alertsRefresh":
+        return void load();
+    }
+    if (!view()) return;
+    switch (b.action) {
+      case "alertsSave":
+        return save();
+      case "alertsDiscard":
+        return discard();
+      case "alertsLink":
+        return link();
+      case "alertsUnlink":
+        return askUnlink();
+      case "alertsTest":
+        return test();
+    }
+  }
+  env.setView({ ctxs: ["global", "nav", "alerts"], labels: {}, helpTitle: "Alerts", act });
+
+  return (
+    <Frame title={{ name: "Alerts" }} class="al-frame">
+      <Show when={view()}>
+        <div class="al-bar" role="group" aria-label="Alert actions">
+          <button type="button" class="tool" data-act="save" disabled={!draft()} onClick={save} title="Save the settings (s)">
+            save (s)
+          </button>
+          <button type="button" class="tool" data-act="discard" disabled={!draft()} onClick={discard} title="Discard the changes (d)">
+            discard (d)
+          </button>
+          <button type="button" class="tool" data-act="link" onClick={link} title="A one-time code to link a Telegram group (l)">
+            link code (l)
+          </button>
+          <button type="button" class="tool" data-act="unlink" disabled={!view()!.linked} onClick={askUnlink} title="Unlink the group (u)">
+            unlink (u)
+          </button>
+          <button type="button" class="tool" data-act="test" disabled={!view()!.linked} onClick={test} title="Send a test message (t)">
+            send test message (t)
+          </button>
+          <span class="al-keys">s save · d discard · l link code · u unlink · t test · r refresh · Esc back</span>
+        </div>
+      </Show>
+      <div
+        id="alerts-root"
+        ref={(el) => {
+          root = el;
+          queueMicrotask(() => !document.querySelector("[data-modal]") && !document.activeElement?.closest(".admin-side") && el.focus({ preventScroll: true }));
+        }}
+        class="al"
+        tabindex="0"
+        role="region"
+        aria-label="Alerts"
+      >
+        <Show when={err()}>
+          <Banner level="err">{err()}</Banner>
+        </Show>
+        <Switch>
+          <Match when={!data() && !err()}>
+            <Banner level="info">Loading…</Banner>
+          </Match>
+          <Match when={data()?.enabled === false}>
+            <Banner level="info">
+              Alerts are off. Set <code>alerts.enabled</code> and <code>alerts.telegram.existingSecret</code> in the chart values (or start k9w with <code>--alerts</code> and <code>--alerts-telegram-token-file</code>). See the guide, "Alerts".
+            </Banner>
+          </Match>
+          <Match when={view()}>
+            <section aria-label="Telegram group">
+              <h3 class="al-h">Telegram group</h3>
+              <Show when={!view()!.tokenSet}>
+                <Banner level="err">The bot token is not usable: {view()!.tokenProblem}</Banner>
+              </Show>
+              <dl class="al-facts">
+                <dt>Bot token</dt>
+                <dd data-token>{view()!.tokenSet ? "•••••••• (from a Secret; never shown)" : "not set"}</dd>
+                <dt>Bot</dt>
+                <dd>{view()!.status.botName ? `@${view()!.status.botName}` : "-"}</dd>
+                <dt>Group</dt>
+                <dd data-group>{view()!.linked ? `${view()!.chatTitle || "(no title)"}, linked ${when(view()!.linkedAt)}` : "not linked"}</dd>
+                <dt>Last poll</dt>
+                <dd>
+                  {when(view()!.status.lastPoll)}
+                  {view()!.status.replica ? ` by ${view()!.status.replica}` : ""}
+                </dd>
+                <dt>Last error</dt>
+                <dd classList={{ "al-bad": !!view()!.status.lastError }}>{view()!.status.lastError ? `${view()!.status.lastError} (${when(view()!.status.lastErrorAt)})` : "none"}</dd>
+                <dt>Links point to</dt>
+                <dd>{view()!.publicURL || "-"}</dd>
+              </dl>
+              <Show when={code()}>
+                {(c) => (
+                  <div class="al-code" role="status" data-link-code>
+                    <p>
+                      In the group, send <code>/link {c().code}</code>
+                    </p>
+                    <p class="al-note">The code works once, until {new Date(c().expires).toLocaleTimeString()}. It is not shown again.</p>
+                  </div>
+                )}
+              </Show>
+              <Show when={!code() && view()!.codeExpires}>
+                <p class="al-note">A link code is waiting until {when(view()!.codeExpires)}; "link code" makes a new one.</p>
+              </Show>
+            </section>
+
+            <section aria-label="Rules">
+              <h3 class="al-h">Rules</h3>
+              <p class="al-note">The rules watch the primary cluster. {view()!.open} alert(s) open now.</p>
+              <table class="al-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Rule</th>
+                    <th scope="col">Threshold</th>
+                    <th scope="col">Only these namespaces</th>
+                    <th scope="col">Not these namespaces</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <For each={KINDS}>
+                    {(k) => {
+                      const rule = () => settings()!.rules[k];
+                      const scoped = k !== "nodenotready" && k !== "security";
+                      return (
+                        <tr data-rule={k}>
+                          <th scope="row">
+                            <label title={KIND_INFO[k].help}>
+                              <input id={`al-on-${k}`} type="checkbox" checked={rule().enabled} onChange={(e) => editRule(k, { enabled: e.currentTarget.checked })} /> {KIND_INFO[k].title}
+                            </label>
+                            <Show when={view()!.status.ruleErrors?.[k]}>{(m) => <div class="al-bad">{m()}</div>}</Show>
+                          </th>
+                          <td>
+                            <Show when={KIND_INFO[k].unit} fallback="-">
+                              <input
+                                id={`al-th-${k}`}
+                                type="number"
+                                min="1"
+                                class="al-num"
+                                aria-label={`${KIND_INFO[k].title} threshold in ${KIND_INFO[k].unit}`}
+                                value={rule().threshold ?? ""}
+                                onInput={(e) => editRule(k, { threshold: Number(e.currentTarget.value) || 0 })}
+                              />{" "}
+                              {KIND_INFO[k].unit}
+                            </Show>
+                          </td>
+                          <td>
+                            <Show when={scoped} fallback="-">
+                              <input id={`al-inc-${k}`} class="al-ns" aria-label={`${KIND_INFO[k].title}: only these namespaces`} placeholder="all" value={(rule().include ?? []).join(", ")} onChange={(e) => editRule(k, { include: parseList(e.currentTarget.value) })} />
+                            </Show>
+                          </td>
+                          <td>
+                            <Show when={scoped} fallback="-">
+                              <input id={`al-exc-${k}`} class="al-ns" aria-label={`${KIND_INFO[k].title}: not these namespaces`} placeholder="none" value={(rule().exclude ?? []).join(", ")} onChange={(e) => editRule(k, { exclude: parseList(e.currentTarget.value) })} />
+                            </Show>
+                          </td>
+                        </tr>
+                      );
+                    }}
+                  </For>
+                </tbody>
+              </table>
+              <div class="al-form">
+                <label for="al-repeat">Repeat an open alert every</label>
+                <span>
+                  <input id="al-repeat" type="number" min="1" max="168" class="al-num" value={settings()!.repeatHours} onInput={(e) => edit((s) => void (s.repeatHours = Number(e.currentTarget.value) || 0))} /> hours
+                </span>
+                <label for="al-max">At most</label>
+                <span>
+                  <input id="al-max" type="number" min="1" max="600" class="al-num" value={settings()!.maxPerHour} onInput={(e) => edit((s) => void (s.maxPerHour = Number(e.currentTarget.value) || 0))} /> alert messages an hour
+                </span>
+              </div>
+            </section>
+
+            <section aria-label="Assistant in the group">
+              <h3 class="al-h">Assistant in the group</h3>
+              <Show when={!view()!.ai}>
+                <Banner level="info">The AI assistant is off, so the group gets alerts only.</Banner>
+              </Show>
+              <Banner level="warn">Everyone in the group can ask, and reads the answers, whatever their k9w account. The assistant reads as the role below; it never reads Secrets and changes nothing.</Banner>
+              <div class="al-form">
+                <label for="al-chat">Questions</label>
+                <label>
+                  <input id="al-chat" type="checkbox" checked={settings()!.chat} onChange={(e) => edit((s) => void (s.chat = e.currentTarget.checked))} /> members may ask ({view()!.limits.questionsPerHour} an hour for the group, {view()!.limits.questionsPerUserPerMinute} a minute each)
+                </label>
+                <label for="al-role">Reads as</label>
+                <Select id="al-role" value={settings()!.identity.role} options={["viewer", "editor", "admin"]} onChange={(v) => edit((s) => void (s.identity.role = v as Role))} />
+                <label for="al-ns">Namespaces</label>
+                <input id="al-ns" class="al-ns" placeholder="all that the role allows" value={settings()!.identity.namespaces.join(", ")} onChange={(e) => edit((s) => void (s.identity.namespaces = parseList(e.currentTarget.value)))} />
+                <label for="al-model">Model</label>
+                <Select id="al-model" value={settings()!.model} options={[{ value: "", label: "first usable model" }, ...view()!.models.map((m) => ({ value: m, label: m }))]} onChange={(v) => edit((s) => void (s.model = v))} />
+              </div>
+            </section>
+
+            <section aria-label="Delivery log">
+              <h3 class="al-h">Last {view()!.deliveries.length} messages</h3>
+              <Show when={view()!.deliveries.length} fallback={<p class="al-note">Nothing sent yet.</p>}>
+                <table class="al-table al-log">
+                  <thead>
+                    <tr>
+                      <th scope="col">Time</th>
+                      <th scope="col">Alert</th>
+                      <th scope="col">What</th>
+                      <th scope="col">Result</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <For each={view()!.deliveries}>
+                      {(d) => (
+                        <tr data-delivery={d.result}>
+                          <td>{when(d.at)}</td>
+                          <td>
+                            {kindTitle(d.kind)}
+                            {d.state === "repeat" ? " (still open)" : d.state === "resolved" ? " (resolved)" : ""}
+                          </td>
+                          <td title={(d.items ?? []).join("\n")}>
+                            {d.items?.[0] ?? ""}
+                            {d.count > 1 ? ` and ${d.count - 1} more` : ""}
+                          </td>
+                          <td classList={{ "al-bad": d.result !== "sent" }}>
+                            {d.result}
+                            {d.error ? `: ${d.error}` : ""}
+                          </td>
+                        </tr>
+                      )}
+                    </For>
+                  </tbody>
+                </table>
+              </Show>
+            </section>
+          </Match>
+        </Switch>
+      </div>
+      <Show when={unlinking()}>
+        <Modal title="Unlink the Telegram group" danger onCancel={() => setUnlinking(false)} noFoot>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              unlink();
+            }}
+          >
+            <p>
+              k9w stops sending to <b>{view()?.chatTitle || "the group"}</b> and deletes the conversations of the group.
+            </p>
+            <div class="row">
+              <button type="button" class="btn" onClick={() => setUnlinking(false)}>
+                &lt;Cancel&gt;
+              </button>
+              <button type="submit" class="btn" data-act="confirm-unlink">
+                &lt;Unlink&gt;
+              </button>
+            </div>
+          </form>
+        </Modal>
+      </Show>
+    </Frame>
+  );
+}

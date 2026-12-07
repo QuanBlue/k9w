@@ -7,6 +7,23 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Added
+
+- Alerts in a Telegram group (`alerts.enabled`, off by default): crash loops, OOM kills, pods
+  Failed, nodes not ready, volumes almost full, TLS certificates about to expire and suspected
+  attacks. Grouped, repeated while open, and followed by a "resolved" message. Set up in the new
+  Admin > Alerts section: link one group with a one-time code (`/link`), set the rules, send a
+  test message, read the status and the last 50 messages.
+- The linked group can ask the AI assistant (`/ask`, a reply or a mention, or "Ask AI" under an
+  alert). It reads as one role and namespace scope that the admin chooses (default `viewer`),
+  never reads Secrets, cannot change or propose anything, is rate limited, and every question is
+  audited without its text.
+- The bot token comes only from a Secret (`alerts.telegram.existingSecret`). The bot makes
+  outbound HTTPS requests only (long polling); with several replicas one of them does it.
+- Chart: values `alerts.*`, `networkPolicy.telegram`, a read-only ClusterRole `<cluster>-alerts`
+  when alerts are on (with `list` on Secrets only if `alerts.certificateExpiry`), and the new
+  state Secret `k9w-alerts`.
+
 ## [0.1.3] - 2026-12-07
 
 ### Added

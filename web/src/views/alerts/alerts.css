@@ -1,0 +1,96 @@
+/* Admin console, section Alerts. Every colour is a theme variable. */
+.al-bar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1ch;
+  padding-bottom: 4px;
+}
+.al-keys {
+  margin-left: auto;
+  color: var(--dim);
+}
+.al {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  outline: none;
+  padding: 0 1ch 12px;
+}
+.al-h {
+  margin: 14px 0 4px;
+  color: var(--info-label);
+  font-size: inherit;
+}
+.al code {
+  color: var(--yaml-val);
+}
+.al-facts,
+.al-form {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 2ch;
+  align-items: center;
+  margin: 8px 0;
+  max-width: 110ch;
+}
+.al-facts dt {
+  color: var(--info-label);
+}
+.al-facts dd {
+  margin: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.al-note {
+  margin: 4px 0;
+  color: var(--dim);
+}
+.al-bad {
+  color: var(--err);
+}
+.al-code {
+  margin: 8px 0;
+  padding: 4px 1ch;
+  border: 1px solid var(--info-label);
+  max-width: 70ch;
+}
+.al-code code {
+  font-size: 1.2em;
+  user-select: all;
+}
+.al-table {
+  border-collapse: collapse;
+  max-width: 100%;
+}
+.al-table th,
+.al-table td {
+  text-align: left;
+  vertical-align: top;
+  padding: 3px 1.5ch 3px 0;
+  font-weight: normal;
+}
+.al-table thead th {
+  color: var(--dim);
+}
+.al-log td {
+  overflow-wrap: anywhere;
+}
+.al input:not([type="checkbox"]) {
+  background: transparent;
+  color: var(--text);
+  border: 1px solid var(--dim);
+  font: inherit;
+  padding: 0 0.5ch;
+}
+.al input.al-num {
+  width: 8ch;
+}
+.al input.al-ns {
+  width: 24ch;
+  max-width: 100%;
+}
+.al-form .ksel {
+  justify-self: start;
+}

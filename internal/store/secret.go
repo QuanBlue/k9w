@@ -51,6 +51,9 @@ const (
 	// PrefsSecretName holds the UI preferences of each account (theme, line
 	// wrap, panel sizes): internal/prefs.
 	PrefsSecretName = "k9w-prefs"
+	// AlertsSecretName holds the alert rules, the linked Telegram group and
+	// what the poller remembers (internal/alerts). Never the bot token.
+	AlertsSecretName = "k9w-alerts"
 	// ConvSecretPrefix names the pool of ConvShards Secrets that hold the
 	// assistant's conversations, sealed: k9w-conv-0 ... k9w-conv-15
 	// (docs/decisions/0014-central-conversations.md).

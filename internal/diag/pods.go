@@ -204,3 +204,34 @@ func finishPods(s *Section, fs []Finding) {
 	}
 	s.Findings = sortFindings(fs)
 }
+
+// PodSignals is what the alerts watch for in one pod.
+type PodSignals struct {
+	// CrashContainer restarts in a loop; "" when none does.
+	CrashContainer string
+	CrashRestarts  int
+	// OOMContainer was OOM killed within OOMWindow; "" when none was.
+	OOMContainer string
+	OOMAt        time.Time
+}
+
+// Signals reads the signals of one pod, as the API returns it, with the same
+// rules as the diagnostic. A pod being deleted or finished well has none.
+func Signals(raw []byte, now time.Time) PodSignals {
+	var p podJSON
+	var s PodSignals
+	if json.Unmarshal(raw, &p) != nil || p.Metadata.DeletionTimestamp != nil || p.Status.Phase == "Succeeded" {
+		return s
+	}
+	if c, ok := p.crashLoop(); ok {
+		s.CrashContainer, s.CrashRestarts = c.Name, c.RestartCount
+	}
+	for _, c := range append(append([]containerStatus{}, p.Status.InitContainerStatuses...), p.Status.ContainerStatuses...) {
+		for _, st := range []cstate{c.LastState, c.State} {
+			if t := st.Terminated; t != nil && t.Reason == "OOMKilled" && now.Sub(t.FinishedAt) <= OOMWindow && t.FinishedAt.After(s.OOMAt) {
+				s.OOMContainer, s.OOMAt = c.Name, t.FinishedAt
+			}
+		}
+	}
+	return s
+}

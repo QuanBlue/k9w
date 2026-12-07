@@ -39,6 +39,8 @@ type centralStores struct {
 	logins, activity, stats, aiUsage, forwards, challenges store.Backend
 	// conv are the shards of the assistant's conversations (ADR 0014).
 	conv []store.Backend
+	// alerts is set with --alerts only.
+	alerts store.Backend
 }
 
 // centralState returns them. They must be readable now: a replica that cannot
@@ -61,6 +63,7 @@ func centralState(ctx context.Context, cfg *config.Config, d Deps) (c centralSto
 		{store.AIUsageSecretName, cfg.Features.AI, d.AIUsageBackend, &c.aiUsage},
 		{store.ForwardsSecretName, cfg.Features.PortForward, d.ForwardsBackend, &c.forwards},
 		{store.ChallengesSecretName, true, d.ChallengesBackend, &c.challenges},
+		{store.AlertsSecretName, cfg.Alerts.Enabled, d.AlertsBackend, &c.alerts},
 	} {
 		if !s.used {
 			continue

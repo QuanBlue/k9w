@@ -675,7 +675,7 @@ func (t *turn) begin(parent context.Context, msg json.RawMessage) bool {
 	s := t.s
 	now := s.now()
 	t.st = s.state()
-	if !t.st.cfg.Allowed(t.id.AccountGroups(), t.id.Dev) {
+	if t.svc == nil && !t.st.cfg.Allowed(t.id.AccountGroups(), t.id.Dev) {
 		s.record(audit.Event{Time: now, User: t.id.Username, SourceIP: t.ip, Action: audit.FeatureDenied, Resource: "ai", Outcome: audit.Denied})
 		t.reject("forbidden", "The assistant is not available for your account.")
 		return false
@@ -808,6 +808,9 @@ func (t *turn) admitLocked(ct ClientTurn, now time.Time) (rej *rejection, preEnd
 		p        *pending
 	)
 	userMsg := Message{Role: RoleUser, Text: scopeNote(ct.NS, ct.Goal) + contextNote(ct.Context) + mentionNote(ct.Mentions) + ct.Text}
+	if t.svc != nil {
+		userMsg.Text = t.svc.preface() + userMsg.Text
+	}
 	if !fresh {
 		p = c.pend
 	}

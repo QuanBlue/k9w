@@ -1,0 +1,215 @@
+package alerts
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/QuanBlue/k9w/internal/kube"
+)
+
+// The kinds of alert, which are also the keys of Settings.Rules.
+const (
+	KindCrashLoop    = "crashloop"
+	KindOOM          = "oomkilled"
+	KindPodFailed    = "podfailed"
+	KindNodeNotReady = "nodenotready"
+	KindPVCUsage     = "pvcusage"
+	KindCertExpiry   = "certexpiry"
+	KindSecurity     = "security"
+)
+
+// Kinds is every kind, in the order of the admin console.
+var Kinds = []string{KindCrashLoop, KindOOM, KindPodFailed, KindNodeNotReady, KindPVCUsage, KindCertExpiry, KindSecurity}
+
+var kindTitles = map[string]string{
+	KindCrashLoop:    "Crash loop",
+	KindOOM:          "OOM killed",
+	KindPodFailed:    "Pod failed",
+	KindNodeNotReady: "Node not ready",
+	KindPVCUsage:     "Volume almost full",
+	KindCertExpiry:   "Certificate expiring",
+	KindSecurity:     "Suspected attack",
+}
+
+// thresholds of the kinds that have one: default, minimum, maximum.
+var thresholds = map[string][3]int{
+	KindPodFailed:    {10, 1, 1440}, // minutes
+	KindNodeNotReady: {5, 1, 1440},  // minutes
+	KindPVCUsage:     {90, 1, 100},  // percent
+	KindCertExpiry:   {14, 1, 365},  // days
+}
+
+// Rule is one alert rule.
+type Rule struct {
+	Enabled   bool `json:"enabled"`
+	Threshold int  `json:"threshold,omitempty"`
+	// Include empty means every namespace; Exclude wins.
+	Include []string `json:"include,omitempty"`
+	Exclude []string `json:"exclude,omitempty"`
+}
+
+// matches reports whether the rule looks at ns ("" for a cluster-scoped object).
+func (r Rule) matches(ns string) bool {
+	if ns == "" {
+		return true
+	}
+	if slices.Contains(r.Exclude, ns) {
+		return false
+	}
+	return len(r.Include) == 0 || slices.Contains(r.Include, ns)
+}
+
+// The roles the group identity may have. Never cluster-admin or super-admin.
+const (
+	RoleViewer = "viewer"
+	RoleEditor = "editor"
+	RoleAdmin  = "admin"
+)
+
+// GroupIdentity is who the assistant is in the Telegram group.
+type GroupIdentity struct {
+	Role string `json:"role"`
+	// Namespaces empty: every namespace the role allows.
+	Namespaces []string `json:"namespaces"`
+}
+
+// Username is the account name of the group identity. It starts with "_",
+// which no k9w account can, so no person shares its conversations or limits.
+const Username = "_telegram"
+
+// Kube is the identity as it is impersonated: the group of the role, like an
+// access-table row on all namespaces. Member is empty, not nil: the identity is
+// no account, so it is never a super-admin and internal/protect applies.
+func (g GroupIdentity) Kube() kube.Identity {
+	role := g.Role
+	if role != RoleEditor && role != RoleAdmin {
+		role = RoleViewer
+	}
+	return kube.Identity{Username: Username, Groups: []string{"k9w:" + role}, Member: []string{}}
+}
+
+// Settings is what the admin sets in Admin > Alerts.
+type Settings struct {
+	Rules       map[string]Rule `json:"rules"`
+	RepeatHours int             `json:"repeatHours"`
+	MaxPerHour  int             `json:"maxPerHour"`
+	// Chat lets the members of the group ask the assistant.
+	Chat     bool          `json:"chat"`
+	Identity GroupIdentity `json:"identity"`
+	// Model is "<provider>/<model>"; empty uses the first usable one.
+	Model string `json:"model"`
+}
+
+// DefaultSettings is what applies until the admin saves. The two rules that
+// need something more of the installation are off.
+func DefaultSettings() Settings {
+	s := Settings{
+		Rules: map[string]Rule{}, RepeatHours: 4, MaxPerHour: 20, Chat: true,
+		Identity: GroupIdentity{Role: RoleViewer, Namespaces: []string{}},
+	}
+	for _, k := range Kinds {
+		s.Rules[k] = Rule{Enabled: k != KindPVCUsage && k != KindCertExpiry, Threshold: thresholds[k][0]}
+	}
+	return s
+}
+
+// normalise fills in what a stored or sent document leaves out.
+func (s Settings) normalise() Settings {
+	def := DefaultSettings()
+	rules := map[string]Rule{}
+	for _, k := range Kinds {
+		r, ok := s.Rules[k]
+		if !ok {
+			r = def.Rules[k]
+		}
+		if t, has := thresholds[k]; !has {
+			r.Threshold = 0
+		} else if r.Threshold == 0 {
+			r.Threshold = t[0]
+		}
+		rules[k] = r
+	}
+	s.Rules = rules
+	if s.RepeatHours == 0 {
+		s.RepeatHours = def.RepeatHours
+	}
+	if s.MaxPerHour == 0 {
+		s.MaxPerHour = def.MaxPerHour
+	}
+	if s.Identity.Role == "" {
+		s.Identity.Role = RoleViewer
+	}
+	if s.Identity.Namespaces == nil {
+		s.Identity.Namespaces = []string{}
+	}
+	return s
+}
+
+const maxNamespaceList = 100
+
+// ErrInvalid marks settings the admin must correct.
+var ErrInvalid = errors.New("alerts: invalid settings")
+
+func invalidf(format string, a ...any) error {
+	return fmt.Errorf("%w: "+format, append([]any{ErrInvalid}, a...)...)
+}
+
+func checkNamespaces(field string, ns []string) ([]string, error) {
+	out := []string{}
+	for _, n := range ns {
+		n = strings.TrimSpace(n)
+		if n == "" || slices.Contains(out, n) {
+			continue
+		}
+		if !kube.ValidNamespace(n) {
+			return nil, invalidf("%s: %q is not a namespace name", field, clipRunes(n, 63))
+		}
+		out = append(out, n)
+	}
+	if len(out) > maxNamespaceList {
+		return nil, invalidf("%s: at most %d namespaces", field, maxNamespaceList)
+	}
+	return out, nil
+}
+
+// Validate checks s and returns it normalised.
+func (s Settings) Validate() (Settings, error) {
+	for k := range s.Rules {
+		if !slices.Contains(Kinds, k) {
+			return s, invalidf("unknown rule %q", clipRunes(k, 32))
+		}
+	}
+	s = s.normalise()
+	for k, r := range s.Rules {
+		if t, has := thresholds[k]; has && (r.Threshold < t[1] || r.Threshold > t[2]) {
+			return s, invalidf("%s: the threshold must be %d to %d", k, t[1], t[2])
+		}
+		var err error
+		if r.Include, err = checkNamespaces(k+" include", r.Include); err != nil {
+			return s, err
+		}
+		if r.Exclude, err = checkNamespaces(k+" exclude", r.Exclude); err != nil {
+			return s, err
+		}
+		s.Rules[k] = r
+	}
+	if s.RepeatHours < 1 || s.RepeatHours > 168 {
+		return s, invalidf("repeatHours must be 1 to 168")
+	}
+	if s.MaxPerHour < 1 || s.MaxPerHour > 600 {
+		return s, invalidf("maxPerHour must be 1 to 600")
+	}
+	if r := s.Identity.Role; r != RoleViewer && r != RoleEditor && r != RoleAdmin {
+		return s, invalidf("the role of the group is viewer, editor or admin")
+	}
+	var err error
+	if s.Identity.Namespaces, err = checkNamespaces("identity namespaces", s.Identity.Namespaces); err != nil {
+		return s, err
+	}
+	if len(s.Model) > 256 {
+		return s, invalidf("unknown model")
+	}
+	return s, nil
+}

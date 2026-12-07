@@ -165,6 +165,9 @@ type Config struct {
 	// VolumeStats reads the used space of volumes from the kubelets (--volume-stats).
 	VolumeStats VolumeStats
 
+	// Alerts sends alerts to a Telegram group (--alerts).
+	Alerts Alerts
+
 	// ObjectBackup schedules backups to S3-compatible object storage
 	// (--backup-*); off without a bucket.
 	ObjectBackup ObjectBackup
@@ -356,6 +359,10 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 	if err != nil {
 		return nil, err
 	}
+	al, err := alertsFlags(fs, getenv)
+	if err != nil {
+		return nil, err
+	}
 	if f.ReadOnly, err = envBool("K9W_READ_ONLY", f.ReadOnly); err != nil {
 		return nil, err
 	}
@@ -458,6 +465,7 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 		StreamRecheckInterval: streamRecheck,
 		Features:              f,
 		VolumeStats:           *vs,
+		Alerts:                *al,
 		ObjectBackup:          *ob,
 		MaxSubscriptions:      12, // the Pulses dashboard holds eight table subscriptions, the header one more
 		MaxExecSessions:       2,
@@ -667,6 +675,10 @@ func (c *Config) Validate() error {
 	if err := c.ObjectBackup.validate(c.Mode); err != nil {
 		return err
 	}
+	if err := c.Alerts.validate(c.Mode); err != nil {
+		return err
+	}
+	c.Alerts.TokenFile = strings.TrimSpace(c.Alerts.TokenFile)
 	if err := c.VolumeStats.validate(c.Mode); err != nil {
 		return err
 	}

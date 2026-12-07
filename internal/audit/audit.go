@@ -217,6 +217,19 @@ var (
 	// (can-i; Resource "users", Name the account). Asking about oneself is
 	// not recorded.
 	AccessCheck = Action{"access_check"}
+	// AlertSettings is a change of Admin > Alerts (Resource "alerts", Detail a
+	// summary of the rules and the group identity). TelegramLink and
+	// TelegramUnlink are the group linked (User "telegram", Name the group's
+	// title) or removed; AlertCode a one-time link code made; AlertTest a test
+	// message. TelegramQuestion is one question of the group (Name the person's
+	// display name, Detail "tg_user=.. group=.. len=.. tools=.."). Neither a
+	// question, an answer nor the bot token is ever logged.
+	AlertSettings    = Action{"alert_settings"}
+	AlertCode        = Action{"telegram_link_code"}
+	TelegramLink     = Action{"telegram_link"}
+	TelegramUnlink   = Action{"telegram_unlink"}
+	AlertTest        = Action{"alert_test"}
+	TelegramQuestion = Action{"telegram_question"}
 )
 
 // Actions returns every predefined action name, in declaration order.
@@ -229,7 +242,8 @@ func Actions() []string {
 		AIConfigChange, AIConfigReset, AIKeySet, AIKeyDelete, AIConvDelete, ClusterAdd, ClusterUpdate, ClusterRemove, ClusterAccessUpdate, ClusterRBACApplied, ClusterTest, AIProbe, ClusterDown, ClusterUp,
 		ProtectedNamespaceDenied, IntegrityMigrated, IntegrityViolation, AIBlocked, AILeakBlocked, AIMetricsRaw, AIPolicyRefused,
 		WebAuthnRegister, WebAuthnLogin, WebAuthnDelete, WebAuthnRename, BackupExport, BackupRestore, BackupPreview,
-		BackupUpload, BackupBucketPreview, AccessCheck, BackupSettings, BackupStorageTest}
+		BackupUpload, BackupBucketPreview, AccessCheck, BackupSettings, BackupStorageTest,
+		AlertSettings, AlertCode, TelegramLink, TelegramUnlink, AlertTest, TelegramQuestion}
 	out := make([]string, len(all))
 	for i, a := range all {
 		out[i] = a.String()

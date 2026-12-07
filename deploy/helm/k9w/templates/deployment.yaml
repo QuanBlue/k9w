@@ -47,7 +47,13 @@
 {{- fail "strategy: RollingUpdate needs replicaCount above 1: one pod does not watch for what another changes, so two must never run at once" -}}
 {{- end -}}
 {{- $startup := .Values.startupProbe | default dict -}}
-{{- $chartMounts := or $aiFile $aiKeys $volCA $persist $auditPersist $hookToken $hookCA $obKeys $obToken $obCA $obSTSCA -}}
+{{- /* Telegram alerts: the bot token is a file of an existing Secret, never a value. */ -}}
+{{- $alerts := .Values.alerts | default dict -}}
+{{- $tg := $alerts.telegram | default dict -}}
+{{- if and $alerts.enabled (not $tg.existingSecret) -}}
+{{- fail "alerts.enabled needs alerts.telegram.existingSecret: a Secret of this namespace holding the Telegram bot token" -}}
+{{- end -}}
+{{- $chartMounts := or $alerts.enabled $aiFile $aiKeys $volCA $persist $auditPersist $hookToken $hookCA $obKeys $obToken $obCA $obSTSCA -}}
 {{- $mounts := or $chartMounts (not (empty .Values.extraVolumeMounts)) -}}
 {{- $volumes := or $chartMounts (not (empty .Values.extraVolumes)) -}}
 apiVersion: apps/v1
@@ -306,6 +312,23 @@ spec:
               value: /etc/k9w/volstats/ca.crt
             {{- end }}
             {{- end }}
+            {{- if $alerts.enabled }}
+            # Alerts in a Telegram group (`alerts` in values.yaml).
+            - name: K9W_ALERTS
+              value: "true"
+            - name: K9W_ALERTS_TELEGRAM_TOKEN_FILE
+              value: /etc/k9w/alerts/token
+            - name: K9W_ALERTS_TELEGRAM_POLL_TIMEOUT
+              value: {{ $tg.pollTimeout | default "30s" | quote }}
+            - name: K9W_ALERTS_QUESTIONS_PER_HOUR
+              value: {{ ($alerts.rateLimit).questionsPerHour | default 20 | quote }}
+            - name: K9W_ALERTS_QUESTIONS_PER_USER_MINUTE
+              value: {{ ($alerts.rateLimit).questionsPerUserPerMinute | default 5 | quote }}
+            {{- with $alerts.publicURL }}
+            - name: K9W_ALERTS_PUBLIC_URL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- end }}
             {{- if .Values.ai.enabled }}
             # Also read by `k9w ai check` run with kubectl exec.
             - name: K9W_FEATURE_AI
@@ -369,6 +392,12 @@ spec:
             # Mounted as a directory, so that a rotated token appears in it.
             - name: audit-token
               mountPath: /etc/k9w/audit/token
+              readOnly: true
+            {{- end }}
+            {{- if $alerts.enabled }}
+            # Mounted as a directory, so that a rotated token appears in it.
+            - name: alerts-token
+              mountPath: /etc/k9w/alerts
               readOnly: true
             {{- end }}
             {{- if $hookCA }}
@@ -445,6 +474,14 @@ spec:
             secretName: {{ $hook.tokenSecret.name }}
             items:
               - key: {{ $hook.tokenSecret.key | default "token" }}
+                path: token
+        {{- end }}
+        {{- if $alerts.enabled }}
+        - name: alerts-token
+          secret:
+            secretName: {{ $tg.existingSecret }}
+            items:
+              - key: {{ $tg.tokenKey | default "token" }}
                 path: token
         {{- end }}
         {{- if $hookCA }}

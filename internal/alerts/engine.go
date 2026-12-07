@@ -1,0 +1,382 @@
+package alerts
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+)
+
+// Event is something that happened once and is told once: a suspected attack.
+type Event struct {
+	// Kind is KindSecurity today.
+	Kind string `json:"kind"`
+	// Name tells events of one kind apart ("credential_guessing alice").
+	Name   string    `json:"name"`
+	Detail string    `json:"detail,omitempty"`
+	At     time.Time `json:"at"`
+}
+
+// Notify takes an event for the group, from any replica. It never blocks: it
+// is called from the audit log.
+func (s *Service) Notify(e Event) {
+	if s == nil {
+		return
+	}
+	if e.At.IsZero() {
+		e.At = s.now()
+	}
+	if e.Kind == "" {
+		e.Kind = KindSecurity
+	}
+	e.Name, e.Detail = clipRunes(e.Name, 200), clipRunes(e.Detail, 300)
+	select {
+	case s.events <- e:
+	default:
+		s.log.Warn("alerts: too many events at once; one was dropped", "kind", e.Kind)
+	}
+}
+
+// collectEvents writes what Notify took into the store, where the replica that
+// sends reads it.
+func (s *Service) collectEvents(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case e := <-s.events:
+			l, err := read[Link](ctx, s.o.Backend, keyLink)
+			if err == nil && l.ChatID == 0 {
+				continue // nobody to tell
+			}
+			err = mutate(ctx, s.o.Backend, keyRuntime, func(rt *runtime) error {
+				rt.Inbox = append(rt.Inbox, e)
+				if n := len(rt.Inbox) - maxInbox; n > 0 {
+					rt.Inbox = rt.Inbox[n:]
+				}
+				return nil
+			})
+			if err != nil {
+				s.log.Warn("alerts: cannot keep an event", "kind", e.Kind, "err", err)
+			}
+		}
+	}
+}
+
+// engine checks the cluster and sends what is due, on the replica that leads.
+func (s *Service) engine(ctx context.Context) {
+	var release func()
+	defer func() {
+		if release != nil {
+			release()
+		}
+	}()
+	var checked time.Time
+	t := time.NewTicker(s.o.Tick)
+	defer t.Stop()
+	for {
+		st, err := s.settings(ctx)
+		link, lerr := read[Link](ctx, s.o.Backend, keyLink)
+		if err == nil && lerr == nil && link.ChatID != 0 {
+			// The kubelets are polled only while the volume rule needs it.
+			want := st.Rules[KindPVCUsage].Enabled && s.o.Volumes != nil
+			switch {
+			case want && release == nil:
+				release = s.o.Volumes.Acquire()
+			case !want && release != nil:
+				release()
+				release = nil
+			}
+			if now := s.now(); checked.IsZero() || now.Sub(checked) >= s.o.CheckEvery {
+				checked = now
+				s.check(ctx, st)
+			}
+			s.flush(ctx, st, link.ChatID)
+		} else if err != nil {
+			s.log.Warn("alerts: cannot read the settings", "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// check reads the cluster and brings the open alerts up to date.
+func (s *Service) check(ctx context.Context, st Settings) {
+	var found []Finding
+	failed := map[string]string{}
+	if s.o.Cluster != nil {
+		cs, err := s.o.Cluster()
+		if err != nil {
+			for _, k := range Kinds {
+				if k != KindSecurity && st.Rules[k].Enabled {
+					failed[k] = "no Kubernetes client"
+				}
+			}
+		} else {
+			cctx, cancel := context.WithTimeout(ctx, 40*time.Second)
+			defer cancel()
+			found, failed = checker{cs: cs, volumes: s.o.Volumes, now: s.now()}.collect(cctx, st)
+		}
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	if s.o.Hidden != nil {
+		found = slices.DeleteFunc(found, func(f Finding) bool { return f.Namespace != "" && s.o.Hidden(f.Namespace, f.Name) })
+	}
+	if err := mutate(ctx, s.o.Backend, keyRuntime, func(rt *runtime) error {
+		s.reconcile(rt, st, found, failed)
+		return nil
+	}); err != nil {
+		s.log.Warn("alerts: cannot store the open alerts", "err", err)
+	}
+}
+
+// reconcile applies one check to the open alerts.
+func (s *Service) reconcile(rt *runtime, st Settings, found []Finding, failed map[string]string) {
+	now := s.now()
+	if rt.Open == nil {
+		rt.Open = map[string]*Open{}
+	}
+	rt.Status.RuleErrors = failed
+	seen := map[string]bool{}
+	for _, f := range found {
+		k := f.key()
+		seen[k] = true
+		o := rt.Open[k]
+		if o == nil {
+			if len(rt.Open) >= maxOpen {
+				continue
+			}
+			o = &Open{Kind: f.Kind, Namespace: f.Namespace, Name: f.Name, FirstSeen: now}
+			rt.Open[k] = o
+		}
+		o.Detail, o.LastSeen, o.Resolved = f.Detail, now, false
+	}
+	for k, o := range rt.Open {
+		if o.Kind == KindSecurity {
+			continue
+		}
+		switch {
+		case !st.Rules[o.Kind].Enabled || !st.Rules[o.Kind].matches(o.Namespace):
+			delete(rt.Open, k) // the admin stopped asking: not a resolution
+		case seen[k] || failed[o.Kind] != "":
+		case now.Sub(o.LastSeen) < s.o.ResolveAfter:
+			// A looping container is briefly well between two starts.
+		case o.Sent.IsZero():
+			delete(rt.Open, k) // gone before anyone was told
+		default:
+			o.Resolved = true
+		}
+	}
+}
+
+// message is one grouped message about to be sent.
+type message struct {
+	id    string
+	kind  string
+	state string
+	keys  []string
+	lines []string
+}
+
+const maxLines = 20
+
+// due groups what must be told now: per kind, new alerts once the window of the
+// first one has passed, reminders, and resolutions.
+func (s *Service) due(rt *runtime, st Settings) []message {
+	now := s.now()
+	repeat := time.Duration(st.RepeatHours) * time.Hour
+	type group struct {
+		keys   []string
+		oldest time.Time
+	}
+	groups := map[[2]string]*group{}
+	add := func(kind, state, key string, since time.Time) {
+		g := groups[[2]string{kind, state}]
+		if g == nil {
+			g = &group{oldest: since}
+			groups[[2]string{kind, state}] = g
+		}
+		g.keys = append(g.keys, key)
+		if since.Before(g.oldest) {
+			g.oldest = since
+		}
+	}
+	for k, o := range rt.Open {
+		switch {
+		case o.Resolved:
+			add(o.Kind, "resolved", k, now)
+		case o.Sent.IsZero():
+			add(o.Kind, "firing", k, o.FirstSeen)
+		case o.Kind != KindSecurity && now.Sub(o.Sent) >= repeat:
+			add(o.Kind, "repeat", k, o.Sent)
+		}
+	}
+	var out []message
+	for _, kind := range Kinds {
+		for _, state := range []string{"firing", "repeat", "resolved"} {
+			g := groups[[2]string{kind, state}]
+			if g == nil || state == "firing" && now.Sub(g.oldest) < s.o.Window {
+				continue
+			}
+			slices.Sort(g.keys)
+			m := message{id: randomText(8), kind: kind, state: state, keys: g.keys}
+			for _, k := range g.keys {
+				o := rt.Open[k]
+				line := o.Name
+				if o.Namespace != "" {
+					line = o.Namespace + "/" + o.Name
+				}
+				if o.Detail != "" && state != "resolved" {
+					line += ": " + o.Detail
+				}
+				m.lines = append(m.lines, line)
+			}
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+func (m message) html() string {
+	head := "🔴 <b>" + kindTitles[m.kind] + "</b>"
+	switch m.state {
+	case "repeat":
+		head = "🟠 <b>Still open: " + kindTitles[m.kind] + "</b>"
+	case "resolved":
+		head = "✅ <b>Resolved: " + kindTitles[m.kind] + "</b>"
+	}
+	if len(m.lines) > 1 {
+		head += fmt.Sprintf(" (%d)", len(m.lines))
+	}
+	var b strings.Builder
+	b.WriteString(head)
+	for i, l := range m.lines {
+		next := "\n• " + escape(clipRunes(l, 300))
+		if i >= maxLines || units(b.String())+units(next) > maxMessage-64 {
+			fmt.Fprintf(&b, "\n… and %d more", len(m.lines)-i)
+			break
+		}
+		b.WriteString(next)
+	}
+	return b.String()
+}
+
+func (m message) delivery(result, problem string) Delivery {
+	items := m.lines
+	if len(items) > 10 {
+		items = items[:10]
+	}
+	return Delivery{ID: m.id, Kind: m.kind, State: m.state, Count: len(m.lines), Items: slices.Clone(items), Result: result, Error: problem}
+}
+
+// flush takes the events other replicas left, then sends what is due within
+// the hourly limit of the group.
+func (s *Service) flush(ctx context.Context, st Settings, chat int64) {
+	var due []message
+	err := mutate(ctx, s.o.Backend, keyRuntime, func(rt *runtime) error {
+		due = nil
+		changed := s.takeInbox(rt, st)
+		now := s.now()
+		rt.Sent = slices.DeleteFunc(rt.Sent, func(t time.Time) bool { return now.Sub(t) >= time.Hour })
+		all := s.due(rt, st)
+		room := max(st.MaxPerHour-len(rt.Sent), 0)
+		if len(all) > room {
+			// Said once, not at every tick: until something is sent again.
+			if n := len(rt.Deliveries); n == 0 || rt.Deliveries[n-1].Result != "held" {
+				s.logDelivery(rt, all[room].delivery("held", "the group's limit of messages per hour is reached"))
+				changed = true
+			}
+			all = all[:room]
+		}
+		due = all
+		if !changed {
+			return errKeep
+		}
+		return nil
+	})
+	if err != nil {
+		s.log.Warn("alerts: cannot read what is due", "err", err)
+		return
+	}
+	if len(due) == 0 {
+		return
+	}
+	c, err := s.client()
+	if err != nil {
+		return
+	}
+	for _, m := range due {
+		var buttons []button
+		if m.state != "resolved" && st.Chat && s.o.AI != nil {
+			buttons = append(buttons, button{Text: "Ask AI", Data: "ask:" + m.id})
+		}
+		if u := s.link(); u != "" {
+			buttons = append(buttons, button{Text: "Open in k9w", URL: u})
+		}
+		_, err := c.send(ctx, chat, m.html(), 0, buttons)
+		if ctx.Err() != nil {
+			return
+		}
+		serr := mutate(ctx, s.o.Backend, keyRuntime, func(rt *runtime) error {
+			if err != nil {
+				// The same failure at every tick is one line of the log.
+				if n := len(rt.Deliveries); n > 0 && rt.Deliveries[n-1].Result == "failed" && rt.Deliveries[n-1].Error == err.Error() {
+					return errKeep
+				}
+				s.logDelivery(rt, m.delivery("failed", err.Error()))
+				return nil
+			}
+			now := s.now()
+			rt.Sent = append(rt.Sent, now)
+			s.logDelivery(rt, m.delivery("sent", ""))
+			for _, k := range m.keys {
+				o := rt.Open[k]
+				switch {
+				case o == nil:
+				case m.state == "resolved" && o.Resolved, o.Kind == KindSecurity:
+					delete(rt.Open, k)
+				default:
+					o.Sent = now
+				}
+			}
+			return nil
+		})
+		if serr != nil {
+			s.log.Warn("alerts: cannot record a sent message", "err", serr)
+		}
+		if err != nil {
+			s.log.Warn("alerts: cannot send to Telegram", "err", err)
+			return
+		}
+	}
+}
+
+// takeInbox turns the events into open alerts that are told once.
+func (s *Service) takeInbox(rt *runtime, st Settings) bool {
+	if len(rt.Inbox) == 0 {
+		return false
+	}
+	if rt.Open == nil {
+		rt.Open = map[string]*Open{}
+	}
+	for _, e := range rt.Inbox {
+		if !st.Rules[KindSecurity].Enabled || e.Kind != KindSecurity || len(rt.Open) >= maxOpen {
+			continue
+		}
+		k := e.Kind + "||" + e.Name
+		o := rt.Open[k]
+		if o == nil {
+			o = &Open{Kind: e.Kind, Name: e.Name, FirstSeen: e.At}
+			rt.Open[k] = o
+		}
+		o.Detail, o.LastSeen = e.Detail, e.At
+	}
+	rt.Inbox = nil
+	return true
+}

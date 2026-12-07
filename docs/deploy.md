@@ -489,6 +489,81 @@ networkPolicy:
 
 The address is checked like a model provider's (`ai.allowCidrs`, `ai.denyCidrs`): in a cluster, loopback and k9w's own API server are refused, private addresses (the usual place of a Prometheus) are allowed, and no redirect is followed. The values are rendered into the ConfigMap `<fullname>-ai` together with `ai.config`; a configuration saved in the admin console replaces the file completely, but the console form carries the Prometheus along, so saving there keeps it. Test it in the admin console, section AI, block "Metrics (Prometheus)", button "Test connection" (it asks for the build info, or a trivial query).
 
+## Telegram alerts
+
+k9w can send alerts to one Telegram group and let that group ask the AI assistant read-only
+questions. It only makes outbound HTTPS requests to `api.telegram.org` (long polling): nothing
+has to reach k9w from the internet. Read [security.md](security.md#telegram-alerts) first:
+what is sent leaves your network, and everyone in the group reads it.
+
+1. In Telegram, talk to `@BotFather`: `/newbot`, pick a name, keep the token.
+2. Put the token in a Secret of k9w's namespace. Keep it out of shell history and values files:
+
+   ```sh
+   kubectl -n k9w create secret generic k9w-telegram --from-file=token=./bot-token.txt
+   ```
+
+3. Turn it on:
+
+   ```yaml
+   alerts:
+     enabled: true
+     telegram:
+       existingSecret: k9w-telegram
+       tokenKey: token          # the default
+       pollTimeout: 30s
+     rateLimit:
+       questionsPerHour: 20
+       questionsPerUserPerMinute: 5
+     publicURL: ""              # the link in messages; empty: externalURL
+     certificateExpiry: false   # see below
+   ```
+
+4. Add the bot to the group.
+5. In k9w, **Admin > Alerts**, make a link code and send `/link <code>` in the group within 10
+   minutes. k9w stores that group's chat ID and ignores every other chat. **Send test message**
+   checks the way there.
+
+**Privacy mode.** With BotFather's privacy mode on (the default), a bot in a group receives
+commands (`/ask`, `/link`) and replies to its own messages. To have plain `@botname` mentions
+answered too, turn privacy mode off (`/setprivacy`) or make the bot a group admin, then remove
+it from the group and add it again.
+
+**The rules** are set in Admin > Alerts and watch the primary cluster. The chart gives k9w's own
+ServiceAccount `get` and `list` on pods and nodes (ClusterRole `<cluster>-alerts`). Two rules
+need more:
+
+- *Volume almost full* needs `volumeStats.enabled` ([Volume statistics](#volume-statistics)).
+- *Certificate expiring* needs `alerts.certificateExpiry: true`, which gives k9w's own
+  ServiceAccount `list` on the Secrets of every namespace. It reads the end date of the
+  certificates of type `kubernetes.io/tls` and keeps nothing else.
+
+Objects in protected namespaces, and k9w's own, are never named in the group.
+
+**The assistant** in the group needs `ai.enabled` and a model with a shared key. It uses the
+same limits and records as any account, under the name `_telegram`.
+
+**NetworkPolicy.** With `alerts.enabled` the policy allows TCP 443 for Telegram
+(`networkPolicy.telegram`). `networkPolicy.strict` needs `networkPolicy.telegram.to`, for
+example Telegram's published ranges (check them, they can change):
+
+```yaml
+networkPolicy:
+  telegram:
+    to:
+      - ipBlock: {cidr: 149.154.160.0/20}
+      - ipBlock: {cidr: 91.108.4.0/22}
+```
+
+Behind an egress proxy, set `HTTPS_PROXY` through `extraEnv` and point `to` at the proxy.
+
+**Replicas.** One replica polls and sends: the one holding a claim in the Secret `k9w-alerts`.
+When it stops, another takes over (at once on a clean shutdown, else within about a minute).
+Rate limits of questions are counted by that replica and start again when it changes.
+
+**Outside a cluster** (local mode): `k9w --alerts --alerts-telegram-token-file=./token`; the
+state is in `alerts.json` next to the users file.
+
 ## Volume statistics
 
 Off by default. `--set volumeStats.enabled=true` adds `USED` and `%USED` to the PersistentVolumeClaims and PersistentVolumes tables, from the kubelets' `/stats/summary`. The chart creates:
@@ -761,6 +836,7 @@ several, and needs no database and no volume.
 | `k9w-portforwards` | Open port forwards (what is needed to serve them is encrypted) | no |
 | `k9w-challenges` | Passkey requests waiting for an answer (encrypted, 2 minutes) | no |
 | `k9w-prefs` | The UI preferences of each account (theme, line wrap, panel sizes, guide hint, assistant model), at most 8 KiB each. A pod starts without it; each browser then keeps its own | yes |
+| `k9w-alerts` | The alert rules, the linked Telegram group and what the poller remembers (open alerts, the last 50 messages). Never the bot token | yes |
 | `k9w-conv-0` … `k9w-conv-15` | Assistant conversations and their waiting proposals (encrypted with `conv-key`, 7 days, at most 900 KiB each) | only when included (`--include-conversations`, the console's checkbox, `includeConversations`) |
 
 A pod does not start when one of those it needs cannot be read. Writes are small and rare:
@@ -848,7 +924,7 @@ ServiceAccount, Role, RoleBinding and NetworkPolicy are removed once it succeeds
 
 | What | After `helm uninstall` |
 |---|---|
-| Secrets `k9w-users`, `k9w-keys`, `k9w-ai`, `k9w-clusters`, `k9w-logins`, `k9w-activity`, `k9w-stats`, `k9w-ai-usage`, `k9w-portforwards`, `k9w-challenges`, `k9w-prefs`, `k9w-conv-0` … `15` | deleted by the hook |
+| Secrets `k9w-users`, `k9w-keys`, `k9w-ai`, `k9w-clusters`, `k9w-logins`, `k9w-activity`, `k9w-stats`, `k9w-ai-usage`, `k9w-portforwards`, `k9w-challenges`, `k9w-prefs`, `k9w-alerts`, `k9w-conv-0` … `15` | deleted by the hook |
 | Claims `<release>-k9w-data` and `-audit` the chart created (also when persistence is off by now) | deleted by the hook. A volume with `reclaimPolicy: Retain` stays: `kubectl get pv` |
 | Deployment, Service, ServiceAccounts, Ingress or HTTPRoute, NetworkPolicy, PodDisruptionBudget, ConfigMap, Roles and bindings, ClusterRoles and bindings, admission policy | deleted by Helm |
 | The namespace | kept: `kubectl delete namespace k9w` if nothing else is in it |
@@ -885,7 +961,7 @@ claims you made):
 ```sh
 kubectl delete validatingadmissionpolicybinding,validatingadmissionpolicy k9w-k9w-state
 kubectl -n k9w delete secret k9w-users k9w-keys k9w-ai k9w-clusters k9w-logins \
-  k9w-activity k9w-stats k9w-ai-usage k9w-portforwards k9w-challenges k9w-prefs \
+  k9w-activity k9w-stats k9w-ai-usage k9w-portforwards k9w-challenges k9w-prefs k9w-alerts \
   $(printf 'k9w-conv-%d ' $(seq 0 15))
 kubectl -n k9w delete deployment,service,serviceaccount,configmap,networkpolicy,role,rolebinding \
   -l app.kubernetes.io/name=k9w

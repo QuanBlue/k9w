@@ -58,6 +58,9 @@ func (t *turn) screen(ctx context.Context, ct ClientTurn, now time.Time) *reject
 		return nil
 	}
 	user := t.id.Username
+	if t.svc != nil && t.svc.asker != "" {
+		user = t.svc.asker
+	}
 
 	wait := func() time.Duration {
 		s.mu.Lock()

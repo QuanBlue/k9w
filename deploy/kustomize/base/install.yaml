@@ -274,6 +274,24 @@ type: Opaque
 apiVersion: v1
 kind: Secret
 metadata:
+  name: k9w-alerts
+  namespace: k9w
+  labels:
+    app.kubernetes.io/name: k9w
+    app.kubernetes.io/instance: k9w
+    app.kubernetes.io/version: "0.1.3"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: k9w-0.1.3
+  annotations:
+    helm.sh/resource-policy: keep
+type: Opaque
+---
+# Source: k9w/templates/secrets.yaml
+# Created empty; k9w fills it and may only get and update it. Kept on uninstall.
+# The name is fixed, so one release per namespace.
+apiVersion: v1
+kind: Secret
+metadata:
   name: k9w-conv-0
   namespace: k9w
   labels:
@@ -793,7 +811,7 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: [secrets]
-    resourceNames: [k9w-users, k9w-keys, k9w-ai, k9w-clusters, k9w-logins, k9w-activity, k9w-stats, k9w-ai-usage, k9w-portforwards, k9w-challenges, k9w-prefs, k9w-conv-0, k9w-conv-1, k9w-conv-2, k9w-conv-3, k9w-conv-4, k9w-conv-5, k9w-conv-6, k9w-conv-7, k9w-conv-8, k9w-conv-9, k9w-conv-10, k9w-conv-11, k9w-conv-12, k9w-conv-13, k9w-conv-14, k9w-conv-15]
+    resourceNames: [k9w-users, k9w-keys, k9w-ai, k9w-clusters, k9w-logins, k9w-activity, k9w-stats, k9w-ai-usage, k9w-portforwards, k9w-challenges, k9w-prefs, k9w-alerts, k9w-conv-0, k9w-conv-1, k9w-conv-2, k9w-conv-3, k9w-conv-4, k9w-conv-5, k9w-conv-6, k9w-conv-7, k9w-conv-8, k9w-conv-9, k9w-conv-10, k9w-conv-11, k9w-conv-12, k9w-conv-13, k9w-conv-14, k9w-conv-15]
     verbs: [get, update]
 ---
 # Source: k9w/templates/rbac.yaml
@@ -1010,7 +1028,7 @@ spec:
         # What is matched, not a permission.
         resources:
           - secrets
-        resourceNames: [k9w-users, k9w-keys, k9w-ai, k9w-clusters, k9w-logins, k9w-activity, k9w-stats, k9w-ai-usage, k9w-portforwards, k9w-challenges, k9w-prefs, k9w-conv-0, k9w-conv-1, k9w-conv-2, k9w-conv-3, k9w-conv-4, k9w-conv-5, k9w-conv-6, k9w-conv-7, k9w-conv-8, k9w-conv-9, k9w-conv-10, k9w-conv-11, k9w-conv-12, k9w-conv-13, k9w-conv-14, k9w-conv-15]
+        resourceNames: [k9w-users, k9w-keys, k9w-ai, k9w-clusters, k9w-logins, k9w-activity, k9w-stats, k9w-ai-usage, k9w-portforwards, k9w-challenges, k9w-prefs, k9w-alerts, k9w-conv-0, k9w-conv-1, k9w-conv-2, k9w-conv-3, k9w-conv-4, k9w-conv-5, k9w-conv-6, k9w-conv-7, k9w-conv-8, k9w-conv-9, k9w-conv-10, k9w-conv-11, k9w-conv-12, k9w-conv-13, k9w-conv-14, k9w-conv-15]
   matchConditions:
     # k9w's own writes are never judged.
     - name: not-k9w

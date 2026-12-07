@@ -1,7 +1,7 @@
 // :admin — the admin console (local mode) for members of k9w:super-admin: a sidebar of sections
-// (Users, Audit log, Security, Server, AI, Clusters, Statistics, Backup) and the section on the right, inside the main frame.
+// (Users, Audit log, Security, Server, AI, Alerts, Clusters, Statistics, Backup) and the section on the right, inside the main frame.
 // A k9w cluster admin sees Users, Audit log, Clusters and Statistics, for its clusters; the server enforces that too.
-// 1-8 jump to a section, Tab moves between the sidebar and the content, j/k move in the
+// 1-9 jump to a section, Tab moves between the sidebar and the content, j/k move in the
 // sidebar. The section registers its keys with the console (not with the app), which adds
 // its own: the console is the one view the app knows. Routes: /ns/_/admin/<section>.
 
@@ -27,6 +27,9 @@ const AdminAI = lazyView(() => import("../ai/admin/AdminAI"), "AI", "the AI sect
 
 // The Backup section (export, import and restore) is its own chunk as well.
 const BackupSection = lazyView(() => import("./backup/BackupSection"), "Backup", "the Backup section");
+
+// The Alerts section (the Telegram group and the rules) too.
+const AlertsSection = lazyView(() => import("./alerts/AlertsSection"), "Alerts", "the Alerts section");
 
 export function AdminView(props: { section: AdminSection }): JSX.Element {
   const env = useEnv();
@@ -80,7 +83,7 @@ function Console(props: { section: () => AdminSection }): JSX.Element {
 
   // Not while a dialog is open (the "unsaved changes" one a section change asks): it has the keys.
   const focusSide = () => queueMicrotask(() => !document.querySelector("[data-modal]") && side?.focus({ preventScroll: true }));
-  const focusContent = () => queueMicrotask(() => document.querySelector<HTMLElement>("#main-grid, #settings-list, #aiadmin-list, #stats-root, #backup-root")?.focus({ preventScroll: true }));
+  const focusContent = () => queueMicrotask(() => document.querySelector<HTMLElement>("#main-grid, #settings-list, #aiadmin-list, #stats-root, #backup-root, #alerts-root")?.focus({ preventScroll: true }));
 
   function go(id: AdminSection) {
     if (id !== section()) env.router.navigate(adminRoute(id), { replace: true });
@@ -192,6 +195,9 @@ function Console(props: { section: () => AdminSection }): JSX.Element {
             </Match>
             <Match when={section() === "stats"}>
               <StatsSection />
+            </Match>
+            <Match when={section() === "alerts"}>
+              <AlertsSection />
             </Match>
             <Match when={section() === "backup"}>
               <BackupSection />

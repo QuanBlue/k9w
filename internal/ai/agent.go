@@ -87,6 +87,9 @@ type turn struct {
 
 	acquired bool // holds the identity's running slot
 	finished bool
+
+	// svc marks the turn of a service identity (servicechat.go); nil: a person.
+	svc *serviceTurn
 }
 
 // run is the turn after begin: the loop, then the closing bookkeeping.
@@ -283,7 +286,13 @@ func (t *turn) loop() endInfo {
 // prepare gets the cluster reader, the provider and the tools ready. It
 // returns how the turn ends when that is not possible.
 func (t *turn) prepare() *endInfo {
-	r, err := t.s.opt.Reader(t.id)
+	var r Reader
+	var err error
+	if t.svc != nil {
+		r = t.svc.reader
+	} else {
+		r, err = t.s.opt.Reader(t.id)
+	}
 	if err != nil || r == nil {
 		return &endInfo{End: EndError, Code: "forbidden", Note: noteNoClient, failed: true}
 	}
@@ -293,6 +302,12 @@ func (t *turn) prepare() *endInfo {
 		return &endInfo{End: EndError, Code: "provider", Note: noteNoProvider, failed: true}
 	}
 	t.reader, t.prov = r, prov
+	if t.svc != nil {
+		// What is read here leaves the cluster for a chat: redacted always.
+		t.tb = NewToolbox(r, true)
+		t.tools = serviceToolDefs()
+		return nil
+	}
 	t.tb = NewToolbox(r, t.pc.RedactOn())
 	t.tb.scopeNS = t.ns
 	if t.s.opt.SecretReveal {
@@ -476,6 +491,9 @@ func (t *turn) handleCalls(calls []ToolCall, cutOff bool) *endInfo {
 			res[i] = errResult(c.ID, resCutOff)
 		case over:
 			res[i] = errResult(c.ID, resToolLimit)
+		case t.svc != nil && !slices.Contains(serviceTools, c.Name):
+			// Not offered, and refused however the model came to call it.
+			res[i] = errResult(c.ID, resNotInChat)
 		case c.Name == ToolAskUser:
 			t.s.opt.Stats.Tool(c.Name)
 			q, err := ParseQuestion(c)

@@ -118,6 +118,42 @@ subjects:
   - kind: ServiceAccount
     name: {{ $sa }}
     namespace: {{ .Release.Namespace }}
+{{- if (.Values.alerts).enabled }}
+---
+# The alert rules (alerts.enabled): k9w watches pods and nodes with its own account,
+# not as a user. Read-only. With alerts.certificateExpiry it also lists Secrets in
+# every namespace, for the end dates of the TLS certificates.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $cluster }}-alerts
+  labels:
+    {{- include "k9w.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [pods, nodes]
+    verbs: [get, list]
+  {{- if .Values.alerts.certificateExpiry }}
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [list]
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $cluster }}-alerts
+  labels:
+    {{- include "k9w.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $cluster }}-alerts
+subjects:
+  - kind: ServiceAccount
+    name: {{ $sa }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}
 {{- if ne (toString ((.Values.rbac).nodeHealth)) "false" }}
 ---
 # The health of the primary cluster in Admin > Clusters (NODES, CPU, MEM): k9w reads the nodes and

@@ -211,7 +211,7 @@ are one. Fixed names: one release per namespace. k9w-conv-0 to k9w-conv-15 hold 
 assistant's conversations, sealed (ADR 0014).
 */}}
 {{- define "k9w.secretNames" -}}
-k9w-users k9w-keys k9w-ai k9w-clusters k9w-logins k9w-activity k9w-stats k9w-ai-usage k9w-portforwards k9w-challenges k9w-prefs{{ range $i := until 16 }} k9w-conv-{{ $i }}{{ end }}
+k9w-users k9w-keys k9w-ai k9w-clusters k9w-logins k9w-activity k9w-stats k9w-ai-usage k9w-portforwards k9w-challenges k9w-prefs k9w-alerts{{ range $i := until 16 }} k9w-conv-{{ $i }}{{ end }}
 {{- end -}}
 
 {{/*
@@ -278,6 +278,7 @@ Secret).
 {{- $hook := ((.Values.audit | default dict).webhook) | default dict -}}
 {{- if (($hook.tokenSecret) | default dict).name -}}{{- $names = append $names $hook.tokenSecret.name -}}{{- end -}}
 {{- if ((.Values.ingress | default dict).tls | default dict).secretName -}}{{- $names = append $names .Values.ingress.tls.secretName -}}{{- end -}}
+{{- if (((.Values.alerts | default dict).telegram) | default dict).existingSecret -}}{{- $names = append $names .Values.alerts.telegram.existingSecret -}}{{- end -}}
 {{- $names | uniq | join "," -}}
 {{- end -}}
 

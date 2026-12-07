@@ -87,7 +87,14 @@ func (c *conn) newStream(id string, exec bool) *ioStream {
 // One stream at a time waits and queues. Dozens of log streams that passed the
 // marks together would each add a batch on top of them, and that could push a
 // slow but healthy client over the hard cap.
-func (c *conn) sendStream(st *ioStream, f outFrame) bool {
+func (c *conn) sendStream(st *ioStream, f outFrame) bool { return c.sendStreamFrame(st, f, false) }
+
+// sendLast is sendStream for the frame that ends st: st gives up its slot
+// before the client can read the frame, so that a client at its limit may
+// subscribe again at once.
+func (c *conn) sendLast(st *ioStream, f outFrame) { c.sendStreamFrame(st, f, true) }
+
+func (c *conn) sendStreamFrame(st *ioStream, f outFrame, last bool) bool {
 	if c.gate != nil {
 		select {
 		case c.gate <- struct{}{}:
@@ -103,6 +110,9 @@ func (c *conn) sendStream(st *ioStream, f outFrame) bool {
 	defer c.mu.Unlock()
 	if c.streams[st.id] != st {
 		return false
+	}
+	if last {
+		delete(c.streams, st.id)
 	}
 	c.enqueueFrame(f)
 	return true
@@ -273,7 +283,7 @@ func (c *conn) runLogs(st *ioStream, src Streamer, opts kube.LogOptions) {
 	}
 	if err != nil {
 		if st.ctx.Err() == nil {
-			c.sendStream(st, outFrame{b: streamErrFrame(st.id, err)})
+			c.sendLast(st, outFrame{b: streamErrFrame(st.id, err)})
 		}
 		return
 	}
@@ -285,10 +295,10 @@ func (c *conn) runLogs(st *ioStream, src Streamer, opts kube.LogOptions) {
 	case st.ctx.Err() != nil:
 		// closed by the client or the connection; send nothing
 	case err == nil:
-		c.sendStream(st, outFrame{b: endFrame(st.id)})
+		c.sendLast(st, outFrame{b: endFrame(st.id)})
 	default:
 		c.log.Debug("log stream failed", "err", err)
-		c.sendStream(st, outFrame{b: errFrame(st.id, http.StatusBadGateway, "log stream interrupted")})
+		c.sendLast(st, outFrame{b: errFrame(st.id, http.StatusBadGateway, "log stream interrupted")})
 	}
 }
 

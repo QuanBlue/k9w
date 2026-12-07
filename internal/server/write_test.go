@@ -610,7 +610,7 @@ func TestWriteNeedsAuditor(t *testing.T) {
 func TestMeShowsWriteFeatures(t *testing.T) {
 	e := newWriteEnv(t, false, &writeAuth{stepUp: true}, "--read-only=false", "--feature-secret-reveal")
 	w := e.do("GET", "/api/me", "", false)
-	if !strings.Contains(w.Body.String(), `"features":{"readOnly":false,"exec":false,"secretReveal":true,"portForward":false,"ai":false,"history":true}`) {
+	if !strings.Contains(w.Body.String(), `"features":{"readOnly":false,"exec":false,"secretReveal":true,"portForward":false,"ai":false,"history":true,"rightsizing":true}`) {
 		t.Fatalf("me %s", w.Body)
 	}
 }

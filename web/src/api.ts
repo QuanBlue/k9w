@@ -21,6 +21,8 @@ export interface Features {
   exec: boolean;
   secretReveal: boolean;
   portForward: boolean;
+  /** Right-sizing suggestions (:rightsizing). */
+  rightsizing?: boolean;
   /** The assistant (:ai) is on for this account. Absent on older servers: off. */
   ai?: boolean;
   /** Object changes are recorded (the Change history view). Absent: off. */

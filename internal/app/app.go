@@ -38,6 +38,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/portforward"
 	"github.com/QuanBlue/k9w/internal/prefs"
 	"github.com/QuanBlue/k9w/internal/protect"
+	"github.com/QuanBlue/k9w/internal/rightsizing"
 	"github.com/QuanBlue/k9w/internal/server"
 	"github.com/QuanBlue/k9w/internal/settings"
 	"github.com/QuanBlue/k9w/internal/stats"
@@ -81,12 +82,14 @@ type Deps struct {
 	// The central state of a cluster (Secrets k9w-logins, k9w-activity,
 	// k9w-stats, k9w-ai-usage, k9w-portforwards and k9w-challenges). With
 	// UsersBackend set, each that is nil is in memory.
-	LoginsBackend     store.Backend
-	ActivityBackend   store.Backend
-	StatsBackend      store.Backend
-	AIUsageBackend    store.Backend
-	ForwardsBackend   store.Backend
-	ChallengesBackend store.Backend
+	LoginsBackend   store.Backend
+	ActivityBackend store.Backend
+	// RightSizingBackend replaces the store of the right-sizing samples.
+	RightSizingBackend store.Backend
+	StatsBackend       store.Backend
+	AIUsageBackend     store.Backend
+	ForwardsBackend    store.Backend
+	ChallengesBackend  store.Backend
 	// PrefsBackend replaces the store of the accounts' UI preferences (Secret
 	// k9w-prefs, prefs.json). With UsersBackend set and PrefsBackend nil, an
 	// in-memory one.
@@ -195,6 +198,8 @@ type App struct {
 	stats     *stats.Collector
 	// history records object changes; nil when off.
 	history *history.Recorder
+	// rightSizing samples the usage of containers; nil when off.
+	rightSizing *rightsizing.Engine
 	// prefs holds the accounts' UI preferences; nil in dev mode.
 	prefs *prefs.Store
 	// stopSync ends the polling of the shared stores; nil with one replica.
@@ -222,6 +227,11 @@ func (a *App) Flush() {
 		a.ai.FlushConversations()
 	}
 	_ = a.stats.Flush()
+	if a.rightSizing != nil {
+		if err := a.rightSizing.Flush(context.Background()); err != nil {
+			a.logger().Warn("rightsizing: cannot write the samples", "err", err)
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	a.history.Flush(ctx)
@@ -324,6 +334,7 @@ func (a *App) closeSteps(at func(step string)) {
 		run("auth", a.Auth.Close)
 	}
 	run("object history", a.history.Close)
+	run("rightsizing", a.rightSizing.Close)
 	run("stats", func() { _ = a.stats.Close() })
 	// Last: everything above may still write an audit line.
 	run("audit sinks", a.sinks.close)
@@ -430,17 +441,22 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 	if cfg.Shared() {
 		opts.WSRecheckFresh = sharedRecheckFresh
 	}
+	a.rightSizing = newRightSizing(ctx, cfg, d, factory, dataDir, now, log)
+	opts.RightSizing = a.rightSizing
 	aiFile, err := loadAIFile(cfg, d, log)
 	if err != nil {
 		return fail(err)
 	}
 	if cfg.Features.AI {
-		svc, err := newAssistant(cfg, d, central.aiUsage, reg, opts.Audit, log, now, aiFile, anp, a.stats)
+		svc, err := newAssistant(cfg, d, central.aiUsage, reg, opts.Audit, log, now, aiFile, anp, a.stats, rightSizingText(a.rightSizing))
 		if err != nil {
 			return fail(err)
 		}
 		a.ai = svc
 		opts.AI = svc
+		if a.rightSizing != nil {
+			a.rightSizing.SetPrometheus(promSource(svc))
+		}
 	}
 	if cfg.Dev {
 		da, err := server.NewDevAuth()
@@ -676,6 +692,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		return nil, err
 	}
 	a.Server = srv
+	a.rightSizing.Start()
 	a.Audit = opts.Audit
 	// A removed cluster, or one whose credentials changed, ends what is open on it.
 	reg.OnGone(srv.CloseCluster)
@@ -830,7 +847,7 @@ func loadAIFile(cfg *config.Config, d Deps, log *slog.Logger) (*ai.Config, error
 // newAssistant builds the assistant from its file configuration (nil: none,
 // the admin console may add one). The assistant reads the cluster only
 // through the read-only view of the user's own client.
-func newAssistant(cfg *config.Config, d Deps, usage store.Backend, reg *clusters.Registry, al audit.Auditor, log *slog.Logger, now func() time.Time, file *ai.Config, anp *netguard.Policy, sc *stats.Collector) (*ai.Service, error) {
+func newAssistant(cfg *config.Config, d Deps, usage store.Backend, reg *clusters.Registry, al audit.Auditor, log *slog.Logger, now func() time.Time, file *ai.Config, anp *netguard.Policy, sc *stats.Collector, rs ai.RightSizingFunc) (*ai.Service, error) {
 	ac := file
 	if ac == nil {
 		ac = ai.EmptyConfig()
@@ -864,6 +881,7 @@ func newAssistant(cfg *config.Config, d Deps, usage store.Backend, reg *clusters
 			}
 			return c.Can(ctx, a)
 		},
+		RightSizing:  rs,
 		ReadOnly:     cfg.Features.ReadOnly,
 		SecretReveal: cfg.Features.SecretReveal,
 		// A proposal card says up front what the write gate will refuse.

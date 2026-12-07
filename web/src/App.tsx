@@ -45,6 +45,7 @@ import { prefChanged } from "./prefsBus";
 import { OVERVIEW_BLOCKS, OVERVIEW_RES, PULSES_RES, XRAY_RES } from "./names";
 import { deniedActions, isHistoryRes, isRestartable } from "./writes";
 import { forgetLinks, PF_RES } from "./portforward";
+import { RIGHTSIZING_RES } from "./rightsizing";
 import { updateAvailable, UPDATE_TEXT } from "./version";
 import { adminRoute, adminSpec, type AdminSection } from "./admin";
 import { Splitter } from "./components/Splitter";
@@ -117,6 +118,7 @@ const KeysDialog = lazyDialog(
 );
 const CanIView = lazyView(() => import("./views/CanIView"), "CanI", "the can-i view");
 // So is the list of port forwards (:pf), which only some servers offer.
+const RightSizingView = lazyView(() => import("./views/RightSizingView"), "Right-sizing", "the right-sizing suggestions");
 const PortForwardsView = lazyView(() => import("./views/PortForwardsView"), "PortForwards", "the list of port forwards");
 // "My passkeys" (:passkeys): its own chunk too.
 const PasskeysDialog = lazyDialog(
@@ -165,6 +167,7 @@ type ViewSpec =
   | { kind: "overview" }
   | { kind: "bookmarks" }
   | { kind: "portforwards" }
+  | { kind: "rightsizing" }
   | { kind: "cani" }
   | { kind: "logs" }
   | { kind: "multilogs"; res: ResourceInfo }
@@ -217,6 +220,7 @@ export function App(props: AppProps): JSX.Element {
   // at once (see visibility.ts).
   const aiOn = () => assistantOn(props.me);
   const forwardsOn = () => (featuresFor(props.me.clusterId ?? DEFAULT_CLUSTER) ?? props.me.features).portForward;
+  const rightSizingOn = () => (featuresFor(props.me.clusterId ?? DEFAULT_CLUSTER) ?? props.me.features).rightsizing === true;
   const [usage, setUsage] = createSignal<Usage>({ cpu: null, mem: null });
   // Header CPU/MEM; the client re-sends the request after a reconnect.
   const [usageHistory, setUsageHistory] = createSignal<Usage[]>(loadHistory<Usage>());
@@ -441,6 +445,15 @@ export function App(props: AppProps): JSX.Element {
         return { kind: "loading" };
       }
       return { kind: "cani" };
+    }
+    // Nor is right-sizing: /ns/<namespace>/rightsizing.
+    if (r.resource === RIGHTSIZING_RES && rightSizingOn()) {
+      if (r.name !== undefined) return { kind: "error", message: "right-sizing has no object views; open it with :rightsizing" };
+      if (r.ns === CLUSTER_NS) {
+        queueMicrotask(() => router.navigate({ ...r, ns: untrack(lastNs) }, { replace: true }));
+        return { kind: "loading" };
+      }
+      return { kind: "rightsizing" };
     }
     // Nor are the person's port forwards: /ns/_/portforwards.
     if (r.resource === PF_RES && forwardsOn()) {
@@ -678,7 +691,7 @@ export function App(props: AppProps): JSX.Element {
     }
     const rg = reg();
     const cur = rg?.byUrlName(r.resource);
-    const target = r.resource === PULSES_RES ? PULSES_RES : cur && cur.namespaced && r.name === undefined ? cur.urlName : "pods";
+    const target = r.resource === PULSES_RES || r.resource === RIGHTSIZING_RES ? r.resource : cur && cur.namespaced && r.name === undefined ? cur.urlName : "pods";
     // The xray of a whole resource stays one, in the new namespace.
     if (r.resource === XRAY_RES) return router.navigate({ ns: ns === "" ? ALL_NS : ns, resource: XRAY_RES, name: r.name });
     router.navigate({ ns: ns === "" ? ALL_NS : ns, resource: target });
@@ -687,7 +700,7 @@ export function App(props: AppProps): JSX.Element {
   function runCommand(text: string) {
     const rg = reg();
     if (!rg) return;
-    const c = parseCommand(text, rg, { ai: aiOn(), portForward: forwardsOn() });
+    const c = parseCommand(text, rg, { ai: aiOn(), portForward: forwardsOn(), rightSizing: rightSizingOn() });
     if (!c) return;
     switch (c.kind) {
       case "ai":
@@ -749,6 +762,9 @@ export function App(props: AppProps): JSX.Element {
         return;
       case "cani":
         void canI(c, rg);
+        return;
+      case "rightsizing":
+        router.navigate({ ns: c.ns === undefined ? lastNs() : c.ns === "" ? ALL_NS : c.ns, resource: RIGHTSIZING_RES });
         return;
       case "portforwards":
         router.navigate({ ns: CLUSTER_NS, resource: PF_RES });
@@ -1011,7 +1027,7 @@ export function App(props: AppProps): JSX.Element {
               kind={kind}
               label={kind === "/" ? view()?.filter?.label : undefined}
               initial={kind === "/" ? (untrack(() => view()?.filter?.value()) ?? "") : ""}
-              suggest={kind === ":" ? (v) => (reg() ? completions(v, reg()!, nsNames(), { ai: aiOn(), portForward: forwardsOn(), clusters: (clusters() ?? []).map((c) => c.id) }) : []) : undefined}
+              suggest={kind === ":" ? (v) => (reg() ? completions(v, reg()!, nsNames(), { ai: aiOn(), portForward: forwardsOn(), rightSizing: rightSizingOn(), clusters: (clusters() ?? []).map((c) => c.id) }) : []) : undefined}
               onInput={kind === "/" ? (v) => view()?.filter?.set(v) : undefined}
               onSubmit={(v) => {
                 setPrompt(null);
@@ -1087,6 +1103,9 @@ export function App(props: AppProps): JSX.Element {
               </Match>
               <Match when={spec().kind === "cani"}>
                 <CanIView route={untrack(route)} />
+              </Match>
+              <Match when={spec().kind === "rightsizing" && route().ns} keyed>
+                {(_ns) => <RightSizingView route={untrack(route)} />}
               </Match>
               <Match when={spec().kind === "portforwards"}>
                 <PortForwardsView />
@@ -1314,7 +1333,7 @@ export function App(props: AppProps): JSX.Element {
             labels={active()?.labels}
             hidden={active()?.hidden}
             denied={denied()}
-            commands={{ ai: aiOn(), portForward: !!props.me.features.portForward, admin: isAdmin(props.me) }}
+            commands={{ ai: aiOn(), portForward: !!props.me.features.portForward, rightSizing: !!props.me.features.rightsizing, admin: isAdmin(props.me) }}
             onGuide={helpToGuide}
             onClose={() => {
               setHelpOpen(false);

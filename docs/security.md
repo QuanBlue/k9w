@@ -531,6 +531,15 @@ An admin can make k9w connect to another cluster by giving it an API server URL.
 - **Monitoring** uses the cluster's own credential for read-only calls (`/readyz`, nodes, node metrics); a write through that client is refused in code. State changes are audited as `cluster_down` and `cluster_up`. The snapshot, with the last error text, is only in the admin API.
 - **Removal.** Deleting a cluster or changing its credential or server closes its watches, logs and exec sessions at once.
 
+## Right-sizing
+
+`--rightsizing` (Helm `rightsizing.enabled`, on by default) compares requests and limits with real use ([deploy guide](deploy.md#right-sizing)).
+
+- **What k9w reads itself.** To sample usage, its own service account lists pods (metadata only) and `pods.metrics.k8s.io` across the cluster: the ClusterRole `<release>-k9w-rightsizing`, only while the feature is on. With a Prometheus connected nothing is sampled.
+- **What is stored.** Namespace, workload kind and name, container name, and per hour the sample count, p95 and peak of CPU and memory: Secret `k9w-rightsizing` in a cluster, `rightsizing.json` in the data directory in local mode, memory only in dev mode. Gzip, at most 900 KiB and 5000 containers (the oldest hours go first), kept `retentionDays`. No pod names, no values of anything. It is not part of a backup.
+- **Who sees it.** A row exists only for a workload the person could list with their own Kubernetes identity; protected namespaces and k9w's own objects are left out. The assistant's `rightsizing` tool reads the workload as the person first and has no way to change it.
+- **Applying** is an ordinary write: read-only mode, CSRF, step-up, namespace protection, role and Kubernetes RBAC (impersonated) apply, and it is audited as `set_resources`. The assistant cannot apply.
+
 ## Volume statistics
 
 `--volume-stats` (Helm `volumeStats.enabled`, off by default) adds the columns `USED` and `%USED` to the PersistentVolumeClaims and PersistentVolumes tables. The kubelet is the only component that knows how full a volume is: its `GET /stats/summary` lists, for each pod on the node, the volumes with `usedBytes`, `capacityBytes` and the claim they belong to. k9w asks every kubelet, directly, while a volume table is open (one shared poll, every `--volume-stats-interval`, 60 s by default).
@@ -800,6 +809,7 @@ Written today:
 | `suspected_attack` | An address or a user crossed a threshold of the security statistics ([api.md](api.md), `security`); `resource` is `security`, `detail` is `signal=<credential_guessing, ip_probing, user_overreach or mass_destructive> count=<n> window=<n>m`. Written once per window, for all replicas. It marks only: nothing is blocked, and nothing is sent beyond the audit log's own sinks. The statistics keep, of each event, its kind, the user name and the client address, never a password, token or request body |
 | `integrity_violation`, `integrity_migrated` | A stored user record or `settings.json` failed its MAC; stored records were signed for the first time |
 | `node_cordon`, `node_uncordon`, `node_drain`, `rollout_undo`, `set_image`, `cronjob_trigger`, `cronjob_suspend`, `cronjob_resume` | Same outcomes as the write actions. `detail` holds `revision=N`, `containers=N`, `job=<name>`, or for a drain `start pods=N` (outcome `unknown`, before the first eviction), then `evicted=N of=M skipped=K` with `reason=` and `left=` when incomplete, `blocked=` on a refusal, or `dryrun` |
+| `set_resources` | A right-sizing suggestion was applied to a workload. Same outcomes as the write actions. `detail` holds the containers and the new requests and limits |
 | `access_check` | An administrator asks what another account may do (`:can-i --as`); resource `users`, name the account, with the namespace ([can-i](#can-i)) |
 | `port_forward` | A forward starts or is refused (detail `op=start id= port=`, with `proto=tcp`, `service=` and `cluster=` when they apply), and ends (`op=stop id= end= in= out= seconds=`; `end` is `stopped`, `idle`, `expired`, `logout`, `session-ended`, `access-revoked`, `pod-gone`, `cluster-removed` or `shutdown`). Never the token, a path or a body |
 | `helm_values`, `helm_rollback`, `helm_uninstall` | Same outcomes as the write actions, for Helm releases: resource `helm.k9w.io/v1/helm`, name the release |
@@ -1036,6 +1046,7 @@ The chart runs one replica by default. `replicaCount` 2 to 10 (`--replicas`, in 
 | Assistant conversations (`k9w-conv-0` … `k9w-conv-15`) | A question to a conversation in that shard is refused (`busy`, "the stored conversations cannot be read"); a finished turn stays in memory and its save is retried every 5 seconds. A proposal in that shard cannot be confirmed |
 | Passkey challenges (`k9w-challenges`) | Passkey steps answer `503 auth_unavailable`; TOTP and recovery codes work |
 | UI preferences (`k9w-prefs`) | `GET` and `PUT /api/me/prefs` answer `503`; the browser keeps using its own copy |
+| Right-sizing samples (`k9w-rightsizing`) | Samples stay in memory and are written later; nothing else is affected, also at start |
 | A Secret above, or `k9w-users`/`k9w-keys`, at start | The pod does not start |
 
 **Limits.** In a cluster, most of them only with several replicas:

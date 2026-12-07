@@ -107,7 +107,7 @@ See `docs/decisions/0001-contract-clarifications.md`.
 
 ```jsonc
 // GET /api/me
-{"username":"dev","groups":[],"features":{"readOnly":true,"exec":false,"secretReveal":false,"portForward":false,"ai":false},"csrfToken":"..."}
+{"username":"dev","groups":[],"features":{"readOnly":true,"exec":false,"secretReveal":false,"portForward":false,"ai":false,"rightsizing":true},"csrfToken":"..."}
 
 // GET /api/namespaces
 {"namespaces":["default","kube-system"]}
@@ -1024,6 +1024,7 @@ Design: [ADR 0009](decisions/0009-more-write-actions.md). `{t}` is `{g}/{v}/{r}/
 | Rollout history | `GET /api/rollout/{t}` | below | none (a read) |
 | Rollout undo | `POST /api/undo/{t}` body `{"revision"?:n}` | `{"revision":n}` | `rollout_undo` |
 | Set image | `POST /api/image/{t}` body `{"containers":[{"name","image","init"?}]}` | `{"containers":n}` | `set_image` |
+| Right-size | `POST /api/rightsize/{t}` ([N](#appendix-n-right-sizing)) | `{"containers":n}` | `set_resources` |
 | Trigger a CronJob | `POST /api/trigger/{t}` | `{"job":"<name>"}` | `cronjob_trigger` |
 | Suspend, resume a CronJob | `POST /api/suspend/{t}`, `POST /api/resume/{t}` | `{"suspend":bool}` | `cronjob_suspend`, `cronjob_resume` |
 
@@ -2396,3 +2397,44 @@ The `PUT` waits up to 3 s for the first answer of the watch. `409 history_off` w
 history is off; `503 unavailable` when its store cannot be written.
 
 `GET /api/me` has `features.history: true` while the history is on.
+
+## Appendix N. Right-sizing
+
+Both endpoints answer `403 feature_disabled` with `--rightsizing=false` (`features.rightsizing` in `/api/me`).
+
+### N.1 `GET /api/rightsizing?namespace=<ns>`
+
+An empty `namespace` means all the caller may read. The workloads are listed with the caller's identity; protected namespaces and k9w's own objects are left out (a protected namespace named outright is `403 namespace_protected`).
+
+```jsonc
+{
+  "supported": true,              // false, with "message", for a cluster other than the one k9w runs in
+  "source": "metrics-server",     // or "prometheus"
+  "minHours": 24,
+  "errors": ["..."],              // kinds or namespaces that could not be listed, if any
+  "truncated": false,             // true when the list was cut short
+  "rows": [{
+    "namespace": "shop", "kind": "Deployment", "name": "web", "container": "app",
+    "init": false,                // a sidecar listed under initContainers
+    "replicas": 3,
+    "current":   {"cpuRequest":500,"cpuLimit":-1,"memRequest":536870912,"memLimit":1073741824},
+    "usage":     {"cpuP95":100,"memP95":104857600,"memMax":125829120,"hours":168},
+    "status": "over",             // over, under, ok, collecting
+    "suggested": {"cpuRequest":115,"cpuLimit":-1,"memRequest":132120576,"memLimit":1073741824},
+    "oomRisk": false, "throttle": false,
+    "cpuSave": 385, "memSave": 404750336   // per replica
+  }]
+}
+```
+
+CPU is in millicores, memory in bytes, `-1` is not set.
+
+### N.2 `POST /api/rightsize/{group}/{version}/{resource}/{ns}/{name}`
+
+A write action with the gates of [D.2](#d2-write-actions-milestone-m3), for deployments, statefulsets and daemonsets (`400 not_supported` otherwise).
+
+```json
+{"containers":[{"name":"app","init":false,"requests":{"cpu":"115m","memory":"126Mi"},"limits":{"memory":"1Gi"}}]}
+```
+
+Only `cpu` and `memory` are accepted; what is not named stays as it is. A container the workload does not have is `400 unknown_container`, a bad quantity `400 bad_request`. The answer is `{"containers":n}`; the audit line is `set_resources`.

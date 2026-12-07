@@ -7,6 +7,7 @@ const BY_TITLE: Record<string, string> = {
   "Port Forwards": "portforward",
   Overview: "health",
   Pulses: "health",
+  "Right-sizing": "rightsizing",
   Bookmarks: "filters",
   "Can I": "related",
   Rules: "related",

@@ -225,6 +225,7 @@ var actionRequests = []struct {
 	{"trigger", cjPath, "", "cronjob_trigger", "batch/v1/cronjobs", "default", "nightly"},
 	{"suspend", cjPath, "", "cronjob_suspend", "batch/v1/cronjobs", "default", "nightly"},
 	{"resume", cjPath, "", "cronjob_resume", "batch/v1/cronjobs", "default", "nightly"},
+	{"rightsize", deployPath, `{"containers":[{"name":"main","requests":{"cpu":"1"}}]}`, "set_resources", "apps/v1/deployments", "default", "web"},
 }
 
 // Every new action passes the same gates as the older writes, in the same order,

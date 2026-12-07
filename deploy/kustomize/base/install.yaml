@@ -274,6 +274,24 @@ type: Opaque
 apiVersion: v1
 kind: Secret
 metadata:
+  name: k9w-rightsizing
+  namespace: k9w
+  labels:
+    app.kubernetes.io/name: k9w
+    app.kubernetes.io/instance: k9w
+    app.kubernetes.io/version: "0.1.3"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: k9w-0.1.3
+  annotations:
+    helm.sh/resource-policy: keep
+type: Opaque
+---
+# Source: k9w/templates/secrets.yaml
+# Created empty; k9w fills it and may only get and update it. Kept on uninstall.
+# The name is fixed, so one release per namespace.
+apiVersion: v1
+kind: Secret
+metadata:
   name: k9w-conv-0
   namespace: k9w
   labels:
@@ -567,9 +585,9 @@ metadata:
   labels:
     app.kubernetes.io/name: k9w
     app.kubernetes.io/instance: k9w
-    app.kubernetes.io/version: "0.1.2"
+    app.kubernetes.io/version: "0.1.3"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: k9w-0.1.2
+    helm.sh/chart: k9w-0.1.3
   annotations:
     helm.sh/resource-policy: keep
 type: Opaque
@@ -585,9 +603,9 @@ metadata:
   labels:
     app.kubernetes.io/name: k9w
     app.kubernetes.io/instance: k9w
-    app.kubernetes.io/version: "0.1.2"
+    app.kubernetes.io/version: "0.1.3"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: k9w-0.1.2
+    helm.sh/chart: k9w-0.1.3
   annotations:
     helm.sh/resource-policy: keep
 type: Opaque
@@ -603,9 +621,9 @@ metadata:
   labels:
     app.kubernetes.io/name: k9w
     app.kubernetes.io/instance: k9w
-    app.kubernetes.io/version: "0.1.2"
+    app.kubernetes.io/version: "0.1.3"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: k9w-0.1.2
+    helm.sh/chart: k9w-0.1.3
   annotations:
     helm.sh/resource-policy: keep
 type: Opaque
@@ -621,9 +639,9 @@ metadata:
   labels:
     app.kubernetes.io/name: k9w
     app.kubernetes.io/instance: k9w
-    app.kubernetes.io/version: "0.1.2"
+    app.kubernetes.io/version: "0.1.3"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: k9w-0.1.2
+    helm.sh/chart: k9w-0.1.3
   annotations:
     helm.sh/resource-policy: keep
 type: Opaque
@@ -639,9 +657,9 @@ metadata:
   labels:
     app.kubernetes.io/name: k9w
     app.kubernetes.io/instance: k9w
-    app.kubernetes.io/version: "0.1.2"
+    app.kubernetes.io/version: "0.1.3"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: k9w-0.1.2
+    helm.sh/chart: k9w-0.1.3
   annotations:
     helm.sh/resource-policy: keep
 type: Opaque
@@ -657,9 +675,9 @@ metadata:
   labels:
     app.kubernetes.io/name: k9w
     app.kubernetes.io/instance: k9w
-    app.kubernetes.io/version: "0.1.2"
+    app.kubernetes.io/version: "0.1.3"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: k9w-0.1.2
+    helm.sh/chart: k9w-0.1.3
   annotations:
     helm.sh/resource-policy: keep
 type: Opaque
@@ -675,9 +693,9 @@ metadata:
   labels:
     app.kubernetes.io/name: k9w
     app.kubernetes.io/instance: k9w
-    app.kubernetes.io/version: "0.1.2"
+    app.kubernetes.io/version: "0.1.3"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: k9w-0.1.2
+    helm.sh/chart: k9w-0.1.3
   annotations:
     helm.sh/resource-policy: keep
 type: Opaque
@@ -693,9 +711,9 @@ metadata:
   labels:
     app.kubernetes.io/name: k9w
     app.kubernetes.io/instance: k9w
-    app.kubernetes.io/version: "0.1.2"
+    app.kubernetes.io/version: "0.1.3"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: k9w-0.1.2
+    helm.sh/chart: k9w-0.1.3
   annotations:
     helm.sh/resource-policy: keep
 type: Opaque
@@ -832,9 +850,9 @@ metadata:
   labels:
     app.kubernetes.io/name: k9w
     app.kubernetes.io/instance: k9w
-    app.kubernetes.io/version: "0.1.2"
+    app.kubernetes.io/version: "0.1.3"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: k9w-0.1.2
+    helm.sh/chart: k9w-0.1.3
 rules:
   - apiGroups: [""]
     resources: [configmaps, services, serviceaccounts, persistentvolumeclaims]
@@ -854,6 +872,28 @@ rules:
   - apiGroups: [rbac.authorization.k8s.io]
     resources: [roles, rolebindings, clusterroles, clusterrolebindings]
     verbs: [list, watch]
+---
+# Source: k9w/templates/rbac.yaml
+# Right-sizing: k9w samples the usage of every container with its own account (when no
+# Prometheus is configured) and reads which workload owns each pod. Read-only; the
+# workloads a person sees, and what they apply, go through their own rights.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: k9w-k9w-rightsizing
+  labels:
+    app.kubernetes.io/name: k9w
+    app.kubernetes.io/instance: k9w
+    app.kubernetes.io/version: "0.1.3"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: k9w-0.1.3
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list]
+  - apiGroups: [metrics.k8s.io]
+    resources: [pods]
+    verbs: [list]
 ---
 # Source: k9w/templates/rbac-bindings.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -964,13 +1004,33 @@ metadata:
   labels:
     app.kubernetes.io/name: k9w
     app.kubernetes.io/instance: k9w
-    app.kubernetes.io/version: "0.1.2"
+    app.kubernetes.io/version: "0.1.3"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: k9w-0.1.2
+    helm.sh/chart: k9w-0.1.3
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
   name: k9w-k9w-history
+subjects:
+  - kind: ServiceAccount
+    name: k9w
+    namespace: k9w
+---
+# Source: k9w/templates/rbac.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: k9w-k9w-rightsizing
+  labels:
+    app.kubernetes.io/name: k9w
+    app.kubernetes.io/instance: k9w
+    app.kubernetes.io/version: "0.1.3"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: k9w-0.1.3
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: k9w-k9w-rightsizing
 subjects:
   - kind: ServiceAccount
     name: k9w
@@ -992,7 +1052,7 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: [secrets]
-    resourceNames: [k9w-users, k9w-keys, k9w-ai, k9w-clusters, k9w-logins, k9w-activity, k9w-stats, k9w-ai-usage, k9w-portforwards, k9w-challenges, k9w-prefs, k9w-conv-0, k9w-conv-1, k9w-conv-2, k9w-conv-3, k9w-conv-4, k9w-conv-5, k9w-conv-6, k9w-conv-7, k9w-conv-8, k9w-conv-9, k9w-conv-10, k9w-conv-11, k9w-conv-12, k9w-conv-13, k9w-conv-14, k9w-conv-15, k9w-history-0, k9w-history-1, k9w-history-2, k9w-history-3, k9w-history-4, k9w-history-5, k9w-history-6, k9w-history-7]
+    resourceNames: [k9w-users, k9w-keys, k9w-ai, k9w-clusters, k9w-logins, k9w-activity, k9w-stats, k9w-ai-usage, k9w-portforwards, k9w-challenges, k9w-prefs, k9w-rightsizing, k9w-conv-0, k9w-conv-1, k9w-conv-2, k9w-conv-3, k9w-conv-4, k9w-conv-5, k9w-conv-6, k9w-conv-7, k9w-conv-8, k9w-conv-9, k9w-conv-10, k9w-conv-11, k9w-conv-12, k9w-conv-13, k9w-conv-14, k9w-conv-15, k9w-history-0, k9w-history-1, k9w-history-2, k9w-history-3, k9w-history-4, k9w-history-5, k9w-history-6, k9w-history-7]
     verbs: [get, update]
 ---
 # Source: k9w/templates/rbac.yaml
@@ -1153,6 +1213,13 @@ spec:
               value: "30"
             - name: K9W_HISTORY_MAX_VERSIONS
               value: "50"
+            # Right-sizing suggestions (`rightsizing` in values.yaml).
+            - name: K9W_RIGHTSIZING
+              value: "true"
+            - name: K9W_RIGHTSIZING_SAMPLE_INTERVAL
+              value: "1m"
+            - name: K9W_RIGHTSIZING_RETENTION_DAYS
+              value: "7"
             # GOMEMLIMIT is not set: k9w derives 90% of the cgroup memory limit.
           ports:
             - name: http
@@ -1216,7 +1283,7 @@ spec:
         # What is matched, not a permission.
         resources:
           - secrets
-        resourceNames: [k9w-users, k9w-keys, k9w-ai, k9w-clusters, k9w-logins, k9w-activity, k9w-stats, k9w-ai-usage, k9w-portforwards, k9w-challenges, k9w-prefs, k9w-conv-0, k9w-conv-1, k9w-conv-2, k9w-conv-3, k9w-conv-4, k9w-conv-5, k9w-conv-6, k9w-conv-7, k9w-conv-8, k9w-conv-9, k9w-conv-10, k9w-conv-11, k9w-conv-12, k9w-conv-13, k9w-conv-14, k9w-conv-15, k9w-history-0, k9w-history-1, k9w-history-2, k9w-history-3, k9w-history-4, k9w-history-5, k9w-history-6, k9w-history-7]
+        resourceNames: [k9w-users, k9w-keys, k9w-ai, k9w-clusters, k9w-logins, k9w-activity, k9w-stats, k9w-ai-usage, k9w-portforwards, k9w-challenges, k9w-prefs, k9w-rightsizing, k9w-conv-0, k9w-conv-1, k9w-conv-2, k9w-conv-3, k9w-conv-4, k9w-conv-5, k9w-conv-6, k9w-conv-7, k9w-conv-8, k9w-conv-9, k9w-conv-10, k9w-conv-11, k9w-conv-12, k9w-conv-13, k9w-conv-14, k9w-conv-15, k9w-history-0, k9w-history-1, k9w-history-2, k9w-history-3, k9w-history-4, k9w-history-5, k9w-history-6, k9w-history-7]
   matchConditions:
     # k9w's own writes are never judged.
     - name: not-k9w

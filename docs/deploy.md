@@ -491,6 +491,18 @@ networkPolicy:
 
 The address is checked like a model provider's (`ai.allowCidrs`, `ai.denyCidrs`): in a cluster, loopback and k9w's own API server are refused, private addresses (the usual place of a Prometheus) are allowed, and no redirect is followed. The values are rendered into the ConfigMap `<fullname>-ai` together with `ai.config`; a configuration saved in the admin console replaces the file completely, but the console form carries the Prometheus along, so saving there keeps it. Test it in the admin console, section AI, block "Metrics (Prometheus)", button "Test connection" (it asks for the build info, or a trivial query).
 
+## Right-sizing
+
+On by default. The view `:rightsizing` compares the requests and limits of Deployments, StatefulSets and DaemonSets with their real use and suggests values (the rule is in the in-app guide). Applying one needs `features.readOnly=false` and the right to patch the workload.
+
+Usage comes from the Prometheus of the assistant (`ai.metrics.prometheus`, used when the assistant is on): p95 and peak over 7 days of `container_cpu_usage_seconds_total` and `container_memory_working_set_bytes`. Without it, k9w samples metrics-server itself and needs 24 hours before it suggests anything. Only the cluster k9w runs in is covered.
+
+| Value | Default | Meaning |
+|---|---|---|
+| `rightsizing.enabled` | `true` | The feature, and the ClusterRole to list pods and pod metrics |
+| `rightsizing.sampleInterval` | `1m` | How often metrics-server is sampled (30s to 10m) |
+| `rightsizing.retentionDays` | `7` | How long the hourly numbers are kept (1 to 30) |
+
 ## Volume statistics
 
 Off by default. `--set volumeStats.enabled=true` adds `USED` and `%USED` to the PersistentVolumeClaims and PersistentVolumes tables, from the kubelets' `/stats/summary`. The chart creates:
@@ -763,6 +775,7 @@ several, and needs no database and no volume.
 | `k9w-portforwards` | Open port forwards (what is needed to serve them is encrypted) | no |
 | `k9w-challenges` | Passkey requests waiting for an answer (encrypted, 2 minutes) | no |
 | `k9w-prefs` | The UI preferences of each account (theme, line wrap, panel sizes, guide hint, assistant model), at most 8 KiB each. A pod starts without it; each browser then keeps its own | yes |
+| `k9w-rightsizing` | Hourly CPU and memory p95 and peak per container, for [right-sizing](#right-sizing), compressed, at most 900 KiB. A pod starts without it | no |
 | `k9w-conv-0` … `k9w-conv-15` | Assistant conversations and their waiting proposals (encrypted with `conv-key`, 7 days, at most 900 KiB each) | only when included (`--include-conversations`, the console's checkbox, `includeConversations`) |
 | `k9w-history-0` … `k9w-history-7` | The object change history (compressed and encrypted, `history.retentionDays`, at most 900 KiB each). Without them the history is off | no |
 
@@ -851,7 +864,7 @@ ServiceAccount, Role, RoleBinding and NetworkPolicy are removed once it succeeds
 
 | What | After `helm uninstall` |
 |---|---|
-| Secrets `k9w-users`, `k9w-keys`, `k9w-ai`, `k9w-clusters`, `k9w-logins`, `k9w-activity`, `k9w-stats`, `k9w-ai-usage`, `k9w-portforwards`, `k9w-challenges`, `k9w-prefs`, `k9w-conv-0` … `15`, `k9w-history-0` … `7` | deleted by the hook |
+| Secrets `k9w-users`, `k9w-keys`, `k9w-ai`, `k9w-clusters`, `k9w-logins`, `k9w-activity`, `k9w-stats`, `k9w-ai-usage`, `k9w-portforwards`, `k9w-challenges`, `k9w-prefs`, `k9w-rightsizing`, `k9w-conv-0` … `15`, `k9w-history-0` … `7` | deleted by the hook |
 | Claims `<release>-k9w-data` and `-audit` the chart created (also when persistence is off by now) | deleted by the hook. A volume with `reclaimPolicy: Retain` stays: `kubectl get pv` |
 | Deployment, Service, ServiceAccounts, Ingress or HTTPRoute, NetworkPolicy, PodDisruptionBudget, ConfigMap, Roles and bindings, ClusterRoles and bindings, admission policy | deleted by Helm |
 | The namespace | kept: `kubectl delete namespace k9w` if nothing else is in it |
@@ -888,7 +901,7 @@ claims you made):
 ```sh
 kubectl delete validatingadmissionpolicybinding,validatingadmissionpolicy k9w-k9w-state
 kubectl -n k9w delete secret k9w-users k9w-keys k9w-ai k9w-clusters k9w-logins \
-  k9w-activity k9w-stats k9w-ai-usage k9w-portforwards k9w-challenges k9w-prefs \
+  k9w-activity k9w-stats k9w-ai-usage k9w-portforwards k9w-challenges k9w-prefs k9w-rightsizing \
   $(printf 'k9w-conv-%d ' $(seq 0 15)) $(printf 'k9w-history-%d ' $(seq 0 7))
 kubectl -n k9w delete deployment,service,serviceaccount,configmap,networkpolicy,role,rolebinding \
   -l app.kubernetes.io/name=k9w

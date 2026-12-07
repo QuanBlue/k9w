@@ -403,6 +403,8 @@ type Toolbox struct {
 
 	// metrics answers query_metrics; nil when no Prometheus is configured.
 	metrics *MetricsSource
+	// rightSizing answers the rightsizing tool; nil refuses it.
+	rightSizing RightSizingFunc
 }
 
 // scoped fills in the scoped namespace for a read that names none.
@@ -411,7 +413,7 @@ func (t *Toolbox) scoped(name string, a args) args {
 		return a
 	}
 	switch name {
-	case ToolList, ToolGetYAML, ToolDescribe, ToolEvents, ToolLogs, ToolUsage, ToolHelmList, ToolHelmHistory, ToolHelmValues, ToolHelmManifest:
+	case ToolList, ToolGetYAML, ToolDescribe, ToolEvents, ToolLogs, ToolUsage, ToolHelmList, ToolHelmHistory, ToolHelmValues, ToolHelmManifest, ToolRightSizing:
 		a.Namespace = t.scopeNS
 	case ToolQueryMetrics:
 		if tpl := findMetricTemplate(a.Template); tpl == nil || tpl.scope != scopeNodes {
@@ -518,6 +520,8 @@ func target(name string, a args) string {
 		return "helm manifest " + objLabel(a.Namespace, a.Name)
 	case ToolQueryMetrics:
 		return metricsTarget(a)
+	case ToolRightSizing:
+		return "right-sizing " + objLabel(a.Namespace, a.Name)
 	case ToolAskUser:
 		return truncRunes(a.Question, 60)
 	case ToolProposeAction:
@@ -592,6 +596,8 @@ func (t *Toolbox) run(ctx context.Context, call ToolCall) outcome {
 		h = t.helmManifest
 	case ToolQueryMetrics:
 		h = t.queryMetrics
+	case ToolRightSizing:
+		h = t.rightsizing
 	case ToolAskUser, ToolProposeAction:
 		return fail("not a read tool", call.Name+" is handled by the agent loop, not run against the cluster")
 	default:

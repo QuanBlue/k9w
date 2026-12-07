@@ -4501,3 +4501,10 @@ mark.fh {
     opacity: 0.6;
   }
 }
+
+/* The change a right-sizing suggestion makes, in its confirm dialog. */
+.rs-diff {
+  margin: 0;
+  max-height: 40vh;
+  overflow: auto;
+}

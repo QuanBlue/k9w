@@ -314,6 +314,14 @@ spec:
               value: /etc/k9w/volstats/ca.crt
             {{- end }}
             {{- end }}
+            {{- $rs := .Values.rightsizing | default dict }}
+            # Right-sizing suggestions (`rightsizing` in values.yaml).
+            - name: K9W_RIGHTSIZING
+              value: {{ ne (toString $rs.enabled) "false" | quote }}
+            - name: K9W_RIGHTSIZING_SAMPLE_INTERVAL
+              value: {{ $rs.sampleInterval | default "1m" | quote }}
+            - name: K9W_RIGHTSIZING_RETENTION_DAYS
+              value: {{ $rs.retentionDays | default 7 | quote }}
             {{- if .Values.ai.enabled }}
             # Also read by `k9w ai check` run with kubectl exec.
             - name: K9W_FEATURE_AI

@@ -51,6 +51,10 @@ const (
 	// PrefsSecretName holds the UI preferences of each account (theme, line
 	// wrap, panel sizes): internal/prefs.
 	PrefsSecretName = "k9w-prefs"
+	// RightSizingSecretName holds the per-hour usage of containers that the
+	// right-sizing view reads (internal/rightsizing). It can be rebuilt, so a
+	// backup leaves it out.
+	RightSizingSecretName = "k9w-rightsizing"
 	// ConvSecretPrefix names the pool of ConvShards Secrets that hold the
 	// assistant's conversations, sealed: k9w-conv-0 ... k9w-conv-15
 	// (docs/decisions/0014-central-conversations.md).

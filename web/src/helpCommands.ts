@@ -5,6 +5,7 @@
 export interface CommandHelpOpts {
   ai?: boolean;
   portForward?: boolean;
+  rightSizing?: boolean;
   admin?: boolean;
 }
 
@@ -21,6 +22,7 @@ const COMMANDS: Row[] = [
   [":can-i <verb> <res>", "Check one action: [name] [-n ns|all] [--as user]"],
   [":<res>.<group>", "Disambiguate (events.events.k8s.io)"],
   [":pf", "Active port forwards (also :portforwards)", "portForward"],
+  [":rightsizing [ns|all]", "Requests and limits against real use, with suggestions (also :rsz)", "rightSizing"],
   [":overview", "Cluster overview, the page k9w opens on (also :ov, :home)"],
   [":bm", "Bookmarks of this browser (also :bookmarks); shift-b on a list adds one"],
   [":ctx [id]", "Cluster picker, or switch to cluster <id> (also :context, :cluster)"],

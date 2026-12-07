@@ -1,0 +1,320 @@
+package rightsizing
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"maps"
+	"sync"
+	"time"
+
+	"github.com/QuanBlue/k9w/internal/store"
+)
+
+// Sources of the usage.
+const (
+	SourcePrometheus = "prometheus"
+	SourceSamples    = "metrics-server"
+)
+
+// PodSample is what one container of one pod of a workload uses now.
+type PodSample struct {
+	Key      Key
+	CPU, Mem int64 // millicores, bytes
+}
+
+// Options of an Engine.
+type Options struct {
+	// Backend keeps the hours; nil keeps them in memory. Limit bounds the
+	// stored bytes (MaxStored for a Secret, 0 for none).
+	Backend store.Backend
+	Limit   int
+	// Sample reads the usage of every container of the cluster k9w runs in
+	// from metrics-server, with k9w's own account; nil never samples.
+	Sample func(context.Context) ([]PodSample, error)
+	// Prometheus returns the query function of the configured Prometheus, nil
+	// when there is none. It is asked on every use: the setting can change.
+	Prometheus func() Query
+	Interval   time.Duration // between samples
+	Retention  time.Duration // how long hours are kept
+	Now        func() time.Time
+	Logger     *slog.Logger
+}
+
+const (
+	flushEvery = 5 * time.Minute
+	// promFresh is how long an answer of Prometheus is reused: the queries
+	// cover days.
+	promFresh   = 10 * time.Minute
+	promFailed  = 30 * time.Second
+	storeFresh  = 30 * time.Second
+	callTimeout = 30 * time.Second
+)
+
+// Engine samples, stores and answers usage. It is safe for concurrent use.
+type Engine struct {
+	o Options
+
+	mu sync.Mutex
+	// open holds the samples of the hours not yet finished and written.
+	open     map[int64]map[Key]*acc
+	lastSlot int64
+	stored   data
+	storedAt time.Time
+	flushed  time.Time
+
+	flushMu sync.Mutex
+
+	promMu  sync.Mutex
+	prom    map[promKey]Usage
+	promAt  time.Time
+	promErr error
+
+	stop context.CancelFunc
+	done chan struct{}
+}
+
+// New builds an engine; Start begins sampling.
+func New(o Options) *Engine {
+	if o.Backend == nil {
+		o.Backend, o.Limit = store.NewMemoryBackend(), 0
+	}
+	if o.Interval <= 0 {
+		o.Interval = time.Minute
+	}
+	if o.Retention <= 0 {
+		o.Retention = 7 * 24 * time.Hour
+	}
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	if o.Logger == nil {
+		o.Logger = slog.New(slog.DiscardHandler)
+	}
+	return &Engine{o: o, open: map[int64]map[Key]*acc{}, flushed: o.Now()}
+}
+
+// SetPrometheus sets where a configured Prometheus comes from. Call it before
+// Start and before the engine is asked for anything.
+func (e *Engine) SetPrometheus(f func() Query) { e.o.Prometheus = f }
+
+func (e *Engine) query() Query {
+	if e.o.Prometheus == nil {
+		return nil
+	}
+	return e.o.Prometheus()
+}
+
+// Start samples every Interval until Close.
+func (e *Engine) Start() {
+	if e == nil || e.o.Sample == nil || e.stop != nil {
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	e.stop, e.done = cancel, make(chan struct{})
+	go func() {
+		defer close(e.done)
+		t := time.NewTicker(e.o.Interval)
+		defer t.Stop()
+		var told time.Time
+		for {
+			if err := e.Tick(ctx); err != nil && ctx.Err() == nil && time.Since(told) > time.Hour {
+				told = time.Now()
+				e.o.Logger.Warn("rightsizing: cannot sample the usage", "err", err)
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+			}
+		}
+	}()
+}
+
+// Close stops sampling and writes what is pending.
+func (e *Engine) Close() {
+	if e == nil {
+		return
+	}
+	if e.stop != nil {
+		e.stop()
+		<-e.done
+		e.stop = nil
+	}
+	if err := e.Flush(context.Background()); err != nil {
+		e.o.Logger.Warn("rightsizing: cannot write the samples", "err", err)
+	}
+}
+
+// Tick takes one sample, at most one per interval, and writes the hours when
+// they are due. With a Prometheus configured it samples nothing.
+func (e *Engine) Tick(ctx context.Context) error {
+	if e.o.Sample == nil || e.query() != nil {
+		return nil
+	}
+	now := e.o.Now()
+	slot := now.UnixNano() / int64(e.o.Interval)
+	e.mu.Lock()
+	seen := slot == e.lastSlot
+	e.mu.Unlock()
+	if seen {
+		return nil
+	}
+	sctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	samples, err := e.o.Sample(sctx)
+	if err != nil {
+		return err
+	}
+	// The busiest pod of each workload container.
+	top := map[Key][2]int64{}
+	for _, s := range samples {
+		v := top[s.Key]
+		top[s.Key] = [2]int64{max(v[0], s.CPU), max(v[1], s.Mem)}
+	}
+	hour := now.Unix() / 3600
+	e.mu.Lock()
+	e.lastSlot = slot
+	h := e.open[hour]
+	if h == nil {
+		h = map[Key]*acc{}
+		e.open[hour] = h
+	}
+	for k, v := range top {
+		a := h[k]
+		if a == nil {
+			if len(h) >= maxSeries {
+				continue
+			}
+			a = &acc{}
+			h[k] = a
+		}
+		a.cpu, a.mem = append(a.cpu, v[0]), append(a.mem, v[1])
+	}
+	due := now.Sub(e.flushed) >= flushEvery
+	e.mu.Unlock()
+	if due {
+		return e.Flush(ctx)
+	}
+	return nil
+}
+
+// pending is the samples in memory as buckets. The caller holds e.mu.
+func (e *Engine) pending() data {
+	out := data{}
+	for hour, m := range e.open {
+		for k, a := range m {
+			out[k.String()] = addBucket(out[k.String()], a.bucket(hour))
+		}
+	}
+	return out
+}
+
+// Flush merges the samples in memory into the stored hours. Finished hours then
+// leave memory; what cannot be written is kept for the next call.
+func (e *Engine) Flush(ctx context.Context) error {
+	e.flushMu.Lock()
+	defer e.flushMu.Unlock()
+	now := e.o.Now()
+	hour := now.Unix() / 3600
+	e.mu.Lock()
+	// Hours too old to keep do not wait for a store that stays away.
+	maps.DeleteFunc(e.open, func(h int64, _ map[Key]*acc) bool { return h < e.from(now) })
+	add := e.pending()
+	e.flushed = now
+	e.mu.Unlock()
+	if len(add) == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	d, err := save(ctx, e.o.Backend, add, e.from(now), e.o.Limit)
+	if err != nil {
+		return err
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.stored, e.storedAt = d, now
+	maps.DeleteFunc(e.open, func(h int64, _ map[Key]*acc) bool { return h < hour })
+	return nil
+}
+
+// from is the oldest hour of the window.
+func (e *Engine) from(now time.Time) int64 { return now.Add(-e.o.Retention).Unix() / 3600 }
+
+// Usages is the usage over the window, by container.
+type Usages struct {
+	Source string
+	get    func(Key) (Usage, bool)
+}
+
+// Get returns the usage of one container; false when nothing is known of it.
+func (u Usages) Get(k Key) (Usage, bool) {
+	if u.get == nil {
+		return Usage{}, false
+	}
+	return u.get(k)
+}
+
+// Usage reads the window from the configured source.
+func (e *Engine) Usage(ctx context.Context) (Usages, error) {
+	if q := e.query(); q != nil {
+		m, err := e.fromProm(ctx, q)
+		if err != nil {
+			return Usages{Source: SourcePrometheus}, err
+		}
+		return Usages{Source: SourcePrometheus, get: func(k Key) (Usage, bool) {
+			u, ok := m[promKey{k.Namespace, k.Name, k.Container}]
+			return u, ok
+		}}, nil
+	}
+	now := e.o.Now()
+	e.mu.Lock()
+	fresh := e.stored != nil && now.Sub(e.storedAt) < storeFresh
+	e.mu.Unlock()
+	if !fresh {
+		lctx, cancel := context.WithTimeout(ctx, callTimeout)
+		defer cancel()
+		d, err := load(lctx, e.o.Backend)
+		if err != nil {
+			e.o.Logger.Warn("rightsizing: cannot read the stored samples", "err", err)
+			return Usages{Source: SourceSamples}, errors.New("cannot read the stored samples")
+		}
+		e.mu.Lock()
+		e.stored, e.storedAt = d, now
+		e.mu.Unlock()
+	}
+	e.mu.Lock()
+	// stored is replaced, never changed, so it can be read without the lock.
+	stored, open := e.stored, e.pending()
+	e.mu.Unlock()
+	from := e.from(now)
+	return Usages{Source: SourceSamples, get: func(k Key) (Usage, bool) {
+		name := k.String()
+		list := append([]Bucket(nil), stored[name]...)
+		for _, b := range open[name] {
+			list = addBucket(list, b)
+		}
+		u := summarize(list, from, e.o.Interval)
+		return u, u.Hours > 0
+	}}, nil
+}
+
+func (e *Engine) fromProm(ctx context.Context, q Query) (map[promKey]Usage, error) {
+	e.promMu.Lock()
+	defer e.promMu.Unlock()
+	now := e.o.Now()
+	ttl := promFresh
+	if e.promErr != nil {
+		ttl = promFailed
+	}
+	if !e.promAt.IsZero() && now.Sub(e.promAt) < ttl {
+		return e.prom, e.promErr
+	}
+	// One answer is shared: a caller that goes away must not fail the others.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), callTimeout)
+	defer cancel()
+	e.prom, e.promErr = promUsage(ctx, q, e.o.Retention)
+	e.promAt = now
+	return e.prom, e.promErr
+}

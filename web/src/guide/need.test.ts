@@ -5,8 +5,8 @@ import { sectionFor } from "./from";
 import { ATOMS, blocked, EVERYONE, guideFor, hiddenNote, levelOf, nearest, passkeysHere, readerOf, type Need } from "./need";
 import { find, units } from "./search";
 
-const ON: Features = { readOnly: false, exec: true, secretReveal: true, portForward: true, ai: true };
-const OFF: Features = { readOnly: true, exec: false, secretReveal: false, portForward: false, ai: false };
+const ON: Features = { readOnly: false, exec: true, secretReveal: true, portForward: true, ai: true, rightsizing: true };
+const OFF: Features = { readOnly: true, exec: false, secretReveal: false, portForward: false, ai: false, rightsizing: false };
 
 function me(over: Partial<Me> = {}): Me {
   return { username: "u", groups: [], features: ON, csrfToken: "", mode: "local", adminClusters: [], superAdmin: false, ...over };

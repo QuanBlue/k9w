@@ -49,6 +49,9 @@ var actionOps = []writeOp{
 	{action: audit.CronJobResume, verb: "resume", enabled: writeEnabled, run: (*Server).resumeCronJob},
 }
 
+// The right-sizing apply is one of them (rightsizing.go).
+func init() { actionOps = append(actionOps, opRightSize) }
+
 const targetPattern = "/{group}/{version}/{resource}/{ns}/{name}"
 
 func (s *Server) actionRoutes(mux *http.ServeMux) {

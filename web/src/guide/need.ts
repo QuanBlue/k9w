@@ -20,14 +20,15 @@ export type Level = (typeof LEVELS)[number];
  * - exec, pf: the shell or port forwarding is on and the reader is at least an editor (pods/exec, pods/portforward);
  * - reveal: Secret reveal is on and the reader is at least an admin (viewer and editor cannot read Secrets);
  * - ai: the assistant is on for this account;
+ * - rightsizing: the server has right-sizing suggestions on;
  * - login: there is a sign-in (not dev mode);
  * - passkeys: signed in, and passkeys work at this address (HTTPS or localhost, a host name);
  * - local: k9w runs outside a cluster (local mode), where groups and settings are edited from the web;
  * - "!super-admin": below k9w:super-admin. For the cluster admin's own variant of a text that a
  *   super-admin reads in a wider form: hiding it is no loss, so it adds nothing to the note.
  */
-export type Atom = Exclude<Level, "viewer"> | "write" | "exec" | "pf" | "reveal" | "ai" | "login" | "passkeys" | "local" | "!super-admin";
-export const ATOMS: readonly Atom[] = ["editor", "admin", "cluster-admin", "super-admin", "write", "exec", "pf", "reveal", "ai", "login", "passkeys", "local", "!super-admin"];
+export type Atom = Exclude<Level, "viewer"> | "write" | "exec" | "pf" | "reveal" | "ai" | "rightsizing" | "login" | "passkeys" | "local" | "!super-admin";
+export const ATOMS: readonly Atom[] = ["editor", "admin", "cluster-admin", "super-admin", "write", "exec", "pf", "reveal", "ai", "rightsizing", "login", "passkeys", "local", "!super-admin"];
 
 /** Every atom must hold. */
 export type Need = Atom | readonly Atom[];
@@ -111,6 +112,7 @@ export function readerOf(me: Me | undefined, where: Where = { passkeys: passkeys
     reveal: both(features.secretReveal, "admin"),
     // Off on the server, or not allowed to this account (its group): the role then.
     ai: features.ai ? null : me.ai?.enabled && me.ai.configured ? "role" : "feature",
+    rightsizing: features.rightsizing ? null : "feature",
     login: dev ? "feature" : null,
     passkeys: dev || !where.passkeys ? "feature" : null,
     local: me.inCluster ? "feature" : null,

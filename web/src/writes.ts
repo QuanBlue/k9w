@@ -51,6 +51,8 @@ export function disabledReason(action: Action, r: Res, f: Features): string | nu
     case "uncordon":
     case "drain":
       return f.readOnly ? "cordoning and draining are disabled on this server (read-only)" : null;
+    case "rightsize":
+      return f.readOnly ? "applying a suggestion is disabled on this server (read-only)" : null;
     case "setImage":
       return f.readOnly ? "setting images is disabled on this server (read-only)" : null;
     case "trigger":
@@ -73,7 +75,7 @@ export function disabledReason(action: Action, r: Res, f: Features): string | nu
   }
 }
 
-const WRITE_ACTIONS: Action[] = ["edit", "delete", "kill", "scale", "restart", "decode", "apply", "reveal", "cordon", "uncordon", "drain", "setImage", "trigger", "suspend", "undo"];
+const WRITE_ACTIONS: Action[] = ["edit", "delete", "kill", "scale", "restart", "decode", "apply", "reveal", "cordon", "uncordon", "drain", "setImage", "trigger", "suspend", "undo", "rightsize"];
 
 /** Bound actions the server refuses: left out of the hints. */
 export function hiddenActions(r: Res, f: Features): Action[] {

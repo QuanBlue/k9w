@@ -43,6 +43,7 @@ export type Command =
   | { kind: "ai" }
   /** The person's port forwards (aliases pf, portforward; only parsed when the server has them on). */
   | { kind: "portforwards" }
+  | { kind: "rightsizing"; ns?: string }
   /** Switch cluster (k9s contexts): no id opens the picker. */
   | { kind: "ctx"; id?: string }
   /** No id: open the theme picker. auto: themes that Auto uses for their scheme. */
@@ -55,6 +56,7 @@ export const BOOKMARKS_RES = "k9w-bookmarks";
 
 export const BUILTINS = ["overview", "ov", "home", "help", "guide", "about", "version", "quit", "q", "logout", "logout-all", "theme", "users", "admin", "audit", "settings", "aiadmin", "stats", "statistics", "backup", "passwd", "passkeys", "sessions", "ctx", "context", "cluster", "rbac", "pulses", "pulse", "pu", "bookmarks", "bm", "xray", ...CANI_WORDS];
 export const PORT_FORWARD_WORDS = ["portforwards", "pf"];
+export const RIGHTSIZING_WORDS = ["rightsizing", "rsz"];
 const THEME_NAMES = [...THEMES.map((t) => t.id), "auto"];
 const THEME_USAGE = "usage: :theme [name], e.g. :theme dracula, or :theme auto [dark-theme] [light-theme]";
 
@@ -73,6 +75,8 @@ export interface CommandOpts {
   ai?: boolean;
   /** The server has port forwarding on: ":pf" exists. Off, it is an ordinary (unknown) word. */
   portForward?: boolean;
+  /** The server has right-sizing on: ":rightsizing" exists. */
+  rightSizing?: boolean;
   /** Ids of the clusters the user may use, for the completion of ":ctx <id>". */
   clusters?: readonly string[];
 }
@@ -139,6 +143,12 @@ export function parseCommand(input: string, reg: Registry, opts: CommandOpts = {
   if (opts.portForward && (PORT_FORWARD_WORDS.includes(cmd) || cmd === "portforward")) {
     return args.length === 0 ? { kind: "portforwards" } : { kind: "error", message: "usage: :pf" };
   }
+  if (opts.rightSizing && RIGHTSIZING_WORDS.includes(cmd)) {
+    if (args.length === 0) return { kind: "rightsizing" };
+    if (args.length > 1) return { kind: "error", message: "usage: :rightsizing [namespace | all]" };
+    const a = nsArg(args[0]!);
+    return "error" in a ? { kind: "error", message: a.error } : { kind: "rightsizing", ns: a.ns };
+  }
   if (cmd === "theme") {
     if (args.length === 0) return { kind: "theme" };
     const id = themeId(args[0]);
@@ -196,7 +206,7 @@ export function completions(input: string, reg: Registry, namespaces: readonly s
     // Full names (resource plurals and commands) before short aliases, and among each the
     // shortest that fits first: "clu" -> cluster, not clusterrolebindings.
     const short = (a: string, b: string) => a.length - b.length || (a < b ? -1 : 1);
-    const features = [...(opts.ai ? ["ai", "aikeys"] : []), ...(opts.portForward ? PORT_FORWARD_WORDS : [])];
+    const features = [...(opts.ai ? ["ai", "aikeys"] : []), ...(opts.portForward ? PORT_FORWARD_WORDS : []), ...(opts.rightSizing ? RIGHTSIZING_WORDS : [])];
     const full = [...reg.list.map((r) => r.urlName), "ns", ...BUILTINS, ...features].sort(short);
     const all = [...new Set([...full, ...reg.names().sort(short)])];
     return all.filter((c) => c.startsWith(p) && c !== p).map((c) => lead + c);
@@ -220,7 +230,7 @@ export function completions(input: string, reg: Registry, namespaces: readonly s
   if (head === "theme") return THEME_NAMES.filter((t) => t.startsWith(p) && t !== p).map((t) => prefix + t);
   if (head === "ctx" || head === "context" || head === "contexts" || head === "cluster") return (opts.clusters ?? []).filter((t) => t.startsWith(p) && t !== p).map((t) => prefix + t);
   if (head === "admin") return SECTIONS.map((s) => s.id as string).filter((t) => t.startsWith(p) && t !== p).map((t) => prefix + t);
-  const isNs = head === "ns" || head === "namespace" || head === "namespaces" || head === "pulses" || head === "pulse" || head === "pu" || CANI_WORDS.includes(head);
+  const isNs = head === "ns" || head === "namespace" || head === "namespaces" || head === "pulses" || head === "pulse" || head === "pu" || RIGHTSIZING_WORDS.includes(head) || CANI_WORDS.includes(head);
   const r = isNs ? null : reg.resolve(head);
   if (!isNs && !(r && "ok" in r && r.ok.namespaced)) return [];
   return ["all", ...namespaces].filter((n) => n.startsWith(p) && n !== p).map((n) => prefix + n);

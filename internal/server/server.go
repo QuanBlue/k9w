@@ -26,6 +26,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/overview"
 	"github.com/QuanBlue/k9w/internal/portforward"
 	"github.com/QuanBlue/k9w/internal/protect"
+	"github.com/QuanBlue/k9w/internal/rightsizing"
 	"github.com/QuanBlue/k9w/internal/ws"
 )
 
@@ -157,6 +158,9 @@ type Options struct {
 	// Prefs stores the UI preferences of each account; nil (dev mode) keeps
 	// them in the browser only.
 	Prefs Prefs
+	// RightSizing answers the usage behind the right-sizing view; nil (or the
+	// feature off) makes its routes answer feature_disabled.
+	RightSizing *rightsizing.Engine
 	// Accounts reads a stored account, for can-i about another account
 	// (ErrNoAccount when there is none). Nil: only one's own rights.
 	Accounts func(ctx context.Context, name string) (Account, error)
@@ -182,10 +186,12 @@ type Server struct {
 	proposals proposals
 	aiKeys    AIKeys
 	prefs     Prefs
-	protect   *protect.Policy
-	accounts  func(ctx context.Context, name string) (Account, error)
-	diag      *diag.Cache
-	overview  *diag.Shared[*overview.Report]
+	// rightSizing is nil when the feature is off.
+	rightSizing *rightsizing.Engine
+	protect     *protect.Policy
+	accounts    func(ctx context.Context, name string) (Account, error)
+	diag        *diag.Cache
+	overview    *diag.Shared[*overview.Report]
 	// adminWarnings are problems of k9w itself the diagnostic shows to
 	// administrators (Options.AdminWarnings).
 	adminWarnings func() []diag.Finding
@@ -279,6 +285,7 @@ func New(o Options) (*Server, error) {
 		ai:            o.AI,
 		aiKeys:        o.AIKeys,
 		prefs:         o.Prefs,
+		rightSizing:   o.RightSizing,
 		accounts:      o.Accounts,
 		protect:       protect.ForConfig(o.Config).WithMaybeHome(o.Clusters.MaybeHome),
 		diag:          diag.NewCache(diagTTL, 8, 512),
@@ -368,6 +375,7 @@ func New(o Options) (*Server, error) {
 	mux.Handle("/api/diag", s.api(s.handleDiag))
 	mux.Handle("/api/overview", s.api(s.handleOverview))
 	mux.Handle("/api/cani", s.api(s.handleCanI))
+	mux.Handle("/api/rightsizing", s.api(s.handleRightSizing))
 	mux.Handle("/api/resources", s.api(s.handleResources))
 	mux.Handle("/api/object/{group}/{version}/{resource}/{ns}/{name}", s.objectRoutes())
 	mux.Handle("/api/scale/{group}/{version}/{resource}/{ns}/{name}", postOnly(s.write(opScale)))

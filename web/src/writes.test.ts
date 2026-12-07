@@ -53,7 +53,7 @@ describe("write keys per resource", () => {
   });
 });
 
-const D3 = ["cordon", "uncordon", "drain", "setImage", "trigger", "suspend", "undo"] as const;
+const D3 = ["cordon", "uncordon", "drain", "setImage", "trigger", "suspend", "undo", "rightsize"] as const;
 const nodes = { group: "", resource: "nodes" };
 const cronjobs = { group: "batch", resource: "cronjobs" };
 const jobs = { group: "batch", resource: "jobs" };

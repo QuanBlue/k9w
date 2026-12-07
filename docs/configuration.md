@@ -36,6 +36,7 @@ The mode follows from the flags: `--dev-kubeconfig` is dev mode, `--kubeconfig` 
 | `--trusted-proxies` | none | CIDRs whose `X-Forwarded-For` is trusted |
 | `--ai-config` | none | Assistant configuration file; optional with accounts, required in dev mode with `--feature-ai` |
 | `--volume-stats` | off | Show `USED` and `%USED` of volumes, read from the kubelets with a token that can only read node statistics ([docs](security.md#volume-statistics)); `--volume-stats-token-file`, `--volume-stats-ca-file`, `--volume-stats-insecure-skip-tls-verify`, `--volume-stats-port` and `--volume-stats-interval` tune it |
+| `--rightsizing` | on | Right-sizing suggestions ([docs](deploy.md#right-sizing)); `--rightsizing-sample-interval` (`1m`), `--rightsizing-retention-days` (`7`). Env `K9W_RIGHTSIZING`, `K9W_RIGHTSIZING_SAMPLE_INTERVAL`, `K9W_RIGHTSIZING_RETENTION_DAYS` |
 | `--log-level` | `info` | `debug`, `info`, `warn`, `error` |
 
 Most flags also have a `K9W_*` environment variable (for example `K9W_FEATURE_EXEC`); flags win. In a cluster, set the matching [chart values](deploy.md#values). Assistant setup: [in a cluster](deploy.md#ai-assistant), [on your machine](local-mode.md#enable-the-ai-assistant).

@@ -121,6 +121,14 @@ clusters:
   allowCidrs: []
   denyCidrs: []
 
+# Right-sizing: compare requests and limits of workloads with their real use. Uses
+# the Prometheus of ai.metrics.prometheus when set (and ai.enabled), else samples
+# metrics-server into the Secret k9w-rightsizing.
+rightsizing:
+  enabled: true
+  sampleInterval: 1m   # 30s to 10m
+  retentionDays: 7     # 1 to 30
+
 # USED / %USED of PVCs and PVs, read from the kubelets.
 volumeStats:
   enabled: false

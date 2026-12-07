@@ -9,6 +9,16 @@ change flags, chart values or the API.
 
 ### Added
 
+- Right-sizing (`:rightsizing`, `:rsz`): the CPU and memory requests and limits of Deployments,
+  StatefulSets and DaemonSets against their real use, with suggested values, over/under flags
+  (OOM and throttling risk) and the estimated saving. Usage comes from the connected Prometheus
+  (p95 over 7 days), else from metrics-server samples k9w keeps itself (Secret
+  `k9w-rightsizing`); a suggestion needs 24 hours of data. `u` shows the change and patches the
+  workload through the usual write checks, with an audit line `set_resources`. The assistant has a
+  read-only tool for the suggestions of one workload. Chart: `rightsizing.enabled` (on),
+  `rightsizing.sampleInterval`, `rightsizing.retentionDays`, and a ClusterRole that lets k9w list
+  pods and pod metrics.
+
 - Statistics: the average time of use of each user. A tile "Avg use / user" (with the average
   per active day) and a card "Time of use by user" (per active day, with the total and the
   sessions). Use is counted per user from the requests that slide the idle timeout: stretches

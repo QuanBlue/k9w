@@ -304,6 +304,11 @@ func (t *turn) prepare() *endInfo {
 		t.tb.EnableMetrics(ms)
 	}
 	t.tools = ToolDefsFor(t.s.opt.SecretReveal, ms != nil, ms != nil && ms.Raw)
+	// Usage is collected on the cluster k9w runs in only.
+	if t.s.opt.RightSizing != nil && onHomeCluster(t.id) {
+		t.tb.EnableRightSizing(t.s.opt.RightSizing)
+		t.tools = withRightSizing(t.tools)
+	}
 	return nil
 }
 

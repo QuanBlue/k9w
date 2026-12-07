@@ -63,32 +63,34 @@ var (
 	// SessionRevoke is a user ending one of their other sessions.
 	SessionRevoke = Action{"session_revoke"}
 	// UserUnlock clears the sign-in waits of a name (CLI or admin console).
-	UserUnlock       = Action{"user_unlock"}
-	UserAdd          = Action{"user_add"}
-	UserList         = Action{"user_list"}
-	UserPasswd       = Action{"user_passwd"}
-	UserDisable      = Action{"user_disable"}
-	UserEnable       = Action{"user_enable"}
-	UserReset2FA     = Action{"user_reset_2fa"}
-	UserDelete       = Action{"user_delete"}
-	UserGroups       = Action{"user_groups"}
-	GroupCreate      = Action{"group_create"}
-	GroupDelete      = Action{"group_delete"}
-	UserRevoke       = Action{"user_revoke_sessions"}
-	PasswordChange   = Action{"password_change"}
-	ExecStart        = Action{"exec_start"}
-	ExecEnd          = Action{"exec_end"}
-	LogRead          = Action{"logs"}
-	SecretReveal     = Action{"secret_reveal"}
-	ObjectApply      = Action{"apply"}
-	ObjectDelete     = Action{"delete"}
-	ObjectScale      = Action{"scale"}
-	ObjectRestart    = Action{"restart"}
-	NodeCordon       = Action{"node_cordon"}
-	NodeUncordon     = Action{"node_uncordon"}
-	NodeDrain        = Action{"node_drain"}
-	RolloutUndo      = Action{"rollout_undo"}
-	SetImage         = Action{"set_image"}
+	UserUnlock     = Action{"user_unlock"}
+	UserAdd        = Action{"user_add"}
+	UserList       = Action{"user_list"}
+	UserPasswd     = Action{"user_passwd"}
+	UserDisable    = Action{"user_disable"}
+	UserEnable     = Action{"user_enable"}
+	UserReset2FA   = Action{"user_reset_2fa"}
+	UserDelete     = Action{"user_delete"}
+	UserGroups     = Action{"user_groups"}
+	GroupCreate    = Action{"group_create"}
+	GroupDelete    = Action{"group_delete"}
+	UserRevoke     = Action{"user_revoke_sessions"}
+	PasswordChange = Action{"password_change"}
+	ExecStart      = Action{"exec_start"}
+	ExecEnd        = Action{"exec_end"}
+	LogRead        = Action{"logs"}
+	SecretReveal   = Action{"secret_reveal"}
+	ObjectApply    = Action{"apply"}
+	ObjectDelete   = Action{"delete"}
+	ObjectScale    = Action{"scale"}
+	ObjectRestart  = Action{"restart"}
+	NodeCordon     = Action{"node_cordon"}
+	NodeUncordon   = Action{"node_uncordon"}
+	NodeDrain      = Action{"node_drain"}
+	RolloutUndo    = Action{"rollout_undo"}
+	SetImage       = Action{"set_image"}
+	// ObjectResources is a right-sizing apply: requests and limits of a workload.
+	ObjectResources  = Action{"set_resources"}
 	CronJobTrigger   = Action{"cronjob_trigger"}
 	CronJobSuspend   = Action{"cronjob_suspend"}
 	CronJobResume    = Action{"cronjob_resume"}
@@ -224,7 +226,7 @@ func Actions() []string {
 	all := []Action{Login, TOTPVerify, TOTPEnroll, RecoveryCode, StepUp, Logout, LogoutAll, Lockout, LoginRefused, LoginCap, UserUnlock,
 		UserAdd, UserList, UserPasswd, UserDisable, UserEnable, UserReset2FA, UserDelete, UserGroups,
 		UserRevoke, PasswordChange, ExecStart, ExecEnd, LogRead, SecretReveal, ObjectApply, ObjectDelete,
-		ObjectScale, ObjectRestart, NodeCordon, NodeUncordon, NodeDrain, RolloutUndo, SetImage, CronJobTrigger, CronJobSuspend, CronJobResume, PortForward, HelmValues, HelmRollback, HelmUninstall, FeatureDenied,
+		ObjectScale, ObjectRestart, NodeCordon, NodeUncordon, NodeDrain, RolloutUndo, SetImage, ObjectResources, CronJobTrigger, CronJobSuspend, CronJobResume, PortForward, HelmValues, HelmRollback, HelmUninstall, FeatureDenied,
 		SettingsChange, SettingsConfirm, SettingsRollback, GroupCreate, GroupDelete, AITurn, AIProposal,
 		AIConfigChange, AIConfigReset, AIKeySet, AIKeyDelete, AIConvDelete, ClusterAdd, ClusterUpdate, ClusterRemove, ClusterAccessUpdate, ClusterRBACApplied, ClusterTest, AIProbe, ClusterDown, ClusterUp,
 		ProtectedNamespaceDenied, IntegrityMigrated, IntegrityViolation, AIBlocked, AILeakBlocked, AIMetricsRaw, AIPolicyRefused,

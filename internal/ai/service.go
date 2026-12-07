@@ -59,6 +59,8 @@ type Options struct {
 	HTTPClient *http.Client
 	// Net is the address policy of the model providers (nil: DefaultNetPolicy).
 	Net *netguard.Policy
+	// RightSizing answers the rightsizing tool; nil leaves the tool out.
+	RightSizing RightSizingFunc
 	// PromHTTPClient replaces the client of the Prometheus (tests).
 	PromHTTPClient *http.Client
 	// NewProvider replaces ProviderConfig.NewProvider in tests.

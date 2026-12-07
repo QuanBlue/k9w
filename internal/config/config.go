@@ -38,11 +38,13 @@ type Features struct {
 	// AI is the assistant. It sends cluster data the user can read to a model
 	// provider, so it is off by default and needs Config.AIConfig.
 	AI bool `json:"ai"`
+	// RightSizing is the view that suggests requests and limits from real use.
+	RightSizing bool `json:"rightsizing"`
 }
 
 // DefaultFeatures returns the safe defaults from spec section 10.
 func DefaultFeatures() Features {
-	return Features{ReadOnly: true}
+	return Features{ReadOnly: true, RightSizing: true}
 }
 
 // Mode is how k9w reaches the cluster and authenticates users.
@@ -164,6 +166,8 @@ type Config struct {
 
 	// VolumeStats reads the used space of volumes from the kubelets (--volume-stats).
 	VolumeStats VolumeStats
+	// RightSizing is the sampling of the right-sizing view.
+	RightSizing RightSizing
 
 	// ObjectBackup schedules backups to S3-compatible object storage
 	// (--backup-*); off without a bucket.
@@ -356,6 +360,10 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 	if err != nil {
 		return nil, err
 	}
+	rs, err := rightSizingFlags(fs, getenv, &f.RightSizing)
+	if err != nil {
+		return nil, err
+	}
 	if f.ReadOnly, err = envBool("K9W_READ_ONLY", f.ReadOnly); err != nil {
 		return nil, err
 	}
@@ -458,6 +466,7 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 		StreamRecheckInterval: streamRecheck,
 		Features:              f,
 		VolumeStats:           *vs,
+		RightSizing:           *rs,
 		ObjectBackup:          *ob,
 		MaxSubscriptions:      12, // the Pulses dashboard holds eight table subscriptions, the header one more
 		MaxExecSessions:       2,
@@ -665,6 +674,9 @@ func (c *Config) Validate() error {
 	}
 	c.ObjectBackup.resolveAWS()
 	if err := c.ObjectBackup.validate(c.Mode); err != nil {
+		return err
+	}
+	if err := c.RightSizing.validate(c.Features.RightSizing); err != nil {
 		return err
 	}
 	if err := c.VolumeStats.validate(c.Mode); err != nil {

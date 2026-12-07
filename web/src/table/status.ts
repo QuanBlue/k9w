@@ -3,9 +3,9 @@
 
 import { cellText, type Col } from "../ws/protocol";
 
-const ERROR = /err|backoff|fail|oomkilled|evicted|unknown|invalid|lost|deadline|notready|unhealthy|unreachable|^false$/i;
+const ERROR = /err|backoff|fail|oomkilled|evicted|unknown|invalid|lost|deadline|notready|unhealthy|unreachable|^false$|^under\b/i;
 const OK = /^(running|active|bound|ready|available|true|healthy|established|complete|deployed|ok)$/i;
-const DONE = /^(completed|succeeded|released|superseded|uninstalled)$/i;
+const DONE = /^(completed|succeeded|released|superseded|uninstalled)$|^collecting data /i;
 
 export type RowState = "st-ok" | "st-warn" | "st-err" | "st-done" | "st-term";
 

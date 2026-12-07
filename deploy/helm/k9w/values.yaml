@@ -125,9 +125,11 @@ clusters:
 # changes made outside it, from watches of k9w's own cluster (remote clusters have none).
 history:
   enabled: true
-  # k9w's own account lists and watches Secrets to record which keys changed (values are never
-  # stored). false: no such permission, and no history of Secrets.
-  secrets: true
+  # true lets k9w's own account list and watch Secrets, cluster-wide: with it, k9w's token can
+  # read every Secret. Needed to record the history of Secrets, which an administrator then
+  # turns on in Admin > Security ("Record Secret history", off by default). Values are never
+  # stored. false: no such permission, and no history of Secrets.
+  secrets: false
   retentionDays: 30   # 1 to 365
   maxVersions: 50     # per object, 2 to 500
 

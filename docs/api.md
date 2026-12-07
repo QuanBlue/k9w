@@ -2294,7 +2294,7 @@ A deleted object answers `404`.
 ```jsonc
 {
   "recording": true,              // false: nothing is recorded, "reason" says why
-  "reason": "",                   // "disabled", "remote" or "own" (k9w's own objects)
+  "reason": "",                   // "disabled", "remote", "own" (k9w's own objects), "secrets_off", "secrets_forbidden"
   "watch": "ok",                  // changes outside k9w: "ok", "starting", "forbidden", "unavailable"
   "restorable": true,             // false for Secrets
   "current": {"hash": "9f2c…", "yaml": "…"},   // the object now, normalized
@@ -2316,6 +2316,7 @@ A deleted object answers `404`.
   `deployment.kubernetes.io/revision`. A change of only those is no version. It is empty for an
   object over 256 KiB.
 - A Secret's `data`, `stringData` and annotation values read `hmac:<16 hex>`.
+- Secrets are recorded only while the switch of M.3 is on. For a Secret, `reason` `secrets_off` (the switch) or `secrets_forbidden` (on, but k9w may not watch Secrets) comes with `recording: false`; `versions` still lists what was recorded before.
 - At most 6 entries in `changes`, then `and N more`.
 
 ### M.2 `POST /api/restore/{t}`
@@ -2333,5 +2334,29 @@ a PVC its volume and storage class). `current` is `current.hash` of the read the
 Answers `200 {}`; `400 restore_unsupported` (a Secret, or a version too large to keep);
 `404 not_found` (the version is gone); `409 edit_conflict` (the object changed: read again and
 retry; nothing was written).
+
+### M.3 `GET` and `PUT /api/admin/history`
+
+The switch "Record Secret history", off by default. `k9w:super-admin` only; the `PUT` is an
+admin write (Origin, CSRF, two-factor step-up) audited as `settings_change`, resource
+`settings`, name `history-secrets`. It applies at once, without a restart, in a cluster too.
+
+```json
+{"secrets": true}
+```
+
+Both answer:
+
+```jsonc
+{
+  "available": true,   // false: the object history is off on this server
+  "secrets": true,
+  "status": "ok",      // "off", "starting", "ok", "forbidden", "unavailable"
+  "warning": ""        // set when "forbidden": nothing is recorded
+}
+```
+
+The `PUT` waits up to 3 s for the first answer of the watch. `409 history_off` when the object
+history is off; `503 unavailable` when its store cannot be written.
 
 `GET /api/me` has `features.history: true` while the history is on.

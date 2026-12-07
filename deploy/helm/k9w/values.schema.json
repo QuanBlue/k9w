@@ -315,7 +315,7 @@
       "additionalProperties": false,
       "properties": {
         "enabled": {"description": "Record how objects change and serve it in the History view.", "type": "boolean"},
-        "secrets": {"description": "Let k9w's own account list and watch Secrets, to record which keys changed. Values are never stored.", "type": "boolean"},
+        "secrets": {"description": "Let k9w's own account list and watch every Secret (its token can then read them all), so that an administrator can turn on the Secret history in Admin > Security. Values are never stored. Default false.", "type": "boolean"},
         "retentionDays": {"type": "integer", "minimum": 1, "maximum": 365},
         "maxVersions": {"type": "integer", "minimum": 2, "maximum": 500}
       }

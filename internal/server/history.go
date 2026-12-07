@@ -48,7 +48,7 @@ func (s *Server) noteWrite(cluster string, c *kube.Client, ev audit.Event) {
 		return
 	}
 	k, ok := history.Tracked(gvr)
-	if !ok {
+	if !ok || k.IsSecret() && !s.history.RecordsSecrets() {
 		return
 	}
 	select {
@@ -90,7 +90,8 @@ type historyVersion struct {
 
 type historyReply struct {
 	// Recording is false when nothing is recorded for this object; Reason says
-	// why ("disabled", "remote", "own").
+	// why ("disabled", "remote", "own", and for a Secret "secrets_off" or
+	// "secrets_forbidden", which still list what was recorded before).
 	Recording bool   `json:"recording"`
 	Reason    string `json:"reason,omitempty"`
 	// Watch says whether changes made outside k9w are seen: "ok", "starting",
@@ -139,6 +140,14 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request, id kube.I
 		return
 	}
 	out.Recording, out.Watch, out.Restorable = true, s.history.Status(gvr), !k.IsSecret()
+	if k.IsSecret() {
+		switch s.history.SecretsStatus() {
+		case history.WatchOff:
+			out.Recording, out.Reason, out.Watch = false, "secrets_off", ""
+		case history.WatchForbidden:
+			out.Recording, out.Reason = false, "secrets_forbidden"
+		}
+	}
 	vs, err := s.history.Versions(r.Context(), k, ns, name)
 	if err != nil {
 		s.log.Warn("history: cannot read", "err", err)

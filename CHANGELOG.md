@@ -14,6 +14,9 @@ change flags, chart values or the API.
   binding lists how it changed, by whom (the k9w account, or "outside k9w" with the field
   manager), with a YAML diff, and `r` restores a version (an update through the write gate;
   not for Secrets, whose values are never stored: only key names and a keyed hash per key).
+  **Secrets are not recorded by default:** it needs the chart value `history.secrets=true`
+  and the switch **Record Secret history** in Admin > Security (`GET`/`PUT
+  /api/admin/history`, applies without a restart).
   Changes made outside k9w come from watches of k9w's own cluster; remote clusters have no
   history. Kept 30 days, 50 versions per object, sealed in the new Secrets
   `k9w-history-0` … `7`. Chart: `history.enabled` (default **on**), `history.secrets`,
@@ -21,8 +24,8 @@ change flags, chart values or the API.
   `--history-retention-days`, `--history-max-versions`. New API: `GET /api/history/{t}` and
   `POST /api/restore/{t}`.
   **On upgrade** k9w's ServiceAccount gains `list` and `watch` on those kinds cluster-wide,
-  Secrets included (`history.secrets=false` leaves Secrets out, `history.enabled=false`
-  grants nothing).
+  without Secrets (`history.secrets=true` adds them, and k9w's token can then read every
+  Secret; `history.enabled=false` grants nothing).
 
 - Statistics: the average time of use of each user. A tile "Avg use / user" (with the average
   per active day) and a card "Time of use by user" (per active day, with the total and the

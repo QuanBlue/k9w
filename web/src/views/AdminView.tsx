@@ -16,6 +16,7 @@ import { AuditView } from "./AuditView";
 import { ClustersView } from "./ClustersView";
 import { EnvCtx, useEnv, type Env, type ViewHandle } from "./env";
 import { StatsSection } from "./StatsView";
+import { SecuritySection } from "./SecuritySection";
 import { PendingBanner, SettingsOverlays, SettingsSection } from "./SettingsView";
 import { createSettingsStore } from "./settingsStore";
 import { UsersView } from "./UsersView";
@@ -182,7 +183,7 @@ function Console(props: { section: () => AdminSection }): JSX.Element {
               <AuditView />
             </Match>
             <Match when={section() === "security"}>
-              <SettingsSection store={store} section="security" />
+              <SecuritySection store={store} />
             </Match>
             <Match when={section() === "server"}>
               <SettingsSection store={store} section="server" />

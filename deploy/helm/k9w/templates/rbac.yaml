@@ -155,9 +155,9 @@ subjects:
 {{- if ne (toString $history.enabled) "false" }}
 ---
 # Object change history (history.enabled): k9w lists and watches these kinds with its own
-# account, to record changes made outside it. Read-only. Values of Secrets are never stored
-# (only a keyed hash per key), but list and watch do read them: history.secrets=false takes
-# that rule away, and Secrets then have no history.
+# account, to record changes made outside it. Read-only. Secrets are not among them unless
+# history.secrets=true: their values are never stored (only a keyed hash per key), but list
+# and watch do read them, so k9w's token can then read every Secret.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -183,7 +183,7 @@ rules:
   - apiGroups: [rbac.authorization.k8s.io]
     resources: [roles, rolebindings, clusterroles, clusterrolebindings]
     verbs: [list, watch]
-  {{- if ne (toString $history.secrets) "false" }}
+  {{- if eq (toString $history.secrets) "true" }}
   - apiGroups: [""]
     resources: [secrets]
     verbs: [list, watch]

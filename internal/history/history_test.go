@@ -256,6 +256,9 @@ func TestDocumentStaysWithinItsStore(t *testing.T) {
 
 func TestOwnAndNoiseAreNotRecorded(t *testing.T) {
 	r, _ := newRecorder(t, Options{Own: func(_ kube.GVR, ns, _ string) bool { return ns == "k9w" }})
+	if err := r.SetSecrets(context.Background(), true, "root"); err != nil {
+		t.Fatal(err)
+	}
 	for i, o := range []string{
 		`{"type":"Opaque","metadata":{"name":"k9w-users","namespace":"k9w"},"data":{"a":"%d"}}`,
 		`{"type":"Opaque","metadata":{"name":"k9w-history-0","namespace":"default"},"data":{"a":"%d"}}`,
@@ -320,6 +323,9 @@ func TestWatch(t *testing.T) {
 	}
 	run := func() *Recorder {
 		r := New(Options{Shards: shards, Key: key, Client: f.OwnClient})
+		if err := r.SetSecrets(context.Background(), true, "root"); err != nil {
+			t.Fatal(err)
+		}
 		r.Start(context.Background())
 		wait(func() bool { return r.Status(cms.GVR) == WatchOK && r.Status(secrets.GVR) == WatchForbidden })
 		return r

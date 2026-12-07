@@ -54,6 +54,9 @@ type Options struct {
 	MaxVersions int
 	Logger      *slog.Logger
 	Now         func() time.Time
+	// Poll replaces how often the stored switch of the Secret history is read
+	// again (tests).
+	Poll time.Duration
 }
 
 type cached struct {
@@ -78,6 +81,17 @@ type Recorder struct {
 	status     map[kube.GVR]string
 	dropped    int
 	cancel     context.CancelFunc
+	// secretsOn is the switch of the Secret history; secretsAllowed says the
+	// last list of the Secrets was answered.
+	secretsOn, secretsAllowed bool
+
+	// ctl serializes starting and stopping the watch of the Secrets; it guards
+	// run, secretStop and secretDone.
+	ctl        sync.Mutex
+	run        *watching
+	secretStop context.CancelFunc
+	secretDone chan struct{}
+	poll       time.Duration
 
 	queue chan entry
 	flush chan chan struct{}
@@ -94,6 +108,7 @@ func derive(key []byte, purpose string) []byte {
 }
 
 // New returns a recorder with its writer running. Start begins the watches.
+// Secrets are not recorded until SetSecrets (or the stored switch) says so.
 func New(o Options) *Recorder {
 	if o.Retention <= 0 {
 		o.Retention = DefaultRetention
@@ -107,11 +122,14 @@ func New(o Options) *Recorder {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
+	if o.Poll <= 0 {
+		o.Poll = settingsPoll
+	}
 	if o.Own == nil {
 		o.Own = func(kube.GVR, string, string) bool { return false }
 	}
 	r := &Recorder{
-		client: o.Client, own: o.Own, log: o.Logger, now: o.Now,
+		client: o.Client, own: o.Own, log: o.Logger, now: o.Now, poll: o.Poll,
 		cache: map[string]cached{}, stored: map[string]string{}, status: map[kube.GVR]string{},
 		queue: make(chan entry, queueSize), flush: make(chan chan struct{}),
 		stop: make(chan struct{}), done: make(chan struct{}),
@@ -186,6 +204,10 @@ func (r *Recorder) Observe(k Kind, obj kube.Object) {
 		return
 	}
 	r.mu.Lock()
+	if k.IsSecret() && !r.secretsOn {
+		r.mu.Unlock()
+		return
+	}
 	old, known := r.cache[s.key]
 	// A status change leaves the hash as it was.
 	if known && old.hash == s.v.Hash {
@@ -213,6 +235,12 @@ func (r *Recorder) Written(k Kind, obj kube.Object, user, via string) {
 	s.v.User, s.v.Via, s.v.Manager = user, via, ""
 	e := entry{key: s.key, v: s.v}
 	r.mu.Lock()
+	// A Secret is recorded only while the switch is on and k9w may watch
+	// Secrets.
+	if k.IsSecret() && (!r.secretsOn || !r.secretsAllowed) {
+		r.mu.Unlock()
+		return
+	}
 	old, known := r.cache[s.key]
 	switch {
 	case known && old.hash == s.v.Hash:
@@ -415,6 +443,10 @@ func (r *Recorder) Close() {
 		if cancel != nil {
 			cancel()
 		}
+		// No watch of the Secrets is started from here on.
+		r.ctl.Lock()
+		r.run = nil
+		r.ctl.Unlock()
 		r.wg.Wait()
 		close(r.stop)
 		<-r.done

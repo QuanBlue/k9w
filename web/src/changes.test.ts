@@ -66,3 +66,11 @@ describe("change history requests", () => {
     expect(calls[1]![1].body).toBe(JSON.stringify({ version: "id1", current: "h1" }));
   });
 });
+
+describe("the Secret history notes", () => {
+  const h = { recording: false, restorable: false, versions: [] };
+  it("says where to turn it on, and what k9w lacks", () => {
+    expect(historyNote({ ...h, reason: "secrets_off" }, "secrets")).toBe("Secret history is off (Admin → Security → Record Secret history)");
+    expect(historyNote({ ...h, reason: "secrets_forbidden" }, "secrets")).toContain("set history.secrets=true in the chart");
+  });
+});

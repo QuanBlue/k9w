@@ -616,6 +616,12 @@ One row per setting: name, value, source badge (`default`, `env`, `flag`, `web`)
 | `d` | Discard all edits |
 | `Esc` | Back (asks first with [unsaved changes](#unsaved-changes)) |
 
+**Record Secret history** (Security, under the settings; off by default) decides whether the [object change history](security.md#object-change-history) includes Secrets. It is not one of the settings above: `h` or a click on its switch changes it at once, without `<Save>` or a restart, after a two-factor verification (turning it on asks first). It works in a cluster too, and warns when k9w may not watch Secrets.
+
+| Key | Action |
+|---|---|
+| `h` | Security: record Secret history on/off |
+
 Network settings (`listen`, `external-url`, `trusted-proxies`, and the primary cluster's `kubeconfig` and `context`) need a confirmation: after the restart a banner counts down 60 seconds with `<Confirm>` (or `Shift-c`); without it k9w rolls back to the previous values and restarts again. Changing `external-url` means signing in again at the new address, and confirming there.
 
 ### Cluster picker (`:ctx`)

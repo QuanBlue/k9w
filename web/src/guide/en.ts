@@ -711,6 +711,7 @@ export const en: Section[] = [
               "Each line is one change: time, author and what changed. Under the table is the diff against the version before.",
               "A change made through k9w names the account. One made with `kubectl`, CI or Helm reads `outside k9w`, with the field manager when Kubernetes noted one.",
               "Only what you may read now is shown. For a Secret you see which keys changed, never their values.",
+              "Secrets are recorded only when an administrator turns on Record Secret history (Admin → Security); it is off by default.",
               "Kept for 30 days and 50 versions per object by default, for the cluster k9w runs in only.",
             ],
           },

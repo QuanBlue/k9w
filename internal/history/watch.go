@@ -48,9 +48,18 @@ func (r *Recorder) setStatus(k Kind, s string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.status[k.GVR] = s
+	if k.IsSecret() {
+		switch s {
+		case WatchOK:
+			r.secretsAllowed = true
+		case WatchForbidden:
+			r.secretsAllowed = false
+		}
+	}
 }
 
-// Start watches every kind until ctx ends or Close.
+// Start watches every kind until ctx ends or Close; the Secrets only while
+// their switch is on.
 func (r *Recorder) Start(ctx context.Context) {
 	if r == nil || r.client == nil {
 		return
@@ -79,8 +88,11 @@ func (r *Recorder) Start(ctx context.Context) {
 		maps.Copy(r.stored, latest)
 		r.mu.Unlock()
 		for _, k := range Kinds {
-			r.wg.Go(func() { r.watch(ctx, c, k, lists) })
+			if !k.IsSecret() {
+				r.wg.Go(func() { r.watch(ctx, c, k, lists) })
+			}
 		}
+		r.followSetting(ctx, c, lists)
 	}()
 }
 
@@ -102,6 +114,11 @@ func (r *Recorder) watch(ctx context.Context, c *kube.Client, k Kind, lists chan
 		case ok && (se.Code == http.StatusForbidden || se.Code == http.StatusUnauthorized):
 			r.setStatus(k, WatchForbidden)
 			wait = retryRefused
+			if k.IsSecret() {
+				// An administrator turned this on and may be granting the
+				// right now.
+				wait = retryMax
+			}
 		case ok && se.Code == http.StatusNotFound:
 			r.setStatus(k, WatchUnavailable)
 			wait = retryRefused

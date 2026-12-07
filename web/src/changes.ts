@@ -24,7 +24,7 @@ export interface ObjectVersion {
 
 export interface ObjectHistory {
   recording: boolean;
-  reason?: "disabled" | "remote" | "own";
+  reason?: "disabled" | "remote" | "own" | "secrets_off" | "secrets_forbidden";
   watch?: "ok" | "starting" | "forbidden" | "unavailable";
   restorable: boolean;
   current?: { hash: string; yaml: string };
@@ -35,6 +35,21 @@ export const getHistory = (path: string, o: { background?: boolean } = {}) => re
 
 export const restoreVersion = (path: string, version: string, current: string) =>
   request<Record<string, never>>(`/api/restore/${path}`, { method: "POST", body: { version, current } });
+
+export const SECRET_HISTORY_OFF = "Secret history is off (Admin → Security → Record Secret history)";
+export const SECRET_HISTORY_FORBIDDEN = "k9w may not watch Secrets: set history.secrets=true in the chart (gives k9w read access to every Secret)";
+
+/** The switch "Record Secret history" (Admin > Security, k9w:super-admin). */
+export interface SecretHistoryState {
+  /** False when the object history is off on the server. */
+  available: boolean;
+  secrets: boolean;
+  status: "off" | "starting" | "ok" | "forbidden" | "unavailable";
+  warning?: string;
+}
+
+export const getSecretHistory = (o: { background?: boolean } = {}) => request<SecretHistoryState>("/api/admin/history", o);
+export const putSecretHistory = (secrets: boolean) => request<SecretHistoryState>("/api/admin/history", { method: "PUT", body: { secrets } });
 
 export const CHANGE_COLS: Col[] = ["TIME", "AUTHOR", "CHANGE"].map((name) => ({ name, priority: 0 }));
 
@@ -72,6 +87,10 @@ export function historyNote(h: ObjectHistory, resource: string): string | null {
         return "history is recorded for the cluster k9w runs in only, not for this one";
       case "own":
         return "k9w's own objects have no history";
+      case "secrets_off":
+        return SECRET_HISTORY_OFF;
+      case "secrets_forbidden":
+        return SECRET_HISTORY_FORBIDDEN;
       default:
         return "nothing is recorded for this object";
     }

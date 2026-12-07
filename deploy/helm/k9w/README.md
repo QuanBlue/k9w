@@ -60,7 +60,7 @@ k9w only answers for the host in `externalURL`.
 | `features.portForward` | `false` | Port forwarding from the browser |
 | `ai.enabled` | `false` | The AI assistant (needs a model provider) |
 | `history.enabled` | `true` | Record how objects change (History view), also changes made outside k9w; k9w's account then lists and watches those kinds cluster-wide. `history.retentionDays` (30), `history.maxVersions` (50, per object) |
-| `history.secrets` | `true` | Include Secrets: k9w's account may list and watch them; only key names and a keyed hash per key are stored |
+| `history.secrets` | `false` | Let k9w's account list and watch Secrets, **so its token can read every Secret**. Needed for the Secret history, which an administrator also turns on in Admin > Security; only key names and a keyed hash per key are stored |
 | `ingress.*`, `httpRoute.*` | off | How traffic reaches k9w |
 | `replicaCount` | `1` | Pods, 1 to 10; state is kept in Secrets, no database |
 | `networkPolicy.enabled` | `true` | Limit the pod's ports |

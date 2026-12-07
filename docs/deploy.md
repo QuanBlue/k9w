@@ -3,7 +3,7 @@
 k9w runs as one pod (or [several](#replicas)) with a ServiceAccount that may only impersonate
 one user, `k9w:install:<release namespace>`, and the allowlisted groups, read and update its own
 Secrets, read node health, and list and watch the kinds of the object change history (`history`
-below; Secrets included unless `history.secrets=false`). Every request a user makes goes to the API server as that user with the groups the
+below; Secrets only with `history.secrets=true`). Every request a user makes goes to the API server as that user with the groups the
 cluster's access table gives the account, and the account's name in the user extra `k9w.io/user`,
 so Kubernetes RBAC decides what each user can do. The release namespace is a cluster-admin
 boundary: see [security.md](security.md#impersonation). See [security.md](security.md) for the threat model.
@@ -210,7 +210,7 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 |---|---|---|
 | `externalURL` | `""` | URL browsers use. Empty: derived from `ingress.host`/`ingress.path` or `httpRoute.hostname`/`httpRoute.path`; set it only without them (a port-forward trial) or to the same address. `https://`; `http://` only for a loopback host. May carry a base path. Its host name is what [passkeys](#passkeys) belong to |
 | `replicaCount` | `1` | Number of pods, 1 to 10; see [Replicas](#replicas) |
-| `history.enabled` / `secrets` / `retentionDays` / `maxVersions` | `true` / `true` / `30` / `50` | The [object change history](security.md#object-change-history): the permissions it grants k9w, how long and how many versions per object are kept |
+| `history.enabled` / `secrets` / `retentionDays` / `maxVersions` | `true` / `false` / `30` / `50` | The [object change history](security.md#object-change-history): the permissions it grants k9w, how long and how many versions per object are kept. **`secrets: true` lets k9w's token read every Secret**; Secrets are recorded only when an administrator also turns on Record Secret history in Admin > Security |
 | `image.repository` / `tag` / `digest` / `pullPolicy` | `ghcr.io/quanblue/k9w` / appVersion / `""` / `IfNotPresent` | A digest wins over the tag |
 | `imagePullSecrets` | `[]` | |
 | `auth.totpIssuer` | `k9w` | Account name prefix an authenticator app shows (1 to 64 characters, no `:`) |

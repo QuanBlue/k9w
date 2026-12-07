@@ -130,6 +130,7 @@ export type Action =
   | "auditOutcome"
   | "auditClear"
   | "auditMore"
+  | "secretHistory"
   | "settingEdit"
   | "settingReset"
   | "settingUndo"
@@ -256,6 +257,7 @@ export type KeyCtx =
   | "adminSide"
   | "audit"
   | "settings"
+  | "secretHistory"
   | "aiadmin"
   | "stats"
   | "backup"
@@ -438,6 +440,7 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["s"], action: "settingSave", help: "Save", ctx: "settings", group: "resource", hint: true },
   { keys: ["d"], action: "settingDiscard", help: "Discard the edits", ctx: "settings", group: "resource", hint: true },
   { keys: ["Escape"], action: "escape", help: "Back", ctx: "settings", group: "general", hint: true },
+  { keys: ["h"], action: "secretHistory", help: "Record Secret history on/off", ctx: "secretHistory", group: "resource", hint: true },
   // admin console, AI section: the cursor is a provider, a model, the groups or a limit row
   { keys: ["Enter"], action: "aiaEdit", help: "Edit the row", ctx: "aiadmin", group: "resource", hint: true },
   { keys: ["a"], action: "aiaAdd", help: "Add a provider", ctx: "aiadmin", group: "resource", hint: true },

@@ -263,6 +263,25 @@ func TestHistoryAccess(t *testing.T) {
 			t.Fatalf("%d %s", w.Code, w.Body)
 		}
 	})
+	t.Run("secret history is off by default", func(t *testing.T) {
+		e := newHistEnv(t, "k9w:editor")
+		read := func() (h historyReply) {
+			w := e.do("GET", "/api/history/_/v1/secrets/default/db", "", true)
+			if err := json.Unmarshal(w.Body.Bytes(), &h); w.Code != 200 || err != nil {
+				t.Fatalf("%d %s", w.Code, w.Body)
+			}
+			return h
+		}
+		if h := read(); h.Recording || h.Reason != "secrets_off" {
+			t.Fatalf("%+v", h)
+		}
+		if err := e.h.SetSecrets(context.Background(), true, "root"); err != nil {
+			t.Fatal(err)
+		}
+		if h := read(); !h.Recording || h.Reason != "" {
+			t.Fatalf("%+v", h)
+		}
+	})
 	t.Run("untracked kind", func(t *testing.T) {
 		e := newHistEnv(t, "k9w:editor")
 		if w := e.do("GET", "/api/history/_/v1/pods/default/web", "", true); w.Code != 400 {

@@ -4,7 +4,8 @@
 // watch with k9w's own credentials and have no author. Only the cluster k9w
 // runs in is recorded.
 //
-// Secrets are never stored: only their key names and a keyed hash per value.
+// Values of Secrets are never stored: only their key names and a keyed hash per
+// value. And Secrets are recorded only once an administrator turns that on.
 package history
 
 import "github.com/QuanBlue/k9w/internal/kube"

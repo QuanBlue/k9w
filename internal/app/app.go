@@ -617,6 +617,8 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 			sa.prices = a.ai.ModelPrice
 		}
 		sa.mount(adm, svc)
+		// a.history is built further down: the routes read it per request.
+		(&historyAPI{rec: func() *history.Recorder { return a.history }, svc: svc, audit: opts.Audit, now: now, log: log}).mount(adm)
 		a.stats.Start(svc.ActiveSessions)
 		if a.aiAdmin, err = a.newAIAdmin(ctx, cfg, d, svc.GroupPolicy().Allowed, aiFile, log, now, anp); err != nil {
 			return fail(err)

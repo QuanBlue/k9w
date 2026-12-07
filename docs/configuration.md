@@ -36,7 +36,7 @@ The mode follows from the flags: `--dev-kubeconfig` is dev mode, `--kubeconfig` 
 | `--trusted-proxies` | none | CIDRs whose `X-Forwarded-For` is trusted |
 | `--ai-config` | none | Assistant configuration file; optional with accounts, required in dev mode with `--feature-ai` |
 | `--volume-stats` | off | Show `USED` and `%USED` of volumes, read from the kubelets with a token that can only read node statistics ([docs](security.md#volume-statistics)); `--volume-stats-token-file`, `--volume-stats-ca-file`, `--volume-stats-insecure-skip-tls-verify`, `--volume-stats-port` and `--volume-stats-interval` tune it |
-| `--history` | on | Record how objects change ([docs](security.md#object-change-history)); `--history-retention-days` (30, 1 to 365) and `--history-max-versions` (50 per object, 2 to 500). Env `K9W_HISTORY`, `K9W_HISTORY_RETENTION_DAYS`, `K9W_HISTORY_MAX_VERSIONS` |
+| `--history` | on | Record how objects change ([docs](security.md#object-change-history)); `--history-retention-days` (30, 1 to 365) and `--history-max-versions` (50 per object, 2 to 500). Env `K9W_HISTORY`, `K9W_HISTORY_RETENTION_DAYS`, `K9W_HISTORY_MAX_VERSIONS`. Secrets are recorded only when an administrator turns that on in Admin > Security (off by default) |
 | `--log-level` | `info` | `debug`, `info`, `warn`, `error` |
 
 Most flags also have a `K9W_*` environment variable (for example `K9W_FEATURE_EXEC`); flags win. In a cluster, set the matching [chart values](deploy.md#values). Assistant setup: [in a cluster](deploy.md#ai-assistant), [on your machine](local-mode.md#enable-the-ai-assistant).

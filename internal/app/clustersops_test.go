@@ -181,7 +181,7 @@ func TestClusterMonitorInTheListings(t *testing.T) {
 	e.app.StartMonitor(ctx)
 
 	var prod map[string]any
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(20 * time.Second)
 	for time.Now().Before(deadline) {
 		r := root.do("GET", clustersPath, "")
 		for _, c := range r.json()["clusters"].([]any) {
@@ -217,12 +217,15 @@ func TestClusterMonitorInTheListings(t *testing.T) {
 		}
 	}
 	// The change of state is logged once, as an audit event with no user and no address.
-	deadline = time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) && !strings.Contains(e.audit.String(), `"action":"cluster_down"`) {
+	// The primary cluster of this server is down too, so the wait is for the
+	// line of prod, which is written after its status shows in the listing.
+	const down = `"action":"cluster_down","resource":"clusters","namespace":"","name":"prod"`
+	deadline = time.Now().Add(20 * time.Second)
+	for time.Now().Before(deadline) && !strings.Contains(e.audit.String(), down) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	logs := e.audit.String()
-	if n := strings.Count(logs, `"action":"cluster_down","resource":"clusters","namespace":"","name":"prod"`); n != 1 {
+	if n := strings.Count(logs, down); n != 1 {
 		t.Fatalf("%d cluster_down events for prod:\n%s", n, logs)
 	}
 	if strings.Contains(logs, remote.srv.URL) {

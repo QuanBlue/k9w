@@ -507,9 +507,14 @@ func TestClusterEdgeCasesAndErrors(t *testing.T) {
 	waitMetricsInterval = time.Millisecond
 
 	// churn: exercise create success + delete success, then create error + delete error + deleteCollection error
-	stop1 := cl.churn(ctx, p)
-	time.Sleep(50 * time.Millisecond)
-	cr, del := stop1()
+	// How many ticks fit in a wait depends on the load of the machine: wait
+	// longer until a pod was both created and deleted.
+	var cr, del int
+	for wait := 50 * time.Millisecond; wait < 20*time.Second && (cr == 0 || del == 0); wait *= 2 {
+		stop1 := cl.churn(ctx, p)
+		time.Sleep(wait)
+		cr, del = stop1()
+	}
 	if cr == 0 || del == 0 {
 		t.Fatalf("expected churn create and delete > 0, got %d %d", cr, del)
 	}

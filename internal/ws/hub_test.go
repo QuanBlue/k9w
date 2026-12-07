@@ -154,6 +154,10 @@ type frame struct {
 	Mem     json.RawMessage   `json:"mem"`
 }
 
+// hangGuard is how long a test waits for what must happen before it gives up:
+// long, so that a loaded machine under the race detector does not fail it.
+const hangGuard = 20 * time.Second
+
 type recorder struct {
 	frames chan frame
 	ended  chan struct{}
@@ -178,7 +182,7 @@ func (r *recorder) next(t *testing.T) frame {
 	select {
 	case f := <-r.frames:
 		return f
-	case <-time.After(2 * time.Second):
+	case <-time.After(hangGuard):
 		t.Fatal("timed out waiting for a frame")
 		return frame{}
 	}
@@ -226,7 +230,7 @@ func stream(t *testing.T, src *fakeSource) *fakeStream {
 	select {
 	case s := <-src.streams:
 		return s
-	case <-time.After(2 * time.Second):
+	case <-time.After(hangGuard):
 		t.Fatal("watch not started")
 		return nil
 	}

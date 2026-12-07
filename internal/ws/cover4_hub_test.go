@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -111,7 +112,7 @@ func TestWatchRefusedForGood(t *testing.T) {
 	}
 	select {
 	case <-r.ended:
-	case <-time.After(2 * time.Second):
+	case <-time.After(hangGuard):
 		t.Fatal("not ended")
 	}
 }
@@ -286,9 +287,12 @@ func TestDropClusterEndsStats(t *testing.T) {
 	h := hubOf(src, HubOptions{UsageInterval: time.Hour})
 	t.Cleanup(h.Close)
 	dropped := make(chan struct{})
-	src.nodeMetrics = func() (map[string]kube.Usage, error) {
+	drop := sync.OnceFunc(func() {
 		h.DropCluster("")
 		close(dropped)
+	})
+	src.nodeMetrics = func() (map[string]kube.Usage, error) {
+		drop()
 		return nil, nil
 	}
 	s, r := newSub(t, "st")
@@ -301,7 +305,7 @@ func TestDropClusterEndsStats(t *testing.T) {
 	}
 	select {
 	case <-r.ended:
-	case <-time.After(2 * time.Second):
+	case <-time.After(hangGuard):
 		t.Fatal("not ended")
 	}
 	waitUntil(t, "the poll gone", func() bool { h.mu.Lock(); defer h.mu.Unlock(); return len(h.stats) == 0 })

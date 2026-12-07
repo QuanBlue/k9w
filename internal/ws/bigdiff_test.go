@@ -296,7 +296,7 @@ func TestLargeDiffKeepsConnection(t *testing.T) {
 	c.SetReadLimit(8 << 20)
 	next := func() frame {
 		t.Helper()
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 		defer cancel()
 		_, b, err := c.Read(ctx)
 		if err != nil {

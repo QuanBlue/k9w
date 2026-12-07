@@ -292,7 +292,7 @@
   <div class="wrap install" data-tabs>
     <div>
       <h2>Install it where it runs best</h2>
-      <p class="sub">In your cluster behind your own TLS, or on your laptop to try it. This page describes the default branch, published as the signed <code>edge</code> image (amd64 and arm64). For a release, use the chart and the README of that release (latest: v0.1.1).</p>
+      <p class="sub">In your cluster behind your own TLS, or on your laptop to try it. This page describes the default branch, published as the signed <code>edge</code> image (amd64 and arm64). For a release, use the chart and the README of that release (latest: v0.1.2).</p>
       <div class="tabs stack" role="tablist" aria-label="Install method">
         <button role="tab" aria-selected="true" aria-controls="i-dev">Try it locally</button>
         <button role="tab" aria-selected="false" aria-controls="i-helm">Helm</button>
@@ -359,7 +359,7 @@ mkdir -p ~/.config/k9w
     <h2 class="center">Frequently asked questions</h2>
     <details><summary>What is k9w?</summary><p>k9s for the web: a web UI for Kubernetes that follows k9s conventions. It is a Go backend with a SolidJS frontend embedded in one static binary.</p></details>
     <details><summary>Is it part of the k9s project?</summary><p>No. k9w is an independent project inspired by the k9s workflow. It is not affiliated with or endorsed by k9s.</p></details>
-    <details><summary>Is it ready for production?</summary><p>Not yet claimed. v0.1.1 is an early release of a project in early development. In-cluster installs are tested on kind behind Envoy Gateway; k9w has not been run on a production or managed cluster, and has had no independent security review or penetration test.</p></details>
+    <details><summary>Is it ready for production?</summary><p>Not yet claimed. v0.1.2 is an early release of a project in early development. In-cluster installs are tested on kind behind Envoy Gateway; k9w has not been run on a production or managed cluster, and has had no independent security review or penetration test.</p></details>
     <details><summary>How are permissions handled?</summary><p>Each cluster's access table says who may use it, as which role and in which namespaces. k9w sends each request to the API server impersonating the logged-in user as <code>k9w:&lt;name&gt;</code> with the groups of that role, so Kubernetes RBAC enforces it, and k9w only restricts further, for example with protected namespaces. On an added cluster whose credential may not impersonate, k9w enforces the role itself.</p></details>
     <details><summary>Does it need a database?</summary><p>No. In a cluster, accounts, keys, assistant settings and remote clusters live in Kubernetes Secrets. Local mode uses files.</p></details>
     <details><summary>Can one instance manage several clusters?</summary><p>Yes. A super-admin adds remote clusters in the console, and users switch with <code>:ctx</code> among those they were given. Users are impersonated there, so that cluster's RBAC applies; with a credential that may not impersonate, the cluster runs with a shared identity and k9w enforces the roles.</p></details>

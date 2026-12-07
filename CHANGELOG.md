@@ -7,6 +7,41 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-07
+
+### Added
+
+- Settings follow the account: theme, line wrap, pane and card sizes, the guide seen flag and
+  the chosen AI model are kept on the server per user (`GET`/`PUT /api/me/prefs`, Secret
+  `k9w-prefs`, `prefs.json` in local mode), so another browser or computer gets them. Deleting
+  a user deletes them; backups include them.
+- The header warns like k9s when the cluster's CPU or memory passes 70% ("Warning Memory
+  level!") or 90% ("Critical ... level!"), and the logo turns yellow or red.
+- Overview, Cluster & nodes: one row per node (status, CPU and memory bars, pods, roles,
+  version, age), NotReady and cordoned first; the overview API adds `cluster.nodeRows` (at most 50).
+- Overview: the mouse wheel moves the cursor of a card or a detail, as in the resource tables.
+- Chart: `ingress.host` / `ingress.path` and `httpRoute.hostname` / `httpRoute.path` set the
+  address; `externalURL` is derived from them (a sub path shares a domain).
+- Chart: `ai.apiKeys` (key name = provider id) creates the key Secret, no external Secret needed;
+  a key without a matching provider is refused.
+- Chart: `rbac.nodeHealth` (default on): k9w's own account may list nodes and node metrics, so
+  Admin > Clusters shows NODES, CPU and MEM of the primary cluster.
+
+### Changed
+
+- The default theme is k9s dark (was: follow the OS).
+- Kubernetes 1.28 is supported (was 1.29); the state guard policy still needs 1.30.
+- The access dialog's name field is a dropdown of the known users and groups.
+- In-cluster, Users shows the groups tree (read-only, from the chart's groups).
+- Overview: wider spacing and name columns in Needs attention and events; the namespaces'
+  CPU and MEM bars are aligned in a fixed track.
+- Chart: shorter values comments and post-install NOTES with boxed next steps and warnings.
+
+### Fixed
+
+- Admin > AI: Save also saves a shared key typed but not yet submitted, instead of leaving the
+  provider without a key (HTTP 401).
+
 ## [0.1.1] - 2026-12-06
 
 ### Changed: the overview stays where you are, and its cards resize
@@ -1020,6 +1055,7 @@ implemented or not verified.
 - Images are published with an SBOM and provenance, signed with cosign (keyless), and the SBOM
   is attested. How to verify them: [docs/security.md](docs/security.md#verify-the-image).
 
-[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/QuanBlue/k9w/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/QuanBlue/k9w/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/QuanBlue/k9w/releases/tag/v0.1.0

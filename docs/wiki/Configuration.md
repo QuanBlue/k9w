@@ -1,0 +1,147 @@
+# Configuration
+
+> The chart values, flags and environment variables that people change most.
+
+**On this page:** [Address](#address) · [Features (all safe by default)](#features-all-safe-by-default) · [Sign-in (auth)](#sign-in-auth) · [RBAC and protection](#rbac-and-protection) · [AI](#ai) · [Backup (backup.objectStorage)](#backup-backupobjectstorage) · [Statistics, metrics and volume usage](#statistics-metrics-and-volume-usage) · [Audit log](#audit-log) · [Running outside Helm](#running-outside-helm)
+
+This page lists the settings people change most. The full lists are the [chart README](https://github.com/QuanBlue/k9w/blob/master/deploy/helm/k9w/README.md), [values.yaml](https://github.com/QuanBlue/k9w/blob/master/deploy/helm/k9w/values.yaml), the [values table](https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md#values) and `k9w serve -h`.
+
+> [!NOTE]
+> Unknown chart keys are refused.
+
+## Address
+
+| Value | Default | Purpose |
+|---|---|---|
+| `ingress.host`, `ingress.path` | `""` | Domain and optional sub path |
+| `externalURL` | `""` | Only without an Ingress or HTTPRoute |
+| `trustedProxies` | `[]` | Proxy addresses whose `X-Forwarded-For` is trusted |
+
+## Features (all safe by default)
+
+| Value | Default | Flag | Purpose |
+|---|---|---|---|
+| `features.readOnly` | `true` | `--read-only=false` | Allow edit, delete, scale, restart, drain and more |
+| `features.exec` | `false` | `--feature-exec` | Shell into containers |
+| `features.secretReveal` | `false` | `--feature-secret-reveal` | Show Secret and Helm values |
+| `features.portForward` | `false` | `--feature-port-forward` | Port forwarding; set `portForwardOrigin` to a separate host |
+| `ai.enabled` | `false` | `--feature-ai` | The AI assistant |
+
+A disabled feature is refused by the server, not only hidden.
+
+<p align="center">
+<img src="images/admin-server.png" alt="Server settings with the feature switches" width="800"><br>
+<em>The feature switches in Admin &gt; Server (local mode; read-only in a cluster).</em>
+</p>
+
+## Sign-in (`auth`)
+
+| Value | Default |
+|---|---|
+| `auth.groups` | `[k9w:viewer, k9w:editor, k9w:super-admin]` (the allowlist) |
+| `auth.sessionIdleTimeout` | `30m` |
+| `auth.sessionAbsoluteTimeout` | `12h` (maximum) |
+| `auth.totpIssuer` | `k9w` |
+
+> [!NOTE]
+> Two-factor is always required with login on and cannot be turned off.
+
+<p align="center">
+<img src="images/admin-security.png" alt="Security settings with session timeouts and groups" width="800"><br>
+<em>Session timeouts and the group allowlist in Admin &gt; Security.</em>
+</p>
+
+## RBAC and protection
+
+| Value | Default | Purpose |
+|---|---|---|
+| `rbac.createDefaultBindings` | `true` | Create the bindings for the built-in groups |
+| `rbac.namespaces` | `[]` | Where editors may write. Empty: editors only read |
+| `rbac.editorClusterWide` | `false` | Editors write in every namespace |
+| `rbac.editorSecrets` | `none` | `namespaces` or `all`: editors may read Secrets, never write. See [Editors and Secrets](Users-Roles-and-Access#editors-and-secrets) |
+| `rbac.accessNamespaces` | `[]` | Namespaces you will use in per-namespace access rows |
+| `rbac.nodeHealth` | `true` | Node columns of the primary cluster in Admin > Clusters |
+| `protectedNamespaces` | `[]` | Extra namespaces only `k9w:super-admin` may see |
+| `protect.releaseNamespace` | `auto` | How k9w's own namespace is protected |
+
+### `protect.releaseNamespace`
+
+| Value | Effect |
+|---|---|
+| `namespace` | The whole release namespace is hidden from everyone but `k9w:super-admin` |
+| `objects` | For a namespace shared with other software. It is listed and readable but read-only; only k9w's own objects are hidden |
+| `auto` | `namespace` when the namespace is named like the release or `k9w`, otherwise `objects` |
+
+> [!WARNING]
+> Where editors can write, enforce Pod Security admission: an editor may create pods and use exec.
+
+## AI
+
+The simplest way is `ai.enabled=true`, then configure it in [Admin console > AI](Admin-Console). You can also give `ai.config` (providers and models), `ai.apiKeys` or `ai.existingSecret`. Keys never go into the ConfigMap. Metrics history comes from `ai.metrics.prometheus.url`. See [AI Assistant](AI-Assistant).
+
+## Backup (`backup.objectStorage`)
+
+| Value | Default |
+|---|---|
+| `enabled` | `false` |
+| `endpoint`, `bucket` | required when enabled |
+| `prefix` | `k9w/` |
+| `schedule` | `0 2 * * *` (UTC) |
+| `keep` | `14` |
+| `recipients` | age public keys, required when enabled |
+| `credentials.existingSecret` or `webIdentity.roleArn` | one is required |
+
+See [Backup and Restore](Backup-and-Restore).
+
+## Statistics, metrics and volume usage
+
+- **Statistics** of the admin console need no setting: they are kept for 90 days in the Secret `k9w-stats`.
+- **CPU and memory** columns need metrics-server in the cluster.
+- **Volume usage** (`USED`, `%USED`): `volumeStats.enabled=false` by default. It reads the kubelets with a token that can only list nodes and read `nodes/stats`.
+
+## Audit log
+
+Always on standard output. Optional: `audit.persistence.enabled` (a volume, one replica) and `audit.webhook.url` (https).
+
+## Running outside Helm
+
+Main `serve` flags:
+
+| Flag | Default |
+|---|---|
+| `--listen` | `127.0.0.1:8080` |
+| `--external-url` | required outside dev mode; `https` unless loopback |
+| `--kubeconfig`, `--users-file` | local mode |
+| `--context` | current context |
+| `--log-level` | `info` |
+
+Most flags have a `K9W_*` environment variable; flags win.
+
+<details>
+<summary>Examples of environment variables</summary>
+
+- `K9W_LISTEN`
+- `K9W_EXTERNAL_URL`
+- `K9W_USERS_FILE`
+- `K9W_GROUPS`
+- `K9W_READ_ONLY`
+- `K9W_FEATURE_EXEC`
+- `K9W_FEATURE_SECRET_REVEAL`
+- `K9W_FEATURE_PORT_FORWARD`
+- `K9W_FEATURE_AI`
+- `K9W_AI_CONFIG`
+- `K9W_TRUSTED_PROXIES`
+
+</details>
+
+In the chart, `extraEnv` refuses `K9W_*` names: use the values instead.
+
+Commands: `k9w serve`, `user`, `cluster`, `settings`, `ai check`, `backup`, `restore`, `port-forward`, `version` ([reference](https://github.com/QuanBlue/k9w/blob/master/docs/configuration.md)).
+
+---
+
+<div align="center">
+
+[← Installation](Installation) &nbsp;|&nbsp; [Keybindings →](Keybindings)
+
+</div>

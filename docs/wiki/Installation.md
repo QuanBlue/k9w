@@ -1,0 +1,146 @@
+# Installation
+
+> Install, upgrade and uninstall k9w with Helm or Kustomize, behind TLS.
+
+**On this page:** [Requirements](#requirements) · [Helm](#helm) · [Images](#images) · [Behind an Ingress](#behind-an-ingress) · [Behind a Gateway (Gateway API)](#behind-a-gateway-gateway-api) · [Sub path](#sub-path) · [NetworkPolicy](#networkpolicy) · [Kustomize](#kustomize) · [Upgrade](#upgrade) · [Uninstall](#uninstall) · [Replicas and memory](#replicas-and-memory)
+
+The Helm chart is the source of truth; the Kustomize base is generated from it. Full detail: [docs/deploy.md](https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md).
+
+## Requirements
+
+- Kubernetes **1.28 or later** (the state guard admission policy needs 1.30).
+- TLS in front of k9w: an Ingress controller or a Gateway API implementation that ends TLS and forwards the request **path unchanged**.
+- An external URL that browsers use, for example `https://k9w.example.com`.
+- Optional: metrics-server, for CPU and memory.
+
+> [!IMPORTANT]
+> Install **one release per namespace**, preferably a namespace made for k9w: whoever can start a pod there can reach k9w's ServiceAccount and Secrets.
+
+## Helm
+
+```sh
+helm install k9w oci://ghcr.io/quanblue/charts/k9w --version 0.1.3 \
+  -n k9w --create-namespace -f values.yaml
+```
+
+Each GitHub release also attaches the packaged chart (`k9w-<version>.tgz`). The chart is signed with cosign: [how to verify](https://github.com/QuanBlue/k9w/blob/master/docs/security.md#verify-the-chart). It is listed on [Artifact Hub](https://artifacthub.io/packages/helm/k9w/k9w).
+
+Recommended: label the namespace with the `restricted` Pod Security Standard (check other workloads there first).
+
+```sh
+kubectl label namespace k9w pod-security.kubernetes.io/enforce=restricted \
+  pod-security.kubernetes.io/warn=restricted pod-security.kubernetes.io/audit=restricted
+```
+
+<p align="center">
+<img src="images/helm-list.png" alt="Helm releases view in k9w" width="800"><br>
+<em>Once k9w runs, <code>:helm</code> lists releases (here: test releases).</em>
+</p>
+
+## Images
+
+| Tag | Meaning |
+|---|---|
+| `ghcr.io/quanblue/k9w:0.1.3` | The release; the chart's default (its appVersion). linux/amd64 and arm64 |
+| `ghcr.io/quanblue/k9w:edge` | Follows `master`. It moves: pin it with `image.digest`, or set `image.pullPolicy=Always` |
+
+Images are signed with cosign: [verify the image](https://github.com/QuanBlue/k9w/blob/master/docs/security.md#verify-the-image).
+
+> [!NOTE]
+> If you install the chart from a **checkout of `master`** (`deploy/helm/k9w`), set `image.tag=edge`, because that chart can be ahead of the last release.
+
+## Behind an Ingress
+
+TLS is required; rendering fails without `ingress.tls.secretName`.
+
+```yaml
+ingress:
+  enabled: true
+  host: k9w.example.com
+  className: <class>
+  tls:
+    secretName: k9w-tls
+trustedProxies: [10.244.0.0/16]   # the addresses your proxy connects from
+```
+
+`externalURL` is derived from `ingress.host` and `ingress.path`.
+
+> [!IMPORTANT]
+> **Set `trustedProxies`** whenever a proxy is in front. Without it every user shares one sign-in limit.
+
+The community ingress-nginx controller is retired; for new installs use Gateway API or another maintained controller.
+
+## Behind a Gateway (Gateway API)
+
+```yaml
+httpRoute:
+  enabled: true
+  hostname: k9w.example.com
+  parentRefs:
+    - {name: public, namespace: gateway-system, sectionName: https}
+```
+
+The Gateway's HTTPS listener holds the certificate. Example: `deploy/kustomize/overlays/gateway-api/gateway.example.yaml`.
+
+## Sub path
+
+`ingress.path` (or `httpRoute.path`) serves k9w at `https://<host><path>`. Do not add rewrite or strip-prefix rules.
+
+> [!WARNING]
+> A sub path shares the browser origin with every other application on the host. Use a dedicated host when writes, the shell or Secret reveal are on ([why](https://github.com/QuanBlue/k9w/blob/master/docs/security.md#sub-path-and-a-shared-origin)).
+
+## NetworkPolicy
+
+The default policy limits ports, **not addresses**. For production use [a strict policy](https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md#a-strict-policy).
+
+## Kustomize
+
+```sh
+kubectl apply -k deploy/kustomize/overlays/gateway-api    # after editing the CHANGE lines
+```
+
+| Directory | What it is |
+|---|---|
+| `base` | Generated from the chart. Do not edit |
+| `overlays/read-only` | Viewers only, every feature off |
+| `overlays/gateway-api` | HTTPRoute for a Gateway |
+| `overlays/ingress-nginx` | For clusters that still run the retired ingress-nginx |
+| `overlays/example-prod` | Pinned digest (replace the placeholder), trusted proxies, egress, resources |
+
+On Kubernetes 1.28 or 1.29, remove the admission policy in your overlay ([how](https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md#what-protects-the-state)).
+
+## Upgrade
+
+1. Make a [backup](Backup-and-Restore) first.
+2. Run `helm upgrade k9w oci://ghcr.io/quanblue/charts/k9w --version <version> -n k9w -f values.yaml`.
+
+With one replica there is a short outage. Sessions, statistics, port forwards and conversations survive; open shells and a running assistant turn do not. Read the [upgrade notes](https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md#upgrade-and-uninstall) and, before going back, [rolling back](https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md#rolling-back-to-an-older-release).
+
+<p align="center">
+<img src="images/helm-history.png" alt="Revision history of a Helm release" width="800"><br>
+<em>Release history in <code>:helm</code>; <code>r</code> rolls back when writes are on.</em>
+</p>
+
+## Uninstall
+
+```sh
+helm uninstall k9w -n k9w
+```
+
+> [!CAUTION]
+> **This deletes everything k9w stored in the cluster**: accounts, keys, saved clusters, AI settings and conversations, statistics and the volumes the chart created.
+
+To keep the data, set `uninstall.keepData=true` with an upgrade **before** uninstalling. RBAC you applied from k9w's manifests and backups in object storage are not removed ([list](https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md#what-no-uninstall-removes)).
+
+## Replicas and memory
+
+- `replicaCount` is 1 to 10, with no database. Turn on cookie affinity in your ingress or gateway. Do not use `kubectl scale` or an autoscaler.
+- The default memory limit is `192Mi`. Large clusters or several users watching all namespaces need `512Mi` or more.
+
+---
+
+<div align="center">
+
+[← Getting Started](Getting-Started) &nbsp;|&nbsp; [Configuration →](Configuration)
+
+</div>

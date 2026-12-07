@@ -1,0 +1,1 @@
+<p align="center"><sub><a href="https://github.com/QuanBlue/k9w">Repository</a> · <a href="https://github.com/QuanBlue/k9w/releases">Releases</a> · <a href="https://github.com/QuanBlue/k9w/blob/master/CHANGELOG.md">Changelog</a> · <a href="https://github.com/QuanBlue/k9w/blob/master/LICENSE">Apache-2.0</a> · Not affiliated with the k9s project</sub></p>

@@ -97,7 +97,7 @@ export function OptionsDialog(props: { opts: SizingOpts; params?: ReportParams; 
         <For each={FIELDS}>
           {(f, i) => (
             <div class="scale-row">
-              <label for={`rs-opt-${f.key}`} style={{ "min-width": "24ch" }}>
+              <label for={`rs-opt-${f.key}`} class="rs-opt-label">
                 {f.label}:
               </label>
               <input
@@ -113,21 +113,21 @@ export function OptionsDialog(props: { opts: SizingOpts; params?: ReportParams; 
             </div>
           )}
         </For>
-        <p class="pf-bar">Empty: the default of the administrator. A machine size (both fields) adds the workers needed.</p>
+        <p class="acct-hint">Empty: the default of the administrator. A machine size (both fields) adds the workers needed.</p>
         <Show when={problem()}>
-          <p class="err" role="alert">
+          <p class="auth-err" role="alert">
             {problem()}
           </p>
         </Show>
         <div class="row">
           <button type="submit" class="btn" disabled={!!problem()}>
-            OK
+            {"<OK>"}
           </button>
           <button type="button" class="btn btn-dim" onClick={() => setO({ ...EMPTY_OPTS })}>
-            Defaults
+            {"<Defaults>"}
           </button>
           <button type="button" class="btn btn-dim" onClick={() => props.onCancel()}>
-            Cancel
+            {"<Cancel>"}
           </button>
         </div>
       </form>
@@ -287,7 +287,7 @@ export function ProjectionPage(props: {
                   <td>{num(t().users, (v) => setTarget(i, "users", v), `users of ${t().label || `row ${i + 1}`}`)}</td>
                   <td>
                     <button type="button" class="btn btn-dim" aria-label={`remove ${t().label || `row ${i + 1}`}`} onClick={() => delTarget(i)}>
-                      x
+                      {"<x>"}
                     </button>
                   </td>
                 </tr>
@@ -297,13 +297,13 @@ export function ProjectionPage(props: {
         </table>
         <div class="rs-proj-act">
           <button type="button" class="btn btn-dim" onClick={addTarget} disabled={input().targets.length >= 24}>
-            Add a row
+            {"<Add a row>"}
           </button>
           <button type="button" class="btn btn-dim" onClick={addNs}>
-            Add a namespace with its own users
+            {"<Add a namespace with its own users>"}
           </button>
           <button type="button" class="btn btn-dim" onClick={() => setInput(emptyProjection())}>
-            Clear
+            {"<Clear>"}
           </button>
         </div>
         <Show when={input().perNamespace.length}>
@@ -327,7 +327,7 @@ export function ProjectionPage(props: {
                     <Index each={input().targets}>{(t, k) => <td>{num(n().users[k] ?? "", (v) => setNsUsers(i, k, v), `${n().namespace || "namespace"}: users of ${t().label}`)}</td>}</Index>
                     <td>
                       <button type="button" class="btn btn-dim" aria-label={`remove ${n().namespace || "namespace"}`} onClick={() => delNs(i)}>
-                        x
+                        {"<x>"}
                       </button>
                     </td>
                   </tr>

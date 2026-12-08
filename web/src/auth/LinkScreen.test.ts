@@ -130,7 +130,7 @@ describe("LinkScreen", () => {
 
     // Busy guard + success
     const sub = form.props.onSubmit({ preventDefault: vi.fn() });
-    expect(textOf(submitBtn())).toBe("Saving…");
+    expect(textOf(submitBtn())).toBe("<Saving…>");
     // Second submit while busy is ignored
     await form.props.onSubmit({ preventDefault: vi.fn() });
     expect(redeemCall).toBe(3);

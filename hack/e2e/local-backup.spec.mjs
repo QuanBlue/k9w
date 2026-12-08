@@ -76,7 +76,7 @@ async function newConversation(label) {
 /** The Backup section, focused. */
 async function gotoBackup() {
   await page.goto(`${BASE}/ns/_/admin/backup`);
-  await expect(page.locator("#backup-root")).toBeFocused();
+  await expect(page.locator("#settings-list")).toBeFocused();
 }
 
 test.beforeAll(async ({ browser }) => {
@@ -98,9 +98,14 @@ test("a: the Backup section opens with 8 and :backup, and says what a backup and
   await page.keyboard.press("7");
   await expect(page.locator("#side-backup")).toHaveClass(/active/);
   await expect(page).toHaveURL(/\/ns\/_\/admin\/backup$/);
-  await expect(page.locator("#backup-root")).toContainText("replaces everything");
-  await expect(page.locator("#backup-root")).toContainText("local · data directory");
-  await expect(page.locator("#backup-root")).toBeFocused();
+  await expect(page.locator("#settings-list")).toContainText("replaces everything");
+  await expect(page.locator("#settings-list")).toContainText("local · data directory");
+  await expect(page.locator("#settings-list")).toBeFocused();
+  // SettingsView layout: no redundant ? keys hint, no top button bar, SaveBar has Save/Discard only.
+  await expect(page.locator(".set-keyhint")).toHaveCount(0);
+  await expect(page.locator(".bk-bar")).toHaveCount(0);
+  await expect(page.locator(".bk-keys")).toHaveCount(0);
+  await expect(page.locator(".savebar button")).toHaveText(["<s> Save", "<d> Discard"]);
   // The command opens it as well.
   await page.goto(`${BASE}/ns/_/admin/users`);
   await expect(page.locator("#side-users")).toHaveClass(/active/);
@@ -115,7 +120,7 @@ test("a2: a stored AI conversation, which the export below leaves out", async ()
 });
 
 test("b: export: passphrase twice, Esc and an outside click close, then the download", async () => {
-  await page.locator("#backup-root").focus();
+  await page.locator("#settings-list").focus();
   await page.keyboard.press("e");
   const dlg = page.locator("[data-modal]");
   await expect(dlg).toContainText("Export backup");
@@ -173,7 +178,7 @@ test("c: a change after the export: a new account", async () => {
 
 test("d: import: a wrong passphrase is refused; the right one shows the preview and writes nothing", async () => {
   await page.goto(`${BASE}/ns/_/admin/backup`);
-  await expect(page.locator("#backup-root")).toBeFocused();
+  await expect(page.locator("#settings-list")).toBeFocused();
   await page.keyboard.press("i");
   const dlg = page.locator("[data-modal]");
   await expect(dlg).toContainText("Import backup");
@@ -274,7 +279,7 @@ const NEW_USER2 = "e2e-bk-after-bucket";
 const s3 = async (method, path, body) => (await fetch(S3 + path, { method, body: body === undefined ? undefined : JSON.stringify(body) })).json();
 const stored = () => s3("GET", "/_objects");
 const dlg = () => page.locator("[data-modal]");
-const rowsOf = () => page.locator("[data-bucket-objects] tbody tr");
+const rowsOf = () => page.locator("[data-bucket-objects] [data-bucket-obj]");
 const runBanner = () => page.locator("[data-bucket-run] .banner");
 
 async function signInWithRecovery(code) {
@@ -288,9 +293,9 @@ async function signInWithRecovery(code) {
 
 test("g: Object storage: the status says where, when and to which keys; no secret on the page", async () => {
   await page.goto(`${BASE}/ns/_/admin/backup`);
-  await expect(page.locator("#backup-root")).toBeFocused();
+  await expect(page.locator("#settings-list")).toBeFocused();
   const panel = page.locator("[data-bucket]");
-  await expect(panel).toContainText("Object storage");
+  await expect(panel).toContainText("Scheduled backups");
   await expect(page.locator("[data-bucket-state]")).toContainText("on");
   await expect(page.locator("[data-bucket-storage]")).toContainText(S3);
   await expect(page.locator("[data-bucket-storage]")).toContainText(BUCKET);
@@ -301,35 +306,35 @@ test("g: Object storage: the status says where, when and to which keys; no secre
   await expect(panel).toContainText("encrypted to 1 age public key");
   await expect(page.locator("[data-bucket-last]")).toHaveText("none yet");
   await expect(page.locator("[data-bucket-empty]")).toContainText(`No backup in s3://${BUCKET}/k9w/ yet`);
-  // Buttons are drawn as <Label>; Restore waits for a backup.
-  await expect(panel.getByRole("button", { name: "<Run now>" })).toBeEnabled();
-  await expect(panel.getByRole("button", { name: "<Restore…>" })).toBeDisabled();
-  await expect(panel.getByRole("button", { name: "<Refresh>" })).toBeEnabled();
+  // Row-level action icons: run now and refresh are enabled.
+  await expect(panel.locator('[data-act="run"]')).toBeEnabled();
+  await expect(panel.locator('[data-act="refresh"]')).toBeEnabled();
+  await expect(rowsOf()).toHaveCount(0);
   const text = await page.locator("body").innerText();
   expect(text).not.toContain(env("E2E_S3_SECRET"));
   expect(text).not.toContain("AGE-SECRET-KEY");
   await bothThemes("bucket-status");
 });
 
-test("g2: Enter on a focused button presses that button (it is not the restore key)", async () => {
+test("g2: Enter on a focused button presses that button (it is not the row activation)", async () => {
   await page.goto(`${BASE}/ns/_/admin/backup`);
-  await expect(page.locator("#backup-root")).toBeFocused();
+  await expect(page.locator("#settings-list")).toBeFocused();
   const panel = page.locator("[data-bucket]");
-  // Tab reaches the buttons of the panel in order; <Refresh> reads the status again.
-  await panel.getByRole("button", { name: "<Refresh>" }).focus();
+  // Focusing the refresh icon and pressing Enter reads the status again.
+  await panel.locator('[data-act="refresh"]').focus();
   const read = page.waitForRequest((r) => r.method() === "GET" && new URL(r.url()).pathname.endsWith("/api/admin/backup/bucket"));
   await page.keyboard.press("Enter");
   await read;
   await expect(page.locator("[data-modal]")).toHaveCount(0);
-  await expect(page.getByText("no backup under the cursor")).toHaveCount(0);
-  // The export button of the section's tool row opens the export dialog, not the bucket restore.
-  await page.getByRole("button", { name: /export/i }).first().focus();
+  // Focusing the export row icon and pressing Enter opens the export dialog.
+  await page.locator('[data-act="export"]').focus();
   await page.keyboard.press("Enter");
   await expect(page.locator("[data-modal]")).toContainText("Export backup");
   await page.keyboard.press("Escape");
   await expect(page.locator("[data-modal]")).toHaveCount(0);
-  // Focus back on the page: Enter is the restore key again (nothing to restore yet: a note, no dialog).
-  await page.locator("#backup-root").focus();
+  // Focus back on the list (row 0 = Installation, plain info row): Enter opens no dialog.
+  await page.locator("#settings-list").focus();
+  await page.keyboard.press("g");
   await page.keyboard.press("Enter");
   await expect(page.locator("[data-modal]")).toHaveCount(0);
 });
@@ -340,7 +345,7 @@ test("h: run now (n): a step-up, the upload, the new backup in the list, encrypt
   await signInWithRecovery(admin.recovery[0]);
   await page.goto(`${BASE}/ns/_/admin/backup`);
   await expect(page.locator("[data-bucket-state]")).toContainText("on");
-  await page.locator("#backup-root").focus();
+  await page.locator("#settings-list").focus();
   await s3("POST", "/_fault", { putDelayMs: 1500 });
   await page.keyboard.press("n");
   expect(await stepUpIfAsked(10_000)).toBe(true);
@@ -349,13 +354,12 @@ test("h: run now (n): a step-up, the upload, the new backup in the list, encrypt
   await expect(runBanner()).toContainText("Backup done", { timeout: 60_000 });
   await s3("POST", "/_reset");
   await expect(rowsOf()).toHaveCount(1);
-  await expect(rowsOf().first()).toHaveAttribute("aria-selected", "true");
   await expect(rowsOf().first()).toHaveAttribute("data-kind", "scheduled");
-  await expect(rowsOf().first().locator("td").first()).toHaveText(/^k9w-backup-\d{8}-\d{6}\.k9wb$/);
+  await expect(rowsOf().first().locator(".set-key")).toHaveText(/^k9w-backup-\d{8}-\d{6}\.k9wb$/);
   await expect(page.locator("[data-bucket-last]")).toContainText("uploaded k9w/k9w-backup-");
   await expect(page.locator("[data-bucket-last]")).toContainText("run now");
   await expect(page.locator("[data-bucket-empty]")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "<Restore…>" })).toBeEnabled();
+  await expect(rowsOf().first().locator('[data-act="restore"]')).toBeEnabled();
   // On the storage: one object under the prefix, encrypted (not a backup readable as it is), with its version.
   const objs = await stored();
   expect(objs).toHaveLength(1);
@@ -371,7 +375,7 @@ test("h: run now (n): a step-up, the upload, the new backup in the list, encrypt
 test("i: while a backup runs: a second run is refused, and the check of a restore answers busy in the server's words", async () => {
   const before = (await stored()).length;
   await s3("POST", "/_fault", { putDelayMs: 9000 });
-  await page.locator("#backup-root").focus();
+  await page.locator("#settings-list").focus();
   await page.keyboard.press("n");
   await stepUpIfAsked();
   await expect(runBanner()).toContainText(/queued|running/);
@@ -379,13 +383,14 @@ test("i: while a backup runs: a second run is refused, and the check of a restor
   expect(second.status).toBe(429);
   expect(second.body.error.code).toBe("backup_running");
   expect(second.cacheControl).toContain("no-store");
-  // The restore check needs the slot the upload holds.
+  // The restore check needs the slot the upload holds: select the bucket row and press Enter.
+  await rowsOf().first().click();
   await page.keyboard.press("Enter");
   await expect(dlg()).toContainText("Restore from the bucket");
   await expect(page.locator("#bk-identity")).toBeFocused();
   // A masked textarea, not a password field: no offer to save the key in the browser.
   await expect(page.locator("#bk-identity")).toHaveJSProperty("tagName", "TEXTAREA");
-  await expect(page.locator("input[type=password]")).toHaveCount(0);
+  await expect(dlg().locator("input[type=password]")).toHaveCount(0);
   await expect(page.locator("#bk-identity")).toHaveAttribute("autocomplete", "off");
   await expect(page.locator("#bk-identity")).toHaveCSS("-webkit-text-security", "disc");
   await page.fill("#bk-identity", KEY_LINE);
@@ -405,7 +410,7 @@ test("i: while a backup runs: a second run is refused, and the check of a restor
 
 test("j: a failed upload is shown with the storage's error and the warning; the next good run clears it", async () => {
   await s3("POST", "/_fault", { putStatus: 403 });
-  await page.locator("#backup-root").focus();
+  await page.locator("#settings-list").focus();
   await page.keyboard.press("n");
   await stepUpIfAsked();
   await expect(runBanner()).toContainText("The backup failed", { timeout: 60_000 });
@@ -442,16 +447,17 @@ test("k: preview of a backup in the bucket: the cursor, a wrong key, the right k
   await signInWithRecovery(admin.recovery[1]);
   await page.goto(`${BASE}/ns/_/admin/backup`);
   await expect(rowsOf()).toHaveCount(3);
-  await page.locator("#backup-root").focus();
-  // j k g G move the cursor; Enter opens the restore for the row.
+  // Click the first bucket row; j/k move the unified cursor across bucket rows; Enter opens the restore for the row.
+  await rowsOf().first().click();
+  await expect(rowsOf().first()).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("j");
   await expect(rowsOf().nth(1)).toHaveAttribute("aria-selected", "true");
-  await page.keyboard.press("G");
+  await page.keyboard.press("j");
   await expect(rowsOf().nth(2)).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("k");
-  await page.keyboard.press("g");
+  await page.keyboard.press("k");
   await expect(rowsOf().first()).toHaveAttribute("aria-selected", "true");
-  const name = await rowsOf().first().locator("td").first().innerText();
+  const name = await rowsOf().first().locator(".set-key").innerText();
   await page.keyboard.press("Enter");
   await expect(dlg()).toContainText("Restore from the bucket");
   await expect(dlg()).toContainText(name);
@@ -537,7 +543,7 @@ test("m: signed in again, the account added after the backup is gone; no secret 
   expect(await users()).toContain(admin.name);
   // The safety backup is a restorable object of its own: the list shows it.
   await page.goto(`${BASE}/ns/_/admin/backup`);
-  await expect(page.locator('[data-bucket-objects] tr[data-kind="safety"]')).toHaveCount(1);
+  await expect(page.locator('[data-bucket-objects] [data-bucket-obj][data-kind="safety"]')).toHaveCount(1);
   await expect(page.locator("[data-bucket-state]")).toContainText("on");
   const log = serverLog();
   for (const secret of [env("E2E_S3_SECRET"), KEY_LINE, WRONG.split("\n").find((l) => l.startsWith("AGE-SECRET-KEY-1"))]) {
@@ -616,9 +622,11 @@ test("o: storage settings on the web: test, save, run now under the new prefix",
   test.setTimeout(180_000);
   const SECRET = env("E2E_S3_SECRET");
   await gotoBackup();
+  // c jumps the cursor to the first inline Object storage setting row (same page, no sub-page).
   await page.keyboard.press("c");
   const list = page.locator("#settings-list");
   await expect(list).toBeFocused();
+  await expect(page.locator("#set-row-backup-enabled")).toHaveAttribute("aria-selected", "true");
   await expect(page.locator("#set-row-backup-s3-bucket")).toContainText("flag");
   await expect(page.locator("#set-row-backup-s3-secret-access-key")).toContainText("read from the files");
   await expect(page.locator("#set-in-backup-s3-bucket")).toHaveValue(BUCKET);
@@ -666,14 +674,12 @@ test("o: storage settings on the web: test, save, run now under the new prefix",
   expect(creds).toContain("e2e-access-key");
   expect(creds).not.toContain(SECRET);
 
-  // Back in the section: run now goes to the new prefix with the stored key.
-  await page.keyboard.press("Escape");
-  await expect(page.locator("#backup-root")).toBeFocused();
-  await expect(page.locator("[data-bucket-storage]")).toContainText("web/");
+  // Same page: bucket status updates after restart; run now goes to the new prefix with the stored key.
+  await expect(page.locator("[data-bucket-storage]")).toContainText("web/", { timeout: 30_000 });
   await page.keyboard.press("n");
   await stepUpIfAsked(10_000);
   await expect(runBanner()).toContainText("Backup done", { timeout: 60_000 });
-  await expect(rowsOf().first().locator("td").first()).toHaveText(/^k9w-backup-\d{8}-\d{6}\.k9wb$/);
+  await expect(rowsOf().first().locator(".set-key")).toHaveText(/^k9w-backup-\d{8}-\d{6}\.k9wb$/);
   expect((await stored()).some((o) => /^web\/k9w-backup-\d{8}-\d{6}\.k9wb$/.test(o.key))).toBe(true);
   await bothThemes("storage-local-run");
 
@@ -737,6 +743,4 @@ test("p: storage settings in a cluster: read-only, source helm, the Helm values 
   await expect(page.getByText(/come from the Helm chart values/).first()).toBeVisible();
   await bothThemes("storage-cluster-readonly");
   await page.unroute("**/api/admin/backup/settings");
-  await page.keyboard.press("Escape");
-  await expect(page.locator("#backup-root")).toBeFocused();
 });

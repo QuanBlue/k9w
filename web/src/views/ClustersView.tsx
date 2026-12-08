@@ -1,31 +1,31 @@
 // Admin > Clusters: the primary cluster and the remote clusters an admin added, as a k9s-style
 // table (ID NAME MARK SERVER AUTH MODE STATUS VERSION NODES CPU MEM LATENCY ACCESS RBAC UPDATED LAST ERROR; the
-// monitor's snapshot fills the middle ones). Every action is a key; a row has one edit button that opens a
-// modal with its actions (EditModal), and the toolbar has add and access. a add, p metrics source,
-// e edit, x access, m mark, t test, y RBAC YAML, i what the columns mean, ctrl-d delete, Enter open (switch to that cluster). Changes need
-// a recent two-factor step-up (withStepUp); the table is re-read every minute, as the monitor checks.
-// The primary cluster is the one k9w runs with: it is tested and opened like the others, and its edit
-// changes the kubeconfig and context settings (the settings store: summary, restart, confirm or roll back).
+// monitor's snapshot fills the middle ones). `e` (and each row's edit button) opens one tabbed
+// "Edit cluster <id>" modal (General, Access, Label & colour, Metrics source, Right-sizing, RBAC YAML);
+// `x`, `m`, `p`, `shift-r` and `y` open the modal directly on their tab. `a` adds a remote cluster,
+// `t` tests, `ctrl-d` deletes, `i` explains the columns, Enter opens the cluster. Changes need a
+// recent two-factor step-up (withStepUp); the table is re-read every minute, as the monitor checks.
+// The primary cluster is the one k9w runs with: its General tab edits the kubeconfig and context
+// settings (the settings store: summary, restart, confirm or roll back).
 
 import { createEffect, createSignal, For, onCleanup, Show, type JSX } from "solid-js";
-import { adminRows, CONNECTION_ADMIN_ONLY, rbacCell } from "../access";
+import { adminRows, CONNECTION_ADMIN_ONLY } from "../access";
 import {
   addCluster,
   ApiError,
   clearMetricsSource,
-  getSizingSwitch,
-  putSizingSwitch,
-  type SizingSwitch,
   deleteCluster,
   errorText,
   failedTest,
   getMetricsSource,
+  getSizingSwitch,
   isAdmin,
   isSuperAdmin,
   listAdminClusters,
   markRbacApplied,
   putClusterAccess,
   putMetricsSource,
+  putSizingSwitch,
   testMetricsSource,
   testNewCluster,
   testStoredCluster,
@@ -39,21 +39,18 @@ import {
 } from "../api";
 import { withStepUp } from "../auth/stepup";
 import { RowActions, ToolbarActions, type BarItem } from "../components/AdminBar";
-import { AccessDialog } from "../components/AccessDialog";
 import { PromotedLinksDialog } from "../components/AccountDialogs";
 import { ClusterDialog, type SaveFailure } from "../components/ClusterDialog";
+import { ClusterEditModal, type ClusterEditSavedEvent } from "../components/ClusterEditModal";
+import { CLUSTER_EDIT_TABS, generalBody, saveFlashText, type ClusterEditTabId } from "../components/clusterEdit";
 import { ConfirmDialog } from "../components/Dialogs";
-import { PrimaryDialog, type PrimaryValues } from "../components/PrimaryDialog";
-import { LookDialog } from "../components/LookDialog";
-import { MetricsDialog } from "../components/MetricsDialog";
+import type { PrimaryValues } from "../components/PrimaryDialog";
 import { RbacDialog } from "../components/RbacDialog";
-import { CLUSTER_COLS, clusterBody, clusterRows, errorDetail, lookClass, modeClass, modeText, rbacClass, statusClass, statusLabel, testSummary, type ClusterForm, type Look } from "../clusters";
+import { CLUSTER_COLS, clusterBody, clusterRows, errorDetail, lookClass, modeClass, rbacClass, statusClass, testSummary, type ClusterForm, type Look } from "../clusters";
 import { ClusterMark } from "../components/ClusterMark";
-import { EditModal } from "../components/EditModal";
 import { columnUnderMouse, GlossaryDialog } from "../components/GlossaryDialog";
 import { CLUSTER_PAGES, pageOfColumn } from "../glossary";
-import { visible } from "../text/visible";
-import type { Action, Binding } from "../keys";
+import type { Binding } from "../keys";
 import { DEFAULT_ROUTE } from "../router";
 import { createTableModel } from "../table/model";
 import { useEnv } from "./env";
@@ -62,7 +59,13 @@ import { focusGrid, tableKeys, TableFrame } from "./TableView";
 
 const REFRESH_MS = 60_000;
 
-type Dlg = { k: "info"; page: number } | { k: "form"; cluster?: AdminCluster } | { k: "confirm"; id: string } | { k: "primary" } | { k: "access"; cluster: AdminCluster } | { k: "promoted"; links: PromotedLink[]; then?: () => void } | { k: "look"; cluster: AdminCluster } | { k: "metrics"; cluster: AdminCluster } | { k: "sizing"; sw: SizingSwitch };
+const TAB_LABELS: Partial<Record<ClusterEditTabId, string>> = Object.fromEntries(CLUSTER_EDIT_TABS.map((t) => [t.id, t.label]));
+
+type Dlg =
+  | { k: "info"; page: number }
+  | { k: "add" }
+  | { k: "edit"; cluster: AdminCluster; tab: ClusterEditTabId }
+  | { k: "confirm"; id: string };
 
 const PRIMARY_KEYS = ["kubeconfig", "context"] as const;
 
@@ -83,8 +86,10 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
   const [writable, setWritable] = createSignal(true);
   const [problem, setProblem] = createSignal("");
   const [dlg, setDlg] = createSignal<Dlg | null>(null);
-  // The RBAC manifest dialog: over the form when opened from it. "" is the generic manifest.
-  const [rbac, setRbac] = createSignal<string | null>(null);
+  // New password links after an access save promoted unenrolled accounts (stacks over the edit modal on partial save).
+  const [promoted, setPromoted] = createSignal<{ links: PromotedLink[]; then?: () => void } | null>(null);
+  // The standalone generic RBAC manifest dialog (opened from Add cluster, or `y` on an empty table).
+  const [rbac, setRbac] = createSignal(false);
   let alive = true;
   let inflight = false;
   let reread = false;
@@ -159,7 +164,7 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
     return `${what}: ${errorText(e)}`;
   }
 
-  /** The cluster under the cursor, unless it is the primary one (its connection is not stored here: only test and edit apply). */
+  /** The cluster under the cursor, unless it is the primary one (the primary cluster cannot be deleted). */
   function target(what: string): AdminCluster | undefined {
     const c = cur();
     if (!c) return undefined;
@@ -171,11 +176,6 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
   }
 
   const setting = (key: string) => st.state()?.settings.find((x) => x.key === key);
-
-  function openPrimary() {
-    if (!st.state()) return env.flash("the settings are still loading", "warn");
-    setDlg({ k: "primary" });
-  }
 
   // The primary's connection goes through the settings store, like the Server section's rows did:
   // the same summary, restart and confirmation. A refused save or a cancelled summary drops the edits.
@@ -225,8 +225,8 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
     return false;
   }
 
-  function openForm(cluster?: AdminCluster) {
-    setDlg({ k: "form", cluster });
+  function openEdit(cluster: AdminCluster, tab: ClusterEditTabId) {
+    setDlg({ k: "edit", cluster, tab });
   }
 
   async function runTest(c: AdminCluster) {
@@ -254,28 +254,23 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
     switch (b.action) {
       case "clusterAdd":
         if (restricted()) return void env.flash(`add cluster: ${CONNECTION_ADMIN_ONLY}`, "warn");
-        if (canWrite("add cluster")) openForm();
+        if (canWrite("add cluster")) setDlg({ k: "add" });
         return;
       case "clusterEdit":
-        if (cur()?.primary && restricted()) return void env.flash(`edit: ${CONNECTION_ADMIN_ONLY} Press m for the label and colour.`, "warn");
-        if (cur()?.primary) return openPrimary();
-        if (canWrite("edit cluster") && (c = target("edit"))) openForm(c);
+        if ((c = cur())) openEdit(c, "general");
         return;
       case "clusterAccess":
-        if (canWrite("access") && (c = cur())) setDlg({ k: "access", cluster: c });
+        if ((c = cur())) openEdit(c, "access");
         return;
       case "clusterLook":
-        if (canWrite("label") && (c = cur())) setDlg({ k: "look", cluster: c });
+        if ((c = cur())) openEdit(c, "look");
         return;
       case "clusterSizing":
         if (restricted()) return void env.flash("right-sizing on or off: only members of k9w:super-admin can switch it", "warn");
-        return void openSizing();
+        if ((c = cur() ?? list()[0])) openEdit(c, "rightsizing");
+        return;
       case "clusterMetrics":
-        if (!(c = cur())) return;
-        // The address is an outbound connection of k9w: super-admins set it, a cluster admin only
-        // sees whether there is one and of what kind (the server leaves the address out).
-        if (restricted()) return void metricsLook(c);
-        if (canWrite("metrics source")) setDlg({ k: "metrics", cluster: c });
+        if ((c = cur())) openEdit(c, "metrics");
         return;
       case "clusterTest":
         if ((c = cur())) void runTest(c);
@@ -288,7 +283,8 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
         return setDlg({ k: "info", page: Math.max(0, pageOfColumn(CLUSTER_PAGES, columnUnderMouse())) });
       case "clusterRbac":
         if (restricted()) return void env.flash("RBAC YAML: the manifest is for members of k9w:super-admin to apply", "warn");
-        setRbac(cur()?.id ?? "");
+        if ((c = cur())) openEdit(c, "rbac");
+        else setRbac(true);
         return;
       case "clusterDelete": {
         if (!canWrite("delete cluster") || !(c = target("delete"))) return;
@@ -301,28 +297,20 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
     }
   }
 
-  // ---- dialogs ----
+  // ---- Add cluster dialog callbacks ----
 
-  async function onTest(f: ClusterForm): Promise<ClusterTest> {
-    const c = dlgCluster();
-    const body = clusterBody(f, !!c, false, c);
+  async function onAddTest(f: ClusterForm): Promise<ClusterTest> {
+    const body = clusterBody(f, false, false);
     delete body.id;
-    return withStepUp(() => (c ? testStoredCluster(c.id, body) : testNewCluster(body)));
+    return withStepUp(() => testNewCluster(body));
   }
-  const dlgCluster = (): AdminCluster | undefined => {
-    const d = dlg();
-    return d?.k === "form" ? d.cluster : undefined;
-  };
 
-  async function onSave(f: ClusterForm, force: boolean): Promise<SaveFailure | null> {
-    const edit = dlgCluster();
-    // A k9w cluster admin sends only the name, label and colour: anything of the connection is refused.
-    const full = clusterBody(f, !!edit, force, edit);
-    const body = edit && restricted() ? { displayName: f.displayName.trim() || undefined, label: full.label, color: full.color } : full;
+  async function onAddSave(f: ClusterForm, force: boolean): Promise<SaveFailure | null> {
+    const body = clusterBody(f, false, force);
     try {
-      const r = await withStepUp(() => (edit ? updateCluster(edit.id, body) : addCluster(body)));
+      const r = await withStepUp(() => addCluster(body));
       close();
-      env.flash(edit ? `cluster ${r.cluster.id} saved` : `cluster ${r.cluster.id} added: :ctx ${r.cluster.id} opens it`);
+      env.flash(`cluster ${r.cluster.id} added: :ctx ${r.cluster.id} opens it`);
       load(false);
       return null;
     } catch (e) {
@@ -337,19 +325,44 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
     }
   }
 
-  async function onAccessSave(access: AccessEntry[]): Promise<string | null> {
-    const c = dlg();
-    if (c?.k !== "access") return null;
+  // ---- Unified Edit cluster modal callbacks ----
+
+  async function onEditTest(id: string, f: ClusterForm | null): Promise<ClusterTest> {
+    if (f === null) return withStepUp(() => testStoredCluster(id));
+    const body = generalBody(f, false, false);
+    delete body.id;
+    return withStepUp(() => testStoredCluster(id, body));
+  }
+
+  async function onEditSaveGeneral(id: string, f: ClusterForm, force: boolean): Promise<SaveFailure | null> {
+    const body = generalBody(f, restricted(), force);
     try {
-      const r = await withStepUp(() => putClusterAccess(c.cluster.id, access));
-      close();
-      load(false);
-      // The new links first, then the manifest to apply.
-      const manifest = r.cluster.rbacStale ? () => void setRbac(c.cluster.id) : undefined;
-      if (r.cluster.rbacStale) env.flash(`access to ${c.cluster.id} saved; its RBAC manifest is out of date: apply it on the cluster`, "warn");
-      else env.flash(`access to ${c.cluster.id} saved`);
-      if (r.promoted?.length) setDlg({ k: "promoted", links: r.promoted, then: manifest });
-      else manifest?.();
+      await withStepUp(() => updateCluster(id, body));
+      return null;
+    } catch (e) {
+      const t = failedTest(e);
+      if (t) return { text: errorText(e).replace(/^\d+ /, ""), test: t };
+      if (e instanceof ApiError) {
+        if (e.code === "invalid_cluster") return { text: e.message };
+        if (e.code === "stepup_required") return { text: "cancelled: saving needs a two-factor verification" };
+      }
+      return { text: errorText(e).replace(/^\d+ /, "") };
+    }
+  }
+
+  async function onEditSaveAccess(id: string, access: AccessEntry[]): Promise<{ error?: string; rbacStale?: boolean; promoted?: PromotedLink[] }> {
+    try {
+      const r = await withStepUp(() => putClusterAccess(id, access));
+      return { rbacStale: r.cluster.rbacStale, promoted: r.promoted };
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "stepup_required") return { error: "cancelled: saving needs a two-factor verification" };
+      return { error: errorText(e).replace(/^\d+ /, "") };
+    }
+  }
+
+  async function onEditSaveLook(id: string, look: Look): Promise<string | null> {
+    try {
+      await withStepUp(() => updateCluster(id, look));
       return null;
     } catch (e) {
       if (e instanceof ApiError && e.code === "stepup_required") return "cancelled: saving needs a two-factor verification";
@@ -357,14 +370,9 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
     }
   }
 
-  async function onLookSave(look: Look): Promise<string | null> {
-    const d = dlg();
-    if (d?.k !== "look") return null;
+  async function onEditSaveMetrics(id: string, body: MetricsBody): Promise<string | null> {
     try {
-      await withStepUp(() => updateCluster(d.cluster.id, look));
-      close();
-      load(false);
-      env.flash(`header label of ${d.cluster.id} saved: it shows in the header within a minute`);
+      await withStepUp(() => putMetricsSource(id, body));
       return null;
     } catch (e) {
       if (e instanceof ApiError && e.code === "stepup_required") return "cancelled: saving needs a two-factor verification";
@@ -372,69 +380,50 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
     }
   }
 
-  /** R: right-sizing on or off for every replica, asked for with what decides it now. */
-  async function openSizing() {
-    try {
-      setDlg({ k: "sizing", sw: await getSizingSwitch() });
-    } catch (e) {
-      env.flash(`right-sizing: ${errorText(e)}`, "warn");
-    }
-  }
-
-  async function doSizing(on: boolean) {
-    close();
-    try {
-      const v = await withStepUp(() => putSizingSwitch(on));
-      env.flash(`right-sizing is ${v.enabled ? "on" : "off"}: every replica follows within seconds; reload the page to see its command`);
-    } catch (e) {
-      if (e instanceof ApiError && e.code === "stepup_required") return void env.flash("cancelled: this needs a two-factor verification", "warn");
-      env.flash(`right-sizing: ${errorText(e).replace(/^\d+ /, "")}`, "err");
-    }
-  }
-
-  /** A cluster admin: whether the cluster has a metrics source and its kind, no address. */
-  async function metricsLook(c: AdminCluster) {
-    try {
-      const v = await getMetricsSource(c.id);
-      const what = v.source === "override" ? (v.override?.kind ?? "set") : v.source === "default" ? "the deployment's Prometheus" : "none";
-      env.flash(`metrics source of ${c.id}: ${what}. Only members of k9w:super-admin set or test it.`, "info");
-    } catch (e) {
-      env.flash(`metrics source: ${errorText(e)}`, "warn");
-    }
-  }
-
-  async function onMetricsSave(body: MetricsBody): Promise<string | null> {
-    const d = dlg();
-    if (d?.k !== "metrics") return null;
-    try {
-      await withStepUp(() => putMetricsSource(d.cluster.id, body));
-      close();
-      env.flash(`metrics source of ${d.cluster.id} saved`);
-      return null;
-    } catch (e) {
-      if (e instanceof ApiError && e.code === "stepup_required") return "cancelled: saving needs a two-factor verification";
-      return errorText(e).replace(/^\d+ /, "");
-    }
-  }
-
-  async function onMetricsTest(body: MetricsBody): Promise<MetricsTest> {
-    const d = dlg();
-    const id = d?.k === "metrics" ? d.cluster.id : "";
+  async function onEditTestMetrics(id: string, body: MetricsBody): Promise<MetricsTest> {
     const { secret, ...config } = body;
     return withStepUp(() => testMetricsSource(id, { config, secret }));
   }
 
-  async function onMetricsClear(): Promise<string | null> {
-    const d = dlg();
-    if (d?.k !== "metrics") return null;
+  async function onEditClearMetrics(id: string): Promise<string | null> {
     try {
-      await withStepUp(() => clearMetricsSource(d.cluster.id));
-      close();
-      env.flash(`metrics source of ${d.cluster.id} removed`);
+      await withStepUp(() => clearMetricsSource(id));
       return null;
     } catch (e) {
       if (e instanceof ApiError && e.code === "stepup_required") return "cancelled: removing needs a two-factor verification";
       return errorText(e).replace(/^\d+ /, "");
+    }
+  }
+
+  async function onEditSaveSizing(enabled: boolean): Promise<{ enabled?: boolean; error?: string }> {
+    try {
+      const v = await withStepUp(() => putSizingSwitch(enabled));
+      return { enabled: v.enabled };
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "stepup_required") return { error: "cancelled: saving needs a two-factor verification" };
+      return { error: errorText(e).replace(/^\d+ /, "") };
+    }
+  }
+
+  function onEditSaved(cluster: AdminCluster, ev: ClusterEditSavedEvent) {
+    load(false);
+    if (ev.saved.length > 0) {
+      const msg = saveFlashText(cluster.id, ev.saved, TAB_LABELS, {
+        rbacStale: ev.rbacStale,
+        sizingEnabled: ev.sizingEnabled,
+        metricsCleared: ev.metricsCleared,
+      });
+      env.flash(msg.text, msg.kind);
+    }
+    if (ev.promoted?.length) {
+      const then =
+        ev.allDone && ev.rbacStale && !restricted() && !ev.primaryPending
+          ? () => {
+              const latest = list().find((x) => x.id === cluster.id) ?? cluster;
+              openEdit({ ...latest, rbacStale: true }, "rbac");
+            }
+          : undefined;
+      setPromoted({ links: ev.promoted, then });
     }
   }
 
@@ -461,58 +450,20 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
     load(false);
   }
 
-  // ---- the mouse: the same actions, through act, as the keys ----
+  // ---- the mouse: row edit button & toolbar ----
 
-  function onRow(uid: string, action: Action) {
-    m.selectKeyWhere((r) => r.uid === uid);
-    act({ action } as Binding);
-  }
-
-  /** The actions on a cluster, in its edit modal: what the keys do to the row. */
-  function clusterItems(uid: string): BarItem[] {
-    const c = list().find((x) => x.id === uid);
-    if (!c) return [];
-    const go = (action: Action) => () => onRow(uid, action);
-    // Open is Enter and a double click. The primary's connection is not stored here: no delete.
-    return [
-      c.primary
-        ? { key: "e", label: "edit connection", title: restricted() ? CONNECTION_ADMIN_ONLY : "Edit the kubeconfig and context (e)", disabled: restricted(), onClick: go("clusterEdit") }
-        : { key: "e", label: "edit connection", title: "Edit (e)", disabled: !writable(), onClick: go("clusterEdit") },
-      { key: "x", label: "access", title: "Who may use the cluster (x)", disabled: !writable(), onClick: go("clusterAccess") },
-      { key: "m", label: "mark", title: "Header label and colour (m)", disabled: !writable(), onClick: go("clusterLook") },
-      { key: "p", label: "metrics", title: "Prometheus or VictoriaMetrics for right-sizing (p)", disabled: !writable(), onClick: go("clusterMetrics") },
-      { key: "t", label: "test", title: "Test the connection (t)", onClick: go("clusterTest") },
-      {
-        key: "^d",
-        label: "delete",
-        title: noDelete(c) ? CONNECTION_ADMIN_ONLY : "Delete the cluster (ctrl-d)",
-        danger: true,
-        hidden: c.primary,
-        disabled: !writable() || noDelete(c),
-        onClick: go("clusterDelete"),
-      },
-    ];
-  }
-
-  /** The row whose edit modal is open; null when none is. */
-  const [editing, setEditing] = createSignal<string | null>(null);
-  // The cluster went away (deleted elsewhere): no modal for it.
-  createEffect(() => {
-    const e = editing();
-    if (e !== null && !list().some((x) => x.id === e)) setEditing(null);
-  });
-
-  /** The button of one row: edit, which opens the modal with the actions. */
+  /** The button of one row: edit, which opens the unified tabbed Edit cluster modal. */
   function rowItems(uid: string): BarItem[] {
     if (!isAdmin(env.me)) return [];
-    if (!list().some((x) => x.id === uid)) return [];
+    const c = list().find((x) => x.id === uid);
+    if (!c) return [];
     return [
       {
         label: "edit",
-        title: `Edit cluster ${uid}`,
+        title: `Edit cluster ${uid} (e)`,
         onClick: () => {
           m.selectKeyWhere((r) => r.uid === uid);
-          setEditing(uid);
+          openEdit(c, "general");
         },
       },
     ];
@@ -607,7 +558,6 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
                   ⓘ Columns (i)
                 </button>
               </span>
-              <p class="set-keyhint">? keys</p>
             </div>
           </>
         }
@@ -649,44 +599,35 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
         {(d) =>
           d.k === "info" ? (
             <GlossaryDialog title="Clusters: columns and terms" pages={CLUSTER_PAGES} start={d.page} onClose={close} />
-          ) : d.k === "primary" ? (
-            <PrimaryDialog kubeconfig={setting("kubeconfig")} context={setting("context")} managed={st.readOnly()} restricted={restricted()} onSave={savePrimary} onCancel={close} />
-          ) : d.k === "promoted" ? (
-            <PromotedLinksDialog
-              links={d.links}
-              onClose={() => {
-                close();
-                d.then?.();
-              }}
+          ) : d.k === "add" ? (
+            <ClusterDialog restricted={restricted()} onTest={onAddTest} onSave={onAddSave} onCancel={close} onRbac={() => setRbac(true)} />
+          ) : d.k === "edit" ? (
+            <ClusterEditModal
+              cluster={list().find((x) => x.id === d.cluster.id) ?? d.cluster}
+              initialTab={d.tab}
+              restricted={restricted()}
+              writable={writable()}
+              storeProblem={problem()}
+              kubeconfig={setting("kubeconfig")}
+              context={setting("context")}
+              settingsLoading={!restricted() && !st.state()}
+              managed={st.readOnly()}
+              onTestCluster={(f) => onEditTest(d.cluster.id, f)}
+              onSaveGeneral={(f, force) => onEditSaveGeneral(d.cluster.id, f, force)}
+              onSavePrimary={savePrimary}
+              onSaveAccess={(access) => onEditSaveAccess(d.cluster.id, access)}
+              onSaveLook={(look) => onEditSaveLook(d.cluster.id, look)}
+              onLoadMetrics={() => getMetricsSource(d.cluster.id)}
+              onSaveMetrics={(body) => onEditSaveMetrics(d.cluster.id, body)}
+              onTestMetrics={(body) => onEditTestMetrics(d.cluster.id, body)}
+              onClearMetrics={() => onEditClearMetrics(d.cluster.id)}
+              onLoadSizing={getSizingSwitch}
+              onSaveSizing={onEditSaveSizing}
+              onMarkRbacApplied={() => onApplied(d.cluster.id)}
+              onSaved={(ev) => onEditSaved(d.cluster, ev)}
+              onFlash={env.flash}
+              onClose={close}
             />
-          ) : d.k === "access" ? (
-            <AccessDialog cluster={d.cluster} restricted={restricted()} onSave={onAccessSave} onCancel={close} />
-          ) : d.k === "look" ? (
-            <LookDialog cluster={d.cluster} onSave={onLookSave} onCancel={close} />
-          ) : d.k === "metrics" ? (
-            <MetricsDialog cluster={d.cluster} load={() => getMetricsSource(d.cluster.id)} onSave={onMetricsSave} onTest={onMetricsTest} onClear={onMetricsClear} onCancel={close} />
-          ) : d.k === "sizing" ? (
-            <ConfirmDialog
-              title={d.sw.enabled ? "Turn right-sizing off" : "Turn right-sizing on"}
-              confirmLabel={d.sw.enabled ? "Turn off" : "Turn on"}
-              message={
-                <>
-                  <p>
-                    Right-sizing is <b>{d.sw.enabled ? "on" : "off"}</b> ({d.sw.enabledSource === "web" ? "set here" : "the default of the deployment"}; the chart value is {d.sw.deploymentEnabled ? "on" : "off"}).
-                  </p>
-                  <p>
-                    {d.sw.enabled
-                      ? "Off: k9w stops sampling metrics-server and asking Prometheus for it, frees its memory, and hides :rightsizing and the assistant tool. The stored samples stay."
-                      : "On: k9w samples metrics-server every minute (unless a Prometheus is set) and shows :rightsizing. The sampling needs the ClusterRole of the chart value rightsizing.enabled=true; without it the API server refuses the sampler (a Prometheus source needs none)."}
-                  </p>
-                  <p>It applies to every replica without a restart.</p>
-                </>
-              }
-              onCancel={close}
-              onConfirm={() => void doSizing(!d.sw.enabled)}
-            />
-          ) : d.k === "form" ? (
-            <ClusterDialog cluster={d.cluster} restricted={restricted()} onTest={onTest} onSave={onSave} onCancel={close} onRbac={() => setRbac(d.cluster?.id ?? "")} />
           ) : (
             <ConfirmDialog
               title="Delete cluster"
@@ -707,41 +648,20 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
           )
         }
       </Show>
-      <Show when={editing()} keyed>
-        {(id) => (
-          // The list is re-read every minute: the modal follows the cluster.
-          <Show when={list().find((x) => x.id === id)}>
-            {(c) => (
-              <EditModal
-                title={`Edit cluster ${c().id}`}
-                head={[
-                  ["Name", visible(c().displayName)],
-                  ["Server", visible(c().server)],
-                  ["Mode", <span class={modeClass(modeText(c()))}>{modeText(c())}</span>],
-                  ["Status", <span class={statusClass(c().status)}>{statusLabel(c().status)}</span>],
-                  ["RBAC", <span class={rbacClass(rbacCell(c()))}>{rbacCell(c())}</span>],
-                  ["Mark", c().label || c().color ? <ClusterMark cluster={c()} /> : "none (m sets one)"],
-                ]}
-                items={clusterItems(id)}
-                note={!writable() ? `Read-only: ${problem() || "the clusters cannot be saved here"}.` : undefined}
-                onClose={() => {
-                  setEditing(null);
-                  focusGrid();
-                }}
-              />
-            )}
-          </Show>
+      <Show when={promoted()} keyed>
+        {(p) => (
+          <PromotedLinksDialog
+            links={p.links}
+            onClose={() => {
+              setPromoted(null);
+              if (p.then) p.then();
+              else if (!dlg()) focusGrid();
+            }}
+          />
         )}
       </Show>
-      <Show when={rbac() !== null}>
-        <RbacDialog
-          cluster={rbac() || undefined}
-          stale={!!list().find((x) => x.id === rbac())?.rbacStale}
-          shared={list().find((x) => x.id === rbac())?.mode === "shared"}
-          onApplied={rbac() ? () => onApplied(rbac()!) : undefined}
-          onFlash={env.flash}
-          onCancel={() => setRbac(null)}
-        />
+      <Show when={rbac()}>
+        <RbacDialog onFlash={env.flash} onCancel={() => setRbac(false)} />
       </Show>
     </>
   );

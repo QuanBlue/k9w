@@ -691,7 +691,7 @@ export function UsersView(): JSX.Element {
         cellClass={cellClass}
         bar={
           <>
-            {/* One line, as in Clusters: the clusters reached on the left, Roles and the keys hint on the right. */}
+            {/* One line, as in Clusters: the clusters reached on the left, Roles on the right. */}
             <div class="adm-toolbar">
               <Show when={reachLine()} fallback={<span />}>
                 {(t) => (
@@ -705,7 +705,6 @@ export function UsersView(): JSX.Element {
                   ⓘ Roles (i)
                 </button>
               </span>
-              <p class="set-keyhint">? keys</p>
             </div>
             <Show when={signin()?.untrustedProxy}>
               {(p) => (

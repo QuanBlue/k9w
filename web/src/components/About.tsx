@@ -126,8 +126,8 @@ export function About(props: { me: Me; cluster?: ClusterInfo; onClose: () => voi
         </dl>
         <div class="about-star">★ If k9w helps you, star it on GitHub — it helps others find it.</div>
         <div class="about-actions">
-          <a class="about-btn" href={REPO_URL} target="_blank" rel="noopener noreferrer">
-            ★ Star on GitHub
+          <a class="btn" href={REPO_URL} target="_blank" rel="noopener noreferrer">
+            &lt;★ Star on GitHub&gt;
           </a>
         </div>
       </div>

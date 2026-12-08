@@ -68,6 +68,7 @@ describe("the initial bundle", () => {
     "components/AccountDialogs.tsx",
     "components/AccessDialog.tsx",
     "components/ClusterDialog.tsx",
+    "components/ClusterEditModal.tsx",
     "components/GroupDialogs.tsx",
     "guide/Guide.tsx",
     "guide/content.ts",

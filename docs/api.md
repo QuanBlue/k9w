@@ -1783,8 +1783,7 @@ limited by `resourceNames` to the groups k9w may send: those the access table ca
 of the table: `ClusterRoleBinding`s for the cluster-wide roles (`k9w:viewer` to `view`, `k9w:editor` to `view` and a
 `k9w-edit` role without Secrets, `k9w:admin` to `cluster-admin`, `k9w:cluster-admin` to `admin` and `k9w-cluster-read`) and `RoleBinding`s in each listed namespace for the
 `k9w:ns:<namespace>:<role>` groups. All carry the label `app.kubernetes.io/managed-by: k9w-access`. A comment block says how to make a token and read the CA. It holds no credential.
-Admin only, no step-up, not counted by the rate limit. The web UI shows it with `y` (Clusters section, or
-`RBAC YAML` in the Add dialog), with copy and download.
+Admin only, no step-up, not counted by the rate limit. The web UI shows it on the RBAC YAML tab of Edit cluster (`e` -> RBAC YAML or `y` in Admin > Clusters, and `RBAC YAML` in the Add dialog), with copy and download.
 
 **Audit.** `cluster_add`, `cluster_update`, `cluster_test` and `cluster_remove`, plus `cluster_down` and `cluster_up` from the monitor (G.4), with the admin as the user,
 `resource` `clusters` and the id as `name`, outcome `success` or `failure` (a refused change is

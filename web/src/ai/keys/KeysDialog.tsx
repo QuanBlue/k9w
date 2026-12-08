@@ -137,7 +137,7 @@ export default function KeysDialog(props: KeysDialogProps): JSX.Element {
                             &lt;{r.action}&gt;
                           </button>
                           <Show when={r.hasOwn}>
-                            <button type="button" class="btn btn-dim aikeys-delete" disabled={busy() !== ""} onClick={() => void remove(r)}>
+                            <button type="button" class="btn btn-danger aikeys-delete" disabled={busy() !== ""} onClick={() => void remove(r)}>
                               &lt;Delete&gt;
                             </button>
                           </Show>

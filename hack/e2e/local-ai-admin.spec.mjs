@@ -257,7 +257,7 @@ test("a: the admin opens the AI section (:aiadmin and key 5), sees the file's co
   // The layout: labelled fields, a problem on its own line under its field; the toolbar is gone, a dim hint points at ?.
   await expect(page.getByRole("toolbar", { name: "AI actions" })).toHaveCount(0);
   await expect(page.getByRole("toolbar", { name: "Save actions" }).getByRole("button")).toHaveText(["<s> Save", "<d> Discard"]);
-  await expect(page.locator(".aia-keyhint")).toHaveText("? keys");
+  await expect(page.locator(".set-keyhint")).toHaveCount(0);
   const p1 = page.locator(".aia-prov").nth(1);
   await p1.locator(".aia-id").fill("Bad Id");
   await expect(p1.locator(".aia-f-id .aia-prob")).toBeVisible();
@@ -397,12 +397,12 @@ test("d: limits: a per-user limit of one request per minute refuses the second t
   await aiPage(adm);
   // A user row and a group row.
   await page.locator("#aia-add-user").fill(lim.u.name);
-  await page.getByRole("button", { name: "+ user limit" }).click();
+  await page.getByRole("button", { name: "<Add user limit>" }).click();
   const urow = page.locator(`.aia-lrow[data-name="${lim.u.name}"]`);
   await expect(urow).toBeVisible();
   await urow.locator(".aia-num").first().fill("1");
   await choose(page.locator("#aia-add-group"), "k9w:viewer");
-  await page.getByRole("button", { name: "+ group limit" }).click();
+  await page.getByRole("button", { name: "<Add group limit>" }).click();
   const grow = page.locator('.aia-lrow[data-name="k9w:viewer"]');
   await grow.locator(".aia-num").nth(1).fill("200000");
   await expect(urow.locator(".aia-lim-text").first()).toHaveText("1");
@@ -590,7 +590,7 @@ test("g2: the add row: an unsaved provider loads its models; check & add adds a 
   const mid = add.locator(".aia-mid");
   await expect(el.locator(".aia-mrow")).toHaveCount(0);
   await expect(add).toBeVisible();
-  await expect(add.locator(".aia-add-model")).toHaveText("check & add");
+  await expect(add.locator(".aia-add-model")).toHaveText("<Check & add>");
   await expect(add.locator(".aia-combo-caret")).toBeVisible();
   // Focusing the field opens the list by itself.
   await mid.focus();

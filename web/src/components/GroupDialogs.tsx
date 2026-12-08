@@ -5,6 +5,7 @@ import type { AdminUser } from "../api";
 import { groupNameProblem, namespaceProblem, parseNamespaces, rbacPreview, ROLES, type GroupRole } from "../groups";
 import { isDirty } from "../dirty";
 import { Modal, useDiscardGuard } from "./Dialogs";
+import { Check } from "./Check";
 import { Hints } from "./MenuBox";
 
 export type Scope = "cluster" | "namespaces";
@@ -136,7 +137,7 @@ export function GroupDialog(props: {
         </div>
         <div class="row">
           <button type="submit" class="btn" classList={{ "btn-danger": danger() }} disabled={!valid() || busy()}>
-            {busy() ? "Creating…" : "<Create>"}
+            {busy() ? "<Creating…>" : "<Create>"}
           </button>
           <button type="button" class="btn btn-dim" onClick={() => guard.request()}>
             &lt;Cancel&gt;
@@ -221,20 +222,18 @@ export function MembersDialog(props: {
           <legend>Users ({picked().size} selected)</legend>
           <For each={added()}>
             {(n) => (
-              <label class="check">
-                <input type="checkbox" checked disabled />
+              <Check class="check" checked disabled onChange={() => {}}>
                 <span class="acct-group">{n}</span>
                 <span class="acct-note">new, added to {props.group}</span>
-              </label>
+              </Check>
             )}
           </For>
           <For each={shown()}>
             {(u, i) => (
-              <label class="check">
-                <input ref={(el) => i() === 0 && (firstBox = el)} type="checkbox" checked={picked().has(u.username)} onChange={(e) => toggle(u.username, e.currentTarget.checked)} />
+              <Check class="check" inputRef={(el) => i() === 0 && (firstBox = el)} checked={picked().has(u.username)} onChange={(v) => toggle(u.username, v)}>
                 <span class="acct-group">{u.username}</span>
                 <span class="acct-note">{u.groups.join(", ")}</span>
-              </label>
+              </Check>
             )}
           </For>
         </fieldset>

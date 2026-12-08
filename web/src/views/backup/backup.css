@@ -1,40 +1,10 @@
-/* Admin console, section Backup, and its dialogs. Every colour is a theme variable. */
-.bk-bar {
-  flex: none;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 1ch;
-  padding-bottom: 4px;
+/* Admin console, section Backup (built on SettingsView) and its dialogs. Theme variables only. */
+.bk-src-on {
+  color: var(--on);
+  border-color: color-mix(in srgb, var(--on) 55%, transparent);
 }
-.bk-keys {
-  margin-left: auto;
-  color: var(--dim);
-}
-.bk {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  outline: none;
-  padding: 0 1ch 12px;
-}
-.bk-facts {
-  display: grid;
-  grid-template-columns: max-content 1fr;
-  gap: 6px 2ch;
-  margin: 8px 0;
-  max-width: 110ch;
-}
-.bk-facts dt {
-  color: var(--info-label);
-}
-.bk-facts dd {
-  margin: 0;
-  color: var(--text);
-}
-.bk code,
-.dialog code {
-  color: var(--yaml-val);
+.bk-empty-indent {
+  padding-left: 2ch;
 }
 .bk-strength {
   margin: 2px 0 6px;
@@ -48,7 +18,7 @@
   color: var(--pending);
 }
 .bk-strength[data-level="3"] {
-  color: var(--completed);
+  color: var(--on);
 }
 .bk-check {
   display: flex;
@@ -58,10 +28,6 @@
 }
 .dialog-confirm.bk-preview {
   width: min(980px, 94vw);
-}
-.bk-scroll {
-  max-height: 64vh;
-  overflow: auto;
 }
 .bk-origin {
   margin: 4px 0 8px;
@@ -122,32 +88,11 @@
 .bk-bad {
   color: var(--error);
 }
+.bk-ok {
+  color: var(--on);
+}
 .bk-done p {
   margin: 4px 0;
-}
-/* The Object storage panel. */
-.bk-bucket {
-  margin-top: 14px;
-  padding-top: 6px;
-  border-top: 1px solid var(--border);
-}
-.bk-h {
-  margin: 0 0 4px;
-  font-weight: normal;
-  color: var(--title);
-}
-.bk-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 1ch;
-  margin: 8px 0;
-}
-.bk-actions .bk-keys {
-  margin-left: auto;
-}
-.bk-objs {
-  max-width: 130ch;
 }
 /* The age secret key: shown as dots without being a password field (no offer to save it). */
 .auth-form textarea.bk-secret {
@@ -169,29 +114,28 @@
 .auth-form textarea.bk-secret:disabled {
   opacity: 0.5;
 }
-.bk-objs tbody tr {
-  cursor: default;
+/* Object storage test steps and Helm values snippet (inline inside OBJECT STORAGE). */
+.bk-test-result {
+  margin-top: 6px;
 }
-.bk-objs td {
-  white-space: nowrap;
+.bk-test-result p {
+  margin: 2px 0;
 }
-.bk-objs td.bk-name {
-  white-space: normal;
-  overflow-wrap: anywhere;
+.bk-steps {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
 }
-.bk-objs tr.bk-cur td {
-  background: var(--cursor-bg);
-  color: var(--cursor-fg);
+.bk-steps li {
+  padding: 1px 0;
 }
-
-/* Object storage settings: the test and its steps, the Helm values of a cluster. */
-.bk-below { flex: 0 1 auto; max-height: 40%; overflow: auto; }
-.bk-below:empty { display: none; }
-.bk-test { margin-top: 0.75rem; }
-.bk-test-result { margin: 0.5rem 0; }
-.bk-steps { list-style: none; margin: 0.25rem 0; padding: 0; }
-.bk-steps li { padding: 0.1rem 0; }
-.bk-ok { color: var(--ok, #5fd75f); }
-.bk-helm { margin-top: 1rem; }
-.bk-pre { white-space: pre; overflow-x: auto; padding: 0.5rem; border: 1px solid var(--border, #444); user-select: text; }
-.set-from { color: var(--dim, #888); }
+.bk-pre {
+  margin: 6px 0 0;
+  white-space: pre;
+  overflow-x: auto;
+  padding: 6px 1ch;
+  border: 1px solid var(--border);
+  background: var(--input-bg);
+  color: var(--text);
+  user-select: text;
+}

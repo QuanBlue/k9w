@@ -161,8 +161,19 @@ describe("StatsSection", () => {
     expect(textOf(t.root)).toContain("Time of use by user");
     expect(h.lists.get("Time of use by user").rows.map((r: any) => r.sub)).toEqual(["1h 12m · 2 sessions", "10m · 1 session"]);
 
-    // Clicking the active range is a no-op
+    expect(textOf(t.root)).not.toContain("? keys");
+    expect(textOf(t.root)).not.toContain("d 24h");
+    expect(textOf(t.root)).toContain("times are UTC");
     const rangeBtns = findAll(t.root, "button").filter((b) => b.props.class === "tool st-range");
+    expect(rangeBtns.map(textOf)).toEqual(["24h (d)", "7d (w)", "30d (m)"]);
+    const refreshBtn = findAll(t.root, "button").find((b) => b.props.class === "tool st-refresh")!;
+    expect(textOf(refreshBtn)).toBe("refresh (r)");
+    const pd = vi.fn();
+    rangeBtns[0]!.props.onMouseDown({ preventDefault: pd });
+    refreshBtn.props.onMouseDown({ preventDefault: pd });
+    expect(pd).toHaveBeenCalledTimes(2);
+
+    // Clicking the active range is a no-op
     rangeBtns[1]!.props.onClick(); // 7d again
     expect(h.getStats).toHaveBeenCalledTimes(1);
 
@@ -184,6 +195,12 @@ describe("StatsSection", () => {
     expect(textOf(t.root)).toContain("prod, staging");
     // A cluster admin has no time of use: it is not counted from the audit log.
     expect(textOf(t.root)).not.toContain("Avg use / user");
+
+    // Clicking refresh reloads the active range
+    h.getStats.mockResolvedValueOnce(makeStats({ range: "24h", step: "hour" }));
+    refreshBtn.props.onClick();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.getStats).toHaveBeenLastCalledWith("24h", { background: false });
 
     // Switch to 30d via keyboard act, with priced=false, ai=false, empty, errorRate >= 0.1
     h.getStats.mockResolvedValueOnce(
@@ -212,10 +229,6 @@ describe("StatsSection", () => {
     t.view().act({ action: "statsWeek", key: "w", desc: "", ctx: "stats" } as any, {} as KeyboardEvent);
     await vi.advanceTimersByTimeAsync(10);
     t.view().act({ action: "statsRefresh", key: "r", desc: "", ctx: "stats" } as any, {} as KeyboardEvent);
-    await vi.advanceTimersByTimeAsync(10);
-    // Refresh button click
-    const refreshBtn = findAll(t.root, "button").find((b) => b.props.class === "tool st-refresh")!;
-    refreshBtn.props.onClick();
     await vi.advanceTimersByTimeAsync(10);
 
     // Attach scroll methods to stats-root ref node

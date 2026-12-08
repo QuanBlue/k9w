@@ -564,7 +564,9 @@ export default function OverviewView(props: { route: Route; cluster?: Pick<Clust
               <Show when={r().limited}>
                 <span> · counted over your namespaces only</span>
               </Show>
-              <span class="ov-note"> · {detail() < 0 ? "a click focuses · Enter, a double click or 1-4 open a card in full · drag a border to resize (double click: reset)" : "Esc: back to the summary"}</span>
+              <Show when={detail() < 0}>
+                <span class="ov-note"> · drag a border to resize (double click: reset)</span>
+              </Show>
               <For each={r().notes}>{(n) => <span class="ov-note"> · {visible(n)}</span>}</For>
               <Show when={r().attentionTruncated || r().namespacesTruncated}>
                 <span class="ov-note"> · the lists are cut: filter with / or open the resource lists</span>

@@ -1100,6 +1100,7 @@ export interface SizingSwitch {
   enabled: boolean;
   enabledSource: "web" | "deployment";
   deploymentEnabled: boolean;
+  writable?: boolean;
 }
 export const getSizingSwitch = () => request<SizingSwitch>("/api/admin/rightsizing/settings");
 /** Turns right-sizing on or off for every replica; step-up needed. */

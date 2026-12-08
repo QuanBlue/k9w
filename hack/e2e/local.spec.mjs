@@ -71,7 +71,7 @@ async function checkRbacDialog(dlg, opts = {}) {
     const box = root.querySelector(".dialog-confirm");
     const body = root.querySelector(".menu-dialog-body");
     const yaml = root.querySelector(".rbac-yaml");
-    const btns = [...root.querySelectorAll(".rbac > .row button")].map((b) => {
+    const btns = [...root.querySelectorAll(".rbac > .row button, .ce-savebar button")].map((b) => {
       const r = b.getBoundingClientRect();
       return { text: b.textContent?.trim() ?? "", top: r.top, bottom: r.bottom, left: r.left, right: r.right, inViewport: r.width > 0 && r.height > 0 && r.top >= 0 && r.left >= 0 && r.bottom <= window.innerHeight && r.right <= window.innerWidth };
     });
@@ -92,7 +92,7 @@ async function checkRbacDialog(dlg, opts = {}) {
   expect(m.box.sh).toBeLessThanOrEqual(m.box.ch);
   expect(m.box.sw).toBeLessThanOrEqual(m.box.cw);
   // Buttons are fully visible inside the viewport.
-  expect(m.btns.length).toBeGreaterThanOrEqual(3);
+  expect(m.btns.length).toBeGreaterThanOrEqual(opts.tabbed ? 4 : 3);
   for (const b of m.btns) expect(b.inViewport, `button ${b.text} in viewport`).toBe(true);
   // Highlighting classes are present on comments, keys, values, separators, and list dashes.
   expect(m.yaml.com).toBeGreaterThan(0);
@@ -1814,7 +1814,7 @@ test("admin: the Users and Audit keys (no toolbar): New user, New group, Add mem
   await command(page, "users");
   await expect(page).toHaveURL(/\/ns\/_\/admin\/users$/);
   await loaded(page, 4);
-  await expect(page.locator(".set-keyhint")).toHaveText("? keys");
+  await expect(page.locator(".set-keyhint")).toHaveCount(0);
   await expect(page.getByRole("toolbar", { name: "Users actions" })).toHaveCount(0); // no toolbar: the keys and the row buttons
 
   // The own account has no row buttons (the server refuses every change on it).
@@ -1977,7 +1977,7 @@ test("admin: the Users and Audit keys (no toolbar): New user, New group, Add mem
   await command(page, "audit");
   await expect(page).toHaveURL(/\/ns\/_\/admin\/audit$/);
   await loaded(page);
-  await expect(page.locator(".set-keyhint")).toHaveText("? keys");
+  await expect(page.locator(".set-keyhint")).toHaveCount(0);
   await expect(page.getByRole("toolbar", { name: "Audit actions" })).toHaveCount(0);
   await rows(page).first().click();
   await shot(page, "admin-actions-audit");
@@ -2028,7 +2028,7 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
   await loaded(page, 1);
   expect((await headers(page)).join(" ").replace(/\s+/g, " ")).toMatch(/ID.*NAME.*SERVER.*STATUS.*VERSION.*NODES.*CPU.*MEM.*LATENCY.*LAST ERROR/);
   await expect(rows(page).first()).toContainText("default (primary)");
-  await expect(page.locator(".set-keyhint")).toHaveText("? keys");
+  await expect(page.locator(".set-keyhint")).toHaveCount(0);
   // The toolbar has a visible Add button (the "a" key); the primary row has test and edit.
   const addBtn = page.getByRole("button", { name: "add cluster (a)" });
   await expect(addBtn).toBeVisible();
@@ -2039,38 +2039,59 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
   await expect(dialog()).toHaveCount(0);
   const primaryRow = rows(page).first();
   await primaryRow.click();
-  // One button on the row, edit: the modal holds the actions (the primary one has no delete).
+  // One button on the row, edit: it opens the unified tabbed Edit cluster modal (the primary one has no delete).
   await expect(primaryRow.locator(".adm-row-acts button")).toHaveCount(1);
   await primaryRow.getByRole("button", { name: "edit", exact: true }).click();
-  const clEdit = page.locator(".dialog-edit");
-  await expect(clEdit).toContainText("Edit cluster default");
-  for (const fact of ["Name", "Server", "Mode", "Status", "RBAC", "Mark"]) await expect(clEdit.locator(".edit-head dt", { hasText: fact })).toHaveCount(1);
-  await expect(clEdit.locator(".edit-head")).toContainText("impersonation");
-  await expect(clEdit.locator(".edit-head .cl-ok")).toHaveText("ok");
-  expect((await clEdit.locator(".edit-act[data-action]").allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim())).toEqual(["<e> Edit connection", "<x> Access", "<m> Mark", "<p> Metrics", "<t> Test"]);
+  const clEdit = page.locator(".dialog-cluster-edit");
+  await expect(clEdit).toContainText("Edit cluster default (primary)");
+  const editTabs = clEdit.locator('.ce-tabs [role="tab"]');
+  expect((await editTabs.allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim())).toEqual([
+    "1 General",
+    "2 Access",
+    "3 Label & colour",
+    "4 Metrics source",
+    "5 Right-sizing",
+    "6 RBAC YAML",
+  ]);
+  await expect(clEdit.getByRole("button", { name: "<s> Save" })).toBeDisabled();
+  await expect(clEdit.getByRole("button", { name: "<d> Discard" })).toBeDisabled();
+  // Tab switching via number keys and [ / ]; Right-sizing clearly marks itself as global; dirty mark + Discard works.
+  await page.keyboard.press("5");
+  await expect(editTabs.nth(4)).toHaveAttribute("aria-selected", "true");
+  await expect(clEdit).toContainText("applies to every cluster, every replica");
+  await page.keyboard.press("3");
+  await expect(editTabs.nth(2)).toHaveAttribute("aria-selected", "true");
+  await page.fill("#lk-label", "TMP");
+  await expect(editTabs.nth(2)).toContainText("*");
+  await expect(clEdit.getByRole("button", { name: "<s> Save" })).toBeEnabled();
+  await clEdit.getByRole("button", { name: "<d> Discard" }).click();
+  await expect(editTabs.nth(2)).not.toContainText("*");
+  await expect(clEdit.getByRole("button", { name: "<s> Save" })).toBeDisabled();
+  await page.keyboard.press("1");
   await themeShots(page, "clusters-edit-modal");
   await page.keyboard.press("Escape");
   await expect(clEdit).toHaveCount(0);
-  // Right-click action menu: short k9s-style labels, hover & keyboard tooltip inside the viewport.
+  // Right-click action menu: shortened to the core row actions; no ⓘ marker (the info shows by itself), hover & keyboard tooltip inside the viewport.
   const rowBox = await primaryRow.boundingBox();
   await page.mouse.click(rowBox.x + 120, rowBox.y + rowBox.height / 2, { button: "right" });
   const ctxMenu = page.locator('[data-ctxmenu] [role="menu"]');
   await expect(ctxMenu).toBeVisible();
   const ctxItems = ctxMenu.locator('[role="menuitem"]');
   const ctxLabels = await ctxItems.locator(".ctx-label").allInnerTexts();
-  expect(ctxLabels).toEqual(["Open", "Add", "Edit", "Access", "Label & colour", "Metrics source", "Right-sizing", "Test connection", "RBAC YAML", "Delete"]);
+  expect(ctxLabels).toEqual(["Open", "Add", "Edit", "Test connection", "Delete"]);
   for (const l of ctxLabels) expect(l.trim().split(/\s+/).length).toBeLessThanOrEqual(3);
   // No ⓘ marker on the rows: the info shows by itself on hover or selection.
   await expect(ctxItems.locator(".ctx-info")).toHaveCount(0);
   const menuBoxBefore = await ctxMenu.boundingBox();
-  const rszItem = ctxItems.filter({ hasText: "Right-sizing" });
-  await rszItem.hover();
+  const editItem = ctxItems.filter({ hasText: "Edit" });
+  await editItem.hover();
   const tip = page.locator('[data-ctxmenu] [role="tooltip"]');
   await expect(tip).toBeVisible();
-  await expect(tip).toContainText("every replica");
-  await expect(tip).toContainText("Super-admin only");
+  await expect(tip).toContainText("General");
+  await expect(tip).toContainText("Right-sizing");
+  await expect(tip).toContainText("RBAC YAML");
   const tipId = await tip.getAttribute("id");
-  await expect(rszItem).toHaveAttribute("aria-describedby", tipId);
+  await expect(editItem).toHaveAttribute("aria-describedby", tipId);
   const menuBoxAfter = await ctxMenu.boundingBox();
   expect(Math.abs(menuBoxAfter.width - menuBoxBefore.width)).toBeLessThan(1);
   expect(Math.abs(menuBoxAfter.height - menuBoxBefore.height)).toBeLessThan(1);
@@ -2092,7 +2113,7 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
   // Near the right edge, the tooltip flips left and stays inside the viewport.
   await page.mouse.click(vp.width - 40, rowBox.y + rowBox.height / 2, { button: "right" });
   await expect(ctxMenu).toBeVisible();
-  await ctxItems.filter({ hasText: "Metrics source" }).hover();
+  await ctxItems.filter({ hasText: "Edit" }).hover();
   await expect(tip).toBeVisible();
   await expect(tip).toHaveAttribute("data-side", "left");
   const flipBox = await tip.boundingBox();
@@ -2141,11 +2162,9 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
   await expect(tab("Connection")).toHaveAttribute("aria-pressed", "true");
   await page.mouse.click(5, 5);
   await expect(dialog()).toHaveCount(0);
-  // Edit connection, from the modal, opens the primary's connection: the kubeconfig path k9w runs with (nothing is saved here).
+  // Edit opens the primary's General tab directly: the kubeconfig path k9w runs with (nothing is saved here).
   await primaryRow.getByRole("button", { name: "edit", exact: true }).click();
-  await clEdit.locator('.edit-act[data-action="e"]').click();
-  await expect(clEdit).toHaveCount(0);
-  await expect(dialog()).toContainText("Edit cluster default");
+  await expect(dialog()).toContainText("Edit cluster default (primary)");
   expect((await page.locator("#pc-kubeconfig").inputValue()).length).toBeGreaterThan(0);
   await expect(page.locator("#pc-context")).toBeVisible();
   for (const theme of ["k9s", "solarized-light"]) {
@@ -2170,13 +2189,14 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
   await loaded(page, 1);
   await rows(page).first().click();
 
-  // RBAC YAML: the key opens a terminal-style dialog with the manifest; it can be copied.
+  // RBAC YAML: the key opens the Edit modal on the RBAC YAML tab; it can be copied and scrolled by keyboard.
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.keyboard.press("y");
-  await expect(dialog()).toContainText("RBAC YAML");
+  await expect(dialog()).toContainText("Edit cluster default");
+  await expect(dialog().getByRole("tab", { name: /RBAC YAML/ })).toHaveAttribute("aria-selected", "true");
   await expect(dialog().locator(".rbac-yaml")).toContainText("kind: ClusterRole", { timeout: 10_000 });
   await expect(dialog().locator(".rbac-yaml")).toContainText("impersonate");
-  await checkRbacDialog(dialog());
+  await checkRbacDialog(dialog(), { tabbed: true });
   // Keyboard scroll inside the YAML box (G/g/j) and no overflow at 1280x720 either.
   await page.keyboard.press("G");
   expect(await dialog().locator(".rbac-yaml").evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
@@ -2185,13 +2205,13 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
   await page.keyboard.press("j");
   expect(await dialog().locator(".rbac-yaml").evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
   await page.setViewportSize({ width: 1280, height: 720 });
-  await checkRbacDialog(dialog());
+  await checkRbacDialog(dialog(), { tabbed: true });
   await page.setViewportSize({ width: 1400, height: 820 });
   await dialog().getByRole("button", { name: "<Copy>" }).click();
   await expect(flash()).toContainText("copied the RBAC manifest");
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("kind: ClusterRole");
   await page.screenshot({ path: "/tmp/clusters-rbac.png" });
-  await dialog().getByRole("button", { name: "<Close>" }).click();
+  await page.keyboard.press("Escape");
   await expect(dialog()).toHaveCount(0);
 
   // Add: a server in the cloud metadata range is refused before anything is dialled.
@@ -2290,7 +2310,8 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
 
   // Access: k9w:viewer as a viewer on all namespaces (row 2: row 1 is the implicit k9w:super-admin row); the row says so, and the manifest is out of date.
   await page.keyboard.press("x");
-  await expect(dialog()).toContainText(`Access to ${id}`);
+  await expect(dialog()).toContainText(`Edit cluster ${id}`);
+  await expect(dialog().getByRole("tab", { name: /Access/ })).toHaveAttribute("aria-selected", "true");
   await dialog().getByRole("button", { name: "<Add entry>" }).click();
   await choose(page.getByRole("combobox", { name: "row 2 subject" }), "group");
   await page.fill('[aria-label="row 2 name"]', "k9w:viewer");
@@ -2311,16 +2332,16 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
   // Back to viewer: the row stays on all namespaces (a cluster admin row cleared none).
   await choose(role2, "viewer");
   await expect(dialog().getByLabel("row 2 scope: all namespaces")).toBeVisible();
-  await dialog().getByRole("button", { name: "<Save>" }).click();
+  await dialog().getByRole("button", { name: "<s> Save" }).click();
   await stepUpIfAsked(flash());
   await expect(flash()).toContainText(`access to ${id} saved`);
-  // Members of k9w:viewer that have not enrolled gained a cluster: a new link each, shown once, before the manifest.
+  // Members of k9w:viewer that have not enrolled gained a cluster: a new link each, shown once, before the manifest tab.
   for (let i = 0; i < 10; i++) {
     await expect(dialog().last()).toContainText(/RBAC manifest is out of date|New password link for/);
     if (!/New password link for/.test(await dialog().last().innerText())) break;
     await dialog().last().getByRole("button", { name: "<Done>" }).click();
   }
-  await expect(dialog()).toContainText("RBAC manifest is out of date"); // the manifest opens over the table
+  await expect(dialog()).toContainText("RBAC manifest is out of date"); // switches to the RBAC YAML tab
   await page.keyboard.press("Escape");
   await expect(dialog()).toHaveCount(0);
   await page.keyboard.press("w"); // ACCESS is a wide column
@@ -2340,7 +2361,7 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
   await expect(page.locator("#cl-kc")).toHaveValue("");
   await expect(page.locator("#cl-kc")).toHaveAttribute("placeholder", /unchanged, leave empty to keep/);
   await page.fill("#cl-name", "Same kind (edited)");
-  await dialog().getByRole("button", { name: "<Save>" }).click();
+  await dialog().getByRole("button", { name: "<s> Save" }).click();
   await stepUpIfAsked(flash());
   await expect(flash()).toContainText(`cluster ${id} saved`);
   await expect(row(page, id)).toContainText("Same kind (edited)");
@@ -2454,17 +2475,18 @@ test("admin: a cluster's label and colour show in the header, in :ctx and in :ab
   await loaded(page);
   await expect(mark).toHaveCount(0);
 
-  /** The mark of the primary cluster, set from its row (m). */
+  /** The mark of the primary cluster, set from its row (m -> Label & colour tab). */
   async function markPrimary(label, color) {
     await command(page, "admin clusters");
     await expect(title(page)).toContainText("Clusters");
     await loaded(page, 1);
     await rows(page).first().click();
     await page.keyboard.press("m");
-    await expect(dialog()).toContainText("Header label of default");
+    await expect(dialog()).toContainText("Edit cluster default");
+    await expect(dialog().getByRole("tab", { name: /Label & colour/ })).toHaveAttribute("aria-selected", "true");
     await page.fill("#lk-label", label);
     await choose(page.locator("#lk-color"), color);
-    await dialog().getByRole("button", { name: "<OK>" }).click();
+    await dialog().getByRole("button", { name: "<s> Save" }).click();
     await stepUpIfAsked(flash().filter({ hasText: "header label of default saved" }));
     await expect(flash()).toContainText("header label of default saved");
     await expect(dialog()).toHaveCount(0);
@@ -2495,10 +2517,11 @@ test("admin: a cluster's label and colour show in the header, in :ctx and in :ab
   await expect(markCell).toHaveText("PROD");
   await expect(markCell).toHaveClass(/look-red/);
   await rows(page).first().getByRole("button", { name: "edit", exact: true }).click();
-  await expect(page.locator(".dialog-edit .edit-head .cl-mark")).toHaveText("PROD");
+  await page.keyboard.press("3");
+  await expect(page.locator(".dialog-cluster-edit .ce-preview .cl-mark")).toHaveText("PROD");
   await uiShot(page, "clusters-edit-modal");
   await page.keyboard.press("Escape");
-  await expect(page.locator(".dialog-edit")).toHaveCount(0);
+  await expect(page.locator(".dialog-cluster-edit")).toHaveCount(0);
   // Every role that sees the cluster gets the mark: a viewer's /api/clusters, header and overview.
   await signOut();
   await signIn(viewer);
@@ -2539,9 +2562,9 @@ test("admin: a cluster's label and colour show in the header, in :ctx and in :ab
   await stepUpIfAsked(flash().filter({ hasText: `cluster ${id} added` }));
   await expect(flash()).toContainText(`cluster ${id} added`);
   await row(page, id).click();
-  await page.keyboard.press("e");
-  await expect(page.locator("#cl-look-label")).toHaveValue("STAGE");
-  await expect(page.locator("#cl-look-color")).toHaveAttribute("data-value", "yellow");
+  await page.keyboard.press("m");
+  await expect(page.locator("#lk-label")).toHaveValue("STAGE");
+  await expect(page.locator("#lk-color")).toHaveAttribute("data-value", "yellow");
   await page.keyboard.press("Escape");
   await expect(dialog()).toHaveCount(0);
   await command(page, "ctx");
@@ -2721,10 +2744,11 @@ users:
     // RBAC YAML for a shared-identity cluster: warning banner + long comments wrap without overflow.
     await row(page, id).click();
     await page.keyboard.press("y");
-    await expect(dialog()).toContainText(`RBAC YAML for ${id}`);
+    await expect(dialog()).toContainText(`Edit cluster ${id}`);
+    await expect(dialog().getByRole("tab", { name: /RBAC YAML/ })).toHaveAttribute("aria-selected", "true");
     await expect(dialog().locator(".rbac-yaml")).toContainText("SHARED-IDENTITY", { timeout: 10_000 });
     await page.setViewportSize({ width: 1280, height: 720 });
-    await checkRbacDialog(dialog(), { shared: true });
+    await checkRbacDialog(dialog(), { shared: true, tabbed: true });
     await page.setViewportSize({ width: 1400, height: 820 });
     await page.keyboard.press("Escape");
     await expect(dialog()).toHaveCount(0);

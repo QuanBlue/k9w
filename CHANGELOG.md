@@ -9,6 +9,57 @@ change flags, chart values or the API.
 
 ### Changed
 
+- **Admin > Clusters unified Edit modal**: folded Access, Label & colour, Metrics source,
+  Right-sizing, and RBAC YAML into one tabbed `Edit cluster <id>` modal opened by `e`, `Edit` in
+  the row menu, or each row's `edit` button (with an extensible tab registry ready for per-cluster
+  Alerts). Tabs switch with `1`–`n`, `[`/`]`, arrow keys on the tab bar, or mouse clicks; dirty
+  tabs show `*`, and a single pinned footer (`<s> Save`, `<d> Discard`, plus `Esc` with discard
+  confirmation) validates and persists every changed tab in a safe order with per-tab error and
+  partial-save reporting. Right-sizing is clearly labelled as a global switch (applies to every
+  cluster, every replica, super-admin only); Test connection stays in the row menu and also appears
+  on the General tab; RBAC YAML reuses the highlighted, wrapping, no-scrollbar manifest viewer as a
+  read-only tab. The row action menu is shortened to `Open`, `Add`, `Edit`, `Test connection`, and
+  `Delete`, while `x`, `m`, `p`, `Shift-r`, and `y` remain keyboard shortcuts (in `?` help) that
+  open the modal directly on their tab.
+- **Web UI consistency pass (Admin > Backup and across views)**:
+  - Rebuilt **Admin > Backup** on the `SettingsView` layout (matching Admin > Security): uppercase
+    orange section headings (`BACKUP`, `RESTORE`, `SCHEDULED BACKUPS`, `BUCKET BACKUPS`,
+    `OBJECT STORAGE`), inline object-storage setting rows (with write-only secret row, `c` jump,
+    `t` / `✓` test row, and read-only `Helm values` row), small row-level action icons (`↓`, `↑`,
+    `▶`, `↻`, `✓`, `⧉`), unified `j`/`k` cursor, and a single `SaveBar` footer (`<s> Save` and
+    `<d> Discard` only). Removed the separate storage settings sub-page, ad-hoc top button bars,
+    and long inline key-hint strings.
+  - Extended `SettingsView` generically (`beforeSections`, `afterSections`, `settingsAfterRows`,
+    row action icons, `SettingsViewApi`), fixed `.set-list` scroll containment (`position: relative`),
+    moved **Admin > Security**'s `OBJECT CHANGE HISTORY` row into `#settings-list` under the same
+    `j`/`k` cursor, and added `Esc`, backdrop click, arrow navigation, and footer hints to
+    dismissible `RestartOverlay`.
+  - Removed the redundant `? keys` hint (`.set-keyhint`) from every admin section (the bottom bar
+    already has `? Help`) and applied the no-duplicate-key-hints rule app-wide: **Admin > Statistics**
+    now shows keys directly on its buttons (`24h (d)`, `7d (w)`, `30d (m)`, `refresh (r)`) with a
+    short `times are UTC` note and uppercase orange headings (dropping the repeated `d 24h · …`
+    hint string); **Overview** drops footer key hints that repeated header hints; **Assistant**
+    full-screen welcome omits `<ctrl-o>`/`<ctrl-e>` already in the header.
+  - Unified boolean checkboxes across the app onto one shared `Check` component (`[x]` / `[ ]`
+    k9s style in `--on` / `--off` theme colours, backed by a native `<input type="checkbox">` with
+    Space/Enter toggling) in **SettingsView** (Security, Server, Backup), **Admin > Security**
+    (Record Secret history), **Admin > AI** (provider flags, group allowlist, Prometheus metrics
+    flags), **Backup** (export conversations option), **Auth** (recovery codes), **Account/Group**
+    dialogs, and **Drain** dialog — plus a global `input[type="checkbox"]` fallback in `styles.css`
+    and matching `[x]`/`[ ]` colours in `MultiSelect` so every checkbox across the app (including
+    Alerts, Clusters dialogs, and Markdown task lists) draws consistently.
+  - Standardized **Admin > AI** (`STATUS` heading, uppercase table headers, theme-aware dropdown
+    shadow, unified `.btn` / `.btn-danger` `<...>` action buttons for `<Reset to file>`, `<Set>` /
+    `<Replace>`, `<Delete key>`, `<Delete secret>`, `<Load models>`, `<Add all>`, `<Check & add>`,
+    `<Add provider>`, `<Add group limit>`, `<Add user limit>`, `<Test connection>`, `<Reload>`,
+    and `SettingsView`-style `.tool.set-ico` / `.set-ico-danger` row action icons `✓` / `×` on
+    provider, model, limit, and stored-conversation rows; `<Delete>` danger style in `:aikeys`),
+    `<key>` hint formatting in **Admin > Audit**, **Admin sidebar**, **Port forwards**, and
+    **Assistant**, dialog buttons (`<...>` brackets on `ScaleDialog`, `ConflictDialog`,
+    `OptionsDialog`, `ProjectionPage`, `About`, and busy auth/form buttons), `StepUpDialog` `Esc`
+    and `←/→` backdrop handling, `:rightsizing` Projection inputs and `.pf-bar` styling, `:pulses`
+    namespace chip hover/focus contrast, and theme variables replacing undefined CSS variables
+    (`--ok`, `--err`, `--warn`) and dark-only shadows.
 - **XRay (`:xray`, `shift-x`)**: enriched the tree and fixed row colours. Rooted at a pod, the
   controller owner chain (`Deployment ← ReplicaSet ← Pod`, `StatefulSet`, `DaemonSet`,
   `CronJob ← Job ← Pod`) now sits above it with the cursor focused on the pod. Every pod line now

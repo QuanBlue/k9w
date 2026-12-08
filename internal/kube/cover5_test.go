@@ -22,7 +22,10 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/portforward"
 	"k8s.io/client-go/tools/remotecommand"
 	"k8s.io/client-go/transport/spdy"
 	"k8s.io/streaming/pkg/httpstream"
@@ -700,7 +703,9 @@ func TestExecTransportFailures(t *testing.T) {
 		t.Fatalf("SPDY transport: %v", err)
 	}
 	spdyRoundTripperFor = origRT
-	newSPDYExecutor = func(http.RoundTripper, spdy.Upgrader, string, *url.URL) (remotecommand.Executor, error) { return nil, errSPDY }
+	newSPDYExecutor = func(http.RoundTripper, spdy.Upgrader, string, *url.URL) (remotecommand.Executor, error) {
+		return nil, errSPDY
+	}
 	if _, err := bad.Exec(context.Background(), "default", "p", opts); !errors.Is(err, errSPDY) {
 		t.Fatalf("SPDY executor: %v", err)
 	}
@@ -1087,8 +1092,11 @@ func TestLoadRevWrongFieldType(t *testing.T) {
 }
 
 func TestTruncatedItemsArraysAndYAMLDecodeError(t *testing.T) {
-	// decodeItems: EOF right after '[' makes dec.More() false and closing Token fail.
-	err := decodeItems(json.NewDecoder(strings.NewReader(`{"items":[`)), func(*json.Decoder) error { return nil })
+	// decodeItems: EOF right after '[' fails decoding the item.
+	err := decodeItems(json.NewDecoder(strings.NewReader(`{"items":[`)), func(dec *json.Decoder) error {
+		var v any
+		return dec.Decode(&v)
+	})
 	if err == nil {
 		t.Fatal("decodeItems accepted truncated items array")
 	}
@@ -1183,6 +1191,9 @@ func spdyPFServer(t *testing.T, handler httpstream.NewStreamHandler, beforeUpgra
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
+		if w.Header().Get(httpstream.HeaderProtocolVersion) == "" {
+			w.Header().Set(httpstream.HeaderProtocolVersion, portforward.PortForwardProtocolV1Name)
+		}
 		conn := up.UpgradeResponse(w, r, handler)
 		if conn != nil {
 			mu.Lock()
@@ -1268,16 +1279,6 @@ func TestDialPodAndStreams(t *testing.T) {
 		buf := make([]byte, 16)
 		_, rerr := conn.Read(buf)
 		if !errors.Is(rerr, ErrPodPort) {
-			// Wait briefly for the error-stream goroutine to mark failed and close.
-			for range 50 {
-				if errors.Is(rerr, ErrPodPort) {
-					break
-				}
-				time.Sleep(5 * time.Millisecond)
-				_, rerr = conn.Read(buf)
-			}
-		}
-		if !errors.Is(rerr, ErrPodPort) {
 			t.Fatalf("read err = %v, want ErrPodPort", rerr)
 		}
 	})
@@ -1313,9 +1314,9 @@ func TestDialPodAndStreams(t *testing.T) {
 
 	t.Run("unexpected protocol version", func(t *testing.T) {
 		srv := spdyPFServer(t, func(httpstream.Stream, <-chan struct{}) error { return nil },
-			func(_ http.ResponseWriter, r *http.Request) bool {
+			func(w http.ResponseWriter, r *http.Request) bool {
 				if r.Method == http.MethodPost {
-					r.Header.Set(httpstream.HeaderProtocolVersion, "wrong.protocol.v9")
+					w.Header().Set(httpstream.HeaderProtocolVersion, "wrong.protocol.v9")
 				}
 				return false
 			})
@@ -1360,6 +1361,22 @@ func TestDialPodAndStreams(t *testing.T) {
 		}
 		if _, err := c.DialPod(ctx, "default", "web-0", 8080); !isStatus(err, 403) {
 			t.Fatalf("got %v, want 403 StatusError", err)
+		}
+
+		// Direct APIStatus from transport (no UpgradeFailureError wrapper) hits apiStatus(err).
+		cAPI, err := newClient(&rest.Config{
+			Host: srv.URL,
+			WrapTransport: func(http.RoundTripper) http.RoundTripper {
+				return rtFunc(func(*http.Request) (*http.Response, error) {
+					return nil, apierrors.NewForbidden(schema.GroupResource{Resource: "pods"}, "web-0", errors.New("denied"))
+				})
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := cAPI.DialPod(ctx, "default", "web-0", 8080); !isStatus(err, 403) {
+			t.Fatalf("got %v, want 403 StatusError from apiStatus", err)
 		}
 
 		// Connection closed immediately -> non-status error.

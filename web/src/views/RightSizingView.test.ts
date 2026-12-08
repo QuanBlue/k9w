@@ -5,7 +5,7 @@ import { bindingFor, bindingsFor, type Binding } from "../keys";
 import { hintsFrom } from "../components/Header";
 import { Registry } from "../resources";
 import { applyBody, applyRightSize, changesOf, flaggedOf, nextPeriod, periodText, SIZING_COLS, sizingRows, statusText, totalSaving, type SizingRow } from "../rightsizing";
-import { createComponent, createNode, render, textOf } from "../test/renderer";
+import { createComponent, createNode, findAll, render, textOf } from "../test/renderer";
 import { rowState, stateCols } from "../table/status";
 import { sortValue } from "../table/sort";
 import { EnvCtx, type Env, type ViewHandle } from "./env";
@@ -60,7 +60,8 @@ vi.mock("../components/Picker", () => ({
   },
 }));
 
-vi.mock("./SizingParts", () => ({
+vi.mock("./SizingParts", async (orig) => ({
+  ...(await orig<typeof import("./SizingParts")>()),
   OptionsDialog: (props: any) => {
     h.optionsProps = props;
     return createNode("options");
@@ -238,6 +239,15 @@ function reportFor(path: string) {
 }
 
 const colNames = () => h.model.cols().map((c: { name: string }) => c.name);
+function renderBar() {
+  const box = createNode("bar");
+  const dispose = render(() => h.frameProps.bar, box);
+  const metaEl = findAll(box, "div").find((n) => n.props.class === "rs-meta");
+  const descEl = findAll(box, "p").find((n) => n.props.class === "rs-desc");
+  const out = { all: textOf(box), meta: metaEl ? textOf(metaEl) : "", desc: descEl ? textOf(descEl) : "" };
+  dispose();
+  return out;
+}
 
 describe("RightSizingView", () => {
   beforeEach(() => {
@@ -256,7 +266,8 @@ describe("RightSizingView", () => {
     const t = setup();
     await vi.advanceTimersByTimeAsync(10);
     expect(h.request.mock.calls[0]![0]).toBe("/api/rightsizing/report?namespace=shop&period=7d&sections=workloads");
-    expect(h.frameProps.extra).toBe("7d · headroom 20% · saving 1155m CPU, 1158Mi · from prometheus");
+    expect(h.frameProps.extra).toBeUndefined();
+    expect(renderBar().meta).toBe("period 7d · headroom 20% · source prometheus · saving 1155m CPU, 1158Mi");
     expect(h.frameProps.error).toBeNull();
     expect(t.view().ctxs).toContain("rightsizing");
     expect(h.model.total()).toBe(3);
@@ -306,7 +317,8 @@ describe("RightSizingView", () => {
     expect(h.request).toHaveBeenLastCalledWith("/api/rightsizing/report?namespace=shop&period=7d&sections=pvcs", { background: false });
     expect(colNames()).toEqual(["NAME", "STORAGECLASS", "PHASE", "SIZE", "USED", "P95", "MAX", "GROWTH/D", "AFTER", "DIFF", "VERDICT"]);
     expect(h.model.keys()).toHaveLength(1);
-    expect(h.frameProps.extra).toBe("7d · headroom 20% · horizon 90d · from prometheus");
+    expect(h.frameProps.extra).toBeUndefined();
+    expect(renderBar().meta).toBe("period 7d · headroom 20% · horizon 90d · source prometheus");
     expect(h.frameProps.foot).toBeTruthy();
     // The verdict and the figures of the owner's sheet, in GiB with one decimal.
     const row = h.model.selectedRow?.();
@@ -316,9 +328,11 @@ describe("RightSizingView", () => {
 
     t.act("rsGroup");
     expect(colNames()).toEqual(["NAME", "COUNT", "NODATA", "SIZE", "USED", "AFTER", "DIFF"]);
+    expect(renderBar().meta).toBe("period 7d · headroom 20% · group by namespace · horizon 90d · source prometheus");
     expect(t.flash).toHaveBeenLastCalledWith("grouped by namespace");
     t.act("rsGroup");
     expect(h.model.keys()).toEqual(["fast"]);
+    expect(renderBar().meta).toBe("period 7d · headroom 20% · group by StorageClass · horizon 90d · source prometheus");
     expect(t.flash).toHaveBeenLastCalledWith("grouped by StorageClass");
     t.act("rsGroup");
     expect(colNames()[1]).toBe("STORAGECLASS");
@@ -448,8 +462,9 @@ describe("RightSizingView", () => {
     h.request.mockImplementation((path: string) => Promise.resolve({ ...reportFor(path), source: "metrics-server", periods: ["1d", "7d", "30d"], workloads: { ...workloads, coveredHours: 72 } }));
     t.act("rsRefresh");
     await vi.advanceTimersByTimeAsync(10);
-    expect(h.frameProps.extra).toContain("3d of 30d");
-    expect(h.frameProps.extra).toContain("from metrics-server");
+    expect(h.frameProps.extra).toBeUndefined();
+    expect(renderBar().meta).toContain("period 3d of 30d");
+    expect(renderBar().meta).toContain("source metrics-server");
     t.act("rsPeriod");
     expect(t.flash).toHaveBeenLastCalledWith("90d and 180d need a Prometheus", "info");
     expect(h.request).toHaveBeenLastCalledWith("/api/rightsizing/report?namespace=shop&period=1d&sections=workloads", { background: false });
@@ -504,7 +519,8 @@ describe("RightSizingView", () => {
     await vi.advanceTimersByTimeAsync(10);
     expect(t.view().hidden).toEqual(["rightsize"]);
     expect(h.frameProps.error).toBe("needs Prometheus: right-sizing for this cluster");
-    expect(h.frameProps.extra).toBe("7d · headroom 20%");
+    expect(h.frameProps.extra).toBeUndefined();
+    expect(renderBar().meta).toBe("period 7d · headroom 20%");
     t.dispose();
   });
 });
@@ -530,9 +546,9 @@ describe("RightSizingView: the rest", () => {
     await vi.advanceTimersByTimeAsync(10);
     expect(h.frameProps.scope).toBe("shop");
     expect(h.frameProps.notice).toBe("metrics of shop/web: timeout; the list is cut short: choose a namespace to see all of it");
-    const bar = createNode("bar");
-    render(() => h.frameProps.bar, bar);
-    expect(textOf(bar)).toContain("p95 and peak of use against requests and limits");
+    const bar = renderBar();
+    expect(bar.desc).toContain("p95 and peak of use against requests and limits");
+    expect(bar.meta).toBe("period 7d · headroom 20% · source prometheus · saving 1155m CPU, 1158Mi");
     h.frameProps.onActivate();
     expect(h.confirmProps).not.toBeNull(); // Enter reviews the selected workload
     expect(t.view().selection!()).toEqual({ ns: "shop", name: "web" });
@@ -541,11 +557,12 @@ describe("RightSizingView: the rest", () => {
     t.dispose();
   });
 
-  it("no saving and no source: no extra; no notice without errors; no message: a default", async () => {
+  it("no saving and no source: only period and headroom in meta; no notice without errors; no message: a default", async () => {
     h.request.mockResolvedValue(report({ source: "none" }, { rows: [young], byNamespace: [], coveredHours: 5 }));
     const t = setup();
     await vi.advanceTimersByTimeAsync(10);
-    expect(h.frameProps.extra).toBe("5h of 7d \u00b7 headroom 20%");
+    expect(h.frameProps.extra).toBeUndefined();
+    expect(renderBar().meta).toBe("period 5h of 7d \u00b7 headroom 20%");
     expect(h.frameProps.notice).toBeNull();
     t.dispose();
     h.request.mockResolvedValue(report({}, { available: false, rows: [] }));
@@ -610,7 +627,7 @@ describe("RightSizingView: the rest", () => {
     first(report({ source: "stale" }));
     fail(new Error("late"));
     await vi.advanceTimersByTimeAsync(10);
-    expect(h.frameProps.extra).toContain("from metrics-server");
+    expect(renderBar().meta).toContain("source metrics-server");
     expect(h.frameProps.error).toBeNull();
     // Closed while reading: the answer is dropped and no timer is left.
     let last!: (r: unknown) => void;
@@ -619,7 +636,7 @@ describe("RightSizingView: the rest", () => {
     t.dispose();
     last(report({ source: "after" }));
     await vi.advanceTimersByTimeAsync(240_000);
-    expect(h.frameProps.extra).toContain("from metrics-server");
+    expect(renderBar().meta).toContain("source metrics-server");
   });
 });
 
@@ -682,7 +699,7 @@ describe("RightSizingView: tabs in detail", () => {
     expect(p.title).toBe("Right-sizing");
     expect(p.opts).toEqual({ headroom: "", horizon: "", vcpu: "", ramGiB: "", target: "" });
     expect(p.cluster).toEqual(expect.any(String));
-    expect(p.extra).toBe("7d");
+    expect(p.meta).toEqual([{ label: "period", value: "7d" }]);
     // the table of the frame has nothing to say here
     expect(h.frameProps.error).toBeNull();
     const edit = vi.fn();
@@ -773,7 +790,8 @@ describe("RightSizingView: tabs in detail", () => {
     h.request.mockRejectedValue(new Error("offline"));
     const t = setup();
     await vi.advanceTimersByTimeAsync(10);
-    expect(h.frameProps.extra).toBe("7d · headroom 30%");
+    expect(h.frameProps.extra).toBeUndefined();
+    expect(renderBar().meta).toBe("period 7d · headroom 30%");
     t.dispose();
   });
 

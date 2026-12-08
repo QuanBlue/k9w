@@ -7,7 +7,7 @@ import { createComponent, createNode, findAll, render, textOf } from "../test/re
 import { EnvCtx, type Env, type ViewHandle } from "./env";
 import { ChoiceField, DurationField, fitsFields, MultiSelect } from "./SettingFields";
 import { createSettingsStore, type SettingsApi } from "./settingsStore";
-import { PendingBanner, SettingsOverlays, SettingsSection } from "./SettingsView";
+import { PendingBanner, SettingsOverlays, SettingsSection, type SettingsViewApi } from "./SettingsView";
 
 const h = vi.hoisted(() => ({
   getSettings: vi.fn(),
@@ -1355,6 +1355,54 @@ describe("SettingsSection: the last rows", () => {
 
     d3();
     d2();
+    dispose();
+  });
+
+  it("focusFirstSetting waits for settings to load and stays pinned when beforeSections grow", async () => {
+    const { env } = makeEnv();
+    const s1 = setting({ key: "listen", group: "network", kind: "string", value: ":8080", default: ":8080" });
+    let resolveLoad!: (v: any) => void;
+    h.getSettings.mockImplementationOnce(() => new Promise((r) => (resolveLoad = r)));
+    const [before, setBefore] = createSignal<any[]>([]);
+    let api!: SettingsViewApi;
+    const root = createNode("root");
+    const dispose = render(
+      () =>
+        createComponent(EnvCtx.Provider as any, {
+          value: env,
+          get children() {
+            const store = createSettingsStore(env);
+            void store.reload();
+            return createComponent(SettingsSection as any, {
+              store,
+              section: "server",
+              get beforeSections() {
+                return before();
+              },
+              api: (a: SettingsViewApi) => (api = a),
+            });
+          },
+        }) as any,
+      root,
+    );
+
+    // Jump before settings finish loading: deferred until the first setting row arrives.
+    api.focusFirstSetting();
+    resolveLoad({ settings: [s1], restartedAt: "t1", file: "/data/s.json", pending: null });
+    await vi.advanceTimersByTimeAsync(20);
+    expect(findAll(root, "div").find((d) => d.props.id === "set-row-listen")!.props["aria-selected"]).toBe(true);
+
+    // Prepending rows above keeps selection pinned to the same setting id instead of index 0.
+    setBefore([{ id: "top", title: "Top", rows: [{ id: "top-1", name: "Top 1" }, { id: "top-2", name: "Top 2" }] }]);
+    expect(findAll(root, "div").find((d) => d.props.id === "set-row-listen")!.props["aria-selected"]).toBe(true);
+    expect(findAll(root, "div").find((d) => d.props.id === "set-row-top-1")!.props["aria-selected"]).toBeUndefined();
+
+    // Selecting a row that later disappears falls back gracefully to a clamped index.
+    api.focusRow("top-2");
+    expect(findAll(root, "div").find((d) => d.props.id === "set-row-top-2")!.props["aria-selected"]).toBe(true);
+    setBefore([]);
+    expect(findAll(root, "div").find((d) => d.props.id === "set-row-listen")!.props["aria-selected"]).toBe(true);
+
     dispose();
   });
 });

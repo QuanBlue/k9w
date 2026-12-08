@@ -139,6 +139,9 @@ current-context: x
 `), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// The kube client reads KUBECONFIG from the process: without this it used the
+	// developer's ~/.kube/config (a real cluster) and failed on CI, which has none.
+	t.Setenv("KUBECONFIG", kc)
 	devEnv := func(k string) string {
 		if k == "KUBECONFIG" {
 			return kc

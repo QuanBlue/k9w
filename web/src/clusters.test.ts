@@ -304,4 +304,10 @@ describe("the MARK column", () => {
     const { ceilingText } = await import("./clusters");
     expect(ceilingText({ known: true, listed: true, wide: "unknown" as any, namespaces: [{ name: "a", max: "viewer" }], hidden: 0 })).toBe("up to unknown on all namespaces, viewer in a");
   });
+
+  it("formats short last errors without ellipsis and error details without a timestamp", async () => {
+    const { errorDetail, errorText } = await import("./clusters");
+    expect(errorText({ ...prod, lastError: "dial tcp refused" })).toBe("dial tcp refused");
+    expect(errorDetail({ ...prod, lastError: "dial tcp refused", lastErrorAt: undefined })).toBe("prod: dial tcp refused");
+  });
 });

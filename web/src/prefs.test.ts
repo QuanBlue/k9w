@@ -393,4 +393,29 @@ describe("the browser's storage", () => {
     expect(collect(undefined)).toEqual({});
     expect(() => applyAll({ "k9w.theme": "x" }, undefined)).not.toThrow();
   });
+
+  it("skips flushing if sign-out happens while onPrefsApplied listeners run", async () => {
+    const { onPrefsApplied } = await import("./prefsBus");
+    const store = memStore({ "k9w.theme": "nord" });
+    const a = fakeServer({ "k9w.theme": "dracula" });
+    let off!: () => void;
+    off = onPrefsApplied(() => {
+      off();
+      stopPrefsSync();
+    });
+    // Server has dracula, local changes while GET is in flight so startPrefsSync wants to flush
+    let resolveGet!: () => void;
+    const t: PrefsTransport = {
+      get: async () => {
+        await new Promise<void>((r) => (resolveGet = r));
+        return { prefs: { "k9w.theme": "dracula" }, saved: true };
+      },
+      put: a.t.put,
+    };
+    const p = startPrefsSync({ transport: t, store });
+    store.setItem("k9w.theme", "solarized-light");
+    resolveGet();
+    await p;
+    expect(a.puts).toEqual([]);
+  });
 });

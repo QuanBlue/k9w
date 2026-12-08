@@ -431,4 +431,23 @@ describe("overview: a limited report without pod counts", () => {
     const rows = blocksOf(REPORT, NOW)[3]!.rows;
     expect(filterRows(rows, "")).toEqual(rows);
   });
+
+  it("orders slotChanged by descending count then alphabetically on ties", async () => {
+    const { slotChanged } = await import("./overview");
+    const r: OverviewReport = {
+      ...REPORT,
+      changes: [
+        { kind: "Deployment", namespace: "a", name: "zeta", at: at(2), what: "updated" },
+        { kind: "Deployment", namespace: "a", name: "alpha", at: at(2), what: "updated" },
+        { kind: "Deployment", namespace: "a", name: "beta", at: at(2), what: "updated" },
+        { kind: "Deployment", namespace: "a", name: "beta", at: at(2), what: "updated" },
+      ],
+    };
+    const slot = 11;
+    expect(slotChanged(r, slot)).toEqual([
+      { name: "Deployment/a/beta", count: 2 },
+      { name: "Deployment/a/alpha", count: 1 },
+      { name: "Deployment/a/zeta", count: 1 },
+    ]);
+  });
 });

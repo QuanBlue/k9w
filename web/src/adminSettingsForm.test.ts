@@ -308,6 +308,25 @@ describe("router leave guard", () => {
     expect(cidrProblem("::ffff:999.0.2.128")).toContain("not an IP");
     expect(cidrProblem("1:2:3:4:5:6:7:8")).toBe("");
     expect(cidrProblem("gggg::1")).toContain("not an IP");
+    expect(cidrProblem("12345::1")).toContain("not an IP");
+
+    const { sameValue, changes, showValue } = await import("./adminSettings");
+    expect(sameValue("duration", "bad", "30s")).toBe(false);
+    expect(
+      durationProblems(
+        [{ key: "session-idle-timeout", section: "sessions", label: "Idle", kind: "duration", value: "30m", default: "30m", source: "file", description: "", help: "", restart: false } as any],
+        { "session-idle-timeout": "not-a-dur" },
+      ),
+    ).toEqual({});
+    const secretSet = { key: "k1", section: "backup", label: "K1", kind: "secret", value: "", set: true, default: "", source: "web", confirm: false } as any;
+    const secretUnset = { key: "k2", section: "backup", label: "K2", kind: "secret", value: "", set: false, default: "", source: "default", confirm: false } as any;
+    expect(changes([secretSet, secretUnset], { k1: null, k2: "abc" })).toEqual([
+      { key: "k1", kind: "secret", from: "set", to: null, confirm: false },
+      { key: "k2", kind: "secret", from: "", to: "abc", confirm: false },
+    ]);
+    expect(showValue("secret", "")).toBe("(not set)");
+    expect(showValue("secret", "tok")).toBe("••••••••");
+    expect(showValue("bool", "false")).toBe("off");
   });
 });
 

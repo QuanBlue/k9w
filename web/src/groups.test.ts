@@ -106,5 +106,22 @@ describe("groups edge cases", () => {
       { username: "d", self: false, locked: false },
     ] as any[];
     expect(addableUsers(users, { members: ["a"] }).map((u) => u.username)).toEqual(["d"]);
+
+    const { chartGroups, CHART_ACCESS, lastMembers } = await import("./groups");
+    expect(groupAccess({ bindings: [], chart: true })).toBe(CHART_ACCESS);
+    expect(groupStatus({ bindings: [], chart: true })).toBe("Chart");
+    const cg = chartGroups(
+      [
+        { username: "ann", groups: ["ops"], self: false, totp: false, passkeys: 0, recoveryCodes: 0, locked: false, disabled: false },
+        { username: "bob", groups: ["dev"], self: false, totp: false, passkeys: 0, recoveryCodes: 0, locked: false, disabled: false },
+      ],
+      ["ops", "empty"],
+    );
+    expect(cg).toEqual([
+      { name: "ops", builtin: true, chart: true, bindings: [], members: ["ann"] },
+      { name: "empty", builtin: true, chart: true, bindings: [], members: [] },
+    ]);
+    const parents: Record<string, string | undefined> = { g1: undefined, u1: "g1", u2: "g1", g2: undefined, u3: "g2" };
+    expect([...lastMembers(["g1", "u1", "u2", "g2", "u3"], (k) => parents[k])]).toEqual(["u2", "u3"]);
   });
 });

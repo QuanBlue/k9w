@@ -306,6 +306,16 @@ describe("sign-in refusals and failures", () => {
     expect(api.isClusterAdmin({ ...baseMe, mode: "local", adminClusters: ["c1"] })).toBe(true);
     expect(api.isAdmin({ ...baseMe, mode: "local", adminClusters: ["c1"] })).toBe(true);
     expect(api.isAdmin({ ...baseMe, mode: "dev" })).toBe(false);
+    expect(api.adminDenied({ ...baseMe, mode: "local" })).toContain("k9w:super-admin");
+
+    // POST with form: true leaves Content-Type unset for FormData boundaries
+    let formHeaders: Record<string, string> | undefined;
+    vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) => {
+      formHeaders = init?.headers as Record<string, string>;
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    });
+    await api.request("/api/upload", { method: "POST", form: new FormData() });
+    expect(formHeaders?.["Content-Type"]).toBeUndefined();
 
     // 503 restore_in_progress + setRestoreRunningHandler
     const onRestore = vi.fn();

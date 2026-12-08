@@ -30,7 +30,6 @@ import (
 	"github.com/QuanBlue/k9w/internal/objbackup"
 	"github.com/QuanBlue/k9w/internal/objstore"
 	"github.com/QuanBlue/k9w/internal/store"
-	"k8s.io/client-go/rest"
 )
 
 // Bounds of the bucket API.
@@ -214,11 +213,11 @@ func objInstallationEnv(cfg *config.Config) (*backup.Env, error) {
 	case cfg.UsersFile != "":
 		env, err = backup.LocalEnv(cfg.UsersFile)
 	case cfg.Mode == config.ModeInCluster:
-		rc, rerr := rest.InClusterConfig()
+		rc, rerr := inClusterConfig()
 		if rerr != nil {
 			return nil, rerr
 		}
-		ns, nerr := store.InClusterNamespace()
+		ns, nerr := inClusterNamespace()
 		if nerr != nil {
 			return nil, nerr
 		}

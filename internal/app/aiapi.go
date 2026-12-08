@@ -561,7 +561,7 @@ func aiBackend(cfg *config.Config, d Deps) (store.Backend, string) {
 		}
 		return store.NewFileBackend(p), ""
 	case cfg.Mode == config.ModeInCluster:
-		b, err := store.InClusterAIBackend("")
+		b, err := inClusterAIBackend("")
 		if err != nil {
 			return nil, "the in-cluster store is not available: " + err.Error()
 		}
@@ -672,7 +672,7 @@ func conversationShards(cfg *config.Config, d Deps, central []store.Backend) ([]
 		}
 		return store.ConvFileBackends(dir)
 	case cfg.Mode == config.ModeInCluster:
-		return store.InClusterConvBackends("")
+		return inClusterConvBackends("")
 	}
 	return nil, nil
 }

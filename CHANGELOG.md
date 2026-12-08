@@ -37,13 +37,16 @@ change flags, chart values or the API.
 - Right-sizing (`:rightsizing`, `:rsz`): the CPU and memory requests and limits of Deployments,
   StatefulSets and DaemonSets against their real use, with suggested values, over/under flags
   (OOM and throttling risk) and the estimated saving. Usage comes from the connected Prometheus
-  (p95 over 7 days), else from metrics-server samples k9w keeps itself (Secret
-  `k9w-rightsizing`); a suggestion needs 24 hours of data. `u` shows the change and patches the
+  (p95 over the period you pick with `p`: 1d, 7d (default), 30d, and 90d or 180d with a Prometheus only),
+  else from metrics-server samples k9w keeps itself for 30 days (Secret `k9w-rightsizing`: hourly for
+  48 hours, then 6-hour buckets, so a long p95 is approximate); a suggestion needs 24 hours of data
+  and the title says `3d of 30d` while there is less. `u` shows the change and patches the
   workload through the usual write checks, with an audit line `set_resources`. The assistant has a
   read-only tool for the suggestions of one workload. Chart: `rightsizing.enabled` (on),
-  `rightsizing.sampleInterval`, `rightsizing.retentionDays`, and a ClusterRole that lets k9w list
+  `rightsizing.sampleInterval`, `rightsizing.retentionDays` (30), and a ClusterRole that lets k9w list
   pods and pod metrics.
-- Alerts in a Telegram group (`alerts.enabled`, off by default): crash loops, OOM kills, pods
+- Alerts in a Telegram group (`alerts.enabled` or `--alerts` is the default of the switch, off unless
+  set; a super-admin turns them on and off in Admin > Alerts, without a restart): crash loops, OOM kills, pods
   Failed, nodes not ready, volumes almost full, TLS certificates about to expire and suspected
   attacks. Grouped, repeated while open, and followed by a "resolved" message. Set up in the new
   Admin > Alerts section: link one group with a one-time code (`/link`), set the rules, send a
@@ -52,11 +55,18 @@ change flags, chart values or the API.
   alert). It reads as one role and namespace scope that the admin chooses (default `viewer`),
   never reads Secrets, cannot change or propose anything, is rate limited, and every question is
   audited without its text.
-- The bot token comes only from a Secret (`alerts.telegram.existingSecret`). The bot makes
-  outbound HTTPS requests only (long polling); with several replicas one of them does it.
+- The bot token is set in Admin > Alerts (write-only: stored sealed, never returned, a second factor
+  asked, every change audited without it) or comes from a Secret (`alerts.telegram.existingSecret`),
+  which wins over the console's and disables its field. The bot makes outbound HTTPS requests only
+  (long polling); with several replicas one of them does it, with the token and the switch read from
+  the shared state.
 - Chart: values `alerts.*`, `networkPolicy.telegram`, a read-only ClusterRole `<cluster>-alerts`
   when alerts are on (with `list` on Secrets only if `alerts.certificateExpiry`), and the new
   state Secret `k9w-alerts`.
+- Admin sections are in a logical order, and the number keys follow it: Users, Clusters, Security,
+  Server, AI, Alerts (`6`), Backup (`7`), Statistics (`8`), Audit log (`9`).
+- Fixed: the "Alerts are off" banner (and any info banner holding `<code>`) was laid out as a grid
+  with each `<code>` in its own column; it reads as one paragraph.
 
 ### Removed
 

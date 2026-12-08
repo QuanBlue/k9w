@@ -637,7 +637,7 @@ describe("commands and keys", () => {
   it(":aiadmin and :admin ai open the AI section", () => {
     expect(parseCommand("aiadmin", reg)).toEqual({ kind: "admin", section: "ai" });
     expect(parseCommand("admin ai", reg)).toEqual({ kind: "admin", section: "ai" });
-    expect(completions("admin a", reg, [])).toEqual(["admin ai", "admin audit", "admin alerts"]);
+    expect(completions("admin a", reg, [])).toEqual(["admin ai", "admin alerts", "admin audit"]);
   });
   it(":aikeys exists only when the assistant is on", () => {
     expect(parseCommand("aikeys", reg, { ai: true })).toEqual({ kind: "aikeys" });

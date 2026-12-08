@@ -224,7 +224,7 @@ func newEnv(t *testing.T, change func(*Options)) *env {
 		logs: &syncBuffer{},
 	}
 	o := Options{
-		Backend: store.NewMemoryBackend(), TokenFile: tokenFile(t), APIBase: e.tg.URL, PublicURL: "https://k9w.example.com/",
+		Backend: store.NewMemoryBackend(), Enabled: true, TokenFile: tokenFile(t), APIBase: e.tg.URL, PublicURL: "https://k9w.example.com/",
 		AI: e.ai, Audit: e.audit, Now: e.clock.now, Logger: slog.New(slog.NewTextHandler(e.logs, nil)),
 	}
 	if change != nil {

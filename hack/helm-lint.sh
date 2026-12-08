@@ -333,10 +333,14 @@ grep -q '^  name: k9w-prefs$' "$f" || { echo "FAIL  defaults: Secret k9w-prefs m
 grep -A1 -E 'resourceNames: \[.*k9w-prefs' "$f" | grep -q 'verbs: \[get, update\]$' || { echo "FAIL  defaults: no get, update on k9w-prefs"; fail=1; }
 [ "$(grep -cE 'resourceNames: \[.*k9w-prefs' "$f")" -ge 2 ] || { echo "FAIL  defaults: the state guard does not name k9w-prefs"; fail=1; }
 
-# Telegram alerts: off by default; on, the token is a mounted file of an existing Secret, the
+# Telegram alerts: off by default; on, the token is a mounted file of an existing Secret (or set in the console), the
 # rules have a read-only ClusterRole, and Secrets are listed only for the certificate rule.
 ! grep -qE 'K9W_ALERTS|resources: \[pods, nodes\]$' "$out/defaults.yaml" || { echo "FAIL  defaults: alerts are on"; fail=1; }
-bad alerts-no-secret 'alerts.telegram.existingSecret' "${url[@]}" --set alerts.enabled=true
+# Without a Secret the token is set in Admin > Alerts: no token file, no mount, the rest stays.
+good alerts-web "${url[@]}" --set alerts.enabled=true
+f="$out/alerts-web.yaml"
+grep -q 'name: K9W_ALERTS$' "$f" && grep -q 'resources: \[pods, nodes\]' "$f" || { echo "FAIL  alerts-web: alerts are not on"; fail=1; }
+! grep -qE 'K9W_ALERTS_TELEGRAM_TOKEN_FILE|name: alerts-token' "$f" || { echo "FAIL  alerts-web: a token file is mounted without a Secret"; fail=1; }
 bad alerts-token-value 'token' "${url[@]}" --set alerts.enabled=true --set alerts.telegram.token=123:abc
 good alerts "${url[@]}" --set alerts.enabled=true --set alerts.telegram.existingSecret=tg-bot --set alerts.publicURL=https://k9w.example.com
 f="$out/alerts.yaml"

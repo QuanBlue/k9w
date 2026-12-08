@@ -111,10 +111,10 @@ test("a: :stats opens the section with tiles and charts; the range switches by k
   await expect(title(page)).toContainText("Statistics(30d)");
   await page.keyboard.press("w");
   await expect(title(page)).toContainText("Statistics(7d)");
-  // Key 7 reaches the section from another one, Tab goes to the sidebar and back.
+  // Key 8 reaches the section from another one, Tab goes to the sidebar and back.
   await page.keyboard.press("3");
   await expect(page).toHaveURL(/\/admin\/security$/);
-  await page.keyboard.press("7");
+  await page.keyboard.press("8");
   await expect(page).toHaveURL(/\/admin\/stats$/);
   await expect(page.locator("#stats-root")).toBeFocused();
   await page.keyboard.press("Tab");

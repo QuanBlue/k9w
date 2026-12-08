@@ -115,7 +115,8 @@ func alertsBackend(cfg *config.Config, d Deps, central store.Backend) (store.Bac
 	return nil, errors.New("no store for the alerts")
 }
 
-// newAlerts builds and starts the Telegram alerts of --alerts.
+// newAlerts builds and starts the Telegram alerts. They run while the switch is
+// on: --alerts is its default, Admin > Alerts changes it.
 func (a *App) newAlerts(cfg *config.Config, d Deps, central store.Backend, reg *clusters.Registry, vs ws.VolumeStats, al audit.Auditor, log *slog.Logger, now func() time.Time) (*alerts.Service, error) {
 	b, err := alertsBackend(cfg, d, central)
 	if err != nil {
@@ -126,7 +127,7 @@ func (a *App) newAlerts(cfg *config.Config, d Deps, central store.Backend, reg *
 		public = cfg.AppURL()
 	}
 	o := alerts.Options{
-		Backend: d.guard.wrap(b), TokenFile: cfg.Alerts.TokenFile,
+		Backend: d.guard.wrap(b), Enabled: cfg.Alerts.Enabled, TokenFile: cfg.Alerts.TokenFile, TokenKey: a.keys.AI,
 		APIBase: d.TelegramAPI, Tick: d.AlertsTick, PollTimeout: cfg.Alerts.PollTimeout, PublicURL: public,
 		QuestionsPerHour: cfg.Alerts.QuestionsPerHour, QuestionsPerMinute: cfg.Alerts.QuestionsPerUserMinute,
 		Cluster: func() (kubernetes.Interface, error) { return reg.Primary().OwnClientset() },
@@ -144,14 +145,13 @@ func (a *App) newAlerts(cfg *config.Config, d Deps, central store.Backend, reg *
 		return nil, err
 	}
 	svc.Start()
-	log.Info("alerts enabled: cluster incidents, and the answers of the assistant, go to the linked Telegram group")
 	return svc, nil
 }
 
-// alertsAPI serves /api/admin/alerts. The bot token has no route: it comes
-// from a file, and no answer carries it.
+// alertsAPI serves /api/admin/alerts. The bot token has routes to set and
+// clear it and none to read it: no answer carries it, and no audit or log line.
 type alertsAPI struct {
-	// alerts is nil when --alerts is off.
+	// alerts is nil without accounts (dev mode).
 	alerts *alerts.Service
 	svc    *auth.Service
 	audit  audit.Auditor
@@ -169,9 +169,28 @@ func (s *alertsAPI) mount(adm *http.ServeMux) {
 	adm.Handle("POST /api/admin/alerts/link-code", s.svc.AdminOnly(true, s.linkCode))
 	adm.Handle("DELETE /api/admin/alerts/link", s.svc.AdminOnly(true, s.unlink))
 	adm.Handle("POST /api/admin/alerts/test", s.svc.AdminAction(s.test))
+	adm.Handle("PUT /api/admin/alerts/enabled", s.svc.AdminOnly(true, s.putEnabled))
+	adm.Handle("PUT /api/admin/alerts/token", s.svc.AdminOnly(true, s.putToken))
+	adm.Handle("DELETE /api/admin/alerts/token", s.svc.AdminOnly(true, s.deleteToken))
 }
 
-var errAlertsOff = settingsErr(http.StatusConflict, "alerts_disabled", "alerts are off: set alerts.enabled in the chart values, or --alerts")
+var errAlertsOff = settingsErr(http.StatusConflict, "alerts_disabled", "alerts are off: turn them on in Admin > Alerts")
+
+// off reports the error to answer when the alerts are not running: the
+// settings, the link and the test need them on.
+func (s *alertsAPI) off(r *http.Request) error {
+	if s.alerts == nil {
+		return errAlertsOff
+	}
+	on, err := s.alerts.Enabled(r.Context())
+	switch {
+	case err != nil:
+		return s.failed(err)
+	case !on:
+		return errAlertsOff
+	}
+	return nil
+}
 
 func (s *alertsAPI) failed(err error) *auth.Error {
 	s.log.Error("alerts store", "err", err)
@@ -194,16 +213,83 @@ func (s *alertsAPI) get(w http.ResponseWriter, r *http.Request, _ auth.Session) 
 	if err != nil {
 		return s.failed(err)
 	}
-	writeSettingsJSON(w, http.StatusOK, struct {
-		Enabled bool `json:"enabled"`
-		alerts.View
-	}{true, v})
+	writeSettingsJSON(w, http.StatusOK, v)
 	return nil
 }
 
-func (s *alertsAPI) put(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
+// decodeAlertBody reads a small JSON object; its errors never quote the body (it
+// may hold the token).
+func decodeAlertBody(r *http.Request, to any) bool {
+	dec := json.NewDecoder(io.LimitReader(r.Body, 4<<10))
+	dec.DisallowUnknownFields()
+	return dec.Decode(to) == nil && !dec.More()
+}
+
+func (s *alertsAPI) putEnabled(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
 	if s.alerts == nil {
 		return errAlertsOff
+	}
+	var in struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if !decodeAlertBody(r, &in) || in.Enabled == nil {
+		return settingsErr(http.StatusBadRequest, "invalid_settings", `the request must be {"enabled": true or false}`)
+	}
+	if err := s.alerts.SetEnabled(r.Context(), *in.Enabled, sess.Username); err != nil {
+		return s.failed(err)
+	}
+	state := "off"
+	if *in.Enabled {
+		state = "on"
+	}
+	s.record(r, sess, audit.AlertSwitch, "enabled="+state)
+	return s.get(w, r, sess)
+}
+
+// tokenError maps the errors of the token routes; none carries the token.
+func (s *alertsAPI) tokenError(err error) error {
+	switch {
+	case errors.Is(err, alerts.ErrInvalid):
+		return settingsErr(http.StatusBadRequest, "invalid_token", strings.TrimPrefix(err.Error(), alerts.ErrInvalid.Error()+": "))
+	case errors.Is(err, alerts.ErrTokenFromFile):
+		return settingsErr(http.StatusConflict, "token_from_file", "the bot token comes from a Secret of the deployment (alerts.telegram.existingSecret); change it there")
+	case errors.Is(err, alerts.ErrNoTokenKey):
+		return settingsErr(http.StatusNotImplemented, "token_unavailable", "this installation has no key to store a bot token with")
+	}
+	return s.failed(err)
+}
+
+func (s *alertsAPI) putToken(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
+	if s.alerts == nil {
+		return errAlertsOff
+	}
+	var in struct {
+		Token string `json:"token"`
+	}
+	if !decodeAlertBody(r, &in) {
+		return settingsErr(http.StatusBadRequest, "invalid_token", `the request must be {"token": "..."}`)
+	}
+	if err := s.alerts.SetToken(r.Context(), in.Token, sess.Username); err != nil {
+		return s.tokenError(err)
+	}
+	s.record(r, sess, audit.AlertToken, "set")
+	return s.get(w, r, sess)
+}
+
+func (s *alertsAPI) deleteToken(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
+	if s.alerts == nil {
+		return errAlertsOff
+	}
+	if err := s.alerts.ClearToken(r.Context()); err != nil {
+		return s.tokenError(err)
+	}
+	s.record(r, sess, audit.AlertToken, "cleared")
+	return s.get(w, r, sess)
+}
+
+func (s *alertsAPI) put(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
+	if err := s.off(r); err != nil {
+		return err
 	}
 	var in alerts.Settings
 	dec := json.NewDecoder(io.LimitReader(r.Body, 64<<10))
@@ -240,8 +326,8 @@ func alertSummary(s alerts.Settings) string {
 }
 
 func (s *alertsAPI) linkCode(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
-	if s.alerts == nil {
-		return errAlertsOff
+	if err := s.off(r); err != nil {
+		return err
 	}
 	code, expires, err := s.alerts.LinkCode(r.Context())
 	if err != nil {
@@ -253,8 +339,8 @@ func (s *alertsAPI) linkCode(w http.ResponseWriter, r *http.Request, sess auth.S
 }
 
 func (s *alertsAPI) unlink(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
-	if s.alerts == nil {
-		return errAlertsOff
+	if err := s.off(r); err != nil {
+		return err
 	}
 	if err := s.alerts.Unlink(r.Context()); err != nil {
 		return s.failed(err)
@@ -265,8 +351,8 @@ func (s *alertsAPI) unlink(w http.ResponseWriter, r *http.Request, sess auth.Ses
 }
 
 func (s *alertsAPI) test(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
-	if s.alerts == nil {
-		return errAlertsOff
+	if err := s.off(r); err != nil {
+		return err
 	}
 	if _, ok := s.limit.allow(sess.Username, s.now()); !ok {
 		return settingsErr(http.StatusTooManyRequests, "rate_limited", "too many test messages; wait a minute")

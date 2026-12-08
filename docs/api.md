@@ -2403,15 +2403,18 @@ history is off; `503 unavailable` when its store cannot be written.
 
 Both endpoints answer `403 feature_disabled` with `--rightsizing=false` (`features.rightsizing` in `/api/me`).
 
-### N.1 `GET /api/rightsizing?namespace=<ns>`
+### N.1 `GET /api/rightsizing?namespace=<ns>&period=<p>`
 
-An empty `namespace` means all the caller may read. The workloads are listed with the caller's identity; protected namespaces and k9w's own objects are left out (a protected namespace named outright is `403 namespace_protected`).
+An empty `namespace` means all the caller may read. `period` is `1d`, `7d` (default), `30d`, `90d` or `180d`; anything else is `400 bad_request`, and so are `90d` and `180d` when the source is not a Prometheus. The workloads are listed with the caller's identity; protected namespaces and k9w's own objects are left out (a protected namespace named outright is `403 namespace_protected`).
 
 ```jsonc
 {
   "supported": true,              // false, with "message", for a cluster other than the one k9w runs in
   "source": "metrics-server",     // or "prometheus"
   "minHours": 24,
+  "period": "7d",                 // what the numbers cover
+  "periods": ["1d","7d","30d"],   // the periods this source can answer (all five with a Prometheus)
+  "coveredHours": 168,            // the most data any container has within the period
   "errors": ["..."],              // kinds or namespaces that could not be listed, if any
   "truncated": false,             // true when the list was cut short
   "rows": [{
@@ -2442,22 +2445,25 @@ Only `cpu` and `memory` are accepted; what is not named stays as it is. A contai
 
 ## Appendix O. Alerts
 
-`k9w:super-admin` only; absent in dev mode. The bot token has no route.
+`k9w:super-admin` only; absent in dev mode. The bot token can be set and cleared, never read.
 
 | Route | Needs | Answer |
 |---|---|---|
-| `GET /api/admin/alerts` | admin | `{"enabled":false}` when alerts are off, else the view below |
+| `GET /api/admin/alerts` | admin | the view below, with `enabled` false while the alerts are off |
+| `PUT /api/admin/alerts/enabled` | CSRF, step-up | body `{"enabled":true\|false}`: the switch, for every replica, without a restart; the view |
+| `PUT /api/admin/alerts/token` | CSRF, step-up | body `{"token":"123456:ABC…"}`; the view. `400 invalid_token`, `409 token_from_file` (a file of the deployment wins), `501 token_unavailable` |
+| `DELETE /api/admin/alerts/token` | CSRF, step-up | clears the token set here; the view. `409 token_from_file` |
 | `PUT /api/admin/alerts/settings` | CSRF, step-up | the stored settings; `400 invalid_settings` |
 | `POST /api/admin/alerts/link-code` | CSRF, step-up | `{"code":"…","expires":"…"}`, shown once |
 | `DELETE /api/admin/alerts/link` | CSRF, step-up | `204` |
 | `POST /api/admin/alerts/test` | CSRF | `204`; `409 not_linked`, `502 telegram_failed`, `429 rate_limited` (6 a minute) |
 
-While alerts are off the writing routes answer `409 alerts_disabled`.
+While alerts are off the settings, link, unlink and test routes answer `409 alerts_disabled`; the switch and token routes work. `--alerts` / `alerts.enabled` is the default of the switch; once it is set here, the stored value wins. The token is stored sealed, is never in an answer, and the audit lines `alert_switch` (`enabled=on|off`) and `alert_token` (`set`, `cleared`) never carry it.
 
 View:
 
 ```json
-{"enabled":true,"tokenSet":true,"linked":true,"chatTitle":"Ops","linkedAt":"…","codeExpires":"…",
+{"enabled":true,"enabledSource":"deployment|web","deploymentEnabled":false,"tokenSet":true,"tokenSource":"file|web","tokenStorable":true,"linked":true,"chatTitle":"Ops","linkedAt":"…","codeExpires":"…",
  "status":{"replica":"…","botName":"…","lastPoll":"…","lastError":"…","lastErrorAt":"…",
            "ruleErrors":{"certexpiry":"…"}},
  "deliveries":[{"id":"…","at":"…","kind":"crashloop","state":"firing","count":2,

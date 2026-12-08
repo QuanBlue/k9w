@@ -452,7 +452,7 @@ Press `:`. `Enter` runs the command, `Esc` closes the bar. A grey suggestion app
 | `:aikeys` | "My API keys": your own key per provider (only when the assistant is on for your account) |
 | `:ai` `:assistant` | The assistant, full screen (only when the server has `--feature-ai` on for your account; otherwise it is an unknown command) |
 | `:pf` `:portforwards` `:portforward` | Your port forwards (only when the server has `--feature-port-forward`; otherwise it is an unknown command), see [Port forwarding](#port-forwarding) |
-| `:rightsizing [ns\|all]` `:rsz` | Requests and limits against real use: `u` or `Enter` shows and applies a suggestion, `d` describes the workload, `r` reads again (only when the server has right-sizing on) |
+| `:rightsizing [ns\|all]` `:rsz` | Requests and limits against real use: `u` or `Enter` shows and applies a suggestion, `d` describes the workload, `p` cycles the period, `r` reads again (only when the server has right-sizing on) |
 | `:q` `:quit` `:q!` `:exit` | Only show a message: close the browser tab to quit |
 
 In dev mode there is no login, so `:logout` only says there is nothing to sign out of. With login on, a `[logout]` link in the header does the same as `:logout`.

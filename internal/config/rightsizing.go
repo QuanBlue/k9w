@@ -14,7 +14,8 @@ type RightSizing struct {
 	// SampleInterval is how often metrics-server is read when no Prometheus
 	// is configured (--rightsizing-sample-interval).
 	SampleInterval time.Duration
-	// RetentionDays is how many days of usage are kept and read
+	// RetentionDays is how many days of usage are kept (30 is what the longest
+	// period of k9w's own samples needs)
 	// (--rightsizing-retention-days).
 	RetentionDays int
 }
@@ -22,7 +23,7 @@ type RightSizing struct {
 // Defaults and bounds of RightSizing.
 const (
 	DefaultRightSizingInterval  = time.Minute
-	DefaultRightSizingRetention = 7
+	DefaultRightSizingRetention = 30
 
 	minRightSizingInterval  = 30 * time.Second
 	maxRightSizingInterval  = 10 * time.Minute

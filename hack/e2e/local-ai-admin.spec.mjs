@@ -1001,7 +1001,7 @@ test("the sidebar keeps the keyboard when the AI section finishes loading: j and
   await page.waitForTimeout(800);
   expect(await adminFocus(page)).toBe("sidebar");
   await page.keyboard.press("j");
-  await expect(page.locator("#side-backup")).toHaveClass(/active/);
+  await expect(page.locator("#side-alerts")).toHaveClass(/active/);
   await page.keyboard.press("k");
   await page.keyboard.press("k");
   await expect(page.locator("#side-server")).toHaveClass(/active/);

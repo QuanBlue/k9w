@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { GUIDE, placeOf } from "./content";
 import { sectionFor } from "./from";
 import { find, fold, plain, ranges, units } from "./search";
+import { guideFor, readerOf, EVERYONE } from "./need";
+import type { Me } from "../api";
 
 describe("guide search", () => {
   it("ignores case and accents, one character for one", () => {
@@ -28,6 +30,24 @@ describe("guide search", () => {
     expect(plain(GUIDE, "see [[unknown]]")).toBe("see unknown");
     const keys = units(GUIDE).map((u) => u.key);
     expect(new Set(keys).size).toBe(keys.length);
+  });
+});
+
+describe("search over the shown guide", () => {
+  const viewer = { username: "v", groups: [], mode: "local", topRole: "viewer", features: { readOnly: true, exec: false, secretReveal: false, portForward: false, rightsizing: false } } as unknown as Me;
+  it("covers every section, not only the open one", () => {
+    const secs = guideFor(GUIDE, EVERYONE).secs;
+    const hits = find(units(secs), "drain");
+    expect(new Set(hits.map((h) => h.sec)).size).toBeGreaterThan(0);
+    // A text that is only in a later section is found there.
+    const late = find(units(secs), "rightsizing").map((h) => h.sec);
+    expect(Math.max(...late)).toBeGreaterThan(0);
+  });
+  it("never finds what is hidden for the reader", () => {
+    const secs = guideFor(GUIDE, readerOf(viewer, { passkeys: false })).secs;
+    expect(find(units(secs), "rightsizing")).toEqual([]);
+    expect(find(units(secs), ":rsz")).toEqual([]);
+    expect(find(units(guideFor(GUIDE, EVERYONE).secs), ":rsz").length).toBeGreaterThan(0);
   });
 });
 

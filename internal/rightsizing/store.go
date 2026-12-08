@@ -36,10 +36,10 @@ const (
 var errNewer = errors.New("rightsizing: the stored data was written by a newer k9w")
 
 // document is what is stored: per container (Key.String) its hours, each
-// [hour, samples, cpu p95, cpu max, memory p95 KiB, memory max KiB].
+// [hour, samples, cpu p95, cpu max, memory p95 KiB, memory max KiB, span hours].
 type document struct {
 	Version int                   `json:"version"`
-	Series  map[string][][6]int64 `json:"series"`
+	Series  map[string][][7]int64 `json:"series"`
 }
 
 type data map[string][]Bucket
@@ -74,7 +74,11 @@ func decode(raw []byte) (data, error) {
 	for k, hours := range d.Series {
 		var list []Bucket
 		for _, h := range hours {
-			list = addBucket(list, Bucket{Hour: h[0], N: h[1], CPUP95: h[2], CPUMax: h[3], MemP95: h[4] << 10, MemMax: h[5] << 10})
+			b := Bucket{Hour: h[0], N: h[1], CPUP95: h[2], CPUMax: h[3], MemP95: h[4] << 10, MemMax: h[5] << 10}
+			if h[6] == coarseHours && b.Hour%coarseHours == 0 {
+				b.Span = coarseHours
+			}
+			list = addBucket(list, b)
 		}
 		out[k] = list
 	}
@@ -88,11 +92,11 @@ func kib(b int64) int64 { return (b + 1023) >> 10 }
 // oldest hours dropped first and, once only MinHours are left, containers.
 func encode(d data, limit int) ([]byte, error) {
 	for {
-		doc := document{Version: version, Series: make(map[string][][6]int64, len(d))}
+		doc := document{Version: version, Series: make(map[string][][7]int64, len(d))}
 		for k, list := range d {
-			hours := make([][6]int64, len(list))
+			hours := make([][7]int64, len(list))
 			for i, b := range list {
-				hours[i] = [6]int64{b.Hour, b.N, b.CPUP95, b.CPUMax, kib(b.MemP95), kib(b.MemMax)}
+				hours[i] = [7]int64{b.Hour, b.N, b.CPUP95, b.CPUMax, kib(b.MemP95), kib(b.MemMax), b.span()}
 			}
 			doc.Series[k] = hours
 		}
@@ -152,7 +156,7 @@ func dropSeries(d data, n int) {
 func prune(d data, from int64) {
 	for k, list := range d {
 		i := 0
-		for i < len(list) && list[i].Hour < from {
+		for i < len(list) && list[i].end() <= from {
 			i++
 		}
 		if i == len(list) {
@@ -171,8 +175,9 @@ func load(ctx context.Context, b store.Backend) (data, error) {
 	return decode(snap.Data[dataKey])
 }
 
-// save merges add into the stored document and drops what is older than from.
-func save(ctx context.Context, b store.Backend, add data, from int64, limit int) (data, error) {
+// save merges add into the stored document, folds the hours before hot into
+// coarse buckets and drops what is older than from.
+func save(ctx context.Context, b store.Backend, add data, from, hot int64, limit int) (data, error) {
 	for attempt := range store.CASAttempts {
 		if err := store.CASBackoff(ctx, attempt); err != nil {
 			return nil, err
@@ -192,6 +197,9 @@ func save(ctx context.Context, b store.Backend, add data, from int64, limit int)
 			for _, bk := range list {
 				d[k] = addBucket(d[k], bk)
 			}
+		}
+		for k, list := range d {
+			d[k] = compact(list, hot)
 		}
 		prune(d, from)
 		if len(d) > maxSeries {

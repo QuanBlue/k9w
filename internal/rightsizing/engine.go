@@ -65,10 +65,8 @@ type Engine struct {
 
 	flushMu sync.Mutex
 
-	promMu  sync.Mutex
-	prom    map[promKey]Usage
-	promAt  time.Time
-	promErr error
+	promMu sync.Mutex
+	prom   map[time.Duration]promAnswer
 
 	stop context.CancelFunc
 	done chan struct{}
@@ -83,7 +81,7 @@ func New(o Options) *Engine {
 		o.Interval = time.Minute
 	}
 	if o.Retention <= 0 {
-		o.Retention = 7 * 24 * time.Hour
+		o.Retention = MaxOwnDays * 24 * time.Hour
 	}
 	if o.Now == nil {
 		o.Now = time.Now
@@ -228,7 +226,7 @@ func (e *Engine) Flush(ctx context.Context) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
-	d, err := save(ctx, e.o.Backend, add, e.from(now), e.o.Limit)
+	d, err := save(ctx, e.o.Backend, add, e.from(now), hour-HotHours, e.o.Limit)
 	if err != nil {
 		return err
 	}
@@ -242,9 +240,26 @@ func (e *Engine) Flush(ctx context.Context) error {
 // from is the oldest hour of the window.
 func (e *Engine) from(now time.Time) int64 { return now.Add(-e.o.Retention).Unix() / 3600 }
 
-// Usages is the usage over the window, by container.
+// promAnswer is the answer of Prometheus for one window.
+type promAnswer struct {
+	usage map[promKey]Usage
+	at    time.Time
+	err   error
+}
+
+// Source is where usage comes from now: the Prometheus when there is one, else
+// k9w's own samples.
+func (e *Engine) Source() string {
+	if e.query() != nil {
+		return SourcePrometheus
+	}
+	return SourceSamples
+}
+
+// Usages is the usage over a period, by container.
 type Usages struct {
 	Source string
+	Period Period
 	get    func(Key) (Usage, bool)
 }
 
@@ -256,14 +271,18 @@ func (u Usages) Get(k Key) (Usage, bool) {
 	return u.get(k)
 }
 
-// Usage reads the window from the configured source.
-func (e *Engine) Usage(ctx context.Context) (Usages, error) {
+// Usage reads the period from the configured source. A period the source
+// cannot answer is an error (CheckPeriod).
+func (e *Engine) Usage(ctx context.Context, p Period) (Usages, error) {
+	if err := CheckPeriod(p, e.Source()); err != nil {
+		return Usages{Source: e.Source(), Period: p}, err
+	}
 	if q := e.query(); q != nil {
-		m, err := e.fromProm(ctx, q)
+		m, err := e.fromProm(ctx, q, p.Window())
 		if err != nil {
-			return Usages{Source: SourcePrometheus}, err
+			return Usages{Source: SourcePrometheus, Period: p}, err
 		}
-		return Usages{Source: SourcePrometheus, get: func(k Key) (Usage, bool) {
+		return Usages{Source: SourcePrometheus, Period: p, get: func(k Key) (Usage, bool) {
 			u, ok := m[promKey{k.Namespace, k.Name, k.Container}]
 			return u, ok
 		}}, nil
@@ -278,7 +297,7 @@ func (e *Engine) Usage(ctx context.Context) (Usages, error) {
 		d, err := load(lctx, e.o.Backend)
 		if err != nil {
 			e.o.Logger.Warn("rightsizing: cannot read the stored samples", "err", err)
-			return Usages{Source: SourceSamples}, errors.New("cannot read the stored samples")
+			return Usages{Source: SourceSamples, Period: p}, errors.New("cannot read the stored samples")
 		}
 		e.mu.Lock()
 		e.stored, e.storedAt = d, now
@@ -288,8 +307,8 @@ func (e *Engine) Usage(ctx context.Context) (Usages, error) {
 	// stored is replaced, never changed, so it can be read without the lock.
 	stored, open := e.stored, e.pending()
 	e.mu.Unlock()
-	from := e.from(now)
-	return Usages{Source: SourceSamples, get: func(k Key) (Usage, bool) {
+	from := now.Add(-p.Window()).Unix() / 3600
+	return Usages{Source: SourceSamples, Period: p, get: func(k Key) (Usage, bool) {
 		name := k.String()
 		list := append([]Bucket(nil), stored[name]...)
 		for _, b := range open[name] {
@@ -300,21 +319,26 @@ func (e *Engine) Usage(ctx context.Context) (Usages, error) {
 	}}, nil
 }
 
-func (e *Engine) fromProm(ctx context.Context, q Query) (map[promKey]Usage, error) {
+func (e *Engine) fromProm(ctx context.Context, q Query, window time.Duration) (map[promKey]Usage, error) {
 	e.promMu.Lock()
 	defer e.promMu.Unlock()
 	now := e.o.Now()
+	if e.prom == nil {
+		e.prom = map[time.Duration]promAnswer{}
+	}
+	a, ok := e.prom[window]
 	ttl := promFresh
-	if e.promErr != nil {
+	if a.err != nil {
 		ttl = promFailed
 	}
-	if !e.promAt.IsZero() && now.Sub(e.promAt) < ttl {
-		return e.prom, e.promErr
+	if ok && now.Sub(a.at) < ttl {
+		return a.usage, a.err
 	}
 	// One answer is shared: a caller that goes away must not fail the others.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), callTimeout)
 	defer cancel()
-	e.prom, e.promErr = promUsage(ctx, q, e.o.Retention)
-	e.promAt = now
-	return e.prom, e.promErr
+	a.usage, a.err = promUsage(ctx, q, window)
+	a.at = now
+	e.prom[window] = a
+	return a.usage, a.err
 }

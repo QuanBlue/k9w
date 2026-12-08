@@ -552,9 +552,14 @@ set as a plain environment variable never reaches the group. Choose the namespac
 tries; making it needs a step-up. `/link` works in a group only. Other chats are ignored but for
 "not linked", at most once a day each. Unlinking deletes the group's conversations.
 
-**The bot token** is read from a file (a mounted Secret); there is no flag, variable or web field
-that takes it. It is not stored, logged, put in an audit line, a backup or an API answer; the
-request URLs that contain it are removed from errors, and redirects are not followed. In
+**The bot token** comes from a file (a mounted Secret) or is set in Admin > Alerts; there is no
+flag or variable that takes it. A file wins over the console's token, which then cannot be
+changed. The console's token is write-only: sealed with AES-256-GCM under the key that seals the
+assistant's API keys, stored in `k9w-alerts` (or `alerts.json`), and never returned by an API
+answer or put in a log or audit line; setting or clearing it and the on/off switch need a
+super-admin with a second-factor step-up and are audited (`alert_token`, `alert_switch`). A
+token from a file is not copied anywhere. In a backup the console's token is only the sealed
+record. The request URLs that contain it are removed from errors, and redirects are not followed. In
 `objects` protection mode the Secret it comes from is hidden like k9w's own. Whoever holds the
 token can read the group's questions to the bot and write as the bot: revoke it with BotFather
 (`/revoke`) if in doubt.
@@ -563,7 +568,7 @@ token can read the group's questions to the bot and write as the bot: revoke it 
 `alerts.certificateExpiry` it may also list every Secret, which widens what a compromise of the
 k9w pod reads directly. Protected namespaces and k9w's own objects are left out of the alerts.
 
-**Audit.** `alert_settings`, `telegram_link_code`, `telegram_link`, `telegram_unlink`,
+**Audit.** `alert_settings`, `alert_switch`, `alert_token`, `telegram_link_code`, `telegram_link`, `telegram_unlink`,
 `alert_test`, and `telegram_question` (Telegram user id and display name, group id, length of
 the question, tools used; never the question or the answer). The assistant's own `ai_turn`
 records carry the user `_telegram`.
@@ -590,7 +595,7 @@ An admin can make k9w connect to another cluster by giving it an API server URL.
 `--rightsizing` (Helm `rightsizing.enabled`, on by default) compares requests and limits with real use ([deploy guide](deploy.md#right-sizing)).
 
 - **What k9w reads itself.** To sample usage, its own service account lists pods (metadata only) and `pods.metrics.k8s.io` across the cluster: the ClusterRole `<release>-k9w-rightsizing`, only while the feature is on. With a Prometheus connected nothing is sampled.
-- **What is stored.** Namespace, workload kind and name, container name, and per hour the sample count, p95 and peak of CPU and memory: Secret `k9w-rightsizing` in a cluster, `rightsizing.json` in the data directory in local mode, memory only in dev mode. Gzip, at most 900 KiB and 5000 containers (the oldest hours go first), kept `retentionDays`. No pod names, no values of anything. It is not part of a backup.
+- **What is stored.** Namespace, workload kind and name, container name, and per hour the sample count, p95 and peak of CPU and memory: Secret `k9w-rightsizing` in a cluster, `rightsizing.json` in the data directory in local mode, memory only in dev mode. Gzip, at most 900 KiB and 5000 containers (the oldest hours go first), kept `retentionDays` (30 days; hourly for the last 48 hours, 6-hour buckets before). No pod names, no values of anything. It is not part of a backup.
 - **Who sees it.** A row exists only for a workload the person could list with their own Kubernetes identity; protected namespaces and k9w's own objects are left out. The assistant's `rightsizing` tool reads the workload as the person first and has no way to change it.
 - **Applying** is an ordinary write: read-only mode, CSRF, step-up, namespace protection, role and Kubernetes RBAC (impersonated) apply, and it is audited as `set_resources`. The assistant cannot apply.
 

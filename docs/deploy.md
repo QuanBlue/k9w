@@ -168,9 +168,9 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 | `externalURL` | `""` | URL browsers use. Empty: derived from `ingress.host`/`ingress.path` or `httpRoute.hostname`/`httpRoute.path`; set it only without them (a port-forward trial) or to the same address. `https://`; `http://` only for a loopback host. May carry a base path. Its host name is what [passkeys](#passkeys) belong to |
 | `replicaCount` | `1` | Number of pods, 1 to 10; see [Replicas](#replicas) |
 | `history.enabled` / `secrets` / `retentionDays` / `maxVersions` | `true` / `false` / `30` / `50` | The [object change history](security.md#object-change-history): the permissions it grants k9w, how long and how many versions per object are kept. **`secrets: true` lets k9w's token read every Secret**; Secrets are recorded only when an administrator also turns on Record Secret history in Admin > Security |
-| `rightsizing.enabled` / `sampleInterval` / `retentionDays` | `true` / `1m` / `7` | [Right-sizing](#right-sizing) suggestions, and the ClusterRole to list pods and pod metrics |
-| `alerts.enabled` | `false` | [Telegram alerts](#telegram-alerts) and the read-only assistant chat of one group |
-| `alerts.telegram.existingSecret` / `tokenKey` / `pollTimeout` | `""` / `token` / `30s` | The Secret with the bot token (required with `alerts.enabled`) and the long poll |
+| `rightsizing.enabled` / `sampleInterval` / `retentionDays` | `true` / `1m` / `30` | [Right-sizing](#right-sizing) suggestions, and the ClusterRole to list pods and pod metrics |
+| `alerts.enabled` | `false` | [Telegram alerts](#telegram-alerts) and the read-only assistant chat of one group. The default of the switch in Admin > Alerts, which overrides it |
+| `alerts.telegram.existingSecret` / `tokenKey` / `pollTimeout` | `""` / `token` / `30s` | The Secret with the bot token (optional: the token can be set in Admin > Alerts; a Secret wins over it) and the long poll |
 | `alerts.rateLimit.questionsPerHour` / `questionsPerUserPerMinute` | `20` / `5` | Questions of the group to the assistant |
 | `alerts.publicURL` | `""` | The link in the messages; empty: `externalURL` |
 | `alerts.certificateExpiry` | `false` | The certificate rule: k9w's own account may then `list` the Secrets of every namespace |
@@ -460,13 +460,15 @@ The address is checked like a model provider's (`ai.allowCidrs`, `ai.denyCidrs`)
 
 On by default. The view `:rightsizing` compares the requests and limits of Deployments, StatefulSets and DaemonSets with their real use and suggests values (the rule is in the in-app guide). Applying one needs `features.readOnly=false` and the right to patch the workload.
 
-Usage comes from the Prometheus of the assistant (`ai.metrics.prometheus`, used when the assistant is on): p95 and peak over 7 days of `container_cpu_usage_seconds_total` and `container_memory_working_set_bytes`. Without it, k9w samples metrics-server itself and needs 24 hours before it suggests anything. Only the cluster k9w runs in is covered.
+Usage comes from the Prometheus of the assistant (`ai.metrics.prometheus`, used when the assistant is on): p95 and peak of `container_cpu_usage_seconds_total` and `container_memory_working_set_bytes` over the period chosen in the view (`p`: 1d, 7d, 30d, 90d or 180d; 7d at first; longer periods are read at a coarser step). Without it, k9w samples metrics-server itself and needs 24 hours before it suggests anything; its own samples serve 1d, 7d and 30d, so 90d and 180d are offered only with a Prometheus. Where there is less data than the period (`3d of 30d`), the numbers cover what exists once 24 hours are there. Only the cluster k9w runs in is covered.
+
+Own samples are kept per hour (p95 and peak of the samples of the hour) for the last 48 hours, and folded into 6-hour buckets beyond that, which keeps 30 days of a few hundred containers inside the 900 KiB of the Secret (150 containers of random numbers take about 370 KiB). A folded bucket holds the sample-weighted p95 of its hourly p95s, so a p95 over 7 or 30 days is an approximation (a short burst inside six hours weighs a little less), while the peak and memory peak stay exact. A period includes a folded bucket if any part of it is inside the window.
 
 | Value | Default | Meaning |
 |---|---|---|
 | `rightsizing.enabled` | `true` | The feature, and the ClusterRole to list pods and pod metrics |
 | `rightsizing.sampleInterval` | `1m` | How often metrics-server is sampled (30s to 10m) |
-| `rightsizing.retentionDays` | `7` | How long the hourly numbers are kept (1 to 30) |
+| `rightsizing.retentionDays` | `30` | How long own samples are kept (1 to 30); 30 serves the 30d period |
 
 ## Telegram alerts
 
@@ -476,19 +478,36 @@ has to reach k9w from the internet. Read [security.md](security.md#telegram-aler
 what is sent leaves your network, and everyone in the group reads it.
 
 1. In Telegram, talk to `@BotFather`: `/newbot`, pick a name, keep the token.
-2. Put the token in a Secret of k9w's namespace. Keep it out of shell history and values files:
+2. Give k9w the token in one of two ways.
+
+   **In the admin console** (no Secret, no restart): set `alerts.enabled: true` in the values (the
+   chart then also creates the read-only ClusterRole and the egress rule; leave
+   `alerts.telegram.existingSecret` empty), then in **Admin > Alerts** paste the token under
+   *Switch and bot token* and press *save token*. A super-admin can also turn the alerts on and
+   off there. Both need a second factor and are audited (`alert_token`, `alert_switch`, without
+   the token). The token is sent once, kept sealed (AES-256-GCM, the key of the assistant's API
+   keys) in the Secret `k9w-alerts`, and never returned by any route: the page only says that a
+   token is set and where it comes from. It applies within seconds, on every replica.
+
+   **From a Secret of k9w's namespace** (the deployment owns the token). Keep it out of shell
+   history and values files:
 
    ```sh
    kubectl -n k9w create secret generic k9w-telegram --from-file=token=./bot-token.txt
    ```
 
-3. Turn it on:
+   A token from a Secret or file **wins** over one set in the console: the field is then
+   disabled and says so. To go back to the console's token, remove `existingSecret`.
+
+3. Turn it on. `alerts.enabled` (`--alerts`) is the default of the switch; once an admin uses the
+   switch in Admin > Alerts, the switch wins until it is used again (the deployment does not lock
+   it). The rest of the values:
 
    ```yaml
    alerts:
      enabled: true
      telegram:
-       existingSecret: k9w-telegram
+       existingSecret: k9w-telegram   # or empty: set the token in Admin > Alerts
        tokenKey: token          # the default
        pollTimeout: 30s
      rateLimit:
@@ -522,6 +541,11 @@ Objects in protected namespaces, and k9w's own, are never named in the group.
 **The assistant** in the group needs `ai.enabled` and a model with a shared key. It uses the
 same limits and records as any account, under the name `_telegram`.
 
+**Without `alerts.enabled`** the chart does not give k9w the rights to read pods and nodes, nor
+the egress to Telegram, so the switch in Admin > Alerts can turn the alerts on but they cannot
+work: set `alerts.enabled: true` (with or without `existingSecret`) and use the switch to turn
+them off or on from the console.
+
 **NetworkPolicy.** With `alerts.enabled` the policy allows TCP 443 for Telegram
 (`networkPolicy.telegram`). `networkPolicy.strict` needs `networkPolicy.telegram.to`, for
 example Telegram's published ranges (check them, they can change):
@@ -540,8 +564,10 @@ Behind an egress proxy, set `HTTPS_PROXY` through `extraEnv` and point `to` at t
 When it stops, another takes over (at once on a clean shutdown, else within about a minute).
 Rate limits of questions are counted by that replica and start again when it changes.
 
-**Outside a cluster** (local mode): `k9w --alerts --alerts-telegram-token-file=./token`; the
-state is in `alerts.json` next to the users file.
+**Outside a cluster** (local mode): start `k9w` with accounts and set the switch and the token in
+Admin > Alerts (the sealed token is in `alerts.json` next to the users file), or use
+`k9w --alerts --alerts-telegram-token-file=./token`, where the file wins. The state is in
+`alerts.json` next to the users file.
 
 ## Volume statistics
 
@@ -849,7 +875,7 @@ several, and needs no database and no volume.
 | `k9w-challenges` | Passkey requests waiting for an answer (encrypted, 2 minutes) | no |
 | `k9w-prefs` | The UI preferences of each account (theme, line wrap, panel sizes, guide hint, assistant model), at most 8 KiB each. A pod starts without it; each browser then keeps its own | yes |
 | `k9w-rightsizing` | Hourly CPU and memory p95 and peak per container, for [right-sizing](#right-sizing), compressed, at most 900 KiB. A pod starts without it | no |
-| `k9w-alerts` | The alert rules, the linked Telegram group and what the poller remembers (open alerts, the last 50 messages). Never the bot token | yes |
+| `k9w-alerts` | The alert rules, the linked Telegram group and what the poller remembers (open alerts, the last 50 messages). The bot token only when it was set in Admin > Alerts, sealed | yes |
 | `k9w-conv-0` … `k9w-conv-15` | Assistant conversations and their waiting proposals (encrypted with `conv-key`, 7 days, at most 900 KiB each) | only when included (`--include-conversations`, the console's checkbox, `includeConversations`) |
 | `k9w-history-0` … `k9w-history-7` | The object change history (compressed and encrypted, `history.retentionDays`, at most 900 KiB each). Without them the history is off | no |
 

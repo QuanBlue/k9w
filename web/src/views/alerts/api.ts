@@ -1,5 +1,5 @@
-// The Alerts section's calls (docs/api.md, "Alerts"). The bot token has no call: it is mounted
-// into the server and the console only learns whether it is there.
+// The Alerts section's calls (docs/api.md, "Alerts"). The bot token can be set and cleared but
+// never read: a view only says whether a token is there and where it comes from.
 
 import { request } from "../../api";
 
@@ -53,10 +53,19 @@ export interface Delivery {
 }
 
 export interface AlertsView {
-  enabled: true;
+  /** Whether the alerts run now. */
+  enabled: boolean;
+  /** Who decided: "deployment" (--alerts, alerts.enabled) or "web" (the switch of this section). */
+  enabledSource: "deployment" | "web";
+  /** The default of the deployment, which the switch overrides. */
+  deploymentEnabled: boolean;
   settings: AlertSettings;
   tokenSet: boolean;
   tokenProblem?: string;
+  /** "file": a Secret of the deployment, which wins and cannot be changed here; "web": set here. */
+  tokenSource?: "file" | "web";
+  /** The console can store a token (no file of the deployment, and a key to seal it with). */
+  tokenStorable: boolean;
   linked: boolean;
   chatTitle?: string;
   linkedAt?: string;
@@ -70,9 +79,12 @@ export interface AlertsView {
   limits: { questionsPerHour: number; questionsPerUserPerMinute: number };
 }
 
-export type AlertsAnswer = AlertsView | { enabled: false };
+export type AlertsAnswer = AlertsView;
 
 export const getAlerts = (o: { background?: boolean } = {}) => request<AlertsAnswer>("/api/admin/alerts", o);
+export const setAlertsEnabled = (enabled: boolean) => request<AlertsView>("/api/admin/alerts/enabled", { method: "PUT", body: { enabled } });
+export const putAlertToken = (token: string) => request<AlertsView>("/api/admin/alerts/token", { method: "PUT", body: { token } });
+export const deleteAlertToken = () => request<AlertsView>("/api/admin/alerts/token", { method: "DELETE" });
 export const putAlertSettings = (s: AlertSettings) => request<AlertSettings>("/api/admin/alerts/settings", { method: "PUT", body: s });
 export const newLinkCode = () => request<{ code: string; expires: string }>("/api/admin/alerts/link-code", { method: "POST", body: {} });
 export const unlinkGroup = () => request<void>("/api/admin/alerts/link", { method: "DELETE" });

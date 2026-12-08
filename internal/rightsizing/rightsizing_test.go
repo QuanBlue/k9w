@@ -150,7 +150,7 @@ func TestSamplerNeedsADayAndSharesOneStore(t *testing.T) {
 		t.Fatalf("%d calls, %v", calls, err)
 	}
 	get := func(e *Engine) Usage {
-		u, err := e.Usage(ctx)
+		u, err := e.Usage(ctx, Week)
 		if err != nil || u.Source != SourceSamples {
 			t.Fatal(u.Source, err)
 		}
@@ -173,7 +173,7 @@ func TestSamplerNeedsADayAndSharesOneStore(t *testing.T) {
 		t.Fatalf("stored: %+v", u)
 	}
 	// Past the retention everything is gone.
-	c.t = c.t.Add(8 * 24 * time.Hour)
+	c.t = c.t.Add(31 * 24 * time.Hour)
 	if u := get(New(opt)); u.Hours != 0 {
 		t.Fatalf("old data: %+v", u)
 	}
@@ -196,7 +196,7 @@ func TestFlushKeepsWhatCannotBeWritten(t *testing.T) {
 	if err := e.Flush(context.Background()); err == nil {
 		t.Fatal("want an error")
 	}
-	u, err := e.Usage(context.Background())
+	u, err := e.Usage(context.Background(), Week)
 	if got, ok := u.Get(web); err != nil || !ok || got.CPUP95 != 1 {
 		t.Fatalf("%+v %v", got, err)
 	}
@@ -286,7 +286,7 @@ func TestPrometheus(t *testing.T) {
 	e := New(Options{Now: c.now, Prometheus: func() Query { return q },
 		Sample: func(context.Context) ([]PodSample, error) { sampled = true; return nil, nil }})
 	for range 2 {
-		u, err := e.Usage(context.Background())
+		u, err := e.Usage(context.Background(), Week)
 		got, ok := u.Get(web)
 		if err != nil || !ok || u.Source != SourcePrometheus || got != (Usage{CPUP95: 251, MemP95: 100 * mi, MemMax: 150 * mi, Hours: 48}) {
 			t.Fatalf("%+v %v %v", got, ok, err)
@@ -300,7 +300,7 @@ func TestPrometheus(t *testing.T) {
 	}
 	fail = true
 	c.t = c.t.Add(time.Hour)
-	if _, err := e.Usage(context.Background()); err == nil {
+	if _, err := e.Usage(context.Background(), Week); err == nil {
 		t.Fatal("want the error")
 	}
 }

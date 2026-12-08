@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { adminRoute, adminSpec, parseSection, sectionsFor, stepSection } from "./admin";
+import { adminRoute, adminSpec, parseSection, SECTIONS, sectionsFor, stepSection } from "./admin";
 import { AUDIT_COLS, auditQueryString, auditRows, auditSourceNote, cycle, eventKey, mergeHead, outcomeClass, shortTime } from "./adminAudit";
 import { changes, groupsOf, isGroupAction, isReadOnly, MANAGED_GROUPS_TEXT, MANAGED_SETTINGS_TEXT, movedTo, needsConfirm, normalize, putValues, secondsUntil, settingsErrorText, showValue, valueProblem, withEdit, withoutEdit } from "./adminSettings";
 import { ApiError, type AuditEvent, type SettingInfo } from "./api";
@@ -38,14 +38,17 @@ describe("admin routes", () => {
     expect(stepSection("users", 1)).toBe("clusters");
     expect(stepSection("clusters", 1)).toBe("security");
     expect(stepSection("server", 1)).toBe("ai");
-    expect(stepSection("ai", 1)).toBe("backup");
+    expect(stepSection("ai", 1)).toBe("alerts");
+    expect(stepSection("alerts", 1)).toBe("backup");
     expect(parseSection("Clusters")).toBe("clusters");
     expect(parseSection("statistics")).toBe("stats");
     expect(stepSection("backup", 1)).toBe("stats");
     expect(stepSection("stats", 1)).toBe("audit");
-    // Alerts is last, so that the older sections keep their keys.
-    expect(stepSection("audit", 1)).toBe("alerts");
-    expect(stepSection("alerts", 1)).toBe("alerts");
+    expect(stepSection("audit", 1)).toBe("audit");
+    // Sections in order, which are also the number keys 1 to 9.
+    expect(SECTIONS.map((s) => s.id)).toEqual(["users", "clusters", "security", "server", "ai", "alerts", "backup", "stats", "audit"]);
+    expect(SECTIONS.map((s) => s.title)).toEqual(["Users", "Clusters", "Security", "Server", "AI", "Alerts", "Backup", "Statistics", "Audit log"]);
+    expect(SECTIONS[5]!.id).toBe("alerts");
     expect(parseSection("backups")).toBe("backup");
   });
   it("has a crumb for the section", () => {

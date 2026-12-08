@@ -16,6 +16,10 @@ const [latestFeatures, setLatestFeatures] = createSignal<Record<string, Features
 /** The newest features the server gave for cluster `id`, if any. */
 export const featuresFor = (id: string): Features | undefined => latestFeatures()[id];
 
+/** The features that count for an account: the newest /api/me answer for its cluster, else the one it was opened with.
+ * The command bar, the help and the guide all read them here, so they never disagree. */
+export const featuresOf = (me: Me): Features => featuresFor(me.clusterId ?? DEFAULT_CLUSTER) ?? me.features;
+
 export interface Features {
   readOnly: boolean;
   exec: boolean;

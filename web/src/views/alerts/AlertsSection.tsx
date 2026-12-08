@@ -1,7 +1,8 @@
-// Admin > Alerts (its own chunk): the Telegram group that receives the alerts, the rules, who the
-// assistant is for that group, and the last 50 messages. k9w:super-admin only. s saves, d discards,
-// l makes a link code, u unlinks, t sends a test message, r reads again. The bot token never
-// reaches the browser: the console only shows whether it is there.
+// Admin > Alerts (its own chunk): the switch and the bot token, the Telegram group that receives the
+// alerts, the rules, who the assistant is for that group, and the last 50 messages. k9w:super-admin
+// only. s saves, d discards, l makes a link code, u unlinks, t sends a test message, r reads again.
+// The bot token goes to the server and never comes back: the console only shows whether it is there
+// and where it comes from. With the alerts off only the switch and the token are shown.
 
 import { createSignal, For, Match, onCleanup, onMount, Show, Switch, type JSX } from "solid-js";
 import { errorText } from "../../api";
@@ -12,13 +13,16 @@ import { Select } from "../../components/Select";
 import type { Binding } from "../../keys";
 import { useEnv } from "../env";
 import {
+  deleteAlertToken,
   getAlerts,
   KIND_INFO,
   KINDS,
   newLinkCode,
   parseList,
   putAlertSettings,
+  putAlertToken,
   sendTest,
+  setAlertsEnabled,
   unlinkGroup,
   type AlertSettings,
   type AlertsAnswer,
@@ -45,12 +49,13 @@ export default function AlertsSection(): JSX.Element {
   const [err, setErr] = createSignal("");
   const [code, setCode] = createSignal<{ code: string; expires: string } | null>(null);
   const [unlinking, setUnlinking] = createSignal(false);
+  // What is typed in the token field; emptied as soon as it is sent.
+  const [token, setToken] = createSignal("");
   let root: HTMLDivElement | undefined;
 
-  const view = (): AlertsView | null => {
-    const d = data();
-    return d?.enabled ? d : null;
-  };
+  // The answer, whether the alerts run or not; on() says whether they do.
+  const view = (): AlertsView | null => data();
+  const on = () => view()?.enabled === true;
   const settings = (): AlertSettings | null => draft() ?? view()?.settings ?? null;
 
   async function load(background = false) {
@@ -58,7 +63,7 @@ export default function AlertsSection(): JSX.Element {
       const d = await getAlerts({ background });
       setData(d);
       setErr("");
-      if (d.enabled && d.linked) setCode(null);
+      if (d.linked) setCode(null);
     } catch (e) {
       setErr(errorText(e));
     }
@@ -98,6 +103,16 @@ export default function AlertsSection(): JSX.Element {
     setDraft(null);
     env.flash("changes discarded");
   };
+  const toggle = (enable: boolean) => void run(() => setAlertsEnabled(enable), enable ? "alerts are on" : "alerts are off");
+  const saveToken = () => {
+    const t = token().trim();
+    if (!t) return void env.flash("type the bot token first", "warn");
+    void run(async () => {
+      await putAlertToken(t);
+      setToken("");
+    }, "bot token saved");
+  };
+  const clearToken = () => void run(deleteAlertToken, "bot token cleared");
   const link = () => void run(async () => setCode(await newLinkCode()), "");
   const askUnlink = () => (view()?.linked ? setUnlinking(true) : void env.flash("no group is linked", "warn"));
   const unlink = () => {
@@ -129,7 +144,7 @@ export default function AlertsSection(): JSX.Element {
       case "alertsRefresh":
         return void load();
     }
-    if (!view()) return;
+    if (!on()) return;
     switch (b.action) {
       case "alertsSave":
         return save();
@@ -147,7 +162,7 @@ export default function AlertsSection(): JSX.Element {
 
   return (
     <Frame title={{ name: "Alerts" }} class="al-frame">
-      <Show when={view()}>
+      <Show when={on()}>
         <div class="al-bar" role="group" aria-label="Alert actions">
           <button type="button" class="tool" data-act="save" disabled={!draft()} onClick={save} title="Save the settings (s)">
             save (s)
@@ -185,20 +200,70 @@ export default function AlertsSection(): JSX.Element {
           <Match when={!data() && !err()}>
             <Banner level="info">Loading…</Banner>
           </Match>
-          <Match when={data()?.enabled === false}>
-            <Banner level="info">
-              Alerts are off. Set <code>alerts.enabled</code> and <code>alerts.telegram.existingSecret</code> in the chart values (or start k9w with <code>--alerts</code> and <code>--alerts-telegram-token-file</code>). See the guide, "Alerts".
-            </Banner>
-          </Match>
           <Match when={view()}>
+            <Show when={!on()}>
+              <Banner level="info">
+                Alerts are off. Turn them on below. The deployment sets the default with <code>alerts.enabled</code> or <code>--alerts</code>; the switch here overrides it. See the guide, "Alerts".
+              </Banner>
+            </Show>
+            <section aria-label="Switch and bot token">
+              <h3 class="al-h">Switch and bot token</h3>
+              <div class="al-form">
+                <label for="al-enabled">Alerts</label>
+                <label>
+                  <input id="al-enabled" type="checkbox" checked={view()!.enabled} onChange={(e) => toggle(e.currentTarget.checked)} /> {view()!.enabled ? "on" : "off"}
+                  <span class="al-note" data-switch-source>
+                    {" "}
+                    {view()!.enabledSource === "web" ? `set here; the deployment default is ${view()!.deploymentEnabled ? "on" : "off"}` : `the deployment default (${view()!.deploymentEnabled ? "on" : "off"}); the switch overrides it`}
+                  </span>
+                </label>
+                <span>Bot token</span>
+                <span>
+                  <span data-token>{view()!.tokenSet ? `•••••••• (${view()!.tokenSource === "file" ? "from a Secret of the deployment" : "set here"}; never shown)` : "not set"}</span>
+                  <Show when={!view()!.tokenSet && view()!.tokenProblem}>
+                    <div class="al-bad" data-token-problem>
+                      Not usable: {view()!.tokenProblem}
+                    </div>
+                  </Show>
+                </span>
+                <Show
+                  when={view()!.tokenStorable}
+                  fallback={
+                    <>
+                      <span />
+                      <p class="al-note" data-token-locked>
+                        {view()!.tokenSource === "file"
+                          ? "The token comes from a Secret of the deployment (alerts.telegram.existingSecret). It wins over a token set here, so it can only be changed there."
+                          : "This installation has no key to store a token with: use alerts.telegram.existingSecret."}
+                      </p>
+                    </>
+                  }
+                >
+                  <label for="al-token">New token</label>
+                  <form
+                    class="al-token-form"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      saveToken();
+                    }}
+                  >
+                    <input id="al-token" type="password" class="al-ns" autocomplete="off" spellcheck={false} placeholder="123456:ABC…" value={token()} onInput={(e) => setToken(e.currentTarget.value)} />{" "}
+                    <button type="submit" class="tool" data-act="token-save" disabled={!token().trim()} title="Store the token, sealed, on the server">
+                      save token
+                    </button>{" "}
+                    <button type="button" class="tool" data-act="token-clear" disabled={!view()!.tokenSet} onClick={clearToken} title="Remove the stored token">
+                      clear token
+                    </button>
+                  </form>
+                </Show>
+              </div>
+              <p class="al-note">The token is sent once and kept sealed on the server. It is never shown again, logged or audited; a change needs a second factor and is audited without it.</p>
+            </section>
+
+            <Show when={on()}>
             <section aria-label="Telegram group">
               <h3 class="al-h">Telegram group</h3>
-              <Show when={!view()!.tokenSet}>
-                <Banner level="err">The bot token is not usable: {view()!.tokenProblem}</Banner>
-              </Show>
               <dl class="al-facts">
-                <dt>Bot token</dt>
-                <dd data-token>{view()!.tokenSet ? "•••••••• (from a Secret; never shown)" : "not set"}</dd>
                 <dt>Bot</dt>
                 <dd>{view()!.status.botName ? `@${view()!.status.botName}` : "-"}</dd>
                 <dt>Group</dt>
@@ -351,6 +416,7 @@ export default function AlertsSection(): JSX.Element {
                 </table>
               </Show>
             </section>
+            </Show>
           </Match>
         </Switch>
       </div>

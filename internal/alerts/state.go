@@ -14,7 +14,8 @@ import (
 // Everything the feature keeps is in one store (Secret k9w-alerts, or
 // alerts.json): the settings, the linked group, the poller's claim and what it
 // has to remember, so that another replica takes over without repeating or
-// losing alerts. The bot token is not in it.
+// losing alerts. The bot token set in the admin console is in it too, sealed
+// (see token.go); a token from a file is never copied into it.
 
 // Schema is the version of the stored format (backups).
 const Schema = 1
@@ -25,6 +26,8 @@ const (
 	keyLink     = "link"
 	keyLease    = "lease"
 	keyRuntime  = "runtime"
+	keySwitch   = "switch"
+	keyToken    = "token"
 )
 
 // Bounds of what is remembered, far below the 1 MiB of a Secret.
@@ -191,6 +194,12 @@ func Check(data map[string][]byte) error {
 		return err
 	}
 	if _, err := decode[Link](data, keyLink); err != nil {
+		return err
+	}
+	if _, err := decode[switchState](data, keySwitch); err != nil {
+		return err
+	}
+	if _, err := decode[tokenRecord](data, keyToken); err != nil {
 		return err
 	}
 	_, err := decode[runtime](data, keyRuntime)

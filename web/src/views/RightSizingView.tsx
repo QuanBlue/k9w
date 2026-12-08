@@ -1,6 +1,6 @@
 // :rightsizing, the requests and limits of Deployments, StatefulSets and DaemonSets
-// against their real use. Enter shows the change a suggestion makes, u applies it to
-// every flagged container of the workload. Its own chunk.
+// against their real use over a period (p cycles it). Enter and u show the change a
+// suggestion makes and apply it to every flagged container of the workload. Its own chunk.
 
 import { batch, createEffect, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { errorText } from "../api";
@@ -12,9 +12,13 @@ import {
   applyRightSize,
   changesOf,
   cpuText,
+  DEFAULT_PERIOD,
   flaggedOf,
   getRightSizing,
   memText,
+  nextPeriod,
+  periodText,
+  type Period,
   resourceOf,
   SIZING_COLS,
   sizingId,
@@ -37,6 +41,7 @@ export default function RightSizingView(props: { route: Route }): JSX.Element {
   const env = useEnv();
   const m = createTableModel();
   const [report, setReport] = createSignal<SizingReport | null>(null);
+  const [period, setPeriod] = createSignal<Period>(DEFAULT_PERIOD);
   const [err, setErr] = createSignal<string | null>(null);
   const [asking, setAsking] = createSignal<SizingRow[] | null>(null);
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -50,7 +55,7 @@ export default function RightSizingView(props: { route: Route }): JSX.Element {
     const mine = ++latest;
     clearTimeout(timer);
     try {
-      const r = await getRightSizing(ns(), { background });
+      const r = await getRightSizing(ns(), period(), { background });
       if (!alive || mine !== latest) return;
       batch(() => {
         setReport(r);
@@ -124,6 +129,12 @@ export default function RightSizingView(props: { route: Route }): JSX.Element {
   function act(b: Binding) {
     if (tableKeys(env, m, b)) return;
     if (b.action === "rsRefresh") return void load(false);
+    if (b.action === "rsPeriod") {
+      const next = nextPeriod(period(), report()?.periods);
+      if (next.skipped.length) env.flash(`${next.skipped.join(" and ")} need${next.skipped.length > 1 ? "" : "s"} a Prometheus`, "info");
+      setPeriod(next.period);
+      return void load(false);
+    }
     const r = selected();
     if (!r) return;
     if (b.action === "rightsize" || b.action === "select") ask(r);
@@ -150,7 +161,7 @@ export default function RightSizingView(props: { route: Route }): JSX.Element {
     if (!r?.supported) return "";
     const t = totalSaving(r.rows);
     const saving = t.cpu > 0 || t.mem > 0 ? `saving ${cpuText(t.cpu)} CPU, ${memText(t.mem)}` : "";
-    return [saving, r.source ? `from ${r.source}` : ""].filter(Boolean).join(" · ");
+    return [periodText(r), saving, r.source ? `from ${r.source}` : ""].filter(Boolean).join(" · ");
   };
   const notice = () => {
     const r = report();
@@ -170,7 +181,7 @@ export default function RightSizingView(props: { route: Route }): JSX.Element {
         error={err()}
         notice={notice()}
         onActivate={() => act({ action: "select" } as Binding)}
-        bar={<p class="pf-bar">p95 and peak of the last days against requests and limits. Enter or u shows the change and applies it; /W is what all replicas would free.</p>}
+        bar={<p class="pf-bar">p95 and peak of use against requests and limits; /W is what all replicas would free.</p>}
       />
       <Show when={asking()} keyed>
         {(list) => (

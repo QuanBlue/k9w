@@ -118,7 +118,7 @@ func rightSizingText(e *rightsizing.Engine) func(context.Context, kube.GVR, kube
 	}
 	return func(ctx context.Context, gvr kube.GVR, obj kube.Object) (string, error) {
 		kind, _ := rightsizing.KindOf(gvr)
-		u, err := e.Usage(ctx)
+		u, err := e.Usage(ctx, rightsizing.DefaultPeriod)
 		if err != nil {
 			return "", err
 		}

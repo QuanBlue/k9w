@@ -476,3 +476,17 @@ describe("serverMessage", () => {
     expect(serverMessage(new ApiError(409, "x", "m", undefined, { error: { message: 7 } }))).toBe("");
   });
 });
+
+describe("featuresOf", () => {
+  it("follows the newest /api/me answer of the cluster, for the command bar, the help and the guide alike", async () => {
+    const { featuresOf } = await import("./api");
+    const old = { readOnly: true, exec: false, secretReveal: false, portForward: false } as const;
+    const me = { username: "a", groups: [], features: old, csrfToken: "t", clusterId: "c9" } as never;
+    expect(featuresOf(me).rightsizing).toBeUndefined();
+    const fresh = { ...old, rightsizing: true };
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ ...(me as object), features: fresh }), { status: 200 }));
+    await getMe({ cluster: "c9" });
+    expect(featuresOf(me).rightsizing).toBe(true);
+    vi.unstubAllGlobals();
+  });
+});

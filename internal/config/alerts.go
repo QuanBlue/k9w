@@ -13,9 +13,11 @@ import (
 // the group (--alerts-*). The rules and the linked group are set in the admin
 // console; see docs/security.md.
 type Alerts struct {
-	// Enabled turns the feature on. Off by default.
+	// Enabled is the default of the on/off switch: off unless set. Admin >
+	// Alerts overrides it at runtime.
 	Enabled bool
-	// TokenFile holds the bot token. There is no flag or variable that takes
+	// TokenFile holds the bot token of the deployment, which wins over the
+	// token set in Admin > Alerts. There is no flag or variable that takes
 	// the token itself.
 	TokenFile string
 	// PollTimeout is the long poll of getUpdates.
@@ -55,8 +57,8 @@ func alertsFlags(fs *flag.FlagSet, getenv func(string) string) (*Alerts, error) 
 	}
 	a.TokenFile = getenv("K9W_ALERTS_TELEGRAM_TOKEN_FILE")
 	a.PublicURL = getenv("K9W_ALERTS_PUBLIC_URL")
-	fs.BoolVar(&a.Enabled, "alerts", a.Enabled, "send alerts to a Telegram group and let it ask the assistant read-only questions; set up in the admin console, off by default (env K9W_ALERTS)")
-	fs.StringVar(&a.TokenFile, "alerts-telegram-token-file", a.TokenFile, "file with the token of the Telegram bot (env K9W_ALERTS_TELEGRAM_TOKEN_FILE)")
+	fs.BoolVar(&a.Enabled, "alerts", a.Enabled, "default of the on/off switch of the Telegram alerts (a group that gets alerts and may ask the assistant read-only questions); the switch, the rules and the bot token can be set in Admin > Alerts (env K9W_ALERTS)")
+	fs.StringVar(&a.TokenFile, "alerts-telegram-token-file", a.TokenFile, "file with the token of the Telegram bot; wins over the token set in Admin > Alerts (env K9W_ALERTS_TELEGRAM_TOKEN_FILE)")
 	fs.DurationVar(&a.PollTimeout, "alerts-telegram-poll-timeout", a.PollTimeout, "long poll of Telegram's getUpdates, 1s to 50s (env K9W_ALERTS_TELEGRAM_POLL_TIMEOUT)")
 	fs.StringVar(&a.PublicURL, "alerts-public-url", a.PublicURL, "URL of k9w in the Telegram messages; default: --external-url (env K9W_ALERTS_PUBLIC_URL)")
 	fs.IntVar(&a.QuestionsPerHour, "alerts-questions-per-hour", a.QuestionsPerHour, "questions the Telegram group may ask in an hour (env K9W_ALERTS_QUESTIONS_PER_HOUR)")
@@ -64,12 +66,10 @@ func alertsFlags(fs *flag.FlagSet, getenv func(string) string) (*Alerts, error) 
 	return a, nil
 }
 
-// validate checks the settings. Nothing is checked while the feature is off.
+// validate checks the settings. They are checked while the feature is off too:
+// Admin > Alerts can turn it on without a restart.
 func (a *Alerts) validate(mode Mode) error {
-	if !a.Enabled {
-		return nil
-	}
-	if mode == ModeDev {
+	if a.Enabled && mode == ModeDev {
 		return errors.New("--alerts needs accounts: it is set up in the admin console, which dev mode does not have")
 	}
 	if a.PollTimeout < time.Second || a.PollTimeout > 50*time.Second {

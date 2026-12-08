@@ -2,7 +2,7 @@
 // flash line, help. Views register a ViewHandle that drives key dispatch.
 
 import { createComputed, createEffect, createMemo, createSignal, ErrorBoundary, For, Match, on, onCleanup, onMount, Show, Switch, untrack, type JSX } from "solid-js";
-import { ApiError, changePassword, errorText, featuresFor, getCanI, getNamespaces, getResources, adminDenied, isAdmin, listClusters, logout, logoutAll, recentFailuresText, takeRecentFailures, type ClusterInfo, type Me } from "./api";
+import { ApiError, changePassword, errorText, featuresFor, featuresOf, getCanI, getNamespaces, getResources, adminDenied, isAdmin, listClusters, logout, logoutAll, recentFailuresText, takeRecentFailures, type ClusterInfo, type Me } from "./api";
 import { DEFAULT_CLUSTER } from "./cluster";
 import { lazyDialog, lazyOverlay, lazyView } from "./components/Lazy";
 import { CANI_RES, checkTarget, type CanIArgs } from "./cani";
@@ -219,8 +219,8 @@ export function App(props: AppProps): JSX.Element {
   // set up. The newest /api/me answer counts: a provider saved in Admin → AI shows the button
   // at once (see visibility.ts).
   const aiOn = () => assistantOn(props.me);
-  const forwardsOn = () => (featuresFor(props.me.clusterId ?? DEFAULT_CLUSTER) ?? props.me.features).portForward;
-  const rightSizingOn = () => (featuresFor(props.me.clusterId ?? DEFAULT_CLUSTER) ?? props.me.features).rightsizing === true;
+  const forwardsOn = () => featuresOf(props.me).portForward;
+  const rightSizingOn = () => featuresOf(props.me).rightsizing === true;
   const [usage, setUsage] = createSignal<Usage>({ cpu: null, mem: null });
   // Header CPU/MEM; the client re-sends the request after a reconnect.
   const [usageHistory, setUsageHistory] = createSignal<Usage[]>(loadHistory<Usage>());
@@ -1337,7 +1337,7 @@ export function App(props: AppProps): JSX.Element {
             labels={active()?.labels}
             hidden={active()?.hidden}
             denied={denied()}
-            commands={{ ai: aiOn(), portForward: !!props.me.features.portForward, rightSizing: !!props.me.features.rightsizing, admin: isAdmin(props.me) }}
+            commands={{ ai: aiOn(), portForward: forwardsOn(), rightSizing: rightSizingOn(), admin: isAdmin(props.me) }}
             onGuide={helpToGuide}
             onClose={() => {
               setHelpOpen(false);

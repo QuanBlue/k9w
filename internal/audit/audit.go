@@ -233,11 +233,16 @@ var (
 	// message. TelegramQuestion is one question of the group (Name the person's
 	// display name, Detail "tg_user=.. group=.. len=.. tools=.."). Neither a
 	// question, an answer nor the bot token is ever logged.
-	AlertSettings    = Action{"alert_settings"}
-	AlertCode        = Action{"telegram_link_code"}
-	TelegramLink     = Action{"telegram_link"}
-	TelegramUnlink   = Action{"telegram_unlink"}
-	AlertTest        = Action{"alert_test"}
+	AlertSettings  = Action{"alert_settings"}
+	AlertCode      = Action{"telegram_link_code"}
+	TelegramLink   = Action{"telegram_link"}
+	TelegramUnlink = Action{"telegram_unlink"}
+	AlertTest      = Action{"alert_test"}
+	// AlertSwitch is the on/off switch of the alerts set in Admin > Alerts
+	// (Detail "enabled=on|off"); AlertToken the bot token set or cleared there
+	// (Detail "set" or "cleared"). The token is never in an audit line.
+	AlertSwitch      = Action{"alert_switch"}
+	AlertToken       = Action{"alert_token"}
 	TelegramQuestion = Action{"telegram_question"}
 )
 
@@ -252,7 +257,7 @@ func Actions() []string {
 		ProtectedNamespaceDenied, IntegrityMigrated, IntegrityViolation, AIBlocked, AILeakBlocked, AIMetricsRaw, AIPolicyRefused,
 		WebAuthnRegister, WebAuthnLogin, WebAuthnDelete, WebAuthnRename, BackupExport, BackupRestore, BackupPreview,
 		BackupUpload, BackupBucketPreview, AccessCheck, BackupSettings, BackupStorageTest,
-		AlertSettings, AlertCode, TelegramLink, TelegramUnlink, AlertTest, TelegramQuestion, SuspectedAttack}
+		AlertSettings, AlertCode, TelegramLink, TelegramUnlink, AlertTest, AlertSwitch, AlertToken, TelegramQuestion, SuspectedAttack}
 	out := make([]string, len(all))
 	for i, a := range all {
 		out[i] = a.String()

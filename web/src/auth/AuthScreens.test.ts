@@ -158,7 +158,7 @@ describe("LoginScreen", () => {
     vi.advanceTimersByTime(2500);
     (pass as any).value = "secret";
     const sub = form.props.onSubmit({ preventDefault: vi.fn() });
-    expect(textOf(btn())).toBe("Signing in…");
+    expect(textOf(btn())).toBe("<Signing in…>");
     // Busy guard
     await form.props.onSubmit({ preventDefault: vi.fn() });
 
@@ -194,6 +194,7 @@ describe("TotpScreen", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
     vi.stubGlobal("location", { host: "k9w.local" });
     vi.stubGlobal("PublicKeyCredential", function () {});
+    vi.stubGlobal("HTMLButtonElement", class {});
     vi.stubGlobal("navigator", { credentials: { get: vi.fn(async () => signed) } });
   });
   afterEach(() => {
@@ -799,6 +800,7 @@ describe("StepUpDialog", () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
     vi.stubGlobal("PublicKeyCredential", function () {});
+    vi.stubGlobal("HTMLButtonElement", class {});
     vi.stubGlobal("navigator", { credentials: { get: vi.fn(async () => signed) } });
     vi.stubGlobal("document", { activeElement: { focus: vi.fn() } });
   });
@@ -885,15 +887,17 @@ describe("StepUpDialog", () => {
     expect(await p2).toBe(true);
 
     // Escape, backdrop, and Cancel button cancel step-up
+    const overlay = findAll(root, "div")[0]!;
     const p3 = requestStepUp();
-    form.props.onKeyDown({ key: "Escape", preventDefault: vi.fn(), stopPropagation: vi.fn() });
+    overlay.props.onKeyDown({ key: "Escape", preventDefault: vi.fn(), stopPropagation: vi.fn() });
     expect(await p3).toBe(false);
+    // Arrow keys delegate to moveBetweenButtons (no error on non-button targets)
+    overlay.props.onKeyDown({ key: "ArrowRight", target: {}, preventDefault: vi.fn(), stopPropagation: vi.fn() });
 
     const p4 = requestStepUp();
-    const overlay = findAll(root, "div")[0]!;
-    overlay.props.onMouseDown({ target: {}, currentTarget: overlay }); // inside: no cancel
+    overlay.props.onMouseDown({ target: {}, currentTarget: overlay, preventDefault: vi.fn() }); // inside: no cancel
     expect(stepUpPending()).toBe(true);
-    overlay.props.onMouseDown({ target: overlay, currentTarget: overlay }); // backdrop: cancels
+    overlay.props.onMouseDown({ target: overlay, currentTarget: overlay, preventDefault: vi.fn() }); // backdrop: cancels
     expect(await p4).toBe(false);
 
     const p5 = requestStepUp();

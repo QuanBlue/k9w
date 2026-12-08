@@ -607,7 +607,6 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
                   ⓘ Columns (i)
                 </button>
               </span>
-              <p class="set-keyhint">? keys</p>
             </div>
             <Show when={list().filter((x) => x.rbacStale)} keyed>
               {(stale) => (

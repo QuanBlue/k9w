@@ -150,10 +150,18 @@ describe("theme choice", () => {
   });
   it("paints k9s (dark) before the script runs, whatever the OS prefers", () => {
     const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+    const manifest = readFileSync(new URL("../public/site.webmanifest", import.meta.url), "utf8");
+    const bg = k9s.get("--bg")!;
     expect(html).toContain('<meta name="color-scheme" content="dark" />');
+    expect(html).toContain(`<meta name="theme-color" content="${bg}" />`);
+    expect(manifest).toContain(`"background_color": "${bg}"`);
+    expect(manifest).toContain(`"theme_color": "${bg}"`);
     expect(html).not.toContain("prefers-color-scheme");
     expect(styles).toContain(":root:not([data-theme]) {\n  color-scheme: dark;\n}");
     expect(styles).not.toMatch(/color-scheme:\s*light dark/);
+    const bodyContrast = ratio(color(k9s, "text"), color(k9s, "bg"));
+    expect(bodyContrast).toBeGreaterThanOrEqual(10);
+    expect(bodyContrast).toBeLessThanOrEqual(13);
   });
   it("parses the Auto pair, keeping each theme to its own scheme", () => {
     expect(parseAuto(null)).toEqual(DEFAULT_AUTO);

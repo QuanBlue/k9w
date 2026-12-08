@@ -798,7 +798,7 @@ test(":theme <name> switches and persists the theme, including an open terminal"
   await expect.poll(termBg).toBe("rgb(40, 42, 54)");
   await page.locator(".header").click({ position: { x: 2, y: 2 } });
   await command(page, "theme k9s");
-  await expect.poll(termBg).toBe("rgb(0, 0, 0)");
+  await expect.poll(termBg).toBe("rgb(18, 24, 32)");
   await page.keyboard.press("Control+Shift+X");
   await expect(page).toHaveURL(new RegExp(`/ns/${NS}/pods$`));
   // The old stored values migrate: "light" is k9w Light.
@@ -820,7 +820,7 @@ test(":theme picker: moving previews, Esc reverts, Enter keeps, reload keeps; it
   const bg = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
   await openPods();
   await command(page, "theme k9s");
-  expect(await bg()).toBe("rgb(0, 0, 0)");
+  expect(await bg()).toBe("rgb(18, 24, 32)");
   await command(page, "theme");
   const picker = page.locator(".theme-picker");
   await expect(picker).toBeVisible();
@@ -837,7 +837,7 @@ test(":theme picker: moving previews, Esc reverts, Enter keeps, reload keeps; it
   await expect(page.locator(".prompt")).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(picker).toHaveCount(0);
-  await expect.poll(bg).toBe("rgb(0, 0, 0)");
+  await expect.poll(bg).toBe("rgb(18, 24, 32)");
   expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe("k9s");
 
   // Short and centred both ways; a click outside cancels, like Esc.
@@ -850,7 +850,7 @@ test(":theme picker: moving previews, Esc reverts, Enter keeps, reload keeps; it
   await expect.poll(bg).toBe("rgb(40, 42, 54)");
   await page.mouse.click(5, vh - 5);
   await expect(picker).toHaveCount(0);
-  await expect.poll(bg).toBe("rgb(0, 0, 0)");
+  await expect.poll(bg).toBe("rgb(18, 24, 32)");
 
   await command(page, "theme");
   await page.keyboard.press("ArrowDown");

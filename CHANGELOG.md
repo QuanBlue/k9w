@@ -68,6 +68,13 @@ change flags, chart values or the API.
 - Fixed: the "Alerts are off" banner (and any info banner holding `<code>`) was laid out as a grid
   with each `<code>` in its own column; it reads as one paragraph.
 
+### Changed
+
+- Default dark theme (`k9s`): softened the palette to reduce glare while keeping the k9s look
+  (lifted dark blue-black background `#121820`, off-white text `#cdd6e0` at ~12:1 contrast,
+  desaturated accents, statuses and borders, and a muted slate-aqua cursor bar `#4491a1`, all at
+  WCAG AA contrast). `k9w Light` is unchanged.
+
 ### Removed
 
 - The Kustomize install (`deploy/kustomize`, `make kustomize`): Helm is the only in-cluster install.

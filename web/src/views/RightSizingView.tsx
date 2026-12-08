@@ -237,8 +237,9 @@ export default function RightSizingView(props: { route: Route }): JSX.Element {
   function close() {
     setAsking(null);
     setDlg(null);
-    if (tab() === "projection") document.getElementById("main-grid")?.focus({ preventScroll: true });
-    else focusGrid();
+    if (tab() === "projection") {
+      if (typeof document !== "undefined") document.getElementById("main-grid")?.focus({ preventScroll: true });
+    } else focusGrid();
   }
 
   async function apply(list: SizingRow[]) {
@@ -269,7 +270,7 @@ export default function RightSizingView(props: { route: Route }): JSX.Element {
 
   /** The report as the export needs it: every section it names, read now if not yet. */
   async function exportNow(kind: "xlsx" | "csv-tab" | "csv-all") {
-    setDlg(null);
+    close();
     const t = tab();
     const need: Section[] = kind === "csv-tab" ? (sectionOf(t) ? [sectionOf(t)!] : []) : ["workloads", "pvcs", "nodes"];
     const missing = need.filter((s) => !data()[s]);

@@ -282,6 +282,10 @@ describe("tableKeys & openShell & TableFrame", () => {
     expect(txt).toContain("prop notice");
     h.vtProps.onActivate();
     expect(onActivate).toHaveBeenCalled();
+    // Single wrapper inside Frame: toggling banners keeps Solid's array reconciliation from moving #main-grid and blurring it.
+    expect(root.kids).toHaveLength(1);
+    expect(root.kids[0]!.tag).toBe("div");
+    expect(root.kids[0]!.props.style).toEqual({ display: "contents" });
 
     dispose();
     m.dispose();

@@ -171,6 +171,10 @@ describe("ProjectionPage", () => {
   it("starts empty: four rows of targets, no numbers, nothing asked while no users are typed", async () => {
     const p = open();
     expect(h.title).toEqual({ name: "Right-sizing", scope: "shop", extra: "7d" });
+    // Single wrapper inside Frame: toggling the error banner keeps #main-grid (and active inputs) from losing focus.
+    expect(p.root.kids).toHaveLength(1);
+    expect(p.root.kids[0]!.tag).toBe("div");
+    expect(p.root.kids[0]!.props.style).toEqual({ display: "contents" });
     expect(inputs(p.root).map((n) => n.props["aria-label"])).toEqual(["users now", ...[1, 2, 3, 4].flatMap((i) => [`label of row ${i}`, `users of Q${i}`])]);
     expect(findAll(p.root, "table")).toHaveLength(1); // no namespaces, no result
     await wait();

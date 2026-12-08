@@ -172,56 +172,59 @@ export function TableFrame(props: {
   };
   return (
     <Frame title={{ name: props.title, scope: props.scope, count: countText(m), filter: m.filter() || undefined, extra: [props.extra, m.markedCount() ? `<${m.markedCount()} marked>` : undefined, staleTag()].filter(Boolean).join(" ") || undefined }}>
-      <Show when={m.stale()}>
-        {(s) => (
-          <Banner level="warn">
-            {m.loading() ? "Still waiting: " : "Not updating, these rows are old: "}
-            {s().message}. Trying again.
-          </Banner>
-        )}
-      </Show>
-      <Show when={props.error}>
-        <Banner level="err">{props.error}</Banner>
-      </Show>
-      <Show when={m.error()}>
-        {(err) => (
-          <Banner level="err">
-            {props.explain?.(err().code)}
-            {err().code ? `${err().code}: ` : ""}
-            {err().message}
-            {m.total() > 0 ? ". These rows are old." : ""}
-          </Banner>
-        )}
-      </Show>
-      {/* Rows kept under an error or a stalled watch are dimmed (styles.css). */}
-      <Show when={m.total() > 0 && (m.error() || m.stale())}>
-        <span class="rows-old" hidden />
-      </Show>
-      <Show when={props.notice}>
-        <Banner level="err">{props.notice}</Banner>
-      </Show>
-      <Show when={filterError(m.filter())}>
-        <Banner level="err">{filterError(m.filter())}</Banner>
-      </Show>
-      {props.bar}
-      <VirtualTable
-        model={m}
-        id={GRID_ID}
-        label={props.label}
-        cellClass={props.cellClass}
-        rowActions={props.rowActions}
-        markable={props.markable}
-        onActivate={() => props.onActivate?.()}
-        empty={
-          <>
-            <span class="empty-text">{empty().text}</span>
-            <Show when={empty().hint}>
-              <span class="empty-hint">{empty().hint}</span>
-            </Show>
-          </>
-        }
-      />
-      {props.foot}
+      {/* Single wrapper: keeps Solid's array reconciliation on <Frame> from re-inserting #main-grid (blurring it) when a banner or footer toggles. */}
+      <div style={{ display: "contents" }}>
+        <Show when={m.stale()}>
+          {(s) => (
+            <Banner level="warn">
+              {m.loading() ? "Still waiting: " : "Not updating, these rows are old: "}
+              {s().message}. Trying again.
+            </Banner>
+          )}
+        </Show>
+        <Show when={props.error}>
+          <Banner level="err">{props.error}</Banner>
+        </Show>
+        <Show when={m.error()}>
+          {(err) => (
+            <Banner level="err">
+              {props.explain?.(err().code)}
+              {err().code ? `${err().code}: ` : ""}
+              {err().message}
+              {m.total() > 0 ? ". These rows are old." : ""}
+            </Banner>
+          )}
+        </Show>
+        {/* Rows kept under an error or a stalled watch are dimmed (styles.css). */}
+        <Show when={m.total() > 0 && (m.error() || m.stale())}>
+          <span class="rows-old" hidden />
+        </Show>
+        <Show when={props.notice}>
+          <Banner level="err">{props.notice}</Banner>
+        </Show>
+        <Show when={filterError(m.filter())}>
+          <Banner level="err">{filterError(m.filter())}</Banner>
+        </Show>
+        {props.bar}
+        <VirtualTable
+          model={m}
+          id={GRID_ID}
+          label={props.label}
+          cellClass={props.cellClass}
+          rowActions={props.rowActions}
+          markable={props.markable}
+          onActivate={() => props.onActivate?.()}
+          empty={
+            <>
+              <span class="empty-text">{empty().text}</span>
+              <Show when={empty().hint}>
+                <span class="empty-hint">{empty().hint}</span>
+              </Show>
+            </>
+          }
+        />
+        {props.foot}
+      </div>
     </Frame>
   );
 }

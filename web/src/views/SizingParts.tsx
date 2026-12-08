@@ -202,10 +202,12 @@ export function ProjectionPage(props: {
 
   return (
     <Frame title={{ name: props.title, scope: props.scope, extra: props.extra || undefined }}>
-      <Show when={err()}>
-        <Banner level="err">{err()}</Banner>
-      </Show>
-      <div id="main-grid" ref={root} class="rs-proj" tabindex="0" role="group" aria-label="Projection">
+      {/* Single wrapper: toggling the error banner must not re-insert #main-grid and blur an active input. */}
+      <div style={{ display: "contents" }}>
+        <Show when={err()}>
+          <Banner level="err">{err()}</Banner>
+        </Show>
+        <div id="main-grid" ref={root} class="rs-proj" tabindex="0" role="group" aria-label="Projection">
         <p class="pf-bar">
           The totals of the report scaled linearly to the users you type. Enter edits the first field, Tab moves on, Esc leaves a field; rows without users are left out.
           <Show when={busy()}> Calculating...</Show>
@@ -303,6 +305,7 @@ export function ProjectionPage(props: {
           </table>
           <p class="pf-bar">CPU in cores and memory and volumes in GiB, from the suggested totals (CPU/S, MEM/S, PVC AFTER); per-user figures are for one user at the target. Workers need the machine size (o).</p>
         </Show>
+      </div>
       </div>
     </Frame>
   );

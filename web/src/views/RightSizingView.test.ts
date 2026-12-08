@@ -15,6 +15,7 @@ const h = vi.hoisted(() => ({
   request: vi.fn(),
   objectAction: vi.fn(),
   tableKeys: vi.fn(),
+  focusGrid: vi.fn(),
   download: vi.fn(),
   selected: undefined as { uid: string } | undefined,
   model: null as any,
@@ -71,7 +72,7 @@ vi.mock("./SizingParts", () => ({
 }));
 
 vi.mock("./TableView", () => ({
-  focusGrid: () => {},
+  focusGrid: () => h.focusGrid(),
   tableKeys: (...args: unknown[]) => h.tableKeys(...args),
   TableFrame: (props: any) => {
     h.frameProps = props;
@@ -244,6 +245,7 @@ describe("RightSizingView", () => {
     h.request.mockReset().mockImplementation((path: string) => Promise.resolve(reportFor(path)));
     h.objectAction.mockReset().mockResolvedValue({ containers: 2 });
     h.download.mockReset();
+    h.focusGrid.mockReset();
     h.tableKeys.mockReset().mockReturnValue(false);
     h.selected = { uid: "shop/Deployment/web/app" };
     h.confirmProps = h.pickerProps = h.optionsProps = h.projProps = null;
@@ -411,8 +413,10 @@ describe("RightSizingView", () => {
     expect(bytes[1]).toBe(0x4b);
 
     h.download.mockReset();
+    h.focusGrid.mockClear();
     t.act("rsExport");
     h.pickerProps.onPick("csv-tab");
+    expect(h.focusGrid).toHaveBeenCalledTimes(1);
     await vi.waitFor(() => expect(h.download).toHaveBeenCalled());
     expect(h.download.mock.calls[0]![0]).toMatch(/\.csv$/);
     expect(new TextDecoder().decode(h.download.mock.calls[0]![2])).toContain("NAMESPACE,KIND,NAME,CONTAINER");
@@ -625,6 +629,7 @@ describe("RightSizingView: tabs in detail", () => {
     h.request.mockReset().mockImplementation((path: string) => Promise.resolve(reportFor(path)));
     h.objectAction.mockReset().mockResolvedValue({ containers: 2 });
     h.download.mockReset();
+    h.focusGrid.mockReset();
     h.tableKeys.mockReset().mockReturnValue(false);
     h.selected = { uid: "shop/Deployment/web/app" };
     h.confirmProps = h.pickerProps = h.optionsProps = h.projProps = null;
@@ -699,24 +704,27 @@ describe("RightSizingView: tabs in detail", () => {
     h.optionsProps.onCancel();
     expect(focus).toHaveBeenCalledTimes(1);
 
-    // Without a report there is nothing but the typed users to export.
+    // Without a report there is nothing but the typed users to export; picking returns focus to the page too.
     t.act("rsExport");
     h.pickerProps.onPick("csv-tab");
     await vi.advanceTimersByTimeAsync(50);
     expect(t.flash).toHaveBeenLastCalledWith("the projection has no numbers yet: type the users first", "warn");
+    expect(focus).toHaveBeenCalledTimes(2);
     p.onResult({ input: {}, result: {} });
     t.act("rsExport");
     h.pickerProps.onPick("csv-tab");
     await vi.advanceTimersByTimeAsync(50);
     expect(t.flash).toHaveBeenLastCalledWith("nothing to export without a report: open another tab first", "warn");
+    expect(focus).toHaveBeenCalledTimes(3);
     t.act("rsExport");
     h.pickerProps.onPick("xlsx");
     await vi.advanceTimersByTimeAsync(50);
     expect(t.flash).toHaveBeenLastCalledWith("cannot export: offline", "err");
     expect(h.download).not.toHaveBeenCalled();
+    expect(focus).toHaveBeenCalledTimes(4);
     t.act("rsExport");
     h.pickerProps.onCancel();
-    expect(focus).toHaveBeenCalledTimes(2);
+    expect(focus).toHaveBeenCalledTimes(5);
     t.dispose();
   });
 

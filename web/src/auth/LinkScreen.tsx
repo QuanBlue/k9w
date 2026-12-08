@@ -115,7 +115,7 @@ export default function LinkScreen(props: { token: string; dispatch: (ev: AuthEv
             <PasswordInput ref={again} id="link-again" name="new-password-again" autocomplete="new-password" required />
             <ErrLine text={err()} limit={rl.text()} />
             <button type="submit" class="btn btn-primary" disabled={busy() || rl.wait() > 0}>
-              {busy() ? "Saving…" : "<Save password>"}
+              {busy() ? "<Saving…>" : "<Save password>"}
             </button>
           </form>
         </Show>

@@ -100,14 +100,17 @@ test("a: :stats opens the section with tiles and charts; the range switches by k
   if (!SEEDED && Number(await tileValue("st-questions")) === 0) await expect(page.locator(".sc-empty", { hasText: "no data yet" }).first()).toBeVisible();
   await expect(page.locator("#stats-note")).toContainText("Counts and durations only");
   await expect(page.locator("#stats-note")).toContainText("stats.json"); // local mode keeps the file next to the users file
+  await expect(page.locator(".set-keyhint")).toHaveCount(0);
+  await expect(page.locator(".st-bar")).toContainText("times are UTC");
+  await expect(page.locator(".st-bar")).not.toContainText("d 24h");
 
-  // Range: d w m keys, and the buttons.
-  await expect(page.locator(".st-range.active")).toHaveText("7d");
+  // Range: d w m keys, and the buttons (with their key letters).
+  await expect(page.locator(".st-range.active")).toHaveText("7d (w)");
   await page.keyboard.press("d");
   await expect(title(page)).toContainText("Statistics(24h)");
-  await expect(page.locator(".st-range.active")).toHaveText("24h");
+  await expect(page.locator(".st-range.active")).toHaveText("24h (d)");
   await expect(page.locator("#stats-tiles")).toBeVisible();
-  await page.getByRole("button", { name: "30d" }).click();
+  await page.getByRole("button", { name: "30d (m)" }).click();
   await expect(title(page)).toContainText("Statistics(30d)");
   await page.keyboard.press("w");
   await expect(title(page)).toContainText("Statistics(7d)");

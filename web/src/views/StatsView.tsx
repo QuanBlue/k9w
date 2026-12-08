@@ -16,6 +16,12 @@ import "../stats/stats.css";
 
 const REFRESH_MS = 30_000;
 
+const RANGE_META: Record<Range, { key: string; title: string }> = {
+  "24h": { key: "d", title: "Last 24 hours (d)" },
+  "7d": { key: "w", title: "Last 7 days (w)" },
+  "30d": { key: "m", title: "Last 30 days (m)" },
+};
+
 /** The colours of the outcomes of a turn, in the order of the bar. */
 const OUTCOMES: { key: string; label: string; color: string }[] = [
   { key: "done", label: "done", color: "var(--on)" },
@@ -165,17 +171,15 @@ export function StatsSection(): JSX.Element {
       <div class="st-bar" role="group" aria-label="Range">
         <For each={RANGES}>
           {(r) => (
-            <button type="button" class="tool st-range" classList={{ active: range() === r }} aria-pressed={range() === r} onClick={() => pick(r)} title={`Last ${r === "24h" ? "24 hours" : r === "7d" ? "7 days" : "30 days"}`}>
-              {r}
+            <button type="button" class="tool st-range" classList={{ active: range() === r }} aria-pressed={range() === r} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(r)} title={RANGE_META[r].title}>
+              {r} ({RANGE_META[r].key})
             </button>
           )}
         </For>
-        <button type="button" class="tool st-refresh" onClick={() => void load(range())} disabled={busy()} title="Read the numbers again (r)">
-          refresh
+        <button type="button" class="tool st-refresh" onMouseDown={(e) => e.preventDefault()} onClick={() => void load(range())} disabled={busy()} title="Read the numbers again (r)">
+          refresh (r)
         </button>
-        <span class="st-keys">
-          d 24h · w 7d · m 30d · r refresh · times are UTC
-        </span>
+        <span class="st-utc">times are UTC</span>
       </div>
       <div
         id="stats-root"

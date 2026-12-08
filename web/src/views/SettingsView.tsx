@@ -7,6 +7,7 @@
 
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { SaveBar } from "../components/SaveBar";
+import { Check } from "../components/Check";
 import { ADMIN_GROUP, listUsers, type SettingInfo, type SettingSource } from "../api";
 import {
   cidrListProblem,
@@ -26,15 +27,15 @@ import {
   valueProblem,
   type SettingsSection as SectionId,
 } from "../adminSettings";
-import { ConfirmDialog, LeaveDialog } from "../components/Dialogs";
+import { ConfirmDialog, LeaveDialog, moveBetweenButtons } from "../components/Dialogs";
 import { Banner, Frame } from "../components/Frame";
 import type { Binding, KeyCtx } from "../keys";
-import { DialogBox } from "../components/MenuBox";
+import { DialogBox, Hints } from "../components/MenuBox";
 import { useEnv } from "./env";
 import { ChoiceField, DurationField, fitsFields, MultiSelect } from "./SettingFields";
 import type { SettingsStore } from "./settingsStore";
 
-const TITLES: Record<SectionId, string> = { security: "Security", server: "Server", backup: "Object storage" };
+const TITLES: Record<SectionId, string> = { security: "Security", server: "Server", backup: "Backup" };
 
 const SOURCE_TITLES: Record<SettingSource, string> = {
   default: "the built-in default: no flag, environment variable or web value sets it",
@@ -54,19 +55,93 @@ function knownOptions(s: SettingInfo, fromUsers: readonly string[]): { options: 
   return { options: groupOptions(parseList(s.value), parseList(s.default), fromUsers, [ADMIN_GROUP]), required: [ADMIN_GROUP] };
 }
 
+/** Small icon button in a settings row's right-side action column (.set-act). */
+export interface SettingRowAction {
+  icon: string;
+  label: string;
+  title: string;
+  act?: string;
+  disabled?: boolean;
+  onClick: () => void;
+}
+
+/** A read-only info row or custom control row that shares SettingsView's layout and j/k cursor. */
+export interface CustomRow {
+  /** Unique row suffix: the row DOM id is `set-row-${id}`. */
+  id: string;
+  /** Row label (.set-key). */
+  name: string;
+  /** Optional badges beside the label. */
+  badge?: JSX.Element;
+  /** Optional wrapping description (.set-help). */
+  help?: JSX.Element;
+  /** Optional dim metadata line (.set-meta). */
+  meta?: JSX.Element;
+  /** Optional status, warning, error or block content under meta. */
+  note?: JSX.Element;
+  /** Optional right-side value or custom control (.set-edit). Omitting it lets the text span columns 2-3. */
+  control?: JSX.Element;
+  /** Optional small row-level icon actions (.set-act). */
+  actions?: readonly SettingRowAction[];
+  /** Called on Enter or Space when this row has the j/k cursor. */
+  onActivate?: () => void;
+  /** Extra class on the row element. */
+  class?: string;
+  /** Extra data-* attributes on the row element. */
+  data?: Readonly<Record<string, string | undefined>>;
+}
+
+/** A section of custom / read-only rows rendered with the uppercase orange .set-group-title heading. */
+export interface CustomSection {
+  id: string;
+  title: string;
+  before?: JSX.Element;
+  rows?: readonly CustomRow[];
+  after?: JSX.Element;
+  data?: Readonly<Record<string, string | undefined>>;
+}
+
+export interface SettingsViewApi {
+  focusRow(id: string): void;
+  focusFirstSetting(): void;
+  focusList(): void;
+}
+
+type NavItem = { kind: "custom"; id: string; row: CustomRow } | { kind: "setting"; id: string; s: SettingInfo };
+
 export function SettingsSection(props: {
   store: SettingsStore;
   section: SectionId;
+  /** Override the frame and help title (defaults to the section title). */
+  title?: string;
+  /** Primary key context (defaults to "settings"). */
+  keyCtx?: KeyCtx;
+  /** Key shown in the "remove web value" tooltip (defaults to "r"). */
+  resetKey?: string;
+  /** Hide the store's settings rows and SaveBar buttons (e.g. for non-super-admin viewers). */
+  hideSettings?: boolean;
+  /** Extra banners shown above the settings wrap. */
+  topBanners?: JSX.Element;
+  /** Custom sections rendered before the store's settings groups, inside the scrolling list. */
+  beforeSections?: readonly CustomSection[];
+  /** Custom rows appended at the end of the store's settings group (navigable with j/k). */
+  settingsAfterRows?: readonly CustomRow[];
+  /** Custom sections rendered after the store's settings groups, inside the scrolling list. */
+  afterSections?: readonly CustomSection[];
+  /** Imperative cursor helpers (e.g. jump to the first storage setting row). */
+  api?: (a: SettingsViewApi) => void;
   /** Esc goes here instead of back in the history (a form inside another section); unsaved edits ask first. */
   onBack?: () => void;
   /** More key contexts, and their actions: onAct returns true when it took the key. */
   extraCtxs?: readonly KeyCtx[];
-  onAct?: (b: Binding) => boolean;
-  /** Shown under the list (a test's result, a Helm snippet). */
+  onAct?: (b: Binding, e?: KeyboardEvent) => boolean;
+  /** Shown at the end of the scrolling list. */
   below?: JSX.Element;
 }): JSX.Element {
   const env = useEnv();
   const st = props.store;
+  const pageTitle = () => props.title ?? TITLES[props.section];
+  const resetKey = () => props.resetKey ?? "r";
   /** The group allowlist is for k9w:super-admin to change: a group in it can have a row with cluster-admin rights. */
   const adminOnly = (s: SettingInfo) => s.key === "groups" && !env.me.groups.includes(ADMIN_GROUP);
   let list!: HTMLDivElement;
@@ -75,10 +150,16 @@ export function SettingsSection(props: {
   const [userGroups, setUserGroups] = createSignal<string[]>([]);
   const [leave, setLeave] = createSignal<{ go: () => void } | null>(null);
 
-  const groups = createMemo(() => groupsOf(props.section, st.state()?.settings ?? []));
+  const groups = createMemo(() => (props.hideSettings ? [] : groupsOf(props.section, st.state()?.settings ?? [])));
   const flat = createMemo(() => groups().flatMap((g) => g.items));
-  const index = (s: SettingInfo) => flat().findIndex((x) => x.key === s.key);
-  const current = (): SettingInfo | undefined => flat()[Math.min(sel(), flat().length - 1)];
+  const items = createMemo<NavItem[]>(() => [
+    ...(props.beforeSections ?? []).flatMap((sec) => (sec.rows ?? []).map((row): NavItem => ({ kind: "custom", id: row.id, row }))),
+    ...flat().map((s): NavItem => ({ kind: "setting", id: s.key, s })),
+    ...(props.settingsAfterRows ?? []).map((row): NavItem => ({ kind: "custom", id: row.id, row })),
+    ...(props.afterSections ?? []).flatMap((sec) => (sec.rows ?? []).map((row): NavItem => ({ kind: "custom", id: row.id, row }))),
+  ]);
+  const indexOfId = (id: string) => items().findIndex((x) => x.id === id);
+  const currentItem = (): NavItem | undefined => items()[Math.min(sel(), items().length - 1)];
   const dirty = (s: SettingInfo) => st.changes().some((c) => c.key === s.key);
   const edited = (s: SettingInfo) => st.edits()[s.key];
   const valueOf = (s: SettingInfo) => {
@@ -90,10 +171,13 @@ export function SettingsSection(props: {
   const durProblems = createMemo(() => durationProblems(st.state()?.settings ?? [], st.edits()));
 
   const focusList = () => queueMicrotask(() => list?.focus({ preventScroll: true }));
-  onMount(focusList);
+  onMount(() => {
+    if (!document.querySelector("[data-modal]") && !document.activeElement?.closest?.(".admin-side")) focusList();
+  });
 
   // The groups users have are choices for the allowlist; the allowlist itself is what the server lists.
   onMount(async () => {
+    if (props.section !== "security") return;
     try {
       const r = await listUsers({ background: true });
       setUserGroups([...r.groups, ...r.users.flatMap((u) => u.groups)]);
@@ -105,7 +189,7 @@ export function SettingsSection(props: {
   // Leaving with unsaved edits, by any route (section, Esc, a command, the browser's back and
   // forward) asks first; closing or reloading the tab gets the browser's own prompt.
   onMount(() => {
-    const off = env.router.setGuard((_to, go) => {
+    const off = env.router?.setGuard?.((_to, go) => {
       if (count() === 0) return true;
       setPicking(null);
       setLeave({ go });
@@ -116,20 +200,35 @@ export function SettingsSection(props: {
       e.preventDefault();
       e.returnValue = "";
     };
-    window.addEventListener("beforeunload", unload);
+    if (typeof window !== "undefined") window.addEventListener?.("beforeunload", unload);
     onCleanup(() => {
-      off();
-      window.removeEventListener("beforeunload", unload);
+      off?.();
+      if (typeof window !== "undefined") window.removeEventListener?.("beforeunload", unload);
     });
   });
 
-  function move(to: number) {
-    const n = flat().length;
+  function move(to: number, block: ScrollLogicalPosition = "nearest") {
+    const listItems = items();
+    const n = listItems.length;
     if (n === 0) return;
     const i = Math.min(Math.max(to, 0), n - 1);
     setSel(i);
-    document.getElementById(rowId(flat()[i]!.key))?.scrollIntoView({ block: "nearest" });
+    document.getElementById(rowId(listItems[i]!.id))?.scrollIntoView({ block });
   }
+
+  props.api?.({
+    focusRow(id: string) {
+      const i = indexOfId(id);
+      if (i >= 0) move(i);
+      focusList();
+    },
+    focusFirstSetting() {
+      const i = items().findIndex((x) => x.kind === "setting");
+      if (i >= 0) move(i, "start");
+      focusList();
+    },
+    focusList,
+  });
 
   function toggle(s: SettingInfo) {
     st.edit(s, isOn(s) ? "false" : "true");
@@ -170,11 +269,24 @@ export function SettingsSection(props: {
     if (picking() === s.key) setPicking(null);
   }
 
-  function act(b: Binding) {
-    const s = current();
+  function act(b: Binding, e?: KeyboardEvent) {
+    if (props.onAct?.(b, e)) return;
+    if (b.action === "settingEdit") {
+      const btn = (e?.target as { closest?: (s: string) => { click?: () => void } | null } | undefined)?.closest?.("button");
+      if (btn?.click) {
+        btn.click();
+        return;
+      }
+    }
+    const cur = currentItem();
+    const s = cur?.kind === "setting" ? cur.s : undefined;
+    // Custom rows (e.g. export, import, restore from bucket, Secret history) activate even when settings are read-only.
+    if (b.action === "settingEdit" && cur?.kind === "custom") {
+      cur.row.onActivate?.();
+      return;
+    }
     // A cluster's settings are the chart's: moving and reading work, nothing edits.
-    if (props.onAct?.(b)) return;
-    if (st.readOnly() && b.action.startsWith("setting")) return env.flash(st.state()?.hint || MANAGED_SETTINGS_TEXT, "warn");
+    if ((props.hideSettings || st.readOnly()) && b.action.startsWith("setting")) return env.flash(st.state()?.hint || MANAGED_SETTINGS_TEXT, "warn");
     switch (b.action) {
       case "down":
         return move(sel() + 1);
@@ -183,7 +295,7 @@ export function SettingsSection(props: {
       case "top":
         return move(0);
       case "bottom":
-        return move(flat().length - 1);
+        return move(items().length - 1);
       case "pageDown":
         return move(sel() + 5);
       case "pageUp":
@@ -213,9 +325,9 @@ export function SettingsSection(props: {
 
   createEffect(() =>
     env.setView({
-      ctxs: ["global", "nav", "settings", ...(props.extraCtxs ?? [])],
+      ctxs: ["global", "nav", props.keyCtx ?? "settings", ...(props.extraCtxs ?? [])],
       labels: {},
-      helpTitle: TITLES[props.section],
+      helpTitle: pageTitle(),
       act,
     }),
   );
@@ -241,36 +353,115 @@ export function SettingsSection(props: {
     return "";
   };
 
+  const renderCustomRow = (row: CustomRow) => {
+    const i = () => indexOfId(row.id);
+    const selectRow = () => {
+      const idx = i();
+      if (idx >= 0) setSel(idx);
+    };
+    return (
+      <div
+        id={rowId(row.id)}
+        class={`set-row ${row.control === undefined ? "set-row-info" : ""} ${row.class ?? ""}`.trim()}
+        role="group"
+        aria-labelledby={`${rowId(row.id)}-name`}
+        aria-selected={i() === sel() ? true : undefined}
+        classList={{ "set-sel": i() === sel() }}
+        {...row.data}
+        onClick={(e) => {
+          selectRow();
+          if (!(e.target as HTMLElement).closest("input, button, a, [data-menu]")) focusList();
+        }}
+        onDblClick={() => {
+          if (!row.onActivate) return;
+          selectRow();
+          row.onActivate();
+        }}
+      >
+        <span class="set-mark" aria-hidden="true">
+          {i() === sel() ? "▶" : ""}
+        </span>
+        <div class="set-id">
+          <div class="set-head">
+            <span id={`${rowId(row.id)}-name`} class="set-key">
+              {row.name}
+            </span>
+            {row.badge}
+          </div>
+          <Show when={row.help || row.meta || row.note}>
+            <div class="set-sub">
+              <Show when={row.help}>
+                <span class="set-help">{row.help}</span>
+              </Show>
+              <Show when={row.meta}>
+                <span class="set-meta">{row.meta}</span>
+              </Show>
+              {row.note}
+            </div>
+          </Show>
+        </div>
+        <Show when={row.control !== undefined}>
+          <span class="set-edit">{row.control}</span>
+        </Show>
+        <span class="set-act">
+          <For each={row.actions ?? []}>
+            {(a) => (
+              <button
+                type="button"
+                class="tool set-ico"
+                tabindex="-1"
+                disabled={a.disabled}
+                title={a.title}
+                aria-label={a.label}
+                data-act={a.act}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  selectRow();
+                  a.onClick();
+                }}
+              >
+                {a.icon}
+              </button>
+            )}
+          </For>
+        </span>
+      </div>
+    );
+  };
+
+  const renderCustomSection = (sec: CustomSection) => (
+    <section class="set-group" aria-label={sec.title} {...sec.data}>
+      <h3 class="set-group-title">{sec.title}</h3>
+      {sec.before}
+      <For each={sec.rows ?? []}>{renderCustomRow}</For>
+      {sec.after}
+    </section>
+  );
+
   return (
-    <Frame title={{ name: TITLES[props.section], count: count() > 0 ? `${count()} edited` : undefined }}>
-      <Show when={st.loadError()}>
+    <Frame title={{ name: pageTitle(), count: count() > 0 ? `${count()} edited` : undefined }}>
+      {props.topBanners}
+      <Show when={!props.hideSettings && st.loadError()}>
         <Banner level="err">{st.loadError()}</Banner>
       </Show>
-      <Show when={!st.state() && !st.loadError()}>
+      <Show when={!props.hideSettings && !st.state() && !st.loadError()}>
         <Banner level="info">Loading the settings…</Banner>
       </Show>
-      <Show when={st.readOnly()}>
+      <Show when={!props.hideSettings && st.readOnly()}>
         <Banner level="info">{st.state()?.hint || MANAGED_SETTINGS_TEXT}</Banner>
       </Show>
-      <Show when={st.state()?.ignored?.length}>
+      <Show when={!props.hideSettings && st.state()?.ignored?.length}>
         <Banner level="warn">
           This version of k9w does not know these saved settings, so they are not applied (they stay in the file): {st.state()!.ignored!.join(", ")}
         </Banner>
       </Show>
-      <Show when={st.state()?.setAside}>
+      <Show when={!props.hideSettings && st.state()?.setAside}>
         <Banner level="warn">
           An earlier settings file could not be used and was moved to {st.state()!.setAside}. Check the values here, then delete or rename that file.
         </Banner>
       </Show>
       <div class="set-wrap">
-      <Show when={!st.readOnly()}>
-        <p class="set-keyhint">? keys</p>
-      </Show>
-      <Show when={props.section === "backup" && !st.readOnly()}>
-        <p class="set-note">
-          <span aria-hidden="true">ⓘ </span>Values saved here override the flags and environment. Saving restarts k9w for a moment (your session stays); <b>t</b> tests the values on screen first.
-        </p>
-      </Show>
       <Show when={props.section === "server" && !st.readOnly()}>
         <p class="set-note">
           <span aria-hidden="true">ⓘ </span>Network settings (listen, external-url, trusted-proxies) restart k9w and roll back unless confirmed within 60 s.
@@ -282,16 +473,17 @@ export function SettingsSection(props: {
         class="set-list"
         tabindex="0"
         role="group"
-        aria-label={`${TITLES[props.section]} settings`}
-        aria-activedescendant={current() ? rowId(current()!.key) : undefined}
+        aria-label={`${pageTitle()} settings`}
+        aria-activedescendant={currentItem() ? rowId(currentItem()!.id) : undefined}
       >
+        <For each={props.beforeSections ?? []}>{renderCustomSection}</For>
         <For each={groups()}>
-          {(g) => (
+          {(g, gi) => (
             <section class="set-group" aria-label={GROUP_TITLES[g.group]}>
               <h3 class="set-group-title">{GROUP_TITLES[g.group]}</h3>
               <For each={g.items}>
                 {(s) => {
-                  const i = () => index(s);
+                  const i = () => indexOfId(s.key);
                   const reset = () => edited(s) === null;
                   const problem = () => problemOf(s);
                   const known = () => knownOptions(s, userGroups());
@@ -303,6 +495,7 @@ export function SettingsSection(props: {
                       class="set-row"
                       role="group"
                       aria-labelledby={`${rowId(s.key)}-name`}
+                      aria-selected={i() === sel() ? true : undefined}
                       classList={{ "set-sel": i() === sel(), "set-dirty": dirty(s) }}
                       onClick={(e) => {
                         setSel(i());
@@ -376,22 +569,22 @@ export function SettingsSection(props: {
                         <Show
                           when={s.kind !== "bool"}
                           fallback={
-                            <button
-                              type="button"
-                              role="checkbox"
-                              aria-checked={isOn(s)}
-                              aria-labelledby={`${rowId(s.key)}-name`}
+                            <Check
+                              id={inputId(s.key)}
                               class="set-bool"
-                              tabindex="-1"
+                              checked={isOn(s)}
+                              disabled={reset() || adminOnly(s)}
+                              tabIndex={-1}
+                              enterToggles
+                              aria-labelledby={`${rowId(s.key)}-name`}
+                              aria-describedby={helpId}
                               onMouseDown={(e) => e.preventDefault()}
-                              onClick={() => {
+                              onChange={() => {
                                 setSel(i());
                                 toggle(s);
                                 focusList();
                               }}
-                            >
-                              {isOn(s) ? "[x]" : "[ ]"} {isOn(s) ? "on" : "off"}
-                            </button>
+                            />
                           }
                         >
                           <Show
@@ -532,7 +725,7 @@ export function SettingsSection(props: {
                               class="tool set-ico"
                               tabindex="-1"
                               disabled={adminOnly(s) || !(s.source === "web" && !reset())}
-                              title="Remove the web value: back to the flag, environment or default (r)"
+                              title={`Remove the web value: back to the flag, environment or default (${resetKey()})`}
                               aria-label={`Remove the web value of ${s.key}`}
                               onMouseDown={(e) => e.preventDefault()}
                               onClick={() => {
@@ -548,12 +741,16 @@ export function SettingsSection(props: {
                   );
                 }}
               </For>
+              <Show when={gi() === groups().length - 1}>
+                <For each={props.settingsAfterRows ?? []}>{renderCustomRow}</For>
+              </Show>
             </section>
           )}
         </For>
+        <For each={props.afterSections ?? []}>{renderCustomSection}</For>
+        {props.below}
       </div>
-      {props.below}
-      <Show when={st.error()}>
+      <Show when={!props.hideSettings && st.error()}>
         <div class="auth-err set-error" role="alert">
           {st.error()}
         </div>
@@ -561,13 +758,13 @@ export function SettingsSection(props: {
       <SaveBar
         status={count() === 0 ? "no changes" : `${count()} ${count() === 1 ? "change" : "changes"}`}
         meta={
-          <Show when={st.state()?.file}>
+          <Show when={!props.hideSettings && st.state()?.file}>
             <span class="set-file" title="Where the web values are stored">
               {st.state()!.file}
             </span>
           </Show>
         }
-        hideButtons={st.readOnly()}
+        hideButtons={props.hideSettings || st.readOnly()}
         canSave={count() > 0 && !st.busy()}
         canDiscard={count() > 0}
         onSave={() => act({ action: "settingSave" } as Binding)}
@@ -577,7 +774,7 @@ export function SettingsSection(props: {
       <Show when={leave()} keyed>
         {(l) => (
           <LeaveDialog
-            title={unsavedTitle(TITLES[props.section], count())}
+            title={unsavedTitle(pageTitle(), count())}
             message={`Leaving drops what you changed here: ${st.changes().map((c) => c.key).join(", ")}.`}
             onSave={() => {
               setLeave(null);
@@ -671,12 +868,44 @@ export function SettingsOverlays(props: { store: SettingsStore }): JSX.Element {
 }
 
 function RestartOverlay(props: { r: NonNullable<ReturnType<SettingsStore["restart"]>>; store: SettingsStore }): JSX.Element {
+  let overlay!: HTMLDivElement;
   let btn: HTMLButtonElement | undefined;
+  const dismissible = () => !!(props.r.moved || props.r.failed);
   onMount(() => btn?.focus());
   const safeUrl = () => (props.r.url && /^https?:\/\//i.test(props.r.url) ? props.r.url : undefined);
   return (
-    <div class="overlay menu-backdrop menu-page" data-modal="" role="alertdialog" aria-modal="true" aria-labelledby="restart-title" aria-describedby="restart-text">
-      <DialogBox title={props.r.moved ? "k9w moves" : props.r.failed ? "k9w did not answer" : "k9w is restarting…"} titleId="restart-title" class="dialog-confirm" danger={props.r.failed}>
+    <div
+      ref={overlay}
+      class="overlay menu-backdrop menu-page"
+      data-modal=""
+      role="alertdialog"
+      aria-modal="true"
+      aria-labelledby="restart-title"
+      aria-describedby="restart-text"
+      onMouseDown={(e) => {
+        if (dismissible() && e.target === overlay) {
+          e.preventDefault();
+          props.store.dismissRestart();
+        }
+      }}
+      onKeyDown={(e) => {
+        if (!dismissible()) return;
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          props.store.dismissRestart();
+          return;
+        }
+        moveBetweenButtons(overlay, e);
+      }}
+    >
+      <DialogBox
+        title={props.r.moved ? "k9w moves" : props.r.failed ? "k9w did not answer" : "k9w is restarting…"}
+        titleId="restart-title"
+        class="dialog-confirm"
+        danger={props.r.failed}
+        foot={dismissible() ? <Hints items={[["←/→", "move"], ["enter", "choose"], ["esc", "close"]]} /> : undefined}
+      >
         <div class="confirm-msg" id="restart-text">
           <p>{props.r.text}</p>
           <Show when={props.r.moved}>

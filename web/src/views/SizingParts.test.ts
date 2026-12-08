@@ -55,7 +55,8 @@ afterAll(() => {
 
 const inputs = (root: Node) => findAll(root, "input");
 const byLabel = (root: Node, label: string) => inputs(root).find((n) => n.props["aria-label"] === label)!;
-const buttons = (root: Node, text: string) => findAll(root, "button").filter((b) => textOf(b).trim() === text || b.props["aria-label"] === text);
+const plain = (n: Node) => textOf(n).replace(/&lt;/g, "<").replace(/&gt;/g, ">").trim();
+const buttons = (root: Node, text: string) => findAll(root, "button").filter((b) => plain(b) === text || b.props["aria-label"] === text);
 const type = (n: Node, v: string) => n.props.onInput({ currentTarget: { value: v } });
 
 describe("OptionsDialog", () => {
@@ -112,9 +113,9 @@ describe("OptionsDialog", () => {
 
   it("clears the fields with Defaults and leaves with Cancel or the Modal's own way out", () => {
     const d = open({ headroom: "30", horizon: "180", vcpu: "8", ramGiB: "32", target: "75" });
-    buttons(d.root, "Defaults")[0]!.props.onClick();
+    buttons(d.root, "<Defaults>")[0]!.props.onClick();
     expect(inputs(d.root).map((f) => f.props.value)).toEqual(["", "", "", "", ""]);
-    buttons(d.root, "Cancel")[0]!.props.onClick();
+    buttons(d.root, "<Cancel>")[0]!.props.onClick();
     expect(d.onCancel).toHaveBeenCalledTimes(1);
     h.modalCancel!();
     expect(d.onCancel).toHaveBeenCalledTimes(2);
@@ -296,7 +297,7 @@ describe("ProjectionPage", () => {
 
   it("adds and removes targets, within the limit of 24, and clears them all", async () => {
     const p = open();
-    const add = () => buttons(p.root, "Add a row")[0]!;
+    const add = () => buttons(p.root, "<Add a row>")[0]!;
     add().props.onClick();
     expect(inputs(p.root).at(-1)!.props["aria-label"]).toBe("users of Q5");
     expect(saved().c1.targets.map((t: { label: string }) => t.label)).toEqual(["Q1", "Q2", "Q3", "Q4", "Q5"]);
@@ -311,7 +312,7 @@ describe("ProjectionPage", () => {
     type(byLabel(p.root, "label of row 1"), "");
     expect(byLabel(p.root, "users of row 1")).toBeDefined();
     expect(buttons(p.root, "remove row 1")).toHaveLength(1);
-    buttons(p.root, "Clear")[0]!.props.onClick();
+    buttons(p.root, "<Clear>")[0]!.props.onClick();
     expect(saved().c1.targets.map((t: { label: string }) => t.label)).toEqual(["Q1", "Q2", "Q3", "Q4"]);
     p.dispose();
   });
@@ -326,7 +327,7 @@ describe("ProjectionPage", () => {
     await wait();
     expect(h.getProjection.mock.calls[0]![0].perNamespace).toEqual([{ namespace: "shop", current: 10, targets: [{ label: "A", users: 20 }] }]);
     // adding a target adds a field to each namespace; removing one takes it away
-    buttons(p.root, "Add a row")[0]!.props.onClick();
+    buttons(p.root, "<Add a row>")[0]!.props.onClick();
     expect(saved().c1.perNamespace[0].users).toEqual(["20", "", ""]);
     buttons(p.root, "remove A")[0]!.props.onClick();
     expect(saved().c1.perNamespace[0].users).toEqual(["", ""]);
@@ -336,7 +337,7 @@ describe("ProjectionPage", () => {
     type(byLabel(p.root, "prod: users of Q3"), "7");
     expect(saved().c1.perNamespace[0]).toEqual({ namespace: "prod", current: "12", users: ["", "7"] });
     // a second namespace, then none
-    buttons(p.root, "Add a namespace with its own users")[0]!.props.onClick();
+    buttons(p.root, "<Add a namespace with its own users>")[0]!.props.onClick();
     expect(saved().c1.perNamespace).toHaveLength(2);
     expect(saved().c1.perNamespace[1]).toEqual({ namespace: "", current: "", users: ["", ""] });
     expect(byLabel(p.root, "namespace: users now")).toBeDefined();
@@ -344,7 +345,7 @@ describe("ProjectionPage", () => {
     buttons(p.root, "remove prod")[0]!.props.onClick();
     expect(findAll(p.root, "table")).toHaveLength(2); // the users and the result: no table of namespaces
     // no more than 200 of them
-    for (let i = 0; i < 201; i++) buttons(p.root, "Add a namespace with its own users")[0]!.props.onClick();
+    for (let i = 0; i < 201; i++) buttons(p.root, "<Add a namespace with its own users>")[0]!.props.onClick();
     expect(saved().c1.perNamespace).toHaveLength(200);
     p.dispose();
   });

@@ -4,9 +4,8 @@ import { createComponent, createNode, findAll, render, textOf } from "../../test
 import { EnvCtx, type Env, type ViewHandle } from "../env";
 import * as backupApi from "./api";
 import { createBucketModel } from "./bucket";
-import { BucketPanel, BucketRestoreDialog } from "./BucketPanel";
+import { BucketRestoreDialog, bucketSections, RunNote } from "./BucketPanel";
 import BackupSection, { PreviewDialog, RestoreDialog } from "./BackupSection";
-import { StorageSettings } from "./StorageSettings";
 
 const h = vi.hoisted(() => ({
   withStepUp: vi.fn((fn: () => Promise<unknown>) => fn()),
@@ -219,20 +218,25 @@ describe("backup/bucket.ts stale/disposed paths", () => {
   });
 });
 
-describe("StorageSettings.tsx remaining paths", () => {
-  it("covers test error, double-test warn, test button click, and helm copy success/failure", async () => {
+describe("inline storage settings remaining paths", () => {
+  it("covers test error, double-test warn, test row icon click, and helm copy success/failure", async () => {
     const { env, flash } = makeEnv();
-    h.fetchMock
-      .mockResolvedValueOnce(
-        jsonResponse({
+    h.fetchMock.mockImplementation(async (url: string) => {
+      const path = String(url).split("?")[0]!;
+      if (path.endsWith("/api/admin/backup")) return jsonResponse({ mode: "local", dir: "/data", externalURL: "", confirm: "RESTORE", maxUpload: 1024, previewTTL: 300, safetyOnDisk: true });
+      if (path.endsWith("/api/admin/backup/bucket")) return jsonResponse({ enabled: false });
+      if (path.endsWith("/api/admin/backup/settings")) {
+        return jsonResponse({
           settings: [{ key: "backup-s3-bucket", group: "backup", kind: "string", value: "b", default: "", source: "web", confirm: false, help: "" }],
           restartedAt: "t1",
           file: "/data/s.json",
           pending: null,
           helm: "backup:\n  s3:\n    bucket: b\n",
-        }),
-      )
-      .mockResolvedValueOnce(jsonResponse({ groups: [], users: [] }));
+        });
+      }
+      if (path.endsWith("/api/admin/users")) return jsonResponse({ groups: [], users: [] });
+      throw new Error(`unexpected ${path}`);
+    });
 
     const root = createNode("root");
     const dispose = render(
@@ -240,32 +244,32 @@ describe("StorageSettings.tsx remaining paths", () => {
         createComponent(EnvCtx.Provider as any, {
           value: env,
           get children() {
-            return createComponent(StorageSettings as any, { onBack: vi.fn() });
+            return createComponent(BackupSection as any, {});
           },
         }) as any,
       root,
     );
     await vi.advanceTimersByTimeAsync(20);
 
-    // Click <Test> while inflight -> second test warns; then reject -> error banner
+    // Click test row icon while inflight -> second test warns; then reject -> error banner
     let rejTest!: (e: unknown) => void;
     h.fetchMock.mockImplementationOnce(() => new Promise<Response>((_, rej) => (rejTest = rej)));
     const testBtn = findAll(root, "button").find((b) => b.props["data-act"] === "test")!;
-    testBtn.props.onClick();
-    testBtn.props.onClick();
+    testBtn.props.onClick({ stopPropagation: vi.fn() });
+    testBtn.props.onClick({ stopPropagation: vi.fn() });
     expect(flash).toHaveBeenLastCalledWith("a test is running", "warn");
     rejTest(new Error("s3 timeout"));
     await vi.advanceTimersByTimeAsync(10);
     expect(textOf(root)).toContain("server unreachable");
 
-    // Copy Helm values: success then failure
+    // Copy Helm values icon: success then failure
     const copyBtn = findAll(root, "button").find((b) => b.props["data-act"] === "copy-helm")!;
-    copyBtn.props.onClick();
+    copyBtn.props.onClick({ stopPropagation: vi.fn() });
     await vi.advanceTimersByTimeAsync(10);
     expect(flash).toHaveBeenLastCalledWith("copied the Helm values");
 
     (navigator.clipboard.writeText as any).mockRejectedValueOnce(new Error("no clip"));
-    copyBtn.props.onClick();
+    copyBtn.props.onClick({ stopPropagation: vi.fn() });
     await vi.advanceTimersByTimeAsync(10);
     expect(flash).toHaveBeenLastCalledWith(expect.stringContaining("could not copy"), "warn");
 
@@ -273,13 +277,12 @@ describe("StorageSettings.tsx remaining paths", () => {
   });
 });
 
-describe("BucketPanel & BucketRestoreDialog remaining paths", () => {
-  it("renders all RunNote states, lastOK/pruneError, listError, row clicks, and buttons", async () => {
+describe("bucketSections & BucketRestoreDialog remaining paths", () => {
+  it("renders all RunNote states, lastOK/pruneError, listError, row actions, and activations", async () => {
     const onRun = vi.fn();
     const onRestore = vi.fn();
     const onRefresh = vi.fn();
     const onConfigure = vi.fn();
-    const setCursor = vi.fn();
     let runState: any = { p: "refused", message: "busy" };
     const status = {
       enabled: true,
@@ -306,11 +309,12 @@ describe("BucketPanel & BucketRestoreDialog remaining paths", () => {
       selected: () => obj,
       run: () => runState,
       busy: () => false,
-      setCursor,
     };
 
     for (const rs of [
+      { p: "starting" },
       { p: "refused", message: "busy" },
+      { p: "waiting", id: "r1" },
       { p: "running", id: "r1", since: 0, started: "" },
       { p: "finished", id: "r1" },
       { p: "lost", id: "r1", started: "" },
@@ -319,27 +323,29 @@ describe("BucketPanel & BucketRestoreDialog remaining paths", () => {
     ]) {
       runState = rs;
       const root = createNode("root");
-      const d = render(
-        () => createComponent(BucketPanel as any, { m: model, onRun, onRestore, onRefresh, onConfigure }),
-        root,
-      );
+      let secs: ReturnType<typeof bucketSections> = [];
+      const d = render(() => {
+        secs = bucketSections({ m: model, now: Date.now(), onRun, onRestore, onRefresh, onConfigure });
+        return [
+          createComponent(RunNote as any, { run: rs }),
+          ...secs.flatMap((s) => [s.before ?? null, ...(s.rows ?? []).flatMap((r) => [r.help ?? null, r.meta ?? null, r.note ?? null, r.control ?? null]), s.after ?? null]),
+        ] as any;
+      }, root);
       if (rs.p === "refused") {
         expect(textOf(root)).toContain("old backups were not removed: 403");
         expect(textOf(root)).toContain("list failed");
-        findAll(root, "button").find((b) => b.props["data-act"] === "refresh")!.props.onClick();
-        findAll(root, "button").find((b) => b.props["data-act"] === "configure")!.props.onClick();
-        const tr = findAll(root, "tr").find((r) => r.props["data-key"] === "k9w/a.k9wb")!;
-        tr.props.onMouseDown({ preventDefault: vi.fn() });
-        tr.props.onClick();
-        tr.props.onDblClick();
+        secs[0]!.rows![0]!.actions!.find((a) => a.act === "run")!.onClick();
+        secs[0]!.rows![0]!.actions!.find((a) => a.act === "refresh")!.onClick();
+        secs[0]!.rows![0]!.onActivate!();
+        secs[1]!.rows![0]!.actions!.find((a) => a.act === "restore")!.onClick();
+        secs[1]!.rows![0]!.onActivate!();
         await vi.advanceTimersByTimeAsync(30_000);
       }
       d();
     }
     expect(onRefresh).toHaveBeenCalled();
-    expect(onConfigure).toHaveBeenCalled();
-    expect(setCursor).toHaveBeenCalledWith(0);
-    expect(onRestore).toHaveBeenCalled();
+    expect(onRun).toHaveBeenCalledTimes(2);
+    expect(onRestore).toHaveBeenCalledTimes(2);
   });
 
   it("covers BucketRestoreDialog beforeunload, cancel on refused, and unmount during restore", async () => {
@@ -573,12 +579,41 @@ describe("BackupSection, PreviewDialog, and RestoreDialog full coverage", () => 
     locked.dispose();
   });
 
-  it("covers BackupSection error banner, restoreLock, StorageSettings toggle, scroll keys, toolbar buttons, and locked restoreFromBucket", async () => {
+  it("covers BackupSection error banner, restoreLock, inline storage jump, navigation keys, row icons, and locked restoreFromBucket", async () => {
     const { env, flash, view } = makeEnv(["k9w:super-admin"]);
-    // First load fails -> error banner; bucket disabled
-    h.fetchMock
-      .mockRejectedValueOnce(new Error("info fail"))
-      .mockResolvedValueOnce(jsonResponse({ enabled: false }));
+    // First load fails -> error banner; bucket disabled; storage settings loaded
+    let infoOk = false;
+    h.fetchMock.mockImplementation(async (url: string) => {
+      const path = String(url).split("?")[0]!;
+      if (path.endsWith("/api/admin/backup")) {
+        if (!infoOk) throw new Error("info fail");
+        return jsonResponse({
+          mode: "local",
+          dir: "/data",
+          externalURL: "",
+          confirm: "RESTORE",
+          maxUpload: 1024,
+          previewTTL: 300,
+          safetyOnDisk: false,
+          safetyDir: "",
+          restoreLock: { by: "alice", until: "2026-12-05T12:00:00Z" },
+        });
+      }
+      if (path.endsWith("/api/admin/backup/bucket")) return jsonResponse({ enabled: false });
+      if (path.endsWith("/api/admin/backup/settings")) {
+        return jsonResponse({
+          settings: [{ key: "backup-s3-bucket", group: "backup", kind: "string", value: "", default: "", source: "default", confirm: false, help: "" }],
+          restartedAt: "t1",
+          file: "/data/s.json",
+          pending: null,
+        });
+      }
+      if (path.endsWith("/api/admin/users")) return jsonResponse({ groups: [], users: [] });
+      if (path.endsWith("/api/admin/backup/preview")) return jsonResponse(samplePreview);
+      if (path.endsWith("/api/admin/backup/restore")) return jsonResponse({ error: { code: "conflict", message: "locked" } }, 409);
+      if (path.endsWith("/api/admin/backup/preview/cancel")) throw new Error("ignore");
+      throw new Error(`unexpected ${path}`);
+    });
     const root = createNode("root");
     const dispose = render(
       () =>
@@ -593,65 +628,36 @@ describe("BackupSection, PreviewDialog, and RestoreDialog full coverage", () => 
     await vi.advanceTimersByTimeAsync(20);
     expect(textOf(root)).toContain("server unreachable");
 
-    // Scroll keys when no bucket objects listed
-    const bkDiv = findAll(root, "div").find((d) => d.props.id === "backup-root")! as any;
-    bkDiv.scrollBy = vi.fn();
-    bkDiv.scrollTo = vi.fn();
-    bkDiv.clientHeight = 300;
-    bkDiv.scrollHeight = 900;
+    // Navigation keys move across rows
     for (const a of ["down", "up", "top", "bottom", "pageDown", "pageUp"]) {
       view().act({ action: a } as Binding, {} as KeyboardEvent);
     }
-    expect(bkDiv.scrollBy).toHaveBeenCalled();
-    expect(bkDiv.scrollTo).toHaveBeenCalled();
 
     // Refresh loads restoreLock banner
-    h.fetchMock
-      .mockResolvedValueOnce(
-        jsonResponse({
-          mode: "local",
-          dir: "/data",
-          externalURL: "",
-          confirm: "RESTORE",
-          maxUpload: 1024,
-          previewTTL: 300,
-          safetyOnDisk: false,
-          safetyDir: "",
-          restoreLock: { by: "alice", until: "2026-12-05T12:00:00Z" },
-        }),
-      )
-      .mockResolvedValueOnce(jsonResponse({ enabled: false }));
+    infoOk = true;
     view().act({ action: "backupRefresh" } as Binding, {} as KeyboardEvent);
     await vi.advanceTimersByTimeAsync(20);
     expect(textOf(root)).toContain("A restore holds the lock (started by alice");
 
-    // Open & close StorageSettings via backupConfigure
-    h.fetchMock
-      .mockResolvedValueOnce(jsonResponse({ settings: [], restartedAt: "t1", file: "", pending: null }))
-      .mockResolvedValueOnce(jsonResponse({ groups: [], users: [] }))
-      .mockResolvedValueOnce(jsonResponse({ enabled: false }));
+    // c moves cursor to the first Object storage setting row (inline, no sub-page)
     view().act({ action: "backupConfigure" } as Binding, {} as KeyboardEvent);
-    await vi.advanceTimersByTimeAsync(20);
-    // Escape inside StorageSettings calls onBack -> returns to BackupSection
-    view().act({ action: "escape" } as Binding, {} as KeyboardEvent);
-    await vi.advanceTimersByTimeAsync(20);
+    expect(findAll(root, "div").find((d) => d.props.id === "set-row-backup-s3-bucket")!.props["aria-selected"]).toBe(true);
 
-    // Toolbar export & import buttons
-    const expBtn = findAll(root, "button").find((b) => textOf(b).includes("export (e)"))!;
-    expBtn.props.onClick();
+    // Row action icons for export & import
+    const expBtn = findAll(root, "button").find((b) => b.props["data-act"] === "export")!;
+    expBtn.props.onClick({ stopPropagation: vi.fn() });
     expect(textOf(root)).toContain("Export");
     // Cancel export
     findAll(root, "button").find((b) => textOf(b).includes("Cancel"))!.props.onClick();
 
     // Import -> Preview -> Confirm (Back -> Go -> Confirm -> Restore) full flow inside BackupSection
-    const impBtn = findAll(root, "button").find((b) => textOf(b).includes("import / restore"))!;
-    impBtn.props.onClick();
+    const impBtn = findAll(root, "button").find((b) => b.props["data-act"] === "import")!;
+    impBtn.props.onClick({ stopPropagation: vi.fn() });
     expect(textOf(root)).toContain("Import");
     const fileIn = findAll(root, "input").find((i) => i.props.type === "file")!;
     fileIn.props.onChange({ currentTarget: { files: [new File(["data"], "b.k9wb")] } });
     const passIn = findAll(root, "input").find((i) => i.props.type === "password")! as any;
     passIn.value = "passphrase-123456";
-    h.fetchMock.mockResolvedValueOnce(jsonResponse(samplePreview));
     findAll(root, "form")[0]!.props.onSubmit({ preventDefault: vi.fn() });
     await vi.advanceTimersByTimeAsync(20);
     expect(textOf(root)).toContain("external-url: a → b");
@@ -659,29 +665,26 @@ describe("BackupSection, PreviewDialog, and RestoreDialog full coverage", () => 
     findAll(root, "button").find((b) => textOf(b).includes("Restore…"))!.props.onClick();
     findAll(root, "button").find((b) => textOf(b).includes("Back"))!.props.onClick();
     findAll(root, "button").find((b) => textOf(b).includes("Restore…"))!.props.onClick();
-    const wordIn = findAll(root, "input")[0]!;
+    const wordIn = findAll(root, "input").find((i) => i.props.id === "bk-word")!;
     wordIn.props.onInput({ currentTarget: { value: "RESTORE" } });
-    h.fetchMock.mockResolvedValueOnce(jsonResponse({ error: { code: "conflict", message: "locked" } }, 409));
     findAll(root, "form")[0]!.props.onSubmit({ preventDefault: vi.fn() });
     await vi.advanceTimersByTimeAsync(20);
     expect(textOf(root)).toContain("The restore did not start");
     findAll(root, "button").find((b) => textOf(b).includes("Close"))!.props.onClick();
 
     // Preview Cancel calls cancelPreview
-    impBtn.props.onClick();
+    impBtn.props.onClick({ stopPropagation: vi.fn() });
     findAll(root, "input").find((i) => i.props.type === "file")!.props.onChange({ currentTarget: { files: [new File(["data"], "b.k9wb")] } });
     (findAll(root, "input").find((i) => i.props.type === "password")! as any).value = "passphrase-123456";
-    h.fetchMock.mockResolvedValueOnce(jsonResponse(samplePreview)).mockRejectedValueOnce(new Error("ignore"));
     findAll(root, "form")[0]!.props.onSubmit({ preventDefault: vi.fn() });
     await vi.advanceTimersByTimeAsync(20);
     findAll(root, "button").find((b) => textOf(b).includes("Cancel"))!.props.onClick();
     await vi.advanceTimersByTimeAsync(10);
 
     // Confirm Cancel calls cancelPreview
-    impBtn.props.onClick();
+    impBtn.props.onClick({ stopPropagation: vi.fn() });
     findAll(root, "input").find((i) => i.props.type === "file")!.props.onChange({ currentTarget: { files: [new File(["data"], "b.k9wb")] } });
     (findAll(root, "input").find((i) => i.props.type === "password")! as any).value = "passphrase-123456";
-    h.fetchMock.mockResolvedValueOnce(jsonResponse(samplePreview)).mockRejectedValueOnce(new Error("ignore"));
     findAll(root, "form")[0]!.props.onSubmit({ preventDefault: vi.fn() });
     await vi.advanceTimersByTimeAsync(20);
     findAll(root, "button").find((b) => textOf(b).includes("Restore…"))!.props.onClick();
@@ -690,12 +693,16 @@ describe("BackupSection, PreviewDialog, and RestoreDialog full coverage", () => 
 
     dispose();
 
-    // Locked user trying to restore from bucket -> warns
+    // Locked user trying to restore from bucket or save settings -> warns
     const { env: envLocked, flash: flashLocked, view: viewLocked } = makeEnv(["k9w:viewer"]);
-    h.fetchMock
-      .mockResolvedValueOnce(jsonResponse({ mode: "local", dir: "/data", externalURL: "", confirm: "RESTORE", maxUpload: 1024, previewTTL: 300, safetyOnDisk: false, safetyDir: "" }))
-      .mockResolvedValueOnce(jsonResponse({ enabled: true, endpoint: "https://s3", bucket: "b", schedule: "0 0 * * *", nextRun: "2026-12-06T00:00:00Z", keep: 7, conversations: false, credentials: "static" }))
-      .mockResolvedValueOnce(jsonResponse({ objects: [{ key: "a.k9wb", size: 10, lastModified: "2026-12-05T00:00:00Z", kind: "backup" }] }));
+    h.fetchMock.mockImplementation(async (url: string) => {
+      const path = String(url).split("?")[0]!;
+      if (path.endsWith("/api/admin/backup")) return jsonResponse({ mode: "local", dir: "/data", externalURL: "", confirm: "RESTORE", maxUpload: 1024, previewTTL: 300, safetyOnDisk: false, safetyDir: "" });
+      if (path.endsWith("/api/admin/backup/bucket")) return jsonResponse({ enabled: true, endpoint: "https://s3", bucket: "b", schedule: "0 0 * * *", nextRun: "2026-12-06T00:00:00Z", keep: 7, conversations: false, credentials: "static" });
+      if (path.endsWith("/api/admin/backup/bucket/objects")) return jsonResponse({ objects: [{ key: "a.k9wb", size: 10, lastModified: "2026-12-05T00:00:00Z", kind: "backup" }] });
+      throw new Error(`unexpected ${path}`);
+    });
+    const rootLocked = createNode("root");
     const dLocked = render(
       () =>
         createComponent(EnvCtx.Provider as any, {
@@ -704,11 +711,14 @@ describe("BackupSection, PreviewDialog, and RestoreDialog full coverage", () => 
             return createComponent(BackupSection as any, {});
           },
         }) as any,
-      createNode("root"),
+      rootLocked,
     );
     await vi.advanceTimersByTimeAsync(20);
-    viewLocked().act({ action: "select" } as Binding, {} as KeyboardEvent);
-    expect(flashLocked).toHaveBeenCalledWith(expect.any(String), "warn");
+    findAll(rootLocked, "div").find((d) => d.props.id === "set-row-bk-obj-0")!.props.onClick({ target: { closest: () => null } });
+    viewLocked().act({ action: "settingEdit" } as Binding, {} as KeyboardEvent);
+    expect(flashLocked).toHaveBeenCalledWith(expect.stringContaining("k9w:super-admin"), "warn");
+    viewLocked().act({ action: "settingSave" } as Binding, {} as KeyboardEvent);
+    expect(flashLocked).toHaveBeenLastCalledWith(expect.stringContaining("k9w:super-admin"), "warn");
     dLocked();
     void flash;
   });
@@ -765,25 +775,30 @@ describe("BackupSection: the remaining paths", () => {
     t.dispose();
   });
 
-  it("with listed objects k and G move the cursor; the panel's refresh reads the bucket again", async () => {
+  it("with listed objects k and G move the cursor; the row refresh icon reads the bucket again", async () => {
     let reads = 0;
     route({
       "/api/admin/backup": () => jsonResponse(info({ dir: undefined })),
       "/api/admin/backup/bucket": () => (reads++, jsonResponse(bucketOn)),
       "/api/admin/backup/bucket/objects": () => jsonResponse(objects),
+      "/api/admin/backup/settings": () => jsonResponse({ settings: [], restartedAt: "t1", file: "", pending: null }),
+      "/api/admin/users": () => jsonResponse({ groups: [], users: [] }),
     });
     const t = mountSection();
     await vi.advanceTimersByTimeAsync(20);
-    const sel = () => findAll(t.root, "tr").find((r) => r.props["aria-selected"] === true || r.props.classList?.sel)?.props["data-key"];
-    const rows = () => findAll(t.root, "tr").filter((r) => r.props["data-key"] !== undefined);
+    const rows = () => findAll(t.root, "div").filter((r) => r.props["data-bucket-obj"] !== undefined);
+    const sel = () => rows().find((r) => r.props["aria-selected"] === true)?.props["data-key"];
     expect(rows().length).toBe(3);
     expect(textOf(t.root)).toContain("local · data directory ");
     t.view().act({ action: "bottom" } as Binding, {} as KeyboardEvent);
+    // Last row is Test object storage; moving up lands on the last bucket object row.
+    t.view().act({ action: "up" } as Binding, {} as KeyboardEvent);
     const last = sel();
+    expect(last).toBeDefined();
     t.view().act({ action: "up" } as Binding, {} as KeyboardEvent);
     expect(sel()).not.toBe(last);
     const before = reads;
-    findAll(t.root, "button").find((b) => b.props["data-act"] === "refresh")!.props.onClick();
+    findAll(t.root, "button").find((b) => b.props["data-act"] === "refresh")!.props.onClick({ stopPropagation: vi.fn() });
     await vi.advanceTimersByTimeAsync(20);
     expect(reads).toBe(before + 1);
     t.dispose();
@@ -795,6 +810,8 @@ describe("BackupSection: the remaining paths", () => {
         throw new Error("down");
       },
       "/api/admin/backup/bucket": () => jsonResponse({ enabled: false }),
+      "/api/admin/backup/settings": () => jsonResponse({ settings: [], restartedAt: "t1", file: "", pending: null }),
+      "/api/admin/users": () => jsonResponse({ groups: [], users: [] }),
     });
     const t = mountSection();
     await vi.advanceTimersByTimeAsync(20);

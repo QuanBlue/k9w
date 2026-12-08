@@ -231,7 +231,6 @@ export function AuditView(): JSX.Element {
         error={err()}
         bar={
           <>
-            <p class="set-keyhint">? keys</p>
             {bar}
             <Show when={sourceNote()}>
               <p class="audit-source" role="note">
@@ -255,7 +254,7 @@ function Picker(props: { label: string; key: string; value: () => string; option
   return (
     <div class="audit-pick">
       <span class="audit-pick-name">
-        {props.label} <kbd>{props.key}</kbd>
+        <kbd>&lt;{props.key}&gt;</kbd> {props.label}
       </span>
       <Select
         value={props.value()}

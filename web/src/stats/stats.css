@@ -13,7 +13,7 @@
   color: var(--cursor-fg);
   border-color: var(--cursor-bg);
 }
-.st-keys {
+.st-utc {
   margin-left: auto;
   color: var(--dim);
 }
@@ -34,10 +34,12 @@
 }
 .st-h {
   margin: 20px 0 8px;
-  padding-bottom: 3px;
+  padding-bottom: 4px;
   font: inherit;
-  font-weight: bold;
-  color: var(--title);
+  font-weight: normal;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--info-label);
   border-bottom: 1px solid var(--sep);
 }
 .st-tiles {

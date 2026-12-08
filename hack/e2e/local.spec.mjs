@@ -1815,7 +1815,7 @@ test("admin: the Users and Audit keys (no toolbar): New user, New group, Add mem
   await command(page, "users");
   await expect(page).toHaveURL(/\/ns\/_\/admin\/users$/);
   await loaded(page, 4);
-  await expect(page.locator(".set-keyhint")).toHaveText("? keys");
+  await expect(page.locator(".set-keyhint")).toHaveCount(0);
   await expect(page.getByRole("toolbar", { name: "Users actions" })).toHaveCount(0); // no toolbar: the keys and the row buttons
 
   // The own account has no row buttons (the server refuses every change on it).
@@ -1978,7 +1978,7 @@ test("admin: the Users and Audit keys (no toolbar): New user, New group, Add mem
   await command(page, "audit");
   await expect(page).toHaveURL(/\/ns\/_\/admin\/audit$/);
   await loaded(page);
-  await expect(page.locator(".set-keyhint")).toHaveText("? keys");
+  await expect(page.locator(".set-keyhint")).toHaveCount(0);
   await expect(page.getByRole("toolbar", { name: "Audit actions" })).toHaveCount(0);
   await rows(page).first().click();
   await shot(page, "admin-actions-audit");
@@ -2029,7 +2029,7 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
   await loaded(page, 1);
   expect((await headers(page)).join(" ").replace(/\s+/g, " ")).toMatch(/ID.*NAME.*SERVER.*STATUS.*VERSION.*NODES.*CPU.*MEM.*LATENCY.*LAST ERROR/);
   await expect(rows(page).first()).toContainText("default (primary)");
-  await expect(page.locator(".set-keyhint")).toHaveText("? keys");
+  await expect(page.locator(".set-keyhint")).toHaveCount(0);
   // The toolbar has a visible Add button (the "a" key); the primary row has test and edit.
   const addBtn = page.getByRole("button", { name: "add cluster (a)" });
   await expect(addBtn).toBeVisible();

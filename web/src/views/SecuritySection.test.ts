@@ -27,7 +27,13 @@ vi.mock("../components/Dialogs", () => ({
 vi.mock("./SettingsView", () => ({
   SettingsSection: (props: any) => {
     h.section = props;
-    return props.below;
+    return [
+      ...(props.afterSections ?? []).flatMap((sec: any) => [
+        createNode("h3", sec.title),
+        ...sec.rows.flatMap((r: any) => [createNode("span", r.name), r.help ?? null, r.meta ?? null, r.note ?? null, r.control ?? null]),
+      ]),
+      props.below ?? null,
+    ];
   },
 }));
 
@@ -101,10 +107,13 @@ describe("Admin > Security: Record Secret history", () => {
     expect(h.put).toHaveBeenCalledWith(true);
     expect(textOf(s.root)).toContain("[x] on");
 
-    const cb = findAll(s.root, "button").find((b) => b.props.role === "checkbox")!;
+    const cb = findAll(s.root, "label").find((l) => String(l.props.class).includes("set-bool"))!;
     const preventDefault = vi.fn();
     cb.props.onMouseDown({ preventDefault });
     expect(preventDefault).toHaveBeenCalledTimes(1);
+    const cbIn = findAll(cb, "input")[0]!;
+    expect(cbIn.props.type).toBe("checkbox");
+    expect(cbIn.props.checked).toBe(true);
 
     h.put.mockResolvedValue(off);
     h.confirm = null;

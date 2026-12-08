@@ -221,7 +221,7 @@ export type Action =
  *   adminSide: the sidebar has the focus; audit: the audit log; settings: the Security and Server forms;
  *   aiadmin: the AI section (providers, keys, limits); stats: the Statistics section (range d w m, refresh r);
  *   alerts: the Alerts section (s save, d discard, l link code, u unlink, t test message, r read again)
- *   backup: the Backup section (e export, i import / restore, n run a backup to object storage now, Enter restore from the backup under the cursor, r read again)
+ *   backup: the Backup section (e export, i import / restore, n run a backup to object storage now, Enter edit / activate / restore from bucket, r refresh, c jump to object storage, t test storage, s save, d discard, u undo, x remove web value)
  * - pf: port forward (shift-f) on pods, containers and services, when the server has it on;
  *   pfview: the list of the person's own forwards (:pf)
  * - rightsizing: the right-sizing view (1-4 the tabs Workloads, Volumes, Nodes, Projection; u applies a suggestion, d describes the workload, p cycles the period, v groups, o options, x exports, r reads again)
@@ -278,7 +278,6 @@ export type KeyCtx =
   | "aiadmin"
   | "stats"
   | "backup"
-  | "backupStorage"
   | "alerts"
   | "pf"
   | "pfview"
@@ -575,13 +574,17 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["t"], action: "alertsTest", help: "Send a test message to the group", ctx: "alerts", group: "resource", hint: true },
   { keys: ["r"], action: "alertsRefresh", help: "Read the status and the delivery log again", ctx: "alerts", group: "resource", hint: true },
   { keys: ["Escape"], action: "escape", help: "Discard the changes, or back", ctx: "alerts", group: "general", hint: true },
-  { keys: ["e"], action: "backupExport", help: "Export a backup (download)", ctx: "backup", group: "resource", hint: true },
-  { keys: ["i"], action: "backupImport", help: "Import a backup and restore it (replaces everything)", ctx: "backup", group: "resource", hint: true },
-  { keys: ["n"], action: "backupRun", help: "Run a backup to object storage now", ctx: "backup", group: "resource", hint: true },
-  { keys: ["Enter"], action: "select", help: "Restore from the backup in the bucket under the cursor", ctx: "backup", group: "resource", hint: true },
-  { keys: ["r"], action: "backupRefresh", help: "Read the bucket's status and backups again", ctx: "backup", group: "resource", hint: true },
-  { keys: ["c"], action: "backupConfigure", help: "Object storage settings: where the scheduled backups go", ctx: "backup", group: "resource", hint: true },
-  { keys: ["t"], action: "backupTest", help: "Test the storage with the values on screen (nothing is saved)", ctx: "backupStorage", group: "resource", hint: true },
+  { keys: ["e"], action: "backupExport", help: "Export backup", ctx: "backup", group: "resource", hint: true },
+  { keys: ["i"], action: "backupImport", help: "Import & restore", ctx: "backup", group: "resource", hint: true },
+  { keys: ["n"], action: "backupRun", help: "Run backup now", ctx: "backup", group: "resource", hint: true },
+  { keys: ["r"], action: "backupRefresh", help: "Refresh bucket", ctx: "backup", group: "resource", hint: true },
+  { keys: ["c"], action: "backupConfigure", help: "Object storage settings", ctx: "backup", group: "resource", hint: true },
+  { keys: ["t"], action: "backupTest", help: "Test object storage", ctx: "backup", group: "resource", hint: true },
+  { keys: ["Enter", " "], action: "settingEdit", help: "Edit / toggle / run row", ctx: "backup", group: "resource", hint: true },
+  { keys: ["x"], action: "settingReset", help: "Remove the web value (flag, environment or default applies again)", ctx: "backup", group: "resource" },
+  { keys: ["u"], action: "settingUndo", help: "Undo this row's edit", ctx: "backup", group: "resource" },
+  { keys: ["s"], action: "settingSave", help: "Save", ctx: "backup", group: "resource", hint: true },
+  { keys: ["d"], action: "settingDiscard", help: "Discard the edits", ctx: "backup", group: "resource", hint: true },
   { keys: ["Escape"], action: "escape", help: "Back", ctx: "backup", group: "general", hint: true },
   // describe / YAML
   { keys: ["/"], action: "filter", help: "Search", ctx: "text", group: "general", hint: true },

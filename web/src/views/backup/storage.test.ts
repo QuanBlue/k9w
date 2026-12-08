@@ -1,7 +1,8 @@
-// Admin > Backup > the object storage settings (StorageSettings.tsx): the rows of the server,
-// a write-only secret, the test of the values on screen, the save (summary, step-up, restart),
-// Esc with unsaved edits, and the read-only form of a cluster with its Helm values. Mounted with
-// the DOM-less renderer.
+// Admin > Backup: inline Object storage settings (BackupSection.tsx built on SettingsView):
+// the rows of the server, a write-only secret, jumping to storage with c, testing the values
+// on screen with t (or row icon), saving (summary, step-up, restart) with SaveBar (Save/Discard
+// only), x removing paired web keys, leave guard with unsaved edits, and the read-only form of
+// a cluster with its Helm values row. Mounted with the DOM-less renderer.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createComponent, createNode, findAll, render, textOf, type Node } from "../../test/renderer";
 import type { Binding } from "../../keys";
@@ -16,6 +17,7 @@ const h = vi.hoisted(() => ({
   tests: [] as Record<string, string | null>[],
   testResult: undefined as Record<string, unknown> | undefined,
   stepUps: 0,
+  guard: null as ((to: unknown, go: () => void) => boolean) | null,
 }));
 
 vi.mock("../../api", async (orig) => {
@@ -40,6 +42,15 @@ vi.mock("../../api", async (orig) => {
   };
 });
 
+vi.mock("./api", async (orig) => {
+  const real = await orig<typeof import("./api")>();
+  return {
+    ...real,
+    getBackupInfo: async () => ({ mode: "local", dir: "/data", externalURL: "http://localhost:9422/", confirm: "restore", maxUpload: 64 << 20, previewTTL: 600, minPassphrase: 16, safetyOnDisk: true }),
+    getBucketStatus: async () => ({ enabled: false }),
+  };
+});
+
 vi.mock("../../auth/stepup", () => ({
   withStepUp: async <T>(fn: () => Promise<T>): Promise<T> => {
     h.stepUps++;
@@ -47,7 +58,7 @@ vi.mock("../../auth/stepup", () => ({
   },
 }));
 
-import { STORAGE_MANAGED_TEXT, StorageSettings } from "./StorageSettings";
+import BackupSection, { STORAGE_MANAGED_TEXT } from "./BackupSection";
 
 const row = (key: string, over: Record<string, unknown> = {}) => ({
   key,
@@ -94,24 +105,31 @@ const back = vi.fn();
 const env = {
   me: { groups: ["k9w:super-admin"], mode: "local" },
   flash,
-  back: vi.fn(),
+  back,
   setView: (v: ViewHandle | null) => (view = v),
-  router: { setGuard: () => () => undefined },
+  router: {
+    setGuard: (g: (to: unknown, go: () => void) => boolean) => {
+      h.guard = g;
+      return () => {
+        if (h.guard === g) h.guard = null;
+      };
+    },
+  },
 } as unknown as Env;
 
-function mount(): Node {
+function mount(): { root: Node; dispose: () => void } {
   const root = createNode("root");
-  render(
+  const dispose = render(
     () =>
       createComponent(EnvCtx.Provider as any, {
         value: env,
         get children() {
-          return createComponent(StorageSettings as any, { onBack: back });
+          return createComponent(BackupSection as any, {});
         },
       }) as any,
     root,
   );
-  return root;
+  return { root, dispose };
 }
 
 const all = (n: Node): Node[] => [n, ...n.kids.flatMap(all)];
@@ -123,7 +141,7 @@ const flush = () => vi.advanceTimersByTimeAsync(10);
 
 beforeEach(() => {
   vi.useFakeTimers();
-  Object.assign(h, { state: local(), gets: 0, testResult: undefined, stepUps: 0 });
+  Object.assign(h, { state: local(), gets: 0, testResult: undefined, stepUps: 0, guard: null });
   h.puts.length = 0;
   h.tests.length = 0;
   view = null;
@@ -138,16 +156,24 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("the object storage settings", () => {
-  it("local mode: the rows, a write-only secret, the test of the values on screen", async () => {
-    const root = mount();
+describe("the inline object storage settings", () => {
+  it("local mode: inline rows, c jumps to first setting, write-only secret, test on screen, SaveBar has Save/Discard only", async () => {
+    const { root, dispose } = mount();
     await flush();
-    expect(view!.ctxs).toContain("settings");
-    expect(view!.ctxs).toContain("backupStorage");
+    expect(view!.ctxs).toContain("backup");
+    // Footer has only Save and Discard, no top toolbar.
+    const saveBar = all(root).find((n) => String(n.props.class).includes("savebar"))!;
+    expect(findAll(saveBar, "button").map(textOf)).toEqual(["&lt;s&gt; Save", "&lt;d&gt; Discard"]);
+
+    // c moves cursor to the first Object storage setting row.
+    press("backupConfigure");
+    expect(byId(root, "set-row-backup-enabled")!.props["aria-selected"]).toBe(true);
+
     const secret = byId(root, "set-in-backup-s3-secret-access-key")!;
     expect(secret.props.type).toBe("password");
     expect(secret.props.placeholder).toBe("not set");
     expect(byAttr(root, "data-act")).toBeDefined();
+    expect(all(root).some((n) => n.props["data-act"] === "test")).toBe(true);
 
     type(root, "backup-s3-bucket", "my-bucket");
     type(root, "backup-s3-secret-access-key", SECRET);
@@ -180,10 +206,11 @@ describe("the object storage settings", () => {
     await flush();
     expect(textOf(byAttr(root, "data-storage-test")!)).toContain("HTTP 403 AccessDenied");
     expect(byAttr(root, "data-test-ok")!.props["data-test-ok"]).toBe("false");
+    dispose();
   });
 
   it("saves after the summary (the secret masked) and a step-up, then waits for the restart", async () => {
-    const root = mount();
+    const { root, dispose } = mount();
     await flush();
     type(root, "backup-s3-bucket", "my-bucket");
     type(root, "backup-s3-secret-access-key", SECRET);
@@ -198,16 +225,20 @@ describe("the object storage settings", () => {
     expect(h.stepUps).toBe(1);
     expect(h.puts).toEqual([{ "backup-s3-bucket": "my-bucket", "backup-s3-secret-access-key": SECRET }]);
     expect(flash).toHaveBeenCalledWith("settings saved: k9w restarted", "info");
+    dispose();
   });
 
-  it("Esc goes back, but asks first with unsaved edits; r removes a web access key with its secret", async () => {
+  it("x removes a web access key with its secret; leaving with unsaved edits asks first", async () => {
     h.state = local();
     (h.state.settings as Record<string, unknown>[])[4] = row("backup-s3-access-key-id", { value: "AKIA1", source: "web" });
     (h.state.settings as Record<string, unknown>[])[5] = row("backup-s3-secret-access-key", { kind: "secret", set: true, source: "web" });
-    const root = mount();
+    const { root, dispose } = mount();
     await flush();
-    press("escape");
-    expect(back).toHaveBeenCalledTimes(1);
+    // Clean leave passes through the guard immediately.
+    expect(h.guard!("/other", vi.fn())).toBe(true);
+
+    // Jump to first storage setting, move down 4 rows to access-key-id, press x (settingReset).
+    press("backupConfigure");
     for (let i = 0; i < 4; i++) press("down");
     press("settingReset");
     await flush();
@@ -219,15 +250,18 @@ describe("the object storage settings", () => {
     const cancel = findAll(dialog, "button").find((b) => textOf(b).includes("Cancel"))!;
     (cancel.props.onClick as () => void)();
     await flush();
-    press("escape");
-    await flush();
-    expect(back).toHaveBeenCalledTimes(1);
-    expect(textOf(root)).toContain("Unsaved changes in Object storage: 2 changes");
+
+    // Dirty leave guard asks first.
+    const go = vi.fn();
+    expect(h.guard!("/other", go)).toBe(false);
+    expect(go).not.toHaveBeenCalled();
+    expect(textOf(root)).toContain("Unsaved changes in Backup: 2 changes");
+    dispose();
   });
 
-  it("a cluster: read-only, the source helm, no secret, the Helm values to copy, no test", async () => {
+  it("a cluster: read-only, the source helm, no secret, the Helm values row, no test button", async () => {
     h.state = cluster();
-    const root = mount();
+    const { root, dispose } = mount();
     await flush();
     expect(textOf(root)).toContain("helm-bucket");
     expect(textOf(root)).toContain("helm");
@@ -236,15 +270,17 @@ describe("the object storage settings", () => {
     expect(textOf(byAttr(root, "data-helm-snippet")!)).toContain("stsTo");
     expect(all(root).some((n) => n.props["data-act"] === "test")).toBe(false);
     press("backupTest");
+    press("backupConfigure");
     press("settingEdit");
     expect(flash).toHaveBeenCalledWith(expect.stringContaining("backup.objectStorage"), "warn");
     expect(h.tests).toHaveLength(0);
+    dispose();
   });
 });
 
-describe("the object storage settings: the remaining wordings", () => {
+describe("the inline object storage settings: the remaining wordings", () => {
   it("a test with no prefix and a step it does not know; a read-only form with no hint", async () => {
-    const root = mount();
+    const { root, dispose } = mount();
     await flush();
     h.testResult = { ok: true, endpoint: "e", bucket: "b", prefix: "", steps: [{ step: "future-step", ok: true, message: "fine" }] };
     press("backupTest");
@@ -252,12 +288,14 @@ describe("the object storage settings: the remaining wordings", () => {
     const res = textOf(byAttr(root, "data-storage-test")!);
     expect(res).toContain("prefix (none)");
     expect(res).toContain("future-step: fine");
+    dispose();
 
     h.state = { ...cluster(), hint: undefined };
-    mount();
+    const m2 = mount();
     await flush();
     flash.mockClear();
     press("backupTest");
     expect(flash).toHaveBeenCalledWith(STORAGE_MANAGED_TEXT, "warn");
+    m2.dispose();
   });
 });

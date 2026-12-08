@@ -176,7 +176,7 @@ test("a change made meanwhile is never overwritten: diff, keep editing, reload",
   await page.keyboard.press("Control+s");
   const d = dialog();
   await expect(d).toContainText("changed since you opened it; nothing was written");
-  await d.getByRole("button", { name: "Diff", exact: true }).click();
+  await d.getByRole("button", { name: "<Diff>", exact: true }).click();
   await expect(d.locator(".diff .diff-del")).toContainText(["theirs: meanwhile"]);
   await expect(d.locator(".diff .diff-add").filter({ hasText: "mode: yours" })).toHaveCount(1);
   await xshot(page, "conflict");
@@ -201,7 +201,7 @@ test("a change made meanwhile is never overwritten: diff, keep editing, reload",
   await editorText(page).click();
   await page.keyboard.press("Control+s");
   await expect(d).toContainText("changed since you opened it");
-  await d.getByRole("button", { name: "Reload" }).click();
+  await d.getByRole("button", { name: "<Reload>" }).click();
   await expect(editorText(page)).toContainText("theirs: meanwhile");
   await expect(title(page)).not.toContainText("[modified]");
   await setYaml(page, (await objYaml(cmPath)).replace("mode: original", "mode: forced-by-k9w"));

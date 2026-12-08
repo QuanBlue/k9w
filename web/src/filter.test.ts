@@ -73,6 +73,31 @@ describe("filter highlight", () => {
     expect(runs.map((r) => r.text).join("")).toBe("a<b>&c");
     expect(spanRuns("abc", [])).toEqual([{ text: "abc", hit: false }]);
   });
+  it("cuts runs that start at the beginning, touch each other or end at the end", () => {
+    expect(spanRuns("abcd", [
+      [0, 1],
+      [1, 2],
+      [3, 4],
+    ])).toEqual([
+      { text: "a", hit: true },
+      { text: "b", hit: true },
+      { text: "c", hit: false },
+      { text: "d", hit: true },
+    ]);
+  });
+  it("marks nothing when lower-casing changes the text's length (the spans would be off)", () => {
+    expect("İstanbul".toLowerCase().length).not.toBe("İstanbul".length);
+    expect(spans("İstanbul", "stan")).toEqual([]);
+  });
+  it("an expression without spans marks nothing", () => {
+    expect(highlightSpans("abc", { needle: "b", invert: false, test: () => true })).toEqual([]);
+  });
+  it("expressions: paths that meet again, an empty match at the start, and texts too long to mark", () => {
+    expect(spans("xb", "(a?)?b")).toEqual([[1, 2]]);
+    expect(spans("bab", "a*")).toEqual([[1, 2]]);
+    expect(spans("a".repeat(401), "a+")).toEqual([]);
+    expect(spans("a".repeat(400), "a+")).toEqual([[0, 400]]);
+  });
 });
 
 describe("locate (filter paint)", () => {

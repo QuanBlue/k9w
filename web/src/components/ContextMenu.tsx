@@ -3,15 +3,17 @@
 // Up/Down/j/k move, Enter runs, Esc, a click outside or a right click on the backdrop close it.
 // The logic (items, placement, keys) is in ctxmenu.ts.
 
-import { createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { createEffect, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { Hints } from "./MenuBox";
-import { ctxKey, keepsNative, placeMenu } from "./ctxmenu";
+import { ctxKey, keepsNative, placeInfoTip, placeMenu } from "./ctxmenu";
 import "./menu.css";
 
 export interface CtxItem {
   label: string;
   /** The key that does the same, shown on the right ("d", "ctrl-d"). */
   key?: string;
+  /** Optional longer explanation shown in a popover next to the menu on hover or keyboard selection. */
+  info?: string;
   run: () => void;
   danger?: boolean;
 }
@@ -68,13 +70,51 @@ export function installNativeGuard(): () => void {
   return () => document.removeEventListener("contextmenu", onMenu, true);
 }
 
+const TIP_ID = "ctx-item-tip";
+
 function Menu(props: { m: CtxMenu }): JSX.Element {
   let box!: HTMLDivElement;
+  let tipEl: HTMLDivElement | undefined;
+  const rowEls: (HTMLDivElement | undefined)[] = [];
   const items = props.m.items;
+  const hasInfo = items.some((it) => !!it.info);
   const [at, setAt] = createSignal(0);
+  const [tipAt, setTipAt] = createSignal<number | null>(null);
   const [pos, setPos] = createSignal<{ left: number; top: number; maxH: number }>({ left: props.m.x, top: props.m.y, maxH: 0 });
+  const [tipPos, setTipPos] = createSignal<{ left: number; top: number; side: "right" | "left" }>({ left: props.m.x, top: props.m.y, side: "right" });
   const returnTo = document.activeElement as HTMLElement | null;
 
+  const tipIdx = (): number | null => {
+    const i = tipAt();
+    return i !== null && items[i]?.info ? i : null;
+  };
+  const tipItem = (): CtxItem | undefined => {
+    const i = tipIdx();
+    return i === null ? undefined : items[i];
+  };
+
+  function placeTip() {
+    const i = tipIdx();
+    if (i === null || !tipEl) return;
+    const br = box.getBoundingClientRect();
+    const rr = rowEls[i]?.getBoundingClientRect();
+    const tr = tipEl.getBoundingClientRect();
+    const menuRect = { left: br.left ?? pos().left, top: br.top ?? pos().top, width: br.width, height: br.height };
+    const rowRect = { top: rr?.top ?? menuRect.top, height: rr?.height ?? 0 };
+    setTipPos(placeInfoTip(menuRect, rowRect, { w: tr.width, h: tr.height }, { w: window.innerWidth, h: window.innerHeight }));
+  }
+
+  createEffect(() => {
+    const i = tipIdx();
+    pos();
+    if (i === null) return;
+    queueMicrotask(placeTip);
+  });
+
+  function hover(i: number) {
+    if (at() !== i) setAt(i);
+    if (tipAt() !== i) setTipAt(i);
+  }
   function close(restore = true) {
     closeContextMenu();
     if (restore) queueMicrotask(() => returnTo?.isConnected && returnTo.focus({ preventScroll: true }));
@@ -90,8 +130,10 @@ function Menu(props: { m: CtxMenu }): JSX.Element {
     if (!r.held) return;
     e.preventDefault();
     e.stopPropagation();
-    if (r.act.kind === "move") setAt(r.act.to);
-    else if (r.act.kind === "choose") choose(r.act.at);
+    if (r.act.kind === "move") {
+      setAt(r.act.to);
+      setTipAt(r.act.to);
+    } else if (r.act.kind === "choose") choose(r.act.at);
     else if (r.act.kind === "close") close();
   }
   onMount(() => {
@@ -123,22 +165,31 @@ function Menu(props: { m: CtxMenu }): JSX.Element {
       <div
         ref={box}
         class="menu-box ctx-box"
+        classList={{ "ctx-has-info": hasInfo }}
         role="menu"
         tabindex="-1"
         aria-label={props.m.title}
         style={{ left: `${pos().left}px`, top: `${pos().top}px`, "max-height": pos().maxH ? `${pos().maxH}px` : undefined }}
       >
-        <div class="menu-body">
+        <div class="menu-body" onMouseLeave={() => setTipAt(null)}>
           <For each={items}>
             {(it, i) => (
               <div
+                ref={(el) => (rowEls[i()] = el)}
                 role="menuitem"
                 class="picker-item ctx-item"
                 classList={{ sel: at() === i(), "ctx-danger": !!it.danger }}
-                onMouseMove={() => at() !== i() && setAt(i())}
+                aria-describedby={tipIdx() === i() ? TIP_ID : undefined}
+                onMouseEnter={() => hover(i())}
+                onMouseMove={() => hover(i())}
                 onClick={() => choose(i())}
               >
                 <span class="ctx-label">{it.label}</span>
+                <Show when={it.info}>
+                  <span class="ctx-info" aria-hidden="true">
+                    ⓘ
+                  </span>
+                </Show>
                 <Show when={it.key}>
                   <span class="ctx-key">&lt;{it.key}&gt;</span>
                 </Show>
@@ -156,6 +207,19 @@ function Menu(props: { m: CtxMenu }): JSX.Element {
           />
         </div>
       </div>
+      <Show when={tipItem()}>
+        {(item) => (
+          <div ref={tipEl} id={TIP_ID} class="ctx-tip" role="tooltip" data-side={tipPos().side} style={{ left: `${tipPos().left}px`, top: `${tipPos().top}px` }}>
+            <div class="ctx-tip-head">
+              <span>{item().label}</span>
+              <Show when={item().key}>
+                <span class="ctx-tip-key">&lt;{item().key}&gt;</span>
+              </Show>
+            </div>
+            <div class="ctx-tip-body">{item().info}</div>
+          </div>
+        )}
+      </Show>
     </div>
   );
 }

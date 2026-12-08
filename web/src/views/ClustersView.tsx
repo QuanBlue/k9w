@@ -567,7 +567,8 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
   createEffect(() =>
     env.setView({
       ctxs: isAdmin(env.me) ? ["global", "nav", "table", "clusters"] : ["global", "nav", "table"],
-      labels: { select: "Open cluster" },
+      labels: { select: "Open" },
+      infos: { select: "Switch to this cluster and browse its resources. Available to any admin with access." },
       helpTitle: "Clusters",
       act,
       filter: { value: m.filter, set: m.setFilter, label: "Filter" },

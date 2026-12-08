@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { bindingsFor, type KeyCtx } from "../keys";
-import { ctxKey, keepsNative, placeMenu, rowMenuItems } from "./ctxmenu";
+import { ctxKey, keepsNative, placeInfoTip, placeMenu, rowMenuItems } from "./ctxmenu";
 
 const POD: KeyCtx[] = ["global", "nav", "table", "res", "nsKeys", "pod", "alllogs", "usage", "marks", "owner", "delete", "edit", "kill", "scale"];
 
@@ -50,6 +50,67 @@ describe("rowMenuItems", () => {
       { keys: ["D"], action: "describe", help: "Describe again", hint: true, ctx: "pod", group: "resource" },
     ] as never);
     expect(twice).toEqual([{ action: "describe", label: "Describe", key: "d", press: "d" }]);
+  });
+
+  it("carries binding info and view info overrides, including every cluster action", () => {
+    const clusters = rowMenuItems(
+      bindingsFor(["global", "nav", "table", "clusters"]),
+      { select: "Open" },
+      [],
+      { select: "Switch to this cluster and browse its resources." },
+    );
+    expect(clusters.map((i) => [i.label, i.key])).toEqual([
+      ["Open", "enter"],
+      ["Add", "a"],
+      ["Edit", "e"],
+      ["Access", "x"],
+      ["Label & colour", "m"],
+      ["Metrics source", "p"],
+      ["Right-sizing", "shift-r"],
+      ["Test connection", "t"],
+      ["RBAC YAML", "y"],
+      ["Delete", "ctrl-d"],
+      ["Legend", "i"],
+    ]);
+    for (const item of clusters) {
+      expect(item.info, item.action).toBeTruthy();
+      expect(item.label.split(/\s+/).length, item.label).toBeLessThanOrEqual(3);
+    }
+    expect(clusters[0]!.info).toBe("Switch to this cluster and browse its resources.");
+    // Override wins over Binding.info
+    const custom = rowMenuItems(bindingsFor(["global", "nav", "table", "clusters"]), {}, [], { clusterAdd: "Custom add info" });
+    expect(custom.find((i) => i.action === "clusterAdd")!.info).toBe("Custom add info");
+  });
+});
+
+describe("placeInfoTip", () => {
+  const view = { w: 1000, h: 600 };
+  const tip = { w: 260, h: 70 };
+
+  it("places to the right of the menu aligned with the row when it fits", () => {
+    expect(placeInfoTip({ left: 200, top: 100, width: 220, height: 240 }, { top: 180, height: 20 }, tip, view)).toEqual({
+      left: 428,
+      top: 176,
+      side: "right",
+    });
+  });
+
+  it("flips to the left when it would overflow the right edge of the viewport", () => {
+    expect(placeInfoTip({ left: 720, top: 100, width: 220, height: 240 }, { top: 180, height: 20 }, tip, view)).toEqual({
+      left: 452,
+      top: 176,
+      side: "left",
+    });
+  });
+
+  it("clamps inside the viewport when neither side has enough room, picking the wider side", () => {
+    const narrow = { w: 400, h: 300 };
+    // More room on the right
+    const r = placeInfoTip({ left: 40, top: 20, width: 150, height: 180 }, { top: 10, height: 20 }, { w: 250, h: 80 }, narrow, 8, 8);
+    expect(r).toEqual({ left: 142, top: 8, side: "right" });
+    // More room on the left
+    const l = placeInfoTip({ left: 210, top: 20, width: 150, height: 180 }, { top: 260, height: 20 }, { w: 250, h: 80 }, narrow, 8, 8);
+    expect(l).toEqual({ left: 8, top: 212, side: "left" });
   });
 });
 

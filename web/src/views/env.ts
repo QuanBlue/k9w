@@ -27,6 +27,8 @@ export interface ViewHandle {
   ctxs: readonly KeyCtx[];
   /** Overrides for binding labels, e.g. Enter -> "Containers". */
   labels?: Partial<Record<string, string>>;
+  /** Overrides for action info descriptions shown in row menu tooltips. */
+  infos?: Partial<Record<string, string>>;
   helpTitle: string;
   act(b: Binding, e: KeyboardEvent): void;
   filter?: FilterTarget;

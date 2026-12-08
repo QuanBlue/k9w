@@ -9,6 +9,12 @@ change flags, chart values or the API.
 
 ### Changed
 
+- **Admin > Clusters action menu**: shortened every menu label to 1–3 k9s-style words (`Open`,
+  `Add`, `Edit`, `Access`, `Label & colour`, `Metrics source`, `Right-sizing`, `Test connection`,
+  `RBAC YAML`, `Delete`, `Legend`) and added an optional per-option `info` tooltip in the shared
+  context menu (`ⓘ` marker between label and key hint; themed popover next to the menu on mouse
+  hover or `j`/`k`/arrow selection, flipping left near the viewport edge and linked via
+  `aria-describedby`).
 - Default dark theme (`k9s`): tuned the palette to sit halfway between the original high-glare
   black/white skin and a softer blue-black pass (deep blue-black background `#0a0e14`, crisp
   cool off-white text `#e6eaef` at ~16:1 contrast, balanced accents, statuses and borders, and a

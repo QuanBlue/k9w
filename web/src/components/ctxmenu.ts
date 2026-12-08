@@ -11,6 +11,8 @@ export interface RowAction {
   /** The key as shown ("d", "ctrl-d", "enter"). */
   key: string;
   press: string;
+  /** Optional longer explanation shown in the row menu's info popover. */
+  info?: string;
 }
 
 // Keys that mean something for the view as a whole, not for the row under the pointer.
@@ -23,7 +25,12 @@ const NOT_ROW_ACTION = new Set(["filter", "help", "ai", "escape", "command", "di
  * what the server or the user's role switches off (the hints leave it out too). Enter is listed
  * though it has no hint: it opens the row.
  */
-export function rowMenuItems(bs: readonly Binding[], labels: Partial<Record<string, string>> = {}, hidden: readonly string[] = []): RowAction[] {
+export function rowMenuItems(
+  bs: readonly Binding[],
+  labels: Partial<Record<string, string>> = {},
+  hidden: readonly string[] = [],
+  infos: Partial<Record<string, string>> = {},
+): RowAction[] {
   const out: RowAction[] = [];
   const seen = new Set<string>();
   for (const b of bs) {
@@ -31,9 +38,50 @@ export function rowMenuItems(bs: readonly Binding[], labels: Partial<Record<stri
     if (!b.hint && b.action !== "select") continue;
     if (seen.has(b.action)) continue;
     seen.add(b.action);
-    out.push({ action: b.action, label: labels[b.action] ?? b.help, key: displayKey(b.keys[0]!), press: b.keys[0]! });
+    const info = infos[b.action] ?? b.info;
+    out.push({ action: b.action, label: labels[b.action] ?? b.help, key: displayKey(b.keys[0]!), press: b.keys[0]!, ...(info ? { info } : {}) });
   }
   return out;
+}
+
+/**
+ * Where an option's info popover goes next to the menu: to the right when it fits, else flipped to
+ * the left, clamped inside the viewport (`room` px clear) and aligned with the hovered/selected row.
+ */
+export function placeInfoTip(
+  menu: { left: number; top: number; width: number; height: number },
+  row: { top: number; height: number },
+  tip: { w: number; h: number },
+  view: { w: number; h: number },
+  gap = 8,
+  room = 8,
+): { left: number; top: number; side: "right" | "left" } {
+  const rightLeft = menu.left + menu.width + gap;
+  const leftLeft = menu.left - gap - tip.w;
+  let side: "right" | "left";
+  let rawLeft: number;
+  if (rightLeft + tip.w <= view.w - room) {
+    side = "right";
+    rawLeft = rightLeft;
+  } else if (leftLeft >= room) {
+    side = "left";
+    rawLeft = leftLeft;
+  } else {
+    const spaceRight = view.w - room - (menu.left + menu.width);
+    const spaceLeft = menu.left - room;
+    if (spaceRight >= spaceLeft) {
+      side = "right";
+      rawLeft = rightLeft;
+    } else {
+      side = "left";
+      rawLeft = leftLeft;
+    }
+  }
+  const maxLeft = Math.max(room, view.w - room - tip.w);
+  const left = Math.round(Math.max(room, Math.min(rawLeft, maxLeft)));
+  const maxTop = Math.max(room, view.h - room - tip.h);
+  const top = Math.round(Math.max(room, Math.min(row.top - 4, maxTop)));
+  return { left, top, side };
 }
 
 /**

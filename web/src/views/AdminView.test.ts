@@ -64,6 +64,7 @@ function makeSection(name: string, withHandle = true) {
           e.setView({
             ctxs: ["global", "table"],
             labels: { select: "Open" },
+            infos: { select: "Open row" },
             helpTitle: name,
             act: h.childAct,
             filter: { value: () => "", set: () => {}, label: "Filter" },

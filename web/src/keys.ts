@@ -84,6 +84,7 @@ export type Action =
   | "clusterEdit"
   | "clusterAccess"
   | "clusterLook"
+  | "clusterMetrics"
   | "clusterTest"
   | "clusterRbac"
   | "clusterRefresh"
@@ -436,6 +437,7 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["e"], action: "clusterEdit", help: "Edit cluster", ctx: "clusters", group: "resource", hint: true },
   { keys: ["x"], action: "clusterAccess", help: "Who may use the cluster", ctx: "clusters", group: "resource", hint: true },
   { keys: ["m"], action: "clusterLook", help: "Header label and colour", ctx: "clusters", group: "resource", hint: true },
+  { keys: ["p"], action: "clusterMetrics", help: "Metrics source (Prometheus)", ctx: "clusters", group: "resource", hint: true },
   { keys: ["t"], action: "clusterTest", help: "Test the connection", ctx: "clusters", group: "resource", hint: true },
   { keys: ["y"], action: "clusterRbac", help: "RBAC YAML", ctx: "clusters", group: "resource", hint: true },
   { keys: ["C-d"], action: "clusterDelete", help: "Delete cluster", ctx: "clusters", group: "resource", hint: true },

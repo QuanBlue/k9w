@@ -1,7 +1,7 @@
 // Admin > Clusters: the primary cluster and the remote clusters an admin added, as a k9s-style
 // table (ID NAME MARK SERVER AUTH MODE STATUS VERSION NODES CPU MEM LATENCY ACCESS RBAC UPDATED LAST ERROR; the
 // monitor's snapshot fills the middle ones). Every action is a key; a row has one edit button that opens a
-// modal with its actions (EditModal), and the toolbar has add and access. a add,
+// modal with its actions (EditModal), and the toolbar has add and access. a add, p metrics source,
 // e edit, x access, m mark, t test, y RBAC YAML, i what the columns mean, ctrl-d delete, Enter open (switch to that cluster). Changes need
 // a recent two-factor step-up (withStepUp); the table is re-read every minute, as the monitor checks.
 // The primary cluster is the one k9w runs with: it is tested and opened like the others, and its edit
@@ -12,20 +12,26 @@ import { adminRows, CONNECTION_ADMIN_ONLY, rbacCell } from "../access";
 import {
   addCluster,
   ApiError,
+  clearMetricsSource,
   deleteCluster,
   errorText,
   failedTest,
+  getMetricsSource,
   isAdmin,
   isSuperAdmin,
   listAdminClusters,
   markRbacApplied,
   putClusterAccess,
+  putMetricsSource,
+  testMetricsSource,
   testNewCluster,
   testStoredCluster,
   updateCluster,
   type AccessEntry,
   type AdminCluster,
   type ClusterTest,
+  type MetricsBody,
+  type MetricsTest,
   type PromotedLink,
 } from "../api";
 import { withStepUp } from "../auth/stepup";
@@ -36,6 +42,7 @@ import { ClusterDialog, type SaveFailure } from "../components/ClusterDialog";
 import { ConfirmDialog } from "../components/Dialogs";
 import { PrimaryDialog, type PrimaryValues } from "../components/PrimaryDialog";
 import { LookDialog } from "../components/LookDialog";
+import { MetricsDialog } from "../components/MetricsDialog";
 import { RbacDialog } from "../components/RbacDialog";
 import { CLUSTER_COLS, clusterBody, clusterRows, errorDetail, lookClass, modeClass, modeText, rbacClass, statusClass, statusLabel, testSummary, type ClusterForm, type Look } from "../clusters";
 import { ClusterMark } from "../components/ClusterMark";
@@ -52,7 +59,7 @@ import { focusGrid, tableKeys, TableFrame } from "./TableView";
 
 const REFRESH_MS = 60_000;
 
-type Dlg = { k: "info"; page: number } | { k: "form"; cluster?: AdminCluster } | { k: "confirm"; id: string } | { k: "primary" } | { k: "access"; cluster: AdminCluster } | { k: "promoted"; links: PromotedLink[]; then?: () => void } | { k: "look"; cluster: AdminCluster };
+type Dlg = { k: "info"; page: number } | { k: "form"; cluster?: AdminCluster } | { k: "confirm"; id: string } | { k: "primary" } | { k: "access"; cluster: AdminCluster } | { k: "promoted"; links: PromotedLink[]; then?: () => void } | { k: "look"; cluster: AdminCluster } | { k: "metrics"; cluster: AdminCluster };
 
 const PRIMARY_KEYS = ["kubeconfig", "context"] as const;
 
@@ -257,6 +264,9 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
       case "clusterLook":
         if (canWrite("label") && (c = cur())) setDlg({ k: "look", cluster: c });
         return;
+      case "clusterMetrics":
+        if (canWrite("metrics source") && (c = cur())) setDlg({ k: "metrics", cluster: c });
+        return;
       case "clusterTest":
         if ((c = cur())) void runTest(c);
         return;
@@ -352,6 +362,41 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
     }
   }
 
+  async function onMetricsSave(body: MetricsBody): Promise<string | null> {
+    const d = dlg();
+    if (d?.k !== "metrics") return null;
+    try {
+      await withStepUp(() => putMetricsSource(d.cluster.id, body));
+      close();
+      env.flash(`metrics source of ${d.cluster.id} saved`);
+      return null;
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "stepup_required") return "cancelled: saving needs a two-factor verification";
+      return errorText(e).replace(/^\d+ /, "");
+    }
+  }
+
+  async function onMetricsTest(body: MetricsBody): Promise<MetricsTest> {
+    const d = dlg();
+    const id = d?.k === "metrics" ? d.cluster.id : "";
+    const { secret, ...config } = body;
+    return withStepUp(() => testMetricsSource(id, { config, secret }));
+  }
+
+  async function onMetricsClear(): Promise<string | null> {
+    const d = dlg();
+    if (d?.k !== "metrics") return null;
+    try {
+      await withStepUp(() => clearMetricsSource(d.cluster.id));
+      close();
+      env.flash(`metrics source of ${d.cluster.id} removed`);
+      return null;
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "stepup_required") return "cancelled: removing needs a two-factor verification";
+      return errorText(e).replace(/^\d+ /, "");
+    }
+  }
+
   /** The manifest was applied on the cluster: remember it, so it stops being out of date. */
   async function onApplied(id: string): Promise<boolean> {
     try {
@@ -394,6 +439,7 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
         : { key: "e", label: "edit connection", title: "Edit (e)", disabled: !writable(), onClick: go("clusterEdit") },
       { key: "x", label: "access", title: "Who may use the cluster (x)", disabled: !writable(), onClick: go("clusterAccess") },
       { key: "m", label: "mark", title: "Header label and colour (m)", disabled: !writable(), onClick: go("clusterLook") },
+      { key: "p", label: "metrics", title: "Prometheus or VictoriaMetrics for right-sizing (p)", disabled: !writable(), onClick: go("clusterMetrics") },
       { key: "t", label: "test", title: "Test the connection (t)", onClick: go("clusterTest") },
       {
         key: "^d",
@@ -573,6 +619,8 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
             <AccessDialog cluster={d.cluster} restricted={restricted()} onSave={onAccessSave} onCancel={close} />
           ) : d.k === "look" ? (
             <LookDialog cluster={d.cluster} onSave={onLookSave} onCancel={close} />
+          ) : d.k === "metrics" ? (
+            <MetricsDialog cluster={d.cluster} load={() => getMetricsSource(d.cluster.id)} onSave={onMetricsSave} onTest={onMetricsTest} onClear={onMetricsClear} onCancel={close} />
           ) : d.k === "form" ? (
             <ClusterDialog cluster={d.cluster} restricted={restricted()} onTest={onTest} onSave={onSave} onCancel={close} onRbac={() => setRbac(d.cluster?.id ?? "")} />
           ) : (

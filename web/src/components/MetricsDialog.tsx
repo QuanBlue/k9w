@@ -1,0 +1,200 @@
+// Admin > Clusters, `p`: the metrics source of a cluster, the Prometheus or VictoriaMetrics that
+// right-sizing and the assistant ask. The secret is typed here and never shown again: a stored one
+// is "set", and an empty field keeps it.
+
+import { createSignal, onMount, Show, type JSX } from "solid-js";
+import type { AdminCluster, MetricsBody, MetricsStored, MetricsTest, MetricsView } from "../api";
+import { emptyMetricsForm, METRICS_AUTHS, METRICS_KINDS, metricsBody, metricsForm, metricsProblem, metricsSourceText, metricsTestSummary, type MetricsForm } from "../metrics";
+import { isDirty } from "../dirty";
+import { Modal, useDiscardGuard } from "./Dialogs";
+import { Select } from "./Select";
+
+export function MetricsDialog(props: {
+  cluster: AdminCluster;
+  /** Reads the stored source (and the deployment's default). */
+  load: () => Promise<MetricsView>;
+  /** Saves; resolves with an error text, or null when it is stored (the caller closes the dialog). */
+  onSave: (body: MetricsBody) => Promise<string | null>;
+  /** Tests the form as typed (saved or not). */
+  onTest: (body: MetricsBody) => Promise<MetricsTest>;
+  /** Removes the source set here; resolves with an error text, or null. */
+  onClear: () => Promise<string | null>;
+  onCancel: () => void;
+}): JSX.Element {
+  const [view, setView] = createSignal<MetricsView | undefined>();
+  const [initial, setInitial] = createSignal<MetricsForm>(emptyMetricsForm());
+  const [f, setF] = createSignal<MetricsForm>(emptyMetricsForm());
+  const [err, setErr] = createSignal("");
+  const [note, setNote] = createSignal("");
+  const [busy, setBusy] = createSignal(false);
+  const guard = useDiscardGuard(() => isDirty(initial(), f()), () => props.onCancel());
+  const stored = (): MetricsStored | undefined => view()?.override;
+
+  function set<K extends keyof MetricsForm>(k: K, v: MetricsForm[K]) {
+    setF({ ...f(), [k]: v });
+    setErr("");
+    setNote("");
+  }
+
+  onMount(async () => {
+    try {
+      const v = await props.load();
+      setView(v);
+      const form = metricsForm(v.override);
+      setInitial(form);
+      setF(form);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message.replace(/^\d+ /, "") : "cannot read the source");
+    }
+  });
+
+  async function save() {
+    if (busy()) return;
+    const problem = metricsProblem(f(), stored());
+    if (problem) return setErr(problem);
+    setBusy(true);
+    const msg = await props.onSave(metricsBody(f()));
+    setBusy(false);
+    if (msg) setErr(msg);
+  }
+
+  async function test() {
+    if (busy()) return;
+    const problem = metricsProblem(f(), stored());
+    if (problem) return setErr(problem);
+    setBusy(true);
+    setNote("testing...");
+    try {
+      setNote(metricsTestSummary(await props.onTest(metricsBody(f()))));
+    } catch (e) {
+      setNote("");
+      setErr(e instanceof Error ? e.message.replace(/^\d+ /, "") : "the test failed");
+    }
+    setBusy(false);
+  }
+
+  async function clear() {
+    if (busy()) return;
+    setBusy(true);
+    const msg = await props.onClear();
+    setBusy(false);
+    if (msg) setErr(msg);
+  }
+
+  return (
+    <>
+      <Modal title={`Metrics source of ${props.cluster.id}`} onCancel={guard.request}>
+        <form
+          class="auth-form cl-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void save();
+          }}
+        >
+          <div class="cl-hint">
+            Now: {metricsSourceText(view())}.
+            <Show when={view()?.default && view()?.source !== "override"}> Saving here replaces the deployment's Prometheus for this cluster.</Show>
+          </div>
+          <div class="cl-grid">
+            <label for="ms-kind">Kind</label>
+            <div class="cl-ctl">
+              <Select id="ms-kind" value={f().kind} options={METRICS_KINDS} onChange={(v) => set("kind", v as MetricsForm["kind"])} />
+            </div>
+            <label for="ms-url">Address</label>
+            <div class="cl-ctl">
+              <input
+                id="ms-url"
+                autocomplete="off"
+                spellcheck={false}
+                placeholder="http://prometheus.monitoring:9090"
+                value={f().url}
+                onInput={(e) => set("url", e.currentTarget.value)}
+              />
+              <div class="cl-hint">of the server, or of the vmselect of a VictoriaMetrics cluster (without /select/...)</div>
+            </div>
+            <Show when={f().kind === "victoriametrics-cluster"}>
+              <label for="ms-tenant">Tenant</label>
+              <div class="cl-ctl">
+                <input id="ms-tenant" autocomplete="off" spellcheck={false} placeholder="0" value={f().tenant} onInput={(e) => set("tenant", e.currentTarget.value)} />
+                <div class="cl-hint">accountID or accountID:projectID; 0 when empty</div>
+              </div>
+            </Show>
+            <label for="ms-auth">Authentication</label>
+            <div class="cl-ctl">
+              <Select id="ms-auth" value={f().authType} options={METRICS_AUTHS} onChange={(v) => set("authType", v as MetricsForm["authType"])} />
+            </div>
+            <Show when={f().authType === "basic"}>
+              <label for="ms-user">User</label>
+              <div class="cl-ctl">
+                <input id="ms-user" autocomplete="off" spellcheck={false} value={f().username} onInput={(e) => set("username", e.currentTarget.value)} />
+              </div>
+            </Show>
+            <Show when={f().authType !== "none"}>
+              <label for="ms-secret">{f().authType === "basic" ? "Password" : "Token"}</label>
+              <div class="cl-ctl">
+                <input
+                  id="ms-secret"
+                  type="password"
+                  autocomplete="new-password"
+                  spellcheck={false}
+                  placeholder={stored()?.secret === "set" ? "set: leave empty to keep it" : ""}
+                  value={f().secret}
+                  onInput={(e) => set("secret", e.currentTarget.value)}
+                />
+                <div class="cl-hint">stored sealed and never shown again; changing the address needs it again</div>
+              </div>
+            </Show>
+            <label for="ms-ca">CA</label>
+            <div class="cl-ctl">
+              <textarea id="ms-ca" class="cl-area" rows="3" spellcheck={false} autocomplete="off" placeholder="-----BEGIN CERTIFICATE-----" value={f().caPEM} onInput={(e) => set("caPEM", e.currentTarget.value)} />
+              <div class="cl-hint">root certificates for an https address, when the server's are not public</div>
+            </div>
+            <label for="ms-timeout">Timeout</label>
+            <div class="cl-ctl">
+              <input id="ms-timeout" autocomplete="off" spellcheck={false} placeholder="10s" value={f().timeout} onInput={(e) => set("timeout", e.currentTarget.value)} />
+            </div>
+            <span class="cl-label">TLS</span>
+            <div class="cl-ctl">
+              <label class="check">
+                <input type="checkbox" checked={f().insecure} onChange={(e) => set("insecure", e.currentTarget.checked)} />
+                <span class="acct-group">skip certificate check</span>
+              </label>
+              <Show when={f().insecure}>
+                <div class="cl-warn" role="alert">
+                  Warning: the answers and the credential can be read or changed on the way. Use it for a throwaway test only.
+                </div>
+              </Show>
+            </div>
+          </div>
+          <Show when={note()}>
+            <div class="cl-hint" role="status">
+              {note()}
+            </div>
+          </Show>
+          <Show when={err()}>
+            <div class="cl-err" role="alert">
+              {err()}
+            </div>
+          </Show>
+          <div class="row">
+            <button type="submit" class="btn" disabled={busy()}>
+              &lt;OK&gt;
+            </button>
+            <button type="button" class="btn btn-dim" disabled={busy()} onClick={() => void test()}>
+              &lt;Test&gt;
+            </button>
+            <Show when={view()?.source === "override"}>
+              <button type="button" class="btn btn-dim" disabled={busy()} title="Go back to the deployment's Prometheus, or to none" onClick={() => void clear()}>
+                &lt;Remove&gt;
+              </button>
+            </Show>
+            <button type="button" class="btn btn-dim" onClick={() => guard.request()}>
+              &lt;Cancel&gt;
+            </button>
+          </div>
+        </form>
+      </Modal>
+      {guard.dialog()}
+    </>
+  );
+}

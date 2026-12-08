@@ -1034,6 +1034,67 @@ export const testNewCluster = (body: ClusterBody) => request<ClusterTest>("/api/
 /** Tests a stored cluster; fields in the body override the stored ones for this test. */
 export const testStoredCluster = (id: string, body: ClusterBody = {}) => request<ClusterTest>(`${clusterPath(id)}/test`, { method: "POST", body });
 
+// ---- metrics source of a cluster (the Prometheus or VictoriaMetrics that right-sizing and the assistant ask) ----
+
+export type MetricsKind = "prometheus" | "victoriametrics-single" | "victoriametrics-cluster";
+export type MetricsAuth = "none" | "basic" | "bearer";
+
+/** A source as it is sent: everything but the secret. */
+export interface MetricsConfig {
+  kind: MetricsKind;
+  url: string;
+  /** "accountID" or "accountID:projectID" of a VictoriaMetrics cluster. */
+  tenant?: string;
+  authType: MetricsAuth;
+  username?: string;
+  caPEM?: string;
+  insecureSkipTLSVerify: boolean;
+  /** One query's timeout, "10s" when empty. */
+  timeout?: string;
+}
+
+/** The body of a save: the secret is write-only; absent keeps the stored one. */
+export interface MetricsBody extends MetricsConfig {
+  secret?: string;
+}
+
+/** A stored source as it comes back: the secret is only "set" or "not set". */
+export interface MetricsStored extends MetricsConfig {
+  secret?: "set" | "not set";
+  updatedAt?: string;
+  by?: string;
+  problem?: string;
+}
+
+export interface MetricsView {
+  cluster: string;
+  /** "override" (set here), "default" (the deployment's Prometheus) or "none". */
+  source: "override" | "default" | "none";
+  override?: MetricsStored;
+  default?: { url: string; authType: string };
+  writable: boolean;
+}
+
+export interface MetricsTest {
+  ok: boolean;
+  error?: string;
+  tookMs: number;
+  version?: string;
+  targets: number;
+  has: { volumes: boolean; nodeExporter: boolean; containers: boolean };
+  source: string;
+}
+
+const metricsPath = (id: string) => `${clusterPath(id)}/metrics`;
+
+export const getMetricsSource = (id: string) => request<MetricsView>(metricsPath(id));
+/** Saves the source of a cluster (the primary one is "default"); step-up needed. */
+export const putMetricsSource = (id: string, body: MetricsBody) => request<MetricsView>(metricsPath(id), { method: "PUT", body });
+export const clearMetricsSource = (id: string) => request<object>(metricsPath(id), { method: "DELETE" });
+/** Tests the source in use (no body), or the one typed, saved or not. */
+export const testMetricsSource = (id: string, body: { config: MetricsConfig; secret?: string } | null = null) =>
+  request<MetricsTest>(`${metricsPath(id)}/test`, { method: "POST", body: body ?? {} });
+
 /** The connection test an add or update carried in a 502 cluster_unreachable answer. */
 export function failedTest(e: unknown): ClusterTest | undefined {
   if (!(e instanceof ApiError) || e.code !== "cluster_unreachable") return undefined;

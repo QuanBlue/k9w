@@ -102,7 +102,7 @@ Each cluster has its own access table: who may use it, with which role, in which
 
 ![A light theme](../../site/img/theme-light.webp)
 
-`:theme` previews and picks one of 43 themes.
+`:theme` previews and picks one of 45 themes.
 
 ## Try it
 

@@ -640,7 +640,7 @@ The cluster is part of the address, so a tab keeps its cluster across reloads an
 
 ### Themes
 
-Dark: `k9s` (the k9s default skin), `dracula`, `nord`, `gruvbox-dark`, `solarized-dark`, `catppuccin-mocha`, `catppuccin-macchiato`, `catppuccin-frappe`, `one-dark`, `tokyo-night`, `tokyo-night-storm`, `monokai-pro`, `monokai-pro-octagon`, `monokai-pro-machine`, `monokai-pro-ristretto`, `monokai-pro-spectrum`, `rose-pine`, `rose-pine-moon`, `everforest-dark`, `kanagawa`, `ayu-dark`, `ayu-mirage`, `night-owl`, `material-palenight`, `github-dark`, `horizon`, `oxocarbon`, `iceberg`, `cobalt2`. Light: `k9w-light`, `solarized-light`, `gruvbox-light`, `catppuccin-latte`, `github-light`, `rose-pine-dawn`, `everforest-light`, `ayu-light`, `one-light`, `tokyo-night-day`, `monokai-pro-light`, `papercolor-light`, `alabaster`, `kanagawa-lotus`. `k9s` is the default. `auto` follows the operating system: unless you choose otherwise, k9s on a dark one and k9w Light on a light one.
+Dark: `k9s` (the k9s default skin), `dracula`, `nord`, `gruvbox-dark`, `solarized-dark`, `catppuccin-mocha`, `catppuccin-macchiato`, `catppuccin-frappe`, `one-dark`, `tokyo-night`, `tokyo-night-storm`, `monokai-pro`, `monokai-pro-octagon`, `monokai-pro-machine`, `monokai-pro-ristretto`, `monokai-pro-spectrum`, `rose-pine`, `rose-pine-moon`, `everforest-dark`, `kanagawa`, `ayu-dark`, `ayu-mirage`, `night-owl`, `material-palenight`, `github-dark`, `horizon`, `oxocarbon`, `iceberg`, `cobalt2`, `teleport`. Light: `k9w-light`, `solarized-light`, `gruvbox-light`, `catppuccin-latte`, `github-light`, `rose-pine-dawn`, `everforest-light`, `ayu-light`, `one-light`, `tokyo-night-day`, `monokai-pro-light`, `papercolor-light`, `alabaster`, `kanagawa-lotus`, `teleport-light`. `k9s` is the default. `auto` follows the operating system: unless you choose otherwise, k9s on a dark one and k9w Light on a light one.
 
 The picker (`:theme`) lists them grouped Dark, Light, Auto, each with a strip of its colours. `j` `k` `↓` `↑` `g` `G` move and preview the theme on the whole page at once, an open shell included (the list scrolls); `/` filters the list by name (`Enter` returns to the list, `Esc` clears the filter, then closes); `Enter` keeps it; `a` makes the theme under the cursor the one Auto uses for its scheme (kept with `Enter`); `Esc` or `q` goes back to the previous theme.
 
@@ -862,7 +862,7 @@ The assistant reads its keys itself, because most of them mean something else wh
 | `Ctrl-Shift-X` closes a running shell | k9s suspends itself for a shell; a browser tab cannot, and `Esc` must reach programs in the terminal. `exit` and `Ctrl-d` also work |
 | `Shift-f` makes a link, not a local port | A browser cannot listen on a port: in the browser only HTTP and WebSocket work, and a TCP forward needs the `k9w port-forward` command, see [Port forwarding](#port-forwarding) |
 | `Esc` at the top of the stack says so instead of doing nothing silently | A view opened with `:` starts a new stack in both; k9w explains why it stays |
-| Themes are picked in the page (`:theme`) | k9s reads skins from files; k9w ships 43 themes, starts in the k9s skin, follows the OS with `:theme auto`, and previews before you keep one |
+| Themes are picked in the page (`:theme`) | k9s reads skins from files; k9w ships 45 themes, starts in the k9s skin, follows the OS with `:theme auto`, and previews before you keep one |
 
 ## Notes
 

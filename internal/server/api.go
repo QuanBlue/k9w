@@ -18,7 +18,10 @@ type apiHandler func(w http.ResponseWriter, r *http.Request, id kube.Identity)
 
 // api wraps a GET API handler: authentication, the cluster the request names
 // (see scoped), timeout, no caching.
-func (s *Server) api(h apiHandler) http.Handler {
+func (s *Server) api(h apiHandler) http.Handler { return s.apiTimed(apiTimeout, h) }
+
+// apiTimed is api with its own timeout.
+func (s *Server) apiTimed(timeout time.Duration, h apiHandler) http.Handler {
 	return getOnly(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		id, err := s.auth.Identify(r)
@@ -30,7 +33,27 @@ func (s *Server) api(h apiHandler) http.Handler {
 		if !ok || s.denyPath(w, r, id) {
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), apiTimeout)
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		defer cancel()
+		h(w, r.WithContext(ctx), id)
+	}))
+}
+
+// apiPost is api for a POST that only reads: the body asks a question and
+// nothing is changed. The CSRF check of every POST has already run.
+func (s *Server) apiPost(h apiHandler) http.Handler {
+	return postOnly(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		id, err := s.auth.Identify(r)
+		if err != nil {
+			writeAuthError(w, err)
+			return
+		}
+		r, id, ok := s.scoped(w, r, id)
+		if !ok || s.denyPath(w, r, id) {
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), sizingTimeout)
 		defer cancel()
 		h(w, r.WithContext(ctx), id)
 	}))

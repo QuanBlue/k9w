@@ -244,6 +244,15 @@ var (
 	AlertSwitch      = Action{"alert_switch"}
 	AlertToken       = Action{"alert_token"}
 	TelegramQuestion = Action{"telegram_question"}
+	// MetricsSource is a change of the metrics source of a cluster in Admin >
+	// Clusters (Resource "clusters", Name the cluster, Detail "set kind=.. auth=..
+	// secret=set|kept|none" or "cleared"); MetricsSourceTest a test of it (Detail
+	// "saved=true|false"). SizingSettings is a change of the defaults of the sizing
+	// report (Detail "headroom=.. horizon=.. step=.. target=.."). The bearer
+	// token or password and the URL are never in an audit line.
+	MetricsSource     = Action{"metrics_source"}
+	MetricsSourceTest = Action{"metrics_source_test"}
+	SizingSettings    = Action{"sizing_settings"}
 )
 
 // Actions returns every predefined action name, in declaration order.
@@ -257,7 +266,7 @@ func Actions() []string {
 		ProtectedNamespaceDenied, IntegrityMigrated, IntegrityViolation, AIBlocked, AILeakBlocked, AIMetricsRaw, AIPolicyRefused,
 		WebAuthnRegister, WebAuthnLogin, WebAuthnDelete, WebAuthnRename, BackupExport, BackupRestore, BackupPreview,
 		BackupUpload, BackupBucketPreview, AccessCheck, BackupSettings, BackupStorageTest,
-		AlertSettings, AlertCode, TelegramLink, TelegramUnlink, AlertTest, AlertSwitch, AlertToken, TelegramQuestion, SuspectedAttack}
+		AlertSettings, AlertCode, TelegramLink, TelegramUnlink, AlertTest, AlertSwitch, AlertToken, TelegramQuestion, SuspectedAttack, MetricsSource, MetricsSourceTest, SizingSettings}
 	out := make([]string, len(all))
 	for i, a := range all {
 		out[i] = a.String()

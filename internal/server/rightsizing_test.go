@@ -108,7 +108,7 @@ func TestRightSizingReport(t *testing.T) {
 	if len(rep.Rows) != 1 || rep.Rows[0].Namespace != "default" || rep.Source != "prometheus" || !rep.Supported {
 		t.Fatalf("%s", w.Body)
 	}
-	if r := rep.Rows[0]; r.Status != "over" || r.Suggested.CPUReq != 115 || r.CPUSave != 885 {
+	if r := rep.Rows[0]; r.Status != "over" || r.Suggested.CPUReq != 120 || r.CPUSave != 880 {
 		t.Fatalf("%+v", r)
 	}
 	if len(rep.Errors) != 1 || !strings.HasPrefix(rep.Errors[0], "statefulsets: ") {

@@ -254,8 +254,10 @@ type PVCTotal struct {
 type PVCSection struct {
 	// Available is false when there is no Prometheus: the volumes are listed with
 	// their capacity but nothing is suggested.
-	Available   bool       `json:"available"`
-	Message     string     `json:"message,omitempty"`
+	Available bool   `json:"available"`
+	Message   string `json:"message,omitempty"`
+	// ListError says why the volumes could not be listed (the person's rights).
+	ListError   string     `json:"listError,omitempty"`
 	HorizonDays int        `json:"horizonDays"`
 	StepGiB     int64      `json:"stepGiB"`
 	StepLarge   int64      `json:"stepLargeGiB"`

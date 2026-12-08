@@ -167,6 +167,9 @@ type Options struct {
 	// RightSizing answers the usage behind the right-sizing view; nil (or the
 	// feature off) makes its routes answer feature_disabled.
 	RightSizing *rightsizing.Engine
+	// Sizing gives the sizing report the metrics source of each cluster and the
+	// admin's defaults; nil: no cluster has a source, the defaults are built in.
+	Sizing SizingSources
 	// Accounts reads a stored account, for can-i about another account
 	// (ErrNoAccount when there is none). Nil: only one's own rights.
 	Accounts func(ctx context.Context, name string) (Account, error)
@@ -196,6 +199,10 @@ type Server struct {
 	prefs     Prefs
 	// rightSizing is nil when the feature is off.
 	rightSizing *rightsizing.Engine
+	sizing      SizingSources
+	collector   *rightsizing.Collector
+	sizingMu    sync.Mutex
+	sizingMemo  map[string]sizingCacheEntry
 	security    func(kind, user, ip string)
 	protect     *protect.Policy
 	accounts    func(ctx context.Context, name string) (Account, error)
@@ -298,6 +305,8 @@ func New(o Options) (*Server, error) {
 		aiKeys:        o.AIKeys,
 		prefs:         o.Prefs,
 		rightSizing:   o.RightSizing,
+		sizing:        o.Sizing,
+		collector:     &rightsizing.Collector{},
 		accounts:      o.Accounts,
 		protect:       protect.ForConfig(o.Config).WithMaybeHome(o.Clusters.MaybeHome),
 		diag:          diag.NewCache(diagTTL, 8, 512),
@@ -398,6 +407,8 @@ func New(o Options) (*Server, error) {
 	mux.Handle("/api/overview", s.api(s.handleOverview))
 	mux.Handle("/api/cani", s.api(s.handleCanI))
 	mux.Handle("/api/rightsizing", s.api(s.handleRightSizing))
+	mux.Handle("/api/rightsizing/report", s.apiTimed(sizingTimeout, s.handleSizingReport))
+	mux.Handle("/api/rightsizing/projection", s.apiPost(s.handleProjection))
 	mux.Handle("/api/resources", s.api(s.handleResources))
 	mux.Handle("/api/object/{group}/{version}/{resource}/{ns}/{name}", s.objectRoutes())
 	mux.Handle("/api/scale/{group}/{version}/{resource}/{ns}/{name}", postOnly(s.write(opScale)))

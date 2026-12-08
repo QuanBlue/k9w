@@ -119,6 +119,8 @@ change flags, chart values or the API.
 - Admin > Clusters: `shift-r` (Right-sizing on or off) said "no READY column in this view",
   because the generic table key *Sort Ready* took it first. A view's own key now wins over a
   table key on the same chord, in the dispatcher, the hints and the menus.
+- Tables with a bar above them (Admin > Clusters notices, Users, Audit filters, Port forwards,
+  Right-sizing...): a rule now separates the bar from the column headers.
 
 ## [0.1.3] - 2026-12-07
 

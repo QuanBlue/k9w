@@ -1,10 +1,86 @@
 // The RBAC manifest k9w needs on a cluster, as a terminal-style block with copy and download:
 // of a stored cluster (its allowed groups), or the generic one when adding a cluster.
 
-import { createSignal, onMount, Show, type JSX } from "solid-js";
+import { createMemo, createSignal, For, onMount, Show, type JSX } from "solid-js";
 import { errorText, getClusterRbacYaml } from "../api";
 import { Modal } from "./Dialogs";
+import { Hints } from "./MenuBox";
 import { SHARED_AUDIT_NOTE } from "../clusters";
+import { ROW_H } from "../table/model";
+import { tokenizeYaml, type Token } from "../text/highlight";
+
+export interface CommentPart {
+  text: string;
+  cls: "" | "y-com-role" | "y-com-rights";
+}
+
+const COMMENT_HL = /(\((?:the next role up lacks |missing ))([^)]+)(\))|(:\s+|up to )(k9w cluster admin|cluster-admin|admin|editor|viewer|none)\b/g;
+
+/** Highlights role words and missing-rights lists inside RBAC manifest comments. */
+export function splitCommentHighlights(text: string): CommentPart[] {
+  const out: CommentPart[] = [];
+  let last = 0;
+  for (const m of text.matchAll(COMMENT_HL)) {
+    const at = m.index!;
+    if (at > last) out.push({ text: text.slice(last, at), cls: "" });
+    if (m[2] !== undefined) {
+      out.push({ text: m[1]!, cls: "" });
+      out.push({ text: m[2], cls: "y-com-rights" });
+      out.push({ text: m[3]!, cls: "" });
+    } else {
+      out.push({ text: m[4]!, cls: "" });
+      out.push({ text: m[5]!, cls: "y-com-role" });
+    }
+    last = at + m[0].length;
+  }
+  if (last < text.length) out.push({ text: text.slice(last), cls: "" });
+  return out;
+}
+
+/** Hanging-indent width in ch: after `# ` (and spaces) on comments, or 2ch past leading spaces on indented YAML. */
+export function lineIndent(line: string): number {
+  const com = /^(\s*#\s+)/.exec(line);
+  if (com) return com[1]!.length;
+  const ind = /^(\s+)\S/.exec(line);
+  return ind ? ind[1]!.length + 2 : 0;
+}
+
+/** Token class for a YAML token, marking list dashes separately from colons. */
+export function tokenClass(t: Token): string {
+  return t.cls === "y-punct" && (t.text === "- " || t.text === "-") ? "y-punct y-dash" : t.cls;
+}
+
+/** Vertical keyboard scrolling for the manifest box (j/k, arrows, PgUp/PgDn, g/G, Home/End, Ctrl-f/b, Space). */
+export function scrollRbacKey(
+  box: { scrollTop: number; scrollHeight: number; clientHeight: number },
+  e: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey" | "target">,
+): boolean {
+  if (e.metaKey || e.altKey) return false;
+  const page = Math.max(ROW_H, box.clientHeight - ROW_H);
+  const onBtn = (e.target as { tagName?: string } | null)?.tagName?.toUpperCase() === "BUTTON";
+  if (e.ctrlKey) {
+    if (e.key === "f") box.scrollTop += page;
+    else if (e.key === "b") box.scrollTop = Math.max(0, box.scrollTop - page);
+    else return false;
+    return true;
+  }
+  if (e.key === "j" || e.key === "ArrowDown") box.scrollTop += ROW_H;
+  else if (e.key === "k" || e.key === "ArrowUp") box.scrollTop = Math.max(0, box.scrollTop - ROW_H);
+  else if (e.key === "PageDown" || (e.key === " " && !onBtn)) box.scrollTop += page;
+  else if (e.key === "PageUp") box.scrollTop = Math.max(0, box.scrollTop - page);
+  else if (e.key === "g" || (e.key === "Home" && !onBtn)) box.scrollTop = 0;
+  else if (e.key === "G" || (e.key === "End" && !onBtn)) box.scrollTop = box.scrollHeight;
+  else return false;
+  return true;
+}
+
+const RBAC_HINTS = [
+  ["j/k", "scroll"],
+  ["pgup/pgdn", "page"],
+  ["g/G", "top/end"],
+  ["tab", "buttons"],
+  ["esc", "close"],
+] as const;
 
 export function RbacDialog(props: {
   /** The stored cluster the manifest is for; absent: the generic manifest. */
@@ -21,10 +97,14 @@ export function RbacDialog(props: {
   const [text, setText] = createSignal("");
   const [err, setErr] = createSignal("");
   const [busy, setBusy] = createSignal(false);
-  let close!: HTMLButtonElement;
+  let yamlBox!: HTMLDivElement;
   onMount(() => {
-    close.focus();
+    yamlBox.focus({ preventScroll: true });
     getClusterRbacYaml(props.cluster).then(setText, (e) => setErr(`cannot read the manifest: ${errorText(e)}`));
+  });
+  const lines = createMemo(() => {
+    const raw = text();
+    return raw ? raw.replace(/\r?\n$/, "").split(/\r?\n/) : [];
   });
   const file = () => (props.cluster ? `k9w-rbac-${props.cluster}.yaml` : "k9w-rbac.yaml");
   const copy = () => {
@@ -47,9 +127,14 @@ export function RbacDialog(props: {
     setBusy(false);
     if (ok) props.onCancel();
   };
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (!scrollRbacKey(yamlBox, e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
   return (
-    <Modal title={props.cluster ? `RBAC YAML for ${props.cluster}` : "RBAC YAML"} onCancel={props.onCancel}>
-      <div class="rbac">
+    <Modal title={props.cluster ? `RBAC YAML for ${props.cluster}` : "RBAC YAML"} class="dialog-rbac" onCancel={props.onCancel} foot={<Hints items={RBAC_HINTS} />}>
+      <div class="rbac" onKeyDown={onKeyDown}>
         <Show
           when={props.shared}
           fallback={
@@ -73,9 +158,35 @@ export function RbacDialog(props: {
             {err()}
           </div>
         </Show>
-        <pre class="rbac-yaml" classList={{ "rbac-short": !!props.stale }} tabindex="0" aria-label="RBAC manifest">
-          {text() || (err() ? "" : "loading…")}
-        </pre>
+        <div ref={yamlBox} class="rbac-yaml" tabindex="0" role="document" aria-label="RBAC manifest">
+          <Show when={lines().length > 0} fallback={err() ? "" : "loading…"}>
+            <For each={lines()}>
+              {(line) => {
+                const hi = lineIndent(line);
+                const toks = tokenizeYaml(line);
+                return (
+                  <div class="rbac-line" classList={{ "rbac-hi": hi > 0 }} style={hi > 0 ? { "--hi": `${hi}ch` } : undefined}>
+                    <For each={toks}>
+                      {(t) =>
+                        t.cls === "y-com" ? (
+                          <span class="y-com">
+                            <For each={splitCommentHighlights(t.text)}>
+                              {(p) => (p.cls ? <span class={p.cls}>{p.text}</span> : p.text)}
+                            </For>
+                          </span>
+                        ) : t.cls ? (
+                          <span class={tokenClass(t)}>{t.text}</span>
+                        ) : (
+                          t.text
+                        )
+                      }
+                    </For>
+                  </div>
+                );
+              }}
+            </For>
+          </Show>
+        </div>
         <div class="row">
           <button type="button" class="btn" disabled={!text()} onClick={copy}>
             &lt;Copy&gt;
@@ -88,7 +199,7 @@ export function RbacDialog(props: {
               &lt;Applied&gt;
             </button>
           </Show>
-          <button ref={close} type="button" class="btn btn-dim" onClick={() => props.onCancel()}>
+          <button type="button" class="btn btn-dim" onClick={() => props.onCancel()}>
             &lt;Close&gt;
           </button>
         </div>

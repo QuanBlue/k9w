@@ -32,7 +32,30 @@ test("shift-x shows a deployment down to its containers and what it uses, by nam
   await expect(line("ReplicaSet")).toHaveCount(1);
   await expect(line("└─ nav-web-").first()).toContainText("ReplicaSet");
   await expect(line("Container")).toContainText("main");
+  await expect(line("Container")).toContainText("busybox:1.36");
+  await expect(line("Node")).toContainText("Ready");
+  await expect(line("nav-svc")).toContainText("Service");
+  await expect(line("nav-svc")).toContainText("ClusterIP");
+  // Healthy workloads stay normal (st-ok) and passive refs stay dim (st-done), never warning orange.
+  await expect(line("Deployment").first()).toHaveClass(/\bst-ok\b/);
+  await expect(line("ReplicaSet").first()).toHaveClass(/\bst-ok\b/);
+  await expect(line("nav-sa")).toHaveClass(/\bst-done\b/);
+  await expect(line("nav-conf")).toHaveClass(/\bst-done\b/);
   await xshot(page, "xray");
+
+  // Enter on the Node line opens its describe; Esc returns.
+  await line("Node").first().click();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/ns\/_\/nodes\/[^/]+\/describe$/);
+  await page.keyboard.press("Escape");
+  await expect(selected()).toContainText("Node");
+
+  // Enter on the Service line opens its describe; Esc returns.
+  await line("nav-svc").click();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(new RegExp(`/ns/${NAV}/services/nav-svc/describe$`));
+  await page.keyboard.press("Escape");
+  await expect(selected()).toContainText("nav-svc");
 
   // Enter on the pod opens its containers; Esc comes back to the same line.
   await line("Pod").first().click();
@@ -64,6 +87,38 @@ test(":xray deploy shows every deployment, and a workload without pods keeps wha
   expect(await names(page)).toEqual(before);
   await command(page, "xray secrets");
   await expect(page.locator(".flash")).toContainText("no xray for secrets");
+});
+
+test("shift-x on a pod shows its owner chain, Node, Service, image/restarts, and crashy failure details", async () => {
+  await page.goto(`${BASE}/ns/${NAV}/pods?filter=nav-web`);
+  await loaded(page);
+  await grid(page).focus();
+  await page.keyboard.press("Shift+X");
+  await expect(page).toHaveURL(new RegExp(`/ns/${NAV}/pods/nav-web-[^/]+/xray$`));
+  // Owner chain above the focused pod: Deployment -> ReplicaSet -> Pod.
+  await expect(line("Deployment").first()).toContainText("nav-web");
+  await expect(line("ReplicaSet").first()).toContainText("nav-web-");
+  await expect(selected()).toContainText("Pod");
+  await expect(line("Container")).toContainText("busybox:1.36");
+  await expect(line("Container").locator("[role=gridcell]").nth(3)).toHaveText(/^\d+$/);
+  await expect(line("Node")).toContainText("Ready");
+  await expect(line("nav-svc")).toContainText("Service");
+
+  // Enter on ancestor Deployment opens its describe; Esc returns.
+  await line("Deployment").first().click();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(new RegExp(`/ns/${NAV}/deployments/nav-web/describe$`));
+  await page.keyboard.press("Escape");
+  await expect(selected()).toContainText("Deployment");
+
+  // Crash-looping pod shows its failure reason, image, and restart count (> 0).
+  await page.goto(`${BASE}/ns/${NS}/pods/crashy/xray`);
+  await expect(title(page)).toContainText(`XRay(${NS}/crashy)`);
+  await expect(line("Container")).toContainText(/CrashLoopBackOff|Error/, { timeout: 30_000 });
+  await expect(line("Container")).toContainText("busybox:1.36");
+  await expect(line("Container").locator("[role=gridcell]").nth(3)).toHaveText(/^[1-9]\d*$/);
+  await expect(line("Container")).toHaveClass(/\bst-err\b/);
+  await expect(line("Node")).toContainText("Ready");
 });
 
 test("shift-j walks from a pod to its ReplicaSet and Deployment, and Esc walks back", async () => {

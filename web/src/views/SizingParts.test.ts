@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { createSignal } from "solid-js";
 import { createComponent, createNode, findAll, render, textOf, type Node } from "../test/renderer";
 import { EMPTY_OPTS, type ProjectionResult, type ReportParams, type SizingOpts } from "../sizing";
-import { OptionsDialog, ProjectionPage, type ProjectionApi } from "./SizingParts";
+import { OptionsDialog, ProjectionPage, SizingBar, type MetaItem, type ProjectionApi } from "./SizingParts";
 
 const h = vi.hoisted(() => ({
   getProjection: vi.fn(),
@@ -128,10 +128,11 @@ describe("ProjectionPage", () => {
   const KEY = "k9w.sizing.projection";
   const saved = () => JSON.parse(store.get(KEY) ?? "{}");
 
-  function open(over: { cluster?: string; ns?: string; period?: string; opts?: SizingOpts } = {}) {
+  function open(over: { cluster?: string; ns?: string; period?: string; opts?: SizingOpts; meta?: readonly MetaItem[] } = {}) {
     const [period, setPeriod] = createSignal(over.period ?? "7d");
     const [opts, setOpts] = createSignal(over.opts ?? EMPTY_OPTS);
     const onResult = vi.fn();
+    const onExport = vi.fn();
     let api!: ProjectionApi;
     const root = createNode("root");
     const dispose = render(
@@ -147,14 +148,18 @@ describe("ProjectionPage", () => {
           },
           scope: "shop",
           title: "Right-sizing",
-          extra: "7d",
+          meta: over.meta ?? [
+            { label: "period", value: "7d" },
+            { label: "headroom", value: "20%" },
+          ],
+          onExport,
           api: (a: ProjectionApi) => (api = a),
           onResult,
         }) as any,
       root,
     );
     const grid = () => findAll(root, "div").find((n) => n.props.id === "main-grid")!;
-    return { root, onResult, api: () => api, dispose, setPeriod, setOpts, grid };
+    return { root, onResult, onExport, api: () => api, dispose, setPeriod, setOpts, grid };
   }
   const wait = (ms = 600) => vi.advanceTimersByTimeAsync(ms);
 
@@ -171,7 +176,16 @@ describe("ProjectionPage", () => {
 
   it("starts empty: four rows of targets, no numbers, nothing asked while no users are typed", async () => {
     const p = open();
-    expect(h.title).toEqual({ name: "Right-sizing", scope: "shop", extra: "7d" });
+    expect(h.title).toEqual({ name: "Right-sizing", scope: "shop" });
+    const metaEl = findAll(p.root, "div").find((n) => n.props.class === "rs-meta")!;
+    expect(textOf(metaEl)).toBe("period 7d · headroom 20%");
+    expect(findAll(metaEl, "span").filter((n) => n.props.class === "rs-meta-k").map(textOf)).toEqual(["period", "headroom"]);
+    expect(findAll(metaEl, "span").filter((n) => n.props.class === "rs-meta-v").map(textOf)).toEqual(["7d", "20%"]);
+    const expBtn = buttons(p.root, "export (x)")[0]!;
+    expect(expBtn.props.tabindex).toBe("-1");
+    expect(expBtn.props.class).toContain("adm-tb");
+    expBtn.props.onClick({ stopPropagation: vi.fn() });
+    expect(p.onExport).toHaveBeenCalledTimes(1);
     // Single wrapper inside Frame: toggling the error banner keeps #main-grid (and active inputs) from losing focus.
     expect(p.root.kids).toHaveLength(1);
     expect(p.root.kids[0]!.tag).toBe("div");
@@ -183,6 +197,16 @@ describe("ProjectionPage", () => {
     expect(p.onResult).toHaveBeenLastCalledWith(null);
     expect(saved().c1.targets).toHaveLength(4);
     p.dispose();
+
+    // SizingBar without meta items omits .rs-meta and still renders the export button and description.
+    const onExport = vi.fn();
+    const empty = createNode("root");
+    const stop = render(() => createComponent(SizingBar as any, { meta: [], note: "just a note", onExport }) as any, empty);
+    expect(findAll(empty, "div").find((n) => n.props.class === "rs-meta")).toBeUndefined();
+    expect(textOf(findAll(empty, "p")[0]!)).toBe("just a note");
+    buttons(empty, "export (x)")[0]!.props.onClick({ stopPropagation: vi.fn() });
+    expect(onExport).toHaveBeenCalledTimes(1);
+    stop();
   });
 
   it("asks for the projection a moment after the last key and shows the numbers", async () => {

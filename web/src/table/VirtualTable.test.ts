@@ -320,4 +320,40 @@ describe("VirtualTable", () => {
     expect(textOf(root)).toContain("No resources");
     dispose();
   });
+
+  it("uses rowState callback when provided and falls back to default state otherwise", () => {
+    const root = createNode("root");
+    const dispose = createRoot((d) => {
+      const m = createTableModel();
+      m.apply({ id: "1", t: "cols", cols: [{ name: "NAME", priority: 0 }, { name: "STATUS", priority: 0 }] });
+      m.apply({
+        id: "1",
+        t: "rows",
+        rows: [
+          { uid: "r1", ns: "", name: "a", cells: ["a", ""] },
+          { uid: "r2", ns: "", name: "b", cells: ["b", "Running"] },
+        ],
+      });
+      const rDispose = render(
+        () =>
+          createComponent(VirtualTable as any, {
+            model: m,
+            id: "rs",
+            label: "RS",
+            rowState: (k: string) => (k === "r1" ? "st-done" : undefined),
+          }) as any,
+        root,
+      );
+      return () => {
+        rDispose();
+        m.dispose();
+        d();
+      };
+    });
+    const r1 = allNodes(root, (n) => n.props.role === "row" && n.props["data-key"] === "r1")[0]!;
+    const r2 = allNodes(root, (n) => n.props.role === "row" && n.props["data-key"] === "r2")[0]!;
+    expect(r1.props.class).toContain("st-done");
+    expect(r2.props.class).toContain("st-ok");
+    dispose();
+  });
 });

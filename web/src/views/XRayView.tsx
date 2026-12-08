@@ -59,6 +59,7 @@ export function XRayView(props: { route: Route; res: ResourceInfo }): JSX.Elemen
             m.apply({ id: "", t: "cols", cols: xrayCols(withNs()) });
             m.apply({ id: "", t: "rows", rows: r.rows });
             if (!restored && cursor) m.selectKeyWhere((row) => row.name === cursor.name);
+            else if (!restored && r.focusKey) m.selectKeyWhere((row) => row.uid === r.focusKey);
             else if (sel) m.selectKeyWhere((row) => row.uid === sel);
             restored = true;
           })
@@ -105,7 +106,14 @@ export function XRayView(props: { route: Route; res: ResourceInfo }): JSX.Elemen
 
   function view(v: "describe" | "yaml" | "containers") {
     const s = selected();
-    if (!s?.res) return env.flash(s?.e.pod ? "a container has no object of its own: l shows its logs" : "no object on this line", "warn");
+    if (!s?.res) {
+      const msg = s?.e.pod
+        ? "a container has no object of its own: l shows its logs"
+        : s?.n.kind === "Node"
+          ? "no access to this node"
+          : "no object on this line";
+      return env.flash(msg, "warn");
+    }
     open({ ns: s.n.ns || "_", resource: s.res.urlName, name: s.n.name, view: v });
   }
 
@@ -159,6 +167,7 @@ export function XRayView(props: { route: Route; res: ResourceInfo }): JSX.Elemen
       extra={`<${props.res.kind.toLowerCase()}>`}
       label={`XRay of ${props.res.title} ${scope() ?? ""}`}
       error={err()}
+      rowState={(k) => entries.get(k)?.state}
       bar={cut() ? <Banner level="warn">The tree is cut at its limit: narrow it to one namespace or one object.</Banner> : undefined}
     />
   );

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AdminCluster } from "../api";
 import type { Binding } from "../keys";
@@ -17,9 +18,10 @@ vi.mock("../api", async (orig) => ({
 vi.mock("./Dialogs", async () => {
   const { createElement, insert, setProp } = await import("../test/renderer");
   return {
-    Modal: (p: { title: string; onCancel: () => void; children: unknown; foot?: unknown }) => {
+    Modal: (p: { title: string; class?: string; onCancel: () => void; children: unknown; foot?: unknown }) => {
       const el = createElement("div");
       setProp(el, "data-title", p.title);
+      if (p.class) setProp(el, "class", p.class);
       setProp(el, "onCancel", p.onCancel);
       insert(el, () => p.children);
       insert(el, () => p.foot);
@@ -39,7 +41,7 @@ import { createComponent, createNode, findAll, render, textOf } from "../test/re
 import { Help } from "./Help";
 import { LookDialog } from "./LookDialog";
 import { Picker } from "./Picker";
-import { RbacDialog } from "./RbacDialog";
+import { lineIndent, RbacDialog, scrollRbacKey, splitCommentHighlights, tokenClass } from "./RbacDialog";
 
 const all = (n: BaseNode, pred: (x: BaseNode) => boolean): BaseNode[] => [
   ...(pred(n) ? [n] : []),
@@ -387,5 +389,153 @@ describe("RbacDialog", () => {
     await Promise.resolve();
     expect(textOf(root3)).toContain("k9w-rbac.yaml");
     dispose3();
+  });
+
+  it("highlights comments, role words, missing rights, keys, values, separators, and list dashes", async () => {
+    const sample = [
+      "# RBAC for k9w on this cluster (k9w cluster: lab-ns): SHARED-IDENTITY mode.",
+      "#",
+      "#   on all namespaces: none (the next role up lacks get pods, list pods, watch pods)",
+      "#   team-a: up to editor (the next role up lacks get rbac.authorization.k8s.io/roles)",
+      "#   user ca-labns: k9w cluster admin: no right (missing watch pods)",
+      "---",
+      "apiVersion: rbac.authorization.k8s.io/v1",
+      "kind: ClusterRole",
+      "rules:",
+      '  - apiGroups: [""]',
+      "    resources: [nodes, namespaces]",
+      "    enabled: true",
+      "  -",
+      "",
+    ].join("\n");
+    h.getClusterRbacYaml.mockResolvedValueOnce(sample);
+
+    const root = createNode("root");
+    const dispose = render(() => createComponent(RbacDialog as any, { cluster: "lab-ns", shared: true, onCancel: () => {} }) as any, root);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // Modal carries dialog-rbac, and the manifest box is accessible and focusable.
+    const modal = find(root, (n) => n.props["data-title"] === "RBAC YAML for lab-ns")!;
+    expect(modal.props.class).toBe("dialog-rbac");
+    const box = find(root, (n) => n.props.class === "rbac-yaml")!;
+    expect(box.props.tabindex).toBe("0");
+    expect(box.props.role).toBe("document");
+    expect(box.props["aria-label"]).toBe("RBAC manifest");
+
+    // Reconstructed text matches the manifest line-for-line.
+    const lines = all(box, (n) => n.props.class === "rbac-line");
+    expect(lines.map(textOf)).toEqual(sample.replace(/\n$/, "").split("\n"));
+
+    // Hanging-indent style on comment lines and indented YAML lines, not on bare `#` or top-level lines.
+    expect(lines[0]!.props.style).toEqual({ "--hi": "2ch" });
+    expect(lines[1]!.props.style).toBeUndefined();
+    expect(lines[2]!.props.style).toEqual({ "--hi": "4ch" });
+    expect(lines[5]!.props.style).toBeUndefined();
+    expect(lines[6]!.props.style).toBeUndefined();
+    expect(lines[9]!.props.style).toEqual({ "--hi": "4ch" });
+    expect(lines[10]!.props.style).toEqual({ "--hi": "6ch" });
+
+    // Token classes across comments, separators, keys, values, and list dashes.
+    const byCls = (cls: string) => all(box, (n) => n.props.class === cls).map(textOf);
+    expect(byCls("y-com")).toHaveLength(5);
+    expect(byCls("y-com-role")).toEqual(["none", "editor", "k9w cluster admin"]);
+    expect(byCls("y-com-rights")).toEqual(["get pods, list pods, watch pods", "get rbac.authorization.k8s.io/roles", "watch pods"]);
+    expect(byCls("y-doc")).toEqual(["---"]);
+    expect(byCls("y-key")).toEqual(["apiVersion", "kind", "rules", "apiGroups", "resources", "enabled"]);
+    expect(byCls("y-str")).toEqual(["rbac.authorization.k8s.io/v1", "ClusterRole", '[""]', "[nodes, namespaces]"]);
+    expect(byCls("y-bool")).toEqual(["true"]);
+    expect(byCls("y-punct y-dash")).toEqual(["- ", "-"]);
+    expect(byCls("y-punct")).toEqual([":", ":", ":", ":", ":", ":"]);
+
+    // Pure helpers cover edge cases directly.
+    expect(splitCommentHighlights("# plain comment")).toEqual([{ text: "# plain comment", cls: "" }]);
+    expect(lineIndent("#  two spaces")).toBe(3);
+    expect(lineIndent("plain")).toBe(0);
+    expect(tokenClass({ text: "-", cls: "y-punct" })).toBe("y-punct y-dash");
+    expect(tokenClass({ text: ":", cls: "y-punct" })).toBe("y-punct");
+
+    dispose();
+  });
+
+  it("scrolls the manifest box with keyboard keys and leaves unrelated or button-owned keys alone", async () => {
+    h.getClusterRbacYaml.mockResolvedValueOnce("kind: ClusterRole");
+    const root = createNode("root");
+    const dispose = render(() => createComponent(RbacDialog as any, { onCancel: () => {} }) as any, root);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const wrap = find(root, (n) => n.props.class === "rbac")!;
+    const box = find(root, (n) => n.props.class === "rbac-yaml")! as any;
+    box.scrollTop = 0;
+    box.scrollHeight = 1000;
+    box.clientHeight = 200;
+
+    const fire = (key: string, extra: Record<string, unknown> = {}) => {
+      const pd = vi.fn();
+      const sp = vi.fn();
+      wrap.props.onKeyDown({ key, ctrlKey: false, metaKey: false, altKey: false, target: box, preventDefault: pd, stopPropagation: sp, ...extra });
+      return { pd, sp };
+    };
+
+    expect(fire("j").pd).toHaveBeenCalledTimes(1);
+    expect(box.scrollTop).toBe(18);
+    expect(fire("ArrowDown").pd).toHaveBeenCalledTimes(1);
+    expect(box.scrollTop).toBe(36);
+    expect(fire("k").pd).toHaveBeenCalledTimes(1);
+    expect(box.scrollTop).toBe(18);
+    expect(fire("ArrowUp").pd).toHaveBeenCalledTimes(1);
+    expect(box.scrollTop).toBe(0);
+    expect(fire("k").pd).toHaveBeenCalledTimes(1);
+    expect(box.scrollTop).toBe(0);
+
+    expect(fire("PageDown").pd).toHaveBeenCalledTimes(1);
+    expect(box.scrollTop).toBe(182);
+    expect(fire(" ").pd).toHaveBeenCalledTimes(1);
+    expect(box.scrollTop).toBe(364);
+    expect(fire("PageUp").pd).toHaveBeenCalledTimes(1);
+    expect(box.scrollTop).toBe(182);
+    expect(fire("f", { ctrlKey: true }).pd).toHaveBeenCalledTimes(1);
+    expect(box.scrollTop).toBe(364);
+    expect(fire("b", { ctrlKey: true }).pd).toHaveBeenCalledTimes(1);
+    expect(box.scrollTop).toBe(182);
+    expect(fire("G").pd).toHaveBeenCalledTimes(1);
+    expect(box.scrollTop).toBe(1000);
+    expect(fire("g").pd).toHaveBeenCalledTimes(1);
+    expect(box.scrollTop).toBe(0);
+    expect(fire("End").pd).toHaveBeenCalledTimes(1);
+    expect(box.scrollTop).toBe(1000);
+    expect(fire("Home").pd).toHaveBeenCalledTimes(1);
+    expect(box.scrollTop).toBe(0);
+
+    // Ignored keys: modifier chords, Escape, horizontal arrows, and button-owned Space/Home/End
+    for (const [k, extra] of [
+      ["j", { metaKey: true }],
+      ["j", { altKey: true }],
+      ["c", { ctrlKey: true }],
+      ["Escape", {}],
+      ["ArrowLeft", {}],
+      [" ", { target: { tagName: "BUTTON" } }],
+      ["Home", { target: { tagName: "BUTTON" } }],
+      ["End", { target: { tagName: "BUTTON" } }],
+    ] as const) {
+      const r = fire(k, extra);
+      expect(r.pd).not.toHaveBeenCalled();
+      expect(r.sp).not.toHaveBeenCalled();
+    }
+    expect(scrollRbacKey(box, { key: "j", ctrlKey: false, metaKey: false, altKey: false, target: { tagName: "BUTTON" } as any })).toBe(true);
+
+    dispose();
+  });
+
+  it("styles the RBAC dialog for no outer scroll, wrapped hanging-indent lines, and hidden scrollbars", () => {
+    const css = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
+    expect(css).toMatch(/\.dialog-confirm\.dialog-rbac\s*\{[^}]*max-height:\s*100%/);
+    expect(css).toMatch(/\.dialog-confirm\.dialog-rbac\s*>\s*\.menu-dialog-body\s*\{[^}]*overflow:\s*hidden/);
+    expect(css).toMatch(/\.rbac\s*\{[^}]*flex:\s*1 1 auto[^}]*min-height:\s*0[^}]*overflow:\s*hidden/s);
+    expect(css).toMatch(/\.rbac-yaml\s*\{[^}]*overflow-x:\s*hidden[^}]*overflow-y:\s*auto[^}]*scrollbar-width:\s*none/s);
+    expect(css).toMatch(/\.rbac-yaml::-webkit-scrollbar\s*\{[^}]*display:\s*none/);
+    expect(css).toMatch(/\.rbac-line\s*\{[^}]*white-space:\s*pre-wrap[^}]*overflow-wrap:\s*anywhere/s);
+    expect(css).toMatch(/\.rbac-line\.rbac-hi\s*\{[^}]*padding-left:[^}]*text-indent:\s*calc\(-1\s*\*/s);
   });
 });

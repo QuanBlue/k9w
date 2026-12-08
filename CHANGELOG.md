@@ -48,6 +48,29 @@ change flags, chart values or the API.
     and `←/→` backdrop handling, `:rightsizing` Projection inputs and `.pf-bar` styling, `:pulses`
     namespace chip hover/focus contrast, and theme variables replacing undefined CSS variables
     (`--ok`, `--err`, `--warn`) and dark-only shadows.
+- **XRay (`:xray`, `shift-x`)**: enriched the tree and fixed row colours. Rooted at a pod, the
+  controller owner chain (`Deployment ← ReplicaSet ← Pod`, `StatefulSet`, `DaemonSet`,
+  `CronJob ← Job ← Pod`) now sits above it with the cursor focused on the pod. Every pod line now
+  shows its `Node` (openable when cluster node reads are permitted, otherwise shown by name only
+  without failing the tree), matching `Service` objects in the same namespace, and per-container
+  `RESTARTS`, `IMAGE`, failure/termination reasons with exit codes (including last terminated
+  reason during `CrashLoopBackOff`), and `EphemeralContainer` lines and spec references. Fixed
+  false-positive warning/error row colours: healthy workloads (`1/1 ready`), Services, active
+  CronJobs and ready Nodes use normal text, passive references (ServiceAccount, ConfigMap, Secret,
+  PVC), suspended CronJobs and succeeded Jobs/containers are dim, and amber/red only appear when
+  something is actually degraded, pending or failing.
+- Right-sizing (`:rsz`): moved the report metadata (`period`, `headroom`, `group`, `horizon`,
+  `source`, `saving`) out of the frame title border and into a compact meta line inside the card
+  above the table and on the Projection tab, alongside the tab description (wrapping when narrow),
+  and added an `export (x)` toolbar button on every tab (including Projection) that opens the
+  XLSX/CSV export picker and returns focus to `#main-grid`. The frame title now keeps only the k9s
+  name, scope, count, filter, and marked/stale tags.
+- RBAC YAML dialog (`Admin > Clusters`, `y`, and `Add cluster > RBAC YAML`): syntax-highlighted
+  manifests using the YAML tokenizer (comments with role words and missing-rights lists, keys,
+  values, `---` separators, and list dashes in theme variables), wrapped long lines with hanging
+  indents so there is no horizontal overflow, sized the dialog to the viewport so buttons stay
+  visible without outer scrolling, hid scrollbars on the manifest box, and added keyboard scrolling
+  (`j`/`k`, arrows, `PgUp`/`PgDn`, `g`/`G`, `Home`/`End`, `Ctrl-f`/`Ctrl-b`, `Space`).
 - **Admin > Clusters action menu**: shortened every menu label to 1–3 k9s-style words (`Open`,
   `Add`, `Edit`, `Access`, `Label & colour`, `Metrics source`, `Right-sizing`, `Test connection`,
   `RBAC YAML`, `Delete`, `Legend`) and added an optional per-option `info` tooltip in the shared

@@ -42,37 +42,49 @@ async function projectionReady(page) {
   await expect(grid(page)).toBeFocused();
 }
 
+/** Meta line inside the right-sizing card (period, headroom, group, source). */
+const meta = (page) => page.locator(".rs-meta");
+/** Toolbar export button inside the right-sizing card. */
+const exportBtn = (page) => page.getByRole("button", { name: "export (x)", exact: true });
+
 test("the tabs of :rsz and the CSV export", async () => {
   await page.goto(`${BASE}/ns/${NS}/pods`);
   await loaded(page);
   await command(page, "rsz");
   await expect(title(page)).toContainText("Right-sizing(all)");
   await tabReady(page, "Workloads");
+  await expect(title(page)).not.toContainText("headroom");
+  await expect(title(page)).not.toContainText("metrics-server");
 
   for (const [key, name] of [["2", "Volumes"], ["3", "Nodes"], ["1", "Workloads"]]) {
     await page.keyboard.press(key);
     await tabReady(page, name);
+    await expect(exportBtn(page)).toBeVisible();
   }
 
   // v cycles grouping on Workloads (rows <-> by namespace).
   await page.keyboard.press("v");
-  await expect(title(page)).toContainText("by namespace");
+  await expect(meta(page)).toContainText("group by namespace");
+  await expect(title(page)).not.toContainText("by namespace");
   await expect(page.getByRole("columnheader", { name: "CONTAINERS", exact: true })).toBeVisible();
   await expect(grid(page)).toBeFocused();
   await page.keyboard.press("v");
-  await expect(title(page)).not.toContainText("by namespace");
+  await expect(meta(page)).not.toContainText("by namespace");
   await expect(page.getByRole("columnheader", { name: "CONTAINER", exact: true })).toBeVisible();
   await expect(grid(page)).toBeFocused();
 
   // p cycles the report period (7d -> 30d -> 1d -> 7d without Prometheus).
-  await expect(title(page)).toContainText("7d");
-  await expect(title(page)).toContainText("headroom 20%");
+  await expect(meta(page)).toContainText("7d");
+  await expect(meta(page)).toContainText("headroom 20%");
+  await expect(title(page)).not.toContainText("headroom 20%");
+  await expect(title(page)).not.toContainText("7d");
   for (const next of ["30d", "1d", "7d"]) {
     const resp = page.waitForResponse((r) => r.url().includes("/api/rightsizing/report") && r.url().includes(`period=${next}`) && r.ok());
     await page.keyboard.press("p");
     await resp;
-    await expect(title(page)).toContainText(next);
-    await expect(title(page)).toContainText("headroom 20%");
+    await expect(meta(page)).toContainText(next);
+    await expect(meta(page)).toContainText("headroom 20%");
+    await expect(title(page)).not.toContainText("headroom 20%");
     await tabReady(page, "Workloads");
   }
 
@@ -85,7 +97,8 @@ test("the tabs of :rsz and the CSV export", async () => {
   await page.keyboard.press("Enter");
   await applyResp;
   await expect(page.locator("[data-modal]")).toHaveCount(0);
-  await expect(title(page)).toContainText("headroom 25%");
+  await expect(meta(page)).toContainText("headroom 25%");
+  await expect(title(page)).not.toContainText("headroom");
   await tabReady(page, "Workloads");
 
   await page.keyboard.press("o");
@@ -93,7 +106,7 @@ test("the tabs of :rsz and the CSV export", async () => {
   await expect(page.locator("#rs-opt-headroom")).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(page.locator("[data-modal]")).toHaveCount(0);
-  await expect(title(page)).toContainText("headroom 25%");
+  await expect(meta(page)).toContainText("headroom 25%");
   await tabReady(page, "Workloads");
 
   await page.keyboard.press("o");
@@ -105,12 +118,17 @@ test("the tabs of :rsz and the CSV export", async () => {
   await page.getByRole("button", { name: "<OK>", exact: true }).click();
   await resetResp;
   await expect(page.locator("[data-modal]")).toHaveCount(0);
-  await expect(title(page)).toContainText("headroom 20%");
+  await expect(meta(page)).toContainText("headroom 20%");
+  await expect(title(page)).not.toContainText("headroom");
   await tabReady(page, "Workloads");
 
   // Tab 4 (Projection): Enter focuses its first input, Escape leaves it back to the page, then 2 switches to Volumes.
   await page.keyboard.press("4");
   await projectionReady(page);
+  await expect(title(page)).toHaveText("Right-sizing(all)");
+  await expect(exportBtn(page)).toBeVisible();
+  await expect(meta(page)).toContainText("period 7d");
+  await expect(meta(page)).toContainText("headroom 20%");
   await page.keyboard.press("Enter");
   await expect(page.getByLabel("users now")).toBeFocused();
   await page.keyboard.press("Escape");
@@ -120,14 +138,16 @@ test("the tabs of :rsz and the CSV export", async () => {
 
   // v cycles grouping on Volumes (rows -> by namespace -> by StorageClass -> rows).
   await page.keyboard.press("v");
-  await expect(title(page)).toContainText("by namespace");
+  await expect(meta(page)).toContainText("group by namespace");
+  await expect(title(page)).not.toContainText("by namespace");
   await expect(page.getByRole("columnheader", { name: "COUNT", exact: true })).toBeVisible();
   await expect(grid(page)).toBeFocused();
   await page.keyboard.press("v");
-  await expect(title(page)).toContainText("by StorageClass");
+  await expect(meta(page)).toContainText("group by StorageClass");
+  await expect(title(page)).not.toContainText("by StorageClass");
   await expect(grid(page)).toBeFocused();
   await page.keyboard.press("v");
-  await expect(title(page)).not.toContainText("by StorageClass");
+  await expect(meta(page)).not.toContainText("by StorageClass");
   await expect(page.getByRole("columnheader", { name: "STORAGECLASS", exact: true })).toBeVisible();
   await expect(grid(page)).toBeFocused();
 
@@ -142,6 +162,17 @@ test("the tabs of :rsz and the CSV export", async () => {
   await page.keyboard.press("Enter");
   const file = await download;
   expect(file.suggestedFilename()).toMatch(/^k9w-sizing-.*-\d{8}\.csv$/);
+  await expect(page.locator("[data-modal]")).toHaveCount(0);
+  await expect(grid(page)).toBeFocused();
+
+  // Clicking the toolbar "export (x)" button opens the same picker, downloads, and returns focus to #main-grid.
+  await exportBtn(page).click();
+  await expect(page.locator("[data-modal]")).toContainText("Export");
+  await expect(page.locator(".picker-list")).toBeFocused();
+  const btnDownload = page.waitForEvent("download");
+  await page.getByRole("option", { name: /CSV of this tab/ }).click();
+  const btnFile = await btnDownload;
+  expect(btnFile.suggestedFilename()).toMatch(/^k9w-sizing-.*-\d{8}\.csv$/);
   await expect(page.locator("[data-modal]")).toHaveCount(0);
   await expect(grid(page)).toBeFocused();
   await xshot(page, "rightsizing");

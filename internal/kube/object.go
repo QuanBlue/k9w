@@ -157,7 +157,7 @@ func Sanitize(gvr GVR, obj Object) (masked bool) {
 
 // ToYAML renders obj as YAML (keys sorted).
 func ToYAML(obj Object) (string, error) {
-	j, err := json.Marshal(obj)
+	j, err := jsonMarshal(obj)
 	if err != nil {
 		return "", err
 	}

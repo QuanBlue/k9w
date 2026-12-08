@@ -34,7 +34,7 @@ func (c *Client) Can(ctx context.Context, a Access) (bool, error) {
 			attrs[k] = v
 		}
 	}
-	body, err := json.Marshal(map[string]any{
+	body, err := jsonMarshal(map[string]any{
 		"apiVersion": "authorization.k8s.io/v1", "kind": "SelfSubjectAccessReview",
 		"spec": map[string]any{"resourceAttributes": attrs},
 	})

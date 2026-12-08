@@ -232,10 +232,14 @@ func NewKubeconfigFactory(path, context, userAgent string, groups []string) (*Fa
 	return NewImpersonatingFactory(cfg, name, groups, DefaultClientCacheSize)
 }
 
+// inClusterConfig is rest.InClusterConfig; tests replace it, as they do not
+// run in a pod.
+var inClusterConfig = rest.InClusterConfig
+
 // NewInClusterFactory builds an impersonating factory from the pod's
 // ServiceAccount.
 func NewInClusterFactory(userAgent string, groups []string) (*Factory, error) {
-	cfg, err := rest.InClusterConfig()
+	cfg, err := inClusterConfig()
 	if err != nil {
 		return nil, err
 	}

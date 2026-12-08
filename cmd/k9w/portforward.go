@@ -180,6 +180,9 @@ func readForwardLink(file string, stdin io.Reader, stderr io.Writer, getenv func
 	return strings.TrimSpace(line), err
 }
 
+// systemCertPool is x509.SystemCertPool; a var so that a test can make it fail.
+var systemCertPool = x509.SystemCertPool
+
 func tunnelClient(caFile string) (*http.Client, error) {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	if caFile != "" {
@@ -187,7 +190,7 @@ func tunnelClient(caFile string) (*http.Client, error) {
 		if err != nil {
 			return nil, err
 		}
-		pool, err := x509.SystemCertPool()
+		pool, err := systemCertPool()
 		if err != nil {
 			pool = x509.NewCertPool()
 		}

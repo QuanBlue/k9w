@@ -156,6 +156,13 @@ func dropAccessRows(ctx context.Context, usersFile, username string, groups []st
 	return err
 }
 
+// inClusterPrefsBackend and inClusterConvBackends open the Secrets of the pod's
+// namespace; vars so that a test can stand in for a pod.
+var (
+	inClusterPrefsBackend = func() (store.Backend, error) { return store.InClusterSecretBackend("", store.PrefsSecretName) }
+	inClusterConvBackends = store.InClusterConvBackends
+)
+
 // deletePrefs deletes the UI preferences of an account: in prefs.json next to
 // usersFile, or in the Secret k9w-prefs in the cluster. None stored is not an
 // error.
@@ -168,7 +175,7 @@ func deletePrefs(ctx context.Context, usersFile, username string) error {
 		}
 		b = store.NewFileBackend(f)
 	} else {
-		sb, err := store.InClusterSecretBackend("", store.PrefsSecretName)
+		sb, err := inClusterPrefsBackend()
 		if err != nil {
 			return err
 		}
@@ -197,7 +204,7 @@ func deleteConversations(ctx context.Context, usersFile, username string) error 
 		}
 		shards = b
 	} else {
-		b, err := store.InClusterConvBackends("")
+		b, err := inClusterConvBackends("")
 		if err != nil {
 			return err
 		}

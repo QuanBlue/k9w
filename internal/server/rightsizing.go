@@ -25,6 +25,31 @@ var opRightSize = writeOp{action: audit.ObjectResources, verb: "rightsize", enab
 
 func rightSizeEnabled(f config.Features) bool { return !f.ReadOnly && f.RightSizing }
 
+// sizingOn is whether right-sizing is on now: the switch of the admin console
+// when there is one, else the deployment's default.
+func (s *Server) sizingOn() bool {
+	if s.rightSizingOn != nil {
+		return s.rightSizingOn()
+	}
+	return s.cfg.Features.RightSizing
+}
+
+// features is the configuration's features as they are now: those that an admin
+// can switch at runtime are read live.
+func (s *Server) features() config.Features {
+	f := s.cfg.Features
+	f.RightSizing = s.sizingOn()
+	return f
+}
+
+// DropRightSizing frees what the sizing report keeps in memory (the right-sizing
+// switch went off).
+func (s *Server) DropRightSizing() {
+	s.sizingMu.Lock()
+	s.sizingMemo = nil
+	s.sizingMu.Unlock()
+}
+
 type rightSizingReport struct {
 	// Supported is false on a cluster whose usage k9w does not collect.
 	Supported bool   `json:"supported"`
@@ -44,8 +69,8 @@ type rightSizingReport struct {
 }
 
 func (s *Server) handleRightSizing(w http.ResponseWriter, r *http.Request, id kube.Identity) {
-	if !s.cfg.Features.RightSizing || s.rightSizing == nil {
-		writeError(w, http.StatusForbidden, "feature_disabled", "right-sizing is disabled on this server")
+	if !s.sizingOn() || s.rightSizing == nil {
+		writeError(w, http.StatusForbidden, "feature_disabled", "right-sizing is off")
 		return
 	}
 	ns := r.URL.Query().Get("namespace")

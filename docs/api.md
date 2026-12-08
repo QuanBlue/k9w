@@ -2401,7 +2401,7 @@ history is off; `503 unavailable` when its store cannot be written.
 
 ## Appendix N. Right-sizing
 
-Both endpoints answer `403 feature_disabled` with `--rightsizing=false` (`features.rightsizing` in `/api/me`).
+Right-sizing is off by default (`--rightsizing`, chart `rightsizing.enabled`) and a super-admin switches it at runtime ([N.5](#n5-source-and-defaults-admin)); while it is off these endpoints answer `403 feature_disabled` "right-sizing is off" (`features.rightsizing` in `/api/me` is `false`).
 
 ### N.1 `GET /api/rightsizing?namespace=<ns>&period=<p>&headroom=<percent>`
 
@@ -2544,7 +2544,7 @@ Scales the totals of a report to user targets, linearly. A write-free `POST` (CS
 
 ### N.5 Source and defaults (admin)
 
-The metrics source of a cluster is the Prometheus or VictoriaMetrics the report and the assistant's metrics tools ask. `{id}` is a cluster id, `default` for the one k9w runs in. A `k9w:super-admin` may use all of them; the k9w cluster admin of a cluster may read, change, clear and test the source of that cluster only (`403 cluster_admin_required` otherwise). A change needs the second-factor step-up and CSRF. Not in dev mode.
+The metrics source of a cluster is the Prometheus or VictoriaMetrics the report and the assistant's metrics tools ask. `{id}` is a cluster id, `default` for the one k9w runs in. Only a `k9w:super-admin` sets, clears and tests a source (`403 admin_required` otherwise; step-up and CSRF). The k9w cluster admin of a cluster may `GET` its source, without the address (`url`, `tenant`, `username`, CA and the default's address are left out: the kind, the authentication type, whether a secret is set and who changed it remain); another cluster is `403 cluster_admin_required`. Not in dev mode.
 
 | Route | Needs | Answer |
 |---|---|---|
@@ -2553,6 +2553,7 @@ The metrics source of a cluster is the Prometheus or VictoriaMetrics the report 
 | `DELETE /api/admin/clusters/{id}/metrics` | step-up | `204`; the cluster goes back to the deployment's Prometheus (the primary cluster) or to none |
 | `POST /api/admin/clusters/{id}/metrics/test` | step-up | body `{}` tests the source in use; `{"config":{...},"secret":"..."}` tests that one, saved or not (the stored secret is used when `secret` is empty and the server is the same). `409 no_metrics_source`, `429 rate_limited` (5 a minute) |
 | `GET /api/admin/rightsizing/settings` | super-admin | `{"settings":{...},"effective":{...},"writable":true}` |
+| `PUT /api/admin/rightsizing/enabled` | super-admin, step-up | `{"enabled":true|false}`: the on/off switch, for every replica, without a restart (the answer is the settings view). It wins over `--rightsizing`; audit `rightsizing_switch` (`enabled=on|off`). `GET .../settings` also returns `enabled`, `enabledSource` (`web` or `deployment`) and `deploymentEnabled` |
 | `PUT /api/admin/rightsizing/settings` | super-admin, step-up | `{"headroomPercent":20,"horizonDays":90,"pvcStepGiB":5,"pvcStepLargeGiB":10,"targetUtilisationPercent":70}`, each optional; `400 invalid_metrics_source` for a number out of its bounds |
 
 ```jsonc

@@ -7,6 +7,7 @@ import (
 	"context"
 	"log/slog"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/QuanBlue/k9w/internal/config"
@@ -18,14 +19,13 @@ import (
 // rightSizingFile is the file of the samples in the data directory.
 const rightSizingFile = "rightsizing.json"
 
-// newRightSizing builds the engine, nil when the feature is off. In a cluster
-// the hours are in the Secret k9w-rightsizing, which every replica writes;
-// else in the data directory, or in memory without one. A Secret that cannot
-// be read does not stop k9w: the samples then stay in memory.
+// newRightSizing builds the engine. It is built whether the feature is on or
+// not: the switch of the admin console starts and stops its sampler at runtime
+// (watchRightSizing), and it holds nothing and reads nothing until then. In a
+// cluster the hours are in the Secret k9w-rightsizing, which every replica
+// writes; else in the data directory, or in memory without one. A Secret that
+// cannot be read does not stop k9w: the samples then stay in memory.
 func newRightSizing(ctx context.Context, cfg *config.Config, d Deps, factory *kube.Factory, dataDir string, now func() time.Time, log *slog.Logger) *rightsizing.Engine {
-	if !cfg.Features.RightSizing {
-		return nil
-	}
 	o := rightsizing.Options{
 		Interval:  cfg.RightSizing.SampleInterval,
 		Retention: time.Duration(cfg.RightSizing.RetentionDays) * 24 * time.Hour,
@@ -33,25 +33,109 @@ func newRightSizing(ctx context.Context, cfg *config.Config, d Deps, factory *ku
 		Logger:    log,
 		Sample:    sampleCluster(factory),
 	}
+	var open func() store.Backend
 	switch {
 	case d.RightSizingBackend != nil:
-		o.Backend, o.Limit = d.guard.wrap(d.RightSizingBackend), rightsizing.MaxStored
+		o.Limit = rightsizing.MaxStored
+		open = func() store.Backend { return d.guard.wrap(d.RightSizingBackend) }
 	case cfg.Mode == config.ModeInCluster && d.UsersBackend == nil:
-		b, err := store.InClusterSecretBackend("", store.RightSizingSecretName)
-		if err == nil {
-			ctx, cancel := context.WithTimeout(ctx, startupTimeout)
-			_, err = b.Load(ctx)
-			cancel()
+		o.Limit = rightsizing.MaxStored
+		open = func() store.Backend {
+			b, err := store.InClusterSecretBackend("", store.RightSizingSecretName)
+			if err == nil {
+				ctx, cancel := context.WithTimeout(ctx, startupTimeout)
+				_, err = b.Load(ctx)
+				cancel()
+			}
+			if err != nil {
+				log.Warn("rightsizing: cannot read the Secret (the Helm chart creates it); the samples are kept in memory", "secret", store.RightSizingSecretName, "err", err)
+				return store.NewMemoryBackend()
+			}
+			return d.guard.wrap(b)
 		}
-		if err != nil {
-			log.Warn("rightsizing: cannot read the Secret (the Helm chart creates it); the samples are kept in memory", "secret", store.RightSizingSecretName, "err", err)
-			break
-		}
-		o.Backend, o.Limit = d.guard.wrap(b), rightsizing.MaxStored
 	case cfg.Mode != config.ModeInCluster && !cfg.Dev && dataDir != "":
-		o.Backend = d.guard.wrap(store.NewFileBackend(filepath.Join(dataDir, rightSizingFile)))
+		open = func() store.Backend {
+			return d.guard.wrap(store.NewFileBackend(filepath.Join(dataDir, rightSizingFile)))
+		}
+	}
+	if open != nil {
+		o.Backend = &lazyBackend{open: open}
 	}
 	return rightsizing.New(o)
+}
+
+// lazyBackend opens its store at the first use: with right-sizing off, nothing
+// is read.
+type lazyBackend struct {
+	open func() store.Backend
+	once sync.Once
+	b    store.Backend
+}
+
+func (l *lazyBackend) backend() store.Backend {
+	l.once.Do(func() { l.b = l.open() })
+	return l.b
+}
+
+func (l *lazyBackend) Load(ctx context.Context) (store.Snapshot, error) { return l.backend().Load(ctx) }
+
+func (l *lazyBackend) Save(ctx context.Context, base store.Snapshot, data map[string][]byte) error {
+	return l.backend().Save(ctx, base, data)
+}
+
+// rightSizingOn is whether right-sizing is on now: the switch of the admin
+// console (stored with the report's defaults, shared by every replica) over the
+// deployment's default. A store that cannot be read leaves the default.
+func (a *App) rightSizingOn(cfg *config.Config) bool {
+	if a.sources != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if st, err := a.sources.Settings(ctx); err == nil && st.Enabled != nil {
+			return *st.Enabled
+		}
+	}
+	return cfg.Features.RightSizing
+}
+
+// rightSizingWatchEvery is how often the switch is read (a variable for the tests).
+var rightSizingWatchEvery = 10 * time.Second
+
+// watchRightSizing starts the sampler while right-sizing is on and stops it,
+// freeing its memory, when it goes off. The stored hours stay: switching on
+// again continues them. It checks every 10 s, which is how fast a change made
+// on another replica applies.
+func (a *App) watchRightSizing(ctx context.Context, cfg *config.Config) {
+	if a.rightSizing == nil {
+		return
+	}
+	var running bool
+	apply := func() {
+		on := a.rightSizingOn(cfg)
+		switch {
+		case on && !running:
+			a.rightSizing.Start()
+		case !on && running:
+			a.rightSizing.Pause()
+			if a.Server != nil {
+				a.Server.DropRightSizing()
+			}
+		}
+		running = on
+	}
+	apply()
+	every := rightSizingWatchEvery
+	go func() {
+		t := time.NewTicker(every)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				apply()
+			}
+		}
+	}()
 }
 
 // sampleCluster reads the usage of every workload container of the primary

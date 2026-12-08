@@ -193,7 +193,7 @@ func newActionsAPI(t *testing.T) *actionsAPI {
 func newActionsEnv(t *testing.T, wa *writeAuth, flags ...string) (*writeEnv, *actionsAPI) {
 	t.Helper()
 	api := newActionsAPI(t)
-	e := newEnvFor(t, api.srv.URL, false, wa, flags...)
+	e := newEnvFor(t, api.srv.URL, false, wa, append([]string{"--rightsizing"}, flags...)...)
 	e.s.drainPoll, e.s.drainRetry = 5*time.Millisecond, 10*time.Millisecond
 	return e, api
 }

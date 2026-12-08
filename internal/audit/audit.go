@@ -253,6 +253,8 @@ var (
 	MetricsSource     = Action{"metrics_source"}
 	MetricsSourceTest = Action{"metrics_source_test"}
 	SizingSettings    = Action{"sizing_settings"}
+	// RightSizingSwitch is the on/off switch of right-sizing (detail "enabled=on|off").
+	RightSizingSwitch = Action{"rightsizing_switch"}
 )
 
 // Actions returns every predefined action name, in declaration order.
@@ -266,7 +268,7 @@ func Actions() []string {
 		ProtectedNamespaceDenied, IntegrityMigrated, IntegrityViolation, AIBlocked, AILeakBlocked, AIMetricsRaw, AIPolicyRefused,
 		WebAuthnRegister, WebAuthnLogin, WebAuthnDelete, WebAuthnRename, BackupExport, BackupRestore, BackupPreview,
 		BackupUpload, BackupBucketPreview, AccessCheck, BackupSettings, BackupStorageTest,
-		AlertSettings, AlertCode, TelegramLink, TelegramUnlink, AlertTest, AlertSwitch, AlertToken, TelegramQuestion, SuspectedAttack, MetricsSource, MetricsSourceTest, SizingSettings}
+		AlertSettings, AlertCode, TelegramLink, TelegramUnlink, AlertTest, AlertSwitch, AlertToken, TelegramQuestion, SuspectedAttack, MetricsSource, MetricsSourceTest, SizingSettings, RightSizingSwitch}
 	out := make([]string, len(all))
 	for i, a := range all {
 		out[i] = a.String()

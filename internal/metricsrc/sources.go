@@ -518,6 +518,10 @@ func (s *Sources) PutSettings(ctx context.Context, in rightsizing.Settings) (rig
 		return in, invalidf("%s", strings.TrimPrefix(err.Error(), rightsizing.ErrSettings.Error()+": "))
 	}
 	err := s.mutate(ctx, func(data map[string][]byte) error {
+		// The defaults are one thing and the on/off switch another: this keeps the switch.
+		var cur rightsizing.Settings
+		_ = json.Unmarshal(data[entrySettings], &cur)
+		in.Enabled = cur.Enabled
 		raw, err := json.Marshal(in)
 		if err != nil {
 			return err
@@ -526,4 +530,20 @@ func (s *Sources) PutSettings(ctx context.Context, in rightsizing.Settings) (rig
 		return nil
 	})
 	return in, err
+}
+
+// SetEnabled turns right-sizing on or off for every replica (they follow within
+// seconds), over the deployment's default; the defaults of the report stay.
+func (s *Sources) SetEnabled(ctx context.Context, on bool) error {
+	return s.mutate(ctx, func(data map[string][]byte) error {
+		var cur rightsizing.Settings
+		_ = json.Unmarshal(data[entrySettings], &cur)
+		cur.Enabled = &on
+		raw, err := json.Marshal(cur)
+		if err != nil {
+			return err
+		}
+		data[entrySettings] = raw
+		return nil
+	})
 }

@@ -61,6 +61,8 @@ type Options struct {
 	Net *netguard.Policy
 	// RightSizing answers the rightsizing tool; nil leaves the tool out.
 	RightSizing RightSizingFunc
+	// RightSizingOn says whether right-sizing is on now; nil: always on.
+	RightSizingOn func() bool
 	// PromHTTPClient replaces the client of the Prometheus (tests).
 	PromHTTPClient *http.Client
 	// NewProvider replaces ProviderConfig.NewProvider in tests.

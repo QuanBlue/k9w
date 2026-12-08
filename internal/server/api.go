@@ -146,7 +146,7 @@ func (s *Server) handleMeDenied(w http.ResponseWriter, r *http.Request, id kube.
 	writeJSON(w, http.StatusOK, map[string]any{
 		"username": id.Username, "groups": groups, "csrfToken": s.auth.CSRFToken(r), "mode": mode, "version": s.version,
 		"basePath": s.cfg.BasePath, "noAccess": true, "expiresAt": expiresAt, "idleExpiresAt": idleExpiresAt,
-		"features": s.cfg.Features, "inCluster": s.cfg.Mode == config.ModeInCluster,
+		"features": s.features(), "inCluster": s.cfg.Mode == config.ModeInCluster,
 		"superAdmin": !s.cfg.Dev && kube.IsSuperAdmin(groups), "adminClusters": s.adminClusters(id.Username, groups),
 		"topRole": s.topRole(id.Username, groups),
 	})
@@ -198,7 +198,7 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, id kube.Identi
 	// It is offered only when a provider with a model is set up: with none,
 	// the panel would have nothing to ask. ai says why, so the browser can
 	// tell "off" from "not configured yet".
-	features := s.cfg.Features
+	features := s.features()
 	type aiState struct {
 		Enabled    bool `json:"enabled"`
 		Configured bool `json:"configured"`

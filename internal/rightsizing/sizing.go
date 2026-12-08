@@ -64,11 +64,14 @@ func DefaultParams() Params {
 // Settings are the defaults the admin console can set for the whole
 // installation. Zero values mean "not set": the built-in default applies.
 type Settings struct {
-	HeadroomPercent   *int `json:"headroomPercent,omitempty"`
-	HorizonDays       int  `json:"horizonDays,omitempty"`
-	PVCStepGiB        int  `json:"pvcStepGiB,omitempty"`
-	PVCStepLargeGiB   int  `json:"pvcStepLargeGiB,omitempty"`
-	TargetUtilPercent int  `json:"targetUtilisationPercent,omitempty"`
+	// Enabled is the switch of the admin console: nil leaves the deployment's
+	// default (--rightsizing, rightsizing.enabled).
+	Enabled           *bool `json:"enabled,omitempty"`
+	HeadroomPercent   *int  `json:"headroomPercent,omitempty"`
+	HorizonDays       int   `json:"horizonDays,omitempty"`
+	PVCStepGiB        int   `json:"pvcStepGiB,omitempty"`
+	PVCStepLargeGiB   int   `json:"pvcStepLargeGiB,omitempty"`
+	TargetUtilPercent int   `json:"targetUtilisationPercent,omitempty"`
 }
 
 // ErrSettings is wrapped by the errors Validate returns.

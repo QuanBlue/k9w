@@ -228,7 +228,7 @@ func (s *Server) gate(w http.ResponseWriter, r *http.Request, a attempt) {
 			return
 		}
 	}
-	if !a.enabled(s.cfg.Features) {
+	if !a.enabled(s.features()) {
 		ev.Action, ev.Resource = audit.FeatureDenied, ev.Resource+"/"+a.verb
 		finish(audit.Denied)
 		writeError(w, http.StatusForbidden, "feature_disabled", a.disabledMsg)

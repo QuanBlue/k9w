@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -336,4 +337,42 @@ func TestRows(t *testing.T) {
 	if r := Rows("DaemonSet", obj, u); r[0].Replicas != 5 {
 		t.Errorf("daemonset replicas %d", r[0].Replicas)
 	}
+}
+
+// Pause is what the switch of the admin console does: the sampler stops, the
+// hours it holds are written, its memory is freed, and Start resumes it.
+func TestPauseStopsAndFreesTheEngine(t *testing.T) {
+	var n atomic.Int32
+	b := store.NewMemoryBackend()
+	e := New(Options{Backend: b, Interval: time.Hour, Sample: func(context.Context) ([]PodSample, error) {
+		n.Add(1)
+		return []PodSample{{web, 1, 1}}, nil
+	}})
+	e.Start()
+	deadline := time.Now().Add(5 * time.Second)
+	for n.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if n.Load() == 0 || e.stop == nil {
+		t.Fatalf("not sampling: %d", n.Load())
+	}
+	e.Pause()
+	if e.stop != nil || len(e.open) != 0 || len(e.stored) != 0 || e.prom != nil {
+		t.Fatalf("not freed: stop=%v open=%d", e.stop != nil, len(e.open))
+	}
+	// What was pending is stored, so that switching on again goes on from it.
+	if snap, err := b.Load(context.Background()); err != nil || len(snap.Data) == 0 {
+		t.Fatalf("nothing stored: %v %v", snap, err)
+	}
+	before := n.Load()
+	e.Start()
+	deadline = time.Now().Add(5 * time.Second)
+	for n.Load() == before && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if n.Load() == before {
+		t.Fatal("did not start again")
+	}
+	e.Pause()
+	e.Pause() // twice is fine
 }

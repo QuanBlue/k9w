@@ -40,13 +40,15 @@ type Features struct {
 	AI bool `json:"ai"`
 	// History records how objects change (internal/history); on by default.
 	History bool `json:"history,omitempty"`
-	// RightSizing is the view that suggests requests and limits from real use.
+	// RightSizing is the view that suggests requests and limits from real use. It is
+	// off by default; this is the default of the switch in Admin > Clusters, which
+	// overrides it at runtime (--rightsizing, rightsizing.enabled).
 	RightSizing bool `json:"rightsizing"`
 }
 
 // DefaultFeatures returns the safe defaults from spec section 10.
 func DefaultFeatures() Features {
-	return Features{ReadOnly: true, History: true, RightSizing: true}
+	return Features{ReadOnly: true, History: true}
 }
 
 // Mode is how k9w reaches the cluster and authenticates users.

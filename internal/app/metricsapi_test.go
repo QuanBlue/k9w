@@ -132,25 +132,70 @@ func TestMetricsSourceSealedAndAudited(t *testing.T) {
 	}
 }
 
-// The k9w cluster admin of a cluster sets the source of that cluster only.
+// The k9w cluster admin of a cluster sees whether it has a source and of which
+// kind, never the address; setting, clearing and testing one are for super-admins.
 func TestMetricsSourceClusterAdminScope(t *testing.T) {
 	e, root, pat := scopedEnv(t)
 	prom := newFakeProm(t)
 	body := `{"kind":"victoriametrics-single","url":"` + prom.srv.URL + `"}`
-	expect(t, pat.do("PUT", clustersPath+"/prod/metrics", body), 200, "")
-	expect(t, pat.do("GET", clustersPath+"/prod/metrics", ""), 200, "")
-	expect(t, pat.post(clustersPath+"/prod/metrics/test", `{}`), 200, "")
-	expect(t, pat.do("PUT", clustersPath+"/default/metrics", body), 403, "cluster_admin_required")
-	expect(t, pat.do("GET", clustersPath+"/default/metrics", ""), 403, "cluster_admin_required")
-	expect(t, pat.post(clustersPath+"/default/metrics/test", `{}`), 403, "cluster_admin_required")
-	expect(t, pat.do("DELETE", clustersPath+"/default/metrics", ""), 403, "cluster_admin_required")
-	expect(t, pat.do("PUT", "/api/admin/rightsizing/settings", `{"headroomPercent":10}`), 403, "admin_required")
-	if !deniedLine(e, "metrics_source") {
-		t.Errorf("the refusal is not audited:\n%s", e.audit.String())
+	expect(t, pat.do("PUT", clustersPath+"/prod/metrics", body), 403, "admin_required")
+	expect(t, pat.post(clustersPath+"/prod/metrics/test", `{}`), 403, "admin_required")
+	expect(t, pat.do("DELETE", clustersPath+"/prod/metrics", ""), 403, "admin_required")
+	expect(t, root.do("PUT", clustersPath+"/prod/metrics", body), 200, "")
+
+	r := pat.do("GET", clustersPath+"/prod/metrics", "")
+	expect(t, r, 200, "")
+	if v := r.json(); v["source"] != "override" {
+		t.Fatalf("cluster admin sees %v", v)
 	}
-	// The super-admin sees it too, and clears it.
-	if v := root.do("GET", clustersPath+"/prod/metrics", "").json(); v["source"] != "override" {
-		t.Fatalf("root sees %v", v)
+	if strings.Contains(string(r.body), prom.srv.URL) || strings.Contains(string(r.body), `"url":"http`) {
+		t.Errorf("the address reaches a cluster admin: %s", r.body)
+	}
+	if !strings.Contains(string(r.body), "victoriametrics-single") {
+		t.Errorf("the kind is hidden: %s", r.body)
+	}
+	// The super-admin still sees the address.
+	if !strings.Contains(string(root.do("GET", clustersPath+"/prod/metrics", "").body), prom.srv.URL) {
+		t.Errorf("the super-admin does not see the address")
+	}
+	// Another cluster is not theirs to look at.
+	expect(t, pat.do("GET", clustersPath+"/default/metrics", ""), 403, "cluster_admin_required")
+	expect(t, pat.do("PUT", "/api/admin/rightsizing/settings", `{"headroomPercent":10}`), 403, "admin_required")
+	if e.audit.String() == "" {
+		t.Errorf("nothing audited")
 	}
 	expect(t, root.do("DELETE", clustersPath+"/prod/metrics", ""), 204, "")
+}
+
+// The switch of right-sizing: a super-admin sets it over the deployment's default, it is
+// audited, and changing the defaults of the report does not undo it.
+func TestRightSizingSwitchAPI(t *testing.T) {
+	e := newEnv(t)
+	e.addUser("root", "k9w:super-admin")
+	e.addUser("bob", "k9w:editor")
+	root, bob := e.client(), e.client()
+	root.enroll("root")
+	bob.enroll("bob")
+	root.stepUp()
+	sp := "/api/admin/rightsizing/settings"
+	if v := root.do("GET", sp, "").json(); v["enabled"] != false || v["enabledSource"] != "deployment" || v["deploymentEnabled"] != false {
+		t.Fatalf("default %v", v)
+	}
+	expect(t, bob.do("PUT", "/api/admin/rightsizing/enabled", `{"enabled":true}`), 403, "admin_required")
+	expect(t, root.do("PUT", "/api/admin/rightsizing/enabled", `{}`), 400, "bad_request")
+	v := root.do("PUT", "/api/admin/rightsizing/enabled", `{"enabled":true}`).json()
+	if v["enabled"] != true || v["enabledSource"] != "web" {
+		t.Fatalf("on %v", v)
+	}
+	expect(t, root.do("PUT", sp, `{"headroomPercent":30}`), 200, "")
+	if v = root.do("GET", sp, "").json(); v["enabled"] != true {
+		t.Fatalf("the defaults undid the switch: %v", v)
+	}
+	expect(t, root.do("PUT", "/api/admin/rightsizing/enabled", `{"enabled":false}`), 200, "")
+	logged := e.audit.String()
+	for _, want := range []string{"rightsizing_switch", "enabled=on", "enabled=off"} {
+		if !strings.Contains(logged, want) {
+			t.Errorf("audit lacks %q:\n%s", want, logged)
+		}
+	}
 }

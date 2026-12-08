@@ -49,7 +49,7 @@ func rightSizingFlags(fs *flag.FlagSet, getenv func(string) string, on *bool) (*
 			return nil, fmt.Errorf("K9W_RIGHTSIZING_RETENTION_DAYS: %q is not a number", s)
 		}
 	}
-	fs.BoolVar(on, "rightsizing", *on, "compare the CPU and memory requests of workloads with their use and suggest better values (env K9W_RIGHTSIZING)")
+	fs.BoolVar(on, "rightsizing", *on, "compare the CPU and memory requests of workloads with their use and suggest better values; off by default, and a super-admin can switch it in Admin > Clusters (env K9W_RIGHTSIZING)")
 	fs.DurationVar(&v.SampleInterval, "rightsizing-sample-interval", v.SampleInterval, "how often metrics-server is sampled for right-sizing when no Prometheus is configured; 30s to 10m (env K9W_RIGHTSIZING_SAMPLE_INTERVAL)")
 	fs.IntVar(&v.RetentionDays, "rightsizing-retention-days", v.RetentionDays, "days of usage kept and read for right-sizing; 1 to 30 (env K9W_RIGHTSIZING_RETENTION_DAYS)")
 	return v, nil

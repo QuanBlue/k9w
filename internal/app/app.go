@@ -461,6 +461,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 	}
 	a.rightSizing = newRightSizing(ctx, cfg, d, factory, dataDir, now, log)
 	opts.RightSizing = a.rightSizing
+	opts.RightSizingOn = func() bool { return a.rightSizingOn(cfg) }
 	aiFile, err := loadAIFile(cfg, d, log)
 	if err != nil {
 		return fail(err)
@@ -491,7 +492,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		a.rightSizing.SetSource(func() (rightsizing.Query, string) { return a.sources.Query(clusters.DefaultID) })
 	}
 	if cfg.Features.AI {
-		svc, err := newAssistant(cfg, d, central.aiUsage, reg, opts.Audit, log, now, aiFile, anp, a.stats, rightSizingText(a.rightSizing))
+		svc, err := newAssistant(cfg, d, central.aiUsage, reg, opts.Audit, log, now, aiFile, anp, a.stats, rightSizingText(a.rightSizing), func() bool { return a.rightSizingOn(cfg) })
 		if err != nil {
 			return fail(err)
 		}
@@ -653,7 +654,8 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		}
 		(&metricsAPI{
 			src: a.sources, reg: reg, svc: svc, audit: opts.Audit, now: now, log: log,
-			limit: newNetLimiter(cmp.Or(d.ClusterRateLimit, netLimitPerMinute), time.Minute),
+			limit:    newNetLimiter(cmp.Or(d.ClusterRateLimit, netLimitPerMinute), time.Minute),
+			deployOn: cfg.Features.RightSizing,
 		}).mount(adm)
 		// Scheduled backups to object storage and restores from the bucket
 		// (ADR 0017); the routes answer "not configured" without a bucket.
@@ -752,7 +754,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		return nil, err
 	}
 	a.Server = srv
-	a.rightSizing.Start()
+	a.watchRightSizing(ctx, cfg)
 	a.Audit = opts.Audit
 	// A removed cluster, or one whose credentials changed, ends what is open on it.
 	reg.OnGone(srv.CloseCluster)
@@ -907,7 +909,7 @@ func loadAIFile(cfg *config.Config, d Deps, log *slog.Logger) (*ai.Config, error
 // newAssistant builds the assistant from its file configuration (nil: none,
 // the admin console may add one). The assistant reads the cluster only
 // through the read-only view of the user's own client.
-func newAssistant(cfg *config.Config, d Deps, usage store.Backend, reg *clusters.Registry, al audit.Auditor, log *slog.Logger, now func() time.Time, file *ai.Config, anp *netguard.Policy, sc *stats.Collector, rs ai.RightSizingFunc) (*ai.Service, error) {
+func newAssistant(cfg *config.Config, d Deps, usage store.Backend, reg *clusters.Registry, al audit.Auditor, log *slog.Logger, now func() time.Time, file *ai.Config, anp *netguard.Policy, sc *stats.Collector, rs ai.RightSizingFunc, rsOn func() bool) (*ai.Service, error) {
 	ac := file
 	if ac == nil {
 		ac = ai.EmptyConfig()
@@ -941,9 +943,10 @@ func newAssistant(cfg *config.Config, d Deps, usage store.Backend, reg *clusters
 			}
 			return c.Can(ctx, a)
 		},
-		RightSizing:  rs,
-		ReadOnly:     cfg.Features.ReadOnly,
-		SecretReveal: cfg.Features.SecretReveal,
+		RightSizing:   rs,
+		RightSizingOn: rsOn,
+		ReadOnly:      cfg.Features.ReadOnly,
+		SecretReveal:  cfg.Features.SecretReveal,
 		// A proposal card says up front what the write gate will refuse.
 		Protect: func(id kube.Identity, gvr kube.GVR, ns, name string) string {
 			return protect.ForConfig(cfg).WithMaybeHome(reg.MaybeHome).Target(id, gvr, ns, name, true)

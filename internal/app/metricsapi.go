@@ -36,18 +36,23 @@ type metricsAPI struct {
 	// limit bounds how often one admin makes k9w connect to a metrics server
 	// (test, save): netLimitPerMinute a minute. Nil: no limit.
 	limit *netLimiter
+	// deployOn is the deployment's default of the right-sizing switch.
+	deployOn bool
 }
 
-// A super-admin, or the k9w cluster admin of the cluster, reads, sets, clears and
-// tests the source of a cluster (a change needs the second-factor step-up). The
-// defaults of the report are for super-admins.
+// A super-admin sets, clears and tests the source of a cluster (an outbound URL k9w
+// connects to is SSRF-like: the same rule as a cluster's server address; a change
+// needs the second-factor step-up). The k9w cluster admin of a cluster may only
+// see whether it has a source and of which kind, without the address. The defaults
+// of the report are for super-admins.
 func (m *metricsAPI) mount(adm *http.ServeMux) {
 	adm.Handle("GET /api/admin/clusters/{id}/metrics", m.svc.Scoped(false, m.get))
-	adm.Handle("PUT /api/admin/clusters/{id}/metrics", m.svc.ScopedBody(maxMetricsBody, m.put))
-	adm.Handle("DELETE /api/admin/clusters/{id}/metrics", m.svc.Scoped(true, m.clear))
-	adm.Handle("POST /api/admin/clusters/{id}/metrics/test", m.svc.ScopedBody(maxMetricsBody, m.test))
+	adm.Handle("PUT /api/admin/clusters/{id}/metrics", m.svc.AdminOnlyBody(maxMetricsBody, m.put))
+	adm.Handle("DELETE /api/admin/clusters/{id}/metrics", m.svc.AdminOnly(true, m.clear))
+	adm.Handle("POST /api/admin/clusters/{id}/metrics/test", m.svc.AdminOnlyBody(maxMetricsBody, m.test))
 	adm.Handle("GET /api/admin/rightsizing/settings", m.svc.AdminOnly(false, m.getSettings))
 	adm.Handle("PUT /api/admin/rightsizing/settings", m.svc.AdminOnlyBody(maxMetricsBody, m.putSettings))
+	adm.Handle("PUT /api/admin/rightsizing/enabled", m.svc.AdminOnlyBody(maxMetricsBody, m.putEnabled))
 }
 
 func (m *metricsAPI) refund(sess auth.Session) {
@@ -127,8 +132,26 @@ func (m *metricsAPI) get(w http.ResponseWriter, r *http.Request, _ auth.Session)
 	if err != nil {
 		return m.fail(err)
 	}
+	if !auth.ScopeOf(r).Super {
+		v = hideConnection(v)
+	}
 	writeSettingsJSON(w, http.StatusOK, v)
 	return nil
+}
+
+// hideConnection is what a cluster admin sees of a source: that there is one and
+// of which kind, not where it is or how k9w signs in.
+func hideConnection(v metricsrc.View) metricsrc.View {
+	if o := v.Override; o != nil {
+		v.Override = &metricsrc.ConfigView{
+			Config:    metricsrc.Config{Kind: o.Kind, AuthType: o.AuthType},
+			UpdatedAt: o.UpdatedAt, By: o.By,
+		}
+	}
+	if v.Default != nil {
+		v.Default = &metricsrc.DefaultInfo{}
+	}
+	return v
 }
 
 func (m *metricsAPI) put(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
@@ -229,6 +252,11 @@ type settingsView struct {
 	Settings  rightsizing.Settings `json:"settings"`
 	Effective effectiveSettings    `json:"effective"`
 	Writable  bool                 `json:"writable"`
+	// Enabled is whether right-sizing is on now; EnabledSource says who decided
+	// ("web": the switch, "deployment": --rightsizing / rightsizing.enabled).
+	Enabled           bool   `json:"enabled"`
+	EnabledSource     string `json:"enabledSource"`
+	DeploymentEnabled bool   `json:"deploymentEnabled"`
 }
 
 // effectiveSettings are the numbers a report uses with nothing asked.
@@ -254,7 +282,11 @@ func (m *metricsAPI) viewSettings(ctx context.Context) (settingsView, error) {
 	if err != nil {
 		return settingsView{}, err
 	}
-	return settingsView{Settings: st, Effective: effective(st.Params()), Writable: m.src.Writable()}, nil
+	v := settingsView{Settings: st, Effective: effective(st.Params()), Writable: m.src.Writable(), Enabled: m.deployOn, EnabledSource: "deployment", DeploymentEnabled: m.deployOn}
+	if st.Enabled != nil {
+		v.Enabled, v.EnabledSource = *st.Enabled, "web"
+	}
+	return v, nil
 }
 
 func (m *metricsAPI) getSettings(w http.ResponseWriter, r *http.Request, _ auth.Session) error {
@@ -279,6 +311,34 @@ func (m *metricsAPI) putSettings(w http.ResponseWriter, r *http.Request, sess au
 	e := effective(st.Params())
 	m.record(r, sess, audit.SizingSettings, "rightsizing", "", nil,
 		fmt.Sprintf("headroom=%d horizon=%d step=%d/%d target=%d", e.HeadroomPercent, e.HorizonDays, e.PVCStepGiB, e.PVCStepLargeGiB, e.TargetUtilPercent))
+	v, err := m.viewSettings(r.Context())
+	if err != nil {
+		return m.fail(err)
+	}
+	writeSettingsJSON(w, http.StatusOK, v)
+	return nil
+}
+
+// putEnabled switches right-sizing on or off for every replica, without a restart.
+func (m *metricsAPI) putEnabled(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
+	var in struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if err := decodeBody(r, &in); err != nil {
+		return err
+	}
+	if in.Enabled == nil {
+		return &auth.Error{Status: http.StatusBadRequest, Code: "bad_request", Message: "enabled: true or false"}
+	}
+	if err := m.src.SetEnabled(r.Context(), *in.Enabled); err != nil {
+		m.record(r, sess, audit.RightSizingSwitch, "rightsizing", "", err, "")
+		return m.fail(err)
+	}
+	on := "off"
+	if *in.Enabled {
+		on = "on"
+	}
+	m.record(r, sess, audit.RightSizingSwitch, "rightsizing", "", nil, "enabled="+on)
 	v, err := m.viewSettings(r.Context())
 	if err != nil {
 		return m.fail(err)

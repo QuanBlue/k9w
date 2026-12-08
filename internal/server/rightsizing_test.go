@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/QuanBlue/k9w/internal/kube"
@@ -91,7 +92,7 @@ func rsEnv(t *testing.T, groups []string, flags ...string) (*writeEnv, *rsAPI) {
 	api, url := newRSAPI(t)
 	auth := &writeAuth{stepUp: true, id: &kube.Identity{Username: "alice", Groups: groups}}
 	e := newEnvWith(t, url, false, auth, func(o *Options) { o.RightSizing = rsEngine() },
-		append([]string{"--protected-namespaces=k9w"}, flags...)...)
+		append([]string{"--rightsizing", "--protected-namespaces=k9w"}, flags...)...)
 	return e, api
 }
 
@@ -198,7 +199,7 @@ func TestRightSizingPeriod(t *testing.T) {
 	// Without a Prometheus the long periods are refused.
 	auth := &writeAuth{stepUp: true, id: &kube.Identity{Username: "alice", Groups: []string{"k9w:viewer"}}}
 	_, url := newRSAPI(t)
-	oe := newEnvWith(t, url, false, auth, func(o *Options) { o.RightSizing = rightsizing.New(rightsizing.Options{}) })
+	oe := newEnvWith(t, url, false, auth, func(o *Options) { o.RightSizing = rightsizing.New(rightsizing.Options{}) }, "--rightsizing")
 	for _, p := range []string{"90d", "180d"} {
 		if w := oe.do("GET", "/api/rightsizing?period="+p, "", false); w.Code != 400 || !strings.Contains(w.Body.String(), "Prometheus") {
 			t.Fatalf("%s: %d %s", p, w.Code, w.Body)
@@ -208,5 +209,39 @@ func TestRightSizingPeriod(t *testing.T) {
 	var rep rightSizingReport
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &rep) != nil || rep.Period != "30d" || len(rep.Periods) != 3 || rep.Source != "metrics-server" {
 		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+}
+
+// The admin console's switch decides over the deployment's default, at runtime:
+// off, the routes, the apply and the feature flag of /api/me all say so.
+func TestRightSizingSwitch(t *testing.T) {
+	var on atomic.Bool
+	on.Store(true)
+	api, url := newRSAPI(t)
+	_ = api
+	auth := &writeAuth{stepUp: true, id: &kube.Identity{Username: "alice", Groups: []string{"k9w:editor"}}}
+	e := newEnvWith(t, url, false, auth, func(o *Options) { o.RightSizing, o.RightSizingOn = rsEngine(), on.Load }, "--read-only=false", "--rightsizing=false", "--protected-namespaces=k9w")
+	me := func() string { return e.do("GET", "/api/me", "", false).Body.String() }
+	if w := e.do("GET", "/api/rightsizing", "", false); w.Code != 200 || !strings.Contains(me(), `"rightsizing":true`) {
+		t.Fatalf("on: %d %s", w.Code, me())
+	}
+	on.Store(false)
+	for _, p := range []string{"/api/rightsizing", "/api/rightsizing/report"} {
+		if w := e.do("GET", p, "", false); w.Code != 403 || errorCode(t, w) != "feature_disabled" || !strings.Contains(w.Body.String(), "right-sizing is off") {
+			t.Errorf("%s off: %d %s", p, w.Code, w.Body)
+		}
+	}
+	if w := e.do("POST", "/api/rightsizing/projection", `{}`, true); w.Code != 403 {
+		t.Errorf("projection off: %d %s", w.Code, w.Body)
+	}
+	if w := e.do("POST", "/api/rightsize/apps/v1/deployments/default/web", rsBody, true); w.Code != 403 || errorCode(t, w) != "feature_disabled" {
+		t.Errorf("apply off: %d %s", w.Code, w.Body)
+	}
+	if !strings.Contains(me(), `"rightsizing":false`) {
+		t.Errorf("me: %s", me())
+	}
+	on.Store(true)
+	if w := e.do("GET", "/api/rightsizing", "", false); w.Code != 200 {
+		t.Errorf("on again: %d %s", w.Code, w.Body)
 	}
 }

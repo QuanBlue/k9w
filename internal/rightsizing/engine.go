@@ -144,6 +144,22 @@ func (e *Engine) Start() {
 	}()
 }
 
+// Pause is Close for a feature that is switched off: it stops sampling, writes
+// what is pending (the stored hours stay, so that switching on again continues
+// them) and frees what the engine holds in memory. Start resumes.
+func (e *Engine) Pause() {
+	if e == nil {
+		return
+	}
+	e.Close()
+	e.mu.Lock()
+	e.open, e.lastSlot, e.stored, e.storedAt = map[int64]map[Key]*acc{}, 0, nil, time.Time{}
+	e.mu.Unlock()
+	e.promMu.Lock()
+	e.prom = nil
+	e.promMu.Unlock()
+}
+
 // Close stops sampling and writes what is pending.
 func (e *Engine) Close() {
 	if e == nil {

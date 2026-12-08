@@ -206,7 +206,7 @@ func szEnv(t *testing.T, api *szAPI, src *szSources, groups []string, flags ...s
 		if src != nil {
 			o.Sizing = src
 		}
-	}, append([]string{"--protected-namespaces=k9w"}, flags...)...)
+	}, append([]string{"--rightsizing", "--protected-namespaces=k9w"}, flags...)...)
 }
 
 func getReport(t *testing.T, e *writeEnv, query string) (*httptest.ResponseRecorder, sizingReport) {
@@ -307,7 +307,7 @@ func TestSizingHeadroomAndDefaults(t *testing.T) {
 	p.Headroom, p.HorizonDays = 0.5, 30
 	src := &szSources{params: p, on: map[string]bool{"default": true}}
 	auth := &writeAuth{id: &kube.Identity{Username: "alice", Groups: []string{"k9w:viewer"}}}
-	e := newEnvWith(t, api.srv.URL, false, auth, func(o *Options) { o.RightSizing, o.Sizing = rsEngine(), src }, "--protected-namespaces=k9w")
+	e := newEnvWith(t, api.srv.URL, false, auth, func(o *Options) { o.RightSizing, o.Sizing = rsEngine(), src }, "--rightsizing", "--protected-namespaces=k9w")
 	// The admin's defaults apply with nothing asked...
 	_, rep := getReport(t, e, "?sections=workloads,pvcs&namespace=default")
 	if rep.Params.HeadroomPercent != 50 || rep.Params.HorizonDays != 30 {
@@ -408,7 +408,7 @@ func TestSizingAuthz(t *testing.T) {
 	e := newEnvWith(t, api.srv.URL, false, &writeAuth{id: &id}, func(o *Options) {
 		o.RightSizing = rightsizing.New(rightsizing.Options{})
 		o.Sizing = src
-	}, "--protected-namespaces=k9w")
+	}, "--rightsizing", "--protected-namespaces=k9w")
 	if _, err := e.s.clusters.SetAccess(context.Background(), "default", []clusters.AccessEntry{nsEntry("user", "alice", "viewer", "app", "k9w")}); err != nil {
 		t.Fatal(err)
 	}

@@ -270,8 +270,8 @@ func (s *Server) workloadRows(ctx context.Context, c *kube.Client, id kube.Ident
 // ---- the report ----
 
 func (s *Server) sizingEnabled(w http.ResponseWriter) bool {
-	if !s.cfg.Features.RightSizing || s.rightSizing == nil {
-		writeError(w, http.StatusForbidden, "feature_disabled", "right-sizing is disabled on this server")
+	if !s.sizingOn() || s.rightSizing == nil {
+		writeError(w, http.StatusForbidden, "feature_disabled", "right-sizing is off")
 		return false
 	}
 	return true

@@ -100,9 +100,12 @@ func isHelp(args []string) bool {
 	return false
 }
 
+// osExecutable is os.Executable; a var so a test can make it fail.
+var osExecutable = os.Executable
+
 // procContainerLog opens the container log of a pod: the stdout of PID 1.
 func procContainerLog() (io.WriteCloser, error) {
-	self, err := os.Executable()
+	self, err := osExecutable()
 	if err != nil {
 		return nil, err
 	}
@@ -148,13 +151,24 @@ func openContainerLog(self, exePath, fdPath string) (io.WriteCloser, error) {
 // has no rows. A running server reads the store again within seconds and
 // before its next change of a table, so it neither keeps nor writes back the
 // deleted rows (authz-5 of assessment 1).
+// dropUserFromStores is clusters.DropUserFromStores; a var so a test can
+// return store.ErrNotFound as in a cluster without the clusters Secret.
+var dropUserFromStores = clusters.DropUserFromStores
+
 func dropAccessRows(ctx context.Context, usersFile, username string, groups []string) error {
-	err := clusters.DropUserFromStores(ctx, usersFile, username, clusters.CLIDeps{Groups: groups})
+	err := dropUserFromStores(ctx, usersFile, username, clusters.CLIDeps{Groups: groups})
 	if errors.Is(err, store.ErrNotFound) {
 		return nil
 	}
 	return err
 }
+
+// inClusterPrefsBackend and inClusterConvBackends open the Secrets of the pod's
+// namespace; vars so that a test can stand in for a pod.
+var (
+	inClusterPrefsBackend = func() (store.Backend, error) { return store.InClusterSecretBackend("", store.PrefsSecretName) }
+	inClusterConvBackends = store.InClusterConvBackends
+)
 
 // deletePrefs deletes the UI preferences of an account: in prefs.json next to
 // usersFile, or in the Secret k9w-prefs in the cluster. None stored is not an
@@ -168,7 +182,7 @@ func deletePrefs(ctx context.Context, usersFile, username string) error {
 		}
 		b = store.NewFileBackend(f)
 	} else {
-		sb, err := store.InClusterSecretBackend("", store.PrefsSecretName)
+		sb, err := inClusterPrefsBackend()
 		if err != nil {
 			return err
 		}
@@ -197,7 +211,7 @@ func deleteConversations(ctx context.Context, usersFile, username string) error 
 		}
 		shards = b
 	} else {
-		b, err := store.InClusterConvBackends("")
+		b, err := inClusterConvBackends("")
 		if err != nil {
 			return err
 		}

@@ -1,3 +1,4 @@
+import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api";
 import type { ObjectHistory } from "../changes";
@@ -165,5 +166,111 @@ describe("ChangeHistory", () => {
     await vi.advanceTimersByTimeAsync(10);
     expect(h.frameProps.error).toContain("cannot read the history of cm");
     denied.dispose();
+  });
+});
+
+describe("ChangeHistory: the rest", () => {
+  const ns = { ...cm, resource: "namespaces", kind: "Namespace", urlName: "namespaces", namespaced: false } as ResourceInfo;
+  function mount(res: ResourceInfo, route: Route) {
+    let view: ViewHandle | null = null;
+    const flash = vi.fn();
+    const env = { me: { features: { readOnly: false } }, setView: (v: ViewHandle) => (view = v), flash } as unknown as Env;
+    const [r, setRoute] = createSignal(route);
+    const dispose = render(
+      () =>
+        createComponent(EnvCtx.Provider as any, {
+          value: env,
+          get children() {
+            return createComponent(ChangeHistory as any, {
+              get route() {
+                return r();
+              },
+              res,
+            });
+          },
+        }) as any,
+      createNode("root"),
+    );
+    const press = (action: string) => view!.act({ action } as Binding, {} as KeyboardEvent);
+    return { flash, press, view: () => view!, dispose, setRoute };
+  }
+
+  it("a cluster-scoped object: no namespace in its path, scope and label; no note before the first read", async () => {
+    h.getHistory.mockReturnValueOnce(new Promise(() => {}));
+    const before = setup();
+    expect(text(() => h.frameProps.bar)).toBe("");
+    before.dispose();
+    const t = mount(ns, { ns: "_", resource: "namespaces", name: "shop", view: "changes" });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.getHistory).toHaveBeenCalledWith("_/v1/namespaces/_/shop", { background: false });
+    expect(h.frameProps.scope).toBe("shop");
+    expect(h.frameProps.label).toBe("Change history of shop");
+    t.dispose();
+  });
+
+  it("a version too large to keep: said under the table, and r cannot restore it", async () => {
+    h.getHistory.mockResolvedValue({ ...history, versions: [history.versions[0], { ...history.versions[1]!, yaml: undefined }] });
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    h.frameProps.m.selectKeyWhere((r: { name: string }) => r.name === "old");
+    expect(text(() => h.frameProps.foot)).toBe("this version was too large to keep");
+    t.press("restore");
+    expect(t.flash).toHaveBeenLastCalledWith("this version was too large to keep and cannot be restored", "warn");
+    expect(h.confirmProps).toBeNull();
+    t.dispose();
+  });
+
+  it("no versions: nothing under the table, r does nothing; the table's keys go first; sort both ways", async () => {
+    h.getHistory.mockResolvedValue({ ...history, versions: [] });
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(text(() => h.frameProps.foot)).toBe("");
+    t.press("restore");
+    expect(t.flash).not.toHaveBeenCalled();
+    h.tableKeys.mockReturnValueOnce(true);
+    t.press("restore");
+    t.press("sortName");
+    t.press("sortName");
+    expect(t.flash.mock.calls.map((c) => c[0])).toEqual(["sorted by TIME ascending", "sorted by TIME descending"]);
+    t.dispose();
+  });
+
+  it("a later read that fails keeps the table and says why; a read in flight is not started twice", async () => {
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    // No row shown (a filter hides them all): the refresh does not pick one.
+    h.frameProps.m.setFilter("nothing matches");
+    expect(h.frameProps.m.selectedRow()).toBeUndefined();
+    let resolve!: (v: unknown) => void;
+    h.getHistory.mockReturnValueOnce(new Promise((r) => (resolve = r)));
+    await vi.advanceTimersByTimeAsync(15_000);
+    await vi.advanceTimersByTimeAsync(15_000); // still reading: skipped
+    expect(h.getHistory).toHaveBeenCalledTimes(2);
+    resolve(history);
+    await vi.advanceTimersByTimeAsync(10);
+    h.getHistory.mockRejectedValueOnce(new Error("offline"));
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(h.frameProps.error).toBe("cannot read the history of cm: offline");
+    h.frameProps.m.setFilter("");
+    expect(h.frameProps.m.total()).toBe(2);
+    t.dispose();
+  });
+
+  it("drops the answer of a read for an object it no longer shows", async () => {
+    let resolve!: (v: unknown) => void;
+    let reject!: (e: unknown) => void;
+    h.getHistory.mockReturnValueOnce(new Promise((r) => (resolve = r))).mockReturnValueOnce(new Promise((_, r) => (reject = r)));
+    const t = mount(cm, { ns: "default", resource: "configmaps", name: "a", view: "changes" });
+    t.setRoute({ ns: "default", resource: "configmaps", name: "b", view: "changes" });
+    h.getHistory.mockResolvedValue({ ...history, versions: [history.versions[1]] });
+    t.setRoute({ ns: "default", resource: "configmaps", name: "c", view: "changes" });
+    await vi.advanceTimersByTimeAsync(10);
+    resolve(history);
+    reject(new Error("late"));
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.frameProps.m.total()).toBe(1);
+    expect(h.frameProps.m.selectedRow()?.name).toBe("old");
+    expect(h.frameProps.error).toBeNull();
+    t.dispose();
   });
 });

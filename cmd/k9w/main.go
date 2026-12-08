@@ -92,18 +92,23 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 func serve(args []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	log := slog.New(slog.NewJSONHandler(stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	stdlog.SetOutput(stdLogFilter{os.Stderr})
-	sup := newSupervisor(args, os.Getenv, stderr, log, signedSettings(settingsStore(args, os.Getenv), args, os.Getenv, log), nil)
+	return serveSupervisor(args, os.Getenv, stdout, stderr).run(ctx, stop)
+}
+
+// serveSupervisor is the supervisor of 'k9w serve', ready to run.
+func serveSupervisor(args []string, getenv func(string) string, stdout, stderr io.Writer) *supervisor {
+	log := slog.New(slog.NewJSONHandler(stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	sup := newSupervisor(args, getenv, stderr, log, signedSettings(settingsStore(args, getenv), args, getenv, log), nil)
 	if sup.store != nil {
 		// A restore (ADR 0016) may bring other keys: the settings file is
 		// then signed with the restored integrity key.
-		sup.rekey = func() { signedSettings(sup.store, args, os.Getenv, log) }
+		sup.rekey = func() { signedSettings(sup.store, args, getenv, log) }
 	}
 	sup.build = func(ctx context.Context, cfg *config.Config, sup *supervisor) (*built, error) {
 		return buildApp(ctx, cfg, sup, stdout, stderr)
 	}
-	return sup.run(ctx, stop)
+	return sup
 }
 
 // settingsStore returns the settings file of a local-mode server, or nil: no

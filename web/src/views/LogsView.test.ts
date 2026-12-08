@@ -497,4 +497,22 @@ describe("LogsView: the last paths", () => {
     expect(t.openStream).toHaveBeenCalledWith(expect.objectContaining({ container: "" }), expect.any(Object));
     t.dispose();
   });
+
+  it("highlights filter matches inside log lines and renders empty lines without error", () => {
+    const t = setup({ ns: "default", resource: "pods", name: "web-0", view: "logs", container: "app" });
+    t.cbs().onFrame({ t: "log", lines: ["2026-12-05T10:00:00Z ", "2026-12-05T10:00:01Z hello world again"] });
+    flushRaf();
+    // Positive filter highlights matched span and leaves surrounding text unhighlighted.
+    t.view().filter!.set("world");
+    flushRaf();
+    const marks = findAll(t.root, "mark").filter((m) => m.props.class === "fh");
+    expect(marks).toHaveLength(1);
+    expect(textOf(marks[0]!)).toBe("world");
+    expect(textOf(t.root)).toContain("hello world again");
+    // Empty-text line under an inverted filter hits the !text early return.
+    t.view().filter!.set("!world");
+    flushRaf();
+    expect(findAll(t.root, "div").some((d) => d.props.class === "ll")).toBe(true);
+    t.dispose();
+  });
 });

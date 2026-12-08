@@ -128,10 +128,12 @@ describe("RoleInfoDialog", () => {
     tabBtns[0]!.props.onClick();
     expect(textOf(root)).toContain("Warnings in the Users table");
 
-    // Close button calls onClose
+    // Close button and Modal backdrop click call onClose
     const closeBtn = findAll(root, "button").find((b) => textOf(b).includes("Close"))!;
     closeBtn.props.onClick();
-    expect(onClose).toHaveBeenCalledTimes(1);
+    const overlay = findAll(root, "div").find((d) => String(d.props.class ?? "").includes("overlay"))!;
+    overlay.props.onMouseDown({ target: overlay, currentTarget: overlay, preventDefault: vi.fn() });
+    expect(onClose).toHaveBeenCalledTimes(2);
 
     dispose();
   });

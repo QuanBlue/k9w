@@ -542,7 +542,7 @@ func (s *Server) applyObject(w http.ResponseWriter, r *http.Request, c *kube.Cli
 	submittedRV := meta["resourceVersion"]
 	delete(meta, "managedFields")
 	delete(meta, "resourceVersion")
-	payload, err := json.Marshal(obj)
+	payload, err := jsonMarshal(obj)
 	if err != nil {
 		return badRequest("bad_request", "cannot encode the object")
 	}

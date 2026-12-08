@@ -239,6 +239,17 @@ func DropUserFromStores(ctx context.Context, usersFile, username string, deps CL
 	return r.DropUser(ctx, username)
 }
 
+// inClusterBackends and inClusterClustersBackend open Kubernetes Secret
+// backends; tests replace them since unit tests do not run in a pod.
+var (
+	inClusterBackends = func(ns string) (store.Backend, store.Backend, error) {
+		return store.InClusterBackends(ns)
+	}
+	inClusterClustersBackend = func(ns string) (store.Backend, error) {
+		return store.InClusterClustersBackend(ns)
+	}
+)
+
 // openRegistry opens the stores of the mode and loads the clusters in them.
 func openRegistry(ctx context.Context, usersFile string, deps CLIDeps) (*Registry, error) {
 	var cb, kb store.Backend
@@ -250,11 +261,11 @@ func openRegistry(ctx context.Context, usersFile string, deps CLIDeps) (*Registr
 			return nil, errors.New("the users file is named clusters.json; rename it to keep the clusters apart")
 		}
 	} else {
-		_, k, err := store.InClusterBackends("")
+		_, k, err := inClusterBackends("")
 		if err != nil {
 			return nil, fmt.Errorf("not in a cluster (use --users-file for local use): %w", err)
 		}
-		c, err := store.InClusterClustersBackend("")
+		c, err := inClusterClustersBackend("")
 		if err != nil {
 			return nil, err
 		}

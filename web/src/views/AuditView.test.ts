@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { presetAuditFilter } from "../adminAudit";
 import type { AuditEvent } from "../api";
 import type { Binding } from "../keys";
 import { createComponent, createNode, findAll, render, textOf } from "../test/renderer";
@@ -299,5 +300,30 @@ describe("AuditView", () => {
     t3.dispose();
     rejectMoreAfterDispose(new Error("late more fail"));
     await vi.advanceTimersByTimeAsync(10);
+  });
+
+  it("applies preset user and ip filters and clears the ip chip on click", async () => {
+    presetAuditFilter({ user: "alice", ip: "10.0.0.1" });
+    h.auditActions.mockResolvedValueOnce({ actions: ["delete"], outcomes: ["success"] });
+    h.listAudit.mockResolvedValueOnce({ events: [ev1], more: false });
+
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.listAudit).toHaveBeenCalledWith(expect.objectContaining({ user: "alice", ip: "10.0.0.1" }), { background: false });
+    expect(h.selectProps[0].value).toBe("alice");
+    expect(h.selectProps[0].options).toContain("alice");
+
+    const ipChip = findAll(t.root, "button").find((b) => String(b.props.class ?? "").includes("audit-ip"))!;
+    expect(textOf(ipChip)).toContain("ip: 10.0.0.1");
+
+    h.listAudit.mockResolvedValueOnce({ events: [ev1, ev2], more: false });
+    h.focusGrid.mockClear();
+    ipChip.props.onClick();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.listAudit).toHaveBeenLastCalledWith(expect.objectContaining({ user: "alice", ip: "" }), { background: false });
+    expect(h.focusGrid).toHaveBeenCalled();
+    expect(findAll(t.root, "button").find((b) => String(b.props.class ?? "").includes("audit-ip"))).toBeUndefined();
+
+    t.dispose();
   });
 });

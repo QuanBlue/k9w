@@ -451,13 +451,16 @@ describe("EditView", () => {
     let resolveTheirs2!: (v: any) => void;
     h.applyYaml.mockRejectedValueOnce(new ApiError(409, "edit_conflict", "c"));
     h.getObjectYaml.mockImplementationOnce(() => new Promise((r) => (resolveTheirs2 = r)));
-    h.rebase.mockReturnValueOnce(null);
+    h.conflictProps = null;
+    h.rebase.mockImplementationOnce(() => {
+      tU4c.dispose();
+      return null;
+    });
     h.editorCallbacks.onWrite();
     await flush();
     resolveTheirs2({ yaml: "theirs" });
-    await Promise.resolve();
-    tU4c.dispose();
     await flush();
+    expect(h.conflictProps).toBeNull();
 
     // Unmount during adopt fetchYaml resolve & reject
     h.takeReveal.mockReturnValueOnce(true);

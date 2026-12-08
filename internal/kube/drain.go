@@ -6,7 +6,6 @@ package kube
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -130,7 +129,7 @@ func (c *Client) Evict(ctx context.Context, ns, name, uid string, grace *int64) 
 	if grace != nil {
 		opts["gracePeriodSeconds"] = *grace
 	}
-	body, err := json.Marshal(map[string]any{
+	body, err := jsonMarshal(map[string]any{
 		"apiVersion": "policy/v1", "kind": "Eviction",
 		"metadata":      map[string]any{"name": name, "namespace": ns},
 		"deleteOptions": opts,

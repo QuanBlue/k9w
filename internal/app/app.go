@@ -305,7 +305,7 @@ func (a *App) logger() *slog.Logger {
 }
 
 // slowCloseStep is how long a step of close may take before it is logged.
-const slowCloseStep = 2 * time.Second
+var slowCloseStep = 2 * time.Second
 
 // close runs the steps of Close in order, once, naming each to at before it
 // runs.
@@ -403,7 +403,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 	if cfg.Shared() {
 		maxStale = clustersMaxStale
 	}
-	reg := clusters.New(factory, nil, clusters.Options{UserAgent: "k9w/" + d.Version, Logger: log, Now: now, Test: d.ClusterTest, Net: cnp, MaxStale: maxStale, Install: cfg.InstallName})
+	reg := clusters.New(factory, nil, clusters.Options{UserAgent: "k9w/" + d.Version, Logger: log, Now: now, Test: d.ClusterTest, Net: cnp, MaxStale: maxStale, Install: cfg.InstallName, MonitorInterval: clusterMonitorInterval})
 	a := &App{Factory: factory, Clusters: reg, log: log}
 	central, err := centralState(ctx, cfg, d)
 	if err != nil {
@@ -977,6 +977,8 @@ func newAssistant(cfg *config.Config, d Deps, usage store.Backend, reg *clusters
 	return svc, nil
 }
 
+var newInClusterFactory = kube.NewInClusterFactory
+
 func newFactory(cfg *config.Config, version string) (*kube.Factory, error) {
 	ua := "k9w/" + version
 	switch cfg.Mode {
@@ -985,7 +987,7 @@ func newFactory(cfg *config.Config, version string) (*kube.Factory, error) {
 	case config.ModeLocal:
 		return kube.NewKubeconfigFactory(cfg.Kubeconfig, cfg.Context, ua, cfg.Groups)
 	case config.ModeInCluster:
-		return kube.NewInClusterFactory(ua, cfg.Groups)
+		return newInClusterFactory(ua, cfg.Groups)
 	}
 	return nil, config.ErrNoMode
 }
@@ -1010,7 +1012,7 @@ func (a *App) backends(cfg *config.Config, d Deps) (users, keys store.Backend, e
 		}
 		return store.NewFileBackend(a.UsersFile), store.NewFileBackend(a.KeysFile), nil
 	case config.ModeInCluster:
-		ub, kb, err := store.InClusterBackends("")
+		ub, kb, err := inClusterBackends("")
 		if err != nil {
 			return nil, nil, fmt.Errorf("in-cluster user store: %w", err)
 		}

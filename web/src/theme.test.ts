@@ -265,6 +265,14 @@ describe("theme runtime and DOM integration", () => {
     expect(dom.store.get("k9w.theme.auto")).toBeUndefined();
     mod.setTheme("dracula");
     expect(dom.store.get("k9w.theme")).toBe("dracula");
+
+    // setTheme back to DEFAULT_THEME removes THEME_KEY; reloadTheme re-reads localStorage
+    mod.setTheme("k9s");
+    expect(dom.store.get("k9w.theme")).toBeUndefined();
+    dom.store.set("k9w.theme", "nord");
+    mod.reloadTheme();
+    expect(mod.themePref()).toBe("nord");
+    expect(dom.rootEl.dataset.theme).toBe("nord");
   });
 
   it("migrates invalid stored theme to the default, falls back to documentElement when body is null, and tolerates throwing storage", async () => {

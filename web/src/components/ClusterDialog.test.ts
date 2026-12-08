@@ -189,7 +189,7 @@ describe("ClusterDialog", () => {
 
     const { root, dispose } = mount({
       cluster,
-      onTest: vi.fn(async (): Promise<ClusterTest> => ({ ok: false, canImpersonate: false, warnings: [] })),
+      onTest: vi.fn(async (): Promise<ClusterTest> => ({ ok: false, canImpersonate: false }) as unknown as ClusterTest),
       onSave: vi.fn(async () => null),
       onCancel: vi.fn(),
     });
@@ -237,7 +237,7 @@ describe("ClusterDialog: placeholders and a test without warnings", () => {
 
     const e = mount({
       cluster: { id: "lab", displayName: "Lab", server: "https://lab:6443", authKind: "token", fromKubeconfig: true, primary: false, status: "ok" } as AdminCluster,
-      onTest: vi.fn(async (): Promise<ClusterTest> => ({ ok: false, canImpersonate: false, warnings: [] })),
+      onTest: vi.fn(async (): Promise<ClusterTest> => ({ ok: false, canImpersonate: false }) as unknown as ClusterTest),
       onSave: vi.fn(async () => null),
       onCancel: vi.fn(),
     });

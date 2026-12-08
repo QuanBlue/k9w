@@ -531,3 +531,6 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 
 // toYAML renders an object as YAML; a test replaces it to make the rendering fail.
 var toYAML = kube.ToYAML
+
+// jsonMarshal is json.Marshal; a test replaces it to reach marshal error paths.
+var jsonMarshal = json.Marshal

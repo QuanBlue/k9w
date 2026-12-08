@@ -23,6 +23,9 @@ import (
 // dialed), and TLS runs end to end through it, verified against the real host
 // name, so nothing weaker than a direct connection is used.
 
+// listen is net.Listen; tests replace it to make the listener fail.
+var listen = net.Listen
+
 // execForward is a loopback listener that relays connections through dial.
 type execForward struct {
 	ln     net.Listener
@@ -39,7 +42,7 @@ type execForward struct {
 // newExecForward listens on a loopback port and relays to target ("host:port")
 // until close is called or ctx ends.
 func newExecForward(ctx context.Context, target string, dial func(ctx context.Context, network, addr string) (net.Conn, error)) (*execForward, error) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
 	}

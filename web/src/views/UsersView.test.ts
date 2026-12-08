@@ -861,3 +861,86 @@ describe("UsersView: the rest of the rows, lines and modal", () => {
     tv.dispose();
   });
 });
+
+describe("UsersView in a cluster: members are changed on the users", () => {
+  const users = (alice: string[] = ["k9w:viewer", "team:dev"]) => ({ users: [uSelf, { ...uAlice, groups: alice }, uBob], groups: ["k9w:viewer", "team:dev"] });
+
+  it("adds members by patching each user's groups, skipping who is already in or unknown, and shows the new links", async () => {
+    const erin: AdminUser = { ...uBob, username: "erin", groups: [] };
+    h.listUsers.mockResolvedValue({ ...users(), users: [...users().users, erin] });
+    const t = setup({ inCluster: true });
+    await vi.advanceTimersByTimeAsync(10);
+    const act = (action: string) => t.view().act({ action } as Binding, {} as KeyboardEvent);
+    h.frameProps.m.selectKeyWhere((r: any) => r.uid === "g:team:dev");
+    act("groupMembers");
+    expect(h.membersDlgProps.group).toBe("team:dev");
+    const link = { username: "bob", link: "https://k9w/p/2", expiresAt: "2026-12-06T00:00:00Z" };
+    h.patchUser.mockResolvedValueOnce({ promoted: [link] }).mockResolvedValueOnce({});
+    h.membersDlgProps.onSave(["bob", "alice", "ghost", "erin"]);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.groupMembers).not.toHaveBeenCalled();
+    expect(h.patchUser.mock.calls).toEqual([
+      ["bob", { groups: ["k9w:viewer", "team:dev"] }],
+      ["erin", { groups: ["team:dev"] }],
+    ]);
+    expect(h.promotedDlgProps.links).toEqual([link]);
+    expect(t.flash).toHaveBeenCalledWith("bob, alice, ghost, erin added to team:dev; their sessions ended");
+    t.dispose();
+  });
+
+  it("removes a member from a group; one who left it or was deleted since the dialog opened is skipped", async () => {
+    h.listUsers.mockResolvedValue(users());
+    const t = setup({ inCluster: true });
+    await vi.advanceTimersByTimeAsync(10);
+    const act = (action: string) => t.view().act({ action } as Binding, {} as KeyboardEvent);
+    const removeAlice = () => {
+      h.frameProps.m.selectKeyWhere((r: any) => r.uid === "u:team:dev/alice");
+      act("memberRemove");
+      expect(h.confirmDlgProps.title).toBe("Remove from group");
+    };
+    removeAlice();
+    h.patchUser.mockResolvedValueOnce({});
+    h.confirmDlgProps.onConfirm();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.patchUser.mock.calls).toEqual([["alice", { groups: ["k9w:viewer"] }]]);
+    expect(t.flash).toHaveBeenLastCalledWith("alice removed from team:dev; their sessions ended");
+    expect(h.promotedDlgProps).toBeNull();
+
+    // Removed elsewhere while the dialog was open: the re-read shows it, nothing is patched.
+    h.listUsers.mockResolvedValue(users());
+    await vi.advanceTimersByTimeAsync(5_000);
+    removeAlice();
+    h.listUsers.mockResolvedValue(users(["k9w:viewer"]));
+    await vi.advanceTimersByTimeAsync(5_000);
+    h.confirmDlgProps.onConfirm();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.patchUser).toHaveBeenCalledTimes(1);
+
+    // Deleted elsewhere: the same.
+    h.listUsers.mockResolvedValue(users());
+    await vi.advanceTimersByTimeAsync(5_000);
+    removeAlice();
+    h.listUsers.mockResolvedValue({ users: [uSelf, uBob], groups: ["k9w:viewer", "team:dev"] });
+    await vi.advanceTimersByTimeAsync(5_000);
+    h.confirmDlgProps.onConfirm();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.patchUser).toHaveBeenCalledTimes(1);
+    t.dispose();
+  });
+
+  it("the edit modal of an account deleted elsewhere offers no action", async () => {
+    h.listUsers.mockResolvedValue({ users: [uSelf, uAlice, uBob], groups: [] });
+    h.listGroups.mockRejectedValue(new Error("no groups"));
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    const raRoot = createNode("ra");
+    const d = render(() => h.frameProps.rowActions("alice"), raRoot);
+    h.rowActionsProps.items[0].onClick();
+    expect(h.editModalProps.items.length).toBeGreaterThan(0);
+    h.listUsers.mockResolvedValue({ users: [uSelf, uBob], groups: [] });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(h.editModalProps.items).toEqual([]);
+    d();
+    t.dispose();
+  });
+});

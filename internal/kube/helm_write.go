@@ -353,7 +353,7 @@ func (r *helmRev) setInfo(fields map[string]any) error {
 		}
 		info[k] = b
 	}
-	b, err := json.Marshal(info)
+	b, err := jsonMarshal(info)
 	if err != nil {
 		return err
 	}
@@ -362,7 +362,7 @@ func (r *helmRev) setInfo(fields map[string]any) error {
 }
 
 func (r *helmRev) payload() (string, error) {
-	j, err := json.Marshal(r.raw)
+	j, err := jsonMarshal(r.raw)
 	if err != nil {
 		return "", err
 	}

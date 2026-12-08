@@ -97,7 +97,16 @@ function makeStats(overrides: Partial<StatsView> = {}): StatsView {
         { name: "custom_reason", count: 1 },
       ],
     },
-    use: { users: [{ name: "alice", seconds: 4320, sessions: 2, days: 1, perSession: 2160, perDay: 4320 }], activeUsers: 1, seconds: 4320, avgPerUser: 4320, avgPerDay: 4320 },
+    use: {
+      users: [
+        { name: "alice", seconds: 4320, sessions: 2, days: 1, perSession: 2160, perDay: 4320 },
+        { name: "bob", seconds: 600, sessions: 1, days: 1, perSession: 600, perDay: 600 },
+      ],
+      activeUsers: 2,
+      seconds: 4920,
+      avgPerUser: 2460,
+      avgPerDay: 4920,
+    },
     security: { total: 0, flagged: false, points: [], kinds: [], ips: [], users: [] },
     ...overrides,
   };
@@ -147,9 +156,10 @@ describe("StatsSection", () => {
     expect(textOf(t.root)).toContain("AI usage");
     expect(textOf(t.root)).toContain("estimate");
     expect(textOf(t.root)).toContain("Avg use / user");
-    expect(textOf(t.root)).toContain("1h 12m");
-    expect(textOf(t.root)).toContain("per active day 1h 12m");
+    expect(textOf(t.root)).toContain("41m");
+    expect(textOf(t.root)).toContain("per active day 1h 22m");
     expect(textOf(t.root)).toContain("Time of use by user");
+    expect(h.lists.get("Time of use by user").rows.map((r: any) => r.sub)).toEqual(["1h 12m · 2 sessions", "10m · 1 session"]);
 
     // Clicking the active range is a no-op
     const rangeBtns = findAll(t.root, "button").filter((b) => b.props.class === "tool st-range");
@@ -184,6 +194,7 @@ describe("StatsSection", () => {
         points: [],
         totals: { ...makeStats().totals, questions: 0, turns: 0, tokensIn: 0, tokensOut: 0, loginsOk: 0, loginsFailed: 0, activeSessions: 0, errorRate: 0.2, outcomes: {} },
         top: { users: [{ name: "bob", tokensIn: 10, tokensOut: 5, questions: 1, cost: 0 }], models: [{ name: "m", tokensIn: 10, tokensOut: 5, questions: 1, cost: 0 }], tools: [], proposals: [], actions: [], refused: [] },
+        use: { users: [], activeUsers: 0, seconds: 0, avgPerUser: 0, avgPerDay: 0 },
       }),
     );
     t.view().act({ action: "statsMonth", key: "m", desc: "", ctx: "stats" } as any, {} as KeyboardEvent);
@@ -192,6 +203,7 @@ describe("StatsSection", () => {
     expect(textOf(t.root)).toContain("no price set");
     expect(textOf(t.root)).toContain("The assistant is off on this server");
     expect(textOf(t.root)).toContain("no data yet");
+    expect(textOf(t.root)).toContain("no use yet");
 
     // Keyboard range keys: statsDay, statsWeek, statsRefresh, escape, scroll keys
     h.getStats.mockResolvedValue(makeStats());
@@ -277,9 +289,13 @@ describe("StatsSection", () => {
   it("handles load errors and ignores stale responses", async () => {
     let resolveFirst!: (v: StatsView) => void;
     let rejectSecond!: (e: Error) => void;
+    let rejectThird!: (e: Error) => void;
+    let resolveFourth!: (v: StatsView) => void;
     h.getStats
       .mockImplementationOnce(() => new Promise((r) => (resolveFirst = r)))
-      .mockImplementationOnce(() => new Promise((_r, j) => (rejectSecond = j)));
+      .mockImplementationOnce(() => new Promise((_r, j) => (rejectSecond = j)))
+      .mockImplementationOnce(() => new Promise((_r, j) => (rejectThird = j)))
+      .mockImplementationOnce(() => new Promise((r) => (resolveFourth = r)));
 
     const t = setup();
     // Trigger a second load before first resolves -> first becomes stale
@@ -293,6 +309,16 @@ describe("StatsSection", () => {
     rejectSecond(new Error("stats unavailable"));
     await vi.advanceTimersByTimeAsync(10);
     expect(textOf(t.root)).toContain("stats unavailable");
+
+    // Third starts, then fourth supersedes it; stale rejection from third is ignored
+    t.view().act({ action: "statsWeek", key: "w", desc: "", ctx: "stats" } as any, {} as KeyboardEvent);
+    t.view().act({ action: "statsMonth", key: "m", desc: "", ctx: "stats" } as any, {} as KeyboardEvent);
+    rejectThird(new Error("stale failure"));
+    await vi.advanceTimersByTimeAsync(10);
+    expect(textOf(t.root)).not.toContain("stale failure");
+    resolveFourth(makeStats({ range: "30d" }));
+    await vi.advanceTimersByTimeAsync(10);
+    expect(textOf(t.root)).toContain("AI usage");
 
     t.dispose();
   });

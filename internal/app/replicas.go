@@ -13,6 +13,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/stats"
 	"github.com/QuanBlue/k9w/internal/store"
+	"k8s.io/client-go/rest"
 )
 
 // The state kept outside the process in a cluster, and what changes when
@@ -42,6 +43,22 @@ type centralStores struct {
 	// alerts is the state of the Telegram alerts.
 	alerts store.Backend
 }
+
+// inCluster* open the pod's ServiceAccount / Secrets; vars so tests can stand
+// in for a pod.
+var (
+	inClusterSecretBackend   = func(ns, name string) (store.Backend, error) { return store.InClusterSecretBackend(ns, name) }
+	inClusterConvBackends    = store.InClusterConvBackends
+	inClusterBackends        = func(ns string) (store.Backend, store.Backend, error) { return store.InClusterBackends(ns) }
+	inClusterAIBackend       = func(ns string) (store.Backend, error) { return store.InClusterAIBackend(ns) }
+	inClusterClustersBackend = func(ns string) (store.Backend, error) { return store.InClusterClustersBackend(ns) }
+	inClusterConfig          = rest.InClusterConfig
+	inClusterNamespace       = store.InClusterNamespace
+)
+
+// clusterMonitorInterval is the time between two checks of a cluster (0: the
+// registry's default); a var so tests can watch a cluster come back quickly.
+var clusterMonitorInterval time.Duration
 
 // centralState returns them. They must be readable now: a replica that cannot
 // reach the state of the others is not one that should serve.
@@ -75,7 +92,7 @@ func centralState(ctx context.Context, cfg *config.Config, d Deps) (c centralSto
 			// Tests that give their own user store get in-memory ones.
 			b = store.NewMemoryBackend()
 		default:
-			if b, err = store.InClusterSecretBackend("", s.name); err != nil {
+			if b, err = inClusterSecretBackend("", s.name); err != nil {
 				return c, fmt.Errorf("central state: Secret %s: %w", s.name, err)
 			}
 		}
@@ -100,7 +117,7 @@ func centralConv(ctx context.Context, d Deps) ([]store.Backend, error) {
 	case d.UsersBackend != nil:
 		return nil, nil
 	default:
-		b, err := store.InClusterConvBackends("")
+		b, err := inClusterConvBackends("")
 		if err != nil {
 			return nil, fmt.Errorf("central state: conversation Secrets: %w", err)
 		}

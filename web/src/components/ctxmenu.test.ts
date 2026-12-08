@@ -43,6 +43,14 @@ describe("rowMenuItems", () => {
   it("offers nothing for a view without row actions", () => {
     expect(rowMenuItems(bindingsFor(["global", "nav"]))).toEqual([]);
   });
+
+  it("lists an action once when two bindings have it", () => {
+    const twice = rowMenuItems([
+      { keys: ["d"], action: "describe", help: "Describe", hint: true, ctx: "table", group: "resource" },
+      { keys: ["D"], action: "describe", help: "Describe again", hint: true, ctx: "pod", group: "resource" },
+    ] as never);
+    expect(twice).toEqual([{ action: "describe", label: "Describe", key: "d", press: "d" }]);
+  });
 });
 
 describe("placeMenu", () => {
@@ -79,6 +87,17 @@ describe("ctxKey", () => {
   it("Enter runs the item under the cursor, Esc closes", () => {
     expect(k("Enter").act).toEqual({ kind: "choose", at: 1 });
     expect(k("Escape").act).toEqual({ kind: "close" });
+  });
+  it("Home/g and End/G go to the ends; Space runs, Tab closes", () => {
+    expect(k("Home").act).toEqual({ kind: "move", to: 0 });
+    expect(k("g").act).toEqual({ kind: "move", to: 0 });
+    expect(k("End").act).toEqual({ kind: "move", to: 2 });
+    expect(k("G").act).toEqual({ kind: "move", to: 2 });
+    expect(k(" ").act).toEqual({ kind: "choose", at: 1 });
+    expect(k("Tab").act).toEqual({ kind: "close" });
+  });
+  it("an empty menu holds nothing", () => {
+    expect(ctxKey({ key: "j" }, 0, 0)).toEqual({ act: { kind: "none" }, held: false });
   });
   it("holds every other key, so the keys of the app do not act under the dim", () => {
     expect(k("d")).toEqual({ act: { kind: "none" }, held: true });

@@ -1,5 +1,5 @@
 // Mounts the real app root: session lifecycle, reconnect gate, restore polling, auth screens, and returnTo.
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createComponent, createNode, findAll, render as renderNode, textOf, type Node } from "./test/renderer";
 import type { WsClient } from "./ws/client";
 
@@ -159,6 +159,30 @@ function stubBrowser(opts: { hash?: string; pathname?: string; search?: string }
   });
   return { winListeners, docListeners, loc, hist, bcMessages, bcPost, storage };
 }
+
+// The first test imports main, which renders on import: the cold transform of its module graph
+// (solid-js, api, router, prefs, the auth state) used to count against that test's 5 s budget, and
+// on a busy machine it ran out. The import then finished after the test had been torn down, so its
+// Root was never disposed and answered for the next tests too (a second expiry check, a stolen
+// dispatch). The graph is loaded here, under the hook's own timeout; these modules only define
+// signals and functions when imported, and main's own side effects still run inside the test.
+beforeAll(async () => {
+  await Promise.all([
+    import("solid-js"),
+    import("./api"),
+    import("./router"),
+    import("./prefs"),
+    import("./userState"),
+    import("./auth/machine"),
+    import("./auth/stepup"),
+    import("./auth/sessionEnd"),
+    import("./auth/returnTo"),
+    import("./auth/enrollLink"),
+    import("./components/ChunkFailed"),
+    // Node loads its fetch internals on the first Response: not part of the test either.
+    new Response("{}").json(),
+  ]);
+}, 120_000);
 
 afterEach(() => {
   h.dispose?.();

@@ -215,6 +215,9 @@ func bucketPrefix(key string) string {
 	return ""
 }
 
+// generateIdentity is backup.GenerateIdentity; a var so a test can make it fail.
+var generateIdentity = backup.GenerateIdentity
+
 // keygenCommand runs 'k9w backup keygen': a new age identity, written like
 // age-keygen does.
 func keygenCommand(args []string, stdout, stderr io.Writer) int {
@@ -224,7 +227,7 @@ func keygenCommand(args []string, stdout, stderr io.Writer) int {
 	if code, ok := parseFlags(fs, args); !ok {
 		return code
 	}
-	id, err := backup.GenerateIdentity()
+	id, err := generateIdentity()
 	if err != nil {
 		fmt.Fprintf(stderr, "k9w backup keygen: %v\n", err)
 		return 1

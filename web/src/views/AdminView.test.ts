@@ -33,6 +33,7 @@ vi.mock("../components/Splitter", () => ({
 
 vi.mock("../ai/admin/AdminAI", () => ({ default: () => null }));
 vi.mock("./backup/BackupSection", () => ({ default: () => null }));
+vi.mock("./alerts/AlertsSection", () => ({ default: () => null }));
 
 vi.mock("../components/Lazy", () => ({
   lazyView: (loader: () => Promise<unknown>, title: string) => {
@@ -168,8 +169,8 @@ describe("AdminView", () => {
     expect(h.store.reload).toHaveBeenCalledTimes(1);
     expect(textOf(t.root)).toContain("Users");
 
-    // Cycle through all 8 sections
-    for (const sec of ["audit", "security", "server", "clusters", "stats", "backup", "ai"] as AdminSection[]) {
+    // Cycle through all 9 sections
+    for (const sec of ["audit", "security", "server", "clusters", "stats", "alerts", "backup", "ai"] as AdminSection[]) {
       t.setSection(sec);
     }
     expect(textOf(t.root)).toContain("AI");
@@ -189,7 +190,7 @@ describe("AdminView", () => {
     t.view().act({ action: "adminSection" } as Binding, { key: "2" } as KeyboardEvent);
     expect(t.navigate).toHaveBeenLastCalledWith({ ns: "_", resource: "admin", name: "clusters" }, { replace: true });
     t.view().act({ action: "adminSection" } as Binding, { key: "1" } as KeyboardEvent); // same section -> no-op
-    t.view().act({ action: "adminSection" } as Binding, { key: "9" } as KeyboardEvent); // out of range -> no-op
+    t.view().act({ action: "adminSection" } as Binding, { key: "0" } as KeyboardEvent); // out of range -> no-op
 
     // adminConfirm: nothing pending, readOnly, and pending
     t.view().act({ action: "adminConfirm" } as Binding, {} as KeyboardEvent);

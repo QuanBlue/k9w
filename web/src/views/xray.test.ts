@@ -254,4 +254,15 @@ describe("XRayView", () => {
     rejFn(new Error("late"));
     await vi.advanceTimersByTimeAsync(10);
   });
+
+  it("loads without a saved cursor and resolves core-group nodes whose group field is omitted", async () => {
+    h.getXRay.mockResolvedValueOnce({
+      nodes: [{ kind: "Namespace", resource: "namespaces", name: "kube-system", status: "ok" }],
+    });
+    const t = setup({ ns: "_", resource: "k9w-xray", name: "deployments" });
+    await vi.advanceTimersByTimeAsync(10);
+    t.view().act({ action: "describe", key: "d", desc: "", ctx: "res" } as any, {} as KeyboardEvent);
+    expect(t.navigate).toHaveBeenLastCalledWith({ ns: "_", resource: "namespaces", name: "kube-system", view: "describe" }, { child: true });
+    t.dispose();
+  });
 });

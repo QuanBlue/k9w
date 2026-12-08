@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { clampShare, flexPair, loadSizes, parseSizes, saveSizes, SIZES_KEY, summaryColumns } from "./overviewSplit";
 
 function memStore(init: Record<string, string> = {}) {
@@ -72,5 +72,29 @@ describe("overview splitters", () => {
     const full = { ...memStore(), setItem: () => { throw new Error("quota"); } };
     expect(() => saveSizes("s", { col: 0.5 }, full)).not.toThrow();
     expect(() => saveSizes("s", { col: 0.5 }, undefined)).not.toThrow();
+    // Out-of-range shares are stripped on save
+    const st = memStore();
+    saveSizes("s", { col: 0.5, bad: 0.99, low: 0.01 }, st);
+    expect(loadSizes("s", ["col", "bad", "low"], st)).toEqual({ col: 0.5 });
   });
+
+  it("uses global localStorage by default and tolerates a throwing getter", () => {
+    const st = memStore();
+    vi.stubGlobal("localStorage", st);
+    saveSizes("a|b", { col: 0.4 });
+    expect(loadSizes("a|b", ["col"])).toEqual({ col: 0.4 });
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      get() {
+        throw new Error("SecurityError");
+      },
+    });
+    expect(loadSizes("a|b", ["col"])).toEqual({});
+    vi.unstubAllGlobals();
+    delete (globalThis as { localStorage?: unknown }).localStorage;
+  });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });

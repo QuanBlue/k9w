@@ -24,6 +24,7 @@ describe("normalizeStats", () => {
         points: [{ t: 10, questions: 2, tokensIn: 5, outcomes: { done: 2, bad: "x" } }, "nope", null],
         totals: { questions: 2, turns: 3, errorRate: 0.25, activeSessions: 4, outcomes: { failed: 1 }, cost: 0.5, p95: 1200 },
         top: { users: [{ name: "ann", tokensIn: 3 }], tools: [{ name: "get", count: 4 }, { count: "x" }], models: 5 },
+        use: { users: [{ name: "ann", seconds: 120, sessions: 2, days: 1, perSession: 60, perDay: 120 }], activeUsers: 1, seconds: 120, avgPerUser: 120, avgPerDay: 120 },
         persisted: true,
         priced: true,
         unpricedTokens: 7,
@@ -43,6 +44,13 @@ describe("normalizeStats", () => {
       { name: "", count: 0 },
     ]);
     expect(v.top.models).toEqual([]);
+    expect(v.use).toEqual({
+      users: [{ name: "ann", seconds: 120, sessions: 2, days: 1, perSession: 60, perDay: 120 }],
+      activeUsers: 1,
+      seconds: 120,
+      avgPerUser: 120,
+      avgPerDay: 120,
+    });
     expect(v.persisted && v.priced && v.ai).toBe(true);
     expect(v.unpricedTokens).toBe(7);
     expect(isEmpty(v)).toBe(false);

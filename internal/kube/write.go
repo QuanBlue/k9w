@@ -144,7 +144,7 @@ func (c *Client) Delete(ctx context.Context, gvr GVR, ns, name string, grace *in
 	if grace != nil {
 		opts["gracePeriodSeconds"] = *grace
 	}
-	body, err := json.Marshal(opts)
+	body, err := jsonMarshal(opts)
 	if err != nil {
 		return err
 	}
@@ -181,7 +181,7 @@ func (c *Client) Restart(ctx context.Context, gvr GVR, ns, name string, at time.
 	patch := map[string]any{"spec": map[string]any{"template": map[string]any{"metadata": map[string]any{
 		"annotations": map[string]string{RestartedAt: at.UTC().Format(time.RFC3339)},
 	}}}}
-	body, err := json.Marshal(patch)
+	body, err := jsonMarshal(patch)
 	if err != nil {
 		return err
 	}

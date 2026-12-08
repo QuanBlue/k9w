@@ -1,5 +1,6 @@
 import { createEffect } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { notifyPrefsApplied } from "../prefsBus";
 import { objectPath } from "../api";
 import { HELM_GROUP } from "../helm";
 import { Registry } from "../resources";
@@ -22,6 +23,7 @@ const h = vi.hoisted(() => ({
   hideCb: undefined as (() => void) | undefined,
   posOf: vi.fn(),
   sliceLines: vi.fn(),
+  wrapPref: false,
 }));
 
 vi.mock("../test/renderer", async (orig) => {
@@ -70,7 +72,7 @@ vi.mock("../text/select", () => ({
 
 vi.mock("../text/wrap", async (orig) => ({
   ...(await orig<typeof import("../text/wrap")>()),
-  readWrap: () => false,
+  readWrap: () => h.wrapPref,
   writeWrap: vi.fn(),
 }));
 
@@ -451,6 +453,15 @@ describe("TextView: the last paths", () => {
     t.el.scrollLeft = 0;
     act(t, "searchNext");
     expect(t.el.scrollLeft).toBe(0);
+
+    // Synced account preferences update the wrap state live.
+    h.wrapPref = false;
+    notifyPrefsApplied();
+    expect(t.el.props.classList.wrap).toBe(false);
+    h.wrapPref = true;
+    notifyPrefsApplied();
+    expect(t.el.props.classList.wrap).toBe(true);
+    h.wrapPref = false;
     t.dispose();
   });
 });

@@ -217,6 +217,10 @@ describe("validation mirrors the server", () => {
     expect(d.limits).toMatchObject({ compactAt: 60, keepToolResults: 10 });
     expect(toDoc(ok).limits).not.toHaveProperty("compactAt");
     expect(toDoc(ok).providers[0]!.models[0]).not.toHaveProperty("contextTokens");
+    const undef = editLimits(editModel(ok, 0, 0, { contextTokens: undefined }), { compactAt: undefined, keepToolResults: undefined });
+    expect(toDoc(undef).limits).not.toHaveProperty("compactAt");
+    expect(toDoc(undef).limits).not.toHaveProperty("keepToolResults");
+    expect(toDoc(undef).providers[0]!.models[0]).not.toHaveProperty("contextTokens");
     const back = fromDoc(d);
     expect(back.providers[0]!.models[0]!.contextTokens).toBe("200000");
     expect(back.limits).toMatchObject({ compactAt: "60", keepToolResults: "10" });

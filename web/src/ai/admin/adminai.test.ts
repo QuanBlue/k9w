@@ -176,7 +176,10 @@ function mountAdmin(opts: { api?: AiAdminApi; keep?: AiKeep } = {}) {
       }
       return null;
     },
-    querySelectorAll: () => [], // typedKeys(): no provider key typed
+    querySelectorAll: (sel: string) => {
+      if (sel === ".aia-key-input") return all(root, (n) => hasClass(n, "aia-key-input")).map(decorateNode);
+      return [];
+    },
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
   });
@@ -1146,6 +1149,40 @@ describe("AdminAI: before the settings load, odd providers, repeated confirms", 
     submit({ preventDefault: vi.fn() });
     await flush();
     expect(m.keep.store!.form().providers).toHaveLength(1);
+    m.cleanup();
+  });
+
+  it("saves pending typed provider keys alongside config edits or on their own", async () => {
+    const api = makeApi(sampleView());
+    const m = mountAdmin({ api });
+    await flush();
+
+    // 1. Typed key only (config not dirty): submits the pending key without calling put.
+    const keyInp = decorateNode(find(m.root, (n) => hasClass(n, "aia-key-input"))!);
+    keyInp.value = "sk-only-key-123";
+    m.act("aiaSave");
+    await flush();
+    expect(api.put).not.toHaveBeenCalled();
+    expect(api.setKey).toHaveBeenCalledWith("claude", "sk-only-key-123");
+
+    // 2. Config dirty + typed key: saves config first, then submits the pending key.
+    const lblInp = find(m.root, (n) => n.props["aria-label"] === "Provider label")!;
+    lblInp.props.onInput({ currentTarget: { value: "Anthropic 2" } });
+    keyInp.value = "sk-with-dirty-456";
+    m.act("aiaSave");
+    await flush();
+    expect(api.put).toHaveBeenCalledTimes(1);
+    expect(api.setKey).toHaveBeenCalledWith("claude", "sk-with-dirty-456");
+
+    // 3. Pending key whose field disappears before submitKey runs (el is null -> skipped safely).
+    keyInp.value = "sk-vanishing-789";
+    const origGet = document.getElementById;
+    (document as any).getElementById = (id: string) => (id === "aia-key-p0" ? null : origGet(id));
+    m.act("aiaSave");
+    await flush();
+    (document as any).getElementById = origGet;
+    expect(api.setKey).toHaveBeenCalledTimes(2);
+
     m.cleanup();
   });
 });

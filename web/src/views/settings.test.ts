@@ -306,6 +306,80 @@ describe("settingsStore", () => {
 
     dispose();
   });
+
+  it("falls back to managedText when read-only without a hint, ignores late reload/restart after dispose, and skips rollback flash on timeout", async () => {
+    const s1 = setting({ key: "log-level", value: "info", default: "info", source: "default" });
+    const baseState: SettingsState = { settings: [s1], restartedAt: "t1", file: "/data/settings.json", pending: null };
+    const api: SettingsApi = {
+      get: (...a: any[]) => h.getSettings(...a),
+      put: (...a: any[]) => h.putSettings(...a),
+      managedText: "managed externally",
+    };
+
+    // Read-only without a hint falls back to api.managedText on edit and requestSave
+    const { env, flash } = makeEnv();
+    let store!: ReturnType<typeof createSettingsStore>;
+    const root = createNode("root");
+    const dispose = render(() => {
+      store = createSettingsStore(env, api);
+      return createNode("div");
+    }, root);
+
+    h.getSettings.mockResolvedValueOnce({ ...baseState, readOnly: true });
+    await store.reload();
+    store.edit(s1, "debug");
+    expect(flash).toHaveBeenLastCalledWith("managed externally", "warn");
+    store.requestSave();
+    expect(flash).toHaveBeenLastCalledWith("managed externally", "warn");
+
+    // Pending rollback countdown expires and waitRestart times out -> no rollback flash
+    flash.mockClear();
+    h.getSettings.mockResolvedValueOnce({ ...baseState, readOnly: false, restartedAt: "t2", pending: { keys: ["log-level"], secondsLeft: 1 } });
+    await store.reload();
+    h.getSettings.mockRejectedValue(new Error("still down"));
+    await vi.advanceTimersByTimeAsync(95_000);
+    expect(store.restart()?.failed).toBe(true);
+    expect(flash).not.toHaveBeenCalled();
+    dispose();
+
+    // Dispose during inflight reload() skips take(s)
+    const { env: env2 } = makeEnv();
+    let store2!: ReturnType<typeof createSettingsStore>;
+    const root2 = createNode("root");
+    const dispose2 = render(() => {
+      store2 = createSettingsStore(env2, api);
+      return createNode("div");
+    }, root2);
+    let resolveReload!: (v: SettingsState) => void;
+    h.getSettings.mockReset().mockImplementationOnce(() => new Promise((r) => (resolveReload = r)));
+    const reloadP = store2.reload();
+    dispose2();
+    resolveReload(baseState);
+    await reloadP;
+    expect(store2.state()).toBeNull();
+
+    // Dispose while waitRestart's api.get rejects so the while loop exits with alive=false before L140
+    const { env: env3 } = makeEnv();
+    let store3!: ReturnType<typeof createSettingsStore>;
+    const root3 = createNode("root");
+    const dispose3 = render(() => {
+      store3 = createSettingsStore(env3, api);
+      return createNode("div");
+    }, root3);
+    h.getSettings.mockReset().mockResolvedValueOnce(baseState);
+    await store3.reload();
+    store3.edit(s1, "debug");
+    store3.requestSave();
+    h.putSettings.mockResolvedValueOnce({ url: "https://k9w.local" });
+    h.getSettings.mockImplementationOnce(() => {
+      dispose3();
+      return Promise.reject(new Error("restarting"));
+    });
+    const applyP = store3.applySummary();
+    await vi.advanceTimersByTimeAsync(1500);
+    await applyP;
+    expect(store3.restart()?.failed).toBe(false);
+  });
 });
 
 describe("SettingFields", () => {

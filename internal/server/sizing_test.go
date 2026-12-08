@@ -430,7 +430,10 @@ func TestSizingAuthz(t *testing.T) {
 		t.Errorf("%+v", rep.Nodes)
 	}
 	// The cluster was never read across: no cluster-wide list of volumes, pods or deployments.
-	for _, p := range api.paths {
+	api.mu.Lock()
+	paths := append([]string(nil), api.paths...)
+	api.mu.Unlock()
+	for _, p := range paths {
 		if p == "/api/v1/persistentvolumeclaims" || p == "/api/v1/pods" || p == "/apis/apps/v1/deployments" {
 			t.Errorf("a cluster-wide read: %s", p)
 		}

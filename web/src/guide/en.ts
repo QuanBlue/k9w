@@ -332,8 +332,8 @@ export const en: Section[] = [
           { h: "The rule" },
           {
             table: [
-              ["CPU request", "p95 x 1.15, rounded up to 5m, at least 10m; never above a CPU limit that is high enough"],
-              ["Memory request", "the larger of p95 x 1.2 and peak x 1.05, rounded up to 1Mi, at least 16Mi"],
+              ["CPU request", "p95 x (1 + headroom, 20% unless an admin or a request says otherwise), rounded up to 5m, at least 10m; never above a CPU limit that is high enough"],
+              ["Memory request", "the larger of p95 x (1 + headroom) and peak x 1.05, rounded up to 1Mi, at least 16Mi"],
               ["Memory limit", "only if there is one: raised to the suggested request x 1.5 when lower, never lowered"],
               ["CPU limit", "left alone, unless it is below the p95 (throttling risk): then the suggested request"],
               ["over", "a request is more than 1.5 times the suggestion and wastes more than 50m CPU or 64Mi"],

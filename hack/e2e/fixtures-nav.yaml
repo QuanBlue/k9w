@@ -37,6 +37,13 @@ spec:
         volumeMounts: [{name: conf, mountPath: /conf}]
       volumes: [{name: conf, configMap: {name: nav-conf}}]
 ---
+apiVersion: v1
+kind: Service
+metadata: {name: nav-svc, namespace: k9w-e2e-nav}
+spec:
+  selector: {app: nav-web}
+  ports: [{port: 80}]
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata: {name: nav-idle, namespace: k9w-e2e-nav}

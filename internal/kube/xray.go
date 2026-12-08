@@ -1,10 +1,11 @@
 package kube
 
 // XRay builds the tree of k9s ":xray": a workload, what it owns down to the
-// containers, and the ConfigMaps, Secrets, PersistentVolumeClaims and
-// ServiceAccount its pods name. Every read is the caller's own (impersonated),
-// and the referenced objects are never read at all: their names come from the
-// pod spec, so no value of a Secret can appear.
+// containers, the Node each pod runs on, the Services that select it, and the
+// ConfigMaps, Secrets, PersistentVolumeClaims and ServiceAccount its pods name.
+// When rooted at a pod, its owner chain sits above it. Every read is the
+// caller's own (impersonated), and the referenced objects are never read at
+// all: their names come from the pod spec, so no value of a Secret can appear.
 
 import (
 	"cmp"
@@ -16,12 +17,14 @@ import (
 
 // Bounds of one tree.
 const (
-	maxXRayRoots = 200
-	maxXRayNodes = 3000
+	maxXRayRoots      = 200
+	maxXRayNodes      = 3000
+	maxXRayOwnerDepth = 4
 )
 
 // XRayNode is one line of the tree. Resource is empty for lines that are not
-// objects of their own (containers, notes).
+// objects of their own (containers, notes) or cannot be opened (a Node the
+// caller may not read).
 type XRayNode struct {
 	Kind     string      `json:"kind"`
 	Group    string      `json:"group,omitempty"`
@@ -30,6 +33,9 @@ type XRayNode struct {
 	NS       string      `json:"ns,omitempty"`
 	Name     string      `json:"name"`
 	Status   string      `json:"status,omitempty"`
+	Image    string      `json:"image,omitempty"`
+	Restarts *int64      `json:"restarts,omitempty"`
+	Focus    bool        `json:"focus,omitempty"`
 	Children []*XRayNode `json:"children,omitempty"`
 }
 
@@ -60,12 +66,19 @@ func XRayable(gvr GVR) bool { _, ok := xrayKinds[gvr]; return ok }
 
 type xrayRef struct{ kind, resource, name string }
 
+type xrayOwnerRef struct {
+	apiVersion, kind, name, uid string
+	controller                  bool
+}
+
 // xrayObj is the part of an object the tree needs; the object itself is dropped.
 type xrayObj struct {
 	ns, name, uid string
 	owners        []string
+	ownerRefs     []xrayOwnerRef
 	labels        map[string]string
 	selector      map[string]string // services
+	nodeName      string            // pods
 	status        string
 	idle          bool // a ReplicaSet without pods
 	containers    []*XRayNode
@@ -75,9 +88,11 @@ type xrayObj struct {
 type xrayList struct {
 	objs []*xrayObj
 	err  error
-	// byOwner and byNS index objs once.
+	// byOwner, byNS, byUID and byName index objs once.
 	byOwner map[string][]*xrayObj
 	byNS    map[string][]*xrayObj
+	byUID   map[string]*xrayObj
+	byName  map[string]*xrayObj
 }
 
 type xrayBuilder struct {
@@ -86,11 +101,12 @@ type xrayBuilder struct {
 	ns  string
 	// nss, when set, are the namespaces an all-namespace tree reads, one list
 	// each (an account limited to namespaces may not list across all of them).
-	nss   []string
-	hide  func(ns, name string) bool
-	lists map[GVR]*xrayList
-	nodes int
-	cut   bool
+	nss      []string
+	hide     func(ns, name string) bool
+	lists    map[GVR]*xrayList
+	nodeList *xrayList
+	nodes    int
+	cut      bool
 }
 
 // XRay returns the tree of the object name of gvr in ns, or, with an empty
@@ -136,9 +152,16 @@ func (c *Client) xray(b *xrayBuilder, gvr GVR, name string) (*XRayTree, error) {
 		}
 	}
 	t := &XRayTree{Nodes: []*XRayNode{}}
-	for _, o := range roots {
-		if n := b.node(gvr, o); n != nil {
-			t.Nodes = append(t.Nodes, n)
+	if gvr == podsGVR {
+		idx := map[string]*XRayNode{}
+		for _, o := range roots {
+			b.attachPod(&t.Nodes, idx, o, name != "")
+		}
+	} else {
+		for _, o := range roots {
+			if n := b.node(gvr, o); n != nil {
+				t.Nodes = append(t.Nodes, n)
+			}
 		}
 	}
 	t.Truncated = b.cut
@@ -154,7 +177,7 @@ func (b *xrayBuilder) list(gvr GVR) *xrayList {
 	if l := b.lists[gvr]; l != nil {
 		return l
 	}
-	l := &xrayList{byOwner: map[string][]*xrayObj{}, byNS: map[string][]*xrayObj{}}
+	l := &xrayList{byOwner: map[string][]*xrayObj{}, byNS: map[string][]*xrayObj{}, byUID: map[string]*xrayObj{}}
 	b.lists[gvr] = l
 	seen := 0
 	each := func(ns string) error {
@@ -188,6 +211,35 @@ func (b *xrayBuilder) list(gvr GVR) *xrayList {
 			l.byOwner[u] = append(l.byOwner[u], o)
 		}
 		l.byNS[o.ns] = append(l.byNS[o.ns], o)
+		if o.uid != "" {
+			l.byUID[o.uid] = o
+		}
+	}
+	return l
+}
+
+// listNodes reads cluster-scoped Nodes once per tree. A refusal (403) or other
+// error is stored on the list so pod lines still show the node name as a
+// non-openable line without failing the tree.
+func (b *xrayBuilder) listNodes() *xrayList {
+	if b.nodeList != nil {
+		return b.nodeList
+	}
+	l := &xrayList{byName: map[string]*xrayObj{}}
+	b.nodeList = l
+	seen := 0
+	l.err = b.c.EachObject(b.ctx, nodesGVR, "", Selectors{}, maxListItems, func(obj Object) {
+		seen++
+		name := str(obj, "metadata", "name")
+		if name == "" || (b.hide != nil && b.hide("", name)) {
+			return
+		}
+		o := &xrayObj{name: name, status: xrayNodeStatus(obj)}
+		l.objs = append(l.objs, o)
+		l.byName[name] = o
+	})
+	if seen >= maxListItems {
+		b.cut = true
 	}
 	return l
 }
@@ -245,7 +297,212 @@ func cannotList(gvr GVR, err error) string {
 	return "cannot list " + gvr.Resource
 }
 
+type xrayAncestor struct {
+	gvr      GVR
+	kind     string
+	ns       string
+	name     string
+	status   string
+	openable bool
+}
+
+func ownerGVR(apiVersion, kind string) (GVR, bool) {
+	group := ""
+	if g, _, ok := strings.Cut(apiVersion, "/"); ok {
+		group = g
+	}
+	switch {
+	case group == "apps" && kind == "ReplicaSet":
+		return replicaSetsGVR, true
+	case group == "apps" && kind == "Deployment":
+		return deploymentsGVR, true
+	case group == "apps" && kind == "StatefulSet":
+		return statefulSetsGVR, true
+	case group == "apps" && kind == "DaemonSet":
+		return daemonSetsGVR, true
+	case group == "batch" && kind == "Job":
+		return jobsGVR, true
+	case group == "batch" && kind == "CronJob":
+		return cronJobsGVR, true
+	default:
+		return GVR{}, false
+	}
+}
+
+func controllerOwner(refs []xrayOwnerRef) (xrayOwnerRef, bool) {
+	for _, r := range refs {
+		if r.controller && r.kind != "" && r.name != "" {
+			return r, true
+		}
+	}
+	for _, r := range refs {
+		if r.kind != "" && r.name != "" {
+			return r, true
+		}
+	}
+	return xrayOwnerRef{}, false
+}
+
+// ownerChain walks controller ownerReferences upwards from o, returning the
+// ancestors top-down (e.g. Deployment, then ReplicaSet).
+func (b *xrayBuilder) ownerChain(o *xrayObj) []xrayAncestor {
+	var chain []xrayAncestor
+	seen := map[string]bool{}
+	if o.uid != "" {
+		seen[o.uid] = true
+	}
+	cur := o
+	for range maxXRayOwnerDepth {
+		ref, ok := controllerOwner(cur.ownerRefs)
+		if !ok || (ref.apiVersion == "v1" && ref.kind == "Node") {
+			break
+		}
+		if b.hide != nil && b.hide(cur.ns, ref.name) {
+			break
+		}
+		if ref.uid != "" {
+			if seen[ref.uid] {
+				break
+			}
+			seen[ref.uid] = true
+		}
+		gvr, known := ownerGVR(ref.apiVersion, ref.kind)
+		if !known {
+			chain = append(chain, xrayAncestor{kind: ref.kind, ns: cur.ns, name: ref.name})
+			break
+		}
+		l := b.list(gvr)
+		if l.err != nil {
+			chain = append(chain, xrayAncestor{kind: ref.kind, ns: cur.ns, name: ref.name})
+			break
+		}
+		var owner *xrayObj
+		if ref.uid != "" {
+			if cand := l.byUID[ref.uid]; cand != nil && cand.ns == cur.ns {
+				owner = cand
+			}
+		} else {
+			for _, cand := range l.byNS[cur.ns] {
+				if cand.name == ref.name {
+					owner = cand
+					break
+				}
+			}
+		}
+		if owner == nil {
+			chain = append(chain, xrayAncestor{kind: ref.kind, ns: cur.ns, name: ref.name})
+			break
+		}
+		chain = append(chain, xrayAncestor{
+			gvr: gvr, kind: xrayKinds[gvr], ns: owner.ns, name: owner.name, status: owner.status, openable: true,
+		})
+		cur = owner
+	}
+	slices.Reverse(chain)
+	return chain
+}
+
+func (b *xrayBuilder) attachPod(roots *[]*XRayNode, idx map[string]*XRayNode, o *xrayObj, focus bool) {
+	if b.hide != nil && b.hide(o.ns, o.name) {
+		return
+	}
+	var parent *XRayNode
+	parentKey := ""
+	for _, a := range b.ownerChain(o) {
+		key := parentKey + "/" + a.kind + ":" + a.ns + ":" + a.name
+		if existing := idx[key]; existing != nil {
+			parent, parentKey = existing, key
+			continue
+		}
+		if !b.take() {
+			return
+		}
+		an := &XRayNode{Kind: a.kind, NS: a.ns, Name: a.name, Status: a.status}
+		if a.openable {
+			an.Group, an.Version, an.Resource = a.gvr.Group, a.gvr.Version, a.gvr.Resource
+		}
+		if parent == nil {
+			*roots = append(*roots, an)
+		} else {
+			parent.Children = append(parent.Children, an)
+		}
+		idx[key] = an
+		parent, parentKey = an, key
+	}
+	p := b.podNode(o, "", focus)
+	if p == nil {
+		return
+	}
+	if parent == nil {
+		*roots = append(*roots, p)
+	} else {
+		parent.Children = append(parent.Children, p)
+	}
+}
+
+func (b *xrayBuilder) podNode(o *xrayObj, skipSvc string, focus bool) *XRayNode {
+	if (b.hide != nil && b.hide(o.ns, o.name)) || !b.take() {
+		return nil
+	}
+	n := &XRayNode{
+		Kind: "Pod", Version: "v1", Resource: "pods",
+		NS: o.ns, Name: o.name, Status: o.status, Focus: focus,
+	}
+	for _, c := range o.containers {
+		if b.take() {
+			n.Children = append(n.Children, c)
+		}
+	}
+	b.podHostNode(n, o)
+	b.podServices(n, o, skipSvc)
+	b.refs(n, o)
+	return n
+}
+
+func (b *xrayBuilder) podHostNode(n *XRayNode, o *xrayObj) {
+	if o.nodeName == "" || (b.hide != nil && b.hide("", o.nodeName)) || !b.take() {
+		return
+	}
+	l := b.listNodes()
+	if l.err != nil {
+		// Forbidden or unreadable: still show the node name, without Resource so it cannot be opened.
+		n.Children = append(n.Children, &XRayNode{Kind: "Node", Name: o.nodeName})
+		return
+	}
+	status := ""
+	if nd := l.byName[o.nodeName]; nd != nil {
+		status = nd.status
+	}
+	n.Children = append(n.Children, &XRayNode{
+		Kind: "Node", Version: "v1", Resource: "nodes", Name: o.nodeName, Status: status,
+	})
+}
+
+func (b *xrayBuilder) podServices(n *XRayNode, o *xrayObj, skipSvc string) {
+	if len(o.labels) == 0 {
+		return
+	}
+	l := b.list(servicesGVR)
+	if l.err != nil {
+		return
+	}
+	for _, svc := range l.byNS[o.ns] {
+		if len(svc.selector) == 0 || (skipSvc != "" && svc.name == skipSvc) || !matchLabels(svc.selector, o.labels) {
+			continue
+		}
+		if b.take() {
+			n.Children = append(n.Children, &XRayNode{
+				Kind: "Service", Version: "v1", Resource: "services",
+				NS: svc.ns, Name: svc.name, Status: svc.status,
+			})
+		}
+	}
+}
+
 func (b *xrayBuilder) node(gvr GVR, o *xrayObj) *XRayNode {
+	if gvr == podsGVR {
+		return b.podNode(o, "", false)
+	}
 	if (b.hide != nil && b.hide(o.ns, o.name)) || !b.take() {
 		return nil
 	}
@@ -255,14 +512,6 @@ func (b *xrayBuilder) node(gvr GVR, o *xrayObj) *XRayNode {
 	}
 	found := 0
 	switch gvr {
-	case podsGVR:
-		for _, c := range o.containers {
-			if b.take() {
-				n.Children = append(n.Children, c)
-			}
-		}
-		b.refs(n, o)
-		return n
 	case deploymentsGVR:
 		found = b.owned(n, replicaSetsGVR, o)
 	case cronJobsGVR:
@@ -295,7 +544,7 @@ func (b *xrayBuilder) selected(n *XRayNode, o *xrayObj) (found int) {
 			continue
 		}
 		found++
-		if c := b.node(podsGVR, p); c != nil {
+		if c := b.podNode(p, o.name, false); c != nil {
 			n.Children = append(n.Children, c)
 		}
 	}
@@ -326,9 +575,17 @@ func reduceXRay(gvr GVR, obj Object) *xrayObj {
 		labels: strMap(obj, "metadata", "labels"),
 	}
 	for _, ref := range listAt(obj, "metadata", "ownerReferences") {
-		if u := str(ref, "uid"); u != "" {
+		u := str(ref, "uid")
+		if u != "" {
 			o.owners = append(o.owners, u)
 		}
+		o.ownerRefs = append(o.ownerRefs, xrayOwnerRef{
+			apiVersion: str(ref, "apiVersion"),
+			kind:       str(ref, "kind"),
+			name:       str(ref, "name"),
+			uid:        u,
+			controller: boolAt(ref, "controller"),
+		})
 	}
 	// A missing replica count means one.
 	desired := func() int64 {
@@ -342,6 +599,7 @@ func reduceXRay(gvr GVR, obj Object) *xrayObj {
 	switch gvr {
 	case podsGVR:
 		spec = mapAt(obj, "spec")
+		o.nodeName = str(obj, "spec", "nodeName")
 		o.status = xrayPodStatus(obj)
 		o.containers = xrayContainers(obj)
 	case deploymentsGVR, statefulSetsGVR:
@@ -371,6 +629,24 @@ func reduceXRay(gvr GVR, obj Object) *xrayObj {
 	return o
 }
 
+func xrayNodeStatus(obj Object) string {
+	st := "Unknown"
+	for _, c := range listAt(obj, "status", "conditions") {
+		if str(c, "type") == "Ready" {
+			if str(c, "status") == "True" {
+				st = "Ready"
+			} else {
+				st = "NotReady"
+			}
+			break
+		}
+	}
+	if boolAt(obj, "spec", "unschedulable") {
+		st += ",SchedulingDisabled"
+	}
+	return st
+}
+
 func xrayPodStatus(obj Object) string {
 	if has(obj, "metadata", "deletionTimestamp") {
 		return "Terminating"
@@ -385,7 +661,17 @@ func xrayPodStatus(obj Object) string {
 	if r := str(obj, "status", "reason"); r != "" {
 		return r
 	}
-	return str(obj, "status", "phase")
+	phase := str(obj, "status", "phase")
+	if phase == "Failed" {
+		for _, field := range []string{"initContainerStatuses", "containerStatuses"} {
+			for _, s := range listAt(obj, "status", field) {
+				if r := str(s, "state", "terminated", "reason"); r != "" && r != "Completed" {
+					return r
+				}
+			}
+		}
+	}
+	return phase
 }
 
 func xrayContainers(obj Object) []*XRayNode {
@@ -393,29 +679,78 @@ func xrayContainers(obj Object) []*XRayNode {
 	for _, f := range []struct{ spec, status, kind string }{
 		{"initContainers", "initContainerStatuses", "InitContainer"},
 		{"containers", "containerStatuses", "Container"},
+		{"ephemeralContainers", "ephemeralContainerStatuses", "EphemeralContainer"},
 	} {
-		states := map[string]string{}
+		byName := map[string]any{}
 		for _, s := range listAt(obj, "status", f.status) {
-			state := ""
-			switch {
-			case has(s, "state", "running"):
-				state = "running"
-				if !boolAt(s, "ready") && f.spec == "containers" {
-					state = "running, not ready"
-				}
-			case has(s, "state", "waiting"):
-				state = "waiting: " + str(s, "state", "waiting", "reason")
-			case has(s, "state", "terminated"):
-				state = "terminated: " + str(s, "state", "terminated", "reason")
-			}
-			states[str(s, "name")] = state
+			byName[str(s, "name")] = s
 		}
 		for _, c := range listAt(obj, "spec", f.spec) {
 			name := str(c, "name")
-			out = append(out, &XRayNode{Kind: f.kind, Name: name, Status: states[name]})
+			image := str(c, "image")
+			s := byName[name]
+			if image == "" && s != nil {
+				image = str(s, "image")
+			}
+			status := ""
+			var r int64
+			if s != nil {
+				status = xrayContainerState(s, f.spec == "containers")
+				r = num(s, "restartCount")
+			}
+			restarts := r
+			out = append(out, &XRayNode{Kind: f.kind, Name: name, Status: status, Image: image, Restarts: &restarts})
 		}
 	}
 	return out
+}
+
+func xrayContainerState(s any, checkReady bool) string {
+	switch {
+	case has(s, "state", "running"):
+		if checkReady && !boolAt(s, "ready") {
+			return "running, not ready"
+		}
+		return "running"
+	case has(s, "state", "waiting"):
+		st := "waiting"
+		if r := str(s, "state", "waiting", "reason"); r != "" {
+			st += ": " + r
+		}
+		if last := xrayTerminated(mapAt(s, "lastState", "terminated"), ", "); last != "" {
+			st += " (last: " + last + ")"
+		}
+		return st
+	case has(s, "state", "terminated"):
+		if term := xrayTerminated(mapAt(s, "state", "terminated"), " ("); term != "" {
+			return "terminated: " + term
+		}
+		return "terminated"
+	default:
+		return ""
+	}
+}
+
+func xrayTerminated(term map[string]any, sep string) string {
+	if term == nil {
+		return ""
+	}
+	reason := str(term, "reason")
+	exitCode := num(term, "exitCode")
+	hasExit := has(term, "exitCode")
+	switch {
+	case reason != "" && hasExit && exitCode != 0:
+		if sep == " (" {
+			return fmt.Sprintf("%s (exit %d)", reason, exitCode)
+		}
+		return fmt.Sprintf("%s%sexit %d", reason, sep, exitCode)
+	case reason != "":
+		return reason
+	case hasExit && exitCode != 0:
+		return fmt.Sprintf("exit %d", exitCode)
+	default:
+		return ""
+	}
 }
 
 // xrayRefs collects the names a pod spec refers to, each once: the
@@ -441,7 +776,7 @@ func xrayRefs(spec map[string]any) []xrayRef {
 			add(secrets, str(s, "secret", "name"))
 		}
 	}
-	for _, field := range []string{"initContainers", "containers"} {
+	for _, field := range []string{"initContainers", "containers", "ephemeralContainers"} {
 		for _, c := range listAt(spec, field) {
 			for _, e := range listAt(c, "envFrom") {
 				add(cms, str(e, "configMapRef", "name"))

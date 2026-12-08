@@ -70,7 +70,7 @@ import { setNumericCols } from "../table/sort";
 import { createTableModel } from "../table/model";
 import { disabledReason, isViewer, writeErrorText } from "../writes";
 import { scopeOf, useEnv, wireNs } from "./env";
-import { OptionsDialog, ProjectionPage, type ProjectionApi } from "./SizingParts";
+import { OptionsDialog, ProjectionPage, SizingBar, type MetaItem, type ProjectionApi } from "./SizingParts";
 import { focusGrid, tableKeys, TableFrame } from "./TableView";
 
 const REFRESH_MS = 120_000;
@@ -309,6 +309,8 @@ export default function RightSizingView(props: { route: Route }): JSX.Element {
     }
   }
 
+  const openExport = () => setDlg("export");
+
   function act(b: Binding, e: KeyboardEvent) {
     // A dialog on top (the export list, the options) owns the keys.
     if (dlg()) return;
@@ -332,7 +334,7 @@ export default function RightSizingView(props: { route: Route }): JSX.Element {
       case "rsOptions":
         return setDlg("options");
       case "rsExport":
-        return setDlg("export");
+        return openExport();
       case "rsPeriod": {
         const next = nextPeriod(period(), data().meta?.periods);
         if (next.skipped.length) env.flash(`${next.skipped.join(" and ")} need${next.skipped.length > 1 ? "" : "s"} a Prometheus`, "info");
@@ -368,18 +370,25 @@ export default function RightSizingView(props: { route: Route }): JSX.Element {
   });
 
   const meta = () => data().meta;
-  const extra = () => {
+  const metaItems = (): MetaItem[] => {
     const d = data();
     const o = opts();
-    const head = d.meta ? `headroom ${d.meta.params.headroomPercent}%` : o.headroom ? `headroom ${o.headroom}%` : "";
     const t = tab();
     const w = d.workloads;
     const when = t === "workloads" && w?.available ? periodText({ period: period(), coveredHours: w.coveredHours }) : period();
+    const head = d.meta ? `${d.meta.params.headroomPercent}%` : o.headroom ? `${o.headroom}%` : "";
+    const grp = groupText(group());
+    const horizon = t === "volumes" && d.pvcs?.available ? `${d.pvcs.horizonDays}d` : "";
+    const src = d.meta?.source && d.meta.source !== "none" ? d.meta.source : "";
     const t0 = t === "workloads" && w?.available ? totalSaving(w.rows) : { cpu: 0, mem: 0 };
-    const saving = t0.cpu > 0 || t0.mem > 0 ? `saving ${cpuText(t0.cpu)} CPU, ${memText(t0.mem)}` : "";
-    const horizon = t === "volumes" && d.pvcs?.available ? `horizon ${d.pvcs.horizonDays}d` : "";
-    const src = d.meta?.source && d.meta.source !== "none" ? `from ${d.meta.source}` : "";
-    return [when, head, groupText(group()), horizon, saving, src].filter(Boolean).join(" · ");
+    const saving = t0.cpu > 0 || t0.mem > 0 ? `${cpuText(t0.cpu)} CPU, ${memText(t0.mem)}` : "";
+    const items: MetaItem[] = [{ label: "period", value: when }];
+    if (head) items.push({ label: "headroom", value: head });
+    if (grp) items.push({ label: "group", value: grp });
+    if (horizon) items.push({ label: "horizon", value: horizon });
+    if (src) items.push({ label: "source", value: src });
+    if (saving) items.push({ label: "saving", value: saving });
+    return items;
   };
 
   /** What the section could not give, as the API says it ("needs Prometheus: ..."). */
@@ -442,12 +451,11 @@ export default function RightSizingView(props: { route: Route }): JSX.Element {
             title="Right-sizing"
             scope={scopeOf(props.route.ns)}
             namespaced={tab() !== "nodes"}
-            extra={extra()}
             label={`Right-sizing: ${TABS.find((x) => x.id === tab())?.title}`}
             error={tableErr()}
             notice={notice()}
             onActivate={() => act({ action: "select" } as Binding, {} as KeyboardEvent)}
-            bar={<p class="pf-bar">{bar()}</p>}
+            bar={<SizingBar meta={metaItems()} note={bar()} onExport={openExport} />}
             foot={
               <Show when={foot().length}>
                 <div class="rs-foot">
@@ -458,7 +466,7 @@ export default function RightSizingView(props: { route: Route }): JSX.Element {
           />
         }
       >
-        <ProjectionPage cluster={currentCluster()} ns={ns()} period={period()} opts={opts()} scope={scopeOf(props.route.ns)} title="Right-sizing" extra={extra()} api={(a) => (projApi = a)} onResult={setProj} />
+        <ProjectionPage cluster={currentCluster()} ns={ns()} period={period()} opts={opts()} scope={scopeOf(props.route.ns)} title="Right-sizing" meta={metaItems()} onExport={openExport} api={(a) => (projApi = a)} onResult={setProj} />
       </Show>
       <Show when={asking()} keyed>
         {(list) => (

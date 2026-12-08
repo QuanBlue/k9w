@@ -265,4 +265,89 @@ describe("XRayView", () => {
     expect(t.navigate).toHaveBeenLastCalledWith({ ns: "_", resource: "namespaces", name: "kube-system", view: "describe" }, { child: true });
     t.dispose();
   });
+
+  it("focuses the target pod, reports rowState colours, and handles Enter on Node, forbidden Node, Service, and ancestors", async () => {
+    const podTree: XTree = {
+      nodes: [
+        {
+          kind: "Deployment",
+          group: "apps",
+          resource: "deployments",
+          ns: "default",
+          name: "web",
+          status: "1/1 ready",
+          children: [
+            {
+              kind: "ReplicaSet",
+              group: "apps",
+              resource: "replicasets",
+              ns: "default",
+              name: "web-rs",
+              status: "1/1 ready",
+              children: [
+                {
+                  kind: "Pod",
+                  resource: "pods",
+                  ns: "default",
+                  name: "web-rs-0",
+                  status: "Running",
+                  focus: true,
+                  children: [
+                    { kind: "Container", name: "main", status: "running", image: "nginx:1.27", restarts: 2 },
+                    { kind: "Node", resource: "nodes", name: "node-1", status: "Ready" },
+                    { kind: "Node", name: "node-denied" },
+                    { kind: "Service", resource: "services", ns: "default", name: "web-svc", status: "ClusterIP" },
+                    { kind: "ConfigMap", resource: "configmaps", ns: "default", name: "app-cm" },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    h.getXRay.mockResolvedValueOnce(podTree);
+    const t = setup({ ns: "default", resource: "pods", name: "web-rs-0", view: "xray" });
+    await vi.advanceTimersByTimeAsync(10);
+
+    // Cursor lands on focused Pod (row 2)
+    const keys: string[] = h.frameProps.m.keys();
+    expect(h.frameProps.m.selectedKey()).toBe(keys[2]);
+
+    // rowState callback colours healthy workloads/nodes/services normal and refs/forbidden nodes dim
+    expect(keys.map((k) => h.frameProps.rowState(k))).toEqual([
+      "st-ok", // Deployment 1/1 ready
+      "st-ok", // ReplicaSet 1/1 ready
+      "st-ok", // Pod Running
+      "st-ok", // Container running
+      "st-ok", // Node Ready
+      "st-done", // forbidden Node
+      "st-ok", // Service ClusterIP
+      "st-done", // ConfigMap ref
+    ]);
+
+    // Move up to ancestor ReplicaSet and press Enter -> describe
+    t.view().act({ action: "up", key: "k", desc: "", ctx: "table" } as any, {} as KeyboardEvent);
+    t.view().act({ action: "select", key: "Enter", desc: "", ctx: "res" } as any, {} as KeyboardEvent);
+    expect(t.navigate).toHaveBeenLastCalledWith({ ns: "default", resource: "replicasets", name: "web-rs", view: "describe" }, { child: true });
+
+    // Move to openable Node (row 4) and press Enter -> describe node (cluster-scoped "_")
+    h.frameProps.m.moveTo(4);
+    t.view().act({ action: "select", key: "Enter", desc: "", ctx: "res" } as any, {} as KeyboardEvent);
+    expect(t.navigate).toHaveBeenLastCalledWith({ ns: "_", resource: "nodes", name: "node-1", view: "describe" }, { child: true });
+
+    // Move to forbidden Node (row 5) and press Enter -> warns, does not open logs or describe
+    t.navigate.mockClear();
+    h.frameProps.m.moveTo(5);
+    t.view().act({ action: "select", key: "Enter", desc: "", ctx: "res" } as any, {} as KeyboardEvent);
+    expect(t.navigate).not.toHaveBeenCalled();
+    expect(t.flash).toHaveBeenLastCalledWith("no access to this node", "warn");
+
+    // Move to Service (row 6) and press Enter -> describe service
+    h.frameProps.m.moveTo(6);
+    t.view().act({ action: "select", key: "Enter", desc: "", ctx: "res" } as any, {} as KeyboardEvent);
+    expect(t.navigate).toHaveBeenLastCalledWith({ ns: "default", resource: "services", name: "web-svc", view: "describe" }, { child: true });
+
+    t.dispose();
+  });
 });

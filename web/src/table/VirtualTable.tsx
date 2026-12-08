@@ -10,7 +10,7 @@ import { formatCell, usedClass } from "./format";
 import { NARROW_CH, narrowCols } from "./columns";
 import { columnTemplate, fitWidths, isNumericCol } from "./layout";
 import { ROW_H, type TableModel } from "./model";
-import { rowState } from "./status";
+import { rowState, type RowState } from "./status";
 import { createWheelStepper } from "./wheel";
 
 const OVERSCAN = 10;
@@ -24,6 +24,8 @@ export interface VirtualTableProps {
   empty?: JSX.Element;
   /** An extra class for a cell, from its column name (upper case), its text and the key of its row. */
   cellClass?: (col: string, text: string, key: string) => string | undefined;
+  /** Overrides the whole-row state class derived from the table's STATUS/READY columns. */
+  rowState?: (key: string) => RowState | undefined;
   /** Buttons shown on the selected or hovered row (the admin console). */
   rowActions?: (key: string) => JSX.Element;
   /** Rows can be marked for a bulk action: a click with ctrl or shift marks. */
@@ -216,7 +218,7 @@ export function VirtualTable(props: VirtualTableProps): JSX.Element {
               const row = m.row(k);
               const state = createMemo(() => {
                 const r = row();
-                return r ? rowState(m.stateCols(), r.cells) : "st-ok";
+                return r ? (props.rowState?.(k) ?? rowState(m.stateCols(), r.cells)) : "st-ok";
               });
               const hl = () => m.highlight(k);
               return (

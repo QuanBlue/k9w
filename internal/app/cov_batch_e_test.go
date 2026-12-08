@@ -91,6 +91,10 @@ func TestBatchERemainingReachableLines(t *testing.T) {
 			return nil
 		},
 	}
+	// c-up is down after the first check, so Suspect will not check it again: the next poll
+	// of the registry made in New (doubled once per failure) must see it come back.
+	clusterMonitorInterval = 20 * time.Millisecond
+	defer func() { clusterMonitorInterval = 0 }()
 	eFlaky := newEnvDeps(t, "", func(d *Deps) {
 		d.UsersBackend = flakyU
 		d.KeysBackend = store.NewMemoryBackend()
@@ -190,19 +194,30 @@ func TestBatchERemainingReachableLines(t *testing.T) {
 	monCtx, monCancel := context.WithCancel(ctx)
 	defer monCancel()
 	eFlaky.app.Clusters.StartMonitor(monCtx)
-	deadlineDown := time.Now().Add(3 * time.Second)
-	for !strings.Contains(eFlaky.audit.String(), "cluster_down") && time.Now().Before(deadlineDown) {
+	// Another cluster of the fixture ("default") may go down first: wait for c-up's own line.
+	cUpLine := func(action string) bool {
+		for _, l := range strings.Split(eFlaky.audit.String(), "\n") {
+			if strings.Contains(l, `"action":"`+action+`"`) && strings.Contains(l, `"name":"c-up"`) {
+				return true
+			}
+		}
+		return false
+	}
+	deadlineDown := time.Now().Add(10 * time.Second)
+	for !cUpLine("cluster_down") && time.Now().Before(deadlineDown) {
 		time.Sleep(10 * time.Millisecond)
 	}
+	if !cUpLine("cluster_down") {
+		t.Fatalf("expected c-up cluster_down in audit: %s", eFlaky.audit.String())
+	}
 	upFlag.Store(true)
-	eFlaky.app.Clusters.Suspect("c-up")
-	deadlineUp := time.Now().Add(3 * time.Second)
-	for !strings.Contains(eFlaky.audit.String(), "cluster_up") && time.Now().Before(deadlineUp) {
+	deadlineUp := time.Now().Add(10 * time.Second)
+	for !cUpLine("cluster_up") && time.Now().Before(deadlineUp) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	monCancel()
-	if !strings.Contains(eFlaky.audit.String(), "cluster_up") {
-		t.Fatalf("expected cluster_up in audit: %s", eFlaky.audit.String())
+	if !cUpLine("cluster_up") {
+		t.Fatalf("expected c-up cluster_up in audit: %s", eFlaky.audit.String())
 	}
 
 	// 7. app.go:887, 891, 898-906, 913 — newAssistant Reader/Can/Protect closures via propose_action tool call!

@@ -56,6 +56,10 @@ var (
 	inClusterNamespace       = store.InClusterNamespace
 )
 
+// clusterMonitorInterval is the time between two checks of a cluster (0: the
+// registry's default); a var so tests can watch a cluster come back quickly.
+var clusterMonitorInterval time.Duration
+
 // centralState returns them. They must be readable now: a replica that cannot
 // reach the state of the others is not one that should serve.
 func centralState(ctx context.Context, cfg *config.Config, d Deps) (c centralStores, err error) {

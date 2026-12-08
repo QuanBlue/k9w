@@ -218,7 +218,6 @@ func TestPortForwardRemainingBranches(t *testing.T) {
 	}
 
 	// connect handles local.Write error cleanly (returns nil).
-	idleConnected := make(chan struct{})
 	wsSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{portforward.TunnelProtocol}})
 		if err != nil {
@@ -226,7 +225,7 @@ func TestPortForwardRemainingBranches(t *testing.T) {
 		}
 		defer c.CloseNow()
 		if r.URL.Path == "/idle" {
-			close(idleConnected)
+			_ = c.Write(r.Context(), websocket.MessageBinary, []byte("x"))
 			_, _, _ = c.Read(r.Context())
 			return
 		}
@@ -256,7 +255,12 @@ func TestPortForwardRemainingBranches(t *testing.T) {
 	cctx, ccancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- idleTun.connect(cctx, c1) }()
-	<-idleConnected
+	// Reading the server's first byte from c2 proves websocket.Dial finished and
+	// connect is actively forwarding in its select loop before we cancel cctx.
+	var one [1]byte
+	if _, err := io.ReadFull(c2, one[:]); err != nil {
+		t.Fatalf("read ready byte: %v", err)
+	}
 	ccancel()
 	if err := <-done; err != nil {
 		t.Fatalf("connect on cancel = %v, want nil", err)

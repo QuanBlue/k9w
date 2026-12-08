@@ -851,3 +851,28 @@ func TestListAndWatchCtxDoneOnFastEOFAndFullSemaphore(t *testing.T) {
 		t.Fatalf("listAndWatch after EOF + cancel: got %v, want context.Canceled", err)
 	}
 }
+
+func TestListAndWatchReturnsWatchOpenError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if req.URL.Query().Get("watch") == "" {
+			_, _ = io.WriteString(w, `{"metadata":{"resourceVersion":"1"},"items":[]}`)
+			return
+		}
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = io.WriteString(w, `{"kind":"Status","code":500,"reason":"InternalError"}`)
+	}))
+	t.Cleanup(srv.Close)
+
+	f := kube.NewDevFactoryForConfig(&rest.Config{Host: srv.URL})
+	c, err := f.OwnClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, _ := newRecorder(t, Options{})
+	err = r.listAndWatch(t.Context(), c, cms, make(chan struct{}, 1))
+	se, ok := kube.AsStatus(err)
+	if !ok || se.Code != http.StatusInternalServerError {
+		t.Fatalf("watch open error: got %v, want HTTP 500 status error", err)
+	}
+}

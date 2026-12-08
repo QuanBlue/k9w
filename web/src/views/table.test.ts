@@ -933,6 +933,26 @@ describe("ResourceList", () => {
       expect(scaleInput(t2.root)?.props.value).toBe("");
       t2.dispose();
     }
+
+    // Object change history: enabled on tracked resources, ignored when no row is selected.
+    {
+      const depRes = reg.byGroupResource("apps", "deployments")!;
+      const t = mountList("/ns/default/deployments", depRes, { features: { history: true } });
+      expect(t.view().ctxs).toContain("changes");
+      t.frame(cols);
+      t.frame({ id: "1", t: "rows", rows: [] });
+      A(t, "changes");
+      expect(t.navigate).not.toHaveBeenCalled();
+      t.frame({ id: "1", t: "rows", rows: rowsOf("default", "web") });
+      A(t, "changes");
+      expect(t.navigate).toHaveBeenLastCalledWith({ ns: "default", resource: "deployments", name: "web", view: "changes" }, { child: true });
+      t.dispose();
+
+      // Pods are not in history resources, so "changes" context is omitted even when feature is on.
+      const tp = mountList("/ns/default/pods", podRes, { features: { history: true } });
+      expect(tp.view().ctxs).not.toContain("changes");
+      tp.dispose();
+    }
   });
 
 });

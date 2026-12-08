@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createSignal } from "solid-js";
+import { createEffect, createSignal } from "solid-js";
 import { createRouter, formatRoute } from "../router";
 import { createComponent, createNode, findAll, render, textOf } from "../test/renderer";
 import { armShell } from "../writes";
@@ -43,35 +43,38 @@ vi.mock("../auth/stepup", () => ({
 }));
 
 vi.mock("../term/xterm", () => ({
-  createTerm: () => {
-    if (h.xtermThrows) throw new Error("xterm failed");
-    return {
-      term: {
-        cols: h.termMocks.cols,
-        rows: h.termMocks.rows,
-        options: h.termMocks.options,
-        focus: h.termMocks.focus,
-        blur: h.termMocks.blur,
-        write: h.termMocks.write,
-        attachCustomKeyEventHandler: (fn: (e: KeyboardEvent) => boolean) => (h.termMocks.keyHandler = fn),
-        onData: (fn: (d: string) => void) => (h.termMocks.dataHandler = fn),
-        onBinary: (fn: (d: string) => void) => (h.termMocks.binaryHandler = fn),
-        onResize: (fn: (r: { cols: number; rows: number }) => void) => (h.termMocks.resizeHandler = fn),
-      },
-      fit: h.termMocks.fit,
-      dispose: h.termMocks.dispose,
-      retheme: h.termMocks.retheme,
-    };
+  get then() {
+    if (!h.xtermThrows) return undefined;
+    return (_res: unknown, rej: (e: unknown) => void) => rej(new Error("xterm chunk failed"));
   },
+  createTerm: () => ({
+    term: {
+      cols: h.termMocks.cols,
+      rows: h.termMocks.rows,
+      options: h.termMocks.options,
+      focus: h.termMocks.focus,
+      blur: h.termMocks.blur,
+      write: h.termMocks.write,
+      attachCustomKeyEventHandler: (fn: (e: KeyboardEvent) => boolean) => (h.termMocks.keyHandler = fn),
+      onData: (fn: (d: string) => void) => (h.termMocks.dataHandler = fn),
+      onBinary: (fn: (d: string) => void) => (h.termMocks.binaryHandler = fn),
+      onResize: (fn: (r: { cols: number; rows: number }) => void) => (h.termMocks.resizeHandler = fn),
+    },
+    fit: h.termMocks.fit,
+    dispose: h.termMocks.dispose,
+    retheme: h.termMocks.retheme,
+  }),
 }));
 
 vi.mock("../theme", () => ({ activeTheme: () => themeSig() }));
 vi.mock("../components/Frame", () => ({
   Frame: (p: { title?: any; children: unknown }) => {
-    void p.title?.name;
-    void p.title?.scope;
-    void p.title?.count;
-    void p.title?.hint;
+    createEffect(() => {
+      void p.title?.name;
+      void p.title?.scope;
+      void p.title?.count;
+      void p.title?.hint;
+    });
     return p.children;
   },
   Banner: (p: { children: unknown }) => p.children,
@@ -358,5 +361,13 @@ describe("ShellView full coverage", () => {
     await vi.advanceTimersByTimeAsync(20);
     await Promise.resolve();
     await Promise.resolve();
+
+    // Dynamic xterm import rejection ends the shell with an error flash
+    h.xtermThrows = true;
+    const t11 = setup("/ns/default/pods/web-0/shell?c=app", { armed: true });
+    await vi.advanceTimersByTimeAsync(20);
+    expect(t11.flash).toHaveBeenCalledWith("cannot load the terminal: xterm chunk failed", "err");
+    expect(t11.back).toHaveBeenCalled();
+    t11.dispose();
   });
 });

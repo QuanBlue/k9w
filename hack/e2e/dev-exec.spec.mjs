@@ -262,9 +262,11 @@ test("text view: w wraps and is remembered; h/l scroll sideways with « » marke
   await expect(page.locator(".text-view")).not.toHaveClass(/wrap/);
   expect(await page.evaluate(() => localStorage.getItem("k9w.text.wrap"))).toBeNull();
 
-  // Drag from the first line into the blank space right of the short second line.
+  // Drag from the first line into the blank space right of the short second line. After the reload
+  // the wrap class comes from localStorage at once, the text only when it is loaded: wait for it.
+  await expect(page.locator(".text-view")).toContainText("-end");
+  await expect.poll(async () => (await page.locator(".tl").allInnerTexts()).slice(0, 2)).toEqual(["apiVersion: v1", "data:"]);
   const lines = await page.locator(".tl").allInnerTexts();
-  expect(lines.slice(0, 2)).toEqual(["apiVersion: v1", "data:"]);
   const l0 = await page.locator(".tl[data-i='0']").boundingBox();
   const l1 = await page.locator(".tl[data-i='1']").boundingBox();
   const copyDrag = async (x, y) => {

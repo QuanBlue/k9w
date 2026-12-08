@@ -15,12 +15,18 @@ import (
 	"time"
 
 	"github.com/QuanBlue/k9w/internal/audit"
+	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/store"
 )
 
-const testToken = "123456:SECRET-token-value-abcdef"
+const (
+	testToken  = "123456:SECRET-token-value-abcdef"
+	testToken2 = "654321:SECOND-token-value-ghijkl"
+	primaryID  = clusters.DefaultID
+)
 
 type sentMessage struct {
+	Token   string
 	Chat    int64
 	Text    string
 	Mode    string
@@ -28,14 +34,17 @@ type sentMessage struct {
 	Buttons []button
 }
 
-// fakeTelegram is a Bot API server: it hands out queued updates from the
-// offset asked for and records what the bot sends.
+// fakeTelegram is a Bot API server supporting one or more bot tokens: it hands
+// out queued updates per token from the offset asked for and records what each
+// bot sends.
 type fakeTelegram struct {
 	*httptest.Server
 	mu        sync.Mutex
-	updates   []tgUpdate
+	tokens    map[string]string // token -> bot username
+	updates   map[string][]tgUpdate
 	offsets   []int64
 	polls     int
+	pollsBy   map[string]int
 	sent      []sentMessage
 	callbacks []string
 	nextID    int64
@@ -45,15 +54,25 @@ type fakeTelegram struct {
 }
 
 func newFakeTelegram(t *testing.T) *fakeTelegram {
-	f := &fakeTelegram{nextID: 1000, fail: map[string]string{}}
+	f := &fakeTelegram{
+		tokens:  map[string]string{testToken: "k9w_test_bot", testToken2: "k9w_second_bot"},
+		updates: map[string][]tgUpdate{},
+		pollsBy: map[string]int{},
+		nextID:  1000,
+		fail:    map[string]string{},
+	}
 	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.Close)
 	return f
 }
 
 func (f *fakeTelegram) serve(w http.ResponseWriter, r *http.Request) {
-	method, ok := strings.CutPrefix(r.URL.Path, "/bot"+testToken+"/")
-	if !ok {
+	rest, ok := strings.CutPrefix(r.URL.Path, "/bot")
+	tok, method, cut := strings.Cut(rest, "/")
+	f.mu.Lock()
+	botName, known := f.tokens[tok]
+	f.mu.Unlock()
+	if !ok || !cut || !known {
 		w.WriteHeader(http.StatusUnauthorized)
 		_, _ = w.Write([]byte(`{"ok":false,"error_code":401,"description":"Unauthorized"}`))
 		return
@@ -88,12 +107,17 @@ func (f *fakeTelegram) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	switch method {
 	case "getMe":
-		reply(tgUser{ID: 42, IsBot: true, Username: "k9w_test_bot"})
+		id := int64(42)
+		if tok == testToken2 {
+			id = 43
+		}
+		reply(tgUser{ID: id, IsBot: true, Username: botName})
 	case "getUpdates":
 		f.polls++
+		f.pollsBy[tok]++
 		f.offsets = append(f.offsets, p.Offset)
 		out := []tgUpdate{}
-		for _, u := range f.updates {
+		for _, u := range f.updates[tok] {
 			if u.UpdateID >= p.Offset {
 				out = append(out, u)
 			}
@@ -101,7 +125,7 @@ func (f *fakeTelegram) serve(w http.ResponseWriter, r *http.Request) {
 		reply(out)
 	case "sendMessage":
 		f.nextID++
-		m := sentMessage{Chat: p.Chat, Text: p.Text, Mode: p.Mode, ReplyTo: p.ReplyTo}
+		m := sentMessage{Token: tok, Chat: p.Chat, Text: p.Text, Mode: p.Mode, ReplyTo: p.ReplyTo}
 		for _, row := range p.Markup.Rows {
 			m.Buttons = append(m.Buttons, row...)
 		}
@@ -116,9 +140,13 @@ func (f *fakeTelegram) serve(w http.ResponseWriter, r *http.Request) {
 }
 
 func (f *fakeTelegram) queue(u ...tgUpdate) {
+	f.queueFor(testToken, u...)
+}
+
+func (f *fakeTelegram) queueFor(tok string, u ...tgUpdate) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.updates = append(f.updates, u...)
+	f.updates[tok] = append(f.updates[tok], u...)
 }
 
 func (f *fakeTelegram) messages() []sentMessage {
@@ -133,11 +161,18 @@ func (f *fakeTelegram) pollCount() int {
 	return f.polls
 }
 
+func (f *fakeTelegram) pollCountFor(tok string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.pollsBy[tok]
+}
+
 type fakeAI struct {
-	mu        sync.Mutex
-	questions []Question
-	forgotten int
-	answer    Answer
+	mu           sync.Mutex
+	questions    []Question
+	forgotten    int
+	forgottenIDs []string
+	answer       Answer
 }
 
 func (a *fakeAI) Ask(_ context.Context, q Question) Answer {
@@ -147,10 +182,11 @@ func (a *fakeAI) Ask(_ context.Context, q Question) Answer {
 	return a.answer
 }
 func (a *fakeAI) Models() []string { return []string{"p/m"} }
-func (a *fakeAI) Forget(context.Context) error {
+func (a *fakeAI) Forget(_ context.Context, cluster string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.forgotten++
+	a.forgottenIDs = append(a.forgottenIDs, cluster)
 	return nil
 }
 
@@ -238,16 +274,24 @@ func newEnv(t *testing.T, change func(*Options)) *env {
 	return e
 }
 
-const groupID = int64(-100555)
+const (
+	groupID  = int64(-100555)
+	groupID2 = int64(-100666)
+)
 
 func (e *env) linkGroup(t *testing.T) {
 	t.Helper()
-	code, _, err := e.s.LinkCode(t.Context())
+	e.linkClusterGroup(t, primaryID, groupID, "Ops team")
+}
+
+func (e *env) linkClusterGroup(t *testing.T, cluster string, chatID int64, title string) {
+	t.Helper()
+	code, _, err := e.s.LinkCode(t.Context(), cluster)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := e.s.useCode(t.Context(), code, tgChat{ID: groupID, Type: "supergroup", Title: "Ops team"}, "7"); err != nil || !ok {
-		t.Fatalf("link: %v %v", ok, err)
+	if ok, err := e.s.useCode(t.Context(), cluster, code, tgChat{ID: chatID, Type: "supergroup", Title: title}, "7", true); err != nil || !ok {
+		t.Fatalf("link %s: %v %v", cluster, ok, err)
 	}
 }
 
@@ -265,15 +309,29 @@ func update(chat, user int64, text string) tgUpdate {
 	}}
 }
 
-// deliver polls once and answers what was queued for the assistant.
+// deliver polls once for the primary cluster's token and answers what was queued for the assistant.
 func (e *env) deliver(t *testing.T, u ...tgUpdate) {
 	t.Helper()
-	e.tg.queue(u...)
-	c, err := e.s.client()
+	e.deliverClusters(t, primaryID, []string{primaryID}, u...)
+}
+
+func (e *env) deliverClusters(t *testing.T, tokenCluster string, clusterIDs []string, u ...tgUpdate) {
+	t.Helper()
+	tok, _, err := e.s.token(t.Context(), tokenCluster)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := e.s.pollOnce(t.Context(), c, botSelf{id: 42, name: "k9w_test_bot"}); err != nil {
+	e.tg.queueFor(tok, u...)
+	c, err := newClient(e.s.o.APIBase, tok, e.s.o.HTTPClient)
+	if err != nil {
+		t.Fatal(err)
+	}
+	botName := e.tg.tokens[tok]
+	botID := int64(42)
+	if tok == testToken2 {
+		botID = 43
+	}
+	if err := e.s.pollOnce(t.Context(), c, tokenHash(tok), botSelf{id: botID, name: botName}, clusterIDs); err != nil {
 		t.Fatal(err)
 	}
 	for {

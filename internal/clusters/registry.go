@@ -515,6 +515,17 @@ func (r *Registry) FactoryFor(id kube.Identity) (*kube.Factory, error) {
 	return res.Factory, nil
 }
 
+// FactoryByID returns the factory of cluster id ("" or DefaultID: the primary
+// one) without checking an account's access table; ErrUnknown if there is none
+// or it is the home cluster. For internal services (alerts, group assistant).
+func (r *Registry) FactoryByID(id string) (*kube.Factory, error) {
+	e := r.lookup(id)
+	if e == nil || e.home.Load() || e.factory == nil {
+		return nil, ErrUnknown
+	}
+	return e.factory, nil
+}
+
 func (r *Registry) info(e *entry, refresh bool) Info {
 	if refresh {
 		r.refreshIfStale(e)
@@ -553,6 +564,16 @@ func (r *Registry) sorted() []*entry {
 		out = append(out, e)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].id < out[j].id })
+	return out
+}
+
+// Known lists every registered cluster (primary first) without triggering
+// background health probes. Used by internal services such as alerts.
+func (r *Registry) Known() []Info {
+	out := []Info{r.info(r.primary, false)}
+	for _, e := range r.sorted() {
+		out = append(out, r.info(e, false))
+	}
 	return out
 }
 

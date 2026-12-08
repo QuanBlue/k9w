@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/QuanBlue/k9w/internal/auth"
+	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/stats"
 )
 
@@ -46,9 +47,42 @@ func markClusterRefusal(r *http.Request) {
 
 // noteSecurity reports a security event; it never blocks.
 func (s *Server) noteSecurity(kind, user, ip string) {
-	if s.security != nil {
+	s.noteSecurityCluster(kind, user, ip, "")
+}
+
+func (s *Server) noteSecurityCluster(kind, user, ip, cluster string) {
+	if s.securityCluster != nil {
+		s.securityCluster(kind, user, ip, cluster)
+	} else if s.security != nil {
 		s.security(kind, user, ip)
 	}
+}
+
+func (s *Server) noteSecurityReq(r *http.Request, kind, user, ip string) {
+	s.noteSecurityCluster(kind, user, ip, requestCluster(r))
+}
+
+// requestCluster returns the cluster id targeted by r, or "" for global routes.
+func requestCluster(r *http.Request) string {
+	if r == nil {
+		return ""
+	}
+	id := r.URL.Query().Get("cluster")
+	if id == "" {
+		id = r.Header.Get(ClusterHeader)
+	}
+	if id == "" {
+		if rest, ok := strings.CutPrefix(r.URL.Path, "/api/admin/clusters/"); ok {
+			seg, _, _ := strings.Cut(rest, "/")
+			if seg != "" && seg != "test" && seg != "rbac.yaml" {
+				id = seg
+			}
+		}
+	}
+	if id == clusters.DefaultID || (id != "" && clusters.ValidID(id) == nil) {
+		return id
+	}
+	return ""
 }
 
 // securityUser is the user of r, "" when it has no session.
@@ -63,7 +97,7 @@ func (s *Server) securityUser(r *http.Request) string {
 // watchRefusals reads the security events off the answers of the API. It sits
 // inside the session middleware, so that the user is known.
 func (s *Server) watchRefusals(next http.Handler) http.Handler {
-	if s.security == nil {
+	if s.security == nil && s.securityCluster == nil {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -85,9 +119,9 @@ func (s *Server) watchRefusals(next http.Handler) http.Handler {
 		switch rw.status {
 		case http.StatusBadRequest:
 			if rw.code() == ceilingCode {
-				s.noteSecurity(stats.SecForbidden, s.securityUser(r), s.clientIP(r))
+				s.noteSecurityReq(r, stats.SecForbidden, s.securityUser(r), s.clientIP(r))
 			} else if body != nil && body.malformed() {
-				s.noteSecurity(stats.SecBadBody, s.securityUser(r), s.clientIP(r))
+				s.noteSecurityReq(r, stats.SecBadBody, s.securityUser(r), s.clientIP(r))
 			}
 		case http.StatusForbidden:
 			if *byCluster && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
@@ -119,7 +153,7 @@ func (s *Server) noteForbidden(r *http.Request, code string) {
 	default:
 		return
 	}
-	s.noteSecurity(kind, s.securityUser(r), s.clientIP(r))
+	s.noteSecurityReq(r, kind, s.securityUser(r), s.clientIP(r))
 }
 
 // refusalWriter keeps the status and the start of an error answer.

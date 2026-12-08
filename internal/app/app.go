@@ -459,6 +459,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		Audit:             timedAuditor{auditLog, now},
 		WSRecheckInterval: d.RecheckInterval,
 		Security:          coll.Security,
+		SecurityCluster:   coll.SecurityIn,
 	}
 	if cfg.Shared() {
 		opts.WSRecheckFresh = sharedRecheckFresh
@@ -709,14 +710,14 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		if a.ai != nil {
 			opts.AIKeys = a.aiAdmin
 		}
-		// The alerts are always built: --alerts only sets the default of the
-		// switch in Admin > Alerts, which turns them on and off at runtime.
-		if a.alerts, err = a.newAlerts(cfg, d, central.alerts, reg, vs, opts.Audit, log, now); err != nil {
+		// The alerts are always built: --alerts sets the primary cluster's
+		// default switch; per-cluster switches turn them on and off at runtime.
+		if a.alerts, err = a.newAlerts(ctx, cfg, d, central.alerts, reg, vs, opts.Audit, log, now); err != nil {
 			return fail(err)
 		}
 		tee.to.Store(a.alerts)
 		(&alertsAPI{
-			alerts: a.alerts, svc: svc, audit: opts.Audit, now: now, log: log,
+			alerts: a.alerts, reg: reg, svc: svc, audit: opts.Audit, now: now, log: log,
 			limit: newNetLimiter(alertTestsPerMinute, time.Minute),
 		}).mount(adm)
 		benv := d.BackupEnv
@@ -761,7 +762,12 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 	a.watchRightSizing(ctx, cfg)
 	a.Audit = opts.Audit
 	// A removed cluster, or one whose credentials changed, ends what is open on it.
-	reg.OnGone(srv.CloseCluster)
+	reg.OnGone(func(id string) {
+		srv.CloseCluster(id)
+		if a.alerts != nil {
+			a.alerts.Kick()
+		}
+	})
 	reg.OnAccessChange(srv.RecheckCluster)
 	reg.OnStateChange(func(id string, up bool) {
 		act, out := audit.ClusterDown, audit.Failure
@@ -771,7 +777,10 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		opts.Audit.Record(audit.Event{Action: act, Resource: "clusters", Name: id, Outcome: out})
 	})
 	// After the callbacks above: a change another replica made closes what is
-	// open here.
+	// open here, and the alerts supervisor reads clusters safely.
+	if a.alerts != nil {
+		a.alerts.Start()
+	}
 	switch {
 	case cfg.Shared() && !cfg.Dev:
 		a.stopSync = syncReplica(cmp.Or(d.ReplicaPoll, replicaPoll), log, a.Clusters, a.aiAdmin)

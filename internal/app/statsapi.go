@@ -13,8 +13,11 @@ import (
 
 // suspectedAttack is the audit line of a crossed security threshold.
 func suspectedAttack(a stats.Alert) audit.Event {
-	ev := audit.Event{User: a.User, Action: audit.SuspectedAttack, Resource: "security", Outcome: audit.Denied,
-		Detail: fmt.Sprintf("signal=%s count=%d window=%dm", a.Signal, a.Count, int(a.Window/time.Minute))}
+	detail := fmt.Sprintf("signal=%s count=%d window=%dm", a.Signal, a.Count, int(a.Window/time.Minute))
+	if a.Cluster != "" {
+		detail += " cluster=" + a.Cluster
+	}
+	ev := audit.Event{User: a.User, Action: audit.SuspectedAttack, Resource: "security", Outcome: audit.Denied, Detail: detail}
 	if ip, err := netip.ParseAddr(a.IP); err == nil {
 		ev.SourceIP = ip
 	}

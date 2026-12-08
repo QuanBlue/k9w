@@ -18,10 +18,19 @@ type Event struct {
 	At     time.Time `json:"at"`
 }
 
-// Notify takes an event for the group, from any replica. It never blocks: it
-// is called from the audit log.
-func (s *Service) Notify(e Event) {
-	if s == nil || !s.on.Load() {
+type clusterEvent struct {
+	cluster string
+	event   Event
+}
+
+// Notify takes a security event for cluster, from any replica. It never blocks:
+// it is called from the audit log.
+func (s *Service) Notify(cluster string, e Event) {
+	if s == nil {
+		return
+	}
+	cid, err := normCluster(cluster)
+	if err != nil || !s.isOn(cid) {
 		return
 	}
 	if e.At.IsZero() {
@@ -32,40 +41,41 @@ func (s *Service) Notify(e Event) {
 	}
 	e.Name, e.Detail = clipRunes(e.Name, 200), clipRunes(e.Detail, 300)
 	select {
-	case s.events <- e:
+	case s.events <- clusterEvent{cluster: cid, event: e}:
 	default:
-		s.log.Warn("alerts: too many events at once; one was dropped", "kind", e.Kind)
+		s.log.Warn("alerts: too many events at once; one was dropped", "cluster", cid, "kind", e.Kind)
 	}
 }
 
-// collectEvents writes what Notify took into the store, where the replica that
-// sends reads it.
+// collectEvents writes what Notify took into each cluster's runtime inbox,
+// where the leader replica reads and sends it.
 func (s *Service) collectEvents(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case e := <-s.events:
-			l, err := read[Link](ctx, s.o.Backend, keyLink)
+		case ce := <-s.events:
+			l, err := read[Link](ctx, s.o.Backend, clusterKey(ce.cluster, keyLink))
 			if err == nil && l.ChatID == 0 {
 				continue // nobody to tell
 			}
-			err = mutate(ctx, s.o.Backend, keyRuntime, func(rt *runtime) error {
-				rt.Inbox = append(rt.Inbox, e)
+			err = mutate(ctx, s.o.Backend, clusterKey(ce.cluster, keyRuntime), func(rt *runtime) error {
+				rt.Inbox = append(rt.Inbox, ce.event)
 				if n := len(rt.Inbox) - maxInbox; n > 0 {
 					rt.Inbox = rt.Inbox[n:]
 				}
 				return nil
 			})
 			if err != nil {
-				s.log.Warn("alerts: cannot keep an event", "kind", e.Kind, "err", err)
+				s.log.Warn("alerts: cannot keep an event", "cluster", ce.cluster, "kind", ce.event.Kind, "err", err)
 			}
 		}
 	}
 }
 
-// engine checks the cluster and sends what is due, on the replica that leads.
-func (s *Service) engine(ctx context.Context) {
+// clusterEngine checks one enabled cluster and sends what is due, on the
+// leader replica. Nothing runs for clusters whose alerts are off.
+func (s *Service) clusterEngine(ctx context.Context, cluster string) {
 	var release func()
 	defer func() {
 		if release != nil {
@@ -76,25 +86,26 @@ func (s *Service) engine(ctx context.Context) {
 	t := time.NewTicker(s.o.Tick)
 	defer t.Stop()
 	for {
-		st, err := s.settings(ctx)
-		link, lerr := read[Link](ctx, s.o.Backend, keyLink)
+		st, err := s.Settings(ctx, cluster)
+		link, lerr := read[Link](ctx, s.o.Backend, clusterKey(cluster, keyLink))
 		if err == nil && lerr == nil && link.ChatID != 0 {
+			vols := s.volumesFor(cluster)
 			// The kubelets are polled only while the volume rule needs it.
-			want := st.Rules[KindPVCUsage].Enabled && s.o.Volumes != nil
+			want := st.Rules[KindPVCUsage].Enabled && vols != nil
 			switch {
 			case want && release == nil:
-				release = s.o.Volumes.Acquire()
+				release = vols.Acquire()
 			case !want && release != nil:
 				release()
 				release = nil
 			}
 			if now := s.now(); checked.IsZero() || now.Sub(checked) >= s.o.CheckEvery {
 				checked = now
-				s.check(ctx, st)
+				s.check(ctx, cluster, st)
 			}
-			s.flush(ctx, st, link.ChatID)
+			s.flush(ctx, cluster, st, link.ChatID)
 		} else if err != nil {
-			s.log.Warn("alerts: cannot read the settings", "err", err)
+			s.log.Warn("alerts: cannot read the settings", "cluster", cluster, "err", err)
 		}
 		select {
 		case <-ctx.Done():
@@ -104,12 +115,12 @@ func (s *Service) engine(ctx context.Context) {
 	}
 }
 
-// check reads the cluster and brings the open alerts up to date.
-func (s *Service) check(ctx context.Context, st Settings) {
+// check reads cluster and brings its open alerts up to date.
+func (s *Service) check(ctx context.Context, cluster string, st Settings) {
 	var found []Finding
 	failed := map[string]string{}
-	if s.o.Cluster != nil {
-		cs, err := s.o.Cluster()
+	if s.o.Client != nil {
+		cs, err := s.o.Client(cluster)
 		if err != nil {
 			for _, k := range Kinds {
 				if k != KindSecurity && st.Rules[k].Enabled {
@@ -119,20 +130,20 @@ func (s *Service) check(ctx context.Context, st Settings) {
 		} else {
 			cctx, cancel := context.WithTimeout(ctx, 40*time.Second)
 			defer cancel()
-			found, failed = checker{cs: cs, volumes: s.o.Volumes, now: s.now()}.collect(cctx, st)
+			found, failed = checker{cluster: cluster, cs: cs, volumes: s.volumesFor(cluster), now: s.now()}.collect(cctx, st)
 		}
 	}
 	if ctx.Err() != nil {
 		return
 	}
 	if s.o.Hidden != nil {
-		found = slices.DeleteFunc(found, func(f Finding) bool { return f.Namespace != "" && s.o.Hidden(f.Namespace, f.Name) })
+		found = slices.DeleteFunc(found, func(f Finding) bool { return f.Namespace != "" && s.o.Hidden(cluster, f.Namespace, f.Name) })
 	}
-	if err := mutate(ctx, s.o.Backend, keyRuntime, func(rt *runtime) error {
+	if err := mutate(ctx, s.o.Backend, clusterKey(cluster, keyRuntime), func(rt *runtime) error {
 		s.reconcile(rt, st, found, failed)
 		return nil
 	}); err != nil {
-		s.log.Warn("alerts: cannot store the open alerts", "err", err)
+		s.log.Warn("alerts: cannot store the open alerts", "cluster", cluster, "err", err)
 	}
 }
 
@@ -177,18 +188,19 @@ func (s *Service) reconcile(rt *runtime, st Settings, found []Finding, failed ma
 
 // message is one grouped message about to be sent.
 type message struct {
-	id    string
-	kind  string
-	state string
-	keys  []string
-	lines []string
+	id      string
+	cluster string
+	kind    string
+	state   string
+	keys    []string
+	lines   []string
 }
 
 const maxLines = 20
 
-// due groups what must be told now: per kind, new alerts once the window of the
-// first one has passed, reminders, and resolutions.
-func (s *Service) due(rt *runtime, st Settings) []message {
+// due groups what must be told now for cluster: per kind, new alerts once the
+// window of the first one has passed, reminders, and resolutions.
+func (s *Service) due(cluster string, rt *runtime, st Settings) []message {
 	now := s.now()
 	repeat := time.Duration(st.RepeatHours) * time.Hour
 	type group struct {
@@ -225,7 +237,7 @@ func (s *Service) due(rt *runtime, st Settings) []message {
 				continue
 			}
 			slices.Sort(g.keys)
-			m := message{id: randomText(8), kind: kind, state: state, keys: g.keys}
+			m := message{id: randomText(8), cluster: cluster, kind: kind, state: state, keys: g.keys}
 			for _, k := range g.keys {
 				o := rt.Open[k]
 				line := o.Name
@@ -244,12 +256,16 @@ func (s *Service) due(rt *runtime, st Settings) []message {
 }
 
 func (m message) html() string {
-	head := "🔴 <b>" + kindTitles[m.kind] + "</b>"
+	tag := ""
+	if m.cluster != "" {
+		tag = "[" + escape(m.cluster) + "] "
+	}
+	head := "🔴 <b>" + tag + kindTitles[m.kind] + "</b>"
 	switch m.state {
 	case "repeat":
-		head = "🟠 <b>Still open: " + kindTitles[m.kind] + "</b>"
+		head = "🟠 <b>" + tag + "Still open: " + kindTitles[m.kind] + "</b>"
 	case "resolved":
-		head = "✅ <b>Resolved: " + kindTitles[m.kind] + "</b>"
+		head = "✅ <b>" + tag + "Resolved: " + kindTitles[m.kind] + "</b>"
 	}
 	if len(m.lines) > 1 {
 		head += fmt.Sprintf(" (%d)", len(m.lines))
@@ -275,16 +291,17 @@ func (m message) delivery(result, problem string) Delivery {
 	return Delivery{ID: m.id, Kind: m.kind, State: m.state, Count: len(m.lines), Items: slices.Clone(items), Result: result, Error: problem}
 }
 
-// flush takes the events other replicas left, then sends what is due within
-// the hourly limit of the group.
-func (s *Service) flush(ctx context.Context, st Settings, chat int64) {
+// flush takes the events other replicas left for cluster, then sends what is
+// due within cluster's hourly limit.
+func (s *Service) flush(ctx context.Context, cluster string, st Settings, chat int64) {
 	var due []message
-	err := mutate(ctx, s.o.Backend, keyRuntime, func(rt *runtime) error {
+	rk := clusterKey(cluster, keyRuntime)
+	err := mutate(ctx, s.o.Backend, rk, func(rt *runtime) error {
 		due = nil
 		changed := s.takeInbox(rt, st)
 		now := s.now()
 		rt.Sent = slices.DeleteFunc(rt.Sent, func(t time.Time) bool { return now.Sub(t) >= time.Hour })
-		all := s.due(rt, st)
+		all := s.due(cluster, rt, st)
 		room := max(st.MaxPerHour-len(rt.Sent), 0)
 		if len(all) > room {
 			// Said once, not at every tick: until something is sent again.
@@ -301,13 +318,13 @@ func (s *Service) flush(ctx context.Context, st Settings, chat int64) {
 		return nil
 	})
 	if err != nil {
-		s.log.Warn("alerts: cannot read what is due", "err", err)
+		s.log.Warn("alerts: cannot read what is due", "cluster", cluster, "err", err)
 		return
 	}
 	if len(due) == 0 {
 		return
 	}
-	c, err := s.clientCtx(ctx)
+	c, err := s.clientCtx(ctx, cluster)
 	if err != nil {
 		return
 	}
@@ -316,14 +333,14 @@ func (s *Service) flush(ctx context.Context, st Settings, chat int64) {
 		if m.state != "resolved" && st.Chat && s.o.AI != nil {
 			buttons = append(buttons, button{Text: "Ask AI", Data: "ask:" + m.id})
 		}
-		if u := s.link(); u != "" {
+		if u := s.linkFor(cluster); u != "" {
 			buttons = append(buttons, button{Text: "Open in k9w", URL: u})
 		}
 		_, err := c.send(ctx, chat, m.html(), 0, buttons)
 		if ctx.Err() != nil {
 			return
 		}
-		serr := mutate(ctx, s.o.Backend, keyRuntime, func(rt *runtime) error {
+		serr := mutate(ctx, s.o.Backend, rk, func(rt *runtime) error {
 			if err != nil {
 				// The same failure at every tick is one line of the log.
 				if n := len(rt.Deliveries); n > 0 && rt.Deliveries[n-1].Result == "failed" && rt.Deliveries[n-1].Error == err.Error() {
@@ -348,10 +365,10 @@ func (s *Service) flush(ctx context.Context, st Settings, chat int64) {
 			return nil
 		})
 		if serr != nil {
-			s.log.Warn("alerts: cannot record a sent message", "err", serr)
+			s.log.Warn("alerts: cannot record a sent message", "cluster", cluster, "err", serr)
 		}
 		if err != nil {
-			s.log.Warn("alerts: cannot send to Telegram", "err", err)
+			s.log.Warn("alerts: cannot send to Telegram", "cluster", cluster, "err", err)
 			return
 		}
 	}

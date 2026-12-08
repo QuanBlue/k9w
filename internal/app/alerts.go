@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -34,21 +36,25 @@ type alertTee struct {
 
 func (t *alertTee) Record(e audit.Event) {
 	t.next.Record(e)
-	if ev, ok := securityEvent(e.Action.String(), e); ok {
-		t.to.Load().Notify(ev)
+	if cluster, ev, ok := securityEvent(e.Action.String(), e); ok {
+		t.to.Load().Notify(cluster, ev)
 	}
 }
 
 // securityEvent is the alert of an audit line of the action suspected_attack
-// (Detail "signal=<name> count=<n> window=<n>m").
-func securityEvent(action string, e audit.Event) (alerts.Event, bool) {
+// (Detail "signal=<name> count=<n> window=<n>m [cluster=<id>]"). Events without
+// a cluster belong to the primary cluster.
+func securityEvent(action string, e audit.Event) (string, alerts.Event, bool) {
 	if action != audit.SuspectedAttack.String() {
-		return alerts.Event{}, false
+		return "", alerts.Event{}, false
 	}
 	var name []string
+	cluster := clusters.DefaultID
 	for _, kv := range strings.Fields(e.Detail) {
 		if v, ok := strings.CutPrefix(kv, "signal="); ok {
 			name = append(name, strings.ReplaceAll(v, "_", " "))
+		} else if v, ok := strings.CutPrefix(kv, "cluster="); ok && v != "" {
+			cluster = v
 		}
 	}
 	if e.User != "" {
@@ -57,11 +63,11 @@ func securityEvent(action string, e audit.Event) (alerts.Event, bool) {
 	if e.SourceIP.IsValid() {
 		name = append(name, "from "+e.SourceIP.String())
 	}
-	return alerts.Event{Kind: alerts.KindSecurity, Name: strings.Join(name, " "), Detail: e.Detail, At: e.Time}, true
+	return cluster, alerts.Event{Kind: alerts.KindSecurity, Name: strings.Join(name, " "), Detail: e.Detail, At: e.Time}, true
 }
 
-// groupAssistant answers the Telegram group with the assistant, as the group's
-// own identity on the primary cluster.
+// groupAssistant answers a Telegram group with the assistant, as the group's
+// own identity on that cluster.
 type groupAssistant struct {
 	cfg *config.Config
 	reg *clusters.Registry
@@ -70,9 +76,13 @@ type groupAssistant struct {
 
 // reader is the cluster view of the group: its role's RBAC, the namespace
 // protection, then no Secrets and only the namespaces the admin chose.
-func (g groupAssistant) reader(id alerts.GroupIdentity) (ai.Reader, error) {
-	kid := id.Kube()
-	c, err := g.reg.Primary().For(kid)
+func (g groupAssistant) reader(cluster string, id alerts.GroupIdentity) (ai.Reader, error) {
+	kid := id.KubeFor(cluster)
+	f, err := g.reg.FactoryByID(cluster)
+	if err != nil {
+		return nil, err
+	}
+	c, err := f.For(kid)
 	if err != nil {
 		return nil, err
 	}
@@ -81,61 +91,87 @@ func (g groupAssistant) reader(id alerts.GroupIdentity) (ai.Reader, error) {
 }
 
 func (g groupAssistant) Ask(ctx context.Context, q alerts.Question) alerts.Answer {
-	r, err := g.reader(q.Identity)
+	r, err := g.reader(q.Cluster, q.Identity)
 	if err != nil {
 		return alerts.Answer{Text: "I cannot reach the cluster."}
 	}
 	a := g.ai.AskService(ctx, ai.ServiceQuestion{
-		Identity: q.Identity.Kube(), Reader: r, Conv: q.Conv, Model: q.Model, Text: q.Text, Data: q.Data, Asker: q.Asker,
+		Identity: q.Identity.KubeFor(q.Cluster), Reader: r, Conv: q.Conv, Model: q.Model, Text: q.Text, Data: q.Data, Asker: q.Asker,
 	})
 	return alerts.Answer{Conv: a.Conv, Text: a.Text, Tools: a.Tools}
 }
 
 func (g groupAssistant) Models() []string { return g.ai.UsableModels(alerts.Username) }
 
-func (g groupAssistant) Forget(ctx context.Context) error {
-	return g.ai.DeleteUser(ctx, alerts.Username)
+func (g groupAssistant) Forget(ctx context.Context, cluster string) error {
+	return g.ai.DeleteUser(ctx, alerts.UsernameFor(cluster))
 }
 
 // alertsBackend returns the store of the alerts: the Secret k9w-alerts in a
 // cluster (checked with the central state), alerts.json next to the users file
-// in local mode.
-func alertsBackend(cfg *config.Config, d Deps, central store.Backend) (store.Backend, error) {
+// in local mode. sourceFile is the local file path ("" for non-file backends).
+func alertsBackend(cfg *config.Config, d Deps, central store.Backend) (b store.Backend, sourceFile string, err error) {
 	switch {
 	case central != nil:
-		return central, nil
+		return central, "", nil
 	case d.AlertsBackend != nil:
-		return d.AlertsBackend, nil
+		return d.AlertsBackend, "", nil
 	case d.UsersBackend != nil:
 		// Tests that give their own user store.
-		return store.NewMemoryBackend(), nil
+		return store.NewMemoryBackend(), "", nil
 	case cfg.UsersFile != "":
-		return store.NewFileBackend(store.DefaultAlertsFile(cfg.UsersFile)), nil
+		p := store.DefaultAlertsFile(cfg.UsersFile)
+		return store.NewFileBackend(p), p, nil
 	}
-	return nil, errors.New("no store for the alerts")
+	return nil, "", errors.New("no store for the alerts")
 }
 
-// newAlerts builds and starts the Telegram alerts. They run while the switch is
-// on: --alerts is its default, Admin > Alerts changes it.
-func (a *App) newAlerts(cfg *config.Config, d Deps, central store.Backend, reg *clusters.Registry, vs ws.VolumeStats, al audit.Auditor, log *slog.Logger, now func() time.Time) (*alerts.Service, error) {
-	b, err := alertsBackend(cfg, d, central)
+// newAlerts builds, migrates (v1 global -> primary cluster) and starts the
+// per-cluster Telegram alerts. --alerts sets the primary cluster's default.
+func (a *App) newAlerts(ctx context.Context, cfg *config.Config, d Deps, central store.Backend, reg *clusters.Registry, vs ws.VolumeStats, al audit.Auditor, log *slog.Logger, now func() time.Time) (*alerts.Service, error) {
+	b, srcFile, err := alertsBackend(cfg, d, central)
 	if err != nil {
 		return nil, fmt.Errorf("alerts: %w", err)
+	}
+	bakFile := ""
+	if srcFile != "" {
+		bakFile = srcFile + ".v1.bak"
 	}
 	public := cfg.Alerts.PublicURL
 	if public == "" && cfg.ExternalURL != nil {
 		public = cfg.AppURL()
 	}
+	prot := protect.ForConfig(cfg).WithMaybeHome(reg.MaybeHome)
 	o := alerts.Options{
 		Backend: d.guard.wrap(b), Enabled: cfg.Alerts.Enabled, TokenFile: cfg.Alerts.TokenFile, TokenKey: a.keys.AI,
+		SourceFile: srcFile, BackupFile: bakFile,
 		APIBase: d.TelegramAPI, Tick: d.AlertsTick, PollTimeout: cfg.Alerts.PollTimeout, PublicURL: public,
 		QuestionsPerHour: cfg.Alerts.QuestionsPerHour, QuestionsPerMinute: cfg.Alerts.QuestionsPerUserMinute,
-		Cluster: func() (kubernetes.Interface, error) { return reg.Primary().OwnClientset() },
-		Hidden:  protect.ForConfig(cfg).WithMaybeHome(reg.MaybeHome).HiddenIn(alerts.GroupIdentity{}.Kube()),
-		Audit:   al, Logger: log, Now: now, Replica: cfg.ReplicaName, Paused: a.restore.Paused,
-	}
-	if vs != nil {
-		o.Volumes = vs
+		Clusters: func() []alerts.ClusterInfo {
+			all := reg.Known()
+			out := make([]alerts.ClusterInfo, 0, len(all))
+			for _, c := range all {
+				out = append(out, alerts.ClusterInfo{ID: c.ID, DisplayName: c.DisplayName, Primary: c.Primary})
+			}
+			return out
+		},
+		Client: func(id string) (kubernetes.Interface, error) {
+			f, err := reg.FactoryByID(id)
+			if err != nil {
+				return nil, err
+			}
+			return f.OwnClientset()
+		},
+		Volumes: func(id string) alerts.VolumeStats {
+			if id == clusters.DefaultID && vs != nil {
+				return vs
+			}
+			return nil
+		},
+		Hidden: func(cluster, ns, name string) bool {
+			return prot.HiddenIn(alerts.GroupIdentity{}.KubeFor(cluster))(ns, name)
+		},
+		Audit: al, Logger: log, Now: now, Replica: cfg.ReplicaName, Paused: a.restore.Paused,
 	}
 	if a.ai != nil {
 		o.AI = groupAssistant{cfg: cfg, reg: reg, ai: a.ai}
@@ -144,15 +180,26 @@ func (a *App) newAlerts(cfg *config.Config, d Deps, central store.Backend, reg *
 	if err != nil {
 		return nil, err
 	}
-	svc.Start()
+	if _, err := svc.Migrate(ctx); err != nil {
+		return nil, fmt.Errorf("alerts migration: %w", err)
+	}
 	return svc, nil
 }
 
-// alertsAPI serves /api/admin/alerts. The bot token has routes to set and
-// clear it and none to read it: no answer carries it, and no audit or log line.
+// alertsAPI serves the Alerts overview (/api/admin/alerts) and per-cluster
+// alert routes (/api/admin/clusters/{id}/alerts/...).
+//
+// Permissions:
+//   - Super-admin, plus the k9w cluster admin of cluster {id}, may view {id}'s
+//     alerts and edit its switch, rules and limits (and send a test message).
+//   - Setting or clearing {id}'s bot token, linking or unlinking its Telegram
+//     group, and changing its group assistant settings stay super-admin only
+//     (with CSRF and step-up).
+//   - Everyone else gets 403.
 type alertsAPI struct {
 	// alerts is nil without accounts (dev mode).
 	alerts *alerts.Service
+	reg    *clusters.Registry
 	svc    *auth.Service
 	audit  audit.Auditor
 	now    func() time.Time
@@ -164,25 +211,44 @@ type alertsAPI struct {
 const alertTestsPerMinute = 6
 
 func (s *alertsAPI) mount(adm *http.ServeMux) {
-	adm.Handle("GET /api/admin/alerts", s.svc.AdminOnly(false, s.get))
-	adm.Handle("PUT /api/admin/alerts/settings", s.svc.AdminOnly(true, s.put))
-	adm.Handle("POST /api/admin/alerts/link-code", s.svc.AdminOnly(true, s.linkCode))
-	adm.Handle("DELETE /api/admin/alerts/link", s.svc.AdminOnly(true, s.unlink))
-	adm.Handle("POST /api/admin/alerts/test", s.svc.AdminAction(s.test))
-	adm.Handle("PUT /api/admin/alerts/enabled", s.svc.AdminOnly(true, s.putEnabled))
-	adm.Handle("PUT /api/admin/alerts/token", s.svc.AdminOnly(true, s.putToken))
-	adm.Handle("DELETE /api/admin/alerts/token", s.svc.AdminOnly(true, s.deleteToken))
+	adm.Handle("GET /api/admin/alerts", s.svc.Scoped(false, s.list))
+	adm.Handle("GET /api/admin/clusters/{id}/alerts", s.svc.Scoped(false, s.get))
+	adm.Handle("PUT /api/admin/clusters/{id}/alerts/enabled", s.svc.Scoped(true, s.putEnabled))
+	adm.Handle("PUT /api/admin/clusters/{id}/alerts/settings", s.svc.Scoped(true, s.putSettings))
+	adm.Handle("PUT /api/admin/clusters/{id}/alerts/token", s.svc.AdminOnly(true, s.putToken))
+	adm.Handle("DELETE /api/admin/clusters/{id}/alerts/token", s.svc.AdminOnly(true, s.deleteToken))
+	adm.Handle("POST /api/admin/clusters/{id}/alerts/link-code", s.svc.AdminOnly(true, s.linkCode))
+	adm.Handle("DELETE /api/admin/clusters/{id}/alerts/link", s.svc.AdminOnly(true, s.unlink))
+	adm.Handle("POST /api/admin/clusters/{id}/alerts/test", s.svc.ScopedAction(s.test))
 }
 
-var errAlertsOff = settingsErr(http.StatusConflict, "alerts_disabled", "alerts are off: turn them on in Admin > Alerts")
+var errAlertsOff = settingsErr(http.StatusConflict, "alerts_disabled", "alerts are off for this cluster: turn them on first")
 
-// off reports the error to answer when the alerts are not running: the
-// settings, the link and the test need them on.
-func (s *alertsAPI) off(r *http.Request) error {
+var errBotSettingsAdminOnly = &auth.Error{
+	Status:  http.StatusForbidden,
+	Code:    auth.ErrClusterAdminRequired.Code,
+	Message: "only members of " + auth.AdminGroup + " can change the Telegram group's assistant settings",
+}
+
+// target checks that {id} is administered by the caller and exists.
+func (s *alertsAPI) target(r *http.Request) (string, error) {
+	id := r.PathValue("id")
+	if !auth.ScopeOf(r).Has(id) {
+		return id, errNotYours
+	}
+	if _, err := s.reg.FactoryByID(id); err != nil {
+		return id, &auth.Error{Status: http.StatusNotFound, Code: "unknown_cluster", Message: "unknown cluster"}
+	}
+	return id, nil
+}
+
+// off reports the error when cluster's alerts are not running (link-code and
+// test need them on).
+func (s *alertsAPI) off(r *http.Request, id string) error {
 	if s.alerts == nil {
 		return errAlertsOff
 	}
-	on, err := s.alerts.Enabled(r.Context())
+	on, err := s.alerts.Enabled(r.Context(), id)
 	switch {
 	case err != nil:
 		return s.failed(err)
@@ -197,24 +263,68 @@ func (s *alertsAPI) failed(err error) *auth.Error {
 	return settingsErr(http.StatusServiceUnavailable, "unavailable", "cannot read or write the alert settings")
 }
 
-func (s *alertsAPI) record(r *http.Request, sess auth.Session, action audit.Action, detail string) {
+func (s *alertsAPI) record(r *http.Request, sess auth.Session, action audit.Action, cluster string, outcome audit.Outcome, detail string) {
+	if cluster != "" {
+		prefix := "cluster=" + cluster
+		if detail != "" {
+			detail = prefix + " " + detail
+		} else {
+			detail = prefix
+		}
+	}
+	if len(detail) > 160 {
+		detail = detail[:160]
+	}
 	s.audit.Record(audit.Event{
 		Time: s.now(), User: sess.Username, SourceIP: s.svc.ClientIP(r), Action: action,
-		Resource: "alerts", Outcome: audit.Success, Detail: detail,
+		Resource: "alerts", Name: auditName(cluster), Outcome: outcome, Detail: detail,
 	})
 }
 
-func (s *alertsAPI) get(w http.ResponseWriter, r *http.Request, _ auth.Session) error {
+func (s *alertsAPI) list(w http.ResponseWriter, r *http.Request, _ auth.Session) error {
+	sc := auth.ScopeOf(r)
+	all := s.reg.Known()
+	shown := make([]alerts.ClusterInfo, 0, len(all))
+	for _, c := range all {
+		if sc.Has(c.ID) {
+			shown = append(shown, alerts.ClusterInfo{ID: c.ID, DisplayName: c.DisplayName, Primary: c.Primary})
+		}
+	}
 	if s.alerts == nil {
-		writeSettingsJSON(w, http.StatusOK, map[string]bool{"enabled": false})
+		writeSettingsJSON(w, http.StatusOK, map[string]any{"clusters": []alerts.Summary{}, "superAdmin": sc.Super})
 		return nil
 	}
-	v, err := s.alerts.View(r.Context())
+	rows, err := s.alerts.List(r.Context(), shown)
 	if err != nil {
 		return s.failed(err)
 	}
+	writeSettingsJSON(w, http.StatusOK, map[string]any{"clusters": rows, "superAdmin": sc.Super})
+	return nil
+}
+
+func (s *alertsAPI) writeView(w http.ResponseWriter, r *http.Request, id string) error {
+	if s.alerts == nil {
+		writeSettingsJSON(w, http.StatusOK, map[string]any{"cluster": id, "enabled": false, "canManageBot": auth.ScopeOf(r).Super})
+		return nil
+	}
+	v, err := s.alerts.View(r.Context(), id)
+	if err != nil {
+		return s.failed(err)
+	}
+	v.CanManageBot = auth.ScopeOf(r).Super
+	if !v.CanManageBot {
+		v.CodeExpires = ""
+	}
 	writeSettingsJSON(w, http.StatusOK, v)
 	return nil
+}
+
+func (s *alertsAPI) get(w http.ResponseWriter, r *http.Request, _ auth.Session) error {
+	id, err := s.target(r)
+	if err != nil {
+		return err
+	}
+	return s.writeView(w, r, id)
 }
 
 // decodeAlertBody reads a small JSON object; its errors never quote the body (it
@@ -226,6 +336,13 @@ func decodeAlertBody(r *http.Request, to any) bool {
 }
 
 func (s *alertsAPI) putEnabled(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
+	id, err := s.target(r)
+	if err != nil {
+		if errors.Is(err, errNotYours) {
+			s.record(r, sess, audit.AlertSwitch, id, audit.Denied, "reason="+auth.ErrClusterAdminRequired.Code)
+		}
+		return err
+	}
 	if s.alerts == nil {
 		return errAlertsOff
 	}
@@ -235,15 +352,15 @@ func (s *alertsAPI) putEnabled(w http.ResponseWriter, r *http.Request, sess auth
 	if !decodeAlertBody(r, &in) || in.Enabled == nil {
 		return settingsErr(http.StatusBadRequest, "invalid_settings", `the request must be {"enabled": true or false}`)
 	}
-	if err := s.alerts.SetEnabled(r.Context(), *in.Enabled, sess.Username); err != nil {
+	if err := s.alerts.SetEnabled(r.Context(), id, *in.Enabled, sess.Username); err != nil {
 		return s.failed(err)
 	}
 	state := "off"
 	if *in.Enabled {
 		state = "on"
 	}
-	s.record(r, sess, audit.AlertSwitch, "enabled="+state)
-	return s.get(w, r, sess)
+	s.record(r, sess, audit.AlertSwitch, id, audit.Success, "enabled="+state)
+	return s.writeView(w, r, id)
 }
 
 // tokenError maps the errors of the token routes; none carries the token.
@@ -260,6 +377,10 @@ func (s *alertsAPI) tokenError(err error) error {
 }
 
 func (s *alertsAPI) putToken(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
+	id, err := s.target(r)
+	if err != nil {
+		return err
+	}
 	if s.alerts == nil {
 		return errAlertsOff
 	}
@@ -269,47 +390,112 @@ func (s *alertsAPI) putToken(w http.ResponseWriter, r *http.Request, sess auth.S
 	if !decodeAlertBody(r, &in) {
 		return settingsErr(http.StatusBadRequest, "invalid_token", `the request must be {"token": "..."}`)
 	}
-	if err := s.alerts.SetToken(r.Context(), in.Token, sess.Username); err != nil {
+	if err := s.alerts.SetToken(r.Context(), id, in.Token, sess.Username); err != nil {
 		return s.tokenError(err)
 	}
-	s.record(r, sess, audit.AlertToken, "set")
-	return s.get(w, r, sess)
+	s.record(r, sess, audit.AlertToken, id, audit.Success, "set")
+	return s.writeView(w, r, id)
 }
 
 func (s *alertsAPI) deleteToken(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
+	id, err := s.target(r)
+	if err != nil {
+		return err
+	}
 	if s.alerts == nil {
 		return errAlertsOff
 	}
-	if err := s.alerts.ClearToken(r.Context()); err != nil {
+	if err := s.alerts.ClearToken(r.Context(), id); err != nil {
 		return s.tokenError(err)
 	}
-	s.record(r, sess, audit.AlertToken, "cleared")
-	return s.get(w, r, sess)
+	s.record(r, sess, audit.AlertToken, id, audit.Success, "cleared")
+	return s.writeView(w, r, id)
 }
 
-func (s *alertsAPI) put(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
-	if err := s.off(r); err != nil {
+type alertSettingsInput struct {
+	Rules       map[string]alerts.Rule `json:"rules"`
+	RepeatHours *int                   `json:"repeatHours"`
+	MaxPerHour  *int                   `json:"maxPerHour"`
+	Chat        *bool                  `json:"chat"`
+	Identity    *alerts.GroupIdentity  `json:"identity"`
+	Model       *string                `json:"model"`
+}
+
+func sameGroupIdentity(a, b alerts.GroupIdentity) bool {
+	if a.Role != b.Role {
+		return false
+	}
+	return slices.Equal(a.Namespaces, b.Namespaces)
+}
+
+func (s *alertsAPI) putSettings(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
+	id, err := s.target(r)
+	if err != nil {
+		if errors.Is(err, errNotYours) {
+			s.record(r, sess, audit.AlertSettings, id, audit.Denied, "reason="+auth.ErrClusterAdminRequired.Code)
+		}
 		return err
 	}
-	var in alerts.Settings
+	if s.alerts == nil {
+		return errAlertsOff
+	}
+	var in alertSettingsInput
 	dec := json.NewDecoder(io.LimitReader(r.Body, 64<<10))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&in); err != nil {
+	if err := dec.Decode(&in); err != nil || dec.More() {
 		return settingsErr(http.StatusBadRequest, "invalid_settings", "the request is not valid alert settings")
 	}
-	out, err := s.alerts.PutSettings(r.Context(), in)
+	cur, err := s.alerts.Settings(r.Context(), id)
+	if err != nil {
+		return s.failed(err)
+	}
+	if !auth.ScopeOf(r).Super {
+		if (in.Chat != nil && *in.Chat != cur.Chat) ||
+			(in.Model != nil && *in.Model != cur.Model) ||
+			(in.Identity != nil && !sameGroupIdentity(*in.Identity, cur.Identity)) {
+			s.record(r, sess, audit.AlertSettings, id, audit.Denied, "reason="+auth.ErrClusterAdminRequired.Code)
+			return errBotSettingsAdminOnly
+		}
+	}
+	next := cur
+	if in.Rules != nil {
+		rules := maps.Clone(cur.Rules)
+		if rules == nil {
+			rules = map[string]alerts.Rule{}
+		}
+		for k, v := range in.Rules {
+			rules[k] = v
+		}
+		next.Rules = rules
+	}
+	if in.RepeatHours != nil {
+		next.RepeatHours = *in.RepeatHours
+	}
+	if in.MaxPerHour != nil {
+		next.MaxPerHour = *in.MaxPerHour
+	}
+	if in.Chat != nil {
+		next.Chat = *in.Chat
+	}
+	if in.Identity != nil {
+		next.Identity = *in.Identity
+	}
+	if in.Model != nil {
+		next.Model = *in.Model
+	}
+	out, err := s.alerts.PutSettings(r.Context(), id, next)
 	switch {
 	case errors.Is(err, alerts.ErrInvalid):
 		return settingsErr(http.StatusBadRequest, "invalid_settings", strings.TrimPrefix(err.Error(), alerts.ErrInvalid.Error()+": "))
 	case err != nil:
 		return s.failed(err)
 	}
-	s.record(r, sess, audit.AlertSettings, alertSummary(out))
+	s.record(r, sess, audit.AlertSettings, id, audit.Success, alertSummary(out))
 	writeSettingsJSON(w, http.StatusOK, out)
 	return nil
 }
 
-// alertSummary is the audit detail of the settings, within 160 characters.
+// alertSummary is the audit detail of the settings, within the audit detail limit.
 func alertSummary(s alerts.Settings) string {
 	var on []string
 	for _, k := range alerts.Kinds {
@@ -326,38 +512,53 @@ func alertSummary(s alerts.Settings) string {
 }
 
 func (s *alertsAPI) linkCode(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
-	if err := s.off(r); err != nil {
+	id, err := s.target(r)
+	if err != nil {
 		return err
 	}
-	code, expires, err := s.alerts.LinkCode(r.Context())
+	if err := s.off(r, id); err != nil {
+		return err
+	}
+	code, expires, err := s.alerts.LinkCode(r.Context(), id)
 	if err != nil {
 		return s.failed(err)
 	}
-	s.record(r, sess, audit.AlertCode, "")
+	s.record(r, sess, audit.AlertCode, id, audit.Success, "")
 	writeSettingsJSON(w, http.StatusOK, map[string]string{"code": code, "expires": expires.Format(time.RFC3339)})
 	return nil
 }
 
 func (s *alertsAPI) unlink(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
-	if err := s.off(r); err != nil {
+	id, err := s.target(r)
+	if err != nil {
 		return err
 	}
-	if err := s.alerts.Unlink(r.Context()); err != nil {
+	if s.alerts == nil {
+		return errAlertsOff
+	}
+	if err := s.alerts.Unlink(r.Context(), id); err != nil {
 		return s.failed(err)
 	}
-	s.record(r, sess, audit.TelegramUnlink, "")
+	s.record(r, sess, audit.TelegramUnlink, id, audit.Success, "")
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
 
 func (s *alertsAPI) test(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
-	if err := s.off(r); err != nil {
+	id, err := s.target(r)
+	if err != nil {
+		if errors.Is(err, errNotYours) {
+			s.record(r, sess, audit.AlertTest, id, audit.Denied, "reason="+auth.ErrClusterAdminRequired.Code)
+		}
+		return err
+	}
+	if err := s.off(r, id); err != nil {
 		return err
 	}
 	if _, ok := s.limit.allow(sess.Username, s.now()); !ok {
 		return settingsErr(http.StatusTooManyRequests, "rate_limited", "too many test messages; wait a minute")
 	}
-	err := s.alerts.SendTest(r.Context())
+	err = s.alerts.SendTest(r.Context(), id)
 	switch {
 	case errors.Is(err, alerts.ErrNotLinked):
 		return settingsErr(http.StatusConflict, "not_linked", "no Telegram group is linked")
@@ -365,7 +566,7 @@ func (s *alertsAPI) test(w http.ResponseWriter, r *http.Request, sess auth.Sessi
 		// The errors of internal/alerts never carry the token.
 		return settingsErr(http.StatusBadGateway, "telegram_failed", err.Error())
 	}
-	s.record(r, sess, audit.AlertTest, "")
+	s.record(r, sess, audit.AlertTest, id, audit.Success, "")
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }

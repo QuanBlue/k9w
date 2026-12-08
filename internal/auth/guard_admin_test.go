@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/QuanBlue/k9w/internal/audit"
 	"github.com/QuanBlue/k9w/internal/kube"
@@ -261,4 +263,44 @@ func TestUnreadTablesScopeNothing(t *testing.T) {
 		return func(string, []string) kube.Rights { return kube.Rights{Unknown: true} }
 	})
 	expect(t, b.do(http.MethodGet, "/api/admin/users", ""), http.StatusForbidden, "admin_required")
+}
+
+// ScopedAction requires a scoped admin session and CSRF, without step-up.
+func TestScopedAction(t *testing.T) {
+	h, b, secrets := scopedSetup(t)
+	var called int
+	handler := h.svc.ScopedAction(func(w http.ResponseWriter, r *http.Request, sess Session) error {
+		called++
+		w.WriteHeader(http.StatusNoContent)
+		return nil
+	})
+	send := func(br *browser, withCSRF bool) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, testOrigin+"/api/admin/clusters/lab/alerts/test", nil)
+		req.RemoteAddr = br.ip
+		req.Header.Set("Origin", br.origin)
+		cname, _ := h.svc.Cookie()
+		req.AddCookie(&http.Cookie{Name: cname, Value: br.cookie})
+		if withCSRF {
+			req.Header.Set(CSRFHeader, br.csrf)
+		}
+		rr := httptest.NewRecorder()
+		handler.ServeHTTP(rr, req)
+		return rr
+	}
+	// Expire step-up window; ScopedAction must still succeed with CSRF.
+	h.clock.Advance(10 * time.Minute)
+	if rr := send(b, true); rr.Code != http.StatusNoContent || called != 1 {
+		t.Fatalf("ScopedAction cluster-admin: %d called=%d body=%s", rr.Code, called, rr.Body)
+	}
+	// Missing CSRF is rejected.
+	if rr := send(b, false); rr.Code != http.StatusForbidden {
+		t.Fatalf("ScopedAction no csrf: %d", rr.Code)
+	}
+	// Viewer without admin scope is rejected with 403.
+	h.clock.Advance(31e9)
+	v := h.browser()
+	v.fullLogin(testViewer, secrets[testViewer])
+	if rr := send(v, true); rr.Code != http.StatusForbidden {
+		t.Fatalf("ScopedAction viewer: %d", rr.Code)
+	}
 }

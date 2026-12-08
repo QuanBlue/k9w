@@ -14,6 +14,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 
+	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/diag"
 	"github.com/QuanBlue/k9w/internal/volstats"
 )
@@ -64,6 +65,7 @@ func pages(list func(metav1.ListOptions) (string, error)) error {
 }
 
 type checker struct {
+	cluster string
 	cs      kubernetes.Interface
 	volumes VolumeStats
 	now     time.Time
@@ -154,6 +156,8 @@ func (c checker) collect(ctx context.Context, s Settings) (found []Finding, fail
 			snap, _ = c.volumes.Snapshot()
 		}
 		switch {
+		case c.volumes == nil && c.cluster != "" && c.cluster != clusters.DefaultID:
+			failed[KindPVCUsage] = "volume statistics are only available on the primary cluster"
 		case c.volumes == nil:
 			failed[KindPVCUsage] = "volume statistics are off (volumeStats.enabled)"
 		case snap == nil:

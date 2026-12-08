@@ -14,9 +14,10 @@ import (
 	"github.com/QuanBlue/k9w/internal/audit"
 )
 
-// The incoming side: long polling, the /link code, and questions of the linked
-// group. Every other chat is ignored but for a "not linked" answer, at most
-// once a day.
+// The incoming side: long polling (one poller per unique bot token), the /link
+// code (which routes to the cluster that issued it), and questions of each
+// linked group. Every unlinked chat is ignored but for a "not linked" answer,
+// at most once a day per bot.
 
 const (
 	askTimeout    = 3 * time.Minute
@@ -24,7 +25,7 @@ const (
 	helpText      = "I send the alerts of k9w here. Ask me with <code>/ask your question</code>, or reply to one of my messages. I can read the cluster, not change it."
 )
 
-// bot is the identity of this bot, from getMe.
+// botSelf is the identity of one bot, from getMe.
 type botSelf struct {
 	id   int64
 	name string
@@ -32,53 +33,33 @@ type botSelf struct {
 
 // ask is a question waiting for the assistant.
 type ask struct {
+	cluster       string
 	chat, replyTo int64
 	conv          string
 	text, data    string
 	user          tgUser
 }
 
-// poll reads the updates until ctx ends. A replica that lost the claim is
-// cancelled, which ends the request in flight.
-func (s *Service) poll(ctx context.Context) {
+// pollToken reads updates for one bot token until ctx ends. A leader losing
+// its claim, or every cluster dropping this token, cancels ctx.
+func (s *Service) pollToken(ctx context.Context, tok, tokHash string, getClusters func() []string) {
 	var self botSelf
 	var c *client
-	var cur, lastTokenErr string // the token c was built from, the last token problem told
 	backoff := time.Second
 	for ctx.Err() == nil {
 		var err error
-		// The token is read each round: a rotated file or a token set in the
-		// admin console replaces the client without a restart.
-		tok, _, terr := s.token(ctx)
-		if terr != nil {
-			c = nil
-			if terr.Error() != lastTokenErr {
-				lastTokenErr = terr.Error()
-				s.setStatus(ctx, self.name, terr)
-			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(s.o.Tick):
-			}
-			continue
-		}
-		lastTokenErr = ""
-		if c != nil && tok != cur {
-			c = nil
-		}
 		if c == nil {
 			if c, err = newClient(s.o.APIBase, tok, s.o.HTTPClient); err == nil {
 				var me tgUser
 				if me, err = c.getMe(ctx); err == nil {
-					self, cur = botSelf{id: me.ID, name: me.Username}, tok
+					self = botSelf{id: me.ID, name: me.Username}
 				} else {
 					c = nil
 				}
 			}
 		}
 		if err == nil {
-			err = s.pollOnce(ctx, c, self)
+			err = s.pollOnce(ctx, c, tokHash, self, getClusters())
 		}
 		if ctx.Err() != nil {
 			return
@@ -88,10 +69,10 @@ func (s *Service) poll(ctx context.Context) {
 			continue
 		}
 		s.log.Warn("alerts: polling Telegram failed", "err", err)
-		s.setStatus(ctx, self.name, err)
+		s.setBotStatus(ctx, tokHash, self.name, err)
 		var ae *apiError
 		if !errors.As(err, &ae) || ae.Code == http.StatusUnauthorized || ae.Code == http.StatusNotFound {
-			c = nil // read the token again
+			c = nil
 		}
 		wait := backoff
 		if ae != nil && ae.RetryAfter > wait {
@@ -106,17 +87,17 @@ func (s *Service) poll(ctx context.Context) {
 	}
 }
 
-func (s *Service) setStatus(ctx context.Context, botName string, perr error) {
-	err := mutate(ctx, s.o.Backend, keyRuntime, func(rt *runtime) error {
+func (s *Service) setBotStatus(ctx context.Context, tokHash, botName string, perr error) {
+	err := mutate(ctx, s.o.Backend, botKey(tokHash), func(bs *botState) error {
 		now := s.now().UTC()
-		rt.Status.Replica = s.o.Replica
+		bs.Replica = s.o.Replica
 		if botName != "" {
-			rt.Status.BotName = botName
+			bs.BotName = botName
 		}
 		if perr != nil {
-			rt.Status.LastError, rt.Status.LastErrAt = perr.Error(), now
+			bs.LastError, bs.LastErrAt = perr.Error(), now
 		} else {
-			rt.Status.LastPoll, rt.Status.LastError, rt.Status.LastErrAt = now, "", time.Time{}
+			bs.LastPoll, bs.LastError, bs.LastErrAt = now, "", time.Time{}
 		}
 		return nil
 	})
@@ -125,34 +106,35 @@ func (s *Service) setStatus(ctx context.Context, botName string, perr error) {
 	}
 }
 
-// pollOnce is one getUpdates and what it brought. The offset is stored before
-// the updates are handled: a message is answered at most once.
-func (s *Service) pollOnce(ctx context.Context, c *client, self botSelf) error {
-	rt, err := read[runtime](ctx, s.o.Backend, keyRuntime)
+// pollOnce is one getUpdates for one bot token and what it brought. The offset
+// is stored before updates are handled: a message is answered at most once.
+func (s *Service) pollOnce(ctx context.Context, c *client, tokHash string, self botSelf, clusterIDs []string) error {
+	bk := botKey(tokHash)
+	bs, err := read[botState](ctx, s.o.Backend, bk)
 	if err != nil {
 		return err
 	}
-	updates, err := c.getUpdates(ctx, rt.Offset, s.o.PollTimeout)
+	updates, err := c.getUpdates(ctx, bs.Offset, s.o.PollTimeout)
 	if err != nil {
 		return err
 	}
-	s.setStatus(ctx, self.name, nil)
+	s.setBotStatus(ctx, tokHash, self.name, nil)
 	if len(updates) == 0 {
 		return nil
 	}
-	next := rt.Offset
+	next := bs.Offset
 	for _, u := range updates {
 		next = max(next, u.UpdateID+1)
 	}
-	if err := mutate(ctx, s.o.Backend, keyRuntime, func(rt *runtime) error { rt.Offset = next; return nil }); err != nil {
+	if err := mutate(ctx, s.o.Backend, bk, func(bs *botState) error { bs.Offset = next; return nil }); err != nil {
 		return err
 	}
 	for _, u := range updates {
 		switch {
 		case u.Message != nil:
-			s.onMessage(ctx, c, self, u.Message)
+			s.onMessage(ctx, c, tokHash, self, u.Message, clusterIDs)
 		case u.Callback != nil:
-			s.onCallback(ctx, c, u.Callback)
+			s.onCallback(ctx, c, u.Callback, clusterIDs)
 		}
 	}
 	return nil
@@ -164,29 +146,29 @@ func (s *Service) reply(ctx context.Context, c *client, chat, replyTo int64, htm
 	}
 }
 
-// notLinked answers a chat that is not the linked one, once a day.
-func (s *Service) notLinked(ctx context.Context, c *client, chat int64) {
+// notLinked answers a chat that is not linked to any cluster on this bot, once a day.
+func (s *Service) notLinked(ctx context.Context, tokHash string, c *client, chat int64) {
 	send := false
 	key := strconv.FormatInt(chat, 10)
-	err := mutate(ctx, s.o.Backend, keyRuntime, func(rt *runtime) error {
+	err := mutate(ctx, s.o.Backend, botKey(tokHash), func(bs *botState) error {
 		now := s.now()
 		send = false
-		if at, ok := rt.NotLinked[key]; ok && now.Sub(at) < 24*time.Hour {
+		if at, ok := bs.NotLinked[key]; ok && now.Sub(at) < 24*time.Hour {
 			return errKeep
 		}
-		if rt.NotLinked == nil {
-			rt.NotLinked = map[string]time.Time{}
+		if bs.NotLinked == nil {
+			bs.NotLinked = map[string]time.Time{}
 		}
-		for k, at := range rt.NotLinked {
+		for k, at := range bs.NotLinked {
 			if now.Sub(at) >= 24*time.Hour {
-				delete(rt.NotLinked, k)
+				delete(bs.NotLinked, k)
 			}
 		}
 		// Full: say nothing rather than forget who was answered.
-		if len(rt.NotLinked) >= maxNotLinked {
+		if len(bs.NotLinked) >= maxNotLinked {
 			return errKeep
 		}
-		rt.NotLinked[key] = now
+		bs.NotLinked[key] = now
 		send = true
 		return nil
 	})
@@ -231,17 +213,43 @@ func mention(text, botName string) (string, bool) {
 	return strings.Join(kept, " "), found
 }
 
-func (s *Service) onMessage(ctx context.Context, c *client, self botSelf, m *tgMessage) {
-	link, err := read[Link](ctx, s.o.Backend, keyLink)
+// alertCluster parses "[<cluster>]" from an alert message's first line.
+func alertCluster(text string) string {
+	line, _, _ := strings.Cut(text, "\n")
+	i := strings.IndexByte(line, '[')
+	j := strings.IndexByte(line, ']')
+	if i >= 0 && j > i+1 {
+		return line[i+1 : j]
+	}
+	return ""
+}
+
+func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self botSelf, m *tgMessage, clusterIDs []string) {
+	snap, err := s.loadSnap(ctx)
 	if err != nil {
-		s.log.Warn("alerts: cannot read the linked group", "err", err)
+		s.log.Warn("alerts: cannot read the linked groups", "err", err)
 		return
 	}
-	linked := link.ChatID != 0 && m.Chat.ID == link.ChatID
+	links := map[string]Link{}
+	var linkedClusters []string
+	for _, cid := range clusterIDs {
+		l, lerr := decode[Link](snap.Data, clusterKey(cid, keyLink))
+		if lerr != nil {
+			s.log.Warn("alerts: cannot read the linked group", "cluster", cid, "err", lerr)
+			continue
+		}
+		links[cid] = l
+		if l.ChatID != 0 && m.Chat.ID == l.ChatID {
+			linkedClusters = append(linkedClusters, cid)
+		}
+	}
 	if m.MigrateToChatID != 0 {
-		// The group became a supergroup: it has a new id.
-		if linked {
-			_ = mutate(ctx, s.o.Backend, keyLink, func(l *Link) error { l.ChatID = m.MigrateToChatID; return nil })
+		// The group became a supergroup: update every cluster linked to it.
+		for _, cid := range linkedClusters {
+			_ = mutate(ctx, s.o.Backend, clusterKey(cid, keyLink), func(l *Link) error {
+				l.ChatID = m.MigrateToChatID
+				return nil
+			})
 		}
 		return
 	}
@@ -250,25 +258,44 @@ func (s *Service) onMessage(ctx context.Context, c *client, self botSelf, m *tgM
 	}
 	cmd, rest, isCmd := command(strings.TrimSpace(m.Text), self.name)
 	if isCmd && cmd == "/link" && (m.Chat.Type == "group" || m.Chat.Type == "supergroup") && rest != "" {
-		ok, err := s.useCode(ctx, rest, m.Chat, strconv.FormatInt(m.From.ID, 10))
-		switch {
-		case err != nil:
-			s.log.Warn("alerts: cannot link the group", "err", err)
-		case ok:
-			if link.ChatID != 0 && link.ChatID != m.Chat.ID {
-				s.forget(ctx)
+		// First check if the code matches any cluster sharing this bot token.
+		for _, cid := range clusterIDs {
+			l := links[cid]
+			if l.CodeHash == "" || !s.now().Before(l.CodeExpires) {
+				continue
 			}
-			s.o.Audit.Record(audit.Event{Time: s.now(), User: "telegram", Action: audit.TelegramLink, Resource: "alerts",
-				Name: auditName(m.Chat.Title), Outcome: audit.Success, Detail: fmt.Sprintf("group=%d tg_user=%d", m.Chat.ID, m.From.ID)})
-			s.reply(ctx, c, m.Chat.ID, m.MessageID, "This group is now linked to k9w. "+helpText)
-			return
-		case linked:
+			ok, uerr := s.useCode(ctx, cid, rest, m.Chat, strconv.FormatInt(m.From.ID, 10), false)
+			if uerr != nil {
+				s.log.Warn("alerts: cannot link the group", "cluster", cid, "err", uerr)
+				return
+			}
+			if ok {
+				if l.ChatID != 0 && l.ChatID != m.Chat.ID {
+					s.forget(ctx, cid)
+				}
+				s.o.Audit.Record(audit.Event{
+					Time: s.now(), User: "telegram", Action: audit.TelegramLink, Resource: "alerts",
+					Name: auditName(m.Chat.Title), Outcome: audit.Success,
+					Detail: fmt.Sprintf("cluster=%s group=%d tg_user=%d", cid, m.Chat.ID, m.From.ID),
+				})
+				s.reply(ctx, c, m.Chat.ID, m.MessageID, "This group is now linked to k9w (cluster <code>"+escape(cid)+"</code>). "+helpText)
+				return
+			}
+		}
+		// No cluster matched: count a wrong attempt against every active pending code.
+		for _, cid := range clusterIDs {
+			l := links[cid]
+			if l.CodeHash != "" && s.now().Before(l.CodeExpires) {
+				_, _ = s.useCode(ctx, cid, rest, m.Chat, strconv.FormatInt(m.From.ID, 10), true)
+			}
+		}
+		if len(linkedClusters) > 0 {
 			s.reply(ctx, c, m.Chat.ID, m.MessageID, "That code is not valid.")
 			return
 		}
 	}
-	if !linked {
-		s.notLinked(ctx, c, m.Chat.ID)
+	if len(linkedClusters) == 0 {
+		s.notLinked(ctx, tokHash, c, m.Chat.ID)
 		return
 	}
 
@@ -297,33 +324,52 @@ func (s *Service) onMessage(ctx context.Context, c *client, self botSelf, m *tgM
 			return
 		}
 	}
-	q := ask{chat: m.Chat.ID, replyTo: m.MessageID, text: text, user: *m.From}
+	target := linkedClusters[0]
+	var conv, data string
 	if toBot {
-		rt, err := read[runtime](ctx, s.o.Backend, keyRuntime)
-		if err == nil {
+		for _, cid := range linkedClusters {
+			rt, rerr := decode[runtime](snap.Data, clusterKey(cid, keyRuntime))
+			if rerr != nil {
+				continue
+			}
 			for _, th := range rt.Threads {
 				if th.Message == m.ReplyTo.MessageID {
-					q.conv = th.Conv
+					target, conv = cid, th.Conv
 				}
 			}
 		}
-		// A reply to an alert or another message that is no answer of the
-		// assistant: its text is what the question is about.
-		if q.conv == "" {
-			q.data = clipRunes(m.ReplyTo.Text, 3000)
+		if conv == "" {
+			if tagged := alertCluster(m.ReplyTo.Text); tagged != "" && slices.Contains(linkedClusters, tagged) {
+				target = tagged
+			}
+			data = clipRunes(m.ReplyTo.Text, 3000)
+		}
+	} else if len(linkedClusters) > 1 {
+		if head, tail, ok := strings.Cut(strings.TrimSpace(text), " "); ok && strings.TrimSpace(tail) != "" && slices.Contains(linkedClusters, head) {
+			target, text = head, strings.TrimSpace(tail)
 		}
 	}
-	s.enqueue(ctx, c, q)
+	s.enqueue(ctx, c, ask{cluster: target, chat: m.Chat.ID, replyTo: m.MessageID, conv: conv, text: text, data: data, user: *m.From})
 }
 
-func (s *Service) onCallback(ctx context.Context, c *client, cb *tgCallback) {
+func (s *Service) onCallback(ctx context.Context, c *client, cb *tgCallback, clusterIDs []string) {
 	answer := func(text string) {
 		if err := c.answerCallback(ctx, cb.ID, text); err != nil && ctx.Err() == nil {
 			s.log.Warn("alerts: cannot answer a button", "err", err)
 		}
 	}
-	link, err := read[Link](ctx, s.o.Backend, keyLink)
-	if err != nil || cb.Message == nil || link.ChatID == 0 || cb.Message.Chat.ID != link.ChatID {
+	snap, err := s.loadSnap(ctx)
+	if err != nil || cb.Message == nil {
+		answer(notLinkedText)
+		return
+	}
+	var linkedClusters []string
+	for _, cid := range clusterIDs {
+		if l, lerr := decode[Link](snap.Data, clusterKey(cid, keyLink)); lerr == nil && l.ChatID != 0 && cb.Message.Chat.ID == l.ChatID {
+			linkedClusters = append(linkedClusters, cid)
+		}
+	}
+	if len(linkedClusters) == 0 {
 		answer(notLinkedText)
 		return
 	}
@@ -332,19 +378,23 @@ func (s *Service) onCallback(ctx context.Context, c *client, cb *tgCallback) {
 		answer("")
 		return
 	}
-	rt, err := read[runtime](ctx, s.o.Backend, keyRuntime)
-	i := slices.IndexFunc(rt.Deliveries, func(d Delivery) bool { return d.ID == id })
-	if err != nil || i < 0 {
-		answer("This alert is too old to analyse. Ask with /ask.")
-		return
+	for _, cid := range linkedClusters {
+		rt, rerr := decode[runtime](snap.Data, clusterKey(cid, keyRuntime))
+		if rerr != nil {
+			continue
+		}
+		if i := slices.IndexFunc(rt.Deliveries, func(d Delivery) bool { return d.ID == id }); i >= 0 {
+			d := rt.Deliveries[i]
+			answer("Looking into it…")
+			s.enqueue(ctx, c, ask{
+				cluster: cid, chat: cb.Message.Chat.ID, replyTo: cb.Message.MessageID, user: cb.From,
+				text: "Analyse this alert: what is wrong, the likely cause, and what to do about it.",
+				data: kindTitles[d.Kind] + " alert:\n" + strings.Join(d.Items, "\n"),
+			})
+			return
+		}
 	}
-	d := rt.Deliveries[i]
-	answer("Looking into it…")
-	s.enqueue(ctx, c, ask{
-		chat: cb.Message.Chat.ID, replyTo: cb.Message.MessageID, user: cb.From,
-		text: "Analyse this alert: what is wrong, the likely cause, and what to do about it.",
-		data: kindTitles[d.Kind] + " alert:\n" + strings.Join(d.Items, "\n"),
-	})
+	answer("This alert is too old to analyse. Ask with /ask.")
 }
 
 // auditName makes a display name or a chat title fit an audit line.
@@ -364,7 +414,7 @@ func auditName(s string) string {
 // record audits one question: who asked, from which group, how long it was and
 // which tools ran. Neither the question nor the answer is logged.
 func (s *Service) record(q ask, outcome audit.Outcome, tools []string, reason string) {
-	detail := fmt.Sprintf("tg_user=%d group=%d len=%d", q.user.ID, q.chat, len([]rune(q.text)))
+	detail := fmt.Sprintf("cluster=%s tg_user=%d group=%d len=%d", q.cluster, q.user.ID, q.chat, len([]rune(q.text)))
 	if reason != "" {
 		detail += " reason=" + reason
 	}
@@ -388,9 +438,9 @@ func (s *Service) record(q ask, outcome audit.Outcome, tools []string, reason st
 }
 
 func (s *Service) enqueue(ctx context.Context, c *client, q ask) {
-	st, err := s.settings(ctx)
+	st, err := s.Settings(ctx, q.cluster)
 	if err != nil {
-		s.log.Warn("alerts: cannot read the settings", "err", err)
+		s.log.Warn("alerts: cannot read the settings", "cluster", q.cluster, "err", err)
 		return
 	}
 	if s.o.AI == nil || !st.Chat {
@@ -398,7 +448,7 @@ func (s *Service) enqueue(ctx context.Context, c *client, q ask) {
 		s.reply(ctx, c, q.chat, q.replyTo, "Questions are turned off for this group.")
 		return
 	}
-	if ok, first, why := s.lim.allow(q.user.ID, s.now()); !ok {
+	if ok, first, why := s.limiterFor(q.cluster).allow(q.user.ID, s.now()); !ok {
 		s.record(q, audit.Denied, nil, "rate_limited")
 		if first {
 			s.reply(ctx, c, q.chat, q.replyTo, escape(why))
@@ -413,8 +463,7 @@ func (s *Service) enqueue(ctx context.Context, c *client, q ask) {
 	}
 }
 
-// answer takes the questions one at a time: the group is one identity, which
-// has one running turn.
+// answer takes the questions one at a time.
 func (s *Service) answer(ctx context.Context) {
 	for {
 		select {
@@ -427,13 +476,13 @@ func (s *Service) answer(ctx context.Context) {
 }
 
 func (s *Service) answerOne(ctx context.Context, q ask) {
-	st, err := s.settings(ctx)
-	link, lerr := read[Link](ctx, s.o.Backend, keyLink)
+	st, err := s.Settings(ctx, q.cluster)
+	link, lerr := read[Link](ctx, s.o.Backend, clusterKey(q.cluster, keyLink))
 	// The group may have been unlinked while the question waited.
 	if err != nil || lerr != nil || link.ChatID != q.chat || !st.Chat || s.o.AI == nil {
 		return
 	}
-	c, err := s.clientCtx(ctx)
+	c, err := s.clientCtx(ctx, q.cluster)
 	if err != nil {
 		return
 	}
@@ -453,7 +502,7 @@ func (s *Service) answerOne(ctx context.Context, q ask) {
 		}
 	}()
 	a := s.o.AI.Ask(actx, Question{
-		Identity: st.Identity, Model: st.Model, Conv: q.conv, Text: q.text, Data: q.data,
+		Cluster: q.cluster, Identity: st.Identity, Model: st.Model, Conv: q.conv, Text: q.text, Data: q.data,
 		Asker: "telegram-" + strconv.FormatInt(q.user.ID, 10),
 	})
 	stop()
@@ -467,12 +516,12 @@ func (s *Service) answerOne(ctx context.Context, q ask) {
 	replyTo := q.replyTo
 	for i, chunk := range chunks {
 		var buttons []button
-		if u := s.link(); u != "" && i == len(chunks)-1 {
+		if u := s.linkFor(q.cluster); u != "" && i == len(chunks)-1 {
 			buttons = []button{{Text: "Open in k9w", URL: u}}
 		}
 		id, err := c.send(ctx, q.chat, chunk, replyTo, buttons)
 		if err != nil {
-			s.log.Warn("alerts: cannot send an answer", "err", err)
+			s.log.Warn("alerts: cannot send an answer", "cluster", q.cluster, "err", err)
 			break
 		}
 		sent = append(sent, id)
@@ -481,7 +530,7 @@ func (s *Service) answerOne(ctx context.Context, q ask) {
 	if a.Conv == "" || len(sent) == 0 {
 		return
 	}
-	if err := mutate(ctx, s.o.Backend, keyRuntime, func(rt *runtime) error {
+	if err := mutate(ctx, s.o.Backend, clusterKey(q.cluster, keyRuntime), func(rt *runtime) error {
 		for _, id := range sent {
 			rt.Threads = append(rt.Threads, thread{Message: id, Conv: a.Conv})
 		}
@@ -490,7 +539,7 @@ func (s *Service) answerOne(ctx context.Context, q ask) {
 		}
 		return nil
 	}); err != nil {
-		s.log.Warn("alerts: cannot remember the thread", "err", err)
+		s.log.Warn("alerts: cannot remember the thread", "cluster", q.cluster, "err", err)
 	}
 }
 

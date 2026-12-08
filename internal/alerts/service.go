@@ -1,12 +1,17 @@
-// Package alerts tells a Telegram group about trouble in the cluster and about
-// suspected attacks, and lets the group ask the assistant read-only questions.
+// Package alerts tells Telegram groups about trouble in each cluster and about
+// suspected attacks, and lets a linked group ask the assistant read-only
+// questions about its cluster.
 //
-// One group per installation, linked with a one-time code. The bot only makes
-// outbound HTTPS requests (long polling). With several replicas one of them
-// polls and sends: the one that holds the claim in the shared store.
+// Configuration (switch, bot token, linked group, rules, limits, assistant
+// identity) is stored per cluster in one shared store (Secret k9w-alerts or
+// alerts.json). Telegram long polling runs once per unique bot token so several
+// clusters can share a bot or group without conflicting getUpdates calls. With
+// several replicas one leader holds the claim and runs the enabled clusters'
+// watchers and pollers; every replica follows switch changes from the store.
 package alerts
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -19,19 +24,28 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/QuanBlue/k9w/internal/audit"
+	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/store"
 )
 
-// Question is one question of the group for the assistant.
+// ClusterInfo identifies one cluster known to k9w.
+type ClusterInfo struct {
+	ID          string
+	DisplayName string
+	Primary     bool
+}
+
+// Question is one question of a linked group for the assistant.
 type Question struct {
+	Cluster  string
 	Identity GroupIdentity
 	Model    string
 	// Conv continues a conversation; "" starts one.
@@ -51,28 +65,33 @@ type Answer struct {
 	Tools []string
 }
 
-// Assistant answers the group's questions, read-only.
+// Assistant answers a group's questions, read-only.
 type Assistant interface {
 	Ask(ctx context.Context, q Question) Answer
 	// Models are the models that can be used, "<provider>/<model>".
 	Models() []string
-	// Forget deletes the stored conversations of the group.
-	Forget(ctx context.Context) error
+	// Forget deletes the stored conversations of cluster's group.
+	Forget(ctx context.Context, cluster string) error
 }
 
 // Options for New.
 type Options struct {
 	Backend store.Backend
-	// Enabled is the default of the on/off switch (--alerts, alerts.enabled);
-	// the switch of Admin > Alerts overrides it once it is set.
+	// Enabled is the default of the primary cluster's on/off switch (--alerts,
+	// alerts.enabled); the console switch overrides it once set. Remote
+	// clusters default to off.
 	Enabled bool
-	// TokenFile holds the bot token of the deployment. It is read again by
-	// every poll, so a rotated Secret is picked up. When it is set, it wins
-	// over the token of the admin console, which then cannot be changed.
+	// TokenFile holds the bot token of the deployment for the primary cluster.
+	// Read again by every reconcile/poll, so a rotated Secret is picked up.
+	// When set, it wins over the primary cluster's console token.
 	TokenFile string
-	// TokenKey (32 bytes) seals the bot token set in the admin console; nil
-	// means that token cannot be stored.
+	// TokenKey (32 bytes) seals bot tokens set in the admin console; nil means
+	// console tokens cannot be stored.
 	TokenKey []byte
+	// SourceFile and BackupFile are used once by Migrate to keep a backup copy
+	// of the legacy v1 file before rewriting it to v2.
+	SourceFile string
+	BackupFile string
 	// APIBase and HTTPClient replace api.telegram.org (tests).
 	APIBase    string
 	HTTPClient *http.Client
@@ -80,14 +99,17 @@ type Options struct {
 	PollTimeout time.Duration
 	// PublicURL is the address of k9w for the links; "" sends none.
 	PublicURL string
-	// QuestionsPerHour limits the group, QuestionsPerMinute one Telegram user.
+	// QuestionsPerHour limits a cluster's group, QuestionsPerMinute one user.
 	QuestionsPerHour, QuestionsPerMinute int
-	// Cluster reads the primary cluster as k9w itself, for the rules.
-	Cluster func() (kubernetes.Interface, error)
-	Volumes VolumeStats
-	// Hidden reports the objects that must never be named in the group (the
-	// protected namespaces and k9w's own objects); nil hides nothing.
-	Hidden func(ns, name string) bool
+	// Clusters returns every known cluster (nil: primary cluster "default" only).
+	Clusters func() []ClusterInfo
+	// Client returns a cluster's Kubernetes clientset for the alert rules.
+	Client func(cluster string) (kubernetes.Interface, error)
+	// Volumes returns the volume stats poller for cluster (nil when unavailable).
+	Volumes func(cluster string) VolumeStats
+	// Hidden reports objects in cluster that must never be named in the group;
+	// nil hides nothing.
+	Hidden func(cluster, ns, name string) bool
 	// AI is nil when the assistant is off.
 	AI     Assistant
 	Audit  audit.Auditor
@@ -95,12 +117,12 @@ type Options struct {
 	Now    func() time.Time
 	// Replica names this process in the claim.
 	Replica string
-	// Paused stops the poller (a restore is running); nil never does.
+	// Paused stops the leader's work (a restore is running); nil never does.
 	Paused func() bool
 
 	// Timings (0: the defaults).
-	Tick         time.Duration // how often the poller looks at what is due
-	CheckEvery   time.Duration // how often the cluster is checked
+	Tick         time.Duration // how often switches and due alerts are checked
+	CheckEvery   time.Duration // how often each enabled cluster is checked
 	Window       time.Duration // alerts of a kind within it share a message
 	ResolveAfter time.Duration // a condition gone this long is resolved
 	LeaseTTL     time.Duration
@@ -118,14 +140,19 @@ type Service struct {
 	log *slog.Logger
 	now func() time.Time
 
-	events chan Event
+	events chan clusterEvent
 	asks   chan ask
-	lim    *limiter
 
-	// on is whether the alerts run: the switch as last read. kick wakes the
-	// supervisor when it changes here.
-	on   atomic.Bool
-	kick chan struct{}
+	limMu sync.Mutex
+	lims  map[string]*limiter
+
+	// onMu guards enabledMap: which clusters are currently enabled on this
+	// replica (read by Notify, updated by supervise and SetEnabled).
+	onMu       sync.RWMutex
+	enabledMap map[string]bool
+
+	kick       chan struct{}
+	leaderKick chan struct{}
 
 	// mu guards the lease clock.
 	mu        sync.Mutex
@@ -143,7 +170,7 @@ func New(o Options) (*Service, error) {
 		return nil, errors.New("alerts: no store")
 	}
 	def(&o.PollTimeout, 30*time.Second)
-	def(&o.Tick, 15*time.Second)
+	def(&o.Tick, 10*time.Second)
 	def(&o.CheckEvery, time.Minute)
 	def(&o.Window, 2*time.Minute)
 	def(&o.ResolveAfter, 3*time.Minute)
@@ -170,12 +197,13 @@ func New(o Options) (*Service, error) {
 	o.Replica += "-" + randomText(4)
 	s := &Service{
 		o: o, log: o.Logger, now: o.Now,
-		events: make(chan Event, 64),
-		asks:   make(chan ask, 5),
-		lim:    newLimiter(o.QuestionsPerHour, o.QuestionsPerMinute),
-		kick:   make(chan struct{}, 1),
+		events:     make(chan clusterEvent, 64),
+		asks:       make(chan ask, 16),
+		lims:       map[string]*limiter{},
+		enabledMap: map[string]bool{clusters.DefaultID: o.Enabled},
+		kick:       make(chan struct{}, 1),
+		leaderKick: make(chan struct{}, 1),
 	}
-	s.on.Store(o.Enabled)
 	return s, nil
 }
 
@@ -185,8 +213,83 @@ func randomText(n int) string {
 	return strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(b))
 }
 
-// Start runs the service until Close. It looks at the switch every Tick, so
-// that the alerts start and stop without a restart.
+func (s *Service) clusters() []ClusterInfo {
+	if s.o.Clusters != nil {
+		if list := s.o.Clusters(); len(list) > 0 {
+			return list
+		}
+	}
+	return []ClusterInfo{{ID: clusters.DefaultID, Primary: true}}
+}
+
+func (s *Service) clusterInfo(cluster string) ClusterInfo {
+	for _, c := range s.clusters() {
+		if c.ID == cluster {
+			return c
+		}
+	}
+	return ClusterInfo{ID: cluster, Primary: cluster == clusters.DefaultID}
+}
+
+func (s *Service) volumesFor(cluster string) VolumeStats {
+	if s.o.Volumes == nil {
+		return nil
+	}
+	return s.o.Volumes(cluster)
+}
+
+func (s *Service) limiterFor(cluster string) *limiter {
+	s.limMu.Lock()
+	defer s.limMu.Unlock()
+	l := s.lims[cluster]
+	if l == nil {
+		l = newLimiter(s.o.QuestionsPerHour, s.o.QuestionsPerMinute)
+		s.lims[cluster] = l
+	}
+	return l
+}
+
+func (s *Service) isOn(cluster string) bool {
+	s.onMu.RLock()
+	defer s.onMu.RUnlock()
+	return s.enabledMap[cluster]
+}
+
+func (s *Service) setOn(cluster string, on bool) {
+	s.onMu.Lock()
+	s.enabledMap[cluster] = on
+	s.onMu.Unlock()
+}
+
+func (s *Service) anyOn() bool {
+	s.onMu.RLock()
+	defer s.onMu.RUnlock()
+	for _, on := range s.enabledMap {
+		if on {
+			return true
+		}
+	}
+	return false
+}
+
+// Kick asks the supervisor and leader reconciler to re-read switches, tokens
+// and the cluster list immediately.
+func (s *Service) Kick() {
+	if s == nil {
+		return
+	}
+	select {
+	case s.kick <- struct{}{}:
+	default:
+	}
+	select {
+	case s.leaderKick <- struct{}{}:
+	default:
+	}
+}
+
+// Start runs the service until Close. It reads the switches every Tick so that
+// per-cluster alerts start and stop across replicas without a restart.
 func (s *Service) Start() {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.cancel = cancel
@@ -194,8 +297,8 @@ func (s *Service) Start() {
 	go func() { defer s.wg.Done(); s.supervise(ctx) }()
 }
 
-// Close stops the poller and gives up the claim, so that another replica takes
-// over at once.
+// Close stops every cluster engine and poller and gives up the claim so that
+// another replica takes over at once.
 func (s *Service) Close() {
 	if s == nil || s.cancel == nil {
 		return
@@ -204,7 +307,35 @@ func (s *Service) Close() {
 	s.wg.Wait()
 }
 
-// supervise runs the work of the alerts while the switch is on.
+// refreshSwitches reads the store once and updates enabledMap for all known clusters.
+func (s *Service) refreshSwitches(ctx context.Context) bool {
+	snap, err := s.loadSnap(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			s.log.Warn("alerts: cannot read the switches; they stay as they were", "err", err)
+		}
+		return s.anyOn()
+	}
+	next := make(map[string]bool)
+	any := false
+	for _, c := range s.clusters() {
+		on, _, serr := s.enabledFromData(snap.Data, c.ID)
+		if serr != nil {
+			on = s.isOn(c.ID)
+		}
+		next[c.ID] = on
+		if on {
+			any = true
+		}
+	}
+	s.onMu.Lock()
+	s.enabledMap = next
+	s.onMu.Unlock()
+	return any
+}
+
+// supervise runs the collector and leader election while at least one cluster
+// has alerts enabled.
 func (s *Service) supervise(ctx context.Context) {
 	var stop context.CancelFunc
 	var run sync.WaitGroup
@@ -221,22 +352,23 @@ func (s *Service) supervise(ctx context.Context) {
 	t := time.NewTicker(s.o.Tick)
 	defer t.Stop()
 	for {
-		if on, _, err := s.enabled(ctx); err == nil {
-			s.on.Store(on)
-		} else if ctx.Err() == nil {
-			s.log.Warn("alerts: cannot read the switch; it stays as it was", "err", err)
-		}
-		switch on := s.on.Load(); {
-		case on && stop == nil:
+		any := s.refreshSwitches(ctx)
+		switch {
+		case any && stop == nil:
 			rctx, cancel := context.WithCancel(ctx)
 			stop = cancel
 			run.Add(2)
 			go func() { defer run.Done(); s.collectEvents(rctx) }()
 			go func() { defer run.Done(); s.elect(rctx) }()
 			s.log.Info("alerts: on")
-		case !on && stop != nil:
+		case !any && stop != nil:
 			end()
 			s.log.Info("alerts: off")
+		case any && stop != nil:
+			select {
+			case s.leaderKick <- struct{}{}:
+			default:
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -258,7 +390,7 @@ func (s *Service) release() {
 	})
 }
 
-// ---- leader election ----
+// ---- leader election and per-cluster / per-token workers ----
 
 // claim takes or renews the claim and reports whether this replica holds it.
 // Another holder is taken over once its Seq has not moved for the TTL, as this
@@ -301,10 +433,8 @@ func (s *Service) elect(ctx context.Context) {
 	start := func() {
 		lctx, cancel := context.WithCancel(ctx)
 		stop = cancel
-		for _, work := range []func(context.Context){s.poll, s.engine, s.answer} {
-			done.Add(1)
-			go func() { defer done.Done(); work(lctx) }()
-		}
+		done.Add(1)
+		go func() { defer done.Done(); s.runLeader(lctx) }()
 		s.log.Info("alerts: this replica polls Telegram and sends the alerts")
 	}
 	defer end()
@@ -337,15 +467,190 @@ func (s *Service) elect(ctx context.Context) {
 	}
 }
 
+type engineWorker struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+type pollerWorker struct {
+	cancel   context.CancelFunc
+	done     chan struct{}
+	mu       sync.RWMutex
+	clusters []string
+}
+
+func (w *pollerWorker) getClusters() []string {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	return slices.Clone(w.clusters)
+}
+
+func (w *pollerWorker) setClusters(cs []string) {
+	w.mu.Lock()
+	w.clusters = slices.Clone(cs)
+	w.mu.Unlock()
+}
+
+func sortClusterIDs(ids []string) {
+	slices.SortFunc(ids, func(a, b string) int {
+		if a == clusters.DefaultID && b != clusters.DefaultID {
+			return -1
+		}
+		if b == clusters.DefaultID && a != clusters.DefaultID {
+			return 1
+		}
+		return cmp.Compare(a, b)
+	})
+}
+
+// runLeader reconciles one alert engine per enabled cluster and one Telegram
+// poller per unique bot token in use.
+func (s *Service) runLeader(ctx context.Context) {
+	var answerWG sync.WaitGroup
+	answerWG.Add(1)
+	go func() { defer answerWG.Done(); s.answer(ctx) }()
+
+	engines := map[string]*engineWorker{}
+	pollers := map[string]*pollerWorker{}
+	lastTokErr := map[string]string{}
+
+	stopAll := func() {
+		for id, w := range engines {
+			w.cancel()
+			<-w.done
+			delete(engines, id)
+		}
+		for h, w := range pollers {
+			w.cancel()
+			<-w.done
+			delete(pollers, h)
+		}
+		answerWG.Wait()
+	}
+	defer stopAll()
+
+	reconcile := func() {
+		snap, err := s.loadSnap(ctx)
+		if err != nil {
+			if ctx.Err() == nil {
+				s.log.Warn("alerts: cannot read store to reconcile watchers", "err", err)
+			}
+			return
+		}
+		wantEngines := map[string]bool{}
+		type tokGroup struct {
+			tok      string
+			clusters []string
+		}
+		wantTokens := map[string]*tokGroup{}
+		for _, c := range s.clusters() {
+			on, _, serr := s.enabledFromData(snap.Data, c.ID)
+			if serr != nil {
+				on = s.isOn(c.ID)
+			}
+			if !on {
+				delete(lastTokErr, c.ID)
+				continue
+			}
+			wantEngines[c.ID] = true
+			tok, _, terr := s.tokenFromData(snap.Data, c.ID)
+			if terr == nil {
+				_, terr = newClient(s.o.APIBase, tok, s.o.HTTPClient)
+			}
+			if terr != nil {
+				if terr.Error() != lastTokErr[c.ID] {
+					lastTokErr[c.ID] = terr.Error()
+					s.setClusterStatusError(ctx, c.ID, terr)
+				}
+				continue
+			}
+			delete(lastTokErr, c.ID)
+			h := tokenHash(tok)
+			g := wantTokens[h]
+			if g == nil {
+				g = &tokGroup{tok: tok}
+				wantTokens[h] = g
+			}
+			g.clusters = append(g.clusters, c.ID)
+		}
+
+		// Stop engines for clusters turned off or removed.
+		for id, w := range engines {
+			if !wantEngines[id] {
+				w.cancel()
+				<-w.done
+				delete(engines, id)
+				delete(lastTokErr, id)
+			}
+		}
+		// Start engines for newly enabled clusters.
+		for id := range wantEngines {
+			if engines[id] == nil {
+				wctx, cancel := context.WithCancel(ctx)
+				done := make(chan struct{})
+				engines[id] = &engineWorker{cancel: cancel, done: done}
+				cid := id
+				go func() { defer close(done); s.clusterEngine(wctx, cid) }()
+			}
+		}
+		// Stop pollers for tokens no longer used.
+		for h, w := range pollers {
+			if wantTokens[h] == nil {
+				w.cancel()
+				<-w.done
+				delete(pollers, h)
+			}
+		}
+		// Start or update pollers per unique bot token.
+		for h, g := range wantTokens {
+			sortClusterIDs(g.clusters)
+			if pw := pollers[h]; pw != nil {
+				pw.setClusters(g.clusters)
+				continue
+			}
+			pctx, cancel := context.WithCancel(ctx)
+			done := make(chan struct{})
+			pw := &pollerWorker{cancel: cancel, done: done, clusters: slices.Clone(g.clusters)}
+			pollers[h] = pw
+			tok, th := g.tok, h
+			go func() { defer close(done); s.pollToken(pctx, tok, th, pw.getClusters) }()
+		}
+	}
+
+	reconcile()
+	t := time.NewTicker(s.o.Tick)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			reconcile()
+		case <-s.leaderKick:
+			reconcile()
+		}
+	}
+}
+
+func (s *Service) setClusterStatusError(ctx context.Context, cluster string, perr error) {
+	err := mutate(ctx, s.o.Backend, clusterKey(cluster, keyRuntime), func(rt *runtime) error {
+		now := s.now().UTC()
+		rt.Status.Replica = s.o.Replica
+		rt.Status.LastError, rt.Status.LastErrAt = perr.Error(), now
+		return nil
+	})
+	if err != nil && ctx.Err() == nil {
+		s.log.Warn("alerts: cannot write the status", "cluster", cluster, "err", err)
+	}
+}
+
 // ---- the token ----
 
-var errNoToken = errors.New("no bot token: set it in Admin > Alerts, or alerts.telegram.existingSecret")
+var errNoToken = errors.New("no bot token: set it in Admin > Clusters (Alerts), or alerts.telegram.existingSecret")
 
-// client is the Telegram client of the current token.
-func (s *Service) client() (*client, error) { return s.clientCtx(context.Background()) }
-
-func (s *Service) clientCtx(ctx context.Context) (*client, error) {
-	tok, _, err := s.token(ctx)
+// clientCtx returns the Telegram client for cluster's current token.
+func (s *Service) clientCtx(ctx context.Context, cluster string) (*client, error) {
+	tok, _, err := s.token(ctx, cluster)
 	if err != nil {
 		return nil, err
 	}
@@ -364,28 +669,64 @@ func (s *Service) link() string {
 	return s.o.PublicURL
 }
 
-// ---- admin ----
+// linkFor is the address of k9w pointing to cluster.
+func (s *Service) linkFor(cluster string) string {
+	u := s.link()
+	if u == "" || cluster == "" || cluster == clusters.DefaultID {
+		return u
+	}
+	return strings.TrimRight(u, "/") + "/c/" + url.PathEscape(cluster) + "/"
+}
 
-// View is what Admin > Alerts shows. It never holds the token or the code.
+// ---- admin views & mutations ----
+
+// Summary is one row of the Admin > Alerts overview (one row per cluster).
+// It never holds a token or link code.
+type Summary struct {
+	Cluster           string `json:"cluster"`
+	DisplayName       string `json:"displayName,omitempty"`
+	Primary           bool   `json:"primary"`
+	Enabled           bool   `json:"enabled"`
+	EnabledSource     string `json:"enabledSource"`
+	DeploymentEnabled bool   `json:"deploymentEnabled"`
+	TokenSet          bool   `json:"tokenSet"`
+	TokenSource       string `json:"tokenSource,omitempty"`
+	TokenProblem      string `json:"tokenProblem,omitempty"`
+	Linked            bool   `json:"linked"`
+	ChatTitle         string `json:"chatTitle,omitempty"`
+	BotName           string `json:"botName,omitempty"`
+	LastPoll          string `json:"lastPoll,omitempty"`
+	LastError         string `json:"lastError,omitempty"`
+	LastErrorAt       string `json:"lastErrorAt,omitempty"`
+	Open              int    `json:"open"`
+}
+
+// View is what a cluster's Alerts settings dialog shows. It never holds the
+// token or the code.
 type View struct {
-	Settings Settings `json:"settings"`
+	Cluster     string   `json:"cluster"`
+	DisplayName string   `json:"displayName,omitempty"`
+	Primary     bool     `json:"primary"`
+	Settings    Settings `json:"settings"`
 	// Enabled is whether the alerts run now; EnabledSource who decided
-	// (deployment: the flag or chart value, web: the switch of the console);
-	// DeploymentEnabled is that default.
+	// (deployment: the flag or chart value on primary, default: off on remote,
+	// web: the console switch); DeploymentEnabled is that default.
 	Enabled           bool   `json:"enabled"`
 	EnabledSource     string `json:"enabledSource"`
 	DeploymentEnabled bool   `json:"deploymentEnabled"`
 	// TokenSet says a usable token is set; TokenProblem why not. TokenSource
-	// is file (a Secret of the deployment, which cannot be changed here) or
-	// web (set in the console). TokenStorable says the console can store one.
-	// The token itself is never in a view.
+	// is file (a Secret of the deployment, primary only) or web (set in the
+	// console). TokenStorable says the console can store one.
 	TokenSet      bool   `json:"tokenSet"`
 	TokenProblem  string `json:"tokenProblem,omitempty"`
 	TokenSource   string `json:"tokenSource,omitempty"`
 	TokenStorable bool   `json:"tokenStorable"`
-	Linked        bool   `json:"linked"`
-	ChatTitle     string `json:"chatTitle,omitempty"`
-	LinkedAt      string `json:"linkedAt,omitempty"`
+	// CanManageBot is set by the HTTP API for super-admins (bot token, link,
+	// unlink, group assistant settings).
+	CanManageBot bool   `json:"canManageBot"`
+	Linked       bool   `json:"linked"`
+	ChatTitle    string `json:"chatTitle,omitempty"`
+	LinkedAt     string `json:"linkedAt,omitempty"`
 	// CodeExpires says a one-time code is waiting.
 	CodeExpires string     `json:"codeExpires,omitempty"`
 	Status      Status     `json:"status"`
@@ -400,8 +741,8 @@ type View struct {
 	} `json:"limits"`
 }
 
-func (s *Service) settings(ctx context.Context) (Settings, error) {
-	st, err := read[Settings](ctx, s.o.Backend, keySettings)
+func (s *Service) settingsFromData(data map[string][]byte, cluster string) (Settings, error) {
+	st, err := decode[Settings](data, clusterKey(cluster, keySettings))
 	if err != nil {
 		return Settings{}, err
 	}
@@ -411,31 +752,71 @@ func (s *Service) settings(ctx context.Context) (Settings, error) {
 	return st.normalise(), nil
 }
 
-// View reads the state.
-func (s *Service) View(ctx context.Context) (View, error) {
+// Settings reads cluster's alert settings.
+func (s *Service) Settings(ctx context.Context, cluster string) (Settings, error) {
+	cluster, err := normCluster(cluster)
+	if err != nil {
+		return Settings{}, err
+	}
+	snap, err := s.loadSnap(ctx)
+	if err != nil {
+		return Settings{}, err
+	}
+	return s.settingsFromData(snap.Data, cluster)
+}
+
+func mergeBotStatus(st Status, bs botState) Status {
+	if bs.Replica != "" {
+		st.Replica = bs.Replica
+	}
+	if bs.BotName != "" {
+		st.BotName = bs.BotName
+	}
+	if !bs.LastPoll.IsZero() || bs.LastError != "" {
+		st.LastPoll = bs.LastPoll
+		st.LastError = bs.LastError
+		st.LastErrAt = bs.LastErrAt
+	}
+	return st
+}
+
+func countOpen(rt runtime) int {
+	n := 0
+	for _, o := range rt.Open {
+		if o.Kind != KindSecurity && !o.Resolved {
+			n++
+		}
+	}
+	return n
+}
+
+func (s *Service) viewFromData(data map[string][]byte, info ClusterInfo) (View, error) {
 	var v View
 	var err error
-	if v.Settings, err = s.settings(ctx); err != nil {
+	v.Cluster, v.DisplayName, v.Primary = info.ID, info.DisplayName, info.Primary
+	if v.Settings, err = s.settingsFromData(data, info.ID); err != nil {
 		return v, err
 	}
-	l, err := read[Link](ctx, s.o.Backend, keyLink)
+	l, err := decode[Link](data, clusterKey(info.ID, keyLink))
 	if err != nil {
 		return v, err
 	}
-	rt, err := read[runtime](ctx, s.o.Backend, keyRuntime)
+	rt, err := decode[runtime](data, clusterKey(info.ID, keyRuntime))
 	if err != nil {
 		return v, err
 	}
-	v.TokenStorable = !s.tokenFromFile() && len(s.o.TokenKey) > 0
-	if tok, src, err := s.token(ctx); err != nil {
-		v.TokenProblem, v.TokenSource = err.Error(), src
-	} else if _, err := newClient(s.o.APIBase, tok, s.o.HTTPClient); err != nil {
-		v.TokenProblem, v.TokenSource = err.Error(), src
+	v.TokenStorable = !s.tokenFromFile(info.ID) && len(s.o.TokenKey) > 0
+	var tokHash string
+	if tok, src, terr := s.tokenFromData(data, info.ID); terr != nil {
+		v.TokenProblem, v.TokenSource = terr.Error(), src
+	} else if _, cerr := newClient(s.o.APIBase, tok, s.o.HTTPClient); cerr != nil {
+		v.TokenProblem, v.TokenSource = cerr.Error(), src
 	} else {
 		v.TokenSet, v.TokenSource = true, src
+		tokHash = tokenHash(tok)
 	}
-	v.DeploymentEnabled = s.o.Enabled
-	if v.Enabled, v.EnabledSource, err = s.enabled(ctx); err != nil {
+	v.DeploymentEnabled, _ = s.defaultEnabled(info.ID)
+	if v.Enabled, v.EnabledSource, err = s.enabledFromData(data, info.ID); err != nil {
 		return v, err
 	}
 	if l.ChatID != 0 {
@@ -445,32 +826,96 @@ func (s *Service) View(ctx context.Context) (View, error) {
 		v.CodeExpires = l.CodeExpires.UTC().Format(time.RFC3339)
 	}
 	v.Status = rt.Status
+	if tokHash != "" {
+		if bs, berr := decode[botState](data, botKey(tokHash)); berr == nil {
+			v.Status = mergeBotStatus(v.Status, bs)
+		}
+	}
 	v.Deliveries = make([]Delivery, 0, len(rt.Deliveries))
 	for i := len(rt.Deliveries) - 1; i >= 0; i-- {
 		v.Deliveries = append(v.Deliveries, rt.Deliveries[i])
 	}
-	for _, o := range rt.Open {
-		if o.Kind != KindSecurity && !o.Resolved {
-			v.Open++
-		}
-	}
+	v.Open = countOpen(rt)
 	v.Models = []string{}
 	if s.o.AI != nil {
 		v.AI = true
 		v.Models = append(v.Models, s.o.AI.Models()...)
 	}
-	v.PublicURL = s.o.PublicURL
+	v.PublicURL = s.linkFor(info.ID)
+	if v.PublicURL == "" {
+		v.PublicURL = s.o.PublicURL
+	}
 	v.Limits.PerHour, v.Limits.PerMinute = s.o.QuestionsPerHour, s.o.QuestionsPerMinute
 	return v, nil
 }
 
-// PutSettings validates and stores the settings.
-func (s *Service) PutSettings(ctx context.Context, in Settings) (Settings, error) {
-	in, err := in.Validate()
+// View reads one cluster's alert state.
+func (s *Service) View(ctx context.Context, cluster string) (View, error) {
+	cluster, err := normCluster(cluster)
+	if err != nil {
+		return View{}, err
+	}
+	snap, err := s.loadSnap(ctx)
+	if err != nil {
+		return View{}, err
+	}
+	return s.viewFromData(snap.Data, s.clusterInfo(cluster))
+}
+
+// List returns the overview rows for the given clusters (or all known clusters
+// when list is nil), reading the store once.
+func (s *Service) List(ctx context.Context, list []ClusterInfo) ([]Summary, error) {
+	if list == nil {
+		list = s.clusters()
+	}
+	snap, err := s.loadSnap(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Summary, 0, len(list))
+	for _, info := range list {
+		v, err := s.viewFromData(snap.Data, info)
+		if err != nil {
+			return nil, err
+		}
+		row := Summary{
+			Cluster:           v.Cluster,
+			DisplayName:       v.DisplayName,
+			Primary:           v.Primary,
+			Enabled:           v.Enabled,
+			EnabledSource:     v.EnabledSource,
+			DeploymentEnabled: v.DeploymentEnabled,
+			TokenSet:          v.TokenSet,
+			TokenSource:       v.TokenSource,
+			TokenProblem:      v.TokenProblem,
+			Linked:            v.Linked,
+			ChatTitle:         v.ChatTitle,
+			BotName:           v.Status.BotName,
+			LastError:         v.Status.LastError,
+			Open:              v.Open,
+		}
+		if !v.Status.LastPoll.IsZero() {
+			row.LastPoll = v.Status.LastPoll.UTC().Format(time.RFC3339)
+		}
+		if !v.Status.LastErrAt.IsZero() {
+			row.LastErrorAt = v.Status.LastErrAt.UTC().Format(time.RFC3339)
+		}
+		out = append(out, row)
+	}
+	return out, nil
+}
+
+// PutSettings validates and stores cluster's settings.
+func (s *Service) PutSettings(ctx context.Context, cluster string, in Settings) (Settings, error) {
+	cluster, err := normCluster(cluster)
 	if err != nil {
 		return in, err
 	}
-	err = mutate(ctx, s.o.Backend, keySettings, func(st *Settings) error { *st = in; return nil })
+	in, err = in.Validate()
+	if err != nil {
+		return in, err
+	}
+	err = mutate(ctx, s.o.Backend, clusterKey(cluster, keySettings), func(st *Settings) error { *st = in; return nil })
 	return in, err
 }
 
@@ -484,26 +929,39 @@ func hashCode(code string) string {
 	return hex.EncodeToString(h[:])
 }
 
-// LinkCode makes a new one-time code; the one before stops working.
-func (s *Service) LinkCode(ctx context.Context) (code string, expires time.Time, err error) {
+// LinkCode makes a new one-time code for cluster; the one before stops working.
+func (s *Service) LinkCode(ctx context.Context, cluster string) (code string, expires time.Time, err error) {
+	cluster, err = normCluster(cluster)
+	if err != nil {
+		return "", time.Time{}, err
+	}
 	code = strings.ToUpper(randomText(5))
 	expires = s.now().Add(codeTTL).UTC()
-	err = mutate(ctx, s.o.Backend, keyLink, func(l *Link) error {
+	err = mutate(ctx, s.o.Backend, clusterKey(cluster, keyLink), func(l *Link) error {
 		l.CodeHash, l.CodeExpires, l.Tries = hashCode(code), expires, 0
 		return nil
 	})
 	return code, expires, err
 }
 
-// useCode links chat when code is the pending one.
-func (s *Service) useCode(ctx context.Context, code string, chat tgChat, by string) (bool, error) {
+// useCode links chat to cluster when code is cluster's pending one.
+// If countWrong is true and code does not match an active code, Tries is
+// incremented (expiring after maxCodeTries).
+func (s *Service) useCode(ctx context.Context, cluster, code string, chat tgChat, by string, countWrong bool) (bool, error) {
+	cluster, err := normCluster(cluster)
+	if err != nil {
+		return false, err
+	}
 	ok := false
-	err := mutate(ctx, s.o.Backend, keyLink, func(l *Link) error {
+	err = mutate(ctx, s.o.Backend, clusterKey(cluster, keyLink), func(l *Link) error {
 		ok = false
 		if l.CodeHash == "" || !s.now().Before(l.CodeExpires) {
 			return errKeep
 		}
 		if subtle.ConstantTimeCompare([]byte(hashCode(code)), []byte(l.CodeHash)) != 1 {
+			if !countWrong {
+				return errKeep
+			}
 			if l.Tries++; l.Tries >= maxCodeTries {
 				l.CodeHash = ""
 			}
@@ -516,57 +974,66 @@ func (s *Service) useCode(ctx context.Context, code string, chat tgChat, by stri
 	return ok && err == nil, err
 }
 
-// forget drops what belonged to the group that was linked.
-func (s *Service) forget(ctx context.Context) {
-	if err := mutate(ctx, s.o.Backend, keyRuntime, func(rt *runtime) error {
+// forget drops what belonged to the group that was linked to cluster.
+func (s *Service) forget(ctx context.Context, cluster string) {
+	if err := mutate(ctx, s.o.Backend, clusterKey(cluster, keyRuntime), func(rt *runtime) error {
 		rt.Open, rt.Threads, rt.Sent, rt.Inbox = nil, nil, nil, nil
 		return nil
 	}); err != nil {
-		s.log.Warn("alerts: cannot clear the state of the unlinked group", "err", err)
+		s.log.Warn("alerts: cannot clear the state of the unlinked group", "cluster", cluster, "err", err)
 	}
 	if s.o.AI != nil {
-		if err := s.o.AI.Forget(ctx); err != nil {
-			s.log.Warn("alerts: cannot delete the conversations of the unlinked group", "err", err)
+		if err := s.o.AI.Forget(ctx, cluster); err != nil {
+			s.log.Warn("alerts: cannot delete the conversations of the unlinked group", "cluster", cluster, "err", err)
 		}
 	}
 }
 
-// Unlink forgets the group and its conversations.
-func (s *Service) Unlink(ctx context.Context) error {
-	if err := mutate(ctx, s.o.Backend, keyLink, func(l *Link) error { *l = Link{}; return nil }); err != nil {
+// Unlink forgets cluster's linked group and its conversations.
+func (s *Service) Unlink(ctx context.Context, cluster string) error {
+	cluster, err := normCluster(cluster)
+	if err != nil {
 		return err
 	}
-	s.forget(ctx)
+	if err := mutate(ctx, s.o.Backend, clusterKey(cluster, keyLink), func(l *Link) error { *l = Link{}; return nil }); err != nil {
+		return err
+	}
+	s.forget(ctx, cluster)
 	return nil
 }
 
 // ErrNotLinked: there is no group to send to.
 var ErrNotLinked = errors.New("alerts: no Telegram group is linked")
 
-// SendTest sends one test message to the linked group.
-func (s *Service) SendTest(ctx context.Context) error {
-	l, err := read[Link](ctx, s.o.Backend, keyLink)
+// SendTest sends one test message to cluster's linked group.
+func (s *Service) SendTest(ctx context.Context, cluster string) error {
+	cluster, err := normCluster(cluster)
+	if err != nil {
+		return err
+	}
+	l, err := read[Link](ctx, s.o.Backend, clusterKey(cluster, keyLink))
 	if err != nil {
 		return err
 	}
 	if l.ChatID == 0 {
 		return ErrNotLinked
 	}
-	c, err := s.clientCtx(ctx)
+	c, err := s.clientCtx(ctx, cluster)
 	if err != nil {
 		return err
 	}
 	var buttons []button
-	if u := s.link(); u != "" {
+	if u := s.linkFor(cluster); u != "" {
 		buttons = []button{{Text: "Open in k9w", URL: u}}
 	}
-	_, err = c.send(ctx, l.ChatID, "<b>k9w test message</b>\nAlerts of this installation arrive here.", 0, buttons)
+	text := "<b>k9w test message [" + escape(cluster) + "]</b>\nAlerts of cluster <code>" + escape(cluster) + "</code> arrive here."
+	_, err = c.send(ctx, l.ChatID, text, 0, buttons)
 	d := Delivery{Kind: "test", State: "test", Count: 1, Result: "sent"}
 	if err != nil {
 		d.Result, d.Error = "failed", err.Error()
 	}
-	if serr := mutate(ctx, s.o.Backend, keyRuntime, func(rt *runtime) error { s.logDelivery(rt, d); return nil }); serr != nil {
-		s.log.Warn("alerts: cannot write the delivery log", "err", serr)
+	if serr := mutate(ctx, s.o.Backend, clusterKey(cluster, keyRuntime), func(rt *runtime) error { s.logDelivery(rt, d); return nil }); serr != nil {
+		s.log.Warn("alerts: cannot write the delivery log", "cluster", cluster, "err", serr)
 	}
 	if err != nil {
 		return fmt.Errorf("alerts: %w", err)

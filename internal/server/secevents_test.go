@@ -108,3 +108,38 @@ func TestSecurityClusterRefusedReadsAreNotCounted(t *testing.T) {
 		t.Errorf("DELETE: %d %s: %v", w.Code, w.Body, *seen)
 	}
 }
+
+func TestSecurityClusterRouting(t *testing.T) {
+	var got []string
+	api := newWriteAPI(t)
+	e := newEnvWith(t, api.srv.URL, false, &writeAuth{stepUp: true}, func(o *Options) {
+		o.SecurityCluster = func(kind, user, ip, cluster string) {
+			got = append(got, kind+" "+user+" "+ip+" "+cluster)
+		}
+	}, "--read-only=false")
+	// Query param cluster=
+	r1 := httptest.NewRequest(http.MethodDelete, "/api/object/_/v1/pods/default/forbidden?cluster=prod", nil)
+	if c := requestCluster(r1); c != "prod" {
+		t.Fatalf("query cluster: %q", c)
+	}
+	// Header X-K9w-Cluster
+	r2 := httptest.NewRequest(http.MethodGet, "/api/overview", nil)
+	r2.Header.Set("X-K9w-Cluster", "lab")
+	if c := requestCluster(r2); c != "lab" {
+		t.Fatalf("header cluster: %q", c)
+	}
+	// Path /api/admin/clusters/{id}/...
+	r3 := httptest.NewRequest(http.MethodPut, "/api/admin/clusters/eu-1/alerts/enabled", nil)
+	if c := requestCluster(r3); c != "eu-1" {
+		t.Fatalf("path cluster: %q", c)
+	}
+	if c := requestCluster(nil); c != "" {
+		t.Fatalf("nil req: %q", c)
+	}
+	// noteSecurity & noteSecurityCluster forward properly.
+	e.s.noteSecurity("forbidden", "alice", "192.0.2.7")
+	e.s.noteSecurityCluster("forbidden", "alice", "192.0.2.7", "prod")
+	if !slices.Equal(got, []string{"forbidden alice 192.0.2.7 ", "forbidden alice 192.0.2.7 prod"}) {
+		t.Fatalf("got: %v", got)
+	}
+}

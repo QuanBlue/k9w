@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -38,19 +39,19 @@ func waitFor(t *testing.T, what string, ok func() bool) {
 func TestWebTokenIsSealedAndNeverShown(t *testing.T) {
 	e := webEnv(t, nil)
 	ctx := t.Context()
-	v, err := e.s.View(ctx)
-	if err != nil || v.TokenSet || !v.TokenStorable || v.TokenSource != "" || !strings.Contains(v.TokenProblem, "Admin > Alerts") {
+	v, err := e.s.View(ctx, primaryID)
+	if err != nil || v.TokenSet || !v.TokenStorable || v.TokenSource != "" || !strings.Contains(v.TokenProblem, "Admin > Clusters") {
 		t.Fatalf("before: %+v %v", v, err)
 	}
 	for _, bad := range []string{"", "nope", "12:short", testToken + " x"} {
-		if err := e.s.SetToken(ctx, bad, "root"); !errors.Is(err, ErrInvalid) || strings.Contains(err.Error(), "nope") {
+		if err := e.s.SetToken(ctx, primaryID, bad, "root"); !errors.Is(err, ErrInvalid) || strings.Contains(err.Error(), "nope") {
 			t.Fatalf("token %q: %v", bad, err)
 		}
 	}
-	if err := e.s.SetToken(ctx, "  "+testToken+"\n", "root"); err != nil {
+	if err := e.s.SetToken(ctx, primaryID, "  "+testToken+"\n", "root"); err != nil {
 		t.Fatal(err)
 	}
-	v, err = e.s.View(ctx)
+	v, err = e.s.View(ctx, primaryID)
 	if err != nil || !v.TokenSet || v.TokenSource != SourceWeb || v.TokenProblem != "" {
 		t.Fatalf("after: %+v %v", v, err)
 	}
@@ -65,65 +66,87 @@ func TestWebTokenIsSealedAndNeverShown(t *testing.T) {
 			t.Fatalf("key %s holds the token in plain text", k)
 		}
 	}
-	if len(snap.Data[keyToken]) == 0 {
+	if len(snap.Data[clusterKey(primaryID, keyToken)]) == 0 {
 		t.Fatal("no token record")
 	}
-	if c, err := e.s.client(); err != nil || c.token != testToken {
+	if c, err := e.s.clientCtx(ctx, primaryID); err != nil || c.token != testToken {
 		t.Fatalf("client %v", err)
 	}
+	// Ciphertext copied to another cluster fails to open because AAD binds the cluster ID.
+	raw := append([]byte(nil), snap.Data[clusterKey(primaryID, keyToken)]...)
+	snap.Data[clusterKey("prod", keyToken)] = raw
+	if err := e.s.o.Backend.Save(ctx, snap, snap.Data); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.s.token(ctx, "prod"); err == nil {
+		t.Fatal("token sealed for default opened under prod")
+	}
+
 	// Another key cannot open it: it counts as unset, with a reason.
 	other := webEnv(t, func(o *Options) { o.Backend, o.TokenKey = e.s.o.Backend, bytes.Repeat([]byte{9}, store.KeySize) })
-	v, _ = other.s.View(ctx)
+	v, _ = other.s.View(ctx, primaryID)
 	if v.TokenSet || !strings.Contains(v.TokenProblem, "set it again") {
 		t.Fatalf("wrong key: %+v", v)
 	}
-	if err := e.s.ClearToken(ctx); err != nil {
+	if err := e.s.ClearToken(ctx, primaryID); err != nil {
 		t.Fatal(err)
 	}
-	if v, _ = e.s.View(ctx); v.TokenSet {
+	if v, _ = e.s.View(ctx, primaryID); v.TokenSet {
 		t.Fatalf("cleared: %+v", v)
 	}
-	if err := e.s.ClearToken(ctx); err != nil { // nothing to clear
+	if err := e.s.ClearToken(ctx, primaryID); err != nil { // nothing to clear
 		t.Fatal(err)
 	}
 }
 
-func TestTokenFileWinsOverTheWebToken(t *testing.T) {
+func TestTokenFileWinsOverTheWebTokenOnlyOnPrimary(t *testing.T) {
 	ctx := t.Context()
 	shared := store.NewMemoryBackend()
 	web := webEnv(t, func(o *Options) { o.Backend = shared })
-	if err := web.s.SetToken(ctx, "999999:another-token-0123456789", "root"); err != nil {
+	if err := web.s.SetToken(ctx, primaryID, "999999:another-token-0123456789", "root"); err != nil {
 		t.Fatal(err)
 	}
 	e := newEnv(t, func(o *Options) { o.Backend, o.TokenKey = shared, key32() }) // with a token file
-	v, err := e.s.View(ctx)
+	v, err := e.s.View(ctx, primaryID)
 	if err != nil || !v.TokenSet || v.TokenSource != SourceFile || v.TokenStorable {
 		t.Fatalf("view %+v %v", v, err)
 	}
-	if c, err := e.s.client(); err != nil || c.token != testToken {
+	if c, err := e.s.clientCtx(ctx, primaryID); err != nil || c.token != testToken {
 		t.Fatalf("the file's token must be used: %v", err)
 	}
-	if err := e.s.SetToken(ctx, testToken, "root"); !errors.Is(err, ErrTokenFromFile) {
+	if err := e.s.SetToken(ctx, primaryID, testToken, "root"); !errors.Is(err, ErrTokenFromFile) {
 		t.Fatalf("set: %v", err)
 	}
-	if err := e.s.ClearToken(ctx); !errors.Is(err, ErrTokenFromFile) {
+	if err := e.s.ClearToken(ctx, primaryID); !errors.Is(err, ErrTokenFromFile) {
 		t.Fatalf("clear: %v", err)
 	}
+	// A remote cluster is NOT bound by the primary cluster's TokenFile.
+	vp, err := e.s.View(ctx, "prod")
+	if err != nil || vp.TokenSet || !vp.TokenStorable || vp.TokenSource != "" {
+		t.Fatalf("remote view: %+v %v", vp, err)
+	}
+	if err := e.s.SetToken(ctx, "prod", testToken2, "root"); err != nil {
+		t.Fatalf("remote set token: %v", err)
+	}
+	if c, err := e.s.clientCtx(ctx, "prod"); err != nil || c.token != testToken2 {
+		t.Fatalf("remote client: %v", err)
+	}
+
 	// A file that cannot be used does not fall back to the web token.
 	if err := os.WriteFile(e.s.o.TokenFile, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.s.client(); err == nil {
+	if _, err := e.s.clientCtx(ctx, primaryID); err == nil {
 		t.Fatal("an empty file fell back to the web token")
 	}
 }
 
 func TestNoKeyNoWebToken(t *testing.T) {
 	e := webEnv(t, func(o *Options) { o.TokenKey = nil })
-	if err := e.s.SetToken(t.Context(), testToken, "root"); !errors.Is(err, ErrNoTokenKey) {
+	if err := e.s.SetToken(t.Context(), primaryID, testToken, "root"); !errors.Is(err, ErrNoTokenKey) {
 		t.Fatalf("%v", err)
 	}
-	if v, _ := e.s.View(t.Context()); v.TokenStorable {
+	if v, _ := e.s.View(t.Context(), primaryID); v.TokenStorable {
 		t.Fatal("storable without a key")
 	}
 }
@@ -132,16 +155,21 @@ func TestSwitchDefaultAndOverride(t *testing.T) {
 	ctx := t.Context()
 	for _, def := range []bool{false, true} {
 		e := webEnv(t, func(o *Options) { o.Enabled = def })
-		v, err := e.s.View(ctx)
+		v, err := e.s.View(ctx, primaryID)
 		if err != nil || v.Enabled != def || v.EnabledSource != SourceDeployment || v.DeploymentEnabled != def {
 			t.Fatalf("default %v: %+v %v", def, v, err)
 		}
-		if err := e.s.SetEnabled(ctx, !def, "root"); err != nil {
+		if err := e.s.SetEnabled(ctx, primaryID, !def, "root"); err != nil {
 			t.Fatal(err)
 		}
-		v, _ = e.s.View(ctx)
+		v, _ = e.s.View(ctx, primaryID)
 		if v.Enabled != !def || v.EnabledSource != SourceWeb || v.DeploymentEnabled != def {
 			t.Fatalf("override of %v: %+v", def, v)
+		}
+		// Remote clusters always default to false (SourceDefault) regardless of primary deployment flag.
+		vr, err := e.s.View(ctx, "prod")
+		if err != nil || vr.Enabled || vr.EnabledSource != SourceDefault || vr.DeploymentEnabled {
+			t.Fatalf("remote default %v: %+v %v", def, vr, err)
 		}
 	}
 }
@@ -149,7 +177,7 @@ func TestSwitchDefaultAndOverride(t *testing.T) {
 func TestSwitchStartsAndStopsThePollerWithoutRestart(t *testing.T) {
 	ctx := t.Context()
 	e := webEnv(t, func(o *Options) { o.Enabled = false })
-	if err := e.s.SetToken(ctx, testToken, "root"); err != nil {
+	if err := e.s.SetToken(ctx, primaryID, testToken, "root"); err != nil {
 		t.Fatal(err)
 	}
 	e.s.Start()
@@ -160,17 +188,17 @@ func TestSwitchStartsAndStopsThePollerWithoutRestart(t *testing.T) {
 		t.Fatalf("polled %d times while off", n)
 	}
 	// Events are not collected while off.
-	e.s.Notify(Event{Kind: KindSecurity, Name: "x"})
+	e.s.Notify(primaryID, Event{Kind: KindSecurity, Name: "x"})
 	if len(e.s.events) != 0 {
 		t.Fatal("an event was taken while off")
 	}
 
-	if err := e.s.SetEnabled(ctx, true, "root"); err != nil {
+	if err := e.s.SetEnabled(ctx, primaryID, true, "root"); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "polling after the switch is on", func() bool { return e.tg.pollCount() > 0 })
 
-	if err := e.s.SetEnabled(ctx, false, "root"); err != nil {
+	if err := e.s.SetEnabled(ctx, primaryID, false, "root"); err != nil {
 		t.Fatal(err)
 	}
 	// The claim is given up, and polling stops.
@@ -189,18 +217,34 @@ func TestSwitchStartsAndStopsThePollerWithoutRestart(t *testing.T) {
 func TestSwitchReachesAnotherReplicaThroughTheStore(t *testing.T) {
 	ctx := t.Context()
 	shared := store.NewMemoryBackend()
-	a := webEnv(t, func(o *Options) { o.Backend = shared })
-	b := webEnv(t, func(o *Options) { o.Backend = shared })
+	clustersFn := func() []ClusterInfo {
+		return []ClusterInfo{
+			{ID: primaryID, DisplayName: "Primary", Primary: true},
+			{ID: "prod", DisplayName: "Prod"},
+		}
+	}
+	a := webEnv(t, func(o *Options) { o.Backend = shared; o.Enabled = false; o.Clusters = clustersFn })
+	b := webEnv(t, func(o *Options) { o.Backend = shared; o.Enabled = false; o.Clusters = clustersFn })
 	b.s.o.APIBase = a.tg.URL // b talks to a's Telegram stub
 	b.s.Start()              // b is never told here: it reads the store
 	defer b.s.Close()
-	if err := a.s.SetToken(ctx, testToken, "root"); err != nil {
+	if err := a.s.SetToken(ctx, "prod", testToken2, "root"); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.s.SetEnabled(ctx, true, "root"); err != nil {
+	if err := a.s.SetEnabled(ctx, "prod", true, "root"); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "b polls with the token and the switch set through a", func() bool { return a.tg.pollCount() > 0 })
+	waitFor(t, "b polls prod with the token and switch set through a", func() bool {
+		return a.tg.pollCountFor(testToken2) > 0
+	})
+	// Turning prod off through a stops b's poller too.
+	if err := a.s.SetEnabled(ctx, "prod", false, "root"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "b releases claim when all clusters off", func() bool {
+		l, _ := read[lease](ctx, shared, keyLease)
+		return l.Holder == ""
+	})
 }
 
 func TestPollerPicksUpANewWebToken(t *testing.T) {
@@ -212,25 +256,25 @@ func TestPollerPicksUpANewWebToken(t *testing.T) {
 	if n := e.tg.pollCount(); n != 0 {
 		t.Fatalf("polled %d times without a token", n)
 	}
-	v, _ := e.s.View(ctx)
-	if v.TokenSet || v.Status.LastError == "" {
+	v, _ := e.s.View(ctx, primaryID)
+	if v.TokenSet || v.TokenProblem == "" {
 		t.Fatalf("status without a token: %+v", v)
 	}
-	if err := e.s.SetToken(ctx, testToken, "root"); err != nil {
+	if err := e.s.SetToken(ctx, primaryID, testToken, "root"); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "polling with the new token", func() bool {
 		if e.tg.pollCount() == 0 {
 			return false
 		}
-		v, _ = e.s.View(ctx)
+		v, _ = e.s.View(ctx, primaryID)
 		return v.TokenSet && v.Status.BotName != ""
 	})
 	// Clearing it stops the polling; the logs never hold the token.
-	if err := e.s.ClearToken(ctx); err != nil {
+	if err := e.s.ClearToken(ctx, primaryID); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(1300 * time.Millisecond)
+	time.Sleep(300 * time.Millisecond)
 	n := e.tg.pollCount()
 	time.Sleep(300 * time.Millisecond)
 	if m := e.tg.pollCount(); m != n {
@@ -241,13 +285,239 @@ func TestPollerPicksUpANewWebToken(t *testing.T) {
 	}
 }
 
-func TestCheckAcceptsTheNewKeys(t *testing.T) {
-	data := map[string][]byte{keySwitch: []byte(`{"set":true,"enabled":true}`), keyToken: []byte(`{"sealed":"AAEC"}`)}
-	if err := Check(data); err != nil {
+func TestMultiClusterSharedAndSeparateTokens(t *testing.T) {
+	ctx := t.Context()
+	clustersFn := func() []ClusterInfo {
+		return []ClusterInfo{
+			{ID: primaryID, DisplayName: "Primary", Primary: true},
+			{ID: "prod", DisplayName: "Prod"},
+			{ID: "lab", DisplayName: "Lab"},
+		}
+	}
+	e := webEnv(t, func(o *Options) {
+		o.Enabled = true
+		o.Clusters = clustersFn
+	})
+	// Primary and prod share testToken; lab uses testToken2 (disabled initially).
+	if err := e.s.SetToken(ctx, primaryID, testToken, "root"); err != nil {
 		t.Fatal(err)
 	}
-	data[keySwitch] = []byte(`{`)
-	if err := Check(data); err == nil {
-		t.Fatal("a broken switch passed")
+	if err := e.s.SetToken(ctx, "prod", testToken, "root"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.s.SetEnabled(ctx, "prod", true, "root"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.s.SetToken(ctx, "lab", testToken2, "root"); err != nil {
+		t.Fatal(err)
+	}
+	e.s.Start()
+	defer e.s.Close()
+
+	waitFor(t, "shared token polled", func() bool { return e.tg.pollCountFor(testToken) > 0 })
+	if n := e.tg.pollCountFor(testToken2); n != 0 {
+		t.Fatalf("disabled lab token polled %d times", n)
+	}
+
+	// Both primary and prod can link via the shared bot without conflict.
+	code1, _, err := e.s.LinkCode(ctx, primaryID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code2, _, err := e.s.LinkCode(ctx, "prod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.tg.queueFor(testToken, update(groupID, 7, "/link "+code1), update(groupID2, 7, "/link "+code2))
+	waitFor(t, "both clusters linked", func() bool {
+		v1, _ := e.s.View(ctx, primaryID)
+		v2, _ := e.s.View(ctx, "prod")
+		return v1.Linked && v2.Linked
+	})
+
+	// Enable lab -> second independent poller starts for testToken2.
+	if err := e.s.SetEnabled(ctx, "lab", true, "root"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "second bot polled", func() bool { return e.tg.pollCountFor(testToken2) > 0 })
+
+	// List returns all 3 clusters in order with distinct summaries.
+	summaries, err := e.s.List(ctx, clustersFn())
+	if err != nil || len(summaries) != 3 {
+		t.Fatalf("List: %+v %v", summaries, err)
+	}
+	if !summaries[0].Primary || !summaries[0].Linked || !summaries[1].Linked || summaries[2].Linked || !summaries[2].TokenSet {
+		t.Fatalf("summaries: %+v", summaries)
+	}
+}
+
+func TestMigrationFromV1AndBackup(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	srcFile := filepath.Join(dir, "alerts.json")
+	bakFile := filepath.Join(dir, "alerts.json.v1.bak")
+
+	// Seed a legacy v1 backend + source file containing a v1 sealed token (legacy AAD),
+	// settings, link, switch, and runtime with an offset and status.
+	sealed, err := store.Seal(key32(), tokenAADLegacy, []byte(testToken))
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacySettings := DefaultSettings()
+	legacySettings.RepeatHours = 8
+	legacySettings.MaxPerHour = 12
+	legacyLink := Link{ChatID: groupID, Title: "Legacy Ops", LinkedBy: "7"}
+	legacySwitch := switchState{Set: true, Enabled: true, By: "root"}
+	legacyRuntime := runtime{
+		Offset: 42,
+		Status: Status{BotName: "k9w_test_bot", Replica: "r1"},
+		Open:   map[string]*Open{"k": {Kind: KindCrashLoop, Namespace: "a", Name: "p"}},
+		NotLinked: map[string]time.Time{
+			"-999": time.Date(2026, 7, 1, 10, 0, 0, 0, time.UTC),
+		},
+	}
+	legacyTok := tokenRecord{Sealed: sealed, By: "root"}
+
+	raw := map[string][]byte{}
+	mustSet := func(k string, v any) {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw[k] = b
+	}
+	mustSet(keySettings, legacySettings)
+	mustSet(keyLink, legacyLink)
+	mustSet(keySwitch, legacySwitch)
+	mustSet(keyToken, legacyTok)
+	mustSet(keyRuntime, legacyRuntime)
+
+	// Write matching source file on disk to verify backup creation.
+	origFileBytes := []byte(`{"legacy":"v1-backup-content"}`)
+	if err := os.WriteFile(srcFile, origFileBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	b := store.NewMemoryBackend()
+	snap, _ := b.Load(ctx)
+	if err := b.Save(ctx, snap, raw); err != nil {
+		t.Fatal(err)
+	}
+
+	e := webEnv(t, func(o *Options) {
+		o.Backend = b
+		o.SourceFile = srcFile
+		o.BackupFile = bakFile
+	})
+
+	migrated, err := e.s.Migrate(ctx)
+	if err != nil || !migrated {
+		t.Fatalf("Migrate: %v %v", migrated, err)
+	}
+
+	// Backup exists with 0600 permissions and original contents.
+	info, err := os.Stat(bakFile)
+	if err != nil {
+		t.Fatalf("backup stat: %v", err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("backup mode: %o", info.Mode().Perm())
+	}
+	gotBak, _ := os.ReadFile(bakFile)
+	if string(gotBak) != string(origFileBytes) {
+		t.Fatalf("backup content: %q", gotBak)
+	}
+
+	// Primary cluster now holds all migrated settings, link, switch, token (re-sealed with v2 AAD), and runtime.
+	v, err := e.s.View(ctx, primaryID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !v.Enabled || v.EnabledSource != SourceWeb || !v.TokenSet || v.TokenSource != SourceWeb || !v.Linked || v.ChatTitle != "Legacy Ops" || v.Settings.RepeatHours != 8 || v.Settings.MaxPerHour != 12 || v.Open != 1 || v.Status.BotName != "k9w_test_bot" {
+		t.Fatalf("migrated view: %+v", v)
+	}
+	// Token re-sealed to v2 AAD opens cleanly and cannot open with legacy AAD.
+	tok, src, err := e.s.token(ctx, primaryID)
+	if err != nil || tok != testToken || src != SourceWeb {
+		t.Fatalf("migrated token: %v %q", err, src)
+	}
+	snap2, _ := b.Load(ctx)
+	var tokRec tokenRecord
+	if err := json.Unmarshal(snap2.Data[clusterKey(primaryID, keyToken)], &tokRec); err != nil || tokRec.V != tokenVersion {
+		t.Fatalf("migrated token record: %+v %v", tokRec, err)
+	}
+	// Legacy flat keys are deleted and schema=2 is recorded.
+	if string(snap2.Data[keySchema]) != "2" {
+		t.Fatalf("schema: %q", snap2.Data[keySchema])
+	}
+	for _, lk := range legacyKeys {
+		if _, exists := snap2.Data[lk]; exists {
+			t.Fatalf("legacy key %s still present", lk)
+		}
+	}
+	// Bot state migrated to bot.<hash> with offset=42 and NotLinked preserved.
+	bs, err := read[botState](ctx, b, botKey(tokenHash(testToken)))
+	if err != nil || bs.Offset != 42 || len(bs.NotLinked) != 1 {
+		t.Fatalf("migrated bot state: %+v %v", bs, err)
+	}
+
+	// Second Migrate is a no-op and never overwrites the existing backup file.
+	if err := os.WriteFile(srcFile, []byte(`{"changed":"after"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if migrated2, err := e.s.Migrate(ctx); err != nil || migrated2 {
+		t.Fatalf("second Migrate: %v %v", migrated2, err)
+	}
+	gotBak2, _ := os.ReadFile(bakFile)
+	if string(gotBak2) != string(origFileBytes) {
+		t.Fatalf("backup was overwritten: %q", gotBak2)
+	}
+}
+
+func TestCheckAcceptsV1AndV2AndRejectsNewerSchema(t *testing.T) {
+	// Legacy v1 keys pass Check (for pre-migration backups).
+	v1 := map[string][]byte{
+		keySwitch:   []byte(`{"set":true,"enabled":true}`),
+		keyToken:    []byte(`{"sealed":"AAEC"}`),
+		keySettings: []byte(`{"repeatHours":4}`),
+		keyLink:     []byte(`{"chatId":1}`),
+		keyRuntime:  []byte(`{"offset":2}`),
+	}
+	if err := Check(v1); err != nil {
+		t.Fatalf("v1 Check: %v", err)
+	}
+	// Version 2 keys pass Check.
+	v2 := map[string][]byte{
+		keySchema:                     []byte("2"),
+		clusterKey("default", keySwitch):   []byte(`{"set":true,"enabled":true}`),
+		clusterKey("default", keyToken):    []byte(`{"v":2,"sealed":"AAEC"}`),
+		clusterKey("prod", keySettings):    []byte(`{"repeatHours":4}`),
+		clusterKey("prod", keyLink):        []byte(`{"chatId":1}`),
+		clusterKey("prod", keyRuntime):     []byte(`{}`),
+		botKey("0123456789abcdef"):         []byte(`{"offset":5}`),
+	}
+	if err := Check(v2); err != nil {
+		t.Fatalf("v2 Check: %v", err)
+	}
+	// Newer schema rejected with store.ErrNewerSchema.
+	if err := Check(map[string][]byte{keySchema: []byte("99")}); !errors.Is(err, store.ErrNewerSchema) {
+		t.Fatalf("newer schema: %v", err)
+	}
+	// Invalid schema string rejected.
+	if err := Check(map[string][]byte{keySchema: []byte("abc")}); err == nil {
+		t.Fatal("bad schema accepted")
+	}
+	// Corrupt cluster or bot JSON rejected.
+	for k, bad := range map[string][]byte{
+		clusterKey("prod", keySwitch):   []byte(`{`),
+		clusterKey("prod", keyToken):    []byte(`{`),
+		clusterKey("prod", keySettings): []byte(`{`),
+		clusterKey("prod", keyLink):     []byte(`{`),
+		clusterKey("prod", keyRuntime):  []byte(`{`),
+		botKey("0123456789abcdef"):      []byte(`{`),
+	} {
+		if err := Check(map[string][]byte{k: bad}); err == nil {
+			t.Errorf("corrupt %s accepted", k)
+		}
 	}
 }

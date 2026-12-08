@@ -126,7 +126,7 @@ func (a *hookAI) Ask(_ context.Context, q Question) Answer {
 
 func (a *hookAI) Models() []string { return []string{"p/m"} }
 
-func (a *hookAI) Forget(context.Context) error {
+func (a *hookAI) Forget(context.Context, string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.forgetErr
@@ -265,16 +265,20 @@ func TestStateMutateReadAndCheck(t *testing.T) {
 	}
 
 	// Corrupt settings are refused; corrupt runtime starts over.
-	badSettings := &scriptedStore{data: map[string][]byte{keySettings: []byte("{")}}
-	if err := mutate(ctx, badSettings, keySettings, func(*Settings) error { return nil }); err == nil {
+	badSettings := &scriptedStore{data: map[string][]byte{clusterKey(primaryID, keySettings): []byte("{")}}
+	if err := mutate(ctx, badSettings, clusterKey(primaryID, keySettings), func(*Settings) error { return nil }); err == nil {
 		t.Error("corrupt settings overwritten")
 	}
-	badRuntime := &scriptedStore{data: map[string][]byte{keyRuntime: []byte("{")}}
-	if err := mutate(ctx, badRuntime, keyRuntime, func(rt *runtime) error { rt.Offset = 7; return nil }); err != nil {
+	badRuntime := &scriptedStore{data: map[string][]byte{clusterKey(primaryID, keyRuntime): []byte("{")}}
+	if err := mutate(ctx, badRuntime, clusterKey(primaryID, keyRuntime), func(rt *runtime) error { rt.Offset = 7; return nil }); err != nil {
 		t.Fatalf("corrupt runtime: %v", err)
 	}
-	if rt, err := read[runtime](ctx, badRuntime, keyRuntime); err != nil || rt.Offset != 7 {
+	if rt, err := read[runtime](ctx, badRuntime, clusterKey(primaryID, keyRuntime)); err != nil || rt.Offset != 7 {
 		t.Fatalf("replaced runtime: %+v %v", rt, err)
+	}
+	badBot := &scriptedStore{data: map[string][]byte{botKey("abc"): []byte("{")}}
+	if err := mutate(ctx, badBot, botKey("abc"), func(bs *botState) error { bs.Offset = 3; return nil }); err != nil {
+		t.Fatalf("corrupt bot state: %v", err)
 	}
 
 	// Callback error (other than errKeep) is returned without saving.
@@ -835,31 +839,39 @@ func TestServiceEdgesAndElect(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.client(); err == nil {
+		if _, err := s.clientCtx(ctx, primaryID); err == nil {
 			t.Errorf("client(%s): expected error", name)
 		}
 	}
 
-	// link() refuses invalid / non-http / dotless hostnames.
+	// linkFor() refuses invalid / non-http / dotless hostnames.
 	for _, u := range []string{"", "://bad", "ftp://a.b", "http://localhost:8080"} {
 		s, _ := New(Options{Backend: store.NewMemoryBackend(), PublicURL: u})
-		if got := s.link(); got != "" {
-			t.Errorf("link(%q) = %q, want empty", u, got)
+		if got := s.linkFor(primaryID); got != "" {
+			t.Errorf("linkFor(%q) = %q, want empty", u, got)
 		}
 	}
 
-	// View() error paths on 1st (settings), 2nd (link), and 3rd (runtime) Load.
-	for failAt := 1; failAt <= 3; failAt++ {
-		st := &scriptedStore{loadErr: errors.New("load fail"), failLoadAt: failAt}
-		s, _ := New(Options{Backend: st})
-		if _, err := s.View(ctx); err == nil {
-			t.Errorf("View failLoadAt=%d: expected error", failAt)
+	// View() error paths on Load failure and corrupt per-cluster keys.
+	stFail := &scriptedStore{loadErr: errors.New("load fail")}
+	sFailView, _ := New(Options{Backend: stFail})
+	if _, err := sFailView.View(ctx, primaryID); err == nil {
+		t.Error("View ignored Load error")
+	}
+	for _, suffix := range []string{keySettings, keyLink, keyRuntime, keySwitch} {
+		stBad := &scriptedStore{data: map[string][]byte{clusterKey(primaryID, suffix): []byte("{")}}
+		sBad, _ := New(Options{Backend: stBad})
+		if _, err := sBad.View(ctx, primaryID); err == nil {
+			t.Errorf("View accepted corrupt %s", suffix)
 		}
+	}
+	if _, err := minSvc.View(ctx, "BAD CLUSTER"); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("invalid cluster View: %v", err)
 	}
 
 	// View() reports TokenProblem when token is missing, and counts open unresolved non-security alerts.
 	eNoTok := newEnv(t, func(o *Options) { o.TokenFile = "" })
-	_ = mutate(ctx, eNoTok.s.o.Backend, keyRuntime, func(rt *runtime) error {
+	_ = mutate(ctx, eNoTok.s.o.Backend, clusterKey(primaryID, keyRuntime), func(rt *runtime) error {
 		rt.Open = map[string]*Open{
 			"a": {Kind: KindCrashLoop, Name: "p1"},
 			"b": {Kind: KindCrashLoop, Name: "p2", Resolved: true},
@@ -867,7 +879,7 @@ func TestServiceEdgesAndElect(t *testing.T) {
 		}
 		return nil
 	})
-	v, err := eNoTok.s.View(ctx)
+	v, err := eNoTok.s.View(ctx, primaryID)
 	if err != nil || v.TokenSet || v.TokenProblem == "" || v.Open != 1 {
 		t.Fatalf("View: %+v %v", v, err)
 	}
@@ -875,7 +887,7 @@ func TestServiceEdgesAndElect(t *testing.T) {
 	// PutSettings returns ErrInvalid on bad settings.
 	bad := DefaultSettings()
 	bad.RepeatHours = 999
-	if _, err := eNoTok.s.PutSettings(ctx, bad); !errors.Is(err, ErrInvalid) {
+	if _, err := eNoTok.s.PutSettings(ctx, primaryID, bad); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("PutSettings invalid: %v", err)
 	}
 
@@ -884,26 +896,26 @@ func TestServiceEdgesAndElect(t *testing.T) {
 	fai := &hookAI{forgetErr: errors.New("ai forget fail")}
 	ss := &scriptedStore{saveErr: errors.New("store fail")}
 	sFail, _ := New(Options{Backend: ss, AI: fai, Logger: slog.New(slog.NewTextHandler(logs, nil))})
-	if err := sFail.Unlink(ctx); err == nil {
+	if err := sFail.Unlink(ctx, primaryID); err == nil {
 		t.Error("Unlink ignored store error")
 	}
-	sFail.forget(ctx)
+	sFail.forget(ctx, primaryID)
 	if out := logs.String(); !strings.Contains(out, "cannot clear the state") || !strings.Contains(out, "cannot delete the conversations") {
 		t.Fatalf("forget logs: %s", out)
 	}
 
 	// SendTest: load error, ErrNotLinked, client error, success, and delivery log failure.
 	sLoadErr, _ := New(Options{Backend: &scriptedStore{loadErr: errors.New("boom")}})
-	if err := sLoadErr.SendTest(ctx); err == nil {
+	if err := sLoadErr.SendTest(ctx, primaryID); err == nil {
 		t.Error("SendTest ignored load error")
 	}
 	eTest := newEnv(t, nil)
-	if err := eTest.s.SendTest(ctx); !errors.Is(err, ErrNotLinked) {
+	if err := eTest.s.SendTest(ctx, primaryID); !errors.Is(err, ErrNotLinked) {
 		t.Fatalf("SendTest unlinked: %v", err)
 	}
 	eTest.linkGroup(t)
 	// Success path.
-	if err := eTest.s.SendTest(ctx); err != nil {
+	if err := eTest.s.SendTest(ctx, primaryID); err != nil {
 		t.Fatalf("SendTest success: %v", err)
 	}
 	if msgs := eTest.tg.messages(); len(msgs) != 1 || !strings.Contains(msgs[0].Text, "test message") {
@@ -911,7 +923,7 @@ func TestServiceEdgesAndElect(t *testing.T) {
 	}
 	// Missing token error.
 	eTest.s.o.TokenFile = ""
-	if err := eTest.s.SendTest(ctx); !errors.Is(err, errNoToken) {
+	if err := eTest.s.SendTest(ctx, primaryID); !errors.Is(err, errNoToken) {
 		t.Fatalf("SendTest no token: %v", err)
 	}
 	// Delivery log mutate failure logs warning but SendTest still succeeds.
@@ -919,7 +931,7 @@ func TestServiceEdgesAndElect(t *testing.T) {
 	eLogFail := newEnv(t, func(o *Options) { o.Backend = ssLog })
 	eLogFail.linkGroup(t)
 	ssLog.set(func(s *scriptedStore) { s.saveErr = errors.New("write err") })
-	if err := eLogFail.s.SendTest(ctx); err != nil {
+	if err := eLogFail.s.SendTest(ctx, primaryID); err != nil {
 		t.Fatalf("SendTest with delivery log failure: %v", err)
 	}
 	if !strings.Contains(eLogFail.logs.String(), "cannot write the delivery log") {
@@ -989,12 +1001,12 @@ func TestEngineEventsAndReconcileEdges(t *testing.T) {
 
 	// nil Notify is a no-op.
 	var nilSvc *Service
-	nilSvc.Notify(Event{Name: "x"})
+	nilSvc.Notify(primaryID, Event{Name: "x"})
 
 	// Notify drops when buffer (64) is full and logs warning.
 	e := newEnv(t, nil)
 	for i := range 65 {
-		e.s.Notify(Event{Name: fmt.Sprintf("ev-%d", i)})
+		e.s.Notify(primaryID, Event{Name: fmt.Sprintf("ev-%d", i)})
 	}
 	if !strings.Contains(e.logs.String(), "too many events") {
 		t.Fatalf("expected drop warning: %s", e.logs.String())
@@ -1009,18 +1021,18 @@ func TestEngineEventsAndReconcileEdges(t *testing.T) {
 		eCol.s.collectEvents(cctx)
 	}()
 	// While unlinked, event is ignored.
-	eCol.s.Notify(Event{Name: "ignored"})
+	eCol.s.Notify(primaryID, Event{Name: "ignored"})
 	waitFor(t, "event drained while unlinked", func() bool { return len(eCol.s.events) == 0 })
 	eCol.linkGroup(t)
 	// Pre-fill inbox near maxInbox so adding 2 triggers trimming.
-	_ = mutate(ctx, eCol.s.o.Backend, keyRuntime, func(rt *runtime) error {
+	_ = mutate(ctx, eCol.s.o.Backend, clusterKey(primaryID, keyRuntime), func(rt *runtime) error {
 		rt.Inbox = make([]Event, maxInbox)
 		return nil
 	})
-	eCol.s.Notify(Event{Name: "kept-1"})
-	eCol.s.Notify(Event{Name: "kept-2"})
+	eCol.s.Notify(primaryID, Event{Name: "kept-1"})
+	eCol.s.Notify(primaryID, Event{Name: "kept-2"})
 	waitFor(t, "inbox trimmed", func() bool {
-		rt, _ := read[runtime](ctx, eCol.s.o.Backend, keyRuntime)
+		rt, _ := read[runtime](ctx, eCol.s.o.Backend, clusterKey(primaryID, keyRuntime))
 		return len(rt.Inbox) == maxInbox && rt.Inbox[maxInbox-1].Name == "kept-2"
 	})
 	ccancel()
@@ -1030,7 +1042,7 @@ func TestEngineEventsAndReconcileEdges(t *testing.T) {
 	ssCol := &scriptedStore{saveErr: errors.New("inbox write fail")}
 	// Seed link so l.ChatID != 0.
 	linkBytes, _ := json.Marshal(Link{ChatID: groupID})
-	ssCol.data = map[string][]byte{keyLink: linkBytes}
+	ssCol.data = map[string][]byte{clusterKey(primaryID, keyLink): linkBytes}
 	eColFail := newEnv(t, func(o *Options) { o.Backend = ssCol })
 	cctx2, ccancel2 := context.WithCancel(ctx)
 	colDone2 := make(chan struct{})
@@ -1038,18 +1050,18 @@ func TestEngineEventsAndReconcileEdges(t *testing.T) {
 		defer close(colDone2)
 		eColFail.s.collectEvents(cctx2)
 	}()
-	eColFail.s.Notify(Event{Name: "fail-ev"})
+	eColFail.s.Notify(primaryID, Event{Name: "fail-ev"})
 	waitFor(t, "collectEvents warning", func() bool { return strings.Contains(eColFail.logs.String(), "cannot keep an event") })
 	ccancel2()
 	<-colDone2
 
-	// engine() loop: acquires volumes when PVC rule enabled, releases when disabled,
+	// clusterEngine() loop: acquires volumes when PVC rule enabled, releases when disabled,
 	// and releases on defer when ctx ends; also logs settings load error.
 	vols := &trackedVolumes{snap: map[string]volstats.Usage{"a/pvc": {Used: 95, Capacity: 100}}}
 	cs := fake.NewClientset()
 	eEng := newEnv(t, func(o *Options) {
-		o.Cluster = func() (kubernetes.Interface, error) { return cs, nil }
-		o.Volumes = vols
+		o.Client = func(string) (kubernetes.Interface, error) { return cs, nil }
+		o.Volumes = func(string) VolumeStats { return vols }
 		o.Tick = 5 * time.Millisecond
 		o.CheckEvery = 5 * time.Millisecond
 	})
@@ -1058,27 +1070,27 @@ func TestEngineEventsAndReconcileEdges(t *testing.T) {
 	pvcRule := st.Rules[KindPVCUsage]
 	pvcRule.Enabled = true
 	st.Rules[KindPVCUsage] = pvcRule
-	if _, err := eEng.s.PutSettings(ctx, st); err != nil {
+	if _, err := eEng.s.PutSettings(ctx, primaryID, st); err != nil {
 		t.Fatal(err)
 	}
 	ectx, ecancel := context.WithCancel(ctx)
 	engDone := make(chan struct{})
 	go func() {
 		defer close(engDone)
-		eEng.s.engine(ectx)
+		eEng.s.clusterEngine(ectx, primaryID)
 	}()
 	waitFor(t, "volumes acquired", func() bool { return vols.acquires.Load() >= 1 })
 	// Disable PVC rule -> engine releases volumes.
 	pvcRule.Enabled = false
 	st.Rules[KindPVCUsage] = pvcRule
-	if _, err := eEng.s.PutSettings(ctx, st); err != nil {
+	if _, err := eEng.s.PutSettings(ctx, primaryID, st); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "volumes released on disable", func() bool { return vols.releases.Load() >= 1 })
 	// Re-enable PVC rule -> engine acquires again, then cancel triggers defer release.
 	pvcRule.Enabled = true
 	st.Rules[KindPVCUsage] = pvcRule
-	if _, err := eEng.s.PutSettings(ctx, st); err != nil {
+	if _, err := eEng.s.PutSettings(ctx, primaryID, st); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "volumes re-acquired", func() bool { return vols.acquires.Load() >= 2 })
@@ -1088,7 +1100,7 @@ func TestEngineEventsAndReconcileEdges(t *testing.T) {
 		t.Fatalf("expected 2 releases (1 disable + 1 defer), got %d", vols.releases.Load())
 	}
 
-	// engine() logs warning when settings() fails.
+	// clusterEngine() logs warning when settings() fails.
 	eEngErr := newEnv(t, func(o *Options) {
 		o.Backend = &scriptedStore{loadErr: errors.New("settings down")}
 		o.Tick = 5 * time.Millisecond
@@ -1097,7 +1109,7 @@ func TestEngineEventsAndReconcileEdges(t *testing.T) {
 	engDone2 := make(chan struct{})
 	go func() {
 		defer close(engDone2)
-		eEngErr.s.engine(ectx2)
+		eEngErr.s.clusterEngine(ectx2, primaryID)
 	}()
 	waitFor(t, "engine settings error log", func() bool { return strings.Contains(eEngErr.logs.String(), "cannot read the settings") })
 	ecancel2()
@@ -1107,25 +1119,25 @@ func TestEngineEventsAndReconcileEdges(t *testing.T) {
 func TestCheckReconcileDueAndFlushEdges(t *testing.T) {
 	ctx := t.Context()
 
-	// check(): Cluster() returns error -> marks enabled non-security rules failed.
+	// check(): Client() returns error -> marks enabled non-security rules failed.
 	e := newEnv(t, func(o *Options) {
-		o.Cluster = func() (kubernetes.Interface, error) { return nil, errors.New("no client") }
+		o.Client = func(string) (kubernetes.Interface, error) { return nil, errors.New("no client") }
 	})
 	st := DefaultSettings()
-	e.s.check(ctx, st)
-	rt, _ := read[runtime](ctx, e.s.o.Backend, keyRuntime)
+	e.s.check(ctx, primaryID, st)
+	rt, _ := read[runtime](ctx, e.s.o.Backend, clusterKey(primaryID, keyRuntime))
 	if rt.Status.RuleErrors[KindCrashLoop] != "no Kubernetes client" || rt.Status.RuleErrors[KindSecurity] != "" {
 		t.Fatalf("cluster err status: %+v", rt.Status.RuleErrors)
 	}
 
-	// check(): ctx cancelled inside Cluster() returns early without writing.
+	// check(): ctx cancelled inside Client() returns early without writing.
 	cctx, ccancel := context.WithCancel(ctx)
 	ss := &scriptedStore{}
 	eCan := newEnv(t, func(o *Options) {
 		o.Backend = ss
-		o.Cluster = func() (kubernetes.Interface, error) { ccancel(); return nil, errors.New("x") }
+		o.Client = func(string) (kubernetes.Interface, error) { ccancel(); return nil, errors.New("x") }
 	})
-	eCan.s.check(cctx, st)
+	eCan.s.check(cctx, primaryID, st)
 	if ss.saves != 0 {
 		t.Fatalf("saved after ctx cancel: %d", ss.saves)
 	}
@@ -1133,7 +1145,7 @@ func TestCheckReconcileDueAndFlushEdges(t *testing.T) {
 	// check(): mutate failure logs warning.
 	ssFail := &scriptedStore{saveErr: errors.New("save fail")}
 	eChkFail := newEnv(t, func(o *Options) { o.Backend = ssFail })
-	eChkFail.s.check(ctx, st)
+	eChkFail.s.check(ctx, primaryID, st)
 	if !strings.Contains(eChkFail.logs.String(), "cannot store the open alerts") {
 		t.Fatalf("missing check warn: %s", eChkFail.logs.String())
 	}
@@ -1173,7 +1185,7 @@ func TestCheckReconcileDueAndFlushEdges(t *testing.T) {
 			Detail: "loop", FirstSeen: base.Add(time.Duration(i) * time.Second),
 		}
 	}
-	msgs := e.s.due(rtMany, st)
+	msgs := e.s.due(primaryID, rtMany, st)
 	if len(msgs) != 1 || len(msgs[0].lines) != 25 {
 		t.Fatalf("due: %+v", msgs)
 	}
@@ -1199,29 +1211,29 @@ func TestCheckReconcileDueAndFlushEdges(t *testing.T) {
 	// flush() error paths:
 	// 1) first mutate fails
 	eF1 := newEnv(t, func(o *Options) { o.Backend = &scriptedStore{loadErr: errors.New("load fail")} })
-	eF1.s.flush(ctx, st, groupID)
+	eF1.s.flush(ctx, primaryID, st, groupID)
 	if !strings.Contains(eF1.logs.String(), "cannot read what is due") {
 		t.Fatalf("flush load err: %s", eF1.logs.String())
 	}
 
 	// 2) s.client() fails when something is due
 	eF2 := newEnv(t, func(o *Options) { o.TokenFile = "" })
-	_ = mutate(ctx, eF2.s.o.Backend, keyRuntime, func(rt *runtime) error {
+	_ = mutate(ctx, eF2.s.o.Backend, clusterKey(primaryID, keyRuntime), func(rt *runtime) error {
 		rt.Open = map[string]*Open{"k": {Kind: KindCrashLoop, Namespace: "a", Name: "p", FirstSeen: eF2.clock.now().Add(-time.Hour)}}
 		return nil
 	})
-	eF2.s.flush(ctx, st, groupID)
+	eF2.s.flush(ctx, primaryID, st, groupID)
 
 	// 3) c.send fails: first failure logged, repeated same failure deduplicated.
 	eF3 := newEnv(t, nil)
 	eF3.tg.fail["sendMessage"] = "Bad Request: chat not found"
-	_ = mutate(ctx, eF3.s.o.Backend, keyRuntime, func(rt *runtime) error {
+	_ = mutate(ctx, eF3.s.o.Backend, clusterKey(primaryID, keyRuntime), func(rt *runtime) error {
 		rt.Open = map[string]*Open{"k": {Kind: KindCrashLoop, Namespace: "a", Name: "p", FirstSeen: eF3.clock.now().Add(-time.Hour)}}
 		return nil
 	})
-	eF3.s.flush(ctx, st, groupID)
-	eF3.s.flush(ctx, st, groupID)
-	rt3, _ := read[runtime](ctx, eF3.s.o.Backend, keyRuntime)
+	eF3.s.flush(ctx, primaryID, st, groupID)
+	eF3.s.flush(ctx, primaryID, st, groupID)
+	rt3, _ := read[runtime](ctx, eF3.s.o.Backend, clusterKey(primaryID, keyRuntime))
 	if len(rt3.Deliveries) != 1 || rt3.Deliveries[0].Result != "failed" || !strings.Contains(eF3.logs.String(), "cannot send to Telegram") {
 		t.Fatalf("flush send fail: %+v logs=%s", rt3.Deliveries, eF3.logs.String())
 	}
@@ -1229,12 +1241,12 @@ func TestCheckReconcileDueAndFlushEdges(t *testing.T) {
 	// 4) second mutate fails after send succeeds -> logs warning.
 	ssF4 := &scriptedStore{}
 	eF4 := newEnv(t, func(o *Options) { o.Backend = ssF4 })
-	_ = mutate(ctx, ssF4, keyRuntime, func(rt *runtime) error {
+	_ = mutate(ctx, ssF4, clusterKey(primaryID, keyRuntime), func(rt *runtime) error {
 		rt.Open = map[string]*Open{"k": {Kind: KindCrashLoop, Namespace: "a", Name: "p", FirstSeen: eF4.clock.now().Add(-time.Hour)}}
 		return nil
 	})
 	ssF4.set(func(s *scriptedStore) { s.saveErr = errors.New("record fail") })
-	eF4.s.flush(ctx, st, groupID)
+	eF4.s.flush(ctx, primaryID, st, groupID)
 	if !strings.Contains(eF4.logs.String(), "cannot record a sent message") {
 		t.Fatalf("flush record fail: %s", eF4.logs.String())
 	}
@@ -1248,15 +1260,15 @@ func TestCheckReconcileDueAndFlushEdges(t *testing.T) {
 	}))
 	t.Cleanup(srvCancel.Close)
 	eF5 := newEnv(t, func(o *Options) { o.APIBase = srvCancel.URL })
-	_ = mutate(ctx, eF5.s.o.Backend, keyRuntime, func(rt *runtime) error {
+	_ = mutate(ctx, eF5.s.o.Backend, clusterKey(primaryID, keyRuntime), func(rt *runtime) error {
 		rt.Open = map[string]*Open{"k": {Kind: KindCrashLoop, Namespace: "a", Name: "p", FirstSeen: eF5.clock.now().Add(-time.Hour)}}
 		return nil
 	})
 	var fctx context.Context
 	fctx, cancelSend = context.WithCancel(ctx)
 	defer cancelSend()
-	eF5.s.flush(fctx, st, groupID)
-	rt5, _ := read[runtime](ctx, eF5.s.o.Backend, keyRuntime)
+	eF5.s.flush(fctx, primaryID, st, groupID)
+	rt5, _ := read[runtime](ctx, eF5.s.o.Backend, clusterKey(primaryID, keyRuntime))
 	if len(rt5.Deliveries) != 0 {
 		t.Fatalf("recorded after ctx cancel: %+v", rt5.Deliveries)
 	}
@@ -1266,6 +1278,7 @@ func TestCheckReconcileDueAndFlushEdges(t *testing.T) {
 
 func TestBotPollAndHelperEdges(t *testing.T) {
 	ctx := t.Context()
+	th := tokenHash(testToken)
 
 	// command() with newline and with another bot's username.
 	if cmd, rest, ok := command("/ask\nwhat broke", "mybot"); !ok || cmd != "/ask" || rest != "what broke" {
@@ -1285,7 +1298,7 @@ func TestBotPollAndHelperEdges(t *testing.T) {
 		t.Fatalf("auditName dots: %q %q", auditName("."), auditName(".."))
 	}
 
-	// poll() with 429 retry_after > 1s backoff sets wait = ae.RetryAfter and exits on ctx cancel.
+	// pollToken() with 429 retry_after > 1s backoff sets wait = ae.RetryAfter and exits on ctx cancel.
 	srv429 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/getMe") {
 			_, _ = io.WriteString(w, `{"ok":true,"result":{"id":42,"is_bot":true,"username":"b"}}`)
@@ -1298,28 +1311,28 @@ func TestBotPollAndHelperEdges(t *testing.T) {
 	pctx, pollCtxCancel := context.WithCancel(ctx)
 	ss429 := &scriptedStore{onSave: func(int) { pollCtxCancel() }}
 	e429 := newEnv(t, func(o *Options) { o.APIBase = srv429.URL; o.Backend = ss429 })
-	e429.s.poll(pctx)
+	e429.s.pollToken(pctx, testToken, th, func() []string { return []string{primaryID} })
 	if !strings.Contains(e429.logs.String(), "slow down") {
 		t.Fatalf("429 poll logs: %s", e429.logs.String())
 	}
 
-	// setStatus logs warning on store error.
+	// setBotStatus logs warning on store error.
 	eStat := newEnv(t, func(o *Options) { o.Backend = &scriptedStore{saveErr: errors.New("status err")} })
-	eStat.s.setStatus(ctx, "bot", nil)
+	eStat.s.setBotStatus(ctx, th, "bot", nil)
 	if !strings.Contains(eStat.logs.String(), "cannot write the status") {
-		t.Fatalf("setStatus logs: %s", eStat.logs.String())
+		t.Fatalf("setBotStatus logs: %s", eStat.logs.String())
 	}
 
-	// pollOnce: read[runtime] error, and mutate offset error.
+	// pollOnce: read[botState] error, and mutate offset error.
 	ePO := newEnv(t, func(o *Options) { o.Backend = &scriptedStore{loadErr: errors.New("rt err")} })
-	c, _ := ePO.s.client()
-	if err := ePO.s.pollOnce(ctx, c, botSelf{id: 42, name: "b"}); err == nil {
+	c, _ := ePO.s.clientCtx(ctx, primaryID)
+	if err := ePO.s.pollOnce(ctx, c, th, botSelf{id: 42, name: "b"}, []string{primaryID}); err == nil {
 		t.Error("pollOnce ignored read error")
 	}
 	ssPO := &scriptedStore{}
 	ePO2 := newEnv(t, func(o *Options) { o.Backend = ssPO })
 	ePO2.tg.queue(update(groupID, 1, "hi"))
-	// Fail the second Save (first is setStatus, second is offset).
+	// Fail the second Save (first is setBotStatus, second is offset).
 	ssPO.set(func(s *scriptedStore) {
 		s.onSave = func(n int) {
 			if n == 1 {
@@ -1329,15 +1342,15 @@ func TestBotPollAndHelperEdges(t *testing.T) {
 			}
 		}
 	})
-	c2, _ := ePO2.s.client()
-	if err := ePO2.s.pollOnce(ctx, c2, botSelf{id: 42, name: "b"}); err == nil {
+	c2, _ := ePO2.s.clientCtx(ctx, primaryID)
+	if err := ePO2.s.pollOnce(ctx, c2, th, botSelf{id: 42, name: "b"}, []string{primaryID}); err == nil {
 		t.Error("pollOnce ignored offset save error")
 	}
 
 	// reply() logs warning on send error.
 	eRep := newEnv(t, nil)
 	eRep.tg.fail["sendMessage"] = "Bad Request: fail"
-	cr, _ := eRep.s.client()
+	cr, _ := eRep.s.clientCtx(ctx, primaryID)
 	eRep.s.reply(ctx, cr, groupID, 0, "hi")
 	if !strings.Contains(eRep.logs.String(), "cannot reply in Telegram") {
 		t.Fatalf("reply logs: %s", eRep.logs.String())
@@ -1345,15 +1358,15 @@ func TestBotPollAndHelperEdges(t *testing.T) {
 
 	// notLinked when full (>=maxNotLinked) sends nothing.
 	eFull := newEnv(t, nil)
-	_ = mutate(ctx, eFull.s.o.Backend, keyRuntime, func(rt *runtime) error {
-		rt.NotLinked = map[string]time.Time{}
+	_ = mutate(ctx, eFull.s.o.Backend, botKey(th), func(bs *botState) error {
+		bs.NotLinked = map[string]time.Time{}
 		for i := range maxNotLinked {
-			rt.NotLinked[fmt.Sprint(i)] = eFull.clock.now()
+			bs.NotLinked[fmt.Sprint(i)] = eFull.clock.now()
 		}
 		return nil
 	})
-	cf, _ := eFull.s.client()
-	eFull.s.notLinked(ctx, cf, 99999)
+	cf, _ := eFull.s.clientCtx(ctx, primaryID)
+	eFull.s.notLinked(ctx, th, cf, 99999)
 	if len(eFull.tg.messages()) != 0 {
 		t.Fatalf("sent when NotLinked full: %+v", eFull.tg.messages())
 	}
@@ -1361,11 +1374,12 @@ func TestBotPollAndHelperEdges(t *testing.T) {
 
 func TestBotOnMessageCallbackEnqueueAndAnswerEdges(t *testing.T) {
 	ctx := t.Context()
+	th := tokenHash(testToken)
 
 	// onMessage: read[Link] error logs warning.
 	eLinkErr := newEnv(t, func(o *Options) { o.Backend = &scriptedStore{loadErr: errors.New("link err")} })
-	cLE, _ := eLinkErr.s.client()
-	eLinkErr.s.onMessage(ctx, cLE, botSelf{id: 42, name: "k9w_test_bot"}, &tgMessage{Chat: tgChat{ID: groupID}, From: &tgUser{ID: 1}, Text: "hi"})
+	cLE, _ := eLinkErr.s.clientCtx(ctx, primaryID)
+	eLinkErr.s.onMessage(ctx, cLE, th, botSelf{id: 42, name: "k9w_test_bot"}, &tgMessage{Chat: tgChat{ID: groupID}, From: &tgUser{ID: 1}, Text: "hi"}, []string{primaryID})
 	if !strings.Contains(eLinkErr.logs.String(), "cannot read the linked group") {
 		t.Fatalf("link err log: %s", eLinkErr.logs.String())
 	}
@@ -1418,7 +1432,7 @@ func TestBotOnMessageCallbackEnqueueAndAnswerEdges(t *testing.T) {
 	}
 
 	// Linking a DIFFERENT group calls forget().
-	code, _, err := e.s.LinkCode(ctx)
+	code, _, err := e.s.LinkCode(ctx, primaryID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1430,12 +1444,12 @@ func TestBotOnMessageCallbackEnqueueAndAnswerEdges(t *testing.T) {
 	// /link code with useCode store error logs warning.
 	ssLink := &scriptedStore{}
 	eUseErr := newEnv(t, func(o *Options) { o.Backend = ssLink })
-	code2, _, _ := eUseErr.s.LinkCode(ctx)
+	code2, _, _ := eUseErr.s.LinkCode(ctx, primaryID)
 	ssLink.set(func(s *scriptedStore) { s.saveErr = errors.New("useCode fail") })
-	cUE, _ := eUseErr.s.client()
-	eUseErr.s.onMessage(ctx, cUE, botSelf{id: 42, name: "k9w_test_bot"}, &tgMessage{
+	cUE, _ := eUseErr.s.clientCtx(ctx, primaryID)
+	eUseErr.s.onMessage(ctx, cUE, th, botSelf{id: 42, name: "k9w_test_bot"}, &tgMessage{
 		MessageID: 1, From: &tgUser{ID: 1}, Chat: tgChat{ID: groupID, Type: "supergroup", Title: "G"}, Text: "/link " + code2,
-	})
+	}, []string{primaryID})
 	if !strings.Contains(eUseErr.logs.String(), "cannot link the group") {
 		t.Fatalf("useCode error log: %s", eUseErr.logs.String())
 	}
@@ -1451,8 +1465,8 @@ func TestBotOnMessageCallbackEnqueueAndAnswerEdges(t *testing.T) {
 		t.Fatalf("callbacks: %v", eCB.tg.callbacks)
 	}
 	eCB.tg.fail["answerCallbackQuery"] = "Bad Request: query is too old"
-	cCB, _ := eCB.s.client()
-	eCB.s.onCallback(ctx, cCB, &tgCallback{ID: "c3", From: tgUser{ID: 1}, Data: "other", Message: &tgMessage{MessageID: 1, Chat: tgChat{ID: groupID}}})
+	cCB, _ := eCB.s.clientCtx(ctx, primaryID)
+	eCB.s.onCallback(ctx, cCB, &tgCallback{ID: "c3", From: tgUser{ID: 1}, Data: "other", Message: &tgMessage{MessageID: 1, Chat: tgChat{ID: groupID}}}, []string{primaryID})
 	if !strings.Contains(eCB.logs.String(), "cannot answer a button") {
 		t.Fatalf("callback err log: %s", eCB.logs.String())
 	}
@@ -1462,25 +1476,25 @@ func TestBotOnMessageCallbackEnqueueAndAnswerEdges(t *testing.T) {
 	for i := range manyTools {
 		manyTools[i] = fmt.Sprintf("tool_name_%02d", i)
 	}
-	eCB.s.record(ask{chat: groupID, text: "hi", user: tgUser{ID: 1, FirstName: "A"}}, audit.Success, manyTools, "")
+	eCB.s.record(ask{cluster: primaryID, chat: groupID, text: "hi", user: tgUser{ID: 1, FirstName: "A"}}, audit.Success, manyTools, "")
 	lastEv := eCB.audit.events[len(eCB.audit.events)-1]
-	if !strings.Contains(lastEv.Detail, "tool_name_00,tool_name_01") || !strings.HasSuffix(lastEv.Detail, ",more") {
+	if !strings.Contains(lastEv.Detail, "cluster=default") || !strings.Contains(lastEv.Detail, "tool_name_00,tool_name_01") || !strings.HasSuffix(lastEv.Detail, ",more") {
 		t.Fatalf("record tools: %q", lastEv.Detail)
 	}
 
 	// enqueue(): settings error logs warning; full asks queue replies busy.
 	eEnqErr := newEnv(t, func(o *Options) { o.Backend = &scriptedStore{loadErr: errors.New("st err")} })
-	cEE, _ := eEnqErr.s.client()
-	eEnqErr.s.enqueue(ctx, cEE, ask{chat: groupID, text: "hi", user: tgUser{ID: 1}})
+	cEE, _ := eEnqErr.s.clientCtx(ctx, primaryID)
+	eEnqErr.s.enqueue(ctx, cEE, ask{cluster: primaryID, chat: groupID, text: "hi", user: tgUser{ID: 1}})
 	if !strings.Contains(eEnqErr.logs.String(), "cannot read the settings") {
 		t.Fatalf("enqueue settings err: %s", eEnqErr.logs.String())
 	}
 
 	eBusy := newEnv(t, func(o *Options) { o.QuestionsPerHour, o.QuestionsPerMinute = 100, 100 })
 	eBusy.linkGroup(t)
-	cB, _ := eBusy.s.client()
+	cB, _ := eBusy.s.clientCtx(ctx, primaryID)
 	for range cap(eBusy.s.asks) + 1 {
-		eBusy.s.enqueue(ctx, cB, ask{chat: groupID, text: "hi", user: tgUser{ID: 1}})
+		eBusy.s.enqueue(ctx, cB, ask{cluster: primaryID, chat: groupID, text: "hi", user: tgUser{ID: 1}})
 	}
 	if m := last(t, eBusy); !strings.Contains(m.Text, "earlier questions") {
 		t.Fatalf("busy reply: %+v", m)
@@ -1513,9 +1527,9 @@ func TestBotOnMessageCallbackEnqueueAndAnswerEdges(t *testing.T) {
 		defer close(ansDone)
 		eAns.s.answer(actx)
 	}()
-	eAns.s.asks <- ask{chat: groupID, replyTo: 1, text: "hi", user: tgUser{ID: 1}}
+	eAns.s.asks <- ask{cluster: primaryID, chat: groupID, replyTo: 1, text: "hi", user: tgUser{ID: 1}}
 	waitFor(t, "answer thread saved", func() bool {
-		rt, _ := read[runtime](ctx, eAns.s.o.Backend, keyRuntime)
+		rt, _ := read[runtime](ctx, eAns.s.o.Backend, clusterKey(primaryID, keyRuntime))
 		return len(rt.Threads) == 1 && rt.Threads[0].Conv == "conv-t"
 	})
 	acancel()
@@ -1524,7 +1538,7 @@ func TestBotOnMessageCallbackEnqueueAndAnswerEdges(t *testing.T) {
 	// answerOne edges:
 	// 1) group unlinked while question waited -> returns without calling AI.
 	eA1 := newEnv(t, nil)
-	eA1.s.answerOne(ctx, ask{chat: groupID, text: "hi", user: tgUser{ID: 1}})
+	eA1.s.answerOne(ctx, ask{cluster: primaryID, chat: groupID, text: "hi", user: tgUser{ID: 1}})
 	if len(eA1.ai.questions) != 0 {
 		t.Fatal("answered for unlinked group")
 	}
@@ -1532,7 +1546,7 @@ func TestBotOnMessageCallbackEnqueueAndAnswerEdges(t *testing.T) {
 	// 2) s.client() fails -> returns without calling AI.
 	eA2 := newEnv(t, func(o *Options) { o.TokenFile = "" })
 	eA2.linkGroup(t)
-	eA2.s.answerOne(ctx, ask{chat: groupID, text: "hi", user: tgUser{ID: 1}})
+	eA2.s.answerOne(ctx, ask{cluster: primaryID, chat: groupID, text: "hi", user: tgUser{ID: 1}})
 	if len(eA2.ai.questions) != 0 {
 		t.Fatal("answered without bot token")
 	}
@@ -1541,7 +1555,7 @@ func TestBotOnMessageCallbackEnqueueAndAnswerEdges(t *testing.T) {
 	eA3 := newEnv(t, nil)
 	eA3.linkGroup(t)
 	eA3.ai.answer = Answer{Conv: "", Text: "   "}
-	eA3.s.answerOne(ctx, ask{chat: groupID, text: "hi", user: tgUser{ID: 1}})
+	eA3.s.answerOne(ctx, ask{cluster: primaryID, chat: groupID, text: "hi", user: tgUser{ID: 1}})
 	if m := last(t, eA3); m.Text != "I have no answer to that." {
 		t.Fatalf("empty answer fallback: %+v", m)
 	}
@@ -1550,7 +1564,7 @@ func TestBotOnMessageCallbackEnqueueAndAnswerEdges(t *testing.T) {
 	eA4 := newEnv(t, nil)
 	eA4.linkGroup(t)
 	eA4.tg.fail["sendMessage"] = "Bad Request: fail"
-	eA4.s.answerOne(ctx, ask{chat: groupID, text: "hi", user: tgUser{ID: 1}})
+	eA4.s.answerOne(ctx, ask{cluster: primaryID, chat: groupID, text: "hi", user: tgUser{ID: 1}})
 	if !strings.Contains(eA4.logs.String(), "cannot send an answer") {
 		t.Fatalf("send answer fail log: %s", eA4.logs.String())
 	}
@@ -1558,12 +1572,12 @@ func TestBotOnMessageCallbackEnqueueAndAnswerEdges(t *testing.T) {
 	// 5) Threads trimmed when exceeding maxThreads.
 	eA5 := newEnv(t, nil)
 	eA5.linkGroup(t)
-	_ = mutate(ctx, eA5.s.o.Backend, keyRuntime, func(rt *runtime) error {
+	_ = mutate(ctx, eA5.s.o.Backend, clusterKey(primaryID, keyRuntime), func(rt *runtime) error {
 		rt.Threads = make([]thread, maxThreads)
 		return nil
 	})
-	eA5.s.answerOne(ctx, ask{chat: groupID, text: "hi", user: tgUser{ID: 1}})
-	rtA5, _ := read[runtime](ctx, eA5.s.o.Backend, keyRuntime)
+	eA5.s.answerOne(ctx, ask{cluster: primaryID, chat: groupID, text: "hi", user: tgUser{ID: 1}})
+	rtA5, _ := read[runtime](ctx, eA5.s.o.Backend, clusterKey(primaryID, keyRuntime))
 	if len(rtA5.Threads) != maxThreads || rtA5.Threads[maxThreads-1].Conv != "conv-1" {
 		t.Fatalf("threads trim: len=%d", len(rtA5.Threads))
 	}
@@ -1573,7 +1587,7 @@ func TestBotOnMessageCallbackEnqueueAndAnswerEdges(t *testing.T) {
 	eA6 := newEnv(t, func(o *Options) { o.Backend = ssA6 })
 	eA6.linkGroup(t)
 	ssA6.set(func(s *scriptedStore) { s.saveErr = errors.New("thread save err") })
-	eA6.s.answerOne(ctx, ask{chat: groupID, text: "hi", user: tgUser{ID: 1}})
+	eA6.s.answerOne(ctx, ask{cluster: primaryID, chat: groupID, text: "hi", user: tgUser{ID: 1}})
 	if !strings.Contains(eA6.logs.String(), "cannot remember the thread") {
 		t.Fatalf("thread save fail log: %s", eA6.logs.String())
 	}
@@ -1588,38 +1602,38 @@ func TestTokenAndSwitchCoverage(t *testing.T) {
 	}
 
 	// token() error when stored token record cannot be decoded.
-	ssTok := &scriptedStore{data: map[string][]byte{keyToken: []byte("{")}}
+	ssTok := &scriptedStore{data: map[string][]byte{clusterKey(primaryID, keyToken): []byte("{")}}
 	eTok := webEnv(t, func(o *Options) { o.Backend = ssTok })
-	if _, _, err := eTok.s.token(ctx); err == nil || !strings.Contains(err.Error(), "cannot be read") {
+	if _, _, err := eTok.s.token(ctx, primaryID); err == nil || !strings.Contains(err.Error(), "cannot be read") {
 		t.Fatalf("corrupt token record: %v", err)
 	}
 
 	// SetToken seal failure when TokenKey has invalid length (non-empty, != store.KeySize).
 	eBadKey := webEnv(t, func(o *Options) { o.TokenKey = []byte("too-short") })
-	if err := eBadKey.s.SetToken(ctx, testToken, "root"); err == nil || !strings.Contains(err.Error(), "cannot seal") {
+	if err := eBadKey.s.SetToken(ctx, primaryID, testToken, "root"); err == nil || !strings.Contains(err.Error(), "cannot seal") {
 		t.Fatalf("bad token key: %v", err)
 	}
 
 	// Enabled() success and store-failure fallback, plus SetEnabled() store failure.
 	ssSw := &scriptedStore{}
 	eSw := webEnv(t, func(o *Options) { o.Backend = ssSw; o.Enabled = true })
-	if on, err := eSw.s.Enabled(ctx); err != nil || !on {
+	if on, err := eSw.s.Enabled(ctx, primaryID); err != nil || !on {
 		t.Fatalf("Enabled default: %v %v", on, err)
 	}
-	if err := eSw.s.SetEnabled(ctx, false, "root"); err != nil {
+	if err := eSw.s.SetEnabled(ctx, primaryID, false, "root"); err != nil {
 		t.Fatal(err)
 	}
-	if on, err := eSw.s.Enabled(ctx); err != nil || on {
+	if on, err := eSw.s.Enabled(ctx, primaryID); err != nil || on {
 		t.Fatalf("Enabled after off: %v %v", on, err)
 	}
 	ssSw.set(func(s *scriptedStore) {
 		s.loadErr = errors.New("switch load down")
 		s.saveErr = errors.New("switch save down")
 	})
-	if on, err := eSw.s.Enabled(ctx); err == nil || on {
+	if on, err := eSw.s.Enabled(ctx, primaryID); err == nil || on {
 		t.Fatalf("Enabled load fail: %v %v", on, err)
 	}
-	if err := eSw.s.SetEnabled(ctx, true, "root"); err == nil {
+	if err := eSw.s.SetEnabled(ctx, primaryID, true, "root"); err == nil {
 		t.Fatal("SetEnabled accepted save failure")
 	}
 
@@ -1629,27 +1643,27 @@ func TestTokenAndSwitchCoverage(t *testing.T) {
 		t.Fatal(err)
 	}
 	eBadFile := newEnv(t, func(o *Options) { o.TokenFile = badFile })
-	v, err := eBadFile.s.View(ctx)
+	v, err := eBadFile.s.View(ctx, primaryID)
 	if err != nil || v.TokenSet || v.TokenSource != SourceFile || v.TokenProblem == "" {
 		t.Fatalf("View bad token file: %+v %v", v, err)
 	}
-	// With TokenFile set, View loads settings(1), link(2), runtime(3), switch(4).
-	ssView := &scriptedStore{loadErr: errors.New("switch read fail"), failLoadAt: 4}
+	// Corrupt switch fails View.
+	ssView := &scriptedStore{data: map[string][]byte{clusterKey(primaryID, keySwitch): []byte("{")}}
 	eViewErr := newEnv(t, func(o *Options) { o.Backend = ssView })
-	if _, err := eViewErr.s.View(ctx); err == nil || !strings.Contains(err.Error(), "switch read fail") {
-		t.Fatalf("View switch load error: %v", err)
+	if _, err := eViewErr.s.View(ctx, primaryID); err == nil {
+		t.Fatal("View accepted corrupt switch")
 	}
 
-	// supervise: logs warning when reading the switch fails while running.
+	// supervise: logs warning when reading the switches fails while running.
 	ssSup := &scriptedStore{loadErr: errors.New("switch backend down")}
-	eSup := webEnv(t, func(o *Options) { o.Backend = ssSup; o.Enabled = false })
+	eSup := webEnv(t, func(o *Options) { o.Backend = ssSup; o.Enabled = true })
 	eSup.s.Start()
 	waitFor(t, "supervise logs switch read failure", func() bool {
-		return strings.Contains(eSup.logs.String(), "cannot read the switch")
+		return strings.Contains(eSup.logs.String(), "cannot read the switches")
 	})
 	eSup.s.Close()
 
-	// poll: rotating the token replaces the client in-place and re-runs getMe with the new token.
+	// runLeader: rotating the token stops the old poller and starts one with the new token.
 	const tok1 = "123456:FIRST-token-value-abcdef"
 	const tok2 = "654321:SECOND-token-value-ghijkl"
 	var seenTok1, seenTok2 atomic.Int32
@@ -1671,20 +1685,195 @@ func TestTokenAndSwitchCoverage(t *testing.T) {
 		o.APIBase = srv.URL
 		o.Enabled = true
 	})
-	if err := eRot.s.SetToken(ctx, tok1, "root"); err != nil {
+	if err := eRot.s.SetToken(ctx, primaryID, tok1, "root"); err != nil {
 		t.Fatal(err)
 	}
-	pctx, pcancel := context.WithCancel(ctx)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		eRot.s.poll(pctx)
-	}()
+	eRot.s.Start()
+	defer eRot.s.Close()
 	waitFor(t, "poll uses tok1", func() bool { return seenTok1.Load() >= 1 })
-	if err := eRot.s.SetToken(ctx, tok2, "root"); err != nil {
+	if err := eRot.s.SetToken(ctx, primaryID, tok2, "root"); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "poll rotates to tok2", func() bool { return seenTok2.Load() >= 1 })
-	pcancel()
-	<-done
+}
+
+func TestPerClusterCoverageEdges(t *testing.T) {
+	ctx := t.Context()
+
+	// nil Kick is a no-op; UsernameFor handles default and remote.
+	var nilSvc *Service
+	nilSvc.Kick()
+	if UsernameFor("") != "_telegram" || UsernameFor(primaryID) != "_telegram" || UsernameFor("prod") != "_telegram-prod" {
+		t.Fatalf("UsernameFor: %q %q %q", UsernameFor(""), UsernameFor(primaryID), UsernameFor("prod"))
+	}
+
+	// sortClusterIDs orders default first, then lexicographically.
+	ids := []string{"zeta", "alpha", primaryID}
+	sortClusterIDs(ids)
+	if !slices.Equal(ids, []string{primaryID, "alpha", "zeta"}) {
+		t.Fatalf("sortClusterIDs: %v", ids)
+	}
+
+	// Invalid cluster ID is rejected across public methods.
+	e := webEnv(t, nil)
+	bad := "BAD CLUSTER"
+	if _, err := e.s.Settings(ctx, bad); !errors.Is(err, ErrInvalid) {
+		t.Errorf("Settings bad: %v", err)
+	}
+	if _, err := e.s.PutSettings(ctx, bad, DefaultSettings()); !errors.Is(err, ErrInvalid) {
+		t.Errorf("PutSettings bad: %v", err)
+	}
+	if _, _, err := e.s.LinkCode(ctx, bad); !errors.Is(err, ErrInvalid) {
+		t.Errorf("LinkCode bad: %v", err)
+	}
+	if err := e.s.Unlink(ctx, bad); !errors.Is(err, ErrInvalid) {
+		t.Errorf("Unlink bad: %v", err)
+	}
+	if err := e.s.SendTest(ctx, bad); !errors.Is(err, ErrInvalid) {
+		t.Errorf("SendTest bad: %v", err)
+	}
+	if _, _, err := e.s.token(ctx, bad); !errors.Is(err, ErrInvalid) {
+		t.Errorf("token bad: %v", err)
+	}
+	if err := e.s.SetToken(ctx, bad, testToken, "root"); !errors.Is(err, ErrInvalid) {
+		t.Errorf("SetToken bad: %v", err)
+	}
+	if err := e.s.ClearToken(ctx, bad); !errors.Is(err, ErrInvalid) {
+		t.Errorf("ClearToken bad: %v", err)
+	}
+	if _, err := e.s.Enabled(ctx, bad); !errors.Is(err, ErrInvalid) {
+		t.Errorf("Enabled bad: %v", err)
+	}
+	if err := e.s.SetEnabled(ctx, bad, true, "root"); !errors.Is(err, ErrInvalid) {
+		t.Errorf("SetEnabled bad: %v", err)
+	}
+
+	// Settings() happy path and load error.
+	if st, err := e.s.Settings(ctx, primaryID); err != nil || st.RepeatHours != 4 {
+		t.Fatalf("Settings: %+v %v", st, err)
+	}
+	sErr, _ := New(Options{Backend: &scriptedStore{loadErr: errors.New("down")}})
+	if _, err := sErr.Settings(ctx, primaryID); err == nil {
+		t.Error("Settings ignored load error")
+	}
+	if _, err := sErr.List(ctx, []ClusterInfo{{ID: primaryID, Primary: true}}); err == nil {
+		t.Error("List ignored load error")
+	}
+	// List with nil slice uses s.clusters() and propagates corrupt key error.
+	if sum, err := e.s.List(ctx, nil); err != nil || len(sum) != 1 || sum[0].Cluster != primaryID {
+		t.Fatalf("List nil: %+v %v", sum, err)
+	}
+	sCorrupt, _ := New(Options{Backend: &scriptedStore{data: map[string][]byte{clusterKey(primaryID, keySettings): []byte("{")}}})
+	if _, err := sCorrupt.List(ctx, nil); err == nil {
+		t.Error("List ignored corrupt view")
+	}
+
+	// setClusterStatusError logs warning when store fails.
+	eStatErr := webEnv(t, func(o *Options) { o.Backend = &scriptedStore{saveErr: errors.New("save fail")} })
+	eStatErr.s.setClusterStatusError(ctx, primaryID, errors.New("bad token"))
+	if !strings.Contains(eStatErr.logs.String(), "cannot write the status") {
+		t.Fatalf("setClusterStatusError log: %s", eStatErr.logs.String())
+	}
+
+	// Migrate edge cases:
+	// 1) Load failure returns error.
+	sMigLoad, _ := New(Options{Backend: &scriptedStore{loadErr: errors.New("mig load")}})
+	if _, err := sMigLoad.Migrate(ctx); err == nil {
+		t.Error("Migrate ignored Load error")
+	}
+	// 2) BackupFile pointing into invalid path returns error.
+	bRaw := store.NewMemoryBackend()
+	snap, _ := bRaw.Load(ctx)
+	_ = bRaw.Save(ctx, snap, map[string][]byte{keySwitch: []byte(`{"set":true,"enabled":true}`)})
+	sMigBadBak, _ := New(Options{Backend: bRaw, BackupFile: filepath.Join(t.TempDir(), "no-such-dir", "bak")})
+	if _, err := sMigBadBak.Migrate(ctx); err == nil {
+		t.Error("Migrate ignored BackupFile write error")
+	}
+	// 3) SourceFile absent on disk falls back to JSON snapshot backup; TokenFile populates bot state; CAS conflict retries.
+	dir := t.TempDir()
+	bakPath := filepath.Join(dir, "alerts.json.v1.bak")
+	ssMig := &scriptedStore{
+		data: map[string][]byte{
+			keyRuntime: []byte(`{"offset":19,"status":{"botName":"filebot"}}`),
+		},
+		saveErr:  store.ErrConflict,
+		saveErrs: 1,
+	}
+	eMigFile := newEnv(t, func(o *Options) {
+		o.Backend = ssMig
+		o.SourceFile = filepath.Join(dir, "missing.json")
+		o.BackupFile = bakPath
+	})
+	if migrated, err := eMigFile.s.Migrate(ctx); err != nil || !migrated {
+		t.Fatalf("Migrate fallback backup + conflict retry: %v %v", migrated, err)
+	}
+	if _, err := os.Stat(bakPath); err != nil {
+		t.Fatalf("fallback backup not created: %v", err)
+	}
+	if bs, err := read[botState](ctx, ssMig, botKey(tokenHash(testToken))); err != nil || bs.Offset != 19 {
+		t.Fatalf("TokenFile bot state migration: %+v %v", bs, err)
+	}
+	// 4) Migrate with Save permanent error and CAS exhaustion.
+	ssMigFail := &scriptedStore{data: map[string][]byte{keySwitch: []byte(`{"set":true}`)}, saveErr: errors.New("disk full")}
+	sMigFail, _ := New(Options{Backend: ssMigFail})
+	if _, err := sMigFail.Migrate(ctx); err == nil {
+		t.Error("Migrate ignored Save error")
+	}
+	ssMigConf := &scriptedStore{data: map[string][]byte{keySwitch: []byte(`{"set":true}`)}, saveErr: store.ErrConflict}
+	sMigConf, _ := New(Options{Backend: ssMigConf})
+	if _, err := sMigConf.Migrate(ctx); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("Migrate CAS exhaustion: %v", err)
+	}
+
+	// Check rejects unknown cluster suffix and bad legacy keys.
+	if err := Check(map[string][]byte{clusterKey("prod", "unknown"): []byte(`{}`)}); err == nil {
+		t.Fatal("Check accepted unknown cluster suffix")
+	}
+	if err := Check(map[string][]byte{keySwitch: []byte(`{`)}); err == nil {
+		t.Error("Check accepted corrupt legacy switch")
+	}
+	// Legacy v1 token without re-sealing (e.g. restored backup before migration or no key during migration) still opens on primary.
+	sealedLegacy, _ := store.Seal(key32(), tokenAADLegacy, []byte(testToken))
+	tokRaw, _ := json.Marshal(tokenRecord{Sealed: sealedLegacy})
+	eLegTok := webEnv(t, func(o *Options) {
+		o.Backend = &scriptedStore{data: map[string][]byte{clusterKey(primaryID, keyToken): tokRaw}}
+	})
+	if tok, src, err := eLegTok.s.token(ctx, primaryID); err != nil || tok != testToken || src != SourceWeb {
+		t.Fatalf("legacy token open fallback: %q %q %v", tok, src, err)
+	}
+	// ClearToken when backend fails returns error.
+	eClrFail := webEnv(t, func(o *Options) { o.Backend = &scriptedStore{loadErr: errors.New("down")} })
+	if err := eClrFail.s.ClearToken(ctx, primaryID); err == nil {
+		t.Error("ClearToken ignored backend error")
+	}
+
+	// onCallback: delivery found on second cluster sharing the group; and store error logged.
+	eCB2 := webEnv(t, func(o *Options) {
+		o.Clusters = func() []ClusterInfo { return []ClusterInfo{{ID: primaryID, Primary: true}, {ID: "prod"}} }
+	})
+	eCB2.s.now = eCB2.clock.now
+	_ = eCB2.s.SetToken(ctx, primaryID, testToken, "root")
+	_ = eCB2.s.SetToken(ctx, "prod", testToken, "root")
+	eCB2.linkClusterGroup(t, primaryID, groupID, "Shared")
+	eCB2.linkClusterGroup(t, "prod", groupID, "Shared")
+	_ = mutate(ctx, eCB2.s.o.Backend, clusterKey("prod", keyRuntime), func(rt *runtime) error {
+		rt.Deliveries = []Delivery{{ID: "del-prod", Kind: KindCrashLoop, State: "firing", Count: 1, Items: []string{"ns/pod"}}}
+		return nil
+	})
+	eCB2.deliverClusters(t, primaryID, []string{primaryID, "prod"}, tgUpdate{
+		UpdateID: 7777,
+		Callback: &tgCallback{ID: "cb-prod", From: tgUser{ID: 3, FirstName: "Bo"}, Data: "ask:del-prod", Message: &tgMessage{MessageID: 10, Chat: tgChat{ID: groupID}}},
+	})
+	if len(eCB2.ai.questions) != 1 || eCB2.ai.questions[0].Cluster != "prod" {
+		t.Fatalf("callback routed to wrong cluster: %+v", eCB2.ai.questions)
+	}
+
+	// refreshSwitches keeps old enabled state when a single cluster's switch JSON is corrupt.
+	eRef := webEnv(t, func(o *Options) {
+		o.Enabled = true
+		o.Backend = &scriptedStore{data: map[string][]byte{clusterKey(primaryID, keySwitch): []byte(`{`)}}
+	})
+	if !eRef.s.refreshSwitches(ctx) {
+		t.Fatal("refreshSwitches dropped previous enabled state on corrupt switch")
+	}
 }

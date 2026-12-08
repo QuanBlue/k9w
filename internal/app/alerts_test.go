@@ -19,28 +19,44 @@ import (
 	"github.com/QuanBlue/k9w/internal/ai"
 	"github.com/QuanBlue/k9w/internal/alerts"
 	"github.com/QuanBlue/k9w/internal/audit"
+	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/kube"
 	"github.com/QuanBlue/k9w/internal/stats"
 	"github.com/QuanBlue/k9w/internal/store"
 )
 
-const botToken = "987654:APP-SECRET-bot-token-value"
+const (
+	botToken  = "987654:APP-SECRET-bot-token-value"
+	botToken2 = "112233:SECOND-SECRET-bot-token-xyz"
+)
 
-// tgStub is a small Bot API: queued updates, recorded messages.
+const (
+	alertsOverviewPath = "/api/admin/alerts"
+	defaultAlertsPath  = "/api/admin/clusters/default/alerts"
+	prodAlertsPath     = "/api/admin/clusters/prod/alerts"
+)
+
+// tgStub is a small Bot API supporting one or more tokens: queued updates,
+// recorded messages.
 type tgStub struct {
 	srv     *httptest.Server
 	mu      sync.Mutex
 	next    int64
-	updates []map[string]any
+	tokens  map[string]bool
+	updates map[string][]map[string]any
 	sent    []string
 }
 
 func newTGStub(t *testing.T) *tgStub {
-	s := &tgStub{}
+	s := &tgStub{
+		tokens:  map[string]bool{botToken: true, botToken2: true},
+		updates: map[string][]map[string]any{},
+	}
 	s.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		method, ok := strings.CutPrefix(r.URL.Path, "/bot"+botToken+"/")
-		if !ok {
+		rest, ok := strings.CutPrefix(r.URL.Path, "/bot")
+		tok, method, cut := strings.Cut(rest, "/")
+		if !ok || !cut || !s.tokens[tok] {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
@@ -60,7 +76,7 @@ func newTGStub(t *testing.T) *tgStub {
 			result = map[string]any{"id": 42, "is_bot": true, "username": "k9w_bot"}
 		case "getUpdates":
 			out := []map[string]any{}
-			for _, u := range s.updates {
+			for _, u := range s.updates[tok] {
 				if u["update_id"].(int64) >= p.Offset {
 					out = append(out, u)
 				}
@@ -77,13 +93,17 @@ func newTGStub(t *testing.T) *tgStub {
 }
 
 func (s *tgStub) say(text string) {
+	s.sayOn(botToken, -100, text)
+}
+
+func (s *tgStub) sayOn(tok string, chatID int64, text string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.next++
-	s.updates = append(s.updates, map[string]any{"update_id": s.next, "message": map[string]any{
+	s.updates[tok] = append(s.updates[tok], map[string]any{"update_id": s.next, "message": map[string]any{
 		"message_id": 100 + s.next, "text": text,
 		"from": map[string]any{"id": 7, "first_name": "Ann"},
-		"chat": map[string]any{"id": -100, "type": "supergroup", "title": "Ops"},
+		"chat": map[string]any{"id": chatID, "type": "supergroup", "title": "Ops"},
 	}})
 }
 
@@ -125,19 +145,20 @@ func (p *groupProvider) Complete(_ context.Context, req ai.Request, on func(stri
 	return &ai.Response{Stop: ai.StopEnd, Message: ai.Message{Role: ai.RoleAssistant, Text: "Open k9w to do that."}}, nil
 }
 
-func newAlertsEnv(t *testing.T, tg *tgStub, prov ai.Provider) (*env, *config.Config, *syncBuffer) {
+func newAlertsEnv(t *testing.T, tg *tgStub, prov ai.Provider, extra ...string) (*env, *config.Config, *syncBuffer) {
 	t.Helper()
 	token := filepath.Join(t.TempDir(), "token")
 	if err := os.WriteFile(token, []byte(botToken), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	logs := &syncBuffer{}
+	flags := append([]string{"--feature-ai", "--alerts", "--alerts-telegram-token-file=" + token, "--alerts-telegram-poll-timeout=1s"}, extra...)
 	e := newEnvDeps(t, "", func(d *Deps) {
 		d.TelegramAPI, d.AlertsTick = tg.srv.URL, 20*time.Millisecond
 		d.Logger = debugLogger(logs)
 		d.AIConfig = &ai.Config{Providers: []ai.ProviderConfig{{ID: "local", Type: "openai", BaseURL: "http://ollama:11434/v1", AllowInsecure: true, Models: []ai.ModelConfig{{ID: "qwen"}}}}}
 		d.AIProvider = func(*ai.ProviderConfig) (ai.Provider, error) { return prov, nil }
-	}, "--feature-ai", "--alerts", "--alerts-telegram-token-file="+token, "--alerts-telegram-poll-timeout=1s")
+	}, flags...)
 	cfg, err := config.Load([]string{"--kubeconfig=/unused", "--users-file=/unused/users.json", "--external-url", e.origin}, func(string) string { return "" }, io.Discard)
 	if err != nil {
 		t.Fatal(err)
@@ -159,33 +180,42 @@ func TestAlertsConsoleAndGroupChat(t *testing.T) {
 	bob.enroll("bob")
 
 	for _, r := range []resp{
-		bob.do("GET", "/api/admin/alerts", ""),
-		bob.do("PUT", "/api/admin/alerts/settings", `{}`),
-		bob.post("/api/admin/alerts/link-code", `{}`),
-		bob.do("DELETE", "/api/admin/alerts/link", ""),
-		bob.post("/api/admin/alerts/test", `{}`),
+		bob.do("GET", alertsOverviewPath, ""),
+		bob.do("GET", defaultAlertsPath, ""),
+		bob.do("PUT", defaultAlertsPath+"/settings", `{}`),
+		bob.post(defaultAlertsPath+"/link-code", `{}`),
+		bob.do("DELETE", defaultAlertsPath+"/link", ""),
+		bob.post(defaultAlertsPath+"/test", `{}`),
 	} {
 		expect(t, keep(r), 403, "admin_required")
 	}
 
-	r := keep(root.do("GET", "/api/admin/alerts", ""))
+	// Overview lists primary cluster.
+	ov := keep(root.do("GET", alertsOverviewPath, "")).json()
+	rows, _ := ov["clusters"].([]any)
+	if ov["superAdmin"] != true || len(rows) != 1 || rows[0].(map[string]any)["cluster"] != "default" {
+		t.Fatalf("overview %v", ov)
+	}
+
+	r := keep(root.do("GET", defaultAlertsPath, ""))
 	v := r.json()
-	if r.status != 200 || v["enabled"] != true || v["tokenSet"] != true || v["linked"] != false || v["ai"] != true || len(v["models"].([]any)) != 1 {
+	if r.status != 200 || v["cluster"] != "default" || v["enabled"] != true || v["tokenSet"] != true || v["canManageBot"] != true || v["linked"] != false || v["ai"] != true || len(v["models"].([]any)) != 1 {
 		t.Fatalf("view %d %s", r.status, r.body)
 	}
-	expect(t, keep(root.post("/api/admin/alerts/test", `{}`)), 409, "not_linked")
-	expect(t, keep(root.do("PUT", "/api/admin/alerts/settings", `{"identity":{"role":"super-admin"}}`)), 400, "invalid_settings")
-	expect(t, keep(root.do("PUT", "/api/admin/alerts/settings", `{"token":"x"}`)), 400, "invalid_settings")
-	expect(t, keep(root.do("PUT", "/api/admin/alerts/settings", `{"chat":true,"identity":{"role":"admin"}}`)), 200, "")
+	expect(t, keep(root.do("GET", "/api/admin/clusters/missing/alerts", "")), 404, "unknown_cluster")
+	expect(t, keep(root.post(defaultAlertsPath+"/test", `{}`)), 409, "not_linked")
+	expect(t, keep(root.do("PUT", defaultAlertsPath+"/settings", `{"identity":{"role":"super-admin"}}`)), 400, "invalid_settings")
+	expect(t, keep(root.do("PUT", defaultAlertsPath+"/settings", `{"token":"x"}`)), 400, "invalid_settings")
+	expect(t, keep(root.do("PUT", defaultAlertsPath+"/settings", `{"chat":true,"identity":{"role":"admin"}}`)), 200, "")
 
-	r = keep(root.post("/api/admin/alerts/link-code", `{}`))
+	r = keep(root.post(defaultAlertsPath+"/link-code", `{}`))
 	code, _ := r.json()["code"].(string)
 	if r.status != 200 || code == "" {
 		t.Fatalf("code %d %s", r.status, r.body)
 	}
 	tg.say("/link " + code)
 	tg.waitFor(t, "now linked")
-	expect(t, keep(root.post("/api/admin/alerts/test", `{}`)), 204, "")
+	expect(t, keep(root.post(defaultAlertsPath+"/test", `{}`)), 204, "")
 	tg.waitFor(t, "test message")
 
 	// Even with the admin role, no Secret is read and nothing is proposed.
@@ -205,7 +235,7 @@ func TestAlertsConsoleAndGroupChat(t *testing.T) {
 	prov.mu.Unlock()
 	// The reader of the group, built as the app builds it, refuses Secrets
 	// whatever the role, and impersonates the role's group only.
-	rd, err := groupAssistant{cfg: cfg, reg: e.app.Clusters, ai: e.app.ai}.reader(alerts.GroupIdentity{Role: alerts.RoleAdmin})
+	rd, err := groupAssistant{cfg: cfg, reg: e.app.Clusters, ai: e.app.ai}.reader(clusters.DefaultID, alerts.GroupIdentity{Role: alerts.RoleAdmin})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,14 +263,14 @@ func TestAlertsConsoleAndGroupChat(t *testing.T) {
 		t.Errorf("no request as the group's role: %v", e.kube.requests())
 	}
 
-	r = keep(root.do("GET", "/api/admin/alerts", ""))
+	r = keep(root.do("GET", defaultAlertsPath, ""))
 	if v := r.json(); v["linked"] != true || v["chatTitle"] != "Ops" {
 		t.Fatalf("view %s", r.body)
 	}
-	expect(t, keep(root.do("DELETE", "/api/admin/alerts/link", "")), 204, "")
+	expect(t, keep(root.do("DELETE", defaultAlertsPath+"/link", "")), 204, "")
 
 	logged := e.audit.String()
-	for _, want := range []string{"alert_settings", "telegram_link_code", "telegram_link", "alert_test", "telegram_question", "telegram_unlink", "tg_user=7 group=-100 len="} {
+	for _, want := range []string{"alert_settings", "telegram_link_code", "telegram_link", "alert_test", "telegram_question", "telegram_unlink", "cluster=default", "tg_user=7 group=-100 len="} {
 		if !strings.Contains(logged, want) {
 			t.Errorf("audit lacks %s", want)
 		}
@@ -255,26 +285,129 @@ func TestAlertsConsoleAndGroupChat(t *testing.T) {
 	}
 }
 
+// Per-cluster permissions:
+//   - super-admin can see and manage every cluster (including tokens, links, assistant settings).
+//   - a cluster-admin of prod sees ONLY prod in the overview, can edit prod's switch, rules,
+//     limits, and send test messages, but gets 403 on bot token, link/unlink, assistant
+//     settings, and any other cluster.
+//   - non-admins (viewer/editor) get 403 on everything.
+func TestAlertsPerClusterPermissions(t *testing.T) {
+	tg := newTGStub(t)
+	base := newEnvDeps(t, "", func(d *Deps) {
+		d.TelegramAPI, d.AlertsTick = tg.srv.URL, 20*time.Millisecond
+	}, "--cluster-allow-cidrs=127.0.0.0/8", "--alerts-telegram-poll-timeout=1s")
+	e, root, pat := scopedEnvOf(t, base)
+
+	// A viewer and an editor are refused everywhere.
+	e.addUser("vic", "k9w:viewer")
+	vic := e.client()
+	vic.enroll("vic")
+	for _, r := range []resp{
+		vic.do("GET", alertsOverviewPath, ""),
+		vic.do("GET", prodAlertsPath, ""),
+		vic.do("PUT", prodAlertsPath+"/enabled", `{"enabled":true}`),
+		vic.do("PUT", prodAlertsPath+"/settings", `{"repeatHours":2}`),
+		vic.post(prodAlertsPath+"/test", `{}`),
+	} {
+		expect(t, r, 403, "admin_required")
+	}
+
+	// Super-admin sees both default and prod in overview, sets prod's bot token, turns prod on, and links prod's group.
+	ovRoot := root.do("GET", alertsOverviewPath, "").json()
+	if ovRoot["superAdmin"] != true || len(ovRoot["clusters"].([]any)) != 2 {
+		t.Fatalf("root overview: %v", ovRoot)
+	}
+	expect(t, root.do("PUT", prodAlertsPath+"/token", `{"token":"`+botToken2+`"}`), 200, "")
+	expect(t, root.do("PUT", prodAlertsPath+"/enabled", `{"enabled":true}`), 200, "")
+	code, _ := root.post(prodAlertsPath+"/link-code", `{}`).json()["code"].(string)
+	if code == "" {
+		t.Fatal("missing prod link code")
+	}
+	tg.sayOn(botToken2, -200, "/link "+code)
+	tg.waitFor(t, "cluster <code>prod</code>")
+
+	// Pat (cluster-admin of prod ONLY):
+	// 1) Overview shows ONLY prod, with superAdmin=false.
+	ovPat := pat.do("GET", alertsOverviewPath, "").json()
+	patRows, _ := ovPat["clusters"].([]any)
+	if ovPat["superAdmin"] != false || len(patRows) != 1 || patRows[0].(map[string]any)["cluster"] != "prod" {
+		t.Fatalf("pat overview: %v", ovPat)
+	}
+	// 2) Pat can view prod (canManageBot=false) and cannot view/edit default.
+	vp := pat.do("GET", prodAlertsPath, "").json()
+	if vp["cluster"] != "prod" || vp["canManageBot"] != false || vp["linked"] != true || vp["tokenSet"] != true {
+		t.Fatalf("pat prod view: %v", vp)
+	}
+	expect(t, pat.do("GET", defaultAlertsPath, ""), 403, "cluster_admin_required")
+	expect(t, pat.do("PUT", defaultAlertsPath+"/enabled", `{"enabled":true}`), 403, "cluster_admin_required")
+	expect(t, pat.do("PUT", defaultAlertsPath+"/settings", `{"repeatHours":2}`), 403, "cluster_admin_required")
+	expect(t, pat.post(defaultAlertsPath+"/test", `{}`), 403, "cluster_admin_required")
+
+	// 3) Pat CANNOT set/clear prod's bot token or link/unlink prod's group (super-admin only).
+	expect(t, pat.do("PUT", prodAlertsPath+"/token", `{"token":"`+botToken+`"}`), 403, "admin_required")
+	expect(t, pat.do("DELETE", prodAlertsPath+"/token", ""), 403, "admin_required")
+	expect(t, pat.post(prodAlertsPath+"/link-code", `{}`), 403, "admin_required")
+	expect(t, pat.do("DELETE", prodAlertsPath+"/link", ""), 403, "admin_required")
+
+	// 4) Pat CANNOT change prod's group assistant settings (chat, identity role/namespaces, model).
+	expect(t, pat.do("PUT", prodAlertsPath+"/settings", `{"chat":false}`), 403, "cluster_admin_required")
+	expect(t, pat.do("PUT", prodAlertsPath+"/settings", `{"identity":{"role":"editor","namespaces":[]}}`), 403, "cluster_admin_required")
+	expect(t, pat.do("PUT", prodAlertsPath+"/settings", `{"identity":{"role":"viewer","namespaces":["web"]}}`), 403, "cluster_admin_required")
+	expect(t, pat.do("PUT", prodAlertsPath+"/settings", `{"model":"other/m"}`), 403, "cluster_admin_required")
+
+	// 5) Pat CAN edit prod's rules, limits, and switch (with step-up), and send a test message (CSRF only).
+	// Unchanged assistant fields in the body are tolerated.
+	r := pat.do("PUT", prodAlertsPath+"/settings", `{"rules":{"crashloop":{"enabled":false}},"repeatHours":6,"maxPerHour":15,"chat":true,"identity":{"role":"viewer","namespaces":[]},"model":""}`)
+	if r.status != 200 {
+		t.Fatalf("pat putSettings: %d %s", r.status, r.body)
+	}
+	gotSt := r.json()
+	if gotSt["repeatHours"] != float64(6) || gotSt["maxPerHour"] != float64(15) {
+		t.Fatalf("pat saved settings: %v", gotSt)
+	}
+	expect(t, pat.post(prodAlertsPath+"/test", `{}`), 204, "")
+	tg.waitFor(t, "[prod]")
+	// Pat can toggle prod's switch off and back on.
+	if v := pat.do("PUT", prodAlertsPath+"/enabled", `{"enabled":false}`).json(); v["enabled"] != false {
+		t.Fatalf("pat switch off: %v", v)
+	}
+	if v := pat.do("PUT", prodAlertsPath+"/enabled", `{"enabled":true}`).json(); v["enabled"] != true {
+		t.Fatalf("pat switch on: %v", v)
+	}
+
+	// Audit log recorded cluster=prod on mutations and denials, and never leaks tokens.
+	logged := e.audit.String()
+	if !strings.Contains(logged, "cluster=prod") || strings.Contains(logged, "SECOND-SECRET") {
+		t.Fatalf("audit: %s", logged)
+	}
+}
+
 func TestAlertsOff(t *testing.T) {
 	e := newEnv(t)
 	e.addUser("root", "k9w:super-admin")
 	root := e.client()
 	root.enroll("root")
-	r := root.do("GET", "/api/admin/alerts", "")
+	r := root.do("GET", defaultAlertsPath, "")
 	if r.status != 200 || r.json()["enabled"] != false {
 		t.Fatalf("view %d %s", r.status, r.body)
 	}
-	expect(t, root.post("/api/admin/alerts/link-code", `{}`), 409, "alerts_disabled")
+	expect(t, root.post(defaultAlertsPath+"/link-code", `{}`), 409, "alerts_disabled")
 }
 
 func TestSecurityEvent(t *testing.T) {
-	e := audit.Event{User: "eve", SourceIP: netip.MustParseAddr("192.0.2.9"), Detail: "signal=credential_guessing count=9 window=5m"}
-	if _, ok := securityEvent("login", e); ok {
+	e := audit.Event{User: "eve", SourceIP: netip.MustParseAddr("192.0.2.9"), Detail: "signal=credential_guessing count=9 window=5m cluster=prod"}
+	if _, _, ok := securityEvent("login", e); ok {
 		t.Fatal("a login is no security event")
 	}
-	got, ok := securityEvent("suspected_attack", e)
-	if !ok || got.Name != "credential guessing user eve from 192.0.2.9" || got.Detail != e.Detail {
-		t.Fatalf("%v %+v", ok, got)
+	cluster, got, ok := securityEvent("suspected_attack", e)
+	if !ok || cluster != "prod" || got.Name != "credential guessing user eve from 192.0.2.9" || got.Detail != e.Detail {
+		t.Fatalf("%v %q %+v", ok, cluster, got)
+	}
+	// Without cluster= in Detail, falls back to primary cluster.
+	eNoCluster := audit.Event{User: "eve", SourceIP: netip.MustParseAddr("192.0.2.9"), Detail: "signal=credential_guessing count=9 window=5m"}
+	cluster2, _, ok2 := securityEvent("suspected_attack", eNoCluster)
+	if !ok2 || cluster2 != clusters.DefaultID {
+		t.Fatalf("default cluster fallback: %v %q", ok2, cluster2)
 	}
 	// Without the alerts the log only passes through.
 	(&alertTee{next: audit.New(io.Discard)}).Record(e)
@@ -290,7 +423,7 @@ func TestSuspectedAttackReachesTheGroup(t *testing.T) {
 	root, eve := e.client(), e.client()
 	root.enroll("root")
 	eve.enroll("eve")
-	code, _ := root.post("/api/admin/alerts/link-code", `{}`).json()["code"].(string)
+	code, _ := root.post(defaultAlertsPath+"/link-code", `{}`).json()["code"].(string)
 	tg.say("/link " + code)
 	tg.waitFor(t, "now linked")
 
@@ -338,8 +471,8 @@ func debugLogger(w io.Writer) *slog.Logger {
 	return slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{Level: slog.LevelDebug}))
 }
 
-// The switch and the bot token of Admin > Alerts: set by a super-admin with a
-// step-up, audited, sealed, never returned, and applied without a restart.
+// The switch and the bot token of Admin > Clusters > Alerts: set by a super-admin
+// with a step-up, audited, sealed, never returned, and applied without a restart.
 func TestAlertsSwitchAndTokenFromTheConsole(t *testing.T) {
 	tg := newTGStub(t)
 	logs := &syncBuffer{}
@@ -359,24 +492,24 @@ func TestAlertsSwitchAndTokenFromTheConsole(t *testing.T) {
 	bob.enroll("bob")
 
 	for _, r := range []resp{
-		bob.do("PUT", "/api/admin/alerts/enabled", `{"enabled":true}`),
-		bob.do("PUT", "/api/admin/alerts/token", `{"token":"`+botToken+`"}`),
-		bob.do("DELETE", "/api/admin/alerts/token", ""),
+		bob.do("PUT", defaultAlertsPath+"/enabled", `{"enabled":true}`),
+		bob.do("PUT", defaultAlertsPath+"/token", `{"token":"`+botToken+`"}`),
+		bob.do("DELETE", defaultAlertsPath+"/token", ""),
 	} {
 		expect(t, keep(r), 403, "admin_required")
 	}
 
-	v := keep(root.do("GET", "/api/admin/alerts", "")).json()
+	v := keep(root.do("GET", defaultAlertsPath, "")).json()
 	if v["enabled"] != false || v["enabledSource"] != "deployment" || v["deploymentEnabled"] != false || v["tokenSet"] != false || v["tokenStorable"] != true {
 		t.Fatalf("start %v", v)
 	}
-	expect(t, keep(root.post("/api/admin/alerts/link-code", `{}`)), 409, "alerts_disabled")
+	expect(t, keep(root.post(defaultAlertsPath+"/link-code", `{}`)), 409, "alerts_disabled")
 
 	// The token: checked, stored, never answered.
-	expect(t, keep(root.do("PUT", "/api/admin/alerts/token", `{"token":"not a token"}`)), 400, "invalid_token")
-	expect(t, keep(root.do("PUT", "/api/admin/alerts/token", `{"token":"`+botToken+`","x":1}`)), 400, "invalid_token")
-	expect(t, keep(root.do("PUT", "/api/admin/alerts/enabled", `{}`)), 400, "invalid_settings")
-	r := keep(root.do("PUT", "/api/admin/alerts/token", `{"token":"`+botToken+`"}`))
+	expect(t, keep(root.do("PUT", defaultAlertsPath+"/token", `{"token":"not a token"}`)), 400, "invalid_token")
+	expect(t, keep(root.do("PUT", defaultAlertsPath+"/token", `{"token":"`+botToken+`","x":1}`)), 400, "invalid_token")
+	expect(t, keep(root.do("PUT", defaultAlertsPath+"/enabled", `{}`)), 400, "invalid_settings")
+	r := keep(root.do("PUT", defaultAlertsPath+"/token", `{"token":"`+botToken+`"}`))
 	if v = r.json(); r.status != 200 || v["tokenSet"] != true || v["tokenSource"] != "web" || v["enabled"] != false {
 		t.Fatalf("token set %d %s", r.status, r.body)
 	}
@@ -388,42 +521,42 @@ func TestAlertsSwitchAndTokenFromTheConsole(t *testing.T) {
 	}
 
 	// On, with no restart: the group can be linked and answered.
-	r = keep(root.do("PUT", "/api/admin/alerts/enabled", `{"enabled":true}`))
+	r = keep(root.do("PUT", defaultAlertsPath+"/enabled", `{"enabled":true}`))
 	if v = r.json(); r.status != 200 || v["enabled"] != true || v["enabledSource"] != "web" {
 		t.Fatalf("switch on %d %s", r.status, r.body)
 	}
-	code, _ := keep(root.post("/api/admin/alerts/link-code", `{}`)).json()["code"].(string)
+	code, _ := keep(root.post(defaultAlertsPath+"/link-code", `{}`)).json()["code"].(string)
 	if code == "" {
 		t.Fatal("no code")
 	}
 	tg.say("/link " + code)
 	tg.waitFor(t, "now linked")
-	expect(t, keep(root.post("/api/admin/alerts/test", `{}`)), 204, "")
+	expect(t, keep(root.post(defaultAlertsPath+"/test", `{}`)), 204, "")
 
 	// Changes need a recent step-up.
 	e.clock.Advance(3 * time.Minute)
 	root.me()
 	e.clock.Advance(3 * time.Minute)
 	root.me()
-	expect(t, keep(root.do("PUT", "/api/admin/alerts/enabled", `{"enabled":false}`)), 401, "stepup_required")
-	expect(t, keep(root.do("PUT", "/api/admin/alerts/token", `{"token":"`+botToken+`"}`)), 401, "stepup_required")
-	expect(t, keep(root.do("DELETE", "/api/admin/alerts/token", "")), 401, "stepup_required")
+	expect(t, keep(root.do("PUT", defaultAlertsPath+"/enabled", `{"enabled":false}`)), 401, "stepup_required")
+	expect(t, keep(root.do("PUT", defaultAlertsPath+"/token", `{"token":"`+botToken+`"}`)), 401, "stepup_required")
+	expect(t, keep(root.do("DELETE", defaultAlertsPath+"/token", "")), 401, "stepup_required")
 	if r := root.post("/api/auth/stepup", `{"code":"`+e.code(rootSecret)+`"}`); r.status != 200 {
 		t.Fatalf("stepup %d %s", r.status, r.body)
 	}
 	root.me()
 
 	// Off again: the group's messages go unanswered, the API refuses its work.
-	if v = keep(root.do("PUT", "/api/admin/alerts/enabled", `{"enabled":false}`)).json(); v["enabled"] != false {
+	if v = keep(root.do("PUT", defaultAlertsPath+"/enabled", `{"enabled":false}`)).json(); v["enabled"] != false {
 		t.Fatalf("switch off %v", v)
 	}
-	expect(t, keep(root.post("/api/admin/alerts/test", `{}`)), 409, "alerts_disabled")
-	if v = keep(root.do("DELETE", "/api/admin/alerts/token", "")).json(); v["tokenSet"] != false {
+	expect(t, keep(root.post(defaultAlertsPath+"/test", `{}`)), 409, "alerts_disabled")
+	if v = keep(root.do("DELETE", defaultAlertsPath+"/token", "")).json(); v["tokenSet"] != false {
 		t.Fatalf("cleared %v", v)
 	}
 
 	logged := e.audit.String()
-	for _, want := range []string{"alert_switch", "enabled=on", "enabled=off", "alert_token", "set", "cleared"} {
+	for _, want := range []string{"alert_switch", "cluster=default", "enabled=on", "enabled=off", "alert_token", "set", "cleared"} {
 		if !strings.Contains(logged, want) {
 			t.Errorf("audit lacks %s", want)
 		}
@@ -435,8 +568,9 @@ func TestAlertsSwitchAndTokenFromTheConsole(t *testing.T) {
 	}
 }
 
-// A token file of the deployment wins: the console cannot set or clear one, and
-// says where the token comes from. The flag is the default of the switch.
+// A token file of the deployment wins on the primary cluster: the console cannot
+// set or clear one, and says where the token comes from. The flag is the default
+// of the primary cluster's switch.
 func TestAlertsTokenFileWinsOverTheConsole(t *testing.T) {
 	tg := newTGStub(t)
 	token := filepath.Join(t.TempDir(), "token")
@@ -450,14 +584,14 @@ func TestAlertsTokenFileWinsOverTheConsole(t *testing.T) {
 	root := e.client()
 	root.enroll("root")
 
-	v := root.do("GET", "/api/admin/alerts", "").json()
+	v := root.do("GET", defaultAlertsPath, "").json()
 	if v["enabled"] != true || v["enabledSource"] != "deployment" || v["tokenSet"] != true || v["tokenSource"] != "file" || v["tokenStorable"] != false {
 		t.Fatalf("view %v", v)
 	}
-	expect(t, root.do("PUT", "/api/admin/alerts/token", `{"token":"`+botToken+`"}`), 409, "token_from_file")
-	expect(t, root.do("DELETE", "/api/admin/alerts/token", ""), 409, "token_from_file")
+	expect(t, root.do("PUT", defaultAlertsPath+"/token", `{"token":"`+botToken+`"}`), 409, "token_from_file")
+	expect(t, root.do("DELETE", defaultAlertsPath+"/token", ""), 409, "token_from_file")
 	// The switch is the admin's even so.
-	if v = root.do("PUT", "/api/admin/alerts/enabled", `{"enabled":false}`).json(); v["enabled"] != false || v["deploymentEnabled"] != true || v["enabledSource"] != "web" {
+	if v = root.do("PUT", defaultAlertsPath+"/enabled", `{"enabled":false}`).json(); v["enabled"] != false || v["deploymentEnabled"] != true || v["enabledSource"] != "web" {
 		t.Fatalf("switch %v", v)
 	}
 }

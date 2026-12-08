@@ -231,8 +231,8 @@ func TestMassDestructiveBurst(t *testing.T) {
 	}
 	del(DestructThreshold - 4)
 	c.Record(ev(audit.HelmUninstall, audit.Success, "ann", ""))
-	c.Record(ev(audit.ObjectScale, audit.Success, "ann", "replicas=0 cluster=a"))
-	c.Record(ev(audit.ObjectScale, audit.Success, "ann", "cluster=a")) // not to zero
+	c.Record(ev(audit.ObjectScale, audit.Success, "ann", "replicas=0 kind=Deployment"))
+	c.Record(ev(audit.ObjectScale, audit.Success, "ann", "kind=Deployment")) // not to zero
 	c.Record(ev(audit.ObjectDelete, audit.Failure, "ann", ""))         // did nothing
 	c.Record(ev(audit.ObjectDelete, audit.Denied, "ann", ""))
 	flush(t, c)
@@ -360,5 +360,47 @@ func TestSecurityFlaggedFoldedName(t *testing.T) {
 	rows := secRows(map[string]int{Other: 40, "a": 100}, map[string]int{"folded": 25})
 	if len(rows) != 3 || rows[0] != (SecRow{Name: "folded", Count: 25, Flagged: true}) || rows[2].Name != Other {
 		t.Fatalf("%+v", rows)
+	}
+}
+
+func TestSecurityPerCluster(t *testing.T) {
+	ck := testClock()
+	c := shared(store.NewMemoryBackend(), ck)
+	got := alerts(c)
+	// Below threshold on each cluster separately: should not combine across clusters.
+	for range OverThreshold - 1 {
+		c.SecurityIn(SecForbidden, "ann", "", "prod")
+		c.SecurityIn(SecForbidden, "ann", "", "staging")
+	}
+	flush(t, c)
+	if len(*got) != 0 {
+		t.Fatalf("combined across clusters: %+v", *got)
+	}
+	// One more on prod crosses prod's threshold only.
+	c.SecurityIn(SecForbidden, "ann", "", "prod")
+	flush(t, c)
+	if len(*got) != 1 || (*got)[0].Signal != SignalOverreach || (*got)[0].Cluster != "prod" || (*got)[0].User != "ann" {
+		t.Fatalf("prod alert: %+v", *got)
+	}
+	// Audit events carrying cluster=<id> or Resource=="clusters" scope to that cluster.
+	for range DestructThreshold {
+		c.Record(ev(audit.ObjectDelete, audit.Success, "bob", "cluster=staging"))
+	}
+	for range OverThreshold {
+		e := ev(audit.ProtectedNamespaceDenied, audit.Denied, "carol", "")
+		e.Resource = "clusters"
+		e.Name = "eu"
+		c.Record(e)
+	}
+	flush(t, c)
+	if len(*got) != 3 {
+		t.Fatalf("got %d alerts: %+v", len(*got), *got)
+	}
+	bySig := map[string]Alert{}
+	for _, a := range *got {
+		bySig[a.Signal+":"+a.Cluster] = a
+	}
+	if bySig[SignalDestructive+":staging"].User != "bob" || bySig[SignalOverreach+":eu"].User != "carol" {
+		t.Fatalf("unexpected cluster alerts: %+v", *got)
 	}
 }

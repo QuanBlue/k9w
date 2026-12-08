@@ -101,9 +101,12 @@ var abnormal = map[string]bool{SecCSRF: true, SecOrigin: true, SecSession: true,
 
 // Alert says that a threshold was crossed. IP or User is empty when the mark is
 // of the other; a destructive burst names both when the address is known.
+// Cluster names the cluster when the events belonged to one, or "" for
+// installation-wide events (sign-in guessing, global routes).
 type Alert struct {
 	Signal   string
 	IP, User string
+	Cluster  string
 	Count    int
 	Window   time.Duration
 }
@@ -121,33 +124,45 @@ func (c *Collector) SetAlert(f func(Alert)) {
 // Security records a security event that has no audit line of its own: user and
 // ip are empty when unknown. It only counts in memory.
 func (c *Collector) Security(kind, user, ip string) {
+	c.SecurityIn(kind, user, ip, "")
+}
+
+// SecurityIn is Security for an event tied to a cluster ("" when global).
+func (c *Collector) SecurityIn(kind, user, ip, cluster string) {
 	if c == nil || !overreach[kind] && !abnormal[kind] {
 		return
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.securityLocked(c.hourLocked(), kind, user, ip)
+	c.securityLocked(c.hourLocked(), kind, user, ip, cluster)
+}
+
+func trackKey(class, cluster, name string) string {
+	if cluster != "" {
+		return class + "@" + clean(cluster) + " " + clean(name)
+	}
+	return class + " " + clean(name)
 }
 
 // securityLocked counts one event and what the thresholds need of it.
-func (c *Collector) securityLocked(b *Bucket, kind, user, ip string) {
+func (c *Collector) securityLocked(b *Bucket, kind, user, ip, cluster string) {
 	inc(&b.Sec, kind, 1)
 	addName(&b.SecUsers, user, 1)
 	addName(&b.SecIPs, ip, 1)
 	if overreach[kind] || abnormal[kind] {
-		c.trackLocked(classProbe, ip)
+		c.trackLocked(classProbe, cluster, ip)
 	}
 	if overreach[kind] {
-		c.trackLocked(classOver, user)
+		c.trackLocked(classOver, cluster, user)
 	}
 }
 
-// trackLocked counts one more of class for name in this minute.
-func (c *Collector) trackLocked(class, name string) {
+// trackLocked counts one more of class for name (in cluster, if any) in this minute.
+func (c *Collector) trackLocked(class, cluster, name string) {
 	if name == "" {
 		return
 	}
-	key := class + " " + clean(name)
+	key := trackKey(class, cluster, name)
 	m := c.sec[key]
 	if m == nil {
 		if len(c.sec) >= maxSecSubjects {
@@ -169,18 +184,22 @@ func (c *Collector) auditSecurityLocked(b *Bucket, e audit.Event) {
 	if e.SourceIP.IsValid() {
 		ip = e.SourceIP.String()
 	}
-	event := func(kind string) { c.securityLocked(b, kind, e.User, ip) }
+	cluster := detailValue(e.Detail, "cluster")
+	if cluster == "" && e.Resource == "clusters" {
+		cluster = e.Name
+	}
+	event := func(kind string) { c.securityLocked(b, kind, e.User, ip, cluster) }
 	guess := func(kind string) {
-		event(kind)
-		c.trackLocked(classGuess, ip)
+		c.securityLocked(b, kind, e.User, ip, "")
+		c.trackLocked(classGuess, "", ip)
 	}
 	destructive := func() {
 		if e.User == "" || e.Outcome != audit.Success && e.Outcome != audit.Unknown {
 			return
 		}
-		c.trackLocked(classDestruct, e.User)
+		c.trackLocked(classDestruct, cluster, e.User)
 		if ip != "" {
-			c.secIP[classDestruct+" "+clean(e.User)] = ip
+			c.secIP[trackKey(classDestruct, cluster, e.User)] = ip
 		}
 	}
 	switch e.Action {
@@ -296,7 +315,8 @@ func mergeSecurity(dst, src *Bucket) {
 func (d *document) accountSecurity(b *batch, hours map[int64]*Bucket, now time.Time) []Alert {
 	var alerts []Alert
 	for _, key := range slices.Sorted(maps.Keys(b.sec)) {
-		class, name, _ := strings.Cut(key, " ")
+		head, name, _ := strings.Cut(key, " ")
+		class, cluster, _ := strings.Cut(head, "@")
 		rule, ok := secRules[class]
 		add := b.sec[key]
 		if !ok || len(add) == 0 {
@@ -343,7 +363,7 @@ func (d *document) accountSecurity(b *batch, hours map[int64]*Bucket, now time.T
 				d.SecMarked = map[string]int64{}
 			}
 			d.SecMarked[key] = end
-			a := Alert{Signal: rule.signal, Count: sum, Window: time.Duration(rule.window) * time.Minute}
+			a := Alert{Signal: rule.signal, Cluster: cluster, Count: sum, Window: time.Duration(rule.window) * time.Minute}
 			bk := bucketOf(hours, hourStart(end*60))
 			if rule.ip {
 				a.IP = name

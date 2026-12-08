@@ -644,3 +644,32 @@ func TestSpecSizeLimits(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
+
+func TestFactoryByID(t *testing.T) {
+	r, _ := newRegistry(t, store.NewMemoryBackend(), Options{})
+	remote := newFakeAPI(t, true)
+	ctx := context.Background()
+	if _, err := r.Add(ctx, Spec{ID: "prod", Server: remote.srv.URL, CAData: remote.ca(), Token: "t"}, false); err != nil {
+		t.Fatal(err)
+	}
+	if f, err := r.FactoryByID(""); err != nil || f == nil {
+		t.Fatalf("empty id: %v %v", f, err)
+	}
+	if f, err := r.FactoryByID(DefaultID); err != nil || f == nil {
+		t.Fatalf("default id: %v %v", f, err)
+	}
+	if f, err := r.FactoryByID("prod"); err != nil || f == nil {
+		t.Fatalf("prod id: %v %v", f, err)
+	}
+	if _, err := r.FactoryByID("missing"); !errors.Is(err, ErrUnknown) {
+		t.Fatalf("missing id: %v", err)
+	}
+	if known := r.Known(); len(known) != 2 || !known[0].Primary || known[1].ID != "prod" {
+		t.Fatalf("Known: %+v", known)
+	}
+	// Primary factory absent returns ErrUnknown.
+	rNoPrimary := New(nil, nil, Options{})
+	if _, err := rNoPrimary.FactoryByID(DefaultID); !errors.Is(err, ErrUnknown) {
+		t.Fatalf("nil primary: %v", err)
+	}
+}

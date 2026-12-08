@@ -164,6 +164,9 @@ type Options struct {
 	// line (security.go): the kind, the user and the client address, each
 	// empty when unknown. It must not block.
 	Security func(kind, user, ip string)
+	// SecurityCluster, when set, receives the same events with the cluster id
+	// (empty for installation-wide requests); it takes precedence over Security.
+	SecurityCluster func(kind, user, ip, cluster string)
 	// RightSizing answers the usage behind the right-sizing view; nil (or the
 	// feature off) makes its routes answer feature_disabled.
 	RightSizing *rightsizing.Engine
@@ -207,7 +210,8 @@ type Server struct {
 	collector     *rightsizing.Collector
 	sizingMu      sync.Mutex
 	sizingMemo    map[string]sizingCacheEntry
-	security      func(kind, user, ip string)
+	security        func(kind, user, ip string)
+	securityCluster func(kind, user, ip, cluster string)
 	protect       *protect.Policy
 	accounts      func(ctx context.Context, name string) (Account, error)
 	diag          *diag.Cache
@@ -317,7 +321,8 @@ func New(o Options) (*Server, error) {
 		diag:          diag.NewCache(diagTTL, 8, 512),
 		overview:      diag.NewShared[*overview.Report](overviewTTL, 8, 512),
 		adminWarnings: o.AdminWarnings,
-		security:      o.Security,
+		security:        o.Security,
+		securityCluster: o.SecurityCluster,
 		hosts:         allowedHosts(o.Config),
 		csp:           contentSecurityPolicy(o.Config),
 		readyTTL:      5 * time.Second,
@@ -389,7 +394,7 @@ func New(o Options) (*Server, error) {
 			if upgrade {
 				kind = stats.SecWebSocket
 			}
-			s.noteSecurity(kind, user, s.clientIP(r))
+			s.noteSecurityReq(r, kind, user, s.clientIP(r))
 		},
 	}
 
@@ -482,7 +487,7 @@ func (s *Server) rememberIdentity(next http.Handler) http.Handler {
 		id, err := s.identifyScoped(r)
 		if errors.Is(err, errNoClusterAccess) || errors.Is(err, errUnknownCluster) || errors.Is(err, errConflictingCluster) || errors.Is(err, errClusterChecking) {
 			if errors.Is(err, errNoClusterAccess) {
-				s.noteSecurity(stats.SecWebSocket, s.securityUser(r), s.clientIP(r))
+				s.noteSecurityReq(r, stats.SecWebSocket, s.securityUser(r), s.clientIP(r))
 			}
 			writeAuthError(w, err)
 			return

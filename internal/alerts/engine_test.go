@@ -87,7 +87,7 @@ func TestCollect(t *testing.T) {
 	r.Exclude = []string{"skipped"}
 	st.Rules[KindCrashLoop] = r
 	vols := fakeVolumes{"a/full": {Used: 95, Capacity: 100}, "a/half": {Used: 50, Capacity: 100}}
-	found, bad := checker{cs: cs, volumes: vols, now: now}.collect(t.Context(), st)
+	found, bad := checker{cluster: primaryID, cs: cs, volumes: vols, now: now}.collect(t.Context(), st)
 	if len(bad) != 0 {
 		t.Fatalf("failed: %v", bad)
 	}
@@ -104,23 +104,28 @@ func TestCollect(t *testing.T) {
 	}
 
 	cs.PrependReactor("list", "pods", func(k8stesting.Action) (bool, k8sruntime.Object, error) { return true, nil, errors.New("boom") })
-	_, bad = checker{cs: cs, now: now}.collect(t.Context(), st)
+	_, bad = checker{cluster: primaryID, cs: cs, now: now}.collect(t.Context(), st)
 	if bad[KindCrashLoop] == "" || bad[KindOOM] == "" || bad[KindPVCUsage] == "" || bad[KindNodeNotReady] != "" {
 		t.Fatalf("failed: %v", bad)
+	}
+	// Remote cluster without volumes reports the primary-only message.
+	_, badRemote := checker{cluster: "prod", cs: cs, now: now}.collect(t.Context(), st)
+	if !strings.Contains(badRemote[KindPVCUsage], "primary cluster") {
+		t.Fatalf("remote pvc: %v", badRemote)
 	}
 }
 
 func TestGroupingRepeatResolved(t *testing.T) {
 	cs := fake.NewClientset(crashPod("a", "one"), crashPod("k9w-system", "own"))
 	e := newEnv(t, func(o *Options) {
-		o.Cluster = func() (kubernetes.Interface, error) { return cs, nil }
-		o.Hidden = func(ns, _ string) bool { return ns == "k9w-system" }
+		o.Client = func(string) (kubernetes.Interface, error) { return cs, nil }
+		o.Hidden = func(_, ns, _ string) bool { return ns == "k9w-system" }
 	})
 	e.linkGroup(t)
 	st := DefaultSettings()
 	run := func() {
-		e.s.check(t.Context(), st)
-		e.s.flush(t.Context(), st, groupID)
+		e.s.check(t.Context(), primaryID, st)
+		e.s.flush(t.Context(), primaryID, st, groupID)
 	}
 	run()
 	if n := len(e.tg.messages()); n != 0 {
@@ -134,7 +139,7 @@ func TestGroupingRepeatResolved(t *testing.T) {
 	e.clock.add(61 * time.Second)
 	run()
 	m := e.tg.messages()
-	if len(m) != 1 || !strings.Contains(m[0].Text, "Crash loop</b> (2)") || !strings.Contains(m[0].Text, "a/one") || !strings.Contains(m[0].Text, "a/two") || strings.Contains(m[0].Text, "own") {
+	if len(m) != 1 || !strings.Contains(m[0].Text, "[default] Crash loop</b> (2)") || !strings.Contains(m[0].Text, "a/one") || !strings.Contains(m[0].Text, "a/two") || strings.Contains(m[0].Text, "own") {
 		t.Fatalf("grouped: %+v", m)
 	}
 	if len(m[0].Buttons) != 2 || !strings.HasPrefix(m[0].Buttons[0].Data, "ask:") || m[0].Buttons[1].URL != "https://k9w.example.com/" {
@@ -144,7 +149,7 @@ func TestGroupingRepeatResolved(t *testing.T) {
 	// "Ask AI" starts an analysis of that alert, as the group identity.
 	e.deliver(t, tgUpdate{UpdateID: 9001, Callback: &tgCallback{ID: "cb", From: tgUser{ID: 3, FirstName: "Bo"}, Data: m[0].Buttons[0].Data,
 		Message: &tgMessage{MessageID: 1001, Chat: tgChat{ID: groupID}}}})
-	if len(e.ai.questions) != 1 || !strings.Contains(e.ai.questions[0].Data, "a/one") || e.ai.questions[0].Identity.Role != RoleViewer || len(e.tg.callbacks) != 1 {
+	if len(e.ai.questions) != 1 || e.ai.questions[0].Cluster != primaryID || !strings.Contains(e.ai.questions[0].Data, "a/one") || e.ai.questions[0].Identity.Role != RoleViewer || len(e.tg.callbacks) != 1 {
 		t.Fatalf("ask ai: %+v %v", e.ai.questions, e.tg.callbacks)
 	}
 	// From another chat the button does nothing.
@@ -162,7 +167,7 @@ func TestGroupingRepeatResolved(t *testing.T) {
 	}
 	e.clock.add(time.Hour + time.Minute)
 	run()
-	if m := last(t, e); !strings.Contains(m.Text, "Still open") {
+	if m := last(t, e); !strings.Contains(m.Text, "Still open") || !strings.Contains(m.Text, "[default]") {
 		t.Fatalf("repeat: %+v", m)
 	}
 
@@ -178,12 +183,60 @@ func TestGroupingRepeatResolved(t *testing.T) {
 	}
 	e.clock.add(4 * time.Minute)
 	run()
-	if m := last(t, e); !strings.Contains(m.Text, "Resolved: Crash loop</b> (2)") || len(m.Buttons) != 1 {
+	if m := last(t, e); !strings.Contains(m.Text, "[default] Resolved: Crash loop</b> (2)") || len(m.Buttons) != 1 {
 		t.Fatalf("resolved: %+v", m)
 	}
-	v, _ := e.s.View(t.Context())
+	v, _ := e.s.View(t.Context(), primaryID)
 	if v.Open != 0 || len(v.Deliveries) != 3 || v.Deliveries[0].State != "resolved" || v.Deliveries[2].State != "firing" {
 		t.Fatalf("log: %+v", v.Deliveries)
+	}
+}
+
+func TestPerClusterEngineIsolationAndMessageLabeling(t *testing.T) {
+	csDefault := fake.NewClientset(crashPod("a", "def-pod"))
+	csProd := fake.NewClientset(crashPod("b", "prod-pod"))
+	e := webEnv(t, func(o *Options) {
+		o.Now = nil // reset to test clock below
+		o.Clusters = func() []ClusterInfo {
+			return []ClusterInfo{
+				{ID: primaryID, DisplayName: "Primary", Primary: true},
+				{ID: "prod", DisplayName: "Production"},
+			}
+		}
+		o.Client = func(cluster string) (kubernetes.Interface, error) {
+			if cluster == "prod" {
+				return csProd, nil
+			}
+			return csDefault, nil
+		}
+	})
+	e.s.now = e.clock.now
+	ctx := t.Context()
+	if err := e.s.SetToken(ctx, primaryID, testToken, "root"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.s.SetToken(ctx, "prod", testToken2, "root"); err != nil {
+		t.Fatal(err)
+	}
+	e.linkClusterGroup(t, primaryID, groupID, "Default Ops")
+	e.linkClusterGroup(t, "prod", groupID2, "Prod Ops")
+
+	st := DefaultSettings()
+	e.s.check(ctx, primaryID, st)
+	e.s.check(ctx, "prod", st)
+	e.clock.add(3 * time.Minute)
+	e.s.flush(ctx, primaryID, st, groupID)
+	e.s.flush(ctx, "prod", st, groupID2)
+
+	msgs := e.tg.messages()
+	if len(msgs) != 2 {
+		t.Fatalf("expected 2 isolated messages, got %+v", msgs)
+	}
+	if msgs[0].Chat != groupID || !strings.Contains(msgs[0].Text, "[default]") || !strings.Contains(msgs[0].Text, "def-pod") || strings.Contains(msgs[0].Text, "prod-pod") {
+		t.Fatalf("default msg: %+v", msgs[0])
+	}
+	if msgs[1].Chat != groupID2 || !strings.Contains(msgs[1].Text, "[prod]") || !strings.Contains(msgs[1].Text, "prod-pod") || strings.Contains(msgs[1].Text, "def-pod") || !strings.Contains(msgs[1].Buttons[1].URL, "/c/prod/") {
+		t.Fatalf("prod msg: %+v", msgs[1])
 	}
 }
 
@@ -195,36 +248,36 @@ func TestEventsAndHourlyLimit(t *testing.T) {
 	// A fake security event, as the audit log gives one for suspected_attack.
 	collect := func(name string) {
 		t.Helper()
-		e.s.Notify(Event{Name: name, Detail: "signal=x"})
+		e.s.Notify(primaryID, Event{Name: name, Detail: "signal=x"})
 		ev := <-e.s.events
-		if err := mutate(t.Context(), e.s.o.Backend, keyRuntime, func(rt *runtime) error { rt.Inbox = append(rt.Inbox, ev); return nil }); err != nil {
+		if err := mutate(t.Context(), e.s.o.Backend, clusterKey(primaryID, keyRuntime), func(rt *runtime) error { rt.Inbox = append(rt.Inbox, ev.event); return nil }); err != nil {
 			t.Fatal(err)
 		}
 	}
 	collect("credential guessing user eve")
-	e.s.flush(t.Context(), st, groupID)
+	e.s.flush(t.Context(), primaryID, st, groupID)
 	e.clock.add(3 * time.Minute)
-	e.s.flush(t.Context(), st, groupID)
+	e.s.flush(t.Context(), primaryID, st, groupID)
 	if m := e.tg.messages(); len(m) != 1 || !strings.Contains(m[0].Text, "Suspected attack") || !strings.Contains(m[0].Text, "eve") {
 		t.Fatalf("event: %+v", m)
 	}
 	collect("ip probing")
 	e.clock.add(3 * time.Minute)
 	for range 3 {
-		e.s.flush(t.Context(), st, groupID)
+		e.s.flush(t.Context(), primaryID, st, groupID)
 	}
-	v, _ := e.s.View(t.Context())
+	v, _ := e.s.View(t.Context(), primaryID)
 	if len(e.tg.messages()) != 1 || len(v.Deliveries) != 2 || v.Deliveries[0].Result != "held" {
 		t.Fatalf("limit: %+v", v.Deliveries)
 	}
 	e.clock.add(time.Hour)
-	e.s.flush(t.Context(), st, groupID)
+	e.s.flush(t.Context(), primaryID, st, groupID)
 	if len(e.tg.messages()) != 2 {
 		t.Fatal("held alert not sent later")
 	}
 	// An event is told once.
 	e.clock.add(24 * time.Hour)
-	e.s.flush(t.Context(), st, groupID)
+	e.s.flush(t.Context(), primaryID, st, groupID)
 	if len(e.tg.messages()) != 2 {
 		t.Fatal("event repeated")
 	}
@@ -247,5 +300,8 @@ func TestSettingsValidation(t *testing.T) {
 	}
 	if id := (GroupIdentity{Role: "super-admin"}).Kube(); id.Groups[0] != "k9w:viewer" || id.Member == nil || id.Username != "_telegram" {
 		t.Fatalf("identity: %+v", id)
+	}
+	if id := (GroupIdentity{Role: RoleEditor}).KubeFor("prod"); id.Groups[0] != "k9w:editor" || id.Username != "_telegram-prod" {
+		t.Fatalf("remote identity: %+v", id)
 	}
 }

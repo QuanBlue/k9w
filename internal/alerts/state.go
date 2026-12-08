@@ -5,32 +5,62 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
 	"time"
 
+	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/store"
 )
 
 // Everything the feature keeps is in one store (Secret k9w-alerts, or
-// alerts.json): the settings, the linked group, the poller's claim and what it
-// has to remember, so that another replica takes over without repeating or
-// losing alerts. The bot token set in the admin console is in it too, sealed
-// (see token.go); a token from a file is never copied into it.
+// alerts.json): per-cluster settings, linked group, switch, sealed bot token
+// and runtime state, plus per-bot-token polling state and the leader lease,
+// so that another replica takes over without repeating or losing alerts.
+// A token from a deployment file is never copied into the store.
 
 // Schema is the version of the stored format (backups).
-const Schema = 1
+// Version 1 stored one global set of keys; version 2 keys everything per
+// cluster ("cluster.<id>.*") and per bot token ("bot.<hash>").
+const Schema = 2
 
 // The data keys of the store.
 const (
+	keySchema = "schema"
+	keyLease  = "lease"
+
+	// Per-cluster suffixes (also the legacy v1 flat key names).
 	keySettings = "settings"
 	keyLink     = "link"
-	keyLease    = "lease"
 	keyRuntime  = "runtime"
 	keySwitch   = "switch"
 	keyToken    = "token"
+
+	clusterPrefix = "cluster."
+	botPrefix     = "bot."
 )
 
-// Bounds of what is remembered, far below the 1 MiB of a Secret.
+var legacyKeys = []string{keySettings, keyLink, keySwitch, keyToken, keyRuntime}
+
+func normCluster(cluster string) (string, error) {
+	if cluster == "" || cluster == clusters.DefaultID {
+		return clusters.DefaultID, nil
+	}
+	if err := clusters.ValidID(cluster); err != nil {
+		return "", invalidf("unknown cluster")
+	}
+	return cluster, nil
+}
+
+func clusterKey(cluster, suffix string) string { return clusterPrefix + cluster + "." + suffix }
+
+func botKey(tokHash string) string { return botPrefix + tokHash }
+
+// Bounds of what is remembered per cluster/bot, far below the 1 MiB of a Secret.
 const (
 	maxDeliveries = 50
 	maxOpen       = 500
@@ -39,7 +69,7 @@ const (
 	maxNotLinked  = 200
 )
 
-// Link is the linked group and the pending one-time code.
+// Link is the linked group and the pending one-time code of one cluster.
 type Link struct {
 	ChatID   int64     `json:"chatId,omitempty"`
 	Title    string    `json:"title,omitempty"`
@@ -51,14 +81,14 @@ type Link struct {
 	Tries       int       `json:"tries,omitempty"`
 }
 
-// lease says which replica polls. It holds no expiry time, because hosts'
+// lease says which replica leads. It holds no expiry time, because hosts'
 // clocks differ: each process counts the TTL from when it first saw Seq.
 type lease struct {
 	Holder string `json:"holder,omitempty"`
 	Seq    int64  `json:"seq,omitempty"`
 }
 
-// Status is what the poller last saw, for the admin console.
+// Status is what the poller and engine last saw, for the admin console.
 type Status struct {
 	Replica   string    `json:"replica,omitempty"`
 	BotName   string    `json:"botName,omitempty"`
@@ -114,6 +144,18 @@ type runtime struct {
 	Inbox []Event `json:"inbox,omitempty"`
 }
 
+// botState is the polling state of one Telegram bot token (shared by every
+// cluster that uses the same bot token).
+type botState struct {
+	Offset    int64                `json:"offset,omitempty"`
+	NotLinked map[string]time.Time `json:"notLinked,omitempty"`
+	Replica   string               `json:"replica,omitempty"`
+	BotName   string               `json:"botName,omitempty"`
+	LastPoll  time.Time            `json:"lastPoll,omitzero"`
+	LastError string               `json:"lastError,omitempty"`
+	LastErrAt time.Time            `json:"lastErrorAt,omitzero"`
+}
+
 func decode[T any](data map[string][]byte, key string) (T, error) {
 	var v T
 	raw := data[key]
@@ -131,9 +173,13 @@ var errKeep = errors.New("alerts: unchanged")
 
 const storeTimeout = 10 * time.Second
 
+func isSettingsKey(key string) bool {
+	return key == keySettings || strings.HasSuffix(key, "."+keySettings)
+}
+
 // mutate changes one key with a compare-and-swap, retrying on conflicts. fn
 // returns errKeep to write nothing. A value that cannot be read starts over,
-// except the settings: those are never replaced by guesses.
+// except settings: those are never replaced by guesses.
 func mutate[T any](ctx context.Context, b store.Backend, key string, fn func(*T) error) error {
 	ctx, cancel := context.WithTimeout(ctx, storeTimeout)
 	defer cancel()
@@ -147,7 +193,7 @@ func mutate[T any](ctx context.Context, b store.Backend, key string, fn func(*T)
 		}
 		v, err := decode[T](snap.Data, key)
 		if err != nil {
-			if key == keySettings {
+			if isSettingsKey(key) {
 				return err
 			}
 			var zero T
@@ -168,6 +214,9 @@ func mutate[T any](ctx context.Context, b store.Backend, key string, fn func(*T)
 			data = map[string][]byte{}
 		}
 		data[key] = raw
+		if strings.HasPrefix(key, clusterPrefix) || strings.HasPrefix(key, botPrefix) {
+			data[keySchema] = []byte(strconv.Itoa(Schema))
+		}
 		err = b.Save(ctx, snap, data)
 		if errors.Is(err, store.ErrConflict) {
 			continue
@@ -188,20 +237,245 @@ func read[T any](ctx context.Context, b store.Backend, key string) (T, error) {
 	return decode[T](snap.Data, key)
 }
 
-// Check verifies the data of the store, for backups.
-func Check(data map[string][]byte) error {
-	if _, err := decode[Settings](data, keySettings); err != nil {
+func (s *Service) loadSnap(ctx context.Context) (store.Snapshot, error) {
+	ctx, cancel := context.WithTimeout(ctx, storeTimeout)
+	defer cancel()
+	return s.o.Backend.Load(ctx)
+}
+
+func hasLegacyKeys(data map[string][]byte) bool {
+	for _, k := range legacyKeys {
+		if len(data[k]) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// writeBackup0600 saves a one-time backup copy of the v1 alerts store before
+// migrating it, never overwriting an existing backup file.
+func writeBackup0600(backupPath, sourcePath string, snapData map[string][]byte) error {
+	if backupPath == "" {
+		return nil
+	}
+	if _, err := os.Stat(backupPath); err == nil {
+		return nil
+	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	if _, err := decode[Link](data, keyLink); err != nil {
+	var raw []byte
+	var err error
+	if sourcePath != "" {
+		raw, err = os.ReadFile(sourcePath)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	if len(raw) == 0 {
+		if raw, err = json.MarshalIndent(snapData, "", "  "); err != nil {
+			return err
+		}
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(backupPath), "."+filepath.Base(backupPath)+".tmp-*")
+	if err != nil {
 		return err
 	}
-	if _, err := decode[switchState](data, keySwitch); err != nil {
-		return err
+	name := tmp.Name()
+	if err = tmp.Chmod(0o600); err == nil {
+		if _, err = tmp.Write(raw); err == nil {
+			err = tmp.Sync()
+		}
 	}
-	if _, err := decode[tokenRecord](data, keyToken); err != nil {
-		return err
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
 	}
-	_, err := decode[runtime](data, keyRuntime)
+	if err == nil {
+		err = os.Rename(name, backupPath)
+	}
+	if err != nil {
+		_ = os.Remove(name)
+	}
 	return err
+}
+
+// Migrate moves legacy v1 global alert state (settings, link, switch, token,
+// runtime) into the primary cluster ("default") keys, re-sealing the stored bot
+// token under the cluster-bound AAD and keeping a backup copy of the old file
+// when BackupFile is configured. It is idempotent and safe across replicas.
+func (s *Service) Migrate(ctx context.Context) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, storeTimeout)
+	defer cancel()
+	backedUp := false
+	for attempt := range store.CASAttempts {
+		if err := store.CASBackoff(ctx, attempt); err != nil {
+			return false, err
+		}
+		snap, err := s.o.Backend.Load(ctx)
+		if err != nil {
+			return false, err
+		}
+		if !hasLegacyKeys(snap.Data) {
+			return false, nil
+		}
+		if !backedUp && s.o.BackupFile != "" {
+			if err := writeBackup0600(s.o.BackupFile, s.o.SourceFile, snap.Data); err != nil {
+				return false, fmt.Errorf("alerts: cannot back up the old file before migration: %w", err)
+			}
+			backedUp = true
+		}
+		data := maps.Clone(snap.Data)
+		if data == nil {
+			data = map[string][]byte{}
+		}
+		def := clusters.DefaultID
+		move := func(k string) {
+			dst := clusterKey(def, k)
+			if len(data[k]) > 0 && len(data[dst]) == 0 {
+				data[dst] = data[k]
+			}
+			delete(data, k)
+		}
+		move(keySettings)
+		move(keyLink)
+		move(keySwitch)
+
+		// Token: re-seal under the cluster-bound AAD when the key is available.
+		var migratedToken string
+		if raw := data[keyToken]; len(raw) > 0 {
+			dst := clusterKey(def, keyToken)
+			if len(data[dst]) == 0 {
+				var rec tokenRecord
+				if json.Unmarshal(raw, &rec) == nil && len(rec.Sealed) > 0 && len(s.o.TokenKey) > 0 {
+					if plain, oerr := store.Open(s.o.TokenKey, tokenAADLegacy, rec.Sealed); oerr == nil {
+						migratedToken = string(plain)
+						if sealed, serr := store.Seal(s.o.TokenKey, tokenAAD(def), plain); serr == nil {
+							rec.V, rec.Sealed = tokenVersion, sealed
+							if m, merr := json.Marshal(rec); merr == nil {
+								raw = m
+							}
+						}
+					}
+				}
+				data[dst] = raw
+			}
+			delete(data, keyToken)
+		}
+
+		// Runtime: move to primary cluster and seed bot polling state if token is known.
+		if raw := data[keyRuntime]; len(raw) > 0 {
+			dst := clusterKey(def, keyRuntime)
+			if len(data[dst]) == 0 {
+				var rt runtime
+				if json.Unmarshal(raw, &rt) == nil {
+					tok := migratedToken
+					if tok == "" && s.tokenFromFile(def) {
+						tok, _ = s.readTokenFile()
+					}
+					if tok != "" && (rt.Offset != 0 || len(rt.NotLinked) > 0 || rt.Status.BotName != "" || !rt.Status.LastPoll.IsZero() || rt.Status.LastError != "") {
+						bk := botKey(tokenHash(tok))
+						if len(data[bk]) == 0 {
+							bs := botState{
+								Offset:    rt.Offset,
+								NotLinked: rt.NotLinked,
+								Replica:   rt.Status.Replica,
+								BotName:   rt.Status.BotName,
+								LastPoll:  rt.Status.LastPoll,
+								LastError: rt.Status.LastError,
+								LastErrAt: rt.Status.LastErrAt,
+							}
+							if braw, err := json.Marshal(bs); err == nil {
+								data[bk] = braw
+							}
+						}
+					}
+					rt.Offset, rt.NotLinked = 0, nil
+					if m, err := json.Marshal(rt); err == nil {
+						raw = m
+					}
+				}
+				data[dst] = raw
+			}
+			delete(data, keyRuntime)
+		}
+
+		data[keySchema] = []byte(strconv.Itoa(Schema))
+		err = s.o.Backend.Save(ctx, snap, data)
+		if errors.Is(err, store.ErrConflict) {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		s.log.Info("alerts: migrated global settings to primary cluster", "cluster", def)
+		return true, nil
+	}
+	return false, store.ErrConflict
+}
+
+// Check verifies the data of the store, for backups. Accepts both v1 (global)
+// and v2 (per-cluster) layouts; refuses newer schemas with store.ErrNewerSchema.
+func Check(data map[string][]byte) error {
+	if raw := data[keySchema]; len(raw) > 0 {
+		v, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+		if err != nil || v < 1 {
+			return fmt.Errorf("alerts: invalid schema %q", clipRunes(string(raw), 16))
+		}
+		if v > Schema {
+			return fmt.Errorf("%w: alerts format %d", store.ErrNewerSchema, v)
+		}
+	}
+	checkKind := func(key, kind string) error {
+		switch kind {
+		case keySettings:
+			_, err := decode[Settings](data, key)
+			return err
+		case keyLink:
+			_, err := decode[Link](data, key)
+			return err
+		case keySwitch:
+			_, err := decode[switchState](data, key)
+			return err
+		case keyToken:
+			_, err := decode[tokenRecord](data, key)
+			return err
+		case keyRuntime:
+			_, err := decode[runtime](data, key)
+			return err
+		}
+		return fmt.Errorf("alerts: unknown key %q", clipRunes(key, 64))
+	}
+	for _, k := range legacyKeys {
+		if len(data[k]) > 0 {
+			if err := checkKind(k, k); err != nil {
+				return err
+			}
+		}
+	}
+	if len(data[keyLease]) > 0 {
+		if _, err := decode[lease](data, keyLease); err != nil {
+			return err
+		}
+	}
+	for k := range data {
+		switch {
+		case strings.HasPrefix(k, clusterPrefix):
+			rest := strings.TrimPrefix(k, clusterPrefix)
+			dot := strings.LastIndexByte(rest, '.')
+			if dot <= 0 {
+				return fmt.Errorf("alerts: malformed key %q", clipRunes(k, 64))
+			}
+			id, suffix := rest[:dot], rest[dot+1:]
+			if _, err := normCluster(id); err != nil {
+				return fmt.Errorf("alerts: invalid cluster in key %q", clipRunes(k, 64))
+			}
+			if err := checkKind(k, suffix); err != nil {
+				return err
+			}
+		case strings.HasPrefix(k, botPrefix):
+			if _, err := decode[botState](data, k); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

@@ -152,6 +152,12 @@ func (s *Service) AdminAction(h func(w http.ResponseWriter, r *http.Request, ses
 	return s.adminWith(adminMode{write: true, maxBody: maxAuthBody}, h)
 }
 
+// ScopedAction is AdminAction for a Scoped route: super-admins and k9w cluster
+// admins (for their clusters), with CSRF/Origin checks and no step-up.
+func (s *Service) ScopedAction(h func(w http.ResponseWriter, r *http.Request, sess Session) error) http.Handler {
+	return s.adminWith(adminMode{write: true, maxBody: maxAuthBody, scoped: true}, h)
+}
+
 // AdminActionBody is AdminAction for a request body of up to maxBody bytes
 // (a kubeconfig).
 func (s *Service) AdminActionBody(maxBody int64, h func(w http.ResponseWriter, r *http.Request, sess Session) error) http.Handler {

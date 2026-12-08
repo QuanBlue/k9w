@@ -34,11 +34,11 @@ func TestLinkAndIgnoreOtherChats(t *testing.T) {
 		t.Fatalf("next day: %d messages", n)
 	}
 
-	code, expires, err := e.s.LinkCode(t.Context())
+	code, expires, err := e.s.LinkCode(t.Context(), primaryID)
 	if err != nil || len(code) < 8 || expires.Sub(e.clock.now()) != 10*time.Minute {
 		t.Fatalf("code %q %v %v", code, expires, err)
 	}
-	v, err := e.s.View(t.Context())
+	v, err := e.s.View(t.Context(), primaryID)
 	if err != nil || v.Linked || v.CodeExpires == "" {
 		t.Fatalf("view: %+v %v", v, err)
 	}
@@ -47,20 +47,20 @@ func TestLinkAndIgnoreOtherChats(t *testing.T) {
 	}
 	// A wrong code and a private chat do not link.
 	e.deliver(t, update(groupID, 1, "/link WRONGCODE"), update(555, 1, "/link "+code))
-	if v, _ := e.s.View(t.Context()); v.Linked {
+	if v, _ := e.s.View(t.Context(), primaryID); v.Linked {
 		t.Fatal("linked by a wrong code or a private chat")
 	}
 	e.deliver(t, update(groupID, 7, "/link@k9w_test_bot "+strings.ToLower(code)))
-	v, _ = e.s.View(t.Context())
-	if !v.Linked || v.ChatTitle != "Ops team" || !strings.Contains(last(t, e).Text, "linked") {
-		t.Fatalf("not linked: %+v", v)
+	v, _ = e.s.View(t.Context(), primaryID)
+	if !v.Linked || v.ChatTitle != "Ops team" || !strings.Contains(last(t, e).Text, "linked") || !strings.Contains(last(t, e).Text, "default") {
+		t.Fatalf("not linked: %+v %+v", v, last(t, e))
 	}
-	if n := len(e.audit.events); n == 0 || e.audit.events[n-1].Action != audit.TelegramLink {
+	if n := len(e.audit.events); n == 0 || e.audit.events[n-1].Action != audit.TelegramLink || !strings.Contains(e.audit.events[n-1].Detail, "cluster=default") {
 		t.Fatalf("audit: %+v", e.audit.events)
 	}
 	// The code works once.
 	e.deliver(t, update(-1009, 1, "/link "+code))
-	if v, _ := e.s.View(t.Context()); v.ChatTitle != "Ops team" || last(t, e).Chat != -1009 || last(t, e).Text != notLinkedText {
+	if v, _ := e.s.View(t.Context(), primaryID); v.ChatTitle != "Ops team" || last(t, e).Chat != -1009 || last(t, e).Text != notLinkedText {
 		t.Fatalf("reused code: %+v %+v", v, last(t, e))
 	}
 	// Questions of other chats never reach the assistant.
@@ -69,26 +69,26 @@ func TestLinkAndIgnoreOtherChats(t *testing.T) {
 		t.Fatalf("other chats asked: %+v", e.ai.questions)
 	}
 
-	if err := e.s.Unlink(t.Context()); err != nil {
+	if err := e.s.Unlink(t.Context(), primaryID); err != nil {
 		t.Fatal(err)
 	}
-	if v, _ := e.s.View(t.Context()); v.Linked || e.ai.forgotten != 1 {
+	if v, _ := e.s.View(t.Context(), primaryID); v.Linked || e.ai.forgotten != 1 {
 		t.Fatalf("unlink: %+v forgotten %d", v, e.ai.forgotten)
 	}
 }
 
 func TestLinkCodeExpiresAndLocksOut(t *testing.T) {
 	e := newEnv(t, nil)
-	code, _, _ := e.s.LinkCode(t.Context())
+	code, _, _ := e.s.LinkCode(t.Context(), primaryID)
 	e.clock.add(11 * time.Minute)
-	if ok, _ := e.s.useCode(t.Context(), code, tgChat{ID: groupID}, "1"); ok {
+	if ok, _ := e.s.useCode(t.Context(), primaryID, code, tgChat{ID: groupID}, "1", true); ok {
 		t.Fatal("expired code accepted")
 	}
-	code, _, _ = e.s.LinkCode(t.Context())
+	code, _, _ = e.s.LinkCode(t.Context(), primaryID)
 	for range maxCodeTries {
-		_, _ = e.s.useCode(t.Context(), "NOPE", tgChat{ID: -1}, "1")
+		_, _ = e.s.useCode(t.Context(), primaryID, "NOPE", tgChat{ID: -1}, "1", true)
 	}
-	if ok, _ := e.s.useCode(t.Context(), code, tgChat{ID: groupID}, "1"); ok {
+	if ok, _ := e.s.useCode(t.Context(), primaryID, code, tgChat{ID: groupID}, "1", true); ok {
 		t.Fatal("code accepted after too many wrong ones")
 	}
 }
@@ -102,7 +102,7 @@ func TestQuestionsOffsetThreadsAndAudit(t *testing.T) {
 		t.Fatalf("questions: %+v", e.ai.questions)
 	}
 	q := e.ai.questions[0]
-	if q.Text != "why does web crash?" || q.Conv != "" || q.Identity.Role != RoleViewer || q.Asker != "telegram-7" {
+	if q.Cluster != primaryID || q.Text != "why does web crash?" || q.Conv != "" || q.Identity.Role != RoleViewer || q.Asker != "telegram-7" {
 		t.Fatalf("question: %+v", q)
 	}
 	m := last(t, e)
@@ -110,7 +110,7 @@ func TestQuestionsOffsetThreadsAndAudit(t *testing.T) {
 		t.Fatalf("answer: %+v", m)
 	}
 	a := e.audit.events[len(e.audit.events)-1]
-	if a.Action != audit.TelegramQuestion || a.Name != "Ann_Op_s" || a.Detail != "tg_user=7 group=-100555 len=19 tools=list" {
+	if a.Action != audit.TelegramQuestion || a.Name != "Ann_Op_s" || a.Detail != "cluster=default tg_user=7 group=-100555 len=19 tools=list" {
 		t.Fatalf("audit: %+v", a)
 	}
 	for _, ev := range e.audit.events {
@@ -131,6 +131,50 @@ func TestQuestionsOffsetThreadsAndAudit(t *testing.T) {
 	e.deliver(t, reply, update(groupID, 8, "@K9W_test_bot, how many nodes?"), update(groupID, 8, "lunch anyone?"), update(groupID, 8, "/other"))
 	if len(e.ai.questions) != 3 || e.ai.questions[1].Conv != "conv-1" || e.ai.questions[2].Conv != "" || e.ai.questions[2].Text != "how many nodes?" {
 		t.Fatalf("follow-ups: %+v", e.ai.questions)
+	}
+}
+
+func TestSharedGroupRoutingAcrossClusters(t *testing.T) {
+	ctx := t.Context()
+	e := webEnv(t, func(o *Options) {
+		o.Clusters = func() []ClusterInfo {
+			return []ClusterInfo{
+				{ID: primaryID, Primary: true},
+				{ID: "prod"},
+			}
+		}
+	})
+	e.s.now = e.clock.now
+	if err := e.s.SetToken(ctx, primaryID, testToken, "root"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.s.SetToken(ctx, "prod", testToken, "root"); err != nil {
+		t.Fatal(err)
+	}
+	// Link BOTH clusters to the SAME group.
+	e.linkClusterGroup(t, primaryID, groupID, "Shared Ops")
+	e.linkClusterGroup(t, "prod", groupID, "Shared Ops")
+
+	// Reply to an alert tagged [prod] routes to prod.
+	rep := update(groupID, 7, "why is this crashing?")
+	rep.Message.ReplyTo = &tgMessage{MessageID: 8888, From: &tgUser{ID: 42}, Text: "🔴 [prod] Crash loop\na/p1"}
+	e.deliverClusters(t, primaryID, []string{primaryID, "prod"}, rep)
+	if len(e.ai.questions) != 1 || e.ai.questions[0].Cluster != "prod" {
+		t.Fatalf("reply routing: %+v", e.ai.questions)
+	}
+
+	// Prefixing a question with the cluster id routes to prod.
+	e.deliverClusters(t, primaryID, []string{primaryID, "prod"}, update(groupID, 7, "/ask prod check pods"))
+	if len(e.ai.questions) != 2 || e.ai.questions[1].Cluster != "prod" || e.ai.questions[1].Text != "check pods" {
+		t.Fatalf("prefix routing: %+v", e.ai.questions)
+	}
+
+	// Reply to the prod bot answer continues prod's conversation via thread lookup.
+	rep2 := update(groupID, 7, "more details?")
+	rep2.Message.ReplyTo = &tgMessage{MessageID: e.tg.nextID, From: &tgUser{ID: 42}, Text: "All pods are fine."}
+	e.deliverClusters(t, primaryID, []string{primaryID, "prod"}, rep2)
+	if len(e.ai.questions) != 3 || e.ai.questions[2].Cluster != "prod" || e.ai.questions[2].Conv != "conv-1" {
+		t.Fatalf("thread routing: %+v", e.ai.questions)
 	}
 }
 
@@ -173,7 +217,7 @@ func TestChatOff(t *testing.T) {
 	e.linkGroup(t)
 	st := DefaultSettings()
 	st.Chat = false
-	if _, err := e.s.PutSettings(t.Context(), st); err != nil {
+	if _, err := e.s.PutSettings(t.Context(), primaryID, st); err != nil {
 		t.Fatal(err)
 	}
 	e.deliver(t, update(groupID, 1, "/ask a"))
@@ -188,7 +232,7 @@ func TestSupergroupMigration(t *testing.T) {
 	u := update(groupID, 1, "")
 	u.Message.MigrateToChatID = -100777
 	e.deliver(t, u)
-	l, _ := read[Link](t.Context(), e.s.o.Backend, keyLink)
+	l, _ := read[Link](t.Context(), e.s.o.Backend, clusterKey(primaryID, keyLink))
 	if l.ChatID != -100777 {
 		t.Fatalf("chat id %d", l.ChatID)
 	}
@@ -226,7 +270,7 @@ func TestRenderSplitsAndEscapes(t *testing.T) {
 func TestPlainFallback(t *testing.T) {
 	e := newEnv(t, nil)
 	e.tg.fail["sendMessage"] = "parse"
-	c, _ := e.s.client()
+	c, _ := e.s.clientCtx(t.Context(), primaryID)
 	if _, err := c.send(t.Context(), groupID, "<b>a &lt; b</b>", 0, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -246,15 +290,15 @@ func TestTokenNeverShows(t *testing.T) {
 	}
 	// The server is gone: the transport error names the URL.
 	e.tg.Close()
-	err := e.s.SendTest(t.Context())
+	err := e.s.SendTest(t.Context(), primaryID)
 	if err == nil {
 		t.Fatal("no error")
 	}
 	check("error", err.Error())
 	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
 	defer cancel()
-	e.s.poll(ctx)
-	v, _ := e.s.View(t.Context())
+	e.s.pollToken(ctx, testToken, tokenHash(testToken), func() []string { return []string{primaryID} })
+	v, _ := e.s.View(t.Context(), primaryID)
 	raw, _ := json.Marshal(v)
 	check("view", string(raw))
 	check("logs", e.logs.String())
@@ -299,7 +343,7 @@ func TestOnlyTheLeaderPolls(t *testing.T) {
 	defer b.s.Close()
 	time.Sleep(1500 * time.Millisecond)
 	if n := b.tg.pollCount(); n != 0 {
-		t.Fatalf("the second replica polled %d times", n)
+		t.Fatalf("standby polled %d times", n)
 	}
 	a.s.Close()
 	wait("b takes over", func() bool { return b.tg.pollCount() > 0 })

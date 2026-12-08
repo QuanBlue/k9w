@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/kube"
 )
 
@@ -75,9 +76,20 @@ type GroupIdentity struct {
 	Namespaces []string `json:"namespaces"`
 }
 
-// Username is the account name of the group identity. It starts with "_",
-// which no k9w account can, so no person shares its conversations or limits.
+// Username is the account name of the primary cluster's group identity. It
+// starts with "_", which no k9w account can, so no person shares its
+// conversations or limits.
 const Username = "_telegram"
+
+// UsernameFor returns the service account name of the group identity for
+// cluster: "_telegram" for the primary cluster, "_telegram-<cluster>" for a
+// remote cluster, keeping each cluster's conversations apart.
+func UsernameFor(cluster string) string {
+	if cluster == "" || cluster == clusters.DefaultID {
+		return Username
+	}
+	return Username + "-" + cluster
+}
 
 // Kube is the identity as it is impersonated: the group of the role, like an
 // access-table row on all namespaces. Member is empty, not nil: the identity is
@@ -88,6 +100,14 @@ func (g GroupIdentity) Kube() kube.Identity {
 		role = RoleViewer
 	}
 	return kube.Identity{Username: Username, Groups: []string{"k9w:" + role}, Member: []string{}}
+}
+
+// KubeFor is Kube bound to a specific cluster.
+func (g GroupIdentity) KubeFor(cluster string) kube.Identity {
+	id := g.Kube()
+	id.Username = UsernameFor(cluster)
+	id.Cluster = cluster
+	return id
 }
 
 // Settings is what the admin sets in Admin > Alerts.

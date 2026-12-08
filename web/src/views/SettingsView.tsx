@@ -145,7 +145,9 @@ export function SettingsSection(props: {
   /** The group allowlist is for k9w:super-admin to change: a group in it can have a row with cluster-admin rights. */
   const adminOnly = (s: SettingInfo) => s.key === "groups" && !env.me.groups.includes(ADMIN_GROUP);
   let list!: HTMLDivElement;
-  const [sel, setSel] = createSignal(0);
+  const [selIdx, setSelIdx] = createSignal(0);
+  const [selId, setSelId] = createSignal<string | null>(null);
+  const [wantSetting, setWantSetting] = createSignal(false);
   const [picking, setPicking] = createSignal<string | null>(null);
   const [userGroups, setUserGroups] = createSignal<string[]>([]);
   const [leave, setLeave] = createSignal<{ go: () => void } | null>(null);
@@ -158,8 +160,25 @@ export function SettingsSection(props: {
     ...(props.settingsAfterRows ?? []).map((row): NavItem => ({ kind: "custom", id: row.id, row })),
     ...(props.afterSections ?? []).flatMap((sec) => (sec.rows ?? []).map((row): NavItem => ({ kind: "custom", id: row.id, row }))),
   ]);
+  const sel = createMemo(() => {
+    const listItems = items();
+    if (listItems.length === 0) return 0;
+    const id = selId();
+    if (id !== null) {
+      const found = listItems.findIndex((x) => x.id === id);
+      if (found >= 0) return found;
+    }
+    return Math.min(selIdx(), listItems.length - 1);
+  });
+  function setSel(i: number) {
+    const listItems = items();
+    const clamped = listItems.length ? Math.min(Math.max(i, 0), listItems.length - 1) : 0;
+    setWantSetting(false);
+    setSelIdx(clamped);
+    setSelId(listItems[clamped]?.id ?? null);
+  }
   const indexOfId = (id: string) => items().findIndex((x) => x.id === id);
-  const currentItem = (): NavItem | undefined => items()[Math.min(sel(), items().length - 1)];
+  const currentItem = (): NavItem | undefined => items()[sel()];
   const dirty = (s: SettingInfo) => st.changes().some((c) => c.key === s.key);
   const edited = (s: SettingInfo) => st.edits()[s.key];
   const valueOf = (s: SettingInfo) => {
@@ -225,9 +244,16 @@ export function SettingsSection(props: {
     focusFirstSetting() {
       const i = items().findIndex((x) => x.kind === "setting");
       if (i >= 0) move(i, "start");
+      else setWantSetting(true);
       focusList();
     },
     focusList,
+  });
+
+  createEffect(() => {
+    if (!wantSetting()) return;
+    const i = items().findIndex((x) => x.kind === "setting");
+    if (i >= 0) move(i, "start");
   });
 
   function toggle(s: SettingInfo) {

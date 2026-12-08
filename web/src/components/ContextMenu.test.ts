@@ -235,7 +235,7 @@ describe("ContextMenu", () => {
     expect(src).toHaveBeenCalledWith({ x: 3, y: 4 });
   });
 
-  it("renders info markers only on items with info, shows tooltip on hover and keyboard selection, links aria-describedby, and hides on mouse leave or items without info", async () => {
+  it("shows the info tooltip on hover and keyboard selection, links aria-describedby, and hides on mouse leave or items without info", async () => {
     const t = mount();
     const runs = { a: vi.fn(), b: vi.fn(), c: vi.fn() };
     const items: CtxItem[] = [
@@ -245,10 +245,12 @@ describe("ContextMenu", () => {
     ];
     openContextMenu({ x: 100, y: 100, title: "default", items });
 
-    // Info marker rendered only for items with info
+    // No marker on the rows: the info shows by itself on hover or selection.
     expect(t.box()!.props.classList["ctx-has-info"]).toBe(true);
-    const markers = t.items().map((i) => findAll(i, "span").find((s) => s.props.class === "ctx-info")).map((s) => (s ? textOf(s) : undefined));
-    expect(markers).toEqual(["ⓘ", undefined, "ⓘ"]);
+    for (const i of t.items()) {
+      expect(findAll(i, "span").filter((s) => s.props.class === "ctx-info")).toEqual([]);
+      expect(textOf(i)).not.toContain("ⓘ");
+    }
 
     // Hidden before hover or keyboard movement
     expect(t.tip()).toBeUndefined();
@@ -300,11 +302,10 @@ describe("ContextMenu", () => {
     t.dispose();
   });
 
-  it("renders no info markers and sets ctx-has-info false when no item has info", () => {
+  it("sets ctx-has-info false when no item has info", () => {
     const t = mount();
     openContextMenu({ x: 10, y: 10, title: "plain", items: threeItems().items });
     expect(t.box()!.props.classList["ctx-has-info"]).toBe(false);
-    expect(findAll(t.root, "span").filter((s) => s.props.class === "ctx-info")).toEqual([]);
     t.items()[0]!.props.onMouseEnter();
     expect(t.tip()).toBeUndefined();
     t.dispose();

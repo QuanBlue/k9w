@@ -185,11 +185,6 @@ function Menu(props: { m: CtxMenu }): JSX.Element {
                 onClick={() => choose(i())}
               >
                 <span class="ctx-label">{it.label}</span>
-                <Show when={it.info}>
-                  <span class="ctx-info" aria-hidden="true">
-                    ⓘ
-                  </span>
-                </Show>
                 <Show when={it.key}>
                   <span class="ctx-key">&lt;{it.key}&gt;</span>
                 </Show>

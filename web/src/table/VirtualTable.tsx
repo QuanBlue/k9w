@@ -63,6 +63,9 @@ export function VirtualTable(props: VirtualTableProps): JSX.Element {
         setActsW(w);
         measure();
       }
+      // The buttons show on the selected row: place them from the layout as it is now. An
+      // earlier reading can be stale (the bar above the table changed height, a scrollbar came or went).
+      visRight();
     });
   });
   // A narrow screen keeps the columns that matter (columns.ts) instead of scrolling; "w" shows all.
@@ -121,10 +124,21 @@ export function VirtualTable(props: VirtualTableProps): JSX.Element {
     m.setViewport(top, height);
     setVp({ top, height });
     setRoom({ avail: el.clientWidth, ch: probe.getBoundingClientRect().width / 50 });
-    // Row action buttons stick to the visible right edge, also when the row is
-    // wider than the view (see .adm-row-acts).
+    visRight();
+  }
+  // Row action buttons stick to the visible right edge, also when the row is
+  // wider than the view (see .adm-row-acts).
+  function visRight() {
     el.style.setProperty("--vis-right", `${Math.max(0, el.scrollWidth - el.clientWidth - el.scrollLeft)}px`);
   }
+  // measure() runs before a new column template is laid out (a wider set of row buttons, a new
+  // room): its scrollWidth is the old layout's. Read the edge again once the new one is drawn,
+  // or the buttons stay shifted left over the last cells.
+  createEffect(() => {
+    template();
+    // After the render effects: the new template is in the DOM, and reading scrollWidth lays it out.
+    queueMicrotask(visRight);
+  });
 
   const wheelStep = createWheelStepper();
   function onWheel(e: WheelEvent) {

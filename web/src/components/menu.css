@@ -254,7 +254,7 @@
 }
 .ctx-box.ctx-has-info .menu-body {
   display: grid;
-  grid-template-columns: minmax(max-content, 1fr) auto max-content;
+  grid-template-columns: minmax(max-content, 1fr) max-content;
   align-content: start;
 }
 .ctx-box.ctx-has-info .ctx-item {
@@ -267,15 +267,8 @@
 .ctx-box.ctx-has-info .ctx-label {
   grid-column: 1;
 }
-.ctx-box .ctx-info {
-  grid-column: 2;
-  justify-self: center;
-  color: var(--dim);
-  font-size: 0.92em;
-  line-height: 1;
-}
 .ctx-box.ctx-has-info .ctx-key {
-  grid-column: 3;
+  grid-column: 2;
   justify-self: end;
 }
 .ctx-box .ctx-key {
@@ -284,8 +277,7 @@
 .ctx-box .ctx-item.sel {
   font-weight: 500;
 }
-.ctx-box .ctx-item.sel .ctx-key,
-.ctx-box .ctx-item.sel .ctx-info {
+.ctx-box .ctx-item.sel .ctx-key {
   color: inherit;
 }
 .ctx-box .ctx-danger:not(.sel) .ctx-label {

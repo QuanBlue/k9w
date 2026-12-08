@@ -9,34 +9,6 @@ import { SHARED_AUDIT_NOTE } from "../clusters";
 import { ROW_H } from "../table/model";
 import { tokenizeYaml, type Token } from "../text/highlight";
 
-export interface CommentPart {
-  text: string;
-  cls: "" | "y-com-role" | "y-com-rights";
-}
-
-const COMMENT_HL = /(\((?:the next role up lacks |missing ))([^)]+)(\))|(:\s+|up to )(k9w cluster admin|cluster-admin|admin|editor|viewer|none)\b/g;
-
-/** Highlights role words and missing-rights lists inside RBAC manifest comments. */
-export function splitCommentHighlights(text: string): CommentPart[] {
-  const out: CommentPart[] = [];
-  let last = 0;
-  for (const m of text.matchAll(COMMENT_HL)) {
-    const at = m.index!;
-    if (at > last) out.push({ text: text.slice(last, at), cls: "" });
-    if (m[2] !== undefined) {
-      out.push({ text: m[1]!, cls: "" });
-      out.push({ text: m[2], cls: "y-com-rights" });
-      out.push({ text: m[3]!, cls: "" });
-    } else {
-      out.push({ text: m[4]!, cls: "" });
-      out.push({ text: m[5]!, cls: "y-com-role" });
-    }
-    last = at + m[0].length;
-  }
-  if (last < text.length) out.push({ text: text.slice(last), cls: "" });
-  return out;
-}
-
 /** Hanging-indent width in ch: after `# ` (and spaces) on comments, or 2ch past leading spaces on indented YAML. */
 export function lineIndent(line: string): number {
   const com = /^(\s*#\s+)/.exec(line);
@@ -191,19 +163,7 @@ export function RbacBody(props: RbacBodyProps): JSX.Element {
               return (
                 <div class="rbac-line" classList={{ "rbac-hi": hi > 0 }} style={hi > 0 ? { "--hi": `${hi}ch` } : undefined}>
                   <For each={toks}>
-                    {(t) =>
-                      t.cls === "y-com" ? (
-                        <span class="y-com">
-                          <For each={splitCommentHighlights(t.text)}>
-                            {(p) => (p.cls ? <span class={p.cls}>{p.text}</span> : p.text)}
-                          </For>
-                        </span>
-                      ) : t.cls ? (
-                        <span class={tokenClass(t)}>{t.text}</span>
-                      ) : (
-                        t.text
-                      )
-                    }
+                    {(t) => (t.cls ? <span class={tokenClass(t)}>{t.text}</span> : t.text)}
                   </For>
                 </div>
               );

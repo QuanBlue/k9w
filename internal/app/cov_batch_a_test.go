@@ -554,9 +554,10 @@ func TestRightSizingBranches(t *testing.T) {
 	log := slog.New(slog.NewJSONHandler(&logBuf, nil))
 	fac := kube.NewDevFactoryForConfig(&rest.Config{Host: "http://127.0.0.1:1"})
 
-	// Feature off -> nil.
-	if e := newRightSizing(ctx, &config.Config{}, Deps{}, fac, "", time.Now, log); e != nil {
-		t.Fatalf("feature off: %v", e)
+	// Feature off: the engine is still built (the switch of the admin console
+	// starts it at runtime); it holds nothing until then.
+	if e := newRightSizing(ctx, &config.Config{}, Deps{}, fac, "", time.Now, log); e == nil {
+		t.Fatal("feature off: the engine must be built for the runtime switch")
 	}
 
 	// Explicit RightSizingBackend.
@@ -572,8 +573,13 @@ func TestRightSizingBranches(t *testing.T) {
 		return failingBackend{loadErr: errors.New("no secret")}, nil
 	}
 	cfgCluster := &config.Config{Mode: config.ModeInCluster, Features: config.Features{RightSizing: true}, RightSizing: config.RightSizing{SampleInterval: time.Minute, RetentionDays: 7}}
-	if e := newRightSizing(ctx, cfgCluster, Deps{}, fac, "", time.Now, log); e == nil {
+	e := newRightSizing(ctx, cfgCluster, Deps{}, fac, "", time.Now, log)
+	if e == nil {
 		t.Fatal("expected fallback in-memory engine")
+	}
+	// The store is opened at its first use, not at the start.
+	if _, err := e.Usage(ctx, rightsizing.DefaultPeriod); err != nil {
+		t.Fatal(err)
 	}
 	if !strings.Contains(logBuf.String(), "cannot read the Secret") {
 		t.Fatalf("expected warn log: %s", logBuf.String())

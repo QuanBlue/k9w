@@ -33,7 +33,7 @@ func TestSampleCluster(t *testing.T) {
 	if err != nil || len(got) != 1 || got[0] != want {
 		t.Fatalf("%+v %v", got, err)
 	}
-	if promSource(nil) != nil || rightSizingText(nil) != nil {
+	if rightSizingText(nil) != nil {
 		t.Error("without the assistant or the feature there is nothing to give")
 	}
 }

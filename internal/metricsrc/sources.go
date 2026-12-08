@@ -110,6 +110,13 @@ func New(o Options) *Sources {
 	return &Sources{o: o, eps: map[string]cachedEndpoint{}}
 }
 
+// Configure gives the sources their store and the key that seals secrets. Call
+// it once, before the first request is served: the store and the key exist only
+// after the rest of the application is built.
+func (s *Sources) Configure(backend store.Backend, key []byte) {
+	s.o.Backend, s.o.Key = backend, key
+}
+
 // Writable reports whether sources can be saved.
 func (s *Sources) Writable() bool { return s != nil && s.o.Backend != nil }
 

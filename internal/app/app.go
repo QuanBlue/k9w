@@ -34,6 +34,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/diag"
 	"github.com/QuanBlue/k9w/internal/history"
 	"github.com/QuanBlue/k9w/internal/kube"
+	"github.com/QuanBlue/k9w/internal/metricsrc"
 	"github.com/QuanBlue/k9w/internal/netguard"
 	"github.com/QuanBlue/k9w/internal/objbackup"
 	"github.com/QuanBlue/k9w/internal/portforward"
@@ -207,6 +208,8 @@ type App struct {
 	history *history.Recorder
 	// rightSizing samples the usage of containers; nil when off.
 	rightSizing *rightsizing.Engine
+	// sources are the metrics sources of the clusters (Admin > Clusters).
+	sources *metricsrc.Sources
 	// alerts sends to the Telegram group; nil without accounts (dev mode). It
 	// runs while the switch of Admin > Alerts is on.
 	alerts *alerts.Service
@@ -462,6 +465,31 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 	if err != nil {
 		return fail(err)
 	}
+	// The metrics sources of the clusters: the Prometheus or VictoriaMetrics
+	// that right-sizing and the assistant ask. The store and the key come once
+	// the clusters store is set up (Configure).
+	a.sources = metricsrc.New(metricsrc.Options{
+		Net: anp, Log: log, Now: now,
+		Default: func() *ai.PromEndpoint {
+			if a.ai == nil {
+				return nil
+			}
+			return a.ai.PromEndpoint()
+		},
+		DefaultInfo: func() *metricsrc.DefaultInfo {
+			if a.ai == nil {
+				return nil
+			}
+			if u, t, ok := a.ai.PromDefaultInfo(); ok {
+				return &metricsrc.DefaultInfo{URL: u, AuthType: t}
+			}
+			return nil
+		},
+	})
+	opts.Sizing = a.sources
+	if a.rightSizing != nil {
+		a.rightSizing.SetSource(func() (rightsizing.Query, string) { return a.sources.Query(clusters.DefaultID) })
+	}
 	if cfg.Features.AI {
 		svc, err := newAssistant(cfg, d, central.aiUsage, reg, opts.Audit, log, now, aiFile, anp, a.stats, rightSizingText(a.rightSizing))
 		if err != nil {
@@ -469,9 +497,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		}
 		a.ai = svc
 		opts.AI = svc
-		if a.rightSizing != nil {
-			a.rightSizing.SetPrometheus(promSource(svc))
-		}
+		svc.SetPromSource(a.sources.Override)
 	}
 	vs, err := newVolumeStats(cfg, d, factory, log)
 	if err != nil {
@@ -620,6 +646,15 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		}
 		svc.SetAssign(ca.assign)
 		ca.mount(adm)
+		if mb, problem := clusterBackend(cfg, d); mb != nil {
+			a.sources.Configure(d.guard.wrap(mb), a.keys.AI)
+		} else {
+			log.Info("metrics sources cannot be saved", "reason", problem)
+		}
+		(&metricsAPI{
+			src: a.sources, reg: reg, svc: svc, audit: opts.Audit, now: now, log: log,
+			limit: newNetLimiter(cmp.Or(d.ClusterRateLimit, netLimitPerMinute), time.Minute),
+		}).mount(adm)
 		// Scheduled backups to object storage and restores from the bucket
 		// (ADR 0017); the routes answer "not configured" without a bucket.
 		// One backup slot per process: an export, check or restore of the

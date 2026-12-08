@@ -1,0 +1,288 @@
+package app
+
+// The metrics source of a cluster and the defaults of the sizing report, in
+// Admin > Clusters (internal/metricsrc). The secret of a source goes in and never
+// comes out: no answer, audit line or log line carries it, nor the URL.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/QuanBlue/k9w/internal/audit"
+	"github.com/QuanBlue/k9w/internal/auth"
+	"github.com/QuanBlue/k9w/internal/clusters"
+	"github.com/QuanBlue/k9w/internal/metricsrc"
+	"github.com/QuanBlue/k9w/internal/rightsizing"
+	"github.com/QuanBlue/k9w/internal/store"
+)
+
+// maxMetricsBody bounds a source request: a CA bundle with headroom.
+const maxMetricsBody = 128 << 10
+
+// metricsAPI serves /api/admin/clusters/{id}/metrics and
+// /api/admin/rightsizing/settings.
+type metricsAPI struct {
+	src   *metricsrc.Sources
+	reg   *clusters.Registry
+	svc   *auth.Service
+	audit audit.Auditor
+	now   func() time.Time
+	log   *slog.Logger
+	// limit bounds how often one admin makes k9w connect to a metrics server
+	// (test, save): netLimitPerMinute a minute. Nil: no limit.
+	limit *netLimiter
+}
+
+// A super-admin, or the k9w cluster admin of the cluster, reads, sets, clears and
+// tests the source of a cluster (a change needs the second-factor step-up). The
+// defaults of the report are for super-admins.
+func (m *metricsAPI) mount(adm *http.ServeMux) {
+	adm.Handle("GET /api/admin/clusters/{id}/metrics", m.svc.Scoped(false, m.get))
+	adm.Handle("PUT /api/admin/clusters/{id}/metrics", m.svc.ScopedBody(maxMetricsBody, m.put))
+	adm.Handle("DELETE /api/admin/clusters/{id}/metrics", m.svc.Scoped(true, m.clear))
+	adm.Handle("POST /api/admin/clusters/{id}/metrics/test", m.svc.ScopedBody(maxMetricsBody, m.test))
+	adm.Handle("GET /api/admin/rightsizing/settings", m.svc.AdminOnly(false, m.getSettings))
+	adm.Handle("PUT /api/admin/rightsizing/settings", m.svc.AdminOnlyBody(maxMetricsBody, m.putSettings))
+}
+
+func (m *metricsAPI) refund(sess auth.Session) {
+	if m.limit != nil {
+		m.limit.refund(sess.Username)
+	}
+}
+
+func (m *metricsAPI) throttle(sess auth.Session) error {
+	if m.limit == nil {
+		return nil
+	}
+	wait, ok := m.limit.allow(sess.Username, m.now())
+	if ok {
+		return nil
+	}
+	secs := int((wait + time.Second - 1) / time.Second)
+	return &auth.Error{
+		Status: http.StatusTooManyRequests, Code: "rate_limited", RetryAfter: wait,
+		Message: "too many connection attempts (" + strconv.Itoa(netLimitPerMinute) + " a minute per administrator); try again in " + strconv.Itoa(secs) + " s",
+	}
+}
+
+// target checks the cluster of the path: it exists and the caller administers it.
+func (m *metricsAPI) target(r *http.Request) (string, error) {
+	id := r.PathValue("id")
+	if !auth.ScopeOf(r).Has(id) {
+		return id, errNotYours
+	}
+	if _, err := m.reg.AdminGet(id); err != nil {
+		return id, m.fail(err)
+	}
+	return id, nil
+}
+
+func (m *metricsAPI) fail(err error) *auth.Error {
+	switch {
+	case errors.Is(err, clusters.ErrUnknown):
+		return &auth.Error{Status: http.StatusNotFound, Code: "unknown_cluster", Message: "unknown cluster"}
+	case errors.Is(err, metricsrc.ErrNoStore):
+		return &auth.Error{Status: http.StatusNotImplemented, Code: "metrics_unavailable", Message: "metrics sources cannot be saved here: there is no clusters store"}
+	case errors.Is(err, metricsrc.ErrNoSource):
+		return &auth.Error{Status: http.StatusConflict, Code: "no_metrics_source", Message: "this cluster has no metrics source"}
+	case errors.Is(err, metricsrc.ErrInvalid):
+		// The messages name a field and never carry a secret or the URL.
+		return &auth.Error{Status: http.StatusBadRequest, Code: "invalid_metrics_source", Message: err.Error()}
+	case errors.Is(err, store.ErrFull):
+		return &auth.Error{Status: http.StatusInsufficientStorage, Code: "state_full", Message: "the clusters store is full (Secret k9w-clusters holds 1 MiB)"}
+	case errors.Is(err, store.ErrConflict):
+		return &auth.Error{Status: http.StatusConflict, Code: "store_conflict", Message: "the sources were changed at the same time; try again"}
+	}
+	m.log.Error("metrics sources", "err", err)
+	return &auth.Error{Status: http.StatusServiceUnavailable, Code: "unavailable", Message: "cannot read or write the metrics sources"}
+}
+
+func (m *metricsAPI) record(r *http.Request, sess auth.Session, action audit.Action, resource, name string, err error, detail string) {
+	o := audit.Success
+	if err != nil {
+		o, detail = audit.Failure, ""
+		var ae *auth.Error
+		if errors.As(err, &ae) && ae.Code == auth.ErrClusterAdminRequired.Code {
+			o, detail = audit.Denied, "reason="+auth.ErrClusterAdminRequired.Code
+		}
+	}
+	m.audit.Record(audit.Event{
+		Time: m.now(), User: sess.Username, SourceIP: m.svc.ClientIP(r), Action: action,
+		Resource: resource, Name: name, Outcome: o, Detail: detail,
+	})
+}
+
+func (m *metricsAPI) get(w http.ResponseWriter, r *http.Request, _ auth.Session) error {
+	id, err := m.target(r)
+	if err != nil {
+		return err
+	}
+	v, err := m.src.View(r.Context(), id)
+	if err != nil {
+		return m.fail(err)
+	}
+	writeSettingsJSON(w, http.StatusOK, v)
+	return nil
+}
+
+func (m *metricsAPI) put(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
+	id, err := m.target(r)
+	if err != nil {
+		if errors.Is(err, errNotYours) {
+			m.record(r, sess, audit.MetricsSource, "clusters", auditName(id), err, "")
+		}
+		return err
+	}
+	if err := m.throttle(sess); err != nil {
+		return err
+	}
+	var in metricsrc.PutInput
+	if err := decodeBody(r, &in); err != nil {
+		m.refund(sess)
+		return err
+	}
+	v, err := m.src.Put(r.Context(), id, in, sess.Username)
+	if err != nil {
+		if errors.Is(err, metricsrc.ErrInvalid) {
+			m.refund(sess)
+		}
+		m.record(r, sess, audit.MetricsSource, "clusters", auditName(id), err, "")
+		return m.fail(err)
+	}
+	// The detail says what was set and whether a secret came with it, never
+	// the URL or the secret.
+	secret := "none"
+	switch {
+	case in.AuthType != metricsrc.AuthNone && in.AuthType != "" && in.Secret != nil && *in.Secret != "":
+		secret = "set"
+	case in.AuthType != metricsrc.AuthNone && in.AuthType != "":
+		secret = "kept"
+	}
+	m.record(r, sess, audit.MetricsSource, "clusters", auditName(id), nil, fmt.Sprintf("set kind=%s auth=%s secret=%s", v.Override.Kind, v.Override.AuthType, secret))
+	writeSettingsJSON(w, http.StatusOK, v)
+	return nil
+}
+
+func (m *metricsAPI) clear(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
+	id, err := m.target(r)
+	if err != nil {
+		if errors.Is(err, errNotYours) {
+			m.record(r, sess, audit.MetricsSource, "clusters", auditName(id), err, "")
+		}
+		return err
+	}
+	if err := m.src.Clear(r.Context(), id); err != nil {
+		m.record(r, sess, audit.MetricsSource, "clusters", auditName(id), err, "")
+		return m.fail(err)
+	}
+	m.record(r, sess, audit.MetricsSource, "clusters", auditName(id), nil, "cleared")
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+// test runs a test of the source in use, or of the one in the body (saved or
+// not). It connects to an address the admin chose, so it is rate-limited.
+func (m *metricsAPI) test(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
+	id, err := m.target(r)
+	if err != nil {
+		if errors.Is(err, errNotYours) {
+			m.record(r, sess, audit.MetricsSourceTest, "clusters", auditName(id), err, "")
+		}
+		return err
+	}
+	if err := m.throttle(sess); err != nil {
+		return err
+	}
+	var in metricsrc.TestInput
+	if r.ContentLength != 0 {
+		if err := decodeBody(r, &in); err != nil {
+			m.refund(sess)
+			return err
+		}
+	}
+	res, err := m.src.Test(r.Context(), id, in)
+	if err != nil {
+		if errors.Is(err, metricsrc.ErrInvalid) || errors.Is(err, metricsrc.ErrNoSource) {
+			m.refund(sess)
+		}
+		m.record(r, sess, audit.MetricsSourceTest, "clusters", auditName(id), err, "")
+		return m.fail(err)
+	}
+	which := "stored"
+	if in.Config != nil {
+		which = "typed"
+	}
+	m.record(r, sess, audit.MetricsSourceTest, "clusters", auditName(id), nil, fmt.Sprintf("ok=%t source=%s", res.OK, which))
+	writeSettingsJSON(w, http.StatusOK, res)
+	return nil
+}
+
+// settingsView is the defaults of the report: what the admin set and what the
+// report uses now.
+type settingsView struct {
+	Settings  rightsizing.Settings `json:"settings"`
+	Effective effectiveSettings    `json:"effective"`
+	Writable  bool                 `json:"writable"`
+}
+
+// effectiveSettings are the numbers a report uses with nothing asked.
+type effectiveSettings struct {
+	HeadroomPercent   int `json:"headroomPercent"`
+	HorizonDays       int `json:"horizonDays"`
+	PVCStepGiB        int `json:"pvcStepGiB"`
+	PVCStepLargeGiB   int `json:"pvcStepLargeGiB"`
+	TargetUtilPercent int `json:"targetUtilisationPercent"`
+}
+
+func effective(p rightsizing.Params) effectiveSettings {
+	const gib = 1 << 30
+	return effectiveSettings{
+		HeadroomPercent: int(p.Headroom*100 + 0.5), HorizonDays: p.HorizonDays,
+		PVCStepGiB: int(p.PVCStep / gib), PVCStepLargeGiB: int(p.PVCStepLarge / gib),
+		TargetUtilPercent: int(p.Target*100 + 0.5),
+	}
+}
+
+func (m *metricsAPI) viewSettings(ctx context.Context) (settingsView, error) {
+	st, err := m.src.Settings(ctx)
+	if err != nil {
+		return settingsView{}, err
+	}
+	return settingsView{Settings: st, Effective: effective(st.Params()), Writable: m.src.Writable()}, nil
+}
+
+func (m *metricsAPI) getSettings(w http.ResponseWriter, r *http.Request, _ auth.Session) error {
+	v, err := m.viewSettings(r.Context())
+	if err != nil {
+		return m.fail(err)
+	}
+	writeSettingsJSON(w, http.StatusOK, v)
+	return nil
+}
+
+func (m *metricsAPI) putSettings(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
+	var in rightsizing.Settings
+	if err := decodeBody(r, &in); err != nil {
+		return err
+	}
+	st, err := m.src.PutSettings(r.Context(), in)
+	if err != nil {
+		m.record(r, sess, audit.SizingSettings, "rightsizing", "", err, "")
+		return m.fail(err)
+	}
+	e := effective(st.Params())
+	m.record(r, sess, audit.SizingSettings, "rightsizing", "", nil,
+		fmt.Sprintf("headroom=%d horizon=%d step=%d/%d target=%d", e.HeadroomPercent, e.HorizonDays, e.PVCStepGiB, e.PVCStepLargeGiB, e.TargetUtilPercent))
+	v, err := m.viewSettings(r.Context())
+	if err != nil {
+		return m.fail(err)
+	}
+	writeSettingsJSON(w, http.StatusOK, v)
+	return nil
+}

@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/QuanBlue/k9w/internal/ai"
 	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/kube"
 	"github.com/QuanBlue/k9w/internal/rightsizing"
@@ -83,31 +82,6 @@ func sampleCluster(factory *kube.Factory) func(context.Context) ([]rightsizing.P
 			})
 		}
 		return out, nil
-	}
-}
-
-// promSource is the Prometheus of the assistant's configuration; none while
-// the assistant is off.
-func promSource(svc *ai.Service) func() rightsizing.Query {
-	if svc == nil {
-		return nil
-	}
-	return func() rightsizing.Query {
-		q := svc.PromQuery()
-		if q == nil {
-			return nil
-		}
-		return func(ctx context.Context, expr string) ([]rightsizing.Sample, error) {
-			values, err := q(ctx, expr)
-			if err != nil {
-				return nil, err
-			}
-			out := make([]rightsizing.Sample, len(values))
-			for i, v := range values {
-				out[i] = rightsizing.Sample{Labels: v.Labels, Value: v.Value}
-			}
-			return out, nil
-		}
 	}
 }
 

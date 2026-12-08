@@ -158,3 +158,14 @@ func CheckPromSpec(spec PromSpec) (PromSpec, error) {
 // ID names the client: two endpoints with the same ID are the same server with
 // the same credential. For cache keys.
 func (e *PromEndpoint) ID() string { return fmt.Sprintf("%p", e.c) }
+
+// PromDefaultInfo describes the Prometheus of the assistant's configuration, for
+// the console: its URL and authentication type, never its secret. ok is false
+// when there is none.
+func (s *Service) PromDefaultInfo() (url, authType string, ok bool) {
+	pc := s.state().cfg.Prom()
+	if pc == nil {
+		return "", "", false
+	}
+	return pc.URL, pc.Auth.Type, true
+}

@@ -13,7 +13,9 @@
 <a href="https://github.com/QuanBlue/k9w/actions/workflows/image.yml"><img src="https://github.com/QuanBlue/k9w/actions/workflows/image.yml/badge.svg?branch=master" alt="image workflow status"></a>
 </p>
 
-<p><a href="https://github.com/QuanBlue/k9w/wiki/Features"><b>Features</b></a> &nbsp;·&nbsp; <a href="https://github.com/QuanBlue/k9w/wiki/Installation"><b>Install</b></a> &nbsp;·&nbsp; <a href="https://github.com/QuanBlue/k9w/wiki/Configuration"><b>Configure</b></a> &nbsp;·&nbsp; <a href="https://github.com/QuanBlue/k9w/wiki/Keybindings"><b>Keys</b></a> &nbsp;·&nbsp; <a href="https://github.com/QuanBlue/k9w/wiki/Security"><b>Security</b></a> &nbsp;·&nbsp; <a href="https://github.com/QuanBlue/k9w/wiki/Releases"><b>Releases</b></a></p>
+<p><a href="https://www.youtube.com/watch?v=oOZ9MWAU1zQ"><b>▶ Intro video</b></a> &nbsp;·&nbsp; <a href="https://github.com/QuanBlue/k9w/wiki/Features"><b>Features</b></a> &nbsp;·&nbsp; <a href="https://github.com/QuanBlue/k9w/wiki/Installation"><b>Install</b></a> &nbsp;·&nbsp; <a href="https://github.com/QuanBlue/k9w/wiki/Configuration"><b>Configure</b></a> &nbsp;·&nbsp; <a href="https://github.com/QuanBlue/k9w/wiki/Keybindings"><b>Keys</b></a> &nbsp;·&nbsp; <a href="https://github.com/QuanBlue/k9w/wiki/Security"><b>Security</b></a> &nbsp;·&nbsp; <a href="https://github.com/QuanBlue/k9w/wiki/Releases"><b>Releases</b></a></p>
+
+<a href="https://www.youtube.com/watch?v=oOZ9MWAU1zQ"><img src="images/video-thumb.jpg" alt="Watch the intro video: K9w: k9s in your browser, safe for your whole team" width="800"></a>
 
 <img src="images/demo.gif" alt="k9w demo: browsing a Kubernetes cluster from the keyboard" width="800">
 

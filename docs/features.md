@@ -9,7 +9,7 @@ Everything k9w does today, on `master` and the `edge` image. The [README](../REA
 - Any resource, custom resources included, through API discovery and the Table API, with live watches and a virtualised table.
 - Sort, filter (`/`: text or regular expression, a `!` prefix inverts), command bar (`:`) with completion, namespace favourites on `0`-`9`.
 - Label selectors (`/-l app=web,tier!=db`, applied by the cluster) and fuzzy name match (`/-f`); filter and order are part of the address.
-- Drill down (deployment, pods, containers, logs) with breadcrumbs and deep-linkable URLs; jump to a row's owner (`shift-j`) or open the XRay tree of a workload (`shift-x`).
+- Drill down (deployment, pods, containers, logs) with breadcrumbs and deep-linkable URLs; jump to a row's owner (`shift-j`) or open the XRay tree (`shift-x`, showing owner chains above pods, each pod's Node, matching Services, container status/image/restarts, and spec references).
 - Logs of all pods of a Deployment, StatefulSet, DaemonSet, ReplicaSet, Job or Service (`l`): one view with a `pod/container` prefix that follows rollouts (up to 20 containers).
 - Bookmarks: keep a list view under a name (`Shift-b`), open it again from `:bm`; stored in the browser only.
 - Describe and YAML; logs with range presets, previous container, wrap, timestamps and autoscroll.

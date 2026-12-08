@@ -31,10 +31,23 @@ change flags, chart values or the API.
     first start against a v1 store, legacy global settings, sealed bot token (re-sealed with
     cluster-bound AAD), linked group, switch and runtime state migrate automatically to `default`
     (keeping a `0600` backup `alerts.json.v1.bak` in local mode).
+- **XRay (`:xray`, `shift-x`)**: enriched the tree and fixed row colours. Rooted at a pod, the
+  controller owner chain (`Deployment ← ReplicaSet ← Pod`, `StatefulSet`, `DaemonSet`,
+  `CronJob ← Job ← Pod`) now sits above it with the cursor focused on the pod. Every pod line now
+  shows its `Node` (openable when cluster node reads are permitted, otherwise shown by name only
+  without failing the tree), matching `Service` objects in the same namespace, and per-container
+  `RESTARTS`, `IMAGE`, failure/termination reasons with exit codes (including last terminated
+  reason during `CrashLoopBackOff`), and `EphemeralContainer` lines and spec references. Fixed
+  false-positive warning/error row colours: healthy workloads (`1/1 ready`), Services, active
+  CronJobs and ready Nodes use normal text, passive references (ServiceAccount, ConfigMap, Secret,
+  PVC), suspended CronJobs and succeeded Jobs/containers are dim, and amber/red only appear when
+  something is actually degraded, pending or failing.
 - Right-sizing (`:rsz`): moved the report metadata (`period`, `headroom`, `group`, `horizon`,
   `source`, `saving`) out of the frame title border and into a compact meta line inside the card
-  above the table and on the Projection tab, alongside the tab description (wrapping when narrow).
-  The frame title now keeps only the k9s name, scope, count, filter, and marked/stale tags.
+  above the table and on the Projection tab, alongside the tab description (wrapping when narrow),
+  and added an `export (x)` toolbar button on every tab (including Projection) that opens the
+  XLSX/CSV export picker and returns focus to `#main-grid`. The frame title now keeps only the k9s
+  name, scope, count, filter, and marked/stale tags.
 - RBAC YAML dialog (`Admin > Clusters`, `y`, and `Add cluster > RBAC YAML`): syntax-highlighted
   manifests using the YAML tokenizer (comments with role words and missing-rights lists, keys,
   values, `---` separators, and list dashes in theme variables), wrapped long lines with hanging

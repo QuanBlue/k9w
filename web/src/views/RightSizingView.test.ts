@@ -441,10 +441,28 @@ describe("RightSizingView", () => {
     await vi.waitFor(() => expect(h.download).toHaveBeenCalled());
     expect(h.download.mock.calls[0]![0]).toMatch(/\.zip$/);
 
-    // Nothing to export from the projection until it has numbers.
+    // Clicking the toolbar "export (x)" button opens the same picker and returns focus on pick.
+    h.download.mockReset();
+    h.focusGrid.mockClear();
+    h.pickerProps = null;
+    const barBox = createNode("bar");
+    const stopBar = render(() => h.frameProps.bar, barBox);
+    const expBtn = findAll(barBox, "button").find((b) => textOf(b) === "export (x)")!;
+    expect(expBtn.props.tabindex).toBe("-1");
+    expBtn.props.onClick({ stopPropagation: vi.fn() });
+    expect(h.pickerProps?.items.map((i: { value: string }) => i.value)).toEqual(["xlsx", "csv-tab", "csv-all"]);
+    h.pickerProps.onPick("csv-tab");
+    expect(h.focusGrid).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(h.download).toHaveBeenCalled());
+    expect(h.download.mock.calls[0]![0]).toMatch(/\.csv$/);
+    stopBar();
+
+    // Nothing to export from the projection until it has numbers; its toolbar button opens the same picker.
     t.act("rsTab", "4");
     h.download.mockReset();
-    t.act("rsExport");
+    h.pickerProps = null;
+    h.projProps.onExport();
+    expect(h.pickerProps?.items.map((i: { value: string }) => i.value)).toEqual(["xlsx", "csv-tab", "csv-all"]);
     h.pickerProps.onPick("csv-tab");
     await vi.advanceTimersByTimeAsync(50);
     expect(h.download).not.toHaveBeenCalled();

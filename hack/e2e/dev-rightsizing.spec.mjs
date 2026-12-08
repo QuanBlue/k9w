@@ -44,6 +44,8 @@ async function projectionReady(page) {
 
 /** Meta line inside the right-sizing card (period, headroom, group, source). */
 const meta = (page) => page.locator(".rs-meta");
+/** Toolbar export button inside the right-sizing card. */
+const exportBtn = (page) => page.getByRole("button", { name: "export (x)", exact: true });
 
 test("the tabs of :rsz and the CSV export", async () => {
   await page.goto(`${BASE}/ns/${NS}/pods`);
@@ -57,6 +59,7 @@ test("the tabs of :rsz and the CSV export", async () => {
   for (const [key, name] of [["2", "Volumes"], ["3", "Nodes"], ["1", "Workloads"]]) {
     await page.keyboard.press(key);
     await tabReady(page, name);
+    await expect(exportBtn(page)).toBeVisible();
   }
 
   // v cycles grouping on Workloads (rows <-> by namespace).
@@ -123,6 +126,7 @@ test("the tabs of :rsz and the CSV export", async () => {
   await page.keyboard.press("4");
   await projectionReady(page);
   await expect(title(page)).toHaveText("Right-sizing(all)");
+  await expect(exportBtn(page)).toBeVisible();
   await expect(meta(page)).toContainText("period 7d");
   await expect(meta(page)).toContainText("headroom 20%");
   await page.keyboard.press("Enter");
@@ -158,6 +162,17 @@ test("the tabs of :rsz and the CSV export", async () => {
   await page.keyboard.press("Enter");
   const file = await download;
   expect(file.suggestedFilename()).toMatch(/^k9w-sizing-.*-\d{8}\.csv$/);
+  await expect(page.locator("[data-modal]")).toHaveCount(0);
+  await expect(grid(page)).toBeFocused();
+
+  // Clicking the toolbar "export (x)" button opens the same picker, downloads, and returns focus to #main-grid.
+  await exportBtn(page).click();
+  await expect(page.locator("[data-modal]")).toContainText("Export");
+  await expect(page.locator(".picker-list")).toBeFocused();
+  const btnDownload = page.waitForEvent("download");
+  await page.getByRole("option", { name: /CSV of this tab/ }).click();
+  const btnFile = await btnDownload;
+  expect(btnFile.suggestedFilename()).toMatch(/^k9w-sizing-.*-\d{8}\.csv$/);
   await expect(page.locator("[data-modal]")).toHaveCount(0);
   await expect(grid(page)).toBeFocused();
   await xshot(page, "rightsizing");

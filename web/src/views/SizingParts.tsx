@@ -4,6 +4,7 @@
 
 import { createEffect, createSignal, For, Index, on, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { errorText } from "../api";
+import { ToolbarActions } from "../components/AdminBar";
 import { Modal } from "../components/Dialogs";
 import { Hints } from "../components/MenuBox";
 import { Frame, Banner } from "../components/Frame";
@@ -32,28 +33,34 @@ export interface MetaItem {
   value: string;
 }
 
-/** Compact meta line alongside the tab description above a :rightsizing table or the projection page. */
-export function SizingBar(props: { meta: readonly MetaItem[]; note: JSX.Element }): JSX.Element {
+/** Compact toolbar, meta line, and tab description above a :rightsizing table or the projection page. */
+export function SizingBar(props: { meta: readonly MetaItem[]; note: JSX.Element; onExport: () => void }): JSX.Element {
   return (
     <div class="rs-bar">
-      <Show when={props.meta.length}>
-        <div class="rs-meta">
-          <For each={props.meta}>
-            {(item, i) => (
-              <>
-                <Show when={i() > 0}>
-                  <span class="rs-meta-sep" aria-hidden="true">
-                    {" · "}
+      <div class="rs-bar-lead">
+        <ToolbarActions
+          label="Right-sizing actions"
+          items={[{ key: "x", label: "export", title: "Export the report: XLSX or CSV (x)", onClick: () => props.onExport() }]}
+        />
+        <Show when={props.meta.length}>
+          <div class="rs-meta">
+            <For each={props.meta}>
+              {(item, i) => (
+                <>
+                  <Show when={i() > 0}>
+                    <span class="rs-meta-sep" aria-hidden="true">
+                      {" · "}
+                    </span>
+                  </Show>
+                  <span class="rs-meta-item">
+                    <span class="rs-meta-k">{item.label}</span> <span class="rs-meta-v">{item.value}</span>
                   </span>
-                </Show>
-                <span class="rs-meta-item">
-                  <span class="rs-meta-k">{item.label}</span> <span class="rs-meta-v">{item.value}</span>
-                </span>
-              </>
-            )}
-          </For>
-        </div>
-      </Show>
+                </>
+              )}
+            </For>
+          </div>
+        </Show>
+      </div>
       <p class="rs-desc">{props.note}</p>
     </div>
   );
@@ -150,6 +157,7 @@ export function ProjectionPage(props: {
   scope?: string;
   title: string;
   meta: readonly MetaItem[];
+  onExport: () => void;
   api: (a: ProjectionApi) => void;
   /** The result for the export, or null when there is none. */
   onResult: (r: { input: ProjInput; result: ProjectionResult } | null) => void;
@@ -244,6 +252,7 @@ export function ProjectionPage(props: {
         <div class="tf-bar">
           <SizingBar
             meta={props.meta}
+            onExport={props.onExport}
             note={
               <>
                 The totals of the report scaled linearly to the users you type. Enter edits the first field, Tab moves on, Esc leaves a field; rows without users are left out.

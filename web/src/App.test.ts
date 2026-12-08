@@ -1587,9 +1587,23 @@ describe("App: less common routes, commands and keys", () => {
       act,
     });
     openRowMenu({ x: 1, y: 2 });
-    const menu2 = captured.ctxMenu as { title: string; items: { label: string; key?: string; danger?: boolean; run: () => void }[] } | null;
+    const menu2 = captured.ctxMenu as { title: string; items: { label: string; key?: string; info?: string; danger?: boolean; run: () => void }[] } | null;
     expect(menu2?.title).toBe("PodsFallback");
     expect(menu2!.items.some((i) => i.danger)).toBe(false);
+
+    // Row menu for Clusters forwards per-action info and marks clusterDelete dangerous
+    captured.env!.setView({
+      ctxs: ["global", "nav", "table", "clusters"],
+      labels: { select: "Open" },
+      infos: { select: "Open this cluster." },
+      helpTitle: "Clusters",
+      act,
+    });
+    openRowMenu({ x: 3, y: 4 });
+    const menu3 = captured.ctxMenu as { title: string; items: { label: string; key?: string; info?: string; danger?: boolean; run: () => void }[] } | null;
+    expect(menu3!.items[0]).toMatchObject({ label: "Open", key: "enter", info: "Open this cluster." });
+    expect(menu3!.items.find((i) => i.label === "Delete")).toMatchObject({ key: "ctrl-d", danger: true });
+    expect(menu3!.items.every((i) => !!i.info)).toBe(true);
 
     // Full-screen AI mode: global filter key hits aiView.act no-op
     runCmd("ai");

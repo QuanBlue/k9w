@@ -135,6 +135,7 @@ function Console(props: { section: () => AdminSection }): JSX.Element {
     env.setView({
       ctxs,
       labels: onSide ? { select: "Open" } : c?.labels,
+      infos: onSide ? undefined : c?.infos,
       helpTitle: onSide ? "Admin" : (c?.helpTitle ?? "Admin"),
       act,
       filter: onSide ? undefined : c?.filter,

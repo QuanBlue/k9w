@@ -314,7 +314,7 @@ describe("overview view: the mouse wheel", () => {
   };
   wheel.ts = 0;
   /** A wheel target inside the card of a block, its row keys those of the card. */
-  const inCard = (t: ReturnType<typeof setup>, block: string | null, keys: (string | null)[]) => ({
+  const inCard = (block: string | null, keys: (string | null)[]) => ({
     closest: () => ({
       getAttribute: () => block,
       querySelectorAll: () => keys.map((k) => ({ getAttribute: () => k })),
@@ -329,17 +329,17 @@ describe("overview view: the mouse wheel", () => {
     // Not a plain vertical turn: the page's own (zoom, sideways), not prevented.
     for (const e of [{ shiftKey: true }, { ctrlKey: true }, { metaKey: true }, { deltaY: 0 }]) expect(wheel(t, e).preventDefault).not.toHaveBeenCalled();
     // A small trackpad move is not a row yet.
-    expect(wheel(t, { deltaY: 10, target: inCard(t, "attention", keys) }).preventDefault).toHaveBeenCalled();
+    expect(wheel(t, { deltaY: 10, target: inCard("attention", keys) }).preventDefault).toHaveBeenCalled();
     expect(rowNode(t.root, keys[0]!).props["aria-selected"]).toBe(false);
     // Over Needs attention: its first row, then the next; the card takes the focus.
     t.press("Tab");
-    wheel(t, { target: inCard(t, "attention", [...keys, null]) });
+    wheel(t, { target: inCard("attention", [...keys, null]) });
     expect(rowNode(t.root, keys[0]!).props["aria-selected"]).toBe(true);
     expect(t.view().numHints!.find((x) => x.active)!.key).toBe("1");
-    wheel(t, { target: inCard(t, "attention", keys) });
+    wheel(t, { target: inCard("attention", keys) });
     expect(rowNode(t.root, keys[1]!).props["aria-selected"]).toBe(true);
     // Outside a card, on a card it does not know, or with no target: nothing moves.
-    for (const target of [null, {}, { closest: () => null }, inCard(t, null, keys), inCard(t, "nope", keys)]) wheel(t, { target });
+    for (const target of [null, {}, { closest: () => null }, inCard(null, keys), inCard("nope", keys)]) wheel(t, { target });
     expect(rowNode(t.root, keys[1]!).props["aria-selected"]).toBe(true);
     // In a detail the wheel moves its cursor.
     t.press("1");
@@ -354,7 +354,7 @@ describe("overview view: the mouse wheel", () => {
     h.report = { ...REPORT, cluster: undefined };
     const t = setup();
     await tick();
-    wheel(t, { target: inCard(t, "cluster", ["nodes"]) });
+    wheel(t, { target: inCard("cluster", ["nodes"]) });
     expect(t.view().numHints!.find((x) => x.active)!.key).toBe("1");
     t.dispose();
   });

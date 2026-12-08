@@ -9,6 +9,18 @@ change flags, chart values or the API.
 
 ### Added
 
+- Right-sizing as the tool for a sizing document. A **metrics source per cluster** in Admin >
+  Clusters (`p`): Prometheus, VictoriaMetrics single node or cluster (tenant), none, basic or
+  bearer authentication, an optional CA; the secret is sealed, write-only and bound to the
+  server, changes need a super-admin or that cluster's cluster admin plus a step-up and are
+  audited (`metrics_source`, `metrics_source_test`) without secrets, with a *Test* action. One
+  client serves right-sizing and the assistant's metrics. The suggestion is now
+  `p95 x (1 + headroom)` with a 20% default (it was 15% CPU, 20% memory), set by `headroom=0..200`
+  or by an admin default. New `GET /api/rightsizing/report` (workloads and totals per namespace;
+  volumes with growth, a suggested size rounded up to a step, totals per namespace and
+  StorageClass; nodes with capacity, use, requests, role, zone, instance type and the workers a
+  machine size needs) and `POST /api/rightsizing/projection` (linear scaling to user targets).
+  Sections that need Prometheus say so when there is none.
 - Statistics: **Security events**, likely attacks and deliberate sabotage: failed sign-ins and
   2FA, lockouts, requests refused by protection, roles or the cluster, forged or dead sessions,
   CSRF and origin failures, refused WebSockets, malformed bodies, bursts of deletes and refused

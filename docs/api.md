@@ -2403,9 +2403,9 @@ history is off; `503 unavailable` when its store cannot be written.
 
 Both endpoints answer `403 feature_disabled` with `--rightsizing=false` (`features.rightsizing` in `/api/me`).
 
-### N.1 `GET /api/rightsizing?namespace=<ns>&period=<p>`
+### N.1 `GET /api/rightsizing?namespace=<ns>&period=<p>&headroom=<percent>`
 
-An empty `namespace` means all the caller may read. `period` is `1d`, `7d` (default), `30d`, `90d` or `180d`; anything else is `400 bad_request`, and so are `90d` and `180d` when the source is not a Prometheus. The workloads are listed with the caller's identity; protected namespaces and k9w's own objects are left out (a protected namespace named outright is `403 namespace_protected`).
+`headroom` is the margin added to the p95 of the suggestion, a whole number or decimal from 0 to 200 (percent); without it the admin's default applies (20, [N.5](#n5-source-and-defaults-admin)). Anything else is `400 bad_request`. An empty `namespace` means all the caller may read. `period` is `1d`, `7d` (default), `30d`, `90d` or `180d`; anything else is `400 bad_request`, and so are `90d` and `180d` when the source is not a Prometheus. The workloads are listed with the caller's identity; protected namespaces and k9w's own objects are left out (a protected namespace named outright is `403 namespace_protected`).
 
 ```jsonc
 {
@@ -2424,9 +2424,9 @@ An empty `namespace` means all the caller may read. `period` is `1d`, `7d` (defa
     "current":   {"cpuRequest":500,"cpuLimit":-1,"memRequest":536870912,"memLimit":1073741824},
     "usage":     {"cpuP95":100,"memP95":104857600,"memMax":125829120,"hours":168},
     "status": "over",             // over, under, ok, collecting
-    "suggested": {"cpuRequest":115,"cpuLimit":-1,"memRequest":132120576,"memLimit":1073741824},
+    "suggested": {"cpuRequest":120,"cpuLimit":-1,"memRequest":131072000,"memLimit":1073741824},
     "oomRisk": false, "throttle": false,
-    "cpuSave": 385, "memSave": 404750336   // per replica
+    "cpuSave": 380, "memSave": 405798912   // per replica
   }]
 }
 ```
@@ -2442,6 +2442,133 @@ A write action with the gates of [D.2](#d2-write-actions-milestone-m3), for depl
 ```
 
 Only `cpu` and `memory` are accepted; what is not named stays as it is. A container the workload does not have is `400 unknown_container`, a bad quantity `400 bad_request`. The answer is `{"containers":n}`; the audit line is `set_resources`.
+
+### N.3 `GET /api/rightsizing/report`
+
+The sizing report: workloads, volumes (PVC) and nodes, with totals, for the cluster of the request (`X-K9w-Cluster`). It uses the caller's own rights: namespaces the caller cannot list are left out, protected namespaces and k9w's own objects are never in it (a protected namespace named outright is `403 namespace_protected`), no Secret is read. `403 feature_disabled` with `--rightsizing=false`.
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `namespace` | all the caller may read | one namespace |
+| `period` | `7d` | `1d`, `7d`, `30d`, `90d`, `180d`; the last two need a Prometheus or VictoriaMetrics |
+| `headroom` | admin default, 20 | percent added to a p95, 0 to 200 |
+| `horizon` | admin default, 90 | days a volume's growth is projected, 1 to 1095 |
+| `pvcStep`, `pvcStepLarge`, `pvcStepAbove` | 5, 10, 50 (GiB) | a size is rounded up to a multiple of `pvcStep` up to `pvcStepAbove`, of `pvcStepLarge` above it; 1 to 1024 |
+| `target` | admin default, 70 | utilisation a machine may be planned to, percent, 1 to 100 |
+| `vcpu`, `ramGiB` | none | a worker machine (both or neither); adds `workers` |
+| `sections` | `workloads,pvcs,nodes` | a comma separated subset |
+
+A parameter given twice, an unknown one in a number field, a number out of its bounds and a section that does not exist are `400 bad_request`. The work is bounded: at most 5000 volumes, 2000 nodes and 50000 pods are read (`truncated`/`listError` say so), every PromQL query has a timeout, queries run six at a time, the answers are cached for ten minutes per window and the whole report is answered within 50 s (`504 timeout`). The same request is answered from a 60 s memo per account.
+
+A section that needs Prometheus or VictoriaMetrics and has none is `"available": false` with a `message` ("needs Prometheus: ..."), not an error. With only metrics-server, `workloads` is answered from k9w's own samples.
+
+```jsonc
+{
+  "cluster": "default", "period": "30d", "periods": ["1d","7d","30d","90d","180d"],
+  "source": "prometheus",                       // or "metrics-server", "none"
+  "params": {"headroomPercent":20,"horizonDays":90,"pvcStepGiB":5,"pvcStepLargeGiB":10,"pvcStepAboveGiB":50,"targetUtilisationPercent":70},
+  "generatedAt": "2026-12-08T10:00:00Z",
+  "sections": ["workloads","pvcs","nodes"],
+  "errors": [],                                 // what could not be read, by name
+  "workloads": {
+    "available": true, "coveredHours": 720,
+    "rows": [ /* the rows of N.1 */ ],
+    "byNamespace": [{"namespace":"shop","cpuRequest":2000,"cpuP95":600,"cpuSuggested":720,"memRequest":4294967296,"memP95":1073741824,"memSuggested":1288490189,"pvcBefore":107374182400,"pvcAfter":64424509440}],
+    "total": {"cpuRequest":2000,"cpuP95":600,"cpuSuggested":720,"memRequest":4294967296,"memP95":1073741824,"memSuggested":1288490189,"pvcBefore":0,"pvcAfter":0}
+  },
+  "pvcs": {
+    "available": true, "horizonDays": 90, "pvcStepGiB": 5, "pvcStepLargeGiB": 10, "pvcStepAboveGiB": 50,
+    "rows": [{
+      "namespace":"shop","name":"data-db-0","storageClass":"fast","phase":"Bound","capacityBytes":107374182400,
+      "usage":{"usedNow":21474836480,"p95":21000000000,"max":21474836480,"atStart":16106127360,"hasStart":true},
+      "status":"over",                          // over, under, ok, no-data
+      "growthPerDay":178956970,"growthSource":"period",   // or "trend", "none"
+      "suggestedBytes":64424509440
+    }],
+    "byNamespace": [{"namespace":"shop","count":1,"capacityBytes":0,"usedBytes":0,"suggestedBytes":0}],
+    "byStorageClass": [{"storageClass":"fast","count":1,"capacityBytes":0,"usedBytes":0,"suggestedBytes":0}],
+    "total": {"count":1,"capacityBytes":0,"usedBytes":0,"suggestedBytes":0}
+  },
+  "nodes": {
+    "available": true, "usageAvailable": true, "usageSource": "node-exporter", "podsKnown": true,
+    "rows": [{"name":"worker-1","roles":["worker"],"zone":"a","instanceType":"m5.xlarge",
+              "capacity":{"cpuMilli":4000,"memBytes":17179869184},"allocatable":{"cpuMilli":3900,"memBytes":16000000000},
+              "use":{"cpuP95":1200,"cpuMax":2500,"memP95":8000000000,"memMax":9000000000},
+              "requests":{"cpuMilli":2000,"memBytes":6000000000},"limits":{"cpuMilli":4000,"memBytes":8000000000},"pods":23}],
+    "total": {"nodes":1}
+  },
+  "workers": {"vm":{"vcpu":8,"ramGiB":32},"utilisation":0.7,
+              "byCurrentRequests":{"byCpu":2,"byMem":2,"nodes":2,"limit":"cpu"},
+              "bySuggestedRequests":{"byCpu":1,"byMem":1,"nodes":1,"limit":"cpu"},
+              "byP95":{"byCpu":1,"byMem":1,"nodes":1,"limit":"cpu"}}   // only with vcpu and ramGiB
+}
+```
+
+A volume's suggested size is `ceil_step((used now + growth a day x horizon) x (1 + headroom))`, never below what is used now; the growth is the rise from the start of the period to now (`period`), else the slope of the period (`trend`), else none, and never negative. `over` means the suggestion is below the capacity (it can be made smaller), `under` above it. The suggested CPU request is `p95 x (1 + headroom)`; the suggested memory request is the larger of that and the peak + 5%.
+
+### N.4 `POST /api/rightsizing/projection`
+
+Scales the totals of a report to user targets, linearly. A write-free `POST` (CSRF, no step-up) that reads the same data as N.3 for `namespace`, `period`, `headroom`, `horizon`, `pvcStep`, `pvcStepLarge` and `targetUtilisation` (same bounds, same defaults), or takes `base` (the totals of namespaces, as an earlier report returned them) and reads nothing. At most 64 targets and 256 namespaces; every number is checked (`400 bad_request`).
+
+```jsonc
+{
+  "namespace": "",                                   // optional
+  "period": "30d", "headroom": 20, "horizon": 90,    // optional
+  "users": {"current": 1000, "targets": [{"label":"Q1","users":2000},{"label":"Q2","users":5000}]},
+  "perNamespace": [{"namespace":"shop","current":800,"targets":[{"label":"Q1","users":1800}]}],   // optional: a namespace that scales on its own users
+  "vm": {"vcpu": 8, "ramGiB": 32}, "targetUtilisation": 70,
+  "base": null                                       // optional: [{"namespace":..., ...}] instead of reading
+}
+```
+
+```jsonc
+{
+  "cluster": "default",
+  "base": [{"namespace":"shop","cpuRequest":2000,"cpuP95":600,"cpuSuggested":720,"memRequest":0,"memP95":0,"memSuggested":0,"pvcBefore":0,"pvcAfter":0}],
+  "total": {"cpuRequest":2000,"cpuP95":600,"cpuSuggested":720,"memRequest":0,"memP95":0,"memSuggested":0,"pvcBefore":0,"pvcAfter":0},
+  "params": {"headroomPercent":20,"horizonDays":90,"pvcStepGiB":5,"pvcStepLargeGiB":10,"pvcStepAboveGiB":50,"targetUtilisationPercent":70},
+  "rows": [{"label":"Q1","users":2000,"factor":2,
+            "totals": {"cpuRequest":4000,"cpuP95":1200,"cpuSuggested":1440,"memRequest":0,"memP95":0,"memSuggested":0,"pvcBefore":0,"pvcAfter":0},
+            "perNamespace": [],
+            "perUser": {"cpuMilli":0.72,"memMiB":0,"pvcGiB":0},   // from the suggested totals, a user at the target
+            "workersSuggested": {"byCpu":1,"byMem":1,"nodes":1,"limit":"cpu"},
+            "workersP95": {"byCpu":1,"byMem":1,"nodes":1,"limit":"cpu"}}],
+  "errors": []
+}
+```
+
+### N.5 Source and defaults (admin)
+
+The metrics source of a cluster is the Prometheus or VictoriaMetrics the report and the assistant's metrics tools ask. `{id}` is a cluster id, `default` for the one k9w runs in. A `k9w:super-admin` may use all of them; the k9w cluster admin of a cluster may read, change, clear and test the source of that cluster only (`403 cluster_admin_required` otherwise). A change needs the second-factor step-up and CSRF. Not in dev mode.
+
+| Route | Needs | Answer |
+|---|---|---|
+| `GET /api/admin/clusters/{id}/metrics` | admin of the cluster | the view below |
+| `PUT /api/admin/clusters/{id}/metrics` | step-up | body below; the view. `400 invalid_metrics_source`, `404 unknown_cluster`, `501 metrics_unavailable` (no clusters store) |
+| `DELETE /api/admin/clusters/{id}/metrics` | step-up | `204`; the cluster goes back to the deployment's Prometheus (the primary cluster) or to none |
+| `POST /api/admin/clusters/{id}/metrics/test` | step-up | body `{}` tests the source in use; `{"config":{...},"secret":"..."}` tests that one, saved or not (the stored secret is used when `secret` is empty and the server is the same). `409 no_metrics_source`, `429 rate_limited` (5 a minute) |
+| `GET /api/admin/rightsizing/settings` | super-admin | `{"settings":{...},"effective":{...},"writable":true}` |
+| `PUT /api/admin/rightsizing/settings` | super-admin, step-up | `{"headroomPercent":20,"horizonDays":90,"pvcStepGiB":5,"pvcStepLargeGiB":10,"targetUtilisationPercent":70}`, each optional; `400 invalid_metrics_source` for a number out of its bounds |
+
+```jsonc
+// PUT body
+{"kind":"prometheus",              // or "victoriametrics-single", "victoriametrics-cluster"
+ "url":"http://prometheus.monitoring:9090",   // for a VM cluster: the vmselect; the tenant adds /select/<tenant>/prometheus
+ "tenant":"0",                     // only for victoriametrics-cluster: "accountID" or "accountID:projectID"
+ "authType":"bearer",              // none, basic, bearer
+ "username":"",                    // basic only
+ "secret":"...",                   // the password or the token; write-only, absent keeps the stored one (same server)
+ "caPEM":"", "insecureSkipTLSVerify":false, "timeout":"10s"}
+// view
+{"cluster":"default","source":"override",    // override, default (the deployment's Prometheus), none
+ "override":{"kind":"prometheus","url":"...","authType":"bearer","secret":"set","insecureSkipTLSVerify":false,"updatedAt":"...","by":"root"},
+ "default":{"url":"http://prometheus:9090","authType":"none"},
+ "writable":true}
+// test
+{"ok":true,"tookMs":12,"version":"2.50.1","targets":14,"has":{"volumes":true,"nodeExporter":true,"containers":true},"source":"override"}
+```
+
+The secret is stored sealed (AES-256-GCM, the key of the assistant's API keys) next to the clusters, bound to the server, the authentication and the TLS settings it was typed for: changing any of them needs the secret again. It is never in an answer, an audit line or a log line, and neither is the URL. Every connection passes the address policy of the assistant and follows no redirect. The audit lines are `metrics_source` (`set kind=.. auth=.. secret=set|kept|none`, `cleared`), `metrics_source_test` (`ok=.. source=stored|typed`) and `sizing_settings`.
 
 ## Appendix O. Alerts
 

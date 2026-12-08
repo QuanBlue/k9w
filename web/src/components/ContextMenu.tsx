@@ -120,8 +120,7 @@ function Menu(props: { m: CtxMenu }): JSX.Element {
     if (restore) queueMicrotask(() => returnTo?.isConnected && returnTo.focus({ preventScroll: true }));
   }
   function choose(i: number) {
-    const it = items[i];
-    if (!it) return;
+    const it = items[i]!;
     close(false);
     it.run();
   }

@@ -107,6 +107,7 @@ vi.mock("../components/ClusterEditModal", () => ({
     void p.context;
     void p.settingsLoading;
     void p.managed;
+    void p.onFlash;
     return null;
   },
 }));
@@ -154,6 +155,7 @@ vi.mock("../components/RbacDialog", () => ({
 vi.mock("./alerts/ClusterAlertsPanel", () => ({
   default: (p: any) => {
     h.alertsPanelProps = p;
+    void p.onFlash;
     p.ref?.({ isDirty: () => false, save: h.alertsSave, discard: h.alertsDiscard, focus: () => {} });
     return null;
   },

@@ -412,10 +412,10 @@ export function Conversation(props: ConversationProps): JSX.Element {
   }
 
   /** Accepting a row of the @ list: a kind goes on to its objects, an object closes the mention. */
-  function pickMention(i: number, e: Entry | undefined = mrows()[i]) {
-    const tok = mtok();
-    const reg = props.reg();
-    if (!e || !tok || !reg) return;
+  function pickMention(i: number) {
+    const e = mrows()[i]!;
+    const tok = mtok()!;
+    const reg = props.reg()!;
     if (e.final) {
       const rest = draft().slice(0, tok.start) + draft().slice(tok.end);
       if (findMentions(rest, reg, defaultNs()).length >= MAX_MENTIONS) return setHint(`${MAX_MENTIONS} mentions at most per question`);
@@ -581,7 +581,7 @@ export function Conversation(props: ConversationProps): JSX.Element {
   const [editErr, setEditErr] = createSignal("");
   const [askDel, setAskDel] = createSignal<ConversationSummary | null>(null);
   let editBusy = false;
-  let editBack: () => void = () => {};
+  let editBack: (() => void) | undefined;
 
   function startRename(c: ConversationSummary | undefined, back: () => void) {
     if (!c) return;
@@ -593,7 +593,7 @@ export function Conversation(props: ConversationProps): JSX.Element {
   function endEdit() {
     setEditId(null);
     setEditErr("");
-    editBack();
+    editBack?.();
   }
   function patchLists(f: (l: ConversationSummary[]) => ConversationSummary[]) {
     setHist(f);

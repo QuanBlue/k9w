@@ -138,7 +138,6 @@ export default function BackupSection(): JSX.Element {
   const jumpToStorage = () => (locked ? void env.flash(STORAGE_ADMIN_ONLY, "warn") : viewApi?.focusFirstSetting());
 
   function restoreObject(o: BucketObject) {
-    if (!bucket.status()?.enabled) return;
     if (locked) return refuse();
     if (!restorable(o)) return void env.flash("not a backup file (.k9wb)", "warn");
     setDialog({ d: "bkey", obj: o });
@@ -482,7 +481,7 @@ export default function BackupSection(): JSX.Element {
           {(d) => <RestoreDialog a={d().a} word={d().word} onClose={close} />}
         </Match>
         <Match when={dialog()?.d === "bkey" && (dialog() as { obj: BucketObject }).obj}>
-          {(o) => <IdentityDialog obj={o()} bucket={bucket.status()?.bucket ?? ""} onCancel={close} onPreview={(a, identity) => setDialog({ d: "bpreview", obj: o(), a, identity })} />}
+          {(o) => <IdentityDialog obj={o()} onCancel={close} onPreview={(a, identity) => setDialog({ d: "bpreview", obj: o(), a, identity })} />}
         </Match>
         <Match when={dialog()?.d === "bpreview" && (dialog() as { obj: BucketObject; a: BucketPreviewAnswer; identity: string })}>
           {(d) => (

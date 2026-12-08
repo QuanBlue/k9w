@@ -70,7 +70,6 @@ export class LogBuffer {
 
   private bySeq(seq: number): LogLine | undefined {
     const off = seq - this.firstSeq();
-    if (off < 0 || off >= this.size) return undefined;
     return this.ring[(this.head + off) % this.cap];
   }
 

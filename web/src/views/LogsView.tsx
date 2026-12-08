@@ -164,7 +164,6 @@ export function LogsView(props: { route: Route; source?: LogFeed }): JSX.Element
   /** Runs once per animation frame while lines arrive. */
   function frame() {
     raf = 0;
-    if (!el) return;
     let anchor: { seq: number; delta: number } | null = null;
     if (!autoscroll()) {
       const w = win();
@@ -228,7 +227,6 @@ export function LogsView(props: { route: Route; source?: LogFeed }): JSX.Element
   }
 
   function measure() {
-    if (!el) return;
     const cw = probe.getBoundingClientRect().width / 50 || 7.8;
     setCw(cw);
     setCpl(Math.max(20, Math.floor((el.clientWidth - 16) / cw)));

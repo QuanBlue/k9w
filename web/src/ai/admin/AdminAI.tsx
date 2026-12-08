@@ -99,7 +99,7 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
   const v = () => st.view();
   const ro = () => st.readOnly();
   const rows = createMemo(() => cursorRows(st.form()));
-  const current = (): Cursor | undefined => rows()[Math.min(sel(), rows().length - 1)];
+  const current = (): Cursor => rows()[Math.min(sel(), rows().length - 1)]!;
   const isSel = (id: string) => current()?.id === id;
   const status = createMemo(() => (v() ? statusLine(v()!) : null));
   const groups = () => v()?.groups ?? [];
@@ -142,7 +142,6 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
 
   function move(to: number) {
     const n = rows().length;
-    if (n === 0) return;
     const i = Math.min(Math.max(to, 0), n - 1);
     setSel(i);
     document.getElementById(rows()[i]!.id)?.scrollIntoView({ block: "nearest" });
@@ -151,8 +150,7 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
     const i = rows().findIndex((r) => r.id === id);
     if (i >= 0) move(i);
   };
-  function focusRow(c: Cursor | undefined) {
-    if (!c) return;
+  function focusRow(c: Cursor) {
     queueMicrotask(() => {
       const el = document.getElementById(c.id)?.querySelector<HTMLElement>(".aia-first");
       el?.focus();
@@ -213,9 +211,8 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
    * against the provider as typed.
    */
   function runCheck(p: number, mi: number) {
-    const prov = st.form().providers[p];
-    const m = prov?.models[mi];
-    if (!prov || !m) return;
+    const prov = st.form().providers[p]!;
+    const m = prov.models[mi]!;
     const id = prov.id.trim();
     const mid = m.id.trim();
     const savedProv = (v()?.config.providers ?? []).find((x) => x.id === id);

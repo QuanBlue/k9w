@@ -296,7 +296,7 @@ const identityError = (e: unknown) => refusalText(e, errorText(e));
 const transient = (e: unknown) => e instanceof ApiError && e.status === 429;
 
 /** Asks the age key of the backup, and has the server check the object with it (the preview). */
-export function IdentityDialog(props: { obj: BucketObject; bucket: string; onCancel: () => void; onPreview: (a: BucketPreviewAnswer, identity: string) => void }): JSX.Element {
+export function IdentityDialog(props: { obj: BucketObject; onCancel: () => void; onPreview: (a: BucketPreviewAnswer, identity: string) => void }): JSX.Element {
   let input!: HTMLTextAreaElement;
   const [err, setErr] = createSignal("");
   const [busy, setBusy] = createSignal(false);
@@ -490,7 +490,7 @@ export function BucketRestoreDialog(props: { objKey: string; identity: string; t
                 </>
               );
             case "failed":
-              return <Failed f={p.f} word={props.word} main={(el) => (main = el)} onClose={props.onClose} signIn={signIn} />;
+              return <Failed f={p.f} main={(el) => (main = el)} onClose={props.onClose} signIn={signIn} />;
             case "done":
               return (
                 <>
@@ -546,7 +546,7 @@ function Safety(props: { safety?: string; sha?: string; note?: string }): JSX.El
   );
 }
 
-function Failed(props: { f: BucketFailure; word: string; main: (el: HTMLButtonElement) => void; onClose: () => void; signIn: () => void }): JSX.Element {
+function Failed(props: { f: BucketFailure; main: (el: HTMLButtonElement) => void; onClose: () => void; signIn: () => void }): JSX.Element {
   const f = () => props.f;
   const wrote = () => f().written.length > 0;
   return (

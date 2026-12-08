@@ -75,7 +75,6 @@ export function ModelCombo(p: ModelComboProps): JSX.Element {
   };
   const moveHi = (to: number) => {
     const n = match().shown.length;
-    if (n === 0) return;
     const i = (to + n) % n;
     setHi(i);
     document.getElementById(optId(i))?.scrollIntoView({ block: "nearest" });
@@ -164,7 +163,16 @@ export function ModelCombo(p: ModelComboProps): JSX.Element {
         </span>
       </Show>
       <Show when={visible()}>
-        <ul ref={ul} id={listId} class="aia-combo-list" role="listbox" aria-label="Models of the provider">
+        <ul
+          ref={(el) => {
+            ul = el;
+            onCleanup(() => (ul = undefined));
+          }}
+          id={listId}
+          class="aia-combo-list"
+          role="listbox"
+          aria-label="Models of the provider"
+        >
           <For each={match().shown}>
             {(m, i) => (
               <li

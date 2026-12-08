@@ -117,7 +117,7 @@ describe("Admin > Security: Record Secret history", () => {
 
     h.put.mockResolvedValue(off);
     h.confirm = null;
-    press();
+    cbIn.props.onChange({ currentTarget: { checked: false } });
     await settle();
     expect(h.put).toHaveBeenLastCalledWith(false);
     expect(h.confirm).toBeNull();

@@ -577,7 +577,7 @@ describe("the key dialog", () => {
   it("needs an age key, sends only the keys, and clears the field when the preview came", async () => {
     const onPreview = vi.fn();
     const onCancel = vi.fn();
-    const root = mount(IdentityDialog, { obj, bucket: "k9w-backups", onPreview, onCancel });
+    const root = mount(IdentityDialog, { obj, onPreview, onCancel });
     const field = byId(root, "bk-identity");
     // Not a password field: a browser would offer to save the key. A masked textarea (CSS) instead.
     expect(field.tag).toBe("textarea");
@@ -605,7 +605,7 @@ describe("the key dialog", () => {
 
   it("Enter in the field checks the key, Shift+Enter and the other keys do not; a pasted file keeps its lines", async () => {
     const onPreview = vi.fn();
-    const root = mount(IdentityDialog, { obj, bucket: "k9w-backups", onPreview, onCancel() {} });
+    const root = mount(IdentityDialog, { obj, onPreview, onCancel() {} });
     const field = byId(root, "bk-identity");
     field.value = `# created: 2026\n# public key: age1xyz\n${KEY}\n`;
     const prevented = vi.fn();
@@ -620,7 +620,7 @@ describe("the key dialog", () => {
   });
 
   it("shows the server's words: wrong key (cleared), busy and rate limit (kept, with the wait)", async () => {
-    const root = mount(IdentityDialog, { obj, bucket: "b", onPreview() {}, onCancel() {} });
+    const root = mount(IdentityDialog, { obj, onPreview() {}, onCancel() {} });
     const field = byId(root, "bk-identity");
     field.value = KEY;
     h.previewError = new ApiError(400, "wrong_identity", "the backup is not encrypted to this key");
@@ -650,7 +650,7 @@ describe("the key dialog", () => {
     h.gate = new Promise((ok) => (open = ok));
     const onCancel = vi.fn();
     const onPreview = vi.fn();
-    const root = mount(IdentityDialog, { obj, bucket: "b", onPreview, onCancel });
+    const root = mount(IdentityDialog, { obj, onPreview, onCancel });
     byId(root, "bk-identity").value = KEY;
     void submit(root);
     await flush();
@@ -1046,7 +1046,7 @@ describe("the panel and dialogs: the remaining wordings", () => {
     let open!: () => void;
     h.gate = new Promise((ok) => (open = ok));
     const onPreview = vi.fn();
-    const d = mountD(IdentityDialog, { obj, bucket: "b", onPreview, onCancel() {} });
+    const d = mountD(IdentityDialog, { obj, onPreview, onCancel() {} });
     byId(d.root, "bk-identity").value = KEY;
     void submit(d.root);
     void submit(d.root);
@@ -1084,6 +1084,14 @@ describe("the panel and dialogs: the remaining wordings", () => {
     expect(replace).toHaveBeenCalledTimes(1);
     expect(onClose).not.toHaveBeenCalled();
     c.dispose();
+
+    // Without window.addEventListener (e.g. non-browser environment), beforeunload guard is skipped cleanly
+    vi.stubGlobal("window", { location: { replace } });
+    h.restoreError = new ApiError(502, "502", "bad gateway");
+    const d = mountD(BucketRestoreDialog, { ...base, onClose() {} });
+    await flush();
+    expect(phase(d.root)).toBe("unknown");
+    d.dispose();
   });
 });
 

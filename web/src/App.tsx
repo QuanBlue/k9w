@@ -562,8 +562,8 @@ export function App(props: AppProps): JSX.Element {
   // ---- the assistant ----
 
   /** What the keys act on: the assistant while it has the keyboard, else the view. */
-  const aiView: ViewHandle = { ctxs: ["global", "nav", "ai"], helpTitle: "Assistant", act: () => {} };
-  const active = (): ViewHandle | null => (aiMode() === "full" || (aiMode() === "panel" && aiFocused()) ? aiView : view());
+  const aiView: Omit<ViewHandle, "act"> & { act?: ViewHandle["act"] } = { ctxs: ["global", "nav", "ai"], helpTitle: "Assistant" };
+  const active = (): (Omit<ViewHandle, "act"> & { act?: ViewHandle["act"] }) | null => (aiMode() === "full" || (aiMode() === "panel" && aiFocused()) ? aiView : view());
 
   function openAi(mode: "panel" | "full") {
     aiLoaded = true;
@@ -579,7 +579,6 @@ export function App(props: AppProps): JSX.Element {
   }
   /** The "a" key from a view: open the panel, or move the keyboard into it. */
   function assistKey() {
-    if (!aiOn()) return;
     if (aiMode() === "off") openAi("panel");
     else focusAi();
   }
@@ -948,7 +947,7 @@ export function App(props: AppProps): JSX.Element {
     if (b.action === "diag") return openDiag();
     if (b.action === "bookmark") return setBookmarking(route());
     if (b.action === "filter" && v.filter) return openPrompt("/");
-    v.act(b, e);
+    v.act?.(b, e);
   }
   document.addEventListener("keydown", onKeyDown);
   onCleanup(() => document.removeEventListener("keydown", onKeyDown));

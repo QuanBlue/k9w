@@ -39,7 +39,7 @@ describe("overview charts", () => {
     const onPick = vi.fn();
     const items: Kpi[] = [
       { key: "cpu", label: "CPU", value: "25%", level: "ok", gauge: 0.25, block: 2, title: "CPU used" },
-      { key: "pods", label: "Pods", value: "4", level: "warn", title: "Pods running" },
+      { key: "pods", label: "Pods", value: "4", level: "warn", block: 1, title: "Pods running" },
     ];
     const t = mount(KpiStrip, { items, onPick });
     const lis = findAll(t.root, "li");

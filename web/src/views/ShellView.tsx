@@ -97,15 +97,15 @@ export function ShellView(props: { route: Route }): JSX.Element {
   }
 
   function open() {
-    if (!term) return;
-    term.fit();
+    const t = term!;
+    t.fit();
     setPhase("running");
-    term.term.options.disableStdin = false;
+    t.term.options.disableStdin = false;
     handle = env.ws.openStream(
-      { op: "exec", ns: ns(), pod: pod(), container: container(), command: SHELL_COMMAND, cols: term.term.cols, rows: term.term.rows },
+      { op: "exec", ns: ns(), pod: pod(), container: container(), command: SHELL_COMMAND, cols: t.term.cols, rows: t.term.rows },
       { onFrame, onData: (b) => term?.term.write(b), onReconnect: () => null },
     );
-    term.term.focus();
+    t.term.focus();
   }
 
   async function begin() {

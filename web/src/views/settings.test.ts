@@ -1353,6 +1353,18 @@ describe("SettingsSection: the last rows", () => {
     await pMove2;
     expect(findAll(root3, "div").filter((d) => d.props["data-modal"] !== undefined)).toHaveLength(0);
 
+    // While restarting (not moved or failed), keydown on the restart dialog is ignored (non-dismissible)
+    st3.edit(s1, ":9092");
+    st3.requestSave();
+    h.putSettings.mockResolvedValueOnce({ url: "https://k9w.local/" });
+    h.getSettings.mockImplementationOnce(() => new Promise(() => {}));
+    void st3.applySummary();
+    await vi.advanceTimersByTimeAsync(10);
+    const ovWait = findAll(root3, "div").find((d) => d.props["data-modal"] !== undefined)!;
+    const escPd = vi.fn();
+    ovWait.props.onKeyDown({ key: "Escape", preventDefault: escPd, stopPropagation: vi.fn() });
+    expect(escPd).not.toHaveBeenCalled();
+
     d3();
     d2();
     dispose();

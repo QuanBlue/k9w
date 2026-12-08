@@ -298,4 +298,43 @@ describe("the inline object storage settings: the remaining wordings", () => {
     expect(flash).toHaveBeenCalledWith(STORAGE_MANAGED_TEXT, "warn");
     m2.dispose();
   });
+
+  it("activates the test and Helm values rows directly, and refuses backupTest for non-super-admins", async () => {
+    // Activate bk-storage-test row with Enter (settingEdit)
+    h.state = local();
+    h.testResult = { ok: true, endpoint: "http://127.0.0.1:9000", bucket: "b", prefix: "", steps: [] };
+    const m1 = mount();
+    await flush();
+    press("bottom");
+    press("settingEdit");
+    await flush();
+    expect(h.tests).toHaveLength(1);
+    m1.dispose();
+
+    // Activate bk-helm row with Enter (settingEdit) -> copies Helm snippet
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    h.state = cluster();
+    const m2 = mount();
+    await flush();
+    press("bottom");
+    press("settingEdit");
+    await flush();
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining("helm-bucket"));
+    m2.dispose();
+
+    // Non-super-admin pressing backupTest gets STORAGE_ADMIN_ONLY warning
+    const origGroups = env.me.groups;
+    env.me.groups = ["viewers"];
+    try {
+      const m3 = mount();
+      await flush();
+      flash.mockClear();
+      press("backupTest");
+      expect(flash).toHaveBeenCalledWith(expect.stringContaining("super-admin"), "warn");
+      m3.dispose();
+    } finally {
+      env.me.groups = origGroups;
+    }
+  });
 });

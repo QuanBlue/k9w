@@ -176,7 +176,7 @@ export function ErrLine(props: { text: string | null; limit?: string | null }): 
 }
 
 /** "Not you?": ends the pending (password-only) session on the server, then back to an empty login form. */
-function SwitchAccount(props: { dispatch: Dispatch; user?: string; onError: (m: string) => void; disabled?: boolean }): JSX.Element {
+function SwitchAccount(props: { dispatch: Dispatch; onError: (m: string) => void; disabled?: boolean }): JSX.Element {
   const [busy, setBusy] = createSignal(false);
   async function go() {
     if (busy()) return;
@@ -425,7 +425,7 @@ export function TotpScreen(props: { dispatch: Dispatch; user?: string; methods?:
             Use a recovery code
           </button>
         </Show>
-        <SwitchAccount dispatch={props.dispatch} user={props.user} onError={setErr} disabled={busy()} />
+        <SwitchAccount dispatch={props.dispatch} onError={setErr} disabled={busy()} />
       </form>
     </AuthBox>
   );
@@ -499,7 +499,7 @@ export function ChangePasswordScreen(props: { dispatch: Dispatch; user?: string 
         <button type="submit" class="btn btn-primary" disabled={busy() || rl.wait() > 0}>
           {busy() ? "<Saving…>" : "<Save password>"}
         </button>
-        <SwitchAccount dispatch={props.dispatch} user={props.user} onError={setErr} disabled={busy()} />
+        <SwitchAccount dispatch={props.dispatch} onError={setErr} disabled={busy()} />
       </form>
     </AuthBox>
   );
@@ -631,7 +631,7 @@ export function EnrollScreen(props: { dispatch: Dispatch; user?: string; methods
                 <button type="button" class="link" onClick={useApp}>
                   Use an authenticator app instead
                 </button>
-                <SwitchAccount dispatch={props.dispatch} user={props.user} onError={setErr} />
+                <SwitchAccount dispatch={props.dispatch} onError={setErr} />
               </PasskeyEnroll>
             </Suspense>
           </>
@@ -698,7 +698,7 @@ export function EnrollScreen(props: { dispatch: Dispatch; user?: string; methods
               Use a passkey instead
             </button>
           </Show>
-          <SwitchAccount dispatch={props.dispatch} user={props.user} onError={setErr} disabled={busy()} />
+          <SwitchAccount dispatch={props.dispatch} onError={setErr} disabled={busy()} />
           <Show when={err() && !secret()}>
             <button type="button" class="link" onClick={() => void startEnroll()}>
               Try again

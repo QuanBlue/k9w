@@ -698,9 +698,10 @@ describe("Conversation", () => {
 
   it("executes all slash commands and drives the slash popup", async () => {
     vi.useFakeTimers();
+    const now = Date.now();
     const convs: ConversationSummary[] = [
-      { id: "c1", title: "First", updated: new Date().toISOString(), model: "openai/gpt-4" },
-      { id: "c2", title: "Second", updated: new Date().toISOString(), model: "openai/gpt-4" },
+      { id: "c1", title: "First", updated: new Date(now - 1000).toISOString(), model: "openai/gpt-4" },
+      { id: "c2", title: "Second", updated: new Date(now - 2000).toISOString(), model: "openai/gpt-4" },
     ];
     let listFail = false;
     let delFail = false;
@@ -962,9 +963,10 @@ describe("Conversation", () => {
   });
 
   it("drives full-screen conversation sidebar and filter keyboard navigation", async () => {
+    const now = Date.now();
     const convs: ConversationSummary[] = [
-      { id: "c1", title: "Alpha issue", updated: new Date().toISOString(), model: "openai/gpt-4" },
-      { id: "c2", title: "Beta deploy", updated: new Date().toISOString(), model: "openai/gpt-4" },
+      { id: "c1", title: "Alpha issue", updated: new Date(now - 1000).toISOString(), model: "openai/gpt-4" },
+      { id: "c2", title: "Beta deploy", updated: new Date(now - 2000).toISOString(), model: "openai/gpt-4" },
     ];
     vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ conversations: convs }), { status: 200 }));
 
@@ -1017,9 +1019,10 @@ describe("Conversation", () => {
 
   it("covers remaining Conversation keyboard, popup, history, picker, sidebar, proposal, and transcript edge cases", async () => {
     let failList = false;
+    const now = Date.now();
     const convs: ConversationSummary[] = [
-      { id: "c1", title: "Alpha pod", updated: new Date().toISOString(), model: "openai/gpt-4" },
-      { id: "c2", title: "Alpha node", updated: new Date().toISOString(), model: "openai/gpt-4" },
+      { id: "c1", title: "Alpha pod", updated: new Date(now - 1000).toISOString(), model: "openai/gpt-4" },
+      { id: "c2", title: "Alpha node", updated: new Date(now - 2000).toISOString(), model: "openai/gpt-4" },
     ];
     vi.stubGlobal("fetch", async () =>
       failList
@@ -1083,14 +1086,22 @@ describe("Conversation", () => {
 
     // Open history with 2 items, click item when st.open throws -> shows error
     failList = false;
-    (m.st.store.open as any).mockRejectedValueOnce(new Error("open failed"));
+    let rejectOpen!: (e: Error) => void;
+    const openDone = new Promise<void>((_, reject) => {
+      rejectOpen = reject;
+    });
+    (m.st.store.open as any).mockReturnValueOnce(openDone);
     m.type("/history");
     m.key("Escape", { target: ta });
     m.key("Enter", { target: ta });
-    await vi.waitFor(() => expect(textOf(m.root)).toContain("Alpha node"));
+    await vi.waitFor(() => expect(textOf(m.root)).toContain("Alpha node"), { timeout: 5000 });
     const histItems = walk(m.root).filter((n) => hasClass(n, "ai-hist-item"));
-    histItems[1]!.props.onClick();
-    await vi.waitFor(() => expect(textOf(m.root)).toContain("open failed"));
+    const alphaNode = histItems.find((n) => textOf(n).includes("Alpha node"))!;
+    alphaNode.props.onClick();
+    rejectOpen(new Error("open failed"));
+    await openDone.catch(() => {});
+    for (let i = 0; i < 4; i++) await Promise.resolve();
+    expect(textOf(m.root)).toContain("open failed");
 
     // 6) Model picker: ctrlKey, unhandled key, Enter, click item, and close button
     m.type("/model");
@@ -1174,6 +1185,14 @@ describe("Conversation", () => {
     mFull2.key("Enter", { target: side }); // at === 0 -> newFromSide
     mFull2.key("j", { target: side });
     mFull2.key("Enter", { target: side }); // c1 === conv -> focusInput
+
+    // Sidebar list reloads empty (e.g. deleted elsewhere) while cursor stays at row 2 -> Enter is a safe no-op
+    mFull2.key("G", { target: side }); // sideAt = 2
+    failList = true;
+    mFull2.st.setState((s) => ({ ...s, running: true }));
+    mFull2.st.setState((s) => ({ ...s, running: false }));
+    await vi.waitFor(() => expect(textOf(side)).toContain("Conversations (0)"), { timeout: 5000 });
+    mFull2.key("Enter", { target: side });
 
     mFull2.dispose();
     m.dispose();
@@ -1722,9 +1741,10 @@ describe("Conversation: less common turns", () => {
   it("removes a 404 conversation when opening fails and clears the flash note after 4s", async () => {
     vi.useFakeTimers();
     try {
+      const now = Date.now();
       const convs: ConversationSummary[] = [
-        { id: "c1", title: "Gone", updated: new Date().toISOString(), model: "openai/gpt-4" },
-        { id: "c2", title: "Keep", updated: new Date().toISOString(), model: "openai/gpt-4" },
+        { id: "c1", title: "Gone", updated: new Date(now - 1000).toISOString(), model: "openai/gpt-4" },
+        { id: "c2", title: "Keep", updated: new Date(now - 2000).toISOString(), model: "openai/gpt-4" },
       ];
       apiHook.list = async () => ({ conversations: convs });
       const m = mountConv({ mode: "full" });

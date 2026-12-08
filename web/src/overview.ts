@@ -655,7 +655,7 @@ export interface Kpi {
   /** A usage share 0..1 drawn as a small gauge. */
   gauge?: number;
   /** The detail a click on the tile opens (0-3), and its preset. */
-  block?: number;
+  block: number;
   only?: string;
   title: string;
 }

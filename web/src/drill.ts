@@ -2,7 +2,7 @@
 
 import type { ResourceInfo } from "./resources";
 
-export type EnterAction = "containers" | "pods" | "switchNs" | "logs" | "describe" | "rules" | "jobs" | "instances";
+export type EnterAction = "containers" | "pods" | "switchNs" | "describe" | "rules" | "jobs" | "instances";
 
 const WORKLOADS = new Set(["apps/deployments", "apps/statefulsets", "apps/daemonsets", "apps/replicasets", "batch/jobs"]);
 

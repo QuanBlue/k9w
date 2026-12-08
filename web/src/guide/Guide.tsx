@@ -323,8 +323,7 @@ export function Guide(props: GuideProps): JSX.Element {
     body.focus({ preventScroll: true });
   }
   function follow(id: string) {
-    const to = placeOf(sections(), id);
-    if (!to) return;
+    const to = placeOf(sections(), id)!;
     back.push({ sec: at(), top: body.scrollTop });
     open(to.sec, to.sub);
   }

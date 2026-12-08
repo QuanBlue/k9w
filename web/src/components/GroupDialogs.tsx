@@ -222,7 +222,7 @@ export function MembersDialog(props: {
           <legend>Users ({picked().size} selected)</legend>
           <For each={added()}>
             {(n) => (
-              <Check class="check" checked disabled onChange={() => {}}>
+              <Check class="check" checked disabled>
                 <span class="acct-group">{n}</span>
                 <span class="acct-note">new, added to {props.group}</span>
               </Check>

@@ -45,7 +45,7 @@ export default function ChangeHistory(props: { route: Route; res: ResourceInfo }
   const path = () => objectPath(props.res, ns(), name());
   const scope = () => (ns() ? `${ns()}/${name()}` : name());
   const what = () => `${props.res.kind} ${scope()}`;
-  let reload: () => void = () => {};
+  let reload: (() => void) | undefined;
   let diffEl: HTMLPreElement | undefined;
 
   createEffect(
@@ -139,7 +139,7 @@ export default function ChangeHistory(props: { route: Route; res: ResourceInfo }
     } catch (e) {
       env.flash(writeErrorText("restore", e), "err");
     }
-    reload();
+    reload?.();
   }
 
   function act(b: Binding) {

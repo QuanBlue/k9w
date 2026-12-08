@@ -302,8 +302,7 @@ export default function OverviewView(props: { route: Route; cluster?: Pick<Clust
     const i = detail();
     env.rememberCursor(detailPath(i), String(i), current(i)?.key ?? "");
   }
-  function open(t: Target | undefined, describe: boolean) {
-    if (!t) return;
+  function open(t: Target, describe: boolean) {
     const cluster = env.router.route().cluster;
     switch (t.to) {
       case "diag":
@@ -340,7 +339,7 @@ export default function OverviewView(props: { route: Route; cluster?: Pick<Clust
     const row = current(detail());
     if (!row) return;
     if (describe && row.target?.to !== "object") return env.flash("d describes an object: pick a row of Needs attention or Warning events & changes", "warn");
-    open(row.target, describe);
+    open(row.target!, describe);
   };
   const setFilter = (v: string) => setFilters((f) => f.map((x, j) => (j === detail() ? v : x)));
 
@@ -447,12 +446,11 @@ export default function OverviewView(props: { route: Route; cluster?: Pick<Clust
   // A tile: on the summary it focuses its card and applies its preset there (a double click opens
   // the detail); in a detail it switches to that detail, as 1-4 do.
   const kpiPick = (k: Kpi) => {
-    if (k.block === undefined) return;
     if (detail() >= 0) return openDetail(k.block, { only: k.only });
     if (k.block === 0) setSumOnly(k.only ?? "");
     focusCard(k.block);
   };
-  const kpiOpen = (k: Kpi) => k.block !== undefined && openDetail(k.block, { only: k.only });
+  const kpiOpen = (k: Kpi) => openDetail(k.block, { only: k.only });
   return (
     <Frame title={{ name: "Overview", scope: scope(), extra: report()?.limited ? "your namespaces" : undefined }}>
       <Show when={err()}>
@@ -548,7 +546,7 @@ export default function OverviewView(props: { route: Route; cluster?: Pick<Clust
               onOpen={(key) => {
                 // A fact of the cluster block opens without taking the cursor.
                 const row = shown(detail()).find((r) => r.key === key);
-                if (row?.fact) return open(row.target, false);
+                if (row?.fact) return open(row.target!, false);
                 pickRow(key);
                 act1(false);
               }}

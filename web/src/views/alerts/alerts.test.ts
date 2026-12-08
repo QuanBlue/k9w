@@ -9,7 +9,9 @@ import { defaultRule, KINDS, type AlertsOverview, type AlertSettings, type Alert
 
 const h = vi.hoisted(() => ({
   overview: null as AlertsOverview | Error | null,
+  overviewGate: null as Promise<void> | null,
   views: {} as Record<string, AlertsView | Error>,
+  viewGate: null as Promise<void> | null,
   overviewReads: [] as unknown[],
   viewReads: [] as [string, unknown][],
   puts: [] as [string, AlertSettingsPatch][],
@@ -30,11 +32,13 @@ vi.mock("./api", async (orig) => {
     ...real,
     listAlertsOverview: async (o: unknown) => {
       h.overviewReads.push(o);
+      if (h.overviewGate) await h.overviewGate;
       if (h.overview instanceof Error) throw h.overview;
       return structuredClone(h.overview);
     },
     getClusterAlerts: async (cluster: string, o: unknown) => {
       h.viewReads.push([cluster, o]);
+      if (h.viewGate) await h.viewGate;
       const v = h.views[cluster];
       if (v instanceof Error) throw v;
       return structuredClone(v);
@@ -831,5 +835,112 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     h.refuseCall = { fn: "enabled", err: new Error("500 boom") };
     expect(await emb!.save()).toContain("boom");
     h.refuseCall = null;
+  });
+
+  it("covers unmount guards, empty overview actions, button mouse-down guards, pre-load keys, and status error banner", async () => {
+    // AlertsSection: empty overview ignores move/open; unmount while overview load resolves/rejects is ignored.
+    h.overview = { superAdmin: true, clusters: [] };
+    mountSection();
+    await tick();
+    pressOverview("down");
+    pressOverview("select");
+    dispose();
+
+    let openGate!: () => void;
+    h.overviewGate = new Promise((r) => (openGate = r));
+    h.overview = { superAdmin: true, clusters: [makeSummary("prod")] };
+    mountSection();
+    dispose();
+    openGate();
+    await tick();
+
+    h.overviewGate = new Promise((r) => (openGate = r));
+    h.overview = new Error("overview boom");
+    mountSection();
+    dispose();
+    openGate();
+    await tick();
+    h.overviewGate = null;
+
+    // AlertsSection: row action buttons prevent focus on mousedown.
+    h.overview = { superAdmin: true, clusters: [makeSummary("prod")] };
+    const secRoot = mountSection();
+    await tick();
+    for (const act of ["open", "refresh"]) {
+      const md = { preventDefault: vi.fn() };
+      (one(secRoot, "data-act", act).props.onMouseDown as (e: unknown) => void)(md);
+      expect(md.preventDefault).toHaveBeenCalledTimes(1);
+    }
+    dispose();
+
+    // ClusterAlertsPanel: unmount while getClusterAlerts resolves/rejects is ignored; keys before load are no-ops.
+    h.viewGate = new Promise((r) => (openGate = r));
+    h.views.prod = makeView("prod");
+    const pre = mountDialog();
+    const preWrap = one(pre.root, "class", "set-wrap al-dlg-wrap");
+    const firePre = (k: string, extra: Record<string, unknown> = {}) =>
+      (preWrap.props.onKeyDown as (e: KeyboardEvent) => void)({ ...keyEvent(k), ...extra } as KeyboardEvent);
+    firePre("U");
+    firePre("R");
+    firePre("s");
+    firePre("l");
+    firePre("u");
+    firePre("t");
+    firePre("x");
+    dispose();
+    openGate();
+    await tick();
+
+    h.viewGate = new Promise((r) => (openGate = r));
+    h.views.prod = new Error("view boom");
+    mountDialog();
+    dispose();
+    openGate();
+    await tick();
+    h.viewGate = null;
+
+    // ClusterAlertsPanel: status.lastError banner, test button click, noMouseFocus, ctrlKey, button Enter, unlinking guard, unlinked test flash.
+    h.views.prod = makeView("prod", {
+      enabled: true,
+      linked: true,
+      status: { botName: "k9w_bot", lastPoll: "2026-12-07T09:30:00Z", lastError: "telegram timeout", lastErrorAt: "2026-12-07T09:29:00Z" },
+    });
+    const d = mountDialog();
+    await tick();
+    expect(textOf(one(d.root, "data-last-error", true))).toContain("telegram timeout");
+    const testBtn = one(d.root, "data-act", "test");
+    const mdTest = { preventDefault: vi.fn() };
+    (testBtn.props.onMouseDown as (e: unknown) => void)(mdTest);
+    expect(mdTest.preventDefault).toHaveBeenCalledTimes(1);
+    click(testBtn);
+    await tick();
+    expect(h.tests).toContain("prod");
+
+    const wrap = one(d.root, "class", "set-wrap al-dlg-wrap");
+    const fireD = (e: Partial<KeyboardEvent>) => (wrap.props.onKeyDown as (ev: KeyboardEvent) => void)({ ...keyEvent(e.key ?? "j"), ...e } as KeyboardEvent);
+    const ctrlEv = { ...keyEvent("j"), ctrlKey: true };
+    fireD(ctrlEv);
+    expect(ctrlEv.preventDefault).not.toHaveBeenCalled();
+    const btnEv = keyEvent("Enter", { closest: (s: string) => (s === "button" ? {} : null) });
+    fireD(btnEv);
+    expect(btnEv.preventDefault).not.toHaveBeenCalled();
+
+    // While unlink confirmation is open, panel keydown returns early.
+    fireD(keyEvent("u"));
+    await tick();
+    const whileUnlink = keyEvent("j");
+    fireD(whileUnlink);
+    expect(whileUnlink.preventDefault).not.toHaveBeenCalled();
+    dispose();
+
+    // Enabled + unlinked: pressing t flashes "no group is linked".
+    h.views.prod = makeView("prod", { enabled: true, linked: false, tokenSet: false });
+    const dUn = mountDialog();
+    await tick();
+    flash.mockClear();
+    const wrapUn = one(dUn.root, "class", "set-wrap al-dlg-wrap");
+    (wrapUn.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("t"));
+    expect(flash).toHaveBeenCalledWith("no group is linked", "warn");
+    dispose();
   });
 });

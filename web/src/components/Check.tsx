@@ -9,7 +9,7 @@ import type { JSX } from "solid-js";
 
 export interface CheckProps {
   checked: boolean;
-  onChange: (checked: boolean) => void;
+  onChange?: (checked: boolean) => void;
   /** Optional label after `[x]` / `[ ]`. When omitted, shows `on` / `off`. */
   children?: JSX.Element;
   id?: string;
@@ -51,11 +51,11 @@ export function Check(props: CheckProps): JSX.Element {
         aria-describedby={props["aria-describedby"]}
         data-group={props.dataGroup}
         onFocus={props.onFocus}
-        onChange={(e) => props.onChange(e.currentTarget.checked)}
+        onChange={(e) => props.onChange?.(e.currentTarget.checked)}
         onKeyDown={(e) => {
           if (props.enterToggles && e.key === "Enter" && !props.disabled) {
             e.preventDefault();
-            props.onChange(!props.checked);
+            props.onChange?.(!props.checked);
           }
         }}
       />

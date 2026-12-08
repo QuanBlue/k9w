@@ -195,9 +195,7 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
   const settings = (): AlertSettings | null => draftSettings() ?? view()?.settings ?? null;
 
   const editSettings = (fn: (s: AlertSettings) => void) => {
-    const cur = settings();
-    if (!cur) return;
-    const next = structuredClone(cur);
+    const next = structuredClone(settings()!);
     fn(next);
     setDraftSettings(next);
   };

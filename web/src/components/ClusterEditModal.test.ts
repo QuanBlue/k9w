@@ -1,6 +1,6 @@
 import { createSignal, type JSX } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AdminCluster, ClusterTest, MetricsView, SettingInfo, SizingSwitch } from "../api";
+import type { AdminCluster, ClusterTest, MetricsTest, MetricsView, SettingInfo, SizingSwitch } from "../api";
 import { createComponent, createNode, findAll, render, textOf } from "../test/renderer";
 import { ClusterEditModal, type ClusterEditModalProps } from "./ClusterEditModal";
 import type { ClusterEditExtraTab } from "./clusterEdit";
@@ -855,6 +855,64 @@ describe("ClusterEditModal: per-tab controls (General credentials, Access shared
     setVal("again");
     m.btn("Discard")!.props.onClick();
     expect(val()).toBe("init");
+    m.dispose();
+  });
+
+  it("covers lazy extra-tab mount, discard guard close, clean s/d keys, concurrent tests, and invalid metrics test", async () => {
+    const alertsTab: ClusterEditExtraTab = {
+      id: "alerts",
+      label: "Alerts",
+      dirty: () => false,
+      render: () => createNode("alerts-panel") as unknown as JSX.Element,
+    };
+    let resolveClusterTest!: (v: ClusterTest) => void;
+    let resolveMetricsTest!: (v: MetricsTest) => void;
+    const m = mount({
+      extraTabs: [alertsTab],
+      initialTab: "general",
+      onTestCluster: vi.fn(() => new Promise<ClusterTest>((r) => (resolveClusterTest = r))),
+      onLoadMetrics: vi.fn(async (): Promise<MetricsView> => ({
+        cluster: "prod",
+        source: "none",
+        writable: true,
+      })),
+      onTestMetrics: vi.fn(() => new Promise<MetricsTest>((r) => (resolveMetricsTest = r))),
+    });
+
+    // Clean s / d keys are safe no-ops
+    const rootDiv = findAll(m.root, "div").find((d) => typeof d.props.onKeyDown === "function")!;
+    rootDiv.props.onKeyDown({ key: "s", target: rootDiv, preventDefault: vi.fn(), stopPropagation: vi.fn() });
+    rootDiv.props.onKeyDown({ key: "d", target: rootDiv, preventDefault: vi.fn(), stopPropagation: vi.fn() });
+    expect(m.props.onSaveGeneral).not.toHaveBeenCalled();
+
+    // Concurrent Test connection clicks ignore the second call while testing is in flight
+    const testBtn = m.btn("Test connection")!;
+    const p1 = testBtn.props.onClick();
+    const p2 = testBtn.props.onClick();
+    expect(m.props.onTestCluster).toHaveBeenCalledTimes(1);
+    resolveClusterTest({ ok: true, version: "v1.31.0", mode: "impersonation", canImpersonate: true, warnings: [] });
+    await Promise.all([p1, p2]);
+
+    // Switching to an initially unvisited extra tab marks it visited and renders it
+    m.tabs()[6]!.props.onClick();
+    expect(findAll(m.root, "alerts-panel")).toHaveLength(1);
+
+    // Metrics tab: Test with empty URL shows validation problem; concurrent Test ignores second click
+    m.tabs()[3]!.props.onClick();
+    await flush();
+    await m.btn("Test")!.props.onClick();
+    expect(m.props.onTestMetrics).not.toHaveBeenCalled();
+    m.byId("ms-url")!.props.onInput({ currentTarget: { value: "https://prom:9090" } });
+    const metricsTestBtn = m.btn("Test")!;
+    const mp1 = metricsTestBtn.props.onClick();
+    const mp2 = metricsTestBtn.props.onClick();
+    expect(m.props.onTestMetrics).toHaveBeenCalledTimes(1);
+    resolveMetricsTest({ ok: true, version: "2.0", tookMs: 5, targets: 1, has: { volumes: true, nodeExporter: true, containers: true }, source: "prometheus" });
+    await Promise.all([mp1, mp2]);
+
+    // Discard guard invokes props.onClose
+    guardState.cancel!();
+    expect(m.props.onClose).toHaveBeenCalledTimes(1);
     m.dispose();
   });
 });

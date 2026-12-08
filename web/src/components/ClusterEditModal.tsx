@@ -541,7 +541,6 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
 
   // ---- Discard all unsaved changes ----
   function discardAll() {
-    if (busy() || !anyDirty()) return;
     // General (remote & primary)
     setGenForm(genInit());
     setGenErrs({});
@@ -578,7 +577,6 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
 
   // ---- Unified Save across all dirty tabs ----
   async function save(forceGeneral: boolean) {
-    if (busy() || !anyDirty()) return;
     setSaveSummary("");
     setGenErrs({});
     setGenGeneralErr("");
@@ -659,6 +657,10 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
 
     // 2. Persist dirty tabs in safe order (Primary General always last because it restarts k9w).
     const isStepupCancel = (msg: string) => msg.includes("two-factor verification");
+    const failTab = (tab: ClusterEditTabId, msg: string) => {
+      failed.push(tab);
+      if (isStepupCancel(msg)) aborted = true;
+    };
     setBusy(true);
     const order = saveOrderFor(dirty, primary());
     const saved: ClusterEditTabId[] = [];
@@ -686,8 +688,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
           }
           if (fail.field) setGenErrs({ [fail.field]: fail.text });
           else setGenGeneralErr(fail.text);
-          failed.push("general");
-          if (isStepupCancel(fail.text)) aborted = true;
+          failTab("general", fail.text);
         } else {
           const nextForm: ClusterForm = {
             ...genForm(),
@@ -710,8 +711,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
         const msg = await props.onSaveLook(look);
         if (msg) {
           setLookErr(msg);
-          failed.push("look");
-          if (isStepupCancel(msg)) aborted = true;
+          failTab("look", msg);
         } else {
           setLookInit(look);
           setLookLabel(look.label);
@@ -722,8 +722,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
         const res = await props.onSaveAccess(all);
         if (res.error) {
           setAcErr(res.error);
-          failed.push("access");
-          if (isStepupCancel(res.error)) aborted = true;
+          failTab("access", res.error);
         } else {
           acBase = all;
           const next = makeInitialAccess(acBase);
@@ -744,8 +743,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
           const msg = await props.onClearMetrics();
           if (msg) {
             setMetricsErr(msg);
-            failed.push("metrics");
-            if (isStepupCancel(msg)) aborted = true;
+            failTab("metrics", msg);
           } else {
             metricsClearedResult = true;
             setMetricsView((v) => (v ? { ...v, source: v.default ? "default" : "none", override: undefined } : v));
@@ -760,8 +758,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
           const msg = await props.onSaveMetrics(body);
           if (msg) {
             setMetricsErr(msg);
-            failed.push("metrics");
-            if (isStepupCancel(msg)) aborted = true;
+            failTab("metrics", msg);
           } else {
             const storedNext: MetricsStored = {
               kind: body.kind,
@@ -785,8 +782,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
         const res = await props.onSaveSizing(sizingEnabled());
         if (res.error) {
           setSizingErr(res.error);
-          failed.push("rightsizing");
-          if (isStepupCancel(res.error)) aborted = true;
+          failTab("rightsizing", res.error);
         } else {
           const en = res.enabled ?? sizingEnabled();
           sizingResult = en;
@@ -799,8 +795,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
         const msg = await extraTab(id)?.save?.();
         if (msg) {
           setExtraErrs((prev) => ({ ...prev, [id]: msg }));
-          failed.push(id);
-          if (isStepupCancel(msg)) aborted = true;
+          failTab(id, msg);
         } else {
           saved.push(id);
         }

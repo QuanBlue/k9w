@@ -218,7 +218,6 @@ export class WsClient {
   }
 
   private async reconnect() {
-    if (this.stopped) return;
     let verdict: GateVerdict = "ok";
     if (this.gate) {
       this.gating = true;
@@ -405,7 +404,6 @@ export class WsClient {
       clearTimeout(this.healthyTimer);
       this.setState("closed");
       for (const s of this.streams.values()) s.live = false;
-      if (this.stopped) return;
       // Covers a refused upgrade (401) and close 1008 "session ended": the
       // gate asks /api/me before any new socket is opened.
       this.scheduleReconnect();

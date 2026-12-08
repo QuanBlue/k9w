@@ -25,7 +25,7 @@ export function HelmHistory(props: { route: Route }): JSX.Element {
   const ns = () => props.route.ns;
   const name = () => props.route.name!;
   const path = () => formatRoute(props.route);
-  let reload: () => void = () => {};
+  let reload: (() => void) | undefined;
 
   createEffect(
     on(path, () => {
@@ -99,7 +99,7 @@ export function HelmHistory(props: { route: Route }): JSX.Element {
     } catch (e) {
       env.flash(writeErrorText("rollback", e), "err");
     }
-    reload();
+    reload?.();
   }
 
   function act(b: Binding) {

@@ -248,6 +248,10 @@ describe("ModelCombo", () => {
     expect(ul.style.bottom).toBe("82px");
     expect(ul.style.maxHeight).toBe("210px");
 
+    // Closing synchronously before queued place() microtask runs exits cleanly when ul is unmounted.
+    c.input().props.onBlur();
+    c.input().props.onFocus();
+    c.input().props.onBlur();
     await flush();
     c.dispose();
   });

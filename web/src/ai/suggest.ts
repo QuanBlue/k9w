@@ -49,8 +49,6 @@ export function starters(ctx: ViewContext | null | undefined, max: number): stri
   if (max <= 0) return out;
   if (ctx?.name) add(forObject(plural(ctx.gvr), ctx.name, ctx.namespace));
   else if (ctx?.namespace) add(forNamespace(ctx.namespace));
-  // Specific ones share the grid with general ones: keep at most four of the specific.
-  if (out.length > 4) out.length = 4;
   add(GENERIC);
   return out;
 }

@@ -72,6 +72,7 @@ vi.mock("../table/VirtualTable", () => ({
     h.vtProps = p;
     void p.label;
     void p.cellClass;
+    void p.rowState;
     void p.rowActions;
     void p.markable;
     return p.empty ?? null;

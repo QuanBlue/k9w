@@ -56,14 +56,12 @@ export function Splitter(props: SplitterProps): JSX.Element {
   };
   /** Tables and terminals measure themselves with observers; anything on the window event follows. */
   const refit = () => window.dispatchEvent(new Event("resize"));
-  /** Set the width (clamped), keep the fraction when `save`, and let the views re-fit. */
-  const set = (w: number, save: boolean) => {
+  /** Set the width (clamped). */
+  const set = (w: number) => {
     const g = geometry();
     const px = clampSplit(w, g.total, g.overhead, g.minS, g.minO);
     apply(px);
-    if (save && g.total > 0) saveFrac(props.storeKey, px / g.total);
     aria();
-    if (save) refit();
   };
   const reset = () => {
     saveFrac(props.storeKey, null);
@@ -92,7 +90,7 @@ export function Splitter(props: SplitterProps): JSX.Element {
   const onMove = (e: PointerEvent) => {
     if (!drag) return;
     const dx = e.clientX - drag.x;
-    set(props.edge === "end" ? drag.w - dx : drag.w + dx, false);
+    set(props.edge === "end" ? drag.w - dx : drag.w + dx);
   };
   const onUp = (e: PointerEvent) => {
     if (!drag) return;

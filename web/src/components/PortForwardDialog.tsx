@@ -189,8 +189,7 @@ export default function PortForwardDialog(props: { target: ForwardTarget; onClos
                   options={[...(choices() ?? []).map((c, i) => ({ value: String(i), label: c.label })), ...(listed() < 0 ? [{ value: "-1", label: "another port" }] : [])]}
                   onChange={(v) => {
                     const i = Number(v);
-                    const c = choices()?.[i];
-                    if (!c) return;
+                    const c = choices()![i]!;
                     setPicked(i);
                     setTyped(String(c.port));
                   }}

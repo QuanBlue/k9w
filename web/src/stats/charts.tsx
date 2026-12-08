@@ -29,16 +29,13 @@ function useBox(): [() => Box, (el: HTMLElement) => void] {
   return [() => ({ ...BOX, w: w() }), ref];
 }
 
-function Legend(props: { items: { label: string; color: string; extra?: string }[] }): JSX.Element {
+function Legend(props: { items: { label: string; color: string }[] }): JSX.Element {
   return (
     <ul class="sc-legend" aria-hidden="true">
       <For each={props.items}>
         {(it) => (
           <li>
             <span class="sc-swatch" style={{ background: it.color }} /> {it.label}
-            <Show when={it.extra}>
-              <span class="sc-legend-extra"> {it.extra}</span>
-            </Show>
           </li>
         )}
       </For>

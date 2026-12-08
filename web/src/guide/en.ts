@@ -329,6 +329,18 @@ export const en: Section[] = [
         blocks: [
           { text: "`:rightsizing` (or `:rsz`) lists, across all namespaces unless you name one, every container of the Deployments, StatefulSets and DaemonSets you may read: current requests and limits (`/R`, `/L`), the p95 of use (`/P`), the memory peak (`MEM/X`), the suggested request (`/S`), the status and what all replicas would free (`/W`). The title shows the period, the total saving and where the numbers come from." },
           { text: "With a Prometheus connected (the assistant's metrics setting) the numbers are the p95 and peak from it. Without one, k9w samples metrics-server every minute and keeps a p95 and a peak per container and hour for 2 days, then per 6 hours, for 30 days. `p` cycles the period the numbers cover: 1d, 7d (the first one), 30d, and 90d and 180d with a Prometheus only; the title shows it, as `3d of 30d` while there is less data than the period (the numbers then cover what exists). Over 7 or 30 days from k9w's own samples the p95 is an approximation, the peak is exact. A container gets a suggestion once there are 24 hours of data; before that it says `collecting data (Xh of 24h)`. Suggestions are made for the cluster k9w runs in only." },
+          { h: "Tabs, options and export" },
+          {
+            table: [
+              ["1 Workloads, 2 Volumes, 3 Nodes, 4 Projection", "The tabs, shown in the header. Each is a table with sorting (click a column, shift-n, shift-c, shift-m) and the filter (`/`), with the totals under it. Volumes needs a Prometheus or VictoriaMetrics with the kubelet volume statistics; Nodes needs one for use (the capacity and the pods come from the cluster); a section without a source says what it needs."],
+              ["v", "Group the rows: Workloads by namespace, Volumes by namespace or by StorageClass (the totals of the report)"],
+              ["o", "Options: headroom, the days a volume grows are projected, the target utilisation of a machine, and a machine size (vCPU and RAM) that adds the workers needed (by requests, by suggested, by p95) under Nodes. Empty fields use the default of the administrator. They are kept in this browser."],
+              ["x", "Export: an XLSX workbook (a sheet per section with subtotals per namespace, SUM formulas, a frozen header and filters), the CSV of the tab, or a zip with the CSV of every section. Files are named k9w-sizing-<cluster>-<period>-<date>. Nothing leaves your browser."],
+              ["p, r", "The period (1d to 180d), read again"],
+            ],
+          },
+          { text: "Projection scales the totals linearly to the users you type: the users now, then a row per target (Q1 to Q4 or your own labels), and optionally namespaces with their own users. Per row it shows the factor, CPU, memory and volume totals, the figures per user (for example GiB per account) and the workers needed. What you type is kept in this browser." },
+          { text: "Right-sizing is off unless the deployment turns it on or a super-admin switches it on in Admin > Clusters (`R`); off, this page, its command and the assistant tool are not there." },
           { h: "The rule" },
           {
             table: [

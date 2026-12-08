@@ -1095,6 +1095,16 @@ export const clearMetricsSource = (id: string) => request<object>(metricsPath(id
 export const testMetricsSource = (id: string, body: { config: MetricsConfig; secret?: string } | null = null) =>
   request<MetricsTest>(`${metricsPath(id)}/test`, { method: "POST", body: body ?? {} });
 
+/** The on/off switch of right-sizing and who decided it ("web": the switch, "deployment": the chart). */
+export interface SizingSwitch {
+  enabled: boolean;
+  enabledSource: "web" | "deployment";
+  deploymentEnabled: boolean;
+}
+export const getSizingSwitch = () => request<SizingSwitch>("/api/admin/rightsizing/settings");
+/** Turns right-sizing on or off for every replica; step-up needed. */
+export const putSizingSwitch = (enabled: boolean) => request<SizingSwitch>("/api/admin/rightsizing/enabled", { method: "PUT", body: { enabled } });
+
 /** The connection test an add or update carried in a 502 cluster_unreachable answer. */
 export function failedTest(e: unknown): ClusterTest | undefined {
   if (!(e instanceof ApiError) || e.code !== "cluster_unreachable") return undefined;

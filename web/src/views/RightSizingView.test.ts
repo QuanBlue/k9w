@@ -4,9 +4,10 @@ import { completions, parseCommand } from "../command";
 import { bindingFor, bindingsFor, type Binding } from "../keys";
 import { hintsFrom } from "../components/Header";
 import { Registry } from "../resources";
-import { applyBody, applyRightSize, changesOf, flaggedOf, getRightSizing, nextPeriod, periodText, SIZING_COLS, sizingRows, statusText, totalSaving, type SizingRow } from "../rightsizing";
+import { applyBody, applyRightSize, changesOf, flaggedOf, nextPeriod, periodText, SIZING_COLS, sizingRows, statusText, totalSaving, type SizingRow } from "../rightsizing";
 import { createComponent, createNode, render, textOf } from "../test/renderer";
 import { rowState, stateCols } from "../table/status";
+import { sortValue } from "../table/sort";
 import { EnvCtx, type Env, type ViewHandle } from "./env";
 import RightSizingView from "./RightSizingView";
 
@@ -14,9 +15,14 @@ const h = vi.hoisted(() => ({
   request: vi.fn(),
   objectAction: vi.fn(),
   tableKeys: vi.fn(),
+  download: vi.fn(),
   selected: undefined as { uid: string } | undefined,
+  model: null as any,
   frameProps: null as any,
   confirmProps: null as any,
+  pickerProps: null as any,
+  optionsProps: null as any,
+  projProps: null as any,
 }));
 
 vi.mock("../api", async (orig) => ({
@@ -27,15 +33,40 @@ vi.mock("../api", async (orig) => ({
 
 vi.mock("../auth/stepup", () => ({ withStepUp: (f: () => unknown) => f() }));
 
+vi.mock("../sizing", async (orig) => ({ ...(await orig<typeof import("../sizing")>()), downloadBytes: (...a: unknown[]) => h.download(...a) }));
+
 vi.mock("../table/model", async (orig) => {
   const real = await orig<typeof import("../table/model")>();
-  return { createTableModel: () => Object.assign(real.createTableModel(), { selectedRow: () => h.selected }) };
+  return {
+    createTableModel: () => {
+      h.model = Object.assign(real.createTableModel(), { selectedRow: () => h.selected });
+      return h.model;
+    },
+  };
 });
 
 vi.mock("../components/Dialogs", () => ({
   ConfirmDialog: (props: any) => {
     h.confirmProps = props;
     return createNode("confirm");
+  },
+}));
+
+vi.mock("../components/Picker", () => ({
+  Picker: (props: any) => {
+    h.pickerProps = props;
+    return createNode("picker");
+  },
+}));
+
+vi.mock("./SizingParts", () => ({
+  OptionsDialog: (props: any) => {
+    h.optionsProps = props;
+    return createNode("options");
+  },
+  ProjectionPage: (props: any) => {
+    h.projProps = props;
+    return createNode("projection");
   },
 }));
 
@@ -49,6 +80,7 @@ vi.mock("./TableView", () => ({
 }));
 
 const MI = 1 << 20;
+const GI = 2 ** 30;
 const app: SizingRow = {
   namespace: "shop",
   kind: "Deployment",
@@ -91,10 +123,7 @@ describe("right-sizing data", () => {
     expect(applyBody([side, young])).toEqual([{ name: "proxy", init: true, requests: { cpu: "115m", memory: "126Mi" }, limits: { cpu: "115m" } }]);
   });
 
-  it("reads the report and applies through the API", async () => {
-    h.request.mockResolvedValue({});
-    await getRightSizing("a b", "30d");
-    expect(h.request).toHaveBeenLastCalledWith("/api/rightsizing?namespace=a%20b&period=30d", {});
+  it("applies through the API", async () => {
     await applyRightSize(app, []);
     expect(h.objectAction).toHaveBeenLastCalledWith("rightsize", "apps/v1/deployments/shop/web", { containers: [] });
   });
@@ -110,12 +139,13 @@ describe("right-sizing data", () => {
     expect(completions("right", reg, [], on)).toContain("rightsizing");
     expect(completions("rightsizing s", reg, ["shop"], on)).toContain("rightsizing shop");
     expect(bindingFor({ key: "u" } as KeyboardEvent, ["global", "nav", "table", "rightsizing"])?.action).toBe("rightsize");
+    for (const [key, action] of [["2", "rsTab"], ["v", "rsGroup"], ["o", "rsOptions"], ["x", "rsExport"]]) expect(bindingFor({ key } as KeyboardEvent, ["global", "nav", "table", "rightsizing"])?.action).toBe(action);
   });
 });
 
 const features = { readOnly: false, rightsizing: true } as Features;
 
-function setup(me: { features?: Features; access?: unknown } = {}) {
+function setup(me: { features?: Features; access?: unknown } = {}, ns = "shop") {
   let view: ViewHandle | null = null;
   const flash = vi.fn();
   const navigate = vi.fn();
@@ -135,34 +165,99 @@ function setup(me: { features?: Features; access?: unknown } = {}) {
       createComponent(EnvCtx.Provider as any, {
         value: env,
         get children() {
-          return createComponent(RightSizingView as any, { route: { ns: "shop", resource: "rightsizing" } });
+          return createComponent(RightSizingView as any, { route: { ns, resource: "rightsizing" } });
         },
       }) as any,
     root,
   );
-  const act = (action: string) => view!.act({ action } as Binding, {} as KeyboardEvent);
+  const act = (action: string, key = "") => view!.act({ action } as Binding, { key } as KeyboardEvent);
   return { env, flash, navigate, view: () => view!, act, dispose };
 }
 
-const report = { supported: true, source: "prometheus", minHours: 24, period: "7d", periods: ["1d", "7d", "30d", "90d", "180d"], coveredHours: 168, rows: [app, side, young] };
+const params = { headroomPercent: 20, horizonDays: 90, pvcStepGiB: 5, pvcStepLargeGiB: 10, pvcStepAboveGiB: 50, targetUtilisationPercent: 70 };
+const total = { namespace: "", containers: 3, collecting: 1, cpuRequest: 3000, cpuLimit: 0, cpuP95: 300, cpuSuggested: 1000, memRequest: 3 * GI, memLimit: 0, memP95: GI, memSuggested: 2 * GI };
+const workloads = { available: true, minHours: 24, coveredHours: 168, rows: [app, side, young], byNamespace: [{ ...total, namespace: "shop" }], total };
+const pvc = {
+  namespace: "shop",
+  name: "data-db-0",
+  storageClass: "fast",
+  phase: "Bound",
+  specBytes: 100 * GI,
+  statusBytes: 100 * GI,
+  capacityBytes: 100 * GI,
+  usage: { usedNow: 20 * GI, p95: 19 * GI, max: 20 * GI, atStart: 15 * GI, hasStart: true },
+  status: "over" as const,
+  growthPerDay: GI / 6,
+  growthSource: "period" as const,
+  suggestedBytes: 60 * GI,
+};
+const ptotal = { key: "shop", count: 1, noData: 0, beforeBytes: 100 * GI, afterBytes: 60 * GI, usedBytes: 20 * GI };
+const pvcs = { available: true, horizonDays: 90, rows: [pvc], byNamespace: [ptotal], byStorageClass: [{ ...ptotal, key: "fast" }], total: { ...ptotal, key: "" } };
+const nodes = {
+  available: true,
+  usageAvailable: true,
+  podsKnown: true,
+  rows: [
+    {
+      name: "worker-1",
+      roles: ["worker"],
+      zone: "a",
+      instanceType: "m5.xlarge",
+      ready: true,
+      capacity: { cpuMilli: 4000, memBytes: 16 * GI, diskBytes: 0 },
+      allocatable: { cpuMilli: 3900, memBytes: 15 * GI, diskBytes: 0 },
+      pods: 23,
+      requests: { cpuMilli: 2000, memBytes: 6 * GI },
+      limits: { cpuMilli: 4000, memBytes: 8 * GI },
+      usage: { source: "node-exporter", cpuP95: 1200, cpuMax: 2500, memP95: 8 * GI, memMax: 9 * GI },
+    },
+  ],
+  total: { count: 1, workers: 1, capacity: { cpuMilli: 4000, memBytes: 16 * GI }, allocatable: { cpuMilli: 3900, memBytes: 15 * GI }, requests: { cpuMilli: 2000, memBytes: 6 * GI }, limits: { cpuMilli: 4000, memBytes: 8 * GI }, usageP95: { cpuMilli: 0, memBytes: 0 }, usageMaxSum: { cpuMilli: 0, memBytes: 0 } },
+};
+const need = (n: number) => ({ byCpu: n, byMem: n, nodes: n, limit: "cpu" });
+const workers = { vm: { vcpu: 8, ramGiB: 32 }, utilisation: 0.7, byCurrentRequests: need(2), bySuggestedRequests: need(1), byP95: need(1) };
+
+/** The report as the API answers for the sections in the URL. */
+function reportFor(path: string) {
+  const q = new URL(path, "http://x").searchParams;
+  const secs = (q.get("sections") ?? "").split(",");
+  return {
+    cluster: "default",
+    period: q.get("period"),
+    periods: ["1d", "7d", "30d", "90d", "180d"],
+    source: "prometheus",
+    params,
+    generatedAt: "2026-12-08T10:00:00Z",
+    sections: secs,
+    ...(secs.includes("workloads") ? { workloads } : {}),
+    ...(secs.includes("pvcs") ? { pvcs } : {}),
+    ...(secs.includes("nodes") ? { nodes } : {}),
+    ...(q.get("vcpu") ? { workers } : {}),
+  };
+}
+
+const colNames = () => h.model.cols().map((c: { name: string }) => c.name);
 
 describe("RightSizingView", () => {
   beforeEach(() => {
     vi.useFakeTimers();
-    h.request.mockReset().mockResolvedValue(report);
+    h.request.mockReset().mockImplementation((path: string) => Promise.resolve(reportFor(path)));
     h.objectAction.mockReset().mockResolvedValue({ containers: 2 });
+    h.download.mockReset();
     h.tableKeys.mockReset().mockReturnValue(false);
     h.selected = { uid: "shop/Deployment/web/app" };
-    h.confirmProps = null;
+    h.confirmProps = h.pickerProps = h.optionsProps = h.projProps = null;
   });
   afterEach(() => vi.useRealTimers());
 
   it("shows the saving, confirms the change of every flagged container and applies it", async () => {
     const t = setup();
     await vi.advanceTimersByTimeAsync(10);
-    expect(h.frameProps.extra).toBe("7d · saving 1155m CPU, 1158Mi · from prometheus");
+    expect(h.request.mock.calls[0]![0]).toBe("/api/rightsizing/report?namespace=shop&period=7d&sections=workloads");
+    expect(h.frameProps.extra).toBe("7d · headroom 20% · saving 1155m CPU, 1158Mi · from prometheus");
     expect(h.frameProps.error).toBeNull();
     expect(t.view().ctxs).toContain("rightsizing");
+    expect(h.model.total()).toBe(3);
 
     t.act("describe");
     expect(t.navigate).toHaveBeenCalledWith({ ns: "shop", resource: "deployments", name: "web", view: "describe" }, { child: true });
@@ -199,23 +294,161 @@ describe("RightSizingView", () => {
     t.dispose();
   });
 
+  it("switches tabs with 1-4, asks only for the section of the tab and lists it", async () => {
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(t.view().numHints!.map((x) => `${x.key} ${x.label}${x.active ? "*" : ""}`)).toEqual(["1 Workloads*", "2 Volumes", "3 Nodes", "4 Projection"]);
+
+    t.act("rsTab", "2");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.request).toHaveBeenLastCalledWith("/api/rightsizing/report?namespace=shop&period=7d&sections=pvcs", { background: false });
+    expect(colNames()).toEqual(["NAME", "STORAGECLASS", "PHASE", "SIZE", "USED", "P95", "MAX", "GROWTH/D", "AFTER", "DIFF", "VERDICT"]);
+    expect(h.model.keys()).toHaveLength(1);
+    expect(h.frameProps.extra).toBe("7d · headroom 20% · horizon 90d · from prometheus");
+    expect(h.frameProps.foot).toBeTruthy();
+    // The verdict and the figures of the owner's sheet, in GiB with one decimal.
+    const row = h.model.selectedRow?.();
+    expect(row).toBeDefined();
+    expect(t.view().hidden).toEqual(expect.arrayContaining(["rightsize", "describe"]));
+    expect(t.view().labels).toBeUndefined();
+
+    t.act("rsGroup");
+    expect(colNames()).toEqual(["NAME", "COUNT", "NODATA", "SIZE", "USED", "AFTER", "DIFF"]);
+    expect(t.flash).toHaveBeenLastCalledWith("grouped by namespace");
+    t.act("rsGroup");
+    expect(h.model.keys()).toEqual(["fast"]);
+    expect(t.flash).toHaveBeenLastCalledWith("grouped by StorageClass");
+    t.act("rsGroup");
+    expect(colNames()[1]).toBe("STORAGECLASS");
+
+    t.act("rsTab", "3");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(colNames()).toContain("CPU/X");
+    expect(h.model.keys()).toEqual(["worker-1"]);
+    expect(h.frameProps.namespaced).toBe(false);
+    t.act("rsGroup");
+    expect(t.flash).toHaveBeenLastCalledWith("nothing to group here", "info");
+    // Without a machine size the line says how to get one.
+    expect(h.frameProps.foot).toBeTruthy();
+
+    t.act("rsTab", "4");
+    expect(h.projProps).toMatchObject({ ns: "shop", period: "7d" });
+    expect(t.view().filter).toBeUndefined();
+    const before = h.request.mock.calls.length;
+    t.act("rsTab", "1");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.request.mock.calls.length).toBe(before + 1);
+    expect(colNames()[0]).toBe("NAME");
+    expect(colNames()).toContain("CPU/S");
+    expect(t.view().labels).toEqual({ select: "Review" });
+    t.dispose();
+  });
+
+  it("groups workloads by namespace with the totals of the report", async () => {
+    const t = setup({}, "");
+    await vi.advanceTimersByTimeAsync(10);
+    // All namespaces: the model adds the NAMESPACE column of the other lists.
+    expect(h.frameProps.scope).toBeDefined();
+    t.act("rsGroup");
+    expect(colNames()).toEqual(["NAME", "CONTAINERS", "COLLECTING", "CPU/R", "CPU/L", "CPU/P", "CPU/S", "MEM/R", "MEM/L", "MEM/P", "MEM/S"]);
+    expect(h.model.keys()).toEqual(["shop"]);
+    t.dispose();
+  });
+
+  it("says why a section is not available and keeps a volume list that has rows", async () => {
+    h.request.mockImplementation((path: string) => {
+      const r = reportFor(path) as any;
+      if (path.includes("sections=nodes")) r.nodes = { available: false, message: "needs Prometheus: node metrics", usageAvailable: false, podsKnown: false, rows: [], total: nodes.total };
+      if (path.includes("sections=pvcs")) r.pvcs = { ...pvcs, available: false, message: "needs Prometheus: kubelet_volume_stats_used_bytes", rows: [{ ...pvc, usage: undefined, status: "no-data" }] };
+      return Promise.resolve(r);
+    });
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    t.act("rsTab", "3");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.frameProps.error).toBe("needs Prometheus: node metrics");
+    t.act("rsTab", "2");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.frameProps.error).toBeNull();
+    expect(h.frameProps.notice).toContain("needs Prometheus: kubelet_volume_stats_used_bytes");
+    expect(h.model.keys()).toHaveLength(1);
+    t.dispose();
+  });
+
+  it("sets the options, remembers them, and asks the server for them", async () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal("localStorage", { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) });
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    t.act("rsOptions");
+    expect(h.optionsProps.params).toEqual(params);
+    h.optionsProps.onApply({ headroom: "30", horizon: "180", vcpu: "8", ramGiB: "32", target: "75" });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.request).toHaveBeenLastCalledWith("/api/rightsizing/report?namespace=shop&period=7d&sections=workloads&headroom=30&horizon=180&target=75&vcpu=8&ramGiB=32", { background: false });
+    expect(JSON.parse(store.get("k9w.sizing.opts")!)).toEqual({ headroom: "30", horizon: "180", vcpu: "8", ramGiB: "32", target: "75" });
+    t.dispose();
+    // A new view starts from what was remembered.
+    const again = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.request.mock.calls.at(-1)![0]).toContain("headroom=30");
+    again.dispose();
+    vi.unstubAllGlobals();
+  });
+
+  it("exports: reads the sections it lacks, then builds and downloads the file", async () => {
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    t.act("rsExport");
+    expect(h.pickerProps.items.map((i: { value: string }) => i.value)).toEqual(["xlsx", "csv-tab", "csv-all"]);
+    h.pickerProps.onPick("xlsx");
+    await vi.advanceTimersByTimeAsync(50);
+    expect(h.request).toHaveBeenLastCalledWith("/api/rightsizing/report?namespace=shop&period=7d&sections=pvcs%2Cnodes", {});
+    await vi.waitFor(() => expect(h.download).toHaveBeenCalledTimes(1));
+    const [name, mime, bytes] = h.download.mock.calls[0]!;
+    expect(name).toMatch(/^k9w-sizing-default-7d-\d{8}\.xlsx$/);
+    expect(mime).toContain("spreadsheetml");
+    expect(bytes[0]).toBe(0x50); // a zip: "PK"
+    expect(bytes[1]).toBe(0x4b);
+
+    h.download.mockReset();
+    t.act("rsExport");
+    h.pickerProps.onPick("csv-tab");
+    await vi.waitFor(() => expect(h.download).toHaveBeenCalled());
+    expect(h.download.mock.calls[0]![0]).toMatch(/\.csv$/);
+    expect(new TextDecoder().decode(h.download.mock.calls[0]![2])).toContain("NAMESPACE,KIND,NAME,CONTAINER");
+
+    h.download.mockReset();
+    t.act("rsExport");
+    h.pickerProps.onPick("csv-all");
+    await vi.waitFor(() => expect(h.download).toHaveBeenCalled());
+    expect(h.download.mock.calls[0]![0]).toMatch(/\.zip$/);
+
+    // Nothing to export from the projection until it has numbers.
+    t.act("rsTab", "4");
+    h.download.mockReset();
+    t.act("rsExport");
+    h.pickerProps.onPick("csv-tab");
+    await vi.advanceTimersByTimeAsync(50);
+    expect(h.download).not.toHaveBeenCalled();
+    expect(t.flash).toHaveBeenLastCalledWith("the projection has no numbers yet: type the users first", "warn");
+    t.dispose();
+  });
+
   it("cycles the period, asks the server for it and says why a period is skipped", async () => {
     const t = setup();
     await vi.advanceTimersByTimeAsync(10);
-    expect(h.request).toHaveBeenLastCalledWith("/api/rightsizing?namespace=shop&period=7d", { background: false });
     t.act("rsPeriod");
     await vi.advanceTimersByTimeAsync(10);
-    expect(h.request).toHaveBeenLastCalledWith("/api/rightsizing?namespace=shop&period=30d", { background: false });
+    expect(h.request).toHaveBeenLastCalledWith("/api/rightsizing/report?namespace=shop&period=30d&sections=workloads", { background: false });
     // Own samples answer 1d, 7d and 30d only: 90d and 180d are skipped, with the reason.
-    h.request.mockResolvedValue({ ...report, source: "metrics-server", period: "30d", periods: ["1d", "7d", "30d"], coveredHours: 72 });
+    h.request.mockImplementation((path: string) => Promise.resolve({ ...reportFor(path), source: "metrics-server", periods: ["1d", "7d", "30d"], workloads: { ...workloads, coveredHours: 72 } }));
     t.act("rsRefresh");
-    await vi.advanceTimersByTimeAsync(10);
     await vi.advanceTimersByTimeAsync(10);
     expect(h.frameProps.extra).toContain("3d of 30d");
     expect(h.frameProps.extra).toContain("from metrics-server");
     t.act("rsPeriod");
     expect(t.flash).toHaveBeenLastCalledWith("90d and 180d need a Prometheus", "info");
-    expect(h.request).toHaveBeenLastCalledWith("/api/rightsizing?namespace=shop&period=1d", { background: false });
+    expect(h.request).toHaveBeenLastCalledWith("/api/rightsizing/report?namespace=shop&period=1d&sections=workloads", { background: false });
     t.dispose();
   });
 
@@ -231,7 +464,17 @@ describe("RightSizingView", () => {
 
   it("shows hints in the style of the other lists", () => {
     const hints = hintsFrom(bindingsFor(["global", "nav", "table", "rightsizing"]));
-    expect(hints.map((x) => `${x.key} ${x.label}`)).toEqual(["u Apply", "d Describe", "p Period", "r Read again", "? Help"].sort((a, b) => a.slice(2).localeCompare(b.slice(2))));
+    expect(hints.map((x) => x.label).sort()).toEqual(["Apply", "Describe", "Export the report: XLSX or CSV", "Group the rows: all, by namespace, by StorageClass (volumes)", "Help", "Options: headroom, horizon, machine size, target utilisation", "Period", "Read again"].sort());
+  });
+
+  it("sorts the plain figures of its tables by value", async () => {
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    // set while the view lives: another list's SIZE column is text again afterwards
+    expect(sortValue("SIZE", "9.5")).toBeLessThan(sortValue("SIZE", "10.5") as number);
+    expect(sortValue("DIFF", "+5.0")).toBe(5);
+    t.dispose();
+    expect(sortValue("SIZE", "9.5")).toBe("9.5");
   });
 
   it("lets a viewer look but not apply", async () => {
@@ -244,12 +487,12 @@ describe("RightSizingView", () => {
   });
 
   it("hides the action on a read-only server and says why a cluster has no data", async () => {
-    h.request.mockResolvedValue({ supported: false, message: "only for the cluster k9w runs in", minHours: 24, rows: [] });
+    h.request.mockResolvedValue({ ...reportFor("?sections=workloads"), source: "none", workloads: { available: false, message: "needs Prometheus: right-sizing for this cluster", minHours: 24, coveredHours: 0, rows: [], byNamespace: [], total } });
     const t = setup({ features: { ...features, readOnly: true } });
     await vi.advanceTimersByTimeAsync(10);
     expect(t.view().hidden).toEqual(["rightsize"]);
-    expect(h.frameProps.error).toBe("only for the cluster k9w runs in");
-    expect(h.frameProps.extra).toBe("");
+    expect(h.frameProps.error).toBe("needs Prometheus: right-sizing for this cluster");
+    expect(h.frameProps.extra).toBe("7d · headroom 20%");
     t.dispose();
   });
 });

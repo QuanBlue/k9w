@@ -23,6 +23,8 @@ const h = vi.hoisted(() => ({
   putMetricsSource: vi.fn(),
   clearMetricsSource: vi.fn(),
   testMetricsSource: vi.fn(),
+  getSizingSwitch: vi.fn(),
+  putSizingSwitch: vi.fn(),
   withStepUp: vi.fn((fn: () => Promise<unknown>) => fn()),
   focusGrid: vi.fn(),
   tableKeys: vi.fn((..._a: unknown[]) => false),
@@ -56,6 +58,8 @@ vi.mock("../api", async (orig) => ({
   putMetricsSource: (...a: unknown[]) => h.putMetricsSource(...a),
   clearMetricsSource: (...a: unknown[]) => h.clearMetricsSource(...a),
   testMetricsSource: (...a: unknown[]) => h.testMetricsSource(...a),
+  getSizingSwitch: (...a: unknown[]) => h.getSizingSwitch(...a),
+  putSizingSwitch: (...a: unknown[]) => h.putSizingSwitch(...a),
 }));
 
 vi.mock("../auth/stepup", () => ({
@@ -823,6 +827,48 @@ describe("ClustersView notices, glossary and edit modal", () => {
     h.updateCluster.mockResolvedValueOnce({ cluster: remote });
     await h.clusterDlgProps.onSave({ id: "prod", displayName: "   ", server: "", auth: "token", token: "", ca: "", cert: "", key: "", kubeconfig: "", context: "", insecure: false, label: "", color: "" }, false);
     expect(h.updateCluster).toHaveBeenLastCalledWith("prod", { displayName: undefined, label: undefined, color: undefined });
+    tr.dispose();
+  });
+
+  it("the right-sizing switch (R): confirm, step-up, result and errors; a cluster admin only looks at the source", async () => {
+    const primary = makeCluster({ id: "default", primary: true });
+    const remote = makeCluster({ id: "prod" });
+    h.listAdminClusters.mockResolvedValue({ clusters: [primary, remote], writable: true });
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+
+    h.getSizingSwitch.mockResolvedValueOnce({ enabled: false, source: "deployment", deploymentEnabled: false });
+    t.view().act({ action: "clusterSizing" } as Binding, {} as KeyboardEvent);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.confirmDlgProps).toBeTruthy();
+    h.putSizingSwitch.mockResolvedValueOnce({ enabled: true });
+    h.confirmDlgProps.onConfirm();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.putSizingSwitch).toHaveBeenLastCalledWith(true);
+    expect(t.flash).toHaveBeenLastCalledWith(expect.stringContaining("right-sizing is on"));
+
+    h.getSizingSwitch.mockResolvedValueOnce({ enabled: true, source: "web", deploymentEnabled: false });
+    t.view().act({ action: "clusterSizing" } as Binding, {} as KeyboardEvent);
+    await vi.advanceTimersByTimeAsync(10);
+    h.putSizingSwitch.mockRejectedValueOnce(new ApiError(401, "stepup_required", "stepup"));
+    h.confirmDlgProps.onConfirm();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.putSizingSwitch).toHaveBeenLastCalledWith(false);
+    expect(t.flash).toHaveBeenLastCalledWith(expect.stringContaining("two-factor verification"), "warn");
+
+    h.getSizingSwitch.mockRejectedValueOnce(new Error("500 broken"));
+    t.view().act({ action: "clusterSizing" } as Binding, {} as KeyboardEvent);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(t.flash).toHaveBeenLastCalledWith(expect.stringContaining("right-sizing:"), "warn");
+    t.dispose();
+
+    const tr = setup({ groups: ["k9w:viewer"], adminClusters: ["prod"] });
+    await vi.advanceTimersByTimeAsync(10);
+    h.getMetricsSource.mockResolvedValueOnce({ cluster: "prod", source: "override", override: { kind: "victoria" }, writable: false });
+    tr.view().act({ action: "clusterMetrics" } as Binding, {} as KeyboardEvent);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(tr.flash).toHaveBeenLastCalledWith(expect.stringContaining("victoria"), "info");
+    expect(h.metricsDlgProps).toBeNull();
     tr.dispose();
   });
 });

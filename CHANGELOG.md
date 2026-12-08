@@ -45,8 +45,11 @@ change flags, chart values or the API.
 - Chart: `networkPolicy.metrics` (egress to the metrics source of the right-sizing report, with
   `rightsizing.enabled`). `hack/metrics/vm.sh` installs a small VictoriaMetrics on a kind cluster
   to try the report.
-- Themes: **Teleport** (`teleport`, dark) and **Teleport Light** (`teleport-light`, light),
-  bringing the built-in set to 45 themes.
+- Themes: **Teleport** (`teleport`, dark — modelled after k9s in Teleport's web SSH terminal:
+  pure-black background `#000000`, thin light borders, Teleport's xterm.js dark ANSI palette,
+  light-grey rows and cursor bar `#c9cbd4`, orange labels and active crumb `#ffab00`, all at
+  WCAG AA contrast) and **Teleport Light** (`teleport-light`, light), bringing the built-in set
+  to 45 themes.
 - Statistics: **Security events**, likely attacks and deliberate sabotage: failed sign-ins and
   2FA, lockouts, requests refused by protection, roles or the cluster, forged or dead sessions,
   CSRF and origin failures, refused WebSockets, malformed bodies, bursts of deletes and refused

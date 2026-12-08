@@ -172,7 +172,24 @@ describe("Admin > Alerts", () => {
     expect(h.switches).toEqual([true]);
     expect(flash).toHaveBeenCalledWith("alerts are on");
     expect(byId(root, "al-on-crashloop")).toBeDefined();
-    expect(textOf(byAttr(root, "data-switch-source")!)).toContain("set here");
+    expect(textOf(byAttr(root, "data-switch-source")!)).toContain("set here; the deployment default is off");
+    // Turning them back off flashes "alerts are off".
+    byId(root, "al-enabled").props.onChange({ currentTarget: { checked: false } });
+    await flush();
+    expect(h.switches).toEqual([true, false]);
+    expect(flash).toHaveBeenLastCalledWith("alerts are off");
+  });
+
+  it("shows web-override text when deployment default is on and rejects blank token submit", async () => {
+    h.answer = on({ enabled: true, enabledSource: "web", deploymentEnabled: true, tokenSet: false, tokenSource: undefined });
+    const root = mount();
+    await flush();
+    expect(textOf(byAttr(root, "data-switch-source")!)).toContain("set here; the deployment default is on");
+    byId(root, "al-token").props.onInput({ currentTarget: { value: "   " } });
+    findAll(root, "form")[0]!.props.onSubmit({ preventDefault() {} });
+    await flush();
+    expect(h.tokens).toEqual([]);
+    expect(flash).toHaveBeenCalledWith("type the bot token first", "warn");
   });
 
   it("sets and clears the bot token with a step-up, and forgets what was typed", async () => {
@@ -304,7 +321,7 @@ describe("Admin > Alerts: the rest", () => {
     const root = mount();
     await flush();
     const text = textOf(root);
-    expect(text).toContain("The bot token is not usable: the Secret has no key token");
+    expect(text).toContain("Not usable: the Secret has no key token");
     expect(textOf(byAttr(root, "data-token")!)).toBe("not set");
     expect(textOf(byAttr(root, "data-group")!)).toBe("(no title), linked never");
     expect(text).toContain("Bot-");

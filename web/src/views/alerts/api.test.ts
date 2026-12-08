@@ -9,7 +9,7 @@ vi.mock("../../api", () => ({
   },
 }));
 
-import { getAlerts, newLinkCode, putAlertSettings, sendTest, unlinkGroup, type AlertSettings } from "./api";
+import { deleteAlertToken, getAlerts, newLinkCode, putAlertSettings, putAlertToken, sendTest, setAlertsEnabled, unlinkGroup, type AlertSettings } from "./api";
 
 beforeEach(() => (h.calls.length = 0));
 
@@ -18,6 +18,9 @@ describe("alerts api", () => {
     const s = { repeatHours: 4 } as AlertSettings;
     await getAlerts();
     await getAlerts({ background: true });
+    await setAlertsEnabled(true);
+    await putAlertToken("123456:ABC-token");
+    await deleteAlertToken();
     await putAlertSettings(s);
     await newLinkCode();
     await unlinkGroup();
@@ -25,6 +28,9 @@ describe("alerts api", () => {
     expect(h.calls).toEqual([
       ["/api/admin/alerts", {}],
       ["/api/admin/alerts", { background: true }],
+      ["/api/admin/alerts/enabled", { method: "PUT", body: { enabled: true } }],
+      ["/api/admin/alerts/token", { method: "PUT", body: { token: "123456:ABC-token" } }],
+      ["/api/admin/alerts/token", { method: "DELETE" }],
       ["/api/admin/alerts/settings", { method: "PUT", body: s }],
       ["/api/admin/alerts/link-code", { method: "POST", body: {} }],
       ["/api/admin/alerts/link", { method: "DELETE" }],

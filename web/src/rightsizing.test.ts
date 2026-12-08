@@ -7,6 +7,9 @@ import {
   flaggedOf,
   getRightSizing,
   memText,
+  nextPeriod,
+  PERIODS,
+  periodText,
   resourceOf,
   RIGHTSIZING_RES,
   SIZING_COLS,
@@ -14,6 +17,7 @@ import {
   sizingRows,
   statusText,
   totalSaving,
+  type Period,
   type SizingRow,
 } from "./rightsizing";
 
@@ -39,7 +43,7 @@ afterEach(() => vi.unstubAllGlobals());
 describe("rightsizing formatting and rows", () => {
   it("formats CPU, memory, IDs, status text, and table rows", () => {
     expect(RIGHTSIZING_RES).toBe("rightsizing");
-    expect(SIZING_COLS).toHaveLength(16);
+    expect(SIZING_COLS).toHaveLength(15);
     expect(cpuText(-1)).toBe("-");
     expect(cpuText(250)).toBe("250m");
     expect(memText(-1)).toBe("-");
@@ -66,9 +70,9 @@ describe("rightsizing formatting and rows", () => {
       uid: "prod/Deployment/web/app",
       ns: "prod",
       name: "web",
-      cells: ["prod", "web", "Deployment", "app", "over", "500m", "1000m", "120m", "200m", "512Mi", "1024Mi", "200Mi", "256Mi", "256Mi", "600m", "512Mi"],
+      cells: ["web", "Deployment", "app", "over", "500m", "1000m", "120m", "200m", "512Mi", "1024Mi", "200Mi", "256Mi", "256Mi", "600m", "512Mi"],
     });
-    expect(rows[1]!.cells.slice(4)).toEqual(["collecting data (0h of 24h)", "500m", "1000m", "-", "-", "512Mi", "1024Mi", "-", "-", "-", "-", "-"]);
+    expect(rows[1]!.cells.slice(3)).toEqual(["collecting data (0h of 24h)", "500m", "1000m", "-", "-", "512Mi", "1024Mi", "-", "-", "-", "-", "-"]);
 
     expect(totalSaving([over, collecting])).toEqual({ cpu: 600, mem: 512 * MI });
   });
@@ -108,6 +112,15 @@ describe("rightsizing formatting and rows", () => {
     const otherName = baseRow({ name: "api" });
     expect(flaggedOf([over, underInit, ok, unchanged, otherNs, otherKind, otherName], over).map((r) => r.container)).toEqual(["app", "init-db"]);
     expect(resourceOf("Deployment")).toBe("deployments");
+
+    // Period cycling and formatting, including fallback when no offered period matches PERIODS.
+    expect(nextPeriod("7d", undefined)).toEqual({ period: "30d", skipped: [] });
+    expect(nextPeriod("30d", ["1d", "7d", "30d"])).toEqual({ period: "1d", skipped: ["90d", "180d"] });
+    expect(nextPeriod("30d", PERIODS)).toEqual({ period: "90d", skipped: [] });
+    expect(nextPeriod("7d", ["unknown" as Period])).toEqual({ period: "7d", skipped: [] });
+    expect(periodText({ period: "7d", coveredHours: 168 })).toBe("7d");
+    expect(periodText({ period: "30d", coveredHours: 72 })).toBe("3d of 30d");
+    expect(periodText({ period: "7d", coveredHours: 12.9 })).toBe("12h of 7d");
   });
 });
 
@@ -122,11 +135,12 @@ describe("rightsizing API calls", () => {
       });
     });
 
-    await getRightSizing("prod/a");
-    await getRightSizing("prod", { background: true });
+    await getRightSizing("prod/a", "7d");
+    await getRightSizing("prod", "30d", { background: true });
     await applyRightSize({ kind: "Deployment", namespace: "prod", name: "web" }, [{ name: "app", requests: { cpu: "200m" }, limits: {} }]);
 
-    expect(calls[0]![0]).toContain("/api/rightsizing?namespace=prod%2Fa");
+    expect(calls[0]![0]).toContain("/api/rightsizing?namespace=prod%2Fa&period=7d");
+    expect(calls[1]![0]).toContain("/api/rightsizing?namespace=prod&period=30d");
     expect((calls[1]![1].headers as Record<string, string>)["X-K9w-Background"]).toBe("1");
     expect(calls[2]![0]).toContain("/api/rightsize/apps/v1/deployments/prod/web");
     expect(calls[2]![1].method).toBe("POST");

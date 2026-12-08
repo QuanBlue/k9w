@@ -216,6 +216,14 @@ describe("RightSizingView", () => {
     t.act("rsPeriod");
     expect(t.flash).toHaveBeenLastCalledWith("90d and 180d need a Prometheus", "info");
     expect(h.request).toHaveBeenLastCalledWith("/api/rightsizing?namespace=shop&period=1d", { background: false });
+    // Skipping a single period uses singular "needs".
+    h.request.mockResolvedValue({ ...report, period: "30d", periods: ["1d", "7d", "30d", "180d"] });
+    t.act("rsPeriod"); // 1d -> 7d
+    t.act("rsPeriod"); // 7d -> 30d
+    await vi.advanceTimersByTimeAsync(10);
+    t.act("rsPeriod"); // 30d -> 180d, skipping only 90d
+    expect(t.flash).toHaveBeenLastCalledWith("90d needs a Prometheus", "info");
+    expect(h.request).toHaveBeenLastCalledWith("/api/rightsizing?namespace=shop&period=180d", { background: false });
     t.dispose();
   });
 
@@ -273,7 +281,7 @@ describe("RightSizingView: the rest", () => {
     expect(h.frameProps.notice).toBe("metrics of shop/web: timeout; the list is cut short: choose a namespace to see all of it");
     const bar = createNode("bar");
     render(() => h.frameProps.bar, bar);
-    expect(textOf(bar)).toContain("p95 and peak of the last days");
+    expect(textOf(bar)).toContain("p95 and peak of use against requests and limits");
     h.frameProps.onActivate();
     expect(h.confirmProps).not.toBeNull(); // Enter reviews the selected workload
     expect(t.view().selection!()).toEqual({ ns: "shop", name: "web" });
@@ -337,7 +345,7 @@ describe("RightSizingView: the rest", () => {
     expect(h.frameProps.m.loading()).toBe(false);
     await vi.advanceTimersByTimeAsync(60_000);
     expect(h.request).toHaveBeenCalledTimes(2);
-    expect(h.request).toHaveBeenLastCalledWith("/api/rightsizing?namespace=shop", { background: true });
+    expect(h.request).toHaveBeenLastCalledWith("/api/rightsizing?namespace=shop&period=7d", { background: true });
     expect(h.frameProps.error).toBeNull();
     // r twice: the first answer, arriving last, is dropped (an error too).
     let first!: (r: unknown) => void;

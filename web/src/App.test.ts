@@ -1470,9 +1470,9 @@ describe("App: less common routes, commands and keys", () => {
     const m = mountApp({ me });
     await vi.waitFor(() => expect(captured.views.has("ResourceList")).toBe(true));
 
-    // :rightsizing (default ns), :rightsizing all, :rightsizing shop
+    // :rightsizing (all ns), :rightsizing all, :rightsizing shop
     runCmd("rightsizing");
-    expect(m.router.route()).toMatchObject({ ns: "default", resource: "rightsizing" });
+    expect(m.router.route()).toMatchObject({ ns: "_all", resource: "rightsizing" });
     expect(captured.views.has("Right-sizing")).toBe(true);
 
     runCmd("rightsizing all");

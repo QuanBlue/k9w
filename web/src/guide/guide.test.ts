@@ -438,9 +438,12 @@ describe("Guide", () => {
     expect(prev.props.disabled).toBe(false);
     expect(next.props.disabled).toBe(false);
     // A click must not move the focus out of the field.
-    const md = { preventDefault: vi.fn() };
-    next.props.onMouseDown(md);
-    expect(md.preventDefault).toHaveBeenCalled();
+    const mdNext = { preventDefault: vi.fn() };
+    next.props.onMouseDown(mdNext);
+    expect(mdNext.preventDefault).toHaveBeenCalled();
+    const mdPrev = { preventDefault: vi.fn() };
+    prev.props.onMouseDown(mdPrev);
+    expect(mdPrev.preventDefault).toHaveBeenCalled();
     next.props.onClick();
     expect(count()).toMatch(/^1\/\d+$/);
     next.props.onClick();

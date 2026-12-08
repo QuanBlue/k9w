@@ -24,10 +24,18 @@ const (
 	WatchUnavailable = "unavailable" // the cluster does not serve it, or does not answer
 )
 
-const (
-	pageSize     = 100
+const pageSize = 100
+
+// The waits of the watches; variables so that tests can shorten them.
+var (
 	retryRefused = 10 * time.Minute
 	retryMax     = time.Minute
+	// retryFirst is the first wait after a failure.
+	retryFirst = time.Second
+	// minWatch: a watch that ended sooner is not started again before it.
+	minWatch = time.Second
+	// watchAfter waits between retries and fast-ending watches; injectable for tests.
+	watchAfter = time.After
 )
 
 // Status is the state of the watch of gvr; "" for a kind that is not recorded.
@@ -98,7 +106,7 @@ func (r *Recorder) Start(ctx context.Context) {
 
 // watch lists and watches one kind for ever.
 func (r *Recorder) watch(ctx context.Context, c *kube.Client, k Kind, lists chan struct{}) {
-	delay := time.Second
+	delay := retryFirst
 	for ctx.Err() == nil {
 		started := time.Now()
 		err := r.listAndWatch(ctx, c, k, lists)
@@ -106,7 +114,7 @@ func (r *Recorder) watch(ctx context.Context, c *kube.Client, k Kind, lists chan
 			return
 		}
 		if time.Since(started) > retryMax {
-			delay = time.Second
+			delay = retryFirst
 		}
 		wait := delay
 		se, ok := kube.AsStatus(err)
@@ -132,7 +140,7 @@ func (r *Recorder) watch(ctx context.Context, c *kube.Client, k Kind, lists chan
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(wait):
+		case <-watchAfter(wait):
 		}
 	}
 }
@@ -172,10 +180,10 @@ func (r *Recorder) listAndWatch(ctx context.Context, c *kube.Client, k Kind, lis
 		}
 		_ = w.Close()
 		// A server that ends every watch at once is not asked in a loop.
-		if time.Since(start) < time.Second {
+		if time.Since(start) < minWatch {
 			select {
 			case <-ctx.Done():
-			case <-time.After(time.Second):
+			case <-watchAfter(minWatch):
 			}
 		}
 	}

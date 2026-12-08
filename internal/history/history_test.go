@@ -249,7 +249,10 @@ func TestDocumentStaysWithinItsStore(t *testing.T) {
 	if len(vs) == 0 || len(vs) >= 30 || vs[len(vs)-1].RV != "30" {
 		t.Fatalf("%d versions", len(vs))
 	}
-	if strings.Contains(string(snap.Data[dataKey]), "big") {
+	if _, err := (&docStore{}).decode(0, snap.Data[dataKey]); err == nil {
+		t.Fatal("not sealed: decoded without key")
+	}
+	if strings.Contains(string(snap.Data[dataKey]), cms.key("default", "big")) {
 		t.Fatal("not sealed")
 	}
 }

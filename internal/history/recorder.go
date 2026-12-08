@@ -34,9 +34,12 @@ const (
 	queueSize       = 1024
 	maxPending      = 512
 	maxPendingBytes = 8 << 20
-	writeDelay      = time.Second
 	writeTimeout    = 20 * time.Second
 )
+
+// writeDelay is how long the writer gathers changes before it stores them;
+// a variable so that tests can shorten it.
+var writeDelay = time.Second
 
 // Options of New.
 type Options struct {

@@ -309,6 +309,8 @@ export default function RightSizingView(props: { route: Route }): JSX.Element {
   }
 
   function act(b: Binding, e: KeyboardEvent) {
+    // A dialog on top (the export list, the options) owns the keys.
+    if (dlg()) return;
     const onProj = tab() === "projection";
     if (onProj) {
       if (b.action === "escape") return env.back();
@@ -489,7 +491,10 @@ export default function RightSizingView(props: { route: Route }): JSX.Element {
         <OptionsDialog opts={opts()} params={meta()?.params} onApply={applyOpts} onCancel={close} />
       </Show>
       <Show when={dlg() === "export"}>
-        <Picker title="Export" items={exportItems()} onPick={(v) => void exportNow(v as "xlsx" | "csv-tab" | "csv-all")} onCancel={close} />
+        {/* data-modal: the keys of the app (tabs, rows) leave the list alone while it is open. */}
+        <div data-modal="" style={{ display: "contents" }}>
+          <Picker title="Export" items={exportItems()} onPick={(v) => void exportNow(v as "xlsx" | "csv-tab" | "csv-all")} onCancel={close} />
+        </div>
       </Show>
     </>
   );

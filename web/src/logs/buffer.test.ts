@@ -75,6 +75,8 @@ describe("LogBuffer", () => {
     b.push(["a", "hit", "b", "hit2"]);
     const seq = b.at(3)!.seq;
     expect(b.indexOfSeq(seq)).toBe(3);
+    expect(b.indexOfSeq(-1)).toBe(-1);
+    expect(b.indexOfSeq(999)).toBe(-1);
     b.setFilter("hit");
     expect(b.indexOfSeq(seq)).toBe(1);
     expect(b.indexOfSeq(b.at(0)!.seq)).toBe(0);

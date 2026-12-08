@@ -769,9 +769,10 @@ describe("SettingsSection, PendingBanner, SettingsOverlays", () => {
     act("top");
     act("settingEdit");
     expect(store.changes().some((c) => c.key === "read-only")).toBe(true);
-    const checkbox = findAll(root, "button").find((b) => b.props.role === "checkbox")!;
-    checkbox.props.onMouseDown({ preventDefault: vi.fn() });
-    checkbox.props.onClick();
+    const checkboxLabel = findAll(root, "label").find((l) => String(l.props.class).includes("set-bool"))!;
+    checkboxLabel.props.onMouseDown({ preventDefault: vi.fn() });
+    const checkboxIn = findAll(checkboxLabel, "input")[0]!;
+    checkboxIn.props.onChange({ currentTarget: { checked: !checkboxIn.props.checked } });
 
     // Row click outside input/button
     const row0 = findAll(root, "div").find((d) => d.props.id === "set-row-read-only")!;
@@ -1191,6 +1192,169 @@ describe("SettingsSection: the last rows", () => {
     url.props.onKeyDown({ key: "Escape", preventDefault: pd });
     url.props.onKeyDown({ key: "Tab", preventDefault: pd });
     expect(pd).toHaveBeenCalledTimes(2);
+    dispose();
+  });
+
+  it("supports custom sections/rows, row action icons, api cursor jumps, read-only custom activation, focused button Enter, and RestartOverlay Esc/backdrop", async () => {
+    const { env } = makeEnv();
+    const s1 = setting({ key: "listen", group: "network", kind: "string", value: ":8080", default: ":8080", source: "default" });
+    h.getSettings.mockResolvedValueOnce({ settings: [s1], restartedAt: "t1", file: "/data/settings.json", pending: null, readOnly: true, hint: "managed by helm" });
+    const onActivate = vi.fn();
+    const onIcon = vi.fn();
+    let api!: import("./SettingsView").SettingsViewApi;
+    let st!: ReturnType<typeof createSettingsStore>;
+    const root = createNode("root");
+    const dispose = render(
+      () =>
+        createComponent(EnvCtx.Provider as any, {
+          value: env,
+          get children() {
+            st = createSettingsStore(env);
+            void st.reload();
+            return createComponent(SettingsSection as any, {
+              store: st,
+              section: "server",
+              title: "Custom Title",
+              api: (a: import("./SettingsView").SettingsViewApi) => (api = a),
+              topBanners: createNode("div", "top-banner"),
+              beforeSections: [
+                {
+                  id: "info",
+                  title: "Info",
+                  rows: [
+                    {
+                      id: "custom-1",
+                      name: "Action row",
+                      badge: createNode("span", "ready"),
+                      help: "Does something",
+                      meta: "extra meta",
+                      note: createNode("div", "extra-block"),
+                      data: { "data-custom": "yes" },
+                      actions: [{ icon: "↓", label: "Run", title: "Run (e)", act: "run", onClick: onIcon }],
+                      onActivate,
+                    },
+                    { id: "info-only", name: "Plain info", help: "Read-only text" },
+                  ],
+                },
+              ],
+              settingsAfterRows: [{ id: "after-set", name: "Trailing row", control: createNode("span", "val") }],
+              afterSections: [{ id: "tail", title: "Tail", rows: [{ id: "tail-1", name: "Tail row", onActivate }] }],
+            });
+          },
+        }) as any,
+      root,
+    );
+    await vi.advanceTimersByTimeAsync(20);
+
+    // No redundant "? keys" hint (the bottom bar already has "? Help")
+    expect(textOf(root)).not.toContain("? keys");
+    expect(textOf(root)).toContain("top-banner");
+    expect(textOf(root)).toContain("Action row");
+    expect(textOf(root)).toContain("Trailing row");
+    expect(textOf(root)).toContain("Tail row");
+
+    // Click row icon action
+    const iconBtn = findAll(root, "button").find((b) => b.props["data-act"] === "run")!;
+    const pd = vi.fn();
+    const sp = vi.fn();
+    iconBtn.props.onMouseDown({ preventDefault: pd });
+    iconBtn.props.onClick({ stopPropagation: sp });
+    expect(pd).toHaveBeenCalledTimes(1);
+    expect(sp).toHaveBeenCalledTimes(1);
+    expect(onIcon).toHaveBeenCalledTimes(1);
+
+    // Double-click custom row activates it
+    const row1 = findAll(root, "div").find((d) => d.props.id === "set-row-custom-1")!;
+    row1.props.onClick({ target: { closest: () => null } });
+    row1.props.onDblClick();
+    expect(onActivate).toHaveBeenCalledTimes(1);
+
+    // Double-click plain info row (no onActivate) is a no-op
+    const row2 = findAll(root, "div").find((d) => d.props.id === "set-row-info-only")!;
+    row2.props.onDblClick();
+    expect(onActivate).toHaveBeenCalledTimes(1);
+
+    // API focusRow & focusFirstSetting move cursor across custom and setting rows
+    api.focusRow("tail-1");
+    const tailRow = findAll(root, "div").find((d) => d.props.id === "set-row-tail-1")!;
+    expect(tailRow.props["aria-selected"]).toBe(true);
+    api.focusFirstSetting();
+    const setRow = findAll(root, "div").find((d) => d.props.id === "set-row-listen")!;
+    expect(setRow.props["aria-selected"]).toBe(true);
+    api.focusRow("missing-row");
+    api.focusList();
+
+    // Enter on custom row works even when settings are read-only; Enter on focused button clicks it
+    api.focusRow("custom-1");
+    const envWithView = makeEnv();
+    const root2 = createNode("root");
+    let st2!: ReturnType<typeof createSettingsStore>;
+    h.getSettings.mockResolvedValueOnce({ settings: [s1], restartedAt: "t1", file: "", pending: null, readOnly: true });
+    const d2 = render(
+      () =>
+        createComponent(EnvCtx.Provider as any, {
+          value: envWithView.env,
+          get children() {
+            st2 = createSettingsStore(envWithView.env);
+            void st2.reload();
+            return createComponent(SettingsSection as any, {
+              store: st2,
+              section: "server",
+              beforeSections: [{ id: "b", title: "B", rows: [{ id: "r1", name: "R1", onActivate }] }],
+            });
+          },
+        }) as any,
+      root2,
+    );
+    await vi.advanceTimersByTimeAsync(20);
+    envWithView.view().act({ action: "settingEdit" } as Binding, {} as KeyboardEvent);
+    expect(onActivate).toHaveBeenCalledTimes(2);
+    const fakeClick = vi.fn();
+    envWithView.view().act({ action: "settingEdit" } as Binding, { target: { closest: () => ({ click: fakeClick }) } } as unknown as KeyboardEvent);
+    expect(fakeClick).toHaveBeenCalledTimes(1);
+
+    // RestartOverlay when moved/failed: Esc and backdrop click dismiss it
+    vi.stubGlobal("HTMLButtonElement", class {});
+    const root3 = createNode("root");
+    let st3!: ReturnType<typeof createSettingsStore>;
+    h.getSettings.mockResolvedValue({ settings: [s1], restartedAt: "t1", file: "/data/s.json", pending: null });
+    const d3 = render(
+      () =>
+        createComponent(EnvCtx.Provider as any, {
+          value: envWithView.env,
+          get children() {
+            st3 = createSettingsStore(envWithView.env);
+            void st3.reload();
+            return createComponent(SettingsOverlays as any, { store: st3 });
+          },
+        }) as any,
+      root3,
+    );
+    await vi.advanceTimersByTimeAsync(20);
+    st3.edit(s1, ":9090");
+    st3.requestSave();
+    h.putSettings.mockResolvedValueOnce({ url: "https://new.example.com/", moved: true });
+    const pMove = st3.applySummary();
+    await vi.advanceTimersByTimeAsync(10);
+    const ov = findAll(root3, "div").find((d) => d.props["data-modal"] !== undefined)!;
+    ov.props.onKeyDown({ key: "ArrowRight", target: {}, preventDefault: vi.fn(), stopPropagation: vi.fn() });
+    ov.props.onKeyDown({ key: "Escape", preventDefault: vi.fn(), stopPropagation: vi.fn() });
+    await pMove;
+    expect(findAll(root3, "div").filter((d) => d.props["data-modal"] !== undefined)).toHaveLength(0);
+
+    // Backdrop click also dismisses when moved
+    st3.edit(s1, ":9091");
+    st3.requestSave();
+    h.putSettings.mockResolvedValueOnce({ url: "https://new2.example.com/", moved: true });
+    const pMove2 = st3.applySummary();
+    await vi.advanceTimersByTimeAsync(10);
+    const ov2 = findAll(root3, "div").find((d) => d.props["data-modal"] !== undefined)!;
+    ov2.props.onMouseDown({ target: ov2, preventDefault: vi.fn() });
+    await pMove2;
+    expect(findAll(root3, "div").filter((d) => d.props["data-modal"] !== undefined)).toHaveLength(0);
+
+    d3();
+    d2();
     dispose();
   });
 });

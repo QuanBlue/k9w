@@ -29,37 +29,37 @@ func TestAdvise(t *testing.T) {
 	}{
 		"minimums": {cur: Resources{10, Unset, 16 * mi, Unset}, u: day(1, mi, mi),
 			status: StatusOK, cpu: 10, mem: 16 * mi, cpuLim: Unset, memLim: Unset},
-		"cpu exact multiple": {cur: Resources{115, Unset, 120 * mi, Unset}, u: day(100, 100*mi, 100*mi),
-			status: StatusOK, cpu: 115, mem: 120 * mi, cpuLim: Unset, memLim: Unset},
-		"cpu rounds up to 5m": {cur: Resources{120, Unset, 120 * mi, Unset}, u: day(101, 100*mi, 100*mi),
+		"cpu exact multiple": {cur: Resources{120, Unset, 120 * mi, Unset}, u: day(100, 100*mi, 100*mi),
 			status: StatusOK, cpu: 120, mem: 120 * mi, cpuLim: Unset, memLim: Unset},
+		"cpu rounds up to 5m": {cur: Resources{120, Unset, 120 * mi, Unset}, u: day(101, 100*mi, 100*mi),
+			status: StatusOK, cpu: 125, mem: 120 * mi, cpuLim: Unset, memLim: Unset},
 		"memory rounds up to Mi": {cur: Resources{20, Unset, 20 * mi, Unset}, u: day(10, 10*mi+1, 10*mi+1),
 			status: StatusOK, cpu: 15, mem: 16 * mi, cpuLim: Unset, memLim: Unset},
 		"peak wins over p95": {cur: Resources{500, Unset, 600 * mi, Unset}, u: day(400, 100*mi, 500*mi),
-			status: StatusOK, cpu: 460, mem: 525 * mi, cpuLim: Unset, memLim: Unset},
+			status: StatusOK, cpu: 480, mem: 525 * mi, cpuLim: Unset, memLim: Unset},
 		"over": {cur: Resources{1000, Unset, 1024 * mi, Unset}, u: day(100, 100*mi, 100*mi),
-			status: StatusOver, cpu: 115, mem: 120 * mi, cpuLim: Unset, memLim: Unset, cs: 885, ms: 904 * mi},
+			status: StatusOver, cpu: 120, mem: 120 * mi, cpuLim: Unset, memLim: Unset, cs: 880, ms: 904 * mi},
 		// Far above the suggestion but only 50m and 64Mi of waste: not worth a flag.
 		"small waste is ok": {cur: Resources{60, Unset, 80 * mi, Unset}, u: day(1, mi, mi),
 			status: StatusOK, cpu: 10, mem: 16 * mi, cpuLim: Unset, memLim: Unset},
 		"one over the waste threshold": {cur: Resources{61, Unset, 81 * mi, Unset}, u: day(1, mi, mi),
 			status: StatusOver, cpu: 10, mem: 16 * mi, cpuLim: Unset, memLim: Unset, cs: 51, ms: 65 * mi},
 		"big waste below 1.5x is ok": {cur: Resources{1500, Unset, Unset, Unset}, u: day(1000, mi, mi),
-			status: StatusUnder, cpu: 1150, mem: 16 * mi, cpuLim: Unset, memLim: Unset},
+			status: StatusUnder, cpu: 1200, mem: 16 * mi, cpuLim: Unset, memLim: Unset},
 		"no requests is under": {cur: none, u: day(100, 100*mi, 100*mi),
-			status: StatusUnder, cpu: 115, mem: 120 * mi, cpuLim: Unset, memLim: Unset},
+			status: StatusUnder, cpu: 120, mem: 120 * mi, cpuLim: Unset, memLim: Unset},
 		"request below p95": {cur: Resources{50, Unset, 120 * mi, Unset}, u: day(100, 100*mi, 100*mi),
-			status: StatusUnder, cpu: 115, mem: 120 * mi, cpuLim: Unset, memLim: Unset},
+			status: StatusUnder, cpu: 120, mem: 120 * mi, cpuLim: Unset, memLim: Unset},
 		"oom risk raises the limit": {cur: Resources{115, Unset, 100 * mi, 100 * mi}, u: day(100, 80*mi, 95*mi),
-			status: StatusUnder, cpu: 115, mem: 100 * mi, cpuLim: Unset, memLim: 150 * mi, oom: true},
+			status: StatusUnder, cpu: 120, mem: 100 * mi, cpuLim: Unset, memLim: 150 * mi, oom: true},
 		"high limit is kept": {cur: Resources{115, Unset, 120 * mi, 1024 * mi}, u: day(100, 100*mi, 100*mi),
-			status: StatusOK, cpu: 115, mem: 120 * mi, cpuLim: Unset, memLim: 1024 * mi},
+			status: StatusOK, cpu: 120, mem: 120 * mi, cpuLim: Unset, memLim: 1024 * mi},
 		"throttled": {cur: Resources{50, 80, 120 * mi, Unset}, u: day(100, 100*mi, 100*mi),
-			status: StatusUnder, cpu: 115, mem: 120 * mi, cpuLim: 115, memLim: Unset, throttle: true},
+			status: StatusUnder, cpu: 120, mem: 120 * mi, cpuLim: 120, memLim: Unset, throttle: true},
 		"cpu limit above p95 caps the request": {cur: Resources{105, 110, 120 * mi, Unset}, u: day(100, 100*mi, 100*mi),
 			status: StatusOK, cpu: 110, mem: 120 * mi, cpuLim: 110, memLim: Unset},
 		"limit without request is the request": {cur: Resources{Unset, 1000, Unset, 1024 * mi}, u: day(100, 100*mi, 100*mi),
-			status: StatusOver, cpu: 115, mem: 120 * mi, cpuLim: 1000, memLim: 1024 * mi, cs: 885, ms: 904 * mi},
+			status: StatusOver, cpu: 120, mem: 120 * mi, cpuLim: 1000, memLim: 1024 * mi, cs: 880, ms: 904 * mi},
 	} {
 		a := Advise(c.cur, c.u)
 		want := Advice{Status: c.status, Suggested: Resources{c.cpu, c.cpuLim, c.mem, c.memLim}, CPUSave: c.cs, MemSave: c.ms, OOMRisk: c.oom, Throttle: c.throttle}
@@ -328,7 +328,7 @@ func TestRows(t *testing.T) {
 		t.Fatalf("%+v", rows[1])
 	}
 	text := Describe(SourceSamples, rows)
-	for _, want := range []string{"cpu p95 100m", "Suggested request cpu 115m mem 120Mi", "Saving over all replicas: cpu 2655m", "Collecting data (5h of 24h)"} {
+	for _, want := range []string{"cpu p95 100m", "Suggested request cpu 120m mem 120Mi", "Saving over all replicas: cpu 2640m", "Collecting data (5h of 24h)"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("%q lacks %q", text, want)
 		}

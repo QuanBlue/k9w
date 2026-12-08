@@ -89,6 +89,11 @@ func quantity(m map[string]any, name string) int64 {
 // Rows are the containers (and sidecars) of one workload object with their
 // advice.
 func Rows(kind string, obj kube.Object, u Usages) []Row {
+	return RowsWith(kind, obj, u, DefaultHeadroom)
+}
+
+// RowsWith is Rows with the given headroom (AdviseWith).
+func RowsWith(kind string, obj kube.Object, u Usages, headroom float64) []Row {
 	meta := nestedMap(obj, "metadata")
 	ns, _ := meta["namespace"].(string)
 	name, _ := meta["name"].(string)
@@ -113,7 +118,7 @@ func Rows(kind string, obj kube.Object, u Usages) []Row {
 			r := Row{Namespace: ns, Kind: kind, Name: name, Container: cname, Init: init, Replicas: replicas,
 				Current: Resources{CPUReq: quantity(req, "cpu"), CPULim: quantity(lim, "cpu"), MemReq: quantity(req, "memory"), MemLim: quantity(lim, "memory")}}
 			r.Usage, _ = u.Get(Key{ns, kind, name, cname})
-			r.Advice = Advise(r.Current, r.Usage)
+			r.Advice = AdviseWith(r.Current, r.Usage, headroom)
 			out = append(out, r)
 		}
 	}
@@ -139,7 +144,7 @@ func MemText(v int64) string {
 // Describe writes the rows of one workload as text, for the assistant.
 func Describe(source string, rows []Row) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Right-sizing from %s (p95 and peak of the busiest pod). Rule: CPU request = p95 x 1.15 rounded up to 5m (min 10m); memory request = max(p95 x 1.2, peak x 1.05) rounded up to 1Mi (min 16Mi); a memory limit is at least the request x 1.5; a CPU limit changes only when it is below the p95. A suggestion needs %dh of data.\n", source, MinHours)
+	fmt.Fprintf(&b, "Right-sizing from %s (p95 and peak of the busiest pod). Rule: CPU request = p95 x %.2f rounded up to 5m (min 10m); memory request = max(p95 x %.2f, peak x 1.05) rounded up to 1Mi (min 16Mi); a memory limit is at least the request x 1.5; a CPU limit changes only when it is below the p95. A suggestion needs %dh of data.\n", source, 1+DefaultHeadroom, 1+DefaultHeadroom, MinHours)
 	for _, r := range rows {
 		fmt.Fprintf(&b, "container %s (%d replicas): request cpu %s mem %s, limit cpu %s mem %s. ",
 			r.Container, r.Replicas, CPUText(r.Current.CPUReq), MemText(r.Current.MemReq), CPUText(r.Current.CPULim), MemText(r.Current.MemLim))

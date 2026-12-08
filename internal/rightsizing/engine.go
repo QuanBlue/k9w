@@ -53,7 +53,8 @@ const (
 
 // Engine samples, stores and answers usage. It is safe for concurrent use.
 type Engine struct {
-	o Options
+	o   Options
+	src func() (Query, string)
 
 	mu sync.Mutex
 	// open holds the samples of the hours not yet finished and written.
@@ -66,7 +67,7 @@ type Engine struct {
 	flushMu sync.Mutex
 
 	promMu sync.Mutex
-	prom   map[time.Duration]promAnswer
+	prom   map[promCacheKey]promAnswer
 
 	stop context.CancelFunc
 	done chan struct{}
@@ -96,11 +97,25 @@ func New(o Options) *Engine {
 // Start and before the engine is asked for anything.
 func (e *Engine) SetPrometheus(f func() Query) { e.o.Prometheus = f }
 
-func (e *Engine) query() Query {
-	if e.o.Prometheus == nil {
-		return nil
+// SetSource sets where the Prometheus of the primary cluster comes from, with a
+// scope that changes whenever the source does (so that the answers of an old
+// source are not reused). It replaces SetPrometheus.
+func (e *Engine) SetSource(f func() (Query, string)) { e.src = f }
+
+// source is the Prometheus of the primary cluster now, and its scope.
+func (e *Engine) source() (Query, string) {
+	if e.src != nil {
+		return e.src()
 	}
-	return e.o.Prometheus()
+	if e.o.Prometheus == nil {
+		return nil, ""
+	}
+	return e.o.Prometheus(), ""
+}
+
+func (e *Engine) query() Query {
+	q, _ := e.source()
+	return q
 }
 
 // Start samples every Interval until Close.
@@ -240,6 +255,12 @@ func (e *Engine) Flush(ctx context.Context) error {
 // from is the oldest hour of the window.
 func (e *Engine) from(now time.Time) int64 { return now.Add(-e.o.Retention).Unix() / 3600 }
 
+// promCacheKey is one window of one source.
+type promCacheKey struct {
+	scope  string
+	window time.Duration
+}
+
 // promAnswer is the answer of Prometheus for one window.
 type promAnswer struct {
 	usage map[promKey]Usage
@@ -277,15 +298,8 @@ func (e *Engine) Usage(ctx context.Context, p Period) (Usages, error) {
 	if err := CheckPeriod(p, e.Source()); err != nil {
 		return Usages{Source: e.Source(), Period: p}, err
 	}
-	if q := e.query(); q != nil {
-		m, err := e.fromProm(ctx, q, p.Window())
-		if err != nil {
-			return Usages{Source: SourcePrometheus, Period: p}, err
-		}
-		return Usages{Source: SourcePrometheus, Period: p, get: func(k Key) (Usage, bool) {
-			u, ok := m[promKey{k.Namespace, k.Name, k.Container}]
-			return u, ok
-		}}, nil
+	if q, scope := e.source(); q != nil {
+		return e.UsageFrom(ctx, scope, q, p)
 	}
 	now := e.o.Now()
 	e.mu.Lock()
@@ -319,14 +333,31 @@ func (e *Engine) Usage(ctx context.Context, p Period) (Usages, error) {
 	}}, nil
 }
 
-func (e *Engine) fromProm(ctx context.Context, q Query, window time.Duration) (map[promKey]Usage, error) {
+// UsageFrom reads the period from the Prometheus q, the one of the primary
+// cluster or of another cluster; scope names the source for the cache.
+func (e *Engine) UsageFrom(ctx context.Context, scope string, q Query, p Period) (Usages, error) {
+	m, err := e.fromProm(ctx, scope, q, p.Window())
+	if err != nil {
+		return Usages{Source: SourcePrometheus, Period: p}, err
+	}
+	return Usages{Source: SourcePrometheus, Period: p, get: func(k Key) (Usage, bool) {
+		u, ok := m[promKey{k.Namespace, k.Name, k.Container}]
+		return u, ok
+	}}, nil
+}
+
+func (e *Engine) fromProm(ctx context.Context, scope string, q Query, window time.Duration) (map[promKey]Usage, error) {
 	e.promMu.Lock()
 	defer e.promMu.Unlock()
 	now := e.o.Now()
 	if e.prom == nil {
-		e.prom = map[time.Duration]promAnswer{}
+		e.prom = map[promCacheKey]promAnswer{}
 	}
-	a, ok := e.prom[window]
+	key := promCacheKey{scope, window}
+	if len(e.prom) > 64 {
+		clear(e.prom)
+	}
+	a, ok := e.prom[key]
 	ttl := promFresh
 	if a.err != nil {
 		ttl = promFailed
@@ -339,6 +370,6 @@ func (e *Engine) fromProm(ctx context.Context, q Query, window time.Duration) (m
 	defer cancel()
 	a.usage, a.err = promUsage(ctx, q, window)
 	a.at = now
-	e.prom[window] = a
+	e.prom[key] = a
 	return a.usage, a.err
 }

@@ -92,6 +92,8 @@ type Service struct {
 
 	// st is the effective configuration and keys (see setState).
 	st atomic.Pointer[state]
+	// promFor is the per-cluster metrics source (SetPromSource); nil: none.
+	promFor atomic.Pointer[func(cluster string) *PromEndpoint]
 
 	mu      sync.Mutex
 	closed  bool

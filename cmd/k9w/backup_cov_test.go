@@ -400,7 +400,7 @@ func TestRestoreCommandRefusals(t *testing.T) {
 		{"no identity file", []string{"--users-file", uf, "--in", bk, "--identity", filepath.Join(dir, "none")}, nil, 2, "no such file"},
 		{"no passphrase file", []string{"--users-file", uf, "--in", bk, "--passphrase-file", filepath.Join(dir, "none")}, nil, 2, "no such file"},
 		{"no backup", []string{"--users-file", uf, "--in", filepath.Join(dir, "none"), "--passphrase-file", pf}, nil, 1, "no such file"},
-		{"not a file", []string{"--users-file", uf, "--in", dir, "--passphrase-file", pf}, nil, 1, "can be restored as it was with --force"},
+		{"not a file", []string{"--users-file", uf, "--in", dir, "--passphrase-file", pf}, nil, 1, "not a k9w backup file"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var se bytes.Buffer
@@ -441,10 +441,53 @@ func TestRestoreCommandForcePreviewErrorAndLocked(t *testing.T) {
 	pf := writePass(t)
 	bk := makeBackup(t, pf)
 	uf := localInstall(t, "bob")
+	// Build a safety backup whose users part is damaged: opening it without
+	// --force fails a content check and prints the --force hint; opening it
+	// with --force --dry-run succeeds.
+	f, err := os.Open(bk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawPass, err := os.ReadFile(pf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pass, err := backup.NewPassphrase(strings.TrimSpace(string(rawPass)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := backup.Open(f, pass)
+	_ = f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Manifest.Safety = true
+	b.Parts["users"] = map[string][]byte{"users.json": []byte("{corrupt")}
+	safetyFile := filepath.Join(t.TempDir(), "safety.k9wb")
+	sf, err := os.OpenFile(safetyFile, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := backup.Write(sf, b, 0, pass); err != nil {
+		_ = sf.Close()
+		t.Fatal(err)
+	}
+	if err := sf.Close(); err != nil {
+		t.Fatal(err)
+	}
 	var so, se bytes.Buffer
-	// --force opens it as a safety backup: a sound one passes all the same.
-	if code := restoreCommand([]string{"--users-file", uf, "--in", bk, "--passphrase-file", pf, "--force", "--dry-run"}, strings.NewReader(""), &so, &se, noEnv, noContainerLog); code != 0 {
+	if code := restoreCommand([]string{"--users-file", uf, "--in", safetyFile, "--passphrase-file", pf, "--dry-run"}, strings.NewReader(""), &so, &se, noEnv, noContainerLog); code != 1 || !strings.Contains(se.String(), "can be restored as it was with --force") {
+		t.Fatalf("safety without force: %d %s", code, se.String())
+	}
+	se.Reset()
+	// --force opens the safety backup despite damaged content.
+	if code := restoreCommand([]string{"--users-file", uf, "--in", safetyFile, "--passphrase-file", pf, "--force", "--dry-run"}, strings.NewReader(""), &so, &se, noEnv, noContainerLog); code != 0 {
 		t.Fatalf("force: %d %s", code, se.String())
+	}
+	// Non-terminal stdin without --yes-i-typed refuses before touching anything.
+	se.Reset()
+	if code := restoreCommand([]string{"--users-file", uf, "--in", bk, "--passphrase-file", pf}, strings.NewReader(""), &so, &se, noEnv, noContainerLog); code != 2 || !strings.Contains(se.String(), "confirm with --yes-i-typed restore") {
+		t.Fatalf("no tty confirm: %d %s", code, se.String())
 	}
 	// Another restore holds the lock: nothing is written.
 	lockKeys(t, uf)

@@ -9,6 +9,12 @@ change flags, chart values or the API.
 
 ### Changed
 
+- RBAC YAML dialog (`Admin > Clusters`, `y`, and `Add cluster > RBAC YAML`): syntax-highlighted
+  manifests using the YAML tokenizer (comments with role words and missing-rights lists, keys,
+  values, `---` separators, and list dashes in theme variables), wrapped long lines with hanging
+  indents so there is no horizontal overflow, sized the dialog to the viewport so buttons stay
+  visible without outer scrolling, hid scrollbars on the manifest box, and added keyboard scrolling
+  (`j`/`k`, arrows, `PgUp`/`PgDn`, `g`/`G`, `Home`/`End`, `Ctrl-f`/`Ctrl-b`, `Space`).
 - Default dark theme (`k9s`): tuned the palette to sit halfway between the original high-glare
   black/white skin and a softer blue-black pass (deep blue-black background `#0a0e14`, crisp
   cool off-white text `#e6eaef` at ~16:1 contrast, balanced accents, statuses and borders, and a

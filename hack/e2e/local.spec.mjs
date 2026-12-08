@@ -66,6 +66,47 @@ async function signOut() {
   expect(kept).toEqual([null, null, null]);
 }
 
+async function checkRbacDialog(dlg, opts = {}) {
+  const m = await dlg.evaluate((root) => {
+    const box = root.querySelector(".dialog-confirm");
+    const body = root.querySelector(".menu-dialog-body");
+    const yaml = root.querySelector(".rbac-yaml");
+    const btns = [...root.querySelectorAll(".rbac > .row button")].map((b) => {
+      const r = b.getBoundingClientRect();
+      return { text: b.textContent?.trim() ?? "", top: r.top, bottom: r.bottom, left: r.left, right: r.right, inViewport: r.width > 0 && r.height > 0 && r.top >= 0 && r.left >= 0 && r.bottom <= window.innerHeight && r.right <= window.innerWidth };
+    });
+    return {
+      box: box ? { sw: box.scrollWidth, cw: box.clientWidth, sh: box.scrollHeight, ch: box.clientHeight } : null,
+      body: body ? { sw: body.scrollWidth, cw: body.clientWidth, sh: body.scrollHeight, ch: body.clientHeight } : null,
+      yaml: yaml ? { sw: yaml.scrollWidth, cw: yaml.clientWidth, sh: yaml.scrollHeight, ch: yaml.clientHeight, com: yaml.querySelectorAll(".y-com").length, key: yaml.querySelectorAll(".y-key").length, val: yaml.querySelectorAll(".y-str").length, doc: yaml.querySelectorAll(".y-doc").length, dash: yaml.querySelectorAll(".y-dash").length, role: yaml.querySelectorAll(".y-com-role").length, rights: yaml.querySelectorAll(".y-com-rights").length } : null,
+      btns,
+    };
+  });
+  expect(m.box, "outer dialog box").not.toBeNull();
+  expect(m.body, "dialog body").not.toBeNull();
+  expect(m.yaml, "yaml box").not.toBeNull();
+  // No horizontal overflow in the YAML box, and no outer dialog overflow.
+  expect(m.yaml.sw).toBeLessThanOrEqual(m.yaml.cw);
+  expect(m.body.sh).toBeLessThanOrEqual(m.body.ch);
+  expect(m.body.sw).toBeLessThanOrEqual(m.body.cw);
+  expect(m.box.sh).toBeLessThanOrEqual(m.box.ch);
+  expect(m.box.sw).toBeLessThanOrEqual(m.box.cw);
+  // Buttons are fully visible inside the viewport.
+  expect(m.btns.length).toBeGreaterThanOrEqual(3);
+  for (const b of m.btns) expect(b.inViewport, `button ${b.text} in viewport`).toBe(true);
+  // Highlighting classes are present on comments, keys, values, separators, and list dashes.
+  expect(m.yaml.com).toBeGreaterThan(0);
+  expect(m.yaml.key).toBeGreaterThan(0);
+  expect(m.yaml.val).toBeGreaterThan(0);
+  expect(m.yaml.doc).toBeGreaterThan(0);
+  expect(m.yaml.dash).toBeGreaterThan(0);
+  if (opts.shared) {
+    expect(m.yaml.role).toBeGreaterThan(0);
+    expect(m.yaml.rights).toBeGreaterThan(0);
+  }
+  return m;
+}
+
 test("an unauthenticated deep link shows the login page and keeps the URL", async () => {
   const resp = await page.goto(`${BASE}/ns/${NS}/pods`);
   expect(resp.status()).toBe(200);
@@ -2087,6 +2128,17 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
   await expect(dialog()).toContainText("RBAC YAML");
   await expect(dialog().locator(".rbac-yaml")).toContainText("kind: ClusterRole", { timeout: 10_000 });
   await expect(dialog().locator(".rbac-yaml")).toContainText("impersonate");
+  await checkRbacDialog(dialog());
+  // Keyboard scroll inside the YAML box (G/g/j) and no overflow at 1280x720 either.
+  await page.keyboard.press("G");
+  expect(await dialog().locator(".rbac-yaml").evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  await page.keyboard.press("g");
+  expect(await dialog().locator(".rbac-yaml").evaluate((el) => el.scrollTop)).toBe(0);
+  await page.keyboard.press("j");
+  expect(await dialog().locator(".rbac-yaml").evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await checkRbacDialog(dialog());
+  await page.setViewportSize({ width: 1400, height: 820 });
   await dialog().getByRole("button", { name: "<Copy>" }).click();
   await expect(flash()).toContainText("copied the RBAC manifest");
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("kind: ClusterRole");
@@ -2104,6 +2156,7 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
   await expect(dialog()).toContainText(/SSRF protection/, { timeout: 15_000 });
   await dialog().getByRole("button", { name: "<RBAC YAML>" }).click(); // the manifest opens over the form
   await expect(dialog().last().locator(".rbac-yaml")).toContainText("kind: ClusterRole", { timeout: 10_000 });
+  await checkRbacDialog(dialog().last());
   await dialog().last().getByRole("button", { name: "<Close>" }).click();
   // The form has typed input: Esc asks before throwing it away, over the form; "Keep editing" gives the focus back to it.
   await page.keyboard.press("Escape");
@@ -2614,6 +2667,17 @@ users:
     await off.filter({ hasText: "editor" }).first().click({ force: true });
     await page.keyboard.press("Escape");
     await expect(dialog().getByRole("combobox", { name: "row 2 role" })).toContainText("viewer");
+    await page.keyboard.press("Escape");
+    await expect(dialog()).toHaveCount(0);
+
+    // RBAC YAML for a shared-identity cluster: warning banner + long comments wrap without overflow.
+    await row(page, id).click();
+    await page.keyboard.press("y");
+    await expect(dialog()).toContainText(`RBAC YAML for ${id}`);
+    await expect(dialog().locator(".rbac-yaml")).toContainText("SHARED-IDENTITY", { timeout: 10_000 });
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await checkRbacDialog(dialog(), { shared: true });
+    await page.setViewportSize({ width: 1400, height: 820 });
     await page.keyboard.press("Escape");
     await expect(dialog()).toHaveCount(0);
     await signOut();

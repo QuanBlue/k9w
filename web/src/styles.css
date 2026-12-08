@@ -3788,26 +3788,94 @@ button.link:hover {
   max-height: calc(var(--row-h) * 3);
   overflow-y: auto;
 }
-.dialog-confirm:has(.rbac) {
-  width: min(820px, 100%);
+.dialog-confirm.dialog-rbac {
+  width: min(900px, 100%);
+  max-height: 100%;
+}
+.dialog-confirm.dialog-rbac > .menu-dialog-body {
+  overflow: hidden;
 }
 .rbac {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  min-width: 0;
 }
+.rbac > :not(.rbac-yaml) {
+  flex: none;
+}
+.rbac > p {
+  margin: 0;
+}
+.rbac .cl-warn,
+.rbac .cl-hint,
+.rbac .cl-err {
+  overflow-wrap: anywhere;
+}
+.rbac > .row {
+  margin-top: 0;
+  flex-wrap: wrap;
+}
+/* Hidden scrollbars: mouse wheel and j/k/arrows/PgUp/PgDn/g/G scroll vertically inside the box. */
 .rbac-yaml {
   margin: 0;
   padding: 8px 10px;
-  flex: 0 1 auto;
-  min-height: calc(var(--row-h) * 6);
-  max-height: calc(100vh - var(--row-h) * 14);
-  overflow: auto;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: none;
   background: color-mix(in srgb, var(--sep) 50%, transparent);
   border: 1px solid var(--border);
-  white-space: pre;
+  line-height: var(--row-h);
   user-select: text;
+}
+.rbac-yaml::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+.rbac-yaml:focus {
+  outline: none;
+}
+.rbac-yaml:focus-visible {
+  border-color: var(--border-focus);
+}
+.rbac-line {
+  display: block;
+  min-height: var(--row-h);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.rbac-line.rbac-hi {
+  padding-left: min(var(--hi), 30%);
+  text-indent: calc(-1 * min(var(--hi), 30%));
+}
+.rbac-yaml .y-str,
+.rbac-yaml .y-num,
+.rbac-yaml .y-bool {
+  color: var(--yaml-val);
+}
+.rbac-yaml .y-punct {
+  color: var(--dim);
+}
+.rbac-yaml .y-dash {
+  color: var(--info-label);
+}
+.rbac-yaml .y-doc {
+  color: var(--title);
+}
+.rbac-yaml .y-com-role {
+  color: var(--title);
+  font-style: normal;
+}
+.rbac-yaml .y-com-rights {
+  color: var(--pending);
+  font-style: normal;
 }
 
 /* the toolbar above an admin table: buttons on the left, the key hint on the right */
@@ -3977,10 +4045,6 @@ button.link:hover {
 }
 .hdr-role {
   color: var(--pending);
-}
-.rbac-yaml.rbac-short {
-  min-height: calc(var(--row-h) * 3);
-  max-height: calc(100vh - var(--row-h) * 25);
 }
 
 /* "Skip to the view": off screen until it has the keyboard. */

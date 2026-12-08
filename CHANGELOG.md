@@ -7,12 +7,21 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Changed
+
+- **Right-sizing is off by default** (`rightsizing.enabled: false`, `--rightsizing` default false; it was
+  on). A super-admin switches it in Admin > Clusters (`R`) at runtime, without a restart and on
+  every replica; that switch wins over the chart. Off, there is no sampling, no query and no
+  memory held, the view, its hints, guide entries and the assistant tool are gone, and the API
+  answers `403 feature_disabled`. The chart renders the pod-metrics ClusterRole only when
+  `rightsizing.enabled=true`.
+
 ### Added
 
 - Right-sizing as the tool for a sizing document. A **metrics source per cluster** in Admin >
   Clusters (`p`): Prometheus, VictoriaMetrics single node or cluster (tenant), none, basic or
   bearer authentication, an optional CA; the secret is sealed, write-only and bound to the
-  server, changes need a super-admin or that cluster's cluster admin plus a step-up and are
+  server, changes need a super-admin plus a step-up (a cluster admin sees the kind, not the address) and are
   audited (`metrics_source`, `metrics_source_test`) without secrets, with a *Test* action. One
   client serves right-sizing and the assistant's metrics. The suggestion is now
   `p95 x (1 + headroom)` with a 20% default (it was 15% CPU, 20% memory), set by `headroom=0..200`
@@ -21,6 +30,17 @@ change flags, chart values or the API.
   StorageClass; nodes with capacity, use, requests, role, zone, instance type and the workers a
   machine size needs) and `POST /api/rightsizing/projection` (linear scaling to user targets).
   Sections that need Prometheus say so when there is none.
+- The right-sizing view (`:rsz`) is a sizing report with **tabs** (`1` Workloads, `2` Volumes, `3`
+  Nodes, `4` Projection), each a table with sorting, `/` filter and totals; `v` groups by namespace
+  or StorageClass, `o` sets headroom, horizon, machine size and target use (kept in the browser),
+  `x` exports an **XLSX** workbook (a sheet per section, subtotals, SUM formulas, frozen header,
+  filters; written in the browser, no dependency), the **CSV** of the tab, or a zip with one CSV per
+  section. The Projection tab scales the totals to the users per quarter (and per namespace) you
+  type, with the figures per user and the workers needed. Files are named
+  `k9w-sizing-<cluster>-<period>-<date>`; they hold no Secret or token.
+- Chart: `networkPolicy.metrics` (egress to the metrics source of the right-sizing report, with
+  `rightsizing.enabled`). `hack/metrics/vm.sh` installs a small VictoriaMetrics on a kind cluster
+  to try the report.
 - Statistics: **Security events**, likely attacks and deliberate sabotage: failed sign-ins and
   2FA, lockouts, requests refused by protection, roles or the cluster, forged or dead sessions,
   CSRF and origin failures, refused WebSockets, malformed bodies, bursts of deletes and refused

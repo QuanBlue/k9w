@@ -8,6 +8,7 @@
 {{- if and $.Values.ai.enabled $.Values.ai.metrics.prometheus.url $np.prometheus.enabled (not $np.prometheus.to) }}{{ fail "networkPolicy.strict: networkPolicy.prometheus.to is empty, so egress to the Prometheus is open to any address; narrow it" }}{{ end }}
 {{- if and (($.Values.audit).webhook).url ($np.audit).enabled (not ($np.audit).to) }}{{ fail "networkPolicy.strict: networkPolicy.audit.to is empty, so egress to the audit webhook is open to any address; narrow it" }}{{ end }}
 {{- if and (($.Values.alerts).enabled) (ne (toString ($np.telegram).enabled) "false") (not ($np.telegram).to) }}{{ fail "networkPolicy.strict: networkPolicy.telegram.to is empty, so egress is open to any address on port 443; set it to the address ranges of api.telegram.org, or to your egress proxy" }}{{ end }}
+{{- if and (($.Values.rightsizing).enabled) (($np.metrics).enabled) (not ($np.metrics).to) }}{{ fail "networkPolicy.strict: networkPolicy.metrics.to is empty, so egress to the metrics source is open to any address on its ports; narrow it" }}{{ end }}
 {{- if and $.Values.volumeStats.enabled (not $np.kubelet.cidrs) }}{{ fail "networkPolicy.strict: networkPolicy.kubelet.cidrs is empty, so egress is open to any address on the kubelet port; set it to the node address ranges" }}{{ end }}
 {{- if and $obs.on (not ($np.objectStorage).to) }}{{ fail "networkPolicy.strict: networkPolicy.objectStorage.to is empty, so egress to the object storage is open to any address; narrow it" }}{{ end }}
 {{- if and $obs.webIdentity (not ($np.objectStorage).stsTo) }}{{ fail "networkPolicy.strict: networkPolicy.objectStorage.stsTo is empty, so egress to STS is open to any address on its port; narrow it" }}{{ end }}
@@ -84,6 +85,20 @@ spec:
           protocol: TCP
         {{- end }}
       {{- with $np.prometheus.to }}
+      to:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    {{- end }}
+    {{- if and (($.Values.rightsizing).enabled) (($np.metrics).enabled) }}
+    # The metrics source of the right-sizing report (rightsizing.enabled and networkPolicy.metrics.enabled):
+    # the Prometheus or VictoriaMetrics set per cluster in the admin console. Without `to`, any address
+    # on these ports.
+    - ports:
+        {{- range (($np.metrics).ports | default (list 9090 8428)) }}
+        - port: {{ . }}
+          protocol: TCP
+        {{- end }}
+      {{- with ($np.metrics).to }}
       to:
         {{- toYaml . | nindent 8 }}
       {{- end }}

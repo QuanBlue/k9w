@@ -240,7 +240,7 @@ subjects:
     name: {{ $sa }}
     namespace: {{ .Release.Namespace }}
 {{- end }}
-{{- if ne (toString ((.Values.rightsizing).enabled)) "false" }}
+{{- if eq (toString ((.Values.rightsizing).enabled)) "true" }}
 ---
 # Right-sizing: k9w samples the usage of every container with its own account (when no
 # Prometheus is configured) and reads which workload owns each pod. Read-only; the

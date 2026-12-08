@@ -457,6 +457,15 @@
             "ports": {"type": "array", "minItems": 1, "items": {"$ref": "#/definitions/port"}}
           }
         },
+        "metrics": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "to": {"type": "array", "items": {"type": "object"}},
+            "ports": {"type": "array", "minItems": 1, "items": {"$ref": "#/definitions/port"}}
+          }
+        },
         "audit": {
           "type": "object",
           "additionalProperties": false,

@@ -356,7 +356,8 @@ run_mode() {
         --volume-stats-token-file "$volstats_token" --volume-stats-insecure-skip-tls-verify
       ;;
     dev-write)
-      start_server "$mode" --dev-kubeconfig="$E2E_KUBECONFIG" --read-only=false --feature-secret-reveal
+      # --rightsizing: it is off by default (dev-rightsizing.spec.mjs).
+      start_server "$mode" --dev-kubeconfig="$E2E_KUBECONFIG" --read-only=false --feature-secret-reveal --rightsizing
       ;;
     local)
       add_users "$work/local/users.json"

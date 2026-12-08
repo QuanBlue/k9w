@@ -310,6 +310,15 @@ describe("PortForwardDialog: the rest", () => {
     expect(input.props.value).toBe("80");
     expect(findAll(t.root, "div")[0]!.props["data-title"]).toBe("Port forward service default/api");
 
+    // Typing a custom port exposes "another port" (-1); selecting it keeps the typed port (hits !c guard)
+    input.props.onInput({ currentTarget: { value: "9090" } });
+    const selBtn = findAll(t.root, "button").find((b) => b.props.id === "pf-choice")!;
+    selBtn.props["on:keydown"]({ key: "Enter", preventDefault: vi.fn(), stopPropagation: vi.fn() });
+    const anotherOpt = all(t.root, (n) => n.props.role === "option" && n.props["data-value"] === "-1")[0]!;
+    anotherOpt.props.onClick({ preventDefault: vi.fn() });
+    expect(input.props.value).toBe("9090");
+    input.props.onInput({ currentTarget: { value: "80" } });
+
     h.createPortForward.mockRejectedValueOnce(new ApiError(429, "too_many_port_forwards", "you have 10 forwards"));
     findAll(t.root, "form")[0]!.props.onSubmit({ preventDefault: vi.fn() });
     await flush();

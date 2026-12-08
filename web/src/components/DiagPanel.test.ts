@@ -283,5 +283,11 @@ describe("DiagPanel: rows that open nothing", () => {
     key(b.root, "Enter");
     expect(onOpenRoute).not.toHaveBeenCalled();
     b.dispose();
+
+    // Null report renders loading/empty state cleanly without throwing on Enter
+    const c = mount({ ...props, report: null } as unknown as DiagPanelProps);
+    key(c.root, "Enter");
+    expect(onOpenRoute).not.toHaveBeenCalled();
+    c.dispose();
   });
 });

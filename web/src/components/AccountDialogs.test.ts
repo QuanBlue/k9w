@@ -72,8 +72,8 @@ describe("UserDialog", () => {
     const onCancel = vi.fn();
     const onInfo = vi.fn();
     const { root, dispose } = mount(UserDialog, {
-      groups: ["k9w:super-admin", "k9w:viewer", "k9w:editor", "custom-group"],
-      locked: ["k9w:super-admin"],
+      groups: ["k9w:super-admin", "k9w:viewer", "k9w:editor", "custom-group", "locked-custom"],
+      locked: ["k9w:super-admin", "locked-custom"],
       initial: [],
       existing: ["alice"],
       onInfo,
@@ -112,16 +112,19 @@ describe("UserDialog", () => {
     form.props.onSubmit({ preventDefault: vi.fn() });
     expect(onSave).toHaveBeenLastCalledWith("bob", ["custom-group"]);
 
-    // Info button & "i" key shortcut
+    // Info button & "i" key shortcut (including on custom checkbox group)
     findAll(root, "button").find((b) => b.props["aria-label"] === "About k9w:viewer")!.props.onClick();
     expect(onInfo).toHaveBeenCalledWith("k9w:viewer");
+    findAll(root, "button").find((b) => b.props["aria-label"] === "About custom-group")!.props.onClick();
+    expect(onInfo).toHaveBeenCalledWith("custom-group");
+    expect(textOf(root)).toContain("only members of k9w:super-admin can give it");
 
     const pd = vi.fn();
     const sp = vi.fn();
     form.props.onKeyDown({ key: "x", target: { dataset: { group: "k9w:viewer" } }, preventDefault: pd, stopPropagation: sp });
     form.props.onKeyDown({ key: "i", ctrlKey: true, target: { dataset: { group: "k9w:viewer" } }, preventDefault: pd, stopPropagation: sp });
     form.props.onKeyDown({ key: "i", target: { dataset: {} }, preventDefault: pd, stopPropagation: sp });
-    expect(onInfo).toHaveBeenCalledTimes(1);
+    expect(onInfo).toHaveBeenCalledTimes(2);
 
     form.props.onKeyDown({ key: "i", target: { dataset: { group: "k9w:editor" } }, preventDefault: pd, stopPropagation: sp });
     expect(onInfo).toHaveBeenCalledWith("k9w:editor");

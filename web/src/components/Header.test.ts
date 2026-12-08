@@ -203,4 +203,73 @@ describe("Header", () => {
     expect(findAll(roFeat.root, "span").some((s) => s.props.class === "cl-status cl-dim")).toBe(true);
     roFeat.dispose();
   });
+
+  it("shows NoMetrics notice with interactive popover and warns/criticals on high usage", () => {
+    const docListeners = new Map<string, Set<(e: any) => void>>();
+    vi.stubGlobal("document", {
+      addEventListener: (t: string, f: (e: any) => void) => {
+        if (!docListeners.has(t)) docListeners.set(t, new Set());
+        docListeners.get(t)!.add(f);
+      },
+      removeEventListener: (t: string, f: (e: any) => void) => {
+        docListeners.get(t)?.delete(f);
+      },
+    });
+    try {
+      const m = mount({
+        me: baseMe,
+        cluster,
+        usage: { cpu: null, mem: null },
+        usageHistory: [{ cpu: null, mem: null }],
+        nsHints: [],
+        hints: [],
+      });
+      const wrap = findAll(m.root, "span").find((s) => s.props.class === "pulse-nometrics")! as any;
+      expect(wrap).toBeDefined();
+      const dd = findAll(m.root, "dd").find((d) => d.props["data-usage"] === "cpu")!;
+      expect(dd.props.title).toContain("metrics-server");
+
+      const whyBtn = findAll(m.root, "button").find((b) => b.props.class === "link pulse-why")!;
+      wrap.contains = (target: unknown) => target === wrap || target === whyBtn;
+      const pd = vi.fn();
+      whyBtn.props.onMouseDown({ preventDefault: pd });
+      expect(pd).toHaveBeenCalledTimes(1);
+
+      // Open popover
+      whyBtn.props.onClick();
+      expect(findAll(m.root, "span").some((s) => s.props.class === "pulse-why-text")).toBe(true);
+      // Pointer down inside keeps it open; outside closes it
+      docListeners.get("pointerdown")?.forEach((f) => f({ target: whyBtn }));
+      expect(findAll(m.root, "span").some((s) => s.props.class === "pulse-why-text")).toBe(true);
+      docListeners.get("pointerdown")?.forEach((f) => f({ target: {} }));
+      expect(findAll(m.root, "span").some((s) => s.props.class === "pulse-why-text")).toBe(false);
+
+      // Reopen, non-Escape key keeps open, Escape closes
+      whyBtn.props.onClick();
+      docListeners.get("keydown")?.forEach((f) => f({ key: "a" }));
+      expect(findAll(m.root, "span").some((s) => s.props.class === "pulse-why-text")).toBe(true);
+      docListeners.get("keydown")?.forEach((f) => f({ key: "Escape" }));
+      expect(findAll(m.root, "span").some((s) => s.props.class === "pulse-why-text")).toBe(false);
+
+      // Reopen and click note text to close
+      whyBtn.props.onClick();
+      const note = findAll(m.root, "span").find((s) => s.props.class === "pulse-why-text")!;
+      note.props.onClick();
+      expect(findAll(m.root, "span").some((s) => s.props.class === "pulse-why-text")).toBe(false);
+      m.dispose();
+
+      // Warning (>=70%) and Critical (>=90%) usage alerts tint logo and render status badge
+      const warn = mount({ me: baseMe, cluster, usage: { cpu: 75, mem: 30 }, usageHistory: [{ cpu: 75, mem: 30 }], nsHints: [], hints: [] });
+      expect(findAll(warn.root, "logo")[0]!.props.class).toBe("logo-warn");
+      expect(textOf(warn.root)).toContain("Warning CPU level!");
+      warn.dispose();
+
+      const crit = mount({ me: baseMe, cluster, usage: { cpu: 40, mem: 95 }, usageHistory: [{ cpu: 40, mem: 95 }], nsHints: [], hints: [] });
+      expect(findAll(crit.root, "logo")[0]!.props.class).toBe("logo-crit");
+      expect(textOf(crit.root)).toContain("Critical Memory level!");
+      crit.dispose();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

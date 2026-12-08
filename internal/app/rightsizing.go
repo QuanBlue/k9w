@@ -123,19 +123,26 @@ func (a *App) watchRightSizing(ctx context.Context, cfg *config.Config) {
 		running = on
 	}
 	apply()
+	wctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
 	every := rightSizingWatchEvery
 	go func() {
+		defer close(done)
 		t := time.NewTicker(every)
 		defer t.Stop()
 		for {
 			select {
-			case <-ctx.Done():
+			case <-wctx.Done():
 				return
 			case <-t.C:
 				apply()
 			}
 		}
 	}()
+	a.stopRightSizing = func() {
+		cancel()
+		<-done
+	}
 }
 
 // sampleCluster reads the usage of every workload container of the primary

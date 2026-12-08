@@ -207,7 +207,8 @@ type App struct {
 	// history records object changes; nil when off.
 	history *history.Recorder
 	// rightSizing samples the usage of containers; nil when off.
-	rightSizing *rightsizing.Engine
+	rightSizing     *rightsizing.Engine
+	stopRightSizing func()
 	// sources are the metrics sources of the clusters (Admin > Clusters).
 	sources *metricsrc.Sources
 	// alerts sends to the Telegram group; nil without accounts (dev mode). It
@@ -351,6 +352,9 @@ func (a *App) closeSteps(at func(step string)) {
 		run("auth", a.Auth.Close)
 	}
 	run("object history", a.history.Close)
+	if a.stopRightSizing != nil {
+		run("rightsizing watch", a.stopRightSizing)
+	}
 	run("rightsizing", a.rightSizing.Close)
 	run("stats", func() { _ = a.stats.Close() })
 	// Last: everything above may still write an audit line.

@@ -69,8 +69,9 @@ type Engine struct {
 	promMu sync.Mutex
 	prom   map[promCacheKey]promAnswer
 
-	stop context.CancelFunc
-	done chan struct{}
+	runMu sync.Mutex
+	stop  context.CancelFunc
+	done  chan struct{}
 }
 
 // New builds an engine; Start begins sampling.
@@ -120,13 +121,19 @@ func (e *Engine) query() Query {
 
 // Start samples every Interval until Close.
 func (e *Engine) Start() {
-	if e == nil || e.o.Sample == nil || e.stop != nil {
+	if e == nil || e.o.Sample == nil {
+		return
+	}
+	e.runMu.Lock()
+	defer e.runMu.Unlock()
+	if e.stop != nil {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	e.stop, e.done = cancel, make(chan struct{})
+	done := make(chan struct{})
+	e.stop, e.done = cancel, done
 	go func() {
-		defer close(e.done)
+		defer close(done)
 		t := time.NewTicker(e.o.Interval)
 		defer t.Stop()
 		var told time.Time
@@ -165,11 +172,13 @@ func (e *Engine) Close() {
 	if e == nil {
 		return
 	}
+	e.runMu.Lock()
 	if e.stop != nil {
 		e.stop()
 		<-e.done
-		e.stop = nil
+		e.stop, e.done = nil, nil
 	}
+	e.runMu.Unlock()
 	if err := e.Flush(context.Background()); err != nil {
 		e.o.Logger.Warn("rightsizing: cannot write the samples", "err", err)
 	}

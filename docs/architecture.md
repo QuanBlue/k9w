@@ -25,7 +25,7 @@ k9w is one Go binary with the built frontend embedded through `go:embed`. It tal
 
 For cluster objects Kubernetes RBAC decides: k9w only chooses, from the cluster's access table, which groups to impersonate, and adds refusals on top (feature flags, protected namespaces, the limits of a k9w cluster admin). The exception is a remote cluster whose credentials cannot impersonate, where nothing on the cluster tells users apart and k9w enforces the roles itself ([shared identity](security.md#shared-identity)).
 
-**Built:** a cluster overview, browsing every resource kind the cluster serves (through API discovery, so custom resources too), describe, YAML with Secret masking, drill-down, XRay, logs, an interactive shell, port forwarding over HTTP and raw TCP, bulk actions, edit, delete, scale, restart, cordon and drain, rollout history and undo, set image, CronJob trigger and suspend, Secret reveal, Helm releases, login with local accounts and TOTP or passkeys, impersonation, an admin console, several clusters, an AI assistant, an audit log, and a Helm chart with a generated Kustomize base. **Not implemented:** OIDC, passwordless sign-in.
+**Built:** a cluster overview, browsing every resource kind the cluster serves (through API discovery, so custom resources too), describe, YAML with Secret masking, drill-down, XRay, logs, an interactive shell, port forwarding over HTTP and raw TCP, bulk actions, edit, delete, scale, restart, cordon and drain, rollout history and undo, set image, CronJob trigger and suspend, Secret reveal, Helm releases, login with local accounts and TOTP or passkeys, impersonation, an admin console, several clusters, an AI assistant, an audit log, and a Helm chart. **Not implemented:** OIDC, passwordless sign-in.
 
 ## Run modes
 
@@ -221,21 +221,21 @@ web/                     SolidJS app (src/, index.html, vite.config.ts); embedde
 hack/
   e2e/                   Playwright tests against kind, in dev and local modes, writes and the
                          assistant included (with a scripted model server)
-  kind-install-e2e.sh    install with Helm and Kustomize on kind behind Envoy Gateway
-  helm-lint.sh           chart and overlay checks
+  kind-install-e2e.sh    install with Helm on kind behind Envoy Gateway
+  helm-lint.sh           chart checks
   replicas-it.sh         integration test of the state replicas share, on a test cluster
   objbackup-it.sh        scheduled backups against MinIO on a temporary kind cluster
   metrics-server.sh      install metrics-server on kind, or scale it down and up
 site/                    landing page (GitHub Pages)
 docs/                    api.md, architecture.md, deploy.md, keybindings.md, local-mode.md, security.md,
                          demo/, decisions/, plans/
-deploy/                  Helm chart, generated Kustomize base, overlays
+deploy/                  Helm chart
 Makefile  Dockerfile  .github/workflows/  README.md  SECURITY.md  LICENSE
 ```
 
 `hack/e2e` drives the real binary in Chromium. It needs a kind cluster; CI runs it nightly, on demand and before anything is published from the default branch or a version tag (`.github/workflows/e2e.yml`). See `hack/e2e/README.md`.
 
-The Helm chart under `deploy/helm/k9w` is the source of truth. The Kustomize base is generated from it by `make kustomize` and never edited by hand; CI fails when the two disagree.
+The Helm chart under `deploy/helm/k9w` is the only in-cluster install.
 
 ## Where state lives
 

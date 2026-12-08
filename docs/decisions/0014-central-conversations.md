@@ -14,7 +14,7 @@ A conversation holds cluster data: YAML, logs and events the user read, after th
 
 ### a. A fixed pool of 16 Secrets
 
-The chart (and the kustomize install) creates `k9w-conv-0` … `k9w-conv-15` empty; the Role grants `get` and `update` on these names, like the other state Secrets. A conversation lives in shard `fnv32a(id) mod 16`. Each entry is a small plain header (owner, cluster, a hash of the identity key, last use, a write sequence, the revision, a hash of a waiting proposal's ID, the sealed title and model) and the conversation itself. A shard stays under 900 KiB: a write that would pass it drops the shard's least recently used conversations. Total: at most about 14 MiB.
+The chart creates `k9w-conv-0` … `k9w-conv-15` empty; the Role grants `get` and `update` on these names, like the other state Secrets. A conversation lives in shard `fnv32a(id) mod 16`. Each entry is a small plain header (owner, cluster, a hash of the identity key, last use, a write sequence, the revision, a hash of a waiting proposal's ID, the sealed title and model) and the conversation itself. A shard stays under 900 KiB: a write that would pass it drops the shard's least recently used conversations. Total: at most about 14 MiB.
 
 Local mode keeps the same 16 shards as files `conversations/conv-N.json` (mode 0600, directory 0700) next to the users file. Dev mode keeps conversations in memory.
 

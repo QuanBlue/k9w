@@ -256,7 +256,7 @@
         </div>
       </div>
     </div>
-    <p class="note center">In a Helm or Kustomize install, the Security and Server sections are read-only and custom groups cannot be created; change those through your manifests. The audit log view there holds recent events only unless it has a volume, and the pod log has every line.</p>
+    <p class="note center">In a Helm install, the Security and Server sections are read-only and custom groups cannot be created; change those through your manifests. The audit log view there holds recent events only unless it has a volume, and the pod log has every line.</p>
   </div>
 </section>
 
@@ -296,7 +296,6 @@
       <div class="tabs stack" role="tablist" aria-label="Install method">
         <button role="tab" aria-selected="true" aria-controls="i-dev">Try it locally</button>
         <button role="tab" aria-selected="false" aria-controls="i-helm">Helm</button>
-        <button role="tab" aria-selected="false" aria-controls="i-kustomize">Kustomize</button>
         <button role="tab" aria-selected="false" aria-controls="i-local">Local with login</button>
       </div>
     </div>
@@ -323,18 +322,6 @@ kubectl -n k9w rollout status deploy/k9w
 kubectl -n k9w exec deploy/k9w -- \
   k9w user add alice --group k9w:super-admin</code></pre>
         <p>Needs Kubernetes 1.29+ and an Ingress or Gateway that terminates TLS. This command creates no route: for an Ingress add <code>--set ingress.enabled=true</code> and <code>--set ingress.tls.secretName=k9w-tls</code>, or see Gateway API in the <a href="https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md">deploy guide</a>.</p>
-      </div>
-      <div role="tabpanel" id="i-kustomize">
-<div class="step">
-<pre><code>git clone https://github.com/QuanBlue/k9w
-cd k9w
-<span class="c"># first edit the lines marked CHANGE and set the image tag to edge</span>
-kubectl apply -k deploy/kustomize/overlays/gateway-api
-kubectl -n k9w rollout status deploy/k9w
-kubectl -n k9w exec deploy/k9w -- \
-  k9w user add alice --group k9w:super-admin</code></pre>
-</div>
-        <p>Needs Kubernetes 1.29+ and a Gateway API implementation with an HTTPS listener. Overlays are also included for read-only and ingress-nginx (retired upstream) setups.</p>
       </div>
       <div role="tabpanel" id="i-local">
 <pre><code><span class="c"># Go 1.27.4+, Node 22+, a kubeconfig that may impersonate users</span>

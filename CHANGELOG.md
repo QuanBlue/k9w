@@ -58,6 +58,11 @@ change flags, chart values or the API.
   when alerts are on (with `list` on Secrets only if `alerts.certificateExpiry`), and the new
   state Secret `k9w-alerts`.
 
+### Removed
+
+- The Kustomize install (`deploy/kustomize`, `make kustomize`): Helm is the only in-cluster install.
+  To keep plain manifests, render the chart with `helm template`.
+
 ## [0.1.3] - 2026-12-07
 
 ### Added

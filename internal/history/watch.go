@@ -34,6 +34,8 @@ var (
 	retryFirst = time.Second
 	// minWatch: a watch that ended sooner is not started again before it.
 	minWatch = time.Second
+	// watchAfter waits between retries and fast-ending watches; injectable for tests.
+	watchAfter = time.After
 )
 
 // Status is the state of the watch of gvr; "" for a kind that is not recorded.
@@ -138,7 +140,7 @@ func (r *Recorder) watch(ctx context.Context, c *kube.Client, k Kind, lists chan
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(wait):
+		case <-watchAfter(wait):
 		}
 	}
 }
@@ -181,7 +183,7 @@ func (r *Recorder) listAndWatch(ctx context.Context, c *kube.Client, k Kind, lis
 		if time.Since(start) < minWatch {
 			select {
 			case <-ctx.Done():
-			case <-time.After(minWatch):
+			case <-watchAfter(minWatch):
 			}
 		}
 	}

@@ -7,13 +7,19 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"math"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"k8s.io/client-go/rest"
 
 	"github.com/QuanBlue/k9w/internal/kube"
 	"github.com/QuanBlue/k9w/internal/store"
@@ -482,8 +488,8 @@ func TestDecodeRefusesDamagedDocuments(t *testing.T) {
 	if d, err := s.decode(0, good); err != nil || len(d.Objects["k"]) != 1 {
 		t.Fatalf("%+v %v", d, err)
 	}
-	if d, err := s.decode(0, gzipped(t, []byte(`{"version":1}`))); err != nil || d.Objects == nil {
-		t.Fatalf("no objects: %+v %v", d, err)
+	if d, err := s.decode(0, gzipped(t, []byte(`{"version":1,"objects":null}`))); err != nil || d.Objects == nil {
+		t.Fatalf("null objects: %+v %v", d, err)
 	}
 	for name, tc := range map[string]struct {
 		s   *docStore
@@ -633,5 +639,215 @@ func TestMergeClaimsTheNextVersion(t *testing.T) {
 	got, changed = merge(vs, entry{noop: true, v: Version{UID: "u", RV: "11", Hash: "c", User: "bob"}})
 	if changed || len(got) != 1 {
 		t.Fatalf("noop: %+v %v", got, changed)
+	}
+}
+
+func TestSealErrorsWithInvalidKeyLength(t *testing.T) {
+	ctx := t.Context()
+	ds := &docStore{
+		shards: []store.Backend{store.NewMemoryBackend()},
+		key:    []byte("short"),
+		now:    time.Now,
+		keep:   time.Hour,
+		max:    5,
+		log:    slog.New(slog.DiscardHandler),
+	}
+	if err := ds.saveSettings(ctx, SecretsSetting{Secrets: true}); err == nil {
+		t.Error("saveSettings accepted invalid key length")
+	}
+	e := []entry{{key: "k", v: Version{T: time.Now().UnixMilli(), Hash: "h"}}}
+	if err := ds.add(ctx, 0, e); err == nil {
+		t.Error("add accepted invalid key length")
+	}
+}
+
+func TestStartClientAndLatestErrors(t *testing.T) {
+	// Client factory error: logs a warning and does not start watches.
+	logs := &logBuffer{}
+	r, _ := newRecorder(t, Options{
+		Client: func() (*kube.Client, error) { return nil, errors.New("no kubeconfig") },
+		Logger: logs.logger(),
+	})
+	r.Start(t.Context())
+	if !strings.Contains(logs.String(), "no client to watch with") {
+		t.Fatalf("expected client error log, got: %s", logs.String())
+	}
+
+	// Store load error on Start: logs warnings for latest() and followSetting(),
+	// and still starts the watches.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if req.URL.Query().Get("watch") == "" {
+			_, _ = io.WriteString(w, `{"metadata":{"resourceVersion":"1"},"items":[]}`)
+			return
+		}
+		w.(http.Flusher).Flush()
+		<-req.Context().Done()
+	}))
+	t.Cleanup(srv.Close)
+	f := kube.NewDevFactoryForConfig(&rest.Config{Host: srv.URL})
+	logs2 := &logBuffer{}
+	failingStore := &scripted{loadErr: errors.New("store down")}
+	r2 := New(Options{
+		Shards: []store.Backend{failingStore},
+		Client: f.OwnClient,
+		Logger: logs2.logger(),
+		Poll:   20 * time.Millisecond,
+	})
+	t.Cleanup(r2.Close)
+	r2.Start(t.Context())
+	eventually(t, "watches start despite store error", func() bool {
+		return r2.Status(cms.GVR) == WatchOK &&
+			strings.Contains(logs2.String(), "cannot read the stored history") &&
+			strings.Contains(logs2.String(), "cannot read the stored setting")
+	})
+}
+
+func TestWatchRetriesErrorsAndEvents(t *testing.T) {
+	setWait(t, &retryFirst, 2*time.Millisecond)
+	setWait(t, &retryMax, 10*time.Millisecond)
+	setWait(t, &retryRefused, 5*time.Millisecond)
+	setWait(t, &minWatch, 5*time.Millisecond)
+
+	// Scripted API for ConfigMaps:
+	// list 1: returns 500 (default -> WatchUnavailable, retries after wait)
+	// list 2: returns 410 Gone (retries without setting WatchUnavailable)
+	// list 3: returns cm "stale" (which will be forgotten on relist) + cm "live"
+	// watch 1: sends DELETED for "live", then ends cleanly with EOF right away
+	//          (triggers minWatch pause and watch loop retry)
+	// watch 2: sleeps > retryMax (15ms), then returns 500 to reset delay = retryFirst
+	// list 4: returns empty items (forgets "stale" from cache!)
+	// watch 3: holds open until ctx canceled, then returns EOF cleanly
+	var listCount, watchCount atomic.Int32
+	watch3Ready := make(chan struct{})
+	watch3Release := make(chan struct{})
+	var watch3Once sync.Once
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if req.URL.Path != "/api/v1/configmaps" {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = io.WriteString(w, `{"kind":"Status","code":404,"reason":"NotFound"}`)
+			return
+		}
+		if req.URL.Query().Get("watch") == "" {
+			switch listCount.Add(1) {
+			case 1:
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = io.WriteString(w, `{"kind":"Status","code":500,"reason":"InternalError"}`)
+			case 2:
+				w.WriteHeader(http.StatusGone)
+				_, _ = io.WriteString(w, `{"kind":"Status","code":410,"reason":"Expired"}`)
+			case 3:
+				_, _ = io.WriteString(w, `{"metadata":{"resourceVersion":"10"},"items":[`+
+					`{"metadata":{"name":"stale","namespace":"default","uid":"u1","resourceVersion":"9"},"data":{"a":"1"}},`+
+					`{"metadata":{"name":"live","namespace":"default","uid":"u2","resourceVersion":"10"},"data":{"a":"1"}}`+
+					`]}`)
+			default:
+				_, _ = io.WriteString(w, `{"metadata":{"resourceVersion":"20"},"items":[]}`)
+			}
+			return
+		}
+		switch watchCount.Add(1) {
+		case 1:
+			// Deliver a DELETED event and close immediately (io.EOF < minWatch).
+			_, _ = io.WriteString(w, `{"type":"DELETED","object":{"metadata":{"name":"live","namespace":"default","uid":"u2","resourceVersion":"11"}}}`+"\n")
+			w.(http.Flusher).Flush()
+		case 2:
+			// Stay open longer than retryMax, then error with 410 Gone so watch()
+			// resets delay = retryFirst and triggers list 4.
+			w.(http.Flusher).Flush()
+			time.Sleep(15 * time.Millisecond)
+			_, _ = io.WriteString(w, `{"type":"ERROR","object":{"kind":"Status","code":410,"reason":"Expired"}}`+"\n")
+			w.(http.Flusher).Flush()
+		default:
+			w.(http.Flusher).Flush()
+			watch3Once.Do(func() { close(watch3Ready) })
+			select {
+			case <-watch3Release:
+			case <-req.Context().Done():
+			}
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	f := kube.NewDevFactoryForConfig(&rest.Config{Host: srv.URL})
+	c, err := f.OwnClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	logs := &logBuffer{}
+	r, _ := newRecorder(t, Options{Logger: logs.logger()})
+
+	ctx, cancel := context.WithCancel(t.Context())
+	lists := make(chan struct{}, 2)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		r.watch(ctx, c, cms, lists)
+	}()
+
+	<-watch3Ready
+	// After list 4 returned empty items, both "live" (deleted in watch 1) and
+	// "stale" (omitted in list 4) must be gone from cache.
+	r.mu.Lock()
+	_, hasStale := r.cache[cms.key("default", "stale")]
+	_, hasLive := r.cache[cms.key("default", "live")]
+	r.mu.Unlock()
+	if hasStale || hasLive {
+		t.Fatalf("expected stale and live forgotten from cache; stale=%v live=%v", hasStale, hasLive)
+	}
+	if !strings.Contains(logs.String(), "watch failed") {
+		t.Fatalf("expected debug log for 500 failure, got: %s", logs.String())
+	}
+
+	cancel()
+	close(watch3Release)
+	<-done
+}
+
+func TestListAndWatchCtxDoneOnFastEOFAndFullSemaphore(t *testing.T) {
+	setWait(t, &minWatch, time.Hour) // ensure minWatch pause hits <-ctx.Done()
+
+	// Test list() returning ctx.Err() when lists semaphore is full.
+	r, _ := newRecorder(t, Options{})
+	full := make(chan struct{}, 1)
+	full <- struct{}{}
+	canceledCtx, cancelNow := context.WithCancel(t.Context())
+	cancelNow()
+	if _, err := r.list(canceledCtx, nil, cms, full); !errors.Is(err, context.Canceled) {
+		t.Fatalf("list with full semaphore: got %v, want context.Canceled", err)
+	}
+
+	// Test listAndWatch returning ctx.Err() when watch ends with EOF and ctx is
+	// canceled while waiting in the minWatch select.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if req.URL.Query().Get("watch") == "" {
+			_, _ = io.WriteString(w, `{"metadata":{"resourceVersion":"1"},"items":[]}`)
+			return
+		}
+		// Return immediately -> EOF right away -> enters minWatch select.
+	}))
+	t.Cleanup(srv.Close)
+	f := kube.NewDevFactoryForConfig(&rest.Config{Host: srv.URL})
+	c, err := f.OwnClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	oldAfter := watchAfter
+	watchAfter = func(d time.Duration) <-chan time.Time {
+		if d == minWatch {
+			cancel()
+			return make(chan time.Time)
+		}
+		return oldAfter(d)
+	}
+	t.Cleanup(func() { watchAfter = oldAfter })
+
+	if err := r.listAndWatch(ctx, c, cms, make(chan struct{}, 1)); !errors.Is(err, context.Canceled) {
+		t.Fatalf("listAndWatch after EOF + cancel: got %v, want context.Canceled", err)
 	}
 }

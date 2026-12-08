@@ -38,7 +38,7 @@ func newRightSizing(ctx context.Context, cfg *config.Config, d Deps, factory *ku
 	case d.RightSizingBackend != nil:
 		o.Backend, o.Limit = d.guard.wrap(d.RightSizingBackend), rightsizing.MaxStored
 	case cfg.Mode == config.ModeInCluster && d.UsersBackend == nil:
-		b, err := store.InClusterSecretBackend("", store.RightSizingSecretName)
+		b, err := inClusterSecretBackend("", store.RightSizingSecretName)
 		if err == nil {
 			ctx, cancel := context.WithTimeout(ctx, startupTimeout)
 			_, err = b.Load(ctx)

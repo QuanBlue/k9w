@@ -81,7 +81,7 @@ func historyShards(ctx context.Context, cfg *config.Config, d Deps) ([]store.Bac
 	defer cancel()
 	var out []store.Backend
 	for _, name := range store.HistorySecretNames() {
-		b, err := store.InClusterSecretBackend("", name)
+		b, err := inClusterSecretBackend("", name)
 		if err != nil {
 			return nil, err
 		}

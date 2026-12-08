@@ -94,6 +94,13 @@ type where struct {
 	np    *clusters.NetPolicy
 }
 
+// inClusterConfig and inClusterNamespace read the pod's ServiceAccount; vars
+// so that a test can stand in for a pod.
+var (
+	inClusterConfig    = rest.InClusterConfig
+	inClusterNamespace = store.InClusterNamespace
+)
+
 func resolveWhere(w whereFlags, getenv func(string) string, stderr io.Writer) (*where, error) {
 	allow, err := config.ParseCIDRs(getenv("K9W_CLUSTER_ALLOW_CIDRS"))
 	if err != nil {
@@ -124,13 +131,13 @@ func resolveWhere(w whereFlags, getenv func(string) string, stderr io.Writer) (*
 		}
 		return &where{env: env, np: np}, nil
 	case w.kubeconfig == "" && w.context == "" && getenv("KUBERNETES_SERVICE_HOST") != "":
-		cfg, err := rest.InClusterConfig()
+		cfg, err := inClusterConfig()
 		if err != nil {
 			return nil, err
 		}
 		ns := w.namespace
 		if ns == "" {
-			if ns, err = store.InClusterNamespace(); err != nil {
+			if ns, err = inClusterNamespace(); err != nil {
 				return nil, err
 			}
 		}
@@ -238,8 +245,9 @@ func isTerminal(f any) bool {
 	return ok && term.IsTerminal(int(o.Fd()))
 }
 
-// createFile makes a new file with mode 0600; it never replaces one.
-func createFile(path string) (*os.File, error) {
+// createFile makes a new file with mode 0600; it never replaces one. A var so
+// that a test can make the writes to it fail.
+var createFile = func(path string) (*os.File, error) {
 	return os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 }
 

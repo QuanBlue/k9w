@@ -472,7 +472,7 @@ func clusterBackend(cfg *config.Config, d Deps) (store.Backend, string) {
 		}
 		return store.NewFileBackend(p), ""
 	case cfg.Mode == config.ModeInCluster:
-		b, err := store.InClusterClustersBackend("")
+		b, err := inClusterClustersBackend("")
 		if err != nil {
 			return nil, "the in-cluster store is not available: " + err.Error()
 		}

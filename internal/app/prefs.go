@@ -28,7 +28,7 @@ func newPrefs(ctx context.Context, cfg *config.Config, d Deps, log *slog.Logger,
 		// Tests that give their own user store.
 		b = store.NewMemoryBackend()
 	case cfg.Mode == config.ModeInCluster:
-		sb, err := store.InClusterSecretBackend("", store.PrefsSecretName)
+		sb, err := inClusterSecretBackend("", store.PrefsSecretName)
 		if err == nil {
 			lctx, cancel := context.WithTimeout(ctx, startupTimeout)
 			_, err = sb.Load(lctx)

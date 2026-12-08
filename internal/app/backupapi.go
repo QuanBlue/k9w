@@ -28,7 +28,6 @@ import (
 	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/store"
-	"k8s.io/client-go/rest"
 )
 
 // Bounds of the Backup section of the admin console (ADR 0016, "The admin
@@ -532,6 +531,10 @@ func (b *backupAPI) reserveLocked(user string) error {
 	return nil
 }
 
+// backupPreviewTimer is how long a pending preview stays in memory before the
+// cleanup timer drops it; a var so tests can trigger the cleanup quickly.
+var backupPreviewTimer = backupPreviewTTL + time.Minute
+
 // keep holds a checked backup for the confirmation and returns its token.
 func (b *backupAPI) keep(sess auth.Session, bundle *backup.Bundle, pass *backup.Passphrase) (string, time.Time, error) {
 	b.mu.Lock()
@@ -545,7 +548,7 @@ func (b *backupAPI) keep(sess auth.Session, bundle *backup.Bundle, pass *backup.
 	p := &pendingRestore{user: sess.Username, login: login, created: now, expires: now.Add(backupPreviewTTL), bundle: bundle, pass: pass}
 	// Real time, not b.now: this only frees the memory; the expiry itself
 	// is checked against b.now when the token is used.
-	p.timer = time.AfterFunc(backupPreviewTTL+time.Minute, func() {
+	p.timer = time.AfterFunc(backupPreviewTimer, func() {
 		b.mu.Lock()
 		defer b.mu.Unlock()
 		if b.pending[tok] == p {
@@ -830,11 +833,11 @@ func installationEnv(cfg *config.Config) (*backup.Env, error) {
 	case cfg.UsersFile != "":
 		env, err = backup.LocalEnv(cfg.UsersFile)
 	case cfg.Mode == config.ModeInCluster:
-		rc, rerr := rest.InClusterConfig()
+		rc, rerr := inClusterConfig()
 		if rerr != nil {
 			return nil, rerr
 		}
-		ns, nerr := store.InClusterNamespace()
+		ns, nerr := inClusterNamespace()
 		if nerr != nil {
 			return nil, nerr
 		}

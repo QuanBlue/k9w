@@ -327,7 +327,7 @@ export const en: Section[] = [
         summary: "Requests and limits of your workloads against what they really use, with suggested values.",
         need: "rightsizing",
         blocks: [
-          { text: "`:rightsizing` (or `:rsz`, with a namespace or `all`) lists every container of the Deployments, StatefulSets and DaemonSets you may read: current requests and limits (`/R`, `/L`), the p95 of use (`/P`), the memory peak (`MEM/X`), the suggested request (`/S`), the status and what all replicas would free (`/W`). The title shows the total saving and where the numbers come from." },
+          { text: "`:rightsizing` (or `:rsz`) lists, across all namespaces unless you name one, every container of the Deployments, StatefulSets and DaemonSets you may read: current requests and limits (`/R`, `/L`), the p95 of use (`/P`), the memory peak (`MEM/X`), the suggested request (`/S`), the status and what all replicas would free (`/W`). The title shows the total saving and where the numbers come from." },
           { text: "With a Prometheus connected (the assistant's metrics setting) the numbers are the p95 and peak over 7 days from it. Without one, k9w samples metrics-server every minute and keeps a p95 and a peak per container and hour for 7 days. A container gets a suggestion once there are 24 hours of data; before that it says `collecting data (Xh of 24h)`. Suggestions are made for the cluster k9w runs in only." },
           { h: "The rule" },
           {

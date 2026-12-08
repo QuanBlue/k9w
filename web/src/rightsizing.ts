@@ -62,7 +62,7 @@ export function statusText(r: SizingRow, minHours: number): string {
 
 // The CPU and MEM names sort by size (table/sort.ts): /R request, /L limit, /P p95,
 // /X the memory peak, /S suggested request, /W what all replicas would free.
-const COL_NAMES = ["NAMESPACE", "NAME", "KIND", "CONTAINER", "STATUS", "CPU/R", "CPU/L", "CPU/P", "CPU/S", "MEM/R", "MEM/L", "MEM/P", "MEM/X", "MEM/S", "CPU/W", "MEM/W"];
+const COL_NAMES = ["NAME", "KIND", "CONTAINER", "STATUS", "CPU/R", "CPU/L", "CPU/P", "CPU/S", "MEM/R", "MEM/L", "MEM/P", "MEM/X", "MEM/S", "CPU/W", "MEM/W"];
 
 export const SIZING_COLS: Col[] = COL_NAMES.map((name) => ({ name, type: "string", priority: 0 }));
 
@@ -75,7 +75,6 @@ export function sizingRows(rows: readonly SizingRow[], minHours: number): Row[] 
       ns: r.namespace,
       name: r.name,
       cells: [
-        r.namespace,
         r.name,
         r.kind,
         r.container,

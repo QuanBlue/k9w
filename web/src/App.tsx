@@ -767,7 +767,8 @@ export function App(props: AppProps): JSX.Element {
         void canI(c, rg);
         return;
       case "rightsizing":
-        router.navigate({ ns: c.ns === undefined ? lastNs() : c.ns === "" ? ALL_NS : c.ns, resource: RIGHTSIZING_RES });
+        // Right-sizing is a cluster-wide report: all namespaces unless one is named.
+        router.navigate({ ns: c.ns === undefined || c.ns === "" ? ALL_NS : c.ns, resource: RIGHTSIZING_RES });
         return;
       case "portforwards":
         router.navigate({ ns: CLUSTER_NS, resource: PF_RES });

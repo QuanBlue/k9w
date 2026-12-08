@@ -23,7 +23,7 @@ import {
   type SizingReport,
   type SizingRow,
 } from "../rightsizing";
-import type { Route } from "../router";
+import { ALL_NS, type Route } from "../router";
 import { createTableModel } from "../table/model";
 import { disabledReason, isViewer, writeErrorText } from "../writes";
 import { scopeOf, useEnv, wireNs } from "./env";
@@ -67,8 +67,8 @@ export default function RightSizingView(props: { route: Route }): JSX.Element {
   }
 
   createEffect(() => {
-    ns();
-    m.clear(true);
+    // A NAMESPACE column of the model's own, as in the other lists, across all namespaces.
+    m.clear(props.route.ns === ALL_NS);
     setReport(null);
     void load(false);
   });

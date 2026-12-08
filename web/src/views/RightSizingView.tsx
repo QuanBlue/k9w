@@ -309,6 +309,8 @@ export default function RightSizingView(props: { route: Route }): JSX.Element {
     }
   }
 
+  const openExport = () => setDlg("export");
+
   function act(b: Binding, e: KeyboardEvent) {
     // A dialog on top (the export list, the options) owns the keys.
     if (dlg()) return;
@@ -332,7 +334,7 @@ export default function RightSizingView(props: { route: Route }): JSX.Element {
       case "rsOptions":
         return setDlg("options");
       case "rsExport":
-        return setDlg("export");
+        return openExport();
       case "rsPeriod": {
         const next = nextPeriod(period(), data().meta?.periods);
         if (next.skipped.length) env.flash(`${next.skipped.join(" and ")} need${next.skipped.length > 1 ? "" : "s"} a Prometheus`, "info");
@@ -453,7 +455,7 @@ export default function RightSizingView(props: { route: Route }): JSX.Element {
             error={tableErr()}
             notice={notice()}
             onActivate={() => act({ action: "select" } as Binding, {} as KeyboardEvent)}
-            bar={<SizingBar meta={metaItems()} note={bar()} />}
+            bar={<SizingBar meta={metaItems()} note={bar()} onExport={openExport} />}
             foot={
               <Show when={foot().length}>
                 <div class="rs-foot">
@@ -464,7 +466,7 @@ export default function RightSizingView(props: { route: Route }): JSX.Element {
           />
         }
       >
-        <ProjectionPage cluster={currentCluster()} ns={ns()} period={period()} opts={opts()} scope={scopeOf(props.route.ns)} title="Right-sizing" meta={metaItems()} api={(a) => (projApi = a)} onResult={setProj} />
+        <ProjectionPage cluster={currentCluster()} ns={ns()} period={period()} opts={opts()} scope={scopeOf(props.route.ns)} title="Right-sizing" meta={metaItems()} onExport={openExport} api={(a) => (projApi = a)} onResult={setProj} />
       </Show>
       <Show when={asking()} keyed>
         {(list) => (

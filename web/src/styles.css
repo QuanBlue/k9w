@@ -4603,10 +4603,16 @@ mark.fh {
 .rs-bar {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 2px 3ch;
-  padding: 0 2px;
+  padding: 2px 2px 0;
+}
+.rs-bar-lead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 1.5ch;
 }
 .rs-meta {
   color: var(--dim);

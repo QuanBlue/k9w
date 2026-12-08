@@ -131,6 +131,7 @@ describe("ProjectionPage", () => {
     const [period, setPeriod] = createSignal(over.period ?? "7d");
     const [opts, setOpts] = createSignal(over.opts ?? EMPTY_OPTS);
     const onResult = vi.fn();
+    const onExport = vi.fn();
     let api!: ProjectionApi;
     const root = createNode("root");
     const dispose = render(
@@ -150,13 +151,14 @@ describe("ProjectionPage", () => {
             { label: "period", value: "7d" },
             { label: "headroom", value: "20%" },
           ],
+          onExport,
           api: (a: ProjectionApi) => (api = a),
           onResult,
         }) as any,
       root,
     );
     const grid = () => findAll(root, "div").find((n) => n.props.id === "main-grid")!;
-    return { root, onResult, api: () => api, dispose, setPeriod, setOpts, grid };
+    return { root, onResult, onExport, api: () => api, dispose, setPeriod, setOpts, grid };
   }
   const wait = (ms = 600) => vi.advanceTimersByTimeAsync(ms);
 
@@ -178,6 +180,11 @@ describe("ProjectionPage", () => {
     expect(textOf(metaEl)).toBe("period 7d · headroom 20%");
     expect(findAll(metaEl, "span").filter((n) => n.props.class === "rs-meta-k").map(textOf)).toEqual(["period", "headroom"]);
     expect(findAll(metaEl, "span").filter((n) => n.props.class === "rs-meta-v").map(textOf)).toEqual(["7d", "20%"]);
+    const expBtn = buttons(p.root, "export (x)")[0]!;
+    expect(expBtn.props.tabindex).toBe("-1");
+    expect(expBtn.props.class).toContain("adm-tb");
+    expBtn.props.onClick({ stopPropagation: vi.fn() });
+    expect(p.onExport).toHaveBeenCalledTimes(1);
     // Single wrapper inside Frame: toggling the error banner keeps #main-grid (and active inputs) from losing focus.
     expect(p.root.kids).toHaveLength(1);
     expect(p.root.kids[0]!.tag).toBe("div");
@@ -190,11 +197,14 @@ describe("ProjectionPage", () => {
     expect(saved().c1.targets).toHaveLength(4);
     p.dispose();
 
-    // SizingBar without meta items omits .rs-meta and renders only the description.
+    // SizingBar without meta items omits .rs-meta and still renders the export button and description.
+    const onExport = vi.fn();
     const empty = createNode("root");
-    const stop = render(() => createComponent(SizingBar as any, { meta: [], note: "just a note" }) as any, empty);
+    const stop = render(() => createComponent(SizingBar as any, { meta: [], note: "just a note", onExport }) as any, empty);
     expect(findAll(empty, "div").find((n) => n.props.class === "rs-meta")).toBeUndefined();
-    expect(textOf(empty)).toBe("just a note");
+    expect(textOf(findAll(empty, "p")[0]!)).toBe("just a note");
+    buttons(empty, "export (x)")[0]!.props.onClick({ stopPropagation: vi.fn() });
+    expect(onExport).toHaveBeenCalledTimes(1);
     stop();
   });
 

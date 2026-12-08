@@ -11,8 +11,10 @@ change flags, chart values or the API.
 
 - Right-sizing (`:rsz`): moved the report metadata (`period`, `headroom`, `group`, `horizon`,
   `source`, `saving`) out of the frame title border and into a compact meta line inside the card
-  above the table and on the Projection tab, alongside the tab description (wrapping when narrow).
-  The frame title now keeps only the k9s name, scope, count, filter, and marked/stale tags.
+  above the table and on the Projection tab, alongside the tab description (wrapping when narrow),
+  and added an `export (x)` toolbar button on every tab (including Projection) that opens the
+  XLSX/CSV export picker and returns focus to `#main-grid`. The frame title now keeps only the k9s
+  name, scope, count, filter, and marked/stale tags.
 - RBAC YAML dialog (`Admin > Clusters`, `y`, and `Add cluster > RBAC YAML`): syntax-highlighted
   manifests using the YAML tokenizer (comments with role words and missing-rights lists, keys,
   values, `---` separators, and list dashes in theme variables), wrapped long lines with hanging

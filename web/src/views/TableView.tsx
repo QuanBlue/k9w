@@ -24,6 +24,7 @@ import { Banner, Frame } from "../components/Frame";
 import { lazyDialog } from "../components/Lazy";
 import { emptyText, whereOf } from "../table/empty";
 import { createTableModel, type TableModel } from "../table/model";
+import type { RowState } from "../table/status";
 import { VirtualTable } from "../table/VirtualTable";
 import { armReveal, armShell, disabledReason, hiddenActions, isHistoryRes, isPodRes, writeCtxs, writeErrorText } from "../writes";
 import { scopeOf, useEnv, wireNs, type Env } from "./env";
@@ -148,6 +149,7 @@ export function TableFrame(props: {
    *  below the rows, so they never move. */
   foot?: JSX.Element;
   cellClass?: (col: string, text: string, key: string) => string | undefined;
+  rowState?: (key: string) => RowState | undefined;
   /** Buttons on the selected or hovered row (the admin console). */
   rowActions?: (key: string) => JSX.Element;
   /** Rows can be marked for a bulk action. */
@@ -212,6 +214,7 @@ export function TableFrame(props: {
           id={GRID_ID}
           label={props.label}
           cellClass={props.cellClass}
+          rowState={props.rowState}
           rowActions={props.rowActions}
           markable={props.markable}
           onActivate={() => props.onActivate?.()}

@@ -273,4 +273,15 @@ describe("remaining commands and completions", () => {
     expect(completions("xray pods default extra", reg, ["default"])).toEqual([]);
     expect(completions("pods default extra", reg, ["default"])).toEqual([]);
   });
+
+  it("parses and completes :rightsizing when enabled", () => {
+    const on = { rightSizing: true };
+    expect(parseCommand("rightsizing", reg, on)).toEqual({ kind: "rightsizing" });
+    expect(parseCommand("rsz all", reg, on)).toEqual({ kind: "rightsizing", ns: "" });
+    expect(parseCommand("rightsizing prod", reg, on)).toEqual({ kind: "rightsizing", ns: "prod" });
+    expect(parseCommand("rsz BAD_NS", reg, on)).toMatchObject({ kind: "error", message: expect.stringContaining("invalid namespace") });
+    expect(parseCommand("rsz a b", reg, on)).toMatchObject({ kind: "error", message: "usage: :rightsizing [namespace | all]" });
+    expect(parseCommand("rightsizing", reg)).toMatchObject({ kind: "error", message: expect.stringContaining("unknown command") });
+    expect(completions("ri", reg, [], on)).toContain("rightsizing");
+  });
 });

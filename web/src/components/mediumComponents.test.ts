@@ -275,9 +275,11 @@ describe("Picker", () => {
     expect(onPick).toHaveBeenLastCalledWith("sidecar");
     expect(fireKey("9").preventDefault).not.toHaveBeenCalled();
 
-    // Escape cancels
+    // Escape and MenuBox backdrop click cancel
     fireKey("Escape");
-    expect(onCancel).toHaveBeenCalledTimes(1);
+    const backdrop = all(root, (n) => n.tag === "div" && String(n.props.class ?? "").includes("menu-backdrop"))[0]!;
+    backdrop.props.onMouseDown({ target: backdrop, currentTarget: backdrop, preventDefault: vi.fn() });
+    expect(onCancel).toHaveBeenCalledTimes(2);
 
     // Option click picks
     const opts = all(root, (n) => n.props.role === "option");

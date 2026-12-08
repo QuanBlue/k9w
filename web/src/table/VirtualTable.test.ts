@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createRoot } from "solid-js";
 import type { Node as BaseNode } from "../test/renderer";
+import { setRowMenuSource } from "../components/ContextMenu";
 
 interface DomNode extends BaseNode {
   clientWidth: number;
@@ -206,9 +207,21 @@ describe("VirtualTable", () => {
     expect(m.isMarked("u1")).toBe(false);
     expect(m.selectedKey()).toBe("u1");
 
-    // Fuzzy filter marks matching characters in NAME
+    // Context menu selects the row, prevents default, and opens the row menu at the pointer
+    const opened: { x: number; y: number }[] = [];
+    setRowMenuSource((at) => opened.push(at));
+    const ctxPrevent = vi.fn();
+    rowByKey("u2").props.onContextMenu({ preventDefault: ctxPrevent, clientX: 42, clientY: 99 });
+    expect(ctxPrevent).toHaveBeenCalledTimes(1);
+    expect(m.selectedKey()).toBe("u2");
+    expect(opened).toEqual([{ x: 42, y: 99 }]);
+    setRowMenuSource(undefined);
+
+    // Fuzzy filter marks matching characters in NAME (and handles a row whose cell text differs from row.name)
+    m.apply({ id: "1", t: "diff", upd: [{ uid: "u2", ns: "default", name: "alpha-alias", cells: ["zzz-pod", "0/1", "Pending", 0, "1m"] }] });
     m.setFilter("-f al");
     expect(findAll(root, "mark").length).toBeGreaterThan(0);
+    expect(textOf(rowByKey("u2"))).toContain("zzz-pod");
     m.setFilter("");
 
     // Wheel moves selection; modified or zero wheel events are ignored

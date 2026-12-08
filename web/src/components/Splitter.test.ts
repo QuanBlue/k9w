@@ -81,6 +81,7 @@ vi.mock("../test/renderer", async (orig) => {
 });
 
 import { createComponent, createNode, render } from "../test/renderer";
+import { notifyPrefsApplied } from "../prefsBus";
 import { Splitter } from "./Splitter";
 
 function makeBox(getW: () => number): FakeBox {
@@ -266,6 +267,47 @@ describe("Splitter", () => {
     expect(state.parentBox!.styleProps["--left-w"]).toBe("80px");
     handle.props.onPointerCancel({ pointerId: 1 });
     expect(state.bodyClasses.has("splitting")).toBe(false);
+    dispose();
+  });
+
+  it("handles onPrefsApplied (reset and restore), uncaptured pointerUp, zero-width parent, and null sibling mutation", () => {
+    const root = createNode("root");
+    const dispose = render(
+      () =>
+        createComponent(Splitter as any, {
+          storeKey: "k9w.prefs",
+          edge: "end",
+          cssVar: "--prefs-w",
+          minSized: 10,
+          minOther: 10,
+          label: "Prefs pane",
+        }) as any,
+      root,
+    );
+    const handle = root.kids[0] as SplitNode;
+
+    // onPrefsApplied with saved value restores width
+    state.saved.set("k9w.prefs", 0.3);
+    notifyPrefsApplied();
+    expect(state.parentBox!.styleProps["--prefs-w"]).toBe("300px");
+
+    // onPrefsApplied with cleared value removes CSS var
+    state.saved.delete("k9w.prefs");
+    notifyPrefsApplied();
+    expect(state.parentBox!.styleProps["--prefs-w"]).toBeUndefined();
+
+    // PointerUp when capture was already lost and parent total width is 0
+    handle.props.onPointerDown({ button: 0, pointerId: 9, clientX: 200, preventDefault: vi.fn() });
+    handle.captured.clear();
+    state.parentWidth = 0;
+    handle.props.onPointerUp({ pointerId: 9 });
+    expect(state.saved.has("k9w.prefs")).toBe(false);
+
+    // MutationObserver when sibling disappears (s is null)
+    state.nextBox = null;
+    state.moCallbacks.forEach((cb) => cb());
+    expect(state.roUnobserve).toHaveBeenCalled();
+
     dispose();
   });
 });

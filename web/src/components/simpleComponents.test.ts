@@ -362,5 +362,22 @@ describe("PrimaryDialog", () => {
     );
     expect(textOf(r3)).toContain("kubeconfig /etc/k.");
     d3();
+
+    // Managed + restricted falls back to focusing the close button (cancel is not rendered)
+    const r5 = createNode("root");
+    const d5 = render(
+      () =>
+        createComponent(PrimaryDialog as any, {
+          kubeconfig: mk("/etc/k", "default"),
+          context: mk("", "default"),
+          managed: true,
+          restricted: true,
+          onSave: () => {},
+          onCancel,
+        }) as any,
+      r5,
+    );
+    expect(textOf(r5)).toContain("kubeconfig /etc/k.");
+    d5();
   });
 });

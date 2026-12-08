@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { authorText, changeRows, changeText, getHistory, historyNote, restoreVersion, timeText, type ObjectHistory, type ObjectVersion } from "./changes";
+import { authorText, changeRows, changeText, getHistory, getSecretHistory, historyNote, putSecretHistory, restoreVersion, timeText, type ObjectHistory, type ObjectVersion } from "./changes";
 import { BINDINGS } from "./keys";
 import { disabledReason, isHistoryRes } from "./writes";
 
@@ -64,6 +64,14 @@ describe("change history requests", () => {
     expect(calls[1]![0]).toContain("/api/restore/_/v1/configmaps/default/cm");
     expect(calls[1]![1].method).toBe("POST");
     expect(calls[1]![1].body).toBe(JSON.stringify({ version: "id1", current: "h1" }));
+
+    await getSecretHistory();
+    await getSecretHistory({ background: true });
+    await putSecretHistory(true);
+    expect(calls[2]![0]).toContain("/api/admin/history");
+    expect((calls[3]![1].headers as Record<string, string>)["X-K9w-Background"]).toBe("1");
+    expect(calls[4]![1].method).toBe("PUT");
+    expect(calls[4]![1].body).toBe(JSON.stringify({ secrets: true }));
   });
 });
 

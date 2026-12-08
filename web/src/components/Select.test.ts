@@ -454,4 +454,48 @@ describe("Select and Combobox: the last keys", () => {
     expect(input().props["aria-expanded"]).toBe(false);
     dispose();
   });
+
+  it("combobox with caret toggles popup on mousedown and ignores clicks when disabled", () => {
+    const root = createNode("root");
+    let setDis!: (d: boolean) => void;
+    const dispose = render(() => {
+      const [dis, sd] = createSignal(false);
+      setDis = sd;
+      return createComponent(Combobox as any, {
+        value: "",
+        options: ["alpha", "beta"],
+        caret: true,
+        get disabled() {
+          return dis();
+        },
+        onInput() {},
+        onPick() {},
+      }) as any;
+    }, root);
+    const input = find(root, (n) => n.tag === "input")! as any;
+    input.focus = vi.fn();
+    const caret = find(root, (n) => String(n.props.class ?? "").includes("k-cmb-caret"))!;
+    expect(textOf(caret)).toBe("▾");
+
+    // Clicking caret opens popup and focuses input
+    const pd1 = vi.fn();
+    caret.props.onMouseDown({ preventDefault: pd1 });
+    expect(pd1).toHaveBeenCalledTimes(1);
+    expect(input.focus).toHaveBeenCalledTimes(1);
+    expect(textOf(caret)).toBe("▴");
+    expect(find(root, (n) => n.props.role === "listbox")).toBeDefined();
+
+    // Clicking caret again closes popup
+    caret.props.onMouseDown({ preventDefault: vi.fn() });
+    expect(textOf(caret)).toBe("▾");
+    expect(find(root, (n) => n.props.role === "listbox")).toBeUndefined();
+
+    // Disabled caret ignores mousedown
+    setDis(true);
+    const pd2 = vi.fn();
+    caret.props.onMouseDown({ preventDefault: pd2 });
+    expect(pd2).toHaveBeenCalledTimes(1);
+    expect(find(root, (n) => n.props.role === "listbox")).toBeUndefined();
+    dispose();
+  });
 });

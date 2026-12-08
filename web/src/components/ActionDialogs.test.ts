@@ -333,5 +333,18 @@ describe("DrainDialog (kind='drain')", () => {
     rUnm.dispose();
     rejectDrain(new Error("aborted"));
     await Promise.resolve();
+
+    // Drain plan with a pod having neither reason nor owner, and runDrain returning minimal payload
+    workloadMocks.planDrain.mockResolvedValueOnce({
+      node: "node-1",
+      pods: [{ namespace: "default", name: "bare-pod", action: "evict" }],
+    });
+    workloadMocks.runDrain.mockResolvedValueOnce({ ok: true });
+    const bare = mount(drainProps());
+    await findAll(bare.root, "form")[0]!.props.onSubmit({ preventDefault: vi.fn() });
+    await vi.waitFor(() => expect(textOf(bare.root)).toContain("bare-pod"));
+    findAll(bare.root, "button").find((b) => textOf(b).includes("Drain"))!.props.onClick();
+    await vi.waitFor(() => expect(findAll(bare.root, "button").some((b) => textOf(b).includes("Close"))).toBe(true));
+    bare.dispose();
   });
 });

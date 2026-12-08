@@ -7,7 +7,10 @@ import { EnvCtx, type Env, type ViewHandle } from "../views/env";
 import { chunkText } from "./ChunkFailed";
 import { lazyDialog, lazyOverlay, lazyView } from "./Lazy";
 
-vi.mock("./Frame", () => ({ Frame: (p: { children: unknown }) => p.children, Banner: (p: { children: unknown }) => p.children }));
+vi.mock("./Frame", () => ({
+  Frame: (p: { title: unknown; children: unknown }) => (void p.title, p.children),
+  Banner: (p: { level: unknown; children: unknown }) => (void p.level, p.children),
+}));
 
 type Props = { name: string; onClose: () => void };
 const Part = (p: Props) => `content of ${p.name}`;

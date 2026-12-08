@@ -326,6 +326,23 @@ describe("createDiag", () => {
       return d;
     });
     dispose2();
+
+    // Disposing synchronously from a report subscriber skips scheduling the next poll
+    const { createEffect } = await import("solid-js");
+    mode = "ok";
+    const beforeSync = urls.length;
+    let disposeSync!: () => void;
+    createRoot((d) => {
+      disposeSync = d;
+      const s = createDiag(() => "");
+      createEffect(() => {
+        if (s.report()) disposeSync();
+      });
+    });
+    await vi.advanceTimersByTimeAsync(250);
+    expect(urls.length).toBe(beforeSync + 1);
+    await vi.advanceTimersByTimeAsync(POLL_MS * 2);
+    expect(urls.length).toBe(beforeSync + 1);
     expect(logoState("unreachable", null)).toBe("logo-crit");
     expect(logoState("ok", null)).toBe("");
     expect(logoState("ok", report())).toBe("");

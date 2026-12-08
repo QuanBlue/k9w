@@ -781,5 +781,48 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     expect(api!.isDirty()).toBe(false);
     expect(dirtyEvents[dirtyEvents.length - 1]).toBe(false);
     api!.focus();
+    dispose();
+
+    // Embedded mode (mounted as ClusterEditModal's "Alerts" tab): hides SaveBar, lets s/d bubble,
+    // returns null on save success and error string (including step-up cancel) on save failure.
+    h.views.prod = makeView("prod", { displayName: "Production", enabled: false });
+    let emb: ClusterAlertsPanelHandle | undefined;
+    const embRoot = createNode("root");
+    dispose = render(
+      () =>
+        createComponent(ClusterAlertsPanel as any, {
+          cluster: { id: "prod" },
+          embedded: true,
+          onFlash: flash,
+          ref: (a: ClusterAlertsPanelHandle) => (emb = a),
+        }),
+      embRoot,
+    );
+    await tick();
+    expect(findAll(embRoot, "div").filter((n) => n.props.role === "toolbar")).toHaveLength(0);
+    // Clean save returns null without flashing.
+    flash.mockClear();
+    expect(await emb!.save()).toBeNull();
+    expect(flash).not.toHaveBeenCalled();
+    // s and d keys do not call preventDefault when embedded (bubble to modal footer).
+    const wrap = one(embRoot, "class", "set-wrap al-dlg-wrap");
+    const evS = keyEvent("s");
+    const evD = keyEvent("d");
+    (wrap.props.onKeyDown as (e: KeyboardEvent) => void)(evS);
+    (wrap.props.onKeyDown as (e: KeyboardEvent) => void)(evD);
+    expect(evS.preventDefault).not.toHaveBeenCalled();
+    expect(evD.preventDefault).not.toHaveBeenCalled();
+    // Embedded save success returns null without flashing.
+    click(one(embRoot, "id", "al-in-enabled"));
+    expect(await emb!.save()).toBeNull();
+    expect(flash).not.toHaveBeenCalled();
+    // Embedded save failure returns error string (including step-up cancellation).
+    click(one(embRoot, "id", "al-in-enabled"));
+    const { ApiError } = await import("../../api");
+    h.refuseCall = { fn: "enabled", err: new ApiError(401, "stepup_required", "step up") };
+    expect(await emb!.save()).toContain("two-factor verification");
+    h.refuseCall = { fn: "enabled", err: new Error("500 boom") };
+    expect(await emb!.save()).toContain("boom");
+    h.refuseCall = null;
   });
 });

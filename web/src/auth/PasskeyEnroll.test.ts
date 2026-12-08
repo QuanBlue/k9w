@@ -157,7 +157,7 @@ describe("PasskeyEnroll", () => {
     // Busy guard + abort on dispose ignores late rejection
     mode = "abort";
     const sub = t.form().props.onSubmit({ preventDefault: vi.fn() });
-    expect(textOf(t.btn())).toBe("Waiting for the passkey…");
+    expect(textOf(t.btn())).toBe("<Waiting for the passkey…>");
     await t.form().props.onSubmit({ preventDefault: vi.fn() }); // ignored while busy
     t.dispose();
     rejectPending(new DOMException("aborted", "AbortError"));

@@ -261,10 +261,10 @@ export function ScaleDialog(props: { title: string; current: number | null | und
         </div>
         <div class="row">
           <button type="submit" class="btn" disabled={!valid()}>
-            OK
+            &lt;OK&gt;
           </button>
           <button type="button" class="btn btn-dim" onClick={() => props.onCancel()}>
-            Cancel
+            &lt;Cancel&gt;
           </button>
         </div>
       </form>

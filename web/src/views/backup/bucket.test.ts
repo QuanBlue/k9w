@@ -29,6 +29,14 @@ const h = vi.hoisted(() => ({
   gotBack: 0,
 }));
 
+vi.mock("../../api", async (orig) => {
+  const real = await orig<typeof import("../../api")>();
+  return {
+    ...real,
+    getBackupSettings: async () => ({ settings: [], pending: null, file: "/data/settings.json", restartedAt: "t0" }),
+  };
+});
+
 vi.mock("./api", async (orig) => {
   const real = await orig<typeof import("./api")>();
   return {
@@ -87,7 +95,8 @@ vi.mock("../../auth/stepup", () => ({
 
 import { ApiError } from "../../api";
 import BackupSection, { bucketShown, ConfirmRestoreDialog, PreviewDialog } from "./BackupSection";
-import { BucketPanel, BucketRestoreDialog, IdentityDialog, relative, runText, shortKey } from "./BucketPanel";
+import { BucketRestoreDialog, bucketSections, IdentityDialog, relative, runText, shortKey } from "./BucketPanel";
+import type { CustomSection } from "../SettingsView";
 import { bucketFailure, bucketURL, identityKeys, identityText, keyName, refusalText, runProgress, type BucketObject, type BucketPreviewAnswer, type BucketStatus } from "./api";
 import { BUSY_MS, createBucketModel, IDLE_MS, restorable } from "./bucket";
 
@@ -166,8 +175,39 @@ const button = (root: Node, label: string) => findAll(root, "button").find((b) =
 
 let view: ViewHandle | null = null;
 const flash = vi.fn();
-const env = { me: { groups: ["k9w:super-admin"] }, flash, back: vi.fn(), setView: (v: ViewHandle | null) => (view = v) } as unknown as Env;
+const env = { me: { groups: ["k9w:super-admin"] }, flash, back: vi.fn(), setView: (v: ViewHandle | null) => (view = v), router: { setGuard: () => () => undefined } } as unknown as Env;
 const act = (action: string) => view!.act({ action } as Binding, {} as KeyboardEvent);
+
+function renderSections(opts: Parameters<typeof bucketSections>[0]): { root: Node; dispose: () => void; sections: CustomSection[] } {
+  let sections: CustomSection[] = [];
+  const root = createNode("root");
+  const dispose = render(
+    () =>
+      createComponent(EnvCtx.Provider as any, {
+        value: env,
+        get children() {
+          sections = bucketSections(opts);
+          return sections.map((sec) => {
+            const box = createNode("section");
+            box.props = { "aria-label": sec.title, ...(sec.data ?? {}) };
+            const rows = (sec.rows ?? []).map((r) => {
+              const row = createNode("div");
+              row.props = { id: `set-row-${r.id}`, ...(r.data ?? {}), onClick: () => r.onActivate?.() };
+              const btns = (r.actions ?? []).map((a) => {
+                const b = createNode("button", a.icon);
+                b.props = { "data-act": a.act, "aria-label": a.label, title: a.title, disabled: a.disabled, onClick: a.onClick };
+                return b;
+              });
+              return [row, createNode("span", r.name), r.badge ?? null, r.help ?? null, r.meta ?? null, r.note ?? null, r.control ?? null, ...btns];
+            });
+            return [box, createNode("h3", sec.title), sec.before ?? null, ...rows, sec.after ?? null];
+          });
+        },
+      }) as any,
+    root,
+  );
+  return { root, dispose, sections };
+}
 
 function mount(c: (p: any) => unknown, props: Record<string, unknown> = {}): Node {
   const root = createNode("root");
@@ -192,6 +232,7 @@ beforeEach(() => {
   view = null;
   flash.mockClear();
   vi.stubGlobal("document", { activeElement: null, getElementById: () => null, querySelector: () => null, querySelectorAll: () => [], addEventListener() {}, removeEventListener() {} });
+  vi.stubGlobal("window", { addEventListener() {}, removeEventListener() {} });
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -454,40 +495,41 @@ describe("the panel", () => {
   it("not configured: says how to turn it on, with no button that would fail", async () => {
     const m = createBucketModel();
     await m.load();
-    // Local mode, k9w:super-admin: c (and a button) opens the storage settings; the flags still work.
+    // Local mode, k9w:super-admin: c jumps to Object storage below; activating the row does too.
     let opened = 0;
-    let root = mount(BucketPanel, { m, onRestore() {}, onRun() {}, onRefresh() {}, onConfigure: () => void opened++ });
-    let off = byAttr(root, "data-bucket-off")!;
+    let r = renderSections({ m, now: Date.now(), onRestore() {}, onRun() {}, onRefresh() {}, onConfigure: () => void opened++ });
+    let off = byAttr(r.root, "data-bucket-off")!;
     expect(textOf(off)).toContain("not configured");
-    expect(textOf(off)).toContain("c opens the storage settings");
+    expect(textOf(off)).toContain("Press c to jump to Object storage");
     expect(textOf(off)).toContain("--backup-s3-bucket");
-    const btns = findAll(root, "button");
-    expect(btns).toHaveLength(1);
-    expect(btns[0]!.props["data-act"]).toBe("configure-off");
-    (btns[0]!.props.onClick as () => void)();
+    expect(r.sections[0]!.rows![0]!.onActivate).toBeDefined();
+    r.sections[0]!.rows![0]!.onActivate!();
     expect(opened).toBe(1);
-    expect(byAttr(root, "data-bucket-objects")).toBeUndefined();
-    // A cluster: the Helm values; a cluster admin gets no button that would fail.
-    root = mount(BucketPanel, { m, inCluster: true, locked: true, onRestore() {}, onRun() {}, onRefresh() {}, onConfigure() {} });
-    off = byAttr(root, "data-bucket-off")!;
+    expect(byAttr(r.root, "data-bucket-objects")).toBeUndefined();
+    r.dispose();
+    // A cluster: the Helm values; a cluster admin has no onActivate jump.
+    r = renderSections({ m, now: Date.now(), inCluster: true, locked: true, onRestore() {}, onRun() {}, onRefresh() {}, onConfigure() {} });
+    off = byAttr(r.root, "data-bucket-off")!;
     expect(textOf(off)).toContain("backup.objectStorage.enabled");
-    expect(textOf(off)).not.toContain("c shows");
-    expect(findAll(root, "button")).toHaveLength(0);
-    root = mount(BucketPanel, { m, locked: true, onRestore() {}, onRun() {}, onRefresh() {}, onConfigure() {} });
-    expect(textOf(byAttr(root, "data-bucket-off")!)).toContain("Only members of k9w:super-admin");
-    expect(findAll(root, "button")).toHaveLength(0);
+    expect(textOf(off)).not.toContain("c jumps");
+    expect(r.sections[0]!.rows![0]!.onActivate).toBeUndefined();
+    r.dispose();
+    r = renderSections({ m, now: Date.now(), locked: true, onRestore() {}, onRun() {}, onRefresh() {}, onConfigure() {} });
+    expect(textOf(byAttr(r.root, "data-bucket-off")!)).toContain("Only members of k9w:super-admin");
+    expect(r.sections[0]!.rows![0]!.onActivate).toBeUndefined();
+    r.dispose();
     m.dispose();
   });
 
-  it("configured: the facts, a warning, the rows with the cursor, and the buttons", async () => {
+  it("configured: the facts, a warning, the rows, and the row icon actions", async () => {
     h.status = enabled({ warning: "the last backup to object storage failed (2026-12-02T02:00:02Z): put: HTTP 403", last: run({ ok: false, error: "put: HTTP 403 AccessDenied", key: "k9w/k9w-backup-bad.k9wb" }) });
     h.objects = objs();
     const m = createBucketModel();
     await m.load();
     const onRestore = vi.fn();
     const onRun = vi.fn();
-    const root = mount(BucketPanel, { m, onRestore, onRun, onRefresh() {} });
-    const text = textOf(root);
+    const r = renderSections({ m, now: Date.now(), onRestore, onRun, onRefresh() {} });
+    const text = textOf(r.root);
     expect(text).toContain("http://127.0.0.1:9000");
     expect(text).toContain("k9w-backups");
     expect(text).toContain("an access key from a mounted Secret");
@@ -495,25 +537,23 @@ describe("the panel", () => {
     expect(text).toContain("keeps the newest 14");
     expect(text).toContain("with the stored AI conversations");
     expect(text).toContain("failed: put: HTTP 403 AccessDenied");
-    expect(textOf(byAttr(root, "data-bucket-warning")!)).toContain("failed");
+    expect(textOf(byAttr(r.root, "data-bucket-warning")!)).toContain("failed");
     // Public keys only, shortened.
     expect(text).not.toContain("AGE-SECRET");
-    const rows = findAll(root, "tr").filter((r) => r.props["data-key"] !== undefined);
-    expect(rows.map((r) => r.props["data-kind"])).toEqual(["scheduled", "safety", "other"]);
-    expect(textOf(rows[0]!)).toContain("k9w-backup-20261202-020000.k9wb");
-    expect(textOf(rows[0]!)).toContain("v1.2.3");
-    expect(textOf(rows[1]!)).toContain("safety/k9w-safety-20261201-101500.k9wb");
-    expect(rows[0]!.props["aria-selected"]).toBe(true);
-    expect(rows[1]!.props["aria-selected"]).toBe(false);
-    rows[1]!.props.onClick();
-    expect(rows[1]!.props["aria-selected"]).toBe(true);
-    button(root, "<Restore…>").props.onClick();
-    expect(onRestore).toHaveBeenCalled();
-    button(root, "<Run now>").props.onClick();
-    expect(onRun).toHaveBeenCalled();
-    // A file that is not a backup cannot be restored.
-    m.moveTo(2);
-    expect(button(root, "<Restore…>").props.disabled).toBe(true);
+    const objRows = r.sections[1]!.rows!;
+    expect(objRows.map((x) => x.data?.["data-kind"])).toEqual(["scheduled", "safety", "other"]);
+    expect(objRows[0]!.name).toBe("k9w-backup-20261202-020000.k9wb");
+    expect(text).toContain("v1.2.3");
+    expect(objRows[1]!.name).toBe("safety/k9w-safety-20261201-101500.k9wb");
+    const restoreBtns = findAll(r.root, "button").filter((b) => b.props["data-act"] === "restore");
+    expect(restoreBtns).toHaveLength(3);
+    restoreBtns[1]!.props.onClick();
+    expect(onRestore).toHaveBeenCalledWith(expect.objectContaining({ key: "k9w/safety/k9w-safety-20261201-101500.k9wb" }));
+    findAll(r.root, "button").find((b) => b.props["data-act"] === "run")!.props.onClick();
+    expect(onRun).toHaveBeenCalledTimes(1);
+    // A file that is not a backup has its restore icon disabled.
+    expect(restoreBtns[2]!.props.disabled).toBe(true);
+    r.dispose();
     m.dispose();
   });
 
@@ -521,11 +561,12 @@ describe("the panel", () => {
     h.status = enabled({ last: undefined, lastOK: undefined, running: { id: "x", trigger: "manual", by: "k9w-0", at: "2026-12-02T10:00:00Z", ttlSeconds: 1800 } });
     const m = createBucketModel();
     await m.load();
-    const root = mount(BucketPanel, { m, onRestore() {}, onRun() {}, onRefresh() {} });
-    expect(textOf(byAttr(root, "data-bucket-state")!)).toContain("running");
-    expect(button(root, "<Run now>").props.disabled).toBe(true);
-    expect(textOf(byAttr(root, "data-bucket-empty")!)).toContain("No backup in s3://k9w-backups/k9w/ yet");
-    expect(textOf(byAttr(root, "data-bucket-last")!)).toBe("none yet");
+    const r = renderSections({ m, now: Date.now(), onRestore() {}, onRun() {}, onRefresh() {} });
+    expect(textOf(byAttr(r.root, "data-bucket-state")!)).toContain("running");
+    expect(findAll(r.root, "button").find((b) => b.props["data-act"] === "run")!.props.disabled).toBe(true);
+    expect(textOf(byAttr(r.root, "data-bucket-empty")!)).toContain("No backup in s3://k9w-backups/k9w/ yet");
+    expect(textOf(byAttr(r.root, "data-bucket-last")!)).toBe("none yet");
+    r.dispose();
     m.dispose();
   });
 });
@@ -771,13 +812,14 @@ describe("the section", () => {
     await flush();
     return root;
   }
+  const selectObj = (root: Node, idx: number) => byId(root, `set-row-bk-obj-${idx}`).props.onClick({ target: { closest: () => null } });
 
   it("not configured: the keys that need a bucket do nothing but say so", async () => {
     const root = await section();
     expect(textOf(root)).toContain("not configured");
     act("backupRun");
     expect(flash).toHaveBeenCalledWith("scheduled backups to object storage are not configured", "warn");
-    act("select");
+    act("settingEdit");
     expect(textOf(root)).not.toContain("Restore from the bucket");
     expect(h.runs).toBe(0);
   });
@@ -786,13 +828,14 @@ describe("the section", () => {
     h.status = enabled();
     h.objects = objs();
     const root = await section();
+    selectObj(root, 0);
     const click = vi.fn();
-    view!.act({ action: "select" } as Binding, { target: { closest: (sel: string) => (sel.includes("button") ? { click } : null) } } as unknown as KeyboardEvent);
+    view!.act({ action: "settingEdit" } as Binding, { target: { closest: (sel: string) => (sel.includes("button") ? { click } : null) } } as unknown as KeyboardEvent);
     expect(click).toHaveBeenCalledTimes(1);
     expect(textOf(root)).not.toContain("Age secret key");
     expect(flash).not.toHaveBeenCalled();
-    // Not on a button (the page itself has the focus): the restore from the object under the cursor.
-    view!.act({ action: "select" } as Binding, { target: { closest: () => null } } as unknown as KeyboardEvent);
+    // Not on a button (the list itself has the focus): Enter restores the bucket object under the cursor.
+    view!.act({ action: "settingEdit" } as Binding, { target: { closest: () => null } } as unknown as KeyboardEvent);
     await flush();
     expect(click).toHaveBeenCalledTimes(1);
     expect(textOf(root)).toContain("Age secret key");
@@ -810,12 +853,14 @@ describe("the section", () => {
     // A run is going on: the key does nothing.
     act("backupRun");
     expect(flash).toHaveBeenCalledWith("a backup is running already", "warn");
+    selectObj(root, 0);
     act("down");
     act("down");
-    act("select");
-    expect(flash).toHaveBeenCalledWith("no backup under the cursor", "warn");
-    act("top");
-    act("select");
+    act("settingEdit");
+    expect(flash).toHaveBeenCalledWith("not a backup file (.k9wb)", "warn");
+    act("up");
+    act("up");
+    act("settingEdit");
     await flush();
     expect(textOf(root)).toContain("Restore from the bucket");
     expect(textOf(root)).toContain("k9w-backup-20261202-020000.k9wb");
@@ -828,8 +873,8 @@ describe("the section", () => {
     h.status = enabled();
     h.objects = objs();
     const root = await section();
-    act("down");
-    act("select");
+    selectObj(root, 1);
+    act("settingEdit");
     await flush();
     const obj = objs()[1]!;
     const field = byId(root, "bk-identity");
@@ -862,7 +907,8 @@ describe("the section", () => {
     h.status = enabled();
     h.objects = objs();
     const root = await section();
-    act("select");
+    selectObj(root, 0);
+    act("settingEdit");
     await flush();
     byId(root, "bk-identity").value = KEY;
     await submit(root);
@@ -872,7 +918,8 @@ describe("the section", () => {
     expect(textOf(root)).not.toContain("nothing written yet");
     expect(h.restores).toHaveLength(0);
     // A click outside closes the key dialog too.
-    act("select");
+    selectObj(root, 0);
+    act("settingEdit");
     await flush();
     overlay(root).props.onMouseDown({ target: overlay(root), preventDefault() {} });
     await flush();
@@ -882,14 +929,15 @@ describe("the section", () => {
   it("r reads the status and the list again; the status is not read while a dialog is open", async () => {
     h.status = enabled();
     h.objects = objs();
-    await section();
+    const root = await section();
     const s = h.statusCalls;
     const o = h.objectCalls;
     act("backupRefresh");
     await flush();
     expect(h.statusCalls).toBe(s + 1);
     expect(h.objectCalls).toBe(o + 1);
-    act("select");
+    selectObj(root, 0);
+    act("settingEdit");
     await flush();
     const s2 = h.statusCalls;
     await vi.advanceTimersByTimeAsync(IDLE_MS * 3);
@@ -965,13 +1013,13 @@ describe("the panel and dialogs: the remaining wordings", () => {
     h.status = enabled({ credentials: undefined, recipients: ["age1aaaa", "age1bbbb"], running: { id: "other", trigger: "schedule", at: "2026-12-02T02:00:00Z", ttlSeconds: 1800 } });
     const m = createBucketModel();
     await m.load();
-    const p = mountD(BucketPanel, { m, onRestore() {}, onRun() {}, onRefresh() {} });
-    const facts = textOf(byAttr(p.root, "data-bucket-facts")!);
-    expect(facts).toContain("running (scheduled, since");
-    expect(facts).not.toContain(", on ");
-    expect(facts).toContain("2 age public keys");
-    expect(facts).toContain("age1aaaa, age1bbbb");
-    expect(facts).toContain("-");
+    const p = renderSections({ m, now: Date.now(), onRestore() {}, onRun() {}, onRefresh() {} });
+    const text = textOf(p.root);
+    expect(text).toContain("running (scheduled, since");
+    expect(text).not.toContain(", on ");
+    expect(text).toContain("2 age public keys");
+    expect(text).toContain("age1aaaa, age1bbbb");
+    expect(text).toContain("credentials: -");
     p.dispose();
     m.dispose();
 
@@ -986,7 +1034,7 @@ describe("the panel and dialogs: the remaining wordings", () => {
       h.status = enabled({ last });
       await m2.load(true);
       expect(m2.run()?.p).toBe("done");
-      const q = mountD(BucketPanel, { m: m2, onRestore() {}, onRun() {}, onRefresh() {} });
+      const q = renderSections({ m: m2, now: Date.now(), onRestore() {}, onRun() {}, onRefresh() {} });
       expect(textOf(q.root)).toContain(want);
       q.dispose();
       m2.dispose();
@@ -1040,17 +1088,20 @@ describe("the panel and dialogs: the remaining wordings", () => {
 });
 
 describe("the panel: web identity and a cluster's unlocked hint", () => {
-  it("names a web identity, and tells a super-admin in a cluster that c shows the values", async () => {
+  it("names a web identity, and tells a super-admin in a cluster that c jumps to the values", async () => {
     h.status = enabled({ credentials: "web identity" });
     const m = createBucketModel();
     await m.load();
-    expect(textOf(mount(BucketPanel, { m, onRestore() {}, onRun() {}, onRefresh() {} }))).toContain("a web identity token (IRSA)");
+    const r1 = renderSections({ m, now: Date.now(), onRestore() {}, onRun() {}, onRefresh() {} });
+    expect(textOf(r1.root)).toContain("a web identity token (IRSA)");
+    r1.dispose();
     m.dispose();
     h.status = { enabled: false };
     const off = createBucketModel();
     await off.load();
-    const root = mount(BucketPanel, { m: off, inCluster: true, onRestore() {}, onRun() {}, onRefresh() {}, onConfigure() {} });
-    expect(textOf(byAttr(root, "data-bucket-off")!)).toContain("c shows the settings and a values snippet.");
+    const r2 = renderSections({ m: off, now: Date.now(), inCluster: true, onRestore() {}, onRun() {}, onRefresh() {}, onConfigure() {} });
+    expect(textOf(byAttr(r2.root, "data-bucket-off")!)).toContain("c jumps to the settings and Helm values snippet below.");
+    r2.dispose();
     off.dispose();
   });
 });

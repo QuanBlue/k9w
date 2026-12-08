@@ -170,7 +170,9 @@ function Console(props: { section: () => AdminSection }): JSX.Element {
             )}
           </For>
         </ul>
-        <p class="side-hint">Tab ⇄ content</p>
+        <p class="side-hint">
+          <b>&lt;tab&gt;</b> ⇄ content
+        </p>
       </aside>
       <Splitter storeKey="k9w.adminSideWidth" edge="start" cssVar="--side-w" minSized={22} minOther={30} label="Sidebar width" />
       <div class="admin-main">

@@ -84,7 +84,7 @@ export default function PasskeyEnroll(props: { dispatch: (e: AuthEvent) => void;
       </Show>
       <ErrLine text={err()} limit={rl.text()} />
       <button type="submit" class="btn btn-primary" disabled={busy() || rl.wait() > 0}>
-        {busy() ? "Waiting for the passkey…" : "<Create passkey>"}
+        {busy() ? "<Waiting for the passkey…>" : "<Create passkey>"}
       </button>
       {props.children}
     </form>

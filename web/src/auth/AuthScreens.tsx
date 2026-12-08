@@ -5,6 +5,7 @@
 
 import { createSignal, For, lazy, Match, onCleanup, onMount, Show, Suspense, Switch, type JSX } from "solid-js";
 import { chunkText, orElse } from "../components/ChunkFailed";
+import { moveBetweenButtons } from "../components/Dialogs";
 import { DialogBox, Hints } from "../components/MenuBox";
 import { ApiError, choosePassword, enrollConfirm, enrollStart, errorText, getAuthMethods, login, logout, stepUp, verifyRecovery, verifyTotp, waitText, type AuthMethods } from "../api";
 import type { AuthEvent } from "./machine";
@@ -13,6 +14,7 @@ import { finishStepUp } from "./stepup";
 import { CODE_LENGTH, CodeInput } from "./CodeInput";
 import { MIN_PASSWORD } from "./password";
 import { PasswordInput } from "../components/PasswordInput";
+import { Check } from "../components/Check";
 
 type Dispatch = (e: AuthEvent) => void;
 
@@ -253,7 +255,7 @@ export function LoginScreen(props: { dispatch: Dispatch; notice?: string }): JSX
         <PasswordInput ref={pass} id="login-pass" name="password" autocomplete="current-password" required />
         <ErrLine text={err()} limit={rl.text()} />
         <button type="submit" class="btn btn-primary" disabled={busy() || rl.wait() > 0}>
-          {busy() ? "Signing in…" : "<Sign in>"}
+          {busy() ? "<Signing in…>" : "<Sign in>"}
         </button>
       </form>
     </AuthBox>
@@ -376,7 +378,7 @@ export function TotpScreen(props: { dispatch: Dispatch; user?: string; methods?:
             <p class="auth-help">Use your passkey: fingerprint, face, screen lock or security key.</p>
             <ErrLine text={err()} limit={rl.text()} />
             <button ref={passkeyButton} type="button" class="btn btn-primary" disabled={passkey.waiting() || rl.wait() > 0} onClick={() => void usePasskey()}>
-              {passkey.waiting() ? "Waiting for the passkey…" : "<Use passkey>"}
+              {passkey.waiting() ? "<Waiting for the passkey…>" : "<Use passkey>"}
             </button>
           </Match>
           <Match when={mode() === "recovery"}>
@@ -384,7 +386,7 @@ export function TotpScreen(props: { dispatch: Dispatch; user?: string; methods?:
             <input ref={(el) => (input = el)} id="totp-recovery" name="recoveryCode" autocomplete="off" autocapitalize="off" inputmode="text" spellcheck={false} required />
             <ErrLine text={err()} limit={rl.text()} />
             <button type="submit" class="btn" disabled={busy() || rl.wait() > 0}>
-              {busy() ? "Verifying…" : "<Verify>"}
+              {busy() ? "<Verifying…>" : "<Verify>"}
             </button>
           </Match>
           <Match when={mode() === "code"}>
@@ -404,7 +406,7 @@ export function TotpScreen(props: { dispatch: Dispatch; user?: string; methods?:
             />
             <ErrLine text={err()} limit={rl.text()} />
             <button type="submit" class="btn" disabled={busy() || rl.wait() > 0 || code().length !== CODE_LENGTH}>
-              {busy() ? "Verifying…" : "<Verify>"}
+              {busy() ? "<Verifying…>" : "<Verify>"}
             </button>
           </Match>
         </Switch>
@@ -495,7 +497,7 @@ export function ChangePasswordScreen(props: { dispatch: Dispatch; user?: string 
         <PasswordInput ref={again} id="newpw-again" name="new-password-again" autocomplete="new-password" required />
         <ErrLine text={err()} limit={rl.text()} />
         <button type="submit" class="btn btn-primary" disabled={busy() || rl.wait() > 0}>
-          {busy() ? "Saving…" : "<Save password>"}
+          {busy() ? "<Saving…>" : "<Save password>"}
         </button>
         <SwitchAccount dispatch={props.dispatch} user={props.user} onError={setErr} disabled={busy()} />
       </form>
@@ -689,7 +691,7 @@ export function EnrollScreen(props: { dispatch: Dispatch; user?: string; methods
           </Show>
           <ErrLine text={err()} limit={rl.text()} />
           <button type="submit" class="btn" disabled={busy() || !secret() || rl.wait() > 0 || code().length !== CODE_LENGTH}>
-            {busy() ? "Confirming…" : "<Confirm>"}
+            {busy() ? "<Confirming…>" : "<Confirm>"}
           </button>
           <Show when={offerPasskey()}>
             <button type="button" class="link" disabled={busy()} onClick={() => setWay("passkey")}>
@@ -747,9 +749,9 @@ export function RecoveryScreen(props: { codes: string[]; dispatch: Dispatch }): 
         <div class="auth-notice" role="status">
           {copied() ?? ""}
         </div>
-        <label class="check">
-          <input ref={check} type="checkbox" checked={saved()} onChange={(e) => setSaved(e.currentTarget.checked)} /> I saved my recovery codes
-        </label>
+        <Check class="check" inputRef={(el) => (check = el)} checked={saved()} onChange={setSaved}>
+          I saved my recovery codes
+        </Check>
         <button type="button" class="btn" disabled={!saved()} onClick={() => props.dispatch({ e: "codesSaved" })}>
           &lt;Continue&gt;
         </button>
@@ -793,6 +795,7 @@ export function DeniedScreen(props: { message: string; onRetry: () => void }): J
 
 /** Modal for stepup_required: a code or a passkey, then the caller retries. */
 export function StepUpDialog(): JSX.Element {
+  let root!: HTMLDivElement;
   let input: HTMLInputElement | undefined;
   let passkeyButton: HTMLButtonElement | undefined;
   let cancelButton!: HTMLButtonElement;
@@ -869,25 +872,37 @@ export function StepUpDialog(): JSX.Element {
   };
 
   return (
-    <div class="overlay menu-backdrop menu-page" role="dialog" aria-modal="true" aria-labelledby="stepup-title" onMouseDown={(e) => e.target === e.currentTarget && finishStepUp(false)}>
+    <div
+      ref={root}
+      class="overlay menu-backdrop menu-page"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="stepup-title"
+      onMouseDown={(e) => e.target === e.currentTarget && (e.preventDefault(), finishStepUp(false))}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          finishStepUp(false);
+          return;
+        }
+        moveBetweenButtons(root, e);
+      }}
+    >
       <DialogBox title="Verify it's you" titleId="stepup-title" class="dialog-auth" foot={<Hints items={[["enter", "verify"], ["esc", "cancel"]]} />}>
         <p class="auth-help">This action needs a recent two-factor verification. {help()}</p>
         <form
           class="auth-form"
           onSubmit={submit}
           onKeyDown={(e) => {
-            if (e.key === "Escape") {
-              e.preventDefault();
-              e.stopPropagation();
-              finishStepUp(false);
-            } else if (e.target === passkeyButton && /^\d$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) {
+            if (e.target === passkeyButton && /^\d$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) {
               input?.focus(); // typing a code: the digit goes into the field
             }
           }}
         >
           <Show when={hasPasskey()}>
             <button ref={passkeyButton} type="button" class="btn stepup-passkey" disabled={busy() || passkey.waiting() || rl.wait() > 0} onClick={() => void usePasskey()}>
-              {passkey.waiting() ? "Waiting for the passkey…" : "<Use passkey>"}
+              {passkey.waiting() ? "<Waiting for the passkey…>" : "<Use passkey>"}
             </button>
           </Show>
           <Show when={hasCode()}>
@@ -910,7 +925,7 @@ export function StepUpDialog(): JSX.Element {
           <div class="row">
             <Show when={hasCode()}>
               <button type="submit" class="btn" disabled={busy() || rl.wait() > 0 || code().length !== CODE_LENGTH}>
-                {busy() ? "Verifying…" : "<Verify>"}
+                {busy() ? "<Verifying…>" : "<Verify>"}
               </button>
             </Show>
             <button ref={cancelButton} type="button" class="btn btn-dim" onClick={() => finishStepUp(false)}>

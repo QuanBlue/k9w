@@ -645,7 +645,7 @@ describe("AdminAI", () => {
     all(ownRow, (n) => n.tag === "input")[0]!.props.onInput({ currentTarget: { value: "30" } });
 
     // Add group limit, edit it, remove it; add again when no free groups left warns.
-    const addGrpBtn = all(m.root, (n) => n.tag === "button").find((b) => textOf(b).includes("+ group limit"))!;
+    const addGrpBtn = all(m.root, (n) => n.tag === "button").find((b) => textOf(b).includes("Add group limit"))!;
     addGrpBtn.props.onClick(); // adds "ops"
     addGrpBtn.props.onClick(); // no free groups left -> warns
     const lg0 = find(m.root, (n) => n.props.id === "aia-row-lg0")!;
@@ -653,7 +653,7 @@ describe("AdminAI", () => {
     find(lg0, (n) => n.tag === "button")!.props.onClick(); // remove button
 
     // Add user limit button (invalid empty -> warns, valid -> adds).
-    const addUserBtn = all(m.root, (n) => n.tag === "button").find((b) => textOf(b).includes("+ user limit"))!;
+    const addUserBtn = all(m.root, (n) => n.tag === "button").find((b) => textOf(b).includes("Add user limit"))!;
     const addUserInp = decorateNode(find(m.root, (n) => n.props.id === "aia-add-user")!);
     addUserInp.value = "";
     addUserBtn.props.onClick({ currentTarget: decorateNode(addUserBtn) });
@@ -877,7 +877,7 @@ describe("AdminAI", () => {
 
     // Verify openai placeholder, freeGroups empty (devs already in groupLimits), metricsSecret === "web"
     expect(all(m.root, (n) => hasClass(n, "aia-url")).some((n) => String(n.props.placeholder).includes("api.openai.com"))).toBe(true);
-    expect(textOf(m.root)).toContain("delete secret");
+    expect(textOf(m.root)).toContain("Delete secret");
 
     // aiaReset when source === "none" warns "no configuration was saved on the web"
     m.act("aiaReset");
@@ -934,7 +934,7 @@ describe("AdminAI", () => {
     await flush();
 
     // Delete provider confirm text: singular (1 person has), plural (2 people have), and "(new)" for empty id
-    const delProvBtns = () => all(m.root, (n) => hasClass(n, "aia-prov")).map((p) => all(p, (n) => n.tag === "button").find((b) => textOf(b).trim() === "delete")!);
+    const delProvBtns = () => all(m.root, (n) => hasClass(n, "aia-prov")).map((p) => find(p, (n) => hasClass(n, "aia-del"))!);
     delProvBtns()[0]!.props.onClick();
     expect(textOf(m.root)).toContain("1 person has");
     all(m.root, (n) => n.tag === "button").find((b) => textOf(b).includes("Cancel"))!.props.onClick();

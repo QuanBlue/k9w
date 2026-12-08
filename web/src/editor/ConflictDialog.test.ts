@@ -41,15 +41,17 @@ describe("ConflictDialog", () => {
     );
 
     const buttons = () => findAll(root, "button");
+    const plain = (b: ReturnType<typeof buttons>[number]) => textOf(b).replace(/&lt;/g, "<").replace(/&gt;/g, ">");
     expect(textOf(root)).toContain("Pod was updated.");
-    expect(buttons().map(textOf)).toEqual(["Reload", "Diff", "Keep editing"]);
+    expect(buttons().map(plain)).toEqual(["<Reload>", "<Diff>", "<Keep editing>"]);
+    expect(buttons()[2]!.props.class).toContain("btn-dim");
 
     // Toggle diff on: shows deletions, additions, and ellipsis separator
-    const diffBtn = () => buttons().find((b) => textOf(b) === "Diff" || textOf(b) === "Hide diff")!;
+    const diffBtn = () => buttons().find((b) => plain(b) === "<Diff>" || plain(b) === "<Hide diff>")!;
     expect(diffBtn().props["aria-pressed"]).toBe(false);
     diffBtn().props.onClick();
     expect(diffBtn().props["aria-pressed"]).toBe(true);
-    expect(textOf(diffBtn())).toBe("Hide diff");
+    expect(plain(diffBtn())).toBe("<Hide diff>");
     const pre = findAll(root, "pre")[0]!;
     expect(textOf(pre)).toContain("- line 0: old");
     expect(textOf(pre)).toContain("+ line 0: new");
@@ -60,9 +62,9 @@ describe("ConflictDialog", () => {
     expect(findAll(root, "pre")).toHaveLength(0);
 
     // Reload and Keep editing buttons
-    buttons().find((b) => textOf(b) === "Reload")!.props.onClick();
+    buttons().find((b) => plain(b) === "<Reload>")!.props.onClick();
     expect(onReload).toHaveBeenCalledTimes(1);
-    buttons().find((b) => textOf(b) === "Keep editing")!.props.onClick();
+    buttons().find((b) => plain(b) === "<Keep editing>")!.props.onClick();
     expect(onClose).toHaveBeenCalledTimes(1);
 
     dispose();

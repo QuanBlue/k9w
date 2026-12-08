@@ -1438,7 +1438,7 @@ ${open() ? "click to hide the details" : "click for the details (t: all)"}`}
               </Show>
             </div>
             <div class="ai-side-foot ai-dim" title="j/k move · enter open · r rename · d delete · / filter · tab back to the input">
-              <b>j/k</b> <b>↵</b> open <b>r</b> <b>d</b> <b>/</b> filter
+              <b>&lt;j/k&gt;</b> <b>&lt;enter&gt;</b> open <b>&lt;r&gt;</b> <b>&lt;d&gt;</b> <b>&lt;/&gt;</b> filter
             </div>
           </nav>
           {/* Drag to widen or narrow the history; a double click restores the default. */}
@@ -1744,7 +1744,11 @@ ${dataNote(m())}`} onMouseDown={(e) => e.preventDefault()} onClick={() => setPic
                 </div>
                 <Show when={fresh() && model()}>
                   <div class="ai-welcome-keys ai-dim">
-                    <b>/</b> commands <b>shift-tab</b> model <b>ctrl-o</b> models <b>ctrl-e</b> full screen <b>tab</b> next pane
+                    <b>&lt;/&gt;</b> commands <b>&lt;shift-tab&gt;</b> model
+                    <Show when={props.mode !== "full"}>
+                      {" "}<b>&lt;ctrl-o&gt;</b> models <b>&lt;ctrl-e&gt;</b> full screen
+                    </Show>{" "}
+                    <b>&lt;tab&gt;</b> next pane
                   </div>
                 </Show>
                 <Show when={fresh() && model()}>

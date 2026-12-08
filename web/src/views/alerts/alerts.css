@@ -129,6 +129,16 @@
   user-select: all;
 }
 
+.al-dlg-wrap.al-embedded {
+  max-height: none;
+  overflow: visible;
+}
+
+.al-dlg-wrap.al-embedded .al-dlg-list {
+  overflow: visible;
+  padding-right: 0;
+}
+
 .al-dlg-wrap .set-keyhint .linklike {
   color: inherit;
   font-size: inherit;

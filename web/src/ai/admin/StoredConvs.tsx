@@ -76,9 +76,9 @@ export function StoredConvs(props: { disabled?: boolean }): JSX.Element {
               <table class="aia-usage aia-convs">
                 <thead>
                   <tr>
-                    <th>user</th>
-                    <th>conversations</th>
-                    <th>size</th>
+                    <th>USER</th>
+                    <th>CONVERSATIONS</th>
+                    <th>SIZE</th>
                     <th />
                   </tr>
                 </thead>
@@ -90,8 +90,15 @@ export function StoredConvs(props: { disabled?: boolean }): JSX.Element {
                         <td>{u.count}</td>
                         <td>{humanBytes(u.bytes)}</td>
                         <td>
-                          <button type="button" class="tool aia-convs-del" disabled={props.disabled || busy()} title={`Delete the conversations of ${u.user}`} onClick={() => setAsk(u.user)}>
-                            delete
+                          <button
+                            type="button"
+                            class="tool set-ico set-ico-danger aia-convs-del"
+                            disabled={props.disabled || busy()}
+                            aria-label={`Delete conversations of ${u.user}`}
+                            title={`Delete the conversations of ${u.user}`}
+                            onClick={() => setAsk(u.user)}
+                          >
+                            ×
                           </button>
                         </td>
                       </tr>

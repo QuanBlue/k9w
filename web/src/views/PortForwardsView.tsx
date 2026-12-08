@@ -108,7 +108,7 @@ export default function PortForwardsView(): JSX.Element {
         label="Port forwards"
         error={err()}
         onActivate={() => act({ action: "select" } as Binding)}
-        bar={<p class="pf-bar">shift-f on a pod, container or service starts a forward. It ends after 15 minutes without traffic, and when you sign out or verify a new two-factor code.</p>}
+        bar={<p class="pf-bar">&lt;shift-f&gt; on a pod, container or service starts a forward. It ends after 15 minutes without traffic, and when you sign out or verify a new two-factor code.</p>}
       />
       <Show when={stopping()} keyed>
         {(f) => (

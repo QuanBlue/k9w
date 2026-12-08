@@ -217,7 +217,7 @@ export type Action =
  *   adminSide: the sidebar has the focus; audit: the audit log; settings: the Security and Server forms;
  *   aiadmin: the AI section (providers, keys, limits); stats: the Statistics section (range d w m, refresh r);
  *   alerts: the Alerts overview (Enter opens that cluster's alerts settings, r reads again)
- *   backup: the Backup section (e export, i import / restore, n run a backup to object storage now, Enter restore from the backup under the cursor, r read again)
+ *   backup: the Backup section (e export, i import / restore, n run a backup to object storage now, Enter edit / activate / restore from bucket, r refresh, c jump to object storage, t test storage, s save, d discard, u undo, x remove web value)
  * - pf: port forward (shift-f) on pods, containers and services, when the server has it on;
  *   pfview: the list of the person's own forwards (:pf)
  * - rightsizing: the right-sizing view (1-4 the tabs Workloads, Volumes, Nodes, Projection; u applies a suggestion, d describes the workload, p cycles the period, v groups, o options, x exports, r reads again)
@@ -274,7 +274,6 @@ export type KeyCtx =
   | "aiadmin"
   | "stats"
   | "backup"
-  | "backupStorage"
   | "alerts"
   | "pf"
   | "pfview"
@@ -453,7 +452,7 @@ export const BINDINGS: readonly Binding[] = [
     keys: ["e"],
     action: "clusterEdit",
     help: "Edit",
-    info: "Edit the cluster's name, mark, or connection credentials. Super-admins may edit connections and the primary cluster; cluster admins may edit their remote clusters' name and mark.",
+    info: "Open the Edit cluster modal with tabs for General (name and connection), Access, Label & colour, Metrics source, Right-sizing, RBAC YAML, and Alerts. Super-admins see all tabs; cluster admins see their permitted tabs.",
     ctx: "clusters",
     group: "resource",
     hint: true,
@@ -461,34 +460,31 @@ export const BINDINGS: readonly Binding[] = [
   {
     keys: ["x"],
     action: "clusterAccess",
-    help: "Access",
+    help: "Access (Edit > Access tab)",
     info: "Choose who may use the cluster, with which role and namespaces. Super-admins manage all roles; cluster admins manage viewer and editor entries.",
     ctx: "clusters",
     group: "resource",
-    hint: true,
   },
   {
     keys: ["m"],
     action: "clusterLook",
-    help: "Label & colour",
+    help: "Label & colour (Edit > Label & colour tab)",
     info: "Set the header badge label and colour shown in the header, picker, and overview. Super-admins and cluster admins may change it.",
     ctx: "clusters",
     group: "resource",
-    hint: true,
   },
   {
     keys: ["p"],
     action: "clusterMetrics",
-    help: "Metrics source",
+    help: "Metrics source (Edit > Metrics source tab)",
     info: "Set the Prometheus or VictoriaMetrics URL for right-sizing and AI metrics. Super-admins may edit it; cluster admins see only its kind.",
     ctx: "clusters",
     group: "resource",
-    hint: true,
   },
   {
     keys: ["n"],
     action: "clusterAlerts",
-    help: "Alerts",
+    help: "Alerts (Edit > Alerts tab)",
     info: "Configure Telegram alerts, rules, limits, and group link for this cluster. Super-admins set the bot token and group link; cluster admins may edit switch, rules, and limits.",
     ctx: "clusters",
     group: "resource",
@@ -496,11 +492,10 @@ export const BINDINGS: readonly Binding[] = [
   {
     keys: ["R"],
     action: "clusterSizing",
-    help: "Right-sizing",
-    info: "Turn right-sizing on or off without a restart; applies to every replica. Super-admin only.",
+    help: "Right-sizing (Edit > Right-sizing tab)",
+    info: "Turn right-sizing on or off without a restart; applies to every cluster, every replica. Super-admin only.",
     ctx: "clusters",
     group: "resource",
-    hint: true,
   },
   {
     keys: ["t"],
@@ -514,11 +509,10 @@ export const BINDINGS: readonly Binding[] = [
   {
     keys: ["y"],
     action: "clusterRbac",
-    help: "RBAC YAML",
+    help: "RBAC YAML (Edit > RBAC YAML tab)",
     info: "View, copy, or download the Kubernetes RBAC manifest to apply on the cluster. Super-admin only.",
     ctx: "clusters",
     group: "resource",
-    hint: true,
   },
   {
     keys: ["C-d"],
@@ -537,7 +531,6 @@ export const BINDINGS: readonly Binding[] = [
     info: "Explain what every column and status term in the Clusters table means. Available to any admin.",
     ctx: "clusters",
     group: "resource",
-    hint: true,
   },
   // admin console
   { keys: digits(1, 9), action: "adminSection", help: "Section 1 Users, 2 Clusters, 3 Security, 4 Server, 5 AI, 6 Alerts, 7 Backup, 8 Statistics, 9 Audit", ctx: "admin", group: "navigation" },
@@ -581,13 +574,17 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["Enter"], action: "select", help: "Open cluster alerts", info: "Open the selected cluster's Telegram alerts settings.", ctx: "alerts", group: "resource", hint: true },
   { keys: ["r"], action: "alertsRefresh", help: "Refresh", info: "Read every cluster's alert status again.", ctx: "alerts", group: "resource", hint: true },
   { keys: ["Escape"], action: "escape", help: "Back", ctx: "alerts", group: "general", hint: true },
-  { keys: ["e"], action: "backupExport", help: "Export a backup (download)", ctx: "backup", group: "resource", hint: true },
-  { keys: ["i"], action: "backupImport", help: "Import a backup and restore it (replaces everything)", ctx: "backup", group: "resource", hint: true },
-  { keys: ["n"], action: "backupRun", help: "Run a backup to object storage now", ctx: "backup", group: "resource", hint: true },
-  { keys: ["Enter"], action: "select", help: "Restore from the backup in the bucket under the cursor", ctx: "backup", group: "resource", hint: true },
-  { keys: ["r"], action: "backupRefresh", help: "Read the bucket's status and backups again", ctx: "backup", group: "resource", hint: true },
-  { keys: ["c"], action: "backupConfigure", help: "Object storage settings: where the scheduled backups go", ctx: "backup", group: "resource", hint: true },
-  { keys: ["t"], action: "backupTest", help: "Test the storage with the values on screen (nothing is saved)", ctx: "backupStorage", group: "resource", hint: true },
+  { keys: ["e"], action: "backupExport", help: "Export backup", ctx: "backup", group: "resource", hint: true },
+  { keys: ["i"], action: "backupImport", help: "Import & restore", ctx: "backup", group: "resource", hint: true },
+  { keys: ["n"], action: "backupRun", help: "Run backup now", ctx: "backup", group: "resource", hint: true },
+  { keys: ["r"], action: "backupRefresh", help: "Refresh bucket", ctx: "backup", group: "resource", hint: true },
+  { keys: ["c"], action: "backupConfigure", help: "Object storage settings", ctx: "backup", group: "resource", hint: true },
+  { keys: ["t"], action: "backupTest", help: "Test object storage", ctx: "backup", group: "resource", hint: true },
+  { keys: ["Enter", " "], action: "settingEdit", help: "Edit / toggle / run row", ctx: "backup", group: "resource", hint: true },
+  { keys: ["x"], action: "settingReset", help: "Remove the web value (flag, environment or default applies again)", ctx: "backup", group: "resource" },
+  { keys: ["u"], action: "settingUndo", help: "Undo this row's edit", ctx: "backup", group: "resource" },
+  { keys: ["s"], action: "settingSave", help: "Save", ctx: "backup", group: "resource", hint: true },
+  { keys: ["d"], action: "settingDiscard", help: "Discard the edits", ctx: "backup", group: "resource", hint: true },
   { keys: ["Escape"], action: "escape", help: "Back", ctx: "backup", group: "general", hint: true },
   // describe / YAML
   { keys: ["/"], action: "filter", help: "Search", ctx: "text", group: "general", hint: true },

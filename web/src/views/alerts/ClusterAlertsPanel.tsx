@@ -14,7 +14,7 @@
 //     on the TELEGRAM GROUP row, with their keys listed in "? keys".
 
 import { createEffect, createMemo, createSignal, For, Match, onCleanup, onMount, Show, Switch, type JSX } from "solid-js";
-import { errorText } from "../../api";
+import { ApiError, errorText } from "../../api";
 import { withStepUp } from "../../auth/stepup";
 import { ConfirmDialog } from "../../components/Dialogs";
 import { Banner } from "../../components/Frame";
@@ -130,12 +130,15 @@ const sameRule = (a: Rule, b: Rule, k: Kind) =>
 
 export interface ClusterAlertsPanelHandle {
   isDirty: () => boolean;
+  save: () => Promise<string | null>;
   discard: () => void;
   focus: () => void;
 }
 
 export interface ClusterAlertsPanelProps {
   cluster: { id: string; displayName?: string; primary?: boolean };
+  /** True when mounted as a tab inside ClusterEditModal (uses the modal's shared Save/Discard bar). */
+  embedded?: boolean;
   onChanged?: () => void;
   onFlash?: (msg: string, level?: "info" | "warn" | "err") => void;
   onDirtyChange?: (dirty: boolean) => void;
@@ -178,7 +181,7 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
 
   onMount(() => {
     void load(false);
-    focusList();
+    if (!props.embedded || !document.activeElement?.closest('[role="tab"]')) focusList();
   });
   const timer = setInterval(() => void load(true), REFRESH_MS);
   onCleanup(() => {
@@ -279,6 +282,7 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
 
   props.ref?.({
     isDirty: () => changeCount() > 0,
+    save,
     discard: clearDrafts,
     focus: focusList,
   });
@@ -330,10 +334,13 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
     });
   }
 
-  async function save() {
+  async function save(): Promise<string | null> {
     const v = view();
-    if (!v || saving()) return;
-    if (changeCount() === 0) return flash("nothing to save", "warn");
+    if (!v || saving()) return null;
+    if (changeCount() === 0) {
+      if (!props.embedded) flash("nothing to save", "warn");
+      return null;
+    }
     setSaving(true);
     setErr("");
     let changedAnything = false;
@@ -373,15 +380,22 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
       });
       await load(false);
       props.onChanged?.();
-      flash(`alert settings saved for ${props.cluster.id}`);
+      if (!props.embedded) flash(`alert settings saved for ${props.cluster.id}`);
+      return null;
     } catch (e) {
-      const msg = errorText(e);
-      setErr(msg);
-      flash(msg, "err");
+      const msg =
+        props.embedded && e instanceof ApiError && e.code === "stepup_required"
+          ? "cancelled: saving needs a two-factor verification"
+          : errorText(e);
+      if (!props.embedded) {
+        setErr(msg);
+        flash(msg, "err");
+      }
       if (changedAnything) {
         await load(false, true);
         props.onChanged?.();
       }
+      return msg;
     } finally {
       setSaving(false);
     }
@@ -548,10 +562,12 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
         e.stopPropagation();
         return activateRow(id);
       case "s":
+        if (props.embedded) return;
         e.preventDefault();
         e.stopPropagation();
         return void save();
       case "d":
+        if (props.embedded) return;
         e.preventDefault();
         e.stopPropagation();
         return discardAll();
@@ -606,7 +622,7 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
 
   return (
     <>
-      <div class="set-wrap al-dlg-wrap" onKeyDown={onDialogKeyDown}>
+      <div class="set-wrap al-dlg-wrap" classList={{ "al-embedded": !!props.embedded }} onKeyDown={onDialogKeyDown}>
           <p class="set-keyhint">
             <button type="button" class="linklike" tabindex="-1" data-act="keys" onMouseDown={noMouseFocus} onClick={() => setShowKeys((x) => !x)}>
               ? keys
@@ -1501,13 +1517,15 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
               </Match>
             </Switch>
           </div>
-          <SaveBar
-            status={saving() ? "saving…" : changeCount() === 0 ? "no changes" : `${changeCount()} ${changeCount() === 1 ? "change" : "changes"}`}
-            canSave={changeCount() > 0 && !saving()}
-            canDiscard={changeCount() > 0 && !saving()}
-            onSave={() => void save()}
-            onDiscard={discardAll}
-          />
+          <Show when={!props.embedded}>
+            <SaveBar
+              status={saving() ? "saving…" : changeCount() === 0 ? "no changes" : `${changeCount()} ${changeCount() === 1 ? "change" : "changes"}`}
+              canSave={changeCount() > 0 && !saving()}
+              canDiscard={changeCount() > 0 && !saving()}
+              onSave={() => void save()}
+              onDiscard={discardAll}
+            />
+          </Show>
       </div>
       <Show when={unlinking()}>
         <ConfirmDialog

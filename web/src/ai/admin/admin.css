@@ -5,10 +5,10 @@
   padding-bottom: 12px;
 }
 .aia-status {
-  padding: 4px 0 8px;
+  margin-top: 8px;
 }
 .aia-line {
-  margin: 4px 0;
+  margin: 4px 0 4px 2ch;
 }
 .aia-enabled.ai-on {
   color: var(--on);
@@ -44,21 +44,18 @@
   font: inherit;
   color: var(--info-label);
 }
-/* buttons with room, as tall as the inputs next to them */
-.aia .tool {
+/* Action buttons match SaveBar / dialog .btn style, sized flush with the inline inputs. */
+.aia .btn {
+  margin-top: 0;
+  height: calc(var(--row-h) + 8px);
+  padding: 0 1.2ch;
+  display: inline-flex;
+  align-items: center;
+  line-height: 1;
+}
+.aia-line .btn {
   height: calc(var(--row-h) + 4px);
-  padding: 0 1.5ch;
-}
-.aia .tool.adm-danger {
-  color: var(--kill);
-  border-color: color-mix(in srgb, var(--kill) 45%, transparent);
-}
-.aia .tool.adm-danger:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--kill) 18%, transparent);
-}
-.aia .tool:disabled.adm-danger {
-  color: var(--dim);
-  border-color: color-mix(in srgb, var(--dim) 30%, transparent);
+  margin-left: 1ch;
 }
 /* a provider is a card; its models sit indented inside it */
 .aia-prov {
@@ -142,15 +139,15 @@
   width: 52ch;
   max-width: 100%;
 }
-/* what sits at the end of a row: the state and the buttons, level with the inputs */
+/* what sits at the end of a row: the state and the action buttons/icons, level with the inputs */
 .aia-end {
   display: flex;
   align-items: center;
-  gap: 2ch;
+  gap: 1ch;
   margin-left: auto;
   align-self: flex-start;
   margin-top: calc(var(--row-h) + 3px);
-  height: calc(var(--row-h) + 4px);
+  height: calc(var(--row-h) + 8px);
 }
 .aia-mrow .aia-end,
 .aia-addmrow .aia-end {
@@ -238,9 +235,9 @@
 .aia-lrow .aia-name + .aia-prob {
   display: none;
 }
-.aia-lrow > .tool {
+.aia-lrow > .set-ico {
   align-self: flex-start;
-  margin-top: calc(var(--row-h) + 3px);
+  margin-top: calc(var(--row-h) + 5px);
 }
 .aia-lrow {
   padding-top: 8px;
@@ -294,6 +291,7 @@
 .aia-usage th {
   color: var(--info-label);
   border-bottom: 1px solid var(--sep);
+  letter-spacing: 0.04em;
 }
 .aia-usage td:nth-child(n + 2),
 .aia-usage th:nth-child(n + 2) {
@@ -302,8 +300,11 @@
 .aia-ro .set-input {
   opacity: 0.7;
 }
-.aia-error .tool {
+.aia-error .btn {
+  margin-top: 0;
   margin-left: 1ch;
+  height: calc(var(--row-h) + 4px);
+  padding: 0 1ch;
 }
 
 /* the model list of a provider: the button, its state, add all */
@@ -365,7 +366,7 @@
   list-style: none;
   background: var(--bg);
   border: 1px solid var(--input-border);
-  box-shadow: 0 6px 18px color-mix(in srgb, var(--bg) 40%, black);
+  box-shadow: 0 6px 18px light-dark(color-mix(in srgb, black 16%, transparent), color-mix(in srgb, black 50%, transparent));
 }
 .aia-combo-opt {
   display: flex;
@@ -438,11 +439,6 @@
 .aia .set-input:disabled {
   text-decoration: none;
   opacity: 0.55;
-}
-.aia-keyhint {
-  margin: 0;
-  padding: 2px 0 0;
-  text-align: right;
 }
 
 /* the Prometheus block: fields in a wrapping row, the CA certificate on a line of its own */

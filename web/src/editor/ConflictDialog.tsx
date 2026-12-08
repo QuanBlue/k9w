@@ -37,13 +37,13 @@ export default function ConflictDialog(props: {
         </Show>
         <div class="row">
           <button type="button" class="btn btn-danger" onClick={() => props.onReload()}>
-            Reload
+            {"<Reload>"}
           </button>
           <button type="button" class="btn" aria-pressed={diff()} onClick={() => setDiff(!diff())}>
-            {diff() ? "Hide diff" : "Diff"}
+            {diff() ? "<Hide diff>" : "<Diff>"}
           </button>
-          <button ref={keep} type="button" class="btn" onClick={() => props.onClose()}>
-            Keep editing
+          <button ref={keep} type="button" class="btn btn-dim" onClick={() => props.onClose()}>
+            {"<Keep editing>"}
           </button>
         </div>
       </div>

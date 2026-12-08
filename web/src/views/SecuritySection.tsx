@@ -7,6 +7,7 @@ import { settingsErrorText } from "../adminSettings";
 import { withStepUp } from "../auth/stepup";
 import { getSecretHistory, putSecretHistory, type SecretHistoryState } from "../changes";
 import { ConfirmDialog } from "../components/Dialogs";
+import { Check } from "../components/Check";
 import type { Binding } from "../keys";
 import { useEnv } from "./env";
 import { SettingsSection } from "./SettingsView";
@@ -85,61 +86,60 @@ export function SecuritySection(props: { store: SettingsStore }): JSX.Element {
           toggle();
           return true;
         }}
-        below={
-          <section class="set-group" aria-label="Object change history">
-            <h3 class="set-group-title">Object change history</h3>
-            <div class="set-row" role="group" aria-labelledby="secret-history-name">
-              <span class="set-mark" aria-hidden="true" />
-              <div class="set-id">
-                <div class="set-head">
-                  <span id="secret-history-name" class="set-key">
-                    Record Secret history
-                  </span>
-                </div>
-                <div class="set-sub">
-                  <span class="set-help">Which keys of a Secret changed, never their values. Applies at once, without a restart (h)</span>
-                  <span class="set-meta">default off</span>
-                  <Show when={state()?.available === false}>
-                    <span class="set-help" role="note">
-                      Object history is off on this server (chart value history.enabled).
-                    </span>
+        afterSections={[
+          {
+            id: "object-change-history",
+            title: "Object change history",
+            rows: [
+              {
+                id: "secret-history",
+                name: "Record Secret history",
+                help: "Which keys of a Secret changed, never their values. Applies at once, without a restart (h)",
+                meta: "default off",
+                note: (
+                  <>
+                    <Show when={state()?.available === false}>
+                      <span class="set-help" role="note">
+                        Object history is off on this server (chart value history.enabled).
+                      </span>
+                    </Show>
+                    <Show when={state()?.warning}>
+                      <span class="set-problem" role="alert">
+                        {state()!.warning}
+                      </span>
+                    </Show>
+                    <Show when={state()?.secrets && state()?.status === "unavailable"}>
+                      <span class="set-problem" role="alert">
+                        k9w cannot watch Secrets right now: it keeps trying.
+                      </span>
+                    </Show>
+                    <Show when={err()}>
+                      <span class="set-problem" role="alert">
+                        {err()}
+                      </span>
+                    </Show>
+                  </>
+                ),
+                control: (
+                  <Show when={state()}>
+                    <Check
+                      id="set-in-secret-history"
+                      class="set-bool"
+                      checked={state()!.secrets}
+                      disabled={!state()!.available || busy()}
+                      tabIndex={-1}
+                      enterToggles
+                      aria-labelledby="set-row-secret-history-name"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onChange={() => toggle()}
+                    />
                   </Show>
-                  <Show when={state()?.warning}>
-                    <span class="set-problem" role="alert">
-                      {state()!.warning}
-                    </span>
-                  </Show>
-                  <Show when={state()?.secrets && state()?.status === "unavailable"}>
-                    <span class="set-problem" role="alert">
-                      k9w cannot watch Secrets right now: it keeps trying.
-                    </span>
-                  </Show>
-                  <Show when={err()}>
-                    <span class="set-problem" role="alert">
-                      {err()}
-                    </span>
-                  </Show>
-                </div>
-              </div>
-              <span class="set-edit">
-                <Show when={state()}>
-                  <button
-                    type="button"
-                    role="checkbox"
-                    aria-checked={state()!.secrets}
-                    aria-labelledby="secret-history-name"
-                    class="set-bool"
-                    disabled={!state()!.available || busy()}
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={toggle}
-                  >
-                    {state()!.secrets ? "[x] on" : "[ ] off"}
-                  </button>
-                </Show>
-              </span>
-            </div>
-          </section>
-        }
+                ),
+                onActivate: toggle,
+              },
+            ],
+          },
+        ]}
       />
       <Show when={asking()}>
         <ConfirmDialog

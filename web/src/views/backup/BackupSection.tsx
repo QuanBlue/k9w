@@ -1,25 +1,28 @@
-// The Backup section of the admin console (its own chunk): export a backup (e) and import one to
-// restore it (i). A restore replaces everything and signs everyone out; it goes upload -> check
-// and preview (nothing written) -> typed confirmation and a new step-up -> the safety backup comes
-// down to the browser -> the state is written. See docs/decisions/0016-backup-restore.md.
+// The Backup section of the admin console (its own chunk), built on SettingsView (Security's
+// pattern): uppercase orange section headings, read-only info rows and inline OBJECT STORAGE
+// setting rows under one j/k cursor, row-level action icons, and a single
+// SaveBar footer (<s> Save and <d> Discard only).
 //
-// Below it, the "Object storage" panel (BucketPanel.tsx): the scheduled backups to S3-compatible
-// storage, run now, and a restore from one of the backups in the bucket. That restore follows the
-// same steps (the age key instead of an upload and a passphrase; the safety backup goes to the
-// bucket instead of the browser). See docs/decisions/0017-object-storage-backups.md.
-//
-// c opens the object storage settings (StorageSettings.tsx) in place of the section: editable in
-// local mode, read-only with the Helm values in a cluster; k9w:super-admin only.
+// Keys: e export, i import / restore, n run a scheduled backup now, r refresh bucket status & list,
+// c jump to the first Object storage setting row, t test the object storage values on screen,
+// Enter / Space edit setting or run the row action (restore on a bucket backup row),
+// x remove web value, u undo row edit, s save, d discard, Esc back.
+// See docs/decisions/0016-backup-restore.md and docs/decisions/0017-object-storage-backups.md.
 
-import { createEffect, createSignal, For, Match, onCleanup, onMount, Show, Switch, type JSX } from "solid-js";
-import { ADMIN_GROUP, ApiError, errorText, holdSessionLoss } from "../../api";
+import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, onMount, Show, Switch, type JSX } from "solid-js";
+import { ADMIN_GROUP, ApiError, errorText, getBackupSettings, holdSessionLoss, putBackupSettings, testBackupSettings, type StorageTestResult } from "../../api";
+import { putValues, settingsErrorText } from "../../adminSettings";
 import { withStepUp } from "../../auth/stepup";
 import { withBase } from "../../base";
 import { Modal } from "../../components/Dialogs";
-import { Banner, Frame } from "../../components/Frame";
+import { Check } from "../../components/Check";
+import { Banner } from "../../components/Frame";
 import { Hints } from "../../components/MenuBox";
+import { PasswordInput } from "../../components/PasswordInput";
 import type { Binding } from "../../keys";
 import { useEnv } from "../env";
+import { SettingsOverlays, SettingsSection, type CustomRow, type CustomSection, type SettingsViewApi } from "../SettingsView";
+import { createSettingsStore } from "../settingsStore";
 import {
   bucketURL,
   cancelPreview,
@@ -45,12 +48,18 @@ import {
   type Summary,
 } from "./api";
 import { createBucketModel, restorable } from "./bucket";
-import { BucketPanel, BucketRestoreDialog, focusSoon, IdentityDialog } from "./BucketPanel";
-import { StorageSettings } from "./StorageSettings";
+import { BucketRestoreDialog, bucketSections, focusSoon, IdentityDialog } from "./BucketPanel";
 import "./backup.css";
-import { PasswordInput } from "../../components/PasswordInput";
 
 export { partsText };
+
+/** What the console says while the storage settings cannot be changed here (a cluster). */
+export const STORAGE_MANAGED_TEXT =
+  "In a cluster the object storage settings come from the Helm chart values (backup.objectStorage): change them with helm upgrade, so the app and Helm never disagree.";
+
+const STEP_TITLES: Record<string, string> = { settings: "settings and keys", write: "write a test object", list: "list the prefix", delete: "delete the test object" };
+
+type TestState = { running: true } | { result: StorageTestResult } | { error: string };
 
 /** A preview of a restore as the dialogs show it: from an upload (a token, an expiry) or from the bucket (the key is kept by the page). */
 type Shown = Pick<PreviewAnswer, "file" | "preview" | "safetyDir"> & { expiresAt?: string };
@@ -82,11 +91,17 @@ export default function BackupSection(): JSX.Element {
   const [info, setInfo] = createSignal<BackupInfo | null>(null);
   const [err, setErr] = createSignal("");
   const [dialog, setDialog] = createSignal<Dialog | null>(null);
-  // The object storage settings are open in place of the section.
-  const [configuring, setConfiguring] = createSignal(false);
+  const [test, setTest] = createSignal<TestState | null>(null);
+  const [now, setNow] = createSignal(Date.now());
   const bucket = createBucketModel();
-  onCleanup(() => bucket.dispose());
-  let root!: HTMLDivElement;
+  const store = createSettingsStore(env, { get: getBackupSettings, put: putBackupSettings, managedText: STORAGE_MANAGED_TEXT });
+  let viewApi: SettingsViewApi | undefined;
+
+  const tick = setInterval(() => setNow(Date.now()), 30_000);
+  onCleanup(() => {
+    clearInterval(tick);
+    bucket.dispose();
+  });
 
   async function load() {
     try {
@@ -99,154 +114,338 @@ export default function BackupSection(): JSX.Element {
   onMount(() => {
     void load();
     void bucket.load();
+    if (!locked) void store.reload();
   });
+
+  // After a storage-settings save restarts k9w, re-read backup info and bucket status/list too.
+  createEffect(
+    on(
+      () => store.state()?.restartedAt,
+      () => {
+        void load();
+        void bucket.load();
+      },
+      { defer: true },
+    ),
+  );
+
   // While a dialog is open the status is not read: a restore signs everyone out, and a dialog is
   // where the admin looks at one thing.
-  createEffect(() => bucket.pause(!!dialog() || configuring()));
-  const configure = () => (locked ? void env.flash(STORAGE_ADMIN_ONLY, "warn") : setConfiguring(true));
+  createEffect(() => bucket.pause(!!dialog()));
 
-  function restoreFromBucket() {
-    const o = bucket.selected();
+  const openExport = () => (locked ? refuse() : setDialog({ d: "export" }));
+  const openImport = () => (locked ? refuse() : setDialog({ d: "import" }));
+  const jumpToStorage = () => (locked ? void env.flash(STORAGE_ADMIN_ONLY, "warn") : viewApi?.focusFirstSetting());
+
+  function restoreObject(o: BucketObject) {
     if (!bucket.status()?.enabled) return;
     if (locked) return refuse();
-    if (!restorable(o)) return void env.flash("no backup under the cursor", "warn");
+    if (!restorable(o)) return void env.flash("not a backup file (.k9wb)", "warn");
     setDialog({ d: "bkey", obj: o });
   }
+
   const runNow = () => {
     if (!bucket.status()?.enabled) return void env.flash("scheduled backups to object storage are not configured", "warn");
     if (bucket.busy()) return void env.flash("a backup is running already", "warn");
     void bucket.runNow();
   };
 
-  function act(b: Binding, e?: KeyboardEvent) {
-    if (dialog()) return;
-    // Enter on a focused button presses that button; the app has cancelled the browser's own click.
-    if (b.action === "select") {
-      const target = e?.target as { closest?: (sel: string) => unknown } | null | undefined;
-      const pressed = typeof target?.closest === "function" ? (target.closest("button, a.btn") as HTMLElement | null) : null;
-      if (pressed) return void pressed.click();
-    }
-    const listed = bucket.objects().length > 0;
-    switch (b.action) {
-      case "backupExport":
-        return locked ? refuse() : setDialog({ d: "export" });
-      case "backupImport":
-        return locked ? refuse() : setDialog({ d: "import" });
-      case "backupRun":
-        return runNow();
-      case "backupRefresh":
-        void load();
-        return void bucket.load();
-      case "backupConfigure":
-        return configure();
-      case "select":
-        return restoreFromBucket();
-      case "escape":
-        return env.back();
-      case "down":
-        return listed ? bucket.move(1) : void root?.scrollBy({ top: 48 });
-      case "up":
-        return listed ? bucket.move(-1) : void root?.scrollBy({ top: -48 });
-      case "top":
-        return listed ? bucket.moveTo(0) : void root?.scrollTo({ top: 0 });
-      case "bottom":
-        return listed ? bucket.moveTo(bucket.objects().length - 1) : void root?.scrollTo({ top: root.scrollHeight });
-      case "pageDown":
-        return void root?.scrollBy({ top: root.clientHeight - 48 });
-      case "pageUp":
-        return void root?.scrollBy({ top: 48 - root.clientHeight });
+  async function runTest() {
+    if (locked) return void env.flash(STORAGE_ADMIN_ONLY, "warn");
+    if (store.readOnly()) return void env.flash(store.state()?.hint || STORAGE_MANAGED_TEXT, "warn");
+    if (test() && "running" in test()!) return void env.flash("a test is running", "warn");
+    setTest({ running: true });
+    try {
+      const r = await withStepUp(() => testBackupSettings(putValues(store.changes())));
+      setTest({ result: r });
+      env.flash(r.ok ? "the storage works with these values" : "the storage test failed: see the steps", r.ok ? "info" : "err");
+    } catch (e) {
+      setTest({ error: settingsErrorText(e) });
     }
   }
-  // The storage settings register their own keys while they are open.
-  createEffect(() => !configuring() && env.setView({ ctxs: ["global", "nav", "backup"], labels: {}, helpTitle: "Backup", act }));
+
+  const copyHelm = (text: string) =>
+    navigator.clipboard.writeText(text).then(
+      () => env.flash("copied the Helm values"),
+      () => env.flash("could not copy: select the values and copy them by hand", "warn"),
+    );
+
+  function onAct(b: Binding): boolean {
+    if (dialog()) return true;
+    switch (b.action) {
+      case "backupExport":
+        openExport();
+        return true;
+      case "backupImport":
+        openImport();
+        return true;
+      case "backupRun":
+        runNow();
+        return true;
+      case "backupRefresh":
+        void load();
+        void bucket.load();
+        return true;
+      case "backupConfigure":
+        jumpToStorage();
+        return true;
+      case "backupTest":
+        void runTest();
+        return true;
+      default:
+        if (locked && b.action.startsWith("setting") && b.action !== "settingEdit") {
+          env.flash(STORAGE_ADMIN_ONLY, "warn");
+          return true;
+        }
+        return false;
+    }
+  }
 
   const close = () => {
     setDialog(null);
     void load();
     void bucket.load(true);
+    viewApi?.focusList();
   };
+
   const i = () => info();
   const where = () => (i()?.mode === "in-cluster" ? `namespace ${i()!.namespace}` : `data directory ${i()?.dir ?? ""}`);
 
+  const beforeSections = createMemo<CustomSection[]>(() => {
+    const out: CustomSection[] = [];
+    const inf = i();
+    if (inf) {
+      out.push(
+        {
+          id: "backup",
+          title: "Backup",
+          rows: [
+            {
+              id: "bk-install",
+              name: "Installation",
+              help: "Where this installation keeps its state.",
+              control: (
+                <span class="set-value">
+                  {inf.mode} · {where()}
+                </span>
+              ),
+            },
+            {
+              id: "bk-url",
+              name: "External URL",
+              help: "Recorded in each backup; passkeys are bound to this address.",
+              control: <span class="set-value">{inf.externalURL || "-"}</span>,
+            },
+            {
+              id: "bk-export",
+              name: "Export backup",
+              help: "A backup holds every key, the accounts, cluster credentials, assistant settings and API keys, statistics and usage, and the stored AI conversations only when you include them, in one file encrypted with your passphrase (argon2id, XChaCha20-Poly1305).",
+              meta: `passphrase ${MIN_PASSPHRASE}+ characters, never stored`,
+              actions: [
+                {
+                  icon: "↓",
+                  label: "Export a backup",
+                  title: locked ? BACKUP_ADMIN_ONLY : "Export a backup (e)",
+                  act: "export",
+                  disabled: locked,
+                  onClick: openExport,
+                },
+              ],
+              onActivate: openExport,
+            },
+          ],
+        },
+        {
+          id: "restore",
+          title: "Restore",
+          rows: [
+            {
+              id: "bk-import",
+              name: "Import & restore",
+              help: (
+                <>
+                  A restore <b>replaces everything</b> with the backup and signs everyone out. You check the file first (nothing is written), then type <code>{inf.confirm}</code> and verify again. Before anything is written, the current state comes down to your browser as a safety backup
+                  {inf.safetyOnDisk ? <> and is also kept in {inf.dir}</> : null}.
+                </>
+              ),
+              actions: [
+                {
+                  icon: "↑",
+                  label: "Import and restore a backup",
+                  title: locked ? BACKUP_ADMIN_ONLY : "Import a backup and restore it (i)",
+                  act: "import",
+                  disabled: locked,
+                  onClick: openImport,
+                },
+              ],
+              onActivate: openImport,
+            },
+            {
+              id: "bk-limits",
+              name: "Limits",
+              help: (
+                <>
+                  passphrase {MIN_PASSPHRASE}+ characters, never stored · uploads up to {sizeText(inf.maxUpload)} (larger: <code>k9w restore</code>) · a checked backup waits {Math.round(inf.previewTTL / 60)} minutes for its confirmation
+                </>
+              ),
+            },
+            {
+              id: "bk-cli",
+              name: "Command line",
+              help: (
+                <>
+                  <code>k9w backup</code> and <code>k9w restore</code> do the same (docs/deploy.md, &quot;Backup and restore&quot;).
+                </>
+              ),
+              control: (
+                <span class="set-value">
+                  <code>k9w backup</code> · <code>k9w restore</code>
+                </span>
+              ),
+            },
+          ],
+        },
+      );
+    }
+    out.push(
+      ...bucketSections({
+        m: bucket,
+        now: now(),
+        locked,
+        inCluster: !!env.me.inCluster,
+        onRun: runNow,
+        onRefresh: () => {
+          void load();
+          void bucket.load();
+        },
+        onRestore: restoreObject,
+        onConfigure: jumpToStorage,
+      }),
+    );
+    return out;
+  });
+
+  const settingsAfterRows = createMemo<CustomRow[]>(() => {
+    if (locked || !store.state()) return [];
+    const rows: CustomRow[] = [];
+    if (!store.readOnly()) {
+      const t = test();
+      const running = !!t && "running" in t;
+      rows.push({
+        id: "bk-storage-test",
+        name: "Test object storage",
+        help: "Write, list and delete a small probe object with the values on screen (nothing is saved yet). Saving restarts k9w for a moment.",
+        note: (
+          <Show when={t}>
+            {(ts) => (
+              <div class="bk-test-result" role="status" aria-live="polite" data-storage-test>
+                <Show when={"running" in ts()}>
+                  <p>Testing the storage…</p>
+                </Show>
+                <Show when={"error" in ts() ? (ts() as { error: string }).error : undefined}>
+                  {(e) => <Banner level="err">{e()}</Banner>}
+                </Show>
+                <Show when={"result" in ts() ? (ts() as { result: StorageTestResult }).result : undefined}>
+                  {(r) => (
+                    <>
+                      <p classList={{ "bk-ok": r().ok, "bk-bad": !r().ok }} data-test-ok={r().ok ? "true" : "false"}>
+                        {r().ok ? "✓ The storage works with these values" : "✗ The storage test failed"}: {r().endpoint}, bucket {r().bucket}, prefix {r().prefix || "(none)"}.
+                        {r().ok ? " Nothing was saved yet." : ""}
+                      </p>
+                      <ul class="bk-steps">
+                        <For each={r().steps}>
+                          {(s) => (
+                            <li classList={{ "bk-ok": s.ok, "bk-bad": !s.ok }} data-step={s.step}>
+                              {s.ok ? "✓" : "✗"} {STEP_TITLES[s.step] ?? s.step}: {s.message}
+                            </li>
+                          )}
+                        </For>
+                      </ul>
+                    </>
+                  )}
+                </Show>
+              </div>
+            )}
+          </Show>
+        ),
+        actions: [
+          {
+            icon: "✓",
+            label: "Test object storage",
+            title: "Test the storage with the values on screen (t)",
+            act: "test",
+            disabled: running,
+            onClick: () => void runTest(),
+          },
+        ],
+        onActivate: () => void runTest(),
+      });
+    }
+    const helm = store.state()?.helm;
+    if (helm) {
+      rows.push({
+        id: "bk-helm",
+        name: "Helm values",
+        help: (
+          <>
+            These values give the settings above (the access key stays in a Secret the values name, or an IRSA role). Change them in your values file and run <code>helm upgrade</code>; the pod restarts with them.
+          </>
+        ),
+        note: (
+          <pre class="bk-pre" data-helm-snippet tabindex="-1">
+            {helm}
+          </pre>
+        ),
+        actions: [
+          {
+            icon: "⧉",
+            label: "Copy Helm values",
+            title: "Copy the Helm values snippet",
+            act: "copy-helm",
+            onClick: () => void copyHelm(helm),
+          },
+        ],
+        onActivate: () => void copyHelm(helm),
+      });
+    }
+    return rows;
+  });
+
   return (
-    <Show
-      when={!configuring()}
-      fallback={
-        <StorageSettings
-          onBack={() => {
-            setConfiguring(false);
-            void bucket.load(true);
-          }}
-        />
-      }
-    >
-    <Frame title={{ name: "Backup" }} class="bk-frame">
-      <div class="bk-bar" role="group" aria-label="Backup actions">
-        <button type="button" class="tool" disabled={locked} onClick={() => setDialog({ d: "export" })} title={locked ? BACKUP_ADMIN_ONLY : "Export a backup (e)"}>
-          export (e)
-        </button>
-        <button type="button" class="tool" disabled={locked} onClick={() => setDialog({ d: "import" })} title={locked ? BACKUP_ADMIN_ONLY : "Import a backup and restore it (i)"}>
-          import / restore (i)
-        </button>
-        <button type="button" class="tool" disabled={locked} onClick={configure} title={locked ? STORAGE_ADMIN_ONLY : "Object storage settings: where the scheduled backups go (c)"} data-act="configure">
-          storage settings (c)
-        </button>
-        <span class="bk-keys">e export · i import · c storage settings · n run now · Enter restore from the bucket · r refresh · Esc back</span>
-      </div>
-      <div
-        id="backup-root"
-        ref={(el) => {
-          root = el;
-          queueMicrotask(() => !document.querySelector("[data-modal]") && !document.activeElement?.closest(".admin-side") && el.focus({ preventScroll: true }));
-        }}
-        class="bk"
-        tabindex="0"
-        role="region"
-        aria-label="Backup"
-      >
-        <Show when={err()}>
-          <Banner level="err">{err()}</Banner>
-        </Show>
-        <Show when={locked}>
-          <Banner level="info">{BACKUP_ADMIN_ONLY}</Banner>
-        </Show>
-        <Show when={i()?.restoreLock}>
-          {(l) => (
-            <Banner level="warn">
-              A restore holds the lock (started by {l().by || "the CLI"}, it expires at {new Date(l().until).toLocaleTimeString()}). If it died, <code>k9w restore --unlock</code> removes it.
-            </Banner>
-          )}
-        </Show>
-        <Show when={i()}>
-          <dl class="bk-facts">
-            <dt>Installation</dt>
-            <dd>
-              {i()!.mode} · {where()}
-            </dd>
-            <dt>External URL</dt>
-            <dd>{i()!.externalURL || "-"}</dd>
-            <dt>A backup holds</dt>
-            <dd>every key, the accounts, cluster credentials, assistant settings and API keys, statistics and usage, and the stored AI conversations only when you include them, in one file encrypted with your passphrase (argon2id, XChaCha20-Poly1305).</dd>
-            <dt>A restore</dt>
-            <dd>
-              <b>replaces everything</b> with the backup and signs everyone out. You check the file first (nothing is written), then type <code>{i()!.confirm}</code> and verify again. Before anything is written, the current state comes down to your browser as a safety backup
-              {i()!.safetyOnDisk ? <> and is also kept in {i()!.dir}</> : null}.
-            </dd>
-            <dt>Limits</dt>
-            <dd>
-              passphrase {MIN_PASSPHRASE}+ characters, never stored · uploads up to {sizeText(i()!.maxUpload)} (larger: <code>k9w restore</code>) · a checked backup waits {Math.round(i()!.previewTTL / 60)} minutes for its confirmation
-            </dd>
-            <dt>Command line</dt>
-            <dd>
-              <code>k9w backup</code> and <code>k9w restore</code> do the same (docs/deploy.md, "Backup and restore").
-            </dd>
-          </dl>
-        </Show>
-        <Show when={!i() && !err()}>
-          <Banner level="info">Loading…</Banner>
-        </Show>
-        <BucketPanel m={bucket} locked={locked} inCluster={!!env.me.inCluster} onRestore={restoreFromBucket} onRun={runNow} onRefresh={() => void bucket.load()} onConfigure={configure} />
-      </div>
+    <>
+      <SettingsSection
+        store={store}
+        section="backup"
+        title="Backup"
+        keyCtx="backup"
+        resetKey="x"
+        hideSettings={locked}
+        api={(a) => (viewApi = a)}
+        onAct={onAct}
+        topBanners={
+          <>
+            <Show when={err()}>
+              <Banner level="err">{err()}</Banner>
+            </Show>
+            <Show when={!i() && !err()}>
+              <Banner level="info">Loading…</Banner>
+            </Show>
+            <Show when={locked}>
+              <Banner level="info">{BACKUP_ADMIN_ONLY}</Banner>
+            </Show>
+            <Show when={i()?.restoreLock}>
+              {(l) => (
+                <Banner level="warn">
+                  A restore holds the lock (started by {l().by || "the CLI"}, it expires at {new Date(l().until).toLocaleTimeString()}). If it died, <code>k9w restore --unlock</code> removes it.
+                </Banner>
+              )}
+            </Show>
+          </>
+        }
+        beforeSections={beforeSections()}
+        settingsAfterRows={settingsAfterRows()}
+      />
+      <SettingsOverlays store={store} />
       <Switch>
         <Match when={dialog()?.d === "export"}>
           <ExportDialog onClose={close} />
@@ -310,8 +509,7 @@ export default function BackupSection(): JSX.Element {
           {(d) => <BucketRestoreDialog objKey={d().a.key} identity={d().identity} token={d().a.token} sha256={d().a.sha256} word={d().word} onClose={close} />}
         </Match>
       </Switch>
-    </Frame>
-    </Show>
+    </>
   );
 }
 
@@ -382,9 +580,9 @@ export function ExportDialog(props: { onClose: () => void }): JSX.Element {
             <StrengthHint value={typed()} />
             <label for="bk-pass2">Passphrase again</label>
             <PasswordInput ref={again} id="bk-pass2" autocomplete="new-password" onInput={() => setErr("")} />
-            <label class="bk-check">
-              <input id="bk-conv" type="checkbox" checked={conv()} aria-describedby="bk-conv-why" onChange={(e) => setConv(e.currentTarget.checked)} /> Include stored AI conversations
-            </label>
+            <Check id="bk-conv" class="bk-check" checked={conv()} aria-describedby="bk-conv-why" onChange={setConv}>
+              Include stored AI conversations
+            </Check>
             <p id="bk-conv-why" class="acct-hint">
               Gives whoever holds the file and its passphrase every user's conversations.
             </p>
@@ -396,7 +594,7 @@ export function ExportDialog(props: { onClose: () => void }): JSX.Element {
             </div>
             <div class="row">
               <button type="submit" class="btn" disabled={busy()}>
-                {busy() ? "Exporting…" : "<Export>"}
+                &lt;{busy() ? "Exporting…" : "Export"}&gt;
               </button>
               <button type="button" class="btn btn-dim" disabled={busy()} onClick={close}>
                 &lt;Cancel&gt;
@@ -494,7 +692,7 @@ export function ImportDialog(props: { maxUpload: number; onCancel: () => void; o
         </div>
         <div class="row">
           <button type="submit" class="btn" disabled={busy()}>
-            {busy() ? "Checking…" : "<Check>"}
+            &lt;{busy() ? "Checking…" : "Check"}&gt;
           </button>
           <button type="button" class="btn btn-dim" disabled={busy()} onClick={cancel}>
             &lt;Cancel&gt;
@@ -589,7 +787,7 @@ export function PreviewDialog(props: { a: Shown; /** The backup comes from the b
   const others = () => pv().parts.filter((p) => p.action !== "replace");
   return (
     <Modal title="Restore preview · nothing written yet" onCancel={props.onCancel} danger class="bk-preview" foot={<Hints items={[["tab", "next"], ["enter", "choose"], ["esc", "cancel"]]} />}>
-      <div class="bk-scroll" data-backup-preview>
+      <div class="bk-body" data-backup-preview>
         <Origin pv={pv()} />
         <Show when={sortWarnings(pv().warnings).length}>
           <ul class="bk-warn" role="alert" aria-label="Warnings">
@@ -815,7 +1013,7 @@ export function RestoreDialog(props: { a: PreviewAnswer; word: string; onClose: 
 
   return (
     <Modal title="Restore" onCancel={cancel} danger={phase().p !== "result" || !(phase() as { r: RestoreOutcome }).r.ok} foot={<Hints items={[["←/→", "move"], ["enter", "choose"]]} />}>
-      <div class="bk-scroll" data-restore-phase={phase().p === "result" ? ((phase() as { r: RestoreOutcome }).r.ok ? "done" : "failed") : phase().p}>
+      <div class="bk-body" data-restore-phase={phase().p === "result" ? ((phase() as { r: RestoreOutcome }).r.ok ? "done" : "failed") : phase().p}>
         <Switch>
           <Match when={phase().p === "running" && (phase() as { bytes: number })}>
             {(ph) => (
@@ -903,7 +1101,7 @@ export function RestoreDialog(props: { a: PreviewAnswer; word: string; onClose: 
                     }
                   >
                     <button ref={main} type="button" class="btn" onClick={signIn} disabled={r().ok && !ready()} data-signin>
-                      {r().ok && !ready() ? "Waiting for the server…" : "<Sign in>"}
+                      &lt;{r().ok && !ready() ? "Waiting for the server…" : "Sign in"}&gt;
                     </button>
                   </Show>
                   <Show when={r().safety}>

@@ -56,7 +56,7 @@ export function ChangePasswordDialog(props: { onSubmit: (current: string, next: 
         </div>
         <div class="row">
           <button type="submit" class="btn" disabled={busy()}>
-            {busy() ? "Changing…" : "<Change>"}
+            {busy() ? "<Changing…>" : "<Change>"}
           </button>
           <button type="button" class="btn btn-dim" onClick={() => props.onCancel()}>
             &lt;Cancel&gt;

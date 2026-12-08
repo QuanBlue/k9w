@@ -58,7 +58,7 @@
   color: var(--dim);
 }
 .drain-evicted b {
-  color: var(--ok, var(--title));
+  color: var(--on);
 }
 .drain-blocked b,
 .drain-terminating b,
@@ -74,7 +74,7 @@
   min-height: 0;
 }
 .bulk-done b {
-  color: var(--ok, var(--title));
+  color: var(--on);
 }
 .bulk-unknown b,
 .bulk-skipped b {

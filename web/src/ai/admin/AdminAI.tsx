@@ -8,6 +8,7 @@ import { createEffect, createMemo, createRoot, createSignal, For, Index, on, onC
 import { ConfirmDialog, LeaveDialog } from "../../components/Dialogs";
 import { Banner, Frame } from "../../components/Frame";
 import { SaveBar } from "../../components/SaveBar";
+import { Check } from "../../components/Check";
 import { Select } from "../../components/Select";
 import type { Binding } from "../../keys";
 import { useEnv } from "../../views/env";
@@ -445,8 +446,16 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
         <span class="aia-name">{r().name}</span>
         <Prob path={`${p.kind}.${p.i}.name`} />
         <LimitInputs l={r().limits} path={`${p.kind}.${p.i}`} edit={(patch) => st.edit((f) => editRow(f, p.kind, p.i, patch))} />
-        <button type="button" class="tool" disabled={ro()} title="Remove this row (ctrl-d)" onClick={() => st.edit((f) => removeRow(f, p.kind, p.i))}>
-          remove
+        <button
+          type="button"
+          class="tool set-ico set-ico-danger aia-ldel"
+          tabindex="-1"
+          disabled={ro()}
+          aria-label={`Remove ${r().name} limit`}
+          title="Remove this row (ctrl-d)"
+          onClick={() => st.edit((f) => removeRow(f, p.kind, p.i))}
+        >
+          ×
         </button>
       </div>
     );
@@ -475,10 +484,9 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
           <span class="aia-mark" aria-hidden="true">
             {isSel("aia-row-metrics") ? "▶" : ""}
           </span>
-          <label class="check aia-flag">
-            <input id="aia-prom-on" type="checkbox" class="aia-first" disabled={ro()} checked={m() !== null} onChange={(e) => st.edit((f) => setMetricsOn(f, e.currentTarget.checked))} />
-            <span>connect a Prometheus</span>
-          </label>
+          <Check id="aia-prom-on" class="aia-flag" inputClass="aia-first" enterToggles disabled={ro()} checked={m() !== null} onChange={(v) => st.edit((f) => setMetricsOn(f, v))}>
+            connect a Prometheus
+          </Check>
         </div>
         <Show when={m()}>
           {(p) => (
@@ -550,12 +558,12 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
                     placeholder={secretState() === "web" ? "new secret (replaces the stored one)" : "paste it (never shown again)"}
                     disabled={busy()}
                   />
-                  <button type="button" class="tool aia-mkey-set" disabled={busy()} onClick={(e) => void submitMetricsSecret(e.currentTarget.parentElement!.querySelector<HTMLInputElement>(".aia-mkey-input")!)}>
-                    {secretState() === "web" ? "replace" : "set"}
+                  <button type="button" class="btn aia-mkey-set" disabled={busy()} onClick={(e) => void submitMetricsSecret(e.currentTarget.parentElement!.querySelector<HTMLInputElement>(".aia-mkey-input")!)}>
+                    {secretState() === "web" ? "<Replace>" : "<Set>"}
                   </button>
                   <Show when={secretState() === "web"}>
-                    <button type="button" class="tool aia-mkey-del" disabled={busy()} onClick={() => setAsk({ kind: "metricsSecret" })}>
-                      delete secret
+                    <button type="button" class="btn btn-danger aia-mkey-del" disabled={busy()} onClick={() => setAsk({ kind: "metricsSecret" })}>
+                      &lt;Delete secret&gt;
                     </button>
                   </Show>
                   <span class={`aia-keystate aia-keystate-${secretState() || "none"}`} title="Where the secret comes from">
@@ -593,14 +601,28 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
                 />
               </Fld>
               <div class="aia-flags">
-                <label class="check aia-flag" title="Do not check the certificate of the server">
-                  <input id="aia-prom-insecure" type="checkbox" disabled={ro()} checked={p().insecureSkipTLSVerify} onChange={(e) => st.edit((f) => editMetrics(f, { insecureSkipTLSVerify: e.currentTarget.checked }))} />
-                  <span>skip the TLS certificate check</span>
-                </label>
-                <label class="check aia-flag" title="Members of k9w:super-admin may send their own PromQL through the assistant">
-                  <input id="aia-prom-raw" type="checkbox" disabled={ro()} checked={p().allowRawPromQL} onChange={(e) => st.edit((f) => editMetrics(f, { allowRawPromQL: e.currentTarget.checked }))} />
-                  <span>allow raw PromQL for k9w administrators</span>
-                </label>
+                <Check
+                  id="aia-prom-insecure"
+                  class="aia-flag"
+                  enterToggles
+                  title="Do not check the certificate of the server"
+                  disabled={ro()}
+                  checked={p().insecureSkipTLSVerify}
+                  onChange={(v) => st.edit((f) => editMetrics(f, { insecureSkipTLSVerify: v }))}
+                >
+                  skip the TLS certificate check
+                </Check>
+                <Check
+                  id="aia-prom-raw"
+                  class="aia-flag"
+                  enterToggles
+                  title="Members of k9w:super-admin may send their own PromQL through the assistant"
+                  disabled={ro()}
+                  checked={p().allowRawPromQL}
+                  onChange={(v) => st.edit((f) => editMetrics(f, { allowRawPromQL: v }))}
+                >
+                  allow raw PromQL for k9w administrators
+                </Check>
               </div>
               <Show when={p().insecureSkipTLSVerify}>
                 <p class="aia-guard-warn aia-prom-tls" role="alert">
@@ -616,12 +638,12 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
                 <button
                   type="button"
                   id="aia-prom-test"
-                  class="tool aia-prom-test"
+                  class="btn aia-prom-test"
                   disabled={ro() || res()?.state === "running" || bad("metrics.url") !== ""}
                   title="Ask the Prometheus for its version (or a trivial query), with what is typed above"
                   onClick={() => void st.checkMetrics(document.getElementById("aia-prom-secret") as HTMLInputElement | null)}
                 >
-                  Test connection
+                  &lt;Test connection&gt;
                 </button>
                 <span class="aia-check" classList={{ "aia-check-ok": res()?.state === "ok", "aia-check-err": res()?.state === "err" }} role="status" data-state={res()?.state ?? ""}>
                   {resText()}
@@ -676,7 +698,6 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
         <Banner level="info">Loading the AI settings…</Banner>
       </Show>
       <Show when={v() && status()}>
-        <p class="aia-keyhint aia-dim">? keys</p>
         <div
           id="aiadmin-list"
           ref={(el) => {
@@ -702,7 +723,8 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
             if ((e.target as HTMLElement).closest("button")) e.preventDefault();
           }}
         >
-          <section class="aia-status" aria-label="Status">
+          <section class="set-group aia-status" aria-label="Status">
+            <h3 class="set-group-title">Status</h3>
             <div class="aia-line">
               <b class="aia-enabled" classList={{ "ai-on": status()!.enabled, "ai-off": !status()!.enabled }}>
                 {status()!.enabled ? "on" : "off"}
@@ -712,8 +734,8 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
             <div class="aia-line">
               Configuration from <b class={`aia-source aia-source-${status()!.source}`}>{status()!.source}</b>: {status()!.sourceText}.{" "}
               <Show when={status()!.canReset}>
-                <button type="button" class="tool aia-reset" disabled={st.busy()} title="Drop the web configuration (r)" onClick={() => act({ action: "aiaReset" } as Binding)}>
-                  reset to file
+                <button type="button" class="btn btn-danger aia-reset" disabled={st.busy()} title="Drop the web configuration (r)" onClick={() => act({ action: "aiaReset" } as Binding)}>
+                  &lt;Reset to file&gt;
                 </button>
               </Show>
             </div>
@@ -835,13 +857,14 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
                         </span>
                         <button
                           type="button"
-                          class="tool aia-del adm-danger"
+                          class="tool set-ico set-ico-danger aia-del"
                           tabindex="-1"
                           disabled={ro()}
+                          aria-label="Delete provider"
                           title="Delete the provider (ctrl-d)"
                           onClick={() => (moveTo(rid), setAsk({ kind: "provider", p: i }))}
                         >
-                          delete
+                          ×
                         </button>
                       </div>
                     </div>
@@ -860,18 +883,36 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
                         />
                       </Fld>
                       <div class="aia-flags">
-                        <label class="check aia-flag" title="Allow an http:// base URL (a local model server)">
-                          <input type="checkbox" disabled={ro()} checked={p().allowInsecure} onChange={(e) => st.edit((f) => editProvider(f, i, { allowInsecure: e.currentTarget.checked }))} />
-                          <span>allow http</span>
-                        </label>
-                        <label class="check aia-flag" title="Mask common secret patterns before cluster data is sent to this provider">
-                          <input type="checkbox" disabled={ro()} checked={p().redact} onChange={(e) => st.edit((f) => editProvider(f, i, { redact: e.currentTarget.checked }))} />
-                          <span>secret filter</span>
-                        </label>
-                        <label class="check aia-flag" title="People may add their own API key for this provider (:aikeys)">
-                          <input type="checkbox" disabled={ro()} checked={p().allowUserKeys} onChange={(e) => st.edit((f) => editProvider(f, i, { allowUserKeys: e.currentTarget.checked }))} />
-                          <span>personal keys</span>
-                        </label>
+                        <Check
+                          class="aia-flag"
+                          enterToggles
+                          title="Allow an http:// base URL (a local model server)"
+                          disabled={ro()}
+                          checked={p().allowInsecure}
+                          onChange={(v) => st.edit((f) => editProvider(f, i, { allowInsecure: v }))}
+                        >
+                          allow http
+                        </Check>
+                        <Check
+                          class="aia-flag"
+                          enterToggles
+                          title="Mask common secret patterns before cluster data is sent to this provider"
+                          disabled={ro()}
+                          checked={p().redact}
+                          onChange={(v) => st.edit((f) => editProvider(f, i, { redact: v }))}
+                        >
+                          secret filter
+                        </Check>
+                        <Check
+                          class="aia-flag"
+                          enterToggles
+                          title="People may add their own API key for this provider (:aikeys)"
+                          disabled={ro()}
+                          checked={p().allowUserKeys}
+                          onChange={(v) => st.edit((f) => editProvider(f, i, { allowUserKeys: v }))}
+                        >
+                          personal keys
+                        </Check>
                       </div>
                     </div>
                     <Show when={endpointChanged(p(), (v()?.config.providers ?? []).find((x) => x.id === p().id.trim()))}>
@@ -906,15 +947,15 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
                       />
                       <button
                         type="button"
-                        class="tool aia-key-set"
+                        class="btn aia-key-set"
                         disabled={ro() || st.keyBusy() !== null}
                         onClick={(e) => void submitKey(i, e.currentTarget.parentElement!.querySelector<HTMLInputElement>(".aia-key-input")!)}
                       >
-                        {keyOf(p().id) === "web" ? "replace" : "set"}
+                        {keyOf(p().id) === "web" ? "<Replace>" : "<Set>"}
                       </button>
                       <Show when={keyOf(p().id) === "web"}>
-                        <button type="button" class="tool aia-key-del" disabled={ro() || st.keyBusy() !== null} onClick={() => setAsk({ kind: "key", id: p().id.trim() })}>
-                          delete key
+                        <button type="button" class="btn btn-danger aia-key-del" disabled={ro() || st.keyBusy() !== null} onClick={() => setAsk({ kind: "key", id: p().id.trim() })}>
+                          &lt;Delete key&gt;
                         </button>
                       </Show>
                       <Show when={keyOf(p().id) === "file"}>
@@ -937,20 +978,20 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
                       <span class="aia-lim-name">models</span>
                       <button
                         type="button"
-                        class="tool aia-load-models"
+                        class="btn aia-load-models"
                         tabindex="-1"
                         disabled={ro() || !plan().req || list.state().kind === "loading"}
                         title={plan().req ? "Ask the provider for its model list (L)" : plan().hint || "Enter the base URL first"}
                         onClick={() => list.refresh()}
                       >
-                        ↻ load models
+                        &lt;Load models&gt;
                       </button>
                       <span class="aia-models-state" classList={{ "aia-models-err": list.state().kind === "err", "aia-models-ok": list.state().kind === "ok" }} role="status" data-state={list.state().kind}>
                         {modelsStatus(list.state())}
                       </span>
                       <Show when={listed().length > 0}>
-                        <button type="button" class="tool aia-add-all" tabindex="-1" disabled={ro()} title="Add every listed model that is not in the list yet (A)" onClick={addAll}>
-                          add all ({listed().length})
+                        <button type="button" class="btn aia-add-all" tabindex="-1" disabled={ro()} title="Add every listed model that is not in the list yet (A)" onClick={addAll}>
+                          &lt;Add all ({listed().length})&gt;
                         </button>
                       </Show>
                     </div>
@@ -1056,16 +1097,25 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
                             <div class="aia-end">
                               <button
                                 type="button"
-                                class="tool aia-check-btn"
+                                class="tool set-ico aia-check-btn"
                                 tabindex="-1"
                                 disabled={ro() || res()?.state === "running"}
+                                aria-label="Check model"
                                 title="Ask the provider with a tiny request (c)"
                                 onClick={() => runCheck(i, j)}
                               >
-                                check
+                                ✓
                               </button>
-                              <button type="button" class="tool aia-mdel adm-danger" tabindex="-1" disabled={ro()} title="Remove the model (ctrl-d)" onClick={() => st.edit((f) => removeModel(f, i, j))}>
-                                remove
+                              <button
+                                type="button"
+                                class="tool set-ico set-ico-danger aia-mdel"
+                                tabindex="-1"
+                                disabled={ro()}
+                                aria-label="Remove model"
+                                title="Remove the model (ctrl-d)"
+                                onClick={() => st.edit((f) => removeModel(f, i, j))}
+                              >
+                                ×
                               </button>
                             </div>
                             <span class="aia-check" classList={{ "aia-check-ok": res()?.state === "ok", "aia-check-err": res()?.state === "err" }} role="status">
@@ -1132,13 +1182,13 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
                       <div class="aia-end">
                         <button
                           type="button"
-                          class="tool aia-add-model"
+                          class="btn aia-add-model"
                           tabindex="-1"
                           disabled={ro() || adding()}
                           title="Ask the provider with a tiny request; the model is added only when the answer is ok (Enter, or m to get here)"
                           onClick={() => void submitAdd()}
                         >
-                          {adding() ? "checking…" : "check & add"}
+                          {adding() ? "<Checking…>" : "<Check & add>"}
                         </button>
                       </div>
                       <Show when={addErr()}>
@@ -1152,8 +1202,8 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
               }}
             </Index>
             <div class="aia-addprov">
-              <button type="button" class="tool aia-add-provider" disabled={ro()} title="Add a provider (a)" onClick={addProviderRow}>
-                + provider
+              <button type="button" class="btn aia-add-provider" disabled={ro()} title="Add a provider (a)" onClick={addProviderRow}>
+                &lt;Add provider&gt;
               </button>
             </div>
           </section>
@@ -1166,16 +1216,16 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
               </span>
               <For each={groups()}>
                 {(g, k) => (
-                  <label class="check aia-flag">
-                    <input
-                      type="checkbox"
-                      class={k() === 0 ? "aia-first" : undefined}
-                      disabled={ro()}
-                      checked={st.form().allowedGroups.includes(g)}
-                      onChange={(e) => st.edit((f) => toggleGroup(f, g, e.currentTarget.checked))}
-                    />
-                    <span>{g}</span>
-                  </label>
+                  <Check
+                    class="aia-flag"
+                    inputClass={k() === 0 ? "aia-first" : undefined}
+                    enterToggles
+                    disabled={ro()}
+                    checked={st.form().allowedGroups.includes(g)}
+                    onChange={(v) => st.edit((f) => toggleGroup(f, g, v))}
+                  >
+                    {g}
+                  </Check>
                 )}
               </For>
               <Prob path="allowedGroups" />
@@ -1313,16 +1363,16 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
                 options={freeGroups(st.form(), groups())}
                 onChange={setGroupPick}
               />
-              <button type="button" class="tool" disabled={ro() || freeGroups(st.form(), groups()).length === 0} title="Add a group limit (l)" onClick={addGroupRow}>
-                + group limit
+              <button type="button" class="btn" disabled={ro() || freeGroups(st.form(), groups()).length === 0} title="Add a group limit (l)" onClick={addGroupRow}>
+                &lt;Add group limit&gt;
               </button>
             </div>
             <h4 class="aia-sub">Per user</h4>
             <Index each={st.form().userLimits}>{(_, i) => <LimitRow kind="userLimits" i={i} />}</Index>
             <div class="aia-addrow">
               <input id="aia-add-user" class="set-input" aria-label="User to add" placeholder="username" autocomplete="off" autocapitalize="off" spellcheck={false} disabled={ro()} />
-              <button type="button" class="tool" disabled={ro()} title="Add a user limit (u)" onClick={(e) => addUserRow(e.currentTarget.parentElement!.querySelector("input")!)}>
-                + user limit
+              <button type="button" class="btn" disabled={ro()} title="Add a user limit (u)" onClick={(e) => addUserRow(e.currentTarget.parentElement!.querySelector("input")!)}>
+                &lt;Add user limit&gt;
               </button>
             </div>
           </section>
@@ -1333,10 +1383,10 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
               <table class="aia-usage">
                 <thead>
                   <tr>
-                    <th>user</th>
-                    <th>requests, last minute</th>
-                    <th>tokens today</th>
-                    <th>own-key tokens today</th>
+                    <th>USER</th>
+                    <th>REQUESTS, LAST MINUTE</th>
+                    <th>TOKENS TODAY</th>
+                    <th>OWN-KEY TOKENS TODAY</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1369,8 +1419,8 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
         <div class="auth-err set-error aia-error" role="alert">
           {st.error()}{" "}
           <Show when={st.conflict()}>
-            <button type="button" class="tool" onClick={() => void st.reload()}>
-              reload
+            <button type="button" class="btn" onClick={() => void st.reload()}>
+              &lt;Reload&gt;
             </button>
           </Show>
         </div>

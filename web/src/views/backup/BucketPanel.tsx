@@ -1,8 +1,8 @@
-// The "Object storage" panel of the Backup section: the scheduled backups to S3-compatible storage
-// (docs/api.md, Appendix J): status, run now, the backups in the bucket, and the dialogs of a restore
-// from one of them: the age key, then (in BackupSection) the preview and the typed confirmation, then
-// BucketRestoreDialog. The key is sent for the preview and again for the restore; this page keeps it
-// only while those dialogs are open.
+// The "Scheduled backups" and "Bucket backups" sections of Admin > Backup (docs/api.md, Appendix J):
+// status rows, run now (n), refresh (r), navigable bucket backup rows (Enter restores), and the
+// dialogs of a restore from one of them: the age key, then (in BackupSection) the preview and the
+// typed confirmation, then BucketRestoreDialog. The key is sent for the preview and again for the
+// restore; this page keeps it only while those dialogs are open.
 
 import { createEffect, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { ApiError, errorText, holdSessionLoss } from "../../api";
@@ -12,6 +12,7 @@ import { Modal } from "../../components/Dialogs";
 import { Banner } from "../../components/Frame";
 import { Hints } from "../../components/MenuBox";
 import { humanDuration } from "../../table/age";
+import type { CustomRow, CustomSection } from "../SettingsView";
 import {
   bucketFailure,
   bucketURL,
@@ -29,7 +30,6 @@ import {
   type BucketPreviewAnswer,
   type BucketRestored,
   type BucketRun,
-  type BucketStatus,
 } from "./api";
 import { restorable, type BucketModel, type RunView } from "./bucket";
 
@@ -61,7 +61,7 @@ export function runText(r: BucketRun): string {
 }
 
 /** What the page says about its own manual run. */
-function RunNote(props: { run: RunView }): JSX.Element {
+export function RunNote(props: { run: RunView }): JSX.Element {
   const r = () => props.run;
   return (
     <div data-bucket-run={r().p}>
@@ -88,201 +88,203 @@ function RunNote(props: { run: RunView }): JSX.Element {
   );
 }
 
-function Facts(props: { s: BucketStatus; now: number }): JSX.Element {
-  const s = () => props.s;
-  return (
-    <dl class="bk-facts" data-bucket-facts>
-      <dt>Scheduled backups</dt>
-      <dd data-bucket-state>
-        on
-        <Show when={s().running}>
-          {(c) => (
-            <>
-              {" "}
-              · <b>running</b> ({c().trigger === "manual" ? "run now" : "scheduled"}
-              {c().by ? `, on ${c().by}` : ""}, since {when(c().at)})
-            </>
-          )}
-        </Show>
-      </dd>
-      <dt>Storage</dt>
-      <dd data-bucket-storage>
-        {s().endpoint} · bucket <b>{s().bucket}</b> · prefix <code>{s().prefix || "(none)"}</code>
-      </dd>
-      <dt>Credentials</dt>
-      <dd>{credentialsText(s().credentials)}</dd>
-      <dt>Schedule</dt>
-      <dd data-bucket-schedule>
-        <code>{s().schedule}</code> UTC · next {when(s().nextRun)} ({relative(s().nextRun, props.now)}) · keeps the newest {s().keep}
-      </dd>
-      <dt>Contents</dt>
-      <dd>
-        {s().conversations ? "with" : "without"} the stored AI conversations · encrypted to {s().recipients?.length ?? 0} age public key{s().recipients?.length === 1 ? "" : "s"}:{" "}
-        <For each={s().recipients ?? []}>
-          {(k, i) => (
-            <>
-              {i() ? ", " : ""}
-              <code title={k}>{shortKey(k)}</code>
-            </>
-          )}
-        </For>
-      </dd>
-      <dt>Last run</dt>
-      <dd data-bucket-last classList={{ "bk-bad": s().last?.ok === false }}>
-        {s().last ? runText(s().last!) : "none yet"}
-      </dd>
-      <Show when={s().lastOK && s().last?.id !== s().lastOK?.id}>
-        <dt>Last success</dt>
-        <dd data-bucket-lastok>{runText(s().lastOK!)}</dd>
-      </Show>
-      <Show when={s().lastOK?.pruneError}>
-        <dt>Cleanup</dt>
-        <dd class="bk-bad">old backups were not removed: {s().lastOK!.pruneError}</dd>
-      </Show>
-    </dl>
-  );
-}
-
-/** The panel. Its keys (n, r, Enter, the cursor) are handled by the section through the model. */
-export function BucketPanel(props: {
+/** Builds the SettingsView sections for scheduled object-storage backups and the backups in the bucket. */
+export function bucketSections(opts: {
   m: BucketModel;
-  /** No restore (and no storage settings) for this account. */
+  now: number;
   locked?: boolean;
-  /** k9w runs in a cluster: the storage comes from the Helm values. */
   inCluster?: boolean;
-  onRestore: () => void;
   onRun: () => void;
   onRefresh: () => void;
-  /** Opens the object storage settings (c). */
+  onRestore: (o: BucketObject) => void;
   onConfigure?: () => void;
-}): JSX.Element {
-  const m = () => props.m;
-  const st = () => m().status();
-  const [now, setNow] = createSignal(Date.now());
-  const tick = setInterval(() => setNow(Date.now()), 30_000);
-  onCleanup(() => clearInterval(tick));
-  // The row under the cursor stays in view.
-  createEffect(() => {
-    const i = m().cursor();
-    m().objects();
-    queueMicrotask(() => document.getElementById(`bk-obj-${i}`)?.scrollIntoView?.({ block: "nearest" }));
-  });
-  const name = (o: BucketObject) => (st()?.prefix && o.key.startsWith(st()!.prefix!) ? o.key.slice(st()!.prefix!.length) : o.key);
-  const sel = () => m().selected();
-  return (
-    <section class="bk-bucket" aria-label="Object storage" data-bucket>
-      <h3 class="bk-h">Object storage</h3>
-      <Show when={m().error()}>
-        <Banner level="err">{m().error()}</Banner>
-      </Show>
-      <Show when={!st() && !m().error()}>
-        <Banner level="info">Loading…</Banner>
-      </Show>
-      <Show when={st() && !st()!.enabled}>
-        <p data-bucket-off>
+}): CustomSection[] {
+  const { m, now, locked, inCluster } = opts;
+  const st = m.status();
+  const objName = (o: BucketObject) => (st?.prefix && o.key.startsWith(st.prefix) ? o.key.slice(st.prefix.length) : o.key);
+
+  const statusRows: CustomRow[] = [];
+  if (st && !st.enabled) {
+    statusRows.push({
+      id: "bk-bucket-off",
+      name: "Scheduled backups",
+      badge: <span class="set-src">off</span>,
+      help: (
+        <span data-bucket-off>
           Scheduled backups to object storage are <b>not configured</b>.{" "}
           <Show
-            when={props.inCluster}
+            when={inCluster}
             fallback={
-              <Show when={!props.locked} fallback={<>Only members of k9w:super-admin can set them.</>}>
-                Set them here: <b>c</b> opens the storage settings (endpoint, bucket, access key, the age public keys to encrypt to), with a test before you save. Flags and environment variables (<code>--backup-s3-bucket</code> and its companions) work too.
+              <Show when={!locked} fallback={<>Only members of k9w:super-admin can set them.</>}>
+                Press <b>c</b> to jump to Object storage below (endpoint, bucket, access key, the age public keys to encrypt to), test with <b>t</b>, and save with <b>s</b>. Flags and environment variables (<code>--backup-s3-bucket</code> and its companions) work too.
               </Show>
             }
           >
             Turn them on with <code>backup.objectStorage.enabled</code> in the Helm values (endpoint, bucket, the age public keys to encrypt to, and a credentials Secret or an IRSA role);{" "}
-            <Show when={!props.locked}>
-              <b>c</b> shows the settings and a values snippet.
+            <Show when={!locked}>
+              <b>c</b> jumps to the settings and Helm values snippet below.
             </Show>
           </Show>{" "}
           See docs/deploy.md, “Scheduled backups to object storage”.
-        </p>
-        <Show when={!props.locked && props.onConfigure}>
-          <div class="bk-actions">
-            <button type="button" class="btn" onClick={() => props.onConfigure?.()} title="Object storage settings (c)" data-act="configure-off">
-              &lt;Storage settings&gt;
-            </button>
-          </div>
-        </Show>
-      </Show>
-      <Show when={st()?.enabled ? st() : undefined}>
-        {(s) => (
+        </span>
+      ),
+      actions: [
+        { icon: "↻", label: "Refresh bucket status", title: "Read the status and the list again (r)", act: "refresh", onClick: opts.onRefresh },
+      ],
+      onActivate: !locked && opts.onConfigure ? opts.onConfigure : undefined,
+    });
+  } else if (st?.enabled) {
+    statusRows.push(
+      {
+        id: "bk-bucket-state",
+        name: "Scheduled backups",
+        badge: <span class="set-src bk-src-on">on</span>,
+        help: (
+          <span data-bucket-storage>
+            {st.endpoint} · bucket <b>{st.bucket}</b> · prefix <code>{st.prefix || "(none)"}</code>
+          </span>
+        ),
+        meta: (
           <>
-            <Show when={s().warning}>
-              <Banner level="warn">
-                <span data-bucket-warning>{s().warning}</span>
-              </Banner>
+            credentials: {credentialsText(st.credentials)} · {st.conversations ? "with" : "without"} the stored AI conversations · encrypted to {st.recipients?.length ?? 0} age public key
+            {st.recipients?.length === 1 ? "" : "s"}:{" "}
+            <For each={st.recipients ?? []}>
+              {(k, i) => (
+                <>
+                  {i() ? ", " : ""}
+                  <code title={k}>{shortKey(k)}</code>
+                </>
+              )}
+            </For>
+          </>
+        ),
+        control: (
+          <span class="set-value" data-bucket-state>
+            on
+            <Show when={st.running}>
+              {(c) => (
+                <>
+                  {" "}
+                  · <b>running</b> ({c().trigger === "manual" ? "run now" : "scheduled"}
+                  {c().by ? `, on ${c().by}` : ""}, since {when(c().at)})
+                </>
+              )}
             </Show>
-            <Facts s={s()} now={now()} />
-            <Show when={m().run()}>{(r) => <RunNote run={r()} />}</Show>
-            <div class="bk-actions" role="group" aria-label="Object storage actions">
-              <button type="button" class="btn" disabled={m().busy()} onClick={() => props.onRun()} title="Make a backup now and upload it (n)" data-act="run">
-                &lt;Run now&gt;
-              </button>
-              <button type="button" class="btn" disabled={props.locked || !restorable(sel())} onClick={() => props.onRestore()} title="Restore from the backup under the cursor (Enter)" data-act="restore">
-                &lt;Restore…&gt;
-              </button>
-              <button type="button" class="btn btn-dim" onClick={() => props.onRefresh()} title="Read the status and the list again (r)" data-act="refresh">
-                &lt;Refresh&gt;
-              </button>
-              <Show when={!props.locked && props.onConfigure}>
-                <button type="button" class="btn btn-dim" onClick={() => props.onConfigure?.()} title="Object storage settings (c)" data-act="configure">
-                  &lt;Settings&gt;
-                </button>
-              </Show>
-              <span class="bk-keys">n run now · j k move · Enter restore · r refresh · c settings</span>
-            </div>
-            <Show when={m().listError()}>
-              <Banner level="err">{m().listError()}</Banner>
-            </Show>
-            <table class="bk-table bk-objs" role="grid" aria-label="Backups in the bucket" data-bucket-objects>
-              <thead>
-                <tr>
-                  <th>NAME</th>
-                  <th>WHEN</th>
-                  <th>AGE</th>
-                  <th>SIZE</th>
-                  <th>KIND</th>
-                  <th>K9W</th>
-                </tr>
-              </thead>
-              <tbody>
-                <For each={m().objects()}>
-                  {(o, i) => (
-                    <tr
-                      id={`bk-obj-${i()}`}
-                      role="row"
-                      classList={{ "bk-cur": i() === m().cursor() }}
-                      aria-selected={i() === m().cursor()}
-                      data-key={o.key}
-                      data-kind={o.kind}
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => m().setCursor(i())}
-                      onDblClick={() => {
-                        m().setCursor(i());
-                        props.onRestore();
-                      }}
-                    >
-                      <td class="bk-name">{name(o)}</td>
-                      <td>{when(o.lastModified)}</td>
-                      <td>{relative(o.lastModified, now()).replace(/ ago$/, "")}</td>
-                      <td>{sizeText(o.size)}</td>
-                      <td>{o.kind}</td>
-                      <td>{o.version ?? ""}</td>
-                    </tr>
-                  )}
-                </For>
-              </tbody>
-            </table>
-            <Show when={!m().objects().length && !m().listError() && !m().loading()}>
-              <p class="bk-note" data-bucket-empty>
-                No backup in {bucketURL(s())} yet: <b>n</b> makes one now, else the next one is made {when(s().nextRun)}.
-              </p>
+          </span>
+        ),
+        actions: [
+          { icon: "▶", label: "Run backup now", title: "Make a backup now and upload it (n)", act: "run", disabled: m.busy(), onClick: opts.onRun },
+          { icon: "↻", label: "Refresh bucket status", title: "Read the status and the list again (r)", act: "refresh", onClick: opts.onRefresh },
+        ],
+        onActivate: () => {
+          if (!m.busy()) opts.onRun();
+        },
+      },
+      {
+        id: "bk-bucket-schedule",
+        name: "Schedule & last run",
+        help: (
+          <span data-bucket-last classList={{ "bk-bad": st.last?.ok === false }}>
+            {st.last ? runText(st.last) : "none yet"}
+          </span>
+        ),
+        meta: (
+          <Show when={st.lastOK && st.last?.id !== st.lastOK?.id}>
+            <span data-bucket-lastok>last success: {runText(st.lastOK!)}</span>
+          </Show>
+        ),
+        note: (
+          <Show when={st.lastOK?.pruneError}>
+            <span class="set-problem" role="alert">
+              old backups were not removed: {st.lastOK!.pruneError}
+            </span>
+          </Show>
+        ),
+        control: (
+          <span class="set-value" data-bucket-schedule>
+            <code>{st.schedule}</code> UTC · next {when(st.nextRun)} ({relative(st.nextRun, now)}) · keeps the newest {st.keep}
+          </span>
+        ),
+      },
+    );
+  }
+
+  const sections: CustomSection[] = [
+    {
+      id: "scheduled-backups",
+      title: "Scheduled backups",
+      data: { "data-bucket": "" },
+      before: (
+        <>
+          <Show when={m.error()}>
+            <Banner level="err">{m.error()}</Banner>
+          </Show>
+          <Show when={!st && !m.error()}>
+            <Banner level="info">Loading…</Banner>
+          </Show>
+          <Show when={st?.enabled && st.warning}>
+            <Banner level="warn">
+              <span data-bucket-warning>{st!.warning}</span>
+            </Banner>
+          </Show>
+          <Show when={st?.enabled && m.run()}>{(r) => <RunNote run={r()} />}</Show>
+        </>
+      ),
+      rows: statusRows,
+    },
+  ];
+
+  if (st?.enabled) {
+    const objs = m.objects();
+    const objRows: CustomRow[] = objs.map((o, idx) => {
+      const canRestore = !locked && restorable(o);
+      return {
+        id: `bk-obj-${idx}`,
+        name: objName(o),
+        badge: (
+          <>
+            <span class="set-src">{o.kind}</span>
+            <Show when={o.version}>
+              <span class="set-src">{o.version}</span>
             </Show>
           </>
-        )}
-      </Show>
-    </section>
-  );
+        ),
+        meta: `${when(o.lastModified)} (${relative(o.lastModified, now)}) · ${sizeText(o.size)}`,
+        data: { "data-key": o.key, "data-kind": o.kind, "data-bucket-obj": "" },
+        actions: [
+          {
+            icon: "↑",
+            label: `Restore ${objName(o)}`,
+            title: locked ? "Only members of k9w:super-admin can restore a backup." : restorable(o) ? "Restore from this backup (Enter)" : "Not a .k9wb backup file",
+            act: "restore",
+            disabled: !canRestore,
+            onClick: () => opts.onRestore(o),
+          },
+        ],
+        onActivate: () => opts.onRestore(o),
+      };
+    });
+    sections.push({
+      id: "bucket-backups",
+      title: "Backups in bucket",
+      data: { "data-bucket-objects": "" },
+      before: (
+        <Show when={m.listError()}>
+          <Banner level="err">{m.listError()}</Banner>
+        </Show>
+      ),
+      rows: objRows,
+      after: (
+        <Show when={!objs.length && !m.listError() && !m.loading()}>
+          <p class="bk-note bk-empty-indent" data-bucket-empty>
+            No backup in {bucketURL(st)} yet: <b>n</b> makes one now, else the next one is made {when(st.nextRun)}.
+          </p>
+        </Show>
+      ),
+    });
+  }
+
+  return sections;
 }
 
 // ---- the restore from the bucket ----
@@ -362,7 +364,7 @@ export function IdentityDialog(props: { obj: BucketObject; bucket: string; onCan
         </div>
         <div class="row">
           <button type="submit" class="btn" disabled={busy()}>
-            {busy() ? "Checking…" : "<Check>"}
+            &lt;{busy() ? "Checking…" : "Check"}&gt;
           </button>
           <button type="button" class="btn btn-dim" disabled={busy()} onClick={cancel}>
             &lt;Cancel&gt;
@@ -445,7 +447,7 @@ export function BucketRestoreDialog(props: { objKey: string; identity: string; t
 
   return (
     <Modal title="Restore from the bucket" onCancel={cancel} danger={phase().p !== "done"} foot={<Hints items={[["←/→", "move"], ["enter", "choose"]]} />}>
-      <div class="bk-scroll" data-restore-phase={phase().p}>
+      <div class="bk-body" data-restore-phase={phase().p}>
         {(() => {
           const p = phase();
           switch (p.p) {
@@ -511,7 +513,7 @@ export function BucketRestoreDialog(props: { objKey: string; identity: string; t
                   <Safety safety={p.r.safety} sha={p.r.safetySHA256} note={p.r.safetyNote} />
                   <div class="row">
                     <button ref={main} type="button" class="btn" onClick={signIn} disabled={!ready()} data-signin>
-                      {ready() ? "<Sign in>" : "Waiting for the server…"}
+                      &lt;{ready() ? "Sign in" : "Waiting for the server…"}&gt;
                     </button>
                   </div>
                 </>

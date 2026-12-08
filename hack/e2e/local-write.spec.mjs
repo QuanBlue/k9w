@@ -409,7 +409,8 @@ test("access table: a viewer in one namespace sees and does only that, an editor
     await row(page, "default (primary)").click();
     await expect(rows(page).first().getByRole("button", { name: "edit", exact: true })).toBeVisible();
     await page.keyboard.press("x");
-    await expect(dlg()).toContainText("Access to default");
+    await expect(dlg()).toContainText("Edit cluster default");
+    await expect(dlg().getByRole("tab", { name: /Access/ })).toHaveAttribute("aria-selected", "true");
     // assess-1 D4: the k9w:super-admin row is the first, editable but not removable (without it k9w:super-admin is admin everywhere).
     await expect(dlg().locator(".ac-name").first()).toHaveValue("k9w:super-admin");
     await expect(dlg().getByRole("button", { name: "remove row 1", exact: true })).toHaveCount(0);
@@ -434,16 +435,16 @@ test("access table: a viewer in one namespace sees and does only that, an editor
     await expect(suggest.getByRole("option", { name: NS, exact: true })).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(suggest).toHaveCount(0);
-    await expect(dlg()).toContainText("Access to default");
+    await expect(dlg()).toContainText("Edit cluster default");
     await page.keyboard.press("Enter");
     await expect(dlg().locator(".ac-chip")).toContainText(NS);
     await accessShot(page, "dialog");
     // A bad namespace is refused before it is sent.
     await dlg().getByLabel(`row ${last} add namespace`).fill("Bad_NS");
-    await dlg().getByRole("button", { name: "<Save>" }).click();
+    await dlg().getByRole("button", { name: "<s> Save" }).click();
     await expect(dlg().locator(".cl-err")).toContainText(/namespace "Bad_NS"/);
     await dlg().getByLabel(`row ${last} add namespace`).fill("");
-    await dlg().getByRole("button", { name: "<Save>" }).click();
+    await dlg().getByRole("button", { name: "<s> Save" }).click();
     await stepUpIfAsked(page, admin);
     await expect(page.locator(".flash").first()).toContainText("access to default saved");
 

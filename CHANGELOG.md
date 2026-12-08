@@ -9,6 +9,18 @@ change flags, chart values or the API.
 
 ### Changed
 
+- **Admin > Clusters unified Edit modal**: folded Access, Label & colour, Metrics source,
+  Right-sizing, and RBAC YAML into one tabbed `Edit cluster <id>` modal opened by `e`, `Edit` in
+  the row menu, or each row's `edit` button (with an extensible tab registry ready for per-cluster
+  Alerts). Tabs switch with `1`–`n`, `[`/`]`, arrow keys on the tab bar, or mouse clicks; dirty
+  tabs show `*`, and a single pinned footer (`<s> Save`, `<d> Discard`, plus `Esc` with discard
+  confirmation) validates and persists every changed tab in a safe order with per-tab error and
+  partial-save reporting. Right-sizing is clearly labelled as a global switch (applies to every
+  cluster, every replica, super-admin only); Test connection stays in the row menu and also appears
+  on the General tab; RBAC YAML reuses the highlighted, wrapping, no-scrollbar manifest viewer as a
+  read-only tab. The row action menu is shortened to `Open`, `Add`, `Edit`, `Test connection`, and
+  `Delete`, while `x`, `m`, `p`, `Shift-r`, and `y` remain keyboard shortcuts (in `?` help) that
+  open the modal directly on their tab.
 - **Web UI consistency pass (Admin > Backup and across views)**:
   - Rebuilt **Admin > Backup** on the `SettingsView` layout (matching Admin > Security): uppercase
     orange section headings (`BACKUP`, `RESTORE`, `SCHEDULED BACKUPS`, `BUCKET BACKUPS`,

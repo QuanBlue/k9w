@@ -4782,3 +4782,130 @@ mark.fh {
 .rs-in-label {
   width: 16ch;
 }
+
+/* Unified tabbed "Edit cluster <id>" modal (ClusterEditModal.tsx): fits the viewport without outer
+   scroll; tab bar and Save/Discard footer stay pinned while content scrolls with hidden scrollbars. */
+.dialog-confirm.dialog-cluster-edit {
+  width: min(980px, 96vw);
+  max-width: 96vw;
+  height: min(680px, calc(100vh - var(--row-h) * 3));
+  max-height: 100%;
+}
+.dialog-confirm.dialog-cluster-edit > .menu-dialog-body {
+  overflow: hidden;
+  padding: 6px 20px 10px;
+}
+.ce-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.ce-readonly {
+  margin-bottom: 4px;
+}
+.ce-tabs {
+  flex: none;
+  padding-bottom: 8px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--sep);
+}
+.ce-tabs .ce-tab {
+  padding: 2px 1.4ch;
+}
+.ce-tabs .ce-tab:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--title) 8%, var(--bg));
+  color: var(--text);
+}
+.ce-tabs .ce-tab[aria-selected="true"],
+.ce-tabs .ce-tab[aria-selected="true"]:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--title) 16%, var(--bg));
+  color: var(--title);
+  font-weight: bold;
+  box-shadow: inset 0 -2px 0 var(--title);
+}
+.ce-tabs .ce-tab.ce-tab-err {
+  box-shadow: inset 0 -2px 0 var(--error);
+}
+.ce-tabs .ce-tab:focus-visible {
+  background: var(--cursor-bg);
+  color: var(--cursor-fg);
+}
+.ce-tab-num {
+  color: var(--dim);
+  margin-right: 0.3ch;
+}
+.ce-tabs .ce-tab[aria-selected="true"] .ce-tab-num,
+.ce-tabs .ce-tab:focus-visible .ce-tab-num {
+  color: inherit;
+  opacity: 0.85;
+}
+.ce-dirty {
+  color: var(--pending);
+  margin-left: 0.4ch;
+}
+.ce-tabs .ce-tab:focus-visible .ce-dirty {
+  color: inherit;
+}
+.ce-form {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.ce-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
+  padding: 2px 2px 8px;
+}
+.ce-body::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+.ce-body.ce-body-rbac {
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 4px;
+}
+.ce-body .cl-grid {
+  grid-template-columns: 15ch minmax(0, 1fr);
+}
+.ce-ac-table {
+  max-height: none;
+  overflow: visible;
+}
+.ce-tab-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.5ch;
+  align-items: center;
+  margin-top: 4px;
+}
+.ce-preview {
+  flex-direction: row;
+  align-items: center;
+  min-height: 28px;
+}
+.ce-sizing p,
+.ce-readonly-tab p {
+  margin: 0;
+  line-height: 1.45;
+}
+.ce-summary {
+  flex: none;
+  margin-top: 6px;
+}
+.ce-savebar {
+  margin-top: 6px;
+  padding-top: 8px;
+}

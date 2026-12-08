@@ -160,8 +160,8 @@ describe("theme choice", () => {
     expect(styles).toContain(":root:not([data-theme]) {\n  color-scheme: dark;\n}");
     expect(styles).not.toMatch(/color-scheme:\s*light dark/);
     const bodyContrast = ratio(color(k9s, "text"), color(k9s, "bg"));
-    expect(bodyContrast).toBeGreaterThanOrEqual(10);
-    expect(bodyContrast).toBeLessThanOrEqual(13);
+    expect(bodyContrast).toBeGreaterThanOrEqual(14);
+    expect(bodyContrast).toBeLessThanOrEqual(17);
   });
   it("parses the Auto pair, keeping each theme to its own scheme", () => {
     expect(parseAuto(null)).toEqual(DEFAULT_AUTO);

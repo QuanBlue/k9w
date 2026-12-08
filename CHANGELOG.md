@@ -9,10 +9,10 @@ change flags, chart values or the API.
 
 ### Changed
 
-- Default dark theme (`k9s`): softened the palette to reduce glare while keeping the k9s look
-  (lifted dark blue-black background `#121820`, off-white text `#cdd6e0` at ~12:1 contrast,
-  desaturated accents, statuses and borders, and a muted slate-aqua cursor bar `#4491a1`, all at
-  WCAG AA contrast). `k9w Light` is unchanged.
+- Default dark theme (`k9s`): tuned the palette to sit halfway between the original high-glare
+  black/white skin and a softer blue-black pass (deep blue-black background `#0a0e14`, crisp
+  cool off-white text `#e6eaef` at ~16:1 contrast, balanced accents, statuses and borders, and a
+  cyan-aqua cursor bar `#39c6d3`, all at WCAG AA contrast). `k9w Light` is unchanged.
 - **Right-sizing is off by default** (`rightsizing.enabled: false`, `--rightsizing` default false; it was
   on). A super-admin switches it in Admin > Clusters (`R`) at runtime, without a restart and on
   every replica; that switch wins over the chart. Off, there is no sampling, no query and no

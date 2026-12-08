@@ -47,6 +47,13 @@ h1 span { color: var(--orange); }
 .foot { position: absolute; left: 64px; bottom: 44px; display: flex; gap: 26px; font-size: 18px; }
 .foot .url { color: var(--orange); font-weight: 700; }
 .foot .gh { color: var(--muted); }
+/* The play button of the video thumbnail: only with #video in the URL. */
+.play { display: none; position: absolute; left: 845px; top: 345px; width: 128px; height: 128px; z-index: 6;
+  border-radius: 50%; background: rgba(8, 9, 10, .82); border: 3px solid #ffa500;
+  box-shadow: 0 18px 60px rgba(0, 0, 0, .75); }
+.play::after { content: ""; position: absolute; left: 47px; top: 35px; border-style: solid;
+  border-width: 26px 0 26px 44px; border-color: transparent transparent transparent #ffa500; }
+.play:target { display: block; }
 </style>
 </head>
 <body>
@@ -75,5 +82,6 @@ h1 span { color: var(--orange); }
 </div>
 
 <div class="foot"><span class="url">k9w.dev</span><span class="gh">github.com/QuanBlue/k9w</span></div>
+<div class="play" id="video"></div>
 </body>
 </html>

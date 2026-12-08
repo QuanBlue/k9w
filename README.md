@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/social-preview.png" alt="k9w: k9s for the browser, a keyboard-first Kubernetes web UI" width="100%">
+<a href="https://www.youtube.com/watch?v=oOZ9MWAU1zQ"><img src="assets/video-thumb.jpg" alt="Watch the intro video: K9w: k9s in your browser, safe for your whole team" width="100%"></a>
 
 # k9w
 
@@ -19,7 +19,7 @@ Read-only by default, Kubernetes RBAC decides, no database, no CDN, no telemetry
 ![Kubernetes](https://img.shields.io/badge/Kubernetes-1.28%2B-326CE5?logo=kubernetes&logoColor=white)
 ![Docker](https://img.shields.io/badge/image-distroless-2496ED?logo=docker&logoColor=white)
 
-**[Website](https://k9w.dev/)** · [Demo & Screenshots](docs/demo) · [Docs](#documentation) · [Issues](https://github.com/QuanBlue/k9w/issues)
+**[Website](https://k9w.dev/)** · **[▶ Intro video](https://www.youtube.com/watch?v=oOZ9MWAU1zQ)** · [Demo & Screenshots](docs/demo) · [Docs](#documentation) · [Issues](https://github.com/QuanBlue/k9w/issues)
 
 <p align="center">
   <img src="docs/demo/assets/demo.gif" alt="k9w demo: browsing a Kubernetes cluster from the keyboard" width="800">

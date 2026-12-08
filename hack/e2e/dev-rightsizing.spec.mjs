@@ -99,10 +99,10 @@ test("the tabs of :rsz and the CSV export", async () => {
   await page.keyboard.press("o");
   await expect(page.locator("[data-modal]")).toContainText("Report options");
   await expect(page.locator("#rs-opt-headroom")).toBeFocused();
-  await page.getByRole("button", { name: "Defaults", exact: true }).click();
+  await page.getByRole("button", { name: "<Defaults>", exact: true }).click();
   await expect(page.locator("#rs-opt-headroom")).toHaveValue("");
   const resetResp = page.waitForResponse((r) => r.url().includes("/api/rightsizing/report") && !r.url().includes("headroom=") && r.ok());
-  await page.getByRole("button", { name: "OK", exact: true }).click();
+  await page.getByRole("button", { name: "<OK>", exact: true }).click();
   await resetResp;
   await expect(page.locator("[data-modal]")).toHaveCount(0);
   await expect(title(page)).toContainText("headroom 20%");

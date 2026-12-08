@@ -9,6 +9,45 @@ change flags, chart values or the API.
 
 ### Changed
 
+- **Web UI consistency pass (Admin > Backup and across views)**:
+  - Rebuilt **Admin > Backup** on the `SettingsView` layout (matching Admin > Security): uppercase
+    orange section headings (`BACKUP`, `RESTORE`, `SCHEDULED BACKUPS`, `BUCKET BACKUPS`,
+    `OBJECT STORAGE`), inline object-storage setting rows (with write-only secret row, `c` jump,
+    `t` / `✓` test row, and read-only `Helm values` row), small row-level action icons (`↓`, `↑`,
+    `▶`, `↻`, `✓`, `⧉`), unified `j`/`k` cursor, and a single `SaveBar` footer (`<s> Save` and
+    `<d> Discard` only). Removed the separate storage settings sub-page, ad-hoc top button bars,
+    and long inline key-hint strings.
+  - Extended `SettingsView` generically (`beforeSections`, `afterSections`, `settingsAfterRows`,
+    row action icons, `SettingsViewApi`), fixed `.set-list` scroll containment (`position: relative`),
+    moved **Admin > Security**'s `OBJECT CHANGE HISTORY` row into `#settings-list` under the same
+    `j`/`k` cursor, and added `Esc`, backdrop click, arrow navigation, and footer hints to
+    dismissible `RestartOverlay`.
+  - Removed the redundant `? keys` hint (`.set-keyhint`) from every admin section (the bottom bar
+    already has `? Help`) and applied the no-duplicate-key-hints rule app-wide: **Admin > Statistics**
+    now shows keys directly on its buttons (`24h (d)`, `7d (w)`, `30d (m)`, `refresh (r)`) with a
+    short `times are UTC` note and uppercase orange headings (dropping the repeated `d 24h · …`
+    hint string); **Overview** drops footer key hints that repeated header hints; **Assistant**
+    full-screen welcome omits `<ctrl-o>`/`<ctrl-e>` already in the header.
+  - Unified boolean checkboxes across the app onto one shared `Check` component (`[x]` / `[ ]`
+    k9s style in `--on` / `--off` theme colours, backed by a native `<input type="checkbox">` with
+    Space/Enter toggling) in **SettingsView** (Security, Server, Backup), **Admin > Security**
+    (Record Secret history), **Admin > AI** (provider flags, group allowlist, Prometheus metrics
+    flags), **Backup** (export conversations option), **Auth** (recovery codes), **Account/Group**
+    dialogs, and **Drain** dialog — plus a global `input[type="checkbox"]` fallback in `styles.css`
+    and matching `[x]`/`[ ]` colours in `MultiSelect` so every checkbox across the app (including
+    Alerts, Clusters dialogs, and Markdown task lists) draws consistently.
+  - Standardized **Admin > AI** (`STATUS` heading, uppercase table headers, theme-aware dropdown
+    shadow, unified `.btn` / `.btn-danger` `<...>` action buttons for `<Reset to file>`, `<Set>` /
+    `<Replace>`, `<Delete key>`, `<Delete secret>`, `<Load models>`, `<Add all>`, `<Check & add>`,
+    `<Add provider>`, `<Add group limit>`, `<Add user limit>`, `<Test connection>`, `<Reload>`,
+    and `SettingsView`-style `.tool.set-ico` / `.set-ico-danger` row action icons `✓` / `×` on
+    provider, model, limit, and stored-conversation rows; `<Delete>` danger style in `:aikeys`),
+    `<key>` hint formatting in **Admin > Audit**, **Admin sidebar**, **Port forwards**, and
+    **Assistant**, dialog buttons (`<...>` brackets on `ScaleDialog`, `ConflictDialog`,
+    `OptionsDialog`, `ProjectionPage`, `About`, and busy auth/form buttons), `StepUpDialog` `Esc`
+    and `←/→` backdrop handling, `:rightsizing` Projection inputs and `.pf-bar` styling, `:pulses`
+    namespace chip hover/focus contrast, and theme variables replacing undefined CSS variables
+    (`--ok`, `--err`, `--warn`) and dark-only shadows.
 - **Admin > Clusters action menu**: shortened every menu label to 1–3 k9s-style words (`Open`,
   `Add`, `Edit`, `Access`, `Label & colour`, `Metrics source`, `Right-sizing`, `Test connection`,
   `RBAC YAML`, `Delete`, `Legend`) and added an optional per-option `info` tooltip in the shared

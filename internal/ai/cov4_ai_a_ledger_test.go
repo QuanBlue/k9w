@@ -213,10 +213,7 @@ func TestC4AIA_ChangeStopsWhenTheContextEnds(t *testing.T) {
 }
 
 func TestC4AIA_ChangeRefusesANewerDocumentAndWritesToAnEmptyStore(t *testing.T) {
-	newer, err := encodeUsage(&usageDoc{Version: usageVersion + 1})
-	if err != nil {
-		t.Fatal(err)
-	}
+	newer := encodeUsage(&usageDoc{Version: usageVersion + 1})
 	st := &c4AIAHook{Backend: store.NewMemoryBackend(), load: func(context.Context) (store.Snapshot, error) {
 		return store.Snapshot{Data: map[string][]byte{usageDataKey: newer}}, nil
 	}}

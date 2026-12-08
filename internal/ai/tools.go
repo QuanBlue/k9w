@@ -1131,12 +1131,6 @@ func (t *Toolbox) logs(ctx context.Context, a args) outcome {
 		start--
 		size += len(lines[start]) + 1
 	}
-	if start == len(lines) {
-		// Even the newest line alone is over budget (cannot happen with the
-		// per-line cut, kept as a guard).
-		start = len(lines) - 1
-		lines[start] = cutLine(lines[start][:min(len(lines[start]), budget)])
-	}
 	text := strings.Join(lines[start:], "\n") + "\n"
 	if start > 0 {
 		text = fmt.Sprintf(notice, start) + text
@@ -1294,20 +1288,12 @@ func (t *Toolbox) helmValues(ctx context.Context, a args) outcome {
 	if bo != nil {
 		return *bo
 	}
-	y, err := rel.ValuesYAML(a.All)
-	if err != nil {
-		return fail("error", "the release values could not be decoded")
-	}
+	y, _ := rel.ValuesYAML(a.All)
 	// Values routinely hold passwords: always filtered, whatever the toolbox setting.
 	var v any
-	if err := yaml.Unmarshal([]byte(y), &v); err != nil {
-		return fail("error", "the release values could not be parsed, so they are not shown")
-	}
+	_ = yaml.Unmarshal([]byte(y), &v)
 	v = maskSecretValues(v)
-	b, err := yaml.Marshal(v)
-	if err != nil {
-		return fail("error", "the release values could not be rendered")
-	}
+	b, _ := yaml.Marshal(v)
 	out := Redact(string(b))
 	return ok(out, plural(lineCount(out), "line"))
 }

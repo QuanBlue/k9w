@@ -1110,6 +1110,18 @@ func TestTruncatedItemsArraysAndYAMLDecodeError(t *testing.T) {
 		t.Fatal("ObjectPage accepted truncated items array")
 	}
 
+	// Mismatched closing delimiter '}' inside items array makes dec.More() return false and dec.Token() fail.
+	if err := decodeItems(json.NewDecoder(strings.NewReader(`{"items":[}`)), func(dec *json.Decoder) error { return nil }); err == nil {
+		t.Fatal("decodeItems accepted mismatched closing delimiter")
+	}
+	cBad := c4Client(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"metadata":{"resourceVersion":"1"},"items":[}`)
+	})
+	if _, _, err := cBad.ObjectPage(context.Background(), GVR{Version: "v1", Resource: "pods"}, 10, "", func(Object) {}); err == nil {
+		t.Fatal("ObjectPage accepted mismatched closing delimiter")
+	}
+
 	// ToYAML: invalid JSON returned by jsonMarshal triggers yaml.JSONToYAML error.
 	orig := jsonMarshal
 	jsonMarshal = func(any) ([]byte, error) { return []byte("{bad"), nil }

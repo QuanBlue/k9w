@@ -504,7 +504,6 @@ func parseList(b []byte) (objs []Object, next string, seen int, err error) {
 func (c *Client) List(ctx context.Context, prefix string) ([]Object, error) {
 	var out []Object
 	token := ""
-	total := 0
 	for page := 0; ; page++ {
 		if page == maxListPages {
 			return nil, fmt.Errorf("object storage: list %s: more than %d pages", prefix, maxListPages)
@@ -531,9 +530,6 @@ func (c *Client) List(ctx context.Context, prefix string) ([]Object, error) {
 		}
 		if seen > listPage {
 			return nil, fmt.Errorf("object storage: list %s: a page of %d objects, more than the %d asked for", prefix, seen, listPage)
-		}
-		if total += seen; total > MaxListObjects {
-			return nil, fmt.Errorf("object storage: list %s: more than %d objects", prefix, MaxListObjects)
 		}
 		out = append(out, objs...)
 		if next == "" {

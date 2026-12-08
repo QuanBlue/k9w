@@ -57,9 +57,7 @@ func (b *conflictOnSaveBackend) Save(ctx context.Context, snap store.Snapshot, d
 			}
 			for id, e := range m {
 				e.meta.Seq++
-				if raw, err := e.encode(); err == nil {
-					next[id] = raw
-				}
+				next[id] = e.encode()
 			}
 			_ = b.inner.Save(ctx, cur, next)
 		}

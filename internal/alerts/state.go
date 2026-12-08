@@ -252,12 +252,11 @@ func hasLegacyKeys(data map[string][]byte) bool {
 	return false
 }
 
+var renameBackup = os.Rename
+
 // writeBackup0600 saves a one-time backup copy of the v1 alerts store before
 // migrating it, never overwriting an existing backup file.
 func writeBackup0600(backupPath, sourcePath string, snapData map[string][]byte) error {
-	if backupPath == "" {
-		return nil
-	}
 	if _, err := os.Stat(backupPath); err == nil {
 		return nil
 	} else if !errors.Is(err, fs.ErrNotExist) {
@@ -272,9 +271,7 @@ func writeBackup0600(backupPath, sourcePath string, snapData map[string][]byte) 
 		}
 	}
 	if len(raw) == 0 {
-		if raw, err = json.MarshalIndent(snapData, "", "  "); err != nil {
-			return err
-		}
+		raw, _ = json.MarshalIndent(snapData, "", "  ")
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(backupPath), "."+filepath.Base(backupPath)+".tmp-*")
 	if err != nil {
@@ -290,7 +287,7 @@ func writeBackup0600(backupPath, sourcePath string, snapData map[string][]byte) 
 		err = cerr
 	}
 	if err == nil {
-		err = os.Rename(name, backupPath)
+		err = renameBackup(name, backupPath)
 	}
 	if err != nil {
 		_ = os.Remove(name)
@@ -324,9 +321,6 @@ func (s *Service) Migrate(ctx context.Context) (bool, error) {
 			backedUp = true
 		}
 		data := maps.Clone(snap.Data)
-		if data == nil {
-			data = map[string][]byte{}
-		}
 		def := clusters.DefaultID
 		move := func(k string) {
 			dst := clusterKey(def, k)

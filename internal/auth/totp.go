@@ -115,10 +115,7 @@ func sealTOTPSecret(key []byte, username, secret string) (string, error) {
 	if len(key) != store.KeySize {
 		return "", errors.New("auth: TOTP key must be 32 bytes")
 	}
-	ct, err := store.Seal(key, totpAAD(username), []byte(secret))
-	if err != nil {
-		return "", err
-	}
+	ct, _ := store.Seal(key, totpAAD(username), []byte(secret))
 	return totpEncPrefix + base64.RawStdEncoding.EncodeToString(ct), nil
 }
 

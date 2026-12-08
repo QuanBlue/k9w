@@ -101,7 +101,7 @@ func TestBackupCheckStoredConversationsUsageAndKeepUsedToday(t *testing.T) {
 	if err := CheckUsage(nil); err != nil {
 		t.Fatalf("CheckUsage nil = %v", err)
 	}
-	newerRaw, _ := encodeUsage(&usageDoc{Version: 999})
+	newerRaw := encodeUsage(&usageDoc{Version: 999})
 	if err := CheckUsage(map[string][]byte{usageDataKey: newerRaw}); !errors.Is(err, store.ErrNewerSchema) {
 		t.Fatalf("CheckUsage newer = %v", err)
 	}
@@ -111,7 +111,7 @@ func TestBackupCheckStoredConversationsUsageAndKeepUsedToday(t *testing.T) {
 
 	// KeepUsedToday: corrupt current returns restored; corrupt restored returns err; cooldown merge.
 	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
-	emptyUsageRaw, _ := encodeUsage(&usageDoc{Version: usageVersion})
+	emptyUsageRaw := encodeUsage(&usageDoc{Version: usageVersion})
 	restored := map[string][]byte{usageDataKey: emptyUsageRaw}
 	if out, err := KeepUsedToday(restored, map[string][]byte{usageDataKey: []byte("{bad")}, now); err != nil || len(out) != 1 {
 		t.Fatalf("KeepUsedToday corrupt current = %v %v", out, err)
@@ -124,7 +124,7 @@ func TestBackupCheckStoredConversationsUsageAndKeepUsedToday(t *testing.T) {
 		Days:    map[string]map[string]int64{dayKey(now): {"alice": 500}},
 		Cool:    map[string]int64{"alice": now.Add(time.Minute).UnixMilli()},
 	}
-	curRaw, _ := encodeUsage(curDoc)
+	curRaw := encodeUsage(curDoc)
 	out, err := KeepUsedToday(nil, map[string][]byte{usageDataKey: curRaw}, now)
 	if err != nil || len(out[usageDataKey]) == 0 {
 		t.Fatalf("KeepUsedToday merge = %v %v", out, err)

@@ -523,3 +523,29 @@ func TestConcurrentPuts(t *testing.T) {
 		}
 	}
 }
+
+func TestTestRejectsCorruptStoredSecret(t *testing.T) {
+	ctx := context.Background()
+	s, b := newSources(t)
+	cfg := Config{Kind: KindPrometheus, URL: "http://prom:9090", AuthType: AuthBearer}
+	norm, err := cfg.normalize()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fp := norm.fingerprint()
+	sealed, err := store.Seal(s.o.Key, aad("prod", fp), []byte("bad\nsecret"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(record{V: recordVersion, Config: norm, FP: fp, Sealed: sealed})
+	snap, err := b.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Save(ctx, snap, map[string][]byte{entryOf("prod"): raw}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Test(ctx, "prod", TestInput{Config: &cfg}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("got %v, want ErrInvalid", err)
+	}
+}

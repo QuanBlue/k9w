@@ -285,8 +285,21 @@ func (s *srvApps) build(ctx context.Context, cfg *config.Config, sup *supervisor
 // A server that reports it was closed while it is the current one does not
 // end the loop: only a retired server returns that.
 func TestRunIgnoresServerClosed(t *testing.T) {
+	st := settings.NewStore(filepath.Join(t.TempDir(), "settings.json"))
+	now := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	setValues(t, st, map[string]string{}, &settings.Pending{
+		Previous: map[string]string{}, Deadline: now.Add(time.Hour), Keys: []string{"session-idle-timeout"},
+	})
 	apps := &srvApps{fakeApps: fakeApps{audit: &audit.Recorder{}, addrs: make(chan net.Addr, 4)}, srvs: make(chan *http.Server, 4)}
-	sup := newSupervisor(baseArgs, func(string) string { return "" }, io.Discard, slog.New(slog.DiscardHandler), nil, apps.build)
+	sup := newSupervisor(baseArgs, func(string) string { return "" }, io.Discard, slog.New(slog.DiscardHandler), st, apps.build)
+	tick := make(chan struct{}, 64)
+	sup.now = func() time.Time {
+		select {
+		case tick <- struct{}{}:
+		default:
+		}
+		return now
+	}
 	var rekeys atomic.Int32
 	sup.rekey = func() { rekeys.Add(1) }
 	ctx, cancel := context.WithCancel(context.Background())
@@ -294,9 +307,15 @@ func TestRunIgnoresServerClosed(t *testing.T) {
 	go func() { done <- sup.run(ctx, func() {}) }()
 	srv := <-apps.srvs
 	addr := <-apps.addrs
+	// Wait for start (candidatesFrom + activate) and iteration 1's pendingTimer.
+	for range 3 {
+		<-tick
+	}
 	if err := srv.Close(); err != nil {
 		t.Fatal(err)
 	}
+	// Wait until run receives ErrServerClosed, continues, and enters iteration 2's pendingTimer.
+	<-tick
 	// The loop goes on: a restart still works (and reads the keys again).
 	sup.Restart("test")
 	h := &harness{t: t}

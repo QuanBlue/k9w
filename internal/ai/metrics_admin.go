@@ -100,10 +100,7 @@ func (a *Admin) CheckMetrics(ctx context.Context, q MetricsCheck) (MetricsCheckR
 			return MetricsCheckResult{Error: "no secret: type one, or set it first"}, nil
 		}
 	}
-	cl, err := newPromClient(a.net, pc, secret, a.promHC)
-	if err != nil {
-		return MetricsCheckResult{}, &ModelsError{Invalid: true, Message: err.Error()}
-	}
+	cl, _ := newPromClient(a.net, pc, secret, a.promHC)
 	ctx, cancel := context.WithTimeout(ctx, CheckTimeout)
 	defer cancel()
 	start := time.Now()

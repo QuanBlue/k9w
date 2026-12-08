@@ -220,11 +220,7 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	raw := "/" + rest
-	path, err := url.PathUnescape(raw)
-	if err != nil {
-		answer(w, http.StatusBadRequest, "invalid path\n")
-		return
-	}
+	path, _ := url.PathUnescape(raw)
 	f.touch()
 	if preflight(w, r) {
 		return

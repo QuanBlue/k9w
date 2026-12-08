@@ -104,10 +104,7 @@ func cookieAAD(name, path string) []byte {
 func (c *codec) bind(name, path string) { c.aad = cookieAAD(name, path) }
 
 func (c *codec) seal(p payload) (string, error) {
-	pt, err := json.Marshal(p)
-	if err != nil {
-		return "", err
-	}
+	pt, _ := json.Marshal(p)
 	a := c.aeads[0]
 	out := make([]byte, 1+a.NonceSize(), 1+a.NonceSize()+len(pt)+a.Overhead())
 	out[0] = cookieVersion

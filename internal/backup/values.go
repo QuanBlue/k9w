@@ -52,10 +52,7 @@ func ReferenceValues(cfg *config.Config) ([]byte, error) {
 		},
 		"audit": map[string]any{"webhook": map[string]any{"url": redactURL(cfg.AuditWebhook.URL)}},
 	}
-	b, err := yaml.Marshal(v)
-	if err != nil {
-		return nil, err
-	}
+	b, _ := yaml.Marshal(v)
 	return append([]byte(valuesHeader), b...), nil
 }
 

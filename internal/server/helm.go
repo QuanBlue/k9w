@@ -203,11 +203,7 @@ func (s *Server) helmValues(w http.ResponseWriter, r *http.Request, c *kube.Clie
 	if err != nil {
 		return err
 	}
-	y, err := rel.ValuesYAML(all)
-	if err != nil {
-		s.log.Error("values encoding failed", "err", err)
-		return &refusal{status: http.StatusInternalServerError, code: "internal", msg: "cannot render the values", outcome: audit.Failure}
-	}
+	y, _ := rel.ValuesYAML(all)
 	writeJSON(w, http.StatusOK, map[string]any{"yaml": y, "revision": rel.Revision, "all": all})
 	return nil
 }

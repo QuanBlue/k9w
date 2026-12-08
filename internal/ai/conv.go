@@ -319,7 +319,7 @@ func (c *conv) snapshot() Snapshot {
 		Rev:     c.rev,
 		ID:      c.id,
 		Model:   c.model,
-		Items:   slices.Clone(c.items),
+		Items:   append([]Item{}, c.items...),
 		Waiting: c.waiting(),
 		Running: c.running,
 		Usage:   c.usage,

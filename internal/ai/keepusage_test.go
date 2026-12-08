@@ -9,11 +9,7 @@ func TestKeepUsedToday(t *testing.T) {
 	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
 	enc := func(d *usageDoc) map[string][]byte {
 		d.Version = usageVersion
-		raw, err := encodeUsage(d)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return map[string][]byte{usageDataKey: raw}
+		return map[string][]byte{usageDataKey: encodeUsage(d)}
 	}
 	old := &usageDoc{}
 	old.addTokens(dayKey(now), "alice", 3150)

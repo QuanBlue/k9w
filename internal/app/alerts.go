@@ -107,6 +107,14 @@ func (g groupAssistant) Forget(ctx context.Context, cluster string) error {
 	return g.ai.DeleteUser(ctx, alerts.UsernameFor(cluster))
 }
 
+func clusterClientset(reg *clusters.Registry, id string) (kubernetes.Interface, error) {
+	f, err := reg.FactoryByID(id)
+	if err != nil {
+		return nil, err
+	}
+	return f.OwnClientset()
+}
+
 // alertsBackend returns the store of the alerts: the Secret k9w-alerts in a
 // cluster (checked with the central state), alerts.json next to the users file
 // in local mode. sourceFile is the local file path ("" for non-file backends).
@@ -156,11 +164,7 @@ func (a *App) newAlerts(ctx context.Context, cfg *config.Config, d Deps, central
 			return out
 		},
 		Client: func(id string) (kubernetes.Interface, error) {
-			f, err := reg.FactoryByID(id)
-			if err != nil {
-				return nil, err
-			}
-			return f.OwnClientset()
+			return clusterClientset(reg, id)
 		},
 		Volumes: func(id string) alerts.VolumeStats {
 			if id == clusters.DefaultID && vs != nil {
@@ -177,10 +181,7 @@ func (a *App) newAlerts(ctx context.Context, cfg *config.Config, d Deps, central
 	if a.ai != nil {
 		o.AI = groupAssistant{cfg: cfg, reg: reg, ai: a.ai}
 	}
-	svc, err := alerts.New(o)
-	if err != nil {
-		return nil, err
-	}
+	svc, _ := alerts.New(o)
 	if _, err := svc.Migrate(ctx); err != nil {
 		return nil, fmt.Errorf("alerts migration: %w", err)
 	}
@@ -461,9 +462,6 @@ func (s *alertsAPI) putSettings(w http.ResponseWriter, r *http.Request, sess aut
 	next := cur
 	if in.Rules != nil {
 		rules := maps.Clone(cur.Rules)
-		if rules == nil {
-			rules = map[string]alerts.Rule{}
-		}
 		for k, v := range in.Rules {
 			rules[k] = v
 		}

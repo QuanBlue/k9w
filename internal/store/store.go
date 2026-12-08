@@ -13,6 +13,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -267,13 +268,7 @@ func (s *UserStore) List(ctx context.Context) ([]User, error) {
 		out = append(out, u)
 	}
 	slices.SortFunc(out, func(a, b User) int {
-		switch {
-		case a.Username < b.Username:
-			return -1
-		case a.Username > b.Username:
-			return 1
-		}
-		return 0
+		return cmp.Compare(a.Username, b.Username)
 	})
 	return out, nil
 }

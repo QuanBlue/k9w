@@ -203,10 +203,7 @@ func (p *Passphrase) wrap(fileKey []byte) (stanza, error) {
 	if _, err := randRead(s.Nonce); err != nil {
 		return s, err
 	}
-	aead, err := chacha20poly1305.NewX(kek(p.pass, s))
-	if err != nil {
-		return s, err
-	}
+	aead, _ := chacha20poly1305.NewX(kek(p.pass, s))
 	s.Key = aead.Seal(nil, s.Nonce, fileKey, []byte(passAAD))
 	return s, nil
 }
@@ -220,10 +217,7 @@ func (p *Passphrase) unwrap(s stanza) ([]byte, error) {
 		s.Threads < 1 || s.Threads > maxArgonThread || len(s.Key) != fileKeySize+tagSize {
 		return nil, fmt.Errorf("%w: unexpected passphrase parameters", ErrTampered)
 	}
-	aead, err := chacha20poly1305.NewX(kek(p.pass, s))
-	if err != nil {
-		return nil, err
-	}
+	aead, _ := chacha20poly1305.NewX(kek(p.pass, s))
 	k, err := aead.Open(nil, s.Nonce, s.Key, []byte(passAAD))
 	if err != nil {
 		return nil, ErrPassphrase
@@ -342,10 +336,7 @@ func encrypt(w io.Writer, chunk int, recipients ...Recipient) (io.WriteCloser, e
 		}
 		h.Recipients = append(h.Recipients, s)
 	}
-	hb, err := json.Marshal(h)
-	if err != nil {
-		return nil, err
-	}
+	hb, _ := json.Marshal(h)
 	var pre bytes.Buffer
 	pre.Write(magic[:])
 	pre.WriteByte(FormatVersion)
@@ -355,14 +346,8 @@ func encrypt(w io.Writer, chunk int, recipients ...Recipient) (io.WriteCloser, e
 		return nil, err
 	}
 	ad := sha256.Sum256(pre.Bytes())
-	pk, err := payloadKey(fileKey, h.Nonce)
-	if err != nil {
-		return nil, err
-	}
-	aead, err := chacha20poly1305.NewX(pk)
-	if err != nil {
-		return nil, err
-	}
+	pk, _ := payloadKey(fileKey, h.Nonce)
+	aead, _ := chacha20poly1305.NewX(pk)
 	return &writer{w: w, aead: aead, prefix: h.Nonce, ad: ad[:], size: chunk, buf: make([]byte, 0, chunk)}, nil
 }
 
@@ -482,14 +467,8 @@ func Decrypt(r io.Reader, id Identity) (io.Reader, error) {
 	ad := sha256.New()
 	ad.Write(pre[:])
 	ad.Write(hb)
-	pk, err := payloadKey(fileKey, h.Nonce)
-	if err != nil {
-		return nil, err
-	}
-	aead, err := chacha20poly1305.NewX(pk)
-	if err != nil {
-		return nil, err
-	}
+	pk, _ := payloadKey(fileKey, h.Nonce)
+	aead, _ := chacha20poly1305.NewX(pk)
 	return &reader{r: br, aead: aead, prefix: h.Nonce, ad: ad.Sum(nil), size: h.ChunkSize,
 		ct: make([]byte, h.ChunkSize+tagSize), pbuf: make([]byte, 0, h.ChunkSize)}, nil
 }

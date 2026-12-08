@@ -45,8 +45,13 @@ Usage:
   k9w version                print version information
 `
 
+var (
+	osExit   = os.Exit
+	webBuilt = web.Built
+)
+
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+	osExit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -258,7 +263,7 @@ func announce(log *slog.Logger, stderr io.Writer, cfg *config.Config, a *app.App
 	if a.NoUsers {
 		log.Warn("no user accounts exist yet; create one with 'k9w user add <name> --group <group>'")
 	}
-	if !web.Built() {
+	if !webBuilt() {
 		log.Warn("frontend not built; serving a placeholder page")
 	}
 	log.Info("k9w started", "version", version, "mode", string(cfg.Mode), "listen", listen)

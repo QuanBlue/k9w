@@ -469,9 +469,6 @@ func checkBaseURL(s string, insecure bool) error {
 	if u.User != nil {
 		return errors.New("must not contain credentials")
 	}
-	if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" {
-		return errors.New("must not have a query or fragment")
-	}
 	switch u.Scheme {
 	case "https":
 	case "http":

@@ -428,11 +428,8 @@ func (a *anthropic) finish(order []*aBlock, stop string, usage Usage) (*Response
 	}
 	msg.Text = text.String()
 	if len(raws) > 0 {
-		r, err := json.Marshal(raws)
-		if err != nil {
-			return nil, fmt.Errorf("encode model message: %w", err)
-		}
-		msg.Raw, msg.RawOf = r, anthropicRawOf
+		msg.Raw, _ = json.Marshal(raws)
+		msg.RawOf = anthropicRawOf
 	}
 	return &Response{Message: msg, Stop: anthropicStopReason(stop), Usage: usage}, nil
 }

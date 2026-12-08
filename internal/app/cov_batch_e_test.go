@@ -249,10 +249,7 @@ func TestBatchERemainingReachableLines(t *testing.T) {
 	proposeProv := &proposeAIProvider{}
 	goodFac := kube.NewDevFactoryForConfig(&rest.Config{Host: k8sCan.URL})
 	regGood := clusters.New(goodFac, nil, clusters.Options{NoBackgroundChecks: true})
-	svc1, err := newAssistant(cfgAI, Deps{AIProvider: func(*ai.ProviderConfig) (ai.Provider, error) { return proposeProv, nil }}, nil, regGood, audit.New(io.Discard), log, time.Now, aiCfg, nil, nil, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	svc1 := newAssistant(cfgAI, Deps{AIProvider: func(*ai.ProviderConfig) (ai.Provider, error) { return proposeProv, nil }}, nil, regGood, audit.New(io.Discard), log, time.Now, aiCfg, nil, nil, nil, nil)
 	defer svc1.Close()
 	runAITurn(svc1, kube.DevIdentity())
 	// 7b. Unknown cluster -> Reader hits FactoryFor error (887).
@@ -261,10 +258,7 @@ func TestBatchERemainingReachableLines(t *testing.T) {
 	// 7c. Bad CA PEM factory -> Reader hits For error (891).
 	badCAFac := kube.NewDevFactoryForConfig(&rest.Config{Host: "https://127.0.0.1:1", TLSClientConfig: rest.TLSClientConfig{CAData: []byte("not-pem")}})
 	regBad := clusters.New(badCAFac, nil, clusters.Options{NoBackgroundChecks: true})
-	svc2, err := newAssistant(cfgAI, Deps{AIProvider: func(*ai.ProviderConfig) (ai.Provider, error) { return proposeProv, nil }}, nil, regBad, audit.New(io.Discard), log, time.Now, aiCfg, nil, nil, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	svc2 := newAssistant(cfgAI, Deps{AIProvider: func(*ai.ProviderConfig) (ai.Provider, error) { return proposeProv, nil }}, nil, regBad, audit.New(io.Discard), log, time.Now, aiCfg, nil, nil, nil, nil)
 	defer svc2.Close()
 	runAITurn(svc2, kube.DevIdentity())
 
@@ -290,10 +284,7 @@ func TestBatchERemainingReachableLines(t *testing.T) {
 		t.Fatal(err)
 	}
 	provRemoveCluster := &proposeAIProvider{onFirst: func() { _ = reg7d.Remove(ctx, "temp-c") }}
-	svc3, err := newAssistant(cfgAI, Deps{AIProvider: func(*ai.ProviderConfig) (ai.Provider, error) { return provRemoveCluster, nil }}, nil, reg7d, audit.New(io.Discard), log, time.Now, aiCfg, nil, nil, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	svc3 := newAssistant(cfgAI, Deps{AIProvider: func(*ai.ProviderConfig) (ai.Provider, error) { return provRemoveCluster, nil }}, nil, reg7d, audit.New(io.Discard), log, time.Now, aiCfg, nil, nil, nil, nil)
 	defer svc3.Close()
 	runAITurn(svc3, kube.Identity{Username: "root", Groups: []string{auth.AdminGroup}, Cluster: "temp-c"})
 
@@ -312,10 +303,7 @@ func TestBatchERemainingReachableLines(t *testing.T) {
 		Groups: clusters.StaticGroups([]string{auth.AdminGroup, "k9w:editor", "team:drop"}), NoBackgroundChecks: true,
 	})
 	provRevokeGroup := &proposeAIProvider{onFirst: func() { _ = pol7e.Set([]string{auth.AdminGroup}) }}
-	svc4, err := newAssistant(cfgAI, Deps{AIProvider: func(*ai.ProviderConfig) (ai.Provider, error) { return provRevokeGroup, nil }}, nil, reg7e, audit.New(io.Discard), log, time.Now, aiCfg, nil, nil, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	svc4 := newAssistant(cfgAI, Deps{AIProvider: func(*ai.ProviderConfig) (ai.Provider, error) { return provRevokeGroup, nil }}, nil, reg7e, audit.New(io.Discard), log, time.Now, aiCfg, nil, nil, nil, nil)
 	defer svc4.Close()
 	runAITurn(svc4, kube.Identity{Username: "ed", Groups: []string{"k9w:editor", "team:drop"}})
 

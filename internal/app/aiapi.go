@@ -289,10 +289,8 @@ func (s *aiAdminAPI) checkMetrics(w http.ResponseWriter, r *http.Request, sess a
 	done(err != nil || !res.OK)
 	if err != nil {
 		var me *ai.ModelsError
-		if errors.As(err, &me) {
-			return settingsErr(http.StatusBadRequest, "bad_request", me.Message)
-		}
-		return aiError(s.log, err)
+		errors.As(err, &me)
+		return settingsErr(http.StatusBadRequest, "bad_request", me.Message)
 	}
 	if res.OK {
 		writeSettingsJSON(w, http.StatusOK, map[string]any{"ok": true, "ms": res.Took.Milliseconds(), "version": res.Version})
@@ -359,13 +357,11 @@ func (s *aiAdminAPI) models(w http.ResponseWriter, r *http.Request, sess auth.Se
 	done(err != nil)
 	if err != nil {
 		var me *ai.ModelsError
-		if errors.As(err, &me) {
-			if me.Invalid {
-				return settingsErr(http.StatusBadRequest, "bad_request", me.Message)
-			}
-			return settingsErr(http.StatusBadGateway, "models_failed", me.Message)
+		errors.As(err, &me)
+		if me.Invalid {
+			return settingsErr(http.StatusBadRequest, "bad_request", me.Message)
 		}
-		return aiError(s.log, err)
+		return settingsErr(http.StatusBadGateway, "models_failed", me.Message)
 	}
 	writeSettingsJSON(w, http.StatusOK, map[string]any{"models": list})
 	return nil
@@ -403,10 +399,8 @@ func (s *aiAdminAPI) checkDraft(w http.ResponseWriter, r *http.Request, sess aut
 	done(err != nil || !res.OK)
 	if err != nil {
 		var me *ai.ModelsError
-		if errors.As(err, &me) {
-			return settingsErr(http.StatusBadRequest, "bad_request", me.Message)
-		}
-		return aiError(s.log, err)
+		errors.As(err, &me)
+		return settingsErr(http.StatusBadRequest, "bad_request", me.Message)
 	}
 	if res.OK {
 		writeSettingsJSON(w, http.StatusOK, map[string]any{"ok": true, "latencyMs": res.Took.Milliseconds()})

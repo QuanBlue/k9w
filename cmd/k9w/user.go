@@ -117,6 +117,8 @@ func procContainerLog() (io.WriteCloser, error) {
 // pipe or a regular file, not a terminal or /dev/null. O_NONBLOCK makes the
 // open fail instead of hanging on a pipe nobody reads; writes still wait
 // through the runtime poller.
+var statFile = (*os.File).Stat
+
 func openContainerLog(self, exePath, fdPath string) (io.WriteCloser, error) {
 	si, err := os.Stat(self)
 	if err != nil {
@@ -133,7 +135,7 @@ func openContainerLog(self, exePath, fdPath string) (io.WriteCloser, error) {
 	if err != nil {
 		return nil, fmt.Errorf("cannot open the stdout of PID 1: %w", err)
 	}
-	st, err := f.Stat()
+	st, err := statFile(f)
 	if err != nil {
 		f.Close()
 		return nil, err

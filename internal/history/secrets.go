@@ -66,10 +66,8 @@ func (s *docStore) settings(ctx context.Context) (SecretsSetting, error) {
 }
 
 func (s *docStore) saveSettings(ctx context.Context, v SecretsSetting) error {
-	raw, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
+	raw, _ := json.Marshal(v)
+	var err error
 	if s.key != nil {
 		if raw, err = store.Seal(s.key, settingsAAD, raw); err != nil {
 			return err

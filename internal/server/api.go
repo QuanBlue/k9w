@@ -427,9 +427,6 @@ func (s *Server) handleResources(w http.ResponseWriter, r *http.Request, id kube
 		s.kubeError(w, r, err)
 		return
 	}
-	if rs == nil {
-		rs = []kube.APIResource{}
-	}
 	writeJSON(w, http.StatusOK, map[string]any{"resources": rs})
 }
 

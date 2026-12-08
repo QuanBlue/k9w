@@ -94,42 +94,29 @@ func TestWSCover5(t *testing.T) {
 			t.Fatal("expected Writer error on canceled ctx")
 		}
 
-		// Close server side abruptly so large writes flush and fail on head and body.
-		_ = srvWS.CloseNow()
-		srv.CloseClientConnections()
-
-		// Large head (>32 KiB) forces w.Write(f.head) to flush to the closed socket.
-		big := bytes.Repeat([]byte("a"), 128<<10)
-		ctx, cancel2 := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel2()
-		var headErr error
-		for range 10 {
-			if headErr = c.write(ctx, websocket.MessageText, outFrame{head: big, b: []byte("b")}); headErr != nil {
-				break
-			}
-		}
-		if headErr == nil {
-			t.Fatal("expected head write error on closed connection")
+		// Do not read on the server side so a 16 MiB write fills the TCP buffer and
+		// fails deterministically when its short context expires:
+		// 1) Large head fails in w.Write(f.head).
+		big := bytes.Repeat([]byte("a"), 16<<20)
+		ctx1, cancel1 := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel1()
+		if err := c.write(ctx1, websocket.MessageText, outFrame{head: big, b: []byte("b")}); err == nil {
+			t.Fatal("expected head write error on stalled peer")
 		}
 
-		// Open a fresh connection, close server side, write small head + large body to fail on w.Write(f.b).
+		// 2) Small head fits in the TCP buffer; large body fails in w.Write(f.b).
 		cli2, _, err := websocket.Dial(context.Background(), wsURL, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer cli2.CloseNow()
 		srvWS2 := <-serverConnCh
-		_ = srvWS2.CloseNow()
-		srv.CloseClientConnections()
+		defer srvWS2.CloseNow()
 		c2 := &conn{ws: cli2}
-		var bodyErr error
-		for range 10 {
-			if bodyErr = c2.write(ctx, websocket.MessageText, outFrame{head: []byte("h"), b: big}); bodyErr != nil {
-				break
-			}
-		}
-		if bodyErr == nil {
-			t.Fatal("expected body write error on closed connection")
+		ctx2, cancel2 := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel2()
+		if err := c2.write(ctx2, websocket.MessageText, outFrame{head: []byte("h"), b: big}); err == nil {
+			t.Fatal("expected body write error on stalled peer")
 		}
 	})
 }

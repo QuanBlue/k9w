@@ -127,10 +127,6 @@ func (o *aiOut) finish() {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.flushLocked()
-	if o.timer != nil {
-		o.timer.Stop()
-		o.timer = nil
-	}
 }
 
 // flushLocked sends the buffered text as one frame.

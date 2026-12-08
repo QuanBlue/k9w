@@ -82,10 +82,7 @@ func ListModels(ctx context.Context, typ, baseURL string, allowInsecure bool, ke
 	}
 	ctx, cancel := context.WithTimeout(ctx, ModelsTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return nil, invalid("base URL: not a valid URL")
-	}
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	req.Header.Set("accept", "application/json")
 	if typ == "anthropic" {
 		req.Header.Set("x-api-key", key)

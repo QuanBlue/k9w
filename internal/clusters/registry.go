@@ -497,10 +497,7 @@ func (r *Registry) CredentialsID(clusterID string) string {
 	if e == nil || e.primary {
 		return ""
 	}
-	b, err := json.Marshal(e.stored.Creds)
-	if err != nil {
-		return ""
-	}
+	b, _ := json.Marshal(e.stored.Creds)
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:])
 }

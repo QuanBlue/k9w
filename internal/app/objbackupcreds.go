@@ -159,10 +159,22 @@ func (s *credsStore) remove() error {
 	return nil
 }
 
+type atomicTempFile interface {
+	Name() string
+	Chmod(os.FileMode) error
+	Write([]byte) (int, error)
+	Sync() error
+	Close() error
+}
+
+var createCredsTemp = func(dir, pattern string) (atomicTempFile, error) {
+	return os.CreateTemp(dir, pattern)
+}
+
 // writeFileAtomic writes b to path with mode 0600: a temporary file in the
 // same directory, synced, then renamed.
 func writeFileAtomic(path string, b []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".k9w-*.tmp")
+	tmp, err := createCredsTemp(filepath.Dir(path), ".k9w-*.tmp")
 	if err != nil {
 		return err
 	}

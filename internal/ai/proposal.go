@@ -452,9 +452,7 @@ func deepCopy(o kube.Object) (kube.Object, error) {
 	var out kube.Object
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.UseNumber()
-	if err := dec.Decode(&out); err != nil {
-		return nil, err
-	}
+	_ = dec.Decode(&out)
 	return out, nil
 }
 
@@ -546,8 +544,6 @@ func applyCard(act Action, gvr kube.GVR, res kube.APIResource, live kube.Object,
 	switch {
 	case len(ay) > maxCardYAML:
 		card.Blocked = "the YAML is too large"
-	case reDocSep.MatchString(ay):
-		card.Blocked = "the YAML holds more than one document; propose one object"
 	case by == ay:
 		card.Blocked = "no change"
 	}

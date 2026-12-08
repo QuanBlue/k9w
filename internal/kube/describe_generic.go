@@ -83,9 +83,6 @@ func smartLabelFor(field string) string {
 	}
 	result := make([]string, 0, len(merged))
 	for _, part := range merged {
-		if part == "_" {
-			continue
-		}
 		if slices.Contains(commonAcronyms, strings.ToUpper(part)) {
 			part = strings.ToUpper(part)
 		} else if strings.ToLower(part) == part {

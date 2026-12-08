@@ -499,9 +499,6 @@ func (b *objBackupAPI) open(r *http.Request, sess auth.Session, body *bucketRest
 		return fail(bucketErr(http.StatusBadRequest, "wrong_identity", "the backup is not encrypted to this key"))
 	case err != nil:
 		return fail(bucketErr(http.StatusBadRequest, "bad_backup", strings.TrimPrefix(err.Error(), "backup: ")))
-	case tracked.Used() == nil:
-		// Not an X25519 file that opened with these keys: refused.
-		return fail(bucketErr(http.StatusBadRequest, "wrong_identity", "the backup is not encrypted to this key"))
 	}
 	return bundle, tracked.Used(), nil
 }

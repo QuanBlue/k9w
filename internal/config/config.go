@@ -1151,9 +1151,6 @@ func ParseExternalURL(s string) (*url.URL, error) {
 	if u.User != nil {
 		return nil, fmt.Errorf("%q: credentials are not allowed", s)
 	}
-	if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" {
-		return nil, fmt.Errorf("%q: must not have a query or fragment", s)
-	}
 	if p := u.Port(); p != "" {
 		if n, err := strconv.ParseUint(p, 10, 16); err != nil || n == 0 {
 			return nil, fmt.Errorf("%q: invalid port", s)

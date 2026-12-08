@@ -220,10 +220,7 @@ func (a *activitySync) write(batch map[string]activityRecord) error {
 				delete(m, id)
 			}
 		}
-		raw, err := marshalActivity(m)
-		if err != nil {
-			return err
-		}
+		raw := marshalActivity(m)
 		data := maps.Clone(snap.Data)
 		if data == nil {
 			data = map[string][]byte{}
@@ -240,11 +237,11 @@ func (a *activitySync) write(batch map[string]activityRecord) error {
 
 // marshalActivity encodes the document, leaving out the descriptions of the
 // least recently used sessions until it fits.
-func marshalActivity(m map[string]activityRecord) ([]byte, error) {
+func marshalActivity(m map[string]activityRecord) []byte {
 	for {
-		raw, err := json.Marshal(m)
-		if err != nil || len(raw) <= maxActivityBytes {
-			return raw, err
+		raw, _ := json.Marshal(m)
+		if len(raw) <= maxActivityBytes {
+			return raw
 		}
 		var described []string
 		for id, r := range m {
@@ -253,7 +250,7 @@ func marshalActivity(m map[string]activityRecord) ([]byte, error) {
 			}
 		}
 		if len(described) == 0 {
-			return raw, nil
+			return raw
 		}
 		slices.SortFunc(described, func(x, y string) int { return cmp.Compare(m[x].Seen, m[y].Seen) })
 		for _, id := range described[:(len(described)+3)/4] {

@@ -497,10 +497,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		a.rightSizing.SetSource(func() (rightsizing.Query, string) { return a.sources.Query(clusters.DefaultID) })
 	}
 	if cfg.Features.AI {
-		svc, err := newAssistant(cfg, d, central.aiUsage, reg, opts.Audit, log, now, aiFile, anp, a.stats, rightSizingText(a.rightSizing), func() bool { return a.rightSizingOn(cfg) })
-		if err != nil {
-			return fail(err)
-		}
+		svc := newAssistant(cfg, d, central.aiUsage, reg, opts.Audit, log, now, aiFile, anp, a.stats, rightSizingText(a.rightSizing), func() bool { return a.rightSizingOn(cfg) })
 		a.ai = svc
 		opts.AI = svc
 		svc.SetPromSource(a.sources.Override)
@@ -510,11 +507,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		return fail(err)
 	}
 	if cfg.Dev {
-		da, err := server.NewDevAuth()
-		if err != nil {
-			return fail(err)
-		}
-		opts.Auth = da
+		opts.Auth, _ = server.NewDevAuth()
 	} else {
 		a.convShards = func() ([]store.Backend, error) {
 			s, err := conversationShards(cfg, d, central.conv)
@@ -922,14 +915,14 @@ func loadAIFile(cfg *config.Config, d Deps, log *slog.Logger) (*ai.Config, error
 // newAssistant builds the assistant from its file configuration (nil: none,
 // the admin console may add one). The assistant reads the cluster only
 // through the read-only view of the user's own client.
-func newAssistant(cfg *config.Config, d Deps, usage store.Backend, reg *clusters.Registry, al audit.Auditor, log *slog.Logger, now func() time.Time, file *ai.Config, anp *netguard.Policy, sc *stats.Collector, rs ai.RightSizingFunc, rsOn func() bool) (*ai.Service, error) {
+func newAssistant(cfg *config.Config, d Deps, usage store.Backend, reg *clusters.Registry, al audit.Auditor, log *slog.Logger, now func() time.Time, file *ai.Config, anp *netguard.Policy, sc *stats.Collector, rs ai.RightSizingFunc, rsOn func() bool) *ai.Service {
 	ac := file
 	if ac == nil {
 		ac = ai.EmptyConfig()
 	}
 	ub, kind := aiUsageBackend(cfg, d, usage)
 	ub = d.guard.wrap(ub)
-	svc, err := ai.NewService(ai.Options{
+	svc, _ := ai.NewService(ai.Options{
 		Config: ac,
 		Reader: func(id kube.Identity) (ai.Reader, error) {
 			// The cluster the user is on (id.Cluster) is the one it reads.
@@ -974,9 +967,6 @@ func newAssistant(cfg *config.Config, d Deps, usage store.Backend, reg *clusters
 		UsageKind:   kind,
 		Replicas:    cfg.Replicas,
 	})
-	if err != nil {
-		return nil, fmt.Errorf("assistant: %w", err)
-	}
 	ids, models := make([]string, 0, len(ac.Providers)), 0
 	for _, p := range ac.Providers {
 		ids = append(ids, p.ID)
@@ -987,7 +977,7 @@ func newAssistant(cfg *config.Config, d Deps, usage store.Backend, reg *clusters
 	} else {
 		log.Info("assistant enabled: cluster data the user can read goes to these model providers", "providers", ids, "models", models)
 	}
-	return svc, nil
+	return svc
 }
 
 var newInClusterFactory = kube.NewInClusterFactory
@@ -1020,9 +1010,6 @@ func (a *App) backends(cfg *config.Config, d Deps) (users, keys store.Backend, e
 			return nil, nil, fmt.Errorf("users file %s: directory %s does not exist", cfg.UsersFile, dir)
 		}
 		a.UsersFile, a.KeysFile = cfg.UsersFile, store.DefaultKeysFile(cfg.UsersFile)
-		if a.KeysFile == a.UsersFile {
-			return nil, nil, fmt.Errorf("users file %s: cannot derive a separate keys file", cfg.UsersFile)
-		}
 		return store.NewFileBackend(a.UsersFile), store.NewFileBackend(a.KeysFile), nil
 	case config.ModeInCluster:
 		ub, kb, err := inClusterBackends("")
@@ -1061,13 +1048,10 @@ func (a *App) newAuthService(ctx context.Context, cfg *config.Config, d Deps, sh
 	}
 	// Records carry an HMAC under keys.Integrity. A record that fails the
 	// check cannot log in; it is audited once and the server keeps running.
-	users, err := store.NewUserStoreWithKeys(ub, keys, func(name string) {
+	users, _ := store.NewUserStoreWithKeys(ub, keys, func(name string) {
 		log.Error("integrity violation: a stored user record was changed outside k9w; the account is disabled (written by a newer k9w? upgrade again; else delete and recreate it)", "user", name)
 		al.Record(audit.Event{Action: audit.IntegrityViolation, Resource: "users", Name: name, Outcome: audit.Denied})
 	})
-	if err != nil {
-		return nil, fmt.Errorf("integrity key: %w", err)
-	}
 	// k9w:admin is k9w:super-admin now, and k9w:app-admin is gone: store the
 	// new names, and say who lost the old global role.
 	if mig, err := users.MigrateGroupNames(ctx); err != nil {

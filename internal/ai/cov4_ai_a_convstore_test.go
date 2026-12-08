@@ -87,10 +87,7 @@ func TestC4AIA_EntryHeaderAndOrder(t *testing.T) {
 		t.Error("older by id")
 	}
 
-	good, err := convEntry{meta: convMeta{Owner: "alice", Rev: "1"}, body: []byte("body")}.encode()
-	if err != nil {
-		t.Fatal(err)
-	}
+	good := convEntry{meta: convMeta{Owner: "alice", Rev: "1"}, body: []byte("body")}.encode()
 	if e, ok := parseEntry(good); !ok || e.meta.Owner != "alice" || string(e.body) != "body" || e.meta.Body != 4 {
 		t.Errorf("round trip: %+v %v", e, ok)
 	}
@@ -122,10 +119,7 @@ func TestC4AIA_StoredBodiesAreBounded(t *testing.T) {
 	if _, err := gunzip(buf.Bytes()[:buf.Len()-10]); err == nil {
 		t.Error("gunzip of a truncated body")
 	}
-	big, err := gz(bytes.Repeat([]byte{0}, maxStoredRaw+1))
-	if err != nil {
-		t.Fatal(err)
-	}
+	big := gz(bytes.Repeat([]byte{0}, maxStoredRaw+1))
 	if _, err := gunzip(big); err == nil || !strings.Contains(err.Error(), "too large") {
 		t.Errorf("a body that expands past the limit: %v", err)
 	}
@@ -235,10 +229,7 @@ func TestC4AIA_OpenRefusesWhatDoesNotHoldTogether(t *testing.T) {
 	// A body that opens but holds another conversation than its header says.
 	rec := testRecord(newID(), "alice", c4AIANow, "x")
 	rawRec, _ := json.Marshal(rec)
-	z, err := gz(rawRec)
-	if err != nil {
-		t.Fatal(err)
-	}
+	z := gz(rawRec)
 	body, err := store.Seal(cs.key, convAAD("body", id, "alice", ""), z)
 	if err != nil {
 		t.Fatal(err)
@@ -421,7 +412,7 @@ func TestC4AIA_ListAndFindProposal(t *testing.T) {
 		t.Fatal("stored entry does not parse")
 	}
 	e.meta.Sum = []byte("damaged")
-	raw, _ := e.encode()
+	raw := e.encode()
 	c4AIARawPut(t, b, id, raw)
 	if l, err := cs.list(ctx, "alice", "", rec.Key); err != nil || len(l) != 0 {
 		t.Errorf("list with a damaged summary: %+v %v", l, err)
@@ -434,10 +425,7 @@ func TestC4AIA_UsageOrder(t *testing.T) {
 	cs := c4AIAConvStore(t, shards)
 	put := func(owner, body string) {
 		id := newID()
-		raw, err := convEntry{meta: convMeta{Owner: owner, Last: 1}, body: []byte(body)}.encode()
-		if err != nil {
-			t.Fatal(err)
-		}
+		raw := convEntry{meta: convMeta{Owner: owner, Last: 1}, body: []byte(body)}.encode()
 		c4AIARawPut(t, shards[shardOf(id)], id, raw)
 	}
 	put("zed", "same")

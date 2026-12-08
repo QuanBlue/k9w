@@ -184,9 +184,6 @@ func checkPromURL(s string) error {
 	if u.User != nil {
 		return errors.New("must not contain credentials")
 	}
-	if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" {
-		return errors.New("must not have a query or fragment")
-	}
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return errors.New("scheme must be http or https")
 	}

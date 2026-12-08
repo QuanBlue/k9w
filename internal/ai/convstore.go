@@ -184,16 +184,13 @@ func older(a convMeta, aid string, b convMeta, bid string) bool {
 	return aid < bid
 }
 
-func (e convEntry) encode() ([]byte, error) {
+func (e convEntry) encode() []byte {
 	e.meta.Body = len(e.body)
-	m, err := json.Marshal(e.meta)
-	if err != nil {
-		return nil, err
-	}
+	m, _ := json.Marshal(e.meta)
 	out := make([]byte, 4, 4+len(m)+len(e.body))
 	binary.BigEndian.PutUint32(out, uint32(len(m)))
 	out = append(out, m...)
-	return append(out, e.body...), nil
+	return append(out, e.body...)
 }
 
 func parseEntry(raw []byte) (convEntry, bool) {
@@ -292,19 +289,12 @@ type convSummary struct {
 	Model string `json:"m"`
 }
 
-func gz(b []byte) ([]byte, error) {
+func gz(b []byte) []byte {
 	var buf bytes.Buffer
-	w, err := gzip.NewWriterLevel(&buf, gzip.BestCompression)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := w.Write(b); err != nil {
-		return nil, err
-	}
-	if err := w.Close(); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
+	w, _ := gzip.NewWriterLevel(&buf, gzip.BestCompression)
+	_, _ = w.Write(b)
+	_ = w.Close()
+	return buf.Bytes()
 }
 
 func gunzip(b []byte) ([]byte, error) {
@@ -331,11 +321,7 @@ func compress(rec *convRecord) ([]byte, error) {
 			return nil, err
 		}
 		if len(raw) <= maxStoredRaw {
-			z, err := gz(raw)
-			if err != nil {
-				return nil, err
-			}
-			if len(z) <= maxStoredConv {
+			if z := gz(raw); len(z) <= maxStoredConv {
 				return z, nil
 			}
 		}
@@ -413,10 +399,7 @@ func (cs *ConvStore) seal(rec *convRecord, last time.Time, prop string) (convEnt
 		return convEntry{}, err
 	}
 	sraw, _ := json.Marshal(convSummary{Title: rec.Title, Model: rec.Model})
-	sum, err := store.Seal(cs.key, convAAD("summary", rec.ID, rec.User, rec.Cluster), sraw)
-	if err != nil {
-		return convEntry{}, err
-	}
+	sum, _ := store.Seal(cs.key, convAAD("summary", rec.ID, rec.User, rec.Cluster), sraw)
 	m := convMeta{Owner: rec.User, Cluster: rec.Cluster, Key: keyHash(rec.Key), Last: last.Unix(), LastMs: last.UnixMilli(), Rev: rec.Rev, Sum: sum}
 	if !rec.Born.IsZero() {
 		m.Born = rec.Born.UnixMilli()
@@ -557,11 +540,7 @@ func (cs *ConvStore) change(ctx context.Context, shard int, edit func(m map[stri
 		}
 		data := make(map[string][]byte, len(m))
 		for k, e := range m {
-			raw, err := e.encode()
-			if err != nil {
-				return err
-			}
-			data[k] = raw
+			data[k] = e.encode()
 		}
 		// Keys this version does not know are kept.
 		for k, v := range snap.Data {
@@ -583,8 +562,7 @@ func (cs *ConvStore) change(ctx context.Context, shard int, edit func(m map[stri
 }
 
 func entryBytes(id string, e convEntry) int {
-	raw, _ := e.encode()
-	return len(id) + len(raw)
+	return len(id) + len(e.encode())
 }
 
 // lruOf is the least recently used entry of m other than keep; "" when none.
@@ -662,9 +640,6 @@ func (cs *ConvStore) put(ctx context.Context, rec *convRecord, base uint64, last
 		evicted = 0
 		for total > maxShardBytes {
 			v := lruOf(m, rec.ID, nil)
-			if v == "" {
-				return false, errConvTooBig
-			}
 			total -= entryBytes(v, m[v])
 			delete(m, v)
 			evicted++

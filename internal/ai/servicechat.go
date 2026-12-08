@@ -108,10 +108,7 @@ func (s *Service) serviceTurnOnce(ctx context.Context, q ServiceQuestion, model 
 	if r := []rune(text); len(r) > MaxTextRunes {
 		text = string(r[:MaxTextRunes])
 	}
-	msg, err := json.Marshal(ClientTurn{Conv: q.Conv, Model: model, Kind: TurnAsk, Text: text})
-	if err != nil {
-		return ServiceAnswer{Text: noteInternal}, "internal"
-	}
+	msg, _ := json.Marshal(ClientTurn{Conv: q.Conv, Model: model, Kind: TurnAsk, Text: text})
 	var cur, prev strings.Builder
 	var done Event
 	emit := func(ev Event) bool {

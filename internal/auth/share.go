@@ -63,10 +63,11 @@ func (s *Service) RevalidateShared(ctx context.Context, sess Session) (Session, 
 	return s.Revalidate(ctx, sess)
 }
 
-func (s *Service) sharedAEAD(sessionKey []byte) (cipher.AEAD, error) {
+func (s *Service) sharedAEAD(sessionKey []byte) cipher.AEAD {
 	m := hmac.New(sha256.New, sessionKey)
 	m.Write([]byte(sharedKeyLabel))
-	return chacha20poly1305.NewX(m.Sum(nil))
+	a, _ := chacha20poly1305.NewX(m.Sum(nil))
+	return a
 }
 
 // SealShared encrypts data for processes with the same session keys, bound to
@@ -75,10 +76,7 @@ func (s *Service) SealShared(aad, data []byte) ([]byte, error) {
 	if len(s.keys.Session) == 0 {
 		return nil, errors.New("auth: no session key")
 	}
-	a, err := s.sharedAEAD(s.keys.Session[0])
-	if err != nil {
-		return nil, err
-	}
+	a := s.sharedAEAD(s.keys.Session[0])
 	out := make([]byte, a.NonceSize(), a.NonceSize()+len(data)+a.Overhead())
 	if _, err := entropyRead(out); err != nil {
 		return nil, err
@@ -89,10 +87,7 @@ func (s *Service) SealShared(aad, data []byte) ([]byte, error) {
 // OpenShared decrypts what SealShared sealed with any of the session keys.
 func (s *Service) OpenShared(aad, sealed []byte) ([]byte, error) {
 	for _, k := range s.keys.Session {
-		a, err := s.sharedAEAD(k)
-		if err != nil {
-			return nil, err
-		}
+		a := s.sharedAEAD(k)
 		if len(sealed) < a.NonceSize()+a.Overhead() {
 			break
 		}

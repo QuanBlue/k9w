@@ -210,17 +210,11 @@ func TestC4AIA_ConfigLimitsAndLabelsAreChecked(t *testing.T) {
 func TestC4AIA_KeepUsedTodayLeavesABackupThatIsAheadAsItIs(t *testing.T) {
 	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 	day := dayKey(now)
-	restored, err := encodeUsage(&usageDoc{Version: usageVersion, counts: counts{Days: map[string]map[string]int64{day: {"alice": 900}}}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	restored := encodeUsage(&usageDoc{Version: usageVersion, counts: counts{Days: map[string]map[string]int64{day: {"alice": 900}}}})
 	// What was counted since is less than the backup holds, and a cooldown that
 	// has ended does not count.
-	current, err := encodeUsage(&usageDoc{Version: usageVersion, counts: counts{Days: map[string]map[string]int64{day: {"alice": 100}}},
+	current := encodeUsage(&usageDoc{Version: usageVersion, counts: counts{Days: map[string]map[string]int64{day: {"alice": 100}}},
 		Cool: map[string]int64{"bob": now.Add(-time.Minute).UnixMilli()}})
-	if err != nil {
-		t.Fatal(err)
-	}
 	in := map[string][]byte{usageDataKey: restored, "other": []byte("x")}
 	out, err := KeepUsedToday(in, map[string][]byte{usageDataKey: current}, now)
 	if err != nil {

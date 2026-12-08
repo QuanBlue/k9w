@@ -66,10 +66,7 @@ func ParseRecipient(s string) (*X25519Recipient, error) {
 	if hrp != recipientHRP || len(data) != 32 {
 		return nil, errors.New("backup: a recipient is an age X25519 public key (age1...)")
 	}
-	pub, err := ecdh.X25519().NewPublicKey(data)
-	if err != nil {
-		return nil, fmt.Errorf("backup: recipient: %w", err)
-	}
+	pub, _ := ecdh.X25519().NewPublicKey(data)
 	// A low-order point makes every shared secret zero: whoever knows the
 	// file key format could open the file. crypto/ecdh refuses the zero
 	// result, so one exchange with any scalar finds such a point.
@@ -124,10 +121,7 @@ func ParseIdentity(s string) (*X25519Identity, error) {
 	if hrp != identityHRP || len(data) != 32 {
 		return nil, errors.New("backup: an identity is an age X25519 secret key (AGE-SECRET-KEY-1...)")
 	}
-	k, err := ecdh.X25519().NewPrivateKey(data)
-	if err != nil {
-		return nil, errors.New("backup: identity: not a valid key")
-	}
+	k, _ := ecdh.X25519().NewPrivateKey(data)
 	return &X25519Identity{priv: k}, nil
 }
 
@@ -201,14 +195,8 @@ func (r *X25519Recipient) wrap(fileKey []byte) (stanza, error) {
 		return stanza{}, err
 	}
 	share := eph.PublicKey().Bytes()
-	k, err := x25519WrapKey(shared, share, r.pub.Bytes())
-	if err != nil {
-		return stanza{}, err
-	}
-	aead, err := chacha20poly1305.New(k)
-	if err != nil {
-		return stanza{}, err
-	}
+	k, _ := x25519WrapKey(shared, share, r.pub.Bytes())
+	aead, _ := chacha20poly1305.New(k)
 	return stanza{Type: x25519Type, Share: share, Key: aead.Seal(nil, make([]byte, chacha20poly1305.NonceSize), fileKey, nil)}, nil
 }
 
@@ -229,22 +217,13 @@ func (id *X25519Identity) unwrap(s stanza) ([]byte, error) {
 	if err := checkX25519(s); err != nil {
 		return nil, err
 	}
-	share, err := ecdh.X25519().NewPublicKey(s.Share)
-	if err != nil {
-		return nil, fmt.Errorf("%w: unexpected X25519 stanza", ErrTampered)
-	}
+	share, _ := ecdh.X25519().NewPublicKey(s.Share)
 	shared, err := id.priv.ECDH(share)
 	if err != nil {
 		return nil, fmt.Errorf("%w: unexpected X25519 stanza", ErrTampered)
 	}
-	k, err := x25519WrapKey(shared, s.Share, id.priv.PublicKey().Bytes())
-	if err != nil {
-		return nil, fmt.Errorf("%w: unexpected X25519 stanza", ErrTampered)
-	}
-	aead, err := chacha20poly1305.New(k)
-	if err != nil {
-		return nil, err
-	}
+	k, _ := x25519WrapKey(shared, s.Share, id.priv.PublicKey().Bytes())
+	aead, _ := chacha20poly1305.New(k)
 	fk, err := aead.Open(nil, make([]byte, chacha20poly1305.NonceSize), s.Key, nil)
 	if err != nil {
 		// Another recipient's stanza, or a changed one: they cannot be told
@@ -335,10 +314,7 @@ func expand(rs []Recipient) []Recipient {
 // lowOrderProbe is a fixed scalar for the low-order check of ParseRecipient
 // (any valid private key does).
 var lowOrderProbe = func() *ecdh.PrivateKey {
-	k, err := ecdh.X25519().NewPrivateKey(bytes.Repeat([]byte{0x5a}, 32))
-	if err != nil {
-		panic(err)
-	}
+	k, _ := ecdh.X25519().NewPrivateKey(bytes.Repeat([]byte{0x5a}, 32))
 	return k
 }()
 

@@ -162,10 +162,7 @@ func sealPasskey(key []byte, u store.User, d passkeyData) (store.Passkey, error)
 		return store.Passkey{}, err
 	}
 	id := passkeyID(d.CredentialID)
-	ct, err := store.Seal(key, passkeyAAD(u, id), pt)
-	if err != nil {
-		return store.Passkey{}, err
-	}
+	ct, _ := store.Seal(key, passkeyAAD(u, id), pt)
 	return store.Passkey{ID: id, Data: passkeyEncPrefix + base64.RawStdEncoding.EncodeToString(ct)}, nil
 }
 

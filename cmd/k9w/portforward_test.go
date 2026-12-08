@@ -480,3 +480,43 @@ func TestPortForwardTunnelLifecycleAndErrors(t *testing.T) {
 		t.Fatal("expected dial error")
 	}
 }
+
+type writeFailConn struct {
+	net.Conn
+	block chan struct{}
+}
+
+func (c *writeFailConn) Read([]byte) (int, error) {
+	<-c.block
+	return 0, io.EOF
+}
+
+func (c *writeFailConn) Write([]byte) (int, error) {
+	return 0, errors.New("local write failed")
+}
+
+func TestPortForwardConnectLocalWriteError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{portforward.TunnelProtocol}})
+		if err != nil {
+			return
+		}
+		defer c.CloseNow()
+		_ = c.Write(r.Context(), websocket.MessageBinary, []byte("hello from pod"))
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+	fl, err := parseForwardLink(srv.URL+"/_pf/"+strings.Repeat("A", 43)+"/", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p1, p2 := net.Pipe()
+	defer p1.Close()
+	defer p2.Close()
+	block := make(chan struct{})
+	defer close(block)
+	tun := &tunnel{link: fl, hc: srv.Client()}
+	if err := tun.connect(context.Background(), &writeFailConn{Conn: p1, block: block}); err != nil {
+		t.Fatalf("connect returned %v, want nil on local write failure", err)
+	}
+}

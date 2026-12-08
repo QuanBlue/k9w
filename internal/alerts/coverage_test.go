@@ -1877,3 +1877,181 @@ func TestPerClusterCoverageEdges(t *testing.T) {
 		t.Fatal("refreshSwitches dropped previous enabled state on corrupt switch")
 	}
 }
+
+func TestAlertsFullCoverage(t *testing.T) {
+	ctx := t.Context()
+
+	// bot.go: onMessage with corrupt link JSON, and toBot reply with corrupt runtime JSON.
+	eBot := webEnv(t, nil)
+	_ = eBot.s.SetToken(ctx, primaryID, testToken, "root")
+	eBot.linkClusterGroup(t, primaryID, groupID, "Ops")
+	// Corrupt link for secondary cluster "badlink" alongside linked primary.
+	snap, err := eBot.s.o.Backend.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap.Data[clusterKey("badlink", keyLink)] = []byte("{")
+	snap.Data[clusterKey(primaryID, keyRuntime)] = []byte("{")
+	if err := eBot.s.o.Backend.Save(ctx, snap, snap.Data); err != nil {
+		t.Fatal(err)
+	}
+	c, err := newClient(eBot.s.o.APIBase, testToken, eBot.s.o.HTTPClient)
+	if err != nil {
+		t.Fatal(err)
+	}
+	self := botSelf{id: 1, name: "k9w_bot"}
+	// onMessage hits corrupt link warning for "badlink", and corrupt runtime continue for primaryID when replying to bot.
+	eBot.s.onMessage(ctx, c, tokenHash(testToken), self, &tgMessage{
+		MessageID: 55,
+		Chat:      tgChat{ID: groupID, Type: "supergroup", Title: "Ops"},
+		From:      &tgUser{ID: 7, FirstName: "Ann"},
+		Text:      "what happened?",
+		ReplyTo:   &tgMessage{MessageID: 12, From: &tgUser{ID: self.id}, Text: "alert text"},
+	}, []string{"badlink", primaryID})
+	// onCallback hits cb.Message == nil early return, and corrupt runtime continue.
+	eBot.s.onCallback(ctx, c, &tgCallback{ID: "cb-nomsg", From: tgUser{ID: 7}, Data: "ask:1"}, []string{primaryID})
+	eBot.s.onCallback(ctx, c, &tgCallback{
+		ID: "cb-badrt", From: tgUser{ID: 7}, Data: "ask:1",
+		Message: &tgMessage{MessageID: 10, Chat: tgChat{ID: groupID}},
+	}, []string{primaryID})
+
+	// service.go: anyOn() returns false when every cluster is disabled.
+	eOff := webEnv(t, func(o *Options) { o.Enabled = false })
+	if eOff.s.anyOn() {
+		t.Fatal("anyOn should be false when all clusters are off")
+	}
+
+	// service.go: runLeader reconcile loadSnap error and corrupt switch fallback.
+	var logs syncBuffer
+	lctx1, lcancel1 := context.WithCancel(ctx)
+	ssLoadFail := &scriptedStore{loadErr: errors.New("store unreachable")}
+	sL1, _ := New(Options{Backend: ssLoadFail, Logger: slog.New(slog.NewTextHandler(&logs, nil))})
+	done1 := make(chan struct{})
+	go func() {
+		defer close(done1)
+		sL1.runLeader(lctx1)
+	}()
+	deadline := time.Now().Add(2 * time.Second)
+	for !strings.Contains(logs.String(), "cannot read store to reconcile watchers") && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	lcancel1()
+	<-done1
+	if !strings.Contains(logs.String(), "cannot read store to reconcile watchers") {
+		t.Fatalf("expected reconcile load warning, got %q", logs.String())
+	}
+
+	lctx2, lcancel2 := context.WithCancel(ctx)
+	ssBadSw := &scriptedStore{data: map[string][]byte{clusterKey(primaryID, keySwitch): []byte("{")}}
+	sL2, _ := New(Options{Backend: ssBadSw, Enabled: false, Logger: slog.New(slog.DiscardHandler)})
+	done2 := make(chan struct{})
+	go func() {
+		defer close(done2)
+		sL2.runLeader(lctx2)
+	}()
+	time.Sleep(20 * time.Millisecond)
+	lcancel2()
+	<-done2
+
+	// service.go: View falls back to raw PublicURL when linkFor rejects dotless host; List formats LastErrorAt; useCode rejects bad cluster.
+	eView := webEnv(t, func(o *Options) { o.PublicURL = "http://localhost:8080" })
+	if v, err := eView.s.View(ctx, primaryID); err != nil || v.PublicURL != "http://localhost:8080" {
+		t.Fatalf("View fallback PublicURL: %+v %v", v, err)
+	}
+	_ = mutate(ctx, eView.s.o.Backend, clusterKey(primaryID, keyRuntime), func(rt *runtime) error {
+		rt.Status.LastErrAt = time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+		rt.Status.LastError = "temporary error"
+		return nil
+	})
+	rows, err := eView.s.List(ctx, nil)
+	if err != nil || len(rows) != 1 || rows[0].LastErrorAt == "" {
+		t.Fatalf("List LastErrorAt: %+v %v", rows, err)
+	}
+	if _, err := eView.s.useCode(ctx, "BAD CLUSTER", "ABCDE", tgChat{ID: 1}, "1", false); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("useCode invalid cluster: %v", err)
+	}
+
+	// state.go: writeBackup0600 existing file, stat error, source ReadFile error, and rename error cleanup.
+	dir := t.TempDir()
+	existing := filepath.Join(dir, "existing.bak")
+	if err := os.WriteFile(existing, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeBackup0600(existing, "", map[string][]byte{"k": []byte("v")}); err != nil {
+		t.Fatalf("existing backup: %v", err)
+	}
+	if b, _ := os.ReadFile(existing); string(b) != "keep" {
+		t.Fatalf("existing backup overwritten: %q", b)
+	}
+	// os.Stat returns ENOTDIR (non-ErrNotExist) when parent is a regular file.
+	if err := writeBackup0600(filepath.Join(existing, "child.bak"), "", map[string][]byte{}); err == nil {
+		t.Fatal("expected stat error under regular file")
+	}
+	// os.ReadFile returns EISDIR (non-ErrNotExist) when sourcePath is a directory.
+	if err := writeBackup0600(filepath.Join(dir, "new.bak"), dir, map[string][]byte{}); err == nil {
+		t.Fatal("expected ReadFile error on directory source")
+	}
+	// Rename failure removes the temporary file and returns the error.
+	origRename := renameBackup
+	boom := errors.New("rename boom")
+	renameBackup = func(string, string) error { return boom }
+	t.Cleanup(func() { renameBackup = origRename })
+	if err := writeBackup0600(filepath.Join(dir, "fail.bak"), "", map[string][]byte{"a": []byte("1")}); !errors.Is(err, boom) {
+		t.Fatalf("rename fail = %v, want %v", err, boom)
+	}
+	renameBackup = origRename
+	if entries, _ := os.ReadDir(dir); len(entries) != 1 { // only existing.bak remains
+		t.Fatalf("temp file not cleaned up: %d entries", len(entries))
+	}
+
+	// state.go: Migrate returns context error from CASBackoff on conflict + canceled context.
+	mctx, mcancel := context.WithCancel(ctx)
+	var loads atomic.Int32
+	beCancel := &hookBackend{
+		load: func(context.Context) (store.Snapshot, error) {
+			if loads.Add(1) == 1 {
+				return store.Snapshot{Version: "1", Data: map[string][]byte{keySwitch: []byte(`{"set":true}`)}}, nil
+			}
+			return store.Snapshot{}, errors.New("unexpected")
+		},
+		save: func(context.Context, store.Snapshot, map[string][]byte) error {
+			mcancel()
+			return store.ErrConflict
+		},
+	}
+	sMigCtx, _ := New(Options{Backend: beCancel})
+	if _, err := sMigCtx.Migrate(mctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Migrate backoff cancel = %v, want context.Canceled", err)
+	}
+
+	// state.go: Check rejects corrupt lease, malformed cluster key, and invalid cluster id.
+	if err := Check(map[string][]byte{keyLease: []byte("{")}); err == nil {
+		t.Error("Check accepted corrupt lease")
+	}
+	if err := Check(map[string][]byte{clusterPrefix + "nodot": []byte("{}")}); err == nil {
+		t.Error("Check accepted malformed cluster key")
+	}
+	if err := Check(map[string][]byte{clusterPrefix + "BAD CLUSTER." + keySettings: []byte("{}")}); err == nil {
+		t.Error("Check accepted invalid cluster id")
+	}
+
+	// token.go: token load error and SetToken save error.
+	eTokLoadFail := webEnv(t, func(o *Options) { o.Backend = &scriptedStore{loadErr: errors.New("load fail")} })
+	if _, _, err := eTokLoadFail.s.token(ctx, primaryID); err == nil {
+		t.Error("token ignored load error")
+	}
+	eTokSaveFail := webEnv(t, func(o *Options) { o.Backend = &scriptedStore{saveErr: errors.New("save fail")} })
+	if err := eTokSaveFail.s.SetToken(ctx, primaryID, testToken, "root"); err == nil {
+		t.Error("SetToken ignored save error")
+	}
+}
+
+type hookBackend struct {
+	load func(context.Context) (store.Snapshot, error)
+	save func(context.Context, store.Snapshot, map[string][]byte) error
+}
+
+func (h *hookBackend) Load(ctx context.Context) (store.Snapshot, error) { return h.load(ctx) }
+func (h *hookBackend) Save(ctx context.Context, s store.Snapshot, d map[string][]byte) error {
+	return h.save(ctx, s, d)
+}

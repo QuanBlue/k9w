@@ -203,11 +203,8 @@ func (v *viewer) setCounting(on bool) {
 func login(ctx context.Context, base, user, password string) (string, error) {
 	var cookie string
 	jar := map[string]string{}
-	post := func(path string, body, out any) error {
-		b, err := json.Marshal(body)
-		if err != nil {
-			return err
-		}
+	post := func(path string, body map[string]string, out any) error {
+		b, _ := json.Marshal(body)
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+path, bytes.NewReader(b))
 		if err != nil {
 			return err

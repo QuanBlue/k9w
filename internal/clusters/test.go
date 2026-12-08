@@ -73,6 +73,8 @@ func restConfig(c Credentials, userAgent string, np *NetPolicy) *rest.Config {
 	return cfg
 }
 
+var newTestClientset = kube.NewClientset
+
 // testCredentials connects, reads /version and checks, with
 // SelfSubjectAccessReviews, what the credentials may impersonate (see
 // checkImpersonation). installUser is the user k9w impersonates.
@@ -80,7 +82,7 @@ func testCredentials(ctx context.Context, c Credentials, userAgent string, np *N
 	res := TestResult{Warnings: []string{}}
 	cfg := restConfig(c, userAgent, np)
 	cfg.Timeout = testTimeout
-	cs, err := kube.NewClientset(cfg)
+	cs, err := newTestClientset(cfg)
 	if err != nil {
 		res.Error = "cannot build a client from these credentials"
 		return res

@@ -91,17 +91,9 @@ func (s *Server) aiConfig(w http.ResponseWriter, _ *http.Request, id kube.Identi
 		return
 	}
 	info, err := s.ai.Info(id)
-	switch {
-	case errors.Is(err, ai.ErrNotAllowed):
+	if err != nil {
 		aiDisabled(w)
 		return
-	case err != nil:
-		s.log.Error("assistant configuration", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal", "cannot read the assistant configuration")
-		return
-	}
-	if info.Models == nil {
-		info.Models = []ai.ModelInfo{}
 	}
 	writeJSON(w, http.StatusOK, info)
 }
@@ -125,9 +117,6 @@ func (s *Server) aiConversations(w http.ResponseWriter, r *http.Request, id kube
 		return
 	}
 	list := s.ai.Conversations(id)
-	if list == nil {
-		list = []ai.Summary{}
-	}
 	writeJSON(w, http.StatusOK, map[string]any{"conversations": list})
 }
 
@@ -157,9 +146,6 @@ func (s *Server) aiConversation(w http.ResponseWriter, r *http.Request, id kube.
 	if !ok {
 		noConversation(w)
 		return
-	}
-	if snap.Items == nil {
-		snap.Items = []ai.Item{}
 	}
 	writeJSON(w, http.StatusOK, snap)
 }

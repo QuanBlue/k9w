@@ -47,13 +47,7 @@ func CheckStored(data map[string][]byte, key []byte) (StoredSummary, error) {
 			sum.Providers = append(sum.Providers, p.ID+" ("+p.Type+")")
 		}
 	}
-	for _, name := range slices.Sorted(func(yield func(string) bool) {
-		for k := range data {
-			if !yield(k) {
-				return
-			}
-		}
-	}) {
+	for _, name := range slices.Sorted(maps.Keys(data)) {
 		var aad []byte
 		switch {
 		case name == entryPromSecret:
@@ -174,10 +168,7 @@ func KeepUsedToday(restored, current map[string][]byte, now time.Time) (map[stri
 	if !changed {
 		return restored, nil
 	}
-	raw, err := encodeUsage(d)
-	if err != nil {
-		return nil, err
-	}
+	raw := encodeUsage(d)
 	out := maps.Clone(restored)
 	if out == nil {
 		out = map[string][]byte{}

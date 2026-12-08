@@ -166,9 +166,7 @@ func (cs *sharedChallengeStore) change(ctx context.Context, now time.Time, edit 
 		d.Version = challengesVersion
 		var raw []byte
 		for {
-			if raw, err = json.Marshal(d); err != nil {
-				return err
-			}
+			raw, _ = json.Marshal(d)
 			if len(raw) <= maxChallengeBytes || len(d.Challenges) <= 1 {
 				break
 			}

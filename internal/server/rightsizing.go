@@ -5,7 +5,6 @@ package server
 // /api/rightsize/<target> applies values to a workload through the write gate.
 
 import (
-	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -201,11 +200,8 @@ func (s *Server) rightSizeObject(w http.ResponseWriter, r *http.Request, c *kube
 		return err
 	}
 	patch, err := kube.ResourcesPatch(obj, body.Containers)
-	if errors.Is(err, kube.ErrUnknownContainer) {
-		return badRequest("unknown_container", err.Error())
-	}
 	if err != nil {
-		return err
+		return badRequest("unknown_container", err.Error())
 	}
 	auditNote(r, "resources="+strings.Join(notes, ";"))
 	ctx, cancel := mutationContext(r)

@@ -141,9 +141,6 @@ func LocalEnv(usersFile string) (*Env, error) {
 		return nil, fmt.Errorf("backup: %s is not a directory", dir)
 	}
 	keys := store.DefaultKeysFile(usersFile)
-	if keys == usersFile {
-		return nil, fmt.Errorf("backup: cannot derive a keys file from %s", usersFile)
-	}
 	b := map[string]store.Backend{
 		PartUsers:    store.NewFileBackend(usersFile),
 		PartKeys:     store.NewFileBackend(keys),

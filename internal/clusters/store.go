@@ -136,10 +136,7 @@ func aad(r record) []byte {
 }
 
 func (s *Store) encode(c Stored) ([]byte, error) {
-	plain, err := json.Marshal(c.Creds)
-	if err != nil {
-		return nil, err
-	}
+	plain, _ := json.Marshal(c.Creds)
 	groups := groupNames(c.Access)
 	r := record{
 		V: recordVersion, ID: c.ID, DisplayName: c.DisplayName, Server: c.Creds.Server, Insecure: c.Creds.Insecure,
@@ -147,6 +144,7 @@ func (s *Store) encode(c Stored) ([]byte, error) {
 		Access: normalAccess(c.Access), RBACApplied: c.RBACApplied,
 		CreatedAt: c.CreatedAt.UTC(), UpdatedAt: c.UpdatedAt.UTC(),
 	}
+	var err error
 	if r.Sealed, err = store.Seal(s.key, aad(r), plain); err != nil {
 		return nil, fmt.Errorf("clusters store: sealing credentials: %w", err)
 	}
@@ -262,10 +260,7 @@ func (s *Store) Migrate(ctx context.Context) (int, error) {
 			if err != nil || !old {
 				continue
 			}
-			enc, err := s.encode(c)
-			if err != nil {
-				return err
-			}
+			enc, _ := s.encode(c)
 			data[name] = enc
 			n++
 		}

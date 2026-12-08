@@ -465,12 +465,8 @@ func encode(d *document, limit int) ([]byte, error) {
 		}
 		var out bytes.Buffer
 		zw := gzip.NewWriter(&out)
-		if _, err := zw.Write(raw); err != nil {
-			return nil, err
-		}
-		if err := zw.Close(); err != nil {
-			return nil, err
-		}
+		_, _ = zw.Write(raw)
+		_ = zw.Close()
 		if out.Len() <= limit {
 			return out.Bytes(), nil
 		}

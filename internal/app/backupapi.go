@@ -779,9 +779,6 @@ func (b *backupAPI) restore(w http.ResponseWriter, r *http.Request, sess auth.Se
 		_ = os.Remove(safetyPath)
 	}
 	if !st.started {
-		if err == nil {
-			err = errors.New("the restore ended without a safety backup")
-		}
 		if errors.Is(err, backup.ErrLocked) {
 			return backupErr(http.StatusConflict, "restore_locked", strings.TrimPrefix(err.Error(), "backup: "))
 		}

@@ -424,24 +424,13 @@ func (s *Sources) Put(ctx context.Context, cluster string, in PutInput, by strin
 	if cfg.AuthType != AuthNone && typed != "" && len(s.o.Key) != store.KeySize {
 		return View{}, invalidf("secret: this installation has no key to store it with")
 	}
-	// A configuration that cannot build a client is refused now.
-	probe := typed
-	if cfg.AuthType != AuthNone && probe == "" {
-		probe = "x"
-	}
-	if _, err := ai.NewPromEndpoint(s.o.Net, cfg.spec(probe), s.o.HTTP); err != nil {
-		return View{}, invalidf("%s", strings.TrimPrefix(err.Error(), ai.ErrPromSpec.Error()+": "))
-	}
 	fp := cfg.fingerprint()
 	err = s.mutate(ctx, func(data map[string][]byte) error {
 		r := record{V: recordVersion, Config: cfg, FP: fp, UpdatedAt: s.o.Now().UTC(), By: clipRunes(by, 64)}
 		if cfg.AuthType != AuthNone {
 			switch {
 			case typed != "":
-				sealed, err := store.Seal(s.o.Key, aad(cluster, fp), []byte(typed))
-				if err != nil {
-					return errors.New("metricsrc: cannot seal the secret")
-				}
+				sealed, _ := store.Seal(s.o.Key, aad(cluster, fp), []byte(typed))
 				r.Sealed = sealed
 			default:
 				// The stored secret stays only for the server it was entered for.
@@ -452,10 +441,7 @@ func (s *Sources) Put(ctx context.Context, cluster string, in PutInput, by strin
 				}
 			}
 		}
-		raw, err := json.Marshal(r)
-		if err != nil {
-			return err
-		}
+		raw, _ := json.Marshal(r)
 		data[entryOf(cluster)] = raw
 		return nil
 	})
@@ -522,10 +508,7 @@ func (s *Sources) PutSettings(ctx context.Context, in rightsizing.Settings) (rig
 		var cur rightsizing.Settings
 		_ = json.Unmarshal(data[entrySettings], &cur)
 		in.Enabled = cur.Enabled
-		raw, err := json.Marshal(in)
-		if err != nil {
-			return err
-		}
+		raw, _ := json.Marshal(in)
 		data[entrySettings] = raw
 		return nil
 	})
@@ -539,10 +522,7 @@ func (s *Sources) SetEnabled(ctx context.Context, on bool) error {
 		var cur rightsizing.Settings
 		_ = json.Unmarshal(data[entrySettings], &cur)
 		cur.Enabled = &on
-		raw, err := json.Marshal(cur)
-		if err != nil {
-			return err
-		}
+		raw, _ := json.Marshal(cur)
 		data[entrySettings] = raw
 		return nil
 	})

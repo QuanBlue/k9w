@@ -138,18 +138,11 @@ func (s *docStore) decode(i int, raw []byte) (*document, error) {
 // the whole document until it fits.
 func (s *docStore) encode(i int, d *document) ([]byte, error) {
 	for {
-		plain, err := json.Marshal(d)
-		if err != nil {
-			return nil, err
-		}
+		plain, _ := json.Marshal(d)
 		var out bytes.Buffer
 		zw := gzip.NewWriter(&out)
-		if _, err := zw.Write(plain); err != nil {
-			return nil, err
-		}
-		if err := zw.Close(); err != nil {
-			return nil, err
-		}
+		_, _ = zw.Write(plain)
+		_ = zw.Close()
 		if out.Len() <= maxStored && len(plain) <= maxDecoded {
 			if s.key == nil {
 				return out.Bytes(), nil

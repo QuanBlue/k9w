@@ -506,10 +506,8 @@ func (s *Server) undoRollout(w http.ResponseWriter, r *http.Request, c *kube.Cli
 			code = "no_revision"
 		case errors.Is(err, kube.ErrNoRevision):
 			code, status = "no_revision", http.StatusNotFound
-		case errors.Is(err, kube.ErrSameTemplate):
+		default: // kube.ErrSameTemplate
 			code = "no_change"
-		default:
-			return err
 		}
 		return &refusal{status: status, code: code, msg: err.Error(), outcome: audit.Failure}
 	}
@@ -556,11 +554,8 @@ func (s *Server) setImage(w http.ResponseWriter, r *http.Request, c *kube.Client
 		return err
 	}
 	patch, err := kube.ImagePatch(obj, path, body.Containers)
-	if errors.Is(err, kube.ErrUnknownContainer) {
-		return badRequest("unknown_container", err.Error())
-	}
 	if err != nil {
-		return err
+		return badRequest("unknown_container", err.Error())
 	}
 	auditNote(r, fmt.Sprintf("containers=%d", len(body.Containers)))
 	ctx, cancel := mutationContext(r)

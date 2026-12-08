@@ -175,7 +175,7 @@ func TestSealBindsIDOwnerAndKey(t *testing.T) {
 		t.Fatal("entry")
 	}
 	e.meta.Owner = "mallory"
-	raw, _ := e.encode()
+	raw := e.encode()
 	if err := sb.Save(ctx, snap, map[string][]byte{id: raw}); err != nil {
 		t.Fatal(err)
 	}

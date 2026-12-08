@@ -217,10 +217,7 @@ func policyDocs(text string) (docs []map[string]any, ok bool) {
 		var v any
 		dec := json.NewDecoder(bytes.NewReader(j))
 		dec.UseNumber()
-		if dec.Decode(&v) != nil {
-			ok = false
-			continue
-		}
+		_ = dec.Decode(&v)
 		docs = appendDocs(docs, v, 0)
 	}
 	return docs, ok

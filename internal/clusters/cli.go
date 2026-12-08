@@ -276,10 +276,7 @@ func openRegistry(ctx context.Context, usersFile string, deps CLIDeps) (*Registr
 	if err != nil {
 		return nil, fmt.Errorf("reading the keys: %w", err)
 	}
-	st, err := NewStore(cb, keys.TOTP, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	if err != nil {
-		return nil, err
-	}
+	st, _ := NewStore(cb, keys.TOTP, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	groups := deps.Groups
 	if len(groups) == 0 {
 		groups = kube.DefaultGroups
@@ -352,9 +349,6 @@ func (c *cli) list() error {
 			defer wg.Done()
 			modes[i] = "unknown"
 			e := c.reg.lookup(a.ID)
-			if e == nil {
-				return
-			}
 			ctx, cancel := context.WithTimeout(c.ctx, 15*time.Second)
 			defer cancel()
 			if st, err := c.reg.readMode(ctx, e.stored.Creds); err == nil {
@@ -467,11 +461,8 @@ func (c *cli) setAccess(a cliArgs) error {
 // showLook prints the label and colour of a cluster.
 func (c *cli) showLook(id string) error {
 	l, err := c.reg.LookOf(id)
-	if errors.Is(err, ErrUnknown) {
-		return fmt.Errorf("cluster %q does not exist", id)
-	}
 	if err != nil {
-		return err
+		return fmt.Errorf("cluster %q does not exist", id)
 	}
 	fmt.Fprintf(c.stdout, "cluster %s: label %q, color %q\n", id, l.Label, l.Color)
 	return nil

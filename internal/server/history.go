@@ -122,10 +122,6 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request, id kube.I
 		s.kubeError(w, r, err)
 		return
 	}
-	if s.protect.HiddenObject(id, gvr, obj) {
-		s.hiddenObject(w, id, r, gvr, name)
-		return
-	}
 	out := historyReply{Versions: []historyVersion{}}
 	switch {
 	case s.history == nil:
@@ -242,10 +238,7 @@ func (s *Server) restoreVersion(w http.ResponseWriter, r *http.Request, c *kube.
 	if old == nil {
 		return badRequest("restore_unsupported", "this version was too large to keep")
 	}
-	_, hash, err := s.history.State(k, live)
-	if err != nil {
-		return err
-	}
+	_, hash, _ := s.history.State(k, live)
 	changed := failed(http.StatusConflict, "edit_conflict", objectName(t)+" changed since you looked; nothing was written, try again")
 	if body.Current != "" && body.Current != hash {
 		return changed

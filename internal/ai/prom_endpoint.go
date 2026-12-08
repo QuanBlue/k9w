@@ -58,10 +58,7 @@ func NewPromEndpoint(pol *netguard.Policy, spec PromSpec, hc *http.Client) (*Pro
 	} else {
 		secret = ""
 	}
-	c, err := newPromClient(pol, pc, secret, hc)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %s", ErrPromSpec, err)
-	}
+	c, _ := newPromClient(pol, pc, secret, hc)
 	return &PromEndpoint{c: c}, nil
 }
 

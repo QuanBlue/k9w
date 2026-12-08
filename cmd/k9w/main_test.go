@@ -3,10 +3,16 @@ package main
 import (
 	"bytes"
 	"errors"
+	"io"
+	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/QuanBlue/k9w/internal/app"
+	"github.com/QuanBlue/k9w/internal/config"
 )
 
 func TestCgroupMemoryLimit(t *testing.T) {
@@ -88,5 +94,48 @@ current-context: x
 				t.Fatalf("output %q lacks %q", out.String(), tt.out)
 			}
 		})
+	}
+}
+
+func TestMainAndOpenContainerLogStatError(t *testing.T) {
+	origArgs, origExit := os.Args, osExit
+	t.Cleanup(func() { os.Args, osExit = origArgs, origExit })
+	gotCode := -1
+	osArgs := []string{"k9w", "version"}
+	os.Args = osArgs
+	osExit = func(code int) { gotCode = code }
+	main()
+	if gotCode != 0 {
+		t.Fatalf("main() exited %d, want 0", gotCode)
+	}
+
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "k9w")
+	out := filepath.Join(dir, "out")
+	if err := os.WriteFile(bin, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(out, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	origStat := statFile
+	boom := errors.New("stat failed")
+	statFile = func(*os.File) (os.FileInfo, error) { return nil, boom }
+	t.Cleanup(func() { statFile = origStat })
+	if _, err := openContainerLog(bin, bin, out); !errors.Is(err, boom) {
+		t.Fatalf("openContainerLog = %v, want %v", err, boom)
+	}
+
+	// announce logs the unbuilt frontend warning regardless of whether web/dist exists on disk.
+	origBuilt := webBuilt
+	webBuilt = func() bool { return false }
+	t.Cleanup(func() { webBuilt = origBuilt })
+	var logBuf bytes.Buffer
+	announce(slog.New(slog.NewTextHandler(&logBuf, nil)), io.Discard, &config.Config{
+		Mode:        config.ModeInCluster,
+		ExternalURL: &url.URL{Scheme: "https", Host: "k9w.example"},
+	}, &app.App{}, "127.0.0.1:8080")
+	if !strings.Contains(logBuf.String(), "frontend not built") {
+		t.Fatalf("announce did not warn about unbuilt frontend: %s", logBuf.String())
 	}
 }

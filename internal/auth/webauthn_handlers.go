@@ -719,10 +719,7 @@ func (s *Service) handlePasskeyRename(w http.ResponseWriter, r *http.Request) er
 			return errPasskeyNotFound
 		}
 		k.Label = label
-		sealed, err := sealPasskey(s.keys.TOTP, *u, k.passkeyData)
-		if err != nil {
-			return err
-		}
+		sealed, _ := sealPasskey(s.keys.TOTP, *u, k.passkeyData)
 		u.Passkeys[i], found = sealed, sealed.ID
 		return nil
 	})

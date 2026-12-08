@@ -34,11 +34,7 @@ func (s *Server) overviewNamespaces(r *http.Request, id kube.Identity) []string 
 	if id.Dev || sc.grant.All {
 		return nil
 	}
-	nss := s.visibleNamespaces(id, append([]string{}, sc.grant.Namespaces...))
-	if nss == nil {
-		nss = []string{}
-	}
-	return nss
+	return s.visibleNamespaces(id, append([]string{}, sc.grant.Namespaces...))
 }
 
 func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request, id kube.Identity) {

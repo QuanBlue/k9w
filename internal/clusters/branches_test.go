@@ -18,7 +18,9 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/rest"
 	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/QuanBlue/k9w/internal/kube"
@@ -342,6 +344,25 @@ func TestTestCredentialsBranches(t *testing.T) {
 	res = testCredentials(ctx, Credentials{Server: f.srv.URL, CAData: f.ca(), Token: "t", Insecure: true}, "ua", np, "k9w")
 	if !res.OK || !strings.Contains(strings.Join(res.Warnings, "\n"), "the connection is not verified") {
 		t.Fatalf("insecure: %+v", res)
+	}
+	// HTTPS with no CAData and SkipTLS=false warns that system roots are used.
+	origNew := newTestClientset
+	newTestClientset = func(cfg *rest.Config) (*kubernetes.Clientset, error) {
+		cfgCopy := *cfg
+		cfgCopy.TLSClientConfig.CAData = []byte(f.ca())
+		return kube.NewClientset(&cfgCopy)
+	}
+	t.Cleanup(func() { newTestClientset = origNew })
+	res = testCredentials(ctx, Credentials{Server: f.srv.URL, Token: "t"}, "ua", np, "k9w")
+	if !res.OK || !strings.Contains(strings.Join(res.Warnings, "\n"), "system roots") {
+		t.Fatalf("no CA warning: %+v", res)
+	}
+
+	// DropUser skips an entry that disappeared (e.g. concurrent Reload) or is nil.
+	rNoPrimary := New(nil, nil, Options{NoBackgroundChecks: true})
+	rNoPrimary.entries["gone"] = nil
+	if err := rNoPrimary.DropUser(ctx, "alice"); err != nil {
+		t.Fatalf("DropUser with nil entry: %v", err)
 	}
 	var none TestResult
 	none.withMode(nil)

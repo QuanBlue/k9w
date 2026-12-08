@@ -22,7 +22,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -200,10 +199,7 @@ func (b *backupSettingsAPI) get(w http.ResponseWriter, r *http.Request, sess aut
 	if cerr != nil {
 		wc = nil
 	}
-	path, err := filepath.Abs(b.sup.Store().Path())
-	if err != nil {
-		path = b.sup.Store().Path()
-	}
+	path := absPath(b.sup.Store().Path())
 	writeSettingsJSON(w, http.StatusOK, map[string]any{
 		"settings": b.rows(f.Values, wc, cerr != nil), "pending": nil, "file": path,
 		"credentialsFile": b.creds.path,
@@ -467,9 +463,6 @@ func (b *backupSettingsAPI) put(w http.ResponseWriter, r *http.Request, sess aut
 	_, err = st.Update(func(cur *settings.File) error {
 		if cur.Pending != nil {
 			return errChangePending
-		}
-		if cur.Values == nil {
-			cur.Values = map[string]string{}
 		}
 		for name, v := range c.diff {
 			if v == nil {

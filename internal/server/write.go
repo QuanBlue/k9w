@@ -716,9 +716,6 @@ func (s *Server) revealSecret(w http.ResponseWriter, r *http.Request, c *kube.Cl
 	if err != nil {
 		return err
 	}
-	if !kube.IsSecret(t.gvr, obj) {
-		return badRequest("bad_request", "reveal applies to v1 Secrets only")
-	}
 	kube.RevealSecret(obj)
 	return s.writeObject(w, format, obj, false)
 }

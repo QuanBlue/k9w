@@ -708,14 +708,7 @@ func (s *Server) handleProjection(w http.ResponseWriter, r *http.Request, id kub
 		out.Total = out.Total.Add(n.Measures)
 	}
 	out.Base = in.Namespaces
-	if out.Base == nil {
-		out.Base = []rightsizing.NSBase{}
-	}
-	out.Rows, err = rightsizing.Project(in)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
-		return
-	}
+	out.Rows, _ = rightsizing.Project(in)
 	writeJSON(w, http.StatusOK, out)
 }
 

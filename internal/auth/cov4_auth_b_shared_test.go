@@ -303,9 +303,9 @@ func TestC4AuthB_MarshalActivityShedsDescriptions(t *testing.T) {
 	for i := range 4000 {
 		m[fmt.Sprintf("h:s%04d", i)] = activityRecord{Seen: int64(i), Expires: 9, M: &sessionMeta{User: "u", Agent: long}}
 	}
-	raw, err := marshalActivity(m)
-	if err != nil || len(raw) > maxActivityBytes {
-		t.Fatalf("%d bytes, %v", len(raw), err)
+	raw := marshalActivity(m)
+	if len(raw) > maxActivityBytes {
+		t.Fatalf("%d bytes", len(raw))
 	}
 	// The oldest sessions lost their descriptions first; the newest kept them.
 	if m["h:s0000"].M != nil || m["h:s3999"].M == nil {
@@ -317,9 +317,9 @@ func TestC4AuthB_MarshalActivityShedsDescriptions(t *testing.T) {
 	for i := range 3000 {
 		big[fmt.Sprintf("%s%04d", strings.Repeat("k", 300), i)] = activityRecord{Seen: 1, Expires: 9}
 	}
-	raw, err = marshalActivity(big)
-	if err != nil || len(raw) <= maxActivityBytes {
-		t.Fatalf("%d bytes, %v", len(raw), err)
+	raw = marshalActivity(big)
+	if len(raw) <= maxActivityBytes {
+		t.Fatalf("%d bytes", len(raw))
 	}
 }
 

@@ -184,10 +184,7 @@ func (s *settingsAPI) get(w http.ResponseWriter, _ *http.Request, _ auth.Session
 	if p := f.Pending; p != nil {
 		pending = &pendingView{Deadline: p.Deadline, Keys: p.Keys, SecondsLeft: max(0, int(p.Deadline.Sub(s.now()).Round(time.Second)/time.Second))}
 	}
-	path, err := filepath.Abs(s.sup.Store().Path())
-	if err != nil {
-		path = s.sup.Store().Path()
-	}
+	path := absPath(s.sup.Store().Path())
 	out := map[string]any{
 		"settings": rows, "pending": pending, "file": path,
 		"restartedAt": s.sup.RestartedAt().UTC().Format(time.RFC3339),
@@ -323,9 +320,6 @@ func (s *settingsAPI) put(w http.ResponseWriter, r *http.Request, sess auth.Sess
 			return errChangePending
 		}
 		prev := cur.Clone().Values
-		if cur.Values == nil {
-			cur.Values = map[string]string{}
-		}
 		for name, v := range diff {
 			if v == nil {
 				delete(cur.Values, name)
@@ -535,6 +529,15 @@ func sortedKeys[V any](m map[string]V) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+var filepathAbs = filepath.Abs
+
+func absPath(p string) string {
+	if a, err := filepathAbs(p); err == nil {
+		return a
+	}
+	return p
 }
 
 func writeSettingsJSON(w http.ResponseWriter, status int, v any) {

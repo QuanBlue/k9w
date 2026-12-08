@@ -221,10 +221,6 @@ func (s *Service) enabledFromData(data map[string][]byte, cluster string) (on bo
 }
 
 func (s *Service) enabled(ctx context.Context, cluster string) (on bool, source string, err error) {
-	cluster, err = normCluster(cluster)
-	if err != nil {
-		return false, "", err
-	}
 	defOn, defSrc := s.defaultEnabled(cluster)
 	snap, err := s.loadSnap(ctx)
 	if err != nil {

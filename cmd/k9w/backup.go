@@ -532,11 +532,7 @@ func restoreCommand(args []string, stdin io.Reader, stdout, stderr io.Writer, ge
 		b, err = open(src, id)
 	}
 	if err == nil && tracked != nil {
-		if tracked.Used() == nil {
-			err = backup.ErrNoMatch
-		} else {
-			recipient = tracked.Used().Recipient()
-		}
+		recipient = tracked.Used().Recipient()
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "k9w restore: %s: %s\nNothing was written.\n", termSafe(label), errText(err))

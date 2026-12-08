@@ -7,7 +7,6 @@
 package objbackup
 
 import (
-	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -111,9 +110,6 @@ func field(s string, lo, hi int) (uint64, error) {
 		for i := a; i <= b; i += step {
 			bits |= 1 << uint(i)
 		}
-	}
-	if bits == 0 {
-		return 0, errors.New("empty")
 	}
 	return bits, nil
 }

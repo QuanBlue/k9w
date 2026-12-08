@@ -59,10 +59,8 @@ func lookAAD(id string) []byte { return []byte("k9w/cluster-look/v1\x00" + id) }
 func (s *Store) saveLook(ctx context.Context, id string, l Look) error {
 	var sealed []byte
 	if l != (Look{}) {
-		plain, err := json.Marshal(l)
-		if err != nil {
-			return err
-		}
+		plain, _ := json.Marshal(l)
+		var err error
 		if sealed, err = store.Seal(s.key, lookAAD(id), plain); err != nil {
 			return err
 		}

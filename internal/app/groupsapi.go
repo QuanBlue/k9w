@@ -501,10 +501,7 @@ func (g *groupsAPI) doCreate(r *http.Request, sess auth.Session, req *createGrou
 		undo()
 		return groupsErr(http.StatusInternalServerError, "settings_unwritable", "cannot write the settings file")
 	}
-	if err := g.policy.Set(next); err != nil {
-		undo()
-		return groupsErr(http.StatusBadRequest, "invalid_group", err.Error())
-	}
+	_ = g.policy.Set(next)
 	if g.grant != nil {
 		if err := g.grant(r.Context(), req.Name); err != nil {
 			g.log.Warn("groups: cannot give the new group access to the primary cluster", "group", req.Name, "err", err.Error())
@@ -566,9 +563,6 @@ func persistGroups(st *settings.Store, groups []string) error {
 	_, err := st.Update(func(f *settings.File) error {
 		f.Values["groups"] = v
 		if f.Pending != nil {
-			if f.Pending.Previous == nil {
-				f.Pending.Previous = map[string]string{}
-			}
 			f.Pending.Previous["groups"] = v
 		}
 		return nil

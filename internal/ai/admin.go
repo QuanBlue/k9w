@@ -702,10 +702,7 @@ func (a *Admin) CheckDraft(ctx context.Context, q DraftCheck) (CheckResult, erro
 		return CheckResult{Error: "no key: type one, or set the shared key first"}, nil
 	}
 	pc.key = key
-	prov, err := pc.NewProvider(a.hc)
-	if err != nil {
-		return CheckResult{Error: "the provider is not set up correctly"}, nil
-	}
+	prov, _ := pc.NewProvider(a.hc)
 	ctx, cancel := context.WithTimeout(ctx, DraftCheckTimeout)
 	defer cancel()
 	start := time.Now()

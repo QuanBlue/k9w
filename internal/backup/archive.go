@@ -34,7 +34,6 @@ const (
 	// holds 1 MiB, a local file 2 MiB, base64 in JSON adds a third).
 	maxEntry    = 16 << 20
 	maxTotal    = 128 << 20
-	maxEntries  = 64
 	maxManifest = 1 << 20
 	// maxDecoded bounds what the parts of a whole bundle decode to: the
 	// bytes of every data key and value, each entry counted entryCost more
@@ -135,10 +134,7 @@ func writeArchive(w io.Writer, b *Bundle) error {
 		if !ok {
 			continue
 		}
-		body, err := json.Marshal(data)
-		if err != nil {
-			return err
-		}
+		body, _ := json.Marshal(data)
 		b.Manifest.Parts = append(b.Manifest.Parts, PartInfo{Name: p.name, Schema: p.schema, Entries: len(data), EntryDigest: digest(body)})
 		entries = append(entries, entry{partDir + p.name + ".json", body})
 	}
@@ -186,9 +182,6 @@ func readArchive(r io.Reader) (*Bundle, error) {
 		}
 		if err != nil {
 			return nil, wrapRead(err)
-		}
-		if n >= maxEntries {
-			return nil, fmt.Errorf("%w: too many entries", ErrInvalid)
 		}
 		if h.Typeflag != tar.TypeReg || h.Size < 0 || h.Size > maxEntry {
 			return nil, fmt.Errorf("%w: unexpected entry %q", ErrInvalid, h.Name)
@@ -276,9 +269,6 @@ func readArchive(r io.Reader) (*Bundle, error) {
 		}
 		if err != nil {
 			return nil, err
-		}
-		if _, err := io.Copy(io.Discard, src); err != nil {
-			return nil, wrapRead(err)
 		}
 		if hex.EncodeToString(hs.Sum(nil)) != d.SHA256 {
 			return nil, mismatch

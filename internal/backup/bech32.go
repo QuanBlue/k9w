@@ -69,10 +69,7 @@ func convertBits(data []byte, from, to uint, pad bool) ([]byte, error) {
 
 // bech32Encode encodes data under hrp, in lower case.
 func bech32Encode(hrp string, data []byte) (string, error) {
-	values, err := convertBits(data, 8, 5, true)
-	if err != nil {
-		return "", err
-	}
+	values, _ := convertBits(data, 8, 5, true)
 	hrp = strings.ToLower(hrp)
 	poly := bech32Polymod(append(append(bech32HRPExpand(hrp), values...), 0, 0, 0, 0, 0, 0)) ^ 1
 	var b strings.Builder

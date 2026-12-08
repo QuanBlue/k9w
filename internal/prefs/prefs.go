@@ -143,10 +143,7 @@ func Validate(p Prefs) error {
 			return fmt.Errorf("%w: bad value for %s", ErrInvalid, k)
 		}
 	}
-	raw, err := json.Marshal(p)
-	if err != nil {
-		return fmt.Errorf("%w: %v", ErrInvalid, err)
-	}
+	raw, _ := json.Marshal(p)
 	if len(raw) > MaxBytes {
 		return fmt.Errorf("%w: %d bytes, at most %d", ErrInvalid, len(raw), MaxBytes)
 	}

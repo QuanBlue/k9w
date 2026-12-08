@@ -598,10 +598,7 @@ func (l *ledger) change(ctx context.Context, edit func(*usageDoc) bool) error {
 				d.Since = l.started.Unix()
 			}
 			d.pruneAll(at)
-			raw, err := encodeUsage(d)
-			if err != nil {
-				return err
-			}
+			raw := encodeUsage(d)
 			data := maps.Clone(snap.Data)
 			if data == nil {
 				data = map[string][]byte{}
@@ -626,20 +623,13 @@ func (l *ledger) change(ctx context.Context, edit func(*usageDoc) bool) error {
 
 var errNewerUsage = errors.New("ai: the usage counters were written by a newer k9w")
 
-func encodeUsage(d *usageDoc) ([]byte, error) {
-	raw, err := json.Marshal(d)
-	if err != nil {
-		return nil, err
-	}
+func encodeUsage(d *usageDoc) []byte {
+	raw, _ := json.Marshal(d)
 	var out bytes.Buffer
 	zw := gzip.NewWriter(&out)
-	if _, err := zw.Write(raw); err != nil {
-		return nil, err
-	}
-	if err := zw.Close(); err != nil {
-		return nil, err
-	}
-	return out.Bytes(), nil
+	_, _ = zw.Write(raw)
+	_ = zw.Close()
+	return out.Bytes()
 }
 
 // decodeUsage reads the stored document; nothing stored is an empty one.

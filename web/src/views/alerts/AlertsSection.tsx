@@ -7,7 +7,8 @@
 // Follows the mandatory Settings-page pattern (SettingsView):
 //   - uppercase section heading (CLUSTERS);
 //   - setting rows (.set-row) with j/k cursor (▶);
-//   - "? keys" at top right; no top button bar and no long key-hint string;
+//   - no top button bar, no duplicate "? keys" hint (the bottom bar already has ? Help),
+//     and no long key-hint string;
 //   - small row-level action icons (configure, refresh) and single compact footer.
 
 import { createMemo, createSignal, For, Match, onCleanup, onMount, Show, Switch, type JSX } from "solid-js";
@@ -121,7 +122,6 @@ export default function AlertsSection(): JSX.Element {
           <Banner level="err">{err()}</Banner>
         </Show>
         <div class="set-wrap">
-          <p class="set-keyhint">? keys</p>
           <div
             id="alerts-root"
             ref={listEl}

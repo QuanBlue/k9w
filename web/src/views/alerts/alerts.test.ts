@@ -279,11 +279,11 @@ afterEach(() => {
 });
 
 describe("Admin > Alerts overview (AlertsSection)", () => {
-  it("follows the Settings-page rule: uppercase CLUSTERS heading, ? keys, no top button bar, one row per cluster", async () => {
+  it("follows the Settings-page rule: uppercase CLUSTERS heading, no redundant ? keys or top button bar, one row per cluster", async () => {
     const root = mountSection();
     await tick();
     expect(byProp(root, "class", "al-bar")).toHaveLength(0);
-    expect(textOf(root)).toContain("? keys");
+    expect(textOf(root)).not.toContain("? keys");
     expect(textOf(root)).toContain("CLUSTERS");
     const rows = byProp(root, "data-cluster");
     expect(rows).toHaveLength(2);
@@ -812,6 +812,13 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     (wrap.props.onKeyDown as (e: KeyboardEvent) => void)(evD);
     expect(evS.preventDefault).not.toHaveBeenCalled();
     expect(evD.preventDefault).not.toHaveBeenCalled();
+    // Clicking ? keys focuses the list so pressing ? or Esc closes the keys panel inside ClusterEditModal.
+    click(one(embRoot, "data-act", "keys"));
+    expect(byProp(embRoot, "data-keys-panel")).toHaveLength(1);
+    const evQ = keyEvent("?");
+    (wrap.props.onKeyDown as (e: KeyboardEvent) => void)(evQ);
+    expect(evQ.preventDefault).toHaveBeenCalled();
+    expect(byProp(embRoot, "data-keys-panel")).toHaveLength(0);
     // Embedded save success returns null without flashing.
     click(one(embRoot, "id", "al-in-enabled"));
     expect(await emb!.save()).toBeNull();

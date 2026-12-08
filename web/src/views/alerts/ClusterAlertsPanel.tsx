@@ -624,7 +624,17 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
     <>
       <div class="set-wrap al-dlg-wrap" classList={{ "al-embedded": !!props.embedded }} onKeyDown={onDialogKeyDown}>
           <p class="set-keyhint">
-            <button type="button" class="linklike" tabindex="-1" data-act="keys" onMouseDown={noMouseFocus} onClick={() => setShowKeys((x) => !x)}>
+            <button
+              type="button"
+              class="linklike"
+              tabindex="-1"
+              data-act="keys"
+              onMouseDown={noMouseFocus}
+              onClick={() => {
+                setShowKeys((x) => !x);
+                focusList();
+              }}
+            >
               ? keys
             </button>
           </p>
@@ -632,7 +642,17 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
             <div class="al-keys-box" role="region" aria-label="Alerts keyboard shortcuts" data-keys-panel>
               <div class="al-keys-head">
                 <span class="set-group-title al-keys-title">KEYBOARD SHORTCUTS</span>
-                <button type="button" class="tool set-ico" tabindex="-1" aria-label="Close keyboard shortcuts" onClick={() => setShowKeys(false)}>
+                <button
+                  type="button"
+                  class="tool set-ico"
+                  tabindex="-1"
+                  aria-label="Close keyboard shortcuts"
+                  onMouseDown={noMouseFocus}
+                  onClick={() => {
+                    setShowKeys(false);
+                    focusList();
+                  }}
+                >
                   ×
                 </button>
               </div>

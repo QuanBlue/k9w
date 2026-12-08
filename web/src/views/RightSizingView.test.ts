@@ -217,3 +217,113 @@ describe("RightSizingView", () => {
     t.dispose();
   });
 });
+
+describe("RightSizingView: the rest", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    h.request.mockReset().mockResolvedValue(report);
+    h.objectAction.mockReset().mockResolvedValue({ containers: 2 });
+    h.tableKeys.mockReset().mockReturnValue(false);
+    h.selected = { uid: "shop/Deployment/web/app" };
+    h.confirmProps = null;
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("gives the frame its scope, a hint, Enter, and a notice of the errors and a cut list", async () => {
+    h.request.mockResolvedValue({ ...report, errors: ["metrics of shop/web: timeout"], truncated: true });
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.frameProps.scope).toBe("shop");
+    expect(h.frameProps.notice).toBe("metrics of shop/web: timeout; the list is cut short: choose a namespace to see all of it");
+    const bar = createNode("bar");
+    render(() => h.frameProps.bar, bar);
+    expect(textOf(bar)).toContain("p95 and peak of the last days");
+    h.frameProps.onActivate();
+    expect(h.confirmProps).not.toBeNull(); // Enter reviews the selected workload
+    expect(t.view().selection!()).toEqual({ ns: "shop", name: "web" });
+    h.selected = undefined;
+    expect(t.view().selection!()).toBeUndefined();
+    t.dispose();
+  });
+
+  it("no saving and no source: no extra; no notice without errors; no message: a default", async () => {
+    h.request.mockResolvedValue({ supported: true, minHours: 24, rows: [young] });
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.frameProps.extra).toBe("");
+    expect(h.frameProps.notice).toBeNull();
+    t.dispose();
+    h.request.mockResolvedValue({ supported: false, minHours: 24, rows: [] });
+    const t2 = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.frameProps.error).toBe("right-sizing is not available for this cluster");
+    t2.dispose();
+  });
+
+  it("before the report, and without a selection, the keys do nothing; the table's own keys go first", async () => {
+    let resolve!: (r: unknown) => void;
+    h.request.mockReturnValue(new Promise((r) => (resolve = r)));
+    const t = setup();
+    t.act("rightsize"); // no report yet: the selected row is not one of its rows
+    expect(t.flash).not.toHaveBeenCalled();
+    expect(h.confirmProps).toBeNull();
+    resolve(report);
+    await vi.advanceTimersByTimeAsync(10);
+    h.selected = undefined;
+    t.act("rightsize");
+    t.act("describe");
+    expect(h.confirmProps).toBeNull();
+    expect(t.navigate).not.toHaveBeenCalled();
+    h.selected = { uid: "shop/Deployment/web/app" };
+    h.tableKeys.mockReturnValue(true);
+    t.act("rightsize");
+    expect(h.confirmProps).toBeNull();
+    t.dispose();
+  });
+
+  it("a workload with nothing flagged has nothing to change; a kind without a list opens nothing", async () => {
+    h.request.mockResolvedValue({ ...report, rows: [{ ...app, status: "ok" }] });
+    const t = setup();
+    (t.env.reg as any).byGroupResource = () => undefined;
+    await vi.advanceTimersByTimeAsync(10);
+    t.act("rightsize");
+    expect(t.flash).toHaveBeenCalledWith("web: nothing to change", "warn");
+    t.act("describe");
+    expect(t.navigate).not.toHaveBeenCalled();
+    t.dispose();
+  });
+
+  it("a first read that fails shows an empty table; reads again every minute; a read that ends late is dropped", async () => {
+    h.request.mockRejectedValueOnce(new Error("offline"));
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.frameProps.error).toBe("cannot read the suggestions: offline");
+    expect(h.frameProps.m.loading()).toBe(false);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(h.request).toHaveBeenCalledTimes(2);
+    expect(h.request).toHaveBeenLastCalledWith("/api/rightsizing?namespace=shop", { background: true });
+    expect(h.frameProps.error).toBeNull();
+    // r twice: the first answer, arriving last, is dropped (an error too).
+    let first!: (r: unknown) => void;
+    let fail!: (e: unknown) => void;
+    h.request.mockReturnValueOnce(new Promise((r) => (first = r))).mockReturnValueOnce(new Promise((_, r) => (fail = r)));
+    t.act("rsRefresh");
+    t.act("rsRefresh");
+    h.request.mockResolvedValue({ ...report, source: "metrics-server" });
+    t.act("rsRefresh");
+    await vi.advanceTimersByTimeAsync(10);
+    first({ ...report, source: "stale" });
+    fail(new Error("late"));
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.frameProps.extra).toContain("from metrics-server");
+    expect(h.frameProps.error).toBeNull();
+    // Closed while reading: the answer is dropped and no timer is left.
+    let last!: (r: unknown) => void;
+    h.request.mockReturnValueOnce(new Promise((r) => (last = r)));
+    t.act("rsRefresh");
+    t.dispose();
+    last({ ...report, source: "after" });
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(h.frameProps.extra).toContain("from metrics-server");
+  });
+});

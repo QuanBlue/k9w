@@ -488,13 +488,13 @@ func TestCheckAcceptsV1AndV2AndRejectsNewerSchema(t *testing.T) {
 	}
 	// Version 2 keys pass Check.
 	v2 := map[string][]byte{
-		keySchema:                     []byte("2"),
-		clusterKey("default", keySwitch):   []byte(`{"set":true,"enabled":true}`),
-		clusterKey("default", keyToken):    []byte(`{"v":2,"sealed":"AAEC"}`),
-		clusterKey("prod", keySettings):    []byte(`{"repeatHours":4}`),
-		clusterKey("prod", keyLink):        []byte(`{"chatId":1}`),
-		clusterKey("prod", keyRuntime):     []byte(`{}`),
-		botKey("0123456789abcdef"):         []byte(`{"offset":5}`),
+		keySchema:                        []byte("2"),
+		clusterKey("default", keySwitch): []byte(`{"set":true,"enabled":true}`),
+		clusterKey("default", keyToken):  []byte(`{"v":2,"sealed":"AAEC"}`),
+		clusterKey("prod", keySettings):  []byte(`{"repeatHours":4}`),
+		clusterKey("prod", keyLink):      []byte(`{"chatId":1}`),
+		clusterKey("prod", keyRuntime):   []byte(`{}`),
+		botKey("0123456789abcdef"):       []byte(`{"offset":5}`),
 	}
 	if err := Check(v2); err != nil {
 		t.Fatalf("v2 Check: %v", err)

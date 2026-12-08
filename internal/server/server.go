@@ -204,18 +204,18 @@ type Server struct {
 	aiKeys    AIKeys
 	prefs     Prefs
 	// rightSizing is nil when the feature is off.
-	rightSizing   *rightsizing.Engine
-	rightSizingOn func() bool
-	sizing        SizingSources
-	collector     *rightsizing.Collector
-	sizingMu      sync.Mutex
-	sizingMemo    map[string]sizingCacheEntry
+	rightSizing     *rightsizing.Engine
+	rightSizingOn   func() bool
+	sizing          SizingSources
+	collector       *rightsizing.Collector
+	sizingMu        sync.Mutex
+	sizingMemo      map[string]sizingCacheEntry
 	security        func(kind, user, ip string)
 	securityCluster func(kind, user, ip, cluster string)
-	protect       *protect.Policy
-	accounts      func(ctx context.Context, name string) (Account, error)
-	diag          *diag.Cache
-	overview      *diag.Shared[*overview.Report]
+	protect         *protect.Policy
+	accounts        func(ctx context.Context, name string) (Account, error)
+	diag            *diag.Cache
+	overview        *diag.Shared[*overview.Report]
 	// adminWarnings are problems of k9w itself the diagnostic shows to
 	// administrators (Options.AdminWarnings).
 	adminWarnings func() []diag.Finding
@@ -309,25 +309,25 @@ func New(o Options) (*Server, error) {
 	}
 	s := &Server{
 		cfg: o.Config, kube: o.Kube, clusters: o.Clusters, auth: o.Auth, audit: o.Audit, log: o.Logger, version: o.Version,
-		ai:            o.AI,
-		aiKeys:        o.AIKeys,
-		prefs:         o.Prefs,
-		rightSizing:   o.RightSizing,
-		rightSizingOn: o.RightSizingOn,
-		sizing:        o.Sizing,
-		collector:     &rightsizing.Collector{},
-		accounts:      o.Accounts,
-		protect:       protect.ForConfig(o.Config).WithMaybeHome(o.Clusters.MaybeHome),
-		diag:          diag.NewCache(diagTTL, 8, 512),
-		overview:      diag.NewShared[*overview.Report](overviewTTL, 8, 512),
-		adminWarnings: o.AdminWarnings,
+		ai:              o.AI,
+		aiKeys:          o.AIKeys,
+		prefs:           o.Prefs,
+		rightSizing:     o.RightSizing,
+		rightSizingOn:   o.RightSizingOn,
+		sizing:          o.Sizing,
+		collector:       &rightsizing.Collector{},
+		accounts:        o.Accounts,
+		protect:         protect.ForConfig(o.Config).WithMaybeHome(o.Clusters.MaybeHome),
+		diag:            diag.NewCache(diagTTL, 8, 512),
+		overview:        diag.NewShared[*overview.Report](overviewTTL, 8, 512),
+		adminWarnings:   o.AdminWarnings,
 		security:        o.Security,
 		securityCluster: o.SecurityCluster,
-		hosts:         allowedHosts(o.Config),
-		csp:           contentSecurityPolicy(o.Config),
-		readyTTL:      5 * time.Second,
-		history:       o.History,
-		historyNotes:  make(chan struct{}, maxHistoryNotes),
+		hosts:           allowedHosts(o.Config),
+		csp:             contentSecurityPolicy(o.Config),
+		readyTTL:        5 * time.Second,
+		history:         o.History,
+		historyNotes:    make(chan struct{}, maxHistoryNotes),
 	}
 	s.readyFunc = s.kube.Ready
 	s.stopping, s.stop = context.WithCancel(context.Background())

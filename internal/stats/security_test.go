@@ -233,7 +233,7 @@ func TestMassDestructiveBurst(t *testing.T) {
 	c.Record(ev(audit.HelmUninstall, audit.Success, "ann", ""))
 	c.Record(ev(audit.ObjectScale, audit.Success, "ann", "replicas=0 kind=Deployment"))
 	c.Record(ev(audit.ObjectScale, audit.Success, "ann", "kind=Deployment")) // not to zero
-	c.Record(ev(audit.ObjectDelete, audit.Failure, "ann", ""))         // did nothing
+	c.Record(ev(audit.ObjectDelete, audit.Failure, "ann", ""))               // did nothing
 	c.Record(ev(audit.ObjectDelete, audit.Denied, "ann", ""))
 	flush(t, c)
 	if len(*got) != 0 {

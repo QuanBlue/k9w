@@ -21,9 +21,12 @@ import (
 	"testing/iotest"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/remotecommand"
 	"k8s.io/client-go/transport/spdy"
+	"k8s.io/streaming/pkg/httpstream"
+	spdyup "k8s.io/streaming/pkg/httpstream/spdy"
 )
 
 var errMarshal = errors.New("marshal refused by the test")
@@ -92,7 +95,7 @@ func TestMarshalFailures(t *testing.T) {
 		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		if strings.Contains(r.URL.Path, "/services/") {
-			io.WriteString(w, `{"kind":"Service","spec":{"ports":[{"port":80}]}}`)
+			io.WriteString(w, `{"kind":"Service","metadata":{"name":"web","namespace":"default"},"spec":{"ports":[{"port":80}]}}`)
 			return
 		}
 		io.WriteString(w, `{"kind":"Pod","metadata":{"name":"p","uid":"u1"},"status":{"phase":"Running"}}`)
@@ -1081,4 +1084,348 @@ func TestLoadRevWrongFieldType(t *testing.T) {
 	if se, ok := AsStatus(err); !ok || se.Code != 422 || !strings.Contains(se.Message, "invalid JSON") {
 		t.Fatal(err)
 	}
+}
+
+func TestTruncatedItemsArraysAndYAMLDecodeError(t *testing.T) {
+	// decodeItems: EOF right after '[' makes dec.More() false and closing Token fail.
+	err := decodeItems(json.NewDecoder(strings.NewReader(`{"items":[`)), func(*json.Decoder) error { return nil })
+	if err == nil {
+		t.Fatal("decodeItems accepted truncated items array")
+	}
+
+	// ObjectPage: same EOF right after '[' in items list.
+	c := c4Client(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"metadata":{"resourceVersion":"1"},"items":[`)
+	})
+	if _, _, err := c.ObjectPage(context.Background(), GVR{Version: "v1", Resource: "pods"}, 10, "", func(Object) {}); err == nil {
+		t.Fatal("ObjectPage accepted truncated items array")
+	}
+
+	// ToYAML: invalid JSON returned by jsonMarshal triggers yaml.JSONToYAML error.
+	orig := jsonMarshal
+	jsonMarshal = func(any) ([]byte, error) { return []byte("{bad"), nil }
+	t.Cleanup(func() { jsonMarshal = orig })
+	if _, err := ToYAML(Object{"a": "b"}); err == nil {
+		t.Fatal("ToYAML accepted invalid JSON")
+	}
+}
+
+func TestSetStatusMarshalFailures(t *testing.T) {
+	ctx := context.Background()
+	t.Run("setInfo fails", func(t *testing.T) {
+		a, c := newFakeHelmAPI(t)
+		a.put(relSecret("default", "web", 1, "deployed", relOpts{}))
+		swapMarshal(t, always)
+		if err := c.setStatus(ctx, "default", "web", 1, "superseded", "desc", false); !errors.Is(err, errMarshal) {
+			t.Fatalf("got %v, want errMarshal", err)
+		}
+	})
+	t.Run("payload fails", func(t *testing.T) {
+		a, c := newFakeHelmAPI(t)
+		a.put(relSecret("default", "web", 1, "deployed", relOpts{}))
+		swapMarshal(t, func(v any) bool {
+			m, ok := v.(map[string]json.RawMessage)
+			return ok && m["info"] != nil
+		})
+		if err := c.setStatus(ctx, "default", "web", 1, "superseded", "desc", false); !errors.Is(err, errMarshal) {
+			t.Fatalf("got %v, want errMarshal", err)
+		}
+	})
+}
+
+func TestServiceBackendEdges(t *testing.T) {
+	ctx := context.Background()
+	t.Run("endpointslices error", func(t *testing.T) {
+		c := c4Client(t, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if strings.Contains(r.URL.Path, "/services/") {
+				io.WriteString(w, `{"kind":"Service","metadata":{"name":"web","namespace":"default"},"spec":{"ports":[{"name":"http","port":80}]}}`)
+				return
+			}
+			w.WriteHeader(http.StatusInternalServerError)
+			io.WriteString(w, `{"kind":"Status","code":500,"reason":"InternalError","message":"boom"}`)
+		})
+		if _, _, err := c.ServiceBackend(ctx, "default", "web", 80); !isStatus(err, 500) {
+			t.Fatalf("got %v, want 500", err)
+		}
+	})
+	t.Run("slice without valid target port skipped", func(t *testing.T) {
+		c := c4Client(t, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if strings.Contains(r.URL.Path, "/services/") {
+				io.WriteString(w, `{"kind":"Service","metadata":{"name":"web","namespace":"default"},"spec":{"ports":[{"name":"http","port":80}]}}`)
+				return
+			}
+			io.WriteString(w, `{"items":[
+				{"ports":[{"name":"other","port":8080}],"endpoints":[{"targetRef":{"kind":"Pod","namespace":"default","name":"p0"}}]},
+				{"ports":[{"name":"http","port":8080}],"endpoints":[{"targetRef":{"kind":"Pod","namespace":"default","name":"p1"}}]}
+			]}`)
+		})
+		pod, port, err := c.ServiceBackend(ctx, "default", "web", 80)
+		if err != nil || pod != "p1" || port != 8080 {
+			t.Fatalf("got %q %d %v", pod, port, err)
+		}
+	})
+}
+
+func spdyPFServer(t *testing.T, handler httpstream.NewStreamHandler, beforeUpgrade func(w http.ResponseWriter, r *http.Request) bool) *httptest.Server {
+	t.Helper()
+	up := spdyup.NewResponseUpgrader()
+	var mu sync.Mutex
+	var conns []httpstream.Connection
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if beforeUpgrade != nil && beforeUpgrade(w, r) {
+			return
+		}
+		// Force fallback from WebSocket (GET) to SPDY (POST).
+		if r.Method == http.MethodGet {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		conn := up.UpgradeResponse(w, r, handler)
+		if conn != nil {
+			mu.Lock()
+			conns = append(conns, conn)
+			mu.Unlock()
+		}
+	}))
+	t.Cleanup(func() {
+		mu.Lock()
+		for _, conn := range conns {
+			_ = conn.Close()
+		}
+		mu.Unlock()
+		srv.Close()
+	})
+	return srv
+}
+
+func TestDialPodAndStreams(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("happy path echo and custom dialer forwarder", func(t *testing.T) {
+		srv := spdyPFServer(t, func(s httpstream.Stream, replySent <-chan struct{}) error {
+			if s.Headers().Get(corev1.StreamType) == corev1.StreamTypeData {
+				go func() {
+					<-replySent
+					_, _ = io.Copy(s, s)
+					_ = s.Close()
+				}()
+			} else {
+				go func() {
+					<-replySent
+					_ = s.Close()
+				}()
+			}
+			return nil
+		}, nil)
+		// With custom Dial so execTransport creates an execForward (fwd != nil).
+		dialer := &net.Dialer{}
+		c, err := newClient(&rest.Config{Host: srv.URL, Dial: dialer.DialContext})
+		if err != nil {
+			t.Fatal(err)
+		}
+		conn, err := c.DialPod(ctx, "default", "web-0", 8080)
+		if err != nil {
+			t.Fatalf("DialPod: %v", err)
+		}
+		if _, err := io.WriteString(conn, "ping"); err != nil {
+			t.Fatal(err)
+		}
+		buf := make([]byte, 4)
+		if _, err := io.ReadFull(conn, buf); err != nil || string(buf) != "ping" {
+			t.Fatalf("echo = %q %v", buf, err)
+		}
+		if err := conn.Close(); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("kubelet error stream closes conn with ErrPodPort", func(t *testing.T) {
+		errSent := make(chan struct{})
+		srv := spdyPFServer(t, func(s httpstream.Stream, replySent <-chan struct{}) error {
+			if s.Headers().Get(corev1.StreamType) == corev1.StreamTypeError {
+				go func() {
+					<-replySent
+					_, _ = io.WriteString(s, "connection refused")
+					_ = s.Close()
+					close(errSent)
+				}()
+			}
+			return nil
+		}, nil)
+		c, err := newClient(&rest.Config{Host: srv.URL})
+		if err != nil {
+			t.Fatal(err)
+		}
+		conn, err := c.DialPod(ctx, "default", "web-0", 8080)
+		if err != nil {
+			t.Fatalf("DialPod: %v", err)
+		}
+		defer conn.Close()
+		<-errSent
+		buf := make([]byte, 16)
+		_, rerr := conn.Read(buf)
+		if !errors.Is(rerr, ErrPodPort) {
+			// Wait briefly for the error-stream goroutine to mark failed and close.
+			for range 50 {
+				if errors.Is(rerr, ErrPodPort) {
+					break
+				}
+				time.Sleep(5 * time.Millisecond)
+				_, rerr = conn.Read(buf)
+			}
+		}
+		if !errors.Is(rerr, ErrPodPort) {
+			t.Fatalf("read err = %v, want ErrPodPort", rerr)
+		}
+	})
+
+	t.Run("error stream rejected", func(t *testing.T) {
+		srv := spdyPFServer(t, func(s httpstream.Stream, _ <-chan struct{}) error {
+			return errors.New("no error stream")
+		}, nil)
+		c, err := newClient(&rest.Config{Host: srv.URL})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.DialPod(ctx, "default", "web-0", 8080); err == nil || !strings.Contains(err.Error(), "error stream") {
+			t.Fatalf("got %v, want error stream failure", err)
+		}
+	})
+
+	t.Run("data stream rejected", func(t *testing.T) {
+		srv := spdyPFServer(t, func(s httpstream.Stream, _ <-chan struct{}) error {
+			if s.Headers().Get(corev1.StreamType) == corev1.StreamTypeData {
+				return errors.New("no data stream")
+			}
+			return nil
+		}, nil)
+		c, err := newClient(&rest.Config{Host: srv.URL})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.DialPod(ctx, "default", "web-0", 8080); err == nil || !strings.Contains(err.Error(), "data stream") {
+			t.Fatalf("got %v, want data stream failure", err)
+		}
+	})
+
+	t.Run("unexpected protocol version", func(t *testing.T) {
+		srv := spdyPFServer(t, func(httpstream.Stream, <-chan struct{}) error { return nil },
+			func(_ http.ResponseWriter, r *http.Request) bool {
+				if r.Method == http.MethodPost {
+					r.Header.Set(httpstream.HeaderProtocolVersion, "wrong.protocol.v9")
+				}
+				return false
+			})
+		c, err := newClient(&rest.Config{Host: srv.URL})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.DialPod(ctx, "default", "web-0", 8080); err == nil || !strings.Contains(err.Error(), "unexpected port-forward protocol") {
+			t.Fatalf("got %v, want unexpected protocol", err)
+		}
+	})
+
+	t.Run("spdy redirect refused", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodGet {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			http.Redirect(w, r, "/elsewhere", http.StatusFound)
+		}))
+		defer srv.Close()
+		c, err := newClient(&rest.Config{Host: srv.URL})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.DialPod(ctx, "default", "web-0", 8080); err == nil {
+			t.Fatal("expected redirect refusal")
+		}
+	})
+
+	t.Run("dialStreams api status and plain error", func(t *testing.T) {
+		// 403 JSON Status on WebSocket GET -> apiStatus(err) != nil.
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			io.WriteString(w, `{"kind":"Status","apiVersion":"v1","status":"Failure","code":403,"reason":"Forbidden","message":"no pf"}`)
+		}))
+		defer srv.Close()
+		c, err := newClient(&rest.Config{Host: srv.URL})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.DialPod(ctx, "default", "web-0", 8080); !isStatus(err, 403) {
+			t.Fatalf("got %v, want 403 StatusError", err)
+		}
+
+		// Connection closed immediately -> non-status error.
+		closedSrv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+		closedURL := closedSrv.URL
+		closedSrv.Close()
+		c2, err := newClient(&rest.Config{Host: closedURL})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c2.DialPod(ctx, "default", "web-0", 8080); err == nil {
+			t.Fatal("expected dial error on closed server")
+		}
+	})
+
+	t.Run("custom dialer error surfaces via fwd.dialErr", func(t *testing.T) {
+		errBlocked := errors.New("address blocked by policy")
+		c, err := newClient(&rest.Config{
+			Host: "http://127.0.0.1:1",
+			Dial: func(context.Context, string, string) (net.Conn, error) { return nil, errBlocked },
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.DialPod(ctx, "default", "web-0", 8080); !errors.Is(err, errBlocked) {
+			t.Fatalf("got %v, want errBlocked", err)
+		}
+	})
+
+	t.Run("context canceled mid-dial closes late connection", func(t *testing.T) {
+		arrived := make(chan struct{})
+		releaseSrv := make(chan struct{})
+		closed := make(chan struct{})
+		srv := spdyPFServer(t, func(s httpstream.Stream, replySent <-chan struct{}) error {
+			if s.Headers().Get(corev1.StreamType) == corev1.StreamTypeData {
+				go func() {
+					<-replySent
+					_, _ = io.Copy(io.Discard, s)
+					close(closed)
+				}()
+			}
+			return nil
+		}, func(_ http.ResponseWriter, r *http.Request) bool {
+			if r.Method == http.MethodPost {
+				close(arrived)
+				<-releaseSrv
+			}
+			return false
+		})
+		c, err := newClient(&rest.Config{Host: srv.URL})
+		if err != nil {
+			t.Fatal(err)
+		}
+		dctx, cancel := context.WithCancel(ctx)
+		go func() {
+			<-arrived
+			cancel()
+			close(releaseSrv)
+		}()
+		if _, err := c.DialPod(dctx, "default", "web-0", 8080); !errors.Is(err, context.Canceled) {
+			t.Fatalf("got %v, want context.Canceled", err)
+		}
+		select {
+		case <-closed:
+		case <-time.After(3 * time.Second):
+			t.Fatal("late connection was not closed after ctx cancellation")
+		}
+	})
 }

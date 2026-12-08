@@ -47,7 +47,7 @@
 {{- fail "strategy: RollingUpdate needs replicaCount above 1: one pod does not watch for what another changes, so two must never run at once" -}}
 {{- end -}}
 {{- $startup := .Values.startupProbe | default dict -}}
-{{- /* Telegram alerts: the bot token is a file of an existing Secret, never a value. Without one it is set in Admin > Alerts and kept sealed in the Secret k9w-alerts. */ -}}
+{{- /* Telegram alerts: alerts.telegram.existingSecret mounts the primary cluster's bot token from an existing Secret, never a value. Without one, each cluster's bot token is set in Admin > Clusters (n) or Admin > Alerts and kept sealed in the Secret k9w-alerts. */ -}}
 {{- $alerts := .Values.alerts | default dict -}}
 {{- $tg := $alerts.telegram | default dict -}}
 {{- $alertsToken := and $alerts.enabled $tg.existingSecret -}}

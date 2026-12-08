@@ -510,6 +510,7 @@ The primary cluster (k9w's own kubeconfig, id `default`, marked primary, listed 
 | `x` | **Access**: who may use the cluster, with which role and in which namespaces (the dialog below). The primary cluster has one too |
 | `m` | **Label & colour**: a short label (at most 16 of `A-Z a-z 0-9 . _ -` and space) and a colour (red, orange, yellow, green, blue, magenta) shown in the header while the cluster is open, in the `:ctx` picker, in `:about`, on the overview's cluster block and in the MARK column. The primary cluster has one too, and the add and edit forms (`a`, `e`) have both fields. A step-up; audit `cluster_update` |
 | `p` | **Metrics source**: Prometheus or VictoriaMetrics URL used for right-sizing and AI metrics (`k9w:super-admin` sets or tests it; a cluster admin sees only its kind) |
+| `n` | **Alerts**: per-cluster Telegram alerts, rules, limits, bot token and linked group (`k9w:super-admin` configures all fields; a cluster admin edits switch, rules, limits and sends test messages) |
 | `Shift-r` | **Right-sizing**: turn right-sizing on or off without a restart; applies to every replica (`k9w:super-admin` only) |
 | `t` | **Test connection**: probe the cluster (the primary included) for version, whether the credentials can impersonate, and warnings. A cluster whose credentials cannot impersonate shows `shared identity` and what the kubeconfig can back (its ceiling) |
 | `y` | **RBAC YAML**: the manifest to apply on the cluster (built from its access table; the generic one in the Add dialog), in a dialog with `Copy` and `Download`. When it is out of date the dialog says so, repeats the `kubectl apply -f` command and has an `Applied` button that records it (a step-up). The Add dialog has the same `RBAC YAML` button |
@@ -525,6 +526,20 @@ The form has the id (add only), the display name, the credentials as `kubeconfig
 
 The Access dialog (`x`) is a table of entries: a subject (user or group), its name (completed from the known users and groups, other names can be typed), a role (`viewer`, `editor`, `admin`, or `cluster-admin`, shown as k9w cluster admin: super-admins only, on all namespaces) and the namespaces (`all`, or chips: type a namespace, `Enter` or a comma adds it, `Backspace` on an empty box removes the last one; names are completed from the namespaces you can list). The first row is `k9w:super-admin`: it cannot be removed, but its role and namespaces can be changed. On a shared-identity cluster, roles above what the kubeconfig can back are greyed out with the reason. `Add entry` adds a row, `<x>` removes one, `Save` stores the table (a step-up; audit `cluster_access_update`) and `Esc` leaves, asking first when there are changes. A saved change that makes the RBAC manifest differ opens the manifest straight away. In Users, the line under the table says which clusters the selected user or group reaches, with the role and the namespaces.
 
+
+### Alerts (`:admin alerts`, section 6)
+
+Overview of Telegram alerts across every cluster you administer: one row per cluster with its on/off switch, bot status, linked group, last poll, last error and open alerts. Follows the settings-page pattern (`j`/`k` cursor, `? keys` top right, row action icons).
+
+| Key | Action |
+|---|---|
+| `j` `k` `↓` `↑` `g` `G` | Move the cursor |
+| `Enter` `Space` | Open that cluster's Alerts settings dialog (the same dialog as `n` in Admin > Clusters) |
+| `r` | Refresh the overview |
+| `?` | Toggle the shortcuts panel |
+| `Esc` | Back |
+
+Inside the **Alerts settings dialog** (`SWITCH & BOT`, `TELEGRAM GROUP`, `RULES`, `LIMITS`, `ASSISTANT IN THE GROUP`, `DELIVERY LOG`): `j`/`k`/`g`/`G` move between rows, `Enter`/`Space` edits or toggles the selected row, `U` undoes the row, `R` resets the row to default, `s` saves (with step-up; write-only bot token changes are applied on Save), `d` discards all edits, `l` makes a link code (`k9w:super-admin`), `u` unlinks the group (`k9w:super-admin`), `x` clears the bot token (`k9w:super-admin`), `t` sends a test message, `r` refreshes the dialog, `?` toggles the shortcuts panel, and `Esc` closes (asking first with unsaved changes).
 
 ### AI admin section (`:aiadmin`, section 5)
 

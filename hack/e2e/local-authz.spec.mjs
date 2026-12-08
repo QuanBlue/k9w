@@ -1416,7 +1416,7 @@ T("UI: the guide and the cluster picker by role", async () => {
   test.setTimeout(300_000);
   const want = {
     super: { admin: true, sections: ["Users", "Clusters", "Security and Server", "AI", "Alerts", "Backup", "Statistics", "Audit log"] },
-    "ca-lab": { admin: true, sections: ["Users", "Clusters", "Statistics", "Audit log"] },
+    "ca-lab": { admin: true, sections: ["Users", "Clusters", "Alerts", "Statistics", "Audit log"] },
     "ed-a": { admin: false },
     "vw-b": { admin: false },
   };
@@ -1519,13 +1519,119 @@ T("UI: the overview of a view-only shared cluster", async () => {
   await overviewShots(page, "shared-view-only", { detail: "namespaces" });
 });
 
+T("alerts: per-cluster configuration and permissions", async () => {
+  test.setTimeout(300_000);
+  const sup = U.super;
+  const caLab = U["ca-lab"];
+  const caLabNs = U["ca-labns"];
+  const ed = U["ed-a"];
+  const vw = U["vw-b"];
+  const A = (who, cl, label, expected, r) => cell("alerts", who, cl, "", label, expected, outcome(r), why(r));
+
+  try {
+    // Overview scoping: super sees all clusters, ca-lab sees only lab, ca-labns sees only lab-ns, ed-a & vw-b get 403.
+    const rSup = await adm(sup, "GET", "/api/admin/alerts");
+    A("super", "", "GET /api/admin/alerts", "allow", rSup);
+    const supIds = (rSup.body?.clusters ?? []).map((c) => c.cluster);
+    cell("alerts", "super", "", "", "overview lists default and lab", "yes", supIds.includes("default") && supIds.includes("lab") ? "yes" : "no", supIds.join(","));
+
+    const rCaLab = await adm(caLab, "GET", "/api/admin/alerts");
+    A("ca-lab", "lab", "GET /api/admin/alerts", "allow", rCaLab);
+    const labIds = (rCaLab.body?.clusters ?? []).map((c) => c.cluster);
+    cell("alerts", "ca-lab", "lab", "", "overview lists only lab", "lab", labIds.join(","));
+
+    const rCaNs = await adm(caLabNs, "GET", "/api/admin/alerts");
+    A("ca-labns", "lab-ns", "GET /api/admin/alerts", "allow", rCaNs);
+    const nsIds = (rCaNs.body?.clusters ?? []).map((c) => c.cluster);
+    cell("alerts", "ca-labns", "lab-ns", "", "overview lists only lab-ns", "lab-ns", nsIds.join(","));
+
+    A("ed-a", "", "GET /api/admin/alerts", "deny", await call(ed, "GET", "/api/admin/alerts"));
+    A("vw-b", "", "GET /api/admin/alerts", "deny", await call(vw, "GET", "/api/admin/alerts"));
+
+    // Per-cluster view permissions.
+    const vLabCa = await adm(caLab, "GET", "/api/admin/clusters/lab/alerts");
+    A("ca-lab", "lab", "GET lab alerts", "allow", vLabCa);
+    cell("alerts", "ca-lab", "lab", "", "canManageBot is false", "false", String(vLabCa.body?.canManageBot));
+    A("ca-lab", "default", "GET default alerts", "deny", await adm(caLab, "GET", "/api/admin/clusters/default/alerts"));
+    A("ca-lab", "lab-ns", "GET lab-ns alerts", "deny", await adm(caLab, "GET", "/api/admin/clusters/lab-ns/alerts"));
+    A("ca-labns", "lab", "GET lab alerts (other cluster-admin)", "deny", await adm(caLabNs, "GET", "/api/admin/clusters/lab/alerts"));
+    A("ed-a", "lab", "GET lab alerts (editor)", "deny", await call(ed, "GET", "/api/admin/clusters/lab/alerts"));
+    A("vw-b", "lab", "GET lab alerts (viewer)", "deny", await call(vw, "GET", "/api/admin/clusters/lab/alerts"));
+
+    // Super-admin configures default and lab with distinct rules & limits (no external Telegram call).
+    const vDef = await adm(sup, "GET", "/api/admin/clusters/default/alerts");
+    const defSet = structuredClone(vDef.body.settings);
+    defSet.repeatHours = 7;
+    defSet.maxPerHour = 12;
+    A("super", "default", "PUT default alerts enabled", "allow", await adm(sup, "PUT", "/api/admin/clusters/default/alerts/enabled", { enabled: true }));
+    A("super", "default", "PUT default alerts settings", "allow", await adm(sup, "PUT", "/api/admin/clusters/default/alerts/settings", defSet));
+
+    // Cluster-admin of lab can edit lab's switch, rules & limits, and is refused token/link/unlink/assistant.
+    A("ca-lab", "lab", "PUT lab alerts enabled", "allow", await adm(caLab, "PUT", "/api/admin/clusters/lab/alerts/enabled", { enabled: true }));
+    const labSet = structuredClone(vLabCa.body.settings);
+    labSet.repeatHours = 3;
+    labSet.maxPerHour = 25;
+    labSet.rules.oomkilled.enabled = false;
+    A("ca-lab", "lab", "PUT lab alerts settings (rules/limits)", "allow", await adm(caLab, "PUT", "/api/admin/clusters/lab/alerts/settings", labSet));
+
+    // Confirm default and lab have independent persisted settings.
+    const defAfter = (await adm(sup, "GET", "/api/admin/clusters/default/alerts")).body;
+    const labAfter = (await adm(sup, "GET", "/api/admin/clusters/lab/alerts")).body;
+    cell(
+      "alerts",
+      "super",
+      "lab",
+      "",
+      "independent per-cluster settings persisted",
+      "yes",
+      defAfter.settings.repeatHours === 7 && labAfter.settings.repeatHours === 3 && defAfter.settings.rules.oomkilled.enabled === true && labAfter.settings.rules.oomkilled.enabled === false ? "yes" : "no",
+      JSON.stringify({ def: defAfter.settings.repeatHours, lab: labAfter.settings.repeatHours }),
+    );
+
+    // Super-admin-only operations refused for ca-lab with 403.
+    A("ca-lab", "lab", "PUT lab bot token", "deny", await adm(caLab, "PUT", "/api/admin/clusters/lab/alerts/token", { token: "123456:ABCDEF_fake_token" }));
+    A("ca-lab", "lab", "DELETE lab bot token", "deny", await adm(caLab, "DELETE", "/api/admin/clusters/lab/alerts/token"));
+    A("ca-lab", "lab", "POST lab link-code", "deny", await adm(caLab, "POST", "/api/admin/clusters/lab/alerts/link-code", {}));
+    A("ca-lab", "lab", "DELETE lab unlink", "deny", await adm(caLab, "DELETE", "/api/admin/clusters/lab/alerts/link"));
+    const labChatChange = structuredClone(labAfter.settings);
+    labChatChange.chat = !labChatChange.chat;
+    A("ca-lab", "lab", "PUT lab assistant chat toggle", "deny", await adm(caLab, "PUT", "/api/admin/clusters/lab/alerts/settings", labChatChange));
+    A("ca-lab", "default", "PUT default alerts enabled (wrong cluster)", "deny", await adm(caLab, "PUT", "/api/admin/clusters/default/alerts/enabled", { enabled: false }));
+
+    // Super-admin can set and clear bot token (while switch is off to avoid outbound Telegram calls).
+    A("super", "lab", "PUT lab alerts off before token test", "allow", await adm(sup, "PUT", "/api/admin/clusters/lab/alerts/enabled", { enabled: false }));
+    const rTok = await adm(sup, "PUT", "/api/admin/clusters/lab/alerts/token", { token: "111222333:AuthzFakeBotToken_KeepSecret" });
+    A("super", "lab", "PUT lab bot token", "allow", rTok);
+    cell("alerts", "super", "lab", "", "token stored write-only", "yes", rTok.body?.tokenSet === true && !JSON.stringify(rTok.body).includes("AuthzFakeBotToken") ? "yes" : "no");
+    A("super", "lab", "DELETE lab bot token", "allow", await adm(sup, "DELETE", "/api/admin/clusters/lab/alerts/token"));
+
+    // UI check: ca-lab opens Admin > Alerts and sees only lab; bot token input is hidden/read-only.
+    await caLab.page.goto(`${BASE}/ns/_/admin/alerts`);
+    await expect(caLab.page.locator("#al-ov-row-lab")).toBeVisible({ timeout: 20_000 });
+    const caRows = await caLab.page.locator(".al-ov-row").evaluateAll((els) => els.map((e) => e.getAttribute("data-cluster")));
+    cell("alerts", "ca-lab", "lab", "", "UI overview shows only lab", "lab", caRows.join(","));
+    await caLab.page.locator("#al-ov-row-lab").click();
+    await caLab.page.keyboard.press("Enter");
+    const dlg = caLab.page.locator(".dialog-alerts");
+    await expect(dlg).toBeVisible();
+    const canEditTok = await dlg.locator("#al-in-token").count();
+    cell("alerts", "ca-lab", "lab", "", "UI hides bot token input for cluster-admin", "0", String(canEditTok));
+    await caLab.page.keyboard.press("Escape");
+    await expect(dlg).toHaveCount(0);
+  } finally {
+    await adm(sup, "PUT", "/api/admin/clusters/default/alerts/enabled", { enabled: false }).catch(() => {});
+    await adm(sup, "PUT", "/api/admin/clusters/lab/alerts/enabled", { enabled: false }).catch(() => {});
+  }
+});
+
 // ---------------------------------------------------------------- the end
 
 test("every cell is as expected", async () => {
   writeResults();
   const bad = cells.filter((c) => !c.pass).map((c) => `${c.area} ${c.user} ${c.cluster}/${c.ns} ${c.action}: expected ${c.expected}, got ${c.actual} (${c.detail})`);
-  // The server never logs a Secret's value.
+  // The server never logs a Secret's value or a Telegram bot token.
   expect(serverLog()).not.toContain("authz-secret-value-Zq3");
+  expect(serverLog()).not.toContain("AuthzFakeBotToken");
   expect(bad, `${bad.length} of ${cells.length} cells differ; see ${OUT}/authz-matrix.md`).toEqual([]);
 });
 

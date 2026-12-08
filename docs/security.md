@@ -519,26 +519,37 @@ Prompts, answers, tool results and API keys are never written to the audit log o
 
 ## Telegram alerts
 
-Off unless `--alerts` (`alerts.enabled`). One Telegram group per installation.
+Configured per cluster; off by default (`--alerts` / `alerts.enabled` sets the primary cluster's
+default to on; remote clusters default to off). Each cluster can have its own bot token and linked
+Telegram group, or share a bot/group explicitly across clusters.
 
-**What leaves the network.** Alert messages: kinds, namespaces and names of objects, container
-names, restart counts, node condition reasons, volume usage, certificate end dates, and for a
-suspected attack the signal, the account name and the source address. Questions of the group go
-to the model provider like any assistant question, and the answers, which can quote manifests,
-events and log lines, go to Telegram. Telegram stores group messages on its servers; bots do not
-use end-to-end encryption. Treat the group as able to see whatever the group identity can read.
+**Permissions.** Super-admins (`k9w:super-admin`) and a cluster's own `k9w:cluster-admin` may view
+that cluster's alerts, toggle its on/off switch, edit its rules and limits (`repeatHours`,
+`maxPerHour`), and send a test message. Setting or clearing a cluster's bot token, linking or
+unlinking its Telegram group, and changing its group assistant settings (`chat`, `identity`,
+`model`) are restricted to `k9w:super-admin` with CSRF and a second-factor step-up. Everyone else
+receives `403`. All checks are enforced server-side.
 
-**Who can ask.** Every member of the linked group, with or without a k9w account. Whoever may
-add members to the group therefore hands out read access: restrict that in Telegram.
+**What leaves the network.** Alert messages: the cluster name, kinds, namespaces and names of
+objects, container names, restart counts, node condition reasons, volume usage, certificate end
+dates, and for a suspected attack (routed per cluster) the signal, the account name and the source
+address. Questions of a group go to the model provider like any assistant question, and the
+answers, which can quote manifests, events and log lines, go to Telegram. Telegram stores group
+messages on its servers; bots do not use end-to-end encryption. Treat each linked group as able to
+see whatever its cluster's group identity can read.
 
-**The group identity.** The assistant reads as the account `_telegram` (no account can have that
-name) with the impersonated group of the role the admin picks: `k9w:viewer` (default),
-`k9w:editor` or `k9w:admin`, never `k9w:cluster-admin` or `k9w:super-admin`, on the primary
-cluster only. On top of that role's RBAC and of the namespace protection, k9w enforces, whatever
-the role:
+**Who can ask.** Every member of a cluster's linked group, with or without a k9w account. Whoever
+may add members to the group therefore hands out read access on that cluster: restrict that in
+Telegram.
+
+**The group identity.** For each cluster, the assistant reads as `_telegram` (primary cluster) or
+`_telegram-<cluster>` (remote clusters; no k9w account can have those names) with the impersonated
+group of the role the super-admin picks: `k9w:viewer` (default), `k9w:editor` or `k9w:admin`,
+never `k9w:cluster-admin` or `k9w:super-admin`, scoped to that cluster only. On top of that role's
+RBAC and of namespace protection, k9w enforces, whatever the role:
 
 - no Secret is listed, read or described, and no Helm values or manifests (they are in Secrets);
-- if the admin lists namespaces, nothing outside them is read, and no cluster-scoped object;
+- if the super-admin lists namespaces, nothing outside them is read, and no cluster-scoped object;
 - only read tools are offered to the model, and any other call is refused by the server: no
   changes, no proposals, no metrics queries;
 - the assistant's security policy (privilege escalation and vulnerability hunting refused,
@@ -548,33 +559,38 @@ the role:
 Redaction and the model's own judgement do not guarantee that a credential printed in a log or
 set as a plain environment variable never reaches the group. Choose the namespaces accordingly.
 
-**Linking.** A one-time code, valid 10 minutes, stored only as a hash and dropped after 10 wrong
-tries; making it needs a step-up. `/link` works in a group only. Other chats are ignored but for
-"not linked", at most once a day each. Unlinking deletes the group's conversations.
+**Linking.** A one-time code per cluster, valid 10 minutes, stored only as a hash and dropped after
+10 wrong tries; making it needs `k9w:super-admin` and a step-up. `/link` works in a group only.
+Other chats are ignored but for "not linked", at most once a day per bot. Unlinking a cluster
+deletes that cluster's group conversations (`_telegram` / `_telegram-<cluster>`).
 
-**The bot token** comes from a file (a mounted Secret) or is set in Admin > Alerts; there is no
-flag or variable that takes it. A file wins over the console's token, which then cannot be
-changed. The console's token is write-only: sealed with AES-256-GCM under the key that seals the
-assistant's API keys, stored in `k9w-alerts` (or `alerts.json`), and never returned by an API
-answer or put in a log or audit line; setting or clearing it and the on/off switch need a
-super-admin with a second-factor step-up and are audited (`alert_token`, `alert_switch`). A
-token from a file is not copied anywhere. In a backup the console's token is only the sealed
-record. The request URLs that contain it are removed from errors, and redirects are not followed. In
-`objects` protection mode the Secret it comes from is hidden like k9w's own. Whoever holds the
-token can read the group's questions to the bot and write as the bot: revoke it with BotFather
-(`/revoke`) if in doubt.
+**The bot token** of the primary cluster comes from a file (a mounted Secret) or is set in Admin >
+Clusters (`n`) / Admin > Alerts; remote clusters set their token in the console. There is no flag
+or environment variable that takes a token. A file wins over the primary cluster's console token,
+which then cannot be changed. Console tokens are write-only: sealed with AES-256-GCM under the key
+that seals the assistant's API keys with cluster-bound AAD (`alerts:token:<cluster>`), stored in
+`k9w-alerts` (or `alerts.json`), and never returned by an API answer or put in a log or audit line;
+setting or clearing a token needs `k9w:super-admin` with a second-factor step-up and is audited
+(`alert_token`, with `cluster=<id>` and without the token). A token from a file is not copied
+anywhere. In a backup, console tokens are only the sealed records. Request URLs that contain a
+token are removed from errors, and redirects are not followed. In `objects` protection mode the
+Secret the primary token comes from is hidden like k9w's own. Whoever holds a bot token can read
+the group's questions to the bot and write as the bot: revoke it with BotFather (`/revoke`) if in
+doubt.
 
-**Rules.** They read pods and nodes with k9w's own ServiceAccount; with
-`alerts.certificateExpiry` it may also list every Secret, which widens what a compromise of the
-k9w pod reads directly. Protected namespaces and k9w's own objects are left out of the alerts.
+**Rules.** On the primary cluster they read pods and nodes with k9w's own ServiceAccount (and with
+`alerts.certificateExpiry`, list every Secret, which widens what a compromise of the k9w pod reads
+directly). On remote clusters they use that cluster's stored credential. Protected namespaces and
+k9w's own objects are left out of the alerts.
 
-**Audit.** `alert_settings`, `alert_switch`, `alert_token`, `telegram_link_code`, `telegram_link`, `telegram_unlink`,
-`alert_test`, and `telegram_question` (Telegram user id and display name, group id, length of
-the question, tools used; never the question or the answer). The assistant's own `ai_turn`
-records carry the user `_telegram`.
+**Audit.** `alert_settings`, `alert_switch`, `alert_token`, `telegram_link_code`, `telegram_link`,
+`telegram_unlink`, `alert_test`, and `telegram_question` (Telegram user id and display name, group
+id, length of the question, tools used; never the question or the answer) — every record includes
+`cluster=<id>`. The assistant's own `ai_turn` records carry `_telegram` (primary) or
+`_telegram-<cluster>` (remote).
 
 **Conversations** (one per reply thread) are sealed and kept like those of the web: 7 days, the
-10 newest.
+10 newest per cluster.
 
 ## Remote clusters
 

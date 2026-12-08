@@ -2578,25 +2578,39 @@ The secret is stored sealed (AES-256-GCM, the key of the assistant's API keys) n
 
 ## Appendix O. Alerts
 
-`k9w:super-admin` only; absent in dev mode. The bot token can be set and cleared, never read.
+Per cluster; absent in dev mode. A super-admin (`k9w:super-admin`) sees and edits every cluster. A cluster admin (`k9w:cluster-admin` of cluster `{id}`) may view `{id}`, toggle its switch, edit its rules and limits (`repeatHours`, `maxPerHour`), and send a test message; setting or clearing its bot token, linking or unlinking its Telegram group, and changing its group assistant settings (`chat`, `identity`, `model`) are `k9w:super-admin` only (`403`). Every other account gets `403`. Bot tokens can be set and cleared, never read.
 
 | Route | Needs | Answer |
 |---|---|---|
-| `GET /api/admin/alerts` | admin | the view below, with `enabled` false while the alerts are off |
-| `PUT /api/admin/alerts/enabled` | CSRF, step-up | body `{"enabled":true\|false}`: the switch, for every replica, without a restart; the view |
-| `PUT /api/admin/alerts/token` | CSRF, step-up | body `{"token":"123456:ABC…"}`; the view. `400 invalid_token`, `409 token_from_file` (a file of the deployment wins), `501 token_unavailable` |
-| `DELETE /api/admin/alerts/token` | CSRF, step-up | clears the token set here; the view. `409 token_from_file` |
-| `PUT /api/admin/alerts/settings` | CSRF, step-up | the stored settings; `400 invalid_settings` |
-| `POST /api/admin/alerts/link-code` | CSRF, step-up | `{"code":"…","expires":"…"}`, shown once |
-| `DELETE /api/admin/alerts/link` | CSRF, step-up | `204` |
-| `POST /api/admin/alerts/test` | CSRF | `204`; `409 not_linked`, `502 telegram_failed`, `429 rate_limited` (6 a minute) |
+| `GET /api/admin/alerts` | super-admin or cluster-admin | the overview below: one summary row per cluster the caller administers (`clusters` and `superAdmin`) |
+| `GET /api/admin/clusters/{id}/alerts` | super-admin or cluster-admin of `{id}` | the cluster view below (`404 unknown_cluster` when `{id}` does not exist) |
+| `PUT /api/admin/clusters/{id}/alerts/enabled` | scoped admin, CSRF, step-up | body `{"enabled":true\|false}`: the cluster's switch, for every replica, without a restart; the view |
+| `PUT /api/admin/clusters/{id}/alerts/settings` | scoped admin, CSRF, step-up | the stored settings (`400 invalid_settings`); changing `chat`, `identity` or `model` needs `k9w:super-admin` (`403`) |
+| `PUT /api/admin/clusters/{id}/alerts/token` | super-admin, CSRF, step-up | body `{"token":"123456:ABC…"}`; the view. `400 invalid_token`, `409 token_from_file` (primary cluster when a deployment Secret/file wins), `501 token_unavailable` |
+| `DELETE /api/admin/clusters/{id}/alerts/token` | super-admin, CSRF, step-up | clears the console token of `{id}`; the view. `409 token_from_file` |
+| `POST /api/admin/clusters/{id}/alerts/link-code` | super-admin, CSRF, step-up | `{"code":"…","expires":"…"}`, shown once |
+| `DELETE /api/admin/clusters/{id}/alerts/link` | super-admin, CSRF, step-up | `204` |
+| `POST /api/admin/clusters/{id}/alerts/test` | scoped admin, CSRF | `204`; `409 not_linked`, `502 telegram_failed`, `429 rate_limited` (6 a minute) |
 
-While alerts are off the settings, link, unlink and test routes answer `409 alerts_disabled`; the switch and token routes work. `--alerts` / `alerts.enabled` is the default of the switch; once it is set here, the stored value wins. The token is stored sealed, is never in an answer, and the audit lines `alert_switch` (`enabled=on|off`) and `alert_token` (`set`, `cleared`) never carry it.
+While a cluster's alerts are off, `link-code` and `test` answer `409 alerts_disabled`; the switch, settings, token and unlink routes still work so a cluster can be configured before turning it on. `--alerts` / `alerts.enabled` is the default of the primary cluster's switch (`enabledSource: "deployment"`); remote clusters default to off (`enabledSource: "default"`). Once changed in the console, the stored switch wins (`enabledSource: "web"`). Each cluster's console bot token is sealed with AES-256-GCM bound to that cluster id and is never returned in an answer. Audit lines (`alert_switch`, `alert_token`, `alert_settings`, `telegram_link_code`, `telegram_link`, `telegram_unlink`, `alert_test`, `telegram_question`) carry `cluster=<id>` and never carry the token.
 
-View:
+Overview (`GET /api/admin/alerts`):
 
 ```json
-{"enabled":true,"enabledSource":"deployment|web","deploymentEnabled":false,"tokenSet":true,"tokenSource":"file|web","tokenStorable":true,"linked":true,"chatTitle":"Ops","linkedAt":"…","codeExpires":"…",
+{"superAdmin":true,
+ "clusters":[{"cluster":"default","displayName":"Primary","primary":true,
+              "enabled":true,"enabledSource":"web","deploymentEnabled":false,
+              "tokenSet":true,"tokenSource":"web","linked":true,"chatTitle":"Ops",
+              "botName":"k9w_bot","lastPoll":"…","lastError":"","lastErrorAt":"","open":2}]}
+```
+
+Cluster view (`GET /api/admin/clusters/{id}/alerts`):
+
+```json
+{"cluster":"default","displayName":"Primary","primary":true,
+ "enabled":true,"enabledSource":"deployment|default|web","deploymentEnabled":false,
+ "tokenSet":true,"tokenSource":"file|web","tokenStorable":true,"canManageBot":true,
+ "linked":true,"chatTitle":"Ops","linkedAt":"…","codeExpires":"…",
  "status":{"replica":"…","botName":"…","lastPoll":"…","lastError":"…","lastErrorAt":"…",
            "ruleErrors":{"certexpiry":"…"}},
  "deliveries":[{"id":"…","at":"…","kind":"crashloop","state":"firing","count":2,
@@ -2606,8 +2620,7 @@ View:
  "settings":{…}}
 ```
 
-`state` is `firing`, `repeat`, `resolved` or `test`; `result` is `sent`, `failed` or `held` (the
-hourly limit). `deliveries` is newest first, at most 50.
+`canManageBot` is `true` for `k9w:super-admin` and `false` for a cluster admin (`codeExpires` is omitted when `canManageBot` is `false`). `state` is `firing`, `repeat`, `resolved` or `test`; `result` is `sent`, `failed` or `held` (the hourly limit). `deliveries` is newest first, at most 50.
 
 Settings:
 
@@ -2620,6 +2633,4 @@ Settings:
  "identity":{"role":"viewer","namespaces":[]},"model":""}
 ```
 
-Thresholds are minutes (`podfailed`, `nodenotready`), percent (`pvcusage`) and days
-(`certexpiry`). `role` is `viewer`, `editor` or `admin`; empty `namespaces` means every namespace
-the role allows; empty `model` means the first usable one.
+Thresholds are minutes (`podfailed`, `nodenotready`), percent (`pvcusage`) and days (`certexpiry`). `role` is `viewer`, `editor` or `admin`; empty `namespaces` means every namespace the role allows; empty `model` means the first usable one.

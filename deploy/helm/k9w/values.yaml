@@ -167,15 +167,17 @@ volumeStats:
   insecureSkipTLSVerify: false
   caConfigMap: ""
 
-# Alerts in one Telegram group, which may also ask the assistant read-only questions
-# (docs/deploy.md, "Telegram alerts"). The rules and the linked group are set in Admin > Alerts.
-# enabled is the default of the on/off switch there (the switch overrides it) and gives k9w the
-# rights it needs (read pods and nodes, egress to Telegram).
+# Per-cluster Telegram alerts, with optional read-only assistant chat in each cluster's linked
+# group (docs/deploy.md, "Telegram alerts"). Each cluster is configured in Admin > Clusters (n)
+# or Admin > Alerts. enabled is the default of the primary cluster's on/off switch (the console
+# switch overrides it; remote clusters default to off) and gives k9w the rights it needs on the
+# primary cluster (read pods and nodes, egress to Telegram).
 alerts:
   enabled: false
   telegram:
-    # A Secret of this namespace holding the bot token. Optional: without it the token is set in
-    # Admin > Alerts (kept sealed in the Secret k9w-alerts). With it, this token wins.
+    # A Secret of this namespace holding the primary cluster's bot token. Optional: without it
+    # each cluster's token is set in Admin > Clusters (n) or Admin > Alerts (kept sealed in the
+    # Secret k9w-alerts). With it, this token wins for the primary cluster.
     existingSecret: ""
     tokenKey: token
     pollTimeout: 30s     # long poll, at most 50s

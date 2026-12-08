@@ -9,6 +9,28 @@ change flags, chart values or the API.
 
 ### Changed
 
+- **Per-cluster Telegram alerts**: Telegram alerts are now configured independently per cluster
+  (bot token, linked Telegram group, on/off switch, rules and thresholds, namespace filters,
+  repeat/hourly limits, and group assistant identity/model). Built as a self-contained
+  `ClusterAlertsPanel` component (ready to mount as an *Alerts* tab in the cluster edit modal),
+  currently opened from **Admin > Clusters** via the `n` shortcut key (not added to the row menu)
+  and from the redesigned **Admin > Alerts** overview (one row per cluster; `Enter` opens the same
+  per-cluster settings). Both the overview and panel follow the Security settings-page pattern
+  (`j`/`k` cursor, uppercase section headings, `? keys` panel, row-level action icons, write-only
+  bot token applied on Save, and a single `<s> Save` / `<d> Discard` footer).
+  - **Engine & polling**: runs one watcher per cluster with alerts enabled (nothing runs for
+    clusters with alerts off), one Telegram poller per unique bot token so clusters can share a
+    bot or group explicitly, tags messages with the cluster name, routes `suspected_attack`
+    security alerts per cluster, and propagates runtime switch changes across all replicas.
+  - **Permissions**: `k9w:super-admin` and a cluster's own `k9w:cluster-admin` can view that
+    cluster's alerts, toggle its switch, edit its rules and limits, and send test messages; setting
+    or clearing the bot token, linking or unlinking the Telegram group, and editing group assistant
+    settings remain `k9w:super-admin` only with CSRF and step-up.
+  - **Migration**: `alerts.enabled` and `alerts.telegram.existingSecret` (`--alerts`,
+    `--alerts-telegram-token-file`) remain the defaults for the primary cluster (`default`). On
+    first start against a v1 store, legacy global settings, sealed bot token (re-sealed with
+    cluster-bound AAD), linked group, switch and runtime state migrate automatically to `default`
+    (keeping a `0600` backup `alerts.json.v1.bak` in local mode).
 - RBAC YAML dialog (`Admin > Clusters`, `y`, and `Add cluster > RBAC YAML`): syntax-highlighted
   manifests using the YAML tokenizer (comments with role words and missing-rights lists, keys,
   values, `---` separators, and list dashes in theme variables), wrapped long lines with hanging

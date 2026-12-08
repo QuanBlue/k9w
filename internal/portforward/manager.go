@@ -31,6 +31,9 @@ import (
 	"time"
 )
 
+// randRead is crypto/rand.Read; tests replace it to exercise entropy errors.
+var randRead = rand.Read
+
 // Defaults of Options.
 const (
 	DefaultMaxPerUser = 5
@@ -301,7 +304,7 @@ func (m *Manager) Create(ctx context.Context, s Spec) (Info, string, error) {
 	}
 	s.Aliases = slices.Clone(s.Aliases)
 	raw := make([]byte, tokenBytes+8)
-	if _, err := rand.Read(raw); err != nil {
+	if _, err := randRead(raw); err != nil {
 		return Info{}, "", err
 	}
 	token := base64.RawURLEncoding.EncodeToString(raw[:tokenBytes])

@@ -75,7 +75,7 @@ func (c *Client) PodForForward(ctx context.Context, ns, name string) (ForwardPod
 }
 
 func convert(in, out any) error {
-	b, err := json.Marshal(in)
+	b, err := jsonMarshal(in)
 	if err != nil {
 		return err
 	}
@@ -243,7 +243,7 @@ func dialStreams(cfg *rest.Config, u *url.URL) (httpstream.Connection, error) {
 	}
 	conn, protocol, err := ws.Dial(portforward.PortForwardProtocolV1Name)
 	if err != nil && (httpstream.IsUpgradeFailure(err) || httpstream.IsHTTPSProxyError(err)) {
-		rt, upgrader, rerr := spdy.RoundTripperFor(cfg)
+		rt, upgrader, rerr := spdyRoundTripperFor(cfg)
 		if rerr != nil {
 			return nil, rerr
 		}

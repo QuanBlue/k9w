@@ -251,7 +251,7 @@ func (s *Server) restoreVersion(w http.ResponseWriter, r *http.Request, c *kube.
 		return changed
 	}
 	auditNote(r, "version="+time.UnixMilli(vs[i].T).UTC().Format(time.RFC3339))
-	payload, err := json.Marshal(restored(live, old))
+	payload, err := jsonMarshal(restored(live, old))
 	if err != nil {
 		return badRequest("bad_request", "cannot encode the object")
 	}

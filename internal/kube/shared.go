@@ -417,7 +417,7 @@ func deniedMessage(account string, a Attributes, why string) string {
 }
 
 func jsonResponse(req *http.Request, code int, v any) (*http.Response, error) {
-	b, err := json.Marshal(v)
+	b, err := jsonMarshal(v)
 	if err != nil {
 		return nil, err
 	}

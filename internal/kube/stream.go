@@ -79,6 +79,14 @@ func (f sizeQueue) Next() *remotecommand.TerminalSize {
 	return &remotecommand.TerminalSize{Width: s.Cols, Height: s.Rows}
 }
 
+// The SPDY transports of client-go, as variables: they fail only on a config
+// the WebSocket transport, built first from the same config, already refused,
+// so tests replace them to reach those failures.
+var (
+	spdyRoundTripperFor = spdy.RoundTripperFor
+	newSPDYExecutor     = remotecommand.NewSPDYExecutorRejectRedirects
+)
+
 // Exec runs a command in a container with a TTY, using the WebSocket
 // protocol with SPDY as fallback. It returns the exit code when the process
 // ended (err == nil), or an error (a *StatusError when the API server refused).
@@ -129,11 +137,11 @@ func (c *Client) runExec(ctx context.Context, cfg *rest.Config, u *url.URL, o Ex
 			return -1, se
 		}
 		// A redirect of the upgrade is refused, as by every other client (redirect.go).
-		rt, upgrader, serr := spdy.RoundTripperFor(cfg)
+		rt, upgrader, serr := spdyRoundTripperFor(cfg)
 		if serr != nil {
 			return -1, serr
 		}
-		spdyExec, serr := remotecommand.NewSPDYExecutorRejectRedirects(rt, upgrader, http.MethodPost, u)
+		spdyExec, serr := newSPDYExecutor(rt, upgrader, http.MethodPost, u)
 		if serr != nil {
 			return -1, serr
 		}

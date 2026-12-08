@@ -43,7 +43,7 @@ func (c *Client) Rules(ctx context.Context, ns string) (*SelfRules, error) {
 	if c.readOnly {
 		return nil, ErrReadOnly
 	}
-	body, err := json.Marshal(map[string]any{
+	body, err := jsonMarshal(map[string]any{
 		"apiVersion": "authorization.k8s.io/v1", "kind": "SelfSubjectRulesReview",
 		"spec": map[string]any{"namespace": ns},
 	})

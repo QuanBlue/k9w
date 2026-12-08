@@ -20,6 +20,10 @@ import (
 	"k8s.io/client-go/rest"
 )
 
+// jsonMarshal is json.Marshal. The values k9w encodes for a request always
+// encode; tests replace it to reach what happens when one does not.
+var jsonMarshal = json.Marshal
+
 // Client makes raw HTTP requests to the API server with the credentials of
 // one identity. It is safe for concurrent use.
 type Client struct {

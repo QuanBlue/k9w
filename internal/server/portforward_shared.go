@@ -62,7 +62,7 @@ func sealForward(sharer SessionSharer, b forwardBinding) func(portforward.Record
 	return func(r portforward.Record) ([]byte, error) {
 		b := b
 		b.User, b.SessionID, b.Target, b.Created, b.Expires = r.User, r.Session, r.Target, r.Created, r.Expires
-		data, err := json.Marshal(b)
+		data, err := jsonMarshal(b)
 		if err != nil {
 			return nil, err
 		}

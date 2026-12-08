@@ -67,6 +67,10 @@ func TestHelperProcess(t *testing.T) {
 		}
 		os.Exit(0)
 	case "cluster":
+		if os.Getenv("K9W_BENCH_CLUSTER_ACCESS_FAIL") == "1" {
+			fmt.Fprintln(os.Stderr, "cluster access failed")
+			os.Exit(1)
+		}
 		os.Exit(0)
 	case "serve":
 		var listen string
@@ -841,6 +845,12 @@ func TestRunScenarioAndBrowserAndRunEndToEnd(t *testing.T) {
 	oBadUser.k9w = writeHelperScript(t, map[string]string{"K9W_BENCH_USER_ADD_FAIL": "1"})
 	if _, err := runScenario(context.Background(), oBadUser, cl, presets[0], 3); err == nil {
 		t.Fatal("expected user add error")
+	}
+
+	oBadAccess := o
+	oBadAccess.k9w = writeHelperScript(t, map[string]string{"K9W_BENCH_CLUSTER_ACCESS_FAIL": "1"})
+	if _, err := runScenario(context.Background(), oBadAccess, cl, presets[0], 3); err == nil {
+		t.Fatal("expected cluster access error")
 	}
 
 	oBadLogin := o

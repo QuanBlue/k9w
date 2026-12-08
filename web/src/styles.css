@@ -4599,7 +4599,38 @@ mark.fh {
   overflow: auto;
 }
 
-/* :rightsizing tabs: the lines under a table and the projection page. */
+/* :rightsizing tabs: the bar above a table, the lines under it, and the projection page. */
+.rs-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px 3ch;
+  padding: 2px 2px 0;
+}
+.rs-bar-lead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 1.5ch;
+}
+.rs-meta {
+  color: var(--dim);
+}
+.rs-meta-item {
+  white-space: nowrap;
+}
+.rs-meta-k,
+.rs-meta-sep {
+  color: var(--dim);
+}
+.rs-meta-v {
+  color: var(--text);
+}
+.rs-desc {
+  margin: 0;
+  color: var(--dim);
+}
 .rs-foot {
   padding: 0 1ch;
   color: var(--dim, inherit);

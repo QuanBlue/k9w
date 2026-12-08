@@ -211,18 +211,18 @@ A service without a selector, or a workload with an empty selector, shows a mess
 
 `Shift-j` goes from a row to its controlling owner (without a controller, its first owner): the owner's list opens with the cursor on it, so pod, ReplicaSet, Deployment are two presses, and `Esc` walks back. A row without an owner says so. The owner is read from the object's `ownerReferences`; what you may not list shows the usual refusal.
 
-`Shift-x` on a pod, Deployment, StatefulSet, DaemonSet, ReplicaSet, Job, CronJob or Service opens its XRay, the k9s `:xray` tree: Deployment, ReplicaSets, pods, containers (CronJob, Jobs, pods; a Service, the pods it selects), and under each pod the ServiceAccount, ConfigMaps, Secrets and PersistentVolumeClaims its spec names. A workload without pods shows what its template names; old ReplicaSets without pods are counted on one line. `:xray <resource> [namespace|all]` (for example `:xray deploy`) shows every object of a resource.
+`Shift-x` on a pod, Deployment, StatefulSet, DaemonSet, ReplicaSet, Job, CronJob or Service opens its XRay, the k9s `:xray` tree. Rooted at a workload it walks top-down (Deployment → ReplicaSets → Pods; CronJob → Jobs → Pods; StatefulSet, DaemonSet, Job or Service → Pods). Rooted at a pod it places the controller owner chain above the pod (`Deployment ← ReplicaSet ← Pod`, `StatefulSet ← Pod`, `DaemonSet ← Pod`, `CronJob ← Job ← Pod`) with the cursor focused on the pod. Every pod shows its init, regular and ephemeral containers (`STATUS` with waiting/terminated reason and exit code, `RESTARTS`, and `IMAGE`), the `Node` it runs on, any `Service` in the same namespace whose selector matches its labels, and the ServiceAccount, ConfigMaps, Secrets and PersistentVolumeClaims its spec names. A workload without pods shows what its template names; old ReplicaSets without pods are counted on one line. `:xray <resource> [namespace|all]` (for example `:xray deploy`) shows every object of a resource.
 
 | Key | Action |
 |---|---|
-| `Enter` | A pod: its containers. A container: its logs. Anything else: describe |
+| `Enter` | A pod: its containers. A container: its logs. Anything else (owners, Node, Services, refs): describe |
 | `d` `y` | Describe, YAML of the object on the line |
 | `l` `p` | Logs, previous logs of the pod or container |
 | `s` | Shell (needs the server flag) |
 | `/` | Filter lines (substring, `!` inverts; matching lines only, without their parents) |
 | `Esc` | Back |
 
-The XRay is read-only and is read again every few seconds. It is read with your own identity: a list you may not read is a line saying "no access", protected namespaces are left out, and the ConfigMaps, Secrets, claims and accounts are shown by name only and never read. The tree keeps its order (no sorting), and is cut at 200 roots or 3000 lines with a notice.
+The XRay is read-only and is read again every few seconds. It is read with your own identity: a list you may not read is a line saying "no access" (and a `Node` you may not read stays visible by name from the pod spec as a non-openable line without failing the tree), protected namespaces are left out, and the ConfigMaps, Secrets, claims and accounts are shown by name only and never read. Healthy workloads, nodes, services and running pods/containers use normal text; passive references, completed items and notes are dim; warning or error colours appear only when something is degraded, pending or failing. The tree keeps its order (no sorting), and is cut at 200 roots or 3000 lines with a notice.
 
 ### Namespace shortcuts
 

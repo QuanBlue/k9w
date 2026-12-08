@@ -2458,7 +2458,7 @@ The sizing report: workloads, volumes (PVC) and nodes, with totals, for the clus
 | `vcpu`, `ramGiB` | none | a worker machine (both or neither); adds `workers` |
 | `sections` | `workloads,pvcs,nodes` | a comma separated subset |
 
-A parameter given twice, an unknown one in a number field, a number out of its bounds and a section that does not exist are `400 bad_request`. The work is bounded: at most 5000 volumes, 2000 nodes and 50000 pods are read (`truncated`/`listError` say so), every PromQL query has a timeout, queries run six at a time, the answers are cached for ten minutes per window and the whole report is answered within 50 s (`504 timeout`). The same request is answered from a 60 s memo per account.
+A parameter given twice, an unknown one in a number field, a number out of its bounds and a section that does not exist are `400 bad_request`. The work is bounded: at most 5000 volumes, 2000 nodes and 50000 pods are read (`truncated`/`listError` say so), every PromQL query has a timeout, queries run six at a time, the answers are cached for ten minutes per window and a report that takes longer than 50 s is cut off. The same request is answered from a 60 s memo per account.
 
 A section that needs Prometheus or VictoriaMetrics and has none is `"available": false` with a `message` ("needs Prometheus: ..."), not an error. With only metrics-server, `workloads` is answered from k9w's own samples.
 
@@ -2471,31 +2471,36 @@ A section that needs Prometheus or VictoriaMetrics and has none is `"available":
   "sections": ["workloads","pvcs","nodes"],
   "errors": [],                                 // what could not be read, by name
   "workloads": {
-    "available": true, "coveredHours": 720,
+    "available": true, "minHours": 24, "coveredHours": 720,   // "available": false with "message" when no usage is known
     "rows": [ /* the rows of N.1 */ ],
-    "byNamespace": [{"namespace":"shop","cpuRequest":2000,"cpuP95":600,"cpuSuggested":720,"memRequest":4294967296,"memP95":1073741824,"memSuggested":1288490189,"pvcBefore":107374182400,"pvcAfter":64424509440}],
-    "total": {"cpuRequest":2000,"cpuP95":600,"cpuSuggested":720,"memRequest":4294967296,"memP95":1073741824,"memSuggested":1288490189,"pvcBefore":0,"pvcAfter":0}
+    "byNamespace": [{"namespace":"shop","containers":3,"collecting":0,"cpuRequest":2000,"cpuLimit":-1,"cpuP95":600,"cpuSuggested":720,
+                     "memRequest":4294967296,"memLimit":-1,"memP95":1073741824,"memSuggested":1288490189}],
+    "total": {"containers":3,"collecting":0,"cpuRequest":2000,"cpuLimit":-1,"cpuP95":600,"cpuSuggested":720,"memRequest":4294967296,"memLimit":-1,"memP95":1073741824,"memSuggested":1288490189}
   },
   "pvcs": {
-    "available": true, "horizonDays": 90, "pvcStepGiB": 5, "pvcStepLargeGiB": 10, "pvcStepAboveGiB": 50,
+    "available": true, "horizonDays": 90, "stepGiB": 5, "stepLargeGiB": 10, "stepAboveGiB": 50,
     "rows": [{
-      "namespace":"shop","name":"data-db-0","storageClass":"fast","phase":"Bound","capacityBytes":107374182400,
+      "namespace":"shop","name":"data-db-0","storageClass":"fast","phase":"Bound","volume":"pvc-1234",
+      "specBytes":107374182400,"statusBytes":107374182400,"capacityBytes":107374182400,
       "usage":{"usedNow":21474836480,"p95":21000000000,"max":21474836480,"atStart":16106127360,"hasStart":true},
-      "status":"over",                          // over, under, ok, no-data
+      "status":"over",                       // over, under, ok, no-data
       "growthPerDay":178956970,"growthSource":"period",   // or "trend", "none"
       "suggestedBytes":64424509440
     }],
-    "byNamespace": [{"namespace":"shop","count":1,"capacityBytes":0,"usedBytes":0,"suggestedBytes":0}],
-    "byStorageClass": [{"storageClass":"fast","count":1,"capacityBytes":0,"usedBytes":0,"suggestedBytes":0}],
-    "total": {"count":1,"capacityBytes":0,"usedBytes":0,"suggestedBytes":0}
+    "truncated": false,
+    "byNamespace": [{"key":"shop","count":1,"noData":0,"beforeBytes":107374182400,"afterBytes":64424509440,"usedBytes":21474836480}],
+    "byStorageClass": [{"key":"fast","count":1,"noData":0,"beforeBytes":107374182400,"afterBytes":64424509440,"usedBytes":21474836480}],
+    "total": {"key":"","count":1,"noData":0,"beforeBytes":107374182400,"afterBytes":64424509440,"usedBytes":21474836480}
   },
   "nodes": {
-    "available": true, "usageAvailable": true, "usageSource": "node-exporter", "podsKnown": true,
-    "rows": [{"name":"worker-1","roles":["worker"],"zone":"a","instanceType":"m5.xlarge",
-              "capacity":{"cpuMilli":4000,"memBytes":17179869184},"allocatable":{"cpuMilli":3900,"memBytes":16000000000},
-              "use":{"cpuP95":1200,"cpuMax":2500,"memP95":8000000000,"memMax":9000000000},
-              "requests":{"cpuMilli":2000,"memBytes":6000000000},"limits":{"cpuMilli":4000,"memBytes":8000000000},"pods":23}],
-    "total": {"nodes":1}
+    "available": true,                       // false when the account may not list nodes
+    "usageAvailable": true, "usageSource": "node-exporter",   // or "cadvisor" (containers only)
+    "podsKnown": true,                       // requests and limits need the pods of the whole cluster
+    "rows": [{"name":"worker-1","roles":["worker"],"zone":"a","instanceType":"m5.xlarge","ready":true,
+              "capacity":{"cpuMilli":4000,"memBytes":17179869184,"diskBytes":0},"allocatable":{"cpuMilli":3900,"memBytes":16000000000,"diskBytes":0},
+              "pods":23,"requests":{"cpuMilli":2000,"memBytes":6000000000},"limits":{"cpuMilli":4000,"memBytes":8000000000},
+              "usage":{"source":"node-exporter","cpuP95":1200,"cpuMax":2500,"memP95":8000000000,"memMax":9000000000}}],
+    "total": {"count":1,"workers":1,"capacity":{},"allocatable":{},"requests":{},"limits":{},"usageP95":{},"usageMaxSum":{}}
   },
   "workers": {"vm":{"vcpu":8,"ramGiB":32},"utilisation":0.7,
               "byCurrentRequests":{"byCpu":2,"byMem":2,"nodes":2,"limit":"cpu"},
@@ -2508,7 +2513,7 @@ A volume's suggested size is `ceil_step((used now + growth a day x horizon) x (1
 
 ### N.4 `POST /api/rightsizing/projection`
 
-Scales the totals of a report to user targets, linearly. A write-free `POST` (CSRF, no step-up) that reads the same data as N.3 for `namespace`, `period`, `headroom`, `horizon`, `pvcStep`, `pvcStepLarge` and `targetUtilisation` (same bounds, same defaults), or takes `base` (the totals of namespaces, as an earlier report returned them) and reads nothing. At most 64 targets and 256 namespaces; every number is checked (`400 bad_request`).
+Scales the totals of a report to user targets, linearly. A write-free `POST` (CSRF, no step-up) that reads the same data as N.3 for `namespace`, `period`, `headroom`, `horizon`, `pvcStep`, `pvcStepLarge` and `targetUtilisation` (same bounds, same defaults), or takes `base` (the totals of namespaces, as an earlier report returned them) and reads nothing. At most 24 targets (per list), 200 namespaces and 1,000,000,000 users; every number is checked (`400 bad_request`).
 
 ```jsonc
 {

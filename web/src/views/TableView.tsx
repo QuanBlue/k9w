@@ -224,7 +224,8 @@ export function TableFrame(props: {
             </>
           }
         />
-        {props.foot}
+        {/* The view's foot (detail of the row, notices), set off from the rows by a rule. */}
+        <div class="tf-foot">{props.foot}</div>
       </div>
     </Frame>
   );

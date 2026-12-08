@@ -78,7 +78,7 @@ async function checkRbacDialog(dlg, opts = {}) {
     return {
       box: box ? { sw: box.scrollWidth, cw: box.clientWidth, sh: box.scrollHeight, ch: box.clientHeight } : null,
       body: body ? { sw: body.scrollWidth, cw: body.clientWidth, sh: body.scrollHeight, ch: body.clientHeight } : null,
-      yaml: yaml ? { sw: yaml.scrollWidth, cw: yaml.clientWidth, sh: yaml.scrollHeight, ch: yaml.clientHeight, com: yaml.querySelectorAll(".y-com").length, key: yaml.querySelectorAll(".y-key").length, val: yaml.querySelectorAll(".y-str").length, doc: yaml.querySelectorAll(".y-doc").length, dash: yaml.querySelectorAll(".y-dash").length, role: yaml.querySelectorAll(".y-com-role").length, rights: yaml.querySelectorAll(".y-com-rights").length } : null,
+      yaml: yaml ? { sw: yaml.scrollWidth, cw: yaml.clientWidth, sh: yaml.scrollHeight, ch: yaml.clientHeight, com: yaml.querySelectorAll(".y-com").length, key: yaml.querySelectorAll(".y-key").length, val: yaml.querySelectorAll(".y-str").length, doc: yaml.querySelectorAll(".y-doc").length, dash: yaml.querySelectorAll(".y-dash").length, inCom: yaml.querySelectorAll(".y-com *").length } : null,
       btns,
     };
   });
@@ -100,10 +100,8 @@ async function checkRbacDialog(dlg, opts = {}) {
   expect(m.yaml.val).toBeGreaterThan(0);
   expect(m.yaml.doc).toBeGreaterThan(0);
   expect(m.yaml.dash).toBeGreaterThan(0);
-  if (opts.shared) {
-    expect(m.yaml.role).toBeGreaterThan(0);
-    expect(m.yaml.rights).toBeGreaterThan(0);
-  }
+  // A comment is one colour, as in a terminal: nothing inside it is coloured apart.
+  expect(m.yaml.inCom).toBe(0);
   return m;
 }
 
@@ -1237,9 +1235,10 @@ test("admin console: the users table fits its pane, has no fold button, and a so
     const row = document.querySelector(".tr.sel");
     const acts = row.querySelector(".adm-row-acts").getBoundingClientRect();
     const status = row.querySelector("[role=gridcell]:nth-child(5)").getBoundingClientRect();
-    return { actsLeft: acts.left, statusRight: status.right };
+    const g = document.querySelector("#main-grid");
+    return { actsLeft: acts.left, statusRight: status.right, vis: g.style.getPropertyValue("--vis-right"), sw: g.scrollWidth, cw: g.clientWidth };
   });
-  expect(clear.actsLeft).toBeGreaterThanOrEqual(clear.statusRight - 1);
+  expect(clear.actsLeft, JSON.stringify(clear)).toBeGreaterThanOrEqual(clear.statusRight - 1);
   // A user row has one button, edit: it fits too.
   await grid.locator(".tbody [role=row]", { hasText: viewer.name }).first().click();
   await fits("a user row selected");
@@ -2052,16 +2051,17 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
   await themeShots(page, "clusters-edit-modal");
   await page.keyboard.press("Escape");
   await expect(clEdit).toHaveCount(0);
-  // Right-click action menu: short k9s-style labels, per-option ⓘ info markers, hover & keyboard tooltip inside the viewport.
+  // Right-click action menu: short k9s-style labels, hover & keyboard tooltip inside the viewport.
   const rowBox = await primaryRow.boundingBox();
   await page.mouse.click(rowBox.x + 120, rowBox.y + rowBox.height / 2, { button: "right" });
   const ctxMenu = page.locator('[data-ctxmenu] [role="menu"]');
   await expect(ctxMenu).toBeVisible();
   const ctxItems = ctxMenu.locator('[role="menuitem"]');
   const ctxLabels = await ctxItems.locator(".ctx-label").allInnerTexts();
-  expect(ctxLabels).toEqual(["Open", "Add", "Edit", "Access", "Label & colour", "Metrics source", "Right-sizing", "Test connection", "RBAC YAML", "Delete", "Legend"]);
+  expect(ctxLabels).toEqual(["Open", "Add", "Edit", "Access", "Label & colour", "Metrics source", "Right-sizing", "Test connection", "RBAC YAML", "Delete"]);
   for (const l of ctxLabels) expect(l.trim().split(/\s+/).length).toBeLessThanOrEqual(3);
-  await expect(ctxItems.locator(".ctx-info")).toHaveCount(ctxLabels.length);
+  // No ⓘ marker on the rows: the info shows by itself on hover or selection.
+  await expect(ctxItems.locator(".ctx-info")).toHaveCount(0);
   const menuBoxBefore = await ctxMenu.boundingBox();
   const rszItem = ctxItems.filter({ hasText: "Right-sizing" });
   await rszItem.hover();

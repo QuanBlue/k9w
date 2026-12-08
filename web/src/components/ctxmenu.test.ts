@@ -70,7 +70,6 @@ describe("rowMenuItems", () => {
       ["Test connection", "t"],
       ["RBAC YAML", "y"],
       ["Delete", "ctrl-d"],
-      ["Legend", "i"],
     ]);
     for (const item of clusters) {
       expect(item.info, item.action).toBeTruthy();

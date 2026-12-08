@@ -10,17 +10,21 @@ change flags, chart values or the API.
 ### Changed
 
 - RBAC YAML dialog (`Admin > Clusters`, `y`, and `Add cluster > RBAC YAML`): syntax-highlighted
-  manifests using the YAML tokenizer (comments with role words and missing-rights lists, keys,
-  values, `---` separators, and list dashes in theme variables), wrapped long lines with hanging
+  manifests using the YAML tokenizer (comments in one colour, keys, values, `---` separators,
+  and list dashes in theme variables), wrapped long lines with hanging
   indents so there is no horizontal overflow, sized the dialog to the viewport so buttons stay
   visible without outer scrolling, hid scrollbars on the manifest box, and added keyboard scrolling
   (`j`/`k`, arrows, `PgUp`/`PgDn`, `g`/`G`, `Home`/`End`, `Ctrl-f`/`Ctrl-b`, `Space`).
 - **Admin > Clusters action menu**: shortened every menu label to 1–3 k9s-style words (`Open`,
   `Add`, `Edit`, `Access`, `Label & colour`, `Metrics source`, `Right-sizing`, `Test connection`,
   `RBAC YAML`, `Delete`, `Legend`) and added an optional per-option `info` tooltip in the shared
-  context menu (`ⓘ` marker between label and key hint; themed popover next to the menu on mouse
-  hover or `j`/`k`/arrow selection, flipping left near the viewport edge and linked via
+  context menu (no marker on the rows; a themed popover next to the menu on mouse hover or
+  `j`/`k`/arrow selection, flipping left near the viewport edge and linked via
   `aria-describedby`).
+- Admin > Clusters: the notices (RBAC manifest out of date, shared identity) moved under the
+  table, after the last error of the selected row, so the clusters come first; a rule sets the
+  foot of every table off from its rows.
+- Admin > Users: the clusters line, `ⓘ Roles (i)` and `? keys` share one line above the table.
 - Default dark theme (`k9s`): tuned the palette to sit halfway between the original high-glare
   black/white skin and a softer blue-black pass (deep blue-black background `#0a0e14`, crisp
   cool off-white text `#e6eaef` at ~16:1 contrast, balanced accents, statuses and borders, and a

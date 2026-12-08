@@ -533,7 +533,7 @@ export const BINDINGS: readonly Binding[] = [
     info: "Explain what every column and status term in the Clusters table means. Available to any admin.",
     ctx: "clusters",
     group: "resource",
-    hint: true,
+    // Not in the menu nor the header hints: the ⓘ Columns (i) button above the table opens it.
   },
   // admin console
   { keys: digits(1, 9), action: "adminSection", help: "Section 1 Users, 2 Clusters, 3 Security, 4 Server, 5 AI, 6 Alerts, 7 Backup, 8 Statistics, 9 Audit", ctx: "admin", group: "navigation" },

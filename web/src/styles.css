@@ -3869,14 +3869,6 @@ button.link:hover {
 .rbac-yaml .y-doc {
   color: var(--title);
 }
-.rbac-yaml .y-com-role {
-  color: var(--title);
-  font-style: normal;
-}
-.rbac-yaml .y-com-rights {
-  color: var(--pending);
-  font-style: normal;
-}
 
 /* the toolbar above an admin table: buttons on the left, the key hint on the right */
 /* TableFrame: the view's bar (toolbar, notices, filters) ends in a rule above the column headers. */
@@ -3890,6 +3882,18 @@ button.link:hover {
   border-bottom: 1px solid var(--border);
 }
 .tf-bar:empty {
+  display: none;
+}
+.tf-foot {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 4px;
+  margin-top: 4px;
+  border-top: 1px solid var(--border);
+}
+.tf-foot:empty {
   display: none;
 }
 .adm-toolbar {
@@ -4493,6 +4497,10 @@ button.link:hover {
 }
 .adm-toolbar .role-hint {
   margin-left: auto;
+}
+.adm-toolbar .us-reach {
+  min-width: 0;
+  padding: 0;
 }
 /* A UI separator in the logs ("m" mark, "stream ended"...): a rule across the frame, label in the middle. */
 .ll-rule {

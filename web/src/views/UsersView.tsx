@@ -691,11 +691,21 @@ export function UsersView(): JSX.Element {
         cellClass={cellClass}
         bar={
           <>
-            <p class="set-keyhint">? keys</p>
-            <div class="role-hint">
-              <button type="button" tabindex="-1" class="linklike" title="What each group and role can do (i)" onClick={showRoles}>
-                ⓘ Roles (i)
-              </button>
+            {/* One line, as in Clusters: the clusters reached on the left, Roles and the keys hint on the right. */}
+            <div class="adm-toolbar">
+              <Show when={reachLine()} fallback={<span />}>
+                {(t) => (
+                  <div class="us-reach" role="status" aria-label="Clusters reached">
+                    <b>Clusters:</b> {t()}
+                  </div>
+                )}
+              </Show>
+              <span class="role-hint">
+                <button type="button" tabindex="-1" class="linklike" title="What each group and role can do (i)" onClick={showRoles}>
+                  ⓘ Roles (i)
+                </button>
+              </span>
+              <p class="set-keyhint">? keys</p>
             </div>
             <Show when={signin()?.untrustedProxy}>
               {(p) => (
@@ -723,13 +733,6 @@ export function UsersView(): JSX.Element {
               <div class="us-reach" role="note" aria-label="Cluster administrators">
                 <b>k9w:super-admin only:</b> the accounts marked locked have rights you could not give (on another cluster, beyond viewer and editor in listed namespaces) or are administrators: they are read-only for you.
               </div>
-            </Show>
-            <Show when={reachLine()}>
-              {(t) => (
-                <div class="us-reach" role="status" aria-label="Clusters reached">
-                  <b>Clusters:</b> {t()}
-                </div>
-              )}
             </Show>
           </>
         }

@@ -41,7 +41,7 @@ import { createComponent, createNode, findAll, render, textOf } from "../test/re
 import { Help } from "./Help";
 import { LookDialog } from "./LookDialog";
 import { Picker } from "./Picker";
-import { lineIndent, RbacDialog, scrollRbacKey, splitCommentHighlights, tokenClass } from "./RbacDialog";
+import { lineIndent, RbacDialog, scrollRbacKey, tokenClass } from "./RbacDialog";
 
 const all = (n: BaseNode, pred: (x: BaseNode) => boolean): BaseNode[] => [
   ...(pred(n) ? [n] : []),
@@ -439,8 +439,8 @@ describe("RbacDialog", () => {
     // Token classes across comments, separators, keys, values, and list dashes.
     const byCls = (cls: string) => all(box, (n) => n.props.class === cls).map(textOf);
     expect(byCls("y-com")).toHaveLength(5);
-    expect(byCls("y-com-role")).toEqual(["none", "editor", "k9w cluster admin"]);
-    expect(byCls("y-com-rights")).toEqual(["get pods, list pods, watch pods", "get rbac.authorization.k8s.io/roles", "watch pods"]);
+    // A comment is one colour: no span inside it.
+    expect(all(box, (n) => n.props.class === "y-com").every((c) => all(c, (n) => typeof n.props.class === "string" && n !== c).length === 0)).toBe(true);
     expect(byCls("y-doc")).toEqual(["---"]);
     expect(byCls("y-key")).toEqual(["apiVersion", "kind", "rules", "apiGroups", "resources", "enabled"]);
     expect(byCls("y-str")).toEqual(["rbac.authorization.k8s.io/v1", "ClusterRole", '[""]', "[nodes, namespaces]"]);
@@ -449,7 +449,6 @@ describe("RbacDialog", () => {
     expect(byCls("y-punct")).toEqual([":", ":", ":", ":", ":", ":"]);
 
     // Pure helpers cover edge cases directly.
-    expect(splitCommentHighlights("# plain comment")).toEqual([{ text: "# plain comment", cls: "" }]);
     expect(lineIndent("#  two spaces")).toBe(3);
     expect(lineIndent("plain")).toBe(0);
     expect(tokenClass({ text: "-", cls: "y-punct" })).toBe("y-punct y-dash");

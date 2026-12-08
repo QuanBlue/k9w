@@ -609,6 +609,19 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
               </span>
               <p class="set-keyhint">? keys</p>
             </div>
+          </>
+        }
+        // Under the table, so the clusters come first and the rows stay put: the last error of the
+        // row under the cursor, then the notices (RBAC manifests out of date, shared identity).
+        foot={
+          <>
+            <Show when={errorDetail(list().find((x) => x.id === m.selectedKey()))} keyed>
+              {(d) => (
+                <div class="cl-lasterr" role="status">
+                  {d}
+                </div>
+              )}
+            </Show>
             <Show when={list().filter((x) => x.rbacStale)} keyed>
               {(stale) => (
                 <Show when={stale.length > 0}>
@@ -628,17 +641,6 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
               )}
             </Show>
           </>
-        }
-        // The last error of the row under the cursor: under the table, so the rows stay put as the
-        // cursor moves on and off a cluster with an error.
-        foot={
-          <Show when={errorDetail(list().find((x) => x.id === m.selectedKey()))} keyed>
-            {(d) => (
-              <div class="cl-lasterr" role="status">
-                {d}
-              </div>
-            )}
-          </Show>
         }
         rowActions={(uid) => <RowActions label="Row actions" items={rowItems(uid)} />}
         onActivate={() => act({ action: "select" } as Binding)}

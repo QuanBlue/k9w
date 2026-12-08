@@ -151,17 +151,6 @@ func (v *trackedVolumes) Snapshot() (map[string]volstats.Usage, <-chan struct{})
 	return v.snap, nil
 }
 
-func waitFor(t *testing.T, what string, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-}
-
 // ---- format.go ----
 
 func TestFormatEdges(t *testing.T) {
@@ -1588,4 +1577,114 @@ func TestBotOnMessageCallbackEnqueueAndAnswerEdges(t *testing.T) {
 	if !strings.Contains(eA6.logs.String(), "cannot remember the thread") {
 		t.Fatalf("thread save fail log: %s", eA6.logs.String())
 	}
+}
+
+func TestTokenAndSwitchCoverage(t *testing.T) {
+	ctx := t.Context()
+
+	// Check refuses invalid token JSON.
+	if err := Check(map[string][]byte{keyToken: []byte("{")}); err == nil {
+		t.Fatal("Check accepted corrupt token JSON")
+	}
+
+	// token() error when stored token record cannot be decoded.
+	ssTok := &scriptedStore{data: map[string][]byte{keyToken: []byte("{")}}
+	eTok := webEnv(t, func(o *Options) { o.Backend = ssTok })
+	if _, _, err := eTok.s.token(ctx); err == nil || !strings.Contains(err.Error(), "cannot be read") {
+		t.Fatalf("corrupt token record: %v", err)
+	}
+
+	// SetToken seal failure when TokenKey has invalid length (non-empty, != store.KeySize).
+	eBadKey := webEnv(t, func(o *Options) { o.TokenKey = []byte("too-short") })
+	if err := eBadKey.s.SetToken(ctx, testToken, "root"); err == nil || !strings.Contains(err.Error(), "cannot seal") {
+		t.Fatalf("bad token key: %v", err)
+	}
+
+	// Enabled() success and store-failure fallback, plus SetEnabled() store failure.
+	ssSw := &scriptedStore{}
+	eSw := webEnv(t, func(o *Options) { o.Backend = ssSw; o.Enabled = true })
+	if on, err := eSw.s.Enabled(ctx); err != nil || !on {
+		t.Fatalf("Enabled default: %v %v", on, err)
+	}
+	if err := eSw.s.SetEnabled(ctx, false, "root"); err != nil {
+		t.Fatal(err)
+	}
+	if on, err := eSw.s.Enabled(ctx); err != nil || on {
+		t.Fatalf("Enabled after off: %v %v", on, err)
+	}
+	ssSw.set(func(s *scriptedStore) {
+		s.loadErr = errors.New("switch load down")
+		s.saveErr = errors.New("switch save down")
+	})
+	if on, err := eSw.s.Enabled(ctx); err == nil || on {
+		t.Fatalf("Enabled load fail: %v %v", on, err)
+	}
+	if err := eSw.s.SetEnabled(ctx, true, "root"); err == nil {
+		t.Fatal("SetEnabled accepted save failure")
+	}
+
+	// View: invalid token format in token file fails newClient; switch load error fails View.
+	badFile := filepath.Join(t.TempDir(), "bad-token")
+	if err := os.WriteFile(badFile, []byte("not-a-telegram-token"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	eBadFile := newEnv(t, func(o *Options) { o.TokenFile = badFile })
+	v, err := eBadFile.s.View(ctx)
+	if err != nil || v.TokenSet || v.TokenSource != SourceFile || v.TokenProblem == "" {
+		t.Fatalf("View bad token file: %+v %v", v, err)
+	}
+	// With TokenFile set, View loads settings(1), link(2), runtime(3), switch(4).
+	ssView := &scriptedStore{loadErr: errors.New("switch read fail"), failLoadAt: 4}
+	eViewErr := newEnv(t, func(o *Options) { o.Backend = ssView })
+	if _, err := eViewErr.s.View(ctx); err == nil || !strings.Contains(err.Error(), "switch read fail") {
+		t.Fatalf("View switch load error: %v", err)
+	}
+
+	// supervise: logs warning when reading the switch fails while running.
+	ssSup := &scriptedStore{loadErr: errors.New("switch backend down")}
+	eSup := webEnv(t, func(o *Options) { o.Backend = ssSup; o.Enabled = false })
+	eSup.s.Start()
+	waitFor(t, "supervise logs switch read failure", func() bool {
+		return strings.Contains(eSup.logs.String(), "cannot read the switch")
+	})
+	eSup.s.Close()
+
+	// poll: rotating the token replaces the client in-place and re-runs getMe with the new token.
+	const tok1 = "123456:FIRST-token-value-abcdef"
+	const tok2 = "654321:SECOND-token-value-ghijkl"
+	var seenTok1, seenTok2 atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/bot"+tok1+"/getMe":
+			seenTok1.Add(1)
+			_, _ = w.Write([]byte(`{"ok":true,"result":{"id":1,"username":"bot1"}}`))
+		case r.URL.Path == "/bot"+tok2+"/getMe":
+			seenTok2.Add(1)
+			_, _ = w.Write([]byte(`{"ok":true,"result":{"id":2,"username":"bot2"}}`))
+		default:
+			time.Sleep(5 * time.Millisecond)
+			_, _ = w.Write([]byte(`{"ok":true,"result":[]}`))
+		}
+	}))
+	t.Cleanup(srv.Close)
+	eRot := webEnv(t, func(o *Options) {
+		o.APIBase = srv.URL
+		o.Enabled = true
+	})
+	if err := eRot.s.SetToken(ctx, tok1, "root"); err != nil {
+		t.Fatal(err)
+	}
+	pctx, pcancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		eRot.s.poll(pctx)
+	}()
+	waitFor(t, "poll uses tok1", func() bool { return seenTok1.Load() >= 1 })
+	if err := eRot.s.SetToken(ctx, tok2, "root"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "poll rotates to tok2", func() bool { return seenTok2.Load() >= 1 })
+	pcancel()
+	<-done
 }

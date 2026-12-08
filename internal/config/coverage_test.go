@@ -94,6 +94,11 @@ func validDevConfig() *Config {
 		Groups:                []string{"devs"},
 		MaxSubscriptions:      8,
 		MaxExecSessions:       4,
+		Alerts: Alerts{
+			PollTimeout:            DefaultAlertsPollTimeout,
+			QuestionsPerHour:       DefaultAlertsPerHour,
+			QuestionsPerUserMinute: DefaultAlertsPerMinute,
+		},
 	}
 }
 

@@ -145,16 +145,16 @@ func TestSaveErrors(t *testing.T) {
 	if _, err := load(ctx, &scriptedBackend{loadErr: errors.New("down")}); err == nil {
 		t.Error("load: no error")
 	}
-	if _, err := save(ctx, &scriptedBackend{loadErr: errors.New("down")}, add, 0, 0); err == nil {
+	if _, err := save(ctx, &scriptedBackend{loadErr: errors.New("down")}, add, 0, 0, 0); err == nil {
 		t.Error("save: load error lost")
 	}
 	newer := &scriptedBackend{data: map[string][]byte{dataKey: []byte(`{"version":2}`)}}
-	if _, err := save(ctx, newer, add, 0, 0); !errors.Is(err, errNewer) || newer.save != 0 {
+	if _, err := save(ctx, newer, add, 0, 0, 0); !errors.Is(err, errNewer) || newer.save != 0 {
 		t.Errorf("newer: %v, %d saves", err, newer.save)
 	}
 	// Unreadable data is replaced by the new samples.
 	broken := &scriptedBackend{data: map[string][]byte{dataKey: []byte("{"), "other": []byte("kept")}}
-	if d, err := save(ctx, broken, add, 0, 0); err != nil || len(d) != 1 || string(broken.data["other"]) != "kept" {
+	if d, err := save(ctx, broken, add, 0, 0, 0); err != nil || len(d) != 1 || string(broken.data["other"]) != "kept" {
 		t.Errorf("broken: %+v %v", d, err)
 	}
 	if got, err := decode(broken.data[dataKey]); err != nil || got["k"][0].CPUP95 != 5 {
@@ -162,24 +162,24 @@ func TestSaveErrors(t *testing.T) {
 	}
 	// A store without data yet.
 	empty := &scriptedBackend{}
-	if _, err := save(ctx, empty, add, 0, 0); err != nil || empty.data[dataKey] == nil {
+	if _, err := save(ctx, empty, add, 0, 0, 0); err != nil || empty.data[dataKey] == nil {
 		t.Errorf("nil data: %v %v", err, empty.data)
 	}
-	if _, err := save(ctx, &scriptedBackend{}, add, 0, 10); err == nil {
+	if _, err := save(ctx, &scriptedBackend{}, add, 0, 0, 10); err == nil {
 		t.Error("encode error lost")
 	}
-	if _, err := save(ctx, &scriptedBackend{saveErr: errors.New("full")}, add, 0, 0); err == nil || err.Error() != "full" {
+	if _, err := save(ctx, &scriptedBackend{saveErr: errors.New("full")}, add, 0, 0, 0); err == nil || err.Error() != "full" {
 		t.Errorf("save error: %v", err)
 	}
 	// Conflicts are tried again, a bounded number of times.
 	busy := &scriptedBackend{saveErr: store.ErrConflict}
-	if _, err := save(ctx, busy, add, 0, 0); !errors.Is(err, store.ErrConflict) || busy.save != store.CASAttempts {
+	if _, err := save(ctx, busy, add, 0, 0, 0); !errors.Is(err, store.ErrConflict) || busy.save != store.CASAttempts {
 		t.Errorf("conflicts: %v after %d saves", err, busy.save)
 	}
 	// A caller that goes away during the back-off.
 	cctx, cancel := context.WithCancel(ctx)
 	gone := &scriptedBackend{saveErr: store.ErrConflict, onSave: cancel}
-	if _, err := save(cctx, gone, add, 0, 0); !errors.Is(err, context.Canceled) || gone.save != 1 {
+	if _, err := save(cctx, gone, add, 0, 0, 0); !errors.Is(err, context.Canceled) || gone.save != 1 {
 		t.Errorf("cancelled: %v after %d saves", err, gone.save)
 	}
 }
@@ -189,7 +189,7 @@ func TestSaveKeepsAtMostMaxSeries(t *testing.T) {
 	for i := range maxSeries + 3 {
 		add[fmt.Sprintf("ns/Deployment/w%05d/c", i)] = []Bucket{{Hour: 1, N: 1}}
 	}
-	d, err := save(t.Context(), store.NewMemoryBackend(), add, 0, 0)
+	d, err := save(t.Context(), store.NewMemoryBackend(), add, 0, 0, 0)
 	if err != nil || len(d) != maxSeries {
 		t.Fatalf("%d series, %v", len(d), err)
 	}
@@ -200,7 +200,7 @@ func TestSaveKeepsAtMostMaxSeries(t *testing.T) {
 
 func TestEngineDefaultsAndUsageWithoutData(t *testing.T) {
 	e := New(Options{})
-	if e.o.Now == nil || e.o.Interval != time.Minute || e.o.Retention != 7*24*time.Hour || e.o.Logger == nil {
+	if e.o.Now == nil || e.o.Interval != time.Minute || e.o.Retention != MaxOwnDays*24*time.Hour || e.o.Logger == nil {
 		t.Fatalf("defaults: %+v", e.o)
 	}
 	if time.Since(e.o.Now()) > time.Minute {
@@ -225,7 +225,7 @@ func TestSetPrometheus(t *testing.T) {
 	q := func(context.Context, string) ([]Sample, error) { asked++; return nil, nil }
 	e := New(Options{Sample: func(context.Context) ([]PodSample, error) { t.Fatal("sampled"); return nil, nil }})
 	e.SetPrometheus(func() Query { return q })
-	u, err := e.Usage(t.Context())
+	u, err := e.Usage(t.Context(), Week)
 	if err != nil || u.Source != SourcePrometheus || asked == 0 {
 		t.Fatalf("%+v %v %d", u, err, asked)
 	}
@@ -240,16 +240,16 @@ func TestPrometheusErrorIsCachedBriefly(t *testing.T) {
 	e := New(Options{Now: c.now, Prometheus: func() Query {
 		return func(context.Context, string) ([]Sample, error) { asked++; return nil, errors.New("boom") }
 	}})
-	if _, err := e.Usage(t.Context()); err == nil {
+	if _, err := e.Usage(t.Context(), Week); err == nil {
 		t.Fatal("no error")
 	}
 	first := asked
 	c.t = c.t.Add(promFailed - time.Second)
-	if _, err := e.Usage(t.Context()); err == nil || asked != first {
+	if _, err := e.Usage(t.Context(), Week); err == nil || asked != first {
 		t.Fatalf("within %v: %v, %d queries", promFailed, err, asked)
 	}
 	c.t = c.t.Add(2 * time.Second)
-	if _, err := e.Usage(t.Context()); err == nil || asked == first {
+	if _, err := e.Usage(t.Context(), Week); err == nil || asked == first {
 		t.Fatalf("after %v: %v, %d queries", promFailed, err, asked)
 	}
 }
@@ -283,7 +283,7 @@ func TestTickErrorsAndSeriesLimit(t *testing.T) {
 func TestUsageWhenTheStoreIsDown(t *testing.T) {
 	var logs bytes.Buffer
 	e := New(Options{Backend: &scriptedBackend{loadErr: errors.New("secret gone")}, Logger: slog.New(slog.NewTextHandler(&logs, nil))})
-	u, err := e.Usage(t.Context())
+	u, err := e.Usage(t.Context(), Week)
 	if err == nil || u.Source != SourceSamples || strings.Contains(err.Error(), "secret gone") || !strings.Contains(logs.String(), "secret gone") {
 		t.Fatalf("%+v %v %q", u, err, logs.String())
 	}

@@ -51,7 +51,7 @@ func TestAlertsValidate(t *testing.T) {
 		args []string
 		want string // "" accepts
 	}{
-		{"off: bounds do not matter", append([]string{"--alerts-telegram-poll-timeout=0s", "--alerts-questions-per-hour=0"}, local...), ""},
+		{"off: bounds are still checked", append([]string{"--alerts-telegram-poll-timeout=0s", "--alerts-questions-per-hour=0"}, local...), "poll-timeout"},
 		{"dev mode has no admin console", []string{"--dev-kubeconfig", "--alerts"}, "--alerts needs accounts"},
 		{"poll timeout too short", append([]string{"--alerts", "--alerts-telegram-poll-timeout=500ms"}, local...), "poll-timeout"},
 		{"poll timeout too long", append([]string{"--alerts", "--alerts-telegram-poll-timeout=51s"}, local...), "poll-timeout"},

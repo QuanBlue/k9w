@@ -370,7 +370,7 @@ func TestAlertsAndAlertsAPIBranches(t *testing.T) {
 	}
 
 	// newAlerts: backend error, alerts.New error (missing token file), and non-nil VolumeStats.
-	a := &App{restore: &restoreWatch{}}
+	a := &App{restore: &restoreWatch{}, keys: &store.Keys{}}
 	if _, err := a.newAlerts(&config.Config{}, Deps{}, nil, reg, nil, audit.New(io.Discard), log, time.Now); err == nil {
 		t.Fatal("expected newAlerts backend error")
 	}
@@ -380,9 +380,22 @@ func TestAlertsAndAlertsAPIBranches(t *testing.T) {
 	}
 	svcWithVol.Close()
 
-	// alertsAPI when alerts == nil (put, unlink, test).
+	// alertsAPI when alerts == nil (get, putEnabled, putToken, deleteToken, put, unlink, test).
 	e := newClusterEnv(t)
 	offAPI := &alertsAPI{svc: e.app.Auth, audit: audit.New(io.Discard), now: time.Now, log: log, limit: newNetLimiter(alertTestsPerMinute, time.Minute)}
+	getRec := httptest.NewRecorder()
+	if err := offAPI.get(getRec, httptest.NewRequest(http.MethodGet, "/api/admin/alerts", nil), auth.Session{}); err != nil || !strings.Contains(getRec.Body.String(), `"enabled":false`) {
+		t.Fatalf("off get: %v %s", err, getRec.Body.String())
+	}
+	if err := offAPI.putEnabled(httptest.NewRecorder(), httptest.NewRequest(http.MethodPut, "/api/admin/alerts/enabled", strings.NewReader(`{"enabled":true}`)), auth.Session{}); err != errAlertsOff {
+		t.Fatalf("off putEnabled: %v", err)
+	}
+	if err := offAPI.putToken(httptest.NewRecorder(), httptest.NewRequest(http.MethodPut, "/api/admin/alerts/token", strings.NewReader(`{"token":"x"}`)), auth.Session{}); err != errAlertsOff {
+		t.Fatalf("off putToken: %v", err)
+	}
+	if err := offAPI.deleteToken(httptest.NewRecorder(), httptest.NewRequest(http.MethodDelete, "/api/admin/alerts/token", nil), auth.Session{}); err != errAlertsOff {
+		t.Fatalf("off deleteToken: %v", err)
+	}
 	if err := offAPI.put(httptest.NewRecorder(), httptest.NewRequest(http.MethodPut, "/api/admin/alerts/settings", strings.NewReader(`{}`)), auth.Session{}); err != errAlertsOff {
 		t.Fatalf("off put: %v", err)
 	}
@@ -410,6 +423,7 @@ func TestAlertsAndAlertsAPIBranches(t *testing.T) {
 	}
 	failStoreSvc, err := alerts.New(alerts.Options{
 		Backend:   failingBackend{loadErr: errors.New("store down"), saveErr: errors.New("store down")},
+		Enabled:   true,
 		TokenFile: tokFile, APIBase: tgSrv.URL, Logger: log, Now: time.Now,
 	})
 	if err != nil {
@@ -430,6 +444,12 @@ func TestAlertsAndAlertsAPIBranches(t *testing.T) {
 		"unlink": func() error {
 			return failAPI.unlink(httptest.NewRecorder(), httptest.NewRequest(http.MethodDelete, "/api/admin/alerts/link", nil), sess)
 		},
+		"test": func() error {
+			return failAPI.test(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/admin/alerts/test", nil), sess)
+		},
+		"putEnabled": func() error {
+			return failAPI.putEnabled(httptest.NewRecorder(), httptest.NewRequest(http.MethodPut, "/api/admin/alerts/enabled", strings.NewReader(`{"enabled":true}`)), sess)
+		},
 	} {
 		err := call()
 		var ae *auth.Error
@@ -438,18 +458,92 @@ func TestAlertsAndAlertsAPIBranches(t *testing.T) {
 		}
 	}
 
+	// tokenError: ErrNoTokenKey (501) and store failure (503).
+	noKeySvc, err := alerts.New(alerts.Options{
+		Backend: store.NewMemoryBackend(),
+		Enabled: true, APIBase: tgSrv.URL, Logger: log, Now: time.Now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	noKeyAPI := &alertsAPI{alerts: noKeySvc, svc: e.app.Auth, audit: audit.New(io.Discard), now: time.Now, log: log, limit: newNetLimiter(alertTestsPerMinute, time.Minute)}
+	var tokenAE *auth.Error
+	if err := noKeyAPI.putToken(httptest.NewRecorder(), httptest.NewRequest(http.MethodPut, "/api/admin/alerts/token", strings.NewReader(`{"token":"`+botToken+`"}`)), sess); !errors.As(err, &tokenAE) || tokenAE.Code != "token_unavailable" {
+		t.Fatalf("noKey putToken = %v, want token_unavailable", err)
+	}
+	tokFailSvc, err := alerts.New(alerts.Options{
+		Backend:  failingBackend{loadErr: errors.New("store down"), saveErr: errors.New("store down")},
+		Enabled:  true,
+		TokenKey: bytes.Repeat([]byte{7}, store.KeySize),
+		APIBase:  tgSrv.URL, Logger: log, Now: time.Now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokFailAPI := &alertsAPI{alerts: tokFailSvc, svc: e.app.Auth, audit: audit.New(io.Discard), now: time.Now, log: log, limit: newNetLimiter(alertTestsPerMinute, time.Minute)}
+	if err := tokFailAPI.deleteToken(httptest.NewRecorder(), httptest.NewRequest(http.MethodDelete, "/api/admin/alerts/token", nil), sess); !errors.As(err, &tokenAE) || tokenAE.Code != "unavailable" {
+		t.Fatalf("tokFail deleteToken = %v, want unavailable", err)
+	}
+
+	// save-only failure (Load succeeds so off() sees Enabled=true, then Save fails in put/linkCode/unlink).
+	saveFailSvc, err := alerts.New(alerts.Options{
+		Backend:   failingBackend{saveErr: errors.New("store down")},
+		Enabled:   true,
+		TokenFile: tokFile, APIBase: tgSrv.URL, Logger: log, Now: time.Now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	saveFailAPI := &alertsAPI{alerts: saveFailSvc, svc: e.app.Auth, audit: audit.New(io.Discard), now: time.Now, log: log, limit: newNetLimiter(alertTestsPerMinute, time.Minute)}
+	for name, call := range map[string]func() error{
+		"put": func() error {
+			return saveFailAPI.put(httptest.NewRecorder(), httptest.NewRequest(http.MethodPut, "/api/admin/alerts/settings", strings.NewReader(`{"repeatHours":1,"maxPerHour":5,"identity":{"role":"viewer"}}`)), sess)
+		},
+		"linkCode": func() error {
+			return saveFailAPI.linkCode(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/admin/alerts/link-code", nil), sess)
+		},
+		"unlink": func() error {
+			return saveFailAPI.unlink(httptest.NewRecorder(), httptest.NewRequest(http.MethodDelete, "/api/admin/alerts/link", nil), sess)
+		},
+	} {
+		err := call()
+		var ae *auth.Error
+		if !errors.As(err, &ae) || ae.Code != "unavailable" {
+			t.Fatalf("saveFailAPI %s = %v, want unavailable", name, err)
+		}
+	}
+
 	// test: telegram 500 error (non-ErrNotLinked) and rate limit exceeded.
+	tgMem := store.NewMemoryBackend()
+	tgSnap, err := tgMem.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tgMem.Save(ctx, tgSnap, map[string][]byte{
+		"link": []byte(`{"chatId":42,"title":"Ops"}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	tgSvc, err := alerts.New(alerts.Options{
+		Backend:   tgMem,
+		Enabled:   true,
+		TokenFile: tokFile, APIBase: tgSrv.URL, Logger: log, Now: time.Now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tgAPI := &alertsAPI{alerts: tgSvc, svc: e.app.Auth, audit: audit.New(io.Discard), now: time.Now, log: log, limit: newNetLimiter(alertTestsPerMinute, time.Minute)}
 	tgFail.Store(true)
-	err = failAPI.test(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/admin/alerts/test", nil), sess)
+	err = tgAPI.test(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/admin/alerts/test", nil), sess)
 	var ae *auth.Error
 	if !errors.As(err, &ae) || ae.Code != "telegram_failed" {
-		t.Fatalf("failAPI test err = %v, want telegram_failed", err)
+		t.Fatalf("tgAPI test err = %v, want telegram_failed", err)
 	}
 	// Exhaust rate limiter (alertTestsPerMinute=6; 1 already used above -> 5 more allowed, 7th hits 429).
 	for range alertTestsPerMinute - 1 {
-		_ = failAPI.test(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/admin/alerts/test", nil), sess)
+		_ = tgAPI.test(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/admin/alerts/test", nil), sess)
 	}
-	err = failAPI.test(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/admin/alerts/test", nil), sess)
+	err = tgAPI.test(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/admin/alerts/test", nil), sess)
 	if !errors.As(err, &ae) || ae.Code != "rate_limited" {
 		t.Fatalf("rate limit err = %v, want rate_limited", err)
 	}

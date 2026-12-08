@@ -520,7 +520,7 @@ export const en: Section[] = [
               ["/", "Filter the tree"],
             ],
           },
-          { text: "The tree goes from a workload to ReplicaSets or Jobs, pods, containers, and names the ServiceAccount, ConfigMaps, Secrets and claims of each pod. It is read-only, with your permissions; protected namespaces are left out." },
+          { text: "The tree goes from a workload to ReplicaSets or Jobs, pods and containers (init, regular and ephemeral, with image, restarts and failure reasons), and shows each pod's Node, matching Services, and the ServiceAccount, ConfigMaps, Secrets and claims its spec names. On a pod, its owner chain sits above it with the cursor on the pod. It is read-only, with your permissions (a Node you may not read still shows by name); protected namespaces are left out." },
           { h: "Rules and can-i" },
           {
             keys: [

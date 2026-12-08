@@ -2366,6 +2366,7 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
   await expect(page.locator("dl.info")).toContainText("Same kind (edited)");
   await expect.poll(() => sockets.length).toBeGreaterThan(before);
   expect(sockets[sockets.length - 1]).toMatch(new RegExp(`/ws\\?cluster=${id}$`));
+  await expect(page.locator(".ov-kpis")).toBeVisible({ timeout: 20_000 });
   await command(page, `pods ${NS}`);
   await expect(page).toHaveURL(`${BASE}/c/${id}/ns/${NS}/pods`);
   await expect(title(page)).toContainText(`Pods(${NS})`);

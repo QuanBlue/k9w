@@ -1606,7 +1606,7 @@ T("alerts: per-cluster configuration and permissions", async () => {
     A("super", "lab", "DELETE lab bot token", "allow", await adm(sup, "DELETE", "/api/admin/clusters/lab/alerts/token"));
 
     // UI check: ca-lab opens Admin > Alerts and sees only lab; bot token input is hidden/read-only.
-    await caLab.page.goto(`${BASE}/ns/_/admin/alerts`);
+    await caLab.page.goto(`${BASE}/c/lab/ns/_/admin/alerts`);
     await expect(caLab.page.locator("#al-ov-row-lab")).toBeVisible({ timeout: 20_000 });
     const caRows = await caLab.page.locator(".al-ov-row").evaluateAll((els) => els.map((e) => e.getAttribute("data-cluster")));
     cell("alerts", "ca-lab", "lab", "", "UI overview shows only lab", "lab", caRows.join(","));

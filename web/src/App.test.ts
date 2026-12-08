@@ -1,9 +1,11 @@
 import { createSignal, useContext } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { keepRecentFailures, type Me } from "./api";
+import { openRowMenu } from "./components/ContextMenu";
 import { HELM_GROUP } from "./helm";
 import { createRouter, type Route } from "./router";
 import { createComponent, createNode, createTextNode, findAll, render, textOf } from "./test/renderer";
+import { RETAIN_MAX_MS, trackViewLoading } from "./viewLoad";
 import { EnvCtx, type Env, type ViewHandle } from "./views/env";
 
 const captured = vi.hoisted(() => ({
@@ -17,7 +19,32 @@ const captured = vi.hoisted(() => ({
   activeView: null as ViewHandle | null,
   throwAi: false,
   loaders: [] as { name: string; load: () => Promise<{ default: unknown }> }[],
+  snap: null as null | ((host: Element, skip: (el: Element) => boolean) => { nodes: any[]; scrolls: [number, number, number][] } | null),
+  restoreScrolls: vi.fn(),
+  ctxMenu: null as null | { x: number; y: number; title: string; items: { label: string; key?: string; danger?: boolean; run: () => void }[] },
 }));
+
+vi.mock("./test/renderer", async (orig) => {
+  const mod = await orig<typeof import("./test/renderer")>();
+  return {
+    ...mod,
+    createElement: (tag: string) => {
+      const n = mod.createElement(tag) as any;
+      n.appendChild = vi.fn();
+      return n;
+    },
+  };
+});
+
+vi.mock("./components/ContextMenu", async (orig) => {
+  const mod = await orig<typeof import("./components/ContextMenu")>();
+  return {
+    ...mod,
+    openContextMenu: (m: any) => {
+      captured.ctxMenu = m;
+    },
+  };
+});
 
 function touchProps(props: any) {
   for (const k of Object.keys(props)) void props[k];
@@ -111,7 +138,14 @@ vi.mock("./components/Splitter", () => ({
   },
 }));
 // The screen kept under a loading view is a still copy of real DOM nodes: this renderer has none (viewLoad.test.ts covers it).
-vi.mock("./viewLoad", async (orig) => ({ ...(await orig<typeof import("./viewLoad")>()), snapshotScreen: () => null }));
+vi.mock("./viewLoad", async (orig) => {
+  const mod = await orig<typeof import("./viewLoad")>();
+  return {
+    ...mod,
+    snapshotScreen: (host: Element, skip: (el: Element) => boolean) => (captured.snap ? captured.snap(host, skip) : null),
+    restoreScrolls: (nodes: any[], scrolls: any[]) => captured.restoreScrolls(nodes, scrolls),
+  };
+});
 
 import { App } from "./App";
 
@@ -1391,6 +1425,174 @@ describe("App: less common routes, commands and keys", () => {
     runCmd("rbac default/r1");
     expect(m.router.route()).toMatchObject({ ns: "ghost", resource: "pods" });
     off();
+    m.dispose();
+  });
+
+  it("opens and closes full flash dialogs for notices and socket errors", async () => {
+    const m = mountApp();
+    await vi.waitFor(() => expect(captured.views.has("ResourceList")).toBe(true));
+
+    // Notice flash: click expands, non-Escape ignores, Escape closes
+    captured.env!.flash("a very long status notice");
+    const flashEl = findAll(m.root, "span").find((s) => String(s.props.class ?? "").includes("flash-info"))!;
+    const md1 = { preventDefault: vi.fn() };
+    flashEl.props.onMouseDown(md1);
+    expect(md1.preventDefault).toHaveBeenCalledTimes(1);
+    flashEl.props.onClick();
+    expect(findAll(m.root, "div").some((d) => String(d.props.class ?? "").includes("flash-full"))).toBe(true);
+
+    const stopImm = vi.fn();
+    press("a", { stopImmediatePropagation: stopImm });
+    expect(findAll(m.root, "div").some((d) => String(d.props.class ?? "").includes("flash-full"))).toBe(true);
+    const esc = press("Escape", { stopImmediatePropagation: stopImm });
+    expect(esc.preventDefault).toHaveBeenCalled();
+    expect(stopImm).toHaveBeenCalledTimes(1);
+    expect(findAll(m.root, "div").some((d) => String(d.props.class ?? "").includes("flash-full"))).toBe(false);
+
+    // Socket error flash: click expands, click on dialog closes
+    m.setLastError("websocket broken");
+    const errEl = findAll(m.root, "span").find((s) => String(s.props.class ?? "").includes("flash-err"))!;
+    const md2 = { preventDefault: vi.fn() };
+    errEl.props.onMouseDown(md2);
+    expect(md2.preventDefault).toHaveBeenCalledTimes(1);
+    errEl.props.onClick();
+    const fullDlg = findAll(m.root, "div").find((d) => String(d.props.class ?? "").includes("flash-full"))!;
+    const md3 = { preventDefault: vi.fn() };
+    fullDlg.props.onMouseDown(md3);
+    expect(md3.preventDefault).toHaveBeenCalledTimes(1);
+    fullDlg.props.onClick();
+    expect(findAll(m.root, "div").some((d) => String(d.props.class ?? "").includes("flash-full"))).toBe(false);
+    m.dispose();
+  });
+
+  it("handles right-sizing commands/routes and object change history routes", async () => {
+    const me: Me = { ...ADMIN_ME, clusterId: "rs-cluster", features: { ...ADMIN_ME.features, rightsizing: true } };
+    const m = mountApp({ me });
+    await vi.waitFor(() => expect(captured.views.has("ResourceList")).toBe(true));
+
+    // :rightsizing (default ns), :rightsizing all, :rightsizing shop
+    runCmd("rightsizing");
+    expect(m.router.route()).toMatchObject({ ns: "default", resource: "rightsizing" });
+    expect(captured.views.has("Right-sizing")).toBe(true);
+
+    runCmd("rightsizing all");
+    expect(m.router.route()).toMatchObject({ ns: "_all", resource: "rightsizing" });
+
+    runCmd("rightsizing shop");
+    expect(m.router.route()).toMatchObject({ ns: "shop", resource: "rightsizing" });
+
+    // Cluster-scoped rightsizing redirects to lastNs ("shop")
+    m.router.navigate({ ns: "_", resource: "rightsizing" });
+    await Promise.resolve();
+    expect(m.router.route()).toMatchObject({ ns: "shop", resource: "rightsizing" });
+
+    // Right-sizing with an object name shows an error banner
+    m.router.navigate({ ns: "default", resource: "rightsizing", name: "web" });
+    expect(textOf(m.root)).toContain("right-sizing has no object views");
+
+    // Change history on a recorded resource (deployments) mounts ChangeHistory; on pods shows error
+    m.router.navigate({ ns: "default", resource: "deployments", name: "web", view: "changes" });
+    expect(captured.views.has("Change history")).toBe(true);
+
+    m.router.navigate({ ns: "default", resource: "pods", name: "p1", view: "changes" });
+    expect(textOf(m.root)).toContain("no change history is recorded for pods");
+    m.dispose();
+  });
+
+  it("retains a snapshot of the previous screen while loading and clears it after RETAIN_MAX_MS", async () => {
+    vi.useFakeTimers();
+    const fakeNode = { tag: "div" };
+    captured.restoreScrolls.mockClear();
+    captured.snap = (_host, skip) => {
+      // Exercise both branches of the skip predicate
+      expect(skip({ classList: { contains: (c: string) => c === "view-retained" } } as any)).toBe(true);
+      expect(skip({ classList: { contains: (c: string) => c === "view-spin" } } as any)).toBe(true);
+      expect(skip({ classList: { contains: () => false } } as any)).toBe(false);
+      return { nodes: [fakeNode], scrolls: [[0, 12, 0]] };
+    };
+    const m = mountApp();
+    await vi.advanceTimersByTimeAsync(10);
+    // Keep viewsLoading() > 0 during the route switch so kept() stays rendered until timeout
+    const root2 = createNode("root");
+    const stopLoad = render(() => {
+      trackViewLoading(() => true);
+      return createNode("span");
+    }, root2);
+
+    m.router.navigate({ ns: "default", resource: "deployments" });
+    const retained = findAll(m.root, "div").find((d) => d.props.class === "view-retained")! as any;
+    expect(retained).toBeDefined();
+    expect(retained.appendChild).toHaveBeenCalledWith(fakeNode);
+    expect(captured.restoreScrolls).toHaveBeenCalledWith([fakeNode], [[0, 12, 0]]);
+
+    vi.advanceTimersByTime(RETAIN_MAX_MS);
+    expect(findAll(m.root, "div").some((d) => d.props.class === "view-retained")).toBe(false);
+
+    stopLoad();
+    captured.snap = null;
+    m.dispose();
+  });
+
+  it("opens the row context menu, runs its actions, blocks keys while open, and handles empty completions before discovery", async () => {
+    vi.useFakeTimers();
+    // Before /api/resources resolves: openRowMenu with no view returns early, and Prompt completions return []
+    const mWait = mountApp({
+      fetchOver: { "/api/resources": () => new Promise<Response>(() => {}) as any },
+    });
+    captured.ctxMenu = null;
+    openRowMenu({ x: 5, y: 5 });
+    expect(captured.ctxMenu).toBeNull();
+    captured.env!.setView({ ctxs: ["global"], helpTitle: "Wait", act: () => {} });
+    press(":");
+    expect(captured.promptProps.suggest("po")).toEqual([]);
+    captured.promptProps.onCancel();
+    mWait.dispose();
+
+    const m = mountApp();
+    await vi.advanceTimersByTimeAsync(10);
+    const gridFocus = vi.fn();
+    let ctxOpen = false;
+    (document as any).getElementById = (id: string) => (id === "main-grid" ? { focus: gridFocus } : null);
+    (document as any).querySelector = (sel: string) => (sel === "[data-ctxmenu]" && ctxOpen ? {} : null);
+
+    // Keys are ignored while [data-ctxmenu] is present
+    ctxOpen = true;
+    const blocked = press(":");
+    expect(blocked.preventDefault).not.toHaveBeenCalled();
+    ctxOpen = false;
+
+    // Row menu with selection + delete/kill actions (and without hidden)
+    const act = vi.fn();
+    captured.env!.setView({
+      ctxs: ["global", "nav", "table", "res", "delete", "kill"],
+      helpTitle: "Pods",
+      selection: () => ({ key: "k1", ns: "default", name: "pod-1" }),
+      act,
+    });
+    openRowMenu({ x: 10, y: 20 });
+    expect(captured.ctxMenu?.title).toBe("pod-1");
+    const delItem = captured.ctxMenu!.items.find((i) => i.danger);
+    expect(delItem).toBeDefined();
+    delItem!.run();
+    expect(gridFocus).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(10);
+    expect(act).toHaveBeenCalled();
+
+    // Row menu without selection falls back to helpTitle and respects hidden
+    captured.env!.setView({
+      ctxs: ["global", "nav", "table", "res", "delete"],
+      helpTitle: "PodsFallback",
+      hidden: ["delete"],
+      act,
+    });
+    openRowMenu({ x: 1, y: 2 });
+    expect(captured.ctxMenu?.title).toBe("PodsFallback");
+    expect(captured.ctxMenu!.items.some((i) => i.danger)).toBe(false);
+
+    // Full-screen AI mode: global filter key hits aiView.act no-op
+    runCmd("ai");
+    captured.dialogs.get("AiHost").onMode?.("full");
+    press("/");
     m.dispose();
   });
 });

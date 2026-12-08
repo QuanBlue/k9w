@@ -1,5 +1,6 @@
-// The Alerts section's calls (docs/api.md, "Alerts"). The bot token can be set and cleared but
-// never read: a view only says whether a token is there and where it comes from.
+// Per-cluster Telegram alerts API calls (docs/api.md, "Alerts").
+// The bot token can be set and cleared (super-admin only) but never read back:
+// a view only reports whether a usable token is set and where it comes from.
 
 import { request } from "../../api";
 
@@ -11,17 +12,24 @@ export interface KindInfo {
   help: string;
   /** What the threshold counts; absent for a rule without one. */
   unit?: string;
+  /** Built-in default values, for reset-to-default and meta lines. */
+  defaultEnabled: boolean;
+  defaultThreshold?: number;
+  scoped: boolean;
 }
 
 export const KIND_INFO: Record<Kind, KindInfo> = {
-  crashloop: { title: "Crash loop", help: "A container restarts again and again." },
-  oomkilled: { title: "OOM killed", help: "A container ran out of memory within the last hour." },
-  podfailed: { title: "Pod failed", help: "A pod has been in phase Failed for longer than this.", unit: "minutes" },
-  nodenotready: { title: "Node not ready", help: "A node has not been Ready for longer than this.", unit: "minutes" },
-  pvcusage: { title: "Volume almost full", help: "A volume claim is used above this share. Needs volumeStats.enabled.", unit: "percent" },
-  certexpiry: { title: "Certificate expiring", help: "A TLS Secret's certificate ends within this time. Needs alerts.certificateExpiry in the chart.", unit: "days" },
-  security: { title: "Suspected attack", help: "k9w flagged sign-in guessing, probing or a burst of deletions." },
+  crashloop: { title: "Crash loop", help: "A container restarts again and again.", defaultEnabled: true, scoped: true },
+  oomkilled: { title: "OOM killed", help: "A container ran out of memory within the last hour.", defaultEnabled: true, scoped: true },
+  podfailed: { title: "Pod failed", help: "A pod has been in phase Failed for longer than this.", unit: "minutes", defaultEnabled: true, defaultThreshold: 10, scoped: true },
+  nodenotready: { title: "Node not ready", help: "A node has not been Ready for longer than this.", unit: "minutes", defaultEnabled: true, defaultThreshold: 5, scoped: false },
+  pvcusage: { title: "Volume almost full", help: "A volume claim is used above this share. Primary cluster only; needs volumeStats.enabled.", unit: "percent", defaultEnabled: false, defaultThreshold: 90, scoped: true },
+  certexpiry: { title: "Certificate expiring", help: "A TLS Secret's certificate ends within this time. Needs alerts.certificateExpiry in the chart.", unit: "days", defaultEnabled: false, defaultThreshold: 14, scoped: true },
+  security: { title: "Suspected attack", help: "k9w flagged sign-in guessing, probing or a burst of deletions for this cluster.", defaultEnabled: true, scoped: false },
 };
+
+export const DEFAULT_REPEAT_HOURS = 4;
+export const DEFAULT_MAX_PER_HOUR = 20;
 
 export interface Rule {
   enabled: boolean;
@@ -41,6 +49,15 @@ export interface AlertSettings {
   model: string;
 }
 
+export interface AlertSettingsPatch {
+  rules?: Partial<Record<Kind, Rule>>;
+  repeatHours?: number;
+  maxPerHour?: number;
+  chat?: boolean;
+  identity?: { role: Role; namespaces: string[] };
+  model?: string;
+}
+
 export interface Delivery {
   id: string;
   at: string;
@@ -52,20 +69,51 @@ export interface Delivery {
   error?: string;
 }
 
-export interface AlertsView {
-  /** Whether the alerts run now. */
+/** One row in the Admin > Alerts overview (GET /api/admin/alerts). */
+export interface ClusterAlertSummary {
+  cluster: string;
+  displayName?: string;
+  primary: boolean;
   enabled: boolean;
-  /** Who decided: "deployment" (--alerts, alerts.enabled) or "web" (the switch of this section). */
-  enabledSource: "deployment" | "web";
-  /** The default of the deployment, which the switch overrides. */
+  enabledSource: "deployment" | "default" | "web";
+  deploymentEnabled: boolean;
+  tokenSet: boolean;
+  tokenSource?: "file" | "web";
+  tokenProblem?: string;
+  linked: boolean;
+  chatTitle?: string;
+  botName?: string;
+  lastPoll?: string;
+  lastError?: string;
+  lastErrorAt?: string;
+  open: number;
+}
+
+export interface AlertsOverview {
+  clusters: ClusterAlertSummary[];
+  superAdmin: boolean;
+}
+
+/** Per-cluster alerts view (GET /api/admin/clusters/{id}/alerts). */
+export interface AlertsView {
+  cluster: string;
+  displayName?: string;
+  primary: boolean;
+  /** Whether alerts run now for this cluster. */
+  enabled: boolean;
+  /** Who decided: "deployment" (primary chart/flag), "default" (remote off), or "web" (switch here). */
+  enabledSource: "deployment" | "default" | "web";
+  /** The default of the deployment on primary (false on remote). */
   deploymentEnabled: boolean;
   settings: AlertSettings;
   tokenSet: boolean;
   tokenProblem?: string;
-  /** "file": a Secret of the deployment, which wins and cannot be changed here; "web": set here. */
+  /** "file": a Secret of the deployment (primary only, cannot be changed here); "web": set here. */
   tokenSource?: "file" | "web";
   /** The console can store a token (no file of the deployment, and a key to seal it with). */
   tokenStorable: boolean;
+  /** True for super-admins: may set/clear bot token, link/unlink group, and change assistant settings. */
+  canManageBot: boolean;
   linked: boolean;
   chatTitle?: string;
   linkedAt?: string;
@@ -79,16 +127,28 @@ export interface AlertsView {
   limits: { questionsPerHour: number; questionsPerUserPerMinute: number };
 }
 
-export type AlertsAnswer = AlertsView;
+const clusterBase = (cluster: string) => `/api/admin/clusters/${encodeURIComponent(cluster)}/alerts`;
 
-export const getAlerts = (o: { background?: boolean } = {}) => request<AlertsAnswer>("/api/admin/alerts", o);
-export const setAlertsEnabled = (enabled: boolean) => request<AlertsView>("/api/admin/alerts/enabled", { method: "PUT", body: { enabled } });
-export const putAlertToken = (token: string) => request<AlertsView>("/api/admin/alerts/token", { method: "PUT", body: { token } });
-export const deleteAlertToken = () => request<AlertsView>("/api/admin/alerts/token", { method: "DELETE" });
-export const putAlertSettings = (s: AlertSettings) => request<AlertSettings>("/api/admin/alerts/settings", { method: "PUT", body: s });
-export const newLinkCode = () => request<{ code: string; expires: string }>("/api/admin/alerts/link-code", { method: "POST", body: {} });
-export const unlinkGroup = () => request<void>("/api/admin/alerts/link", { method: "DELETE" });
-export const sendTest = () => request<void>("/api/admin/alerts/test", { method: "POST", body: {} });
+export const listAlertsOverview = (o: { background?: boolean } = {}) => request<AlertsOverview>("/api/admin/alerts", o);
+export const getClusterAlerts = (cluster: string, o: { background?: boolean } = {}) => request<AlertsView>(clusterBase(cluster), o);
+export const setClusterAlertsEnabled = (cluster: string, enabled: boolean) => request<AlertsView>(`${clusterBase(cluster)}/enabled`, { method: "PUT", body: { enabled } });
+export const putClusterAlertToken = (cluster: string, token: string) => request<AlertsView>(`${clusterBase(cluster)}/token`, { method: "PUT", body: { token } });
+export const deleteClusterAlertToken = (cluster: string) => request<AlertsView>(`${clusterBase(cluster)}/token`, { method: "DELETE" });
+export const putClusterAlertSettings = (cluster: string, s: AlertSettingsPatch) => request<AlertSettings>(`${clusterBase(cluster)}/settings`, { method: "PUT", body: s });
+export const newClusterLinkCode = (cluster: string) => request<{ code: string; expires: string }>(`${clusterBase(cluster)}/link-code`, { method: "POST", body: {} });
+export const unlinkClusterGroup = (cluster: string) => request<void>(`${clusterBase(cluster)}/link`, { method: "DELETE" });
+export const sendClusterAlertTest = (cluster: string) => request<void>(`${clusterBase(cluster)}/test`, { method: "POST", body: {} });
 
 /** "a, b c" as ["a","b","c"]. */
 export const parseList = (s: string): string[] => [...new Set(s.split(/[\s,]+/).filter(Boolean))];
+
+/** Built-in default rule for a given kind. */
+export function defaultRule(k: Kind): Rule {
+  const info = KIND_INFO[k];
+  return {
+    enabled: info.defaultEnabled,
+    ...(info.defaultThreshold !== undefined ? { threshold: info.defaultThreshold } : {}),
+    include: [],
+    exclude: [],
+  };
+}

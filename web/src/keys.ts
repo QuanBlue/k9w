@@ -89,6 +89,7 @@ export type Action =
   | "clusterAccess"
   | "clusterLook"
   | "clusterMetrics"
+  | "clusterAlerts"
   | "clusterSizing"
   | "clusterTest"
   | "clusterRbac"
@@ -155,11 +156,6 @@ export type Action =
   | "backupRefresh"
   | "backupConfigure"
   | "backupTest"
-  | "alertsSave"
-  | "alertsDiscard"
-  | "alertsLink"
-  | "alertsUnlink"
-  | "alertsTest"
   | "alertsRefresh"
   | "aiaEdit"
   | "aiaAdd"
@@ -220,7 +216,7 @@ export type Action =
  * - admin: the admin console (:admin): section keys, Tab between sidebar and content;
  *   adminSide: the sidebar has the focus; audit: the audit log; settings: the Security and Server forms;
  *   aiadmin: the AI section (providers, keys, limits); stats: the Statistics section (range d w m, refresh r);
- *   alerts: the Alerts section (s save, d discard, l link code, u unlink, t test message, r read again)
+ *   alerts: the Alerts overview (Enter opens that cluster's alerts settings, r reads again)
  *   backup: the Backup section (e export, i import / restore, n run a backup to object storage now, Enter restore from the backup under the cursor, r read again)
  * - pf: port forward (shift-f) on pods, containers and services, when the server has it on;
  *   pfview: the list of the person's own forwards (:pf)
@@ -490,6 +486,14 @@ export const BINDINGS: readonly Binding[] = [
     hint: true,
   },
   {
+    keys: ["n"],
+    action: "clusterAlerts",
+    help: "Alerts",
+    info: "Configure Telegram alerts, rules, limits, and group link for this cluster. Super-admins set the bot token and group link; cluster admins may edit switch, rules, and limits.",
+    ctx: "clusters",
+    group: "resource",
+  },
+  {
     keys: ["R"],
     action: "clusterSizing",
     help: "Right-sizing",
@@ -574,13 +578,9 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["m"], action: "statsMonth", help: "Last 30 days", ctx: "stats", group: "resource", hint: true },
   { keys: ["r"], action: "statsRefresh", help: "Read the numbers again", ctx: "stats", group: "resource", hint: true },
   { keys: ["Escape"], action: "escape", help: "Back", ctx: "stats", group: "general", hint: true },
-  { keys: ["s"], action: "alertsSave", help: "Save the alert settings", ctx: "alerts", group: "resource", hint: true },
-  { keys: ["d"], action: "alertsDiscard", help: "Discard the unsaved changes", ctx: "alerts", group: "resource" },
-  { keys: ["l"], action: "alertsLink", help: "A one-time code to link a Telegram group", ctx: "alerts", group: "resource", hint: true },
-  { keys: ["u"], action: "alertsUnlink", help: "Unlink the Telegram group", ctx: "alerts", group: "resource", hint: true },
-  { keys: ["t"], action: "alertsTest", help: "Send a test message to the group", ctx: "alerts", group: "resource", hint: true },
-  { keys: ["r"], action: "alertsRefresh", help: "Read the status and the delivery log again", ctx: "alerts", group: "resource", hint: true },
-  { keys: ["Escape"], action: "escape", help: "Discard the changes, or back", ctx: "alerts", group: "general", hint: true },
+  { keys: ["Enter"], action: "select", help: "Open cluster alerts", info: "Open the selected cluster's Telegram alerts settings.", ctx: "alerts", group: "resource", hint: true },
+  { keys: ["r"], action: "alertsRefresh", help: "Refresh", info: "Read every cluster's alert status again.", ctx: "alerts", group: "resource", hint: true },
+  { keys: ["Escape"], action: "escape", help: "Back", ctx: "alerts", group: "general", hint: true },
   { keys: ["e"], action: "backupExport", help: "Export a backup (download)", ctx: "backup", group: "resource", hint: true },
   { keys: ["i"], action: "backupImport", help: "Import a backup and restore it (replaces everything)", ctx: "backup", group: "resource", hint: true },
   { keys: ["n"], action: "backupRun", help: "Run a backup to object storage now", ctx: "backup", group: "resource", hint: true },

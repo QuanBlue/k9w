@@ -1,4 +1,4 @@
-// The Alerts section's calls: their paths, methods and bodies.
+// Per-cluster Alerts API calls: paths, methods, bodies, and helpers.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({ calls: [] as [string, unknown][] }));
@@ -9,32 +9,63 @@ vi.mock("../../api", () => ({
   },
 }));
 
-import { deleteAlertToken, getAlerts, newLinkCode, putAlertSettings, putAlertToken, sendTest, setAlertsEnabled, unlinkGroup, type AlertSettings } from "./api";
+import {
+  defaultRule,
+  deleteClusterAlertToken,
+  getClusterAlerts,
+  KINDS,
+  listAlertsOverview,
+  newClusterLinkCode,
+  parseList,
+  putClusterAlertSettings,
+  putClusterAlertToken,
+  sendClusterAlertTest,
+  setClusterAlertsEnabled,
+  unlinkClusterGroup,
+  type AlertSettingsPatch,
+} from "./api";
 
 beforeEach(() => (h.calls.length = 0));
 
 describe("alerts api", () => {
-  it("calls each endpoint with its method and body", async () => {
-    const s = { repeatHours: 4 } as AlertSettings;
-    await getAlerts();
-    await getAlerts({ background: true });
-    await setAlertsEnabled(true);
-    await putAlertToken("123456:ABC-token");
-    await deleteAlertToken();
-    await putAlertSettings(s);
-    await newLinkCode();
-    await unlinkGroup();
-    await sendTest();
+  it("calls overview and every per-cluster endpoint with its method and body", async () => {
+    const s: AlertSettingsPatch = { repeatHours: 4, maxPerHour: 15 };
+    await listAlertsOverview();
+    await listAlertsOverview({ background: true });
+    await getClusterAlerts("default");
+    await getClusterAlerts("prod/a", { background: true });
+    await setClusterAlertsEnabled("prod", true);
+    await putClusterAlertToken("prod", "123456:ABC-token");
+    await deleteClusterAlertToken("prod");
+    await putClusterAlertSettings("prod", s);
+    await newClusterLinkCode("prod");
+    await unlinkClusterGroup("prod");
+    await sendClusterAlertTest("prod");
     expect(h.calls).toEqual([
       ["/api/admin/alerts", {}],
       ["/api/admin/alerts", { background: true }],
-      ["/api/admin/alerts/enabled", { method: "PUT", body: { enabled: true } }],
-      ["/api/admin/alerts/token", { method: "PUT", body: { token: "123456:ABC-token" } }],
-      ["/api/admin/alerts/token", { method: "DELETE" }],
-      ["/api/admin/alerts/settings", { method: "PUT", body: s }],
-      ["/api/admin/alerts/link-code", { method: "POST", body: {} }],
-      ["/api/admin/alerts/link", { method: "DELETE" }],
-      ["/api/admin/alerts/test", { method: "POST", body: {} }],
+      ["/api/admin/clusters/default/alerts", {}],
+      ["/api/admin/clusters/prod%2Fa/alerts", { background: true }],
+      ["/api/admin/clusters/prod/alerts/enabled", { method: "PUT", body: { enabled: true } }],
+      ["/api/admin/clusters/prod/alerts/token", { method: "PUT", body: { token: "123456:ABC-token" } }],
+      ["/api/admin/clusters/prod/alerts/token", { method: "DELETE" }],
+      ["/api/admin/clusters/prod/alerts/settings", { method: "PUT", body: s }],
+      ["/api/admin/clusters/prod/alerts/link-code", { method: "POST", body: {} }],
+      ["/api/admin/clusters/prod/alerts/link", { method: "DELETE" }],
+      ["/api/admin/clusters/prod/alerts/test", { method: "POST", body: {} }],
     ]);
+  });
+
+  it("parses comma/space namespace lists and constructs default rules", () => {
+    expect(parseList(" prod, staging  prod \n dev ")).toEqual(["prod", "staging", "dev"]);
+    expect(parseList("")).toEqual([]);
+    for (const k of KINDS) {
+      const r = defaultRule(k);
+      expect(typeof r.enabled).toBe("boolean");
+      expect(r.include).toEqual([]);
+      expect(r.exclude).toEqual([]);
+    }
+    expect(defaultRule("pvcusage")).toEqual({ enabled: false, threshold: 90, include: [], exclude: [] });
+    expect(defaultRule("crashloop")).toEqual({ enabled: true, include: [], exclude: [] });
   });
 });

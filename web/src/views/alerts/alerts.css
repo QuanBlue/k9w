@@ -1,96 +1,220 @@
-/* Admin console, section Alerts. Every colour is a theme variable. */
-.al-bar {
-  flex: none;
+/* Admin > Alerts overview and per-cluster Alerts dialog.
+ * Builds on the shared Settings-page classes (.set-wrap, .set-list, .set-group,
+ * .set-group-title, .set-row, .set-act, .set-ico, .savebar) using theme CSS variables only. */
+
+.al-frame .set-wrap {
+  padding: 0 1ch;
+}
+
+.al-badge-on {
+  color: var(--on);
+  border-color: color-mix(in srgb, var(--on) 55%, transparent);
+}
+
+.al-badge-off {
+  color: var(--off);
+}
+
+.al-ov-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 1.6ch;
+  align-items: center;
+  color: var(--dim);
+}
+
+.al-ov-pill b {
+  font-weight: normal;
+  color: var(--text);
+}
+
+/* Per-cluster Alerts settings modal */
+.dialog-confirm.dialog-alerts {
+  width: min(116ch, 94vw);
+  max-width: 94vw;
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.dialog-alerts .dialog-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: 0;
+}
+
+.al-dlg-wrap {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.al-dlg-list {
+  padding-right: 0.5ch;
+}
+
+.dialog-alerts .set-row {
+  grid-template-columns: 2ch minmax(0, 1.25fr) minmax(30ch, 1.15fr) 15ch;
+}
+
+.dialog-alerts .set-group:first-child {
+  margin-top: 4px;
+}
+
+.al-group-act {
+  grid-template-columns: repeat(4, 3.4ch);
+  gap: 0.4ch;
+}
+
+.al-group-act .set-ico.tool {
+  width: 3.4ch;
+}
+
+.al-rule-ctl {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.al-rule-top {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 1ch;
-  padding-bottom: 4px;
+  gap: 6px 1.5ch;
 }
-.al-keys {
-  margin-left: auto;
-  color: var(--dim);
-}
-.al {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  outline: none;
-  padding: 0 1ch 12px;
-}
-.al-h {
-  margin: 14px 0 4px;
-  color: var(--info-label);
-  font-size: inherit;
-}
-.al code {
-  color: var(--yaml-val);
-}
-.al-facts,
-.al-form {
-  display: grid;
-  grid-template-columns: max-content 1fr;
-  gap: 6px 2ch;
+
+.al-rule-th {
+  display: inline-flex;
   align-items: center;
-  margin: 8px 0;
-  max-width: 110ch;
+  gap: 0.6ch;
 }
-.al-facts dt {
-  color: var(--info-label);
+
+.al-num-in {
+  width: 7ch;
 }
-.al-facts dd {
-  margin: 0;
-  color: var(--text);
-  overflow-wrap: anywhere;
+
+.al-inline-num {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.8ch;
 }
-.al-note {
-  margin: 4px 0;
-  color: var(--dim);
+
+.al-rule-ns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 1ch;
 }
-.al-bad {
-  color: var(--err);
+
+.al-ns-in {
+  flex: 1 1 13ch;
+  min-width: 11ch;
 }
+
 .al-code {
-  margin: 8px 0;
-  padding: 4px 1ch;
+  margin: 8px 0 4px 2ch;
+  padding: 6px 1.2ch;
   border: 1px solid var(--info-label);
-  max-width: 70ch;
+  max-width: 74ch;
 }
+
+.al-code p {
+  margin: 2px 0;
+}
+
 .al-code code {
-  font-size: 1.2em;
+  color: var(--yaml-val);
+  font-size: 1.15em;
   user-select: all;
 }
+
+.al-dlg-wrap .set-keyhint .linklike {
+  color: inherit;
+  font-size: inherit;
+  text-decoration: none;
+}
+
+.al-dlg-wrap .set-keyhint .linklike:hover {
+  color: var(--fg);
+}
+
+.al-keys-box {
+  flex: none;
+  margin: 4px 0 8px;
+  padding: 8px 1.2ch;
+  border: 1px solid var(--sep);
+  background: color-mix(in srgb, var(--cursor-bg) 10%, transparent);
+}
+
+.al-keys-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.al-keys-title {
+  border-bottom: 0;
+  padding: 0;
+  margin: 0;
+}
+
+.al-keys-grid {
+  display: grid;
+  grid-template-columns: repeat(2, max-content minmax(0, 1fr));
+  gap: 3px 2ch;
+  margin: 0;
+}
+
+.al-keys-grid dt {
+  color: var(--title);
+  white-space: nowrap;
+}
+
+.al-keys-grid dd {
+  margin: 0;
+  color: var(--dim);
+}
+
 .al-table {
   border-collapse: collapse;
-  max-width: 100%;
+  width: 100%;
+  margin: 6px 0 12px;
 }
+
 .al-table th,
 .al-table td {
   text-align: left;
   vertical-align: top;
-  padding: 3px 1.5ch 3px 0;
+  padding: 4px 1.5ch 4px 0;
   font-weight: normal;
+  border-bottom: 1px solid color-mix(in srgb, var(--sep) 40%, transparent);
 }
+
 .al-table thead th {
   color: var(--dim);
 }
+
 .al-log td {
   overflow-wrap: anywhere;
 }
-.al input:not([type="checkbox"]) {
-  background: transparent;
-  color: var(--text);
-  border: 1px solid var(--dim);
-  font: inherit;
-  padding: 0 0.5ch;
+
+.al-bad {
+  color: var(--err);
 }
-.al input.al-num {
-  width: 8ch;
-}
-.al input.al-ns {
-  width: 24ch;
-  max-width: 100%;
-}
-.al-form .ksel {
-  justify-self: start;
+
+@media (max-width: 960px) {
+  .dialog-alerts .set-row,
+  .al-ov-row {
+    grid-template-columns: 2ch minmax(0, 1fr) 15ch;
+  }
+  .dialog-alerts .set-row .set-edit,
+  .al-ov-row .set-edit {
+    grid-column: 2 / 4;
+    margin-top: 6px;
+  }
+  .al-keys-grid {
+    grid-template-columns: max-content minmax(0, 1fr);
+  }
 }

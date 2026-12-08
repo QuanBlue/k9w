@@ -1,65 +1,98 @@
-// Admin > Alerts (AlertsSection.tsx): the off state with its switch and token form, the masked
-// token (set here or from a file), the link code, the rules and the group identity as saved, unlink
-// behind a dialog, the test message and the delivery log.
-// Mounted with the DOM-less renderer.
+// Admin > Alerts overview (AlertsSection.tsx) and per-cluster Alerts dialog (ClusterAlertsDialog.tsx).
+// Verifies the Settings-page rule, super-admin vs cluster-admin permissions, write-only bot token
+// applied on Save with step-up, non-setting row actions, keyboard shortcuts, and error paths.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createComponent, createNode, findAll, render, textOf, type Node } from "../../test/renderer";
 import type { Binding } from "../../keys";
 import { EnvCtx, type Env, type ViewHandle } from "../env";
-import { KINDS, parseList, type AlertsAnswer, type AlertSettings, type AlertsView } from "./api";
+import { defaultRule, KINDS, type AlertsOverview, type AlertSettings, type AlertSettingsPatch, type AlertsView, type ClusterAlertSummary } from "./api";
 
 const h = vi.hoisted(() => ({
-  answer: null as unknown,
-  puts: [] as unknown[],
-  codes: 0,
-  unlinks: 0,
-  tests: 0,
+  overview: null as AlertsOverview | Error | null,
+  views: {} as Record<string, AlertsView | Error>,
+  overviewReads: [] as unknown[],
+  viewReads: [] as [string, unknown][],
+  puts: [] as [string, AlertSettingsPatch][],
+  switches: [] as [string, boolean][],
+  tokens: [] as [string, string][],
+  tokenClears: [] as string[],
+  codes: [] as string[],
+  unlinks: [] as string[],
+  tests: [] as string[],
   stepUps: 0,
-  refuse: null as Error | null,
-  reads: [] as unknown[],
-  switches: [] as boolean[],
-  tokens: [] as string[],
-  tokenClears: 0,
+  refuseStepUp: null as Error | null,
+  refuseCall: null as { fn: string; err: Error } | null,
 }));
 
 vi.mock("./api", async (orig) => {
   const real = await orig<typeof import("./api")>();
   return {
     ...real,
-    getAlerts: async (o: unknown) => {
-      h.reads.push(o);
-      if (h.answer instanceof Error) throw h.answer;
-      return structuredClone(h.answer);
+    listAlertsOverview: async (o: unknown) => {
+      h.overviewReads.push(o);
+      if (h.overview instanceof Error) throw h.overview;
+      return structuredClone(h.overview);
     },
-    putAlertSettings: async (s: AlertSettings) => {
-      h.puts.push(s);
-      h.answer = { ...(h.answer as AlertsView), settings: s };
-      return s;
+    getClusterAlerts: async (cluster: string, o: unknown) => {
+      h.viewReads.push([cluster, o]);
+      const v = h.views[cluster];
+      if (v instanceof Error) throw v;
+      return structuredClone(v);
     },
-    newLinkCode: async () => {
-      h.codes++;
+    setClusterAlertsEnabled: async (cluster: string, on: boolean) => {
+      if (h.refuseCall?.fn === "enabled") throw h.refuseCall.err;
+      h.switches.push([cluster, on]);
+      const cur = h.views[cluster] as AlertsView;
+      const next = { ...cur, enabled: on, enabledSource: "web" as const };
+      h.views[cluster] = next;
+      return structuredClone(next);
+    },
+    putClusterAlertToken: async (cluster: string, tok: string) => {
+      if (h.refuseCall?.fn === "putToken") throw h.refuseCall.err;
+      h.tokens.push([cluster, tok]);
+      const cur = h.views[cluster] as AlertsView;
+      const next = { ...cur, tokenSet: true, tokenSource: "web" as const, tokenProblem: undefined };
+      h.views[cluster] = next;
+      return structuredClone(next);
+    },
+    deleteClusterAlertToken: async (cluster: string) => {
+      if (h.refuseCall?.fn === "deleteToken") throw h.refuseCall.err;
+      h.tokenClears.push(cluster);
+      const cur = h.views[cluster] as AlertsView;
+      const next = { ...cur, tokenSet: false, tokenSource: undefined, tokenProblem: "no bot token" };
+      h.views[cluster] = next;
+      return structuredClone(next);
+    },
+    putClusterAlertSettings: async (cluster: string, patch: AlertSettingsPatch) => {
+      if (h.refuseCall?.fn === "settings") throw h.refuseCall.err;
+      h.puts.push([cluster, structuredClone(patch)]);
+      const cur = h.views[cluster] as AlertsView;
+      const merged: AlertSettings = {
+        ...cur.settings,
+        ...(patch.rules ? { rules: { ...cur.settings.rules, ...patch.rules } as AlertSettings["rules"] } : {}),
+        ...(patch.repeatHours !== undefined ? { repeatHours: patch.repeatHours } : {}),
+        ...(patch.maxPerHour !== undefined ? { maxPerHour: patch.maxPerHour } : {}),
+        ...(patch.chat !== undefined ? { chat: patch.chat } : {}),
+        ...(patch.identity !== undefined ? { identity: patch.identity } : {}),
+        ...(patch.model !== undefined ? { model: patch.model } : {}),
+      };
+      h.views[cluster] = { ...cur, settings: merged };
+      return structuredClone(merged);
+    },
+    newClusterLinkCode: async (cluster: string) => {
+      if (h.refuseCall?.fn === "link") throw h.refuseCall.err;
+      h.codes.push(cluster);
       return { code: "ABCD2345", expires: "2026-12-07T10:10:00Z" };
     },
-    unlinkGroup: async () => {
-      h.unlinks++;
+    unlinkClusterGroup: async (cluster: string) => {
+      if (h.refuseCall?.fn === "unlink") throw h.refuseCall.err;
+      h.unlinks.push(cluster);
+      const cur = h.views[cluster] as AlertsView;
+      h.views[cluster] = { ...cur, linked: false, chatTitle: undefined };
     },
-    sendTest: async () => {
-      h.tests++;
-    },
-    setAlertsEnabled: async (on: boolean) => {
-      h.switches.push(on);
-      h.answer = { ...(h.answer as AlertsView), enabled: on, enabledSource: "web" };
-      return h.answer;
-    },
-    putAlertToken: async (t: string) => {
-      h.tokens.push(t);
-      h.answer = { ...(h.answer as AlertsView), tokenSet: true, tokenSource: "web", tokenProblem: undefined };
-      return h.answer;
-    },
-    deleteAlertToken: async () => {
-      h.tokenClears++;
-      h.answer = { ...(h.answer as AlertsView), tokenSet: false, tokenSource: undefined, tokenProblem: "no bot token" };
-      return h.answer;
+    sendClusterAlertTest: async (cluster: string) => {
+      if (h.refuseCall?.fn === "test") throw h.refuseCall.err;
+      h.tests.push(cluster);
     },
   };
 });
@@ -67,53 +100,85 @@ vi.mock("./api", async (orig) => {
 vi.mock("../../auth/stepup", () => ({
   withStepUp: async <T>(fn: () => Promise<T>): Promise<T> => {
     h.stepUps++;
-    if (h.refuse) throw h.refuse;
+    if (h.refuseStepUp) throw h.refuseStepUp;
     return fn();
   },
 }));
 
 import AlertsSection from "./AlertsSection";
+import { ClusterAlertsDialog, ClusterAlertsPanel, type ClusterAlertsPanelHandle } from "./ClusterAlertsDialog";
 
-const on = (over: Partial<AlertsView> = {}): AlertsView => ({
-  enabled: true,
-  enabledSource: "deployment",
-  deploymentEnabled: true,
-  tokenStorable: true,
-  tokenSource: "web",
-  settings: {
-    rules: Object.fromEntries(KINDS.map((k) => [k, { enabled: k !== "pvcusage", threshold: 5 }])) as AlertSettings["rules"],
-    repeatHours: 4,
-    maxPerHour: 20,
-    chat: true,
-    identity: { role: "viewer", namespaces: [] },
-    model: "",
-  },
-  tokenSet: true,
-  linked: true,
-  chatTitle: "Ops team",
-  linkedAt: "2026-12-07T09:00:00Z",
-  status: { botName: "k9w_bot", lastPoll: "2026-12-07T09:30:00Z", ruleErrors: { certexpiry: "may not list these objects" } },
-  deliveries: [{ id: "1", at: "2026-12-07T09:20:00Z", kind: "crashloop", state: "firing", count: 3, items: ["web/api-1: restarts"], result: "sent" }],
-  open: 3,
-  ai: true,
-  models: ["p/m"],
-  publicURL: "https://k9w.example.com/",
-  limits: { questionsPerHour: 20, questionsPerUserPerMinute: 5 },
+const makeSettings = (over: Partial<AlertSettings> = {}): AlertSettings => ({
+  rules: Object.fromEntries(KINDS.map((k) => [k, defaultRule(k)])) as AlertSettings["rules"],
+  repeatHours: 4,
+  maxPerHour: 20,
+  chat: true,
+  identity: { role: "viewer", namespaces: [] },
+  model: "",
   ...over,
 });
 
-let view: ViewHandle | null = null;
+const makeView = (cluster = "default", over: Partial<AlertsView> = {}): AlertsView => ({
+  cluster,
+  displayName: cluster === "default" ? "Primary" : "Prod Cluster",
+  primary: cluster === "default",
+  enabled: true,
+  enabledSource: cluster === "default" ? "deployment" : "web",
+  deploymentEnabled: cluster === "default",
+  tokenSet: true,
+  tokenSource: "web",
+  tokenStorable: true,
+  canManageBot: true,
+  linked: true,
+  chatTitle: "Ops team",
+  linkedAt: "2026-12-07T09:00:00Z",
+  status: { botName: "k9w_bot", replica: "k9w-0", lastPoll: "2026-12-07T09:30:00Z", ruleErrors: { certexpiry: "may not list these objects" } },
+  deliveries: [
+    { id: "1", at: "2026-12-07T09:20:00Z", kind: "crashloop", state: "firing", count: 3, items: ["web/api-1: restarts"], result: "sent" },
+    { id: "2", at: "2026-12-07T09:25:00Z", kind: "test", state: "test", count: 1, items: ["test"], result: "failed", error: "chat gone" },
+  ],
+  open: 2,
+  ai: true,
+  models: ["openai/gpt-4o"],
+  publicURL: "https://k9w.example.com/",
+  limits: { questionsPerHour: 20, questionsPerUserPerMinute: 5 },
+  settings: makeSettings(),
+  ...over,
+});
+
+const makeSummary = (cluster: string, over: Partial<ClusterAlertSummary> = {}): ClusterAlertSummary => ({
+  cluster,
+  displayName: cluster === "default" ? "Primary" : "Production",
+  primary: cluster === "default",
+  enabled: true,
+  enabledSource: cluster === "default" ? "deployment" : "web",
+  deploymentEnabled: cluster === "default",
+  tokenSet: true,
+  tokenSource: "web",
+  linked: true,
+  chatTitle: cluster === "default" ? "Default Ops" : "Prod Ops",
+  botName: "k9w_bot",
+  lastPoll: "2026-12-07T09:30:00Z",
+  open: cluster === "default" ? 2 : 0,
+  ...over,
+});
+
+let viewHandle: ViewHandle | null = null;
 const flash = vi.fn();
 const back = vi.fn();
 const env = {
   me: { groups: ["k9w:super-admin"] },
   flash,
   back,
-  setView: (v: ViewHandle | null) => (view = v),
+  setView: (v: ViewHandle | null) => (viewHandle = v),
 } as unknown as Env;
 
 let dispose = () => {};
-function mount(): Node {
+const tick = async () => {
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+};
+
+function mountSection(): Node {
   const root = createNode("root");
   dispose = render(
     () =>
@@ -122,358 +187,599 @@ function mount(): Node {
         get children() {
           return createComponent(AlertsSection as any, {});
         },
-      }) as any,
+      }),
     root,
   );
   return root;
 }
 
-const all = (n: Node): Node[] => [n, ...n.kids.flatMap(all)];
-const byId = (root: Node, id: string) => all(root).find((n) => n.props.id === id)!;
-const byAttr = (root: Node, attr: string) => all(root).find((n) => n.props[attr] !== undefined);
-const press = (action: string) => view!.act({ action } as Binding, {} as KeyboardEvent);
-const flush = () => vi.advanceTimersByTimeAsync(10);
+function mountDialog(
+  cluster: { id: string; displayName?: string; primary?: boolean } = { id: "prod", displayName: "Production", primary: false },
+  onCancel = vi.fn(),
+  onChanged = vi.fn(),
+): { root: Node; onCancel: ReturnType<typeof vi.fn>; onChanged: ReturnType<typeof vi.fn> } {
+  const root = createNode("root");
+  dispose = render(
+    () =>
+      createComponent(ClusterAlertsDialog as any, {
+        cluster,
+        onCancel,
+        onChanged,
+        onFlash: flash,
+      }),
+    root,
+  );
+  return { root, onCancel, onChanged };
+}
+
+const walk = (n: Node, pred: (x: Node) => boolean): Node[] => [...(pred(n) ? [n] : []), ...n.kids.flatMap((k) => walk(k, pred))];
+const byProp = (root: Node, key: string, val?: unknown) =>
+  walk(root, (n) => (val === undefined ? key in n.props : n.props[key] === val));
+const one = (root: Node, key: string, val?: unknown) => {
+  const got = byProp(root, key, val);
+  expect(got.length, `${key}=${String(val)}`).toBeGreaterThan(0);
+  return got[0]!;
+};
+const plain = (n: Node) => textOf(n).replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">");
+const click = (n: Node) => (n.props.onClick as (e?: unknown) => void)?.({ stopPropagation() {}, preventDefault() {}, target: { closest: () => null } });
+const pressOverview = (action: Binding["action"]) => viewHandle?.act({ action } as Binding, {} as KeyboardEvent);
+
+function keyEvent(key: string, target?: unknown, extra: Partial<KeyboardEvent> = {}): KeyboardEvent {
+  return {
+    key,
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    target: (target ?? { tagName: "DIV", closest: () => null }) as EventTarget,
+    preventDefault: vi.fn(),
+    stopPropagation: vi.fn(),
+    ...extra,
+  } as unknown as KeyboardEvent;
+}
 
 beforeEach(() => {
-  vi.useFakeTimers();
-  Object.assign(h, { answer: on() satisfies AlertsAnswer, codes: 0, unlinks: 0, tests: 0, stepUps: 0, refuse: null, reads: [], tokenClears: 0 });
+  h.overview = { superAdmin: true, clusters: [makeSummary("default"), makeSummary("prod", { enabled: false, enabledSource: "default", tokenSet: false, linked: false, lastError: "timeout", lastErrorAt: "2026-12-07T09:00:00Z", tokenProblem: "no token" })] };
+  h.views = { default: makeView("default"), prod: makeView("prod") };
+  h.overviewReads.length = 0;
+  h.viewReads.length = 0;
   h.puts.length = 0;
   h.switches.length = 0;
   h.tokens.length = 0;
-  view = null;
+  h.tokenClears.length = 0;
+  h.codes.length = 0;
+  h.unlinks.length = 0;
+  h.tests.length = 0;
+  h.stepUps = 0;
+  h.refuseStepUp = null;
+  h.refuseCall = null;
   flash.mockClear();
   back.mockClear();
-  vi.stubGlobal("document", { activeElement: null, getElementById: () => null, querySelector: () => null, querySelectorAll: () => [], addEventListener() {}, removeEventListener() {} });
-  vi.stubGlobal("window", { addEventListener() {}, removeEventListener() {} });
+  viewHandle = null;
+  vi.stubGlobal("window", {
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    innerHeight: 800,
+    innerWidth: 1200,
+  });
+  vi.stubGlobal("document", {
+    activeElement: null,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    getElementById: () => null,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  });
 });
+
 afterEach(() => {
-  vi.useRealTimers();
+  dispose();
+  dispose = () => {};
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
-describe("Admin > Alerts", () => {
-  it("with the alerts off shows the switch and the token form, not the rules", async () => {
-    h.answer = on({ enabled: false, deploymentEnabled: false, tokenSet: false, tokenProblem: "no bot token: set it in Admin > Alerts", tokenSource: undefined });
-    const root = mount();
-    await flush();
-    expect(textOf(root)).toContain("Alerts are off");
-    expect(textOf(root)).toContain("Switch and bot token");
-    expect(textOf(byAttr(root, "data-token")!)).toBe("not set");
-    expect(textOf(byAttr(root, "data-token-problem")!)).toContain("no bot token");
-    expect(byId(root, "al-token")).toBeDefined();
-    expect(byId(root, "al-on-crashloop")).toBeUndefined();
-    press("alertsLink");
-    await flush();
-    expect(h.codes).toBe(0);
-    // Turning them on is one step-up away, and then the rest shows.
-    byId(root, "al-enabled").props.onChange({ currentTarget: { checked: true } });
-    await flush();
-    expect(h.stepUps).toBe(1);
-    expect(h.switches).toEqual([true]);
-    expect(flash).toHaveBeenCalledWith("alerts are on");
-    expect(byId(root, "al-on-crashloop")).toBeDefined();
-    expect(textOf(byAttr(root, "data-switch-source")!)).toContain("set here; the deployment default is off");
-    // Turning them back off flashes "alerts are off".
-    byId(root, "al-enabled").props.onChange({ currentTarget: { checked: false } });
-    await flush();
-    expect(h.switches).toEqual([true, false]);
-    expect(flash).toHaveBeenLastCalledWith("alerts are off");
+describe("Admin > Alerts overview (AlertsSection)", () => {
+  it("follows the Settings-page rule: uppercase CLUSTERS heading, ? keys, no top button bar, one row per cluster", async () => {
+    const root = mountSection();
+    await tick();
+    expect(byProp(root, "class", "al-bar")).toHaveLength(0);
+    expect(textOf(root)).toContain("? keys");
+    expect(textOf(root)).toContain("CLUSTERS");
+    const rows = byProp(root, "data-cluster");
+    expect(rows).toHaveLength(2);
+    expect(textOf(rows[0]!)).toContain("Primary (default)");
+    expect(textOf(rows[0]!)).toContain("Default Ops");
+    expect(textOf(rows[0]!)).toContain("2 open");
+    expect(textOf(rows[1]!)).toContain("Production (prod)");
+    expect(textOf(rows[1]!)).toContain("not set");
+    expect(textOf(rows[1]!)).toContain("not linked");
+    expect(textOf(rows[1]!)).toContain("Last error: timeout");
   });
 
-  it("shows web-override text when deployment default is on and rejects blank token submit", async () => {
-    h.answer = on({ enabled: true, enabledSource: "web", deploymentEnabled: true, tokenSet: false, tokenSource: undefined });
-    const root = mount();
-    await flush();
-    expect(textOf(byAttr(root, "data-switch-source")!)).toContain("set here; the deployment default is on");
-    byId(root, "al-token").props.onInput({ currentTarget: { value: "   " } });
-    findAll(root, "form")[0]!.props.onSubmit({ preventDefault() {} });
-    await flush();
-    expect(h.tokens).toEqual([]);
-    expect(flash).toHaveBeenCalledWith("type the bot token first", "warn");
-  });
+  it("navigates with j/k/g/G/pgdn/pgup, refreshes with r, opens dialog on Enter, and backs out on Esc", async () => {
+    const root = mountSection();
+    await tick();
+    pressOverview("down");
+    expect(one(root, "data-cluster", "prod").props["aria-selected"]).toBe(true);
+    pressOverview("up");
+    expect(one(root, "data-cluster", "default").props["aria-selected"]).toBe(true);
+    pressOverview("bottom");
+    expect(one(root, "data-cluster", "prod").props["aria-selected"]).toBe(true);
+    pressOverview("top");
+    pressOverview("pageDown");
+    pressOverview("pageUp");
+    pressOverview("alertsRefresh");
+    await tick();
+    expect(h.overviewReads.length).toBe(2);
+    expect(flash).toHaveBeenCalledWith("alerts refreshed");
 
-  it("sets and clears the bot token with a step-up, and forgets what was typed", async () => {
-    h.answer = on({ tokenSet: false, tokenSource: undefined, tokenProblem: "no bot token" });
-    const root = mount();
-    await flush();
-    const save = () => findAll(root, "button").find((b) => b.props["data-act"] === "token-save")!;
-    expect(save().props.disabled).toBe(true);
-    byId(root, "al-token").props.onInput({ currentTarget: { value: " 123456:ABC-secret-value " } });
-    expect(byId(root, "al-token").props.type).toBe("password");
-    findAll(root, "form")[0]!.props.onSubmit({ preventDefault() {} });
-    await flush();
-    expect(h.stepUps).toBe(1);
-    expect(h.tokens).toEqual(["123456:ABC-secret-value"]);
-    expect(byId(root, "al-token").props.value).toBe("");
-    const shown = textOf(root);
-    expect(shown).toContain("set here; never shown");
-    expect(shown).not.toContain("ABC-secret-value");
-    findAll(root, "button")
-      .find((b) => b.props["data-act"] === "token-clear")!
-      .props.onClick();
-    await flush();
-    expect(h.tokenClears).toBe(1);
-    expect(textOf(byAttr(root, "data-token")!)).toBe("not set");
-  });
+    // Enter opens ClusterAlertsDialog for the selected cluster.
+    pressOverview("select");
+    await tick();
+    expect(h.viewReads[0]?.[0]).toBe("default");
+    expect(plain(root)).toContain("SWITCH & BOT");
 
-  it("disables the token field when a file of the deployment gives the token", async () => {
-    h.answer = on({ tokenSource: "file", tokenStorable: false });
-    const root = mount();
-    await flush();
-    expect(textOf(byAttr(root, "data-token")!)).toContain("from a Secret of the deployment");
-    expect(textOf(byAttr(root, "data-token-locked")!)).toContain("wins over a token set here");
-    expect(byId(root, "al-token")).toBeUndefined();
-  });
-
-  it("shows the group, a masked token, rule errors and the delivery log", async () => {
-    const root = mount();
-    await flush();
-    expect(view!.ctxs).toContain("alerts");
-    expect(textOf(byAttr(root, "data-token")!)).toContain("••••••••");
-    expect(textOf(byAttr(root, "data-group")!)).toContain("Ops team");
-    expect(textOf(root)).toContain("@k9w_bot");
-    expect(textOf(root)).toContain("may not list these objects");
-    expect(textOf(byAttr(root, "data-delivery")!)).toContain("and 2 more");
-    expect(textOf(root)).toContain("Everyone in the group can ask");
-  });
-
-  it("saves the rules and the identity of the group after a step-up", async () => {
-    const root = mount();
-    await flush();
-    press("alertsSave");
-    expect(flash).toHaveBeenCalledWith("nothing to save", "warn");
-    byId(root, "al-on-pvcusage").props.onChange({ currentTarget: { checked: true } });
-    byId(root, "al-th-pvcusage").props.onInput({ currentTarget: { value: "80" } });
-    byId(root, "al-exc-crashloop").props.onChange({ currentTarget: { value: "a, b  a" } });
-    byId(root, "al-ns").props.onChange({ currentTarget: { value: "web" } });
-    byId(root, "al-repeat").props.onInput({ currentTarget: { value: "12" } });
-    press("alertsSave");
-    await flush();
-    expect(h.stepUps).toBe(1);
-    const sent = h.puts[0] as AlertSettings;
-    expect(sent.rules.pvcusage).toMatchObject({ enabled: true, threshold: 80 });
-    expect(sent.rules.crashloop.exclude).toEqual(["a", "b"]);
-    expect(sent.identity.namespaces).toEqual(["web"]);
-    expect(sent.repeatHours).toBe(12);
-    expect(flash).toHaveBeenCalledWith("alert settings saved");
-  });
-
-  it("Esc discards edits first, then goes back", async () => {
-    const root = mount();
-    await flush();
-    byId(root, "al-chat").props.onChange({ currentTarget: { checked: false } });
-    press("escape");
+    // While dialog is open, overview keys are ignored.
+    pressOverview("escape");
     expect(back).not.toHaveBeenCalled();
-    press("escape");
+
+    // Closing dialog returns to overview; Esc then backs out.
+    const modal = one(root, "data-modal");
+    (modal.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("Escape"));
+    await tick();
+    pressOverview("escape");
     expect(back).toHaveBeenCalledTimes(1);
   });
 
-  it("makes a link code, sends a test and unlinks only after the dialog", async () => {
-    const root = mount();
-    await flush();
-    press("alertsTest");
-    await flush();
-    expect(h.tests).toBe(1);
-    h.answer = on({ linked: false, chatTitle: undefined });
-    press("alertsRefresh");
-    await flush();
-    press("alertsLink");
-    await flush();
-    expect(textOf(byAttr(root, "data-link-code")!)).toContain("/link ABCD2345");
-    press("alertsUnlink");
-    expect(flash).toHaveBeenCalledWith("no group is linked", "warn");
+  it("handles row click, double click, action icons, empty overview, and load error", async () => {
+    const root = mountSection();
+    await tick();
+    const prodRow = one(root, "data-cluster", "prod");
+    click(prodRow);
+    expect(prodRow.props["aria-selected"]).toBe(true);
+    (prodRow.props.onDblClick as () => void)();
+    await tick();
+    expect(h.viewReads.some(([c]) => c === "prod")).toBe(true);
+    // Close dialog via backdrop click.
+    const modal = one(root, "data-modal");
+    (modal.props.onMouseDown as (e: unknown) => void)({ target: modal, currentTarget: modal, preventDefault() {} });
+    await tick();
 
-    h.answer = on();
-    press("alertsRefresh");
-    await flush();
-    expect(byAttr(root, "data-link-code")).toBeUndefined();
-    press("alertsUnlink");
-    await flush();
-    expect(h.unlinks).toBe(0);
-    const dialog = byAttr(root, "data-modal")!;
-    findAll(dialog, "form")[0]!.props.onSubmit({ preventDefault() {} });
-    await flush();
-    expect(h.unlinks).toBe(1);
-  });
+    // Row gear & refresh icons.
+    click(byProp(root, "data-act", "refresh")[0]!);
+    await tick();
+    click(byProp(root, "data-act", "open")[0]!);
+    await tick();
+    expect(byProp(root, "data-modal").length).toBeGreaterThan(0);
+    dispose();
 
-  it("splits namespace lists", () => {
-    expect(parseList(" a,b  c,, a ")).toEqual(["a", "b", "c"]);
-    expect(parseList("")).toEqual([]);
+    // Error state.
+    h.overview = new Error("503 backend down");
+    const errRoot = mountSection();
+    await tick();
+    expect(textOf(errRoot)).toContain("backend down");
+    dispose();
+
+    // Empty state + background timer poll.
+    vi.useFakeTimers();
+    h.overview = { superAdmin: false, clusters: [] };
+    const emptyRoot = mountSection();
+    await tick();
+    expect(textOf(emptyRoot)).toContain("No clusters available.");
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(h.overviewReads.some((o) => (o as { background?: boolean })?.background === true)).toBe(true);
   });
 });
 
-describe("Admin > Alerts: the rest", () => {
-  const press2 = (action: string, e: unknown = {}) => view!.act({ action } as Binding, e as KeyboardEvent);
-  afterEach(() => dispose());
+describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
+  it("strictly follows the Settings-page rule: uppercase sections, ? keys, single SaveBar with only Save and Discard, no top bar", async () => {
+    const { root } = mountDialog();
+    await tick();
+    const txt = plain(root);
+    for (const hTitle of ["SWITCH & BOT", "TELEGRAM GROUP", "RULES (2 OPEN)", "LIMITS", "ASSISTANT IN THE GROUP", "DELIVERY LOG (2)"]) {
+      expect(txt).toContain(hTitle);
+    }
+    expect(byProp(root, "class", "al-bar")).toHaveLength(0);
+    expect(byProp(root, "class", "al-keys")).toHaveLength(0);
+    const saveBar = one(root, "aria-label", "Save actions");
+    const btns = findAll(saveBar, "button");
+    expect(btns.map((b) => plain(b))).toEqual(["<s> Save", "<d> Discard"]);
+    expect(txt).toContain("? keys");
+    expect(txt).toContain("may not list these objects");
+    expect(txt).toContain("chat gone");
 
-  it("says what is missing: no token, no bot, an untitled group, no poll, an error, a waiting code", async () => {
-    h.answer = on({
-      tokenSet: false,
-      tokenProblem: "the Secret has no key token",
-      chatTitle: "",
-      linkedAt: undefined,
-      codeExpires: "2026-12-07T10:00:00Z",
-      publicURL: "",
-      ai: false,
-      status: { replica: "k9w-1", lastError: "409 Conflict", lastErrorAt: "2026-12-07T09:10:00Z" },
-      deliveries: [],
-    });
-    const root = mount();
-    await flush();
-    const text = textOf(root);
-    expect(text).toContain("Not usable: the Secret has no key token");
-    expect(textOf(byAttr(root, "data-token")!)).toBe("not set");
-    expect(textOf(byAttr(root, "data-group")!)).toBe("(no title), linked never");
-    expect(text).toContain("Bot-");
-    expect(text).toContain("Last pollnever by k9w-1");
-    expect(text).toContain("409 Conflict (");
-    expect(text).toContain("Links point to-");
-    expect(text).toContain("A link code is waiting until");
-    expect(text).toContain("The AI assistant is off");
-    expect(text).toContain("Nothing sent yet.");
-    expect(all(root).find((n) => n.props.classList?.["al-bad"] === true && textOf(n).includes("409"))).toBeDefined();
+    // Toggle ? keys panel via button click and close via × and ? / Esc.
+    click(one(root, "data-act", "keys"));
+    expect(byProp(root, "data-keys-panel")).toHaveLength(1);
+    expect(textOf(one(root, "data-keys-panel"))).toContain("Generate Telegram group link code");
+    const wrap = one(root, "class", "set-wrap al-dlg-wrap");
+    (wrap.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("Escape"));
+    expect(byProp(root, "data-keys-panel")).toHaveLength(0);
+    (wrap.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("?"));
+    expect(byProp(root, "data-keys-panel")).toHaveLength(1);
+    (wrap.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("?"));
+    expect(byProp(root, "data-keys-panel")).toHaveLength(0);
   });
 
-  it("the delivery log: a test message, a repeat, a resolved alert, a failure, a message without items", async () => {
-    h.answer = on({
-      deliveries: [
-        { id: "1", at: "2026-12-07T09:20:00Z", kind: "test", state: "test", count: 1, result: "sent" },
-        { id: "2", at: "2026-12-07T09:21:00Z", kind: "crashloop", state: "repeat", count: 1, items: ["a"], result: "failed", error: "403" },
-        { id: "3", at: "2026-12-07T09:22:00Z", kind: "podfailed", state: "resolved", count: 2, items: ["b", "c"], result: "held" },
-      ],
-    });
-    const root = mount();
-    await flush();
-    const rows = all(root).filter((n) => n.props["data-delivery"] !== undefined);
-    const cells = rows.map((r) => findAll(r, "td").slice(1).map(textOf));
-    expect(cells).toEqual([
-      ["Test message", "", "sent"],
-      ["Crash loop (still open)", "a", "failed: 403"],
-      ["Pod failed (resolved)", "b and 1 more", "held"],
-    ]);
-    expect(findAll(rows[2]!, "td")[2]!.props.title).toBe("b\nc");
-    expect(findAll(rows[0]!, "td")[2]!.props.title).toBe("");
-    expect(findAll(rows[0]!, "td")[3]!.props.classList).toEqual({ "al-bad": false });
+  it("applies bot token, switch, rules, limits, and assistant edits in one step-up on Save, and supports clearing token with ×", async () => {
+    const { root, onChanged } = mountDialog();
+    await tick();
+
+    // Toggle switch off, type new bot token, toggle crashloop off, edit repeatHours & maxPerHour & assistant settings.
+    click(one(root, "id", "al-in-enabled"));
+    const tokIn = one(root, "id", "al-in-token");
+    (tokIn.props.onInput as (e: unknown) => void)({ currentTarget: { value: "123456:NEW-SECRET-TOKEN" } });
+    click(one(root, "id", "al-on-crashloop"));
+    const thPod = one(root, "id", "al-th-podfailed");
+    (thPod.props.onInput as (e: unknown) => void)({ currentTarget: { value: "15" } });
+    const incPod = one(root, "id", "al-inc-podfailed");
+    (incPod.props.onChange as (e: unknown) => void)({ currentTarget: { value: "web, api" } });
+    const excPod = one(root, "id", "al-exc-podfailed");
+    (excPod.props.onChange as (e: unknown) => void)({ currentTarget: { value: "kube-system" } });
+    const repIn = one(root, "id", "al-in-repeat");
+    (repIn.props.onInput as (e: unknown) => void)({ currentTarget: { value: "8" } });
+    const maxIn = one(root, "id", "al-in-max");
+    (maxIn.props.onInput as (e: unknown) => void)({ currentTarget: { value: "30" } });
+    click(one(root, "id", "al-in-chat"));
+    const nsIn = one(root, "id", "al-in-ns");
+    (nsIn.props.onChange as (e: unknown) => void)({ currentTarget: { value: "web" } });
+
+    expect(textOf(one(root, "aria-label", "Save actions"))).toContain("changes");
+
+    // Save via SaveBar button (single step-up).
+    const saveBtn = findAll(one(root, "aria-label", "Save actions"), "button")[0]!;
+    click(saveBtn);
+    await tick();
+
+    expect(h.stepUps).toBe(1);
+    expect(h.tokens).toEqual([["prod", "123456:NEW-SECRET-TOKEN"]]);
+    expect(h.switches).toEqual([["prod", false]]);
+    expect(h.puts).toHaveLength(1);
+    expect(h.puts[0]![0]).toBe("prod");
+    expect(h.puts[0]![1].repeatHours).toBe(8);
+    expect(h.puts[0]![1].maxPerHour).toBe(30);
+    expect(h.puts[0]![1].chat).toBe(false);
+    expect(h.puts[0]![1].identity?.namespaces).toEqual(["web"]);
+    expect(h.puts[0]![1].rules?.crashloop?.enabled).toBe(false);
+    expect(h.puts[0]![1].rules?.podfailed?.threshold).toBe(15);
+    expect(onChanged).toHaveBeenCalled();
+    // Token input cleared and never shown in DOM.
+    expect(textOf(root)).not.toContain("NEW-SECRET-TOKEN");
+
+    // Mark bot token for clear with × icon, then Save.
+    click(one(root, "data-act", "token-clear"));
+    expect(textOf(one(root, "data-setting", "token"))).toContain("clearing");
+    click(saveBtn);
+    await tick();
+    expect(h.tokenClears).toEqual(["prod"]);
   });
 
-  it("shows a read error, reads again every 10 s in the background, and stops when closed", async () => {
-    h.answer = new Error("forbidden");
-    const root = mount();
-    await flush();
-    expect(textOf(root)).toContain("forbidden");
-    expect(textOf(root)).not.toContain("Loading");
-    h.answer = on();
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(h.reads.at(-1)).toEqual({ background: true });
-    expect(textOf(root)).not.toContain("forbidden");
+  it("enforces cluster-admin read-only fields (bot token, link/unlink, assistant) while letting cluster-admin save switch, rules, limits, and send test", async () => {
+    h.views.prod = makeView("prod", { canManageBot: false });
+    const { root } = mountDialog();
+    await tick();
+
+    // Bot token has no password input and shows read-only text.
+    expect(byProp(root, "id", "al-in-token")).toHaveLength(0);
+    expect(byProp(root, "data-token-readonly")).toHaveLength(1);
+    // Link & unlink icons are disabled; test icon is enabled!
+    expect(one(root, "data-act", "link").props.disabled).toBe(true);
+    expect(one(root, "data-act", "unlink").props.disabled).toBe(true);
+    expect(one(root, "data-act", "test").props.disabled).toBe(false);
+
+    // Pressing l or u warns super-admin only.
+    const wrap = one(root, "class", "set-wrap al-dlg-wrap");
+    (wrap.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("l"));
+    (wrap.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("u"));
+    expect(h.codes).toHaveLength(0);
+    expect(h.unlinks).toHaveLength(0);
+
+    // Pressing t sends test WITHOUT step-up!
+    (wrap.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("t"));
+    await tick();
+    expect(h.tests).toEqual(["prod"]);
+    expect(h.stepUps).toBe(0);
+
+    // Cluster-admin edits rules + repeatHours + switch and presses s to save -> patch omits chat/identity/model!
+    click(one(root, "id", "al-in-enabled"));
+    click(one(root, "id", "al-on-crashloop"));
+    (one(root, "id", "al-in-repeat").props.onInput as (e: unknown) => void)({ currentTarget: { value: "6" } });
+    (wrap.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("s"));
+    await tick();
+    expect(h.switches).toEqual([["prod", false]]);
+    expect(h.puts).toHaveLength(1);
+    expect(h.puts[0]![1].chat).toBeUndefined();
+    expect(h.puts[0]![1].identity).toBeUndefined();
+    expect(h.puts[0]![1].model).toBeUndefined();
+    expect(h.puts[0]![1].repeatHours).toBe(6);
+  });
+
+  it("handles row-level link code, unlink confirm dialog, test message, refresh, undo/reset, discard, keyboard cursor, and error states", async () => {
+    const { root, onCancel } = mountDialog();
+    await tick();
+    const wrap = one(root, "class", "set-wrap al-dlg-wrap");
+    const fire = (k: string, target?: unknown) => (wrap.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent(k, target));
+
+    // Link code via icon + inline callout.
+    click(one(root, "data-act", "link"));
+    await tick();
+    expect(h.codes).toEqual(["prod"]);
+    expect(textOf(one(root, "data-link-code"))).toContain("/link ABCD2345");
+
+    // Unlink via icon -> confirm dialog -> confirm.
+    click(one(root, "data-act", "unlink"));
+    await tick();
+    expect(textOf(root)).toContain("Unlink the Telegram group");
+    const form = findAll(root, "form")[0]!;
+    (form.props.onSubmit as (e: unknown) => void)({ preventDefault() {} });
+    await tick();
+    expect(h.unlinks).toEqual(["prod"]);
+
+    // Cursor movement j/k/g/G/PageDown/PageUp, Enter toggle, U undo, R reset, d discard.
+    fire("g");
+    fire("Enter"); // toggles Alerts switch
+    expect(textOf(one(root, "aria-label", "Save actions"))).toContain("1 change");
+    fire("U"); // undo row
+    expect(textOf(one(root, "aria-label", "Save actions"))).toContain("no changes");
+    fire("j"); // token row
+    fire("j"); // group row
+    fire("j"); // crashloop rule
+    fire(" "); // toggles crashloop off
+    expect(textOf(one(root, "aria-label", "Save actions"))).toContain("1 change");
+    fire("R"); // resets crashloop back to default (on)
+    expect(textOf(one(root, "aria-label", "Save actions"))).toContain("no changes");
+    fire("PageDown");
+    fire("PageUp");
+    fire("G");
+    fire("k");
+    fire("r"); // refresh
+    await tick();
+
+    // Discard with nothing changed warns; editing then d discards.
+    fire("d");
+    expect(flash).toHaveBeenCalledWith("no changes to discard", "warn");
+    click(one(root, "id", "al-on-crashloop"));
+    // Requesting close while dirty triggers discard guard dialog rather than closing immediately.
+    const modal = one(root, "data-modal");
+    (modal.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("Escape"));
+    expect(onCancel).not.toHaveBeenCalled();
+    fire("d");
+    expect(textOf(one(root, "aria-label", "Save actions"))).toContain("no changes");
+
+    // Save with nothing changed warns.
+    fire("s");
+    expect(flash).toHaveBeenCalledWith("nothing to save", "warn");
+
+    // Error on save keeps dialog open and flashes error; partial save reloads.
+    h.refuseCall = { fn: "settings", err: new Error("400 bad rule") };
+    click(one(root, "id", "al-in-enabled"));
+    click(one(root, "id", "al-on-crashloop"));
+    fire("s");
+    await tick();
+    expect(textOf(root)).toContain("bad rule");
+
+    // Non-storable file token display (primary with existingSecret) and load error.
     dispose();
-    const n = h.reads.length;
-    await vi.advanceTimersByTimeAsync(30_000);
-    expect(h.reads.length).toBe(n);
+    h.views.default = makeView("default", { tokenStorable: false, tokenSource: "file", ai: false, deliveries: [], linked: false, codeExpires: "2026-12-07T10:10:00Z" });
+    const dFile = mountDialog({ id: "default", displayName: "Primary", primary: true });
+    await tick();
+    expect(textOf(dFile.root)).toContain("alerts.telegram.existingSecret");
+    expect(textOf(dFile.root)).toContain("AI assistant is off");
+    expect(textOf(dFile.root)).toContain("Nothing sent yet.");
+    dispose();
+
+    h.views.broken = new Error("503 store down");
+    const dErr = mountDialog({ id: "broken" });
+    await tick();
+    expect(textOf(dErr.root)).toContain("store down");
   });
 
-  it("a refused step-up is flashed; the test message needs a linked group", async () => {
-    h.answer = on({ linked: false });
-    mount();
-    await flush();
-    press("alertsTest");
-    expect(flash).toHaveBeenCalledWith("no group is linked", "warn");
-    h.refuse = new Error("step-up cancelled");
-    press("alertsLink");
-    await flush();
-    expect(flash).toHaveBeenCalledWith("step-up cancelled", "err");
+  it("covers all row icons, undo/reset/activate across every row, Select changes, input blur keys, action error branches, and timer poll", async () => {
+    const focused = vi.fn();
+    vi.stubGlobal("window", {
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    innerHeight: 800,
+    innerWidth: 1200,
   });
+  vi.stubGlobal("document", {
+      activeElement: null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      getElementById: () => ({ focus: focused, scrollIntoView: vi.fn() }),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    });
+    vi.useFakeTimers();
 
-  it("edits every field; the namespaces, thresholds and selects are kept in the draft; d discards", async () => {
-    const root = mount();
-    await flush();
-    byId(root, "al-inc-crashloop").props.onChange({ currentTarget: { value: "web api" } });
-    byId(root, "al-th-podfailed").props.onInput({ currentTarget: { value: "x" } }); // not a number: 0
-    byId(root, "al-max").props.onInput({ currentTarget: { value: "30" } });
-    byId(root, "al-repeat").props.onInput({ currentTarget: { value: "" } });
-    byId(root, "al-max").props.onInput({ currentTarget: { value: "" } });
-    byId(root, "al-max").props.onInput({ currentTarget: { value: "40" } });
-    const pick = (id: string, downs: number) => {
-      const sel = byId(root, id);
-      const k = (key: string) => sel.props["on:keydown"]({ key, preventDefault() {}, stopPropagation() {} });
-      k("Enter");
-      for (let i = 0; i < downs; i++) k("ArrowDown");
-      k("Enter");
+    // Cluster with non-default values so every reset-to-default & undo icon is enabled.
+    h.views.prod = makeView("prod", {
+      enabled: true,
+      deploymentEnabled: false,
+      settings: makeSettings({
+        repeatHours: 12,
+        maxPerHour: 50,
+        chat: false,
+        identity: { role: "admin", namespaces: ["web"] },
+        model: "openai/gpt-4o",
+      }),
+    });
+    const { root } = mountDialog();
+    await tick();
+    const wrap = one(root, "class", "set-wrap al-dlg-wrap");
+    const fire = (k: string, target?: unknown) => (wrap.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent(k, target));
+
+    // Advance timer once to exercise background poll inside dialog.
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(h.viewReads.some(([, o]) => (o as { background?: boolean })?.background === true)).toBe(true);
+
+    // Trigger focus, inputBlurKeys (Enter & Escape), typing-target Escape, row click, and Select onChange.
+    const tokIn = one(root, "id", "al-in-token");
+    (tokIn.props.onFocus as () => void)();
+    (tokIn.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("Enter", { tagName: "INPUT" }));
+    (tokIn.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("Escape", { tagName: "INPUT" }));
+    fire("Escape", { tagName: "INPUT", type: "text" });
+    fire("a", { tagName: "INPUT", type: "text" });
+    fire("x"); // toggle clear token via keyboard
+    fire("U"); // undo token clear
+
+    // Click every setting row and its reset/undo buttons.
+    for (const setting of ["enabled", "token", "group", "repeatHours", "maxPerHour", "chat", "role", "namespaces", "model"]) {
+      click(one(root, "data-setting", setting));
+    }
+    for (const k of KINDS) {
+      click(one(root, "data-rule", k));
+    }
+    // Exercise Select dropdowns (role & model) and numeric/ns focus handlers.
+    const roleBtn = one(root, "id", "al-in-role");
+    click(roleBtn);
+    const roleOpts = walk(root, (n) => n.props.role === "option");
+    if (roleOpts[1]) click(roleOpts[1]);
+    const modelBtn = one(root, "id", "al-in-model");
+    click(modelBtn);
+    const modelOpts = walk(root, (n) => n.props.role === "option");
+    if (modelOpts[0]) click(modelOpts[0]);
+
+    for (const id of ["al-th-podfailed", "al-inc-podfailed", "al-exc-podfailed", "al-in-repeat", "al-in-max", "al-in-ns"]) {
+      (one(root, "id", id).props.onFocus as () => void)();
+    }
+
+    // Exercise Reset (↺) and Undo (↶) icons across all rows.
+    const resets = walk(root, (n) => n.tag === "button" && n.props.title?.startsWith("Reset"));
+    for (const b of resets) click(b);
+    const undos = walk(root, (n) => n.tag === "button" && n.props.title === "Undo change (U)");
+    for (const b of undos) click(b);
+    click(one(root, "aria-label", "Undo bot token change"));
+
+    // Exercise keyboard activateRow (Enter) on every single row from top to bottom + U/R.
+    fire("g");
+    for (let i = 0; i < 15; i++) {
+      fire("Enter");
+      fire("R");
+      fire("U");
+      fire("j");
+    }
+
+    // Exercise ConfirmDialog cancel on unlink.
+    fire("u");
+    await tick();
+    const cancelBtn = walk(root, (n) => n.tag === "button" && plain(n).includes("Cancel"))[0];
+    if (cancelBtn) click(cancelBtn);
+
+    // Exercise error paths of link, unlink, test, and disabled guards.
+    h.refuseCall = { fn: "link", err: new Error("link boom") };
+    fire("l");
+    await tick();
+    expect(textOf(root)).toContain("link boom");
+
+    h.refuseCall = { fn: "test", err: new Error("test boom") };
+    fire("t");
+    await tick();
+    expect(textOf(root)).toContain("test boom");
+
+    h.refuseCall = { fn: "unlink", err: new Error("unlink boom") };
+    fire("u");
+    await tick();
+    const form = findAll(root, "form")[0]!;
+    (form.props.onSubmit as (e: unknown) => void)({ preventDefault() {} });
+    await tick();
+    expect(textOf(root)).toContain("unlink boom");
+
+    // Exercise refresh icon + close keys × icon.
+    click(one(root, "data-act", "keys"));
+    click(one(root, "aria-label", "Close keyboard shortcuts"));
+    click(one(root, "data-act", "refresh"));
+    await tick();
+    dispose();
+
+    // Alerts off + unlinked guards on link/unlink/test + non-storable no-key note.
+    h.refuseCall = null;
+    h.views.prod = makeView("prod", { enabled: false, linked: false, tokenSet: false, tokenStorable: false, tokenSource: undefined, tokenProblem: "missing key" });
+    const dOff = mountDialog();
+    await tick();
+    const wrapOff = one(dOff.root, "class", "set-wrap al-dlg-wrap");
+    (wrapOff.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("l"));
+    (wrapOff.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("u"));
+    (wrapOff.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("t"));
+    expect(textOf(dOff.root)).toContain("no key to store a token");
+    dispose();
+
+    // Cluster-admin activateRow on group (triggers test) and chat (read-only no-op), plus resetRowToDefault no-op.
+    h.views.prod = makeView("prod", { canManageBot: false, enabled: true, linked: true });
+    const dCA = mountDialog();
+    await tick();
+    const wrapCA = one(dCA.root, "class", "set-wrap al-dlg-wrap");
+    const fireCA = (k: string) => (wrapCA.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent(k));
+    fireCA("g");
+    fireCA("j"); // token (no-op)
+    fireCA("Enter");
+    fireCA("j"); // group -> triggers test!
+    fireCA("Enter");
+    await tick();
+    expect(h.tests).toContain("prod");
+    fireCA("G"); // model -> resetRowToDefault no-op for !canManageBot
+    fireCA("R");
+    fireCA("k"); // namespaces
+    fireCA("k"); // role
+    fireCA("k"); // chat -> Enter no-op for !canManageBot
+    fireCA("Enter");
+    dispose();
+
+    // AlertsSection: selection clamping when cluster count shrinks + tokenProblem when enabled + onChanged callback.
+    h.overview = {
+      superAdmin: true,
+      clusters: [
+        makeSummary("default", { enabled: true, tokenSet: false, tokenProblem: "bad key", tokenSource: "file" }),
+        makeSummary("prod"),
+      ],
     };
-    pick("al-role", 2);
-    pick("al-model", 1);
-    expect(byId(root, "al-inc-crashloop").props.value).toBe("web, api");
-    expect(byId(root, "al-th-podfailed").props.value).toBe(0);
-    expect(byId(root, "al-repeat").props.value).toBe(0);
-    expect(byId(root, "al-role").props["data-value"]).toBe("admin");
-    expect(byId(root, "al-model").props["data-value"]).toBe("p/m");
-    // The rules without a threshold or a scope show a dash.
-    const security = all(root).find((n) => n.props["data-rule"] === "security")!;
-    expect(findAll(security, "td").map(textOf)).toEqual(["-", "-", "-"]);
-    expect(findAll(all(root).find((n) => n.props["data-rule"] === "crashloop")!, "td").map(textOf)[0]).toBe("-");
-    press("alertsSave");
-    await flush();
-    expect(h.puts[0]).toMatchObject({ maxPerHour: 40, repeatHours: 0, model: "p/m", identity: { role: "admin" } });
-    // d with a draft: discarded.
-    byId(root, "al-chat").props.onChange({ currentTarget: { checked: false } });
-    press("alertsDiscard");
-    expect(flash).toHaveBeenLastCalledWith("changes discarded");
-    expect(byId(root, "al-chat").props.checked).toBe(true);
+    const secRoot = mountSection();
+    await tick();
+    pressOverview("down"); // sel = 1
+    h.overview = { superAdmin: true, clusters: [makeSummary("default")] };
+    pressOverview("alertsRefresh");
+    await tick();
+    expect(one(secRoot, "data-cluster", "default").props["aria-selected"]).toBe(true);
+    // Open dialog from overview and save so onChanged reloads overview.
+    h.views.default = makeView("default");
+    pressOverview("select");
+    await tick();
+    click(one(secRoot, "id", "al-in-enabled"));
+    const saveBtn = findAll(one(secRoot, "aria-label", "Save actions"), "button")[0]!;
+    click(saveBtn);
+    await tick();
+    expect(h.overviewReads.length).toBeGreaterThanOrEqual(3);
   });
 
-  it("a threshold left empty in the saved rule shows an empty field", async () => {
-    const a = on();
-    delete a.settings.rules.pvcusage.threshold;
-    h.answer = a;
-    const root = mount();
-    await flush();
-    expect(byId(root, "al-th-pvcusage").props.value).toBe("");
-  });
-
-  it("an edit that lands after the alerts were turned off changes nothing", async () => {
-    const root = mount();
-    await flush();
-    const chat = byId(root, "al-chat");
-    h.answer = { enabled: false };
-    press("alertsRefresh");
-    await flush();
-    chat.props.onChange({ currentTarget: { checked: false } });
-    expect(view).not.toBeNull();
-    press("alertsSave"); // off: the keys of the settings do nothing
-    expect(flash).not.toHaveBeenCalled();
-    expect(textOf(root)).toContain("Alerts are off");
-  });
-
-  it("scrolls with the move keys, Enter clicks the focused button, and the keys wait while the dialog is open", async () => {
-    const root = mount();
-    await flush();
-    const region = byId(root, "alerts-root") as any;
-    Object.assign(region, { clientHeight: 400, scrollHeight: 2000, scrollBy: vi.fn(), scrollTo: vi.fn() });
-    for (const a of ["down", "up", "pageDown", "pageUp", "top", "bottom", "nope"]) press(a);
-    expect(region.scrollBy.mock.calls).toEqual([[{ top: 48 }], [{ top: -48 }], [{ top: 352 }], [{ top: -352 }]]);
-    expect(region.scrollTo.mock.calls).toEqual([[{ top: 0 }], [{ top: 2000 }]]);
-    // Enter: the button the focus is in is clicked; elsewhere, nothing.
-    const click = vi.fn();
-    press2("select", { target: { closest: (s: string) => (s === "button" ? { click } : null) } });
-    expect(click).toHaveBeenCalled();
-    press2("select", { target: { closest: () => null } });
-    press2("select", { target: {} });
-    press2("select");
-    expect(click).toHaveBeenCalledTimes(1);
-    // The dialog: the keys wait; its Cancel and its backdrop close it.
-    h.answer = on({ chatTitle: "" });
-    press("alertsRefresh");
-    await flush();
-    press("alertsUnlink");
-    expect(textOf(byAttr(root, "data-modal")!)).toContain("k9w stops sending to the group");
-    press("escape");
-    expect(back).not.toHaveBeenCalled();
-    findAll(byAttr(root, "data-modal")!, "button").find((b) => textOf(b) === "&lt;Cancel&gt;")!.props.onClick();
-    expect(byAttr(root, "data-modal")).toBeUndefined();
-    press("alertsUnlink");
-    const modal = byAttr(root, "data-modal")!;
-    modal.props.onMouseDown({ target: modal, preventDefault() {} });
-    expect(byAttr(root, "data-modal")).toBeUndefined();
-    expect(h.unlinks).toBe(0);
+  it("mounts ClusterAlertsPanel standalone as a tab with ref handle, onDirtyChange and onDisplayName", async () => {
+    h.views.prod = makeView("prod", { displayName: "Production" });
+    let api: ClusterAlertsPanelHandle | undefined;
+    const dirtyEvents: boolean[] = [];
+    const names: string[] = [];
+    const root = createNode("root");
+    dispose = render(
+      () =>
+        createComponent(ClusterAlertsPanel as any, {
+          cluster: { id: "prod" },
+          onDirtyChange: (d: boolean) => dirtyEvents.push(d),
+          onDisplayName: (n: string) => names.push(n),
+          ref: (a: ClusterAlertsPanelHandle) => (api = a),
+        }),
+      root,
+    );
+    await tick();
+    expect(api).toBeDefined();
+    expect(api!.isDirty()).toBe(false);
+    expect(names).toContain("Production");
+    // No Modal wrapper when mounted directly as a tab.
+    expect(findAll(root, "div").filter((n) => n.props["data-modal"] !== undefined)).toHaveLength(0);
+    // Editing marks dirty via callback & handle, discard() resets cleanly.
+    click(one(root, "id", "al-in-enabled"));
+    expect(api!.isDirty()).toBe(true);
+    expect(dirtyEvents[dirtyEvents.length - 1]).toBe(true);
+    api!.discard();
+    expect(api!.isDirty()).toBe(false);
+    expect(dirtyEvents[dirtyEvents.length - 1]).toBe(false);
+    api!.focus();
   });
 });

@@ -20,8 +20,8 @@ export const SECTIONS = [
 
 export type AdminSection = (typeof SECTIONS)[number]["id"];
 
-/** The sections of a k9w cluster admin: the accounts, events and statistics of its clusters, and their names. */
-export const CLUSTER_ADMIN_SECTIONS: readonly AdminSection[] = ["users", "clusters", "stats", "audit"];
+/** The sections of a k9w cluster admin: the accounts, clusters, alerts, events and statistics of its clusters. */
+export const CLUSTER_ADMIN_SECTIONS: readonly AdminSection[] = ["users", "clusters", "alerts", "stats", "audit"];
 
 /** The sections an administrator sees: all for a super-admin. */
 export function sectionsFor(superAdmin: boolean): readonly (typeof SECTIONS)[number][] {

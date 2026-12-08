@@ -51,6 +51,7 @@ import { CLUSTER_COLS, clusterBody, clusterRows, errorDetail, lookClass, modeCla
 import { ClusterMark } from "../components/ClusterMark";
 import { EditModal } from "../components/EditModal";
 import { columnUnderMouse, GlossaryDialog } from "../components/GlossaryDialog";
+import { lazyDialog } from "../components/Lazy";
 import { CLUSTER_PAGES, pageOfColumn } from "../glossary";
 import { visible } from "../text/visible";
 import type { Action, Binding } from "../keys";
@@ -62,7 +63,13 @@ import { focusGrid, tableKeys, TableFrame } from "./TableView";
 
 const REFRESH_MS = 60_000;
 
-type Dlg = { k: "info"; page: number } | { k: "form"; cluster?: AdminCluster } | { k: "confirm"; id: string } | { k: "primary" } | { k: "access"; cluster: AdminCluster } | { k: "promoted"; links: PromotedLink[]; then?: () => void } | { k: "look"; cluster: AdminCluster } | { k: "metrics"; cluster: AdminCluster } | { k: "sizing"; sw: SizingSwitch };
+const ClusterAlertsDialog = lazyDialog(
+  () => import("./alerts/ClusterAlertsDialog"),
+  "the cluster alerts dialog",
+  (p) => p.onCancel(),
+);
+
+type Dlg = { k: "info"; page: number } | { k: "form"; cluster?: AdminCluster } | { k: "confirm"; id: string } | { k: "primary" } | { k: "access"; cluster: AdminCluster } | { k: "promoted"; links: PromotedLink[]; then?: () => void } | { k: "look"; cluster: AdminCluster } | { k: "metrics"; cluster: AdminCluster } | { k: "alerts"; cluster: AdminCluster } | { k: "sizing"; sw: SizingSwitch };
 
 const PRIMARY_KEYS = ["kubeconfig", "context"] as const;
 
@@ -276,6 +283,9 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
         // sees whether there is one and of what kind (the server leaves the address out).
         if (restricted()) return void metricsLook(c);
         if (canWrite("metrics source")) setDlg({ k: "metrics", cluster: c });
+        return;
+      case "clusterAlerts":
+        if ((c = cur())) setDlg({ k: "alerts", cluster: c });
         return;
       case "clusterTest":
         if ((c = cur())) void runTest(c);
@@ -663,6 +673,8 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
             <LookDialog cluster={d.cluster} onSave={onLookSave} onCancel={close} />
           ) : d.k === "metrics" ? (
             <MetricsDialog cluster={d.cluster} load={() => getMetricsSource(d.cluster.id)} onSave={onMetricsSave} onTest={onMetricsTest} onClear={onMetricsClear} onCancel={close} />
+          ) : d.k === "alerts" ? (
+            <ClusterAlertsDialog cluster={d.cluster} onCancel={close} onFlash={env.flash} />
           ) : d.k === "sizing" ? (
             <ConfirmDialog
               title={d.sw.enabled ? "Turn right-sizing off" : "Turn right-sizing on"}

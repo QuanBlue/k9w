@@ -36,6 +36,7 @@ const h = vi.hoisted(() => ({
   accessDlgProps: null as any,
   lookDlgProps: null as any,
   metricsDlgProps: null as any,
+  alertsDlgProps: null as any,
   promotedDlgProps: null as any,
   confirmDlgProps: null as any,
   rbacDlgProps: null as any,
@@ -64,6 +65,13 @@ vi.mock("../api", async (orig) => ({
 
 vi.mock("../auth/stepup", () => ({
   withStepUp: (fn: () => Promise<unknown>) => h.withStepUp(fn),
+}));
+
+vi.mock("../components/Lazy", () => ({
+  lazyDialog: (_load: unknown, _what: string, _close: unknown) => (p: any) => {
+    h.alertsDlgProps = p;
+    return createNode("alerts-dlg");
+  },
 }));
 
 vi.mock("./TableView", () => ({
@@ -281,6 +289,7 @@ beforeEach(() => {
   h.accessDlgProps = null;
   h.lookDlgProps = null;
   h.metricsDlgProps = null;
+  h.alertsDlgProps = null;
   h.getMetricsSource.mockReset();
   h.putMetricsSource.mockReset();
   h.clearMetricsSource.mockReset();
@@ -355,6 +364,11 @@ describe("ClustersView", () => {
     expect(h.editModalProps.items[0].title).toBe("Edit (e)");
     h.editModalProps.onClose();
     d2();
+
+    // Trigger alerts dialog via key n (not in the row menu or old edit modal).
+    t.view().act({ action: "clusterAlerts" } as Binding, {} as KeyboardEvent);
+    expect(h.alertsDlgProps?.cluster?.id).toBe("prod");
+    h.alertsDlgProps.onCancel();
 
     const d3 = render(() => h.frameProps.rowActions("missing"), rowRoot);
     expect(h.rowActionsProps.items).toEqual([]);
@@ -687,7 +701,7 @@ describe("ClustersView", () => {
     const te = setup();
     await vi.advanceTimersByTimeAsync(10);
     expect(h.frameProps.error).toContain("cannot read the clusters: server down");
-    for (const a of ["clusterEdit", "clusterAccess", "clusterLook", "clusterMetrics", "clusterTest", "clusterDelete", "select"]) {
+    for (const a of ["clusterEdit", "clusterAccess", "clusterLook", "clusterMetrics", "clusterAlerts", "clusterTest", "clusterDelete", "select"]) {
       te.view().act({ action: a } as Binding, {} as KeyboardEvent);
     }
     te.view().act({ action: "clusterRbac" } as Binding, {} as KeyboardEvent);

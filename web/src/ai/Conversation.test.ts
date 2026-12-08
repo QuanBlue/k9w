@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSignal } from "solid-js";
 import { createComponent, createElement, createNode, findAll, insert, render, textOf, type Node } from "../test/renderer";
+import { ApiError } from "../api";
 import { DISCOVERY } from "../test/fixtures";
 import { Registry } from "../resources";
 import { prefillAssistant, prefillText } from "./prefill";
@@ -43,13 +44,31 @@ vi.mock("./guard", async (importOriginal) => {
   };
 });
 
-const apiHook = vi.hoisted(() => ({ list: null as null | (() => Promise<any>), del: null as null | ((id: string) => Promise<any>) }));
+const apiHook = vi.hoisted(() => ({
+  list: null as null | (() => Promise<any>),
+  del: null as null | ((id: string) => Promise<any>),
+  rename: null as null | ((id: string, title: string) => Promise<any>),
+}));
+const menuHook = vi.hoisted(() => ({
+  last: null as null | { title: string; items: { label: string; key?: string; danger?: boolean; run: () => void }[] },
+}));
+vi.mock("../components/ContextMenu", async (importOriginal) => {
+  const mod = await importOriginal<typeof import("../components/ContextMenu")>();
+  return {
+    ...mod,
+    menuAt: (e: MouseEvent, title: string, items: any[]) => {
+      menuHook.last = { title, items };
+      mod.menuAt(e, title, items);
+    },
+  };
+});
 vi.mock("./api", async (importOriginal) => {
   const mod = await importOriginal<typeof import("./api")>();
   return {
     ...mod,
     listConversations: () => (apiHook.list ? apiHook.list() : mod.listConversations()),
     deleteConversation: (id: string) => (apiHook.del ? apiHook.del(id) : mod.deleteConversation(id)),
+    renameConversation: (id: string, title: string) => (apiHook.rename ? apiHook.rename(id, title) : mod.renameConversation(id, title)),
   };
 });
 
@@ -105,6 +124,7 @@ function patchNode(n: Node, listenersMap: WeakMap<Node, Map<string, Set<(e: any)
   a.selectionStart = a.selectionStart ?? 0;
   a.selectionEnd = a.selectionEnd ?? 0;
   a.focus = vi.fn();
+  a.select = vi.fn();
   a.blur = vi.fn();
   a.scrollIntoView = vi.fn();
   a.setSelectionRange = vi.fn((s: number, e: number) => {
@@ -1304,6 +1324,8 @@ describe("Conversation: less common turns", () => {
   afterEach(() => {
     apiHook.list = null;
     apiHook.del = null;
+    apiHook.rename = null;
+    menuHook.last = null;
     vi.useRealTimers();
     vi.unstubAllGlobals();
   });
@@ -1662,6 +1684,325 @@ describe("Conversation: less common turns", () => {
     m.env.docListeners.get("selectionchange")?.forEach((fn) => fn({}));
     m.patch();
     expect(byClass(m.root, "ai-cite-btn")).toHaveLength(before);
+    m.dispose();
+  });
+
+  it("closes /help with Escape and with its close button", async () => {
+    const m = mountConv();
+    m.focusInside();
+    const run = async (cmd: string) => {
+      m.type(cmd);
+      m.key("Enter", { target: m.textarea() });
+      await flush();
+      m.patch();
+    };
+    await run("/help");
+    expect(byClass(m.root, "ai-help")).toHaveLength(1);
+
+    // Escape closes the help note
+    const esc = m.key("Escape", { target: m.textarea() });
+    expect(esc.preventDefault).toHaveBeenCalled();
+    m.patch();
+    expect(byClass(m.root, "ai-help")).toHaveLength(0);
+
+    // Open /help again and close via the close button
+    await run("/help");
+    const closeBtn = byClass(m.root, "ai-help-close")[0]!;
+    const pd = vi.fn();
+    closeBtn.props.onMouseDown({ preventDefault: pd });
+    expect(pd).toHaveBeenCalled();
+    const sp = vi.fn();
+    closeBtn.props.onClick({ stopPropagation: sp });
+    expect(sp).toHaveBeenCalled();
+    m.patch();
+    expect(byClass(m.root, "ai-help")).toHaveLength(0);
+    m.dispose();
+  });
+
+  it("removes a 404 conversation when opening fails and clears the flash note after 4s", async () => {
+    vi.useFakeTimers();
+    try {
+      const convs: ConversationSummary[] = [
+        { id: "c1", title: "Gone", updated: new Date().toISOString(), model: "openai/gpt-4" },
+        { id: "c2", title: "Keep", updated: new Date().toISOString(), model: "openai/gpt-4" },
+      ];
+      apiHook.list = async () => ({ conversations: convs });
+      const m = mountConv({ mode: "full" });
+      m.focusInside();
+      await flush();
+      m.patch();
+      expect(byClass(m.root, "ai-side-row")).toHaveLength(3);
+
+      (m.st.store.open as any).mockRejectedValueOnce(new ApiError(404, "not_found", "missing"));
+      byClass(m.root, "ai-side-row")[1]!.props.onClick();
+      await flush();
+      m.patch();
+      expect(byClass(m.root, "ai-side-row")).toHaveLength(2);
+      expect(textOf(m.root)).toContain("That conversation no longer exists");
+
+      vi.advanceTimersByTime(4000);
+      m.patch();
+      expect(textOf(m.root)).not.toContain("That conversation no longer exists");
+      m.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("supports inline rename, delete, cancel, and context menus in full-screen sidebar and /history", async () => {
+    const convs: ConversationSummary[] = [
+      { id: "c1", title: "First", updated: new Date().toISOString(), model: "openai/gpt-4" },
+      { id: "c2", title: "", updated: new Date(Date.now() - 1000).toISOString(), model: "openai/gpt-4" },
+      { id: "c3", title: "Third", updated: new Date(Date.now() - 2000).toISOString(), model: "openai/gpt-4" },
+    ];
+    apiHook.list = async () => ({ conversations: convs });
+    const m = mountConv({ mode: "full", state: { conv: "c1" } });
+    m.focusInside();
+    await flush();
+    m.patch();
+
+    const side = byClass(m.root, "ai-side")[0]!;
+    side.props["on:focusin"]?.();
+
+    // Pressing r or d on row 0 ("New conversation") does nothing
+    m.key("g", { target: side });
+    expect(m.key("r", { target: side }).preventDefault).not.toHaveBeenCalled();
+    expect(m.key("d", { target: side }).preventDefault).not.toHaveBeenCalled();
+
+    // Move to row 1 ("First") and press r to start inline rename
+    m.key("j", { target: side });
+    m.key("r", { target: side });
+    await flush();
+    m.patch();
+    let inp = byClass(m.root, "ai-rename")[0]! as any;
+    expect(inp).toBeDefined();
+    expect(inp.focus).toHaveBeenCalled();
+    expect(inp.select).toHaveBeenCalled();
+
+    // Global onKey ignores keys targeting .ai-rename
+    expect(m.key("x", { target: inp }).preventDefault).not.toHaveBeenCalled();
+
+    // Click inside rename field stops propagation; composing Enter is ignored; non-Enter/Esc key ignored
+    const sp = vi.fn();
+    inp.props.onClick({ stopPropagation: sp });
+    expect(sp).toHaveBeenCalled();
+    inp.props.onKeyDown({ key: "Enter", isComposing: true, preventDefault: vi.fn(), stopPropagation: vi.fn() });
+    inp.props.onKeyDown({ key: "a", isComposing: false, preventDefault: vi.fn(), stopPropagation: vi.fn() });
+
+    // Empty title shows validation error; typing clears error
+    inp.props.onInput({ currentTarget: { value: "   " } });
+    inp.props.onKeyDown({ key: "Enter", isComposing: false, preventDefault: vi.fn(), stopPropagation: vi.fn() });
+    await flush();
+    m.patch();
+    expect(byClass(m.root, "ai-rename-err")).toHaveLength(1);
+    inp.props.onInput({ currentTarget: { value: "Renamed" } });
+    m.patch();
+    expect(byClass(m.root, "ai-rename-err")).toHaveLength(0);
+
+    // Non-404 Error and non-Error rejections show error in rename field
+    apiHook.rename = async () => Promise.reject(new Error("boom"));
+    inp.props.onKeyDown({ key: "Enter", isComposing: false, preventDefault: vi.fn(), stopPropagation: vi.fn() });
+    await flush();
+    m.patch();
+    expect(textOf(byClass(m.root, "ai-rename-err")[0]!)).toContain("cannot rename it: boom");
+
+    apiHook.rename = async () => Promise.reject("plain-fail");
+    inp.props.onKeyDown({ key: "Enter", isComposing: false, preventDefault: vi.fn(), stopPropagation: vi.fn() });
+    await flush();
+    m.patch();
+    expect(textOf(byClass(m.root, "ai-rename-err")[0]!)).toContain("cannot rename it: plain-fail");
+
+    // In-flight rename ignores a second Enter (editBusy guard), then succeeds with undefined sum.title fallback
+    let resolveRename!: (v: any) => void;
+    apiHook.rename = () => new Promise((r) => (resolveRename = r));
+    inp.props.onKeyDown({ key: "Enter", isComposing: false, preventDefault: vi.fn(), stopPropagation: vi.fn() });
+    inp.props.onKeyDown({ key: "Enter", isComposing: false, preventDefault: vi.fn(), stopPropagation: vi.fn() });
+    resolveRename({});
+    await flush();
+    m.patch();
+    expect(byClass(m.root, "ai-rename")).toHaveLength(0);
+    expect(textOf(side)).toContain("Renamed");
+
+    // Row action buttons (Rename & Delete): onMouseDown preventDefault + onClick
+    const rowBtns = byClass(m.root, "ai-row-act")[0]!.kids.filter((k) => k.tag === "button");
+    const pdBtn = vi.fn();
+    rowBtns[0]!.props.onMouseDown({ preventDefault: pdBtn });
+    expect(pdBtn).toHaveBeenCalled();
+    rowBtns[0]!.props.onClick({ stopPropagation: vi.fn() });
+    await flush();
+    m.patch();
+    // Escape cancels rename and returns focus via backSide
+    inp = byClass(m.root, "ai-rename")[0]!;
+    inp.props.onKeyDown({ key: "Escape", isComposing: false, preventDefault: vi.fn(), stopPropagation: vi.fn() });
+    await flush();
+    m.patch();
+    expect(byClass(m.root, "ai-rename")).toHaveLength(0);
+
+    // Rename returning 404 on a non-current conv (c2) removes it without clearing current conv
+    m.key("j", { target: side });
+    m.key("r", { target: side });
+    await flush();
+    m.patch();
+    inp = byClass(m.root, "ai-rename")[0]!;
+    inp.props.onInput({ currentTarget: { value: "Second" } });
+    apiHook.rename = async () => Promise.reject(new ApiError(404, "not_found", "gone"));
+    inp.props.onKeyDown({ key: "Enter", isComposing: false, preventDefault: vi.fn(), stopPropagation: vi.fn() });
+    await flush();
+    m.patch();
+    expect(m.st.store.newConversation).not.toHaveBeenCalled();
+    expect(textOf(m.root)).toContain("that conversation is gone");
+
+    // Rename returning 404 on the current conv (c1) calls st.newConversation()
+    m.key("k", { target: side });
+    m.key("r", { target: side });
+    await flush();
+    m.patch();
+    inp = byClass(m.root, "ai-rename")[0]!;
+    inp.props.onInput({ currentTarget: { value: "GoneCur" } });
+    apiHook.rename = async () => Promise.reject(new ApiError(404, "not_found", "gone"));
+    inp.props.onKeyDown({ key: "Enter", isComposing: false, preventDefault: vi.fn(), stopPropagation: vi.fn() });
+    await flush();
+    m.patch();
+    expect(m.st.store.newConversation).toHaveBeenCalledTimes(1);
+
+    // Context menu on "New conversation" row runs newFromSide (keep list narrowed to c3)
+    apiHook.list = async () => ({ conversations: [convs[2]!] });
+    const newRow = byClass(m.root, "ai-side-new")[0]!;
+    newRow.props.onContextMenu({ preventDefault: vi.fn(), clientX: 10, clientY: 20 });
+    expect(menuHook.last?.title).toBe("Conversations");
+    menuHook.last!.items[0]!.run();
+    await flush();
+    m.patch();
+    expect(m.st.store.newConversation).toHaveBeenCalledTimes(2);
+
+    // Context menu on remaining sidebar row (c3): Open, Rename, Delete
+    const c3Row = byClass(m.root, "ai-side-row")[1]!;
+    c3Row.props.onContextMenu({ preventDefault: vi.fn(), clientX: 15, clientY: 25 });
+    expect(menuHook.last?.title).toBe("Third");
+    menuHook.last!.items[0]!.run(); // Open
+    await flush();
+    expect(m.st.store.open).toHaveBeenCalledWith("c3");
+    menuHook.last!.items[1]!.run(); // Rename
+    await flush();
+    m.patch();
+    expect(byClass(m.root, "ai-rename")).toHaveLength(1);
+    byClass(m.root, "ai-rename")[0]!.props.onKeyDown({ key: "Escape", isComposing: false, preventDefault: vi.fn(), stopPropagation: vi.fn() });
+    await flush();
+    m.patch();
+    menuHook.last!.items[2]!.run(); // Delete -> opens ConfirmDialog
+    m.patch();
+    // Cancel in full-screen (histOpen false) focuses sidebar
+    const cancelBtn = walk(m.root).find((n) => n.tag === "button" && textOf(n).includes("Cancel"))!;
+    cancelBtn.props.onClick();
+    await flush();
+    m.patch();
+    expect(textOf(m.root)).not.toContain("Delete Third?");
+
+    // Delete via sidebar row action button & via d key with 404 from API (treated as deleted)
+    const delRowBtn = byClass(m.root, "ai-row-act")[0]!.kids.filter((k) => k.tag === "button")[1]!;
+    const pdDel = vi.fn();
+    delRowBtn.props.onMouseDown({ preventDefault: pdDel });
+    expect(pdDel).toHaveBeenCalled();
+    delRowBtn.props.onClick({ stopPropagation: vi.fn() });
+    m.patch();
+    expect(textOf(m.root)).toContain("Delete Third?");
+    apiHook.del = async () => Promise.reject(new ApiError(404, "not_found", "already gone"));
+    apiHook.list = async () => ({ conversations: [] });
+    const form = walk(m.root).find((n) => n.tag === "form" && textOf(n).includes("This cannot be undone"))!;
+    // Calling onSubmit twice exercises both the delete and the `!c` guard
+    form.props.onSubmit({ preventDefault() {} });
+    form.props.onSubmit({ preventDefault() {} });
+    await flush();
+    m.patch();
+    expect(byClass(m.root, "ai-side-row")).toHaveLength(1);
+
+    // Sidebar d key on a row
+    apiHook.list = async () => ({ conversations: [{ id: "c4", title: "", updated: new Date().toISOString(), model: "openai/gpt-4" }] });
+    const m2 = mountConv({ mode: "full" });
+    m2.focusInside();
+    await flush();
+    m2.patch();
+    const side2 = byClass(m2.root, "ai-side")[0]!;
+    side2.props["on:focusin"]?.();
+    m2.key("j", { target: side2 });
+    // Context menu on untitled conversation uses "(untitled)"
+    byClass(m2.root, "ai-side-row")[1]!.props.onContextMenu({ preventDefault: vi.fn(), clientX: 5, clientY: 5 });
+    expect(menuHook.last?.title).toBe("(untitled)");
+    m2.key("d", { target: side2 });
+    m2.patch();
+    expect(textOf(m2.root)).toContain("Delete (untitled)?");
+    m2.dispose();
+    m.dispose();
+  });
+
+  it("supports rename, context menu, and delete cancel in /history and drawer mode", async () => {
+    const convs: ConversationSummary[] = [
+      { id: "h1", title: "HistOne", updated: new Date().toISOString(), model: "openai/gpt-4" },
+    ];
+    apiHook.list = async () => ({ conversations: convs });
+    const m = mountConv({ mode: "drawer" });
+    m.focusInside();
+    const run = async (cmd: string) => {
+      m.type(cmd);
+      m.key("Enter", { target: m.textarea() });
+      await flush();
+      m.patch();
+    };
+
+    // /history with one row: r starts rename, sum.title returned, context menu opens
+    await run("/history");
+    m.key("r");
+    await flush();
+    m.patch();
+    const inp = byClass(m.root, "ai-rename")[0]!;
+    inp.props.onInput({ currentTarget: { value: "HistRenamed" } });
+    apiHook.rename = async (_id, title) => {
+      convs[0] = { ...convs[0]!, title };
+      return convs[0]!;
+    };
+    inp.props.onKeyDown({ key: "Enter", isComposing: false, preventDefault: vi.fn(), stopPropagation: vi.fn() });
+    await flush();
+    m.patch();
+    expect(textOf(m.root)).toContain("HistRenamed");
+
+    // Context menu on history row runs Open
+    byClass(m.root, "ai-hist-item")[0]!.props.onContextMenu({ preventDefault: vi.fn(), clientX: 1, clientY: 2 });
+    expect(menuHook.last?.title).toBe("HistRenamed");
+    menuHook.last!.items[0]!.run();
+    await flush();
+    expect(m.st.store.open).toHaveBeenCalledWith("h1");
+
+    // Reopen /history, open delete confirm, cancel while histOpen() is true
+    await run("/history");
+    m.key("d");
+    m.patch();
+    walk(m.root).find((n) => n.tag === "button" && textOf(n).includes("Cancel"))!.props.onClick();
+    m.patch();
+    expect(textOf(m.root)).toContain("HistRenamed");
+
+    // Close /history while delete confirm is triggered via menu, then cancel in drawer mode (!histOpen && !full -> focusInput)
+    byClass(m.root, "ai-hist-item")[0]!.props.onContextMenu({ preventDefault: vi.fn(), clientX: 1, clientY: 2 });
+    m.key("Escape"); // closes history
+    menuHook.last!.items[2]!.run(); // opens delete dialog with histOpen() === false in drawer mode
+    m.patch();
+    walk(m.root).find((n) => n.tag === "button" && textOf(n).includes("Cancel"))!.props.onClick();
+    await flush();
+    m.patch();
+    // Delete in drawer mode with histOpen() === false hits focusInput() on line 688
+    menuHook.last!.items[2]!.run();
+    m.patch();
+    apiHook.del = async () => ({});
+    confirmDelete(m.root);
+    await flush();
+    m.patch();
+
+    // Empty /history: pressing r hits startRename(undefined, backHist)
+    apiHook.list = async () => ({ conversations: [] });
+    await run("/history");
+    m.key("r");
+    await flush();
+    m.patch();
+    expect(byClass(m.root, "ai-rename")).toHaveLength(0);
     m.dispose();
   });
 });

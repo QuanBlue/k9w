@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, setCsrfToken } from "../api";
-import { deleteConversation, getAiInfo, getConversation, listConversations } from "./api";
+import { deleteConversation, getAiInfo, getConversation, listConversations, renameConversation } from "./api";
 
 function mockFetch(handler: (url: string, init?: RequestInit) => Response | Promise<Response>) {
   const calls: { url: string; init?: RequestInit }[] = [];
@@ -49,17 +49,21 @@ describe("ai/api", () => {
     await expect(getAiInfo()).rejects.toBeInstanceOf(ApiError);
   });
 
-  it("listConversations, getConversation, and deleteConversation hit encoded endpoints", async () => {
+  it("listConversations, getConversation, renameConversation, and deleteConversation hit encoded endpoints", async () => {
     setCsrfToken("csrf-1");
     const calls = mockFetch(() => new Response(JSON.stringify({ conversations: [] }), { status: 200 }));
 
     await listConversations();
     await getConversation("a/b c");
+    await renameConversation("a/b c", "New Title");
     await deleteConversation("a/b c");
 
     expect(calls[0]!.url).toContain("/api/ai/conversations");
     expect(calls[1]!.url).toContain("/api/ai/conversations/a%2Fb%20c");
     expect(calls[2]!.url).toContain("/api/ai/conversations/a%2Fb%20c");
-    expect(calls[2]!.init?.method).toBe("DELETE");
+    expect(calls[2]!.init?.method).toBe("PATCH");
+    expect(calls[2]!.init?.body).toBe(JSON.stringify({ title: "New Title" }));
+    expect(calls[3]!.url).toContain("/api/ai/conversations/a%2Fb%20c");
+    expect(calls[3]!.init?.method).toBe("DELETE");
   });
 });

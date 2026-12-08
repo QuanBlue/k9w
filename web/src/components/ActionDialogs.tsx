@@ -20,6 +20,7 @@ import {
   type DrainResult,
 } from "../workload";
 import { LeaveDialog, Modal } from "./Dialogs";
+import { Check } from "./Check";
 import { Hints } from "./MenuBox";
 import { visible } from "../text/visible";
 import "./actions.css";
@@ -207,10 +208,9 @@ function DrainDialog(props: ActionDialogProps): JSX.Element {
   }
 
   const check = (k: "ignoreDaemonSets" | "deleteEmptyDirData" | "force", label: string) => (
-    <label class="act-check">
-      <input type="checkbox" checked={f()[k]} onChange={(e) => set(k, e.currentTarget.checked)} />
+    <Check class="act-check" checked={f()[k]} onChange={(v) => set(k, v)}>
       {label}
-    </label>
+    </Check>
   );
   const field = (k: "grace" | "timeout", label: string, placeholder = "") => (
     <div class="image-row">

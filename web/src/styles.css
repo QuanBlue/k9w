@@ -1010,6 +1010,8 @@ body.splitting .admin-main {
 .pulses-ns:hover,
 .pulses-ns:focus-visible {
   background: var(--cursor-bg);
+  color: var(--cursor-fg);
+  border-color: var(--cursor-bg);
 }
 .pulses-grid:focus-visible {
   outline: none; /* the selected tile shows the focus */
@@ -1666,6 +1668,13 @@ body.splitting .admin-main {
   display: flex;
   flex-direction: column;
   overflow: auto;
+}
+.dim {
+  color: var(--dim);
+}
+.dialog code,
+.set-list code {
+  color: var(--yaml-val);
 }
 .dialog-title {
   color: var(--title);
@@ -2709,10 +2718,89 @@ button.link:hover {
   font-weight: normal !important;
   cursor: pointer;
 }
-.check input {
+.check input[type="radio"] {
   width: 16px;
   height: 16px;
   accent-color: var(--title);
+}
+/* Shared k9s-style boolean checkbox ([x] / [ ]), backed by a native <input type="checkbox">. */
+.k-check {
+  position: relative;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.75ch;
+  color: var(--text) !important;
+  font-weight: normal !important;
+  cursor: pointer;
+  user-select: none;
+}
+.k-check.k-check-disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.k-check-in {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+.k-check-box,
+.k-check-state {
+  flex: none;
+  color: var(--on);
+}
+.k-check-off .k-check-box,
+.k-check-off .k-check-state {
+  color: var(--off);
+}
+.k-check-label {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0 1ch;
+  min-width: 0;
+}
+.k-check:hover:not(.k-check-disabled) .k-check-box {
+  color: var(--title);
+}
+.k-check:has(> .k-check-in:focus-visible) {
+  outline: 1px solid var(--focus);
+  outline-offset: 2px;
+}
+/* Fallback so any native checkbox (e.g. task lists or parallel-owned views) draws the same [x] / [ ]. */
+input[type="checkbox"]:not(.k-check-in) {
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: auto;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  line-height: inherit;
+  cursor: pointer;
+}
+input[type="checkbox"]:not(.k-check-in)::before {
+  content: "[ ]";
+  color: var(--off);
+}
+input[type="checkbox"]:not(.k-check-in):checked::before {
+  content: "[x]";
+  color: var(--on);
+}
+input[type="checkbox"]:not(.k-check-in):hover:not(:disabled)::before {
+  color: var(--title);
+}
+input[type="checkbox"]:not(.k-check-in):disabled {
+  opacity: 0.55;
+  cursor: default;
 }
 .dialog-auth {
   width: min(440px, 100%);
@@ -2938,6 +3026,7 @@ button.link:hover {
 .admin-main {
   flex: 1;
   min-width: 30ch;
+  min-height: 0;
   display: flex;
   flex-direction: column;
 }
@@ -3000,6 +3089,10 @@ button.link:hover {
   margin: auto 0 0;
   padding: 0 1ch;
   color: var(--dim);
+}
+.side-hint b {
+  color: var(--menu-key);
+  font-weight: normal;
 }
 
 /* Audit log */
@@ -3086,6 +3179,7 @@ button.link:hover {
 .set-list {
   flex: 1;
   min-height: 0;
+  position: relative;
   overflow: auto;
   outline: none;
 }
@@ -3096,13 +3190,6 @@ button.link:hover {
   display: flex;
   flex-direction: column;
   width: 100%;
-}
-.set-keyhint {
-  flex: none;
-  margin: 0;
-  padding: 2px 0 0;
-  text-align: right;
-  color: var(--dim);
 }
 .set-note {
   flex: none;
@@ -3132,6 +3219,7 @@ button.link:hover {
   border-left: 2px solid transparent;
   border-bottom: 1px solid color-mix(in srgb, var(--sep) 55%, transparent);
   cursor: default;
+  scroll-margin-top: 36px;
 }
 .set-row.set-sel {
   background: color-mix(in srgb, var(--cursor-bg) 16%, transparent);
@@ -3149,6 +3237,9 @@ button.link:hover {
 }
 .set-id {
   min-width: 0;
+}
+.set-row.set-row-info .set-id {
+  grid-column: 2 / 4;
 }
 .set-head {
   display: flex;
@@ -3173,6 +3264,9 @@ button.link:hover {
   color: var(--dim);
   font-size: 0.9em;
   margin-top: 2px;
+}
+.set-from {
+  color: var(--dim);
 }
 .set-sub .set-problem {
   display: block;
@@ -3204,14 +3298,9 @@ button.link:hover {
 }
 .set-bool {
   font: inherit;
-  color: var(--on);
   background: none;
   border: 0;
   padding: 0;
-  cursor: pointer;
-}
-.set-bool[aria-checked="false"] {
-  color: var(--off);
 }
 .set-src {
   color: var(--dim);
@@ -3233,9 +3322,8 @@ button.link:hover {
   margin-top: 3px;
 }
 .set-act {
-  display: grid;
-  grid-template-columns: repeat(3, 4ch);
-  justify-content: end;
+  display: flex;
+  justify-content: flex-end;
   gap: 0.5ch;
 }
 .set-ico.tool {
@@ -3244,7 +3332,14 @@ button.link:hover {
   text-align: center;
   height: calc(var(--row-h) + 4px);
 }
-.set-ico.tool:disabled {
+.set-ico-danger.tool {
+  color: var(--error);
+  border-color: color-mix(in srgb, var(--error) 45%, transparent);
+}
+.set-ico-danger.tool:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--error) 18%, transparent);
+}
+.set-act .set-ico.tool:disabled {
   visibility: hidden;
 }
 .set-help {
@@ -3337,6 +3432,12 @@ button.link:hover {
   padding: 2px 0;
   outline: none;
   white-space: pre;
+}
+.set-opt-box {
+  color: var(--off);
+}
+.set-opt[aria-selected="true"]:not(.sel) .set-opt-box {
+  color: var(--on);
 }
 .set-opt-req {
   cursor: default;
@@ -3464,8 +3565,7 @@ button.link:hover {
   color: var(--text);
   overflow-wrap: anywhere;
 }
-.about-row a,
-.about-btn {
+.about-row a {
   color: var(--title);
 }
 .about-star {
@@ -3476,15 +3576,9 @@ button.link:hover {
 .about-actions {
   margin: 8px 0;
 }
-.about-btn {
+.about-actions a.btn {
   display: inline-block;
-  border: 1px solid var(--logo);
-  padding: 0 1.5ch;
   text-decoration: none;
-}
-.about-btn:hover {
-  background: var(--logo);
-  color: var(--bg);
 }
 .about-foot {
   margin-top: 8px;
@@ -3831,9 +3925,6 @@ button.link:hover {
   justify-content: space-between;
   gap: 1ch;
   padding-top: 2px;
-}
-.adm-toolbar .set-keyhint {
-  padding: 0;
 }
 .adm-toolbar-acts {
   display: flex;
@@ -4427,9 +4518,6 @@ button.link:hover {
   flex-wrap: wrap;
   gap: 0 0.5ch;
 }
-.adm-toolbar .role-hint {
-  margin-left: auto;
-}
 /* A UI separator in the logs ("m" mark, "stream ended"...): a rule across the frame, label in the middle. */
 .ll-rule {
   display: flex;
@@ -4535,10 +4623,20 @@ mark.fh {
   overflow: auto;
 }
 
+/* Compact helper notes inside TableFrame bars and projection views (:pf, :can-i, :rightsizing). */
+.pf-bar {
+  margin: 2px 0 4px;
+  padding: 0 1ch;
+  color: var(--dim);
+}
+.rs-opt-label {
+  min-width: 24ch;
+}
+
 /* :rightsizing tabs: the lines under a table and the projection page. */
 .rs-foot {
   padding: 0 1ch;
-  color: var(--dim, inherit);
+  color: var(--dim);
 }
 .rs-foot p {
   margin: 0;
@@ -4560,9 +4658,13 @@ mark.fh {
   border-collapse: collapse;
   margin: 0.5em 0;
 }
+.rs-tbl th {
+  color: var(--info-label);
+  border-bottom: 1px solid var(--sep);
+}
 .rs-tbl th,
 .rs-tbl td {
-  padding: 0.1em 1.5ch 0.1em 0;
+  padding: 0.15em 1.5ch 0.15em 0;
   text-align: left;
   white-space: nowrap;
 }
@@ -4571,6 +4673,16 @@ mark.fh {
 }
 .rs-in {
   width: 12ch;
+  font: inherit;
+  color: var(--text);
+  background: var(--input-bg);
+  border: 1px solid var(--input-border);
+  padding: 2px 6px;
+}
+.rs-in:focus-visible {
+  outline: none;
+  border-color: var(--title);
+  box-shadow: 0 0 0 1px var(--title);
 }
 .rs-in-label {
   width: 16ch;

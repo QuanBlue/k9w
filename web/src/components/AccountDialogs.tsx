@@ -6,6 +6,7 @@ import { nsProblem, SCOPED_OUT_NAMESPACE } from "../access";
 import { createSignal, For, onMount, Show, type JSX } from "solid-js";
 import { isDirty } from "../dirty";
 import { Modal, useDiscardGuard } from "./Dialogs";
+import { Check } from "./Check";
 import { Select } from "./Select";
 
 /** What each default group lets a user do; other allowlisted groups show without a note. */
@@ -150,13 +151,12 @@ export function UserDialog(props: {
             <For each={others()}>
               {(g) => (
                 <div class="acct-row">
-                  <label class="check">
-                    <input type="checkbox" data-group={g} checked={picked().has(g)} disabled={props.locked?.includes(g)} onChange={(e) => toggle(g, e.currentTarget.checked)} />
+                  <Check class="check" dataGroup={g} checked={picked().has(g)} disabled={props.locked?.includes(g)} onChange={(v) => toggle(g, v)}>
                     <span class="acct-group">{g}</span>
                     <Show when={props.locked?.includes(g)}>
                       <span class="acct-note">only members of k9w:super-admin can give it</span>
                     </Show>
-                  </label>
+                  </Check>
                   <Show when={props.onInfo}>
                     <button type="button" class="linklike acct-info" aria-label={`About ${g}`} title="What this group can do (i)" onClick={() => props.onInfo!(g)}>
                       ⓘ

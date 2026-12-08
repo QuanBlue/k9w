@@ -36,6 +36,7 @@ func TestProtectedNamespaceRefusesNonAdmin(t *testing.T) {
 		{"restart", "POST", "/api/restart/apps/v1/deployments/k9w/web", ""},
 		{"namespace object", "GET", "/api/object/_/v1/namespaces/_/k9w", ""},
 		{"helm history", "GET", "/api/helm/k9w/rel/history", ""},
+		{"object history", "GET", "/api/history/_/v1/secrets/k9w/k9w-keys", ""},
 		{"helm manifest", "GET", "/api/helm/k9w/rel/manifest", ""},
 		{"helm values", "GET", "/api/helm/k9w/rel/values", ""},
 		{"helm rollback", "POST", "/api/helm/k9w/rel/rollback", `{"revision":1}`},

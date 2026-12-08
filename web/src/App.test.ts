@@ -1570,8 +1570,9 @@ describe("App: less common routes, commands and keys", () => {
       act,
     });
     openRowMenu({ x: 10, y: 20 });
-    expect(captured.ctxMenu?.title).toBe("pod-1");
-    const delItem = captured.ctxMenu!.items.find((i) => i.danger);
+    const menu1 = captured.ctxMenu as { title: string; items: { label: string; key?: string; danger?: boolean; run: () => void }[] } | null;
+    expect(menu1?.title).toBe("pod-1");
+    const delItem = menu1!.items.find((i) => i.danger);
     expect(delItem).toBeDefined();
     delItem!.run();
     expect(gridFocus).toHaveBeenCalledTimes(1);
@@ -1586,8 +1587,9 @@ describe("App: less common routes, commands and keys", () => {
       act,
     });
     openRowMenu({ x: 1, y: 2 });
-    expect(captured.ctxMenu?.title).toBe("PodsFallback");
-    expect(captured.ctxMenu!.items.some((i) => i.danger)).toBe(false);
+    const menu2 = captured.ctxMenu as { title: string; items: { label: string; key?: string; danger?: boolean; run: () => void }[] } | null;
+    expect(menu2?.title).toBe("PodsFallback");
+    expect(menu2!.items.some((i) => i.danger)).toBe(false);
 
     // Full-screen AI mode: global filter key hits aiView.act no-op
     runCmd("ai");

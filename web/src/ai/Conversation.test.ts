@@ -1940,7 +1940,7 @@ describe("Conversation: less common turns", () => {
       { id: "h1", title: "HistOne", updated: new Date().toISOString(), model: "openai/gpt-4" },
     ];
     apiHook.list = async () => ({ conversations: convs });
-    const m = mountConv({ mode: "drawer" });
+    const m = mountConv({ mode: "panel" });
     m.focusInside();
     const run = async (cmd: string) => {
       m.type(cmd);

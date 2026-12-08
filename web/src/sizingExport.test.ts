@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildExport, csvOf, csvZip, fileName, resolve, summary, tableOf, tables, xlsxOf, type ExportData } from "./sizingExport";
+import { buildExport, csvOf, csvZip, fileName, resolve, summary, tableOf, tables, xlsxOf, type ExportData, type Table } from "./sizingExport";
 import { crc32, xlsx, xmlText, zip } from "./xlsx";
 import type { ProjectionResult } from "./sizing";
 
@@ -156,6 +156,35 @@ describe("zip and xlsx writer", () => {
   });
 });
 
+describe("the odd cells of a sheet", () => {
+  it("writes a formula without a style or a value, an empty cell with a style or none, and a number that is not one as 0", () => {
+    const f = unzip(
+      xlsx([
+        {
+          name: "///",
+          rows: [
+            [{ v: "x", f: "A1" }, { v: "", s: 2 }, { v: null }, { v: undefined }, { v: Number.NaN, s: 3 }, { v: Number.POSITIVE_INFINITY, f: "B1" }],
+            [],
+            [{ v: "after" }],
+          ],
+        },
+      ]),
+    );
+    const s = f["xl/worksheets/sheet1.xml"]!;
+    expect(f["xl/workbook.xml"]).toContain('<sheet name="Sheet" sheetId="1" r:id="rId1"/>');
+    expect(s).toContain('<c r="A1"><f>A1</f></c>');
+    expect(s).toContain('<c r="B1" s="2"/>');
+    expect(s).toContain('<c r="E1" s="3"><v>0</v></c>');
+    expect(s).toContain('<c r="F1"><f>B1</f><v>0</v></c>');
+    expect(s).not.toContain('r="C1"');
+    expect(s).not.toContain('<row r="2">'); // an empty row is left out
+    expect(s).toContain('<row r="3">');
+    expect(s).not.toContain("<pane"); // no frozen rows, no widths, no filter
+    expect(s).not.toContain("<cols>");
+    expect(s).not.toContain("<autoFilter");
+  });
+});
+
 describe("the tables of the export", () => {
   it("lists workloads by namespace with a subtotal after each and a total of all", () => {
     const t = tableOf(data(), "workloads")!;
@@ -279,5 +308,105 @@ describe("the tables of the export", () => {
     expect(tables(d).map((t) => t.name)).not.toContain("Nodes");
     expect(summary(d)).toContainEqual(["Nodes: not available", "needs Prometheus: node metrics"]);
     expect(summary(d)).toContainEqual(["Not read", "pods: forbidden in kube-system"]);
+  });
+});
+
+describe("the odd rows of a report", () => {
+  it("leaves a formula it does not know as it is, and sums over a whole block past 250 groups", () => {
+    const odd: Table = { name: "T", file: "t.csv", cols: [{ head: "A", type: "int", sum: true }, { head: "B", type: "int" }], rows: [{ cells: [1, 2], formula: { 1: "SUM(A{r})" } }], widths: [5, 5] };
+    expect(resolve(odd).values[0]).toEqual([1, 2]);
+    const rows: Table["rows"] = [];
+    for (let i = 0; i < 251; i++) rows.push({ cells: [1] }, { kind: "sub", cells: ["sub"] });
+    rows.push({ kind: "total", cells: ["Total"] });
+    const big = resolve({ name: "T", file: "t.csv", cols: [{ head: "A", type: "int", sum: true }], rows, widths: [5] });
+    expect(big.formulas.at(-1)![0]).toBe("SUBTOTAL(9,A2:A503)");
+    expect(big.values.at(-1)![0]).toBe(251);
+    // a total with nothing above it, and a column with no figure at all
+    const none = resolve({ name: "T", file: "t.csv", cols: [{ head: "A", type: "int", sum: true }], rows: [{ kind: "total", cells: ["Total"] }, { cells: [null] }, { kind: "sub", cells: ["s"] }], widths: [5] });
+    expect(none.values.map((r) => r[0])).toEqual(["Total", null, "s"]);
+  });
+
+  it("writes a workload without a request, a replica or a sample, an init container, a volume without a class", () => {
+    const d = data();
+    const w = d.report.workloads!;
+    const lone = { ...app("zz", "lone", -1, "collecting"), init: true, current: { cpuRequest: -1, cpuLimit: 300, memRequest: -1, memLimit: GI }, usage: { cpuP95: 0, memP95: 0, memMax: 0, hours: 0 }, suggested: { cpuRequest: -1, cpuLimit: -1, memRequest: -1, memLimit: -1 } };
+    const bare = { ...lone, name: "bare", init: false, replicas: 2, current: { cpuRequest: -1, cpuLimit: -1, memRequest: -1, memLimit: -1 } };
+    w.rows = [{ ...lone, container: "zeta", init: false }, lone, bare, { ...app("zz", "idle", 2, "ok"), suggested: { cpuRequest: -1, cpuLimit: -1, memRequest: -1, memLimit: -1 } }];
+    const wl = resolve(tableOf(d, "workloads")!).values;
+    // sorted: bare, idle, lone
+    expect(wl[0]!.slice(5, 9)).toEqual([null, null, null, 0]); // nothing set and nobody sampled: no suggestion to count
+    expect(wl[1]!.slice(5, 9)).toEqual([1, null, 0.2, 0]); // a suggestion of -1 counts as none
+    expect(wl[1]![14]).toBe("ok");
+    expect(wl[2]![3]).toBe("app (init)");
+    expect(wl[2]!.slice(5, 9)).toEqual([null, 0, null, 0]); // no replicas: nothing to add up
+    expect(wl[3]![3]).toBe("zeta"); // the same workload: by container
+    const v = d.report.pvcs!;
+    v.rows = [{ ...pvc("a", "x", 0, 0, 0, "no-data"), volume: undefined, storageClass: "", phase: "", usage: undefined, growthSource: "none" }, { ...pvc("a", "y", 10, 5, 12, "ok"), growthSource: "none" }];
+    v.byStorageClass = [{ key: "", count: 2, noData: 1, beforeBytes: 10 * GI, afterBytes: 12 * GI, usedBytes: 5 * GI }];
+    const vol = resolve(tableOf(d, "volumes")!).values;
+    expect(vol[0]!.slice(3, 13)).toEqual([null, null, null, null, null, null, null, null, 0, 0]);
+    expect(vol[1]![10]).toBeNull(); // no growth source: no growth figure
+    expect(resolve(tables(d).find((t) => t.name === "Volumes by class")!).values[0]![0]).toBe("(none)");
+  });
+
+  it("writes nodes that are drained or fully known, a report with no machine size, no workers and no projection", () => {
+    const d = data({ namespace: "shop", opts: { headroom: "", horizon: "", vcpu: "", ramGiB: "", target: "" } });
+    const res = { cpuMilli: 4000, memBytes: 16 * GI };
+    d.report.nodes!.rows = [{ name: "n1", roles: [], ready: true, unschedulable: true, capacity: { ...res, diskBytes: 0 }, allocatable: { ...res, diskBytes: 0 }, pods: 0, requests: { cpuMilli: 1000, memBytes: GI }, limits: { cpuMilli: 2000, memBytes: 2 * GI }, usage: { source: "x", cpuP95: 500, cpuMax: 900, memP95: GI, memMax: 2 * GI } }];
+    delete d.report.workers;
+    delete d.report.errors;
+    const n = resolve(tableOf(d, "nodes")!).values[0]!;
+    expect(n.slice(0, 5)).toEqual(["n1", "Ready,SchedulingDisabled", null, null, null]);
+    expect(n.slice(7, 16)).toEqual([1, 2, 1, 2, 0.5, 0.9, 1, 2, 0]);
+    const lines = Object.fromEntries(summary(d));
+    expect(lines["Namespace"]).toBe("shop");
+    expect(lines["Machine size"]).toBe("not set");
+    expect(lines["Workers needed: by p95"]).toBeUndefined();
+    expect(lines["Not read"]).toBeUndefined();
+    // Workers with no limit named
+    d.report.workers = { vm: { vcpu: 8, ramGiB: 32 }, utilisation: 0.7, byCurrentRequests: { byCpu: 0, byMem: 0, nodes: 0, limit: "" }, bySuggestedRequests: need(1), byP95: need(1) };
+    expect(Object.fromEntries(summary(d))["Workers needed: by requests"]).toBe("0");
+    // the projection of nobody now, a row without workers
+    const result: ProjectionResult = { cluster: "c", total: { cpuRequest: 0, cpuP95: 0, cpuSuggested: 0, memRequest: 0, memP95: 0, memSuggested: 0, pvcBefore: 0, pvcAfter: 0 }, params, rows: [{ label: "Q1", users: 5, factor: 1, totals: { cpuRequest: 0, cpuP95: 0, cpuSuggested: 0, memRequest: 0, memP95: 0, memSuggested: 0, pvcBefore: 0, pvcAfter: 0 }, perUser: { cpuMilli: 0, memMiB: 0, pvcGiB: 0 } }] };
+    d.projection = { input: { current: "", targets: [], perNamespace: [] }, result };
+    const proj = resolve(tableOf(d, "projection")!).values;
+    expect(proj[0]!.slice(0, 2)).toEqual(["Now", 0]);
+    expect(proj[0]![11]).toBe(0);
+    expect(proj[1]!.slice(14)).toEqual([null, null]);
+  });
+
+  it("quotes a text that could run as a formula, and writes the cells of any type", () => {
+    const t: Table = {
+      name: "T",
+      file: "t.csv",
+      cols: [{ head: "-name", type: "text" }, { head: "N", type: "num" }, { head: "G", type: "gib" }, { head: "C", type: "cores" }],
+      rows: [
+        { cells: ["-x", 1.5, 1.25, 1.256] },
+        { cells: ["-5", 2, null, ""] },
+        { cells: ["@a", 3, 2, 3] },
+        { cells: ["plain", null, 0, 0] },
+      ],
+      widths: [5, 5, 5, 5],
+    };
+    expect(csvOf(t).split("\r\n")).toEqual(["'-name,N,G,C", "'-x,1.5,1.3,1.26", "-5,2,,", "'@a,3,2.0,3.00", "plain,,0.0,0.00", ""]);
+    // nothing to write for a tab the report lacks
+    const d = data();
+    d.report.nodes = { ...d.report.nodes!, available: false };
+    expect(buildExport("csv-tab", d, "nodes")).toEqual({ error: "this tab has nothing to export" });
+    expect(fileName("///", "7d", "csv", new Date(2026, 0, 5))).toBe("k9w-sizing-default-7d-20260105.csv");
+    // each kind of export names its file and says its type; without a time it is now
+    const x = buildExport("xlsx", d, "workloads") as { name: string; mime: string; bytes: Uint8Array };
+    expect(x.name).toMatch(/^k9w-sizing-prod-eu-30d-\d{8}\.xlsx$/);
+    expect(x.mime).toContain("spreadsheetml");
+    expect(Object.keys(unzip(x.bytes))).toContain("xl/workbook.xml");
+    const all = buildExport("csv-all", { ...d, now: undefined }, "workloads") as { name: string; mime: string; bytes: Uint8Array };
+    expect(all.name).toMatch(/\.zip$/);
+    expect(all.mime).toBe("application/zip");
+    expect(Object.keys(unzip(all.bytes))[0]).toBe("summary.csv");
+    // a sheet with no rows at all still has a header
+    const none = data();
+    none.report = { period: "7d", source: "none", params, generatedAt: "x", workloads: { available: true, minHours: 24, coveredHours: 0, rows: [], byNamespace: [], total: tot } };
+    expect(resolve(tableOf(none, "workloads")!).values).toEqual([]);
+    expect(unzip(xlsxOf(none))["xl/workbook.xml"]).toContain("Workloads");
   });
 });

@@ -872,3 +872,62 @@ describe("ClustersView notices, glossary and edit modal", () => {
     tr.dispose();
   });
 });
+
+describe("ClustersView: the sizing switch and the metrics look, for those who may not set them", () => {
+  const act = (t: { view: () => ViewHandle }, action: string) => t.view().act({ action } as Binding, {} as KeyboardEvent);
+
+  it("R is refused to a cluster admin, and a failure of the switch says what the server said", async () => {
+    const primary = makeCluster({ id: "default", primary: true });
+    const remote = makeCluster({ id: "prod" });
+    h.listAdminClusters.mockResolvedValue({ clusters: [primary, remote], writable: true });
+    const tr = setup({ groups: ["k9w:viewer"], adminClusters: ["prod"] });
+    await vi.advanceTimersByTimeAsync(10);
+    act(tr, "clusterSizing");
+    expect(tr.flash).toHaveBeenLastCalledWith("right-sizing on or off: only members of k9w:super-admin can switch it", "warn");
+    expect(h.getSizingSwitch).not.toHaveBeenCalled();
+    tr.dispose();
+
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    h.getSizingSwitch.mockResolvedValueOnce({ enabled: true, enabledSource: "deployment", deploymentEnabled: true });
+    act(t, "clusterSizing");
+    await vi.advanceTimersByTimeAsync(10);
+    const box = createNode("box");
+    render(() => h.confirmDlgProps.message, box);
+    expect(textOf(box)).toContain("the default of the deployment; the chart value is on");
+    expect(h.confirmDlgProps.confirmLabel).toBe("Turn off");
+    h.putSizingSwitch.mockRejectedValueOnce(new Error("500 the store is read-only"));
+    h.confirmDlgProps.onConfirm();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(t.flash).toHaveBeenLastCalledWith("right-sizing: the store is read-only", "err");
+    t.dispose();
+  });
+
+  it("a cluster admin looks at the metrics source: the deployment's, none, one with a kind or without, or why not", async () => {
+    const remote = makeCluster({ id: "prod" });
+    h.listAdminClusters.mockResolvedValue({ clusters: [remote], writable: true });
+    const tr = setup({ groups: ["k9w:viewer"], adminClusters: ["prod"] });
+    await vi.advanceTimersByTimeAsync(10);
+    const look = async (v: unknown) => {
+      h.getMetricsSource.mockResolvedValueOnce(v);
+      act(tr, "clusterMetrics");
+      await vi.advanceTimersByTimeAsync(10);
+    };
+    await look({ cluster: "prod", source: "default", writable: false });
+    expect(tr.flash).toHaveBeenLastCalledWith("metrics source of prod: the deployment's Prometheus. Only members of k9w:super-admin set or test it.", "info");
+    await look({ cluster: "prod", source: "none", writable: false });
+    expect(tr.flash).toHaveBeenLastCalledWith(expect.stringContaining("metrics source of prod: none."), "info");
+    await look({ cluster: "prod", source: "override", writable: false });
+    expect(tr.flash).toHaveBeenLastCalledWith(expect.stringContaining("metrics source of prod: set."), "info");
+    h.getMetricsSource.mockRejectedValueOnce(new Error("403 forbidden"));
+    act(tr, "clusterMetrics");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(tr.flash).toHaveBeenLastCalledWith(expect.stringContaining("metrics source: "), "warn");
+    // the edit modal of a row that is not there offers nothing
+    const ra = createNode("ra");
+    const d = render(() => h.frameProps.rowActions("nope"), ra);
+    expect(h.rowActionsProps.items).toEqual([]);
+    d();
+    tr.dispose();
+  });
+});

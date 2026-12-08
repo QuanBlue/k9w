@@ -505,10 +505,14 @@ describe("RightSizingView", () => {
   });
 });
 
+const wlPath = "/api/rightsizing/report?namespace=shop&period=7d&sections=workloads";
+/** The workloads report, with what a case changes. */
+const report = (over: Record<string, unknown> = {}, wl: Record<string, unknown> = {}) => ({ ...reportFor(wlPath), workloads: { ...workloads, ...wl }, ...over }) as any;
+
 describe("RightSizingView: the rest", () => {
   beforeEach(() => {
     vi.useFakeTimers();
-    h.request.mockReset().mockResolvedValue(report);
+    h.request.mockReset().mockResolvedValue(report());
     h.objectAction.mockReset().mockResolvedValue({ containers: 2 });
     h.tableKeys.mockReset().mockReturnValue(false);
     h.selected = { uid: "shop/Deployment/web/app" };
@@ -517,7 +521,7 @@ describe("RightSizingView: the rest", () => {
   afterEach(() => vi.useRealTimers());
 
   it("gives the frame its scope, a hint, Enter, and a notice of the errors and a cut list", async () => {
-    h.request.mockResolvedValue({ ...report, errors: ["metrics of shop/web: timeout"], truncated: true });
+    h.request.mockResolvedValue(report({ errors: ["metrics of shop/web: timeout"] }, { truncated: true }));
     const t = setup();
     await vi.advanceTimersByTimeAsync(10);
     expect(h.frameProps.scope).toBe("shop");
@@ -534,16 +538,16 @@ describe("RightSizingView: the rest", () => {
   });
 
   it("no saving and no source: no extra; no notice without errors; no message: a default", async () => {
-    h.request.mockResolvedValue({ supported: true, minHours: 24, rows: [young] });
+    h.request.mockResolvedValue(report({ source: "none" }, { rows: [young], byNamespace: [], coveredHours: 5 }));
     const t = setup();
     await vi.advanceTimersByTimeAsync(10);
-    expect(h.frameProps.extra).toBe("");
+    expect(h.frameProps.extra).toBe("5h of 7d \u00b7 headroom 20%");
     expect(h.frameProps.notice).toBeNull();
     t.dispose();
-    h.request.mockResolvedValue({ supported: false, minHours: 24, rows: [] });
+    h.request.mockResolvedValue(report({}, { available: false, rows: [] }));
     const t2 = setup();
     await vi.advanceTimersByTimeAsync(10);
-    expect(h.frameProps.error).toBe("right-sizing is not available for this cluster");
+    expect(h.frameProps.error).toBe("not available for this cluster");
     t2.dispose();
   });
 
@@ -554,7 +558,7 @@ describe("RightSizingView: the rest", () => {
     t.act("rightsize"); // no report yet: the selected row is not one of its rows
     expect(t.flash).not.toHaveBeenCalled();
     expect(h.confirmProps).toBeNull();
-    resolve(report);
+    resolve(report());
     await vi.advanceTimersByTimeAsync(10);
     h.selected = undefined;
     t.act("rightsize");
@@ -569,7 +573,7 @@ describe("RightSizingView: the rest", () => {
   });
 
   it("a workload with nothing flagged has nothing to change; a kind without a list opens nothing", async () => {
-    h.request.mockResolvedValue({ ...report, rows: [{ ...app, status: "ok" }] });
+    h.request.mockResolvedValue(report({}, { rows: [{ ...app, status: "ok" }] }));
     const t = setup();
     (t.env.reg as any).byGroupResource = () => undefined;
     await vi.advanceTimersByTimeAsync(10);
@@ -580,26 +584,26 @@ describe("RightSizingView: the rest", () => {
     t.dispose();
   });
 
-  it("a first read that fails shows an empty table; reads again every minute; a read that ends late is dropped", async () => {
+  it("a first read that fails shows an empty table; reads again every two minutes; a read that ends late is dropped", async () => {
     h.request.mockRejectedValueOnce(new Error("offline"));
     const t = setup();
     await vi.advanceTimersByTimeAsync(10);
-    expect(h.frameProps.error).toBe("cannot read the suggestions: offline");
+    expect(h.frameProps.error).toBe("cannot read the report: offline");
     expect(h.frameProps.m.loading()).toBe(false);
-    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.advanceTimersByTimeAsync(120_000);
     expect(h.request).toHaveBeenCalledTimes(2);
-    expect(h.request).toHaveBeenLastCalledWith("/api/rightsizing?namespace=shop&period=7d", { background: true });
+    expect(h.request).toHaveBeenLastCalledWith(wlPath, { background: true });
     expect(h.frameProps.error).toBeNull();
-    // r twice: the first answer, arriving last, is dropped (an error too).
+    // An answer that ends after the period changed belongs to the old one: dropped (an error too).
     let first!: (r: unknown) => void;
     let fail!: (e: unknown) => void;
     h.request.mockReturnValueOnce(new Promise((r) => (first = r))).mockReturnValueOnce(new Promise((_, r) => (fail = r)));
     t.act("rsRefresh");
     t.act("rsRefresh");
-    h.request.mockResolvedValue({ ...report, source: "metrics-server" });
-    t.act("rsRefresh");
+    h.request.mockResolvedValue(report({ source: "metrics-server" }));
+    t.act("rsPeriod");
     await vi.advanceTimersByTimeAsync(10);
-    first({ ...report, source: "stale" });
+    first(report({ source: "stale" }));
     fail(new Error("late"));
     await vi.advanceTimersByTimeAsync(10);
     expect(h.frameProps.extra).toContain("from metrics-server");
@@ -609,8 +613,172 @@ describe("RightSizingView: the rest", () => {
     h.request.mockReturnValueOnce(new Promise((r) => (last = r)));
     t.act("rsRefresh");
     t.dispose();
-    last({ ...report, source: "after" });
-    await vi.advanceTimersByTimeAsync(120_000);
+    last(report({ source: "after" }));
+    await vi.advanceTimersByTimeAsync(240_000);
     expect(h.frameProps.extra).toContain("from metrics-server");
+  });
+});
+
+describe("RightSizingView: tabs in detail", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    h.request.mockReset().mockImplementation((path: string) => Promise.resolve(reportFor(path)));
+    h.objectAction.mockReset().mockResolvedValue({ containers: 2 });
+    h.download.mockReset();
+    h.tableKeys.mockReset().mockReturnValue(false);
+    h.selected = { uid: "shop/Deployment/web/app" };
+    h.confirmProps = h.pickerProps = h.optionsProps = h.projProps = null;
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("gives the frame the name of the tab and the options dialog the options in force", async () => {
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.frameProps.label).toBe("Right-sizing: Workloads");
+    t.act("rsOptions");
+    expect(h.optionsProps.opts).toEqual({ headroom: "", horizon: "", vcpu: "", ramGiB: "", target: "" });
+    expect(h.optionsProps.params).toEqual(params);
+    t.dispose();
+  });
+
+  it("tells what the volumes and the nodes could not give", async () => {
+    h.request.mockImplementation((path: string) => {
+      const r = reportFor(path) as any;
+      r.errors = ["x: boom"];
+      if (path.includes("sections=pvcs")) r.pvcs = { ...pvcs, truncated: true, listError: "pvc list: denied" };
+      if (path.includes("sections=nodes")) r.nodes = { ...nodes, truncated: true, podsKnown: false, podsMessage: "pods unknown", usageAvailable: false, usageMessage: "no usage" };
+      return Promise.resolve(r);
+    });
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    t.act("rsTab", "2");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.frameProps.notice).toBe("x: boom; the list of volumes is cut short: choose a namespace to see all of it; pvc list: denied");
+    t.act("rsTab", "3");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.frameProps.notice).toBe("x: boom; the list of nodes is cut short; pods unknown; no usage");
+    t.dispose();
+  });
+
+  it("the projection tab: its keys, the dialogs, and an export without a report", async () => {
+    const focus = vi.fn();
+    vi.stubGlobal("document", { getElementById: (id: string) => (id === "main-grid" ? { focus } : null) });
+    h.request.mockRejectedValue(new Error("offline"));
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    t.act("rsTab", "4");
+    const p = h.projProps;
+    expect(p.ns).toBe("shop");
+    expect(p.period).toBe("7d");
+    expect(p.scope).toBe("shop");
+    expect(p.title).toBe("Right-sizing");
+    expect(p.opts).toEqual({ headroom: "", horizon: "", vcpu: "", ramGiB: "", target: "" });
+    expect(p.cluster).toEqual(expect.any(String));
+    expect(p.extra).toBe("7d");
+    // the table of the frame has nothing to say here
+    expect(h.frameProps.error).toBeNull();
+    const edit = vi.fn();
+    p.api({ edit });
+    t.act("select");
+    expect(edit).toHaveBeenCalledTimes(1);
+    t.act("escape");
+    expect(t.env.back).toHaveBeenCalledTimes(1);
+    t.act("rsRefresh");
+    expect(t.flash).toHaveBeenLastCalledWith("the projection updates as you type", "info");
+    const reads = h.request.mock.calls.length;
+    t.act("rsTab", "4"); // already there
+    expect(h.request.mock.calls.length).toBe(reads);
+
+    // The dialog owns the keys; closing it gives the focus back to the page.
+    t.act("rsOptions");
+    t.act("rsTab", "1");
+    expect(t.view().labels).toEqual({ select: "Edit" });
+    h.optionsProps.onCancel();
+    expect(focus).toHaveBeenCalledTimes(1);
+
+    // Without a report there is nothing but the typed users to export.
+    t.act("rsExport");
+    h.pickerProps.onPick("csv-tab");
+    await vi.advanceTimersByTimeAsync(50);
+    expect(t.flash).toHaveBeenLastCalledWith("the projection has no numbers yet: type the users first", "warn");
+    p.onResult({ input: {}, result: {} });
+    t.act("rsExport");
+    h.pickerProps.onPick("csv-tab");
+    await vi.advanceTimersByTimeAsync(50);
+    expect(t.flash).toHaveBeenLastCalledWith("nothing to export without a report: open another tab first", "warn");
+    t.act("rsExport");
+    h.pickerProps.onPick("xlsx");
+    await vi.advanceTimersByTimeAsync(50);
+    expect(t.flash).toHaveBeenLastCalledWith("cannot export: offline", "err");
+    expect(h.download).not.toHaveBeenCalled();
+    t.act("rsExport");
+    h.pickerProps.onCancel();
+    expect(focus).toHaveBeenCalledTimes(2);
+    t.dispose();
+  });
+
+  it("an answer that ends while the projection is open fills no table and starts no read", async () => {
+    let answer!: (r: unknown) => void;
+    h.request.mockReturnValue(new Promise((r) => (answer = r)));
+    const t = setup();
+    t.act("rsTab", "4");
+    answer(reportFor(wlPath));
+    await vi.advanceTimersByTimeAsync(10);
+    h.request.mockClear();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(h.request).not.toHaveBeenCalled(); // the tab of the timer is not a list
+    t.dispose();
+  });
+
+  it("an export whose read ends after the period changed is dropped", async () => {
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    let answer!: (r: unknown) => void;
+    h.request.mockReturnValueOnce(new Promise((r) => (answer = r)));
+    t.act("rsExport");
+    h.pickerProps.onPick("xlsx");
+    t.act("rsPeriod");
+    answer(reportFor("/api/rightsizing/report?namespace=shop&period=7d&sections=pvcs,nodes"));
+    await vi.advanceTimersByTimeAsync(50);
+    expect(h.download).not.toHaveBeenCalled();
+    expect(t.flash).not.toHaveBeenCalledWith(expect.stringContaining("exported"));
+    t.dispose();
+  });
+
+  it("the rows of a grouped list, or of another tab, are not workloads to apply", async () => {
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    t.act("rsGroup");
+    expect(t.view().selection!()).toBeUndefined();
+    t.act("rightsize");
+    t.act("describe");
+    expect(h.confirmProps).toBeNull();
+    expect(t.navigate).not.toHaveBeenCalled();
+    t.dispose();
+  });
+
+  it("names the headroom of the options while there is no report", async () => {
+    vi.stubGlobal("localStorage", { getItem: () => JSON.stringify({ headroom: "30" }), setItem: () => {} });
+    h.request.mockRejectedValue(new Error("offline"));
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.frameProps.extra).toBe("7d · headroom 30%");
+    t.dispose();
+  });
+
+  it("adds the NAMESPACE column of the other lists to the rows of all namespaces, but not to nodes or groups", async () => {
+    const t = setup({}, "");
+    await vi.advanceTimersByTimeAsync(10);
+    t.act("rsTab", "3");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.model.keys()).toEqual(["worker-1"]);
+    t.act("rsTab", "2");
+    await vi.advanceTimersByTimeAsync(10);
+    t.act("rsGroup");
+    expect(h.model.keys()).toEqual(["shop"]);
+    t.dispose();
   });
 });

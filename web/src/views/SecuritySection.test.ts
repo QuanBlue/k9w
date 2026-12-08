@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SecretHistoryState } from "../changes";
 import type { Binding } from "../keys";
-import { createComponent, createNode, render, textOf } from "../test/renderer";
+import { createComponent, createNode, findAll, render, textOf } from "../test/renderer";
 import { EnvCtx, type Env } from "./env";
 import { SecuritySection } from "./SecuritySection";
 
@@ -21,7 +21,7 @@ vi.mock("../auth/stepup", () => ({ withStepUp: (fn: () => Promise<unknown>) => f
 vi.mock("../components/Dialogs", () => ({
   ConfirmDialog: (props: any) => {
     h.confirm = props;
-    return createNode("confirm");
+    return [createNode("confirm"), props.message];
   },
 }));
 vi.mock("./SettingsView", () => ({
@@ -84,6 +84,7 @@ describe("Admin > Security: Record Secret history", () => {
     const s = await open();
     expect(textOf(s.root)).toContain("Record Secret history");
     expect(textOf(s.root)).toContain("[ ] off");
+    expect(h.section.store).toEqual({});
     expect(h.section.section).toBe("security");
     expect(h.section.extraCtxs).toEqual(["secretHistory"]);
     expect(h.put).not.toHaveBeenCalled();
@@ -92,11 +93,18 @@ describe("Admin > Security: Record Secret history", () => {
   it("asks before it turns on, and turns off at once", async () => {
     const s = await open();
     expect(press()).toBe(true);
+    expect(textOf(s.root)).toContain("Values are never stored.");
+    expect(textOf(s.root)).toContain("history.secrets=true");
     expect(h.put).not.toHaveBeenCalled();
     h.confirm.onConfirm();
     await settle();
     expect(h.put).toHaveBeenCalledWith(true);
     expect(textOf(s.root)).toContain("[x] on");
+
+    const cb = findAll(s.root, "button").find((b) => b.props.role === "checkbox")!;
+    const preventDefault = vi.fn();
+    cb.props.onMouseDown({ preventDefault });
+    expect(preventDefault).toHaveBeenCalledTimes(1);
 
     h.put.mockResolvedValue(off);
     h.confirm = null;
@@ -142,5 +150,56 @@ describe("Admin > Security: Record Secret history", () => {
     h.confirm.onConfirm();
     await settle();
     expect(s.flash).toHaveBeenCalledWith("no", "err");
+  });
+
+  it("polls while starting, shows unavailable notice, flashes put warnings, and guards busy/unmounted", async () => {
+    vi.useFakeTimers();
+    try {
+      // Starting state schedules a background poll; unavailable state renders the retry alert.
+      h.get
+        .mockResolvedValueOnce({ available: true, secrets: true, status: "starting" })
+        .mockResolvedValueOnce({ available: true, secrets: true, status: "unavailable" });
+      const s = setup();
+      disposers.push(s.dispose);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(h.get).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(h.get).toHaveBeenCalledTimes(2);
+      expect(h.get).toHaveBeenLastCalledWith({ background: true });
+      expect(textOf(s.root)).toContain("k9w cannot watch Secrets right now: it keeps trying.");
+
+      // Put returning a warning flashes it with "warn".
+      h.put.mockResolvedValueOnce({ available: true, secrets: false, status: "off", warning });
+      press();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(s.flash).toHaveBeenCalledWith(warning, "warn");
+
+      // Pressing before initial load finishes is a no-op; disposing before load resolves drops it.
+      let resolveLoad!: (v: SecretHistoryState) => void;
+      h.get.mockImplementationOnce(() => new Promise((r) => (resolveLoad = r)));
+      const s2 = setup();
+      press();
+      expect(h.confirm).toBeNull();
+      s2.dispose();
+      resolveLoad(off);
+      await vi.advanceTimersByTimeAsync(0);
+
+      // Pressing while put is in-flight is ignored; disposing mid-put skips post-resolve state updates.
+      h.get.mockResolvedValueOnce(on);
+      const s3 = setup();
+      await vi.advanceTimersByTimeAsync(0);
+      let resolvePut!: (v: SecretHistoryState) => void;
+      h.put.mockImplementationOnce(() => new Promise((r) => (resolvePut = r)));
+      const putCount = h.put.mock.calls.length;
+      press();
+      expect(h.put).toHaveBeenCalledTimes(putCount + 1);
+      press();
+      expect(h.put).toHaveBeenCalledTimes(putCount + 1);
+      s3.dispose();
+      resolvePut(off);
+      await vi.advanceTimersByTimeAsync(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

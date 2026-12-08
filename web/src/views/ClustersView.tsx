@@ -1,7 +1,7 @@
 // Admin > Clusters: the primary cluster and the remote clusters an admin added, as a k9s-style
 // table (ID NAME MARK SERVER AUTH MODE STATUS VERSION NODES CPU MEM LATENCY ACCESS RBAC UPDATED LAST ERROR; the
 // monitor's snapshot fills the middle ones). Every action is a key; a row has one edit button that opens a
-// modal with its actions (EditModal), and the toolbar has add and access. a add,
+// modal with its actions (EditModal), and the toolbar has add and access. a add, p metrics source,
 // e edit, x access, m mark, t test, y RBAC YAML, i what the columns mean, ctrl-d delete, Enter open (switch to that cluster). Changes need
 // a recent two-factor step-up (withStepUp); the table is re-read every minute, as the monitor checks.
 // The primary cluster is the one k9w runs with: it is tested and opened like the others, and its edit
@@ -12,20 +12,29 @@ import { adminRows, CONNECTION_ADMIN_ONLY, rbacCell } from "../access";
 import {
   addCluster,
   ApiError,
+  clearMetricsSource,
+  getSizingSwitch,
+  putSizingSwitch,
+  type SizingSwitch,
   deleteCluster,
   errorText,
   failedTest,
+  getMetricsSource,
   isAdmin,
   isSuperAdmin,
   listAdminClusters,
   markRbacApplied,
   putClusterAccess,
+  putMetricsSource,
+  testMetricsSource,
   testNewCluster,
   testStoredCluster,
   updateCluster,
   type AccessEntry,
   type AdminCluster,
   type ClusterTest,
+  type MetricsBody,
+  type MetricsTest,
   type PromotedLink,
 } from "../api";
 import { withStepUp } from "../auth/stepup";
@@ -36,6 +45,7 @@ import { ClusterDialog, type SaveFailure } from "../components/ClusterDialog";
 import { ConfirmDialog } from "../components/Dialogs";
 import { PrimaryDialog, type PrimaryValues } from "../components/PrimaryDialog";
 import { LookDialog } from "../components/LookDialog";
+import { MetricsDialog } from "../components/MetricsDialog";
 import { RbacDialog } from "../components/RbacDialog";
 import { CLUSTER_COLS, clusterBody, clusterRows, errorDetail, lookClass, modeClass, modeText, rbacClass, statusClass, statusLabel, testSummary, type ClusterForm, type Look } from "../clusters";
 import { ClusterMark } from "../components/ClusterMark";
@@ -52,7 +62,7 @@ import { focusGrid, tableKeys, TableFrame } from "./TableView";
 
 const REFRESH_MS = 60_000;
 
-type Dlg = { k: "info"; page: number } | { k: "form"; cluster?: AdminCluster } | { k: "confirm"; id: string } | { k: "primary" } | { k: "access"; cluster: AdminCluster } | { k: "promoted"; links: PromotedLink[]; then?: () => void } | { k: "look"; cluster: AdminCluster };
+type Dlg = { k: "info"; page: number } | { k: "form"; cluster?: AdminCluster } | { k: "confirm"; id: string } | { k: "primary" } | { k: "access"; cluster: AdminCluster } | { k: "promoted"; links: PromotedLink[]; then?: () => void } | { k: "look"; cluster: AdminCluster } | { k: "metrics"; cluster: AdminCluster } | { k: "sizing"; sw: SizingSwitch };
 
 const PRIMARY_KEYS = ["kubeconfig", "context"] as const;
 
@@ -257,6 +267,16 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
       case "clusterLook":
         if (canWrite("label") && (c = cur())) setDlg({ k: "look", cluster: c });
         return;
+      case "clusterSizing":
+        if (restricted()) return void env.flash("right-sizing on or off: only members of k9w:super-admin can switch it", "warn");
+        return void openSizing();
+      case "clusterMetrics":
+        if (!(c = cur())) return;
+        // The address is an outbound connection of k9w: super-admins set it, a cluster admin only
+        // sees whether there is one and of what kind (the server leaves the address out).
+        if (restricted()) return void metricsLook(c);
+        if (canWrite("metrics source")) setDlg({ k: "metrics", cluster: c });
+        return;
       case "clusterTest":
         if ((c = cur())) void runTest(c);
         return;
@@ -352,6 +372,72 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
     }
   }
 
+  /** R: right-sizing on or off for every replica, asked for with what decides it now. */
+  async function openSizing() {
+    try {
+      setDlg({ k: "sizing", sw: await getSizingSwitch() });
+    } catch (e) {
+      env.flash(`right-sizing: ${errorText(e)}`, "warn");
+    }
+  }
+
+  async function doSizing(on: boolean) {
+    close();
+    try {
+      const v = await withStepUp(() => putSizingSwitch(on));
+      env.flash(`right-sizing is ${v.enabled ? "on" : "off"}: every replica follows within seconds; reload the page to see its command`);
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "stepup_required") return void env.flash("cancelled: this needs a two-factor verification", "warn");
+      env.flash(`right-sizing: ${errorText(e).replace(/^\d+ /, "")}`, "err");
+    }
+  }
+
+  /** A cluster admin: whether the cluster has a metrics source and its kind, no address. */
+  async function metricsLook(c: AdminCluster) {
+    try {
+      const v = await getMetricsSource(c.id);
+      const what = v.source === "override" ? (v.override?.kind ?? "set") : v.source === "default" ? "the deployment's Prometheus" : "none";
+      env.flash(`metrics source of ${c.id}: ${what}. Only members of k9w:super-admin set or test it.`, "info");
+    } catch (e) {
+      env.flash(`metrics source: ${errorText(e)}`, "warn");
+    }
+  }
+
+  async function onMetricsSave(body: MetricsBody): Promise<string | null> {
+    const d = dlg();
+    if (d?.k !== "metrics") return null;
+    try {
+      await withStepUp(() => putMetricsSource(d.cluster.id, body));
+      close();
+      env.flash(`metrics source of ${d.cluster.id} saved`);
+      return null;
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "stepup_required") return "cancelled: saving needs a two-factor verification";
+      return errorText(e).replace(/^\d+ /, "");
+    }
+  }
+
+  async function onMetricsTest(body: MetricsBody): Promise<MetricsTest> {
+    const d = dlg();
+    const id = d?.k === "metrics" ? d.cluster.id : "";
+    const { secret, ...config } = body;
+    return withStepUp(() => testMetricsSource(id, { config, secret }));
+  }
+
+  async function onMetricsClear(): Promise<string | null> {
+    const d = dlg();
+    if (d?.k !== "metrics") return null;
+    try {
+      await withStepUp(() => clearMetricsSource(d.cluster.id));
+      close();
+      env.flash(`metrics source of ${d.cluster.id} removed`);
+      return null;
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "stepup_required") return "cancelled: removing needs a two-factor verification";
+      return errorText(e).replace(/^\d+ /, "");
+    }
+  }
+
   /** The manifest was applied on the cluster: remember it, so it stops being out of date. */
   async function onApplied(id: string): Promise<boolean> {
     try {
@@ -394,6 +480,7 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
         : { key: "e", label: "edit connection", title: "Edit (e)", disabled: !writable(), onClick: go("clusterEdit") },
       { key: "x", label: "access", title: "Who may use the cluster (x)", disabled: !writable(), onClick: go("clusterAccess") },
       { key: "m", label: "mark", title: "Header label and colour (m)", disabled: !writable(), onClick: go("clusterLook") },
+      { key: "p", label: "metrics", title: "Prometheus or VictoriaMetrics for right-sizing (p)", disabled: !writable(), onClick: go("clusterMetrics") },
       { key: "t", label: "test", title: "Test the connection (t)", onClick: go("clusterTest") },
       {
         key: "^d",
@@ -573,6 +660,28 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
             <AccessDialog cluster={d.cluster} restricted={restricted()} onSave={onAccessSave} onCancel={close} />
           ) : d.k === "look" ? (
             <LookDialog cluster={d.cluster} onSave={onLookSave} onCancel={close} />
+          ) : d.k === "metrics" ? (
+            <MetricsDialog cluster={d.cluster} load={() => getMetricsSource(d.cluster.id)} onSave={onMetricsSave} onTest={onMetricsTest} onClear={onMetricsClear} onCancel={close} />
+          ) : d.k === "sizing" ? (
+            <ConfirmDialog
+              title={d.sw.enabled ? "Turn right-sizing off" : "Turn right-sizing on"}
+              confirmLabel={d.sw.enabled ? "Turn off" : "Turn on"}
+              message={
+                <>
+                  <p>
+                    Right-sizing is <b>{d.sw.enabled ? "on" : "off"}</b> ({d.sw.enabledSource === "web" ? "set here" : "the default of the deployment"}; the chart value is {d.sw.deploymentEnabled ? "on" : "off"}).
+                  </p>
+                  <p>
+                    {d.sw.enabled
+                      ? "Off: k9w stops sampling metrics-server and asking Prometheus for it, frees its memory, and hides :rightsizing and the assistant tool. The stored samples stay."
+                      : "On: k9w samples metrics-server every minute (unless a Prometheus is set) and shows :rightsizing. The sampling needs the ClusterRole of the chart value rightsizing.enabled=true; without it the API server refuses the sampler (a Prometheus source needs none)."}
+                  </p>
+                  <p>It applies to every replica without a restart.</p>
+                </>
+              }
+              onCancel={close}
+              onConfirm={() => void doSizing(!d.sw.enabled)}
+            />
           ) : d.k === "form" ? (
             <ClusterDialog cluster={d.cluster} restricted={restricted()} onTest={onTest} onSave={onSave} onCancel={close} onRbac={() => setRbac(d.cluster?.id ?? "")} />
           ) : (

@@ -16,8 +16,16 @@ const mi = 1 << 20
 
 // The numbers of the rule (documented in the user guide).
 const (
-	cpuHeadroom = 1.15
-	memHeadroom = 1.2
+	// DefaultHeadroom is the share added to the p95 of use for a suggested
+	// request (20%): request = p95 x (1 + headroom). A request can pick another
+	// (AdviseWith); the admin console sets the default of the installation.
+	DefaultHeadroom = 0.20
+	// MaxHeadroom is the largest headroom a request may ask for (200%).
+	MaxHeadroom = 2.0
+
+	// memPeak: a memory request is never below the peak plus 5%, whatever the
+	// headroom, so that a container is not suggested a request it has already
+	// outgrown.
 	memPeak     = 1.05
 	limitFactor = 1.5
 
@@ -87,15 +95,23 @@ func roundUp(v, step int64) int64 {
 	return v
 }
 
-// Advise applies the rule to one container. With less than MinHours of data it
-// only says so.
-func Advise(cur Resources, u Usage) Advice {
+// Advise applies the rule to one container with the default headroom. With less
+// than MinHours of data it only says so.
+func Advise(cur Resources, u Usage) Advice { return AdviseWith(cur, u, DefaultHeadroom) }
+
+// AdviseWith applies the rule with the given headroom (0 to MaxHeadroom): the
+// suggested CPU request is the p95 x (1 + headroom), the memory request the same
+// or the peak + 5%, whichever is larger. The verdict (over, under) compares the
+// current requests with those suggested values, so it follows the headroom.
+func AdviseWith(cur Resources, u Usage, headroom float64) Advice {
+	headroom = min(max(headroom, 0), MaxHeadroom)
+	f := 1 + headroom
 	if u.Hours < MinHours {
 		return Advice{Status: StatusCollecting, Suggested: Resources{CPUReq: Unset, CPULim: Unset, MemReq: Unset, MemLim: Unset}}
 	}
 	s := Resources{
-		CPUReq: max(roundUp(scale(u.CPUP95, cpuHeadroom), cpuStep), minCPU),
-		MemReq: max(roundUp(max(scale(u.MemP95, memHeadroom), scale(u.MemMax, memPeak)), mi), minMem),
+		CPUReq: max(roundUp(scale(u.CPUP95, f), cpuStep), minCPU),
+		MemReq: max(roundUp(max(scale(u.MemP95, f), scale(u.MemMax, memPeak)), mi), minMem),
 		CPULim: cur.CPULim,
 		MemLim: cur.MemLim,
 	}

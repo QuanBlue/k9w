@@ -1,12 +1,17 @@
-// :rightsizing, the requests and limits of Deployments, StatefulSets and DaemonSets
-// against their real use over a period (p cycles it). Enter and u show the change a
-// suggestion makes and apply it to every flagged container of the workload. Its own chunk.
+// :rightsizing (:rsz), the sizing report of the cluster in four tabs, switched by 1-4: Workloads
+// (requests and limits against real use, with suggestions to apply), Volumes (PVC), Nodes and
+// Projection (the users now and by quarter). Every tab but the last is a table (sort, filter,
+// totals underneath, v groups by namespace or StorageClass); o sets the options, x exports XLSX or
+// CSV, p cycles the period. Enter and u on a workload show the change a suggestion makes and apply
+// it to every flagged container of the workload. Its own chunk.
 
-import { batch, createEffect, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { batch, createEffect, createSignal, For, onCleanup, onMount, Show, untrack, type JSX } from "solid-js";
 import { errorText } from "../api";
 import { withStepUp } from "../auth/stepup";
+import { currentCluster } from "../cluster";
 import { ConfirmDialog } from "../components/Dialogs";
-import type { Binding } from "../keys";
+import { Picker } from "../components/Picker";
+import type { Action, Binding } from "../keys";
 import {
   applyBody,
   applyRightSize,
@@ -14,7 +19,6 @@ import {
   cpuText,
   DEFAULT_PERIOD,
   flaggedOf,
-  getRightSizing,
   memText,
   nextPeriod,
   periodText,
@@ -24,69 +28,197 @@ import {
   sizingId,
   sizingRows,
   totalSaving,
-  type SizingReport,
   type SizingRow,
 } from "../rightsizing";
 import { ALL_NS, type Route } from "../router";
+import {
+  downloadBytes,
+  getSizingReport,
+  GROUP_WL_COLS,
+  groupsOf,
+  groupText,
+  loadOpts,
+  nextGroup,
+  NODE_COLS,
+  nodeRows,
+  nodesFoot,
+  NUMERIC_COLS,
+  nsRows,
+  saveOpts,
+  TABS,
+  vmOf,
+  volumeGroupRows,
+  volumeRows,
+  VOL_COLS,
+  VOL_GROUP_COLS,
+  volumesFoot,
+  workersLine,
+  workloadsFoot,
+  type FullReport,
+  type Group,
+  type NodeSection,
+  type ProjectionResult,
+  type ProjInput,
+  type PvcSection,
+  type Section,
+  type SizingOpts,
+  type Tab,
+  type Workers,
+  type WorkloadsSection,
+} from "../sizing";
+import { setNumericCols } from "../table/sort";
 import { createTableModel } from "../table/model";
 import { disabledReason, isViewer, writeErrorText } from "../writes";
 import { scopeOf, useEnv, wireNs } from "./env";
+import { OptionsDialog, ProjectionPage, type ProjectionApi } from "./SizingParts";
 import { focusGrid, tableKeys, TableFrame } from "./TableView";
 
-const REFRESH_MS = 60_000;
+const REFRESH_MS = 120_000;
 
 const RES = { group: "apps", resource: "deployments" };
+
+/** What the tabs have read so far, for the options and period in force. */
+interface Data {
+  meta?: FullReport;
+  workloads?: WorkloadsSection;
+  pvcs?: PvcSection;
+  nodes?: NodeSection;
+  workers?: Workers;
+}
+
+const sectionOf = (t: Tab): Section | undefined => TABS.find((x) => x.id === t)?.section;
+
+type Dlg = "options" | "export" | null;
 
 export default function RightSizingView(props: { route: Route }): JSX.Element {
   const env = useEnv();
   const m = createTableModel();
-  const [report, setReport] = createSignal<SizingReport | null>(null);
+  const [tab, setTab] = createSignal<Tab>("workloads");
+  const [group, setGroup] = createSignal<Group>("rows");
   const [period, setPeriod] = createSignal<Period>(DEFAULT_PERIOD);
+  const [opts, setOpts] = createSignal<SizingOpts>(loadOpts());
+  const [data, setData] = createSignal<Data>({});
   const [err, setErr] = createSignal<string | null>(null);
   const [asking, setAsking] = createSignal<SizingRow[] | null>(null);
+  const [dlg, setDlg] = createSignal<Dlg>(null);
+  const [proj, setProj] = createSignal<{ input: ProjInput; result: ProjectionResult } | null>(null);
+  let projApi: ProjectionApi | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let alive = true;
   let latest = 0;
+  // Changes with the period, the options and the namespace: an answer of an earlier one is dropped.
+  let epoch = 0;
+  let shape = "";
   const ns = () => wireNs(props.route.ns);
-  const rows = () => report()?.rows ?? [];
+  const rows = () => data().workloads?.rows ?? [];
 
-  // background: a refresh of its own, which is not user activity.
-  async function load(background: boolean) {
-    const mine = ++latest;
+  /** The sections of the cluster as the report answers them, merged into what is shown. */
+  function merge(d: Data, r: FullReport, secs: readonly Section[]): Data {
+    return {
+      meta: r,
+      workloads: secs.includes("workloads") ? r.workloads : d.workloads,
+      pvcs: secs.includes("pvcs") ? r.pvcs : d.pvcs,
+      nodes: secs.includes("nodes") ? r.nodes : d.nodes,
+      workers: r.workers ?? d.workers,
+    };
+  }
+
+  /** Puts the rows of the tab and grouping on screen; a different shape starts a new table. */
+  function show() {
+    const t = tab();
+    const g = group();
+    if (t === "projection") return;
+    const withNs = props.route.ns === ALL_NS && g === "rows" && t !== "nodes";
+    const key = `${t}|${g}|${withNs}`;
+    if (key !== shape) {
+      shape = key;
+      m.clear(withNs);
+    }
+    const d = data();
+    let cols = SIZING_COLS;
+    let list = null as ReturnType<typeof nodeRows> | null;
+    if (t === "workloads" && d.workloads) {
+      cols = g === "namespace" ? GROUP_WL_COLS : SIZING_COLS;
+      list = g === "namespace" ? nsRows(d.workloads.byNamespace) : sizingRows(d.workloads.rows, d.workloads.minHours);
+    } else if (t === "volumes" && d.pvcs) {
+      cols = g === "rows" ? VOL_COLS : VOL_GROUP_COLS;
+      list = g === "rows" ? volumeRows(d.pvcs.rows) : volumeGroupRows(g === "namespace" ? d.pvcs.byNamespace : d.pvcs.byStorageClass);
+    } else if (t === "nodes" && d.nodes) {
+      cols = NODE_COLS;
+      list = nodeRows(d.nodes.rows);
+    }
+    if (!list) return;
+    batch(() => {
+      m.apply({ id: "", t: "cols", cols });
+      m.apply({ id: "", t: "rows", rows: list! });
+    });
+  }
+
+  /** Reads the sections (those of the tab by default). background: a refresh of its own, not user activity. */
+  async function load(background: boolean, secs?: readonly Section[]) {
+    const s = sectionOf(tab());
+    const want = secs ?? (s ? [s] : []);
     clearTimeout(timer);
+    if (!want.length) return;
+    const mine = ++latest;
+    const ep = epoch;
     try {
-      const r = await getRightSizing(ns(), period(), { background });
-      if (!alive || mine !== latest) return;
-      batch(() => {
-        setReport(r);
-        m.apply({ id: "", t: "cols", cols: SIZING_COLS });
-        m.apply({ id: "", t: "rows", rows: sizingRows(r.rows, r.minHours) });
-      });
-      setErr(r.supported ? null : (r.message ?? "right-sizing is not available for this cluster"));
+      const r = await getSizingReport(ns(), period(), opts(), want, { background });
+      if (!alive || ep !== epoch) return;
+      setData((d) => merge(d, r, want));
+      show();
+      setErr(null);
     } catch (e) {
-      if (!alive || mine !== latest) return;
-      setErr(`cannot read the suggestions: ${errorText(e)}`);
+      if (!alive || ep !== epoch) return;
+      setErr(`cannot read the report: ${errorText(e)}`);
       if (m.loading()) m.apply({ id: "", t: "rows", rows: [] });
     }
-    timer = setTimeout(() => void load(true), REFRESH_MS);
+    if (mine === latest) timer = setTimeout(() => void load(true), REFRESH_MS);
+  }
+
+  /** What was read is stale (period, options): read the tab again. */
+  function reset() {
+    epoch++;
+    setData({});
+    setErr(null);
+    shape = "";
+    void load(false);
   }
 
   createEffect(() => {
-    // A NAMESPACE column of the model's own, as in the other lists, across all namespaces.
-    m.clear(props.route.ns === ALL_NS);
-    setReport(null);
-    void load(false);
+    // The namespace of the route: a new view is built for another one, but a link can change it.
+    ns();
+    untrack(reset);
   });
-  onMount(focusGrid);
+  onMount(() => {
+    setNumericCols(NUMERIC_COLS);
+    focusGrid();
+  });
   onCleanup(() => {
     alive = false;
     clearTimeout(timer);
+    setNumericCols([]);
     m.dispose();
   });
 
+  function gotoTab(t: Tab) {
+    if (t === tab()) return;
+    setTab(t);
+    setGroup("rows");
+    setErr(null);
+    if (t === "projection") {
+      clearTimeout(timer);
+      return;
+    }
+    show();
+    focusGrid();
+    // Read again at once: what is there is shown first, and replaced as soon as the answer comes.
+    void load(false);
+  }
+
   const selected = () => {
     const row = m.selectedRow();
-    return row && rows().find((r) => sizingId(r) === row.uid);
+    return tab() === "workloads" && group() === "rows" ? row && rows().find((r) => sizingId(r) === row.uid) : undefined;
   };
 
   // Why this person cannot apply in namespace n, or null. The server and the
@@ -104,7 +236,9 @@ export default function RightSizingView(props: { route: Route }): JSX.Element {
 
   function close() {
     setAsking(null);
-    focusGrid();
+    setDlg(null);
+    if (tab() === "projection") document.getElementById("main-grid")?.focus({ preventScroll: true });
+    else focusGrid();
   }
 
   async function apply(list: SizingRow[]) {
@@ -126,14 +260,84 @@ export default function RightSizingView(props: { route: Route }): JSX.Element {
     env.router.navigate({ ns: r.namespace, resource: res.urlName, name: r.name, view: "describe" }, { child: true });
   }
 
-  function act(b: Binding) {
-    if (tableKeys(env, m, b)) return;
-    if (b.action === "rsRefresh") return void load(false);
-    if (b.action === "rsPeriod") {
-      const next = nextPeriod(period(), report()?.periods);
-      if (next.skipped.length) env.flash(`${next.skipped.join(" and ")} need${next.skipped.length > 1 ? "" : "s"} a Prometheus`, "info");
-      setPeriod(next.period);
-      return void load(false);
+  function applyOpts(o: SizingOpts) {
+    setOpts(o);
+    saveOpts(o);
+    close();
+    reset();
+  }
+
+  /** The report as the export needs it: every section it names, read now if not yet. */
+  async function exportNow(kind: "xlsx" | "csv-tab" | "csv-all") {
+    setDlg(null);
+    const t = tab();
+    const need: Section[] = kind === "csv-tab" ? (sectionOf(t) ? [sectionOf(t)!] : []) : ["workloads", "pvcs", "nodes"];
+    const missing = need.filter((s) => !data()[s]);
+    const ep = epoch;
+    env.flash("preparing the export...", "info");
+    try {
+      if (missing.length) {
+        const r = await getSizingReport(ns(), period(), opts(), missing);
+        if (ep !== epoch) return;
+        setData((d) => merge(d, r, missing));
+      }
+      const d = data();
+      if (!d.meta) {
+        // Only the projection tab: its numbers have no report of their own.
+        if (kind === "csv-tab") return void env.flash(proj() ? "nothing to export without a report: open another tab first" : "the projection has no numbers yet: type the users first", "warn");
+      }
+      const mod = await import("../sizingExport");
+      const meta = d.meta!;
+      const built = mod.buildExport(
+        kind,
+        {
+          cluster: currentCluster(),
+          namespace: ns(),
+          period: period(),
+          opts: opts(),
+          report: { ...meta, workloads: d.workloads, pvcs: d.pvcs, nodes: d.nodes, workers: d.workers },
+          projection: proj() ?? undefined,
+        },
+        t,
+      );
+      if ("error" in built) return void env.flash(built.error, "warn");
+      downloadBytes(built.name, built.mime, built.bytes);
+      env.flash(`exported ${built.name}`);
+    } catch (e) {
+      env.flash(`cannot export: ${errorText(e)}`, "err");
+    }
+  }
+
+  function act(b: Binding, e: KeyboardEvent) {
+    // A dialog on top (the export list, the options) owns the keys.
+    if (dlg()) return;
+    const onProj = tab() === "projection";
+    if (onProj) {
+      if (b.action === "escape") return env.back();
+      if (b.action === "select") return projApi?.edit();
+    } else if (tableKeys(env, m, b)) return;
+    switch (b.action) {
+      case "rsRefresh":
+        return void (onProj ? env.flash("the projection updates as you type", "info") : load(false));
+      case "rsTab": {
+        const t = TABS[Number(e.key) - 1];
+        return t && gotoTab(t.id);
+      }
+      case "rsGroup":
+        if (groupsOf(tab()).length < 2) return env.flash("nothing to group here", "info");
+        setGroup(nextGroup(tab(), group()));
+        show();
+        return env.flash(groupText(group()) ? `grouped ${groupText(group())}` : "every row");
+      case "rsOptions":
+        return setDlg("options");
+      case "rsExport":
+        return setDlg("export");
+      case "rsPeriod": {
+        const next = nextPeriod(period(), data().meta?.periods);
+        if (next.skipped.length) env.flash(`${next.skipped.join(" and ")} need${next.skipped.length > 1 ? "" : "s"} a Prometheus`, "info");
+        setPeriod(next.period);
+        return reset();
+      }
     }
     const r = selected();
     if (!r) return;
@@ -142,13 +346,19 @@ export default function RightSizingView(props: { route: Route }): JSX.Element {
   }
 
   createEffect(() => {
+    const t = tab();
+    const hidden: Action[] = [];
+    if (disabledReason("rightsize", RES, env.me.features)) hidden.push("rightsize");
+    if (t !== "workloads") hidden.push("rightsize", "describe");
+    if (groupsOf(t).length < 2) hidden.push("rsGroup");
     env.setView({
       ctxs: ["global", "nav", "table", "rightsizing"],
-      labels: { select: "Review" },
+      labels: t === "workloads" ? { select: "Review" } : t === "projection" ? { select: "Edit" } : undefined,
       helpTitle: "Right-sizing",
       act,
-      filter: { value: m.filter, set: m.setFilter, label: "Filter" },
-      hidden: disabledReason("rightsize", RES, env.me.features) ? ["rightsize"] : [],
+      filter: t === "projection" ? undefined : { value: m.filter, set: m.setFilter, label: "Filter" },
+      hidden,
+      numHints: TABS.map((x, i) => ({ key: String(i + 1), label: x.title, num: true, press: String(i + 1), active: x.id === t })),
       selection: () => {
         const r = selected();
         return r && { ns: r.namespace, name: r.name };
@@ -156,33 +366,99 @@ export default function RightSizingView(props: { route: Route }): JSX.Element {
     });
   });
 
+  const meta = () => data().meta;
   const extra = () => {
-    const r = report();
-    if (!r?.supported) return "";
-    const t = totalSaving(r.rows);
-    const saving = t.cpu > 0 || t.mem > 0 ? `saving ${cpuText(t.cpu)} CPU, ${memText(t.mem)}` : "";
-    return [periodText(r), saving, r.source ? `from ${r.source}` : ""].filter(Boolean).join(" · ");
+    const d = data();
+    const o = opts();
+    const head = d.meta ? `headroom ${d.meta.params.headroomPercent}%` : o.headroom ? `headroom ${o.headroom}%` : "";
+    const t = tab();
+    const w = d.workloads;
+    const when = t === "workloads" && w?.available ? periodText({ period: period(), coveredHours: w.coveredHours }) : period();
+    const t0 = t === "workloads" && w?.available ? totalSaving(w.rows) : { cpu: 0, mem: 0 };
+    const saving = t0.cpu > 0 || t0.mem > 0 ? `saving ${cpuText(t0.cpu)} CPU, ${memText(t0.mem)}` : "";
+    const horizon = t === "volumes" && d.pvcs?.available ? `horizon ${d.pvcs.horizonDays}d` : "";
+    const src = d.meta?.source && d.meta.source !== "none" ? `from ${d.meta.source}` : "";
+    return [when, head, groupText(group()), horizon, saving, src].filter(Boolean).join(" · ");
   };
+
+  /** What the section could not give, as the API says it ("needs Prometheus: ..."). */
+  const unavailable = () => {
+    const d = data();
+    const t = tab();
+    const s = t === "workloads" ? d.workloads : t === "volumes" ? d.pvcs : t === "nodes" ? d.nodes : undefined;
+    return s && !s.available ? (s.message ?? "not available for this cluster") : null;
+  };
+  const tableErr = () => err() ?? (unavailable() && !m.total() ? unavailable() : null);
   const notice = () => {
-    const r = report();
-    const parts = [...(r?.errors ?? []), ...(r?.truncated ? ["the list is cut short: choose a namespace to see all of it"] : [])];
+    const d = data();
+    const t = tab();
+    const parts = [...(d.meta?.errors ?? [])];
+    if (t === "workloads" && d.workloads?.truncated) parts.push("the list is cut short: choose a namespace to see all of it");
+    if (t === "volumes" && d.pvcs) {
+      if (d.pvcs.truncated) parts.push("the list of volumes is cut short: choose a namespace to see all of it");
+      if (d.pvcs.listError) parts.push(d.pvcs.listError);
+      if (!d.pvcs.available && d.pvcs.rows.length && d.pvcs.message) parts.push(d.pvcs.message);
+    }
+    if (t === "nodes" && d.nodes) {
+      if (d.nodes.truncated) parts.push("the list of nodes is cut short");
+      if (!d.nodes.podsKnown && d.nodes.podsMessage) parts.push(d.nodes.podsMessage);
+      if (!d.nodes.usageAvailable && d.nodes.usageMessage) parts.push(d.nodes.usageMessage);
+    }
     return parts.length ? parts.join("; ") : null;
   };
 
+  const foot = () => {
+    const d = data();
+    const t = tab();
+    const lines: string[] = [];
+    if (t === "workloads" && d.workloads?.available) lines.push(workloadsFoot(d.workloads.total));
+    if (t === "volumes" && d.pvcs) lines.push(volumesFoot(d.pvcs.total));
+    if (t === "nodes" && d.nodes?.available) lines.push(nodesFoot(d.nodes), workersLine(d.workers, vmOf(opts())));
+    return lines.filter(Boolean);
+  };
+
+  const bar = () =>
+    ({
+      workloads: "p95 and peak of use against requests and limits; /W is what all replicas would free.",
+      volumes: "SIZE is the capacity now, AFTER the suggested size ((used + growth x horizon) x (1 + headroom), rounded up); GiB.",
+      nodes: "Cores and GiB; CPU/R and MEM/R are the requests of the pods on the node, /L the limits, /P the p95 of use, /X its peak.",
+      projection: "",
+    })[tab()];
+
+  const exportItems = () => [
+    { value: "xlsx", label: "XLSX workbook", note: "a sheet per section" },
+    { value: "csv-tab", label: "CSV of this tab" },
+    { value: "csv-all", label: "CSV of every section", note: "a zip" },
+  ];
+
   return (
     <>
-      <TableFrame
-        m={m}
-        title="Right-sizing"
-        scope={scopeOf(props.route.ns)}
-        namespaced
-        extra={extra()}
-        label="Right-sizing suggestions"
-        error={err()}
-        notice={notice()}
-        onActivate={() => act({ action: "select" } as Binding)}
-        bar={<p class="pf-bar">p95 and peak of use against requests and limits; /W is what all replicas would free.</p>}
-      />
+      <Show
+        when={tab() === "projection"}
+        fallback={
+          <TableFrame
+            m={m}
+            title="Right-sizing"
+            scope={scopeOf(props.route.ns)}
+            namespaced={tab() !== "nodes"}
+            extra={extra()}
+            label={`Right-sizing: ${TABS.find((x) => x.id === tab())?.title}`}
+            error={tableErr()}
+            notice={notice()}
+            onActivate={() => act({ action: "select" } as Binding, {} as KeyboardEvent)}
+            bar={<p class="pf-bar">{bar()}</p>}
+            foot={
+              <Show when={foot().length}>
+                <div class="rs-foot">
+                  <For each={foot()}>{(l) => <p>{l}</p>}</For>
+                </div>
+              </Show>
+            }
+          />
+        }
+      >
+        <ProjectionPage cluster={currentCluster()} ns={ns()} period={period()} opts={opts()} scope={scopeOf(props.route.ns)} title="Right-sizing" extra={extra()} api={(a) => (projApi = a)} onResult={setProj} />
+      </Show>
       <Show when={asking()} keyed>
         {(list) => (
           <ConfirmDialog
@@ -211,6 +487,16 @@ export default function RightSizingView(props: { route: Route }): JSX.Element {
           />
         )}
       </Show>
+      <Show when={dlg() === "options"}>
+        <OptionsDialog opts={opts()} params={meta()?.params} onApply={applyOpts} onCancel={close} />
+      </Show>
+      <Show when={dlg() === "export"}>
+        {/* data-modal: the keys of the app (tabs, rows) leave the list alone while it is open. */}
+        <div data-modal="" style={{ display: "contents" }}>
+          <Picker title="Export" items={exportItems()} onPick={(v) => void exportNow(v as "xlsx" | "csv-tab" | "csv-all")} onCancel={close} />
+        </div>
+      </Show>
     </>
   );
 }
+

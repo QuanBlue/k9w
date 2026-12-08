@@ -270,6 +270,11 @@ bad ai-prom-bad-auth "type" "${url[@]}" "${ai[@]}" "${prom[@]}" --set ai.metrics
 bad ai-prom-strict "networkPolicy.prometheus.to is empty" "${url[@]}" "${ai[@]}" "${prom[@]}" --set networkPolicy.strict=true \
   --set "networkPolicy.ingressFrom[0].podSelector.matchLabels.a=b" --set "networkPolicy.apiServer.cidrs={172.18.0.2/32}" \
   --set networkPolicy.ai.enabled=true --set 'networkPolicy.ai.to[0].ipBlock.cidr=203.0.113.0/24' --set networkPolicy.prometheus.enabled=true
+# Egress to the metrics source of the right-sizing report.
+good rsz-metrics-egress "${url[@]}" --set rightsizing.enabled=true --set networkPolicy.metrics.enabled=true \
+  --set 'networkPolicy.metrics.to[0].namespaceSelector.matchLabels.kubernetes\.io/metadata\.name=k9w-metrics' --set 'networkPolicy.metrics.ports={8428}'
+bad rsz-metrics-strict "networkPolicy.metrics.to is empty" "${url[@]}" --set rightsizing.enabled=true --set networkPolicy.metrics.enabled=true --set networkPolicy.strict=true \
+  --set "networkPolicy.ingressFrom[0].podSelector.matchLabels.a=b" --set "networkPolicy.apiServer.cidrs={172.18.0.2/32}"
 good ai-web-only-secret "${url[@]}" --set ai.enabled=true --set ai.existingSecret=k9w-ai-keys
 
 # Rendered facts of the metrics source.

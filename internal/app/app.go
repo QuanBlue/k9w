@@ -34,6 +34,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/diag"
 	"github.com/QuanBlue/k9w/internal/history"
 	"github.com/QuanBlue/k9w/internal/kube"
+	"github.com/QuanBlue/k9w/internal/metricsrc"
 	"github.com/QuanBlue/k9w/internal/netguard"
 	"github.com/QuanBlue/k9w/internal/objbackup"
 	"github.com/QuanBlue/k9w/internal/portforward"
@@ -206,7 +207,10 @@ type App struct {
 	// history records object changes; nil when off.
 	history *history.Recorder
 	// rightSizing samples the usage of containers; nil when off.
-	rightSizing *rightsizing.Engine
+	rightSizing     *rightsizing.Engine
+	stopRightSizing func()
+	// sources are the metrics sources of the clusters (Admin > Clusters).
+	sources *metricsrc.Sources
 	// alerts sends to the Telegram group; nil without accounts (dev mode). It
 	// runs while the switch of Admin > Alerts is on.
 	alerts *alerts.Service
@@ -348,6 +352,9 @@ func (a *App) closeSteps(at func(step string)) {
 		run("auth", a.Auth.Close)
 	}
 	run("object history", a.history.Close)
+	if a.stopRightSizing != nil {
+		run("rightsizing watch", a.stopRightSizing)
+	}
 	run("rightsizing", a.rightSizing.Close)
 	run("stats", func() { _ = a.stats.Close() })
 	// Last: everything above may still write an audit line.
@@ -458,20 +465,44 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 	}
 	a.rightSizing = newRightSizing(ctx, cfg, d, factory, dataDir, now, log)
 	opts.RightSizing = a.rightSizing
+	opts.RightSizingOn = func() bool { return a.rightSizingOn(cfg) }
 	aiFile, err := loadAIFile(cfg, d, log)
 	if err != nil {
 		return fail(err)
 	}
+	// The metrics sources of the clusters: the Prometheus or VictoriaMetrics
+	// that right-sizing and the assistant ask. The store and the key come once
+	// the clusters store is set up (Configure).
+	a.sources = metricsrc.New(metricsrc.Options{
+		Net: anp, Log: log, Now: now,
+		Default: func() *ai.PromEndpoint {
+			if a.ai == nil {
+				return nil
+			}
+			return a.ai.PromEndpoint()
+		},
+		DefaultInfo: func() *metricsrc.DefaultInfo {
+			if a.ai == nil {
+				return nil
+			}
+			if u, t, ok := a.ai.PromDefaultInfo(); ok {
+				return &metricsrc.DefaultInfo{URL: u, AuthType: t}
+			}
+			return nil
+		},
+	})
+	opts.Sizing = a.sources
+	if a.rightSizing != nil {
+		a.rightSizing.SetSource(func() (rightsizing.Query, string) { return a.sources.Query(clusters.DefaultID) })
+	}
 	if cfg.Features.AI {
-		svc, err := newAssistant(cfg, d, central.aiUsage, reg, opts.Audit, log, now, aiFile, anp, a.stats, rightSizingText(a.rightSizing))
+		svc, err := newAssistant(cfg, d, central.aiUsage, reg, opts.Audit, log, now, aiFile, anp, a.stats, rightSizingText(a.rightSizing), func() bool { return a.rightSizingOn(cfg) })
 		if err != nil {
 			return fail(err)
 		}
 		a.ai = svc
 		opts.AI = svc
-		if a.rightSizing != nil {
-			a.rightSizing.SetPrometheus(promSource(svc))
-		}
+		svc.SetPromSource(a.sources.Override)
 	}
 	vs, err := newVolumeStats(cfg, d, factory, log)
 	if err != nil {
@@ -620,6 +651,16 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		}
 		svc.SetAssign(ca.assign)
 		ca.mount(adm)
+		if mb, problem := clusterBackend(cfg, d); mb != nil {
+			a.sources.Configure(d.guard.wrap(mb), a.keys.AI)
+		} else {
+			log.Info("metrics sources cannot be saved", "reason", problem)
+		}
+		(&metricsAPI{
+			src: a.sources, reg: reg, svc: svc, audit: opts.Audit, now: now, log: log,
+			limit:    newNetLimiter(cmp.Or(d.ClusterRateLimit, netLimitPerMinute), time.Minute),
+			deployOn: cfg.Features.RightSizing,
+		}).mount(adm)
 		// Scheduled backups to object storage and restores from the bucket
 		// (ADR 0017); the routes answer "not configured" without a bucket.
 		// One backup slot per process: an export, check or restore of the
@@ -717,7 +758,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		return nil, err
 	}
 	a.Server = srv
-	a.rightSizing.Start()
+	a.watchRightSizing(ctx, cfg)
 	a.Audit = opts.Audit
 	// A removed cluster, or one whose credentials changed, ends what is open on it.
 	reg.OnGone(srv.CloseCluster)
@@ -872,7 +913,7 @@ func loadAIFile(cfg *config.Config, d Deps, log *slog.Logger) (*ai.Config, error
 // newAssistant builds the assistant from its file configuration (nil: none,
 // the admin console may add one). The assistant reads the cluster only
 // through the read-only view of the user's own client.
-func newAssistant(cfg *config.Config, d Deps, usage store.Backend, reg *clusters.Registry, al audit.Auditor, log *slog.Logger, now func() time.Time, file *ai.Config, anp *netguard.Policy, sc *stats.Collector, rs ai.RightSizingFunc) (*ai.Service, error) {
+func newAssistant(cfg *config.Config, d Deps, usage store.Backend, reg *clusters.Registry, al audit.Auditor, log *slog.Logger, now func() time.Time, file *ai.Config, anp *netguard.Policy, sc *stats.Collector, rs ai.RightSizingFunc, rsOn func() bool) (*ai.Service, error) {
 	ac := file
 	if ac == nil {
 		ac = ai.EmptyConfig()
@@ -906,9 +947,10 @@ func newAssistant(cfg *config.Config, d Deps, usage store.Backend, reg *clusters
 			}
 			return c.Can(ctx, a)
 		},
-		RightSizing:  rs,
-		ReadOnly:     cfg.Features.ReadOnly,
-		SecretReveal: cfg.Features.SecretReveal,
+		RightSizing:   rs,
+		RightSizingOn: rsOn,
+		ReadOnly:      cfg.Features.ReadOnly,
+		SecretReveal:  cfg.Features.SecretReveal,
 		// A proposal card says up front what the write gate will refuse.
 		Protect: func(id kube.Identity, gvr kube.GVR, ns, name string) string {
 			return protect.ForConfig(cfg).WithMaybeHome(reg.MaybeHome).Target(id, gvr, ns, name, true)

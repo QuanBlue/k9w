@@ -83,22 +83,11 @@ type PromValue struct {
 // when none is configured or its client cannot be built. Its caller builds its
 // own fixed queries and shows a series only for what the person listed.
 func (s *Service) PromQuery() func(context.Context, string) ([]PromValue, error) {
-	st := s.state()
-	pc := st.cfg.Prom()
-	if pc == nil {
+	ep := s.PromEndpoint()
+	if ep == nil {
 		return nil
 	}
-	cl := s.promClient(st, pc)
-	if cl == nil {
-		return nil
-	}
-	return func(ctx context.Context, expr string) ([]PromValue, error) {
-		v, perr := cl.query(ctx, expr)
-		if perr != nil {
-			return nil, perr
-		}
-		return v, nil
-	}
+	return ep.Query
 }
 
 // query runs expr at the current time and returns the vector.

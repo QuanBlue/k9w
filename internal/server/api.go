@@ -18,7 +18,10 @@ type apiHandler func(w http.ResponseWriter, r *http.Request, id kube.Identity)
 
 // api wraps a GET API handler: authentication, the cluster the request names
 // (see scoped), timeout, no caching.
-func (s *Server) api(h apiHandler) http.Handler {
+func (s *Server) api(h apiHandler) http.Handler { return s.apiTimed(apiTimeout, h) }
+
+// apiTimed is api with its own timeout.
+func (s *Server) apiTimed(timeout time.Duration, h apiHandler) http.Handler {
 	return getOnly(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		id, err := s.auth.Identify(r)
@@ -30,7 +33,27 @@ func (s *Server) api(h apiHandler) http.Handler {
 		if !ok || s.denyPath(w, r, id) {
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), apiTimeout)
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		defer cancel()
+		h(w, r.WithContext(ctx), id)
+	}))
+}
+
+// apiPost is api for a POST that only reads: the body asks a question and
+// nothing is changed. The CSRF check of every POST has already run.
+func (s *Server) apiPost(h apiHandler) http.Handler {
+	return postOnly(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		id, err := s.auth.Identify(r)
+		if err != nil {
+			writeAuthError(w, err)
+			return
+		}
+		r, id, ok := s.scoped(w, r, id)
+		if !ok || s.denyPath(w, r, id) {
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), sizingTimeout)
 		defer cancel()
 		h(w, r.WithContext(ctx), id)
 	}))
@@ -123,7 +146,7 @@ func (s *Server) handleMeDenied(w http.ResponseWriter, r *http.Request, id kube.
 	writeJSON(w, http.StatusOK, map[string]any{
 		"username": id.Username, "groups": groups, "csrfToken": s.auth.CSRFToken(r), "mode": mode, "version": s.version,
 		"basePath": s.cfg.BasePath, "noAccess": true, "expiresAt": expiresAt, "idleExpiresAt": idleExpiresAt,
-		"features": s.cfg.Features, "inCluster": s.cfg.Mode == config.ModeInCluster,
+		"features": s.features(), "inCluster": s.cfg.Mode == config.ModeInCluster,
 		"superAdmin": !s.cfg.Dev && kube.IsSuperAdmin(groups), "adminClusters": s.adminClusters(id.Username, groups),
 		"topRole": s.topRole(id.Username, groups),
 	})
@@ -175,7 +198,7 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, id kube.Identi
 	// It is offered only when a provider with a model is set up: with none,
 	// the panel would have nothing to ask. ai says why, so the browser can
 	// tell "off" from "not configured yet".
-	features := s.cfg.Features
+	features := s.features()
 	type aiState struct {
 		Enabled    bool `json:"enabled"`
 		Configured bool `json:"configured"`

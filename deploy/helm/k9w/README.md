@@ -65,7 +65,7 @@ k9w only answers for the host in `externalURL`.
 | `ai.enabled` | `false` | The AI assistant (needs a model provider) |
 | `history.enabled` | `true` | Record how objects change (History view), also changes made outside k9w; k9w's account then lists and watches those kinds cluster-wide. `history.retentionDays` (30), `history.maxVersions` (50, per object) |
 | `history.secrets` | `false` | Let k9w's account list and watch Secrets, **so its token can read every Secret**. Needed for the Secret history, which an administrator also turns on in Admin > Security; only key names and a keyed hash per key are stored |
-| `rightsizing.enabled` | `true` | Suggestions for requests and limits (`:rightsizing`); k9w lists pods and pod metrics for it |
+| `rightsizing.enabled` | `false` | Sizing report and suggestions for requests and limits (`:rightsizing`); the default of the switch in Admin > Clusters, which wins over it at runtime. With `true` the chart renders the ClusterRole k9w lists pods and pod metrics with |
 | `rightsizing.sampleInterval`, `rightsizing.retentionDays` | `1m`, `30` | Sampling of metrics-server when no Prometheus is connected |
 | `alerts.enabled` | `false` | Alerts in a Telegram group, which can ask the assistant read-only questions; the bot token is set in Admin > Alerts, or comes from `alerts.telegram.existingSecret` (which wins) |
 | `ingress.*`, `httpRoute.*` | off | How traffic reaches k9w |

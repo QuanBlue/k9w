@@ -18,7 +18,6 @@ import (
 
 	"k8s.io/client-go/rest"
 
-	"github.com/QuanBlue/k9w/internal/ai"
 	"github.com/QuanBlue/k9w/internal/alerts"
 	"github.com/QuanBlue/k9w/internal/audit"
 	"github.com/QuanBlue/k9w/internal/auth"
@@ -555,9 +554,10 @@ func TestRightSizingBranches(t *testing.T) {
 	log := slog.New(slog.NewJSONHandler(&logBuf, nil))
 	fac := kube.NewDevFactoryForConfig(&rest.Config{Host: "http://127.0.0.1:1"})
 
-	// Feature off -> nil.
-	if e := newRightSizing(ctx, &config.Config{}, Deps{}, fac, "", time.Now, log); e != nil {
-		t.Fatalf("feature off: %v", e)
+	// Feature off: the engine is still built (the switch of the admin console
+	// starts it at runtime); it holds nothing until then.
+	if e := newRightSizing(ctx, &config.Config{}, Deps{}, fac, "", time.Now, log); e == nil {
+		t.Fatal("feature off: the engine must be built for the runtime switch")
 	}
 
 	// Explicit RightSizingBackend.
@@ -573,8 +573,13 @@ func TestRightSizingBranches(t *testing.T) {
 		return failingBackend{loadErr: errors.New("no secret")}, nil
 	}
 	cfgCluster := &config.Config{Mode: config.ModeInCluster, Features: config.Features{RightSizing: true}, RightSizing: config.RightSizing{SampleInterval: time.Minute, RetentionDays: 7}}
-	if e := newRightSizing(ctx, cfgCluster, Deps{}, fac, "", time.Now, log); e == nil {
+	e := newRightSizing(ctx, cfgCluster, Deps{}, fac, "", time.Now, log)
+	if e == nil {
 		t.Fatal("expected fallback in-memory engine")
+	}
+	// The store is opened at its first use, not at the start.
+	if _, err := e.Usage(ctx, rightsizing.DefaultPeriod); err != nil {
+		t.Fatal(err)
 	}
 	if !strings.Contains(logBuf.String(), "cannot read the Secret") {
 		t.Fatalf("expected warn log: %s", logBuf.String())
@@ -605,42 +610,6 @@ func TestRightSizingBranches(t *testing.T) {
 	defer srv.Close()
 	if _, err := sampleCluster(kube.NewDevFactoryForConfig(&rest.Config{Host: srv.URL}))(ctx); err == nil {
 		t.Fatal("expected sampleCluster PodWorkloads error")
-	}
-
-	// promSource: configured Prometheus returns samples and errors.
-	var failProm atomic.Bool
-	promSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		if failProm.Load() {
-			w.WriteHeader(http.StatusInternalServerError)
-			_, _ = io.WriteString(w, `{"status":"error","error":"boom"}`)
-			return
-		}
-		_, _ = io.WriteString(w, `{"status":"success","data":{"resultType":"vector","result":[{"metric":{"namespace":"ns","pod":"p-0","container":"c"},"value":[1700000000,"0.5"]}]}}`)
-	}))
-	defer promSrv.Close()
-	aiSvc, err := ai.NewService(ai.Options{
-		Config: &ai.Config{
-			Providers: []ai.ProviderConfig{{ID: "local", Type: "openai", BaseURL: "http://127.0.0.1:1/v1", AllowInsecure: true, Models: []ai.ModelConfig{{ID: "m"}}}},
-			Metrics:   ai.MetricsConfig{Prometheus: &ai.PrometheusConfig{URL: promSrv.URL}},
-		},
-		Reader:         func(kube.Identity) (ai.Reader, error) { return nil, nil },
-		PromHTTPClient: promSrv.Client(),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	q := promSource(aiSvc)()
-	if q == nil {
-		t.Fatal("expected non-nil promSource query")
-	}
-	samples, err := q(ctx, "up")
-	if err != nil || len(samples) != 1 || samples[0].Value != 0.5 || samples[0].Labels["pod"] != "p-0" {
-		t.Fatalf("promSource ok: %+v %v", samples, err)
-	}
-	failProm.Store(true)
-	if _, err := q(ctx, "up"); err == nil {
-		t.Fatal("expected promSource error")
 	}
 
 	// rightSizingText: success and Usage error.

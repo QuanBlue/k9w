@@ -321,7 +321,7 @@ spec:
             {{- $rs := .Values.rightsizing | default dict }}
             # Right-sizing suggestions (`rightsizing` in values.yaml).
             - name: K9W_RIGHTSIZING
-              value: {{ ne (toString $rs.enabled) "false" | quote }}
+              value: {{ eq (toString $rs.enabled) "true" | quote }}
             - name: K9W_RIGHTSIZING_SAMPLE_INTERVAL
               value: {{ $rs.sampleInterval | default "1m" | quote }}
             - name: K9W_RIGHTSIZING_RETENTION_DAYS

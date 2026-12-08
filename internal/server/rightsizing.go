@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 	"strings"
 
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -25,6 +24,31 @@ const maxWorkloads = 2000
 var opRightSize = writeOp{action: audit.ObjectResources, verb: "rightsize", enabled: rightSizeEnabled, run: (*Server).rightSizeObject}
 
 func rightSizeEnabled(f config.Features) bool { return !f.ReadOnly && f.RightSizing }
+
+// sizingOn is whether right-sizing is on now: the switch of the admin console
+// when there is one, else the deployment's default.
+func (s *Server) sizingOn() bool {
+	if s.rightSizingOn != nil {
+		return s.rightSizingOn()
+	}
+	return s.cfg.Features.RightSizing
+}
+
+// features is the configuration's features as they are now: those that an admin
+// can switch at runtime are read live.
+func (s *Server) features() config.Features {
+	f := s.cfg.Features
+	f.RightSizing = s.sizingOn()
+	return f
+}
+
+// DropRightSizing frees what the sizing report keeps in memory (the right-sizing
+// switch went off).
+func (s *Server) DropRightSizing() {
+	s.sizingMu.Lock()
+	s.sizingMemo = nil
+	s.sizingMu.Unlock()
+}
 
 type rightSizingReport struct {
 	// Supported is false on a cluster whose usage k9w does not collect.
@@ -45,8 +69,8 @@ type rightSizingReport struct {
 }
 
 func (s *Server) handleRightSizing(w http.ResponseWriter, r *http.Request, id kube.Identity) {
-	if !s.cfg.Features.RightSizing || s.rightSizing == nil {
-		writeError(w, http.StatusForbidden, "feature_disabled", "right-sizing is disabled on this server")
+	if !s.sizingOn() || s.rightSizing == nil {
+		writeError(w, http.StatusForbidden, "feature_disabled", "right-sizing is off")
 		return
 	}
 	ns := r.URL.Query().Get("namespace")
@@ -55,6 +79,11 @@ func (s *Server) handleRightSizing(w http.ResponseWriter, r *http.Request, id ku
 		return
 	}
 	period, err := rightsizing.ParsePeriod(r.URL.Query().Get("period"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	headroom, err := rightsizing.ParsePercent("headroom", r.URL.Query().Get("headroom"), s.sizingDefaults(r.Context()).Headroom, 0, rightsizing.MaxHeadroom*100)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
@@ -96,42 +125,16 @@ func (s *Server) handleRightSizing(w http.ResponseWriter, r *http.Request, id ku
 	if err != nil {
 		out.Errors = append(out.Errors, "usage: "+err.Error())
 	}
-	for _, kind := range rightsizing.Kinds {
-		hide := s.protect.Hidden(id, kind.GVR)
-		var failed error
-		for _, scope := range scopes {
-			n := 0
-			err := c.EachObject(r.Context(), kind.GVR, scope, kube.Selectors{}, maxWorkloads+1, func(obj kube.Object) {
-				if n++; n > maxWorkloads {
-					out.Truncated = true
-					return
-				}
-				meta, _ := obj["metadata"].(map[string]any)
-				ons, _ := meta["namespace"].(string)
-				name, _ := meta["name"].(string)
-				if hide != nil && hide(ons, name) {
-					return
-				}
-				out.Rows = append(out.Rows, rightsizing.Rows(kind.Name, obj, usage)...)
-			})
-			if err != nil {
-				failed = err
-			}
-		}
-		if failed != nil {
-			if _, status := kube.AsStatus(failed); !status {
-				s.kubeError(w, r, failed)
-				return
-			}
-			out.Errors = append(out.Errors, kind.GVR.Resource+": "+clientMessage(failed))
-		}
+	rows, truncated, errs, err := s.workloadRows(r.Context(), c, id, scopes, usage, headroom)
+	if err != nil {
+		s.kubeError(w, r, err)
+		return
 	}
+	out.Rows, out.Truncated = append(out.Rows, rows...), truncated
+	out.Errors = append(out.Errors, errs...)
 	for _, row := range out.Rows {
 		out.CoveredHours = max(out.CoveredHours, row.Usage.Hours)
 	}
-	slices.SortStableFunc(out.Rows, func(a, b rightsizing.Row) int {
-		return strings.Compare(a.Namespace+"/"+a.Name, b.Namespace+"/"+b.Name)
-	})
 	writeJSON(w, http.StatusOK, out)
 }
 

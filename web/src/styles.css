@@ -4517,3 +4517,44 @@ mark.fh {
   max-height: 40vh;
   overflow: auto;
 }
+
+/* :rightsizing tabs: the lines under a table and the projection page. */
+.rs-foot {
+  padding: 0 1ch;
+  color: var(--dim, inherit);
+}
+.rs-foot p {
+  margin: 0;
+}
+.rs-proj {
+  padding: 0.5em 1ch;
+  overflow: auto;
+  outline: none;
+}
+.rs-proj-in,
+.rs-proj-act {
+  display: flex;
+  gap: 1.5ch;
+  align-items: center;
+  margin: 0.5em 0;
+  flex-wrap: wrap;
+}
+.rs-tbl {
+  border-collapse: collapse;
+  margin: 0.5em 0;
+}
+.rs-tbl th,
+.rs-tbl td {
+  padding: 0.1em 1.5ch 0.1em 0;
+  text-align: left;
+  white-space: nowrap;
+}
+.rs-tbl td.num {
+  text-align: right;
+}
+.rs-in {
+  width: 12ch;
+}
+.rs-in-label {
+  width: 16ch;
+}

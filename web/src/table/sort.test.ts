@@ -213,3 +213,14 @@ describe("CPU and MEM order", () => {
     expect(parseSort("-")).toEqual({ col: "", desc: false });
   });
 });
+
+describe("setNumericCols", () => {
+  it("sorts the named columns by their figures, not as text, and clears with an empty list", async () => {
+    const { setNumericCols } = await import("./sort");
+    setNumericCols(["SIZE"]);
+    expect(sortValue("SIZE", "12.5")).toBe(12.5);
+    expect(sortValue("SIZE", "9")).toBeLessThan(sortValue("SIZE", "12.5") as number);
+    setNumericCols([]);
+    expect(sortValue("SIZE", "12.5")).toBe("12.5");
+  });
+});

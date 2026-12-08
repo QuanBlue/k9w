@@ -19,6 +19,12 @@ const h = vi.hoisted(() => ({
   testStoredCluster: vi.fn(),
   putClusterAccess: vi.fn(),
   markRbacApplied: vi.fn(),
+  getMetricsSource: vi.fn(),
+  putMetricsSource: vi.fn(),
+  clearMetricsSource: vi.fn(),
+  testMetricsSource: vi.fn(),
+  getSizingSwitch: vi.fn(),
+  putSizingSwitch: vi.fn(),
   withStepUp: vi.fn((fn: () => Promise<unknown>) => fn()),
   focusGrid: vi.fn(),
   tableKeys: vi.fn((..._a: unknown[]) => false),
@@ -29,6 +35,7 @@ const h = vi.hoisted(() => ({
   primaryDlgProps: null as any,
   accessDlgProps: null as any,
   lookDlgProps: null as any,
+  metricsDlgProps: null as any,
   promotedDlgProps: null as any,
   confirmDlgProps: null as any,
   rbacDlgProps: null as any,
@@ -47,6 +54,12 @@ vi.mock("../api", async (orig) => ({
   testStoredCluster: (...a: unknown[]) => h.testStoredCluster(...a),
   putClusterAccess: (...a: unknown[]) => h.putClusterAccess(...a),
   markRbacApplied: (...a: unknown[]) => h.markRbacApplied(...a),
+  getMetricsSource: (...a: unknown[]) => h.getMetricsSource(...a),
+  putMetricsSource: (...a: unknown[]) => h.putMetricsSource(...a),
+  clearMetricsSource: (...a: unknown[]) => h.clearMetricsSource(...a),
+  testMetricsSource: (...a: unknown[]) => h.testMetricsSource(...a),
+  getSizingSwitch: (...a: unknown[]) => h.getSizingSwitch(...a),
+  putSizingSwitch: (...a: unknown[]) => h.putSizingSwitch(...a),
 }));
 
 vi.mock("../auth/stepup", () => ({
@@ -106,6 +119,14 @@ vi.mock("../components/AccessDialog", () => ({
 vi.mock("../components/LookDialog", () => ({
   LookDialog: (p: any) => {
     h.lookDlgProps = p;
+    void p.cluster;
+    return null;
+  },
+}));
+
+vi.mock("../components/MetricsDialog", () => ({
+  MetricsDialog: (p: any) => {
+    h.metricsDlgProps = p;
     void p.cluster;
     return null;
   },
@@ -259,6 +280,11 @@ beforeEach(() => {
   h.primaryDlgProps = null;
   h.accessDlgProps = null;
   h.lookDlgProps = null;
+  h.metricsDlgProps = null;
+  h.getMetricsSource.mockReset();
+  h.putMetricsSource.mockReset();
+  h.clearMetricsSource.mockReset();
+  h.testMetricsSource.mockReset();
   h.promotedDlgProps = null;
   h.confirmDlgProps = null;
   h.rbacDlgProps = null;
@@ -311,10 +337,10 @@ describe("ClustersView", () => {
     expect(h.editModalProps.title).toBe("Edit cluster default");
     expect(h.editModalProps.note).toBeUndefined(); // the reread made the store writable again
     const primaryItems = h.editModalProps.items;
-    expect(primaryItems.map((i: any) => i.label)).toEqual(["edit connection", "access", "mark", "test", "delete"]);
-    expect(primaryItems[4].hidden).toBe(true); // the primary has no delete
+    expect(primaryItems.map((i: any) => i.label)).toEqual(["edit connection", "access", "mark", "metrics", "test", "delete"]);
+    expect(primaryItems[5].hidden).toBe(true); // the primary has no delete
     expect(primaryItems[0].title).toBe("Edit the kubeconfig and context (e)");
-    primaryItems[3].onClick(); // test on primary
+    primaryItems[4].onClick(); // test on primary
     d1();
     await vi.advanceTimersByTimeAsync(10);
     const focused = h.focusGrid.mock.calls.length;
@@ -324,8 +350,8 @@ describe("ClustersView", () => {
     const d2 = render(() => h.frameProps.rowActions("prod"), rowRoot);
     h.rowActionsProps.items[0].onClick();
     expect(h.editModalProps.title).toBe("Edit cluster prod");
-    expect(h.editModalProps.items).toHaveLength(5);
-    expect(h.editModalProps.items[4].hidden).toBe(false);
+    expect(h.editModalProps.items).toHaveLength(6);
+    expect(h.editModalProps.items[5].hidden).toBe(false);
     expect(h.editModalProps.items[0].title).toBe("Edit (e)");
     h.editModalProps.onClose();
     d2();
@@ -556,6 +582,36 @@ describe("ClustersView", () => {
     expect(t.flash).toHaveBeenLastCalledWith(expect.stringContaining("header label of prod saved"));
     expect(await h.lookDlgProps.onSave({ label: "PROD", color: "red" })).toBeNull();
 
+    // Metrics source dialog: load, save (stepup, error, success), test without the secret in the config, remove
+    t.view().act({ action: "clusterMetrics" } as Binding, {} as KeyboardEvent);
+    expect(h.metricsDlgProps.cluster.id).toBe("prod");
+    h.getMetricsSource.mockResolvedValueOnce({ cluster: "prod", source: "none", writable: true });
+    await h.metricsDlgProps.load();
+    expect(h.getMetricsSource).toHaveBeenCalledWith("prod");
+    const mbody = { kind: "prometheus", url: "http://prom:9090", authType: "bearer", insecureSkipTLSVerify: false, secret: "tok" };
+    h.putMetricsSource.mockRejectedValueOnce(new ApiError(401, "stepup_required", "stepup"));
+    expect(await h.metricsDlgProps.onSave(mbody)).toContain("two-factor verification");
+    h.putMetricsSource.mockRejectedValueOnce(new Error("400 url: required"));
+    expect(await h.metricsDlgProps.onSave(mbody)).toBe("url: required");
+    h.putMetricsSource.mockResolvedValueOnce({});
+    expect(await h.metricsDlgProps.onSave(mbody)).toBeNull();
+    expect(h.putMetricsSource).toHaveBeenLastCalledWith("prod", mbody);
+    expect(t.flash).toHaveBeenLastCalledWith("metrics source of prod saved");
+    expect(await h.metricsDlgProps.onSave(mbody)).toBeNull();
+    t.view().act({ action: "clusterMetrics" } as Binding, {} as KeyboardEvent);
+    h.testMetricsSource.mockResolvedValueOnce({ ok: true });
+    await h.metricsDlgProps.onTest(mbody);
+    expect(h.testMetricsSource).toHaveBeenCalledWith("prod", { config: { kind: "prometheus", url: "http://prom:9090", authType: "bearer", insecureSkipTLSVerify: false }, secret: "tok" });
+    h.clearMetricsSource.mockRejectedValueOnce(new ApiError(401, "stepup_required", "stepup"));
+    expect(await h.metricsDlgProps.onClear()).toContain("two-factor verification");
+    h.clearMetricsSource.mockRejectedValueOnce(new Error("500 broken"));
+    expect(await h.metricsDlgProps.onClear()).toBe("broken");
+    h.clearMetricsSource.mockResolvedValueOnce({});
+    expect(await h.metricsDlgProps.onClear()).toBeNull();
+    expect(t.flash).toHaveBeenLastCalledWith("metrics source of prod removed");
+    expect(await h.metricsDlgProps.onClear()).toBeNull();
+    expect(await h.metricsDlgProps.onTest(mbody)).toBeUndefined();
+
     // Delete dialog: cancel, confirm success, confirm error
     t.view().act({ action: "clusterDelete" } as Binding, {} as KeyboardEvent);
     expect(h.confirmDlgProps?.typeName).toBe("prod");
@@ -631,7 +687,7 @@ describe("ClustersView", () => {
     const te = setup();
     await vi.advanceTimersByTimeAsync(10);
     expect(h.frameProps.error).toContain("cannot read the clusters: server down");
-    for (const a of ["clusterEdit", "clusterAccess", "clusterLook", "clusterTest", "clusterDelete", "select"]) {
+    for (const a of ["clusterEdit", "clusterAccess", "clusterLook", "clusterMetrics", "clusterTest", "clusterDelete", "select"]) {
       te.view().act({ action: a } as Binding, {} as KeyboardEvent);
     }
     te.view().act({ action: "clusterRbac" } as Binding, {} as KeyboardEvent);
@@ -764,13 +820,114 @@ describe("ClustersView notices, glossary and edit modal", () => {
     d1();
     const d2 = render(() => h.frameProps.rowActions("prod"), ra);
     h.rowActionsProps.items[0].onClick();
-    expect(h.editModalProps.items[4]).toMatchObject({ label: "delete", title: CONNECTION_ADMIN_ONLY, disabled: true, hidden: false });
+    expect(h.editModalProps.items[5]).toMatchObject({ label: "delete", title: CONNECTION_ADMIN_ONLY, disabled: true, hidden: false });
     d2();
     // A blank name is sent as no name.
     tr.view().act({ action: "clusterEdit" } as Binding, {} as KeyboardEvent);
     h.updateCluster.mockResolvedValueOnce({ cluster: remote });
     await h.clusterDlgProps.onSave({ id: "prod", displayName: "   ", server: "", auth: "token", token: "", ca: "", cert: "", key: "", kubeconfig: "", context: "", insecure: false, label: "", color: "" }, false);
     expect(h.updateCluster).toHaveBeenLastCalledWith("prod", { displayName: undefined, label: undefined, color: undefined });
+    tr.dispose();
+  });
+
+  it("the right-sizing switch (R): confirm, step-up, result and errors; a cluster admin only looks at the source", async () => {
+    const primary = makeCluster({ id: "default", primary: true });
+    const remote = makeCluster({ id: "prod" });
+    h.listAdminClusters.mockResolvedValue({ clusters: [primary, remote], writable: true });
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+
+    h.getSizingSwitch.mockResolvedValueOnce({ enabled: false, source: "deployment", deploymentEnabled: false });
+    t.view().act({ action: "clusterSizing" } as Binding, {} as KeyboardEvent);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.confirmDlgProps).toBeTruthy();
+    h.putSizingSwitch.mockResolvedValueOnce({ enabled: true });
+    h.confirmDlgProps.onConfirm();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.putSizingSwitch).toHaveBeenLastCalledWith(true);
+    expect(t.flash).toHaveBeenLastCalledWith(expect.stringContaining("right-sizing is on"));
+
+    h.getSizingSwitch.mockResolvedValueOnce({ enabled: true, source: "web", deploymentEnabled: false });
+    t.view().act({ action: "clusterSizing" } as Binding, {} as KeyboardEvent);
+    await vi.advanceTimersByTimeAsync(10);
+    h.putSizingSwitch.mockRejectedValueOnce(new ApiError(401, "stepup_required", "stepup"));
+    h.confirmDlgProps.onConfirm();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.putSizingSwitch).toHaveBeenLastCalledWith(false);
+    expect(t.flash).toHaveBeenLastCalledWith(expect.stringContaining("two-factor verification"), "warn");
+
+    h.getSizingSwitch.mockRejectedValueOnce(new Error("500 broken"));
+    t.view().act({ action: "clusterSizing" } as Binding, {} as KeyboardEvent);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(t.flash).toHaveBeenLastCalledWith(expect.stringContaining("right-sizing:"), "warn");
+    t.dispose();
+
+    const tr = setup({ groups: ["k9w:viewer"], adminClusters: ["prod"] });
+    await vi.advanceTimersByTimeAsync(10);
+    h.getMetricsSource.mockResolvedValueOnce({ cluster: "prod", source: "override", override: { kind: "victoria" }, writable: false });
+    tr.view().act({ action: "clusterMetrics" } as Binding, {} as KeyboardEvent);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(tr.flash).toHaveBeenLastCalledWith(expect.stringContaining("victoria"), "info");
+    expect(h.metricsDlgProps).toBeNull();
+    tr.dispose();
+  });
+});
+
+describe("ClustersView: the sizing switch and the metrics look, for those who may not set them", () => {
+  const act = (t: { view: () => ViewHandle }, action: string) => t.view().act({ action } as Binding, {} as KeyboardEvent);
+
+  it("R is refused to a cluster admin, and a failure of the switch says what the server said", async () => {
+    const primary = makeCluster({ id: "default", primary: true });
+    const remote = makeCluster({ id: "prod" });
+    h.listAdminClusters.mockResolvedValue({ clusters: [primary, remote], writable: true });
+    const tr = setup({ groups: ["k9w:viewer"], adminClusters: ["prod"] });
+    await vi.advanceTimersByTimeAsync(10);
+    act(tr, "clusterSizing");
+    expect(tr.flash).toHaveBeenLastCalledWith("right-sizing on or off: only members of k9w:super-admin can switch it", "warn");
+    expect(h.getSizingSwitch).not.toHaveBeenCalled();
+    tr.dispose();
+
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    h.getSizingSwitch.mockResolvedValueOnce({ enabled: true, enabledSource: "deployment", deploymentEnabled: true });
+    act(t, "clusterSizing");
+    await vi.advanceTimersByTimeAsync(10);
+    const box = createNode("box");
+    render(() => h.confirmDlgProps.message, box);
+    expect(textOf(box)).toContain("the default of the deployment; the chart value is on");
+    expect(h.confirmDlgProps.confirmLabel).toBe("Turn off");
+    h.putSizingSwitch.mockRejectedValueOnce(new Error("500 the store is read-only"));
+    h.confirmDlgProps.onConfirm();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(t.flash).toHaveBeenLastCalledWith("right-sizing: the store is read-only", "err");
+    t.dispose();
+  });
+
+  it("a cluster admin looks at the metrics source: the deployment's, none, one with a kind or without, or why not", async () => {
+    const remote = makeCluster({ id: "prod" });
+    h.listAdminClusters.mockResolvedValue({ clusters: [remote], writable: true });
+    const tr = setup({ groups: ["k9w:viewer"], adminClusters: ["prod"] });
+    await vi.advanceTimersByTimeAsync(10);
+    const look = async (v: unknown) => {
+      h.getMetricsSource.mockResolvedValueOnce(v);
+      act(tr, "clusterMetrics");
+      await vi.advanceTimersByTimeAsync(10);
+    };
+    await look({ cluster: "prod", source: "default", writable: false });
+    expect(tr.flash).toHaveBeenLastCalledWith("metrics source of prod: the deployment's Prometheus. Only members of k9w:super-admin set or test it.", "info");
+    await look({ cluster: "prod", source: "none", writable: false });
+    expect(tr.flash).toHaveBeenLastCalledWith(expect.stringContaining("metrics source of prod: none."), "info");
+    await look({ cluster: "prod", source: "override", writable: false });
+    expect(tr.flash).toHaveBeenLastCalledWith(expect.stringContaining("metrics source of prod: set."), "info");
+    h.getMetricsSource.mockRejectedValueOnce(new Error("403 forbidden"));
+    act(tr, "clusterMetrics");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(tr.flash).toHaveBeenLastCalledWith(expect.stringContaining("metrics source: "), "warn");
+    // the edit modal of a row that is not there offers nothing
+    const ra = createNode("ra");
+    const d = render(() => h.frameProps.rowActions("nope"), ra);
+    expect(h.rowActionsProps.items).toEqual([]);
+    d();
     tr.dispose();
   });
 });

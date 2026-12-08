@@ -2007,7 +2007,7 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
   for (const fact of ["Name", "Server", "Mode", "Status", "RBAC", "Mark"]) await expect(clEdit.locator(".edit-head dt", { hasText: fact })).toHaveCount(1);
   await expect(clEdit.locator(".edit-head")).toContainText("impersonation");
   await expect(clEdit.locator(".edit-head .cl-ok")).toHaveText("ok");
-  expect((await clEdit.locator(".edit-act[data-action]").allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim())).toEqual(["<e> Edit connection", "<x> Access", "<m> Mark", "<t> Test"]);
+  expect((await clEdit.locator(".edit-act[data-action]").allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim())).toEqual(["<e> Edit connection", "<x> Access", "<m> Mark", "<p> Metrics", "<t> Test"]);
   await themeShots(page, "clusters-edit-modal");
   await page.keyboard.press("Escape");
   await expect(clEdit).toHaveCount(0);

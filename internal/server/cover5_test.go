@@ -537,7 +537,7 @@ func TestRightSizingCover5(t *testing.T) {
 		id := kube.Identity{Username: "alice", Groups: []string{"k9w:viewer"}}
 		e := newEnvWith(t, srv.URL, false, &writeAuth{stepUp: true, id: &id}, func(o *Options) {
 			o.RightSizing = failEng
-		})
+		}, "--rightsizing")
 		// Build a request with a namespace-scoped grant in scopeKey.
 		fac, err := kube.NewImpersonatingFactory(&rest.Config{Host: srv.URL}, "primary", []string{"k9w:viewer"}, 0)
 		if err != nil {
@@ -568,7 +568,7 @@ func TestRightSizingCover5(t *testing.T) {
 		t.Cleanup(badJSONSrv.Close)
 		eErr := newEnvWith(t, badJSONSrv.URL, false, &writeAuth{stepUp: true, id: &id}, func(o *Options) {
 			o.RightSizing = rsEngine()
-		})
+		}, "--rightsizing")
 		if w := eErr.do("GET", "/api/rightsizing", "", false); w.Code != http.StatusBadGateway {
 			t.Fatalf("non-status err: %d %s", w.Code, w.Body)
 		}

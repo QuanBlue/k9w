@@ -146,11 +146,16 @@ history:
   retentionDays: 30   # 1 to 365
   maxVersions: 50     # per object, 2 to 500
 
-# Right-sizing: compare requests and limits of workloads with their real use. Uses
-# the Prometheus of ai.metrics.prometheus when set (and ai.enabled), else samples
-# metrics-server into the Secret k9w-rightsizing.
+# Right-sizing and the sizing report: compare requests and limits of workloads with their
+# real use, list volumes and nodes. Off by default; a super-admin can switch it in Admin >
+# Clusters at runtime, and that switch wins over this value. This value also decides
+# whether the chart renders the ClusterRole it samples metrics-server with: switching it
+# on in the console with this off leaves the sampler without that role (it logs the
+# refusal; a Prometheus source needs none). Uses the metrics source of the cluster
+# (Admin > Clusters) or ai.metrics.prometheus, else samples metrics-server into the Secret
+# k9w-rightsizing.
 rightsizing:
-  enabled: true
+  enabled: false
   sampleInterval: 1m   # 30s to 10m
   retentionDays: 30    # 1 to 30; 30 serves the 30-day period
 
@@ -237,6 +242,10 @@ networkPolicy:
     enabled: false
     to: []
     ports: [9090]
+  metrics:   # the metrics source of the right-sizing report (rightsizing.enabled), set in the admin console
+    enabled: false
+    to: []   # e.g. [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: k9w-metrics}}}]
+    ports: [9090, 8428]
   egressToClusters: []   # e.g. [{cidrs: [203.0.113.10/32], ports: [6443]}]
   audit:
     enabled: false

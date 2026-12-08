@@ -14,6 +14,22 @@ func onHomeCluster(id kube.Identity) bool { return id.Cluster == "" || id.Cluste
 // on a remote cluster, or the client cannot be built.
 func (s *Service) metricsFor(st *state, id kube.Identity) *MetricsSource {
 	pc := st.cfg.Prom()
+	// A metrics source set for the cluster in the admin console wins over the
+	// assistant's own Prometheus, and is the only one for a remote cluster.
+	if f := s.promFor.Load(); f != nil {
+		cluster := id.Cluster
+		if cluster == "" {
+			cluster = "default"
+		}
+		if ep := (*f)(cluster); ep != nil {
+			return &MetricsSource{
+				client: ep.c,
+				Raw:    onHomeCluster(id) && pc != nil && pc.AllowRawPromQL,
+				Admin:  id.Dev || kube.IsSuperAdmin(id.AccountGroups()),
+				Now:    s.now,
+			}
+		}
+	}
 	if pc == nil || !onHomeCluster(id) {
 		return nil
 	}

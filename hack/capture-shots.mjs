@@ -362,7 +362,7 @@ const views = {
     await card(p, "card-yaml", 0, b.y - 8, 480);
   },
   async "card-themes"() {
-    // The top of the picker (43 themes do not fit a card), with the cursor on the first themes.
+    // The top of the picker (45 themes do not fit a card), with the cursor on the first themes.
     const p = await list(DEV, "pods", { dpr: 2 });
     await command(p, "theme");
     await p.locator(".theme-picker").waitFor();

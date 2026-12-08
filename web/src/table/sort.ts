@@ -26,6 +26,8 @@ export function sortValue(col: string, text: string): string | number {
     const n = parseInt(text, 10);
     return Number.isNaN(n) ? -1 : n;
   }
+  // The columns of a view that names its figures (setNumericCols), as numbers.
+  if (numeric.has(col)) return parseFloat(text);
   // CPU, MEM and their percentages (pods, nodes, clusters). NaN: no figure.
   if (/^%?(CPU|MEM)(\/[A-Z])?$/.test(col)) {
     const n = parseFloat(text);
@@ -96,4 +98,12 @@ export function parseSort(p: string): SortSpec {
 /** Pressing the key for the current column reverses it; a new column starts ascending. */
 export function toggleSort(cur: SortSpec, col: string): SortSpec {
   return cur.col === col ? { col, desc: !cur.desc } : { col, desc: false };
+}
+
+const numeric = new Set<string>();
+
+/** Names the columns of the table on screen whose cells are plain numbers ("12.5"): they sort by value. */
+export function setNumericCols(names: readonly string[]): void {
+  numeric.clear();
+  for (const n of names) numeric.add(n);
 }

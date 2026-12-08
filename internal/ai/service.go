@@ -61,6 +61,8 @@ type Options struct {
 	Net *netguard.Policy
 	// RightSizing answers the rightsizing tool; nil leaves the tool out.
 	RightSizing RightSizingFunc
+	// RightSizingOn says whether right-sizing is on now; nil: always on.
+	RightSizingOn func() bool
 	// PromHTTPClient replaces the client of the Prometheus (tests).
 	PromHTTPClient *http.Client
 	// NewProvider replaces ProviderConfig.NewProvider in tests.
@@ -92,6 +94,8 @@ type Service struct {
 
 	// st is the effective configuration and keys (see setState).
 	st atomic.Pointer[state]
+	// promFor is the per-cluster metrics source (SetPromSource); nil: none.
+	promFor atomic.Pointer[func(cluster string) *PromEndpoint]
 
 	mu      sync.Mutex
 	closed  bool

@@ -75,6 +75,10 @@ export type Action =
   | "rightsize"
   | "rsRefresh"
   | "rsPeriod"
+  | "rsTab"
+  | "rsGroup"
+  | "rsOptions"
+  | "rsExport"
   | "rules"
   | "jumpOwner"
   | "xray"
@@ -84,6 +88,8 @@ export type Action =
   | "clusterEdit"
   | "clusterAccess"
   | "clusterLook"
+  | "clusterMetrics"
+  | "clusterSizing"
   | "clusterTest"
   | "clusterRbac"
   | "clusterRefresh"
@@ -218,7 +224,7 @@ export type Action =
  *   backup: the Backup section (e export, i import / restore, n run a backup to object storage now, Enter restore from the backup under the cursor, r read again)
  * - pf: port forward (shift-f) on pods, containers and services, when the server has it on;
  *   pfview: the list of the person's own forwards (:pf)
- * - rightsizing: the right-sizing view (u applies a suggestion, d describes the workload, p cycles the period, r reads again)
+ * - rightsizing: the right-sizing view (1-4 the tabs Workloads, Volumes, Nodes, Projection; u applies a suggestion, d describes the workload, p cycles the period, v groups, o options, x exports, r reads again)
  */
 export type KeyCtx =
   | "global"
@@ -346,6 +352,10 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["d"], action: "describe", help: "Describe", ctx: "rightsizing", group: "resource", hint: true },
   { keys: ["p"], action: "rsPeriod", help: "Period", ctx: "rightsizing", group: "resource", hint: true },
   { keys: ["r"], action: "rsRefresh", help: "Read again", ctx: "rightsizing", group: "resource", hint: true },
+  { keys: digits(1, 4), action: "rsTab", help: "Tab: 1 Workloads, 2 Volumes, 3 Nodes, 4 Projection", ctx: "rightsizing", group: "navigation" },
+  { keys: ["v"], action: "rsGroup", help: "Group the rows: all, by namespace, by StorageClass (volumes)", ctx: "rightsizing", group: "resource", hint: true },
+  { keys: ["o"], action: "rsOptions", help: "Options: headroom, horizon, machine size, target utilisation", ctx: "rightsizing", group: "resource", hint: true },
+  { keys: ["x"], action: "rsExport", help: "Export the report: XLSX or CSV", ctx: "rightsizing", group: "resource", hint: true },
 
   { keys: ["e"], action: "edit", help: "Edit", ctx: "edit", group: "resource", hint: true },
   { keys: ["C-d"], action: "delete", help: "Delete", ctx: "delete", group: "resource", hint: true },
@@ -436,6 +446,8 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["e"], action: "clusterEdit", help: "Edit cluster", ctx: "clusters", group: "resource", hint: true },
   { keys: ["x"], action: "clusterAccess", help: "Who may use the cluster", ctx: "clusters", group: "resource", hint: true },
   { keys: ["m"], action: "clusterLook", help: "Header label and colour", ctx: "clusters", group: "resource", hint: true },
+  { keys: ["p"], action: "clusterMetrics", help: "Metrics source (Prometheus)", ctx: "clusters", group: "resource", hint: true },
+  { keys: ["R"], action: "clusterSizing", help: "Right-sizing on or off (super-admin, every replica)", ctx: "clusters", group: "resource", hint: true },
   { keys: ["t"], action: "clusterTest", help: "Test the connection", ctx: "clusters", group: "resource", hint: true },
   { keys: ["y"], action: "clusterRbac", help: "RBAC YAML", ctx: "clusters", group: "resource", hint: true },
   { keys: ["C-d"], action: "clusterDelete", help: "Delete cluster", ctx: "clusters", group: "resource", hint: true },

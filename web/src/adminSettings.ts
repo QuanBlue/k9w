@@ -17,7 +17,7 @@ export const GROUP_TITLES: Record<SettingGroup, string> = {
   access: "Access",
   features: "Features",
   network: "Network",
-  backup: "Scheduled backups to object storage",
+  backup: "Object storage",
 };
 
 /** Edits by key: a new value, or null to remove the web override. A key with no edit is unchanged. */

@@ -17,6 +17,14 @@ const h = vi.hoisted(() => ({
   cancelError: undefined as Error | undefined,
 }));
 
+vi.mock("../../api", async (orig) => {
+  const real = await orig<typeof import("../../api")>();
+  return {
+    ...real,
+    getBackupSettings: async () => ({ settings: [], pending: null, file: "/data/settings.json", restartedAt: "t0" }),
+  };
+});
+
 vi.mock("./api", async (orig) => {
   const real = await orig<typeof import("./api")>();
   return {
@@ -83,7 +91,7 @@ const errText = (root: Node) => textOf(findAll(root, "div").find((n) => n.props.
 const key = (k: string) => ({ key: k, preventDefault() {}, stopPropagation() {}, target: {} });
 
 let view: ViewHandle | null = null;
-const env = { me: { groups: ["k9w:super-admin"] }, flash() {}, back: vi.fn(), setView: (v: ViewHandle | null) => (view = v) } as unknown as Env;
+const env = { me: { groups: ["k9w:super-admin"] }, flash() {}, back: vi.fn(), setView: (v: ViewHandle | null) => (view = v), router: { setGuard: () => () => undefined } } as unknown as Env;
 
 function mount(c: (p: any) => unknown, props: Record<string, unknown> = {}): Node {
   const root = createNode("root");
@@ -112,6 +120,7 @@ beforeEach(() => {
   h.cancelError = undefined;
   view = null;
   vi.stubGlobal("document", { activeElement: null, getElementById: () => null, querySelector: () => null, querySelectorAll: () => [], addEventListener() {}, removeEventListener() {} });
+  vi.stubGlobal("window", { addEventListener() {}, removeEventListener() {} });
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -156,7 +165,7 @@ describe("export dialog", () => {
     expect(box.props.type).toBe("checkbox");
     expect(box.props.checked).toBe(false);
     expect(box.props.tabIndex).toBeUndefined();
-    const label = findAll(root, "label").find((n) => n.props.class === "bk-check")!;
+    const label = findAll(root, "label").find((n) => String(n.props.class).includes("bk-check"))!;
     expect(textOf(label)).toContain("Include stored AI conversations");
     // The one-line explanation is tied to the box.
     expect(box.props["aria-describedby"]).toBe("bk-conv-why");
@@ -377,30 +386,37 @@ describe("the section", () => {
       await flush();
       expect(textOf(root)).toContain("Only members of k9w:super-admin");
       for (const action of ["backupExport", "backupImport"]) view!.act({ action } as Binding, {} as KeyboardEvent);
-      expect(textOf(root)).not.toContain("Export backup");
+      expect(findAll(root, "div").filter((n) => n.props["data-modal"] !== undefined)).toHaveLength(0);
       expect(findAll(root, "div").filter((n) => n.props.class === "auth-err")).toHaveLength(0);
     } finally {
       env.me = me;
     }
   });
 
-  it("opens export with e and import with i, and Esc goes back", async () => {
+  it("opens export with e and import with i, follows SettingsView layout, and Esc goes back", async () => {
     const root = mount(BackupSection);
     await flush();
     expect(textOf(root)).toContain("data directory /data");
     expect(textOf(root)).toContain("replaces everything");
+    expect(textOf(root)).not.toContain("? keys");
+    // No ad-hoc top button bar or long key-hint string; SaveBar footer has only Save and Discard.
+    expect(findAll(root, "div").filter((n) => n.props.class === "bk-bar")).toHaveLength(0);
+    expect(findAll(root, "p").filter((n) => n.props.class === "bk-keys")).toHaveLength(0);
+    const saveBar = findAll(root, "div").find((n) => String(n.props.class).includes("savebar"))!;
+    expect(findAll(saveBar, "button").map(textOf)).toEqual(["&lt;s&gt; Save", "&lt;d&gt; Discard"]);
+
     const act = (action: string) => view!.act({ action } as Binding, {} as KeyboardEvent);
     expect(view!.ctxs).toContain("backup");
     act("backupExport");
-    expect(textOf(root)).toContain("Export backup");
+    expect(textOf(overlay(root))).toContain("Export backup");
     overlay(root).props.onKeyDown(key("Escape"));
     await flush();
-    expect(textOf(root)).not.toContain("Export backup");
+    expect(findAll(root, "div").filter((n) => n.props["data-modal"] !== undefined)).toHaveLength(0);
     act("backupImport");
-    expect(textOf(root)).toContain("Import backup");
+    expect(textOf(overlay(root))).toContain("Import backup");
     // While a dialog is open the section's keys do nothing.
     act("backupExport");
-    expect(textOf(root)).not.toContain("Export backup");
+    expect(textOf(overlay(root))).not.toContain("Export backup");
     overlay(root).props.onKeyDown(key("Escape"));
     act("escape");
     expect(env.back).toHaveBeenCalled();

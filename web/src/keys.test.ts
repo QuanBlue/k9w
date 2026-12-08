@@ -34,6 +34,11 @@ const VIEWS: Record<string, KeyCtx[]> = {
   rolloutHistory: ["global", "nav", "table", "rollouthist"],
   helmHistory: ["global", "nav", "table", "helmhist"],
   changesHistory: ["global", "nav", "table", "changeshist"],
+  security: ["global", "nav", "settings", "secretHistory"],
+  server: ["global", "nav", "settings"],
+  backup: ["global", "nav", "backup"],
+  stats: ["global", "nav", "stats"],
+  aiadmin: ["global", "nav", "aiadmin"],
 };
 
 describe("keyboard dispatcher", () => {

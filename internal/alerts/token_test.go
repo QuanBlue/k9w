@@ -219,10 +219,13 @@ func TestPollerPicksUpANewWebToken(t *testing.T) {
 	if err := e.s.SetToken(ctx, testToken, "root"); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "polling with the new token", func() bool { return e.tg.pollCount() > 0 })
-	if v, _ = e.s.View(ctx); !v.TokenSet || v.Status.BotName == "" {
-		t.Fatalf("view %+v", v)
-	}
+	waitFor(t, "polling with the new token", func() bool {
+		if e.tg.pollCount() == 0 {
+			return false
+		}
+		v, _ = e.s.View(ctx)
+		return v.TokenSet && v.Status.BotName != ""
+	})
 	// Clearing it stops the polling; the logs never hold the token.
 	if err := e.s.ClearToken(ctx); err != nil {
 		t.Fatal(err)

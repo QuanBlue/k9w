@@ -2180,72 +2180,73 @@
   --term-bright-white: #ffffff;
 }
 
-/* Teleport, goteleport.com brand palette (dark) */
+/* Teleport, k9s default skin in Teleport's web SSH terminal (xterm.js dark theme,
+   gravitational/teleport darkTheme.ts & @gravitational/design-system teleport colors) */
 [data-theme="teleport"] {
   color-scheme: dark;
-  --menu-text: #7a98a6; /* #607d8b, lifted for AA */
-  --bg: #0c143d;
-  --text: #f0f2f4;
-  --body: #a186ff;
-  --std: #13c5e0;
-  --add: #009cf1;
-  --mod: #04c6ad;
-  --pending: #ffb400;
-  --error: #f45d4f; /* #cc372d, lifted for AA */
-  --kill: #f55cae;
-  --completed: #7a98a6; /* #607d8b, lifted for AA */
-  --logo: #b580ff;
-  --info-label: #13c5e0;
-  --menu-key: #c4a9ff;
-  --menu-num: #f55cae;
-  --title: #a379ff;
-  --title-hl: #13c5e0;
-  --counter: #ffb400;
-  --filter: #00bfa5;
-  --border: #7157f0;
-  --border-focus: #a379ff;
-  --cursor-bg: #a379ff;
-  --cursor-fg: #0c143d;
-  --crumb-bg: #a379ff;
-  --crumb-fg: #0c143d;
-  --crumb-active: #13c5e0;
-  --prompt: #04c6ad;
-  --suggest: #7a98a6; /* #607d8b, lifted for AA */
-  --yaml-key: #b580ff;
-  --yaml-val: #d2dbdf;
-  --dim: #7a98a6; /* #607d8b, lifted for AA */
-  --focus: #c4a9ff;
-  --hit-bg: #1e1960;
-  --hit-fg: #ffb400;
-  --match-bg: #ffb400;
-  --match-fg: #0c143d;
-  --sep: #29176e;
-  --on: #04c6ad;
-  --off: #7a98a6; /* #607d8b, lifted for AA */
-  --scrim: rgba(9, 17, 58, 0.78);
-  --input-bg: #1e1960;
-  --input-border: #353764;
-  --btn-fg: #0c143d;
+  --menu-text: #737479; /* #64656a (50% dim #c9cbd4), lifted for AA */
+  --bg: #000000;
+  --text: #c9cbd4;
+  --body: #009eff;
+  --std: #7bcdff;
+  --add: #009eff;
+  --mod: #00bfa6;
+  --pending: #ffab00;
+  --error: #ff6257;
+  --kill: #9f85ff;
+  --completed: #737479; /* #64656a, lifted for AA */
+  --logo: #ffd98c;
+  --info-label: #ffab00;
+  --menu-key: #7bcdff;
+  --menu-num: #b9a6ff;
+  --title: #74eeff;
+  --title-hl: #b9a6ff;
+  --counter: #e4e5e9;
+  --filter: #00bfa6;
+  --border: #a0a3b3;
+  --border-focus: #e4e5e9;
+  --cursor-bg: #c9cbd4;
+  --cursor-fg: #000000; /* #53545d on #c9cbd4, darkened for AA across all status rows */
+  --crumb-bg: #00d3f0;
+  --crumb-fg: #000000; /* #4a4b53 on #ffab00, darkened for crisp AA contrast */
+  --crumb-active: #ffab00;
+  --prompt: #00bfa6;
+  --suggest: #737479; /* #64656a, lifted for AA */
+  --yaml-key: #7bcdff;
+  --yaml-val: #ffd98c;
+  --dim: #737479; /* #64656a, lifted for AA */
+  --focus: #e4e5e9;
+  --hit-bg: #262830;
+  --hit-fg: #ffd98c;
+  --match-bg: #ffab00;
+  --match-fg: #000000;
+  --sep: #262830;
+  --on: #00bfa6;
+  --off: #737479; /* #64656a, lifted for AA */
+  --scrim: rgba(0, 0, 0, 0.8);
+  --input-bg: #0f1014;
+  --input-border: #484a54;
+  --btn-fg: #000000;
   --term-bg: var(--bg);
-  --term-fg: #f0f2f4;
-  --term-cursor: #a379ff;
-  --term-sel: #512fc980;
-  --term-black: #09113a;
-  --term-bright-black: #7a98a6; /* #607d8b, lifted for AA */
-  --term-red: #f45d4f; /* #cc372d, lifted for AA */
-  --term-bright-red: #ff3d70; /* #f50057, lifted for AA */
-  --term-green: #5fb75f;
-  --term-bright-green: #04c6ad;
-  --term-yellow: #ffb400;
-  --term-bright-yellow: #ffb400;
-  --term-blue: #0091ea;
-  --term-bright-blue: #009cf1;
-  --term-magenta: #a379ff;
-  --term-bright-magenta: #f55cae;
-  --term-cyan: #13c5e0;
-  --term-bright-cyan: #a9edff;
-  --term-white: #d2dbdf;
-  --term-bright-white: #ffffff;
+  --term-fg: #e4e5e9;
+  --term-cursor: #ffffff;
+  --term-sel: #ffffff2e;
+  --term-black: #000000;
+  --term-bright-black: #a0a3b3;
+  --term-red: #ff6257;
+  --term-bright-red: #ff948d;
+  --term-green: #00bfa6;
+  --term-bright-green: #2effd5;
+  --term-yellow: #ffab00;
+  --term-bright-yellow: #ffd98c;
+  --term-blue: #009eff;
+  --term-bright-blue: #7bcdff;
+  --term-magenta: #9f85ff;
+  --term-bright-magenta: #b9a6ff;
+  --term-cyan: #00d3f0;
+  --term-bright-cyan: #74eeff;
+  --term-white: #c9cbd4;
+  --term-bright-white: #e4e5e9;
 }
 
 /* Rosé Pine Dawn, rosepinetheme.com (MIT) */

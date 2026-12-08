@@ -169,7 +169,8 @@ func (a *App) newAlerts(ctx context.Context, cfg *config.Config, d Deps, central
 			return nil
 		},
 		Hidden: func(cluster, ns, name string) bool {
-			return prot.HiddenIn(alerts.GroupIdentity{}.KubeFor(cluster))(ns, name)
+			fn := prot.HiddenIn(alerts.GroupIdentity{}.KubeFor(cluster))
+			return fn != nil && fn(ns, name)
 		},
 		Audit: al, Logger: log, Now: now, Replica: cfg.ReplicaName, Paused: a.restore.Paused,
 	}

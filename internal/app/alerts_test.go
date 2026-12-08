@@ -24,6 +24,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/kube"
 	"github.com/QuanBlue/k9w/internal/stats"
 	"github.com/QuanBlue/k9w/internal/store"
+	"k8s.io/client-go/rest"
 )
 
 const (
@@ -594,4 +595,56 @@ func TestAlertsTokenFileWinsOverTheConsole(t *testing.T) {
 	if v = root.do("PUT", defaultAlertsPath+"/enabled", `{"enabled":false}`).json(); v["enabled"] != false || v["deploymentEnabled"] != true || v["enabledSource"] != "web" {
 		t.Fatalf("switch %v", v)
 	}
+}
+
+// Regression test: when protection is off (local mode, where protect.HiddenIn
+// returns nil), the per-cluster alert watcher must NOT panic when filtering
+// pod findings, and must deliver the CrashLoopBackOff alert to the linked group.
+func TestAlertsWatchWithProtectionOffDeliversPodFinding(t *testing.T) {
+	tg := newTGStub(t)
+	podAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/version":
+			io.WriteString(w, `{"gitVersion":"v1.34.0"}`)
+		case "/api/v1/pods":
+			io.WriteString(w, `{"apiVersion":"v1","kind":"PodList","items":[{"metadata":{"name":"loop-pod","namespace":"app"},"status":{"containerStatuses":[{"name":"c","state":{"waiting":{"reason":"CrashLoopBackOff"}},"restartCount":4}]}}]}`)
+		default:
+			io.WriteString(w, `{"apiVersion":"v1","kind":"List","items":[]}`)
+		}
+	}))
+	t.Cleanup(podAPI.Close)
+
+	token := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(token, []byte(botToken), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e := newEnvDeps(t, "", func(d *Deps) {
+		f, err := kube.NewImpersonatingFactory(&rest.Config{Host: podAPI.URL}, "test", config.DefaultGroups, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.Factory = f
+		d.TelegramAPI, d.AlertsTick = tg.srv.URL, 20*time.Millisecond
+	}, "--alerts", "--alerts-telegram-token-file="+token, "--alerts-telegram-poll-timeout=1s")
+
+	e.addUser("root", "k9w:super-admin")
+	root := e.client()
+	root.enroll("root")
+	code, _ := root.post(defaultAlertsPath+"/link-code", `{}`).json()["code"].(string)
+	if code == "" {
+		t.Fatal("no link code")
+	}
+	tg.say("/link " + code)
+	tg.waitFor(t, "now linked")
+	// Wait until the first check records the open CrashLoopBackOff finding (running
+	// the Hidden callback when protection is off), then advance the fake clock past
+	// the grouping window so the alert is delivered.
+	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		if open, _ := root.do("GET", defaultAlertsPath, "").json()["open"].([]any); len(open) > 0 {
+			break
+		}
+	}
+	e.clock.Advance(2 * time.Minute)
+	tg.waitFor(t, "loop-pod")
 }

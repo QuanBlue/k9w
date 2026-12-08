@@ -114,6 +114,12 @@ change flags, chart values or the API.
 - The Kustomize install (`deploy/kustomize`, `make kustomize`): Helm is the only in-cluster install.
   To keep plain manifests, render the chart with `helm template`.
 
+### Fixed
+
+- Admin > Clusters: `shift-r` (Right-sizing on or off) said "no READY column in this view",
+  because the generic table key *Sort Ready* took it first. A view's own key now wins over a
+  table key on the same chord, in the dispatcher, the hints and the menus.
+
 ## [0.1.3] - 2026-12-07
 
 ### Added

@@ -201,7 +201,7 @@ More, including CI/CD and how to release: [docs/development.md](docs/development
 | Backend | Go 1.27, client-go, Kubernetes Table API |
 | Frontend | SolidJS 1.9, Vite, TypeScript, a custom virtualised table; CodeMirror and xterm.js loaded on demand |
 | Transport | HTTP API and one WebSocket per tab for watches, logs, shells and the assistant |
-| Packaging | One static binary with the frontend embedded via `go:embed`; distroless, non-root image; Helm chart and Kustomize |
+| Packaging | One static binary with the frontend embedded via `go:embed`; distroless, non-root image; Helm chart |
 | CI/CD | GitHub Actions, Docker Buildx, GHCR, GitHub Pages |
 
 ## Documentation
@@ -210,7 +210,7 @@ More, including CI/CD and how to release: [docs/development.md](docs/development
 |---|---|
 | [docs/demo](docs/demo) | Walkthrough with screenshots |
 | [docs/features.md](docs/features.md) | Every feature |
-| [docs/deploy.md](docs/deploy.md) | Helm and Kustomize install, values, the AI assistant in a cluster |
+| [docs/deploy.md](docs/deploy.md) | Helm install, values, the AI assistant in a cluster |
 | [docs/local-mode.md](docs/local-mode.md) | Accounts on your machine, RBAC, admin settings, clusters |
 | [docs/configuration.md](docs/configuration.md) | Commands, flags and environment variables |
 | [docs/security.md](docs/security.md) | Threat model, controls, limits |

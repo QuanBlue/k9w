@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Lints the Helm chart and the Kustomize overlays:
+# Lints the Helm chart:
 #   helm lint, helm template with several value sets, cases the schema or the
 #   templates must refuse, and kubeconform on every rendered output.
-# Needs helm, kubectl (kustomize) and go (kubeconform runs through `go run`).
+# Needs helm and go (kubeconform runs through `go run`).
 # KUBE_VERSION selects the Kubernetes schemas (default 1.34.0).
 set -euo pipefail
 
@@ -208,11 +208,10 @@ done
 bad obs-declared-audience "audience" "${url[@]}" "${obs[@]}" "${irsa[@]}"   --set backup.objectStorage.webIdentity.audience=my-api --set 'backup.objectStorage.webIdentity.apiAudiences={other,my-api}'
 good obs-api-audiences "${url[@]}" "${obs[@]}" "${irsa[@]}" --set 'backup.objectStorage.webIdentity.apiAudiences={my-api}'
 grep -A1 'name: K9W_API_AUDIENCES' "$out/obs-api-audiences.yaml" | grep -q 'value: "my-api"' || { echo "FAIL  obs: K9W_API_AUDIENCES not set"; fail=1; }
-# Rendered without a cluster (helm template, Kustomize) there must be no cleanup Job: applied
+# Rendered without a cluster (helm template) there must be no cleanup Job: applied
 # by hand it would wipe a running install (hack/uninstall-e2e.sh tests the real hook).
-for f in "$out/defaults.yaml" "$root/deploy/kustomize/base/install.yaml"; do
-  if grep -qE 'uninstall-cleanup|^kind: Job$' "$f"; then echo "FAIL  uninstall: $f holds the cleanup Job"; fail=1; fi
-done
+f="$out/defaults.yaml"
+if grep -qE 'uninstall-cleanup|^kind: Job$' "$f"; then echo "FAIL  uninstall: $f holds the cleanup Job"; fail=1; fi
 good keep-data "${url[@]}" --set uninstall.keepData=true
 bad uninstall-typo "uninstall" "${url[@]}" --set uninstall.keepdata=true
 good obs-own-audience "${url[@]}" "${obs[@]}" "${irsa[@]}" --set backup.objectStorage.webIdentity.audience=minio
@@ -299,9 +298,8 @@ grep -q 'claimName: my-data' "$out/persistence-existing.yaml" || { echo "FAIL  p
 state=(k9w-users k9w-keys k9w-ai k9w-clusters k9w-logins k9w-activity k9w-stats k9w-ai-usage k9w-portforwards k9w-challenges k9w-prefs k9w-rightsizing k9w-alerts $(printf "k9w-conv-%d " $(seq 0 15)) $(printf "k9w-history-%d " $(seq 0 7)))
 names="$(printf '%s, ' "${state[@]}")"
 names="resourceNames: [${names%, }]"
-for r in defaults replicas ai ai-web-only port-forward kustomize-base; do
+for r in defaults replicas ai ai-web-only port-forward; do
   f="$out/$r.yaml"
-  [ "$r" = kustomize-base ] && f="$root/deploy/kustomize/base/install.yaml"
   for s in "${state[@]}"; do
     grep -q "^  name: $s$" "$f" || { echo "FAIL  $r: Secret $s missing"; fail=1; }
   done
@@ -335,10 +333,14 @@ grep -q '^  name: k9w-prefs$' "$f" || { echo "FAIL  defaults: Secret k9w-prefs m
 grep -A1 -E 'resourceNames: \[.*k9w-prefs' "$f" | grep -q 'verbs: \[get, update\]$' || { echo "FAIL  defaults: no get, update on k9w-prefs"; fail=1; }
 [ "$(grep -cE 'resourceNames: \[.*k9w-prefs' "$f")" -ge 2 ] || { echo "FAIL  defaults: the state guard does not name k9w-prefs"; fail=1; }
 
-# Telegram alerts: off by default; on, the token is a mounted file of an existing Secret, the
+# Telegram alerts: off by default; on, the token is a mounted file of an existing Secret (or set in the console), the
 # rules have a read-only ClusterRole, and Secrets are listed only for the certificate rule.
 ! grep -qE 'K9W_ALERTS|resources: \[pods, nodes\]$' "$out/defaults.yaml" || { echo "FAIL  defaults: alerts are on"; fail=1; }
-bad alerts-no-secret 'alerts.telegram.existingSecret' "${url[@]}" --set alerts.enabled=true
+# Without a Secret the token is set in Admin > Alerts: no token file, no mount, the rest stays.
+good alerts-web "${url[@]}" --set alerts.enabled=true
+f="$out/alerts-web.yaml"
+grep -q 'name: K9W_ALERTS$' "$f" && grep -q 'resources: \[pods, nodes\]' "$f" || { echo "FAIL  alerts-web: alerts are not on"; fail=1; }
+! grep -qE 'K9W_ALERTS_TELEGRAM_TOKEN_FILE|name: alerts-token' "$f" || { echo "FAIL  alerts-web: a token file is mounted without a Secret"; fail=1; }
 bad alerts-token-value 'token' "${url[@]}" --set alerts.enabled=true --set alerts.telegram.token=123:abc
 good alerts "${url[@]}" --set alerts.enabled=true --set alerts.telegram.existingSecret=tg-bot --set alerts.publicURL=https://k9w.example.com
 f="$out/alerts.yaml"
@@ -352,7 +354,7 @@ bad alerts-strict-open 'networkPolicy.telegram.to' "${url[@]}" --set alerts.enab
 
 # Without a cluster the Secrets are plain objects: no hooks (GitOps tools map pre-install
 # to a hook that deletes before it creates), and the admission policy keeps them.
-for f in "$out/defaults.yaml" "$root/deploy/kustomize/base/install.yaml"; do
+for f in "$out/defaults.yaml"; do
   ! grep -q 'helm.sh/hook' "$f" || { echo "FAIL  $(basename "$f"): a hook without a cluster"; fail=1; }
   [ "$(grep -c '^kind: ValidatingAdmissionPolicy$' "$f")" = 1 ] && [ "$(grep -c '^kind: ValidatingAdmissionPolicyBinding$' "$f")" = 1 ] ||
     { echo "FAIL  $(basename "$f"): no state guard"; fail=1; }
@@ -543,8 +545,6 @@ bad protect-typo "protect" "${url[@]}" --set protect.release=objects
 # The refusal of rbac.namespaces naming the release namespace holds in both modes.
 bad protect-shared-rbac-namespace "is the release namespace" "${url[@]}" -n monitoring --set 'rbac.namespaces={monitoring}'
 bad protect-own-rbac-namespace "is the release namespace" "${url[@]}" --set 'rbac.namespaces={k9w}'
-# The generated Kustomize base is a namespace made for k9w.
-grep -A1 'name: K9W_PROTECT_RELEASE_NAMESPACE$' "$root/deploy/kustomize/base/install.yaml" | grep -q 'value: "namespace"' || { echo "FAIL  kustomize-base: K9W_PROTECT_RELEASE_NAMESPACE is not namespace (run make kustomize)"; fail=1; }
 
 # rbac.editorSecrets: none renders nothing; namespaces a RoleBinding of <cluster>-secrets-read in each
 # rbac.namespaces entry (never the release namespace); all one ClusterRoleBinding. The role only reads.
@@ -721,19 +721,6 @@ bad tpl-empty-url "externalURL is required" "${nos[@]}"
 bad tpl-http-url "use https" "${nos[@]}" --set externalURL=http://k9w.example.com
 bad tpl-dotdot "path segments" "${nos[@]}" --set externalURL=https://a.example.com/a/..
 bad tpl-system-group "reserved by Kubernetes" "${nos[@]}" "${url[@]}" --set 'auth.groups={system:masters}'
-
-echo "== kustomize"
-for o in "$root"/deploy/kustomize/overlays/*/; do
-  n="kustomize-$(basename "$o")"
-  if kubectl kustomize "$o" >"$out/$n.yaml" 2>"$out/err"; then
-    echo "ok    build   $n"
-  else
-    echo "FAIL  build   $n"
-    sed 's/^/      /' "$out/err"
-    fail=1
-  fi
-done
-cp "$root/deploy/kustomize/base/install.yaml" "$out/kustomize-base.yaml"
 
 echo "== kubeconform (Kubernetes $kube_version)"
 if $KUBECONFORM -strict -summary -kubernetes-version "$kube_version" \

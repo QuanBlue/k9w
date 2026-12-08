@@ -1,5 +1,6 @@
-// Admin > Alerts (AlertsSection.tsx): the off state, the masked token, the link code, the rules
-// and the group identity as saved, unlink behind a dialog, the test message and the delivery log.
+// Admin > Alerts (AlertsSection.tsx): the off state with its switch and token form, the masked
+// token (set here or from a file), the link code, the rules and the group identity as saved, unlink
+// behind a dialog, the test message and the delivery log.
 // Mounted with the DOM-less renderer.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createComponent, createNode, findAll, render, textOf, type Node } from "../../test/renderer";
@@ -16,6 +17,9 @@ const h = vi.hoisted(() => ({
   stepUps: 0,
   refuse: null as Error | null,
   reads: [] as unknown[],
+  switches: [] as boolean[],
+  tokens: [] as string[],
+  tokenClears: 0,
 }));
 
 vi.mock("./api", async (orig) => {
@@ -42,6 +46,21 @@ vi.mock("./api", async (orig) => {
     sendTest: async () => {
       h.tests++;
     },
+    setAlertsEnabled: async (on: boolean) => {
+      h.switches.push(on);
+      h.answer = { ...(h.answer as AlertsView), enabled: on, enabledSource: "web" };
+      return h.answer;
+    },
+    putAlertToken: async (t: string) => {
+      h.tokens.push(t);
+      h.answer = { ...(h.answer as AlertsView), tokenSet: true, tokenSource: "web", tokenProblem: undefined };
+      return h.answer;
+    },
+    deleteAlertToken: async () => {
+      h.tokenClears++;
+      h.answer = { ...(h.answer as AlertsView), tokenSet: false, tokenSource: undefined, tokenProblem: "no bot token" };
+      return h.answer;
+    },
   };
 });
 
@@ -57,6 +76,10 @@ import AlertsSection from "./AlertsSection";
 
 const on = (over: Partial<AlertsView> = {}): AlertsView => ({
   enabled: true,
+  enabledSource: "deployment",
+  deploymentEnabled: true,
+  tokenStorable: true,
+  tokenSource: "web",
   settings: {
     rules: Object.fromEntries(KINDS.map((k) => [k, { enabled: k !== "pvcusage", threshold: 5 }])) as AlertSettings["rules"],
     repeatHours: 4,
@@ -113,8 +136,10 @@ const flush = () => vi.advanceTimersByTimeAsync(10);
 
 beforeEach(() => {
   vi.useFakeTimers();
-  Object.assign(h, { answer: on() satisfies AlertsAnswer, codes: 0, unlinks: 0, tests: 0, stepUps: 0, refuse: null, reads: [] });
+  Object.assign(h, { answer: on() satisfies AlertsAnswer, codes: 0, unlinks: 0, tests: 0, stepUps: 0, refuse: null, reads: [], tokenClears: 0 });
   h.puts.length = 0;
+  h.switches.length = 0;
+  h.tokens.length = 0;
   view = null;
   flash.mockClear();
   back.mockClear();
@@ -127,14 +152,60 @@ afterEach(() => {
 });
 
 describe("Admin > Alerts", () => {
-  it("says how to turn the alerts on when they are off", async () => {
-    h.answer = { enabled: false };
+  it("with the alerts off shows the switch and the token form, not the rules", async () => {
+    h.answer = on({ enabled: false, deploymentEnabled: false, tokenSet: false, tokenProblem: "no bot token: set it in Admin > Alerts", tokenSource: undefined });
     const root = mount();
     await flush();
     expect(textOf(root)).toContain("Alerts are off");
+    expect(textOf(root)).toContain("Switch and bot token");
+    expect(textOf(byAttr(root, "data-token")!)).toBe("not set");
+    expect(textOf(byAttr(root, "data-token-problem")!)).toContain("no bot token");
+    expect(byId(root, "al-token")).toBeDefined();
+    expect(byId(root, "al-on-crashloop")).toBeUndefined();
     press("alertsLink");
     await flush();
     expect(h.codes).toBe(0);
+    // Turning them on is one step-up away, and then the rest shows.
+    byId(root, "al-enabled").props.onChange({ currentTarget: { checked: true } });
+    await flush();
+    expect(h.stepUps).toBe(1);
+    expect(h.switches).toEqual([true]);
+    expect(flash).toHaveBeenCalledWith("alerts are on");
+    expect(byId(root, "al-on-crashloop")).toBeDefined();
+    expect(textOf(byAttr(root, "data-switch-source")!)).toContain("set here");
+  });
+
+  it("sets and clears the bot token with a step-up, and forgets what was typed", async () => {
+    h.answer = on({ tokenSet: false, tokenSource: undefined, tokenProblem: "no bot token" });
+    const root = mount();
+    await flush();
+    const save = () => findAll(root, "button").find((b) => b.props["data-act"] === "token-save")!;
+    expect(save().props.disabled).toBe(true);
+    byId(root, "al-token").props.onInput({ currentTarget: { value: " 123456:ABC-secret-value " } });
+    expect(byId(root, "al-token").props.type).toBe("password");
+    findAll(root, "form")[0]!.props.onSubmit({ preventDefault() {} });
+    await flush();
+    expect(h.stepUps).toBe(1);
+    expect(h.tokens).toEqual(["123456:ABC-secret-value"]);
+    expect(byId(root, "al-token").props.value).toBe("");
+    const shown = textOf(root);
+    expect(shown).toContain("set here; never shown");
+    expect(shown).not.toContain("ABC-secret-value");
+    findAll(root, "button")
+      .find((b) => b.props["data-act"] === "token-clear")!
+      .props.onClick();
+    await flush();
+    expect(h.tokenClears).toBe(1);
+    expect(textOf(byAttr(root, "data-token")!)).toBe("not set");
+  });
+
+  it("disables the token field when a file of the deployment gives the token", async () => {
+    h.answer = on({ tokenSource: "file", tokenStorable: false });
+    const root = mount();
+    await flush();
+    expect(textOf(byAttr(root, "data-token")!)).toContain("from a Secret of the deployment");
+    expect(textOf(byAttr(root, "data-token-locked")!)).toContain("wins over a token set here");
+    expect(byId(root, "al-token")).toBeUndefined();
   });
 
   it("shows the group, a masked token, rule errors and the delivery log", async () => {

@@ -40,7 +40,7 @@ type centralStores struct {
 	logins, activity, stats, aiUsage, forwards, challenges store.Backend
 	// conv are the shards of the assistant's conversations (ADR 0014).
 	conv []store.Backend
-	// alerts is set with --alerts only.
+	// alerts is the state of the Telegram alerts.
 	alerts store.Backend
 }
 
@@ -80,7 +80,7 @@ func centralState(ctx context.Context, cfg *config.Config, d Deps) (c centralSto
 		{store.AIUsageSecretName, cfg.Features.AI, d.AIUsageBackend, &c.aiUsage},
 		{store.ForwardsSecretName, cfg.Features.PortForward, d.ForwardsBackend, &c.forwards},
 		{store.ChallengesSecretName, true, d.ChallengesBackend, &c.challenges},
-		{store.AlertsSecretName, cfg.Alerts.Enabled, d.AlertsBackend, &c.alerts},
+		{store.AlertsSecretName, true, d.AlertsBackend, &c.alerts},
 	} {
 		if !s.used {
 			continue

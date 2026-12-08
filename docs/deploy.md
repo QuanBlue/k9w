@@ -8,9 +8,8 @@ cluster's access table gives the account, and the account's name in the user ext
 so Kubernetes RBAC decides what each user can do. The release namespace is a cluster-admin
 boundary: see [security.md](security.md#impersonation). See [security.md](security.md) for the threat model.
 
-The Helm chart in `deploy/helm/k9w` is the source of truth. The Kustomize base in
-`deploy/kustomize/base/install.yaml` is generated from it by `make kustomize`; CI fails
-when the two disagree.
+The Helm chart in `deploy/helm/k9w` is the only in-cluster install. For plain manifests,
+render it with `helm template`.
 
 ## Requirements
 
@@ -75,48 +74,6 @@ kubectl label namespace k9w pod-security.kubernetes.io/enforce=restricted \
 ```
 
 `enforce` applies to every pod of the namespace, so check anything else you run there first.
-With Kustomize, add a patch for the Namespace of the base to your overlay:
-
-```yaml
-patches:
-  - target: {kind: Namespace, name: k9w}
-    patch: |-
-      - op: add
-        path: /metadata/labels/pod-security.kubernetes.io~1enforce
-        value: restricted
-```
-
-## Install with Kustomize
-
-The base and the overlays name the image `ghcr.io/quanblue/k9w:0.1.3`. In a checkout of
-`master` they are ahead of that release: to run them with `edge`, add this to the `kustomization.yaml` of the overlay you
-apply:
-
-```yaml
-images:
-  - name: ghcr.io/quanblue/k9w
-    newTag: edge
-```
-
-```sh
-kubectl apply -k deploy/kustomize/overlays/gateway-api    # after editing the CHANGE lines
-```
-
-| Directory | What it is |
-|---|---|
-| `base` | Generated. Namespace `k9w`, everything the chart renders with `deploy/kustomize/values.yaml` (external URL `https://k9w.example.com`, no route). Do not edit; run `make kustomize` |
-| `overlays/read-only` | Viewers only: allowlist `k9w:viewer`, impersonation of that one group, no editor or admin binding, every feature off |
-| `overlays/gateway-api` | HTTPRoute for a Gateway (maintained option, e.g. Envoy Gateway); NetworkPolicy ingress from `envoy-gateway-system`. `gateway.example.yaml` shows a Gateway with an HTTPS listener |
-| `overlays/ingress-nginx` | Ingress for the community ingress-nginx controller, which is **retired** (see below); NetworkPolicy ingress from namespace `ingress-nginx` |
-| `overlays/example-prod` | On top of `gateway-api`: image pinned by digest (a **placeholder** digest: replace it with the digest of the image you run), trusted proxies, API server egress, resources |
-
-Each overlay sets the external URL in two places, the `K9W_EXTERNAL_URL` variable and the
-route host, marked `# CHANGE`. Keep them equal. For a different namespace or a sub path,
-render your own manifests with Helm (`helm template ... > install.yaml`) instead of
-patching the base.
-
-`kubectl delete -k` deletes the namespace and with it k9w's Secrets and volumes. Back them up
-first; see [Uninstall](#uninstall) for what else to remove.
 
 ## Create the first user
 
@@ -211,9 +168,9 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 | `externalURL` | `""` | URL browsers use. Empty: derived from `ingress.host`/`ingress.path` or `httpRoute.hostname`/`httpRoute.path`; set it only without them (a port-forward trial) or to the same address. `https://`; `http://` only for a loopback host. May carry a base path. Its host name is what [passkeys](#passkeys) belong to |
 | `replicaCount` | `1` | Number of pods, 1 to 10; see [Replicas](#replicas) |
 | `history.enabled` / `secrets` / `retentionDays` / `maxVersions` | `true` / `false` / `30` / `50` | The [object change history](security.md#object-change-history): the permissions it grants k9w, how long and how many versions per object are kept. **`secrets: true` lets k9w's token read every Secret**; Secrets are recorded only when an administrator also turns on Record Secret history in Admin > Security |
-| `rightsizing.enabled` / `sampleInterval` / `retentionDays` | `true` / `1m` / `7` | [Right-sizing](#right-sizing) suggestions, and the ClusterRole to list pods and pod metrics |
-| `alerts.enabled` | `false` | [Telegram alerts](#telegram-alerts) and the read-only assistant chat of one group |
-| `alerts.telegram.existingSecret` / `tokenKey` / `pollTimeout` | `""` / `token` / `30s` | The Secret with the bot token (required with `alerts.enabled`) and the long poll |
+| `rightsizing.enabled` / `sampleInterval` / `retentionDays` | `true` / `1m` / `30` | [Right-sizing](#right-sizing) suggestions, and the ClusterRole to list pods and pod metrics |
+| `alerts.enabled` | `false` | [Telegram alerts](#telegram-alerts) and the read-only assistant chat of one group. The default of the switch in Admin > Alerts, which overrides it |
+| `alerts.telegram.existingSecret` / `tokenKey` / `pollTimeout` | `""` / `token` / `30s` | The Secret with the bot token (optional: the token can be set in Admin > Alerts; a Secret wins over it) and the long poll |
 | `alerts.rateLimit.questionsPerHour` / `questionsPerUserPerMinute` | `20` / `5` | Questions of the group to the assistant |
 | `alerts.publicURL` | `""` | The link in the messages; empty: `externalURL` |
 | `alerts.certificateExpiry` | `false` | The certificate rule: k9w's own account may then `list` the Secrets of every namespace |
@@ -258,7 +215,7 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 | `extraEnv` | `[]` | More environment variables of the container. `K9W_*`, `POD_NAME` and `POD_NAMESPACE` are refused: use the values above |
 | `extraVolumes` / `extraVolumeMounts` | `[]` / `[]` | More volumes and mounts (not `hostPath`), such as a corporate CA bundle: see [Extra volumes](#extra-volumes) |
 | `terminationGracePeriodSeconds` | `45` | How long a stopping pod may take; at least 35, which k9w uses for writes already sent and open shells |
-| `createNamespace` | `false` | Render a Namespace (used for the Kustomize base) |
+| `createNamespace` | `false` | Render a Namespace |
 | `service.type` / `port` / `annotations` | `ClusterIP` / `80` / `{}` | |
 | `ingress.enabled` / `className` / `annotations` | `false` / `""` / `{}` | `pathType: Prefix` |
 | `ingress.host` / `ingress.path` | `""` / `""` | The domain and an optional sub path (`/k9w`); `externalURL` becomes `https://<host><path>`. Empty host: host and path come from `externalURL` |
@@ -503,13 +460,15 @@ The address is checked like a model provider's (`ai.allowCidrs`, `ai.denyCidrs`)
 
 On by default. The view `:rightsizing` compares the requests and limits of Deployments, StatefulSets and DaemonSets with their real use and suggests values (the rule is in the in-app guide). Applying one needs `features.readOnly=false` and the right to patch the workload.
 
-Usage comes from the Prometheus of the assistant (`ai.metrics.prometheus`, used when the assistant is on): p95 and peak over 7 days of `container_cpu_usage_seconds_total` and `container_memory_working_set_bytes`. Without it, k9w samples metrics-server itself and needs 24 hours before it suggests anything. Only the cluster k9w runs in is covered.
+Usage comes from the Prometheus of the assistant (`ai.metrics.prometheus`, used when the assistant is on): p95 and peak of `container_cpu_usage_seconds_total` and `container_memory_working_set_bytes` over the period chosen in the view (`p`: 1d, 7d, 30d, 90d or 180d; 7d at first; longer periods are read at a coarser step). Without it, k9w samples metrics-server itself and needs 24 hours before it suggests anything; its own samples serve 1d, 7d and 30d, so 90d and 180d are offered only with a Prometheus. Where there is less data than the period (`3d of 30d`), the numbers cover what exists once 24 hours are there. Only the cluster k9w runs in is covered.
+
+Own samples are kept per hour (p95 and peak of the samples of the hour) for the last 48 hours, and folded into 6-hour buckets beyond that, which keeps 30 days of a few hundred containers inside the 900 KiB of the Secret (150 containers of random numbers take about 370 KiB). A folded bucket holds the sample-weighted p95 of its hourly p95s, so a p95 over 7 or 30 days is an approximation (a short burst inside six hours weighs a little less), while the peak and memory peak stay exact. A period includes a folded bucket if any part of it is inside the window.
 
 | Value | Default | Meaning |
 |---|---|---|
 | `rightsizing.enabled` | `true` | The feature, and the ClusterRole to list pods and pod metrics |
 | `rightsizing.sampleInterval` | `1m` | How often metrics-server is sampled (30s to 10m) |
-| `rightsizing.retentionDays` | `7` | How long the hourly numbers are kept (1 to 30) |
+| `rightsizing.retentionDays` | `30` | How long own samples are kept (1 to 30); 30 serves the 30d period |
 
 ## Telegram alerts
 
@@ -519,19 +478,36 @@ has to reach k9w from the internet. Read [security.md](security.md#telegram-aler
 what is sent leaves your network, and everyone in the group reads it.
 
 1. In Telegram, talk to `@BotFather`: `/newbot`, pick a name, keep the token.
-2. Put the token in a Secret of k9w's namespace. Keep it out of shell history and values files:
+2. Give k9w the token in one of two ways.
+
+   **In the admin console** (no Secret, no restart): set `alerts.enabled: true` in the values (the
+   chart then also creates the read-only ClusterRole and the egress rule; leave
+   `alerts.telegram.existingSecret` empty), then in **Admin > Alerts** paste the token under
+   *Switch and bot token* and press *save token*. A super-admin can also turn the alerts on and
+   off there. Both need a second factor and are audited (`alert_token`, `alert_switch`, without
+   the token). The token is sent once, kept sealed (AES-256-GCM, the key of the assistant's API
+   keys) in the Secret `k9w-alerts`, and never returned by any route: the page only says that a
+   token is set and where it comes from. It applies within seconds, on every replica.
+
+   **From a Secret of k9w's namespace** (the deployment owns the token). Keep it out of shell
+   history and values files:
 
    ```sh
    kubectl -n k9w create secret generic k9w-telegram --from-file=token=./bot-token.txt
    ```
 
-3. Turn it on:
+   A token from a Secret or file **wins** over one set in the console: the field is then
+   disabled and says so. To go back to the console's token, remove `existingSecret`.
+
+3. Turn it on. `alerts.enabled` (`--alerts`) is the default of the switch; once an admin uses the
+   switch in Admin > Alerts, the switch wins until it is used again (the deployment does not lock
+   it). The rest of the values:
 
    ```yaml
    alerts:
      enabled: true
      telegram:
-       existingSecret: k9w-telegram
+       existingSecret: k9w-telegram   # or empty: set the token in Admin > Alerts
        tokenKey: token          # the default
        pollTimeout: 30s
      rateLimit:
@@ -565,6 +541,11 @@ Objects in protected namespaces, and k9w's own, are never named in the group.
 **The assistant** in the group needs `ai.enabled` and a model with a shared key. It uses the
 same limits and records as any account, under the name `_telegram`.
 
+**Without `alerts.enabled`** the chart does not give k9w the rights to read pods and nodes, nor
+the egress to Telegram, so the switch in Admin > Alerts can turn the alerts on but they cannot
+work: set `alerts.enabled: true` (with or without `existingSecret`) and use the switch to turn
+them off or on from the console.
+
 **NetworkPolicy.** With `alerts.enabled` the policy allows TCP 443 for Telegram
 (`networkPolicy.telegram`). `networkPolicy.strict` needs `networkPolicy.telegram.to`, for
 example Telegram's published ranges (check them, they can change):
@@ -583,8 +564,10 @@ Behind an egress proxy, set `HTTPS_PROXY` through `extraEnv` and point `to` at t
 When it stops, another takes over (at once on a clean shutdown, else within about a minute).
 Rate limits of questions are counted by that replica and start again when it changes.
 
-**Outside a cluster** (local mode): `k9w --alerts --alerts-telegram-token-file=./token`; the
-state is in `alerts.json` next to the users file.
+**Outside a cluster** (local mode): start `k9w` with accounts and set the switch and the token in
+Admin > Alerts (the sealed token is in `alerts.json` next to the users file), or use
+`k9w --alerts --alerts-telegram-token-file=./token`, where the file wins. The state is in
+`alerts.json` next to the users file.
 
 ## Volume statistics
 
@@ -686,12 +669,45 @@ balancer addresses, fix that first (`externalTrafficPolicy: Local`, or the PROXY
 
 ## Gateway API
 
-The HTTPRoute is the modern alternative to the Ingress. Example with Envoy Gateway:
+The HTTPRoute is the modern alternative to the Ingress. Example with Envoy Gateway. `gateway.yaml` is
+a Gateway with an HTTPS listener that routes from namespace `k9w`:
+
+```yaml
+apiVersion: gateway.networking.k8s.io/v1
+kind: GatewayClass
+metadata:
+  name: envoy
+spec:
+  controllerName: gateway.envoyproxy.io/gatewayclass-controller
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: public
+  namespace: gateway-system
+spec:
+  gatewayClassName: envoy
+  listeners:
+    - name: https
+      protocol: HTTPS
+      port: 443
+      hostname: "k9w.example.com"
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - name: k9w-tls
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: k9w
+```
 
 ```sh
 helm install eg oci://docker.io/envoyproxy/gateway-helm --version v1.10.0 \
   -n envoy-gateway-system --create-namespace
-kubectl apply -f deploy/kustomize/overlays/gateway-api/gateway.example.yaml   # edit host, create k9w-tls first
+kubectl apply -f gateway.yaml   # the Gateway below; edit the host, create k9w-tls first
 helm install k9w deploy/helm/k9w -n k9w --create-namespace \
   --set externalURL=https://k9w.example.com \
   --set httpRoute.enabled=true \
@@ -718,10 +734,10 @@ installations keep working but get no security fixes.
 Sources: [Ingress NGINX Retirement: What You Need to Know](https://kubernetes.io/blog/2025/11/11/ingress-nginx-retirement/),
 [Statement from the Kubernetes Steering and Security Response Committees](https://kubernetes.io/blog/2026/01/29/ingress-nginx-statement/).
 
-`overlays/ingress-nginx` is kept for clusters that still run it. It needs no annotation:
+The chart's Ingress works with ingress-nginx for clusters that still run it. It needs no annotation:
 no rewrite, and the default 60 s proxy timeouts are longer than the WebSocket ping
 interval. For new installs use Gateway API with a maintained implementation
-(`overlays/gateway-api`), or the chart's Ingress with another maintained controller.
+(`httpRoute`), or the chart's Ingress with another maintained controller.
 
 ## NetworkPolicy
 
@@ -859,7 +875,7 @@ several, and needs no database and no volume.
 | `k9w-challenges` | Passkey requests waiting for an answer (encrypted, 2 minutes) | no |
 | `k9w-prefs` | The UI preferences of each account (theme, line wrap, panel sizes, guide hint, assistant model), at most 8 KiB each. A pod starts without it; each browser then keeps its own | yes |
 | `k9w-rightsizing` | Hourly CPU and memory p95 and peak per container, for [right-sizing](#right-sizing), compressed, at most 900 KiB. A pod starts without it | no |
-| `k9w-alerts` | The alert rules, the linked Telegram group and what the poller remembers (open alerts, the last 50 messages). Never the bot token | yes |
+| `k9w-alerts` | The alert rules, the linked Telegram group and what the poller remembers (open alerts, the last 50 messages). The bot token only when it was set in Admin > Alerts, sealed | yes |
 | `k9w-conv-0` … `k9w-conv-15` | Assistant conversations and their waiting proposals (encrypted with `conv-key`, 7 days, at most 900 KiB each) | only when included (`--include-conversations`, the console's checkbox, `includeConversations`) |
 | `k9w-history-0` … `k9w-history-7` | The object change history (compressed and encrypted, `history.retentionDays`, at most 900 KiB each). Without them the history is off | no |
 
@@ -914,13 +930,13 @@ lost); open shells and the limit per client address start over. With [several re
 one and there is no outage.
 
 Upgrading from a release without the newer Secrets: `helm upgrade` creates them and extends the
-Role in the same step. With Kustomize, apply the whole new base. A `stats.json` on a
+Role in the same step. A `stats.json` on a
 [data volume](#persistence) is added to `k9w-stats` at the first start.
 
 **Hand-written manifests.** A release with stored assistant conversations needs the Secrets
 `k9w-conv-0` … `k9w-conv-15` (empty, type `Opaque`) and `get`/`update` on them in the Role,
-when the assistant is on. Without them a pod with the assistant on does not start. Copy them from
-`deploy/kustomize/base/install.yaml`, or create them:
+when the assistant is on. Without them a pod with the assistant on does not start. Render them with
+`helm template`, or create them:
 
 ```sh
 for i in $(seq 0 15); do kubectl -n k9w create secret generic k9w-conv-$i; done
@@ -957,7 +973,7 @@ ServiceAccount, Role, RoleBinding and NetworkPolicy are removed once it succeeds
 To keep the data, for a later install in the same namespace, set `uninstall.keepData=true` with an
 install or upgrade **before** you uninstall (`helm upgrade k9w deploy/helm/k9w -n k9w
 --reuse-values --set uninstall.keepData=true`), or run `helm uninstall --no-hooks`. A new install
-in that namespace (Helm, under the same or another release name, or Kustomize) then uses the same
+in that namespace (Helm, under the same or another release name) then uses the same
 accounts, keys and clusters. A second release beside a running one is refused, since the two would
 share them; the hook also removes nothing while another k9w Deployment is in the namespace.
 
@@ -969,7 +985,7 @@ share them; the hook also removes nothing while another k9w Deployment is in the
   `--no-hooks` and delete by hand as below.
 - **The image** must be one that has `k9w uninstall-cleanup`: with an older `image.tag` the Job
   fails the same way.
-- **Tools that render the chart themselves** (`helm template`, the Kustomize base, GitOps tools
+- **Tools that render the chart themselves** (`helm template`, GitOps tools
   without Helm hooks) get no Job, and their delete keeps the data or removes it as they do any
   object. The Job is only rendered when Helm can read the cluster.
 - `--keep-history` keeps the release record, not the data: a rollback of it does not bring
@@ -977,7 +993,7 @@ share them; the hook also removes nothing while another k9w Deployment is in the
 
 #### Without Helm
 
-`kubectl delete -k <your overlay>` removes the namespace and everything in it, the Secrets and
+Deleting the namespace of manifests you rendered with `helm template` removes the namespace and everything in it, the Secrets and
 claims included (the admission policy allows deletes of a namespace that is going away). To keep
 the namespace, delete the admission policy first, wait some seconds, then delete by name (add the
 claims you made):
@@ -1072,23 +1088,7 @@ An older k9w does not know what a newer one stored. Before going back:
   (`stateGuard.enabled=false`), nothing refuses them: never replace or force manifests that
   contain the Secrets. The policy and its binding are cluster-scoped: a deployer with limited
   rights (a CI role, an Argo CD project's resource allow list) needs these two kinds too.
-- **Kustomize on Kubernetes 1.28 or 1.29.** The base includes the policy, which they cannot apply.
-  Remove it in your overlay:
-
-  ```yaml
-  patches:
-    - patch: |-
-        $patch: delete
-        apiVersion: admissionregistration.k8s.io/v1
-        kind: ValidatingAdmissionPolicy
-        metadata: {name: k9w-k9w-state}
-    - patch: |-
-        $patch: delete
-        apiVersion: admissionregistration.k8s.io/v1
-        kind: ValidatingAdmissionPolicyBinding
-        metadata: {name: k9w-k9w-state}
-  ```
-- **Tools that render the chart** (`helm template`, Argo CD, `kubectl apply -k`) see plain
+- **Tools that render the chart** (`helm template`, Argo CD) see plain
   Secrets without data, as before. Applying them keeps what is in them. Leave "replace" and
   "force" off for them; with the policy such a sync fails instead of erasing.
 - **Rolling back to an earlier chart version** fails the first time with
@@ -1385,8 +1385,8 @@ also work as the `k9w` ServiceAccount against the API server. Both the chart and
 - the chart refuses an empty audience, the default audiences of common distributions
   (`https://kubernetes.default.svc…`, `api`, `k3s`, `rke2`, GKE's
   `https://container.googleapis.com/…`) and those you list in `webIdentity.apiAudiences`;
-- k9w reads the token itself, at start and before every exchange, so hand-written manifests and
-  the Kustomize base are checked too. It also refuses a token with no audience, one whose audience
+- k9w reads the token itself, at start and before every exchange, so hand-written manifests
+  are checked too. It also refuses a token with no audience, one whose audience
   is its own issuer (the default of `--api-audiences`) or is shared with the token of the pod's
   ServiceAccount (the API server's own audiences), and those named in `--api-audiences` (env
   `K9W_API_AUDIENCES`, comma-separated; CLI `--s3-api-audiences`). It does not start with such a
@@ -1418,8 +1418,7 @@ the system roots for STS only. `region` is letters, digits and `-` only (`auto` 
 The other values (`schedule`, `keep`, `catchup`, `prefix`, `conversations`) are in the
 [values table](#values). Give each installation its own `prefix`: two installations that share
 one still delete only their own old backups (each upload names its installation in the object
-metadata), but `keep` applies to each and the console lists both. With the Kustomize base or
-plain manifests, set the same as `K9W_BACKUP_*` variables (`k9w serve -h` lists them) and mount
+metadata), but `keep` applies to each and the console lists both. With plain manifests, set the same as `K9W_BACKUP_*` variables (`k9w serve -h` lists them) and mount
 the Secret as a directory at `K9W_BACKUP_S3_CREDENTIALS_DIR`.
 
 **Check it.**
@@ -1638,8 +1637,6 @@ spec:
   sign-outs. If that matters, stop it first
   (`kubectl -n k9w scale deploy/k9w --replicas=0`), then upgrade.
 - Back to 1: `--set replicaCount=1`. Nothing is lost.
-- With Kustomize, render your own manifests with Helm and `replicaCount`; the generated base
-  is for one replica.
 
 ### What it costs
 
@@ -1703,9 +1700,8 @@ is not charged to the server's container.
 ## Testing the deployment
 
 - `hack/helm-lint.sh`: `helm lint`, renders with several value sets, input the schema
-  and templates must refuse, `kubectl kustomize` of each overlay, and `kubeconform` on
-  all of it, with the assistant on and off (the default render must not change when it is
-  off). Runs in CI with `make kustomize` and a `git diff` check.
+  and templates must refuse, and `kubeconform` on all of it, with the assistant on and off
+  (the default render must not change when it is off). Runs in CI.
 - `hack/replicas-it.sh`: the state replicas share, on a test cluster given by `E2E_KUBECONFIG`:
   two of each service (sign-in and passkeys, statistics, the assistant's token budget, port
   forward records) on real Secrets with the chart's Role, in a namespace of its own.
@@ -1718,6 +1714,5 @@ is not charged to the server's container.
   test CA and certificate generated at run time, `helm install`, `k9w user add` through
   `kubectl exec`, and a scripted client (`hack/kindclient`) that logs in through the
   gateway over HTTPS, enrolls TOTP, lists pods over the WebSocket as `k9w:viewer` and
-  tries a delete. Also: upgrade, uninstall with `uninstall.keepData`, the Kustomize overlay
-  reusing them, two releases under `/a/k9w` and `/m/k9w` on one host, the runtime
+  tries a delete. Also: upgrade, uninstall with `uninstall.keepData`, two releases under `/a/k9w` and `/m/k9w` on one host, the runtime
   security settings, NetworkPolicy enforcement and memory.

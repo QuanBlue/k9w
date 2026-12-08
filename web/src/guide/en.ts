@@ -32,7 +32,7 @@ export const en: Section[] = [
           [":guide", "This guide"],
         ],
       },
-      { tip: "Lost? Press `?`: it always matches the view you are in. In this guide, `/` searches." },
+      { tip: "Lost? Press `?`: it always matches the view you are in. In this guide, `/` searches every section you can read; `n` / `N` or the arrows beside the counter go to the next / previous match." },
     ],
     children: [
       {
@@ -193,7 +193,7 @@ export const en: Section[] = [
               [":ctx <id>", "Switch to that cluster"],
               [":helm", "Helm releases ([[helm]])", "admin"],
               [":pf", "Your port forwards ([[portforward]])", "pf"],
-              [":rightsizing [ns|all]", "Requests and limits against real use ([[rightsizing]])", "rightsizing"],
+              [":rightsizing [ns|all]", "Requests and limits against real use, also `:rsz` ([[rightsizing]])", "rightsizing"],
               [":pulses [ns|all]", "Dashboard of the cluster ([[health]])"],
               [":bm", "Your bookmarks ([[filters]])"],
               [":rbac", "ClusterRoles; `:rbac <clusterrole>` or `:rbac <ns>/<role>` shows its rules"],
@@ -327,8 +327,8 @@ export const en: Section[] = [
         summary: "Requests and limits of your workloads against what they really use, with suggested values.",
         need: "rightsizing",
         blocks: [
-          { text: "`:rightsizing` (or `:rsz`, with a namespace or `all`) lists every container of the Deployments, StatefulSets and DaemonSets you may read: current requests and limits (`/R`, `/L`), the p95 of use (`/P`), the memory peak (`MEM/X`), the suggested request (`/S`), the status and what all replicas would free (`/W`). The title shows the total saving and where the numbers come from." },
-          { text: "With a Prometheus connected (the assistant's metrics setting) the numbers are the p95 and peak over 7 days from it. Without one, k9w samples metrics-server every minute and keeps a p95 and a peak per container and hour for 7 days. A container gets a suggestion once there are 24 hours of data; before that it says `collecting data (Xh of 24h)`. Suggestions are made for the cluster k9w runs in only." },
+          { text: "`:rightsizing` (or `:rsz`) lists, across all namespaces unless you name one, every container of the Deployments, StatefulSets and DaemonSets you may read: current requests and limits (`/R`, `/L`), the p95 of use (`/P`), the memory peak (`MEM/X`), the suggested request (`/S`), the status and what all replicas would free (`/W`). The title shows the period, the total saving and where the numbers come from." },
+          { text: "With a Prometheus connected (the assistant's metrics setting) the numbers are the p95 and peak from it. Without one, k9w samples metrics-server every minute and keeps a p95 and a peak per container and hour for 2 days, then per 6 hours, for 30 days. `p` cycles the period the numbers cover: 1d, 7d (the first one), 30d, and 90d and 180d with a Prometheus only; the title shows it, as `3d of 30d` while there is less data than the period (the numbers then cover what exists). Over 7 or 30 days from k9w's own samples the p95 is an approximation, the peak is exact. A container gets a suggestion once there are 24 hours of data; before that it says `collecting data (Xh of 24h)`. Suggestions are made for the cluster k9w runs in only." },
           { h: "The rule" },
           {
             table: [
@@ -345,6 +345,7 @@ export const en: Section[] = [
             keys: [
               ["u Enter", "Show the change to every flagged container of the workload, then apply it", "write"],
               ["d", "Describe the workload"],
+              ["p", "Cycle the period: 1d, 7d, 30d (90d, 180d with a Prometheus)"],
               ["r", "Read again"],
               ["/", "Filter, as in every list"],
             ],
@@ -930,10 +931,10 @@ export const en: Section[] = [
           ["3", "Security ([[server]])", "super-admin"],
           ["4", "Server", "super-admin"],
           ["5", "AI ([[ai]])", "super-admin"],
-          ["6", "Backup ([[backup]])", "super-admin"],
-          ["7", "Statistics ([[stats]])", "super-admin"],
-          ["8", "Audit log ([[audit]])", "super-admin"],
-          ["9", "Alerts ([[alerts]])", "super-admin"],
+          ["6", "Alerts ([[alerts]])", "super-admin"],
+          ["7", "Backup ([[backup]])", "super-admin"],
+          ["8", "Statistics ([[stats]])", "super-admin"],
+          ["9", "Audit log ([[audit]])", "super-admin"],
           ["1", "Users ([[users]])", "!super-admin"],
           ["2", "Clusters ([[clusters]])", "!super-admin"],
           ["3", "Statistics ([[stats]])", "!super-admin"],
@@ -1152,6 +1153,49 @@ export const en: Section[] = [
         ],
       },
       {
+        id: "alerts",
+        title: "Alerts",
+        summary: "`:admin alerts`: the switch, the bot token and the Telegram group that gets the alerts and can ask the assistant. `k9w:super-admin` only.",
+        need: "super-admin",
+        blocks: [
+          {
+            keys: [
+              ["l", "A one-time code to link the group"],
+              ["t", "Send a test message"],
+              ["u", "Unlink the group"],
+              ["s d", "Save, discard"],
+              ["r", "Read the status and the delivery log again"],
+              ["Esc", "Discard the changes, or back"],
+            ],
+          },
+          { h: "How to set up Telegram" },
+          {
+            steps: [
+              "In Telegram, open `@BotFather`, send `/newbot` and keep the token it gives.",
+              "Here, under Switch and bot token, paste the token, press `save token` (a second factor is asked), then turn Alerts on. Nothing restarts.",
+              "Or give the token as a Secret: set `alerts.enabled` and `alerts.telegram.existingSecret` in the Helm values. That token wins over one set here, and the field is then disabled.",
+              "Add the bot to one group.",
+              "Here, press `l`, then send `/link <code>` in the group within 10 minutes.",
+              "Press `t`: a test message arrives in the group.",
+            ],
+          },
+          { tip: "With BotFather's privacy mode on (the default), the bot sees commands such as `/ask` and replies to its messages. For plain @mentions, turn privacy mode off or make the bot a group admin, then add it again." },
+          { text: "The token is sent once, kept sealed on the server and never shown again: this page only says whether a token is set and where it comes from. Every change of the switch or the token is in the audit log, without the token. `--alerts` / `alerts.enabled` is the default of the switch; once you use it here, it wins until you use it again. With the alerts off, only the switch and the token are shown." },
+          { h: "Rules" },
+          {
+            list: [
+              "Crash loop, OOM killed, pod Failed, node not ready, volume almost full, certificate expiring and suspected attack. Each can be turned off and limited to namespaces.",
+              "Alerts of one kind within 2 minutes share a message. An open alert is repeated (every 4 hours by default) and a message says when it is resolved.",
+              "Volume alerts need `volumeStats.enabled`; certificate alerts need `alerts.certificateExpiry`.",
+              "The rules watch the primary cluster only.",
+            ],
+          },
+          { h: "Asking in the group" },
+          { text: "Send `/ask <question>`, reply to the bot, or press `Ask AI` under an alert. A reply continues the conversation. The assistant reads as the role and namespaces set here, never reads Secrets and changes nothing: for a change it points to k9w, where a person confirms." },
+          { warn: "Everyone in the group can ask and reads the answers, with or without a k9w account. What is sent to Telegram leaves your network." },
+        ],
+      },
+      {
         id: "backup",
         title: "Backup",
         summary: "`:backup`: the whole state in one encrypted file. `k9w:super-admin` only.",
@@ -1265,47 +1309,6 @@ export const en: Section[] = [
             ],
           },
           { text: "A k9w cluster admin sees the events of its clusters only.", need: "!super-admin" },
-        ],
-      },
-      {
-        id: "alerts",
-        title: "Alerts",
-        summary: "`:admin alerts`: a Telegram group gets the alerts and can ask the assistant. `k9w:super-admin` only.",
-        need: "super-admin",
-        blocks: [
-          {
-            keys: [
-              ["l", "A one-time code to link the group"],
-              ["t", "Send a test message"],
-              ["u", "Unlink the group"],
-              ["s d", "Save, discard"],
-              ["r", "Read the status and the delivery log again"],
-              ["Esc", "Discard the changes, or back"],
-            ],
-          },
-          { h: "How to set up Telegram" },
-          {
-            steps: [
-              "In Telegram, open `@BotFather`, send `/newbot` and keep the token it gives.",
-              "Put the token in a Secret and set `alerts.enabled` and `alerts.telegram.existingSecret` in the Helm values.",
-              "Add the bot to one group.",
-              "Here, press `l`, then send `/link <code>` in the group within 10 minutes.",
-              "Press `t`: a test message arrives in the group.",
-            ],
-          },
-          { tip: "With BotFather's privacy mode on (the default), the bot sees commands such as `/ask` and replies to its messages. For plain @mentions, turn privacy mode off or make the bot a group admin, then add it again." },
-          { h: "Rules" },
-          {
-            list: [
-              "Crash loop, OOM killed, pod Failed, node not ready, volume almost full, certificate expiring and suspected attack. Each can be turned off and limited to namespaces.",
-              "Alerts of one kind within 2 minutes share a message. An open alert is repeated (every 4 hours by default) and a message says when it is resolved.",
-              "Volume alerts need `volumeStats.enabled`; certificate alerts need `alerts.certificateExpiry`.",
-              "The rules watch the primary cluster only.",
-            ],
-          },
-          { h: "Asking in the group" },
-          { text: "Send `/ask <question>`, reply to the bot, or press `Ask AI` under an alert. A reply continues the conversation. The assistant reads as the role and namespaces set here, never reads Secrets and changes nothing: for a change it points to k9w, where a person confirms." },
-          { warn: "Everyone in the group can ask and reads the answers, with or without a k9w account. What is sent to Telegram leaves your network." },
         ],
       },
     ],

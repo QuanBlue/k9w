@@ -22,6 +22,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/kube"
 	"github.com/QuanBlue/k9w/internal/stats"
+	"github.com/QuanBlue/k9w/internal/store"
 )
 
 const botToken = "987654:APP-SECRET-bot-token-value"
@@ -335,4 +336,128 @@ func TestSuspectedAttackReachesTheGroup(t *testing.T) {
 
 func debugLogger(w io.Writer) *slog.Logger {
 	return slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{Level: slog.LevelDebug}))
+}
+
+// The switch and the bot token of Admin > Alerts: set by a super-admin with a
+// step-up, audited, sealed, never returned, and applied without a restart.
+func TestAlertsSwitchAndTokenFromTheConsole(t *testing.T) {
+	tg := newTGStub(t)
+	logs := &syncBuffer{}
+	backend := store.NewMemoryBackend()
+	e := newEnvDeps(t, "", func(d *Deps) {
+		d.TelegramAPI, d.AlertsTick, d.AlertsBackend = tg.srv.URL, 20*time.Millisecond, backend
+		d.Logger = debugLogger(logs)
+	}, "--alerts-telegram-poll-timeout=1s")
+	var bodies []string
+	keep := func(r resp) resp { bodies = append(bodies, string(r.body)); return r }
+
+	e.addUser("root", "k9w:super-admin")
+	e.addUser("bob", "k9w:editor")
+	root := e.client()
+	rootSecret, _ := root.enroll("root")
+	bob := e.client()
+	bob.enroll("bob")
+
+	for _, r := range []resp{
+		bob.do("PUT", "/api/admin/alerts/enabled", `{"enabled":true}`),
+		bob.do("PUT", "/api/admin/alerts/token", `{"token":"`+botToken+`"}`),
+		bob.do("DELETE", "/api/admin/alerts/token", ""),
+	} {
+		expect(t, keep(r), 403, "admin_required")
+	}
+
+	v := keep(root.do("GET", "/api/admin/alerts", "")).json()
+	if v["enabled"] != false || v["enabledSource"] != "deployment" || v["deploymentEnabled"] != false || v["tokenSet"] != false || v["tokenStorable"] != true {
+		t.Fatalf("start %v", v)
+	}
+	expect(t, keep(root.post("/api/admin/alerts/link-code", `{}`)), 409, "alerts_disabled")
+
+	// The token: checked, stored, never answered.
+	expect(t, keep(root.do("PUT", "/api/admin/alerts/token", `{"token":"not a token"}`)), 400, "invalid_token")
+	expect(t, keep(root.do("PUT", "/api/admin/alerts/token", `{"token":"`+botToken+`","x":1}`)), 400, "invalid_token")
+	expect(t, keep(root.do("PUT", "/api/admin/alerts/enabled", `{}`)), 400, "invalid_settings")
+	r := keep(root.do("PUT", "/api/admin/alerts/token", `{"token":"`+botToken+`"}`))
+	if v = r.json(); r.status != 200 || v["tokenSet"] != true || v["tokenSource"] != "web" || v["enabled"] != false {
+		t.Fatalf("token set %d %s", r.status, r.body)
+	}
+	snap, _ := backend.Load(t.Context())
+	for k, raw := range snap.Data {
+		if strings.Contains(string(raw), "APP-SECRET") {
+			t.Fatalf("the store holds the token in plain text under %s", k)
+		}
+	}
+
+	// On, with no restart: the group can be linked and answered.
+	r = keep(root.do("PUT", "/api/admin/alerts/enabled", `{"enabled":true}`))
+	if v = r.json(); r.status != 200 || v["enabled"] != true || v["enabledSource"] != "web" {
+		t.Fatalf("switch on %d %s", r.status, r.body)
+	}
+	code, _ := keep(root.post("/api/admin/alerts/link-code", `{}`)).json()["code"].(string)
+	if code == "" {
+		t.Fatal("no code")
+	}
+	tg.say("/link " + code)
+	tg.waitFor(t, "now linked")
+	expect(t, keep(root.post("/api/admin/alerts/test", `{}`)), 204, "")
+
+	// Changes need a recent step-up.
+	e.clock.Advance(3 * time.Minute)
+	root.me()
+	e.clock.Advance(3 * time.Minute)
+	root.me()
+	expect(t, keep(root.do("PUT", "/api/admin/alerts/enabled", `{"enabled":false}`)), 401, "stepup_required")
+	expect(t, keep(root.do("PUT", "/api/admin/alerts/token", `{"token":"`+botToken+`"}`)), 401, "stepup_required")
+	expect(t, keep(root.do("DELETE", "/api/admin/alerts/token", "")), 401, "stepup_required")
+	if r := root.post("/api/auth/stepup", `{"code":"`+e.code(rootSecret)+`"}`); r.status != 200 {
+		t.Fatalf("stepup %d %s", r.status, r.body)
+	}
+	root.me()
+
+	// Off again: the group's messages go unanswered, the API refuses its work.
+	if v = keep(root.do("PUT", "/api/admin/alerts/enabled", `{"enabled":false}`)).json(); v["enabled"] != false {
+		t.Fatalf("switch off %v", v)
+	}
+	expect(t, keep(root.post("/api/admin/alerts/test", `{}`)), 409, "alerts_disabled")
+	if v = keep(root.do("DELETE", "/api/admin/alerts/token", "")).json(); v["tokenSet"] != false {
+		t.Fatalf("cleared %v", v)
+	}
+
+	logged := e.audit.String()
+	for _, want := range []string{"alert_switch", "enabled=on", "enabled=off", "alert_token", "set", "cleared"} {
+		if !strings.Contains(logged, want) {
+			t.Errorf("audit lacks %s", want)
+		}
+	}
+	for what, s := range map[string]string{"answers": strings.Join(bodies, "\n"), "audit": logged, "log": logs.String()} {
+		if strings.Contains(s, "APP-SECRET") {
+			t.Errorf("the bot token is in the %s", what)
+		}
+	}
+}
+
+// A token file of the deployment wins: the console cannot set or clear one, and
+// says where the token comes from. The flag is the default of the switch.
+func TestAlertsTokenFileWinsOverTheConsole(t *testing.T) {
+	tg := newTGStub(t)
+	token := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(token, []byte(botToken), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e := newEnvDeps(t, "", func(d *Deps) {
+		d.TelegramAPI, d.AlertsTick = tg.srv.URL, 20*time.Millisecond
+	}, "--alerts", "--alerts-telegram-token-file="+token, "--alerts-telegram-poll-timeout=1s")
+	e.addUser("root", "k9w:super-admin")
+	root := e.client()
+	root.enroll("root")
+
+	v := root.do("GET", "/api/admin/alerts", "").json()
+	if v["enabled"] != true || v["enabledSource"] != "deployment" || v["tokenSet"] != true || v["tokenSource"] != "file" || v["tokenStorable"] != false {
+		t.Fatalf("view %v", v)
+	}
+	expect(t, root.do("PUT", "/api/admin/alerts/token", `{"token":"`+botToken+`"}`), 409, "token_from_file")
+	expect(t, root.do("DELETE", "/api/admin/alerts/token", ""), 409, "token_from_file")
+	// The switch is the admin's even so.
+	if v = root.do("PUT", "/api/admin/alerts/enabled", `{"enabled":false}`).json(); v["enabled"] != false || v["deploymentEnabled"] != true || v["enabledSource"] != "web" {
+		t.Fatalf("switch %v", v)
+	}
 }

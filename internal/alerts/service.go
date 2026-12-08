@@ -19,9 +19,9 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"k8s.io/client-go/kubernetes"
@@ -63,9 +63,16 @@ type Assistant interface {
 // Options for New.
 type Options struct {
 	Backend store.Backend
-	// TokenFile holds the bot token. It is read again whenever the poller
-	// starts or fails, so a rotated Secret is picked up.
+	// Enabled is the default of the on/off switch (--alerts, alerts.enabled);
+	// the switch of Admin > Alerts overrides it once it is set.
+	Enabled bool
+	// TokenFile holds the bot token of the deployment. It is read again by
+	// every poll, so a rotated Secret is picked up. When it is set, it wins
+	// over the token of the admin console, which then cannot be changed.
 	TokenFile string
+	// TokenKey (32 bytes) seals the bot token set in the admin console; nil
+	// means that token cannot be stored.
+	TokenKey []byte
 	// APIBase and HTTPClient replace api.telegram.org (tests).
 	APIBase    string
 	HTTPClient *http.Client
@@ -115,6 +122,11 @@ type Service struct {
 	asks   chan ask
 	lim    *limiter
 
+	// on is whether the alerts run: the switch as last read. kick wakes the
+	// supervisor when it changes here.
+	on   atomic.Bool
+	kick chan struct{}
+
 	// mu guards the lease clock.
 	mu        sync.Mutex
 	seenSeq   int64
@@ -156,12 +168,15 @@ func New(o Options) (*Service, error) {
 	}
 	// A replica that restarts under the same name is a new holder.
 	o.Replica += "-" + randomText(4)
-	return &Service{
+	s := &Service{
 		o: o, log: o.Logger, now: o.Now,
 		events: make(chan Event, 64),
 		asks:   make(chan ask, 5),
 		lim:    newLimiter(o.QuestionsPerHour, o.QuestionsPerMinute),
-	}, nil
+		kick:   make(chan struct{}, 1),
+	}
+	s.on.Store(o.Enabled)
+	return s, nil
 }
 
 func randomText(n int) string {
@@ -170,13 +185,13 @@ func randomText(n int) string {
 	return strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(b))
 }
 
-// Start runs the service until Close.
+// Start runs the service until Close. It looks at the switch every Tick, so
+// that the alerts start and stop without a restart.
 func (s *Service) Start() {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.cancel = cancel
-	s.wg.Add(2)
-	go func() { defer s.wg.Done(); s.collectEvents(ctx) }()
-	go func() { defer s.wg.Done(); s.elect(ctx) }()
+	s.wg.Add(1)
+	go func() { defer s.wg.Done(); s.supervise(ctx) }()
 }
 
 // Close stops the poller and gives up the claim, so that another replica takes
@@ -187,6 +202,53 @@ func (s *Service) Close() {
 	}
 	s.cancel()
 	s.wg.Wait()
+}
+
+// supervise runs the work of the alerts while the switch is on.
+func (s *Service) supervise(ctx context.Context) {
+	var stop context.CancelFunc
+	var run sync.WaitGroup
+	end := func() {
+		if stop == nil {
+			return
+		}
+		stop()
+		run.Wait()
+		stop = nil
+		s.release()
+	}
+	defer end()
+	t := time.NewTicker(s.o.Tick)
+	defer t.Stop()
+	for {
+		if on, _, err := s.enabled(ctx); err == nil {
+			s.on.Store(on)
+		} else if ctx.Err() == nil {
+			s.log.Warn("alerts: cannot read the switch; it stays as it was", "err", err)
+		}
+		switch on := s.on.Load(); {
+		case on && stop == nil:
+			rctx, cancel := context.WithCancel(ctx)
+			stop = cancel
+			run.Add(2)
+			go func() { defer run.Done(); s.collectEvents(rctx) }()
+			go func() { defer run.Done(); s.elect(rctx) }()
+			s.log.Info("alerts: on")
+		case !on && stop != nil:
+			end()
+			s.log.Info("alerts: off")
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		case <-s.kick:
+		}
+	}
+}
+
+// release gives up the claim, if this replica holds it.
+func (s *Service) release() {
 	_ = mutate(context.Background(), s.o.Backend, keyLease, func(l *lease) error {
 		if l.Holder != s.o.Replica {
 			return errKeep
@@ -277,25 +339,17 @@ func (s *Service) elect(ctx context.Context) {
 
 // ---- the token ----
 
-var errNoToken = errors.New("no bot token: set alerts.telegram.existingSecret")
+var errNoToken = errors.New("no bot token: set it in Admin > Alerts, or alerts.telegram.existingSecret")
 
-func (s *Service) client() (*client, error) {
-	if s.o.TokenFile == "" {
-		return nil, errNoToken
-	}
-	f, err := os.Open(s.o.TokenFile)
+// client is the Telegram client of the current token.
+func (s *Service) client() (*client, error) { return s.clientCtx(context.Background()) }
+
+func (s *Service) clientCtx(ctx context.Context) (*client, error) {
+	tok, _, err := s.token(ctx)
 	if err != nil {
-		return nil, errors.New("the bot token file cannot be read")
+		return nil, err
 	}
-	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(f, 512))
-	if err != nil {
-		return nil, errors.New("the bot token file cannot be read")
-	}
-	if len(strings.TrimSpace(string(b))) == 0 {
-		return nil, errNoToken
-	}
-	return newClient(s.o.APIBase, string(b), s.o.HTTPClient)
+	return newClient(s.o.APIBase, tok, s.o.HTTPClient)
 }
 
 // ---- links ----
@@ -315,12 +369,23 @@ func (s *Service) link() string {
 // View is what Admin > Alerts shows. It never holds the token or the code.
 type View struct {
 	Settings Settings `json:"settings"`
-	// TokenSet says a usable token is mounted; TokenProblem why not.
-	TokenSet     bool   `json:"tokenSet"`
-	TokenProblem string `json:"tokenProblem,omitempty"`
-	Linked       bool   `json:"linked"`
-	ChatTitle    string `json:"chatTitle,omitempty"`
-	LinkedAt     string `json:"linkedAt,omitempty"`
+	// Enabled is whether the alerts run now; EnabledSource who decided
+	// (deployment: the flag or chart value, web: the switch of the console);
+	// DeploymentEnabled is that default.
+	Enabled           bool   `json:"enabled"`
+	EnabledSource     string `json:"enabledSource"`
+	DeploymentEnabled bool   `json:"deploymentEnabled"`
+	// TokenSet says a usable token is set; TokenProblem why not. TokenSource
+	// is file (a Secret of the deployment, which cannot be changed here) or
+	// web (set in the console). TokenStorable says the console can store one.
+	// The token itself is never in a view.
+	TokenSet      bool   `json:"tokenSet"`
+	TokenProblem  string `json:"tokenProblem,omitempty"`
+	TokenSource   string `json:"tokenSource,omitempty"`
+	TokenStorable bool   `json:"tokenStorable"`
+	Linked        bool   `json:"linked"`
+	ChatTitle     string `json:"chatTitle,omitempty"`
+	LinkedAt      string `json:"linkedAt,omitempty"`
 	// CodeExpires says a one-time code is waiting.
 	CodeExpires string     `json:"codeExpires,omitempty"`
 	Status      Status     `json:"status"`
@@ -361,10 +426,17 @@ func (s *Service) View(ctx context.Context) (View, error) {
 	if err != nil {
 		return v, err
 	}
-	if _, err := s.client(); err != nil {
-		v.TokenProblem = err.Error()
+	v.TokenStorable = !s.tokenFromFile() && len(s.o.TokenKey) > 0
+	if tok, src, err := s.token(ctx); err != nil {
+		v.TokenProblem, v.TokenSource = err.Error(), src
+	} else if _, err := newClient(s.o.APIBase, tok, s.o.HTTPClient); err != nil {
+		v.TokenProblem, v.TokenSource = err.Error(), src
 	} else {
-		v.TokenSet = true
+		v.TokenSet, v.TokenSource = true, src
+	}
+	v.DeploymentEnabled = s.o.Enabled
+	if v.Enabled, v.EnabledSource, err = s.enabled(ctx); err != nil {
+		return v, err
 	}
 	if l.ChatID != 0 {
 		v.Linked, v.ChatTitle, v.LinkedAt = true, l.Title, l.LinkedAt.UTC().Format(time.RFC3339)
@@ -480,7 +552,7 @@ func (s *Service) SendTest(ctx context.Context) error {
 	if l.ChatID == 0 {
 		return ErrNotLinked
 	}
-	c, err := s.client()
+	c, err := s.clientCtx(ctx)
 	if err != nil {
 		return err
 	}

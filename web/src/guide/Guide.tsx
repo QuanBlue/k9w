@@ -4,8 +4,7 @@
 import { createContext, createEffect, createMemo, createSignal, For, Match, onCleanup, onMount, Show, Switch, useContext, type JSX } from "solid-js";
 import { DialogBox } from "../components/MenuBox";
 import { GlossaryColumns } from "../components/GlossaryDialog";
-import { DEFAULT_CLUSTER } from "../cluster";
-import { featuresFor, type Me } from "../api";
+import { featuresOf, type Me } from "../api";
 import { GUIDE, inline, placeOf, type Block, type Row, type Section } from "./content";
 import { sectionFor, type GuideFrom } from "./from";
 import { guideFor, hiddenNote, nearest, readerOf } from "./need";
@@ -244,7 +243,7 @@ export function Guide(props: GuideProps): JSX.Element {
   const back: { sec: number; top: number }[] = [];
 
   // What this reader can do, read when the guide opens: it does not follow a cluster switch.
-  const reader = readerOf(props.me, undefined, props.me && (featuresFor(props.me.clusterId ?? DEFAULT_CLUSTER) ?? props.me.features));
+  const reader = readerOf(props.me, undefined, props.me && featuresOf(props.me));
   const view = guideFor(GUIDE, reader);
   const note = hiddenNote(view, reader);
   const sections = () => view.secs;
@@ -560,6 +559,13 @@ export function Guide(props: GuideProps): JSX.Element {
                 <span class="guide-count" role="status">
                   {!query().trim() ? "" : matches().length ? `${hit() + 1}/${matches().length}` : ui().none}
                 </span>
+                {/* mousedown is kept from moving the focus, so typing in the field goes on. */}
+                <button type="button" class="btn btn-dim guide-step" tabindex="-1" title="Previous match (N)" aria-label="Previous match" disabled={!matches().length} onMouseDown={(e) => e.preventDefault()} onClick={() => nextHit(-1)}>
+                  ▲
+                </button>
+                <button type="button" class="btn btn-dim guide-step" tabindex="-1" title="Next match (n)" aria-label="Next match" disabled={!matches().length} onMouseDown={(e) => e.preventDefault()} onClick={() => nextHit(1)}>
+                  ▼
+                </button>
               </div>
             </Show>
             <span class="guide-pct">{read()}%</span>

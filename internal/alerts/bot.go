@@ -43,14 +43,35 @@ type ask struct {
 func (s *Service) poll(ctx context.Context) {
 	var self botSelf
 	var c *client
+	var cur, lastTokenErr string // the token c was built from, the last token problem told
 	backoff := time.Second
 	for ctx.Err() == nil {
 		var err error
+		// The token is read each round: a rotated file or a token set in the
+		// admin console replaces the client without a restart.
+		tok, _, terr := s.token(ctx)
+		if terr != nil {
+			c = nil
+			if terr.Error() != lastTokenErr {
+				lastTokenErr = terr.Error()
+				s.setStatus(ctx, self.name, terr)
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(s.o.Tick):
+			}
+			continue
+		}
+		lastTokenErr = ""
+		if c != nil && tok != cur {
+			c = nil
+		}
 		if c == nil {
-			if c, err = s.client(); err == nil {
+			if c, err = newClient(s.o.APIBase, tok, s.o.HTTPClient); err == nil {
 				var me tgUser
 				if me, err = c.getMe(ctx); err == nil {
-					self = botSelf{id: me.ID, name: me.Username}
+					self, cur = botSelf{id: me.ID, name: me.Username}, tok
 				} else {
 					c = nil
 				}
@@ -412,7 +433,7 @@ func (s *Service) answerOne(ctx context.Context, q ask) {
 	if err != nil || lerr != nil || link.ChatID != q.chat || !st.Chat || s.o.AI == nil {
 		return
 	}
-	c, err := s.client()
+	c, err := s.clientCtx(ctx)
 	if err != nil {
 		return
 	}

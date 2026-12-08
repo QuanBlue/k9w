@@ -47,13 +47,11 @@
 {{- fail "strategy: RollingUpdate needs replicaCount above 1: one pod does not watch for what another changes, so two must never run at once" -}}
 {{- end -}}
 {{- $startup := .Values.startupProbe | default dict -}}
-{{- /* Telegram alerts: the bot token is a file of an existing Secret, never a value. */ -}}
+{{- /* Telegram alerts: the bot token is a file of an existing Secret, never a value. Without one it is set in Admin > Alerts and kept sealed in the Secret k9w-alerts. */ -}}
 {{- $alerts := .Values.alerts | default dict -}}
 {{- $tg := $alerts.telegram | default dict -}}
-{{- if and $alerts.enabled (not $tg.existingSecret) -}}
-{{- fail "alerts.enabled needs alerts.telegram.existingSecret: a Secret of this namespace holding the Telegram bot token" -}}
-{{- end -}}
-{{- $chartMounts := or $alerts.enabled $aiFile $aiKeys $volCA $persist $auditPersist $hookToken $hookCA $obKeys $obToken $obCA $obSTSCA -}}
+{{- $alertsToken := and $alerts.enabled $tg.existingSecret -}}
+{{- $chartMounts := or $alertsToken $aiFile $aiKeys $volCA $persist $auditPersist $hookToken $hookCA $obKeys $obToken $obCA $obSTSCA -}}
 {{- $mounts := or $chartMounts (not (empty .Values.extraVolumeMounts)) -}}
 {{- $volumes := or $chartMounts (not (empty .Values.extraVolumes)) -}}
 apiVersion: apps/v1
@@ -327,13 +325,15 @@ spec:
             - name: K9W_RIGHTSIZING_SAMPLE_INTERVAL
               value: {{ $rs.sampleInterval | default "1m" | quote }}
             - name: K9W_RIGHTSIZING_RETENTION_DAYS
-              value: {{ $rs.retentionDays | default 7 | quote }}
+              value: {{ $rs.retentionDays | default 30 | quote }}
             {{- if $alerts.enabled }}
             # Alerts in a Telegram group (`alerts` in values.yaml).
             - name: K9W_ALERTS
               value: "true"
+            {{- if $tg.existingSecret }}
             - name: K9W_ALERTS_TELEGRAM_TOKEN_FILE
               value: /etc/k9w/alerts/token
+            {{- end }}
             - name: K9W_ALERTS_TELEGRAM_POLL_TIMEOUT
               value: {{ $tg.pollTimeout | default "30s" | quote }}
             - name: K9W_ALERTS_QUESTIONS_PER_HOUR
@@ -410,7 +410,7 @@ spec:
               mountPath: /etc/k9w/audit/token
               readOnly: true
             {{- end }}
-            {{- if $alerts.enabled }}
+            {{- if $alertsToken }}
             # Mounted as a directory, so that a rotated token appears in it.
             - name: alerts-token
               mountPath: /etc/k9w/alerts
@@ -492,7 +492,7 @@ spec:
               - key: {{ $hook.tokenSecret.key | default "token" }}
                 path: token
         {{- end }}
-        {{- if $alerts.enabled }}
+        {{- if $alertsToken }}
         - name: alerts-token
           secret:
             secretName: {{ $tg.existingSecret }}

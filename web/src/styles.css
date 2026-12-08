@@ -975,6 +975,10 @@ body.splitting .admin-main {
 }
 .banner.info {
   color: var(--dim);
+  /* The class "info" is also the header's two-column grid (.info): a banner is a paragraph, and
+     with the grid every <code> in it became a column of its own. */
+  display: block;
+  margin: 0;
 }
 
 /* ---- Pulses dashboard (:pulses): a grid of tiles with counts and bar histories ---- */
@@ -1756,6 +1760,11 @@ body.splitting .admin-main {
 .guide-count {
   color: var(--std);
   min-width: 6ch;
+}
+.btn.guide-step {
+  padding: 0 1ch;
+  margin: 0;
+  line-height: 1.3;
 }
 .guide-progress {
   flex: none;

@@ -170,3 +170,43 @@ func TestRightSizeApply(t *testing.T) {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
 }
+
+func TestRightSizingPeriod(t *testing.T) {
+	e, _ := rsEnv(t, []string{"k9w:viewer"})
+	get := func(q string) rightSizingReport {
+		t.Helper()
+		w := e.do("GET", "/api/rightsizing"+q, "", false)
+		var rep rightSizingReport
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &rep) != nil {
+			t.Fatalf("%s: %d %s", q, w.Code, w.Body)
+		}
+		return rep
+	}
+	// 7d by default; a Prometheus offers every period.
+	if rep := get(""); rep.Period != "7d" || len(rep.Periods) != 5 || rep.CoveredHours != 48 {
+		t.Fatalf("%+v", rep)
+	}
+	if rep := get("?period=180d"); rep.Period != "180d" || len(rep.Rows) != 1 {
+		t.Fatalf("%+v", rep)
+	}
+	for _, bad := range []string{"?period=2d", "?period=7", "?period=7d%3B", "?period=1D"} {
+		if w := e.do("GET", "/api/rightsizing"+bad, "", false); w.Code != 400 || errorCode(t, w) != "bad_request" {
+			t.Fatalf("%s: %d %s", bad, w.Code, w.Body)
+		}
+	}
+
+	// Without a Prometheus the long periods are refused.
+	auth := &writeAuth{stepUp: true, id: &kube.Identity{Username: "alice", Groups: []string{"k9w:viewer"}}}
+	_, url := newRSAPI(t)
+	oe := newEnvWith(t, url, false, auth, func(o *Options) { o.RightSizing = rightsizing.New(rightsizing.Options{}) })
+	for _, p := range []string{"90d", "180d"} {
+		if w := oe.do("GET", "/api/rightsizing?period="+p, "", false); w.Code != 400 || !strings.Contains(w.Body.String(), "Prometheus") {
+			t.Fatalf("%s: %d %s", p, w.Code, w.Body)
+		}
+	}
+	w := oe.do("GET", "/api/rightsizing?period=30d", "", false)
+	var rep rightSizingReport
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &rep) != nil || rep.Period != "30d" || len(rep.Periods) != 3 || rep.Source != "metrics-server" {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+}

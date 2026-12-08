@@ -36,9 +36,22 @@ const (
 
 	promSelector = `{container!="",container!="POD",pod!=""}`
 
-	// coverageStep is the resolution the data of the window is counted with.
-	coverageStep = 5 * time.Minute
+	// A long window is read at a coarser step: 90 days at 5m is 26000 points
+	// per series.
+	longWindow = 30 * 24 * time.Hour
 )
+
+// steps are the resolutions of a window: of the p95s, of the peak and of the
+// count that tells how much of the window has data.
+func steps(window time.Duration) (p95, peak time.Duration) {
+	if window > longWindow {
+		return 30 * time.Minute, 10 * time.Minute
+	}
+	if window > 7*24*time.Hour {
+		return 15 * time.Minute, 5 * time.Minute
+	}
+	return 5 * time.Minute, time.Minute
+}
 
 // byWorkload is expr reduced to the busiest pod of each workload container.
 func byWorkload(expr string) string {
@@ -50,15 +63,19 @@ func byWorkload(expr string) string {
 
 type promQueries struct{ cpuP95, memP95, memMax, points string }
 
+func promStep(d time.Duration) string { return strconv.Itoa(int(d/time.Minute)) + "m" }
+
 func queries(window time.Duration) promQueries {
 	w := strconv.Itoa(int(window/time.Hour)) + "h"
+	s95, speak := steps(window)
+	r95, rpeak := promStep(s95), promStep(speak)
 	cpu := byWorkload("rate(container_cpu_usage_seconds_total" + promSelector + "[5m])")
 	mem := byWorkload("container_memory_working_set_bytes" + promSelector)
 	return promQueries{
-		cpuP95: "quantile_over_time(0.95, (" + cpu + ")[" + w + ":5m])",
-		memP95: "quantile_over_time(0.95, (" + mem + ")[" + w + ":5m])",
-		memMax: "max_over_time((" + mem + ")[" + w + ":1m])",
-		points: "count_over_time((" + mem + ")[" + w + ":5m])",
+		cpuP95: "quantile_over_time(0.95, (" + cpu + ")[" + w + ":" + r95 + "])",
+		memP95: "quantile_over_time(0.95, (" + mem + ")[" + w + ":" + r95 + "])",
+		memMax: "max_over_time((" + mem + ")[" + w + ":" + rpeak + "])",
+		points: "count_over_time((" + mem + ")[" + w + ":" + r95 + "])",
 	}
 }
 
@@ -67,12 +84,13 @@ type promKey struct{ ns, workload, container string }
 // promUsage reads the window from Prometheus.
 func promUsage(ctx context.Context, q Query, window time.Duration) (map[promKey]Usage, error) {
 	pq := queries(window)
+	coverage, _ := steps(window)
 	out := map[promKey]Usage{}
 	for _, step := range []struct {
 		expr string
 		set  func(u *Usage, v float64)
 	}{
-		{pq.points, func(u *Usage, v float64) { u.Hours = v * coverageStep.Hours() }},
+		{pq.points, func(u *Usage, v float64) { u.Hours = v * coverage.Hours() }},
 		{pq.cpuP95, func(u *Usage, v float64) { u.CPUP95 = int64(math.Ceil(v*1000 - 1e-6)) }},
 		{pq.memP95, func(u *Usage, v float64) { u.MemP95 = int64(v) }},
 		{pq.memMax, func(u *Usage, v float64) { u.MemMax = int64(v) }},

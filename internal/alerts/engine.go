@@ -21,7 +21,7 @@ type Event struct {
 // Notify takes an event for the group, from any replica. It never blocks: it
 // is called from the audit log.
 func (s *Service) Notify(e Event) {
-	if s == nil {
+	if s == nil || !s.on.Load() {
 		return
 	}
 	if e.At.IsZero() {
@@ -307,7 +307,7 @@ func (s *Service) flush(ctx context.Context, st Settings, chat int64) {
 	if len(due) == 0 {
 		return
 	}
-	c, err := s.client()
+	c, err := s.clientCtx(ctx)
 	if err != nil {
 		return
 	}

@@ -32,6 +32,12 @@ type rightSizingReport struct {
 	Message   string `json:"message,omitempty"`
 	Source    string `json:"source,omitempty"`
 	MinHours  int    `json:"minHours"`
+	// Period is what the statistics cover, Periods the ones this source can
+	// answer; CoveredHours is how much of the period has data (the most of
+	// any container).
+	Period       string   `json:"period"`
+	Periods      []string `json:"periods"`
+	CoveredHours float64  `json:"coveredHours"`
 	// Errors name what could not be read (a kind the account may not list).
 	Errors    []string          `json:"errors,omitempty"`
 	Truncated bool              `json:"truncated,omitempty"`
@@ -48,7 +54,20 @@ func (s *Server) handleRightSizing(w http.ResponseWriter, r *http.Request, id ku
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid namespace")
 		return
 	}
-	out := rightSizingReport{Supported: true, MinHours: rightsizing.MinHours, Rows: []rightsizing.Row{}}
+	period, err := rightsizing.ParsePeriod(r.URL.Query().Get("period"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	source := s.rightSizing.Source()
+	if err := rightsizing.CheckPeriod(period, source); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	out := rightSizingReport{Supported: true, MinHours: rightsizing.MinHours, Period: string(period), Rows: []rightsizing.Row{}}
+	for _, p := range rightsizing.PeriodsFor(source) {
+		out.Periods = append(out.Periods, string(p))
+	}
 	// Usage is collected on the cluster k9w runs in only.
 	if id.Cluster != "" && id.Cluster != "default" {
 		out.Supported, out.Message = false, "Right-sizing covers the cluster k9w runs in only."
@@ -72,7 +91,7 @@ func (s *Server) handleRightSizing(w http.ResponseWriter, r *http.Request, id ku
 	if !ok {
 		return
 	}
-	usage, err := s.rightSizing.Usage(r.Context())
+	usage, err := s.rightSizing.Usage(r.Context(), period)
 	out.Source = usage.Source
 	if err != nil {
 		out.Errors = append(out.Errors, "usage: "+err.Error())
@@ -106,6 +125,9 @@ func (s *Server) handleRightSizing(w http.ResponseWriter, r *http.Request, id ku
 			}
 			out.Errors = append(out.Errors, kind.GVR.Resource+": "+clientMessage(failed))
 		}
+	}
+	for _, row := range out.Rows {
+		out.CoveredHours = max(out.CoveredHours, row.Usage.Hours)
 	}
 	slices.SortStableFunc(out.Rows, func(a, b rightsizing.Row) int {
 		return strings.Compare(a.Namespace+"/"+a.Name, b.Namespace+"/"+b.Name)

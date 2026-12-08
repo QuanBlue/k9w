@@ -552,9 +552,14 @@ set as a plain environment variable never reaches the group. Choose the namespac
 tries; making it needs a step-up. `/link` works in a group only. Other chats are ignored but for
 "not linked", at most once a day each. Unlinking deletes the group's conversations.
 
-**The bot token** is read from a file (a mounted Secret); there is no flag, variable or web field
-that takes it. It is not stored, logged, put in an audit line, a backup or an API answer; the
-request URLs that contain it are removed from errors, and redirects are not followed. In
+**The bot token** comes from a file (a mounted Secret) or is set in Admin > Alerts; there is no
+flag or variable that takes it. A file wins over the console's token, which then cannot be
+changed. The console's token is write-only: sealed with AES-256-GCM under the key that seals the
+assistant's API keys, stored in `k9w-alerts` (or `alerts.json`), and never returned by an API
+answer or put in a log or audit line; setting or clearing it and the on/off switch need a
+super-admin with a second-factor step-up and are audited (`alert_token`, `alert_switch`). A
+token from a file is not copied anywhere. In a backup the console's token is only the sealed
+record. The request URLs that contain it are removed from errors, and redirects are not followed. In
 `objects` protection mode the Secret it comes from is hidden like k9w's own. Whoever holds the
 token can read the group's questions to the bot and write as the bot: revoke it with BotFather
 (`/revoke`) if in doubt.
@@ -563,7 +568,7 @@ token can read the group's questions to the bot and write as the bot: revoke it 
 `alerts.certificateExpiry` it may also list every Secret, which widens what a compromise of the
 k9w pod reads directly. Protected namespaces and k9w's own objects are left out of the alerts.
 
-**Audit.** `alert_settings`, `telegram_link_code`, `telegram_link`, `telegram_unlink`,
+**Audit.** `alert_settings`, `alert_switch`, `alert_token`, `telegram_link_code`, `telegram_link`, `telegram_unlink`,
 `alert_test`, and `telegram_question` (Telegram user id and display name, group id, length of
 the question, tools used; never the question or the answer). The assistant's own `ai_turn`
 records carry the user `_telegram`.
@@ -590,7 +595,7 @@ An admin can make k9w connect to another cluster by giving it an API server URL.
 `--rightsizing` (Helm `rightsizing.enabled`, on by default) compares requests and limits with real use ([deploy guide](deploy.md#right-sizing)).
 
 - **What k9w reads itself.** To sample usage, its own service account lists pods (metadata only) and `pods.metrics.k8s.io` across the cluster: the ClusterRole `<release>-k9w-rightsizing`, only while the feature is on. With a Prometheus connected nothing is sampled.
-- **What is stored.** Namespace, workload kind and name, container name, and per hour the sample count, p95 and peak of CPU and memory: Secret `k9w-rightsizing` in a cluster, `rightsizing.json` in the data directory in local mode, memory only in dev mode. Gzip, at most 900 KiB and 5000 containers (the oldest hours go first), kept `retentionDays`. No pod names, no values of anything. It is not part of a backup.
+- **What is stored.** Namespace, workload kind and name, container name, and per hour the sample count, p95 and peak of CPU and memory: Secret `k9w-rightsizing` in a cluster, `rightsizing.json` in the data directory in local mode, memory only in dev mode. Gzip, at most 900 KiB and 5000 containers (the oldest hours go first), kept `retentionDays` (30 days; hourly for the last 48 hours, 6-hour buckets before). No pod names, no values of anything. It is not part of a backup.
 - **Who sees it.** A row exists only for a workload the person could list with their own Kubernetes identity; protected namespaces and k9w's own objects are left out. The assistant's `rightsizing` tool reads the workload as the person first and has no way to change it.
 - **Applying** is an ordinary write: read-only mode, CSRF, step-up, namespace protection, role and Kubernetes RBAC (impersonated) apply, and it is audited as `set_resources`. The assistant cannot apply.
 
@@ -752,8 +757,6 @@ For anyone not in `k9w:super-admin` (the dev identity counts as admin), a reques
 - k9w's objects are told by **name**: the chart's fullname exactly or followed by `-` or `.` (the Deployment, ReplicaSets, Pods, Service, EndpointSlices, ConfigMaps, ServiceAccount, claims, Roles, Ingress, NetworkPolicy and the Events named `<object>.<hex>`), `k9w` or `k9w-...` (the fixed names of the state Secrets `k9w-users`, `k9w-keys`, `k9w-conv-0` ... and a Secret you named `k9w-backup-s3`), the Helm release Secrets `sh.helm.release.v1.<release>.v<N>`, and the exact names the chart passes in `K9W_RELEASE_OBJECT_NAMES` (an existing `serviceAccount.name`, `persistence.existingClaim`, `audit.persistence.existingClaim`, `ai.existingSecret`). An object of other software with such a name is hidden too: do not give it one. k9w creates nothing else in its namespace at run time (no Lease, no ConfigMap);
 - the namespace is **read-only**, whoever the object is: a create, update, patch, delete, scale, restart, rollback, Helm rollback or uninstall, an eviction (drain), a shell, an attach or a port forward there is refused with `403 namespace_protected` and `namespace <ns> is read-only because k9w runs there: members of k9w:super-admin only` (the Namespace object itself cannot be written either; a drain is refused only when it would evict a pod of that namespace, a cordon only when the node runs a pod of k9w). The reason: whoever can create a pod there can mount k9w's Secrets or run as k9w's ServiceAccount, which may impersonate, and so become a super-admin. Reads of other objects, and the logs of other pods, stay open. The chart still refuses `rbac.namespaces` naming the release namespace;
 - namespaces in `protectedNamespaces` stay hidden whole, and the release namespace is hidden whole as well when you list it there.
-
-The generated Kustomize base (`deploy/kustomize/base`) is a namespace made for k9w and sets `K9W_PROTECT_RELEASE_NAMESPACE=namespace`; to apply it in a shared namespace, patch that variable to `objects` and add `K9W_RELEASE_NAME` and `K9W_FULLNAME` (`k9w` for both in the base), or use the chart. Without the two names k9w refuses to start in `objects` mode.
 
 Known limits of `objects` mode: a hidden object is identified by its name, so a Table of Events only matches the event's own name (an event about a k9w object that is named otherwise is shown, in the Events view and the Table cells; the overview and diagnostics also check the involved object); the cluster-scoped objects of the chart (ClusterRoles, ClusterRoleBindings, the state guard's admission policy) are not hidden; node-level CPU and memory totals include k9w's pods.
 

@@ -421,6 +421,35 @@ describe("Guide", () => {
     g.dispose();
   });
 
+  it("has previous/next buttons beside the counter that do what N and n do", async () => {
+    const g = mountGuide({ scrollHeight: 1000, clientHeight: 200 });
+    await flush();
+    key("/");
+    const input = g.getInput();
+    const count = () => textOf(find(g.root, (n) => hasClass(n, "guide-count"))!);
+    const step = (title: string) => all(g.root, (n) => n.tag === "button" && n.props.title === title)[0]!;
+    const prev = step("Previous match (N)");
+    const next = step("Next match (n)");
+    // No matches: both are disabled.
+    input.props.onInput({ currentTarget: { value: "zzzznotfound" } });
+    expect(prev.props.disabled).toBe(true);
+    expect(next.props.disabled).toBe(true);
+    input.props.onInput({ currentTarget: { value: "drain" } });
+    expect(prev.props.disabled).toBe(false);
+    expect(next.props.disabled).toBe(false);
+    // A click must not move the focus out of the field.
+    const md = { preventDefault: vi.fn() };
+    next.props.onMouseDown(md);
+    expect(md.preventDefault).toHaveBeenCalled();
+    next.props.onClick();
+    expect(count()).toMatch(/^1\/\d+$/);
+    next.props.onClick();
+    expect(count()).toMatch(/^2\/\d+$/);
+    prev.props.onClick();
+    expect(count()).toMatch(/^1\/\d+$/);
+    g.dispose();
+  });
+
   it("searches, highlights matches, jumps with Enter/n/N, and clears with Escape", async () => {
     const g = mountGuide({ scrollHeight: 1000, clientHeight: 200 });
     await flush();

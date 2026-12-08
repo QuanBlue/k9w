@@ -74,6 +74,7 @@ export type Action =
   | "undo"
   | "rightsize"
   | "rsRefresh"
+  | "rsPeriod"
   | "rules"
   | "jumpOwner"
   | "xray"
@@ -217,7 +218,7 @@ export type Action =
  *   backup: the Backup section (e export, i import / restore, n run a backup to object storage now, Enter restore from the backup under the cursor, r read again)
  * - pf: port forward (shift-f) on pods, containers and services, when the server has it on;
  *   pfview: the list of the person's own forwards (:pf)
- * - rightsizing: the right-sizing view (u applies a suggestion, d describes the workload, r reads again)
+ * - rightsizing: the right-sizing view (u applies a suggestion, d describes the workload, p cycles the period, r reads again)
  */
 export type KeyCtx =
   | "global"
@@ -341,8 +342,9 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["F"], action: "portForward", help: "Port-Forward", ctx: "pf", group: "resource", hint: true },
   { keys: ["C-d", "Delete"], action: "delete", help: "Stop", ctx: "pfview", group: "resource", hint: true },
   // write actions (k9s keys). Browsers let a page take Ctrl-d (bookmark) and Ctrl-k (search).
-  { keys: ["u"], action: "rightsize", help: "Apply suggestion...", ctx: "rightsizing", group: "resource", hint: true },
-  { keys: ["d"], action: "describe", help: "Describe the workload", ctx: "rightsizing", group: "resource", hint: true },
+  { keys: ["u"], action: "rightsize", help: "Apply", ctx: "rightsizing", group: "resource", hint: true },
+  { keys: ["d"], action: "describe", help: "Describe", ctx: "rightsizing", group: "resource", hint: true },
+  { keys: ["p"], action: "rsPeriod", help: "Period", ctx: "rightsizing", group: "resource", hint: true },
   { keys: ["r"], action: "rsRefresh", help: "Read again", ctx: "rightsizing", group: "resource", hint: true },
 
   { keys: ["e"], action: "edit", help: "Edit", ctx: "edit", group: "resource", hint: true },

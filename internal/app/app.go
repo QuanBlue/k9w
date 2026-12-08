@@ -207,7 +207,8 @@ type App struct {
 	history *history.Recorder
 	// rightSizing samples the usage of containers; nil when off.
 	rightSizing *rightsizing.Engine
-	// alerts sends to the Telegram group; nil unless --alerts is on.
+	// alerts sends to the Telegram group; nil without accounts (dev mode). It
+	// runs while the switch of Admin > Alerts is on.
 	alerts *alerts.Service
 	// prefs holds the accounts' UI preferences; nil in dev mode.
 	prefs *prefs.Store
@@ -667,12 +668,12 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		if a.ai != nil {
 			opts.AIKeys = a.aiAdmin
 		}
-		if cfg.Alerts.Enabled {
-			if a.alerts, err = a.newAlerts(cfg, d, central.alerts, reg, vs, opts.Audit, log, now); err != nil {
-				return fail(err)
-			}
-			tee.to.Store(a.alerts)
+		// The alerts are always built: --alerts only sets the default of the
+		// switch in Admin > Alerts, which turns them on and off at runtime.
+		if a.alerts, err = a.newAlerts(cfg, d, central.alerts, reg, vs, opts.Audit, log, now); err != nil {
+			return fail(err)
 		}
+		tee.to.Store(a.alerts)
 		(&alertsAPI{
 			alerts: a.alerts, svc: svc, audit: opts.Audit, now: now, log: log,
 			limit: newNetLimiter(alertTestsPerMinute, time.Minute),

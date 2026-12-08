@@ -26,7 +26,7 @@ DEV_EXTERNAL_URL := http://localhost:5173
 # `make dev DEV_FLAGS=` runs with every feature at its safe default.
 DEV_FLAGS        ?= --feature-exec
 
-.PHONY: help build web dev test cover test-go test-web lint lint-go lint-web size vuln e2e bench image icons kustomize clean dist cross
+.PHONY: help build web dev test cover test-go test-web lint lint-go lint-web size vuln e2e bench image icons clean dist cross
 
 help: ## List targets
 	@awk 'BEGIN{FS=":.*## "} /^[a-zA-Z_-]+:.*## /{printf "  %-10s %s\n",$$1,$$2}' $(MAKEFILE_LIST)
@@ -100,13 +100,6 @@ image: ## Build the container image (IMAGE=k9w:dev), check it is under 25 MB
 
 icons: ## Regenerate favicons from assets/logo.svg (needs ImageMagick)
 	./hack/gen-icons.sh
-
-kustomize: ## Generate deploy/kustomize/base/install.yaml from the Helm chart (M2)
-	@test -f deploy/helm/k9w/Chart.yaml || { echo "error: deploy/helm/k9w/Chart.yaml not found; the chart arrives in M2" >&2; exit 1; }
-	@command -v helm >/dev/null || { echo "error: helm not found" >&2; exit 1; }
-	@# Blank lines dropped: Helm 3 and 4 differ only there.
-	helm template k9w deploy/helm/k9w -n k9w -f deploy/kustomize/values.yaml | sed '/^$$/d' > deploy/kustomize/base/install.yaml.tmp
-	mv deploy/kustomize/base/install.yaml.tmp deploy/kustomize/base/install.yaml
 
 clean: ## Remove build output
 	rm -rf bin dist coverage.out coverage.html

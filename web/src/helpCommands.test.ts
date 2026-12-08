@@ -14,4 +14,8 @@ describe("commandRows", () => {
     expect(text).not.toMatch(/:pf|:ai\b|:users|:backup/);
     expect(text).toContain(":guide");
   });
+  it("lists :rightsizing and :rsz only when right-sizing is on", () => {
+    expect(commandRows({ rightSizing: true }).flat().join(" ")).toMatch(/:rightsizing .*\(also :rsz\)/);
+    expect(commandRows({}).flat().join(" ")).not.toContain(":rightsizing");
+  });
 });

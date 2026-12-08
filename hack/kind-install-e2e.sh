@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# In-cluster e2e: installs k9w on a kind cluster with the Helm chart (and once with
-# the generated Kustomize base) behind Envoy Gateway over HTTPS, then drives it with
+# In-cluster e2e: installs k9w on a kind cluster with the Helm chart behind Envoy
+# Gateway over HTTPS, then drives it with
 # hack/kindclient: login, TOTP enrollment, pod list over the WebSocket as k9w:viewer,
 # a delete attempt. Idempotent: reuses the cluster and reinstalls the releases.
 #
@@ -83,7 +83,7 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=k9w e2e CA" \
   -keyout "$work/ca.key" -out "$work/ca.crt" 2>/dev/null
 openssl req -newkey rsa:2048 -nodes -subj "/CN=k9w.test" \
   -keyout "$work/tls.key" -out "$work/tls.csr" 2>/dev/null
-printf 'subjectAltName=DNS:k9w.test,DNS:admin.test,DNS:kz.test\nextendedKeyUsage=serverAuth\n' >"$work/ext"
+printf 'subjectAltName=DNS:k9w.test,DNS:admin.test\nextendedKeyUsage=serverAuth\n' >"$work/ext"
 openssl x509 -req -in "$work/tls.csr" -CA "$work/ca.crt" -CAkey "$work/ca.key" -CAcreateserial \
   -days 1 -extfile "$work/ext" -out "$work/tls.crt" 2>/dev/null
 k create namespace gateway-system --dry-run=client -o yaml | k apply -f - >/dev/null
@@ -364,58 +364,11 @@ phase_root() {
     skip "root: readOnly=false run: this image refuses readOnly=false at start"
   fi
 
-  echo "-- uninstall with keepData keeps the Secrets; the Kustomize base reuses them"
+  echo "-- uninstall with keepData keeps the Secrets"
   helm upgrade k9w "$chart" -n "$ns" --reuse-values --set uninstall.keepData=true --wait --timeout 3m >/dev/null
   helm uninstall k9w -n "$ns" >/dev/null
   check "root: k9w-users, k9w-keys and k9w-ai kept after helm uninstall" k -n "$ns" get secret k9w-users k9w-keys k9w-ai
   check "root: impersonate ClusterRole removed" sh -c "! kubectl get clusterrole k9w-k9w-impersonate >/dev/null 2>&1"
-  mkdir -p "$work/kz"
-  # kustomize refuses absolute paths to bases.
-  local rel
-  rel="$(python3 -c 'import os,sys; print(os.path.relpath(sys.argv[1], sys.argv[2]))' "$root/deploy/kustomize/overlays/gateway-api" "$work/kz")"
-  cat >"$work/kz/kustomization.yaml" <<EOF
-apiVersion: kustomize.config.k8s.io/v1beta1
-kind: Kustomization
-resources:
-  - $rel
-images:
-  - name: ghcr.io/quanblue/k9w
-    newName: $repo
-    newTag: "$tag"
-patches:
-  - patch: |-
-      apiVersion: apps/v1
-      kind: Deployment
-      metadata: {name: k9w, namespace: k9w}
-      spec:
-        template:
-          spec:
-            containers:
-              - name: k9w
-                env:
-                  - {name: K9W_EXTERNAL_URL, value: "https://kz.test"}
-  - target: {kind: HTTPRoute, name: k9w}
-    patch: |-
-      - op: replace
-        path: /spec/hostnames
-        value: [kz.test]
-      - op: replace
-        path: /spec/parentRefs
-        value: [{name: e2e, namespace: gateway-system}]
-EOF
-  k kustomize "$work/kz" >"$work/kz.yaml" || { fail "kustomize: build"; return; }
-  check "kustomize: K9W_EXTERNAL_URL patched" sh -c "grep -A1 'name: K9W_EXTERNAL_URL' '$work/kz.yaml' | grep -q 'value: https://kz.test'"
-  k apply -f "$work/kz.yaml" >/dev/null && pass "kustomize: kubectl apply of the gateway-api overlay" || fail "kustomize: apply"
-  k -n "$ns" rollout status deploy/k9w --timeout=180s >/dev/null || fail "kustomize: rollout"
-  check "kustomize: route ready" wait_route https://kz.test
-  f="$work/kz-1.json"
-  client "$f" -url https://kz.test -user e2e-viewer -totp-secret-file "$work/totp-root" || true
-  sed 's/^/   /' "$f"
-  client_checks "kustomize (accounts kept from the Helm release)" "$f" totp
-  memory_report "$ns" "kustomize install"
-  if [ -z "${E2E_KEEP:-}" ]; then
-    k delete -f "$work/kz.yaml" --ignore-not-found --wait=true >/dev/null
-  fi
 }
 
 phase_subpath() {

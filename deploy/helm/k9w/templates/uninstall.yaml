@@ -5,7 +5,7 @@ upgrade or a rollback can never delete them; this pre-delete hook, which only
 `helm uninstall` starts, deletes them. uninstall.keepData=true leaves it out.
 
 Only with a cluster to look into: where the manifests are rendered and applied by
-something else (`helm template`, the Kustomize base), the Job would run at once and
+something else (`helm template`), the Job would run at once and
 wipe a running install.
 */ -}}
 {{- $ns := .Release.Namespace -}}

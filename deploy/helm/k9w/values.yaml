@@ -152,7 +152,7 @@ history:
 rightsizing:
   enabled: true
   sampleInterval: 1m   # 30s to 10m
-  retentionDays: 7     # 1 to 30
+  retentionDays: 30    # 1 to 30; 30 serves the 30-day period
 
 # USED / %USED of PVCs and PVs, read from the kubelets.
 volumeStats:
@@ -164,10 +164,14 @@ volumeStats:
 
 # Alerts in one Telegram group, which may also ask the assistant read-only questions
 # (docs/deploy.md, "Telegram alerts"). The rules and the linked group are set in Admin > Alerts.
+# enabled is the default of the on/off switch there (the switch overrides it) and gives k9w the
+# rights it needs (read pods and nodes, egress to Telegram).
 alerts:
   enabled: false
   telegram:
-    existingSecret: ""   # required: a Secret of this namespace holding the bot token
+    # A Secret of this namespace holding the bot token. Optional: without it the token is set in
+    # Admin > Alerts (kept sealed in the Secret k9w-alerts). With it, this token wins.
+    existingSecret: ""
     tokenKey: token
     pollTimeout: 30s     # long poll, at most 50s
   rateLimit:

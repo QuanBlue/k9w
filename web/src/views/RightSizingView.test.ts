@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type Features } from "../api";
 import { completions, parseCommand } from "../command";
-import { bindingFor, type Binding } from "../keys";
+import { bindingFor, bindingsFor, type Binding } from "../keys";
+import { hintsFrom } from "../components/Header";
 import { Registry } from "../resources";
-import { applyBody, applyRightSize, changesOf, flaggedOf, getRightSizing, SIZING_COLS, sizingRows, statusText, totalSaving, type SizingRow } from "../rightsizing";
+import { applyBody, applyRightSize, changesOf, flaggedOf, getRightSizing, nextPeriod, periodText, SIZING_COLS, sizingRows, statusText, totalSaving, type SizingRow } from "../rightsizing";
 import { createComponent, createNode, render, textOf } from "../test/renderer";
 import { rowState, stateCols } from "../table/status";
 import { EnvCtx, type Env, type ViewHandle } from "./env";
@@ -92,8 +93,8 @@ describe("right-sizing data", () => {
 
   it("reads the report and applies through the API", async () => {
     h.request.mockResolvedValue({});
-    await getRightSizing("a b");
-    expect(h.request).toHaveBeenLastCalledWith("/api/rightsizing?namespace=a%20b", {});
+    await getRightSizing("a b", "30d");
+    expect(h.request).toHaveBeenLastCalledWith("/api/rightsizing?namespace=a%20b&period=30d", {});
     await applyRightSize(app, []);
     expect(h.objectAction).toHaveBeenLastCalledWith("rightsize", "apps/v1/deployments/shop/web", { containers: [] });
   });
@@ -143,7 +144,7 @@ function setup(me: { features?: Features; access?: unknown } = {}) {
   return { env, flash, navigate, view: () => view!, act, dispose };
 }
 
-const report = { supported: true, source: "prometheus", minHours: 24, rows: [app, side, young] };
+const report = { supported: true, source: "prometheus", minHours: 24, period: "7d", periods: ["1d", "7d", "30d", "90d", "180d"], coveredHours: 168, rows: [app, side, young] };
 
 describe("RightSizingView", () => {
   beforeEach(() => {
@@ -159,7 +160,7 @@ describe("RightSizingView", () => {
   it("shows the saving, confirms the change of every flagged container and applies it", async () => {
     const t = setup();
     await vi.advanceTimersByTimeAsync(10);
-    expect(h.frameProps.extra).toBe("saving 1155m CPU, 1158Mi · from prometheus");
+    expect(h.frameProps.extra).toBe("7d · saving 1155m CPU, 1158Mi · from prometheus");
     expect(h.frameProps.error).toBeNull();
     expect(t.view().ctxs).toContain("rightsizing");
 
@@ -196,6 +197,41 @@ describe("RightSizingView", () => {
     await vi.advanceTimersByTimeAsync(10);
     expect(h.frameProps.error).toContain("offline");
     t.dispose();
+  });
+
+  it("cycles the period, asks the server for it and says why a period is skipped", async () => {
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.request).toHaveBeenLastCalledWith("/api/rightsizing?namespace=shop&period=7d", { background: false });
+    t.act("rsPeriod");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.request).toHaveBeenLastCalledWith("/api/rightsizing?namespace=shop&period=30d", { background: false });
+    // Own samples answer 1d, 7d and 30d only: 90d and 180d are skipped, with the reason.
+    h.request.mockResolvedValue({ ...report, source: "metrics-server", period: "30d", periods: ["1d", "7d", "30d"], coveredHours: 72 });
+    t.act("rsRefresh");
+    await vi.advanceTimersByTimeAsync(10);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.frameProps.extra).toContain("3d of 30d");
+    expect(h.frameProps.extra).toContain("from metrics-server");
+    t.act("rsPeriod");
+    expect(t.flash).toHaveBeenLastCalledWith("90d and 180d need a Prometheus", "info");
+    expect(h.request).toHaveBeenLastCalledWith("/api/rightsizing?namespace=shop&period=1d", { background: false });
+    t.dispose();
+  });
+
+  it("picks the next period among those the source offers", () => {
+    expect(nextPeriod("7d", undefined)).toEqual({ period: "30d", skipped: [] });
+    expect(nextPeriod("30d", ["1d", "7d", "30d"])).toEqual({ period: "1d", skipped: ["90d", "180d"] });
+    expect(nextPeriod("30d", ["1d", "7d", "30d", "90d", "180d"])).toEqual({ period: "90d", skipped: [] });
+    expect(nextPeriod("180d", ["1d", "7d", "30d", "90d", "180d"])).toEqual({ period: "1d", skipped: [] });
+    expect(periodText({ period: "30d", coveredHours: 720 })).toBe("30d");
+    expect(periodText({ period: "30d", coveredHours: 72 })).toBe("3d of 30d");
+    expect(periodText({ period: "7d", coveredHours: 6.5 })).toBe("6h of 7d");
+  });
+
+  it("shows hints in the style of the other lists", () => {
+    const hints = hintsFrom(bindingsFor(["global", "nav", "table", "rightsizing"]));
+    expect(hints.map((x) => `${x.key} ${x.label}`)).toEqual(["u Apply", "d Describe", "p Period", "r Read again", "? Help"].sort((a, b) => a.slice(2).localeCompare(b.slice(2))));
   });
 
   it("lets a viewer look but not apply", async () => {

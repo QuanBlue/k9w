@@ -22,7 +22,7 @@ func TestRightSizingFlags(t *testing.T) {
 		return on, v, v.validate(on)
 	}
 	on, v, err := parse(nil)
-	if err != nil || !on || *v != (RightSizing{time.Minute, 7}) {
+	if err != nil || !on || *v != (RightSizing{time.Minute, 30}) {
 		t.Fatal(on, v, err)
 	}
 	_, v, err = parse(map[string]string{"K9W_RIGHTSIZING_SAMPLE_INTERVAL": "2m", "K9W_RIGHTSIZING_RETENTION_DAYS": "14"})

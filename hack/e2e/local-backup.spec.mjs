@@ -95,7 +95,7 @@ test("a: the Backup section opens with 8 and :backup, and says what a backup and
   await expect(title(page)).toBeVisible();
   await page.goto(`${BASE}/ns/_/admin/users`);
   await expect(page.locator("#side-users")).toHaveClass(/active/);
-  await page.keyboard.press("6");
+  await page.keyboard.press("7");
   await expect(page.locator("#side-backup")).toHaveClass(/active/);
   await expect(page).toHaveURL(/\/ns\/_\/admin\/backup$/);
   await expect(page.locator("#backup-root")).toContainText("replaces everything");

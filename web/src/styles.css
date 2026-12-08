@@ -3879,6 +3879,19 @@ button.link:hover {
 }
 
 /* the toolbar above an admin table: buttons on the left, the key hint on the right */
+/* TableFrame: the view's bar (toolbar, notices, filters) ends in a rule above the column headers. */
+.tf-bar {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-bottom: 4px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--border);
+}
+.tf-bar:empty {
+  display: none;
+}
 .adm-toolbar {
   flex: none;
   display: flex;

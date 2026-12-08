@@ -2052,6 +2052,54 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
   await themeShots(page, "clusters-edit-modal");
   await page.keyboard.press("Escape");
   await expect(clEdit).toHaveCount(0);
+  // Right-click action menu: short k9s-style labels, per-option ⓘ info markers, hover & keyboard tooltip inside the viewport.
+  const rowBox = await primaryRow.boundingBox();
+  await page.mouse.click(rowBox.x + 120, rowBox.y + rowBox.height / 2, { button: "right" });
+  const ctxMenu = page.locator('[data-ctxmenu] [role="menu"]');
+  await expect(ctxMenu).toBeVisible();
+  const ctxItems = ctxMenu.locator('[role="menuitem"]');
+  const ctxLabels = await ctxItems.locator(".ctx-label").allInnerTexts();
+  expect(ctxLabels).toEqual(["Open", "Add", "Edit", "Access", "Label & colour", "Metrics source", "Right-sizing", "Test connection", "RBAC YAML", "Delete", "Legend"]);
+  for (const l of ctxLabels) expect(l.trim().split(/\s+/).length).toBeLessThanOrEqual(3);
+  await expect(ctxItems.locator(".ctx-info")).toHaveCount(ctxLabels.length);
+  const menuBoxBefore = await ctxMenu.boundingBox();
+  const rszItem = ctxItems.filter({ hasText: "Right-sizing" });
+  await rszItem.hover();
+  const tip = page.locator('[data-ctxmenu] [role="tooltip"]');
+  await expect(tip).toBeVisible();
+  await expect(tip).toContainText("every replica");
+  await expect(tip).toContainText("Super-admin only");
+  const tipId = await tip.getAttribute("id");
+  await expect(rszItem).toHaveAttribute("aria-describedby", tipId);
+  const menuBoxAfter = await ctxMenu.boundingBox();
+  expect(Math.abs(menuBoxAfter.width - menuBoxBefore.width)).toBeLessThan(1);
+  expect(Math.abs(menuBoxAfter.height - menuBoxBefore.height)).toBeLessThan(1);
+  const vp = page.viewportSize();
+  const tipBox = await tip.boundingBox();
+  expect(tipBox.x).toBeGreaterThanOrEqual(0);
+  expect(tipBox.y).toBeGreaterThanOrEqual(0);
+  expect(tipBox.x + tipBox.width).toBeLessThanOrEqual(vp.width);
+  expect(tipBox.y + tipBox.height).toBeLessThanOrEqual(vp.height);
+  // Keyboard parity: j moves to Test connection and updates the tooltip and aria-describedby.
+  await page.keyboard.press("j");
+  await expect(tip).toContainText("Probe the cluster API server");
+  await expect(ctxItems.filter({ hasText: "Test connection" })).toHaveAttribute("aria-describedby", tipId);
+  // Leaving the menu hides the tooltip; Esc closes the whole menu.
+  await page.mouse.move(5, 5);
+  await expect(tip).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(ctxMenu).toHaveCount(0);
+  // Near the right edge, the tooltip flips left and stays inside the viewport.
+  await page.mouse.click(vp.width - 40, rowBox.y + rowBox.height / 2, { button: "right" });
+  await expect(ctxMenu).toBeVisible();
+  await ctxItems.filter({ hasText: "Metrics source" }).hover();
+  await expect(tip).toBeVisible();
+  await expect(tip).toHaveAttribute("data-side", "left");
+  const flipBox = await tip.boundingBox();
+  expect(flipBox.x).toBeGreaterThanOrEqual(0);
+  expect(flipBox.x + flipBox.width).toBeLessThanOrEqual(vp.width);
+  await page.keyboard.press("Escape");
+  await expect(ctxMenu).toHaveCount(0);
   // The glossary: pages with number keys, one fixed height; the bar button opens the overview.
   await page.getByRole("button", { name: "ⓘ Columns (i)" }).click();
   await expect(dialog()).toContainText("Clusters: columns and terms");

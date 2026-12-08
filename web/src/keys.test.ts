@@ -26,6 +26,14 @@ const VIEWS: Record<string, KeyCtx[]> = {
   forwardServices: ["global", "nav", "table", "res", "nsKeys", "edit", "delete", "pf", "assist"],
   forwardContainers: ["global", "nav", "table", "pod", "pf", "assist"],
   forwards: ["global", "nav", "table", "pfview"],
+  clusters: ["global", "nav", "table", "clusters"],
+  users: ["global", "nav", "table", "users"],
+  bookmarks: ["global", "nav", "table", "bookmarks"],
+  audit: ["global", "nav", "table", "audit"],
+  rightsizing: ["global", "nav", "table", "rightsizing"],
+  rolloutHistory: ["global", "nav", "table", "rollouthist"],
+  helmHistory: ["global", "nav", "table", "helmhist"],
+  changesHistory: ["global", "nav", "table", "changeshist"],
 };
 
 describe("keyboard dispatcher", () => {
@@ -142,6 +150,14 @@ describe("keyboard dispatcher", () => {
   it.each(Object.entries(VIEWS))("binds each key at most once in the %s view", (_name, ctxs) => {
     const all = bindingsFor(ctxs).flatMap((b) => b.keys);
     expect(new Set(all).size).toBe(all.length);
+  });
+
+  it("a view's own key wins over the generic table key (shift-r in Clusters is Right-sizing)", () => {
+    expect(actionFor(ev("R"), VIEWS.clusters)).toBe("clusterSizing");
+    expect(bindingsFor(VIEWS.clusters!).some((b) => b.action === "sortReady")).toBe(false);
+    // Elsewhere shift-r still sorts by READY.
+    expect(actionFor(ev("R"), VIEWS.list)).toBe("sortReady");
+    expect(actionFor(ev("R"), ["global", "nav", "table"])).toBe("sortReady");
   });
 
   it("displays keys the k9s way", () => {

@@ -91,8 +91,9 @@ function pairs(scheme: Scheme): [string, string, string, number][] {
     ["qr-fg", "qr-bg", "QR code", 4.5],
     ["term-fg", "term-bg", "terminal text", 4.5],
     ...ANSI.filter((c) => !ANSI_BG[scheme].includes(c)).map((c): [string, string, string, number] => [`term-${c}`, "term-bg", "ANSI colour", 4.5]),
-    // non-text (WCAG 1.4.11): the frame border and the focus outline
+    // non-text (WCAG 1.4.11): the frame border, focused/tooltip frame border, and focus outline
     ["border", "bg", "frame border", 3],
+    ["border-focus", "bg", "focused and tooltip border", 3],
     ["focus", "bg", "focus outline", 3],
   ];
 }

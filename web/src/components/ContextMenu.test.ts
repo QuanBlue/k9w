@@ -3,15 +3,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Node as BaseNode } from "../test/renderer";
 
-const dom = vi.hoisted(() => ({ w: 120, h: 300, focused: [] as unknown[] }));
+const dom = vi.hoisted(() => ({ w: 120, h: 300, left: undefined as number | undefined, top: undefined as number | undefined, tipW: 220, tipH: 60, focused: [] as unknown[] }));
 
 vi.mock("../test/renderer", async (orig) => {
   const mod = await orig<typeof import("../test/renderer")>();
   return {
     ...mod,
     createElement: (tag: string) => {
-      const n = mod.createElement(tag) as BaseNode & { getBoundingClientRect: () => { width: number; height: number } };
-      n.getBoundingClientRect = () => ({ width: dom.w, height: dom.h });
+      const n = mod.createElement(tag) as BaseNode & { getBoundingClientRect: () => { left?: number; top?: number; width: number; height: number } };
+      n.getBoundingClientRect = () =>
+        n.props.role === "tooltip"
+          ? { left: 0, top: 0, width: dom.tipW, height: dom.tipH }
+          : n.props.role === "menuitem"
+            ? { left: dom.left, top: dom.top, width: dom.w, height: 20 }
+            : { left: dom.left, top: dom.top, width: dom.w, height: dom.h };
       n.focus = () => void dom.focused.push(n);
       return n;
     },
@@ -30,6 +35,10 @@ beforeEach(() => {
   dom.focused = [];
   dom.w = 120;
   dom.h = 300;
+  dom.left = undefined;
+  dom.top = undefined;
+  dom.tipW = 220;
+  dom.tipH = 60;
   active = null;
   selection = null;
   vi.stubGlobal("window", { innerWidth: 1000, innerHeight: 800, getSelection: () => selection });
@@ -56,8 +65,10 @@ function mount() {
   const dispose = render(() => createComponent(ContextMenuHost as any, {}) as any, root);
   const backdrop = () => findAll(root, "div").find((d) => d.props["data-ctxmenu"] === "");
   const box = () => findAll(root, "div").find((d) => d.props.role === "menu");
+  const body = () => findAll(root, "div").find((d) => d.props.class === "menu-body");
   const items = () => findAll(root, "div").filter((d) => d.props.role === "menuitem");
-  return { root, dispose, backdrop, box, items };
+  const tip = () => findAll(root, "div").find((d) => d.props.role === "tooltip");
+  return { root, dispose, backdrop, box, body, items, tip };
 }
 function key(k: string, mods: Record<string, boolean> = {}) {
   const e = { key: k, ...mods, preventDefault: vi.fn(), stopPropagation: vi.fn() };
@@ -222,6 +233,81 @@ describe("ContextMenu", () => {
     setRowMenuSource(src);
     openRowMenu({ x: 3, y: 4 });
     expect(src).toHaveBeenCalledWith({ x: 3, y: 4 });
+  });
+
+  it("renders info markers only on items with info, shows tooltip on hover and keyboard selection, links aria-describedby, and hides on mouse leave or items without info", async () => {
+    const t = mount();
+    const runs = { a: vi.fn(), b: vi.fn(), c: vi.fn() };
+    const items: CtxItem[] = [
+      { label: "Access", key: "x", info: "Who may use the cluster.", run: runs.a },
+      { label: "Plain", run: runs.b },
+      { label: "Right-sizing", key: "shift-r", info: "Turns right-sizing on or off for every replica.", run: runs.c },
+    ];
+    openContextMenu({ x: 100, y: 100, title: "default", items });
+
+    // Info marker rendered only for items with info
+    expect(t.box()!.props.classList["ctx-has-info"]).toBe(true);
+    const markers = t.items().map((i) => findAll(i, "span").find((s) => s.props.class === "ctx-info")).map((s) => (s ? textOf(s) : undefined));
+    expect(markers).toEqual(["ⓘ", undefined, "ⓘ"]);
+
+    // Hidden before hover or keyboard movement
+    expect(t.tip()).toBeUndefined();
+    expect(t.items().map((i) => i.props["aria-describedby"])).toEqual([undefined, undefined, undefined]);
+
+    // Mouse hover shows tooltip and sets aria-describedby on the hovered row
+    t.items()[0]!.props.onMouseEnter();
+    await Promise.resolve();
+    expect(t.tip()).toBeDefined();
+    expect(t.tip()!.props.id).toBe("ctx-item-tip");
+    expect(t.tip()!.props["data-side"]).toBe("right");
+    expect(textOf(t.tip()!)).toContain("Access");
+    expect(textOf(t.tip()!)).toContain("Who may use the cluster.");
+    expect(t.items()[0]!.props["aria-describedby"]).toBe("ctx-item-tip");
+    expect(t.items()[1]!.props["aria-describedby"]).toBeUndefined();
+    expect(t.items()[2]!.props["aria-describedby"]).toBeUndefined();
+
+    // Mouse leave hides tooltip and clears aria-describedby
+    t.body()!.props.onMouseLeave();
+    expect(t.tip()).toBeUndefined();
+    expect(t.items()[0]!.props["aria-describedby"]).toBeUndefined();
+
+    // Hovering then immediately leaving before microtask runs: placeTip exits cleanly
+    t.items()[0]!.props.onMouseMove();
+    t.body()!.props.onMouseLeave();
+    await Promise.resolve();
+    expect(t.tip()).toBeUndefined();
+
+    // Keyboard selection: j moves to row 1 (no info -> hidden), j moves to row 2 (has info -> shown)
+    key("j");
+    expect(sel(t.items()[1])).toBe(true);
+    expect(t.tip()).toBeUndefined();
+    expect(t.items()[1]!.props["aria-describedby"]).toBeUndefined();
+
+    dom.left = 850;
+    dom.top = 200;
+    key("ArrowDown");
+    await Promise.resolve();
+    expect(sel(t.items()[2])).toBe(true);
+    expect(t.tip()).toBeDefined();
+    expect(t.tip()!.props["data-side"]).toBe("left"); // flipped left near right edge
+    expect(textOf(t.tip()!)).toContain("Turns right-sizing on or off for every replica.");
+    expect(t.items()[2]!.props["aria-describedby"]).toBe("ctx-item-tip");
+
+    // Esc closes the whole menu and its tooltip
+    key("Escape");
+    expect(t.backdrop()).toBeUndefined();
+    expect(t.tip()).toBeUndefined();
+    t.dispose();
+  });
+
+  it("renders no info markers and sets ctx-has-info false when no item has info", () => {
+    const t = mount();
+    openContextMenu({ x: 10, y: 10, title: "plain", items: threeItems().items });
+    expect(t.box()!.props.classList["ctx-has-info"]).toBe(false);
+    expect(findAll(t.root, "span").filter((s) => s.props.class === "ctx-info")).toEqual([]);
+    t.items()[0]!.props.onMouseEnter();
+    expect(t.tip()).toBeUndefined();
+    t.dispose();
   });
 });
 

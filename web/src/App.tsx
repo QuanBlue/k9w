@@ -980,7 +980,7 @@ export function App(props: AppProps): JSX.Element {
   setRowMenuSource((at) => {
     const v = view();
     if (!v) return;
-    const acts = rowMenuItems(bindingsFor(v.ctxs), v.labels, [...(v.hidden ?? []), ...denied()]);
+    const acts = rowMenuItems(bindingsFor(v.ctxs), v.labels, [...(v.hidden ?? []), ...denied()], v.infos);
     const sel = v.selection?.();
     openContextMenu({
       x: at.x,
@@ -989,7 +989,8 @@ export function App(props: AppProps): JSX.Element {
       items: acts.map((a) => ({
         label: a.label,
         key: a.key,
-        danger: a.action === "delete" || a.action === "kill",
+        ...(a.info ? { info: a.info } : {}),
+        danger: a.action === "delete" || a.action === "kill" || a.action === "clusterDelete",
         run: () => {
           // The keys go to the view only while the table has the focus (not the assistant).
           document.getElementById("main-grid")?.focus({ preventScroll: true });

@@ -15,6 +15,12 @@ change flags, chart values or the API.
   indents so there is no horizontal overflow, sized the dialog to the viewport so buttons stay
   visible without outer scrolling, hid scrollbars on the manifest box, and added keyboard scrolling
   (`j`/`k`, arrows, `PgUp`/`PgDn`, `g`/`G`, `Home`/`End`, `Ctrl-f`/`Ctrl-b`, `Space`).
+- **Admin > Clusters action menu**: shortened every menu label to 1–3 k9s-style words (`Open`,
+  `Add`, `Edit`, `Access`, `Label & colour`, `Metrics source`, `Right-sizing`, `Test connection`,
+  `RBAC YAML`, `Delete`, `Legend`) and added an optional per-option `info` tooltip in the shared
+  context menu (`ⓘ` marker between label and key hint; themed popover next to the menu on mouse
+  hover or `j`/`k`/arrow selection, flipping left near the viewport edge and linked via
+  `aria-describedby`).
 - Default dark theme (`k9s`): tuned the palette to sit halfway between the original high-glare
   black/white skin and a softer blue-black pass (deep blue-black background `#0a0e14`, crisp
   cool off-white text `#e6eaef` at ~16:1 contrast, balanced accents, statuses and borders, and a
@@ -119,6 +125,14 @@ change flags, chart values or the API.
 
 - The Kustomize install (`deploy/kustomize`, `make kustomize`): Helm is the only in-cluster install.
   To keep plain manifests, render the chart with `helm template`.
+
+### Fixed
+
+- Admin > Clusters: `shift-r` (Right-sizing on or off) said "no READY column in this view",
+  because the generic table key *Sort Ready* took it first. A view's own key now wins over a
+  table key on the same chord, in the dispatcher, the hints and the menus.
+- Tables with a bar above them (Admin > Clusters notices, Users, Audit filters, Port forwards,
+  Right-sizing...): a rule now separates the bar from the column headers.
 
 ## [0.1.3] - 2026-12-07
 

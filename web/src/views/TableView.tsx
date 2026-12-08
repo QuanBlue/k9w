@@ -205,7 +205,8 @@ export function TableFrame(props: {
         <Show when={filterError(m.filter())}>
           <Banner level="err">{filterError(m.filter())}</Banner>
         </Show>
-        {props.bar}
+        {/* The view's own bar (toolbar, notices, filters), set off from the column headers by a rule. */}
+        <div class="tf-bar">{props.bar}</div>
         <VirtualTable
           model={m}
           id={GRID_ID}

@@ -32,15 +32,6 @@ func openPTY(t *testing.T) (master, slave *os.File) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
-	// Drain what the terminal echoes, so that it never fills up.
-	go func() {
-		buf := make([]byte, 1024)
-		for {
-			if _, err := m.Read(buf); err != nil {
-				return
-			}
-		}
-	}()
 	return m, s
 }
 

@@ -252,24 +252,32 @@ current-context: x
 func TestReadPassphraseOnATerminal(t *testing.T) {
 	const pass = "a passphrase of some length"
 	for _, tt := range []struct {
-		name  string
-		typed string
-		twice bool
-		err   string
+		name      string
+		typed     string
+		twice     bool
+		closeOn   string // close the PTY master when stderr receives this prompt
+		wantError bool
+		err       string
 	}{
-		{"once", pass + "\n", false, ""},
-		{"twice", pass + "\n" + pass + "\n", true, ""},
-		{"mismatch", pass + "\nanother passphrase here\n", true, "do not match"},
-		{"no input", "\x04", false, "EOF"},
-		{"no repeat", pass + "\n\x04", true, "EOF"},
+		{"once", pass + "\n", false, "", false, ""},
+		{"twice", pass + "\n" + pass + "\n", true, "", false, ""},
+		{"mismatch", pass + "\nanother passphrase here\n", true, "", true, "do not match"},
+		{"no input", "", false, "Passphrase: ", true, ""},
+		{"no repeat", pass + "\n", true, "Repeat passphrase: ", true, ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			master, slave := openPTY(t)
-			typeOn(t, master, tt.typed)
+			if tt.typed != "" {
+				typeOn(t, master, tt.typed)
+			}
 			var se bytes.Buffer
-			p, err := readPassphrase("", nil, slave, &se, tt.twice)
-			if tt.err != "" {
-				if err == nil || !strings.Contains(err.Error(), tt.err) {
+			var stderr io.Writer = &se
+			if tt.closeOn != "" {
+				stderr = &onWrite{w: &se, match: tt.closeOn, fn: func() { _ = master.Close() }}
+			}
+			p, err := readPassphrase("", nil, slave, stderr, tt.twice)
+			if tt.wantError {
+				if err == nil || (tt.err != "" && !strings.Contains(err.Error(), tt.err)) {
 					t.Fatalf("got %v", err)
 				}
 				return
@@ -286,6 +294,22 @@ func TestReadPassphraseOnATerminal(t *testing.T) {
 			}
 		})
 	}
+}
+
+type onWrite struct {
+	w     *bytes.Buffer
+	match string
+	fn    func()
+	done  bool
+}
+
+func (o *onWrite) Write(p []byte) (int, error) {
+	n, err := o.w.Write(p)
+	if !o.done && strings.Contains(o.w.String(), o.match) {
+		o.done = true
+		o.fn()
+	}
+	return n, err
 }
 
 func TestBackupCommandRefusals(t *testing.T) {

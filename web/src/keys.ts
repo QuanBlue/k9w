@@ -671,9 +671,22 @@ export function isTypingTarget(t: EventTarget | null): boolean {
   return false;
 }
 
+/** Contexts shared by many views; a view's own context wins over "table" on the same key. */
+const SHARED_CTX: ReadonlySet<KeyCtx> = new Set<KeyCtx>(["global", "nav", "table"]);
+
+/**
+ * True when a generic table binding is shadowed by the view's own binding for the same key
+ * (e.g. shift-r is Right-sizing in Clusters, not Sort Ready).
+ */
+function shadowed(b: Binding, ctxs: readonly KeyCtx[], keys: readonly string[] = b.keys): boolean {
+  if (b.ctx !== "table") return false;
+  const own = (k: string) => BINDINGS.some((o) => !SHARED_CTX.has(o.ctx) && ctxs.includes(o.ctx) && o.keys.includes(k));
+  return keys.every(own);
+}
+
 /** Bindings active for a set of contexts, in table order. */
 export function bindingsFor(ctxs: readonly KeyCtx[]): Binding[] {
-  return BINDINGS.filter((b) => ctxs.includes(b.ctx));
+  return BINDINGS.filter((b) => ctxs.includes(b.ctx) && !shadowed(b, ctxs));
 }
 
 /** Maps an event to a binding, or null if the app must not handle it. */
@@ -681,7 +694,7 @@ export function bindingFor(e: KeyEventLike, ctxs: readonly KeyCtx[]): Binding | 
   if (isTypingTarget(e.target)) return null;
   const name = keyName(e);
   if (name === null) return null;
-  for (const b of BINDINGS) if (ctxs.includes(b.ctx) && b.keys.includes(name)) return b;
+  for (const b of BINDINGS) if (ctxs.includes(b.ctx) && b.keys.includes(name) && !shadowed(b, ctxs, [name])) return b;
   return null;
 }
 

@@ -52,9 +52,10 @@ describe("rowMenuItems", () => {
     expect(twice).toEqual([{ action: "describe", label: "Describe", key: "d", press: "d" }]);
   });
 
-  it("carries binding info and view info overrides, including every cluster action", () => {
+  it("carries binding info and view info overrides, and keeps only top-level cluster actions in the row menu", () => {
+    const clusterBindings = bindingsFor(["global", "nav", "table", "clusters"]);
     const clusters = rowMenuItems(
-      bindingsFor(["global", "nav", "table", "clusters"]),
+      clusterBindings,
       { select: "Open" },
       [],
       { select: "Switch to this cluster and browse its resources." },
@@ -63,22 +64,26 @@ describe("rowMenuItems", () => {
       ["Open", "enter"],
       ["Add", "a"],
       ["Edit", "e"],
-      ["Access", "x"],
-      ["Label & colour", "m"],
-      ["Metrics source", "p"],
-      ["Right-sizing", "shift-r"],
       ["Test connection", "t"],
-      ["RBAC YAML", "y"],
       ["Delete", "ctrl-d"],
-      ["Legend", "i"],
     ]);
     for (const item of clusters) {
       expect(item.info, item.action).toBeTruthy();
       expect(item.label.split(/\s+/).length, item.label).toBeLessThanOrEqual(3);
     }
     expect(clusters[0]!.info).toBe("Switch to this cluster and browse its resources.");
+    // Edit info lists the tabs it opens
+    const editInfo = clusters.find((i) => i.action === "clusterEdit")!.info!;
+    for (const tab of ["General", "Access", "Label & colour", "Metrics source", "Right-sizing", "RBAC YAML"]) {
+      expect(editInfo).toContain(tab);
+    }
+    // Shortcuts (x, m, p, shift-r, y, i) stay bound for keyboard and ? help, but stay out of the row menu.
+    for (const shortcut of ["clusterAccess", "clusterLook", "clusterMetrics", "clusterSizing", "clusterRbac", "clusterInfo"]) {
+      expect(clusterBindings.some((b) => b.action === shortcut)).toBe(true);
+      expect(clusters.some((i) => i.action === shortcut)).toBe(false);
+    }
     // Override wins over Binding.info
-    const custom = rowMenuItems(bindingsFor(["global", "nav", "table", "clusters"]), {}, [], { clusterAdd: "Custom add info" });
+    const custom = rowMenuItems(clusterBindings, {}, [], { clusterAdd: "Custom add info" });
     expect(custom.find((i) => i.action === "clusterAdd")!.info).toBe("Custom add info");
   });
 });

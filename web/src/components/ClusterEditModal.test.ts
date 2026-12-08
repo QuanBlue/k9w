@@ -1,0 +1,860 @@
+import { createSignal, type JSX } from "solid-js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AdminCluster, ClusterTest, MetricsView, SettingInfo, SizingSwitch } from "../api";
+import { createComponent, createNode, findAll, render, textOf } from "../test/renderer";
+import { ClusterEditModal, type ClusterEditModalProps } from "./ClusterEditModal";
+import type { ClusterEditExtraTab } from "./clusterEdit";
+
+const apiMocks = vi.hoisted(() => ({
+  listUsers: vi.fn(async () => ({ users: [{ username: "alice" }, { username: "bob" }] })),
+  listGroups: vi.fn(async () => ({ groups: [{ name: "k9w:super-admin" }, { name: "team-a" }] })),
+  getNamespaces: vi.fn(async () => ["default", "dev", "prod"]),
+  getClusterRbacYaml: vi.fn(async (_c?: string) => "apiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRole\n"),
+}));
+
+vi.mock("../api", async (orig) => ({
+  ...(await orig<typeof import("../api")>()),
+  listUsers: () => apiMocks.listUsers(),
+  listGroups: () => apiMocks.listGroups(),
+  getNamespaces: () => apiMocks.getNamespaces(),
+  getClusterRbacYaml: (c?: string) => apiMocks.getClusterRbacYaml(c),
+}));
+
+const guardState = vi.hoisted(() => ({ dirtyFn: null as (() => boolean) | null, cancel: null as (() => void) | null }));
+vi.mock("./Dialogs", () => ({
+  Modal: (p: { title: string; danger?: boolean; class?: string; onCancel: () => void; foot?: unknown; children: unknown }) => {
+    const m = createNode("modal");
+    m.props = { title: p.title, danger: p.danger, class: p.class, onCancel: p.onCancel };
+    return [m, p.foot, p.children];
+  },
+  useDiscardGuard: (dirty: () => boolean, cancel: () => void) => {
+    guardState.dirtyFn = dirty;
+    guardState.cancel = cancel;
+    return { request: cancel, dialog: () => null };
+  },
+}));
+
+vi.mock("./MenuBox", () => ({
+  Hints: (p: { items: unknown }) => {
+    const h = createNode("hints");
+    h.props = { items: p.items };
+    return h;
+  },
+}));
+
+const selects = vi.hoisted(() => [] as Array<any>);
+const combos = vi.hoisted(() => [] as Array<any>);
+vi.mock("./Select", () => ({
+  Select: (p: any) => {
+    void p.value;
+    void p.options;
+    void p.disabled;
+    void p.title;
+    void p["aria-invalid"];
+    selects.push(p);
+    return createNode("select");
+  },
+  Combobox: (p: any) => {
+    void p.value;
+    void p.options;
+    void p.placeholder;
+    void p["aria-invalid"];
+    combos.push(p);
+    return createNode("combobox");
+  },
+}));
+
+const rbacState = vi.hoisted(() => ({ props: null as any, box: null as any }));
+vi.mock("./RbacDialog", async (orig) => ({
+  ...(await orig<typeof import("./RbacDialog")>()),
+  RbacBody: (p: any) => {
+    rbacState.props = p;
+    void p.cluster;
+    void p.stale;
+    void p.shared;
+    void p.reloadKey;
+    void p.focusBox;
+    const box = { scrollTop: 0, scrollHeight: 1000, clientHeight: 200, focus: vi.fn() };
+    rbacState.box = box;
+    p.yamlBoxRef?.(box);
+    return createNode("rbac-body");
+  },
+}));
+
+const VALID_KC = `apiVersion: v1
+kind: Config
+current-context: ctx-b
+clusters:
+- name: c1
+  cluster: { server: https://k8s.example.com:6443 }
+contexts:
+- name: ctx-a
+  context: { cluster: c1, user: u1 }
+- name: ctx-b
+  context: { cluster: c1, user: u1 }
+users:
+- name: u1
+  user: { token: t }
+`;
+
+const ONE_CTX_KC = `apiVersion: v1
+kind: Config
+clusters:
+- name: c1
+  cluster: { server: https://k8s.example.com:6443 }
+contexts:
+- name: only
+  context: { cluster: c1, user: u1 }
+users:
+- name: u1
+  user: { token: t }
+`;
+
+const remoteCluster: AdminCluster = {
+  id: "prod",
+  displayName: "Production",
+  server: "https://prod:6443",
+  authKind: "token",
+  fromKubeconfig: true,
+  primary: false,
+  status: "ok",
+  mode: "impersonation",
+  label: "PROD",
+  color: "red",
+  rbacStale: false,
+  access: [
+    { subject: "group", name: "k9w:super-admin", role: "admin", namespaces: [] },
+    { subject: "group", name: "legacy", role: "custom", namespaces: [] },
+    { subject: "user", name: "amy", role: "editor", namespaces: ["dev"] },
+  ],
+};
+
+const primaryCluster: AdminCluster = {
+  id: "default",
+  displayName: "Primary",
+  server: "https://default:6443",
+  primary: true,
+  status: "ok",
+  mode: "impersonation",
+  access: [{ subject: "group", name: "k9w:super-admin", role: "admin", namespaces: [] }],
+};
+
+let focusedNames: ReturnType<typeof vi.fn>[];
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  selects.length = 0;
+  combos.length = 0;
+  guardState.dirtyFn = null;
+  guardState.cancel = null;
+  rbacState.props = null;
+  rbacState.box = null;
+  focusedNames = [vi.fn(), vi.fn()];
+  vi.stubGlobal("document", {
+    querySelectorAll: (sel: string) => (sel === ".ac-name" ? focusedNames.map((focus) => ({ focus })) : []),
+  });
+});
+
+afterEach(() => vi.unstubAllGlobals());
+
+const flush = () => new Promise<void>((r) => setTimeout(r, 0));
+
+function makeProps(overrides: Partial<ClusterEditModalProps> = {}): ClusterEditModalProps {
+  return {
+    cluster: remoteCluster,
+    writable: true,
+    onTestCluster: vi.fn(async (): Promise<ClusterTest> => ({ ok: true, version: "v1.31.0", canImpersonate: true, mode: "impersonation", warnings: [] })),
+    onSaveGeneral: vi.fn(async () => null),
+    onSavePrimary: vi.fn(),
+    onSaveAccess: vi.fn(async () => ({ rbacStale: false })),
+    onSaveLook: vi.fn(async () => null),
+    onLoadMetrics: vi.fn(async (): Promise<MetricsView> => ({
+      cluster: "prod",
+      source: "default",
+      default: { url: "http://prom:9090", authType: "none" },
+      writable: true,
+    })),
+    onSaveMetrics: vi.fn(async () => null),
+    onTestMetrics: vi.fn(async () => ({ ok: true, tookMs: 10, version: "2.0", targets: 3, has: { volumes: true, nodeExporter: true, containers: true }, source: "override" })),
+    onClearMetrics: vi.fn(async () => null),
+    onLoadSizing: vi.fn(async (): Promise<SizingSwitch> => ({ enabled: false, enabledSource: "deployment", deploymentEnabled: false, writable: true })),
+    onSaveSizing: vi.fn(async (enabled) => ({ enabled })),
+    onMarkRbacApplied: vi.fn(async () => true),
+    onSaved: vi.fn(),
+    onFlash: vi.fn(),
+    onClose: vi.fn(),
+    ...overrides,
+  };
+}
+
+function mount(overrides: Partial<ClusterEditModalProps> = {}) {
+  const props = makeProps(overrides);
+  const root = createNode("root");
+  const dispose = render(() => createComponent(ClusterEditModal as any, props as any) as any, root);
+  const tabs = () => findAll(root, "button").filter((b) => b.props.role === "tab");
+  const byId = (id: string) => [...findAll(root, "input"), ...findAll(root, "textarea")].find((n) => n.props.id === id);
+  const btn = (label: string) => findAll(root, "button").find((b) => b.props.role !== "tab" && textOf(b).includes(label));
+  const wrap = () => findAll(root, "div").find((d) => d.props.class === "ce-wrap")!;
+  const fireKey = (key: string, extra: Record<string, unknown> = {}) => {
+    const e = {
+      key,
+      ctrlKey: false,
+      metaKey: false,
+      altKey: false,
+      target: { tagName: "DIV", getAttribute: () => null },
+      preventDefault: vi.fn(),
+      stopPropagation: vi.fn(),
+      ...extra,
+    };
+    wrap().props.onKeyDown(e);
+    return e;
+  };
+  return { root, props, tabs, byId, btn, wrap, fireKey, dispose };
+}
+
+describe("ClusterEditModal: roles, tab switching, dirty marks, and discard", () => {
+  it("renders all 6 tabs for super-admin and only 4 permitted tabs for cluster-admin", async () => {
+    const sup = mount({ cluster: remoteCluster });
+    expect(sup.tabs().map((t) => textOf(t).replace(/\s+/g, " ").trim())).toEqual([
+      "1 General",
+      "2 Access",
+      "3 Label & colour",
+      "4 Metrics source",
+      "5 Right-sizing",
+      "6 RBAC YAML",
+    ]);
+    // Footer has ONLY Save and Discard
+    expect(sup.btn("Save")).toBeDefined();
+    expect(sup.btn("Discard")).toBeDefined();
+    expect(sup.btn("Cancel")).toBeUndefined();
+    expect(sup.btn("Close")).toBeUndefined();
+    expect(sup.btn("Save")!.props.disabled).toBe(true);
+    expect(sup.btn("Discard")!.props.disabled).toBe(true);
+    sup.dispose();
+
+    const ca = mount({ cluster: remoteCluster, restricted: true, initialTab: "rbac" });
+    // Restricted admin cannot see Right-sizing or RBAC YAML; falls back to General
+    expect(ca.tabs().map((t) => textOf(t).replace(/\s+/g, " ").trim())).toEqual([
+      "1 General",
+      "2 Access",
+      "3 Label & colour",
+      "4 Metrics source",
+    ]);
+    expect(ca.tabs()[0]!.props["aria-selected"]).toBe(true);
+    // Connection fieldset disabled, name enabled
+    expect(findAll(ca.root, "fieldset")[0]!.props.disabled).toBe(true);
+    expect(ca.byId("cl-name")!.props.disabled).toBe(false);
+    // Metrics tab is read-only for cluster-admin
+    ca.tabs()[3]!.props.onClick();
+    await flush();
+    expect(textOf(ca.root)).toContain("Only members of k9w:super-admin set or test the metrics source");
+    expect(guardState.dirtyFn!()).toBe(false);
+    ca.dispose();
+  });
+
+  it("switches tabs with number keys 1..n, [/], ArrowLeft/ArrowRight/Home/End on tabs, and respects typing/modifier guards", async () => {
+    const m = mount();
+    // Number keys 1..6
+    m.fireKey("3");
+    expect(m.tabs()[2]!.props["aria-selected"]).toBe(true);
+    // Out-of-range digit ignored
+    expect(m.fireKey("9").preventDefault).not.toHaveBeenCalled();
+    // [ and ] wrap
+    m.fireKey("]");
+    expect(m.tabs()[3]!.props["aria-selected"]).toBe(true);
+    m.fireKey("[");
+    expect(m.tabs()[2]!.props["aria-selected"]).toBe(true);
+
+    // ArrowLeft/ArrowRight/Home/End when focused on a tab
+    const tabTarget = { tagName: "BUTTON", getAttribute: (k: string) => (k === "role" ? "tab" : null) };
+    m.fireKey("ArrowRight", { target: tabTarget });
+    expect(m.tabs()[3]!.props["aria-selected"]).toBe(true);
+    m.fireKey("ArrowLeft", { target: tabTarget });
+    expect(m.tabs()[2]!.props["aria-selected"]).toBe(true);
+    m.fireKey("End", { target: tabTarget });
+    expect(m.tabs()[5]!.props["aria-selected"]).toBe(true);
+    m.fireKey("Home", { target: tabTarget });
+    expect(m.tabs()[0]!.props["aria-selected"]).toBe(true);
+
+    // Keys ignored when typing in an input, or when Ctrl/Meta/Alt held
+    expect(m.fireKey("2", { target: { tagName: "INPUT", type: "text" } }).preventDefault).not.toHaveBeenCalled();
+    expect(m.fireKey("2", { ctrlKey: true }).preventDefault).not.toHaveBeenCalled();
+    expect(m.fireKey("2", { metaKey: true }).preventDefault).not.toHaveBeenCalled();
+    expect(m.fireKey("2", { altKey: true }).preventDefault).not.toHaveBeenCalled();
+    expect(m.tabs()[0]!.props["aria-selected"]).toBe(true);
+
+    // RBAC tab forwards scrollRbacKey (j/G/g) and switches away with 1
+    m.fireKey("6");
+    expect(m.tabs()[5]!.props["aria-selected"]).toBe(true);
+    const eScroll = m.fireKey("G");
+    expect(eScroll.preventDefault).toHaveBeenCalled();
+    expect(rbacState.box.scrollTop).toBe(1000);
+
+    // Applied on RBAC tab closes when clean
+    rbacState.props.onAppliedDone();
+    expect(m.props.onClose).toHaveBeenCalledTimes(1);
+    m.dispose();
+  });
+
+  it("tracks dirty * marks per tab across General, Access, Label & colour, Metrics, Right-sizing, and resets all on Discard (d)", async () => {
+    const m = mount();
+    expect(textOf(m.root)).toContain("no changes");
+
+    // Dirty General
+    m.byId("cl-name")!.props.onInput({ currentTarget: { value: "Prod EU" } });
+    expect(textOf(m.tabs()[0]!)).toContain("*");
+    expect(textOf(m.root)).toContain("1 tab changed");
+    expect(guardState.dirtyFn!()).toBe(true);
+
+    // Dirty Label & colour
+    m.fireKey("3");
+    m.byId("lk-label")!.props.onInput({ currentTarget: { value: "EU" } });
+    selects.find((s) => s.id === "lk-color")!.onChange("blue");
+    expect(textOf(m.tabs()[2]!)).toContain("*");
+    expect(textOf(m.root)).toContain("2 tabs changed");
+
+    // Dirty Access
+    m.fireKey("2");
+    await flush();
+    m.btn("Add entry")!.props.onClick();
+    expect(textOf(m.tabs()[1]!)).toContain("*");
+    expect(textOf(m.root)).toContain("3 tabs changed");
+
+    // Dirty Metrics
+    m.fireKey("4");
+    await flush();
+    m.byId("ms-url")!.props.onInput({ currentTarget: { value: "http://vm:8428" } });
+    expect(textOf(m.tabs()[3]!)).toContain("*");
+
+    // Dirty Right-sizing
+    m.fireKey("5");
+    await flush();
+    expect(textOf(m.root)).toContain("applies to every cluster, every replica");
+    m.byId("rs-enabled")!.props.onChange({ currentTarget: { checked: true } });
+    expect(textOf(m.tabs()[4]!)).toContain("*");
+    expect(textOf(m.root)).toContain("5 tabs changed");
+
+    // RBAC Applied while other tabs are dirty does NOT close modal; callbacks forward cleanly
+    m.fireKey("6");
+    await rbacState.props.onApplied();
+    expect(m.props.onMarkRbacApplied).toHaveBeenCalledTimes(1);
+    rbacState.props.onFlash("copied the RBAC manifest");
+    expect(m.props.onFlash).toHaveBeenCalledWith("copied the RBAC manifest");
+    rbacState.props.onAppliedDone();
+    expect(m.props.onClose).not.toHaveBeenCalled();
+
+    // Press `d` -> discards ALL dirty tabs
+    m.fireKey("d");
+    expect(guardState.dirtyFn!()).toBe(false);
+    expect(textOf(m.root)).toContain("no changes");
+    for (const tab of m.tabs()) expect(textOf(tab)).not.toContain("*");
+
+    // RBAC Applied when clean closes the modal
+    rbacState.props.onAppliedDone();
+    expect(m.props.onClose).toHaveBeenCalledTimes(1);
+
+    // `d` and `s` when clean are no-ops
+    expect(m.fireKey("d").preventDefault).not.toHaveBeenCalled();
+    expect(m.fireKey("s").preventDefault).not.toHaveBeenCalled();
+    m.dispose();
+  });
+});
+
+describe("ClusterEditModal: unified Save, safe order, validation, and partial failure", () => {
+  it("validates all dirty tabs before sending any API call and switches to the first invalid tab", async () => {
+    const m = mount();
+    // Invalid label on tab 3
+    m.fireKey("3");
+    m.byId("lk-label")!.props.onInput({ currentTarget: { value: "bad!@#" } });
+    // Invalid metrics URL on tab 4
+    m.fireKey("4");
+    await flush();
+    m.byId("ms-url")!.props.onInput({ currentTarget: { value: "ftp://bad" } });
+    // Switch back to tab 1 and click Save
+    m.fireKey("1");
+    await m.btn("Save")!.props.onClick();
+
+    expect(m.props.onSaveLook).not.toHaveBeenCalled();
+    expect(m.props.onSaveMetrics).not.toHaveBeenCalled();
+    expect(m.tabs()[2]!.props["aria-selected"]).toBe(true);
+    expect(textOf(m.root)).toContain("at most 16");
+    m.dispose();
+  });
+
+  it("saves ONLY changed tabs in safe order, handles partial failure cleanly, and keeps failed tab edits", async () => {
+    const order: string[] = [];
+    const m = mount({
+      onSaveGeneral: vi.fn(async () => (order.push("general"), null)),
+      onSaveLook: vi.fn(async () => (order.push("look"), null)),
+      onSaveAccess: vi.fn(async () => (order.push("access"), { error: "server rejected access" })),
+      onSaveMetrics: vi.fn(async () => (order.push("metrics"), null)),
+      onSaveSizing: vi.fn(async (en) => (order.push("rightsizing"), { enabled: en })),
+    });
+
+    // Change General, Access, Label & colour, Right-sizing (leave Metrics clean!)
+    m.byId("cl-name")!.props.onInput({ currentTarget: { value: "Prod Updated" } });
+    m.fireKey("2");
+    await flush();
+    m.btn("Add entry")!.props.onClick();
+    combos.filter((c) => c["aria-label"] === "row 4 name").at(-1)!.onInput("bob");
+    combos.filter((c) => c["aria-label"] === "row 4 add namespace").at(-1)!.onInput("dev,");
+
+    m.fireKey("3");
+    m.byId("lk-label")!.props.onInput({ currentTarget: { value: "NEW" } });
+
+    m.fireKey("5");
+    await flush();
+    m.byId("rs-enabled")!.props.onChange({ currentTarget: { checked: true } });
+
+    // Trigger Save via `s` key
+    m.fireKey("s");
+    await flush();
+
+    // Only changed tabs called, in safe order (Metrics NOT called)
+    expect(order).toEqual(["general", "look", "access", "rightsizing"]);
+    expect(m.props.onSaveMetrics).not.toHaveBeenCalled();
+
+    // Modal stays open on the failed tab (Access), showing its error and partial-save report
+    expect(m.props.onClose).not.toHaveBeenCalled();
+    expect(m.tabs()[1]!.props["aria-selected"]).toBe(true);
+    expect(textOf(m.root)).toContain("server rejected access");
+    expect(textOf(m.root)).toContain("Saved: General, Label & colour, Right-sizing. Failed: Access");
+
+    // Already-saved tabs are now clean; only Access remains dirty!
+    expect(textOf(m.tabs()[0]!)).not.toContain("*");
+    expect(textOf(m.tabs()[1]!)).toContain("*");
+    expect(textOf(m.tabs()[2]!)).not.toContain("*");
+    expect(textOf(m.tabs()[4]!)).not.toContain("*");
+    expect(m.props.onSaved).toHaveBeenCalledWith(expect.objectContaining({ allDone: false, saved: ["general", "look", "rightsizing"] }));
+
+    // Retry Save with Access now succeeding and becoming rbacStale -> switches straight to RBAC YAML tab
+    (m.props.onSaveAccess as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ rbacStale: true });
+    await m.btn("Save")!.props.onClick();
+    expect(m.props.onSaveGeneral).toHaveBeenCalledTimes(1); // not re-sent!
+    expect(m.props.onSaveAccess).toHaveBeenCalledTimes(2);
+    expect(m.tabs()[5]!.props["aria-selected"]).toBe(true);
+    expect(rbacState.props.stale).toBe(true);
+    m.dispose();
+  });
+
+  it("handles stepup_required abort, unreachable General Save anyway, and promoted links handoff", async () => {
+    // 1. Step-up cancellation aborts remaining tabs immediately
+    const m1 = mount({
+      onSaveGeneral: vi.fn(async () => ({ text: "cancelled: saving needs a two-factor verification" })),
+    });
+    m1.byId("cl-name")!.props.onInput({ currentTarget: { value: "Changed" } });
+    m1.fireKey("3");
+    m1.byId("lk-label")!.props.onInput({ currentTarget: { value: "LBL" } });
+    await m1.btn("Save")!.props.onClick();
+    expect(m1.props.onSaveLook).not.toHaveBeenCalled();
+    m1.dispose();
+
+    // 2. Unreachable remote General offers <Save anyway> and retries with force=true
+    const m2 = mount({
+      onSaveGeneral: vi
+        .fn()
+        .mockResolvedValueOnce({ text: "unreachable", test: { ok: false, canImpersonate: false, warnings: [], error: "dial timeout" } })
+        .mockResolvedValueOnce({ field: "kubeconfig", text: "bad host" })
+        .mockResolvedValueOnce(null),
+    });
+    m2.byId("cl-name")!.props.onInput({ currentTarget: { value: "Prod2" } });
+    await m2.btn("Save")!.props.onClick();
+    expect(textOf(m2.root)).toContain("dial timeout");
+    expect(m2.btn("Save anyway")).toBeDefined();
+
+    await m2.btn("Save anyway")!.props.onClick();
+    expect(m2.props.onSaveGeneral).toHaveBeenLastCalledWith(expect.anything(), true);
+    expect(textOf(m2.root)).toContain("bad host");
+
+    // Submit form directly -> succeeds and closes
+    await findAll(m2.root, "form")[0]!.props.onSubmit({ preventDefault: vi.fn() });
+    expect(m2.props.onClose).toHaveBeenCalledTimes(1);
+    m2.dispose();
+
+    // 3. Access save with promoted links closes modal and forwards promoted links
+    const links = [{ username: "bob", link: "https://k9w/setup/1", expiresAt: "2026-12-06T00:00:00Z" }];
+    const m3 = mount({
+      initialTab: "access",
+      onSaveAccess: vi.fn(async () => ({ rbacStale: true, promoted: links })),
+    });
+    await flush();
+    findAll(m3.root, "button").find((b) => b.props["aria-label"] === "remove row 2")!.props.onClick();
+    await m3.btn("Save")!.props.onClick();
+    expect(m3.props.onClose).toHaveBeenCalledTimes(1);
+    expect(m3.props.onSaved).toHaveBeenCalledWith(expect.objectContaining({ allDone: true, promoted: links, rbacStale: true }));
+    m3.dispose();
+  });
+
+  it("handles primary cluster General modes (editable, settingsLoading, managed, restricted) and saves primary LAST", async () => {
+    const kc: SettingInfo = { key: "kubeconfig", group: "network", kind: "string", value: "/etc/kc", default: "", source: "env", confirm: false, help: "" };
+    const ctx: SettingInfo = { key: "context", group: "network", kind: "string", value: "ctx1", default: "", source: "flag", confirm: false, help: "" };
+
+    // 1. Primary editable + Label & colour: if Label fails, Primary does NOT restart; when Label succeeds, Primary runs last
+    const order: string[] = [];
+    const m = mount({
+      cluster: primaryCluster,
+      kubeconfig: kc,
+      context: ctx,
+      onSaveLook: vi.fn().mockImplementationOnce(async () => "look failed").mockImplementationOnce(async () => (order.push("look"), null)),
+      onSavePrimary: vi.fn(() => order.push("primary")),
+    });
+    expect(textOf(m.root)).toContain("from the environment");
+    expect(textOf(m.root)).toContain("from a flag");
+
+    // Test connection on primary passes null
+    await m.btn("Test connection")!.props.onClick();
+    expect(m.props.onTestCluster).toHaveBeenCalledWith(null);
+
+    // Empty kubeconfig fails validation
+    m.byId("pc-kubeconfig")!.props.onInput({ currentTarget: { value: "   " } });
+    await m.btn("Save")!.props.onClick();
+    expect(textOf(m.root)).toContain("the kubeconfig path is required");
+    expect(m.props.onSavePrimary).not.toHaveBeenCalled();
+
+    // Valid primary + dirty Label (fails first -> primary skipped!)
+    m.byId("pc-kubeconfig")!.props.onInput({ currentTarget: { value: "/new/kc" } });
+    m.byId("pc-context")!.props.onInput({ currentTarget: { value: "ctx2" } });
+    m.fireKey("3");
+    m.byId("lk-label")!.props.onInput({ currentTarget: { value: "MAIN" } });
+    await m.btn("Save")!.props.onClick();
+    expect(m.props.onSavePrimary).not.toHaveBeenCalled();
+
+    // Retry: Label succeeds FIRST, then Primary runs LAST
+    await m.btn("Save")!.props.onClick();
+    expect(order).toEqual(["look", "primary"]);
+    expect(m.props.onSavePrimary).toHaveBeenCalledWith({ kubeconfig: "/new/kc", context: "ctx2" });
+    m.dispose();
+
+    // 2. Managed primary (with and without kubeconfig/context)
+    const mMan1 = mount({ cluster: primaryCluster, managed: true });
+    expect(textOf(mMan1.root)).toContain("in-cluster service account");
+    mMan1.dispose();
+
+    const mMan2 = mount({ cluster: primaryCluster, managed: true, kubeconfig: { ...kc, source: "default" }, context: { ...ctx, source: "web" } });
+    expect(textOf(mMan2.root)).toContain("kubeconfig /etc/kc, context ctx1.");
+    mMan2.dispose();
+
+    // 3. settingsLoading -> shows loading message
+    const mLoad = mount({ cluster: primaryCluster, settingsLoading: true });
+    expect(textOf(mLoad.root)).toContain("Loading the settings");
+    mLoad.dispose();
+
+    // 4. Restricted cluster-admin on primary -> read-only primary info + Test connection still works
+    const mCa = mount({ cluster: primaryCluster, restricted: true });
+    expect(textOf(mCa.root)).toContain("Only members of k9w:super-admin");
+    await mCa.btn("Test connection")!.props.onClick();
+    expect(mCa.props.onTestCluster).toHaveBeenCalledWith(null);
+    mCa.dispose();
+  });
+});
+
+describe("ClusterEditModal: per-tab controls (General credentials, Access shared ceiling, Metrics, Right-sizing, Extra tab)", () => {
+  it("exercises remote General auth modes, kubeconfig context parsing, insecure warning, and Test connection errors/results", async () => {
+    const m = mount();
+    const radios = () => findAll(m.root, "input").filter((i) => i.props.name === "cl-mode");
+
+    // Kubeconfig paste: unparseable -> manual input, 2 contexts -> Select, 1 context -> auto-pick
+    m.byId("cl-kc")!.props.onInput({ currentTarget: { value: "not: [valid" } });
+    expect(textOf(m.root)).toContain("could not be read here");
+    m.byId("cl-ctx")!.props.onInput({ currentTarget: { value: "manual" } });
+
+    m.byId("cl-kc")!.props.onInput({ currentTarget: { value: VALID_KC } });
+    expect(textOf(m.root)).toContain("2 contexts in the paste");
+    selects.filter((s) => s.id === "cl-ctx").at(-1)!.onChange("ctx-a");
+
+    m.byId("cl-kc")!.props.onInput({ currentTarget: { value: ONE_CTX_KC } });
+    expect(textOf(m.root)).toContain("1 context in the paste");
+
+    // Token mode + endpoint changed validation
+    radios()[1]!.props.onChange();
+    m.byId("cl-server")!.props.onInput({ currentTarget: { value: "https://other:6443" } });
+    // Test connection fails local validation because token empty
+    await m.btn("Test connection")!.props.onClick();
+    expect(m.props.onTestCluster).not.toHaveBeenCalled();
+    expect(textOf(m.root)).toContain("enter the token again");
+
+    // Save also catches General validation error
+    await m.btn("Save")!.props.onClick();
+    expect(m.props.onSaveGeneral).not.toHaveBeenCalled();
+
+    m.byId("cl-ca")!.props.onInput({ currentTarget: { value: "CA" } });
+    m.byId("cl-token")!.props.onInput({ currentTarget: { value: "tok" } });
+
+    // Test connection: field error, general error, shared ceiling ok, non-shared canImpersonate=false, failed no-error
+    (m.props.onTestCluster as ReturnType<typeof vi.fn>)
+      .mockRejectedValueOnce(new Error("400 server: bad url"))
+      .mockRejectedValueOnce(new Error("500 boom"))
+      .mockResolvedValueOnce({
+        ok: true,
+        canImpersonate: false,
+        mode: "shared",
+        ceiling: { known: true, identity: "sa:k9w", wide: "viewer", listed: true, namespaces: [], hidden: 0 },
+        warnings: ["warn1"],
+      })
+      .mockResolvedValueOnce({ ok: true, canImpersonate: false, warnings: [] })
+      .mockResolvedValueOnce({ ok: false, canImpersonate: false });
+
+    await m.btn("Test connection")!.props.onClick();
+    expect(textOf(m.root)).toContain("bad url");
+    await m.btn("Test connection")!.props.onClick();
+    expect(textOf(m.root)).toContain("boom");
+    await m.btn("Test connection")!.props.onClick();
+    expect(textOf(m.root)).toContain("sa:k9w");
+    expect(textOf(m.root)).toContain("warn1");
+    await m.btn("Test connection")!.props.onClick();
+    expect(textOf(m.root)).toContain("NO");
+    await m.btn("Test connection")!.props.onClick();
+    expect(textOf(m.root)).toContain("no answer");
+
+    // Client cert mode + insecure checkbox warning
+    radios()[2]!.props.onChange();
+    m.byId("cl-cert")!.props.onInput({ currentTarget: { value: "CERT" } });
+    m.byId("cl-key")!.props.onInput({ currentTarget: { value: "KEY" } });
+    const insecureBox = findAll(m.root, "input").find((i) => i.props.type === "checkbox")!;
+    insecureBox.props.onChange({ currentTarget: { checked: true } });
+    expect(textOf(m.root)).toContain("Warning: traffic and the credentials above");
+
+    m.dispose();
+  });
+
+  it("exercises Access tab: shared identity ceiling, chips, comma/Enter/Backspace, scope toggle, restricted refusal, and API hint errors", async () => {
+    apiMocks.listUsers.mockRejectedValueOnce(new Error("fail"));
+    apiMocks.listGroups.mockRejectedValueOnce(new Error("fail"));
+    apiMocks.getNamespaces.mockRejectedValueOnce(new Error("fail"));
+
+    // 1. Shared identity with known ceiling + exceeding row
+    const sharedCluster: AdminCluster = {
+      ...remoteCluster,
+      mode: "shared",
+      ceiling: { known: true, identity: "sa:ro", wide: "none", listed: true, namespaces: [{ name: "dev", max: "viewer" }], hidden: 1 },
+      access: [
+        { subject: "group", name: "k9w:super-admin", role: "admin", namespaces: [] },
+        { subject: "user", name: "", role: "editor", namespaces: ["dev"] },
+      ],
+    };
+    const m = mount({ cluster: sharedCluster, initialTab: "access" });
+    await flush();
+    expect(textOf(m.root)).toContain("sa:ro");
+    expect(textOf(m.root)).toContain("Exceeds the kubeconfig's rights");
+    expect(textOf(m.root)).toContain("row 2 (?, editor)");
+
+    // Remove row 2, add row 2 with editor in dev (above ceiling -> refused before save)
+    findAll(m.root, "button").find((b) => b.props["aria-label"] === "remove row 2")!.props.onClick();
+    m.btn("Add entry")!.props.onClick();
+    await flush();
+    expect(focusedNames[1]).toHaveBeenCalled();
+
+    const subj2 = selects.filter((s) => s["aria-label"] === "row 2 subject").at(-1)!;
+    const name2 = combos.filter((c) => c["aria-label"] === "row 2 name").at(-1)!;
+    const role2 = selects.filter((s) => s["aria-label"] === "row 2 role").at(-1)!;
+    const ns2 = combos.filter((c) => c["aria-label"] === "row 2 add namespace").at(-1)!;
+
+    subj2.onChange("group");
+    subj2.onChange("user");
+    name2.onInput("dana");
+    name2.onPick("dana");
+
+    // Scope toggle none -> all -> none
+    const scopeBtn = findAll(m.root, "button").find((b) => String(b.props["aria-label"] ?? "").startsWith("row 2 scope"))!;
+    scopeBtn.props.onClick();
+    expect(textOf(m.root)).toContain("On all namespaces");
+    scopeBtn.props.onClick();
+
+    // Namespace chips: invalid comma, valid comma, duplicate, Enter, onPick, onChange, Backspace, chip x
+    ns2.onInput("BAD_NS,");
+    expect(textOf(m.root)).toContain('namespace "BAD_NS"');
+    ns2.onInput("dev,");
+    ns2.onInput("dev,");
+    ns2.onInput("qa");
+    ns2.onKeyDown({ key: "Enter", preventDefault: vi.fn(), stopPropagation: vi.fn() });
+    ns2.onPick("stage");
+    ns2.onChange();
+    ns2.onKeyDown({ key: "Backspace" });
+    findAll(m.root, "button").find((b) => b.props["aria-label"] === "remove namespace qa")!.props.onClick();
+
+    // Switch role to cluster-admin then editor (above viewer ceiling in dev!)
+    role2.onChange("cluster-admin");
+    expect(textOf(m.root)).toContain("k9w cluster admin:");
+    role2.onChange("editor");
+    ns2.onInput("dev,");
+    await m.btn("Save")!.props.onClick();
+    expect(m.props.onSaveAccess).not.toHaveBeenCalled();
+    expect(textOf(m.root)).toContain("above what the kubeconfig can back");
+    m.dispose();
+
+    // 2. Shared identity with unknown ceiling (with and without error) + empty row tableProblem
+    const unk = mount({
+      cluster: { ...remoteCluster, mode: "shared", ceiling: { known: false, wide: "none", listed: false, namespaces: [], hidden: 0, error: "probe err" } },
+      initialTab: "access",
+    });
+    expect(textOf(unk.root)).toContain("probe err");
+    unk.btn("Add entry")!.props.onClick();
+    await unk.btn("Save")!.props.onClick();
+    expect(textOf(unk.root)).toContain("a name is required");
+    unk.dispose();
+
+    // 3. Restricted admin attempting cluster-admin row triggers refused()
+    const rest = mount({ cluster: remoteCluster, restricted: true, initialTab: "access" });
+    rest.btn("Add entry")!.props.onClick();
+    combos.filter((c) => c["aria-label"] === "row 4 name").at(-1)!.onInput("carol");
+    selects.filter((s) => s["aria-label"] === "row 4 role").at(-1)!.onChange("cluster-admin");
+    await rest.btn("Save")!.props.onClick();
+    expect(rest.props.onSaveAccess).not.toHaveBeenCalled();
+    expect(textOf(rest.root)).toContain("only user rows with viewer or editor in listed namespaces");
+    rest.dispose();
+  });
+
+  it("exercises Metrics tab (fields, Test, Remove/Undo, save, clear, errors) and Right-sizing tab (load/save errors, read-only)", async () => {
+    // 1. Metrics override: edit every field, Test (ok, Error, non-Error), Save (error + ok), Remove + Undo + Clear (error + ok)
+    const m = mount({
+      initialTab: "metrics",
+      onLoadMetrics: vi.fn(async (): Promise<MetricsView> => ({
+        cluster: "prod",
+        source: "override",
+        override: { kind: "prometheus", url: "http://prom:9090", authType: "bearer", secret: "set", insecureSkipTLSVerify: false, timeout: "10s" },
+        writable: true,
+      })),
+    });
+    await flush();
+    expect(m.byId("ms-secret")!.props.placeholder).toBe("set: leave empty to keep it");
+
+    selects.find((s) => s.id === "ms-kind")!.onChange("victoriametrics-cluster");
+    m.byId("ms-tenant")!.props.onInput({ currentTarget: { value: "42:1" } });
+    m.byId("ms-url")!.props.onInput({ currentTarget: { value: "https://vm:8481" } });
+    selects.find((s) => s.id === "ms-auth")!.onChange("basic");
+    m.byId("ms-user")!.props.onInput({ currentTarget: { value: "u" } });
+    m.byId("ms-secret")!.props.onInput({ currentTarget: { value: "p" } });
+    m.byId("ms-ca")!.props.onInput({ currentTarget: { value: "PEM" } });
+    m.byId("ms-timeout")!.props.onInput({ currentTarget: { value: "15s" } });
+    findAll(m.root, "input").find((i) => i.props.type === "checkbox")!.props.onChange({ currentTarget: { checked: true } });
+    expect(textOf(m.root)).toContain("Warning: the answers and the credential");
+
+    // Test ok, Error, non-Error
+    await m.btn("Test")!.props.onClick();
+    expect(textOf(m.root)).toContain("2.0");
+    (m.props.onTestMetrics as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error("429 slow down")).mockRejectedValueOnce("raw");
+    await m.btn("Test")!.props.onClick();
+    expect(textOf(m.root)).toContain("slow down");
+    await m.btn("Test")!.props.onClick();
+    expect(textOf(m.root)).toContain("the test failed");
+
+    // Save error then success
+    (m.props.onSaveMetrics as ReturnType<typeof vi.fn>).mockResolvedValueOnce("bad upstream").mockResolvedValueOnce(null);
+    await m.btn("Save")!.props.onClick();
+    expect(textOf(m.root)).toContain("bad upstream");
+
+    // Staged Remove -> Undo -> Remove -> Save (clear error then clear ok)
+    m.btn("Remove")!.props.onClick();
+    expect(textOf(m.root)).toContain("will be removed when you Save");
+    m.btn("Undo remove")!.props.onClick();
+    expect(textOf(m.root)).not.toContain("will be removed when you Save");
+
+    // Save the edited override cleanly first (stays closed after)
+    await m.btn("Save")!.props.onClick();
+    expect(m.props.onSaveMetrics).toHaveBeenCalledTimes(2);
+    m.dispose();
+
+    // Clear flow
+    const mClr = mount({
+      initialTab: "metrics",
+      onLoadMetrics: vi.fn(async (): Promise<MetricsView> => ({
+        cluster: "prod",
+        source: "override",
+        override: { kind: "prometheus", url: "http://prom:9090", authType: "none", insecureSkipTLSVerify: false },
+        writable: true,
+      })),
+      onClearMetrics: vi.fn().mockResolvedValueOnce("clear failed").mockResolvedValueOnce(null),
+    });
+    await flush();
+    mClr.btn("Remove")!.props.onClick();
+    await mClr.btn("Save")!.props.onClick();
+    expect(textOf(mClr.root)).toContain("clear failed");
+    await mClr.btn("Save")!.props.onClick();
+    expect(mClr.props.onSaved).toHaveBeenCalledWith(expect.objectContaining({ metricsCleared: true }));
+    mClr.dispose();
+
+    // Metrics load error (Error & non-Error) + Test local validation error
+    const mErr = mount({ initialTab: "metrics", onLoadMetrics: vi.fn().mockRejectedValue(new Error("503 down")) });
+    await flush();
+    expect(textOf(mErr.root)).toContain("down");
+    mErr.dispose();
+
+    const mErr2 = mount({ initialTab: "metrics", onLoadMetrics: vi.fn().mockRejectedValue("oops") });
+    await flush();
+    expect(textOf(mErr2.root)).toContain("cannot read the source");
+    mErr2.dispose();
+
+    // Right-sizing: load error (Error & non-Error), read-only store, and save error
+    const rErr = mount({ initialTab: "rightsizing", onLoadSizing: vi.fn().mockRejectedValue(new Error("500 nope")) });
+    await flush();
+    expect(textOf(rErr.root)).toContain("nope");
+    rErr.dispose();
+
+    const rErr2 = mount({ initialTab: "rightsizing", onLoadSizing: vi.fn().mockRejectedValue("raw") });
+    await flush();
+    expect(textOf(rErr2.root)).toContain("cannot read right-sizing settings");
+    rErr2.dispose();
+
+    const rRo = mount({
+      initialTab: "rightsizing",
+      writable: false,
+      storeProblem: "disk full",
+      onLoadSizing: vi.fn(async () => ({ enabled: true, enabledSource: "web" as const, deploymentEnabled: false, writable: false })),
+    });
+    await flush();
+    expect(textOf(rRo.root)).toContain("Read-only: disk full");
+    expect(textOf(rRo.root)).toContain("right-sizing cannot be switched here");
+    expect(rRo.byId("rs-enabled")!.props.disabled).toBe(true);
+    rRo.dispose();
+
+    const rSaveErr = mount({
+      initialTab: "rightsizing",
+      onSaveSizing: vi.fn(async () => ({ error: "cannot write sizing" })),
+    });
+    await flush();
+    rSaveErr.byId("rs-enabled")!.props.onChange({ currentTarget: { checked: true } });
+    await rSaveErr.btn("Save")!.props.onClick();
+    expect(textOf(rSaveErr.root)).toContain("cannot write sizing");
+    rSaveErr.dispose();
+  });
+
+  it("supports pluggable extra tabs (Alerts slot): render, dirty mark, validate, save error, save success, and discard", async () => {
+    const [val, setVal] = createSignal("init");
+    const saveFn = vi.fn().mockResolvedValueOnce("alerts save failed").mockResolvedValueOnce(null);
+    const validateFn = vi.fn().mockReturnValueOnce("alerts invalid").mockReturnValue(null);
+    const alertsTab: ClusterEditExtraTab = {
+      id: "alerts",
+      label: "Alerts",
+      dirty: () => val() !== "init",
+      validate: validateFn,
+      save: saveFn,
+      discard: () => setVal("init"),
+      render: () => createNode("alerts-panel") as unknown as JSX.Element,
+    };
+
+    const m = mount({ extraTabs: [alertsTab], initialTab: "alerts" });
+    expect(m.tabs().map((t) => textOf(t).trim())).toContain("7 Alerts");
+
+    setVal("changed");
+    expect(textOf(m.tabs()[6]!)).toContain("*");
+
+    // Validate blocks save
+    await m.btn("Save")!.props.onClick();
+    expect(textOf(m.root)).toContain("alerts invalid");
+    expect(saveFn).not.toHaveBeenCalled();
+
+    // Save error keeps modal open
+    await m.btn("Save")!.props.onClick();
+    expect(textOf(m.root)).toContain("alerts save failed");
+
+    // Save success closes modal
+    await m.btn("Save")!.props.onClick();
+    expect(m.props.onClose).toHaveBeenCalledTimes(1);
+
+    // Discard calls extra tab discard
+    setVal("again");
+    m.btn("Discard")!.props.onClick();
+    expect(val()).toBe("init");
+    m.dispose();
+  });
+});

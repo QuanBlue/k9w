@@ -14,13 +14,19 @@ const h = vi.hoisted(() => ({
   unlinks: 0,
   tests: 0,
   stepUps: 0,
+  refuse: null as Error | null,
+  reads: [] as unknown[],
 }));
 
 vi.mock("./api", async (orig) => {
   const real = await orig<typeof import("./api")>();
   return {
     ...real,
-    getAlerts: async () => structuredClone(h.answer),
+    getAlerts: async (o: unknown) => {
+      h.reads.push(o);
+      if (h.answer instanceof Error) throw h.answer;
+      return structuredClone(h.answer);
+    },
     putAlertSettings: async (s: AlertSettings) => {
       h.puts.push(s);
       h.answer = { ...(h.answer as AlertsView), settings: s };
@@ -42,6 +48,7 @@ vi.mock("./api", async (orig) => {
 vi.mock("../../auth/stepup", () => ({
   withStepUp: async <T>(fn: () => Promise<T>): Promise<T> => {
     h.stepUps++;
+    if (h.refuse) throw h.refuse;
     return fn();
   },
 }));
@@ -82,9 +89,10 @@ const env = {
   setView: (v: ViewHandle | null) => (view = v),
 } as unknown as Env;
 
+let dispose = () => {};
 function mount(): Node {
   const root = createNode("root");
-  render(
+  dispose = render(
     () =>
       createComponent(EnvCtx.Provider as any, {
         value: env,
@@ -105,7 +113,7 @@ const flush = () => vi.advanceTimersByTimeAsync(10);
 
 beforeEach(() => {
   vi.useFakeTimers();
-  Object.assign(h, { answer: on() satisfies AlertsAnswer, codes: 0, unlinks: 0, tests: 0, stepUps: 0 });
+  Object.assign(h, { answer: on() satisfies AlertsAnswer, codes: 0, unlinks: 0, tests: 0, stepUps: 0, refuse: null, reads: [] });
   h.puts.length = 0;
   view = null;
   flash.mockClear();
@@ -203,5 +211,181 @@ describe("Admin > Alerts", () => {
   it("splits namespace lists", () => {
     expect(parseList(" a,b  c,, a ")).toEqual(["a", "b", "c"]);
     expect(parseList("")).toEqual([]);
+  });
+});
+
+describe("Admin > Alerts: the rest", () => {
+  const press2 = (action: string, e: unknown = {}) => view!.act({ action } as Binding, e as KeyboardEvent);
+  afterEach(() => dispose());
+
+  it("says what is missing: no token, no bot, an untitled group, no poll, an error, a waiting code", async () => {
+    h.answer = on({
+      tokenSet: false,
+      tokenProblem: "the Secret has no key token",
+      chatTitle: "",
+      linkedAt: undefined,
+      codeExpires: "2026-12-07T10:00:00Z",
+      publicURL: "",
+      ai: false,
+      status: { replica: "k9w-1", lastError: "409 Conflict", lastErrorAt: "2026-12-07T09:10:00Z" },
+      deliveries: [],
+    });
+    const root = mount();
+    await flush();
+    const text = textOf(root);
+    expect(text).toContain("The bot token is not usable: the Secret has no key token");
+    expect(textOf(byAttr(root, "data-token")!)).toBe("not set");
+    expect(textOf(byAttr(root, "data-group")!)).toBe("(no title), linked never");
+    expect(text).toContain("Bot-");
+    expect(text).toContain("Last pollnever by k9w-1");
+    expect(text).toContain("409 Conflict (");
+    expect(text).toContain("Links point to-");
+    expect(text).toContain("A link code is waiting until");
+    expect(text).toContain("The AI assistant is off");
+    expect(text).toContain("Nothing sent yet.");
+    expect(all(root).find((n) => n.props.classList?.["al-bad"] === true && textOf(n).includes("409"))).toBeDefined();
+  });
+
+  it("the delivery log: a test message, a repeat, a resolved alert, a failure, a message without items", async () => {
+    h.answer = on({
+      deliveries: [
+        { id: "1", at: "2026-12-07T09:20:00Z", kind: "test", state: "test", count: 1, result: "sent" },
+        { id: "2", at: "2026-12-07T09:21:00Z", kind: "crashloop", state: "repeat", count: 1, items: ["a"], result: "failed", error: "403" },
+        { id: "3", at: "2026-12-07T09:22:00Z", kind: "podfailed", state: "resolved", count: 2, items: ["b", "c"], result: "held" },
+      ],
+    });
+    const root = mount();
+    await flush();
+    const rows = all(root).filter((n) => n.props["data-delivery"] !== undefined);
+    const cells = rows.map((r) => findAll(r, "td").slice(1).map(textOf));
+    expect(cells).toEqual([
+      ["Test message", "", "sent"],
+      ["Crash loop (still open)", "a", "failed: 403"],
+      ["Pod failed (resolved)", "b and 1 more", "held"],
+    ]);
+    expect(findAll(rows[2]!, "td")[2]!.props.title).toBe("b\nc");
+    expect(findAll(rows[0]!, "td")[2]!.props.title).toBe("");
+    expect(findAll(rows[0]!, "td")[3]!.props.classList).toEqual({ "al-bad": false });
+  });
+
+  it("shows a read error, reads again every 10 s in the background, and stops when closed", async () => {
+    h.answer = new Error("forbidden");
+    const root = mount();
+    await flush();
+    expect(textOf(root)).toContain("forbidden");
+    expect(textOf(root)).not.toContain("Loading");
+    h.answer = on();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(h.reads.at(-1)).toEqual({ background: true });
+    expect(textOf(root)).not.toContain("forbidden");
+    dispose();
+    const n = h.reads.length;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(h.reads.length).toBe(n);
+  });
+
+  it("a refused step-up is flashed; the test message needs a linked group", async () => {
+    h.answer = on({ linked: false });
+    mount();
+    await flush();
+    press("alertsTest");
+    expect(flash).toHaveBeenCalledWith("no group is linked", "warn");
+    h.refuse = new Error("step-up cancelled");
+    press("alertsLink");
+    await flush();
+    expect(flash).toHaveBeenCalledWith("step-up cancelled", "err");
+  });
+
+  it("edits every field; the namespaces, thresholds and selects are kept in the draft; d discards", async () => {
+    const root = mount();
+    await flush();
+    byId(root, "al-inc-crashloop").props.onChange({ currentTarget: { value: "web api" } });
+    byId(root, "al-th-podfailed").props.onInput({ currentTarget: { value: "x" } }); // not a number: 0
+    byId(root, "al-max").props.onInput({ currentTarget: { value: "30" } });
+    byId(root, "al-repeat").props.onInput({ currentTarget: { value: "" } });
+    byId(root, "al-max").props.onInput({ currentTarget: { value: "" } });
+    byId(root, "al-max").props.onInput({ currentTarget: { value: "40" } });
+    const pick = (id: string, downs: number) => {
+      const sel = byId(root, id);
+      const k = (key: string) => sel.props["on:keydown"]({ key, preventDefault() {}, stopPropagation() {} });
+      k("Enter");
+      for (let i = 0; i < downs; i++) k("ArrowDown");
+      k("Enter");
+    };
+    pick("al-role", 2);
+    pick("al-model", 1);
+    expect(byId(root, "al-inc-crashloop").props.value).toBe("web, api");
+    expect(byId(root, "al-th-podfailed").props.value).toBe(0);
+    expect(byId(root, "al-repeat").props.value).toBe(0);
+    expect(byId(root, "al-role").props["data-value"]).toBe("admin");
+    expect(byId(root, "al-model").props["data-value"]).toBe("p/m");
+    // The rules without a threshold or a scope show a dash.
+    const security = all(root).find((n) => n.props["data-rule"] === "security")!;
+    expect(findAll(security, "td").map(textOf)).toEqual(["-", "-", "-"]);
+    expect(findAll(all(root).find((n) => n.props["data-rule"] === "crashloop")!, "td").map(textOf)[0]).toBe("-");
+    press("alertsSave");
+    await flush();
+    expect(h.puts[0]).toMatchObject({ maxPerHour: 40, repeatHours: 0, model: "p/m", identity: { role: "admin" } });
+    // d with a draft: discarded.
+    byId(root, "al-chat").props.onChange({ currentTarget: { checked: false } });
+    press("alertsDiscard");
+    expect(flash).toHaveBeenLastCalledWith("changes discarded");
+    expect(byId(root, "al-chat").props.checked).toBe(true);
+  });
+
+  it("a threshold left empty in the saved rule shows an empty field", async () => {
+    const a = on();
+    delete a.settings.rules.pvcusage.threshold;
+    h.answer = a;
+    const root = mount();
+    await flush();
+    expect(byId(root, "al-th-pvcusage").props.value).toBe("");
+  });
+
+  it("an edit that lands after the alerts were turned off changes nothing", async () => {
+    const root = mount();
+    await flush();
+    const chat = byId(root, "al-chat");
+    h.answer = { enabled: false };
+    press("alertsRefresh");
+    await flush();
+    chat.props.onChange({ currentTarget: { checked: false } });
+    expect(view).not.toBeNull();
+    press("alertsSave"); // off: the keys of the settings do nothing
+    expect(flash).not.toHaveBeenCalled();
+    expect(textOf(root)).toContain("Alerts are off");
+  });
+
+  it("scrolls with the move keys, Enter clicks the focused button, and the keys wait while the dialog is open", async () => {
+    const root = mount();
+    await flush();
+    const region = byId(root, "alerts-root") as any;
+    Object.assign(region, { clientHeight: 400, scrollHeight: 2000, scrollBy: vi.fn(), scrollTo: vi.fn() });
+    for (const a of ["down", "up", "pageDown", "pageUp", "top", "bottom", "nope"]) press(a);
+    expect(region.scrollBy.mock.calls).toEqual([[{ top: 48 }], [{ top: -48 }], [{ top: 352 }], [{ top: -352 }]]);
+    expect(region.scrollTo.mock.calls).toEqual([[{ top: 0 }], [{ top: 2000 }]]);
+    // Enter: the button the focus is in is clicked; elsewhere, nothing.
+    const click = vi.fn();
+    press2("select", { target: { closest: (s: string) => (s === "button" ? { click } : null) } });
+    expect(click).toHaveBeenCalled();
+    press2("select", { target: { closest: () => null } });
+    press2("select", { target: {} });
+    press2("select");
+    expect(click).toHaveBeenCalledTimes(1);
+    // The dialog: the keys wait; its Cancel and its backdrop close it.
+    h.answer = on({ chatTitle: "" });
+    press("alertsRefresh");
+    await flush();
+    press("alertsUnlink");
+    expect(textOf(byAttr(root, "data-modal")!)).toContain("k9w stops sending to the group");
+    press("escape");
+    expect(back).not.toHaveBeenCalled();
+    findAll(byAttr(root, "data-modal")!, "button").find((b) => textOf(b) === "&lt;Cancel&gt;")!.props.onClick();
+    expect(byAttr(root, "data-modal")).toBeUndefined();
+    press("alertsUnlink");
+    const modal = byAttr(root, "data-modal")!;
+    modal.props.onMouseDown({ target: modal, preventDefault() {} });
+    expect(byAttr(root, "data-modal")).toBeUndefined();
+    expect(h.unlinks).toBe(0);
   });
 });

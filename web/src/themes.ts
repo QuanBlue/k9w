@@ -39,6 +39,7 @@ export const THEMES: readonly ThemeInfo[] = [
   { id: "oxocarbon", name: "Oxocarbon", scheme: "dark" },
   { id: "iceberg", name: "Iceberg", scheme: "dark" },
   { id: "cobalt2", name: "Cobalt2", scheme: "dark" },
+  { id: "teleport", name: "Teleport", scheme: "dark" },
   { id: "k9w-light", name: "k9w Light", scheme: "light" },
   { id: "solarized-light", name: "Solarized Light", scheme: "light" },
   { id: "gruvbox-light", name: "Gruvbox Light", scheme: "light" },
@@ -53,6 +54,7 @@ export const THEMES: readonly ThemeInfo[] = [
   { id: "papercolor-light", name: "PaperColor Light", scheme: "light" },
   { id: "alabaster", name: "Alabaster", scheme: "light" },
   { id: "kanagawa-lotus", name: "Kanagawa Lotus", scheme: "light" },
+  { id: "teleport-light", name: "Teleport Light", scheme: "light" },
 ];
 
 export const DEFAULT_AUTO: Readonly<Record<Scheme, string>> = { dark: "k9s", light: "k9w-light" };

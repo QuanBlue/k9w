@@ -16,7 +16,7 @@ Everything k9w does today, on `master` and the `edge` image. The [README](../REA
 - CPU and memory columns and header charts (needs metrics-server).
 - Cluster diagnostic in the header: one line that says whether the cluster is healthy (nodes, failing pods, API server, recent warnings), with a detail panel on `!`; read with your own permissions.
 - Used space of PVCs and PVs (`USED`, `%USED`) from the kubelets, off by default (`--volume-stats`; needs only `nodes/stats`, never `nodes/proxy`).
-- 43 themes, an in-app user guide (`:guide`, in English, showing only what your role and the server's features allow), and a `?` help generated from the key table.
+- 45 themes, an in-app user guide (`:guide`, in English, showing only what your role and the server's features allow), and a `?` help generated from the key table.
 
 **Operate**
 

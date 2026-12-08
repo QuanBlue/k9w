@@ -25,6 +25,40 @@ import {
   type SizingOpts,
 } from "../sizing";
 
+// ---- meta bar ----
+
+export interface MetaItem {
+  label: string;
+  value: string;
+}
+
+/** Compact meta line alongside the tab description above a :rightsizing table or the projection page. */
+export function SizingBar(props: { meta: readonly MetaItem[]; note: JSX.Element }): JSX.Element {
+  return (
+    <div class="rs-bar">
+      <Show when={props.meta.length}>
+        <div class="rs-meta">
+          <For each={props.meta}>
+            {(item, i) => (
+              <>
+                <Show when={i() > 0}>
+                  <span class="rs-meta-sep" aria-hidden="true">
+                    {" · "}
+                  </span>
+                </Show>
+                <span class="rs-meta-item">
+                  <span class="rs-meta-k">{item.label}</span> <span class="rs-meta-v">{item.value}</span>
+                </span>
+              </>
+            )}
+          </For>
+        </div>
+      </Show>
+      <p class="rs-desc">{props.note}</p>
+    </div>
+  );
+}
+
 // ---- options ----
 
 const FIELDS: { key: keyof SizingOpts; label: string; hint: (p?: ReportParams) => string }[] = [
@@ -115,7 +149,7 @@ export function ProjectionPage(props: {
   opts: SizingOpts;
   scope?: string;
   title: string;
-  extra: string;
+  meta: readonly MetaItem[];
   api: (a: ProjectionApi) => void;
   /** The result for the export, or null when there is none. */
   onResult: (r: { input: ProjInput; result: ProjectionResult } | null) => void;
@@ -201,17 +235,24 @@ export function ProjectionPage(props: {
   );
 
   return (
-    <Frame title={{ name: props.title, scope: props.scope, extra: props.extra || undefined }}>
+    <Frame title={{ name: props.title, scope: props.scope }}>
       {/* Single wrapper: toggling the error banner must not re-insert #main-grid and blur an active input. */}
       <div style={{ display: "contents" }}>
         <Show when={err()}>
           <Banner level="err">{err()}</Banner>
         </Show>
+        <div class="tf-bar">
+          <SizingBar
+            meta={props.meta}
+            note={
+              <>
+                The totals of the report scaled linearly to the users you type. Enter edits the first field, Tab moves on, Esc leaves a field; rows without users are left out.
+                <Show when={busy()}> Calculating...</Show>
+              </>
+            }
+          />
+        </div>
         <div id="main-grid" ref={root} class="rs-proj" tabindex="0" role="group" aria-label="Projection">
-        <p class="pf-bar">
-          The totals of the report scaled linearly to the users you type. Enter edits the first field, Tab moves on, Esc leaves a field; rows without users are left out.
-          <Show when={busy()}> Calculating...</Show>
-        </p>
         <div class="rs-proj-in">
           <label>
             Users now{" "}

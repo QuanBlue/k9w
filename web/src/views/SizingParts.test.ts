@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { createSignal } from "solid-js";
 import { createComponent, createNode, findAll, render, textOf, type Node } from "../test/renderer";
 import { EMPTY_OPTS, type ProjectionResult, type ReportParams, type SizingOpts } from "../sizing";
-import { OptionsDialog, ProjectionPage, type ProjectionApi } from "./SizingParts";
+import { OptionsDialog, ProjectionPage, SizingBar, type MetaItem, type ProjectionApi } from "./SizingParts";
 
 const h = vi.hoisted(() => ({
   getProjection: vi.fn(),
@@ -127,7 +127,7 @@ describe("ProjectionPage", () => {
   const KEY = "k9w.sizing.projection";
   const saved = () => JSON.parse(store.get(KEY) ?? "{}");
 
-  function open(over: { cluster?: string; ns?: string; period?: string; opts?: SizingOpts } = {}) {
+  function open(over: { cluster?: string; ns?: string; period?: string; opts?: SizingOpts; meta?: readonly MetaItem[] } = {}) {
     const [period, setPeriod] = createSignal(over.period ?? "7d");
     const [opts, setOpts] = createSignal(over.opts ?? EMPTY_OPTS);
     const onResult = vi.fn();
@@ -146,7 +146,10 @@ describe("ProjectionPage", () => {
           },
           scope: "shop",
           title: "Right-sizing",
-          extra: "7d",
+          meta: over.meta ?? [
+            { label: "period", value: "7d" },
+            { label: "headroom", value: "20%" },
+          ],
           api: (a: ProjectionApi) => (api = a),
           onResult,
         }) as any,
@@ -170,7 +173,11 @@ describe("ProjectionPage", () => {
 
   it("starts empty: four rows of targets, no numbers, nothing asked while no users are typed", async () => {
     const p = open();
-    expect(h.title).toEqual({ name: "Right-sizing", scope: "shop", extra: "7d" });
+    expect(h.title).toEqual({ name: "Right-sizing", scope: "shop" });
+    const metaEl = findAll(p.root, "div").find((n) => n.props.class === "rs-meta")!;
+    expect(textOf(metaEl)).toBe("period 7d · headroom 20%");
+    expect(findAll(metaEl, "span").filter((n) => n.props.class === "rs-meta-k").map(textOf)).toEqual(["period", "headroom"]);
+    expect(findAll(metaEl, "span").filter((n) => n.props.class === "rs-meta-v").map(textOf)).toEqual(["7d", "20%"]);
     // Single wrapper inside Frame: toggling the error banner keeps #main-grid (and active inputs) from losing focus.
     expect(p.root.kids).toHaveLength(1);
     expect(p.root.kids[0]!.tag).toBe("div");
@@ -182,6 +189,13 @@ describe("ProjectionPage", () => {
     expect(p.onResult).toHaveBeenLastCalledWith(null);
     expect(saved().c1.targets).toHaveLength(4);
     p.dispose();
+
+    // SizingBar without meta items omits .rs-meta and renders only the description.
+    const empty = createNode("root");
+    const stop = render(() => createComponent(SizingBar as any, { meta: [], note: "just a note" }) as any, empty);
+    expect(findAll(empty, "div").find((n) => n.props.class === "rs-meta")).toBeUndefined();
+    expect(textOf(empty)).toBe("just a note");
+    stop();
   });
 
   it("asks for the projection a moment after the last key and shows the numbers", async () => {

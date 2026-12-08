@@ -31,6 +31,10 @@ change flags, chart values or the API.
     first start against a v1 store, legacy global settings, sealed bot token (re-sealed with
     cluster-bound AAD), linked group, switch and runtime state migrate automatically to `default`
     (keeping a `0600` backup `alerts.json.v1.bak` in local mode).
+- Right-sizing (`:rsz`): moved the report metadata (`period`, `headroom`, `group`, `horizon`,
+  `source`, `saving`) out of the frame title border and into a compact meta line inside the card
+  above the table and on the Projection tab, alongside the tab description (wrapping when narrow).
+  The frame title now keeps only the k9s name, scope, count, filter, and marked/stale tags.
 - RBAC YAML dialog (`Admin > Clusters`, `y`, and `Add cluster > RBAC YAML`): syntax-highlighted
   manifests using the YAML tokenizer (comments with role words and missing-rights lists, keys,
   values, `---` separators, and list dashes in theme variables), wrapped long lines with hanging

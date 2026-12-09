@@ -840,6 +840,9 @@ export interface SettingInfo {
   set?: boolean;
   /** Where the value comes from, when the source alone does not say it (the object storage's credentials). */
   note?: string;
+  /** In live cluster mode, marks deployment/Helm-only rows that still require helm upgrade. */
+  readOnly?: boolean;
+  readOnlyReason?: string;
 }
 
 export interface PendingSettings {
@@ -855,6 +858,8 @@ export interface SettingsState {
   restartedAt: string;
   /** In a cluster: the values come from the Helm chart and cannot be edited here. */
   readOnly?: boolean;
+  /** In a cluster with k9w-settings: runtime settings apply live across replicas without restarting pods. */
+  live?: boolean;
   /** Why they are read-only, as the server says it. */
   hint?: string;
   /** Keys in the file this version does not know (kept, not applied). */

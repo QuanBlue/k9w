@@ -183,6 +183,38 @@ func (s *Service) token(ctx context.Context, cluster string) (tok, source string
 	return s.tokenFromData(snap.Data, cluster)
 }
 
+// TokenTestResult is the outcome of checking a candidate Telegram bot token
+// with getMe without storing it. Error never carries the token.
+type TokenTestResult struct {
+	OK      bool
+	BotName string
+	Took    time.Duration
+	Error   string
+}
+
+// TestToken checks a candidate bot token with Telegram's getMe without
+// reading or changing any stored token. Invalid token syntax returns
+// ErrInvalid; Telegram or transport failures are returned in Error with the
+// token scrubbed.
+func (s *Service) TestToken(ctx context.Context, tok string) (TokenTestResult, error) {
+	tok = strings.TrimSpace(tok)
+	if !tokenRE.MatchString(tok) {
+		return TokenTestResult{}, invalidf("the bot token does not look like a Telegram bot token (123456:ABC...)")
+	}
+	c, err := newClient(s.o.APIBase, tok, s.o.HTTPClient)
+	if err != nil {
+		return TokenTestResult{}, invalidf("the bot token does not look like a Telegram bot token (123456:ABC...)")
+	}
+	callCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	start := time.Now()
+	me, err := c.getMe(callCtx)
+	if err != nil {
+		return TokenTestResult{Error: c.scrub(err.Error())}, nil
+	}
+	return TokenTestResult{OK: true, BotName: me.Username, Took: time.Since(start)}, nil
+}
+
 // SetToken seals and stores cluster's bot token. by is the administrator.
 // The errors never quote the token.
 func (s *Service) SetToken(ctx context.Context, cluster, tok, by string) error {

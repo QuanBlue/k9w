@@ -2586,6 +2586,7 @@ Per cluster; absent in dev mode. A super-admin (`k9w:super-admin`) sees and edit
 | `PUT /api/admin/clusters/{id}/alerts/enabled` | scoped admin, CSRF, step-up | body `{"enabled":true\|false}`: the cluster's switch, for every replica, without a restart; the view |
 | `PUT /api/admin/clusters/{id}/alerts/settings` | scoped admin, CSRF, step-up | the stored settings (`400 invalid_settings`); changing `chat`, `identity` or `model` needs `k9w:super-admin` (`403`) |
 | `PUT /api/admin/clusters/{id}/alerts/token` | super-admin, CSRF, step-up | body `{"token":"123456:ABC…"}`; the view. `400 invalid_token`, `409 token_from_file` (when a deployment Secret/file wins for `{id}`), `501 token_unavailable` |
+| `POST /api/admin/clusters/{id}/alerts/token/test` | super-admin, CSRF | body `{"token":"123456:ABC…"}`; checks the candidate token via Telegram `getMe` without storing it. Returns `{"ok":true,"botName":"…","ms":…}` or `{"ok":false,"error":"…"}`; `400 invalid_token`, `429 rate_limited` |
 | `DELETE /api/admin/clusters/{id}/alerts/token` | super-admin, CSRF, step-up | clears the console token of `{id}`; the view. `409 token_from_file` |
 | `POST /api/admin/clusters/{id}/alerts/link-code` | super-admin, CSRF, step-up | `{"code":"…","expires":"…"}`, shown once |
 | `DELETE /api/admin/clusters/{id}/alerts/link` | super-admin, CSRF, step-up | `204` |

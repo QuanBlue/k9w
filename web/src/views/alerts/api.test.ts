@@ -21,6 +21,7 @@ import {
   putClusterAlertToken,
   sendClusterAlertTest,
   setClusterAlertsEnabled,
+  testClusterAlertToken,
   unlinkClusterGroup,
   type AlertSettingsPatch,
 } from "./api";
@@ -36,6 +37,7 @@ describe("alerts api", () => {
     await getClusterAlerts("prod/a", { background: true });
     await setClusterAlertsEnabled("prod", true);
     await putClusterAlertToken("prod", "123456:ABC-token");
+    await testClusterAlertToken("prod", "123456:ABC-token");
     await deleteClusterAlertToken("prod");
     await putClusterAlertSettings("prod", s);
     await newClusterLinkCode("prod");
@@ -48,6 +50,7 @@ describe("alerts api", () => {
       ["/api/admin/clusters/prod%2Fa/alerts", { background: true }],
       ["/api/admin/clusters/prod/alerts/enabled", { method: "PUT", body: { enabled: true } }],
       ["/api/admin/clusters/prod/alerts/token", { method: "PUT", body: { token: "123456:ABC-token" } }],
+      ["/api/admin/clusters/prod/alerts/token/test", { method: "POST", body: { token: "123456:ABC-token" } }],
       ["/api/admin/clusters/prod/alerts/token", { method: "DELETE" }],
       ["/api/admin/clusters/prod/alerts/settings", { method: "PUT", body: s }],
       ["/api/admin/clusters/prod/alerts/link-code", { method: "POST", body: {} }],

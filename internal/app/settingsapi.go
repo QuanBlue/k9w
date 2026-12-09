@@ -65,9 +65,11 @@ type settingsAPI struct {
 	// policy is the live group allowlist: the groups API changes it without
 	// a restart, so it, not the start-up config, is what is shown.
 	policy *auth.GroupPolicy
-	// managed: in a cluster the settings are read-only, set by the chart
-	// values. get shows the effective values; put and confirm answer 409.
+	// managed: in a cluster without k9w-settings, all settings are read-only,
+	// set by the chart values. get shows the effective values; put and confirm
+	// answer 409. When runtime is set, runtime-safe settings edit live.
 	managed bool
+	runtime *runtimeSettings
 	started time.Time
 }
 
@@ -102,6 +104,10 @@ type settingRow struct {
 	Help    string `json:"help"`
 	// Options are the only values the setting accepts (a dropdown); absent for free text.
 	Options []string `json:"options,omitempty"`
+	// ReadOnly and ReadOnlyReason mark deployment/Helm-only rows when in-cluster
+	// live editing is active.
+	ReadOnly       bool   `json:"readOnly,omitempty"`
+	ReadOnlyReason string `json:"readOnlyReason,omitempty"`
 }
 
 type pendingView struct {
@@ -116,26 +122,43 @@ type pendingView struct {
 // addresses.
 func (s *settingsAPI) rows(web map[string]string) []settingRow {
 	rows := make([]settingRow, 0, len(settings.Keys))
+	cfg := s.cfg
+	var ov map[string]string
+	if s.runtime != nil {
+		eff := s.runtime.Effective()
+		cfg = &eff
+		ov = s.runtime.Overrides()
+	}
 	for _, k := range settings.Keys {
 		if k.Group == settings.GroupBackup {
 			// Admin > Backup shows and edits them (backupSettingsAPI).
 			continue
 		}
-		src := s.cfg.Sources[k.Name]
+		src := cfg.Sources[k.Name]
 		if _, ok := web[k.Name]; ok {
+			src = "web"
+		}
+		if _, ok := ov[k.Name]; ok {
 			src = "web"
 		}
 		if src == "" {
 			src = "default"
 		}
-		val := settings.Value(s.cfg, k.Name)
+		val := settings.Value(cfg, k.Name)
 		if k.Name == "groups" && s.policy != nil {
 			val = strings.Join(s.policy.Allowed(), ",")
 		}
-		rows = append(rows, settingRow{
+		row := settingRow{
 			Key: k.Name, Group: k.Group, Value: val, Default: k.Default,
-			Source: src, Confirm: k.Confirm, Kind: k.Kind, Help: s.cfg.Usage[k.Name], Options: k.Options,
-		})
+			Source: src, Confirm: k.Confirm, Kind: k.Kind, Help: cfg.Usage[k.Name], Options: k.Options,
+		}
+		if s.runtime != nil {
+			if ok, reason := s.runtime.canEditLive(k.Name); !ok {
+				row.ReadOnly = true
+				row.ReadOnlyReason = reason
+			}
+		}
+		rows = append(rows, row)
 	}
 	return rows
 }
@@ -158,6 +181,8 @@ func (s *settingsAPI) denied(r *http.Request, sess auth.Session, keys []string) 
 // managedHint tells the console why the settings cannot be edited in a cluster.
 const managedHint = "These are the values this pod runs with. In a cluster they come from the Helm chart values (flags and environment of the Deployment): change them with helm upgrade --set and the pod restarts."
 
+const liveClusterHint = "Runtime settings (features, session/exec timeouts, log level) apply live across replicas via Secret k9w-settings without restarting pods. Deployment settings stay read-only and come from Helm chart values."
+
 // getManaged answers GET in a cluster: the effective values, read-only.
 func (s *settingsAPI) getManaged(w http.ResponseWriter) {
 	writeSettingsJSON(w, http.StatusOK, map[string]any{
@@ -168,6 +193,15 @@ func (s *settingsAPI) getManaged(w http.ResponseWriter) {
 }
 
 func (s *settingsAPI) get(w http.ResponseWriter, _ *http.Request, _ auth.Session) error {
+	if s.runtime != nil {
+		writeSettingsJSON(w, http.StatusOK, map[string]any{
+			"settings": s.rows(nil), "pending": nil,
+			"file":        "Secret " + store.SettingsSecretName,
+			"restartedAt": s.started.UTC().Format(time.RFC3339),
+			"readOnly":    false, "live": true, "hint": liveClusterHint,
+		})
+		return nil
+	}
 	if s.managed {
 		s.getManaged(w)
 		return nil
@@ -205,10 +239,10 @@ type putRequest struct {
 }
 
 func (s *settingsAPI) put(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
-	if s.managed {
+	if s.runtime == nil && s.managed {
 		return errSettingsManaged
 	}
-	if s.sup == nil {
+	if s.runtime == nil && s.sup == nil {
 		return errSettingsUnavailable
 	}
 	var req putRequest
@@ -219,6 +253,29 @@ func (s *settingsAPI) put(w http.ResponseWriter, r *http.Request, sess auth.Sess
 	}
 	if len(req.Values) == 0 {
 		return errNothingToChange
+	}
+	if s.runtime != nil {
+		if !auth.IsSuperAdmin(sess) {
+			s.denied(r, sess, sortedKeys(req.Values))
+			return auth.ErrAdminRequired
+		}
+		changes, err := s.runtime.Update(r.Context(), req.Values)
+		if err != nil {
+			return err
+		}
+		if len(changes) > 0 {
+			changed := make([]string, len(changes))
+			for i, ch := range changes {
+				changed[i] = ch.Key
+			}
+			for _, detail := range settings.AuditDetails(changes) {
+				s.audit.Record(audit.Event{Time: s.now(), User: sess.Username, SourceIP: s.svc.ClientIP(r), Action: audit.SettingsChange, Resource: "settings", Name: strings.Join(changed, ","), Outcome: audit.Success, Detail: detail})
+			}
+		} else {
+			s.audit.Record(audit.Event{Time: s.now(), User: sess.Username, SourceIP: s.svc.ClientIP(r), Action: audit.SettingsChange, Resource: "settings", Name: strings.Join(sortedKeys(req.Values), ","), Outcome: audit.Success, Detail: "reset to deployment value"})
+		}
+		writeSettingsJSON(w, http.StatusOK, map[string]any{"restarting": false, "confirmBy": nil, "url": s.cfg.AppURL()})
+		return nil
 	}
 	// Any write of them counts, a reset or the value they have now included: a
 	// web value overrides the flags from then on.
@@ -358,6 +415,9 @@ func (s *settingsAPI) put(w http.ResponseWriter, r *http.Request, sess auth.Sess
 }
 
 func (s *settingsAPI) confirm(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
+	if s.runtime != nil {
+		return errNothingPending
+	}
 	if s.managed {
 		return errSettingsManaged
 	}

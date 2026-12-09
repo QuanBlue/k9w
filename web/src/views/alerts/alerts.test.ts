@@ -1,22 +1,20 @@
-// Admin > Alerts overview (AlertsSection.tsx) and per-cluster Alerts dialog (ClusterAlertsDialog.tsx).
+// Per-cluster Alerts settings panel & dialog (ClusterAlertsPanel.tsx / ClusterAlertsDialog.tsx).
 // Verifies the Settings-page rule, super-admin vs cluster-admin permissions, write-only bot token
 // applied on Save with step-up, non-setting row actions, keyboard shortcuts, and error paths.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createComponent, createNode, findAll, render, textOf, type Node } from "../../test/renderer";
-import type { Binding } from "../../keys";
-import { EnvCtx, type Env, type ViewHandle } from "../env";
-import { defaultRule, KINDS, type AlertsOverview, type AlertSettings, type AlertSettingsPatch, type AlertsView, type ClusterAlertSummary } from "./api";
+import { defaultRule, KINDS, type AlertSettings, type AlertSettingsPatch, type AlertsView, type TokenTestResult } from "./api";
 
 const h = vi.hoisted(() => ({
-  overview: null as AlertsOverview | Error | null,
-  overviewGate: null as Promise<void> | null,
   views: {} as Record<string, AlertsView | Error>,
   viewGate: null as Promise<void> | null,
-  overviewReads: [] as unknown[],
   viewReads: [] as [string, unknown][],
   puts: [] as [string, AlertSettingsPatch][],
   switches: [] as [string, boolean][],
   tokens: [] as [string, string][],
+  tokenTests: [] as [string, string][],
+  tokenTestResult: { ok: true, botName: "k9w_bot", ms: 25 } as TokenTestResult,
+  tokenTestGate: null as Promise<void> | null,
   tokenClears: [] as string[],
   codes: [] as string[],
   unlinks: [] as string[],
@@ -30,12 +28,6 @@ vi.mock("./api", async (orig) => {
   const real = await orig<typeof import("./api")>();
   return {
     ...real,
-    listAlertsOverview: async (o: unknown) => {
-      h.overviewReads.push(o);
-      if (h.overviewGate) await h.overviewGate;
-      if (h.overview instanceof Error) throw h.overview;
-      return structuredClone(h.overview);
-    },
     getClusterAlerts: async (cluster: string, o: unknown) => {
       h.viewReads.push([cluster, o]);
       if (h.viewGate) await h.viewGate;
@@ -58,6 +50,12 @@ vi.mock("./api", async (orig) => {
       const next = { ...cur, tokenSet: true, tokenSource: "web" as const, tokenProblem: undefined };
       h.views[cluster] = next;
       return structuredClone(next);
+    },
+    testClusterAlertToken: async (cluster: string, tok: string) => {
+      h.tokenTests.push([cluster, tok]);
+      if (h.tokenTestGate) await h.tokenTestGate;
+      if (h.refuseCall?.fn === "testToken") throw h.refuseCall.err;
+      return structuredClone(h.tokenTestResult);
     },
     deleteClusterAlertToken: async (cluster: string) => {
       if (h.refuseCall?.fn === "deleteToken") throw h.refuseCall.err;
@@ -109,7 +107,6 @@ vi.mock("../../auth/stepup", () => ({
   },
 }));
 
-import AlertsSection from "./AlertsSection";
 import { ClusterAlertsDialog, ClusterAlertsPanel, type ClusterAlertsPanelHandle } from "./ClusterAlertsDialog";
 
 const makeSettings = (over: Partial<AlertSettings> = {}): AlertSettings => ({
@@ -150,52 +147,10 @@ const makeView = (cluster = "default", over: Partial<AlertsView> = {}): AlertsVi
   ...over,
 });
 
-const makeSummary = (cluster: string, over: Partial<ClusterAlertSummary> = {}): ClusterAlertSummary => ({
-  cluster,
-  displayName: cluster === "default" ? "Primary" : "Production",
-  primary: cluster === "default",
-  enabled: true,
-  enabledSource: cluster === "default" ? "deployment" : "web",
-  deploymentEnabled: cluster === "default",
-  tokenSet: true,
-  tokenSource: "web",
-  linked: true,
-  chatTitle: cluster === "default" ? "Default Ops" : "Prod Ops",
-  botName: "k9w_bot",
-  lastPoll: "2026-12-07T09:30:00Z",
-  open: cluster === "default" ? 2 : 0,
-  ...over,
-});
-
-let viewHandle: ViewHandle | null = null;
-const flash = vi.fn();
-const back = vi.fn();
-const env = {
-  me: { groups: ["k9w:super-admin"] },
-  flash,
-  back,
-  setView: (v: ViewHandle | null) => (viewHandle = v),
-} as unknown as Env;
-
 let dispose = () => {};
 const tick = async () => {
   for (let i = 0; i < 10; i++) await Promise.resolve();
 };
-
-function mountSection(): Node {
-  const root = createNode("root");
-  dispose = render(
-    () =>
-      createComponent(EnvCtx.Provider as any, {
-        value: env,
-        get children() {
-          return createComponent(AlertsSection as any, {});
-        },
-      }),
-    root,
-  );
-  return root;
-}
 
 function mountDialog(
   cluster: { id: string; displayName?: string; primary?: boolean } = { id: "prod", displayName: "Production", primary: false },
@@ -226,7 +181,6 @@ const one = (root: Node, key: string, val?: unknown) => {
 };
 const plain = (n: Node) => textOf(n).replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">");
 const click = (n: Node) => (n.props.onClick as (e?: unknown) => void)?.({ stopPropagation() {}, preventDefault() {}, target: { closest: () => null } });
-const pressOverview = (action: Binding["action"]) => viewHandle?.act({ action } as Binding, {} as KeyboardEvent);
 
 function keyEvent(key: string, target?: unknown, extra: Partial<KeyboardEvent> = {}): KeyboardEvent {
   return {
@@ -241,14 +195,17 @@ function keyEvent(key: string, target?: unknown, extra: Partial<KeyboardEvent> =
   } as unknown as KeyboardEvent;
 }
 
+const flash = vi.fn();
+
 beforeEach(() => {
-  h.overview = { superAdmin: true, clusters: [makeSummary("default"), makeSummary("prod", { enabled: false, enabledSource: "default", tokenSet: false, linked: false, lastError: "timeout", lastErrorAt: "2026-12-07T09:00:00Z", tokenProblem: "no token" })] };
   h.views = { default: makeView("default"), prod: makeView("prod") };
-  h.overviewReads.length = 0;
   h.viewReads.length = 0;
   h.puts.length = 0;
   h.switches.length = 0;
   h.tokens.length = 0;
+  h.tokenTests.length = 0;
+  h.tokenTestResult = { ok: true, botName: "k9w_bot", ms: 25 };
+  h.tokenTestGate = null;
   h.tokenClears.length = 0;
   h.codes.length = 0;
   h.unlinks.length = 0;
@@ -257,8 +214,6 @@ beforeEach(() => {
   h.refuseStepUp = null;
   h.refuseCall = null;
   flash.mockClear();
-  back.mockClear();
-  viewHandle = null;
   vi.stubGlobal("window", {
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
@@ -280,99 +235,6 @@ afterEach(() => {
   dispose = () => {};
   vi.unstubAllGlobals();
   vi.useRealTimers();
-});
-
-describe("Admin > Alerts overview (AlertsSection)", () => {
-  it("follows the Settings-page rule: uppercase CLUSTERS heading, no redundant ? keys or top button bar, one row per cluster", async () => {
-    const root = mountSection();
-    await tick();
-    expect(byProp(root, "class", "al-bar")).toHaveLength(0);
-    expect(textOf(root)).not.toContain("? keys");
-    expect(textOf(root)).toContain("CLUSTERS");
-    const rows = byProp(root, "data-cluster");
-    expect(rows).toHaveLength(2);
-    expect(textOf(rows[0]!)).toContain("Primary (default)");
-    expect(textOf(rows[0]!)).toContain("Default Ops");
-    expect(textOf(rows[0]!)).toContain("2 open");
-    expect(textOf(rows[1]!)).toContain("Production (prod)");
-    expect(textOf(rows[1]!)).toContain("not set");
-    expect(textOf(rows[1]!)).toContain("not linked");
-    expect(textOf(rows[1]!)).toContain("Last error: timeout");
-  });
-
-  it("navigates with j/k/g/G/pgdn/pgup, refreshes with r, opens dialog on Enter, and backs out on Esc", async () => {
-    const root = mountSection();
-    await tick();
-    pressOverview("down");
-    expect(one(root, "data-cluster", "prod").props["aria-selected"]).toBe(true);
-    pressOverview("up");
-    expect(one(root, "data-cluster", "default").props["aria-selected"]).toBe(true);
-    pressOverview("bottom");
-    expect(one(root, "data-cluster", "prod").props["aria-selected"]).toBe(true);
-    pressOverview("top");
-    pressOverview("pageDown");
-    pressOverview("pageUp");
-    pressOverview("alertsRefresh");
-    await tick();
-    expect(h.overviewReads.length).toBe(2);
-    expect(flash).toHaveBeenCalledWith("alerts refreshed");
-
-    // Enter opens ClusterAlertsDialog for the selected cluster.
-    pressOverview("select");
-    await tick();
-    expect(h.viewReads[0]?.[0]).toBe("default");
-    expect(plain(root)).toContain("SWITCH & BOT");
-
-    // While dialog is open, overview keys are ignored.
-    pressOverview("escape");
-    expect(back).not.toHaveBeenCalled();
-
-    // Closing dialog returns to overview; Esc then backs out.
-    const modal = one(root, "data-modal");
-    (modal.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("Escape"));
-    await tick();
-    pressOverview("escape");
-    expect(back).toHaveBeenCalledTimes(1);
-  });
-
-  it("handles row click, double click, action icons, empty overview, and load error", async () => {
-    const root = mountSection();
-    await tick();
-    const prodRow = one(root, "data-cluster", "prod");
-    click(prodRow);
-    expect(prodRow.props["aria-selected"]).toBe(true);
-    (prodRow.props.onDblClick as () => void)();
-    await tick();
-    expect(h.viewReads.some(([c]) => c === "prod")).toBe(true);
-    // Close dialog via backdrop click.
-    const modal = one(root, "data-modal");
-    (modal.props.onMouseDown as (e: unknown) => void)({ target: modal, currentTarget: modal, preventDefault() {} });
-    await tick();
-
-    // Row gear & refresh icons.
-    click(byProp(root, "data-act", "refresh")[0]!);
-    await tick();
-    click(byProp(root, "data-act", "open")[0]!);
-    await tick();
-    expect(byProp(root, "data-modal").length).toBeGreaterThan(0);
-    dispose();
-
-    // Error state.
-    h.overview = new Error("503 backend down");
-    const errRoot = mountSection();
-    await tick();
-    expect(textOf(errRoot)).toContain("backend down");
-    dispose();
-
-    // Empty state + background timer poll.
-    vi.useFakeTimers();
-    h.overview = { superAdmin: false, clusters: [] };
-    const emptyRoot = mountSection();
-    await tick();
-    expect(textOf(emptyRoot)).toContain("No clusters available.");
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(h.overviewReads.some((o) => (o as { background?: boolean })?.background === true)).toBe(true);
-  });
 });
 
 describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
@@ -409,17 +271,28 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     const { root, onChanged } = mountDialog();
     await tick();
 
-    // Toggle switch off, type new bot token, toggle crashloop off, edit repeatHours & maxPerHour & assistant settings.
+    // Existing token starts masked; click <Edit>, type replacement token, click <Test>, then toggle switch & rules.
+    expect(textOf(one(root, "class", "al-token-masked"))).toBe("••••••••••••");
+    expect(byProp(root, "id", "al-in-token")).toHaveLength(0);
     click(one(root, "id", "al-in-enabled"));
+    click(one(root, "class", "btn al-token-edit"));
     const tokIn = one(root, "id", "al-in-token");
     (tokIn.props.onInput as (e: unknown) => void)({ currentTarget: { value: "123456:NEW-SECRET-TOKEN" } });
+    click(one(root, "class", "btn al-token-test"));
+    await tick();
+    expect(h.tokenTests).toEqual([["prod", "123456:NEW-SECRET-TOKEN"]]);
     click(one(root, "id", "al-on-crashloop"));
     const thPod = one(root, "id", "al-th-podfailed");
     (thPod.props.onInput as (e: unknown) => void)({ currentTarget: { value: "15" } });
+    expect(textOf(root)).toContain("all namespaces");
+    expect(byProp(root, "id", "al-inc-podfailed")).toHaveLength(0);
+    click(one(root, "aria-label", "Edit Pod failed namespaces"));
     const incPod = one(root, "id", "al-inc-podfailed");
     (incPod.props.onChange as (e: unknown) => void)({ currentTarget: { value: "web, api" } });
     const excPod = one(root, "id", "al-exc-podfailed");
     (excPod.props.onChange as (e: unknown) => void)({ currentTarget: { value: "kube-system" } });
+    click(one(root, "aria-label", "Done editing Pod failed namespaces"));
+    expect(textOf(root)).toContain("only: web, api · except: kube-system");
     const repIn = one(root, "id", "al-in-repeat");
     (repIn.props.onInput as (e: unknown) => void)({ currentTarget: { value: "8" } });
     const maxIn = one(root, "id", "al-in-max");
@@ -627,7 +500,8 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     await vi.advanceTimersByTimeAsync(10_000);
     expect(h.viewReads.some(([, o]) => (o as { background?: boolean })?.background === true)).toBe(true);
 
-    // Trigger focus, inputBlurKeys (Enter & Escape), typing-target Escape, row click, and Select onChange.
+    // Trigger focus, token key handling (Enter & Escape), typing-target Escape, row click, and Select onChange.
+    click(one(root, "class", "btn al-token-edit"));
     const tokIn = one(root, "id", "al-in-token");
     (tokIn.props.onFocus as () => void)();
     (tokIn.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("Enter", { tagName: "INPUT" }));
@@ -654,9 +528,11 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     const modelOpts = walk(root, (n) => n.props.role === "option");
     if (modelOpts[0]) click(modelOpts[0]);
 
+    click(one(root, "aria-label", "Edit Pod failed namespaces"));
     for (const id of ["al-th-podfailed", "al-inc-podfailed", "al-exc-podfailed", "al-in-repeat", "al-in-max", "al-in-ns"]) {
       (one(root, "id", id).props.onFocus as () => void)();
     }
+    click(one(root, "aria-label", "Done editing Pod failed namespaces"));
 
     // Exercise Reset (↺) and Undo (↶) icons across all rows.
     const resets = walk(root, (n) => n.tag === "button" && n.props.title?.startsWith("Reset"));
@@ -738,31 +614,6 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     fireCA("k"); // chat -> Enter no-op for !canManageBot
     fireCA("Enter");
     dispose();
-
-    // AlertsSection: selection clamping when cluster count shrinks + tokenProblem when enabled + onChanged callback.
-    h.overview = {
-      superAdmin: true,
-      clusters: [
-        makeSummary("default", { enabled: true, tokenSet: false, tokenProblem: "bad key", tokenSource: "file" }),
-        makeSummary("prod"),
-      ],
-    };
-    const secRoot = mountSection();
-    await tick();
-    pressOverview("down"); // sel = 1
-    h.overview = { superAdmin: true, clusters: [makeSummary("default")] };
-    pressOverview("alertsRefresh");
-    await tick();
-    expect(one(secRoot, "data-cluster", "default").props["aria-selected"]).toBe(true);
-    // Open dialog from overview and save so onChanged reloads overview.
-    h.views.default = makeView("default");
-    pressOverview("select");
-    await tick();
-    click(one(secRoot, "id", "al-in-enabled"));
-    const saveBtn = findAll(one(secRoot, "aria-label", "Save actions"), "button")[0]!;
-    click(saveBtn);
-    await tick();
-    expect(h.overviewReads.length).toBeGreaterThanOrEqual(3);
   });
 
   it("mounts ClusterAlertsPanel standalone as a tab with ref handle, onDirtyChange and onDisplayName", async () => {
@@ -847,41 +698,8 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     h.refuseCall = null;
   });
 
-  it("covers unmount guards, empty overview actions, button mouse-down guards, pre-load keys, and status error banner", async () => {
-    // AlertsSection: empty overview ignores move/open; unmount while overview load resolves/rejects is ignored.
-    h.overview = { superAdmin: true, clusters: [] };
-    mountSection();
-    await tick();
-    pressOverview("down");
-    pressOverview("select");
-    dispose();
-
+  it("covers unmount guards, pre-load keys, and status error banner", async () => {
     let openGate!: () => void;
-    h.overviewGate = new Promise((r) => (openGate = r));
-    h.overview = { superAdmin: true, clusters: [makeSummary("prod")] };
-    mountSection();
-    dispose();
-    openGate();
-    await tick();
-
-    h.overviewGate = new Promise((r) => (openGate = r));
-    h.overview = new Error("overview boom");
-    mountSection();
-    dispose();
-    openGate();
-    await tick();
-    h.overviewGate = null;
-
-    // AlertsSection: row action buttons prevent focus on mousedown.
-    h.overview = { superAdmin: true, clusters: [makeSummary("prod")] };
-    const secRoot = mountSection();
-    await tick();
-    for (const act of ["open", "refresh"]) {
-      const md = { preventDefault: vi.fn() };
-      (one(secRoot, "data-act", act).props.onMouseDown as (e: unknown) => void)(md);
-      expect(md.preventDefault).toHaveBeenCalledTimes(1);
-    }
-    dispose();
 
     // ClusterAlertsPanel: unmount while getClusterAlerts resolves/rejects is ignored; keys before load are no-ops.
     h.viewGate = new Promise((r) => (openGate = r));
@@ -951,6 +769,237 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     const wrapUn = one(dUn.root, "class", "set-wrap al-dlg-wrap");
     (wrapUn.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("t"));
     expect(flash).toHaveBeenCalledWith("no group is linked", "warn");
+    dispose();
+  });
+
+  it("masks configured bot tokens and requires Edit → Test → Save token (or Cancel to keep current token)", async () => {
+    // 1) Configured file token and cluster-admin views show masked indicator beside readonly label and no Edit button.
+    h.views.default = makeView("default", { tokenSet: true, tokenSource: "file", tokenStorable: false });
+    const dFile = mountDialog({ id: "default", displayName: "Primary", primary: true });
+    await tick();
+    expect(textOf(one(dFile.root, "class", "al-token-masked"))).toBe("••••••••••••");
+    expect(textOf(one(dFile.root, "data-token-readonly"))).toBe("set (deployment Secret)");
+    expect(byProp(dFile.root, "class", "btn al-token-edit")).toHaveLength(0);
+    dispose();
+
+    h.views.prod = makeView("prod", { canManageBot: false, tokenSet: true });
+    const dCA = mountDialog();
+    await tick();
+    expect(textOf(one(dCA.root, "class", "al-token-masked"))).toBe("••••••••••••");
+    expect(textOf(one(dCA.root, "data-token-readonly"))).toBe("set (stored)");
+    expect(byProp(dCA.root, "class", "btn al-token-edit")).toHaveLength(0);
+    dispose();
+
+    // 2) Super-admin web token: starts masked with <Edit>, no #al-in-token.
+    h.views.prod = makeView("prod", { tokenSet: true, tokenSource: "web", tokenStorable: true });
+    const { root, onChanged } = mountDialog();
+    await tick();
+    expect(textOf(one(root, "class", "al-token-masked"))).toBe("••••••••••••");
+    expect(byProp(root, "id", "al-in-token")).toHaveLength(0);
+
+    // Clicking <Edit> opens password input, <Test>, disabled <Save token>, and <Cancel>.
+    click(one(root, "class", "btn al-token-edit"));
+    expect(byProp(root, "id", "al-in-token")).toHaveLength(1);
+    expect(one(root, "class", "btn al-token-save").props.disabled).toBe(true);
+    expect(textOf(one(root, "data-setting", "token"))).toContain("Test the new token before saving");
+
+    // Test failure keeps <Save token> disabled and explains old token is kept.
+    h.tokenTestResult = { ok: false, error: "telegram: 401 Unauthorized" };
+    (one(root, "id", "al-in-token").props.onInput as (e: unknown) => void)({ currentTarget: { value: "123456:BAD-TOK" } });
+    click(one(root, "class", "btn al-token-test"));
+    await tick();
+    expect(textOf(one(root, "class", "al-token-test-state"))).toBe("telegram: 401 Unauthorized (current token unchanged)");
+    expect(one(root, "class", "btn al-token-save").props.disabled).toBe(true);
+
+    // Thrown error & empty error string paths also keep <Save token> disabled.
+    h.tokenTestResult = { ok: false, error: "" };
+    click(one(root, "class", "btn al-token-test"));
+    await tick();
+    expect(textOf(one(root, "class", "al-token-test-state"))).toBe("token test failed (current token unchanged)");
+
+    h.refuseCall = { fn: "testToken", err: new Error("502 proxy timeout") };
+    click(one(root, "class", "btn al-token-test"));
+    await tick();
+    expect(textOf(one(root, "class", "al-token-test-state"))).toContain("proxy timeout (current token unchanged)");
+    h.refuseCall = null;
+
+    // Cancel returns cleanly to masked view without calling putClusterAlertToken.
+    click(one(root, "class", "btn al-token-cancel"));
+    expect(byProp(root, "id", "al-in-token")).toHaveLength(0);
+    expect(textOf(one(root, "class", "al-token-masked"))).toBe("••••••••••••");
+    expect(h.tokens).toHaveLength(0);
+
+    // Keyboard g -> j -> Enter on token row opens edit; Enter inside input tests candidate token.
+    const wrap = one(root, "class", "set-wrap al-dlg-wrap");
+    (wrap.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("g"));
+    (wrap.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("j"));
+    (wrap.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("Enter"));
+    expect(byProp(root, "id", "al-in-token")).toHaveLength(1);
+    h.tokenTestResult = { ok: true, botName: "new_k9w_bot", ms: 42 };
+    (one(root, "id", "al-in-token").props.onInput as (e: unknown) => void)({ currentTarget: { value: "123456:GOOD-TOK" } });
+    (one(root, "id", "al-in-token").props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("Enter"));
+    await tick();
+    expect(textOf(one(root, "class", "al-token-test-state"))).toBe("ok · @new_k9w_bot (42 ms) — click Save token to replace");
+    expect(one(root, "class", "btn al-token-save").props.disabled).toBe(false);
+
+    // Editing input after a successful test clears verification and disables <Save token>.
+    (one(root, "id", "al-in-token").props.onInput as (e: unknown) => void)({ currentTarget: { value: "123456:GOOD-TOK-2" } });
+    expect(one(root, "class", "btn al-token-save").props.disabled).toBe(true);
+
+    // Stale in-flight test resolving after Cancel is ignored.
+    let resolveGate!: () => void;
+    h.tokenTestGate = new Promise<void>((r) => (resolveGate = r));
+    click(one(root, "class", "btn al-token-test"));
+    expect(textOf(one(root, "class", "al-token-test-state"))).toBe("testing bot token…");
+    click(one(root, "class", "btn al-token-cancel"));
+    resolveGate();
+    await tick();
+    expect(byProp(root, "class", "al-token-test-state")).toHaveLength(0);
+    h.tokenTestGate = null;
+
+    // Test ok without botName renders "ok (10 ms) — click Save token to replace"; save failure keeps edit open.
+    click(one(root, "class", "btn al-token-edit"));
+    h.tokenTestResult = { ok: true, ms: 10 };
+    (one(root, "id", "al-in-token").props.onInput as (e: unknown) => void)({ currentTarget: { value: "123456:VERIFIED-TOK" } });
+    click(one(root, "class", "btn al-token-test"));
+    await tick();
+    expect(textOf(one(root, "class", "al-token-test-state"))).toBe("ok (10 ms) — click Save token to replace");
+
+    h.refuseCall = { fn: "putToken", err: new Error("403 forbidden") };
+    click(one(root, "class", "btn al-token-save"));
+    await tick();
+    expect(textOf(root)).toContain("forbidden");
+    expect(byProp(root, "id", "al-in-token")).toHaveLength(1);
+    h.refuseCall = null;
+
+    // Pressing Enter inside verified input triggers <Save token>, saves via step-up, and returns to masked view.
+    h.tokens.length = 0;
+    onChanged.mockClear();
+    (one(root, "id", "al-in-token").props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("Enter"));
+    await tick();
+    expect(h.tokens).toEqual([["prod", "123456:VERIFIED-TOK"]]);
+    expect(onChanged).toHaveBeenCalled();
+    expect(flash).toHaveBeenCalledWith("bot token saved for prod", "info");
+    expect(byProp(root, "id", "al-in-token")).toHaveLength(0);
+    expect(textOf(one(root, "class", "al-token-masked"))).toBe("••••••••••••");
+    dispose();
+
+    // Unmount during in-flight test (both resolve and reject paths) is safely ignored.
+    let g2!: () => void;
+    h.tokenTestGate = new Promise<void>((r) => (g2 = r));
+    const dUnm = mountDialog();
+    await tick();
+    click(one(dUnm.root, "class", "btn al-token-edit"));
+    (one(dUnm.root, "id", "al-in-token").props.onInput as (e: unknown) => void)({ currentTarget: { value: "123456:RACE-1" } });
+    click(one(dUnm.root, "class", "btn al-token-test"));
+    dispose();
+    g2();
+    await tick();
+
+    h.tokenTestGate = new Promise<void>((r) => (g2 = r));
+    h.refuseCall = { fn: "testToken", err: new Error("boom") };
+    const dUnm2 = mountDialog();
+    await tick();
+    click(one(dUnm2.root, "class", "btn al-token-edit"));
+    (one(dUnm2.root, "id", "al-in-token").props.onInput as (e: unknown) => void)({ currentTarget: { value: "123456:RACE-2" } });
+    click(one(dUnm2.root, "class", "btn al-token-test"));
+    dispose();
+    g2();
+    await tick();
+    h.tokenTestGate = null;
+    h.refuseCall = null;
+  });
+
+  it("blocks untested replacement token on Save, supports first-time setup with optional Test, and handles clear/undo/embedded step-up", async () => {
+    // 1) Embedded mode: untested replacement token blocks Save alone, and saves other changes while skipping token.
+    h.views.prod = makeView("prod", { tokenSet: true, enabled: false });
+    let emb: ClusterAlertsPanelHandle | undefined;
+    const embRoot = createNode("root");
+    dispose = render(
+      () =>
+        createComponent(ClusterAlertsPanel as any, {
+          cluster: { id: "prod" },
+          embedded: true,
+          onFlash: flash,
+          ref: (a: ClusterAlertsPanelHandle) => (emb = a),
+        }),
+      embRoot,
+    );
+    await tick();
+    click(one(embRoot, "class", "btn al-token-edit"));
+    (one(embRoot, "id", "al-in-token").props.onInput as (e: unknown) => void)({ currentTarget: { value: "123456:UNTESTED" } });
+    expect(await emb!.save()).toBe("test the new bot token before saving it");
+    expect(h.tokens).toHaveLength(0);
+
+    // Toggle switch as well: switch saves, untested token is NOT saved, returns warning so modal stays open.
+    click(one(embRoot, "id", "al-in-enabled"));
+    expect(await emb!.save()).toBe("alert settings saved; untested bot token was not saved (keeping current token)");
+    expect(h.switches).toEqual([["prod", true]]);
+    expect(h.tokens).toHaveLength(0);
+
+    // Step-up cancellation on <Save token> inside embedded mode shows friendly cancelled message.
+    const { ApiError } = await import("../../api");
+    click(one(embRoot, "class", "btn al-token-test"));
+    await tick();
+    h.refuseStepUp = new ApiError(401, "stepup_required", "step up");
+    click(one(embRoot, "class", "btn al-token-save"));
+    await tick();
+    expect(textOf(embRoot)).toContain("cancelled: saving needs a two-factor verification");
+    h.refuseStepUp = null;
+    dispose();
+
+    // 2) Standalone Save bar with untested token (alone & alongside other dirty changes) and clear-token exit/undo.
+    h.switches.length = 0;
+    h.views.prod = makeView("prod", { tokenSet: true, enabled: false });
+    const dStand = mountDialog();
+    await tick();
+    const saveBtn = findAll(one(dStand.root, "aria-label", "Save actions"), "button")[0]!;
+    click(one(dStand.root, "class", "btn al-token-edit"));
+    (one(dStand.root, "id", "al-in-token").props.onInput as (e: unknown) => void)({ currentTarget: { value: "123456:UNTESTED" } });
+    click(saveBtn);
+    await tick();
+    expect(flash).toHaveBeenCalledWith("test the new bot token before saving it", "warn");
+    expect(h.tokens).toHaveLength(0);
+
+    click(one(dStand.root, "id", "al-in-enabled"));
+    click(saveBtn);
+    await tick();
+    expect(h.switches).toEqual([["prod", true]]);
+    expect(h.tokens).toHaveLength(0);
+    expect(flash).toHaveBeenCalledWith("alert settings saved; untested bot token was not saved (keeping current token)", "warn");
+
+    // Clicking clear (×) while editing exits edit mode and undo (↶) returns to masked view.
+    click(one(dStand.root, "data-act", "token-clear"));
+    expect(byProp(dStand.root, "id", "al-in-token")).toHaveLength(0);
+    expect(textOf(one(dStand.root, "data-setting", "token"))).toContain("will clear on save");
+    click(one(dStand.root, "aria-label", "Undo bot token change"));
+    expect(textOf(one(dStand.root, "class", "al-token-masked"))).toBe("••••••••••••");
+    dispose();
+
+    // 3) First-time setup (tokenSet: false): direct input + optional <Test>, Save without testing works.
+    h.tokens.length = 0;
+    h.tokenTests.length = 0;
+    h.views.prod = makeView("prod", { tokenSet: false, tokenSource: undefined, linked: false });
+    const dFirst = mountDialog();
+    await tick();
+    const firstIn = one(dFirst.root, "id", "al-in-token");
+    expect(byProp(dFirst.root, "class", "btn al-token-edit")).toHaveLength(0);
+    expect(byProp(dFirst.root, "class", "btn al-token-save")).toHaveLength(0);
+    expect(byProp(dFirst.root, "class", "btn al-token-cancel")).toHaveLength(0);
+    expect(byProp(dFirst.root, "class", "btn al-token-test")).toHaveLength(1);
+
+    (firstIn.props.onInput as (e: unknown) => void)({ currentTarget: { value: "123456:FIRST-TOK" } });
+    (firstIn.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("Enter")); // blurs back to list without testing
+    click(one(dFirst.root, "class", "btn al-token-test"));
+    await tick();
+    expect(textOf(one(dFirst.root, "class", "al-token-test-state"))).toBe("ok · @k9w_bot (25 ms)");
+
+    // Also verify Save works on first-time setup even without running <Test>.
+    (firstIn.props.onInput as (e: unknown) => void)({ currentTarget: { value: "123456:FIRST-UNTESTED" } });
+    click(findAll(one(dFirst.root, "aria-label", "Save actions"), "button")[0]!);
+    await tick();
+    expect(h.tokens).toEqual([["prod", "123456:FIRST-UNTESTED"]]);
+    expect(textOf(one(dFirst.root, "class", "al-token-masked"))).toBe("••••••••••••");
     dispose();
   });
 });

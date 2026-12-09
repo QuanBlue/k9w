@@ -120,6 +120,19 @@ const ACCESS: GColumn[] = [
     ),
   },
   {
+    name: "ALERTS",
+    line: "Telegram alerts switch and setup state for the cluster.",
+    values: one(
+      v("on", "ok", "enabled, bot token stored, group linked", "press n to view or edit"),
+      v("on (no bot)", "warn", "enabled, but no Telegram bot token yet", "press n to set a token"),
+      v("on (unlinked)", "warn", "enabled with token, no Telegram group linked", "press n to generate /link code"),
+      v("on (2 open)", "warn", "enabled, 2 alerts currently open", "press n to see open alerts"),
+      v("off", "err", "Telegram alerts are turned off", "press n to turn on"),
+      v("err", "err", "polling Telegram failed", "press n to inspect the error"),
+      NOT_YET,
+    ),
+  },
+  {
     name: "MARK",
     line: "The label and colour an administrator gave the cluster.",
     values: one(v("PROD", "plain", "shown in the header, the picker and the overview", "m changes it"), v("(empty)", "dim", "no mark", "m sets one")),
@@ -157,7 +170,7 @@ export const CLUSTER_PAGES: readonly GPage[] = [
     terms: [
       ["Connection", "Can k9w reach the cluster, and how does it sign in? MODE, STATUS, LATENCY, LAST ERROR, AUTH, SERVER."],
       ["Capacity", "What the cluster runs and how busy it is. VERSION, NODES, CPU, MEM."],
-      ["Access", "Who may use it, whether its RBAC is applied, and its names. ACCESS, RBAC, MARK, ID, NAME, UPDATED."],
+      ["Access", "Who may use it, whether its RBAC is applied, its alerts, and its names. ACCESS, RBAC, ALERTS, MARK, ID, NAME, UPDATED."],
       ["Terms", "The words this section uses: primary cluster, access table, RBAC manifest, ceiling."],
     ],
   },

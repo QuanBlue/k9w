@@ -176,10 +176,22 @@ func (c *conn) maxExec() int {
 }
 
 func (c *conn) execIdle() time.Duration {
+	if c.h != nil && c.h.ExecIdleFn != nil {
+		if d := c.h.ExecIdleFn(); d > 0 {
+			return d
+		}
+	}
 	if c.h != nil && c.h.ExecIdleTimeout > 0 {
 		return c.h.ExecIdleTimeout
 	}
 	return defaultExecIdle
+}
+
+func (c *conn) execEnabled() bool {
+	if c.h != nil && c.h.ExecEnabledFn != nil {
+		return c.h.ExecEnabledFn()
+	}
+	return c.h != nil && c.h.ExecEnabled
 }
 
 func streamErrFrame(id string, err error) []byte {
@@ -428,7 +440,7 @@ func (b *lineBatch) read(ctx context.Context, r io.Reader) error {
 func (c *conn) exec(m ClientMsg) {
 	ev := AuditEvent{Action: "exec.start", User: c.id.Username, SourceIP: c.clientIP(), Resource: "pods/exec",
 		Namespace: m.NS, Name: m.Pod, Container: m.Container, Cluster: c.id.Cluster, Command: auditCommand(m.Command)}
-	if c.h == nil || !c.h.ExecEnabled {
+	if !c.execEnabled() {
 		ev.Outcome = "denied: feature_disabled"
 		c.audit(ev)
 		c.enqueue(errReasonFrame(m.ID, http.StatusForbidden, "feature_disabled", "shell access is disabled on this server"))

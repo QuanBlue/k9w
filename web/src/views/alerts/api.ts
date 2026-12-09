@@ -127,12 +127,17 @@ export interface AlertsView {
   limits: { questionsPerHour: number; questionsPerUserPerMinute: number };
 }
 
+export type TokenTestResult =
+  | { ok: true; botName?: string; ms: number }
+  | { ok: false; error: string };
+
 const clusterBase = (cluster: string) => `/api/admin/clusters/${encodeURIComponent(cluster)}/alerts`;
 
 export const listAlertsOverview = (o: { background?: boolean } = {}) => request<AlertsOverview>("/api/admin/alerts", o);
 export const getClusterAlerts = (cluster: string, o: { background?: boolean } = {}) => request<AlertsView>(clusterBase(cluster), o);
 export const setClusterAlertsEnabled = (cluster: string, enabled: boolean) => request<AlertsView>(`${clusterBase(cluster)}/enabled`, { method: "PUT", body: { enabled } });
 export const putClusterAlertToken = (cluster: string, token: string) => request<AlertsView>(`${clusterBase(cluster)}/token`, { method: "PUT", body: { token } });
+export const testClusterAlertToken = (cluster: string, token: string) => request<TokenTestResult>(`${clusterBase(cluster)}/token/test`, { method: "POST", body: { token } });
 export const deleteClusterAlertToken = (cluster: string) => request<AlertsView>(`${clusterBase(cluster)}/token`, { method: "DELETE" });
 export const putClusterAlertSettings = (cluster: string, s: AlertSettingsPatch) => request<AlertSettings>(`${clusterBase(cluster)}/settings`, { method: "PUT", body: s });
 export const newClusterLinkCode = (cluster: string) => request<{ code: string; expires: string }>(`${clusterBase(cluster)}/link-code`, { method: "POST", body: {} });

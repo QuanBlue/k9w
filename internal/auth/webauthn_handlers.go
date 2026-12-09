@@ -751,7 +751,7 @@ func (s *Service) handlePasskeyDelete(w http.ResponseWriter, r *http.Request) er
 		return err
 	}
 	// Until then every copy of the old cookie has idled out.
-	until := minTime(now.Add(s.idle+clockSkew), s.expiry(old))
+	until := minTime(now.Add(s.idleTimeout()+clockSkew), s.expiry(old))
 	replaced, found := false, ""
 	u, err := s.users.Update(r.Context(), sess.Username, func(u *store.User) error {
 		if u.Disabled || !old.matches(*u) {

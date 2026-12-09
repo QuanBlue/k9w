@@ -56,6 +56,9 @@ func (s *Service) pollToken(ctx context.Context, tok, tokHash string, getCluster
 				var me tgUser
 				if me, err = c.getMe(ctx); err == nil {
 					self = botSelf{id: me.ID, name: me.Username}
+					if cerr := c.setMyCommands(ctx); cerr != nil && ctx.Err() == nil {
+						s.log.Warn("alerts: cannot register bot commands", "err", cerr)
+					}
 				} else {
 					c = nil
 				}
@@ -312,6 +315,32 @@ func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self
 			s.reply(ctx, c, m.Chat.ID, m.MessageID, formatHelp(linkedClusters))
 			return
 		}
+	case isCmd && (cmd == "/new" || cmd == "/reset"):
+		target := linkedClusters[0]
+		question := strings.TrimSpace(rest)
+		if len(linkedClusters) > 1 {
+			if head, tail, ok := strings.Cut(question, " "); ok && slices.Contains(linkedClusters, head) {
+				target, question = head, strings.TrimSpace(tail)
+			} else if slices.Contains(linkedClusters, question) {
+				target, question = question, ""
+			}
+		}
+		if err := mutate(ctx, s.o.Backend, clusterKey(target, keyRuntime), func(rt *runtime) error {
+			if rt.ActiveConv == "" && rt.ActiveAt.IsZero() {
+				return errKeep
+			}
+			rt.ActiveConv = ""
+			rt.ActiveAt = time.Time{}
+			return nil
+		}); err != nil {
+			s.log.Warn("alerts: cannot reset the conversation", "cluster", target, "err", err)
+		}
+		if question == "" {
+			s.reply(ctx, c, m.Chat.ID, m.MessageID, "🔄 Started a new conversation for <code>"+escape(target)+"</code>. Next question will start fresh.")
+			return
+		}
+		s.enqueue(ctx, c, ask{cluster: target, chat: m.Chat.ID, replyTo: m.MessageID, text: question, user: *m.From})
+		return
 	case isCmd && (cmd == "/help" || cmd == "/start"):
 		s.reply(ctx, c, m.Chat.ID, m.MessageID, formatHelp(linkedClusters))
 		return
@@ -348,9 +377,16 @@ func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self
 			}
 			data = clipRunes(m.ReplyTo.Text, 3000)
 		}
-	} else if len(linkedClusters) > 1 {
-		if head, tail, ok := strings.Cut(strings.TrimSpace(text), " "); ok && strings.TrimSpace(tail) != "" && slices.Contains(linkedClusters, head) {
-			target, text = head, strings.TrimSpace(tail)
+	} else {
+		if len(linkedClusters) > 1 {
+			if head, tail, ok := strings.Cut(strings.TrimSpace(text), " "); ok && strings.TrimSpace(tail) != "" && slices.Contains(linkedClusters, head) {
+				target, text = head, strings.TrimSpace(tail)
+			}
+		}
+		if rt, rerr := decode[runtime](snap.Data, clusterKey(target, keyRuntime)); rerr == nil {
+			if rt.ActiveConv != "" && !rt.ActiveAt.IsZero() && s.now().Sub(rt.ActiveAt) < activeConvTTL {
+				conv = rt.ActiveConv
+			}
 		}
 	}
 	s.enqueue(ctx, c, ask{cluster: target, chat: m.Chat.ID, replyTo: m.MessageID, conv: conv, text: text, data: data, user: *m.From})
@@ -375,6 +411,24 @@ func (s *Service) onCallback(ctx context.Context, c *client, cb *tgCallback, clu
 	}
 	if len(linkedClusters) == 0 {
 		answer(notLinkedText)
+		return
+	}
+	if clusterID, ok := strings.CutPrefix(cb.Data, "new:"); ok {
+		if !slices.Contains(linkedClusters, clusterID) {
+			answer(notLinkedText)
+			return
+		}
+		if err := mutate(ctx, s.o.Backend, clusterKey(clusterID, keyRuntime), func(rt *runtime) error {
+			if rt.ActiveConv == "" && rt.ActiveAt.IsZero() {
+				return errKeep
+			}
+			rt.ActiveConv = ""
+			rt.ActiveAt = time.Time{}
+			return nil
+		}); err != nil {
+			s.log.Warn("alerts: cannot reset the conversation", "cluster", clusterID, "err", err)
+		}
+		answer("Started a new conversation")
 		return
 	}
 	id, ok := strings.CutPrefix(cb.Data, "ask:")
@@ -523,8 +577,11 @@ func (s *Service) answerOne(ctx context.Context, q ask) {
 	replyTo := q.replyTo
 	for i, chunk := range chunks {
 		var buttons []button
-		if u := s.linkFor(q.cluster); u != "" && i == len(chunks)-1 {
-			buttons = []button{{Text: "Open in k9w", URL: u}}
+		if i == len(chunks)-1 {
+			if u := s.linkFor(q.cluster); u != "" {
+				buttons = append(buttons, button{Text: "Open in k9w", URL: u})
+			}
+			buttons = append(buttons, button{Text: "New chat", Data: "new:" + q.cluster})
 		}
 		id, err := c.send(ctx, q.chat, chunk, replyTo, buttons)
 		if err != nil {
@@ -544,6 +601,8 @@ func (s *Service) answerOne(ctx context.Context, q ask) {
 		if n := len(rt.Threads) - maxThreads; n > 0 {
 			rt.Threads = rt.Threads[n:]
 		}
+		rt.ActiveConv = a.Conv
+		rt.ActiveAt = s.now()
 		return nil
 	}); err != nil {
 		s.log.Warn("alerts: cannot remember the thread", "cluster", q.cluster, "err", err)

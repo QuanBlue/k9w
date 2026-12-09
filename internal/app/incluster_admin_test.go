@@ -2,7 +2,9 @@ package app
 
 import (
 	"context"
+	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -23,6 +25,10 @@ func newClusterEnv(t *testing.T, extra ...string) *env { return newClusterEnvDir
 
 // newClusterEnvDir is newClusterEnv with a data dir (--data-dir, a volume).
 func newClusterEnvDir(t *testing.T, dataDir string, extra ...string) *env {
+	return newClusterEnvWithDeps(t, dataDir, nil, extra...)
+}
+
+func newClusterEnvWithDeps(t *testing.T, dataDir string, mod func(*Deps), extra ...string) *env {
 	t.Helper()
 	srv := httptest.NewUnstartedServer(nil)
 	addr := srv.Listener.Addr().String()
@@ -41,11 +47,15 @@ func newClusterEnvDir(t *testing.T, dataDir string, extra ...string) *env {
 	ub := store.NewMemoryBackend()
 	clk := &fakeClock{t: time.Now().Truncate(30 * time.Second).Add(time.Second)}
 	ab := &syncBuffer{}
-	a, err := New(context.Background(), cfg, Deps{
+	deps := Deps{
 		Factory: f, UsersBackend: ub, KeysBackend: store.NewMemoryBackend(), Audit: ab, Now: clk.Now,
 		PasswordParams: cheap, RecheckInterval: 20 * time.Millisecond, Version: "v0.0.0-test",
 		ClusterTest: fakeClusterTest, ClusterRateLimit: envClusterLimit,
-	})
+	}
+	if mod != nil {
+		mod(&deps)
+	}
+	a, err := New(context.Background(), cfg, deps)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +137,7 @@ func TestClusterAuditFollowsNewEvents(t *testing.T) {
 	}
 }
 
-func TestClusterSettingsAreReadOnly(t *testing.T) {
+func TestClusterSettingsLiveAndManaged(t *testing.T) {
 	e := newClusterEnv(t, "--feature-exec", "--session-idle-timeout=45m")
 	c := adminClient(t, e)
 	r := c.do(http.MethodGet, "/api/admin/settings", "")
@@ -135,18 +145,34 @@ func TestClusterSettingsAreReadOnly(t *testing.T) {
 		t.Fatalf("%d %s", r.status, r.body)
 	}
 	m := r.json()
-	if m["readOnly"] != true || !strings.Contains(m["hint"].(string), "Helm") || m["pending"] != nil {
-		t.Fatalf("readOnly/hint/pending: %s", r.body)
+	if m["readOnly"] != false || m["live"] != true || m["file"] != "Secret "+store.SettingsSecretName || !strings.Contains(m["hint"].(string), store.SettingsSecretName) || m["pending"] != nil {
+		t.Fatalf("readOnly/live/file/hint/pending: %s", r.body)
 	}
 	rows, _ := m["settings"].([]any)
 	// The backup keys are in Admin > Backup (backupSettingsAPI).
 	if want := len(settings.Keys) - len(settings.InGroup(settings.GroupBackup)); len(rows) != want {
 		t.Fatalf("%d rows, want %d", len(rows), want)
 	}
-	byKey := map[string]map[string]any{}
-	for _, x := range rows {
-		row := x.(map[string]any)
-		byKey[row["key"].(string)] = row
+	indexByKey := func(list []any) map[string]map[string]any {
+		out := make(map[string]map[string]any, len(list))
+		for _, x := range list {
+			row := x.(map[string]any)
+			out[row["key"].(string)] = row
+		}
+		return out
+	}
+	byKey := indexByKey(rows)
+	for _, k := range []string{"read-only", "feature-exec", "feature-secret-reveal", "session-idle-timeout", "session-absolute-timeout", "exec-idle-timeout", "feature-port-forward"} {
+		row := byKey[k]
+		if row == nil || row["readOnly"] == true || row["readOnlyReason"] != nil {
+			t.Fatalf("%s should be live-editable: %v", k, row)
+		}
+	}
+	for _, k := range []string{"listen", "external-url", "groups", "trusted-proxies", "kubeconfig", "context", "feature-ai", "log-level"} {
+		row := byKey[k]
+		if row == nil || row["readOnly"] != true || strings.TrimSpace(row["readOnlyReason"].(string)) == "" {
+			t.Fatalf("%s should be read-only with reason: %v", k, row)
+		}
 	}
 	if v := byKey["session-idle-timeout"]; v["value"] != "45m0s" || v["source"] != "flag" || v["help"] == "" {
 		t.Fatalf("session-idle-timeout: %v", v)
@@ -157,16 +183,102 @@ func TestClusterSettingsAreReadOnly(t *testing.T) {
 	if v := byKey["read-only"]; v["source"] != "default" {
 		t.Fatalf("read-only: %v", v)
 	}
-	if strings.Contains(string(r.body), `"source":"web"`) {
-		t.Fatalf("a cluster has no web values: %s", r.body)
+
+	// Super-admin saves live runtime edits without restarting pods.
+	wr := put(c, `{"values":{"read-only":"false","feature-exec":"false","session-idle-timeout":"20m"}}`)
+	if wr.status != 200 {
+		t.Fatalf("live PUT = %d %s", wr.status, wr.body)
+	}
+	wm := wr.json()
+	if wm["restarting"] != false || wm["confirmBy"] != nil {
+		t.Fatalf("live PUT response = %s", wr.body)
+	}
+	r2 := c.do(http.MethodGet, "/api/admin/settings", "")
+	byKey2 := indexByKey(r2.json()["settings"].([]any))
+	if byKey2["read-only"]["value"] != "false" || byKey2["read-only"]["source"] != "web" {
+		t.Fatalf("read-only after save: %v", byKey2["read-only"])
+	}
+	if byKey2["feature-exec"]["value"] != "false" || byKey2["feature-exec"]["source"] != "web" {
+		t.Fatalf("feature-exec after save: %v", byKey2["feature-exec"])
+	}
+	if byKey2["session-idle-timeout"]["value"] != "20m0s" || byKey2["session-idle-timeout"]["source"] != "web" {
+		t.Fatalf("session-idle-timeout after save: %v", byKey2["session-idle-timeout"])
+	}
+	me := c.do(http.MethodGet, "/api/me", "").json()
+	feats := me["features"].(map[string]any)
+	if feats["readOnly"] != false || feats["exec"] != false {
+		t.Fatalf("/api/me features after live save = %v", feats)
 	}
 
-	expect(t, put(c, `{"values":{"read-only":"false"}}`), 409, "settings_managed")
-	expect(t, c.post("/api/admin/settings/confirm", ""), 409, "settings_managed")
-	// Nothing was written or restarted: the values are the same.
-	if r2 := c.do(http.MethodGet, "/api/admin/settings", ""); string(r2.body) != string(r.body) {
-		t.Fatalf("settings changed:\n%s\n%s", r.body, r2.body)
+	// Resetting a live key restores its deployment value and source.
+	if rr := put(c, `{"values":{"read-only":null}}`); rr.status != 200 {
+		t.Fatalf("reset PUT = %d %s", rr.status, rr.body)
 	}
+	r3 := c.do(http.MethodGet, "/api/admin/settings", "")
+	byKey3 := indexByKey(r3.json()["settings"].([]any))
+	if byKey3["read-only"]["value"] != "true" || byKey3["read-only"]["source"] != "default" {
+		t.Fatalf("read-only after reset: %v", byKey3["read-only"])
+	}
+
+	// Helm-only keys stay read-only and refuse edits with 409 settings_managed.
+	expect(t, put(c, `{"values":{"listen":"0.0.0.0:9090"}}`), 409, "settings_managed")
+	expect(t, put(c, `{"values":{"groups":"k9w:super-admin"}}`), 409, "settings_managed")
+	expect(t, put(c, `{"values":{"feature-ai":"true"}}`), 409, "settings_managed")
+	expect(t, c.post("/api/admin/settings/confirm", ""), 409, "nothing_pending")
+
+	// Non-super-admin cannot view or edit settings.
+	e.addUser("eve", "k9w:editor")
+	ec := e.client()
+	ec.enroll("eve")
+	expect(t, ec.do(http.MethodGet, "/api/admin/settings", ""), 403, "admin_required")
+	expect(t, put(ec, `{"values":{"read-only":"false"}}`), 403, "admin_required")
+
+	t.Run("replica sync and live log level", func(t *testing.T) {
+		sharedSB := store.NewMemoryBackend()
+		lv1, lv2 := new(slog.LevelVar), new(slog.LevelVar)
+		e1 := newClusterEnvWithDeps(t, "", func(d *Deps) {
+			d.SettingsBackend = sharedSB
+			d.LogLevel = lv1
+		})
+		c1 := adminClient(t, e1)
+		if resp := put(c1, `{"values":{"log-level":"debug","feature-exec":"true"}}`); resp.status != 200 {
+			t.Fatalf("replica 1 live PUT = %d %s", resp.status, resp.body)
+		}
+		if lv1.Level() != slog.LevelDebug {
+			t.Fatalf("replica 1 level = %v, want debug", lv1.Level())
+		}
+
+		e2 := newClusterEnvWithDeps(t, "", func(d *Deps) {
+			d.SettingsBackend = sharedSB
+			d.LogLevel = lv2
+		})
+		if err := e2.app.runtime.Reload(context.Background()); err != nil {
+			t.Fatalf("replica 2 Reload: %v", err)
+		}
+		if lv2.Level() != slog.LevelDebug {
+			t.Fatalf("replica 2 level = %v, want debug", lv2.Level())
+		}
+		if !e2.app.runtime.Features().Exec {
+			t.Fatal("replica 2 Exec = false, want true")
+		}
+	})
+
+	t.Run("fallback to managed read-only when SettingsBackend fails", func(t *testing.T) {
+		eb := newClusterEnvWithDeps(t, "", func(d *Deps) {
+			d.SettingsBackend = failingBackend{loadErr: errors.New("no secret")}
+		}, "--feature-exec")
+		cb := adminClient(t, eb)
+		rb := cb.do(http.MethodGet, "/api/admin/settings", "")
+		if rb.status != 200 {
+			t.Fatalf("%d %s", rb.status, rb.body)
+		}
+		mb := rb.json()
+		if mb["readOnly"] != true || mb["live"] != nil || !strings.Contains(mb["hint"].(string), "Helm") {
+			t.Fatalf("fallback readOnly/live/hint = %s", rb.body)
+		}
+		expect(t, put(cb, `{"values":{"read-only":"false"}}`), 409, "settings_managed")
+		expect(t, cb.post("/api/admin/settings/confirm", ""), 409, "settings_managed")
+	})
 }
 
 // In a cluster the object storage settings of Admin > Backup are read-only:

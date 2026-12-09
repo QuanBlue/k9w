@@ -201,12 +201,14 @@ const closeTimeout = 15 * time.Second
 // buildApp assembles one generation: the app and its http.Server. The log
 // level may change with the settings, so the logger is made here.
 func buildApp(ctx context.Context, cfg *config.Config, sup *supervisor, stdout, stderr io.Writer) (*built, error) {
-	log := slog.New(slog.NewJSONHandler(stderr, &slog.HandlerOptions{Level: cfg.LogLevel}))
+	levelVar := new(slog.LevelVar)
+	levelVar.Set(cfg.LogLevel)
+	log := slog.New(slog.NewJSONHandler(stderr, &slog.HandlerOptions{Level: levelVar}))
 	// client-go logs through klog; keep its lines in the same JSON stream.
 	klog.SetSlogLogger(log.With("component", "client-go"))
 	applyMemoryLimit(log)
 
-	deps := app.Deps{Logger: log, Audit: stdout, Static: web.FS(), Built: web.Built(), Version: version}
+	deps := app.Deps{Logger: log, LogLevel: levelVar, Audit: stdout, Static: web.FS(), Built: web.Built(), Version: version}
 	// A restore of the state makes the supervisor build the app again.
 	deps.Reload = sup.Restart
 	if sup.store != nil {

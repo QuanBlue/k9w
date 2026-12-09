@@ -47,6 +47,7 @@ type fakeTelegram struct {
 	pollsBy   map[string]int
 	sent      []sentMessage
 	callbacks []string
+	commands  [][]tgCommand
 	nextID    int64
 	// fail maps a method to the description of an error answer; "parse"
 	// refuses only messages with a parse mode.
@@ -78,12 +79,13 @@ func (f *fakeTelegram) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var p struct {
-		Offset  int64  `json:"offset"`
-		Chat    int64  `json:"chat_id"`
-		Text    string `json:"text"`
-		Mode    string `json:"parse_mode"`
-		ReplyTo int64  `json:"reply_to_message_id"`
-		Markup  struct {
+		Offset   int64       `json:"offset"`
+		Chat     int64       `json:"chat_id"`
+		Text     string      `json:"text"`
+		Mode     string      `json:"parse_mode"`
+		ReplyTo  int64       `json:"reply_to_message_id"`
+		Commands []tgCommand `json:"commands"`
+		Markup   struct {
 			Rows [][]button `json:"inline_keyboard"`
 		} `json:"reply_markup"`
 	}
@@ -133,6 +135,9 @@ func (f *fakeTelegram) serve(w http.ResponseWriter, r *http.Request) {
 		reply(map[string]any{"message_id": f.nextID, "chat": map[string]any{"id": p.Chat}})
 	case "answerCallbackQuery":
 		f.callbacks = append(f.callbacks, p.Text)
+		reply(true)
+	case "setMyCommands":
+		f.commands = append(f.commands, p.Commands)
 		reply(true)
 	default:
 		reply(true)

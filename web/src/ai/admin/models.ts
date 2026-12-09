@@ -48,21 +48,27 @@ export function storedKey(p: FProvider, saved: AiProviderDoc | undefined, keySta
   return !!saved && saved.id === p.id.trim() && saved.type === p.type && sameBase(p.type, saved.baseURL, p.baseURL) && (keyState === "web" || keyState === "file");
 }
 
+/** The provider part of testing a newly typed shared key (never sends providerId so the old stored key is never used). */
+export function keyTestPlan(p: FProvider): { req?: Omit<ModelsRequest, "apiKey">; problem: string } {
+  if (!TYPES.includes(p.type as (typeof TYPES)[number])) return { problem: "choose the provider type first" };
+  const url = p.baseURL.trim();
+  const bad = baseURLProblem(url, p.allowInsecure);
+  if (bad) return { problem: `base URL: ${bad}` };
+  if (p.type === COMPAT && url === "") return { problem: "enter the base URL of the provider first" };
+  return { req: { type: p.type, baseURL: url, allowInsecure: p.allowInsecure }, problem: "" };
+}
+
 /**
  * The provider part of a live check of one model (the add row, or the check button of a
  * model that is not saved), without its key; `problem` says why there is none. A key is
  * optional but for anthropic; the server tells a refused key.
  */
 export function checkPlan(p: FProvider, o: { typedKey: boolean; saved: AiProviderDoc | undefined; keyState: KeySource | undefined }): { req?: Omit<ModelsRequest, "apiKey">; problem: string } {
-  if (!TYPES.includes(p.type as (typeof TYPES)[number])) return { problem: "choose the provider type first" };
-  const url = p.baseURL.trim();
-  const bad = baseURLProblem(url, p.allowInsecure);
-  if (bad) return { problem: `base URL: ${bad}` };
-  if (p.type === COMPAT && url === "") return { problem: "enter the base URL of the provider first" };
+  const base = keyTestPlan(p);
+  if (!base.req) return base;
   const stored = storedKey(p, o.saved, o.keyState);
   if (p.type === "anthropic" && !o.typedKey && !stored) return { problem: "enter the shared key of the provider first: the check needs it" };
-  const req = { type: p.type, baseURL: url, allowInsecure: p.allowInsecure, ...(stored ? { providerId: p.id.trim() } : {}) };
-  return { req, problem: "" };
+  return { req: { ...base.req, ...(stored ? { providerId: p.id.trim() } : {}) }, problem: "" };
 }
 
 /**

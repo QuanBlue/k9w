@@ -201,6 +201,10 @@
 .aia-keyline {
   padding-top: 10px;
 }
+.aia-keyline .btn,
+.aia-keyline .sec-masked {
+  margin-top: 0;
+}
 .aia-addprov,
 .aia-addrow {
   padding: 8px 1ch 4px 3ch;
@@ -244,9 +248,29 @@
   padding-bottom: 8px;
 }
 .aia-key-input {
-  width: 52ch;
+  width: 44ch;
   max-width: 100%;
   flex: none;
+}
+.aia-key-masked {
+  display: inline-flex;
+  align-items: center;
+  height: calc(var(--row-h) + 8px);
+  padding: 0 1.2ch;
+  border: 1px solid var(--sep);
+  background: color-mix(in srgb, var(--sep) 22%, transparent);
+  color: var(--text);
+  letter-spacing: 0.12em;
+  user-select: none;
+}
+.aia-key-status {
+  color: var(--dim);
+}
+.aia-key-status.aia-keystate-web {
+  color: var(--on);
+}
+.aia-key-status.aia-keystate-file {
+  color: var(--info-label);
 }
 .aia-addrow .set-input {
   width: 28ch;
@@ -254,6 +278,20 @@
 }
 .aia-keynote {
   color: var(--on);
+}
+.aia-key-test-state {
+  color: var(--dim);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.aia-key-test-state:empty {
+  display: none;
+}
+.aia-key-test-state.aia-check-ok {
+  color: var(--on);
+}
+.aia-key-test-state.aia-check-err {
+  color: var(--error);
 }
 .aia-check {
   flex-basis: 100%;

@@ -21,6 +21,7 @@ export default function KeysDialog(props: KeysDialogProps): JSX.Element {
   const [loadErr, setLoadErr] = createSignal("");
   const [busy, setBusy] = createSignal("");
   const [msgs, setMsgs] = createSignal<Record<string, { text: string; bad: boolean }>>({});
+  const [editingKeys, setEditingKeys] = createSignal<Record<string, boolean>>({});
   let changed = false;
   let root!: HTMLDivElement;
 
@@ -36,7 +37,9 @@ export default function KeysDialog(props: KeysDialogProps): JSX.Element {
   }
   /** The rows are drawn again after a change: the focus goes back to the provider's input (or the dialog), so Esc still closes it. */
   const refocus = (id?: string) =>
-    queueMicrotask(() => (root.querySelector<HTMLElement>(id ? `[data-provider="${id}"] .aikeys-input` : ".aikeys-input") ?? root).focus());
+    queueMicrotask(() =>
+      (root.querySelector<HTMLElement>(id ? `[data-provider="${id}"] .aikeys-input, [data-provider="${id}"] .aikeys-edit` : ".aikeys-input, .aikeys-edit") ?? root).focus(),
+    );
   onMount(async () => {
     await load();
     refocus();
@@ -50,6 +53,7 @@ export default function KeysDialog(props: KeysDialogProps): JSX.Element {
       const out = await sendKey(input, (key) => putUserKey(r.id, key));
       if (out.problem) return say(r.id, out.problem, true);
       changed = true;
+      setEditingKeys((m) => ({ ...m, [r.id]: false }));
       say(r.id, "key saved");
       await load();
       refocus(r.id);
@@ -67,6 +71,7 @@ export default function KeysDialog(props: KeysDialogProps): JSX.Element {
     try {
       await deleteUserKey(r.id);
       changed = true;
+      setEditingKeys((m) => ({ ...m, [r.id]: false }));
       say(r.id, "key deleted");
       await load();
       refocus(r.id);
@@ -101,8 +106,9 @@ export default function KeysDialog(props: KeysDialogProps): JSX.Element {
               </Show>
               <For each={keyRows(ps())}>
                 {(r) => {
-                  let input!: HTMLInputElement;
+                  let input: HTMLInputElement | undefined;
                   const msg = () => msgs()[r.id];
+                  const editing = () => !r.hasOwn || !!editingKeys()[r.id];
                   return (
                     <form
                       class="aikeys-row"
@@ -110,38 +116,60 @@ export default function KeysDialog(props: KeysDialogProps): JSX.Element {
                       data-provider={r.id}
                       onSubmit={(e) => {
                         e.preventDefault();
-                        if (r.canSet) void save(r, input);
+                        if (r.canSet && input) void save(r, input);
                       }}
                     >
                       <span class="aikeys-name">{r.label}</span>
                       <span class="aikeys-id">{r.id}</span>
                       <span class="aikeys-state">{r.state}</span>
                       <Show when={r.canSet}>
-                        <label class="sr-only" for={`aikey-${r.id}`}>
-                          API key for {r.label}
-                        </label>
-                        <input
-                          ref={input}
-                          id={`aikey-${r.id}`}
-                          class="aikeys-input"
-                          type="password"
-                          autocomplete="off"
-                          autocapitalize="off"
-                          spellcheck={false}
-                          maxlength="600"
-                          placeholder={r.hasOwn ? "new key (replaces yours)" : "paste your key"}
-                          disabled={busy() !== ""}
-                        />
-                        <span class="aikeys-btns">
-                          <button type="submit" class="btn aikeys-set" disabled={busy() !== ""}>
-                            &lt;{r.action}&gt;
-                          </button>
-                          <Show when={r.hasOwn}>
-                            <button type="button" class="btn btn-danger aikeys-delete" disabled={busy() !== ""} onClick={() => void remove(r)}>
-                              &lt;Delete&gt;
+                        <Show
+                          when={editing()}
+                          fallback={
+                            <>
+                              <span class="sec-masked aikeys-masked" aria-label={`API key for ${r.label} is set`}>
+                                ••••••••••••
+                              </span>
+                              <span class="aikeys-btns">
+                                <button type="button" class="btn aikeys-edit" disabled={busy() !== ""} onClick={() => setEditingKeys((m) => ({ ...m, [r.id]: true }))}>
+                                  &lt;Edit&gt;
+                                </button>
+                                <button type="button" class="btn btn-danger aikeys-delete" disabled={busy() !== ""} onClick={() => void remove(r)}>
+                                  &lt;Delete&gt;
+                                </button>
+                              </span>
+                            </>
+                          }
+                        >
+                          <label class="sr-only" for={`aikey-${r.id}`}>
+                            API key for {r.label}
+                          </label>
+                          <input
+                            ref={input}
+                            id={`aikey-${r.id}`}
+                            class="aikeys-input"
+                            type="password"
+                            autocomplete="off"
+                            autocapitalize="off"
+                            spellcheck={false}
+                            maxlength="600"
+                            placeholder={r.hasOwn ? "new key (replaces yours)" : "paste your key"}
+                            disabled={busy() !== ""}
+                          />
+                          <span class="aikeys-btns">
+                            <button type="submit" class="btn aikeys-set" disabled={busy() !== ""}>
+                              &lt;{r.action}&gt;
                             </button>
-                          </Show>
-                        </span>
+                            <Show when={r.hasOwn}>
+                              <button type="button" class="btn btn-dim aikeys-cancel" disabled={busy() !== ""} onClick={() => setEditingKeys((m) => ({ ...m, [r.id]: false }))}>
+                                &lt;Cancel&gt;
+                              </button>
+                              <button type="button" class="btn btn-danger aikeys-delete" disabled={busy() !== ""} onClick={() => void remove(r)}>
+                                &lt;Delete&gt;
+                              </button>
+                            </Show>
+                          </span>
+                        </Show>
                       </Show>
                       <Show when={msg()?.text}>
                         <span class="aikeys-msg" classList={{ "aikeys-bad": msg()!.bad }} role={msg()!.bad ? "alert" : "status"}>

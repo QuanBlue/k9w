@@ -178,8 +178,13 @@ describe("MetricsDialog", () => {
     const { root, dispose } = mount({ cluster: cluster("prod"), load, onSave, onTest, onClear, onCancel });
     await flush();
 
+    expect(textOf(root)).toContain("••••••••••••");
+    expect(findAll(root, "input").some((n) => n.props.id === "ms-secret")).toBe(false);
+    findAll(root, "button").find((b) => b.props["aria-label"] === "edit metrics secret")!.props.onClick();
     const secretInput = findAll(root, "input").find((n) => n.props.id === "ms-secret")!;
     expect(secretInput.props.placeholder).toBe("set: leave empty to keep it");
+    findAll(root, "button").find((b) => b.props["aria-label"] === "cancel editing metrics secret")!.props.onClick();
+    expect(findAll(root, "input").some((n) => n.props.id === "ms-secret")).toBe(false);
 
     const removeBtn = findAll(root, "button").find((b) => textOf(b).includes("Remove"))!;
     // Clear error path + busy guard during pending clear.

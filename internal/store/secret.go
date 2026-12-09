@@ -58,6 +58,9 @@ const (
 	// AlertsSecretName holds the alert rules, the linked Telegram group and
 	// what the poller remembers (internal/alerts). Never the bot token.
 	AlertsSecretName = "k9w-alerts"
+	// SettingsSecretName holds live-editable runtime Admin settings overrides
+	// when running inside a cluster (internal/app). Never secrets.
+	SettingsSecretName = "k9w-settings"
 	// ConvSecretPrefix names the pool of ConvShards Secrets that hold the
 	// assistant's conversations, sealed: k9w-conv-0 ... k9w-conv-15
 	// (docs/decisions/0014-central-conversations.md).

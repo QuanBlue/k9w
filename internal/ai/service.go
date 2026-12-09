@@ -32,12 +32,15 @@ type Options struct {
 	// other way to reach the cluster.
 	Reader func(kube.Identity) (Reader, error)
 	// ReadOnly is the server's read-only feature flag: proposals are then
-	// never executable.
-	ReadOnly bool
+	// never executable. ReadOnlyFn, when set, supplies it dynamically.
+	ReadOnly   bool
+	ReadOnlyFn func() bool
 	// SecretReveal is the server's secret-reveal flag; it changes nothing for
 	// the assistant today (Secrets are never proposed for apply) and is kept
-	// so the card can say why.
-	SecretReveal bool
+	// so the card can say why. SecretRevealFn, when set, supplies it
+	// dynamically.
+	SecretReveal   bool
+	SecretRevealFn func() bool
 	// Protect is the protected-namespace check of the write gate for a write
 	// of id to one object (internal/protect Target): the message the write
 	// would be refused with, or "". A card whose write it refuses is shown as
@@ -347,6 +350,20 @@ func (s *Service) Configured() bool {
 	return false
 }
 
+func (s *Service) readOnly() bool {
+	if s.opt.ReadOnlyFn != nil {
+		return s.opt.ReadOnlyFn()
+	}
+	return s.opt.ReadOnly
+}
+
+func (s *Service) secretReveal() bool {
+	if s.opt.SecretRevealFn != nil {
+		return s.opt.SecretRevealFn()
+	}
+	return s.opt.SecretReveal
+}
+
 // Allowed reports whether id may use the assistant.
 func (s *Service) Allowed(id kube.Identity) bool {
 	return s.state().cfg.Allowed(id.AccountGroups(), id.Dev)
@@ -359,7 +376,7 @@ func (s *Service) Info(id kube.Identity) (Info, error) {
 	if !st.cfg.Allowed(id.AccountGroups(), id.Dev) {
 		return Info{}, ErrNotAllowed
 	}
-	info := Info{Models: []ModelInfo{}, ReadOnly: s.opt.ReadOnly, ToolCallsPerTurn: st.cfg.toolLimit()}
+	info := Info{Models: []ModelInfo{}, ReadOnly: s.readOnly(), ToolCallsPerTurn: st.cfg.toolLimit()}
 	for i := range st.cfg.Providers {
 		p := &st.cfg.Providers[i]
 		_, kind := st.keyFor(p, id.Username)

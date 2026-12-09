@@ -156,7 +156,6 @@ export type Action =
   | "backupRefresh"
   | "backupConfigure"
   | "backupTest"
-  | "alertsRefresh"
   | "aiaEdit"
   | "aiaAdd"
   | "aiaModel"
@@ -216,7 +215,6 @@ export type Action =
  * - admin: the admin console (:admin): section keys, Tab between sidebar and content;
  *   adminSide: the sidebar has the focus; audit: the audit log; settings: the Security and Server forms;
  *   aiadmin: the AI section (providers, keys, limits); stats: the Statistics section (range d w m, refresh r);
- *   alerts: the Alerts overview (Enter opens that cluster's alerts settings, r reads again)
  *   backup: the Backup section (e export, i import / restore, n run a backup to object storage now, Enter edit / activate / restore from bucket, r refresh, c jump to object storage, t test storage, s save, d discard, u undo, x remove web value)
  * - pf: port forward (shift-f) on pods, containers and services, when the server has it on;
  *   pfview: the list of the person's own forwards (:pf)
@@ -274,7 +272,6 @@ export type KeyCtx =
   | "aiadmin"
   | "stats"
   | "backup"
-  | "alerts"
   | "pf"
   | "pfview"
   | "rightsizing";
@@ -534,7 +531,7 @@ export const BINDINGS: readonly Binding[] = [
     // Not in the menu nor the header hints: the ⓘ Columns (i) button above the table opens it.
   },
   // admin console
-  { keys: digits(1, 9), action: "adminSection", help: "Section 1 Users, 2 Clusters, 3 Security, 4 Server, 5 AI, 6 Alerts, 7 Backup, 8 Statistics, 9 Audit", ctx: "admin", group: "navigation" },
+  { keys: digits(1, 8), action: "adminSection", help: "Section 1 Users, 2 Clusters, 3 Security, 4 Server, 5 AI, 6 Backup, 7 Statistics, 8 Audit", ctx: "admin", group: "navigation" },
   { keys: ["Tab"], action: "adminFocus", help: "Next pane (Shift-Tab: back)", ctx: "admin", group: "navigation", hint: true },
   { keys: ["C"], action: "adminConfirm", help: "Confirm the pending settings", ctx: "admin", group: "general" },
   { keys: ["Enter"], action: "select", help: "Open the section", ctx: "adminSide", group: "navigation", hint: true },
@@ -572,9 +569,6 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["m"], action: "statsMonth", help: "Last 30 days", ctx: "stats", group: "resource", hint: true },
   { keys: ["r"], action: "statsRefresh", help: "Read the numbers again", ctx: "stats", group: "resource", hint: true },
   { keys: ["Escape"], action: "escape", help: "Back", ctx: "stats", group: "general", hint: true },
-  { keys: ["Enter"], action: "select", help: "Open cluster alerts", info: "Open the selected cluster's Telegram alerts settings.", ctx: "alerts", group: "resource", hint: true },
-  { keys: ["r"], action: "alertsRefresh", help: "Refresh", info: "Read every cluster's alert status again.", ctx: "alerts", group: "resource", hint: true },
-  { keys: ["Escape"], action: "escape", help: "Back", ctx: "alerts", group: "general", hint: true },
   { keys: ["e"], action: "backupExport", help: "Export backup", ctx: "backup", group: "resource", hint: true },
   { keys: ["i"], action: "backupImport", help: "Import & restore", ctx: "backup", group: "resource", hint: true },
   { keys: ["n"], action: "backupRun", help: "Run backup now", ctx: "backup", group: "resource", hint: true },

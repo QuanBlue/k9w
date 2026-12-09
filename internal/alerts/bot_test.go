@@ -107,7 +107,7 @@ func TestQuestionsOffsetThreadsAndAudit(t *testing.T) {
 	}
 	m := last(t, e)
 	wantAns := "All pods are fine.\n\n<i>k9w AI · default</i>"
-	if m.Text != wantAns || m.ReplyTo != u.Message.MessageID || m.Mode != "HTML" || len(m.Buttons) != 1 || m.Buttons[0].URL != "https://k9w.example.com/" {
+	if m.Text != wantAns || m.ReplyTo != u.Message.MessageID || m.Mode != "HTML" || len(m.Buttons) != 2 || m.Buttons[0].URL != "https://k9w.example.com/" || m.Buttons[1].Data != "new:default" {
 		t.Fatalf("answer: %+v", m)
 	}
 	a := e.audit.events[len(e.audit.events)-1]
@@ -126,11 +126,11 @@ func TestQuestionsOffsetThreadsAndAudit(t *testing.T) {
 		t.Fatalf("offset %d, questions %d", got, len(e.ai.questions))
 	}
 
-	// A reply to the answer continues the conversation; a mention starts one.
+	// Both a reply and a consecutive mention within 2h continue the active conversation.
 	reply := update(groupID, 8, "and the logs?")
 	reply.Message.ReplyTo = &tgMessage{MessageID: e.tg.nextID, From: &tgUser{ID: 42}, Text: "All pods are fine."}
 	e.deliver(t, reply, update(groupID, 8, "@K9W_test_bot, how many nodes?"), update(groupID, 8, "lunch anyone?"), update(groupID, 8, "/other"))
-	if len(e.ai.questions) != 3 || e.ai.questions[1].Conv != "conv-1" || e.ai.questions[2].Conv != "" || e.ai.questions[2].Text != "how many nodes?" {
+	if len(e.ai.questions) != 3 || e.ai.questions[1].Conv != "conv-1" || e.ai.questions[2].Conv != "conv-1" || e.ai.questions[2].Text != "how many nodes?" {
 		t.Fatalf("follow-ups: %+v", e.ai.questions)
 	}
 }
@@ -348,4 +348,103 @@ func TestOnlyTheLeaderPolls(t *testing.T) {
 	}
 	a.s.Close()
 	wait("b takes over", func() bool { return b.tg.pollCount() > 0 })
+}
+
+func TestConversationMemoryMenuAndNewChat(t *testing.T) {
+	ctx := t.Context()
+	e := newEnv(t, nil)
+	e.linkGroup(t)
+
+	// 1. Consecutive /ask continues the same conversation within 2h, and explicit reply to older thread wins.
+	e.ai.answer = Answer{Conv: "conv-a", Text: "first answer"}
+	e.deliver(t, update(groupID, 7, "/ask first question"))
+	msgA := e.tg.nextID
+
+	e.ai.answer = Answer{Conv: "conv-a", Text: "second answer"}
+	e.deliver(t, update(groupID, 8, "/ask follow up"))
+	if got := e.ai.questions[1].Conv; got != "conv-a" {
+		t.Fatalf("consecutive /ask Conv = %q, want conv-a", got)
+	}
+
+	// Passive alert does not overwrite ActiveConv.
+	if err := e.s.SendTest(ctx, primaryID); err != nil {
+		t.Fatal(err)
+	}
+	e.deliver(t, update(groupID, 7, "/ask after alert"))
+	if got := e.ai.questions[2].Conv; got != "conv-a" {
+		t.Fatalf("after passive alert Conv = %q, want conv-a", got)
+	}
+
+	// 2. /new clears memory and sends confirmation; next /ask starts fresh.
+	e.deliver(t, update(groupID, 7, "/new"))
+	if m := last(t, e); !strings.Contains(m.Text, "Started a new conversation") {
+		t.Fatalf("/new reply = %q", m.Text)
+	}
+	e.ai.answer = Answer{Conv: "conv-b", Text: "fresh answer"}
+	e.deliver(t, update(groupID, 7, "/ask fresh start"))
+	if got := e.ai.questions[3].Conv; got != "" {
+		t.Fatalf("after /new Conv = %q, want empty", got)
+	}
+
+	// 3. Explicit reply to msgA (conv-a) still rejoins conv-a even when activeConv is conv-b.
+	repA := update(groupID, 7, "rejoin old")
+	repA.Message.ReplyTo = &tgMessage{MessageID: msgA, From: &tgUser{ID: 42}, Text: "first answer"}
+	e.deliver(t, repA)
+	if got := e.ai.questions[4].Conv; got != "conv-a" {
+		t.Fatalf("explicit reply Conv = %q, want conv-a", got)
+	}
+
+	// 4. Inline [New chat] callback clears activeConv, and /new <question> asks immediately with Conv="".
+	updateSeq++
+	e.deliver(t, tgUpdate{UpdateID: updateSeq, Callback: &tgCallback{
+		ID: "cb-new", From: tgUser{ID: 7}, Data: "new:" + primaryID,
+		Message: &tgMessage{MessageID: e.tg.nextID, Chat: tgChat{ID: groupID, Type: "supergroup"}},
+	}})
+	e.deliver(t, update(groupID, 7, "/ask after button"))
+	if got := e.ai.questions[5].Conv; got != "" {
+		t.Fatalf("after new: button Conv = %q, want empty", got)
+	}
+
+	e.clock.add(2 * time.Minute)
+	e.deliver(t, update(groupID, 7, "/new reset and ask"))
+	if len(e.ai.questions) != 7 || e.ai.questions[6].Conv != "" || e.ai.questions[6].Text != "reset and ask" {
+		t.Fatalf("/new <question>: %+v", e.ai.questions)
+	}
+
+	// 5. After 2h idle TTL expires, next non-reply /ask starts a fresh conversation.
+	e.clock.add(activeConvTTL + time.Minute)
+	e.deliver(t, update(groupID, 7, "/ask after ttl"))
+	if got := e.ai.questions[7].Conv; got != "" {
+		t.Fatalf("after TTL Conv = %q, want empty", got)
+	}
+
+	// 6. Unlink clears ActiveConv and ActiveAt.
+	if err := e.s.Unlink(ctx, primaryID); err != nil {
+		t.Fatal(err)
+	}
+	rt, _ := read[runtime](ctx, e.s.o.Backend, clusterKey(primaryID, keyRuntime))
+	if rt.ActiveConv != "" || !rt.ActiveAt.IsZero() {
+		t.Fatalf("unlink did not clear activeConv: %+v", rt)
+	}
+
+	// 7. pollToken calls setMyCommands on startup and tolerates setMyCommands errors.
+	eMenu := newEnv(t, nil)
+	pctx, cancel := context.WithTimeout(ctx, 120*time.Millisecond)
+	defer cancel()
+	eMenu.s.pollToken(pctx, testToken, tokenHash(testToken), func() []string { return []string{primaryID} })
+	eMenu.tg.mu.Lock()
+	cmds := eMenu.tg.commands
+	eMenu.tg.mu.Unlock()
+	if len(cmds) == 0 || len(cmds[0]) != 4 || cmds[0][0].Command != "ask" || cmds[0][1].Command != "new" {
+		t.Fatalf("setMyCommands: %+v", cmds)
+	}
+
+	eFail := newEnv(t, nil)
+	eFail.tg.fail["setMyCommands"] = "menu error"
+	fctx, fcancel := context.WithTimeout(ctx, 120*time.Millisecond)
+	defer fcancel()
+	eFail.s.pollToken(fctx, testToken, tokenHash(testToken), func() []string { return []string{primaryID} })
+	if eFail.tg.pollCount() == 0 {
+		t.Fatal("polling should continue when setMyCommands fails")
+	}
 }

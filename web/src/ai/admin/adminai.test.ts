@@ -412,8 +412,13 @@ describe("AdminAI", () => {
     const m = mountAdmin({ api });
     await flush();
 
-    // File key note and singular "1 personal key".
-    expect(textOf(m.root)).toContain("from the file");
+    // File key starts masked ("from file") and add-model row is collapsed when models exist.
+    expect(find(m.root, (n) => hasClass(n, "aia-key-masked"))).toBeDefined();
+    expect(textOf(m.root)).toContain("from file");
+    expect(find(m.root, (n) => hasClass(n, "aia-key-edit"))).toBeDefined();
+    expect(find(m.root, (n) => hasClass(n, "aia-key-input"))).toBeUndefined();
+    expect(find(m.root, (n) => hasClass(n, "aia-addmrow"))).toBeUndefined();
+    expect(find(m.root, (n) => hasClass(n, "aia-show-add-model"))).toBeDefined();
     expect(textOf(m.root)).toContain("1 personal key");
 
     // Provider row inputs: id, label, type, baseURL, checkboxes.
@@ -478,7 +483,8 @@ describe("AdminAI", () => {
     const effSel = find(mrow, (n) => hasClass(n, "aia-effort"))!;
     selectOption(effSel, mrow, 1);
 
-    // Add-model row: validation error, checkDraft fail, checkDraft throw, and checkDraft success.
+    // Open the collapsed add-model row via <Add model>, then test validation error, checkDraft fail, checkDraft throw, and checkDraft success.
+    find(provCard, (n) => hasClass(n, "aia-show-add-model"))!.props.onClick();
     const addRow = find(provCard, (n) => hasClass(n, "aia-addmrow"))!;
     const addBtn = find(addRow, (n) => hasClass(n, "aia-add-model"))!;
     // Empty model id -> validation problem.
@@ -514,11 +520,12 @@ describe("AdminAI", () => {
     await flush();
     expect(textOf(addRow)).toContain("timeout");
 
-    // checkDraft succeeds -> appends model and flashes.
+    // checkDraft succeeds -> appends model, collapses add row, and flashes.
     (api.checkDraft as any).mockResolvedValueOnce({ ok: true, latencyMs: 25 });
     addBtn.props.onClick();
     await flush();
     expect(m.flash).toHaveBeenCalledWith("new-model checked (25 ms) and added");
+    expect(find(provCard, (n) => hasClass(n, "aia-addmrow"))).toBeUndefined();
 
     // on:mousedown and on:keydown on #aiadmin-list.
     const listEl = decorateNode(find(m.root, (n) => n.props.id === "aiadmin-list")!);
@@ -599,6 +606,13 @@ describe("AdminAI", () => {
     find(m.root, (n) => n.props.id === "aia-prom-raw")!.props.onChange({ currentTarget: { checked: true } });
     expect(textOf(m.root)).toContain("certificate of the Prometheus is not checked");
     expect(textOf(m.root)).toContain("Raw PromQL is not limited");
+
+    // Stored metrics secret starts masked; Edit -> Cancel -> Edit reveals #aia-prom-secret.
+    expect(textOf(m.root)).toContain("••••••••••••");
+    find(m.root, (n) => hasClass(n, "aia-mkey-edit"))!.props.onClick();
+    find(m.root, (n) => hasClass(n, "aia-mkey-cancel"))!.props.onClick();
+    expect(find(m.root, (n) => n.props.id === "aia-prom-secret")).toBeUndefined();
+    find(m.root, (n) => hasClass(n, "aia-mkey-edit"))!.props.onClick();
 
     // Set metrics secret via button and Enter key, then delete via confirm dialog.
     const mKeyInp = decorateNode(find(m.root, (n) => n.props.id === "aia-prom-secret")!);
@@ -733,9 +747,24 @@ describe("AdminAI", () => {
     for (const a of ["aiaModel", "aiaDelete", "aiaKey", "aiaKeyDelete", "aiaGroupRow", "aiaUserRow", "aiaReset", "aiaLoad", "aiaAddAll"]) {
       mRo.act(a);
     }
-    find(mRo.root, (n) => hasClass(n, "aia-add-model"))!.props.onClick();
+    find(mRo.root, (n) => hasClass(n, "aia-show-add-model"))!.props.onClick();
+    find(mRo.root, (n) => hasClass(n, "aia-key-edit"))!.props.onClick();
     expect(mRo.flash).toHaveBeenCalledWith(expect.stringContaining("feature-ai"), "warn");
     mRo.cleanup();
+
+    // 1b. Read-only view with 0 models shows add-model row but guards Check & add / Test / Save.
+    const roEmpty = sampleView({
+      enabled: false,
+      keys: { claude: "none" },
+      config: { ...sampleView().config, providers: [{ ...sampleView().config.providers[0]!, models: [] }] },
+    });
+    const mRoEmpty = mountAdmin({ api: makeApi(roEmpty) });
+    await flush();
+    find(mRoEmpty.root, (n) => hasClass(n, "aia-add-model"))!.props.onClick();
+    find(mRoEmpty.root, (n) => hasClass(n, "aia-key-test"))!.props.onClick();
+    find(mRoEmpty.root, (n) => hasClass(n, "aia-key-set"))!.props.onClick();
+    expect(mRoEmpty.flash).toHaveBeenCalledWith(expect.stringContaining("feature-ai"), "warn");
+    mRoEmpty.cleanup();
 
     // 2. Active element outside .admin-main prevents list ref from stealing focus.
     const outside = createNode("button") as any;
@@ -763,6 +792,7 @@ describe("AdminAI", () => {
     m.act("aiaLoad");
     await flush();
     const provCard = find(m.root, (n) => hasClass(n, "aia-prov"))!;
+    find(provCard, (n) => hasClass(n, "aia-show-add-model"))!.props.onClick();
     const addRow = find(provCard, (n) => hasClass(n, "aia-addmrow"))!;
     const addCombo = decorateNode(find(addRow, (n) => n.props.role === "combobox")!);
     addCombo.props.onFocus();
@@ -910,6 +940,7 @@ describe("AdminAI", () => {
     await flush();
 
     // submitMetricsSecret failure
+    find(m.root, (n) => hasClass(n, "aia-mkey-edit"))!.props.onClick();
     const mkeyInput = decorateNode(find(m.root, (n) => hasClass(n, "aia-mkey-input"))!);
     mkeyInput.value = "tok-fail";
     const mkeySetBtn = find(m.root, (n) => hasClass(n, "aia-mkey-set"))! as any;
@@ -1063,6 +1094,7 @@ describe("AdminAI", () => {
 
     // 5) Pick from add-row ModelCombo when draft.label is already non-empty -> keeps draft label
     const provCard = find(m.root, (n) => hasClass(n, "aia-prov"))!;
+    find(provCard, (n) => hasClass(n, "aia-show-add-model"))!.props.onClick();
     const addRow = find(provCard, (n) => hasClass(n, "aia-addmrow"))!;
     const addLabelInput = all(addRow, (n) => n.tag === "input")[1]!;
     addLabelInput.props.onInput({ currentTarget: { value: "Custom" } });
@@ -1153,11 +1185,11 @@ describe("AdminAI: before the settings load, odd providers, repeated confirms", 
   });
 
   it("saves pending typed provider keys alongside config edits or on their own", async () => {
-    const api = makeApi(sampleView());
+    const api = makeApi(sampleView({ keys: { claude: "none" } }));
     const m = mountAdmin({ api });
     await flush();
 
-    // 1. Typed key only (config not dirty): submits the pending key without calling put.
+    // 1. Typed key only (config not dirty) on a keyless provider: submits the pending key without calling put.
     const keyInp = decorateNode(find(m.root, (n) => hasClass(n, "aia-key-input"))!);
     keyInp.value = "sk-only-key-123";
     m.act("aiaSave");
@@ -1182,6 +1214,196 @@ describe("AdminAI: before the settings load, odd providers, repeated confirms", 
     await flush();
     (document as any).getElementById = origGet;
     expect(api.setKey).toHaveBeenCalledTimes(2);
+
+    m.cleanup();
+  });
+
+  it("masks configured shared keys, requires Edit -> Test -> Save to replace, and preserves the old key on cancel or failure", async () => {
+    let resolveDraft!: (v: { ok: true; latencyMs: number }) => void;
+    const api = makeApi(sampleView({ keys: { claude: "web" } }), {
+      checkDraft: vi.fn(() => new Promise<{ ok: true; latencyMs: number }>((r) => (resolveDraft = r))),
+    });
+    const m = mountAdmin({ api });
+    await flush();
+
+    // 1. Masked state for web key: shows mask, "saved", <Edit>, <Delete key>; no input.
+    expect(find(m.root, (n) => hasClass(n, "aia-key-masked"))).toBeDefined();
+    expect(textOf(find(m.root, (n) => hasClass(n, "aia-key-status"))!)).toBe("saved");
+    expect(find(m.root, (n) => hasClass(n, "aia-key-del"))).toBeDefined();
+    expect(find(m.root, (n) => hasClass(n, "aia-key-input"))).toBeUndefined();
+
+    // 2. Clicking <Edit> enters edit mode with <Save key> disabled and <Cancel> shown.
+    find(m.root, (n) => hasClass(n, "aia-key-edit"))!.props.onClick();
+    const keyInp = decorateNode(find(m.root, (n) => hasClass(n, "aia-key-input"))!);
+    const testBtn = () => find(m.root, (n) => hasClass(n, "aia-key-test"))!;
+    const saveBtn = () => find(m.root, (n) => hasClass(n, "aia-key-set"))!;
+    expect(saveBtn().props.disabled).toBe(true);
+    expect(testBtn().props.disabled).toBe(true);
+    expect(find(m.root, (n) => hasClass(n, "aia-key-cancel"))).toBeDefined();
+
+    // Attempting save before test warns and refuses to call setKey.
+    keyInp.value = "sk-new-key";
+    keyInp.props.onInput({ currentTarget: keyInp });
+    expect(testBtn().props.disabled).toBe(false);
+    expect(saveBtn().props.disabled).toBe(true);
+    saveBtn().props.onClick();
+    expect(m.flash).toHaveBeenCalledWith("test the new key before saving it", "warn");
+    m.act("aiaSave");
+    await flush();
+    expect(m.flash).toHaveBeenCalledWith("test the new key before saving it", "warn");
+    expect(api.setKey).not.toHaveBeenCalled();
+
+    // 3. Invalid key syntax and invalid endpoint fail locally without calling checkDraft.
+    keyInp.value = "bad\u0001key";
+    keyInp.props.onInput({ currentTarget: keyInp });
+    testBtn().props.onClick();
+    await flush();
+    expect(textOf(find(m.root, (n) => hasClass(n, "aia-key-test-state"))!)).toContain("printable ASCII");
+    expect(api.checkDraft).not.toHaveBeenCalled();
+
+    keyInp.value = "sk-new-key";
+    keyInp.props.onInput({ currentTarget: keyInp });
+    const urlInp = find(m.root, (n) => hasClass(n, "aia-url"))!;
+    urlInp.props.onInput({ currentTarget: { value: "not a url" } });
+    testBtn().props.onClick();
+    await flush();
+    expect(textOf(find(m.root, (n) => hasClass(n, "aia-key-test-state"))!)).toContain("not a valid URL");
+    expect(api.checkDraft).not.toHaveBeenCalled();
+    m.act("aiaDiscard");
+    find(m.root, (n) => hasClass(n, "aia-key-edit"))!.props.onClick();
+    const keyInp2 = decorateNode(find(m.root, (n) => hasClass(n, "aia-key-input"))!);
+    keyInp2.value = "sk-stale";
+    keyInp2.props.onInput({ currentTarget: keyInp2 });
+    testBtn().props.onClick();
+    expect(textOf(find(m.root, (n) => hasClass(n, "aia-key-test-state"))!)).toBe("testing…");
+    // User edits key while test is in flight -> stale result is ignored.
+    keyInp2.value = "sk-next";
+    keyInp2.props.onInput({ currentTarget: keyInp2 });
+    resolveDraft({ ok: true, latencyMs: 9 });
+    await flush();
+    expect(find(m.root, (n) => hasClass(n, "aia-key-test-state"))).toBeUndefined();
+    expect(saveBtn().props.disabled).toBe(true);
+
+    // 4. Failed checkDraft keeps <Save key> disabled and notes keeping current key; thrown error also handled.
+    (api.checkDraft as any).mockResolvedValueOnce({ ok: false, error: "auth (HTTP 401): refused" });
+    testBtn().props.onClick();
+    await flush();
+    expect(textOf(find(m.root, (n) => hasClass(n, "aia-key-test-state"))!)).toContain("keeping current key");
+    expect(saveBtn().props.disabled).toBe(true);
+
+    (api.checkDraft as any).mockRejectedValueOnce(new Error("network down"));
+    testBtn().props.onClick();
+    await flush();
+    expect(textOf(find(m.root, (n) => hasClass(n, "aia-key-test-state"))!)).toContain("network down");
+    expect(saveBtn().props.disabled).toBe(true);
+
+    // 5. Successful test via Enter in key input enables <Save key>; Cancel discards input and returns to masked view.
+    const listEl = decorateNode(find(m.root, (n) => n.props.id === "aiadmin-list")!);
+    (api.checkDraft as any).mockResolvedValueOnce({ ok: true, latencyMs: 21 });
+    listEl.props["on:keydown"]({ target: keyInp2, key: "Enter", preventDefault: vi.fn(), stopPropagation: vi.fn() });
+    await flush();
+    expect(textOf(find(m.root, (n) => hasClass(n, "aia-key-test-state"))!)).toBe("ok, 21 ms");
+    expect(saveBtn().props.disabled).toBe(false);
+
+    // Typing after a passing test invalidates the test result.
+    keyInp2.value = "sk-edited-again";
+    keyInp2.props.onInput({ currentTarget: keyInp2 });
+    expect(saveBtn().props.disabled).toBe(true);
+
+    // Cancel wipes input and restores masked view without saving.
+    find(m.root, (n) => hasClass(n, "aia-key-cancel"))!.props.onClick();
+    expect(keyInp2.value).toBe("");
+    expect(find(m.root, (n) => hasClass(n, "aia-key-masked"))).toBeDefined();
+    expect(api.setKey).not.toHaveBeenCalled();
+
+    // 6. Re-open with w (aiaKey), test ok, and save via Enter -> calls setKey and returns to masked view.
+    m.act("aiaKey");
+    const keyInp3 = decorateNode(find(m.root, (n) => hasClass(n, "aia-key-input"))!);
+    keyInp3.value = "sk-verified-new";
+    keyInp3.props.onInput({ currentTarget: keyInp3 });
+    (api.checkDraft as any).mockResolvedValueOnce({ ok: true, latencyMs: 17 });
+    testBtn().props.onClick();
+    await flush();
+    expect(saveBtn().props.disabled).toBe(false);
+    listEl.props["on:keydown"]({ target: keyInp3, key: "Enter", preventDefault: vi.fn(), stopPropagation: vi.fn() });
+    await flush();
+    expect(api.setKey).toHaveBeenCalledWith("claude", "sk-verified-new");
+    expect(find(m.root, (n) => hasClass(n, "aia-key-masked"))).toBeDefined();
+
+    // 7. Dirty config + untested edited key via aiaSave: saves config, keeps old key with warning.
+    find(m.root, (n) => hasClass(n, "aia-key-edit"))!.props.onClick();
+    const keyInp4 = decorateNode(find(m.root, (n) => hasClass(n, "aia-key-input"))!);
+    keyInp4.value = "sk-untested";
+    keyInp4.props.onInput({ currentTarget: keyInp4 });
+    find(m.root, (n) => n.props["aria-label"] === "Provider label")!.props.onInput({ currentTarget: { value: "Claude Renamed" } });
+    m.act("aiaSave");
+    await flush();
+    expect(api.put).toHaveBeenCalledTimes(1);
+    expect(api.setKey).toHaveBeenCalledTimes(1);
+    expect(m.flash).toHaveBeenCalledWith(expect.stringContaining("keeping current key"), "warn");
+
+    // 8. Dirty config + tested edited key via aiaSave: saves config AND new key.
+    (api.checkDraft as any).mockResolvedValueOnce({ ok: true, latencyMs: 14 });
+    testBtn().props.onClick();
+    await flush();
+    find(m.root, (n) => n.props["aria-label"] === "Provider label")!.props.onInput({ currentTarget: { value: "Claude 3" } });
+    m.act("aiaSave");
+    await flush();
+    expect(api.put).toHaveBeenCalledTimes(2);
+    expect(api.setKey).toHaveBeenCalledWith("claude", "sk-untested");
+    expect(find(m.root, (n) => hasClass(n, "aia-key-masked"))).toBeDefined();
+
+    m.cleanup();
+  });
+
+  it("handles file-key masking, 0-model key test via listModels, and collapsible add-a-model cancel", async () => {
+    const view0 = sampleView({
+      keys: { claude: "file" },
+      config: {
+        ...sampleView().config,
+        providers: [{ ...sampleView().config.providers[0]!, models: [] }],
+      },
+    });
+    const api = makeApi(view0);
+    const m = mountAdmin({ api });
+    await flush();
+
+    // 1. File key has no <Delete key> button, shows "from file".
+    expect(textOf(find(m.root, (n) => hasClass(n, "aia-key-status"))!)).toBe("from file");
+    expect(find(m.root, (n) => hasClass(n, "aia-key-del"))).toBeUndefined();
+
+    // 2. Provider with 0 models shows add-model row automatically without <Cancel>, and tests key via listModels.
+    expect(find(m.root, (n) => hasClass(n, "aia-addmrow"))).toBeDefined();
+    expect(find(m.root, (n) => hasClass(n, "aia-add-cancel"))).toBeUndefined();
+
+    find(m.root, (n) => hasClass(n, "aia-key-edit"))!.props.onClick();
+    const keyInp = decorateNode(find(m.root, (n) => hasClass(n, "aia-key-input"))!);
+    keyInp.value = "sk-file-replace";
+    keyInp.props.onInput({ currentTarget: keyInp });
+    find(m.root, (n) => hasClass(n, "aia-key-test"))!.props.onClick();
+    await flush();
+    expect(api.models).toHaveBeenCalled();
+    expect(textOf(find(m.root, (n) => hasClass(n, "aia-key-test-state"))!)).toBe("ok, 2 models");
+
+    // Empty model list -> "ok"; failed listModels -> error.
+    (api.models as any).mockResolvedValueOnce([]);
+    find(m.root, (n) => hasClass(n, "aia-key-test"))!.props.onClick();
+    await flush();
+    expect(textOf(find(m.root, (n) => hasClass(n, "aia-key-test-state"))!)).toBe("ok");
+
+    // 3. Add a model -> collapses add-model row; re-open with <Add model>, type draft & error, click <Cancel> -> clears & collapses.
+    const addRow = find(m.root, (n) => hasClass(n, "aia-addmrow"))!;
+    find(addRow, (n) => n.props.role === "combobox")!.props.onInput({ currentTarget: { value: "claude-opus" } });
+    find(addRow, (n) => hasClass(n, "aia-add-model"))!.props.onClick();
+    await flush();
+    expect(find(m.root, (n) => hasClass(n, "aia-addmrow"))).toBeUndefined();
+
+    find(m.root, (n) => hasClass(n, "aia-show-add-model"))!.props.onClick();
+    const addRow2 = find(m.root, (n) => hasClass(n, "aia-addmrow"))!;
+    find(addRow2, (n) => hasClass(n, "aia-add-model"))!.props.onClick();
+    expect(textOf(addRow2)).toContain("enter the model id");
+    find(addRow2, (n) => hasClass(n, "aia-add-cancel"))!.props.onClick();
+    expect(find(m.root, (n) => hasClass(n, "aia-addmrow"))).toBeUndefined();
 
     m.cleanup();
   });

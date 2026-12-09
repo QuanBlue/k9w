@@ -46,10 +46,11 @@ import { CLUSTER_EDIT_TABS, generalBody, saveFlashText, type ClusterEditExtraTab
 import { ConfirmDialog } from "../components/Dialogs";
 import type { PrimaryValues } from "../components/PrimaryDialog";
 import { RbacDialog } from "../components/RbacDialog";
-import { CLUSTER_COLS, clusterBody, clusterRows, errorDetail, lookClass, modeClass, rbacClass, statusClass, testSummary, type ClusterForm, type Look } from "../clusters";
+import { CLUSTER_COLS, alertClass, clusterBody, clusterRows, errorDetail, lookClass, modeClass, rbacClass, statusClass, testSummary, type ClusterForm, type Look } from "../clusters";
 import { ClusterMark } from "../components/ClusterMark";
 import { columnUnderMouse, GlossaryDialog } from "../components/GlossaryDialog";
 import { CLUSTER_PAGES, pageOfColumn } from "../glossary";
+import { listAlertsOverview, type ClusterAlertSummary } from "./alerts/api";
 import type { ClusterAlertsPanelHandle } from "./alerts/ClusterAlertsPanel";
 import type { Binding } from "../keys";
 import { DEFAULT_ROUTE } from "../router";
@@ -89,6 +90,7 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
   onCleanup(() => m.dispose());
   const [err, setErr] = createSignal<string | null>(isAdmin(env.me) ? null : "cluster administration is for members of k9w:super-admin and k9w cluster admins, in local mode");
   const [list, setList] = createSignal<AdminCluster[]>([]);
+  const [alertsMap, setAlertsMap] = createSignal<ReadonlyMap<string, ClusterAlertSummary>>(new Map());
   const [writable, setWritable] = createSignal(true);
   const [problem, setProblem] = createSignal("");
   const [dlg, setDlg] = createSignal<Dlg | null>(null);
@@ -107,7 +109,7 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
     const uid = m.selectedKey();
     // Not in a batch: the cols frame must empty the grid before the rows come.
     m.apply({ id: "", t: "cols", cols: CLUSTER_COLS });
-    m.apply({ id: "", t: "rows", rows: clusterRows(list()) });
+    m.apply({ id: "", t: "rows", rows: clusterRows(list(), Date.now(), alertsMap()) });
     if (uid !== undefined) m.selectKeyWhere((row) => row.uid === uid);
   }
 
@@ -118,6 +120,13 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
       return;
     }
     inflight = true;
+    listAlertsOverview({ background })
+      .then((ov) => {
+        if (!alive || !ov) return;
+        setAlertsMap(new Map(ov.clusters.map((a) => [a.cluster, a])));
+        if (!first) rebuild();
+      })
+      .catch(() => {});
     listAdminClusters({ background })
       .then((r) => {
         if (!alive) return;
@@ -255,6 +264,7 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
           <LazyClusterAlertsPanel
             cluster={cluster}
             embedded
+            onChanged={() => load(false)}
             onFlash={env.flash}
             onDirtyChange={setAlertsDirty}
             ref={(api) => (alertsHandle = api)}
@@ -561,6 +571,7 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
     if (col === "STATUS") return statusClass(text);
     if (col === "MODE") return modeClass(text);
     if (col === "RBAC") return rbacClass(text);
+    if (col === "ALERTS") return alertClass(text);
     if (col === "MARK" && text !== "") return `cl-markc ${lookClass(list().find((x) => x.id === key)?.color)}`.trimEnd();
     return undefined;
   };

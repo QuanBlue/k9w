@@ -25,6 +25,7 @@ const h = vi.hoisted(() => ({
   testMetricsSource: vi.fn(),
   getSizingSwitch: vi.fn(),
   putSizingSwitch: vi.fn(),
+  listAlertsOverview: vi.fn(),
   withStepUp: vi.fn((fn: () => Promise<unknown>) => fn()),
   focusGrid: vi.fn(),
   tableKeys: vi.fn((..._a: unknown[]) => false),
@@ -59,6 +60,11 @@ vi.mock("../api", async (orig) => ({
   testMetricsSource: (...a: unknown[]) => h.testMetricsSource(...a),
   getSizingSwitch: (...a: unknown[]) => h.getSizingSwitch(...a),
   putSizingSwitch: (...a: unknown[]) => h.putSizingSwitch(...a),
+}));
+
+vi.mock("./alerts/api", async (orig) => ({
+  ...(await orig<typeof import("./alerts/api")>()),
+  listAlertsOverview: (...a: unknown[]) => h.listAlertsOverview(...a),
 }));
 
 vi.mock("../auth/stepup", () => ({
@@ -255,6 +261,7 @@ beforeEach(() => {
   h.testMetricsSource.mockReset();
   h.getSizingSwitch.mockReset();
   h.putSizingSwitch.mockReset();
+  h.listAlertsOverview.mockReset().mockResolvedValue({ clusters: [], superAdmin: true });
   h.withStepUp.mockImplementation((fn: () => Promise<unknown>) => fn());
   h.focusGrid.mockReset();
   h.tableKeys.mockReset().mockReturnValue(false);
@@ -317,9 +324,11 @@ describe("ClustersView", () => {
     expect(textOf(t.root)).toContain("dial timeout");
     expect(h.focusGrid).toHaveBeenCalled();
 
-    // cellClass covers STATUS, MODE, and other columns
+    // cellClass covers STATUS, MODE, ALERTS, and other columns
     expect(h.frameProps.cellClass("STATUS", "ok")).toBeTruthy();
     expect(h.frameProps.cellClass("MODE", "shared identity")).toBeTruthy();
+    expect(h.frameProps.cellClass("ALERTS", "on")).toBe("cl-ok");
+    expect(h.frameProps.cellClass("ALERTS", "off")).toBe("cl-bad");
     expect(h.frameProps.cellClass("NAME", "prod")).toBeUndefined();
 
     // rowActions for primary, remote, and unknown uid: clicking edit opens unified ClusterEditModal on general tab

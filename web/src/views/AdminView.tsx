@@ -29,9 +29,6 @@ const AdminAI = lazyView(() => import("../ai/admin/AdminAI"), "AI", "the AI sect
 // The Backup section (export, import and restore) is its own chunk as well.
 const BackupSection = lazyView(() => import("./backup/BackupSection"), "Backup", "the Backup section");
 
-// The Alerts section (the Telegram group and the rules) too.
-const AlertsSection = lazyView(() => import("./alerts/AlertsSection"), "Alerts", "the Alerts section");
-
 export function AdminView(props: { section: AdminSection }): JSX.Element {
   const env = useEnv();
   return (
@@ -57,7 +54,7 @@ function Hidden(): JSX.Element {
   env.setView({ ctxs: ["global"], helpTitle: "Admin", act: () => {} });
   return (
     <Frame title={{ name: "Admin" }}>
-      <Banner level="err">this section is for members of k9w:super-admin; a k9w cluster admin has Users, Clusters, Alerts, Statistics and Audit log</Banner>
+      <Banner level="err">this section is for members of k9w:super-admin; a k9w cluster admin has Users, Clusters, Statistics and Audit log</Banner>
     </Frame>
   );
 }
@@ -84,7 +81,7 @@ function Console(props: { section: () => AdminSection }): JSX.Element {
 
   // Not while a dialog is open (the "unsaved changes" one a section change asks): it has the keys.
   const focusSide = () => queueMicrotask(() => !document.querySelector("[data-modal]") && side?.focus({ preventScroll: true }));
-  const focusContent = () => queueMicrotask(() => document.querySelector<HTMLElement>("#main-grid, #settings-list, #aiadmin-list, #stats-root, #backup-root, #alerts-root")?.focus({ preventScroll: true }));
+  const focusContent = () => queueMicrotask(() => document.querySelector<HTMLElement>("#main-grid, #settings-list, #aiadmin-list, #stats-root, #backup-root")?.focus({ preventScroll: true }));
 
   function go(id: AdminSection) {
     if (id !== section()) env.router.navigate(adminRoute(id), { replace: true });
@@ -199,9 +196,6 @@ function Console(props: { section: () => AdminSection }): JSX.Element {
             </Match>
             <Match when={section() === "stats"}>
               <StatsSection />
-            </Match>
-            <Match when={section() === "alerts"}>
-              <AlertsSection />
             </Match>
             <Match when={section() === "backup"}>
               <BackupSection />

@@ -2752,9 +2752,11 @@ button.link:hover {
   flex: none;
   color: var(--on);
 }
-.k-check-off .k-check-box,
-.k-check-off .k-check-state {
+.k-check-off .k-check-box {
   color: var(--off);
+}
+.k-check-off .k-check-state {
+  color: var(--error);
 }
 .k-check-label {
   display: inline-flex;
@@ -3301,6 +3303,14 @@ input[type="checkbox"]:not(.k-check-in):disabled {
   background: none;
   border: 0;
   padding: 0;
+}
+.set-bool-on,
+.set-val-on {
+  color: var(--on);
+}
+.set-bool-off,
+.set-val-off {
+  color: var(--error);
 }
 .set-src {
   color: var(--dim);
@@ -4023,7 +4033,8 @@ input[type="checkbox"]:not(.k-check-in):disabled {
   overflow: auto;
 }
 /* a row above what the kubeconfig of a shared-identity cluster can back: its role is marked */
-.ac-over > .k-select:nth-child(3) {
+.ac-over > .k-select:nth-child(3),
+.ac-over > .ac-val:nth-child(3) {
   border-color: var(--pending);
   color: var(--pending);
 }
@@ -4038,7 +4049,7 @@ input[type="checkbox"]:not(.k-check-in):disabled {
   min-width: 0;
   display: grid;
   /* The role column fits its longest choice, "k9w cluster admin" (17ch), with the padding, gap and caret. */
-  grid-template-columns: 9ch minmax(14ch, 1fr) 22ch minmax(18ch, 1.4fr) 6ch;
+  grid-template-columns: 9ch minmax(14ch, 1fr) 22ch minmax(18ch, 1.4fr) auto;
   gap: 6px 1.5ch;
   align-items: start;
 }
@@ -4930,4 +4941,72 @@ mark.fh {
   display: flex;
   gap: 1.5ch;
   flex: none;
+}
+
+/* Access tab view rows & inline row actions */
+.ac-val {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.ac-val-dim {
+  color: var(--dim);
+}
+.ac-acts {
+  display: flex;
+  align-items: center;
+  gap: 0.5ch;
+  min-height: 28px;
+}
+.ac-acts .btn {
+  margin-top: 0;
+  height: 28px;
+  padding: 0 0.9ch;
+  display: inline-flex;
+  align-items: center;
+  line-height: 1;
+  flex: none;
+}
+
+/* Masked stored secrets and <Edit>/<Cancel> controls */
+.sec-masked-row {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75ch 1ch;
+  min-height: calc(var(--row-h) + 8px);
+}
+.sec-masked {
+  letter-spacing: 0.12em;
+  color: var(--dim);
+  padding: 0 1ch;
+  border: 1px solid var(--input-border);
+  background: var(--input-bg);
+  height: calc(var(--row-h) + 8px);
+  display: inline-flex;
+  align-items: center;
+}
+.sec-masked-row .btn,
+.sec-masked-editor .btn {
+  margin-top: 0;
+  height: calc(var(--row-h) + 8px);
+  padding: 0 1.2ch;
+  display: inline-flex;
+  align-items: center;
+  line-height: 1;
+  flex: none;
+}
+.sec-masked-editor {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 0.75ch 1ch;
+  width: 100%;
+}
+.sec-masked-editor > input,
+.sec-masked-editor > textarea {
+  flex: 1 1 20ch;
+  min-width: 0;
 }

@@ -170,6 +170,14 @@ export function createSettingsStore(env: Env, api: SettingsApi = SERVER_SETTINGS
     try {
       const r = await withStepUp(() => api.put(putValues(cs)));
       setEdits({});
+      if (r.restarting === false) {
+        setBusy(false);
+        await reload();
+        void getMe({ background: true }).catch(() => undefined);
+        env.flash("settings saved: applied live");
+        after?.();
+        return;
+      }
       const moved = movedTo(r.url, location.origin);
       const info = {
         text: r.confirmBy ? "k9w is restarting with the new settings…" : "k9w is restarting…",
@@ -213,6 +221,7 @@ export function createSettingsStore(env: Env, api: SettingsApi = SERVER_SETTINGS
     changes,
     edit: (s, v) => {
       if (readOnly()) return env.flash(state()?.hint || api.managedText, "warn");
+      if (s.readOnly) return env.flash(s.readOnlyReason || state()?.hint || api.managedText, "warn");
       setError(null);
       setEdits((e) => withEdit(e, s, v));
     },

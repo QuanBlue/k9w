@@ -377,7 +377,8 @@ func (t *sessionTable) active(now time.Time, idle time.Duration) map[string]bool
 // about a minute and a half off.
 func (s *Service) ActiveSessions() int {
 	now := s.now()
-	ids := s.table.active(now, s.idle)
+	idle := s.idleTimeout()
+	ids := s.table.active(now, idle)
 	if s.activity == nil {
 		return len(ids)
 	}
@@ -387,7 +388,7 @@ func (s *Service) ActiveSessions() int {
 		// Best effort: with an old copy a session just ended may count once more.
 		_ = s.remote.ensure(ctx, revocationFresh)
 	}
-	for _, id := range s.activity.live(ctx, now, s.idle) {
+	for _, id := range s.activity.live(ctx, now, idle) {
 		if _, revoked := s.table.get(id); !revoked && !strings.HasPrefix(id, loginRefPrefix) {
 			ids[id] = true
 		}

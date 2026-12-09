@@ -218,6 +218,7 @@ func (s *alertsAPI) mount(adm *http.ServeMux) {
 	adm.Handle("PUT /api/admin/clusters/{id}/alerts/enabled", s.svc.Scoped(true, s.putEnabled))
 	adm.Handle("PUT /api/admin/clusters/{id}/alerts/settings", s.svc.Scoped(true, s.putSettings))
 	adm.Handle("PUT /api/admin/clusters/{id}/alerts/token", s.svc.AdminOnly(true, s.putToken))
+	adm.Handle("POST /api/admin/clusters/{id}/alerts/token/test", s.svc.AdminAction(s.testToken))
 	adm.Handle("DELETE /api/admin/clusters/{id}/alerts/token", s.svc.AdminOnly(true, s.deleteToken))
 	adm.Handle("POST /api/admin/clusters/{id}/alerts/link-code", s.svc.AdminOnly(true, s.linkCode))
 	adm.Handle("DELETE /api/admin/clusters/{id}/alerts/link", s.svc.AdminOnly(true, s.unlink))
@@ -397,6 +398,46 @@ func (s *alertsAPI) putToken(w http.ResponseWriter, r *http.Request, sess auth.S
 	}
 	s.record(r, sess, audit.AlertToken, id, audit.Success, "set")
 	return s.writeView(w, r, id)
+}
+
+func (s *alertsAPI) testToken(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
+	id, err := s.target(r)
+	if err != nil {
+		return err
+	}
+	if s.alerts == nil {
+		return errAlertsOff
+	}
+	var in struct {
+		Token string `json:"token"`
+	}
+	if !decodeAlertBody(r, &in) {
+		return settingsErr(http.StatusBadRequest, "invalid_token", `the request must be {"token": "..."}`)
+	}
+	if s.limit != nil {
+		if _, ok := s.limit.allow(sess.Username, s.now()); !ok {
+			return settingsErr(http.StatusTooManyRequests, "rate_limited", "too many token tests; wait a minute")
+		}
+	}
+	res, err := s.alerts.TestToken(r.Context(), in.Token)
+	if err != nil {
+		return s.tokenError(err)
+	}
+	outcome := audit.Success
+	if !res.OK {
+		outcome = audit.Failure
+	}
+	s.record(r, sess, audit.AlertToken, id, outcome, "test")
+	if !res.OK {
+		writeSettingsJSON(w, http.StatusOK, map[string]any{"ok": false, "error": res.Error})
+		return nil
+	}
+	writeSettingsJSON(w, http.StatusOK, map[string]any{
+		"ok":      true,
+		"botName": res.BotName,
+		"ms":      res.Took.Milliseconds(),
+	})
+	return nil
 }
 
 func (s *alertsAPI) deleteToken(w http.ResponseWriter, r *http.Request, sess auth.Session) error {

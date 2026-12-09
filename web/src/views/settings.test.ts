@@ -1176,6 +1176,17 @@ describe("SettingsSection: the last rows", () => {
 
     st.edit(sDur, "0s");
     expect(textOf(root)).toContain("Must be between 1 s and 24 h.");
+    // Stored secret starts masked with <Edit>, toggles open to input, and <Cancel> restores mask
+    expect(textOf(root)).toContain("••••••••••••");
+    expect(findAll(root, "input").some((i) => i.props.id === "set-in-backup-s3-secret-access-key")).toBe(false);
+    const editSecBtn = findAll(root, "button").find((b) => b.props["aria-label"] === "Edit backup-s3-secret-access-key")!;
+    editSecBtn.props.onMouseDown({ preventDefault: vi.fn() });
+    editSecBtn.props.onClick();
+    expect(findAll(root, "input").some((i) => i.props.id === "set-in-backup-s3-secret-access-key")).toBe(true);
+    const cancelSecBtn = findAll(root, "button").find((b) => b.props["aria-label"] === "Cancel editing backup-s3-secret-access-key")!;
+    cancelSecBtn.props.onMouseDown({ preventDefault: vi.fn() });
+    cancelSecBtn.props.onClick();
+    expect(findAll(root, "input").some((i) => i.props.id === "set-in-backup-s3-secret-access-key")).toBe(false);
     st.edit(sSecret, "new-secret");
     expect(textOf(root)).toContain("· was set");
     const reset = findAll(root, "button").find((b) => b.props["aria-label"] === "Reset groups to default")!;
@@ -1415,6 +1426,93 @@ describe("SettingsSection: the last rows", () => {
     setBefore([]);
     expect(findAll(root, "div").find((d) => d.props.id === "set-row-listen")!.props["aria-selected"]).toBe(true);
 
+    dispose();
+  });
+
+  it("supports live in-cluster editing per row without restart when live: true", async () => {
+    const { env, flash, view } = makeEnv();
+    const sLive = setting({ key: "read-only", group: "features", kind: "bool", value: "true", default: "true", source: "default" });
+    const sHelm = setting({
+      key: "listen",
+      group: "network",
+      kind: "string",
+      value: ":8080",
+      default: ":8080",
+      source: "flag",
+      confirm: true,
+      readOnly: true,
+      readOnlyReason: "managed by Helm chart values; change with helm upgrade --set",
+    });
+    h.getSettings
+      .mockResolvedValueOnce({
+        settings: [sLive, sHelm],
+        restartedAt: "t1",
+        file: "Secret k9w-settings",
+        pending: null,
+        readOnly: false,
+        live: true,
+        hint: "Runtime settings apply live across replicas via Secret k9w-settings.",
+      })
+      .mockResolvedValueOnce({
+        settings: [{ ...sLive, value: "false", source: "web" }, sHelm],
+        restartedAt: "t1",
+        file: "Secret k9w-settings",
+        pending: null,
+        readOnly: false,
+        live: true,
+        hint: "Runtime settings apply live across replicas via Secret k9w-settings.",
+      });
+    h.getMe.mockResolvedValue({});
+    h.putSettings.mockResolvedValueOnce({ restarting: false, confirmBy: null, url: "https://k9w.local/" });
+
+    let st!: ReturnType<typeof createSettingsStore>;
+    let viewApi!: SettingsViewApi;
+    const root = createNode("root");
+    const dispose = render(
+      () =>
+        createComponent(EnvCtx.Provider as any, {
+          value: env,
+          get children() {
+            st = createSettingsStore(env);
+            void st.reload();
+            return [
+              createComponent(SettingsSection as any, { store: st, section: "server", api: (a: SettingsViewApi) => (viewApi = a) }),
+              createComponent(SettingsOverlays as any, { store: st }),
+            ];
+          },
+        }) as any,
+      root,
+    );
+    await vi.advanceTimersByTimeAsync(20);
+
+    // Live hint shows and Helm-only row is read-only without input or restart tag
+    expect(textOf(root)).toContain("Secret k9w-settings");
+    expect(textOf(root)).toContain("managed by Helm chart values");
+    expect(findAll(root, "input").some((i) => i.props.id === "set-in-listen")).toBe(false);
+    expect(textOf(root)).not.toContain("restart");
+
+    // Trying to edit the Helm-only row warns with its reason and makes no edit
+    st.edit(sHelm, ":9090");
+    expect(flash).toHaveBeenLastCalledWith("managed by Helm chart values; change with helm upgrade --set", "warn");
+    viewApi.focusRow("listen");
+    view().act({ action: "settingEdit" } as Binding, {} as KeyboardEvent);
+    view().act({ action: "settingReset" } as Binding, {} as KeyboardEvent);
+    expect(st.changes()).toHaveLength(0);
+
+    // Editing a live row opens non-restart confirm dialog ("Save"), saves live without RestartOverlay
+    st.edit(sLive, "false");
+    st.requestSave();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(textOf(root)).toContain("immediately across replicas without restarting pods");
+    const saveBtn = findAll(root, "button").find((b) => textOf(b) === "<Save>" || textOf(b).includes("Save"))!;
+    expect(textOf(saveBtn)).not.toContain("Save and restart");
+    await st.applySummary();
+    await vi.advanceTimersByTimeAsync(20);
+
+    expect(st.restart()).toBeNull();
+    expect(h.getMe).toHaveBeenCalledWith({ background: true });
+    expect(flash).toHaveBeenCalledWith("settings saved: applied live");
+    expect(st.state()?.settings[0]?.value).toBe("false");
     dispose();
   });
 });

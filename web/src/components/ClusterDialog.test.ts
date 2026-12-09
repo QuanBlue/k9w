@@ -196,9 +196,13 @@ describe("ClusterDialog", () => {
     const byId = (id: string) => [...findAll(root, "input"), ...findAll(root, "textarea")].find((n) => n.props.id === id)!;
     const modeRadios = findAll(root, "input").filter((i) => i.props.name === "cl-mode");
 
-    // Token mode inputs
+    // Token mode inputs (stored token starts masked in edit mode; click Edit -> Cancel -> Edit)
     byId("cl-server").props.onInput({ currentTarget: { value: "https://new:6443" } });
     byId("cl-ca").props.onInput({ currentTarget: { value: "-----BEGIN CERTIFICATE-----" } });
+    expect(textOf(root)).toContain("••••••••••••");
+    findAll(root, "button").find((b) => b.props["aria-label"] === "edit token")!.props.onClick();
+    findAll(root, "button").find((b) => b.props["aria-label"] === "cancel editing token")!.props.onClick();
+    findAll(root, "button").find((b) => b.props["aria-label"] === "edit token")!.props.onClick();
     byId("cl-token").props.onInput({ currentTarget: { value: "secret-tok" } });
 
     // Switch to clientCert mode
@@ -241,6 +245,8 @@ describe("ClusterDialog: placeholders and a test without warnings", () => {
       onSave: vi.fn(async () => null),
       onCancel: vi.fn(),
     });
+    expect(textOf(e.root)).toContain("••••••••••••");
+    findAll(e.root, "button").find((b) => b.props["aria-label"] === "edit kubeconfig")!.props.onClick();
     expect(ph(e.root, "cl-kc")).not.toContain("apiVersion");
     await findAll(e.root, "button").find((b) => textOf(b).includes("Test"))!.props.onClick();
     expect(textOf(e.root)).toContain("no answer");

@@ -27,11 +27,13 @@ export function MetricsDialog(props: {
   const [err, setErr] = createSignal("");
   const [note, setNote] = createSignal("");
   const [busy, setBusy] = createSignal(false);
+  const [editingSecret, setEditingSecret] = createSignal(false);
   const guard = useDiscardGuard(() => isDirty(initial(), f()), () => props.onCancel());
   const stored = (): MetricsStored | undefined => view()?.override;
 
   function set<K extends keyof MetricsForm>(k: K, v: MetricsForm[K]) {
     setF({ ...f(), [k]: v });
+    if (k === "authType") setEditingSecret(false);
     setErr("");
     setNote("");
   }
@@ -43,6 +45,7 @@ export function MetricsDialog(props: {
       const form = metricsForm(v.override);
       setInitial(form);
       setF(form);
+      setEditingSecret(false);
     } catch (e) {
       setErr(e instanceof Error ? e.message.replace(/^\d+ /, "") : "cannot read the source");
     }
@@ -132,15 +135,57 @@ export function MetricsDialog(props: {
             <Show when={f().authType !== "none"}>
               <label for="ms-secret">{f().authType === "basic" ? "Password" : "Token"}</label>
               <div class="cl-ctl">
-                <input
-                  id="ms-secret"
-                  type="password"
-                  autocomplete="new-password"
-                  spellcheck={false}
-                  placeholder={stored()?.secret === "set" ? "set: leave empty to keep it" : ""}
-                  value={f().secret}
-                  onInput={(e) => set("secret", e.currentTarget.value)}
-                />
+                {(() => {
+                  const canMask = () =>
+                    stored()?.secret === "set" &&
+                    f().authType === stored()?.authType &&
+                    f().url.trim() === (stored()?.url ?? "").trim();
+                  return (
+                    <Show
+                      when={!canMask() || editingSecret() || f().secret !== ""}
+                      fallback={
+                        <div class="sec-masked-row">
+                          <span class="sec-masked" aria-label="metrics secret is set">
+                            ••••••••••••
+                          </span>
+                          <button
+                            type="button"
+                            class="btn sec-masked-edit"
+                            aria-label="edit metrics secret"
+                            onClick={() => setEditingSecret(true)}
+                          >
+                            &lt;Edit&gt;
+                          </button>
+                        </div>
+                      }
+                    >
+                      <div class={canMask() ? "sec-masked-editor" : undefined}>
+                        <input
+                          id="ms-secret"
+                          type="password"
+                          autocomplete="new-password"
+                          spellcheck={false}
+                          placeholder={stored()?.secret === "set" ? "set: leave empty to keep it" : ""}
+                          value={f().secret}
+                          onInput={(e) => set("secret", e.currentTarget.value)}
+                        />
+                        <Show when={canMask()}>
+                          <button
+                            type="button"
+                            class="btn btn-dim sec-masked-cancel"
+                            aria-label="cancel editing metrics secret"
+                            onClick={() => {
+                              set("secret", "");
+                              setEditingSecret(false);
+                            }}
+                          >
+                            &lt;Cancel&gt;
+                          </button>
+                        </Show>
+                      </div>
+                    </Show>
+                  );
+                })()}
                 <div class="cl-hint">stored sealed and never shown again; changing the address needs it again</div>
               </div>
             </Show>

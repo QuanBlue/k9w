@@ -264,16 +264,17 @@ func TestBotAndTestMessageFormatters(t *testing.T) {
 	linked := formatLinked("prod", "Production")
 	if !strings.Contains(linked, "✅ <b>Group linked to k9w</b>") ||
 		!strings.Contains(linked, "cluster <code>prod</code>") ||
+		!strings.Contains(linked, "/new") ||
 		!strings.Contains(linked, "<i>Read-only · Production (prod)</i>") {
 		t.Fatalf("linked message: %s", linked)
 	}
 
 	helpSingle := formatHelp([]string{"default"})
-	if !strings.Contains(helpSingle, "<i>Read-only · default</i>") || strings.Contains(helpSingle, "&lt;cluster&gt;") {
+	if !strings.Contains(helpSingle, "<i>Read-only · default</i>") || !strings.Contains(helpSingle, "/new") || strings.Contains(helpSingle, "&lt;cluster&gt;") {
 		t.Fatalf("single help: %s", helpSingle)
 	}
 	helpMulti := formatHelp([]string{"default", "prod"})
-	if !strings.Contains(helpMulti, "/ask &lt;cluster&gt; &lt;question&gt;") || !strings.Contains(helpMulti, "<i>Read-only · clusters: default, prod</i>") {
+	if !strings.Contains(helpMulti, "/ask &lt;cluster&gt; &lt;question&gt;") || !strings.Contains(helpMulti, "/new") || !strings.Contains(helpMulti, "<i>Read-only · clusters: default, prod</i>") {
 		t.Fatalf("multi help: %s", helpMulti)
 	}
 

@@ -35,6 +35,7 @@ import {
   putClusterAlertToken,
   sendClusterAlertTest,
   setClusterAlertsEnabled,
+  testClusterAlertToken,
   unlinkClusterGroup,
   type AlertSettings,
   type AlertSettingsPatch,
@@ -94,6 +95,12 @@ const DIALOG_KEYS: readonly (readonly [string, string])[] = [
 const when = (s?: string) => (s ? new Date(s).toLocaleString() : "never");
 const kindTitle = (k: Delivery["kind"]) => (k === "test" ? "Test message" : KIND_INFO[k].title);
 const noMouseFocus = (e: MouseEvent) => e.preventDefault();
+function ruleNsSummary(r: { include?: string[]; exclude?: string[] }): string {
+  const inc = r.include ?? [];
+  const exc = r.exclude ?? [];
+  if (inc.length === 0 && exc.length === 0) return "all namespaces";
+  return [inc.length ? `only: ${inc.join(", ")}` : "", exc.length ? `except: ${exc.join(", ")}` : ""].filter(Boolean).join(" · ");
+}
 
 function RowEditIcons(props: {
   resetDisabled: boolean;
@@ -128,6 +135,17 @@ const sameRule = (a: Rule, b: Rule, k: Kind) =>
   (KIND_INFO[k].unit === undefined || (a.threshold ?? 0) === (b.threshold ?? 0)) &&
   (!KIND_INFO[k].scoped || (sameList(a.include, b.include) && sameList(a.exclude, b.exclude)));
 
+type TokenTestState =
+  | { state: "running" }
+  | { state: "ok"; text: string }
+  | { state: "err"; error: string };
+
+function tokenTestText(s: TokenTestState, replacing: boolean): string {
+  if (s.state === "running") return "testing bot token…";
+  if (s.state === "ok") return replacing ? `${s.text} — click Save token to replace` : s.text;
+  return replacing ? `${s.error} (current token unchanged)` : s.error;
+}
+
 export interface ClusterAlertsPanelHandle {
   isDirty: () => boolean;
   save: () => Promise<string | null>;
@@ -152,7 +170,11 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
   const [draftEnabled, setDraftEnabled] = createSignal<boolean | null>(null);
   const [draftToken, setDraftToken] = createSignal("");
   const [clearToken, setClearToken] = createSignal(false);
+  const [editingToken, setEditingToken] = createSignal(false);
+  const [tokenSaving, setTokenSaving] = createSignal(false);
+  const [tokenTest, setTokenTest] = createSignal<TokenTestState | null>(null);
   const [draftSettings, setDraftSettings] = createSignal<AlertSettings | null>(null);
+  const [editingRuleNs, setEditingRuleNs] = createSignal<Record<string, boolean>>({});
   const [code, setCode] = createSignal<{ code: string; expires: string } | null>(null);
   const [unlinking, setUnlinking] = createSignal(false);
   const [showKeys, setShowKeys] = createSignal(false);
@@ -161,6 +183,7 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
 
   let listEl: HTMLDivElement | undefined;
   let alive = true;
+  let tokenTestSeq = 0;
 
   const flash = (msg: string, level: "info" | "warn" | "err" = "info") => props.onFlash?.(msg, level);
   const focusList = () => queueMicrotask(() => listEl?.focus({ preventScroll: true }));
@@ -266,10 +289,14 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
   });
 
   function clearDrafts() {
+    ++tokenTestSeq;
     setDraftEnabled(null);
     setDraftToken("");
     setClearToken(false);
+    setEditingToken(false);
+    setTokenTest(null);
     setDraftSettings(null);
+    setEditingRuleNs({});
   }
 
   function discardAll() {
@@ -290,8 +317,11 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
     if (!v) return;
     if (id === "enabled") return setDraftEnabled(null);
     if (id === "token") {
+      ++tokenTestSeq;
       setDraftToken("");
       setClearToken(false);
+      setEditingToken(false);
+      setTokenTest(null);
       return;
     }
     if (id.startsWith("rule:")) {
@@ -327,30 +357,140 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
     if (!canEditToken() || !view()?.tokenSet) return;
     setClearToken((c) => {
       const next = !c;
-      if (next) setDraftToken("");
+      if (next) {
+        ++tokenTestSeq;
+        setDraftToken("");
+        setEditingToken(false);
+        setTokenTest(null);
+      }
       return next;
     });
   }
 
+  function startEditToken() {
+    if (!canEditToken()) return;
+    ++tokenTestSeq;
+    setClearToken(false);
+    setDraftToken("");
+    setTokenTest(null);
+    setEditingToken(true);
+    queueMicrotask(() => (document.getElementById("al-in-token") as HTMLInputElement | null)?.focus());
+  }
+
+  function cancelEditToken() {
+    ++tokenTestSeq;
+    setDraftToken("");
+    setTokenTest(null);
+    setEditingToken(false);
+    focusList();
+  }
+
+  async function runTokenTest() {
+    const tok = draftToken().trim();
+    if (!canEditToken() || !tok || tokenSaving() || saving()) return;
+    const seq = ++tokenTestSeq;
+    setTokenTest({ state: "running" });
+    try {
+      const res = await testClusterAlertToken(props.cluster.id, tok);
+      if (!alive || seq !== tokenTestSeq) return;
+      if (res.ok) {
+        const text = res.botName ? `ok · @${res.botName} (${res.ms} ms)` : `ok (${res.ms} ms)`;
+        setTokenTest({ state: "ok", text });
+      } else {
+        setTokenTest({ state: "err", error: res.error || "token test failed" });
+      }
+    } catch (e) {
+      if (!alive || seq !== tokenTestSeq) return;
+      setTokenTest({ state: "err", error: errorText(e) });
+    }
+  }
+
+  async function saveEditedToken() {
+    const v = view();
+    const tok = draftToken().trim();
+    if (!v || !canEditToken() || tokenSaving() || saving() || !tok || tokenTest()?.state !== "ok") return;
+    setTokenSaving(true);
+    setErr("");
+    try {
+      await withStepUp(() => putClusterAlertToken(props.cluster.id, tok));
+      ++tokenTestSeq;
+      setDraftToken("");
+      setTokenTest(null);
+      setEditingToken(false);
+      await load(false);
+      props.onChanged?.();
+      flash(`bot token saved for ${props.cluster.id}`);
+      focusList();
+    } catch (e) {
+      const msg =
+        props.embedded && e instanceof ApiError && e.code === "stepup_required"
+          ? "cancelled: saving needs a two-factor verification"
+          : errorText(e);
+      setErr(msg);
+      flash(msg, "err");
+    } finally {
+      setTokenSaving(false);
+    }
+  }
+
+  function onTokenKeyDown(e: KeyboardEvent) {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      focusList();
+      return;
+    }
+    if (e.key === "Enter") {
+      e.preventDefault();
+      e.stopPropagation();
+      if (view()?.tokenSet && editingToken()) {
+        if (tokenTest()?.state === "ok") {
+          void saveEditedToken();
+        } else if (draftToken().trim() !== "") {
+          void runTokenTest();
+        } else {
+          focusList();
+        }
+      } else {
+        focusList();
+      }
+    }
+  }
+
   async function save(): Promise<string | null> {
     const v = view();
-    if (!v || saving()) return null;
+    if (!v || saving() || tokenSaving()) return null;
     if (changeCount() === 0) {
       if (!props.embedded) flash("nothing to save", "warn");
       return null;
+    }
+    const replacingToken = Boolean(v.tokenSet && !clearToken() && draftToken().trim() !== "");
+    const tokenBlocked = replacingToken && canEditToken() && tokenTest()?.state !== "ok";
+    const tokenReady = tokenDirty() && canEditToken() && !tokenBlocked;
+    const otherDirty = enabledDirty() || settingsDirty();
+    if (tokenBlocked && !otherDirty) {
+      const msg = "test the new bot token before saving it";
+      if (!props.embedded) {
+        setErr(msg);
+        flash(msg, "warn");
+      }
+      return msg;
     }
     setSaving(true);
     setErr("");
     let changedAnything = false;
     try {
       await withStepUp(async () => {
-        if (tokenDirty() && canEditToken()) {
+        if (tokenReady) {
           if (clearToken()) {
             await deleteClusterAlertToken(props.cluster.id);
             setClearToken(false);
           } else {
             await putClusterAlertToken(props.cluster.id, draftToken().trim());
+            ++tokenTestSeq;
             setDraftToken("");
+            setTokenTest(null);
+            setEditingToken(false);
           }
           changedAnything = true;
         }
@@ -373,11 +513,17 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
           }
           await putClusterAlertSettings(props.cluster.id, patch);
           setDraftSettings(null);
+          setEditingRuleNs({});
           changedAnything = true;
         }
       });
       await load(false);
       props.onChanged?.();
+      if (tokenBlocked) {
+        const msg = "alert settings saved; untested bot token was not saved (keeping current token)";
+        if (!props.embedded) flash(msg, "warn");
+        return msg;
+      }
       if (!props.embedded) flash(`alert settings saved for ${props.cluster.id}`);
       return null;
     } catch (e) {
@@ -469,8 +615,8 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
     }
     if (id === "token") {
       if (canEditToken() && !clearToken()) {
-        const el = document.getElementById("al-in-token") as HTMLInputElement | null;
-        el?.focus();
+        if (view()?.tokenSet && !editingToken()) startEditToken();
+        else (document.getElementById("al-in-token") as HTMLInputElement | null)?.focus();
       }
       return;
     }
@@ -730,7 +876,7 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
                               role="checkbox"
                               aria-checked={enabledVal()}
                               aria-label="Alerts enabled"
-                              class="set-bool"
+                              class={`set-bool ${enabledVal() ? "set-bool-on" : "set-bool-off"}`}
                               tabindex="-1"
                               onMouseDown={noMouseFocus}
                               onClick={() => {
@@ -772,7 +918,7 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
                           </span>
                           <div class="set-id">
                             <div class="set-head">
-                              <label class="set-key" for={canEditToken() ? "al-in-token" : undefined}>
+                              <label class="set-key" for={canEditToken() && !clearToken() && (!v().tokenSet || editingToken()) ? "al-in-token" : undefined}>
                                 Bot token
                               </label>
                               <span class={`set-src ${v().tokenSet ? (v().tokenSource === "file" ? "set-src-flag" : "set-src-web") : ""}`} data-token-badge>
@@ -794,9 +940,15 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
                                 <Show when={v().canManageBot && v().tokenStorable}>
                                   {clearToken()
                                     ? "Will be cleared when you Save."
-                                    : draftToken().trim()
-                                      ? "New token will be sealed when you Save (needs 2FA step-up)."
-                                      : "Applied by Save with 2FA step-up · × clears a stored token."}
+                                    : v().tokenSet && editingToken()
+                                      ? tokenTest()?.state === "ok"
+                                        ? "Verified — click Save token (or Save) to replace the stored token (needs 2FA step-up)."
+                                        : "Test the new token before saving; cancelling keeps the current token."
+                                      : v().tokenSet
+                                        ? "Click Edit to replace (tested before saving) · × clears the stored token on Save."
+                                        : draftToken().trim()
+                                          ? "New token will be sealed when you Save (needs 2FA step-up)."
+                                          : "Applied by Save with 2FA step-up."}
                                 </Show>
                               </span>
                               <Show when={!v().tokenSet && v().tokenProblem}>
@@ -810,27 +962,131 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
                             <Show
                               when={canEditToken()}
                               fallback={
-                                <span class="set-value" data-token-readonly>
-                                  {v().tokenSet ? `set (${v().tokenSource === "file" ? "deployment Secret" : "stored"})` : "not set"}
+                                <span class="al-token-masked-wrap">
+                                  <Show when={v().tokenSet}>
+                                    <span class="al-token-masked" aria-hidden="true">••••••••••••</span>
+                                  </Show>
+                                  <span class="set-value" data-token-readonly>
+                                    {v().tokenSet ? `set (${v().tokenSource === "file" ? "deployment Secret" : "stored"})` : "not set"}
+                                  </span>
                                 </span>
                               }
                             >
-                              <input
-                                id="al-in-token"
-                                type="password"
-                                class="set-input"
-                                autocomplete="new-password"
-                                spellcheck={false}
-                                disabled={clearToken()}
-                                placeholder={clearToken() ? "will clear on save" : v().tokenSet ? "set · type to replace" : "not set · 123456:ABC…"}
-                                value={draftToken()}
-                                onFocus={() => setSel(idxOf("token"))}
-                                onInput={(e) => {
-                                  setClearToken(false);
-                                  setDraftToken(e.currentTarget.value);
-                                }}
-                                onKeyDown={inputBlurKeys}
-                              />
+                              <Switch>
+                                <Match when={clearToken()}>
+                                  <span class="set-value al-token-clearing">will clear on save</span>
+                                </Match>
+                                <Match when={v().tokenSet && !editingToken()}>
+                                  <span class="al-token-row">
+                                    <span class="al-token-masked" aria-label="bot token is set">••••••••••••</span>
+                                    <button
+                                      type="button"
+                                      class="btn al-token-edit"
+                                      disabled={saving() || tokenSaving()}
+                                      onMouseDown={noMouseFocus}
+                                      onClick={() => {
+                                        setSel(idxOf("token"));
+                                        startEditToken();
+                                      }}
+                                    >
+                                      &lt;Edit&gt;
+                                    </button>
+                                  </span>
+                                </Match>
+                                <Match when={true}>
+                                  <span class="al-token-editor">
+                                    <span class="al-token-line">
+                                      <input
+                                        id="al-in-token"
+                                        type="password"
+                                        class="set-input al-token-in"
+                                        autocomplete="new-password"
+                                        spellcheck={false}
+                                        disabled={tokenSaving() || saving()}
+                                        placeholder={v().tokenSet ? "paste new bot token" : "not set · 123456:ABC…"}
+                                        value={draftToken()}
+                                        onFocus={() => setSel(idxOf("token"))}
+                                        onInput={(e) => {
+                                          setClearToken(false);
+                                          setDraftToken(e.currentTarget.value);
+                                          ++tokenTestSeq;
+                                          setTokenTest(null);
+                                        }}
+                                        onKeyDown={onTokenKeyDown}
+                                      />
+                                      <Show when={!v().tokenSet}>
+                                        <button
+                                          type="button"
+                                          class="btn al-token-test"
+                                          disabled={tokenSaving() || saving() || tokenTest()?.state === "running" || draftToken().trim() === ""}
+                                          onMouseDown={noMouseFocus}
+                                          onClick={() => {
+                                            setSel(idxOf("token"));
+                                            void runTokenTest();
+                                          }}
+                                        >
+                                          {tokenTest()?.state === "running" ? "<Testing…>" : "<Test>"}
+                                        </button>
+                                      </Show>
+                                    </span>
+                                    <Show when={v().tokenSet && editingToken()}>
+                                      <span class="al-token-btns">
+                                        <button
+                                          type="button"
+                                          class="btn al-token-test"
+                                          disabled={tokenSaving() || saving() || tokenTest()?.state === "running" || draftToken().trim() === ""}
+                                          onMouseDown={noMouseFocus}
+                                          onClick={() => {
+                                            setSel(idxOf("token"));
+                                            void runTokenTest();
+                                          }}
+                                        >
+                                          {tokenTest()?.state === "running" ? "<Testing…>" : "<Test>"}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          class="btn al-token-save"
+                                          disabled={tokenSaving() || saving() || tokenTest()?.state !== "ok"}
+                                          title={tokenTest()?.state === "ok" ? "Save the verified bot token (needs 2FA step-up)" : "Test the new bot token first"}
+                                          onMouseDown={noMouseFocus}
+                                          onClick={() => {
+                                            setSel(idxOf("token"));
+                                            void saveEditedToken();
+                                          }}
+                                        >
+                                          {tokenSaving() ? "<Saving…>" : "<Save token>"}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          class="btn al-token-cancel"
+                                          disabled={tokenSaving() || saving()}
+                                          onMouseDown={noMouseFocus}
+                                          onClick={() => {
+                                            setSel(idxOf("token"));
+                                            cancelEditToken();
+                                          }}
+                                        >
+                                          &lt;Cancel&gt;
+                                        </button>
+                                      </span>
+                                    </Show>
+                                    <Show when={tokenTest()}>
+                                      {(tt) => (
+                                        <span
+                                          class="al-token-test-state"
+                                          classList={{
+                                            "al-token-ok": tt().state === "ok",
+                                            "al-token-err": tt().state === "err",
+                                          }}
+                                          role={tt().state === "err" ? "alert" : "status"}
+                                        >
+                                          {tokenTestText(tt(), Boolean(v().tokenSet && editingToken()))}
+                                        </span>
+                                      )}
+                                    </Show>
+                                  </span>
+                                </Match>
+                              </Switch>
                             </Show>
                           </span>
                           <span class="set-act">
@@ -1016,7 +1272,7 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
                                 <div class="set-id">
                                   <div class="set-head">
                                     <span class="set-key">{info.title}</span>
-                                    <span class={`set-src ${rule().enabled ? "set-src-web" : ""}`}>{rule().enabled ? "on" : "off"}</span>
+                                    <span class={`set-src ${rule().enabled ? "al-badge-on" : "al-badge-off"}`}>{rule().enabled ? "on" : "off"}</span>
                                     <Show when={dirty()}>
                                       <span class="set-edited">● edited</span>
                                     </Show>
@@ -1044,7 +1300,7 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
                                       role="checkbox"
                                       aria-checked={rule().enabled}
                                       aria-label={`${info.title} enabled`}
-                                      class="set-bool"
+                                      class={`set-bool ${rule().enabled ? "set-bool-on" : "set-bool-off"}`}
                                       tabindex="-1"
                                       onMouseDown={noMouseFocus}
                                       onClick={() => {
@@ -1073,28 +1329,64 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
                                     </Show>
                                   </span>
                                   <Show when={info.scoped}>
-                                    <span class="al-rule-ns">
-                                      <input
-                                        id={`al-inc-${k}`}
-                                        class="set-input al-ns-in"
-                                        aria-label={`${info.title}: only these namespaces`}
-                                        placeholder="only ns (all)"
-                                        value={(rule().include ?? []).join(", ")}
-                                        onFocus={() => setSel(idxOf(rid))}
-                                        onChange={(e) => editRule(k, { include: parseList(e.currentTarget.value) })}
-                                        onKeyDown={inputBlurKeys}
-                                      />
-                                      <input
-                                        id={`al-exc-${k}`}
-                                        class="set-input al-ns-in"
-                                        aria-label={`${info.title}: not these namespaces`}
-                                        placeholder="not ns (none)"
-                                        value={(rule().exclude ?? []).join(", ")}
-                                        onFocus={() => setSel(idxOf(rid))}
-                                        onChange={(e) => editRule(k, { exclude: parseList(e.currentTarget.value) })}
-                                        onKeyDown={inputBlurKeys}
-                                      />
-                                    </span>
+                                    <Show
+                                      when={editingRuleNs()[k]}
+                                      fallback={
+                                        <span class="al-rule-ns-view">
+                                          <span class="al-ns-summary">{ruleNsSummary(rule())}</span>
+                                          <button
+                                            type="button"
+                                            class="btn al-ns-edit"
+                                            tabindex="-1"
+                                            aria-label={`Edit ${info.title} namespaces`}
+                                            onMouseDown={noMouseFocus}
+                                            onClick={() => {
+                                              setSel(idxOf(rid));
+                                              setEditingRuleNs((p) => ({ ...p, [k]: true }));
+                                            }}
+                                          >
+                                            &lt;Edit&gt;
+                                          </button>
+                                        </span>
+                                      }
+                                    >
+                                      <span class="al-rule-ns">
+                                        <input
+                                          id={`al-inc-${k}`}
+                                          class="set-input al-ns-in"
+                                          aria-label={`${info.title}: only these namespaces`}
+                                          placeholder="only ns (all)"
+                                          value={(rule().include ?? []).join(", ")}
+                                          onFocus={() => setSel(idxOf(rid))}
+                                          onChange={(e) => editRule(k, { include: parseList(e.currentTarget.value) })}
+                                          onKeyDown={inputBlurKeys}
+                                        />
+                                        <input
+                                          id={`al-exc-${k}`}
+                                          class="set-input al-ns-in"
+                                          aria-label={`${info.title}: not these namespaces`}
+                                          placeholder="not ns (none)"
+                                          value={(rule().exclude ?? []).join(", ")}
+                                          onFocus={() => setSel(idxOf(rid))}
+                                          onChange={(e) => editRule(k, { exclude: parseList(e.currentTarget.value) })}
+                                          onKeyDown={inputBlurKeys}
+                                        />
+                                        <button
+                                          type="button"
+                                          class="btn al-ns-done"
+                                          tabindex="-1"
+                                          aria-label={`Done editing ${info.title} namespaces`}
+                                          onMouseDown={noMouseFocus}
+                                          onClick={() => {
+                                            setSel(idxOf(rid));
+                                            setEditingRuleNs((p) => ({ ...p, [k]: false }));
+                                            focusList();
+                                          }}
+                                        >
+                                          &lt;Done&gt;
+                                        </button>
+                                      </span>
+                                    </Show>
                                   </Show>
                                 </span>
                                 <RowEditIcons
@@ -1265,7 +1557,7 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
                           <div class="set-id">
                             <div class="set-head">
                               <span class="set-key">Group questions</span>
-                              <span class={`set-src ${s().chat ? "set-src-web" : ""}`}>{s().chat ? "on" : "off"}</span>
+                              <span class={`set-src ${s().chat ? "al-badge-on" : "al-badge-off"}`}>{s().chat ? "on" : "off"}</span>
                               <Show when={chatDirty()}>
                                 <span class="set-edited">● edited</span>
                               </Show>
@@ -1280,14 +1572,14 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
                             </div>
                           </div>
                           <span class="set-edit">
-                            <Show when={v().canManageBot} fallback={<span class="set-value">{s().chat ? "on" : "off"}</span>}>
+                            <Show when={v().canManageBot} fallback={<span class={`set-value ${s().chat ? "set-val-on" : "set-val-off"}`}>{s().chat ? "on" : "off"}</span>}>
                               <button
                                 id="al-in-chat"
                                 type="button"
                                 role="checkbox"
                                 aria-checked={s().chat}
                                 aria-label="Group questions enabled"
-                                class="set-bool"
+                                class={`set-bool ${s().chat ? "set-bool-on" : "set-bool-off"}`}
                                 tabindex="-1"
                                 onMouseDown={noMouseFocus}
                                 onClick={() => {
@@ -1538,8 +1830,8 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
           <Show when={!props.embedded}>
             <SaveBar
               status={saving() ? "saving…" : changeCount() === 0 ? "no changes" : `${changeCount()} ${changeCount() === 1 ? "change" : "changes"}`}
-              canSave={changeCount() > 0 && !saving()}
-              canDiscard={changeCount() > 0 && !saving()}
+              canSave={changeCount() > 0 && !saving() && !tokenSaving()}
+              canDiscard={changeCount() > 0 && !saving() && !tokenSaving()}
               onSave={() => void save()}
               onDiscard={discardAll}
             />

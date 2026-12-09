@@ -1605,15 +1605,17 @@ T("alerts: per-cluster configuration and permissions", async () => {
     cell("alerts", "super", "lab", "", "token stored write-only", "yes", rTok.body?.tokenSet === true && !JSON.stringify(rTok.body).includes("AuthzFakeBotToken") ? "yes" : "no");
     A("super", "lab", "DELETE lab bot token", "allow", await adm(sup, "DELETE", "/api/admin/clusters/lab/alerts/token"));
 
-    // UI check: ca-lab opens Admin > Alerts and sees only lab; bot token input is hidden/read-only.
-    await caLab.page.goto(`${BASE}/c/lab/ns/_/admin/alerts`);
-    await expect(caLab.page.locator("#al-ov-row-lab")).toBeVisible({ timeout: 20_000 });
-    const caRows = await caLab.page.locator(".al-ov-row").evaluateAll((els) => els.map((e) => e.getAttribute("data-cluster")));
-    cell("alerts", "ca-lab", "lab", "", "UI overview shows only lab", "lab", caRows.join(","));
-    await caLab.page.locator("#al-ov-row-lab").click();
-    await caLab.page.keyboard.press("Enter");
-    const dlg = caLab.page.locator(".dialog-alerts");
+    // UI check: ca-lab opens Admin > Clusters and sees only lab; pressing 'n' opens Edit > Alerts and hides bot token input.
+    await caLab.page.goto(`${BASE}/c/lab/ns/_/admin/clusters`);
+    const labRow = caLab.page.locator('.tr[data-key="lab"]');
+    await expect(labRow).toBeVisible({ timeout: 20_000 });
+    const caRows = await caLab.page.locator(".tr[data-key]").evaluateAll((els) => els.map((e) => e.getAttribute("data-key")));
+    cell("alerts", "ca-lab", "lab", "", "UI clusters shows only lab", "lab", caRows.join(","));
+    await labRow.click();
+    await caLab.page.keyboard.press("n");
+    const dlg = caLab.page.locator(".ce-modal");
     await expect(dlg).toBeVisible();
+    await expect(dlg.locator("#al-row-token")).toBeVisible();
     const canEditTok = await dlg.locator("#al-in-token").count();
     cell("alerts", "ca-lab", "lab", "", "UI hides bot token input for cluster-admin", "0", String(canEditTok));
     await caLab.page.keyboard.press("Escape");

@@ -37,6 +37,9 @@ func (s *Server) sizingOn() bool {
 // can switch at runtime are read live.
 func (s *Server) features() config.Features {
 	f := s.cfg.Features
+	if s.featuresFn != nil {
+		f = s.featuresFn()
+	}
 	f.RightSizing = s.sizingOn()
 	return f
 }

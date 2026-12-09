@@ -28,7 +28,7 @@ describe("admin routes", () => {
     expect(adminSpec({ ns: "_", resource: "nodes" })).toBeNull();
     expect(parseSection(undefined)).toBeNull();
     expect(sectionsFor(true).map((s) => s.id)).toContain("security");
-    expect(sectionsFor(false).map((s) => s.id)).toEqual(["users", "clusters", "alerts", "stats", "audit"]);
+    expect(sectionsFor(false).map((s) => s.id)).toEqual(["users", "clusters", "stats", "audit"]);
   });
   it("knows the section aliases and steps between sections", () => {
     expect(parseSection("settings")).toBe("security");
@@ -38,17 +38,15 @@ describe("admin routes", () => {
     expect(stepSection("users", 1)).toBe("clusters");
     expect(stepSection("clusters", 1)).toBe("security");
     expect(stepSection("server", 1)).toBe("ai");
-    expect(stepSection("ai", 1)).toBe("alerts");
-    expect(stepSection("alerts", 1)).toBe("backup");
+    expect(stepSection("ai", 1)).toBe("backup");
     expect(parseSection("Clusters")).toBe("clusters");
     expect(parseSection("statistics")).toBe("stats");
     expect(stepSection("backup", 1)).toBe("stats");
     expect(stepSection("stats", 1)).toBe("audit");
     expect(stepSection("audit", 1)).toBe("audit");
-    // Sections in order, which are also the number keys 1 to 9.
-    expect(SECTIONS.map((s) => s.id)).toEqual(["users", "clusters", "security", "server", "ai", "alerts", "backup", "stats", "audit"]);
-    expect(SECTIONS.map((s) => s.title)).toEqual(["Users", "Clusters", "Security", "Server", "AI", "Alerts", "Backup", "Statistics", "Audit log"]);
-    expect(SECTIONS[5]!.id).toBe("alerts");
+    // Sections in order, which are also the number keys 1 to 8.
+    expect(SECTIONS.map((s) => s.id)).toEqual(["users", "clusters", "security", "server", "ai", "backup", "stats", "audit"]);
+    expect(SECTIONS.map((s) => s.title)).toEqual(["Users", "Clusters", "Security", "Server", "AI", "Backup", "Statistics", "Audit log"]);
     expect(parseSection("backups")).toBe("backup");
   });
   it("has a crumb for the section", () => {
@@ -98,11 +96,11 @@ describe("admin keys", () => {
     const all = bindingsFor(ctxs).flatMap((b) => b.keys);
     expect(new Set(all).size).toBe(all.length);
   });
-  it("1-9 jump, Tab switches focus, the section keys work", () => {
+  it("1-8 jump, Tab switches focus, the section keys work", () => {
     for (const k of ["1", "2", "3", "4", "5", "6"]) expect(actionFor(ev(k), views.audit)).toBe("adminSection");
     expect(actionFor(ev("7"), views.audit)).toBe("adminSection");
     expect(actionFor(ev("8"), views.audit)).toBe("adminSection");
-    expect(actionFor(ev("9"), views.audit)).toBe("adminSection");
+    expect(actionFor(ev("9"), views.audit)).toBeNull();
     expect(actionFor(ev("0"), views.audit)).toBeNull();
     expect(actionFor(ev("Tab"), views.side)).toBe("adminFocus");
     expect(actionFor(ev("j"), views.side)).toBe("down");

@@ -94,6 +94,13 @@ describe("KeysDialog", () => {
     releasePut!();
     vi.stubGlobal("fetch", origFetch);
     await vi.waitFor(() => expect(textOf(root)).toContain("key saved"));
+    await vi.waitFor(() => expect(textOf(root)).toContain("••••••••••••"));
+    expect(findAll(root, "input").some((n) => n.props.id === "aikey-openai")).toBe(false);
+    // Edit -> Cancel toggles back to masked view; Edit reveals input again
+    findAll(root, "button").find((b) => b.props.class === "btn aikeys-edit")!.props.onClick();
+    expect(findAll(root, "input").some((n) => n.props.id === "aikey-openai")).toBe(true);
+    findAll(root, "button").find((b) => b.props.class === "btn btn-dim aikeys-cancel")!.props.onClick();
+    expect(findAll(root, "input").some((n) => n.props.id === "aikey-openai")).toBe(false);
     await vi.waitFor(() => expect(findAll(root, "button").some((b) => textOf(b).includes("Delete"))).toBe(true));
 
     // 4) delete failure

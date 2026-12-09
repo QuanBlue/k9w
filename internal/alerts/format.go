@@ -548,7 +548,8 @@ func formatLinked(cluster, displayName string) string {
 	return "✅ <b>Group linked to k9w</b>\n\n" +
 		"This group is now linked to cluster <code>" + escape(cluster) + "</code>.\n\n" +
 		"<b>Usage</b>\n" +
-		"• <code>/ask &lt;question&gt;</code> — ask about the cluster\n" +
+		"• <code>/ask &lt;question&gt;</code> — ask about the cluster (keeps context for 2h)\n" +
+		"• <code>/new</code> — start a fresh conversation (clear chat context)\n" +
 		"• Reply to an alert or answer to follow up\n" +
 		"• <code>/help</code> — show usage tips\n\n" +
 		formatFooter("Read-only", cluster, displayName)
@@ -559,10 +560,11 @@ func formatHelp(linkedClusters []string) string {
 	b.WriteString("ℹ️ <b>k9w Alerts &amp; Assistant</b>\n\n")
 	b.WriteString("I send cluster alerts here and answer read-only questions.\n\n")
 	b.WriteString("<b>Usage</b>\n")
-	b.WriteString("• <code>/ask &lt;question&gt;</code> — ask about the cluster\n")
+	b.WriteString("• <code>/ask &lt;question&gt;</code> — ask about the cluster (keeps context for 2h)\n")
 	if len(linkedClusters) > 1 {
 		b.WriteString("• <code>/ask &lt;cluster&gt; &lt;question&gt;</code> — target a specific cluster\n")
 	}
+	b.WriteString("• <code>/new</code> — start a fresh conversation (clear chat context)\n")
 	b.WriteString("• Reply to an alert or answer to follow up\n")
 	b.WriteString("• <code>/help</code> — show this message\n\n")
 	if len(linkedClusters) > 1 {

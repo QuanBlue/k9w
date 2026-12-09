@@ -15,7 +15,7 @@ import {
   type AiProviderDoc,
   type FProvider,
 } from "./form";
-import { createModelList, filterModels, MAX_SHOWN, MODELS_DEBOUNCE_MS, modelsStatus, planList, sameBase, endpointChanged } from "./models";
+import { checkPlan, createModelList, filterModels, keyTestPlan, MAX_SHOWN, MODELS_DEBOUNCE_MS, modelsStatus, planList, sameBase, endpointChanged } from "./models";
 import { createAiAdminStore, type AiAdminApi } from "./store";
 import { reduce, emptyConv } from "../state";
 
@@ -125,6 +125,27 @@ describe("when a listing is asked for", () => {
     expect(endpointChanged(prov({ type: "openai-compatible", baseURL: "", allowInsecure: false }), sv)).toBe(true);
     expect(endpointChanged(prov({ type: "openai", baseURL: "", allowInsecure: true }), sv)).toBe(true);
     expect(endpointChanged(prov({ type: "openai", baseURL: "https://other.example/v1" }), undefined)).toBe(false);
+  });
+  it("keyTestPlan validates the endpoint and never sends providerId", () => {
+    expect(keyTestPlan(prov({ type: "openai", baseURL: "", allowInsecure: false }))).toEqual({
+      req: { type: "openai", baseURL: "", allowInsecure: false },
+      problem: "",
+    });
+    expect(keyTestPlan(prov({ type: "anthropic", baseURL: "", allowInsecure: false })).req).toEqual({
+      type: "anthropic",
+      baseURL: "",
+      allowInsecure: false,
+    });
+    expect(keyTestPlan(prov()).req).toEqual({
+      type: "openai-compatible",
+      baseURL: "http://localhost:11434/v1",
+      allowInsecure: true,
+    });
+    expect(keyTestPlan(prov()).req).not.toHaveProperty("providerId");
+    expect(keyTestPlan(prov({ type: "nope" })).problem).toMatch(/type/);
+    expect(keyTestPlan(prov({ baseURL: "" })).problem).toMatch(/base URL/);
+    expect(keyTestPlan(prov({ allowInsecure: false })).problem).toMatch(/insecure/);
+    expect(checkPlan(prov({ type: "anthropic", baseURL: "", allowInsecure: false }), { typedKey: false, saved: undefined, keyState: "none" }).problem).toMatch(/key/);
   });
   it("the signature changes with the key being typed", () => {
     const a = planList(prov(), base).sig;

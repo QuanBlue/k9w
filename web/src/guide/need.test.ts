@@ -145,20 +145,16 @@ describe("the guide for a reader", () => {
     expect(hiddenNote(v, r)).toBe("Some parts are hidden: they are off on this server.");
   });
 
-  it("shows a k9w cluster admin its five sections and not the super-admin keys", () => {
+  it("shows a k9w cluster admin its four sections and not the super-admin keys", () => {
     const v = guideFor(GUIDE, clusterAdmin);
-    expect(sec(v.secs, "admin")?.children?.map((c) => c.id)).toEqual(["users", "clusters", "alerts", "stats", "audit"]);
+    expect(sec(v.secs, "admin")?.children?.map((c) => c.id)).toEqual(["users", "clusters", "stats", "audit"]);
     const admin = rowsOf(sec(v.secs, "admin"));
-    expect(admin.filter((r) => /^\d /.test(r)).map((r) => r.replace(/ \(.*/, ""))).toEqual(["1 Users", "2 Clusters", "3 Alerts", "4 Statistics", "5 Audit log"]);
+    expect(admin.filter((r) => /^\d /.test(r)).map((r) => r.replace(/ \(.*/, ""))).toEqual(["1 Users", "2 Clusters", "3 Statistics", "4 Audit log"]);
     expect(rowKeys(sec(v.secs, "users"))).not.toContain("n");
     expect(rowKeys(sec(v.secs, "users"))).toContain("a");
     expect(rowKeys(sec(v.secs, "clusters"))).not.toContain("y");
     expect(rowKeys(sec(v.secs, "clusters"))).toContain("m");
     expect(rowKeys(sec(v.secs, "clusters"))).toContain("n");
-    expect(rowKeys(sec(v.secs, "alerts"))).not.toContain("l");
-    expect(rowKeys(sec(v.secs, "alerts"))).not.toContain("u");
-    expect(rowKeys(sec(v.secs, "alerts"))).not.toContain("x");
-    expect(rowKeys(sec(v.secs, "alerts"))).toContain("t");
     expect(JSON.stringify(sec(v.secs, "admin")?.blocks)).not.toContain("k9w:app-admin");
     expect(hiddenNote(v, clusterAdmin)).toContain("(k9w cluster admin)");
   });
@@ -166,7 +162,7 @@ describe("the guide for a reader", () => {
   it("shows a super-admin everything, without the cluster admin's own variants, and no note", () => {
     const v = guideFor(GUIDE, superAdmin);
     expect(ids(v.secs)).toEqual(ids(GUIDE));
-    expect(rowsOf(sec(v.secs, "admin")).filter((r) => /^\d /.test(r))).toHaveLength(9);
+    expect(rowsOf(sec(v.secs, "admin")).filter((r) => /^\d /.test(r))).toHaveLength(8);
     expect(allText(v.secs)).not.toContain("A k9w cluster admin sees the events of its clusters only");
     expect(v.hidden).toEqual({ role: false, feature: false });
     expect(hiddenNote(v, superAdmin)).toBe("");

@@ -88,7 +88,7 @@ func (s *Service) buildCard(ctx context.Context, id kube.Identity, r Reader, act
 			}
 		}
 	}
-	if card.Blocked == "" && s.opt.ReadOnly {
+	if card.Blocked == "" && s.readOnly() {
 		card.Blocked = "this server is read-only; apply the change by hand"
 	}
 	if card.Blocked == "" && rollbackErr != nil {

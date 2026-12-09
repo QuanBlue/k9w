@@ -103,7 +103,11 @@ func loggedPath(p string) string {
 // portForwardHosts are the Host values of --port-forward-origin, none while the
 // feature is off.
 func portForwardHosts(c *config.Config) map[string]bool {
-	if !c.Features.PortForward || c.PortForwardOrigin == "" {
+	return portForwardHostsFor(c, c.Features.PortForward)
+}
+
+func portForwardHostsFor(c *config.Config, enabled bool) map[string]bool {
+	if !enabled || c.PortForwardOrigin == "" {
 		return nil
 	}
 	u, err := url.Parse(c.PortForwardOrigin)

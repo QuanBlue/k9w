@@ -1,0 +1,413 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"maps"
+	"net/http"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/QuanBlue/k9w/internal/auth"
+	"github.com/QuanBlue/k9w/internal/config"
+	"github.com/QuanBlue/k9w/internal/settings"
+	"github.com/QuanBlue/k9w/internal/store"
+)
+
+const settingsSecretDataKey = "settings.json"
+
+type runtimeSettingsDoc struct {
+	Version int               `json:"version"`
+	Values  map[string]string `json:"values"`
+}
+
+// runtimeSettings stores live-editable runtime Admin settings overrides in
+// k9w-settings (in-cluster mode) and keeps an in-memory effective Config that
+// active handlers and other replicas follow without restarting pods.
+type runtimeSettings struct {
+	mu        sync.RWMutex
+	backend   store.Backend
+	base      config.Config
+	overrides map[string]string
+	effective config.Config
+	aiReady   bool
+	pfReady   bool
+	logLevel  *slog.LevelVar
+	auth      *auth.Service
+	log       *slog.Logger
+}
+
+func newRuntimeSettings(ctx context.Context, backend store.Backend, base *config.Config, logLevel *slog.LevelVar, aiReady, pfReady bool, log *slog.Logger) *runtimeSettings {
+	var baseCopy config.Config
+	if base != nil {
+		baseCopy = *base
+	}
+	rs := &runtimeSettings{
+		backend:   backend,
+		base:      baseCopy,
+		overrides: map[string]string{},
+		effective: baseCopy,
+		aiReady:   aiReady,
+		pfReady:   pfReady,
+		logLevel:  logLevel,
+		log:       log,
+	}
+	if err := rs.Reload(ctx); err != nil && log != nil {
+		log.Warn("settings: cannot load live cluster overrides; using deployment values", "err", err)
+	}
+	return rs
+}
+
+// SetAuth binds the auth service so timeout updates apply live.
+func (s *runtimeSettings) SetAuth(svc *auth.Service) {
+	if s == nil || svc == nil {
+		return
+	}
+	s.mu.Lock()
+	s.auth = svc
+	eff := s.effective
+	s.mu.Unlock()
+	if err := svc.SetTimeouts(eff.SessionIdle, eff.SessionMax); err != nil && s.log != nil {
+		s.log.Warn("settings: cannot apply initial runtime session timeouts", "err", err)
+	}
+}
+
+func (s *runtimeSettings) Features() config.Features {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.effective.Features
+}
+
+func (s *runtimeSettings) ExecIdle() time.Duration {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.effective.ExecIdleTimeout
+}
+
+func (s *runtimeSettings) Effective() config.Config {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.effective
+}
+
+func (s *runtimeSettings) Overrides() map[string]string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make(map[string]string, len(s.overrides))
+	for k, v := range s.overrides {
+		out[k] = v
+	}
+	return out
+}
+
+func (s *runtimeSettings) canEditLive(key string) (bool, string) {
+	switch key {
+	case "read-only", "feature-exec", "feature-secret-reveal",
+		"session-idle-timeout", "session-absolute-timeout", "exec-idle-timeout":
+		return true, ""
+	case "log-level":
+		if s.logLevel == nil {
+			return false, "changed with helm upgrade --set logLevel and pod restart"
+		}
+		return true, ""
+	case "feature-port-forward":
+		if !s.pfReady {
+			return false, "enable features.portForward or run helm upgrade so the k9w-portforwards Secret exists"
+		}
+		return true, ""
+	case "feature-ai":
+		if !s.aiReady {
+			return false, "enable ai.enabled in Helm values and run helm upgrade to initialize the assistant"
+		}
+		return true, ""
+	default:
+		return false, "managed by Helm chart values; change with helm upgrade --set"
+	}
+}
+
+func decodeRuntimeDoc(raw []byte) (map[string]string, error) {
+	if len(raw) == 0 {
+		return map[string]string{}, nil
+	}
+	var doc runtimeSettingsDoc
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return nil, err
+	}
+	if doc.Values == nil {
+		doc.Values = map[string]string{}
+	}
+	return doc.Values, nil
+}
+
+func (s *runtimeSettings) applyOverrides(base config.Config, values map[string]string, strict bool) (config.Config, map[string]string, error) {
+	cfg := base
+	clean := make(map[string]string, len(values))
+	keys := make([]string, 0, len(values))
+	for k := range values {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
+	dropOrFail := func(key, code, msg string) error {
+		if strict {
+			return settingsErr(http.StatusBadRequest, code, msg)
+		}
+		if s.log != nil {
+			s.log.Warn("settings: ignoring stored live setting", "key", key, "reason", msg)
+		}
+		return nil
+	}
+
+	for _, k := range keys {
+		v := values[k]
+		if ok, reason := s.canEditLive(k); !ok {
+			if strict {
+				return cfg, nil, settingsErr(http.StatusConflict, "settings_managed", fmt.Sprintf("--%s: %s", k, reason))
+			}
+			if s.log != nil {
+				s.log.Warn("settings: ignoring stored non-live setting", "key", k, "reason", reason)
+			}
+			continue
+		}
+		switch k {
+		case "read-only", "feature-exec", "feature-secret-reveal", "feature-port-forward", "feature-ai":
+			b, err := strconv.ParseBool(strings.TrimSpace(v))
+			if err != nil {
+				if e := dropOrFail(k, "invalid_setting", fmt.Sprintf("--%s: invalid boolean %q", k, v)); e != nil {
+					return cfg, nil, e
+				}
+				continue
+			}
+			clean[k] = strconv.FormatBool(b)
+			switch k {
+			case "read-only":
+				cfg.Features.ReadOnly = b
+			case "feature-exec":
+				cfg.Features.Exec = b
+			case "feature-secret-reveal":
+				cfg.Features.SecretReveal = b
+			case "feature-port-forward":
+				cfg.Features.PortForward = b
+			case "feature-ai":
+				cfg.Features.AI = b
+			}
+		case "session-idle-timeout":
+			d, err := time.ParseDuration(strings.TrimSpace(v))
+			if err != nil {
+				if e := dropOrFail(k, "invalid_setting", fmt.Sprintf("--%s: %v", k, err)); e != nil {
+					return cfg, nil, e
+				}
+				continue
+			}
+			cfg.SessionIdle = d
+			clean[k] = d.String()
+		case "session-absolute-timeout":
+			d, err := time.ParseDuration(strings.TrimSpace(v))
+			if err != nil {
+				if e := dropOrFail(k, "invalid_setting", fmt.Sprintf("--%s: %v", k, err)); e != nil {
+					return cfg, nil, e
+				}
+				continue
+			}
+			cfg.SessionMax = d
+			clean[k] = d.String()
+		case "exec-idle-timeout":
+			d, err := time.ParseDuration(strings.TrimSpace(v))
+			if err != nil || d < time.Second || d > 24*time.Hour {
+				if e := dropOrFail(k, "invalid_setting", "--exec-idle-timeout must be between 1s and 24h"); e != nil {
+					return cfg, nil, e
+				}
+				continue
+			}
+			cfg.ExecIdleTimeout = d
+			clean[k] = d.String()
+		case "log-level":
+			lv := strings.ToLower(strings.TrimSpace(v))
+			if !slices.Contains(settings.LogLevels, lv) {
+				if e := dropOrFail(k, "invalid_setting", fmt.Sprintf("--log-level: must be one of %s", strings.Join(settings.LogLevels, ", "))); e != nil {
+					return cfg, nil, e
+				}
+				continue
+			}
+			var l slog.Level
+			if err := l.UnmarshalText([]byte(lv)); err != nil {
+				if e := dropOrFail(k, "invalid_setting", fmt.Sprintf("--log-level: %v", err)); e != nil {
+					return cfg, nil, e
+				}
+				continue
+			}
+			cfg.LogLevel = l
+			clean[k] = lv
+		}
+	}
+
+	if cfg.SessionIdle < auth.MinIdleTimeout || cfg.SessionMax < auth.MinIdleTimeout || cfg.SessionIdle > cfg.SessionMax {
+		msg := fmt.Sprintf("session timeouts: need %s <= --session-idle-timeout <= --session-absolute-timeout", auth.MinIdleTimeout)
+		if strict {
+			return cfg, nil, settingsErr(http.StatusBadRequest, "invalid_setting", msg)
+		}
+		if s.log != nil {
+			s.log.Warn("settings: ignoring invalid stored session timeouts", "reason", msg)
+		}
+		delete(clean, "session-idle-timeout")
+		delete(clean, "session-absolute-timeout")
+		cfg.SessionIdle = base.SessionIdle
+		cfg.SessionMax = base.SessionMax
+	}
+	if cfg.SessionMax > config.MaxSessionAbsolute {
+		msg := fmt.Sprintf("--session-absolute-timeout %s is too long: a login lasts at most %s", cfg.SessionMax, config.MaxSessionAbsolute)
+		if strict {
+			return cfg, nil, settingsErr(http.StatusBadRequest, "invalid_setting", msg)
+		}
+		if s.log != nil {
+			s.log.Warn("settings: ignoring stored session-absolute-timeout above max", "reason", msg)
+		}
+		delete(clean, "session-absolute-timeout")
+		cfg.SessionMax = base.SessionMax
+		if cfg.SessionIdle > cfg.SessionMax {
+			delete(clean, "session-idle-timeout")
+			cfg.SessionIdle = base.SessionIdle
+		}
+	}
+	return cfg, clean, nil
+}
+
+func (s *runtimeSettings) applyLiveSideEffects(cfg config.Config, vals map[string]string) {
+	s.mu.Lock()
+	s.effective = cfg
+	s.overrides = vals
+	authSvc := s.auth
+	s.mu.Unlock()
+
+	if s.logLevel != nil {
+		s.logLevel.Set(cfg.LogLevel)
+	}
+	if authSvc != nil {
+		if err := authSvc.SetTimeouts(cfg.SessionIdle, cfg.SessionMax); err != nil && s.log != nil {
+			s.log.Warn("settings: cannot update runtime session timeouts", "err", err)
+		}
+	}
+}
+
+// Reload reads k9w-settings again so changes saved on another replica apply here.
+func (s *runtimeSettings) Reload(ctx context.Context) error {
+	if s == nil || s.backend == nil {
+		return nil
+	}
+	snap, err := s.backend.Load(ctx)
+	if err != nil {
+		return err
+	}
+	vals, err := decodeRuntimeDoc(snap.Data[settingsSecretDataKey])
+	if err != nil {
+		return err
+	}
+	ncfg, clean, _ := s.applyOverrides(s.base, vals, false)
+	s.applyLiveSideEffects(ncfg, clean)
+	return nil
+}
+
+// Update validates and persists diff into k9w-settings, updates this replica
+// immediately, and returns the effective changes for audit logging.
+func (s *runtimeSettings) Update(ctx context.Context, diff map[string]*string) ([]settings.Change, error) {
+	for _, k := range sortedKeys(diff) {
+		if _, ok := settings.Lookup(k); !ok {
+			return nil, settingsErr(http.StatusBadRequest, "unknown_setting", fmt.Sprintf("%q is not an editable setting", k))
+		}
+		if k, _ := settings.Lookup(k); k.Group == settings.GroupBackup {
+			return nil, settingsErr(http.StatusBadRequest, "unknown_setting", fmt.Sprintf("%q is changed in Admin > Backup (PUT /api/admin/backup/settings)", k.Name))
+		}
+		if ok, reason := s.canEditLive(k); !ok {
+			return nil, settingsErr(http.StatusConflict, "settings_managed", fmt.Sprintf("--%s: %s", k, reason))
+		}
+		if v := diff[k]; v != nil && !settings.ValidValue(*v) {
+			return nil, settingsErr(http.StatusBadRequest, "invalid_setting", fmt.Sprintf("--%s: the value is too long or has control characters", k))
+		}
+	}
+
+	var appliedCfg config.Config
+	var appliedVals map[string]string
+	var changes []settings.Change
+	var err error
+
+	const maxAttempts = 5
+	for range maxAttempts {
+		var snap store.Snapshot
+		snap, err = s.backend.Load(ctx)
+		if err != nil {
+			break
+		}
+		curVals, derr := decodeRuntimeDoc(snap.Data[settingsSecretDataKey])
+		if derr != nil {
+			curVals = map[string]string{}
+		}
+		curCfg, cleanCur, _ := s.applyOverrides(s.base, curVals, false)
+		next := make(map[string]string, len(cleanCur)+len(diff))
+		for k, v := range cleanCur {
+			next[k] = v
+		}
+		resetOverrides := false
+		for name, v := range diff {
+			if v == nil {
+				if _, had := cleanCur[name]; had {
+					resetOverrides = true
+				}
+				delete(next, name)
+			} else {
+				next[name] = strings.TrimSpace(*v)
+			}
+		}
+		var ncfg config.Config
+		var cleanNext map[string]string
+		ncfg, cleanNext, err = s.applyOverrides(s.base, next, true)
+		if err != nil {
+			return nil, err
+		}
+		diffs := make([]settings.Change, 0, len(diff))
+		for _, k := range settings.Keys {
+			oldVal, newVal := settings.Value(&curCfg, k.Name), settings.Value(&ncfg, k.Name)
+			if oldVal != newVal {
+				diffs = append(diffs, settings.Change{Key: k.Name, Old: oldVal, New: newVal})
+			}
+		}
+		if len(diffs) == 0 && !resetOverrides {
+			return nil, errNothingToChange
+		}
+		b, merr := json.Marshal(runtimeSettingsDoc{Version: settings.Version, Values: cleanNext})
+		if merr != nil {
+			return nil, merr
+		}
+		data := maps.Clone(snap.Data)
+		if data == nil {
+			data = map[string][]byte{}
+		}
+		data[settingsSecretDataKey] = b
+		err = s.backend.Save(ctx, snap, data)
+		if err == nil {
+			appliedCfg = ncfg
+			appliedVals = cleanNext
+			changes = diffs
+			break
+		}
+		if !errors.Is(err, store.ErrConflict) {
+			break
+		}
+	}
+	if err != nil {
+		var ae *auth.Error
+		if errors.As(err, &ae) {
+			return nil, ae
+		}
+		return nil, settingsErr(http.StatusInternalServerError, "settings_unwritable", "cannot write the runtime settings Secret")
+	}
+
+	s.applyLiveSideEffects(appliedCfg, appliedVals)
+	return changes, nil
+}

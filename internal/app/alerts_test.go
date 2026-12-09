@@ -686,3 +686,83 @@ func TestAlertsWatchWithProtectionOffDeliversPodFinding(t *testing.T) {
 	e.clock.Advance(2 * time.Minute)
 	tg.waitFor(t, "loop-pod")
 }
+
+func TestAlertsTestTokenRoute(t *testing.T) {
+	tg := newTGStub(t)
+	logs := &syncBuffer{}
+	backend := store.NewMemoryBackend()
+	base := newEnvDeps(t, "", func(d *Deps) {
+		d.TelegramAPI, d.AlertsTick, d.AlertsBackend = tg.srv.URL, 20*time.Millisecond, backend
+		d.Logger = debugLogger(logs)
+	}, "--cluster-allow-cidrs=127.0.0.0/8", "--alerts-telegram-poll-timeout=1s")
+	e, root, pat := scopedEnvOf(t, base)
+
+	// Store an initial token on prod to confirm testToken leaves it untouched.
+	expect(t, root.do("PUT", prodAlertsPath+"/token", `{"token":"`+botToken+`"}`), 200, "")
+
+	// Cluster admin of prod (not super-admin) cannot test bot tokens, nor can unknown cluster succeed.
+	expect(t, pat.post(prodAlertsPath+"/token/test", `{"token":"`+botToken2+`"}`), 403, "admin_required")
+	expect(t, root.post("/api/admin/clusters/missing/alerts/token/test", `{"token":"`+botToken2+`"}`), 404, "unknown_cluster")
+
+	// Malformed body or invalid token syntax returns 400 invalid_token without echoing input.
+	badInput := "not-a-valid-token"
+	r := root.post(defaultAlertsPath+"/token/test", `{"token":"`+badInput+`"}`)
+	expect(t, r, 400, "invalid_token")
+	if strings.Contains(string(r.body), badInput) {
+		t.Fatalf("invalid input echoed: %s", r.body)
+	}
+	expect(t, root.post(defaultAlertsPath+"/token/test", `{"token":"`+botToken2+`","extra":1}`), 400, "invalid_token")
+
+	// Rejected token returns 200 ok=false with scrubbed error and keeps prod's stored token intact.
+	rejToken := "999999:BAD-TEST-SECRET-value-12345"
+	failResp := root.post(prodAlertsPath+"/token/test", `{"token":"`+rejToken+`"}`)
+	if failResp.status != 200 {
+		t.Fatalf("rejected testToken status %d: %s", failResp.status, failResp.body)
+	}
+	failJSON := failResp.json()
+	if failJSON["ok"] != false || failJSON["error"] == "" {
+		t.Fatalf("rejected testToken body: %v", failJSON)
+	}
+	for what, s := range map[string]string{
+		"response": string(failResp.body),
+		"audit":    e.audit.String(),
+		"log":      logs.String(),
+	} {
+		if strings.Contains(s, "SECOND-SECRET") || strings.Contains(s, "BAD-TEST-SECRET") {
+			t.Fatalf("candidate token leaked in %s: %s", what, s)
+		}
+	}
+
+	// Stored token on prod was not replaced (link-code + /link still answers via botToken).
+	expect(t, root.do("PUT", prodAlertsPath+"/enabled", `{"enabled":true}`), 200, "")
+	code, _ := root.post(prodAlertsPath+"/link-code", `{}`).json()["code"].(string)
+	if code == "" {
+		t.Fatal("missing prod link code")
+	}
+	tg.sayOn(botToken, -202, "/link "+code)
+	tg.waitFor(t, "cluster <code>prod</code>")
+
+	// Valid candidate token succeeds on a cluster whose alerts are off, and does not need fresh step-up.
+	e.clock.Advance(3 * time.Minute)
+	root.me()
+	e.clock.Advance(3 * time.Minute)
+	root.me()
+	okResp := root.post(defaultAlertsPath+"/token/test", `{"token":"`+botToken2+`"}`)
+	if okResp.status != 200 {
+		t.Fatalf("valid testToken status %d: %s", okResp.status, okResp.body)
+	}
+	okJSON := okResp.json()
+	if okJSON["ok"] != true || okJSON["botName"] != "k9w_bot" {
+		t.Fatalf("valid testToken body: %v", okJSON)
+	}
+
+	// Rate limiting: alertTestsPerMinute (6/min) caps further tests within the same minute.
+	e.clock.Advance(time.Minute)
+	for i := range alertTestsPerMinute {
+		res := root.post(defaultAlertsPath+"/token/test", `{"token":"`+botToken2+`"}`)
+		if res.status != 200 {
+			t.Fatalf("call %d before rate limit: %d %s", i, res.status, res.body)
+		}
+	}
+	expect(t, root.post(defaultAlertsPath+"/token/test", `{"token":"`+botToken2+`"}`), 429, "rate_limited")
+}

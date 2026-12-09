@@ -985,6 +985,7 @@ func (s *Service) useCode(ctx context.Context, cluster, code string, chat tgChat
 func (s *Service) forget(ctx context.Context, cluster string) {
 	if err := mutate(ctx, s.o.Backend, clusterKey(cluster, keyRuntime), func(rt *runtime) error {
 		rt.Open, rt.Threads, rt.Sent, rt.Inbox = nil, nil, nil, nil
+		rt.ActiveConv, rt.ActiveAt = "", time.Time{}
 		return nil
 	}); err != nil {
 		s.log.Warn("alerts: cannot clear the state of the unlinked group", "cluster", cluster, "err", err)

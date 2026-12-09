@@ -108,7 +108,7 @@ export function bucketSections(opts: {
     statusRows.push({
       id: "bk-bucket-off",
       name: "Scheduled backups",
-      badge: <span class="set-src">off</span>,
+      badge: <span class="set-src bk-src-off">off</span>,
       help: (
         <span data-bucket-off>
           Scheduled backups to object storage are <b>not configured</b>.{" "}

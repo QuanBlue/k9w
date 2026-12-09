@@ -705,7 +705,7 @@ func (s *Service) rotate(ctx context.Context, old payload, now time.Time) (paylo
 	s.noteLogin(p, now)
 	// Every copy of the old cookie was last refreshed by now, so the idle
 	// timeout ends them all before this entry is dropped.
-	until := now.Add(s.idle + clockSkew)
+	until := now.Add(s.idleTimeout() + clockSkew)
 	if end := s.expiry(old); end.Before(until) {
 		until = end
 	}

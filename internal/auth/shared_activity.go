@@ -76,6 +76,14 @@ func newActivitySync(b store.Backend, idle time.Duration, now func() time.Time, 
 		pending: map[string]activityRecord{}, queued: map[string]activityRecord{}, meta: map[string]sessionMeta{}}
 }
 
+func (a *activitySync) setIdle(idle time.Duration) {
+	step := min(maxActivityStep, idle/4)
+	a.mu.Lock()
+	a.step = step
+	a.every = min(maxActivityEvery, step/2)
+	a.mu.Unlock()
+}
+
 // note records that sid was used at seen; expires is when its login ends.
 func (a *activitySync) note(sid string, seen, expires time.Time) {
 	sid = store.SessionRef(sid)

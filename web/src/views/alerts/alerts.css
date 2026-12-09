@@ -9,7 +9,8 @@
 }
 
 .al-badge-off {
-  color: var(--off);
+  color: var(--error);
+  border-color: color-mix(in srgb, var(--error) 55%, transparent);
 }
 
 .al-ov-summary {
@@ -101,7 +102,32 @@
 .al-rule-ns {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 6px 1ch;
+}
+
+.al-rule-ns-view {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 1ch;
+  min-height: calc(var(--row-h) + 8px);
+}
+
+.al-ns-summary {
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+
+.al-rule-ns .btn,
+.al-rule-ns-view .btn {
+  margin-top: 0;
+  height: calc(var(--row-h) + 8px);
+  padding: 0 1.2ch;
+  display: inline-flex;
+  align-items: center;
+  line-height: 1;
+  flex: none;
 }
 
 .al-ns-in {
@@ -217,6 +243,83 @@
 
 .al-bad {
   color: var(--err);
+}
+
+.al-token-row,
+.al-token-masked-wrap {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75ch 1ch;
+  min-height: calc(var(--row-h) + 8px);
+}
+
+.al-token-masked {
+  color: var(--fg);
+  letter-spacing: 0.14em;
+  font-family: inherit;
+}
+
+.al-token-clearing {
+  display: inline-flex;
+  align-items: center;
+  min-height: calc(var(--row-h) + 8px);
+}
+
+.al-token-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+}
+
+.al-token-line {
+  display: flex;
+  align-items: center;
+  gap: 0.75ch;
+  width: 100%;
+  min-width: 0;
+}
+
+.al-token-in {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.al-token-btns {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75ch;
+}
+
+/* Override the global `.btn { margin-top: 8px; padding: 3px 12px }` so inline
+ * token actions align flush with the input / masked value. */
+.al-token-row .btn,
+.al-token-line .btn,
+.al-token-btns .btn {
+  margin-top: 0;
+  height: calc(var(--row-h) + 8px);
+  padding: 0 1.2ch;
+  display: inline-flex;
+  align-items: center;
+  line-height: 1;
+  flex: none;
+}
+
+.al-token-test-state {
+  font-size: 0.88em;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+
+.al-token-ok {
+  color: var(--on);
+}
+
+.al-token-err {
+  color: var(--error);
 }
 
 @media (max-width: 960px) {

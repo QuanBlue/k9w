@@ -401,7 +401,7 @@ func TestWSAuditorAndRestoreWatchAndReplicasAndAuthEdgeCases(t *testing.T) {
 	cs, err := clusters.NewStore(errBackend{}, bytes.Repeat([]byte{2}, 32), slog.New(slog.DiscardHandler))
 	if err == nil {
 		reg := clusters.New(f, cs, clusters.Options{Logger: slog.New(slog.DiscardHandler)})
-		stop := syncReplica(5*time.Millisecond, slog.New(slog.DiscardHandler), reg, nil)
+		stop := syncReplica(5*time.Millisecond, slog.New(slog.DiscardHandler), reg, nil, nil)
 		time.Sleep(25 * time.Millisecond)
 		stop()
 	}

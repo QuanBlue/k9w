@@ -42,6 +42,8 @@ type centralStores struct {
 	conv []store.Backend
 	// alerts is the state of the Telegram alerts.
 	alerts store.Backend
+	// settings is the live Admin overrides (Secret k9w-settings).
+	settings store.Backend
 }
 
 // inCluster* open the pod's ServiceAccount / Secrets; vars so tests can stand
@@ -100,6 +102,34 @@ func centralState(ctx context.Context, cfg *config.Config, d Deps) (c centralSto
 			return c, fmt.Errorf("central state: reading the Secret %s (the Helm chart creates it): %w", s.name, err)
 		}
 		*s.to = b
+	}
+	// Optional Secret for live Admin edits (k9w-settings): if a cluster
+	// was not upgraded yet or a test omits it, settings fall back to read-only.
+	if b := d.SettingsBackend; b != nil {
+		if _, lerr := b.Load(ctx); lerr == nil {
+			c.settings = b
+		}
+	} else if d.UsersBackend != nil {
+		c.settings = store.NewMemoryBackend()
+	} else if sb, serr := inClusterSecretBackend("", store.SettingsSecretName); serr == nil {
+		if _, lerr := sb.Load(ctx); lerr == nil {
+			c.settings = sb
+		}
+	}
+	// Optional port-forward coordination Secret when PortForward starts off:
+	// allows enabling feature-port-forward live if the Secret exists.
+	if cfg.Shared() && c.forwards == nil {
+		b := d.ForwardsBackend
+		if b == nil && d.UsersBackend == nil {
+			if fb, ferr := inClusterSecretBackend("", store.ForwardsSecretName); ferr == nil {
+				b = fb
+			}
+		}
+		if b != nil {
+			if _, lerr := b.Load(ctx); lerr == nil {
+				c.forwards = b
+			}
+		}
 	}
 	if cfg.Features.AI {
 		if c.conv, err = centralConv(ctx, d); err != nil {
@@ -163,10 +193,10 @@ func newStats(ctx context.Context, central store.Backend, dir string, now func()
 	return c, nil
 }
 
-// syncReplica reads the stores of the clusters and of the assistant settings
-// every interval, so that what another replica saved applies here. It returns
-// the function that stops it.
-func syncReplica(interval time.Duration, log *slog.Logger, reg *clusters.Registry, admin *ai.Admin) (stop func()) {
+// syncReplica reads the stores of the clusters, assistant settings, and live
+// runtime settings every interval, so that what another replica saved applies
+// here. It returns the function that stops it.
+func syncReplica(interval time.Duration, log *slog.Logger, reg *clusters.Registry, admin *ai.Admin, rt *runtimeSettings) (stop func()) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	reloads := []struct {
@@ -178,6 +208,12 @@ func syncReplica(interval time.Duration, log *slog.Logger, reg *clusters.Registr
 			what string
 			run  func(context.Context) error
 		}{"assistant settings", admin.Reload})
+	}
+	if rt != nil {
+		reloads = append(reloads, struct {
+			what string
+			run  func(context.Context) error
+		}{"runtime settings", rt.Reload})
 	}
 	go func() {
 		defer close(done)

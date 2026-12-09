@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AdminCluster } from "./api";
 import { rowState, stateCols } from "./table/status";
-import { ago, CLUSTER_COLS, clusterBody, clusterRows, emptyForm, errorDetail, errorText, latencyText, nodesText, pctText, formOf, formProblems, matchClusters, splitFieldError, statusClass, statusLabel, testSummary, labelProblem, lookClass } from "./clusters";
+import { alertCell, alertClass, ago, CLUSTER_COLS, clusterBody, clusterRows, emptyForm, errorDetail, errorText, latencyText, nodesText, pctText, formOf, formProblems, matchClusters, splitFieldError, statusClass, statusLabel, testSummary, labelProblem, lookClass } from "./clusters";
 
 const rowStateOf = (status: string) => rowState(stateCols(CLUSTER_COLS), ["id", "name", "", "server", "auth", "mode", status]);
 
@@ -30,9 +30,34 @@ describe("status label", () => {
 describe("cluster rows", () => {
   it("lists the primary cluster first, marked, with no groups or age", () => {
     const rows = clusterRows([primary, prod], Date.parse("2026-01-01T02:00:00Z"));
-    expect(rows[0]!.cells).toEqual(["default (primary)", "kind-k9w", "", "https://127.0.0.1:6443", "kubeconfig", "impersonation", "ok", "v1.34.0", "-", "-", "-", "-", "admins only", "ok", "-", "-"]);
-    expect(rows[1]!.cells).toEqual(["prod", "Production", "", "https://k8s.example.com:6443", "token", "-", "unreachable", "-", "-", "-", "-", "-", "3 entries (1 in namespaces)", "out of date", "2h", "-"]);
+    expect(rows[0]!.cells).toEqual(["default (primary)", "kind-k9w", "", "https://127.0.0.1:6443", "kubeconfig", "impersonation", "ok", "v1.34.0", "-", "-", "-", "-", "admins only", "ok", "-", "-", "-"]);
+    expect(rows[1]!.cells).toEqual(["prod", "Production", "", "https://k8s.example.com:6443", "token", "-", "unreachable", "-", "-", "-", "-", "-", "3 entries (1 in namespaces)", "out of date", "-", "2h", "-"]);
     expect(rows.map((r) => r.uid)).toEqual(["default", "prod"]);
+  });
+
+  it("formats ALERTS cells and colours from alert summary", () => {
+    const base = { cluster: "default", primary: true, enabled: true, enabledSource: "web" as const, deploymentEnabled: false, tokenSet: true, linked: true, open: 0 };
+    expect(alertCell(undefined)).toBe("-");
+    expect(alertCell({ ...base, enabled: false })).toBe("off");
+    expect(alertCell({ ...base, lastError: "timeout" })).toBe("err");
+    expect(alertCell({ ...base, lastError: "timeout", open: 2 })).toBe("err (2 open)");
+    expect(alertCell({ ...base, tokenSet: false })).toBe("on (no bot)");
+    expect(alertCell({ ...base, linked: false })).toBe("on (unlinked)");
+    expect(alertCell({ ...base, open: 3 })).toBe("on (3 open)");
+    expect(alertCell(base)).toBe("on");
+    expect([alertClass("on"), alertClass("off"), alertClass("err"), alertClass("err (2 open)"), alertClass("on (2 open)"), alertClass("-"), alertClass("other")]).toEqual([
+      "cl-ok",
+      "cl-bad",
+      "cl-bad",
+      "cl-bad",
+      "cl-warnc",
+      "cl-dim",
+      undefined,
+    ]);
+    const map = new Map([["default", base], ["prod", { ...base, cluster: "prod", primary: false, enabled: false }]]);
+    const rows = clusterRows([primary, prod], Date.parse("2026-01-01T02:00:00Z"), map);
+    expect(rows[0]!.cells[14]).toBe("on");
+    expect(rows[1]!.cells[14]).toBe("off");
   });
 
   it("says all for a cluster without groups, and colours the status", () => {

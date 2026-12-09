@@ -65,7 +65,8 @@ import {
 import type { AiKeep } from "./keep";
 import { ModelCombo } from "./ModelCombo";
 import { StoredConvs } from "./StoredConvs";
-import { checkPlan, createModelList, endpointChanged, loadedModels, modelsStatus, planList, sameBase, type ModelList } from "./models";
+import { checkPlan, createModelList, endpointChanged, keyTestPlan, loadedModels, modelsStatus, planList, sameBase, type ModelList } from "./models";
+import { takeKey } from "../keyinput";
 import { createAiAdminStore, type AiAdminStore } from "./store";
 import "./admin.css";
 
@@ -73,6 +74,10 @@ const EFFORT_OPTS = EFFORTS.map((ef) => ({ value: ef, label: ef === "" ? "none" 
 
 type Leave = { go: () => void };
 type Ask = { kind: "provider"; p: number } | { kind: "reset" } | { kind: "key"; id: string } | { kind: "metricsSecret" };
+type KeyTestState = { state: "running" } | { state: "ok"; text: string } | { state: "err"; error: string };
+
+const keyTestText = (s: KeyTestState, hasConfigured: boolean): string =>
+  s.state === "running" ? "testing…" : s.state === "ok" ? s.text : `failed: ${s.error}${hasConfigured ? " (keeping current key)" : ""}`;
 
 const OFF = 'the assistant is off: turn on "feature-ai" in the Server section';
 
@@ -90,11 +95,24 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
   const [ask, setAsk] = createSignal<Ask | null>(null);
   const [saved, setSaved] = createSignal(false);
   const [groupPick, setGroupPick] = createSignal("");
+  const [editingPromSecret, setEditingPromSecret] = createSignal(false);
   const [leave, setLeave] = createSignal<Leave | null>(null);
   /** The model listing of each provider row, for the keys L (load the list) and A (add all). */
   const lists = new Map<number, { list: ModelList; addAll: () => void }>();
-  /** The "check & add" of each provider's add row, for Enter in one of its fields. */
-  const adders = new Map<number, () => void>();
+  /** The "check & add" of each provider's add row, for opening it (m) and Enter in one of its fields. */
+  const adders = new Map<number, { submit: () => void; open: () => void }>();
+  /** Shared-key edit/test/save controls of each provider row, for keyboard actions and Save/Discard/Reset. */
+  const keyControls = new Map<
+    number,
+    {
+      open: () => void;
+      cancel: () => void;
+      onEnter: () => void;
+      needsTest: () => boolean;
+      tested: () => boolean;
+      afterSave: () => void;
+    }
+  >();
 
   const v = () => st.view();
   const ro = () => st.readOnly();
@@ -169,20 +187,34 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
   async function doSave() {
     if (!editable()) return;
     const pending = typedKeys();
-    if (!st.dirty() && pending.length === 0) return env.flash("nothing to save: no edits", "warn");
+    const ready = pending.filter((x) => {
+      const kc = keyControls.get(x.p);
+      return !kc?.needsTest() || kc.tested();
+    });
+    const untested = pending.filter((x) => {
+      const kc = keyControls.get(x.p);
+      return !!kc?.needsTest() && !kc.tested();
+    });
+    if (!st.dirty() && ready.length === 0) {
+      if (untested.length > 0) return env.flash("test the new key before saving it", "warn");
+      return env.flash("nothing to save: no edits", "warn");
+    }
     if (st.dirty()) {
       if (!(await st.save())) return;
       setSaved(true);
-      if (pending.length === 0) return env.flash("AI configuration saved: it applies now, no restart");
+      if (ready.length === 0 && untested.length === 0) return env.flash("AI configuration saved: it applies now, no restart");
     }
     // A key typed in a provider's field is saved with the configuration, after it: a provider
     // saved just now then exists, and a changed address (which wipes stored keys) does not wipe it.
     // The rows may have been rendered again by the save, so the key goes into the current field.
-    for (const { p, key } of pending) {
+    for (const { p, key } of ready) {
       const el = document.getElementById(`aia-key-p${p}`) as HTMLInputElement | null;
       if (!el) continue;
       el.value = key;
-      await submitKey(p, el);
+      if (await submitKey(p, el)) keyControls.get(p)?.afterSave();
+    }
+    if (untested.length > 0) {
+      env.flash("configuration saved; untested shared key was not saved (keeping current key)", "warn");
     }
   }
 
@@ -195,14 +227,9 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
     focusRow(current());
   }
 
-  /** The m key and the toolbar: the cursor goes to the add row of provider p, in its model id field. */
+  /** The m key and the button: opens the add row of provider p and moves focus to its model id field. */
   function addModelRow(p: number) {
-    if (!editable()) return;
-    const el = document.getElementById(`aia-add-id-p${p}`) as HTMLInputElement | null;
-    if (!el) return;
-    el.scrollIntoView({ block: "nearest" });
-    el.focus();
-    el.select();
+    adders.get(p)?.open();
   }
 
   /**
@@ -258,7 +285,7 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
         const p = provOf(c);
         if (p < 0) return env.flash("move to a provider first", "warn");
         if (!editable()) return;
-        return void document.getElementById(`aia-key-p${p}`)?.focus();
+        return void keyControls.get(p)?.open();
       }
       case "aiaKeyDelete": {
         const p = provOf(c);
@@ -296,6 +323,8 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
       case "aiaDiscard":
         if (!st.dirty()) return env.flash("no edits to discard", "warn");
         st.discard();
+        setEditingPromSecret(false);
+        for (const kc of keyControls.values()) kc.cancel();
         return env.flash("edits discarded");
       case "aiaReset":
         if (!editable()) return;
@@ -329,10 +358,10 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
     }
     if (e.key !== "Enter" || !(t instanceof HTMLInputElement) || t.type === "checkbox") return;
     e.preventDefault();
-    if (t.classList.contains("aia-key-input")) return void submitKey(Number(t.dataset.p), t);
+    if (t.classList.contains("aia-key-input")) return void keyControls.get(Number(t.dataset.p))?.onEnter();
     if (t.classList.contains("aia-mkey-input")) return void submitMetricsSecret(t);
     const addRow = t.closest<HTMLElement>(".aia-addmrow");
-    if (addRow) return void adders.get(Number(addRow.dataset.p))?.();
+    if (addRow) return void adders.get(Number(addRow.dataset.p))?.submit();
     if (t.id === "aia-add-user") return addUserRow(t);
     focusList();
   }
@@ -342,13 +371,18 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
     lists.get(p)?.list.refresh();
   }
 
-  async function submitKey(p: number, input: HTMLInputElement) {
+  async function submitKey(p: number, input: HTMLInputElement): Promise<boolean> {
     const id = st.form().providers[p]?.id.trim() ?? "";
-    if (await st.setKey(id, input)) env.flash(`key of ${id} saved: it is never shown again`);
+    const ok = await st.setKey(id, input);
+    if (ok) env.flash(`key of ${id} saved: it is never shown again`);
+    return ok;
   }
 
   async function submitMetricsSecret(input: HTMLInputElement) {
-    if (await st.setMetricsSecret(input)) env.flash("secret of the Prometheus saved: it is never shown again");
+    if (await st.setMetricsSecret(input)) {
+      setEditingPromSecret(false);
+      env.flash("secret of the Prometheus saved: it is never shown again");
+    }
   }
 
   function addGroupRow() {
@@ -374,10 +408,20 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
       st.edit((f) => removeProvider(f, a.p));
       move(sel());
     } else if (a.kind === "reset") {
-      if (await st.reset()) env.flash("back to the file configuration");
+      if (await st.reset()) {
+        setEditingPromSecret(false);
+        for (const kc of keyControls.values()) kc.cancel();
+        env.flash("back to the file configuration");
+      }
     } else if (a.kind === "metricsSecret") {
-      if (await st.deleteMetricsSecret()) env.flash("secret of the Prometheus deleted");
-    } else if (await st.deleteKey(a.id)) env.flash(`shared key of ${a.id} deleted`);
+      if (await st.deleteMetricsSecret()) {
+        setEditingPromSecret(false);
+        env.flash("secret of the Prometheus deleted");
+      }
+    } else if (await st.deleteKey(a.id)) {
+      for (const kc of keyControls.values()) kc.cancel();
+      env.flash(`shared key of ${a.id} deleted`);
+    }
     focusList();
   }
 
@@ -543,21 +587,40 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
               <Show when={p().authType !== "none"}>
                 <div class="aia-keyline aia-mkeyline">
                   <span class="aia-lim-name">{p().authType === "basic" ? "password" : "token"}</span>
-                  <input
-                    id="aia-prom-secret"
-                    class="set-input aia-mkey-input"
-                    type="password"
-                    autocomplete="off"
-                    autocapitalize="off"
-                    spellcheck={false}
-                    maxlength="600"
-                    aria-label={p().authType === "basic" ? "Prometheus password" : "Prometheus bearer token"}
-                    placeholder={secretState() === "web" ? "new secret (replaces the stored one)" : "paste it (never shown again)"}
-                    disabled={busy()}
-                  />
-                  <button type="button" class="btn aia-mkey-set" disabled={busy()} onClick={(e) => void submitMetricsSecret(e.currentTarget.parentElement!.querySelector<HTMLInputElement>(".aia-mkey-input")!)}>
-                    {secretState() === "web" ? "<Replace>" : "<Set>"}
-                  </button>
+                  <Show
+                    when={!((secretState() === "web" || secretState() === "file") && !editingPromSecret())}
+                    fallback={
+                      <>
+                        <span class="sec-masked" aria-label="Prometheus secret is set">
+                          ••••••••••••
+                        </span>
+                        <button type="button" class="btn aia-mkey-edit" disabled={busy()} onClick={() => setEditingPromSecret(true)}>
+                          &lt;Edit&gt;
+                        </button>
+                      </>
+                    }
+                  >
+                    <input
+                      id="aia-prom-secret"
+                      class="set-input aia-mkey-input"
+                      type="password"
+                      autocomplete="off"
+                      autocapitalize="off"
+                      spellcheck={false}
+                      maxlength="600"
+                      aria-label={p().authType === "basic" ? "Prometheus password" : "Prometheus bearer token"}
+                      placeholder={secretState() === "web" ? "new secret (replaces the stored one)" : "paste it (never shown again)"}
+                      disabled={busy()}
+                    />
+                    <button type="button" class="btn aia-mkey-set" disabled={busy()} onClick={(e) => void submitMetricsSecret(e.currentTarget.parentElement!.querySelector<HTMLInputElement>(".aia-mkey-input")!)}>
+                      {secretState() === "web" ? "<Replace>" : "<Set>"}
+                    </button>
+                    <Show when={editingPromSecret()}>
+                      <button type="button" class="btn btn-dim aia-mkey-cancel" disabled={busy()} onClick={() => setEditingPromSecret(false)}>
+                        &lt;Cancel&gt;
+                      </button>
+                    </Show>
+                  </Show>
                   <Show when={secretState() === "web"}>
                     <button type="button" class="btn btn-danger aia-mkey-del" disabled={busy()} onClick={() => setAsk({ kind: "metricsSecret" })}>
                       &lt;Delete secret&gt;
@@ -747,33 +810,159 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
               {(p, i) => {
                 const rid = `aia-row-p${i}`;
                 const note = () => st.keyNote()[p().id.trim()] ?? "";
-                const savedProv = () => (v()?.config.providers ?? []).some((x) => x.id === p().id.trim());
+                const savedProvObj = () => (v()?.config.providers ?? []).find((x) => x.id === p().id.trim());
+                const savedProv = () => !!savedProvObj();
+                const hasConfiguredKey = () => savedProv() && (keyOf(p().id) === "web" || keyOf(p().id) === "file") && !endpointChanged(p(), savedProvObj());
                 const nUser = () => v()?.userKeys[p().id.trim()] ?? 0;
                 // The model list of this provider: asked for when the base URL and the key are there.
                 const keyEl = () => document.getElementById(`aia-key-p${i}`) as HTMLInputElement | null;
                 const [typed, setTyped] = createSignal(false);
                 const [tick, setTick] = createSignal(0);
+                const [editingKey, setEditingKey] = createSignal(false);
+                const [keyTest, setKeyTest] = createSignal<KeyTestState | null>(null);
+                let keyTestSeq = 0;
+                const keyEndpointSig = createMemo(() => JSON.stringify([p().id, p().type, p().baseURL, p().allowInsecure]));
+                createEffect(
+                  on(
+                    keyEndpointSig,
+                    () => {
+                      keyTestSeq++;
+                      setKeyTest(null);
+                    },
+                    { defer: true },
+                  ),
+                );
                 const plan = createMemo(() =>
-                  planList(p(), { typedKey: typed(), tick: tick(), saved: (v()?.config.providers ?? []).find((x) => x.id === p().id.trim()), keyState: keyOf(p().id) }),
+                  planList(p(), {
+                    typedKey: !hasConfiguredKey() && typed(),
+                    tick: hasConfiguredKey() ? 0 : tick(),
+                    saved: savedProvObj(),
+                    keyState: keyOf(p().id),
+                  }),
                 );
                 const list = createModelList({ plan, run: (req) => st.listModels(req, keyEl()) });
                 const listed = () => loadedModels(list.state());
                 // After a key is sent its field is empty again.
                 createEffect(on(st.keyBusy, () => setTyped((keyEl()?.value.trim() ?? "") !== ""), { defer: true }));
+                function startEditKey() {
+                  if (!editable()) return;
+                  keyTestSeq++;
+                  setKeyTest(null);
+                  setTyped(false);
+                  setEditingKey(true);
+                  queueMicrotask(() => keyEl()?.focus());
+                }
+                function cancelEditKey(refocus = true) {
+                  keyTestSeq++;
+                  const el = keyEl();
+                  if (el) el.value = "";
+                  setTyped(false);
+                  setKeyTest(null);
+                  setEditingKey(false);
+                  if (refocus) focusList();
+                }
+                async function testKey() {
+                  if (!editable() || keyTest()?.state === "running") return;
+                  const el = keyEl();
+                  if (!el) return;
+                  const taken = takeKey(el);
+                  if ("problem" in taken) {
+                    setKeyTest({ state: "err", error: taken.problem });
+                    return;
+                  }
+                  const kp = keyTestPlan(p());
+                  if (!kp.req) {
+                    setKeyTest({ state: "err", error: kp.problem });
+                    return;
+                  }
+                  const seq = ++keyTestSeq;
+                  setKeyTest({ state: "running" });
+                  try {
+                    const m = p().models.find((x) => x.id.trim() !== "");
+                    if (m) {
+                      const r = await st.checkDraft({
+                        req: kp.req,
+                        model: { id: m.id, effort: (EFFORTS as readonly string[]).includes(m.effort) ? m.effort : "", maxTokens: "" },
+                        field: el,
+                      });
+                      if (seq !== keyTestSeq) return;
+                      setKeyTest(r.ok ? { state: "ok", text: `ok, ${r.latencyMs} ms` } : { state: "err", error: r.error });
+                    } else {
+                      const ms = await st.listModels(kp.req, el);
+                      if (seq !== keyTestSeq) return;
+                      setKeyTest({ state: "ok", text: ms.length > 0 ? `ok, ${ms.length} ${ms.length === 1 ? "model" : "models"}` : "ok" });
+                    }
+                  } catch (e) {
+                    if (seq !== keyTestSeq) return;
+                    setKeyTest({ state: "err", error: aiErrorText(e) });
+                  }
+                }
+                async function saveKey() {
+                  if (!editable()) return;
+                  if (hasConfiguredKey() && keyTest()?.state !== "ok") {
+                    env.flash("test the new key before saving it", "warn");
+                    return;
+                  }
+                  const el = keyEl();
+                  if (!el) return;
+                  const ok = await submitKey(i, el);
+                  keyTestSeq++;
+                  setKeyTest(null);
+                  setTyped(false);
+                  if (ok) {
+                    setEditingKey(false);
+                    focusList();
+                  }
+                }
+                keyControls.set(i, {
+                  open: () => (hasConfiguredKey() && !editingKey() ? startEditKey() : keyEl()?.focus()),
+                  cancel: () => cancelEditKey(false),
+                  onEnter: () => (hasConfiguredKey() ? (keyTest()?.state === "ok" ? void saveKey() : void testKey()) : void saveKey()),
+                  needsTest: () => hasConfiguredKey(),
+                  tested: () => keyTest()?.state === "ok",
+                  afterSave: () => {
+                    keyTestSeq++;
+                    setKeyTest(null);
+                    setTyped(false);
+                    setEditingKey(false);
+                  },
+                });
+                onCleanup(() => keyControls.delete(i));
+
+                // The add row: collapsed when models already exist, opened on demand or automatically when empty.
+                const [addingModelOpen, setAddingModelOpen] = createSignal(false);
+                const showAddModel = () => p().models.length === 0 || addingModelOpen();
+                const [draft, setDraft] = createSignal<FModel>(emptyModel());
+                const [adding, setAdding] = createSignal(false);
+                const [addErr, setAddErr] = createSignal("");
+                function openAddModel() {
+                  if (!editable()) return;
+                  setAddingModelOpen(true);
+                  queueMicrotask(() => {
+                    const el = document.getElementById(`aia-add-id-p${i}`) as HTMLInputElement | null;
+                    if (!el) return;
+                    el.scrollIntoView({ block: "nearest" });
+                    el.focus();
+                    el.select();
+                  });
+                }
+                function closeAddModel() {
+                  setDraft(emptyModel());
+                  setAddErr("");
+                  setAddingModelOpen(false);
+                  focusList();
+                }
                 function addAll() {
                   if (!editable()) return;
                   const r = addListedModels(st.form(), i, listed());
                   if (r.added === 0) return env.flash(listed().length === 0 ? "no model is listed yet: press L to load them" : "every listed model is in the list already (or the 32-model limit is reached)", "warn");
                   st.edit(() => r.form);
+                  if (!adding()) setAddingModelOpen(false);
                   env.flash(`${r.added} ${r.added === 1 ? "model" : "models"} added`);
                 }
                 lists.set(i, { list, addAll });
                 onCleanup(() => lists.delete(i));
 
-                // The add row: the model is checked live and joins the list only when the check is ok.
-                const [draft, setDraft] = createSignal<FModel>(emptyModel());
-                const [adding, setAdding] = createSignal(false);
-                const [addErr, setAddErr] = createSignal("");
                 const editDraft = (patch: Partial<FModel>) => {
                   setAddErr("");
                   setDraft((d) => ({ ...d, ...patch }));
@@ -795,15 +984,16 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
                     if (again) return setAddErr(again);
                     st.edit((f) => appendModel(f, i, d));
                     setDraft(emptyModel());
+                    setAddingModelOpen(false);
                     env.flash(`${d.id.trim()} checked (${r.latencyMs} ms) and added`);
-                    addModelRow(i);
+                    focusList();
                   } catch (e) {
                     setAddErr(aiErrorText(e));
                   } finally {
                     setAdding(false);
                   }
                 }
-                adders.set(i, () => void submitAdd());
+                adders.set(i, { submit: () => void submitAdd(), open: openAddModel });
                 onCleanup(() => adders.delete(i));
                 return (
                   <div class="aia-prov" classList={{ "aia-prov-bad": hasProblemUnder(probs(), `providers.${i}`) }} data-provider={p().id}>
@@ -919,44 +1109,85 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
                     </Show>
                     <div class="aia-keyline">
                       <span class="aia-lim-name">shared key</span>
-                      <input
-                        id={`aia-key-p${i}`}
-                        class="set-input aia-key-input"
-                        data-p={i}
-                        type="password"
-                        autocomplete="off"
-                        autocapitalize="off"
-                        spellcheck={false}
-                        maxlength="600"
-                        aria-label={`Shared API key of ${p().id || "the provider"}`}
-                        placeholder={
-                          keyOf(p().id) === "web"
-                            ? "new key (replaces the stored one)"
-                            : p().type === COMPAT
-                              ? "optional: paste the key if the server needs one"
-                              : "paste the key (never shown again)"
+                      <Show
+                        when={hasConfiguredKey() && !editingKey()}
+                        fallback={
+                          <>
+                            <input
+                              id={`aia-key-p${i}`}
+                              class="set-input aia-key-input"
+                              data-p={i}
+                              type="password"
+                              autocomplete="off"
+                              autocapitalize="off"
+                              spellcheck={false}
+                              maxlength="600"
+                              aria-label={`Shared API key of ${p().id || "the provider"}`}
+                              placeholder={
+                                hasConfiguredKey()
+                                  ? "paste new key, then test before saving"
+                                  : p().type === COMPAT
+                                    ? "optional: paste the key if the server needs one"
+                                    : "paste the key (never shown again)"
+                              }
+                              disabled={ro() || st.keyBusy() !== null || keyTest()?.state === "running"}
+                              onInput={(e) => {
+                                keyTestSeq++;
+                                setKeyTest(null);
+                                setTyped(e.currentTarget.value.trim() !== "");
+                                if (!hasConfiguredKey()) setTick((n) => n + 1);
+                              }}
+                            />
+                            <button
+                              type="button"
+                              class="btn aia-key-test"
+                              disabled={ro() || st.keyBusy() !== null || keyTest()?.state === "running" || !typed()}
+                              title={hasConfiguredKey() ? "Test the new key against this provider before saving" : "Test the typed key against this provider"}
+                              onClick={() => void testKey()}
+                            >
+                              {keyTest()?.state === "running" ? "<Testing…>" : "<Test>"}
+                            </button>
+                            <button
+                              type="button"
+                              class="btn aia-key-set"
+                              disabled={ro() || st.keyBusy() !== null || (hasConfiguredKey() && keyTest()?.state !== "ok")}
+                              title={hasConfiguredKey() && keyTest()?.state !== "ok" ? "Test the new key first" : undefined}
+                              onClick={() => void saveKey()}
+                            >
+                              {hasConfiguredKey() ? "<Save key>" : "<Set>"}
+                            </button>
+                            <Show when={hasConfiguredKey()}>
+                              <button type="button" class="btn aia-key-cancel" disabled={st.keyBusy() !== null} title="Keep the current key" onClick={() => cancelEditKey(true)}>
+                                &lt;Cancel&gt;
+                              </button>
+                            </Show>
+                            <Show when={keyTest()}>
+                              {(kt) => (
+                                <span class="aia-key-test-state" classList={{ "aia-check-ok": kt().state === "ok", "aia-check-err": kt().state === "err" }} role="status" data-state={kt().state}>
+                                  {keyTestText(kt(), hasConfiguredKey())}
+                                </span>
+                              )}
+                            </Show>
+                          </>
                         }
-                        disabled={ro() || st.keyBusy() !== null}
-                        onInput={(e) => {
-                          setTyped(e.currentTarget.value.trim() !== "");
-                          setTick((n) => n + 1);
-                        }}
-                      />
-                      <button
-                        type="button"
-                        class="btn aia-key-set"
-                        disabled={ro() || st.keyBusy() !== null}
-                        onClick={(e) => void submitKey(i, e.currentTarget.parentElement!.querySelector<HTMLInputElement>(".aia-key-input")!)}
                       >
-                        {keyOf(p().id) === "web" ? "<Replace>" : "<Set>"}
-                      </button>
-                      <Show when={keyOf(p().id) === "web"}>
-                        <button type="button" class="btn btn-danger aia-key-del" disabled={ro() || st.keyBusy() !== null} onClick={() => setAsk({ kind: "key", id: p().id.trim() })}>
-                          &lt;Delete key&gt;
+                        <span class="aia-key-masked" aria-label={`Shared API key of ${p().id || "the provider"} is configured`} title="Shared key is configured (never shown)">
+                          ••••••••••••
+                        </span>
+                        <span
+                          class={`aia-key-status aia-keystate-${keyOf(p().id)}`}
+                          title={keyOf(p().id) === "file" ? "From the config file; saving a key here takes its place" : "Saved in k9w"}
+                        >
+                          {keyOf(p().id) === "web" ? "saved" : "from file"}
+                        </span>
+                        <button type="button" class="btn aia-key-edit" disabled={ro() || st.keyBusy() !== null} title="Edit the shared key (w)" onClick={startEditKey}>
+                          &lt;Edit&gt;
                         </button>
-                      </Show>
-                      <Show when={keyOf(p().id) === "file"}>
-                        <span class="aia-dim"> from the file; a key stored here takes its place</span>
+                        <Show when={keyOf(p().id) === "web"}>
+                          <button type="button" class="btn btn-danger aia-key-del" disabled={ro() || st.keyBusy() !== null} onClick={() => setAsk({ kind: "key", id: p().id.trim() })}>
+                            &lt;Delete key&gt;
+                          </button>
+                        </Show>
                       </Show>
                       <Show when={nUser() > 0}>
                         <span class="aia-dim">
@@ -983,6 +1214,11 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
                       >
                         &lt;Load models&gt;
                       </button>
+                      <Show when={!showAddModel()}>
+                        <button type="button" class="btn aia-show-add-model" tabindex="-1" disabled={ro()} title="Add a model to this provider (m)" onClick={openAddModel}>
+                          &lt;Add model&gt;
+                        </button>
+                      </Show>
                       <span class="aia-models-state" classList={{ "aia-models-err": list.state().kind === "err", "aia-models-ok": list.state().kind === "ok" }} role="status" data-state={list.state().kind}>
                         {modelsStatus(list.state())}
                       </span>
@@ -1122,78 +1358,85 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
                         );
                       }}
                     </Index>
-                    <div class="aia-addmrow" id={`aia-addrow-p${i}`} data-p={i} role="group" aria-label={`Add a model to ${p().id || "the provider"}`}>
-                      <Fld label="add a model" cls="aia-f-mid">
-                        <ModelCombo
-                          inputId={`aia-add-id-p${i}`}
-                          value={draft().id}
-                          models={listed}
-                          disabled={ro() || adding()}
-                          invalid={addErr() !== ""}
-                          onOpen={() => list.ensure()}
-                          onInput={(id) => editDraft({ id })}
-                          onPick={(lm) => editDraft({ id: lm.id, ...(lm.label && draft().label.trim() === "" ? { label: lm.label } : {}) })}
-                        />
-                      </Fld>
-                      <Fld label="label" cls="aia-f-mlabel">
-                        <input
-                          class="set-input aia-mlabel"
-                          aria-label="New model label"
-                          placeholder="label"
-                          autocomplete="off"
-                          spellcheck={false}
-                          disabled={ro() || adding()}
-                          value={draft().label}
-                          onInput={(e) => editDraft({ label: e.currentTarget.value })}
-                        />
-                      </Fld>
-                      <Fld label="effort">
-                        <Select class="set-input aia-effort" aria-label="New model effort" disabled={ro() || adding()} value={draft().effort} options={EFFORT_OPTS} onChange={(v) => editDraft({ effort: v })} />
-                      </Fld>
-                      <Fld label="max tokens">
-                        <input
-                          class="set-input aia-num aia-maxtokens"
-                          aria-label="New model max tokens"
-                          inputmode="numeric"
-                          placeholder="default"
-                          autocomplete="off"
-                          spellcheck={false}
-                          disabled={ro() || adding()}
-                          value={draft().maxTokens}
-                          onInput={(e) => editDraft({ maxTokens: e.currentTarget.value })}
-                        />
-                      </Fld>
-                      <Fld label="context tokens">
-                        <input
-                          class="set-input aia-num aia-maxtokens"
-                          aria-label="New model context tokens"
-                          inputmode="numeric"
-                          placeholder={`default ${DEFAULT_CONTEXT_TOKENS}`}
-                          autocomplete="off"
-                          spellcheck={false}
-                          disabled={ro() || adding()}
-                          value={draft().contextTokens ?? ""}
-                          onInput={(e) => editDraft({ contextTokens: e.currentTarget.value })}
-                        />
-                      </Fld>
-                      <div class="aia-end">
-                        <button
-                          type="button"
-                          class="btn aia-add-model"
-                          tabindex="-1"
-                          disabled={ro() || adding()}
-                          title="Ask the provider with a tiny request; the model is added only when the answer is ok (Enter, or m to get here)"
-                          onClick={() => void submitAdd()}
-                        >
-                          {adding() ? "<Checking…>" : "<Check & add>"}
-                        </button>
+                    <Show when={showAddModel()}>
+                      <div class="aia-addmrow" id={`aia-addrow-p${i}`} data-p={i} role="group" aria-label={`Add a model to ${p().id || "the provider"}`}>
+                        <Fld label="add a model" cls="aia-f-mid">
+                          <ModelCombo
+                            inputId={`aia-add-id-p${i}`}
+                            value={draft().id}
+                            models={listed}
+                            disabled={ro() || adding()}
+                            invalid={addErr() !== ""}
+                            onOpen={() => list.ensure()}
+                            onInput={(id) => editDraft({ id })}
+                            onPick={(lm) => editDraft({ id: lm.id, ...(lm.label && draft().label.trim() === "" ? { label: lm.label } : {}) })}
+                          />
+                        </Fld>
+                        <Fld label="label" cls="aia-f-mlabel">
+                          <input
+                            class="set-input aia-mlabel"
+                            aria-label="New model label"
+                            placeholder="label"
+                            autocomplete="off"
+                            spellcheck={false}
+                            disabled={ro() || adding()}
+                            value={draft().label}
+                            onInput={(e) => editDraft({ label: e.currentTarget.value })}
+                          />
+                        </Fld>
+                        <Fld label="effort">
+                          <Select class="set-input aia-effort" aria-label="New model effort" disabled={ro() || adding()} value={draft().effort} options={EFFORT_OPTS} onChange={(v) => editDraft({ effort: v })} />
+                        </Fld>
+                        <Fld label="max tokens">
+                          <input
+                            class="set-input aia-num aia-maxtokens"
+                            aria-label="New model max tokens"
+                            inputmode="numeric"
+                            placeholder="default"
+                            autocomplete="off"
+                            spellcheck={false}
+                            disabled={ro() || adding()}
+                            value={draft().maxTokens}
+                            onInput={(e) => editDraft({ maxTokens: e.currentTarget.value })}
+                          />
+                        </Fld>
+                        <Fld label="context tokens">
+                          <input
+                            class="set-input aia-num aia-maxtokens"
+                            aria-label="New model context tokens"
+                            inputmode="numeric"
+                            placeholder={`default ${DEFAULT_CONTEXT_TOKENS}`}
+                            autocomplete="off"
+                            spellcheck={false}
+                            disabled={ro() || adding()}
+                            value={draft().contextTokens ?? ""}
+                            onInput={(e) => editDraft({ contextTokens: e.currentTarget.value })}
+                          />
+                        </Fld>
+                        <div class="aia-end">
+                          <button
+                            type="button"
+                            class="btn aia-add-model"
+                            tabindex="-1"
+                            disabled={ro() || adding()}
+                            title="Ask the provider with a tiny request; the model is added only when the answer is ok (Enter, or m to get here)"
+                            onClick={() => void submitAdd()}
+                          >
+                            {adding() ? "<Checking…>" : "<Check & add>"}
+                          </button>
+                          <Show when={p().models.length > 0}>
+                            <button type="button" class="btn aia-add-cancel" tabindex="-1" disabled={adding()} title="Cancel adding a model" onClick={closeAddModel}>
+                              &lt;Cancel&gt;
+                            </button>
+                          </Show>
+                        </div>
+                        <Show when={addErr()}>
+                          <span class="aia-addmsg aia-check-err" role="alert">
+                            {addErr()}
+                          </span>
+                        </Show>
                       </div>
-                      <Show when={addErr()}>
-                        <span class="aia-addmsg aia-check-err" role="alert">
-                          {addErr()}
-                        </span>
-                      </Show>
-                    </div>
+                    </Show>
                   </div>
                 );
               }}

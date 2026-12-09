@@ -173,6 +173,10 @@ type Options struct {
 	// RightSizingOn says whether right-sizing is on now (the switch of the admin
 	// console over the deployment's default); nil: Config.Features.RightSizing.
 	RightSizingOn func() bool
+	// FeaturesFn, when set, supplies Config.Features dynamically at runtime.
+	FeaturesFn func() config.Features
+	// ExecIdleFn, when set, overrides Config.ExecIdleTimeout dynamically.
+	ExecIdleFn func() time.Duration
 	// Sizing gives the sizing report the metrics source of each cluster and the
 	// admin's defaults; nil: no cluster has a source, the defaults are built in.
 	Sizing SizingSources
@@ -206,6 +210,7 @@ type Server struct {
 	// rightSizing is nil when the feature is off.
 	rightSizing     *rightsizing.Engine
 	rightSizingOn   func() bool
+	featuresFn      func() config.Features
 	sizing          SizingSources
 	collector       *rightsizing.Collector
 	sizingMu        sync.Mutex
@@ -280,7 +285,7 @@ func New(o Options) (*Server, error) {
 	if !o.Config.Dev && (o.AuthHandler == nil || o.AuthMiddleware == nil) {
 		return nil, errors.New("server: login handler and session middleware are required outside dev mode")
 	}
-	if o.Audit == nil && (!o.Config.Features.ReadOnly || o.Config.Features.SecretReveal) {
+	if o.Audit == nil && (!o.Config.Features.ReadOnly || o.Config.Features.SecretReveal || o.FeaturesFn != nil) {
 		return nil, errors.New("server: write actions and Secret reveal need an audit log")
 	}
 	if o.Config.Features.AI && o.AI == nil {
@@ -314,6 +319,7 @@ func New(o Options) (*Server, error) {
 		prefs:           o.Prefs,
 		rightSizing:     o.RightSizing,
 		rightSizingOn:   o.RightSizingOn,
+		featuresFn:      o.FeaturesFn,
 		sizing:          o.Sizing,
 		collector:       &rightsizing.Collector{},
 		accounts:        o.Accounts,
@@ -331,7 +337,7 @@ func New(o Options) (*Server, error) {
 	}
 	s.readyFunc = s.kube.Ready
 	s.stopping, s.stop = context.WithCancel(context.Background())
-	s.pfHosts = portForwardHosts(o.Config)
+	s.pfHosts = portForwardHostsFor(o.Config, o.Config.Features.PortForward || o.FeaturesFn != nil)
 	// A nil *ai.Service must stay a nil interface.
 	var assistant ws.Assistant
 	if o.AI != nil {
@@ -383,6 +389,7 @@ func New(o Options) (*Server, error) {
 		RecheckFresh:    o.WSRecheckFresh,
 		MaxExec:         o.Config.MaxExecSessions,
 		ExecIdleTimeout: o.Config.ExecIdleTimeout,
+		ExecIdleFn:      o.ExecIdleFn,
 		ExecMaxLifetime: o.Config.ExecMaxLifetime,
 		MaxExecPerUser:  o.Config.MaxShellsPerUser,
 		AccessInterval:  o.Config.StreamRecheckInterval,
@@ -396,6 +403,10 @@ func New(o Options) (*Server, error) {
 			}
 			s.noteSecurityReq(r, kind, user, s.clientIP(r))
 		},
+	}
+
+	if o.FeaturesFn != nil {
+		wsh.ExecEnabledFn = func() bool { return s.features().Exec }
 	}
 
 	if o.WSRecheckOpen != nil {
@@ -468,7 +479,9 @@ func New(o Options) (*Server, error) {
 	h = s.recoverPanics(h)
 	s.handler = h
 	// Last, so that a failed New leaves no goroutine behind.
-	if o.Config.Features.PortForward {
+	_, binderOK := o.Auth.(SessionBinder)
+	_, sharerOK := o.Auth.(SessionSharer)
+	if o.Config.Features.PortForward || (o.FeaturesFn != nil && o.Audit != nil && (o.Config.Dev || (binderOK && (o.PortForwards == nil || sharerOK)))) {
 		s.pfShared = o.PortForwards != nil
 		s.pf = portforward.New(portforward.Options{
 			Base: o.Config.BasePath, Logger: o.Logger, OnStop: s.portForwardStopped,

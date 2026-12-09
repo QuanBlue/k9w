@@ -215,6 +215,13 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
   const [genTest, setGenTest] = createSignal<ClusterTest | null>(null);
   const [genUnreachable, setGenUnreachable] = createSignal(false);
   const [genTesting, setGenTesting] = createSignal(false);
+  const [genEditCreds, setGenEditCreds] = createSignal<Record<string, boolean>>({});
+  const genCredStored = (k: "kubeconfig" | "token" | "clientCert" | "clientKey") =>
+    k === "kubeconfig"
+      ? !!props.cluster.fromKubeconfig
+      : k === "token"
+        ? !props.cluster.fromKubeconfig && props.cluster.authKind === "token"
+        : !props.cluster.fromKubeconfig && props.cluster.authKind === "clientCert";
 
   const setGen = <K extends keyof ClusterForm>(k: K, v: ClusterForm[K]) => {
     setGenForm((x) => ({ ...x, [k]: v }));
@@ -277,6 +284,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
   let acBase: readonly AccessEntry[] | undefined = props.cluster.access;
   const acStart = makeInitialAccess(acBase);
   const [acRows, setAcRows] = createSignal<AccessRow[]>(acStart.initialRows);
+  const [acEditing, setAcEditing] = createSignal<Record<number, boolean>>({});
   const [acInitJson, setAcInitJson] = createSignal(acStart.json);
   let acFixed = acStart.fixedSet;
   let acBefore = acStart.beforeSet;
@@ -312,13 +320,24 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
   const acAddRow = () => {
     setAcErr("");
     setSaveSummary("");
+    const idx = acRows().length;
     setAcRows((rs) => [...rs, { subject: "user", name: "", role: "viewer", namespaces: [], none: true, draft: "" }]);
+    setAcEditing((p) => ({ ...p, [idx]: true }));
     queueMicrotask(() => document.querySelectorAll<HTMLInputElement>(".ac-name").forEach((el, k, all) => k === all.length - 1 && el.focus()));
   };
   const acRemove = (i: number) => {
     setAcErr("");
     setSaveSummary("");
     setAcRows((rs) => rs.filter((_, j) => j !== i));
+    setAcEditing((prev) => {
+      const next: Record<number, boolean> = {};
+      for (const [k, v] of Object.entries(prev)) {
+        const n = Number(k);
+        if (n < i) next[n] = v;
+        else if (n > i) next[n - 1] = v;
+      }
+      return next;
+    });
   };
   const acCommit = (i: number) => {
     const r = acRows()[i];
@@ -361,11 +380,13 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
   const [metricsErr, setMetricsErr] = createSignal("");
   const [metricsNote, setMetricsNote] = createSignal("");
   const [metricsTesting, setMetricsTesting] = createSignal(false);
+  const [editingMetricsSecret, setEditingMetricsSecret] = createSignal(false);
   let metricsStarted = false;
 
   const metricsStored = (): MetricsStored | undefined => metricsView()?.override;
   const setMetric = <K extends keyof MetricsForm>(k: K, v: MetricsForm[K]) => {
     setMetricsF({ ...metricsF(), [k]: v });
+    if (k === "authType") setEditingMetricsSecret(false);
     setMetricsErr("");
     setMetricsNote("");
     setSaveSummary("");
@@ -380,6 +401,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
         const form = metricsForm(v.override);
         setMetricsInit(form);
         setMetricsF(form);
+        setEditingMetricsSecret(false);
         setMetricsLoaded(true);
       },
       (e) => {
@@ -545,6 +567,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
   function discardAll() {
     // General (remote & primary)
     setGenForm(genInit());
+    setGenEditCreds({});
     setGenErrs({});
     setGenGeneralErr("");
     setGenUnreachable(false);
@@ -557,6 +580,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
     acFixed = resetAc.fixedSet;
     acBefore = resetAc.beforeSet;
     setAcRows(resetAc.initialRows);
+    setAcEditing({});
     setAcInitJson(resetAc.json);
     setAcErr("");
     // Label & colour
@@ -565,6 +589,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
     setLookErr("");
     // Metrics
     setMetricsF(metricsInit());
+    setEditingMetricsSecret(false);
     setMetricsRemoving(false);
     setMetricsErr("");
     setMetricsNote("");
@@ -704,6 +729,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
           };
           setGenInit(nextForm);
           setGenForm(nextForm);
+          setGenEditCreds({});
           setGenUnreachable(false);
           setGenTest(null);
           saved.push("general");
@@ -731,6 +757,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
           acFixed = next.fixedSet;
           acBefore = next.beforeSet;
           setAcRows(next.initialRows);
+          setAcEditing({});
           setAcInitJson(next.json);
           if (res.rbacStale !== undefined) {
             setLocalStale(res.rbacStale);
@@ -752,6 +779,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
             const empty = emptyMetricsForm();
             setMetricsInit(empty);
             setMetricsF(empty);
+            setEditingMetricsSecret(false);
             setMetricsRemoving(false);
             saved.push("metrics");
           }
@@ -777,6 +805,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
             const clean = metricsForm(storedNext);
             setMetricsInit(clean);
             setMetricsF(clean);
+            setEditingMetricsSecret(false);
             saved.push("metrics");
           }
         }
@@ -1187,6 +1216,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
                                     checked={genForm().mode === m.id}
                                     onChange={() => {
                                       setGen("mode", m.id);
+                                      setGenEditCreds({});
                                       setGenErrs({});
                                       setGenTest(null);
                                     }}
@@ -1206,17 +1236,51 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
                         <Show when={genForm().mode === "kubeconfig"}>
                           <label for="cl-kc">Kubeconfig</label>
                           <div class="cl-ctl">
-                            <textarea
-                              id="cl-kc"
-                              class="cl-area cl-area-kc"
-                              rows="6"
-                              spellcheck={false}
-                              autocomplete="off"
-                              aria-invalid={genBad("kubeconfig")}
-                              placeholder={KEEP}
-                              value={genForm().kubeconfig}
-                              onInput={(e) => setGen("kubeconfig", e.currentTarget.value)}
-                            />
+                            <Show
+                              when={!genCredStored("kubeconfig") || genEditCreds().kubeconfig || genForm().kubeconfig !== "" || genBad("kubeconfig")}
+                              fallback={
+                                <div class="sec-masked-row">
+                                  <span class="sec-masked" aria-label="kubeconfig is stored">
+                                    ••••••••••••
+                                  </span>
+                                  <button
+                                    type="button"
+                                    class="btn sec-masked-edit"
+                                    aria-label="edit kubeconfig"
+                                    onClick={() => setGenEditCreds((p) => ({ ...p, kubeconfig: true }))}
+                                  >
+                                    &lt;Edit&gt;
+                                  </button>
+                                </div>
+                              }
+                            >
+                              <div class={genCredStored("kubeconfig") ? "sec-masked-editor" : undefined}>
+                                <textarea
+                                  id="cl-kc"
+                                  class="cl-area cl-area-kc"
+                                  rows="6"
+                                  spellcheck={false}
+                                  autocomplete="off"
+                                  aria-invalid={genBad("kubeconfig")}
+                                  placeholder={KEEP}
+                                  value={genForm().kubeconfig}
+                                  onInput={(e) => setGen("kubeconfig", e.currentTarget.value)}
+                                />
+                                <Show when={genCredStored("kubeconfig")}>
+                                  <button
+                                    type="button"
+                                    class="btn btn-dim sec-masked-cancel"
+                                    aria-label="cancel editing kubeconfig"
+                                    onClick={() => {
+                                      setGen("kubeconfig", "");
+                                      setGenEditCreds((p) => ({ ...p, kubeconfig: false }));
+                                    }}
+                                  >
+                                    &lt;Cancel&gt;
+                                  </button>
+                                </Show>
+                              </div>
+                            </Show>
                             <GenErr field="kubeconfig" />
                           </div>
                           <label for="cl-ctx">Context</label>
@@ -1292,17 +1356,51 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
                         <Show when={genForm().mode === "token"}>
                           <label for="cl-token">Token</label>
                           <div class="cl-ctl">
-                            <input
-                              id="cl-token"
-                              type="password"
-                              autocomplete="new-password"
-                              autocapitalize="off"
-                              spellcheck={false}
-                              aria-invalid={genBad("token")}
-                              placeholder={KEEP}
-                              value={genForm().token}
-                              onInput={(e) => setGen("token", e.currentTarget.value)}
-                            />
+                            <Show
+                              when={!genCredStored("token") || genEditCreds().token || genForm().token !== "" || genBad("token")}
+                              fallback={
+                                <div class="sec-masked-row">
+                                  <span class="sec-masked" aria-label="token is stored">
+                                    ••••••••••••
+                                  </span>
+                                  <button
+                                    type="button"
+                                    class="btn sec-masked-edit"
+                                    aria-label="edit token"
+                                    onClick={() => setGenEditCreds((p) => ({ ...p, token: true }))}
+                                  >
+                                    &lt;Edit&gt;
+                                  </button>
+                                </div>
+                              }
+                            >
+                              <div class={genCredStored("token") ? "sec-masked-editor" : undefined}>
+                                <input
+                                  id="cl-token"
+                                  type="password"
+                                  autocomplete="new-password"
+                                  autocapitalize="off"
+                                  spellcheck={false}
+                                  aria-invalid={genBad("token")}
+                                  placeholder={KEEP}
+                                  value={genForm().token}
+                                  onInput={(e) => setGen("token", e.currentTarget.value)}
+                                />
+                                <Show when={genCredStored("token")}>
+                                  <button
+                                    type="button"
+                                    class="btn btn-dim sec-masked-cancel"
+                                    aria-label="cancel editing token"
+                                    onClick={() => {
+                                      setGen("token", "");
+                                      setGenEditCreds((p) => ({ ...p, token: false }));
+                                    }}
+                                  >
+                                    &lt;Cancel&gt;
+                                  </button>
+                                </Show>
+                              </div>
+                            </Show>
                             <GenErr field="token" />
                           </div>
                         </Show>
@@ -1310,32 +1408,100 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
                         <Show when={genForm().mode === "clientCert"}>
                           <label for="cl-cert">Certificate</label>
                           <div class="cl-ctl">
-                            <textarea
-                              id="cl-cert"
-                              class="cl-area"
-                              rows="3"
-                              spellcheck={false}
-                              autocomplete="off"
-                              aria-invalid={genBad("clientCert")}
-                              placeholder={KEEP}
-                              value={genForm().clientCert}
-                              onInput={(e) => setGen("clientCert", e.currentTarget.value)}
-                            />
+                            <Show
+                              when={!genCredStored("clientCert") || genEditCreds().clientCert || genForm().clientCert !== "" || genBad("clientCert")}
+                              fallback={
+                                <div class="sec-masked-row">
+                                  <span class="sec-masked" aria-label="certificate is stored">
+                                    ••••••••••••
+                                  </span>
+                                  <button
+                                    type="button"
+                                    class="btn sec-masked-edit"
+                                    aria-label="edit certificate"
+                                    onClick={() => setGenEditCreds((p) => ({ ...p, clientCert: true }))}
+                                  >
+                                    &lt;Edit&gt;
+                                  </button>
+                                </div>
+                              }
+                            >
+                              <div class={genCredStored("clientCert") ? "sec-masked-editor" : undefined}>
+                                <textarea
+                                  id="cl-cert"
+                                  class="cl-area"
+                                  rows="3"
+                                  spellcheck={false}
+                                  autocomplete="off"
+                                  aria-invalid={genBad("clientCert")}
+                                  placeholder={KEEP}
+                                  value={genForm().clientCert}
+                                  onInput={(e) => setGen("clientCert", e.currentTarget.value)}
+                                />
+                                <Show when={genCredStored("clientCert")}>
+                                  <button
+                                    type="button"
+                                    class="btn btn-dim sec-masked-cancel"
+                                    aria-label="cancel editing certificate"
+                                    onClick={() => {
+                                      setGen("clientCert", "");
+                                      setGenEditCreds((p) => ({ ...p, clientCert: false }));
+                                    }}
+                                  >
+                                    &lt;Cancel&gt;
+                                  </button>
+                                </Show>
+                              </div>
+                            </Show>
                             <GenErr field="clientCert" />
                           </div>
                           <label for="cl-key">Key</label>
                           <div class="cl-ctl">
-                            <textarea
-                              id="cl-key"
-                              class="cl-area"
-                              rows="3"
-                              spellcheck={false}
-                              autocomplete="off"
-                              aria-invalid={genBad("clientKey")}
-                              placeholder={KEEP}
-                              value={genForm().clientKey}
-                              onInput={(e) => setGen("clientKey", e.currentTarget.value)}
-                            />
+                            <Show
+                              when={!genCredStored("clientKey") || genEditCreds().clientKey || genForm().clientKey !== "" || genBad("clientKey")}
+                              fallback={
+                                <div class="sec-masked-row">
+                                  <span class="sec-masked" aria-label="key is stored">
+                                    ••••••••••••
+                                  </span>
+                                  <button
+                                    type="button"
+                                    class="btn sec-masked-edit"
+                                    aria-label="edit key"
+                                    onClick={() => setGenEditCreds((p) => ({ ...p, clientKey: true }))}
+                                  >
+                                    &lt;Edit&gt;
+                                  </button>
+                                </div>
+                              }
+                            >
+                              <div class={genCredStored("clientKey") ? "sec-masked-editor" : undefined}>
+                                <textarea
+                                  id="cl-key"
+                                  class="cl-area"
+                                  rows="3"
+                                  spellcheck={false}
+                                  autocomplete="off"
+                                  aria-invalid={genBad("clientKey")}
+                                  placeholder={KEEP}
+                                  value={genForm().clientKey}
+                                  onInput={(e) => setGen("clientKey", e.currentTarget.value)}
+                                />
+                                <Show when={genCredStored("clientKey")}>
+                                  <button
+                                    type="button"
+                                    class="btn btn-dim sec-masked-cancel"
+                                    aria-label="cancel editing key"
+                                    onClick={() => {
+                                      setGen("clientKey", "");
+                                      setGenEditCreds((p) => ({ ...p, clientKey: false }));
+                                    }}
+                                  >
+                                    &lt;Cancel&gt;
+                                  </button>
+                                </Show>
+                              </div>
+                            </Show>
                             <GenErr field="clientKey" />
                           </div>
                         </Show>
@@ -1414,109 +1580,12 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
                       <span />
                     </div>
                     <Index each={acRows()}>
-                      {(r, i) => (
-                        <fieldset
-                          class="ac-row"
-                          classList={{ "ac-over": acOver(i) !== "" }}
-                          role="row"
-                          disabled={!writable() || acFixed.has(r())}
-                          title={acFixed.has(r()) ? ADMIN_ROWS_ONLY : acOver(i) ? `above the kubeconfig's rights: ${acOver(i)}` : undefined}
-                        >
-                          <Select
-                            aria-label={`row ${i + 1} subject`}
-                            value={r().subject}
-                            options={SUBJECTS}
-                            disabled={r().role === "custom" || restricted()}
-                            onChange={(v) => acPatch(i, { subject: v as AccessRow["subject"] })}
-                          />
-                          <Combobox
-                            class="ac-name"
-                            caret
-                            aria-label={`row ${i + 1} name`}
-                            options={r().subject === "user" ? acUsers() : acGroups()}
-                            placeholder={r().subject === "user" ? "username" : "group"}
-                            aria-invalid={nameProblem(r().subject, r().name.trim()) !== ""}
-                            value={r().name}
-                            onInput={(v) => acPatch(i, { name: v })}
-                            onPick={(v) => acPatch(i, { name: v })}
-                          />
-                          <Select
-                            aria-label={`row ${i + 1} role`}
-                            title={acOver(i) ? `${ROLE_NOTE[r().role]} — above the kubeconfig's rights: ${acOver(i)}` : ROLE_NOTE[r().role]}
-                            aria-invalid={acOver(i) !== ""}
-                            value={r().role}
-                            options={
-                              r().role === "custom"
-                                ? ["custom"]
-                                : acRoleOptions(i, restricted() && !acFixed.has(r()) ? ALL_ROLES.filter((x) => x === "viewer" || x === "editor") : ALL_ROLES)
-                            }
-                            onChange={(v) => {
-                              const role = v as AccessRow["role"];
-                              acPatch(i, role === "cluster-admin" ? { role, namespaces: [], none: false, draft: "" } : { role });
-                            }}
-                          />
-                          <div class="ac-ns" classList={{ "ac-ns-off": wholeCluster(r().role) }}>
-                            <Show when={r().namespaces.length === 0 && r().draft === ""}>
-                              <Show when={!wholeCluster(r().role)} fallback={<span class="ac-all">all</span>}>
-                                <button
-                                  type="button"
-                                  class="ac-all ac-scope"
-                                  classList={{ "ac-none": r().none }}
-                                  aria-label={`row ${i + 1} scope: ${r().none ? "no namespace" : "all namespaces"}`}
-                                  title={
-                                    restricted()
-                                      ? "No namespace yet: type the namespaces (a k9w cluster admin gives no row on all namespaces)."
-                                      : r().none
-                                        ? "No namespace yet: the row gives nothing. Click for all namespaces, or type some."
-                                        : "All namespaces, kube-system included. Click for none."
-                                  }
-                                  disabled={restricted() && r().none}
-                                  onClick={() => acPatch(i, { none: !r().none })}
-                                >
-                                  {r().none ? "none" : "all"}
-                                </button>
-                              </Show>
-                            </Show>
-                            <For each={r().namespaces}>
-                              {(n) => (
-                                <span class="ac-chip">
-                                  {n}
-                                  <button type="button" aria-label={`remove namespace ${n}`} title="Remove this namespace" onClick={() => acPatch(i, { namespaces: r().namespaces.filter((x) => x !== n) })}>
-                                    ×
-                                  </button>
-                                </span>
-                              )}
-                            </For>
-                            <Show when={!wholeCluster(r().role)}>
-                              <Combobox
-                                class="ac-nsin"
-                                aria-label={`row ${i + 1} add namespace`}
-                                options={acSpaces().filter((n) => !r().namespaces.includes(n))}
-                                placeholder={r().namespaces.length === 0 ? (r().none ? "type to assign" : "type to limit") : "add"}
-                                value={r().draft}
-                                onPick={(v) => {
-                                  acPatch(i, { draft: v });
-                                  acCommit(i);
-                                }}
-                                onInput={(v) => {
-                                  if (v.endsWith(",")) {
-                                    acPatch(i, { draft: v.slice(0, -1) });
-                                    acCommit(i);
-                                  } else acPatch(i, { draft: v });
-                                }}
-                                onKeyDown={(e) => {
-                                  if (e.key === "Enter" && r().draft.trim() !== "") {
-                                    e.preventDefault();
-                                    e.stopPropagation();
-                                    acCommit(i);
-                                  } else if (e.key === "Backspace" && r().draft === "" && r().namespaces.length > 0) {
-                                    acPatch(i, { namespaces: r().namespaces.slice(0, -1) });
-                                  }
-                                }}
-                                onChange={() => acCommit(i)}
-                              />
-                            </Show>
-                          </div>
+                      {(r, i) => {
+                        const rowEditable = () => writable() && !acFixed.has(r());
+                        const rowEditing = () => rowEditable() && !!acEditing()[i];
+                        const roleTitle = () =>
+                          acOver(i) ? `${ROLE_NOTE[r().role]} — above the kubeconfig's rights: ${acOver(i)}` : ROLE_NOTE[r().role];
+                        const rowDel = () => (
                           <Show
                             when={!acLastAdmin(i)}
                             fallback={<span class="ac-fixed" title={`Without this row ${ADMIN_GROUP} is admin on all namespaces; change its role or namespaces instead`} />}
@@ -1525,8 +1594,168 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
                               &lt;x&gt;
                             </button>
                           </Show>
-                        </fieldset>
-                      )}
+                        );
+                        return (
+                          <fieldset
+                            class="ac-row"
+                            classList={{ "ac-over": acOver(i) !== "" }}
+                            role="row"
+                            disabled={!rowEditable()}
+                            title={acFixed.has(r()) ? ADMIN_ROWS_ONLY : acOver(i) ? `above the kubeconfig's rights: ${acOver(i)}` : undefined}
+                          >
+                            <Show
+                              when={rowEditing()}
+                              fallback={
+                                <>
+                                  <span class="ac-val">{r().subject}</span>
+                                  <span class="ac-val" classList={{ "ac-val-dim": r().name === "" }}>
+                                    {r().name || "?"}
+                                  </span>
+                                  <span class="ac-val" title={roleTitle()}>
+                                    {roleName(r().role)}
+                                  </span>
+                                  <div class="ac-ns" classList={{ "ac-ns-off": wholeCluster(r().role) }}>
+                                    <Show when={!wholeCluster(r().role)} fallback={<span class="ac-all">all</span>}>
+                                      <Show
+                                        when={r().namespaces.length > 0}
+                                        fallback={
+                                          <span class="ac-all" classList={{ "ac-none": r().none }}>
+                                            {r().none ? "none" : "all"}
+                                          </span>
+                                        }
+                                      >
+                                        <For each={r().namespaces}>{(n) => <span class="ac-chip">{n}</span>}</For>
+                                      </Show>
+                                    </Show>
+                                  </div>
+                                  <span class="ac-acts">
+                                    <Show when={rowEditable()}>
+                                      <button
+                                        type="button"
+                                        class="btn ac-edit"
+                                        aria-label={`edit row ${i + 1}`}
+                                        title="Edit this entry"
+                                        onClick={() => setAcEditing((p) => ({ ...p, [i]: true }))}
+                                      >
+                                        &lt;Edit&gt;
+                                      </button>
+                                    </Show>
+                                    {rowDel()}
+                                  </span>
+                                </>
+                              }
+                            >
+                              <Select
+                                aria-label={`row ${i + 1} subject`}
+                                value={r().subject}
+                                options={SUBJECTS}
+                                disabled={r().role === "custom" || restricted()}
+                                onChange={(v) => acPatch(i, { subject: v as AccessRow["subject"] })}
+                              />
+                              <Combobox
+                                class="ac-name"
+                                caret
+                                aria-label={`row ${i + 1} name`}
+                                options={r().subject === "user" ? acUsers() : acGroups()}
+                                placeholder={r().subject === "user" ? "username" : "group"}
+                                aria-invalid={nameProblem(r().subject, r().name.trim()) !== ""}
+                                value={r().name}
+                                onInput={(v) => acPatch(i, { name: v })}
+                                onPick={(v) => acPatch(i, { name: v })}
+                              />
+                              <Select
+                                aria-label={`row ${i + 1} role`}
+                                title={roleTitle()}
+                                aria-invalid={acOver(i) !== ""}
+                                value={r().role}
+                                options={
+                                  r().role === "custom"
+                                    ? ["custom"]
+                                    : acRoleOptions(i, restricted() && !acFixed.has(r()) ? ALL_ROLES.filter((x) => x === "viewer" || x === "editor") : ALL_ROLES)
+                                }
+                                onChange={(v) => {
+                                  const role = v as AccessRow["role"];
+                                  acPatch(i, role === "cluster-admin" ? { role, namespaces: [], none: false, draft: "" } : { role });
+                                }}
+                              />
+                              <div class="ac-ns" classList={{ "ac-ns-off": wholeCluster(r().role) }}>
+                                <Show when={r().namespaces.length === 0 && r().draft === ""}>
+                                  <Show when={!wholeCluster(r().role)} fallback={<span class="ac-all">all</span>}>
+                                    <button
+                                      type="button"
+                                      class="ac-all ac-scope"
+                                      classList={{ "ac-none": r().none }}
+                                      aria-label={`row ${i + 1} scope: ${r().none ? "no namespace" : "all namespaces"}`}
+                                      title={
+                                        restricted()
+                                          ? "No namespace yet: type the namespaces (a k9w cluster admin gives no row on all namespaces)."
+                                          : r().none
+                                            ? "No namespace yet: the row gives nothing. Click for all namespaces, or type some."
+                                            : "All namespaces, kube-system included. Click for none."
+                                      }
+                                      disabled={restricted() && r().none}
+                                      onClick={() => acPatch(i, { none: !r().none })}
+                                    >
+                                      {r().none ? "none" : "all"}
+                                    </button>
+                                  </Show>
+                                </Show>
+                                <For each={r().namespaces}>
+                                  {(n) => (
+                                    <span class="ac-chip">
+                                      {n}
+                                      <button type="button" aria-label={`remove namespace ${n}`} title="Remove this namespace" onClick={() => acPatch(i, { namespaces: r().namespaces.filter((x) => x !== n) })}>
+                                        ×
+                                      </button>
+                                    </span>
+                                  )}
+                                </For>
+                                <Show when={!wholeCluster(r().role)}>
+                                  <Combobox
+                                    class="ac-nsin"
+                                    aria-label={`row ${i + 1} add namespace`}
+                                    options={acSpaces().filter((n) => !r().namespaces.includes(n))}
+                                    placeholder={r().namespaces.length === 0 ? (r().none ? "type to assign" : "type to limit") : "add"}
+                                    value={r().draft}
+                                    onPick={(v) => {
+                                      acPatch(i, { draft: v });
+                                      acCommit(i);
+                                    }}
+                                    onInput={(v) => {
+                                      if (v.endsWith(",")) {
+                                        acPatch(i, { draft: v.slice(0, -1) });
+                                        acCommit(i);
+                                      } else acPatch(i, { draft: v });
+                                    }}
+                                    onKeyDown={(e) => {
+                                      if (e.key === "Enter" && r().draft.trim() !== "") {
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        acCommit(i);
+                                      } else if (e.key === "Backspace" && r().draft === "" && r().namespaces.length > 0) {
+                                        acPatch(i, { namespaces: r().namespaces.slice(0, -1) });
+                                      }
+                                    }}
+                                    onChange={() => acCommit(i)}
+                                  />
+                                </Show>
+                              </div>
+                              <span class="ac-acts">
+                                <button
+                                  type="button"
+                                  class="btn ac-done"
+                                  aria-label={`done editing row ${i + 1}`}
+                                  title="Finish editing this entry"
+                                  onClick={() => setAcEditing((p) => ({ ...p, [i]: false }))}
+                                >
+                                  &lt;Done&gt;
+                                </button>
+                                {rowDel()}
+                              </span>
+                            </Show>
+                          </fieldset>
+                        );
+                      }}
                     </Index>
                   </div>
                   <div class="ce-tab-acts">
@@ -1694,15 +1923,57 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
                           <Show when={metricsF().authType !== "none"}>
                             <label for="ms-secret">{metricsF().authType === "basic" ? "Password" : "Token"}</label>
                             <div class="cl-ctl">
-                              <input
-                                id="ms-secret"
-                                type="password"
-                                autocomplete="new-password"
-                                spellcheck={false}
-                                placeholder={metricsStored()?.secret === "set" ? "set: leave empty to keep it" : ""}
-                                value={metricsF().secret}
-                                onInput={(e) => setMetric("secret", e.currentTarget.value)}
-                              />
+                              {(() => {
+                                const canMask = () =>
+                                  metricsStored()?.secret === "set" &&
+                                  metricsF().authType === metricsStored()?.authType &&
+                                  metricsF().url.trim() === (metricsStored()?.url ?? "").trim();
+                                return (
+                                  <Show
+                                    when={!canMask() || editingMetricsSecret() || metricsF().secret !== ""}
+                                    fallback={
+                                      <div class="sec-masked-row">
+                                        <span class="sec-masked" aria-label="metrics secret is set">
+                                          ••••••••••••
+                                        </span>
+                                        <button
+                                          type="button"
+                                          class="btn sec-masked-edit"
+                                          aria-label="edit metrics secret"
+                                          onClick={() => setEditingMetricsSecret(true)}
+                                        >
+                                          &lt;Edit&gt;
+                                        </button>
+                                      </div>
+                                    }
+                                  >
+                                    <div class={canMask() ? "sec-masked-editor" : undefined}>
+                                      <input
+                                        id="ms-secret"
+                                        type="password"
+                                        autocomplete="new-password"
+                                        spellcheck={false}
+                                        placeholder={metricsStored()?.secret === "set" ? "set: leave empty to keep it" : ""}
+                                        value={metricsF().secret}
+                                        onInput={(e) => setMetric("secret", e.currentTarget.value)}
+                                      />
+                                      <Show when={canMask()}>
+                                        <button
+                                          type="button"
+                                          class="btn btn-dim sec-masked-cancel"
+                                          aria-label="cancel editing metrics secret"
+                                          onClick={() => {
+                                            setMetric("secret", "");
+                                            setEditingMetricsSecret(false);
+                                          }}
+                                        >
+                                          &lt;Cancel&gt;
+                                        </button>
+                                      </Show>
+                                    </div>
+                                  </Show>
+                                );
+                              })()}
                               <div class="cl-hint">stored sealed and never shown again; changing the address needs it again</div>
                             </div>
                           </Show>
@@ -1806,7 +2077,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
                     {(sw) => (
                       <>
                         <p>
-                          Right-sizing is currently <b>{sw().enabled ? "on" : "off"}</b> (
+                          Right-sizing is currently <b classList={{ "set-val-on": sw().enabled, "set-val-off": !sw().enabled }}>{sw().enabled ? "on" : "off"}</b> (
                           {sw().enabledSource === "web" ? "set here" : "the default of the deployment"}; the chart value is {sw().deploymentEnabled ? "on" : "off"}).
                         </p>
                         <label class="check">

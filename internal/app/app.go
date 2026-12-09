@@ -169,6 +169,13 @@ type Deps struct {
 	AlertsBackend store.Backend
 	TelegramAPI   string
 	AlertsTick    time.Duration
+	// SettingsBackend replaces the live runtime settings store (Secret
+	// k9w-settings in a cluster); nil uses the default cluster Secret or
+	// memory when UsersBackend is set.
+	SettingsBackend store.Backend
+	// LogLevel, when set, lets in-cluster live settings update the active slog
+	// level without restarting the process.
+	LogLevel *slog.LevelVar
 
 	// guard fences the stores a restore replaces; New sets it on its copy so
 	// that every store factory wraps what it returns.
@@ -216,6 +223,9 @@ type App struct {
 	alerts *alerts.Service
 	// prefs holds the accounts' UI preferences; nil in dev mode.
 	prefs *prefs.Store
+	// runtime holds live-editable in-cluster Admin overrides; nil outside a
+	// cluster or when Secret k9w-settings is unavailable.
+	runtime *runtimeSettings
 	// stopSync ends the polling of the shared stores; nil with one replica.
 	stopSync func()
 	// keysBackend is the keys blob (k9w-keys, users.keys.json); restore
@@ -464,6 +474,12 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 	if cfg.Shared() {
 		opts.WSRecheckFresh = sharedRecheckFresh
 	}
+	if cfg.Mode == config.ModeInCluster && central.settings != nil {
+		pfReady := !cfg.Shared() || central.forwards != nil
+		a.runtime = newRuntimeSettings(ctx, d.guard.wrap(central.settings), cfg, d.LogLevel, cfg.Features.AI, pfReady, log)
+		opts.FeaturesFn = a.runtime.Features
+		opts.ExecIdleFn = a.runtime.ExecIdle
+	}
 	a.rightSizing = newRightSizing(ctx, cfg, d, factory, dataDir, now, log)
 	opts.RightSizing = a.rightSizing
 	opts.RightSizingOn = func() bool { return a.rightSizingOn(cfg) }
@@ -497,7 +513,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		a.rightSizing.SetSource(func() (rightsizing.Query, string) { return a.sources.Query(clusters.DefaultID) })
 	}
 	if cfg.Features.AI {
-		svc := newAssistant(cfg, d, central.aiUsage, reg, opts.Audit, log, now, aiFile, anp, a.stats, rightSizingText(a.rightSizing), func() bool { return a.rightSizingOn(cfg) })
+		svc := newAssistant(cfg, d, central.aiUsage, reg, opts.Audit, log, now, aiFile, anp, a.stats, rightSizingText(a.rightSizing), func() bool { return a.rightSizingOn(cfg) }, a.runtime)
 		a.ai = svc
 		opts.AI = svc
 		svc.SetPromSource(a.sources.Override)
@@ -520,6 +536,9 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		svc, err := a.newAuthService(ctx, cfg, d, central.auth(cfg), auditLog, log, now)
 		if err != nil {
 			return fail(err)
+		}
+		if a.runtime != nil {
+			a.runtime.SetAuth(svc)
 		}
 		if a.ai != nil {
 			if err := a.storeConversations(cfg, d, central.conv, log, now); err != nil {
@@ -568,8 +587,9 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 			adm.Handle("GET /api/admin/audit/actions", svc.Scoped(false, auditActions))
 		}
 		if cfg.Mode == config.ModeInCluster {
-			// Settings and groups come from the chart values: shown, not edited.
-			(&settingsAPI{cfg: cfg, svc: svc, audit: opts.Audit, now: now, policy: svc.GroupPolicy(), managed: true, started: now()}).mount(adm)
+			// Runtime overrides persist in Secret k9w-settings when available;
+			// deployment settings and groups still come from Helm chart values.
+			(&settingsAPI{cfg: cfg, svc: svc, audit: opts.Audit, now: now, policy: svc.GroupPolicy(), managed: a.runtime == nil, runtime: a.runtime, started: now()}).mount(adm)
 			mountManagedGroups(adm, svc)
 		}
 		if cfg.UsersFile != "" {
@@ -776,15 +796,15 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 	}
 	switch {
 	case cfg.Shared() && !cfg.Dev:
-		a.stopSync = syncReplica(cmp.Or(d.ReplicaPoll, replicaPoll), log, a.Clusters, a.aiAdmin)
+		a.stopSync = syncReplica(cmp.Or(d.ReplicaPoll, replicaPoll), log, a.Clusters, a.aiAdmin, a.runtime)
 		log.Info("running as one of several replicas: sessions, lockouts, clusters and assistant settings are shared through Secrets",
 			"replicas", cfg.Replicas, "replica", cfg.ReplicaName)
-	case !cfg.Dev && a.Clusters.Writable():
+	case !cfg.Dev && (a.Clusters.Writable() || a.runtime != nil):
 		// One server, but the CLI (k9w user delete, k9w cluster) writes the
 		// clusters store while it runs: what it changed applies here within
 		// seconds (authz-5 of assessment 1). A read whose version did not move
 		// costs one read of the store.
-		a.stopSync = syncReplica(cmp.Or(d.ReplicaPoll, replicaPoll), log, a.Clusters, nil)
+		a.stopSync = syncReplica(cmp.Or(d.ReplicaPoll, replicaPoll), log, a.Clusters, nil, a.runtime)
 	}
 	// Last: the pause it may cause uses the server and the assistant.
 	a.restore.start(cmp.Or(d.RestorePoll, restorePoll))
@@ -915,13 +935,18 @@ func loadAIFile(cfg *config.Config, d Deps, log *slog.Logger) (*ai.Config, error
 // newAssistant builds the assistant from its file configuration (nil: none,
 // the admin console may add one). The assistant reads the cluster only
 // through the read-only view of the user's own client.
-func newAssistant(cfg *config.Config, d Deps, usage store.Backend, reg *clusters.Registry, al audit.Auditor, log *slog.Logger, now func() time.Time, file *ai.Config, anp *netguard.Policy, sc *stats.Collector, rs ai.RightSizingFunc, rsOn func() bool) *ai.Service {
+func newAssistant(cfg *config.Config, d Deps, usage store.Backend, reg *clusters.Registry, al audit.Auditor, log *slog.Logger, now func() time.Time, file *ai.Config, anp *netguard.Policy, sc *stats.Collector, rs ai.RightSizingFunc, rsOn func() bool, rt *runtimeSettings) *ai.Service {
 	ac := file
 	if ac == nil {
 		ac = ai.EmptyConfig()
 	}
 	ub, kind := aiUsageBackend(cfg, d, usage)
 	ub = d.guard.wrap(ub)
+	var readOnlyFn, secretRevealFn func() bool
+	if rt != nil {
+		readOnlyFn = func() bool { return rt.Features().ReadOnly }
+		secretRevealFn = func() bool { return rt.Features().SecretReveal }
+	}
 	svc, _ := ai.NewService(ai.Options{
 		Config: ac,
 		Reader: func(id kube.Identity) (ai.Reader, error) {
@@ -949,10 +974,12 @@ func newAssistant(cfg *config.Config, d Deps, usage store.Backend, reg *clusters
 			}
 			return c.Can(ctx, a)
 		},
-		RightSizing:   rs,
-		RightSizingOn: rsOn,
-		ReadOnly:      cfg.Features.ReadOnly,
-		SecretReveal:  cfg.Features.SecretReveal,
+		RightSizing:    rs,
+		RightSizingOn:  rsOn,
+		ReadOnly:       cfg.Features.ReadOnly,
+		ReadOnlyFn:     readOnlyFn,
+		SecretReveal:   cfg.Features.SecretReveal,
+		SecretRevealFn: secretRevealFn,
 		// A proposal card says up front what the write gate will refuse.
 		Protect: func(id kube.Identity, gvr kube.GVR, ns, name string) string {
 			return protect.ForConfig(cfg).WithMaybeHome(reg.MaybeHome).Target(id, gvr, ns, name, true)

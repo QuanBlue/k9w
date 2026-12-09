@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/QuanBlue/k9w/internal/audit"
@@ -132,6 +133,8 @@ type Service struct {
 	cookiePath string
 	idle       time.Duration
 	absolute   time.Duration
+	idleNs     atomic.Int64
+	absoluteNs atomic.Int64
 	// require2FA is always true; tests of the paths a session without TOTP
 	// takes clear it (newOptionalHarness).
 	require2FA bool
@@ -154,8 +157,9 @@ type Service struct {
 	refusals   refusalLog
 	proxyWatch proxyWatch
 	// refresh is how often the cookie of an active session is re-issued.
-	refresh time.Duration
-	table   *sessionTable
+	refresh   time.Duration
+	refreshNs atomic.Int64
+	table     *sessionTable
 	// sessions is what the session list shows (sessionlist.go).
 	sessions *sessionRegistry
 	revoked  *store.Revocations
@@ -387,7 +391,50 @@ func New(o Options) (*Service, error) {
 		// earlier revocation is lost: say so where an operator looks.
 		o.Revocations.OnReset = svc.integrityReset("revocations", "the revoked-sessions list in the keys blob is damaged and was reset; sessions logged out earlier stay valid until they expire.")
 	}
+	svc.idleNs.Store(int64(svc.idle))
+	svc.absoluteNs.Store(int64(svc.absolute))
+	svc.refreshNs.Store(int64(svc.refresh))
 	return svc, nil
+}
+
+func (s *Service) idleTimeout() time.Duration {
+	if n := s.idleNs.Load(); n > 0 {
+		return time.Duration(n)
+	}
+	return s.idle
+}
+
+func (s *Service) absoluteTimeout() time.Duration {
+	if n := s.absoluteNs.Load(); n > 0 {
+		return time.Duration(n)
+	}
+	return s.absolute
+}
+
+func (s *Service) refreshInterval() time.Duration {
+	if n := s.refreshNs.Load(); n > 0 {
+		return time.Duration(n)
+	}
+	return s.refresh
+}
+
+// SetTimeouts updates the idle and absolute session timeouts at runtime across
+// active handlers without restarting the process.
+func (s *Service) SetTimeouts(idle, absolute time.Duration) error {
+	if idle < MinIdleTimeout || idle > absolute {
+		return fmt.Errorf("auth: need %s <= idle timeout <= absolute timeout", MinIdleTimeout)
+	}
+	if absolute > MaxAbsoluteTimeout {
+		return fmt.Errorf("auth: absolute timeout %s is above the maximum of %s", absolute, MaxAbsoluteTimeout)
+	}
+	ref := min(refreshAfter, idle/2)
+	s.idleNs.Store(int64(idle))
+	s.absoluteNs.Store(int64(absolute))
+	s.refreshNs.Store(int64(ref))
+	if s.activity != nil {
+		s.activity.setIdle(idle)
+	}
+	return nil
 }
 
 // ClientIP returns the client address, honouring X-Forwarded-For only from
@@ -474,7 +521,7 @@ func (s *Service) checkTimes(p payload, now time.Time) error {
 	}
 	switch p.Stage {
 	case stageFull:
-		if now.Sub(iat) >= s.absolute || now.Sub(seen) >= s.idle {
+		if now.Sub(iat) >= s.absoluteTimeout() || now.Sub(seen) >= s.idleTimeout() {
 			return ErrUnauthenticated
 		}
 	case stageTOTP, stageEnroll, stageChangePw:
@@ -549,7 +596,7 @@ func minTime(a, b time.Time) time.Time {
 
 func (s *Service) expiry(p payload) time.Time {
 	if p.Stage == stageFull {
-		return time.Unix(p.Issued, 0).Add(s.absolute)
+		return time.Unix(p.Issued, 0).Add(s.absoluteTimeout())
 	}
 	return time.Unix(p.Issued, 0).Add(pendingTTL)
 }
@@ -577,7 +624,7 @@ func (s *Service) setCookie(w http.ResponseWriter, p payload, now time.Time) err
 	}
 	life := s.expiry(p).Sub(now)
 	if p.Stage == stageFull {
-		life = min(life, s.idle)
+		life = min(life, s.idleTimeout())
 	}
 	dropSetCookie(w, s.cookieName)
 	http.SetCookie(w, &http.Cookie{
@@ -709,7 +756,7 @@ func (s *Service) sessionFor(ctx context.Context, p payload, now time.Time, touc
 		s.noteLogin(p, now)
 	}
 	sess := Session{Username: u.Username, Groups: slices.Clone(u.Groups), CSRFToken: csrfToken(s.keys.CSRF, p.SID), p: p,
-		ExpiresAt: end, IdleExpiresAt: minTime(last.Add(s.idle), end)}
+		ExpiresAt: end, IdleExpiresAt: minTime(last.Add(s.idleTimeout()), end)}
 	if sess.Groups == nil {
 		sess.Groups = []string{}
 	}
@@ -741,7 +788,7 @@ func (s *Service) Middleware(next http.Handler) http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		now := s.now()
 		switch {
-		case err == nil && userActivity(r) && !strings.HasPrefix(r.URL.Path, "/api/auth/") && now.Sub(time.Unix(sess.p.Seen, 0)) >= s.refresh:
+		case err == nil && userActivity(r) && !strings.HasPrefix(r.URL.Path, "/api/auth/") && now.Sub(time.Unix(sess.p.Seen, 0)) >= s.refreshInterval():
 			p := sess.p
 			p.Seen = now.Unix()
 			if err := s.setCookie(w, p, now); err != nil {
@@ -888,7 +935,7 @@ func (s *Service) Revalidate(ctx context.Context, sess Session) (Session, error)
 		p.Seen = seen.Unix()
 	}
 	// Before ending a session as idle, look for activity on other replicas.
-	if s.activity != nil && now.Sub(time.Unix(p.Seen, 0)) >= s.idle {
+	if s.activity != nil && now.Sub(time.Unix(p.Seen, 0)) >= s.idleTimeout() {
 		if t, ok := s.activity.lookup(ctx, p.SID); ok && t.Unix() > p.Seen {
 			p.Seen = min(t.Unix(), now.Unix())
 		}

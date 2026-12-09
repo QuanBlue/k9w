@@ -198,7 +198,7 @@ func (s *Server) handleCanI(w http.ResponseWriter, r *http.Request, id kube.Iden
 		writeJSON(w, http.StatusOK, answer)
 		return
 	}
-	out := canIRules{User: sub.name, Namespace: ns, Cluster: cluster, Rules: []kube.ResourceRule{}, URLRules: []kube.NonResourceRule{}, ReadOnly: s.cfg.Features.ReadOnly}
+	out := canIRules{User: sub.name, Namespace: ns, Cluster: cluster, Rules: []kube.ResourceRule{}, URLRules: []kube.NonResourceRule{}, ReadOnly: s.features().ReadOnly}
 	if sub.noAccess != "" {
 		out.NoAccess, out.Reason = true, sub.noAccess
 		writeJSON(w, http.StatusOK, out)
@@ -240,7 +240,7 @@ func (s *Server) k9wRefuses(id kube.Identity, a kube.Access) string {
 			return msg
 		}
 	}
-	f := s.cfg.Features
+	f := s.features()
 	core := a.Group == ""
 	switch {
 	case core && a.Resource == "pods" && a.Subresource == "exec" && !f.Exec:

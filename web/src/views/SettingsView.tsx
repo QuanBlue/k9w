@@ -144,13 +144,23 @@ export function SettingsSection(props: {
   const resetKey = () => props.resetKey ?? "r";
   /** The group allowlist is for k9w:super-admin to change: a group in it can have a row with cluster-admin rights. */
   const adminOnly = (s: SettingInfo) => s.key === "groups" && !env.me.groups.includes(ADMIN_GROUP);
+  const rowReadOnly = (s: SettingInfo) => st.readOnly() || !!s.readOnly;
   let list!: HTMLDivElement;
   const [selIdx, setSelIdx] = createSignal(0);
   const [selId, setSelId] = createSignal<string | null>(null);
   const [wantSetting, setWantSetting] = createSignal(false);
   const [picking, setPicking] = createSignal<string | null>(null);
+  const [editingSecrets, setEditingSecrets] = createSignal<Record<string, boolean>>({});
   const [userGroups, setUserGroups] = createSignal<string[]>([]);
   const [leave, setLeave] = createSignal<{ go: () => void } | null>(null);
+  let lastState: ReturnType<SettingsStore["state"]> = null;
+  createEffect(() => {
+    const cur = st.state();
+    if (cur !== lastState) {
+      lastState = cur;
+      setEditingSecrets({});
+    }
+  });
 
   const groups = createMemo(() => (props.hideSettings ? [] : groupsOf(props.section, st.state()?.settings ?? [])));
   const flat = createMemo(() => groups().flatMap((g) => g.items));
@@ -261,8 +271,10 @@ export function SettingsSection(props: {
   }
 
   function editRow(s: SettingInfo) {
+    if (rowReadOnly(s)) return env.flash(s.readOnlyReason || st.state()?.hint || MANAGED_SETTINGS_TEXT, "warn");
     if (s.kind === "bool") return toggle(s);
     if (edited(s) === null) st.unedit(s.key);
+    if (s.kind === "secret" && s.set) setEditingSecrets((p) => ({ ...p, [s.key]: true }));
     if (s.options?.length || knownOptions(s, userGroups())) return setPicking(s.key);
     queueMicrotask(() => {
       const el = document.getElementById(inputId(s.key)) as HTMLInputElement | null;
@@ -279,12 +291,16 @@ export function SettingsSection(props: {
   };
 
   function toggleReset(s: SettingInfo) {
+    if (rowReadOnly(s)) return env.flash(s.readOnlyReason || st.state()?.hint || MANAGED_SETTINGS_TEXT, "warn");
     if (edited(s) === null) return withPair(s).forEach((x) => st.unedit(x.key));
     if (s.source !== "web") {
       const from = s.source === "default" ? "the default" : s.source === "env" ? "the environment" : "a flag";
       return env.flash(`${s.key} has no web value to remove: it comes from ${from}. ↺ default sets the default instead`, "warn");
     }
-    for (const x of withPair(s)) st.edit(x, null);
+    for (const x of withPair(s)) {
+      st.edit(x, null);
+      if (x.kind === "secret") setEditingSecrets((p) => ({ ...p, [x.key]: false }));
+    }
   }
 
   const atDefault = (s: SettingInfo) => edited(s) !== null && sameValue(s.kind, valueOf(s), s.default);
@@ -292,6 +308,7 @@ export function SettingsSection(props: {
   function undo(s: SettingInfo) {
     if (!dirty(s)) return env.flash(`${s.key} has no edit to undo`, "warn");
     st.unedit(s.key);
+    if (s.kind === "secret") setEditingSecrets((p) => ({ ...p, [s.key]: false }));
     if (picking() === s.key) setPicking(null);
   }
 
@@ -337,6 +354,7 @@ export function SettingsSection(props: {
       case "settingDiscard":
         if (count() === 0) return env.flash("no edits to discard", "warn");
         st.discard();
+        setEditingSecrets({});
         return env.flash("edits discarded");
       case "escape":
         if (props.onBack) {
@@ -488,7 +506,12 @@ export function SettingsSection(props: {
         </Banner>
       </Show>
       <div class="set-wrap">
-      <Show when={props.section === "server" && !st.readOnly()}>
+      <Show when={!props.hideSettings && !st.readOnly() && st.state()?.live && st.state()?.hint}>
+        <p class="set-note">
+          <span aria-hidden="true">ⓘ </span>{st.state()!.hint}
+        </p>
+      </Show>
+      <Show when={props.section === "server" && !st.readOnly() && !st.state()?.live}>
         <p class="set-note">
           <span aria-hidden="true">ⓘ </span>Network settings (listen, external-url, trusted-proxies) restart k9w and roll back unless confirmed within 60 s.
         </p>
@@ -539,7 +562,7 @@ export function SettingsSection(props: {
                           <span class={`set-src set-src-${s.source}`} title={SOURCE_TITLES[s.source]}>
                             {s.source}
                           </span>
-                          <Show when={s.confirm && !st.readOnly()}>
+                          <Show when={s.confirm && !rowReadOnly(s) && !st.state()?.live}>
                             <span class="set-tag" title="Changing it restarts k9w and needs a confirmation within 60 s, or it rolls back">
                               restart
                             </span>
@@ -573,6 +596,9 @@ export function SettingsSection(props: {
                             <Show when={dirty(s) && !reset()}>
                               <span class="set-was"> · was {s.kind === "secret" ? (s.set ? "set" : "not set") : showValue(s.kind, s.value)}</span>
                             </Show>
+                            <Show when={s.readOnly && s.readOnlyReason}>
+                              <span> · {s.readOnlyReason}</span>
+                            </Show>
                           </span>
                           <Show when={problem()}>
                             <span class="set-problem" role="alert">
@@ -582,10 +608,16 @@ export function SettingsSection(props: {
                         </div>
                       </div>
                       <Show
-                        when={!st.readOnly()}
+                        when={!rowReadOnly(s)}
                         fallback={
                           <span class="set-edit">
-                            <span class="set-value">
+                            <span
+                              class="set-value"
+                              classList={{
+                                "set-val-on": s.kind === "bool" && showValue(s.kind, s.value) === "on",
+                                "set-val-off": s.kind === "bool" && showValue(s.kind, s.value) === "off",
+                              }}
+                            >
                               {s.kind === "secret" ? (s.set ? "set" : "not set") : showValue(s.kind, s.value)}
                             </span>
                           </span>
@@ -597,7 +629,7 @@ export function SettingsSection(props: {
                           fallback={
                             <Check
                               id={inputId(s.key)}
-                              class="set-bool"
+                              class={`set-bool ${isOn(s) ? "set-bool-on" : "set-bool-off"}`}
                               checked={isOn(s)}
                               disabled={reset() || adminOnly(s)}
                               tabIndex={-1}
@@ -622,27 +654,72 @@ export function SettingsSection(props: {
                               <Show
                                 when={known()}
                                 fallback={
-                                  <input
-                                    id={inputId(s.key)}
-                                    class="set-input"
-                                    type={s.kind === "secret" ? "password" : "text"}
-                                    value={valueOf(s)}
-                                    disabled={reset()}
-                                    autocomplete={s.kind === "secret" ? "new-password" : "off"}
-                                    autocapitalize="off"
-                                    spellcheck={false}
-                                    placeholder={s.kind === "list" ? "comma-separated" : s.kind === "secret" ? (s.set ? "stored · type to replace" : "not set") : ""}
-                                    aria-describedby={helpId}
-                                    aria-invalid={problem() !== ""}
-                                    onFocus={selectRow}
-                                    onInput={(e) => st.edit(s, e.currentTarget.value)}
-                                    onKeyDown={(e) => {
-                                      if (e.key === "Enter" || e.key === "Escape" || e.key === "Tab") {
-                                        e.preventDefault();
-                                        focusList();
-                                      }
-                                    }}
-                                  />
+                                  <Show
+                                    when={!(s.kind === "secret" && s.set && !editingSecrets()[s.key] && (edited(s) === undefined || edited(s) === null))}
+                                    fallback={
+                                      <span class="sec-masked-row">
+                                        <span class="sec-masked" aria-label={`${s.key} is set`}>
+                                          ••••••••••••
+                                        </span>
+                                        <button
+                                          type="button"
+                                          class="btn sec-masked-edit"
+                                          tabindex="-1"
+                                          disabled={reset()}
+                                          aria-label={`Edit ${s.key}`}
+                                          onMouseDown={(e) => e.preventDefault()}
+                                          onClick={() => {
+                                            selectRow();
+                                            setEditingSecrets((p) => ({ ...p, [s.key]: true }));
+                                          }}
+                                        >
+                                          &lt;Edit&gt;
+                                        </button>
+                                      </span>
+                                    }
+                                  >
+                                    <span class={s.kind === "secret" && s.set ? "sec-masked-editor" : undefined}>
+                                      <input
+                                        id={inputId(s.key)}
+                                        class="set-input"
+                                        type={s.kind === "secret" ? "password" : "text"}
+                                        value={valueOf(s)}
+                                        disabled={reset()}
+                                        autocomplete={s.kind === "secret" ? "new-password" : "off"}
+                                        autocapitalize="off"
+                                        spellcheck={false}
+                                        placeholder={s.kind === "list" ? "comma-separated" : s.kind === "secret" ? (s.set ? "stored · type to replace" : "not set") : ""}
+                                        aria-describedby={helpId}
+                                        aria-invalid={problem() !== ""}
+                                        onFocus={selectRow}
+                                        onInput={(e) => st.edit(s, e.currentTarget.value)}
+                                        onKeyDown={(e) => {
+                                          if (e.key === "Enter" || e.key === "Escape" || e.key === "Tab") {
+                                            e.preventDefault();
+                                            focusList();
+                                          }
+                                        }}
+                                      />
+                                      <Show when={s.kind === "secret" && s.set && editingSecrets()[s.key]}>
+                                        <button
+                                          type="button"
+                                          class="btn btn-dim sec-masked-cancel"
+                                          tabindex="-1"
+                                          disabled={reset()}
+                                          aria-label={`Cancel editing ${s.key}`}
+                                          onMouseDown={(e) => e.preventDefault()}
+                                          onClick={() => {
+                                            selectRow();
+                                            st.unedit(s.key);
+                                            setEditingSecrets((p) => ({ ...p, [s.key]: false }));
+                                            focusList();
+                                          }}
+                                        >
+                                          &lt;Cancel&gt;
+                                        </button>
+                                      </Show>
+                                    </span>
+                                  </Show>
                                 }
                               >
                                 {(k) => (
@@ -849,14 +926,16 @@ export function SettingsOverlays(props: { store: SettingsStore }): JSX.Element {
   return (
     <>
       <Show when={st.summary()} keyed>
-        {(cs) => (
-          <ConfirmDialog
-            title="Save the settings"
-            confirmLabel="Save and restart"
-            danger={needsConfirm(cs)}
-            message={
-              <>
-                <p>These settings change, and k9w restarts for a moment:</p>
+        {(cs) => {
+          const live = () => !!st.state()?.live;
+          return (
+            <ConfirmDialog
+              title="Save the settings"
+              confirmLabel={live() ? "Save" : "Save and restart"}
+              danger={!live() && needsConfirm(cs)}
+              message={
+                <>
+                  <p>{live() ? "These settings change immediately across replicas without restarting pods:" : "These settings change, and k9w restarts for a moment:"}</p>
                 <ul class="set-diff">
                   <For each={cs}>
                     {(c) => (
@@ -872,19 +951,20 @@ export function SettingsOverlays(props: { store: SettingsStore }): JSX.Element {
                     previous values and restarts again.
                   </p>
                 </Show>
-                <Show when={cs.some((c) => c.key === "external-url")}>
-                  <p class="confirm-warn">Changing external-url means you sign in again at the new address, and confirm there.</p>
-                  <p class="confirm-warn">
-                    A new host name also stops every passkey from working: they belong to the old name. Make sure each account, yours first, has an authenticator app
-                    or recovery codes.
-                  </p>
-                </Show>
-              </>
-            }
-            onConfirm={() => void st.applySummary()}
-            onCancel={() => st.cancelSummary()}
-          />
-        )}
+                  <Show when={cs.some((c) => c.key === "external-url")}>
+                    <p class="confirm-warn">Changing external-url means you sign in again at the new address, and confirm there.</p>
+                    <p class="confirm-warn">
+                      A new host name also stops every passkey from working: they belong to the old name. Make sure each account, yours first, has an authenticator app
+                      or recovery codes.
+                    </p>
+                  </Show>
+                </>
+              }
+              onConfirm={() => void st.applySummary()}
+              onCancel={() => st.cancelSummary()}
+            />
+          );
+        }}
       </Show>
       <Show when={st.restart()} keyed>
         {(r) => <RestartOverlay r={r} store={st} />}

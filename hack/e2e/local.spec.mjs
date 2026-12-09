@@ -2373,6 +2373,8 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
   await page.keyboard.press("e");
   await expect(dialog()).toContainText(`Edit cluster ${id}`);
   await expect(page.locator("#cl-id")).toBeDisabled();
+  await expect(dialog().locator(".sec-masked")).toContainText("••••••••••••");
+  await dialog().getByRole("button", { name: "edit kubeconfig" }).click();
   await expect(page.locator("#cl-kc")).toHaveValue("");
   await expect(page.locator("#cl-kc")).toHaveAttribute("placeholder", /unchanged, leave empty to keep/);
   await page.fill("#cl-name", "Same kind (edited)");
@@ -2898,74 +2900,47 @@ test("admin: per-cluster Telegram alerts overview and settings dialog from Clust
     await expect(flash()).toContainText(`cluster ${al2} saved (Alerts)`);
     await expect(ce).toHaveCount(0);
 
-    // Reopen via 'n' and confirm token is write-only (badge shows "set", input empty) and limits persisted.
+    // Reopen via 'n' and confirm token is masked (badge shows "set", Edit button shown, input hidden) and limits persisted.
     await row(page, al2).click();
     await page.keyboard.press("n");
     await expect(ce).toBeVisible();
     await expect(ce.locator("#al-row-token")).toContainText("set");
-    await expect(ce.locator("#al-in-token")).toHaveValue("");
+    await expect(ce.locator(".al-token-masked")).toBeVisible();
+    await expect(ce.locator(".al-token-edit")).toBeVisible();
+    await expect(ce.locator("#al-in-token")).toHaveCount(0);
     await expect(ce.locator("#al-in-repeat")).toHaveValue("2");
     await expect(ce.locator("#al-in-max")).toHaveValue("30");
     await page.keyboard.press("Escape");
     await expect(ce).toHaveCount(0);
 
-    // 2) Open Admin > Alerts overview and configure primary cluster ('default') via Enter.
-    const dlg = page.locator(".dialog-alerts");
-    await command(page, "admin alerts");
-    await expect(page.locator("#alerts-root")).toBeVisible();
-    await expect(page.locator("#al-ov-row-default")).toBeVisible();
-    await expect(page.locator(`#al-ov-row-${al2}`)).toBeVisible();
-    await expect(page.locator(`#al-ov-row-${al2}`)).toContainText("bot: set");
-    await expect(page.locator("#al-ov-row-default")).toContainText("bot: not set");
-
-    // Open 'default' via Enter.
-    await page.locator("#al-ov-row-default").click();
-    await page.keyboard.press("Enter");
-    await expect(dlg).toBeVisible();
-    await expect(dlg).toContainText("Alerts · ");
+    // 2) Configure primary cluster ('default') via Admin > Clusters (`n`) and verify the ALERTS column updates.
+    await expect(row(page, al2)).toContainText("off");
+    await row(page, "default").click();
+    await page.keyboard.press("n");
+    await expect(ce).toBeVisible();
+    await expect(ce.locator("#al-row-token")).toContainText("not set");
     // Turn switch ON on 'default' (no token so zero Telegram calls), change repeatHours=6, maxPerHour=15, disable oomkilled.
-    await dlg.locator("#al-in-enabled").click();
-    await dlg.locator("#al-on-oomkilled").click();
-    await dlg.locator("#al-in-repeat").fill("6");
-    await dlg.locator("#al-in-max").fill("15");
-    await dlg.locator("#al-in-max").press("Enter");
-    await dlg.getByRole("button", { name: "<s> Save" }).click();
-    await stepUpIfAsked(flash().filter({ hasText: "alert settings saved for default" }));
-    await expect(flash()).toContainText("alert settings saved for default");
+    await ce.locator("#al-in-enabled").click();
+    await ce.locator("#al-on-oomkilled").click();
+    await ce.locator("#al-in-repeat").fill("6");
+    await ce.locator("#al-in-max").fill("15");
+    await ce.locator("#al-in-max").press("Enter");
+    await ce.getByRole("button", { name: "<s> Save" }).click();
+    await stepUpIfAsked(flash().filter({ hasText: "cluster default saved (Alerts)" }));
+    await expect(ce).toHaveCount(0);
 
-    // Capture visual screenshots if requested (overview + dialog at 1920x1080 and 1280x720).
+    // Clusters table ALERTS column now reflects both clusters' distinct states (default ON no bot, e2e-al2 OFF).
+    await expect(row(page, "default")).toContainText("on (no bot)");
+    await expect(row(page, al2)).toContainText("off");
     if (shotsDir) {
       mkdirSync(shotsDir, { recursive: true });
-      // Capture LIMITS + ASSISTANT section (currently scrolled here) at 1920x1080,
-      // then jump to top (g) to capture SWITCH & BOT + TELEGRAM GROUP + RULES at both viewports.
-      await page.setViewportSize({ width: 1920, height: 1080 });
-      await page.waitForTimeout(150);
-      await page.screenshot({ path: `${shotsDir}/alerts-dialog-limits-1920x1080.png` });
-      await page.keyboard.press("g");
-      await page.waitForTimeout(150);
       for (const [w, h] of [
         [1920, 1080],
         [1280, 720],
       ]) {
         await page.setViewportSize({ width: w, height: h });
         await page.waitForTimeout(150);
-        await page.screenshot({ path: `${shotsDir}/alerts-dialog-${w}x${h}.png` });
-      }
-    }
-    await page.keyboard.press("Escape");
-    await expect(dlg).toHaveCount(0);
-
-    // Overview now reflects both clusters' distinct states (default ON / bot not set, e2e-al2 OFF / bot set).
-    await expect(page.locator("#al-ov-row-default [data-state='on']")).toBeVisible();
-    await expect(page.locator(`#al-ov-row-${al2} [data-state='off']`)).toBeVisible();
-    if (shotsDir) {
-      for (const [w, h] of [
-        [1920, 1080],
-        [1280, 720],
-      ]) {
-        await page.setViewportSize({ width: w, height: h });
-        await page.waitForTimeout(150);
-        await page.screenshot({ path: `${shotsDir}/alerts-overview-${w}x${h}.png` });
+        await page.screenshot({ path: `${shotsDir}/clusters-alerts-${w}x${h}.png` });
       }
       await page.setViewportSize({ width: 1400, height: 820 });
     }
@@ -2986,16 +2961,20 @@ test("admin: per-cluster Telegram alerts overview and settings dialog from Clust
     expect(vAl2.settings.rules.oomkilled.enabled).toBe(true);
     expect(JSON.stringify(vAl2)).not.toContain(fakeToken);
 
-    // Clear the bot token on second cluster via 'x' + Save, and reset default back to off.
-    await page.locator(`#al-ov-row-${al2}`).click();
-    await page.keyboard.press("Enter");
-    await expect(dlg).toBeVisible();
-    await dlg.locator('#al-row-token [data-act="token-clear"]').click();
-    await dlg.getByRole("button", { name: "<s> Save" }).click();
-    await stepUpIfAsked(flash().filter({ hasText: `alert settings saved for ${al2}` }));
-    await expect(dlg.locator("#al-row-token")).toContainText("not set");
+    // Clear the bot token on second cluster via 'x' + Save.
+    await row(page, al2).click();
+    await page.keyboard.press("n");
+    await expect(ce).toBeVisible();
+    await ce.locator('#al-row-token [data-act="token-clear"]').click();
+    await ce.getByRole("button", { name: "<s> Save" }).click();
+    await stepUpIfAsked(flash().filter({ hasText: `cluster ${al2} saved (Alerts)` }));
+    await expect(ce).toHaveCount(0);
+    await row(page, al2).click();
+    await page.keyboard.press("n");
+    await expect(ce).toBeVisible();
+    await expect(ce.locator("#al-row-token")).toContainText("not set");
     await page.keyboard.press("Escape");
-    await expect(dlg).toHaveCount(0);
+    await expect(ce).toHaveCount(0);
   } finally {
     await page.setViewportSize({ width: 1400, height: 820 }).catch(() => {});
     while ((await page.locator("[data-modal]").count().catch(() => 0)) > 0) {

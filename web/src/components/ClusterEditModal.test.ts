@@ -566,6 +566,14 @@ describe("ClusterEditModal: per-tab controls (General credentials, Access shared
     const m = mount();
     const radios = () => findAll(m.root, "input").filter((i) => i.props.name === "cl-mode");
 
+    // Kubeconfig starts masked when already stored; click Edit (and test Cancel) before editing
+    expect(textOf(m.root)).toContain("••••••••••••");
+    expect(m.byId("cl-kc")).toBeUndefined();
+    findAll(m.root, "button").find((b) => b.props["aria-label"] === "edit kubeconfig")!.props.onClick();
+    findAll(m.root, "button").find((b) => b.props["aria-label"] === "cancel editing kubeconfig")!.props.onClick();
+    expect(m.byId("cl-kc")).toBeUndefined();
+    findAll(m.root, "button").find((b) => b.props["aria-label"] === "edit kubeconfig")!.props.onClick();
+
     // Kubeconfig paste: unparseable -> manual input, 2 contexts -> Select, 1 context -> auto-pick
     m.byId("cl-kc")!.props.onInput({ currentTarget: { value: "not: [valid" } });
     expect(textOf(m.root)).toContain("could not be read here");
@@ -651,6 +659,13 @@ describe("ClusterEditModal: per-tab controls (General credentials, Access shared
     expect(textOf(m.root)).toContain("Exceeds the kubeconfig's rights");
     expect(textOf(m.root)).toContain("row 2 (?, editor)");
 
+    // Existing rows start in view mode until <Edit> is clicked
+    expect(combos).toHaveLength(0);
+    findAll(m.root, "button").find((b) => b.props["aria-label"] === "edit row 2")!.props.onClick();
+    expect(combos.some((c) => c["aria-label"] === "row 2 name")).toBe(true);
+    findAll(m.root, "button").find((b) => b.props["aria-label"] === "done editing row 2")!.props.onClick();
+    expect(findAll(m.root, "button").some((b) => b.props["aria-label"] === "done editing row 2")).toBe(false);
+
     // Remove row 2, add row 2 with editor in dev (above ceiling -> refused before save)
     findAll(m.root, "button").find((b) => b.props["aria-label"] === "remove row 2")!.props.onClick();
     m.btn("Add entry")!.props.onClick();
@@ -729,6 +744,9 @@ describe("ClusterEditModal: per-tab controls (General credentials, Access shared
       })),
     });
     await flush();
+    expect(textOf(m.root)).toContain("••••••••••••");
+    expect(m.byId("ms-secret")).toBeUndefined();
+    findAll(m.root, "button").find((b) => b.props["aria-label"] === "edit metrics secret")!.props.onClick();
     expect(m.byId("ms-secret")!.props.placeholder).toBe("set: leave empty to keep it");
 
     selects.find((s) => s.id === "ms-kind")!.onChange("victoriametrics-cluster");

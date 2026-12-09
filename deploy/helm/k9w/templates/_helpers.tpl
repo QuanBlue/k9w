@@ -212,7 +212,7 @@ assistant's conversations, sealed (ADR 0014); k9w-history-0 to k9w-history-7 the
 change history, sealed.
 */}}
 {{- define "k9w.secretNames" -}}
-k9w-users k9w-keys k9w-ai k9w-clusters k9w-logins k9w-activity k9w-stats k9w-ai-usage k9w-portforwards k9w-challenges k9w-prefs k9w-rightsizing k9w-alerts{{ range $i := until 16 }} k9w-conv-{{ $i }}{{ end }}{{ range $i := until 8 }} k9w-history-{{ $i }}{{ end }}
+k9w-users k9w-keys k9w-ai k9w-clusters k9w-logins k9w-activity k9w-stats k9w-ai-usage k9w-portforwards k9w-challenges k9w-prefs k9w-rightsizing k9w-alerts k9w-settings{{ range $i := until 16 }} k9w-conv-{{ $i }}{{ end }}{{ range $i := until 8 }} k9w-history-{{ $i }}{{ end }}
 {{- end -}}
 
 {{/*

@@ -149,6 +149,8 @@ async function addProvider(s, p) {
 
 /** Types a model in the add row of provider `el` and presses "check & add"; waits for its row. */
 async function addModel(el, id, label) {
+  const showBtn = el.locator(".aia-show-add-model");
+  if (await showBtn.isVisible()) await showBtn.click();
   const add = el.locator(".aia-addmrow");
   await add.locator(".aia-mid").fill(id);
   if (label !== undefined) await add.locator(".aia-mlabel").fill(label);
@@ -162,11 +164,22 @@ async function save(s) {
 }
 
 async function setSharedKey(s, id, key) {
-  const input = prov(s, id).locator(".aia-key-input");
+  const card = prov(s, id);
+  const editBtn = card.locator(".aia-key-edit");
+  const replacing = await editBtn.isVisible();
+  if (replacing) await editBtn.click();
+  const input = card.locator(".aia-key-input");
   await input.fill(key);
-  await prov(s, id).locator(".aia-key-set").click();
-  await settle(s, prov(s, id).locator(".aia-keynote", { hasText: "key saved" }));
-  await expect(input).toHaveValue("");
+  if (replacing) {
+    await expect(card.locator(".aia-key-set")).toBeDisabled();
+    await card.locator(".aia-key-test").click();
+    await expect(card.locator('.aia-key-test-state[data-state="ok"]')).toBeVisible();
+    await expect(card.locator(".aia-key-set")).toBeEnabled();
+  }
+  await card.locator(".aia-key-set").click();
+  await settle(s, card.locator(".aia-keynote", { hasText: "key saved" }));
+  await expect(card.locator(".aia-key-masked")).toBeVisible();
+  await expect(card.locator(".aia-key-input")).toHaveCount(0);
 }
 
 const mrow = (s, id, model) => prov(s, id).locator(`.aia-mrow[data-model="${model}"]`);
@@ -284,13 +297,15 @@ test("a: the admin opens the AI section (:aiadmin and key 5), sees the file's co
   expect(last.authorization).toBe(""); // no key set yet: an openai provider may go without
 });
 
-test("b: the shared key is set and never shown again; check says ok, and a rejected key shows a failure line", async () => {
+test("b: the shared key is set and never shown again; check says ok, and a rejected key fails test and keeps the old key", async () => {
   test.setTimeout(240_000);
   const { page } = adm;
   await aiPage(adm);
   await setSharedKey(adm, "web1", KEY);
   await expect(prov(adm, "web1").locator(".aia-keystate")).toContainText("web");
-  await expect(prov(adm, "web1").locator(".aia-key-input")).toHaveAttribute("placeholder", /replaces the stored one/);
+  await expect(prov(adm, "web1").locator(".aia-key-masked")).toBeVisible();
+  await expect(prov(adm, "web1").locator(".aia-key-edit")).toBeVisible();
+  await expect(prov(adm, "web1").locator(".aia-key-input")).toHaveCount(0);
   expect((await apiView(adm)).keys.web1).toBe("web");
   await noLeak(adm);
   expect(serverLog()).toMatch(/"user":"e2e-ai-adm"[^\n]*"action":"ai_key_set"[^\n]*"name":"web1"[^\n]*scope=shared/);
@@ -300,15 +315,21 @@ test("b: the shared key is set and never shown again; check says ok, and a rejec
   expect((await fake.last()).authorization).toBe(`Bearer ${KEY}`);
   await expect(checkLine(adm, "web1", "web-model")).toHaveClass(/aia-check-ok/);
 
-  // A key the provider refuses: a failure line that does not repeat the key.
-  await setSharedKey(adm, "web1", "sk-rejected");
-  const bad = await checkModel(adm, "web1", "web-model");
-  expect(bad).toMatch(/^failed: .+/);
-  expect(bad).not.toContain("sk-rejected");
-  await expect(checkLine(adm, "web1", "web-model")).toHaveClass(/aia-check-err/);
+  // Editing and testing a rejected key refuses to save and preserves the old key.
+  const card = prov(adm, "web1");
+  await card.locator(".aia-key-edit").click();
+  await card.locator(".aia-key-input").fill("sk-rejected");
+  await expect(card.locator(".aia-key-set")).toBeDisabled();
+  await card.locator(".aia-key-test").click();
+  const testState = card.locator('.aia-key-test-state[data-state="err"]');
+  await expect(testState).toBeVisible();
+  await expect(testState).not.toContainText("sk-rejected");
+  await expect(card.locator(".aia-key-set")).toBeDisabled();
   await xshot(page, "ai-admin-check-failed");
-  await setSharedKey(adm, "web1", KEY);
+  await card.locator(".aia-key-cancel").click();
+  await expect(card.locator(".aia-key-masked")).toBeVisible();
   expect(await checkModel(adm, "web1", "web-model")).toMatch(/^ok, \d+ ms$/);
+  expect((await fake.last()).authorization).toBe(`Bearer ${KEY}`);
   await noLeak(adm, [...SECRETS, "sk-rejected"]);
   // No page shows it either: a fresh load of the section.
   await aiPage(adm);
@@ -527,7 +548,8 @@ test("g: an OpenAI compatible provider: the models load by themselves from the b
   await mid.fill("fake-beta");
   await add.locator(".aia-add-model").click();
   await expect(el.locator('.aia-mrow[data-model="fake-beta"]')).toBeVisible();
-  await expect(mid).toHaveValue("");
+  await expect(add).toHaveCount(0);
+  await expect(el.locator(".aia-show-add-model")).toBeVisible();
   await save(adm);
   const v = await apiView(adm);
   expect(v.config.providers.find((p) => p.id === "compat1")).toMatchObject({ type: "openai-compatible", baseURL: `${FAKE}/v1`, allowInsecure: true, models: [{ id: "fake-beta" }] });
@@ -615,17 +637,18 @@ test("g2: the add row: an unsaved provider loads its models; check & add adds a 
   await expect(el.locator(".aia-mrow")).toHaveCount(0);
   expect(await reqs()).toBe(1);
   expect((await fake.last()).model).toBe("bad-model");
-  // 4. A model the provider accepts, with Enter in the row: added, the row is empty again.
+  // 4. A model the provider accepts, with Enter in the row: added, and the add row collapses.
   await mid.fill("fake-alpha");
   await add.locator(".aia-mlabel").fill("Alpha");
   await mid.press("Enter");
   await expect(el.locator('.aia-mrow[data-model="fake-alpha"]')).toBeVisible();
-  await expect(mid).toHaveValue("");
-  await expect(add.locator(".aia-mlabel")).toHaveValue("");
+  await expect(add).toHaveCount(0);
+  await expect(el.locator(".aia-show-add-model")).toBeVisible();
   await expect(el.locator('.aia-mrow[data-model="fake-alpha"] .aia-mlabel')).toHaveValue("Alpha");
   expect((await fake.last()).model).toBe("fake-alpha");
   expect(await reqs()).toBe(2);
-  // 5. The same id again: refused before any request.
+  // 5. The same id again: open the add row, refused before any request.
+  await el.locator(".aia-show-add-model").click();
   await mid.fill("fake-alpha");
   await add.locator(".aia-add-model").click();
   await expect(add.locator(".aia-addmsg")).toContainText("in the list already");
@@ -634,12 +657,14 @@ test("g2: the add row: an unsaved provider loads its models; check & add adds a 
   // 6. The check button of a model of an unsaved provider asks live (no "save first").
   await el.locator('.aia-mrow[data-model="fake-alpha"] .aia-check-btn').click();
   await expect(el.locator('.aia-mrow[data-model="fake-alpha"] .aia-check')).toHaveText(/^ok, \d+ ms$/);
-  // 7. The m key goes to the add row's id field.
-  await mid.fill("");
+  // 7. Cancel closes the add row; the m key opens it and goes to its id field.
+  await add.locator(".aia-add-cancel").click();
+  await expect(add).toHaveCount(0);
   await page.locator("#aiadmin-list").focus();
   await el.locator(".aia-prow").click();
   await page.locator("#aiadmin-list").focus();
   await page.keyboard.press("m");
+  await expect(add).toBeVisible();
   await expect(mid).toBeFocused();
   // The picture: unsaved provider, the dropdown open in the add row, one model added.
   await mid.fill("");

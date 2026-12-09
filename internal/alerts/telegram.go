@@ -175,10 +175,26 @@ type button struct {
 	URL  string `json:"url,omitempty"`
 }
 
+type tgCommand struct {
+	Command     string `json:"command"`
+	Description string `json:"description"`
+}
+
+var botCommands = []tgCommand{
+	{Command: "ask", Description: "Ask the AI assistant about the cluster"},
+	{Command: "new", Description: "Start a fresh conversation (clear memory)"},
+	{Command: "help", Description: "Show commands and usage tips"},
+	{Command: "link", Description: "Link this group with a k9w code"},
+}
+
 func (c *client) getMe(ctx context.Context) (tgUser, error) {
 	var u tgUser
 	err := c.call(ctx, "getMe", struct{}{}, &u)
 	return u, err
+}
+
+func (c *client) setMyCommands(ctx context.Context) error {
+	return c.call(ctx, "setMyCommands", map[string]any{"commands": botCommands}, nil)
 }
 
 func (c *client) getUpdates(ctx context.Context, offset int64, wait time.Duration) ([]tgUpdate, error) {

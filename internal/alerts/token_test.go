@@ -708,3 +708,37 @@ func TestTokensDirPerClusterAndPrecedence(t *testing.T) {
 		t.Fatalf("migrated bot state from TokensDir: %+v %v", bs, err)
 	}
 }
+
+func TestTestToken(t *testing.T) {
+	ctx := t.Context()
+	e := webEnv(t, func(o *Options) { o.Enabled = false })
+	// Store an existing token first; TestToken must leave it untouched.
+	if err := e.s.SetToken(ctx, primaryID, testToken, "root"); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, bad := range []string{"", "nope", "12:short", testToken + " x"} {
+		if _, err := e.s.TestToken(ctx, bad); !errors.Is(err, ErrInvalid) || strings.Contains(err.Error(), "nope") {
+			t.Fatalf("bad token %q: %v", bad, err)
+		}
+	}
+
+	res, err := e.s.TestToken(ctx, "  "+testToken2+"\n")
+	if err != nil || !res.OK || res.BotName != "k9w_second_bot" || res.Took < 0 || res.Error != "" {
+		t.Fatalf("valid token: %+v %v", res, err)
+	}
+
+	badTok := "999999:BAD-SECRET-token-value-1234"
+	res, err = e.s.TestToken(ctx, badTok)
+	if err != nil || res.OK || res.Error == "" {
+		t.Fatalf("rejected token: %+v %v", res, err)
+	}
+	if strings.Contains(res.Error, badTok) || strings.Contains(res.Error, "BAD-SECRET-token-value-1234") {
+		t.Fatalf("rejected token leaked in error: %s", res.Error)
+	}
+
+	// Stored token remains testToken.
+	if c, err := e.s.clientCtx(ctx, primaryID); err != nil || c.token != testToken {
+		t.Fatalf("stored token changed: %v", err)
+	}
+}

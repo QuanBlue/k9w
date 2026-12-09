@@ -35,6 +35,10 @@
   height: calc(var(--row-h) + 4px);
   min-width: 0;
 }
+.aikeys-masked {
+  grid-column: 1 / 2;
+  height: calc(var(--row-h) + 4px);
+}
 .aikeys-input:focus-visible {
   outline: none;
   border-color: var(--title);

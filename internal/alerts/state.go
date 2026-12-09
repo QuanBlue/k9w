@@ -67,6 +67,9 @@ const (
 	maxThreads    = 200
 	maxInbox      = 100
 	maxNotLinked  = 200
+	// activeConvTTL bounds how long consecutive /ask or @bot questions reuse
+	// the group's latest conversation without an explicit reply or /new reset.
+	activeConvTTL = 2 * time.Hour
 )
 
 // Link is the linked group and the pending one-time code of one cluster.
@@ -139,6 +142,8 @@ type runtime struct {
 	Sent       []time.Time          `json:"sent,omitempty"`
 	Deliveries []Delivery           `json:"deliveries,omitempty"`
 	Threads    []thread             `json:"threads,omitempty"`
+	ActiveConv string               `json:"activeConv,omitempty"`
+	ActiveAt   time.Time            `json:"activeAt,omitzero"`
 	NotLinked  map[string]time.Time `json:"notLinked,omitempty"`
 	// Inbox holds the security events any replica saw, for the poller.
 	Inbox []Event `json:"inbox,omitempty"`

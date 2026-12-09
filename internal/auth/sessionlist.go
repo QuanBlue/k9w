@@ -198,7 +198,7 @@ func (s *Service) logins(ctx context.Context, sess Session, now time.Time) []liv
 		}
 		// Of another account of this name, before a sign-out of all
 		// sessions, ended or idle.
-		if e.UID != sess.p.UID || e.Epoch != sess.p.Epoch || !now.Before(e.expires) || now.Sub(e.seen) >= s.idle || ended(ref) || ended(e.LID) {
+		if e.UID != sess.p.UID || e.Epoch != sess.p.Epoch || !now.Before(e.expires) || now.Sub(e.seen) >= s.idleTimeout() || ended(ref) || ended(e.LID) {
 			continue
 		}
 		id := loginIDOf(e.LID)
@@ -241,7 +241,7 @@ func (s *Service) handleSessions(w http.ResponseWriter, r *http.Request) error {
 	for _, l := range s.logins(r.Context(), sess, s.now()) {
 		list = append(list, l.info)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"sessions": list, "idleSeconds": int(s.idle / time.Second)})
+	writeJSON(w, http.StatusOK, map[string]any{"sessions": list, "idleSeconds": int(s.idleTimeout() / time.Second)})
 	return nil
 }
 

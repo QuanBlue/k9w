@@ -75,7 +75,9 @@ type Handler struct {
 	// Streams opens logs and exec. Nil answers both with 501.
 	Streams StreamerFunc
 	// ExecEnabled is features.exec. When false exec answers 403 feature_disabled.
-	ExecEnabled bool
+	// ExecEnabledFn, when set, overrides ExecEnabled dynamically at runtime.
+	ExecEnabled   bool
+	ExecEnabledFn func() bool
 	// Dev skips the step-up check: dev mode has no accounts.
 	Dev bool
 	// StepUp is called with the upgrade request at every exec start outside
@@ -99,7 +101,9 @@ type Handler struct {
 	// MaxExec is the per-connection exec limit (default 2).
 	MaxExec int
 	// ExecIdleTimeout ends an exec session without input (default 15 min).
+	// ExecIdleFn, when set, overrides ExecIdleTimeout dynamically at runtime.
 	ExecIdleTimeout time.Duration
+	ExecIdleFn      func() time.Duration
 	// ExecMaxLifetime ends an exec session however busy (default 4 h).
 	ExecMaxLifetime time.Duration
 	// MaxExecPerUser limits the shells of one user over all sockets and

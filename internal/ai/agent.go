@@ -310,7 +310,8 @@ func (t *turn) prepare() *endInfo {
 	}
 	t.tb = NewToolbox(r, t.pc.RedactOn())
 	t.tb.scopeNS = t.ns
-	if t.s.opt.SecretReveal {
+	secretReveal := t.s.secretReveal()
+	if secretReveal {
 		t.tb.EnableHelmValues(t.auditHelmValues)
 	}
 	ms := t.s.metricsFor(t.st, t.id)
@@ -318,7 +319,7 @@ func (t *turn) prepare() *endInfo {
 		ms.OnRaw = t.auditRawMetrics
 		t.tb.EnableMetrics(ms)
 	}
-	t.tools = ToolDefsFor(t.s.opt.SecretReveal, ms != nil, ms != nil && ms.Raw)
+	t.tools = ToolDefsFor(secretReveal, ms != nil, ms != nil && ms.Raw)
 	// Usage is collected on the cluster k9w runs in only.
 	if t.s.opt.RightSizing != nil && (t.s.opt.RightSizingOn == nil || t.s.opt.RightSizingOn()) && onHomeCluster(t.id) {
 		t.tb.EnableRightSizing(t.s.opt.RightSizing)

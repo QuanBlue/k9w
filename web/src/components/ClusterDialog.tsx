@@ -54,6 +54,14 @@ export function ClusterDialog(props: {
   const [test, setTest] = createSignal<ClusterTest | null>(null);
   const [unreachable, setUnreachable] = createSignal(false);
   const [busy, setBusy] = createSignal<"" | "test" | "save">("");
+  const [editCreds, setEditCreds] = createSignal<Record<string, boolean>>({});
+  const credStored = (k: "kubeconfig" | "token" | "clientCert" | "clientKey") =>
+    edit &&
+    (k === "kubeconfig"
+      ? !!props.cluster?.fromKubeconfig
+      : k === "token"
+        ? !props.cluster?.fromKubeconfig && props.cluster?.authKind === "token"
+        : !props.cluster?.fromKubeconfig && props.cluster?.authKind === "clientCert");
   let first!: HTMLInputElement;
   onMount(() => first.focus());
   // Esc, the backdrop and Cancel ask first when the form differs from what it opened with.
@@ -227,6 +235,7 @@ export function ClusterDialog(props: {
                       checked={f().mode === m.id}
                       onChange={() => {
                         set("mode", m.id);
+                        setEditCreds({});
                         clearOutcome();
                       }}
                     />
@@ -245,17 +254,51 @@ export function ClusterDialog(props: {
           <Show when={f().mode === "kubeconfig"}>
             <label for="cl-kc">Kubeconfig</label>
             <div class="cl-ctl">
-              <textarea
-                id="cl-kc"
-                class="cl-area cl-area-kc"
-                rows="7"
-                spellcheck={false}
-                autocomplete="off"
-                aria-invalid={bad("kubeconfig")}
-                placeholder={edit ? KEEP : "apiVersion: v1\nkind: Config\nclusters: ..."}
-                value={f().kubeconfig}
-                onInput={(e) => set("kubeconfig", e.currentTarget.value)}
-              />
+              <Show
+                when={!credStored("kubeconfig") || editCreds().kubeconfig || f().kubeconfig !== "" || bad("kubeconfig")}
+                fallback={
+                  <div class="sec-masked-row">
+                    <span class="sec-masked" aria-label="kubeconfig is stored">
+                      ••••••••••••
+                    </span>
+                    <button
+                      type="button"
+                      class="btn sec-masked-edit"
+                      aria-label="edit kubeconfig"
+                      onClick={() => setEditCreds((p) => ({ ...p, kubeconfig: true }))}
+                    >
+                      &lt;Edit&gt;
+                    </button>
+                  </div>
+                }
+              >
+                <div class={credStored("kubeconfig") ? "sec-masked-editor" : undefined}>
+                  <textarea
+                    id="cl-kc"
+                    class="cl-area cl-area-kc"
+                    rows="7"
+                    spellcheck={false}
+                    autocomplete="off"
+                    aria-invalid={bad("kubeconfig")}
+                    placeholder={edit ? KEEP : "apiVersion: v1\nkind: Config\nclusters: ..."}
+                    value={f().kubeconfig}
+                    onInput={(e) => set("kubeconfig", e.currentTarget.value)}
+                  />
+                  <Show when={credStored("kubeconfig")}>
+                    <button
+                      type="button"
+                      class="btn btn-dim sec-masked-cancel"
+                      aria-label="cancel editing kubeconfig"
+                      onClick={() => {
+                        set("kubeconfig", "");
+                        setEditCreds((p) => ({ ...p, kubeconfig: false }));
+                      }}
+                    >
+                      &lt;Cancel&gt;
+                    </button>
+                  </Show>
+                </div>
+              </Show>
               <Err field="kubeconfig" />
             </div>
             <label for="cl-ctx">Context</label>
@@ -331,17 +374,51 @@ export function ClusterDialog(props: {
           <Show when={f().mode === "token"}>
             <label for="cl-token">Token</label>
             <div class="cl-ctl">
-              <input
-                id="cl-token"
-                type="password"
-                autocomplete="new-password"
-                autocapitalize="off"
-                spellcheck={false}
-                aria-invalid={bad("token")}
-                placeholder={edit ? KEEP : "a bearer token that may impersonate users and groups"}
-                value={f().token}
-                onInput={(e) => set("token", e.currentTarget.value)}
-              />
+              <Show
+                when={!credStored("token") || editCreds().token || f().token !== "" || bad("token")}
+                fallback={
+                  <div class="sec-masked-row">
+                    <span class="sec-masked" aria-label="token is stored">
+                      ••••••••••••
+                    </span>
+                    <button
+                      type="button"
+                      class="btn sec-masked-edit"
+                      aria-label="edit token"
+                      onClick={() => setEditCreds((p) => ({ ...p, token: true }))}
+                    >
+                      &lt;Edit&gt;
+                    </button>
+                  </div>
+                }
+              >
+                <div class={credStored("token") ? "sec-masked-editor" : undefined}>
+                  <input
+                    id="cl-token"
+                    type="password"
+                    autocomplete="new-password"
+                    autocapitalize="off"
+                    spellcheck={false}
+                    aria-invalid={bad("token")}
+                    placeholder={edit ? KEEP : "a bearer token that may impersonate users and groups"}
+                    value={f().token}
+                    onInput={(e) => set("token", e.currentTarget.value)}
+                  />
+                  <Show when={credStored("token")}>
+                    <button
+                      type="button"
+                      class="btn btn-dim sec-masked-cancel"
+                      aria-label="cancel editing token"
+                      onClick={() => {
+                        set("token", "");
+                        setEditCreds((p) => ({ ...p, token: false }));
+                      }}
+                    >
+                      &lt;Cancel&gt;
+                    </button>
+                  </Show>
+                </div>
+              </Show>
               <Err field="token" />
             </div>
           </Show>
@@ -349,32 +426,100 @@ export function ClusterDialog(props: {
           <Show when={f().mode === "clientCert"}>
             <label for="cl-cert">Certificate</label>
             <div class="cl-ctl">
-              <textarea
-                id="cl-cert"
-                class="cl-area"
-                rows="3"
-                spellcheck={false}
-                autocomplete="off"
-                aria-invalid={bad("clientCert")}
-                placeholder={edit ? KEEP : "-----BEGIN CERTIFICATE-----"}
-                value={f().clientCert}
-                onInput={(e) => set("clientCert", e.currentTarget.value)}
-              />
+              <Show
+                when={!credStored("clientCert") || editCreds().clientCert || f().clientCert !== "" || bad("clientCert")}
+                fallback={
+                  <div class="sec-masked-row">
+                    <span class="sec-masked" aria-label="certificate is stored">
+                      ••••••••••••
+                    </span>
+                    <button
+                      type="button"
+                      class="btn sec-masked-edit"
+                      aria-label="edit certificate"
+                      onClick={() => setEditCreds((p) => ({ ...p, clientCert: true }))}
+                    >
+                      &lt;Edit&gt;
+                    </button>
+                  </div>
+                }
+              >
+                <div class={credStored("clientCert") ? "sec-masked-editor" : undefined}>
+                  <textarea
+                    id="cl-cert"
+                    class="cl-area"
+                    rows="3"
+                    spellcheck={false}
+                    autocomplete="off"
+                    aria-invalid={bad("clientCert")}
+                    placeholder={edit ? KEEP : "-----BEGIN CERTIFICATE-----"}
+                    value={f().clientCert}
+                    onInput={(e) => set("clientCert", e.currentTarget.value)}
+                  />
+                  <Show when={credStored("clientCert")}>
+                    <button
+                      type="button"
+                      class="btn btn-dim sec-masked-cancel"
+                      aria-label="cancel editing certificate"
+                      onClick={() => {
+                        set("clientCert", "");
+                        setEditCreds((p) => ({ ...p, clientCert: false }));
+                      }}
+                    >
+                      &lt;Cancel&gt;
+                    </button>
+                  </Show>
+                </div>
+              </Show>
               <Err field="clientCert" />
             </div>
             <label for="cl-key">Key</label>
             <div class="cl-ctl">
-              <textarea
-                id="cl-key"
-                class="cl-area"
-                rows="3"
-                spellcheck={false}
-                autocomplete="off"
-                aria-invalid={bad("clientKey")}
-                placeholder={edit ? KEEP : "-----BEGIN PRIVATE KEY-----"}
-                value={f().clientKey}
-                onInput={(e) => set("clientKey", e.currentTarget.value)}
-              />
+              <Show
+                when={!credStored("clientKey") || editCreds().clientKey || f().clientKey !== "" || bad("clientKey")}
+                fallback={
+                  <div class="sec-masked-row">
+                    <span class="sec-masked" aria-label="key is stored">
+                      ••••••••••••
+                    </span>
+                    <button
+                      type="button"
+                      class="btn sec-masked-edit"
+                      aria-label="edit key"
+                      onClick={() => setEditCreds((p) => ({ ...p, clientKey: true }))}
+                    >
+                      &lt;Edit&gt;
+                    </button>
+                  </div>
+                }
+              >
+                <div class={credStored("clientKey") ? "sec-masked-editor" : undefined}>
+                  <textarea
+                    id="cl-key"
+                    class="cl-area"
+                    rows="3"
+                    spellcheck={false}
+                    autocomplete="off"
+                    aria-invalid={bad("clientKey")}
+                    placeholder={edit ? KEEP : "-----BEGIN PRIVATE KEY-----"}
+                    value={f().clientKey}
+                    onInput={(e) => set("clientKey", e.currentTarget.value)}
+                  />
+                  <Show when={credStored("clientKey")}>
+                    <button
+                      type="button"
+                      class="btn btn-dim sec-masked-cancel"
+                      aria-label="cancel editing key"
+                      onClick={() => {
+                        set("clientKey", "");
+                        setEditCreds((p) => ({ ...p, clientKey: false }));
+                      }}
+                    >
+                      &lt;Cancel&gt;
+                    </button>
+                  </Show>
+                </div>
+              </Show>
               <Err field="clientKey" />
             </div>
           </Show>

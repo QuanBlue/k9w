@@ -7,6 +7,8 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-09
+
 ### Changed
 
 - **Per-cluster Telegram alerts**: Telegram alerts are now configured independently per cluster
@@ -16,7 +18,7 @@ change flags, chart values or the API.
   Edit modal (opened directly with the `n` shortcut key, not added to the row menu) and wrapped in
   `ClusterAlertsDialog` from the redesigned **Admin > Alerts** overview (one row per cluster;
   `Enter` opens the same per-cluster settings). Both the overview and panel follow the Security
-  settings-page pattern (`j`/`k` cursor, uppercase section headings, `? keys` panel, row-level
+  settings-page pattern (`j`/`k` cursor, uppercase section headings, row-level
   action icons, write-only bot token applied on Save, and a single `<s> Save` / `<d> Discard`
   footer).
   - **Engine & polling**: runs one watcher per cluster with alerts enabled (nothing runs for
@@ -32,8 +34,8 @@ change flags, chart values or the API.
     first start against a v1 store, legacy global settings, sealed bot token (re-sealed with
     cluster-bound AAD), linked group, switch and runtime state migrate automatically to `default`
     (keeping a `0600` backup `alerts.json.v1.bak` in local mode).
-- **Admin > Clusters unified Edit modal**: folded Access, Label & colour, Metrics source,
-  Right-sizing, and RBAC YAML into one tabbed `Edit cluster <id>` modal opened by `e`, `Edit` in
+- **Admin > Clusters unified Edit modal**: folded Label & colour, Access, RBAC YAML, Metrics
+  source and Right-sizing into one tabbed `Edit cluster <id>` modal opened by `e`, `Edit` in
   the row menu, or each row's `edit` button (with an extensible tab registry ready for per-cluster
   Alerts). Tabs switch with `1`–`n`, `[`/`]`, arrow keys on the tab bar, or mouse clicks; dirty
   tabs show `*`, and a single pinned footer (`<s> Save`, `<d> Discard`, plus `Esc` with discard
@@ -41,8 +43,11 @@ change flags, chart values or the API.
   partial-save reporting. Right-sizing is clearly labelled as a global switch (applies to every
   cluster, every replica, super-admin only); Test connection stays in the row menu and also appears
   on the General tab; RBAC YAML reuses the highlighted, wrapping, no-scrollbar manifest viewer as a
-  read-only tab. The row action menu is shortened to `Open`, `Add`, `Edit`, `Test connection`, and
-  `Delete`, while `x`, `m`, `p`, `Shift-r`, and `y` remain keyboard shortcuts (in `?` help) that
+  read-only tab in smaller type, its `<Copy>`, `<Download>` and `<Applied>` in the save bar. The tabs
+  run General, Label & colour, Access, RBAC YAML, Metrics source, Right-sizing, Alerts. The row
+  action menu is shortened to `Open`, `Edit`, `Test connection` and `Delete` (the `add cluster (a)`
+  button above the table adds one; the separate `access` button is gone), while `x`, `m`, `p`,
+  `Shift-r`, and `y` remain keyboard shortcuts (in `?` help) that
   open the modal directly on their tab.
 - **Web UI consistency pass (Admin > Backup and across views)**:
   - Rebuilt **Admin > Backup** on the `SettingsView` layout (matching Admin > Security): uppercase
@@ -98,24 +103,30 @@ change flags, chart values or the API.
   `source`, `saving`) out of the frame title border and into a compact meta line inside the card
   above the table and on the Projection tab, alongside the tab description (wrapping when narrow),
   and added an `export (x)` toolbar button on every tab (including Projection) that opens the
-  XLSX/CSV export picker and returns focus to `#main-grid`. The frame title now keeps only the k9s
-  name, scope, count, filter, and marked/stale tags.
+  XLSX/CSV export picker and returns focus to `#main-grid`. The frame title names what one row stands
+  for (`workload`, `namespace`, `PVC`, `StorageClass`, `node`, after the namespace when one is
+  chosen) instead of `all`, with the count, filter, and marked/stale tags.
 - RBAC YAML dialog (`Admin > Clusters`, `y`, and `Add cluster > RBAC YAML`): syntax-highlighted
   manifests using the YAML tokenizer (comments in one colour, keys, values, `---` separators,
   and list dashes in theme variables), wrapped long lines with hanging
   indents so there is no horizontal overflow, sized the dialog to the viewport so buttons stay
   visible without outer scrolling, hid scrollbars on the manifest box, and added keyboard scrolling
   (`j`/`k`, arrows, `PgUp`/`PgDn`, `g`/`G`, `Home`/`End`, `Ctrl-f`/`Ctrl-b`, `Space`).
-- **Admin > Clusters action menu**: shortened every menu label to 1–3 k9s-style words (`Open`,
-  `Add`, `Edit`, `Access`, `Label & colour`, `Metrics source`, `Right-sizing`, `Test connection`,
-  `RBAC YAML`, `Delete`, `Legend`) and added an optional per-option `info` tooltip in the shared
+- **Admin > Clusters action menu**: shortened every menu label to 1–3 k9s-style words and added
+  an optional per-option `info` tooltip in the shared
   context menu (no marker on the rows; a themed popover next to the menu on mouse hover or
   `j`/`k`/arrow selection, flipping left near the viewport edge and linked via
   `aria-describedby`).
 - Admin > Clusters: the notices (RBAC manifest out of date, shared identity) moved under the
   table, after the last error of the selected row, so the clusters come first; a rule sets the
   foot of every table off from its rows.
-- Admin > Users: the clusters line, `ⓘ Roles (i)` and `? keys` share one line above the table.
+- Admin > Users: the clusters line and `ⓘ Roles (i)` share one line above the table.
+- Admin settings pages (Security, Server, AI, Alerts, Backup) start their headings and rows at
+  the same left edge.
+- Telegram messages read better on a phone: a bold title with a severity emoji, one bold line per
+  object with its reason in italics and counts as code, long lists in an expandable quote, a footer
+  naming the cluster; assistant answers get headings, bullets and blank lines between sections, and
+  the link, help, busy and rate-limit replies are formatted the same way.
 - Default dark theme (`k9s`): tuned the palette to sit halfway between the original high-glare
   black/white skin and a softer blue-black pass (deep blue-black background `#0a0e14`, crisp
   cool off-white text `#e6eaef` at ~16:1 contrast, balanced accents, statuses and borders, and a
@@ -1333,7 +1344,8 @@ implemented or not verified.
 - Images are published with an SBOM and provenance, signed with cosign (keyless), and the SBOM
   is attested. How to verify them: [docs/security.md](docs/security.md#verify-the-image).
 
-[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.1.3...HEAD
+[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.1.4...HEAD
+[0.1.4]: https://github.com/QuanBlue/k9w/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/QuanBlue/k9w/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/QuanBlue/k9w/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/QuanBlue/k9w/compare/v0.1.0...v0.1.1

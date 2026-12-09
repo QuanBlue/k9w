@@ -53,6 +53,8 @@ import { CLUSTER_PAGES, pageOfColumn } from "../glossary";
 import { listAlertsOverview, type ClusterAlertSummary } from "./alerts/api";
 import type { ClusterAlertsPanelHandle } from "./alerts/ClusterAlertsPanel";
 import type { Binding } from "../keys";
+import { adminRoute } from "../admin";
+import { presetSettingFocus } from "../adminSettings";
 import { DEFAULT_ROUTE } from "../router";
 import { createTableModel } from "../table/model";
 import { useEnv } from "./env";
@@ -65,6 +67,7 @@ const LazyClusterAlertsPanel = lazy(() => import("./alerts/ClusterAlertsPanel"))
 
 const TAB_LABELS: Partial<Record<ClusterEditTabId, string>> = {
   ...Object.fromEntries(CLUSTER_EDIT_TABS.map((t) => [t.id, t.label])),
+  look: "Label & colour",
   alerts: "Alerts",
 };
 
@@ -267,6 +270,15 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
             onChanged={() => load(false)}
             onFlash={env.flash}
             onDirtyChange={setAlertsDirty}
+            onOpenSetting={
+              isSuperAdmin(env.me)
+                ? (key) => {
+                    close();
+                    presetSettingFocus(key);
+                    env.router.navigate(adminRoute("server"));
+                  }
+                : undefined
+            }
             ref={(api) => (alertsHandle = api)}
           />
         </Suspense>

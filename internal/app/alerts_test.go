@@ -756,6 +756,16 @@ func TestAlertsTestTokenRoute(t *testing.T) {
 		t.Fatalf("valid testToken body: %v", okJSON)
 	}
 
+	// Empty token tests the cluster's configured stored token without exposing it.
+	storedResp := root.post(prodAlertsPath+"/token/test", `{"token":""}`)
+	if storedResp.status != 200 || storedResp.json()["ok"] != true {
+		t.Fatalf("stored testToken body: %d %s", storedResp.status, storedResp.body)
+	}
+	emptyResp := root.post(defaultAlertsPath+"/token/test", `{"token":""}`)
+	if emptyResp.status != 200 || emptyResp.json()["ok"] != false {
+		t.Fatalf("unconfigured testToken body: %d %s", emptyResp.status, emptyResp.body)
+	}
+
 	// Rate limiting: alertTestsPerMinute (6/min) caps further tests within the same minute.
 	e.clock.Advance(time.Minute)
 	for i := range alertTestsPerMinute {

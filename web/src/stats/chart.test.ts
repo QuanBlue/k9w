@@ -46,12 +46,14 @@ describe("formats", () => {
   it("percentages", () => {
     expect([0, 0.0001, 0.0312, 0.5, 1].map(fmtPct)).toEqual(["0%", "<0.1%", "3.1%", "50%", "100%"]);
   });
-  it("times are UTC", () => {
+  it("times are UTC by default and honour configured timezone", () => {
     const t = Date.UTC(2026, 10, 30, 14, 0) / 1000;
     expect(fmtTick(t, "hour")).toBe("14:00");
     expect(fmtTick(t, "day")).toBe("11-30");
     expect(fmtWhen(t, "hour")).toBe("2026-11-30 14:00 UTC");
     expect(fmtWhen(t, "day")).toBe("2026-11-30 (UTC day)");
+    expect(fmtTick(t, "hour", "Asia/Ho_Chi_Minh")).toBe("21:00");
+    expect(fmtWhen(t, "hour", "Asia/Ho_Chi_Minh")).toBe("2026-11-30 21:00 GMT+7");
   });
 });
 

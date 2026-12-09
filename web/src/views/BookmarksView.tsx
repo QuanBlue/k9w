@@ -63,7 +63,7 @@ function NameDialog(props: { title: string; initial: string; note: JSX.Element; 
             </p>
           </Show>
           <div class="row">
-            <button type="submit" class="btn" disabled={!name().trim()}>
+            <button type="submit" class="btn btn-save" disabled={!name().trim()}>
               &lt;OK&gt;
             </button>
             <button type="button" class="btn btn-dim" onClick={guard.request}>

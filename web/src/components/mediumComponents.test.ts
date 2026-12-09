@@ -540,13 +540,13 @@ describe("RbacDialog", () => {
     dispose();
   });
 
-  it("styles the RBAC dialog for no outer scroll, wrapped hanging-indent lines, and hidden scrollbars", () => {
+  it("styles the RBAC dialog for no outer scroll, wrapped hanging-indent lines, and visible thin scrollbars", () => {
     const css = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
     expect(css).toMatch(/\.dialog-confirm\.dialog-rbac\s*\{[^}]*max-height:\s*100%/);
     expect(css).toMatch(/\.dialog-confirm\.dialog-rbac\s*>\s*\.menu-dialog-body\s*\{[^}]*overflow:\s*hidden/);
     expect(css).toMatch(/\.rbac\s*\{[^}]*flex:\s*1 1 auto[^}]*min-height:\s*0[^}]*overflow:\s*hidden/s);
-    expect(css).toMatch(/\.rbac-yaml\s*\{[^}]*overflow-x:\s*hidden[^}]*overflow-y:\s*auto[^}]*scrollbar-width:\s*none/s);
-    expect(css).toMatch(/\.rbac-yaml::-webkit-scrollbar\s*\{[^}]*display:\s*none/);
+    expect(css).toMatch(/\.rbac-yaml\s*\{[^}]*overflow-x:\s*hidden[^}]*overflow-y:\s*auto[^}]*scrollbar-width:\s*thin/s);
+    expect(css).not.toMatch(/\.rbac-yaml::-webkit-scrollbar\s*\{[^}]*display:\s*none/);
     expect(css).toMatch(/\.rbac-line\s*\{[^}]*white-space:\s*pre-wrap[^}]*overflow-wrap:\s*anywhere/s);
     expect(css).toMatch(/\.rbac-line\.rbac-hi\s*\{[^}]*padding-left:[^}]*text-indent:\s*calc\(-1\s*\*/s);
   });

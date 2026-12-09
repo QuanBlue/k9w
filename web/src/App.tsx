@@ -2,7 +2,7 @@
 // flash line, help. Views register a ViewHandle that drives key dispatch.
 
 import { createComputed, createEffect, createMemo, createSignal, ErrorBoundary, For, Match, on, onCleanup, onMount, Show, Switch, untrack, type JSX } from "solid-js";
-import { ApiError, changePassword, errorText, featuresFor, featuresOf, getCanI, getNamespaces, getResources, adminDenied, isAdmin, listClusters, logout, logoutAll, recentFailuresText, takeRecentFailures, type ClusterInfo, type Me } from "./api";
+import { ApiError, changePassword, errorText, featuresFor, featuresOf, getCanI, getNamespaces, getResources, adminDenied, isAdmin, isSuperAdmin, listClusters, logout, logoutAll, recentFailuresText, takeRecentFailures, type ClusterInfo, type Me } from "./api";
 import { DEFAULT_CLUSTER } from "./cluster";
 import { lazyDialog, lazyOverlay, lazyView } from "./components/Lazy";
 import { CANI_RES, checkTarget, type CanIArgs } from "./cani";
@@ -1181,6 +1181,7 @@ export function App(props: AppProps): JSX.Element {
             }}
             onFocusChange={setAiFocused}
             onKeys={props.me.mode === "local" ? () => setKeysOpen(true) : undefined}
+            onAdminAI={isSuperAdmin(props.me) ? () => router.navigate(adminRoute("ai")) : undefined}
             namespaces={nsNames}
             ns={() => (route().ns === ALL_NS || route().ns === CLUSTER_NS ? "" : route().ns)}
           />

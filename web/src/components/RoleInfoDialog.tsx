@@ -10,6 +10,7 @@ import { ACCESS_ROLES, CAPABILITIES, CLUSTER_ADMIN_INFO, COLUMNS, groupInfo, isB
 import { Modal } from "./Dialogs";
 import { Select } from "./Select";
 import { Hints } from "./MenuBox";
+import { ShortcutsModal } from "./ShortcutsModal";
 import { GlossaryColumns } from "./GlossaryDialog";
 import { USER_COLUMNS } from "../glossary";
 
@@ -38,6 +39,7 @@ export function RoleInfoDialog(props: {
   let first!: HTMLButtonElement;
   const [group, setGroup] = createSignal(props.group);
   const [page, setPage] = createSignal(0);
+  const [showKeys, setShowKeys] = createSignal(false);
   const info = () => groupInfo(group());
   const detail = () => props.details.find((g) => g.name === group());
   const rows = () => groupRows(props.clusters, group());
@@ -51,12 +53,20 @@ export function RoleInfoDialog(props: {
   onMount(() => first.focus());
 
   return (
-    <Modal title={`Roles: ${group()}`} onCancel={props.onClose} class="role-info" foot={<Hints items={[["1-4", "page"], ["tab", "next"], ["esc", "close"]]} />}>
-      <div
-        class="auth-form role-form"
-        onKeyDown={(e) => {
-          const n = ["1", "2", "3", "4"].indexOf(e.key);
-          if (n < 0 || e.ctrlKey || e.metaKey || e.altKey) return;
+    <>
+      <Modal title={`Roles: ${group()}`} onCancel={props.onClose} class="role-info" foot={<Hints items={[["1-4", "page"], ["tab", "next"], ["?", "keys"], ["esc", "close"]]} />}>
+        <div
+          class="auth-form role-form"
+          onKeyDown={(e) => {
+            if (e.ctrlKey || e.metaKey || e.altKey) return;
+            if (e.key === "?") {
+              e.preventDefault();
+              e.stopPropagation();
+              setShowKeys((x) => !x);
+              return;
+            }
+            const n = ["1", "2", "3", "4"].indexOf(e.key);
+            if (n < 0) return;
           e.preventDefault();
           e.stopPropagation();
           setPage(n);
@@ -212,6 +222,19 @@ export function RoleInfoDialog(props: {
           </button>
         </div>
       </div>
-    </Modal>
+      </Modal>
+      <Show when={showKeys()}>
+        <ShortcutsModal
+          title="Roles dialog shortcuts"
+          items={[
+            ["1-4", "Switch page"],
+            ["Tab", "Next control"],
+            ["?", "Toggle keyboard shortcuts"],
+            ["Esc", "Close dialog"],
+          ]}
+          onClose={() => setShowKeys(false)}
+        />
+      </Show>
+    </>
   );
 }

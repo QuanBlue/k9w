@@ -207,8 +207,9 @@ the check keeps "all" from ever being rendered without them. Nil-safe for `--reu
 {{/*
 k9w's own Secrets: its state, wherever the pod runs. The chart creates them
 empty and the Role lets k9w get and update these names only, so the two lists
-are one. Fixed names: one release per namespace. k9w-conv-0 to k9w-conv-15 hold the
-assistant's conversations, sealed (ADR 0014); k9w-history-0 to k9w-history-7 the object
+are one. Fixed names: one release per namespace. k9w-settings holds live
+runtime Admin overrides; k9w-conv-0 to k9w-conv-15 hold the assistant's
+conversations, sealed (ADR 0014); k9w-history-0 to k9w-history-7 the object
 change history, sealed.
 */}}
 {{- define "k9w.secretNames" -}}

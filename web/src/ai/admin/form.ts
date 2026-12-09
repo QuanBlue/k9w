@@ -5,6 +5,7 @@
 
 import { ApiError } from "../../api";
 import { usernameProblem } from "../../components/AccountDialogs";
+import { formatYMDHM } from "../../timezone";
 
 // ---- wire (docs: phase 6 contract) ----
 
@@ -640,7 +641,7 @@ export const usageLines = (v: AdminAIView): UsageLine[] =>
 /** "since 2026-11-29 05:00, kept in memory, reset at restart" (local time of the browser). */
 export function usageNote(since: string, store?: AdminAIView["usageStore"]): string {
   const t = Date.parse(since);
-  const when = Number.isNaN(t) ? since : new Date(t).toLocaleString("sv-SE", { hour12: false }).slice(0, 16);
+  const when = Number.isNaN(t) ? since : formatYMDHM(t);
   const kept =
     store === "secret"
       ? "one count for all of k9w (Secret k9w-ai-usage), tokens kept for two days"

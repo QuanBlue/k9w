@@ -222,7 +222,7 @@ export default function PortForwardDialog(props: { target: ForwardTarget; onClos
               </p>
             </Show>
             <div class="row">
-              <button type="submit" class="btn" disabled={busy() || parsePort(value()) === null}>
+              <button type="submit" class="btn btn-save" disabled={busy() || parsePort(value()) === null}>
                 {busy() ? "<Starting…>" : "<OK>"}
               </button>
               <button type="button" class="btn btn-dim" onClick={() => props.onClose()}>

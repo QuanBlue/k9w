@@ -20,6 +20,7 @@ import { Banner } from "../../components/Frame";
 import { Hints } from "../../components/MenuBox";
 import { PasswordInput } from "../../components/PasswordInput";
 import type { Binding } from "../../keys";
+import { formatLocaleDateTime, formatLocaleTime } from "../../timezone";
 import { useEnv } from "../env";
 import { SettingsOverlays, SettingsSection, type CustomRow, type CustomSection, type SettingsViewApi } from "../SettingsView";
 import { createSettingsStore } from "../settingsStore";
@@ -435,7 +436,7 @@ export default function BackupSection(): JSX.Element {
             <Show when={i()?.restoreLock}>
               {(l) => (
                 <Banner level="warn">
-                  A restore holds the lock (started by {l().by || "the CLI"}, it expires at {new Date(l().until).toLocaleTimeString()}). If it died, <code>k9w restore --unlock</code> removes it.
+                  A restore holds the lock (started by {l().by || "the CLI"}, it expires at {formatLocaleTime(l().until)}). If it died, <code>k9w restore --unlock</code> removes it.
                 </Banner>
               )}
             </Show>
@@ -770,7 +771,7 @@ export function PreviewDialog(props: { a: Shown; /** The backup comes from the b
   const b = () => pv().backup;
   const c = () => pv().current;
   const rows = (): [string, string, string][] => [
-    ["made by", `k9w ${b().version || "-"}${b().created ? ", " + new Date(b().created!).toLocaleString() : ""}`, `k9w ${c().version || "-"}`],
+    ["made by", `k9w ${b().version || "-"}${b().created ? ", " + formatLocaleDateTime(b().created!) : ""}`, `k9w ${c().version || "-"}`],
     ["installation", shortID(b().installation), shortID(c().installation)],
     ["mode", whereOf(b()), whereOf(c())],
     ["external URL", b().externalURL || "-", c().externalURL || "-"],
@@ -843,7 +844,7 @@ export function PreviewDialog(props: { a: Shown; /** The backup comes from the b
         </p>
         <Show
           when={props.from}
-          fallback={<p class="bk-note">Checked: format, every part, integrity with the backup's own keys. This check waits until {new Date(props.a.expiresAt!).toLocaleTimeString()}.</p>}
+          fallback={<p class="bk-note">Checked: format, every part, integrity with the backup's own keys. This check waits until {formatLocaleTime(props.a.expiresAt!)}.</p>}
         >
           <p class="bk-note" data-bucket-source>
             Downloaded from <span class="bk-mono">{props.from}</span> and decrypted with your key. Checked: format, every part, integrity with the backup's own keys. The restore downloads it again and refuses it if its hash is not the one above.

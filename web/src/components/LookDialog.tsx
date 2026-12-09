@@ -73,7 +73,7 @@ export function LookDialog(props: {
             </div>
           </Show>
           <div class="row">
-            <button type="submit" class="btn" disabled={busy()}>
+            <button type="submit" class="btn btn-save" disabled={busy()}>
               &lt;OK&gt;
             </button>
             <button type="button" class="btn btn-dim" onClick={() => guard.request()}>

@@ -14,28 +14,36 @@ image:
   pullPolicy: IfNotPresent
 imagePullSecrets: []
 
+# Deployment defaults for authentication. sessionIdleTimeout and sessionAbsoluteTimeout can
+# be overridden live across replicas by a k9w:super-admin in Admin > Security (Secret
+# k9w-settings, no pod restart). totpIssuer and groups stay deployment-only (helm upgrade).
 auth:
   totpIssuer: k9w
   sessionIdleTimeout: 30m
   sessionAbsoluteTimeout: 12h   # max 12h
   groups: [k9w:viewer, k9w:editor, k9w:super-admin]
 
+# Deployment defaults for runtime features. A k9w:super-admin can switch readOnly, exec,
+# secretReveal and portForward live in Admin > Security / Server (Secret k9w-settings, no
+# pod restart).
 features:
   readOnly: true        # false: allow edit, delete, scale, restart, drain
   exec: false           # shell into containers
   secretReveal: false   # show Secret values
   portForward: false    # open a pod's HTTP port in the browser
 
-# With portForward: a separate host for forwarded pages (recommended), e.g.
-# https://pf.example.com. Route it to the Service yourself.
+# With features.portForward (or when turning it on live in Admin > Server): a separate host for
+# forwarded pages (recommended), e.g. https://pf.example.com. Route it to the Service yourself.
 portForwardOrigin: ""
 
-execIdleTimeout: 15m
+execIdleTimeout: 15m    # live-editable in Admin > Security (k9w-settings)
 execMaxLifetime: 4h
 maxShellsPerUser: 8
 streamRecheckInterval: 60s
 
 # AI assistant. Cluster data the user can read is sent to the model provider.
+# Keep ai.enabled: true to initialize the assistant at pod start (required before toggling
+# feature-ai live in Admin > Security); when off at start, turning it on needs helm upgrade.
 # Easiest: set only `enabled: true` and configure it in Admin console > AI.
 # Or in the values:
 #   ai:
@@ -82,7 +90,8 @@ ai:
 # Proxy CIDRs whose X-Forwarded-For is trusted, e.g. the ingress controller pods.
 trustedProxies: []
 
-logLevel: info
+logLevel: info   # live-editable in Admin > Server (k9w-settings)
+timezone: ""     # IANA timezone (e.g. Asia/Ho_Chi_Minh, UTC), empty = browser local; live-editable in Admin > Server
 
 rbac:
   createDefaultBindings: true
@@ -169,8 +178,8 @@ volumeStats:
   caConfigMap: ""
 
 # Per-cluster Telegram alerts, with optional read-only assistant chat in each cluster's linked
-# group (docs/deploy.md, "Telegram alerts"). Each cluster is configured in Admin > Clusters (n)
-# or Admin > Alerts. enabled is the default of the primary cluster's on/off switch (the console
+# group (docs/deploy.md, "Telegram alerts"). Each cluster is configured in Admin > Clusters (n).
+# enabled is the default of the primary cluster's on/off switch (the console
 # switch overrides it; remote clusters default to off) and gives k9w the rights it needs on the
 # primary cluster (read pods and nodes, egress to Telegram).
 # Keep values files with tokens out of git, or pass them with --set alerts.telegram.tokens.prod=$TOKEN.
@@ -178,8 +187,8 @@ alerts:
   enabled: false
   telegram:
     # Optional bot tokens from the deployment; they win over console tokens for those clusters
-    # (without them, each cluster's token is set in Admin > Clusters (n) or Admin > Alerts and
-    # kept sealed in the Secret k9w-alerts). Tokens given here work even with alerts.enabled=false
+    # (without them, each cluster's token is set in Admin > Clusters (n) and kept sealed in
+    # the Secret k9w-alerts). Tokens given here work even with alerts.enabled=false
     # (remote clusters' switches are independent).
     token: ""                  # the primary cluster's bot token; shorthand for tokens.default
     tokens: {}                 # {<cluster id>: <bot token>}, stored in <fullname>-alerts-tokens
@@ -246,11 +255,11 @@ networkPolicy:
     enabled: false
     to: []
     ports: [443]
-  prometheus:   # needed for ai.metrics.prometheus
+  prometheus:   # needed when ai.enabled is true and Prometheus is configured in ai.metrics or Admin > AI
     enabled: false
     to: []
     ports: [9090]
-  metrics:   # the metrics source of the right-sizing report (rightsizing.enabled), set in the admin console
+  metrics:   # the metrics source of the right-sizing report (Admin > Clusters), also if toggled on at runtime
     enabled: false
     to: []   # e.g. [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: k9w-metrics}}}]
     ports: [9090, 8428]
@@ -261,7 +270,7 @@ networkPolicy:
     ports: [443]
   kubelet:
     cidrs: []
-  telegram:   # api.telegram.org (alerts.enabled or Telegram tokens); strict mode needs `to`
+  telegram:   # api.telegram.org (alerts.enabled, Telegram tokens, or explicit networkPolicy.telegram.to); strict mode needs `to`
     enabled: true
     to: []    # e.g. [{ipBlock: {cidr: 149.154.160.0/20}}, {ipBlock: {cidr: 91.108.4.0/22}}]
     ports: [443]

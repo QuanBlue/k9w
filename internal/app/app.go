@@ -479,6 +479,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		a.runtime = newRuntimeSettings(ctx, d.guard.wrap(central.settings), cfg, d.LogLevel, cfg.Features.AI, pfReady, log)
 		opts.FeaturesFn = a.runtime.Features
 		opts.ExecIdleFn = a.runtime.ExecIdle
+		opts.TimezoneFn = a.runtime.Timezone
 	}
 	a.rightSizing = newRightSizing(ctx, cfg, d, factory, dataDir, now, log)
 	opts.RightSizing = a.rightSizing

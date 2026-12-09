@@ -2,6 +2,7 @@
 // 18:42"), warns before it, and re-checks with the server when it passes.
 
 import { createSignal } from "solid-js";
+import { formatHM } from "../timezone";
 
 /** The warning appears this long before the end. */
 export const WARN_BEFORE_MS = 10 * 60 * 1000;
@@ -34,10 +35,9 @@ export function phaseAt(endMs: number | undefined, now: number): SessionPhase {
   return endMs - now <= WARN_BEFORE_MS ? "warn" : "ok";
 }
 
-/** "18:42": the local time of day, 24 hours. */
+/** "18:42": the configured or local time of day, 24 hours. */
 export function clockText(ms: number): string {
-  const d = new Date(ms);
-  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  return formatHM(ms);
 }
 
 /** "1:59:08", "9:05", "0:00": the time left, for the countdown under the logo. */

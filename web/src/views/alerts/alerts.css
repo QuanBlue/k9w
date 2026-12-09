@@ -180,44 +180,6 @@
   color: var(--fg);
 }
 
-.al-keys-box {
-  flex: none;
-  margin: 4px 0 8px;
-  padding: 8px 1.2ch;
-  border: 1px solid var(--sep);
-  background: color-mix(in srgb, var(--cursor-bg) 10%, transparent);
-}
-
-.al-keys-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 6px;
-}
-
-.al-keys-title {
-  border-bottom: 0;
-  padding: 0;
-  margin: 0;
-}
-
-.al-keys-grid {
-  display: grid;
-  grid-template-columns: repeat(2, max-content minmax(0, 1fr));
-  gap: 3px 2ch;
-  margin: 0;
-}
-
-.al-keys-grid dt {
-  color: var(--title);
-  white-space: nowrap;
-}
-
-.al-keys-grid dd {
-  margin: 0;
-  color: var(--dim);
-}
-
 .al-table {
   border-collapse: collapse;
   width: 100%;
@@ -331,8 +293,5 @@
   .al-ov-row .set-edit {
     grid-column: 2 / 4;
     margin-top: 6px;
-  }
-  .al-keys-grid {
-    grid-template-columns: max-content minmax(0, 1fr);
   }
 }

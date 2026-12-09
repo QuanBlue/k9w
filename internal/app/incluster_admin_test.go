@@ -162,7 +162,7 @@ func TestClusterSettingsLiveAndManaged(t *testing.T) {
 		return out
 	}
 	byKey := indexByKey(rows)
-	for _, k := range []string{"read-only", "feature-exec", "feature-secret-reveal", "session-idle-timeout", "session-absolute-timeout", "exec-idle-timeout", "feature-port-forward"} {
+	for _, k := range []string{"read-only", "feature-exec", "feature-secret-reveal", "session-idle-timeout", "session-absolute-timeout", "exec-idle-timeout", "feature-port-forward", "timezone"} {
 		row := byKey[k]
 		if row == nil || row["readOnly"] == true || row["readOnlyReason"] != nil {
 			t.Fatalf("%s should be live-editable: %v", k, row)
@@ -185,7 +185,7 @@ func TestClusterSettingsLiveAndManaged(t *testing.T) {
 	}
 
 	// Super-admin saves live runtime edits without restarting pods.
-	wr := put(c, `{"values":{"read-only":"false","feature-exec":"false","session-idle-timeout":"20m"}}`)
+	wr := put(c, `{"values":{"read-only":"false","feature-exec":"false","session-idle-timeout":"20m","timezone":"Asia/Ho_Chi_Minh"}}`)
 	if wr.status != 200 {
 		t.Fatalf("live PUT = %d %s", wr.status, wr.body)
 	}
@@ -208,6 +208,9 @@ func TestClusterSettingsLiveAndManaged(t *testing.T) {
 	feats := me["features"].(map[string]any)
 	if feats["readOnly"] != false || feats["exec"] != false {
 		t.Fatalf("/api/me features after live save = %v", feats)
+	}
+	if me["timezone"] != "Asia/Ho_Chi_Minh" {
+		t.Fatalf("/api/me timezone after live save = %v", me["timezone"])
 	}
 
 	// Resetting a live key restores its deployment value and source.

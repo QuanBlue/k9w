@@ -1,6 +1,7 @@
 // The audit log section: query building, table rows, merging a refreshed first page.
 
 import type { AuditEvent, AuditPage, AuditQuery } from "./api";
+import { formatMDHMS } from "./timezone";
 import type { Col, Row } from "./ws/protocol";
 
 export const AUDIT_COLS: Col[] = [
@@ -47,13 +48,9 @@ export function auditQueryString(q: AuditQuery): string {
   return p.toString();
 }
 
-const pad = (n: number) => String(n).padStart(2, "0");
-
-/** Local "MM-DD HH:MM:SS"; the text as it came when it is not a date. */
+/** Formatted "MM-DD HH:MM:SS" in the configured server timezone (or browser local); the text as it came when it is not a date. */
 export function shortTime(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  return formatMDHMS(iso, undefined, iso);
 }
 
 /**

@@ -23,10 +23,12 @@ import {
   sameValue,
   showValue,
   toggleOption,
+  takeSettingFocus,
   unsavedTitle,
   valueProblem,
   type SettingsSection as SectionId,
 } from "../adminSettings";
+import { browserTimezone, commonTimezones, isValidTimezone } from "../timezone";
 import { ConfirmDialog, LeaveDialog, moveBetweenButtons } from "../components/Dialogs";
 import { Banner, Frame } from "../components/Frame";
 import type { Binding, KeyCtx } from "../keys";
@@ -159,6 +161,20 @@ export function SettingsSection(props: {
     if (cur !== lastState) {
       lastState = cur;
       setEditingSecrets({});
+    }
+  });
+  createEffect(() => {
+    const listItems = items();
+    if (!st.state() || listItems.length === 0) return;
+    const target = takeSettingFocus();
+    if (!target) return;
+    const idx = listItems.findIndex((x) => x.id === target);
+    if (idx >= 0) {
+      setSel(idx);
+      queueMicrotask(() => {
+        list?.focus({ preventScroll: true });
+        document.getElementById(rowId(target))?.scrollIntoView({ block: "center" });
+      });
     }
   });
 
@@ -393,6 +409,9 @@ export function SettingsSection(props: {
     if (s.key === "trusted-proxies") {
       const p = cidrListProblem(e);
       return p ? `${p}.` : "";
+    }
+    if (s.key === "timezone" && !isValidTimezone(e)) {
+      return "Expected an IANA timezone (e.g. Asia/Ho_Chi_Minh, UTC) or empty for browser local.";
     }
     return "";
   };
@@ -678,17 +697,18 @@ export function SettingsSection(props: {
                                       </span>
                                     }
                                   >
-                                    <span class={s.kind === "secret" && s.set ? "sec-masked-editor" : undefined}>
+                                    <span class={s.kind === "secret" && s.set ? "sec-masked-editor" : s.key === "timezone" ? "sec-masked-editor" : undefined}>
                                       <input
                                         id={inputId(s.key)}
                                         class="set-input"
                                         type={s.kind === "secret" ? "password" : "text"}
+                                        list={s.key === "timezone" ? "k9w-tz-list" : undefined}
                                         value={valueOf(s)}
                                         disabled={reset()}
                                         autocomplete={s.kind === "secret" ? "new-password" : "off"}
                                         autocapitalize="off"
                                         spellcheck={false}
-                                        placeholder={s.kind === "list" ? "comma-separated" : s.kind === "secret" ? (s.set ? "stored · type to replace" : "not set") : ""}
+                                        placeholder={s.kind === "list" ? "comma-separated" : s.kind === "secret" ? (s.set ? "stored · type to replace" : "not set") : s.key === "timezone" ? "browser local (e.g. Asia/Ho_Chi_Minh)" : ""}
                                         aria-describedby={helpId}
                                         aria-invalid={problem() !== ""}
                                         onFocus={selectRow}
@@ -700,6 +720,30 @@ export function SettingsSection(props: {
                                           }
                                         }}
                                       />
+                                      <Show when={s.key === "timezone" && browserTimezone()}>
+                                        {(bz) => (
+                                          <button
+                                            type="button"
+                                            class="btn set-tz-btn"
+                                            tabindex="-1"
+                                            disabled={reset() || valueOf(s).trim() === bz()}
+                                            title={`Use the browser's timezone (${bz()})`}
+                                            onMouseDown={(e) => e.preventDefault()}
+                                            onClick={() => {
+                                              selectRow();
+                                              st.edit(s, bz());
+                                              focusList();
+                                            }}
+                                          >
+                                            Browser ({bz()})
+                                          </button>
+                                        )}
+                                      </Show>
+                                      <Show when={s.key === "timezone"}>
+                                        <datalist id="k9w-tz-list">
+                                          <For each={commonTimezones()}>{(z) => <option value={z} />}</For>
+                                        </datalist>
+                                      </Show>
                                       <Show when={s.kind === "secret" && s.set && editingSecrets()[s.key]}>
                                         <button
                                           type="button"
@@ -860,6 +904,22 @@ export function SettingsSection(props: {
       </Show>
       <SaveBar
         status={count() === 0 ? "no changes" : `${count()} ${count() === 1 ? "change" : "changes"}`}
+        changedItems={
+          props.hideSettings
+            ? undefined
+            : st.changes().map((c) => ({
+                id: c.key,
+                label: c.key,
+                onJump: () => {
+                  const idx = indexOfId(c.key);
+                  if (idx >= 0) {
+                    setSel(idx);
+                    list?.focus({ preventScroll: true });
+                    document.getElementById(rowId(c.key))?.scrollIntoView?.({ block: "center" });
+                  }
+                },
+              }))
+        }
         meta={
           <Show when={!props.hideSettings && st.state()?.file}>
             <span class="set-file" title="Where the web values are stored">

@@ -72,6 +72,8 @@ export interface ConversationProps {
   onFocusChange: (inside: boolean) => void;
   /** Open "My API keys" (:aikeys); offered in the model list when a provider takes personal keys. */
   onKeys?: () => void;
+  /** Open Admin → AI when no provider is configured (super-admins). */
+  onAdminAI?: () => void;
   /** Namespace names, for /ns completion. */
   namespaces?: Accessor<string[]>;
   /** The namespace of the page ("" = all), where an @ mention looks first. */
@@ -1459,7 +1461,24 @@ ${open() ? "click to hide the details" : "click for the details (t: all)"}`}
             }
           >
             <Show when={info()} fallback={<Banner level="info">Loading…</Banner>}>
-              <Show when={hasProvider(info())} fallback={<Banner level="warn">{NO_PROVIDER}</Banner>}>
+              <Show
+                when={hasProvider(info())}
+                fallback={
+                  <Banner level="warn">
+                    {NO_PROVIDER}
+                    <Show when={props.onAdminAI}>
+                      {(go) => (
+                        <>
+                          {" "}
+                          <button type="button" class="btn banner-jump" onClick={() => go()()}>
+                            Open Admin → AI
+                          </button>
+                        </>
+                      )}
+                    </Show>
+                  </Banner>
+                }
+              >
               <div class="ai-status" role="status">
                 <Show when={model()} fallback={<span>no model is configured on this server</span>}>
                   {(m) => (

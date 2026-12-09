@@ -169,7 +169,7 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 | `replicaCount` | `1` | Number of pods, 1 to 10; see [Replicas](#replicas) |
 | `history.enabled` / `secrets` / `retentionDays` / `maxVersions` | `true` / `false` / `30` / `50` | The [object change history](security.md#object-change-history): the permissions it grants k9w, how long and how many versions per object are kept. **`secrets: true` lets k9w's token read every Secret**; Secrets are recorded only when an administrator also turns on Record Secret history in Admin > Security |
 | `rightsizing.enabled` / `sampleInterval` / `retentionDays` | `false` / `1m` / `30` | [Right-sizing](#right-sizing) suggestions, and the ClusterRole to list pods and pod metrics |
-| `alerts.enabled` | `false` | [Telegram alerts](#telegram-alerts) (per cluster, with optional read-only assistant chat). Default of the primary cluster's switch in Admin > Clusters (`n`) / Admin > Alerts, which overrides it; remote clusters default to off |
+| `alerts.enabled` | `false` | [Telegram alerts](#telegram-alerts) (per cluster, with optional read-only assistant chat). Default of the primary cluster's switch in Admin > Clusters (`n`), which overrides it; remote clusters default to off |
 | `alerts.telegram.token` | `""` | Primary cluster's Telegram bot token (shorthand for `alerts.telegram.tokens.default`). Stored by the chart in `<fullname>-alerts-tokens` and mounted at `/etc/k9w/alerts/tokens/`. Excludes `tokens.default`, `existingSecret`, and `existingTokensSecret` |
 | `alerts.telegram.tokens` | `{}` | Telegram bot tokens by cluster id (`{prod: 123456:...}`), e.g. for `--set alerts.telegram.tokens.prod=$TOKEN`. Stored in `<fullname>-alerts-tokens` and mounted at `/etc/k9w/alerts/tokens/` (works even when `alerts.enabled: false`). Excludes `existingTokensSecret` (and `tokens.default` excludes `token` and `existingSecret`). Keep values files with tokens out of git |
 | `alerts.telegram.existingSecret` / `tokenKey` | `""` / `token` | Existing Secret in the release namespace holding the primary cluster's bot token (`--alerts-telegram-token-file`). Wins over `existingTokensSecret` and console tokens for `default`; excludes `token` and `tokens.default` |
@@ -496,8 +496,7 @@ network, and everyone in the group reads it.
 2. Give k9w the token(s) in one of three ways.
 
    **In the admin console** (no Secret, no restart, works for primary and every remote cluster):
-   open **Admin > Clusters**, pick a cluster and press `n` (or open **Admin > Alerts** and press
-   `Enter` on the cluster's row). Turn on the cluster's switch, paste its bot token under *Switch
+   open **Admin > Clusters**, pick a cluster and press `n` (or click its alerts button). Turn on the cluster's switch, paste its bot token under *Switch
    & bot*, and press `s` (*Save*). In a cluster, still set `alerts.enabled: true` in the Helm
    values when you want the chart to create the primary cluster's read-only ClusterRole and the
    Telegram egress NetworkPolicy (leave the `alerts.telegram` token values empty). Setting or
@@ -569,8 +568,7 @@ network, and everyone in the group reads it.
    ```
 
 4. Add the bot to the group.
-5. In k9w, open the cluster's Alerts dialog (**Admin > Clusters** `n`, or **Admin > Alerts**
-   `Enter`), generate a link code (`l` or the `#` row icon) and send `/link <code>` in the group
+5. In k9w, open the cluster's Alerts dialog (**Admin > Clusters** `n`), generate a link code (`l` or the `#` row icon) and send `/link <code>` in the group
    within 10 minutes. k9w stores that group's chat ID for that cluster and ignores unlinked chats.
    Press `t` (or the `▶` row icon) to send a test message.
 
@@ -631,7 +629,7 @@ local mode, k9w writes a `0600` backup of the original file to `alerts.json.v1.b
 the v2 format.
 
 **Outside a cluster** (local mode): start `k9w` with accounts and configure each cluster's switch,
-bot token, group and rules in Admin > Clusters (`n`) or Admin > Alerts (sealed tokens are stored
+bot token, group and rules in Admin > Clusters (`n`) (sealed tokens are stored
 in `alerts.json` next to the users file), or pass
 `k9w --alerts --alerts-telegram-token-file=./token` for the primary cluster (the file wins for the
 primary cluster). The state is in `alerts.json` next to the users file.
@@ -943,6 +941,7 @@ several, and needs no database and no volume.
 | `k9w-prefs` | The UI preferences of each account (theme, line wrap, panel sizes, guide hint, assistant model), at most 8 KiB each. A pod starts without it; each browser then keeps its own | yes |
 | `k9w-rightsizing` | Hourly CPU and memory p95 and peak per container, for [right-sizing](#right-sizing), compressed, at most 900 KiB. A pod starts without it | no |
 | `k9w-alerts` | Per-cluster alert switches, rules, linked Telegram groups, poller offsets and open alerts (up to 50 deliveries per cluster). Per-cluster bot tokens when set in the console, sealed with cluster-bound AAD | yes |
+| `k9w-settings` | Live-editable runtime Admin overrides (`features.*`, session/exec timeouts, log level) shared across replicas without restarting pods | no |
 | `k9w-conv-0` … `k9w-conv-15` | Assistant conversations and their waiting proposals (encrypted with `conv-key`, 7 days, at most 900 KiB each) | only when included (`--include-conversations`, the console's checkbox, `includeConversations`) |
 | `k9w-history-0` … `k9w-history-7` | The object change history (compressed and encrypted, `history.retentionDays`, at most 900 KiB each). Without them the history is off | no |
 
@@ -1031,7 +1030,7 @@ ServiceAccount, Role, RoleBinding and NetworkPolicy are removed once it succeeds
 
 | What | After `helm uninstall` |
 |---|---|
-| Secrets `k9w-users`, `k9w-keys`, `k9w-ai`, `k9w-clusters`, `k9w-logins`, `k9w-activity`, `k9w-stats`, `k9w-ai-usage`, `k9w-portforwards`, `k9w-challenges`, `k9w-prefs`, `k9w-rightsizing`, `k9w-alerts`, `k9w-conv-0` … `15`, `k9w-history-0` … `7` | deleted by the hook |
+| Secrets `k9w-users`, `k9w-keys`, `k9w-ai`, `k9w-clusters`, `k9w-logins`, `k9w-activity`, `k9w-stats`, `k9w-ai-usage`, `k9w-portforwards`, `k9w-challenges`, `k9w-prefs`, `k9w-rightsizing`, `k9w-alerts`, `k9w-settings`, `k9w-conv-0` … `15`, `k9w-history-0` … `7` | deleted by the hook |
 | Claims `<release>-k9w-data` and `-audit` the chart created (also when persistence is off by now) | deleted by the hook. A volume with `reclaimPolicy: Retain` stays: `kubectl get pv` |
 | Deployment, Service, ServiceAccounts, Ingress or HTTPRoute, NetworkPolicy, PodDisruptionBudget, ConfigMap, Roles and bindings, ClusterRoles and bindings, admission policy | deleted by Helm |
 | The namespace | kept: `kubectl delete namespace k9w` if nothing else is in it |
@@ -1068,7 +1067,7 @@ claims you made):
 ```sh
 kubectl delete validatingadmissionpolicybinding,validatingadmissionpolicy k9w-k9w-state
 kubectl -n k9w delete secret k9w-users k9w-keys k9w-ai k9w-clusters k9w-logins \
-  k9w-activity k9w-stats k9w-ai-usage k9w-portforwards k9w-challenges k9w-prefs k9w-rightsizing k9w-alerts \
+  k9w-activity k9w-stats k9w-ai-usage k9w-portforwards k9w-challenges k9w-prefs k9w-rightsizing k9w-alerts k9w-settings \
   $(printf 'k9w-conv-%d ' $(seq 0 15)) $(printf 'k9w-history-%d ' $(seq 0 7))
 kubectl -n k9w delete deployment,service,serviceaccount,configmap,networkpolicy,role,rolebinding \
   -l app.kubernetes.io/name=k9w

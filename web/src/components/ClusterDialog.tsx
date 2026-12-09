@@ -590,7 +590,7 @@ export function ClusterDialog(props: {
         </Show>
 
         <div class="row">
-          <button type="submit" class="btn" disabled={!!busy()}>
+          <button type="submit" class="btn btn-save" disabled={!!busy()}>
             &lt;{busy() === "save" ? "Saving…" : edit ? "Save" : "Add"}&gt;
           </button>
           <button type="button" class="btn" disabled={!!busy()} onClick={() => void runTest()}>

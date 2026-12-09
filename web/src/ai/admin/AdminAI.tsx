@@ -11,6 +11,8 @@ import { SaveBar } from "../../components/SaveBar";
 import { Check } from "../../components/Check";
 import { Select } from "../../components/Select";
 import type { Binding } from "../../keys";
+import { adminRoute } from "../../admin";
+import { presetSettingFocus } from "../../adminSettings";
 import { useEnv } from "../../views/env";
 import {
   addListedModels,
@@ -1650,7 +1652,22 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
         </div>
       </Show>
       <Show when={ro() && v() && !v()!.enabled}>
-        <Banner level="warn">The assistant is off, so this page is read-only. Turn on "feature-ai" in the Server section (or start k9w with --feature-ai).</Banner>
+        <Banner level="warn">
+          The assistant is off, so this page is read-only. Turn on "feature-ai" in the Server section (or start k9w with --feature-ai).
+          <Show when={env.router?.navigate}>
+            {" "}
+            <button
+              type="button"
+              class="btn banner-jump"
+              onClick={() => {
+                presetSettingFocus("feature-ai");
+                env.router.navigate(adminRoute("server"));
+              }}
+            >
+              Open Server → feature-ai
+            </button>
+          </Show>
+        </Banner>
       </Show>
       <Show when={v() && v()!.enabled && !v()!.writable}>
         <Banner level="warn">This page is read-only: changes cannot be saved. {v()!.storeProblem}</Banner>

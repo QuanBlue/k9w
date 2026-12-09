@@ -10,6 +10,7 @@ import { Modal } from "../components/Dialogs";
 import { Select } from "../components/Select";
 import type { Binding } from "../keys";
 import { createTableModel } from "../table/model";
+import { currentTimezone } from "../timezone";
 import { useEnv } from "./env";
 import { focusGrid, tableKeys, TableFrame } from "./TableView";
 
@@ -279,7 +280,7 @@ function DetailDialog(props: { e: AuditEvent; onClose: () => void }): JSX.Elemen
   let ok!: HTMLButtonElement;
   onMount(() => ok.focus());
   const rows = (): [string, string][] => [
-    ["time", `${shortTime(props.e.time)} (${props.e.time})`],
+    ["time", `${shortTime(props.e.time)} (${currentTimezone() ? `${currentTimezone()} · ` : ""}${props.e.time})`],
     ["user", props.e.user],
     ["source ip", props.e.sourceIP ?? ""],
     ["action", props.e.action],

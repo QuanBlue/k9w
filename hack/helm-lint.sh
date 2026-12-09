@@ -83,6 +83,8 @@ good volstats-ca "${url[@]}" --set volumeStats.enabled=true --set volumeStats.ca
 good volstats-strict "${url[@]}" --set volumeStats.enabled=true --set networkPolicy.strict=true --set "networkPolicy.ingressFrom[0].podSelector.matchLabels.a=b" --set "networkPolicy.apiServer.cidrs={172.18.0.2/32}" --set 'networkPolicy.kubelet.cidrs={10.0.0.0/24}'
 good port-forward "${url[@]}" --set features.portForward=true
 good port-forward-origin "${url[@]}" --set features.portForward=true --set portForwardOrigin=https://pf.example.com
+good port-forward-origin-pre "${url[@]}" --set portForwardOrigin=https://pf.example.com
+grep -A1 'name: K9W_PORT_FORWARD_ORIGIN$' "$out/port-forward-origin-pre.yaml" | grep -q 'value: "https://pf.example.com"' || { echo "FAIL  port-forward-origin-pre: K9W_PORT_FORWARD_ORIGIN missing"; fail=1; }
 good digest "${url[@]}" --set image.digest=sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 good stream-limits "${url[@]}" --set execMaxLifetime=30m --set maxShellsPerUser=2 --set streamRecheckInterval=15s
 bad shells-zero "maxShellsPerUser" "${url[@]}" --set maxShellsPerUser=0
@@ -275,6 +277,15 @@ good rsz-metrics-egress "${url[@]}" --set rightsizing.enabled=true --set network
   --set 'networkPolicy.metrics.to[0].namespaceSelector.matchLabels.kubernetes\.io/metadata\.name=k9w-metrics' --set 'networkPolicy.metrics.ports={8428}'
 bad rsz-metrics-strict "networkPolicy.metrics.to is empty" "${url[@]}" --set rightsizing.enabled=true --set networkPolicy.metrics.enabled=true --set networkPolicy.strict=true \
   --set "networkPolicy.ingressFrom[0].podSelector.matchLabels.a=b" --set "networkPolicy.apiServer.cidrs={172.18.0.2/32}"
+good ai-web-prom "${url[@]}" --set ai.enabled=true --set networkPolicy.prometheus.enabled=true --set 'networkPolicy.prometheus.to[0].ipBlock.cidr=10.0.0.0/24'
+grep -q 'port: 9090' "$out/ai-web-prom.yaml" || { echo "FAIL  ai-web-prom: no egress to the Prometheus port"; fail=1; }
+bad ai-web-prom-strict "networkPolicy.prometheus.to is empty" "${url[@]}" --set ai.enabled=true --set networkPolicy.strict=true \
+  --set "networkPolicy.ingressFrom[0].podSelector.matchLabels.a=b" --set "networkPolicy.apiServer.cidrs={172.18.0.2/32}" --set networkPolicy.prometheus.enabled=true
+good rsz-off-metrics-egress "${url[@]}" --set networkPolicy.metrics.enabled=true \
+  --set 'networkPolicy.metrics.to[0].namespaceSelector.matchLabels.kubernetes\.io/metadata\.name=k9w-metrics' --set 'networkPolicy.metrics.ports={8428}'
+grep -q 'port: 8428' "$out/rsz-off-metrics-egress.yaml" || { echo "FAIL  rsz-off-metrics-egress: no egress to metrics port"; fail=1; }
+bad rsz-off-metrics-strict "networkPolicy.metrics.to is empty" "${url[@]}" --set networkPolicy.metrics.enabled=true --set networkPolicy.strict=true \
+  --set "networkPolicy.ingressFrom[0].podSelector.matchLabels.a=b" --set "networkPolicy.apiServer.cidrs={172.18.0.2/32}"
 good ai-web-only-secret "${url[@]}" --set ai.enabled=true --set ai.existingSecret=k9w-ai-keys
 
 # Rendered facts of the metrics source.
@@ -338,12 +349,21 @@ grep -q '^  name: k9w-prefs$' "$f" || { echo "FAIL  defaults: Secret k9w-prefs m
 grep -A1 -E 'resourceNames: \[.*k9w-prefs' "$f" | grep -q 'verbs: \[get, update\]$' || { echo "FAIL  defaults: no get, update on k9w-prefs"; fail=1; }
 [ "$(grep -cE 'resourceNames: \[.*k9w-prefs' "$f")" -ge 2 ] || { echo "FAIL  defaults: the state guard does not name k9w-prefs"; fail=1; }
 
+# Live runtime Admin overrides (k9w-settings): the Secret is rendered, the Role gets and updates
+# it by name, and the state guard names it.
+grep -q '^  name: k9w-settings$' "$f" || { echo "FAIL  defaults: Secret k9w-settings missing"; fail=1; }
+grep -A1 -E 'resourceNames: \[.*k9w-settings' "$f" | grep -q 'verbs: \[get, update\]$' || { echo "FAIL  defaults: no get, update on k9w-settings"; fail=1; }
+[ "$(grep -cE 'resourceNames: \[.*k9w-settings' "$f")" -ge 2 ] || { echo "FAIL  defaults: the state guard does not name k9w-settings"; fail=1; }
+
 # Telegram alerts: off by default; tokens can come from values (token, tokens), an existing
 # per-cluster Secret (existingTokensSecret), the legacy primary-only existingSecret, or the console.
 # Rules on the primary cluster have a read-only ClusterRole (alerts.enabled), and Secrets are listed
 # only for the certificate rule.
 ! grep -qE 'K9W_ALERTS|resources: \[pods, nodes\]$' "$out/defaults.yaml" || { echo "FAIL  defaults: alerts are on"; fail=1; }
-# Without a Secret or values token, tokens are set in Admin > Alerts: no token file/dir, no mount.
+! grep -q 'api.telegram.org' "$out/defaults.yaml" || { echo "FAIL  defaults: telegram egress open without alerts/to"; fail=1; }
+good alerts-telegram-to "${url[@]}" --set 'networkPolicy.telegram.to[0].ipBlock.cidr=149.154.160.0/20' --set 'networkPolicy.telegram.ports={443}'
+grep -q 'api.telegram.org' "$out/alerts-telegram-to.yaml" && grep -q 'cidr: 149.154.160.0/20' "$out/alerts-telegram-to.yaml" || { echo "FAIL  alerts-telegram-to: no telegram egress rule"; fail=1; }
+# Without a Secret or values token, tokens are set in Admin > Clusters (n): no token file/dir, no mount.
 good alerts-web "${url[@]}" --set alerts.enabled=true
 f="$out/alerts-web.yaml"
 grep -q 'name: K9W_ALERTS$' "$f" && grep -q 'resources: \[pods, nodes\]' "$f" || { echo "FAIL  alerts-web: alerts are not on"; fail=1; }

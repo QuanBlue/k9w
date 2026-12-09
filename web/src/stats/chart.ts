@@ -1,6 +1,8 @@
 // Pure helpers of the Statistics charts: scales, ticks, number and time formats, the
 // geometry of bars and lines. No DOM, so the unit tests cover them.
 
+import { currentTimezone, formatHM, formatYMDHM, timezoneOffsetLabel } from "../timezone";
+
 /** A "nice" axis: ticks from 0 up to a rounded maximum (1, 2, 2.5, 5 times a power of ten). */
 export function niceTicks(max: number, want = 4): { max: number; ticks: number[] } {
   if (!Number.isFinite(max) || max <= 0) return { max: 1, ticks: [0, 1] };
@@ -63,15 +65,25 @@ export function fmtPct(r: number): string {
 
 const two = (n: number) => String(n).padStart(2, "0");
 
-/** The axis label of a point: "14:00" for an hour, "11-30" for a day (UTC). */
-export function fmtTick(t: number, step: "hour" | "day"): string {
-  const d = new Date(t * 1000);
+/** The axis label of a point: "14:00" for an hour (in configured timezone, or UTC), "11-30" for a UTC day. */
+export function fmtTick(t: number, step: "hour" | "day", tz?: string): string {
+  const zone = (tz ?? currentTimezone()).trim();
+  const ms = t * 1000;
+  if (step === "hour" && zone && zone !== "UTC" && zone !== "Etc/UTC") {
+    return formatHM(ms, zone);
+  }
+  const d = new Date(ms);
   return step === "hour" ? `${two(d.getUTCHours())}:00` : `${two(d.getUTCMonth() + 1)}-${two(d.getUTCDate())}`;
 }
 
-/** The full time of a point for a tooltip: "2026-11-30 14:00 UTC" or "2026-11-30 (UTC)". */
-export function fmtWhen(t: number, step: "hour" | "day"): string {
-  const d = new Date(t * 1000);
+/** The full time of a point for a tooltip: "2026-11-30 14:00 UTC" (or configured timezone) or "2026-11-30 (UTC day)". */
+export function fmtWhen(t: number, step: "hour" | "day", tz?: string): string {
+  const zone = (tz ?? currentTimezone()).trim();
+  const ms = t * 1000;
+  if (step === "hour" && zone && zone !== "UTC" && zone !== "Etc/UTC") {
+    return `${formatYMDHM(ms, zone)} ${timezoneOffsetLabel(zone, new Date(ms))}`;
+  }
+  const d = new Date(ms);
   const day = `${d.getUTCFullYear()}-${two(d.getUTCMonth() + 1)}-${two(d.getUTCDate())}`;
   return step === "hour" ? `${day} ${two(d.getUTCHours())}:00 UTC` : `${day} (UTC day)`;
 }

@@ -186,13 +186,39 @@
   color: var(--dim);
   background: color-mix(in srgb, var(--text) 7%, var(--bg));
 }
-.menu-dialog .btn.btn-danger {
+.menu-dialog .btn.btn-save:not(:disabled) {
+  color: var(--on);
+  background: color-mix(in srgb, var(--on) 16%, var(--bg));
+}
+.menu-dialog .btn.btn-save:hover:not(:disabled),
+.menu-dialog .btn.btn-save:focus-visible {
+  background: var(--on);
+  color: var(--btn-fg);
+}
+.menu-dialog .btn.btn-discard:not(:disabled) {
   color: var(--error);
+  background: color-mix(in srgb, var(--error) 14%, var(--bg));
+}
+.menu-dialog .btn.btn-discard:hover:not(:disabled),
+.menu-dialog .btn.btn-discard:focus-visible {
+  background: var(--error);
+  color: var(--btn-fg);
+}
+.menu-dialog .btn.btn-danger:not(:disabled) {
+  color: var(--error);
+  background: color-mix(in srgb, var(--error) 16%, var(--bg));
 }
 .menu-dialog .btn.btn-danger:hover:not(:disabled),
 .menu-dialog .btn.btn-danger:focus-visible {
   background: var(--error);
   color: var(--btn-fg);
+}
+.menu-dialog .btn.btn-save:disabled,
+.menu-dialog .btn.btn-discard:disabled,
+.menu-dialog .btn.btn-danger:disabled {
+  color: var(--dim);
+  background: color-mix(in srgb, var(--text) 7%, var(--bg));
+  opacity: 0.5;
 }
 /* Scale: a small box, one row "Replicas: [2   ]", OK and Cancel under it. */
 .dialog-confirm:has(.scale-form).menu-dialog {

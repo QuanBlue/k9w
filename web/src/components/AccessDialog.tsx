@@ -314,7 +314,7 @@ export function AccessDialog(props: {
             </div>
           </Show>
           <div class="row">
-            <button type="submit" class="btn" disabled={busy() || refused()} title={refused() ? ADMIN_ROWS_ONLY : undefined}>
+            <button type="submit" class="btn btn-save" disabled={busy() || refused()} title={refused() ? ADMIN_ROWS_ONLY : undefined}>
               &lt;{busy() ? "Saving…" : "Save"}&gt;
             </button>
             <button ref={add} type="button" class="btn" onClick={addRow}>

@@ -373,3 +373,17 @@ export function cidrListProblem(v: string): string {
 export function unsavedTitle(section: string, n: number): string {
   return `Unsaved changes in ${section}: ${n} ${n === 1 ? "change" : "changes"}`;
 }
+
+let pendingSettingFocus: string | null = null;
+
+/** Queues a setting key so Admin > Security/Server focuses and scrolls to it on open. */
+export function presetSettingFocus(key: string): void {
+  pendingSettingFocus = key;
+}
+
+/** Returns and clears the queued setting key, if any. */
+export function takeSettingFocus(): string | null {
+  const k = pendingSettingFocus;
+  pendingSettingFocus = null;
+  return k;
+}

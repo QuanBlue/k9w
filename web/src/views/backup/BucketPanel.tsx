@@ -12,6 +12,7 @@ import { Modal } from "../../components/Dialogs";
 import { Banner } from "../../components/Frame";
 import { Hints } from "../../components/MenuBox";
 import { humanDuration } from "../../table/age";
+import { formatLocaleDateTime } from "../../timezone";
 import type { CustomRow, CustomSection } from "../SettingsView";
 import {
   bucketFailure,
@@ -38,7 +39,7 @@ export function focusSoon(el: { focus(o?: FocusOptions): void } | undefined) {
   setTimeout(() => el?.focus({ preventScroll: true }), 0);
 }
 
-const when = (iso?: string) => (iso ? new Date(iso).toLocaleString() : "-");
+const when = (iso?: string) => (iso ? formatLocaleDateTime(iso) : "-");
 
 /** "3h" for a time that is past, "in 5h" for one to come. */
 export function relative(iso: string | undefined, now: number = Date.now()): string {
@@ -126,6 +127,12 @@ export function bucketSections(opts: {
             </Show>
           </Show>{" "}
           See docs/deploy.md, “Scheduled backups to object storage”.
+          <Show when={!locked && opts.onConfigure}>
+            {" "}
+            <button type="button" class="btn banner-jump" onClick={() => opts.onConfigure!()}>
+              Configure Object storage
+            </button>
+          </Show>
         </span>
       ),
       actions: [

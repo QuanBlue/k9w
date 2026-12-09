@@ -238,6 +238,8 @@ func TestSettingsPutErrors(t *testing.T) {
 		{"too short idle", `{"values":{"session-idle-timeout":"5s"}}`, 400, "invalid_setting", "timeouts"},
 		{"bad duration", `{"values":{"session-idle-timeout":"banana"}}`, 400, "invalid_setting", "session-idle-timeout"},
 		{"bad log level", `{"values":{"log-level":"loud"}}`, 400, "invalid_setting", "log-level"},
+		{"bad timezone", `{"values":{"timezone":"Mars/Olympus"}}`, 400, "invalid_setting", "timezone"},
+		{"local timezone", `{"values":{"timezone":"Local"}}`, 400, "invalid_setting", "timezone"},
 		{"control chars", `{"values":{"context":"a\nb"}}`, 400, "invalid_setting", "context"},
 		{"bad url", `{"values":{"external-url":"ftp://x"}}`, 400, "invalid_setting", "external-url"},
 		{"no change", `{"values":{"read-only":"true"}}`, 400, "nothing_to_change", ""},

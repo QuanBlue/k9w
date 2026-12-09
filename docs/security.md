@@ -565,7 +565,7 @@ Other chats are ignored but for "not linked", at most once a day per bot. Unlink
 deletes that cluster's group conversations (`_telegram` / `_telegram-<cluster>`).
 
 **The bot token** of the primary cluster comes from a file (a mounted Secret) or is set in Admin >
-Clusters (`n`) / Admin > Alerts; remote clusters set their token in the console. There is no flag
+Clusters (`n`); remote clusters set their token in the console. There is no flag
 or environment variable that takes a token. A file wins over the primary cluster's console token,
 which then cannot be changed. Console tokens are write-only: sealed with AES-256-GCM under the key
 that seals the assistant's API keys with cluster-bound AAD (`alerts:token:<cluster>`), stored in
@@ -657,7 +657,7 @@ Rules, in code:
 - A transport guard checks every outgoing request of a user client: exactly one `Impersonate-User` equal to the install user, the expected `Impersonate-Group` headers, exactly one `Impersonate-Extra-K9w.io%2fuser` equal to the account, and no `Impersonate-Uid` or other extra. Otherwise the request is not sent and fails with an error, so a bug cannot send a request with k9w's own credentials. This includes the exec transport.
 - A dev-mode factory refuses user identities and an impersonating factory refuses the dev identity. A kubeconfig that already impersonates someone is refused.
 - Watches and clients are keyed by identity. A watch opened for one user never feeds another.
-- k9w acts as itself, without impersonation, only for `/readyz` and `/version`, for its own stores (in a cluster the Secrets `k9w-users`, `k9w-keys`, `k9w-ai`, `k9w-clusters`, `k9w-logins`, `k9w-activity`, `k9w-stats`, `k9w-ai-usage`, `k9w-portforwards`, `k9w-challenges`, `k9w-prefs`, `k9w-rightsizing`, `k9w-alerts`, `k9w-conv-0` … `15` and `k9w-history-0` … `7`; see [where k9w keeps its data](deploy.md#where-k9w-keeps-its-data)), for the reads behind features that are on (node health, the [object change history](#object-change-history), [right-sizing](#right-sizing), [Telegram alerts](#telegram-alerts), [volume statistics](#volume-statistics)), for the role bindings of the admin console's group management (local mode; the acting admin's own right to `bind` the role is checked first, as that admin, so a group cannot grant more than the admin may), and for the health check and connection test of [remote clusters](#remote-clusters).
+- k9w acts as itself, without impersonation, only for `/readyz` and `/version`, for its own stores (in a cluster the Secrets `k9w-users`, `k9w-keys`, `k9w-ai`, `k9w-clusters`, `k9w-logins`, `k9w-activity`, `k9w-stats`, `k9w-ai-usage`, `k9w-portforwards`, `k9w-challenges`, `k9w-prefs`, `k9w-rightsizing`, `k9w-alerts`, `k9w-settings`, `k9w-conv-0` … `15` and `k9w-history-0` … `7`; see [where k9w keeps its data](deploy.md#where-k9w-keeps-its-data)), for the reads behind features that are on (node health, the [object change history](#object-change-history), [right-sizing](#right-sizing), [Telegram alerts](#telegram-alerts), [volume statistics](#volume-statistics)), for the role bindings of the admin console's group management (local mode; the acting admin's own right to `bind` the role is checked first, as that admin, so a group cannot grant more than the admin may), and for the health check and connection test of [remote clusters](#remote-clusters).
 
 ### What Kubernetes does not do
 

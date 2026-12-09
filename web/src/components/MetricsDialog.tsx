@@ -27,6 +27,7 @@ export function MetricsDialog(props: {
   const [err, setErr] = createSignal("");
   const [note, setNote] = createSignal("");
   const [busy, setBusy] = createSignal(false);
+  const [testedKey, setTestedKey] = createSignal("");
   const [editingSecret, setEditingSecret] = createSignal(false);
   const guard = useDiscardGuard(() => isDirty(initial(), f()), () => props.onCancel());
   const stored = (): MetricsStored | undefined => view()?.override;
@@ -34,6 +35,7 @@ export function MetricsDialog(props: {
   function set<K extends keyof MetricsForm>(k: K, v: MetricsForm[K]) {
     setF({ ...f(), [k]: v });
     if (k === "authType") setEditingSecret(false);
+    setTestedKey("");
     setErr("");
     setNote("");
   }
@@ -45,18 +47,52 @@ export function MetricsDialog(props: {
       const form = metricsForm(v.override);
       setInitial(form);
       setF(form);
+      setTestedKey("");
       setEditingSecret(false);
     } catch (e) {
       setErr(e instanceof Error ? e.message.replace(/^\d+ /, "") : "cannot read the source");
     }
   });
 
+  async function runTest(): Promise<boolean> {
+    const body = metricsBody(f());
+    const key = JSON.stringify(body);
+    setNote("testing...");
+    try {
+      const res = await props.onTest(body);
+      const summary = metricsTestSummary(res);
+      if (!res.ok) {
+        setTestedKey("");
+        setNote("");
+        setErr(summary);
+        return false;
+      }
+      setTestedKey(key);
+      setNote(summary);
+      return true;
+    } catch (e) {
+      setTestedKey("");
+      setNote("");
+      setErr(e instanceof Error ? e.message.replace(/^\d+ /, "") : "the test failed");
+      return false;
+    }
+  }
+
   async function save() {
     if (busy()) return;
     const problem = metricsProblem(f(), stored());
     if (problem) return setErr(problem);
+    setErr("");
     setBusy(true);
-    const msg = await props.onSave(metricsBody(f()));
+    const body = metricsBody(f());
+    if (testedKey() !== JSON.stringify(body)) {
+      const ok = await runTest();
+      if (!ok) {
+        setBusy(false);
+        return;
+      }
+    }
+    const msg = await props.onSave(body);
     setBusy(false);
     if (msg) setErr(msg);
   }
@@ -65,14 +101,9 @@ export function MetricsDialog(props: {
     if (busy()) return;
     const problem = metricsProblem(f(), stored());
     if (problem) return setErr(problem);
+    setErr("");
     setBusy(true);
-    setNote("testing...");
-    try {
-      setNote(metricsTestSummary(await props.onTest(metricsBody(f()))));
-    } catch (e) {
-      setNote("");
-      setErr(e instanceof Error ? e.message.replace(/^\d+ /, "") : "the test failed");
-    }
+    await runTest();
     setBusy(false);
   }
 
@@ -91,7 +122,7 @@ export function MetricsDialog(props: {
           class="auth-form cl-form"
           onSubmit={(e) => {
             e.preventDefault();
-            void save();
+            return save();
           }}
         >
           <div class="cl-hint">
@@ -222,14 +253,14 @@ export function MetricsDialog(props: {
             </div>
           </Show>
           <div class="row">
-            <button type="submit" class="btn" disabled={busy()}>
+            <button type="submit" class="btn btn-save" disabled={busy()}>
               &lt;OK&gt;
             </button>
-            <button type="button" class="btn btn-dim" disabled={busy()} onClick={() => void test()}>
+            <button type="button" class="btn btn-dim" disabled={busy()} onClick={() => test()}>
               &lt;Test&gt;
             </button>
             <Show when={view()?.source === "override"}>
-              <button type="button" class="btn btn-dim" disabled={busy()} title="Go back to the deployment's Prometheus, or to none" onClick={() => void clear()}>
+              <button type="button" class="btn btn-dim" disabled={busy()} title="Go back to the deployment's Prometheus, or to none" onClick={() => clear()}>
                 &lt;Remove&gt;
               </button>
             </Show>

@@ -419,7 +419,12 @@ func (s *alertsAPI) testToken(w http.ResponseWriter, r *http.Request, sess auth.
 			return settingsErr(http.StatusTooManyRequests, "rate_limited", "too many token tests; wait a minute")
 		}
 	}
-	res, err := s.alerts.TestToken(r.Context(), in.Token)
+	var res alerts.TokenTestResult
+	if strings.TrimSpace(in.Token) == "" {
+		res, err = s.alerts.TestClusterToken(r.Context(), id)
+	} else {
+		res, err = s.alerts.TestToken(r.Context(), in.Token)
+	}
 	if err != nil {
 		return s.tokenError(err)
 	}

@@ -2,6 +2,7 @@
 // while it works, a dim summary line after it, and the words of a hover. Pure, so it is tested
 // without a browser. Times are milliseconds since the epoch; the caller passes the clock.
 
+import { formatHM, formatHMS } from "../timezone";
 import type { End, Item, ToolEvent, Waiting } from "./wire";
 
 /** The frames of the spinner glyph, in the order they cycle. */
@@ -30,16 +31,13 @@ export function formatElapsed(ms: number): string {
   return `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`;
 }
 
-const two = (n: number) => String(n).padStart(2, "0");
-/** Local "HH:MM". */
+/** Configured or local "HH:MM". */
 export function clock(at: number): string {
-  const d = new Date(at);
-  return `${two(d.getHours())}:${two(d.getMinutes())}`;
+  return formatHM(at);
 }
-/** Local "HH:MM:SS". */
+/** Configured or local "HH:MM:SS". */
 export function clockSec(at: number): string {
-  const d = new Date(at);
-  return `${clock(at)}:${two(d.getSeconds())}`;
+  return formatHMS(at);
 }
 
 /** An estimate of the tokens in some text (about four characters each). */

@@ -7,6 +7,7 @@ import { CLUSTER_KINDS, KIND_RES } from "./diag";
 import { matches, parseFilter } from "./filter";
 import type { Registry } from "./resources";
 import { CLUSTER_NS, type Route } from "./router";
+import { formatHM } from "./timezone";
 
 export type OvSev = "warn" | "crit";
 
@@ -598,12 +599,8 @@ export function slotTop(r: OverviewReport, i: number): SlotTop | null {
   return t && t.length === SLOTS ? (t[i] ?? null) : null;
 }
 
-const two = (n: number) => String(n).padStart(2, "0");
-/** "14:05", local time. */
-export const clock = (t: number): string => {
-  const d = new Date(t);
-  return `${two(d.getHours())}:${two(d.getMinutes())}`;
-};
+/** "14:05", configured or local time. */
+export const clock = (t: number): string => formatHM(t);
 
 /**
  * The time window of slot i of a report read at `at` (ms), in local clock time and in minutes

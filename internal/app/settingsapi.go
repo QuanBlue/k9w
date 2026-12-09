@@ -181,7 +181,7 @@ func (s *settingsAPI) denied(r *http.Request, sess auth.Session, keys []string) 
 // managedHint tells the console why the settings cannot be edited in a cluster.
 const managedHint = "These are the values this pod runs with. In a cluster they come from the Helm chart values (flags and environment of the Deployment): change them with helm upgrade --set and the pod restarts."
 
-const liveClusterHint = "Runtime settings (features, session/exec timeouts, log level) apply live across replicas via Secret k9w-settings without restarting pods. Deployment settings stay read-only and come from Helm chart values."
+const liveClusterHint = "Runtime settings (features, session/exec timeouts, log level, timezone) apply live across replicas via Secret k9w-settings without restarting pods. Deployment settings stay read-only and come from Helm chart values."
 
 // getManaged answers GET in a cluster: the effective values, read-only.
 func (s *settingsAPI) getManaged(w http.ResponseWriter) {

@@ -80,6 +80,7 @@ import {
   generalProblems,
   initialTabFor,
   partialSaveSummary,
+  resolveTabId,
   saveOrderFor,
   stepTab,
   tabIndexFromKey,
@@ -92,6 +93,7 @@ import { Hints } from "./MenuBox";
 import type { PrimaryValues } from "./PrimaryDialog";
 import { RbacBody, scrollRbacKey, type RbacActs } from "./RbacDialog";
 import { Combobox, Select } from "./Select";
+import { ShortcutsModal } from "./ShortcutsModal";
 
 interface AccessRow {
   subject: "user" | "group";
@@ -187,8 +189,9 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
   const writable = () => props.writable;
 
   const tabs = createMemo(() => visibleTabsFor(props.cluster, restricted(), props.extraTabs));
-  const [active, setActive] = createSignal<ClusterEditTabId>(initialTabFor(tabs(), props.initialTab));
+  const [active, setActive] = createSignal<ClusterEditTabId>(initialTabFor(tabs(), props.initialTab, restricted()));
   const [busy, setBusy] = createSignal(false);
+  const [showKeys, setShowKeys] = createSignal(false);
   const [saveSummary, setSaveSummary] = createSignal("");
   const [extraErrs, setExtraErrs] = createSignal<Partial<Record<ClusterEditTabId, string>>>({});
   const [visitedExtra, setVisitedExtra] = createSignal<Partial<Record<ClusterEditTabId, boolean>>>(
@@ -203,7 +206,9 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
 
   const tabBtns: (HTMLButtonElement | undefined)[] = [];
   let rbacBox: HTMLDivElement | undefined;
-  // The RBAC tab's Copy / Download / Applied, drawn in the save bar so the tab has one row of buttons.
+  let lookSectionEl: HTMLDivElement | undefined;
+  let rbacSectionEl: HTMLDivElement | undefined;
+  // Access tab's RBAC Copy / Download / Applied, drawn in the save bar so the modal has one bottom row.
   const [rbacActs, setRbacActs] = createSignal<RbacActs>();
   let rootEl!: HTMLDivElement;
 
@@ -265,7 +270,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
   const fromSource = (s?: SettingInfo) =>
     s ? `from ${s.source === "default" ? "the default" : s.source === "env" ? "the environment" : s.source === "flag" ? "a flag" : "this page"}` : "";
 
-  const generalDirty = createMemo(() => {
+  const genConnDirty = createMemo(() => {
     if (primary()) {
       if (props.managed || restricted() || props.settingsLoading) return false;
       return primKc().trim() !== primInit().kubeconfig.trim() || primCtx().trim() !== primInit().context.trim();
@@ -369,6 +374,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
   const [lookErr, setLookErr] = createSignal("");
 
   const lookDirty = createMemo(() => writable() && isDirty(lookInit(), { label: lookLabel(), color: lookColor() }));
+  const generalDirty = createMemo(() => genConnDirty() || lookDirty());
 
   // ---- Tab 4: Metrics source ----
   const [metricsView, setMetricsView] = createSignal<MetricsView | undefined>();
@@ -380,6 +386,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
   const [metricsErr, setMetricsErr] = createSignal("");
   const [metricsNote, setMetricsNote] = createSignal("");
   const [metricsTesting, setMetricsTesting] = createSignal(false);
+  const [metricsTestedKey, setMetricsTestedKey] = createSignal("");
   const [editingMetricsSecret, setEditingMetricsSecret] = createSignal(false);
   let metricsStarted = false;
 
@@ -387,6 +394,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
   const setMetric = <K extends keyof MetricsForm>(k: K, v: MetricsForm[K]) => {
     setMetricsF({ ...metricsF(), [k]: v });
     if (k === "authType") setEditingMetricsSecret(false);
+    setMetricsTestedKey("");
     setMetricsErr("");
     setMetricsNote("");
     setSaveSummary("");
@@ -401,6 +409,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
         const form = metricsForm(v.override);
         setMetricsInit(form);
         setMetricsF(form);
+        setMetricsTestedKey("");
         setEditingMetricsSecret(false);
         setMetricsLoaded(true);
       },
@@ -445,11 +454,11 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
     return sizingEnabled() !== sizingInit();
   });
 
-  // ---- Tab 6: RBAC YAML (read-only, super-admin only) ----
+  // ---- RBAC YAML inside Access (super-admin only) ----
   const [localStale, setLocalStale] = createSignal<boolean | undefined>(undefined);
   const rbacStale = () => (localStale() !== undefined ? localStale()! : !!props.cluster.rbacStale);
   const [rbacReloadKey, setRbacReloadKey] = createSignal(0);
-  const [rbacFocus, setRbacFocus] = createSignal(active() === "rbac");
+  const [rbacFocus, setRbacFocus] = createSignal(props.initialTab === "rbac" && !restricted());
 
   // ---- Dirty & error aggregation across all tabs ----
   const extraTab = (id: ClusterEditTabId) => props.extraTabs?.find((t) => t.id === id);
@@ -460,14 +469,10 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
         return generalDirty();
       case "access":
         return accessDirty();
-      case "look":
-        return lookDirty();
       case "metrics":
         return metricsDirty();
       case "rightsizing":
         return sizingDirty();
-      case "rbac":
-        return false;
       default:
         return extraTab(id)?.dirty() ?? false;
     }
@@ -476,17 +481,13 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
   const hasTabError = (id: ClusterEditTabId): boolean => {
     switch (id) {
       case "general":
-        return primary() ? primErr() !== "" : genGeneralErr() !== "" || Object.keys(genErrs()).length > 0;
+        return (primary() ? primErr() !== "" : genGeneralErr() !== "" || Object.keys(genErrs()).length > 0) || lookErr() !== "";
       case "access":
         return acErr() !== "";
-      case "look":
-        return lookErr() !== "";
       case "metrics":
         return metricsErr() !== "" || metricsLoadErr() !== "";
       case "rightsizing":
         return sizingErr() !== "" || sizingLoadErr() !== "";
-      case "rbac":
-        return false;
       default:
         return !!(extraErrs()[id] || extraTab(id)?.error?.());
     }
@@ -504,18 +505,34 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
   }
 
   function selectTab(id: ClusterEditTabId, focusTab = false) {
-    setActive(id);
-    setRbacFocus(id === "rbac" && !focusTab);
-    loadForTab(id);
+    const resolved = resolveTabId(tabs(), id, restricted());
+    setActive(resolved);
+    setRbacFocus(id === "rbac" && !restricted() && !focusTab);
+    loadForTab(resolved);
     if (focusTab) {
-      const idx = tabs().findIndex((t) => t.id === id);
+      const idx = tabs().findIndex((t) => t.id === resolved);
       if (idx >= 0) tabBtns[idx]?.focus({ preventScroll: true });
+    }
+    if (id === "look") {
+      queueMicrotask(() => {
+        lookSectionEl?.scrollIntoView?.({ block: "nearest" });
+        document.getElementById?.("lk-label")?.focus?.({ preventScroll: true });
+      });
+    } else if (id === "rbac" && !restricted()) {
+      queueMicrotask(() => rbacSectionEl?.scrollIntoView?.({ block: "nearest" }));
     }
   }
 
   onMount(() => {
     loadForTab(active());
-    if (active() !== "rbac") {
+    if (props.initialTab === "look") {
+      queueMicrotask(() => {
+        lookSectionEl?.scrollIntoView?.({ block: "nearest" });
+        document.getElementById?.("lk-label")?.focus?.({ preventScroll: true });
+      });
+    } else if (props.initialTab === "rbac" && !restricted()) {
+      queueMicrotask(() => rbacSectionEl?.scrollIntoView?.({ block: "nearest" }));
+    } else {
       const idx = tabs().findIndex((t) => t.id === active());
       tabBtns[Math.max(0, idx)]?.focus({ preventScroll: true });
     }
@@ -547,19 +564,37 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
     setGenTesting(false);
   }
 
+  async function verifyMetricsConnection(): Promise<boolean> {
+    const body = metricsBody(metricsF());
+    const key = JSON.stringify(body);
+    setMetricsErr("");
+    setMetricsNote("testing…");
+    try {
+      const res = await props.onTestMetrics(body);
+      const summary = metricsTestSummary(res);
+      if (!res.ok) {
+        setMetricsTestedKey("");
+        setMetricsNote("");
+        setMetricsErr(summary);
+        return false;
+      }
+      setMetricsTestedKey(key);
+      setMetricsNote(summary);
+      return true;
+    } catch (e) {
+      setMetricsTestedKey("");
+      setMetricsNote("");
+      setMetricsErr(e instanceof Error ? e.message.replace(/^\d+ /, "") : "the test failed");
+      return false;
+    }
+  }
+
   async function runMetricsTest() {
     if (busy() || metricsTesting() || metricsRemoving()) return;
     const problem = metricsProblem(metricsF(), metricsStored());
     if (problem) return setMetricsErr(problem);
-    setMetricsErr("");
     setMetricsTesting(true);
-    setMetricsNote("testing…");
-    try {
-      setMetricsNote(metricsTestSummary(await props.onTestMetrics(metricsBody(metricsF()))));
-    } catch (e) {
-      setMetricsNote("");
-      setMetricsErr(e instanceof Error ? e.message.replace(/^\d+ /, "") : "the test failed");
-    }
+    await verifyMetricsConnection();
     setMetricsTesting(false);
   }
 
@@ -591,6 +626,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
     setMetricsF(metricsInit());
     setEditingMetricsSecret(false);
     setMetricsRemoving(false);
+    setMetricsTestedKey("");
     setMetricsErr("");
     setMetricsNote("");
     // Right-sizing
@@ -623,15 +659,24 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
     // 1. Validate every dirty tab before sending any request.
     for (const id of dirty) {
       if (id === "general") {
-        if (primary()) {
-          if (!primKc().trim()) {
-            setPrimErr("the kubeconfig path is required");
-            markInvalid("general");
+        if (genConnDirty()) {
+          if (primary()) {
+            if (!primKc().trim()) {
+              setPrimErr("the kubeconfig path is required");
+              markInvalid("general");
+            }
+          } else {
+            const p = generalProblems(genForm(), props.cluster);
+            if (Object.keys(p).length > 0) {
+              setGenErrs(p);
+              markInvalid("general");
+            }
           }
-        } else {
-          const p = generalProblems(genForm(), props.cluster);
-          if (Object.keys(p).length > 0) {
-            setGenErrs(p);
+        }
+        if (lookDirty()) {
+          const p = labelProblem(lookLabel().trim());
+          if (p) {
+            setLookErr(p);
             markInvalid("general");
           }
         }
@@ -655,12 +700,6 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
             }
           }
         }
-      } else if (id === "look") {
-        const p = labelProblem(lookLabel().trim());
-        if (p) {
-          setLookErr(p);
-          markInvalid("look");
-        }
       } else if (id === "metrics") {
         if (!metricsRemoving()) {
           const p = metricsProblem(metricsF(), metricsStored());
@@ -682,6 +721,23 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
       return;
     }
 
+    // 1b. Require Metrics source connection test to pass before saving any change there.
+    if (dirty.includes("metrics") && !metricsRemoving()) {
+      const bodyKey = JSON.stringify(metricsBody(metricsF()));
+      if (metricsTestedKey() !== bodyKey) {
+        setBusy(true);
+        setMetricsTesting(true);
+        const ok = await verifyMetricsConnection();
+        setMetricsTesting(false);
+        if (!ok) {
+          setBusy(false);
+          setSaveSummary("Metrics source connection test failed — fix the error and save again.");
+          selectTab("metrics");
+          return;
+        }
+      }
+    }
+
     // 2. Persist dirty tabs in safe order (Primary General always last because it restarts k9w).
     const isStepupCancel = (msg: string) => msg.includes("two-factor verification");
     const failTab = (tab: ClusterEditTabId, msg: string) => {
@@ -699,51 +755,65 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
     let metricsClearedResult = false;
     let primaryPending: PrimaryValues | undefined;
 
+    const saveLook = async () => {
+      const look: Look = { label: lookLabel().trim(), color: lookColor() };
+      const msg = await props.onSaveLook(look);
+      if (msg) {
+        setLookErr(msg);
+        failTab("look", msg);
+      } else {
+        setLookInit(look);
+        setLookLabel(look.label);
+        saved.push("look");
+      }
+    };
+
+    // On primary clusters, Label & colour runs before restarting tabs so a look failure prevents restart.
+    if (primary() && lookDirty()) {
+      await saveLook();
+    }
+
     for (const id of order) {
       if (aborted) break;
       if (id === "general" && primary()) {
-        if (failed.length > 0) continue;
-        primaryPending = { kubeconfig: primKc().trim(), context: primCtx().trim() };
+        if (genConnDirty()) {
+          if (failed.length > 0) continue;
+          primaryPending = { kubeconfig: primKc().trim(), context: primCtx().trim() };
+        }
         continue;
       }
       if (id === "general") {
-        const fail = await props.onSaveGeneral(genForm(), forceGeneral);
-        if (fail) {
-          if (fail.test) {
-            setGenTest(fail.test);
-            setGenUnreachable(true);
+        if (genConnDirty()) {
+          const fail = await props.onSaveGeneral(genForm(), forceGeneral);
+          if (fail) {
+            if (fail.test) {
+              setGenTest(fail.test);
+              setGenUnreachable(true);
+            }
+            if (fail.field) setGenErrs({ [fail.field]: fail.text });
+            else setGenGeneralErr(fail.text);
+            failTab("general", fail.text);
+          } else {
+            const nextForm: ClusterForm = {
+              ...genForm(),
+              displayName: genForm().displayName.trim(),
+              kubeconfig: "",
+              context: "",
+              caData: "",
+              token: "",
+              clientCert: "",
+              clientKey: "",
+            };
+            setGenInit(nextForm);
+            setGenForm(nextForm);
+            setGenEditCreds({});
+            setGenUnreachable(false);
+            setGenTest(null);
+            saved.push("general");
           }
-          if (fail.field) setGenErrs({ [fail.field]: fail.text });
-          else setGenGeneralErr(fail.text);
-          failTab("general", fail.text);
-        } else {
-          const nextForm: ClusterForm = {
-            ...genForm(),
-            displayName: genForm().displayName.trim(),
-            kubeconfig: "",
-            context: "",
-            caData: "",
-            token: "",
-            clientCert: "",
-            clientKey: "",
-          };
-          setGenInit(nextForm);
-          setGenForm(nextForm);
-          setGenEditCreds({});
-          setGenUnreachable(false);
-          setGenTest(null);
-          saved.push("general");
         }
-      } else if (id === "look") {
-        const look: Look = { label: lookLabel().trim(), color: lookColor() };
-        const msg = await props.onSaveLook(look);
-        if (msg) {
-          setLookErr(msg);
-          failTab("look", msg);
-        } else {
-          setLookInit(look);
-          setLookLabel(look.label);
-          saved.push("look");
+        if (!aborted && lookDirty()) {
+          await saveLook();
         }
       } else if (id === "access") {
         const all = entriesOf(acRows());
@@ -805,6 +875,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
             const clean = metricsForm(storedNext);
             setMetricsInit(clean);
             setMetricsF(clean);
+            setMetricsTestedKey("");
             setEditingMetricsSecret(false);
             saved.push("metrics");
           }
@@ -836,7 +907,8 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
     setBusy(false);
 
     if (failed.length > 0) {
-      const labelOf = (id: ClusterEditTabId) => tabs().find((t) => t.id === id)?.label ?? id;
+      const labelOf = (id: ClusterEditTabId) =>
+        id === "look" ? "Label & colour" : id === "rbac" ? "RBAC YAML" : (tabs().find((t) => t.id === id)?.label ?? id);
       setSaveSummary(partialSaveSummary(saved.map(labelOf), failed.map(labelOf)));
       selectTab(failed[0]!);
       if (saved.length > 0 || promotedResult?.length) {
@@ -901,14 +973,6 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
     if (e.metaKey || e.altKey) return;
     const typing = isTypingTarget(e.target);
 
-    if (active() === "rbac" && rbacBox && !typing && scrollRbacKey(rbacBox, e)) {
-      e.preventDefault();
-      e.stopPropagation();
-      return;
-    }
-
-    if (e.ctrlKey) return;
-
     const targetEl = e.target as HTMLElement | null;
     const onTab = targetEl?.getAttribute?.("role") === "tab";
     if (onTab) {
@@ -927,6 +991,17 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
       }
     }
 
+    if (active() === "access" && !restricted() && rbacBox && !typing) {
+      const inRbac = typeof rbacBox.contains === "function" ? rbacBox.contains(targetEl) : targetEl?.tagName?.toUpperCase() !== "BUTTON";
+      if (inRbac && scrollRbacKey(rbacBox, e)) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+    }
+
+    if (e.ctrlKey) return;
+
     if (typing) return;
 
     const idx = tabIndexFromKey(e.key, tabs().length);
@@ -940,6 +1015,12 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
       e.preventDefault();
       e.stopPropagation();
       selectTab(stepTab(tabs(), active(), e.key === "]" ? 1 : -1), true);
+      return;
+    }
+    if (e.key === "?") {
+      e.preventDefault();
+      e.stopPropagation();
+      setShowKeys((x) => !x);
       return;
     }
     if (e.key === "s" && anyDirty() && !busy()) {
@@ -966,21 +1047,32 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
 
   const footHints = createMemo((): readonly (readonly [string, string])[] => {
     const n = tabs().length;
-    if (active() === "rbac") {
-      return [
-        [`1-${n}`, "tab"],
-        ["[/]", "switch"],
-        ["j/k", "scroll"],
-        ["esc", "close"],
-      ];
-    }
-    return [
+    const hints: [string, string][] = [
       [`1-${n}`, "tab"],
       ["[/]", "switch"],
       ["s", "save"],
       ["d", "discard"],
-      ["esc", "close"],
     ];
+    if (active() === "access" && !restricted()) hints.push(["j/k", "yaml"]);
+    hints.push(["?", "keys"], ["esc", "close"]);
+    return hints;
+  });
+
+  const modalShortcutItems = createMemo((): readonly (readonly [string, string])[] => {
+    const n = tabs().length;
+    const list: [string, string][] = [
+      [`1-${n}`, "Switch directly to tab 1.." + n],
+      ["[ / ]", "Previous / next tab"],
+      ["← / →", "Move between tabs (when a tab is focused)"],
+      ["Home / End", "First / last tab (when a tab is focused)"],
+      ["s", "Save all changed tabs"],
+      ["d", "Discard all unsaved changes"],
+    ];
+    if (active() === "access" && !restricted()) {
+      list.push(["j / k", "Scroll RBAC YAML manifest"], ["PgUp / PgDn", "Page RBAC YAML manifest"], ["g / G", "Top / bottom of RBAC YAML"]);
+    }
+    list.push(["?", "Toggle keyboard shortcuts"], ["Esc", "Close (asks first when changed)"]);
+    return list;
   });
 
   const titleText = () => (primary() ? `Edit cluster ${props.cluster.id} (primary)` : `Edit cluster ${props.cluster.id}`);
@@ -1071,7 +1163,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
             class="ce-form"
             onSubmit={(e) => {
               e.preventDefault();
-              if (anyDirty() && !busy()) void save(false);
+              if (anyDirty() && !busy()) return save(false);
             }}
           >
             <div
@@ -1079,7 +1171,6 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
               role="tabpanel"
               aria-labelledby={`ce-tab-${active()}`}
               class="ce-body"
-              classList={{ "ce-body-rbac": active() === "rbac" }}
             >
               {/* ---- General ---- */}
               <Show when={active() === "general"}>
@@ -1542,13 +1633,64 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
                   </Show>
 
                   <div class="ce-tab-acts">
-                    <button type="button" class="btn" disabled={busy() || genTesting()} onClick={() => void runClusterTest()}>
+                    <button type="button" class="btn" disabled={busy() || genTesting()} onClick={() => runClusterTest()}>
                       &lt;{genTesting() ? "Testing…" : "Test connection"}&gt;
                     </button>
                     <Show when={genUnreachable()}>
-                      <button type="button" class="btn btn-danger" disabled={busy() || genTesting()} onClick={() => void save(true)}>
+                      <button type="button" class="btn btn-danger" disabled={busy() || genTesting()} onClick={() => save(true)}>
                         &lt;Save anyway&gt;
                       </button>
+                    </Show>
+                  </div>
+
+                  {/* ---- Label & colour (folded into General) ---- */}
+                  <div class="ce-section ce-look-section" ref={(el) => (lookSectionEl = el)}>
+                    <h4 class="ce-section-title">Label &amp; colour</h4>
+                    <div class="cl-grid">
+                      <label for="lk-label">Label</label>
+                      <div class="cl-ctl">
+                        <input
+                          id="lk-label"
+                          autocomplete="off"
+                          spellcheck={false}
+                          maxlength="16"
+                          disabled={!writable()}
+                          placeholder="PROD"
+                          value={lookLabel()}
+                          onInput={(e) => {
+                            setLookLabel(e.currentTarget.value);
+                            setLookErr("");
+                            setSaveSummary("");
+                          }}
+                        />
+                        <div class="cl-hint">shown next to the cluster name; letters, digits, space, '.', '_' and '-', at most 16</div>
+                      </div>
+                      <label for="lk-color">Colour</label>
+                      <div class="cl-ctl">
+                        <Select
+                          id="lk-color"
+                          disabled={!writable()}
+                          value={lookColor()}
+                          options={LOOK_COLORS.map((c) => ({ value: c, label: c || "(none)" }))}
+                          onChange={(v) => {
+                            setLookColor(v);
+                            setLookErr("");
+                            setSaveSummary("");
+                          }}
+                        />
+                        <div class="cl-hint">the colour of the label in the header, :ctx and :about</div>
+                      </div>
+                      <span class="cl-label">Preview</span>
+                      <div class="cl-ctl ce-preview">
+                        <Show when={lookLabel().trim() || lookColor()} fallback={<span class="cl-hint">(none)</span>}>
+                          <ClusterMark cluster={{ label: lookLabel().trim(), color: lookColor() }} />
+                        </Show>
+                      </div>
+                    </div>
+                    <Show when={lookErr()}>
+                      <div class="cl-err" role="alert">
+                        {lookErr()}
+                      </div>
                     </Show>
                   </div>
                 </div>
@@ -1561,7 +1703,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
                     Who may use this cluster, with which role. Nobody listed has no access: the cluster is hidden from them; a row with no namespaces ("none") gives nothing yet. {ADMIN_GROUP} is admin on all namespaces unless its row is lowered here.{" "}
                     {shared()
                       ? "This cluster runs with a shared identity: k9w enforces the roles itself, and only what the kubeconfig can back may be given."
-                      : "The roles are enforced by the cluster's own RBAC (see the RBAC YAML tab), so a change needs the manifest applied there."}
+                      : "The roles are enforced by the cluster's own RBAC (see the RBAC YAML section), so a change needs the manifest applied there."}
                   </p>
                   <Show when={shared()}>
                     <div class="cl-warn" role="note" aria-label="Shared identity">
@@ -1798,56 +1940,24 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
                       {acErr()}
                     </div>
                   </Show>
-                </div>
-              </Show>
-
-              {/* ---- Label & colour ---- */}
-              <Show when={active() === "look"}>
-                <div class="auth-form cl-form">
-                  <div class="cl-grid">
-                    <label for="lk-label">Label</label>
-                    <div class="cl-ctl">
-                      <input
-                        id="lk-label"
-                        autocomplete="off"
-                        spellcheck={false}
-                        maxlength="16"
-                        disabled={!writable()}
-                        placeholder="PROD"
-                        value={lookLabel()}
-                        onInput={(e) => {
-                          setLookLabel(e.currentTarget.value);
-                          setLookErr("");
-                          setSaveSummary("");
+                  <Show when={!restricted()}>
+                    <div class="ce-section ce-rbac-section" ref={(el) => (rbacSectionEl = el)}>
+                      <h4 class="ce-section-title">RBAC YAML</h4>
+                      <RbacBody
+                        cluster={props.cluster.id}
+                        stale={rbacStale()}
+                        shared={shared()}
+                        reloadKey={rbacReloadKey()}
+                        onApplied={props.onMarkRbacApplied}
+                        onAppliedDone={() => {
+                          setLocalStale(false);
+                          if (!anyDirty()) props.onClose();
                         }}
+                        onFlash={props.onFlash}
+                        focusBox={rbacFocus()}
+                        yamlBoxRef={(el) => (rbacBox = el)}
+                        barActs={setRbacActs}
                       />
-                      <div class="cl-hint">shown next to the cluster name; letters, digits, space, '.', '_' and '-', at most 16</div>
-                    </div>
-                    <label for="lk-color">Colour</label>
-                    <div class="cl-ctl">
-                      <Select
-                        id="lk-color"
-                        disabled={!writable()}
-                        value={lookColor()}
-                        options={LOOK_COLORS.map((c) => ({ value: c, label: c || "(none)" }))}
-                        onChange={(v) => {
-                          setLookColor(v);
-                          setLookErr("");
-                          setSaveSummary("");
-                        }}
-                      />
-                      <div class="cl-hint">the colour of the label in the header, :ctx and :about</div>
-                    </div>
-                    <span class="cl-label">Preview</span>
-                    <div class="cl-ctl ce-preview">
-                      <Show when={lookLabel().trim() || lookColor()} fallback={<span class="cl-hint">(none)</span>}>
-                        <ClusterMark cluster={{ label: lookLabel().trim(), color: lookColor() }} />
-                      </Show>
-                    </div>
-                  </div>
-                  <Show when={lookErr()}>
-                    <div class="cl-err" role="alert">
-                      {lookErr()}
                     </div>
                   </Show>
                 </div>
@@ -2021,7 +2131,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
                       </Show>
                       <Show when={writable()}>
                         <div class="ce-tab-acts">
-                          <button type="button" class="btn btn-dim" disabled={busy() || metricsTesting() || metricsRemoving()} onClick={() => void runMetricsTest()}>
+                          <button type="button" class="btn btn-dim" disabled={busy() || metricsTesting() || metricsRemoving()} onClick={() => runMetricsTest()}>
                             &lt;{metricsTesting() ? "Testing…" : "Test"}&gt;
                           </button>
                           <Show when={metricsView()?.source === "override" && !metricsRemoving()}>
@@ -2116,25 +2226,6 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
                 </div>
               </Show>
 
-              {/* ---- RBAC YAML (read-only, super-admin only) ---- */}
-              <Show when={active() === "rbac" && !restricted()}>
-                <RbacBody
-                  cluster={props.cluster.id}
-                  stale={rbacStale()}
-                  shared={shared()}
-                  reloadKey={rbacReloadKey()}
-                  onApplied={props.onMarkRbacApplied}
-                  onAppliedDone={() => {
-                    setLocalStale(false);
-                    if (!anyDirty()) props.onClose();
-                  }}
-                  onFlash={props.onFlash}
-                  focusBox={rbacFocus()}
-                  yamlBoxRef={(el) => (rbacBox = el)}
-                  barActs={setRbacActs}
-                />
-              </Show>
-
               {/* ---- Extra pluggable tabs (e.g. per-cluster Alerts) ---- */}
               <For each={props.extraTabs ?? []}>
                 {(t) => (
@@ -2162,7 +2253,30 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
               <span class="set-count" role="status" data-state={busy() ? "saving" : anyDirty() ? "dirty" : "clean"}>
                 {dirtyStatusText(dirtyTabs().length, busy())}
               </span>
-              <Show when={active() === "rbac" && rbacActs()}>
+              <Show when={dirtyTabs().length > 0}>
+                <span class="ce-dirty-list" aria-label="Changed tabs">
+                  <For each={dirtyTabs()}>
+                    {(id) => {
+                      const label = () => tabs().find((t) => t.id === id)?.label ?? id;
+                      return (
+                        <a
+                          href="#"
+                          class="ce-dirty-pill"
+                          classList={{ "ce-dirty-pill-active": active() === id }}
+                          title={`Jump to ${label()} tab`}
+                          onClick={(e) => {
+                            e.preventDefault();
+                            selectTab(id);
+                          }}
+                        >
+                          {label()}
+                        </a>
+                      );
+                    }}
+                  </For>
+                </span>
+              </Show>
+              <Show when={active() === "access" && !restricted() && rbacActs()}>
                 {(a) => (
                   <span class="ce-rbac-acts">
                     <button type="button" class="btn" disabled={!a().ready()} title="Copy the manifest" onClick={() => a().copy()}>
@@ -2172,7 +2286,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
                       &lt;Download&gt;
                     </button>
                     <Show when={rbacStale() && props.onMarkRbacApplied}>
-                      <button type="button" class="btn" disabled={!a().ready() || a().busy()} title="Record that this manifest is applied on the cluster" onClick={() => void a().applied()}>
+                      <button type="button" class="btn" disabled={!a().ready() || a().busy()} title="Record that this manifest is applied on the cluster" onClick={() => a().applied()}>
                         &lt;Applied&gt;
                       </button>
                     </Show>
@@ -2180,10 +2294,10 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
                 )}
               </Show>
               <span class="savebar-btns">
-                <button type="button" class="btn ce-save" disabled={!anyDirty() || busy()} title="Save all changed tabs (s)" onClick={() => void save(false)}>
+                <button type="button" class="btn btn-save ce-save" disabled={!anyDirty() || busy()} title="Save all changed tabs (s)" onClick={() => save(false)}>
                   &lt;s&gt; Save
                 </button>
-                <button type="button" class="btn btn-dim ce-discard" disabled={!anyDirty() || busy()} title="Discard all unsaved changes (d)" onClick={discardAll}>
+                <button type="button" class="btn btn-dim btn-discard ce-discard" disabled={!anyDirty() || busy()} title="Discard all unsaved changes (d)" onClick={discardAll}>
                   &lt;d&gt; Discard
                 </button>
               </span>
@@ -2192,6 +2306,9 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
         </div>
       </Modal>
       {guard.dialog()}
+      <Show when={showKeys()}>
+        <ShortcutsModal title="Cluster edit shortcuts" items={modalShortcutItems()} onClose={() => setShowKeys(false)} />
+      </Show>
     </>
   );
 }

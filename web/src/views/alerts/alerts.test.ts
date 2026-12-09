@@ -910,8 +910,8 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     h.refuseCall = null;
   });
 
-  it("blocks untested replacement token on Save, supports first-time setup with optional Test, and handles clear/undo/embedded step-up", async () => {
-    // 1) Embedded mode: untested replacement token blocks Save alone, and saves other changes while skipping token.
+  it("auto-tests candidate and stored bot tokens on Save, blocks Save if test fails, and handles clear/undo/embedded step-up", async () => {
+    // 1) Embedded mode: failed token test blocks Save completely (including other changes); passing test allows Save.
     h.views.prod = makeView("prod", { tokenSet: true, enabled: false });
     let emb: ClusterAlertsPanelHandle | undefined;
     const embRoot = createNode("root");
@@ -927,18 +927,28 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     );
     await tick();
     click(one(embRoot, "class", "btn al-token-edit"));
-    (one(embRoot, "id", "al-in-token").props.onInput as (e: unknown) => void)({ currentTarget: { value: "123456:UNTESTED" } });
-    expect(await emb!.save()).toBe("test the new bot token before saving it");
+    (one(embRoot, "id", "al-in-token").props.onInput as (e: unknown) => void)({ currentTarget: { value: "123456:BAD-TOK" } });
+    h.tokenTestResult = { ok: false, error: "telegram 401 unauthorized" };
+    expect(await emb!.save()).toContain("telegram 401 unauthorized");
     expect(h.tokens).toHaveLength(0);
 
-    // Toggle switch as well: switch saves, untested token is NOT saved, returns warning so modal stays open.
+    // Toggle switch as well: failed token test aborts the entire Save so switch is NOT saved either.
     click(one(embRoot, "id", "al-in-enabled"));
-    expect(await emb!.save()).toBe("alert settings saved; untested bot token was not saved (keeping current token)");
-    expect(h.switches).toEqual([["prod", true]]);
+    expect(await emb!.save()).toContain("telegram 401 unauthorized");
+    expect(h.switches).toHaveLength(0);
     expect(h.tokens).toHaveLength(0);
+
+    // Passing token test on Save saves both token and switch.
+    h.tokenTestResult = { ok: true, botName: "k9w_bot", ms: 20 };
+    (one(embRoot, "id", "al-in-token").props.onInput as (e: unknown) => void)({ currentTarget: { value: "123456:AUTO-OK" } });
+    expect(await emb!.save()).toBeNull();
+    expect(h.tokens).toEqual([["prod", "123456:AUTO-OK"]]);
+    expect(h.switches).toEqual([["prod", true]]);
 
     // Step-up cancellation on <Save token> inside embedded mode shows friendly cancelled message.
     const { ApiError } = await import("../../api");
+    click(one(embRoot, "class", "btn al-token-edit"));
+    (one(embRoot, "id", "al-in-token").props.onInput as (e: unknown) => void)({ currentTarget: { value: "123456:STEPUP" } });
     click(one(embRoot, "class", "btn al-token-test"));
     await tick();
     h.refuseStepUp = new ApiError(401, "stepup_required", "step up");
@@ -948,25 +958,26 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     h.refuseStepUp = null;
     dispose();
 
-    // 2) Standalone Save bar with untested token (alone & alongside other dirty changes) and clear-token exit/undo.
+    // 2) Standalone Save bar auto-tests enabling alerts with stored token, blocks on failure, succeeds when ok.
     h.switches.length = 0;
+    h.tokens.length = 0;
+    h.tokenTests.length = 0;
     h.views.prod = makeView("prod", { tokenSet: true, enabled: false });
     const dStand = mountDialog();
     await tick();
     const saveBtn = findAll(one(dStand.root, "aria-label", "Save actions"), "button")[0]!;
-    click(one(dStand.root, "class", "btn al-token-edit"));
-    (one(dStand.root, "id", "al-in-token").props.onInput as (e: unknown) => void)({ currentTarget: { value: "123456:UNTESTED" } });
+    click(one(dStand.root, "id", "al-in-enabled"));
+    h.tokenTestResult = { ok: false, error: "stored token revoked" };
     click(saveBtn);
     await tick();
-    expect(flash).toHaveBeenCalledWith("test the new bot token before saving it", "warn");
-    expect(h.tokens).toHaveLength(0);
+    expect(h.tokenTests).toEqual([["prod", ""]]);
+    expect(flash).toHaveBeenCalledWith("bot token test failed: stored token revoked", "err");
+    expect(h.switches).toHaveLength(0);
 
-    click(one(dStand.root, "id", "al-in-enabled"));
+    h.tokenTestResult = { ok: true, botName: "k9w_bot", ms: 25 };
     click(saveBtn);
     await tick();
     expect(h.switches).toEqual([["prod", true]]);
-    expect(h.tokens).toHaveLength(0);
-    expect(flash).toHaveBeenCalledWith("alert settings saved; untested bot token was not saved (keeping current token)", "warn");
 
     // Clicking clear (×) while editing exits edit mode and undo (↶) returns to masked view.
     click(one(dStand.root, "data-act", "token-clear"));
@@ -976,7 +987,7 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     expect(textOf(one(dStand.root, "class", "al-token-masked"))).toBe("••••••••••••");
     dispose();
 
-    // 3) First-time setup (tokenSet: false): direct input + optional <Test>, Save without testing works.
+    // 3) First-time setup (tokenSet: false): direct input + auto-test on Save (blocks on error, saves when ok).
     h.tokens.length = 0;
     h.tokenTests.length = 0;
     h.views.prod = makeView("prod", { tokenSet: false, tokenSource: undefined, linked: false });
@@ -994,11 +1005,12 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     await tick();
     expect(textOf(one(dFirst.root, "class", "al-token-test-state"))).toBe("ok · @k9w_bot (25 ms)");
 
-    // Also verify Save works on first-time setup even without running <Test>.
-    (firstIn.props.onInput as (e: unknown) => void)({ currentTarget: { value: "123456:FIRST-UNTESTED" } });
+    // Editing again clears prior test; Save auto-tests and only saves once test passes.
+    (firstIn.props.onInput as (e: unknown) => void)({ currentTarget: { value: "123456:FIRST-AUTO" } });
     click(findAll(one(dFirst.root, "aria-label", "Save actions"), "button")[0]!);
     await tick();
-    expect(h.tokens).toEqual([["prod", "123456:FIRST-UNTESTED"]]);
+    expect(h.tokenTests.at(-1)).toEqual(["prod", "123456:FIRST-AUTO"]);
+    expect(h.tokens).toEqual([["prod", "123456:FIRST-AUTO"]]);
     expect(textOf(one(dFirst.root, "class", "al-token-masked"))).toBe("••••••••••••");
     dispose();
   });

@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	_ "time/tzdata"
 
 	"github.com/QuanBlue/k9w/internal/netguard"
 	"github.com/QuanBlue/k9w/internal/roles"
@@ -206,6 +207,7 @@ type Config struct {
 	StreamRecheckInterval time.Duration
 
 	LogLevel slog.Level
+	Timezone string
 
 	// IgnoreSettings is --ignore-settings: do not apply settings.json (local
 	// mode). Load itself ignores it; the supervisor in cmd/k9w acts on it.
@@ -335,6 +337,7 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 		pfOrigin    = fs.String("port-forward-origin", env("K9W_PORT_FORWARD_ORIGIN", ""), "serve port forwards on this origin (https://pf.example.com) instead of below the external URL: the same server, picked by the Host header (env K9W_PORT_FORWARD_ORIGIN)")
 		kubeCtx     = fs.String("context", "", "kubeconfig context in dev and local mode (default: current context)")
 		logLevel    = fs.String("log-level", env("K9W_LOG_LEVEL", "info"), "log level: debug, info, warn, error (env K9W_LOG_LEVEL)")
+		timezone    = fs.String("timezone", env("K9W_TIMEZONE", ""), "display timezone for statistics, audit logs, alerts and timestamps: IANA name such as Asia/Ho_Chi_Minh, UTC, or empty for browser local (env K9W_TIMEZONE)")
 		kubeconfig  = fs.String("kubeconfig", env("K9W_KUBECONFIG", ""), "local mode: kubeconfig whose identity may impersonate users; needs --users-file (env K9W_KUBECONFIG)")
 		usersFile   = fs.String("users-file", env("K9W_USERS_FILE", ""), "local mode: file-backed user store (env K9W_USERS_FILE)")
 		dataDir     = fs.String("data-dir", env("K9W_DATA_DIR", ""), "in-cluster, one replica: writable directory (a volume) for the audit log; empty keeps the latest events in memory (env K9W_DATA_DIR)")
@@ -539,6 +542,9 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 	c.Dev = c.Mode == ModeDev
 	if err := c.LogLevel.UnmarshalText([]byte(*logLevel)); err != nil {
 		return nil, fmt.Errorf("--log-level: %w", err)
+	}
+	if c.Timezone, err = ValidateTimezone(*timezone); err != nil {
+		return nil, fmt.Errorf("--timezone: %w", err)
 	}
 	if c.Replicas, err = strconv.Atoi(strings.TrimSpace(*replicas)); err != nil || c.Replicas < 1 {
 		return nil, fmt.Errorf("--replicas %q: need a number from 1 to %d", *replicas, MaxReplicas)
@@ -1217,4 +1223,21 @@ func ExpandHome(p string, getenv func(string) string) string {
 		return filepath.Join(home, strings.TrimPrefix(p, "~"))
 	}
 	return p
+}
+
+// ValidateTimezone checks a display timezone (empty for browser local, or an
+// IANA timezone name such as "Asia/Ho_Chi_Minh" or "UTC"; "Local" is rejected).
+func ValidateTimezone(v string) (string, error) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return "", nil
+	}
+	if strings.EqualFold(v, "local") {
+		return "", errors.New("use empty for browser local or an IANA timezone name such as Asia/Ho_Chi_Minh or UTC")
+	}
+	loc, err := time.LoadLocation(v)
+	if err != nil {
+		return "", fmt.Errorf("unknown IANA timezone %q", v)
+	}
+	return loc.String(), nil
 }

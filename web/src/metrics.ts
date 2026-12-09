@@ -47,10 +47,17 @@ export function metricsForm(v: MetricsStored | undefined): MetricsForm {
 
 /** What the form can say is wrong before the server does; "" when nothing. */
 export function metricsProblem(f: MetricsForm, stored: MetricsStored | undefined): string {
-  if (f.url.trim() === "") return "the address is required";
-  if (!/^https?:\/\//i.test(f.url.trim())) return "the address starts with http:// or https://";
+  const url = f.url.trim();
+  if (url === "") return "the address is required";
+  if (!/^https?:\/\//i.test(url)) return "the address starts with http:// or https://";
+  try {
+    const parsed = new URL(url);
+    if (!parsed.hostname) return "the address is not a valid URL";
+  } catch {
+    return "the address is not a valid URL";
+  }
   if (f.authType === "basic" && f.username.trim() === "") return "basic authentication needs a user name";
-  if (f.authType !== "none" && f.secret.trim() === "" && !(stored && stored.authType === f.authType && stored.secret === "set" && stored.url === f.url.trim())) {
+  if (f.authType !== "none" && f.secret.trim() === "" && !(stored && stored.authType === f.authType && stored.secret === "set" && stored.url === url)) {
     return "type the " + (f.authType === "basic" ? "password" : "token") + ": it is not shown again";
   }
   if (f.kind === "victoriametrics-cluster" && f.tenant.trim() !== "" && !/^\d+(:\d+)?$/.test(f.tenant.trim())) return "the tenant is an account id, or account:project, of digits";

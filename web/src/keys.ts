@@ -449,7 +449,7 @@ export const BINDINGS: readonly Binding[] = [
     keys: ["e"],
     action: "clusterEdit",
     help: "Edit",
-    info: "Open the Edit cluster modal with tabs for General (name and connection), Label & colour, Access, RBAC YAML, Metrics source, Right-sizing, and Alerts. Super-admins see all tabs; cluster admins see their permitted tabs.",
+    info: "Open the Edit cluster modal with tabs for General (name, connection, Label & colour), Access (and RBAC YAML), Metrics source, Right-sizing, and Alerts. Super-admins see all tabs; cluster admins see their permitted tabs.",
     ctx: "clusters",
     group: "resource",
     hint: true,
@@ -465,7 +465,7 @@ export const BINDINGS: readonly Binding[] = [
   {
     keys: ["m"],
     action: "clusterLook",
-    help: "Label & colour (Edit > Label & colour tab)",
+    help: "Label & colour (Edit > General tab)",
     info: "Set the header badge label and colour shown in the header, picker, and overview. Super-admins and cluster admins may change it.",
     ctx: "clusters",
     group: "resource",
@@ -506,7 +506,7 @@ export const BINDINGS: readonly Binding[] = [
   {
     keys: ["y"],
     action: "clusterRbac",
-    help: "RBAC YAML (Edit > RBAC YAML tab)",
+    help: "RBAC YAML (Edit > Access tab)",
     info: "View, copy, or download the Kubernetes RBAC manifest to apply on the cluster. Super-admin only.",
     ctx: "clusters",
     group: "resource",

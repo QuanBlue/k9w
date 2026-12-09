@@ -1,3 +1,5 @@
+import { formatYMDHM } from "../../timezone";
+
 // The logic of the passkeys dialog that needs no DOM.
 
 export type KeyAction = { kind: "add" | "rename" | "delete" } | { kind: "move"; to: number };
@@ -38,10 +40,9 @@ export function nextName(taken: readonly string[]): string {
   return name;
 }
 
-/** A time of the server in local form, to the minute; `none` when there is none. */
+/** A time of the server in configured/local form, to the minute; `none` when there is none. */
 export function whenText(iso: string | undefined, none = "-"): string {
   const d = iso ? new Date(iso) : undefined;
   if (!d || Number.isNaN(d.getTime()) || d.getUTCFullYear() < 2000) return none;
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  return formatYMDHM(d);
 }

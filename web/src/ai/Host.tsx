@@ -22,6 +22,7 @@ export interface HostProps {
   onFocusView: (dir: 1 | -1) => void;
   onFocusChange: (inside: boolean) => void;
   onKeys?: () => void;
+  onAdminAI?: () => void;
   namespaces?: Accessor<string[]>;
   /** The namespace of the page ("" = all). */
   ns?: Accessor<string>;
@@ -42,6 +43,7 @@ export default function AiHost(props: HostProps): JSX.Element {
         onFocusView={props.onFocusView}
         onFocusChange={props.onFocusChange}
         onKeys={props.onKeys}
+        onAdminAI={props.onAdminAI}
         namespaces={props.namespaces}
         ns={props.ns}
         listObjects={(gvr, ns, on) => props.ws.subscribe(gvr, ns, on)}

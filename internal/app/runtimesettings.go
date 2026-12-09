@@ -97,6 +97,12 @@ func (s *runtimeSettings) Effective() config.Config {
 	return s.effective
 }
 
+func (s *runtimeSettings) Timezone() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.effective.Timezone
+}
+
 func (s *runtimeSettings) Overrides() map[string]string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -110,7 +116,7 @@ func (s *runtimeSettings) Overrides() map[string]string {
 func (s *runtimeSettings) canEditLive(key string) (bool, string) {
 	switch key {
 	case "read-only", "feature-exec", "feature-secret-reveal",
-		"session-idle-timeout", "session-absolute-timeout", "exec-idle-timeout":
+		"session-idle-timeout", "session-absolute-timeout", "exec-idle-timeout", "timezone":
 		return true, ""
 	case "log-level":
 		if s.logLevel == nil {
@@ -245,6 +251,16 @@ func (s *runtimeSettings) applyOverrides(base config.Config, values map[string]s
 			}
 			cfg.LogLevel = l
 			clean[k] = lv
+		case "timezone":
+			tz, err := config.ValidateTimezone(v)
+			if err != nil {
+				if e := dropOrFail(k, "invalid_setting", fmt.Sprintf("--timezone: %v", err)); e != nil {
+					return cfg, nil, e
+				}
+				continue
+			}
+			cfg.Timezone = tz
+			clean[k] = tz
 		}
 	}
 

@@ -114,7 +114,7 @@ describe("GlossaryDialog", () => {
     const t = mount(9);
     expect(modal.props.title).toBe("Clusters: columns and terms");
     expect(modal.props.class).toBe("role-info dialog-glossary");
-    expect(textOf(t.root)).toContain("1-3 page | / filter | tab next | esc close");
+    expect(textOf(t.root)).toContain("1-3 page | / filter | tab next | ? keys | esc close");
     expect(t.body().props["aria-label"]).toBe("Terms");
     expect(textOf(t.body())).toContain("the most a group may get");
     expect(t.tabs().map((b) => b.props["aria-pressed"])).toEqual([false, false, true]);

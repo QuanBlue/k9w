@@ -3,14 +3,16 @@
 // and durations only, kept by the server in hourly buckets). Keys: d 24h, w 7d, m 30d, r read again.
 
 import { createEffect, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
-import { errorText } from "../api";
+import { errorText, isSuperAdmin } from "../api";
 import { Banner, Frame } from "../components/Frame";
 import type { Binding } from "../keys";
 import { adminRoute } from "../admin";
 import { presetAuditFilter, type AuditPreset } from "../adminAudit";
+import { presetSettingFocus } from "../adminSettings";
 import { fmtCost, fmtCount, fmtDuration, fmtMs, fmtPct, fmtWhen } from "../stats/chart";
 import { DEFAULT_RANGE, getStats, isEmpty, RANGES, type Range, type StatsView, storeNote } from "../stats/api";
 import { BarChart, BarList, LineChart, ShareBar } from "../stats/charts";
+import { currentTimezone, timezoneOffsetLabel } from "../timezone";
 import { useEnv } from "./env";
 import "../stats/stats.css";
 
@@ -178,7 +180,27 @@ export function StatsSection(): JSX.Element {
         <button type="button" class="tool st-refresh" onMouseDown={(e) => e.preventDefault()} onClick={() => void load(range())} disabled={busy()} title="Read the numbers again (r)">
           refresh (r)
         </button>
-        <span class="st-utc">times are UTC</span>
+        <Show
+          when={!!env.me && isSuperAdmin(env.me)}
+          fallback={
+            <span class="st-utc">
+              {currentTimezone() ? `times are ${currentTimezone()} (${timezoneOffsetLabel(currentTimezone())})` : "times are UTC"}
+            </span>
+          }
+        >
+          <button
+            type="button"
+            class="linklike st-utc"
+            title="Change display timezone in Admin → Server"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
+              presetSettingFocus("timezone");
+              env.router.navigate(adminRoute("server"));
+            }}
+          >
+            {currentTimezone() ? `times are ${currentTimezone()} (${timezoneOffsetLabel(currentTimezone())})` : "times are UTC"}
+          </button>
+        </Show>
       </div>
       <div
         id="stats-root"
@@ -227,7 +249,22 @@ export function StatsSection(): JSX.Element {
             )}
           </Show>
           <Show when={!v()!.ai && !v()!.clusters}>
-            <p class="st-note">The assistant is off on this server: the AI numbers stay empty.</p>
+            <p class="st-note">
+              The assistant is off on this server: the AI numbers stay empty.
+              <Show when={!!env.me && isSuperAdmin(env.me)}>
+                {" "}
+                <button
+                  type="button"
+                  class="btn banner-jump"
+                  onClick={() => {
+                    presetSettingFocus("feature-ai");
+                    env.router.navigate(adminRoute("server"));
+                  }}
+                >
+                  Open Server → feature-ai
+                </button>
+              </Show>
+            </p>
           </Show>
 
           <h2 class="st-h">AI usage</h2>

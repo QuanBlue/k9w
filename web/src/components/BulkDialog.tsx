@@ -215,7 +215,7 @@ export default function BulkDialog(props: BulkDialogProps): JSX.Element {
             />
           </Show>
           <div class="row">
-            <button type="submit" class="btn" classList={{ "btn-danger": danger }} disabled={!ready()}>
+            <button type="submit" class="btn" classList={{ "btn-danger": danger, "btn-save": !danger }} disabled={!ready()}>
               &lt;{verb.title}&gt;
             </button>
             <button ref={(el) => word === undefined && action !== "scale" && focusOn(el)} type="button" class="btn btn-dim" onClick={() => props.onClose()}>

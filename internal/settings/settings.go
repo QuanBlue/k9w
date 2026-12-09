@@ -100,6 +100,7 @@ var Keys = []Key{
 	{"kubeconfig", GroupNetwork, KindString, "", true, nil},
 	{"context", GroupNetwork, KindString, "", true, nil},
 	{"log-level", GroupNetwork, KindString, "info", false, LogLevels},
+	{"timezone", GroupNetwork, KindString, "", false, nil},
 	{"backup-enabled", GroupBackup, KindBool, "true", false, nil},
 	{"backup-s3-endpoint", GroupBackup, KindString, "", false, nil},
 	{"backup-s3-bucket", GroupBackup, KindString, "", false, nil},
@@ -223,6 +224,8 @@ func Value(cfg *config.Config, key string) string {
 		return cfg.Context
 	case "log-level":
 		return strings.ToLower(cfg.LogLevel.String())
+	case "timezone":
+		return cfg.Timezone
 	}
 	o := cfg.ObjectBackup
 	switch key {

@@ -54,9 +54,7 @@ export interface ClusterEditExtraTab {
  */
 export const CLUSTER_EDIT_TABS: readonly ClusterEditTabDef[] = [
   { id: "general", label: "General", shortcut: "e", visible: () => true },
-  { id: "look", label: "Label & colour", shortcut: "m", visible: () => true },
   { id: "access", label: "Access", shortcut: "x", visible: () => true },
-  { id: "rbac", label: "RBAC YAML", shortcut: "y", visible: ({ restricted }) => !restricted },
   { id: "metrics", label: "Metrics source", shortcut: "p", visible: () => true },
   { id: "rightsizing", label: "Right-sizing", shortcut: "shift-r", visible: ({ restricted }) => !restricted },
 ];
@@ -75,10 +73,22 @@ export function visibleTabsFor(
   return [...base, ...extra];
 }
 
-/** Picks the requested tab when visible, otherwise the first visible tab. */
-export function initialTabFor(tabs: readonly ClusterEditTab[], requested?: ClusterEditTabId): ClusterEditTabId {
+/** Maps folded section aliases ("look", "rbac") to their parent tab and checks visibility. */
+export function resolveTabId(tabs: readonly ClusterEditTab[], requested?: ClusterEditTabId, restricted?: boolean): ClusterEditTabId {
+  const isRestricted = restricted ?? !tabs.some((t) => t.id === "rbac" || t.id === "rightsizing");
+  if (requested === "look") return tabs.some((t) => t.id === "general") ? "general" : (tabs[0]?.id ?? "general");
+  if (requested === "rbac") {
+    if (tabs.some((t) => t.id === "rbac")) return "rbac";
+    if (!isRestricted && tabs.some((t) => t.id === "access")) return "access";
+    return tabs[0]?.id ?? "general";
+  }
   if (requested && tabs.some((t) => t.id === requested)) return requested;
   return tabs[0]?.id ?? "general";
+}
+
+/** Picks the requested tab when visible, otherwise the first visible tab. */
+export function initialTabFor(tabs: readonly ClusterEditTab[], requested?: ClusterEditTabId, restricted?: boolean): ClusterEditTabId {
+  return resolveTabId(tabs, requested, restricted);
 }
 
 /** Steps to the next (+1) or previous (-1) visible tab, wrapping at the ends. */

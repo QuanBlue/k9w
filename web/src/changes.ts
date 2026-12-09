@@ -3,6 +3,7 @@
 
 import { request } from "./api";
 import { visible } from "./text/visible";
+import { formatYMDHMS } from "./timezone";
 import type { Col, Row } from "./ws/protocol";
 
 export interface ObjectVersion {
@@ -64,13 +65,9 @@ export function changeText(v: Pick<ObjectVersion, "changes" | "baseline">): stri
   return v.changes.join(", ") || "changed";
 }
 
-const two = (n: number) => String(n).padStart(2, "0");
-
-/** Local time, in a form that sorts as text. */
+/** Configured/local time, in a form that sorts as text. */
 export function timeText(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
+  return formatYMDHMS(iso, undefined, iso);
 }
 
 export function changeRows(ns: string, versions: readonly ObjectVersion[]): Row[] {

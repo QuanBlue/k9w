@@ -127,7 +127,7 @@ export function PrimaryDialog(props: {
             </div>
           </Show>
           <div class="row">
-            <button type="submit" class="btn" disabled={props.restricted} title={props.restricted ? CONNECTION_ADMIN_ONLY : undefined}>
+            <button type="submit" class="btn btn-save" disabled={props.restricted} title={props.restricted ? CONNECTION_ADMIN_ONLY : undefined}>
               &lt;Save&gt;
             </button>
             <button ref={cancel} type="button" class="btn btn-dim" onClick={() => props.onCancel()}>

@@ -177,6 +177,8 @@ type Options struct {
 	FeaturesFn func() config.Features
 	// ExecIdleFn, when set, overrides Config.ExecIdleTimeout dynamically.
 	ExecIdleFn func() time.Duration
+	// TimezoneFn, when set, supplies Config.Timezone dynamically at runtime.
+	TimezoneFn func() string
 	// Sizing gives the sizing report the metrics source of each cluster and the
 	// admin's defaults; nil: no cluster has a source, the defaults are built in.
 	Sizing SizingSources
@@ -211,6 +213,7 @@ type Server struct {
 	rightSizing     *rightsizing.Engine
 	rightSizingOn   func() bool
 	featuresFn      func() config.Features
+	timezoneFn      func() string
 	sizing          SizingSources
 	collector       *rightsizing.Collector
 	sizingMu        sync.Mutex
@@ -320,6 +323,7 @@ func New(o Options) (*Server, error) {
 		rightSizing:     o.RightSizing,
 		rightSizingOn:   o.RightSizingOn,
 		featuresFn:      o.FeaturesFn,
+		timezoneFn:      o.TimezoneFn,
 		sizing:          o.Sizing,
 		collector:       &rightsizing.Collector{},
 		accounts:        o.Accounts,

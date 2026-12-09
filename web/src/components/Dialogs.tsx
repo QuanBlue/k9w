@@ -117,7 +117,7 @@ export function ConfirmDialog(props: ConfirmProps): JSX.Element {
         </Show>
         {props.extra}
         <div class="row">
-          <button ref={ok} type="submit" class="btn" classList={{ "btn-danger": !!props.danger }} disabled={!match()}>
+          <button ref={ok} type="submit" class="btn" classList={{ "btn-danger": !!props.danger, "btn-save": !props.danger }} disabled={!match()}>
             &lt;{props.confirmLabel}&gt;
           </button>
           <button ref={cancel} type="button" class="btn btn-dim" onClick={() => props.onCancel()}>
@@ -139,7 +139,7 @@ export function LeaveDialog(props: { title: string; message: JSX.Element; saveLa
         <p>{props.message}</p>
       </div>
       <div class="row">
-        <button ref={save} type="button" class="btn" onClick={() => props.onSave()}>
+        <button ref={save} type="button" class="btn btn-save" onClick={() => props.onSave()}>
           &lt;{props.saveLabel ?? "Save"}&gt;
         </button>
         <button type="button" class="btn btn-danger" onClick={() => props.onDiscard()}>
@@ -260,7 +260,7 @@ export function ScaleDialog(props: { title: string; current: number | null | und
           />
         </div>
         <div class="row">
-          <button type="submit" class="btn" disabled={!valid()}>
+          <button type="submit" class="btn btn-save" disabled={!valid()}>
             &lt;OK&gt;
           </button>
           <button type="button" class="btn btn-dim" onClick={() => props.onCancel()}>

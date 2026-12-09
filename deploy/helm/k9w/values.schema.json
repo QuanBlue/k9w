@@ -159,6 +159,7 @@
       }
     },
     "features": {
+      "description": "Deployment defaults for runtime features; k9w:super-admin can override them live in Admin > Security / Server (Secret k9w-settings).",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -277,7 +278,8 @@
       }
     },
     "trustedProxies": {"type": "array", "items": {"$ref": "#/definitions/ipOrCidr"}},
-    "logLevel": {"enum": ["debug", "info", "warn", "error"]},
+    "logLevel": {"description": "Deployment default log level; live-editable in Admin > Server (Secret k9w-settings).", "enum": ["debug", "info", "warn", "error"]},
+    "timezone": {"description": "Display timezone (IANA name such as Asia/Ho_Chi_Minh or UTC; empty uses the browser's local timezone); live-editable in Admin > Server (Secret k9w-settings).", "type": "string"},
     "rbac": {
       "type": "object",
       "additionalProperties": false,
@@ -331,10 +333,11 @@
       }
     },
     "alerts": {
+      "description": "Per-cluster Telegram alerts and read-only group assistant chat, configured in Admin > Clusters (n).",
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "enabled": {"type": "boolean"},
+        "enabled": {"description": "Default primary-cluster alert switch (console switches in Admin > Clusters win at runtime) and triggers primary-cluster alert RBAC.", "type": "boolean"},
         "telegram": {
           "type": "object",
           "additionalProperties": false,

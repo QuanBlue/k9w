@@ -657,6 +657,35 @@ func TestLoad(t *testing.T) {
 			args:    []string{"--dev-kubeconfig", "--log-level", "loud"},
 			wantErr: "log-level",
 		},
+		{
+			name: "timezone flag",
+			args: []string{"--dev-kubeconfig", "--timezone", "Asia/Ho_Chi_Minh"},
+			check: func(t *testing.T, c *Config) {
+				if c.Timezone != "Asia/Ho_Chi_Minh" || c.Sources["timezone"] != "flag" {
+					t.Fatalf("timezone = %q (%q)", c.Timezone, c.Sources["timezone"])
+				}
+			},
+		},
+		{
+			name: "timezone env",
+			args: []string{"--dev-kubeconfig"},
+			env:  map[string]string{"K9W_TIMEZONE": "UTC"},
+			check: func(t *testing.T, c *Config) {
+				if c.Timezone != "UTC" || c.Sources["timezone"] != "env" {
+					t.Fatalf("timezone = %q (%q)", c.Timezone, c.Sources["timezone"])
+				}
+			},
+		},
+		{
+			name:    "bad timezone Local",
+			args:    []string{"--dev-kubeconfig", "--timezone", "Local"},
+			wantErr: "timezone",
+		},
+		{
+			name:    "bad timezone unknown",
+			args:    []string{"--dev-kubeconfig", "--timezone", "Mars/Olympus"},
+			wantErr: "timezone",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

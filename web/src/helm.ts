@@ -3,6 +3,7 @@
 
 import type { Features, HelmRevision } from "./api";
 import type { Action } from "./keys";
+import { formatYMDHMS } from "./timezone";
 import type { Col, Row } from "./ws/protocol";
 
 /** Group of the virtual resource the server adds to discovery. */
@@ -12,13 +13,10 @@ export const isHelmRes = (r: { group: string }) => r.group === HELM_GROUP;
 
 export const HISTORY_COLS: Col[] = ["REVISION", "UPDATED", "STATUS", "CHART", "APP VERSION", "DESCRIPTION"].map((name) => ({ name, priority: 0 }));
 
-const pad = (n: number) => String(n).padStart(2, "0");
-
-/** "2026-11-28 16:02:11" in the browser's time zone; "<unknown>" when the server has no time. */
+/** "2026-11-28 16:02:11" in the configured or browser's time zone; "<unknown>" when the server has no time. */
 export function formatUpdated(iso: string): string {
-  const d = new Date(iso);
-  if (!iso || Number.isNaN(d.getTime())) return "<unknown>";
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  if (!iso) return "<unknown>";
+  return formatYMDHMS(iso, undefined, "<unknown>");
 }
 
 /** Table rows of a release's history: the row name is the revision number. */

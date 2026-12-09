@@ -737,8 +737,16 @@ func TestTestToken(t *testing.T) {
 		t.Fatalf("rejected token leaked in error: %s", res.Error)
 	}
 
-	// Stored token remains testToken.
+	// Stored token remains testToken; TestClusterToken tests it without exposing it.
 	if c, err := e.s.clientCtx(ctx, primaryID); err != nil || c.token != testToken {
 		t.Fatalf("stored token changed: %v", err)
+	}
+	res, err = e.s.TestClusterToken(ctx, primaryID)
+	if err != nil || !res.OK || res.BotName != "k9w_test_bot" {
+		t.Fatalf("stored TestClusterToken: %+v %v", res, err)
+	}
+	res, err = e.s.TestClusterToken(ctx, "prod")
+	if err != nil || res.OK || res.Error == "" {
+		t.Fatalf("empty TestClusterToken: %+v %v", res, err)
 	}
 }

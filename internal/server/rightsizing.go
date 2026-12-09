@@ -44,6 +44,13 @@ func (s *Server) features() config.Features {
 	return f
 }
 
+func (s *Server) timezone() string {
+	if s.timezoneFn != nil {
+		return s.timezoneFn()
+	}
+	return s.cfg.Timezone
+}
+
 // DropRightSizing frees what the sizing report keeps in memory (the right-sizing
 // switch went off).
 func (s *Server) DropRightSizing() {

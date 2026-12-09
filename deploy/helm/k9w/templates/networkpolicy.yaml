@@ -3,14 +3,15 @@
 {{- $obs := include "k9w.objectStorage" . | fromJson -}}
 {{- $tg := (($.Values.alerts | default dict).telegram) | default dict -}}
 {{- $alertsOn := or (($.Values.alerts).enabled) (not (empty $tg.existingSecret)) (not (empty $tg.existingTokensSecret)) (not (empty (include "k9w.alertsValueTokens" . | fromJson))) -}}
+{{- $tgOpen := and (or $alertsOn (not (empty ($np.telegram).to))) (ne (toString ($np.telegram).enabled) "false") -}}
 {{- if $np.strict }}
 {{- if not $np.ingressFrom }}{{ fail "networkPolicy.strict: networkPolicy.ingressFrom is empty, so any pod could reach k9w; set it to your ingress controller or gateway pods" }}{{ end }}
 {{- if not $np.apiServer.cidrs }}{{ fail "networkPolicy.strict: networkPolicy.apiServer.cidrs is empty, so egress is open to any address on the API server ports; set it to the API server endpoint IPs" }}{{ end }}
 {{- if and $.Values.ai.enabled $np.ai.enabled (not $np.ai.to) }}{{ fail "networkPolicy.strict: networkPolicy.ai.to is empty, so egress to the model provider is open to any address; narrow it" }}{{ end }}
-{{- if and $.Values.ai.enabled $.Values.ai.metrics.prometheus.url $np.prometheus.enabled (not $np.prometheus.to) }}{{ fail "networkPolicy.strict: networkPolicy.prometheus.to is empty, so egress to the Prometheus is open to any address; narrow it" }}{{ end }}
+{{- if and $.Values.ai.enabled $np.prometheus.enabled (not $np.prometheus.to) }}{{ fail "networkPolicy.strict: networkPolicy.prometheus.to is empty, so egress to the Prometheus is open to any address; narrow it" }}{{ end }}
 {{- if and (($.Values.audit).webhook).url ($np.audit).enabled (not ($np.audit).to) }}{{ fail "networkPolicy.strict: networkPolicy.audit.to is empty, so egress to the audit webhook is open to any address; narrow it" }}{{ end }}
 {{- if and $alertsOn (ne (toString ($np.telegram).enabled) "false") (not ($np.telegram).to) }}{{ fail "networkPolicy.strict: networkPolicy.telegram.to is empty, so egress is open to any address on port 443; set it to the address ranges of api.telegram.org, or to your egress proxy" }}{{ end }}
-{{- if and (($.Values.rightsizing).enabled) (($np.metrics).enabled) (not ($np.metrics).to) }}{{ fail "networkPolicy.strict: networkPolicy.metrics.to is empty, so egress to the metrics source is open to any address on its ports; narrow it" }}{{ end }}
+{{- if and (($np.metrics).enabled) (not ($np.metrics).to) }}{{ fail "networkPolicy.strict: networkPolicy.metrics.to is empty, so egress to the metrics source is open to any address on its ports; narrow it" }}{{ end }}
 {{- if and $.Values.volumeStats.enabled (not $np.kubelet.cidrs) }}{{ fail "networkPolicy.strict: networkPolicy.kubelet.cidrs is empty, so egress is open to any address on the kubelet port; set it to the node address ranges" }}{{ end }}
 {{- if and $obs.on (not ($np.objectStorage).to) }}{{ fail "networkPolicy.strict: networkPolicy.objectStorage.to is empty, so egress to the object storage is open to any address; narrow it" }}{{ end }}
 {{- if and $obs.webIdentity (not ($np.objectStorage).stsTo) }}{{ fail "networkPolicy.strict: networkPolicy.objectStorage.stsTo is empty, so egress to STS is open to any address on its port; narrow it" }}{{ end }}
@@ -78,8 +79,8 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
     {{- end }}
-    {{- if and $.Values.ai.enabled $.Values.ai.metrics.prometheus.url $np.prometheus.enabled }}
-    # The Prometheus of the assistant (ai.metrics.prometheus.url and networkPolicy.prometheus.enabled).
+    {{- if and $.Values.ai.enabled $np.prometheus.enabled }}
+    # The Prometheus of the assistant (ai.metrics.prometheus or set in Admin > AI).
     # Without `to`, any address on these ports.
     - ports:
         {{- range $np.prometheus.ports }}
@@ -91,10 +92,9 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
     {{- end }}
-    {{- if and (($.Values.rightsizing).enabled) (($np.metrics).enabled) }}
-    # The metrics source of the right-sizing report (rightsizing.enabled and networkPolicy.metrics.enabled):
-    # the Prometheus or VictoriaMetrics set per cluster in the admin console. Without `to`, any address
-    # on these ports.
+    {{- if ($np.metrics).enabled }}
+    # The metrics source of the right-sizing report (set in Admin > Clusters or enabled at
+    # runtime in the console). Without `to`, any address on these ports.
     - ports:
         {{- range (($np.metrics).ports | default (list 9090 8428)) }}
         - port: {{ . }}
@@ -119,8 +119,8 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
     {{- end }}
-    {{- if and $alertsOn (ne (toString ($np.telegram).enabled) "false") }}
-    # api.telegram.org (alerts.enabled or Telegram tokens). Without `to`, any address on these ports.
+    {{- if $tgOpen }}
+    # api.telegram.org (alerts.enabled, Telegram tokens, or explicit networkPolicy.telegram.to). Without `to`, any address on these ports.
     - ports:
         {{- range (($np.telegram).ports | default (list 443)) }}
         - port: {{ . }}

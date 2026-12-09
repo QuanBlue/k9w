@@ -92,8 +92,8 @@
   --qr-bg: #ffffff;
   --qr-fg: #000000;
 
-  /* Derived from each theme: a quiet scrollbar thumb between the dim text and the page. */
-  --scroll-thumb: color-mix(in srgb, var(--dim) 45%, var(--bg));
+  /* Derived from each theme: a clearly visible scrollbar thumb between the dim text and the border. */
+  --scroll-thumb: color-mix(in srgb, var(--dim) 72%, var(--border));
 
   --row-h: 18px;
   /* Spacing: outer margin (grows with the window), gap between stacked blocks,
@@ -146,14 +146,14 @@
 }
 ::-webkit-scrollbar-track,
 ::-webkit-scrollbar-corner {
-  background: transparent;
+  background: color-mix(in srgb, var(--border) 35%, transparent);
 }
 ::-webkit-scrollbar-thumb {
   background: var(--scroll-thumb);
   border-radius: 4px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--dim);
+  background: var(--text);
 }
 ::-webkit-scrollbar-button {
   display: none;
@@ -970,19 +970,40 @@ body.splitting .admin-main {
 }
 .banner {
   flex: none;
+  margin: 4px 0;
+  padding: 8px 12px;
+  border: 1px solid var(--sep);
+  border-left-width: 3px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--sep) 24%, var(--bg));
 }
 .banner.err {
   color: var(--error);
+  border-color: color-mix(in srgb, var(--error) 45%, var(--sep));
+  border-left-color: var(--error);
+  background: color-mix(in srgb, var(--error) 10%, var(--bg));
 }
 .banner.warn {
   color: var(--pending);
+  border-color: color-mix(in srgb, var(--pending) 45%, var(--sep));
+  border-left-color: var(--pending);
+  background: color-mix(in srgb, var(--pending) 10%, var(--bg));
 }
 .banner.info {
   color: var(--dim);
+  border-color: color-mix(in srgb, var(--info-label) 35%, var(--sep));
+  border-left-color: var(--info-label);
+  background: color-mix(in srgb, var(--info-label) 8%, var(--bg));
   /* The class "info" is also the header's two-column grid (.info): a banner is a paragraph, and
      with the grid every <code> in it became a column of its own. */
   display: block;
-  margin: 0;
+  margin: 4px 0;
+}
+.banner-jump {
+  margin-left: 1ch;
+  padding: 1px 1ch;
+  font-size: 0.92em;
+  vertical-align: baseline;
 }
 
 /* ---- Pulses dashboard (:pulses): a grid of tiles with counts and bar histories ---- */
@@ -2714,9 +2735,16 @@ button.link:hover {
   display: flex;
   align-items: center;
   gap: 8px;
+  padding: 2px 6px;
+  margin-left: -6px;
+  border-radius: 3px;
   color: var(--text) !important;
   font-weight: normal !important;
   cursor: pointer;
+  transition: background-color 120ms ease;
+}
+.check:hover:not(:has(:disabled)) {
+  background: color-mix(in srgb, var(--cursor-bg) 16%, transparent);
 }
 .check input[type="radio"] {
   width: 16px;
@@ -2729,10 +2757,15 @@ button.link:hover {
   display: inline-flex;
   align-items: baseline;
   gap: 0.75ch;
+  padding: 2px 6px;
+  margin-left: -6px;
+  border: 1px solid transparent;
+  border-radius: 3px;
   color: var(--text) !important;
   font-weight: normal !important;
   cursor: pointer;
   user-select: none;
+  transition: background-color 120ms ease, border-color 120ms ease;
 }
 .k-check.k-check-disabled {
   opacity: 0.55;
@@ -2765,8 +2798,21 @@ button.link:hover {
   gap: 0 1ch;
   min-width: 0;
 }
-.k-check:hover:not(.k-check-disabled) .k-check-box {
-  color: var(--title);
+.k-check:hover:not(.k-check-disabled) {
+  background: color-mix(in srgb, var(--cursor-bg) 18%, transparent);
+  border-color: color-mix(in srgb, var(--dim) 45%, transparent);
+}
+.k-check.k-check-on:hover:not(.k-check-disabled) {
+  background: color-mix(in srgb, var(--on) 14%, var(--bg));
+  border-color: color-mix(in srgb, var(--on) 45%, transparent);
+}
+.k-check.k-check-off:hover:not(.k-check-disabled) {
+  background: color-mix(in srgb, var(--error) 12%, var(--bg));
+  border-color: color-mix(in srgb, var(--error) 45%, transparent);
+}
+.k-check:hover:not(.k-check-disabled) .k-check-box,
+.k-check:hover:not(.k-check-disabled) .k-check-state {
+  filter: brightness(1.15);
 }
 .k-check:has(> .k-check-in:focus-visible) {
   outline: 1px solid var(--focus);
@@ -2782,12 +2828,14 @@ input[type="checkbox"]:not(.k-check-in) {
   width: auto;
   height: auto;
   margin: 0;
-  padding: 0;
-  border: 0;
+  padding: 1px 3px;
+  border: 1px solid transparent;
+  border-radius: 3px;
   background: none;
   font: inherit;
   line-height: inherit;
   cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
 }
 input[type="checkbox"]:not(.k-check-in)::before {
   content: "[ ]";
@@ -2796,6 +2844,10 @@ input[type="checkbox"]:not(.k-check-in)::before {
 input[type="checkbox"]:not(.k-check-in):checked::before {
   content: "[x]";
   color: var(--on);
+}
+input[type="checkbox"]:not(.k-check-in):hover:not(:disabled) {
+  background: color-mix(in srgb, var(--cursor-bg) 18%, transparent);
+  border-color: color-mix(in srgb, var(--dim) 45%, transparent);
 }
 input[type="checkbox"]:not(.k-check-in):hover:not(:disabled)::before {
   color: var(--title);
@@ -2879,14 +2931,44 @@ input[type="checkbox"]:not(.k-check-in):disabled {
 .diff-add {
   color: var(--add);
 }
+.btn.btn-save:not(:disabled) {
+  color: var(--on);
+  border-color: color-mix(in srgb, var(--on) 65%, transparent);
+  background: color-mix(in srgb, var(--on) 12%, var(--bg));
+}
+.btn.btn-save:hover:not(:disabled),
+.btn.btn-save:focus-visible {
+  background: var(--on);
+  border-color: var(--on);
+  color: var(--btn-fg);
+}
+.btn.btn-discard:not(:disabled) {
+  color: var(--error);
+  border-color: color-mix(in srgb, var(--error) 60%, transparent);
+  background: color-mix(in srgb, var(--error) 10%, var(--bg));
+}
+.btn.btn-discard:hover:not(:disabled),
+.btn.btn-discard:focus-visible {
+  background: var(--error);
+  border-color: var(--error);
+  color: var(--btn-fg);
+}
 .btn-danger {
   color: var(--error);
   border-color: var(--error);
+}
+.btn-danger:not(:disabled) {
+  background: color-mix(in srgb, var(--error) 12%, var(--bg));
 }
 .btn-danger:hover:not(:disabled),
 .btn-danger:focus-visible {
   background: var(--error);
   color: var(--btn-fg);
+}
+.btn.btn-save:disabled,
+.btn.btn-discard:disabled,
+.btn.btn-danger:disabled {
+  opacity: 0.45;
 }
 .help-off {
   color: var(--dim);
@@ -3195,8 +3277,19 @@ input[type="checkbox"]:not(.k-check-in):disabled {
 }
 .set-note {
   flex: none;
-  margin: 8px 0 0;
+  margin: 8px 0 4px;
+  padding: 7px 11px;
+  border: 1px solid color-mix(in srgb, var(--info-label) 35%, var(--sep));
+  border-left: 3px solid var(--info-label);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--info-label) 8%, var(--bg));
   color: var(--dim);
+}
+.set-note.set-note-warn {
+  color: var(--pending);
+  border-color: color-mix(in srgb, var(--pending) 45%, var(--sep));
+  border-left-color: var(--pending);
+  background: color-mix(in srgb, var(--pending) 10%, var(--bg));
 }
 .set-group {
   margin-top: calc(var(--row-h) * 0.9);
@@ -3733,7 +3826,12 @@ input[type="checkbox"]:not(.k-check-in):disabled {
 }
 .cl-readonly {
   flex: none;
-  padding: 2px 0 4px;
+  margin: 0 0 6px;
+  padding: 7px 11px;
+  border: 1px solid color-mix(in srgb, var(--pending) 45%, var(--sep));
+  border-left: 3px solid var(--pending);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--pending) 10%, var(--bg));
   color: var(--pending);
 }
 .cluster-gone {
@@ -3828,8 +3926,11 @@ input[type="checkbox"]:not(.k-check-in):disabled {
 }
 .cl-warn {
   color: var(--pending);
-  border-left: 2px solid var(--pending);
-  padding-left: 1ch;
+  padding: 6px 10px;
+  border: 1px solid color-mix(in srgb, var(--pending) 40%, var(--sep));
+  border-left: 3px solid var(--pending);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--pending) 10%, var(--bg));
 }
 /* a cell or word that warns without a frame: the MODE "shared identity" */
 .cl-warnc {
@@ -3923,7 +4024,6 @@ input[type="checkbox"]:not(.k-check-in):disabled {
   margin-top: 0;
   flex-wrap: wrap;
 }
-/* Hidden scrollbars: mouse wheel and j/k/arrows/PgUp/PgDn/g/G scroll vertically inside the box. */
 .rbac-yaml {
   margin: 0;
   padding: 8px 10px;
@@ -3932,16 +4032,12 @@ input[type="checkbox"]:not(.k-check-in):disabled {
   min-width: 0;
   overflow-x: hidden;
   overflow-y: auto;
-  scrollbar-width: none;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scroll-thumb) transparent;
   background: color-mix(in srgb, var(--sep) 50%, transparent);
   border: 1px solid var(--border);
   line-height: var(--row-h);
   user-select: text;
-}
-.rbac-yaml::-webkit-scrollbar {
-  display: none;
-  width: 0;
-  height: 0;
 }
 .rbac-yaml:focus {
   outline: none;
@@ -4048,10 +4144,13 @@ input[type="checkbox"]:not(.k-check-in):disabled {
   padding: 0;
   min-width: 0;
   display: grid;
-  /* The role column fits its longest choice, "k9w cluster admin" (17ch), with the padding, gap and caret. */
-  grid-template-columns: 9ch minmax(14ch, 1fr) 22ch minmax(18ch, 1.4fr) auto;
+  /* The role column fits its longest choice, "k9w cluster admin" (17ch), with the padding, gap and caret. Fixed 5th col aligns headers & rows. */
+  grid-template-columns: 9ch minmax(14ch, 1fr) 22ch minmax(18ch, 1.4fr) 14ch;
   gap: 6px 1.5ch;
-  align-items: start;
+  align-items: center;
+}
+.ac-row > .ac-del {
+  justify-self: end;
 }
 .ac-head {
   color: var(--info-label);
@@ -4258,7 +4357,14 @@ input[type="checkbox"]:not(.k-check-in):disabled {
   gap: 6px;
   align-items: center;
 }
-.role-tabs .k-select {
+.role-tabs > .btn {
+  flex: 1 1 auto;
+  justify-content: center;
+  text-align: center;
+}
+.role-tabs .k-select,
+.role-tabs .gl-filter {
+  flex: 0 0 auto;
   margin-left: auto;
 }
 /* The open page: a calm tint of the title colour and a rule under it, in every theme. */
@@ -4835,6 +4941,9 @@ mark.fh {
   border-bottom: 1px solid var(--sep);
 }
 .ce-tabs .ce-tab {
+  flex: 1 1 auto;
+  justify-content: center;
+  text-align: center;
   padding: 2px 1.4ch;
 }
 .ce-tabs .ce-tab:hover:not(:disabled) {
@@ -4847,6 +4956,10 @@ mark.fh {
   color: var(--title);
   font-weight: bold;
   box-shadow: inset 0 -2px 0 var(--title);
+}
+.ce-tabs .ce-tab.ce-tab-dirty {
+  border-color: color-mix(in srgb, var(--pending) 55%, var(--sep));
+  color: var(--pending);
 }
 .ce-tabs .ce-tab.ce-tab-err {
   box-shadow: inset 0 -2px 0 var(--error);
@@ -4871,6 +4984,56 @@ mark.fh {
 .ce-tabs .ce-tab:focus-visible .ce-dirty {
   color: inherit;
 }
+.ce-dirty-list {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.ce-dirty-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border: 1px solid color-mix(in srgb, var(--pending) 55%, var(--sep));
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--pending) 12%, var(--bg));
+  color: var(--pending);
+  text-decoration: none;
+  font-size: 0.9em;
+  line-height: 1.4;
+}
+.ce-dirty-pill:hover,
+.ce-dirty-pill:focus-visible {
+  background: color-mix(in srgb, var(--pending) 22%, var(--bg));
+  color: var(--text);
+  outline: none;
+}
+.ce-dirty-pill-active {
+  border-color: var(--title);
+  color: var(--title);
+}
+.ce-section {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--sep);
+}
+.ce-section-title {
+  margin: 0 0 10px;
+  font: inherit;
+  font-weight: bold;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--info-label);
+}
+.ce-rbac-section .rbac {
+  height: 290px;
+  max-height: 45vh;
+  min-height: 180px;
+}
+.ce-rbac-section .rbac-yaml {
+  font-size: 0.9em;
+  line-height: calc(var(--row-h) * 0.9);
+}
 .ce-form {
   flex: 1 1 auto;
   min-height: 0;
@@ -4885,19 +5048,9 @@ mark.fh {
   min-width: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  scrollbar-width: none;
-  padding: 2px 2px 8px;
-}
-.ce-body::-webkit-scrollbar {
-  display: none;
-  width: 0;
-  height: 0;
-}
-.ce-body.ce-body-rbac {
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  padding-bottom: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scroll-thumb) transparent;
+  padding: 2px 6px 8px 2px;
 }
 .ce-body .cl-grid {
   grid-template-columns: 15ch minmax(0, 1fr);
@@ -4918,6 +5071,13 @@ mark.fh {
   align-items: center;
   min-height: 28px;
 }
+.ce-readonly-tab {
+  padding: 8px 12px;
+  border: 1px solid color-mix(in srgb, var(--info-label) 35%, var(--sep));
+  border-left: 3px solid var(--info-label);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--info-label) 8%, var(--bg));
+}
 .ce-sizing p,
 .ce-readonly-tab p {
   margin: 0;
@@ -4931,16 +5091,46 @@ mark.fh {
   margin-top: 6px;
   padding-top: 8px;
 }
-/* Edit cluster > RBAC YAML: a smaller manifest text, and its Copy / Download / Applied in the save bar
-   (left of Save / Discard) instead of a second row of buttons. */
-.ce-body-rbac .rbac-yaml {
-  font-size: 0.9em;
-  line-height: calc(var(--row-h) * 0.9);
-}
+/* Edit cluster > RBAC YAML: Copy / Download / Applied in the save bar. */
 .ce-rbac-acts {
   display: flex;
   gap: 1.5ch;
   flex: none;
+}
+
+/* Centered keyboard shortcuts modal (? key across dialogs/modals). */
+.dialog-confirm.dialog-keys {
+  width: min(560px, 92vw);
+}
+.al-keys-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+.al-keys-title {
+  border-bottom: 0;
+  padding: 0;
+  margin: 0;
+}
+.al-keys-grid {
+  display: grid;
+  grid-template-columns: repeat(2, max-content minmax(0, 1fr));
+  gap: 5px 2ch;
+  margin: 0;
+}
+.al-keys-grid dt {
+  color: var(--title);
+  white-space: nowrap;
+}
+.al-keys-grid dd {
+  margin: 0;
+  color: var(--dim);
+}
+@media (max-width: 640px) {
+  .al-keys-grid {
+    grid-template-columns: max-content minmax(0, 1fr);
+  }
 }
 
 /* Access tab view rows & inline row actions */
@@ -4956,6 +5146,7 @@ mark.fh {
 }
 .ac-acts {
   display: flex;
+  justify-content: flex-end;
   align-items: center;
   gap: 0.5ch;
   min-height: 28px;

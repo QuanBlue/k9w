@@ -41,10 +41,10 @@ const primary: AdminCluster = {
 
 describe("clusterEdit pure helpers", () => {
   it("filters tabs by role and supports pluggable extra tabs (e.g. Alerts)", () => {
-    expect(visibleTabsFor(remote, false).map((t) => t.id)).toEqual(["general", "look", "access", "rbac", "metrics", "rightsizing"]);
-    expect(visibleTabsFor(primary, false).map((t) => t.id)).toEqual(["general", "look", "access", "rbac", "metrics", "rightsizing"]);
-    expect(visibleTabsFor(remote, true).map((t) => t.id)).toEqual(["general", "look", "access", "metrics"]);
-    expect(visibleTabsFor(primary, true).map((t) => t.id)).toEqual(["general", "look", "access", "metrics"]);
+    expect(visibleTabsFor(remote, false).map((t) => t.id)).toEqual(["general", "access", "metrics", "rightsizing"]);
+    expect(visibleTabsFor(primary, false).map((t) => t.id)).toEqual(["general", "access", "metrics", "rightsizing"]);
+    expect(visibleTabsFor(remote, true).map((t) => t.id)).toEqual(["general", "access", "metrics"]);
+    expect(visibleTabsFor(primary, true).map((t) => t.id)).toEqual(["general", "access", "metrics"]);
 
     const alertsTab: ClusterEditExtraTab = {
       id: "alerts",
@@ -59,29 +59,31 @@ describe("clusterEdit pure helpers", () => {
       dirty: () => false,
       render: () => null,
     };
-    expect(visibleTabsFor(remote, false, [alertsTab]).map((t) => t.id)).toEqual(["general", "look", "access", "rbac", "metrics", "rightsizing", "alerts"]);
-    expect(visibleTabsFor(remote, true, [superOnlyExtra]).map((t) => t.id)).toEqual(["general", "look", "access", "metrics"]);
+    expect(visibleTabsFor(remote, false, [alertsTab]).map((t) => t.id)).toEqual(["general", "access", "metrics", "rightsizing", "alerts"]);
+    expect(visibleTabsFor(remote, true, [superOnlyExtra]).map((t) => t.id)).toEqual(["general", "access", "metrics"]);
     expect(visibleTabsFor(remote, false, [superOnlyExtra]).map((t) => t.id)).toContain("alerts");
   });
 
-  it("picks initial tab, steps with wrapping, and maps digit keys", () => {
+  it("picks initial tab, resolves folded aliases, steps with wrapping, and maps digit keys", () => {
     const all = visibleTabsFor(remote, false);
     const restr = visibleTabsFor(remote, true);
 
     expect(initialTabFor(all, "metrics")).toBe("metrics");
+    expect(initialTabFor(all, "look")).toBe("general");
+    expect(initialTabFor(all, "rbac")).toBe("access");
     expect(initialTabFor(restr, "rbac")).toBe("general");
     expect(initialTabFor([], "metrics")).toBe("general");
 
-    expect(stepTab(all, "general", 1)).toBe("look");
+    expect(stepTab(all, "general", 1)).toBe("access");
     expect(stepTab(all, "general", -1)).toBe("rightsizing");
     expect(stepTab(all, "rightsizing", 1)).toBe("general");
     expect(stepTab([], "general", 1)).toBe("general");
 
-    expect(tabIndexFromKey("1", 6)).toBe(0);
-    expect(tabIndexFromKey("6", 6)).toBe(5);
-    expect(tabIndexFromKey("7", 6)).toBe(-1);
-    expect(tabIndexFromKey("0", 6)).toBe(-1);
-    expect(tabIndexFromKey("a", 6)).toBe(-1);
+    expect(tabIndexFromKey("1", 4)).toBe(0);
+    expect(tabIndexFromKey("4", 4)).toBe(3);
+    expect(tabIndexFromKey("5", 4)).toBe(-1);
+    expect(tabIndexFromKey("0", 4)).toBe(-1);
+    expect(tabIndexFromKey("a", 4)).toBe(-1);
   });
 
   it("builds General form, validates without label/color, and builds General body for super-admin and restricted admin", () => {

@@ -143,13 +143,17 @@ func (s *Server) handleMeDenied(w http.ResponseWriter, r *http.Request, id kube.
 			idleExpiresAt = idle.UTC().Format(time.RFC3339)
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	m := map[string]any{
 		"username": id.Username, "groups": groups, "csrfToken": s.auth.CSRFToken(r), "mode": mode, "version": s.version,
 		"basePath": s.cfg.BasePath, "noAccess": true, "expiresAt": expiresAt, "idleExpiresAt": idleExpiresAt,
 		"features": s.features(), "inCluster": s.cfg.Mode == config.ModeInCluster,
 		"superAdmin": !s.cfg.Dev && kube.IsSuperAdmin(groups), "adminClusters": s.adminClusters(id.Username, groups),
 		"topRole": s.topRole(id.Username, groups),
-	})
+	}
+	if tz := s.timezone(); tz != "" {
+		m["timezone"] = tz
+	}
+	writeJSON(w, http.StatusOK, m)
 }
 
 // adminClusters are the clusters whose k9w cluster admin the account is (its
@@ -240,9 +244,10 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, id kube.Identi
 		AdminClusters []string `json:"adminClusters"`
 		// TopRole is the highest access-table role of the account on any cluster,
 		// for the user guide only (it hides what the account can do nowhere).
-		TopRole string `json:"topRole"`
+		TopRole  string `json:"topRole"`
+		Timezone string `json:"timezone,omitempty"`
 	}{id.Username, groups, features, s.auth.CSRFToken(r), mode, sc.info.DisplayName, s.version, k8s, stepUp, s.cfg.BasePath, sc.info.ID, accessOf(sc), ai, expiresAt, idleExpiresAt, s.cfg.Mode == config.ModeInCluster, s.protectedFor(id),
-		!s.cfg.Dev && kube.IsSuperAdmin(groups), s.adminClusters(id.Username, groups), s.topRole(id.Username, groups)})
+		!s.cfg.Dev && kube.IsSuperAdmin(groups), s.adminClusters(id.Username, groups), s.topRole(id.Username, groups), s.timezone()})
 }
 
 // topRole is the highest access-table role of the account on any cluster

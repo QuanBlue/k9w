@@ -47,7 +47,7 @@
 {{- fail "strategy: RollingUpdate needs replicaCount above 1: one pod does not watch for what another changes, so two must never run at once" -}}
 {{- end -}}
 {{- $startup := .Values.startupProbe | default dict -}}
-{{- /* Telegram alerts: alerts.telegram.existingSecret mounts the primary cluster's bot token from an existing Secret; alerts.telegram.token, alerts.telegram.tokens (in <fullname>-alerts-tokens) or alerts.telegram.existingTokensSecret mount a per-cluster tokens directory. Without a deployment token for a cluster, its token is set in Admin > Clusters (n) or Admin > Alerts and kept sealed in the Secret k9w-alerts. */ -}}
+{{- /* Telegram alerts: alerts.telegram.existingSecret mounts the primary cluster's bot token from an existing Secret; alerts.telegram.token, alerts.telegram.tokens (in <fullname>-alerts-tokens) or alerts.telegram.existingTokensSecret mount a per-cluster tokens directory. Without a deployment token for a cluster, its token is set in Admin > Clusters (n) and kept sealed in the Secret k9w-alerts. */ -}}
 {{- $alerts := .Values.alerts | default dict -}}
 {{- $tg := $alerts.telegram | default dict -}}
 {{- $alertsValueTokens := not (empty (include "k9w.alertsValueTokens" . | fromJson)) -}}
@@ -197,7 +197,7 @@ spec:
               value: {{ .Values.features.secretReveal | quote }}
             - name: K9W_FEATURE_PORT_FORWARD
               value: {{ .Values.features.portForward | quote }}
-            {{- if and .Values.features.portForward .Values.portForwardOrigin }}
+            {{- if .Values.portForwardOrigin }}
             - name: K9W_PORT_FORWARD_ORIGIN
               value: {{ .Values.portForwardOrigin | trim | quote }}
             {{- end }}
@@ -219,6 +219,10 @@ spec:
               value: {{ join "," .Values.trustedProxies | quote }}
             - name: K9W_LOG_LEVEL
               value: {{ .Values.logLevel | quote }}
+            {{- with .Values.timezone }}
+            - name: K9W_TIMEZONE
+              value: {{ . | quote }}
+            {{- end }}
             {{- if $persist }}
             # The audit log (audit.jsonl) is kept here.
             - name: K9W_DATA_DIR

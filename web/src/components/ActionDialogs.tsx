@@ -117,7 +117,7 @@ function SetImageDialog(props: ActionDialogProps): JSX.Element {
           </Show>
           <Show when={invalid()}>{(m) => <p class="confirm-warn" role="alert">{m()}</p>}</Show>
           <div class="row">
-            <button type="submit" class="btn" disabled={!valid() || busy()}>
+            <button type="submit" class="btn btn-save" disabled={!valid() || busy()}>
               &lt;OK&gt;
             </button>
             <button type="button" class="btn btn-dim" onClick={request}>
@@ -255,7 +255,7 @@ function DrainDialog(props: ActionDialogProps): JSX.Element {
             {check("force", "Force (pods without a controller)")}
             <Show when={drainFormError(f()) ?? err()}>{(m) => <p class="confirm-warn" role="alert">{m()}</p>}</Show>
             <div class="row">
-              <button type="submit" class="btn" disabled={!!drainFormError(f()) || stage() === "planning"}>
+              <button type="submit" class="btn btn-save" disabled={!!drainFormError(f()) || stage() === "planning"}>
                 &lt;OK&gt;
               </button>
               <button type="button" class="btn btn-dim" onClick={() => props.onClose()}>

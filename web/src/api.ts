@@ -8,6 +8,7 @@ import { withBase } from "./base";
 import type { XTree } from "./xray";
 import { noteServerVersion } from "./version";
 import { currentCluster, DEFAULT_CLUSTER, isClusterScoped } from "./cluster";
+import { formatLocaleDateTime, noteServerTimezone } from "./timezone";
 import { createSignal } from "solid-js";
 
 /** The features of the newest /api/me answer, per cluster id: a settings change restarts the
@@ -69,6 +70,8 @@ export interface Me {
   /** The highest access-table role on any cluster ("" for none or in dev mode); custom counts as editor.
    * Absent on older servers. Only the user guide reads it. */
   topRole?: "" | AccessRole | "cluster-admin";
+  /** Server-configured IANA timezone for timestamps ("": browser local). */
+  timezone?: string;
 }
 
 /** The highest role of the account, whether a role covers every namespace, and the namespaces of its namespace-scoped roles. */
@@ -331,6 +334,7 @@ export async function getMe(o: { background?: boolean; cluster?: string } = {}):
   setCsrfToken(me.csrfToken ?? "");
   username = me.username;
   noteServerVersion(me.version);
+  noteServerTimezone(me.timezone);
   noteMeAi(me);
   if (me.features) setLatestFeatures((m) => ({ ...m, [me.clusterId ?? DEFAULT_CLUSTER]: me.features }));
   return me;
@@ -582,7 +586,7 @@ export function takeRecentFailures(): RecentFailures | undefined {
 
 export function recentFailuresText(f: RecentFailures): string {
   const when = new Date(f.last);
-  const at = Number.isNaN(when.getTime()) ? "" : `, the last at ${when.toLocaleString()}`;
+  const at = Number.isNaN(when.getTime()) ? "" : `, the last at ${formatLocaleDateTime(when)}`;
   const n = f.count === 1 ? "1 failed sign-in" : `${f.count} failed sign-ins`;
   return `${n} on your account since your last sign-in${at}. If that was not you, change your password.`;
 }

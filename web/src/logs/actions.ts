@@ -1,5 +1,6 @@
 // Log range presets (k9s keys 0-6) and the text for mark, copy and save.
 
+import { formatFileStamp, formatHMS } from "../timezone";
 import type { LogBuffer } from "./buffer";
 
 export interface Preset {
@@ -36,12 +37,9 @@ export function headRoom(held: number, cap: number, n: number): number {
   return Math.max(0, Math.min(n, cap - held));
 }
 
-const pad = (n: number) => String(n).padStart(2, "0");
-const hms = (d: Date) => `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-
 /** The separator "m" inserts (what a copy or save holds; the view draws it as a full-width rule). */
 export function markLine(d: Date): string {
-  return `── mark ${hms(d)} ──`;
+  return `── mark ${formatHMS(d)} ──`;
 }
 
 /** The label of a separator line ("── stream ended ──" gives "stream ended"), or undefined for any other line. */
@@ -63,7 +61,7 @@ export function linesText(buf: Pick<LogBuffer, "length" | "at">, withTs: boolean
 
 /** "<pod>-<container>-20261128-153000.log" */
 export function saveName(pod: string, container: string, d: Date): string {
-  const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+  const stamp = formatFileStamp(d);
   const safe = (s: string) => s.replace(/[^\w.-]+/g, "_");
   return `${[pod, container].filter(Boolean).map(safe).join("-")}-${stamp}.log`;
 }

@@ -201,6 +201,27 @@ func (s *Service) TestToken(ctx context.Context, tok string) (TokenTestResult, e
 	if !tokenRE.MatchString(tok) {
 		return TokenTestResult{}, invalidf("the bot token does not look like a Telegram bot token (123456:ABC...)")
 	}
+	return s.testResolvedToken(ctx, tok)
+}
+
+// TestClusterToken checks cluster's configured bot token (file or stored web
+// token) with Telegram's getMe without exposing it.
+func (s *Service) TestClusterToken(ctx context.Context, cluster string) (TokenTestResult, error) {
+	cluster, err := normCluster(cluster)
+	if err != nil {
+		return TokenTestResult{}, err
+	}
+	tok, _, err := s.token(ctx, cluster)
+	if err != nil {
+		if errors.Is(err, errNoToken) {
+			return TokenTestResult{Error: errNoToken.Error()}, nil
+		}
+		return TokenTestResult{}, err
+	}
+	return s.testResolvedToken(ctx, tok)
+}
+
+func (s *Service) testResolvedToken(ctx context.Context, tok string) (TokenTestResult, error) {
 	c, err := newClient(s.o.APIBase, tok, s.o.HTTPClient)
 	if err != nil {
 		return TokenTestResult{}, invalidf("the bot token does not look like a Telegram bot token (123456:ABC...)")

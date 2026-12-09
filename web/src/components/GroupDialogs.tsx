@@ -136,7 +136,7 @@ export function GroupDialog(props: {
           {err()}
         </div>
         <div class="row">
-          <button type="submit" class="btn" classList={{ "btn-danger": danger() }} disabled={!valid() || busy()}>
+          <button type="submit" class="btn" classList={{ "btn-danger": danger(), "btn-save": !danger() }} disabled={!valid() || busy()}>
             {busy() ? "<Creating…>" : "<Create>"}
           </button>
           <button type="button" class="btn btn-dim" onClick={() => guard.request()}>
@@ -244,7 +244,7 @@ export function MembersDialog(props: {
           </p>
         </Show>
         <div class="row">
-          <button type="submit" class="btn" disabled={picked().size === 0}>
+          <button type="submit" class="btn btn-save" disabled={picked().size === 0}>
             {"<Add>"}
           </button>
           <Show when={props.onNewUser}>

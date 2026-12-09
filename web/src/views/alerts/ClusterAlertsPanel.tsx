@@ -15,11 +15,13 @@
 
 import { createEffect, createMemo, createSignal, For, Match, onCleanup, onMount, Show, Switch, type JSX } from "solid-js";
 import { ApiError, errorText } from "../../api";
+import { formatLocaleDateTime, formatLocaleTime } from "../../timezone";
 import { withStepUp } from "../../auth/stepup";
 import { ConfirmDialog } from "../../components/Dialogs";
 import { Banner } from "../../components/Frame";
 import { SaveBar } from "../../components/SaveBar";
 import { Select } from "../../components/Select";
+import { ShortcutsModal } from "../../components/ShortcutsModal";
 import { isTypingTarget } from "../../keys";
 import {
   DEFAULT_MAX_PER_HOUR,
@@ -92,7 +94,7 @@ const DIALOG_KEYS: readonly (readonly [string, string])[] = [
   ["Esc", "Close dialog (asks if unsaved)"],
 ];
 
-const when = (s?: string) => (s ? new Date(s).toLocaleString() : "never");
+const when = (s?: string) => (s ? formatLocaleDateTime(s) : "never");
 const kindTitle = (k: Delivery["kind"]) => (k === "test" ? "Test message" : KIND_INFO[k].title);
 const noMouseFocus = (e: MouseEvent) => e.preventDefault();
 function ruleNsSummary(r: { include?: string[]; exclude?: string[] }): string {
@@ -161,6 +163,7 @@ export interface ClusterAlertsPanelProps {
   onFlash?: (msg: string, level?: "info" | "warn" | "err") => void;
   onDirtyChange?: (dirty: boolean) => void;
   onDisplayName?: (name: string) => void;
+  onOpenSetting?: (key: string) => void;
   ref?: (api: ClusterAlertsPanelHandle) => void;
 }
 
@@ -184,6 +187,7 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
   let listEl: HTMLDivElement | undefined;
   let alive = true;
   let tokenTestSeq = 0;
+  let storedTokenTested = false;
 
   const flash = (msg: string, level: "info" | "warn" | "err" = "info") => props.onFlash?.(msg, level);
   const focusList = () => queueMicrotask(() => listEl?.focus({ preventScroll: true }));
@@ -193,6 +197,7 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
       const v = await getClusterAlerts(props.cluster.id, { background });
       if (!alive) return;
       const prev = view();
+      if (!v.tokenSet || prev?.tokenSource !== v.tokenSource) storedTokenTested = false;
       setView(v);
       if (!keepErr) setErr("");
       if (v.linked && (!prev || !prev.linked || prev.linkedAt !== v.linkedAt)) setCode(null);
@@ -464,20 +469,77 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
       if (!props.embedded) flash("nothing to save", "warn");
       return null;
     }
-    const replacingToken = Boolean(v.tokenSet && !clearToken() && draftToken().trim() !== "");
-    const tokenBlocked = replacingToken && canEditToken() && tokenTest()?.state !== "ok";
-    const tokenReady = tokenDirty() && canEditToken() && !tokenBlocked;
-    const otherDirty = enabledDirty() || settingsDirty();
-    if (tokenBlocked && !otherDirty) {
-      const msg = "test the new bot token before saving it";
-      if (!props.embedded) {
-        setErr(msg);
-        flash(msg, "warn");
-      }
-      return msg;
-    }
+    const tok = draftToken().trim();
+    const hasDraftToken = canEditToken() && !clearToken() && tok !== "";
+    const checkStoredToken =
+      canManageBot() &&
+      !clearToken() &&
+      tok === "" &&
+      v.tokenSet &&
+      ((enabledDirty() && draftEnabled() === true) || (enabledVal() && settingsDirty() && !storedTokenTested));
+
     setSaving(true);
     setErr("");
+
+    // Test bot token connection automatically before saving changes.
+    if (hasDraftToken && tokenTest()?.state !== "ok") {
+      const seq = ++tokenTestSeq;
+      setTokenTest({ state: "running" });
+      try {
+        const res = await testClusterAlertToken(props.cluster.id, tok);
+        if (!alive) return null;
+        if (!res.ok) {
+          const detail = res.error || "token test failed";
+          const msg = `bot token test failed: ${detail}`;
+          if (seq === tokenTestSeq) setTokenTest({ state: "err", error: detail });
+          if (!props.embedded) {
+            setErr(msg);
+            flash(msg, "err");
+          }
+          setSaving(false);
+          return msg;
+        }
+        if (seq === tokenTestSeq) {
+          const text = res.botName ? `ok · @${res.botName} (${res.ms} ms)` : `ok (${res.ms} ms)`;
+          setTokenTest({ state: "ok", text });
+        }
+      } catch (e) {
+        const detail = errorText(e);
+        const msg = `bot token test failed: ${detail}`;
+        if (seq === tokenTestSeq) setTokenTest({ state: "err", error: detail });
+        if (!props.embedded) {
+          setErr(msg);
+          flash(msg, "err");
+        }
+        setSaving(false);
+        return msg;
+      }
+    } else if (checkStoredToken) {
+      try {
+        const res = await testClusterAlertToken(props.cluster.id, "");
+        if (!alive) return null;
+        if (!res.ok) {
+          const msg = `bot token test failed: ${res.error || "token test failed"}`;
+          if (!props.embedded) {
+            setErr(msg);
+            flash(msg, "err");
+          }
+          setSaving(false);
+          return msg;
+        }
+        storedTokenTested = true;
+      } catch (e) {
+        const msg = `bot token test failed: ${errorText(e)}`;
+        if (!props.embedded) {
+          setErr(msg);
+          flash(msg, "err");
+        }
+        setSaving(false);
+        return msg;
+      }
+    }
+
+    const tokenReady = tokenDirty() && canEditToken();
     let changedAnything = false;
     try {
       await withStepUp(async () => {
@@ -486,7 +548,7 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
             await deleteClusterAlertToken(props.cluster.id);
             setClearToken(false);
           } else {
-            await putClusterAlertToken(props.cluster.id, draftToken().trim());
+            await putClusterAlertToken(props.cluster.id, tok);
             ++tokenTestSeq;
             setDraftToken("");
             setTokenTest(null);
@@ -519,11 +581,6 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
       });
       await load(false);
       props.onChanged?.();
-      if (tokenBlocked) {
-        const msg = "alert settings saved; untested bot token was not saved (keeping current token)";
-        if (!props.embedded) flash(msg, "warn");
-        return msg;
-      }
       if (!props.embedded) flash(`alert settings saved for ${props.cluster.id}`);
       return null;
     } catch (e) {
@@ -775,43 +832,14 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
               data-act="keys"
               onMouseDown={noMouseFocus}
               onClick={() => {
-                setShowKeys((x) => !x);
-                focusList();
+                const opening = !showKeys();
+                setShowKeys(opening);
+                if (!opening) focusList();
               }}
             >
               ? keys
             </button>
           </p>
-          <Show when={showKeys()}>
-            <div class="al-keys-box" role="region" aria-label="Alerts keyboard shortcuts" data-keys-panel>
-              <div class="al-keys-head">
-                <span class="set-group-title al-keys-title">KEYBOARD SHORTCUTS</span>
-                <button
-                  type="button"
-                  class="tool set-ico"
-                  tabindex="-1"
-                  aria-label="Close keyboard shortcuts"
-                  onMouseDown={noMouseFocus}
-                  onClick={() => {
-                    setShowKeys(false);
-                    focusList();
-                  }}
-                >
-                  ×
-                </button>
-              </div>
-              <dl class="al-keys-grid">
-                <For each={DIALOG_KEYS}>
-                  {([k, desc]) => (
-                    <>
-                      <dt>{k}</dt>
-                      <dd>{desc}</dd>
-                    </>
-                  )}
-                </For>
-              </dl>
-            </div>
-          </Show>
           <Show when={err()}>
             <Banner level="err">{err()}</Banner>
           </Show>
@@ -1241,7 +1269,7 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
                               <p>
                                 In the group, send <code>/link {c().code}</code>
                               </p>
-                              <p class="set-meta">The code works once, until {new Date(c().expires).toLocaleTimeString()}. It is not shown again.</p>
+                              <p class="set-meta">The code works once, until {formatLocaleTime(c().expires)}. It is not shown again.</p>
                             </div>
                           )}
                         </Show>
@@ -1539,9 +1567,21 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
                       <section class="set-group" aria-label="Assistant in the group">
                         <h3 class="set-group-title">ASSISTANT IN THE GROUP</h3>
                         <Show when={!v().ai}>
-                          <p class="set-note">ⓘ The AI assistant is off, so the group gets alerts only.</p>
+                          <p class="set-note">
+                            ⓘ The AI assistant is off, so the group gets alerts only.
+                            <Show when={props.onOpenSetting}>
+                              {(openSetting) => (
+                                <>
+                                  {" "}
+                                  <button type="button" class="btn banner-jump" onClick={() => openSetting()("feature-ai")}>
+                                    Open Server → feature-ai
+                                  </button>
+                                </>
+                              )}
+                            </Show>
+                          </p>
                         </Show>
-                        <p class="set-note">⚠ Everyone in the group can ask and read answers; the assistant reads as the role below, never reads Secrets, and changes nothing.</p>
+                        <p class="set-note set-note-warn">⚠ Everyone in the group can ask and read answers; the assistant reads as the role below, never reads Secrets, and changes nothing.</p>
 
                         {/* Group questions */}
                         <div
@@ -1837,6 +1877,16 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
             />
           </Show>
       </div>
+      <Show when={showKeys()}>
+        <ShortcutsModal
+          title="Alerts keyboard shortcuts"
+          items={DIALOG_KEYS}
+          onClose={() => {
+            setShowKeys(false);
+            focusList();
+          }}
+        />
+      </Show>
       <Show when={unlinking()}>
         <ConfirmDialog
           title="Unlink the Telegram group"

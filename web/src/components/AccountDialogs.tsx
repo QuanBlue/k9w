@@ -3,6 +3,7 @@
 
 import type { NewAccess, PromotedLink } from "../api";
 import { nsProblem, SCOPED_OUT_NAMESPACE } from "../access";
+import { formatLocaleDateTime } from "../timezone";
 import { createSignal, For, onMount, Show, type JSX } from "solid-js";
 import { isDirty } from "../dirty";
 import { Modal, useDiscardGuard } from "./Dialogs";
@@ -174,7 +175,7 @@ export function UserDialog(props: {
           <p class="acct-hint">You get a one-time link. With it the user chooses their own password, then sets up two-factor sign-in.</p>
         </Show>
         <div class="row">
-          <button type="submit" class="btn" disabled={!valid()}>
+          <button type="submit" class="btn btn-save" disabled={!valid()}>
             {adding ? "<Create>" : "<Save>"}
           </button>
           <button type="button" class="btn btn-dim" onClick={() => guard.request()}>
@@ -265,7 +266,7 @@ export function EnrollLinkDialog(props: { user: string; url: string; expiresAt: 
         <div class="auth-notice" role="status">
           {copied()}
         </div>
-        <p class="acct-hint">It works once, until {new Date(props.expiresAt).toLocaleString()}. If it is lost or expired, reset the password (p) for a new one.</p>
+        <p class="acct-hint">It works once, until {formatLocaleDateTime(props.expiresAt)}. If it is lost or expired, reset the password (p) for a new one.</p>
         <div class="row">
           <button type="button" class="btn" onClick={() => void copy()}>
             &lt;Copy&gt;
@@ -360,7 +361,7 @@ export function ScopedUserDialog(props: {
           </div>
           <p class="acct-hint">No groups: the account gets this row only. You get a one-time link with which the user chooses their own password, then sets up two-factor sign-in.</p>
           <div class="row">
-            <button type="submit" class="btn" disabled={!valid()}>
+            <button type="submit" class="btn btn-save" disabled={!valid()}>
               &lt;Create&gt;
             </button>
             <button type="button" class="btn btn-dim" onClick={() => guard.request()}>

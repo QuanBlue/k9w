@@ -62,7 +62,14 @@ describe("MetricsDialog", () => {
       writable: true,
     });
     const onSave = vi.fn<(body: MetricsBody) => Promise<string | null>>();
-    const onTest = vi.fn<(body: MetricsBody) => Promise<MetricsTest>>();
+    const onTest = vi.fn<(body: MetricsBody) => Promise<MetricsTest>>().mockResolvedValue({
+      ok: true,
+      tookMs: 5,
+      version: "1.99.0",
+      targets: 4,
+      has: { volumes: true, nodeExporter: true, containers: true },
+      source: "override",
+    });
     const onClear = vi.fn<() => Promise<string | null>>();
     const onCancel = vi.fn();
 
@@ -149,6 +156,16 @@ describe("MetricsDialog", () => {
       secret: "s3cr3t",
       timeout: "15s",
     });
+
+    // Save without prior successful Test: auto-tests and blocks Save when unreachable, then succeeds when ok.
+    byId("ms-url").props.onInput({ currentTarget: { value: "https://vmselect2.internal:8481" } });
+    onTest.mockResolvedValueOnce({ ok: false, error: "dial tcp: refused", tookMs: 2, targets: 0, has: { volumes: false, nodeExporter: false, containers: false }, source: "override" });
+    await form.props.onSubmit({ preventDefault: vi.fn() });
+    expect(textOf(root)).toContain("refused");
+    expect(onSave).toHaveBeenCalledTimes(2);
+    onSave.mockResolvedValueOnce(null);
+    await form.props.onSubmit({ preventDefault: vi.fn() });
+    expect(onSave).toHaveBeenCalledTimes(3);
 
     // Cancel button triggers discard guard request -> onCancel.
     btn("Cancel").props.onClick();

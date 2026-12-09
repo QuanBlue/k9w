@@ -8,6 +8,7 @@ import type { Row } from "../guide/content";
 import { columnMatches, termMatches, type GColumn, type GPage, type Tone } from "../glossary";
 import { Modal } from "./Dialogs";
 import { Hints } from "./MenuBox";
+import { ShortcutsModal } from "./ShortcutsModal";
 
 /** The class of a value chip: the table's colour classes. */
 export const toneClass = (t: Tone): string => `gl-chip gl-${t}`;
@@ -105,6 +106,7 @@ export function GlossaryDialog(props: { title: string; pages: readonly GPage[]; 
   const [page, setPage] = createSignal(Math.max(0, Math.min(props.start ?? 0, props.pages.length - 1)));
   const [q, setQ] = createSignal("");
   const [filtering, setFiltering] = createSignal(false);
+  const [showKeys, setShowKeys] = createSignal(false);
   const n = () => props.pages.length;
   /** The matches of the filter, page by page; pages with none are left out. */
   const hits = () =>
@@ -121,26 +123,34 @@ export function GlossaryDialog(props: { title: string; pages: readonly GPage[]; 
     queueMicrotask(() => filterEl?.focus());
   };
   return (
-    <Modal
-      title={props.title}
-      onCancel={props.onClose}
-      class="role-info dialog-glossary"
-      foot={
-        <Hints
-          items={[
-            [`1-${n()}`, "page"],
-            ["/", "filter"],
-            ["tab", "next"],
-            ["esc", "close"],
-          ]}
-        />
-      }
-    >
-      <div
-        class="auth-form role-form"
-        onKeyDown={(e) => {
-          if (e.target instanceof HTMLInputElement || e.ctrlKey || e.metaKey || e.altKey) return;
-          if (e.key === "/") {
+    <>
+      <Modal
+        title={props.title}
+        onCancel={props.onClose}
+        class="role-info dialog-glossary"
+        foot={
+          <Hints
+            items={[
+              [`1-${n()}`, "page"],
+              ["/", "filter"],
+              ["tab", "next"],
+              ["?", "keys"],
+              ["esc", "close"],
+            ]}
+          />
+        }
+      >
+        <div
+          class="auth-form role-form"
+          onKeyDown={(e) => {
+            if (e.target instanceof HTMLInputElement || e.ctrlKey || e.metaKey || e.altKey) return;
+            if (e.key === "?") {
+              e.preventDefault();
+              e.stopPropagation();
+              setShowKeys((x) => !x);
+              return;
+            }
+            if (e.key === "/") {
             e.preventDefault();
             e.stopPropagation();
             return openFilter();
@@ -222,6 +232,20 @@ export function GlossaryDialog(props: { title: string; pages: readonly GPage[]; 
           </button>
         </div>
       </div>
-    </Modal>
+      </Modal>
+      <Show when={showKeys()}>
+        <ShortcutsModal
+          title="Glossary shortcuts"
+          items={[
+            [`1-${n()}`, "Switch page"],
+            ["/", "Filter columns and terms"],
+            ["Tab", "Next control"],
+            ["?", "Toggle keyboard shortcuts"],
+            ["Esc", "Clear filter or close"],
+          ]}
+          onClose={() => setShowKeys(false)}
+        />
+      </Show>
+    </>
   );
 }

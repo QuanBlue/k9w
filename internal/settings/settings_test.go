@@ -34,7 +34,7 @@ func TestDefaultsMatchConfig(t *testing.T) {
 		if got := Value(c, k.Name); got != k.Default && !skip[k.Name] {
 			t.Errorf("%s: Default %q, config gives %q", k.Name, k.Default, got)
 		}
-		if k.Confirm != (k.Group == GroupNetwork && k.Name != "log-level") {
+		if k.Confirm != (k.Group == GroupNetwork && k.Name != "log-level" && k.Name != "timezone") {
 			t.Errorf("%s: confirm %v", k.Name, k.Confirm)
 		}
 	}

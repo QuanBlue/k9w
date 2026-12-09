@@ -171,7 +171,7 @@ export function ProposalCard(props: ProposalProps): JSX.Element {
           <Show
             when={props.conflict}
             fallback={
-              <button type="button" class="btn" classList={{ "btn-danger": c().kind === "delete" }} disabled={props.busy || block() !== null || !props.armed} onClick={() => props.onConfirm()} tabindex="-1">
+              <button type="button" class="btn" classList={{ "btn-danger": c().kind === "delete", "btn-save": c().kind !== "delete" }} disabled={props.busy || block() !== null || !props.armed} onClick={() => props.onConfirm()} tabindex="-1">
                 &lt;y&gt; {props.busy ? "working…" : "Confirm"}
               </button>
             }

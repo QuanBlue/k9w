@@ -810,6 +810,7 @@ describe("SettingsSection, PendingBanner, SettingsOverlays", () => {
     expect(textOf(root)).toContain("not-a-cidr");
     store.edit(settings[2]!, "bad-dur");
     expect(textOf(root)).toContain("Expected");
+    store.edit(settings[2]!, settings[2]!.value);
     store.edit(settings[1]!, "0s"); // durationProblems limit
 
     // Row action buttons (reset to default, undo, remove web value)
@@ -1204,6 +1205,58 @@ describe("SettingsSection: the last rows", () => {
     url.props.onKeyDown({ key: "Tab", preventDefault: pd });
     expect(pd).toHaveBeenCalledTimes(2);
     dispose();
+  });
+
+  it("validates external-url and listen on SaveBar and flashes on invalid settingSave", async () => {
+    const { env, view } = makeEnv(["k9w:super-admin"]);
+    const sUrl = setting({ key: "external-url", group: "sessions", kind: "string", value: "https://ok", default: "", source: "web" });
+    const sListen = setting({ key: "listen", group: "network", kind: "string", value: ":8080", default: ":8080", source: "web" });
+    h.getSettings.mockResolvedValue({ settings: [sUrl, sListen], restartedAt: "t1", file: "/data/settings.json", pending: null });
+
+    let stSec!: ReturnType<typeof createSettingsStore>;
+    const rSec = createNode("root");
+    const dSec = render(
+      () =>
+        createComponent(EnvCtx.Provider as any, {
+          value: env,
+          get children() {
+            stSec = createSettingsStore(env);
+            void stSec.reload();
+            return createComponent(SettingsSection as any, { store: stSec, section: "security" });
+          },
+        }) as any,
+      rSec,
+    );
+    await vi.advanceTimersByTimeAsync(20);
+    stSec.edit(sUrl, "ftp://bad-url");
+    expect(textOf(rSec)).toContain("Enter an http:// or https:// URL.");
+    const saveBtnSec = findAll(rSec, "button").find((b) => textOf(b).includes("Save"))!;
+    expect(saveBtnSec.props.disabled).toBe(true);
+    view().act({ action: "settingSave" } as Binding, {} as KeyboardEvent);
+    expect(env.flash).toHaveBeenCalledWith(expect.stringContaining("external-url"), "err");
+    expect(stSec.summary()).toBeNull();
+    dSec();
+
+    let stSrv!: ReturnType<typeof createSettingsStore>;
+    const rSrv = createNode("root");
+    const dSrv = render(
+      () =>
+        createComponent(EnvCtx.Provider as any, {
+          value: env,
+          get children() {
+            stSrv = createSettingsStore(env);
+            void stSrv.reload();
+            return createComponent(SettingsSection as any, { store: stSrv, section: "server" });
+          },
+        }) as any,
+      rSrv,
+    );
+    await vi.advanceTimersByTimeAsync(20);
+    stSrv.edit(sListen, "bad-port:99999");
+    expect(textOf(rSrv)).toContain("Enter host:port or :port (1-65535).");
+    const saveBtnSrv = findAll(rSrv, "button").find((b) => textOf(b).includes("Save"))!;
+    expect(saveBtnSrv.props.disabled).toBe(true);
+    dSrv();
   });
 
   it("supports custom sections/rows, row action icons, api cursor jumps, read-only custom activation, focused button Enter, and RestartOverlay Esc/backdrop", async () => {

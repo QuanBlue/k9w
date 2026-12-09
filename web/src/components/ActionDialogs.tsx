@@ -1,5 +1,5 @@
 // The set image and drain dialogs (docs/api.md D.3). Their own chunk, fetched on the first
-// i on a workload or r on a node.
+// i on a workload or shift-r on a node.
 
 import { createSignal, For, Match, onCleanup, onMount, Show, Switch, type JSX } from "solid-js";
 import { errorText, getObjectJson } from "../api";

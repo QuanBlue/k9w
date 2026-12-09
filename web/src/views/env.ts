@@ -62,6 +62,8 @@ export interface Env {
   usageHistory(): readonly Usage[];
   /** The namespace of the view, when the cluster's list of namespaces does not have it. */
   missingNs?(): string | undefined;
+  /** Opens the namespace picker modal for the active cluster. */
+  openNsPicker?(): void;
 }
 
 export const EnvCtx = createContext<Env>();

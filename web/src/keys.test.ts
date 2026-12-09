@@ -160,9 +160,11 @@ describe("keyboard dispatcher", () => {
   it("a view's own key wins over the generic table key (shift-r in Clusters is Right-sizing)", () => {
     expect(actionFor(ev("R"), VIEWS.clusters)).toBe("clusterSizing");
     expect(bindingsFor(VIEWS.clusters!).some((b) => b.action === "sortReady")).toBe(false);
-    // Elsewhere shift-r still sorts by READY.
+    // Elsewhere shift-r still sorts by READY, except on nodes where it drains.
     expect(actionFor(ev("R"), VIEWS.list)).toBe("sortReady");
     expect(actionFor(ev("R"), ["global", "nav", "table"])).toBe("sortReady");
+    expect(actionFor(ev("R"), VIEWS.nodes)).toBe("drain");
+    expect(actionFor(ev("r"), VIEWS.nodes)).toBeNull();
   });
 
   it("displays keys the k9s way", () => {

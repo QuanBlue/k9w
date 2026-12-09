@@ -1,7 +1,7 @@
 // Pure helpers of the Statistics charts: scales, ticks, number and time formats, the
 // geometry of bars and lines. No DOM, so the unit tests cover them.
 
-import { currentTimezone, formatHM, formatYMDHM, timezoneOffsetLabel } from "../timezone";
+import { currentTimezone, formatHM, formatYMDHM, isUtcOverride, timezoneOffsetLabel } from "../timezone";
 
 /** A "nice" axis: ticks from 0 up to a rounded maximum (1, 2, 2.5, 5 times a power of ten). */
 export function niceTicks(max: number, want = 4): { max: number; ticks: number[] } {
@@ -67,7 +67,7 @@ const two = (n: number) => String(n).padStart(2, "0");
 
 /** The axis label of a point: "14:00" for an hour (in configured timezone, or UTC), "11-30" for a UTC day. */
 export function fmtTick(t: number, step: "hour" | "day", tz?: string): string {
-  const zone = (tz ?? currentTimezone()).trim();
+  const zone = tz !== undefined ? tz.trim() : isUtcOverride() ? "UTC" : currentTimezone().trim();
   const ms = t * 1000;
   if (step === "hour" && zone && zone !== "UTC" && zone !== "Etc/UTC") {
     return formatHM(ms, zone);
@@ -78,7 +78,7 @@ export function fmtTick(t: number, step: "hour" | "day", tz?: string): string {
 
 /** The full time of a point for a tooltip: "2026-11-30 14:00 UTC" (or configured timezone) or "2026-11-30 (UTC day)". */
 export function fmtWhen(t: number, step: "hour" | "day", tz?: string): string {
-  const zone = (tz ?? currentTimezone()).trim();
+  const zone = tz !== undefined ? tz.trim() : isUtcOverride() ? "UTC" : currentTimezone().trim();
   const ms = t * 1000;
   if (step === "hour" && zone && zone !== "UTC" && zone !== "Etc/UTC") {
     return `${formatYMDHM(ms, zone)} ${timezoneOffsetLabel(zone, new Date(ms))}`;

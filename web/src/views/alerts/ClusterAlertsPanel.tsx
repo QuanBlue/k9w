@@ -1386,7 +1386,7 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
                                           placeholder="only ns (all)"
                                           value={(rule().include ?? []).join(", ")}
                                           onFocus={() => setSel(idxOf(rid))}
-                                          onChange={(e) => editRule(k, { include: parseList(e.currentTarget.value) })}
+                                          onInput={(e) => editRule(k, { include: parseList(e.currentTarget.value) })}
                                           onKeyDown={inputBlurKeys}
                                         />
                                         <input
@@ -1396,7 +1396,7 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
                                           placeholder="not ns (none)"
                                           value={(rule().exclude ?? []).join(", ")}
                                           onFocus={() => setSel(idxOf(rid))}
-                                          onChange={(e) => editRule(k, { exclude: parseList(e.currentTarget.value) })}
+                                          onInput={(e) => editRule(k, { exclude: parseList(e.currentTarget.value) })}
                                           onKeyDown={inputBlurKeys}
                                         />
                                         <button
@@ -1744,7 +1744,7 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
                                 placeholder="all that the role allows"
                                 value={s().identity.namespaces.join(", ")}
                                 onFocus={() => setSel(idxOf("namespaces"))}
-                                onChange={(e) => editSettings((st) => void (st.identity.namespaces = parseList(e.currentTarget.value)))}
+                                onInput={(e) => editSettings((st) => void (st.identity.namespaces = parseList(e.currentTarget.value)))}
                                 onKeyDown={inputBlurKeys}
                               />
                             </Show>

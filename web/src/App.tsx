@@ -73,6 +73,11 @@ const ClusterPicker = lazyDialog(
   "the cluster picker",
   (p) => p.onClose(),
 );
+const NsPicker = lazyDialog(
+  () => import("./components/NsPicker").then((m) => ({ default: m.NsPicker })),
+  "the namespace picker",
+  (p) => p.onClose(),
+);
 const ChangePasswordDialog = lazyDialog(
   () => import("./components/ChangePasswordDialog").then((m) => ({ default: m.ChangePasswordDialog })),
   "the password dialog",
@@ -210,6 +215,8 @@ export function App(props: AppProps): JSX.Element {
   const [clusters, setClusters] = createSignal<ClusterInfo[] | null>(null);
   const [clustersErr, setClustersErr] = createSignal<string | null>(null);
   const [ctxOpen, setCtxOpen] = createSignal(false);
+  const [nsOpen, setNsOpen] = createSignal(false);
+  const [nsPickerNames, setNsPickerNames] = createSignal<readonly string[] | null | undefined>(undefined);
   const [fullScreen, setFullScreen] = createSignal(false);
   // The assistant: closed, docked next to the view, or the whole page.
   const [aiMode, setAiMode] = createSignal<AiMode>("off");
@@ -447,7 +454,8 @@ export function App(props: AppProps): JSX.Element {
       return { kind: "cani" };
     }
     // Nor is right-sizing: /ns/<namespace>/rightsizing.
-    if (r.resource === RIGHTSIZING_RES && rightSizingOn()) {
+    if (r.resource === RIGHTSIZING_RES) {
+      if (!rightSizingOn()) return { kind: "error", message: "right-sizing is disabled; enable it in Admin › Clusters → Right-sizing" };
       if (r.name !== undefined) return { kind: "error", message: "right-sizing has no object views; open it with :rightsizing" };
       if (r.ns === CLUSTER_NS) {
         queueMicrotask(() => router.navigate({ ...r, ns: untrack(lastNs) }, { replace: true }));
@@ -456,7 +464,8 @@ export function App(props: AppProps): JSX.Element {
       return { kind: "rightsizing" };
     }
     // Nor are the person's port forwards: /ns/_/portforwards.
-    if (r.resource === PF_RES && forwardsOn()) {
+    if (r.resource === PF_RES) {
+      if (!forwardsOn()) return { kind: "error", message: "port forwarding is disabled; enable feature-portforward in Admin › Server" };
       return r.name === undefined ? { kind: "portforwards" } : { kind: "error", message: "port forwards have no object views; open the list with :pf" };
     }
     const hit = rg.byUrlName(r.resource) ?? (() => {
@@ -551,11 +560,38 @@ export function App(props: AppProps): JSX.Element {
     recallCursor: (path) => cursors.get(path),
     usageHistory,
     missingNs,
+    openNsPicker,
   };
+
+  function openNsPicker() {
+    setNsOpen(true);
+    const lim = restrictedNamespaces(props.me.access);
+    if (lim) {
+      setNsPickerNames(lim);
+      return;
+    }
+    void getNamespaces().then(
+      (n) => {
+        setNsNames([...n]);
+        setNsPickerNames(n);
+      },
+      () => setNsPickerNames(null),
+    );
+  }
 
   /** Esc at the top of the stack (a view opened with :, 0-9 or a link) has nowhere to go. */
   function back() {
     if (router.back()) return;
+    const r = route();
+    // Deep-linked URLs start with an empty stack; step up the route hierarchy instead of dead-ending.
+    if (r.view !== undefined && r.name !== undefined && r.resource !== "admin" && r.resource !== OVERVIEW_RES) {
+      router.navigate(r.view !== "describe" ? { cluster: r.cluster, ns: r.ns, resource: r.resource, name: r.name } : { cluster: r.cluster, ns: r.ns, resource: r.resource });
+      return;
+    }
+    if (r.name !== undefined && r.resource !== "admin") {
+      router.navigate({ cluster: r.cluster, ns: r.ns, resource: r.resource });
+      return;
+    }
     setFlash("top level: Esc has nothing to go back to. Open a view with :<resource>, or use the browser Back button", "warn");
   }
 
@@ -927,6 +963,7 @@ export function App(props: AppProps): JSX.Element {
       }
       return;
     }
+    if (document.querySelector("[data-menu]")) return; // open menus own their own keys (placed after helpOpen, which uses MenuBox too)
     if (!v) return;
     // Tab cycles the panes of the view and the assistant (panes.ts).
     if (e.key === "Tab" && !e.ctrlKey && !e.altKey && !e.metaKey && aiMode() === "panel" && v !== aiView && v.panes) {
@@ -1202,7 +1239,15 @@ export function App(props: AppProps): JSX.Element {
                   classList={{ "crumb-active": i() === crumbsFor(router.loc()).length - 1 }}
                   aria-current={i() === crumbsFor(router.loc()).length - 1 ? "page" : undefined}
                   tabindex="-1"
-                  onClick={() => c.at >= 0 && router.popTo(c.at)}
+                  onClick={() => {
+                    if (c.at >= 0) return router.popTo(c.at);
+                    const list = crumbsFor(router.loc());
+                    if (i() >= list.length - 1) return;
+                    const r = route();
+                    if (r.resource === "admin") router.navigate(adminRoute("users"));
+                    else if (i() === 0 && r.name !== undefined && r.view !== undefined) router.navigate({ cluster: r.cluster, ns: r.ns, resource: r.resource, name: r.name });
+                    else if (r.name !== undefined) router.navigate({ cluster: r.cluster, ns: r.ns, resource: r.resource });
+                  }}
                 >
                   &lt;{c.label}&gt;
                 </button>
@@ -1256,6 +1301,7 @@ export function App(props: AppProps): JSX.Element {
             <Toolbar
               canFilter={!!view()?.filter}
               onPress={press}
+              onHelp={() => setHelpOpen((x) => !x)}
               onTheme={() => setThemeOpen(true)}
               onGuide={() => setGuideOpen(true)}
               onAbout={() => setAboutOpen(true)}
@@ -1327,6 +1373,23 @@ export function App(props: AppProps): JSX.Element {
             onPick={switchCluster}
             onClose={() => {
               setCtxOpen(false);
+              focusView();
+            }}
+          />
+        </Show>
+        <Show when={nsOpen()}>
+          <NsPicker
+            names={nsPickerNames()}
+            favs={favourites()}
+            all={restrictedNamespaces(props.me.access) === null && route().resource !== CANI_RES}
+            current={route().ns === ALL_NS || route().ns === CLUSTER_NS ? "" : route().ns}
+            onPick={(ns) => {
+              setNsOpen(false);
+              switchNs(ns);
+              focusView();
+            }}
+            onClose={() => {
+              setNsOpen(false);
               focusView();
             }}
           />
@@ -1405,13 +1468,13 @@ export function App(props: AppProps): JSX.Element {
 }
 
 /** Buttons for the keys everyone needs, for people who do not know them yet. */
-function Toolbar(props: { canFilter: boolean; onPress: (key: string) => void; onTheme: () => void; onGuide: () => void; onAbout: () => void; onAdmin?: () => void; onAi?: () => void }): JSX.Element {
+function Toolbar(props: { canFilter: boolean; onPress: (key: string) => void; onHelp: () => void; onTheme: () => void; onGuide: () => void; onAbout: () => void; onAdmin?: () => void; onAi?: () => void }): JSX.Element {
   // A function: the Assistant button goes away when the server says this account may not use it.
   const items = (): { label: string; title: string; run: () => void; on?: () => boolean }[] => [
     { label: "← Back", title: "Back (Esc)", run: () => props.onPress("Escape") },
     { label: ": Command", title: "Open a view, e.g. pods, deploy, svc (:)", run: () => props.onPress(":") },
     { label: "/ Filter", title: "Filter the rows (/)", run: () => props.onPress("/"), on: () => props.canFilter },
-    { label: "? Help", title: "All keys of this view (?)", run: () => props.onPress("?") },
+    { label: "? Help", title: "All keys of this view (?)", run: () => props.onHelp() },
     { label: "Guide", title: "User guide: how to use k9w (:guide)", run: () => props.onGuide() },
     { label: "About", title: "About k9w: version, license, repository (:about)", run: () => props.onAbout() },
     { label: "Theme", title: "Pick a colour theme (:theme)", run: () => props.onTheme() },

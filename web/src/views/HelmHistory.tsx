@@ -3,7 +3,7 @@
 // so changes made with the helm CLI show up too.
 
 import { createEffect, createSignal, on, onCleanup, Show, type JSX } from "solid-js";
-import { errorText, getHelmHistory, rollbackHelm } from "../api";
+import { errorText, getHelmHistory, rollbackHelm, type HelmRevision } from "../api";
 import { withStepUp } from "../auth/stepup";
 import { ConfirmDialog } from "../components/Dialogs";
 import { disabledReason, writeErrorText } from "../writes";
@@ -11,6 +11,7 @@ import { helmHidden, HISTORY_COLS, historyRows } from "../helm";
 import type { Binding } from "../keys";
 import { formatRoute, type Route } from "../router";
 import { createTableModel } from "../table/model";
+import { currentTimezone, isUtcOverride, timezoneBadgeLabel, toggleUtcOverride } from "../timezone";
 import { useEnv } from "./env";
 import { focusGrid, tableKeys, TableFrame } from "./TableView";
 
@@ -21,6 +22,7 @@ export function HelmHistory(props: { route: Route }): JSX.Element {
   const m = createTableModel();
   onCleanup(() => m.dispose());
   const [err, setErr] = createSignal<string | null>(null);
+  const [revs, setRevs] = createSignal<HelmRevision[] | null>(null);
   const [dlg, setDlg] = createSignal<{ rev: number } | null>(null);
   const ns = () => props.route.ns;
   const name = () => props.route.name!;
@@ -45,6 +47,7 @@ export function HelmHistory(props: { route: Route }): JSX.Element {
           .then((r) => {
             if (!alive) return;
             const sel = m.selectedRow();
+            setRevs(r.revisions);
             m.apply({ id: "", t: "cols", cols: HISTORY_COLS });
             m.apply({ id: "", t: "rows", rows: historyRows(ns(), r.revisions) });
             const want = sel ?? (first && cursor ? { name: cursor.name } : undefined);
@@ -69,6 +72,20 @@ export function HelmHistory(props: { route: Route }): JSX.Element {
       });
       focusGrid();
     }),
+  );
+
+  createEffect(
+    on(
+      () => [currentTimezone(), isUtcOverride()],
+      () => {
+        const list = revs();
+        if (!list) return;
+        const sel = m.selectedRow();
+        m.apply({ id: "", t: "rows", rows: historyRows(ns(), list) });
+        if (sel) m.selectKeyWhere((row) => row.name === sel.name);
+      },
+      { defer: true },
+    ),
   );
 
   function values() {
@@ -130,7 +147,30 @@ export function HelmHistory(props: { route: Route }): JSX.Element {
 
   return (
     <>
-      <TableFrame m={m} title="History" scope={`${ns()}/${name()}`} label={`History of ${name()}`} error={err()} onActivate={values} />
+      <TableFrame
+        m={m}
+        title="History"
+        scope={`${ns()}/${name()}`}
+        label={`History of ${name()}`}
+        error={err()}
+        bar={
+          <div class="adm-toolbar">
+            <span />
+            <button
+              type="button"
+              class="tool"
+              classList={{ active: isUtcOverride() }}
+              aria-pressed={isUtcOverride()}
+              title="Toggle timestamps between configured timezone and UTC"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => toggleUtcOverride()}
+            >
+              tz: {timezoneBadgeLabel()}
+            </button>
+          </div>
+        }
+        onActivate={values}
+      />
       <Show when={dlg()} keyed>
         {(d) => (
           <ConfirmDialog

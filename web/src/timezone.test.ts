@@ -5,16 +5,24 @@ import {
   formatFileStamp,
   formatHM,
   formatHMS,
+  formatLogTimestamp,
   formatMDHMS,
+  formatYMD,
   formatYMDHM,
   formatYMDHMS,
+  formatCompactYMD,
+  isUtcOverride,
   isValidTimezone,
   noteServerTimezone,
+  setUtcOverrideMode,
+  timezoneBadgeLabel,
   timezoneOffsetLabel,
+  toggleUtcOverride,
 } from "./timezone";
 
 describe("timezone helpers", () => {
   afterEach(() => {
+    setUtcOverrideMode(false);
     noteServerTimezone("");
   });
 
@@ -50,5 +58,17 @@ describe("timezone helpers", () => {
     expect(timezoneOffsetLabel("UTC")).toBe("UTC");
     expect(timezoneOffsetLabel("Asia/Ho_Chi_Minh")).toBe("GMT+7");
     expect(commonTimezones()).toContain("UTC");
+
+    expect(formatYMD(iso)).toBe("2026-11-30");
+    expect(formatCompactYMD(iso)).toBe("20261130");
+    expect(formatLogTimestamp("2026-11-30T14:05:09.123456Z")).toBe("2026-11-30 21:05:09.123");
+    expect(timezoneBadgeLabel(new Date(iso))).toBe("Asia/Ho_Chi_Minh (GMT+7)");
+    expect(isUtcOverride()).toBe(false);
+    expect(toggleUtcOverride()).toBe(true);
+    expect(isUtcOverride()).toBe(true);
+    expect(timezoneBadgeLabel(new Date(iso))).toBe("UTC (override)");
+    expect(formatYMDHMS(iso)).toBe("2026-11-30 14:05:09");
+    expect(formatLogTimestamp("2026-11-30T14:05:09.123Z")).toBe("2026-11-30 14:05:09.123");
+    setUtcOverrideMode(false);
   });
 });

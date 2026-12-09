@@ -6,7 +6,9 @@
 // it to every flagged container of the workload. Its own chunk.
 
 import { batch, createEffect, createSignal, For, onCleanup, onMount, Show, untrack, type JSX } from "solid-js";
-import { errorText } from "../api";
+import { errorText, isSuperAdmin } from "../api";
+import { adminRoute } from "../admin";
+import { presetClusterEdit } from "../clusters";
 import { withStepUp } from "../auth/stepup";
 import { currentCluster } from "../cluster";
 import { ConfirmDialog } from "../components/Dialogs";
@@ -311,6 +313,18 @@ export default function RightSizingView(props: { route: Route }): JSX.Element {
   }
 
   const openExport = () => setDlg("export");
+  function cyclePeriod() {
+    const next = nextPeriod(period(), data().meta?.periods);
+    if (next.skipped.length) env.flash(`${next.skipped.join(" and ")} need${next.skipped.length > 1 ? "" : "s"} a Prometheus`, "info");
+    setPeriod(next.period);
+    reset();
+  }
+  function cycleGroup() {
+    if (groupsOf(tab()).length < 2) return env.flash("nothing to group here", "info");
+    setGroup(nextGroup(tab(), group()));
+    show();
+    env.flash(groupText(group()) ? `grouped ${groupText(group())}` : "every row");
+  }
 
   function act(b: Binding, e: KeyboardEvent) {
     // A dialog on top (the export list, the options) owns the keys.
@@ -328,20 +342,13 @@ export default function RightSizingView(props: { route: Route }): JSX.Element {
         return t && gotoTab(t.id);
       }
       case "rsGroup":
-        if (groupsOf(tab()).length < 2) return env.flash("nothing to group here", "info");
-        setGroup(nextGroup(tab(), group()));
-        show();
-        return env.flash(groupText(group()) ? `grouped ${groupText(group())}` : "every row");
+        return cycleGroup();
       case "rsOptions":
         return setDlg("options");
       case "rsExport":
         return openExport();
-      case "rsPeriod": {
-        const next = nextPeriod(period(), data().meta?.periods);
-        if (next.skipped.length) env.flash(`${next.skipped.join(" and ")} need${next.skipped.length > 1 ? "" : "s"} a Prometheus`, "info");
-        setPeriod(next.period);
-        return reset();
-      }
+      case "rsPeriod":
+        return cyclePeriod();
     }
     const r = selected();
     if (!r) return;
@@ -442,6 +449,27 @@ export default function RightSizingView(props: { route: Route }): JSX.Element {
     { value: "csv-all", label: "CSV of every section", note: "a zip" },
   ];
 
+  const clusterAction = (): JSX.Element | undefined => {
+    if (!isSuperAdmin(env.me) || !env.router?.navigate) return undefined;
+    const msg = `${tableErr() ?? ""} ${notice() ?? ""}`.toLowerCase();
+    const needsProm = msg.includes("prometheus") || msg.includes("metrics source");
+    const isOff = msg.includes("disabled");
+    if (!needsProm && !isOff) return undefined;
+    const targetTab = isOff ? "rightsizing" : "metrics";
+    return (
+      <button
+        type="button"
+        class="btn banner-jump"
+        onClick={() => {
+          presetClusterEdit({ clusterId: currentCluster(), tab: targetTab });
+          env.router.navigate(adminRoute("clusters"));
+        }}
+      >
+        {isOff ? "Enable Right-sizing →" : "Configure Metrics source →"}
+      </button>
+    );
+  };
+
   return (
     <>
       <Show
@@ -457,7 +485,21 @@ export default function RightSizingView(props: { route: Route }): JSX.Element {
             error={tableErr()}
             notice={notice()}
             onActivate={() => act({ action: "select" } as Binding, {} as KeyboardEvent)}
-            bar={<SizingBar meta={metaItems()} note={bar()} onExport={openExport} />}
+            bar={
+              <SizingBar
+                meta={metaItems()}
+                note={bar()}
+                action={clusterAction()}
+                tabs={TABS}
+                activeTab={tab()}
+                onTab={(id) => gotoTab(id as Tab)}
+                onPeriod={cyclePeriod}
+                onGroup={groupsOf(tab()).length >= 2 ? cycleGroup : undefined}
+                onOptions={() => setDlg("options")}
+                onRefresh={() => void load(false)}
+                onExport={openExport}
+              />
+            }
             foot={
               <Show when={foot().length}>
                 <div class="rs-foot">
@@ -468,7 +510,23 @@ export default function RightSizingView(props: { route: Route }): JSX.Element {
           />
         }
       >
-        <ProjectionPage cluster={currentCluster()} ns={ns()} period={period()} opts={opts()} scope={scopeOf(props.route.ns)} title="Right-sizing" meta={metaItems()} onExport={openExport} api={(a) => (projApi = a)} onResult={setProj} />
+        <ProjectionPage
+          cluster={currentCluster()}
+          ns={ns()}
+          period={period()}
+          opts={opts()}
+          scope={scopeOf(props.route.ns)}
+          title="Right-sizing"
+          meta={metaItems()}
+          tabs={TABS}
+          activeTab={tab()}
+          onTab={(id) => gotoTab(id as Tab)}
+          onPeriod={cyclePeriod}
+          onOptions={() => setDlg("options")}
+          onExport={openExport}
+          api={(a) => (projApi = a)}
+          onResult={setProj}
+        />
       </Show>
       <Show when={asking()} keyed>
         {(list) => (

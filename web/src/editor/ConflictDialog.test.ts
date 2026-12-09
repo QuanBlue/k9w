@@ -43,8 +43,8 @@ describe("ConflictDialog", () => {
     const buttons = () => findAll(root, "button");
     const plain = (b: ReturnType<typeof buttons>[number]) => textOf(b).replace(/&lt;/g, "<").replace(/&gt;/g, ">");
     expect(textOf(root)).toContain("Pod was updated.");
-    expect(buttons().map(plain)).toEqual(["<Reload>", "<Diff>", "<Keep editing>"]);
-    expect(buttons()[2]!.props.class).toContain("btn-dim");
+    expect(buttons().map(plain)).toEqual(["<Reload>", "<Copy my YAML>", "<Diff>", "<Keep editing>"]);
+    expect(buttons()[3]!.props.class).toContain("btn-dim");
 
     // Toggle diff on: shows deletions, additions, and ellipsis separator
     const diffBtn = () => buttons().find((b) => plain(b) === "<Diff>" || plain(b) === "<Hide diff>")!;
@@ -68,5 +68,30 @@ describe("ConflictDialog", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
 
     dispose();
+
+    // Optional Copy my YAML & Overwrite cluster callbacks
+    const r2 = createNode("root");
+    const onCopyMine = vi.fn();
+    const onOverwrite = vi.fn();
+    const d2 = render(
+      () =>
+        createComponent(ConflictDialog as any, {
+          title: "Object changed",
+          message: "Conflict",
+          theirs,
+          mine,
+          onReload: vi.fn(),
+          onCopyMine,
+          onOverwrite,
+          onClose: vi.fn(),
+        }) as any,
+      r2,
+    );
+    const btns2 = findAll(r2, "button");
+    btns2.find((b) => plain(b) === "<Copy my YAML>")!.props.onClick();
+    expect(onCopyMine).toHaveBeenCalledTimes(1);
+    btns2.find((b) => plain(b) === "<Overwrite cluster>")!.props.onClick();
+    expect(onOverwrite).toHaveBeenCalledTimes(1);
+    d2();
   });
 });

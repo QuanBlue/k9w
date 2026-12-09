@@ -12,7 +12,7 @@ import { presetSettingFocus } from "../adminSettings";
 import { fmtCost, fmtCount, fmtDuration, fmtMs, fmtPct, fmtWhen } from "../stats/chart";
 import { DEFAULT_RANGE, getStats, isEmpty, RANGES, type Range, type StatsView, storeNote } from "../stats/api";
 import { BarChart, BarList, LineChart, ShareBar } from "../stats/charts";
-import { currentTimezone, timezoneOffsetLabel } from "../timezone";
+import { currentTimezone, isUtcOverride, timezoneBadgeLabel, timezoneOffsetLabel, toggleUtcOverride } from "../timezone";
 import { useEnv } from "./env";
 import "../stats/stats.css";
 
@@ -180,11 +180,22 @@ export function StatsSection(): JSX.Element {
         <button type="button" class="tool st-refresh" onMouseDown={(e) => e.preventDefault()} onClick={() => void load(range())} disabled={busy()} title="Read the numbers again (r)">
           refresh (r)
         </button>
+        <button
+          type="button"
+          class="tool st-tz-toggle"
+          classList={{ active: isUtcOverride() }}
+          aria-pressed={isUtcOverride()}
+          title={isUtcOverride() ? "Temporary UTC override active — click to restore server timezone" : "Click to toggle temporary UTC comparison"}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => toggleUtcOverride()}
+        >
+          tz: {timezoneBadgeLabel()}
+        </button>
         <Show
           when={!!env.me && isSuperAdmin(env.me)}
           fallback={
             <span class="st-utc">
-              {currentTimezone() ? `times are ${currentTimezone()} (${timezoneOffsetLabel(currentTimezone())})` : "times are UTC"}
+              {isUtcOverride() ? "times are UTC (override)" : currentTimezone() ? `times are ${currentTimezone()} (${timezoneOffsetLabel(currentTimezone())})` : "times are UTC"}
             </span>
           }
         >
@@ -198,7 +209,7 @@ export function StatsSection(): JSX.Element {
               env.router.navigate(adminRoute("server"));
             }}
           >
-            {currentTimezone() ? `times are ${currentTimezone()} (${timezoneOffsetLabel(currentTimezone())})` : "times are UTC"}
+            {isUtcOverride() ? "times are UTC (override)" : currentTimezone() ? `times are ${currentTimezone()} (${timezoneOffsetLabel(currentTimezone())})` : "times are UTC"}
           </button>
         </Show>
       </div>

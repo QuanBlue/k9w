@@ -2,6 +2,7 @@
 // messages, answers, a summary line per read, questions and their answers, proposals with
 // their outcome). Tool output and card diffs are not in it: they are not in the browser.
 
+import { formatYMD } from "../timezone";
 import { ACTION_TITLES, targetOf } from "./propose";
 import { visible } from "./safe";
 import type { Item } from "./wire";
@@ -18,8 +19,7 @@ const OUTCOME_WORDS: Record<string, string> = { done: "carried out", failed: "fa
 
 /** The file name: k9w-assistant-2026-11-30.md. */
 export function exportName(d: Date): string {
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `k9w-assistant-${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}.md`;
+  return `k9w-assistant-${formatYMD(d)}.md`;
 }
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
@@ -104,7 +104,7 @@ const quote = (s: string) => s.split("\n").map((l) => (l ? "> " + l : ">")).join
 
 export function toMarkdown(items: readonly Item[], info: ExportInfo): string {
   const out: string[] = ["# k9w assistant conversation", ""];
-  const meta = [`Date: ${info.date.toISOString().slice(0, 10)}`];
+  const meta = [`Date: ${formatYMD(info.date)}`];
   if (info.model) meta.push(`Model: ${info.model}`);
   if (info.ns) meta.push(`Namespace: ${info.ns}`);
   out.push(meta.join("  \n"), "");

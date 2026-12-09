@@ -4,7 +4,7 @@
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { yaml } from "@codemirror/lang-yaml";
 import { bracketMatching, HighlightStyle, indentOnInput, indentUnit, syntaxHighlighting } from "@codemirror/language";
-import { EditorState, Prec } from "@codemirror/state";
+import { Compartment, EditorState, Prec } from "@codemirror/state";
 import { drawSelection, EditorView, highlightActiveLineGutter, highlightSpecialChars, keymap, lineNumbers } from "@codemirror/view";
 import { INVISIBLE } from "../text/visible";
 import { tags as t } from "@lezer/highlight";
@@ -15,6 +15,8 @@ export interface Editor {
   value(): string;
   /** Replaces the text, touching only what differs so the cursor stays. */
   setValue(next: string): void;
+  /** Enables or disables Vim keybindings dynamically without recreating the editor. */
+  setVim(on: boolean): void;
   focus(): void;
   destroy(): void;
 }
@@ -85,8 +87,10 @@ const theme = EditorView.theme({
   ".cm-searchMatch.cm-searchMatch-selected": { backgroundColor: "var(--title)", color: "var(--bg)" },
 });
 
-export function createEditor(parent: HTMLElement, doc: string, h: EditorHooks): Editor {
+export function createEditor(parent: HTMLElement, doc: string, h: EditorHooks, opts?: { vim?: boolean }): Editor {
   defineEx();
+  const vimComp = new Compartment();
+  const initialVim = opts?.vim !== false;
   const view = new EditorView({
     parent,
     state: EditorState.create({
@@ -95,8 +99,8 @@ export function createEditor(parent: HTMLElement, doc: string, h: EditorHooks): 
         // Highest precedence: Ctrl-s belongs to k9w, not to the default keymap. Esc is vim's alone
         // (insert to normal, cancel a pending command, nothing in plain normal mode): only :q leaves.
         Prec.highest(keymap.of([{ key: "Mod-s", preventDefault: true, run: () => (h.onSave(), true) }])),
-        // Vim before the other keymaps (its docs ask for it), always on.
-        Prec.high(vim()),
+        // Vim before the other keymaps (its docs ask for it), dynamically toggled via Compartment.
+        Prec.high(vimComp.of(initialVim ? vim() : [])),
         EditorView.lineWrapping,
         lineNumbers(),
         highlightActiveLineGutter(),
@@ -118,8 +122,20 @@ export function createEditor(parent: HTMLElement, doc: string, h: EditorHooks): 
     }),
   });
   hooksOf.set(view, h);
-  getCM(view)?.on("vim-mode-change", (e: { mode: string; subMode?: string }) => h.onMode(modeLabel(e.mode, e.subMode)));
-  h.onMode(modeLabel("normal"));
+  let lastCm: ReturnType<typeof getCM> = null;
+  const attachVimMode = () => {
+    const cm = getCM(view);
+    if (cm && cm !== lastCm) {
+      lastCm = cm;
+      cm.on("vim-mode-change", (e: { mode: string; subMode?: string }) => h.onMode(modeLabel(e.mode, e.subMode)));
+    }
+  };
+  if (initialVim) {
+    attachVimMode();
+    h.onMode(modeLabel("normal"));
+  } else {
+    h.onMode("");
+  }
   return {
     value: () => view.state.doc.toString(),
     setValue: (next) => {
@@ -129,6 +145,16 @@ export function createEditor(parent: HTMLElement, doc: string, h: EditorHooks): 
       let tail = 0;
       while (tail < cur.length - from && tail < next.length - from && cur[cur.length - 1 - tail] === next[next.length - 1 - tail]) tail++;
       view.dispatch({ changes: { from, to: cur.length - tail, insert: next.slice(from, next.length - tail) } });
+    },
+    setVim: (on: boolean) => {
+      view.dispatch({ effects: vimComp.reconfigure(on ? vim() : []) });
+      if (on) {
+        attachVimMode();
+        h.onMode(modeLabel("normal"));
+      } else {
+        lastCm = null;
+        h.onMode("");
+      }
     },
     focus: () => view.focus(),
     destroy: () => view.destroy(),

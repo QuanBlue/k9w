@@ -26,7 +26,7 @@ describe("numeric columns are right-aligned", () => {
     expect(isNumericCol({ name: "Name", priority: 0, type: "string" })).toBe(false);
   });
   it("by name when the API says string (RESTARTS carries '(55s ago)')", () => {
-    for (const n of ["Restarts", "CPU", "MEM", "%CPU/R", "%CPU/L", "%MEM/R", "%MEM/L", "CPU/A", "%CPU", "MEM/A", "%MEM", "GPU/A", "GPU/C", "PODS"]) {
+    for (const n of ["Restarts", "CPU", "MEM", "%CPU/R", "%CPU/L", "%MEM/R", "%MEM/L", "CPU/A", "%CPU", "MEM/A", "%MEM", "GPU/A", "GPU/C", "PODS", "NODES", "LATENCY", "RECOVERY CODES"]) {
       expect(isNumericCol({ name: n, priority: 0, type: "string" }), n).toBe(true);
     }
     for (const n of ["NAME", "READY", "STATUS", "IP", "NODE", "AGE", "ROLE", "TAINTS"]) {

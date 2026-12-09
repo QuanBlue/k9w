@@ -35,7 +35,7 @@
   flex-direction: column;
 }
 
-.dialog-alerts .dialog-body {
+.dialog-alerts .menu-dialog-body {
   flex: 1;
   min-height: 0;
   display: flex;
@@ -177,7 +177,7 @@
 }
 
 .al-dlg-wrap .set-keyhint .linklike:hover {
-  color: var(--fg);
+  color: var(--text);
 }
 
 .al-table {
@@ -204,7 +204,7 @@
 }
 
 .al-bad {
-  color: var(--err);
+  color: var(--error);
 }
 
 .al-token-row,
@@ -217,7 +217,7 @@
 }
 
 .al-token-masked {
-  color: var(--fg);
+  color: var(--text);
   letter-spacing: 0.14em;
   font-family: inherit;
 }

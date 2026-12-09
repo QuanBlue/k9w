@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { buildExport, csvOf, csvZip, fileName, resolve, summary, tableOf, tables, xlsxOf, type ExportData, type Table } from "./sizingExport";
 import { crc32, xlsx, xmlText, zip } from "./xlsx";
 import type { ProjectionResult } from "./sizing";
+import { formatYMDHMS } from "./timezone";
 
 const GI = 2 ** 30;
 const dec = new TextDecoder();
@@ -253,7 +254,7 @@ describe("the tables of the export", () => {
     expect(lines["Machine size"]).toBe("8 vCPU / 32 GiB");
     expect(lines["Source of the numbers"]).toBe("prometheus");
     expect(lines["Workers needed: by suggested requests"]).toBe("1 (cpu)");
-    expect(lines["Report generated"]).toBe("2026-12-08T10:00:00Z");
+    expect(lines["Report generated"]).toBe(formatYMDHMS("2026-12-08T10:00:00Z"));
   });
 
   it("builds the workbook with a sheet for each section and the totals as SUM formulas", () => {

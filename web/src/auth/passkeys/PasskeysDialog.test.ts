@@ -305,11 +305,15 @@ describe("PasskeysDialog", () => {
     await flush();
     expect(textOf(t.root)).not.toContain("Save your recovery codes");
 
-    // Second add with recovery codes -> close via Done button
+    // Second add with recovery codes -> Done starts disabled until saved checkbox checked; Copy codes works
     addBtn().props.onClick();
     await addForm().props.onSubmit({ preventDefault: vi.fn() });
     await flush();
     const doneBtn = findAll(t.root, "button").find((b) => textOf(b).includes("Done"))!;
+    expect(doneBtn.props.disabled).toBe(true);
+    const savedCb = findAll(t.root, "input").find((i) => i.props.type === "checkbox")!;
+    savedCb.props.onChange({ currentTarget: { checked: true } });
+    expect(doneBtn.props.disabled).toBe(false);
     doneBtn.props.onClick();
     await flush();
     expect(textOf(t.root)).not.toContain("Save your recovery codes");

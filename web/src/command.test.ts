@@ -204,8 +204,8 @@ describe(":pf", () => {
     expect(parseCommand("pf team-a", reg, on)).toMatchObject({ kind: "error", message: expect.stringContaining("usage") });
     expect(completions("portf", reg, [], on)).toContain("portforwards");
   });
-  it("is an unknown word when it is off", () => {
-    for (const w of ["pf", "portforwards"]) expect(parseCommand(w, reg)).toMatchObject({ kind: "error", message: expect.stringContaining("unknown command") });
+  it("reports an actionable disabled message when it is off", () => {
+    for (const w of ["pf", "portforwards"]) expect(parseCommand(w, reg)).toMatchObject({ kind: "error", message: expect.stringContaining("disabled") });
     expect(completions("portf", reg, [])).not.toContain("portforwards");
     expect(completions("p", reg, [])).not.toContain("pf");
   });
@@ -281,7 +281,7 @@ describe("remaining commands and completions", () => {
     expect(parseCommand("rightsizing prod", reg, on)).toEqual({ kind: "rightsizing", ns: "prod" });
     expect(parseCommand("rsz BAD_NS", reg, on)).toMatchObject({ kind: "error", message: expect.stringContaining("invalid namespace") });
     expect(parseCommand("rsz a b", reg, on)).toMatchObject({ kind: "error", message: "usage: :rightsizing [namespace | all]" });
-    expect(parseCommand("rightsizing", reg)).toMatchObject({ kind: "error", message: expect.stringContaining("unknown command") });
+    expect(parseCommand("rightsizing", reg)).toMatchObject({ kind: "error", message: expect.stringContaining("disabled") });
     expect(completions("ri", reg, [], on)).toContain("rightsizing");
   });
 });

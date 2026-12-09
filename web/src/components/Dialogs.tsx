@@ -142,7 +142,7 @@ export function LeaveDialog(props: { title: string; message: JSX.Element; saveLa
         <button ref={save} type="button" class="btn btn-save" onClick={() => props.onSave()}>
           &lt;{props.saveLabel ?? "Save"}&gt;
         </button>
-        <button type="button" class="btn btn-danger" onClick={() => props.onDiscard()}>
+        <button type="button" class="btn btn-discard" onClick={() => props.onDiscard()}>
           &lt;Discard&gt;
         </button>
         <button type="button" class="btn btn-dim" onClick={() => props.onCancel()}>
@@ -163,7 +163,7 @@ export function DiscardDialog(props: { onDiscard: () => void; onKeep: () => void
         <p>What you entered has not been saved.</p>
       </div>
       <div class="row">
-        <button type="button" class="btn btn-danger" onClick={() => props.onDiscard()}>
+        <button type="button" class="btn btn-discard" onClick={() => props.onDiscard()}>
           &lt;Discard&gt;
         </button>
         <button ref={keep} type="button" class="btn btn-dim" onClick={() => props.onKeep()}>
@@ -259,6 +259,11 @@ export function ScaleDialog(props: { title: string; current: number | null | und
             }}
           />
         </div>
+        <Show when={valid() && Number(value()) === 0}>
+          <p class="confirm-warn" role="alert">
+            Scaling to 0 stops all pods of this workload.
+          </p>
+        </Show>
         <div class="row">
           <button type="submit" class="btn btn-save" disabled={!valid()}>
             &lt;OK&gt;

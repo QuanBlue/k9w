@@ -3,14 +3,14 @@
 // its files. The first page is re-read every few seconds while the list is at the top;
 // older events come in pages on `m` (or when the cursor reaches the last row).
 
-import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack, type JSX } from "solid-js";
-import { auditActions, errorText, listAudit, type AuditEvent, type AuditQuery } from "../api";
+import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack, type JSX } from "solid-js";
+import { auditActions, errorText, listAudit, listUsers, type AuditEvent, type AuditQuery } from "../api";
 import { AUDIT_COLS, AUDIT_PAGE, auditRows, auditSourceNote, cycle, eventKey, mergeHead, outcomeClass, shortTime, takeAuditPreset } from "../adminAudit";
 import { Modal } from "../components/Dialogs";
 import { Select } from "../components/Select";
 import type { Binding } from "../keys";
 import { createTableModel } from "../table/model";
-import { currentTimezone } from "../timezone";
+import { currentTimezone, isUtcOverride, timezoneBadgeLabel, toggleUtcOverride } from "../timezone";
 import { useEnv } from "./env";
 import { focusGrid, tableKeys, TableFrame } from "./TableView";
 
@@ -135,6 +135,25 @@ export function AuditView(): JSX.Element {
     clearInterval(timer);
     clearTimeout(searchTimer);
   });
+  Promise.resolve()
+    .then(() => listUsers?.({ background: true }))
+    .then(
+      (r) => {
+        if (!alive || !r?.users) return;
+        setUsers((u) => [...new Set([...u, ...r.users.map((x) => x.username)])].sort());
+      },
+      () => {},
+    );
+  createEffect(
+    on(
+      () => [currentTimezone(), isUtcOverride()],
+      () => {
+        const evs = events();
+        if (evs.length > 0) show(evs);
+      },
+      { defer: true },
+    ),
+  );
   focusGrid();
 
   // The cursor at the last row asks for the page before it, with the keys, the wheel or a click.
@@ -206,6 +225,8 @@ export function AuditView(): JSX.Element {
     focusGrid();
   }
 
+  const hasFilters = () => Boolean(user() || action() || outcome() || ip() || q());
+
   const bar = (
     <div class="audit-bar" role="group" aria-label="Audit filters">
       <Picker label="user" key="u" value={user} options={users} onPick={(v) => (setUser(v), refilter())} />
@@ -216,6 +237,27 @@ export function AuditView(): JSX.Element {
           ip: {ip()} ✕
         </button>
       </Show>
+      <Show when={q()}>
+        <button type="button" class="tool audit-q" title="Clear search filter (Esc or x)" onClick={() => (setQ(""), refilter(), focusGrid())}>
+          search: {q()} ✕
+        </button>
+      </Show>
+      <Show when={hasFilters()}>
+        <button type="button" class="tool audit-clear" title="Clear all filters (x)" onClick={() => (clearFilters(), focusGrid())}>
+          clear (x)
+        </button>
+      </Show>
+      <button
+        type="button"
+        class="tool"
+        classList={{ active: isUtcOverride() }}
+        aria-pressed={isUtcOverride()}
+        title="Toggle timestamps between configured timezone and UTC"
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => toggleUtcOverride()}
+      >
+        tz: {timezoneBadgeLabel()}
+      </button>
       <span class="audit-note">
         {events().length} loaded{more() ? ", older events available" : ""}
       </span>
@@ -227,7 +269,6 @@ export function AuditView(): JSX.Element {
       <TableFrame
         m={m}
         title="Audit"
-        extra={q() ? `</${q()}>` : undefined}
         label="Audit log"
         error={err()}
         bar={
@@ -288,6 +329,7 @@ function DetailDialog(props: { e: AuditEvent; onClose: () => void }): JSX.Elemen
     ["namespace", props.e.namespace ?? ""],
     ["name", props.e.name ?? ""],
     ["outcome", props.e.outcome],
+    ["detail", props.e.detail ?? ""],
   ];
   return (
     <Modal title="Audit event" onCancel={props.onClose}>

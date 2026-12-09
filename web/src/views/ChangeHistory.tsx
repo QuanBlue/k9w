@@ -3,8 +3,10 @@
 // r restores it, after showing what that would change. Fetched over HTTP and re-read now and then.
 
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, type JSX } from "solid-js";
+import { adminRoute } from "../admin";
+import { presetSettingFocus } from "../adminSettings";
 import { unifiedDiff, type DiffLine } from "../ai/diff";
-import { errorText, objectPath } from "../api";
+import { errorText, isSuperAdmin, objectPath } from "../api";
 import { withStepUp } from "../auth/stepup";
 import { CHANGE_COLS, changeRows, getHistory, historyNote, restoreVersion, timeText, type ObjectHistory, type ObjectVersion } from "../changes";
 import { ConfirmDialog } from "../components/Dialogs";
@@ -12,6 +14,7 @@ import type { Binding } from "../keys";
 import type { ResourceInfo } from "../resources";
 import { formatRoute, type Route } from "../router";
 import { createTableModel } from "../table/model";
+import { currentTimezone, isUtcOverride, timezoneBadgeLabel, toggleUtcOverride } from "../timezone";
 import { disabledReason, writeErrorText } from "../writes";
 import { useEnv, wireNs } from "./env";
 import { focusGrid, tableKeys, TableFrame } from "./TableView";
@@ -19,9 +22,62 @@ import "./changes.css";
 
 const REFRESH_MS = 15_000;
 
-function Diff(props: { lines: DiffLine[]; label: string; ref?: (el: HTMLPreElement) => void }): JSX.Element {
+function onDiffKeyDown(e: KeyboardEvent, onExit: () => void) {
+  const el = e.currentTarget as HTMLPreElement;
+  const step = 36;
+  const page = Math.max(step, el.clientHeight * 0.85);
+  switch (e.key) {
+    case "j":
+    case "ArrowDown":
+      e.preventDefault();
+      e.stopPropagation();
+      el.scrollTop += step;
+      return;
+    case "k":
+    case "ArrowUp":
+      e.preventDefault();
+      e.stopPropagation();
+      el.scrollTop -= step;
+      return;
+    case "PageDown":
+    case " ":
+      e.preventDefault();
+      e.stopPropagation();
+      el.scrollTop += page;
+      return;
+    case "PageUp":
+      e.preventDefault();
+      e.stopPropagation();
+      el.scrollTop -= page;
+      return;
+    case "Home":
+    case "g":
+      e.preventDefault();
+      e.stopPropagation();
+      el.scrollTop = 0;
+      return;
+    case "End":
+    case "G":
+      e.preventDefault();
+      e.stopPropagation();
+      el.scrollTop = el.scrollHeight;
+      return;
+    case "Escape":
+      e.preventDefault();
+      e.stopPropagation();
+      onExit();
+  }
+}
+
+function Diff(props: { lines: DiffLine[]; label: string; ref?: (el: HTMLPreElement) => void; onExit?: () => void }): JSX.Element {
   return (
-    <pre ref={(el) => props.ref?.(el)} class="chg-diff" tabindex="0" aria-label={props.label}>
+    <pre
+      ref={(el) => props.ref?.(el)}
+      class="chg-diff"
+      tabindex="0"
+      aria-label={props.label}
+      onKeyDown={(e) => props.onExit && onDiffKeyDown(e, props.onExit)}
+    >
       <For each={props.lines}>
         {(l) => (
           <div classList={{ "dl-add": l.kind === "+", "dl-del": l.kind === "-", "dl-hunk": l.kind === "@" }}>
@@ -60,6 +116,7 @@ export default function ChangeHistory(props: { route: Route; res: ResourceInfo }
         m.toggleSort("TIME");
         m.toggleSort("TIME");
         setErr(null);
+        m.apply({ id: "", t: "cols", cols: CHANGE_COLS });
         const load = () => {
           if (inflight) return;
           inflight = true;
@@ -68,7 +125,6 @@ export default function ChangeHistory(props: { route: Route; res: ResourceInfo }
               if (!alive) return;
               const sel = m.selectedRow();
               setData(h);
-              m.apply({ id: "", t: "cols", cols: CHANGE_COLS });
               m.apply({ id: "", t: "rows", rows: changeRows(ns(), h.versions) });
               const want = sel?.name ?? (first ? h.versions[0]?.id : undefined);
               if (want) m.selectKeyWhere((row) => row.name === want);
@@ -96,6 +152,19 @@ export default function ChangeHistory(props: { route: Route; res: ResourceInfo }
   );
 
   /** The version under the cursor and the one it replaced. */
+  createEffect(
+    on(
+      () => [currentTimezone(), isUtcOverride()],
+      () => {
+        const h = data();
+        if (!h) return;
+        const sel = m.selectedRow();
+        m.apply({ id: "", t: "rows", rows: changeRows(ns(), h.versions) });
+        if (sel) m.selectKeyWhere((row) => row.name === sel.name);
+      },
+      { defer: true },
+    ),
+  );
   const picked = createMemo(() => {
     const versions = data()?.versions ?? [];
     const i = versions.findIndex((v) => v.id === m.selectedRow()?.name);
@@ -103,6 +172,8 @@ export default function ChangeHistory(props: { route: Route; res: ResourceInfo }
   });
 
   const detail = createMemo(() => {
+    currentTimezone();
+    isUtcOverride();
     const p = picked();
     if (!p) return undefined;
     const { v, prev } = p;
@@ -184,16 +255,45 @@ export default function ChangeHistory(props: { route: Route; res: ResourceInfo }
         label={`Change history of ${name()}`}
         error={err()}
         bar={
-          <Show when={note()}>
-            <div class="chg-note">{note()}</div>
-          </Show>
+          <div class="chg-bar">
+            <Show when={note()}>
+              <div class="chg-note" role="note">
+                <span>{note()}</span>
+                <Show when={isSuperAdmin(env.me) && (data()?.reason === "secrets_off" || data()?.reason === "disabled") && env.router?.navigate}>
+                  <button
+                    type="button"
+                    class="btn banner-jump"
+                    onClick={() => {
+                      presetSettingFocus("secret-history");
+                      env.router.navigate(adminRoute("security"));
+                    }}
+                  >
+                    Open Security →
+                  </button>
+                </Show>
+              </div>
+            </Show>
+            <Show when={data()}>
+              <button
+                type="button"
+                class="tool chg-tz"
+                classList={{ active: isUtcOverride() }}
+                aria-pressed={isUtcOverride()}
+                title="Toggle timestamps between configured timezone and UTC"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => toggleUtcOverride()}
+              >
+                tz: {timezoneBadgeLabel()}
+              </button>
+            </Show>
+          </div>
         }
         foot={
           <Show when={detail()}>
             {(d) => (
               <div class="chg-detail">
                 <div class="chg-title">{d().title}</div>
-                <Diff ref={(el) => (diffEl = el)} lines={d().lines} label="Diff against the previous version" />
+                <Diff ref={(el) => (diffEl = el)} lines={d().lines} label="Diff against the previous version" onExit={focusGrid} />
               </div>
             )}
           </Show>

@@ -76,6 +76,8 @@ export interface Result {
    * offers a second, explicit "force apply".
    */
   conflict?: string;
+  /** True when the user cancelled 2FA step-up: caller keeps the proposal pending. */
+  cancelled?: boolean;
 }
 
 export const MISMATCH_TEXT = "this proposal is no longer valid";
@@ -90,10 +92,13 @@ export async function execute(c: Card, force = false): Promise<Result> {
   const what = ACTION_TITLES[c.kind].toLowerCase();
   try {
     const call = writeCall(c, force);
-    await withStepUp(call);
+    await withStepUp(call, `${ACTION_TITLES[c.kind]} ${targetOf(c)}`);
     return { outcome: "done", detail: "" };
   } catch (e) {
     if (e instanceof ApiError) {
+      if (e.status === 401 && e.code === "stepup_required") {
+        return { outcome: "failed", detail: "", cancelled: true };
+      }
       if (e.code === "apply_conflict" && c.kind === "apply" && !force) return { outcome: "failed", detail: cut(e.message), conflict: e.message };
       // The card is no longer usable: the object changed since it was made, or the server does not know it.
       if (e.code === "proposal_stale") return { outcome: "failed", detail: cut(serverMessage(e) || STALE_TEXT) };

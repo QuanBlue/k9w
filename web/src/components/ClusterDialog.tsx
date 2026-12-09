@@ -2,7 +2,7 @@
 // credentials in one of three forms: a pasted kubeconfig (its context chosen from a list read
 // out of the paste), a token, or a client certificate. On an edit the credential fields are
 // empty and mean "keep what is stored". Test runs the connection test without saving; Save
-// answers with per-field errors, or with the failed test and a "Save anyway".
+// answers with per-field errors, or with the failed test when the cluster is unreachable.
 
 import { createEffect, createMemo, createSignal, For, on, onMount, Show, type JSX } from "solid-js";
 import { errorText, type AdminCluster, type ClusterTest } from "../api";
@@ -17,7 +17,7 @@ import { Select } from "./Select";
 export interface SaveFailure {
   field?: FormField | null;
   text: string;
-  /** The connection test of a 502 cluster_unreachable: offers "Save anyway". */
+  /** The connection test of a 502 cluster_unreachable. */
   test?: ClusterTest;
 }
 
@@ -118,12 +118,12 @@ export function ClusterDialog(props: {
     else setGeneral(msg);
   }
 
-  async function save(force: boolean) {
+  async function save() {
     if (busy()) return;
     clearOutcome();
     if (problems(false)) return;
     setBusy("save");
-    const fail = await props.onSave(f(), force);
+    const fail = await props.onSave(f(), false);
     setBusy("");
     if (!fail) return;
     if (fail.test) {
@@ -150,7 +150,7 @@ export function ClusterDialog(props: {
         class="auth-form cl-form"
         onSubmit={(e) => {
           e.preventDefault();
-          void save(false);
+          void save();
         }}
       >
         <div class="cl-grid">
@@ -586,7 +586,7 @@ export function ClusterDialog(props: {
           </div>
         </Show>
         <Show when={unreachable()}>
-          <div class="cl-hint">The cluster did not answer with these credentials. Fix them, or save it anyway (its users get errors until it answers).</div>
+          <div class="cl-hint">The cluster did not answer with these credentials. Fix them and test or save again.</div>
         </Show>
 
         <div class="row">
@@ -596,11 +596,6 @@ export function ClusterDialog(props: {
           <button type="button" class="btn" disabled={!!busy()} onClick={() => void runTest()}>
             &lt;{busy() === "test" ? "Testing…" : "Test"}&gt;
           </button>
-          <Show when={unreachable()}>
-            <button type="button" class="btn btn-danger" disabled={!!busy()} onClick={() => void save(true)}>
-              &lt;Save anyway&gt;
-            </button>
-          </Show>
           <Show when={props.onRbac}>
             <button type="button" class="btn" title="The ClusterRole to apply on the cluster first" onClick={() => props.onRbac!()}>
               &lt;RBAC YAML&gt;

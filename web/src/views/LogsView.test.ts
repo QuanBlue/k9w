@@ -6,6 +6,7 @@ import type { FeedSink, LogFeed } from "../logs/feed";
 import { ALL_CONTAINERS, type Route } from "../router";
 import { createComponent, createNode, findAll, render, textOf } from "../test/renderer";
 import { EnvCtx, type Env, type ViewHandle } from "./env";
+import { formatLogTimestamp, noteServerTimezone, setUtcOverrideMode } from "../timezone";
 import { LOG_CAP, LogsView } from "./LogsView";
 
 const h = vi.hoisted(() => ({
@@ -220,7 +221,14 @@ describe("LogsView", () => {
     // Timestamps, wrap (binary search in win + anchor scroll when autoscroll off), columnLock, left/right, mark, scroll
     act("timestamps");
     flushRaf();
-    expect(textOf(t.root)).toContain("2026-12-05T10:00:00Z");
+    expect(textOf(t.root)).toContain(formatLogTimestamp("2026-12-05T10:00:00Z"));
+    const tzBtn = findAll(t.root, "button").find((b) => textOf(b).startsWith("TZ:"));
+    expect(tzBtn).toBeDefined();
+    tzBtn!.props.onClick();
+    flushRaf();
+    expect(textOf(t.root)).toContain("2026-12-05 10:00:00");
+    setUtcOverrideMode(false);
+    noteServerTimezone("");
 
     // Wheel while wrap off: vertical ignored, horizontal & shift+deltaY scroll left
     const pd = vi.fn();

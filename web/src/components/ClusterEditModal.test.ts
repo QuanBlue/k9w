@@ -290,13 +290,21 @@ describe("ClusterEditModal: roles, tab switching, dirty marks, and discard", () 
     expect(m.fireKey("2", { altKey: true }).preventDefault).not.toHaveBeenCalled();
     expect(m.tabs()[0]!.props["aria-selected"]).toBe(true);
 
-    // Access tab hosts RBAC YAML and forwards scrollRbacKey (j/G/g) and switches away with 1
+    // Access tab keeps RBAC YAML collapsed by default unless opened or stale; strict scroll guard only fires inside rbacBox
     m.fireKey("2");
     expect(m.tabs()[1]!.props["aria-selected"]).toBe(true);
-    const eScroll = m.fireKey("G");
+    expect(m.btn("RBAC YAML")!.props["aria-expanded"]).toBe(false);
+    expect(findAll(m.root, "rbac-body")).toHaveLength(0);
+    m.btn("RBAC YAML")!.props.onClick();
+    expect(m.btn("RBAC YAML")!.props["aria-expanded"]).toBe(true);
+    expect(findAll(m.root, "rbac-body")).toHaveLength(1);
+    const eOuter = m.fireKey("G");
+    expect(eOuter.preventDefault).not.toHaveBeenCalled();
+    expect(rbacState.box.scrollTop).toBe(0);
+    const eScroll = m.fireKey("G", { target: rbacState.box });
     expect(eScroll.preventDefault).toHaveBeenCalled();
     expect(rbacState.box.scrollTop).toBe(1000);
-    // Copy and Download sit in the save bar on the Access tab; Applied only when the manifest is stale
+    // Copy and Download sit inline in the RBAC header when expanded; Applied only when the manifest is stale
     m.btn("Copy")!.props.onClick();
     m.btn("Download")!.props.onClick();
     expect(rbacState.acts.copy).toHaveBeenCalledTimes(1);
@@ -358,6 +366,7 @@ describe("ClusterEditModal: roles, tab switching, dirty marks, and discard", () 
     expect(m.tabs()[1]!.props["aria-selected"]).toBe(true);
 
     // RBAC Applied while other tabs are dirty does NOT close modal; callbacks forward cleanly
+    m.btn("RBAC YAML")!.props.onClick();
     await rbacState.props.onApplied();
     expect(m.props.onMarkRbacApplied).toHaveBeenCalledTimes(1);
     rbacState.props.onFlash("copied the RBAC manifest");
@@ -458,7 +467,7 @@ describe("ClusterEditModal: unified Save, safe order, validation, and partial fa
     m.dispose();
   });
 
-  it("handles stepup_required abort, unreachable General Save anyway, and promoted links handoff", async () => {
+  it("handles stepup_required abort, unreachable General error without Save anyway, and promoted links handoff", async () => {
     // 1. Step-up cancellation aborts remaining tabs immediately
     const m1 = mount({
       onSaveGeneral: vi.fn(async () => ({ text: "cancelled: saving needs a two-factor verification" })),
@@ -469,7 +478,7 @@ describe("ClusterEditModal: unified Save, safe order, validation, and partial fa
     expect(m1.props.onSaveLook).not.toHaveBeenCalled();
     m1.dispose();
 
-    // 2. Unreachable remote General offers <Save anyway> and retries with force=true
+    // 2. Unreachable remote General shows test failure and does NOT offer <Save anyway>; retrying Save passes force=false
     const m2 = mount({
       onSaveGeneral: vi
         .fn()
@@ -480,10 +489,10 @@ describe("ClusterEditModal: unified Save, safe order, validation, and partial fa
     m2.byId("cl-name")!.props.onInput({ currentTarget: { value: "Prod2" } });
     await m2.btn("Save")!.props.onClick();
     expect(textOf(m2.root)).toContain("dial timeout");
-    expect(m2.btn("Save anyway")).toBeDefined();
+    expect(m2.btn("Save anyway")).toBeUndefined();
 
-    await m2.btn("Save anyway")!.props.onClick();
-    expect(m2.props.onSaveGeneral).toHaveBeenLastCalledWith(expect.anything(), true);
+    await m2.btn("Save")!.props.onClick();
+    expect(m2.props.onSaveGeneral).toHaveBeenLastCalledWith(expect.anything(), false);
     expect(textOf(m2.root)).toContain("bad host");
 
     // Submit form directly -> succeeds and closes
@@ -521,12 +530,14 @@ describe("ClusterEditModal: unified Save, safe order, validation, and partial fa
     expect(textOf(m.root)).toContain("from the environment");
     expect(textOf(m.root)).toContain("from a flag");
 
-    // Test connection on primary passes null
+    // Test connection on primary passes null when clean, and disables while dirty
+    expect(m.btn("Test connection")!.props.disabled).toBeFalsy();
     await m.btn("Test connection")!.props.onClick();
     expect(m.props.onTestCluster).toHaveBeenCalledWith(null);
 
-    // Empty kubeconfig fails validation
+    // Empty kubeconfig disables Test connection and fails validation on Save
     m.byId("pc-kubeconfig")!.props.onInput({ currentTarget: { value: "   " } });
+    expect(m.btn("Test connection")!.props.disabled).toBe(true);
     await m.btn("Save")!.props.onClick();
     expect(textOf(m.root)).toContain("the kubeconfig path is required");
     expect(m.props.onSavePrimary).not.toHaveBeenCalled();
@@ -535,6 +546,7 @@ describe("ClusterEditModal: unified Save, safe order, validation, and partial fa
     m.byId("pc-kubeconfig")!.props.onInput({ currentTarget: { value: "/new/kc" } });
     m.byId("pc-context")!.props.onInput({ currentTarget: { value: "ctx2" } });
     m.byId("lk-label")!.props.onInput({ currentTarget: { value: "MAIN" } });
+    expect(m.btn("Test connection")!.props.disabled).toBe(true);
     await m.btn("Save")!.props.onClick();
     expect(m.props.onSavePrimary).not.toHaveBeenCalled();
 
@@ -1002,11 +1014,18 @@ describe("ClusterEditModal: per-tab controls (General credentials, Access shared
     await m.btn("Test connection")!.props.onClick();
     expect(m.props.onTestCluster).toHaveBeenCalledWith(null);
 
-    // Access tab has Add entry disabled and no per-row <Edit> buttons
+    // Access tab has Add entry disabled, no per-row <Edit> buttons, and RBAC YAML collapsed until opened
     m.tabs()[1]!.props.onClick();
     expect(m.btn("Add entry")!.props.disabled).toBe(true);
     expect(m.btn("Edit")).toBeUndefined();
+    expect(m.btn("RBAC YAML")!.props["aria-expanded"]).toBe(false);
+    expect(findAll(m.root, "rbac-body")).toHaveLength(0);
+    m.btn("RBAC YAML")!.props.onClick();
+    expect(m.btn("RBAC YAML")!.props["aria-expanded"]).toBe(true);
     expect(findAll(m.root, "rbac-body")).toHaveLength(1);
+    expect(m.btn("Copy")).toBeDefined();
+    expect(m.btn("Download")).toBeDefined();
+    expect(m.btn("Applied")).toBeUndefined();
 
     // Metrics source tab remains editable and saves cleanly
     m.tabs()[2]!.props.onClick();
@@ -1016,5 +1035,15 @@ describe("ClusterEditModal: per-tab controls (General credentials, Access shared
     expect(m.props.onTestMetrics).toHaveBeenCalledTimes(1);
     expect(m.props.onSaveMetrics).toHaveBeenCalledTimes(1);
     m.dispose();
+
+    // When stale, RBAC YAML auto-opens on Access, while <Applied> stays hidden for config-managed clusters
+    const mStale = mount({
+      cluster: { ...remoteCluster, managed: true, rbacStale: true },
+      initialTab: "access",
+    });
+    expect(mStale.btn("RBAC YAML")!.props["aria-expanded"]).toBe(true);
+    expect(findAll(mStale.root, "rbac-body")).toHaveLength(1);
+    expect(mStale.btn("Applied")).toBeUndefined();
+    mStale.dispose();
   });
 });

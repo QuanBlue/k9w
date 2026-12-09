@@ -137,6 +137,8 @@ export function SettingsSection(props: {
   /** More key contexts, and their actions: onAct returns true when it took the key. */
   extraCtxs?: readonly KeyCtx[];
   onAct?: (b: Binding, e?: KeyboardEvent) => boolean;
+  /** Optional pre-save check (e.g. connection test); return false to abort save. */
+  beforeSave?: () => Promise<boolean> | boolean;
   /** Shown at the end of the scrolling list. */
   below?: JSX.Element;
 }): JSX.Element {
@@ -366,7 +368,7 @@ export function SettingsSection(props: {
       case "settingUndo":
         return s && undo(s);
       case "settingSave":
-        return st.requestSave();
+        return void requestSaveValidated();
       case "settingDiscard":
         if (count() === 0) return env.flash("no edits to discard", "warn");
         st.discard();
@@ -413,8 +415,48 @@ export function SettingsSection(props: {
     if (s.key === "timezone" && !isValidTimezone(e)) {
       return "Expected an IANA timezone (e.g. Asia/Ho_Chi_Minh, UTC) or empty for browser local.";
     }
+    if (s.key === "external-url" && e.trim() !== "") {
+      try {
+        const u = new URL(e.trim());
+        if ((u.protocol !== "http:" && u.protocol !== "https:") || !u.host) {
+          return "Enter an http:// or https:// URL.";
+        }
+      } catch {
+        return "Enter an http:// or https:// URL.";
+      }
+    }
+    if (s.key === "listen") {
+      const v = e.trim();
+      const m = /^(?:\[[^\]]+\]|[^:]+)?:(\d{1,5})$/.exec(v);
+      const port = m ? Number(m[1]) : 0;
+      if (!v || !m || port < 1 || port > 65535) {
+        return "Enter host:port or :port (1-65535).";
+      }
+    }
     return "";
   };
+
+  const firstProblem = () => {
+    for (const s of flat()) {
+      if (!dirty(s)) continue;
+      const p = problemOf(s);
+      if (p) return { s, p };
+    }
+    return null;
+  };
+  const hasProblem = createMemo(() => firstProblem() !== null);
+
+  async function requestSaveValidated(after?: () => void) {
+    const bad = firstProblem();
+    if (bad) {
+      const idx = indexOfId(bad.s.key);
+      if (idx >= 0) setSel(idx);
+      env.flash(`${bad.s.key}: ${bad.p}`, "err");
+      return;
+    }
+    if (props.beforeSave && !(await props.beforeSave())) return;
+    st.requestSave(after);
+  }
 
   const renderCustomRow = (row: CustomRow) => {
     const i = () => indexOfId(row.id);
@@ -928,9 +970,9 @@ export function SettingsSection(props: {
           </Show>
         }
         hideButtons={props.hideSettings || st.readOnly()}
-        canSave={count() > 0 && !st.busy()}
+        canSave={count() > 0 && !st.busy() && !hasProblem()}
         canDiscard={count() > 0}
-        onSave={() => act({ action: "settingSave" } as Binding)}
+        onSave={() => void requestSaveValidated()}
         onDiscard={() => act({ action: "settingDiscard" } as Binding)}
       />
       </div>
@@ -941,7 +983,10 @@ export function SettingsSection(props: {
             message={`Leaving drops what you changed here: ${st.changes().map((c) => c.key).join(", ")}.`}
             onSave={() => {
               setLeave(null);
-              st.requestSave(l.go);
+              void (async () => {
+                if (props.beforeSave && !(await props.beforeSave())) return;
+                st.requestSave(l.go);
+              })();
             }}
             onDiscard={() => {
               setLeave(null);

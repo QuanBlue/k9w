@@ -169,56 +169,78 @@
   margin-bottom: 6px;
 }
 
-/* Buttons of the dialogs: k9s-style blocks, the focused one lit with the cursor colours. */
+/* Buttons of the dialogs: semantic colour hierarchy across primary, discard, danger, secondary, and cancel. */
 .menu-dialog .btn {
-  border: 0;
-  background: color-mix(in srgb, var(--text) 14%, var(--bg));
-  color: var(--text);
+  border: 1px solid color-mix(in srgb, var(--title) 60%, var(--sep));
+  background: color-mix(in srgb, var(--title) 10%, var(--bg));
+  color: var(--title);
   padding: 2px 2ch;
   font-weight: bold;
 }
 .menu-dialog .btn:hover:not(:disabled),
 .menu-dialog .btn:focus-visible {
-  background: var(--cursor-bg);
-  color: var(--cursor-fg);
+  background: var(--title);
+  border-color: var(--title);
+  color: var(--btn-fg);
+}
+.menu-dialog .btn.btn-dim:not(:disabled) {
+  color: var(--dim);
+  border-color: color-mix(in srgb, var(--dim) 45%, var(--sep));
+  background: color-mix(in srgb, var(--text) 7%, var(--bg));
+}
+.menu-dialog .btn.btn-dim:hover:not(:disabled),
+.menu-dialog .btn.btn-dim:focus-visible {
+  color: var(--text);
+  border-color: var(--text);
+  background: color-mix(in srgb, var(--text) 16%, var(--bg));
 }
 .menu-dialog .btn:disabled {
   color: var(--dim);
-  background: color-mix(in srgb, var(--text) 7%, var(--bg));
+  border-color: var(--input-border);
+  background: color-mix(in srgb, var(--text) 6%, var(--bg));
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 .menu-dialog .btn.btn-save:not(:disabled) {
-  color: var(--on);
-  background: color-mix(in srgb, var(--on) 16%, var(--bg));
+  color: var(--btn-fg);
+  border-color: var(--on);
+  background: var(--on);
 }
 .menu-dialog .btn.btn-save:hover:not(:disabled),
 .menu-dialog .btn.btn-save:focus-visible {
-  background: var(--on);
-  color: var(--btn-fg);
+  filter: brightness(1.08);
+  box-shadow: 0 0 0 1px var(--on);
 }
 .menu-dialog .btn.btn-discard:not(:disabled) {
-  color: var(--error);
-  background: color-mix(in srgb, var(--error) 14%, var(--bg));
+  color: var(--pending);
+  border-color: color-mix(in srgb, var(--pending) 65%, var(--sep));
+  background: color-mix(in srgb, var(--pending) 12%, var(--bg));
 }
 .menu-dialog .btn.btn-discard:hover:not(:disabled),
 .menu-dialog .btn.btn-discard:focus-visible {
-  background: var(--error);
+  background: var(--pending);
+  border-color: var(--pending);
   color: var(--btn-fg);
 }
 .menu-dialog .btn.btn-danger:not(:disabled) {
   color: var(--error);
-  background: color-mix(in srgb, var(--error) 16%, var(--bg));
+  border-color: color-mix(in srgb, var(--error) 65%, var(--sep));
+  background: color-mix(in srgb, var(--error) 14%, var(--bg));
 }
 .menu-dialog .btn.btn-danger:hover:not(:disabled),
 .menu-dialog .btn.btn-danger:focus-visible {
   background: var(--error);
+  border-color: var(--error);
   color: var(--btn-fg);
 }
 .menu-dialog .btn.btn-save:disabled,
 .menu-dialog .btn.btn-discard:disabled,
 .menu-dialog .btn.btn-danger:disabled {
   color: var(--dim);
-  background: color-mix(in srgb, var(--text) 7%, var(--bg));
-  opacity: 0.5;
+  border-color: var(--input-border);
+  background: color-mix(in srgb, var(--text) 6%, var(--bg));
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 /* Scale: a small box, one row "Replicas: [2   ]", OK and Cancel under it. */
 .dialog-confirm:has(.scale-form).menu-dialog {

@@ -5,7 +5,7 @@
 
 import { trackViewLoading } from "../viewLoad";
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack, type JSX } from "solid-js";
-import { errorText, getDescribe, getHelmManifest, getHelmNotes, getHelmValues, getObjectYaml, objectPath, revealSecretJson } from "../api";
+import { ApiError, errorText, getDescribe, getHelmManifest, getHelmNotes, getHelmValues, getObjectYaml, objectPath, revealSecretJson } from "../api";
 import { withStepUp } from "../auth/stepup";
 import { EdgeCues } from "../components/EdgeCues";
 import { hideWhenIdle, REVEAL_SECONDS } from "../text/autohide";
@@ -112,13 +112,13 @@ export function TextView(props: { route: Route; res: ResourceInfo; kind: TextKin
             req = getHelmManifest(ns(), props.route.name!, hrev).then((r) => ({ text: r.yaml, masked: r.masked, rev: r.revision }));
             break;
           case "values":
-            req = withStepUp(() => getHelmValues(ns(), props.route.name!, { rev: hrev, all: all() })).then((r) => ({ text: r.yaml, masked: false, rev: r.revision }));
+            req = withStepUp(() => getHelmValues(ns(), props.route.name!, { rev: hrev, all: all() }), `reveal Helm values of ${scope()}`).then((r) => ({ text: r.yaml, masked: false, rev: r.revision }));
             break;
           case "yaml":
             req = getObjectYaml(p).then((r) => ({ text: r.yaml, masked: !!r.masked }));
             break;
           case "decode":
-            req = withStepUp(() => revealSecretJson<Parameters<typeof decodeSecret>[0]>(p)).then((r) => ({ text: decodeSecret(r.object), masked: false }));
+            req = withStepUp(() => revealSecretJson<Parameters<typeof decodeSecret>[0]>(p), `decode Secret ${scope()}`).then((r) => ({ text: decodeSecret(r.object), masked: false }));
             break;
           default:
             req = getDescribe(p).then((r) => ({ text: r.text, masked: false }));
@@ -132,6 +132,11 @@ export function TextView(props: { route: Route; res: ResourceInfo; kind: TextKin
           })
           .catch((e) => {
             if (!alive) return;
+            if (sensitive && e instanceof ApiError && e.status === 401 && e.code === "stepup_required") {
+              setAsk(true);
+              env.flash(writeErrorText("reveal", e), "warn");
+              return;
+            }
             const msg = sensitive ? writeErrorText("reveal", e) : errorText(e);
             setErr(msg);
             env.flash(msg, "err");

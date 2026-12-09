@@ -149,7 +149,7 @@ describe("ClusterDialog", () => {
     await btn("Test").props.onClick();
     expect(textOf(root)).toContain("NO");
 
-    // Save returns unreachable failure with test -> shows Save anyway
+    // Save returns unreachable failure with test -> shows dial timeout without Save anyway
     const unreachFail: SaveFailure = {
       text: "cluster unreachable",
       test: { ok: false, canImpersonate: false, warnings: [], error: "dial timeout" },
@@ -157,12 +157,12 @@ describe("ClusterDialog", () => {
     onSave.mockResolvedValueOnce(unreachFail);
     await form.props.onSubmit({ preventDefault: vi.fn() });
     expect(textOf(root)).toContain("dial timeout");
-    expect(textOf(root)).toContain("Save anyway");
+    expect(textOf(root)).not.toContain("Save anyway");
 
-    // Save anyway returns field error
+    // Retrying Save after fixing credentials passes force=false and surfaces field error if any
     onSave.mockResolvedValueOnce({ field: "id", text: "duplicate id" });
-    await btn("Save anyway").props.onClick();
-    expect(onSave).toHaveBeenLastCalledWith(expect.anything(), true);
+    await form.props.onSubmit({ preventDefault: vi.fn() });
+    expect(onSave).toHaveBeenLastCalledWith(expect.anything(), false);
     expect(textOf(root)).toContain("duplicate id");
 
     // Save returns null (success)

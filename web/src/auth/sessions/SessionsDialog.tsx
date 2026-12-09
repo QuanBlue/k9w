@@ -14,17 +14,19 @@ export default function SessionsDialog(props: { onClose: () => void }): JSX.Elem
   const [note, setNote] = createSignal("");
   const [sel, setSel] = createSignal(0);
   const [ending, setEnding] = createSignal<LoginSession>();
+  const [endingAll, setEndingAll] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   let body!: HTMLDivElement;
   let alive = true;
   onCleanup(() => (alive = false));
 
   const rows = () => data()?.sessions ?? [];
+  const otherRows = () => rows().filter((s) => !s.current);
   const selected = () => rows()[Math.min(sel(), rows().length - 1)];
   const focusList = () =>
     queueMicrotask(() =>
       queueMicrotask(() => {
-        if (alive && !ending()) (body.querySelector<HTMLElement>(".passkeys-list") ?? body).focus({ preventScroll: true });
+        if (alive && !ending() && !endingAll()) (body.querySelector?.<HTMLElement>(".passkeys-list") ?? body).focus?.({ preventScroll: true });
       }),
     );
 
@@ -53,7 +55,33 @@ export default function SessionsDialog(props: { onClose: () => void }): JSX.Elem
   }
   function closeConfirm() {
     setEnding(undefined);
+    setEndingAll(false);
     focusList();
+  }
+
+  async function endAllOthers() {
+    const list = otherRows();
+    closeConfirm();
+    if (list.length === 0) return;
+    setBusy(true);
+    setErr("");
+    try {
+      for (const s of list) {
+        try {
+          await endSession(s.id);
+        } catch (e) {
+          if (!(e instanceof ApiError && e.code === "session_not_found")) throw e;
+        }
+      }
+      setNote(`ended ${list.length} other ${list.length === 1 ? "session" : "sessions"}`);
+      await load();
+    } catch (e) {
+      setErr(errorText(e));
+      await load();
+    } finally {
+      setBusy(false);
+      focusList();
+    }
   }
 
   async function end(s: LoginSession) {
@@ -90,7 +118,7 @@ export default function SessionsDialog(props: { onClose: () => void }): JSX.Elem
 
   return (
     <>
-      <Modal title="My sessions" class="dialog-passkeys" onCancel={props.onClose} noFoot>
+      <Modal title="My sessions" class="dialog-passkeys dialog-wide-logins" onCancel={props.onClose} noFoot>
         <div ref={body} class="passkeys sessions auth-form acct-form" tabindex="-1" onKeyDown={onKey}>
           <p class="acct-hint">
             Where your account is signed in.
@@ -144,6 +172,11 @@ export default function SessionsDialog(props: { onClose: () => void }): JSX.Elem
             <span class="passkeys-keys">
               <Hints items={[["j/k", "select"], ["esc", "close"]]} />
             </span>
+            <Show when={otherRows().length > 1}>
+              <button type="button" class="btn btn-danger" disabled={busy()} onClick={() => setEndingAll(true)}>
+                &lt;End other sessions&gt;
+              </button>
+            </Show>
             <button type="button" class="btn btn-danger" title="d" disabled={busy() || !selected() || selected()!.current} onClick={ask}>
               &lt;En<u>d</u> session&gt;
             </button>
@@ -153,6 +186,16 @@ export default function SessionsDialog(props: { onClose: () => void }): JSX.Elem
           </div>
         </div>
       </Modal>
+      <Show when={endingAll()}>
+        <ConfirmDialog
+          title="End all other sessions"
+          message={<p>Sign out all {otherRows().length} other sessions? Only this session will stay active.</p>}
+          confirmLabel="End all"
+          danger
+          onCancel={closeConfirm}
+          onConfirm={() => void endAllOthers()}
+        />
+      </Show>
       <Show when={ending()}>
         {(s) => (
           <ConfirmDialog

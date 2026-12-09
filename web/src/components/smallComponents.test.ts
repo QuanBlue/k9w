@@ -9,6 +9,7 @@ import { ClusterMark } from "./ClusterMark";
 import { DiagLineView, useNow } from "./Diag";
 import { EdgeCues } from "./EdgeCues";
 import { Banner, Frame, titleText } from "./Frame";
+import { EnvCtx } from "../views/env";
 
 vi.mock("./Dialogs", () => ({
   Modal: (p: { title: string; onCancel: () => void; children: unknown }) => {
@@ -239,6 +240,24 @@ describe("Frame and Banner", () => {
     const scoped = mount(Frame, { title: { name: "Pods", scope: "default" }, children: null });
     expect(findAll(scoped.root, "span").some((s) => s.props.class === "t-ns")).toBe(true);
     scoped.dispose();
+
+    const openNsPicker = vi.fn();
+    const pickRoot = createNode("root");
+    const stopPick = render(
+      () =>
+        createComponent(EnvCtx.Provider as any, {
+          value: { openNsPicker } as any,
+          get children() {
+            return createComponent(Frame as any, { title: { name: "Pods", scope: "default", namespaced: true }, children: null });
+          },
+        }) as any,
+      pickRoot,
+    );
+    const scopeBtn = findAll(pickRoot, "button").find((b) => b.props.class === "frame-scope-btn")!;
+    expect(scopeBtn).toBeDefined();
+    scopeBtn.props.onClick();
+    expect(openNsPicker).toHaveBeenCalledTimes(1);
+    stopPick();
 
     const errBanner = mount(Banner, { level: "err", children: "failed" });
     expect(findAll(errBanner.root, "div")[0]!.props.role).toBe("alert");

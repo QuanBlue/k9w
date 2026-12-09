@@ -429,8 +429,18 @@ function RenameDialog(props: { id: string; current: string; onRenamed: (label: s
 
 /** Recovery codes made with the first second factor of an account: shown once. */
 function CodesDialog(props: { codes: string[]; onClose: () => void }): JSX.Element {
-  let done!: HTMLButtonElement;
-  onMount(() => done.focus());
+  let copyBtn!: HTMLButtonElement;
+  const [saved, setSaved] = createSignal(false);
+  const [copied, setCopied] = createSignal(false);
+  onMount(() => copyBtn.focus());
+
+  function copyCodes() {
+    void navigator.clipboard?.writeText(props.codes.join("\n")).then(
+      () => setCopied(true),
+      () => {},
+    );
+  }
+
   return (
     <Modal title="Save your recovery codes" onCancel={props.onClose}>
       <div class="auth-form acct-form">
@@ -438,8 +448,15 @@ function CodesDialog(props: { codes: string[]; onClose: () => void }): JSX.Eleme
         <ul class="codes" aria-label="Recovery codes">
           <For each={props.codes}>{(c) => <li>{c}</li>}</For>
         </ul>
+        <label class="check">
+          <input type="checkbox" checked={saved()} onChange={(e) => setSaved(e.currentTarget.checked)} />
+          <span>I have saved these recovery codes</span>
+        </label>
         <div class="row">
-          <button ref={done} type="button" class="btn" onClick={() => props.onClose()}>
+          <button ref={copyBtn} type="button" class="btn" onClick={copyCodes}>
+            {copied() ? "<Copied>" : "<Copy codes>"}
+          </button>
+          <button type="button" class="btn btn-save" disabled={!saved()} onClick={() => props.onClose()}>
             &lt;Done&gt;
           </button>
         </div>

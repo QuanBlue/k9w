@@ -62,7 +62,8 @@ const rs = { group: "apps", resource: "replicasets", scalable: true };
 describe("node, image, CronJob and rollout keys", () => {
   const key = (k: string, r: Parameters<typeof writeCtxs>[0], extra: KeyCtx[] = []) => bindingFor(ev(k), list(r, extra))?.action;
   it("are the k9s keys, each only in its resource list", () => {
-    expect([key("c", nodes), key("u", nodes), key("r", nodes)]).toEqual(["cordon", "uncordon", "drain"]);
+    expect([key("c", nodes), key("u", nodes), key("R", nodes)]).toEqual(["cordon", "uncordon", "drain"]);
+    expect(key("r", nodes)).toBeUndefined();
     expect([key("t", cronjobs), key("s", cronjobs)]).toEqual(["trigger", "suspend"]);
     for (const r of [deploy, ds, rs, cronjobs]) expect(key("i", r), r.resource).toBe("setImage");
     expect(key("i", pods, ["pod"])).toBe("setImage");

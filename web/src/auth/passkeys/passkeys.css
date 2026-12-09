@@ -1,4 +1,9 @@
-/* "My passkeys" dialog (:passkeys) */
+/* "My passkeys" dialog (:passkeys) and "My sessions" dialog (:sessions) */
+.dialog-confirm.dialog-wide-logins,
+.menu-dialog.dialog-wide-logins {
+  width: min(760px, 95vw);
+  max-width: 95vw;
+}
 .passkeys {
   outline: none;
 }
@@ -31,6 +36,9 @@
   color: var(--info-label);
   font-weight: bold;
   cursor: default;
+}
+.passkeys-row:not(.passkeys-head):not(.passkeys-sel):hover {
+  background: color-mix(in srgb, var(--cursor-bg) 16%, transparent);
 }
 .passkeys-row.passkeys-sel {
   background: var(--cursor-bg);

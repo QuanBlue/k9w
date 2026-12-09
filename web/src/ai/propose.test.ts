@@ -202,14 +202,14 @@ describe("carrying out a proposal", () => {
     expect(calls.map((c) => c.headers[PROPOSAL_HEADER])).toEqual(["prop-123", "prop-123"]);
   });
 
-  it("cancelling the step-up is a failure with its own text", async () => {
+  it("cancelling the step-up returns cancelled: true so the proposal can stay pending", async () => {
     fakeFetch([err(401, "stepup_required")]);
     const p = execute(base);
     await vi.waitFor(() => expect(stepUpPending()).toBe(true));
     finishStepUp(false);
     const r = await p;
+    expect(r.cancelled).toBe(true);
     expect(r.outcome).toBe("failed");
-    expect(r.detail).toContain("cancelled");
   });
 
   it("the detail never exceeds what the server takes", async () => {

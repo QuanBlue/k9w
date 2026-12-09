@@ -132,13 +132,13 @@ describe("audit rows", () => {
     const rows = auditRows([ev({}), ev({ user: "bob", outcome: "denied", namespace: undefined })]);
     expect(rows.map((r) => r.name)).toEqual(["0", "1"]);
     expect(AUDIT_COLS.map((c) => c.name).slice(0, 7)).toEqual(["TIME", "USER", "ACTION", "RESOURCE", "NAMESPACE", "NAME", "OUTCOME"]);
-    expect(rows[1]!.cells.slice(1)).toEqual(["bob", "delete", "pods", "", "web-0", "denied", "10.0.0.1"]);
-    expect(rows[0]!.cells[0]).toMatch(/^\d\d-\d\d \d\d:\d\d:\d\d$/);
+    expect(rows[1]!.cells.slice(1)).toEqual(["bob", "delete", "pods", "", "web-0", "denied", "10.0.0.1", ""]);
+    expect(rows[0]!.cells[0]).toMatch(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/);
   });
-  it("shows local short times, and bad ones as they are", () => {
+  it("shows local full timestamps, and bad ones as they are", () => {
     expect(shortTime("not a time")).toBe("not a time");
     const d = new Date(2026, 10, 5, 7, 8, 9);
-    expect(shortTime(d.toISOString())).toBe("11-05 07:08:09");
+    expect(shortTime(d.toISOString())).toBe("2026-11-05 07:08:09");
   });
   it("colours the outcome", () => {
     expect(outcomeClass("success")).toBe("oc-ok");
@@ -326,7 +326,7 @@ describe("audit source note", () => {
       { time: "not-a-date", user: "ann", action: "login", resource: "session", outcome: "success" },
       { time: "2026-01-02T03:04:05Z", user: "bob", action: "get", resource: "pods", namespace: "shop", name: "web", outcome: "denied", sourceIP: "10.0.0.1" },
     ]);
-    expect(rows[0]!.cells.slice(4)).toEqual(["", "", "success", ""]);
-    expect(rows[1]!.cells.slice(4)).toEqual(["shop", "web", "denied", "10.0.0.1"]);
+    expect(rows[0]!.cells.slice(4)).toEqual(["", "", "success", "", ""]);
+    expect(rows[1]!.cells.slice(4)).toEqual(["shop", "web", "denied", "10.0.0.1", ""]);
   });
 });

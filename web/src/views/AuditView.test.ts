@@ -55,6 +55,7 @@ const ev1: AuditEvent = {
   namespace: "default",
   name: "web-0",
   outcome: "success",
+  detail: "deleted gracefully",
 };
 
 const ev2: AuditEvent = {
@@ -148,6 +149,7 @@ describe("AuditView", () => {
     h.frameProps.onActivate();
     expect(textOf(t.root)).toContain("Audit event");
     expect(textOf(t.root)).toContain("10.0.0.1");
+    expect(textOf(t.root)).toContain("deleted gracefully");
     // While detail is open, periodic refresh is skipped
     const callsDuringDetail = h.listAudit.mock.calls.length;
     await vi.advanceTimersByTimeAsync(5_000);
@@ -202,7 +204,8 @@ describe("AuditView", () => {
 
     // Search filter debounce + Escape clears search first, then calls back()
     t.view().filter!.set("web");
-    expect(h.frameProps.extra).toBe("</web>");
+    expect(h.frameProps.extra).toBeUndefined();
+    expect(textOf(t.root)).toContain("search: web");
     await vi.advanceTimersByTimeAsync(300);
     t.view().act({ action: "escape" } as Binding, {} as KeyboardEvent);
     expect(t.view().filter!.value()).toBe("");

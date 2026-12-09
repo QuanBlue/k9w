@@ -55,7 +55,10 @@ export function VirtualTable(props: VirtualTableProps): JSX.Element {
   createEffect(() => {
     m.selectedKey();
     win();
-    if (!props.rowActions) return;
+    if (!props.rowActions) {
+      if (actsW() !== 0) setActsW(0);
+      return;
+    }
     queueMicrotask(() => {
       let w = 0;
       for (const a of el.querySelectorAll<HTMLElement>(".tr .adm-row-acts")) w = Math.max(w, Math.ceil(a.offsetWidth));
@@ -69,8 +72,9 @@ export function VirtualTable(props: VirtualTableProps): JSX.Element {
     });
   });
   // A narrow screen keeps the columns that matter (columns.ts) instead of scrolling; "w" shows all.
-  const narrow = () => !props.rowActions && !m.wide() && room().ch > 0 && room().avail / room().ch < NARROW_CH;
-  const shown = createMemo(() => (narrow() ? narrowCols(m.cols(), m.visibleCols(), m.widths(), room().avail / room().ch) : m.visibleCols()));
+  // Admin multi-button rows (>= 64px) keep their full columns and fitWidths; compact "⋯" buttons still collapse columns.
+  const narrow = () => (!props.rowActions || actsW() < 64) && !m.wide() && room().ch > 0 && (room().avail - actsW()) / room().ch < NARROW_CH;
+  const shown = createMemo(() => (narrow() ? narrowCols(m.cols(), m.visibleCols(), m.widths(), (room().avail - actsW()) / room().ch) : m.visibleCols()));
   const template = createMemo(() => {
     const w = m.widths();
     const { avail, ch } = room();
@@ -256,7 +260,7 @@ export function VirtualTable(props: VirtualTableProps): JSX.Element {
                         <div
                           role="gridcell"
                           class={`td${numeric().has(ci) ? " num" : ""} ${cellExtra(m.cols()[ci]?.name.toUpperCase() ?? "", text(), k)}`.trimEnd()}
-                          title={props.rowActions && text().length > 12 ? text() : undefined}
+                          title={text().length > 12 ? text() : undefined}
                         >
                           {m.fuzzy() && m.cols()[ci]?.name.toUpperCase() === "NAME" ? marked(text(), m.fuzzy()) : text()}
                         </div>

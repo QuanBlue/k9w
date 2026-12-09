@@ -23,10 +23,12 @@ const hoisted = vi.hoisted(() => {
       state.lastView = this;
     }
 
-    dispatch(tr: { changes: { from: number; to: number; insert: string } }) {
+    dispatch(tr: { changes?: { from: number; to: number; insert: string }; effects?: unknown }) {
       this.dispatches.push(tr);
-      const { from, to, insert } = tr.changes;
-      this.docText = this.docText.slice(0, from) + insert + this.docText.slice(to);
+      if (tr.changes) {
+        const { from, to, insert } = tr.changes;
+        this.docText = this.docText.slice(0, from) + insert + this.docText.slice(to);
+      }
     }
 
     static theme = vi.fn((spec: unknown) => ({ theme: spec }));
@@ -58,6 +60,10 @@ vi.mock("@codemirror/view", () => ({
 }));
 
 vi.mock("@codemirror/state", () => ({
+  Compartment: class {
+    of = vi.fn((ext: unknown) => ({ compartment: ext }));
+    reconfigure = vi.fn((ext: unknown) => ({ reconfigure: ext }));
+  },
   EditorState: {
     create: vi.fn((cfg: { doc: string; extensions: unknown[] }) => cfg),
     tabSize: { of: vi.fn((n: number) => ({ tabSize: n })) },
@@ -163,6 +169,10 @@ describe("createEditor", () => {
 
     ed.focus();
     expect(hoisted.state.lastView!.focus).toHaveBeenCalledTimes(1);
+    ed.setVim(false);
+    expect(hooks.onMode).toHaveBeenLastCalledWith("");
+    ed.setVim(true);
+    expect(hooks.onMode).toHaveBeenLastCalledWith("-- NORMAL --");
     ed.destroy();
     expect(hoisted.state.lastView!.destroy).toHaveBeenCalledTimes(1);
   });

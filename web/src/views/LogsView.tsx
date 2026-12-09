@@ -21,6 +21,7 @@ import { cuesFor, sameCues } from "../text/edges";
 import { visible } from "../text/visible";
 import type { LogsMsg } from "../ws/protocol";
 import type { StreamHandle } from "../ws/client";
+import { formatLogTimestamp, isUtcOverride, timezoneBadgeLabel, toggleUtcOverride } from "../timezone";
 import { useEnv, wireNs } from "./env";
 import { count } from "../count";
 
@@ -82,8 +83,9 @@ export function LogsView(props: { route: Route; source?: LogFeed }): JSX.Element
   let progTop = -1;
 
   /** Characters a line takes with what is shown before its text. */
+  const displayTs = (raw: string) => (raw ? formatLogTimestamp(raw) : "");
   const lineChars = (l: Pick<LogLine, "ts" | "text" | "tag">, ts: boolean, tag: boolean) =>
-    (tag && l.tag ? l.tag.text.length + 1 : 0) + (ts && l.ts ? l.ts.length + 1 : 0) + visible(l.text).length;
+    (tag && l.tag ? l.tag.text.length + 1 : 0) + (ts && l.ts ? displayTs(l.ts).length + 1 : 0) + visible(l.text).length;
 
   // ---- layout (heights per line in wrap mode) and the visible window ----
   const layout = createMemo(() => {
@@ -523,6 +525,23 @@ export function LogsView(props: { route: Route; source?: LogFeed }): JSX.Element
             </button>
           )}
         </For>
+        <Show when={showTs()}>
+          <button
+            type="button"
+            class="log-toggle"
+            tabindex="-1"
+            title="Toggle log timestamps between configured timezone and UTC"
+            aria-pressed={isUtcOverride()}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
+              toggleUtcOverride();
+              buf.reindex();
+              schedule();
+            }}
+          >
+            TZ:<b classList={{ on: !isUtcOverride() }}>{timezoneBadgeLabel()}</b>
+          </button>
+        </Show>
       </div>
       <Show when={err() ?? feed()?.problem}>
         <Banner level="err">{err() ?? feed()?.problem}</Banner>
@@ -577,7 +596,9 @@ export function LogsView(props: { route: Route; source?: LogFeed }): JSX.Element
                         <span class={`ll-tag ll-tag-${l()!.tag!.colour}`}>{l()!.tag!.text} </span>
                       </Show>
                       <Show when={showTs() && l()?.ts}>
-                        <span class="ll-ts">{l()!.ts} </span>
+                        <span class="ll-ts" title={l()!.ts}>
+                          {displayTs(l()!.ts)}{" "}
+                        </span>
                       </Show>
                       {lineText(l()?.text)}
                     </div>

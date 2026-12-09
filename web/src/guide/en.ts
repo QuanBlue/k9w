@@ -1202,7 +1202,7 @@ export const en: Section[] = [
             steps: [
               "In Telegram, open `@BotFather`, send `/newbot` and keep the token it gives.",
               "Open the cluster's alerts dialog (`Enter` here, or `n` in [[clusters]]). Under SWITCH & BOT, turn Alerts on, paste the token and press `s` to Save (a second factor is asked). Nothing restarts.",
-              "For the primary cluster you can also give the token as a Secret: set `alerts.enabled` and `alerts.telegram.existingSecret` in the Helm values. That token wins over one set here on the primary cluster.",
+              "You can also give bot tokens in the Helm values (`alerts.telegram.token` for the primary cluster, `alerts.telegram.tokens.<id>` per cluster, or an existing Secret via `alerts.telegram.existingTokensSecret` / `alerts.telegram.existingSecret`). Deployment tokens win over console tokens for those clusters.",
               "Add the bot to one group.",
               "In the dialog, press `l` (or click the link-code icon on TELEGRAM GROUP), then send `/link <code>` in the group within 10 minutes.",
               "Press `t` (or click the test icon): a test message naming the cluster arrives in the group.",

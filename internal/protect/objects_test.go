@@ -45,6 +45,7 @@ func TestObjectsModeNames(t *testing.T) {
 		{pods, "prom-stack-k9w-6d9f7c-abcde", true},
 		{kube.GVR{Group: "apps", Version: "v1", Resource: "deployments"}, "prom-stack-k9w", true},
 		{secrets, "prom-stack-k9w-ai-apikeys", true},
+		{secrets, "prom-stack-k9w-alerts-tokens", true},
 		{eventsGVR, "prom-stack-k9w-6d9f7c-abcde.17a8f3c2b1d4e5f6", true},
 		{secrets, "k9w-users", true},
 		{secrets, "k9w-keys", true},

@@ -7,6 +7,19 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Added
+
+- **Per-cluster Telegram bot tokens in Helm values**: `alerts.telegram.token` (shorthand for
+  `default`), `alerts.telegram.tokens` (`{<cluster id>: <bot token>}`), and
+  `alerts.telegram.existingTokensSecret` (an existing Secret keyed by cluster id) supply Telegram
+  bot tokens from the deployment alongside the existing `alerts.telegram.existingSecret`. Values
+  tokens are stored in `<fullname>-alerts-tokens` (protected from non-super-admins along with
+  `existingTokensSecret`) and mounted read-only at `/etc/k9w/alerts/tokens/` without requiring
+  `alerts.enabled`. Added `--alerts-telegram-tokens-dir` (`K9W_ALERTS_TELEGRAM_TOKENS_DIR`) on the
+  server; deployment tokens take precedence over console tokens per cluster (with legacy
+  `--alerts-telegram-token-file` winning over the directory for `default`) and mark the console
+  token field read-only for those clusters.
+
 ## [0.1.4] - 2026-12-09
 
 ### Changed

@@ -339,8 +339,16 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "token": {"description": "Primary cluster's Telegram bot token; shorthand for tokens.default. Stored in the Secret <fullname>-alerts-tokens.", "type": "string"},
+            "tokens": {
+              "description": "Telegram bot tokens by cluster id, put by the chart in the Secret <fullname>-alerts-tokens.",
+              "type": "object",
+              "propertyNames": {"pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 40},
+              "additionalProperties": {"type": "string"}
+            },
             "existingSecret": {"type": "string", "maxLength": 253, "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$"},
             "tokenKey": {"type": "string", "pattern": "^[-._a-zA-Z0-9]+$"},
+            "existingTokensSecret": {"description": "Existing Secret in the release namespace whose keys are cluster ids, each holding a Telegram bot token.", "type": "string", "maxLength": 253, "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$"},
             "pollTimeout": {"$ref": "#/definitions/duration"}
           }
         },

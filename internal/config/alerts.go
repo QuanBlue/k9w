@@ -16,10 +16,14 @@ type Alerts struct {
 	// Enabled is the default of the on/off switch: off unless set. Admin >
 	// Alerts overrides it at runtime.
 	Enabled bool
-	// TokenFile holds the bot token of the deployment, which wins over the
-	// token set in Admin > Alerts. There is no flag or variable that takes
-	// the token itself.
+	// TokenFile holds the bot token of the deployment for the primary cluster
+	// ("default"), winning over TokensDir and the token set in Admin > Alerts.
+	// There is no flag or variable that takes a token value directly.
 	TokenFile string
+	// TokensDir is a directory of per-cluster bot token files named after each
+	// cluster id ("default", "prod", ...). Non-empty files win over tokens set
+	// in Admin > Alerts for those clusters; TokenFile still wins for "default".
+	TokensDir string
 	// PollTimeout is the long poll of getUpdates.
 	PollTimeout time.Duration
 	// PublicURL is the URL of k9w in the messages; default: the external URL.
@@ -56,9 +60,11 @@ func alertsFlags(fs *flag.FlagSet, getenv func(string) string) (*Alerts, error) 
 		}
 	}
 	a.TokenFile = getenv("K9W_ALERTS_TELEGRAM_TOKEN_FILE")
+	a.TokensDir = getenv("K9W_ALERTS_TELEGRAM_TOKENS_DIR")
 	a.PublicURL = getenv("K9W_ALERTS_PUBLIC_URL")
 	fs.BoolVar(&a.Enabled, "alerts", a.Enabled, "default of the on/off switch of the Telegram alerts (a group that gets alerts and may ask the assistant read-only questions); the switch, the rules and the bot token can be set in Admin > Alerts (env K9W_ALERTS)")
-	fs.StringVar(&a.TokenFile, "alerts-telegram-token-file", a.TokenFile, "file with the token of the Telegram bot; wins over the token set in Admin > Alerts (env K9W_ALERTS_TELEGRAM_TOKEN_FILE)")
+	fs.StringVar(&a.TokenFile, "alerts-telegram-token-file", a.TokenFile, "file with the primary cluster's Telegram bot token; wins over --alerts-telegram-tokens-dir and Admin > Alerts (env K9W_ALERTS_TELEGRAM_TOKEN_FILE)")
+	fs.StringVar(&a.TokensDir, "alerts-telegram-tokens-dir", a.TokensDir, "directory with per-cluster Telegram bot token files named by cluster id; wins over Admin > Alerts (env K9W_ALERTS_TELEGRAM_TOKENS_DIR)")
 	fs.DurationVar(&a.PollTimeout, "alerts-telegram-poll-timeout", a.PollTimeout, "long poll of Telegram's getUpdates, 1s to 50s (env K9W_ALERTS_TELEGRAM_POLL_TIMEOUT)")
 	fs.StringVar(&a.PublicURL, "alerts-public-url", a.PublicURL, "URL of k9w in the Telegram messages; default: --external-url (env K9W_ALERTS_PUBLIC_URL)")
 	fs.IntVar(&a.QuestionsPerHour, "alerts-questions-per-hour", a.QuestionsPerHour, "questions the Telegram group may ask in an hour (env K9W_ALERTS_QUESTIONS_PER_HOUR)")

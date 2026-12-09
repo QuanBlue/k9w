@@ -338,24 +338,80 @@ grep -q '^  name: k9w-prefs$' "$f" || { echo "FAIL  defaults: Secret k9w-prefs m
 grep -A1 -E 'resourceNames: \[.*k9w-prefs' "$f" | grep -q 'verbs: \[get, update\]$' || { echo "FAIL  defaults: no get, update on k9w-prefs"; fail=1; }
 [ "$(grep -cE 'resourceNames: \[.*k9w-prefs' "$f")" -ge 2 ] || { echo "FAIL  defaults: the state guard does not name k9w-prefs"; fail=1; }
 
-# Telegram alerts: off by default; on, the token is a mounted file of an existing Secret (or set in the console), the
-# rules have a read-only ClusterRole, and Secrets are listed only for the certificate rule.
+# Telegram alerts: off by default; tokens can come from values (token, tokens), an existing
+# per-cluster Secret (existingTokensSecret), the legacy primary-only existingSecret, or the console.
+# Rules on the primary cluster have a read-only ClusterRole (alerts.enabled), and Secrets are listed
+# only for the certificate rule.
 ! grep -qE 'K9W_ALERTS|resources: \[pods, nodes\]$' "$out/defaults.yaml" || { echo "FAIL  defaults: alerts are on"; fail=1; }
-# Without a Secret the token is set in Admin > Alerts: no token file, no mount, the rest stays.
+# Without a Secret or values token, tokens are set in Admin > Alerts: no token file/dir, no mount.
 good alerts-web "${url[@]}" --set alerts.enabled=true
 f="$out/alerts-web.yaml"
 grep -q 'name: K9W_ALERTS$' "$f" && grep -q 'resources: \[pods, nodes\]' "$f" || { echo "FAIL  alerts-web: alerts are not on"; fail=1; }
-! grep -qE 'K9W_ALERTS_TELEGRAM_TOKEN_FILE|name: alerts-token' "$f" || { echo "FAIL  alerts-web: a token file is mounted without a Secret"; fail=1; }
-bad alerts-token-value 'token' "${url[@]}" --set alerts.enabled=true --set alerts.telegram.token=123:abc
+! grep -qE 'K9W_ALERTS_TELEGRAM_TOKEN_FILE|K9W_ALERTS_TELEGRAM_TOKENS_DIR|name: alerts-token' "$f" || { echo "FAIL  alerts-web: a token file or dir is mounted without a Secret"; fail=1; }
+# Legacy existingSecret for primary cluster.
 good alerts "${url[@]}" --set alerts.enabled=true --set alerts.telegram.existingSecret=tg-bot --set alerts.publicURL=https://k9w.example.com
 f="$out/alerts.yaml"
-grep -q 'K9W_ALERTS_TELEGRAM_TOKEN_FILE' "$f" && grep -q 'secretName: tg-bot' "$f" || { echo "FAIL  alerts: the token Secret is not mounted"; fail=1; }
+grep -A1 'name: K9W_ALERTS_TELEGRAM_TOKEN_FILE$' "$f" | grep -q 'value: /etc/k9w/alerts/token/token' || { echo "FAIL  alerts: K9W_ALERTS_TELEGRAM_TOKEN_FILE missing"; fail=1; }
+grep -q 'secretName: tg-bot' "$f" && grep -q 'mountPath: /etc/k9w/alerts/token$' "$f" || { echo "FAIL  alerts: the token Secret is not mounted"; fail=1; }
+! grep -qE 'K9W_ALERTS_TELEGRAM_TOKENS_DIR|name: k9w-alerts-tokens' "$f" || { echo "FAIL  alerts: tokens dir mounted without tokens"; fail=1; }
 grep -A1 'name: K9W_ALERTS_PUBLIC_URL' "$f" | grep -q 'https://k9w.example.com' || { echo "FAIL  alerts: no public URL"; fail=1; }
 grep -q 'resources: \[pods, nodes\]' "$f" || { echo "FAIL  alerts: no ClusterRole"; fail=1; }
 [ "$(grep -cE 'resources: .*secrets' "$f")" = 1 ] || { echo "FAIL  alerts: Secrets are granted without the certificate rule"; fail=1; }
+# Values token (primary shorthand) creates <fullname>-alerts-tokens and mounts /etc/k9w/alerts/tokens.
+good alerts-token "${url[@]}" --set alerts.enabled=true --set 'alerts.telegram.token= 123456:TEST-TOKEN '
+f="$out/alerts-token.yaml"
+grep -q '^  name: k9w-alerts-tokens$' "$f" || { echo "FAIL  alerts-token: Secret k9w-alerts-tokens missing"; fail=1; }
+grep -q "\"default\": \"$(printf '123456:TEST-TOKEN' | base64)\"" "$f" || { echo "FAIL  alerts-token: default token not base64-encoded and trimmed"; fail=1; }
+grep -q 'checksum/alerts-tokens:' "$f" || { echo "FAIL  alerts-token: checksum annotation missing"; fail=1; }
+grep -A1 'name: K9W_ALERTS_TELEGRAM_TOKENS_DIR$' "$f" | grep -q 'value: /etc/k9w/alerts/tokens' || { echo "FAIL  alerts-token: K9W_ALERTS_TELEGRAM_TOKENS_DIR missing"; fail=1; }
+grep -q 'mountPath: /etc/k9w/alerts/tokens$' "$f" && grep -q 'secretName: k9w-alerts-tokens$' "$f" || { echo "FAIL  alerts-token: tokens dir not mounted"; fail=1; }
+! grep -q 'K9W_ALERTS_TELEGRAM_TOKEN_FILE' "$f" || { echo "FAIL  alerts-token: legacy token file set"; fail=1; }
+# Per-cluster tokens map works even when alerts.enabled=false (remote clusters have separate switches).
+good alerts-tokens-remote "${url[@]}" --set alerts.telegram.tokens.prod=123456:TEST-PROD --set alerts.telegram.tokens.staging=654321:TEST-STG
+f="$out/alerts-tokens-remote.yaml"
+grep -q '^  name: k9w-alerts-tokens$' "$f" || { echo "FAIL  alerts-tokens-remote: Secret missing"; fail=1; }
+grep -q "\"prod\": \"$(printf '123456:TEST-PROD' | base64)\"" "$f" && grep -q "\"staging\": \"$(printf '654321:TEST-STG' | base64)\"" "$f" || { echo "FAIL  alerts-tokens-remote: cluster keys missing"; fail=1; }
+grep -A1 'name: K9W_ALERTS_TELEGRAM_TOKENS_DIR$' "$f" | grep -q 'value: /etc/k9w/alerts/tokens' || { echo "FAIL  alerts-tokens-remote: tokens dir env missing"; fail=1; }
+! grep -q 'name: K9W_ALERTS$' "$f" || { echo "FAIL  alerts-tokens-remote: primary switch enabled"; fail=1; }
+! grep -q 'resources: \[pods, nodes\]' "$f" || { echo "FAIL  alerts-tokens-remote: primary ClusterRole rendered without alerts.enabled"; fail=1; }
+grep -q 'port: 443' "$f" || { echo "FAIL  alerts-tokens-remote: Telegram egress missing"; fail=1; }
+# Primary token shorthand + remote tokens map merge into one Secret.
+good alerts-token-and-map "${url[@]}" --set alerts.telegram.token=123456:TEST-DEF --set alerts.telegram.tokens.prod=654321:TEST-PROD
+f="$out/alerts-token-and-map.yaml"
+grep -q "\"default\": \"$(printf '123456:TEST-DEF' | base64)\"" "$f" && grep -q "\"prod\": \"$(printf '654321:TEST-PROD' | base64)\"" "$f" || { echo "FAIL  alerts-token-and-map: merged keys missing"; fail=1; }
+# existingTokensSecret mounts the existing Secret at /etc/k9w/alerts/tokens without creating a Secret.
+good alerts-existing-tokens "${url[@]}" --set alerts.telegram.existingTokensSecret=tg-all-clusters
+f="$out/alerts-existing-tokens.yaml"
+grep -A1 'name: K9W_ALERTS_TELEGRAM_TOKENS_DIR$' "$f" | grep -q 'value: /etc/k9w/alerts/tokens' || { echo "FAIL  alerts-existing-tokens: tokens dir env missing"; fail=1; }
+grep -q 'secretName: tg-all-clusters$' "$f" && grep -q 'mountPath: /etc/k9w/alerts/tokens$' "$f" || { echo "FAIL  alerts-existing-tokens: existingTokensSecret not mounted"; fail=1; }
+! grep -qE 'name: k9w-alerts-tokens$|checksum/alerts-tokens' "$f" || { echo "FAIL  alerts-existing-tokens: chart Secret rendered"; fail=1; }
+# Legacy existingSecret (default) + values tokens for remote clusters (no default): both mount on disjoint paths.
+good alerts-mixed-existing-and-remote "${url[@]}" --set alerts.telegram.existingSecret=tg-primary --set alerts.telegram.tokens.prod=123456:TEST-PROD
+f="$out/alerts-mixed-existing-and-remote.yaml"
+grep -q 'mountPath: /etc/k9w/alerts/token$' "$f" && grep -q 'mountPath: /etc/k9w/alerts/tokens$' "$f" || { echo "FAIL  alerts-mixed: disjoint mounts missing"; fail=1; }
+grep -q 'secretName: tg-primary$' "$f" && grep -q 'secretName: k9w-alerts-tokens$' "$f" || { echo "FAIL  alerts-mixed: both Secrets not mounted"; fail=1; }
+# Legacy existingSecret + existingTokensSecret: both allowed and mount on disjoint paths.
+good alerts-both-existing "${url[@]}" --set alerts.telegram.existingSecret=tg-primary --set alerts.telegram.existingTokensSecret=tg-remotes
+f="$out/alerts-both-existing.yaml"
+grep -q 'secretName: tg-primary$' "$f" && grep -q 'secretName: tg-remotes$' "$f" || { echo "FAIL  alerts-both-existing: both existing Secrets not mounted"; fail=1; }
+# --reuse-values compatibility when alerts is null.
+good alerts-older-values "${url[@]}" --set alerts=null
 good alerts-certs "${url[@]}" --set alerts.enabled=true --set alerts.telegram.existingSecret=tg-bot --set alerts.certificateExpiry=true
 grep -A1 -E 'resources: \[secrets\]' "$out/alerts-certs.yaml" | grep -q 'verbs: \[list\]$' || { echo "FAIL  alerts-certs: no list of Secrets"; fail=1; }
 bad alerts-strict-open 'networkPolicy.telegram.to' "${url[@]}" --set alerts.enabled=true --set alerts.telegram.existingSecret=tg-bot --set networkPolicy.strict=true --set 'networkPolicy.apiServer.cidrs={10.0.0.1/32}' --set 'networkPolicy.ingressFrom[0].podSelector.matchLabels.app=ingress'
+bad alerts-tokens-strict-open 'networkPolicy.telegram.to' "${url[@]}" --set alerts.telegram.tokens.prod=123456:TEST-PROD --set networkPolicy.strict=true --set 'networkPolicy.apiServer.cidrs={10.0.0.1/32}' --set 'networkPolicy.ingressFrom[0].podSelector.matchLabels.app=ingress'
+# Conflicts and validation errors for alerts.telegram.* tokens.
+bad alerts-token-and-default 'both set the primary' "${url[@]}" --set alerts.telegram.token=123456:TEST-A --set alerts.telegram.tokens.default=654321:TEST-B
+bad alerts-existing-and-token 'exclude each other' "${url[@]}" --set alerts.telegram.existingSecret=tg-bot --set alerts.telegram.token=123456:TEST-A
+bad alerts-existing-and-default 'exclude each other' "${url[@]}" --set alerts.telegram.existingSecret=tg-bot --set alerts.telegram.tokens.default=123456:TEST-A
+bad alerts-existing-tokens-and-token 'exclude each other' "${url[@]}" --set alerts.telegram.existingTokensSecret=tg-all --set alerts.telegram.token=123456:TEST-A
+bad alerts-existing-tokens-and-map 'exclude each other' "${url[@]}" --set alerts.telegram.existingTokensSecret=tg-all --set alerts.telegram.tokens.prod=123456:TEST-A
+bad alerts-blank-token 'alerts.telegram.token is empty' "${url[@]}" --set 'alerts.telegram.token=   '
+bad alerts-blank-map-token 'alerts.telegram.tokens.prod is empty' "${url[@]}" --set 'alerts.telegram.tokens.prod=   '
+bad alerts-empty-map-token 'alerts.telegram.tokens.prod is empty' "${url[@]}" --set 'alerts.telegram.tokens.prod='
+bad alerts-bad-cluster-id 'Prod' "${url[@]}" --set alerts.telegram.tokens.Prod=123456:TEST-A
+bad alerts-bad-secret-key 'bad/id' --skip-schema-validation "${url[@]}" --set 'alerts.telegram.tokens.bad/id=123456:TEST-A'
+bad alerts-bad-existing-tokens-name 'existingTokensSecret' "${url[@]}" --set alerts.telegram.existingTokensSecret=Bad_Name
 
 # Without a cluster the Secrets are plain objects: no hooks (GitOps tools map pre-install
 # to a hook that deletes before it creates), and the admission policy keeps them.
@@ -592,6 +648,8 @@ expect editor-secrets-all-shared K9W_PROTECT_RELEASE_NAMESPACE objects
 expect editor-secrets-all-shared-forced-namespace K9W_PROTECT_RELEASE_NAMESPACE namespace
 # In objects mode the Secrets the pod mounts are k9w's own objects too.
 expect editor-secrets-all-shared K9W_RELEASE_OBJECT_NAMES prom-k9w,my-ai,my-tls
+tpl editor-secrets-all-shared-alerts prom monitoring --set rbac.editorSecrets=all --set alerts.telegram.existingSecret=my-tg --set alerts.telegram.existingTokensSecret=my-tg-all
+expect editor-secrets-all-shared-alerts K9W_RELEASE_OBJECT_NAMES prom-k9w,my-tg,my-tg-all
 grep -q 'name: monitoring-prom-k9w-secrets-read$' "$out/editor-secrets-all-shared.yaml" || { echo "FAIL  editor-secrets-all-shared: no Secrets role"; fail=1; }
 bad editor-secrets-namespaces-cluster-wide "use rbac.editorSecrets=all" "${url[@]}" --set rbac.editorSecrets=namespaces --set rbac.editorClusterWide=true
 bad editor-secrets-bad-value "editorSecrets" "${url[@]}" --set rbac.editorSecrets=everything

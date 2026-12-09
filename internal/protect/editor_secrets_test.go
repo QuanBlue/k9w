@@ -183,8 +183,8 @@ func TestEditorWithSecretGrantNeverReachesK9wSecrets(t *testing.T) {
 // Secrets of the release shared with software of the operator's: the chart names
 // the ones k9w mounts, so an editor does not read them either (objects mode).
 func TestEditorSecretsMountedByK9wAreHiddenWhenNamed(t *testing.T) {
-	p := New(nil).WithRelease(Release{Namespace: "monitoring", Objects: true, Name: "prom", Fullname: "prom-k9w", Names: []string{"prom-k9w", "my-ai", "my-tls"}})
-	for _, n := range []string{"my-ai", "my-tls", "prom-k9w-ai-apikeys", "k9w-keys"} {
+	p := New(nil).WithRelease(Release{Namespace: "monitoring", Objects: true, Name: "prom", Fullname: "prom-k9w", Names: []string{"prom-k9w", "my-ai", "my-tls", "my-tg-tokens"}})
+	for _, n := range []string{"my-ai", "my-tls", "my-tg-tokens", "prom-k9w-ai-apikeys", "prom-k9w-alerts-tokens", "k9w-keys"} {
 		if msg, notFound := p.Refusal(editor, secrets, "monitoring", n, false); msg == "" || !notFound {
 			t.Errorf("%s: %q %v", n, msg, notFound)
 		}

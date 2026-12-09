@@ -788,8 +788,8 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
                                 <Show when={!v().canManageBot}>{SUPER_ADMIN_ONLY}</Show>
                                 <Show when={v().canManageBot && !v().tokenStorable}>
                                   {v().tokenSource === "file"
-                                    ? "Managed by alerts.telegram.existingSecret on the primary cluster."
-                                    : "This installation has no key to store a token; use alerts.telegram.existingSecret."}
+                                    ? "Managed by the deployment (alerts.telegram.*)."
+                                    : "This installation has no key to store a token; set it in alerts.telegram.*."}
                                 </Show>
                                 <Show when={v().canManageBot && v().tokenStorable}>
                                   {clearToken()

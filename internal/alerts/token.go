@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -17,12 +18,14 @@ import (
 // Each cluster has its own bot token and on/off switch, configured in Admin >
 // Clusters or Admin > Alerts.
 //
-// Token: on the primary cluster, a file from the deployment (TokenFile, a
-// Secret mounted by the chart) wins over the one of the admin console; with a
-// file the console cannot set or clear anything for the primary cluster. Each
-// cluster's console token is sealed with AES-256-GCM (store.Seal) under
-// Options.TokenKey, bound to the cluster id, and stored in the alerts store.
-// No API answer, audit line or log line carries it.
+// Token: a file from the deployment wins over the admin console for that
+// cluster: TokenFile (legacy, primary cluster "default" only; wins over
+// TokensDir for "default") or a non-empty file named after the cluster id in
+// TokensDir. While a deployment file applies to a cluster, the console cannot
+// set or clear its token. Each cluster's console token is sealed with
+// AES-256-GCM (store.Seal) under Options.TokenKey, bound to the cluster id,
+// and stored in the alerts store. No API answer, audit line or log line
+// carries it.
 //
 // Switch: on the primary cluster, Options.Enabled (--alerts, alerts.enabled) is
 // the default; remote clusters default to off. Once an admin sets a cluster's
@@ -32,8 +35,8 @@ import (
 
 // Errors of the token and the switch.
 var (
-	// ErrTokenFromFile: the deployment gives the primary cluster's token, the
-	// console cannot change it.
+	// ErrTokenFromFile: the deployment gives this cluster's token, the console
+	// cannot change it.
 	ErrTokenFromFile = errors.New("alerts: the bot token comes from a file of the deployment")
 	// ErrNoTokenKey: nothing to seal the token with.
 	ErrNoTokenKey = errors.New("alerts: this installation cannot store a bot token")
@@ -41,7 +44,7 @@ var (
 
 // Sources of the token and of the switch.
 const (
-	SourceFile       = "file"       // token: a file of the deployment (primary cluster)
+	SourceFile       = "file"       // token: a file of the deployment
 	SourceWeb        = "web"        // token or switch: set in the admin console
 	SourceDeployment = "deployment" // switch: the flag or chart value (primary cluster)
 	SourceDefault    = "default"    // switch: built-in default (remote cluster)
@@ -80,13 +83,9 @@ func tokenHash(tok string) string {
 	return hex.EncodeToString(h[:8])
 }
 
-func (s *Service) tokenFromFile(cluster string) bool {
-	return cluster == clusters.DefaultID && s.o.TokenFile != ""
-}
-
-// readTokenFile returns the token of the mounted file.
-func (s *Service) readTokenFile() (string, error) {
-	f, err := os.Open(s.o.TokenFile)
+// readTokenPath reads and trims a bot token file with a small size cap.
+func readTokenPath(path string) (string, error) {
+	f, err := os.Open(path)
 	if err != nil {
 		return "", errors.New("the bot token file cannot be read")
 	}
@@ -95,16 +94,54 @@ func (s *Service) readTokenFile() (string, error) {
 	if err != nil {
 		return "", errors.New("the bot token file cannot be read")
 	}
-	if len(strings.TrimSpace(string(b))) == 0 {
+	tok := strings.TrimSpace(string(b))
+	if tok == "" {
 		return "", errNoToken
 	}
-	return strings.TrimSpace(string(b)), nil
+	return tok, nil
+}
+
+// dirToken reads cluster's bot token from Options.TokensDir when a non-empty
+// file named after cluster is present there.
+func (s *Service) dirToken(cluster string) (string, bool) {
+	if s.o.TokensDir == "" {
+		return "", false
+	}
+	if cluster != clusters.DefaultID && clusters.ValidID(cluster) != nil {
+		return "", false
+	}
+	tok, err := readTokenPath(filepath.Join(s.o.TokensDir, cluster))
+	if err != nil {
+		return "", false
+	}
+	return tok, true
+}
+
+// readFileToken reads cluster's deployment-provided bot token. For the primary
+// cluster ("default"), the legacy TokenFile wins over TokensDir. ok reports
+// whether the deployment owns this cluster's token.
+func (s *Service) readFileToken(cluster string) (tok string, ok bool, err error) {
+	if cluster == clusters.DefaultID && s.o.TokenFile != "" {
+		tok, err = readTokenPath(s.o.TokenFile)
+		return tok, true, err
+	}
+	if tok, ok = s.dirToken(cluster); ok {
+		return tok, true, nil
+	}
+	return "", false, nil
+}
+
+func (s *Service) tokenFromFile(cluster string) bool {
+	if cluster == clusters.DefaultID && s.o.TokenFile != "" {
+		return true
+	}
+	_, ok := s.dirToken(cluster)
+	return ok
 }
 
 // tokenFromData resolves cluster's bot token from a loaded store snapshot.
 func (s *Service) tokenFromData(data map[string][]byte, cluster string) (tok, source string, err error) {
-	if s.tokenFromFile(cluster) {
-		tok, err = s.readTokenFile()
+	if tok, ok, err := s.readFileToken(cluster); ok {
 		return tok, SourceFile, err
 	}
 	if len(s.o.TokenKey) == 0 {
@@ -133,8 +170,7 @@ func (s *Service) token(ctx context.Context, cluster string) (tok, source string
 	if err != nil {
 		return "", "", err
 	}
-	if s.tokenFromFile(cluster) {
-		tok, err = s.readTokenFile()
+	if tok, ok, err := s.readFileToken(cluster); ok {
 		return tok, SourceFile, err
 	}
 	if len(s.o.TokenKey) == 0 {

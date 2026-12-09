@@ -81,10 +81,16 @@ type Options struct {
 	// alerts.enabled); the console switch overrides it once set. Remote
 	// clusters default to off.
 	Enabled bool
-	// TokenFile holds the bot token of the deployment for the primary cluster.
-	// Read again by every reconcile/poll, so a rotated Secret is picked up.
-	// When set, it wins over the primary cluster's console token.
+	// TokenFile holds the bot token of the deployment for the primary cluster
+	// ("default"). Read again by every reconcile/poll, so a rotated Secret is
+	// picked up. When set, it wins over TokensDir and the primary cluster's
+	// console token.
 	TokenFile string
+	// TokensDir holds per-cluster bot token files named after each cluster id
+	// ("default", "prod", ...). Read again by every reconcile/poll, so rotated
+	// or added Secrets are picked up. A non-empty file wins over that cluster's
+	// console token (TokenFile wins over TokensDir for "default").
+	TokensDir string
 	// TokenKey (32 bytes) seals bot tokens set in the admin console; nil means
 	// console tokens cannot be stored.
 	TokenKey []byte
@@ -646,7 +652,7 @@ func (s *Service) setClusterStatusError(ctx context.Context, cluster string, per
 
 // ---- the token ----
 
-var errNoToken = errors.New("no bot token: set it in Admin > Clusters (Alerts), or alerts.telegram.existingSecret")
+var errNoToken = errors.New("no bot token: set it in Admin > Clusters (Alerts), or in alerts.telegram.*")
 
 // clientCtx returns the Telegram client for cluster's current token.
 func (s *Service) clientCtx(ctx context.Context, cluster string) (*client, error) {
@@ -715,7 +721,7 @@ type View struct {
 	EnabledSource     string `json:"enabledSource"`
 	DeploymentEnabled bool   `json:"deploymentEnabled"`
 	// TokenSet says a usable token is set; TokenProblem why not. TokenSource
-	// is file (a Secret of the deployment, primary only) or web (set in the
+	// is file (a file or Secret of the deployment) or web (set in the
 	// console). TokenStorable says the console can store one.
 	TokenSet      bool   `json:"tokenSet"`
 	TokenProblem  string `json:"tokenProblem,omitempty"`
@@ -805,9 +811,10 @@ func (s *Service) viewFromData(data map[string][]byte, info ClusterInfo) (View, 
 	if err != nil {
 		return v, err
 	}
-	v.TokenStorable = !s.tokenFromFile(info.ID) && len(s.o.TokenKey) > 0
+	tok, src, terr := s.tokenFromData(data, info.ID)
+	v.TokenStorable = src != SourceFile && len(s.o.TokenKey) > 0
 	var tokHash string
-	if tok, src, terr := s.tokenFromData(data, info.ID); terr != nil {
+	if terr != nil {
 		v.TokenProblem, v.TokenSource = terr.Error(), src
 	} else if _, cerr := newClient(s.o.APIBase, tok, s.o.HTTPClient); cerr != nil {
 		v.TokenProblem, v.TokenSource = cerr.Error(), src

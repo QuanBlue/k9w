@@ -562,14 +562,24 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     await tick();
     expect(textOf(root)).toContain("bad rule");
 
-    // Non-storable file token display (primary with existingSecret) and load error.
+    // Non-storable file token display (primary and remote clusters) and load error.
     dispose();
     h.views.default = makeView("default", { tokenStorable: false, tokenSource: "file", ai: false, deliveries: [], linked: false, codeExpires: "2026-12-07T10:10:00Z" });
     const dFile = mountDialog({ id: "default", displayName: "Primary", primary: true });
     await tick();
-    expect(textOf(dFile.root)).toContain("alerts.telegram.existingSecret");
+    expect(textOf(dFile.root)).toContain("Managed by the deployment (alerts.telegram.*).");
     expect(textOf(dFile.root)).toContain("AI assistant is off");
     expect(textOf(dFile.root)).toContain("Nothing sent yet.");
+    dispose();
+
+    h.views.prod = makeView("prod", { tokenStorable: false, tokenSource: "file", tokenSet: true });
+    const dRemoteFile = mountDialog({ id: "prod", displayName: "Prod", primary: false });
+    await tick();
+    expect(textOf(dRemoteFile.root)).toContain("Managed by the deployment (alerts.telegram.*).");
+    expect(textOf(one(dRemoteFile.root, "data-token-badge"))).toBe("set · file");
+    expect(textOf(one(dRemoteFile.root, "data-token-readonly"))).toBe("set (deployment Secret)");
+    expect(findAll(dRemoteFile.root, "input").some((el) => el.props.id === "al-in-token")).toBe(false);
+    expect(one(dRemoteFile.root, "data-act", "token-clear").props.disabled).toBe(true);
     dispose();
 
     h.views.broken = new Error("503 store down");

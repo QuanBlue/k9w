@@ -521,3 +521,190 @@ func TestCheckAcceptsV1AndV2AndRejectsNewerSchema(t *testing.T) {
 		}
 	}
 }
+
+func TestTokensDirPerClusterAndPrecedence(t *testing.T) {
+	ctx := t.Context()
+	tokDir := t.TempDir()
+	// Simulate Kubernetes Secret volume symlink layout for "prod".
+	dataSub := filepath.Join(tokDir, "..data")
+	if err := os.Mkdir(dataSub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataSub, "prod"), []byte("  "+testToken2+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("..data", "prod"), filepath.Join(tokDir, "prod")); err != nil {
+		t.Fatal(err)
+	}
+	// Primary token in TokensDir, blank file for "blank", directory for "subdir", bad token for "badfmt".
+	dirDefaultTok := "777777:DIR-DEFAULT-token-0123456"
+	if err := os.WriteFile(filepath.Join(tokDir, primaryID), []byte(dirDefaultTok+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tokDir, "blank"), []byte(" \t\n "), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(tokDir, "subdir"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tokDir, "badfmt"), []byte("not-a-telegram-token\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Secret outside TokensDir to prove invalid cluster ids never traverse out.
+	parentSecret := filepath.Join(filepath.Dir(tokDir), "escape")
+	if err := os.WriteFile(parentSecret, []byte(testToken), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	shared := store.NewMemoryBackend()
+	// Pre-store console tokens on default, prod, staging, and blank to verify precedence.
+	web := webEnv(t, func(o *Options) { o.Backend = shared })
+	for id, tok := range map[string]string{
+		primaryID: "999999:console-default-0123456789",
+		"prod":    "888888:console-prod-0123456789012",
+		"staging": "555555:console-staging-0123456789",
+		"blank":   "444444:console-blank-012345678901",
+	} {
+		if err := web.s.SetToken(ctx, id, tok, "root"); err != nil {
+			t.Fatalf("seed %s: %v", id, err)
+		}
+	}
+
+	// 1) TokensDir alone (no legacy TokenFile): default and prod come from TokensDir;
+	//    staging, blank (whitespace-only file), and subdir (directory) fall back to console.
+	e := webEnv(t, func(o *Options) {
+		o.Backend = shared
+		o.TokensDir = tokDir
+		o.Enabled = false
+		o.Clusters = func() []ClusterInfo {
+			return []ClusterInfo{
+				{ID: primaryID, DisplayName: "Primary", Primary: true},
+				{ID: "prod", DisplayName: "Prod"},
+				{ID: "staging", DisplayName: "Staging"},
+				{ID: "blank", DisplayName: "Blank"},
+				{ID: "subdir", DisplayName: "Subdir"},
+				{ID: "badfmt", DisplayName: "BadFmt"},
+			}
+		}
+	})
+	e.tg.tokens[dirDefaultTok] = "k9w_dir_default_bot"
+
+	// Primary comes from TokensDir/default.
+	vDef, err := e.s.View(ctx, primaryID)
+	if err != nil || !vDef.TokenSet || vDef.TokenSource != SourceFile || vDef.TokenStorable {
+		t.Fatalf("default view: %+v %v", vDef, err)
+	}
+	if c, err := e.s.clientCtx(ctx, primaryID); err != nil || c.token != dirDefaultTok {
+		t.Fatalf("default client: %v", err)
+	}
+	if err := e.s.SetToken(ctx, primaryID, testToken, "root"); !errors.Is(err, ErrTokenFromFile) {
+		t.Fatalf("default SetToken: %v", err)
+	}
+	if err := e.s.ClearToken(ctx, primaryID); !errors.Is(err, ErrTokenFromFile) {
+		t.Fatalf("default ClearToken: %v", err)
+	}
+
+	// Remote cluster "prod" comes from TokensDir/prod (symlinked, trimmed), wins over console token.
+	vProd, err := e.s.View(ctx, "prod")
+	if err != nil || !vProd.TokenSet || vProd.TokenSource != SourceFile || vProd.TokenStorable {
+		t.Fatalf("prod view: %+v %v", vProd, err)
+	}
+	out, _ := json.Marshal(vProd)
+	if strings.Contains(string(out), testToken2) || strings.Contains(string(out), "SECOND-token") {
+		t.Fatalf("view leaked token: %s", out)
+	}
+	if c, err := e.s.clientCtx(ctx, "prod"); err != nil || c.token != testToken2 {
+		t.Fatalf("prod client: %v", err)
+	}
+	if err := e.s.SetToken(ctx, "prod", testToken, "root"); !errors.Is(err, ErrTokenFromFile) {
+		t.Fatalf("prod SetToken: %v", err)
+	}
+	if err := e.s.ClearToken(ctx, "prod"); !errors.Is(err, ErrTokenFromFile) {
+		t.Fatalf("prod ClearToken: %v", err)
+	}
+
+	// Remote cluster without file ("staging"), blank file ("blank"), and subdir ("subdir") keep console storage.
+	for _, id := range []string{"staging", "blank"} {
+		v, err := e.s.View(ctx, id)
+		if err != nil || !v.TokenSet || v.TokenSource != SourceWeb || !v.TokenStorable {
+			t.Fatalf("%s view: %+v %v", id, v, err)
+		}
+	}
+	vSub, err := e.s.View(ctx, "subdir")
+	if err != nil || vSub.TokenSet || vSub.TokenSource != "" || !vSub.TokenStorable {
+		t.Fatalf("subdir view: %+v %v", vSub, err)
+	}
+
+	// Malformed non-empty file in TokensDir still locks the cluster and reports a problem (never falls back).
+	vBad, err := e.s.View(ctx, "badfmt")
+	if err != nil || vBad.TokenSet || vBad.TokenSource != SourceFile || vBad.TokenStorable || vBad.TokenProblem == "" {
+		t.Fatalf("badfmt view: %+v %v", vBad, err)
+	}
+	if err := e.s.SetToken(ctx, "badfmt", testToken, "root"); !errors.Is(err, ErrTokenFromFile) {
+		t.Fatalf("badfmt SetToken: %v", err)
+	}
+
+	// Invalid cluster id never reads outside TokensDir.
+	if tok, ok := e.s.dirToken("../escape"); ok || tok != "" {
+		t.Fatalf("path traversal read token: ok=%v", ok)
+	}
+
+	// Remote cluster "prod" token from TokensDir drives polling when enabled.
+	if err := e.s.SetEnabled(ctx, "prod", true, "root"); err != nil {
+		t.Fatal(err)
+	}
+	e.s.Start()
+	defer e.s.Close()
+	waitFor(t, "prod polled via TokensDir", func() bool {
+		return e.tg.pollCountFor(testToken2) > 0
+	})
+	if strings.Contains(e.logs.String(), "SECOND-token") {
+		t.Fatal("logs leaked TokensDir token")
+	}
+
+	// 2) Precedence: legacy TokenFile wins over TokensDir for primary cluster "default",
+	//    while TokensDir still supplies remote cluster "prod".
+	legacyFile := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(legacyFile, []byte(testToken+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	both := webEnv(t, func(o *Options) {
+		o.Backend = shared
+		o.TokenFile = legacyFile
+		o.TokensDir = tokDir
+	})
+	if c, err := both.s.clientCtx(ctx, primaryID); err != nil || c.token != testToken {
+		t.Fatalf("TokenFile must win over TokensDir for default: %v", err)
+	}
+	if c, err := both.s.clientCtx(ctx, "prod"); err != nil || c.token != testToken2 {
+		t.Fatalf("TokensDir must still serve prod alongside TokenFile: %v", err)
+	}
+	// Empty legacy TokenFile still owns default (does not fall back to TokensDir/default or console).
+	if err := os.WriteFile(legacyFile, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := both.s.clientCtx(ctx, primaryID); err == nil {
+		t.Fatal("empty legacy TokenFile fell back to TokensDir/console")
+	}
+	if v, _ := both.s.View(ctx, primaryID); v.TokenStorable || v.TokenSource != SourceFile {
+		t.Fatalf("empty legacy TokenFile view: %+v", v)
+	}
+
+	// 3) Migration from v1 uses TokensDir/default when TokenFile is unset.
+	migBackend := store.NewMemoryBackend()
+	rtRaw, _ := json.Marshal(runtime{Offset: 77, Status: Status{BotName: "k9w_dir_default_bot"}})
+	snap, _ := migBackend.Load(ctx)
+	if err := migBackend.Save(ctx, snap, map[string][]byte{keyRuntime: rtRaw}); err != nil {
+		t.Fatal(err)
+	}
+	migEnv := webEnv(t, func(o *Options) {
+		o.Backend = migBackend
+		o.TokensDir = tokDir
+	})
+	if migrated, err := migEnv.s.Migrate(ctx); err != nil || !migrated {
+		t.Fatalf("Migrate with TokensDir: %v %v", migrated, err)
+	}
+	if bs, err := read[botState](ctx, migBackend, botKey(tokenHash(dirDefaultTok))); err != nil || bs.Offset != 77 {
+		t.Fatalf("migrated bot state from TokensDir: %+v %v", bs, err)
+	}
+}

@@ -47,11 +47,14 @@
 {{- fail "strategy: RollingUpdate needs replicaCount above 1: one pod does not watch for what another changes, so two must never run at once" -}}
 {{- end -}}
 {{- $startup := .Values.startupProbe | default dict -}}
-{{- /* Telegram alerts: alerts.telegram.existingSecret mounts the primary cluster's bot token from an existing Secret, never a value. Without one, each cluster's bot token is set in Admin > Clusters (n) or Admin > Alerts and kept sealed in the Secret k9w-alerts. */ -}}
+{{- /* Telegram alerts: alerts.telegram.existingSecret mounts the primary cluster's bot token from an existing Secret; alerts.telegram.token, alerts.telegram.tokens (in <fullname>-alerts-tokens) or alerts.telegram.existingTokensSecret mount a per-cluster tokens directory. Without a deployment token for a cluster, its token is set in Admin > Clusters (n) or Admin > Alerts and kept sealed in the Secret k9w-alerts. */ -}}
 {{- $alerts := .Values.alerts | default dict -}}
 {{- $tg := $alerts.telegram | default dict -}}
-{{- $alertsToken := and $alerts.enabled $tg.existingSecret -}}
-{{- $chartMounts := or $alertsToken $aiFile $aiKeys $volCA $persist $auditPersist $hookToken $hookCA $obKeys $obToken $obCA $obSTSCA -}}
+{{- $alertsValueTokens := not (empty (include "k9w.alertsValueTokens" . | fromJson)) -}}
+{{- $alertsToken := not (empty $tg.existingSecret) -}}
+{{- $alertsTokensDir := or $alertsValueTokens (not (empty $tg.existingTokensSecret)) -}}
+{{- $alertsConfigured := or $alerts.enabled $alertsToken $alertsTokensDir -}}
+{{- $chartMounts := or $alertsToken $alertsTokensDir $aiFile $aiKeys $volCA $persist $auditPersist $hookToken $hookCA $obKeys $obToken $obCA $obSTSCA -}}
 {{- $mounts := or $chartMounts (not (empty .Values.extraVolumeMounts)) -}}
 {{- $volumes := or $chartMounts (not (empty .Values.extraVolumes)) -}}
 apiVersion: apps/v1
@@ -94,7 +97,7 @@ spec:
         {{- with .Values.podLabels }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
-      {{- if or .Values.podAnnotations $aiFile $aiValueKeys }}
+      {{- if or .Values.podAnnotations $aiFile $aiValueKeys $alertsValueTokens }}
       annotations:
         {{- if $aiFile }}
         # A changed assistant configuration restarts the pod.
@@ -103,6 +106,10 @@ spec:
         {{- if $aiValueKeys }}
         # So do changed API keys in the values.
         checksum/ai-apikeys: {{ include (print $.Template.BasePath "/ai-apikeys-secret.yaml") . | sha256sum }}
+        {{- end }}
+        {{- if $alertsValueTokens }}
+        # So do changed Telegram bot tokens in the values.
+        checksum/alerts-tokens: {{ include (print $.Template.BasePath "/alerts-tokens-secret.yaml") . | sha256sum }}
         {{- end }}
         {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
@@ -326,13 +333,19 @@ spec:
               value: {{ $rs.sampleInterval | default "1m" | quote }}
             - name: K9W_RIGHTSIZING_RETENTION_DAYS
               value: {{ $rs.retentionDays | default 30 | quote }}
+            {{- if $alertsConfigured }}
+            # Alerts in Telegram groups (`alerts` in values.yaml).
             {{- if $alerts.enabled }}
-            # Alerts in a Telegram group (`alerts` in values.yaml).
             - name: K9W_ALERTS
               value: "true"
-            {{- if $tg.existingSecret }}
+            {{- end }}
+            {{- if $alertsToken }}
             - name: K9W_ALERTS_TELEGRAM_TOKEN_FILE
-              value: /etc/k9w/alerts/token
+              value: /etc/k9w/alerts/token/token
+            {{- end }}
+            {{- if $alertsTokensDir }}
+            - name: K9W_ALERTS_TELEGRAM_TOKENS_DIR
+              value: /etc/k9w/alerts/tokens
             {{- end }}
             - name: K9W_ALERTS_TELEGRAM_POLL_TIMEOUT
               value: {{ $tg.pollTimeout | default "30s" | quote }}
@@ -413,7 +426,13 @@ spec:
             {{- if $alertsToken }}
             # Mounted as a directory, so that a rotated token appears in it.
             - name: alerts-token
-              mountPath: /etc/k9w/alerts
+              mountPath: /etc/k9w/alerts/token
+              readOnly: true
+            {{- end }}
+            {{- if $alertsTokensDir }}
+            # Mounted as a directory, so that rotated or added per-cluster tokens appear in it.
+            - name: alerts-tokens
+              mountPath: /etc/k9w/alerts/tokens
               readOnly: true
             {{- end }}
             {{- if $hookCA }}
@@ -499,6 +518,11 @@ spec:
             items:
               - key: {{ $tg.tokenKey | default "token" }}
                 path: token
+        {{- end }}
+        {{- if $alertsTokensDir }}
+        - name: alerts-tokens
+          secret:
+            secretName: {{ ternary (printf "%s-alerts-tokens" $fullname) $tg.existingTokensSecret $alertsValueTokens }}
         {{- end }}
         {{- if $hookCA }}
         - name: audit-ca

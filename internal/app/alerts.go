@@ -151,7 +151,7 @@ func (a *App) newAlerts(ctx context.Context, cfg *config.Config, d Deps, central
 	}
 	prot := protect.ForConfig(cfg).WithMaybeHome(reg.MaybeHome)
 	o := alerts.Options{
-		Backend: d.guard.wrap(b), Enabled: cfg.Alerts.Enabled, TokenFile: cfg.Alerts.TokenFile, TokenKey: a.keys.AI,
+		Backend: d.guard.wrap(b), Enabled: cfg.Alerts.Enabled, TokenFile: cfg.Alerts.TokenFile, TokensDir: cfg.Alerts.TokensDir, TokenKey: a.keys.AI,
 		SourceFile: srcFile, BackupFile: bakFile,
 		APIBase: d.TelegramAPI, Tick: d.AlertsTick, PollTimeout: cfg.Alerts.PollTimeout, PublicURL: public,
 		QuestionsPerHour: cfg.Alerts.QuestionsPerHour, QuestionsPerMinute: cfg.Alerts.QuestionsPerUserMinute,
@@ -371,7 +371,7 @@ func (s *alertsAPI) tokenError(err error) error {
 	case errors.Is(err, alerts.ErrInvalid):
 		return settingsErr(http.StatusBadRequest, "invalid_token", strings.TrimPrefix(err.Error(), alerts.ErrInvalid.Error()+": "))
 	case errors.Is(err, alerts.ErrTokenFromFile):
-		return settingsErr(http.StatusConflict, "token_from_file", "the bot token comes from a Secret of the deployment (alerts.telegram.existingSecret); change it there")
+		return settingsErr(http.StatusConflict, "token_from_file", "the bot token comes from the deployment (alerts.telegram.*); change it there")
 	case errors.Is(err, alerts.ErrNoTokenKey):
 		return settingsErr(http.StatusNotImplemented, "token_unavailable", "this installation has no key to store a bot token with")
 	}

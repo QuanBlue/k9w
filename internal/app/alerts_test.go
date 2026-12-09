@@ -597,6 +597,44 @@ func TestAlertsTokenFileWinsOverTheConsole(t *testing.T) {
 	}
 }
 
+// Per-cluster tokens directory (--alerts-telegram-tokens-dir): locks only the
+// clusters with a non-empty file in the directory and drives polling for them,
+// even when --alerts (the primary cluster default) is off.
+func TestAlertsTokensDirLocksRemoteClusterAndDrivesPolling(t *testing.T) {
+	tg := newTGStub(t)
+	tokDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(tokDir, "prod"), []byte(botToken2+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	base := newEnvDeps(t, "", func(d *Deps) {
+		d.TelegramAPI, d.AlertsTick = tg.srv.URL, 20*time.Millisecond
+	}, "--cluster-allow-cidrs=127.0.0.0/8", "--alerts-telegram-tokens-dir="+tokDir, "--alerts-telegram-poll-timeout=1s")
+	_, root, _ := scopedEnvOf(t, base)
+
+	// Remote cluster "prod" has a deployment token: read-only, tokenSource="file", PUT/DELETE -> 409.
+	vp := root.do("GET", prodAlertsPath, "").json()
+	if vp["tokenSet"] != true || vp["tokenSource"] != "file" || vp["tokenStorable"] != false {
+		t.Fatalf("prod view: %v", vp)
+	}
+	expect(t, root.do("PUT", prodAlertsPath+"/token", `{"token":"`+botToken+`"}`), 409, "token_from_file")
+	expect(t, root.do("DELETE", prodAlertsPath+"/token", ""), 409, "token_from_file")
+
+	// Primary cluster has no file in tokDir: still storable via the console.
+	vd := root.do("GET", defaultAlertsPath, "").json()
+	if vd["enabled"] != false || vd["tokenSet"] != false || vd["tokenStorable"] != true {
+		t.Fatalf("default view: %v", vd)
+	}
+
+	// Turning prod on starts polling with the token from tokDir and links a group.
+	expect(t, root.do("PUT", prodAlertsPath+"/enabled", `{"enabled":true}`), 200, "")
+	code, _ := root.post(prodAlertsPath+"/link-code", `{}`).json()["code"].(string)
+	if code == "" {
+		t.Fatal("missing prod link code")
+	}
+	tg.sayOn(botToken2, -201, "/link "+code)
+	tg.waitFor(t, "cluster <code>prod</code>")
+}
+
 // Regression test: when protection is off (local mode, where protect.HiddenIn
 // returns nil), the per-cluster alert watcher must NOT panic when filtering
 // pod findings, and must deliver the CrashLoopBackOff alert to the linked group.

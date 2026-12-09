@@ -263,7 +263,7 @@ stays hidden whole in both modes).
 Names of k9w's own objects besides the ones that start with the chart's fullname or "k9w"
 (protect mode "objects"): an existing ServiceAccount, existing claims, and the existing Secrets the pod
 mounts (AI keys, Prometheus credentials, backup credentials, the audit webhook token, the Ingress TLS
-Secret).
+Secret, and Telegram alert token Secrets).
 */}}
 {{- define "k9w.ownObjectNames" -}}
 {{- $names := list (include "k9w.serviceAccountName" .) -}}
@@ -279,7 +279,9 @@ Secret).
 {{- $hook := ((.Values.audit | default dict).webhook) | default dict -}}
 {{- if (($hook.tokenSecret) | default dict).name -}}{{- $names = append $names $hook.tokenSecret.name -}}{{- end -}}
 {{- if ((.Values.ingress | default dict).tls | default dict).secretName -}}{{- $names = append $names .Values.ingress.tls.secretName -}}{{- end -}}
-{{- if (((.Values.alerts | default dict).telegram) | default dict).existingSecret -}}{{- $names = append $names .Values.alerts.telegram.existingSecret -}}{{- end -}}
+{{- $tg := ((.Values.alerts | default dict).telegram) | default dict -}}
+{{- if $tg.existingSecret -}}{{- $names = append $names $tg.existingSecret -}}{{- end -}}
+{{- if $tg.existingTokensSecret -}}{{- $names = append $names $tg.existingTokensSecret -}}{{- end -}}
 {{- $names | uniq | join "," -}}
 {{- end -}}
 
@@ -413,3 +415,43 @@ ConfigMap. Empty when the assistant is off.
 {{- end }}
 {{- toJson $keys }}
 {{- end }}
+
+{{/*
+The Telegram bot tokens written in the values, by cluster id, as JSON:
+alerts.telegram.token (shorthand for "default") and alerts.telegram.tokens.
+They go into the <fullname>-alerts-tokens Secret. Does not require alerts.enabled,
+because remote clusters' switches are independent. Nil-safe for `--reuse-values`.
+*/}}
+{{- define "k9w.alertsValueTokens" -}}
+{{- $tg := ((.Values.alerts | default dict).telegram) | default dict -}}
+{{- $tokens := dict -}}
+{{- range $id, $tok := ($tg.tokens | default dict) -}}
+{{- $k := toString $id -}}
+{{- if or (gt (len $k) 40) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $k)) -}}
+{{- fail (printf "alerts.telegram.tokens: %q is not a valid cluster id / Secret key (use lowercase letters, digits and '-', at most 40 characters)" $k) -}}
+{{- end -}}
+{{- $v := ternary "" (toString $tok | trim) (kindIs "invalid" $tok) -}}
+{{- if not $v -}}
+{{- fail (printf "alerts.telegram.tokens.%s is empty" $k) -}}
+{{- end -}}
+{{- $_ := set $tokens $k $v -}}
+{{- end -}}
+{{- $rawPrimary := ternary "" (toString $tg.token) (kindIs "invalid" $tg.token) -}}
+{{- if ne $rawPrimary "" -}}
+{{- $v := trim $rawPrimary -}}
+{{- if not $v -}}
+{{- fail "alerts.telegram.token is empty" -}}
+{{- end -}}
+{{- if hasKey $tokens "default" -}}
+{{- fail "alerts.telegram.token and alerts.telegram.tokens.default both set the primary cluster's token; use one" -}}
+{{- end -}}
+{{- $_ := set $tokens "default" $v -}}
+{{- end -}}
+{{- if and (hasKey $tokens "default") $tg.existingSecret -}}
+{{- fail "alerts.telegram.existingSecret and a values token for \"default\" (alerts.telegram.token or alerts.telegram.tokens.default) exclude each other; use one" -}}
+{{- end -}}
+{{- if and (not (empty $tokens)) $tg.existingTokensSecret -}}
+{{- fail "tokens in the values (alerts.telegram.token or alerts.telegram.tokens) and alerts.telegram.existingTokensSecret exclude each other: both are mounted at /etc/k9w/alerts/tokens/; use one" -}}
+{{- end -}}
+{{- toJson $tokens -}}
+{{- end -}}

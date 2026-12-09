@@ -170,11 +170,15 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 | `history.enabled` / `secrets` / `retentionDays` / `maxVersions` | `true` / `false` / `30` / `50` | The [object change history](security.md#object-change-history): the permissions it grants k9w, how long and how many versions per object are kept. **`secrets: true` lets k9w's token read every Secret**; Secrets are recorded only when an administrator also turns on Record Secret history in Admin > Security |
 | `rightsizing.enabled` / `sampleInterval` / `retentionDays` | `false` / `1m` / `30` | [Right-sizing](#right-sizing) suggestions, and the ClusterRole to list pods and pod metrics |
 | `alerts.enabled` | `false` | [Telegram alerts](#telegram-alerts) (per cluster, with optional read-only assistant chat). Default of the primary cluster's switch in Admin > Clusters (`n`) / Admin > Alerts, which overrides it; remote clusters default to off |
-| `alerts.telegram.existingSecret` / `tokenKey` / `pollTimeout` | `""` / `token` / `30s` | The Secret with the primary cluster's bot token (optional: each cluster's token can be set in Admin > Clusters / Admin > Alerts; a Secret wins for the primary cluster) and the long poll |
+| `alerts.telegram.token` | `""` | Primary cluster's Telegram bot token (shorthand for `alerts.telegram.tokens.default`). Stored by the chart in `<fullname>-alerts-tokens` and mounted at `/etc/k9w/alerts/tokens/`. Excludes `tokens.default`, `existingSecret`, and `existingTokensSecret` |
+| `alerts.telegram.tokens` | `{}` | Telegram bot tokens by cluster id (`{prod: 123456:...}`), e.g. for `--set alerts.telegram.tokens.prod=$TOKEN`. Stored in `<fullname>-alerts-tokens` and mounted at `/etc/k9w/alerts/tokens/` (works even when `alerts.enabled: false`). Excludes `existingTokensSecret` (and `tokens.default` excludes `token` and `existingSecret`). Keep values files with tokens out of git |
+| `alerts.telegram.existingSecret` / `tokenKey` | `""` / `token` | Existing Secret in the release namespace holding the primary cluster's bot token (`--alerts-telegram-token-file`). Wins over `existingTokensSecret` and console tokens for `default`; excludes `token` and `tokens.default` |
+| `alerts.telegram.existingTokensSecret` | `""` | Existing Secret in the release namespace whose keys are cluster ids, each a bot token, mounted at `/etc/k9w/alerts/tokens/` (`--alerts-telegram-tokens-dir`). Excludes `token` and `tokens` |
+| `alerts.telegram.pollTimeout` | `30s` | Telegram `getUpdates` long-poll timeout (`1s` to `50s`) |
 | `alerts.rateLimit.questionsPerHour` / `questionsPerUserPerMinute` | `20` / `5` | Questions of the group to the assistant |
 | `alerts.publicURL` | `""` | The link in the messages; empty: `externalURL` |
 | `alerts.certificateExpiry` | `false` | The certificate rule: k9w's own account may then `list` the Secrets of every namespace |
-| `networkPolicy.telegram.enabled` / `to` / `ports` | `true` / `[]` / `[443]` | Egress to `api.telegram.org`, used only with `alerts.enabled`. `networkPolicy.strict` needs `to` |
+| `networkPolicy.telegram.enabled` / `to` / `ports` | `true` / `[]` / `[443]` | Egress to `api.telegram.org`, used with `alerts.enabled` or any `alerts.telegram` token source. `networkPolicy.strict` needs `to` |
 | `image.repository` / `tag` / `digest` / `pullPolicy` | `ghcr.io/quanblue/k9w` / appVersion / `""` / `IfNotPresent` | A digest wins over the tag |
 | `imagePullSecrets` | `[]` | |
 | `auth.totpIssuer` | `k9w` | Account name prefix an authenticator app shows (1 to 64 characters, no `:`) |
@@ -489,14 +493,14 @@ from the internet. Read [security.md](security.md#telegram-alerts) first: what i
 network, and everyone in the group reads it.
 
 1. In Telegram, talk to `@BotFather`: `/newbot`, pick a name, keep the token.
-2. Give k9w the token in one of two ways.
+2. Give k9w the token(s) in one of three ways.
 
    **In the admin console** (no Secret, no restart, works for primary and every remote cluster):
    open **Admin > Clusters**, pick a cluster and press `n` (or open **Admin > Alerts** and press
    `Enter` on the cluster's row). Turn on the cluster's switch, paste its bot token under *Switch
    & bot*, and press `s` (*Save*). In a cluster, still set `alerts.enabled: true` in the Helm
    values when you want the chart to create the primary cluster's read-only ClusterRole and the
-   Telegram egress NetworkPolicy (leave `alerts.telegram.existingSecret` empty). Setting or
+   Telegram egress NetworkPolicy (leave the `alerts.telegram` token values empty). Setting or
    clearing a bot token, linking/unlinking a group, and changing the group assistant settings need
    `k9w:super-admin` with a second factor; a cluster's own `k9w:cluster-admin` may view its alerts,
    toggle its switch, edit its rules and limits, and send a test message. Changes are audited with
@@ -506,16 +510,42 @@ network, and everyone in the group reads it.
    dialog only says that a token is set and where it comes from. Changes apply within seconds, on
    every replica.
 
-   **From a Secret of k9w's namespace** (the deployment owns the **primary** cluster's token).
-   Keep it out of shell history and values files:
+   **In the Helm values** (per cluster, stored in the chart-managed Secret `<fullname>-alerts-tokens`,
+   mounted read-only at `/etc/k9w/alerts/tokens/`): pass `alerts.telegram.token` for the primary
+   cluster (`default`), `alerts.telegram.tokens.<cluster-id>` for any cluster, or both (as long as
+   `default` is not set twice). The tokens directory is mounted whenever any token source is set —
+   even when `alerts.enabled: false`, since remote clusters' switches are independent. Keep values
+   files with tokens out of git, or pass them on the command line:
 
    ```sh
+   helm upgrade --install k9w ... \
+     --set alerts.telegram.token="$PRIMARY_BOT_TOKEN" \
+     --set alerts.telegram.tokens.prod="$PROD_BOT_TOKEN"
+   ```
+
+   **From an existing Secret of k9w's namespace** (GitOps / External Secrets friendly; keep tokens
+   out of shell history and Helm release Secrets):
+
+   ```sh
+   # Multi-cluster: one key per cluster id ("default" for the primary cluster)
+   kubectl -n k9w create secret generic k9w-telegram-tokens \
+     --from-file=default=./primary-bot-token.txt \
+     --from-file=prod=./prod-bot-token.txt
+
+   # Or single-cluster legacy Secret for the primary cluster only (alerts.telegram.existingSecret)
    kubectl -n k9w create secret generic k9w-telegram --from-file=token=./bot-token.txt
    ```
 
-   A token from a Secret or file **wins** over a console token for the primary cluster: its token
-   row says `file` and cannot be edited from the console. Remote clusters always use their own
-   console token. To go back to a console token on the primary cluster, remove `existingSecret`.
+   **Precedence.** For any cluster, a deployment token **wins** over a console token: its token row
+   in the console says `file`, cannot be edited or cleared from the console (`409 token_from_file`),
+   and drives polling for that cluster. Clusters without a file in the deployment keep using their
+   console token. For the primary cluster (`default`), legacy `alerts.telegram.existingSecret`
+   (`--alerts-telegram-token-file`) wins over `--alerts-telegram-tokens-dir` if both are present
+   (the chart refuses setting `existingSecret` together with `token` or `tokens.default`, and
+   refuses setting `existingTokensSecret` together with `token` or `tokens`). Both chart-created
+   `<fullname>-alerts-tokens` and existing Secrets named in `existingSecret` / `existingTokensSecret`
+   are treated as k9w's own Secrets and hidden from non-super-admins. To go back to a console token
+   for a cluster, remove its token from the deployment values or Secret.
 
 3. Turn it on. `alerts.enabled` (`--alerts`) is the default of the primary cluster's switch (remote
    clusters default to off); once an admin uses a cluster's switch in the console, the stored
@@ -525,8 +555,11 @@ network, and everyone in the group reads it.
    alerts:
      enabled: true
      telegram:
-       existingSecret: k9w-telegram   # optional; primary cluster only (empty: set per cluster in the console)
-       tokenKey: token          # the default
+       token: ""                       # optional: primary cluster token (shorthand for tokens.default)
+       tokens: {}                      # optional: {<cluster id>: <bot token>}
+       existingSecret: ""              # optional: existing Secret for primary cluster only (key: tokenKey)
+       tokenKey: token                 # the default
+       existingTokensSecret: ""        # optional: existing Secret with keys named by cluster id
        pollTimeout: 30s
      rateLimit:
        questionsPerHour: 20
@@ -567,13 +600,14 @@ the same limits and records as any account, under the name `_telegram` for the p
 `_telegram-<cluster>` for remote clusters.
 
 **Without `alerts.enabled`** the chart does not give k9w the rights to read primary-cluster pods and
-nodes, nor the egress to Telegram, so turning a cluster's switch on in the console cannot reach
-Telegram: set `alerts.enabled: true` (with or without `existingSecret`) and use each cluster's
-switch in the console to turn alerts off or on.
+nodes. If no `alerts.telegram` token values or Secrets are set either, it also leaves out Telegram
+egress, so turning a cluster's switch on in the console cannot reach Telegram until `alerts.enabled:
+true` or a token source is configured (and you can still turn the primary cluster's switch off in
+the console).
 
-**NetworkPolicy.** With `alerts.enabled` the policy allows TCP 443 for Telegram
-(`networkPolicy.telegram`). `networkPolicy.strict` needs `networkPolicy.telegram.to`, for
-example Telegram's published ranges (check them, they can change):
+**NetworkPolicy.** With `alerts.enabled` or any `alerts.telegram` token source, the policy allows
+TCP 443 for Telegram (`networkPolicy.telegram`). `networkPolicy.strict` needs
+`networkPolicy.telegram.to`, for example Telegram's published ranges (check them, they can change):
 
 ```yaml
 networkPolicy:

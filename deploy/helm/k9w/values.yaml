@@ -124,9 +124,10 @@ protect:
   # objects: the namespace is listed and readable, and read-only for everyone but k9w:super-admin
   #          (no write, shell or port forward in it, whatever their roles); only k9w's own objects
   #          are hidden from them: those named like the chart's fullname or "k9w" (or "k9w-..."),
-  #          the Helm release Secrets, and the existing ServiceAccount, claims and AI Secret you
-  #          name in serviceAccount.name, persistence.existingClaim, audit.persistence.existingClaim
-  #          and ai.existingSecret. Do not name other software's objects like these.
+  #          the Helm release Secrets, and the existing ServiceAccount, claims and mounted Secrets
+  #          you name in serviceAccount.name, persistence.existingClaim, audit.persistence.existingClaim,
+  #          ai.existingSecret, alerts.telegram.existingSecret and alerts.telegram.existingTokensSecret.
+  #          Do not name other software's objects like these.
   releaseNamespace: auto
 
 # Allowed / refused API server ranges for remote clusters.
@@ -172,15 +173,20 @@ volumeStats:
 # or Admin > Alerts. enabled is the default of the primary cluster's on/off switch (the console
 # switch overrides it; remote clusters default to off) and gives k9w the rights it needs on the
 # primary cluster (read pods and nodes, egress to Telegram).
+# Keep values files with tokens out of git, or pass them with --set alerts.telegram.tokens.prod=$TOKEN.
 alerts:
   enabled: false
   telegram:
-    # A Secret of this namespace holding the primary cluster's bot token. Optional: without it
-    # each cluster's token is set in Admin > Clusters (n) or Admin > Alerts (kept sealed in the
-    # Secret k9w-alerts). With it, this token wins for the primary cluster.
-    existingSecret: ""
+    # Optional bot tokens from the deployment; they win over console tokens for those clusters
+    # (without them, each cluster's token is set in Admin > Clusters (n) or Admin > Alerts and
+    # kept sealed in the Secret k9w-alerts). Tokens given here work even with alerts.enabled=false
+    # (remote clusters' switches are independent).
+    token: ""                  # the primary cluster's bot token; shorthand for tokens.default
+    tokens: {}                 # {<cluster id>: <bot token>}, stored in <fullname>-alerts-tokens
+    existingSecret: ""         # existing Secret for the primary cluster's bot token (key: tokenKey)
     tokenKey: token
-    pollTimeout: 30s     # long poll, at most 50s
+    existingTokensSecret: ""   # existing Secret whose keys are cluster ids, each a bot token
+    pollTimeout: 30s           # long poll, at most 50s
   rateLimit:
     questionsPerHour: 20            # for the group
     questionsPerUserPerMinute: 5    # for one Telegram user
@@ -255,7 +261,7 @@ networkPolicy:
     ports: [443]
   kubelet:
     cidrs: []
-  telegram:   # api.telegram.org (alerts.enabled); strict mode needs `to`
+  telegram:   # api.telegram.org (alerts.enabled or Telegram tokens); strict mode needs `to`
     enabled: true
     to: []    # e.g. [{ipBlock: {cidr: 149.154.160.0/20}}, {ipBlock: {cidr: 91.108.4.0/22}}]
     ports: [443]

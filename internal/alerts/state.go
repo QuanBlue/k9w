@@ -362,8 +362,8 @@ func (s *Service) Migrate(ctx context.Context) (bool, error) {
 				var rt runtime
 				if json.Unmarshal(raw, &rt) == nil {
 					tok := migratedToken
-					if tok == "" && s.tokenFromFile(def) {
-						tok, _ = s.readTokenFile()
+					if tok == "" {
+						tok, _, _ = s.readFileToken(def)
 					}
 					if tok != "" && (rt.Offset != 0 || len(rt.NotLinked) > 0 || rt.Status.BotName != "" || !rt.Status.LastPoll.IsZero() || rt.Status.LastError != "") {
 						bk := botKey(tokenHash(tok))

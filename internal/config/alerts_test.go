@@ -23,14 +23,23 @@ func TestAlertsFlags(t *testing.T) {
 	c, err = Load(local, env(map[string]string{
 		"K9W_ALERTS": "true", "K9W_ALERTS_TELEGRAM_POLL_TIMEOUT": "10s",
 		"K9W_ALERTS_QUESTIONS_PER_HOUR": "7", "K9W_ALERTS_QUESTIONS_PER_USER_MINUTE": "2",
-		"K9W_ALERTS_TELEGRAM_TOKEN_FILE": " /run/token ", "K9W_ALERTS_PUBLIC_URL": " https://K9W.example.com/a/k9w ",
+		"K9W_ALERTS_TELEGRAM_TOKEN_FILE": " /run/token ", "K9W_ALERTS_TELEGRAM_TOKENS_DIR": " /etc/k9w/alerts/tokens ",
+		"K9W_ALERTS_PUBLIC_URL": " https://K9W.example.com/a/k9w ",
 	}), io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Alerts{Enabled: true, TokenFile: "/run/token", PollTimeout: 10 * time.Second, PublicURL: "https://k9w.example.com/a/k9w/", QuestionsPerHour: 7, QuestionsPerUserMinute: 2}
+	want := Alerts{Enabled: true, TokenFile: "/run/token", TokensDir: "/etc/k9w/alerts/tokens", PollTimeout: 10 * time.Second, PublicURL: "https://k9w.example.com/a/k9w/", QuestionsPerHour: 7, QuestionsPerUserMinute: 2}
 	if c.Alerts != want {
 		t.Fatalf("from the environment: %+v\nwant %+v", c.Alerts, want)
+	}
+
+	c, err = Load(append([]string{"--alerts-telegram-tokens-dir= /run/tokens "}, local...), env(nil), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Alerts.TokensDir != "/run/tokens" {
+		t.Fatalf("flag tokens dir: %q", c.Alerts.TokensDir)
 	}
 
 	for _, bad := range []map[string]string{

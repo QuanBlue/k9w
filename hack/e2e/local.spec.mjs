@@ -2061,26 +2061,26 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
   const editTabs = clEdit.locator('.ce-tabs [role="tab"]');
   expect((await editTabs.allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim())).toEqual([
     "1 General",
-    "2 Access",
-    "3 Label & colour",
-    "4 Metrics source",
-    "5 Right-sizing",
-    "6 RBAC YAML",
+    "2 Label & colour",
+    "3 Access",
+    "4 RBAC YAML",
+    "5 Metrics source",
+    "6 Right-sizing",
     "7 Alerts",
   ]);
   await expect(clEdit.getByRole("button", { name: "<s> Save" })).toBeDisabled();
   await expect(clEdit.getByRole("button", { name: "<d> Discard" })).toBeDisabled();
   // Tab switching via number keys and [ / ]; Right-sizing clearly marks itself as global; dirty mark + Discard works.
-  await page.keyboard.press("5");
-  await expect(editTabs.nth(4)).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("6");
+  await expect(editTabs.nth(5)).toHaveAttribute("aria-selected", "true");
   await expect(clEdit).toContainText("applies to every cluster, every replica");
-  await page.keyboard.press("3");
-  await expect(editTabs.nth(2)).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("2");
+  await expect(editTabs.nth(1)).toHaveAttribute("aria-selected", "true");
   await page.fill("#lk-label", "TMP");
-  await expect(editTabs.nth(2)).toContainText("*");
+  await expect(editTabs.nth(1)).toContainText("*");
   await expect(clEdit.getByRole("button", { name: "<s> Save" })).toBeEnabled();
   await clEdit.getByRole("button", { name: "<d> Discard" }).click();
-  await expect(editTabs.nth(2)).not.toContainText("*");
+  await expect(editTabs.nth(1)).not.toContainText("*");
   await expect(clEdit.getByRole("button", { name: "<s> Save" })).toBeDisabled();
   await page.keyboard.press("1");
   await themeShots(page, "clusters-edit-modal");
@@ -2093,7 +2093,7 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
   await expect(ctxMenu).toBeVisible();
   const ctxItems = ctxMenu.locator('[role="menuitem"]');
   const ctxLabels = await ctxItems.locator(".ctx-label").allInnerTexts();
-  expect(ctxLabels).toEqual(["Open", "Add", "Edit", "Test connection", "Delete"]);
+  expect(ctxLabels).toEqual(["Open", "Edit", "Test connection", "Delete"]);
   for (const l of ctxLabels) expect(l.trim().split(/\s+/).length).toBeLessThanOrEqual(3);
   // No ⓘ marker on the rows: the info shows by itself on hover or selection.
   await expect(ctxItems.locator(".ctx-info")).toHaveCount(0);
@@ -2533,7 +2533,7 @@ test("admin: a cluster's label and colour show in the header, in :ctx and in :ab
   await expect(markCell).toHaveText("PROD");
   await expect(markCell).toHaveClass(/look-red/);
   await rows(page).first().getByRole("button", { name: "edit", exact: true }).click();
-  await page.keyboard.press("3");
+  await page.keyboard.press("2");
   await expect(page.locator(".dialog-cluster-edit .ce-preview .cl-mark")).toHaveText("PROD");
   await uiShot(page, "clusters-edit-modal");
   await page.keyboard.press("Escape");

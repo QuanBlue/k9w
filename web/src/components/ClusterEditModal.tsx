@@ -1,5 +1,5 @@
 // Unified tabbed "Edit cluster <id>" modal (Admin > Clusters): folds General (name & connection,
-// or primary kubeconfig/context), Access, Label & colour, Metrics source, Right-sizing, and RBAC YAML
+// or primary kubeconfig/context), Label & colour, Access, RBAC YAML, Metrics source, Right-sizing
 // (plus any pluggable extra tabs, such as per-cluster Alerts) into one viewport-fitted modal with a
 // single Save/Discard footer.
 //
@@ -90,7 +90,7 @@ import {
 import { Modal, useDiscardGuard } from "./Dialogs";
 import { Hints } from "./MenuBox";
 import type { PrimaryValues } from "./PrimaryDialog";
-import { RbacBody, scrollRbacKey } from "./RbacDialog";
+import { RbacBody, scrollRbacKey, type RbacActs } from "./RbacDialog";
 import { Combobox, Select } from "./Select";
 
 interface AccessRow {
@@ -203,6 +203,8 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
 
   const tabBtns: (HTMLButtonElement | undefined)[] = [];
   let rbacBox: HTMLDivElement | undefined;
+  // The RBAC tab's Copy / Download / Applied, drawn in the save bar so the tab has one row of buttons.
+  const [rbacActs, setRbacActs] = createSignal<RbacActs>();
   let rootEl!: HTMLDivElement;
 
   // ---- Tab 1: General (remote cluster) ----
@@ -1858,6 +1860,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
                   onFlash={props.onFlash}
                   focusBox={rbacFocus()}
                   yamlBoxRef={(el) => (rbacBox = el)}
+                  barActs={setRbacActs}
                 />
               </Show>
 
@@ -1888,6 +1891,23 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
               <span class="set-count" role="status" data-state={busy() ? "saving" : anyDirty() ? "dirty" : "clean"}>
                 {dirtyStatusText(dirtyTabs().length, busy())}
               </span>
+              <Show when={active() === "rbac" && rbacActs()}>
+                {(a) => (
+                  <span class="ce-rbac-acts">
+                    <button type="button" class="btn" disabled={!a().ready()} title="Copy the manifest" onClick={() => a().copy()}>
+                      &lt;Copy&gt;
+                    </button>
+                    <button type="button" class="btn" disabled={!a().ready()} title="Download the manifest as a file" onClick={() => a().download()}>
+                      &lt;Download&gt;
+                    </button>
+                    <Show when={rbacStale() && props.onMarkRbacApplied}>
+                      <button type="button" class="btn" disabled={!a().ready() || a().busy()} title="Record that this manifest is applied on the cluster" onClick={() => void a().applied()}>
+                        &lt;Applied&gt;
+                      </button>
+                    </Show>
+                  </span>
+                )}
+              </Show>
               <span class="savebar-btns">
                 <button type="button" class="btn ce-save" disabled={!anyDirty() || busy()} title="Save all changed tabs (s)" onClick={() => void save(false)}>
                   &lt;s&gt; Save

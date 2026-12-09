@@ -8,7 +8,7 @@
   margin-top: 8px;
 }
 .aia-line {
-  margin: 4px 0 4px 2ch;
+  margin: 4px 0 4px 4ch;
 }
 .aia-enabled.ai-on {
   color: var(--on);
@@ -27,7 +27,7 @@
   margin: 4px 0 8px;
 }
 .aia-empty {
-  margin: 8px 0 8px 2ch;
+  margin: 8px 0 8px 4ch;
 }
 .aia-section {
   margin-top: 24px;
@@ -72,7 +72,7 @@
   flex-wrap: wrap;
   align-items: flex-start;
   gap: 10px 3ch;
-  padding: 6px 1ch 6px 3ch;
+  padding: 6px 1ch 6px calc(4ch - 3px);
   position: relative;
   cursor: default;
 }
@@ -81,7 +81,7 @@
 }
 .aia-mark {
   position: absolute;
-  left: 1ch;
+  left: 0.5ch;
   top: calc(var(--row-h) + 6px);
   color: var(--title);
 }
@@ -476,4 +476,8 @@
 .aia-prom .aia-flags {
   flex-basis: 100%;
   height: auto;
+}
+/* Same left edge as the other settings pages (Security, Server, Alerts): content at 4ch, the cursor mark in the first 2ch. */
+.aia-section > .aia-note {
+  margin-left: 4ch;
 }

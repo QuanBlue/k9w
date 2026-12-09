@@ -1052,8 +1052,8 @@ export const en: Section[] = [
           {
             keys: [
               ["a", "Add: add a remote cluster", "super-admin"],
-              ["e", "Edit: open the tabbed Edit cluster modal (General, Access, Label & colour, Metrics source, Right-sizing, RBAC YAML, Alerts)", "super-admin"],
-              ["e", "Edit: open the tabbed Edit cluster modal (General, Access, Label & colour, Metrics source read-only, Alerts)", "!super-admin"],
+              ["e", "Edit: open the tabbed Edit cluster modal (General, Label & colour, Access, RBAC YAML, Metrics source, Right-sizing, Alerts)", "super-admin"],
+              ["e", "Edit: open the tabbed Edit cluster modal (General, Label & colour, Access, Metrics source read-only, Alerts)", "!super-admin"],
               ["x", "Access: open Edit cluster on the Access tab (who may use the cluster)"],
               ["m", "Label & colour: open Edit cluster on the Label & colour tab (`k9w cluster look <id> --label PROD --color red` from a shell)"],
               ["p", "Metrics source: open Edit cluster on the Metrics source tab (Prometheus or VictoriaMetrics URL for right-sizing and AI metrics)", "super-admin"],

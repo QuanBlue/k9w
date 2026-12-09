@@ -74,6 +74,19 @@ export interface RbacBodyProps {
   focusBox?: boolean;
   /** Expose the manifest scroll box element to a parent container (e.g. Edit modal keyboard forwarding). */
   yamlBoxRef?: (el: HTMLDivElement) => void;
+  /** The container draws Copy, Download and Applied in its own bar (the Edit modal's save bar): hand it the actions, draw no button row. */
+  barActs?: (a: RbacActs) => void;
+}
+
+/** The actions of the manifest, for a container that draws them in its own bar. */
+export interface RbacActs {
+  copy: () => void;
+  download: () => void;
+  applied: () => Promise<void>;
+  /** The manifest is loaded. */
+  ready: () => boolean;
+  /** Recording Applied is in flight. */
+  busy: () => boolean;
 }
 
 /** Highlighted, wrapping, no-scrollbar RBAC manifest body with Copy, Download, and Applied actions. */
@@ -124,6 +137,7 @@ export function RbacBody(props: RbacBodyProps): JSX.Element {
     setBusy(false);
     if (ok) props.onAppliedDone?.();
   };
+  props.barActs?.({ copy, download, applied, ready: () => !!text(), busy });
   const onKeyDown = (e: KeyboardEvent) => {
     if (!scrollRbacKey(yamlBox, e)) return;
     e.preventDefault();
@@ -171,6 +185,7 @@ export function RbacBody(props: RbacBodyProps): JSX.Element {
           </For>
         </Show>
       </div>
+      <Show when={!props.barActs}>
       <div class="row">
         <button type="button" class="btn" disabled={!text()} onClick={copy}>
           &lt;Copy&gt;
@@ -189,6 +204,7 @@ export function RbacBody(props: RbacBodyProps): JSX.Element {
           </button>
         </Show>
       </div>
+      </Show>
     </div>
   );
 }

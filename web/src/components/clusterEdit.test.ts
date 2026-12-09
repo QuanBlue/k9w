@@ -41,10 +41,10 @@ const primary: AdminCluster = {
 
 describe("clusterEdit pure helpers", () => {
   it("filters tabs by role and supports pluggable extra tabs (e.g. Alerts)", () => {
-    expect(visibleTabsFor(remote, false).map((t) => t.id)).toEqual(["general", "access", "look", "metrics", "rightsizing", "rbac"]);
-    expect(visibleTabsFor(primary, false).map((t) => t.id)).toEqual(["general", "access", "look", "metrics", "rightsizing", "rbac"]);
-    expect(visibleTabsFor(remote, true).map((t) => t.id)).toEqual(["general", "access", "look", "metrics"]);
-    expect(visibleTabsFor(primary, true).map((t) => t.id)).toEqual(["general", "access", "look", "metrics"]);
+    expect(visibleTabsFor(remote, false).map((t) => t.id)).toEqual(["general", "look", "access", "rbac", "metrics", "rightsizing"]);
+    expect(visibleTabsFor(primary, false).map((t) => t.id)).toEqual(["general", "look", "access", "rbac", "metrics", "rightsizing"]);
+    expect(visibleTabsFor(remote, true).map((t) => t.id)).toEqual(["general", "look", "access", "metrics"]);
+    expect(visibleTabsFor(primary, true).map((t) => t.id)).toEqual(["general", "look", "access", "metrics"]);
 
     const alertsTab: ClusterEditExtraTab = {
       id: "alerts",
@@ -59,8 +59,8 @@ describe("clusterEdit pure helpers", () => {
       dirty: () => false,
       render: () => null,
     };
-    expect(visibleTabsFor(remote, false, [alertsTab]).map((t) => t.id)).toEqual(["general", "access", "look", "metrics", "rightsizing", "rbac", "alerts"]);
-    expect(visibleTabsFor(remote, true, [superOnlyExtra]).map((t) => t.id)).toEqual(["general", "access", "look", "metrics"]);
+    expect(visibleTabsFor(remote, false, [alertsTab]).map((t) => t.id)).toEqual(["general", "look", "access", "rbac", "metrics", "rightsizing", "alerts"]);
+    expect(visibleTabsFor(remote, true, [superOnlyExtra]).map((t) => t.id)).toEqual(["general", "look", "access", "metrics"]);
     expect(visibleTabsFor(remote, false, [superOnlyExtra]).map((t) => t.id)).toContain("alerts");
   });
 
@@ -72,9 +72,9 @@ describe("clusterEdit pure helpers", () => {
     expect(initialTabFor(restr, "rbac")).toBe("general");
     expect(initialTabFor([], "metrics")).toBe("general");
 
-    expect(stepTab(all, "general", 1)).toBe("access");
-    expect(stepTab(all, "general", -1)).toBe("rbac");
-    expect(stepTab(all, "rbac", 1)).toBe("general");
+    expect(stepTab(all, "general", 1)).toBe("look");
+    expect(stepTab(all, "general", -1)).toBe("rightsizing");
+    expect(stepTab(all, "rightsizing", 1)).toBe("general");
     expect(stepTab([], "general", 1)).toBe("general");
 
     expect(tabIndexFromKey("1", 6)).toBe(0);

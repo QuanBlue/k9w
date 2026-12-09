@@ -41,7 +41,7 @@ import { createComponent, createNode, findAll, render, textOf } from "../test/re
 import { Help } from "./Help";
 import { LookDialog } from "./LookDialog";
 import { Picker } from "./Picker";
-import { lineIndent, RbacDialog, scrollRbacKey, tokenClass } from "./RbacDialog";
+import { lineIndent, RbacBody, RbacDialog, scrollRbacKey, tokenClass, type RbacActs } from "./RbacDialog";
 
 const all = (n: BaseNode, pred: (x: BaseNode) => boolean): BaseNode[] => [
   ...(pred(n) ? [n] : []),
@@ -389,6 +389,19 @@ describe("RbacDialog", () => {
     await Promise.resolve();
     expect(textOf(root3)).toContain("k9w-rbac.yaml");
     dispose3();
+
+    // In a container with its own bar (the Edit modal): no button row, the actions are handed over
+    h.getClusterRbacYaml.mockResolvedValueOnce("kind: Role");
+    let acts: RbacActs | undefined;
+    const root4 = createNode("root");
+    const dispose4 = render(() => createComponent(RbacBody as any, { cluster: "prod", barActs: (a: RbacActs) => (acts = a) }) as any, root4);
+    expect(acts!.ready()).toBe(false);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(findAll(root4, "button")).toHaveLength(0);
+    expect(acts!.ready()).toBe(true);
+    expect(acts!.busy()).toBe(false);
+    dispose4();
   });
 
   it("highlights comments, role words, missing rights, keys, values, separators, and list dashes", async () => {

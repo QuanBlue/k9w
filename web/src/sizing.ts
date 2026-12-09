@@ -385,6 +385,9 @@ export const nextGroup = (t: Tab, g: Group): Group => {
   return all[(all.indexOf(g) + 1) % all.length]!;
 };
 export const groupText = (g: Group) => (g === "namespace" ? "by namespace" : g === "class" ? "by StorageClass" : "");
+/** What one row of the tab stands for now, shown in the frame title instead of "all". */
+export const groupTitle = (t: Tab, g: Group): string =>
+  g === "namespace" ? "namespace" : g === "class" ? "StorageClass" : t === "volumes" ? "PVC" : t === "nodes" ? "node" : "workload";
 
 const names = (list: readonly string[]): Col[] => list.map((name) => ({ name, type: NUMERIC_COLS.includes(name) || /^(CPU|MEM)\//.test(name) ? "number" : "string", priority: 0 }));
 

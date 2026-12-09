@@ -2,9 +2,6 @@
  * Builds on the shared Settings-page classes (.set-wrap, .set-list, .set-group,
  * .set-group-title, .set-row, .set-act, .set-ico, .savebar) using theme CSS variables only. */
 
-.al-frame .set-wrap {
-  padding: 0 1ch;
-}
 
 .al-badge-on {
   color: var(--on);

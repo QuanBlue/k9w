@@ -46,6 +46,7 @@ import {
   nsRows,
   saveOpts,
   TABS,
+  groupTitle,
   vmOf,
   volumeGroupRows,
   volumeRows,
@@ -450,6 +451,7 @@ export default function RightSizingView(props: { route: Route }): JSX.Element {
             m={m}
             title="Right-sizing"
             scope={scopeOf(props.route.ns)}
+            titleScope={[scopeOf(props.route.ns) === "all" ? "" : scopeOf(props.route.ns), groupTitle(tab(), group())].filter(Boolean).join(" · ")}
             namespaced={tab() !== "nodes"}
             label={`Right-sizing: ${TABS.find((x) => x.id === tab())?.title}`}
             error={tableErr()}

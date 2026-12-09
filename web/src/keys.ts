@@ -446,13 +446,13 @@ export const BINDINGS: readonly Binding[] = [
     info: "Add a remote cluster using a kubeconfig, token, or client certificate. Super-admin only.",
     ctx: "clusters",
     group: "resource",
-    hint: true,
+    // Not in the menu: the "add cluster (a)" button above the table does it.
   },
   {
     keys: ["e"],
     action: "clusterEdit",
     help: "Edit",
-    info: "Open the Edit cluster modal with tabs for General (name and connection), Access, Label & colour, Metrics source, Right-sizing, RBAC YAML, and Alerts. Super-admins see all tabs; cluster admins see their permitted tabs.",
+    info: "Open the Edit cluster modal with tabs for General (name and connection), Label & colour, Access, RBAC YAML, Metrics source, Right-sizing, and Alerts. Super-admins see all tabs; cluster admins see their permitted tabs.",
     ctx: "clusters",
     group: "resource",
     hint: true,

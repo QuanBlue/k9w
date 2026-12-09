@@ -377,15 +377,11 @@ describe("ClustersView", () => {
     t.view().act({ action: "clusterAdd" } as Binding, {} as KeyboardEvent);
     expect(h.clusterDlgProps).toBeNull();
 
-    // Toolbar clicks: Add opens ClusterDialog; Access opens ClusterEditModal on access tab
+    // Toolbar: only Add (Access lives in Edit > Access), which opens ClusterDialog
+    expect(h.toolbarProps.items).toHaveLength(1);
     h.toolbarProps.items[0].onClick();
     expect(h.clusterDlgProps?.cluster).toBeUndefined();
     h.clusterDlgProps.onCancel();
-
-    h.toolbarProps.items[1].onClick();
-    expect(h.editModalProps?.cluster.id).toBe("prod");
-    expect(h.editModalProps?.initialTab).toBe("access");
-    h.editModalProps.onClose();
 
     h.frameProps.onActivate();
     expect(t.navigate).toHaveBeenCalledWith(expect.objectContaining({ cluster: "prod" }));
@@ -755,7 +751,6 @@ describe("ClustersView notices, glossary and read-only modal", () => {
     await vi.advanceTimersByTimeAsync(10);
     expect(textOf(t.root)).toContain("Read-only: the clusters cannot be saved here. Changes are disabled.");
     expect(h.toolbarProps.items[0].title).toBe("Cannot add: the clusters cannot be saved here");
-    expect(h.toolbarProps.items[1].title).toBe("Cannot change: the clusters cannot be saved here");
 
     const chips = findAll(t.root, "button").filter((x) => x.props.class === "cl-chip");
     expect(chips.map(textOf)).toEqual(["a", "b", "a"]);

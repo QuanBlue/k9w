@@ -8,6 +8,7 @@ import {
   gibText,
   groupsOf,
   groupText,
+  groupTitle,
   loadOpts,
   loadProjection,
   nextGroup,
@@ -288,6 +289,7 @@ describe("the figures", () => {
     expect(nextGroup("volumes", "class")).toBe("rows");
     expect(nextGroup("workloads", "namespace")).toBe("rows");
     expect(groupText("rows")).toBe("");
+    expect([groupTitle("workloads", "rows"), groupTitle("volumes", "rows"), groupTitle("nodes", "rows"), groupTitle("workloads", "namespace"), groupTitle("volumes", "class")]).toEqual(["workload", "PVC", "node", "namespace", "StorageClass"]);
     expect(groupText("namespace")).toBe("by namespace");
     expect(groupText("class")).toBe("by StorageClass");
     expect(verdictText("no-data")).toBe("no data");

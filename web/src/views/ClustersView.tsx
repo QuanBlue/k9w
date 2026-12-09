@@ -1,7 +1,7 @@
 // Admin > Clusters: the primary cluster and the remote clusters an admin added, as a k9s-style
 // table (ID NAME MARK SERVER AUTH MODE STATUS VERSION NODES CPU MEM LATENCY ACCESS RBAC UPDATED LAST ERROR; the
 // monitor's snapshot fills the middle ones). `e` (and each row's edit button) opens one tabbed
-// "Edit cluster <id>" modal (General, Access, Label & colour, Metrics source, Right-sizing, RBAC YAML);
+// "Edit cluster <id>" modal (General, Label & colour, Access, RBAC YAML, Metrics source, Right-sizing);
 // `x`, `m`, `p`, `shift-r` and `y` open the modal directly on their tab. `a` adds a remote cluster,
 // `t` tests, `ctrl-d` deletes, `i` explains the columns, Enter opens the cluster. Changes need a
 // recent two-factor step-up (withStepUp); the table is re-read every minute, as the monitor checks.
@@ -543,13 +543,6 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
       title: restricted() ? CONNECTION_ADMIN_ONLY : writable() ? "Add a remote cluster (a)" : `Cannot add: ${problem() || "the clusters cannot be saved here"}`,
       disabled: restricted() || !writable(),
       onClick: () => act({ action: "clusterAdd" } as Binding),
-    },
-    {
-      key: "x",
-      label: "access",
-      title: writable() ? "Who may use the selected cluster, with which role (x)" : `Cannot change: ${problem() || "the clusters cannot be saved here"}`,
-      disabled: !writable() || !cur(),
-      onClick: () => act({ action: "clusterAccess" } as Binding),
     },
   ];
 

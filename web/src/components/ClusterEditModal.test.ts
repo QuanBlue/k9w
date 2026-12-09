@@ -64,7 +64,11 @@ vi.mock("./Select", () => ({
   },
 }));
 
-const rbacState = vi.hoisted(() => ({ props: null as any, box: null as any }));
+const rbacState = vi.hoisted(() => ({
+  props: null as any,
+  box: null as any,
+  acts: { copy: vi.fn(), download: vi.fn(), applied: vi.fn(async () => {}), ready: () => true, busy: () => false },
+}));
 vi.mock("./RbacDialog", async (orig) => ({
   ...(await orig<typeof import("./RbacDialog")>()),
   RbacBody: (p: any) => {
@@ -77,6 +81,7 @@ vi.mock("./RbacDialog", async (orig) => ({
     const box = { scrollTop: 0, scrollHeight: 1000, clientHeight: 200, focus: vi.fn() };
     rbacState.box = box;
     p.yamlBoxRef?.(box);
+    p.barActs?.(rbacState.acts);
     return createNode("rbac-body");
   },
 }));
@@ -217,11 +222,11 @@ describe("ClusterEditModal: roles, tab switching, dirty marks, and discard", () 
     const sup = mount({ cluster: remoteCluster });
     expect(sup.tabs().map((t) => textOf(t).replace(/\s+/g, " ").trim())).toEqual([
       "1 General",
-      "2 Access",
-      "3 Label & colour",
-      "4 Metrics source",
-      "5 Right-sizing",
-      "6 RBAC YAML",
+      "2 Label & colour",
+      "3 Access",
+      "4 RBAC YAML",
+      "5 Metrics source",
+      "6 Right-sizing",
     ]);
     // Footer has ONLY Save and Discard
     expect(sup.btn("Save")).toBeDefined();
@@ -236,8 +241,8 @@ describe("ClusterEditModal: roles, tab switching, dirty marks, and discard", () 
     // Restricted admin cannot see Right-sizing or RBAC YAML; falls back to General
     expect(ca.tabs().map((t) => textOf(t).replace(/\s+/g, " ").trim())).toEqual([
       "1 General",
-      "2 Access",
-      "3 Label & colour",
+      "2 Label & colour",
+      "3 Access",
       "4 Metrics source",
     ]);
     expect(ca.tabs()[0]!.props["aria-selected"]).toBe(true);
@@ -284,11 +289,17 @@ describe("ClusterEditModal: roles, tab switching, dirty marks, and discard", () 
     expect(m.tabs()[0]!.props["aria-selected"]).toBe(true);
 
     // RBAC tab forwards scrollRbacKey (j/G/g) and switches away with 1
-    m.fireKey("6");
-    expect(m.tabs()[5]!.props["aria-selected"]).toBe(true);
+    m.fireKey("4");
+    expect(m.tabs()[3]!.props["aria-selected"]).toBe(true);
     const eScroll = m.fireKey("G");
     expect(eScroll.preventDefault).toHaveBeenCalled();
     expect(rbacState.box.scrollTop).toBe(1000);
+    // Copy and Download sit in the save bar on the RBAC tab; Applied only when the manifest is stale
+    m.btn("Copy")!.props.onClick();
+    m.btn("Download")!.props.onClick();
+    expect(rbacState.acts.copy).toHaveBeenCalledTimes(1);
+    expect(rbacState.acts.download).toHaveBeenCalledTimes(1);
+    expect(m.btn("Applied")).toBeUndefined();
 
     // Applied on RBAC tab closes when clean
     rbacState.props.onAppliedDone();
@@ -307,35 +318,35 @@ describe("ClusterEditModal: roles, tab switching, dirty marks, and discard", () 
     expect(guardState.dirtyFn!()).toBe(true);
 
     // Dirty Label & colour
-    m.fireKey("3");
+    m.fireKey("2");
     m.byId("lk-label")!.props.onInput({ currentTarget: { value: "EU" } });
     selects.find((s) => s.id === "lk-color")!.onChange("blue");
-    expect(textOf(m.tabs()[2]!)).toContain("*");
+    expect(textOf(m.tabs()[1]!)).toContain("*");
     expect(textOf(m.root)).toContain("2 tabs changed");
 
     // Dirty Access
-    m.fireKey("2");
+    m.fireKey("3");
     await flush();
     m.btn("Add entry")!.props.onClick();
-    expect(textOf(m.tabs()[1]!)).toContain("*");
+    expect(textOf(m.tabs()[2]!)).toContain("*");
     expect(textOf(m.root)).toContain("3 tabs changed");
 
     // Dirty Metrics
-    m.fireKey("4");
+    m.fireKey("5");
     await flush();
     m.byId("ms-url")!.props.onInput({ currentTarget: { value: "http://vm:8428" } });
-    expect(textOf(m.tabs()[3]!)).toContain("*");
+    expect(textOf(m.tabs()[4]!)).toContain("*");
 
     // Dirty Right-sizing
-    m.fireKey("5");
+    m.fireKey("6");
     await flush();
     expect(textOf(m.root)).toContain("applies to every cluster, every replica");
     m.byId("rs-enabled")!.props.onChange({ currentTarget: { checked: true } });
-    expect(textOf(m.tabs()[4]!)).toContain("*");
+    expect(textOf(m.tabs()[5]!)).toContain("*");
     expect(textOf(m.root)).toContain("5 tabs changed");
 
     // RBAC Applied while other tabs are dirty does NOT close modal; callbacks forward cleanly
-    m.fireKey("6");
+    m.fireKey("4");
     await rbacState.props.onApplied();
     expect(m.props.onMarkRbacApplied).toHaveBeenCalledTimes(1);
     rbacState.props.onFlash("copied the RBAC manifest");
@@ -363,11 +374,11 @@ describe("ClusterEditModal: roles, tab switching, dirty marks, and discard", () 
 describe("ClusterEditModal: unified Save, safe order, validation, and partial failure", () => {
   it("validates all dirty tabs before sending any API call and switches to the first invalid tab", async () => {
     const m = mount();
-    // Invalid label on tab 3
-    m.fireKey("3");
+    // Invalid label on tab 2
+    m.fireKey("2");
     m.byId("lk-label")!.props.onInput({ currentTarget: { value: "bad!@#" } });
-    // Invalid metrics URL on tab 4
-    m.fireKey("4");
+    // Invalid metrics URL on tab 5
+    m.fireKey("5");
     await flush();
     m.byId("ms-url")!.props.onInput({ currentTarget: { value: "ftp://bad" } });
     // Switch back to tab 1 and click Save
@@ -376,7 +387,7 @@ describe("ClusterEditModal: unified Save, safe order, validation, and partial fa
 
     expect(m.props.onSaveLook).not.toHaveBeenCalled();
     expect(m.props.onSaveMetrics).not.toHaveBeenCalled();
-    expect(m.tabs()[2]!.props["aria-selected"]).toBe(true);
+    expect(m.tabs()[1]!.props["aria-selected"]).toBe(true);
     expect(textOf(m.root)).toContain("at most 16");
     m.dispose();
   });
@@ -393,16 +404,16 @@ describe("ClusterEditModal: unified Save, safe order, validation, and partial fa
 
     // Change General, Access, Label & colour, Right-sizing (leave Metrics clean!)
     m.byId("cl-name")!.props.onInput({ currentTarget: { value: "Prod Updated" } });
-    m.fireKey("2");
+    m.fireKey("3");
     await flush();
     m.btn("Add entry")!.props.onClick();
     combos.filter((c) => c["aria-label"] === "row 4 name").at(-1)!.onInput("bob");
     combos.filter((c) => c["aria-label"] === "row 4 add namespace").at(-1)!.onInput("dev,");
 
-    m.fireKey("3");
+    m.fireKey("2");
     m.byId("lk-label")!.props.onInput({ currentTarget: { value: "NEW" } });
 
-    m.fireKey("5");
+    m.fireKey("6");
     await flush();
     m.byId("rs-enabled")!.props.onChange({ currentTarget: { checked: true } });
 
@@ -416,15 +427,15 @@ describe("ClusterEditModal: unified Save, safe order, validation, and partial fa
 
     // Modal stays open on the failed tab (Access), showing its error and partial-save report
     expect(m.props.onClose).not.toHaveBeenCalled();
-    expect(m.tabs()[1]!.props["aria-selected"]).toBe(true);
+    expect(m.tabs()[2]!.props["aria-selected"]).toBe(true);
     expect(textOf(m.root)).toContain("server rejected access");
     expect(textOf(m.root)).toContain("Saved: General, Label & colour, Right-sizing. Failed: Access");
 
     // Already-saved tabs are now clean; only Access remains dirty!
     expect(textOf(m.tabs()[0]!)).not.toContain("*");
-    expect(textOf(m.tabs()[1]!)).toContain("*");
-    expect(textOf(m.tabs()[2]!)).not.toContain("*");
-    expect(textOf(m.tabs()[4]!)).not.toContain("*");
+    expect(textOf(m.tabs()[2]!)).toContain("*");
+    expect(textOf(m.tabs()[1]!)).not.toContain("*");
+    expect(textOf(m.tabs()[5]!)).not.toContain("*");
     expect(m.props.onSaved).toHaveBeenCalledWith(expect.objectContaining({ allDone: false, saved: ["general", "look", "rightsizing"] }));
 
     // Retry Save with Access now succeeding and becoming rbacStale -> switches straight to RBAC YAML tab
@@ -432,8 +443,10 @@ describe("ClusterEditModal: unified Save, safe order, validation, and partial fa
     await m.btn("Save")!.props.onClick();
     expect(m.props.onSaveGeneral).toHaveBeenCalledTimes(1); // not re-sent!
     expect(m.props.onSaveAccess).toHaveBeenCalledTimes(2);
-    expect(m.tabs()[5]!.props["aria-selected"]).toBe(true);
+    expect(m.tabs()[3]!.props["aria-selected"]).toBe(true);
     expect(rbacState.props.stale).toBe(true);
+    m.btn("Applied")!.props.onClick();
+    expect(rbacState.acts.applied).toHaveBeenCalledTimes(1);
     m.dispose();
   });
 
@@ -443,7 +456,7 @@ describe("ClusterEditModal: unified Save, safe order, validation, and partial fa
       onSaveGeneral: vi.fn(async () => ({ text: "cancelled: saving needs a two-factor verification" })),
     });
     m1.byId("cl-name")!.props.onInput({ currentTarget: { value: "Changed" } });
-    m1.fireKey("3");
+    m1.fireKey("2");
     m1.byId("lk-label")!.props.onInput({ currentTarget: { value: "LBL" } });
     await m1.btn("Save")!.props.onClick();
     expect(m1.props.onSaveLook).not.toHaveBeenCalled();
@@ -514,7 +527,7 @@ describe("ClusterEditModal: unified Save, safe order, validation, and partial fa
     // Valid primary + dirty Label (fails first -> primary skipped!)
     m.byId("pc-kubeconfig")!.props.onInput({ currentTarget: { value: "/new/kc" } });
     m.byId("pc-context")!.props.onInput({ currentTarget: { value: "ctx2" } });
-    m.fireKey("3");
+    m.fireKey("2");
     m.byId("lk-label")!.props.onInput({ currentTarget: { value: "MAIN" } });
     await m.btn("Save")!.props.onClick();
     expect(m.props.onSavePrimary).not.toHaveBeenCalled();
@@ -898,7 +911,7 @@ describe("ClusterEditModal: per-tab controls (General credentials, Access shared
     expect(findAll(m.root, "alerts-panel")).toHaveLength(1);
 
     // Metrics tab: Test with empty URL shows validation problem; concurrent Test ignores second click
-    m.tabs()[3]!.props.onClick();
+    m.tabs()[4]!.props.onClick();
     await flush();
     await m.btn("Test")!.props.onClick();
     expect(m.props.onTestMetrics).not.toHaveBeenCalled();

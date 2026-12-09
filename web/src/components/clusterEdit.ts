@@ -54,11 +54,11 @@ export interface ClusterEditExtraTab {
  */
 export const CLUSTER_EDIT_TABS: readonly ClusterEditTabDef[] = [
   { id: "general", label: "General", shortcut: "e", visible: () => true },
-  { id: "access", label: "Access", shortcut: "x", visible: () => true },
   { id: "look", label: "Label & colour", shortcut: "m", visible: () => true },
+  { id: "access", label: "Access", shortcut: "x", visible: () => true },
+  { id: "rbac", label: "RBAC YAML", shortcut: "y", visible: ({ restricted }) => !restricted },
   { id: "metrics", label: "Metrics source", shortcut: "p", visible: () => true },
   { id: "rightsizing", label: "Right-sizing", shortcut: "shift-r", visible: ({ restricted }) => !restricted },
-  { id: "rbac", label: "RBAC YAML", shortcut: "y", visible: ({ restricted }) => !restricted },
 ];
 
 /** Ordered tabs visible for a cluster and caller role, including any visible extra tabs. */

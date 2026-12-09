@@ -62,7 +62,6 @@ describe("rowMenuItems", () => {
     );
     expect(clusters.map((i) => [i.label, i.key])).toEqual([
       ["Open", "enter"],
-      ["Add", "a"],
       ["Edit", "e"],
       ["Test connection", "t"],
       ["Delete", "ctrl-d"],
@@ -83,8 +82,8 @@ describe("rowMenuItems", () => {
       expect(clusters.some((i) => i.action === shortcut)).toBe(false);
     }
     // Override wins over Binding.info
-    const custom = rowMenuItems(clusterBindings, {}, [], { clusterAdd: "Custom add info" });
-    expect(custom.find((i) => i.action === "clusterAdd")!.info).toBe("Custom add info");
+    const custom = rowMenuItems(clusterBindings, {}, [], { clusterEdit: "Custom edit info" });
+    expect(custom.find((i) => i.action === "clusterEdit")!.info).toBe("Custom edit info");
   });
 });
 

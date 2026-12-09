@@ -4920,3 +4920,14 @@ mark.fh {
   margin-top: 6px;
   padding-top: 8px;
 }
+/* Edit cluster > RBAC YAML: a smaller manifest text, and its Copy / Download / Applied in the save bar
+   (left of Save / Discard) instead of a second row of buttons. */
+.ce-body-rbac .rbac-yaml {
+  font-size: 0.9em;
+  line-height: calc(var(--row-h) * 0.9);
+}
+.ce-rbac-acts {
+  display: flex;
+  gap: 1.5ch;
+  flex: none;
+}

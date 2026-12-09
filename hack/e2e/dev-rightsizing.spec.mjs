@@ -51,7 +51,8 @@ test("the tabs of :rsz and the CSV export", async () => {
   await page.goto(`${BASE}/ns/${NS}/pods`);
   await loaded(page);
   await command(page, "rsz");
-  await expect(title(page)).toContainText("Right-sizing(all)");
+  // The title names what one row stands for (its grouping), not the namespace scope.
+  await expect(title(page)).toContainText(/Right-sizing\((workload|namespace)\)/);
   await tabReady(page, "Workloads");
   await expect(title(page)).not.toContainText("headroom");
   await expect(title(page)).not.toContainText("metrics-server");

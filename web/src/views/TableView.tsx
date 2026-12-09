@@ -134,6 +134,8 @@ export function TableFrame(props: {
   m: TableModel;
   title: string;
   scope?: string;
+  /** The scope shown in the frame title, when it differs from the namespace scope (Right-sizing shows its grouping). */
+  titleScope?: string;
   namespaced?: boolean;
   extra?: string;
   label: string;
@@ -173,7 +175,7 @@ export function TableFrame(props: {
     return s && !m.loading() ? `[stale ${Math.max(0, Math.floor((now() - s.since) / 1000))}s]` : undefined;
   };
   return (
-    <Frame title={{ name: props.title, scope: props.scope, count: countText(m), filter: m.filter() || undefined, extra: [props.extra, m.markedCount() ? `<${m.markedCount()} marked>` : undefined, staleTag()].filter(Boolean).join(" ") || undefined }}>
+    <Frame title={{ name: props.title, scope: props.titleScope ?? props.scope, count: countText(m), filter: m.filter() || undefined, extra: [props.extra, m.markedCount() ? `<${m.markedCount()} marked>` : undefined, staleTag()].filter(Boolean).join(" ") || undefined }}>
       {/* Single wrapper: keeps Solid's array reconciliation on <Frame> from re-inserting #main-grid (blurring it) when a banner or footer toggles. */}
       <div style={{ display: "contents" }}>
         <Show when={m.stale()}>

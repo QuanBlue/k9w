@@ -187,6 +187,7 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 | `auth.groups` | `[k9w:viewer, k9w:editor, k9w:super-admin]` | Group allowlist: `K9W_GROUPS` and the `resourceNames` of the impersonate ClusterRole (with `k9w:super-admin` it also lists `k9w:admin` and `k9w:cluster-admin`, the groups impersonated for admin and cluster-admin rows). The old names `k9w:admin` and `k9w:app-admin` in values of an older release are migrated: `k9w:admin` is read as `k9w:super-admin`, `k9w:app-admin` is dropped. `system:*` and `kubeadm:*` are refused |
 | `ai.allowCidrs` / `ai.denyCidrs` | `[]` / `[]` | Where a model provider may be (`K9W_AI_ALLOW_CIDRS`, `K9W_AI_DENY_CIDRS`). Link-local and cloud metadata addresses are always refused, loopback and k9w's own cluster unless allowed; private addresses are allowed so a model server on the LAN works (list the pod and service networks in `denyCidrs` if no provider lives there, or the word `private`). A proxy from `HTTPS_PROXY` is honoured and checked |
 | `clusters.allowCidrs` / `denyCidrs` | `[]` / `[]` | Where a remote cluster's API server may be (`K9W_CLUSTER_ALLOW_CIDRS`, `K9W_CLUSTER_DENY_CIDRS`; also read by `k9w cluster` in the pod). Link-local (metadata service) and unspecified addresses are always refused; loopback and k9w's own API server are refused unless allowed. The word `private` in `denyCidrs` refuses the private ranges (10/8, 172.16/12, 192.168/16, 100.64/10, fc00::/7) |
+| `clusters.items` | `[]` | Declarative remote clusters (`K9W_CLUSTERS_CONFIG`, `--clusters-config`). Credentials stay in `existingSecret` or `<fullname>-clusters-creds` (never in the ConfigMap); declared clusters are read-only in Admin > Clusters and win over stored ones with the same `id` |
 | `networkPolicy.egressToClusters` | `[]` | Egress to remote clusters' API servers: a list of `{cidrs: [...], ports: [...]}` (ports default to `[443, 6443]`) |
 | `features.readOnly` | `true` | `false` enables edit, delete, scale, restart, set image, rollout undo, cordon, uncordon, drain, CronJob trigger and suspend, and Helm rollback and uninstall |
 | `features.exec` | `false` | Shell into containers |
@@ -832,7 +833,7 @@ The chart renders one NetworkPolicy for the k9w pod:
   With `cidrs` empty, egress is allowed to any address on ports 443 and 6443 only. On a
   managed control plane whose address changes, use a CIDR that covers it, or a
   CNI-specific policy (Cilium `toEntities: [kube-apiserver]`).
-- **Remote clusters** (admin console, Clusters): the API servers an admin adds are not reachable
+- **Remote clusters** (admin console, Clusters, or declarative `clusters.items` via `--clusters-config`): the API servers k9w dials are not reachable
   until you allow them, one entry per rule, with their CIDRs and TCP ports (default 443 and 6443):
 
   ```sh

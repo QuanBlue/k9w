@@ -95,7 +95,7 @@ func (c *clustersAPI) refund(sess auth.Session, err error) {
 		return
 	}
 	var inv *clusters.InvalidError
-	if errors.As(err, &inv) && inv.Field != "server" || errors.Is(err, clusters.ErrUnknown) || errors.Is(err, clusters.ErrNoStore) {
+	if errors.As(err, &inv) && inv.Field != "server" || errors.Is(err, clusters.ErrUnknown) || errors.Is(err, clusters.ErrNoStore) || errors.Is(err, clusters.ErrManaged) {
 		c.limit.refund(sess.Username)
 	}
 }
@@ -189,6 +189,8 @@ func (c *clustersAPI) clusterError(err error) *auth.Error {
 		return &auth.Error{Status: http.StatusBadGateway, Code: "cluster_unreachable", Message: "the cluster did not answer with these credentials (" + unr.Result.Error + "); fix them or set force to save anyway"}
 	case errors.Is(err, clusters.ErrExists):
 		return &auth.Error{Status: http.StatusConflict, Code: "cluster_exists", Message: "a cluster with this id already exists"}
+	case errors.Is(err, clusters.ErrManaged):
+		return &auth.Error{Status: http.StatusConflict, Code: "cluster_managed", Message: "this cluster is managed by --clusters-config (Helm clusters.items); change it there"}
 	case errors.Is(err, clusters.ErrUnknown):
 		return &auth.Error{Status: http.StatusNotFound, Code: "unknown_cluster", Message: "unknown cluster"}
 	case errors.Is(err, clusters.ErrNoStore):
@@ -518,7 +520,19 @@ func (a *App) setupClusters(ctx context.Context, cfg *config.Config, d Deps, reg
 		}
 	}
 	reg.Configure(st, groups)
+	if cfg.ClustersConfig != "" {
+		staticClusters, serr := clusters.LoadConfigFile(cfg.ClustersConfig, groups.Allowed())
+		if serr != nil {
+			return "", fmt.Errorf("--clusters-config: %w", serr)
+		}
+		reg.SetStatic(staticClusters)
+	}
 	if st == nil {
+		if cfg.ClustersConfig != "" {
+			lctx, cancel := context.WithTimeout(ctx, startupTimeout)
+			_ = reg.Load(lctx)
+			cancel()
+		}
 		log.Warn("clusters cannot be saved on the web", "reason", problem)
 		return problem, nil
 	}

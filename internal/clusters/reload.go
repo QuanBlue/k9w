@@ -116,16 +116,15 @@ func (r *Registry) matches(c Stored, e *entry) bool {
 // applyLocked makes the registry serve what a snapshot holds. Entries whose
 // connection did not change are kept, with their health and monitor.
 func (r *Registry) applyLocked(ctx context.Context, snap store.Snapshot) error {
-	r.mu.RLock()
-	current := make(map[string]*entry, len(r.entries))
-	for id, e := range r.entries {
-		current[id] = e
-	}
-	r.mu.RUnlock()
+	current := r.snapshotEntriesLocked()
 
 	next := map[string]*entry{}
-	var added []*entry
+	added := r.populateStaticLocked(next, current)
 	for _, c := range r.store.parse(snap) {
+		if _, isStatic := r.static[c.ID]; isStatic {
+			r.opt.Logger.Info("clusters: ignoring stored cluster overridden by --clusters-config", "cluster", c.ID)
+			continue
+		}
 		c.Access = r.allowedOnly(c.Access)
 		if old := current[c.ID]; old != nil && old.stored.Creds == c.Creds && old.stored.DisplayName == c.DisplayName {
 			next[c.ID] = old

@@ -335,4 +335,10 @@ describe("the MARK column", () => {
     expect(errorText({ ...prod, lastError: "dial tcp refused" })).toBe("dial tcp refused");
     expect(errorDetail({ ...prod, lastError: "dial tcp refused", lastErrorAt: undefined })).toBe("prod: dial tcp refused");
   });
+
+  it("marks config-managed clusters in ID and renders Go zero updatedAt as -", () => {
+    const row = clusterRows([{ ...prod, managed: true, updatedAt: "0001-01-01T00:00:00Z" }])[0]!;
+    expect(row.cells[0]).toBe("prod (config)");
+    expect(row.cells[15]).toBe("-");
+  });
 });

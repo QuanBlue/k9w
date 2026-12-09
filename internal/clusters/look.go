@@ -112,6 +112,9 @@ func (e *entry) lookNow() Look {
 func (r *Registry) setLooks(snap store.Snapshot) {
 	looks := r.store.parseLooks(snap)
 	for _, e := range append([]*entry{r.primary}, r.sorted()...) {
+		if e.managed {
+			continue
+		}
 		l := looks[e.id]
 		e.look.Store(&l)
 	}
@@ -156,6 +159,9 @@ func (r *Registry) LookOf(id string) (Look, error) {
 }
 
 func (r *Registry) changeLook(ctx context.Context, id string, spec Spec) (*entry, Look, error) {
+	if e := r.lookup(id); e != nil && e.managed {
+		return nil, Look{}, ErrManaged
+	}
 	if r.store == nil {
 		return nil, Look{}, ErrNoStore
 	}
@@ -167,6 +173,9 @@ func (r *Registry) changeLook(ctx context.Context, id string, spec Spec) (*entry
 	e := r.lookup(id)
 	if e == nil {
 		return nil, Look{}, ErrUnknown
+	}
+	if e.managed {
+		return nil, Look{}, ErrManaged
 	}
 	l, err := cleanLook(e.lookNow().apply(spec))
 	if err != nil {

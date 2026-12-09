@@ -49,6 +49,8 @@ var (
 	ErrUnknown = errors.New("clusters: unknown cluster")
 	// ErrExists means the id is taken.
 	ErrExists = errors.New("clusters: a cluster with this id already exists")
+	// ErrManaged means the cluster is declared in --clusters-config and cannot be changed or removed via the API/store.
+	ErrManaged = errors.New("clusters: this cluster is managed by --clusters-config; change it there")
 	// ErrNoStore means credentials cannot be saved here.
 	ErrNoStore = errors.New("clusters: there is no store for clusters")
 	// ErrUnreachable means the connection test failed; the TestResult says why.

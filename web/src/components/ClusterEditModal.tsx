@@ -187,6 +187,8 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
   const restricted = () => !!props.restricted;
   const primary = () => !!props.cluster.primary;
   const writable = () => props.writable;
+  const configManaged = () => !primary() && !!props.cluster.managed;
+  const clusterEditable = () => writable() && !configManaged();
 
   const tabs = createMemo(() => visibleTabsFor(props.cluster, restricted(), props.extraTabs));
   const [active, setActive] = createSignal<ClusterEditTabId>(initialTabFor(tabs(), props.initialTab, restricted()));
@@ -275,7 +277,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
       if (props.managed || restricted() || props.settingsLoading) return false;
       return primKc().trim() !== primInit().kubeconfig.trim() || primCtx().trim() !== primInit().context.trim();
     }
-    if (!writable()) return false;
+    if (!clusterEditable()) return false;
     return isDirty(genInit(), genForm());
   });
 
@@ -355,7 +357,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
   const acLastAdmin = (i: number) => isAdminRow(acRows()[i]!) && acRows().filter(isAdminRow).length === 1;
   const acWide = () => entriesOf(acRows()).filter((e) => e.name !== "" && allNamespacesRow(e));
 
-  const accessDirty = createMemo(() => writable() && JSON.stringify(entriesOf(acRows())) !== acInitJson());
+  const accessDirty = createMemo(() => clusterEditable() && JSON.stringify(entriesOf(acRows())) !== acInitJson());
 
   function ensureAccessHints() {
     if (acHintsLoaded) return;
@@ -373,7 +375,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
   const [lookColor, setLookColor] = createSignal(lookInit().color);
   const [lookErr, setLookErr] = createSignal("");
 
-  const lookDirty = createMemo(() => writable() && isDirty(lookInit(), { label: lookLabel(), color: lookColor() }));
+  const lookDirty = createMemo(() => clusterEditable() && isDirty(lookInit(), { label: lookLabel(), color: lookColor() }));
   const generalDirty = createMemo(() => genConnDirty() || lookDirty());
 
   // ---- Tab 4: Metrics source ----
@@ -545,7 +547,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
     setGenGeneralErr("");
     setGenTest(null);
     setGenUnreachable(false);
-    if (!primary() && !restricted()) {
+    if (!primary() && !restricted() && !configManaged()) {
       const p = generalProblems(genForm(), props.cluster);
       delete p.id;
       delete p.displayName;
@@ -554,7 +556,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
     }
     setGenTesting(true);
     try {
-      setGenTest(await props.onTestCluster(primary() || restricted() ? null : genForm()));
+      setGenTest(await props.onTestCluster(primary() || restricted() || configManaged() ? null : genForm()));
     } catch (e) {
       const msg = errorText(e).replace(/^\d+ /, "");
       const s = splitFieldError(msg);
@@ -1075,7 +1077,8 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
     return list;
   });
 
-  const titleText = () => (primary() ? `Edit cluster ${props.cluster.id} (primary)` : `Edit cluster ${props.cluster.id}`);
+  const titleText = () =>
+    primary() ? `Edit cluster ${props.cluster.id} (primary)` : configManaged() ? `Edit cluster ${props.cluster.id} (config)` : `Edit cluster ${props.cluster.id}`;
 
   const testResultBox = () => (
     <Show when={genTest()}>
@@ -1126,6 +1129,11 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
           <Show when={!writable()}>
             <div class="cl-readonly ce-readonly" role="alert">
               Read-only: {props.storeProblem || "the clusters cannot be saved here"}. Cluster store changes are disabled.
+            </div>
+          </Show>
+          <Show when={configManaged()}>
+            <div class="cl-readonly ce-readonly" role="note" aria-label="Managed by configuration file">
+              Managed by <code>--clusters-config</code> (Helm <code>clusters.items</code>). Name, credentials, label &amp; colour, and access are read-only here; update them in your Helm values. Connection test, RBAC YAML, Metrics source, Right-sizing, and Alerts remain available.
             </div>
           </Show>
 
@@ -1283,7 +1291,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
                           autocomplete="off"
                           spellcheck={false}
                           maxlength="64"
-                          disabled={!writable()}
+                          disabled={!clusterEditable()}
                           aria-invalid={genBad("displayName")}
                           placeholder={genForm().id || "Production"}
                           value={genForm().displayName}
@@ -1292,7 +1300,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
                         <GenErr field="displayName" />
                       </div>
 
-                      <fieldset class="cl-conn" disabled={restricted() || !writable()} title={restricted() ? CONNECTION_ADMIN_ONLY : undefined}>
+                      <fieldset class="cl-conn" disabled={restricted() || !clusterEditable()} title={restricted() ? CONNECTION_ADMIN_ONLY : undefined}>
                         <span class="cl-label" id="cl-auth-label">
                           Credentials
                         </span>
@@ -1654,7 +1662,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
                           autocomplete="off"
                           spellcheck={false}
                           maxlength="16"
-                          disabled={!writable()}
+                          disabled={!clusterEditable()}
                           placeholder="PROD"
                           value={lookLabel()}
                           onInput={(e) => {
@@ -1669,7 +1677,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
                       <div class="cl-ctl">
                         <Select
                           id="lk-color"
-                          disabled={!writable()}
+                          disabled={!clusterEditable()}
                           value={lookColor()}
                           options={LOOK_COLORS.map((c) => ({ value: c, label: c || "(none)" }))}
                           onChange={(v) => {
@@ -1723,7 +1731,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
                     </div>
                     <Index each={acRows()}>
                       {(r, i) => {
-                        const rowEditable = () => writable() && !acFixed.has(r());
+                        const rowEditable = () => clusterEditable() && !acFixed.has(r());
                         const rowEditing = () => rowEditable() && !!acEditing()[i];
                         const roleTitle = () =>
                           acOver(i) ? `${ROLE_NOTE[r().role]} — above the kubeconfig's rights: ${acOver(i)}` : ROLE_NOTE[r().role];
@@ -1901,7 +1909,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
                     </Index>
                   </div>
                   <div class="ce-tab-acts">
-                    <button type="button" class="btn" disabled={!writable() || busy()} onClick={acAddRow}>
+                    <button type="button" class="btn" disabled={!clusterEditable() || busy()} onClick={acAddRow}>
                       &lt;Add entry&gt;
                     </button>
                   </div>
@@ -2285,7 +2293,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
                     <button type="button" class="btn" disabled={!a().ready()} title="Download the manifest as a file" onClick={() => a().download()}>
                       &lt;Download&gt;
                     </button>
-                    <Show when={rbacStale() && props.onMarkRbacApplied}>
+                    <Show when={rbacStale() && !configManaged() && props.onMarkRbacApplied}>
                       <button type="button" class="btn" disabled={!a().ready() || a().busy()} title="Record that this manifest is applied on the cluster" onClick={() => a().applied()}>
                         &lt;Applied&gt;
                       </button>

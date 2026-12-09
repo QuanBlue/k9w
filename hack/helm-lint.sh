@@ -737,6 +737,69 @@ if grep -q 'cidr: 203.0.113.10/32' "$out/defaults.yaml"; then
   fail=1
 fi
 
+# Declarative multi-cluster (clusters.items): ConfigMap holds config with *File paths only,
+# never plaintext secrets; existingSecret mounts under /etc/k9w/clusters/secrets/<id>/,
+# inline credentials go to <fullname>-clusters-creds Secret, and protect.releaseNamespace=objects
+# hides every existingSecret in K9W_RELEASE_OBJECT_NAMES.
+good clusters-items-existing-kc "${url[@]}" \
+  --set 'clusters.items[0].id=prod' \
+  --set 'clusters.items[0].displayName=Production' \
+  --set 'clusters.items[0].label=PROD' \
+  --set 'clusters.items[0].color=red' \
+  --set 'clusters.items[0].existingSecret=k9w-prod-kc' \
+  --set 'clusters.items[0].kubeconfigKey=kc' \
+  --set 'clusters.items[0].context=prod-ctx'
+f="$out/clusters-items-existing-kc.yaml"
+grep -A1 'name: K9W_CLUSTERS_CONFIG$' "$f" | grep -q 'value: /etc/k9w/clusters/config.yaml' || { echo "FAIL  clusters-items-existing-kc: K9W_CLUSTERS_CONFIG missing"; fail=1; }
+grep -q '^  name: k9w-clusters$' "$f" && grep -q 'kind: ConfigMap' "$f" || { echo "FAIL  clusters-items-existing-kc: ConfigMap k9w-clusters missing"; fail=1; }
+grep -q 'kubeconfigFile: /etc/k9w/clusters/secrets/prod/kubeconfig' "$f" || { echo "FAIL  clusters-items-existing-kc: kubeconfigFile missing"; fail=1; }
+grep -q 'secretName: k9w-prod-kc$' "$f" && grep -q 'mountPath: /etc/k9w/clusters/secrets/prod$' "$f" || { echo "FAIL  clusters-items-existing-kc: existingSecret not mounted"; fail=1; }
+grep -q 'checksum/clusters-config:' "$f" || { echo "FAIL  clusters-items-existing-kc: checksum/clusters-config missing"; fail=1; }
+! grep -qE 'name: k9w-clusters-creds$|checksum/clusters-creds' "$f" || { echo "FAIL  clusters-items-existing-kc: creds Secret rendered for existingSecret only"; fail=1; }
+
+good clusters-items-existing-token "${url[@]}" \
+  --set 'clusters.items[0].id=staging' \
+  --set 'clusters.items[0].server=https://staging.example.com:6443' \
+  --set 'clusters.items[0].existingSecret=k9w-stg-secret' \
+  --set 'clusters.items[0].tokenKey=token' \
+  --set 'clusters.items[0].caKey=ca.crt' \
+  --set 'clusters.items[0].access[0].subject=group' \
+  --set 'clusters.items[0].access[0].name=k9w:viewer' \
+  --set 'clusters.items[0].access[0].role=viewer' \
+  --set 'clusters.items[0].access[0].namespaces[0]=app'
+f="$out/clusters-items-existing-token.yaml"
+grep -q 'tokenFile: /etc/k9w/clusters/secrets/staging/token' "$f" && grep -q 'caFile: /etc/k9w/clusters/secrets/staging/ca.crt' "$f" || { echo "FAIL  clusters-items-existing-token: tokenFile/caFile missing"; fail=1; }
+
+good clusters-items-existing-cert "${url[@]}" \
+  --set 'clusters.items[0].id=dev' \
+  --set 'clusters.items[0].server=https://dev.example.com:6443' \
+  --set 'clusters.items[0].existingSecret=k9w-dev-cert' \
+  --set 'clusters.items[0].clientCertKey=tls.crt' \
+  --set 'clusters.items[0].clientKeyKey=tls.key'
+grep -q 'clientCertFile: /etc/k9w/clusters/secrets/dev/tls.crt' "$out/clusters-items-existing-cert.yaml" || { echo "FAIL  clusters-items-existing-cert: clientCertFile missing"; fail=1; }
+
+good clusters-items-inline "${url[@]}" \
+  --set 'clusters.items[0].id=inline-a' \
+  --set 'clusters.items[0].kubeconfig=KUBECONFIG-SECRET-MARKER' \
+  --set 'clusters.items[1].id=inline-b' \
+  --set 'clusters.items[1].server=https://b.example.com:6443' \
+  --set 'clusters.items[1].token=TOKEN-SECRET-MARKER' \
+  --set 'clusters.items[1].caData=CA-CERT-MARKER'
+f="$out/clusters-items-inline.yaml"
+grep -q '^  name: k9w-clusters-creds$' "$f" || { echo "FAIL  clusters-items-inline: Secret k9w-clusters-creds missing"; fail=1; }
+grep -q 'checksum/clusters-creds:' "$f" || { echo "FAIL  clusters-items-inline: checksum/clusters-creds missing"; fail=1; }
+grep -q 'kubeconfigFile: /etc/k9w/clusters/creds/inline-a.kubeconfig' "$f" && grep -q 'tokenFile: /etc/k9w/clusters/creds/inline-b.token' "$f" || { echo "FAIL  clusters-items-inline: *File paths missing in ConfigMap"; fail=1; }
+! awk -v RS='---\n' '/^kind: ConfigMap$/ && /name: k9w-clusters$/' "$f" | grep -qE 'KUBECONFIG-SECRET-MARKER|TOKEN-SECRET-MARKER|CA-CERT-MARKER' || { echo "FAIL  clusters-items-inline: plaintext credential leaked into ConfigMap"; fail=1; }
+
+tpl clusters-items-shared-ns prom monitoring \
+  --set rbac.editorSecrets=all \
+  --set 'clusters.items[0].id=prod' \
+  --set 'clusters.items[0].existingSecret=prod-cluster-secret'
+expect clusters-items-shared-ns K9W_RELEASE_OBJECT_NAMES prom-k9w,prod-cluster-secret
+
+good clusters-older-values "${url[@]}" --set clusters=null
+! grep -q 'K9W_CLUSTERS_CONFIG' "$out/defaults.yaml" && ! grep -q 'name: k9w-clusters-creds$' "$out/defaults.yaml" && ! awk -v RS='---\n' '/^kind: ConfigMap$/ && /name: k9w-clusters$/' "$out/defaults.yaml" | grep -q 'kind: ConfigMap' || { echo "FAIL  defaults: declarative clusters rendered when empty"; fail=1; }
+
 echo "== refuse"
 bad volstats-insecure-and-ca "exclude each other" "${url[@]}" --set volumeStats.enabled=true --set volumeStats.insecureSkipTLSVerify=true --set volumeStats.caConfigMap=ca
 bad volstats-strict-no-kubelet-cidrs "networkPolicy.kubelet.cidrs" "${url[@]}" --set volumeStats.enabled=true --set networkPolicy.strict=true --set "networkPolicy.ingressFrom[0].podSelector.matchLabels.a=b" --set "networkPolicy.apiServer.cidrs={172.18.0.2/32}"
@@ -788,6 +851,17 @@ bad bad-duration "sessionIdleTimeout" "${url[@]}" --set auth.sessionIdleTimeout=
 bad ai-bad-cidr "denyCidrs" "${url[@]}" --set 'ai.denyCidrs={nope}'
 bad clusters-bad-cidr "allowCidrs" "${url[@]}" --set 'clusters.allowCidrs={nope}'
 bad clusters-unknown-key "additional properties" "${url[@]}" --set clusters.mode=all
+bad clusters-items-default-id "/clusters/items/0/id" "${url[@]}" --set 'clusters.items[0].id=default' --set 'clusters.items[0].existingSecret=s'
+bad clusters-items-bad-id "/clusters/items/0/id" "${url[@]}" --set 'clusters.items[0].id=Prod' --set 'clusters.items[0].existingSecret=s'
+bad clusters-items-dup-id "duplicate cluster id" "${url[@]}" --set 'clusters.items[0].id=prod' --set 'clusters.items[0].existingSecret=s1' --set 'clusters.items[1].id=prod' --set 'clusters.items[1].existingSecret=s2'
+bad clusters-items-dup-name "displayName" "${url[@]}" --set 'clusters.items[0].id=p1' --set 'clusters.items[0].displayName=Prod' --set 'clusters.items[0].existingSecret=s1' --set 'clusters.items[1].id=p2' --set 'clusters.items[1].displayName=prod' --set 'clusters.items[1].existingSecret=s2'
+bad clusters-items-secret-and-inline "exclude each other" "${url[@]}" --set 'clusters.items[0].id=p1' --set 'clusters.items[0].existingSecret=s1' --set 'clusters.items[0].server=https://x:6443' --set 'clusters.items[0].token=tok'
+bad clusters-items-key-no-secret "require existingSecret" "${url[@]}" --set 'clusters.items[0].id=p1' --set 'clusters.items[0].server=https://x:6443' --set 'clusters.items[0].tokenKey=tok'
+bad clusters-items-secret-server-no-key "requires tokenKey" "${url[@]}" --set 'clusters.items[0].id=p1' --set 'clusters.items[0].existingSecret=s1' --set 'clusters.items[0].server=https://x:6443'
+bad clusters-items-kc-and-server "not both" "${url[@]}" --set 'clusters.items[0].id=p1' --set 'clusters.items[0].kubeconfig=kc' --set 'clusters.items[0].server=https://x:6443'
+bad clusters-items-tok-and-cert "not both" "${url[@]}" --set 'clusters.items[0].id=p1' --set 'clusters.items[0].server=https://x:6443' --set 'clusters.items[0].token=t' --set 'clusters.items[0].clientCert=c' --set 'clusters.items[0].clientKey=k'
+bad clusters-items-no-creds "requires kubeconfig, existingSecret, or server" "${url[@]}" --set 'clusters.items[0].id=p1'
+bad clusters-items-unknown-key "additional properties" "${url[@]}" --set 'clusters.items[0].id=p1' --set 'clusters.items[0].extra=1'
 bad egress-no-cidrs "cidrs" "${url[@]}" --set 'networkPolicy.egressToClusters[0].ports={6443}'
 bad egress-bad-port "ports" "${url[@]}" --set 'networkPolicy.egressToClusters[0].cidrs={10.0.0.0/8}' --set 'networkPolicy.egressToClusters[0].ports={0}'
 bad trust-all "trustedProxies" "${url[@]}" --set 'trustedProxies={0.0.0.0/0}'
@@ -804,6 +878,8 @@ bad tpl-empty-url "externalURL is required" "${nos[@]}"
 bad tpl-http-url "use https" "${nos[@]}" --set externalURL=http://k9w.example.com
 bad tpl-dotdot "path segments" "${nos[@]}" --set externalURL=https://a.example.com/a/..
 bad tpl-system-group "reserved by Kubernetes" "${nos[@]}" "${url[@]}" --set 'auth.groups={system:masters}'
+bad tpl-clusters-default "reserved for the primary cluster" "${nos[@]}" "${url[@]}" --set 'clusters.items[0].id=default' --set 'clusters.items[0].existingSecret=s'
+bad tpl-clusters-dup-id "duplicate cluster id" "${nos[@]}" "${url[@]}" --set 'clusters.items[0].id=p1' --set 'clusters.items[0].existingSecret=s1' --set 'clusters.items[1].id=p1' --set 'clusters.items[1].existingSecret=s2'
 
 echo "== kubeconform (Kubernetes $kube_version)"
 if $KUBECONFORM -strict -summary -kubernetes-version "$kube_version" \

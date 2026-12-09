@@ -968,4 +968,53 @@ describe("ClusterEditModal: per-tab controls (General credentials, Access shared
     expect(m.props.onClose).toHaveBeenCalledTimes(1);
     m.dispose();
   });
+
+  it("makes General, Label & colour, and Access read-only for config-managed clusters while keeping Test, RBAC YAML, and Metrics active", async () => {
+    const m = mount({
+      cluster: { ...remoteCluster, managed: true },
+      onLoadMetrics: vi.fn(async (): Promise<MetricsView> => ({
+        cluster: "prod",
+        source: "none",
+        writable: true,
+      })),
+      onTestMetrics: vi.fn(async (): Promise<MetricsTest> => ({
+        ok: true,
+        source: "prometheus",
+        version: "2.50.0",
+        tookMs: 5,
+        targets: 1,
+        has: { volumes: true, nodeExporter: true, containers: true },
+      })),
+    });
+
+    // Title and callout note explain config-managed read-only scope
+    expect(findAll(m.root, "modal")[0]!.props.title).toBe("Edit cluster prod (config)");
+    expect(textOf(m.root)).toContain("Managed by --clusters-config (Helm clusters.items)");
+    expect(m.byId("cl-name")!.props.disabled).toBe(true);
+    expect(m.byId("lk-label")!.props.disabled).toBe(true);
+    expect(findAll(m.root, "fieldset").some((f) => f.props.disabled === true)).toBe(true);
+
+    // Editing disabled inputs cannot mark general dirty
+    m.byId("lk-label")!.props.onInput({ currentTarget: { value: "NEW" } });
+    expect(textOf(m.tabs()[0]!)).not.toContain("*");
+
+    // Connection test works with null (stored credentials)
+    await m.btn("Test connection")!.props.onClick();
+    expect(m.props.onTestCluster).toHaveBeenCalledWith(null);
+
+    // Access tab has Add entry disabled and no per-row <Edit> buttons
+    m.tabs()[1]!.props.onClick();
+    expect(m.btn("Add entry")!.props.disabled).toBe(true);
+    expect(m.btn("Edit")).toBeUndefined();
+    expect(findAll(m.root, "rbac-body")).toHaveLength(1);
+
+    // Metrics source tab remains editable and saves cleanly
+    m.tabs()[2]!.props.onClick();
+    await flush();
+    m.byId("ms-url")!.props.onInput({ currentTarget: { value: "https://prom.example.com:9090" } });
+    await m.btn("Save")!.props.onClick();
+    expect(m.props.onTestMetrics).toHaveBeenCalledTimes(1);
+    expect(m.props.onSaveMetrics).toHaveBeenCalledTimes(1);
+    m.dispose();
+  });
 });

@@ -65,8 +65,9 @@ export const SHARED_IDENTITY = "shared identity";
 export const SHARED_AUDIT_NOTE =
   "every k9w user calls the cluster as the kubeconfig's own identity, so the cluster's Kubernetes audit log shows only the kubeconfig's name; per-user attribution is k9w's audit log. k9w enforces each user's role itself.";
 
-/** The ID cell: the primary cluster says so. */
-export const idText = (c: ClusterInfo): string => (c.primary ? `${c.id} (primary)` : c.id);
+/** The ID cell: marks primary and config-managed clusters. */
+export const idText = (c: ClusterInfo & { managed?: boolean }): string =>
+  c.primary ? `${c.id} (primary)` : c.managed ? `${c.id} (config)` : c.id;
 
 /** The MARK cell: the label an administrator gave the cluster, else its colour; "" without a mark. */
 export const markText = (c: Pick<ClusterInfo, "label" | "color">): string => c.label || c.color || "";
@@ -113,7 +114,7 @@ export function clusterRows(cs: readonly AdminCluster[], now = Date.now(), alert
       accessCell(c),
       rbacCell(c),
       alertCell(alerts?.get(c.id)),
-      c.primary ? "-" : ago(c.updatedAt, now),
+      c.primary || !c.updatedAt || c.updatedAt.startsWith("0001-") ? "-" : ago(c.updatedAt, now),
       errorText(c),
     ],
   }));

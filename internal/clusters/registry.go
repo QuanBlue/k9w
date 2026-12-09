@@ -71,6 +71,7 @@ type AdminInfo struct {
 	FromKubeconfig bool   `json:"fromKubeconfig"`
 	CAFingerprint  string `json:"caFingerprint"`
 	Insecure       bool   `json:"insecure"`
+	Managed        bool   `json:"managed,omitempty"`
 	// AllowedGroups are the group subjects of Access (the old field).
 	AllowedGroups []string `json:"allowedGroups"`
 	// Access is the access table; RBACStale: the manifest changed since the admin
@@ -140,6 +141,7 @@ type Options struct {
 type entry struct {
 	id      string
 	primary bool
+	managed bool
 	stored  Stored // empty for the primary cluster
 	factory *kube.Factory
 	// acc is the access table; the primary entry has none until one is saved (the
@@ -215,6 +217,8 @@ type Registry struct {
 	protected []string
 
 	wmu sync.Mutex // one change at a time
+
+	static map[string]StaticCluster // declarative clusters from --clusters-config (guarded by wmu)
 
 	homeUID atomic.Pointer[string]  // the UID of kube-system of the primary cluster, once read
 	homeTLS atomic.Pointer[HomeTLS] // the TLS identity of the primary cluster, once read
@@ -293,6 +297,73 @@ func (r *Registry) Configure(st *Store, groups kube.GroupSource) {
 	}
 }
 
+// SetStatic registers declarative remote clusters (from --clusters-config).
+// They are loaded read-only alongside stored clusters and always take
+// precedence over stored records with the same id. Call before Load.
+func (r *Registry) SetStatic(list []StaticCluster) {
+	m := make(map[string]StaticCluster, len(list))
+	for _, sc := range list {
+		c := sc
+		c.Stored.Access = cloneAccess(sc.Stored.Access)
+		c.Stored.AllowedGroups = slices.Clone(sc.Stored.AllowedGroups)
+		m[c.Stored.ID] = c
+	}
+	r.wmu.Lock()
+	defer r.wmu.Unlock()
+	r.static = m
+}
+
+func (r *Registry) snapshotEntriesLocked() map[string]*entry {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	current := make(map[string]*entry, len(r.entries))
+	for id, e := range r.entries {
+		current[id] = e
+	}
+	return current
+}
+
+func (r *Registry) populateStaticLocked(next, current map[string]*entry) []*entry {
+	if len(r.static) == 0 {
+		return nil
+	}
+	ids := make([]string, 0, len(r.static))
+	for id := range r.static {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	var added []*entry
+	for _, id := range ids {
+		sc := r.static[id]
+		c := sc.Stored
+		c.Access = r.allowedOnly(c.Access)
+		l := sc.Look
+		if old := current[id]; old != nil && old.managed && old.stored.Creds == c.Creds && old.stored.DisplayName == c.DisplayName {
+			old.look.Store(&l)
+			was, now := r.accessOf(old), &accessState{entries: normalAccess(c.Access), applied: c.RBACApplied}
+			if same := sameAccess(was.entries, now.entries); !same || was.applied != now.applied {
+				old.acc.Store(now)
+				if !same {
+					r.accessChanged(id)
+				}
+			}
+			next[id] = old
+			continue
+		}
+		f, err := r.build(c)
+		if err != nil {
+			r.opt.Logger.Warn("clusters: skipping a configured cluster that cannot be used", "cluster", c.ID, "reason", err.Error())
+			continue
+		}
+		e := newEntry(c, f)
+		e.managed = true
+		e.look.Store(&l)
+		next[id] = e
+		added = append(added, e)
+	}
+	return added
+}
+
 // OnGone sets the function called, with the cluster id, after a cluster was
 // removed or its credentials were replaced: everything still open on it (watches,
 // log streams, shells) must end. It runs without the registry's locks held.
@@ -316,10 +387,29 @@ func (r *Registry) Writable() bool { return r.store != nil }
 // Primary returns the factory of the primary cluster.
 func (r *Registry) Primary() *kube.Factory { return r.primary.factory }
 
-// Load reads the stored clusters. An entry that cannot be used is skipped
-// with a warning: the server starts without it.
+// Load reads the stored clusters and any static clusters from SetStatic. An entry
+// that cannot be used is skipped with a warning: the server starts without it.
 func (r *Registry) Load(ctx context.Context) error {
 	if r.store == nil {
+		r.wmu.Lock()
+		defer r.wmu.Unlock()
+		current := r.snapshotEntriesLocked()
+		next := map[string]*entry{}
+		added := r.populateStaticLocked(next, current)
+		r.mu.Lock()
+		r.entries = next
+		r.mu.Unlock()
+		for id, old := range current {
+			if next[id] != old {
+				stopEntry(old)
+				if next[id] == nil || next[id].stored.Creds != old.stored.Creds {
+					r.gone(id)
+				}
+			}
+		}
+		for _, e := range added {
+			r.startEntry(e)
+		}
 		return nil
 	}
 	if r.opt.MaxStale > 0 {
@@ -333,6 +423,20 @@ func (r *Registry) Load(ctx context.Context) error {
 		// Whether a table of the primary cluster was saved is not known.
 		r.wmu.Lock()
 		r.unreadLocked(err)
+		current := r.snapshotEntriesLocked()
+		next := map[string]*entry{}
+		added := r.populateStaticLocked(next, current)
+		r.mu.Lock()
+		r.entries = next
+		r.mu.Unlock()
+		for id, old := range current {
+			if next[id] != old {
+				stopEntry(old)
+			}
+		}
+		for _, e := range added {
+			r.startEntry(e)
+		}
 		r.wmu.Unlock()
 		return err
 	}
@@ -342,8 +446,14 @@ func (r *Registry) Load(ctx context.Context) error {
 	// The version read: a change made later (Reload, freshLocked) applies the
 	// store again when another process (the CLI) moved it.
 	r.version.Store(&snap.Version)
+	current := r.snapshotEntriesLocked()
 	next := map[string]*entry{}
+	added := r.populateStaticLocked(next, current)
 	for _, c := range list {
+		if _, isStatic := r.static[c.ID]; isStatic {
+			r.opt.Logger.Info("clusters: ignoring stored cluster overridden by --clusters-config", "cluster", c.ID)
+			continue
+		}
 		f, err := r.build(c)
 		if err != nil {
 			r.opt.Logger.Warn("clusters: skipping a stored cluster that cannot be used", "cluster", c.ID, "reason", err.Error())
@@ -356,6 +466,14 @@ func (r *Registry) Load(ctx context.Context) error {
 	r.mu.Lock()
 	r.entries = next
 	r.mu.Unlock()
+	for id, old := range current {
+		if next[id] != old {
+			stopEntry(old)
+		}
+	}
+	for _, e := range added {
+		r.startEntry(e)
+	}
 	_ = r.loadPrimaryAccess(ctx) // logged there; an unread table gives administrators only
 	// The looks are decoration: a read that fails leaves the clusters without them.
 	if snap, err := r.store.b.Load(ctx); err == nil {
@@ -632,6 +750,7 @@ func (r *Registry) adminInfo(e *entry) AdminInfo {
 	a.FromKubeconfig = e.stored.Creds.FromKubeconfig
 	a.CAFingerprint = e.stored.Creds.Fingerprint()
 	a.Insecure = e.stored.Creds.Insecure
+	a.Managed = e.managed
 	a.CreatedAt, a.UpdatedAt = e.stored.CreatedAt, e.stored.UpdatedAt
 	return a
 }
@@ -800,6 +919,9 @@ func (r *Registry) Add(ctx context.Context, spec Spec, force bool) (AdminInfo, e
 	if r.lookup(spec.ID) != nil {
 		return AdminInfo{}, ErrExists
 	}
+	if _, isStatic := r.static[spec.ID]; isStatic {
+		return AdminInfo{}, ErrExists
+	}
 	if strings.TrimSpace(spec.DisplayName) != "" {
 		if err := r.nameFree(name, spec.ID); err != nil {
 			return AdminInfo{}, err
@@ -866,6 +988,9 @@ func (r *Registry) Update(ctx context.Context, id string, spec Spec, force bool)
 	if id == DefaultID {
 		return r.updatePrimary(ctx, spec)
 	}
+	if e := r.lookup(id); e != nil && e.managed {
+		return AdminInfo{}, ErrManaged
+	}
 	if r.store == nil {
 		return AdminInfo{}, ErrNoStore
 	}
@@ -877,6 +1002,9 @@ func (r *Registry) Update(ctx context.Context, id string, spec Spec, force bool)
 	old := r.lookup(id)
 	if old == nil || old.primary {
 		return AdminInfo{}, ErrUnknown
+	}
+	if old.managed {
+		return AdminInfo{}, ErrManaged
 	}
 	look, err := cleanLook(old.lookNow().apply(spec))
 	if err != nil {
@@ -989,6 +1117,9 @@ func (r *Registry) Remove(ctx context.Context, id string) error {
 }
 
 func (r *Registry) remove(ctx context.Context, id string) error {
+	if e := r.lookup(id); e != nil && e.managed {
+		return ErrManaged
+	}
 	if r.store == nil {
 		return ErrNoStore
 	}
@@ -1000,6 +1131,9 @@ func (r *Registry) remove(ctx context.Context, id string) error {
 	e := r.lookup(id)
 	if e == nil || e.primary {
 		return ErrUnknown
+	}
+	if e.managed {
+		return ErrManaged
 	}
 	if err := r.store.Delete(ctx, id); err != nil && !errors.Is(err, ErrUnknown) {
 		return err

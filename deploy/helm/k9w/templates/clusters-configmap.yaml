@@ -1,0 +1,15 @@
+{{- $plan := include "k9w.clustersPlan" . | fromJson -}}
+{{- if $plan.enabled }}
+# Declarative remote cluster definitions read by --clusters-config. Credentials
+# stay out of this ConfigMap and are mounted from Secrets under /etc/k9w/clusters/.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "k9w.fullname" . }}-clusters
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "k9w.labels" . | nindent 4 }}
+data:
+  config.yaml: |
+    {{- toYaml (dict "clusters" $plan.config) | nindent 4 }}
+{{- end }}

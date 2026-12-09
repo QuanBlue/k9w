@@ -637,6 +637,31 @@ func TestLoad(t *testing.T) {
 			},
 		},
 		{
+			name: "clusters config flag expands home",
+			args: []string{"--kubeconfig=/k", "--users-file=/u/users.json", "--external-url=http://localhost:8080", "--clusters-config=~/clusters.yaml"},
+			env:  map[string]string{"HOME": "/home/x"},
+			check: func(t *testing.T, c *Config) {
+				if c.ClustersConfig != "/home/x/clusters.yaml" {
+					t.Fatalf("clusters-config %q", c.ClustersConfig)
+				}
+			},
+		},
+		{
+			name: "clusters config from env",
+			args: []string{"--kubeconfig=/k", "--users-file=/u/users.json", "--external-url=http://localhost:8080"},
+			env:  map[string]string{"K9W_CLUSTERS_CONFIG": "/etc/k9w/clusters/config.yaml"},
+			check: func(t *testing.T, c *Config) {
+				if c.ClustersConfig != "/etc/k9w/clusters/config.yaml" {
+					t.Fatalf("clusters-config %q", c.ClustersConfig)
+				}
+			},
+		},
+		{
+			name:    "clusters config refused in dev mode",
+			args:    []string{"--dev-kubeconfig", "--clusters-config=/etc/k9w/clusters.yaml"},
+			wantErr: "--clusters-config is not supported in dev mode",
+		},
+		{
 			name: "port forward from env",
 			args: []string{"--dev-kubeconfig"},
 			env:  map[string]string{"K9W_FEATURE_PORT_FORWARD": "true", "K9W_PORT_FORWARD_ORIGIN": "http://[::1]:8080"},

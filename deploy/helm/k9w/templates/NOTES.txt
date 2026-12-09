@@ -56,6 +56,9 @@ k9w {{ .Chart.AppVersion }} is installed in namespace {{ $ns }}.
 {{- if and .Values.ai.enabled $np.apiServer.cidrs (not $np.ai.enabled) }}
 {{- $w = append $w "AI cannot reach its provider: set networkPolicy.ai.enabled=true." }}
 {{- end }}
+{{- if and (((.Values.clusters | default dict).items) | default list) $np.apiServer.cidrs (not $np.egressToClusters) }}
+{{- $w = append $w "Remote clusters in clusters.items may be blocked by NetworkPolicy: set networkPolicy.egressToClusters." }}
+{{- end }}
 {{- end }}
 {{- if and .Values.ai.enabled $prom.url $prom.allowRawPromQL }}
 {{- $w = append $w "allowRawPromQL is on: super-admins can read every namespace's metrics." }}

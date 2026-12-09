@@ -54,7 +54,12 @@
 {{- $alertsToken := not (empty $tg.existingSecret) -}}
 {{- $alertsTokensDir := or $alertsValueTokens (not (empty $tg.existingTokensSecret)) -}}
 {{- $alertsConfigured := or $alerts.enabled $alertsToken $alertsTokensDir -}}
-{{- $chartMounts := or $alertsToken $alertsTokensDir $aiFile $aiKeys $volCA $persist $auditPersist $hookToken $hookCA $obKeys $obToken $obCA $obSTSCA -}}
+{{- $clusters := .Values.clusters | default dict -}}
+{{- $clustersPlan := include "k9w.clustersPlan" . | fromJson -}}
+{{- $clustersFile := $clustersPlan.enabled -}}
+{{- $clustersCreds := not (empty $clustersPlan.creds) -}}
+{{- $clustersSecretMounts := $clustersPlan.secretMounts | default list -}}
+{{- $chartMounts := or $alertsToken $alertsTokensDir $aiFile $aiKeys $volCA $persist $auditPersist $hookToken $hookCA $obKeys $obToken $obCA $obSTSCA $clustersFile $clustersCreds (not (empty $clustersSecretMounts)) -}}
 {{- $mounts := or $chartMounts (not (empty .Values.extraVolumeMounts)) -}}
 {{- $volumes := or $chartMounts (not (empty .Values.extraVolumes)) -}}
 apiVersion: apps/v1
@@ -97,7 +102,7 @@ spec:
         {{- with .Values.podLabels }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
-      {{- if or .Values.podAnnotations $aiFile $aiValueKeys $alertsValueTokens }}
+      {{- if or .Values.podAnnotations $aiFile $aiValueKeys $alertsValueTokens $clustersFile $clustersCreds }}
       annotations:
         {{- if $aiFile }}
         # A changed assistant configuration restarts the pod.
@@ -110,6 +115,14 @@ spec:
         {{- if $alertsValueTokens }}
         # So do changed Telegram bot tokens in the values.
         checksum/alerts-tokens: {{ include (print $.Template.BasePath "/alerts-tokens-secret.yaml") . | sha256sum }}
+        {{- end }}
+        {{- if $clustersFile }}
+        # So does a changed declarative clusters configuration.
+        checksum/clusters-config: {{ include (print $.Template.BasePath "/clusters-configmap.yaml") . | sha256sum }}
+        {{- end }}
+        {{- if $clustersCreds }}
+        # So do changed inline cluster credentials in the values.
+        checksum/clusters-creds: {{ include (print $.Template.BasePath "/clusters-creds-secret.yaml") . | sha256sum }}
         {{- end }}
         {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
@@ -165,9 +178,13 @@ spec:
             # Where a remote cluster's API server may be (see `clusters` in values.yaml); also
             # read by `k9w cluster`.
             - name: K9W_CLUSTER_ALLOW_CIDRS
-              value: {{ join "," (.Values.clusters.allowCidrs | default list) | quote }}
+              value: {{ join "," ($clusters.allowCidrs | default list) | quote }}
             - name: K9W_CLUSTER_DENY_CIDRS
-              value: {{ join "," (.Values.clusters.denyCidrs | default list) | quote }}
+              value: {{ join "," ($clusters.denyCidrs | default list) | quote }}
+            {{- if $clustersFile }}
+            - name: K9W_CLUSTERS_CONFIG
+              value: /etc/k9w/clusters/config.yaml
+            {{- end }}
             # Where a model provider of the assistant may be (see `ai.allowCidrs` in values.yaml).
             - name: K9W_AI_ALLOW_CIDRS
               value: {{ join "," (.Values.ai.allowCidrs | default list) | quote }}
@@ -491,6 +508,22 @@ spec:
               mountPath: /etc/k9w/backup/sts-ca
               readOnly: true
             {{- end }}
+            {{- if $clustersFile }}
+            - name: clusters-config
+              mountPath: /etc/k9w/clusters/config.yaml
+              subPath: config.yaml
+              readOnly: true
+            {{- end }}
+            {{- if $clustersCreds }}
+            - name: clusters-creds
+              mountPath: /etc/k9w/clusters/creds
+              readOnly: true
+            {{- end }}
+            {{- range $clustersSecretMounts }}
+            - name: cluster-secret-{{ .id }}
+              mountPath: /etc/k9w/clusters/secrets/{{ .id }}
+              readOnly: true
+            {{- end }}
             {{- with .Values.extraVolumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -605,6 +638,26 @@ spec:
             items:
               - key: ca.crt
                 path: ca.crt
+        {{- end }}
+        {{- if $clustersFile }}
+        - name: clusters-config
+          configMap:
+            name: {{ $fullname }}-clusters
+        {{- end }}
+        {{- if $clustersCreds }}
+        - name: clusters-creds
+          secret:
+            secretName: {{ $fullname }}-clusters-creds
+        {{- end }}
+        {{- range $clustersSecretMounts }}
+        - name: cluster-secret-{{ .id }}
+          secret:
+            secretName: {{ .secretName }}
+            items:
+              {{- range .items }}
+              - key: {{ .key }}
+                path: {{ .path }}
+              {{- end }}
         {{- end }}
         {{- with .Values.extraVolumes }}
         {{- toYaml . | nindent 8 }}

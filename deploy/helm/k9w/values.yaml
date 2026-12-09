@@ -135,14 +135,35 @@ protect:
   #          are hidden from them: those named like the chart's fullname or "k9w" (or "k9w-..."),
   #          the Helm release Secrets, and the existing ServiceAccount, claims and mounted Secrets
   #          you name in serviceAccount.name, persistence.existingClaim, audit.persistence.existingClaim,
-  #          ai.existingSecret, alerts.telegram.existingSecret and alerts.telegram.existingTokensSecret.
+  #          ai.existingSecret, alerts.telegram.existingSecret, alerts.telegram.existingTokensSecret
+  #          and clusters.items[].existingSecret.
   #          Do not name other software's objects like these.
   releaseNamespace: auto
 
-# Allowed / refused API server ranges for remote clusters.
+# Allowed / refused API server ranges and declarative remote clusters (--clusters-config).
 clusters:
   allowCidrs: []
   denyCidrs: []
+  # Declarative remote clusters managed by Helm (read-only in Admin > Clusters; override
+  # console-added clusters with the same id). Inline credentials go into a generated Secret
+  # (<fullname>-clusters-creds), never into the ConfigMap; for GitOps, prefer existingSecret.
+  # Example (existing Secret holding a kubeconfig):
+  #   - id: prod
+  #     displayName: Production
+  #     label: PROD
+  #     color: red
+  #     existingSecret: k9w-cluster-prod
+  #     kubeconfigKey: kubeconfig   # default: kubeconfig
+  #     access:
+  #       - {subject: group, name: k9w:viewer, role: viewer, namespaces: [default, app]}
+  # Example (server + token / CA in an existing Secret):
+  #   - id: staging
+  #     displayName: Staging
+  #     server: https://staging-api.example.com:6443
+  #     existingSecret: k9w-cluster-staging
+  #     tokenKey: token
+  #     caKey: ca.crt
+  items: []
 
 # How objects changed (the History view): changes made through k9w, with the account, and
 # changes made outside it, from watches of k9w's own cluster (remote clusters have none).

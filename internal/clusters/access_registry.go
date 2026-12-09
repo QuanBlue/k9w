@@ -162,7 +162,7 @@ func (r *Registry) DropUser(ctx context.Context, username string) error {
 	var errs []error
 	for _, id := range ids {
 		e := r.lookup(id)
-		if e == nil {
+		if e == nil || e.managed {
 			continue
 		}
 		old := r.accessOf(e)
@@ -192,6 +192,9 @@ func (r *Registry) settled(e *entry, st *accessState) string {
 // The manifest is out of date until MarkApplied: users that lost access lose
 // what they have open at once.
 func (r *Registry) SetAccess(ctx context.Context, id string, table []AccessEntry) (AdminInfo, error) {
+	if e := r.lookup(id); e != nil && e.managed {
+		return AdminInfo{}, ErrManaged
+	}
 	if r.store == nil && id != DefaultID && id != "" {
 		return AdminInfo{}, ErrNoStore
 	}
@@ -242,6 +245,9 @@ func (r *Registry) storeAccessLocked(ctx context.Context, id string, clean []Acc
 	e := r.lookup(id)
 	if e == nil {
 		return nil, ErrUnknown
+	}
+	if e.managed {
+		return nil, ErrManaged
 	}
 	old := r.accessOf(e)
 	// A new row above what the kubeconfig of a shared-identity cluster can back is refused.
@@ -308,6 +314,9 @@ func (r *Registry) MarkApplied(ctx context.Context, id string) (AdminInfo, error
 	e := r.lookup(id)
 	if e == nil {
 		return AdminInfo{}, ErrUnknown
+	}
+	if e.managed {
+		return AdminInfo{}, ErrManaged
 	}
 	st := r.accessOf(e)
 	hash := ManifestHash(r.manifest(e.id, st.entries))
@@ -423,6 +432,9 @@ func (r *Registry) ForgetGroup(ctx context.Context, group string) error {
 	}
 	var firstErr error
 	for _, e := range append([]*entry{r.primary}, r.sorted()...) {
+		if e.managed {
+			continue
+		}
 		cur := r.accessOf(e).entries
 		next := slices.DeleteFunc(cloneAccess(cur), func(x AccessEntry) bool { return x.Subject == SubjectGroup && x.Name == group })
 		if len(next) == len(cur) {
@@ -438,6 +450,9 @@ func (r *Registry) ForgetGroup(ctx context.Context, group string) error {
 // AddRow adds one row to the access table of cluster id. delegated: the caller
 // is a k9w cluster admin, who may add only a Delegable row (ErrAdminRows).
 func (r *Registry) AddRow(ctx context.Context, id string, row AccessEntry, delegated bool) (AdminInfo, error) {
+	if e := r.lookup(id); e != nil && e.managed {
+		return AdminInfo{}, ErrManaged
+	}
 	if r.store == nil && id != DefaultID && id != "" {
 		return AdminInfo{}, ErrNoStore
 	}
@@ -452,6 +467,9 @@ func (r *Registry) AddRow(ctx context.Context, id string, row AccessEntry, deleg
 	e := r.lookup(id)
 	if e == nil {
 		return AdminInfo{}, ErrUnknown
+	}
+	if e.managed {
+		return AdminInfo{}, ErrManaged
 	}
 	cur := r.accessOf(e).entries
 	next, err := CleanAccess(append(cloneAccess(cur), row), r.groupSource().Allowed())

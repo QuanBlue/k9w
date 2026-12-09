@@ -310,7 +310,51 @@
       "additionalProperties": false,
       "properties": {
         "allowCidrs": {"type": "array", "items": {"$ref": "#/definitions/cidr"}},
-        "denyCidrs": {"description": "Ranges a remote API server must not be in; the word private stands for 10/8, 172.16/12, 192.168/16, 100.64/10 and fc00::/7.", "type": "array", "items": {"anyOf": [{"$ref": "#/definitions/cidr"}, {"const": "private"}]}}
+        "denyCidrs": {"description": "Ranges a remote API server must not be in; the word private stands for 10/8, 172.16/12, 192.168/16, 100.64/10 and fc00::/7.", "type": "array", "items": {"anyOf": [{"$ref": "#/definitions/cidr"}, {"const": "private"}]}},
+        "items": {
+          "description": "Declarative remote clusters (--clusters-config). Read-only in Admin > Clusters.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id"],
+            "properties": {
+              "id": {"type": "string", "maxLength": 40, "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "not": {"const": "default"}},
+              "displayName": {"type": "string", "maxLength": 64},
+              "label": {"type": "string", "pattern": "^[A-Za-z0-9._ -]{0,16}$"},
+              "color": {"type": "string", "enum": ["", "red", "orange", "yellow", "green", "blue", "magenta"]},
+              "insecure": {"type": "boolean"},
+              "context": {"type": "string", "maxLength": 253},
+              "server": {"type": "string", "pattern": "^(https?://.+)?$"},
+              "existingSecret": {"type": "string", "maxLength": 253, "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$"},
+              "kubeconfigKey": {"type": "string", "pattern": "^([-._a-zA-Z0-9]+)?$"},
+              "tokenKey": {"type": "string", "pattern": "^([-._a-zA-Z0-9]+)?$"},
+              "caKey": {"type": "string", "pattern": "^([-._a-zA-Z0-9]+)?$"},
+              "clientCertKey": {"type": "string", "pattern": "^([-._a-zA-Z0-9]+)?$"},
+              "clientKeyKey": {"type": "string", "pattern": "^([-._a-zA-Z0-9]+)?$"},
+              "kubeconfig": {"type": "string"},
+              "token": {"type": "string"},
+              "caData": {"type": "string"},
+              "clientCert": {"type": "string"},
+              "clientKey": {"type": "string"},
+              "access": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["subject", "name", "role"],
+                  "properties": {
+                    "subject": {"type": "string", "enum": ["user", "group"]},
+                    "name": {"type": "string", "minLength": 1, "maxLength": 128},
+                    "role": {"type": "string", "enum": ["viewer", "editor", "admin", "custom", "cluster-admin"]},
+                    "namespaces": {"type": "array", "items": {"$ref": "#/definitions/namespace"}},
+                    "none": {"type": "boolean"}
+                  }
+                }
+              }
+            }
+          }
+        }
       }
     },
     "history": {

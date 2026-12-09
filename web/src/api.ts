@@ -970,6 +970,8 @@ export interface AdminCluster extends ClusterInfo {
   /** "sha256:ab12...", "" without a CA. */
   caFingerprint?: string;
   insecure?: boolean;
+  /** True when the cluster is declared via --clusters-config (Helm clusters.items) and read-only here. */
+  managed?: boolean;
   allowedGroups?: string[];
   /** The access table: who may use the cluster, with which role and in which namespaces. */
   access?: AccessEntry[];

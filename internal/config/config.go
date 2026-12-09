@@ -127,6 +127,10 @@ type Config struct {
 	// AIConfig is the assistant configuration file (--ai-config). It is read
 	// later by the app, not here. Ignored unless Features.AI is on.
 	AIConfig string
+	// ClustersConfig is the declarative remote clusters YAML file (--clusters-config).
+	// Read by the app at startup; clusters declared there are read-only on the web
+	// and take precedence over stored ones with the same id.
+	ClustersConfig string
 
 	// TrustedProxies are the CIDRs whose X-Forwarded-For is believed.
 	TrustedProxies []netip.Prefix
@@ -332,34 +336,35 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 	}
 
 	var (
-		listen      = fs.String("listen", env("K9W_LISTEN", DefaultListen), "address to listen on (env K9W_LISTEN)")
-		externalURL = fs.String("external-url", env("K9W_EXTERNAL_URL", ""), "URL browsers use to reach k9w, with an optional base path (https://admin.example.com/k9w); required outside dev mode (env K9W_EXTERNAL_URL)")
-		pfOrigin    = fs.String("port-forward-origin", env("K9W_PORT_FORWARD_ORIGIN", ""), "serve port forwards on this origin (https://pf.example.com) instead of below the external URL: the same server, picked by the Host header (env K9W_PORT_FORWARD_ORIGIN)")
-		kubeCtx     = fs.String("context", "", "kubeconfig context in dev and local mode (default: current context)")
-		logLevel    = fs.String("log-level", env("K9W_LOG_LEVEL", "info"), "log level: debug, info, warn, error (env K9W_LOG_LEVEL)")
-		timezone    = fs.String("timezone", env("K9W_TIMEZONE", ""), "display timezone for statistics, audit logs, alerts and timestamps: IANA name such as Asia/Ho_Chi_Minh, UTC, or empty for browser local (env K9W_TIMEZONE)")
-		kubeconfig  = fs.String("kubeconfig", env("K9W_KUBECONFIG", ""), "local mode: kubeconfig whose identity may impersonate users; needs --users-file (env K9W_KUBECONFIG)")
-		usersFile   = fs.String("users-file", env("K9W_USERS_FILE", ""), "local mode: file-backed user store (env K9W_USERS_FILE)")
-		dataDir     = fs.String("data-dir", env("K9W_DATA_DIR", ""), "in-cluster, one replica: writable directory (a volume) for the audit log; empty keeps the latest events in memory (env K9W_DATA_DIR)")
-		auditFile   = fs.String("audit-file", env("K9W_AUDIT_FILE", ""), "in-cluster, one replica: file on a volume the audit log is also written to, as JSON lines (env K9W_AUDIT_FILE)")
-		hookURL     = fs.String("audit-webhook-url", env("K9W_AUDIT_WEBHOOK_URL", ""), "also post audit events, as batches of JSON lines, to this https URL (http only for loopback) (env K9W_AUDIT_WEBHOOK_URL)")
-		hookToken   = fs.String("audit-webhook-token-file", env("K9W_AUDIT_WEBHOOK_TOKEN_FILE", ""), "file with the bearer token sent to --audit-webhook-url (env K9W_AUDIT_WEBHOOK_TOKEN_FILE)")
-		hookCA      = fs.String("audit-webhook-ca-file", env("K9W_AUDIT_WEBHOOK_CA_FILE", ""), "file with the CA certificates that sign the certificate of --audit-webhook-url, instead of the system roots (env K9W_AUDIT_WEBHOOK_CA_FILE)")
-		replicas    = fs.String("replicas", env("K9W_REPLICAS", "1"), "in-cluster: how many replicas of k9w run; they share their state through Secrets and divide the assistant's requests per minute between them. Set it to the real number of replicas (env K9W_REPLICAS)")
-		aiConfig    = fs.String("ai-config", env("K9W_AI_CONFIG", ""), "path to the AI assistant configuration; required with --feature-ai in dev mode, optional with accounts (an admin can configure the assistant on the web) (env K9W_AI_CONFIG)")
-		proxies     = fs.String("trusted-proxies", env("K9W_TRUSTED_PROXIES", ""), "comma-separated CIDRs whose X-Forwarded-For is trusted (env K9W_TRUSTED_PROXIES)")
-		protectedNS = fs.String("protected-namespaces", env("K9W_PROTECTED_NAMESPACES", ""), "comma-separated namespaces only k9w administrators may reach through k9w; in a cluster they are added to k9w's own namespace, which is always protected; '-' alone protects nothing (env K9W_PROTECTED_NAMESPACES)")
-		relNS       = fs.String("protect-release-namespace", env("K9W_PROTECT_RELEASE_NAMESPACE", "namespace"), "in a cluster: namespace hides k9w's whole namespace from everyone but k9w administrators (the default); objects, for a namespace shared with other software, shows the namespace read-only and hides only k9w's own objects (needs --release-name and --release-fullname) (env K9W_PROTECT_RELEASE_NAMESPACE)")
-		relName     = fs.String("release-name", env("K9W_RELEASE_NAME", ""), "the Helm release name, for --protect-release-namespace=objects (env K9W_RELEASE_NAME)")
-		relFull     = fs.String("release-fullname", env("K9W_FULLNAME", ""), "the chart's fullname, the prefix of its objects' names, for --protect-release-namespace=objects (env K9W_FULLNAME)")
-		relNames    = fs.String("release-object-names", env("K9W_RELEASE_OBJECT_NAMES", ""), "comma-separated exact names of more objects of k9w in its namespace (an existing ServiceAccount or claim), for --protect-release-namespace=objects (env K9W_RELEASE_OBJECT_NAMES)")
-		allowCIDRs  = fs.String("cluster-allow-cidrs", env("K9W_CLUSTER_ALLOW_CIDRS", ""), "comma-separated CIDRs a remote cluster's API server may be in even where the default refuses them (loopback and k9w's own cluster when k9w runs in a cluster); link-local addresses stay refused (env K9W_CLUSTER_ALLOW_CIDRS)")
-		denyCIDRs   = fs.String("cluster-deny-cidrs", env("K9W_CLUSTER_DENY_CIDRS", ""), "comma-separated CIDRs a remote cluster's API server must not be in, in addition to link-local and unspecified addresses; the word private stands for 10/8, 172.16/12, 192.168/16, 100.64/10 and fc00::/7 (env K9W_CLUSTER_DENY_CIDRS)")
-		aiAllow     = fs.String("ai-allow-cidrs", env("K9W_AI_ALLOW_CIDRS", ""), "comma-separated CIDRs a model provider may be in even where the default refuses them (loopback when k9w runs in a cluster, k9w's own cluster); link-local and cloud metadata addresses stay refused (env K9W_AI_ALLOW_CIDRS)")
-		aiDeny      = fs.String("ai-deny-cidrs", env("K9W_AI_DENY_CIDRS", ""), "comma-separated CIDRs a model provider must not be in, for example the pod and service networks; private addresses are allowed by default so that a model server on the LAN works, the word private refuses them all (env K9W_AI_DENY_CIDRS)")
-		groups      = fs.String("groups", env("K9W_GROUPS", strings.Join(DefaultGroups, ",")), "comma-separated impersonation group allowlist (env K9W_GROUPS)")
-		installName = fs.String("install-name", env("K9W_INSTALL_NAME", ""), "name of this install: k9w impersonates the user k9w:install:<name> for every account (the credential may impersonate that user only); default: k9w's namespace in a cluster, 'local' otherwise (env K9W_INSTALL_NAME)")
-		dev         devKubeconfig
+		listen         = fs.String("listen", env("K9W_LISTEN", DefaultListen), "address to listen on (env K9W_LISTEN)")
+		externalURL    = fs.String("external-url", env("K9W_EXTERNAL_URL", ""), "URL browsers use to reach k9w, with an optional base path (https://admin.example.com/k9w); required outside dev mode (env K9W_EXTERNAL_URL)")
+		pfOrigin       = fs.String("port-forward-origin", env("K9W_PORT_FORWARD_ORIGIN", ""), "serve port forwards on this origin (https://pf.example.com) instead of below the external URL: the same server, picked by the Host header (env K9W_PORT_FORWARD_ORIGIN)")
+		kubeCtx        = fs.String("context", "", "kubeconfig context in dev and local mode (default: current context)")
+		logLevel       = fs.String("log-level", env("K9W_LOG_LEVEL", "info"), "log level: debug, info, warn, error (env K9W_LOG_LEVEL)")
+		timezone       = fs.String("timezone", env("K9W_TIMEZONE", ""), "display timezone for statistics, audit logs, alerts and timestamps: IANA name such as Asia/Ho_Chi_Minh, UTC, or empty for browser local (env K9W_TIMEZONE)")
+		kubeconfig     = fs.String("kubeconfig", env("K9W_KUBECONFIG", ""), "local mode: kubeconfig whose identity may impersonate users; needs --users-file (env K9W_KUBECONFIG)")
+		usersFile      = fs.String("users-file", env("K9W_USERS_FILE", ""), "local mode: file-backed user store (env K9W_USERS_FILE)")
+		dataDir        = fs.String("data-dir", env("K9W_DATA_DIR", ""), "in-cluster, one replica: writable directory (a volume) for the audit log; empty keeps the latest events in memory (env K9W_DATA_DIR)")
+		auditFile      = fs.String("audit-file", env("K9W_AUDIT_FILE", ""), "in-cluster, one replica: file on a volume the audit log is also written to, as JSON lines (env K9W_AUDIT_FILE)")
+		hookURL        = fs.String("audit-webhook-url", env("K9W_AUDIT_WEBHOOK_URL", ""), "also post audit events, as batches of JSON lines, to this https URL (http only for loopback) (env K9W_AUDIT_WEBHOOK_URL)")
+		hookToken      = fs.String("audit-webhook-token-file", env("K9W_AUDIT_WEBHOOK_TOKEN_FILE", ""), "file with the bearer token sent to --audit-webhook-url (env K9W_AUDIT_WEBHOOK_TOKEN_FILE)")
+		hookCA         = fs.String("audit-webhook-ca-file", env("K9W_AUDIT_WEBHOOK_CA_FILE", ""), "file with the CA certificates that sign the certificate of --audit-webhook-url, instead of the system roots (env K9W_AUDIT_WEBHOOK_CA_FILE)")
+		replicas       = fs.String("replicas", env("K9W_REPLICAS", "1"), "in-cluster: how many replicas of k9w run; they share their state through Secrets and divide the assistant's requests per minute between them. Set it to the real number of replicas (env K9W_REPLICAS)")
+		aiConfig       = fs.String("ai-config", env("K9W_AI_CONFIG", ""), "path to the AI assistant configuration; required with --feature-ai in dev mode, optional with accounts (an admin can configure the assistant on the web) (env K9W_AI_CONFIG)")
+		clustersConfig = fs.String("clusters-config", env("K9W_CLUSTERS_CONFIG", ""), "path to a declarative remote clusters configuration file (YAML); clusters named there are read-only on the web and take precedence over stored ones (env K9W_CLUSTERS_CONFIG)")
+		proxies        = fs.String("trusted-proxies", env("K9W_TRUSTED_PROXIES", ""), "comma-separated CIDRs whose X-Forwarded-For is trusted (env K9W_TRUSTED_PROXIES)")
+		protectedNS    = fs.String("protected-namespaces", env("K9W_PROTECTED_NAMESPACES", ""), "comma-separated namespaces only k9w administrators may reach through k9w; in a cluster they are added to k9w's own namespace, which is always protected; '-' alone protects nothing (env K9W_PROTECTED_NAMESPACES)")
+		relNS          = fs.String("protect-release-namespace", env("K9W_PROTECT_RELEASE_NAMESPACE", "namespace"), "in a cluster: namespace hides k9w's whole namespace from everyone but k9w administrators (the default); objects, for a namespace shared with other software, shows the namespace read-only and hides only k9w's own objects (needs --release-name and --release-fullname) (env K9W_PROTECT_RELEASE_NAMESPACE)")
+		relName        = fs.String("release-name", env("K9W_RELEASE_NAME", ""), "the Helm release name, for --protect-release-namespace=objects (env K9W_RELEASE_NAME)")
+		relFull        = fs.String("release-fullname", env("K9W_FULLNAME", ""), "the chart's fullname, the prefix of its objects' names, for --protect-release-namespace=objects (env K9W_FULLNAME)")
+		relNames       = fs.String("release-object-names", env("K9W_RELEASE_OBJECT_NAMES", ""), "comma-separated exact names of more objects of k9w in its namespace (an existing ServiceAccount or claim), for --protect-release-namespace=objects (env K9W_RELEASE_OBJECT_NAMES)")
+		allowCIDRs     = fs.String("cluster-allow-cidrs", env("K9W_CLUSTER_ALLOW_CIDRS", ""), "comma-separated CIDRs a remote cluster's API server may be in even where the default refuses them (loopback and k9w's own cluster when k9w runs in a cluster); link-local addresses stay refused (env K9W_CLUSTER_ALLOW_CIDRS)")
+		denyCIDRs      = fs.String("cluster-deny-cidrs", env("K9W_CLUSTER_DENY_CIDRS", ""), "comma-separated CIDRs a remote cluster's API server must not be in, in addition to link-local and unspecified addresses; the word private stands for 10/8, 172.16/12, 192.168/16, 100.64/10 and fc00::/7 (env K9W_CLUSTER_DENY_CIDRS)")
+		aiAllow        = fs.String("ai-allow-cidrs", env("K9W_AI_ALLOW_CIDRS", ""), "comma-separated CIDRs a model provider may be in even where the default refuses them (loopback when k9w runs in a cluster, k9w's own cluster); link-local and cloud metadata addresses stay refused (env K9W_AI_ALLOW_CIDRS)")
+		aiDeny         = fs.String("ai-deny-cidrs", env("K9W_AI_DENY_CIDRS", ""), "comma-separated CIDRs a model provider must not be in, for example the pod and service networks; private addresses are allowed by default so that a model server on the LAN works, the word private refuses them all (env K9W_AI_DENY_CIDRS)")
+		groups         = fs.String("groups", env("K9W_GROUPS", strings.Join(DefaultGroups, ",")), "comma-separated impersonation group allowlist (env K9W_GROUPS)")
+		installName    = fs.String("install-name", env("K9W_INSTALL_NAME", ""), "name of this install: k9w impersonates the user k9w:install:<name> for every account (the credential may impersonate that user only); default: k9w's namespace in a cluster, 'local' otherwise (env K9W_INSTALL_NAME)")
+		dev            devKubeconfig
 	)
 	ignoreSettings := fs.Bool("ignore-settings", false, "local mode: do not apply settings.json (the settings changed in the admin console) next to the users file; 'k9w settings reset' removes it")
 	fs.Var(&dev, "dev-kubeconfig", "dev mode: use a local kubeconfig (optional =path, else $KUBECONFIG, else ~/.kube/config); binds 127.0.0.1 only and skips login")
@@ -494,6 +499,7 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 		},
 		ReplicaName:      ReplicaName(getenv),
 		AIConfig:         ExpandHome(*aiConfig, getenv),
+		ClustersConfig:   ExpandHome(*clustersConfig, getenv),
 		TOTPIssuer:       totpIssuer,
 		SessionIdle:      idle,
 		SessionMax:       absolute,
@@ -656,6 +662,9 @@ func (c *Config) Validate() error {
 		}
 		if c.UsersFile != "" {
 			return errors.New("--users-file is for local mode, not dev mode")
+		}
+		if c.ClustersConfig != "" {
+			return errors.New("--clusters-config is not supported in dev mode")
 		}
 	} else {
 		if _, _, err := net.SplitHostPort(c.Listen); err != nil {

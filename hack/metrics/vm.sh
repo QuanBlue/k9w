@@ -10,7 +10,7 @@
 set -euo pipefail
 
 # renovate: datasource=docker depName=victoriametrics/victoria-metrics
-VERSION="${VM_VERSION:-v1.131.0}"
+VERSION="${VM_VERSION:-v1.157.0}"
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 K=(kubectl)
 

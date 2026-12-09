@@ -1,29 +1,31 @@
 # Features
 
-> What k9w **v0.1.3** does: browse, operate and secure Kubernetes clusters from a browser tab.
+> What k9w **v0.1.4** does: browse, operate and secure Kubernetes clusters from a browser tab.
 
-**On this page:** [Feature map](#feature-map) · [Browse](#browse) · [Operate](#operate) · [Overview](#overview) · [Multi-cluster](#multi-cluster) · [Access control](#access) · [Sign-in](#sign-in) · [AI Assistant](#ai) · [Admin console](#admin) · [Audit and backup](#audit) · [Look and feel](#look) · [Deploy](#deploy) · [Compared with k9s](#compared-with-k9s)
+**On this page:** [Feature map](#feature-map) · [Browse](#browse) · [Operate](#operate) · [Overview](#overview) · [Right-sizing](#rightsizing) · [Multi-cluster](#multi-cluster) · [Access control](#access) · [Sign-in](#sign-in) · [AI Assistant](#ai) · [Telegram alerts](#alerts) · [Admin console](#admin) · [Audit and backup](#audit) · [Look and feel](#look) · [Deploy](#deploy) · [Compared with k9s](#compared-with-k9s)
 
 k9w is one static binary with a Go backend and an embedded web frontend. It follows the k9s workflow, and everything is also clickable. It is read-only by default, and Kubernetes RBAC decides what each user can do.
 
 > [!NOTE]
-> Writes, shell, Secret reveal, port forwarding and the AI assistant are **off** until you turn them on. Accounts, the admin console and two-factor exist in local and in-cluster mode, not in dev mode.
+> Writes, shell, Secret reveal, port forwarding, right-sizing, Telegram alerts, Secret change history and the AI assistant are **off** until you turn them on. Accounts, the admin console and two-factor exist in local and in-cluster mode, not in dev mode.
 
 ## Feature map
 
 | Area | What you get | Read more |
 |---|---|---|
-| [Browse](#browse) | Any resource with live updates, filters, XRay, logs, YAML | [Keybindings](Keybindings) |
-| [Operate](#operate) | Shell, edit, scale, drain, port forwarding, Helm (opt-in) | [Configuration](Configuration) |
+| [Browse](#browse) | Any resource with live updates, filters, XRay, change history, logs, YAML | [Keybindings](Keybindings) |
+| [Operate](#operate) | Shell, edit, scale, drain, port forwarding, Helm, restore (opt-in) | [Configuration](Configuration) |
 | [Overview](#overview) | What needs attention, nodes, events, Pulses, diagnostic | [Keybindings](Keybindings) |
-| [Multi-cluster](#multi-cluster) | Remote clusters, one per browser tab | [Admin Console](Admin-Console) |
+| [Right-sizing](#rightsizing) | Sizing report (workloads, volumes, nodes, projection), XLSX/CSV export | [Configuration](Configuration) |
+| [Multi-cluster](#multi-cluster) | Remote clusters, one per browser tab, per-cluster metrics source | [Admin Console](Admin-Console) |
 | [Access control](#access) | Users, groups, roles per cluster and namespace | [Users, Roles and Access](Users-Roles-and-Access) |
 | [Sign-in](#sign-in) | TOTP, passkeys, step-up, session list | [Security](Security) |
-| [AI Assistant](#ai) | Investigates and proposes, cannot write | [AI Assistant](AI-Assistant) |
-| [Admin console](#admin) | Eight sections for accounts, clusters and settings | [Admin Console](Admin-Console) |
-| [Audit and backup](#audit) | Audit log, usage statistics, encrypted backups | [Backup and Restore](Backup-and-Restore) |
-| [Look and feel](#look) | k9s keys, command bar, themes, right-click menu | [Keybindings](Keybindings) |
-| [Deploy](#deploy) | Helm, Kustomize, local mode, signed images | [Installation](Installation) |
+| [AI Assistant](#ai) | Investigates and proposes, cannot write; right-sizing tool and Telegram chat | [AI Assistant](AI-Assistant) |
+| [Telegram alerts](#alerts) | Per-cluster alerts and a read-only group assistant | [Admin Console](Admin-Console) |
+| [Admin console](#admin) | Nine sections for accounts, clusters, alerts and settings | [Admin Console](Admin-Console) |
+| [Audit and backup](#audit) | Audit log, usage & security statistics, encrypted backups | [Backup and Restore](Backup-and-Restore) |
+| [Look and feel](#look) | k9s keys, command bar, 45 themes, right-click menu | [Keybindings](Keybindings) |
+| [Deploy](#deploy) | Helm chart, local mode, signed images | [Installation](Installation) |
 
 <a name="browse"></a>
 
@@ -31,7 +33,9 @@ k9w is one static binary with a Go backend and an embedded web frontend. It foll
 
 - **Any resource**, custom resources included, with live watches and a virtualised table.
 - **Filter and sort:** <kbd>/</kbd> takes text or a regular expression (`!` inverts), `/-l app=web` a label selector, `/-f` a fuzzy name.
-- **Drill down** from deployment to pods, containers and logs, with breadcrumbs and links you can share. <kbd>Shift</kbd>+<kbd>j</kbd> jumps to the owner, <kbd>Shift</kbd>+<kbd>x</kbd> opens the XRay tree.
+- **Drill down** from deployment to pods, containers and logs, with breadcrumbs and links you can share. <kbd>Shift</kbd>+<kbd>j</kbd> jumps to the owner.
+- **XRay** (<kbd>Shift</kbd>+<kbd>x</kbd>, `:xray`): tree of a workload, pod or Service. Rooted at a pod, its controller owner chain (`Deployment ← ReplicaSet ← Pod`, `CronJob ← Job ← Pod`, `StatefulSet`, `DaemonSet`) sits above it with the cursor focused on the pod. Each pod shows its `Node` (openable when node reads are permitted, otherwise by name only), matching `Service` objects in the same namespace, init, regular and ephemeral containers with `RESTARTS`, `IMAGE` and failure/termination reasons with exit codes, and referenced ServiceAccounts, ConfigMaps, Secrets and PVCs. Healthy workloads, Services and Nodes stay in normal text, passive references and completed items are dim, and amber or red appears only when something is degraded, pending or failing.
+- **Object change history** (<kbd>Shift</kbd>+<kbd>h</kbd>): tracks how objects of k9w's own cluster changed — time, author (the k9w account, or `outside k9w` with the field manager) and YAML diff — across Deployments, StatefulSets, DaemonSets, CronJobs, Jobs, ConfigMaps, Secrets, Services, Ingresses, HPAs, PVCs, NetworkPolicies, ServiceAccounts, Roles and Bindings (30 days and 50 versions per object by default, sealed in `k9w-history-0`…`7`). <kbd>r</kbd> restores an earlier version through the normal write checks. **Secret history is off by default**: it requires both `history.secrets=true` and **Record Secret history** in Admin > Security; values are never stored (only key names and a keyed hash per key), and Secrets cannot be restored.
 - **Logs** of one container, or of all pods of a workload or Service (up to 20 containers).
 - **Describe and YAML**, CPU and memory columns (needs metrics-server), and `:can-i` to check rights.
 - **Bookmarks:** <kbd>Shift</kbd>+<kbd>b</kbd> keeps a list view under a name, `:bm` opens it again.
@@ -111,18 +115,28 @@ k9w is one static binary with a Go backend and an embedded web frontend. It foll
 </tr>
 </table>
 
+<a name="rightsizing"></a>
+
+## <img src="images/icon-gauge.svg" alt="" width="22"> Right-sizing and sizing report (opt-in)
+
+- **Off by default** (`rightsizing.enabled: false`, `--rightsizing` false). A super-admin can switch it on or off globally at runtime in Admin > Clusters (<kbd>Shift</kbd>+<kbd>r</kbd>, **Edit > Right-sizing**) without a restart across every cluster and replica; that switch overrides the chart.
+- **Four tabs** in `:rightsizing` (`:rsz`): <kbd>1</kbd> **Workloads** (CPU and memory requests/limits vs p95 and peak use, `over`/`under` flags for waste, OOM or throttling risk, and estimated savings), <kbd>2</kbd> **Volumes** (PVC capacity, growth and suggested size), <kbd>3</kbd> **Nodes** (capacity, requests, usage and worker counts for a machine size) and <kbd>4</kbd> **Projection** (linear scaling to user counts per quarter and per namespace, with per-user figures and workers needed).
+- **Grouping and options:** <kbd>v</kbd> groups rows by namespace or StorageClass; the frame title shows the active grouping (`workload`, `namespace`, `PVC`, `StorageClass`, `node`), while period, headroom, horizon, source and savings sit in a compact bar above the table. <kbd>o</kbd> adjusts headroom (default 20%, `p95 × (1 + headroom)`), volume horizon, machine size and target utilisation (kept in the browser).
+- **Apply and export:** on a workload row, <kbd>u</kbd> (or <kbd>Enter</kbd>) previews the container diff and patches the workload through the normal write checks (audited as `set_resources`). <kbd>x</kbd> (or the `export (x)` toolbar button) exports an **XLSX** workbook (one sheet per section, subtotals, `SUM` formulas, frozen headers and filters), the active tab's **CSV**, or a zip of all CSVs (`k9w-sizing-<cluster>-<period>-<date>`, built in the browser with no Secrets or tokens).
+- **Per-cluster metrics source:** super-admins configure Prometheus or VictoriaMetrics (single-node or cluster with tenant, optional basic/bearer auth and CA) per cluster in Admin > Clusters (<kbd>p</kbd>). Without one, the primary cluster falls back to `ai.metrics.prometheus` or k9w's own metrics-server samples (up to 30 days in `k9w-rightsizing`). <kbd>p</kbd> cycles periods (`1d`, `7d`, `30d`, plus `90d` and `180d` with Prometheus/VictoriaMetrics).
+
 <a name="multi-cluster"></a>
 
 ## <img src="images/icon-server.svg" alt="" width="22"> Multi-cluster
 
 - Super-admins **add remote clusters** with a pasted kubeconfig, a token or a client certificate.
 - Users switch with `:ctx`, and **each browser tab keeps its own cluster** in the URL.
-- Each cluster has its **own access table**.
+- Each cluster has its **own access table**, **metrics source** (<kbd>p</kbd>) and **Telegram alerts** (<kbd>n</kbd>), managed from the unified tabbed **Edit cluster** modal.
 - A kubeconfig that cannot impersonate works too, in [shared identity](Users-Roles-and-Access#shared-identity) mode with a role ceiling per namespace.
 
 <p align="center">
 <img src="images/cluster-edit.png" alt="Edit cluster dialog in the admin console" width="800"><br>
-<em>A cluster in the admin console: connection, access, mark and test.</em>
+<em>Clusters in the admin console.</em>
 </p>
 
 <a name="access"></a>
@@ -169,8 +183,9 @@ k9w is one static binary with a Go backend and an embedded web frontend. It foll
 
 - **Providers:** Anthropic, OpenAI and OpenAI-compatible endpoints such as Ollama or vLLM.
 - **Keys and limits:** shared or personal keys, with request and token limits per group and user.
-- **Read tools with your permissions:** objects, events, logs, usage, Helm history, and optionally Prometheus metrics.
+- **Read tools with your permissions:** objects, events, logs, usage, Helm history, right-sizing suggestions (when right-sizing is on), and optionally Prometheus or VictoriaMetrics metrics.
 - **It cannot write.** A fix is a proposal card with the real change, which you confirm or reject.
+- **Telegram group assistant:** linked alert groups can ask read-only questions via `/ask`, replies, mentions or **Ask AI** under an alert (see [AI Assistant](AI-Assistant#telegram-group-assistant)).
 - **Refusal policy:** no privilege escalation and no vulnerability hunting, for anyone, enforced on the server.
 
 > [!WARNING]
@@ -181,12 +196,21 @@ k9w is one static binary with a Go backend and an embedded web frontend. It foll
 <em>A proposal waiting for your decision (scripted model server).</em>
 </p>
 
+<a name="alerts"></a>
+
+## <img src="images/icon-scroll-text.svg" alt="" width="22"> Per-cluster Telegram alerts (opt-in)
+
+- **Configured per cluster** in Admin > Alerts or Admin > Clusters (<kbd>n</kbd>): each cluster has its own switch, bot token, linked Telegram group, rules, thresholds, namespace filters, repeat interval, hourly cap and group assistant settings. Clusters can share a bot token or group explicitly.
+- **Rules:** crash loops, OOM kills, pods Failed, nodes NotReady, volumes almost full (primary cluster, needs `volumeStats.enabled`), TLS certificates expiring (needs `alerts.certificateExpiry`) and suspected attacks (routed per cluster). Grouped within 2 minutes, repeated while open, followed by a "resolved" message. Message footers name the cluster only.
+- **Outbound HTTPS only:** long polling to `api.telegram.org` (one poller per unique bot token; with several replicas, one leader polls).
+- **Group assistant:** members of a linked group can ask `/ask <question>`, reply to a bot message, `@mention` the bot or press **Ask AI** under an alert. Read-only under the cluster's configured group role (`viewer` by default) and namespace scope, never reads Secrets, cannot propose or make changes, rate limited and audited without message text.
+
 <a name="admin"></a>
 
 ## <img src="images/icon-shield-check.svg" alt="" width="22"> Admin console
 
-- Open it with `:admin`. Super-admins see **Users, Clusters, Security, Server, AI, Backup, Statistics and Audit log**.
-- k9w cluster admins see Users, Clusters, Statistics and Audit log, for their own clusters.
+- Open it with `:admin`. Super-admins see **Users, Clusters, Security, Server, AI, Alerts, Backup, Statistics and Audit log** (`1`–`9`).
+- k9w cluster admins see **Users, Clusters, Alerts, Statistics and Audit log** (`1`–`5`), for their own clusters.
 - Changes need a second-factor verification from the last 5 minutes.
 - In a cluster, Security and Server are read-only (they come from chart values).
 
@@ -200,7 +224,7 @@ k9w is one static binary with a Go backend and an embedded web frontend. It foll
 ## <img src="images/icon-scroll-text.svg" alt="" width="22"> Audit, statistics and backup
 
 - **Audit log:** every action is recorded, to standard output and optionally a volume or a webhook.
-- **Statistics:** assistant use, logins, active sessions, audited actions, refused requests and time of use per user.
+- **Statistics:** assistant use, logins, active sessions, audited actions, refused requests, time of use per user, and **Security events** (failed sign-ins/2FA, lockouts, overreach/refusals, abnormal requests, mass deletes and AI misuse, with threshold alerts flagged in red, `suspected_attack` audit entries and click-through to the filtered audit log).
 - **Backup and restore** the whole state as one encrypted file (`k9w backup`, `k9w restore` or the console), with a safety backup before a restore.
 - **Scheduled backups** to S3-compatible storage, encrypted to age public keys (optional).
 - **No database:** in a cluster the state is kept in Secrets, so several replicas can share it (new, not tested under load).
@@ -222,7 +246,7 @@ k9w is one static binary with a Go backend and an embedded web frontend. It foll
 - **k9s keys:** <kbd>j</kbd> <kbd>k</kbd> move, <kbd>Enter</kbd> drills down, <kbd>Esc</kbd> goes back, <kbd>?</kbd> shows the keys of the view.
 - **Command bar** (<kbd>:</kbd>) with completion, and namespace shortcuts on <kbd>0</kbd> to <kbd>9</kbd>.
 - **Right-click a row** for a menu of its actions with their keys.
-- **43 themes** (`:theme`), starting with the k9s dark skin.
+- **45 themes** (`:theme`), starting with a balanced-contrast `k9s` dark skin and including **Teleport** and **Teleport Light**.
 - **Settings follow your account**, such as theme, line wrap and pane sizes.
 - **Built-in guide** (`:guide`) that shows only what your role and the server's features allow.
 
@@ -243,7 +267,7 @@ k9w is one static binary with a Go backend and an embedded web frontend. It foll
 
 ## <img src="images/icon-cpu.svg" alt="" width="22"> Deploy options
 
-- **Helm chart** (`oci://ghcr.io/quanblue/charts/k9w`) or **Kustomize**, for Kubernetes 1.28+.
+- **Helm chart** (`oci://ghcr.io/quanblue/charts/k9w`) for Kubernetes 1.28+. Helm is the only in-cluster install; render plain manifests with `helm template` if needed.
 - **Local mode** with accounts on your own machine, or **dev mode** without login on `127.0.0.1`.
 - **Images** for amd64 and arm64, signed with cosign ([verify](https://github.com/QuanBlue/k9w/blob/master/docs/security.md#verify-the-image)).
 - **The `k9w` program** for Linux, macOS and Windows is attached to releases.

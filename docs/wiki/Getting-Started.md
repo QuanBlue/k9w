@@ -10,7 +10,7 @@ k9w has three modes. The flags choose the mode.
 |---|---|---|---|
 | Dev | `serve --dev-kubeconfig` | None | A quick look at your own cluster |
 | Local | `serve --kubeconfig ... --users-file ... --external-url ...` | Password + second factor | Trying accounts and roles on your machine |
-| In-cluster | Helm chart or Kustomize | Password + second factor | A shared deployment |
+| In-cluster | Helm chart | Password + second factor | A shared deployment |
 
 ## 1. Try it on your machine (no login)
 
@@ -37,13 +37,13 @@ mkdir -p ~/.config/k9w
 
 # Create the first account. This prints a one-time link.
 docker run --rm -it --user "$(id -u):$(id -g)" -v "$HOME/.config/k9w:/data" \
-  ghcr.io/quanblue/k9w:0.1.3 \
+  ghcr.io/quanblue/k9w:0.1.4 \
   user add admin --group k9w:super-admin --users-file /data/users.json --url http://localhost:8080
 
 # Start the server, then open the link.
 docker run --rm --network host --user "$(id -u):$(id -g)" \
   -v "$HOME/.config/k9w:/data" -v "$HOME/.kube/config:/kube/config:ro" \
-  ghcr.io/quanblue/k9w:0.1.3 \
+  ghcr.io/quanblue/k9w:0.1.4 \
   serve --kubeconfig /kube/config --users-file /data/users.json --external-url http://localhost:8080
 ```
 
@@ -65,7 +65,7 @@ Needs Kubernetes 1.28+ and `kubectl` and `helm`.
 With TLS through an Ingress:
 
 ```sh
-helm install k9w oci://ghcr.io/quanblue/charts/k9w --version 0.1.3 \
+helm install k9w oci://ghcr.io/quanblue/charts/k9w --version 0.1.4 \
   -n k9w --create-namespace \
   --set ingress.enabled=true --set ingress.host=k9w.example.com \
   --set ingress.className=<class> --set ingress.tls.secretName=k9w-tls
@@ -74,7 +74,7 @@ helm install k9w oci://ghcr.io/quanblue/charts/k9w --version 0.1.3 \
 No Ingress yet? For a quick trial:
 
 ```sh
-helm install k9w oci://ghcr.io/quanblue/charts/k9w --version 0.1.3 \
+helm install k9w oci://ghcr.io/quanblue/charts/k9w --version 0.1.4 \
   -n k9w --create-namespace --set externalURL=http://localhost:8080
 kubectl -n k9w port-forward svc/k9w 8080:80
 ```

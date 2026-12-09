@@ -1,10 +1,10 @@
 # Installation
 
-> Install, upgrade and uninstall k9w with Helm or Kustomize, behind TLS.
+> Install, upgrade and uninstall k9w with Helm, behind TLS.
 
-**On this page:** [Requirements](#requirements) · [Helm](#helm) · [Images](#images) · [Behind an Ingress](#behind-an-ingress) · [Behind a Gateway (Gateway API)](#behind-a-gateway-gateway-api) · [Sub path](#sub-path) · [NetworkPolicy](#networkpolicy) · [Kustomize](#kustomize) · [Upgrade](#upgrade) · [Uninstall](#uninstall) · [Replicas and memory](#replicas-and-memory)
+**On this page:** [Requirements](#requirements) · [Helm](#helm) · [Images](#images) · [Behind an Ingress](#behind-an-ingress) · [Behind a Gateway (Gateway API)](#behind-a-gateway-gateway-api) · [Sub path](#sub-path) · [NetworkPolicy](#networkpolicy) · [Upgrade](#upgrade) · [Uninstall](#uninstall) · [Replicas and memory](#replicas-and-memory)
 
-The Helm chart is the source of truth; the Kustomize base is generated from it. Full detail: [docs/deploy.md](https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md).
+Helm is the only in-cluster install (the Kustomize base was removed in v0.1.4). To keep plain manifests, render the chart with `helm template`. Full detail: [docs/deploy.md](https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md).
 
 ## Requirements
 
@@ -19,7 +19,7 @@ The Helm chart is the source of truth; the Kustomize base is generated from it. 
 ## Helm
 
 ```sh
-helm install k9w oci://ghcr.io/quanblue/charts/k9w --version 0.1.3 \
+helm install k9w oci://ghcr.io/quanblue/charts/k9w --version 0.1.4 \
   -n k9w --create-namespace -f values.yaml
 ```
 
@@ -41,7 +41,7 @@ kubectl label namespace k9w pod-security.kubernetes.io/enforce=restricted \
 
 | Tag | Meaning |
 |---|---|
-| `ghcr.io/quanblue/k9w:0.1.3` | The release; the chart's default (its appVersion). linux/amd64 and arm64 |
+| `ghcr.io/quanblue/k9w:0.1.4` | The release; the chart's default (its appVersion). linux/amd64 and arm64 |
 | `ghcr.io/quanblue/k9w:edge` | Follows `master`. It moves: pin it with `image.digest`, or set `image.pullPolicy=Always` |
 
 Images are signed with cosign: [verify the image](https://github.com/QuanBlue/k9w/blob/master/docs/security.md#verify-the-image).
@@ -80,7 +80,7 @@ httpRoute:
     - {name: public, namespace: gateway-system, sectionName: https}
 ```
 
-The Gateway's HTTPS listener holds the certificate. Example: `deploy/kustomize/overlays/gateway-api/gateway.example.yaml`.
+The Gateway's HTTPS listener holds the certificate. See the Envoy Gateway example in [docs/deploy.md](https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md#gateway-api).
 
 ## Sub path
 
@@ -91,28 +91,15 @@ The Gateway's HTTPS listener holds the certificate. Example: `deploy/kustomize/o
 
 ## NetworkPolicy
 
-The default policy limits ports, **not addresses**. For production use [a strict policy](https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md#a-strict-policy).
-
-## Kustomize
-
-```sh
-kubectl apply -k deploy/kustomize/overlays/gateway-api    # after editing the CHANGE lines
-```
-
-| Directory | What it is |
-|---|---|
-| `base` | Generated from the chart. Do not edit |
-| `overlays/read-only` | Viewers only, every feature off |
-| `overlays/gateway-api` | HTTPRoute for a Gateway |
-| `overlays/ingress-nginx` | For clusters that still run the retired ingress-nginx |
-| `overlays/example-prod` | Pinned digest (replace the placeholder), trusted proxies, egress, resources |
-
-On Kubernetes 1.28 or 1.29, remove the admission policy in your overlay ([how](https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md#what-protects-the-state)).
+The default policy limits ports, **not addresses**. For production use [a strict policy](https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md#a-strict-policy). When enabling right-sizing with a metrics source or Telegram alerts, configure `networkPolicy.metrics` and `networkPolicy.telegram` (see [Configuration](Configuration#networkpolicy)).
 
 ## Upgrade
 
 1. Make a [backup](Backup-and-Restore) first.
 2. Run `helm upgrade k9w oci://ghcr.io/quanblue/charts/k9w --version <version> -n k9w -f values.yaml`.
+
+> [!IMPORTANT]
+> **Upgrading to v0.1.4:** Object change history (`history.enabled`) is **on** by default, so k9w's ServiceAccount gains a read-only ClusterRole (`<cluster>-history`) with `list` and `watch` cluster-wide on the tracked resource kinds (Deployments, StatefulSets, DaemonSets, CronJobs, Jobs, ConfigMaps, Services, ServiceAccounts, PVCs, Ingresses, NetworkPolicies, HPAs, Roles, RoleBindings, ClusterRoles and ClusterRoleBindings) — **without Secrets**. Setting `history.secrets=true` adds Secrets to that role (letting k9w's token read every Secret); setting `history.enabled=false` grants nothing.
 
 With one replica there is a short outage. Sessions, statistics, port forwards and conversations survive; open shells and a running assistant turn do not. Read the [upgrade notes](https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md#upgrade-and-uninstall) and, before going back, [rolling back](https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md#rolling-back-to-an-older-release).
 

@@ -2,7 +2,7 @@
 
 > What changed in each version, what a release publishes and how it is cut.
 
-**On this page:** [v0.1.3 (2026-12-07)](#v013-2026-12-07) · [Earlier versions](#earlier-versions) · [What a release publishes](#what-a-release-publishes) · [How a release is cut](#how-a-release-is-cut)
+**On this page:** [v0.1.4 (2026-12-09)](#v014-2026-12-09) · [v0.1.3 (2026-12-07)](#v013-2026-12-07) · [Earlier versions](#earlier-versions) · [What a release publishes](#what-a-release-publishes) · [How a release is cut](#how-a-release-is-cut)
 
 All changes: [CHANGELOG.md](https://github.com/QuanBlue/k9w/blob/master/CHANGELOG.md). Downloads: [GitHub Releases](https://github.com/QuanBlue/k9w/releases).
 
@@ -12,6 +12,16 @@ Versions follow Semantic Versioning. Before 1.0, a minor version may change flag
 <img src="images/social-preview.png" alt="k9w: the k9s workflow in your browser" width="800"><br>
 <em>k9w, the k9s workflow in your browser.</em>
 </p>
+
+## v0.1.4 (2026-12-09)
+
+- **Right-sizing and sizing report (`:rightsizing`, `:rsz`)**: off by default (`rightsizing.enabled: false`; super-admins switch it globally at runtime in Admin > Clusters with `Shift-r`), with four tabs (Workloads, Volumes, Nodes, Projection), grouping (`v`), browser-saved options (`o`), XLSX/CSV export (`x`), workload apply (`u`), per-cluster Prometheus/VictoriaMetrics metrics sources (`p`), and a read-only `rightsizing` tool for the AI assistant.
+- **Object change history (`Shift-h`)**: records changes on k9w's own cluster (k9w account or `outside k9w` with field manager) with YAML diffs and restore (`r`). Secret history is off by default (`history.secrets=true` plus Admin > Security switch; values are never stored). On upgrade, k9w's ServiceAccount gains `list`/`watch` on tracked non-Secret kinds (`history.enabled=false` grants nothing).
+- **Per-cluster Telegram alerts and group assistant**: configured independently per cluster in Admin > Alerts (`6`) or Admin > Clusters (`n`) with write-only sealed bot tokens, alert rules (crash loops, OOM, pod Failed, node NotReady, volume usage, certificate expiry, suspected attacks), cluster-only footers, and a read-only, rate-limited, audited group assistant (`/ask`, replies, mentions, **Ask AI**).
+- **Statistics: Security events**: tracks likely attacks and deliberate sabotage by kind, IP and user, flagging threshold crossings in red with `suspected_attack` audit entries and click-through to the filtered Audit log.
+- **Admin console and Clusters overhaul**: nine sections in order (`1` Users to `9` Audit log, with Alerts on `6` and Backup rebuilt on the Settings layout on `7`), unified tabbed **Edit cluster** modal (General, Label & colour, Access, RBAC YAML, Metrics source, Right-sizing, Alerts), streamlined Clusters toolbar (`add cluster (a)`) and row menu (`Open`, `Edit`, `Test connection`, `Delete`), and unified controls without duplicate `? keys` hints.
+- **XRay enrichments and themes**: pod controller owner chains, Nodes, matching Services, container restarts/images/exit reasons and cleaner severity colours in XRay; **Teleport** and **Teleport Light** themes (45 built-in) and a midpoint-contrast update to the default `k9s` dark theme.
+- **Removed:** the Kustomize install (`deploy/kustomize`, `make kustomize`). Helm is the only in-cluster install; use `helm template` for plain manifests.
 
 ## v0.1.3 (2026-12-07)
 
@@ -68,10 +78,9 @@ The first tagged release: browsing and operating resources with k9s keys, local 
 ## How a release is cut
 
 1. Set `version` and `appVersion` in `deploy/helm/k9w/Chart.yaml`.
-2. Run `make kustomize`.
-3. Date the version's section in `CHANGELOG.md`.
-4. Merge to `master`.
-5. Push the tag: `git tag vX.Y.Z && git push origin vX.Y.Z`.
+2. Date the version's section in `CHANGELOG.md`.
+3. Merge to `master`.
+4. Push the tag: `git tag vX.Y.Z && git push origin vX.Y.Z`.
 
 The tag run publishes nothing unless the chart and CHANGELOG match the tag and CI and every e2e mode pass on that commit. For a flaky failure, re-run the failed jobs; a real failure needs a fix and a new tag.
 

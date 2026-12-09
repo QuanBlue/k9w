@@ -2,7 +2,7 @@
 
 > Off by default. It investigates the cluster **with your own permissions**, **cannot write**, and proposes fixes that you confirm or reject.
 
-**On this page:** [Turn it on](#turn-it-on) · [Providers](#providers) · [Keys](#keys) · [Limits](#limits) · [What it can do](#what-it-can-do) · [What it cannot do](#what-it-cannot-do) · [Security policy](#security-policy) · [Proposals](#proposals) · [Using it](#using-it)
+**On this page:** [Turn it on](#turn-it-on) · [Providers](#providers) · [Keys](#keys) · [Limits](#limits) · [What it can do](#what-it-can-do) · [What it cannot do](#what-it-cannot-do) · [Security policy](#security-policy) · [Proposals](#proposals) · [Telegram group assistant](#telegram-group-assistant) · [Using it](#using-it)
 
 > [!WARNING]
 > **When it is on, cluster data you can read is sent to the model provider.** It has been tested only against scripted model servers.
@@ -70,7 +70,8 @@ Check the keys with `k9w ai check`.
 ## What it can do
 
 - Read objects, events, logs, usage and Helm history that you may read.
-- Query metrics history from a Prometheus, if an admin connected one. The model fills fixed query templates and k9w checks your permissions first.
+- **Right-sizing tool (`rightsizing`):** when right-sizing is enabled, inspect CPU and memory requests, limits, p95 and peak usage, `over`/`under`/`ok` status and suggested values for one Deployment, StatefulSet or DaemonSet you may read. It is read-only and cannot apply suggestions; you apply them in `:rightsizing`.
+- Query metrics history from a Prometheus or VictoriaMetrics source configured per cluster in Admin > Clusters (`p`) or via `ai.metrics.prometheus` on the primary cluster. The model fills fixed query templates and k9w checks your permissions first.
 - Take `@` mentions of resources and quotes of selected text.
 
 ## What it cannot do
@@ -97,6 +98,18 @@ You see `blocked by policy`. Diagnostic and defensive questions are allowed. The
 4. Confirming is a normal write: CSRF, step-up, RBAC and audit apply.
 
 A card expires after 10 minutes. On a read-only server (the default) a proposal is advice only.
+
+## Telegram group assistant
+
+When per-cluster Telegram alerts are enabled and a Telegram group is linked in Admin > Alerts or Admin > Clusters (`n`), group members can ask the assistant about that cluster directly in Telegram:
+
+- **How to ask:** send `/ask <question>` (or `/ask <cluster> <question>` when one group is linked to several clusters), reply to an alert or a bot answer to continue the conversation, `@mention` the bot (requires BotFather privacy mode off or making the bot a group admin), or tap **Ask AI** under an alert. Answers carry a cluster-only footer (`k9w AI · <cluster>`).
+- **Read-only and scoped:** each cluster uses its own group identity (`_telegram` on the primary cluster, `_telegram-<cluster>` on remote clusters) with a role set by a `k9w:super-admin` (`viewer` by default, `editor` or `admin` — never `cluster-admin` or `super-admin`) and an optional namespace allowlist. Whatever the role, k9w blocks Secrets and Helm values/manifests, restricts reads to listed namespaces (and blocks cluster-scoped objects when namespaces are listed), disables all writes and proposals, enforces the assistant's security policy, and forces secret redaction.
+- **Rate limited:** capped per group per hour (`alerts.rateLimit.questionsPerHour`, default `20`) and per Telegram user per minute (`alerts.rateLimit.questionsPerUserPerMinute`, default `5`).
+- **Audited:** every question writes a `telegram_question` audit event recording the cluster id, Telegram user id and display name, group id, question length and tools used — never the question or answer text.
+
+> [!WARNING]
+> Everyone in a linked Telegram group can ask questions and read answers, with or without a k9w account, and answers leave your network to Telegram. Restrict who can join the group and scope the group identity's namespaces accordingly.
 
 ## Using it
 

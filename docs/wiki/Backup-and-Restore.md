@@ -10,7 +10,7 @@ Full runbook: [docs/deploy.md](https://github.com/QuanBlue/k9w/blob/master/docs/
 
 ## What a backup holds
 
-Keys, accounts, AI settings and keys, remote clusters and access tables, statistics, usage counts and UI preferences. **AI conversations only if you include them.** The audit log is not included.
+Keys, accounts, AI settings and keys, remote clusters (with access tables and metrics sources), per-cluster Telegram alerts configuration and sealed bot tokens, statistics, usage counts and UI preferences. **AI conversations only if you include them.** The audit log, object change history and right-sizing samples are not included.
 
 > [!CAUTION]
 > A backup and its passphrase give every key k9w has. Store it like cluster credentials.
@@ -32,8 +32,8 @@ k9w backup --users-file users.json
 ```
 
 <p align="center">
-<img src="images/admin-server.png" alt="Admin console sidebar with Backup as section 6" width="800"><br>
-<em>Backup is section 6 of the admin console (shown here: section 4, Server).</em>
+<img src="images/admin-server.png" alt="Admin console with Backup in the sidebar" width="800"><br>
+<em>Backup is section 7 of the admin console (<code>:backup</code>).</em>
 </p>
 
 ## Restore

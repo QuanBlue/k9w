@@ -69,7 +69,7 @@ Investigates with your own permissions, cannot write, proposes fixes that you co
 
 | Area | State |
 |---|---|
-| Latest release | **v0.1.3** ([changelog](https://github.com/QuanBlue/k9w/blob/master/CHANGELOG.md)). The `edge` image follows `master` |
+| Latest release | **v0.1.4** ([changelog](https://github.com/QuanBlue/k9w/blob/master/CHANGELOG.md)). The `edge` image follows `master` |
 | Maturity | Early development (v0.1) |
 | In-cluster mode | Tested on kind only, not on a production or managed cluster |
 | Several replicas | New and not tested under load |
@@ -119,11 +119,11 @@ More: [demo and screenshots](https://github.com/QuanBlue/k9w/tree/master/docs/de
 |---|---|
 | See everything k9w does | [Features](Features) |
 | Try it locally, or do the quickest in-cluster install | [Getting Started](Getting-Started) |
-| Install with Helm or Kustomize, upgrade, uninstall, set up Ingress or Gateway | [Installation](Installation) |
+| Install with Helm, upgrade, uninstall, set up Ingress or Gateway | [Installation](Installation) |
 | Change chart values, flags and environment variables | [Configuration](Configuration) |
 | Learn the keys and commands | [Keybindings](Keybindings) |
 | Set up providers, keys and limits of the assistant | [AI Assistant](AI-Assistant) |
-| Use the eight sections of `:admin` | [Admin Console](Admin-Console) |
+| Use the nine sections of `:admin` | [Admin Console](Admin-Console) |
 | Set up encrypted backups, also scheduled to S3 | [Backup and Restore](Backup-and-Restore) |
 | Fix a common error | [Troubleshooting and FAQ](Troubleshooting-and-FAQ) |
 | Manage accounts, 2FA, groups and per-cluster roles | [Users, Roles and Access](Users-Roles-and-Access) |

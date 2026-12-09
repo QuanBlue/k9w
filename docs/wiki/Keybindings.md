@@ -2,7 +2,7 @@
 
 > The keys and commands of k9w, in the k9s style. In the app, `?` shows the keys of the current view.
 
-**On this page:** [Move and navigate](#move-and-navigate) · [Resource lists](#resource-lists) · [Filters](#filters) · [Write actions](#write-actions) · [Logs](#logs) · [Shell](#shell) · [Helm releases (:helm)](#helm-releases-helm) · [Command bar](#command-bar) · [Differences from k9s](#differences-from-k9s)
+**On this page:** [Move and navigate](#move-and-navigate) · [Resource lists](#resource-lists) · [Filters](#filters) · [Write actions](#write-actions) · [Right-sizing (:rightsizing, :rsz)](#right-sizing-rightsizing-rsz) · [Logs](#logs) · [Shell](#shell) · [Helm releases (:helm)](#helm-releases-helm) · [Admin console (:admin)](#admin-console-admin) · [Command bar](#command-bar) · [Differences from k9s](#differences-from-k9s)
 
 A summary. The full reference is [docs/keybindings.md](https://github.com/QuanBlue/k9w/blob/master/docs/keybindings.md).
 
@@ -37,7 +37,8 @@ A summary. The full reference is [docs/keybindings.md](https://github.com/QuanBl
 | <kbd>s</kbd> | Shell (pods, containers) |
 | <kbd>Shift-f</kbd> | Port forward |
 | <kbd>Shift-j</kbd> | Jump to the owner |
-| <kbd>Shift-x</kbd> | XRay of a workload |
+| <kbd>Shift-x</kbd> | XRay of a pod, workload, Job, CronJob or Service |
+| <kbd>Shift-h</kbd> | Object change history (tracked kinds; `r` there restores a version) |
 | <kbd>Shift-b</kbd> | Bookmark the list (`:bm`) |
 | <kbd>w</kbd> | Wide columns |
 | <kbd>N</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>R</kbd> <kbd>T</kbd> | Sort by Name, Age, Status, Ready, Restarts |
@@ -72,6 +73,7 @@ A summary. The full reference is [docs/keybindings.md](https://github.com/QuanBl
 | <kbd>i</kbd> | Pods and workloads | Set image |
 | <kbd>t</kbd> / <kbd>s</kbd> | CronJobs | Trigger / suspend or resume |
 | <kbd>h</kbd> | Workloads | Rollout history (a read); `r` there rolls back |
+| <kbd>Shift-h</kbd> | Tracked kinds (primary cluster) | Change history (a read); `r` there restores a version (except Secrets) |
 | <kbd>x</kbd> | Secrets | Decode |
 
 The editor is vim: it opens in normal mode; `:w` applies, `:wq` applies and leaves, `:q` leaves, `Ctrl-s` applies and goes back.
@@ -88,6 +90,22 @@ The editor is vim: it opens in normal mode; `:w` applies, `:wq` applies and leav
 </td>
 </tr>
 </table>
+
+## Right-sizing (`:rightsizing`, `:rsz`)
+
+Available when right-sizing is enabled (`rightsizing.enabled` or toggled in Admin > Clusters with <kbd>Shift-r</kbd>).
+
+| Key | Action |
+|---|---|
+| <kbd>1</kbd>-<kbd>4</kbd> | Switch tab: `1` Workloads, `2` Volumes, `3` Nodes, `4` Projection |
+| <kbd>v</kbd> | Group rows: all, by namespace, or by StorageClass (Volumes) |
+| <kbd>o</kbd> | Options: headroom, volume horizon, machine size, target utilisation |
+| <kbd>p</kbd> | Cycle period (`1d`, `7d`, `30d`; `90d` and `180d` with Prometheus/VictoriaMetrics) |
+| <kbd>x</kbd> | Export report (XLSX workbook, CSV of this tab, or zip of all CSVs) |
+| <kbd>u</kbd> / <kbd>Enter</kbd> | Workloads: review and apply suggested resources (needs writes on) |
+| <kbd>d</kbd> | Workloads: describe the workload |
+| <kbd>r</kbd> | Read again / refresh |
+| <kbd>/</kbd> | Filter rows (Workloads, Volumes, Nodes) |
 
 ## Logs
 
@@ -118,6 +136,23 @@ All keys go to the container.
 | <kbd>v</kbd> | Values (needs Secret reveal) |
 | <kbd>Ctrl-d</kbd> | Uninstall |
 
+## Admin console (`:admin`)
+
+| Key | Where | Action |
+|---|---|---|
+| <kbd>1</kbd>-<kbd>9</kbd> | Console | Jump to section: `1` Users, `2` Clusters, `3` Security, `4` Server, `5` AI, `6` Alerts, `7` Backup, `8` Statistics, `9` Audit log (k9w cluster admins: `1`-`5`) |
+| <kbd>Tab</kbd> | Console | Move focus between sidebar and content |
+| <kbd>a</kbd> / <kbd>e</kbd> / <kbd>Ctrl-d</kbd> | Clusters | Add remote cluster / Edit cluster modal (General) / Delete remote cluster |
+| <kbd>m</kbd> / <kbd>x</kbd> / <kbd>y</kbd> | Clusters | Open Edit cluster on Label & colour / Access / RBAC YAML |
+| <kbd>p</kbd> / <kbd>Shift-r</kbd> / <kbd>n</kbd> | Clusters | Open Edit cluster on Metrics source / Right-sizing (global switch) / Alerts |
+| <kbd>t</kbd> / <kbd>r</kbd> / <kbd>i</kbd> | Clusters | Test connection / Refresh / Columns legend |
+| <kbd>1</kbd>-<kbd>7</kbd>, <kbd>[</kbd> <kbd>]</kbd>, <kbd>s</kbd>, <kbd>d</kbd> | Edit cluster modal | Switch tabs / Save all changed tabs / Discard all changes |
+| <kbd>h</kbd> | Security | Toggle Record Secret history (super-admin) |
+| <kbd>Enter</kbd> / <kbd>r</kbd> | Alerts | Open cluster alerts dialog / Refresh overview |
+| <kbd>l</kbd> / <kbd>u</kbd> / <kbd>t</kbd> / <kbd>x</kbd> / <kbd>s</kbd> / <kbd>d</kbd> | Alerts dialog | Link code / Unlink group / Send test / Clear token / Save / Discard |
+| <kbd>e</kbd> / <kbd>i</kbd> / <kbd>n</kbd> / <kbd>r</kbd> / <kbd>c</kbd> / <kbd>t</kbd> | Backup | Export / Import & restore / Run backup now / Refresh bucket / Object storage settings / Test storage |
+| <kbd>d</kbd> / <kbd>w</kbd> / <kbd>m</kbd> / <kbd>r</kbd> | Statistics | 24 hours / 7 days / 30 days / Refresh |
+
 ## Command bar
 
 | Command | Opens |
@@ -125,11 +160,12 @@ All keys go to the container.
 | `:<resource> [ns]` | Any resource, CRDs included (`:pods`, `:deploy kube-system`) |
 | `:ns` `:ctx` | Namespaces, clusters |
 | `:overview` `:pulses` | Overview, Pulses dashboard |
+| `:rightsizing [ns\|all]` `:rsz` | Right-sizing and sizing report (when on) |
 | `:helm` `:xray <resource>` `:rbac` `:can-i` | Helm, XRay, RBAC rules, your rights |
 | `:pf` `:bm` | Port forwards, bookmarks |
 | `:ai` `:aikeys` | Assistant, your API keys |
-| `:admin` `:users` `:audit` `:backup` | Admin console |
-| `:theme [name]` | 43 themes (default: k9s dark; `:theme auto` follows the OS) |
+| `:admin [section]` `:users` `:stats` `:audit` `:backup` | Admin console (e.g. `:admin alerts`, `:admin clusters`) |
+| `:theme [name]` | 45 themes (default: k9s dark; includes Teleport and Teleport Light; `:theme auto` follows the OS) |
 | `:passwd` `:passkeys` `:sessions` `:logout` | Your account |
 | `:guide` `:about` | User guide, version |
 

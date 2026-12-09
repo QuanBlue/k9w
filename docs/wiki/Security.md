@@ -27,6 +27,9 @@ Fixes go to the default branch (and `edge`) and the next release; older releases
 | Secret values | Masked on the server |
 | Port forwarding | Off |
 | AI assistant | Off |
+| Right-sizing | Off (global runtime switch in Admin > Clusters; `rightsizing.enabled`) |
+| Telegram alerts | Off (per cluster; `alerts.enabled` sets primary default) |
+| Secret change history | Off (`history.secrets=true` and Admin > Security switch; values never stored) |
 | Two-factor | Required when login is on |
 
 <p align="center">
@@ -41,9 +44,12 @@ Fixes go to the default branch (and `edge`) and the next release; older releases
 - **Requests:** CSRF token, exact `Origin` check for the WebSocket, `Host` check, strict Content Security Policy.
 - **Step-up:** a fresh second factor for writes, shells, reveals, port forwards and admin changes.
 - **Authorisation:** impersonation of one fixed user `k9w:install:<name>` with the groups of the access table; Kubernetes RBAC decides. k9w adds its own refusals (feature flags, protected namespaces).
-- **Self-protection:** k9w's own namespace or objects are hidden from non-super-admins; user records carry an integrity MAC.
-- **Audit:** logins, writes, reveals, shells, port forwards and admin changes, on standard output.
-- **No telemetry.** Besides your API servers, k9w calls only what you configure: AI provider, Prometheus, audit webhook, object storage and kubelets.
+- **Self-protection:** k9w's own namespace or objects — including **k9w's own Secrets** (`k9w-users`, `k9w-keys`, `k9w-clusters`, `k9w-ai`, `k9w-alerts`, `k9w-rightsizing`, `k9w-history-*`, `k9w-conv-*`, and any existing Secrets mounted by the chart in `objects` mode) — are **never readable by non-super-admins** through k9w, in both `namespace` and `objects` protection modes, across reads, lists, watches, reveal, XRay, object change history (k9w's own objects have no history and history requests for protected Secrets are refused before reaching the API server) and the AI assistant. User records and `settings.json` carry an integrity MAC.
+- **Sealed write-only secrets:** remote cluster credentials, AI provider keys, **per-cluster metrics source credentials** (bound with AAD to the cluster and server fingerprint, cleared if the server changes) and **per-cluster Telegram bot tokens** (bound with AAD to the cluster id, or mounted from `alerts.telegram.existingSecret` for the primary cluster) are encrypted with AES-256-GCM, write-only (never returned by the API or written to logs or audit), and require `k9w:super-admin` plus two-factor step-up to change.
+- **Secret history policy:** object change history (`history.enabled`, on by default for k9w's own cluster) grants k9w's ServiceAccount `list` and `watch` on tracked non-Secret kinds only. **Secrets are not recorded by default:** enabling Secret history requires both `history.secrets=true` in the chart and **Record Secret history** turned on in Admin > Security (super-admin, step-up). Even when on, **Secret values are never stored** — only key names and a keyed truncated HMAC-SHA256 per key — Helm release and ServiceAccount token Secrets are skipped, and Secrets cannot be restored.
+- **Security events (`suspected_attack`):** Admin > Statistics counts likely attacks and deliberate sabotage (credential guessing, probing/overreach, abnormal requests, mass deletes and AI misuse). Crossing a threshold (in 10 minutes, or 10 destructive actions in 5 minutes) flags the IP or user in red and writes one `suspected_attack` audit entry (once per window across replicas). It marks and audits only — nothing is automatically blocked — and can alert a linked Telegram group when its Suspected attack rule is enabled.
+- **Audit:** logins, writes, reveals, shells, port forwards, `suspected_attack` signals, Telegram questions/changes, metrics source changes and admin changes, on standard output.
+- **No telemetry.** Besides your API servers, k9w calls only what you configure: AI providers, Prometheus/VictoriaMetrics metrics sources, `api.telegram.org` (outbound long polling only, when alerts are enabled), audit webhook, object storage and kubelets.
 
 <p align="center">
 <img src="images/step-up.png" alt="Two-factor step-up dialog before opening a shell" width="800"><br>
@@ -72,6 +78,8 @@ Out of scope: a compromised browser or machine, a malicious cluster administrato
 - Whoever has a port-forward link can use that pod port until the forward ends.
 - In shared-identity mode, k9w alone enforces roles.
 - With `rbac.editorSecrets=all`, only k9w keeps editors from its own Secrets.
+- Setting `history.secrets=true` or `alerts.certificateExpiry=true` widens k9w's ServiceAccount to read Secrets cluster-wide.
+- With Telegram alerts on, alert messages and group assistant answers leave the network to Telegram; any member of a linked group can ask questions under that cluster's group identity (read-only, never reads Secrets, but pod logs or plain env vars may contain sensitive text).
 - Redaction for the AI assistant is best effort.
 
 ## Not verified yet

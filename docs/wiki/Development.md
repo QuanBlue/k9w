@@ -13,7 +13,7 @@ Reference: [docs/development.md](https://github.com/QuanBlue/k9w/blob/master/doc
 | Backend | Go 1.27, client-go, Kubernetes Table API |
 | Frontend | SolidJS 1.9, Vite, TypeScript |
 | Transport | HTTP API and one WebSocket per tab |
-| Packaging | One static binary with `go:embed`; distroless non-root image; Helm and Kustomize |
+| Packaging | One static binary with `go:embed`; distroless non-root image; Helm chart |
 
 Needs Go 1.27+ and Node 22+.
 
@@ -65,7 +65,7 @@ Requirements and details: [hack/e2e/README.md](https://github.com/QuanBlue/k9w/b
 
 | Script | Checks |
 |---|---|
-| `hack/helm-lint.sh` | Lint, renders, refused inputs, Kustomize overlays |
+| `hack/helm-lint.sh` | Lint, renders, refused inputs, kubeconform |
 | `hack/kind-install-e2e.sh` | Install on kind behind Envoy Gateway, upgrade, rollback |
 | `hack/uninstall-e2e.sh` | Nothing is left after uninstall |
 | `hack/replicas-it.sh` | Shared state between replicas |
@@ -75,14 +75,12 @@ Requirements and details: [hack/e2e/README.md](https://github.com/QuanBlue/k9w/b
 
 | Workflow | Does |
 |---|---|
-| `ci.yml` | Lint, tests, bundle size, vulnerability checks, Helm and Kustomize drift |
+| `ci.yml` | Lint, tests, bundle size, vulnerability checks, Helm lint and schema checks |
 | `e2e.yml` | Browser e2e on kind (nightly, and before publishing) |
 | `image.yml` | Builds, and publishes the signed image only when CI and e2e pass |
 | `release.yml`, `chart.yml` | GitHub release and OCI chart, on tags |
 | `vuln.yml` | Weekly vulnerability check |
 | `pages.yml` | The website |
-
-If you change the chart, run `make kustomize`: CI fails when the base and the chart disagree.
 
 See [Releases](Releases) for how to publish a version.
 

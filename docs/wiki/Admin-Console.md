@@ -1,15 +1,15 @@
 # Admin Console
 
-> Users, clusters, settings, backups, statistics and the audit log, in `:admin`.
+> Users, clusters, settings, alerts, backups, statistics and the audit log, in `:admin`.
 
-**On this page:** [1. Users](#1-users) · [2. Clusters](#2-clusters) · [3. Security](#3-security) · [4. Server](#4-server) · [5. AI](#5-ai) · [6. Backup](#6-backup) · [7. Statistics](#7-statistics) · [8. Audit log](#8-audit-log)
+**On this page:** [1. Users](#1-users) · [2. Clusters](#2-clusters) · [3. Security](#3-security) · [4. Server](#4-server) · [5. AI](#5-ai) · [6. Alerts](#6-alerts) · [7. Backup](#7-backup) · [8. Statistics](#8-statistics) · [9. Audit log](#9-audit-log)
 
 Open it with `:admin` (or the Admin button). It exists in local and in-cluster mode, not in dev mode.
 
-- Members of `k9w:super-admin` see all eight sections.
-- A [k9w cluster admin](Users-Roles-and-Access#k9w-cluster-admin) sees Users, Clusters, Statistics and Audit log, limited to its clusters.
+- Members of `k9w:super-admin` see all nine sections (`1`–`9`).
+- A [k9w cluster admin](Users-Roles-and-Access#k9w-cluster-admin) sees five sections — Users, Clusters, Alerts, Statistics and Audit log (`1`–`5`) — limited to its clusters.
 
-Number keys jump between sections, <kbd>Tab</kbd> moves between the sidebar and the content, <kbd>?</kbd> lists the keys.
+Number keys jump between sections, <kbd>Tab</kbd> moves between the sidebar and the content, and <kbd>?</kbd> in the bottom bar lists the keys for the current section.
 
 > [!IMPORTANT]
 > Changes need a second-factor verification from the last 5 minutes.
@@ -18,12 +18,13 @@ Number keys jump between sections, <kbd>Tab</kbd> moves between the sidebar and 
 |---|---|---|---|
 | 1 | Users | Full, groups included | Users; groups are read-only (from `auth.groups`) |
 | 2 | Clusters | Full | Full |
-| 3 | Security | Editable | Read-only (chart values) |
+| 3 | Security | Editable (plus Secret history switch) | Chart values read-only; Secret history switch editable |
 | 4 | Server | Editable | Read-only (chart values) |
 | 5 | AI | Editable | Editable |
-| 6 | Backup | Full | Export and restore; storage settings read-only |
-| 7 | Statistics | Full | Full |
-| 8 | Audit log | From `audit.jsonl` | From a volume, else recent events in memory |
+| 6 | Alerts | Per-cluster overview & settings | Per-cluster; primary `existingSecret` bot token read-only |
+| 7 | Backup | Full | Export and restore; storage settings read-only |
+| 8 | Statistics | Full | Full |
+| 9 | Audit log | From `audit.jsonl` | From a volume, else recent events in memory |
 
 ## 1. Users
 
@@ -38,20 +39,32 @@ Add users (one-time enrollment link), edit groups, disable, reset password or 2F
 
 The primary cluster (`default`) and remote clusters. Shows status, version, nodes, CPU, memory and latency.
 
-- Add with a pasted kubeconfig, a token or a client certificate. `exec` and `auth-provider` plugins are refused.
-- Users switch clusters with `:ctx`.
-- In a cluster, allow egress to remote API servers with `networkPolicy.egressToClusters`.
+- The toolbar has `add cluster (a)` (super-admin only) and `ⓘ Columns (i)` for the column legend. Notices (RBAC manifest out of date, shared identity) appear under the table after the selected row's last error.
+- Add remote clusters with a pasted kubeconfig, a token or a client certificate (`exec` and `auth-provider` plugins are refused). Users switch clusters with `:ctx`.
+- Right-clicking a row opens the action menu: **Open**, **Edit**, **Test connection**, and **Delete**. Each row also has an `edit` button.
+- Pressing <kbd>e</kbd> (or clicking `edit`) opens the unified tabbed **Edit cluster** modal with tabs in order: **General**, **Label & colour**, **Access**, **RBAC YAML**, **Metrics source**, **Right-sizing**, and **Alerts** (a k9w cluster admin sees General, Label & colour, Access, read-only Metrics source, and Alerts). Switch tabs with <kbd>1</kbd>–<kbd>7</kbd>, <kbd>[</kbd>/<kbd>]</kbd> or arrow keys; `*` marks unsaved tabs; a single save bar (`<s> Save`, `<d> Discard`) persists every changed tab in a safe order. On the **RBAC YAML** tab, `<Copy>`, `<Download>` and `<Applied>` sit in the save bar.
+- **Metrics source** (<kbd>p</kbd>): configure a per-cluster Prometheus or VictoriaMetrics (single-node or cluster with tenant) with `none`, `basic` or `bearer` auth, optional CA and a **Test** action. Credentials are sealed and write-only; super-admins edit (cluster admins see only the source kind). Shared by right-sizing and AI metrics.
+- **Right-sizing** (<kbd>Shift-r</kbd>): global switch (super-admin only) that turns right-sizing on or off across every cluster and replica without a restart, overriding `rightsizing.enabled`.
+- In a cluster, allow egress to remote API servers with `networkPolicy.egressToClusters` and to metrics sources with `networkPolicy.metrics`.
 
 | Key | Action |
 |---|---|
-| <kbd>t</kbd> | Test |
-| <kbd>x</kbd> | Access table |
-| <kbd>y</kbd> | RBAC manifest |
-| <kbd>m</kbd> | Label and colour |
+| <kbd>Enter</kbd> | Open cluster |
+| <kbd>a</kbd> | Add remote cluster (super-admin) |
+| <kbd>e</kbd> | Edit cluster modal (General tab) |
+| <kbd>m</kbd> | Edit > Label & colour tab |
+| <kbd>x</kbd> | Edit > Access tab |
+| <kbd>y</kbd> | Edit > RBAC YAML tab (super-admin) |
+| <kbd>p</kbd> | Edit > Metrics source tab |
+| <kbd>Shift-r</kbd> | Edit > Right-sizing global switch tab (super-admin) |
+| <kbd>n</kbd> | Edit > Alerts tab |
+| <kbd>t</kbd> | Test connection |
+| <kbd>Ctrl-d</kbd> | Delete remote cluster (super-admin) |
+| <kbd>i</kbd> | Columns legend |
 
 ## 3. Security
 
-Session timeouts and the `groups` allowlist.
+Session timeouts, the `groups` allowlist, and **Record Secret history** (<kbd>h</kbd>, under `OBJECT CHANGE HISTORY` in the same <kbd>j</kbd>/<kbd>k</kbd> list). **Record Secret history** is off by default, applies immediately across replicas without a restart (super-admin, step-up), and records only which keys changed (never values); in a cluster it also requires `history.secrets=true`.
 
 ## 4. Server
 
@@ -85,17 +98,31 @@ Providers, models, shared keys, allowed groups, limits, usage and the Prometheus
 <em>AI providers and models (test provider).</em>
 </p>
 
-## 6. Backup
+## 6. Alerts
 
-Export (`e`) and import (`i`) the whole state, and see or run scheduled backups. See [Backup and Restore](Backup-and-Restore).
+Per-cluster overview of Telegram alerts, built on the Settings layout (`CLUSTERS` heading, <kbd>j</kbd>/<kbd>k</kbd> cursor, row action icons). Lists every cluster you administer with its on/off switch, bot token state, linked Telegram group, last poll, last error and open alert count.
 
-## 7. Statistics
+- Press <kbd>Enter</kbd> (or click a row's configure icon) to open that cluster's alerts dialog — the same settings panel mounted as the **Alerts** tab in Admin > Clusters (<kbd>n</kbd>).
+- **Super-admins** set or clear the bot token (write-only, sealed and applied on Save; on the primary cluster `alerts.telegram.existingSecret` wins if set), generate a 10-minute `/link` code (<kbd>l</kbd>) or unlink the group (<kbd>u</kbd>), and configure the group assistant (chat on/off, role, namespace scope and model).
+- **k9w cluster admins** and super-admins can toggle the cluster's switch, edit rules, thresholds, namespace filters, repeat interval and hourly cap, and send a test message (<kbd>t</kbd>).
 
-Charts for 24 hours, 7 or 30 days: assistant questions, tokens and estimated cost, turn times and errors, logins, active sessions, audited actions, refused requests and time of use per user. Only counts and durations are kept, never text, for 90 days.
+## 7. Backup
 
-## 8. Audit log
+Built on the Settings layout (matching Security): uppercase sections (`BACKUP`, `RESTORE`, `SCHEDULED BACKUPS`, `BUCKET BACKUPS`, `OBJECT STORAGE`), a single <kbd>j</kbd>/<kbd>k</kbd> cursor, small row action icons, inline object-storage rows and one `<s> Save` / `<d> Discard` bar.
 
-Filter by user, action and outcome; search; `Enter` shows an event in full. The log always goes to standard output too. Without a volume, a pod keeps only the latest 5000 events in memory, and with several replicas you see the events of the one that answered.
+- Export (<kbd>e</kbd>), import and restore (<kbd>i</kbd>), run a scheduled backup now (<kbd>n</kbd>), refresh bucket backups (<kbd>r</kbd>) or jump to object-storage settings (<kbd>c</kbd>).
+- In local mode, object-storage rows are editable inline with a **Test** action (<kbd>t</kbd>); in a cluster they are read-only and include a copyable **Helm values** snippet. See [Backup and Restore](Backup-and-Restore).
+
+## 8. Statistics
+
+Charts for 24 hours (<kbd>d</kbd>), 7 days (<kbd>w</kbd>) or 30 days (<kbd>m</kbd>), with <kbd>r</kbd> to refresh (times are UTC): assistant questions, tokens and estimated cost, turn times and errors, logins, active sessions, audited actions, refused requests and time of use per user. Only counts and durations are kept, never text, for 90 days.
+
+- **Security events** (super-admin): counts likely attacks and deliberate sabotage — failed sign-ins and 2FA, lockouts, overreach and refusals (excluding ordinary cluster read refusals), abnormal requests (CSRF, bad origin, dead session, refused WebSocket, malformed body), bursts of deletes and refused assistant requests — over time, by kind, top suspicious IPs and top suspicious users.
+- An IP or user crossing a threshold (in 10 minutes, or 10 destructive actions in 5 minutes) is highlighted in red and writes one `suspected_attack` audit line (and notifies a linked Telegram group if its Suspected attack rule is enabled). Nothing is automatically blocked. Clicking an IP or user row opens the Audit log filtered to it.
+
+## 9. Audit log
+
+Filter by user, action, outcome, or client IP (when opened from Statistics); search; `Enter` shows an event in full. The log always goes to standard output too. Without a volume, a pod keeps only the latest 5000 events in memory, and with several replicas you see the events of the one that answered.
 
 <p align="center">
 <img src="images/admin-audit.png" alt="Admin console: audit log" width="800"><br>

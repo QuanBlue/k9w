@@ -69,8 +69,8 @@ Each cluster has a table (Admin > Clusters, `x`): a user or group, a role, and a
 
 k9w impersonates groups such as `k9w:viewer` or `k9w:ns:<namespace>:<role>`; the cluster needs bindings for them.
 
-1. Press `y` on the cluster row to get the manifest.
-2. Apply it with `kubectl apply -f`.
+1. Press `y` on the cluster row to open Edit cluster on the **RBAC YAML** tab (with `<Copy>`, `<Download>` and `<Applied>` in the save bar).
+2. Apply the manifest with `kubectl apply -f`.
 3. Press **Applied**. Until then the console says "RBAC manifest out of date" and new roles do not work.
 
 For namespace rows on the primary cluster of a Helm install, also set `rbac.accessNamespaces`.
@@ -83,15 +83,16 @@ Given by a super-admin, on all namespaces of one cluster. On that cluster only, 
 - adds `viewer` and `editor` rows for single users in listed namespaces;
 - creates and manages accounts whose rights are all within its reach;
 - renames, labels and tests the cluster;
-- sees the Audit log and Statistics of its clusters.
+- toggles its Telegram alert switch, edits its alert rules and limits, and sends test messages (bot token, group link and group assistant settings stay super-admin only);
+- sees the Alerts overview, Audit log and Statistics of its clusters.
 
-It cannot change settings, AI, backups, groups, or add or delete clusters.
+It cannot change settings, AI, alert bot tokens or group links, backups, groups, metrics sources, the global right-sizing switch, or add or delete clusters.
 
 ## Console capabilities
 
 | Capability | super-admin | k9w cluster admin | editor / viewer |
 |---|---|---|---|
-| Open the admin console | yes | yes (4 sections) | no |
+| Open the admin console | yes | yes (5 sections) | no |
 | Change any account or group | yes | no | no |
 | Add or delete clusters | yes | no | no |
 | Security, Server, AI, Backup | yes | no | no |

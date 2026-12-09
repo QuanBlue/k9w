@@ -2,7 +2,7 @@
 
 > The chart values, flags and environment variables that people change most.
 
-**On this page:** [Address](#address) · [Features (all safe by default)](#features-all-safe-by-default) · [Sign-in (auth)](#sign-in-auth) · [RBAC and protection](#rbac-and-protection) · [AI](#ai) · [Backup (backup.objectStorage)](#backup-backupobjectstorage) · [Statistics, metrics and volume usage](#statistics-metrics-and-volume-usage) · [Audit log](#audit-log) · [Running outside Helm](#running-outside-helm)
+**On this page:** [Address](#address) · [Features (all safe by default)](#features-all-safe-by-default) · [Sign-in (auth)](#sign-in-auth) · [RBAC and protection](#rbac-and-protection) · [AI](#ai) · [Right-sizing (rightsizing)](#right-sizing-rightsizing) · [Object change history (history)](#object-change-history-history) · [Telegram alerts (alerts)](#telegram-alerts-alerts) · [NetworkPolicy](#networkpolicy) · [Backup (backup.objectStorage)](#backup-backupobjectstorage) · [Statistics, metrics and volume usage](#statistics-metrics-and-volume-usage) · [Audit log](#audit-log) · [Running outside Helm](#running-outside-helm)
 
 This page lists the settings people change most. The full lists are the [chart README](https://github.com/QuanBlue/k9w/blob/master/deploy/helm/k9w/README.md), [values.yaml](https://github.com/QuanBlue/k9w/blob/master/deploy/helm/k9w/values.yaml), the [values table](https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md#values) and `k9w serve -h`.
 
@@ -26,6 +26,8 @@ This page lists the settings people change most. The full lists are the [chart R
 | `features.secretReveal` | `false` | `--feature-secret-reveal` | Show Secret and Helm values |
 | `features.portForward` | `false` | `--feature-port-forward` | Port forwarding; set `portForwardOrigin` to a separate host |
 | `ai.enabled` | `false` | `--feature-ai` | The AI assistant |
+| `rightsizing.enabled` | `false` | `--rightsizing` | Right-sizing and sizing report (default of the runtime switch in Admin > Clusters) |
+| `alerts.enabled` | `false` | `--alerts` | Primary cluster's default Telegram alerts switch, primary alert RBAC and Telegram egress |
 
 A disabled feature is refused by the server, not only hidden.
 
@@ -77,7 +79,58 @@ A disabled feature is refused by the server, not only hidden.
 
 ## AI
 
-The simplest way is `ai.enabled=true`, then configure it in [Admin console > AI](Admin-Console). You can also give `ai.config` (providers and models), `ai.apiKeys` or `ai.existingSecret`. Keys never go into the ConfigMap. Metrics history comes from `ai.metrics.prometheus.url`. See [AI Assistant](AI-Assistant).
+The simplest way is `ai.enabled=true`, then configure it in [Admin console > AI](Admin-Console). You can also give `ai.config` (providers and models), `ai.apiKeys` or `ai.existingSecret`. Keys never go into the ConfigMap. Metrics history comes from a cluster's **Metrics source** in Admin > Clusters (`p`) or `ai.metrics.prometheus.url` on the primary cluster. See [AI Assistant](AI-Assistant).
+
+## Right-sizing (`rightsizing`)
+
+Off by default. A super-admin can switch right-sizing on or off globally at runtime in Admin > Clusters (`Shift-r`, **Edit > Right-sizing**) across every cluster and replica without a restart; that switch overrides `rightsizing.enabled`.
+
+| Value | Default | Flag | Purpose |
+|---|---|---|---|
+| `rightsizing.enabled` | `false` | `--rightsizing` | Default of the runtime switch, and whether the chart renders the pod-metrics ClusterRole for metrics-server sampling (a Prometheus or VictoriaMetrics source needs none) |
+| `rightsizing.sampleInterval` | `1m` | `--rightsizing-sample-interval` | Metrics-server sampling interval (`30s` to `10m`) when no Prometheus/VictoriaMetrics is set |
+| `rightsizing.retentionDays` | `30` | `--rightsizing-retention-days` | Days of metrics-server samples kept in `k9w-rightsizing` (`1` to `30`) |
+
+Configure a per-cluster Prometheus or VictoriaMetrics source in Admin > Clusters (`p`); if `networkPolicy.enabled` is true, allow egress with `networkPolicy.metrics`.
+
+## Object change history (`history`)
+
+On by default for k9w's own cluster (remote clusters have no history). Sealed in Secrets `k9w-history-0`…`7`.
+
+| Value | Default | Flag | Purpose |
+|---|---|---|---|
+| `history.enabled` | `true` | `--history` | Record object changes through k9w and from cluster-wide watches (`list`/`watch` on tracked non-Secret kinds) |
+| `history.secrets` | `false` | — | Grants k9w's ServiceAccount `list`/`watch` on Secrets cluster-wide; also requires **Record Secret history** turned on in Admin > Security (off by default; values are never stored) |
+| `history.retentionDays` | `30` | `--history-retention-days` | Days to retain versions (`1` to `365`) |
+| `history.maxVersions` | `50` | `--history-max-versions` | Maximum versions kept per object (`2` to `500`) |
+
+> [!WARNING]
+> Setting `history.secrets=true` lets k9w's ServiceAccount token read every Secret in the cluster, even while **Record Secret history** is off in the console.
+
+## Telegram alerts (`alerts`)
+
+Configured independently per cluster in Admin > Alerts or Admin > Clusters (`n`).
+
+| Value | Default | Flag | Purpose |
+|---|---|---|---|
+| `alerts.enabled` | `false` | `--alerts` | Default of the primary cluster's switch (console switch overrides; remote clusters default off), primary alert RBAC and Telegram egress |
+| `alerts.telegram.existingSecret` | `""` | `--alerts-telegram-token-file` | Optional Secret in the release namespace for the primary cluster's bot token (wins over the console token; key `alerts.telegram.tokenKey`, default `token`) |
+| `alerts.telegram.pollTimeout` | `30s` | `--alerts-telegram-poll-timeout` | Telegram `getUpdates` long-poll timeout (`1s` to `50s`) |
+| `alerts.rateLimit.questionsPerHour` | `20` | `--alerts-questions-per-hour` | Group assistant limit per hour (`1` to `1000`) |
+| `alerts.rateLimit.questionsPerUserPerMinute` | `5` | `--alerts-questions-per-user-minute` | Group assistant limit per Telegram user per minute (`1` to `100`) |
+| `alerts.publicURL` | `""` | `--alerts-public-url` | Base URL for links in Telegram messages (empty: `externalURL`) |
+| `alerts.certificateExpiry` | `false` | — | Grants k9w's ServiceAccount `list` on Secrets cluster-wide to check TLS certificate expiry dates |
+
+## NetworkPolicy
+
+By default (`networkPolicy.enabled: true`), the chart restricts egress ports only, not addresses; set `networkPolicy.strict=true` with explicit `to` rules for production.
+
+| Value | Default | Purpose |
+|---|---|---|
+| `networkPolicy.metrics` | `enabled: false`, `ports: [9090, 8428]` | Egress to a cluster's metrics source for right-sizing (with `rightsizing.enabled`; `strict` requires `to`) |
+| `networkPolicy.telegram` | `enabled: true`, `ports: [443]` | Egress to `api.telegram.org` (with `alerts.enabled`; `strict` requires `to`) |
+| `networkPolicy.egressToClusters` | `[]` | Egress CIDRs and ports for remote Kubernetes API servers |
+| `networkPolicy.ai`, `networkPolicy.prometheus`, `networkPolicy.audit` | `enabled: false` | Egress to AI providers, deployment Prometheus and audit webhooks |
 
 ## Backup (`backup.objectStorage`)
 
@@ -130,6 +183,9 @@ Most flags have a `K9W_*` environment variable; flags win.
 - `K9W_FEATURE_PORT_FORWARD`
 - `K9W_FEATURE_AI`
 - `K9W_AI_CONFIG`
+- `K9W_HISTORY`, `K9W_HISTORY_RETENTION_DAYS`, `K9W_HISTORY_MAX_VERSIONS`
+- `K9W_RIGHTSIZING`, `K9W_RIGHTSIZING_SAMPLE_INTERVAL`, `K9W_RIGHTSIZING_RETENTION_DAYS`
+- `K9W_ALERTS`, `K9W_ALERTS_TELEGRAM_TOKEN_FILE`, `K9W_ALERTS_TELEGRAM_POLL_TIMEOUT`, `K9W_ALERTS_PUBLIC_URL`, `K9W_ALERTS_QUESTIONS_PER_HOUR`, `K9W_ALERTS_QUESTIONS_PER_USER_MINUTE`
 - `K9W_TRUSTED_PROXIES`
 
 </details>

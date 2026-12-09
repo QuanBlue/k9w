@@ -358,6 +358,16 @@ describe("overview view: the mouse wheel", () => {
     expect(t.view().numHints!.find((x) => x.active)!.key).toBe("1");
     t.dispose();
   });
+
+  it("lets narrow screens scroll vertically without intercepting the summary wheel", async () => {
+    vi.stubGlobal("window", { innerWidth: 600 });
+    h.report = REPORT;
+    const t = setup();
+    await tick();
+    expect(wheel(t, { target: inCard("attention", ["p1"]) }).preventDefault).not.toHaveBeenCalled();
+    t.dispose();
+    vi.unstubAllGlobals();
+  });
 });
 
 describe("overview view: the timeline of the last hour", () => {

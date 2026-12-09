@@ -335,8 +335,12 @@ describe("ScaleDialog", () => {
     setCurrent(4);
     await Promise.resolve();
     expect((input as any).select).toHaveBeenCalledTimes(2); // touched, so no re-select
+    input.props.onInput({ currentTarget: { value: "0" } });
+    expect(okBtn!.props.disabled).toBe(false);
+    expect(textOf(root)).toContain("Scaling to 0 stops all pods of this workload.");
     input.props.onInput({ currentTarget: { value: " 5 " } });
     expect(okBtn!.props.disabled).toBe(false);
+    expect(textOf(root)).not.toContain("Scaling to 0 stops all pods");
     form.props.onSubmit({ preventDefault: vi.fn() });
     expect(onApply).toHaveBeenCalledWith(5);
 

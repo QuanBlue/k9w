@@ -419,6 +419,8 @@ export default function OverviewView(props: { route: Route; cluster?: Pick<Clust
   const wheelStep = createWheelStepper();
   function onWheel(e: WheelEvent) {
     if (e.shiftKey || e.ctrlKey || e.metaKey || e.deltaY === 0) return;
+    // Narrow screens stack cards into a vertically scrolling page; let wheel scroll the page naturally.
+    if (detail() < 0 && typeof window !== "undefined" && (window.innerWidth || 1024) <= 900) return;
     const el = e.target as Element | null;
     e.preventDefault();
     const n = wheelStep(e.deltaY, e.deltaMode, e.timeStamp);

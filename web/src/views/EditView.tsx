@@ -20,6 +20,16 @@ import { goneText, useGone } from "./gone";
 
 type Phase = "disabled" | "confirm" | "loading" | "ready" | "error";
 
+const VIM_STORAGE_KEY = "k9w:vim";
+
+function readVimPref(): boolean {
+  try {
+    return typeof localStorage !== "undefined" ? localStorage.getItem(VIM_STORAGE_KEY) !== "false" : true;
+  } catch {
+    return true;
+  }
+}
+
 export function EditView(props: { route: Route; res: ResourceInfo }): JSX.Element {
   const env = useEnv();
   const ns = wireNs(props.route.ns);
@@ -33,7 +43,8 @@ export function EditView(props: { route: Route; res: ResourceInfo }): JSX.Elemen
   const [err, setErr] = createSignal<string | null>(reason);
   const [busy, setBusy] = createSignal(false);
   const [dirty, setDirty] = createSignal(false);
-  const [mode, setMode] = createSignal("-- NORMAL --");
+  const [vimOn, setVimOn] = createSignal(readVimPref());
+  const [mode, setMode] = createSignal(vimOn() ? "-- NORMAL --" : "");
   // "then" and "go" are where the person was heading when the editor asked.
   const [dialog, setDialog] = createSignal<
     { kind: "conflict"; message: string; theirs: string; mine: string; View: typeof ConflictDialogType } | { kind: "leave"; go: () => void } | null
@@ -51,7 +62,7 @@ export function EditView(props: { route: Route; res: ResourceInfo }): JSX.Elemen
   });
 
   async function fetchYaml(): Promise<string> {
-    if (secret) return (await withStepUp(() => revealSecret(path))).yaml;
+    if (secret) return (await withStepUp(() => revealSecret(path), `reveal ${props.res.kind} ${scope}`)).yaml;
     const r = await getObjectYaml(path);
     if (r.masked) throw new Error("the server masked some values; this object cannot be edited here");
     return r.yaml;
@@ -64,14 +75,19 @@ export function EditView(props: { route: Route; res: ResourceInfo }): JSX.Elemen
       const [mod, text] = await Promise.all([import("../editor/cm"), fetchYaml()]);
       if (!alive) return;
       original = text;
-      ed = mod.createEditor(host, text, {
-        onSave: () => void save(env.back),
-        onChange: () => setDirty(ed?.value() !== original),
-        onWrite: () => void save(null),
-        onQuit: leave,
-        onWriteQuit: () => void save(env.back),
-        onMode: setMode,
-      });
+      ed = mod.createEditor(
+        host,
+        text,
+        {
+          onSave: () => void save(env.back),
+          onChange: () => setDirty(ed?.value() !== original),
+          onWrite: () => void save(null),
+          onQuit: leave,
+          onWriteQuit: () => void save(env.back),
+          onMode: setMode,
+        },
+        { vim: vimOn() },
+      );
       setPhase("ready");
       ed.focus();
     } catch (e) {
@@ -112,7 +128,7 @@ export function EditView(props: { route: Route; res: ResourceInfo }): JSX.Elemen
       for (let attempt = 0; ; attempt++) {
         const text = ed.value();
         try {
-          const res = await withStepUp(() => applyYaml(path, text));
+          const res = await withStepUp(() => applyYaml(path, text), `apply ${props.res.kind} ${scope}`);
           if (!alive) return;
           env.flash(`applied ${props.res.kind} ${scope}`);
           if (then) {
@@ -184,6 +200,48 @@ export function EditView(props: { route: Route; res: ResourceInfo }): JSX.Elemen
     env.flash(`reloaded ${props.res.kind} ${scope}: your edits were dropped`, "warn");
   }
 
+  function toggleVim() {
+    const next = !vimOn();
+    setVimOn(next);
+    try {
+      localStorage.setItem(VIM_STORAGE_KEY, next ? "true" : "false");
+    } catch {
+      // Ignore storage failures.
+    }
+    ed?.setVim(next);
+    if (!next) setMode("");
+    ed?.focus();
+  }
+
+  /** Re-fetches the latest resourceVersion and applies the user's YAML on top. */
+  async function overwriteCluster(mine: string) {
+    if (!ed || busy()) return;
+    setBusy(true);
+    setErr(null);
+    let readyToSave = false;
+    try {
+      const [{ withVersionOf }, latest] = await Promise.all([import("../editor/conflict"), fetchYaml()]);
+      if (!alive || !ed) return;
+      const merged = withVersionOf(mine, latest);
+      if (!merged) {
+        setErr("cannot overwrite automatically: add or update metadata.resourceVersion manually and apply again");
+        closeDialog();
+        return;
+      }
+      original = latest;
+      ed.setValue(merged);
+      setDirty(ed.value() !== original);
+      closeDialog();
+      readyToSave = true;
+    } catch (e) {
+      if (alive) setErr(writeErrorText("apply", e));
+      closeDialog();
+    } finally {
+      if (alive) setBusy(false);
+    }
+    if (readyToSave && alive) await save(null);
+  }
+
   function leave() {
     if (dialog()) return;
     env.back(); // with changes, the router's guard asks first
@@ -194,12 +252,22 @@ export function EditView(props: { route: Route; res: ResourceInfo }): JSX.Elemen
       case "apply":
         if (phase() === "ready") void save(env.back);
         return;
+      case "exWrite":
+        if (phase() === "ready") void save(null);
+        return;
+      case "exWriteQuit":
+        if (phase() === "ready") void save(env.back);
+        return;
+      case "exQuit":
+        if (phase() === "ready") leave();
+        else env.back();
+        return;
       case "reveal":
         if (phase() === "confirm") void load();
         return;
       case "escape":
-        // The editor is vim: Esc never leaves it, only :q does. Before it (reveal, loading, error), Esc goes back.
-        if (phase() !== "ready") env.back();
+        // In Vim mode Esc stays in Vim while editing; in standard mode (or non-ready phases) Esc goes back.
+        if (phase() !== "ready" || !vimOn()) leave();
         return;
     }
   }
@@ -219,7 +287,7 @@ export function EditView(props: { route: Route; res: ResourceInfo }): JSX.Elemen
   }
 
   return (
-    <Frame title={{ name: "Edit", scope, count: dirty() ? "modified" : undefined, extra: gone() ? "[deleted]" : undefined, hint: phase() === "ready" ? "<ctrl-s> Apply  <:wq> Apply+Back  <:q> Back" : undefined }} class="frame-edit">
+    <Frame title={{ name: "Edit", scope, count: dirty() ? "modified" : undefined, extra: gone() ? "[deleted]" : undefined, hint: phase() === "ready" ? (vimOn() ? "<ctrl-s> Apply  <:w> Save  <:wq> Apply+Back  <:q> Back" : "<ctrl-s> Apply & Back  <esc> Back") : undefined }} class="frame-edit">
       <Show when={err()}>
         <Banner level="err">{err()}</Banner>
       </Show>
@@ -242,8 +310,24 @@ export function EditView(props: { route: Route; res: ResourceInfo }): JSX.Elemen
       </Show>
       <div ref={host} class="editor-host" />
       <Show when={phase() === "ready"}>
-        <div class="editor-mode" aria-live="off">
-          {mode()}
+        <div class="editor-bar">
+          <div class="editor-mode" aria-live="off">
+            {vimOn() ? mode() : "-- STANDARD --"}
+          </div>
+          <div class="editor-acts" role="toolbar" aria-label="Editor actions">
+            <button type="button" class="btn btn-dim editor-vim" aria-pressed={vimOn()} title="Toggle Vim keybindings" onClick={toggleVim}>
+              Vim: {vimOn() ? "On" : "Off"}
+            </button>
+            <button type="button" class="btn btn-save editor-apply" disabled={!dirty() || busy()} title="Apply changes and stay (:w)" onClick={() => void save(null)}>
+              &lt;Apply&gt;
+            </button>
+            <button type="button" class="btn editor-apply-back" disabled={busy()} title="Apply changes and go back (Ctrl+S / :wq)" onClick={() => void save(env.back)}>
+              &lt;Apply &amp; Back&gt;
+            </button>
+            <button type="button" class="btn btn-dim editor-cancel" onClick={leave}>
+              &lt;Cancel&gt;
+            </button>
+          </div>
         </div>
       </Show>
       <Show when={dialog()} keyed>
@@ -255,6 +339,13 @@ export function EditView(props: { route: Route; res: ResourceInfo }): JSX.Elemen
               theirs={d.theirs}
               mine={d.mine}
               onReload={() => reload(d.theirs)}
+              onCopyMine={() =>
+                void navigator.clipboard?.writeText(d.mine).then(
+                  () => env.flash("copied your YAML"),
+                  () => env.flash("could not copy YAML", "warn"),
+                )
+              }
+              onOverwrite={() => void overwriteCluster(d.mine)}
               onClose={closeDialog}
             />
           ) : (

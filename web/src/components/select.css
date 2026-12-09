@@ -21,6 +21,10 @@
   border-radius: 0;
   cursor: pointer;
 }
+.k-select:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--title) 65%, var(--input-border));
+  background: color-mix(in srgb, var(--title) 6%, var(--input-bg));
+}
 .k-select:focus-visible,
 .k-select[aria-expanded="true"] {
   outline: none;
@@ -76,6 +80,10 @@
   padding: 0 1ch;
   white-space: nowrap;
   cursor: pointer;
+}
+.k-select:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--title) 65%, var(--input-border));
+  background: color-mix(in srgb, var(--title) 6%, var(--input-bg));
 }
 .k-opt:not(.k-opt-hi):not(.k-opt-off):hover {
   background: color-mix(in srgb, var(--cursor-bg) 28%, transparent);

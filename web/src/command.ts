@@ -140,10 +140,16 @@ export function parseCommand(input: string, reg: Registry, opts: CommandOpts = {
   if (cmd === "passkeys" || cmd === "passkey") return args.length === 0 ? { kind: "passkeys" } : { kind: "error", message: "usage: :passkeys" };
   if (cmd === "sessions" || cmd === "session") return args.length === 0 ? { kind: "sessions" } : { kind: "error", message: "usage: :sessions" };
   if (opts.ai && (cmd === "ai" || cmd === "assistant")) return args.length === 0 ? { kind: "ai" } : { kind: "error", message: "usage: :ai" };
-  if (opts.portForward && (PORT_FORWARD_WORDS.includes(cmd) || cmd === "portforward")) {
+  if (PORT_FORWARD_WORDS.includes(cmd) || cmd === "portforward") {
+    if (!opts.portForward) {
+      return { kind: "error", message: "port forwarding is disabled; enable feature-portforward in Admin › Server" };
+    }
     return args.length === 0 ? { kind: "portforwards" } : { kind: "error", message: "usage: :pf" };
   }
-  if (opts.rightSizing && RIGHTSIZING_WORDS.includes(cmd)) {
+  if (RIGHTSIZING_WORDS.includes(cmd)) {
+    if (!opts.rightSizing) {
+      return { kind: "error", message: "right-sizing is disabled; enable it in Admin › Clusters → Right-sizing" };
+    }
     if (args.length === 0) return { kind: "rightsizing" };
     if (args.length > 1) return { kind: "error", message: "usage: :rightsizing [namespace | all]" };
     const a = nsArg(args[0]!);

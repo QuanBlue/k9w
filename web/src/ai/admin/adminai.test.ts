@@ -1241,17 +1241,19 @@ describe("AdminAI: before the settings load, odd providers, repeated confirms", 
     expect(testBtn().props.disabled).toBe(true);
     expect(find(m.root, (n) => hasClass(n, "aia-key-cancel"))).toBeDefined();
 
-    // Attempting save before test warns and refuses to call setKey.
+    // Attempting <Save key> directly warns until tested; global aiaSave auto-tests and blocks on failure.
     keyInp.value = "sk-new-key";
     keyInp.props.onInput({ currentTarget: keyInp });
     expect(testBtn().props.disabled).toBe(false);
     expect(saveBtn().props.disabled).toBe(true);
     saveBtn().props.onClick();
     expect(m.flash).toHaveBeenCalledWith("test the new key before saving it", "warn");
+    (api.checkDraft as any).mockResolvedValueOnce({ ok: false, error: "unauthorized" });
     m.act("aiaSave");
     await flush();
-    expect(m.flash).toHaveBeenCalledWith("test the new key before saving it", "warn");
+    expect(m.flash).toHaveBeenCalledWith("shared key test failed — fix the key before saving", "err");
     expect(api.setKey).not.toHaveBeenCalled();
+    (api.checkDraft as any).mockClear();
 
     // 3. Invalid key syntax and invalid endpoint fail locally without calling checkDraft.
     keyInp.value = "bad\u0001key";
@@ -1330,28 +1332,48 @@ describe("AdminAI: before the settings load, odd providers, repeated confirms", 
     expect(api.setKey).toHaveBeenCalledWith("claude", "sk-verified-new");
     expect(find(m.root, (n) => hasClass(n, "aia-key-masked"))).toBeDefined();
 
-    // 7. Dirty config + untested edited key via aiaSave: saves config, keeps old key with warning.
+    // 7. Dirty config + untested edited key via aiaSave: auto-tests first; failure blocks put & setKey, pass saves both.
     find(m.root, (n) => hasClass(n, "aia-key-edit"))!.props.onClick();
     const keyInp4 = decorateNode(find(m.root, (n) => hasClass(n, "aia-key-input"))!);
     keyInp4.value = "sk-untested";
     keyInp4.props.onInput({ currentTarget: keyInp4 });
     find(m.root, (n) => n.props["aria-label"] === "Provider label")!.props.onInput({ currentTarget: { value: "Claude Renamed" } });
+    (api.checkDraft as any).mockResolvedValueOnce({ ok: false, error: "bad key" });
+    m.act("aiaSave");
+    await flush();
+    expect(api.put).not.toHaveBeenCalled();
+    expect(api.setKey).toHaveBeenCalledTimes(1);
+    expect(m.flash).toHaveBeenCalledWith("shared key test failed — fix the key before saving", "err");
+
+    // 8. Retry aiaSave with valid key auto-tests, saves config AND new key in one click!
+    (api.checkDraft as any).mockResolvedValueOnce({ ok: true, latencyMs: 14 });
     m.act("aiaSave");
     await flush();
     expect(api.put).toHaveBeenCalledTimes(1);
-    expect(api.setKey).toHaveBeenCalledTimes(1);
-    expect(m.flash).toHaveBeenCalledWith(expect.stringContaining("keeping current key"), "warn");
+    expect(api.setKey).toHaveBeenCalledWith("claude", "sk-untested");
+    expect(find(m.root, (n) => hasClass(n, "aia-key-masked"))).toBeDefined();
 
-    // 8. Dirty config + tested edited key via aiaSave: saves config AND new key.
-    (api.checkDraft as any).mockResolvedValueOnce({ ok: true, latencyMs: 14 });
-    testBtn().props.onClick();
+    // 9. Prometheus metrics: editing clears previous ok badge, failed auto-test blocks save, passing auto-test saves config + secret.
+    find(m.root, (n) => n.props.id === "aia-prom-on")!.props.onChange({ currentTarget: { checked: true } });
+    find(m.root, (n) => n.props.id === "aia-prom-url")!.props.onInput({ currentTarget: { value: "https://prom.new:9090" } });
+    selectOption(find(m.root, (n) => n.props.id === "aia-prom-auth")!, m.root, 1); // bearer
+    find(m.root, (n) => hasClass(n, "aia-mkey-edit"))?.props.onClick();
+    const pSec = decorateNode(find(m.root, (n) => n.props.id === "aia-prom-secret")!);
+    pSec.value = "prom-tok-xyz";
+    (api.checkMetrics as any).mockResolvedValueOnce({ ok: false, error: "connection refused" });
+    m.act("aiaSave");
     await flush();
-    find(m.root, (n) => n.props["aria-label"] === "Provider label")!.props.onInput({ currentTarget: { value: "Claude 3" } });
+    expect(api.checkMetrics).toHaveBeenCalledWith(expect.objectContaining({ url: "https://prom.new:9090", secret: "prom-tok-xyz" }));
+    expect(pSec.value).toBe("prom-tok-xyz"); // preserved on failure
+    expect(api.put).toHaveBeenCalledTimes(1);
+
+    (api.checkMetrics as any).mockResolvedValueOnce({ ok: true, ms: 9, version: "2.51.0" });
+    (api.put as any).mockImplementationOnce(async (doc: any) => ({ ...sampleView(), config: doc }));
     m.act("aiaSave");
     await flush();
     expect(api.put).toHaveBeenCalledTimes(2);
-    expect(api.setKey).toHaveBeenCalledWith("claude", "sk-untested");
-    expect(find(m.root, (n) => hasClass(n, "aia-key-masked"))).toBeDefined();
+    expect(api.setMetricsSecret).toHaveBeenCalledWith("prom-tok-xyz");
+    expect(pSec.value).toBe("");
 
     m.cleanup();
   });

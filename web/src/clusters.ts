@@ -5,8 +5,28 @@
 import type { AdminCluster, ClusterBody, ClusterInfo, ClusterTest } from "./api";
 import { accessCell, rbacCell } from "./access";
 import { DEFAULT_CLUSTER, isClusterId } from "./cluster";
+import type { ClusterEditTabId } from "./components/clusterEdit";
 import type { ClusterAlertSummary } from "./views/alerts/api";
 import type { Col, Row } from "./ws/protocol";
+
+export interface ClusterEditPreset {
+  clusterId: string;
+  tab: ClusterEditTabId;
+}
+
+let pendingClusterEdit: ClusterEditPreset | null = null;
+
+/** Queues a cluster + tab for ClustersView to open automatically once clusters finish loading. */
+export function presetClusterEdit(p: ClusterEditPreset): void {
+  pendingClusterEdit = p;
+}
+
+/** Takes and clears the pending cluster-edit jump target, if any. */
+export function takeClusterEditPreset(): ClusterEditPreset | null {
+  const p = pendingClusterEdit;
+  pendingClusterEdit = null;
+  return p;
+}
 
 // AUTH, ACCESS and UPDATED are the wide columns (w): the monitor's columns need the room. MODE says
 // how k9w serves the cluster: by impersonation, or with the kubeconfig's shared identity.

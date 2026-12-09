@@ -93,6 +93,7 @@ export default function BackupSection(): JSX.Element {
   const [err, setErr] = createSignal("");
   const [dialog, setDialog] = createSignal<Dialog | null>(null);
   const [test, setTest] = createSignal<TestState | null>(null);
+  const [testedSig, setTestedSig] = createSignal("");
   const [now, setNow] = createSignal(Date.now());
   const bucket = createBucketModel();
   const store = createSettingsStore(env, { get: getBackupSettings, put: putBackupSettings, managedText: STORAGE_MANAGED_TEXT });
@@ -150,18 +151,58 @@ export default function BackupSection(): JSX.Element {
     void bucket.runNow();
   };
 
-  async function runTest() {
-    if (locked) return void env.flash(STORAGE_ADMIN_ONLY, "warn");
-    if (store.readOnly()) return void env.flash(store.state()?.hint || STORAGE_MANAGED_TEXT, "warn");
-    if (test() && "running" in test()!) return void env.flash("a test is running", "warn");
+  function effectiveBackupMap(): Record<string, string> {
+    const out: Record<string, string> = {};
+    for (const s of store.state()?.settings ?? []) {
+      const ch = store.changes().find((c) => c.key === s.key);
+      if (ch) out[s.key] = ch.to === null ? s.default : String(ch.to);
+      else out[s.key] = s.value;
+    }
+    return out;
+  }
+
+  function storageTestSig(): string {
+    const eff = effectiveBackupMap();
+    return JSON.stringify(Object.keys(eff).sort().map((k) => [k, eff[k]]));
+  }
+
+  async function runTest(): Promise<boolean> {
+    if (locked) {
+      env.flash(STORAGE_ADMIN_ONLY, "warn");
+      return false;
+    }
+    if (store.readOnly()) {
+      env.flash(store.state()?.hint || STORAGE_MANAGED_TEXT, "warn");
+      return false;
+    }
+    if (test() && "running" in test()!) {
+      env.flash("a test is running", "warn");
+      return false;
+    }
+    const sig = storageTestSig();
     setTest({ running: true });
     try {
       const r = await withStepUp(() => testBackupSettings(putValues(store.changes())));
       setTest({ result: r });
+      if (r.ok) setTestedSig(sig);
       env.flash(r.ok ? "the storage works with these values" : "the storage test failed: see the steps", r.ok ? "info" : "err");
+      return !!r.ok;
     } catch (e) {
       setTest({ error: settingsErrorText(e) });
+      return false;
     }
+  }
+
+  async function beforeSaveStorage(): Promise<boolean> {
+    if (locked || store.readOnly()) return true;
+    const eff = effectiveBackupMap();
+    if (eff["backup-enabled"] !== "true") return true;
+    if (!(eff["backup-s3-bucket"] ?? "").trim()) return true;
+    const connDirty = store.changes().some(
+      (c) => c.key === "backup-enabled" || c.key === "backup-recipients" || c.key.startsWith("backup-s3-"),
+    );
+    if (!connDirty || storageTestSig() === testedSig()) return true;
+    return await runTest();
   }
 
   const copyHelm = (text: string) =>
@@ -422,6 +463,7 @@ export default function BackupSection(): JSX.Element {
         hideSettings={locked}
         api={(a) => (viewApi = a)}
         onAct={onAct}
+        beforeSave={beforeSaveStorage}
         topBanners={
           <>
             <Show when={err()}>

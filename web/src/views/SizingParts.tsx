@@ -34,14 +34,50 @@ export interface MetaItem {
 }
 
 /** Compact toolbar, meta line, and tab description above a :rightsizing table or the projection page. */
-export function SizingBar(props: { meta: readonly MetaItem[]; note: JSX.Element; onExport: () => void }): JSX.Element {
+export function SizingBar(props: {
+  meta: readonly MetaItem[];
+  note: JSX.Element;
+  action?: JSX.Element;
+  tabs?: readonly { id: string; title: string }[];
+  activeTab?: string;
+  onTab?: (id: string) => void;
+  onPeriod?: () => void;
+  onGroup?: () => void;
+  onOptions?: () => void;
+  onRefresh?: () => void;
+  onExport: () => void;
+}): JSX.Element {
+  const items = () => [
+    ...(props.onPeriod ? [{ key: "p", label: "period", title: "Cycle period (p)", onClick: () => props.onPeriod!() }] : []),
+    ...(props.onGroup ? [{ key: "v", label: "group", title: "Cycle grouping (v)", onClick: () => props.onGroup!() }] : []),
+    ...(props.onOptions ? [{ key: "o", label: "options", title: "Report options (o)", onClick: () => props.onOptions!() }] : []),
+    ...(props.onRefresh ? [{ key: "r", label: "refresh", title: "Read again (r)", onClick: () => props.onRefresh!() }] : []),
+    { key: "x", label: "export", title: "Export the report: XLSX or CSV (x)", onClick: () => props.onExport() },
+  ];
   return (
     <div class="rs-bar">
+      <Show when={props.tabs?.length}>
+        <div class="rs-tabs" role="tablist" aria-label="Right-sizing sections">
+          <For each={props.tabs}>
+            {(t, i) => (
+              <button
+                type="button"
+                role="tab"
+                tabindex="-1"
+                aria-selected={t.id === props.activeTab}
+                class="rs-tab"
+                classList={{ "rs-tab-on": t.id === props.activeTab }}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => props.onTab?.(t.id)}
+              >
+                {i() + 1} {t.title}
+              </button>
+            )}
+          </For>
+        </div>
+      </Show>
       <div class="rs-bar-lead">
-        <ToolbarActions
-          label="Right-sizing actions"
-          items={[{ key: "x", label: "export", title: "Export the report: XLSX or CSV (x)", onClick: () => props.onExport() }]}
-        />
+        <ToolbarActions label="Right-sizing actions" items={items()} />
         <Show when={props.meta.length}>
           <div class="rs-meta">
             <For each={props.meta}>
@@ -60,6 +96,7 @@ export function SizingBar(props: { meta: readonly MetaItem[]; note: JSX.Element;
             </For>
           </div>
         </Show>
+        {props.action}
       </div>
       <p class="rs-desc">{props.note}</p>
     </div>
@@ -120,7 +157,7 @@ export function OptionsDialog(props: { opts: SizingOpts; params?: ReportParams; 
           </p>
         </Show>
         <div class="row">
-          <button type="submit" class="btn" disabled={!!problem()}>
+          <button type="submit" class="btn btn-save" disabled={!!problem()}>
             {"<OK>"}
           </button>
           <button type="button" class="btn btn-dim" onClick={() => setO({ ...EMPTY_OPTS })}>
@@ -157,6 +194,11 @@ export function ProjectionPage(props: {
   scope?: string;
   title: string;
   meta: readonly MetaItem[];
+  tabs?: readonly { id: string; title: string }[];
+  activeTab?: string;
+  onTab?: (id: string) => void;
+  onPeriod?: () => void;
+  onOptions?: () => void;
   onExport: () => void;
   api: (a: ProjectionApi) => void;
   /** The result for the export, or null when there is none. */
@@ -252,6 +294,11 @@ export function ProjectionPage(props: {
         <div class="tf-bar">
           <SizingBar
             meta={props.meta}
+            tabs={props.tabs}
+            activeTab={props.activeTab}
+            onTab={props.onTab}
+            onPeriod={props.onPeriod}
+            onOptions={props.onOptions}
             onExport={props.onExport}
             note={
               <>
@@ -286,7 +333,7 @@ export function ProjectionPage(props: {
                   </td>
                   <td>{num(t().users, (v) => setTarget(i, "users", v), `users of ${t().label || `row ${i + 1}`}`)}</td>
                   <td>
-                    <button type="button" class="btn btn-dim" aria-label={`remove ${t().label || `row ${i + 1}`}`} onClick={() => delTarget(i)}>
+                    <button type="button" class="btn btn-danger" aria-label={`remove ${t().label || `row ${i + 1}`}`} onClick={() => delTarget(i)}>
                       {"<x>"}
                     </button>
                   </td>
@@ -302,7 +349,7 @@ export function ProjectionPage(props: {
           <button type="button" class="btn btn-dim" onClick={addNs}>
             {"<Add a namespace with its own users>"}
           </button>
-          <button type="button" class="btn btn-dim" onClick={() => setInput(emptyProjection())}>
+          <button type="button" class="btn btn-danger" onClick={() => setInput(emptyProjection())}>
             {"<Clear>"}
           </button>
         </div>
@@ -326,7 +373,7 @@ export function ProjectionPage(props: {
                     <td>{num(n().current, (v) => setNs(i, "current", v), `${n().namespace || "namespace"}: users now`)}</td>
                     <Index each={input().targets}>{(t, k) => <td>{num(n().users[k] ?? "", (v) => setNsUsers(i, k, v), `${n().namespace || "namespace"}: users of ${t().label}`)}</td>}</Index>
                     <td>
-                      <button type="button" class="btn btn-dim" aria-label={`remove ${n().namespace || "namespace"}`} onClick={() => delNs(i)}>
+                      <button type="button" class="btn btn-danger" aria-label={`remove ${n().namespace || "namespace"}`} onClick={() => delNs(i)}>
                         {"<x>"}
                       </button>
                     </td>

@@ -186,7 +186,7 @@ export function Header(props: HeaderProps): JSX.Element {
           <Show when={props.onCluster}>
             {" "}
             <button type="button" class="link hdr-switch" tabindex="-1" aria-label="Switch cluster" title={`Switch cluster (:ctx), now ${me()?.clusterId ?? "default"}`} onMouseDown={(e) => e.preventDefault()} onClick={() => props.onCluster?.()}>
-              ⇄
+              ⇄ ▾
             </button>
           </Show>
           <Show when={props.cluster}>

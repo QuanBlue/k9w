@@ -260,7 +260,7 @@ export function MetricsDialog(props: {
               &lt;Test&gt;
             </button>
             <Show when={view()?.source === "override"}>
-              <button type="button" class="btn btn-dim" disabled={busy()} title="Go back to the deployment's Prometheus, or to none" onClick={() => clear()}>
+              <button type="button" class="btn btn-danger" disabled={busy()} title="Go back to the deployment's Prometheus, or to none" onClick={() => clear()}>
                 &lt;Remove&gt;
               </button>
             </Show>

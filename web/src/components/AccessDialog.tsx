@@ -270,7 +270,7 @@ export function AccessDialog(props: {
                     </Show>
                   </div>
                   <Show when={!lastAdmin(i)} fallback={<span class="ac-fixed" title={`Without this row ${ADMIN_GROUP} is admin on all namespaces; change its role or namespaces instead`} />}>
-                    <button type="button" class="btn btn-dim ac-del" aria-label={`remove row ${i + 1}`} title="Remove this entry" onClick={() => remove(i)}>
+                    <button type="button" class="btn btn-danger ac-del" aria-label={`remove row ${i + 1}`} title="Remove this entry" onClick={() => remove(i)}>
                       &lt;x&gt;
                     </button>
                   </Show>

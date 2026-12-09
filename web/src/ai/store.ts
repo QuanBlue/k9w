@@ -223,6 +223,7 @@ function create(ws: WsClient): Store {
       const r = await execute(card, force);
       if (!alive) return;
       setExecuting(false);
+      if (r.cancelled) return;
       if (r.conflict !== undefined) {
         // Not decided: the person sees what the other manager owns and may force it.
         setConflicts((c) => ({ ...c, [card.id]: r.conflict! }));

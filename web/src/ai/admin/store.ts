@@ -163,8 +163,13 @@ export function createAiAdminStore(api: AiAdminApi = realApi): AiAdminStore {
     loadError,
     form,
     edit(fn) {
+      const prevMetrics = form().metrics;
+      const next = fn(form());
       setError(null);
-      setForm((f) => fn(f));
+      setForm(next);
+      if (JSON.stringify(prevMetrics) !== JSON.stringify(next.metrics)) {
+        setMetricsCheck(null);
+      }
     },
     dirty,
     problems,
@@ -173,6 +178,7 @@ export function createAiAdminStore(api: AiAdminApi = realApi): AiAdminStore {
       setForm(saved());
       setError(null);
       setConflict(false);
+      setMetricsCheck(null);
     },
     error,
     conflict,

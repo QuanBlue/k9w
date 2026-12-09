@@ -205,7 +205,8 @@ body.splitting .ov-card {
 .ov-tr.ov-link {
   cursor: pointer;
 }
-.ov-card .ov-tr.ov-link:hover {
+.ov-card .ov-tr.ov-link:hover,
+.ov-detail .ov-tr.ov-link:hover {
   background: color-mix(in srgb, var(--rc) 14%, transparent);
 }
 /* A restart long ago: history, behind the current problems (the cursor bar shows it in full). */
@@ -750,6 +751,7 @@ body.splitting .ov-card {
 @media (max-width: 900px) {
   .ov-grid.ov-summary {
     flex-direction: column;
+    overflow-y: auto;
     gap: calc(var(--row-h) / 2 + 2px) 0;
   }
   .ov-col {

@@ -193,6 +193,39 @@ describe("SessionsDialog", () => {
     await flush();
     expect(textOf(t.root)).toContain("500 boom");
     t.dispose();
+
+    // End all other sessions when >1 non-current sessions exist
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/auth/sessions" && (!init?.method || init.method === "GET")) {
+          return jsonRes({
+            idleSeconds: 600,
+            sessions: [
+              session({ id: "cur", current: true }),
+              session({ id: "o1" }),
+              session({ id: "o2" }),
+            ],
+          });
+        }
+        calls.push(`${init?.method}:${url}:${String(init?.body ?? "")}`);
+        return jsonRes({});
+      }),
+    );
+    const tAll = mount();
+    await flush();
+    const endAllBtn = findAll(tAll.root, "button").find((b) => textOf(b).includes("End other sessions"))!;
+    expect(endAllBtn).toBeDefined();
+    endAllBtn.props.onClick();
+    expect(textOf(tAll.root)).toContain("Sign out all 2 other sessions");
+    findAll(tAll.root, "form")[0]!.props.onSubmit({ preventDefault: vi.fn() });
+    await flush();
+    expect(calls).toEqual([
+      'POST:/api/auth/sessions/revoke:{"id":"o1"}',
+      'POST:/api/auth/sessions/revoke:{"id":"o2"}',
+    ]);
+    tAll.dispose();
   });
 
   it("handles initial load failure, empty list focus fallback, and unmount while loading", async () => {

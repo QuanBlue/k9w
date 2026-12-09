@@ -13,17 +13,35 @@ export default function ConflictDialog(props: {
   theirs: string;
   mine: string;
   onReload: () => void;
+  onCopyMine?: () => void;
+  onOverwrite?: () => void;
   onClose: () => void;
 }): JSX.Element {
   const [diff, setDiff] = createSignal(false);
+  const [copied, setCopied] = createSignal(false);
   let keep!: HTMLButtonElement;
   onMount(() => keep.focus());
+
+  async function copyMine() {
+    if (props.onCopyMine) {
+      props.onCopyMine();
+      setCopied(true);
+      return;
+    }
+    try {
+      await navigator.clipboard?.writeText(props.mine);
+      setCopied(true);
+    } catch {
+      // Clipboard blocked; the user can copy from Diff.
+    }
+  }
+
   return (
     <Modal title={props.title} onCancel={props.onClose} danger class={diff() ? "dialog-diff" : ""} foot={<Hints items={[["tab", "next"], ["esc", "keep editing"]]} />}>
       <div class="auth-form">
         <div class="confirm-msg">
           <p>{props.message}.</p>
-          <p>Reload shows the object as it is now and drops your edits. While you keep editing, saving stays refused.</p>
+          <p>Reload shows the object as it is now and drops your edits. You can also copy your YAML, inspect the diff, or overwrite the latest cluster version.</p>
         </div>
         <Show when={diff()}>
           <p class="dim">
@@ -38,6 +56,14 @@ export default function ConflictDialog(props: {
         <div class="row">
           <button type="button" class="btn btn-danger" onClick={() => props.onReload()}>
             {"<Reload>"}
+          </button>
+          <Show when={props.onOverwrite}>
+            <button type="button" class="btn btn-danger" onClick={() => props.onOverwrite!()}>
+              {"<Overwrite cluster>"}
+            </button>
+          </Show>
+          <button type="button" class="btn" onClick={() => void copyMine()}>
+            {copied() ? "<Copied YAML>" : "<Copy my YAML>"}
           </button>
           <button type="button" class="btn" aria-pressed={diff()} onClick={() => setDiff(!diff())}>
             {diff() ? "<Hide diff>" : "<Diff>"}

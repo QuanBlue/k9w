@@ -1,7 +1,26 @@
 /* The change history: a note above the table, the diff under it and in the restore dialog. */
+.chg-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 1.5ch;
+  padding: 2px 1ch;
+}
 .chg-note {
-  color: var(--title);
-  padding: 0 1ch;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 1ch;
+  flex: 1 1 auto;
+  color: var(--info-label);
+  padding: 5px 10px;
+  border: 1px solid color-mix(in srgb, var(--info-label) 35%, var(--sep));
+  border-left: 3px solid var(--info-label);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--info-label) 8%, var(--bg));
+}
+.chg-tz {
+  margin-left: auto;
 }
 .chg-detail {
   display: flex;

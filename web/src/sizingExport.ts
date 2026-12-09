@@ -5,6 +5,7 @@
 
 import type { Period } from "./rightsizing";
 import { toGiB, verdictText, vmOf, type FullReport, type ProjectionResult, type ProjInput, type SizingOpts, type Tab } from "./sizing";
+import { formatCompactYMD, formatYMDHMS } from "./timezone";
 import { cellRef, colName, Style, xlsx, zip, type XCell, type XSheet } from "./xlsx";
 
 export type ColType = "text" | "int" | "gib" | "cores" | "num";
@@ -231,8 +232,8 @@ export function summary(d: ExportData): [string, string | number][] {
     ["Target utilisation of a machine (%)", r.params.targetUtilisationPercent],
     ["Machine size", vm ? `${vm.vcpu} vCPU / ${vm.ramGiB} GiB` : "not set"],
     ["Source of the numbers", r.source],
-    ["Report generated", r.generatedAt],
-    ["Exported", (d.now ?? new Date()).toISOString()],
+    ["Report generated", formatYMDHMS(r.generatedAt)],
+    ["Exported", formatYMDHMS(d.now ?? new Date())],
   ];
   const w = r.workloads;
   if (w?.available) out.push(["Workloads: containers", w.total.containers], ["Workloads: CPU request / p95 / suggested (cores)", `${cores(w.total.cpuRequest)} / ${cores(w.total.cpuP95)} / ${cores(w.total.cpuSuggested)}`], ["Workloads: memory request / p95 / suggested (GiB)", `${gib(w.total.memRequest)} / ${gib(w.total.memP95)} / ${gib(w.total.memSuggested)}`]);
@@ -402,12 +403,10 @@ export function xlsxOf(d: ExportData): Uint8Array {
 
 // ---- files ----
 
-const pad = (n: number) => String(n).padStart(2, "0");
-
 /** k9w-sizing-<cluster>-<period>-<yyyymmdd>.<ext> */
 export function fileName(cluster: string, period: string, ext: string, now: Date = new Date()): string {
   const safe = (cluster || "default").toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "default";
-  return `k9w-sizing-${safe}-${period}-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}.${ext}`;
+  return `k9w-sizing-${safe}-${period}-${formatCompactYMD(now)}.${ext}`;
 }
 
 export const MIME = {

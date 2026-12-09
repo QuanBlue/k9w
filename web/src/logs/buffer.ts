@@ -3,6 +3,7 @@
 
 import { matches, parseFilter, type ParsedFilter } from "../filter";
 import { FIELD_SEP } from "../regex";
+import { formatLogTimestamp } from "../timezone";
 
 export interface LogLine {
   /** Sequence number since the buffer was created/cleared. */
@@ -101,7 +102,9 @@ export class LogBuffer {
     // For an expression the prefix, the time and the line are fields: "^" anchors to each.
     const sep = this.filter?.test ? FIELD_SEP : " ";
     const tag = this.tags && l.tag ? l.tag.text + sep : "";
-    return matches((tag + l.ts + sep + l.text).toLowerCase(), this.filter);
+    const shownTs = l.ts ? formatLogTimestamp(l.ts) : "";
+    const tsField = shownTs && shownTs !== l.ts ? `${l.ts} ${shownTs}` : l.ts;
+    return matches((tag + tsField + sep + l.text).toLowerCase(), this.filter);
   }
 
   private add(l: LogLine) {
@@ -160,7 +163,7 @@ export class LogBuffer {
     this.reindex();
   }
 
-  private reindex() {
+  reindex() {
     this.fidx = [];
     this.fhead = 0;
     if (!this.filter) return;

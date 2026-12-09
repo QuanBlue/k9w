@@ -209,20 +209,31 @@ describe("the inline object storage settings", () => {
     dispose();
   });
 
-  it("saves after the summary (the secret masked) and a step-up, then waits for the restart", async () => {
+  it("auto-tests untested S3 changes on save (blocking on failure) and saves after the summary and step-up", async () => {
     const { root, dispose } = mount();
     await flush();
     type(root, "backup-s3-bucket", "my-bucket");
     type(root, "backup-s3-secret-access-key", SECRET);
+
+    // Untested save fails auto-test -> blocks summary modal
+    h.testResult = { ok: false, endpoint: "http://127.0.0.1:9000", bucket: "my-bucket", prefix: "k9w/", steps: [{ step: "write", ok: false, message: "denied" }] };
     press("settingSave");
     await flush();
+    expect(h.tests).toHaveLength(1);
+    expect(all(root).some((n) => n.props["data-modal"] !== undefined)).toBe(false);
+
+    // Next save auto-tests and succeeds -> opens summary modal and saves after submit
+    h.testResult = { ok: true, endpoint: "http://127.0.0.1:9000", bucket: "my-bucket", prefix: "k9w/", steps: [{ step: "write", ok: true, message: "ok" }] };
+    press("settingSave");
+    await flush();
+    expect(h.tests).toHaveLength(2);
     const dialog = all(root).find((n) => n.props["data-modal"] !== undefined)!;
     expect(textOf(dialog)).toContain("backup-s3-bucket");
     expect(textOf(dialog)).toContain("••••••••");
     expect(textOf(dialog)).not.toContain(SECRET);
     (findAll(dialog, "form")[0]!.props.onSubmit as (e: unknown) => void)({ preventDefault() {} });
     await vi.advanceTimersByTimeAsync(1500);
-    expect(h.stepUps).toBe(1);
+    expect(h.stepUps).toBe(3);
     expect(h.puts).toEqual([{ "backup-s3-bucket": "my-bucket", "backup-s3-secret-access-key": SECRET }]);
     expect(flash).toHaveBeenCalledWith("settings saved: k9w restarted", "info");
     dispose();

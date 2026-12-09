@@ -779,7 +779,7 @@ export const en: Section[] = [
             keys: [
               ["c", "Node: cordon (no new pods)", ["write", "admin"]],
               ["u", "Node: uncordon", ["write", "admin"]],
-              ["r", "Node: drain", ["write", "admin"]],
+              ["shift-r", "Node: drain", ["write", "admin"]],
               ["i", "Set images of a pod, workload or CronJob", "write"],
               ["h", "Rollout history (read only)"],
               ["r", "In the history: roll back to that revision", "write"],
@@ -791,7 +791,7 @@ export const en: Section[] = [
           {
             need: ["write", "admin"],
             steps: [
-              "Press `r` on the node and set grace period, timeout, DaemonSets, emptyDir data, unmanaged pods.",
+              "Press `shift-r` on the node and set grace period, timeout, DaemonSets, emptyDir data, unmanaged pods.",
               "Read the plan: pods to evict, pods that stay, pods that block.",
               "Press `<Drain>`. The node is cordoned and pods are evicted one by one.",
               "Uncordon with `u` when the work is done.",
@@ -1085,7 +1085,7 @@ export const en: Section[] = [
             steps: [
               "Press `a`; give an id (it becomes `/c/<id>/`) and a name.",
               "Paste a kubeconfig and pick a context, or give a token or client certificate with server URL and CA.",
-              "Press `Test`, then `Save` (or `Save anyway`).",
+              "Press `Test`, then `Save`.",
               "Apply the RBAC YAML (`y`) on that cluster as its administrator.",
               "Open the access table (`x`) and give users or groups a role and namespaces.",
             ],

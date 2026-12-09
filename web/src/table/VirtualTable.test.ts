@@ -304,7 +304,7 @@ describe("VirtualTable", () => {
     dispose();
   });
 
-  it("says No resources when the list is empty and no text was given", () => {
+  it("sets hover title tooltips on long cells even without rowActions, and says No resources when empty", () => {
     const root = createNode("root");
     const dispose = createRoot((d) => {
       const m = createTableModel();
@@ -312,12 +312,15 @@ describe("VirtualTable", () => {
       m.apply({ id: "1", t: "rows", rows: [] });
       const rDispose = render(() => createComponent(VirtualTable as any, { model: m, id: "x", label: "X" }) as any, root);
       return () => {
+        expect(textOf(root)).toContain("No resources");
+        m.apply({ id: "1", t: "rows", rows: [{ uid: "p1", ns: "default", name: "very-long-pod-name", cells: ["very-long-pod-name"] }] });
+        const cell = allNodes(root, (n) => n.props.role === "gridcell")[0]!;
+        expect(cell.props.title).toBe("very-long-pod-name");
         rDispose();
         m.dispose();
         d();
       };
     });
-    expect(textOf(root)).toContain("No resources");
     dispose();
   });
 

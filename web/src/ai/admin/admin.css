@@ -26,6 +26,14 @@
 .aia-note {
   margin: 4px 0 8px;
 }
+.aia-rebind {
+  padding: 7px 11px;
+  border: 1px solid color-mix(in srgb, var(--pending) 45%, var(--sep));
+  border-left: 3px solid var(--pending);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--pending) 10%, var(--bg));
+  color: var(--pending);
+}
 .aia-empty {
   margin: 8px 0 8px 4ch;
 }
@@ -75,6 +83,9 @@
   padding: 6px 1ch 6px calc(4ch - 3px);
   position: relative;
   cursor: default;
+}
+.aia-row:not(.aia-sel):hover {
+  background: color-mix(in srgb, var(--text) 5%, transparent);
 }
 .aia-row.aia-sel {
   background: color-mix(in srgb, var(--cursor-bg) 16%, transparent);
@@ -196,7 +207,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 3ch;
-  height: calc(var(--row-h) + 4px);
+  min-height: calc(var(--row-h) + 4px);
 }
 .aia-keyline {
   padding-top: 10px;
@@ -417,6 +428,9 @@
   white-space: nowrap;
   cursor: pointer;
 }
+.aia-combo-opt:not(.aia-combo-hi):hover {
+  background: color-mix(in srgb, var(--cursor-bg) 22%, transparent);
+}
 .aia-combo-hi {
   background: var(--cursor-bg);
   color: var(--cursor-fg);
@@ -445,7 +459,13 @@
   grid-template-columns: auto 10ch 1fr;
   align-items: baseline;
   column-gap: 1.5ch;
+  padding: 3px 6px;
+  margin-left: -6px;
+  border-radius: 3px;
   cursor: pointer;
+}
+.aia-guard-opt:hover {
+  background: color-mix(in srgb, var(--cursor-bg) 14%, transparent);
 }
 .aia-guard-name {
   font-weight: bold;

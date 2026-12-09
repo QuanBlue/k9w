@@ -1,14 +1,15 @@
 /* "My API keys" dialog (:aikeys) */
 .aikeys {
+  width: min(640px, 92vw);
   min-width: min(64ch, 90vw);
   outline: none;
 }
 .aikeys-row {
   display: grid;
-  grid-template-columns: minmax(12ch, auto) 1fr;
-  gap: 2px 1.5ch;
+  grid-template-columns: minmax(0, 1fr) minmax(24ch, auto);
+  gap: 4px 1.5ch;
   align-items: center;
-  padding: 4px 0;
+  padding: 6px 0;
   border-top: 1px solid var(--sep);
 }
 .aikeys-name {
@@ -16,6 +17,7 @@
   color: var(--text);
 }
 .aikeys-id {
+  justify-self: end;
   color: var(--dim);
 }
 .aikeys-state {

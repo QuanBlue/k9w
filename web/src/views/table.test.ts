@@ -372,10 +372,30 @@ describe("ResourceList", () => {
     // Delete dialog -> type confirmation name & submit
     act("delete");
     expect(textOf(t.root)).toContain("Delete Pod default/p1");
+    expect(textOf(t.root)).not.toContain("Protected namespace");
     findAll(t.root, "input")[0]!.props.onInput({ currentTarget: { value: "p1" } });
     findAll(t.root, "form")[0]!.props.onSubmit({ preventDefault() {} });
     await vi.advanceTimersByTimeAsync(10);
     expect(h.deleteObject).toHaveBeenCalled();
+
+    // Protected namespace warning on Delete + rowActions ⋯ button
+    const rowMenuSpy = vi.fn();
+    const { setRowMenuSource } = await import("../components/ContextMenu");
+    setRowMenuSource(rowMenuSpy);
+    const raRoot = createNode("root");
+    const stopRa = render(() => h.vtProps.rowActions("default/p1"), raRoot);
+    const moreBtn = findAll(raRoot, "button")[0]!;
+    moreBtn.props.onClick({ stopPropagation() {}, clientX: 5, clientY: 6, currentTarget: {} });
+    expect(rowMenuSpy).toHaveBeenCalledTimes(1);
+    stopRa();
+    setRowMenuSource(undefined);
+
+    const tp = mountList("/ns/kube-system/pods", podRes);
+    tp.frame({ id: "1", t: "cols", cols: [{ name: "NAME", priority: 0 }] });
+    tp.frame({ id: "1", t: "rows", rows: [{ uid: "kube-system/coredns", ns: "kube-system", name: "coredns", cells: ["coredns"] }] });
+    tp.view().act({ action: "delete" } as Binding, {} as KeyboardEvent);
+    expect(textOf(tp.root)).toContain("Protected namespace (kube-system): deleting resources here can disrupt the cluster.");
+    tp.dispose();
 
     // Kill dialog -> type confirmation name & submit with error to exercise write() catch
     h.deleteObject.mockRejectedValueOnce(new Error("forbidden"));
@@ -1087,5 +1107,36 @@ describe("ContainersList: watch frames", () => {
     await vi.advanceTimersByTimeAsync(1010);
     expect(h.getObjectJson).toHaveBeenCalledTimes(2);
     dispose();
+  });
+});
+
+describe("TableFrame controls", () => {
+  it("renders <Reconnect now> on stale/err banners and <Clear filter> when filter hides rows", () => {
+    const t = makeEnv("/ns/default/pods");
+    const m = createTableModel();
+    m.apply({ id: "1", t: "cols", cols: [{ name: "NAME", priority: 0 }] });
+    m.apply({ id: "1", t: "stale", code: 504, message: "watch paused" });
+    m.setFilter("missing");
+    const onClearFilter = vi.fn();
+    const onReconnect = vi.fn();
+    const root = createNode("root");
+    const dispose = render(
+      () =>
+        createComponent(EnvCtx.Provider as any, {
+          value: t.env,
+          get children() {
+            return createComponent(TableFrame as any, { m, title: "Pods", scope: "default", namespaced: true, label: "Pods", onClearFilter, onReconnect });
+          },
+        }) as any,
+      root,
+    );
+    const reconn = findAll(root, "button").find((b) => textOf(b).includes("Reconnect now"))!;
+    reconn.props.onClick();
+    expect(onReconnect).toHaveBeenCalledTimes(1);
+    const clr = findAll(root, "button").find((b) => textOf(b).includes("Clear filter"))!;
+    clr.props.onClick();
+    expect(onClearFilter).toHaveBeenCalledTimes(1);
+    dispose();
+    m.dispose();
   });
 });

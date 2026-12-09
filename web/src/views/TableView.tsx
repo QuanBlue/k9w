@@ -6,7 +6,8 @@ import { withStepUp } from "../auth/stepup";
 import type { ForwardTarget } from "../components/PortForwardDialog";
 import { ConfirmDialog, ScaleDialog } from "../components/Dialogs";
 import { isBindingRes, RBAC_GROUP, roleRefTarget } from "../rbac";
-import { isBulkAction, SINGLE_ONLY, type BulkAction, type BulkRow } from "../bulk";
+import { isBulkAction, riskyNamespaces, SINGLE_ONLY, type BulkAction, type BulkRow } from "../bulk";
+import { openRowMenu } from "../components/ContextMenu";
 import { PropagationField } from "../components/Propagation";
 import { buildContainerRows, CONTAINER_COLS, type PodLike } from "../containers";
 import { aggregatesLogs, enterAction, podQueryFor, type PodQuery } from "../drill";
@@ -156,6 +157,10 @@ export function TableFrame(props: {
   rowActions?: (key: string) => JSX.Element;
   /** Rows can be marked for a bulk action. */
   markable?: boolean;
+  /** Called by the "<Clear filter>" button when a filter hides every row. */
+  onClearFilter?: () => void;
+  /** Called by the "<Reconnect now>" button on stale or watch-error banners. */
+  onReconnect?: () => void;
 }): JSX.Element {
   const m = props.m;
   const env = useEnv();
@@ -175,7 +180,7 @@ export function TableFrame(props: {
     return s && !m.loading() ? `[stale ${Math.max(0, Math.floor((now() - s.since) / 1000))}s]` : undefined;
   };
   return (
-    <Frame title={{ name: props.title, scope: props.titleScope ?? props.scope, count: countText(m), filter: m.filter() || undefined, extra: [props.extra, m.markedCount() ? `<${m.markedCount()} marked>` : undefined, staleTag()].filter(Boolean).join(" ") || undefined }}>
+    <Frame title={{ name: props.title, scope: props.titleScope ?? props.scope, namespaced: props.namespaced, count: countText(m), filter: m.filter() || undefined, extra: [props.extra, m.markedCount() ? `<${m.markedCount()} marked>` : undefined, staleTag()].filter(Boolean).join(" ") || undefined }}>
       {/* Single wrapper: keeps Solid's array reconciliation on <Frame> from re-inserting #main-grid (blurring it) when a banner or footer toggles. */}
       <div style={{ display: "contents" }}>
         <Show when={m.stale()}>
@@ -183,6 +188,18 @@ export function TableFrame(props: {
             <Banner level="warn">
               {m.loading() ? "Still waiting: " : "Not updating, these rows are old: "}
               {s().message}. Trying again.
+              <Show when={props.onReconnect || env.ws?.retryNow}>
+                {" "}
+                <button
+                  type="button"
+                  class="btn banner-jump"
+                  tabindex="-1"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => (props.onReconnect ? props.onReconnect() : env.ws?.retryNow?.())}
+                >
+                  &lt;Reconnect now&gt;
+                </button>
+              </Show>
             </Banner>
           )}
         </Show>
@@ -196,6 +213,18 @@ export function TableFrame(props: {
               {err().code ? `${err().code}: ` : ""}
               {err().message}
               {m.total() > 0 ? ". These rows are old." : ""}
+              <Show when={props.onReconnect || env.ws?.retryNow}>
+                {" "}
+                <button
+                  type="button"
+                  class="btn banner-jump"
+                  tabindex="-1"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => (props.onReconnect ? props.onReconnect() : env.ws?.retryNow?.())}
+                >
+                  &lt;Reconnect now&gt;
+                </button>
+              </Show>
             </Banner>
           )}
         </Show>
@@ -225,6 +254,17 @@ export function TableFrame(props: {
               <span class="empty-text">{empty().text}</span>
               <Show when={empty().hint}>
                 <span class="empty-hint">{empty().hint}</span>
+              </Show>
+              <Show when={m.filter()}>
+                <button
+                  type="button"
+                  class="btn btn-dim empty-clear"
+                  tabindex="-1"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => (props.onClearFilter ? props.onClearFilter() : m.setFilter(""))}
+                >
+                  &lt;Clear filter&gt;
+                </button>
               </Show>
             </>
           }
@@ -295,8 +335,9 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
   createEffect(on(m.sort, (s) => toAddress({ sort: sortParam(s) || undefined }), { defer: true }));
 
   let focused = false;
+  const [reconnectTick, setReconnectTick] = createSignal(0);
   createEffect(
-    on(labelSel, (labels) => {
+    on([labelSel, reconnectTick], ([labels]) => {
       const r = props.route;
       const lr = listRes();
       let unsub: (() => void) | undefined;
@@ -714,6 +755,34 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
         notice={notice()}
         explain={(code) => (code === 400 && labelSel() ? "The cluster refused the label filter. " : "")}
         onActivate={activate}
+        onClearFilter={() => {
+          m.setFilter("");
+          commitFilter("");
+        }}
+        onReconnect={() => {
+          env.ws?.retryNow?.();
+          setReconnectTick((n) => n + 1);
+        }}
+        rowActions={(key) => (
+          <span class="adm-row-acts" role="group" aria-label="Row actions">
+            <button
+              type="button"
+              class="adm-ra adm-act-more"
+              tabindex="-1"
+              aria-label="Row actions"
+              title="Actions"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={(e) => {
+                e.stopPropagation();
+                m.selectKeyWhere((r) => r.uid === key);
+                const rect = e.currentTarget.getBoundingClientRect?.();
+                openRowMenu({ x: rect?.left ?? e.clientX ?? 0, y: rect?.bottom ?? e.clientY ?? 0 });
+              }}
+            >
+              ⋯
+            </button>
+          </span>
+        )}
         markable={!helm()}
       />
       <Show when={bulk()} keyed>
@@ -808,19 +877,33 @@ export function ResourceList(props: { route: Route; res: ResourceInfo }): JSX.El
               onConfirm={() => void write("kill", () => deleteObject(rowPath(d.row), true), `killed ${rowText(d.row)}`)}
             />
           ) : (
-            <ConfirmDialog
-              title="Delete"
-              danger
-              confirmLabel="Delete"
-              typeName={d.row.name}
-              message={<p>Delete {rowText(d.row)}?</p>}
-              extra={<PropagationField value={propagation()} onChange={setPropagation} />}
-              onCancel={closeDlg}
-              onConfirm={() => {
-                const p = propagation();
-                void write("delete", () => deleteObject(rowPath(d.row), false, undefined, p), `deleted ${rowText(d.row)}`);
-              }}
-            />
+            (() => {
+              const protNs = riskyNamespaces([{ key: "", ns: d.row.ns, name: d.row.name }], listRes(), env.me.protectedNamespaces);
+              return (
+                <ConfirmDialog
+                  title="Delete"
+                  danger
+                  confirmLabel="Delete"
+                  typeName={d.row.name}
+                  message={
+                    <>
+                      <p>Delete {rowText(d.row)}?</p>
+                      <Show when={protNs.length > 0}>
+                        <p class="confirm-warn">
+                          Protected namespace ({protNs[0]}): deleting resources here can disrupt the cluster.
+                        </p>
+                      </Show>
+                    </>
+                  }
+                  extra={<PropagationField value={propagation()} onChange={setPropagation} />}
+                  onCancel={closeDlg}
+                  onConfirm={() => {
+                    const p = propagation();
+                    void write("delete", () => deleteObject(rowPath(d.row), false, undefined, p), `deleted ${rowText(d.row)}`);
+                  }}
+                />
+              );
+            })()
           )
         }
       </Show>

@@ -152,6 +152,19 @@ describe("conflict state of a proposal card", () => {
     expect(st.state().items).toEqual([]);
   });
 
+  it("cancelling step-up during confirm leaves the proposal pending and retryable", async () => {
+    const { st } = withCard();
+    fakeFetch([err(401, "stepup_required")]);
+    const p = st.confirm();
+    const { finishStepUp, stepUpPending } = await import("../auth/stepup");
+    await vi.waitFor(() => expect(stepUpPending()).toBe(true));
+    finishStepUp(false);
+    await p;
+    expect(st.state().items.find((i) => i.kind === "proposal")!.outcome).toBeUndefined();
+    expect(st.state().waiting).toBe("proposal");
+    disposeAiStore();
+  });
+
   it("stopping a turn keeps the text that was already shown, then the note", () => {
     const f = fakeWs();
     const st = aiStore(f.ws);

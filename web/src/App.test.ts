@@ -1609,6 +1609,31 @@ describe("App: less common routes, commands and keys", () => {
     runCmd("ai");
     captured.dialogs.get("AiHost").onMode?.("full");
     press("/");
+
+    // [data-menu] blocks app keys when help is closed; Toolbar "? Help" opens Help directly
+    (document as any).querySelector = (sel: string) => (sel === "[data-menu]" ? {} : null);
+    captured.helpProps = null;
+    press("?");
+    expect(captured.helpProps).toBeNull();
+    (document as any).querySelector = () => null;
+    const helpBtn = findAll(m.root, "button").find((b) => textOf(b).includes("? Help"))!;
+    helpBtn.props.onClick();
+    expect(captured.helpProps).not.toBeNull();
+    captured.helpProps.onClose();
+
+    // openNsPicker opens NsPicker and switches namespace on pick
+    captured.env!.openNsPicker?.();
+    await vi.waitFor(() => expect(captured.dialogs.has("the namespace picker")).toBe(true));
+    captured.dialogs.get("the namespace picker").onPick("shop");
+    expect(m.router.route()).toMatchObject({ ns: "shop" });
+
+    // Deep-linked URL steps up gracefully instead of dead-ending at top level
+    m.router.navigate({ ns: "shop", resource: "pods", name: "p1", view: "yaml" });
+    (m.router.loc() as any).stack.length = 0;
+    captured.env!.back();
+    expect(m.router.route()).toMatchObject({ ns: "shop", resource: "pods", name: "p1" });
+    captured.env!.back();
+    expect(m.router.route()).toMatchObject({ ns: "shop", resource: "pods" });
     m.dispose();
   });
 });

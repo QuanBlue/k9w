@@ -4,7 +4,7 @@ import { ApiError } from "../api";
 import type { Binding } from "../keys";
 import type { ResourceInfo } from "../resources";
 import type { Route } from "../router";
-import { createComponent, createNode, render, textOf } from "../test/renderer";
+import { createComponent, createNode, findAll, render, textOf } from "../test/renderer";
 import { EditView } from "./EditView";
 import { EnvCtx, type Env, type ViewHandle } from "./env";
 
@@ -21,6 +21,7 @@ const h = vi.hoisted(() => ({
   editorCallbacks: null as any,
   editorFocus: vi.fn(),
   editorDestroy: vi.fn(),
+  editorSetVim: vi.fn(),
   editorSetValue: vi.fn((v: string) => {
     h.editorText = v;
   }),
@@ -54,6 +55,7 @@ vi.mock("../editor/cm", () => ({
     return {
       value: () => h.editorText,
       setValue: (v: string) => h.editorSetValue(v),
+      setVim: (on: boolean) => h.editorSetVim(on),
       focus: () => h.editorFocus(),
       destroy: () => h.editorDestroy(),
     };
@@ -146,6 +148,7 @@ beforeEach(() => {
   h.editorCallbacks = null;
   h.editorFocus.mockReset();
   h.editorDestroy.mockReset();
+  h.editorSetVim.mockReset();
   h.editorSetValue.mockClear();
   h.conflictProps = null;
   h.leaveProps = null;
@@ -232,9 +235,23 @@ describe("EditView", () => {
     (h as any).setGone("deleted");
     expect(textOf(t.root)).toContain("[deleted]");
 
-    // Escape in ready phase does NOT call env.back()
+    // Escape in ready phase does NOT call env.back() while Vim is On, but calls env.back() when Vim is Off
     t.view().act({ action: "escape" } as Binding, {} as KeyboardEvent);
     expect(t.back).not.toHaveBeenCalled();
+    findAll(t.root, "button").find((b) => textOf(b).includes("Vim:"))!.props.onClick();
+    expect(h.editorSetVim).toHaveBeenLastCalledWith(false);
+    expect(textOf(t.root)).toContain("-- STANDARD --");
+    t.view().act({ action: "escape" } as Binding, {} as KeyboardEvent);
+    expect(t.back).toHaveBeenCalledTimes(1);
+    findAll(t.root, "button").find((b) => textOf(b).includes("Vim:"))!.props.onClick();
+    expect(h.editorSetVim).toHaveBeenLastCalledWith(true);
+    t.back.mockClear();
+
+    // exWrite / exWriteQuit / exQuit actions
+    h.applyYaml.mockResolvedValue({ yaml: "v1" });
+    t.view().act({ action: "exWrite" } as Binding, {} as KeyboardEvent);
+    await flush();
+    expect(h.applyYaml).toHaveBeenCalled();
 
     // Clean guard & beforeunload
     expect(h.routerGuard!({}, vi.fn())).toBe(true);
@@ -348,11 +365,23 @@ describe("EditView", () => {
     await flush();
     expect(h.conflictProps?.message).toBe("still conflicting");
 
-    // ConflictDialog onClose
+    // ConflictDialog onClose, then onOverwrite (re-fetches version, merges, and applies)
     h.conflictProps.onClose();
     await flush();
+    h.applyYaml.mockRejectedValueOnce(new ApiError(409, "edit_conflict", "still conflicting")).mockResolvedValueOnce({ yaml: "overwritten" });
+    h.rebase.mockReturnValueOnce(null);
+    h.getObjectYaml.mockResolvedValueOnce({ yaml: "theirs-2" }).mockResolvedValueOnce({ yaml: "theirs-3" });
+    h.withVersionOf.mockReturnValueOnce("mine-v3");
+    h.editorCallbacks.onWrite();
+    await flush();
+    await h.conflictProps.onOverwrite();
+    await flush();
+    expect(h.withVersionOf).toHaveBeenCalledWith(expect.any(String), "theirs-3");
+    expect(h.editorSetValue).toHaveBeenCalledWith("mine-v3");
 
     // Re-trigger conflict with rebase returning null -> onReload
+    h.applyYaml.mockRejectedValueOnce(new ApiError(409, "edit_conflict", "still conflicting"));
+    h.getObjectYaml.mockResolvedValueOnce({ yaml: "theirs-4" });
     h.rebase.mockReturnValueOnce(null);
     h.editorCallbacks.onWrite();
     await flush();

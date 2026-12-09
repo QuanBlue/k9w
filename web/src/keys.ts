@@ -358,11 +358,11 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["r"], action: "restart", help: "Restart", ctx: "restart", group: "resource", hint: true },
   { keys: ["x"], action: "decode", help: "Decode", ctx: "secret", group: "resource", hint: true },
   { keys: ["Enter", "x"], action: "reveal", help: "Reveal the values", ctx: "reveal", group: "resource", hint: true },
-  // nodes, images, rollouts and CronJobs (the k9s keys: c u r on nodes, i set image,
+  // nodes, images, rollouts and CronJobs (c u shift-r on nodes, i set image,
   // t trigger, s suspend or resume). k9s has no rollout history key; h is free in lists.
   { keys: ["c"], action: "cordon", help: "Cordon", ctx: "node", group: "resource", hint: true },
   { keys: ["u"], action: "uncordon", help: "Uncordon", ctx: "node", group: "resource", hint: true },
-  { keys: ["r"], action: "drain", help: "Drain", ctx: "node", group: "resource", hint: true },
+  { keys: ["R"], action: "drain", help: "Drain", ctx: "node", group: "resource", hint: true },
   { keys: ["i"], action: "setImage", help: "Set image", ctx: "image", group: "resource", hint: true },
   { keys: ["t"], action: "trigger", help: "Trigger", ctx: "cronjob", group: "resource", hint: true },
   { keys: ["s"], action: "suspend", help: "Suspend / Resume", ctx: "cronjob", group: "resource", hint: true },

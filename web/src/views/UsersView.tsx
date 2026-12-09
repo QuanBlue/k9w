@@ -31,7 +31,8 @@ import {
   type SignInStatus,
 } from "../api";
 import { groupReachSummary, reachSummary } from "../access";
-import { isGroupAction, MANAGED_GROUPS_TEXT } from "../adminSettings";
+import { adminRoute } from "../admin";
+import { isGroupAction, MANAGED_GROUPS_TEXT, presetSettingFocus } from "../adminSettings";
 import { withStepUp } from "../auth/stepup";
 import { EnrollLinkDialog, PromotedLinksDialog, ScopedUserDialog, UserDialog } from "../components/AccountDialogs";
 import { BUILTIN_GROUPS } from "../roles";
@@ -710,7 +711,19 @@ export function UsersView(): JSX.Element {
               {(p) => (
                 <div class="us-warn" role="alert">
                   <b>Untrusted proxy:</b> {p().peer} sends X-Forwarded-For or Forwarded but is not in trusted-proxies, so every client behind it shares one
-                  address. Add it to trusted-proxies (:settings); until then its limit per address is relaxed.
+                  address. Add it to trusted-proxies (Admin › Server → trusted-proxies); until then its limit per address is relaxed.{" "}
+                  <Show when={isSuperAdmin(env.me) && env.router?.navigate}>
+                    <button
+                      type="button"
+                      class="btn banner-jump"
+                      onClick={() => {
+                        presetSettingFocus("trusted-proxies");
+                        env.router.navigate(adminRoute("server"));
+                      }}
+                    >
+                      Open Server →
+                    </button>
+                  </Show>
                 </div>
               )}
             </Show>
@@ -724,7 +737,19 @@ export function UsersView(): JSX.Element {
             <Show when={passkeyHostLine(signin())}>
               {(t) => (
                 <div class="us-warn" role="status" aria-label="Passkeys of another host name">
-                  {t()}
+                  {t()}{" "}
+                  <Show when={isSuperAdmin(env.me) && env.router?.navigate}>
+                    <button
+                      type="button"
+                      class="btn banner-jump"
+                      onClick={() => {
+                        presetSettingFocus("external-url");
+                        env.router.navigate(adminRoute("server"));
+                      }}
+                    >
+                      Open Server →
+                    </button>
+                  </Show>
                 </div>
               )}
             </Show>

@@ -288,9 +288,9 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     expect(byProp(root, "id", "al-inc-podfailed")).toHaveLength(0);
     click(one(root, "aria-label", "Edit Pod failed namespaces"));
     const incPod = one(root, "id", "al-inc-podfailed");
-    (incPod.props.onChange as (e: unknown) => void)({ currentTarget: { value: "web, api" } });
+    (incPod.props.onInput as (e: unknown) => void)({ currentTarget: { value: "web, api" } });
     const excPod = one(root, "id", "al-exc-podfailed");
-    (excPod.props.onChange as (e: unknown) => void)({ currentTarget: { value: "kube-system" } });
+    (excPod.props.onInput as (e: unknown) => void)({ currentTarget: { value: "kube-system" } });
     click(one(root, "aria-label", "Done editing Pod failed namespaces"));
     expect(textOf(root)).toContain("only: web, api · except: kube-system");
     const repIn = one(root, "id", "al-in-repeat");
@@ -299,7 +299,7 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     (maxIn.props.onInput as (e: unknown) => void)({ currentTarget: { value: "30" } });
     click(one(root, "id", "al-in-chat"));
     const nsIn = one(root, "id", "al-in-ns");
-    (nsIn.props.onChange as (e: unknown) => void)({ currentTarget: { value: "web" } });
+    (nsIn.props.onInput as (e: unknown) => void)({ currentTarget: { value: "web" } });
 
     expect(textOf(one(root, "aria-label", "Save actions"))).toContain("changes");
 

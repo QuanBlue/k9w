@@ -207,6 +207,40 @@ describe("ProjectionPage", () => {
     buttons(empty, "export (x)")[0]!.props.onClick({ stopPropagation: vi.fn() });
     expect(onExport).toHaveBeenCalledTimes(1);
     stop();
+
+    // SizingBar with clickable tabs and toolbar callbacks renders interactive controls
+    const onTab = vi.fn();
+    const onPeriod = vi.fn();
+    const onGroup = vi.fn();
+    const onOptions = vi.fn();
+    const onRefresh = vi.fn();
+    const withTabs = createNode("root");
+    const stopTabs = render(
+      () =>
+        createComponent(SizingBar as any, {
+          meta: [],
+          note: "with tabs",
+          tabs: [{ id: "workloads", title: "Workloads" }, { id: "nodes", title: "Nodes" }],
+          activeTab: "workloads",
+          onTab,
+          onPeriod,
+          onGroup,
+          onOptions,
+          onRefresh,
+          onExport,
+        }) as any,
+      withTabs,
+    );
+    const tabs = findAll(withTabs, "button").filter((b) => b.props.role === "tab");
+    expect(tabs).toHaveLength(2);
+    expect(tabs[0]!.props["aria-selected"]).toBe(true);
+    tabs[1]!.props.onClick();
+    expect(onTab).toHaveBeenCalledWith("nodes");
+    for (const [lbl, spy] of [["period (p)", onPeriod], ["group (v)", onGroup], ["options (o)", onOptions], ["refresh (r)", onRefresh]] as const) {
+      buttons(withTabs, lbl)[0]!.props.onClick({ stopPropagation: vi.fn() });
+      expect(spy).toHaveBeenCalledTimes(1);
+    }
+    stopTabs();
   });
 
   it("asks for the projection a moment after the last key and shows the numbers", async () => {

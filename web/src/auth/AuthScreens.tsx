@@ -10,7 +10,7 @@ import { DialogBox, Hints } from "../components/MenuBox";
 import { ApiError, choosePassword, enrollConfirm, enrollStart, errorText, getAuthMethods, login, logout, stepUp, verifyRecovery, verifyTotp, waitText, type AuthMethods } from "../api";
 import type { AuthEvent } from "./machine";
 import { Logo } from "../components/Logo";
-import { finishStepUp } from "./stepup";
+import { finishStepUp, stepUpAction } from "./stepup";
 import { CODE_LENGTH, CodeInput } from "./CodeInput";
 import { MIN_PASSWORD } from "./password";
 import { PasswordInput } from "../components/PasswordInput";
@@ -817,7 +817,9 @@ export function StepUpDialog(): JSX.Element {
         if (!alive) return;
         setMethods(m);
         // A passkey is the first choice, unless a code is being typed.
-        if (code() === "") queueMicrotask(() => alive && (passkeyButton ?? input ?? cancelButton).focus());
+        if (code() === "" && document.activeElement !== input) {
+          queueMicrotask(() => alive && code() === "" && document.activeElement !== input && (passkeyButton ?? input ?? cancelButton).focus());
+        }
       })
       .catch(() => {});
   });
@@ -834,7 +836,7 @@ export function StepUpDialog(): JSX.Element {
     if (!r.error || !alive) return;
     rl.note(r.error.ex);
     setErr(r.error.text);
-    passkeyButton?.focus();
+    if (document.activeElement !== input && code() === "") passkeyButton?.focus();
   }
 
   async function submit(e?: Event) {
@@ -890,6 +892,11 @@ export function StepUpDialog(): JSX.Element {
       }}
     >
       <DialogBox title="Verify it's you" titleId="stepup-title" class="dialog-auth" foot={<Hints items={[["enter", "verify"], ["esc", "cancel"]]} />}>
+        <Show when={stepUpAction()}>
+          <p class="auth-action">
+            <b>Confirming:</b> {stepUpAction()}
+          </p>
+        </Show>
         <p class="auth-help">This action needs a recent two-factor verification. {help()}</p>
         <form
           class="auth-form"

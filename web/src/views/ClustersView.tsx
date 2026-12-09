@@ -46,7 +46,7 @@ import { CLUSTER_EDIT_TABS, generalBody, saveFlashText, type ClusterEditExtraTab
 import { ConfirmDialog } from "../components/Dialogs";
 import type { PrimaryValues } from "../components/PrimaryDialog";
 import { RbacDialog } from "../components/RbacDialog";
-import { CLUSTER_COLS, alertClass, clusterBody, clusterRows, errorDetail, lookClass, modeClass, rbacClass, statusClass, testSummary, type ClusterForm, type Look } from "../clusters";
+import { CLUSTER_COLS, alertClass, clusterBody, clusterRows, errorDetail, lookClass, modeClass, rbacClass, statusClass, takeClusterEditPreset, testSummary, type ClusterForm, type Look } from "../clusters";
 import { ClusterMark } from "../components/ClusterMark";
 import { columnUnderMouse, GlossaryDialog } from "../components/GlossaryDialog";
 import { CLUSTER_PAGES, pageOfColumn } from "../glossary";
@@ -139,6 +139,11 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
         setErr(null);
         rebuild();
         first = false;
+        const preset = takeClusterEditPreset();
+        if (preset) {
+          const hit = (preset.clusterId ? r.clusters.find((c) => c.id === preset.clusterId) : undefined) ?? r.clusters.find((c) => c.primary) ?? r.clusters[0];
+          if (hit) setDlg({ k: "edit", cluster: hit, tab: preset.tab });
+        }
       })
       .catch((e) => {
         if (!alive) return;

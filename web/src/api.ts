@@ -784,6 +784,7 @@ export interface AuditEvent {
   namespace?: string;
   name?: string;
   outcome: string;
+  detail?: string;
 }
 
 export interface AuditQuery {

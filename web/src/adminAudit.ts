@@ -1,7 +1,7 @@
 // The audit log section: query building, table rows, merging a refreshed first page.
 
 import type { AuditEvent, AuditPage, AuditQuery } from "./api";
-import { formatMDHMS } from "./timezone";
+import { formatYMDHMS } from "./timezone";
 import type { Col, Row } from "./ws/protocol";
 
 export const AUDIT_COLS: Col[] = [
@@ -13,6 +13,7 @@ export const AUDIT_COLS: Col[] = [
   { name: "NAME", priority: 0 },
   { name: "OUTCOME", priority: 0 },
   { name: "SOURCE", priority: 1 },
+  { name: "DETAIL", priority: 1 },
 ];
 
 export const AUDIT_PAGE = 200;
@@ -48,9 +49,9 @@ export function auditQueryString(q: AuditQuery): string {
   return p.toString();
 }
 
-/** Formatted "MM-DD HH:MM:SS" in the configured server timezone (or browser local); the text as it came when it is not a date. */
+/** Formatted "YYYY-MM-DD HH:MM:SS" in the configured server timezone (or browser local); the text as it came when it is not a date. */
 export function shortTime(iso: string): string {
-  return formatMDHMS(iso, undefined, iso);
+  return formatYMDHMS(iso, undefined, iso);
 }
 
 /**
@@ -62,7 +63,7 @@ export function auditRows(events: readonly AuditEvent[]): Row[] {
     uid: String(i),
     ns: "",
     name: String(i),
-    cells: [shortTime(e.time), e.user, e.action, e.resource, e.namespace ?? "", e.name ?? "", e.outcome, e.sourceIP ?? ""],
+    cells: [shortTime(e.time), e.user, e.action, e.resource, e.namespace ?? "", e.name ?? "", e.outcome, e.sourceIP ?? "", e.detail ?? ""],
   }));
 }
 

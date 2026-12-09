@@ -7,6 +7,7 @@
 import { createSignal } from "solid-js";
 
 const [serverTimezone, setServerTimezone] = createSignal("");
+const [utcOverride, setUtcOverride] = createSignal(false);
 
 /** Stores the cluster/server display timezone received from /api/me. */
 export function noteServerTimezone(tz?: string): void {
@@ -15,6 +16,21 @@ export function noteServerTimezone(tz?: string): void {
 
 /** Current server-configured IANA timezone, or "" when browser-local/default applies. */
 export const currentTimezone = (): string => serverTimezone();
+
+/** Whether the temporary UTC comparison toggle is active. */
+export const isUtcOverride = (): boolean => utcOverride();
+
+/** Sets or clears the temporary UTC comparison toggle. */
+export function setUtcOverrideMode(on: boolean): void {
+  setUtcOverride(on);
+}
+
+/** Toggles temporary UTC comparison mode without changing server settings. */
+export function toggleUtcOverride(): boolean {
+  const next = !utcOverride();
+  setUtcOverride(next);
+  return next;
+}
 
 const FALLBACK_TIMEZONES: readonly string[] = [
   "UTC",
@@ -124,7 +140,8 @@ function getPartFormatter(tz: string): Intl.DateTimeFormat {
 }
 
 function effectiveZone(tz?: string): string {
-  return (tz ?? currentTimezone()).trim();
+  if (tz !== undefined) return tz.trim();
+  return utcOverride() ? "UTC" : currentTimezone();
 }
 
 function partsOf(date: Date, tz?: string): DateParts {
@@ -178,6 +195,42 @@ export function timezoneOffsetLabel(tz: string, date = new Date()): string {
   } catch {
     return zone;
   }
+}
+
+/** Compact label for the active display timezone badge. */
+export function timezoneBadgeLabel(date = new Date()): string {
+  if (utcOverride()) return "UTC (override)";
+  const z = currentTimezone();
+  if (z) return `${z} (${timezoneOffsetLabel(z, date)})`;
+  const local = browserTimezone();
+  const off = local ? timezoneOffsetLabel(local, date) : "";
+  return off ? `Local (${off})` : "Local";
+}
+
+/** "YYYY-MM-DD" in the configured or browser-local timezone. */
+export function formatYMD(v: Date | string | number, tz?: string, fallback?: string): string {
+  const d = asDate(v);
+  if (!d) return fallback ?? (typeof v === "string" ? v : "");
+  const p = partsOf(d, tz);
+  return `${p.y}-${p.m}-${p.d}`;
+}
+
+/** Compact "YYYYMMDD" date stamp in the configured or browser-local timezone. */
+export function formatCompactYMD(v: Date | string | number, tz?: string): string {
+  const d = asDate(v) ?? new Date();
+  const p = partsOf(d, tz);
+  return `${p.y}${p.m}${p.d}`;
+}
+
+/** Formats an RFC3339 log timestamp as "YYYY-MM-DD HH:MM:SS(.mmm)" in the effective timezone. */
+export function formatLogTimestamp(raw: string, tz?: string): string {
+  if (!raw) return "";
+  const d = asDate(raw);
+  if (!d) return raw;
+  const p = partsOf(d, tz);
+  const frac = /\.(\d+)(?:Z|[+-]\d\d:\d\d)$/.exec(raw)?.[1];
+  const ms = frac ? `.${frac.slice(0, 3)}` : "";
+  return `${p.y}-${p.m}-${p.d} ${p.H}:${p.M}:${p.S}${ms}`;
 }
 
 /** "YYYY-MM-DD HH:MM:SS" in the configured or browser-local timezone; fallback if invalid. */

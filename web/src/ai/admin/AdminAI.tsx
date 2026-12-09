@@ -54,6 +54,7 @@ import {
   rowNameProblem,
   setMetricsOn,
   statusLine,
+  toDoc,
   toggleGroup,
   TYPES,
   typeLabel,
@@ -68,7 +69,7 @@ import type { AiKeep } from "./keep";
 import { ModelCombo } from "./ModelCombo";
 import { StoredConvs } from "./StoredConvs";
 import { checkPlan, createModelList, endpointChanged, keyTestPlan, loadedModels, modelsStatus, planList, sameBase, type ModelList } from "./models";
-import { takeKey } from "../keyinput";
+import { takeKey, type KeyField } from "../keyinput";
 import { createAiAdminStore, type AiAdminStore } from "./store";
 import "./admin.css";
 
@@ -112,6 +113,7 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
       onEnter: () => void;
       needsTest: () => boolean;
       tested: () => boolean;
+      testWith: (key: string) => Promise<boolean>;
       afterSave: () => void;
     }
   >();
@@ -186,38 +188,67 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
       .map((el) => ({ p: Number(el.dataset.p), key: el.value }));
   }
 
-  async function doSave() {
-    if (!editable()) return;
+  async function doSave(): Promise<boolean> {
+    if (!editable()) return false;
+    const promEl = document.getElementById("aia-prom-secret") as HTMLInputElement | null;
+    const promSecret = promEl?.value.trim() ?? "";
     const pending = typedKeys();
-    const ready = pending.filter((x) => {
-      const kc = keyControls.get(x.p);
-      return !kc?.needsTest() || kc.tested();
-    });
-    const untested = pending.filter((x) => {
-      const kc = keyControls.get(x.p);
-      return !!kc?.needsTest() && !kc.tested();
-    });
-    if (!st.dirty() && ready.length === 0) {
-      if (untested.length > 0) return env.flash("test the new key before saving it", "warn");
-      return env.flash("nothing to save: no edits", "warn");
+
+    for (const { p, key } of pending) {
+      const kc = keyControls.get(p);
+      if (kc && !kc.tested()) {
+        const ok = await kc.testWith(key);
+        if (!ok) {
+          env.flash("shared key test failed — fix the key before saving", "err");
+          return false;
+        }
+      }
     }
-    if (st.dirty()) {
-      if (!(await st.save())) return;
+
+    const curProm = toDoc(st.form()).metrics?.prometheus ?? null;
+    const savedPromDoc = v()?.config.metrics?.prometheus ?? null;
+    const promConfigChanged = JSON.stringify(curProm) !== JSON.stringify(savedPromDoc);
+    const hasMetricsProb = st.problems().some((pr) => pr.path.startsWith("metrics."));
+    if (curProm !== null && (promConfigChanged || promSecret !== "" || st.metricsCheck()?.state === "err") && st.metricsCheck()?.state !== "ok" && !hasMetricsProb) {
+      await st.checkMetrics(promSecret ? ({ value: promSecret } as KeyField) : null);
+      if (st.metricsCheck()?.state !== "ok") {
+        env.flash("Prometheus connection test failed — fix the error before saving", "err");
+        return false;
+      }
+    }
+
+    const wasDirty = st.dirty();
+    if (!wasDirty && pending.length === 0 && promSecret === "") {
+      env.flash("nothing to save: no edits", "warn");
+      return false;
+    }
+    if (wasDirty) {
+      if (!(await st.save())) return false;
       setSaved(true);
-      if (ready.length === 0 && untested.length === 0) return env.flash("AI configuration saved: it applies now, no restart");
+    }
+    if (promSecret !== "") {
+      const okSecret = await st.setMetricsSecret({ value: promSecret });
+      if (!okSecret) return false;
+      if (promEl) promEl.value = "";
+      setEditingPromSecret(false);
     }
     // A key typed in a provider's field is saved with the configuration, after it: a provider
     // saved just now then exists, and a changed address (which wipes stored keys) does not wipe it.
     // The rows may have been rendered again by the save, so the key goes into the current field.
-    for (const { p, key } of ready) {
+    let savedKeys = 0;
+    for (const { p, key } of pending) {
       const el = document.getElementById(`aia-key-p${p}`) as HTMLInputElement | null;
       if (!el) continue;
       el.value = key;
-      if (await submitKey(p, el)) keyControls.get(p)?.afterSave();
+      if (await submitKey(p, el)) {
+        savedKeys++;
+        keyControls.get(p)?.afterSave();
+      }
     }
-    if (untested.length > 0) {
-      env.flash("configuration saved; untested shared key was not saved (keeping current key)", "warn");
+    if ((wasDirty || promSecret !== "") && savedKeys === 0) {
+      env.flash("AI configuration saved: it applies now, no restart");
     }
+    return true;
   }
 
   function addProviderRow() {
@@ -863,19 +894,19 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
                   setEditingKey(false);
                   if (refocus) focusList();
                 }
-                async function testKey() {
-                  if (!editable() || keyTest()?.state === "running") return;
-                  const el = keyEl();
-                  if (!el) return;
+                async function testKey(fieldOverride?: KeyField): Promise<boolean> {
+                  if (!editable() || keyTest()?.state === "running") return false;
+                  const el = fieldOverride ?? keyEl();
+                  if (!el) return false;
                   const taken = takeKey(el);
                   if ("problem" in taken) {
                     setKeyTest({ state: "err", error: taken.problem });
-                    return;
+                    return false;
                   }
                   const kp = keyTestPlan(p());
                   if (!kp.req) {
                     setKeyTest({ state: "err", error: kp.problem });
-                    return;
+                    return false;
                   }
                   const seq = ++keyTestSeq;
                   setKeyTest({ state: "running" });
@@ -887,16 +918,19 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
                         model: { id: m.id, effort: (EFFORTS as readonly string[]).includes(m.effort) ? m.effort : "", maxTokens: "" },
                         field: el,
                       });
-                      if (seq !== keyTestSeq) return;
+                      if (seq !== keyTestSeq) return false;
                       setKeyTest(r.ok ? { state: "ok", text: `ok, ${r.latencyMs} ms` } : { state: "err", error: r.error });
+                      return r.ok;
                     } else {
                       const ms = await st.listModels(kp.req, el);
-                      if (seq !== keyTestSeq) return;
+                      if (seq !== keyTestSeq) return false;
                       setKeyTest({ state: "ok", text: ms.length > 0 ? `ok, ${ms.length} ${ms.length === 1 ? "model" : "models"}` : "ok" });
+                      return true;
                     }
                   } catch (e) {
-                    if (seq !== keyTestSeq) return;
+                    if (seq !== keyTestSeq) return false;
                     setKeyTest({ state: "err", error: aiErrorText(e) });
+                    return false;
                   }
                 }
                 async function saveKey() {
@@ -922,6 +956,7 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
                   onEnter: () => (hasConfiguredKey() ? (keyTest()?.state === "ok" ? void saveKey() : void testKey()) : void saveKey()),
                   needsTest: () => hasConfiguredKey(),
                   tested: () => keyTest()?.state === "ok",
+                  testWith: (key: string) => testKey({ value: key }),
                   afterSave: () => {
                     keyTestSeq++;
                     setKeyTest(null);
@@ -1701,7 +1736,7 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
             message={`Leaving drops what you changed here: ${st.changes().join(", ")}.`}
             onSave={() => {
               setLeave(null);
-              void st.save().then((ok) => {
+              void doSave().then((ok) => {
                 if (ok) l.go();
                 else env.flash("not saved, so you stay here: the form shows why", "err");
               });

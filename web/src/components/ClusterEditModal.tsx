@@ -457,6 +457,10 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
   // ---- RBAC YAML inside Access (super-admin only) ----
   const [localStale, setLocalStale] = createSignal<boolean | undefined>(undefined);
   const rbacStale = () => (localStale() !== undefined ? localStale()! : !!props.cluster.rbacStale);
+  const [rbacOpen, setRbacOpen] = createSignal((props.initialTab === "rbac" || !!props.cluster.rbacStale) && !restricted());
+  createEffect(() => {
+    if (rbacStale() && !restricted()) setRbacOpen(true);
+  });
   const [rbacReloadKey, setRbacReloadKey] = createSignal(0);
   const [rbacFocus, setRbacFocus] = createSignal(props.initialTab === "rbac" && !restricted());
 
@@ -519,6 +523,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
         document.getElementById?.("lk-label")?.focus?.({ preventScroll: true });
       });
     } else if (id === "rbac" && !restricted()) {
+      setRbacOpen(true);
       queueMicrotask(() => rbacSectionEl?.scrollIntoView?.({ block: "nearest" }));
     }
   }
@@ -531,6 +536,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
         document.getElementById?.("lk-label")?.focus?.({ preventScroll: true });
       });
     } else if (props.initialTab === "rbac" && !restricted()) {
+      setRbacOpen(true);
       queueMicrotask(() => rbacSectionEl?.scrollIntoView?.({ block: "nearest" }));
     } else {
       const idx = tabs().findIndex((t) => t.id === active());
@@ -639,7 +645,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
   }
 
   // ---- Unified Save across all dirty tabs ----
-  async function save(forceGeneral: boolean) {
+  async function save() {
     setSaveSummary("");
     setGenErrs({});
     setGenGeneralErr("");
@@ -784,7 +790,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
       }
       if (id === "general") {
         if (genConnDirty()) {
-          const fail = await props.onSaveGeneral(genForm(), forceGeneral);
+          const fail = await props.onSaveGeneral(genForm(), false);
           if (fail) {
             if (fail.test) {
               setGenTest(fail.test);
@@ -961,6 +967,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
     });
 
     if (rbacStaleResult && !restricted()) {
+      setRbacOpen(true);
       selectTab("rbac");
       return;
     }
@@ -991,8 +998,8 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
       }
     }
 
-    if (active() === "access" && !restricted() && rbacBox && !typing) {
-      const inRbac = typeof rbacBox.contains === "function" ? rbacBox.contains(targetEl) : targetEl?.tagName?.toUpperCase() !== "BUTTON";
+    if (active() === "access" && !restricted() && rbacOpen() && rbacBox && !typing) {
+      const inRbac = targetEl === rbacBox || (typeof rbacBox.contains === "function" && rbacBox.contains(targetEl));
       if (inRbac && scrollRbacKey(rbacBox, e)) {
         e.preventDefault();
         e.stopPropagation();
@@ -1026,7 +1033,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
     if (e.key === "s" && anyDirty() && !busy()) {
       e.preventDefault();
       e.stopPropagation();
-      void save(false);
+      void save();
       return;
     }
     if (e.key === "d" && anyDirty() && !busy()) {
@@ -1163,7 +1170,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
             class="ce-form"
             onSubmit={(e) => {
               e.preventDefault();
-              if (anyDirty() && !busy()) return save(false);
+              if (anyDirty() && !busy()) return save();
             }}
           >
             <div
@@ -1629,18 +1636,22 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
                     </div>
                   </Show>
                   <Show when={genUnreachable()}>
-                    <div class="cl-hint">The cluster did not answer with these credentials. Fix them, or save it anyway (its users get errors until it answers).</div>
+                    <div class="cl-hint">The cluster did not answer with these credentials. Fix them and test or save again.</div>
+                  </Show>
+                  <Show when={primary() && genConnDirty()}>
+                    <div class="cl-hint">Saving restarts k9w and tests the new kubeconfig path (auto-reverts after 60 s if unreachable).</div>
                   </Show>
 
                   <div class="ce-tab-acts">
-                    <button type="button" class="btn" disabled={busy() || genTesting()} onClick={() => runClusterTest()}>
+                    <button
+                      type="button"
+                      class="btn"
+                      disabled={busy() || genTesting() || (primary() && genConnDirty())}
+                      title={primary() && genConnDirty() ? "Save & restart to test the new kubeconfig path (60 s auto-rollback if unreachable)" : undefined}
+                      onClick={() => runClusterTest()}
+                    >
                       &lt;{genTesting() ? "Testing…" : "Test connection"}&gt;
                     </button>
-                    <Show when={genUnreachable()}>
-                      <button type="button" class="btn btn-danger" disabled={busy() || genTesting()} onClick={() => save(true)}>
-                        &lt;Save anyway&gt;
-                      </button>
-                    </Show>
                   </div>
 
                   {/* ---- Label & colour (folded into General) ---- */}
@@ -1732,7 +1743,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
                             when={!acLastAdmin(i)}
                             fallback={<span class="ac-fixed" title={`Without this row ${ADMIN_GROUP} is admin on all namespaces; change its role or namespaces instead`} />}
                           >
-                            <button type="button" class="btn btn-dim ac-del" aria-label={`remove row ${i + 1}`} title="Remove this entry" onClick={() => acRemove(i)}>
+                            <button type="button" class="btn btn-danger ac-del" aria-label={`remove row ${i + 1}`} title="Remove this entry" onClick={() => acRemove(i)}>
                               &lt;x&gt;
                             </button>
                           </Show>
@@ -1942,22 +1953,65 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
                   </Show>
                   <Show when={!restricted()}>
                     <div class="ce-section ce-rbac-section" ref={(el) => (rbacSectionEl = el)}>
-                      <h4 class="ce-section-title">RBAC YAML</h4>
-                      <RbacBody
-                        cluster={props.cluster.id}
-                        stale={rbacStale()}
-                        shared={shared()}
-                        reloadKey={rbacReloadKey()}
-                        onApplied={props.onMarkRbacApplied}
-                        onAppliedDone={() => {
-                          setLocalStale(false);
-                          if (!anyDirty()) props.onClose();
-                        }}
-                        onFlash={props.onFlash}
-                        focusBox={rbacFocus()}
-                        yamlBoxRef={(el) => (rbacBox = el)}
-                        barActs={setRbacActs}
-                      />
+                      <div class="ce-rbac-head">
+                        <div class="ce-rbac-title-group">
+                          <button
+                            type="button"
+                            class="ce-rbac-toggle"
+                            aria-expanded={rbacOpen()}
+                            onClick={() => {
+                              const next = !rbacOpen();
+                              if (!next) rbacBox = undefined;
+                              setRbacOpen(next);
+                            }}
+                          >
+                            <span class="ce-rbac-caret" aria-hidden="true">
+                              {rbacOpen() ? "▾" : "▸"}
+                            </span>
+                            RBAC YAML
+                          </button>
+                          <Show
+                            when={rbacStale()}
+                            fallback={<span class="cl-hint">{shared() ? "shared identity" : "in sync"}</span>}
+                          >
+                            <span class="ce-dirty">stale — apply manifest</span>
+                          </Show>
+                        </div>
+                        <Show when={rbacOpen() && rbacActs()}>
+                          {(a) => (
+                            <span class="ce-rbac-acts">
+                              <button type="button" class="btn" disabled={!a().ready()} title="Copy the manifest" onClick={() => a().copy()}>
+                                &lt;Copy&gt;
+                              </button>
+                              <button type="button" class="btn" disabled={!a().ready()} title="Download the manifest as a file" onClick={() => a().download()}>
+                                &lt;Download&gt;
+                              </button>
+                              <Show when={rbacStale() && !shared() && props.onMarkRbacApplied}>
+                                <button type="button" class="btn" disabled={!a().ready() || a().busy()} title="Record that this manifest is applied on the cluster" onClick={() => a().applied()}>
+                                  &lt;Applied&gt;
+                                </button>
+                              </Show>
+                            </span>
+                          )}
+                        </Show>
+                      </div>
+                      <Show when={rbacOpen()}>
+                        <RbacBody
+                          cluster={props.cluster.id}
+                          stale={rbacStale()}
+                          shared={shared()}
+                          reloadKey={rbacReloadKey()}
+                          onApplied={props.onMarkRbacApplied}
+                          onAppliedDone={() => {
+                            setLocalStale(false);
+                            if (!anyDirty()) props.onClose();
+                          }}
+                          onFlash={props.onFlash}
+                          focusBox={rbacFocus()}
+                          yamlBoxRef={(el) => (rbacBox = el)}
+                          barActs={setRbacActs}
+                        />
+                      </Show>
                     </div>
                   </Show>
                 </div>
@@ -2137,7 +2191,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
                           <Show when={metricsView()?.source === "override" && !metricsRemoving()}>
                             <button
                               type="button"
-                              class="btn btn-dim"
+                              class="btn btn-danger"
                               disabled={busy() || metricsTesting()}
                               title="Go back to the deployment's Prometheus, or to none (applied on Save)"
                               onClick={() => {
@@ -2276,25 +2330,8 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
                   </For>
                 </span>
               </Show>
-              <Show when={active() === "access" && !restricted() && rbacActs()}>
-                {(a) => (
-                  <span class="ce-rbac-acts">
-                    <button type="button" class="btn" disabled={!a().ready()} title="Copy the manifest" onClick={() => a().copy()}>
-                      &lt;Copy&gt;
-                    </button>
-                    <button type="button" class="btn" disabled={!a().ready()} title="Download the manifest as a file" onClick={() => a().download()}>
-                      &lt;Download&gt;
-                    </button>
-                    <Show when={rbacStale() && props.onMarkRbacApplied}>
-                      <button type="button" class="btn" disabled={!a().ready() || a().busy()} title="Record that this manifest is applied on the cluster" onClick={() => a().applied()}>
-                        &lt;Applied&gt;
-                      </button>
-                    </Show>
-                  </span>
-                )}
-              </Show>
               <span class="savebar-btns">
-                <button type="button" class="btn btn-save ce-save" disabled={!anyDirty() || busy()} title="Save all changed tabs (s)" onClick={() => save(false)}>
+                <button type="button" class="btn btn-save ce-save" disabled={!anyDirty() || busy()} title="Save all changed tabs (s)" onClick={() => save()}>
                   &lt;s&gt; Save
                 </button>
                 <button type="button" class="btn btn-dim btn-discard ce-discard" disabled={!anyDirty() || busy()} title="Discard all unsaved changes (d)" onClick={discardAll}>

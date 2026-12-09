@@ -1,6 +1,7 @@
 // Bordered k9s frame with the title centred in the top border.
 
-import { Show, type JSX } from "solid-js";
+import { Show, useContext, type JSX } from "solid-js";
+import { EnvCtx } from "../views/env";
 
 export interface TitleParts {
   /** "Pods", "Describe", "Logs"... */
@@ -17,6 +18,8 @@ export interface TitleParts {
   extra?: string;
   /** Key hint drawn dim after the title, e.g. how to leave a shell. */
   hint?: string;
+  /** True when clicking the namespace scope opens the namespace picker. */
+  namespaced?: boolean;
 }
 
 export function titleText(t: TitleParts): string {
@@ -30,14 +33,38 @@ export function titleText(t: TitleParts): string {
 }
 
 export function Frame(props: { title: TitleParts; children: JSX.Element; class?: string; ref?: (el: HTMLElement) => void }): JSX.Element {
+  const env = useContext(EnvCtx);
+  const canPickNs = () => !!props.title.namespaced && !props.title.strong && !!env?.openNsPicker;
   return (
     <main class={`frame ${props.class ?? ""}`} ref={(el) => props.ref?.(el)} aria-label={titleText(props.title)}>
       <div class="frame-title" aria-hidden="true">
         <span class="t-name">{props.title.name}</span>
         <Show when={props.title.scope !== undefined}>
-          (<span class={props.title.strong ? "t-name" : "t-ns"}>{props.title.scope}</span>
-          <Show when={props.title.strong}>
-            :<span class="t-strong">{props.title.strong}</span>
+          (
+          <Show
+            when={canPickNs()}
+            fallback={
+              <>
+                <span class={props.title.strong ? "t-name" : "t-ns"}>{props.title.scope}</span>
+                <Show when={props.title.strong}>
+                  :<span class="t-strong">{props.title.strong}</span>
+                </Show>
+              </>
+            }
+          >
+            <button
+              type="button"
+              class="frame-scope-btn"
+              tabindex="-1"
+              title="Switch namespace (:ns)"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => env?.openNsPicker?.()}
+            >
+              <span class="t-ns">{props.title.scope}</span>
+              <span class="frame-scope-caret" aria-hidden="true">
+                {" ▾"}
+              </span>
+            </button>
           </Show>
           )
         </Show>

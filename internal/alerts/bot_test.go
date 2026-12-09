@@ -25,7 +25,7 @@ func TestLinkAndIgnoreOtherChats(t *testing.T) {
 
 	// Before linking, a question is not answered; "not linked" comes once a day.
 	e.deliver(t, update(groupID, 1, "/ask hello"), update(groupID, 1, "/ask again"), update(555, 1, "hi"))
-	if got := e.tg.messages(); len(got) != 2 || got[0].Text != notLinkedText || got[0].Chat != groupID || got[1].Chat != 555 {
+	if got := e.tg.messages(); len(got) != 2 || got[0].Text != notLinkedHTML || got[0].Chat != groupID || got[1].Chat != 555 {
 		t.Fatalf("not linked replies: %+v", got)
 	}
 	e.clock.add(25 * time.Hour)
@@ -60,7 +60,7 @@ func TestLinkAndIgnoreOtherChats(t *testing.T) {
 	}
 	// The code works once.
 	e.deliver(t, update(-1009, 1, "/link "+code))
-	if v, _ := e.s.View(t.Context(), primaryID); v.ChatTitle != "Ops team" || last(t, e).Chat != -1009 || last(t, e).Text != notLinkedText {
+	if v, _ := e.s.View(t.Context(), primaryID); v.ChatTitle != "Ops team" || last(t, e).Chat != -1009 || last(t, e).Text != notLinkedHTML {
 		t.Fatalf("reused code: %+v %+v", v, last(t, e))
 	}
 	// Questions of other chats never reach the assistant.
@@ -106,7 +106,8 @@ func TestQuestionsOffsetThreadsAndAudit(t *testing.T) {
 		t.Fatalf("question: %+v", q)
 	}
 	m := last(t, e)
-	if m.Text != "All pods are fine." || m.ReplyTo != u.Message.MessageID || m.Mode != "HTML" || len(m.Buttons) != 1 || m.Buttons[0].URL != "https://k9w.example.com/" {
+	wantAns := "All pods are fine.\n\n<i>k9w AI · default · 2026-07-01 12:00 UTC</i>"
+	if m.Text != wantAns || m.ReplyTo != u.Message.MessageID || m.Mode != "HTML" || len(m.Buttons) != 1 || m.Buttons[0].URL != "https://k9w.example.com/" {
 		t.Fatalf("answer: %+v", m)
 	}
 	a := e.audit.events[len(e.audit.events)-1]

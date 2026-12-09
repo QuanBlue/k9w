@@ -1026,7 +1026,8 @@ func (s *Service) SendTest(ctx context.Context, cluster string) error {
 	if u := s.linkFor(cluster); u != "" {
 		buttons = []button{{Text: "Open in k9w", URL: u}}
 	}
-	text := "<b>k9w test message [" + escape(cluster) + "]</b>\nAlerts of cluster <code>" + escape(cluster) + "</code> arrive here."
+	info := s.clusterInfo(cluster)
+	text := formatTestMessage(cluster, info.DisplayName, s.now())
 	_, err = c.send(ctx, l.ChatID, text, 0, buttons)
 	d := Delivery{Kind: "test", State: "test", Count: 1, Result: "sent"}
 	if err != nil {

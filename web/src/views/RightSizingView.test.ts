@@ -262,11 +262,20 @@ describe("RightSizingView", () => {
   });
   afterEach(() => vi.useRealTimers());
 
+  it("titles an all-namespaces report by what a row stands for", async () => {
+    const t = setup({}, "_all");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.frameProps.titleScope).toBe("workload");
+    t.dispose();
+  });
+
   it("shows the saving, confirms the change of every flagged container and applies it", async () => {
     const t = setup();
     await vi.advanceTimersByTimeAsync(10);
     expect(h.request.mock.calls[0]![0]).toBe("/api/rightsizing/report?namespace=shop&period=7d&sections=workloads");
     expect(h.frameProps.extra).toBeUndefined();
+    // The title names the namespace (when one) and what a row stands for, instead of "all"
+    expect(h.frameProps.titleScope).toBe("shop · workload");
     expect(renderBar().meta).toBe("period 7d · headroom 20% · source prometheus · saving 1155m CPU, 1158Mi");
     expect(h.frameProps.error).toBeNull();
     expect(t.view().ctxs).toContain("rightsizing");

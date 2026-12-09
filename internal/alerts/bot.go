@@ -282,7 +282,7 @@ func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self
 					Detail: fmt.Sprintf("cluster=%s group=%d tg_user=%d", cid, m.Chat.ID, m.From.ID),
 				})
 				info := s.clusterInfo(cid)
-				s.reply(ctx, c, m.Chat.ID, m.MessageID, formatLinked(cid, info.DisplayName, s.now()))
+				s.reply(ctx, c, m.Chat.ID, m.MessageID, formatLinked(cid, info.DisplayName))
 				return
 			}
 		}
@@ -513,7 +513,7 @@ func (s *Service) answerOne(ctx context.Context, q ask) {
 	typing.Wait()
 	s.record(q, audit.Success, a.Tools, "")
 	info := s.clusterInfo(q.cluster)
-	footer := formatFooter("k9w AI", q.cluster, info.DisplayName, s.now())
+	footer := formatFooter("k9w AI", q.cluster, info.DisplayName)
 	chunks := Render(a.Text)
 	if len(chunks) == 0 {
 		chunks = []string{"ℹ️ I have no answer to that."}

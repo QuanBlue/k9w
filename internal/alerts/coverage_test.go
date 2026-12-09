@@ -1563,7 +1563,7 @@ func TestBotOnMessageCallbackEnqueueAndAnswerEdges(t *testing.T) {
 	eA3.linkGroup(t)
 	eA3.ai.answer = Answer{Conv: "", Text: "   "}
 	eA3.s.answerOne(ctx, ask{cluster: primaryID, chat: groupID, text: "hi", user: tgUser{ID: 1}})
-	wantEmpty := "ℹ️ I have no answer to that.\n\n<i>k9w AI · default · 2026-07-01 12:00 UTC</i>"
+	wantEmpty := "ℹ️ I have no answer to that.\n\n<i>k9w AI · default</i>"
 	if m := last(t, eA3); m.Text != wantEmpty {
 		t.Fatalf("empty answer fallback: %+v", m)
 	}

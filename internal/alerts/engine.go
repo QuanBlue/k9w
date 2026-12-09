@@ -199,7 +199,6 @@ type message struct {
 	displayName string
 	kind        string
 	state       string
-	at          time.Time
 	keys        []string
 	items       []alertItem
 	lines       []string
@@ -247,7 +246,7 @@ func (s *Service) due(cluster string, rt *runtime, st Settings) []message {
 				continue
 			}
 			slices.Sort(g.keys)
-			m := message{id: randomText(8), cluster: cluster, displayName: info.DisplayName, kind: kind, state: state, at: now, keys: g.keys}
+			m := message{id: randomText(8), cluster: cluster, displayName: info.DisplayName, kind: kind, state: state, keys: g.keys}
 			for _, k := range g.keys {
 				o := rt.Open[k]
 				target := o.Name
@@ -286,7 +285,7 @@ func (m message) html() string {
 		head += fmt.Sprintf(" · <code>%d</code>", len(m.items))
 	}
 	var tail string
-	if footer := formatFooter("", m.cluster, m.displayName, m.at); footer != "" {
+	if footer := formatFooter("", m.cluster, m.displayName); footer != "" {
 		tail = "\n\n" + footer
 	}
 	expand := len(m.items) > expandAlertItems

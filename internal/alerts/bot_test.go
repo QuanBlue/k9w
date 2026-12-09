@@ -106,7 +106,7 @@ func TestQuestionsOffsetThreadsAndAudit(t *testing.T) {
 		t.Fatalf("question: %+v", q)
 	}
 	m := last(t, e)
-	wantAns := "All pods are fine.\n\n<i>k9w AI · default · 2026-07-01 12:00 UTC</i>"
+	wantAns := "All pods are fine.\n\n<i>k9w AI · default</i>"
 	if m.Text != wantAns || m.ReplyTo != u.Message.MessageID || m.Mode != "HTML" || len(m.Buttons) != 1 || m.Buttons[0].URL != "https://k9w.example.com/" {
 		t.Fatalf("answer: %+v", m)
 	}

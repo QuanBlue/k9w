@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestRenderRichMarkdown(t *testing.T) {
@@ -156,7 +155,6 @@ func TestPlainStripsAllFormattedTags(t *testing.T) {
 }
 
 func TestAlertHTMLKindsStatesExpandableAndLimits(t *testing.T) {
-	now := time.Date(2026, 7, 1, 12, 3, 0, 0, time.UTC)
 
 	// Severity emojis across kinds and states.
 	if severityEmoji(KindCrashLoop, "firing") != "🔴" ||
@@ -174,7 +172,6 @@ func TestAlertHTMLKindsStatesExpandableAndLimits(t *testing.T) {
 		displayName: "Production",
 		kind:        KindCrashLoop,
 		state:       "firing",
-		at:          now,
 		items: []alertItem{
 			{target: "k9w-e2e/crashy", detail: "container main restarts in a loop (1552 restarts)"},
 			{target: "w9s-e2e/crashy", detail: "container main restarts in a loop (2710 restarts)"},
@@ -189,7 +186,7 @@ func TestAlertHTMLKindsStatesExpandableAndLimits(t *testing.T) {
 		"• <b>w9s-e2e/crashy</b>",
 		"  <i>container main restarts in a loop</i> (<code>2710 restarts</code>)",
 		"",
-		"<i>Production (prod) · 2026-07-01 12:03 UTC</i>",
+		"<i>Production (prod)</i>",
 	}, "\n")
 	if got != want {
 		t.Fatalf("crashloop html:\n--- got ---\n%s\n--- want ---\n%s", got, want)
@@ -204,7 +201,6 @@ func TestAlertHTMLKindsStatesExpandableAndLimits(t *testing.T) {
 		cluster: "default",
 		kind:    KindPVCUsage,
 		state:   "firing",
-		at:      now,
 		items:   []alertItem{{target: "data/pg-0", detail: "95% used (alert at 90%)"}},
 	}
 	if h := pvc.html(); !strings.Contains(h, "🟡 <b>[default] Volume almost full</b>") || !strings.Contains(h, "<code>95%</code> <i>used (alert at</i> <code>90%</code>)") {
@@ -216,7 +212,6 @@ func TestAlertHTMLKindsStatesExpandableAndLimits(t *testing.T) {
 		cluster: "default",
 		kind:    KindSecurity,
 		state:   "firing",
-		at:      now,
 		items:   []alertItem{{target: "credential guessing <eve>", detail: "signal=credential_guessing count=9 window=5m & <b>x</b>"}},
 	}
 	secHTML := sec.html()
@@ -234,7 +229,7 @@ func TestAlertHTMLKindsStatesExpandableAndLimits(t *testing.T) {
 			detail: strings.Repeat("reason <&> ", 30),
 		})
 	}
-	big := message{cluster: "default", kind: KindPodFailed, state: "firing", at: now, items: bigItems}
+	big := message{cluster: "default", kind: KindPodFailed, state: "firing", items: bigItems}
 	bigHTML := big.html()
 	if !strings.Contains(bigHTML, expandQuoteOpen) || !strings.Contains(bigHTML, quoteClose) || !strings.Contains(bigHTML, "… and ") {
 		t.Fatalf("big expandable alert: %s", bigHTML)
@@ -249,28 +244,27 @@ func TestAlertHTMLKindsStatesExpandableAndLimits(t *testing.T) {
 	if h := minimal.html(); h != "🔴 <b>Node not ready</b>\n\n• <b>node-1 fake</b>" {
 		t.Fatalf("minimal alert: %q", h)
 	}
-	if f := formatFooter("", "", "", time.Time{}); f != "" {
+	if f := formatFooter("", "", ""); f != "" {
 		t.Fatalf("empty footer: %q", f)
 	}
 }
 
 func TestBotAndTestMessageFormatters(t *testing.T) {
-	now := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
 
-	testMsg := formatTestMessage("prod", "Prod <EU>", now)
+	testMsg := formatTestMessage("prod", "Prod <EU>")
 	if !strings.Contains(testMsg, "🔔 <b>[prod] k9w test message</b>") ||
 		!strings.Contains(testMsg, "<code>prod</code>") ||
-		!strings.Contains(testMsg, "<i>Prod &lt;EU&gt; (prod) · 2026-07-01 12:00 UTC</i>") {
+		!strings.Contains(testMsg, "<i>Prod &lt;EU&gt; (prod)</i>") {
 		t.Fatalf("test message: %s", testMsg)
 	}
 	if cid := alertCluster(plain(testMsg)); cid != "prod" {
 		t.Fatalf("alertCluster(testMsg) = %q", cid)
 	}
 
-	linked := formatLinked("prod", "Production", now)
+	linked := formatLinked("prod", "Production")
 	if !strings.Contains(linked, "✅ <b>Group linked to k9w</b>") ||
 		!strings.Contains(linked, "cluster <code>prod</code>") ||
-		!strings.Contains(linked, "<i>Read-only · Production (prod) · 2026-07-01 12:00 UTC</i>") {
+		!strings.Contains(linked, "<i>Read-only · Production (prod)</i>") {
 		t.Fatalf("linked message: %s", linked)
 	}
 

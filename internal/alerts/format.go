@@ -5,7 +5,6 @@ import (
 	"html"
 	"regexp"
 	"strings"
-	"time"
 	"unicode/utf16"
 	"unicode/utf8"
 )
@@ -466,16 +465,13 @@ func clusterLabel(id, displayName string) string {
 
 // formatFooter builds the dim italic footer line used at the bottom of alerts,
 // test messages, link confirmations, and AI answers.
-func formatFooter(prefix, cluster, displayName string, at time.Time) string {
+func formatFooter(prefix, cluster, displayName string) string {
 	var parts []string
 	if prefix != "" {
 		parts = append(parts, escape(prefix))
 	}
 	if label := clusterLabel(cluster, displayName); label != "" {
 		parts = append(parts, escape(label))
-	}
-	if !at.IsZero() {
-		parts = append(parts, at.UTC().Format("2006-01-02 15:04 UTC"))
 	}
 	if len(parts) == 0 {
 		return ""
@@ -539,23 +535,23 @@ func severityEmoji(kind, state string) string {
 	}
 }
 
-func formatTestMessage(cluster, displayName string, at time.Time) string {
+func formatTestMessage(cluster, displayName string) string {
 	out := "🔔 <b>[" + escape(cluster) + "] k9w test message</b>\n\n" +
 		"Alerts for cluster <code>" + escape(cluster) + "</code> will arrive here."
-	if footer := formatFooter("", cluster, displayName, at); footer != "" {
+	if footer := formatFooter("", cluster, displayName); footer != "" {
 		out += "\n\n" + footer
 	}
 	return out
 }
 
-func formatLinked(cluster, displayName string, at time.Time) string {
+func formatLinked(cluster, displayName string) string {
 	return "✅ <b>Group linked to k9w</b>\n\n" +
 		"This group is now linked to cluster <code>" + escape(cluster) + "</code>.\n\n" +
 		"<b>Usage</b>\n" +
 		"• <code>/ask &lt;question&gt;</code> — ask about the cluster\n" +
 		"• Reply to an alert or answer to follow up\n" +
 		"• <code>/help</code> — show usage tips\n\n" +
-		formatFooter("Read-only", cluster, displayName, at)
+		formatFooter("Read-only", cluster, displayName)
 }
 
 func formatHelp(linkedClusters []string) string {

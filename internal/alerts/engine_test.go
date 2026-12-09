@@ -139,7 +139,7 @@ func TestGroupingRepeatResolved(t *testing.T) {
 	e.clock.add(61 * time.Second)
 	run()
 	m := e.tg.messages()
-	if len(m) != 1 || !strings.Contains(m[0].Text, "🔴 <b>[default] Crash loop</b> · <code>2</code>") || !strings.Contains(m[0].Text, "• <b>a/one</b>") || !strings.Contains(m[0].Text, "• <b>a/two</b>") || !strings.Contains(m[0].Text, "<code>9 restarts</code>") || !strings.Contains(m[0].Text, "<i>default · 2026-07-01 12:02 UTC</i>") || strings.Contains(m[0].Text, "own") {
+	if len(m) != 1 || !strings.Contains(m[0].Text, "🔴 <b>[default] Crash loop</b> · <code>2</code>") || !strings.Contains(m[0].Text, "• <b>a/one</b>") || !strings.Contains(m[0].Text, "• <b>a/two</b>") || !strings.Contains(m[0].Text, "<code>9 restarts</code>") || !strings.Contains(m[0].Text, "<i>default</i>") || strings.Contains(m[0].Text, "own") {
 		t.Fatalf("grouped: %+v", m)
 	}
 	if len(m[0].Buttons) != 2 || !strings.HasPrefix(m[0].Buttons[0].Data, "ask:") || m[0].Buttons[1].URL != "https://k9w.example.com/" {

@@ -186,14 +186,23 @@ func (s *Service) reconcile(rt *runtime, st Settings, found []Finding, failed ma
 	}
 }
 
+// alertItem is one resource line inside a grouped alert message.
+type alertItem struct {
+	target string
+	detail string
+}
+
 // message is one grouped message about to be sent.
 type message struct {
-	id      string
-	cluster string
-	kind    string
-	state   string
-	keys    []string
-	lines   []string
+	id          string
+	cluster     string
+	displayName string
+	kind        string
+	state       string
+	at          time.Time
+	keys        []string
+	items       []alertItem
+	lines       []string
 }
 
 const maxLines = 20
@@ -202,6 +211,7 @@ const maxLines = 20
 // window of the first one has passed, reminders, and resolutions.
 func (s *Service) due(cluster string, rt *runtime, st Settings) []message {
 	now := s.now()
+	info := s.clusterInfo(cluster)
 	repeat := time.Duration(st.RepeatHours) * time.Hour
 	type group struct {
 		keys   []string
@@ -237,16 +247,20 @@ func (s *Service) due(cluster string, rt *runtime, st Settings) []message {
 				continue
 			}
 			slices.Sort(g.keys)
-			m := message{id: randomText(8), cluster: cluster, kind: kind, state: state, keys: g.keys}
+			m := message{id: randomText(8), cluster: cluster, displayName: info.DisplayName, kind: kind, state: state, at: now, keys: g.keys}
 			for _, k := range g.keys {
 				o := rt.Open[k]
-				line := o.Name
+				target := o.Name
 				if o.Namespace != "" {
-					line = o.Namespace + "/" + o.Name
+					target = o.Namespace + "/" + o.Name
 				}
+				detail := ""
+				line := target
 				if o.Detail != "" && state != "resolved" {
+					detail = o.Detail
 					line += ": " + o.Detail
 				}
+				m.items = append(m.items, alertItem{target: target, detail: detail})
 				m.lines = append(m.lines, line)
 			}
 			out = append(out, m)
@@ -260,27 +274,62 @@ func (m message) html() string {
 	if m.cluster != "" {
 		tag = "[" + escape(m.cluster) + "] "
 	}
-	head := "🔴 <b>" + tag + kindTitles[m.kind] + "</b>"
+	title := kindTitles[m.kind]
 	switch m.state {
 	case "repeat":
-		head = "🟠 <b>" + tag + "Still open: " + kindTitles[m.kind] + "</b>"
+		title = "Still open: " + title
 	case "resolved":
-		head = "✅ <b>" + tag + "Resolved: " + kindTitles[m.kind] + "</b>"
+		title = "Resolved: " + title
 	}
-	if len(m.lines) > 1 {
-		head += fmt.Sprintf(" (%d)", len(m.lines))
+	head := severityEmoji(m.kind, m.state) + " <b>" + tag + title + "</b>"
+	if len(m.items) > 1 {
+		head += fmt.Sprintf(" · <code>%d</code>", len(m.items))
 	}
-	var b strings.Builder
-	b.WriteString(head)
-	for i, l := range m.lines {
-		next := "\n• " + escape(clipRunes(l, 300))
-		if i >= maxLines || units(b.String())+units(next) > maxMessage-64 {
-			fmt.Fprintf(&b, "\n… and %d more", len(m.lines)-i)
+	var tail string
+	if footer := formatFooter("", m.cluster, m.displayName, m.at); footer != "" {
+		tail = "\n\n" + footer
+	}
+	expand := len(m.items) > expandAlertItems
+	// Reserve room for the footer, optional expandable wrapper, and overflow note.
+	reserve := units(tail) + 48
+	if expand {
+		reserve += len(expandQuoteOpen) + len(quoteClose)
+	}
+	var body strings.Builder
+	headUnits := units(head) + 2 // "\n\n" before body
+	for i, it := range m.items {
+		var item strings.Builder
+		if i > 0 {
+			item.WriteByte('\n')
+		}
+		item.WriteString("• <b>")
+		item.WriteString(escape(clipRunes(strings.Join(strings.Fields(it.target), " "), 150)))
+		item.WriteString("</b>")
+		if d := formatAlertDetail(it.detail); d != "" {
+			item.WriteString("\n  ")
+			item.WriteString(d)
+		}
+		next := item.String()
+		if i > 0 && (i >= maxLines || headUnits+units(body.String())+units(next)+reserve > maxMessage) {
+			fmt.Fprintf(&body, "\n<i>… and %d more</i>", len(m.items)-i)
 			break
 		}
-		b.WriteString(next)
+		body.WriteString(next)
 	}
-	return b.String()
+	var out strings.Builder
+	out.WriteString(head)
+	if body.Len() > 0 {
+		out.WriteString("\n\n")
+		if expand {
+			out.WriteString(expandQuoteOpen)
+			out.WriteString(body.String())
+			out.WriteString(quoteClose)
+		} else {
+			out.WriteString(body.String())
+		}
+	}
+	out.WriteString(tail)
+	return out.String()
 }
 
 func (m message) delivery(result, problem string) Delivery {

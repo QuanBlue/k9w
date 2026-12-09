@@ -20,9 +20,12 @@ import (
 // at most once a day per bot.
 
 const (
-	askTimeout    = 3 * time.Minute
-	notLinkedText = "This chat is not linked to k9w."
-	helpText      = "I send the alerts of k9w here. Ask me with <code>/ask your question</code>, or reply to one of my messages. I can read the cluster, not change it."
+	askTimeout      = 3 * time.Minute
+	notLinkedText   = "This chat is not linked to k9w."
+	notLinkedHTML   = "ℹ️ <b>Chat not linked</b>\n\nThis chat is not linked to k9w.\n<i>Link it from k9w Admin using</i> <code>/link &lt;code&gt;</code>."
+	invalidCodeHTML = "⚠️ <b>Invalid link code</b>\n\nThat code is not valid or has expired. Generate a new one in k9w."
+	chatOffHTML     = "ℹ️ <b>Assistant disabled</b>\n\nQuestions are turned off for this group.\n\n<i>Enable group chat in k9w Admin to ask questions here.</i>"
+	busyHTML        = "⏳ <b>Busy</b>\n\nI am still working on earlier questions. Try again in a moment."
 )
 
 // botSelf is the identity of one bot, from getMe.
@@ -173,7 +176,7 @@ func (s *Service) notLinked(ctx context.Context, tokHash string, c *client, chat
 		return nil
 	})
 	if err == nil && send {
-		s.reply(ctx, c, chat, 0, notLinkedText)
+		s.reply(ctx, c, chat, 0, notLinkedHTML)
 	}
 }
 
@@ -278,7 +281,8 @@ func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self
 					Name: auditName(m.Chat.Title), Outcome: audit.Success,
 					Detail: fmt.Sprintf("cluster=%s group=%d tg_user=%d", cid, m.Chat.ID, m.From.ID),
 				})
-				s.reply(ctx, c, m.Chat.ID, m.MessageID, "This group is now linked to k9w (cluster <code>"+escape(cid)+"</code>). "+helpText)
+				info := s.clusterInfo(cid)
+				s.reply(ctx, c, m.Chat.ID, m.MessageID, formatLinked(cid, info.DisplayName, s.now()))
 				return
 			}
 		}
@@ -290,7 +294,7 @@ func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self
 			}
 		}
 		if len(linkedClusters) > 0 {
-			s.reply(ctx, c, m.Chat.ID, m.MessageID, "That code is not valid.")
+			s.reply(ctx, c, m.Chat.ID, m.MessageID, invalidCodeHTML)
 			return
 		}
 	}
@@ -305,11 +309,11 @@ func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self
 	case isCmd && cmd == "/ask":
 		text = rest
 		if text == "" {
-			s.reply(ctx, c, m.Chat.ID, m.MessageID, helpText)
+			s.reply(ctx, c, m.Chat.ID, m.MessageID, formatHelp(linkedClusters))
 			return
 		}
 	case isCmd && (cmd == "/help" || cmd == "/start"):
-		s.reply(ctx, c, m.Chat.ID, m.MessageID, helpText)
+		s.reply(ctx, c, m.Chat.ID, m.MessageID, formatHelp(linkedClusters))
 		return
 	case isCmd || strings.HasPrefix(m.Text, "/"):
 		return
@@ -320,7 +324,7 @@ func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self
 		}
 		text = t
 		if strings.TrimSpace(text) == "" {
-			s.reply(ctx, c, m.Chat.ID, m.MessageID, helpText)
+			s.reply(ctx, c, m.Chat.ID, m.MessageID, formatHelp(linkedClusters))
 			return
 		}
 	}
@@ -445,13 +449,13 @@ func (s *Service) enqueue(ctx context.Context, c *client, q ask) {
 	}
 	if s.o.AI == nil || !st.Chat {
 		s.record(q, audit.Denied, nil, "chat_off")
-		s.reply(ctx, c, q.chat, q.replyTo, "Questions are turned off for this group.")
+		s.reply(ctx, c, q.chat, q.replyTo, chatOffHTML)
 		return
 	}
 	if ok, first, why := s.limiterFor(q.cluster).allow(q.user.ID, s.now()); !ok {
 		s.record(q, audit.Denied, nil, "rate_limited")
 		if first {
-			s.reply(ctx, c, q.chat, q.replyTo, escape(why))
+			s.reply(ctx, c, q.chat, q.replyTo, formatRateLimited(why))
 		}
 		return
 	}
@@ -459,7 +463,7 @@ func (s *Service) enqueue(ctx context.Context, c *client, q ask) {
 	case s.asks <- q:
 	default:
 		s.record(q, audit.Denied, nil, "busy")
-		s.reply(ctx, c, q.chat, q.replyTo, "I am still working on earlier questions. Try again in a moment.")
+		s.reply(ctx, c, q.chat, q.replyTo, busyHTML)
 	}
 }
 
@@ -508,10 +512,13 @@ func (s *Service) answerOne(ctx context.Context, q ask) {
 	stop()
 	typing.Wait()
 	s.record(q, audit.Success, a.Tools, "")
+	info := s.clusterInfo(q.cluster)
+	footer := formatFooter("k9w AI", q.cluster, info.DisplayName, s.now())
 	chunks := Render(a.Text)
 	if len(chunks) == 0 {
-		chunks = []string{"I have no answer to that."}
+		chunks = []string{"ℹ️ I have no answer to that."}
 	}
+	chunks[len(chunks)-1] = appendTail(chunks[len(chunks)-1], "\n\n"+footer)
 	var sent []int64
 	replyTo := q.replyTo
 	for i, chunk := range chunks {

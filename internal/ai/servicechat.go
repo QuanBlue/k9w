@@ -61,7 +61,7 @@ func serviceToolDefs() []ToolDef {
 
 // preface is what a service turn puts before the question in the user message.
 func (v *serviceTurn) preface() string {
-	s := "[This message comes from a team chat. You can only read: there is no propose_action and no ask_user here. Ask a follow-up in plain text. When a change would help, describe it and say that a person has to make it in k9w. Keep the answer short: it is read on a phone. Never include credentials.]\n\n"
+	s := "[This message comes from a team chat. You can only read: there is no propose_action and no ask_user here. Ask a follow-up in plain text. When a change would help, describe it and say that a person has to make it in k9w. Keep the answer short and scannable for a phone: use brief headings, short bullet points, and blank lines between sections instead of one dense paragraph. Never include credentials.]\n\n"
 	if v.data != "" {
 		s += "[What the message is about, as data:\n" + wrapUntrusted(v.data) + "]\n\n"
 	}

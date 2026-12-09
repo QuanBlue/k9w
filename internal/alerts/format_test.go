@@ -1,0 +1,290 @@
+package alerts
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestRenderRichMarkdown(t *testing.T) {
+	in := strings.Join([]string{
+		"Both pods are failing because container `main` exits with code 1.",
+		"- `k9w-e2e/crashy`: **1552** restarts, last exit *Error*",
+		"  - sub-item with ~~old~~ note",
+		"\t* tabbed sub-item",
+		"+ plus item",
+		"• existing bullet",
+		"## Likely cause ##",
+		"The startup script fails to connect to `postgres:5432`.",
+		"### **Pod `crashy` & <logs>**",
+		"Steps:",
+		"- Check `postgres` Service",
+		"- Inspect logs in k9w",
+		"Closing summary after bullets.",
+		"---",
+		"> **Note:** changes must be made in k9w.",
+		"> Keep *credentials* out of chat.",
+		"---",
+	}, "\n")
+
+	got := Render(in)
+	if len(got) != 1 {
+		t.Fatalf("expected 1 chunk, got %d: %q", len(got), got)
+	}
+	want := strings.Join([]string{
+		"Both pods are failing because container <code>main</code> exits with code 1.",
+		"",
+		"• <code>k9w-e2e/crashy</code>: <b>1552</b> restarts, last exit <i>Error</i>",
+		"  • sub-item with <s>old</s> note",
+		"  • tabbed sub-item",
+		"• plus item",
+		"• existing bullet",
+		"",
+		"<b>Likely cause</b>",
+		"The startup script fails to connect to <code>postgres:5432</code>.",
+		"",
+		"<b>Pod </b><code>crashy</code><b> &amp; &lt;logs&gt;</b>",
+		"Steps:",
+		"• Check <code>postgres</code> Service",
+		"• Inspect logs in k9w",
+		"",
+		"Closing summary after bullets.",
+		"",
+		"<blockquote><b>Note:</b> changes must be made in k9w.",
+		"Keep <i>credentials</i> out of chat.</blockquote>",
+	}, "\n")
+	if got[0] != want {
+		t.Fatalf("Render mismatch:\n--- got ---\n%s\n--- want ---\n%s", got[0], want)
+	}
+}
+
+func TestRenderInlineItalicAndHeadingEdges(t *testing.T) {
+	cases := []struct {
+		in, want string
+	}{
+		{"*one* *two*", "<i>one</i> <i>two</i>"},
+		{"(*note*).", "(<i>note</i>)."},
+		{"2 * 3 * 4", "2 * 3 * 4"},
+		{"foo*bar*baz", "foo*bar*baz"},
+		{"**unclosed*", "**unclosed*"},
+		{"*unclosed", "*unclosed"},
+		{"*a ** b*", "<i>a ** b</i>"},
+		{"*a **bold** c*", "*a <b>bold</b> c*"},
+		{"**bold ~~cross** strike~~", "<b>bold ~~cross</b> strike~~"},
+		{"**bold ~~in~~**", "<b>bold <s>in</s></b>"},
+		{"`keep *raw* **here** ~~and~~ <b>`", "<code>keep *raw* **here** ~~and~~ &lt;b&gt;</code>"},
+		{"## `only-code`", "<code>only-code</code>"},
+		{"# C#", "<b>C#</b>"},
+		{"---", ""},
+	}
+	for _, tc := range cases {
+		got := Render(tc.in)
+		if tc.want == "" {
+			if len(got) != 0 {
+				t.Errorf("Render(%q) = %q, want nil", tc.in, got)
+			}
+			continue
+		}
+		if len(got) != 1 || got[0] != tc.want {
+			t.Errorf("Render(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestRenderChunkingQuotesBulletsAndAppendTail(t *testing.T) {
+	// Long blockquote crosses chunk boundaries with balanced tags and <= maxMessage units.
+	longQuote := strings.Repeat("> "+strings.Repeat("q", 200)+"\n", 30)
+	chunks := Render(longQuote)
+	if len(chunks) < 2 {
+		t.Fatalf("expected >=2 quote chunks, got %d", len(chunks))
+	}
+	for i, c := range chunks {
+		if units(c) > maxMessage || strings.Count(c, quoteOpen) != strings.Count(c, quoteClose) {
+			t.Fatalf("quote chunk %d: units=%d open=%d close=%d", i, units(c), strings.Count(c, quoteOpen), strings.Count(c, quoteClose))
+		}
+	}
+
+	// Overlong single bullet line splits across pieces without repeating bullet prefix.
+	longBullet := "- " + strings.Repeat("word ", 400)
+	bChunks := Render(longBullet)
+	if len(bChunks) == 0 || !strings.HasPrefix(bChunks[0], "• ") || strings.Count(strings.Join(bChunks, "\n"), "• ") != 1 {
+		t.Fatalf("long bullet split: %d chunks", len(bChunks))
+	}
+	for _, c := range bChunks {
+		if units(c) > maxMessage {
+			t.Fatalf("bullet chunk exceeded maxMessage: %d", units(c))
+		}
+	}
+
+	// Blank line right after code block closes <pre> before spacing, and blank line at chunk boundary is dropped.
+	codeAndText := "```\ncode\n```\n\nNext paragraph."
+	ct := Render(codeAndText)
+	if len(ct) != 1 || ct[0] != "<pre>code</pre>\n\nNext paragraph." {
+		t.Fatalf("code + blank + text: %q", ct)
+	}
+
+	// Consecutive blank lines collapse to one.
+	if got := Render("a\n\n\n\nb"); len(got) != 1 || got[0] != "a\n\nb" {
+		t.Fatalf("collapse blanks: %q", got)
+	}
+
+	// appendTail: empty tail, fits directly, trims multi-line chunk, trims single overlong line.
+	if got := appendTail("hi", ""); got != "hi" {
+		t.Fatalf("empty tail: %q", got)
+	}
+	if got := appendTail("hi", "\n\n<i>foot</i>"); got != "hi\n\n<i>foot</i>" {
+		t.Fatalf("fits tail: %q", got)
+	}
+	bigMulti := strings.Repeat("line\n", 900) + "end"
+	withTail := appendTail(bigMulti, "\n\n<i>footer</i>")
+	if units(withTail) > maxMessage || !strings.HasSuffix(withTail, "\n\n<i>footer</i>") {
+		t.Fatalf("trimmed multi-line tail: units=%d", units(withTail))
+	}
+	bigOne := strings.Repeat("x", maxMessage)
+	if got := appendTail(bigOne, "\n\n<i>footer</i>"); got != "<i>footer</i>" {
+		t.Fatalf("single overlong line tail: %q", got)
+	}
+}
+
+func TestPlainStripsAllFormattedTags(t *testing.T) {
+	in := "<blockquote expandable>• <b>a &lt; b</b>\n  <i>c &amp; d</i> <s>old</s> <code>1</code></blockquote>\n<pre>x &gt; y</pre>"
+	want := "• a < b\n  c & d old 1\nx > y"
+	if got := plain(in); got != want {
+		t.Fatalf("plain:\ngot:  %q\nwant: %q", got, want)
+	}
+}
+
+func TestAlertHTMLKindsStatesExpandableAndLimits(t *testing.T) {
+	now := time.Date(2026, 7, 1, 12, 3, 0, 0, time.UTC)
+
+	// Severity emojis across kinds and states.
+	if severityEmoji(KindCrashLoop, "firing") != "🔴" ||
+		severityEmoji(KindPVCUsage, "firing") != "🟡" ||
+		severityEmoji(KindCertExpiry, "firing") != "🟡" ||
+		severityEmoji(KindSecurity, "firing") != "🚨" ||
+		severityEmoji(KindCrashLoop, "repeat") != "🟠" ||
+		severityEmoji(KindCrashLoop, "resolved") != "✅" {
+		t.Fatal("unexpected severity emoji mapping")
+	}
+
+	// Detailed firing crashloop with 2 items and distinct DisplayName.
+	m := message{
+		cluster:     "prod",
+		displayName: "Production",
+		kind:        KindCrashLoop,
+		state:       "firing",
+		at:          now,
+		items: []alertItem{
+			{target: "k9w-e2e/crashy", detail: "container main restarts in a loop (1552 restarts)"},
+			{target: "w9s-e2e/crashy", detail: "container main restarts in a loop (2710 restarts)"},
+		},
+	}
+	got := m.html()
+	want := strings.Join([]string{
+		"🔴 <b>[prod] Crash loop</b> · <code>2</code>",
+		"",
+		"• <b>k9w-e2e/crashy</b>",
+		"  <i>container main restarts in a loop</i> (<code>1552 restarts</code>)",
+		"• <b>w9s-e2e/crashy</b>",
+		"  <i>container main restarts in a loop</i> (<code>2710 restarts</code>)",
+		"",
+		"<i>Production (prod) · 2026-07-01 12:03 UTC</i>",
+	}, "\n")
+	if got != want {
+		t.Fatalf("crashloop html:\n--- got ---\n%s\n--- want ---\n%s", got, want)
+	}
+	// Plain text of the first line keeps alertCluster() working for shared-group reply routing.
+	if cid := alertCluster(plain(got)); cid != "prod" {
+		t.Fatalf("alertCluster(plain(alert)) = %q, want prod", cid)
+	}
+
+	// PVC warning with percentage counts highlighted.
+	pvc := message{
+		cluster: "default",
+		kind:    KindPVCUsage,
+		state:   "firing",
+		at:      now,
+		items:   []alertItem{{target: "data/pg-0", detail: "95% used (alert at 90%)"}},
+	}
+	if h := pvc.html(); !strings.Contains(h, "🟡 <b>[default] Volume almost full</b>") || !strings.Contains(h, "<code>95%</code> <i>used (alert at</i> <code>90%</code>)") {
+		t.Fatalf("pvc html: %s", h)
+	}
+
+	// Security alert with count=N highlighted and untrusted characters escaped.
+	sec := message{
+		cluster: "default",
+		kind:    KindSecurity,
+		state:   "firing",
+		at:      now,
+		items:   []alertItem{{target: "credential guessing <eve>", detail: "signal=credential_guessing count=9 window=5m & <b>x</b>"}},
+	}
+	secHTML := sec.html()
+	if !strings.Contains(secHTML, "🚨 <b>[default] Suspected attack</b>") ||
+		!strings.Contains(secHTML, "• <b>credential guessing &lt;eve&gt;</b>") ||
+		!strings.Contains(secHTML, "<i>signal=credential_guessing</i> <code>count=9</code> <i>window=5m &amp; &lt;b&gt;x&lt;/b&gt;</i>") {
+		t.Fatalf("security html: %s", secHTML)
+	}
+
+	// Long list (> expandAlertItems) uses <blockquote expandable> and enforces maxMessage budget.
+	var bigItems []alertItem
+	for i := range 15 {
+		bigItems = append(bigItems, alertItem{
+			target: fmt.Sprintf("ns/pod-%02d", i),
+			detail: strings.Repeat("reason <&> ", 30),
+		})
+	}
+	big := message{cluster: "default", kind: KindPodFailed, state: "firing", at: now, items: bigItems}
+	bigHTML := big.html()
+	if !strings.Contains(bigHTML, expandQuoteOpen) || !strings.Contains(bigHTML, quoteClose) || !strings.Contains(bigHTML, "… and ") {
+		t.Fatalf("big expandable alert: %s", bigHTML)
+	}
+	if units(bigHTML) > maxMessage {
+		t.Fatalf("big alert exceeded maxMessage: %d", units(bigHTML))
+	}
+
+	// Empty cluster and zero time produce no footer; empty/whitespace detail produces no detail line;
+	// embedded newlines in target/detail are collapsed so untrusted fields cannot spoof extra lines.
+	minimal := message{kind: KindNodeNotReady, state: "firing", items: []alertItem{{target: "node-1\nfake", detail: "   "}}}
+	if h := minimal.html(); h != "🔴 <b>Node not ready</b>\n\n• <b>node-1 fake</b>" {
+		t.Fatalf("minimal alert: %q", h)
+	}
+	if f := formatFooter("", "", "", time.Time{}); f != "" {
+		t.Fatalf("empty footer: %q", f)
+	}
+}
+
+func TestBotAndTestMessageFormatters(t *testing.T) {
+	now := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
+
+	testMsg := formatTestMessage("prod", "Prod <EU>", now)
+	if !strings.Contains(testMsg, "🔔 <b>[prod] k9w test message</b>") ||
+		!strings.Contains(testMsg, "<code>prod</code>") ||
+		!strings.Contains(testMsg, "<i>Prod &lt;EU&gt; (prod) · 2026-07-01 12:00 UTC</i>") {
+		t.Fatalf("test message: %s", testMsg)
+	}
+	if cid := alertCluster(plain(testMsg)); cid != "prod" {
+		t.Fatalf("alertCluster(testMsg) = %q", cid)
+	}
+
+	linked := formatLinked("prod", "Production", now)
+	if !strings.Contains(linked, "✅ <b>Group linked to k9w</b>") ||
+		!strings.Contains(linked, "cluster <code>prod</code>") ||
+		!strings.Contains(linked, "<i>Read-only · Production (prod) · 2026-07-01 12:00 UTC</i>") {
+		t.Fatalf("linked message: %s", linked)
+	}
+
+	helpSingle := formatHelp([]string{"default"})
+	if !strings.Contains(helpSingle, "<i>Read-only · default</i>") || strings.Contains(helpSingle, "&lt;cluster&gt;") {
+		t.Fatalf("single help: %s", helpSingle)
+	}
+	helpMulti := formatHelp([]string{"default", "prod"})
+	if !strings.Contains(helpMulti, "/ask &lt;cluster&gt; &lt;question&gt;") || !strings.Contains(helpMulti, "<i>Read-only · clusters: default, prod</i>") {
+		t.Fatalf("multi help: %s", helpMulti)
+	}
+
+	rl := formatRateLimited("limit <5>/min")
+	if rl != "⏳ <b>Rate limit reached</b>\n\nlimit &lt;5&gt;/min" {
+		t.Fatalf("rate limit: %q", rl)
+	}
+}

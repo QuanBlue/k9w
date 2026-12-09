@@ -5,13 +5,15 @@ import (
 	"html"
 	"regexp"
 	"strings"
+	"time"
 	"unicode/utf16"
 	"unicode/utf8"
 )
 
 // Telegram's HTML parse mode: only <, > and & need escaping, which is why it is
 // used instead of MarkdownV2. The model answers in light Markdown (fenced code,
-// `code`, **bold**); that is turned into the tags Telegram knows.
+// headings, lists, blockquotes, `code`, **bold**, *italic*, ~~strike~~); that
+// is turned into the tags Telegram knows.
 
 const (
 	// maxMessage is Telegram's limit of one message, counted in UTF-16 units.
@@ -24,17 +26,29 @@ const (
 	maxCodeLines = 60
 	headCode     = 8
 	tailCode     = 40
+	// expandAlertItems is the number of items above which an alert list is
+	// wrapped in an expandable blockquote so long alerts do not flood the chat.
+	expandAlertItems = 5
 )
 
 const (
-	preOpen  = "<pre>"
-	preClose = "</pre>"
+	preOpen         = "<pre>"
+	preClose        = "</pre>"
+	quoteOpen       = "<blockquote>"
+	expandQuoteOpen = "<blockquote expandable>"
+	quoteClose      = "</blockquote>"
 )
 
 var (
-	boldRE = regexp.MustCompile(`\*\*([^*\n]+)\*\*`)
-	codeRE = regexp.MustCompile("`([^`\n]+)`")
-	tagRE  = regexp.MustCompile(`</?(b|i|code|pre)>`)
+	boldRE       = regexp.MustCompile(`\*\*([^*\n]+)\*\*`)
+	strikeRE     = regexp.MustCompile(`~~([^~\n<>]+)~~`)
+	codeRE       = regexp.MustCompile("`([^`\n]+)`")
+	headingRE    = regexp.MustCompile(`^#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$`)
+	bulletRE     = regexp.MustCompile(`^([ \t]*)(?:[-*+]|•)[ \t]+(.+)$`)
+	quoteRE      = regexp.MustCompile(`^[ \t]*>[ \t]?(.*)$`)
+	ruleRE       = regexp.MustCompile(`^[ \t]*(?:[-*_][ \t]*){3,}$`)
+	detailCodeRE = regexp.MustCompile(`(\s*\()?(\b\d+(?:%| restarts?\b)|count=\d+\b)(\))?`)
+	tagRE        = regexp.MustCompile(`</?(?:b|i|s|code|pre|blockquote)(?: expandable)?>`)
 )
 
 func escape(s string) string { return html.EscapeString(s) }
@@ -57,14 +71,27 @@ func clipRunes(s string, n int) string {
 	return string([]rune(s)[:n]) + "…"
 }
 
+type lineKind uint8
+
+const (
+	lineText lineKind = iota
+	lineBlank
+	lineHeading
+	lineBullet
+	lineQuote
+	lineCode
+)
+
 type mdLine struct {
-	text string
-	code bool
+	kind   lineKind
+	text   string
+	prefix string
 }
 
-// lines splits Markdown into prose and code lines, cutting long code blocks.
+// lines splits Markdown into structured lines, cutting long code blocks and
+// inserting clean blank separators between sections.
 func lines(md string) []mdLine {
-	var out []mdLine
+	var raw []mdLine
 	var block []string
 	in := false
 	flush := func() {
@@ -75,7 +102,7 @@ func lines(md string) []mdLine {
 			block = append(short, block[len(block)-tailCode:]...)
 		}
 		for _, l := range block {
-			out = append(out, mdLine{l, true})
+			raw = append(raw, mdLine{kind: lineCode, text: l})
 		}
 		block = nil
 	}
@@ -91,83 +118,280 @@ func lines(md string) []mdLine {
 			block = append(block, l)
 			continue
 		}
-		out = append(out, mdLine{l, false})
+		switch {
+		case strings.TrimSpace(l) == "" || ruleRE.MatchString(l):
+			raw = append(raw, mdLine{kind: lineBlank})
+		case headingRE.MatchString(l):
+			m := headingRE.FindStringSubmatch(l)
+			raw = append(raw, mdLine{kind: lineHeading, text: m[1]})
+		case quoteRE.MatchString(l):
+			m := quoteRE.FindStringSubmatch(l)
+			raw = append(raw, mdLine{kind: lineQuote, text: m[1]})
+		case bulletRE.MatchString(l):
+			m := bulletRE.FindStringSubmatch(l)
+			pfx := "• "
+			if len(m[1]) >= 2 || strings.Contains(m[1], "\t") {
+				pfx = "  • "
+			}
+			raw = append(raw, mdLine{kind: lineBullet, text: m[2], prefix: pfx})
+		default:
+			raw = append(raw, mdLine{kind: lineText, text: l})
+		}
 	}
 	flush()
+	var out []mdLine
+	for _, l := range raw {
+		if l.kind == lineBlank {
+			if len(out) > 0 && out[len(out)-1].kind != lineBlank {
+				out = append(out, l)
+			}
+			continue
+		}
+		if len(out) > 0 {
+			prev := out[len(out)-1]
+			needBlank := false
+			switch {
+			case prev.kind == lineBlank:
+			case l.kind == lineHeading:
+				needBlank = true
+			case prev.kind == lineBullet && l.kind == lineText:
+				needBlank = true
+			case prev.kind == lineText && l.kind == lineBullet && !strings.HasSuffix(strings.TrimSpace(prev.text), ":"):
+				needBlank = true
+			}
+			if needBlank {
+				out = append(out, mdLine{kind: lineBlank})
+			}
+		}
+		out = append(out, l)
+	}
+	if len(out) > 0 && out[len(out)-1].kind == lineBlank {
+		out = out[:len(out)-1]
+	}
 	return out
+}
+
+func isWordByte(b byte) bool {
+	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '_'
+}
+
+// replaceItalic turns *italic* spans into <i>italic</i> without touching
+// arithmetic (2 * 3 * 4), globs inside words (a*b*c), or runs of asterisks.
+func replaceItalic(s string) string {
+	if !strings.ContainsRune(s, '*') {
+		return s
+	}
+	var b strings.Builder
+	n := len(s)
+	for i := 0; i < n; {
+		if s[i] != '*' {
+			b.WriteByte(s[i])
+			i++
+			continue
+		}
+		if i+1 < n && s[i+1] == '*' {
+			for i < n && s[i] == '*' {
+				b.WriteByte('*')
+				i++
+			}
+			continue
+		}
+		if (i > 0 && isWordByte(s[i-1])) || i+1 >= n || s[i+1] == ' ' || s[i+1] == '\t' {
+			b.WriteByte('*')
+			i++
+			continue
+		}
+		closeIdx := -1
+		for j := i + 1; j < n; j++ {
+			if s[j] == '<' {
+				break
+			}
+			if s[j] != '*' {
+				continue
+			}
+			if j+1 < n && s[j+1] == '*' {
+				for j+1 < n && s[j+1] == '*' {
+					j++
+				}
+				continue
+			}
+			if s[j-1] != ' ' && s[j-1] != '\t' && (j+1 == n || !isWordByte(s[j+1])) {
+				closeIdx = j
+				break
+			}
+		}
+		if closeIdx < 0 {
+			b.WriteByte('*')
+			i++
+			continue
+		}
+		b.WriteString("<i>")
+		b.WriteString(s[i+1 : closeIdx])
+		b.WriteString("</i>")
+		i = closeIdx + 1
+	}
+	return b.String()
 }
 
 func inline(s string) string {
 	s = escape(s)
-	// Code spans first, so that ** inside one stays as written.
+	// Code spans first, so that ** and * inside one stay as written.
 	var spans []string
 	s = codeRE.ReplaceAllStringFunc(s, func(m string) string {
 		spans = append(spans, "<code>"+m[1:len(m)-1]+"</code>")
 		return fmt.Sprintf("\x00%d\x00", len(spans)-1)
 	})
 	s = boldRE.ReplaceAllString(s, "<b>$1</b>")
+	s = strikeRE.ReplaceAllString(s, "<s>$1</s>")
+	s = replaceItalic(s)
 	for i, sp := range spans {
 		s = strings.Replace(s, fmt.Sprintf("\x00%d\x00", i), sp, 1)
 	}
 	return s
 }
 
+// renderHeading renders a Markdown heading as bold, keeping inline code spans
+// outside <b> so tags never nest inside <code>.
+func renderHeading(text string) string {
+	s := escape(strings.TrimSpace(text))
+	var spans []string
+	s = codeRE.ReplaceAllStringFunc(s, func(m string) string {
+		spans = append(spans, "<code>"+m[1:len(m)-1]+"</code>")
+		return fmt.Sprintf("\x00%d\x00", len(spans)-1)
+	})
+	s = boldRE.ReplaceAllString(s, "$1")
+	var b strings.Builder
+	wrapBold := func(part string) {
+		if part != "" {
+			b.WriteString("<b>")
+			b.WriteString(part)
+			b.WriteString("</b>")
+		}
+	}
+	if len(spans) == 0 {
+		wrapBold(s)
+		return b.String()
+	}
+	rest := s
+	for i, sp := range spans {
+		before, after, _ := strings.Cut(rest, fmt.Sprintf("\x00%d\x00", i))
+		wrapBold(before)
+		b.WriteString(sp)
+		rest = after
+	}
+	wrapBold(rest)
+	return b.String()
+}
+
+type blockKind uint8
+
+const (
+	blockNone blockKind = iota
+	blockPre
+	blockQuote
+)
+
+func blockTags(blk blockKind) (open, close string) {
+	switch blk {
+	case blockPre:
+		return preOpen, preClose
+	case blockQuote:
+		return quoteOpen, quoteClose
+	default:
+		return "", ""
+	}
+}
+
 // Render turns an answer into the HTML messages to send, each within
-// Telegram's limit. A code block that crosses a boundary is closed and opened
-// again. More than maxChunks messages are cut, and the text says so.
+// Telegram's limit. A code block or blockquote that crosses a boundary is
+// closed and opened again. More than maxChunks messages are cut, and the text
+// says so.
 func Render(md string) []string {
 	md = strings.ReplaceAll(strings.TrimSpace(md), "\x00", "")
 	if md == "" {
 		return nil
 	}
-	const room = maxMessage - 64 // for the closing tag and the cut note
+	const room = maxMessage - 220 // headroom for closing tags, cut note and footer
 	var chunks []string
 	var b strings.Builder
-	size, inPre := 0, false
+	size := 0
+	blk := blockNone
+	pendingBlank := false
 	write := func(s string) { b.WriteString(s); size += units(s) }
+	closeBlock := func() {
+		_, cl := blockTags(blk)
+		write(cl)
+		blk = blockNone
+	}
 	flush := func() {
-		if inPre {
-			write(preClose)
-			inPre = false
-		}
+		closeBlock()
 		if s := strings.TrimSpace(b.String()); s != "" {
 			chunks = append(chunks, s)
 		}
 		b.Reset()
 		size = 0
+		pendingBlank = false
 	}
 	for _, l := range lines(md) {
+		if l.kind == lineBlank {
+			if size > 0 {
+				closeBlock()
+				pendingBlank = true
+			}
+			continue
+		}
+		wantBlk := blockNone
+		switch l.kind {
+		case lineCode:
+			wantBlk = blockPre
+		case lineQuote:
+			wantBlk = blockQuote
+		}
 		// One line longer than a message is split into pieces first; an escaped
-		// rune is at most 6 units ("&#34;" and the like).
-		for _, piece := range splitLong(l.text, room/6) {
+		// rune with inline tags is at most 7 units.
+		for pi, piece := range splitLong(l.text, room/7) {
 			var r string
-			if l.code {
+			switch l.kind {
+			case lineCode:
 				r = escape(piece)
-			} else {
+			case lineHeading:
+				r = renderHeading(piece)
+			case lineBullet:
+				if pi == 0 {
+					r = l.prefix + inline(piece)
+				} else {
+					r = inline(piece)
+				}
+			default:
 				r = inline(piece)
 			}
 			extra := units(r) + 1
-			if l.code && !inPre {
-				extra += len(preOpen)
+			if pendingBlank {
+				extra++
+			}
+			if wantBlk != blk {
+				_, cl := blockTags(blk)
+				op, _ := blockTags(wantBlk)
+				extra += len(cl) + len(op)
 			}
 			if size+extra > room {
 				flush()
 			}
-			switch {
-			case l.code && !inPre:
-				if size > 0 {
+			if wantBlk != blk {
+				closeBlock()
+			}
+			if size > 0 {
+				if pendingBlank {
+					write("\n\n")
+				} else {
 					write("\n")
 				}
-				write(preOpen)
-				inPre = true
-			case l.code:
-				write("\n")
-			case inPre:
-				write(preClose)
-				inPre = false
-				write("\n")
-			case size > 0:
-				write("\n")
+			}
+			pendingBlank = false
+			if wantBlk != blk {
+				op, _ := blockTags(wantBlk)
+				write(op)
+				blk = wantBlk
 			}
 			write(r)
 		}
@@ -175,23 +399,43 @@ func Render(md string) []string {
 	flush()
 	if len(chunks) > maxChunks {
 		chunks = chunks[:maxChunks]
-		chunks[maxChunks-1] = clipChunk(chunks[maxChunks-1]) + "\n<i>… the answer was cut. Open k9w for the rest.</i>"
+		chunks[maxChunks-1] = appendTail(chunks[maxChunks-1], "\n\n<i>… the answer was cut. Open k9w for the rest.</i>")
 	}
 	return chunks
 }
 
-// clipChunk makes room for the cut note by dropping the last lines, keeping
-// the tags balanced.
-func clipChunk(s string) string {
-	for units(s) > maxMessage-128 {
+// appendTail appends tail to chunk, trimming trailing lines if needed so the
+// result stays within Telegram's limit with balanced block tags.
+func appendTail(chunk, tail string) string {
+	if tail == "" {
+		return chunk
+	}
+	if units(chunk)+units(tail) <= maxMessage {
+		return chunk + tail
+	}
+	clipped := clipChunk(chunk, maxMessage-units(tail)-len(quoteClose))
+	if clipped == "" {
+		return strings.TrimLeft(tail, "\n")
+	}
+	return clipped + tail
+}
+
+// clipChunk makes room for a trailing note by dropping the last lines, keeping
+// block tags balanced.
+func clipChunk(s string, budget int) string {
+	for units(s) > budget {
 		i := strings.LastIndexByte(s, '\n')
 		if i < 0 {
 			return ""
 		}
 		s = s[:i]
 	}
+	s = strings.TrimRight(s, "\n")
 	if strings.Count(s, preOpen) > strings.Count(s, preClose) {
 		s += preClose
+	}
+	if strings.Count(s, quoteOpen) > strings.Count(s, quoteClose) {
+		s += quoteClose
 	}
 	return s
 }
@@ -207,4 +451,136 @@ func splitLong(s string, n int) []string {
 		r = r[n:]
 	}
 	return append(out, string(r))
+}
+
+// ---- shared message formatting helpers ----
+
+// clusterLabel formats a cluster for footers: "DisplayName (id)" when a
+// distinct display name is known, otherwise just id.
+func clusterLabel(id, displayName string) string {
+	if displayName != "" && displayName != id {
+		return displayName + " (" + id + ")"
+	}
+	return id
+}
+
+// formatFooter builds the dim italic footer line used at the bottom of alerts,
+// test messages, link confirmations, and AI answers.
+func formatFooter(prefix, cluster, displayName string, at time.Time) string {
+	var parts []string
+	if prefix != "" {
+		parts = append(parts, escape(prefix))
+	}
+	if label := clusterLabel(cluster, displayName); label != "" {
+		parts = append(parts, escape(label))
+	}
+	if !at.IsZero() {
+		parts = append(parts, at.UTC().Format("2006-01-02 15:04 UTC"))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "<i>" + strings.Join(parts, " · ") + "</i>"
+}
+
+// formatAlertDetail escapes an alert item's detail line, rendering the prose
+// in dim italics and highlighting numeric counts/percentages in monospace code.
+func formatAlertDetail(detail string) string {
+	s := escape(clipRunes(strings.Join(strings.Fields(detail), " "), 300))
+	if s == "" {
+		return ""
+	}
+	var b strings.Builder
+	writeItalic := func(part string) {
+		if strings.TrimSpace(part) == "" {
+			b.WriteString(part)
+			return
+		}
+		lead := len(part) - len(strings.TrimLeft(part, " \t"))
+		trail := len(part) - len(strings.TrimRight(part, " \t"))
+		b.WriteString(part[:lead])
+		b.WriteString("<i>")
+		b.WriteString(part[lead : len(part)-trail])
+		b.WriteString("</i>")
+		b.WriteString(part[len(part)-trail:])
+	}
+	pos := 0
+	for _, loc := range detailCodeRE.FindAllStringSubmatchIndex(s, -1) {
+		writeItalic(s[pos:loc[0]])
+		if loc[2] >= 0 {
+			b.WriteString(s[loc[2]:loc[3]])
+		}
+		b.WriteString("<code>")
+		b.WriteString(s[loc[4]:loc[5]])
+		b.WriteString("</code>")
+		if loc[6] >= 0 {
+			b.WriteString(s[loc[6]:loc[7]])
+		}
+		pos = loc[1]
+	}
+	writeItalic(s[pos:])
+	return b.String()
+}
+
+func severityEmoji(kind, state string) string {
+	switch state {
+	case "repeat":
+		return "🟠"
+	case "resolved":
+		return "✅"
+	}
+	switch kind {
+	case KindPVCUsage, KindCertExpiry:
+		return "🟡"
+	case KindSecurity:
+		return "🚨"
+	default:
+		return "🔴"
+	}
+}
+
+func formatTestMessage(cluster, displayName string, at time.Time) string {
+	out := "🔔 <b>[" + escape(cluster) + "] k9w test message</b>\n\n" +
+		"Alerts for cluster <code>" + escape(cluster) + "</code> will arrive here."
+	if footer := formatFooter("", cluster, displayName, at); footer != "" {
+		out += "\n\n" + footer
+	}
+	return out
+}
+
+func formatLinked(cluster, displayName string, at time.Time) string {
+	return "✅ <b>Group linked to k9w</b>\n\n" +
+		"This group is now linked to cluster <code>" + escape(cluster) + "</code>.\n\n" +
+		"<b>Usage</b>\n" +
+		"• <code>/ask &lt;question&gt;</code> — ask about the cluster\n" +
+		"• Reply to an alert or answer to follow up\n" +
+		"• <code>/help</code> — show usage tips\n\n" +
+		formatFooter("Read-only", cluster, displayName, at)
+}
+
+func formatHelp(linkedClusters []string) string {
+	var b strings.Builder
+	b.WriteString("ℹ️ <b>k9w Alerts &amp; Assistant</b>\n\n")
+	b.WriteString("I send cluster alerts here and answer read-only questions.\n\n")
+	b.WriteString("<b>Usage</b>\n")
+	b.WriteString("• <code>/ask &lt;question&gt;</code> — ask about the cluster\n")
+	if len(linkedClusters) > 1 {
+		b.WriteString("• <code>/ask &lt;cluster&gt; &lt;question&gt;</code> — target a specific cluster\n")
+	}
+	b.WriteString("• Reply to an alert or answer to follow up\n")
+	b.WriteString("• <code>/help</code> — show this message\n\n")
+	if len(linkedClusters) > 1 {
+		escaped := make([]string, len(linkedClusters))
+		for i, c := range linkedClusters {
+			escaped[i] = escape(c)
+		}
+		b.WriteString("<i>Read-only · clusters: " + strings.Join(escaped, ", ") + "</i>")
+	} else {
+		b.WriteString("<i>Read-only · " + escape(linkedClusters[0]) + "</i>")
+	}
+	return b.String()
+}
+
+func formatRateLimited(why string) string {
+	return "⏳ <b>Rate limit reached</b>\n\n" + escape(why)
 }

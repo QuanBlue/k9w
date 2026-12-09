@@ -164,14 +164,20 @@ func TestFormatEdges(t *testing.T) {
 		t.Fatalf("blank render: %v", got)
 	}
 	// clipChunk with a single over-long line (no newline) drops everything.
-	if got := clipChunk(strings.Repeat("x", maxMessage)); got != "" {
+	if got := clipChunk(strings.Repeat("x", maxMessage), maxMessage-128); got != "" {
 		t.Fatalf("single-line clipChunk: %q", got)
 	}
 	// clipChunk dropping lines inside an unclosed <pre> restores </pre>.
 	openPre := preOpen + strings.Repeat("line\n", 1000) + preClose
-	clipped := clipChunk(openPre)
+	clipped := clipChunk(openPre, maxMessage-128)
 	if !strings.HasSuffix(clipped, preClose) || strings.Count(clipped, preOpen) != strings.Count(clipped, preClose) {
 		t.Fatalf("unbalanced clipChunk: len=%d opens=%d closes=%d", len(clipped), strings.Count(clipped, preOpen), strings.Count(clipped, preClose))
+	}
+	// clipChunk dropping lines inside an unclosed <blockquote> restores </blockquote>.
+	openQuote := quoteOpen + strings.Repeat("line\n", 1000) + quoteClose
+	clippedQ := clipChunk(openQuote, maxMessage-128)
+	if !strings.HasSuffix(clippedQ, quoteClose) || strings.Count(clippedQ, quoteOpen) != strings.Count(clippedQ, quoteClose) {
+		t.Fatalf("unbalanced quote clipChunk: len=%d opens=%d closes=%d", len(clippedQ), strings.Count(clippedQ, quoteOpen), strings.Count(clippedQ, quoteClose))
 	}
 }
 
@@ -1405,7 +1411,7 @@ func TestBotOnMessageCallbackEnqueueAndAnswerEdges(t *testing.T) {
 		t.Fatalf("wrong code in linked group: %+v", m)
 	}
 
-	// /ask empty, /help, /start, bare @mention -> helpText.
+	// /ask empty, /help, /start, bare @mention -> formatted help.
 	before := len(e.tg.messages())
 	e.deliver(t,
 		update(groupID, 1, "/ask"),
@@ -1413,11 +1419,12 @@ func TestBotOnMessageCallbackEnqueueAndAnswerEdges(t *testing.T) {
 		update(groupID, 1, "/start"),
 		update(groupID, 1, "@k9w_test_bot"),
 	)
+	wantHelp := formatHelp([]string{primaryID})
 	if got := e.tg.messages()[before:]; len(got) != 4 {
 		t.Fatalf("help replies: %d", len(got))
 	} else {
 		for i, m := range got {
-			if m.Text != helpText {
+			if m.Text != wantHelp {
 				t.Errorf("help reply %d: %q", i, m.Text)
 			}
 		}
@@ -1551,12 +1558,13 @@ func TestBotOnMessageCallbackEnqueueAndAnswerEdges(t *testing.T) {
 		t.Fatal("answered without bot token")
 	}
 
-	// 3) Empty answer -> fallback text, empty Conv -> skips thread save.
+	// 3) Empty answer -> fallback text with footer, empty Conv -> skips thread save.
 	eA3 := newEnv(t, nil)
 	eA3.linkGroup(t)
 	eA3.ai.answer = Answer{Conv: "", Text: "   "}
 	eA3.s.answerOne(ctx, ask{cluster: primaryID, chat: groupID, text: "hi", user: tgUser{ID: 1}})
-	if m := last(t, eA3); m.Text != "I have no answer to that." {
+	wantEmpty := "ℹ️ I have no answer to that.\n\n<i>k9w AI · default · 2026-07-01 12:00 UTC</i>"
+	if m := last(t, eA3); m.Text != wantEmpty {
 		t.Fatalf("empty answer fallback: %+v", m)
 	}
 

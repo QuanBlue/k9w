@@ -51,10 +51,11 @@ export function KpiStrip(props: { items: Kpi[]; onPick: (k: Kpi) => void; onOpen
 
 /** Used against allocatable, with a tick at the requests when known. */
 export function Gauge(props: { label: string; used: number; alloc: number; req?: number; text: string; level: Level }): JSX.Element {
+  const [hover, setHover] = createSignal(false);
   const share = () => (props.alloc > 0 ? props.used / props.alloc : 0);
   const req = () => (props.req !== undefined && props.alloc > 0 ? Math.min(props.req / props.alloc, 1) : undefined);
   return (
-    <span class="ov-gauge" role="img" aria-label={`${props.label}: ${props.text}`}>
+    <span class="ov-gauge" role="img" aria-label={`${props.label}: ${props.text}`} onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}>
       <span class={`ov-gauge-bar lv-${props.level}`} aria-hidden="true">
         <i style={{ width: pct(share()) }} />
         <Show when={req() !== undefined}>
@@ -64,12 +65,18 @@ export function Gauge(props: { label: string; used: number; alloc: number; req?:
       <span class="ov-gauge-text" aria-hidden="true">
         {props.text}
       </span>
+      <Show when={hover()}>
+        <span class="ov-chart-tip" role="status">
+          {`${props.label}: ${props.text}${req() !== undefined ? ` · requests ${Math.round(req()! * 100)}%` : ""}`}
+        </span>
+      </Show>
     </span>
   );
 }
 
 /** One bar split into parts (the pods by phase), each part's number in the legend. */
 export function StackBar(props: { label: string; parts: Part[] }): JSX.Element {
+  const [hi, setHi] = createSignal<number | null>(null);
   const total = () => props.parts.reduce((a, p) => a + p.value, 0);
   const xs = () => {
     let acc = 0;
@@ -80,12 +87,12 @@ export function StackBar(props: { label: string; parts: Part[] }): JSX.Element {
     });
   };
   return (
-    <span class="ov-stack" role="img" aria-label={`${props.label}: ${props.parts.map((p) => `${p.label} ${p.value}`).join(", ")}`}>
+    <span class="ov-stack" role="img" aria-label={`${props.label}: ${props.parts.map((p) => `${p.label} ${p.value}`).join(", ")}`} onMouseLeave={() => setHi(null)}>
       <svg class="ov-stack-bar" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true">
         <For each={props.parts}>
           {(p, i) => (
             <Show when={p.value > 0}>
-              <rect x={xs()[i()]!.x} y="0" width={xs()[i()]!.w} height="6" fill={p.color}>
+              <rect x={xs()[i()]!.x} y="0" width={xs()[i()]!.w} height="6" fill={p.color} data-hot={hi() === i() ? "" : undefined} onMouseEnter={() => setHi(i())}>
                 <title>{`${p.label}: ${p.value} of ${total()}`}</title>
               </rect>
             </Show>
@@ -94,14 +101,26 @@ export function StackBar(props: { label: string; parts: Part[] }): JSX.Element {
       </svg>
       <span class="ov-legend" aria-hidden="true">
         <For each={props.parts}>
-          {(p) => (
-            <span classList={{ "ov-zero": p.value === 0 }}>
+          {(p, i) => (
+            <span classList={{ "ov-zero": p.value === 0 }} data-hot={hi() === i() ? "" : undefined} onMouseEnter={() => p.value > 0 && setHi(i())} onMouseLeave={() => setHi(null)}>
               <i class="ov-swatch" style={{ background: p.color }} />
               {p.label} <b>{p.value}</b>
             </span>
           )}
         </For>
       </span>
+      <Show when={hi() !== null && props.parts[hi()!] && props.parts[hi()!]!.value > 0}>
+        {(_) => {
+          const p = () => props.parts[hi()!]!;
+          const share = () => `${Math.round((p().value / Math.max(total(), 1)) * 1000) / 10}%`;
+          return (
+            <span class="ov-chart-tip" role="status">
+              <i class="ov-swatch" style={{ background: p().color }} />
+              {p().label}: <b>{p().value}</b> of {total()} ({share()})
+            </span>
+          );
+        }}
+      </Show>
     </span>
   );
 }

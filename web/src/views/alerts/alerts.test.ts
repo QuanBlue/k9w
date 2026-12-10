@@ -7,6 +7,8 @@ import { defaultRule, KINDS, type AlertSettings, type AlertSettingsPatch, type A
 
 const h = vi.hoisted(() => ({
   views: {} as Record<string, AlertsView | Error>,
+  namespaces: ["default", "kube-system", "web", "api"],
+  nsCalls: [] as string[],
   viewGate: null as Promise<void> | null,
   viewReads: [] as [string, unknown][],
   puts: [] as [string, AlertSettingsPatch][],
@@ -23,6 +25,17 @@ const h = vi.hoisted(() => ({
   refuseStepUp: null as Error | null,
   refuseCall: null as { fn: string; err: Error } | null,
 }));
+
+vi.mock("../../api", async (orig) => {
+  const real = await orig<typeof import("../../api")>();
+  return {
+    ...real,
+    getNamespaces: async (o?: { cluster?: string }) => {
+      h.nsCalls.push(o?.cluster ?? "");
+      return [...h.namespaces];
+    },
+  };
+});
 
 vi.mock("./api", async (orig) => {
   const real = await orig<typeof import("./api")>();
@@ -199,6 +212,8 @@ const flash = vi.fn();
 
 beforeEach(() => {
   h.views = { default: makeView("default"), prod: makeView("prod") };
+  h.namespaces = ["default", "kube-system", "web", "api"];
+  h.nsCalls.length = 0;
   h.viewReads.length = 0;
   h.puts.length = 0;
   h.switches.length = 0;
@@ -287,10 +302,25 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     expect(textOf(root)).toContain("all namespaces");
     expect(byProp(root, "id", "al-inc-podfailed")).toHaveLength(0);
     click(one(root, "aria-label", "Edit Pod failed namespaces"));
-    const incPod = one(root, "id", "al-inc-podfailed");
-    (incPod.props.onInput as (e: unknown) => void)({ currentTarget: { value: "web, api" } });
-    const excPod = one(root, "id", "al-exc-podfailed");
-    (excPod.props.onInput as (e: unknown) => void)({ currentTarget: { value: "kube-system" } });
+    // Open "only ns" multi-select dropdown and toggle "web" & "api"
+    const incBtn = one(root, "id", "al-inc-podfailed");
+    expect(incBtn.props.class).toContain("k-select");
+    click(incBtn);
+    const incPop = one(root, "class", "k-pop al-ns-pop");
+    const incOpts = walk(incPop, (n) => n.props.role === "option");
+    expect(incOpts.map((o) => textOf(o).trim())).toEqual(["api", "default", "kube-system", "web"]);
+    click(incOpts.find((o) => textOf(o).includes("web"))!);
+    click(incOpts.find((o) => textOf(o).includes("api"))!);
+    click(incBtn); // close dropdown
+
+    // Open "not ns" multi-select dropdown and select "kube-system" (and exercise filter + Enter custom add/remove)
+    const excBtn = one(root, "id", "al-exc-podfailed");
+    click(excBtn);
+    const excPop = one(root, "class", "k-pop al-ns-pop");
+    const excOpts = walk(excPop, (n) => n.props.role === "option");
+    click(excOpts.find((o) => textOf(o).includes("kube-system"))!);
+    click(excBtn);
+
     click(one(root, "aria-label", "Done editing Pod failed namespaces"));
     expect(textOf(root)).toContain("only: web, api · except: kube-system");
     const repIn = one(root, "id", "al-in-repeat");
@@ -298,8 +328,13 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     const maxIn = one(root, "id", "al-in-max");
     (maxIn.props.onInput as (e: unknown) => void)({ currentTarget: { value: "30" } });
     click(one(root, "id", "al-in-chat"));
-    const nsIn = one(root, "id", "al-in-ns");
-    (nsIn.props.onInput as (e: unknown) => void)({ currentTarget: { value: "web" } });
+    // Open chat Allowed namespaces multi-select dropdown and select "web"
+    const nsBtn = one(root, "id", "al-in-ns");
+    click(nsBtn);
+    const nsPop = one(root, "class", "k-pop al-ns-pop");
+    const nsOpts = walk(nsPop, (n) => n.props.role === "option");
+    click(nsOpts.find((o) => textOf(o).includes("web"))!);
+    click(nsBtn);
 
     expect(textOf(one(root, "aria-label", "Save actions"))).toContain("changes");
 

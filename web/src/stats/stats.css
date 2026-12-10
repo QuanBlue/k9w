@@ -134,6 +134,9 @@
 .sc-hit {
   fill: transparent;
 }
+.sc-hot .sc-hit {
+  fill: color-mix(in srgb, var(--text) 8%, transparent);
+}
 .sc-hot rect:not(.sc-hit) {
   filter: brightness(1.25);
 }
@@ -166,6 +169,9 @@
 .sc-legend-extra {
   color: var(--dim);
 }
+.sc-legend li[data-hot] {
+  color: var(--text);
+}
 .sc-zero {
   color: var(--dim);
 }
@@ -180,6 +186,9 @@
   margin: 8px 0;
   color: var(--dim);
 }
+.sc-share-wrap {
+  position: relative;
+}
 .sc-share {
   display: block;
   width: 100%;
@@ -191,10 +200,30 @@
   stroke-width: 0.3;
   vector-effect: non-scaling-stroke;
 }
+.sc-share rect.sc-hot-seg {
+  filter: brightness(1.25);
+}
+.sc-tip-share {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+.sc-list-wrap {
+  position: relative;
+}
 .sc-list {
   list-style: none;
   margin: 0;
   padding: 0;
+}
+.sc-list li[data-hot],
+.sc-list li:hover {
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+.sc-tip-list {
+  top: auto;
+  bottom: calc(100% + 4px);
+  right: 0;
+  left: auto;
 }
 .sc-list li {
   display: grid;

@@ -381,15 +381,39 @@ body.splitting .admin-main {
   right: 12px;
   bottom: 48px;
   z-index: 20;
-  max-width: calc(100vw - 24px);
+  max-width: min(540px, calc(100vw - 24px));
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 12px;
-  padding: 6px 12px;
-  background: var(--bg);
+  gap: 8px 14px;
+  padding: 10px 14px;
+  background: color-mix(in srgb, var(--pending) 16%, var(--bg));
   border: 1px solid var(--pending);
+  border-left: 4px solid var(--pending);
+  box-shadow: 0 6px 20px color-mix(in srgb, var(--text) 14%, transparent), 0 0 0 1px color-mix(in srgb, var(--pending) 25%, transparent);
   color: var(--pending);
+}
+.session-warn-msg {
+  color: var(--text);
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.session-warn-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+  flex: none;
+}
+.session-warn .btn-extend {
+  margin-top: 0;
+  border-color: var(--pending);
+  background: color-mix(in srgb, var(--pending) 22%, var(--bg));
+  color: var(--text);
+  font-weight: bold;
+}
+.session-warn .btn-extend:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--pending) 34%, var(--bg));
 }
 .secret-row {
   display: flex;
@@ -651,6 +675,25 @@ body.splitting .admin-main {
 .pd-off {
   fill: var(--dim);
   fill-opacity: 0.35;
+}
+.pd-cursor {
+  stroke: var(--border-focus);
+  stroke-width: 1;
+  opacity: 0.9;
+}
+.pulse-tip {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border-focus);
+  padding: 1px 6px;
+  font-size: 11px;
+  line-height: 1.3;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 2;
 }
 .pulse-wait {
   position: absolute;
@@ -1136,6 +1179,7 @@ body.splitting .admin-main {
   text-decoration: underline;
 }
 .pt-chart {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: flex;
@@ -1151,6 +1195,25 @@ body.splitting .admin-main {
   min-height: 2px;
   display: flex;
   flex-direction: column-reverse; /* the healthy part at the bottom, the unhealthy one on top */
+}
+.pt-bar[data-hot] {
+  outline: 1px solid var(--border-focus);
+  filter: brightness(1.2);
+}
+.pt-tip {
+  position: absolute;
+  top: 2px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border-focus);
+  padding: 1px 7px;
+  font-size: 11px;
+  line-height: 1.35;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 5;
 }
 .pt-bar i {
   display: block;
@@ -3397,7 +3460,7 @@ input[type="checkbox"]:not(.k-check-in):disabled {
 .set-row {
   display: grid;
   /* The control grows with the frame too (at least 40ch), so a wide screen is not a gap. */
-  grid-template-columns: 2ch minmax(0, 1.6fr) minmax(40ch, 1fr) 13ch;
+  grid-template-columns: 2ch minmax(0, 1.6fr) minmax(40ch, 1fr) 13.5ch;
   column-gap: 2ch;
   align-items: center;
   padding: 10px 1ch 10px 0;
@@ -3461,6 +3524,10 @@ input[type="checkbox"]:not(.k-check-in):disabled {
 }
 .set-edit {
   min-width: 0;
+}
+.set-edit > .k-select {
+  width: 100%;
+  height: calc(var(--row-h) + 8px);
 }
 .set-value {
   color: var(--text);
@@ -3556,7 +3623,7 @@ input[type="checkbox"]:not(.k-check-in):disabled {
   background: color-mix(in srgb, var(--error) 18%, transparent);
 }
 .set-act .set-ico.tool:disabled {
-  visibility: hidden;
+  display: none;
 }
 .set-help {
   color: var(--dim);
@@ -3592,31 +3659,15 @@ input[type="checkbox"]:not(.k-check-in):disabled {
   position: relative;
 }
 .set-multi-btn {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0 1ch;
   width: 100%;
-  text-align: left;
-  font: inherit;
-  color: var(--text);
-  background: var(--input-bg);
-  border: 1px solid var(--input-border);
-  padding: 2px 8px;
+  height: auto;
   min-height: calc(var(--row-h) + 8px);
-  cursor: pointer;
-}
-.set-multi-btn:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--title) 65%, var(--input-border));
-  background: color-mix(in srgb, var(--title) 6%, var(--input-bg));
+  flex-wrap: wrap;
+  gap: 4px 0.75ch;
+  padding: 2px 8px;
 }
 .set-multi-btn:disabled {
-  opacity: 0.5;
   text-decoration: line-through;
-}
-.set-multi-btn[aria-expanded="true"] {
-  border-color: var(--title);
-  box-shadow: 0 0 0 1px var(--title);
 }
 .set-chip {
   color: var(--std);
@@ -3637,38 +3688,15 @@ input[type="checkbox"]:not(.k-check-in):disabled {
 }
 .set-multi-caret {
   margin-left: auto;
-  color: var(--dim);
-}
-/* The pop-up lists of MultiSelect and ChoiceField are MenuBoxes (components/menu.css). */
-.set-menu {
-  --menu-w: min(48ch, 100%);
-}
-.set-choice-menu {
-  --menu-w: min(28ch, 100%);
-}
-.set-pick {
-  list-style: none;
-  margin: 0;
-  padding: 2px 0;
-  outline: none;
-  white-space: pre;
 }
 .set-opt-box {
   color: var(--off);
 }
-.set-opt[aria-selected="true"]:not(.sel) .set-opt-box {
+.set-opt[aria-selected="true"]:not(.k-opt-hi) .set-opt-box {
   color: var(--on);
 }
 .set-opt-req {
   cursor: default;
-  color: var(--dim);
-}
-.set-opt-note {
-  color: var(--pending);
-}
-.set-pick-note {
-  margin: 0;
-  padding: 2px 1ch;
   color: var(--dim);
 }
 .set-confirm {
@@ -4271,7 +4299,7 @@ input[type="checkbox"]:not(.k-check-in):disabled {
   min-width: 0;
   display: grid;
   /* The role column fits its longest choice, "k9w cluster admin" (17ch), with the padding, gap and caret. Fixed 5th col aligns headers & rows. */
-  grid-template-columns: 9ch minmax(14ch, 1fr) 22ch minmax(18ch, 1.4fr) 14ch;
+  grid-template-columns: 9ch minmax(14ch, 1fr) 22ch minmax(18ch, 1.4fr) 15ch;
   gap: 6px 1.5ch;
   align-items: center;
 }
@@ -4291,29 +4319,6 @@ input[type="checkbox"]:not(.k-check-in):disabled {
   min-width: 0;
   font: inherit;
   color: var(--text);
-}
-/* A Combobox with a caret (the name column): the field fills it, the ▾ sits inside on the right. */
-.k-cmb {
-  position: relative;
-  display: block;
-  min-width: 0;
-}
-.k-cmb > input {
-  width: 100%;
-  padding-right: 2.5ch;
-}
-.k-cmb > .k-cmb-caret {
-  position: absolute;
-  right: 0.8ch;
-  top: 50%;
-  transform: translateY(-50%);
-  padding: 2px 4px;
-  border-radius: 2px;
-  color: var(--title);
-  cursor: pointer;
-}
-.k-cmb > .k-cmb-caret:hover {
-  background: color-mix(in srgb, var(--title) 18%, transparent);
 }
 .ac-row > .k-select,
 .ac-row > input {
@@ -5371,11 +5376,18 @@ mark.fh {
   color: var(--dim);
 }
 .ac-acts {
-  display: flex;
-  justify-content: flex-end;
+  display: grid;
+  grid-template-columns: 1fr 4.8ch;
+  justify-items: end;
   align-items: center;
   gap: 0.5ch;
   min-height: 28px;
+}
+.ac-acts > .ac-del,
+.ac-acts > .ac-fixed {
+  grid-column: 2;
+  width: 100%;
+  justify-content: center;
 }
 .ac-acts .btn {
   margin-top: 0;
@@ -5423,7 +5435,8 @@ mark.fh {
   width: 100%;
 }
 .sec-masked-editor > input,
-.sec-masked-editor > textarea {
+.sec-masked-editor > textarea,
+.sec-masked-editor > .k-cmb {
   flex: 1 1 20ch;
   min-width: 0;
 }

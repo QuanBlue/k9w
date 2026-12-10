@@ -54,7 +54,7 @@
 }
 
 .al-dlg-wrap .set-row {
-  grid-template-columns: 2ch minmax(0, 1.25fr) minmax(30ch, 1.15fr) 15ch;
+  grid-template-columns: 2ch minmax(0, 1.25fr) minmax(30ch, 1.15fr) 18ch;
 }
 
 .al-dlg-wrap .set-group:first-child {
@@ -62,12 +62,7 @@
 }
 
 .al-group-act {
-  grid-template-columns: repeat(4, 3.4ch);
-  gap: 0.4ch;
-}
-
-.al-group-act .set-ico.tool {
-  width: 3.4ch;
+  gap: 0.5ch;
 }
 
 .al-rule-ctl {
@@ -133,6 +128,26 @@
 .al-ns-in {
   flex: 1 1 13ch;
   min-width: 11ch;
+}
+
+.al-ns-multi {
+  flex: 1 1 14ch;
+  min-width: 14ch;
+  position: relative;
+}
+
+.al-ns-btn {
+  width: 100%;
+  min-height: calc(var(--row-h) + 8px);
+  height: auto;
+  padding: 3px 0.8ch;
+  flex-wrap: wrap;
+  gap: 3px 0.5ch;
+  text-align: left;
+}
+
+.al-ns-pop {
+  min-width: 24ch;
 }
 
 .al-code {

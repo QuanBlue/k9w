@@ -1001,7 +1001,7 @@ describe("ClusterEditModal: per-tab controls (General credentials, Access shared
 
     // Title and callout note explain config-managed read-only scope
     expect(findAll(m.root, "modal")[0]!.props.title).toBe("Edit cluster prod (config)");
-    expect(textOf(m.root)).toContain("Managed by --clusters-config (Helm clusters.items)");
+    expect(textOf(m.root)).toContain("Managed by --clusters-config (Helm clusters.remote)");
     expect(m.byId("cl-name")!.props.disabled).toBe(true);
     expect(m.byId("lk-label")!.props.disabled).toBe(true);
     expect(findAll(m.root, "fieldset").some((f) => f.props.disabled === true)).toBe(true);

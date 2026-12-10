@@ -14,13 +14,13 @@
 //     on the TELEGRAM GROUP row, with their keys listed in "? keys".
 
 import { createEffect, createMemo, createSignal, For, Match, onCleanup, onMount, Show, Switch, type JSX } from "solid-js";
-import { ApiError, errorText } from "../../api";
+import { ApiError, errorText, getNamespaces } from "../../api";
 import { formatLocaleDateTime, formatLocaleTime } from "../../timezone";
 import { withStepUp } from "../../auth/stepup";
 import { ConfirmDialog } from "../../components/Dialogs";
 import { Banner } from "../../components/Frame";
 import { SaveBar } from "../../components/SaveBar";
-import { Select } from "../../components/Select";
+import { Select, usePopup } from "../../components/Select";
 import { ShortcutsModal } from "../../components/ShortcutsModal";
 import { isTypingTarget } from "../../keys";
 import {
@@ -121,8 +121,231 @@ function RowEditIcons(props: {
       <button type="button" class="tool set-ico" tabindex="-1" disabled={props.undoDisabled} title="Undo change (U)" aria-label={props.undoLabel} onMouseDown={noMouseFocus} onClick={props.onUndo}>
         ↶
       </button>
-      <span />
     </span>
+  );
+}
+
+/** Multi-select namespace dropdown anchored via Select's .k-select / .k-pop primitives. */
+function NsMultiSelect(props: {
+  id: string;
+  label: string;
+  placeholder: string;
+  selected: readonly string[];
+  options: readonly string[];
+  disabled?: boolean;
+  onFocus?: () => void;
+  onChange: (next: string[]) => void;
+}): JSX.Element {
+  const [open, setOpen] = createSignal(false);
+  const [filter, setFilter] = createSignal("");
+  const [active, setActive] = createSignal(0);
+  let wrap: HTMLDivElement | undefined;
+  let btn: HTMLButtonElement | undefined;
+  let pop: HTMLDivElement | undefined;
+  let filterEl: HTMLInputElement | undefined;
+
+  const allOptions = createMemo(() => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const o of props.options) {
+      if (!seen.has(o)) {
+        seen.add(o);
+        out.push(o);
+      }
+    }
+    for (const o of props.selected) {
+      if (!seen.has(o)) {
+        seen.add(o);
+        out.push(o);
+      }
+    }
+    return out.sort();
+  });
+
+  const shown = createMemo(() => {
+    const q = filter().trim().toLowerCase();
+    const list = allOptions();
+    return q ? list.filter((o) => o.toLowerCase().includes(q)) : list;
+  });
+
+  usePopup(() => btn, () => pop, () => open(), () => shown().length, () => setOpen(false));
+
+  const toggle = (name: string) => {
+    const cur = props.selected;
+    props.onChange(cur.includes(name) ? cur.filter((x) => x !== name) : [...cur, name]);
+  };
+
+  const openMenu = () => {
+    if (props.disabled) return;
+    setFilter("");
+    setActive(0);
+    setOpen(true);
+    queueMicrotask(() => filterEl?.focus?.());
+  };
+
+  const commitTypedOrActive = () => {
+    const raw = filter().trim();
+    const list = shown();
+    if (raw === "") {
+      const pick = list[active()];
+      if (pick) toggle(pick);
+      return;
+    }
+    const items = parseList(raw);
+    if (items.length === 1 && list.includes(items[0]!)) {
+      toggle(items[0]!);
+      setFilter("");
+      setActive(0);
+      return;
+    }
+    if (items.length > 0) {
+      const merged = [...props.selected];
+      for (const n of items) if (!merged.includes(n)) merged.push(n);
+      props.onChange(merged);
+      setFilter("");
+      setActive(0);
+      return;
+    }
+    const pick = list[active()];
+    if (pick) toggle(pick);
+  };
+
+  return (
+    <div
+      ref={wrap}
+      class="set-multi al-ns-multi"
+      onFocusOut={(e) => {
+        const to = e.relatedTarget as Node | null;
+        if (open() && !(to && (wrap?.contains?.(to) || pop?.contains?.(to)))) setOpen(false);
+      }}
+    >
+      <button
+        ref={btn}
+        id={props.id}
+        type="button"
+        class="k-select set-multi-btn al-ns-btn"
+        disabled={props.disabled}
+        aria-haspopup="listbox"
+        aria-expanded={open()}
+        aria-label={props.label}
+        onMouseDown={noMouseFocus}
+        onFocus={() => props.onFocus?.()}
+        onClick={() => {
+          props.onFocus?.();
+          if (open()) setOpen(false);
+          else openMenu();
+        }}
+        onKeyDown={(e) => {
+          if (!open()) {
+            if (e.key === "Enter" || e.key === " " || e.key === "ArrowDown") {
+              e.preventDefault();
+              e.stopPropagation();
+              openMenu();
+            }
+            return;
+          }
+          if (e.key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
+            setOpen(false);
+          }
+        }}
+      >
+        <For each={props.selected} fallback={<span class="set-chip set-chip-none">{props.placeholder}</span>}>
+          {(n) => (
+            <span class="set-chip">
+              {n}{" "}
+              <span
+                role="button"
+                tabindex="-1"
+                class="set-chip-x"
+                aria-label={`Remove ${n}`}
+                onMouseDown={noMouseFocus}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toggle(n);
+                }}
+              >
+                ×
+              </span>
+            </span>
+          )}
+        </For>
+        <span class="k-sel-caret set-multi-caret" aria-hidden="true">
+          {open() ? "▴" : "▾"}
+        </span>
+      </button>
+      <Show when={open()}>
+        <div ref={pop} class="k-pop al-ns-pop" data-popup="" tabindex="-1">
+          <input
+            ref={filterEl}
+            class="k-pop-filter"
+            placeholder="filter or type + Enter"
+            aria-label={`Filter ${props.label}`}
+            value={filter()}
+            onInput={(e) => {
+              setFilter(e.currentTarget.value);
+              setActive(0);
+            }}
+            onKeyDown={(e) => {
+              const len = shown().length;
+              switch (e.key) {
+                case "ArrowDown":
+                  if (!len) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setActive((a) => Math.min(a + 1, len - 1));
+                  return;
+                case "ArrowUp":
+                  if (!len) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setActive((a) => Math.max(a - 1, 0));
+                  return;
+                case "Enter":
+                  e.preventDefault();
+                  e.stopPropagation();
+                  commitTypedOrActive();
+                  return;
+                case "Escape":
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setOpen(false);
+                  btn?.focus?.();
+                  return;
+              }
+            }}
+          />
+          <ul class="k-pop-list" role="listbox" aria-multiselectable="true" aria-label={props.label}>
+            <For each={shown()}>
+              {(n, idx) => {
+                const picked = () => props.selected.includes(n);
+                return (
+                  <li
+                    role="option"
+                    aria-selected={picked()}
+                    class="k-opt"
+                    classList={{ "k-opt-hi": active() === idx() }}
+                    onMouseMove={() => setActive(idx())}
+                    onMouseDown={noMouseFocus}
+                    onClick={() => toggle(n)}
+                  >
+                    <span class="k-opt-mark" aria-hidden="true">
+                      {picked() ? "✓" : " "}
+                    </span>
+                    <span class="k-opt-text">{n}</span>
+                  </li>
+                );
+              }}
+            </For>
+            <Show when={shown().length === 0}>
+              <li class="k-opt-none">{filter().trim() ? "press Enter to add" : "no namespaces loaded"}</li>
+            </Show>
+          </ul>
+          <div class="k-pop-foot">click toggles · enter adds custom · esc closes</div>
+        </div>
+      </Show>
+    </div>
   );
 }
 
@@ -183,6 +406,7 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
   const [showKeys, setShowKeys] = createSignal(false);
   const [saving, setSaving] = createSignal(false);
   const [sel, setSel] = createSignal(0);
+  const [clusterNamespaces, setClusterNamespaces] = createSignal<string[]>([]);
 
   let listEl: HTMLDivElement | undefined;
   let alive = true;
@@ -206,6 +430,18 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
       setErr(errorText(e));
     }
   }
+
+  createEffect(() => {
+    const cid = props.cluster.id;
+    getNamespaces({ cluster: cid, background: true }).then(
+      (ns) => {
+        if (alive && props.cluster.id === cid) setClusterNamespaces(ns);
+      },
+      () => {
+        if (alive && props.cluster.id === cid) setClusterNamespaces([]);
+      },
+    );
+  });
 
   onMount(() => {
     void load(false);
@@ -810,7 +1046,7 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
   const idxOf = (id: RowId) => ROWS.indexOf(id);
   const rowClick = (id: RowId) => (e: MouseEvent) => {
     setSel(idxOf(id));
-    if (!(e.target as HTMLElement).closest?.("input, button, [data-menu]")) focusList();
+    if (!(e.target as HTMLElement).closest?.("input, button, [data-menu], [data-popup], .k-cmb")) focusList();
   };
 
   const inputBlurKeys = (e: KeyboardEvent) => {
@@ -1118,7 +1354,6 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
                             </Show>
                           </span>
                           <span class="set-act">
-                            <span />
                             <button
                               type="button"
                               class="tool set-ico"
@@ -1379,25 +1614,23 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
                                       }
                                     >
                                       <span class="al-rule-ns">
-                                        <input
+                                        <NsMultiSelect
                                           id={`al-inc-${k}`}
-                                          class="set-input al-ns-in"
-                                          aria-label={`${info.title}: only these namespaces`}
+                                          label={`${info.title}: only these namespaces`}
                                           placeholder="only ns (all)"
-                                          value={(rule().include ?? []).join(", ")}
+                                          selected={rule().include ?? []}
+                                          options={clusterNamespaces()}
                                           onFocus={() => setSel(idxOf(rid))}
-                                          onInput={(e) => editRule(k, { include: parseList(e.currentTarget.value) })}
-                                          onKeyDown={inputBlurKeys}
+                                          onChange={(next) => editRule(k, { include: next })}
                                         />
-                                        <input
+                                        <NsMultiSelect
                                           id={`al-exc-${k}`}
-                                          class="set-input al-ns-in"
-                                          aria-label={`${info.title}: not these namespaces`}
+                                          label={`${info.title}: not these namespaces`}
                                           placeholder="not ns (none)"
-                                          value={(rule().exclude ?? []).join(", ")}
+                                          selected={rule().exclude ?? []}
+                                          options={clusterNamespaces()}
                                           onFocus={() => setSel(idxOf(rid))}
-                                          onInput={(e) => editRule(k, { exclude: parseList(e.currentTarget.value) })}
-                                          onKeyDown={inputBlurKeys}
+                                          onChange={(next) => editRule(k, { exclude: next })}
                                         />
                                         <button
                                           type="button"
@@ -1738,14 +1971,14 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
                               when={v().canManageBot}
                               fallback={<span class="set-value">{s().identity.namespaces.length ? s().identity.namespaces.join(", ") : "all"}</span>}
                             >
-                              <input
+                              <NsMultiSelect
                                 id="al-in-ns"
-                                class="set-input"
+                                label="Allowed namespaces"
                                 placeholder="all that the role allows"
-                                value={s().identity.namespaces.join(", ")}
+                                selected={s().identity.namespaces}
+                                options={clusterNamespaces()}
                                 onFocus={() => setSel(idxOf("namespaces"))}
-                                onInput={(e) => editSettings((st) => void (st.identity.namespaces = parseList(e.currentTarget.value)))}
-                                onKeyDown={inputBlurKeys}
+                                onChange={(next) => editSettings((st) => void (st.identity.namespaces = next))}
                               />
                             </Show>
                           </span>

@@ -187,7 +187,7 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 | `auth.groups` | `[k9w:viewer, k9w:editor, k9w:super-admin]` | Group allowlist: `K9W_GROUPS` and the `resourceNames` of the impersonate ClusterRole (with `k9w:super-admin` it also lists `k9w:admin` and `k9w:cluster-admin`, the groups impersonated for admin and cluster-admin rows). The old names `k9w:admin` and `k9w:app-admin` in values of an older release are migrated: `k9w:admin` is read as `k9w:super-admin`, `k9w:app-admin` is dropped. `system:*` and `kubeadm:*` are refused |
 | `ai.allowCidrs` / `ai.denyCidrs` | `[]` / `[]` | Where a model provider may be (`K9W_AI_ALLOW_CIDRS`, `K9W_AI_DENY_CIDRS`). Link-local and cloud metadata addresses are always refused, loopback and k9w's own cluster unless allowed; private addresses are allowed so a model server on the LAN works (list the pod and service networks in `denyCidrs` if no provider lives there, or the word `private`). A proxy from `HTTPS_PROXY` is honoured and checked |
 | `clusters.allowCidrs` / `denyCidrs` | `[]` / `[]` | Where a remote cluster's API server may be (`K9W_CLUSTER_ALLOW_CIDRS`, `K9W_CLUSTER_DENY_CIDRS`; also read by `k9w cluster` in the pod). Link-local (metadata service) and unspecified addresses are always refused; loopback and k9w's own API server are refused unless allowed. The word `private` in `denyCidrs` refuses the private ranges (10/8, 172.16/12, 192.168/16, 100.64/10, fc00::/7) |
-| `clusters.items` | `[]` | Declarative remote clusters (`K9W_CLUSTERS_CONFIG`, `--clusters-config`). Credentials stay in `existingSecret` or `<fullname>-clusters-creds` (never in the ConfigMap); declared clusters are read-only in Admin > Clusters and win over stored ones with the same `id` |
+| `clusters.remote` | `[]` | Declarative remote clusters (`K9W_CLUSTERS_CONFIG`, `--clusters-config`). Credentials stay in `existingSecret` or `<fullname>-clusters-creds` (never in the ConfigMap); declared clusters are read-only in Admin > Clusters and win over stored ones with the same `id` |
 | `networkPolicy.egressToClusters` | `[]` | Egress to remote clusters' API servers: a list of `{cidrs: [...], ports: [...]}` (ports default to `[443, 6443]`) |
 | `features.readOnly` | `true` | `false` enables edit, delete, scale, restart, set image, rollout undo, cordon, uncordon, drain, CronJob trigger and suspend, and Helm rollback and uninstall |
 | `features.exec` | `false` | Shell into containers |
@@ -235,7 +235,7 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 | `networkPolicy.audit.enabled` / `to` / `ports` | `false` / `[]` / `[443]` | Egress to the audit webhook, used only with `audit.webhook.url`. Empty `to`: any address on `ports` |
 | `networkPolicy.extraEgress` | `[]` | More egress rules |
 | `networkPolicy.strict` | `false` | `true` makes the chart refuse to render when `ingressFrom`, `apiServer.cidrs` or the `to` (or `kubelet.cidrs`) of an egress rule in use (`ai`, `prometheus`, `audit`, `kubelet`, `objectStorage` and its `stsTo`) is empty, instead of only warning in the install notes |
-| `persistence.*` | off | A volume for the data dir, one replica only; see [Persistence](#persistence) |
+| `persistence.*` | off | *(Deprecated)* Legacy volume for the data dir, one replica only; prefer `audit.persistence.*` for audit logs ([Persistence](#persistence)) |
 | `audit.persistence.enabled` / `size` / `storageClass` / `accessModes` / `existingClaim` | `false` / `1Gi` / `""` / `[ReadWriteOnce]` / `""` | A volume for the audit log; see [Audit log](#audit-log) |
 | `audit.webhook.url` / `tokenSecret.name` / `tokenSecret.key` / `caConfigMap` | `""` / `""` / `token` / `""` | Post audit events to an HTTP endpoint; see [Audit log](#audit-log) |
 | `backup.objectStorage.enabled` | `false` | Scheduled backups to S3-compatible storage (`--backup-s3-bucket` turns it on). Off: the other `backup.*` and `networkPolicy.objectStorage.*` values are not used. See [Scheduled backups](#scheduled-backups-to-object-storage) |
@@ -833,7 +833,7 @@ The chart renders one NetworkPolicy for the k9w pod:
   With `cidrs` empty, egress is allowed to any address on ports 443 and 6443 only. On a
   managed control plane whose address changes, use a CIDR that covers it, or a
   CNI-specific policy (Cilium `toEntities: [kube-apiserver]`).
-- **Remote clusters** (admin console, Clusters, or declarative `clusters.items` via `--clusters-config`): the API servers k9w dials are not reachable
+- **Remote clusters** (admin console, Clusters, or declarative `clusters.remote` via `--clusters-config`): the API servers k9w dials are not reachable
   until you allow them, one entry per rule, with their CIDRs and TCP ports (default 443 and 6443):
 
   ```sh
@@ -1540,28 +1540,31 @@ counts and the targets of port forwards. Enable
 for Secrets, preferably with a KMS provider, and keep `get` on Secrets in the k9w
 namespace limited to the k9w ServiceAccount and cluster administrators.
 
-## Persistence
+## Persistence (deprecated)
+
+> **Deprecated:** `persistence.*` is a legacy alias kept for existing single-replica installs (and migrating `stats.json`). New installs should use [`audit.persistence.*`](#audit-log) instead.
 
 Off by default: the pod writes nothing to disk (the root filesystem is read-only). With one
-replica, turn it on to keep the audit log of the admin console across restarts. Statistics need
-no volume ([they are in a Secret](#where-k9w-keeps-its-data)).
+replica, turn [`audit.persistence`](#audit-log) (or legacy `persistence`) on to keep the audit log
+of the admin console across restarts. Statistics need no volume
+([they are in a Secret](#where-k9w-keeps-its-data)).
 
 ```bash
 helm upgrade --install k9w deploy/helm/k9w -n k9w --reuse-values \
-  --set persistence.enabled=true --set persistence.size=1Gi
+  --set audit.persistence.enabled=true --set audit.persistence.size=1Gi
 ```
 
 | Value | Default | |
 |---|---|---|
-| `persistence.enabled` | `false` | Mount a volume at `/var/lib/k9w` and tell k9w (`--data-dir`, `K9W_DATA_DIR`) |
+| `persistence.enabled` | `false` | *(Deprecated)* Mount a volume at `/var/lib/k9w` and tell k9w (`--data-dir`, `K9W_DATA_DIR`); prefer `audit.persistence.enabled` |
 | `persistence.size` | `1Gi` | Size of the PersistentVolumeClaim the chart creates |
 | `persistence.storageClass` | `""` | Empty is the cluster's default StorageClass |
 | `persistence.accessModes` | `[ReadWriteOnce]` | |
 | `persistence.existingClaim` | `""` | Use this claim instead of creating one |
 
-With it on, k9w writes `audit.jsonl` there (the audit log, also on standard output, rotated to
-`audit.jsonl.1` above 10 MiB, so at most about 20 MiB; not here when
-[`audit.persistence`](#audit-log) is on). The Audit log section reads the file instead of the
+With it on (and `audit.persistence.enabled=false`), k9w writes `audit.jsonl` there (the audit log, also on standard output, rotated to
+`audit.jsonl.1` above 10 MiB, so at most about 20 MiB; when
+[`audit.persistence`](#audit-log) is on, the audit log goes to `/var/lib/k9w-audit` instead). The Audit log section reads the file instead of the
 5000 events in memory.
 
 A `stats.json` that an earlier version wrote there is added to the Secret `k9w-stats` once, at

@@ -109,7 +109,7 @@ export function ModelCombo(p: ModelComboProps): JSX.Element {
   }
 
   return (
-    <div class="aia-combo" classList={{ "aia-combo-has": p.models().length > 0 }}>
+    <div class="k-cmb aia-combo" classList={{ "aia-combo-has": p.models().length > 0 }}>
       <input
         ref={input}
         id={p.inputId}
@@ -148,7 +148,7 @@ export function ModelCombo(p: ModelComboProps): JSX.Element {
       <Show when={p.models().length > 0 && !p.disabled}>
         {/* The affordance of the loaded list: a click opens or closes it, and the input keeps the focus. */}
         <span
-          class="aia-combo-caret"
+          class="k-sel-caret k-cmb-caret aia-combo-caret"
           role="presentation"
           title={`${p.models().length} models: click to ${visible() ? "close" : "open"} the list`}
           onMouseDown={(e) => {
@@ -169,7 +169,8 @@ export function ModelCombo(p: ModelComboProps): JSX.Element {
             onCleanup(() => (ul = undefined));
           }}
           id={listId}
-          class="aia-combo-list"
+          class="k-pop k-pop-list aia-combo-list"
+          data-popup=""
           role="listbox"
           aria-label="Models of the provider"
         >
@@ -177,8 +178,8 @@ export function ModelCombo(p: ModelComboProps): JSX.Element {
             {(m, i) => (
               <li
                 id={optId(i())}
-                class="aia-combo-opt"
-                classList={{ "aia-combo-hi": hi() === i() }}
+                class="k-opt aia-combo-opt"
+                classList={{ "k-opt-hi aia-combo-hi": hi() === i() }}
                 role="option"
                 aria-selected={hi() === i()}
                 data-model={m.id}
@@ -191,13 +192,13 @@ export function ModelCombo(p: ModelComboProps): JSX.Element {
               >
                 <span class="aia-combo-id">{m.id}</span>
                 <Show when={m.label}>
-                  <span class="aia-combo-label">{m.label}</span>
+                  <span class="k-opt-note aia-combo-label">{m.label}</span>
                 </Show>
               </li>
             )}
           </For>
           <Show when={match().more > 0}>
-            <li class="aia-combo-more" role="presentation">
+            <li class="k-opt-none aia-combo-more" role="presentation">
               {match().more} more: keep typing to narrow the list
             </li>
           </Show>

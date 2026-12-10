@@ -7,6 +7,7 @@ import type { Binding } from "../keys";
 import { getNamespaces } from "../api";
 import { Frame } from "../components/Frame";
 import { NsPicker } from "../components/NsPicker";
+import { sampleAge } from "../components/pulse";
 import { favourites, namespaceLimit } from "../favs";
 import { ALL_NS, CLUSTER_NS, formatRoute, type Route } from "../router";
 import {
@@ -210,9 +211,25 @@ function TileBox(props: {
   onSelect: () => void;
   onOpen: () => void;
 }): JSX.Element {
+  const [hi, setHi] = createSignal<number | null>(null);
   const isUsage = "usage" in props.tile.src;
+  const barList = () => bars(props.history());
   const ub = () => usageBars(props.usage());
   const status = (): Snap["status"] => (isUsage ? (ub().length > 0 ? "ok" : "na") : (props.snap?.().status ?? "na"));
+  const tip = () => {
+    const i = hi();
+    if (i === null || status() !== "ok") return "";
+    if (isUsage) {
+      const list = ub();
+      const b = list[i];
+      return b ? `${props.tile.title} ${Math.round(b.pct)}% · ${sampleAge(i, list.length, SAMPLE_MS / 1000)}` : "";
+    }
+    const list = barList();
+    const b = list[i];
+    if (!b) return "";
+    const [wOk, wBad] = props.tile.words ? props.tile.words.split(" / ") : ["ok", "bad"];
+    return `${b.ok} ${wOk} / ${b.bad} ${wBad} · ${sampleAge(i, list.length, SAMPLE_MS / 1000)}`;
+  };
   const head = (): JSX.Element => {
     const s = props.snap?.();
     if (isUsage) return <>{ub().length > 0 ? <span class="pt-ok">{`${ub().at(-1)!.pct}%`}</span> : "n/a"}</>;
@@ -248,7 +265,7 @@ function TileBox(props: {
           {props.tile.title} - <span class="pt-counts">{head()}</span>
         </span>
       </div>
-      <div class="pt-chart" aria-hidden="true">
+      <div class="pt-chart" aria-hidden="true" onMouseLeave={() => setHi(null)}>
         <Show
           when={status() === "ok"}
           fallback={
@@ -260,9 +277,9 @@ function TileBox(props: {
           <Show
             when={isUsage}
             fallback={
-              <For each={bars(props.history())}>
-                {(b) => (
-                  <span class="pt-bar" classList={{ "pt-bar-zero": b.total === 0 }} style={{ height: `${b.total * 100}%` }}>
+              <For each={barList()}>
+                {(b, i) => (
+                  <span class="pt-bar" classList={{ "pt-bar-zero": b.total === 0 }} style={{ height: `${b.total * 100}%` }} data-hot={hi() === i() ? "" : undefined} onMouseEnter={() => setHi(i())}>
                     <Show when={b.ok > 0}>
                       <i class="b-ok" style={{ flex: `${b.ok} 1 0` }} />
                     </Show>
@@ -275,12 +292,17 @@ function TileBox(props: {
             }
           >
             <For each={ub()}>
-              {(b) => (
-                <span class="pt-bar" style={{ height: `${b.pct}%` }}>
+              {(b, i) => (
+                <span class="pt-bar" style={{ height: `${b.pct}%` }} data-hot={hi() === i() ? "" : undefined} onMouseEnter={() => setHi(i())}>
                   <i class={`b-${b.level}`} style={{ flex: "1" }} />
                 </span>
               )}
             </For>
+          </Show>
+          <Show when={tip()}>
+            <div class="pt-tip" role="status">
+              {tip()}
+            </div>
           </Show>
         </Show>
       </div>

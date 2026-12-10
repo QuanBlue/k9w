@@ -71,6 +71,8 @@
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--sep) transparent;
   margin: 0;
   padding: 2px 0;
   list-style: none;
@@ -80,10 +82,6 @@
   padding: 0 1ch;
   white-space: nowrap;
   cursor: pointer;
-}
-.k-select:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--title) 65%, var(--input-border));
-  background: color-mix(in srgb, var(--title) 6%, var(--input-bg));
 }
 .k-opt:not(.k-opt-hi):not(.k-opt-off):hover {
   background: color-mix(in srgb, var(--cursor-bg) 28%, transparent);
@@ -135,4 +133,63 @@
   background: transparent;
   border: 0;
   outline: none;
+}
+.k-pop-foot {
+  flex: none;
+  margin: 0;
+  padding: 4px 1ch;
+  border-top: 1px solid var(--sep);
+  color: var(--dim);
+  font-size: 0.9em;
+  white-space: nowrap;
+}
+/* Combobox with optional caret: matches .k-select pixel-for-pixel across all themes. */
+.k-cmb {
+  position: relative;
+  display: block;
+  min-width: 0;
+  width: 100%;
+}
+.k-cmb > input {
+  box-sizing: border-box;
+  width: 100%;
+  height: calc(var(--row-h) + 8px);
+  margin: 0;
+  padding: 0 2.8ch 0 8px;
+  font: inherit;
+  color: var(--text);
+  background: var(--input-bg);
+  border: 1px solid var(--input-border);
+  border-radius: 0;
+}
+.k-cmb > input:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--title) 65%, var(--input-border));
+  background: color-mix(in srgb, var(--title) 6%, var(--input-bg));
+}
+.k-cmb > input:focus-visible,
+.k-cmb > input[aria-expanded="true"] {
+  outline: none;
+  border-color: var(--title);
+  box-shadow: 0 0 0 1px var(--title);
+}
+.k-cmb > input:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.k-cmb > input[aria-invalid="true"] {
+  border-color: var(--error);
+}
+.k-cmb > .k-cmb-caret {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 2px 4px;
+  border-radius: 2px;
+  color: var(--title);
+  cursor: pointer;
+  user-select: none;
+}
+.k-cmb > .k-cmb-caret:hover {
+  background: color-mix(in srgb, var(--title) 18%, transparent);
 }

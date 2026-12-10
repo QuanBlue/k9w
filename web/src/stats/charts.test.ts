@@ -37,6 +37,44 @@ describe("BarChart", () => {
     dispose();
   });
 
+  it("updates gridline x2, X-axis labels reactively on wide resize, and avoids duplicate integer Y ticks", () => {
+    let roCb: (() => void) | undefined;
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(cb: () => void) {
+          roCb = cb;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+
+    const { root, dispose } = mount(() =>
+      BarChart({
+        label: "Security events over time",
+        times,
+        step: "hour",
+        series: [{ key: "bad", label: "Failed", color: "var(--err)", values: [0, 0, 1] }],
+        fmt: fmtCount,
+      }),
+    );
+
+    const wrap = findAll(root, "div").find((n) => n.props.class === "sc-wrap")! as any;
+    const gridBefore = findAll(root, "line").filter((l) => l.props.class === "sc-grid");
+    expect(gridBefore[0]!.props.x2).toBe(630);
+    // Distinct Y-axis labels [0, 1] when max=1 with fmtCount (never duplicate "0")
+    expect(findAll(root, "text").filter((t) => t.props["text-anchor"] === "end").map(textOf)).toEqual(["0", "1"]);
+
+    wrap.clientWidth = 1200;
+    roCb!();
+    const gridAfter = findAll(root, "line").filter((l) => l.props.class === "sc-grid");
+    expect(gridAfter[0]!.props.x2).toBe(1190);
+    const xTicks = findAll(root, "text").filter((t) => t.props["text-anchor"] === "middle");
+    expect(Number(xTicks.at(-1)!.props.x)).toBeGreaterThan(800);
+    dispose();
+  });
+
   it("renders stacked bars, handles ResizeObserver, hover, keyboard navigation, and unit suffix", () => {
     let observed: unknown;
     let disconnected = false;
@@ -237,6 +275,17 @@ describe("ShareBar", () => {
     expect(items).toHaveLength(3);
     expect(items[0]!.props.classList).toEqual({ "sc-zero": false });
     expect(items[2]!.props.classList).toEqual({ "sc-zero": true });
+
+    // Hovering a positive segment shows themed share tooltip; hovering zero legend item does not; mouseleave clears
+    expect(findAll(root, "div").find((d) => String(d.props.class ?? "").includes("sc-tip-share"))).toBeUndefined();
+    rects[0]!.props.onMouseEnter();
+    const tip = findAll(root, "div").find((d) => String(d.props.class ?? "").includes("sc-tip-share"))!;
+    expect(tip).toBeDefined();
+    expect(textOf(tip)).toContain("Done: 3 / 4 (75%)");
+    findAll(root, "div").find((d) => d.props.class === "sc-share-wrap")!.props.onMouseLeave();
+    expect(findAll(root, "div").find((d) => String(d.props.class ?? "").includes("sc-tip-share"))).toBeUndefined();
+    items[2]!.props.onMouseEnter();
+    expect(findAll(root, "div").find((d) => String(d.props.class ?? "").includes("sc-tip-share"))).toBeUndefined();
     dispose();
   });
 });
@@ -269,6 +318,20 @@ describe("BarList", () => {
     expect(bars[0]!.props.style.width).toBe("100%");
     expect(bars[1]!.props.style.width).toBe("1.5%");
     expect(bars[2]!.props.style.width).toBe("0%");
+
+    // Hovering / focusing a row displays themed .sc-tip-list tooltip and leaving hides it
+    items[0]!.props.onMouseEnter();
+    let tip = findAll(root, "div").find((d) => String(d.props.class ?? "").includes("sc-tip-list"))!;
+    expect(textOf(tip)).toContain("alice: 100");
+    expect(textOf(tip)).toContain("$1.20");
+    findAll(root, "div").find((d) => d.props.class === "sc-list-wrap")!.props.onMouseLeave();
+    expect(findAll(root, "div").find((d) => String(d.props.class ?? "").includes("sc-tip-list"))).toBeUndefined();
+
+    items[1]!.props.onFocus();
+    tip = findAll(root, "div").find((d) => String(d.props.class ?? "").includes("sc-tip-list"))!;
+    expect(textOf(tip)).toContain("bob: 1");
+    items[1]!.props.onBlur();
+    expect(findAll(root, "div").find((d) => String(d.props.class ?? "").includes("sc-tip-list"))).toBeUndefined();
     dispose();
   });
 

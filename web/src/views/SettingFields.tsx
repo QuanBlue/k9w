@@ -1,10 +1,11 @@
 // The inputs of the Security and Server rows that are not plain text: a duration as days,
-// hours, minutes and seconds, and a pick of several values from a known set (a dropdown with
-// checkboxes, in the terminal style: j/k move, Space toggles, Enter or Esc closes), and the pick
-// of one value from a fixed set (ChoiceField). Both lists open as the app's pop-up menu (MenuBox).
+// hours, minutes and seconds, and a pick of several values from a known set (MultiSelect:
+// anchored .k-select dropdown with checkboxes), and the pick of one value from a fixed set
+// (ChoiceField: anchored .k-select dropdown matching Select.tsx). Both lists use the shared
+// anchored pop-up (.k-pop) so every dropdown in the app shares one look and key model.
 
 import { createEffect, createSignal, For, on, Show, type JSX } from "solid-js";
-import { Hints, MenuBox } from "../components/MenuBox";
+import { usePopup } from "../components/Select";
 import { DURATION_UNITS, durationParts, formatDuration, humanDuration, parseDuration, parseParts, partsSeconds, sameValue, type DurationUnit } from "../adminSettings";
 
 const UNIT_NAMES: Record<DurationUnit, string> = { d: "days", h: "hours", m: "minutes", s: "seconds" };
@@ -122,7 +123,9 @@ export function MultiSelect(props: {
   onFocus(): void;
 }): JSX.Element {
   let wrap!: HTMLDivElement;
-  let pop: HTMLUListElement | undefined;
+  let btn: HTMLButtonElement | undefined;
+  let pop: HTMLDivElement | undefined;
+  let listEl: HTMLUListElement | undefined;
   const [active, setActive] = createSignal(0);
   const optId = (i: number) => `${props.id}-opt-${i}`;
   const isOn = (o: string) => props.selected.includes(o);
@@ -132,10 +135,12 @@ export function MultiSelect(props: {
     document.getElementById(optId(i))?.scrollIntoView({ block: "nearest" });
   };
 
+  usePopup(() => btn, () => pop, () => props.open, () => props.options, props.onClose);
+
   createEffect(() => {
     if (props.open) {
       setActive(0);
-      queueMicrotask(() => pop?.focus({ preventScroll: true }));
+      queueMicrotask(() => listEl?.focus({ preventScroll: true }));
     }
   });
 
@@ -175,13 +180,14 @@ export function MultiSelect(props: {
       class="set-multi"
       onFocusOut={(e) => {
         const to = e.relatedTarget as Node | null;
-        if (props.open && !(to && wrap.contains(to))) props.onClose();
+        if (props.open && !(to && (wrap?.contains?.(to) || pop?.contains?.(to)))) props.onClose();
       }}
     >
       <button
+        ref={btn}
         id={props.id}
         type="button"
-        class="set-multi-btn"
+        class="k-select set-multi-btn"
         disabled={props.disabled}
         aria-haspopup="listbox"
         aria-expanded={props.open}
@@ -216,69 +222,62 @@ export function MultiSelect(props: {
             </span>
           )}
         </For>
-        <span class="set-multi-caret" aria-hidden="true">
+        <span class="k-sel-caret set-multi-caret" aria-hidden="true">
           {props.open ? "▴" : "▾"}
         </span>
       </button>
       <Show when={props.open}>
-        <MenuBox
-          title={props.label}
-          count={props.options.length}
-          titleId={`${props.id}-title`}
-          modal
-          class="set-menu"
-          onClose={props.onClose}
-          foot={<Hints items={[["j/k", "move"], ["space", "toggle"], ["enter", "close"], ["esc", "close"]]} />}
-        >
-        <ul
-          ref={pop}
-          class="set-pick"
-          role="listbox"
-          tabindex="0"
-          aria-label={`${props.label}: choose values`}
-          aria-multiselectable="true"
-          aria-activedescendant={optId(active())}
-          onKeyDown={onKey}
-        >
-          <For each={props.options}>
-            {(o, i) => {
-              const req = () => props.required.includes(o);
-              return (
-                <li
-                  id={optId(i())}
-                  role="option"
-                  class="picker-item set-opt"
-                  classList={{ sel: i() === active(), "set-opt-req": req() }}
-                  aria-selected={isOn(o)}
-                  aria-disabled={req()}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => {
-                    setActive(i());
-                    props.onToggle(o);
-                  }}
-                >
-                  <span class="set-opt-box" aria-hidden="true">
-                    {isOn(o) ? "[x]" : "[ ]"}
-                  </span>{" "}
-                  <span class="set-opt-name">{o}</span>
-                  <Show when={req()}>
-                    <span class="set-opt-note"> required</span>
-                  </Show>
-                </li>
-              );
-            }}
-          </For>
-        </ul>
-        <p class="set-pick-note">New groups: Admin › Users, n</p>
-        </MenuBox>
+        <div ref={pop} class="k-pop" data-popup="">
+          <ul
+            ref={listEl}
+            class="k-pop-list"
+            role="listbox"
+            tabindex="0"
+            aria-label={`${props.label}: choose values`}
+            aria-multiselectable="true"
+            aria-activedescendant={optId(active())}
+            onKeyDown={onKey}
+          >
+            <For each={props.options}>
+              {(o, i) => {
+                const req = () => props.required.includes(o);
+                return (
+                  <li
+                    id={optId(i())}
+                    role="option"
+                    class="k-opt set-opt"
+                    classList={{ "k-opt-hi": i() === active(), "k-opt-off": req(), "set-opt-req": req() }}
+                    aria-selected={isOn(o)}
+                    aria-disabled={req()}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onMouseMove={() => setActive(i())}
+                    onClick={() => {
+                      setActive(i());
+                      props.onToggle(o);
+                    }}
+                  >
+                    <span class="set-opt-box" aria-hidden="true">
+                      {isOn(o) ? "[x]" : "[ ]"}
+                    </span>{" "}
+                    <span class="set-opt-name">{o}</span>
+                    <Show when={req()}>
+                      <span class="k-opt-note">required</span>
+                    </Show>
+                  </li>
+                );
+              }}
+            </For>
+          </ul>
+          <p class="k-pop-foot">New groups: Admin › Users, n</p>
+        </div>
       </Show>
     </div>
   );
 }
 
 /**
- * One value out of a fixed set (a log level): a button that shows it, and a pop-up list under
- * the app's menu look. Enter or Space on the row opens it; j/k or the arrows move, Enter or Space
+ * One value out of a fixed set (a log level): an anchored .k-select button and .k-pop listbox
+ * matching Select.tsx. Enter or Space on the row opens it; j/k or the arrows move, Enter or Space
  * picks, Esc closes.
  */
 export function ChoiceField(props: {
@@ -298,7 +297,9 @@ export function ChoiceField(props: {
   onFocus(): void;
 }): JSX.Element {
   let wrap!: HTMLDivElement;
-  let pop: HTMLUListElement | undefined;
+  let btn: HTMLButtonElement | undefined;
+  let pop: HTMLDivElement | undefined;
+  let listEl: HTMLUListElement | undefined;
   const [active, setActive] = createSignal(0);
   const optId = (i: number) => `${props.id}-opt-${i}`;
   const move = (to: number) => {
@@ -312,10 +313,12 @@ export function ChoiceField(props: {
     props.onClose();
   };
 
+  usePopup(() => btn, () => pop, () => props.open, () => props.options, props.onClose);
+
   createEffect(() => {
     if (props.open) {
       setActive(Math.max(0, props.options.indexOf(props.value)));
-      queueMicrotask(() => pop?.focus({ preventScroll: true }));
+      queueMicrotask(() => listEl?.focus({ preventScroll: true }));
     }
   });
 
@@ -352,13 +355,14 @@ export function ChoiceField(props: {
       class="set-multi set-choice"
       onFocusOut={(e) => {
         const to = e.relatedTarget as Node | null;
-        if (props.open && !(to && wrap.contains(to))) props.onClose();
+        if (props.open && !(to && (wrap?.contains?.(to) || pop?.contains?.(to)))) props.onClose();
       }}
     >
       <button
+        ref={btn}
         id={props.id}
         type="button"
-        class="set-multi-btn"
+        class="k-select set-input set-choice-btn"
         disabled={props.disabled}
         aria-haspopup="listbox"
         aria-expanded={props.open}
@@ -370,24 +374,16 @@ export function ChoiceField(props: {
         onClick={() => (props.open ? props.onClose() : props.onOpen())}
         onFocus={() => props.onFocus()}
       >
-        <span class="set-chip">{props.value || "none"}</span>
-        <span class="set-multi-caret" aria-hidden="true">
+        <span class="k-sel-text">{props.value || "none"}</span>
+        <span class="k-sel-caret" aria-hidden="true">
           {props.open ? "▴" : "▾"}
         </span>
       </button>
       <Show when={props.open}>
-        <MenuBox
-          title={props.label}
-          count={props.options.length}
-          titleId={`${props.id}-title`}
-          modal
-          class="set-menu set-choice-menu"
-          onClose={props.onClose}
-          foot={<Hints items={[["j/k", "move"], ["enter", "pick"], ["esc", "close"]]} />}
-        >
+        <div ref={pop} class="k-pop" data-popup="">
           <ul
-            ref={pop}
-            class="set-pick"
+            ref={listEl}
+            class="k-pop-list"
             role="listbox"
             tabindex="0"
             aria-label={`${props.label}: choose a value`}
@@ -399,19 +395,22 @@ export function ChoiceField(props: {
                 <li
                   id={optId(i())}
                   role="option"
-                  class="picker-item set-opt"
-                  classList={{ sel: i() === active() }}
+                  class="k-opt"
+                  classList={{ "k-opt-hi": i() === active() }}
                   aria-selected={o === props.value}
                   onMouseDown={(e) => e.preventDefault()}
+                  onMouseMove={() => setActive(i())}
                   onClick={() => pick(i())}
                 >
-                  {o === props.value ? "* " : "  "}
-                  <span class="set-opt-name">{o}</span>
+                  <span class="k-opt-mark" aria-hidden="true">
+                    {o === props.value ? "*" : " "}
+                  </span>
+                  {o}
                 </li>
               )}
             </For>
           </ul>
-        </MenuBox>
+        </div>
       </Show>
     </div>
   );

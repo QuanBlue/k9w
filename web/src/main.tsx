@@ -11,7 +11,7 @@ import { ChangePasswordScreen, DeniedScreen, EnrollScreen, ErrorScreen, LoginScr
 import { chunkText, orElse } from "./components/ChunkFailed";
 import { takeEnrollToken } from "./auth/enrollLink";
 import { clearReturnTo, rememberReturnTo, takeReturnTo } from "./auth/returnTo";
-import { clockText, leftText, noteSession, phaseAt, sessionEnd } from "./auth/sessionEnd";
+import { canExtend, clockText, leftText, noteSession, phaseAt, sessionEnd } from "./auth/sessionEnd";
 import { createKeepAlive, installKeepAlive } from "./auth/keepalive";
 import { claimUser, clearUserState } from "./userState";
 import { startPrefsSync, stopPrefsSync } from "./prefs";
@@ -59,25 +59,45 @@ setSessionRotatedHandler(() => {
  */
 function insideFrame(el: HTMLElement): void {
   if (typeof window === "undefined" || typeof document?.querySelector !== "function") return;
+  const pickFrame = () => document.querySelector<HTMLElement>(".frame:not(.admin-side)") ?? document.querySelector<HTMLElement>(".frame");
+  let observed: HTMLElement | null = null;
+  const ro = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => place());
   const place = () => {
-    const frame = document.querySelector<HTMLElement>(".frame");
+    const frame = pickFrame();
+    const st = (el as { style?: CSSStyleDeclaration }).style;
+    if (!st) return;
     if (!frame) {
-      el.style.removeProperty("bottom");
-      el.style.removeProperty("right");
+      if (observed) {
+        (ro as { unobserve?: (t: Element) => void } | undefined)?.unobserve?.(observed);
+        observed = null;
+      }
+      st.removeProperty?.("bottom");
+      st.removeProperty?.("right");
+      st.removeProperty?.("maxWidth");
       return;
     }
-    ro?.observe(frame); // the frame grows and shrinks with the footer's lines
+    if (frame !== observed) {
+      if (observed) (ro as { unobserve?: (t: Element) => void } | undefined)?.unobserve?.(observed);
+      ro?.observe(frame);
+      observed = frame;
+    }
     const r = frame.getBoundingClientRect();
-    el.style.bottom = `${Math.max(4, window.innerHeight - r.bottom + 8)}px`;
-    el.style.right = `${Math.max(4, window.innerWidth - r.right + 8)}px`;
-    el.style.maxWidth = `${Math.max(200, r.width - 16)}px`;
+    st.bottom = `${Math.max(4, window.innerHeight - r.bottom + 8)}px`;
+    st.right = `${Math.max(4, window.innerWidth - r.right + 8)}px`;
+    st.maxWidth = `${Math.max(200, r.width - 16)}px`;
   };
-  const ro = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => place());
+  const mo =
+    typeof MutationObserver === "undefined"
+      ? undefined
+      : new MutationObserver(() => place());
+  const rootEl = typeof document?.getElementById === "function" ? document.getElementById("root") : null;
+  if (mo && rootEl) mo.observe(rootEl, { childList: true, subtree: true });
   requestAnimationFrame(place);
   window.addEventListener("resize", place);
   onCleanup(() => {
     window.removeEventListener("resize", place);
     ro?.disconnect();
+    mo?.disconnect();
   });
 }
 
@@ -236,6 +256,17 @@ export function Root(props: { enroll?: string } = {}): JSX.Element {
   // again (in the background, so that asking is not activity).
   const warned = createMemo(() => st().s === "app" && phaseAt(sessionEnd(), now()) === "warn");
   createEffect(on(warned, (w) => w && void checkSession(true), { defer: true }));
+  const [extending, setExtending] = createSignal(false);
+  async function extendSession() {
+    if (extending()) return;
+    setExtending(true);
+    try {
+      const v = await checkSession(false);
+      if (v === "ok") setDismissed(undefined);
+    } finally {
+      setExtending(false);
+    }
+  }
   async function signInAgain() {
     try {
       await logout();
@@ -314,15 +345,26 @@ export function Root(props: { enroll?: string } = {}): JSX.Element {
       <Show when={warning()}>
         {(end) => (
           <div class="session-warn" role="status" aria-live="polite" data-session-warning ref={insideFrame}>
-            <span>
+            <span class="session-warn-msg">
               Your session ends at {clockText(end())} ({leftText(end(), now())} left).
             </span>
-            <button type="button" class="btn" onClick={() => void signInAgain()}>
-              &lt;Sign in again&gt;
-            </button>
-            <button type="button" class="link" onClick={() => setDismissed(end())} aria-label="Dismiss the session warning">
-              Dismiss
-            </button>
+            <span class="session-warn-acts">
+              <Show
+                when={canExtend(now())}
+                fallback={
+                  <button type="button" class="btn btn-extend" onClick={() => void signInAgain()}>
+                    &lt;Sign in again&gt;
+                  </button>
+                }
+              >
+                <button type="button" class="btn btn-extend" disabled={extending()} onClick={() => void extendSession()}>
+                  {extending() ? "<Extending…>" : "<Extend session>"}
+                </button>
+              </Show>
+              <button type="button" class="link" onClick={() => setDismissed(end())} aria-label="Dismiss the session warning">
+                Dismiss
+              </button>
+            </span>
           </div>
         )}
       </Show>

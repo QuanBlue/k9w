@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clockText, countdownText, endOf, leftText, noteSession, phaseAt, sessionEnd, WARN_BEFORE_MS } from "./sessionEnd";
+import { canExtend, clockText, countdownText, endOf, leftText, noteSession, phaseAt, sessionEnd, WARN_BEFORE_MS } from "./sessionEnd";
 
 const T = Date.parse("2026-03-04T10:00:00Z");
 
@@ -18,6 +18,19 @@ describe("session end", () => {
     expect(sessionEnd()).toBeUndefined();
     noteSession(undefined);
     expect(sessionEnd()).toBeUndefined();
+  });
+
+  it("canExtend is true only when idle end is earlier and absolute lifetime has >1 min left", () => {
+    noteSession({ expiresAt: "2026-03-04T22:00:00Z", idleExpiresAt: "2026-03-04T10:30:00Z" });
+    expect(canExtend(T + 25 * 60_000)).toBe(true);
+    // Only absolute expiry present -> cannot extend past cap
+    noteSession({ expiresAt: "2026-03-04T22:00:00Z" });
+    expect(canExtend(T + 11 * 3600_000)).toBe(false);
+    // Idle and absolute end within 1 min of each other -> cannot extend
+    noteSession({ expiresAt: "2026-03-04T10:30:30Z", idleExpiresAt: "2026-03-04T10:30:00Z" });
+    expect(canExtend(T + 25 * 60_000)).toBe(false);
+    noteSession(undefined);
+    expect(canExtend(T)).toBe(false);
   });
 
   it("warns 10 minutes before the end and is over at it", () => {

@@ -778,9 +778,10 @@ describe("AdminAI", () => {
     const m = mountAdmin({ api });
     await flush();
 
-    // Click provider row, reset button, and delete-key button directly.
+    // Click provider row, trigger reset via keyboard action (button removed from DOM), and delete-key button directly.
     find(m.root, (n) => n.props.id === "aia-row-p0")!.props.onClick();
-    find(m.root, (n) => hasClass(n, "aia-reset"))!.props.onClick();
+    expect(find(m.root, (n) => hasClass(n, "aia-reset"))).toBeUndefined();
+    m.act("aiaReset");
     expect(textOf(m.root)).toContain("Reset to the file");
     all(m.root, (n) => n.tag === "button").find((b) => textOf(b).includes("Cancel"))!.props.onClick();
 
@@ -982,8 +983,8 @@ describe("AdminAI", () => {
     // LeaveDialog with exactly 1 change ("1 change" singular)
     const m2 = mountAdmin({ api: makeApi(sampleView({ source: "web" }), { reset: vi.fn(async () => { throw new Error("reset err"); }) }) });
     await flush();
-    // reset failure via confirm dialog
-    find(m2.root, (n) => hasClass(n, "aia-reset"))!.props.onClick();
+    // reset failure via confirm dialog (triggered via key action; button is intentionally hidden)
+    m2.act("aiaReset");
     find(m2.root, (n) => n.tag === "form")!.props.onSubmit({ preventDefault: vi.fn() });
     await flush();
 

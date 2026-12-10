@@ -70,6 +70,13 @@ describe("overview charts", () => {
     const tick = findAll(g.root, "b")[0]!;
     expect(tick.props.title).toBe("requests 100%");
     expect(tick.props.style).toEqual({ left: "100%" });
+
+    // Hover shows .ov-chart-tip and leave hides it
+    expect(findAll(g.root, "span").find((s) => s.props.class === "ov-chart-tip")).toBeUndefined();
+    root.props.onMouseEnter();
+    expect(textOf(findAll(g.root, "span").find((s) => s.props.class === "ov-chart-tip")!)).toBe("CPU: 1/4 cores · requests 100%");
+    root.props.onMouseLeave();
+    expect(findAll(g.root, "span").find((s) => s.props.class === "ov-chart-tip")).toBeUndefined();
     g.dispose();
     // No allocatable: an empty bar and no tick, even with requests.
     const z = mount(Gauge, { label: "MEM", used: 5, alloc: 0, req: 1, text: "?", level: "dim" });
@@ -98,6 +105,12 @@ describe("overview charts", () => {
     const legend = findAll(t.root, "span").filter((s) => s.props.classList && "ov-zero" in s.props.classList);
     expect(legend.map((s) => s.props.classList["ov-zero"])).toEqual([false, true, false]);
     expect(textOf(legend[0]!)).toBe("Running 3");
+
+    // Hover segment shows .ov-chart-tip with breakdown; leave hides it
+    rects[0]!.props.onMouseEnter();
+    expect(textOf(findAll(t.root, "span").find((s) => s.props.class === "ov-chart-tip")!)).toContain("Running: 3 of 4 (75%)");
+    findAll(t.root, "span")[0]!.props.onMouseLeave();
+    expect(findAll(t.root, "span").find((s) => s.props.class === "ov-chart-tip")).toBeUndefined();
     t.dispose();
   });
 

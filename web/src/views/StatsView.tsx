@@ -161,6 +161,14 @@ export function StatsSection(): JSX.Element {
     env.router.navigate(adminRoute("audit"));
   }
   const t = () => v()!.totals;
+  const tzNote = () =>
+    isUtcOverride()
+      ? "times are UTC (override)"
+      : currentTimezone()
+        ? `times are ${currentTimezone()} (${timezoneOffsetLabel(currentTimezone())})`
+        : step() === "day"
+          ? "times are UTC (daily buckets)"
+          : "times are UTC";
   const costNote = () => {
     const x = v()!;
     if (!x.priced) return "no price set";
@@ -193,11 +201,7 @@ export function StatsSection(): JSX.Element {
         </button>
         <Show
           when={!!env.me && isSuperAdmin(env.me)}
-          fallback={
-            <span class="st-utc">
-              {isUtcOverride() ? "times are UTC (override)" : currentTimezone() ? `times are ${currentTimezone()} (${timezoneOffsetLabel(currentTimezone())})` : "times are UTC"}
-            </span>
-          }
+          fallback={<span class="st-utc">{tzNote()}</span>}
         >
           <button
             type="button"
@@ -209,7 +213,7 @@ export function StatsSection(): JSX.Element {
               env.router.navigate(adminRoute("server"));
             }}
           >
-            {isUtcOverride() ? "times are UTC (override)" : currentTimezone() ? `times are ${currentTimezone()} (${timezoneOffsetLabel(currentTimezone())})` : "times are UTC"}
+            {tzNote()}
           </button>
         </Show>
       </div>

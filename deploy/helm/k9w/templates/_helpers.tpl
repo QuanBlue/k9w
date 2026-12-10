@@ -221,11 +221,13 @@ Several pods keep nothing on a volume: their state is in the Secrets, and no pod
 has the whole audit log, which is their stdout and the webhook.
 */}}
 {{- define "k9w.checkReplicas" -}}
+{{- $persist := ((.Values.persistence | default dict).enabled) -}}
+{{- $auditPersist := (((.Values.audit | default dict).persistence | default dict).enabled) -}}
 {{- if gt (int .Values.replicaCount) 1 -}}
-{{- if ((.Values.audit).persistence).enabled -}}
+{{- if $auditPersist -}}
 {{- fail "audit.persistence: an audit file is for one replica; with replicaCount above 1 the full audit log is the stdout of the pods and audit.webhook" -}}
 {{- end -}}
-{{- if .Values.persistence.enabled -}}
+{{- if $persist -}}
 {{- fail "persistence: with replicaCount above 1 k9w keeps nothing on a volume (statistics are in the Secret k9w-stats, the full audit log is stdout and audit.webhook). To keep the statistics of a stats.json on an existing volume, upgrade once with replicaCount=1 first" -}}
 {{- end -}}
 {{- end -}}
@@ -268,7 +270,7 @@ Secret, and Telegram alert token Secrets).
 */}}
 {{- define "k9w.ownObjectNames" -}}
 {{- $names := list (include "k9w.serviceAccountName" .) -}}
-{{- if .Values.persistence.existingClaim -}}{{- $names = append $names .Values.persistence.existingClaim -}}{{- end -}}
+{{- if ((.Values.persistence | default dict).existingClaim) -}}{{- $names = append $names .Values.persistence.existingClaim -}}{{- end -}}
 {{- if ((.Values.audit).persistence).existingClaim -}}{{- $names = append $names .Values.audit.persistence.existingClaim -}}{{- end -}}
 {{- if ((.Values.ai).existingSecret) -}}{{- $names = append $names .Values.ai.existingSecret -}}{{- end -}}
 {{- /* The other Secrets k9w mounts from its namespace: with rbac.editorSecrets an editor may read Secrets, so they are hidden too. */ -}}
@@ -283,7 +285,7 @@ Secret, and Telegram alert token Secrets).
 {{- $tg := ((.Values.alerts | default dict).telegram) | default dict -}}
 {{- if $tg.existingSecret -}}{{- $names = append $names $tg.existingSecret -}}{{- end -}}
 {{- if $tg.existingTokensSecret -}}{{- $names = append $names $tg.existingTokensSecret -}}{{- end -}}
-{{- range (((.Values.clusters | default dict).items) | default list) -}}
+{{- range (((.Values.clusters | default dict).remote) | default list) -}}
 {{- if and (kindIs "map" .) .existingSecret -}}{{- $names = append $names (toString .existingSecret) -}}{{- end -}}
 {{- end -}}
 {{- $names | uniq | join "," -}}
@@ -461,14 +463,14 @@ because remote clusters' switches are independent. Nil-safe for `--reuse-values`
 {{- end -}}
 
 {{/*
-Declarative remote clusters (clusters.items): separates non-secret topology/access config
+Declarative remote clusters (clusters.remote): separates non-secret topology/access config
 for the <fullname>-clusters ConfigMap from inline credentials for the <fullname>-clusters-creds
 Secret and existingSecret volume mounts under /etc/k9w/clusters/secrets/<id>/. Nil-safe for
 `helm upgrade --reuse-values`.
 */}}
 {{- define "k9w.clustersPlan" -}}
 {{- $clusters := .Values.clusters | default dict -}}
-{{- $items := $clusters.items | default list -}}
+{{- $items := $clusters.remote | default list -}}
 {{- $config := list -}}
 {{- $creds := dict -}}
 {{- $secretMounts := list -}}
@@ -476,26 +478,26 @@ Secret and existingSecret volume mounts under /etc/k9w/clusters/secrets/<id>/. N
 {{- $seenNames := dict -}}
 {{- range $idx, $raw := $items -}}
 {{- if not (kindIs "map" $raw) -}}
-{{- fail (printf "clusters.items[%d]: must be an object" $idx) -}}
+{{- fail (printf "clusters.remote[%d]: must be an object" $idx) -}}
 {{- end -}}
 {{- $id := ternary "" (toString $raw.id | trim) (kindIs "invalid" $raw.id) -}}
 {{- if not $id -}}
-{{- fail (printf "clusters.items[%d]: id is required" $idx) -}}
+{{- fail (printf "clusters.remote[%d]: id is required" $idx) -}}
 {{- end -}}
 {{- if eq $id "default" -}}
-{{- fail "clusters.items[].id: \"default\" is reserved for the primary cluster" -}}
+{{- fail "clusters.remote[].id: \"default\" is reserved for the primary cluster" -}}
 {{- end -}}
 {{- if or (gt (len $id) 40) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $id)) -}}
-{{- fail (printf "clusters.items[%d] (%s): id must be lowercase letters, digits and '-', start and end with a letter or digit, at most 40 characters" $idx $id) -}}
+{{- fail (printf "clusters.remote[%d] (%s): id must be lowercase letters, digits and '-', start and end with a letter or digit, at most 40 characters" $idx $id) -}}
 {{- end -}}
 {{- if hasKey $seenIds $id -}}
-{{- fail (printf "clusters.items: duplicate cluster id %q" $id) -}}
+{{- fail (printf "clusters.remote: duplicate cluster id %q" $id) -}}
 {{- end -}}
 {{- $_ := set $seenIds $id true -}}
 {{- $dn := ternary "" (toString $raw.displayName | trim) (kindIs "invalid" $raw.displayName) -}}
 {{- $dnKey := lower (default $id $dn) -}}
 {{- if hasKey $seenNames $dnKey -}}
-{{- fail (printf "clusters.items (%s): displayName %q conflicts with cluster %q" $id (default $id $dn) (get $seenNames $dnKey)) -}}
+{{- fail (printf "clusters.remote (%s): displayName %q conflicts with cluster %q" $id (default $id $dn) (get $seenNames $dnKey)) -}}
 {{- end -}}
 {{- $_ := set $seenNames $dnKey $id -}}
 {{- $existingSecret := ternary "" (toString $raw.existingSecret | trim) (kindIs "invalid" $raw.existingSecret) -}}
@@ -514,13 +516,13 @@ Secret and existingSecret volume mounts under /etc/k9w/clusters/secrets/<id>/. N
 {{- $hasInlineSecret := or (ne (trim $kc) "") (ne (trim $tok) "") (ne (trim $cert) "") (ne (trim $key) "") -}}
 {{- $hasKeyField := or (ne $kcKey "") (ne $tokKey "") (ne $caKey "") (ne $certKey "") (ne $keyKey "") -}}
 {{- if and $existingSecret $hasInlineSecret -}}
-{{- fail (printf "clusters.items (%s): existingSecret and inline credentials (kubeconfig/token/clientCert/clientKey) exclude each other" $id) -}}
+{{- fail (printf "clusters.remote (%s): existingSecret and inline credentials (kubeconfig/token/clientCert/clientKey) exclude each other" $id) -}}
 {{- end -}}
 {{- if and (not $existingSecret) $hasKeyField -}}
-{{- fail (printf "clusters.items (%s): *Key fields require existingSecret" $id) -}}
+{{- fail (printf "clusters.remote (%s): *Key fields require existingSecret" $id) -}}
 {{- end -}}
 {{- if and $caKey (ne (trim $caData) "") -}}
-{{- fail (printf "clusters.items (%s): caKey and caData exclude each other" $id) -}}
+{{- fail (printf "clusters.remote (%s): caKey and caData exclude each other" $id) -}}
 {{- end -}}
 {{- $entry := dict "id" $id -}}
 {{- if $dn -}}{{- $_ := set $entry "displayName" $dn -}}{{- end -}}
@@ -532,10 +534,10 @@ Secret and existingSecret volume mounts under /etc/k9w/clusters/secrets/<id>/. N
 {{- if $raw.access -}}{{- $_ := set $entry "access" (deepCopy $raw.access) -}}{{- end -}}
 {{- if $existingSecret -}}
 {{- if $server -}}
-{{- if $kcKey -}}{{- fail (printf "clusters.items (%s): kubeconfigKey cannot be combined with server" $id) -}}{{- end -}}
-{{- if $ctx -}}{{- fail (printf "clusters.items (%s): context only goes with a kubeconfig" $id) -}}{{- end -}}
+{{- if $kcKey -}}{{- fail (printf "clusters.remote (%s): kubeconfigKey cannot be combined with server" $id) -}}{{- end -}}
+{{- if $ctx -}}{{- fail (printf "clusters.remote (%s): context only goes with a kubeconfig" $id) -}}{{- end -}}
 {{- if and $tokKey (or $certKey $keyKey) -}}
-{{- fail (printf "clusters.items (%s): give tokenKey or clientCertKey/clientKeyKey, not both" $id) -}}
+{{- fail (printf "clusters.remote (%s): give tokenKey or clientCertKey/clientKeyKey, not both" $id) -}}
 {{- end -}}
 {{- $_ := set $entry "server" $server -}}
 {{- $mountItems := list -}}
@@ -548,7 +550,7 @@ Secret and existingSecret volume mounts under /etc/k9w/clusters/secrets/<id>/. N
 {{- $_ := set $entry "clientCertFile" (printf "/etc/k9w/clusters/secrets/%s/tls.crt" $id) -}}
 {{- $_ := set $entry "clientKeyFile" (printf "/etc/k9w/clusters/secrets/%s/tls.key" $id) -}}
 {{- else -}}
-{{- fail (printf "clusters.items (%s): existingSecret with server requires tokenKey or both clientCertKey and clientKeyKey" $id) -}}
+{{- fail (printf "clusters.remote (%s): existingSecret with server requires tokenKey or both clientCertKey and clientKeyKey" $id) -}}
 {{- end -}}
 {{- if $caKey -}}
 {{- $mountItems = append $mountItems (dict "key" $caKey "path" "ca.crt") -}}
@@ -560,7 +562,7 @@ Secret and existingSecret volume mounts under /etc/k9w/clusters/secrets/<id>/. N
 {{- $secretMounts = append $secretMounts (dict "id" $id "secretName" $existingSecret "items" $mountItems) -}}
 {{- else -}}
 {{- if or $tokKey $caKey $certKey $keyKey (ne (trim $caData) "") -}}
-{{- fail (printf "clusters.items (%s): existingSecret without server uses kubeconfig mode (forbids tokenKey/caKey/clientCertKey/clientKeyKey/caData)" $id) -}}
+{{- fail (printf "clusters.remote (%s): existingSecret without server uses kubeconfig mode (forbids tokenKey/caKey/clientCertKey/clientKeyKey/caData)" $id) -}}
 {{- end -}}
 {{- $kKey := default "kubeconfig" $kcKey -}}
 {{- $secretMounts = append $secretMounts (dict "id" $id "secretName" $existingSecret "items" (list (dict "key" $kKey "path" "kubeconfig"))) -}}
@@ -570,18 +572,18 @@ Secret and existingSecret volume mounts under /etc/k9w/clusters/secrets/<id>/. N
 {{- else -}}
 {{- if (trim $kc) -}}
 {{- if or $server (ne (trim $tok) "") (ne (trim $caData) "") (ne (trim $cert) "") (ne (trim $key) "") -}}
-{{- fail (printf "clusters.items (%s): give either kubeconfig or server and credentials, not both" $id) -}}
+{{- fail (printf "clusters.remote (%s): give either kubeconfig or server and credentials, not both" $id) -}}
 {{- end -}}
 {{- $_ := set $creds (printf "%s.kubeconfig" $id) (trim $kc) -}}
 {{- $_ := set $entry "kubeconfigFile" (printf "/etc/k9w/clusters/creds/%s.kubeconfig" $id) -}}
 {{- if $ctx -}}{{- $_ := set $entry "context" $ctx -}}{{- end -}}
 {{- else -}}
 {{- if not $server -}}
-{{- fail (printf "clusters.items (%s): requires kubeconfig, existingSecret, or server and credentials" $id) -}}
+{{- fail (printf "clusters.remote (%s): requires kubeconfig, existingSecret, or server and credentials" $id) -}}
 {{- end -}}
-{{- if $ctx -}}{{- fail (printf "clusters.items (%s): context only goes with a kubeconfig" $id) -}}{{- end -}}
+{{- if $ctx -}}{{- fail (printf "clusters.remote (%s): context only goes with a kubeconfig" $id) -}}{{- end -}}
 {{- if and (ne (trim $tok) "") (or (ne (trim $cert) "") (ne (trim $key) "")) -}}
-{{- fail (printf "clusters.items (%s): give a token or clientCert and clientKey, not both" $id) -}}
+{{- fail (printf "clusters.remote (%s): give a token or clientCert and clientKey, not both" $id) -}}
 {{- end -}}
 {{- $_ := set $entry "server" $server -}}
 {{- if (trim $tok) -}}
@@ -593,7 +595,7 @@ Secret and existingSecret volume mounts under /etc/k9w/clusters/secrets/<id>/. N
 {{- $_ := set $entry "clientCertFile" (printf "/etc/k9w/clusters/creds/%s.tls.crt" $id) -}}
 {{- $_ := set $entry "clientKeyFile" (printf "/etc/k9w/clusters/creds/%s.tls.key" $id) -}}
 {{- else -}}
-{{- fail (printf "clusters.items (%s): server requires token or both clientCert and clientKey" $id) -}}
+{{- fail (printf "clusters.remote (%s): server requires token or both clientCert and clientKey" $id) -}}
 {{- end -}}
 {{- if (trim $caData) -}}
 {{- $_ := set $creds (printf "%s.ca.crt" $id) (trim $caData) -}}

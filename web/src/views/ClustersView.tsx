@@ -353,7 +353,7 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
         return;
       case "clusterDelete": {
         if (!canWrite("delete cluster") || !(c = target("delete"))) return;
-        if (c.managed) return void env.flash(`delete cluster: ${c.id} is managed by --clusters-config (Helm clusters.items); remove it in your Helm values`, "warn");
+        if (c.managed) return void env.flash(`delete cluster: ${c.id} is managed by --clusters-config (Helm clusters.remote); remove it in your Helm values`, "warn");
         if (noDelete(c)) return void env.flash(`delete cluster: ${c.id}: ${CONNECTION_ADMIN_ONLY}`, "warn");
         return setDlg({ k: "confirm", id: c.id });
       }

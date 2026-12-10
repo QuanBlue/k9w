@@ -20,7 +20,7 @@ wipe a running install.
 {{- $selector := dict "app.kubernetes.io/name" (printf "%s-cleanup" .Chart.Name) "app.kubernetes.io/instance" .Release.Name -}}
 {{- $secrets := splitList " " (include "k9w.secretNames" .) -}}
 {{- $claims := list -}}
-{{- range $suffix, $v := dict "data" .Values.persistence "audit" ((.Values.audit).persistence | default dict) -}}
+{{- range $suffix, $v := dict "data" (.Values.persistence | default dict) "audit" ((.Values.audit | default dict).persistence | default dict) -}}
 {{- $claim := printf "%s-%s" $fullname $suffix -}}
 {{- /* A claim named in existingClaim is yours, whatever its name. */ -}}
 {{- if ne (toString ($v | default dict).existingClaim) $claim -}}

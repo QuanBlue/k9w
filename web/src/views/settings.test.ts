@@ -550,10 +550,16 @@ describe("SettingFields", () => {
     lis[1]!.props.onClick();
     expect(onToggle).toHaveBeenLastCalledWith("team:a");
 
-    // FocusOut outside closes; inside stays open
+    // Anchored .k-select + .k-pop; focusOut outside closes while inside wrap or popup stays open
+    expect(btn.props.class).toContain("k-select");
+    const pop = findAll(root, "div").find((d) => d.props["data-popup"] === "" && String(d.props.class ?? "").includes("k-pop"))! as any;
+    expect(pop).toBeDefined();
+    pop.contains = (n: unknown) => n === "inside-pop";
     const wrap = findAll(root, "div")[0] as any;
     wrap.contains = (n: unknown) => n === "inside";
     wrap.props.onFocusOut({ relatedTarget: "inside" });
+    expect(open()).toBe(true);
+    wrap.props.onFocusOut({ relatedTarget: "inside-pop" });
     expect(open()).toBe(true);
     wrap.props.onFocusOut({ relatedTarget: "outside" });
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -657,11 +663,17 @@ describe("SettingFields", () => {
     lis[1]!.props.onClick();
     expect(onPick).toHaveBeenLastCalledWith("info");
 
-    // Reopen, test focusOut and Escape and button toggle close
+    // Reopen, test .k-select/.k-pop focusOut, Escape, and button toggle close
     btn.props.onClick();
+    expect(btn.props.class).toContain("k-select");
+    const pop = findAll(root, "div").find((d) => d.props["data-popup"] === "" && String(d.props.class ?? "").includes("k-pop"))! as any;
+    expect(pop).toBeDefined();
+    pop.contains = (n: unknown) => n === "in-pop";
     const wrap = findAll(root, "div")[0] as any;
     wrap.contains = (n: unknown) => n === "in";
     wrap.props.onFocusOut({ relatedTarget: "in" });
+    expect(open()).toBe(true);
+    wrap.props.onFocusOut({ relatedTarget: "in-pop" });
     expect(open()).toBe(true);
     wrap.props.onFocusOut({ relatedTarget: "out" });
     expect(open()).toBe(false);
@@ -1566,6 +1578,40 @@ describe("SettingsSection: the last rows", () => {
     expect(h.getMe).toHaveBeenCalledWith({ background: true });
     expect(flash).toHaveBeenCalledWith("settings saved: applied live");
     expect(st.state()?.settings[0]?.value).toBe("false");
+    dispose();
+  });
+
+  it("renders timezone with styled Combobox instead of native datalist", async () => {
+    const { env } = makeEnv(["k9w:super-admin"]);
+    const sTz = setting({ key: "timezone", group: "network", kind: "string", value: "", default: "", source: "default" });
+    h.getSettings.mockResolvedValueOnce({
+      settings: [sTz],
+      restartedAt: "t1",
+      file: "/data/settings.json",
+    });
+
+    const root = createNode("root");
+    const dispose = render(
+      () =>
+        createComponent(EnvCtx.Provider as any, {
+          value: env,
+          get children() {
+            const st = createSettingsStore(env);
+            void st.reload();
+            return createComponent(SettingsSection as any, { store: st, section: "server" });
+          },
+        }) as any,
+      root,
+    );
+    await vi.advanceTimersByTimeAsync(20);
+
+    expect(findAll(root, "datalist")).toHaveLength(0);
+    const cmb = findAll(root, "span").find((s) => String(s.props.class ?? "").includes("k-cmb"))!;
+    expect(cmb).toBeDefined();
+    const caret = findAll(cmb, "span").find((s) => String(s.props.class ?? "").includes("k-cmb-caret"))!;
+    expect(textOf(caret)).toBe("▾");
+    caret.props.onMouseDown({ preventDefault: vi.fn() });
+    expect(findAll(root, "ul").some((u) => u.props.role === "listbox")).toBe(true);
     dispose();
   });
 });

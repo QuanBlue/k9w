@@ -56,8 +56,15 @@ k9w {{ .Chart.AppVersion }} is installed in namespace {{ $ns }}.
 {{- if and .Values.ai.enabled $np.apiServer.cidrs (not $np.ai.enabled) }}
 {{- $w = append $w "AI cannot reach its provider: set networkPolicy.ai.enabled=true." }}
 {{- end }}
-{{- if and (((.Values.clusters | default dict).items) | default list) $np.apiServer.cidrs (not $np.egressToClusters) }}
-{{- $w = append $w "Remote clusters in clusters.items may be blocked by NetworkPolicy: set networkPolicy.egressToClusters." }}
+{{- if and (((.Values.clusters | default dict).remote) | default list) $np.apiServer.cidrs (not $np.egressToClusters) }}
+{{- $w = append $w "Remote clusters in clusters.remote may be blocked by NetworkPolicy: set networkPolicy.egressToClusters." }}
+{{- end }}
+{{- end }}
+{{- if ((.Values.persistence | default dict).enabled) }}
+{{- if (((.Values.audit | default dict).persistence | default dict).enabled) }}
+{{- $w = append $w "persistence.* is deprecated and unused for audit logs while audit.persistence.enabled is true; set persistence.enabled=false once migration is done." }}
+{{- else }}
+{{- $w = append $w "persistence.* is deprecated; prefer audit.persistence.* for the audit log volume." }}
 {{- end }}
 {{- end }}
 {{- if and .Values.ai.enabled $prom.url $prom.allowRawPromQL }}
@@ -85,6 +92,6 @@ Good to know:
 {{- else }}
   - `helm uninstall` DELETES all k9w data (accounts, settings). Set uninstall.keepData=true to keep it.
 {{- end }}
-  - Runtime settings (features, session/exec timeouts, log level) can be changed live by k9w:super-admin in Admin > Security / Server (Secret k9w-settings, no pod restart); deployment settings need `helm upgrade`.
+  - Runtime settings (features, session/exec timeouts, log level, timezone) can be changed live by k9w:super-admin in Admin > Security / Server (Secret k9w-settings, no pod restart); deployment settings need `helm upgrade`.
   - Back up before upgrades: Admin console > Backup, or `k9w backup` (docs: "Backup and restore").
   - Docs: https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md

@@ -190,7 +190,7 @@ func (c *clustersAPI) clusterError(err error) *auth.Error {
 	case errors.Is(err, clusters.ErrExists):
 		return &auth.Error{Status: http.StatusConflict, Code: "cluster_exists", Message: "a cluster with this id already exists"}
 	case errors.Is(err, clusters.ErrManaged):
-		return &auth.Error{Status: http.StatusConflict, Code: "cluster_managed", Message: "this cluster is managed by --clusters-config (Helm clusters.items); change it there"}
+		return &auth.Error{Status: http.StatusConflict, Code: "cluster_managed", Message: "this cluster is managed by --clusters-config (Helm clusters.remote); change it there"}
 	case errors.Is(err, clusters.ErrUnknown):
 		return &auth.Error{Status: http.StatusNotFound, Code: "unknown_cluster", Message: "unknown cluster"}
 	case errors.Is(err, clusters.ErrNoStore):

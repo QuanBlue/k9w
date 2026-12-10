@@ -343,8 +343,9 @@ export async function getMe(o: { background?: boolean; cluster?: string } = {}):
 /** Whether there is a session, answered 200 either way; `code` says why not (docs/api.md B.2). */
 export const getSession = () => request<{ authenticated: boolean; code?: string }>("/api/session", { auth: true });
 
-export async function getNamespaces(): Promise<string[]> {
-  const body = await request<{ namespaces: string[] }>("/api/namespaces");
+export async function getNamespaces(o?: { cluster?: string; background?: boolean }): Promise<string[]> {
+  const path = o?.cluster ? `/api/namespaces?cluster=${encodeURIComponent(o.cluster)}` : "/api/namespaces";
+  const body = await request<{ namespaces: string[] }>(path, o?.background ? { background: true } : undefined);
   return [...body.namespaces].sort();
 }
 
@@ -971,7 +972,7 @@ export interface AdminCluster extends ClusterInfo {
   /** "sha256:ab12...", "" without a CA. */
   caFingerprint?: string;
   insecure?: boolean;
-  /** True when the cluster is declared via --clusters-config (Helm clusters.items) and read-only here. */
+  /** True when the cluster is declared via --clusters-config (Helm clusters.remote) and read-only here. */
   managed?: boolean;
   allowedGroups?: string[];
   /** The access table: who may use the cluster, with which role and in which namespaces. */

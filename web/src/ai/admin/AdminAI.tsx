@@ -825,12 +825,7 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
               <span class="aia-status-text">{status()!.text}</span>
             </div>
             <div class="aia-line">
-              Configuration from <b class={`aia-source aia-source-${status()!.source}`}>{status()!.source}</b>: {status()!.sourceText}.{" "}
-              <Show when={status()!.canReset}>
-                <button type="button" class="btn btn-danger aia-reset" disabled={st.busy()} title="Drop the web configuration (r)" onClick={() => act({ action: "aiaReset" } as Binding)}>
-                  &lt;Reset to file&gt;
-                </button>
-              </Show>
+              Configuration from <b class={`aia-source aia-source-${status()!.source}`}>{status()!.source}</b>: {status()!.sourceText}.
             </div>
           </section>
 

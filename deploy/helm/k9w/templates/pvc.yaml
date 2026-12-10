@@ -1,5 +1,5 @@
 {{- /* The volumes k9w creates: the data dir (persistence) and the audit log (audit.persistence). */ -}}
-{{- range $suffix, $v := dict "data" .Values.persistence "audit" ((.Values.audit).persistence | default dict) }}
+{{- range $suffix, $v := dict "data" (.Values.persistence | default dict) "audit" ((.Values.audit | default dict).persistence | default dict) }}
 {{- if and $v.enabled (not $v.existingClaim) }}
 ---
 apiVersion: v1
@@ -14,12 +14,12 @@ metadata:
     helm.sh/resource-policy: keep
 spec:
   accessModes:
-    {{- toYaml $v.accessModes | nindent 4 }}
+    {{- toYaml ($v.accessModes | default (list "ReadWriteOnce")) | nindent 4 }}
   {{- with $v.storageClass }}
   storageClassName: {{ . | quote }}
   {{- end }}
   resources:
     requests:
-      storage: {{ $v.size | quote }}
+      storage: {{ $v.size | default "1Gi" | quote }}
 {{- end }}
 {{- end }}

@@ -13,7 +13,7 @@
 {{- $promSecret := and $promOn (not (empty $prom.auth.existingSecret)) (ne $prom.auth.type "none") -}}
 {{- $promCA := and $promOn (not (empty $prom.caConfigMap)) -}}
 {{- /* Optional persistence: a volume at /var/lib/k9w for audit.jsonl (the data dir), one pod only. */ -}}
-{{- $persist := .Values.persistence.enabled -}}
+{{- $persist := ((.Values.persistence | default dict).enabled) -}}
 {{- /* The audit sinks besides stdout: a volume of its own at /var/lib/k9w-audit, and a webhook. */ -}}
 {{- /* Nil-safe: with `helm upgrade --reuse-values` from an older chart there is no `audit`. */ -}}
 {{- $auditPersist := ((.Values.audit).persistence).enabled -}}
@@ -533,7 +533,7 @@ spec:
         {{- if $persist }}
         - name: data
           persistentVolumeClaim:
-            claimName: {{ .Values.persistence.existingClaim | default (printf "%s-data" $fullname) }}
+            claimName: {{ ((.Values.persistence | default dict).existingClaim) | default (printf "%s-data" $fullname) }}
         {{- end }}
         {{- if $auditPersist }}
         - name: audit

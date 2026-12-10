@@ -119,6 +119,16 @@ export const HISTORY = 240;
 
 const STEP_SECONDS = 15;
 
+/** Human age of sample `idx` in a sequence of `len` samples spaced `stepSeconds` apart, newest last. */
+export function sampleAge(idx: number, len: number, stepSeconds = STEP_SECONDS): string {
+  const sec = (len - 1 - idx) * stepSeconds;
+  if (sec <= 0) return "now";
+  if (sec < 60) return `${sec}s ago`;
+  const m = Math.floor(sec / 60);
+  const rem = sec % 60;
+  return rem > 0 ? `${m}m ${rem}s ago` : `${m}m ago`;
+}
+
 /** What a graph `cols` columns wide shows: the time it covers and the lowest and highest sample in it. */
 export function shown(samples: readonly (number | null)[], cols: number): { minutes: number; min: number; max: number } | null {
   const tail = samples.slice(Math.max(0, samples.length - cols));

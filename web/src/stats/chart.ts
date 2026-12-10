@@ -4,9 +4,9 @@
 import { currentTimezone, formatHM, formatYMDHM, isUtcOverride, timezoneOffsetLabel } from "../timezone";
 
 /** A "nice" axis: ticks from 0 up to a rounded maximum (1, 2, 2.5, 5 times a power of ten). */
-export function niceTicks(max: number, want = 4): { max: number; ticks: number[] } {
-  if (!Number.isFinite(max) || max <= 0) return { max: 1, ticks: [0, 1] };
-  const raw = max / Math.max(want, 1);
+export function niceTicks(max: number, want = 4, minStep = 0): { max: number; ticks: number[] } {
+  if (!Number.isFinite(max) || max <= 0) return { max: Math.max(1, minStep), ticks: [0, Math.max(1, minStep)] };
+  const raw = Math.max(max / Math.max(want, 1), minStep);
   const pow = 10 ** Math.floor(Math.log10(raw));
   const f = raw / pow;
   const step = (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * pow;

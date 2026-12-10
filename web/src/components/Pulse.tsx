@@ -12,7 +12,7 @@
 
 import { createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
 import type { Usage } from "./Header";
-import { dots, levelOf, metricsMissing, NO_METRICS_REASON, pulseFits, shown, summary, type Level } from "./pulse";
+import { dots, levelOf, metricsMissing, NO_METRICS_REASON, pulseFits, sampleAge, shown, summary, type Level } from "./pulse";
 
 function pct(v: number | null): string {
   return v === null ? "n/a" : `${v}%`;
@@ -58,6 +58,7 @@ function Metric(props: { name: string; what: string; samples: (number | null)[];
   let box!: HTMLDivElement;
   let probe!: HTMLSpanElement;
   const [size, setSize] = createSignal({ w: 0, h: 0, ch: 0, row: 0 });
+  const [hi, setHi] = createSignal<number | null>(null);
   onMount(() => {
     const ro = new ResizeObserver(() =>
       setSize({ w: box.clientWidth, h: box.clientHeight, ch: probe.getBoundingClientRect().width / 10, row: parseFloat(getComputedStyle(box).lineHeight) || 18 }),
@@ -75,11 +76,26 @@ function Metric(props: { name: string; what: string; samples: (number | null)[];
     const py = h / rows;
     const cols = Math.floor(w / px);
     const dd = dots(props.samples, cols, rows);
-    return { paths: dotPaths(dd.cols, px, py, h, Math.max(1.5, Math.min(px, py) * 0.6)), shown: shown(props.samples, cols) };
+    return { paths: dotPaths(dd.cols, px, py, h, Math.max(1.5, Math.min(px, py) * 0.6)), shown: shown(props.samples, cols), cols: dd.cols, px };
   });
   const range = () => {
     const r = g()?.shown;
     return r ? `last ${r.minutes}m: low ${r.min}%, high ${r.max}%` : "";
+  };
+  const hovered = () => {
+    const i = hi();
+    const gg = g();
+    if (i === null || !gg) return undefined;
+    const c = gg.cols[i];
+    if (!c || c.v === null) return undefined;
+    return { i, v: c.v, len: gg.cols.length, px: gg.px };
+  };
+  const onMove = (e: MouseEvent) => {
+    const gg = g();
+    if (!gg || !gg.cols.length || gg.px <= 0) return;
+    const left = box.getBoundingClientRect?.().left ?? 0;
+    const idx = Math.min(Math.max(Math.floor((e.clientX - left) / gg.px), 0), gg.cols.length - 1);
+    setHi(idx);
   };
   return (
     <figure
@@ -95,7 +111,7 @@ function Metric(props: { name: string; what: string; samples: (number | null)[];
         </span>
         <span class="pulse-range">{range()}</span>
       </figcaption>
-      <div ref={box} class="pulse-plot" aria-hidden="true">
+      <div ref={box} class="pulse-plot" aria-hidden="true" onMouseMove={onMove} onMouseLeave={() => setHi(null)}>
         <span ref={probe} class="probe">
           0000000000
         </span>
@@ -103,7 +119,17 @@ function Metric(props: { name: string; what: string; samples: (number | null)[];
           {(gg) => (
             <svg width={size().w} height={size().h} viewBox={`0 0 ${size().w} ${size().h}`}>
               <For each={["off", "ok", "warn", "hot"] as const}>{(k) => <path class={`pd-${k}`} d={gg().paths[k]} />}</For>
+              <Show when={hovered()}>
+                {(hv) => <line class="pd-cursor" x1={(hv().i + 0.5) * hv().px} x2={(hv().i + 0.5) * hv().px} y1="0" y2={size().h} />}
+              </Show>
             </svg>
+          )}
+        </Show>
+        <Show when={hovered()}>
+          {(hv) => (
+            <span class="pulse-tip" role="status" style={hv().i >= hv().len / 2 ? { left: "4px" } : { right: "4px" }}>
+              {`${props.name} ${Math.round(hv().v)}% · ${sampleAge(hv().i, hv().len)}`}
+            </span>
           )}
         </Show>
         <Show when={g() && !g()!.shown && !props.na}>

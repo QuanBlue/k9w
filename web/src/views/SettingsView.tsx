@@ -31,6 +31,7 @@ import {
 import { browserTimezone, commonTimezones, isValidTimezone } from "../timezone";
 import { ConfirmDialog, LeaveDialog, moveBetweenButtons } from "../components/Dialogs";
 import { Banner, Frame } from "../components/Frame";
+import { Combobox } from "../components/Select";
 import type { Binding, KeyCtx } from "../keys";
 import { DialogBox, Hints } from "../components/MenuBox";
 import { useEnv } from "./env";
@@ -475,7 +476,7 @@ export function SettingsSection(props: {
         {...row.data}
         onClick={(e) => {
           selectRow();
-          if (!(e.target as HTMLElement).closest("input, button, a, [data-menu]")) focusList();
+          if (!(e.target as HTMLElement).closest("input, button, a, [data-menu], [data-popup], .k-cmb")) focusList();
         }}
         onDblClick={() => {
           if (!row.onActivate) return;
@@ -609,7 +610,7 @@ export function SettingsSection(props: {
                       classList={{ "set-sel": i() === sel(), "set-dirty": dirty(s) }}
                       onClick={(e) => {
                         setSel(i());
-                        if (!(e.target as HTMLElement).closest("input, button, [data-menu]")) focusList();
+                        if (!(e.target as HTMLElement).closest("input, button, [data-menu], [data-popup], .k-cmb")) focusList();
                       }}
                     >
                       <span class="set-mark" aria-hidden="true">
@@ -740,28 +741,57 @@ export function SettingsSection(props: {
                                     }
                                   >
                                     <span class={s.kind === "secret" && s.set ? "sec-masked-editor" : s.key === "timezone" ? "sec-masked-editor" : undefined}>
-                                      <input
-                                        id={inputId(s.key)}
-                                        class="set-input"
-                                        type={s.kind === "secret" ? "password" : "text"}
-                                        list={s.key === "timezone" ? "k9w-tz-list" : undefined}
-                                        value={valueOf(s)}
-                                        disabled={reset()}
-                                        autocomplete={s.kind === "secret" ? "new-password" : "off"}
-                                        autocapitalize="off"
-                                        spellcheck={false}
-                                        placeholder={s.kind === "list" ? "comma-separated" : s.kind === "secret" ? (s.set ? "stored · type to replace" : "not set") : s.key === "timezone" ? "browser local (e.g. Asia/Ho_Chi_Minh)" : ""}
-                                        aria-describedby={helpId}
-                                        aria-invalid={problem() !== ""}
-                                        onFocus={selectRow}
-                                        onInput={(e) => st.edit(s, e.currentTarget.value)}
-                                        onKeyDown={(e) => {
-                                          if (e.key === "Enter" || e.key === "Escape" || e.key === "Tab") {
-                                            e.preventDefault();
+                                      <Show
+                                        when={s.key === "timezone"}
+                                        fallback={
+                                          <input
+                                            id={inputId(s.key)}
+                                            class="set-input"
+                                            type={s.kind === "secret" ? "password" : "text"}
+                                            value={valueOf(s)}
+                                            disabled={reset()}
+                                            autocomplete={s.kind === "secret" ? "new-password" : "off"}
+                                            autocapitalize="off"
+                                            spellcheck={false}
+                                            placeholder={s.kind === "list" ? "comma-separated" : s.kind === "secret" ? (s.set ? "stored · type to replace" : "not set") : ""}
+                                            aria-describedby={helpId}
+                                            aria-invalid={problem() !== ""}
+                                            onFocus={selectRow}
+                                            onInput={(e) => st.edit(s, e.currentTarget.value)}
+                                            onKeyDown={(e) => {
+                                              if (e.key === "Enter" || e.key === "Escape" || e.key === "Tab") {
+                                                e.preventDefault();
+                                                focusList();
+                                              }
+                                            }}
+                                          />
+                                        }
+                                      >
+                                        <Combobox
+                                          id={inputId(s.key)}
+                                          class="set-input"
+                                          caret
+                                          value={valueOf(s)}
+                                          options={commonTimezones()}
+                                          disabled={reset()}
+                                          placeholder="browser local (e.g. Asia/Ho_Chi_Minh)"
+                                          aria-describedby={helpId}
+                                          aria-invalid={problem() !== ""}
+                                          onFocus={selectRow}
+                                          onInput={(v) => st.edit(s, v)}
+                                          onPick={(v) => {
+                                            selectRow();
+                                            st.edit(s, v);
                                             focusList();
-                                          }
-                                        }}
-                                      />
+                                          }}
+                                          onKeyDown={(e) => {
+                                            if (e.key === "Enter" || e.key === "Escape" || e.key === "Tab") {
+                                              e.preventDefault();
+                                              focusList();
+                                            }
+                                          }}
+                                        />
+                                      </Show>
                                       <Show when={s.key === "timezone" && browserTimezone()}>
                                         {(bz) => (
                                           <button
@@ -780,11 +810,6 @@ export function SettingsSection(props: {
                                             Browser ({bz()})
                                           </button>
                                         )}
-                                      </Show>
-                                      <Show when={s.key === "timezone"}>
-                                        <datalist id="k9w-tz-list">
-                                          <For each={commonTimezones()}>{(z) => <option value={z} />}</For>
-                                        </datalist>
                                       </Show>
                                       <Show when={s.kind === "secret" && s.set && editingSecrets()[s.key]}>
                                         <button

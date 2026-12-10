@@ -26,6 +26,11 @@ describe("niceTicks", () => {
   it("has a scale for no data", () => {
     for (const m of [0, -3, NaN, Infinity]) expect(niceTicks(m)).toEqual({ max: 1, ticks: [0, 1] });
   });
+  it("enforces minStep so integer count axes do not produce fractional duplicate ticks", () => {
+    expect(niceTicks(1, 4, 1)).toEqual({ max: 1, ticks: [0, 1] });
+    expect(niceTicks(3, 4, 1)).toEqual({ max: 3, ticks: [0, 1, 2, 3] });
+    expect(niceTicks(0, 4, 1)).toEqual({ max: 1, ticks: [0, 1] });
+  });
 });
 
 describe("formats", () => {

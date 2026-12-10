@@ -166,6 +166,19 @@ describe("PulsesView", () => {
     expect(textOf(t.root)).toContain("no access");
     expect(textOf(t.root)).toContain("boom");
 
+    // Hovering a bar in pods (resource tile) and cpu (usage tile) shows .pt-tip and clears on leave
+    const podsTile = findAll(t.root, "div").find((d) => d.props["data-tile"] === "pods")!;
+    const podsBars = findAll(podsTile, "span").filter((s) => String(s.props.class ?? "").includes("pt-bar"));
+    podsBars.at(-1)!.props.onMouseEnter();
+    expect(textOf(findAll(podsTile, "div").find((d) => d.props.class === "pt-tip")!)).toBe("1 ok / 1 bad · now");
+    findAll(podsTile, "div").find((d) => d.props.class === "pt-chart")!.props.onMouseLeave();
+    expect(findAll(podsTile, "div").some((d) => d.props.class === "pt-tip")).toBe(false);
+
+    const cpuTile = findAll(t.root, "div").find((d) => d.props["data-tile"] === "cpu")!;
+    const cpuBars = findAll(cpuTile, "span").filter((s) => String(s.props.class ?? "").includes("pt-bar"));
+    cpuBars.at(-1)!.props.onMouseEnter();
+    expect(textOf(findAll(cpuTile, "div").find((d) => d.props.class === "pt-tip")!)).toBe("CPU 45% · now");
+
     // Navigation keys
     t.view().act({ action: "pulseNext" } as Binding, { shiftKey: false } as KeyboardEvent);
     t.view().act({ action: "pulseNext" } as Binding, { shiftKey: true } as KeyboardEvent);

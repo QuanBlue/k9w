@@ -492,4 +492,57 @@ describe("main root", () => {
     h.dispose = renderNode(() => createComponent(Root as any, { enroll: "tok-9" }) as any, h.root);
     await vi.waitFor(() => expect(h.dispatch).toBeDefined());
   });
+
+  it("shows Extend session for idle expiry while absolute lifetime remains, places warning inside .frame:not(.admin-side), and extends via non-background /api/me", async () => {
+    vi.useFakeTimers();
+    const now = new Date("2026-06-01T12:00:00Z").getTime();
+    vi.setSystemTime(now);
+    const rafCbs: FrameRequestCallback[] = [];
+    stubBrowser();
+    vi.stubGlobal("requestAnimationFrame", vi.fn((cb: FrameRequestCallback) => (rafCbs.push(cb), 1)));
+    const queried: string[] = [];
+    const mainFrame = { getBoundingClientRect: () => ({ right: 1180, bottom: 780, width: 900 }) };
+    (document as any).querySelector = (sel: string) => {
+      queried.push(sel);
+      return sel === ".frame:not(.admin-side)" ? mainFrame : null;
+    };
+    vi.stubGlobal("window", { ...(window as any), innerWidth: 1200, innerHeight: 800 });
+
+    const farAbs = new Date(now + 8 * 3600_000).toISOString();
+    let idleIso = new Date(now + 4 * 60_000).toISOString();
+    const meHeaders: (Record<string, string> | undefined)[] = [];
+    vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+      const p = String(path);
+      if (p.endsWith("/api/session")) return jsonRes({ authenticated: true });
+      if (p.endsWith("/api/me/prefs")) return jsonRes({ prefs: {}, saved: true });
+      if (p.endsWith("/api/me")) meHeaders.push(init?.headers as any);
+      return jsonRes({ username: "alice", csrfToken: "t", mode: "local", expiresAt: farAbs, idleExpiresAt: idleIso });
+    });
+
+    const { Root } = await import("./main");
+    h.root = createNode("root");
+    h.dispose = renderNode(() => createComponent(Root as any, {}) as any, h.root);
+    for (let i = 0; i < 60; i++) await Promise.resolve();
+
+    expect(textOf(h.root!)).toContain("<Extend session>");
+    expect(textOf(h.root!)).not.toContain("<Sign in again>");
+
+    // Run insideFrame placement callback and check it selected .frame:not(.admin-side)
+    const toast = findAll(h.root!, "div").find((d) => d.props["data-session-warning"] !== undefined)! as any;
+    toast.style = {};
+    rafCbs.forEach((cb) => cb(0));
+    expect(queried[0]).toBe(".frame:not(.admin-side)");
+    expect(toast.style.right).toBe("28px");
+    expect(toast.style.bottom).toBe("28px");
+
+    // Clicking <Extend session> sends non-background /api/me and clears warning once server slides idleExpiresAt
+    idleIso = new Date(now + 30 * 60_000).toISOString();
+    meHeaders.length = 0;
+    const extBtn = findAll(h.root!, "button").find((b) => textOf(b).includes("Extend session"))!;
+    extBtn.props.onClick();
+    for (let i = 0; i < 40; i++) await Promise.resolve();
+    expect(meHeaders.length).toBeGreaterThanOrEqual(1);
+    expect(meHeaders.every((hdr) => !hdr?.["X-K9w-Background"])).toBe(true);
+    expect(textOf(h.root!)).not.toContain("Your session ends at");
+  });
 });

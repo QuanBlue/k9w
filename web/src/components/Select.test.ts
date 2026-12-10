@@ -498,4 +498,43 @@ describe("Select and Combobox: the last keys", () => {
     expect(find(root, (n) => n.props.role === "listbox")).toBeUndefined();
     dispose();
   });
+
+  it("combobox: marks current option, forwards onKeyDown, and stays open when blur lands inside popup", () => {
+    const root = createNode("root");
+    const onKeyDown = vi.fn();
+    const onBlur = vi.fn();
+    const dispose = render(
+      () =>
+        createComponent(Combobox as any, {
+          value: "beta",
+          options: ["alpha", "beta", "gamma"],
+          caret: true,
+          onInput() {},
+          onPick() {},
+          onKeyDown,
+          onBlur,
+        }) as any,
+      root,
+    );
+    const input = find(root, (n) => n.tag === "input")!;
+    press(input, "ArrowDown");
+    expect(onKeyDown).not.toHaveBeenCalled();
+
+    const marks = all(root, (n) => String(n.props.class ?? "").includes("k-opt-mark"));
+    expect(marks.map(textOf)).toEqual([" ", "*", " "]);
+
+    const pop = find(root, (n) => n.props.class === "k-pop")! as any;
+    pop.contains = (n: unknown) => n === "inside-pop";
+    input.props.onBlur({ relatedTarget: "inside-pop" });
+    expect(input.props["aria-expanded"]).toBe(true);
+    expect(onBlur).not.toHaveBeenCalled();
+
+    press(input, "Tab");
+    expect(onKeyDown).toHaveBeenCalledTimes(1);
+
+    input.props.onBlur({ relatedTarget: "outside" });
+    expect(input.props["aria-expanded"]).toBe(false);
+    expect(onBlur).toHaveBeenCalledTimes(1);
+    dispose();
+  });
 });

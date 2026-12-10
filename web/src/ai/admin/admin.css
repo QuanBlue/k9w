@@ -378,74 +378,23 @@
 .aia-models-err {
   color: var(--error);
 }
-/* the model id combobox: the list sits under the input, over the rows below */
-.aia-combo {
-  position: relative;
-  display: block;
-}
+/* the model id combobox: shares .k-cmb / .k-pop look; layout widths & overflow here */
 .aia-combo-has .set-input {
   padding-right: 3ch;
 }
-.aia-combo-caret {
-  position: absolute;
-  right: 0;
-  top: 0;
-  bottom: 0;
-  display: flex;
-  align-items: center;
-  padding: 0 1ch;
-  color: var(--title);
-  cursor: pointer;
-  user-select: none;
-}
-.aia-combo-caret:hover {
-  color: var(--cursor-fg);
-  background: var(--cursor-bg);
-}
 .aia-combo-list {
-  position: fixed; /* placed by ModelCombo.tsx: under the input, or above it */
-  z-index: 60;
-  box-sizing: border-box;
-  width: max-content;
   max-width: min(64ch, 80vw);
   max-height: calc(var(--row-h) * 9);
-  overflow-y: auto;
-  margin: 0;
-  padding: 2px 0;
-  list-style: none;
-  background: var(--bg);
-  border: 1px solid var(--input-border);
-  box-shadow: 0 6px 18px light-dark(color-mix(in srgb, black 16%, transparent), color-mix(in srgb, black 50%, transparent));
 }
 .aia-combo-opt {
   display: flex;
   gap: 2ch;
   align-items: baseline;
   justify-content: space-between;
-  padding: 1px 1ch;
-  height: var(--row-h);
-  line-height: var(--row-h);
-  white-space: nowrap;
-  cursor: pointer;
-}
-.aia-combo-opt:not(.aia-combo-hi):hover {
-  background: color-mix(in srgb, var(--cursor-bg) 22%, transparent);
-}
-.aia-combo-hi {
-  background: var(--cursor-bg);
-  color: var(--cursor-fg);
 }
 .aia-combo-label {
-  color: var(--dim);
   overflow: hidden;
   text-overflow: ellipsis;
-}
-.aia-combo-hi .aia-combo-label {
-  color: inherit;
-}
-.aia-combo-more {
-  padding: 2px 1ch;
-  color: var(--dim);
 }
 /* guardrails: three choices, each with its one-line meaning */
 .aia-guardrow {

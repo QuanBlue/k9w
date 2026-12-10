@@ -3,7 +3,7 @@
 // numbers (also reachable with the keyboard: focus the chart, Left/Right) and an empty state.
 
 import { createSignal, For, onCleanup, Show, type JSX } from "solid-js";
-import { fmtTick, fmtWhen, labelIndices, linePath, niceTicks, plotH, plotW, shares, stackColumns, type Box } from "./chart";
+import { fmtCount, fmtTick, fmtWhen, labelIndices, linePath, niceTicks, plotH, plotW, shares, stackColumns, type Box } from "./chart";
 
 export interface Series {
   key: string;
@@ -19,7 +19,9 @@ const BOX: Box = { w: 640, h: 190, l: 46, r: 10, t: 10, b: 24 };
 function useBox(): [() => Box, (el: HTMLElement) => void] {
   const [w, setW] = createSignal(BOX.w);
   const ref = (el: HTMLElement) => {
-    const set = () => setW(Math.max(Math.round(el.clientWidth), 280));
+    const set = () => {
+      if (el.clientWidth > 0) setW(Math.max(Math.round(el.clientWidth), 280));
+    };
     set();
     if (typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(set);
@@ -63,24 +65,24 @@ function Tip(props: { box: Box; i: number | null; n: number; when: string; rows:
 }
 
 function Axes(props: { box: Box; ticks: number[]; max: number; fmt: (n: number) => string; times: number[]; step: "hour" | "day" }): JSX.Element {
-  const BOX = props.box;
-  const y = (v: number) => BOX.t + plotH(BOX) - (v / props.max) * plotH(BOX);
-  const slot = () => plotW(BOX) / Math.max(props.times.length, 1);
+  const b = () => props.box;
+  const y = (v: number) => b().t + plotH(b()) - (v / props.max) * plotH(b());
+  const slot = () => plotW(b()) / Math.max(props.times.length, 1);
   return (
     <>
       <For each={props.ticks}>
         {(v) => (
           <g>
-            <line class="sc-grid" x1={BOX.l} x2={BOX.w - BOX.r} y1={y(v)} y2={y(v)} />
-            <text class="sc-axis" x={BOX.l - 6} y={y(v) + 4} text-anchor="end">
+            <line class="sc-grid" x1={b().l} x2={b().w - b().r} y1={y(v)} y2={y(v)} />
+            <text class="sc-axis" x={b().l - 6} y={y(v) + 4} text-anchor="end">
               {props.fmt(v)}
             </text>
           </g>
         )}
       </For>
-      <For each={labelIndices(props.times.length, Math.max(2, Math.min(props.step === "hour" ? 8 : 10, Math.floor(plotW(BOX) / (props.step === "hour" ? 70 : 56)))))}>
+      <For each={labelIndices(props.times.length, Math.max(2, Math.min(props.step === "hour" ? 8 : 10, Math.floor(plotW(b()) / (props.step === "hour" ? 70 : 56)))))}>
         {(i) => (
-          <text class="sc-axis" x={BOX.l + (i + 0.5) * slot()} y={BOX.h - 7} text-anchor="middle">
+          <text class="sc-axis" x={b().l + (i + 0.5) * slot()} y={b().h - 7} text-anchor="middle">
             {fmtTick(props.times[i]!, props.step)}
           </text>
         )}
@@ -113,7 +115,7 @@ export function BarChart(props: { label: string; times: number[]; step: "hour" |
   const n = () => props.times.length;
   const totals = () => props.times.map((_, i) => props.series.reduce((a, s) => a + (s.values[i] ?? 0), 0));
   const empty = () => totals().every((v) => v <= 0);
-  const axis = () => niceTicks(Math.max(...totals(), 0));
+  const axis = () => niceTicks(Math.max(...totals(), 0), 4, props.fmt === fmtCount ? 1 : 0);
   const cols = () => stackColumns(props.series.map((s) => s.values), n(), axis().max, box());
   const h = useHover(n);
   const summary = () => `${props.label}: ${props.series.map((s) => `${s.label} ${props.fmt(s.values.reduce((a, b) => a + b, 0))}`).join(", ")} in total`;
@@ -151,7 +153,7 @@ export function LineChart(props: { label: string; times: number[]; step: "hour" 
   const [box, measure] = useBox();
   const n = () => props.times.length;
   const empty = () => props.lines.every((l) => l.values.every((v) => v === null || v <= 0));
-  const axis = () => niceTicks(Math.max(0, ...props.lines.flatMap((l) => l.values.map((v) => v ?? 0))));
+  const axis = () => niceTicks(Math.max(0, ...props.lines.flatMap((l) => l.values.map((v) => v ?? 0))), 4, props.fmt === fmtCount ? 1 : 0);
   const h = useHover(n);
   const slot = () => plotW(box()) / Math.max(n(), 1);
   const summary = () => `${props.label}: ${props.lines.map((l) => l.label).join(", ")}`;
@@ -197,6 +199,7 @@ export function LineChart(props: { label: string; times: number[]; step: "hour" 
 
 /** One bar split into shares (100%): the outcomes of the turns. */
 export function ShareBar(props: { label: string; parts: { key: string; label: string; color: string; value: number }[]; empty?: string }): JSX.Element {
+  const [hi, setHi] = createSignal<number | null>(null);
   const total = () => props.parts.reduce((a, p) => a + p.value, 0);
   const sh = () => shares(props.parts.map((p) => p.value));
   const xs = () => {
@@ -208,24 +211,62 @@ export function ShareBar(props: { label: string; parts: { key: string; label: st
     });
   };
   const pct = (v: number) => `${Math.round((v / Math.max(total(), 1)) * 1000) / 10}%`;
+  const mid = (i: number) => {
+    const seg = xs()[i];
+    return seg ? seg.x + seg.w / 2 : 50;
+  };
   return (
     <figure class="sc-fig">
       <Show when={total() > 0} fallback={<Empty text={props.empty} />}>
-        <svg viewBox="0 0 100 9" preserveAspectRatio="none" class="sc-share" role="img" aria-label={`${props.label}: ${props.parts.filter((p) => p.value > 0).map((p) => `${p.label} ${pct(p.value)}`).join(", ")}`}>
-          <For each={props.parts}>
-            {(p, i) => (
-              <Show when={p.value > 0}>
-                <rect x={xs()[i()]!.x} y="0" width={xs()[i()]!.w} height="9" fill={p.color}>
-                  <title>{`${p.label}: ${p.value} (${pct(p.value)})`}</title>
-                </rect>
-              </Show>
-            )}
-          </For>
-        </svg>
+        <div class="sc-share-wrap" onMouseLeave={() => setHi(null)}>
+          <svg viewBox="0 0 100 9" preserveAspectRatio="none" class="sc-share" role="img" aria-label={`${props.label}: ${props.parts.filter((p) => p.value > 0).map((p) => `${p.label} ${pct(p.value)}`).join(", ")}`}>
+            <For each={props.parts}>
+              {(p, i) => (
+                <Show when={p.value > 0}>
+                  <rect
+                    x={xs()[i()]!.x}
+                    y="0"
+                    width={xs()[i()]!.w}
+                    height="9"
+                    fill={p.color}
+                    classList={{ "sc-hot-seg": hi() === i() }}
+                    onMouseEnter={() => setHi(i())}
+                  >
+                    <title>{`${p.label}: ${p.value} (${pct(p.value)})`}</title>
+                  </rect>
+                </Show>
+              )}
+            </For>
+          </svg>
+          <Show when={hi() !== null && props.parts[hi()!] && props.parts[hi()!]!.value > 0}>
+            {(_) => {
+              const idx = () => hi()!;
+              const p = () => props.parts[idx()]!;
+              const left = () => mid(idx());
+              return (
+                <div
+                  class="sc-tip sc-tip-share"
+                  role="status"
+                  style={{
+                    left: `${left()}%`,
+                    transform: left() > 55 ? "translateX(-88%)" : left() < 20 ? "translateX(-12%)" : "translateX(-50%)",
+                  }}
+                >
+                  <span class="sc-swatch" style={{ background: p().color }} /> {p().label}: <b>{p().value}</b> / {total()} ({pct(p().value)})
+                </div>
+              );
+            }}
+          </Show>
+        </div>
         <ul class="sc-legend sc-legend-big">
           <For each={props.parts}>
-            {(p) => (
-              <li classList={{ "sc-zero": p.value === 0 }}>
+            {(p, i) => (
+              <li
+                classList={{ "sc-zero": p.value === 0 }}
+                data-hot={hi() === i() ? "" : undefined}
+                onMouseEnter={() => p.value > 0 && setHi(i())}
+                onMouseLeave={() => setHi(null)}
+              >
                 <span class="sc-swatch" style={{ background: p.color }} /> {p.label} <b>{p.value}</b> <span class="sc-legend-extra">{pct(p.value)}</span>
               </li>
             )}
@@ -244,43 +285,64 @@ export function BarList(props: {
   empty?: string;
   onPick?: (name: string) => void;
 }): JSX.Element {
+  const [hi, setHi] = createSignal<number | null>(null);
   const max = () => Math.max(1, ...props.rows.map((r) => r.value));
+  const sum = () => props.rows.reduce((a, r) => a + r.value, 0);
   return (
     <Show when={props.rows.length > 0} fallback={<Empty text={props.empty} />}>
-      <ul class="sc-list" aria-label={props.label}>
-        <For each={props.rows}>
-          {(r) => {
-            const pick = () => (props.onPick && r.name !== "other" ? () => props.onPick!(r.name) : undefined);
+      <div class="sc-list-wrap" onMouseLeave={() => setHi(null)}>
+        <ul class="sc-list" aria-label={props.label}>
+          <For each={props.rows}>
+            {(r, i) => {
+              const pick = () => (props.onPick && r.name !== "other" ? () => props.onPick!(r.name) : undefined);
+              return (
+                <li
+                  title={`${r.name}: ${r.text}${r.sub ? ` (${r.sub})` : ""}`}
+                  classList={{ "sc-flag": !!r.flagged, "sc-pick": !!pick() }}
+                  data-hot={hi() === i() ? "" : undefined}
+                  tabindex={pick() ? 0 : undefined}
+                  role={pick() ? "button" : undefined}
+                  onMouseEnter={() => setHi(i())}
+                  onFocus={() => setHi(i())}
+                  onBlur={() => setHi((cur) => (cur === i() ? null : cur))}
+                  onClick={() => pick()?.()}
+                  onKeyDown={(e) => {
+                    const go = pick();
+                    if (!go || (e.key !== "Enter" && e.key !== " ")) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    go();
+                  }}
+                >
+                  <span class="sc-list-name">{r.name}</span>
+                  <span class="sc-list-bar" aria-hidden="true">
+                    <i style={{ width: `${Math.max((r.value / max()) * 100, r.value > 0 ? 1.5 : 0)}%`, background: r.flagged ? "var(--error)" : props.color }} />
+                  </span>
+                  <span class="sc-list-val">
+                    {r.text}
+                    <Show when={r.sub}>
+                      <span class="sc-list-sub"> {r.sub}</span>
+                    </Show>
+                  </span>
+                </li>
+              );
+            }}
+          </For>
+        </ul>
+        <Show when={hi() !== null && props.rows[hi()!]}>
+          {(_) => {
+            const r = () => props.rows[hi()!]!;
+            const share = () => (sum() > 0 ? `${Math.round((r().value / sum()) * 1000) / 10}%` : "");
             return (
-              <li
-                title={`${r.name}: ${r.text}${r.sub ? ` (${r.sub})` : ""}`}
-                classList={{ "sc-flag": !!r.flagged, "sc-pick": !!pick() }}
-                tabindex={pick() ? 0 : undefined}
-                role={pick() ? "button" : undefined}
-                onClick={() => pick()?.()}
-                onKeyDown={(e) => {
-                  const go = pick();
-                  if (!go || (e.key !== "Enter" && e.key !== " ")) return;
-                  e.preventDefault();
-                  e.stopPropagation();
-                  go();
-                }}
-              >
-                <span class="sc-list-name">{r.name}</span>
-                <span class="sc-list-bar" aria-hidden="true">
-                  <i style={{ width: `${Math.max((r.value / max()) * 100, r.value > 0 ? 1.5 : 0)}%`, background: r.flagged ? "var(--error)" : props.color }} />
-                </span>
-                <span class="sc-list-val">
-                  {r.text}
-                  <Show when={r.sub}>
-                    <span class="sc-list-sub"> {r.sub}</span>
-                  </Show>
-                </span>
-              </li>
+              <div class="sc-tip sc-tip-list" role="status">
+                <span class="sc-swatch" style={{ background: r().flagged ? "var(--error)" : props.color }} /> <b>{r().name}</b>: {r().text}
+                {r().sub ? ` · ${r().sub}` : ""}
+                {share() ? ` (${share()})` : ""}
+              </div>
             );
           }}
-        </For>
-      </ul>
+        </Show>
+      </div>
     </Show>
   );
 }

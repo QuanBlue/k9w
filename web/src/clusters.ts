@@ -96,17 +96,16 @@ export const markText = (c: Pick<ClusterInfo, "label" | "color">): string => c.l
 export function alertCell(a: ClusterAlertSummary | undefined): string {
   if (!a) return "-";
   if (!a.enabled) return "off";
-  if (a.lastError) return a.open > 0 ? `err (${a.open} open)` : "err";
+  if (a.lastError) return "err";
   if (!a.tokenSet) return "on (no bot)";
   if (!a.linked) return "on (unlinked)";
-  if (a.open > 0) return `on (${a.open} open)`;
   return "on";
 }
 
-/** CSS class of an ALERTS cell: green when ok, red when off/err, warn when incomplete or alerts open, dim when "-". */
+/** CSS class of an ALERTS cell: green when ok, red when off/err, warn when incomplete, dim when "-". */
 export function alertClass(text: string): string | undefined {
   if (text === "on") return "cl-ok";
-  if (text === "off" || text === "err" || text.startsWith("err ")) return "cl-bad";
+  if (text === "off" || text === "err") return "cl-bad";
   if (text.startsWith("on ")) return "cl-warnc";
   if (text === "-") return "cl-dim";
   return undefined;

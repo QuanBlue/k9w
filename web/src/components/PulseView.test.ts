@@ -127,6 +127,14 @@ describe("Pulse", () => {
     expect(paths.some((p) => p.props.class === "pd-hot" && p.props.d.length > 0)).toBe(true);
     expect(paths.some((p) => p.props.class === "pd-off" && p.props.d.length > 0)).toBe(true);
 
+    // Hovering rightmost column of CPU plot draws cursor line and .pulse-tip
+    const cpuPlot = findAll(root, "div").find((d) => d.props.class === "pulse-plot")!;
+    cpuPlot.props.onMouseMove({ clientX: 398 });
+    expect(findAll(root, "line").some((l) => l.props.class === "pd-cursor")).toBe(true);
+    expect(textOf(findAll(root, "span").find((s) => s.props.class === "pulse-tip")!)).toBe("CPU 95% · now");
+    cpuPlot.props.onMouseLeave();
+    expect(findAll(root, "span").some((s) => s.props.class === "pulse-tip")).toBe(false);
+
     // Fallback when history has only nulls (metrics-server unavailable)
     setHistory([{ cpu: null, mem: null }]);
     // The charts stay, empty, and say n/a (why is in their tooltip).

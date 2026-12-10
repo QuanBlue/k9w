@@ -20,11 +20,11 @@ const MAX_SHOWN = 200;
 const LONG = 12;
 
 /** The shared pop-up behaviour: placement while open, and closing on a press outside. */
-function usePopup(anchor: () => HTMLElement | undefined, pop: () => HTMLElement | undefined, open: () => boolean, track: () => unknown, close: () => void): () => void {
+export function usePopup(anchor: () => HTMLElement | undefined, pop: () => HTMLElement | undefined, open: () => boolean, track: () => unknown, close: () => void): () => void {
   const place = () => {
     const a = anchor();
     const p = pop();
-    if (!a || !p?.isConnected) return;
+    if (!a || !p?.isConnected || typeof window === "undefined") return;
     const r = a.getBoundingClientRect();
     // The containing block of a fixed box can be a dialog's dimmed backdrop rather than the
     // window: measure its origin with the box at 0,0.
@@ -34,7 +34,7 @@ function usePopup(anchor: () => HTMLElement | undefined, pop: () => HTMLElement 
     Object.assign(p.style, { left: `${at.left - o.left}px`, top: `${at.top - o.top}px`, maxHeight: `${at.maxH}px`, maxWidth: `${window.innerWidth - 8}px` });
   };
   createEffect(() => {
-    if (!open()) return;
+    if (!open() || typeof window === "undefined") return;
     track();
     queueMicrotask(place);
     const onScroll = (e: Event) => !pop()?.contains(e.target as Node) && place();
@@ -48,13 +48,13 @@ function usePopup(anchor: () => HTMLElement | undefined, pop: () => HTMLElement 
         e.preventDefault();
       }
     };
-    window.addEventListener("resize", place);
-    window.addEventListener("scroll", onScroll, true);
-    window.addEventListener("mousedown", onDown, true);
+    window.addEventListener?.("resize", place);
+    window.addEventListener?.("scroll", onScroll, true);
+    window.addEventListener?.("mousedown", onDown, true);
     onCleanup(() => {
-      window.removeEventListener("resize", place);
-      window.removeEventListener("scroll", onScroll, true);
-      window.removeEventListener("mousedown", onDown, true);
+      window.removeEventListener?.("resize", place);
+      window.removeEventListener?.("scroll", onScroll, true);
+      window.removeEventListener?.("mousedown", onDown, true);
     });
   });
   return place;
@@ -273,7 +273,7 @@ export type ComboboxProps = Omit<JSX.InputHTMLAttributes<HTMLInputElement>, "val
  * attributes pass through; the field's own keys (onKeyDown) get what the list does not keep.
  */
 export function Combobox(props: ComboboxProps): JSX.Element {
-  const [own, rest] = splitProps(props, ["value", "options", "onInput", "onPick", "disabled", "onBlur", "caret"]);
+  const [own, rest] = splitProps(props, ["value", "options", "onInput", "onPick", "disabled", "onBlur", "onKeyDown", "caret"]);
   const listId = `kcmb-${createUniqueId()}`;
   const optId = (i: number) => `${listId}-${i}`;
   const [open, setOpen] = createSignal(false);
@@ -328,7 +328,10 @@ export function Combobox(props: ComboboxProps): JSX.Element {
         aria-activedescendant={visible() && active() >= 0 ? optId(active()) : undefined}
         disabled={own.disabled}
         value={own.value}
-        on:keydown={onKey}
+        on:keydown={(e) => {
+          onKey(e);
+          if (!e.defaultPrevented && typeof own.onKeyDown === "function") (own.onKeyDown as (e: KeyboardEvent) => void)(e);
+        }}
         onInput={(e) => {
           // Emptied: no list over the form (↓ or a click shows them all).
           setOpen(e.currentTarget.value !== "");
@@ -342,6 +345,8 @@ export function Combobox(props: ComboboxProps): JSX.Element {
           setOpen(true);
         }}
         onBlur={(e) => {
+          const to = e?.relatedTarget as Node | null;
+          if (to && pop?.contains?.(to)) return;
           close();
           if (typeof own.onBlur === "function") (own.onBlur as (e: FocusEvent) => void)(e);
         }}
@@ -368,9 +373,9 @@ export function Combobox(props: ComboboxProps): JSX.Element {
         </span>
       </Show>
       <Show when={visible()}>
-        <div ref={pop} class="k-pop" data-popup="">
+        <div ref={pop} class="k-pop" data-popup="" tabindex="-1">
           <ul id={listId} class="k-pop-list" role="listbox" aria-label="Suggestions">
-            <For each={shown()}>{(o, i) => <OptRow o={o} id={optId(i())} hi={active() === i()} onHover={() => setActive(i())} onPick={() => pick(i())} />}</For>
+            <For each={shown()}>{(o, i) => <OptRow o={o} id={optId(i())} hi={active() === i()} current={o.value === own.value} onHover={() => setActive(i())} onPick={() => pick(i())} />}</For>
             <Show when={matches().length > shown().length}>
               <li class="k-opt-none">{matches().length - shown().length} more: keep typing</li>
             </Show>

@@ -1140,7 +1140,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
           </Show>
           <Show when={configManaged()}>
             <div class="cl-readonly ce-readonly" role="note" aria-label="Managed by configuration file">
-              Managed by <code>--clusters-config</code> (Helm <code>clusters.items</code>). Name, credentials, label &amp; colour, and access are read-only here; update them in your Helm values. Connection test, RBAC YAML, Metrics source, Right-sizing, and Alerts remain available.
+              Managed by <code>--clusters-config</code> (Helm <code>clusters.remote</code>). Name, credentials, label &amp; colour, and access are read-only here; update them in your Helm values. Connection test, RBAC YAML, Metrics source, Right-sizing, and Alerts remain available.
             </div>
           </Show>
 

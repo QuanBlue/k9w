@@ -40,16 +40,16 @@ describe("cluster rows", () => {
     expect(alertCell(undefined)).toBe("-");
     expect(alertCell({ ...base, enabled: false })).toBe("off");
     expect(alertCell({ ...base, lastError: "timeout" })).toBe("err");
-    expect(alertCell({ ...base, lastError: "timeout", open: 2 })).toBe("err (2 open)");
+    expect(alertCell({ ...base, lastError: "timeout", open: 2 })).toBe("err");
     expect(alertCell({ ...base, tokenSet: false })).toBe("on (no bot)");
     expect(alertCell({ ...base, linked: false })).toBe("on (unlinked)");
-    expect(alertCell({ ...base, open: 3 })).toBe("on (3 open)");
+    expect(alertCell({ ...base, open: 3 })).toBe("on");
     expect(alertCell(base)).toBe("on");
-    expect([alertClass("on"), alertClass("off"), alertClass("err"), alertClass("err (2 open)"), alertClass("on (2 open)"), alertClass("-"), alertClass("other")]).toEqual([
+    expect([alertClass("on"), alertClass("off"), alertClass("err"), alertClass("on (no bot)"), alertClass("on (unlinked)"), alertClass("-"), alertClass("other")]).toEqual([
       "cl-ok",
       "cl-bad",
       "cl-bad",
-      "cl-bad",
+      "cl-warnc",
       "cl-warnc",
       "cl-dim",
       undefined,

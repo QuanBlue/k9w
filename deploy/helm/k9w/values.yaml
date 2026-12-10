@@ -102,7 +102,7 @@ rbac:
   defaultBindings:
     k9w:viewer: view
     k9w:editor: edit
-    k9w:admin: cluster-admin
+    k9w:admin: cluster-admin   # impersonated for admin access rows (used by k9w:super-admin by default)
   # Where editors may write. Empty: read only. Enforce Pod Security admission there.
   namespaces: []
   editorClusterWide: false
@@ -134,9 +134,9 @@ protect:
   #          (no write, shell or port forward in it, whatever their roles); only k9w's own objects
   #          are hidden from them: those named like the chart's fullname or "k9w" (or "k9w-..."),
   #          the Helm release Secrets, and the existing ServiceAccount, claims and mounted Secrets
-  #          you name in serviceAccount.name, persistence.existingClaim, audit.persistence.existingClaim,
+  #          you name in serviceAccount.name, audit.persistence.existingClaim (or legacy persistence.existingClaim),
   #          ai.existingSecret, alerts.telegram.existingSecret, alerts.telegram.existingTokensSecret
-  #          and clusters.items[].existingSecret.
+  #          and clusters.remote[].existingSecret.
   #          Do not name other software's objects like these.
   releaseNamespace: auto
 
@@ -156,6 +156,7 @@ clusters:
   #     kubeconfigKey: kubeconfig   # default: kubeconfig
   #     access:
   #       - {subject: group, name: k9w:viewer, role: viewer, namespaces: [default, app]}
+  #       - {subject: user, name: alice, role: editor, namespaces: [app]}
   # Example (server + token / CA in an existing Secret):
   #   - id: staging
   #     displayName: Staging
@@ -163,7 +164,7 @@ clusters:
   #     existingSecret: k9w-cluster-staging
   #     tokenKey: token
   #     caKey: ca.crt
-  items: []
+  remote: []
 
 # How objects changed (the History view): changes made through k9w, with the account, and
 # changes made outside it, from watches of k9w's own cluster (remote clusters have none).
@@ -211,11 +212,11 @@ alerts:
     # (without them, each cluster's token is set in Admin > Clusters (n) and kept sealed in
     # the Secret k9w-alerts). Tokens given here work even with alerts.enabled=false
     # (remote clusters' switches are independent).
-    token: ""                  # the primary cluster's bot token; shorthand for tokens.default
+    token: ""                  # primary cluster's bot token (shorthand for tokens.default)
     tokens: {}                 # {<cluster id>: <bot token>}, stored in <fullname>-alerts-tokens
-    existingSecret: ""         # existing Secret for the primary cluster's bot token (key: tokenKey)
+    existingSecret: ""         # single-cluster (primary only) existing Secret (key: tokenKey)
     tokenKey: token
-    existingTokensSecret: ""   # existing Secret whose keys are cluster ids, each a bot token
+    existingTokensSecret: ""   # multi-cluster existing Secret whose keys are cluster ids, each a bot token
     pollTimeout: 30s           # long poll, at most 50s
   rateLimit:
     questionsPerHour: 20            # for the group
@@ -276,11 +277,11 @@ networkPolicy:
     enabled: false
     to: []
     ports: [443]
-  prometheus:   # needed when ai.enabled is true and Prometheus is configured in ai.metrics or Admin > AI
+  prometheus:   # AI assistant metrics egress (needed when ai.enabled is true and Prometheus is configured in ai.metrics or Admin > AI)
     enabled: false
     to: []
     ports: [9090]
-  metrics:   # the metrics source of the right-sizing report (Admin > Clusters), also if toggled on at runtime
+  metrics:      # Right-sizing report cluster metrics egress (when set in Admin > Clusters or toggled on at runtime)
     enabled: false
     to: []   # e.g. [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: k9w-metrics}}}]
     ports: [9090, 8428]
@@ -329,16 +330,9 @@ securityContext:
   capabilities:
     drop: [ALL]
 
-# Volume for the audit log file. replicaCount 1 only.
-persistence:
-  enabled: false
-  size: 1Gi
-  storageClass: ""
-  accessModes: [ReadWriteOnce]
-  existingClaim: ""
-
 # The audit log always goes to stdout; these add sinks.
 audit:
+  # Volume for the audit log file (replicaCount 1 only). Legacy top-level `persistence.*` is still accepted for upgrades.
   persistence:
     enabled: false
     size: 1Gi

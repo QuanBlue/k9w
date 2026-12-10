@@ -411,6 +411,7 @@ body.splitting .ov-card {
   white-space: normal;
 }
 .ov-gauge {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 1ch;
@@ -476,6 +477,7 @@ body.splitting .ov-card {
   color: var(--cursor-fg);
 }
 .ov-stack {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -486,6 +488,30 @@ body.splitting .ov-card {
   width: 100%;
   max-width: 40ch;
   height: calc(var(--row-h) - 10px);
+}
+.ov-stack-bar rect[data-hot] {
+  filter: brightness(1.25);
+}
+.ov-legend > span[data-hot] {
+  color: var(--text);
+}
+.ov-chart-tip {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: 0;
+  z-index: 30;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border-focus);
+  padding: 2px 7px;
+  font-size: 11px;
+  line-height: 1.35;
+  white-space: nowrap;
+  pointer-events: none;
+  font-weight: normal;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6ch;
 }
 .ov-legend {
   display: flex;

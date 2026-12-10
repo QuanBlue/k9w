@@ -19,12 +19,38 @@ export function endOf(t: SessionTimes): number | undefined {
 }
 
 const [end, setEnd] = createSignal<number | undefined>(undefined);
+const [absEnd, setAbsEnd] = createSignal<number | undefined>(undefined);
+const [idleEnd, setIdleEnd] = createSignal<number | undefined>(undefined);
 /** Epoch ms when the session ends, or undefined. */
 export const sessionEnd = end;
 
+function parseOptTime(s: string | undefined): number | undefined {
+  if (!s) return undefined;
+  const n = Date.parse(s);
+  return Number.isNaN(n) ? undefined : n;
+}
+
 /** Records the end from a /api/me answer. */
 export function noteSession(t: SessionTimes | undefined): void {
-  setEnd(t ? endOf(t) : undefined);
+  if (!t) {
+    setAbsEnd(undefined);
+    setIdleEnd(undefined);
+    setEnd(undefined);
+    return;
+  }
+  setAbsEnd(parseOptTime(t.expiresAt));
+  setIdleEnd(parseOptTime(t.idleExpiresAt));
+  setEnd(endOf(t));
+}
+
+/**
+ * True when the approaching limit is the sliding idle timeout while the absolute
+ * login lifetime still has more than a minute left (so a user action can extend it).
+ */
+export function canExtend(now = Date.now()): boolean {
+  const abs = absEnd();
+  const idle = idleEnd();
+  return abs !== undefined && idle !== undefined && abs - Math.max(now, idle) > 60_000;
 }
 
 export type SessionPhase = "none" | "ok" | "warn" | "over";

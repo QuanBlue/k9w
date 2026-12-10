@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/QuanBlue/k9w/internal/clusters"
+	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/kube"
 	"github.com/QuanBlue/k9w/internal/rightsizing"
 )
@@ -260,5 +261,30 @@ func TestCov6ProjectionNumbers(t *testing.T) {
 	w, out = post(t, e, `{"namespace":"empty","users":{"current":10,"targets":[{"label":"x2","users":20}]}}`)
 	if w.Code != 200 || out.Base == nil || len(out.Base) != 0 {
 		t.Errorf("%d %s", w.Code, w.Body)
+	}
+}
+
+func TestCov6DynamicFeaturesTimezoneAndDeniedMe(t *testing.T) {
+	execOn := true
+	tz := "Asia/Ho_Chi_Minh"
+	e := newScopeEnvWith(t, kube.Identity{Username: "alice", Groups: []string{"k9w:viewer"}}, nil, func(o *Options) {
+		o.FeaturesFn = func() config.Features { return config.Features{Exec: execOn} }
+		o.TimezoneFn = func() string { return tz }
+	})
+	if !e.s.ws.ExecEnabledFn() {
+		t.Fatal("ws.ExecEnabledFn = false, want true")
+	}
+	execOn = false
+	if e.s.ws.ExecEnabledFn() {
+		t.Fatal("ws.ExecEnabledFn = true, want false")
+	}
+	// Denied user /api/me includes dynamic timezone.
+	e.auth.id.Groups = nil
+	if _, err := e.reg.SetAccess(context.Background(), "default", []clusters.AccessEntry{nsEntry("user", "bob", "viewer")}); err != nil {
+		t.Fatal(err)
+	}
+	w := e.get("/api/me")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"noAccess":true`) || !strings.Contains(w.Body.String(), `"timezone":"Asia/Ho_Chi_Minh"`) {
+		t.Fatalf("denied /api/me: %d %s", w.Code, w.Body)
 	}
 }

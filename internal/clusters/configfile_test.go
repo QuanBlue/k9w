@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/QuanBlue/k9w/internal/kube"
@@ -337,5 +338,147 @@ func TestRegistryManagedClusters(t *testing.T) {
 	manifest, err := r2.RBACManifest("prod")
 	if err != nil || !strings.Contains(manifest, "k9w-remote") {
 		t.Fatalf("RBACManifest(prod) err=%v", err)
+	}
+
+	// Additional configfile error paths.
+	if _, err := LoadConfigFile(filepath.Join(t.TempDir(), "does-not-exist.yaml"), kube.DefaultGroups); err == nil {
+		t.Fatal("expected error for missing config file")
+	}
+	oversized := filepath.Join(t.TempDir(), "huge.yaml")
+	if err := os.WriteFile(oversized, bytes.Repeat([]byte("a"), maxClustersConfigBytes+5), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadConfigFile(oversized, kube.DefaultGroups); err == nil {
+		t.Fatal("expected error for oversized config file")
+	}
+	if _, err := readConfigLimited(iotest.ErrReader(errors.New("read boom")), 64); err == nil {
+		t.Fatal("expected reader error")
+	}
+	for name, badYAML := range map[string]string{
+		"bad displayName":     "clusters:\n  - id: p1\n    displayName: \"bad\\nname\"\n    server: https://x:6443\n    token: t\n",
+		"bad look":            "clusters:\n  - id: p1\n    color: neon\n    server: https://x:6443\n    token: t\n",
+		"kubeconfig conflict": "clusters:\n  - id: p1\n    kubeconfig: x\n    kubeconfigFile: y\n",
+		"caData conflict":     "clusters:\n  - id: p1\n    server: https://x:6443\n    caData: x\n    caFile: y\n",
+		"clientCert conflict": "clusters:\n  - id: p1\n    server: https://x:6443\n    clientCert: x\n    clientCertFile: y\n",
+		"clientKey conflict":  "clusters:\n  - id: p1\n    server: https://x:6443\n    clientKey: x\n    clientKeyFile: y\n",
+		"bad access":          "clusters:\n  - id: p1\n    server: https://x:6443\n    token: t\n    access:\n      - subject: group\n        name: k9w:viewer\n        role: bogus\n",
+	} {
+		if _, err := ParseConfig([]byte(badYAML), kube.DefaultGroups, time.Now()); err == nil {
+			t.Errorf("%s: expected error", name)
+		}
+	}
+
+	// Unusable static cluster is skipped during populateStaticLocked, and colliding Add hits ErrExists.
+	rUnusable, _ := newRegistry(t, b, Options{Groups: StaticGroups([]string{"system:masters"})})
+	badStatic := []StaticCluster{{
+		Stored: Stored{
+			ID: "bad-static", DisplayName: "Bad Static",
+			Creds: Credentials{Server: "https://example.com:6443", CAData: apiWeb.ca(), Token: "t"},
+		},
+	}}
+	rUnusable.SetStatic(badStatic)
+	if err := rUnusable.Load(ctx); err != nil {
+		t.Fatalf("Load skipping unusable static cluster failed: %v", err)
+	}
+	if _, err := rUnusable.AdminGet("bad-static"); !errors.Is(err, ErrUnknown) {
+		t.Fatalf("skipped static cluster should not be registered: %v", err)
+	}
+	if _, err := rUnusable.Add(ctx, Spec{ID: "bad-static", Server: apiWeb.srv.URL, CAData: apiWeb.ca(), Token: "t"}, true); !errors.Is(err, ErrExists) {
+		t.Fatalf("Add on skipped static ID err = %v, want ErrExists", err)
+	}
+
+	// Non-MaxStale Load logs stored cluster overridden by static & handles Load removal/addition.
+	rDirect, _ := newRegistry(t, b, Options{})
+	rDirect.SetStatic(staticList)
+	if err := rDirect.Load(ctx); err != nil {
+		t.Fatalf("rDirect.Load: %v", err)
+	}
+
+	// No-store static update (changed access), replacement (removed static cluster triggers stop+gone), and reload on access change.
+	updatedAccessYAML := strings.Replace(scYAML, "role: viewer", "role: editor", 1)
+	updatedAccess, err := ParseConfig([]byte(updatedAccessYAML), kube.DefaultGroups, time.Unix(1700000100, 0).UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Wait briefly for goroutine r.gone("prod").
+	goneCh := make(chan string, 4)
+	rNoStore.OnGone(func(id string) { goneCh <- id })
+	rNoStore.SetStatic(updatedAccess)
+	if err := rNoStore.Load(ctx); err != nil {
+		t.Fatalf("rNoStore access update Load: %v", err)
+	}
+	// Replace static set with a different ID so old entry is stopped & gone.
+	otherYAML := strings.ReplaceAll(strings.ReplaceAll(scYAML, "id: prod", "id: stage"), "Production Static", "Stage Static")
+	otherList, err := ParseConfig([]byte(otherYAML), kube.DefaultGroups, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rNoStore.SetStatic(otherList)
+	if err := rNoStore.Load(ctx); err != nil {
+		t.Fatalf("rNoStore replace static Load: %v", err)
+	}
+	select {
+	case gotID := <-goneCh:
+		if gotID != "prod" {
+			t.Fatalf("gone id = %q, want prod", gotID)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for OnGone")
+	}
+
+	// Store-backed Registry Load handles added static and removed stored entries cleanly, plus load error.
+	sb := &scriptBE{Backend: store.NewMemoryBackend()}
+	rErr, _ := newRegistry(t, sb, Options{})
+	mustAdd(t, rErr, Spec{ID: "temp-web", DisplayName: "Temp Web", Server: apiWeb.srv.URL, CAData: apiWeb.ca(), Token: "t"})
+	rErr.SetStatic(staticList)
+	if err := rErr.Load(ctx); err != nil {
+		t.Fatalf("rErr.Load: %v", err)
+	}
+	// Remove temp-web from static+store view? Instead drop stored temp-web while replacing static -> load stops removed & starts added.
+	sb.set(func(s *scriptBE) { s.loadErr = failing(errTest) })
+	rErr.SetStatic(otherList) // new stage static cluster added during failing load!
+	if err := rErr.Load(ctx); !errors.Is(err, errTest) {
+		t.Fatalf("rErr failing Load = %v, want errTest", err)
+	}
+
+	// Successful Load removing an old entry while adding a new static entry.
+	sb.set(func(s *scriptBE) { s.loadErr = nil })
+	rSwap, _ := newRegistry(t, sb, Options{})
+	if err := rSwap.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := rSwap.Remove(ctx, "temp-web"); err != nil {
+		t.Fatal(err)
+	}
+	rDirect.SetStatic(otherList) // rDirect still holds "prod" and "web", adding "stage" and removing "prod"
+	if err := rDirect.Load(ctx); err != nil {
+		t.Fatalf("rDirect swap Load: %v", err)
+	}
+
+	// StoreAccess directly on managed cluster hits storeAccessLocked ErrManaged.
+	if err := r2.StoreAccess(ctx, "prod", nil); !errors.Is(err, ErrManaged) {
+		t.Fatalf("StoreAccess on managed = %v, want ErrManaged", err)
+	}
+
+	// Unloaded registry with SetStatic + populated store triggers freshLocked-to-ErrManaged paths in AddRow/SetLook/Update/Remove.
+	rLate, _ := newRegistry(t, b, Options{MaxStale: time.Minute})
+	rLate.SetStatic(staticList)
+	if _, err := rLate.AddRow(ctx, "prod", AccessEntry{Subject: SubjectUser, Name: "bob", Role: RoleViewer, Namespaces: []string{"default"}}, false); !errors.Is(err, ErrManaged) {
+		t.Fatalf("late AddRow ErrManaged = %v", err)
+	}
+	rLateLook, _ := newRegistry(t, b, Options{MaxStale: time.Minute})
+	rLateLook.SetStatic(staticList)
+	if _, err := rLateLook.SetLook(ctx, "prod", Spec{Label: new("X")}); !errors.Is(err, ErrManaged) {
+		t.Fatalf("late SetLook ErrManaged = %v", err)
+	}
+	rLateUpd, _ := newRegistry(t, b, Options{MaxStale: time.Minute})
+	rLateUpd.SetStatic(staticList)
+	if _, err := rLateUpd.Update(ctx, "prod", Spec{DisplayName: "Y"}, false); !errors.Is(err, ErrManaged) {
+		t.Fatalf("late Update ErrManaged = %v", err)
+	}
+	rLate2, _ := newRegistry(t, b, Options{MaxStale: time.Minute})
+	rLate2.SetStatic(staticList)
+	if err := rLate2.Remove(ctx, "prod"); !errors.Is(err, ErrManaged) {
+		t.Fatalf("late Remove ErrManaged = %v", err)
 	}
 }

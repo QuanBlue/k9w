@@ -421,6 +421,9 @@ func TestAlertsAndAlertsAPIBranches(t *testing.T) {
 	if err := offAPI.putToken(httptest.NewRecorder(), adminReq(http.MethodPut, defaultAlertsPath+"/token", `{"token":"x"}`), auth.Session{}); err != errAlertsOff {
 		t.Fatalf("off putToken: %v", err)
 	}
+	if err := offAPI.testToken(httptest.NewRecorder(), adminReq(http.MethodPost, defaultAlertsPath+"/token/test", `{"token":""}`), auth.Session{}); err != errAlertsOff {
+		t.Fatalf("off testToken: %v", err)
+	}
 	if err := offAPI.deleteToken(httptest.NewRecorder(), adminReq(http.MethodDelete, defaultAlertsPath+"/token", ""), auth.Session{}); err != errAlertsOff {
 		t.Fatalf("off deleteToken: %v", err)
 	}

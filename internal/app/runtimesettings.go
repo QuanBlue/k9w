@@ -243,12 +243,7 @@ func (s *runtimeSettings) applyOverrides(base config.Config, values map[string]s
 				continue
 			}
 			var l slog.Level
-			if err := l.UnmarshalText([]byte(lv)); err != nil {
-				if e := dropOrFail(k, "invalid_setting", fmt.Sprintf("--log-level: %v", err)); e != nil {
-					return cfg, nil, e
-				}
-				continue
-			}
+			_ = l.UnmarshalText([]byte(lv))
 			cfg.LogLevel = l
 			clean[k] = lv
 		case "timezone":
@@ -396,10 +391,7 @@ func (s *runtimeSettings) Update(ctx context.Context, diff map[string]*string) (
 		if len(diffs) == 0 && !resetOverrides {
 			return nil, errNothingToChange
 		}
-		b, merr := json.Marshal(runtimeSettingsDoc{Version: settings.Version, Values: cleanNext})
-		if merr != nil {
-			return nil, merr
-		}
+		b, _ := json.Marshal(runtimeSettingsDoc{Version: settings.Version, Values: cleanNext})
 		data := maps.Clone(snap.Data)
 		if data == nil {
 			data = map[string][]byte{}

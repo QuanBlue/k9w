@@ -7,8 +7,10 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/QuanBlue/k9w/internal/kube"
+	"github.com/QuanBlue/k9w/internal/store"
 )
 
 func cov6Prom(t *testing.T, h http.HandlerFunc) (*httptest.Server, PromSpec) {
@@ -201,4 +203,50 @@ func TestCov6ServicePromSource(t *testing.T) {
 		t.Error("source not removed")
 	}
 	_ = spec
+}
+
+func TestCov6DynamicFlagsAndRetryTimer(t *testing.T) {
+	// Dynamic ReadOnlyFn / SecretRevealFn callbacks override static options.
+	ro, sr := true, true
+	e := newEnv(t, func(_ *Config, o *Options) {
+		o.ReadOnlyFn = func() bool { return ro }
+		o.SecretRevealFn = func() bool { return sr }
+	})
+	if !e.svc.readOnly() || !e.svc.secretReveal() {
+		t.Fatal("dynamic feature callbacks did not return true")
+	}
+	ro, sr = false, false
+	if e.svc.readOnly() || e.svc.secretReveal() {
+		t.Fatal("dynamic feature callbacks did not track updates")
+	}
+
+	// retryAfter timer callback runs saveLater when convRetryDelay expires.
+	prevDelay := convRetryDelay
+	convRetryDelay = 10 * time.Millisecond
+	t.Cleanup(func() { convRetryDelay = prevDelay })
+
+	shards, fs := c4AIAShards()
+	e2, _ := c4AIAReplica(t, shards, convKey(), nil)
+	e2.script(stepText("ok"))
+	down := error(errStoreDown)
+	for _, f := range fs {
+		f.saveErr.Store(&down)
+	}
+	evs := e2.ask(idAlice, "", "q")
+	cid := convOf(evs)
+	for _, f := range fs {
+		f.saveErr.Store(nil)
+	}
+	eventually(t, "retryAfter timer saved the dirty conversation", func() bool {
+		c := e2.cached(cid)
+		if c == nil {
+			return false
+		}
+		_, _, _, err := e2.svc.cs.get(context.Background(), cid, idAlice.Key(), "")
+		e2.svc.mu.Lock()
+		dirty := c.dirty
+		e2.svc.mu.Unlock()
+		return !dirty && err == nil
+	})
+	var _ = store.ConvShards
 }

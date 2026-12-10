@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/QuanBlue/k9w/internal/audit"
+	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/store"
 )
 
@@ -679,4 +680,32 @@ func TestSharedActiveSessionsAgree(t *testing.T) {
 	}
 	r.a.clock.Advance(revocationFresh)
 	agree(0, "after a sign-out on the other replica")
+}
+
+func TestServiceSetTimeoutsAndFallbacks(t *testing.T) {
+	// Zero atomic fields fall back to static durations.
+	zeroSvc := &Service{idle: 5 * time.Minute, absolute: 2 * time.Hour, refresh: 45 * time.Second}
+	if zeroSvc.idleTimeout() != 5*time.Minute || zeroSvc.absoluteTimeout() != 2*time.Hour || zeroSvc.refreshInterval() != 45*time.Second {
+		t.Fatalf("fallbacks: idle=%v abs=%v refresh=%v", zeroSvc.idleTimeout(), zeroSvc.absoluteTimeout(), zeroSvc.refreshInterval())
+	}
+
+	r := newReplicas(t, nil)
+	if err := r.a.svc.SetTimeouts(10*time.Second, time.Hour); err == nil {
+		t.Fatal("expected error for idle < MinIdleTimeout")
+	}
+	if err := r.a.svc.SetTimeouts(2*time.Hour, time.Hour); err == nil {
+		t.Fatal("expected error for idle > absolute")
+	}
+	if err := r.a.svc.SetTimeouts(10*time.Minute, config.MaxSessionAbsolute+time.Minute); err == nil {
+		t.Fatal("expected error for absolute > MaxAbsoluteTimeout")
+	}
+	if err := r.a.svc.SetTimeouts(2*time.Minute, 2*time.Hour); err != nil {
+		t.Fatalf("SetTimeouts: %v", err)
+	}
+	if r.a.svc.idleTimeout() != 2*time.Minute || r.a.svc.absoluteTimeout() != 2*time.Hour || r.a.svc.refreshInterval() != refreshAfter {
+		t.Fatalf("updated: idle=%v abs=%v refresh=%v", r.a.svc.idleTimeout(), r.a.svc.absoluteTimeout(), r.a.svc.refreshInterval())
+	}
+	if r.a.svc.activity.step != 30*time.Second || r.a.svc.activity.every != 15*time.Second {
+		t.Fatalf("activity sync idle not updated: step=%v every=%v", r.a.svc.activity.step, r.a.svc.activity.every)
+	}
 }

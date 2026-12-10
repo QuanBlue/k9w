@@ -282,6 +282,22 @@ func TestClusterSettingsLiveAndManaged(t *testing.T) {
 		expect(t, put(cb, `{"values":{"read-only":"false"}}`), 409, "settings_managed")
 		expect(t, cb.post("/api/admin/settings/confirm", ""), 409, "settings_managed")
 	})
+
+	t.Run("assistant reads live ReadOnly from runtimeSettings", func(t *testing.T) {
+		eAI := newClusterEnvWithDeps(t, "", func(d *Deps) {
+			d.SettingsBackend = store.NewMemoryBackend()
+		}, "--feature-ai")
+		cAI := adminClient(t, eAI)
+		rAI := cAI.do(http.MethodGet, "/api/ai/config", "")
+		if rAI.status != 200 || rAI.json()["readOnly"] != true {
+			t.Fatalf("initial /api/ai/config = %d %s", rAI.status, rAI.body)
+		}
+		expect(t, put(cAI, `{"values":{"read-only":"false"}}`), 200, "")
+		rAI2 := cAI.do(http.MethodGet, "/api/ai/config", "")
+		if rAI2.status != 200 || rAI2.json()["readOnly"] != false {
+			t.Fatalf("updated /api/ai/config = %d %s", rAI2.status, rAI2.body)
+		}
+	})
 }
 
 // In a cluster the object storage settings of Admin > Backup are read-only:

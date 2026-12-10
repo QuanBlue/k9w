@@ -109,4 +109,35 @@ func TestClustersConfigAPI(t *testing.T) {
 	if r.status != http.StatusOK || !strings.Contains(string(r.body), "k9w cluster: prod") {
 		t.Fatalf("GET rbac.yaml %d %s", r.status, r.body)
 	}
+
+	// setupClusters with st == nil and --clusters-config still loads static clusters cleanly.
+	cfgNoStore, err := config.Load([]string{
+		"--kubeconfig=/unused", "--users-file=/unused/users.json",
+		"--external-url", "http://127.0.0.1:1", "--listen", "127.0.0.1:1",
+		"--clusters-config=" + cfgPath,
+	}, func(string) string { return "" }, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfgNoStore.Mode, cfgNoStore.UsersFile = config.ModeInCluster, ""
+	fNoStore, err := kube.NewImpersonatingFactory(&rest.Config{Host: remote.srv.URL}, "test", cfgNoStore.Groups, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aNoStore, err := New(context.Background(), cfgNoStore, Deps{
+		Factory:         fNoStore,
+		UsersBackend:    store.NewMemoryBackend(),
+		KeysBackend:     store.NewMemoryBackend(),
+		ClustersBackend: failingBackend{loadErr: store.ErrNotFound},
+		Audit:           &syncBuffer{},
+		PasswordParams:  cheap,
+		ClusterTest:     fakeClusterTest,
+	})
+	if err != nil {
+		t.Fatalf("New with st==nil and --clusters-config failed: %v", err)
+	}
+	defer aNoStore.Close()
+	if _, err := aNoStore.Clusters.AdminGet("prod"); err != nil {
+		t.Fatalf("static cluster not loaded when st==nil: %v", err)
+	}
 }

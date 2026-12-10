@@ -749,4 +749,23 @@ func TestTestToken(t *testing.T) {
 	if err != nil || res.OK || res.Error == "" {
 		t.Fatalf("empty TestClusterToken: %+v %v", res, err)
 	}
+	// Invalid cluster id returns error.
+	if _, err := e.s.TestClusterToken(ctx, "BAD ID!"); err == nil {
+		t.Fatal("expected error for invalid cluster id")
+	}
+	// Store read failure returns the store error (not ErrInvalid / errNoToken).
+	failStore := &scriptedStore{loadErr: errors.New("store read boom")}
+	eFailStore := webEnv(t, func(o *Options) { o.Backend = failStore })
+	if _, err := eFailStore.s.TestClusterToken(ctx, "prod"); err == nil {
+		t.Fatal("expected error when backend Load fails")
+	}
+	// Malformed token inside a TokenFile triggers newClient rejection inside testResolvedToken.
+	badFile := filepath.Join(t.TempDir(), "bad-token")
+	if err := os.WriteFile(badFile, []byte("not-a-valid-bot-token\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	eBadFile := webEnv(t, func(o *Options) { o.TokenFile = badFile })
+	if _, err := eBadFile.s.TestClusterToken(ctx, primaryID); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("malformed file token TestClusterToken = %v, want ErrInvalid", err)
+	}
 }

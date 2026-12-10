@@ -641,3 +641,35 @@ func TestC4ARememberDeviceSetsNoCookieWhenRandomnessFails(t *testing.T) {
 		t.Fatalf("calls %d cookies %v", calls, w.Result().Cookies())
 	}
 }
+
+type guardHookBackend struct {
+	store.Backend
+	onLoad func()
+}
+
+func (b *guardHookBackend) Load(ctx context.Context) (store.Snapshot, error) {
+	if b.onLoad != nil {
+		b.onLoad()
+	}
+	return b.Backend.Load(ctx)
+}
+
+func TestC4AGuardSyncReplaysPendingOpsAddedDuringLoad(t *testing.T) {
+	base := newFlaky()
+	hb := &guardHookBackend{Backend: base}
+	lg := &c4ALog{}
+	g := c4AGuard(hb, time.Hour, lg)
+	var replayed bool
+	hb.onLoad = func() {
+		hb.onLoad = nil
+		g.mu.Lock()
+		g.pending = append(g.pending, func(*loginState) { replayed = true })
+		g.mu.Unlock()
+	}
+	if err := g.sync(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	if !replayed {
+		t.Fatal("sync did not replay op queued while load ran")
+	}
+}

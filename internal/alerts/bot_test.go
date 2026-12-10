@@ -3,6 +3,7 @@ package alerts
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -446,5 +447,62 @@ func TestConversationMemoryMenuAndNewChat(t *testing.T) {
 	eFail.s.pollToken(fctx, testToken, tokenHash(testToken), func() []string { return []string{primaryID} })
 	if eFail.tg.pollCount() == 0 {
 		t.Fatal("polling should continue when setMyCommands fails")
+	}
+
+	// 8. Multi-cluster /new routing & error/empty reset branches + new:<unlinked> / error callback.
+	eMC := newEnv(t, func(o *Options) {
+		o.TokenFile, o.TokenKey = "", key32()
+	})
+	if err := eMC.s.SetToken(ctx, primaryID, testToken, "root"); err != nil {
+		t.Fatal(err)
+	}
+	if err := eMC.s.SetToken(ctx, "prod", testToken, "root"); err != nil {
+		t.Fatal(err)
+	}
+	eMC.linkClusterGroup(t, primaryID, groupID, "Shared Ops")
+	eMC.linkClusterGroup(t, "prod", groupID, "Shared Ops")
+
+	// /new when runtime has no ActiveConv hits errKeep (no write needed) & targets prod via /new prod.
+	eMC.deliverClusters(t, primaryID, []string{primaryID, "prod"}, update(groupID, 7, "/new prod"))
+	if !strings.Contains(last(t, eMC).Text, "<code>prod</code>") {
+		t.Fatalf("/new prod reply = %q", last(t, eMC).Text)
+	}
+	// /new prod <question> resets and asks prod.
+	eMC.ai.answer = Answer{Conv: "conv-prod", Text: "prod ok"}
+	eMC.deliverClusters(t, primaryID, []string{primaryID, "prod"}, update(groupID, 7, "/new prod why OOM"))
+	if n := len(eMC.ai.questions); n != 1 || eMC.ai.questions[0].Cluster != "prod" || eMC.ai.questions[0].Text != "why OOM" {
+		t.Fatalf("/new prod <question>: %+v", eMC.ai.questions)
+	}
+
+	// Callback new:<unlinked> answers notLinkedText.
+	eMC.deliverClusters(t, primaryID, []string{primaryID, "prod"}, tgUpdate{UpdateID: 901, Callback: &tgCallback{
+		ID: "cb-unlinked", From: tgUser{ID: 7}, Data: "new:staging",
+		Message: &tgMessage{MessageID: 1, Chat: tgChat{ID: groupID, Type: "supergroup"}},
+	}})
+	// Callback new:default when default runtime has no ActiveConv hits errKeep.
+	eMC.deliverClusters(t, primaryID, []string{primaryID, "prod"}, tgUpdate{UpdateID: 902, Callback: &tgCallback{
+		ID: "cb-empty-rt", From: tgUser{ID: 7}, Data: "new:" + primaryID,
+		Message: &tgMessage{MessageID: 2, Chat: tgChat{ID: groupID, Type: "supergroup"}},
+	}})
+
+	// Store Save failure during /new and new:<cluster> logs warning without failing.
+	ss := &scriptedStore{}
+	eWarn := newEnv(t, func(o *Options) { o.Backend = ss })
+	eWarn.linkGroup(t)
+	eWarn.deliver(t, update(groupID, 7, "/ask seed conv"))
+	ss.set(func(s *scriptedStore) { s.saveErr = errors.New("disk full") })
+	cWarn, err := eWarn.s.clientCtx(ctx, primaryID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eWarn.s.onMessage(ctx, cWarn, tokenHash(testToken), botSelf{id: 42, name: "k9w_test_bot"}, &tgMessage{
+		MessageID: 9991, From: &tgUser{ID: 7}, Chat: tgChat{ID: groupID, Type: "supergroup"}, Text: "/new",
+	}, []string{primaryID})
+	eWarn.s.onCallback(ctx, cWarn, &tgCallback{
+		ID: "cb-save-err", From: tgUser{ID: 7}, Data: "new:" + primaryID,
+		Message: &tgMessage{MessageID: eWarn.tg.nextID, Chat: tgChat{ID: groupID, Type: "supergroup"}},
+	}, []string{primaryID})
+	if !strings.Contains(eWarn.logs.String(), "cannot reset the conversation") {
+		t.Fatalf("expected warning log for failed /new save, got: %s", eWarn.logs.String())
 	}
 }

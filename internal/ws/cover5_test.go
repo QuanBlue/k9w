@@ -3,9 +3,12 @@ package ws
 import (
 	"bytes"
 	"context"
+	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -119,4 +122,90 @@ func TestWSCover5(t *testing.T) {
 			t.Fatal("expected body write error on stalled peer")
 		}
 	})
+
+	t.Run("conn.write returns error directly from w.Write(f.head)", func(t *testing.T) {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ln.Close()
+		srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ws, err := websocket.Accept(w, r, nil)
+			if err == nil {
+				<-r.Context().Done()
+				ws.CloseNow()
+			}
+		}))
+		srv.Listener = ln
+		srv.Start()
+		defer srv.Close()
+
+		var failLarge atomic.Bool
+		hc := &http.Client{
+			Transport: &http.Transport{
+				DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+					raw, err := (&net.Dialer{}).DialContext(ctx, network, addr)
+					if err != nil {
+						return nil, err
+					}
+					return &failWriteConn{Conn: raw, failLarge: &failLarge}, nil
+				},
+			},
+		}
+		cli, _, err := websocket.Dial(context.Background(), "ws://"+ln.Addr().String(), &websocket.DialOptions{HTTPClient: hc})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer cli.CloseNow()
+		failLarge.Store(true)
+		c := &conn{ws: cli}
+		if err := c.write(context.Background(), websocket.MessageText, outFrame{head: bytes.Repeat([]byte("a"), 128<<10), b: []byte("tail")}); err == nil {
+			t.Fatal("expected head write error")
+		}
+	})
+
+	t.Run("execIdle and execEnabled dynamic callbacks", func(t *testing.T) {
+		h := &Handler{
+			ExecIdleTimeout: 5 * time.Minute,
+			ExecIdleFn:      func() time.Duration { return 42 * time.Second },
+			ExecEnabledFn:   func() bool { return false },
+		}
+		c := &conn{h: h}
+		if got := c.execIdle(); got != 42*time.Second {
+			t.Fatalf("execIdle = %v, want 42s", got)
+		}
+		if c.execEnabled() {
+			t.Fatal("execEnabled = true, want false")
+		}
+		h.ExecEnabledFn = func() bool { return true }
+		if !c.execEnabled() {
+			t.Fatal("execEnabled = false, want true")
+		}
+	})
+
+	t.Run("watch.list stops immediately when send returns false", func(t *testing.T) {
+		src := newFakeSource([]kube.Row{testRow("u1", "default", "p1")})
+		h := hubOf(src, HubOptions{})
+		w := &watch{hub: h, src: src, key: watchKey{gvr: pods}, ns: "default"}
+		ctx, cancel := context.WithCancel(context.Background())
+		_, err := w.list(ctx, func(msg) bool {
+			cancel()
+			return false
+		})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("watch.list err = %v, want context.Canceled", err)
+		}
+	})
+}
+
+type failWriteConn struct {
+	net.Conn
+	failLarge *atomic.Bool
+}
+
+func (f *failWriteConn) Write(p []byte) (int, error) {
+	if f.failLarge.Load() && len(p) > 1024 {
+		return 0, errors.New("injected write error")
+	}
+	return f.Conn.Write(p)
 }

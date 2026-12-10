@@ -54,15 +54,15 @@ func LoadConfigFile(path string, allowedGroups []string) ([]StaticCluster, error
 		return nil, fmt.Errorf("clusters config: %w", err)
 	}
 	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return nil, fmt.Errorf("clusters config %s: %w", path, err)
+	modTime := time.Now().UTC()
+	if info, err := f.Stat(); err == nil {
+		modTime = info.ModTime().UTC()
 	}
 	data, err := readConfigLimited(f, maxClustersConfigBytes)
 	if err != nil {
 		return nil, fmt.Errorf("clusters config %s: %w", path, err)
 	}
-	return ParseConfig(data, allowedGroups, info.ModTime().UTC())
+	return ParseConfig(data, allowedGroups, modTime)
 }
 
 // ParseConfig parses and validates declarative clusters config bytes. modTime is

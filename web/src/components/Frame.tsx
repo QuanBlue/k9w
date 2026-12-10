@@ -61,9 +61,7 @@ export function Frame(props: { title: TitleParts; children: JSX.Element; class?:
               onClick={() => env?.openNsPicker?.()}
             >
               <span class="t-ns">{props.title.scope}</span>
-              <span class="frame-scope-caret" aria-hidden="true">
-                {" ▾"}
-              </span>
+              <span class="frame-scope-caret" aria-hidden="true" />
             </button>
           </Show>
           )

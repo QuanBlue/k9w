@@ -358,7 +358,8 @@ test("l streams live logs with a container picker; t shows timestamps; p shows p
   const n1 = Number((await lines.last().innerText()).match(/\d+$/)[0]);
   await expect.poll(async () => Number((await lines.last().innerText()).match(/\d+$/)?.[0] ?? 0), { timeout: 10_000 }).toBeGreaterThan(n1);
   await page.keyboard.press("t");
-  await expect(page.locator(".log-view .ll-ts").first()).toHaveText(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z\s*$/);
+  await expect(page.locator(".log-view .ll-ts").first()).toHaveAttribute("title", /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/);
+  await expect(page.locator(".log-view .ll-ts").first()).toHaveText(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(\.\d+)?\s*$/);
   await shot(page, "logs");
   await page.keyboard.press("t");
 

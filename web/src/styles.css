@@ -1037,6 +1037,9 @@ body.splitting .admin-main {
   color: var(--dim);
   font-weight: normal;
 }
+.frame-scope-caret::after {
+  content: " ▾";
+}
 .t-count {
   color: var(--counter);
 }

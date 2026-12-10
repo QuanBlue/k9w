@@ -1065,10 +1065,11 @@ test("stop: ctrl-c ends a slow answer, the provider sees the connection close, a
   await expect(lastText()).toContainText("slow3");
   await expect(U.input).toHaveAttribute("placeholder", /ctrl-c stops/);
   await page.keyboard.press("Control+c");
-  await expect(U.notes.last()).toHaveText("! Stopped.");
+  await expect(U.notes.last()).toContainText("! Stopped.");
+  await expect(U.notes.last().getByRole("button", { name: "<Retry>" })).toBeVisible();
   await expect(U.input).not.toHaveAttribute("placeholder", /working/);
   await expect.poll(async () => (await fake.requests())[0].aborted, { timeout: 10_000 }).toBe(true);
-  const after = await logText(page);
+  const after = (await logText(page)).replace(/\s*<Retry>\s*$/, "");
   await expect(lastText()).not.toContainText("slow60");
   await ask(page, "next [scenario:plain:after]");
   await idle(page);

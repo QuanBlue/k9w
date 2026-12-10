@@ -42,6 +42,7 @@ describe("cluster rows", () => {
     expect(alertCell({ ...base, lastError: "timeout" })).toBe("err");
     expect(alertCell({ ...base, lastError: "timeout", open: 2 })).toBe("err");
     expect(alertCell({ ...base, tokenSet: false })).toBe("on (no bot)");
+    expect(alertCell({ ...base, tokenSet: false, lastError: "no bot token" })).toBe("on (no bot)");
     expect(alertCell({ ...base, linked: false })).toBe("on (unlinked)");
     expect(alertCell({ ...base, open: 3 })).toBe("on");
     expect(alertCell(base)).toBe("on");

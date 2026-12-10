@@ -566,7 +566,7 @@ const mainImage = (resource, name) => getJson("-n", OPS, "get", resource, name).
 const current = (resource, name, image) =>
   expect.poll(async () => (await history(resource, name)).find((r) => r.current)?.images.find((i) => i.name === "main")?.image, { timeout: 30_000 }).toBe(image);
 
-test("c cordons and u uncordons a node; r shows what a drain would do and a blocked drain changes nothing", async () => {
+test("c cordons and u uncordons a node; Shift+R shows what a drain would do and a blocked drain changes nothing", async () => {
   const node = kubectl("get", "nodes", "-o", "jsonpath={.items[0].metadata.name}").trim();
   const unschedulable = () => getJson("get", "node", node).spec.unschedulable === true;
   // Pods a controller would not bring back under a new name: a drain that ran would have
@@ -598,7 +598,7 @@ test("c cordons and u uncordons a node; r shows what a drain would do and a bloc
     // Drain: the fixtures have pods without a controller, so the plan stops it.
     const before = podUids();
     expect(before.length).toBeGreaterThan(0);
-    await page.keyboard.press("r");
+    await page.keyboard.press("Shift+R");
     const d = dialog();
     await expect(d).toContainText(`Drain node ${node}`);
     await expect(page.locator("#drain-grace")).toBeFocused();
@@ -655,7 +655,7 @@ test("the drain dialog shows the progress and the result of a drain (the answers
     await page.goto(`${BASE}/ns/_/nodes`);
     await loaded(page);
     await selectRow(page, node);
-    await page.keyboard.press("r");
+    await page.keyboard.press("Shift+R");
     await page.locator("#drain-grace").fill("30");
     await dialog().getByLabel("Force (pods without a controller)").check();
     await dialog().getByRole("button", { name: "<OK>" }).click();

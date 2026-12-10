@@ -1415,8 +1415,8 @@ T("assistant: refuses escalation and vulnerability hunting; its tools keep the r
 T("UI: the guide and the cluster picker by role", async () => {
   test.setTimeout(300_000);
   const want = {
-    super: { admin: true, sections: ["Users", "Clusters", "Security and Server", "AI", "Alerts", "Backup", "Statistics", "Audit log"] },
-    "ca-lab": { admin: true, sections: ["Users", "Clusters", "Alerts", "Statistics", "Audit log"] },
+    super: { admin: true, sections: ["Users", "Clusters", "Security and Server", "AI", "Backup", "Statistics", "Audit log"] },
+    "ca-lab": { admin: true, sections: ["Users", "Clusters", "Statistics", "Audit log"] },
     "ed-a": { admin: false },
     "vw-b": { admin: false },
   };
@@ -1488,7 +1488,7 @@ T("UI: the overview of a view-only shared cluster", async () => {
   await expect(metric("cpu")).toHaveClass(/pulse-metric-na/, { timeout: 45_000 });
   const head = { cpu: await metric("cpu").locator(".pulse-head").innerText(), memory: await metric("memory").locator(".pulse-head").innerText() };
   const pulseText = await page.locator("header .pulse").innerText();
-  const why = await metric("cpu").getAttribute("title");
+  const why = await metric("cpu").locator(".pulse-head").getAttribute("title");
   const notice = page.locator("header .pulse-foot .pulse-nometrics");
   const charts = /^CPU\s+n\/a/.test(head.cpu) && /^Memory\s+n\/a/.test(head.memory) && !/metrics-server|RBAC|cluster usage/.test(pulseText) && /RBAC/.test(why ?? "") && /metrics-server/.test(why ?? "");
   cell("overview", "super", "lab-ro", "", "header charts kept, n/a, the reason not inside them", "yes", charts ? "yes" : "no", JSON.stringify({ head, pulseText: pulseText.slice(0, 120), why }));
@@ -1613,7 +1613,7 @@ T("alerts: per-cluster configuration and permissions", async () => {
     cell("alerts", "ca-lab", "lab", "", "UI clusters shows only lab", "lab", caRows.join(","));
     await labRow.click();
     await caLab.page.keyboard.press("n");
-    const dlg = caLab.page.locator(".ce-modal");
+    const dlg = caLab.page.locator(".dialog-cluster-edit");
     await expect(dlg).toBeVisible();
     await expect(dlg.locator("#al-row-token")).toBeVisible();
     const canEditTok = await dlg.locator("#al-in-token").count();

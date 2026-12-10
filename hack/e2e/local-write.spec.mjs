@@ -411,21 +411,20 @@ test("access table: a viewer in one namespace sees and does only that, an editor
     await page.keyboard.press("x");
     await expect(dlg()).toContainText("Edit cluster default");
     await expect(dlg().getByRole("tab", { name: /Access/ })).toHaveAttribute("aria-selected", "true");
+    const acRows = dlg().locator("fieldset.ac-row");
     // assess-1 D4: the k9w:super-admin row is the first, editable but not removable (without it k9w:super-admin is admin everywhere).
-    await expect(dlg().locator(".ac-name").first()).toHaveValue("k9w:super-admin");
+    await expect(acRows.first()).toContainText("k9w:super-admin");
+    await expect(dlg().getByRole("button", { name: "edit row 1", exact: true })).toBeVisible();
     await expect(dlg().getByRole("button", { name: "remove row 1", exact: true })).toHaveCount(0);
     // assess-1 D3: a row on all namespaces is warned about.
-    await expect(dlg().locator(".cl-warn")).toContainText("k9w:editor (editor)");
+    await expect(dlg().locator('.cl-warn[role="note"]')).toContainText("k9w:editor (editor)");
 
     // k9w:viewer no longer grants anything: remove its row. Add the scoped user as a viewer of the e2e namespace only.
-    const n = await dlg().locator(".ac-name").count();
-    let at = -1;
-    for (let i = 0; i < n; i++) if ((await dlg().locator(".ac-name").nth(i).inputValue()) === "k9w:viewer") at = i;
-    expect(at).toBeGreaterThanOrEqual(0);
-    await dlg().getByRole("button", { name: `remove row ${at + 1}` }).click();
+    const n = await acRows.count();
+    await acRows.filter({ hasText: "k9w:viewer" }).getByRole("button", { name: /^remove row / }).click();
     await dlg().getByRole("button", { name: "<Add entry>" }).click();
     const last = n; // rows are n-1 after the removal, the new one is the last: row n
-    await expect(dlg().locator(".ac-name")).toHaveCount(n);
+    await expect(acRows).toHaveCount(n);
     // A new row has no namespace until some are given (assess-1 D3).
     await expect(dlg().getByLabel(`row ${last} scope: no namespace`)).toBeVisible();
     await dlg().getByLabel(`row ${last} name`).fill(scoped.name);

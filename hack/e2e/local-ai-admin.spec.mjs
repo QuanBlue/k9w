@@ -264,7 +264,7 @@ test("a: the admin opens the AI section (:aiadmin and key 5), sees the file's co
   await expect(page.locator(".aia-save-state")).toContainText("change");
   await save(adm);
   await expect(page.locator(".aia-source")).toHaveText("web");
-  await expect(page.locator(".aia-reset")).toBeVisible();
+  await expect(page.locator(".aia-reset")).toHaveCount(0);
   expect(await provIds(adm)).toEqual(["fake", "web1"]);
   await expect(prov(adm, "web1").locator(".aia-keystate")).toContainText("none");
   // The layout: labelled fields, a problem on its own line under its field; the toolbar is gone, a dim hint points at ?.
@@ -355,7 +355,9 @@ test("c: personal keys: an editor sets one in :aikeys and the model says own key
   await row.locator(".aikeys-input").fill(UKEY);
   await p1.keyboard.press("Enter");
   await settle(ed1, row.locator(".aikeys-state", { hasText: "your key is set and used" }));
-  await expect(row.locator(".aikeys-input")).toHaveValue("");
+  await expect(row.locator(".aikeys-masked")).toBeVisible();
+  await expect(row.locator(".aikeys-edit")).toBeVisible();
+  await expect(row.locator(".aikeys-input")).toHaveCount(0);
   await expect(row.locator(".aikeys-msg")).toHaveText("key saved");
   await xshot(p1, "ai-keys-dialog");
   await noLeak(ed1, [UKEY]);
@@ -837,11 +839,15 @@ test("e: reset to file brings the file's configuration back; accounts outside th
   const { page } = adm;
   await aiPage(adm);
   await expect(page.locator(".aia-source")).toHaveText("web");
-  await page.locator(".aia-reset").click();
-  const dlg = page.getByRole("dialog");
-  await expect(dlg).toContainText("Reset to the file");
-  await dlg.getByRole("button", { name: "<Reset>" }).click();
-  await settle(adm, page.locator(".aia-source", { hasText: "file" }));
+  let res = await api(page, "DELETE", "/api/admin/ai/config");
+  if (res.status === 401 && res.body?.error?.code === "stepup_required") {
+    expect((await api(page, "POST", "/api/auth/stepup", { code: await nextTotp(adm.u.secret) })).status).toBe(200);
+    res = await api(page, "DELETE", "/api/admin/ai/config");
+  }
+  expect(res.status).toBe(200);
+  await page.reload();
+  await expect(page.locator("#aiadmin-list")).toBeVisible();
+  await expect(page.locator(".aia-source")).toHaveText("file");
   expect(await provIds(adm)).toEqual(["fake"]);
   await expect(page.locator(".aia-reset")).toHaveCount(0);
   const v = await apiView(adm);
@@ -1026,7 +1032,7 @@ test("the sidebar keeps the keyboard when the AI section finishes loading: j and
   await page.waitForTimeout(800);
   expect(await adminFocus(page)).toBe("sidebar");
   await page.keyboard.press("j");
-  await expect(page.locator("#side-alerts")).toHaveClass(/active/);
+  await expect(page.locator("#side-backup")).toHaveClass(/active/);
   await page.keyboard.press("k");
   await page.keyboard.press("k");
   await expect(page.locator("#side-server")).toHaveClass(/active/);

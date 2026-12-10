@@ -2,6 +2,7 @@
 // each other (enrollment, sessions), so this file runs serially.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync } from "node:fs";
+import http from "node:http";
 import { expect, test } from "@playwright/test";
 import { atList, ADMIN_SECTIONS, api, BASE, choose, command, expectOptions, COOKIE, editUserRecord, exerciseSplitter, expectClean, expectTabKeepsSection, filter, headers, kubectl, loaded, names, nextTotp, NS, overviewShots, PREFIX, row, rows, selectRow, shot, title, themeShots, trackCsp, uiShot, waitTerm, watch, xshot } from "./lib.mjs";
 import { applyNavFixtures, NAV, NAV_SECRET } from "./nav-fixtures.mjs";
@@ -71,7 +72,7 @@ async function checkRbacDialog(dlg, opts = {}) {
     const box = root.querySelector(".dialog-confirm");
     const body = root.querySelector(".menu-dialog-body");
     const yaml = root.querySelector(".rbac-yaml");
-    const btns = [...root.querySelectorAll(".rbac > .row button, .ce-savebar button")].map((b) => {
+    const btns = [...root.querySelectorAll(".rbac > .row button, .ce-rbac-acts button, .ce-savebar button")].map((b) => {
       const r = b.getBoundingClientRect();
       return { text: b.textContent?.trim() ?? "", top: r.top, bottom: r.bottom, left: r.left, right: r.right, inViewport: r.width > 0 && r.height > 0 && r.top >= 0 && r.left >= 0 && r.bottom <= window.innerHeight && r.right <= window.innerWidth };
     });
@@ -103,6 +104,39 @@ async function checkRbacDialog(dlg, opts = {}) {
   // A comment is one colour, as in a terminal: nothing inside it is coloured apart.
   expect(m.yaml.inCom).toBe(0);
   return m;
+}
+
+function startStubCluster(uid) {
+  const srv = http.createServer((req, res) => {
+    req.resume();
+    const path = (req.url || "/").split("?")[0];
+    let body = { apiVersion: "v1", kind: "List", items: [] };
+    if (path === "/version") {
+      body = { major: "1", minor: "34", gitVersion: "v1.34.0-e2e" };
+    } else if (path === "/api/v1/namespaces/kube-system") {
+      body = { apiVersion: "v1", kind: "Namespace", metadata: { name: "kube-system", uid } };
+    } else if (path === "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews") {
+      body = { apiVersion: "authorization.k8s.io/v1", kind: "SelfSubjectAccessReview", status: { allowed: true } };
+    } else if (path === "/api") {
+      body = { kind: "APIVersions", versions: ["v1"] };
+    } else if (path === "/apis") {
+      body = { kind: "APIGroupList", apiVersion: "v1", groups: [] };
+    } else if (path === "/api/v1") {
+      body = { kind: "APIResourceList", groupVersion: "v1", resources: [] };
+    }
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify(body));
+  });
+  return new Promise((resolve, reject) => {
+    srv.once("error", reject);
+    srv.listen(0, "127.0.0.1", () => {
+      const addr = srv.address();
+      resolve({
+        url: `http://127.0.0.1:${addr.port}`,
+        close: () => new Promise((r) => srv.close(() => r())),
+      });
+    });
+  });
 }
 
 test("an unauthenticated deep link shows the login page and keeps the URL", async () => {
@@ -585,7 +619,7 @@ test("admin: a k9w cluster admin creates an editor of one namespace on its clust
     await command(page, "guide");
     const guide = page.locator(".dialog-guide");
     await guide.locator(".guide-toc-item", { hasText: "Admin console" }).click();
-    await expect(guide.locator(".guide-toc-child")).toHaveText([/Users/, /Clusters/, /Alerts/, /Statistics/, /Audit log/]);
+    await expect(guide.locator(".guide-toc-child")).toHaveText([/Users/, /Clusters/, /Statistics/, /Audit log/]);
     await expect(guide.locator(".guide-hidden")).toContainText("(k9w cluster admin)");
     await expect(guide.locator(".guide-body")).not.toContainText("k9w:app-admin");
     await page.emulateMedia({ colorScheme: "dark" });
@@ -594,7 +628,7 @@ test("admin: a k9w cluster admin creates an editor of one namespace on its clust
     await page.keyboard.press("Escape");
     await expect(guide).toHaveCount(0);
     await page.goto(`${BASE}/ns/_/admin/backup`);
-    await expect(page.locator(".banner.err")).toContainText("a k9w cluster admin has Users, Clusters, Alerts, Statistics and Audit log");
+    await expect(page.locator(".banner.err")).toContainText("a k9w cluster admin has Users, Clusters, Statistics and Audit log");
 
     // Alerts overview: alice sees only her cluster, with canManageBot false.
     const alList = await api(page, "GET", "/api/admin/alerts");
@@ -1407,18 +1441,15 @@ test("admin console: log-level is a dropdown (the pop-up menu look); a pick is s
   const sourceBefore = (await src.innerText()).trim();
   const before = api0.value;
   const target = before === "error" ? "warn" : "error";
-  const menu = page.locator(".set-choice-menu");
-  const options = menu.locator("[role=option]");
-  await settingRow("log-level").locator(".set-help").click(); // selects the row
-  // Enter opens the pop-up; it is a menu: dimmed backdrop, title in the border, a footer of key hints.
+  const rowEl = settingRow("log-level");
+  const menu = rowEl.locator(".k-pop");
+  const options = menu.locator('[role="option"]');
+  await rowEl.locator(".set-help").click(); // selects the row
+  // Enter opens the dropdown; j/k move, Esc/outside click close.
   await page.keyboard.press("Enter");
   await expect(menu).toBeVisible();
-  await expect(options).toHaveText([/debug/, /info/, /warn/, /error/]);
-  await expect(menu.locator(".menu-title")).toContainText("log-level");
-  await expect(menu.locator(".menu-foot")).toContainText("<enter>");
-  const bg = await page.locator(".menu-backdrop").evaluate((el) => getComputedStyle(el).backgroundColor);
-  expect(bg).not.toBe("rgba(0, 0, 0, 0)");
-  await expect(menu.locator(".picker-item.sel")).toContainText(before); // starts on the current value
+  await expect(options).toHaveText([/\*?debug/, /\*?info/, /\*?warn/, /\*?error/]);
+  await expect(menu.locator('[role="option"][aria-selected="true"]')).toContainText(before); // starts on the current value
   await page.screenshot({ path: "/tmp/log-level-menu.png" });
   // Esc closes without a change; so does a click outside; Space opens too.
   await page.keyboard.press("Escape");
@@ -1435,7 +1466,7 @@ test("admin console: log-level is a dropdown (the pop-up menu look); a pick is s
   await expect(menu).toBeVisible();
   await page.keyboard.press("G"); // error
   if (target === "warn") await page.keyboard.press("k");
-  await expect(menu.locator(".picker-item.sel")).toContainText(target);
+  await expect(menu.locator(".k-opt.k-opt-hi")).toContainText(target);
   await page.keyboard.press("Enter");
   await expect(menu).toHaveCount(0);
   await expect(btn).toContainText(target);
@@ -1627,13 +1658,26 @@ test("admin console: refused settings show their message inline", async () => {
   await expect(page.getByRole("option", { name: /k9w:super-admin/ })).toHaveCount(0);
   await expect(page.locator("#settings-list")).toBeFocused();
 
-  // A value the form does not flag but the server refuses (idle timeout under a minute): invalid_setting.
+  // Client validation blocks saving an invalid form value (idle timeout under a minute).
   await setDuration("session-idle-timeout", { d: 0, h: 0, m: 0, s: 5 });
   await expect(settingRow("session-idle-timeout").locator(".set-problem")).toContainText("at least 1 min");
+  await expect(page.locator(".savebar").getByRole("button", { name: "<s> Save" })).toBeDisabled();
+  await page.keyboard.press("s");
+  await expect(page.locator(".flash").first()).toContainText("session-idle-timeout");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.keyboard.press("d");
+  await expect(page.locator(".set-count")).toHaveText("no changes");
+
+  // A value the form allows (query string in external-url) is refused by the server inline: invalid_setting.
+  await page.keyboard.press("4");
+  await expect(page).toHaveURL(/\/ns\/_\/admin\/server$/);
+  await setSetting("external-url", "https://example.com/?bad=1");
   await saveSettings(err);
-  await expect(err).toContainText("invalid value");
+  await expect(err).toContainText("must not have a query or fragment");
   await shot(page, "admin-invalid");
   await page.keyboard.press("d");
+  await page.keyboard.press("3");
+  await expect(page).toHaveURL(/\/ns\/_\/admin\/security$/);
 
   // Not a whole number: the form says so before saving.
   await setDuration("session-idle-timeout", { m: "banana" });
@@ -2032,7 +2076,7 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
   await expect(page.locator(".auth-title")).toHaveText("Two-factor verification");
   await page.fill("#totp-code", await nextTotp(admin.secret));
   await loaded(page);
-  await expect(page.locator("dl.info")).toContainText(/Cluster:\s*\S+\s*⇄\s*\[ok\]/); // name (opens the overview), ⇄ (the picker), status
+  await expect(page.locator("dl.info")).toContainText(/Cluster:\s*\S+\s*⇄(?:\s*▾)?\s*\[ok\]/); // name (opens the overview), ⇄ (the picker), status
 
   // Section 6: the primary cluster first, marked, and not editable.
   await command(page, "admin clusters");
@@ -2061,26 +2105,24 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
   const editTabs = clEdit.locator('.ce-tabs [role="tab"]');
   expect((await editTabs.allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim())).toEqual([
     "1 General",
-    "2 Label & colour",
-    "3 Access",
-    "4 RBAC YAML",
-    "5 Metrics source",
-    "6 Right-sizing",
-    "7 Alerts",
+    "2 Access",
+    "3 Metrics source",
+    "4 Right-sizing",
+    "5 Alerts",
   ]);
   await expect(clEdit.getByRole("button", { name: "<s> Save" })).toBeDisabled();
   await expect(clEdit.getByRole("button", { name: "<d> Discard" })).toBeDisabled();
   // Tab switching via number keys and [ / ]; Right-sizing clearly marks itself as global; dirty mark + Discard works.
-  await page.keyboard.press("6");
-  await expect(editTabs.nth(5)).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("4");
+  await expect(editTabs.nth(3)).toHaveAttribute("aria-selected", "true");
   await expect(clEdit).toContainText("applies to every cluster, every replica");
-  await page.keyboard.press("2");
-  await expect(editTabs.nth(1)).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("1");
+  await expect(editTabs.nth(0)).toHaveAttribute("aria-selected", "true");
   await page.fill("#lk-label", "TMP");
-  await expect(editTabs.nth(1)).toContainText("*");
+  await expect(editTabs.nth(0)).toContainText("*");
   await expect(clEdit.getByRole("button", { name: "<s> Save" })).toBeEnabled();
   await clEdit.getByRole("button", { name: "<d> Discard" }).click();
-  await expect(editTabs.nth(1)).not.toContainText("*");
+  await expect(editTabs.nth(0)).not.toContainText("*");
   await expect(clEdit.getByRole("button", { name: "<s> Save" })).toBeDisabled();
   await page.keyboard.press("1");
   await themeShots(page, "clusters-edit-modal");
@@ -2147,7 +2189,7 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
     ["1", "Overview", []],
     ["2", "Connection", ["MODE", "STATUS", "LATENCY", "LAST ERROR", "AUTH", "SERVER"]],
     ["3", "Capacity", ["VERSION", "NODES", "CPU, MEM"]],
-    ["4", "Access", ["ACCESS", "RBAC", "MARK", "ID", "NAME", "UPDATED"]],
+    ["4", "Access", ["ACCESS", "RBAC", "ALERTS", "MARK", "ID", "NAME", "UPDATED"]],
     ["5", "Terms", []],
   ];
   for (const [key, name, cols] of pages) {
@@ -2208,7 +2250,7 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.keyboard.press("y");
   await expect(dialog()).toContainText("Edit cluster default");
-  await expect(dialog().getByRole("tab", { name: /RBAC YAML/ })).toHaveAttribute("aria-selected", "true");
+  await expect(dialog().getByRole("tab", { name: /Access/ })).toHaveAttribute("aria-selected", "true");
   await expect(dialog().locator(".rbac-yaml")).toContainText("kind: ClusterRole", { timeout: 10_000 });
   await expect(dialog().locator(".rbac-yaml")).toContainText("impersonate");
   await checkRbacDialog(dialog(), { tabbed: true });
@@ -2501,7 +2543,7 @@ test("admin: a cluster's label and colour show in the header, in :ctx and in :ab
     await rows(page).first().click();
     await page.keyboard.press("m");
     await expect(dialog()).toContainText("Edit cluster default");
-    await expect(dialog().getByRole("tab", { name: /Label & colour/ })).toHaveAttribute("aria-selected", "true");
+    await expect(dialog().getByRole("tab", { name: /General/ })).toHaveAttribute("aria-selected", "true");
     await page.fill("#lk-label", label);
     await choose(page.locator("#lk-color"), color);
     await dialog().getByRole("button", { name: "<s> Save" }).click();
@@ -2535,7 +2577,6 @@ test("admin: a cluster's label and colour show in the header, in :ctx and in :ab
   await expect(markCell).toHaveText("PROD");
   await expect(markCell).toHaveClass(/look-red/);
   await rows(page).first().getByRole("button", { name: "edit", exact: true }).click();
-  await page.keyboard.press("2");
   await expect(page.locator(".dialog-cluster-edit .ce-preview .cl-mark")).toHaveText("PROD");
   await uiShot(page, "clusters-edit-modal");
   await page.keyboard.press("Escape");
@@ -2562,48 +2603,57 @@ test("admin: a cluster's label and colour show in the header, in :ctx and in :ab
   await page.goto(`${BASE}/ns/${NS}/pods`);
   await loaded(page);
 
-  // The add form takes them too: a cluster nothing answers for, saved anyway.
-  await command(page, "admin clusters");
-  await loaded(page, 1);
-  await page.keyboard.press("a");
-  await expect(dialog()).toContainText("Add cluster");
-  await page.fill("#cl-id", id);
-  await page.fill("#cl-look-label", "STAGE");
-  await choose(page.locator("#cl-look-color"), "yellow");
-  await dialog().getByText("token", { exact: true }).click();
-  await page.fill("#cl-server", "https://10.255.255.1:6443");
-  await page.fill("#cl-token", "x");
-  await dialog().getByRole("button", { name: "<Add>" }).click();
-  const anyway = dialog().getByRole("button", { name: "<Save anyway>" });
-  await stepUpIfAsked(anyway);
-  await anyway.click({ timeout: 30_000 });
-  await stepUpIfAsked(flash().filter({ hasText: `cluster ${id} added` }));
-  await expect(flash()).toContainText(`cluster ${id} added`);
-  await row(page, id).click();
-  await page.keyboard.press("m");
-  await expect(page.locator("#lk-label")).toHaveValue("STAGE");
-  await expect(page.locator("#lk-color")).toHaveAttribute("data-value", "yellow");
-  await page.keyboard.press("Escape");
-  await expect(dialog()).toHaveCount(0);
-  await command(page, "ctx");
-  await expect(picker.locator(`#cluster-opt-${id} .cl-mark`)).toHaveText("STAGE");
-  await expect(picker.locator(`#cluster-opt-${id} .cl-mark`)).toHaveClass(/look-yellow/);
-  await page.screenshot({ path: "/tmp/clusters-look.png" });
-  await page.keyboard.press("Escape");
-  await expect(picker).toHaveCount(0);
+  // The add form takes them too: an unreachable server is refused without Save anyway, then fixed and added.
+  const stub = await startStubCluster("e2e-stub-look");
+  try {
+    await command(page, "admin clusters");
+    await loaded(page, 1);
+    await page.keyboard.press("a");
+    await expect(dialog()).toContainText("Add cluster");
+    await page.fill("#cl-id", id);
+    await page.fill("#cl-look-label", "STAGE");
+    await choose(page.locator("#cl-look-color"), "yellow");
+    await dialog().getByText("token", { exact: true }).click();
+    await page.fill("#cl-server", "https://10.255.255.1:6443");
+    await page.fill("#cl-token", "x");
+    await dialog().getByRole("button", { name: "<Add>" }).click();
+    const unreachHint = dialog().getByText("The cluster did not answer with these credentials.");
+    await stepUpIfAsked(unreachHint);
+    await expect(unreachHint).toBeVisible({ timeout: 30_000 });
+    await expect(dialog().getByRole("button", { name: "<Save anyway>" })).toHaveCount(0);
+    await page.fill("#cl-server", stub.url);
+    await dialog().getByRole("checkbox", { name: /insecure/ }).check();
+    await dialog().getByRole("button", { name: "<Add>" }).click();
+    await stepUpIfAsked(flash().filter({ hasText: `cluster ${id} added` }));
+    await expect(flash()).toContainText(`cluster ${id} added`);
+    await row(page, id).click();
+    await page.keyboard.press("m");
+    await expect(page.locator("#lk-label")).toHaveValue("STAGE");
+    await expect(page.locator("#lk-color")).toHaveAttribute("data-value", "yellow");
+    await page.keyboard.press("Escape");
+    await expect(dialog()).toHaveCount(0);
+    await command(page, "ctx");
+    await expect(picker.locator(`#cluster-opt-${id} .cl-mark`)).toHaveText("STAGE");
+    await expect(picker.locator(`#cluster-opt-${id} .cl-mark`)).toHaveClass(/look-yellow/);
+    await page.screenshot({ path: "/tmp/clusters-look.png" });
+    await page.keyboard.press("Escape");
+    await expect(picker).toHaveCount(0);
 
-  // Leave things as they were.
-  await row(page, id).click();
-  await page.keyboard.press("Control+d");
-  await page.fill("#confirm-name", id);
-  await dialog().getByRole("button", { name: "<Delete>" }).click();
-  await stepUpIfAsked(flash().filter({ hasText: `cluster ${id} deleted` }));
-  await expect(row(page, id)).toHaveCount(0);
-  await markPrimary("", "");
-  await page.goto(`${BASE}/ns/${NS}/pods`);
-  await loaded(page);
-  await expect(mark).toHaveCount(0);
-  await signOut();
+    // Leave things as they were.
+    await row(page, id).click();
+    await page.keyboard.press("Control+d");
+    await page.fill("#confirm-name", id);
+    await dialog().getByRole("button", { name: "<Delete>" }).click();
+    await stepUpIfAsked(flash().filter({ hasText: `cluster ${id} deleted` }));
+    await expect(row(page, id)).toHaveCount(0);
+    await markPrimary("", "");
+    await page.goto(`${BASE}/ns/${NS}/pods`);
+    await loaded(page);
+    await expect(mark).toHaveCount(0);
+    await signOut();
+  } finally {
+    await stub.close();
+  }
 });
 
 // A kubeconfig that may not impersonate (a ServiceAccount of the second cluster with edit in the test
@@ -2744,6 +2794,7 @@ users:
     await page.keyboard.press("x");
     await expect(dialog()).toContainText("Shared identity");
     await expect(dialog()).toContainText("Exceeds the kubeconfig's rights");
+    await dialog().getByRole("button", { name: "edit row 2", exact: true }).click();
     await dialog().getByRole("combobox", { name: "row 2 role" }).click();
     const off = page.locator('[aria-disabled="true"]');
     await expect(off.filter({ hasText: "editor" }).first()).toBeVisible();
@@ -2763,7 +2814,7 @@ users:
     await row(page, id).click();
     await page.keyboard.press("y");
     await expect(dialog()).toContainText(`Edit cluster ${id}`);
-    await expect(dialog().getByRole("tab", { name: /RBAC YAML/ })).toHaveAttribute("aria-selected", "true");
+    await expect(dialog().getByRole("tab", { name: /Access/ })).toHaveAttribute("aria-selected", "true");
     await expect(dialog().locator(".rbac-yaml")).toContainText("SHARED-IDENTITY", { timeout: 10_000 });
     await page.setViewportSize({ width: 1280, height: 720 });
     await checkRbacDialog(dialog(), { shared: true, tabbed: true });
@@ -2804,10 +2855,10 @@ test("admin: per-cluster Telegram alerts overview and settings dialog from Clust
   test.setTimeout(240_000);
   const flash = () => page.locator(".flash").first();
   const dialog = () => page.getByRole("dialog");
-  const second = process.env.E2E_SECOND_KUBECONFIG;
   const al2 = "e2e-al2";
   const fakeToken = "987654321:E2E_FAKE_ALERTS_TOKEN_DO_NOT_LEAK_7x";
   const shotsDir = process.env.E2E_ALERTS_SHOTS;
+  const stub = await startStubCluster("e2e-stub-alerts");
   let added = false;
 
   await signIn(admin);
@@ -2823,20 +2874,12 @@ test("admin: per-cluster Telegram alerts overview and settings dialog from Clust
     await expect(dialog()).toContainText("Add cluster");
     await page.fill("#cl-id", al2);
     await page.fill("#cl-name", "Alerts Stage");
-    if (second) {
-      await page.fill("#cl-kc", readFileSync(second, "utf8"));
-      await dialog().getByRole("button", { name: "<Add>" }).click();
-      await stepUpIfAsked(flash().filter({ hasText: `cluster ${al2} added` }));
-    } else {
-      await dialog().getByText("token", { exact: true }).click();
-      await page.fill("#cl-server", "https://10.255.255.1:6443");
-      await page.fill("#cl-token", "x");
-      await dialog().getByRole("button", { name: "<Add>" }).click();
-      const anyway = dialog().getByRole("button", { name: "<Save anyway>" });
-      await stepUpIfAsked(anyway);
-      await anyway.click({ timeout: 30_000 });
-      await stepUpIfAsked(flash().filter({ hasText: `cluster ${al2} added` }));
-    }
+    await dialog().getByText("token", { exact: true }).click();
+    await page.fill("#cl-server", stub.url);
+    await page.fill("#cl-token", "x");
+    await dialog().getByRole("checkbox", { name: /insecure/ }).check();
+    await dialog().getByRole("button", { name: "<Add>" }).click();
+    await stepUpIfAsked(flash().filter({ hasText: `cluster ${al2} added` }));
     await expect(flash()).toContainText(`cluster ${al2} added`);
     added = true;
 
@@ -2884,10 +2927,13 @@ test("admin: per-cluster Telegram alerts overview and settings dialog from Clust
 
     // Toggle ? keys panel on and off.
     await ce.locator('[data-act="keys"]').click();
-    await expect(ce.locator("[data-keys-panel]")).toBeVisible();
+    await expect(page.locator("[data-keys-panel]")).toBeVisible();
     await page.keyboard.press("?");
-    await expect(ce.locator("[data-keys-panel]")).toHaveCount(0);
+    await expect(page.locator("[data-keys-panel]")).toHaveCount(0);
 
+    await page.route(`**/api/admin/clusters/${al2}/alerts/token/test`, (route) =>
+      route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, botName: "e2e_bot", ms: 5 }) }),
+    );
     // Configure second cluster on the Alerts tab: keep switch OFF (no external Telegram network call), set write-only bot token + distinct limits.
     await ce.locator("#al-in-token").fill(fakeToken);
     await ce.locator("#al-in-repeat").fill("2");
@@ -2915,7 +2961,8 @@ test("admin: per-cluster Telegram alerts overview and settings dialog from Clust
 
     // 2) Configure primary cluster ('default') via Admin > Clusters (`n`) and verify the ALERTS column updates.
     await expect(row(page, al2)).toContainText("off");
-    await row(page, "default").click();
+    const primaryRow = row(page, "default (primary)");
+    await primaryRow.click();
     await page.keyboard.press("n");
     await expect(ce).toBeVisible();
     await expect(ce.locator("#al-row-token")).toContainText("not set");
@@ -2930,7 +2977,7 @@ test("admin: per-cluster Telegram alerts overview and settings dialog from Clust
     await expect(ce).toHaveCount(0);
 
     // Clusters table ALERTS column now reflects both clusters' distinct states (default ON no bot, e2e-al2 OFF).
-    await expect(row(page, "default")).toContainText("on (no bot)");
+    await expect(primaryRow).toContainText("on (no bot)");
     await expect(row(page, al2)).toContainText("off");
     if (shotsDir) {
       mkdirSync(shotsDir, { recursive: true });
@@ -2976,6 +3023,7 @@ test("admin: per-cluster Telegram alerts overview and settings dialog from Clust
     await page.keyboard.press("Escape");
     await expect(ce).toHaveCount(0);
   } finally {
+    await page.unroute(`**/api/admin/clusters/${al2}/alerts/token/test`).catch(() => {});
     await page.setViewportSize({ width: 1400, height: 820 }).catch(() => {});
     while ((await page.locator("[data-modal]").count().catch(() => 0)) > 0) {
       await page.keyboard.press("Escape").catch(() => {});
@@ -2985,6 +3033,7 @@ test("admin: per-cluster Telegram alerts overview and settings dialog from Clust
     if (added) {
       await api(page, "DELETE", `/api/admin/clusters/${al2}`).catch(() => {});
     }
+    await stub.close();
     // Leave on pods (not Admin > Alerts) so the following test returns to a table view after sign-in.
     await page.goto(`${BASE}/ns/${NS}/pods`).catch(() => {});
     await loaded(page).catch(() => {});
@@ -3011,7 +3060,7 @@ test("an account whose groups left the allowlist gets an access-denied message, 
 test("no console errors and no CSP violations", async () => {
   // The browser logs refused requests (401 at the login page, RBAC 403s, the 400/409 of refused settings) by itself.
   // 404: the deep link to a deleted cluster (the clusters test) answers unknown_cluster.
-  // 502: the cluster nothing answers for (the label test), before "Save anyway".
+  // 502: the cluster nothing answers for (the label test), refused before fixing credentials.
   // 429: the clusters test waits out the limit of connection attempts a minute.
   await expectClean(page, w, [/Failed to load resource: the server responded with a status of (400|401|403|404|409|429|502)/]);
 });

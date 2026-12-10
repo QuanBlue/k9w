@@ -219,7 +219,7 @@ test("port forwarding is off without --feature-port-forward: no hint, no key, no
   await page.waitForTimeout(300);
   await expect(page.locator("[data-modal]")).toHaveCount(0);
   await command(page, "pf");
-  await expect(page.locator(".flash")).toContainText("unknown command: pf");
+  await expect(page.locator(".flash")).toContainText("port forwarding is disabled");
   expect((await api(page, "GET", "/api/me")).body.features.portForward).toBeFalsy();
   for (const [method, path, body] of [
     ["GET", "/api/portforward"],

@@ -88,14 +88,14 @@ test.afterAll(async () => {
   await page?.close();
 });
 
-test("a: the Backup section opens with 8 and :backup, and says what a backup and a restore do", async () => {
+test("a: the Backup section opens with 6 and :backup, and says what a backup and a restore do", async () => {
   await page.goto(BASE + "/");
   await signIn(page, admin);
   await enroll(page, admin);
   await expect(title(page)).toBeVisible();
   await page.goto(`${BASE}/ns/_/admin/users`);
   await expect(page.locator("#side-users")).toHaveClass(/active/);
-  await page.keyboard.press("7");
+  await page.keyboard.press("6");
   await expect(page.locator("#side-backup")).toHaveClass(/active/);
   await expect(page).toHaveURL(/\/ns\/_\/admin\/backup$/);
   await expect(page.locator("#settings-list")).toContainText("replaces everything");
@@ -630,6 +630,9 @@ test("o: storage settings on the web: test, save, run now under the new prefix",
   await expect(page.locator("#set-row-backup-s3-bucket")).toContainText("flag");
   await expect(page.locator("#set-row-backup-s3-secret-access-key")).toContainText("read from the files");
   await expect(page.locator("#set-in-backup-s3-bucket")).toHaveValue(BUCKET);
+  await expect(page.locator("#set-row-backup-s3-secret-access-key .sec-masked")).toBeVisible();
+  await expect(page.locator("#set-in-backup-s3-secret-access-key")).toHaveCount(0);
+  await page.getByRole("button", { name: "Edit backup-s3-secret-access-key" }).click();
   await expect(page.locator("#set-in-backup-s3-secret-access-key")).toHaveAttribute("type", "password");
   await expect(page.locator("#set-in-backup-s3-secret-access-key")).toHaveValue("");
 

@@ -96,8 +96,8 @@ export const markText = (c: Pick<ClusterInfo, "label" | "color">): string => c.l
 export function alertCell(a: ClusterAlertSummary | undefined): string {
   if (!a) return "-";
   if (!a.enabled) return "off";
-  if (a.lastError) return "err";
   if (!a.tokenSet) return "on (no bot)";
+  if (a.lastError) return "err";
   if (!a.linked) return "on (unlinked)";
   return "on";
 }

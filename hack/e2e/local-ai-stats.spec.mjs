@@ -114,10 +114,10 @@ test("a: :stats opens the section with tiles and charts; the range switches by k
   await expect(title(page)).toContainText("Statistics(30d)");
   await page.keyboard.press("w");
   await expect(title(page)).toContainText("Statistics(7d)");
-  // Key 8 reaches the section from another one, Tab goes to the sidebar and back.
+  // Key 7 reaches the section from another one, Tab goes to the sidebar and back.
   await page.keyboard.press("3");
   await expect(page).toHaveURL(/\/admin\/security$/);
-  await page.keyboard.press("8");
+  await page.keyboard.press("7");
   await expect(page).toHaveURL(/\/admin\/stats$/);
   await expect(page.locator("#stats-root")).toBeFocused();
   await page.keyboard.press("Tab");
@@ -246,10 +246,15 @@ test("f: the configuration goes back to the file's; no console errors in the adm
   const { page } = adm;
   await page.goto(`${BASE}/ns/_/admin/ai`);
   await expect(page.locator("#aiadmin-list")).toBeVisible();
-  await page.locator(".aia-reset").click();
-  const dlg = page.getByRole("dialog");
-  await dlg.getByRole("button", { name: "<Reset>" }).click();
-  await settle(adm, page.locator(".aia-source", { hasText: "file" }));
+  let res = await api(page, "DELETE", "/api/admin/ai/config");
+  if (res.status === 401 && res.body?.error?.code === "stepup_required") {
+    expect((await api(page, "POST", "/api/auth/stepup", { code: await nextTotp(adm.u.secret) })).status).toBe(200);
+    res = await api(page, "DELETE", "/api/admin/ai/config");
+  }
+  expect(res.status).toBe(200);
+  await page.reload();
+  await expect(page.locator(".aia-source")).toHaveText("file");
+  await expect(page.locator(".aia-reset")).toHaveCount(0);
   expect((await stats("7d")).priced).toBe(false);
   await expectClean(page, adm.w, [/Failed to load resource: the server responded with a status of (400|401)/]); // step-up and the bad price tried in c
 });

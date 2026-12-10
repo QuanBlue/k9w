@@ -79,6 +79,7 @@ function pairs(scheme: Scheme): [string, string, string, number][] {
   return [
     ...ON_BG.map((f): [string, string, string, number] => [f, "bg", "text on the page", 4.5]),
     ...ROWS.map((r): [string, string, string, number] => ["cursor-fg", r, "cursor bar on a row", 4.5]),
+    ["cursor-fg", "text", "cursor bar on a plain row", 4.5],
     ["cursor-fg", "filter", "cursor bar on a marked row", 4.5],
     ["cursor-fg", "cursor-bg", "picker cursor", 4.5],
     ["crumb-fg", "crumb-bg", "crumb chip", 4.5],

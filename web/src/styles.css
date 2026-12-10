@@ -498,7 +498,9 @@ body.splitting .admin-main {
   margin: 0 0 0 auto;
   padding: 0;
   font: inherit;
-  line-height: var(--row-h);
+  font-size: 13.5px;
+  line-height: 1;
+  letter-spacing: -0.04em;
   white-space: pre;
   color: var(--logo);
   user-select: none;
@@ -1270,7 +1272,7 @@ body.splitting .admin-main {
 /* --rc is the row colour; k9s draws the cursor bar in it (black bold text). */
 .tr {
   --rc: var(--text);
-  --cur: var(--cursor-bg); /* the cursor bar of a plain row; status rows below bar in their own colour */
+  --cur: var(--rc); /* the cursor bar uses the row colour */
   display: grid;
   grid-template-columns: var(--cols);
   height: var(--row-h);
@@ -1342,6 +1344,10 @@ body.splitting .admin-main {
 .tr.sel {
   background: var(--cur);
   color: var(--cursor-fg);
+}
+.tr.sel .td.pct-warn,
+.tr.sel .td.pct-hot {
+  color: inherit;
 }
 /* Dark on the bar reads thinner than the rows around it: one step heavier evens it out. */
 .tr.sel,

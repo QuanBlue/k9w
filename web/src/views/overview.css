@@ -131,7 +131,7 @@ body.splitting .ov-card {
 /* ---- Rows, as the tables draw them ---- */
 .ov-tr {
   --rc: var(--text);
-  --cur: var(--cursor-bg);
+  --cur: var(--rc);
   display: grid;
   grid-template-columns: var(--ov-cols);
   /* Clear room between the columns (the cursor bar and a row's colour cover it). */

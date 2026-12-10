@@ -7,6 +7,8 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-12-10
+
 ### Added
 
 - **Per-cluster Telegram bot tokens in Helm values**: `alerts.telegram.token` (shorthand for
@@ -19,6 +21,66 @@ change flags, chart values or the API.
   server; deployment tokens take precedence over console tokens per cluster (with legacy
   `--alerts-telegram-token-file` winning over the directory for `default`) and mark the console
   token field read-only for those clusters.
+- **Declarative multi-cluster config (`--clusters-config`, `clusters.remote`)**: declare static
+  remote clusters via Helm (`clusters.remote`, inline credentials stored in `<fullname>-clusters-creds`
+  or `existingSecret` for kubeconfig/CA/token/client cert & key) and the server flag
+  `--clusters-config`. Static clusters are marked read-only in Admin > Clusters (`managed: true`)
+  and coexist cleanly alongside clusters added through the UI or CLI.
+- **Live in-cluster runtime settings (`k9w-settings`)**: `k9w:super-admin` can now update
+  runtime-safe **Admin > Security** and **Admin > Server** settings (`read-only`, `feature-exec`,
+  `feature-secret-reveal`, `feature-port-forward`, `feature-ai`, session timeouts,
+  `exec-idle-timeout`, `log-level`, `timezone`) directly in the console inside a cluster without
+  restarting pods; overrides persist in Secret `k9w-settings` and synchronise across replicas while
+  deployment/Helm-only keys remain clearly marked read-only.
+- **Display timezone setting (`--timezone` / `K9W_TIMEZONE`)**: added server/admin timezone
+  selection using canonical world IANA timezones in a searchable `<Select>` dropdown, with legacy
+  ICU alias normalisation (`Asia/Saigon` → `Asia/Ho_Chi_Minh`, `Europe/Kiev` → `Europe/Kyiv`,
+  etc.) and a UTC/local toggle across Statistics, Audit log, Alerts, History, Backup, and Logs.
+- **Telegram bot conversation memory and command menu**: added a 2-hour shared group+cluster active
+  conversation window so follow-up `/ask` questions keep context, `/new` and `/reset` commands plus
+  an inline **New chat** callback button to start fresh, and automatic BotFather command menu
+  registration (`setMyCommands`).
+- **Session-expiry warning banner & accessible shortcuts modal**: replaced the low-contrast
+  near-expiry text with a prominent session-expiry banner containing an `<Extend session>`
+  action, and moved keyboard shortcuts help (`?`) into a viewport-centred modal usable regardless
+  of scroll position across admin and dialog views.
+
+### Changed
+
+- **Admin console and Edit cluster consolidation**:
+  - Removed the standalone **Admin > Alerts** section (8 sections `1`–`8` for super-admins; `4`
+    for k9w cluster admins) and moved the `ALERTS` status column (with green/red indicators) directly
+    into **Admin > Clusters**.
+  - Folded **Label & colour** into the **General** tab and **RBAC YAML** into the **Access** tab of
+    the unified **Edit cluster** modal, added a dirty-tab pill bar in `<SaveBar>` so edited tabs are
+    immediately identifiable, and aligned header/row action buttons and multi-line callout banners
+    with direct jump links across admin views.
+  - Masked stored AI provider keys and Telegram bot tokens with an explicit Edit → Test → Save flow
+    (keeping the existing key/token unchanged on failed tests), required connection testing before
+    saving changes to cluster **Metrics source** and **Alerts**, and removed `<Reset to file>` from
+    **Admin > AI** to prevent accidental resets.
+  - Replaced free-text/inconsistent selects with unified filterable `<Select>`/`<Combobox>`
+    dropdowns, added multi-select namespace picking in alert rules, added consistent green/red
+    on/off styling and hover states across checkboxes, and added visible scrollbars to scrollable
+    panels.
+- **Charts, logs, row styling, and logo**:
+  - Replaced overlapping static SVG `<title>` browser tooltips with cursor-following chart tooltips
+    across Overview, Pulses, Pulse header graphs, and Statistics; fixed wide `Axes` reactivity and
+    integer Y ticks on `Security events over time`.
+  - Adopted k9s-style marked-row colours (`--filter` highlight) and matching cursor bar (`--rc`) on
+    both plain and coloured rows; updated the `k9w` ASCII wordmark and header line spacing.
+- **Helm `values.yaml` cleanup & dependencies**: consolidated `audit.persistence` as the canonical
+  audit volume key (deprecating top-level `persistence.*` with a `NOTES.txt` upgrade notice),
+  documented the three built-in `auth.groups`, and updated `golang.org/x/crypto` (`v0.60.0`),
+  `victoriametrics/victoria-metrics` (`v1.157.0`), and the Node 22 alpine build base.
+
+### Fixed
+
+- **`Autoscroll:Off` viewport hold in Logs view**: pausing logs on chatty streams now queues
+  incoming lines into a bounded pending ring buffer (`Paused:+N new` indicator to jump/resume)
+  instead of shifting visible lines as old buffer entries drop.
+- **Unit test coverage**: reached 100.0% statement coverage across all Go packages and 100%
+  Statements/Functions/Lines coverage across the Web frontend.
 
 ## [0.1.4] - 2026-12-09
 
@@ -1357,7 +1419,8 @@ implemented or not verified.
 - Images are published with an SBOM and provenance, signed with cosign (keyless), and the SBOM
   is attested. How to verify them: [docs/security.md](docs/security.md#verify-the-image).
 
-[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.1.4...HEAD
+[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.1.5...HEAD
+[0.1.5]: https://github.com/QuanBlue/k9w/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/QuanBlue/k9w/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/QuanBlue/k9w/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/QuanBlue/k9w/compare/v0.1.1...v0.1.2

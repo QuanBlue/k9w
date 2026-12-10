@@ -3,9 +3,9 @@ name: k9w
 description: k9s for the browser. A keyboard-first Kubernetes web UI with local accounts, TOTP and impersonation.
 type: application
 # Chart version. Bump on any chart change.
-version: 0.1.4
-# Release tag v0.1.4 publishes the image as ghcr.io/<owner>/k9w:0.1.4 (no "v").
-appVersion: "0.1.4"
+version: 0.1.5
+# Release tag v0.1.5 publishes the image as ghcr.io/<owner>/k9w:0.1.5 (no "v").
+appVersion: "0.1.5"
 kubeVersion: ">=1.28.0-0"
 home: https://k9w.dev
 icon: https://k9w.dev/assets/logo.svg

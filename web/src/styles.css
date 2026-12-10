@@ -499,8 +499,7 @@ body.splitting .admin-main {
   padding: 0;
   font: inherit;
   font-size: 13.5px;
-  line-height: 1;
-  letter-spacing: -0.04em;
+  line-height: 1.2;
   white-space: pre;
   color: var(--logo);
   user-select: none;

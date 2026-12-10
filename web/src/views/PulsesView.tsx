@@ -7,6 +7,7 @@ import type { Binding } from "../keys";
 import { getNamespaces } from "../api";
 import { Frame } from "../components/Frame";
 import { NsPicker } from "../components/NsPicker";
+import { cursorPt, cursorTipStyle, type CursorPt } from "../components/cursorTip";
 import { sampleAge } from "../components/pulse";
 import { favourites, namespaceLimit } from "../favs";
 import { ALL_NS, CLUSTER_NS, formatRoute, type Route } from "../router";
@@ -212,6 +213,7 @@ function TileBox(props: {
   onOpen: () => void;
 }): JSX.Element {
   const [hi, setHi] = createSignal<number | null>(null);
+  const [pt, setPt] = createSignal<CursorPt | null>(null);
   const isUsage = "usage" in props.tile.src;
   const barList = () => bars(props.history());
   const ub = () => usageBars(props.usage());
@@ -253,19 +255,26 @@ function TileBox(props: {
       aria-pressed={props.selected}
       aria-label={label()}
       data-tile={props.tile.id}
-      title={props.tile.words ? `${props.tile.words}; click selects, double click opens` : "click selects, double click opens"}
       tabindex="-1"
       onMouseDown={(e) => e.preventDefault()}
       onClick={props.onSelect}
       onDblClick={props.onOpen}
     >
-      <div class="pt-head">
+      <div class="pt-head" title={props.tile.words ? `${props.tile.words}; click selects, double click opens` : "click selects, double click opens"}>
         <span class="pt-num">{props.tile.n}</span>
         <span class="pt-title">
           {props.tile.title} - <span class="pt-counts">{head()}</span>
         </span>
       </div>
-      <div class="pt-chart" aria-hidden="true" onMouseLeave={() => setHi(null)}>
+      <div
+        class="pt-chart"
+        aria-hidden="true"
+        onMouseMove={(e) => setPt(cursorPt(e))}
+        onMouseLeave={() => {
+          setHi(null);
+          setPt(null);
+        }}
+      >
         <Show
           when={status() === "ok"}
           fallback={
@@ -279,7 +288,16 @@ function TileBox(props: {
             fallback={
               <For each={barList()}>
                 {(b, i) => (
-                  <span class="pt-bar" classList={{ "pt-bar-zero": b.total === 0 }} style={{ height: `${b.total * 100}%` }} data-hot={hi() === i() ? "" : undefined} onMouseEnter={() => setHi(i())}>
+                  <span
+                    class="pt-bar"
+                    classList={{ "pt-bar-zero": b.total === 0 }}
+                    style={{ height: `${b.total * 100}%` }}
+                    data-hot={hi() === i() ? "" : undefined}
+                    onMouseEnter={(e) => {
+                      setHi(i());
+                      setPt(cursorPt(e));
+                    }}
+                  >
                     <Show when={b.ok > 0}>
                       <i class="b-ok" style={{ flex: `${b.ok} 1 0` }} />
                     </Show>
@@ -293,14 +311,22 @@ function TileBox(props: {
           >
             <For each={ub()}>
               {(b, i) => (
-                <span class="pt-bar" style={{ height: `${b.pct}%` }} data-hot={hi() === i() ? "" : undefined} onMouseEnter={() => setHi(i())}>
+                <span
+                  class="pt-bar"
+                  style={{ height: `${b.pct}%` }}
+                  data-hot={hi() === i() ? "" : undefined}
+                  onMouseEnter={(e) => {
+                    setHi(i());
+                    setPt(cursorPt(e));
+                  }}
+                >
                   <i class={`b-${b.level}`} style={{ flex: "1" }} />
                 </span>
               )}
             </For>
           </Show>
           <Show when={tip()}>
-            <div class="pt-tip" role="status">
+            <div class="pt-tip" role="status" style={pt() ? cursorTipStyle(pt()!, 200, 32) : undefined}>
               {tip()}
             </div>
           </Show>

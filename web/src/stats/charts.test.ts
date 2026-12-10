@@ -137,7 +137,15 @@ describe("BarChart", () => {
     expect(tip.props.style.transform).toBe("translateX(-88%)");
     expect(textOf(tip)).toContain("Out: 0 tok");
 
-    // Mouse leave clears tooltip
+    // Mouse leave clears tooltip, and pointer move attaches fixed cursor-following positioning
+    wrap.props.onMouseLeave();
+    expect(findAll(root, "div").find((n) => n.props.class === "sc-tip")).toBeUndefined();
+    hits[0]!.props.onMouseEnter({ clientX: 200, clientY: 300 });
+    tip = findAll(root, "div").find((n) => n.props.class === "sc-tip")!;
+    expect(tip.props.style.position).toBe("fixed");
+    wrap.props.onMouseMove({ clientX: 250, clientY: 320 });
+    tip = findAll(root, "div").find((n) => n.props.class === "sc-tip")!;
+    expect(tip.props.style.left).toBe("264px");
     wrap.props.onMouseLeave();
     expect(findAll(root, "div").find((n) => n.props.class === "sc-tip")).toBeUndefined();
 
@@ -226,8 +234,9 @@ describe("LineChart", () => {
     expect(findAll(root, "circle")).toHaveLength(3);
 
     const hits = findAll(root, "rect").filter((r) => r.props.class === "sc-hit");
-    hits[1]!.props.onMouseEnter();
+    hits[1]!.props.onMouseEnter({ clientX: 300, clientY: 280 });
     const tip = findAll(root, "div").find((n) => n.props.class === "sc-tip")!;
+    expect(tip.props.style.position).toBe("fixed");
     expect(textOf(tip)).toContain("2026-11-30 (UTC day)");
     expect(textOf(tip)).toContain("p50: no data");
     expect(textOf(tip)).toContain("p95: 2.4s");
@@ -269,18 +278,19 @@ describe("ShareBar", () => {
     expect(rects).toHaveLength(2);
     expect(rects[0]!.props.width).toBe(75);
     expect(rects[1]!.props.x).toBe(75);
-    expect(textOf(rects[0]!)).toBe("Done: 3 (75%)");
+    expect(findAll(root, "title")).toHaveLength(0);
 
     const items = findAll(root, "li");
     expect(items).toHaveLength(3);
     expect(items[0]!.props.classList).toEqual({ "sc-zero": false });
     expect(items[2]!.props.classList).toEqual({ "sc-zero": true });
 
-    // Hovering a positive segment shows themed share tooltip; hovering zero legend item does not; mouseleave clears
+    // Hovering a positive segment shows fixed cursor-following share tooltip; zero legend item does not; mouseleave clears
     expect(findAll(root, "div").find((d) => String(d.props.class ?? "").includes("sc-tip-share"))).toBeUndefined();
-    rects[0]!.props.onMouseEnter();
+    rects[0]!.props.onMouseEnter({ clientX: 160, clientY: 220 });
     const tip = findAll(root, "div").find((d) => String(d.props.class ?? "").includes("sc-tip-share"))!;
     expect(tip).toBeDefined();
+    expect(tip.props.style.position).toBe("fixed");
     expect(textOf(tip)).toContain("Done: 3 / 4 (75%)");
     findAll(root, "div").find((d) => d.props.class === "sc-share-wrap")!.props.onMouseLeave();
     expect(findAll(root, "div").find((d) => String(d.props.class ?? "").includes("sc-tip-share"))).toBeUndefined();
@@ -311,17 +321,18 @@ describe("BarList", () => {
     );
     const items = findAll(root, "li");
     expect(items).toHaveLength(3);
-    expect(items[0]!.props.title).toBe("alice: 100 ($1.20)");
-    expect(items[1]!.props.title).toBe("bob: 1");
+    expect(items[0]!.props.title).toBeUndefined();
+    expect(items[1]!.props.title).toBeUndefined();
     expect(textOf(items[0]!)).toContain("$1.20");
     const bars = findAll(root, "i");
     expect(bars[0]!.props.style.width).toBe("100%");
     expect(bars[1]!.props.style.width).toBe("1.5%");
     expect(bars[2]!.props.style.width).toBe("0%");
 
-    // Hovering / focusing a row displays themed .sc-tip-list tooltip and leaving hides it
-    items[0]!.props.onMouseEnter();
+    // Hovering / focusing a row displays themed .sc-tip-list tooltip (cursor-following on pointer move) and leaving hides it
+    items[0]!.props.onMouseEnter({ clientX: 250, clientY: 320 });
     let tip = findAll(root, "div").find((d) => String(d.props.class ?? "").includes("sc-tip-list"))!;
+    expect(tip.props.style.position).toBe("fixed");
     expect(textOf(tip)).toContain("alice: 100");
     expect(textOf(tip)).toContain("$1.20");
     findAll(root, "div").find((d) => d.props.class === "sc-list-wrap")!.props.onMouseLeave();

@@ -28,10 +28,10 @@ import {
   valueProblem,
   type SettingsSection as SectionId,
 } from "../adminSettings";
-import { browserTimezone, commonTimezones, isValidTimezone } from "../timezone";
+import { isValidTimezone, timezoneOptions } from "../timezone";
 import { ConfirmDialog, LeaveDialog, moveBetweenButtons } from "../components/Dialogs";
 import { Banner, Frame } from "../components/Frame";
-import { Combobox } from "../components/Select";
+import { Select } from "../components/Select";
 import type { Binding, KeyCtx } from "../keys";
 import { DialogBox, Hints } from "../components/MenuBox";
 import { useEnv } from "./env";
@@ -298,7 +298,7 @@ export function SettingsSection(props: {
     queueMicrotask(() => {
       const el = document.getElementById(inputId(s.key)) as HTMLInputElement | null;
       el?.focus();
-      el?.select();
+      el?.select?.();
     });
   }
 
@@ -740,10 +740,10 @@ export function SettingsSection(props: {
                                       </span>
                                     }
                                   >
-                                    <span class={s.kind === "secret" && s.set ? "sec-masked-editor" : s.key === "timezone" ? "sec-masked-editor" : undefined}>
-                                      <Show
-                                        when={s.key === "timezone"}
-                                        fallback={
+                                    <Show
+                                      when={s.key === "timezone"}
+                                      fallback={
+                                        <span class={s.kind === "secret" && s.set ? "sec-masked-editor" : undefined}>
                                           <input
                                             id={inputId(s.key)}
                                             class="set-input"
@@ -765,71 +765,49 @@ export function SettingsSection(props: {
                                               }
                                             }}
                                           />
-                                        }
-                                      >
-                                        <Combobox
-                                          id={inputId(s.key)}
-                                          class="set-input"
-                                          caret
-                                          value={valueOf(s)}
-                                          options={commonTimezones()}
-                                          disabled={reset()}
-                                          placeholder="browser local (e.g. Asia/Ho_Chi_Minh)"
-                                          aria-describedby={helpId}
-                                          aria-invalid={problem() !== ""}
-                                          onFocus={selectRow}
-                                          onInput={(v) => st.edit(s, v)}
-                                          onPick={(v) => {
-                                            selectRow();
-                                            st.edit(s, v);
+                                          <Show when={s.kind === "secret" && s.set && editingSecrets()[s.key]}>
+                                            <button
+                                              type="button"
+                                              class="btn btn-dim sec-masked-cancel"
+                                              tabindex="-1"
+                                              disabled={reset()}
+                                              aria-label={`Cancel editing ${s.key}`}
+                                              onMouseDown={(e) => e.preventDefault()}
+                                              onClick={() => {
+                                                selectRow();
+                                                st.unedit(s.key);
+                                                setEditingSecrets((p) => ({ ...p, [s.key]: false }));
+                                                focusList();
+                                              }}
+                                            >
+                                              &lt;Cancel&gt;
+                                            </button>
+                                          </Show>
+                                        </span>
+                                      }
+                                    >
+                                      <Select
+                                        id={inputId(s.key)}
+                                        value={valueOf(s)}
+                                        options={timezoneOptions(valueOf(s))}
+                                        disabled={reset()}
+                                        aria-labelledby={`${rowId(s.key)}-name`}
+                                        aria-describedby={helpId}
+                                        aria-invalid={problem() !== ""}
+                                        onFocus={selectRow}
+                                        onChange={(v) => {
+                                          selectRow();
+                                          st.edit(s, v);
+                                          focusList();
+                                        }}
+                                        onKeyDown={(e) => {
+                                          if (e.key === "Escape" || e.key === "Tab") {
+                                            e.preventDefault();
                                             focusList();
-                                          }}
-                                          onKeyDown={(e) => {
-                                            if (e.key === "Enter" || e.key === "Escape" || e.key === "Tab") {
-                                              e.preventDefault();
-                                              focusList();
-                                            }
-                                          }}
-                                        />
-                                      </Show>
-                                      <Show when={s.key === "timezone" && browserTimezone()}>
-                                        {(bz) => (
-                                          <button
-                                            type="button"
-                                            class="btn set-tz-btn"
-                                            tabindex="-1"
-                                            disabled={reset() || valueOf(s).trim() === bz()}
-                                            title={`Use the browser's timezone (${bz()})`}
-                                            onMouseDown={(e) => e.preventDefault()}
-                                            onClick={() => {
-                                              selectRow();
-                                              st.edit(s, bz());
-                                              focusList();
-                                            }}
-                                          >
-                                            Browser ({bz()})
-                                          </button>
-                                        )}
-                                      </Show>
-                                      <Show when={s.kind === "secret" && s.set && editingSecrets()[s.key]}>
-                                        <button
-                                          type="button"
-                                          class="btn btn-dim sec-masked-cancel"
-                                          tabindex="-1"
-                                          disabled={reset()}
-                                          aria-label={`Cancel editing ${s.key}`}
-                                          onMouseDown={(e) => e.preventDefault()}
-                                          onClick={() => {
-                                            selectRow();
-                                            st.unedit(s.key);
-                                            setEditingSecrets((p) => ({ ...p, [s.key]: false }));
-                                            focusList();
-                                          }}
-                                        >
-                                          &lt;Cancel&gt;
-                                        </button>
-                                      </Show>
-                                    </span>
+                                          }
+                                        }}
+                                      />
+                                    </Show>
                                   </Show>
                                 }
                               >

@@ -5,6 +5,7 @@
 // (and Statistics charts default to UTC unless overridden).
 
 import { createSignal } from "solid-js";
+import type { Opt } from "./listbox";
 
 const [serverTimezone, setServerTimezone] = createSignal("");
 const [utcOverride, setUtcOverride] = createSignal(false);
@@ -32,6 +33,47 @@ export function toggleUtcOverride(): boolean {
   return next;
 }
 
+/** Maps legacy ICU/V8 timezone names to modern canonical IANA TZDB names. */
+const LEGACY_TO_CANONICAL: Record<string, string> = {
+  "Africa/Asmera": "Africa/Asmara",
+  "America/Buenos_Aires": "America/Argentina/Buenos_Aires",
+  "America/Catamarca": "America/Argentina/Catamarca",
+  "America/Coral_Harbour": "America/Atikokan",
+  "America/Cordoba": "America/Argentina/Cordoba",
+  "America/Godthab": "America/Nuuk",
+  "America/Indianapolis": "America/Indiana/Indianapolis",
+  "America/Jujuy": "America/Argentina/Jujuy",
+  "America/Louisville": "America/Kentucky/Louisville",
+  "America/Mendoza": "America/Argentina/Mendoza",
+  "America/Santa_Isabel": "America/Tijuana",
+  "Asia/Calcutta": "Asia/Kolkata",
+  "Asia/Dacca": "Asia/Dhaka",
+  "Asia/Katmandu": "Asia/Kathmandu",
+  "Asia/Macao": "Asia/Macau",
+  "Asia/Rangoon": "Asia/Yangon",
+  "Asia/Saigon": "Asia/Ho_Chi_Minh",
+  "Asia/Thimbu": "Asia/Thimphu",
+  "Asia/Ulan_Bator": "Asia/Ulaanbaatar",
+  "Atlantic/Faeroe": "Atlantic/Faroe",
+  "Etc/GMT": "UTC",
+  "Etc/UTC": "UTC",
+  "Europe/Kiev": "Europe/Kyiv",
+  "Pacific/Enderbury": "Pacific/Kanton",
+  "Pacific/Ponape": "Pacific/Pohnpei",
+  "Pacific/Truk": "Pacific/Chuuk",
+};
+
+const CANONICAL_ALIASES: Record<string, string[]> = {};
+for (const [legacy, canon] of Object.entries(LEGACY_TO_CANONICAL)) {
+  (CANONICAL_ALIASES[canon] ??= []).push(legacy);
+}
+
+/** Normalizes legacy ICU/V8 aliases (e.g. "Asia/Saigon") to canonical IANA names ("Asia/Ho_Chi_Minh"). */
+export function canonicalTimezone(tz: string): string {
+  const t = tz.trim();
+  return LEGACY_TO_CANONICAL[t] ?? t;
+}
+
 const FALLBACK_TIMEZONES: readonly string[] = [
   "UTC",
   "Asia/Ho_Chi_Minh",
@@ -50,6 +92,7 @@ const FALLBACK_TIMEZONES: readonly string[] = [
   "Europe/Berlin",
   "Europe/Amsterdam",
   "Europe/Zurich",
+  "Europe/Kyiv",
   "Europe/Moscow",
   "America/New_York",
   "America/Chicago",
@@ -57,41 +100,81 @@ const FALLBACK_TIMEZONES: readonly string[] = [
   "America/Los_Angeles",
   "America/Toronto",
   "America/Sao_Paulo",
+  "America/Argentina/Buenos_Aires",
   "Australia/Sydney",
   "Pacific/Auckland",
 ];
 
-/** The browser's own IANA timezone name when available (e.g. "Asia/Ho_Chi_Minh"). */
+/** The browser's own canonical IANA timezone name when available (e.g. "Asia/Ho_Chi_Minh"). */
 export function browserTimezone(): string {
   try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+    return canonicalTimezone(Intl.DateTimeFormat().resolvedOptions().timeZone || "");
   } catch {
     return "";
   }
 }
 
-/** Curated / supported IANA timezone names for datalist completion in Admin > Server. */
+/** Canonical IANA world timezone names (UTC first, then sorted A-Z). */
 export function commonTimezones(): string[] {
-  const local = browserTimezone();
-  let list: string[];
+  let list: string[] = [];
   try {
     const fn = (Intl as { supportedValuesOf?: (key: string) => string[] }).supportedValuesOf;
-    list = typeof fn === "function" ? fn("timeZone") : [...FALLBACK_TIMEZONES];
+    if (typeof fn === "function") list = fn("timeZone");
   } catch {
-    list = [...FALLBACK_TIMEZONES];
+    // ignore; fall back to bundled list below
   }
   const seen = new Set<string>(["UTC"]);
-  const out = ["UTC"];
-  if (local && !seen.has(local)) {
-    seen.add(local);
-    out.push(local);
+  const rest: string[] = [];
+  for (const raw of [...list, ...FALLBACK_TIMEZONES]) {
+    const z = canonicalTimezone(raw);
+    if (!z || seen.has(z)) continue;
+    seen.add(z);
+    rest.push(z);
   }
-  for (const z of list) {
-    if (!seen.has(z)) {
-      seen.add(z);
-      out.push(z);
-    }
+  rest.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  return ["UTC", ...rest];
+}
+
+let cachedWorld: { key: string; opts: Opt[] } | undefined;
+
+function worldTimezoneOpts(): Opt[] {
+  const zones = commonTimezones();
+  const key = zones.join("\n");
+  if (cachedWorld?.key === key) return cachedWorld.opts;
+  const now = new Date();
+  const opts: Opt[] = zones.map((z) => {
+    const off = timezoneOffsetLabel(z, now);
+    const utcAlias = off.startsWith("GMT") ? `UTC${off.slice(3)}` : "";
+    const aliases = CANONICAL_ALIASES[z] ?? [];
+    const keywords = [utcAlias, ...aliases].filter(Boolean).join(" ") || undefined;
+    return { value: z, label: z, note: off && off !== z ? off : undefined, keywords };
+  });
+  cachedWorld = { key, opts };
+  return opts;
+}
+
+/** Dropdown options for Admin > Server timezone: Browser local (""), canonical world IANA zones, plus current if non-canonical. */
+export function timezoneOptions(current?: string): Opt[] {
+  const local = browserTimezone();
+  const localOff = local ? timezoneOffsetLabel(local) : "";
+  const localKeywords = local
+    ? [localOff.startsWith("GMT") ? `UTC${localOff.slice(3)}` : "", ...(CANONICAL_ALIASES[local] ?? [])].filter(Boolean).join(" ") || undefined
+    : undefined;
+  const out: Opt[] = [
+    {
+      value: "",
+      label: local ? `Browser local (${local})` : "Browser local",
+      note: localOff || undefined,
+      keywords: localKeywords,
+    },
+  ];
+  const world = worldTimezoneOpts();
+  const cur = (current ?? "").trim();
+  if (cur && !world.some((o) => o.value === cur)) {
+    const off = timezoneOffsetLabel(cur);
+    out.push({ value: cur, label: cur, note: off && off !== cur ? off : undefined });
   }
+  out.push(...world);
   return out;
 }
 

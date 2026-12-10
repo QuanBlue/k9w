@@ -92,6 +92,43 @@ describe("LogBuffer", () => {
     b.push(["b"]);
     expect(b.at(0)!.seq).toBeGreaterThan(s);
   });
+
+  it("holds incoming lines when full instead of evicting visible lines, then flushes FIFO on resume", () => {
+    const b = new LogBuffer(3);
+    b.push(["a", "b", "c"]);
+    const seqB = b.at(1)!.seq;
+    const revBefore = b.revision;
+
+    b.setHold(true);
+    b.push(["d", "e"]);
+    expect(texts(b)).toEqual(["a", "b", "c"]);
+    expect(b.indexOfSeq(seqB)).toBe(1);
+    expect(b.pendingTotal).toBe(2);
+    expect(b.revision).toBe(revBefore);
+
+    // Pushing past pending cap drops oldest pending lines while keeping visible buffer intact
+    b.push(["f", "g"]);
+    expect(texts(b)).toEqual(["a", "b", "c"]);
+    expect(b.pendingTotal).toBe(4);
+    expect(b.dropped).toBe(1);
+
+    // Resuming flushes retained pending lines in order with contiguous seqs
+    const flushed = b.setHold(false);
+    expect(flushed).toBe(4);
+    expect(b.pendingTotal).toBe(0);
+    expect(texts(b)).toEqual(["e", "f", "g"]);
+    expect(b.at(0)!.seq).toBe(seqB + 2);
+    expect(b.at(2)!.seq).toBe(b.at(0)!.seq + 2);
+    expect(b.revision).toBeGreaterThan(revBefore);
+
+    // clear() while held discards pending lines too
+    b.setHold(true);
+    b.push(["x", "y"]);
+    expect(b.pendingTotal).toBe(2);
+    b.clear();
+    expect(b.pendingTotal).toBe(0);
+    expect(b.setHold(false)).toBe(0);
+  });
 });
 
 describe("tagged lines (logs of several pods)", () => {

@@ -1581,7 +1581,7 @@ describe("SettingsSection: the last rows", () => {
     dispose();
   });
 
-  it("renders timezone with styled Combobox instead of native datalist", async () => {
+  it("renders timezone with filterable Select without native datalist or side button", async () => {
     const { env } = makeEnv(["k9w:super-admin"]);
     const sTz = setting({ key: "timezone", group: "network", kind: "string", value: "", default: "", source: "default" });
     h.getSettings.mockResolvedValueOnce({
@@ -1591,12 +1591,13 @@ describe("SettingsSection: the last rows", () => {
     });
 
     const root = createNode("root");
+    let st!: ReturnType<typeof createSettingsStore>;
     const dispose = render(
       () =>
         createComponent(EnvCtx.Provider as any, {
           value: env,
           get children() {
-            const st = createSettingsStore(env);
+            st = createSettingsStore(env);
             void st.reload();
             return createComponent(SettingsSection as any, { store: st, section: "server" });
           },
@@ -1606,12 +1607,20 @@ describe("SettingsSection: the last rows", () => {
     await vi.advanceTimersByTimeAsync(20);
 
     expect(findAll(root, "datalist")).toHaveLength(0);
-    const cmb = findAll(root, "span").find((s) => String(s.props.class ?? "").includes("k-cmb"))!;
-    expect(cmb).toBeDefined();
-    const caret = findAll(cmb, "span").find((s) => String(s.props.class ?? "").includes("k-cmb-caret"))!;
-    expect(textOf(caret)).toBe("▾");
-    caret.props.onMouseDown({ preventDefault: vi.fn() });
+    expect(findAll(root, "button").some((b) => String(b.props.class ?? "").includes("set-tz-btn"))).toBe(false);
+    const sel = findAll(root, "button").find((b) => b.props.id === "set-in-timezone")!;
+    expect(sel).toBeDefined();
+    expect(sel.props.role).toBe("combobox");
+    expect(textOf(sel)).toContain("Browser local");
+    sel.props.onClick({ detail: 1 });
     expect(findAll(root, "ul").some((u) => u.props.role === "listbox")).toBe(true);
+    const opts = findAll(root, "li").filter((li) => li.props.role === "option");
+    expect(opts[0]!.props["data-value"]).toBe("");
+    const hcm = opts.find((o) => o.props["data-value"] === "Asia/Ho_Chi_Minh");
+    expect(hcm).toBeDefined();
+    hcm!.props.onClick({ preventDefault: vi.fn() });
+    expect(st.changes().map((c) => [c.key, c.to])).toEqual([["timezone", "Asia/Ho_Chi_Minh"]]);
+    expect(sel.props["data-value"]).toBe("Asia/Ho_Chi_Minh");
     dispose();
   });
 });

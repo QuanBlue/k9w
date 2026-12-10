@@ -11,6 +11,7 @@
 // (15 s), newest on the right.
 
 import { createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { cursorPt, cursorTipStyle, type CursorPt } from "./cursorTip";
 import type { Usage } from "./Header";
 import { dots, levelOf, metricsMissing, NO_METRICS_REASON, pulseFits, sampleAge, shown, summary, type Level } from "./pulse";
 
@@ -59,6 +60,7 @@ function Metric(props: { name: string; what: string; samples: (number | null)[];
   let probe!: HTMLSpanElement;
   const [size, setSize] = createSignal({ w: 0, h: 0, ch: 0, row: 0 });
   const [hi, setHi] = createSignal<number | null>(null);
+  const [pt, setPt] = createSignal<CursorPt | null>(null);
   onMount(() => {
     const ro = new ResizeObserver(() =>
       setSize({ w: box.clientWidth, h: box.clientHeight, ch: probe.getBoundingClientRect().width / 10, row: parseFloat(getComputedStyle(box).lineHeight) || 18 }),
@@ -91,6 +93,7 @@ function Metric(props: { name: string; what: string; samples: (number | null)[];
     return { i, v: c.v, len: gg.cols.length, px: gg.px };
   };
   const onMove = (e: MouseEvent) => {
+    setPt(cursorPt(e));
     const gg = g();
     if (!gg || !gg.cols.length || gg.px <= 0) return;
     const left = box.getBoundingClientRect?.().left ?? 0;
@@ -103,15 +106,27 @@ function Metric(props: { name: string; what: string; samples: (number | null)[];
       classList={{ "pulse-metric-na": !!props.na }}
       data-metric={props.name.toLowerCase()}
       aria-label={props.na ? `${props.what}: n/a. ${NO_METRICS_REASON}` : `${props.what}: ${pct(s().now)} now, average ${pct(s().avg)}, peak ${pct(s().max)}`}
-      title={props.na ? NO_METRICS_REASON : `${props.what} of the whole cluster, in percent of what its nodes can allocate. One column every 15 s, newest on the right; the height is zoomed to the recent values, not 0-100%.`}
     >
-      <figcaption class="pulse-head" aria-hidden="true">
+      <figcaption
+        class="pulse-head"
+        aria-hidden="true"
+        title={props.na ? NO_METRICS_REASON : `${props.what} of the whole cluster, in percent of what its nodes can allocate. One column every 15 s, newest on the right; the height is zoomed to the recent values, not 0-100%.`}
+      >
         <span class="pulse-title">
           {props.name} <span class="pulse-value">{pct(s().now)}</span>
         </span>
         <span class="pulse-range">{range()}</span>
       </figcaption>
-      <div ref={box} class="pulse-plot" aria-hidden="true" onMouseMove={onMove} onMouseLeave={() => setHi(null)}>
+      <div
+        ref={box}
+        class="pulse-plot"
+        aria-hidden="true"
+        onMouseMove={onMove}
+        onMouseLeave={() => {
+          setHi(null);
+          setPt(null);
+        }}
+      >
         <span ref={probe} class="probe">
           0000000000
         </span>
@@ -127,7 +142,11 @@ function Metric(props: { name: string; what: string; samples: (number | null)[];
         </Show>
         <Show when={hovered()}>
           {(hv) => (
-            <span class="pulse-tip" role="status" style={hv().i >= hv().len / 2 ? { left: "4px" } : { right: "4px" }}>
+            <span
+              class="pulse-tip"
+              role="status"
+              style={pt() ? cursorTipStyle(pt()!, 170, 32) : hv().i >= hv().len / 2 ? { left: "4px" } : { right: "4px" }}
+            >
               {`${props.name} ${Math.round(hv().v)}% · ${sampleAge(hv().i, hv().len)}`}
             </span>
           )}

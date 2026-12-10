@@ -9,10 +9,12 @@ export interface Opt {
   disabled?: boolean;
   /** A short reason or detail, shown dim after the label (and as its tooltip). */
   note?: string;
+  /** Hidden extra search terms (e.g. legacy aliases or alternate offset labels). */
+  keywords?: string;
 }
 
 /** An option as call sites give it: a bare string is its own label. */
-export type OptIn = string | { value: string; label?: string; disabled?: boolean; note?: string };
+export type OptIn = string | { value: string; label?: string; disabled?: boolean; note?: string; keywords?: string };
 
 export const toOpts = (xs: readonly OptIn[]): Opt[] => xs.map((x) => (typeof x === "string" ? { value: x, label: x } : { ...x, label: x.label ?? x.value }));
 
@@ -49,10 +51,31 @@ export function moveTo(list: readonly Opt[], from: number, m: Move): number {
   }
 }
 
-/** The options whose label or value holds `q` (any case). */
+const norm = (s: string) => s.toLowerCase().replace(/_/g, " ");
+
+function matchScore(o: Opt, s: string): number {
+  const lbl = norm(o.label);
+  const val = norm(o.value);
+  if (lbl.startsWith(s) || val.startsWith(s)) return 0;
+  for (const sep of ["/", " ", "-", "("]) {
+    if (lbl.includes(sep + s) || val.includes(sep + s)) return 1;
+  }
+  if (lbl.includes(s) || val.includes(s)) return 2;
+  if ((o.note && norm(o.note).includes(s)) || (o.keywords && norm(o.keywords).includes(s))) return 3;
+  return -1;
+}
+
+/** The options whose label, value, note or keywords hold `q` (any case), ranked by prefix/word match. */
 export function filterOpts(list: readonly Opt[], q: string): Opt[] {
-  const s = q.trim().toLowerCase();
-  return s === "" ? [...list] : list.filter((o) => o.label.toLowerCase().includes(s) || o.value.toLowerCase().includes(s));
+  const s = norm(q.trim());
+  if (s === "") return [...list];
+  const out: { o: Opt; score: number }[] = [];
+  for (const o of list) {
+    const score = matchScore(o, s);
+    if (score >= 0) out.push({ o, score });
+  }
+  out.sort((a, b) => a.score - b.score);
+  return out.map((x) => x.o);
 }
 
 /** Type-ahead: the next enabled option whose label starts with `buf`. One letter steps on from

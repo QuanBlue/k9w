@@ -53,6 +53,7 @@ export function LogsView(props: { route: Route; source?: LogFeed }): JSX.Element
   const [container, setContainer] = createSignal(props.route.container ?? "");
   const [err, setErr] = createSignal<string | null>(null);
   const [autoscroll, setAutoscroll] = createSignal(true);
+  const [pending, setPending] = createSignal(0);
   const [showTs, setShowTs] = createSignal(false);
   const [wrap, setWrap] = createSignal(false);
   const [preset, setPreset] = createSignal(0);
@@ -81,6 +82,20 @@ export function LogsView(props: { route: Route; source?: LogFeed }): JSX.Element
   let lastLineAt = 0;
   let raf = 0;
   let progTop = -1;
+  let lastRev = -1;
+  let lastWrap = false;
+  let lastShowTs = false;
+
+  function setFollow(on: boolean) {
+    setAutoscroll(on);
+    if (!on) {
+      buf.setHold(true);
+    } else {
+      const flushed = buf.setHold(false);
+      setPending(0);
+      if (flushed > 0) schedule();
+    }
+  }
 
   /** Characters a line takes with what is shown before its text. */
   const displayTs = (raw: string) => (raw ? formatLogTimestamp(raw) : "");
@@ -166,20 +181,25 @@ export function LogsView(props: { route: Route; source?: LogFeed }): JSX.Element
   /** Runs once per animation frame while lines arrive. */
   function frame() {
     raf = 0;
+    setPending(buf.pendingTotal);
+    if (!autoscroll() && !source && buf.revision === lastRev && lastWrap === wrap() && lastShowTs === showTs()) {
+      return;
+    }
+    lastRev = buf.revision;
+    lastWrap = wrap();
+    lastShowTs = showTs();
     let anchor: { seq: number; delta: number } | null = null;
     if (!autoscroll()) {
       const w = win();
-      const L = layout();
       const top = el.scrollTop;
+      let y = w.top;
       for (const s of w.seqs) {
-        const idx = buf.indexOfSeq(s);
-        if (idx < 0) continue;
-        const t = topOfIndex(idx);
-        const h = (L.prefix ? L.prefix[idx + 1]! - L.prefix[idx]! : 1) * LH;
-        if (t + h > top) {
-          anchor = { seq: s, delta: top - t };
+        const h = (w.info.get(s)?.rows ?? 1) * LH;
+        if (y + h > top) {
+          anchor = { seq: s, delta: top - y };
           break;
         }
+        y += h;
       }
     }
     batch(() => {
@@ -224,7 +244,7 @@ export function LogsView(props: { route: Route; source?: LogFeed }): JSX.Element
     }
     progTop = -1;
     const atBottom = top + el.clientHeight >= el.scrollHeight - LH;
-    if (!atBottom && autoscroll()) setAutoscroll(false);
+    if (!atBottom && autoscroll()) setFollow(false);
     setVp({ top, height: el.clientHeight });
   }
 
@@ -276,6 +296,7 @@ export function LogsView(props: { route: Route; source?: LogFeed }): JSX.Element
   function start() {
     handle?.close();
     buf.clear();
+    setPending(0);
     setErr(null);
     setCut(false);
     setPhase("streaming");
@@ -369,7 +390,7 @@ export function LogsView(props: { route: Route; source?: LogFeed }): JSX.Element
   );
 
   function scrollBy(d: number) {
-    if (d < 0 && autoscroll()) setAutoscroll(false);
+    if (d < 0 && autoscroll()) setFollow(false);
     setScroll(el.scrollTop + d);
   }
 
@@ -385,13 +406,13 @@ export function LogsView(props: { route: Route; source?: LogFeed }): JSX.Element
       case "pageUp":
         return scrollBy(-page);
       case "top":
-        setAutoscroll(false);
+        setFollow(false);
         return setScroll(0);
       case "bottom":
-        setAutoscroll(true);
+        setFollow(true);
         return schedule();
       case "autoscroll":
-        setAutoscroll(!autoscroll());
+        setFollow(!autoscroll());
         env.flash(`Autoscroll ${autoscroll() ? "on" : "off"}`);
         return schedule();
       case "timestamps":
@@ -418,6 +439,7 @@ export function LogsView(props: { route: Route; source?: LogFeed }): JSX.Element
         return setFullScreen(!full());
       case "clear":
         buf.clear();
+        setPending(0);
         return schedule();
       case "mark":
         buf.mark(markLine(new Date()));
@@ -540,6 +562,18 @@ export function LogsView(props: { route: Route; source?: LogFeed }): JSX.Element
             }}
           >
             TZ:<b classList={{ on: !isUtcOverride() }}>{timezoneBadgeLabel()}</b>
+          </button>
+        </Show>
+        <Show when={!autoscroll() && pending() > 0}>
+          <button
+            type="button"
+            class="log-toggle"
+            tabindex="-1"
+            title="New lines arrived while Autoscroll is off — click or press G to jump to bottom"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => act({ action: "bottom" } as Binding, new KeyboardEvent("keydown"))}
+          >
+            Paused:<b class="on">+{pending().toLocaleString()} new</b>
           </button>
         </Show>
       </div>

@@ -41,8 +41,16 @@ export class LogBuffer {
   private fhead = 0;
   /** Lines dropped because the buffer was full. */
   dropped = 0;
+  /** Lines queued (including evicted overflow) while hold is active on a full buffer. */
+  pendingTotal = 0;
+  /** Incremented whenever the visible buffer or its filter index changes. */
+  revision = 0;
   /** The filter also reads the tags (while the prefix is shown). */
   private tags = true;
+  private hold = false;
+  private pendingRing: (Omit<LogLine, "seq"> | undefined)[] = [];
+  private pHead = 0;
+  private pSize = 0;
 
   constructor(
     readonly cap = 10_000,
@@ -107,7 +115,7 @@ export class LogBuffer {
     return matches((tag + tsField + sep + l.text).toLowerCase(), this.filter);
   }
 
-  private add(l: LogLine) {
+  private addToRing(l: LogLine) {
     if (this.size === this.cap) {
       this.ring[this.head] = undefined;
       this.head = (this.head + 1) % this.cap;
@@ -117,6 +125,24 @@ export class LogBuffer {
     this.ring[(this.head + this.size) % this.cap] = l;
     this.size++;
     if (this.filter && this.test(l)) this.fidx.push(l.seq);
+  }
+
+  private add(item: Omit<LogLine, "seq">) {
+    if (this.hold && this.size === this.cap) {
+      if (this.pendingRing.length === 0) this.pendingRing = new Array(this.cap);
+      if (this.pSize === this.cap) {
+        this.pendingRing[this.pHead] = undefined;
+        this.pHead = (this.pHead + 1) % this.cap;
+        this.pSize--;
+        this.dropped++;
+      }
+      this.pendingRing[(this.pHead + this.pSize) % this.cap] = item;
+      this.pSize++;
+      this.pendingTotal++;
+      return;
+    }
+    this.addToRing({ ...item, seq: this.nextSeq++ });
+    this.revision++;
   }
 
   private trimFilter() {
@@ -133,15 +159,33 @@ export class LogBuffer {
     for (const r of raw) {
       const { ts, text } = splitTimestamp(r);
       const t = text.length > this.maxLineLen ? `${text.slice(0, this.maxLineLen)}… [${text.length - this.maxLineLen} more chars]` : text;
-      this.add({ seq: this.nextSeq++, ts, text: t, ...(tag ? { tag } : {}) });
+      this.add({ ts, text: t, ...(tag ? { tag } : {}) });
     }
     this.trimFilter();
   }
 
   /** A UI marker line ("stream ended"...); always passes the filter. */
   mark(text: string) {
-    this.add({ seq: this.nextSeq++, ts: "", text, info: true });
+    this.add({ ts: "", text, info: true });
     this.trimFilter();
+  }
+
+  /** When held on a full buffer, queues incoming lines instead of evicting visible ones; returns flushed total on resume. */
+  setHold(on: boolean): number {
+    this.hold = on;
+    if (on || this.pSize === 0) return 0;
+    const total = this.pendingTotal;
+    for (let i = 0; i < this.pSize; i++) {
+      const item = this.pendingRing[(this.pHead + i) % this.cap]!;
+      this.addToRing({ ...item, seq: this.nextSeq++ });
+    }
+    this.pendingRing = [];
+    this.pHead = 0;
+    this.pSize = 0;
+    this.pendingTotal = 0;
+    this.trimFilter();
+    this.revision++;
+    return total;
   }
 
   clear() {
@@ -150,6 +194,11 @@ export class LogBuffer {
     this.size = 0;
     this.fidx = [];
     this.fhead = 0;
+    this.pendingRing = [];
+    this.pHead = 0;
+    this.pSize = 0;
+    this.pendingTotal = 0;
+    this.revision++;
   }
 
   /** Whether the filter reads the tags: what is not shown must not match. */
@@ -166,6 +215,7 @@ export class LogBuffer {
   reindex() {
     this.fidx = [];
     this.fhead = 0;
+    this.revision++;
     if (!this.filter) return;
     for (let i = 0; i < this.size; i++) {
       const l = this.ring[(this.head + i) % this.cap]!;

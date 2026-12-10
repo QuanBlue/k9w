@@ -533,7 +533,8 @@ describe("overview view: the rest of the page", () => {
     t.press("3");
     await tick();
     text = textOf(t.root);
-    expect(text).toContain("Running: 2 of 4");
+    expect(text).toContain("Running 2");
+    expect(text).toContain("CrashLoop 1");
     expect(text).toContain("LAB");
     // The version row has no target: a click or a double click does nothing.
     const version = rowNode(t.root, "version");

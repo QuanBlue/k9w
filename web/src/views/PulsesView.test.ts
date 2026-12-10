@@ -166,11 +166,15 @@ describe("PulsesView", () => {
     expect(textOf(t.root)).toContain("no access");
     expect(textOf(t.root)).toContain("boom");
 
-    // Hovering a bar in pods (resource tile) and cpu (usage tile) shows .pt-tip and clears on leave
+    // Native title lives on .pt-head (not .pt); hovering a bar shows fixed cursor-following .pt-tip and clears on leave
     const podsTile = findAll(t.root, "div").find((d) => d.props["data-tile"] === "pods")!;
+    expect(podsTile.props.title).toBeUndefined();
+    expect(findAll(podsTile, "div").find((d) => d.props.class === "pt-head")!.props.title).toContain("click selects");
     const podsBars = findAll(podsTile, "span").filter((s) => String(s.props.class ?? "").includes("pt-bar"));
-    podsBars.at(-1)!.props.onMouseEnter();
-    expect(textOf(findAll(podsTile, "div").find((d) => d.props.class === "pt-tip")!)).toBe("1 ok / 1 bad · now");
+    podsBars.at(-1)!.props.onMouseEnter({ clientX: 300, clientY: 200 });
+    const podsTip = findAll(podsTile, "div").find((d) => d.props.class === "pt-tip")!;
+    expect(podsTip.props.style.position).toBe("fixed");
+    expect(textOf(podsTip)).toBe("1 ok / 1 bad · now");
     findAll(podsTile, "div").find((d) => d.props.class === "pt-chart")!.props.onMouseLeave();
     expect(findAll(podsTile, "div").some((d) => d.props.class === "pt-tip")).toBe(false);
 

@@ -1332,6 +1332,12 @@ body.splitting .admin-main {
   --rc: var(--mod);
   --cur: var(--rc);
 }
+/* A row marked for a bulk action (space), as k9s does: its text takes the mark colour (--filter),
+   and when the cursor is on a marked row the highlight bar uses that same mark colour (--cur). */
+.tr.mk {
+  --rc: var(--filter);
+  --cur: var(--rc);
+}
 /* k9s draws the cursor bar in the row colour with plain (not bold) dark text. */
 .tr.sel {
   background: var(--cur);
@@ -1346,16 +1352,6 @@ body.splitting .admin-main {
 .ai-side-row.sel,
 .ai-slash-row.sel {
   font-weight: 500;
-}
-/* A row marked for a bulk action (space), as k9s does: its text in the mark colour on a faint tint,
-   with no frame or bar, so a run of marked rows reads as a list and not as a box. Under the cursor
-   a marked row keeps the cursor bar and gets a mark-coloured edge on its left. */
-.tr.mk:not(.sel) {
-  color: var(--title-hl);
-  background: color-mix(in srgb, var(--title-hl) 10%, transparent);
-}
-.tr.sel.mk {
-  box-shadow: inset 4px 0 0 var(--title-hl);
 }
 /* Empty list: the headers stay; a quiet note sits in the free area, a third of the way down. */
 .empty {
@@ -3525,7 +3521,7 @@ input[type="checkbox"]:not(.k-check-in):disabled {
 .set-edit {
   min-width: 0;
 }
-.set-edit > .k-select {
+.set-edit .k-select {
   width: 100%;
   height: calc(var(--row-h) + 8px);
 }

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  canonicalTimezone,
   commonTimezones,
   currentTimezone,
   formatFileStamp,
@@ -17,6 +18,7 @@ import {
   setUtcOverrideMode,
   timezoneBadgeLabel,
   timezoneOffsetLabel,
+  timezoneOptions,
   toggleUtcOverride,
 } from "./timezone";
 
@@ -57,7 +59,24 @@ describe("timezone helpers", () => {
     expect(formatYMDHMS("2026-11-30T18:00:00Z")).toBe("2026-12-01 01:00:00");
     expect(timezoneOffsetLabel("UTC")).toBe("UTC");
     expect(timezoneOffsetLabel("Asia/Ho_Chi_Minh")).toBe("GMT+7");
-    expect(commonTimezones()).toContain("UTC");
+    expect(canonicalTimezone("Asia/Saigon")).toBe("Asia/Ho_Chi_Minh");
+    expect(canonicalTimezone("Europe/Kiev")).toBe("Europe/Kyiv");
+    expect(canonicalTimezone("Asia/Ho_Chi_Minh")).toBe("Asia/Ho_Chi_Minh");
+    const zones = commonTimezones();
+    expect(zones[0]).toBe("UTC");
+    expect(zones).toContain("Asia/Ho_Chi_Minh");
+    expect(zones).toContain("Europe/Kyiv");
+    expect(zones).not.toContain("Asia/Saigon");
+    expect(zones).not.toContain("Europe/Kiev");
+    const opts = timezoneOptions();
+    expect(opts[0]!.value).toBe("");
+    expect(opts[0]!.label).toContain("Browser local");
+    const vnOpt = opts.find((o) => o.value === "Asia/Ho_Chi_Minh");
+    expect(vnOpt?.note).toBe("GMT+7");
+    expect(vnOpt?.keywords).toContain("Asia/Saigon");
+    // Preserves a non-canonical stored setting in the option list so the button displays it
+    const legacyOpts = timezoneOptions("Asia/Saigon");
+    expect(legacyOpts.some((o) => o.value === "Asia/Saigon")).toBe(true);
 
     expect(formatYMD(iso)).toBe("2026-11-30");
     expect(formatCompactYMD(iso)).toBe("20261130");

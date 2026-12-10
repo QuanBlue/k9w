@@ -25,10 +25,20 @@ describe("moveTo", () => {
 });
 
 describe("filterOpts and typeAhead", () => {
-  it("filters on the label or the value, any case", () => {
+  it("filters on the label, value, note or keywords (any case), ranking prefix and segment matches first", () => {
     expect(filterOpts(L, "DEL").map((o) => o.value)).toEqual(["delta", "d2"]);
     expect(filterOpts(L, "d2").map((o) => o.value)).toEqual(["d2"]);
     expect(filterOpts(L, "  ")).toHaveLength(5);
+
+    const zones = toOpts([
+      { value: "Africa/Nouakchott", note: "GMT" },
+      { value: "Asia/Ho_Chi_Minh", note: "GMT+7", keywords: "UTC+7 Asia/Saigon" },
+      { value: "Asia/Hong_Kong", note: "GMT+8" },
+    ]);
+    expect(filterOpts(zones, "ho").map((o) => o.value)).toEqual(["Asia/Ho_Chi_Minh", "Asia/Hong_Kong", "Africa/Nouakchott"]);
+    expect(filterOpts(zones, "ho chi").map((o) => o.value)).toEqual(["Asia/Ho_Chi_Minh"]);
+    expect(filterOpts(zones, "gmt+7").map((o) => o.value)).toEqual(["Asia/Ho_Chi_Minh"]);
+    expect(filterOpts(zones, "saigon").map((o) => o.value)).toEqual(["Asia/Ho_Chi_Minh"]);
   });
   it("jumps to the next option starting with the letters, past disabled ones", () => {
     expect(typeAhead(L, "d", 0)).toBe(3);

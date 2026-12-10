@@ -523,4 +523,44 @@ describe("LogsView: the last paths", () => {
     expect(findAll(t.root, "div").some((d) => d.props.class === "ll")).toBe(true);
     t.dispose();
   });
+
+  it("freezes viewport at full buffer capacity when Autoscroll is off and resumes cleanly with pending lines", () => {
+    const t = setup({ ns: "default", resource: "pods", name: "chatty", view: "logs", container: "main" });
+    const act = (action: string, key = "") => t.view().act({ action } as Binding, { key } as KeyboardEvent);
+
+    // Fill to LOG_CAP while following
+    t.cbs().onFrame({ t: "log", lines: Array.from({ length: LOG_CAP }, (_, i) => `line-${i}`) });
+    flushRaf();
+    expect(textOf(t.root)).toContain(`line-${LOG_CAP - 1}`);
+
+    // Pre-hold eviction anchor test: 5 lines push before rAF and user pauses before rAF -> viewport stays pinned to old line
+    const topBeforePause = t.el.scrollTop;
+    t.cbs().onFrame({ t: "log", lines: Array.from({ length: 5 }, (_, i) => `evict-${i}`) });
+    act("autoscroll");
+    flushRaf();
+    expect(t.el.scrollTop).toBe(topBeforePause - 5 * 18);
+
+    // Scroll up a page while paused (at topBeforePause - 5*18 - 182)
+    act("pageUp");
+    flushRaf();
+    const pausedTop = t.el.scrollTop;
+    const winSnap = textOf(findAll(t.root, "div").find((d) => d.props.class === "log-win")!);
+
+    // Incoming chatty stream while Autoscroll:Off must NOT scroll or overwrite visible lines
+    t.cbs().onFrame({ t: "log", lines: Array.from({ length: 20 }, (_, i) => `new-${i}`) });
+    flushRaf();
+    expect(t.el.scrollTop).toBe(pausedTop);
+    expect(textOf(findAll(t.root, "div").find((d) => d.props.class === "log-win")!)).toBe(winSnap);
+    expect(textOf(t.root)).not.toContain("new-19");
+    const pausedBtn = findAll(t.root, "button").find((b) => textOf(b).startsWith("Paused:"))!;
+    expect(pausedBtn).toBeDefined();
+    expect(textOf(pausedBtn)).toBe("Paused:+20 new");
+
+    // Clicking Paused:+20 new (or pressing G) resumes autoscroll, flushes pending lines, and jumps to bottom
+    pausedBtn.props.onClick();
+    flushRaf();
+    expect(textOf(t.root)).toContain("new-19");
+    expect(findAll(t.root, "button").find((b) => textOf(b).startsWith("Paused:"))).toBeUndefined();
+    t.dispose();
+  });
 });

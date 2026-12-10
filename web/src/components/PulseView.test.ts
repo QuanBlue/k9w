@@ -127,11 +127,17 @@ describe("Pulse", () => {
     expect(paths.some((p) => p.props.class === "pd-hot" && p.props.d.length > 0)).toBe(true);
     expect(paths.some((p) => p.props.class === "pd-off" && p.props.d.length > 0)).toBe(true);
 
-    // Hovering rightmost column of CPU plot draws cursor line and .pulse-tip
+    // Native title lives on .pulse-head (not <figure>) so .pulse-plot only shows the fixed cursor-following .pulse-tip
+    const fig = findAll(root, "figure").find((f) => f.props["data-metric"] === "cpu")!;
+    expect(fig.props.title).toBeUndefined();
+    const figHead = findAll(fig, "figcaption")[0]!;
+    expect(figHead.props.title).toContain("CPU in use");
     const cpuPlot = findAll(root, "div").find((d) => d.props.class === "pulse-plot")!;
-    cpuPlot.props.onMouseMove({ clientX: 398 });
+    cpuPlot.props.onMouseMove({ clientX: 398, clientY: 24 });
     expect(findAll(root, "line").some((l) => l.props.class === "pd-cursor")).toBe(true);
-    expect(textOf(findAll(root, "span").find((s) => s.props.class === "pulse-tip")!)).toBe("CPU 95% · now");
+    const ptip = findAll(root, "span").find((s) => s.props.class === "pulse-tip")!;
+    expect(ptip.props.style.position).toBe("fixed");
+    expect(textOf(ptip)).toBe("CPU 95% · now");
     cpuPlot.props.onMouseLeave();
     expect(findAll(root, "span").some((s) => s.props.class === "pulse-tip")).toBe(false);
 

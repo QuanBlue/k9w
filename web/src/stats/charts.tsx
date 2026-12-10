@@ -3,6 +3,7 @@
 // numbers (also reachable with the keyboard: focus the chart, Left/Right) and an empty state.
 
 import { createSignal, For, onCleanup, Show, type JSX } from "solid-js";
+import { cursorPt, cursorTipStyle, type CursorPt } from "../components/cursorTip";
 import { fmtCount, fmtTick, fmtWhen, labelIndices, linePath, niceTicks, plotH, plotW, shares, stackColumns, type Box } from "./chart";
 
 export interface Series {
@@ -45,12 +46,20 @@ function Legend(props: { items: { label: string; color: string }[] }): JSX.Eleme
   );
 }
 
-/** The box that follows the hovered column: the time and one line per series. */
-function Tip(props: { box: Box; i: number | null; n: number; when: string; rows: { label: string; color: string; value: string }[] }): JSX.Element {
+/** The box that follows the hovered column or cursor: the time and one line per series. */
+function Tip(props: { box: Box; i: number | null; pt?: CursorPt | null; n: number; when: string; rows: { label: string; color: string; value: string }[] }): JSX.Element {
   const pct = () => ((props.box.l + ((props.i ?? 0) + 0.5) * (plotW(props.box) / Math.max(props.n, 1))) / props.box.w) * 100;
   return (
     <Show when={props.i !== null}>
-      <div class="sc-tip" role="status" style={{ left: `${pct()}%`, transform: pct() < 50 ? "translateX(-12%)" : "translateX(-88%)" }}>
+      <div
+        class="sc-tip"
+        role="status"
+        style={
+          props.pt
+            ? cursorTipStyle(props.pt, 220, 44 + props.rows.length * 20)
+            : { left: `${pct()}%`, transform: pct() < 50 ? "translateX(-12%)" : "translateX(-88%)" }
+        }
+      >
         <b>{props.when}</b>
         <For each={props.rows}>
           {(r) => (
@@ -98,15 +107,22 @@ function Empty(props: { text?: string }): JSX.Element {
 /** Hover and keyboard state shared by the time charts. */
 function useHover(n: () => number) {
   const [i, setI] = createSignal<number | null>(null);
+  const [pt, setPt] = createSignal<CursorPt | null>(null);
+  const move = (e?: MouseEvent) => setPt(cursorPt(e));
+  const clear = () => {
+    setI(null);
+    setPt(null);
+  };
   const key = (e: KeyboardEvent) => {
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
     e.preventDefault();
     e.stopPropagation();
+    setPt(null);
     const cur = i();
     const d = e.key === "ArrowRight" ? 1 : -1;
     setI(cur === null ? (d > 0 ? 0 : n() - 1) : Math.min(Math.max(cur + d, 0), n() - 1));
   };
-  return { i, setI, key };
+  return { i, setI, pt, move, clear, key };
 }
 
 /** Stacked columns over time. */
@@ -123,14 +139,24 @@ export function BarChart(props: { label: string; times: number[]; step: "hour" |
     <figure class="sc-fig">
       <Legend items={props.series.map((s) => ({ label: s.label, color: s.color }))} />
       <Show when={!empty()} fallback={<Empty />}>
-        <div class="sc-wrap" ref={measure} onMouseLeave={() => h.setI(null)} tabindex="0" role="img" aria-label={summary()} onKeyDown={h.key} onBlur={() => h.setI(null)}>
+        <div class="sc-wrap" ref={measure} onMouseMove={(e) => h.move(e)} onMouseLeave={h.clear} tabindex="0" role="img" aria-label={summary()} onKeyDown={h.key} onBlur={h.clear}>
           <svg viewBox={`0 0 ${box().w} ${box().h}`} class="sc-svg" aria-hidden="true">
             <Axes box={box()} ticks={axis().ticks} max={axis().max} fmt={props.fmt} times={props.times} step={props.step} />
             <For each={cols()}>
               {(c, idx) => (
                 <g classList={{ "sc-hot": h.i() === idx() }}>
                   <For each={c.segs}>{(s) => <rect x={c.x} y={s.y} width={c.w} height={s.h} fill={props.series[s.s]!.color} />}</For>
-                  <rect class="sc-hit" x={c.x - 1} y={box().t} width={c.w + 2} height={plotH(box())} onMouseEnter={() => h.setI(idx())} />
+                  <rect
+                    class="sc-hit"
+                    x={c.x - 1}
+                    y={box().t}
+                    width={c.w + 2}
+                    height={plotH(box())}
+                    onMouseEnter={(e) => {
+                      h.setI(idx());
+                      h.move(e);
+                    }}
+                  />
                 </g>
               )}
             </For>
@@ -138,6 +164,7 @@ export function BarChart(props: { label: string; times: number[]; step: "hour" |
           <Tip
             box={box()}
             i={h.i()}
+            pt={h.pt()}
             n={n()}
             when={h.i() === null ? "" : fmtWhen(props.times[h.i()!]!, props.step)}
             rows={h.i() === null ? [] : props.series.map((s) => ({ label: s.label, color: s.color, value: props.fmt(s.values[h.i()!] ?? 0) + (props.unit ?? "") }))}
@@ -161,7 +188,7 @@ export function LineChart(props: { label: string; times: number[]; step: "hour" 
     <figure class="sc-fig">
       <Legend items={props.lines.map((s) => ({ label: s.label, color: s.color }))} />
       <Show when={!empty()} fallback={<Empty />}>
-        <div class="sc-wrap" ref={measure} onMouseLeave={() => h.setI(null)} tabindex="0" role="img" aria-label={summary()} onKeyDown={h.key} onBlur={() => h.setI(null)}>
+        <div class="sc-wrap" ref={measure} onMouseMove={(e) => h.move(e)} onMouseLeave={h.clear} tabindex="0" role="img" aria-label={summary()} onKeyDown={h.key} onBlur={h.clear}>
           <svg viewBox={`0 0 ${box().w} ${box().h}`} class="sc-svg" aria-hidden="true">
             <Axes box={box()} ticks={axis().ticks} max={axis().max} fmt={props.fmt} times={props.times} step={props.step} />
             <For each={props.lines}>
@@ -180,13 +207,25 @@ export function LineChart(props: { label: string; times: number[]; step: "hour" 
             </For>
             <For each={props.times}>
               {(_, idx) => (
-                <rect class="sc-hit" classList={{ "sc-hot-col": h.i() === idx() }} x={box().l + idx() * slot()} y={box().t} width={slot()} height={plotH(box())} onMouseEnter={() => h.setI(idx())} />
+                <rect
+                  class="sc-hit"
+                  classList={{ "sc-hot-col": h.i() === idx() }}
+                  x={box().l + idx() * slot()}
+                  y={box().t}
+                  width={slot()}
+                  height={plotH(box())}
+                  onMouseEnter={(e) => {
+                    h.setI(idx());
+                    h.move(e);
+                  }}
+                />
               )}
             </For>
           </svg>
           <Tip
             box={box()}
             i={h.i()}
+            pt={h.pt()}
             n={n()}
             when={h.i() === null ? "" : fmtWhen(props.times[h.i()!]!, props.step)}
             rows={h.i() === null ? [] : props.lines.map((l) => ({ label: l.label, color: l.color, value: l.values[h.i()!] === null ? "no data" : props.fmt(l.values[h.i()!]!) }))}
@@ -200,6 +239,7 @@ export function LineChart(props: { label: string; times: number[]; step: "hour" 
 /** One bar split into shares (100%): the outcomes of the turns. */
 export function ShareBar(props: { label: string; parts: { key: string; label: string; color: string; value: number }[]; empty?: string }): JSX.Element {
   const [hi, setHi] = createSignal<number | null>(null);
+  const [pt, setPt] = createSignal<CursorPt | null>(null);
   const total = () => props.parts.reduce((a, p) => a + p.value, 0);
   const sh = () => shares(props.parts.map((p) => p.value));
   const xs = () => {
@@ -218,7 +258,14 @@ export function ShareBar(props: { label: string; parts: { key: string; label: st
   return (
     <figure class="sc-fig">
       <Show when={total() > 0} fallback={<Empty text={props.empty} />}>
-        <div class="sc-share-wrap" onMouseLeave={() => setHi(null)}>
+        <div
+          class="sc-share-wrap"
+          onMouseMove={(e) => setPt(cursorPt(e))}
+          onMouseLeave={() => {
+            setHi(null);
+            setPt(null);
+          }}
+        >
           <svg viewBox="0 0 100 9" preserveAspectRatio="none" class="sc-share" role="img" aria-label={`${props.label}: ${props.parts.filter((p) => p.value > 0).map((p) => `${p.label} ${pct(p.value)}`).join(", ")}`}>
             <For each={props.parts}>
               {(p, i) => (
@@ -230,10 +277,11 @@ export function ShareBar(props: { label: string; parts: { key: string; label: st
                     height="9"
                     fill={p.color}
                     classList={{ "sc-hot-seg": hi() === i() }}
-                    onMouseEnter={() => setHi(i())}
-                  >
-                    <title>{`${p.label}: ${p.value} (${pct(p.value)})`}</title>
-                  </rect>
+                    onMouseEnter={(e) => {
+                      setHi(i());
+                      setPt(cursorPt(e));
+                    }}
+                  />
                 </Show>
               )}
             </For>
@@ -247,10 +295,14 @@ export function ShareBar(props: { label: string; parts: { key: string; label: st
                 <div
                   class="sc-tip sc-tip-share"
                   role="status"
-                  style={{
-                    left: `${left()}%`,
-                    transform: left() > 55 ? "translateX(-88%)" : left() < 20 ? "translateX(-12%)" : "translateX(-50%)",
-                  }}
+                  style={
+                    pt()
+                      ? cursorTipStyle(pt()!, 220, 36)
+                      : {
+                          left: `${left()}%`,
+                          transform: left() > 55 ? "translateX(-88%)" : left() < 20 ? "translateX(-12%)" : "translateX(-50%)",
+                        }
+                  }
                 >
                   <span class="sc-swatch" style={{ background: p().color }} /> {p().label}: <b>{p().value}</b> / {total()} ({pct(p().value)})
                 </div>
@@ -264,8 +316,17 @@ export function ShareBar(props: { label: string; parts: { key: string; label: st
               <li
                 classList={{ "sc-zero": p.value === 0 }}
                 data-hot={hi() === i() ? "" : undefined}
-                onMouseEnter={() => p.value > 0 && setHi(i())}
-                onMouseLeave={() => setHi(null)}
+                onMouseEnter={(e) => {
+                  if (p.value > 0) {
+                    setHi(i());
+                    setPt(cursorPt(e));
+                  }
+                }}
+                onMouseMove={(e) => p.value > 0 && setPt(cursorPt(e))}
+                onMouseLeave={() => {
+                  setHi(null);
+                  setPt(null);
+                }}
               >
                 <span class="sc-swatch" style={{ background: p.color }} /> {p.label} <b>{p.value}</b> <span class="sc-legend-extra">{pct(p.value)}</span>
               </li>
@@ -286,24 +347,37 @@ export function BarList(props: {
   onPick?: (name: string) => void;
 }): JSX.Element {
   const [hi, setHi] = createSignal<number | null>(null);
+  const [pt, setPt] = createSignal<CursorPt | null>(null);
   const max = () => Math.max(1, ...props.rows.map((r) => r.value));
   const sum = () => props.rows.reduce((a, r) => a + r.value, 0);
   return (
     <Show when={props.rows.length > 0} fallback={<Empty text={props.empty} />}>
-      <div class="sc-list-wrap" onMouseLeave={() => setHi(null)}>
+      <div
+        class="sc-list-wrap"
+        onMouseLeave={() => {
+          setHi(null);
+          setPt(null);
+        }}
+      >
         <ul class="sc-list" aria-label={props.label}>
           <For each={props.rows}>
             {(r, i) => {
               const pick = () => (props.onPick && r.name !== "other" ? () => props.onPick!(r.name) : undefined);
               return (
                 <li
-                  title={`${r.name}: ${r.text}${r.sub ? ` (${r.sub})` : ""}`}
                   classList={{ "sc-flag": !!r.flagged, "sc-pick": !!pick() }}
                   data-hot={hi() === i() ? "" : undefined}
                   tabindex={pick() ? 0 : undefined}
                   role={pick() ? "button" : undefined}
-                  onMouseEnter={() => setHi(i())}
-                  onFocus={() => setHi(i())}
+                  onMouseEnter={(e) => {
+                    setHi(i());
+                    setPt(cursorPt(e));
+                  }}
+                  onMouseMove={(e) => setPt(cursorPt(e))}
+                  onFocus={() => {
+                    setHi(i());
+                    setPt(null);
+                  }}
                   onBlur={() => setHi((cur) => (cur === i() ? null : cur))}
                   onClick={() => pick()?.()}
                   onKeyDown={(e) => {
@@ -334,7 +408,7 @@ export function BarList(props: {
             const r = () => props.rows[hi()!]!;
             const share = () => (sum() > 0 ? `${Math.round((r().value / sum()) * 1000) / 10}%` : "");
             return (
-              <div class="sc-tip sc-tip-list" role="status">
+              <div class="sc-tip sc-tip-list" role="status" style={pt() ? cursorTipStyle(pt()!, 260, 36) : undefined}>
                 <span class="sc-swatch" style={{ background: r().flagged ? "var(--error)" : props.color }} /> <b>{r().name}</b>: {r().text}
                 {r().sub ? ` · ${r().sub}` : ""}
                 {share() ? ` (${share()})` : ""}

@@ -135,6 +135,7 @@ export function Select(props: SelectProps): JSX.Element {
     setOpen(true);
     // The list closes when the focus leaves the control, so the control must have it.
     if (document.activeElement !== btn) btn?.focus({ preventScroll: true });
+    if (all().length > LONG) queueMicrotask(() => filterEl?.focus?.({ preventScroll: true }));
   };
   const close = (refocus: boolean) => {
     setOpen(false);

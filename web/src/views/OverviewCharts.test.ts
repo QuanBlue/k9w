@@ -68,13 +68,18 @@ describe("overview charts", () => {
     expect(root.props["aria-label"]).toBe("CPU: 1/4 cores");
     expect(findAll(g.root, "i")[0]!.props.style).toEqual({ width: "25%" });
     const tick = findAll(g.root, "b")[0]!;
-    expect(tick.props.title).toBe("requests 100%");
+    expect(tick.props.title).toBeUndefined();
     expect(tick.props.style).toEqual({ left: "100%" });
 
-    // Hover shows .ov-chart-tip and leave hides it
+    // Hover shows .ov-chart-tip and tracks cursor; leave hides it
     expect(findAll(g.root, "span").find((s) => s.props.class === "ov-chart-tip")).toBeUndefined();
-    root.props.onMouseEnter();
-    expect(textOf(findAll(g.root, "span").find((s) => s.props.class === "ov-chart-tip")!)).toBe("CPU: 1/4 cores · requests 100%");
+    root.props.onMouseEnter({ clientX: 180, clientY: 240 });
+    let gtip = findAll(g.root, "span").find((s) => s.props.class === "ov-chart-tip")!;
+    expect(gtip.props.style.position).toBe("fixed");
+    expect(textOf(gtip)).toBe("CPU: 1/4 cores · requests 100%");
+    root.props.onMouseMove({ clientX: 210, clientY: 250 });
+    gtip = findAll(g.root, "span").find((s) => s.props.class === "ov-chart-tip")!;
+    expect(gtip.props.style.left).toBe("224px");
     root.props.onMouseLeave();
     expect(findAll(g.root, "span").find((s) => s.props.class === "ov-chart-tip")).toBeUndefined();
     g.dispose();
@@ -101,14 +106,16 @@ describe("overview charts", () => {
       [0, 75, "var(--ok)"],
       [75, 25, "var(--err)"],
     ]);
-    expect(findAll(t.root, "title").map(textOf)).toEqual(["Running: 3 of 4", "Failed: 1 of 4"]);
+    expect(findAll(t.root, "title")).toHaveLength(0);
     const legend = findAll(t.root, "span").filter((s) => s.props.classList && "ov-zero" in s.props.classList);
     expect(legend.map((s) => s.props.classList["ov-zero"])).toEqual([false, true, false]);
     expect(textOf(legend[0]!)).toBe("Running 3");
 
-    // Hover segment shows .ov-chart-tip with breakdown; leave hides it
-    rects[0]!.props.onMouseEnter();
-    expect(textOf(findAll(t.root, "span").find((s) => s.props.class === "ov-chart-tip")!)).toContain("Running: 3 of 4 (75%)");
+    // Hover segment shows .ov-chart-tip with breakdown and fixed cursor coords; leave hides it
+    rects[0]!.props.onMouseEnter({ clientX: 160, clientY: 260 });
+    const stip = findAll(t.root, "span").find((s) => s.props.class === "ov-chart-tip")!;
+    expect(stip.props.style.position).toBe("fixed");
+    expect(textOf(stip)).toContain("Running: 3 of 4 (75%)");
     findAll(t.root, "span")[0]!.props.onMouseLeave();
     expect(findAll(t.root, "span").find((s) => s.props.class === "ov-chart-tip")).toBeUndefined();
     t.dispose();
@@ -237,6 +244,10 @@ describe("overview timeline", () => {
     hitsOf(t.root)[11]!.props.onMouseEnter();
     await flush();
     expect(tip.style).toEqual({ left: "796px", top: "56px" });
+    // Moving the pointer follows the cursor
+    box.props.onMouseMove({ clientX: 400, clientY: 300 });
+    await flush();
+    expect(tip.style).toEqual({ left: "414px", top: "238px" });
     expect(findAll(t.root, "g").find((g) => g.props["data-slot"] === 11)!.props.classList).toEqual({ hi: true, pinned: false });
     // A click picks the slot, not the card's click.
     const e = ev();

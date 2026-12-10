@@ -33,4 +33,4 @@
 
 ---
 
-Current release: [**v0.1.4**](https://github.com/QuanBlue/k9w/releases/tag/v0.1.4)
+Current release: [**v0.1.5**](https://github.com/QuanBlue/k9w/releases/tag/v0.1.5)

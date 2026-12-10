@@ -2,7 +2,7 @@
 
 > What changed in each version, what a release publishes and how it is cut.
 
-**On this page:** [v0.1.4 (2026-12-09)](#v014-2026-12-09) · [v0.1.3 (2026-12-07)](#v013-2026-12-07) · [Earlier versions](#earlier-versions) · [What a release publishes](#what-a-release-publishes) · [How a release is cut](#how-a-release-is-cut)
+**On this page:** [v0.1.5 (2026-12-10)](#v015-2026-12-10) · [v0.1.4 (2026-12-09)](#v014-2026-12-09) · [v0.1.3 (2026-12-07)](#v013-2026-12-07) · [Earlier versions](#earlier-versions) · [What a release publishes](#what-a-release-publishes) · [How a release is cut](#how-a-release-is-cut)
 
 All changes: [CHANGELOG.md](https://github.com/QuanBlue/k9w/blob/master/CHANGELOG.md). Downloads: [GitHub Releases](https://github.com/QuanBlue/k9w/releases).
 
@@ -12,6 +12,16 @@ Versions follow Semantic Versioning. Before 1.0, a minor version may change flag
 <img src="images/social-preview.png" alt="k9w: the k9s workflow in your browser" width="800"><br>
 <em>k9w, the k9s workflow in your browser.</em>
 </p>
+
+## v0.1.5 (2026-12-10)
+
+- **Helm multi-cluster, Telegram tokens & chart cleanup (`clusters.remote`, `alerts.telegram.tokens`)**: declarative static remote clusters with Secret-backed credentials (`<fullname>-clusters-creds` or `existingSecret`) via `--clusters-config`, per-cluster Telegram bot tokens (`alerts.telegram.token`, `alerts.telegram.tokens`, `alerts.telegram.existingTokensSecret`), consolidated `audit.persistence`, documented `auth.groups`, and dependency updates.
+- **Live in-cluster runtime settings (`k9w-settings`) & display timezone (`--timezone`)**: `k9w:super-admin` can edit runtime-safe Security and Server settings in-cluster without pod restarts, and configure canonical world IANA timezones with UTC/local toggles across logs, audit, statistics, alerts, history, and backup views.
+- **Telegram bot memory & command menu**: added a 2-hour shared group+cluster conversation window, `/new` and `/reset` commands plus inline **New chat** button, and automatic BotFather command menu registration (`setMyCommands`).
+- **Admin console & UI/UX consolidation**: folded **Alerts** status into **Admin > Clusters** (`8` sections for super-admins), merged **Label & colour** and **RBAC YAML** into **General** / **Access** tabs, added Edit → Test → Save masked credentials and connection testing before saving Metrics source / Alerts, unified searchable dropdowns and green/red toggles, added cursor-following chart tooltips, `<Extend session>` expiry banner, viewport-centred `?` help modal, paused log ring buffer, k9s-style marked-row colours, and updated `k9w` ASCII wordmark.
+- **Unit test coverage**: `100.0%` statement coverage across Go packages and `100%` Statements/Functions/Lines coverage across Web unit tests.
+
+Full release notes: [CHANGELOG.md](https://github.com/QuanBlue/k9w/blob/master/CHANGELOG.md).
 
 ## v0.1.4 (2026-12-09)
 

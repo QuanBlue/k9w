@@ -1,6 +1,6 @@
 # Features
 
-> What k9w **v0.1.4** does: browse, operate and secure Kubernetes clusters from a browser tab.
+> What k9w **v0.1.5** does: browse, operate and secure Kubernetes clusters from a browser tab.
 
 **On this page:** [Feature map](#feature-map) · [Browse](#browse) · [Operate](#operate) · [Overview](#overview) · [Right-sizing](#rightsizing) · [Multi-cluster](#multi-cluster) · [Access control](#access) · [Sign-in](#sign-in) · [AI Assistant](#ai) · [Telegram alerts](#alerts) · [Admin console](#admin) · [Audit and backup](#audit) · [Look and feel](#look) · [Deploy](#deploy) · [Compared with k9s](#compared-with-k9s)
 
@@ -22,7 +22,7 @@ k9w is one static binary with a Go backend and an embedded web frontend. It foll
 | [Sign-in](#sign-in) | TOTP, passkeys, step-up, session list | [Security](Security) |
 | [AI Assistant](#ai) | Investigates and proposes, cannot write; right-sizing tool and Telegram chat | [AI Assistant](AI-Assistant) |
 | [Telegram alerts](#alerts) | Per-cluster alerts and a read-only group assistant | [Admin Console](Admin-Console) |
-| [Admin console](#admin) | Nine sections for accounts, clusters, alerts and settings | [Admin Console](Admin-Console) |
+| [Admin console](#admin) | Eight sections for accounts, clusters, alerts and settings | [Admin Console](Admin-Console) |
 | [Audit and backup](#audit) | Audit log, usage & security statistics, encrypted backups | [Backup and Restore](Backup-and-Restore) |
 | [Look and feel](#look) | k9s keys, command bar, 45 themes, right-click menu | [Keybindings](Keybindings) |
 | [Deploy](#deploy) | Helm chart, local mode, signed images | [Installation](Installation) |
@@ -200,7 +200,7 @@ k9w is one static binary with a Go backend and an embedded web frontend. It foll
 
 ## <img src="images/icon-scroll-text.svg" alt="" width="22"> Per-cluster Telegram alerts (opt-in)
 
-- **Configured per cluster** in Admin > Alerts or Admin > Clusters (<kbd>n</kbd>): each cluster has its own switch, bot token, linked Telegram group, rules, thresholds, namespace filters, repeat interval, hourly cap and group assistant settings. Clusters can share a bot token or group explicitly.
+- **Configured per cluster** in Admin > Clusters (<kbd>n</kbd>): each cluster has its own switch, bot token, linked Telegram group, rules, thresholds, namespace filters, repeat interval, hourly cap and group assistant settings. Clusters can share a bot token or group explicitly.
 - **Rules:** crash loops, OOM kills, pods Failed, nodes NotReady, volumes almost full (primary cluster, needs `volumeStats.enabled`), TLS certificates expiring (needs `alerts.certificateExpiry`) and suspected attacks (routed per cluster). Grouped within 2 minutes, repeated while open, followed by a "resolved" message. Message footers name the cluster only.
 - **Outbound HTTPS only:** long polling to `api.telegram.org` (one poller per unique bot token; with several replicas, one leader polls).
 - **Group assistant:** members of a linked group can ask `/ask <question>`, reply to a bot message, `@mention` the bot or press **Ask AI** under an alert. Read-only under the cluster's configured group role (`viewer` by default) and namespace scope, never reads Secrets, cannot propose or make changes, rate limited and audited without message text.
@@ -209,10 +209,10 @@ k9w is one static binary with a Go backend and an embedded web frontend. It foll
 
 ## <img src="images/icon-shield-check.svg" alt="" width="22"> Admin console
 
-- Open it with `:admin`. Super-admins see **Users, Clusters, Security, Server, AI, Alerts, Backup, Statistics and Audit log** (`1`–`9`).
-- k9w cluster admins see **Users, Clusters, Alerts, Statistics and Audit log** (`1`–`5`), for their own clusters.
+- Open it with `:admin`. Super-admins see **Users, Clusters, Security, Server, AI, Backup, Statistics and Audit log** (`1`–`8`).
+- k9w cluster admins see **Users, Clusters, Statistics and Audit log** (`1`–`4`), for their own clusters.
 - Changes need a second-factor verification from the last 5 minutes.
-- In a cluster, Security and Server are read-only (they come from chart values).
+- In a cluster, runtime-safe **Security** and **Server** settings apply live across replicas via Secret `k9w-settings`; deployment/Helm-only values remain read-only.
 
 <p align="center">
 <img src="images/admin-users.png" alt="Admin console: users and groups" width="800"><br>

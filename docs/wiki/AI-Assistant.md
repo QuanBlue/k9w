@@ -101,7 +101,7 @@ A card expires after 10 minutes. On a read-only server (the default) a proposal 
 
 ## Telegram group assistant
 
-When per-cluster Telegram alerts are enabled and a Telegram group is linked in Admin > Alerts or Admin > Clusters (`n`), group members can ask the assistant about that cluster directly in Telegram:
+When per-cluster Telegram alerts are enabled and a Telegram group is linked in Admin > Clusters (`n`), group members can ask the assistant about that cluster directly in Telegram:
 
 - **How to ask:** send `/ask <question>` (or `/ask <cluster> <question>` when one group is linked to several clusters), reply to an alert or a bot answer to continue the conversation, `@mention` the bot (requires BotFather privacy mode off or making the bot a group admin), or tap **Ask AI** under an alert. Answers carry a cluster-only footer (`k9w AI · <cluster>`).
 - **Read-only and scoped:** each cluster uses its own group identity (`_telegram` on the primary cluster, `_telegram-<cluster>` on remote clusters) with a role set by a `k9w:super-admin` (`viewer` by default, `editor` or `admin` — never `cluster-admin` or `super-admin`) and an optional namespace allowlist. Whatever the role, k9w blocks Secrets and Helm values/manifests, restricts reads to listed namespaces (and blocks cluster-scoped objects when namespaces are listed), disables all writes and proposals, enforces the assistant's security policy, and forces secret redaction.

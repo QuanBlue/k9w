@@ -28,6 +28,7 @@ This page lists the settings people change most. The full lists are the [chart R
 | `ai.enabled` | `false` | `--feature-ai` | The AI assistant |
 | `rightsizing.enabled` | `false` | `--rightsizing` | Right-sizing and sizing report (default of the runtime switch in Admin > Clusters) |
 | `alerts.enabled` | `false` | `--alerts` | Primary cluster's default Telegram alerts switch, primary alert RBAC and Telegram egress |
+| `timezone` | `""` | `--timezone` | Display IANA timezone across Statistics, Audit log, Alerts, History, Backup and Logs |
 
 A disabled feature is refused by the server, not only hidden.
 
@@ -109,17 +110,25 @@ On by default for k9w's own cluster (remote clusters have no history). Sealed in
 
 ## Telegram alerts (`alerts`)
 
-Configured independently per cluster in Admin > Alerts or Admin > Clusters (`n`).
+Configured independently per cluster in Admin > Clusters (`n`).
 
 | Value | Default | Flag | Purpose |
 |---|---|---|---|
 | `alerts.enabled` | `false` | `--alerts` | Default of the primary cluster's switch (console switch overrides; remote clusters default off), primary alert RBAC and Telegram egress |
-| `alerts.telegram.existingSecret` | `""` | `--alerts-telegram-token-file` | Optional Secret in the release namespace for the primary cluster's bot token (wins over the console token; key `alerts.telegram.tokenKey`, default `token`) |
+| `alerts.telegram.token`, `tokens`, `existingTokensSecret` | `""` / `{}` | `--alerts-telegram-tokens-dir` | Per-cluster Telegram bot tokens mounted at `/etc/k9w/alerts/tokens/<cluster id>` (stored in `<fullname>-alerts-tokens` or `existingTokensSecret`) |
+| `alerts.telegram.existingSecret` | `""` | `--alerts-telegram-token-file` | Legacy Secret in the release namespace for the primary cluster's bot token (wins over the tokens dir and console token; key `alerts.telegram.tokenKey`, default `token`) |
 | `alerts.telegram.pollTimeout` | `30s` | `--alerts-telegram-poll-timeout` | Telegram `getUpdates` long-poll timeout (`1s` to `50s`) |
 | `alerts.rateLimit.questionsPerHour` | `20` | `--alerts-questions-per-hour` | Group assistant limit per hour (`1` to `1000`) |
 | `alerts.rateLimit.questionsPerUserPerMinute` | `5` | `--alerts-questions-per-user-minute` | Group assistant limit per Telegram user per minute (`1` to `100`) |
 | `alerts.publicURL` | `""` | `--alerts-public-url` | Base URL for links in Telegram messages (empty: `externalURL`) |
 | `alerts.certificateExpiry` | `false` | — | Grants k9w's ServiceAccount `list` on Secrets cluster-wide to check TLS certificate expiry dates |
+
+## Declarative remote clusters (`clusters`)
+
+| Value | Default | Flag | Purpose |
+|---|---|---|---|
+| `clusters.allowCidrs`, `denyCidrs` | `[]` | `--cluster-allow-cidrs`, `--cluster-deny-cidrs` | Allowed and refused remote Kubernetes API CIDR ranges |
+| `clusters.remote` | `[]` | `--clusters-config` | Declarative remote clusters with optional `existingSecret`, per-cluster `access` rows, `label` and `color` (read-only in Admin > Clusters) |
 
 ## NetworkPolicy
 

@@ -69,7 +69,7 @@ Investigates with your own permissions, cannot write, proposes fixes that you co
 
 | Area | State |
 |---|---|
-| Latest release | **v0.1.4** ([changelog](https://github.com/QuanBlue/k9w/blob/master/CHANGELOG.md)). The `edge` image follows `master` |
+| Latest release | **v0.1.5** ([changelog](https://github.com/QuanBlue/k9w/blob/master/CHANGELOG.md)). The `edge` image follows `master` |
 | Maturity | Early development (v0.1) |
 | In-cluster mode | Tested on kind only, not on a production or managed cluster |
 | Several replicas | New and not tested under load |

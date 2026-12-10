@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { adminRoute } from "../admin";
+import { takeSettingFocus } from "../adminSettings";
 import { ApiError, CLUSTER_ADMIN_ONLY, type AdminCluster, type AdminGroup, type AdminUser, type SignInStatus } from "../api";
 import { CLOSED, OPEN } from "../groups";
 import type { Binding } from "../keys";
@@ -177,6 +179,7 @@ const sampleCluster: AdminCluster = {
 function setup(opts: { groups?: string[]; adminClusters?: string[]; inCluster?: boolean; mode?: string } = {}) {
   let view: ViewHandle | null = null;
   const flash = vi.fn();
+  const navigate = vi.fn();
   const env = {
     me: {
       username: "admin",
@@ -188,6 +191,7 @@ function setup(opts: { groups?: string[]; adminClusters?: string[]; inCluster?: 
       features: {},
       csrfToken: "",
     },
+    router: { navigate },
     flash,
     setView: (v: ViewHandle | null) => {
       view = v;
@@ -204,7 +208,7 @@ function setup(opts: { groups?: string[]; adminClusters?: string[]; inCluster?: 
       }) as any,
     root,
   );
-  return { root, env, flash, view: () => view!, dispose };
+  return { root, env, flash, navigate, view: () => view!, dispose };
 }
 
 beforeEach(() => {
@@ -306,6 +310,15 @@ describe("UsersView", () => {
     expect(txt).toContain("1 passkey made for another host name");
     expect(txt).toContain("k9w:super-admin only:");
     expect(txt).toContain("Clusters:");
+
+    const jumpBtns = findAll(t.root, "button").filter((b) => String(b.props.class ?? "").includes("banner-jump"));
+    expect(jumpBtns).toHaveLength(2);
+    jumpBtns[0]!.props.onClick();
+    expect(takeSettingFocus()).toBe("trusted-proxies");
+    jumpBtns[1]!.props.onClick();
+    expect(takeSettingFocus()).toBe("external-url");
+    expect(t.navigate).toHaveBeenCalledTimes(2);
+    expect(t.navigate).toHaveBeenLastCalledWith(adminRoute("server"));
 
     // cellClass in tree mode
     expect(h.frameProps.cellClass("NAME", `${OPEN} k9w:viewer`)).toBe("grp");

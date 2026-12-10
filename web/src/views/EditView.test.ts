@@ -168,13 +168,23 @@ afterEach(() => {
 
 describe("EditView", () => {
   it("handles disabled mode, cluster-scoped resources, and secret reveal confirmation", async () => {
+    vi.stubGlobal("localStorage", {
+      getItem: () => {
+        throw new Error("storage blocked");
+      },
+      setItem: () => {
+        throw new Error("storage blocked");
+      },
+    });
     const tDis = setup({ features: { readOnly: true } });
     expect(textOf(tDis.root)).toContain("read-only");
     tDis.view().act({ action: "apply" } as Binding, {} as KeyboardEvent);
     tDis.view().act({ action: "reveal" } as Binding, {} as KeyboardEvent);
     tDis.view().act({ action: "other" as any } as Binding, {} as KeyboardEvent);
-    tDis.view().act({ action: "escape" } as Binding, {} as KeyboardEvent);
+    tDis.view().act({ action: "exQuit" } as Binding, {} as KeyboardEvent);
     expect(tDis.back).toHaveBeenCalledTimes(1);
+    tDis.view().act({ action: "escape" } as Binding, {} as KeyboardEvent);
+    expect(tDis.back).toHaveBeenCalledTimes(2);
     tDis.dispose();
 
     // Secret confirm phase -> reveal -> ready -> secret banner -> save (:w) re-fetches unmasked
@@ -247,11 +257,24 @@ describe("EditView", () => {
     expect(h.editorSetVim).toHaveBeenLastCalledWith(true);
     t.back.mockClear();
 
-    // exWrite / exWriteQuit / exQuit actions
+    // exWrite / exWriteQuit / exQuit actions & editor toolbar Apply / Apply & Back buttons
     h.applyYaml.mockResolvedValue({ yaml: "v1" });
     t.view().act({ action: "exWrite" } as Binding, {} as KeyboardEvent);
     await flush();
     expect(h.applyYaml).toHaveBeenCalled();
+
+    t.view().act({ action: "exWriteQuit" } as Binding, {} as KeyboardEvent);
+    await flush();
+    expect(t.back).toHaveBeenCalledTimes(1);
+    t.view().act({ action: "exQuit" } as Binding, {} as KeyboardEvent);
+    expect(t.back).toHaveBeenCalledTimes(2);
+    t.back.mockClear();
+
+    const applyBackBtn = findAll(t.root, "button").find((b) => String(b.props.class ?? "").includes("editor-apply-back"))!;
+    applyBackBtn.props.onClick();
+    await flush();
+    expect(t.back).toHaveBeenCalledTimes(1);
+    t.back.mockClear();
 
     // Clean guard & beforeunload
     expect(h.routerGuard!({}, vi.fn())).toBe(true);
@@ -263,6 +286,12 @@ describe("EditView", () => {
     h.editorText = "v2";
     h.editorCallbacks.onChange();
     expect(textOf(t.root)).toContain("modified");
+    const applyBtn = findAll(t.root, "button").find((b) => String(b.props.class ?? "").split(/\s+/).includes("editor-apply"))!;
+    h.applyYaml.mockResolvedValueOnce({ yaml: "v2" });
+    applyBtn.props.onClick();
+    await flush();
+    h.editorText = "v2b";
+    h.editorCallbacks.onChange();
 
     // Dirty beforeunload prevents default
     const unloadDirty = { preventDefault: vi.fn(), returnValue: "x" } as unknown as BeforeUnloadEvent;
@@ -365,16 +394,56 @@ describe("EditView", () => {
     await flush();
     expect(h.conflictProps?.message).toBe("still conflicting");
 
-    // ConflictDialog onClose, then onOverwrite (re-fetches version, merges, and applies)
+    // ConflictDialog onClose, onCopyMine (success & failure), then onOverwrite (missing RV, error, busy guard, success)
     h.conflictProps.onClose();
     await flush();
-    h.applyYaml.mockRejectedValueOnce(new ApiError(409, "edit_conflict", "still conflicting")).mockResolvedValueOnce({ yaml: "overwritten" });
+    h.applyYaml.mockRejectedValueOnce(new ApiError(409, "edit_conflict", "still conflicting"));
     h.rebase.mockReturnValueOnce(null);
-    h.getObjectYaml.mockResolvedValueOnce({ yaml: "theirs-2" }).mockResolvedValueOnce({ yaml: "theirs-3" });
-    h.withVersionOf.mockReturnValueOnce("mine-v3");
+    h.getObjectYaml.mockResolvedValueOnce({ yaml: "theirs-2" });
     h.editorCallbacks.onWrite();
     await flush();
+
+    // onCopyMine success & failure
+    const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("denied"));
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    h.conflictProps.onCopyMine();
+    await flush();
+    expect(t.flash).toHaveBeenLastCalledWith("copied your YAML");
+    h.conflictProps.onCopyMine();
+    await flush();
+    expect(t.flash).toHaveBeenLastCalledWith("could not copy YAML", "warn");
+
+    // onOverwrite when withVersionOf returns null -> sets error and closes dialog
+    h.getObjectYaml.mockResolvedValueOnce({ yaml: "theirs-null" });
+    h.withVersionOf.mockReturnValueOnce(null);
     await h.conflictProps.onOverwrite();
+    await flush();
+    expect(textOf(t.root)).toContain("cannot overwrite automatically");
+
+    // Re-open conflict dialog, then onOverwrite when fetchYaml rejects
+    h.applyYaml.mockRejectedValueOnce(new ApiError(409, "edit_conflict", "still conflicting"));
+    h.rebase.mockReturnValueOnce(null);
+    h.getObjectYaml.mockResolvedValueOnce({ yaml: "theirs-2" });
+    h.editorCallbacks.onWrite();
+    await flush();
+    h.getObjectYaml.mockRejectedValueOnce(new Error("fetch failed"));
+    await h.conflictProps.onOverwrite();
+    await flush();
+    expect(textOf(t.root)).toContain("fetch failed");
+
+    // Re-open conflict dialog, test double-click busy guard and successful overwrite
+    h.applyYaml.mockRejectedValueOnce(new ApiError(409, "edit_conflict", "still conflicting")).mockResolvedValueOnce({ yaml: "overwritten" });
+    h.rebase.mockReturnValueOnce(null);
+    h.getObjectYaml.mockResolvedValueOnce({ yaml: "theirs-2" });
+    h.editorCallbacks.onWrite();
+    await flush();
+    let resolveOw!: (v: any) => void;
+    h.getObjectYaml.mockImplementationOnce(() => new Promise((r) => (resolveOw = r)));
+    h.withVersionOf.mockReturnValueOnce("mine-v3");
+    const ow1 = h.conflictProps.onOverwrite();
+    void h.conflictProps.onOverwrite(); // busy() guard
+    resolveOw({ yaml: "theirs-3" });
+    await ow1;
     await flush();
     expect(h.withVersionOf).toHaveBeenCalledWith(expect.any(String), "theirs-3");
     expect(h.editorSetValue).toHaveBeenCalledWith("mine-v3");
@@ -516,6 +585,23 @@ describe("EditView", () => {
     await flush();
     tU6.dispose();
     rejectAdopt(new Error("late adopt err"));
+    await flush();
+
+    // Unmount during ConflictDialog onOverwrite fetchYaml
+    h.getObjectYaml.mockResolvedValueOnce({ yaml: "init" });
+    const tU7 = setup();
+    await flush();
+    h.applyYaml.mockRejectedValueOnce(new ApiError(409, "edit_conflict", "c"));
+    h.getObjectYaml.mockResolvedValueOnce({ yaml: "theirs" });
+    h.rebase.mockReturnValueOnce(null);
+    h.editorCallbacks.onWrite();
+    await flush();
+    let resolveOwUnmount!: (v: any) => void;
+    h.getObjectYaml.mockImplementationOnce(() => new Promise((r) => (resolveOwUnmount = r)));
+    const pOwUnmount = h.conflictProps.onOverwrite();
+    tU7.dispose();
+    resolveOwUnmount({ yaml: "theirs-late" });
+    await pOwUnmount;
     await flush();
   });
 });

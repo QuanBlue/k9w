@@ -527,21 +527,33 @@ describe("main root", () => {
     expect(textOf(h.root!)).toContain("<Extend session>");
     expect(textOf(h.root!)).not.toContain("<Sign in again>");
 
-    // Run insideFrame placement callback and check it selected .frame:not(.admin-side)
+    // Run insideFrame placement callback before style exists (hits !st guard), then with style (selects .frame:not(.admin-side))
     const toast = findAll(h.root!, "div").find((d) => d.props["data-session-warning"] !== undefined)! as any;
+    rafCbs.forEach((cb) => cb(0));
     toast.style = {};
     rafCbs.forEach((cb) => cb(0));
     expect(queried[0]).toBe(".frame:not(.admin-side)");
     expect(toast.style.right).toBe("28px");
     expect(toast.style.bottom).toBe("28px");
 
-    // Clicking <Extend session> sends non-background /api/me and clears warning once server slides idleExpiresAt
+    // Clicking <Extend session> sends non-background /api/me, ignores concurrent clicks, and clears warning once server slides idleExpiresAt
+    let holdExtend!: (r: Response) => void;
+    vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+      const p = String(path);
+      if (p.endsWith("/api/me")) {
+        meHeaders.push(init?.headers as any);
+        return new Promise<Response>((r) => (holdExtend = r));
+      }
+      return jsonRes({});
+    });
     idleIso = new Date(now + 30 * 60_000).toISOString();
     meHeaders.length = 0;
     const extBtn = findAll(h.root!, "button").find((b) => textOf(b).includes("Extend session"))!;
     extBtn.props.onClick();
+    extBtn.props.onClick(); // ignored while extending() is true
+    await vi.waitFor(() => expect(meHeaders.length).toBe(1));
+    holdExtend(jsonRes({ username: "alice", csrfToken: "t", mode: "local", expiresAt: farAbs, idleExpiresAt: idleIso }));
     for (let i = 0; i < 40; i++) await Promise.resolve();
-    expect(meHeaders.length).toBeGreaterThanOrEqual(1);
     expect(meHeaders.every((hdr) => !hdr?.["X-K9w-Background"])).toBe(true);
     expect(textOf(h.root!)).not.toContain("Your session ends at");
   });

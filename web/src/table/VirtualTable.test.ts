@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createRoot } from "solid-js";
+import { createRoot, createSignal } from "solid-js";
 import type { Node as BaseNode } from "../test/renderer";
 import { setRowMenuSource } from "../components/ContextMenu";
 
@@ -265,11 +265,14 @@ describe("VirtualTable", () => {
     let m!: ReturnType<typeof createTableModel>;
     const root = createNode("root");
     domState.actWidths = [120];
+    let setShowActs!: (b: boolean) => void;
 
     const dispose = createRoot((d) => {
       m = createTableModel();
       m.apply({ id: "1", t: "cols", cols: [{ name: "NAME", priority: 0 }] });
       m.apply({ id: "1", t: "rows", rows: [] });
+      const [showActs, setS] = createSignal(true);
+      setShowActs = setS;
       const rDispose = render(
         () =>
           createComponent(VirtualTable as any, {
@@ -277,7 +280,9 @@ describe("VirtualTable", () => {
             id: "adm",
             label: "Admin",
             empty: "Nothing here",
-            rowActions: (k: string) => `act-${k}`,
+            get rowActions() {
+              return showActs() ? (k: string) => `act-${k}` : undefined;
+            },
           }) as any,
         root,
       );
@@ -300,6 +305,9 @@ describe("VirtualTable", () => {
     expect(textOf(row)).toContain("act-a1");
     const cell = allNodes(row, (n) => n.props.role === "gridcell")[0]!;
     expect(cell.props.title).toBe("very-long-account-name");
+
+    setShowActs(false);
+    expect(textOf(row)).not.toContain("act-a1");
 
     dispose();
   });

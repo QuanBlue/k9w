@@ -32,6 +32,7 @@ vi.mock("../../api", async (orig) => {
     ...real,
     getNamespaces: async (o?: { cluster?: string }) => {
       h.nsCalls.push(o?.cluster ?? "");
+      if (h.refuseCall?.fn === "namespaces") throw h.refuseCall.err;
       return [...h.namespaces];
     },
   };
@@ -412,6 +413,12 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     const wrap = one(root, "class", "set-wrap al-dlg-wrap");
     const fire = (k: string, target?: unknown) => (wrap.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent(k, target));
 
+    // Clean Escape closes immediately via discard guard; clicking Keep/dirty Escape opens discard dialog.
+    const modal = one(root, "data-modal");
+    (modal.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("Escape"));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    onCancel.mockClear();
+
     // Link code via icon + inline callout.
     click(one(root, "data-act", "link"));
     await tick();
@@ -452,7 +459,6 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     expect(flash).toHaveBeenCalledWith("no changes to discard", "warn");
     click(one(root, "id", "al-on-crashloop"));
     // Requesting close while dirty triggers discard guard dialog rather than closing immediately.
-    const modal = one(root, "data-modal");
     (modal.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("Escape"));
     expect(onCancel).not.toHaveBeenCalled();
     fire("d");
@@ -610,7 +616,11 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     await tick();
     expect(textOf(root)).toContain("unlink boom");
 
-    // Exercise refresh icon + close keys × icon.
+    // Exercise refresh icon + toggle keys button open & closed.
+    click(one(root, "data-act", "keys"));
+    expect(byProp(root, "data-keys-panel")).toHaveLength(1);
+    click(one(root, "data-act", "keys"));
+    expect(byProp(root, "data-keys-panel")).toHaveLength(0);
     click(one(root, "data-act", "keys"));
     click(one(root, "aria-label", "Close keyboard shortcuts"));
     click(one(root, "data-act", "refresh"));
@@ -1048,5 +1058,204 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     expect(h.tokens).toEqual([["prod", "123456:FIRST-AUTO"]]);
     expect(textOf(one(dFirst.root, "class", "al-token-masked"))).toBe("••••••••••••");
     dispose();
+  });
+
+  it("covers NsMultiSelect keyboard/filter/custom-add/focusout/popup-close, namespaces error, inputBlurKeys, onOpenSetting, and save token error/unmount paths", async () => {
+    const downs = new Set<(e: unknown) => void>();
+    const focused = vi.fn();
+    vi.stubGlobal("window", {
+      addEventListener: (t: string, f: (e: unknown) => void) => t === "mousedown" && downs.add(f),
+      removeEventListener: (t: string, f: (e: unknown) => void) => t === "mousedown" && downs.delete(f),
+      innerHeight: 800,
+      innerWidth: 1200,
+    });
+    vi.stubGlobal("document", {
+      activeElement: null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      getElementById: () => ({ focus: focused, scrollIntoView: vi.fn() }),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    });
+    const contains = (a: Node, b: Node): boolean => a === b || a.kids.some((k) => contains(k, b));
+    const patchContains = (root: Node) => walk(root, () => true).forEach((n) => ((n as any).contains = (o: Node) => contains(n, o)));
+
+    // 1) getNamespaces failure -> empty list ("no namespaces loaded") & empty ArrowUp/ArrowDown + "press Enter to add"
+    h.refuseCall = { fn: "namespaces", err: new Error("ns unavailable") };
+    h.views.prod = makeView("prod", { ai: false });
+    const onOpenSetting = vi.fn();
+    const emptyNsRoot = createNode("root");
+    dispose = render(
+      () =>
+        createComponent(ClusterAlertsPanel as any, {
+          cluster: { id: "prod" },
+          onFlash: flash,
+          onOpenSetting,
+        }),
+      emptyNsRoot,
+    );
+    await tick();
+    h.refuseCall = null;
+
+    // Open Server -> feature-ai button when ai is false and onOpenSetting is provided
+    click(one(emptyNsRoot, "class", "btn banner-jump"));
+    expect(onOpenSetting).toHaveBeenCalledWith("feature-ai");
+
+    // inputBlurKeys on repeatHours & maxPerHour & podfailed threshold
+    const repIn = one(emptyNsRoot, "id", "al-in-repeat");
+    (repIn.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("a"));
+    (repIn.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("Enter"));
+    (one(emptyNsRoot, "id", "al-in-max").props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("Escape"));
+
+    const nsBtnEmpty = one(emptyNsRoot, "id", "al-in-ns");
+    (nsBtnEmpty.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("a")); // ignored when closed
+    (nsBtnEmpty.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("ArrowDown"));
+    expect(textOf(one(emptyNsRoot, "class", "k-pop al-ns-pop"))).toContain("no namespaces loaded");
+    const emptyFilter = one(emptyNsRoot, "class", "k-pop-filter");
+    (emptyFilter.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("ArrowDown"));
+    (emptyFilter.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("ArrowUp"));
+    (emptyFilter.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("Enter"));
+    (emptyFilter.props.onInput as (e: unknown) => void)({ currentTarget: { value: "ghost-ns" } });
+    expect(textOf(one(emptyNsRoot, "class", "k-pop al-ns-pop"))).toContain("press Enter to add");
+    (nsBtnEmpty.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("Escape"));
+    expect(byProp(emptyNsRoot, "class", "k-pop al-ns-pop")).toHaveLength(0);
+    dispose();
+
+    // 2) Full NsMultiSelect interaction with loaded namespaces: keyboard, filter, custom add, remove chip, mousemove, focusout, outside mousedown
+    const dNs = mountDialog();
+    await tick();
+    const nsBtn = one(dNs.root, "id", "al-in-ns");
+    (nsBtn.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("Enter"));
+    const pop = one(dNs.root, "class", "k-pop al-ns-pop");
+    const filterIn = one(pop, "class", "k-pop-filter");
+    const opts = walk(pop, (n) => n.props.role === "option");
+    (opts[1]!.props.onMouseMove as () => void)();
+    (filterIn.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("ArrowDown"));
+    (filterIn.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("ArrowUp"));
+    (filterIn.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("Enter")); // raw === "" -> toggles active ("api")
+    (filterIn.props.onInput as (e: unknown) => void)({ currentTarget: { value: "we" } });
+    expect(walk(one(dNs.root, "class", "k-pop al-ns-pop"), (n) => n.props.role === "option")).toHaveLength(1);
+    (filterIn.props.onInput as (e: unknown) => void)({ currentTarget: { value: "web" } });
+    (filterIn.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("Enter")); // single matching option
+    (filterIn.props.onInput as (e: unknown) => void)({ currentTarget: { value: "custom-ns, web, custom-two" } });
+    (filterIn.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("Enter")); // multi/custom add (triggers allOptions selected branch)
+    (filterIn.props.onInput as (e: unknown) => void)({ currentTarget: { value: ",,," } });
+    (filterIn.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("Enter")); // items.length === 0 fallback
+    (filterIn.props.onInput as (e: unknown) => void)({ currentTarget: { value: "" } });
+    (filterIn.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("Escape"));
+    expect(byProp(dNs.root, "class", "k-pop al-ns-pop")).toHaveLength(0);
+
+    // Chip × remove mousedown + click
+    const rmChip = one(dNs.root, "aria-label", "Remove custom-ns");
+    const mdChip = { preventDefault: vi.fn() };
+    (rmChip.props.onMouseDown as (e: unknown) => void)(mdChip);
+    expect(mdChip.preventDefault).toHaveBeenCalled();
+    click(rmChip);
+    expect(byProp(dNs.root, "aria-label", "Remove custom-ns")).toHaveLength(0);
+
+    // focusOut inside stays open, focusOut outside closes; usePopup outside mousedown closes
+    (nsBtn.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent(" "));
+    patchContains(dNs.root);
+    const wrapMulti = one(dNs.root, "class", "set-multi al-ns-multi");
+    (wrapMulti.props.onFocusOut as (e: { relatedTarget: unknown }) => void)({ relatedTarget: nsBtn });
+    expect(byProp(dNs.root, "class", "k-pop al-ns-pop")).toHaveLength(1);
+    (wrapMulti.props.onFocusOut as (e: { relatedTarget: unknown }) => void)({ relatedTarget: null });
+    expect(byProp(dNs.root, "class", "k-pop al-ns-pop")).toHaveLength(0);
+
+    click(nsBtn);
+    patchContains(dNs.root);
+    const outsideNode = createNode("outside");
+    downs.forEach((f) => f({ target: outsideNode, stopPropagation: vi.fn(), preventDefault: vi.fn() }));
+    expect(byProp(dNs.root, "class", "k-pop al-ns-pop")).toHaveLength(0);
+    dispose();
+
+    // 3) First-time setup (tokenSet: false): Enter on token row focuses #al-in-token (L912); standalone save token fail + throw
+    h.views.prod = makeView("prod", { tokenSet: false, tokenSource: undefined, linked: false });
+    const dTok = mountDialog();
+    await tick();
+    const wrapTok = one(dTok.root, "class", "set-wrap al-dlg-wrap");
+    (wrapTok.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("g"));
+    (wrapTok.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("j"));
+    focused.mockClear();
+    (wrapTok.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent("Enter"));
+    expect(focused).toHaveBeenCalled();
+
+    (one(dTok.root, "id", "al-in-token").props.onInput as (e: unknown) => void)({ currentTarget: { value: "123456:BAD-DRAFT" } });
+    const saveBtn = findAll(one(dTok.root, "aria-label", "Save actions"), "button")[0]!;
+    h.tokenTestResult = { ok: false, error: "bad draft" };
+    click(saveBtn);
+    await tick();
+    expect(flash).toHaveBeenLastCalledWith("bot token test failed: bad draft", "err");
+
+    h.refuseCall = { fn: "testToken", err: new Error("draft network") };
+    click(saveBtn);
+    await tick();
+    expect(flash).toHaveBeenLastCalledWith("bot token test failed: draft network", "err");
+    h.refuseCall = null;
+    dispose();
+
+    // 4) Standalone stored-token test throw + Embedded draft & stored-token test throw
+    h.views.prod = makeView("prod", { tokenSet: true, enabled: false });
+    const dStored = mountDialog();
+    await tick();
+    click(one(dStored.root, "id", "al-in-enabled"));
+    h.refuseCall = { fn: "testToken", err: new Error("stored network") };
+    click(findAll(one(dStored.root, "aria-label", "Save actions"), "button")[0]!);
+    await tick();
+    expect(flash).toHaveBeenLastCalledWith("bot token test failed: stored network", "err");
+    h.refuseCall = null;
+    dispose();
+
+    let emb: ClusterAlertsPanelHandle | undefined;
+    const embRoot = createNode("root");
+    dispose = render(
+      () =>
+        createComponent(ClusterAlertsPanel as any, {
+          cluster: { id: "prod" },
+          embedded: true,
+          onFlash: flash,
+          ref: (a: ClusterAlertsPanelHandle) => (emb = a),
+        }),
+      embRoot,
+    );
+    await tick();
+    click(one(embRoot, "id", "al-in-enabled"));
+    h.refuseCall = { fn: "testToken", err: new Error("stored emb err") };
+    expect(await emb!.save()).toBe("bot token test failed: stored emb err");
+    click(one(embRoot, "class", "btn al-token-edit"));
+    (one(embRoot, "id", "al-in-token").props.onInput as (e: unknown) => void)({ currentTarget: { value: "123456:EMB-ERR" } });
+    h.refuseCall = { fn: "testToken", err: new Error("draft emb err") };
+    expect(await emb!.save()).toBe("bot token test failed: draft emb err");
+    h.refuseCall = null;
+
+    // 5) Unmount while save() draft token test or stored token test is in-flight
+    let gate!: () => void;
+    h.tokenTestGate = new Promise<void>((r) => (gate = r));
+    const pDraftUnm = emb!.save();
+    dispose();
+    gate();
+    expect(await pDraftUnm).toBeNull();
+    h.tokenTestGate = null;
+
+    let emb2: ClusterAlertsPanelHandle | undefined;
+    const emb2Root = createNode("root");
+    dispose = render(
+      () =>
+        createComponent(ClusterAlertsPanel as any, {
+          cluster: { id: "prod" },
+          embedded: true,
+          onFlash: flash,
+          ref: (a: ClusterAlertsPanelHandle) => (emb2 = a),
+        }),
+      emb2Root,
+    );
+    await tick();
+    click(one(emb2Root, "id", "al-in-enabled"));
+    h.tokenTestGate = new Promise<void>((r) => (gate = r));
+    const pStoredUnm = emb2!.save();
+    dispose();
+    gate();
+    expect(await pStoredUnm).toBeNull();
+    h.tokenTestGate = null;
   });
 });

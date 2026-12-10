@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
-import { dots, levelOf, loadHistory, usageAlert, metricsMissing, NO_METRICS_REASON, push, PULSE_MIN_WIDTH, PULSE_RESERVE_FROM, pulseFits, saveHistory, shown, summary, yRange } from "./pulse";
+import { dots, levelOf, loadHistory, usageAlert, metricsMissing, NO_METRICS_REASON, push, PULSE_MIN_WIDTH, PULSE_RESERVE_FROM, pulseFits, sampleAge, saveHistory, shown, summary, yRange } from "./pulse";
 
 describe("header charts", () => {
   it("draws the charts from the minimum width up", () => {
@@ -58,6 +58,13 @@ describe("pulse summary and history", () => {
   it("keeps a capped history", () => {
     expect(push([1, 2, 3], 4, 3)).toEqual([2, 3, 4]);
     expect(push([], 1)).toEqual([1]);
+  });
+
+  it("formats sample ages across seconds, whole minutes, and mixed minutes/seconds", () => {
+    expect(sampleAge(9, 10)).toBe("now");
+    expect(sampleAge(8, 10)).toBe("15s ago");
+    expect(sampleAge(5, 10)).toBe("1m ago");
+    expect(sampleAge(4, 10)).toBe("1m 15s ago");
   });
 
   it("colours by k9s-like thresholds", () => {

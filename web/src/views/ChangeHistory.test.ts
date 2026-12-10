@@ -1,11 +1,14 @@
 import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { adminRoute } from "../admin";
+import { takeSettingFocus } from "../adminSettings";
 import { ApiError } from "../api";
 import type { ObjectHistory } from "../changes";
 import type { Binding } from "../keys";
 import type { ResourceInfo } from "../resources";
 import type { Route } from "../router";
-import { createComponent, createNode, render, textOf } from "../test/renderer";
+import { createComponent, createNode, findAll, render, textOf } from "../test/renderer";
+import { setUtcOverrideMode } from "../timezone";
 import ChangeHistory from "./ChangeHistory";
 import { EnvCtx, type Env, type ViewHandle } from "./env";
 
@@ -87,7 +90,10 @@ beforeEach(() => {
   h.frameProps = null;
   h.confirmProps = null;
 });
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  setUtcOverrideMode(false);
+  vi.useRealTimers();
+});
 
 describe("ChangeHistory", () => {
   it("lists the versions and diffs the one under the cursor", async () => {
@@ -272,5 +278,86 @@ describe("ChangeHistory: the rest", () => {
     expect(h.frameProps.m.selectedRow()?.name).toBe("old");
     expect(h.frameProps.error).toBeNull();
     t.dispose();
+  });
+
+  it("scrolls the diff on keys, toggles timezone, and offers the Security jump link to super-admins", async () => {
+    const t = setup();
+    // Toggling tz before data loads returns early cleanly
+    setUtcOverrideMode(true);
+    setUtcOverrideMode(false);
+    await vi.advanceTimersByTimeAsync(10);
+
+    // Mount bar and foot so interactive handlers run
+    const barRoot = createNode("bar");
+    const footRoot = createNode("foot");
+    const dBar = render(() => h.frameProps.bar, barRoot);
+    const dFoot = render(() => h.frameProps.foot, footRoot);
+
+    const tzBtn = findAll(barRoot, "button").find((b) => String(b.props.class ?? "").includes("chg-tz"))!;
+    const tzPd = vi.fn();
+    tzBtn.props.onMouseDown({ preventDefault: tzPd });
+    expect(tzPd).toHaveBeenCalledTimes(1);
+    tzBtn.props.onClick();
+    expect(h.frameProps.m.selectedRow()?.name).toBe("new");
+    tzBtn.props.onClick();
+
+    // Diff keyboard navigation (j/ArrowDown, k/ArrowUp, PageDown, PageUp, g/Home, G/End, Escape, other)
+    const pre = findAll(footRoot, "pre")[0]!;
+    const targetEl = { clientHeight: 100, scrollTop: 0, scrollHeight: 500 };
+    const send = (key: string) => {
+      const preventDefault = vi.fn();
+      const stopPropagation = vi.fn();
+      pre.props.onKeyDown({ key, currentTarget: targetEl, preventDefault, stopPropagation });
+      return { preventDefault, stopPropagation };
+    };
+    expect(send("j").preventDefault).toHaveBeenCalled();
+    expect(targetEl.scrollTop).toBe(36);
+    send("ArrowUp");
+    expect(targetEl.scrollTop).toBe(0);
+    send("PageDown");
+    expect(targetEl.scrollTop).toBe(85);
+    send("PageUp");
+    expect(targetEl.scrollTop).toBe(0);
+    send("End");
+    expect(targetEl.scrollTop).toBe(500);
+    send("Home");
+    expect(targetEl.scrollTop).toBe(0);
+    expect(send("Escape").preventDefault).toHaveBeenCalled();
+    expect(send("x").preventDefault).not.toHaveBeenCalled();
+
+    dBar();
+    dFoot();
+    t.dispose();
+
+    // Super-admin sees "Open Security ->" when reason is secrets_off (or disabled)
+    h.getHistory.mockResolvedValueOnce({ recording: false, reason: "secrets_off", restorable: false, versions: [] });
+    const navigate = vi.fn();
+    let view: ViewHandle | null = null;
+    const env = {
+      me: { mode: "local", groups: ["k9w:super-admin"], features: { readOnly: false } },
+      router: { navigate },
+      setView: (v: ViewHandle) => (view = v),
+      flash: vi.fn(),
+    } as unknown as Env;
+    const dAdmin = render(
+      () =>
+        createComponent(EnvCtx.Provider as any, {
+          value: env,
+          get children() {
+            return createComponent(ChangeHistory as any, { route: { ns: "default", resource: "secrets", name: "sec", view: "changes" }, res: cm });
+          },
+        }) as any,
+      createNode("root"),
+    );
+    await vi.advanceTimersByTimeAsync(10);
+    void view;
+    const adminBar = createNode("admin-bar");
+    const dAdminBar = render(() => h.frameProps.bar, adminBar);
+    const jump = findAll(adminBar, "button").find((b) => String(b.props.class ?? "").includes("banner-jump"))!;
+    jump.props.onClick();
+    expect(takeSettingFocus()).toBe("secret-history");
+    expect(navigate).toHaveBeenCalledWith(adminRoute("security"));
+    dAdminBar();
+    dAdmin();
   });
 });

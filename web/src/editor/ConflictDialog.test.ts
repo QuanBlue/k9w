@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createComponent, createNode, findAll, render, textOf } from "../test/renderer";
 import ConflictDialog from "./ConflictDialog";
 
@@ -20,7 +20,11 @@ vi.mock("../components/Dialogs", () => ({
 }));
 
 describe("ConflictDialog", () => {
-  it("focuses Keep editing on mount, toggles the diff view, and calls Reload / Keep editing", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("focuses Keep editing on mount, toggles the diff view, and calls Reload / Keep editing", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
     const root = createNode("root");
     const onReload = vi.fn();
     const onClose = vi.fn();
@@ -60,6 +64,12 @@ describe("ConflictDialog", () => {
     // Toggle diff off
     diffBtn().props.onClick();
     expect(findAll(root, "pre")).toHaveLength(0);
+
+    // Copy my YAML falls back to navigator.clipboard.writeText when onCopyMine is omitted
+    buttons().find((b) => plain(b) === "<Copy my YAML>")!.props.onClick();
+    await Promise.resolve();
+    expect(writeText).toHaveBeenCalledWith(mine);
+    expect(plain(buttons().find((b) => plain(b).includes("Copied"))!)).toBe("<Copied YAML>");
 
     // Reload and Keep editing buttons
     buttons().find((b) => plain(b) === "<Reload>")!.props.onClick();

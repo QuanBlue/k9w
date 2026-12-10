@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type AdminCluster, type ClusterTest, type SettingInfo, type SettingsState } from "../api";
 import type { Binding } from "../keys";
 import { CONNECTION_ADMIN_ONLY } from "../access";
-import { lookClass, rbacClass } from "../clusters";
+import { adminRoute } from "../admin";
+import { takeSettingFocus } from "../adminSettings";
+import { lookClass, presetClusterEdit, rbacClass, takeClusterEditPreset } from "../clusters";
 import { CLUSTER_PAGES, pageOfColumn } from "../glossary";
 import { createComponent, createNode, findAll, render, textOf } from "../test/renderer";
 import { ClustersView } from "./ClustersView";
@@ -825,5 +827,62 @@ describe("ClustersView notices, glossary and read-only modal", () => {
     dMiss();
 
     t.dispose();
+  });
+
+  it("populates alerts map, handles alerts overview errors, wires Alerts tab onChanged/onOpenSetting, opens cluster edit preset, and guards deleting managed clusters", async () => {
+    const primary = makeCluster({ id: "default", primary: true });
+    const managed = makeCluster({ id: "cfg", managed: true });
+    const prod = makeCluster({ id: "prod" });
+
+    // Non-empty alerts overview populates alertsMap; Alerts tab wires onChanged and super-admin onOpenSetting.
+    h.listAlertsOverview.mockResolvedValueOnce({
+      superAdmin: true,
+      clusters: [{ cluster: "prod", primary: false, enabled: true, enabledSource: "web", deploymentEnabled: false, tokenSet: true, linked: true, open: 2 }],
+    });
+    h.listAdminClusters.mockResolvedValue({ clusters: [primary, prod, managed], writable: true });
+    presetClusterEdit({ clusterId: "prod", tab: "rightsizing" });
+
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.editModalProps?.cluster?.id).toBe("prod");
+    expect(h.editModalProps?.initialTab).toBe("rightsizing");
+    h.editModalProps.onClose();
+
+    // Open Alerts tab as super-admin: invoke onChanged and onOpenSetting.
+    h.frameProps.m.selectKeyWhere((r: any) => r.uid === "prod");
+    t.view().act({ action: "clusterAlerts" } as Binding, {} as KeyboardEvent);
+    const alertsTab = h.editModalProps.extraTabs?.[0];
+    const tabRoot = createNode("tab");
+    const dt = render(() => alertsTab.render(), tabRoot);
+    await vi.advanceTimersByTimeAsync(10);
+    const loadsBefore = h.listAdminClusters.mock.calls.length;
+    h.alertsPanelProps.onChanged();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.listAdminClusters.mock.calls.length).toBeGreaterThan(loadsBefore);
+    h.alertsPanelProps.onOpenSetting("feature-ai");
+    expect(takeSettingFocus()).toBe("feature-ai");
+    expect(t.navigate).toHaveBeenCalledWith(adminRoute("server"));
+    dt();
+
+    // Config-managed clusters cannot be deleted from the UI.
+    h.frameProps.m.selectKeyWhere((r: any) => r.uid === "cfg");
+    t.view().act({ action: "clusterDelete" } as Binding, {} as KeyboardEvent);
+    expect(t.flash).toHaveBeenLastCalledWith(expect.stringContaining("managed by --clusters-config"), "warn");
+    t.dispose();
+
+    // Alerts overview failure is swallowed; preset without clusterId falls back to primary; restricted admin omits onOpenSetting.
+    h.listAlertsOverview.mockRejectedValueOnce(new Error("alerts down"));
+    presetClusterEdit({ clusterId: "", tab: "alerts" });
+    const tr = setup({ groups: ["k9w:viewer"], adminClusters: ["default", "prod"] });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.editModalProps?.cluster?.id).toBe("default");
+    expect(h.editModalProps?.initialTab).toBe("alerts");
+    const rTabRoot = createNode("rtab");
+    const drt = render(() => h.editModalProps.extraTabs?.[0].render(), rTabRoot);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.alertsPanelProps.onOpenSetting).toBeUndefined();
+    drt();
+    takeClusterEditPreset();
+    tr.dispose();
   });
 });

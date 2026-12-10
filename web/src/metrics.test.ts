@@ -17,6 +17,7 @@ describe("metrics source form", () => {
     const f = { ...emptyMetricsForm(), url: "http://prom:9090" };
     expect(metricsProblem({ ...f, url: "  " }, undefined)).toContain("required");
     expect(metricsProblem({ ...f, url: "prom:9090" }, undefined)).toContain("http");
+    expect(metricsProblem({ ...f, url: "http://[bad" }, undefined)).toContain("not a valid URL");
     expect(metricsProblem(f, undefined)).toBe("");
     expect(metricsProblem({ ...f, authType: "basic", username: " " }, undefined)).toContain("user name");
     expect(metricsProblem({ ...f, authType: "basic", username: "u" }, undefined)).toContain("password");

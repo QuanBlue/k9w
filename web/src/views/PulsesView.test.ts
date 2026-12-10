@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Binding } from "../keys";
-import { SAMPLE_MS, TILES } from "../pulses";
+import { clearHistories, SAMPLE_MS, TILES } from "../pulses";
 import type { Route } from "../router";
 import { createComponent, createNode, findAll, render, textOf } from "../test/renderer";
 import { EnvCtx, type Env, type ViewHandle } from "./env";
@@ -172,11 +172,20 @@ describe("PulsesView", () => {
     expect(findAll(podsTile, "div").find((d) => d.props.class === "pt-head")!.props.title).toContain("click selects");
     const podsBars = findAll(podsTile, "span").filter((s) => String(s.props.class ?? "").includes("pt-bar"));
     podsBars.at(-1)!.props.onMouseEnter({ clientX: 300, clientY: 200 });
+    const podsChart = findAll(podsTile, "div").find((d) => d.props.class === "pt-chart")!;
+    podsChart.props.onMouseMove({ clientX: 310, clientY: 210 });
     const podsTip = findAll(podsTile, "div").find((d) => d.props.class === "pt-tip")!;
     expect(podsTip.props.style.position).toBe("fixed");
     expect(textOf(podsTip)).toBe("1 ok / 1 bad · now");
-    findAll(podsTile, "div").find((d) => d.props.class === "pt-chart")!.props.onMouseLeave();
+    podsChart.props.onMouseLeave();
     expect(findAll(podsTile, "div").some((d) => d.props.class === "pt-tip")).toBe(false);
+
+    // Hovering a bar index that disappears when history resets returns an empty tooltip cleanly
+    podsBars.at(-1)!.props.onMouseEnter({ clientX: 300, clientY: 200 });
+    clearHistories();
+    await vi.advanceTimersByTimeAsync(SAMPLE_MS);
+    expect(findAll(podsTile, "div").some((d) => d.props.class === "pt-tip")).toBe(false);
+    podsChart.props.onMouseLeave();
 
     const cpuTile = findAll(t.root, "div").find((d) => d.props["data-tile"] === "cpu")!;
     const cpuBars = findAll(cpuTile, "span").filter((s) => String(s.props.class ?? "").includes("pt-bar"));

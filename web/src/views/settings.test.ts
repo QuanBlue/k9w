@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSignal } from "solid-js";
 import type { SettingInfo, SettingsState } from "../api";
+import { presetSettingFocus } from "../adminSettings";
 import type { Binding } from "../keys";
 import { createRouter } from "../router";
 import { createComponent, createNode, findAll, render, textOf } from "../test/renderer";
@@ -544,9 +545,11 @@ describe("SettingFields", () => {
     ul.props.onKeyDown(keyEv("End"));
     ul.props.onKeyDown(keyEv("Home"));
 
-    // Option mouseDown & click
+    // Option mouseDown, mouseMove & click
     const lis = findAll(root, "li");
     lis[1]!.props.onMouseDown({ preventDefault: vi.fn() });
+    lis[1]!.props.onMouseMove();
+    expect(ul.props["aria-activedescendant"]).toBe("ms-opt-1");
     lis[1]!.props.onClick();
     expect(onToggle).toHaveBeenLastCalledWith("team:a");
 
@@ -660,6 +663,8 @@ describe("SettingFields", () => {
     btn.props.onClick();
     const lis = findAll(root, "li");
     lis[1]!.props.onMouseDown({ preventDefault: vi.fn() });
+    lis[1]!.props.onMouseMove();
+    expect(findAll(root, "ul")[0]!.props["aria-activedescendant"]).toBe("cf-opt-1");
     lis[1]!.props.onClick();
     expect(onPick).toHaveBeenLastCalledWith("info");
 
@@ -1165,7 +1170,7 @@ describe("SettingFields: empty lists and values it cannot show", () => {
 
 describe("SettingsSection: the last rows", () => {
   it("a duration out of its limits, a changed stored secret, the allowlist reset of a non-admin, clicks on controls, keys in a text field", async () => {
-    const { env } = makeEnv(["k9w:viewer"]);
+    const { env, view } = makeEnv(["k9w:viewer"]);
     const sDur = setting({ key: "exec-idle-timeout", group: "sessions", kind: "duration", value: "1h", default: "1h", source: "web" });
     const sSecret = setting({ key: "backup-s3-secret-access-key", group: "sessions", kind: "secret", value: "", default: "", source: "web", set: true });
     const sGroups = setting({ key: "groups", group: "sessions", kind: "list", value: "k9w:super-admin,team", default: "k9w:super-admin", source: "web" });
@@ -1199,6 +1204,13 @@ describe("SettingsSection: the last rows", () => {
     const cancelSecBtn = findAll(root, "button").find((b) => b.props["aria-label"] === "Cancel editing backup-s3-secret-access-key")!;
     cancelSecBtn.props.onMouseDown({ preventDefault: vi.fn() });
     cancelSecBtn.props.onClick();
+    expect(findAll(root, "input").some((i) => i.props.id === "set-in-backup-s3-secret-access-key")).toBe(false);
+    // Keyboard settingEdit on stored secret enters edit mode; edit then settingUndo restores mask
+    view().act({ action: "settingEdit" } as Binding, {} as KeyboardEvent);
+    expect(findAll(root, "input").some((i) => i.props.id === "set-in-backup-s3-secret-access-key")).toBe(true);
+    st.edit(sSecret, "new-secret");
+    expect(textOf(root)).toContain("· was set");
+    view().act({ action: "settingUndo" } as Binding, {} as KeyboardEvent);
     expect(findAll(root, "input").some((i) => i.props.id === "set-in-backup-s3-secret-access-key")).toBe(false);
     st.edit(sSecret, "new-secret");
     expect(textOf(root)).toContain("· was set");
@@ -1240,6 +1252,8 @@ describe("SettingsSection: the last rows", () => {
       rSec,
     );
     await vi.advanceTimersByTimeAsync(20);
+    stSec.edit(sUrl, "not a url");
+    expect(textOf(rSec)).toContain("Enter an http:// or https:// URL.");
     stSec.edit(sUrl, "ftp://bad-url");
     expect(textOf(rSec)).toContain("Enter an http:// or https:// URL.");
     const saveBtnSec = findAll(rSec, "button").find((b) => textOf(b).includes("Save"))!;
@@ -1527,7 +1541,7 @@ describe("SettingsSection: the last rows", () => {
         live: true,
         hint: "Runtime settings apply live across replicas via Secret k9w-settings.",
       });
-    h.getMe.mockResolvedValue({});
+    h.getMe.mockRejectedValueOnce(new Error("me fail"));
     h.putSettings.mockResolvedValueOnce({ restarting: false, confirmBy: null, url: "https://k9w.local/" });
 
     let st!: ReturnType<typeof createSettingsStore>;
@@ -1621,6 +1635,80 @@ describe("SettingsSection: the last rows", () => {
     hcm!.props.onClick({ preventDefault: vi.fn() });
     expect(st.changes().map((c) => [c.key, c.to])).toEqual([["timezone", "Asia/Ho_Chi_Minh"]]);
     expect(sel.props["data-value"]).toBe("Asia/Ho_Chi_Minh");
+
+    // Select on:keydown (Escape/Tab focusList, other key ignored) and invalid timezone validation
+    const tzPd = vi.fn();
+    const keyEv = (key: string) => ({
+      key,
+      defaultPrevented: false,
+      preventDefault() {
+        this.defaultPrevented = true;
+        tzPd();
+      },
+      stopPropagation: vi.fn(),
+    });
+    sel.props["on:keydown"](keyEv("a"));
+    expect(tzPd).not.toHaveBeenCalled();
+    sel.props["on:keydown"](keyEv("Escape"));
+    sel.props["on:keydown"](keyEv("Tab"));
+    expect(tzPd).toHaveBeenCalledTimes(2);
+    st.edit(sTz, "Mars/Olympus");
+    expect(textOf(root)).toContain("Expected an IANA timezone");
+    dispose();
+  });
+
+  it("handles presetSettingFocus, SaveBar changed-item jump pills, and LeaveDialog beforeSave gating", async () => {
+    const { env, router } = makeEnv(["k9w:super-admin"]);
+    const s1 = setting({ key: "listen", group: "network", kind: "string", value: ":8080", default: ":8080", source: "web" });
+    const s2 = setting({ key: "external-url", group: "network", kind: "string", value: "https://a", default: "", source: "web" });
+    h.getSettings.mockResolvedValueOnce({ settings: [s1, s2], restartedAt: "t1", file: "/data/settings.json", pending: null });
+
+    presetSettingFocus("external-url");
+    let allowSave = false;
+    const beforeSave = vi.fn(async () => allowSave);
+    let st!: ReturnType<typeof createSettingsStore>;
+    const root = createNode("root");
+    const dispose = render(
+      () =>
+        createComponent(EnvCtx.Provider as any, {
+          value: env,
+          get children() {
+            st = createSettingsStore(env);
+            void st.reload();
+            return createComponent(SettingsSection as any, { store: st, section: "server", beforeSave });
+          },
+        }) as any,
+      root,
+    );
+    await vi.advanceTimersByTimeAsync(20);
+
+    // presetSettingFocus selected external-url
+    expect(findAll(root, "div").find((d) => d.props.id === "set-row-external-url")!.props["aria-selected"]).toBe(true);
+
+    // Edit listen, then click SaveBar jump pill for listen
+    st.edit(s1, ":9090");
+    const pill = findAll(root, "a").find((a) => a.props.class === "ce-dirty-pill")!;
+    const pillPd = vi.fn();
+    pill.props.onClick({ preventDefault: pillPd });
+    expect(pillPd).toHaveBeenCalledTimes(1);
+    expect(findAll(root, "div").find((d) => d.props.id === "set-row-listen")!.props["aria-selected"]).toBe(true);
+
+    // LeaveDialog Save calls beforeSave: blocked when false, proceeds when true
+    router.navigate({ ns: "_", resource: "pods" });
+    const saveDlgBtn1 = findAll(root, "button").filter((b) => textOf(b).includes("Save")).at(-1)!;
+    saveDlgBtn1.props.onClick();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(beforeSave).toHaveBeenCalledTimes(1);
+    expect(st.summary()).toBeNull();
+
+    allowSave = true;
+    router.navigate({ ns: "_", resource: "pods" });
+    const saveDlgBtn2 = findAll(root, "button").filter((b) => textOf(b).includes("Save")).at(-1)!;
+    saveDlgBtn2.props.onClick();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(beforeSave).toHaveBeenCalledTimes(2);
+    expect(st.summary()).not.toBeNull();
+
     dispose();
   });
 });

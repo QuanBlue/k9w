@@ -241,6 +241,8 @@ describe("LineChart", () => {
     expect(textOf(tip)).toContain("p50: no data");
     expect(textOf(tip)).toContain("p95: 2.4s");
 
+    wrap.props.onMouseMove({ clientX: 320, clientY: 290 });
+    expect(findAll(root, "div").find((n) => n.props.class === "sc-tip")!.props.style.left).toBe("334px");
     wrap.props.onMouseLeave();
     expect(findAll(root, "div").find((n) => n.props.class === "sc-tip")).toBeUndefined();
     wrap.props.onBlur();
@@ -292,9 +294,19 @@ describe("ShareBar", () => {
     expect(tip).toBeDefined();
     expect(tip.props.style.position).toBe("fixed");
     expect(textOf(tip)).toContain("Done: 3 / 4 (75%)");
-    findAll(root, "div").find((d) => d.props.class === "sc-share-wrap")!.props.onMouseLeave();
+    const shareWrap = findAll(root, "div").find((d) => d.props.class === "sc-share-wrap")!;
+    shareWrap.props.onMouseMove({ clientX: 180, clientY: 230 });
+    expect(findAll(root, "div").find((d) => String(d.props.class ?? "").includes("sc-tip-share"))!.props.style.left).toBe("194px");
+    shareWrap.props.onMouseLeave();
     expect(findAll(root, "div").find((d) => String(d.props.class ?? "").includes("sc-tip-share"))).toBeUndefined();
     items[2]!.props.onMouseEnter();
+    items[2]!.props.onMouseMove({ clientX: 150, clientY: 210 });
+    expect(findAll(root, "div").find((d) => String(d.props.class ?? "").includes("sc-tip-share"))).toBeUndefined();
+    items[0]!.props.onMouseEnter({ clientX: 100, clientY: 200 });
+    expect(textOf(findAll(root, "div").find((d) => String(d.props.class ?? "").includes("sc-tip-share"))!)).toContain("Done: 3 / 4 (75%)");
+    items[0]!.props.onMouseMove({ clientX: 120, clientY: 210 });
+    expect(findAll(root, "div").find((d) => String(d.props.class ?? "").includes("sc-tip-share"))!.props.style.left).toBe("134px");
+    items[0]!.props.onMouseLeave();
     expect(findAll(root, "div").find((d) => String(d.props.class ?? "").includes("sc-tip-share"))).toBeUndefined();
     dispose();
   });
@@ -335,6 +347,9 @@ describe("BarList", () => {
     expect(tip.props.style.position).toBe("fixed");
     expect(textOf(tip)).toContain("alice: 100");
     expect(textOf(tip)).toContain("$1.20");
+    items[0]!.props.onMouseMove({ clientX: 270, clientY: 340 });
+    tip = findAll(root, "div").find((d) => String(d.props.class ?? "").includes("sc-tip-list"))!;
+    expect(tip.props.style.left).toBe("284px");
     findAll(root, "div").find((d) => d.props.class === "sc-list-wrap")!.props.onMouseLeave();
     expect(findAll(root, "div").find((d) => String(d.props.class ?? "").includes("sc-tip-list"))).toBeUndefined();
 

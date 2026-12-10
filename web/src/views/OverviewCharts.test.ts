@@ -116,7 +116,21 @@ describe("overview charts", () => {
     const stip = findAll(t.root, "span").find((s) => s.props.class === "ov-chart-tip")!;
     expect(stip.props.style.position).toBe("fixed");
     expect(textOf(stip)).toContain("Running: 3 of 4 (75%)");
-    findAll(t.root, "span")[0]!.props.onMouseLeave();
+    const stackWrap = findAll(t.root, "span")[0]!;
+    stackWrap.props.onMouseMove({ clientX: 190, clientY: 270 });
+    expect(findAll(t.root, "span").find((s) => s.props.class === "ov-chart-tip")!.props.style.left).toBe("204px");
+    stackWrap.props.onMouseLeave();
+    expect(findAll(t.root, "span").find((s) => s.props.class === "ov-chart-tip")).toBeUndefined();
+
+    // Legend hover & mousemove/mouseleave for positive and zero parts
+    legend[1]!.props.onMouseEnter({ clientX: 110, clientY: 210 });
+    legend[1]!.props.onMouseMove({ clientX: 115, clientY: 210 });
+    expect(findAll(t.root, "span").find((s) => s.props.class === "ov-chart-tip")).toBeUndefined();
+    legend[0]!.props.onMouseEnter({ clientX: 120, clientY: 220 });
+    expect(textOf(findAll(t.root, "span").find((s) => s.props.class === "ov-chart-tip")!)).toContain("Running: 3 of 4 (75%)");
+    legend[0]!.props.onMouseMove({ clientX: 140, clientY: 230 });
+    expect(findAll(t.root, "span").find((s) => s.props.class === "ov-chart-tip")!.props.style.left).toBe("154px");
+    legend[0]!.props.onMouseLeave();
     expect(findAll(t.root, "span").find((s) => s.props.class === "ov-chart-tip")).toBeUndefined();
     t.dispose();
   });

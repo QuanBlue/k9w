@@ -128,6 +128,18 @@ describe("RoleInfoDialog", () => {
     tabBtns[0]!.props.onClick();
     expect(textOf(root)).toContain("Warnings in the Users table");
 
+    // Pressing '?' opens ShortcutsModal and closing it dismisses it
+    const qPd = vi.fn();
+    const qSp = vi.fn();
+    form.props.onKeyDown({ key: "?", ctrlKey: false, metaKey: false, altKey: false, preventDefault: qPd, stopPropagation: qSp });
+    expect(qPd).toHaveBeenCalledTimes(1);
+    expect(qSp).toHaveBeenCalledTimes(1);
+    expect(textOf(root)).toContain("KEYBOARD SHORTCUTS");
+    expect(textOf(root)).toContain("Roles dialog shortcuts");
+    const closeKeys = findAll(root, "button").find((b) => b.props["aria-label"] === "Close keyboard shortcuts")!;
+    closeKeys.props.onClick();
+    expect(textOf(root)).not.toContain("KEYBOARD SHORTCUTS");
+
     // Close button and Modal backdrop click call onClose
     const closeBtn = findAll(root, "button").find((b) => textOf(b).includes("Close"))!;
     closeBtn.props.onClick();

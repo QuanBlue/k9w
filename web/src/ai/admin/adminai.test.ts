@@ -6,6 +6,8 @@ import { ApiError } from "../../api";
 import type { Binding } from "../../keys";
 import { createComponent, createNode, render, textOf, type Node } from "../../test/renderer";
 import { EnvCtx, type Env } from "../../views/env";
+import { takeSettingFocus } from "../../adminSettings";
+import { adminRoute } from "../../admin";
 import * as adminApi from "../adminApi";
 import AdminAI from "./AdminAI";
 import { emptyProm, type AdminAIView } from "./form";
@@ -158,7 +160,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function mountAdmin(opts: { api?: AiAdminApi; keep?: AiKeep } = {}) {
+function mountAdmin(opts: { api?: AiAdminApi; keep?: AiKeep; navigate?: (r: unknown) => void } = {}) {
   const root = createNode("root");
   vi.stubGlobal("document", {
     body: bodyNode,
@@ -198,7 +200,7 @@ function mountAdmin(opts: { api?: AiAdminApi; keep?: AiKeep } = {}) {
     flash,
     back,
     setView: vi.fn((v) => (viewHandle = v)),
-    router: { setGuard },
+    router: { setGuard, ...(opts.navigate ? { navigate: opts.navigate } : {}) },
   } as unknown as Env;
 
   let storeDispose: (() => void) | undefined;
@@ -1429,5 +1431,95 @@ describe("AdminAI: before the settings load, odd providers, repeated confirms", 
     expect(find(m.root, (n) => hasClass(n, "aia-addmrow"))).toBeUndefined();
 
     m.cleanup();
+  });
+
+  it("handles metrics save validation/secret failures, stale listModels/rejected key tests, missing key element, and disabled banner jump", async () => {
+    // 1) Metrics problem during aiaSave skips checkMetrics; setMetricsSecret failure stops saveAll cleanly
+    const api1 = makeApi(sampleView(), {
+      setMetricsSecret: vi.fn(async () => {
+        throw new Error("secret store down");
+      }),
+    });
+    const m1 = mountAdmin({ api: api1 });
+    await flush();
+    find(m1.root, (n) => n.props.id === "aia-prom-on")!.props.onChange({ currentTarget: { checked: true } });
+    // Empty URL produces a metrics.url validation problem in st.problems()
+    m1.act("aiaSave");
+    await flush();
+    expect(api1.checkMetrics).not.toHaveBeenCalled();
+    expect(api1.put).not.toHaveBeenCalled();
+
+    // Fix URL + bearer secret, then fail setMetricsSecret on save
+    find(m1.root, (n) => n.props.id === "aia-prom-url")!.props.onInput({ currentTarget: { value: "https://prom.local:9090" } });
+    selectOption(find(m1.root, (n) => n.props.id === "aia-prom-auth")!, m1.root, 1);
+    find(m1.root, (n) => hasClass(n, "aia-mkey-edit"))?.props.onClick();
+    const pSec = decorateNode(find(m1.root, (n) => n.props.id === "aia-prom-secret")!);
+    pSec.value = "prom-secret-1";
+    (api1.put as any).mockImplementationOnce(async (doc: any) => ({ ...sampleView(), config: doc }));
+    m1.act("aiaSave");
+    await flush();
+    expect(api1.setMetricsSecret).toHaveBeenCalledWith("prom-secret-1");
+    expect(pSec.value).toBe("prom-secret-1");
+    m1.cleanup();
+
+    // 2) Stale listModels resolve & stale rejection + missing key element during testKey
+    let resolveModels!: (m: { id: string; label: string }[]) => void;
+    let rejectModels!: (e: unknown) => void;
+    let modelCall = 0;
+    const view0 = sampleView({
+      keys: { claude: "web" },
+      config: { ...sampleView().config, providers: [{ ...sampleView().config.providers[0]!, models: [] }] },
+    });
+    const api2 = makeApi(view0, {
+      models: vi.fn(() => {
+        modelCall++;
+        if (modelCall === 1) return new Promise<{ id: string; label: string }[]>((r) => (resolveModels = r));
+        return new Promise<{ id: string; label: string }[]>((_, rej) => (rejectModels = rej));
+      }),
+    });
+    const m2 = mountAdmin({ api: api2 });
+    await flush();
+    find(m2.root, (n) => hasClass(n, "aia-key-edit"))!.props.onClick();
+    const keyInp = decorateNode(find(m2.root, (n) => hasClass(n, "aia-key-input"))!);
+    const testBtn = () => find(m2.root, (n) => hasClass(n, "aia-key-test"))!;
+
+    // Stale listModels resolution
+    keyInp.value = "sk-stale-models";
+    keyInp.props.onInput({ currentTarget: keyInp });
+    testBtn().props.onClick();
+    keyInp.value = "sk-newer-1";
+    keyInp.props.onInput({ currentTarget: keyInp });
+    resolveModels([{ id: "m1", label: "M1" }]);
+    await flush();
+    expect(find(m2.root, (n) => hasClass(n, "aia-key-test-state"))).toBeUndefined();
+
+    // Stale rejection in catch block
+    testBtn().props.onClick();
+    keyInp.value = "sk-newer-2";
+    keyInp.props.onInput({ currentTarget: keyInp });
+    rejectModels(new Error("late failure"));
+    await flush();
+    expect(find(m2.root, (n) => hasClass(n, "aia-key-test-state"))).toBeUndefined();
+
+    // Missing DOM key input element -> testKey returns false cleanly
+    const origGetById = document.getElementById;
+    (document as any).getElementById = () => null;
+    testBtn().props.onClick();
+    await flush();
+    (document as any).getElementById = origGetById;
+    m2.cleanup();
+
+    // 3) Disabled AI banner jump button focuses feature-ai and navigates to admin server
+    const navigate = vi.fn();
+    const m3 = mountAdmin({
+      api: makeApi(sampleView({ enabled: false })),
+      navigate,
+    });
+    await flush();
+    const jumpBtn = find(m3.root, (n) => hasClass(n, "banner-jump"))!;
+    jumpBtn.props.onClick();
+    expect(takeSettingFocus()).toBe("feature-ai");
+    expect(navigate).toHaveBeenCalledWith(adminRoute("server"));
+    m3.cleanup();
   });
 });

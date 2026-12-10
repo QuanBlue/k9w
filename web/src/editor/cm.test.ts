@@ -190,5 +190,17 @@ describe("createEditor", () => {
     const ed = createEditor({} as HTMLElement, "a", hooks);
     expect(ed.value()).toBe("a");
     expect(hooks.onMode).toHaveBeenCalledWith("-- NORMAL --");
+
+    const hooksNoVim = {
+      onSave: vi.fn(),
+      onChange: vi.fn(),
+      onWrite: vi.fn(),
+      onQuit: vi.fn(),
+      onWriteQuit: vi.fn(),
+      onMode: vi.fn(),
+    };
+    const edNoVim = createEditor({} as HTMLElement, "b", hooksNoVim, { vim: false });
+    expect(edNoVim.value()).toBe("b");
+    expect(hooksNoVim.onMode).toHaveBeenCalledWith("");
   });
 });

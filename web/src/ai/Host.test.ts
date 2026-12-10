@@ -32,6 +32,7 @@ describe("AiHost", () => {
       onFocusView: vi.fn(),
       onFocusChange: vi.fn(),
       onKeys: vi.fn(),
+      onAdminAI: vi.fn(),
       namespaces: () => ["default"],
       ns: () => "default",
     };
@@ -49,6 +50,7 @@ describe("AiHost", () => {
     expect(convProps[0].onFocusView).toBe(baseProps.onFocusView);
     expect(convProps[0].onFocusChange).toBe(baseProps.onFocusChange);
     expect(convProps[0].onKeys).toBe(baseProps.onKeys);
+    expect(convProps[0].onAdminAI).toBe(baseProps.onAdminAI);
     expect(convProps[0].namespaces).toBe(baseProps.namespaces);
     expect(convProps[0].ns).toBe(baseProps.ns);
 

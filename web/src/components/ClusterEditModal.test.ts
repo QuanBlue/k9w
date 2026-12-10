@@ -766,6 +766,10 @@ describe("ClusterEditModal: per-tab controls (General credentials, Access shared
     expect(m.byId("ms-secret")).toBeUndefined();
     findAll(m.root, "button").find((b) => b.props["aria-label"] === "edit metrics secret")!.props.onClick();
     expect(m.byId("ms-secret")!.props.placeholder).toBe("set: leave empty to keep it");
+    m.byId("ms-secret")!.props.onInput({ currentTarget: { value: "tmp" } });
+    findAll(m.root, "button").find((b) => b.props["aria-label"] === "cancel editing metrics secret")!.props.onClick();
+    expect(m.byId("ms-secret")).toBeUndefined();
+    findAll(m.root, "button").find((b) => b.props["aria-label"] === "edit metrics secret")!.props.onClick();
 
     selects.find((s) => s.id === "ms-kind")!.onChange("victoriametrics-cluster");
     m.byId("ms-tenant")!.props.onInput({ currentTarget: { value: "42:1" } });
@@ -1045,5 +1049,62 @@ describe("ClusterEditModal: per-tab controls (General credentials, Access shared
     expect(findAll(mStale.root, "rbac-body")).toHaveLength(1);
     expect(mStale.btn("Applied")).toBeUndefined();
     mStale.dispose();
+  });
+
+  it("covers initialTab rbac mount/collapse, access row remove shifting editing indices, masked General credentials cancel, and multi-tab step-up abort", async () => {
+    // 1. initialTab="rbac" opens RBAC YAML on mount, collapsing clears box; acRemove shifts editing indices above and keeps below.
+    const mRbac = mount({ initialTab: "rbac" });
+    await flush();
+    expect(mRbac.btn("RBAC YAML")!.props["aria-expanded"]).toBe(true);
+    expect(findAll(mRbac.root, "rbac-body")).toHaveLength(1);
+    mRbac.btn("RBAC YAML")!.props.onClick();
+    expect(mRbac.btn("RBAC YAML")!.props["aria-expanded"]).toBe(false);
+    expect(findAll(mRbac.root, "rbac-body")).toHaveLength(0);
+
+    // Access rows: [0]=k9w:super-admin, [1]=legacy, [2]=amy. Edit [1], Add [3], then Remove [2] -> [1] kept (< 2), [3] shifted to [2] (> 2).
+    findAll(mRbac.root, "button").find((b) => b.props["aria-label"] === "edit row 2")!.props.onClick();
+    mRbac.btn("Add entry")!.props.onClick();
+    findAll(mRbac.root, "button").find((b) => b.props["aria-label"] === "remove row 3")!.props.onClick();
+    expect(findAll(mRbac.root, "button").filter((b) => b.props.class === "btn ac-done")).toHaveLength(2);
+    mRbac.dispose();
+
+    // 2. Masked token in General tab (fromKubeconfig=false): Edit -> Cancel restores mask.
+    const tokCluster: AdminCluster = { ...remoteCluster, fromKubeconfig: false, authKind: "token" };
+    const mTok = mount({ cluster: tokCluster });
+    expect(findAll(mTok.root, "span").some((s) => s.props["aria-label"] === "token is stored")).toBe(true);
+    findAll(mTok.root, "button").find((b) => b.props["aria-label"] === "edit token")!.props.onClick();
+    mTok.byId("cl-token")!.props.onInput({ currentTarget: { value: "new-tok" } });
+    findAll(mTok.root, "button").find((b) => b.props["aria-label"] === "cancel editing token")!.props.onClick();
+    expect(mTok.byId("cl-token")).toBeUndefined();
+    expect(findAll(mTok.root, "span").some((s) => s.props["aria-label"] === "token is stored")).toBe(true);
+    mTok.dispose();
+
+    // 3. Masked clientCert & clientKey in General tab: Edit -> Cancel restores masks; multi-tab step-up abort stops subsequent tabs.
+    const certCluster: AdminCluster = { ...remoteCluster, fromKubeconfig: false, authKind: "clientCert" };
+    const onSaveGeneral = vi.fn(async () => ({ text: "cancelled: saving needs a two-factor verification" }));
+    const onSaveSizing = vi.fn(async () => ({ enabled: true }));
+    const mCert = mount({ cluster: certCluster, onSaveGeneral, onSaveSizing });
+    expect(findAll(mCert.root, "span").some((s) => s.props["aria-label"] === "certificate is stored")).toBe(true);
+    expect(findAll(mCert.root, "span").some((s) => s.props["aria-label"] === "key is stored")).toBe(true);
+
+    findAll(mCert.root, "button").find((b) => b.props["aria-label"] === "edit certificate")!.props.onClick();
+    mCert.byId("cl-cert")!.props.onInput({ currentTarget: { value: "NEW-CERT" } });
+    findAll(mCert.root, "button").find((b) => b.props["aria-label"] === "cancel editing certificate")!.props.onClick();
+    expect(mCert.byId("cl-cert")).toBeUndefined();
+
+    findAll(mCert.root, "button").find((b) => b.props["aria-label"] === "edit key")!.props.onClick();
+    mCert.byId("cl-key")!.props.onInput({ currentTarget: { value: "NEW-KEY" } });
+    findAll(mCert.root, "button").find((b) => b.props["aria-label"] === "cancel editing key")!.props.onClick();
+    expect(mCert.byId("cl-key")).toBeUndefined();
+
+    // Dirty General + Right-sizing, then Save where General returns step-up cancellation -> aborts loop before Right-sizing.
+    mCert.byId("cl-name")!.props.onInput({ currentTarget: { value: "Prod Renamed" } });
+    mCert.tabs()[3]!.props.onClick();
+    await flush();
+    mCert.byId("rs-enabled")!.props.onChange({ currentTarget: { checked: true } });
+    await mCert.btn("Save")!.props.onClick();
+    expect(onSaveGeneral).toHaveBeenCalledTimes(1);
+    expect(onSaveSizing).not.toHaveBeenCalled();
+    mCert.dispose();
   });
 });

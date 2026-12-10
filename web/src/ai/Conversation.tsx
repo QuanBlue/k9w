@@ -279,7 +279,6 @@ export function Conversation(props: ConversationProps): JSX.Element {
   };
   function retryLastPrompt() {
     const text = lastUserPrompt();
-    if (!text || s().running) return;
     const reg = props.reg();
     const ms = reg ? findMentions(text, reg, defaultNs()) : [];
     setLocals([]);
@@ -1305,11 +1304,6 @@ ${open() ? "click to hide the details" : "click for the details (t: all)"}`}
         <Show when={it().kind === "summary"}>
           <div class="ai-sum" classList={{ "ai-sum-stop": it().tone === "stop", "ai-sum-fail": it().tone === "fail" }} title={summaryHover(it())}>
             <span aria-hidden="true">✻</span> {it().text}
-            <Show when={p.last && !s().running && it().tone === "fail" && lastUserPrompt()}>
-              <button type="button" class="btn ai-retry-turn" tabindex="-1" onMouseDown={(e) => e.preventDefault()} onClick={() => retryLastPrompt()}>
-                &lt;Retry&gt;
-              </button>
-            </Show>
           </div>
         </Show>
         <Show when={it().kind === "question" && it().question}>

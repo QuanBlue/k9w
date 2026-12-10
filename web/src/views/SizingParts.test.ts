@@ -128,7 +128,7 @@ describe("ProjectionPage", () => {
   const KEY = "k9w.sizing.projection";
   const saved = () => JSON.parse(store.get(KEY) ?? "{}");
 
-  function open(over: { cluster?: string; ns?: string; period?: string; opts?: SizingOpts; meta?: readonly MetaItem[] } = {}) {
+  function open(over: { cluster?: string; ns?: string; period?: string; opts?: SizingOpts; meta?: readonly MetaItem[]; tabs?: readonly { id: string; title: string }[]; activeTab?: string; onTab?: (id: string) => void } = {}) {
     const [period, setPeriod] = createSignal(over.period ?? "7d");
     const [opts, setOpts] = createSignal(over.opts ?? EMPTY_OPTS);
     const onResult = vi.fn();
@@ -152,6 +152,9 @@ describe("ProjectionPage", () => {
             { label: "period", value: "7d" },
             { label: "headroom", value: "20%" },
           ],
+          tabs: over.tabs,
+          activeTab: over.activeTab,
+          onTab: over.onTab,
           onExport,
           api: (a: ProjectionApi) => (api = a),
           onResult,
@@ -234,6 +237,9 @@ describe("ProjectionPage", () => {
     const tabs = findAll(withTabs, "button").filter((b) => b.props.role === "tab");
     expect(tabs).toHaveLength(2);
     expect(tabs[0]!.props["aria-selected"]).toBe(true);
+    const pdTab = vi.fn();
+    tabs[1]!.props.onMouseDown({ preventDefault: pdTab });
+    expect(pdTab).toHaveBeenCalledTimes(1);
     tabs[1]!.props.onClick();
     expect(onTab).toHaveBeenCalledWith("nodes");
     for (const [lbl, spy] of [["period (p)", onPeriod], ["group (v)", onGroup], ["options (o)", onOptions], ["refresh (r)", onRefresh]] as const) {
@@ -241,6 +247,19 @@ describe("ProjectionPage", () => {
       expect(spy).toHaveBeenCalledTimes(1);
     }
     stopTabs();
+
+    // ProjectionPage passes activeTab and onTab through to SizingBar
+    const onProjTab = vi.fn();
+    const pTabs = open({
+      tabs: [{ id: "workloads", title: "Workloads" }, { id: "projection", title: "Projection" }],
+      activeTab: "projection",
+      onTab: onProjTab,
+    });
+    const projTabBtns = findAll(pTabs.root, "button").filter((b) => b.props.role === "tab");
+    expect(projTabBtns[1]!.props["aria-selected"]).toBe(true);
+    projTabBtns[0]!.props.onClick();
+    expect(onProjTab).toHaveBeenCalledWith("workloads");
+    pTabs.dispose();
   });
 
   it("asks for the projection a moment after the last key and shows the numbers", async () => {

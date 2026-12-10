@@ -109,7 +109,9 @@ describe("KeysDialog", () => {
     delBtn().props.onClick();
     await vi.waitFor(() => expect(textOf(root)).toContain("delete failed"));
 
-    // 5) delete success (and ignores concurrent delete while busy)
+    // 5) delete success from inside Edit mode (and ignores concurrent delete while busy)
+    findAll(root, "button").find((b) => b.props.class === "btn aikeys-edit")!.props.onClick();
+    expect(findAll(root, "input").some((n) => n.props.id === "aikey-openai")).toBe(true);
     delFail = false;
     let releaseDel: (() => void) | null = null;
     vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {

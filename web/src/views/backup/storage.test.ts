@@ -348,4 +348,51 @@ describe("the inline object storage settings: the remaining wordings", () => {
       env.me.groups = origGroups;
     }
   });
+
+  it("skips auto-test on save when backup is disabled, non-connection settings change, or edits were already tested", async () => {
+    // 1. Turning backup-enabled to false skips storage test and opens save summary directly
+    h.state = local();
+    const m1 = mount();
+    await flush();
+    press("backupConfigure");
+    press("settingEdit"); // toggles backup-enabled from true -> false
+    press("settingSave");
+    await flush();
+    expect(h.tests).toHaveLength(0);
+    expect(all(m1.root).some((n) => n.props["data-modal"] !== undefined)).toBe(true);
+    m1.dispose();
+
+    // 2. Non-connection edit (e.g. backup-schedule) skips storage test; matching tested signature also skips re-test
+    h.state = {
+      ...local(),
+      settings: [
+        ...local().settings.slice(0, 2),
+        row("backup-s3-bucket", { value: "my-bucket" }),
+        ...local().settings.slice(3),
+        row("backup-schedule", { value: "0 2 * * *" }),
+      ],
+    };
+    const m2 = mount();
+    await flush();
+    type(m2.root, "backup-schedule", "0 3 * * *");
+    press("settingSave");
+    await flush();
+    expect(h.tests).toHaveLength(0);
+    expect(all(m2.root).some((n) => n.props["data-modal"] !== undefined)).toBe(true);
+    const cancel = findAll(m2.root, "button").find((b) => textOf(b).includes("Cancel"))!;
+    (cancel.props.onClick as () => void)();
+    await flush();
+
+    // Now make a connection edit, run backupTest first, then save -> skips re-testing on save
+    h.testResult = { ok: true, endpoint: "http://127.0.0.1:9000", bucket: "tested-bucket", prefix: "", steps: [] };
+    type(m2.root, "backup-s3-bucket", "tested-bucket");
+    press("backupTest");
+    await flush();
+    expect(h.tests).toHaveLength(1);
+    press("settingSave");
+    await flush();
+    expect(h.tests).toHaveLength(1);
+    expect(all(m2.root).some((n) => n.props["data-modal"] !== undefined)).toBe(true);
+    m2.dispose();
+  });
 });

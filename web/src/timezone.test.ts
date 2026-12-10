@@ -1,11 +1,14 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  browserTimezone,
   canonicalTimezone,
   commonTimezones,
   currentTimezone,
   formatFileStamp,
   formatHM,
   formatHMS,
+  formatLocaleDateTime,
+  formatLocaleTime,
   formatLogTimestamp,
   formatMDHMS,
   formatYMD,
@@ -24,6 +27,7 @@ import {
 
 describe("timezone helpers", () => {
   afterEach(() => {
+    vi.restoreAllMocks();
     setUtcOverrideMode(false);
     noteServerTimezone("");
   });
@@ -89,5 +93,47 @@ describe("timezone helpers", () => {
     expect(formatYMDHMS(iso)).toBe("2026-11-30 14:05:09");
     expect(formatLogTimestamp("2026-11-30T14:05:09.123Z")).toBe("2026-11-30 14:05:09.123");
     setUtcOverrideMode(false);
+  });
+
+  it("handles invalid dates, empty/invalid zones, locale formatters, and browserTimezone errors", () => {
+    const iso = "2026-11-30T14:05:09Z";
+    const d = new Date(iso);
+
+    expect(timezoneOffsetLabel("")).toBe("");
+    expect(timezoneOffsetLabel("Mars/Olympus")).toBe("Mars/Olympus");
+    expect(formatYMDHMS(iso, "Mars/Olympus")).toBe(formatYMDHMS(d, ""));
+
+    expect(formatYMD("not-a-date")).toBe("not-a-date");
+    expect(formatYMD(NaN)).toBe("");
+    expect(formatYMD(NaN, undefined, "n/a")).toBe("n/a");
+
+    expect(formatLogTimestamp("")).toBe("");
+    expect(formatLogTimestamp("not-a-date")).toBe("not-a-date");
+
+    expect(formatYMDHM("bad")).toBe("bad");
+    expect(formatYMDHM(NaN)).toBe("");
+    expect(formatYMDHM(NaN, undefined, "n/a")).toBe("n/a");
+
+    expect(formatMDHMS("bad")).toBe("bad");
+    expect(formatMDHMS(NaN)).toBe("");
+    expect(formatMDHMS(NaN, undefined, "n/a")).toBe("n/a");
+
+    expect(formatHM("bad")).toBe("");
+    expect(formatHMS("bad")).toBe("");
+
+    expect(formatLocaleDateTime("bad")).toBe("bad");
+    expect(formatLocaleDateTime(NaN)).toBe("");
+    expect(formatLocaleDateTime(d, "UTC")).toBe(d.toLocaleString(undefined, { timeZone: "UTC" }));
+    expect(formatLocaleDateTime(d, "Mars/Olympus")).toBe(d.toLocaleString());
+
+    expect(formatLocaleTime("bad")).toBe("bad");
+    expect(formatLocaleTime(NaN)).toBe("");
+    expect(formatLocaleTime(d, "UTC")).toBe(d.toLocaleTimeString(undefined, { timeZone: "UTC" }));
+    expect(formatLocaleTime(d, "Mars/Olympus")).toBe(d.toLocaleTimeString());
+
+    vi.spyOn(Intl, "DateTimeFormat").mockImplementation(() => {
+      throw new Error("boom");
+    });
+    expect(browserTimezone()).toBe("");
   });
 });

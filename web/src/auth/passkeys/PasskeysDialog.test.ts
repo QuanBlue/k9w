@@ -298,6 +298,15 @@ describe("PasskeysDialog", () => {
     expect(textOf(t.root)).toContain("r1");
     expect(textOf(t.root)).toContain("r2");
 
+    // Copy codes failure leaves label unchanged
+    const writeText = vi.fn().mockRejectedValueOnce(new Error("denied")).mockResolvedValueOnce(undefined);
+    vi.stubGlobal("navigator", { credentials: { create: vi.fn(async () => made) }, clipboard: { writeText } });
+    const copyBtn = () => findAll(t.root, "button").find((b) => textOf(b).includes("Copy codes") || textOf(b).includes("Copied"))!;
+    copyBtn().props.onClick();
+    await flush();
+    expect(writeText).toHaveBeenCalledWith("r1\nr2");
+    expect(textOf(copyBtn())).toContain("Copy codes");
+
     // Close CodesDialog via Modal backdrop (onCancel)
     const backdrops = () => findAll(t.root, "div").filter((d) => String(d.props.class).includes("menu-backdrop"));
     const lastBackdrop = () => backdrops()[backdrops().length - 1]!;
@@ -309,6 +318,9 @@ describe("PasskeysDialog", () => {
     addBtn().props.onClick();
     await addForm().props.onSubmit({ preventDefault: vi.fn() });
     await flush();
+    copyBtn().props.onClick();
+    await flush();
+    expect(textOf(copyBtn())).toContain("Copied");
     const doneBtn = findAll(t.root, "button").find((b) => textOf(b).includes("Done"))!;
     expect(doneBtn.props.disabled).toBe(true);
     const savedCb = findAll(t.root, "input").find((i) => i.props.type === "checkbox")!;

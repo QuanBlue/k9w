@@ -110,6 +110,10 @@ describe("Pulse", () => {
     // Trigger outer ResizeObserver with wide width (>= PULSE_MIN_WIDTH)
     domState.boxWidth = 400;
     domState.roCallbacks[0]!();
+    // Moving mouse over plot before Metric ResizeObserver runs hits !gg guard cleanly
+    const cpuPlotEarly = findAll(root, "div").find((d) => d.props.class === "pulse-plot")!;
+    cpuPlotEarly.props.onMouseMove({ clientX: 10, clientY: 10 });
+    expect(findAll(root, "span").some((s) => s.props.class === "pulse-tip")).toBe(false);
     // Now Metric components mounted and registered their ResizeObservers; trigger them with empty history
     domState.roCallbacks.slice(1).forEach((cb) => cb());
     expect(findAll(root, "svg")).toHaveLength(2);
@@ -133,6 +137,9 @@ describe("Pulse", () => {
     const figHead = findAll(fig, "figcaption")[0]!;
     expect(figHead.props.title).toContain("CPU in use");
     const cpuPlot = findAll(root, "div").find((d) => d.props.class === "pulse-plot")!;
+    // Hovering left empty column (c.v === null) leaves hovered() undefined
+    cpuPlot.props.onMouseMove({ clientX: 0, clientY: 24 });
+    expect(findAll(root, "span").some((s) => s.props.class === "pulse-tip")).toBe(false);
     cpuPlot.props.onMouseMove({ clientX: 398, clientY: 24 });
     expect(findAll(root, "line").some((l) => l.props.class === "pd-cursor")).toBe(true);
     const ptip = findAll(root, "span").find((s) => s.props.class === "pulse-tip")!;

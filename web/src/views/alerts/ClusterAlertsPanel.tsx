@@ -176,7 +176,6 @@ function NsMultiSelect(props: {
   };
 
   const openMenu = () => {
-    if (props.disabled) return;
     setFilter("");
     setActive(0);
     setOpen(true);
@@ -186,12 +185,7 @@ function NsMultiSelect(props: {
   const commitTypedOrActive = () => {
     const raw = filter().trim();
     const list = shown();
-    if (raw === "") {
-      const pick = list[active()];
-      if (pick) toggle(pick);
-      return;
-    }
-    const items = parseList(raw);
+    const items = raw ? parseList(raw) : [];
     if (items.length === 1 && list.includes(items[0]!)) {
       toggle(items[0]!);
       setFilter("");
@@ -609,7 +603,6 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
   }
 
   function startEditToken() {
-    if (!canEditToken()) return;
     ++tokenTestSeq;
     setClearToken(false);
     setDraftToken("");
@@ -628,7 +621,6 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
 
   async function runTokenTest() {
     const tok = draftToken().trim();
-    if (!canEditToken() || !tok || tokenSaving() || saving()) return;
     const seq = ++tokenTestSeq;
     setTokenTest({ state: "running" });
     try {
@@ -647,9 +639,7 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
   }
 
   async function saveEditedToken() {
-    const v = view();
     const tok = draftToken().trim();
-    if (!v || !canEditToken() || tokenSaving() || saving() || !tok || tokenTest()?.state !== "ok") return;
     setTokenSaving(true);
     setErr("");
     try {

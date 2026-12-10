@@ -385,6 +385,9 @@ describe("ResourceList", () => {
     const raRoot = createNode("root");
     const stopRa = render(() => h.vtProps.rowActions("default/p1"), raRoot);
     const moreBtn = findAll(raRoot, "button")[0]!;
+    const morePd = vi.fn();
+    moreBtn.props.onMouseDown({ preventDefault: morePd });
+    expect(morePd).toHaveBeenCalledTimes(1);
     moreBtn.props.onClick({ stopPropagation() {}, clientX: 5, clientY: 6, currentTarget: {} });
     expect(rowMenuSpy).toHaveBeenCalledTimes(1);
     stopRa();
@@ -1113,6 +1116,8 @@ describe("ContainersList: watch frames", () => {
 describe("TableFrame controls", () => {
   it("renders <Reconnect now> on stale/err banners and <Clear filter> when filter hides rows", () => {
     const t = makeEnv("/ns/default/pods");
+    const retryNow = vi.fn();
+    (t.env.ws as any).retryNow = retryNow;
     const m = createTableModel();
     m.apply({ id: "1", t: "cols", cols: [{ name: "NAME", priority: 0 }] });
     m.apply({ id: "1", t: "stale", code: 504, message: "watch paused" });
@@ -1131,12 +1136,69 @@ describe("TableFrame controls", () => {
       root,
     );
     const reconn = findAll(root, "button").find((b) => textOf(b).includes("Reconnect now"))!;
+    const pd = vi.fn();
+    reconn.props.onMouseDown({ preventDefault: pd });
     reconn.props.onClick();
     expect(onReconnect).toHaveBeenCalledTimes(1);
     const clr = findAll(root, "button").find((b) => textOf(b).includes("Clear filter"))!;
+    clr.props.onMouseDown({ preventDefault: pd });
     clr.props.onClick();
+    expect(pd).toHaveBeenCalledTimes(2);
     expect(onClearFilter).toHaveBeenCalledTimes(1);
     dispose();
+
+    // Error banner <Reconnect now> with custom onReconnect and fallback env.ws.retryNow
+    m.apply({ id: "1", t: "err", code: 503, message: "upstream unavailable" });
+    const rootErr = createNode("root-err");
+    const dErr = render(
+      () =>
+        createComponent(EnvCtx.Provider as any, {
+          value: t.env,
+          get children() {
+            return createComponent(TableFrame as any, { m, title: "Pods", scope: "default", namespaced: true, label: "Pods" });
+          },
+        }) as any,
+      rootErr,
+    );
+    const errReconn = findAll(rootErr, "button").find((b) => textOf(b).includes("Reconnect now"))!;
+    const pdErr = vi.fn();
+    errReconn.props.onMouseDown({ preventDefault: pdErr });
+    expect(pdErr).toHaveBeenCalledTimes(1);
+    errReconn.props.onClick();
+    expect(retryNow).toHaveBeenCalledTimes(1);
+    dErr();
     m.dispose();
+  });
+
+  it("ResourceList wires onReconnect and onClearFilter to TableFrame", () => {
+    const t = makeEnv("/ns/default/pods");
+    const retryNow = vi.fn();
+    (t.env.ws as any).retryNow = retryNow;
+    const root = createNode("root");
+    const pod = reg.byGroupResource("", "pods")!;
+    const dispose = render(
+      () =>
+        createComponent(EnvCtx.Provider as any, {
+          value: t.env,
+          get children() {
+            return createComponent(ResourceList as any, { route: t.router.route(), res: pod });
+          },
+        }) as any,
+      root,
+    );
+    t.frame({ id: "1", t: "cols", cols: [{ name: "NAME", priority: 0 }] });
+    t.frame({ id: "1", t: "rows", rows: [{ uid: "u1", ns: "default", name: "p1", cells: ["p1"] }] });
+    t.frame({ id: "1", t: "stale", code: 504, message: "paused" });
+    t.view().filter!.set("no-match");
+
+    const reconn = findAll(root, "button").find((b) => textOf(b).includes("Reconnect now"))!;
+    reconn.props.onClick();
+    expect(retryNow).toHaveBeenCalledTimes(1);
+    expect(t.subscribe).toHaveBeenCalledTimes(2);
+
+    const clr = findAll(root, "button").find((b) => textOf(b).includes("Clear filter"))!;
+    clr.props.onClick();
+    expect(t.view().filter!.value()).toBe("");
+    dispose();
   });
 });

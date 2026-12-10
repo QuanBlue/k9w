@@ -52,6 +52,9 @@ let frame: { getBoundingClientRect: () => { bottom: number; right: number; width
 let observed: unknown[] = [];
 let roCallback: (() => void) | undefined;
 let roDisconnects = 0;
+let moCallback: (() => void) | undefined;
+let moObserved: unknown[] = [];
+let moDisconnects = 0;
 let rafs: (() => void)[] = [];
 
 function stub(o: { querySelector?: boolean; resizeObserver?: boolean } = {}) {
@@ -59,6 +62,9 @@ function stub(o: { querySelector?: boolean; resizeObserver?: boolean } = {}) {
   observed = [];
   roCallback = undefined;
   roDisconnects = 0;
+  moCallback = undefined;
+  moObserved = [];
+  moDisconnects = 0;
   rafs = [];
   const listen = (t: string, f: () => void) => {
     if (!win.has(t)) win.set(t, new Set());
@@ -97,6 +103,22 @@ function stub(o: { querySelector?: boolean; resizeObserver?: boolean } = {}) {
       },
     );
   } else vi.stubGlobal("ResizeObserver", undefined);
+  if (o.resizeObserver !== false) {
+    vi.stubGlobal(
+      "MutationObserver",
+      class {
+        constructor(cb: () => void) {
+          moCallback = cb;
+        }
+        observe(el: unknown) {
+          moObserved.push(el);
+        }
+        disconnect() {
+          moDisconnects++;
+        }
+      },
+    );
+  } else vi.stubGlobal("MutationObserver", undefined);
   const mem = () => {
     const m = new Map<string, string>();
     return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k) };
@@ -149,6 +171,10 @@ it("places the warning inside the frame, again on resize, and lets go on cleanup
   frame = { getBoundingClientRect: () => ({ bottom: 900, right: 1100, width: 300 }) };
   win.get("resize")!.forEach((f) => f());
   expect({ ...el.style }).toEqual({ bottom: "4px", right: "4px", maxWidth: "284px" });
+  expect(moObserved).toHaveLength(1);
+  frame = { getBoundingClientRect: () => ({ bottom: 850, right: 1050, width: 320 }) };
+  moCallback!();
+  expect({ ...el.style }).toEqual({ bottom: "4px", right: "4px", maxWidth: "304px" });
   // the frame is gone (the sign-in screens): the CSS position again
   frame = null;
   win.get("resize")!.forEach((f) => f());
@@ -158,6 +184,7 @@ it("places the warning inside the frame, again on resize, and lets go on cleanup
   dispose = undefined;
   expect(win.get("resize")!.size).toBe(0);
   expect(roDisconnects).toBe(1);
+  expect(moDisconnects).toBe(1);
 });
 
 it("works without ResizeObserver, and does nothing in a page that cannot be queried", async () => {

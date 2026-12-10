@@ -341,4 +341,12 @@ describe("the MARK column", () => {
     expect(row.cells[0]).toBe("prod (config)");
     expect(row.cells[15]).toBe("-");
   });
+
+  it("stores and clears a one-shot cluster edit preset", async () => {
+    const { presetClusterEdit, takeClusterEditPreset } = await import("./clusters");
+    expect(takeClusterEditPreset()).toBeNull();
+    presetClusterEdit({ clusterId: "prod", tab: "alerts" });
+    expect(takeClusterEditPreset()).toEqual({ clusterId: "prod", tab: "alerts" });
+    expect(takeClusterEditPreset()).toBeNull();
+  });
 });

@@ -905,6 +905,22 @@ describe("StepUpDialog", () => {
     expect(await p5).toBe(false);
 
     dispose();
+
+    // Action label renders when provided, and passkey failure with empty code refocuses passkey button
+    pkBeginCall = 0;
+    const pAction = requestStepUp("save AI settings");
+    const rootAction = createNode("root");
+    const dAction = render(() => createComponent(StepUpDialog as any, {}) as any, rootAction);
+    await flush();
+    expect(textOf(rootAction)).toContain("Confirming: save AI settings");
+    const pkActionBtn = findAll(rootAction, "button").find((b) => String(b.props.class).includes("stepup-passkey"))!;
+    const pkFocus = vi.spyOn(pkActionBtn, "focus");
+    pkActionBtn.props.onClick();
+    await flush();
+    expect(pkFocus).toHaveBeenCalled();
+    dAction();
+    (await import("./stepup")).finishStepUp(false);
+    await pAction;
   });
 
   it("renders passkey-only and no-factor help messages", async () => {

@@ -226,6 +226,47 @@ describe("SessionsDialog", () => {
       'POST:/api/auth/sessions/revoke:{"id":"o2"}',
     ]);
     tAll.dispose();
+
+    // End all other sessions ignores session_not_found and reports non-not-found errors after reload
+    let revokeMode: "not_found" | "fail" = "not_found";
+    let holdReload: ((r: Response) => void) | undefined;
+    let listCalls = 0;
+    const listPayload = () => ({
+      idleSeconds: 600,
+      sessions: [session({ id: "cur", current: true }), session({ id: "o1" }), session({ id: "o2" })],
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/auth/sessions" && (!init?.method || init.method === "GET")) {
+          listCalls++;
+          if (revokeMode === "fail" && listCalls >= 3) {
+            return new Promise<Response>((r) => {
+              holdReload = r;
+            });
+          }
+          return jsonRes(listPayload());
+        }
+        if (revokeMode === "not_found") return errRes("session_not_found", "gone", 404);
+        return errRes("internal", "revoke failed", 500);
+      }),
+    );
+    const tAllErr = mount();
+    await flush();
+    findAll(tAllErr.root, "button").find((b) => textOf(b).includes("End other sessions"))!.props.onClick();
+    findAll(tAllErr.root, "form")[0]!.props.onSubmit({ preventDefault: vi.fn() });
+    await flush();
+    expect(textOf(tAllErr.root)).toContain("ended 2 other sessions");
+
+    revokeMode = "fail";
+    const beforeFailLoads = listCalls;
+    findAll(tAllErr.root, "button").find((b) => textOf(b).includes("End other sessions"))!.props.onClick();
+    findAll(tAllErr.root, "form")[0]!.props.onSubmit({ preventDefault: vi.fn() });
+    await vi.waitFor(() => expect(textOf(tAllErr.root)).toContain("500 revoke failed"));
+    expect(listCalls).toBe(beforeFailLoads + 1);
+    holdReload!(jsonRes(listPayload()));
+    await flush();
+    tAllErr.dispose();
   });
 
   it("handles initial load failure, empty list focus fallback, and unmount while loading", async () => {

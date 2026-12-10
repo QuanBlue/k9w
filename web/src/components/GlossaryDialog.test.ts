@@ -206,6 +206,16 @@ describe("GlossaryDialog", () => {
     t.filter()!.props.onInput({ currentTarget: { value: "api" } });
     t.tabs()[2]!.props.onClick();
     expect(t.body().props["aria-label"]).toBe("Terms");
+
+    // Pressing '?' toggles the keyboard shortcuts modal and its close callback hides it.
+    const qEv = press(t.form, "?");
+    expect(qEv.preventDefault).toHaveBeenCalledTimes(1);
+    expect(qEv.stopPropagation).toHaveBeenCalledTimes(1);
+    expect(textOf(t.root)).toContain("KEYBOARD SHORTCUTS");
+    expect(textOf(t.root)).toContain("Filter columns and terms");
+    const closeKeys = findAll(t.root, "button").find((b) => b.props["aria-label"] === "Close keyboard shortcuts")!;
+    closeKeys.props.onClick();
+    expect(textOf(t.root)).not.toContain("KEYBOARD SHORTCUTS");
     t.dispose();
   });
 });

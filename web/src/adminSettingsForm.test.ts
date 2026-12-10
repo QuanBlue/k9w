@@ -327,6 +327,11 @@ describe("router leave guard", () => {
     expect(showValue("secret", "")).toBe("(not set)");
     expect(showValue("secret", "tok")).toBe("••••••••");
     expect(showValue("bool", "false")).toBe("off");
+
+    const { presetSettingFocus, takeSettingFocus } = await import("./adminSettings");
+    presetSettingFocus("feature-ai");
+    expect(takeSettingFocus()).toBe("feature-ai");
+    expect(takeSettingFocus()).toBeNull();
   });
 });
 

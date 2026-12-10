@@ -292,6 +292,7 @@ function mountConv(opts: {
   context?: ViewContext | null;
   reg?: Registry | null;
   onKeys?: (() => void) | undefined;
+  onAdminAI?: (() => void) | undefined;
   namespaces?: string[];
   ns?: string;
   listObjects?: (gvr: string, ns: string, on: (f: any) => void) => () => void;
@@ -311,6 +312,7 @@ function mountConv(opts: {
     onFocusView: vi.fn(),
     onFocusChange: vi.fn(),
     onKeys: "onKeys" in opts ? opts.onKeys : vi.fn(),
+    onAdminAI: opts.onAdminAI,
   };
 
   const root = createNode("root");
@@ -329,6 +331,7 @@ function mountConv(opts: {
         onFocusView: callbacks.onFocusView,
         onFocusChange: callbacks.onFocusChange,
         onKeys: callbacks.onKeys,
+        onAdminAI: callbacks.onAdminAI,
         namespaces: opts.noNamespaces ? undefined : () => opts.namespaces ?? ["default", "shop", "kube-system"],
         ns: opts.noNs ? undefined : () => opts.ns ?? "shop",
         listObjects: opts.listObjects,
@@ -2024,5 +2027,113 @@ describe("Conversation: less common turns", () => {
     m.patch();
     expect(byClass(m.root, "ai-rename")).toHaveLength(0);
     m.dispose();
+  });
+
+  it("handles header action buttons, history number shortcut, stop button, retry buttons, and Open Admin -> AI banner link", async () => {
+    const convs: ConversationSummary[] = [
+      { id: "c1", title: "First conv", updated: new Date().toISOString(), model: "openai/gpt-4" },
+    ];
+    apiHook.list = async () => ({ conversations: convs });
+
+    // 1) Header buttons (+ New, History, Full screen, Close) + history digit shortcut "1" + Stop button
+    const m = mountConv({
+      mode: "panel",
+      state: {
+        conv: "c0",
+        running: true,
+        items: [{ kind: "user", text: "check @pod/web-1" }],
+      },
+    });
+    m.focusInside();
+    const stopBtn = byClass(m.root, "ai-stop-btn")[0]!;
+    const stopMd = vi.fn();
+    stopBtn.props.onMouseDown({ preventDefault: stopMd });
+    expect(stopMd).toHaveBeenCalledTimes(1);
+    stopBtn.props.onClick();
+    expect(m.st.store.stop).toHaveBeenCalledTimes(1);
+
+    const hdrBtns = byClass(m.root, "ai-hdr-btn");
+    expect(hdrBtns).toHaveLength(4);
+    for (const b of hdrBtns) {
+      const md = vi.fn();
+      b.props.onMouseDown({ preventDefault: md });
+      expect(md).toHaveBeenCalledTimes(1);
+    }
+    // History button opens /history, then digit "1" opens first conversation
+    hdrBtns[1]!.props.onClick();
+    await flush();
+    m.patch();
+    expect(textOf(m.root)).toContain("First conv");
+    m.key("1");
+    await flush();
+    expect(m.st.store.open).toHaveBeenCalledWith("c1");
+
+    // + New button starts a new conversation and clears draft
+    m.type("unsent draft");
+    hdrBtns[0]!.props.onClick();
+    expect(m.st.store.newConversation).toHaveBeenCalledTimes(1);
+    expect((m.textarea() as any).value).toBe("");
+
+    // Full screen toggle and Close header buttons
+    hdrBtns[2]!.props.onClick();
+    expect(m.callbacks.onToggleSize).toHaveBeenCalledTimes(1);
+    hdrBtns[3]!.props.onClick();
+    expect(m.callbacks.onClose).toHaveBeenCalledTimes(1);
+    m.dispose();
+
+    // 2) Retry button on note (with trailing summary so lastIndex points to note), both with registry and null registry
+    const mRetry = mountConv({
+      state: {
+        running: false,
+        items: [
+          { kind: "user", text: "check @pod/web-1" },
+          { kind: "text", text: "partial" },
+          { kind: "note", text: "the model provider returned an error" },
+          { kind: "summary", text: "Failed after 2s", tone: "fail" },
+        ],
+      },
+    });
+    const retryBtn = byClass(mRetry.root, "ai-retry-turn")[0]!;
+    const retryMd1 = vi.fn();
+    retryBtn.props.onMouseDown({ preventDefault: retryMd1 });
+    expect(retryMd1).toHaveBeenCalledTimes(1);
+    retryBtn.props.onClick();
+    expect(mRetry.st.store.ask).toHaveBeenCalledWith(
+      "check @pod/web-1",
+      { gvr: "v1/pods", namespace: "shop", name: "web-1", view: "describe" },
+      [expect.objectContaining({ gvr: "v1/pods", namespace: "shop", name: "web-1" })],
+    );
+    mRetry.dispose();
+
+    const mNote = mountConv({
+      reg: null,
+      context: null,
+      state: {
+        running: false,
+        items: [
+          { kind: "user", text: "retry from note" },
+          { kind: "user", text: "   " },
+          { kind: "note", text: "interrupted" },
+        ],
+      },
+    });
+    const retryNoteBtn = byClass(mNote.root, "ai-retry-turn")[0]!;
+    const retryMd2 = vi.fn();
+    retryNoteBtn.props.onMouseDown({ preventDefault: retryMd2 });
+    expect(retryMd2).toHaveBeenCalledTimes(1);
+    retryNoteBtn.props.onClick();
+    expect(mNote.st.store.ask).toHaveBeenCalledWith("retry from note", undefined, []);
+    mNote.dispose();
+
+    // 3) NO_PROVIDER banner with onAdminAI link
+    const onAdminAI = vi.fn();
+    const mNoProv = mountConv({
+      info: { ...INFO, models: [] },
+      onAdminAI,
+    });
+    const jumpBtn = byClass(mNoProv.root, "banner-jump")[0]!;
+    jumpBtn.props.onClick();
+    expect(onAdminAI).toHaveBeenCalledTimes(1);
+    mNoProv.dispose();
   });
 });

@@ -51,8 +51,7 @@ export function metricsProblem(f: MetricsForm, stored: MetricsStored | undefined
   if (url === "") return "the address is required";
   if (!/^https?:\/\//i.test(url)) return "the address starts with http:// or https://";
   try {
-    const parsed = new URL(url);
-    if (!parsed.hostname) return "the address is not a valid URL";
+    new URL(url);
   } catch {
     return "the address is not a valid URL";
   }

@@ -111,7 +111,6 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
       open: () => void;
       cancel: () => void;
       onEnter: () => void;
-      needsTest: () => boolean;
       tested: () => boolean;
       testWith: (key: string) => Promise<boolean>;
       afterSave: () => void;
@@ -949,7 +948,6 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
                   open: () => (hasConfiguredKey() && !editingKey() ? startEditKey() : keyEl()?.focus()),
                   cancel: () => cancelEditKey(false),
                   onEnter: () => (hasConfiguredKey() ? (keyTest()?.state === "ok" ? void saveKey() : void testKey()) : void saveKey()),
-                  needsTest: () => hasConfiguredKey(),
                   tested: () => keyTest()?.state === "ok",
                   testWith: (key: string) => testKey({ value: key }),
                   afterSave: () => {

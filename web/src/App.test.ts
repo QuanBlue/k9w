@@ -1605,8 +1605,11 @@ describe("App: less common routes, commands and keys", () => {
     expect(menu3!.items.find((i) => i.label === "Delete")).toMatchObject({ key: "ctrl-d", danger: true });
     expect(menu3!.items.every((i) => !!i.info)).toBe(true);
 
-    // Full-screen AI mode: global filter key hits aiView.act no-op
+    // Full-screen AI mode: global filter key hits aiView.act no-op, and super-admin onAdminAI navigates to admin/ai
     runCmd("ai");
+    captured.dialogs.get("AiHost").onAdminAI?.();
+    expect(m.router.route()).toMatchObject({ ns: "_", resource: "admin", name: "ai" });
+    m.router.navigate({ ns: "default", resource: "pods" });
     captured.dialogs.get("AiHost").onMode?.("full");
     press("/");
 
@@ -1621,11 +1624,16 @@ describe("App: less common routes, commands and keys", () => {
     expect(captured.helpProps).not.toBeNull();
     captured.helpProps.onClose();
 
-    // openNsPicker opens NsPicker and switches namespace on pick
+    // openNsPicker opens NsPicker, switches namespace on pick, and closes on onClose
     captured.env!.openNsPicker?.();
     await vi.waitFor(() => expect(captured.dialogs.has("the namespace picker")).toBe(true));
     captured.dialogs.get("the namespace picker").onPick("shop");
     expect(m.router.route()).toMatchObject({ ns: "shop" });
+
+    captured.env!.openNsPicker?.();
+    await vi.waitFor(() => expect(textOf(m.root)).toContain("STUB:the namespace picker"));
+    captured.dialogs.get("the namespace picker").onClose();
+    expect(textOf(m.root)).not.toContain("STUB:the namespace picker");
 
     // Deep-linked URL steps up gracefully instead of dead-ending at top level
     m.router.navigate({ ns: "shop", resource: "pods", name: "p1", view: "yaml" });
@@ -1634,6 +1642,65 @@ describe("App: less common routes, commands and keys", () => {
     expect(m.router.route()).toMatchObject({ ns: "shop", resource: "pods", name: "p1" });
     captured.env!.back();
     expect(m.router.route()).toMatchObject({ ns: "shop", resource: "pods" });
+
+    // Deep-linked breadcrumb clicks navigate up hierarchy for admin, object view, and object-without-view routes
+    const clickCrumb = (idx: number) =>
+      findAll(m.root, "button").filter((b) => String(b.props.class ?? "").includes("crumb"))[idx]!.props.onClick();
+
+    m.router.navigate({ ns: "_", resource: "admin", name: "ai" });
+    (m.router.loc() as any).stack.length = 0;
+    clickCrumb(0);
+    expect(m.router.route()).toMatchObject({ ns: "_", resource: "admin", name: "users" });
+
+    m.router.navigate({ ns: "shop", resource: "pods", name: "p1", view: "logs", container: "app" });
+    (m.router.loc() as any).stack.length = 0;
+    clickCrumb(0);
+    expect(m.router.route()).toMatchObject({ ns: "shop", resource: "pods", name: "p1" });
+    expect(m.router.route().view).toBeUndefined();
+
+    m.router.navigate({ ns: "shop", resource: "pods", name: "p1", view: "logs", container: "app" });
+    (m.router.loc() as any).stack.length = 0;
+    clickCrumb(1);
+    expect(m.router.route()).toMatchObject({ ns: "shop", resource: "pods" });
+    expect(m.router.route().name).toBeUndefined();
+
     m.dispose();
+  });
+
+  it("shows disabled messages for right-sizing/port-forwarding and handles restricted or failing namespace picker", async () => {
+    const me: Me = {
+      ...ADMIN_ME,
+      clusterId: "no-feat-cluster",
+      features: { ...ADMIN_ME.features, rightsizing: false, portForward: false },
+      access: { role: "viewer", all: false, namespaces: ["team-a", "team-b"] },
+    };
+    const m = mountApp({
+      me,
+      fetchOver: { "/api/namespaces": () => new Response("{}", { status: 500 }) },
+    });
+    await vi.waitFor(() => expect(captured.views.has("ResourceList")).toBe(true));
+
+    m.router.navigate({ ns: "default", resource: "rightsizing" });
+    expect(textOf(m.root)).toContain("right-sizing is disabled");
+
+    m.router.navigate({ ns: "_", resource: "portforwards" });
+    expect(textOf(m.root)).toContain("port forwarding is disabled");
+
+    // Restricted access uses allowed namespaces without fetching
+    captured.env!.openNsPicker?.();
+    await vi.waitFor(() => expect(captured.dialogs.has("the namespace picker")).toBe(true));
+    expect(captured.dialogs.get("the namespace picker").names).toEqual(["team-a", "team-b"]);
+    captured.dialogs.get("the namespace picker").onClose();
+
+    // Unrestricted access when /api/namespaces fails passes null to NsPicker
+    const m2 = mountApp({
+      me: ADMIN_ME,
+      fetchOver: { "/api/namespaces": () => new Response("{}", { status: 500 }) },
+    });
+    await vi.waitFor(() => expect(captured.views.has("ResourceList")).toBe(true));
+    captured.env!.openNsPicker?.();
+    await vi.waitFor(() => expect(captured.dialogs.get("the namespace picker")?.names).toBeNull());
+    captured.dialogs.get("the namespace picker").onClose();
+    m2.dispose();
   });
 });

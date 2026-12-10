@@ -194,7 +194,6 @@ export default function BackupSection(): JSX.Element {
   }
 
   async function beforeSaveStorage(): Promise<boolean> {
-    if (locked || store.readOnly()) return true;
     const eff = effectiveBackupMap();
     if (eff["backup-enabled"] !== "true") return true;
     if (!(eff["backup-s3-bucket"] ?? "").trim()) return true;

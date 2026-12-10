@@ -1,7 +1,7 @@
 import { createEffect } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { notifyPrefsApplied } from "../prefsBus";
-import { objectPath } from "../api";
+import { ApiError, objectPath } from "../api";
 import { HELM_GROUP } from "../helm";
 import { Registry } from "../resources";
 import { createRouter, type Route } from "../router";
@@ -329,6 +329,15 @@ describe("TextView", () => {
     await vi.advanceTimersByTimeAsync(10);
     expect(textOf(t5.root)).toContain("denied");
     t5.dispose();
+
+    // Step-up required (401 stepup_required) on sensitive reveal returns to ask banner and flashes warn
+    armReveal(objectPath(secretRes, "default", "s4"));
+    h.revealSecretJson.mockRejectedValueOnce(new ApiError(401, "stepup_required", "step-up required"));
+    const tStep = setup({ ns: "default", resource: "secrets", name: "s4", view: "decode" }, secretRes, "decode");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(textOf(tStep.root)).toContain("Decoding shows the values of Secret");
+    expect(tStep.flash).toHaveBeenLastCalledWith(expect.any(String), "warn");
+    tStep.dispose();
   });
 
   it("handles Helm notes, manifest, and values (ask, reveal, toggle all values, disabled)", async () => {

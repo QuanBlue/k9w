@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Binding } from "../keys";
 import type { Route } from "../router";
-import { createComponent, createNode, render, textOf } from "../test/renderer";
+import { createComponent, createNode, findAll, render, textOf } from "../test/renderer";
+import { setUtcOverrideMode } from "../timezone";
 import { EnvCtx, type Env, type ViewHandle } from "./env";
 import { HelmHistory } from "./HelmHistory";
 
@@ -37,7 +38,7 @@ vi.mock("./TableView", () => ({
   tableKeys: (...args: unknown[]) => h.tableKeys(...args),
   TableFrame: (props: any) => {
     h.frameProps = props;
-    return createNode("table-frame", `${props.title} ${props.scope} ${props.label} ${props.error ?? ""}`);
+    return [createNode("table-frame", `${props.title} ${props.scope} ${props.label} ${props.error ?? ""}`), props.bar];
   },
 }));
 
@@ -91,6 +92,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setUtcOverrideMode(false);
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -109,6 +111,15 @@ describe("HelmHistory", () => {
     await vi.advanceTimersByTimeAsync(5_000);
     expect(h.getHelmHistory).toHaveBeenCalledTimes(2);
     expect(h.frameProps.m.selectedRow()?.name).toBe("1");
+
+    // Timezone toggle in toolbar re-renders rows and keeps selection
+    const tzBtn = findAll(t.root, "button").find((b) => textOf(b).startsWith("tz:"))!;
+    const pd = vi.fn();
+    tzBtn.props.onMouseDown({ preventDefault: pd });
+    expect(pd).toHaveBeenCalledTimes(1);
+    tzBtn.props.onClick();
+    expect(h.frameProps.m.selectedRow()?.name).toBe("1");
+    tzBtn.props.onClick();
 
     // sortName toggles asc and desc
     t.view().act({ action: "sortName" } as Binding, {} as KeyboardEvent);
@@ -168,6 +179,10 @@ describe("HelmHistory", () => {
     // Initial error -> sets empty rows
     h.getHelmHistory.mockRejectedValueOnce(new Error("unavailable"));
     const t = setup({ features: { readOnly: true } });
+    // Toggling tz before revs load returns early cleanly
+    const tzBefore = findAll(t.root, "button").find((b) => textOf(b).startsWith("tz:"))!;
+    tzBefore.props.onClick();
+    tzBefore.props.onClick();
     await vi.advanceTimersByTimeAsync(10);
     expect(h.frameProps.error).toContain("cannot read the history of my-rel: unavailable");
 

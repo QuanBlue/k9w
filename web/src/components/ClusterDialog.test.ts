@@ -248,9 +248,33 @@ describe("ClusterDialog: placeholders and a test without warnings", () => {
     expect(textOf(e.root)).toContain("••••••••••••");
     findAll(e.root, "button").find((b) => b.props["aria-label"] === "edit kubeconfig")!.props.onClick();
     expect(ph(e.root, "cl-kc")).not.toContain("apiVersion");
+    findAll(e.root, "textarea").find((n) => n.props.id === "cl-kc")!.props.onInput({ currentTarget: { value: "edited" } });
+    findAll(e.root, "button").find((b) => b.props["aria-label"] === "cancel editing kubeconfig")!.props.onClick();
+    expect(findAll(e.root, "textarea").find((n) => n.props.id === "cl-kc")).toBeUndefined();
+    expect(textOf(e.root)).toContain("••••••••••••");
     await findAll(e.root, "button").find((b) => textOf(b).includes("Test"))!.props.onClick();
     expect(textOf(e.root)).toContain("no answer");
     expect(findAll(e.root, "div").filter((d) => d.props.class === "cl-test-warn")).toHaveLength(0);
     e.dispose();
+
+    const ec = mount({
+      cluster: { id: "lab-cert", displayName: "Lab Cert", server: "https://lab:6443", authKind: "clientCert", fromKubeconfig: false, primary: false, status: "ok" } as AdminCluster,
+      onTest: vi.fn(async (): Promise<ClusterTest> => ({ ok: false, canImpersonate: false }) as unknown as ClusterTest),
+      onSave: vi.fn(async () => null),
+      onCancel: vi.fn(),
+    });
+    expect(findAll(ec.root, "span").some((s) => s.props["aria-label"] === "certificate is stored")).toBe(true);
+    expect(findAll(ec.root, "span").some((s) => s.props["aria-label"] === "key is stored")).toBe(true);
+
+    findAll(ec.root, "button").find((b) => b.props["aria-label"] === "edit certificate")!.props.onClick();
+    findAll(ec.root, "textarea").find((n) => n.props.id === "cl-cert")!.props.onInput({ currentTarget: { value: "NEW-CERT" } });
+    findAll(ec.root, "button").find((b) => b.props["aria-label"] === "cancel editing certificate")!.props.onClick();
+    expect(findAll(ec.root, "span").some((s) => s.props["aria-label"] === "certificate is stored")).toBe(true);
+
+    findAll(ec.root, "button").find((b) => b.props["aria-label"] === "edit key")!.props.onClick();
+    findAll(ec.root, "textarea").find((n) => n.props.id === "cl-key")!.props.onInput({ currentTarget: { value: "NEW-KEY" } });
+    findAll(ec.root, "button").find((b) => b.props["aria-label"] === "cancel editing key")!.props.onClick();
+    expect(findAll(ec.root, "span").some((s) => s.props["aria-label"] === "key is stored")).toBe(true);
+    ec.dispose();
   });
 });

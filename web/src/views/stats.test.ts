@@ -5,6 +5,8 @@ import { StatsSection } from "./StatsView";
 import type { StatsView } from "../stats/api";
 import { adminRoute } from "../admin";
 import { takeAuditPreset } from "../adminAudit";
+import { takeSettingFocus } from "../adminSettings";
+import { setUtcOverrideMode } from "../timezone";
 
 const h = vi.hoisted(() => ({
   getStats: vi.fn(),
@@ -112,12 +114,13 @@ function makeStats(overrides: Partial<StatsView> = {}): StatsView {
   };
 }
 
-function setup() {
+function setup(me?: Env["me"]) {
   let view: ViewHandle | null = null;
   const back = vi.fn();
   const navigate = vi.fn();
   const env = {
     back,
+    me,
     router: { navigate },
     setView: (v: ViewHandle | null) => (view = v),
   } as unknown as Env;
@@ -141,6 +144,7 @@ beforeEach(() => {
   vi.stubGlobal("document", { querySelector: () => null, activeElement: null });
 });
 afterEach(() => {
+  setUtcOverrideMode(false);
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -332,6 +336,35 @@ describe("StatsSection", () => {
     resolveFourth(makeStats({ range: "30d" }));
     await vi.advanceTimersByTimeAsync(10);
     expect(textOf(t.root)).toContain("AI usage");
+
+    t.dispose();
+  });
+
+  it("toggles UTC override and lets super-admins jump to timezone and feature-ai settings", async () => {
+    h.getStats.mockResolvedValueOnce(makeStats({ ai: false }));
+    const t = setup({ username: "admin", mode: "local", groups: ["k9w:super-admin"], features: {}, csrfToken: "" } as Env["me"]);
+    await vi.advanceTimersByTimeAsync(10);
+
+    const tzToggle = findAll(t.root, "button").find((b) => String(b.props.class ?? "").includes("st-tz-toggle"))!;
+    const pd1 = vi.fn();
+    tzToggle.props.onMouseDown({ preventDefault: pd1 });
+    expect(pd1).toHaveBeenCalledTimes(1);
+    tzToggle.props.onClick();
+    expect(tzToggle.props["aria-pressed"]).toBe(true);
+    tzToggle.props.onClick();
+
+    const tzJump = findAll(t.root, "button").find((b) => String(b.props.class ?? "").includes("st-utc"))!;
+    const pd2 = vi.fn();
+    tzJump.props.onMouseDown({ preventDefault: pd2 });
+    expect(pd2).toHaveBeenCalledTimes(1);
+    tzJump.props.onClick();
+    expect(takeSettingFocus()).toBe("timezone");
+    expect(t.navigate).toHaveBeenCalledWith(adminRoute("server"));
+
+    const aiJump = findAll(t.root, "button").find((b) => String(b.props.class ?? "").includes("banner-jump"))!;
+    aiJump.props.onClick();
+    expect(takeSettingFocus()).toBe("feature-ai");
+    expect(t.navigate).toHaveBeenLastCalledWith(adminRoute("server"));
 
     t.dispose();
   });

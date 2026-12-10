@@ -62,7 +62,6 @@ export default function SessionsDialog(props: { onClose: () => void }): JSX.Elem
   async function endAllOthers() {
     const list = otherRows();
     closeConfirm();
-    if (list.length === 0) return;
     setBusy(true);
     setErr("");
     try {

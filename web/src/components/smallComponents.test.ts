@@ -255,6 +255,9 @@ describe("Frame and Banner", () => {
     );
     const scopeBtn = findAll(pickRoot, "button").find((b) => b.props.class === "frame-scope-btn")!;
     expect(scopeBtn).toBeDefined();
+    const scopePrevent = vi.fn();
+    scopeBtn.props.onMouseDown({ preventDefault: scopePrevent });
+    expect(scopePrevent).toHaveBeenCalledTimes(1);
     scopeBtn.props.onClick();
     expect(openNsPicker).toHaveBeenCalledTimes(1);
     stopPick();

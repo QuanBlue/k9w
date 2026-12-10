@@ -3,12 +3,14 @@ import { presetAuditFilter } from "../adminAudit";
 import type { AuditEvent } from "../api";
 import type { Binding } from "../keys";
 import { createComponent, createNode, findAll, render, textOf } from "../test/renderer";
+import { setUtcOverrideMode } from "../timezone";
 import { AuditView } from "./AuditView";
 import { EnvCtx, type Env, type ViewHandle } from "./env";
 
 const h = vi.hoisted(() => ({
   listAudit: vi.fn(),
   auditActions: vi.fn(),
+  listUsers: vi.fn(),
   focusGrid: vi.fn(),
   tableKeys: vi.fn(),
   frameProps: null as any,
@@ -21,6 +23,7 @@ vi.mock("../api", async (orig) => ({
   ...(await orig<typeof import("../api")>()),
   listAudit: (...args: unknown[]) => h.listAudit(...args),
   auditActions: (...args: unknown[]) => h.auditActions(...args),
+  listUsers: (...args: unknown[]) => h.listUsers(...args),
 }));
 
 vi.mock("../components/Dialogs", () => ({
@@ -95,6 +98,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   h.listAudit.mockReset();
   h.auditActions.mockReset();
+  h.listUsers.mockReset().mockResolvedValue({ users: [] });
   h.focusGrid.mockReset();
   h.tableKeys.mockReset();
   h.frameProps = null;
@@ -114,6 +118,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setUtcOverrideMode(false);
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -122,12 +127,14 @@ afterEach(() => {
 describe("AuditView", () => {
   it("loads events, refreshes at top, paginates, filters, cycles pickers, and opens detail dialog", async () => {
     h.auditActions.mockResolvedValueOnce({ actions: ["delete", "login"], outcomes: ["success", "denied"] });
+    h.listUsers.mockResolvedValueOnce({ users: [{ username: "dave" }] });
     h.listAudit.mockResolvedValueOnce({ events: [ev1, ev2], more: true, source: "memory", since: "2026-01-02T00:00:00Z" });
 
     const t = setup();
     await vi.advanceTimersByTimeAsync(10);
 
     expect(h.focusGrid).toHaveBeenCalled();
+    expect(h.selectProps[0].options).toContain("dave");
     expect(textOf(t.root)).toContain("2 loaded, older events available");
     expect(textOf(t.root)).toContain("ⓘ");
     expect(h.frameProps.cellClass("OUTCOME", "denied")).toBeTruthy();
@@ -207,6 +214,24 @@ describe("AuditView", () => {
     expect(h.frameProps.extra).toBeUndefined();
     expect(textOf(t.root)).toContain("search: web");
     await vi.advanceTimersByTimeAsync(300);
+    // Click search chip (.audit-q) and clear-all button (.audit-clear)
+    const qChip = findAll(t.root, "button").find((b) => String(b.props.class ?? "").includes("audit-q"))!;
+    qChip.props.onClick();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(t.view().filter!.value()).toBe("");
+    t.view().filter!.set("web");
+    const clearChip = findAll(t.root, "button").find((b) => String(b.props.class ?? "").includes("audit-clear"))!;
+    clearChip.props.onClick();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(t.view().filter!.value()).toBe("");
+    // Timezone toggle button (onMouseDown + onClick re-formats loaded events)
+    const tzBtn = findAll(t.root, "button").find((b) => textOf(b).startsWith("tz:"))!;
+    const tzPd = vi.fn();
+    tzBtn.props.onMouseDown({ preventDefault: tzPd });
+    expect(tzPd).toHaveBeenCalledTimes(1);
+    tzBtn.props.onClick();
+    tzBtn.props.onClick();
+    t.view().filter!.set("web");
     t.view().act({ action: "escape" } as Binding, {} as KeyboardEvent);
     expect(t.view().filter!.value()).toBe("");
     expect(t.back).not.toHaveBeenCalled();
@@ -225,10 +250,15 @@ describe("AuditView", () => {
   it("handles errors, inflight guards, empty selection, and stale/unmounted responses", async () => {
     // auditActions rejects (swallowed) + initial listAudit fails
     h.auditActions.mockRejectedValueOnce(new Error("no actions"));
+    h.listUsers.mockRejectedValueOnce(new Error("no users"));
     h.listAudit.mockRejectedValueOnce(new Error("read failed"));
     const t = setup();
     await vi.advanceTimersByTimeAsync(10);
     expect(h.frameProps.error).toContain("cannot read the audit log: read failed");
+    // Toggling tz with 0 loaded events leaves the table empty cleanly
+    const tzEmpty = findAll(t.root, "button").find((b) => textOf(b).startsWith("tz:"))!;
+    tzEmpty.props.onClick();
+    tzEmpty.props.onClick();
 
     // select with no row does nothing
     t.view().act({ action: "select" } as Binding, {} as KeyboardEvent);

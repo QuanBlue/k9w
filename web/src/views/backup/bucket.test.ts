@@ -505,6 +505,9 @@ describe("the panel", () => {
     expect(r.sections[0]!.rows![0]!.onActivate).toBeDefined();
     r.sections[0]!.rows![0]!.onActivate!();
     expect(opened).toBe(1);
+    const jump = findAll(r.root, "button").find((b) => String(b.props.class ?? "").includes("banner-jump"))!;
+    jump.props.onClick();
+    expect(opened).toBe(2);
     expect(byAttr(r.root, "data-bucket-objects")).toBeUndefined();
     r.dispose();
     // A cluster: the Helm values; a cluster admin has no onActivate jump.

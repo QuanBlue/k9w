@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { adminRoute } from "../admin";
+import { takeClusterEditPreset } from "../clusters";
 import { ApiError, type Features } from "../api";
 import { completions, parseCommand } from "../command";
 import { bindingFor, bindingsFor, type Binding } from "../keys";
@@ -147,7 +149,7 @@ describe("right-sizing data", () => {
 
 const features = { readOnly: false, rightsizing: true } as Features;
 
-function setup(me: { features?: Features; access?: unknown } = {}, ns = "shop") {
+function setup(me: { features?: Features; access?: unknown; mode?: string; groups?: string[] } = {}, ns = "shop") {
   let view: ViewHandle | null = null;
   const flash = vi.fn();
   const navigate = vi.fn();
@@ -769,6 +771,14 @@ describe("RightSizingView: tabs in detail", () => {
     t.act("rsExport");
     h.pickerProps.onCancel();
     expect(focus).toHaveBeenCalledTimes(5);
+    expect(p.activeTab).toBe("projection");
+    p.onOptions();
+    expect(h.optionsProps).toBeDefined();
+    h.optionsProps.onCancel();
+    expect(focus).toHaveBeenCalledTimes(6);
+    p.onTab("workloads");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.frameProps.label).toBe("Right-sizing: Workloads");
     t.dispose();
   });
 
@@ -833,5 +843,56 @@ describe("RightSizingView: tabs in detail", () => {
     t.act("rsGroup");
     expect(h.model.keys()).toEqual(["shop"]);
     t.dispose();
+  });
+
+  it("handles SizingBar tab/options/refresh clicks and super-admin cluster jump buttons", async () => {
+    const t = setup({ mode: "local", groups: ["k9w:super-admin"] });
+    await vi.advanceTimersByTimeAsync(10);
+
+    // Interactive SizingBar callbacks passed by TableFrame
+    const barRoot = createNode("bar");
+    const dBar = render(() => h.frameProps.bar, barRoot);
+    const tabs = findAll(barRoot, "button").filter((b) => b.props.role === "tab");
+    tabs[1]!.props.onClick();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.frameProps.label).toBe("Right-sizing: Volumes");
+    const optBtn = findAll(barRoot, "button").find((b) => textOf(b).includes("options (o)"))!;
+    optBtn.props.onClick({ stopPropagation: vi.fn() });
+    expect(h.optionsProps).toBeDefined();
+    h.optionsProps.onCancel();
+    const refBtn = findAll(barRoot, "button").find((b) => textOf(b).includes("refresh (r)"))!;
+    const reqsBefore = h.request.mock.calls.length;
+    refBtn.props.onClick({ stopPropagation: vi.fn() });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.request.mock.calls.length).toBeGreaterThan(reqsBefore);
+    dBar();
+    t.dispose();
+
+    // Super-admin jump button: disabled -> rightsizing tab; prometheus/metrics -> metrics tab
+    h.request.mockRejectedValueOnce(new Error("Right-sizing is disabled"));
+    const tOff = setup({ mode: "local", groups: ["k9w:super-admin"] });
+    await vi.advanceTimersByTimeAsync(10);
+    const barOff = createNode("bar-off");
+    const dOff = render(() => h.frameProps.bar, barOff);
+    const btnOff = findAll(barOff, "button").find((b) => String(b.props.class ?? "").includes("banner-jump"))!;
+    expect(textOf(btnOff)).toContain("Enable Right-sizing");
+    btnOff.props.onClick();
+    expect(takeClusterEditPreset()).toEqual({ clusterId: expect.any(String), tab: "rightsizing" });
+    expect(tOff.navigate).toHaveBeenCalledWith(adminRoute("clusters"));
+    dOff();
+    tOff.dispose();
+
+    h.request.mockRejectedValueOnce(new Error("Configure a Prometheus metrics source"));
+    const tProm = setup({ mode: "local", groups: ["k9w:super-admin"] });
+    await vi.advanceTimersByTimeAsync(10);
+    const barProm = createNode("bar-prom");
+    const dProm = render(() => h.frameProps.bar, barProm);
+    const btnProm = findAll(barProm, "button").find((b) => String(b.props.class ?? "").includes("banner-jump"))!;
+    expect(textOf(btnProm)).toContain("Configure Metrics source");
+    btnProm.props.onClick();
+    expect(takeClusterEditPreset()).toEqual({ clusterId: expect.any(String), tab: "metrics" });
+    expect(tProm.navigate).toHaveBeenCalledWith(adminRoute("clusters"));
+    dProm();
+    tProm.dispose();
   });
 });

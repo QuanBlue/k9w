@@ -71,6 +71,7 @@ describe("clusterEdit pure helpers", () => {
     expect(initialTabFor(all, "metrics")).toBe("metrics");
     expect(initialTabFor(all, "look")).toBe("general");
     expect(initialTabFor(all, "rbac")).toBe("access");
+    expect(initialTabFor([...all, { id: "rbac", label: "RBAC" }], "rbac")).toBe("rbac");
     expect(initialTabFor(restr, "rbac")).toBe("general");
     expect(initialTabFor([], "metrics")).toBe("general");
 

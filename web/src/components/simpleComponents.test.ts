@@ -7,6 +7,7 @@ import { DialogBox, Hint, Hints, MenuBox } from "./MenuBox";
 import { PrimaryDialog } from "./PrimaryDialog";
 import { PROPAGATION_TEXT, PropagationField } from "./Propagation";
 import { SaveBar } from "./SaveBar";
+import { ShortcutsModal } from "./ShortcutsModal";
 
 vi.mock("./Dialogs", () => ({
   Modal: (p: { title: string; onCancel: () => void; children: unknown; foot?: unknown }) => {
@@ -90,6 +91,7 @@ describe("SaveBar", () => {
     const root = createNode("root");
     const onSave = vi.fn();
     const onDiscard = vi.fn();
+    const onJump = vi.fn();
     let setHide!: (b: boolean) => void;
     const dispose = render(() => {
       const [hide, setH] = createSignal(false);
@@ -99,6 +101,7 @@ describe("SaveBar", () => {
         statusClass: "dirty",
         state: "dirty",
         statusTitle: "unsaved",
+        changedItems: [{ id: "k1", label: "Setting A", active: true, onJump }],
         meta: "settings.yaml",
         canSave: true,
         canDiscard: true,
@@ -114,6 +117,11 @@ describe("SaveBar", () => {
 
     expect(textOf(root)).toContain("2 changes");
     expect(textOf(root)).toContain("settings.yaml");
+    const pill = findAll(root, "a").find((a) => a.props.class === "ce-dirty-pill")!;
+    const prevPill = vi.fn();
+    pill.props.onClick({ preventDefault: prevPill });
+    expect(prevPill).toHaveBeenCalledTimes(1);
+    expect(onJump).toHaveBeenCalledTimes(1);
     const btns = findAll(root, "button");
     expect(btns).toHaveLength(2);
     const prev1 = vi.fn();
@@ -146,6 +154,47 @@ describe("SaveBar", () => {
     );
     expect(textOf(root2)).toContain("no changes");
     d2();
+  });
+});
+
+describe("ShortcutsModal", () => {
+  it("renders shortcut list, handles ? toggle key, prevents close-button mousedown focus steal, and closes", () => {
+    const root = createNode("root");
+    const onClose = vi.fn();
+    const dispose = render(
+      () =>
+        createComponent(ShortcutsModal as any, {
+          title: "Test shortcuts",
+          items: [
+            ["?", "Toggle shortcuts"],
+            ["Esc", "Close"],
+          ],
+          onClose,
+        }) as any,
+      root,
+    );
+
+    expect(textOf(root)).toContain("Toggle shortcuts");
+    const panel = find(root, (n) => n.props.class === "al-keys-modal")!;
+    const pdIgnored = vi.fn();
+    panel.props.onKeyDown({ key: "?", ctrlKey: true, metaKey: false, altKey: false, preventDefault: pdIgnored, stopPropagation: vi.fn() });
+    panel.props.onKeyDown({ key: "x", ctrlKey: false, metaKey: false, altKey: false, preventDefault: pdIgnored, stopPropagation: vi.fn() });
+    expect(pdIgnored).not.toHaveBeenCalled();
+
+    const pd = vi.fn();
+    const sp = vi.fn();
+    panel.props.onKeyDown({ key: "?", ctrlKey: false, metaKey: false, altKey: false, preventDefault: pd, stopPropagation: sp });
+    expect(pd).toHaveBeenCalledTimes(1);
+    expect(sp).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    const closeBtn = find(root, (n) => n.tag === "button" && n.props["aria-label"] === "Close keyboard shortcuts")!;
+    const mdPrev = vi.fn();
+    closeBtn.props.onMouseDown({ preventDefault: mdPrev });
+    expect(mdPrev).toHaveBeenCalledTimes(1);
+    closeBtn.props.onClick();
+    expect(onClose).toHaveBeenCalledTimes(2);
+    dispose();
   });
 });
 

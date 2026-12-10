@@ -224,6 +224,9 @@ describe("LogsView", () => {
     expect(textOf(t.root)).toContain(formatLogTimestamp("2026-12-05T10:00:00Z"));
     const tzBtn = findAll(t.root, "button").find((b) => textOf(b).startsWith("TZ:"));
     expect(tzBtn).toBeDefined();
+    const tzPd = vi.fn();
+    tzBtn!.props.onMouseDown({ preventDefault: tzPd });
+    expect(tzPd).toHaveBeenCalledTimes(1);
     tzBtn!.props.onClick();
     flushRaf();
     expect(textOf(t.root)).toContain("2026-12-05 10:00:00");
@@ -557,6 +560,9 @@ describe("LogsView: the last paths", () => {
     expect(textOf(pausedBtn)).toBe("Paused:+20 new");
 
     // Clicking Paused:+20 new (or pressing G) resumes autoscroll, flushes pending lines, and jumps to bottom
+    const pausedPd = vi.fn();
+    pausedBtn.props.onMouseDown({ preventDefault: pausedPd });
+    expect(pausedPd).toHaveBeenCalledTimes(1);
     pausedBtn.props.onClick();
     flushRaf();
     expect(textOf(t.root)).toContain("new-19");

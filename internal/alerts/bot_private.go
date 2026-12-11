@@ -17,6 +17,7 @@ import (
 const (
 	privateUnavailableHTML = "⚠️ <b>Private chat unavailable</b>\n\nTelegram pairing and private Secret viewing are not available on this server right now."
 	accountInactiveHTML    = "⛔ <b>Account unavailable</b>\n\nYour k9w account is disabled, needs a password change, or has disallowed groups. Sign in to k9w to check your account."
+	privateChatOffHTML     = "ℹ️ <b>Assistant disabled</b>\n\nQuestions from Telegram are turned off for this cluster."
 	noTOTPHTML             = "⚠️ <b>Authenticator app (TOTP) required</b>\n\nYour k9w account does not have TOTP enabled. Add an authenticator app in k9w first — passkeys cannot be used in Telegram chat."
 )
 
@@ -30,6 +31,18 @@ const (
 )
 
 func (s *Service) privateAvailable() bool { return len(s.o.TokenKey) == store.KeySize }
+
+// otpOf is the code in a message that holds nothing else: apps show it as
+// "123 456", and such a message must never reach the assistant as a question.
+func otpOf(s string) (string, bool) {
+	code := strings.Map(func(r rune) rune {
+		if r == ' ' || r == '-' || r == '\u00a0' {
+			return -1
+		}
+		return r
+	}, s)
+	return code, isSixDigits(code)
+}
 
 func isSixDigits(s string) bool {
 	if len(s) != 6 {
@@ -376,11 +389,12 @@ func (s *Service) replyIfNotPaired(ctx context.Context, c *client, chatID, reply
 func (s *Service) onPrivateMessage(ctx context.Context, c *client, tokHash string, self botSelf, m *tgMessage, clusterIDs []string) {
 	text := strings.TrimSpace(m.Text)
 	cmd, rest, isCmd := command(text, self.name)
+	otp, isOTP := otpOf(text)
 	switch {
 	case isCmd && cmd == "/pair":
 		s.onPrivatePair(ctx, c, m, rest)
-	case !isCmd && isSixDigits(text):
-		s.onPrivateOTP(ctx, c, tokHash, m, text, clusterIDs)
+	case isOTP:
+		s.onPrivateOTP(ctx, c, tokHash, m, otp, clusterIDs)
 	case isCmd && cmd == "/lock":
 		s.onPrivateLock(ctx, c, m)
 	case isCmd && cmd == "/unpair":

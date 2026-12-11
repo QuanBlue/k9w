@@ -180,6 +180,7 @@ describe("TgSecretScreen", () => {
     t3.dispose();
 
     // 4. pagehide clears when shown, no-op when ready
+    hiddenFlag = false;
     const t4 = mount("t4");
     emitWin("pagehide");
     expect(textOf(t4.root)).toContain("Show Secret");
@@ -191,6 +192,24 @@ describe("TgSecretScreen", () => {
     expect(textOf(t4.root)).not.toContain("v1");
     expect(textOf(t4.root)).toContain("page closed");
     t4.dispose();
+  });
+
+  it("shows nothing when the page was hidden or left before the answer came", async () => {
+    for (const how of ["hidden", "left"]) {
+      let answer!: (r: Response) => void;
+      vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((r) => (answer = r))));
+      hiddenFlag = false;
+      const { root, dispose } = mount();
+      findAll(root, "button").find((b) => textOf(b).includes("Show Secret"))!.props.onClick();
+      await flush();
+      if (how === "hidden") hiddenFlag = true;
+      else dispose();
+      answer(jsonRes({ cluster: "default", namespace: "web", name: "db", type: "Opaque", data: { pw: btoa("late-value") } }));
+      await flush();
+      await flush();
+      expect(textOf(root)).not.toContain("late-value");
+      if (how === "hidden") expect(textOf(root)).toContain("moved to the background");
+    }
   });
 
   it("handles API errors, rate-limit errors, non-ApiError, and ready-state Go to k9w", async () => {

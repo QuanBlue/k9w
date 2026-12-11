@@ -756,7 +756,7 @@ func TestPrivateEdgeCasesAndCoverage(t *testing.T) {
 	savedAI := e.s.o.AI
 	e.s.o.AI = nil
 	e.deliver(t, privateUpdate(700, "no ai?"))
-	if last(t, e).Text != chatOffHTML {
+	if last(t, e).Text != privateChatOffHTML {
 		t.Fatalf("private AI nil: %s", last(t, e).Text)
 	}
 	e.s.o.AI = savedAI
@@ -1007,4 +1007,67 @@ func newBotPrivateEnvWithBackend(t *testing.T, b store.Backend) *env {
 		o.TokenKey = bytes.Repeat([]byte{0x44}, store.KeySize)
 		o.Auth = fa
 	})
+}
+
+func TestPrivateQuestionsFollowTheChatSwitch(t *testing.T) {
+	e, _ := newBotPrivateEnv(t, nil)
+	pairAccount(t, e, "alice", "uid-alice", 501)
+	e.deliver(t, privateUpdate(501, "123456"))
+	st, err := e.s.Settings(t.Context(), "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Chat = false
+	if _, err := e.s.PutSettings(t.Context(), "default", st); err != nil {
+		t.Fatal(err)
+	}
+	e.deliver(t, privateUpdate(501, "why is api down"))
+	if len(e.s.asks) != 0 {
+		t.Fatal("a private question was queued with the chat of the cluster off")
+	}
+}
+
+func TestOTPOf(t *testing.T) {
+	for in, want := range map[string]bool{"123456": true, "123 456": true, "123-456": true, "12345": false, "123 456 pods": false, "": false} {
+		if code, ok := otpOf(in); ok != want || ok && code != "123456" {
+			t.Errorf("otpOf(%q) = %q, %v", in, code, ok)
+		}
+	}
+}
+
+func TestDirectLimiter(t *testing.T) {
+	e, _ := newBotPrivateEnv(t, nil)
+	e.linkGroup(t)
+	now := e.s.now()
+	for range directPerMinute {
+		if !e.s.direct.allow(900, now) {
+			t.Fatal("refused below the limit")
+		}
+	}
+	if e.s.direct.allow(900, now) || !e.s.direct.allow(901, now) {
+		t.Fatal("the limit must hold per account")
+	}
+	if !e.s.direct.allow(900, now.Add(time.Minute)) {
+		t.Fatal("the limit must end after a minute")
+	}
+}
+
+func TestFloodIsDropped(t *testing.T) {
+	e, _ := newBotPrivateEnv(t, nil)
+	e.linkGroup(t)
+	for range directPerMinute {
+		e.s.direct.allow(900, e.s.now())
+	}
+	before := len(e.tg.messages())
+	e.deliver(t, privateUpdate(900, "hello"))
+	e.deliver(t, update(groupID, 900, "/secret dms4/dms-secret"))
+	if n := len(e.tg.messages()); n != before {
+		t.Fatalf("a flood was answered: %d messages", n-before)
+	}
+}
+
+func TestPairingOfAnotherAccountOfTheSameName(t *testing.T) {
+	if matchesUserID("", "uid-new") || matchesUserID("uid-old", "uid-new") || !matchesUserID("", "") || !matchesUserID("a", "a") {
+		t.Fatal("a pairing must belong to exactly the account that made it")
+	}
 }

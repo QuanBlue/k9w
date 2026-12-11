@@ -182,6 +182,11 @@ func (g groupAssistant) Ask(ctx context.Context, q alerts.Question) alerts.Answe
 		if err != nil {
 			return alerts.Answer{Text: "You do not have access to this cluster."}
 		}
+		// The group identity is the admin's choice; a person needs the same right
+		// to the assistant here as in the web UI.
+		if !g.ai.Allowed(kid) {
+			return alerts.Answer{Text: "Your k9w account may not use the assistant. Ask an administrator."}
+		}
 	} else {
 		kid = q.Identity.KubeFor(q.Cluster)
 		r, err = g.reader(q.Cluster, q.Identity, q.PrivateSecrets, onRefused)

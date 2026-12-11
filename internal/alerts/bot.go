@@ -272,7 +272,7 @@ func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self
 		// Accept private messages only when chat.type is "private", chat.id
 		// equals from.id, and the sender is a real person (never a bot or
 		// GroupAnonymousBot).
-		if m.From.IsBot || m.Chat.ID != m.From.ID {
+		if m.From.IsBot || m.Chat.ID != m.From.ID || !s.direct.allow(m.From.ID, s.now()) {
 			return
 		}
 		s.onPrivateMessage(ctx, c, tokHash, self, m, clusterIDs)
@@ -369,6 +369,9 @@ func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self
 		s.enqueue(ctx, c, ask{cluster: target, chat: m.Chat.ID, replyTo: m.MessageID, text: question, user: *m.From, botName: self.name, botHash: tokHash})
 		return
 	case isCmd && cmd == "/secret":
+		if !s.direct.allow(m.From.ID, s.now()) {
+			return
+		}
 		s.onGroupSecret(ctx, c, tokHash, self, m, linkedClusters, rest)
 		return
 	case isCmd && (cmd == "/help" || cmd == "/start"):
@@ -564,15 +567,15 @@ func (s *Service) enqueue(ctx context.Context, c *client, q ask) {
 		s.log.Warn("alerts: cannot read the settings", "cluster", q.cluster, "err", err)
 		return
 	}
-	if q.private {
-		if !s.aiOn() {
-			s.record(q, audit.Denied, nil, "chat_off")
-			s.reply(ctx, c, q.chat, q.replyTo, chatOffHTML)
-			return
-		}
-	} else if !s.aiOn() || !st.Chat {
+	// The chat switch of the cluster also covers private questions: they send the
+	// same cluster data through Telegram.
+	if !s.aiOn() || !st.Chat {
 		s.record(q, audit.Denied, nil, "chat_off")
-		s.reply(ctx, c, q.chat, q.replyTo, chatOffHTML)
+		off := chatOffHTML
+		if q.private {
+			off = privateChatOffHTML
+		}
+		s.reply(ctx, c, q.chat, q.replyTo, off)
 		return
 	}
 	if ok, first, why := s.limiterFor(q.cluster).allow(q.user.ID, s.now()); !ok {
@@ -604,7 +607,7 @@ func (s *Service) answer(ctx context.Context) {
 
 func (s *Service) answerOne(ctx context.Context, q ask) {
 	st, err := s.Settings(ctx, q.cluster)
-	if err != nil || !s.aiOn() {
+	if err != nil || !st.Chat || !s.aiOn() {
 		return
 	}
 	var privAcct AccountInfo
@@ -624,7 +627,7 @@ func (s *Service) answerOne(ctx context.Context, q ask) {
 	} else {
 		link, lerr := read[Link](ctx, s.o.Backend, clusterKey(q.cluster, keyLink))
 		// The group may have been unlinked while the question waited.
-		if lerr != nil || link.ChatID != q.chat || !st.Chat {
+		if lerr != nil || link.ChatID != q.chat {
 			return
 		}
 	}
@@ -720,6 +723,27 @@ func (s *Service) answerOne(ctx context.Context, q ask) {
 }
 
 // ---- rate limits ----
+
+// directPerMinute bounds the private messages and /secret commands of one
+// Telegram account. Anyone can write to a bot, and each message costs a read of
+// the store and an answer, so what is above it is dropped without a word.
+const directPerMinute = 20
+
+type directLimiter struct {
+	mu    sync.Mutex
+	start time.Time
+	n     map[int64]int
+}
+
+func (l *directLimiter) allow(user int64, now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.n == nil || now.Sub(l.start) >= time.Minute {
+		l.start, l.n = now, map[int64]int{}
+	}
+	l.n[user]++
+	return l.n[user] <= directPerMinute
+}
 
 type limiter struct {
 	mu               sync.Mutex

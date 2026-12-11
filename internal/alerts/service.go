@@ -203,6 +203,8 @@ type Service struct {
 
 	limMu sync.Mutex
 	lims  map[string]*limiter
+	// direct bounds private messages and /secret per Telegram account.
+	direct directLimiter
 
 	// onMu guards enabledMap: which clusters are currently enabled on this
 	// replica (read by Notify, updated by supervise and SetEnabled).

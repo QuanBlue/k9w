@@ -757,6 +757,12 @@ func TestTelegramObjectsModeHidesOwnSecretsAndPrivateAssistant(t *testing.T) {
 	if !strings.Contains(ansDenied.Text, "no access") && !strings.Contains(ansDenied.Text, "do not have access") {
 		t.Fatalf("expected no access answer: %+v", ansDenied)
 	}
+	// A viewer may read the cluster, but not use the assistant: the web UI refuses
+	// them, so the private chat must too.
+	viewer := kube.Identity{Username: "alice", Groups: []string{"k9w:viewer"}}
+	if got := ga.Ask(t.Context(), alerts.Question{Cluster: clusters.DefaultID, PrivateUser: &viewer, Text: "hi"}); !strings.Contains(got.Text, "may not use the assistant") {
+		t.Fatalf("a viewer reached the assistant through Telegram: %+v", got)
+	}
 	badForID := kube.Identity{Username: "alice", Groups: []string{"k9w:super-admin"}, Dev: true}
 	if _, _, err := ga.privateReader(clusters.DefaultID, badForID, true, nil); err == nil {
 		t.Fatal("expected Factory.For error for Dev identity on non-dev factory")

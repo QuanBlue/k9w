@@ -26,6 +26,7 @@ export default function TgSecretScreen(props: TgSecretScreenProps): JSX.Element 
   let showBtn: HTMLButtonElement | undefined;
   let hideBtn: HTMLButtonElement | undefined;
   let timer: ReturnType<typeof setInterval> | undefined;
+  let gone = false;
 
   const [phase, setPhase] = createSignal<"ready" | "loading" | "shown" | "hidden" | "error">("ready");
   const [meta, setMeta] = createSignal<Pick<TelegramSecretPayload, "cluster" | "namespace" | "name" | "type"> | null>(null);
@@ -61,6 +62,12 @@ export default function TgSecretScreen(props: TgSecretScreenProps): JSX.Element 
     setPhase("loading");
     try {
       const res = await redeemTelegramSecret(t);
+      // The page was left or hidden while the answer was on its way: show nothing.
+      if (gone) return;
+      if (document.hidden) {
+        clearSecret("Hidden because this tab moved to the background. Request a new link in Telegram to view it again.");
+        return;
+      }
       const keys = Object.keys(res.data ?? {}).sort();
       setMeta({ cluster: res.cluster, namespace: res.namespace, name: res.name, type: res.type });
       setEntries(keys.map((key) => ({ key, value: decodeValue(res.data[key] ?? "") })));
@@ -116,6 +123,7 @@ export default function TgSecretScreen(props: TgSecretScreenProps): JSX.Element 
   });
 
   onCleanup(() => {
+    gone = true;
     stopTimer();
     token = null;
     setMeta(null);

@@ -359,10 +359,10 @@ func (s *Service) mutatePrivate(ctx context.Context, fn func(*privateState, time
 	return store.ErrConflict
 }
 
-// matchesUserID reports whether a stored user ID still matches the current account ID.
-func matchesUserID(stored, current string) bool {
-	return stored == "" || current == "" || stored == current
-}
+// matchesUserID reports whether a stored user ID is the current account's. An
+// account keeps its ID (or, made before IDs existed, its lack of one) for life, so
+// a difference means another account of the same name.
+func matchesUserID(stored, current string) bool { return stored == current }
 
 // GetPairingStatus returns the Telegram pairing state of username.
 func (s *Service) GetPairingStatus(ctx context.Context, username, userID string) (PairingStatus, error) {

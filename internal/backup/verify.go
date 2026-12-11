@@ -166,6 +166,14 @@ func check(b *Bundle) (Counts, error) {
 			return c, newerOr(err, m, "alerts")
 		}
 	}
+	if d, ok := b.Parts[PartRuntime]; ok {
+		if err := settings.CheckRuntime(d); err != nil {
+			if errors.Is(err, settings.ErrNewer) {
+				return c, fmt.Errorf("%w: %v; restore it with k9w %s or later", ErrNewer, err, versionOr(m.K9WVersion))
+			}
+			return c, fmt.Errorf("%w: %v", ErrInvalid, err)
+		}
+	}
 	ck := store.KeyOf(keys, store.DataKeyConv)
 	for i := range store.ConvShards {
 		d, ok := b.Parts[fmt.Sprintf("%s%d", convPrefix, i)]

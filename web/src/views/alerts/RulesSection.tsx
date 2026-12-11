@@ -1,0 +1,306 @@
+// RULES and LIMITS sections of ClusterAlertsPanel: per-kind rule switches, thresholds,
+// namespace include/exclude filters, repeat interval, and hourly message cap.
+
+import { For, Show, type JSX } from "solid-js";
+import { DEFAULT_MAX_PER_HOUR, DEFAULT_REPEAT_HOURS, defaultRule, KIND_INFO, KINDS } from "./api";
+import { NsMultiSelect } from "./NsMultiSelect";
+import { idxOf, noMouseFocus, RowEditIcons, ruleNsSummary, sameRule, type RowId } from "./shared";
+import type { AlertsPanelStore } from "./store";
+
+export function RulesSection(props: { store: AlertsPanelStore }): JSX.Element {
+  const v = () => props.store.view()!;
+  const s = () => props.store.settings()!;
+
+  return (
+    <section class="set-group" aria-label="Rules">
+      <h3 class="set-group-title">RULES ({v().open} OPEN)</h3>
+      <For each={KINDS}>
+        {(k) => {
+          const info = KIND_INFO[k];
+          const rid: RowId = `rule:${k}`;
+          const rule = () => s().rules[k];
+          const def = defaultRule(k);
+          const dirty = () => props.store.ruleDirty(k);
+          const atDef = () => sameRule(rule(), def, k);
+          return (
+            <div
+              id={`al-row-${rid}`}
+              data-rule={k}
+              class="set-row"
+              classList={{ "set-sel": props.store.sel() === idxOf(rid), "set-dirty": dirty() }}
+              onClick={props.store.rowClick(rid)}
+            >
+              <span class="set-mark" aria-hidden="true">
+                {props.store.sel() === idxOf(rid) ? "▶" : ""}
+              </span>
+              <div class="set-id">
+                <div class="set-head">
+                  <span class="set-key">{info.title}</span>
+                  <span class={`set-src ${rule().enabled ? "al-badge-on" : "al-badge-off"}`}>{rule().enabled ? "on" : "off"}</span>
+                  <Show when={dirty()}>
+                    <span class="set-edited">● edited</span>
+                  </Show>
+                </div>
+                <div class="set-sub">
+                  <span class="set-help">{info.help}</span>
+                  <span class="set-meta">
+                    default {info.defaultEnabled ? "on" : "off"}
+                    {info.unit ? ` · ${info.defaultThreshold} ${info.unit}` : ""}
+                  </span>
+                  <Show when={v().status.ruleErrors?.[k]}>
+                    {(m) => (
+                      <span class="set-problem" role="alert">
+                        {m()}
+                      </span>
+                    )}
+                  </Show>
+                </div>
+              </div>
+              <span class="set-edit al-rule-ctl">
+                <span class="al-rule-top">
+                  <button
+                    id={`al-on-${k}`}
+                    type="button"
+                    role="checkbox"
+                    aria-checked={rule().enabled}
+                    aria-label={`${info.title} enabled`}
+                    class={`set-bool ${rule().enabled ? "set-bool-on" : "set-bool-off"}`}
+                    tabindex="-1"
+                    onMouseDown={noMouseFocus}
+                    onClick={() => {
+                      props.store.setSel(idxOf(rid));
+                      props.store.editRule(k, { enabled: !rule().enabled });
+                      props.store.focusList();
+                    }}
+                  >
+                    {rule().enabled ? "[x] on" : "[ ] off"}
+                  </button>
+                  <Show when={info.unit}>
+                    <label class="al-rule-th">
+                      <input
+                        id={`al-th-${k}`}
+                        type="number"
+                        min="1"
+                        class="set-input set-num al-num-in"
+                        aria-label={`${info.title} threshold in ${info.unit}`}
+                        value={rule().threshold ?? ""}
+                        onFocus={() => props.store.setSel(idxOf(rid))}
+                        onInput={(e) => props.store.editRule(k, { threshold: Number(e.currentTarget.value) || 0 })}
+                        onKeyDown={props.store.inputBlurKeys}
+                      />
+                      <span class="set-dur-unit">{info.unit}</span>
+                    </label>
+                  </Show>
+                </span>
+                <Show when={info.scoped}>
+                  <Show
+                    when={props.store.editingRuleNs()[k]}
+                    fallback={
+                      <span class="al-rule-ns-view">
+                        <span class="al-ns-summary">{ruleNsSummary(rule())}</span>
+                        <button
+                          type="button"
+                          class="btn al-ns-edit"
+                          tabindex="-1"
+                          aria-label={`Edit ${info.title} namespaces`}
+                          onMouseDown={noMouseFocus}
+                          onClick={() => {
+                            props.store.setSel(idxOf(rid));
+                            props.store.setEditingRuleNs((p) => ({ ...p, [k]: true }));
+                          }}
+                        >
+                          &lt;Edit&gt;
+                        </button>
+                      </span>
+                    }
+                  >
+                    <span class="al-rule-ns">
+                      <NsMultiSelect
+                        id={`al-inc-${k}`}
+                        label={`${info.title}: only these namespaces`}
+                        placeholder="only ns (all)"
+                        selected={rule().include ?? []}
+                        options={props.store.clusterNamespaces()}
+                        onFocus={() => props.store.setSel(idxOf(rid))}
+                        onChange={(next) => props.store.editRule(k, { include: next })}
+                      />
+                      <NsMultiSelect
+                        id={`al-exc-${k}`}
+                        label={`${info.title}: not these namespaces`}
+                        placeholder="not ns (none)"
+                        selected={rule().exclude ?? []}
+                        options={props.store.clusterNamespaces()}
+                        onFocus={() => props.store.setSel(idxOf(rid))}
+                        onChange={(next) => props.store.editRule(k, { exclude: next })}
+                      />
+                      <button
+                        type="button"
+                        class="btn al-ns-done"
+                        tabindex="-1"
+                        aria-label={`Done editing ${info.title} namespaces`}
+                        onMouseDown={noMouseFocus}
+                        onClick={() => {
+                          props.store.setSel(idxOf(rid));
+                          props.store.setEditingRuleNs((p) => ({ ...p, [k]: false }));
+                          props.store.focusList();
+                        }}
+                      >
+                        &lt;Done&gt;
+                      </button>
+                    </span>
+                  </Show>
+                </Show>
+              </span>
+              <RowEditIcons
+                resetDisabled={atDef()}
+                resetTitle="Reset rule to default (R)"
+                resetLabel={`Reset ${info.title} to default`}
+                onReset={() => {
+                  props.store.setSel(idxOf(rid));
+                  props.store.resetRowToDefault(rid);
+                }}
+                undoDisabled={!dirty()}
+                undoLabel={`Undo ${info.title} change`}
+                onUndo={() => {
+                  props.store.setSel(idxOf(rid));
+                  props.store.undoRow(rid);
+                }}
+              />
+            </div>
+          );
+        }}
+      </For>
+    </section>
+  );
+}
+
+export function LimitsSection(props: { store: AlertsPanelStore }): JSX.Element {
+  const v = () => props.store.view()!;
+  const s = () => props.store.settings()!;
+
+  return (
+    <section class="set-group" aria-label="Limits">
+      <h3 class="set-group-title">LIMITS</h3>
+
+      <div
+        id="al-row-repeatHours"
+        data-setting="repeatHours"
+        class="set-row"
+        classList={{ "set-sel": props.store.sel() === idxOf("repeatHours"), "set-dirty": props.store.repeatDirty() }}
+        onClick={props.store.rowClick("repeatHours")}
+      >
+        <span class="set-mark" aria-hidden="true">
+          {props.store.sel() === idxOf("repeatHours") ? "▶" : ""}
+        </span>
+        <div class="set-id">
+          <div class="set-head">
+            <label class="set-key" for="al-in-repeat">
+              Repeat interval
+            </label>
+            <Show when={props.store.repeatDirty()}>
+              <span class="set-edited">● edited</span>
+            </Show>
+          </div>
+          <div class="set-sub">
+            <span class="set-help">Repeat an open alert after this many hours (1–168).</span>
+            <span class="set-meta">
+              default {DEFAULT_REPEAT_HOURS} hours
+              <Show when={props.store.repeatDirty()}>
+                <span class="set-was"> · was {v().settings.repeatHours}</span>
+              </Show>
+            </span>
+          </div>
+        </div>
+        <span class="set-edit al-inline-num">
+          <input
+            id="al-in-repeat"
+            type="number"
+            min="1"
+            max="168"
+            class="set-input set-num al-num-in"
+            value={s().repeatHours}
+            onFocus={() => props.store.setSel(idxOf("repeatHours"))}
+            onInput={(e) => props.store.editSettings((st) => void (st.repeatHours = Number(e.currentTarget.value) || 0))}
+            onKeyDown={props.store.inputBlurKeys}
+          />
+          <span class="set-dur-unit">hours</span>
+        </span>
+        <RowEditIcons
+          resetDisabled={s().repeatHours === DEFAULT_REPEAT_HOURS}
+          resetTitle={`Reset to default (${DEFAULT_REPEAT_HOURS}) (R)`}
+          resetLabel="Reset repeat interval to default"
+          onReset={() => {
+            props.store.setSel(idxOf("repeatHours"));
+            props.store.resetRowToDefault("repeatHours");
+          }}
+          undoDisabled={!props.store.repeatDirty()}
+          undoLabel="Undo repeat interval change"
+          onUndo={() => {
+            props.store.setSel(idxOf("repeatHours"));
+            props.store.undoRow("repeatHours");
+          }}
+        />
+      </div>
+
+      <div
+        id="al-row-maxPerHour"
+        data-setting="maxPerHour"
+        class="set-row"
+        classList={{ "set-sel": props.store.sel() === idxOf("maxPerHour"), "set-dirty": props.store.maxDirty() }}
+        onClick={props.store.rowClick("maxPerHour")}
+      >
+        <span class="set-mark" aria-hidden="true">
+          {props.store.sel() === idxOf("maxPerHour") ? "▶" : ""}
+        </span>
+        <div class="set-id">
+          <div class="set-head">
+            <label class="set-key" for="al-in-max">
+              Max messages per hour
+            </label>
+            <Show when={props.store.maxDirty()}>
+              <span class="set-edited">● edited</span>
+            </Show>
+          </div>
+          <div class="set-sub">
+            <span class="set-help">Maximum alert messages sent to the Telegram group per hour (1–600).</span>
+            <span class="set-meta">
+              default {DEFAULT_MAX_PER_HOUR} / hour
+              <Show when={props.store.maxDirty()}>
+                <span class="set-was"> · was {v().settings.maxPerHour}</span>
+              </Show>
+            </span>
+          </div>
+        </div>
+        <span class="set-edit al-inline-num">
+          <input
+            id="al-in-max"
+            type="number"
+            min="1"
+            max="600"
+            class="set-input set-num al-num-in"
+            value={s().maxPerHour}
+            onFocus={() => props.store.setSel(idxOf("maxPerHour"))}
+            onInput={(e) => props.store.editSettings((st) => void (st.maxPerHour = Number(e.currentTarget.value) || 0))}
+            onKeyDown={props.store.inputBlurKeys}
+          />
+          <span class="set-dur-unit">/ hour</span>
+        </span>
+        <RowEditIcons
+          resetDisabled={s().maxPerHour === DEFAULT_MAX_PER_HOUR}
+          resetTitle={`Reset to default (${DEFAULT_MAX_PER_HOUR}) (R)`}
+          resetLabel="Reset max messages per hour to default"
+          onReset={() => {
+            props.store.setSel(idxOf("maxPerHour"));
+            props.store.resetRowToDefault("maxPerHour");
+          }}
+          undoDisabled={!props.store.maxDirty()}
+          undoLabel="Undo max messages per hour change"
+          onUndo={() => {
+            props.store.setSel(idxOf("maxPerHour"));
+            props.store.undoRow("maxPerHour");
+          }}
+        />
+      </div>
+    </section>
+  );
+}

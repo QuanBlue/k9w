@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"path/filepath"
@@ -103,18 +104,8 @@ func centralState(ctx context.Context, cfg *config.Config, d Deps) (c centralSto
 		}
 		*s.to = b
 	}
-	// Optional Secret for live Admin edits (k9w-settings): if a cluster
-	// was not upgraded yet or a test omits it, settings fall back to read-only.
-	if b := d.SettingsBackend; b != nil {
-		if _, lerr := b.Load(ctx); lerr == nil {
-			c.settings = b
-		}
-	} else if d.UsersBackend != nil {
-		c.settings = store.NewMemoryBackend()
-	} else if sb, serr := inClusterSecretBackend("", store.SettingsSecretName); serr == nil {
-		if _, lerr := sb.Load(ctx); lerr == nil {
-			c.settings = sb
-		}
+	if c.settings, err = settingsState(ctx, d); err != nil {
+		return c, err
 	}
 	// Optional port-forward coordination Secret when PortForward starts off:
 	// allows enabling feature-port-forward live if the Secret exists.
@@ -170,6 +161,34 @@ func (c centralStores) auth(cfg *config.Config) *auth.Shared {
 	return &auth.Shared{Replicas: max(cfg.Replicas, 1), Logins: c.logins, Activity: c.activity, Challenges: c.challenges}
 }
 
+// settingsState returns the store of the live Admin overrides, or nil when the
+// chart is older than it: the Secret is missing, or the Role does not name it.
+// The settings are then read-only in the console. Any other failure stops the
+// start: the overrides may hold back what the deployment allows (read-only, no
+// shells), and serving without them would undo that.
+func settingsState(ctx context.Context, d Deps) (store.Backend, error) {
+	b := d.SettingsBackend
+	switch {
+	case b != nil:
+	case d.UsersBackend != nil:
+		return store.NewMemoryBackend(), nil
+	default:
+		var err error
+		if b, err = inClusterSecretBackend("", store.SettingsSecretName); err != nil {
+			return nil, fmt.Errorf("central state: Secret %s: %w", store.SettingsSecretName, err)
+		}
+	}
+	switch _, err := b.Load(ctx); {
+	case err == nil:
+		return b, nil
+	case errors.Is(err, store.ErrNotFound), errors.Is(err, store.ErrForbidden):
+		slog.Warn("settings: live Admin settings are not available; upgrade the Helm chart to use them", "secret", store.SettingsSecretName, "err", err)
+		return nil, nil
+	default:
+		return nil, fmt.Errorf("central state: reading the Secret %s: %w", store.SettingsSecretName, err)
+	}
+}
+
 // newStats is the statistics collector: its totals are in the central Secret in
 // a cluster, else in stats.json in dir (memory without one). The file an
 // earlier version kept on a cluster's data volume is added to the Secret once.
@@ -193,10 +212,10 @@ func newStats(ctx context.Context, central store.Backend, dir string, now func()
 	return c, nil
 }
 
-// syncReplica reads the stores of the clusters, assistant settings, and live
-// runtime settings every interval, so that what another replica saved applies
+// syncReplica reads the stores of the clusters, assistant settings, live
+// runtime settings, and the files of --clusters-config every interval, so that what another replica saved applies
 // here. It returns the function that stops it.
-func syncReplica(interval time.Duration, log *slog.Logger, reg *clusters.Registry, admin *ai.Admin, rt *runtimeSettings) (stop func()) {
+func syncReplica(interval time.Duration, log *slog.Logger, reg *clusters.Registry, admin *ai.Admin, rt *runtimeSettings, static func(context.Context) error) (stop func()) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	reloads := []struct {
@@ -215,6 +234,12 @@ func syncReplica(interval time.Duration, log *slog.Logger, reg *clusters.Registr
 			run  func(context.Context) error
 		}{"runtime settings", rt.Reload})
 	}
+	if static != nil {
+		reloads = append(reloads, struct {
+			what string
+			run  func(context.Context) error
+		}{"--clusters-config", static})
+	}
 	go func() {
 		defer close(done)
 		t := time.NewTicker(interval)
@@ -232,7 +257,7 @@ func syncReplica(interval time.Duration, log *slog.Logger, reg *clusters.Registr
 				rcancel()
 				if err != nil && ctx.Err() == nil && time.Since(told[r.what]) >= time.Minute {
 					told[r.what] = time.Now()
-					log.Warn("replicas: cannot read the shared store again; changes of other replicas are not applied here", "store", r.what, "err", err)
+					log.Warn("replicas: cannot read the shared store or configuration again; what changed in it is not applied here", "store", r.what, "err", err)
 				}
 			}
 		}

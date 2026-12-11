@@ -119,6 +119,8 @@ type Handler struct {
 	MaxConns        int
 	// AI runs assistant turns (op "ai"). Nil answers the op with 403.
 	AI Assistant
+	// AIEnabledFn, when set, says whether the assistant is switched on now.
+	AIEnabledFn func() bool
 	// Protect is asked before a subscription, log stream or shell in a
 	// namespace (pod is the pod of the last two). It returns a message when id must not reach ns (and audits
 	// the refusal); the op then answers 403 namespace_protected. Nil allows all.

@@ -1,0 +1,203 @@
+// Metrics source tab of ClusterEditModal: Prometheus / VictoriaMetrics override form and test.
+
+import { Show, type JSX } from "solid-js";
+import { METRICS_AUTHS, METRICS_KINDS, metricsSourceText, type MetricsForm } from "../../metrics";
+import { Select } from "../Select";
+import type { ClusterEditStore } from "./store";
+
+export function MetricsTab(props: { store: ClusterEditStore }): JSX.Element {
+  const canMask = () =>
+    props.store.metricsStored()?.secret === "set" &&
+    props.store.metricsF().authType === props.store.metricsStored()?.authType &&
+    props.store.metricsF().url.trim() === (props.store.metricsStored()?.url ?? "").trim();
+
+  return (
+    <div class="auth-form cl-form">
+      <Show when={props.store.metricsLoadErr()}>
+        <div class="cl-err" role="alert">
+          {props.store.metricsLoadErr()}
+        </div>
+      </Show>
+      <Show when={!props.store.metricsLoaded() && !props.store.metricsLoadErr()}>
+        <div class="cl-hint">Loading metrics source…</div>
+      </Show>
+      <Show when={props.store.metricsLoaded()}>
+        <Show
+          when={!props.store.restricted()}
+          fallback={
+            <div class="ce-readonly-tab" role="note" aria-label="Metrics source read-only">
+              <p>
+                Now: <b>{metricsSourceText(props.store.metricsView())}</b>.
+              </p>
+              <p class="cl-hint">Only members of k9w:super-admin set or test the metrics source (its address is hidden from cluster admins).</p>
+            </div>
+          }
+        >
+          <div class="cl-hint">
+            Now: {metricsSourceText(props.store.metricsView())}.
+            <Show when={props.store.metricsView()?.default && props.store.metricsView()?.source !== "override"}> Saving here replaces the deployment's Prometheus for this cluster.</Show>
+          </div>
+          <Show when={props.store.metricsRemoving()}>
+            <div class="cl-warn" role="status">
+              The metrics source override will be removed when you Save (this cluster will fall back to the deployment's Prometheus, or none).
+            </div>
+          </Show>
+          <div class="cl-grid">
+            <fieldset class="cl-conn" disabled={!props.store.writable() || props.store.metricsRemoving()}>
+              <label for="ms-kind">Kind</label>
+              <div class="cl-ctl">
+                <Select id="ms-kind" value={props.store.metricsF().kind} options={METRICS_KINDS} onChange={(v) => props.store.setMetric("kind", v as MetricsForm["kind"])} />
+              </div>
+              <label for="ms-url">Address</label>
+              <div class="cl-ctl">
+                <input
+                  id="ms-url"
+                  autocomplete="off"
+                  spellcheck={false}
+                  placeholder="http://prometheus.monitoring:9090"
+                  value={props.store.metricsF().url}
+                  onInput={(e) => props.store.setMetric("url", e.currentTarget.value)}
+                />
+                <div class="cl-hint">of the server, or of the vmselect of a VictoriaMetrics cluster (without /select/...)</div>
+              </div>
+              <Show when={props.store.metricsF().kind === "victoriametrics-cluster"}>
+                <label for="ms-tenant">Tenant</label>
+                <div class="cl-ctl">
+                  <input id="ms-tenant" autocomplete="off" spellcheck={false} placeholder="0" value={props.store.metricsF().tenant} onInput={(e) => props.store.setMetric("tenant", e.currentTarget.value)} />
+                  <div class="cl-hint">accountID or accountID:projectID; 0 when empty</div>
+                </div>
+              </Show>
+              <label for="ms-auth">Authentication</label>
+              <div class="cl-ctl">
+                <Select id="ms-auth" value={props.store.metricsF().authType} options={METRICS_AUTHS} onChange={(v) => props.store.setMetric("authType", v as MetricsForm["authType"])} />
+              </div>
+              <Show when={props.store.metricsF().authType === "basic"}>
+                <label for="ms-user">User</label>
+                <div class="cl-ctl">
+                  <input id="ms-user" autocomplete="off" spellcheck={false} value={props.store.metricsF().username} onInput={(e) => props.store.setMetric("username", e.currentTarget.value)} />
+                </div>
+              </Show>
+              <Show when={props.store.metricsF().authType !== "none"}>
+                <label for="ms-secret">{props.store.metricsF().authType === "basic" ? "Password" : "Token"}</label>
+                <div class="cl-ctl">
+                  <Show
+                    when={!canMask() || props.store.editingMetricsSecret() || props.store.metricsF().secret !== ""}
+                    fallback={
+                      <div class="sec-masked-row">
+                        <span class="sec-masked" aria-label="metrics secret is set">
+                          ••••••••••••
+                        </span>
+                        <button
+                          type="button"
+                          class="btn sec-masked-edit"
+                          aria-label="edit metrics secret"
+                          onClick={() => props.store.setEditingMetricsSecret(true)}
+                        >
+                          &lt;Edit&gt;
+                        </button>
+                      </div>
+                    }
+                  >
+                    <div class={canMask() ? "sec-masked-editor" : undefined}>
+                      <input
+                        id="ms-secret"
+                        type="password"
+                        autocomplete="new-password"
+                        spellcheck={false}
+                        placeholder={props.store.metricsStored()?.secret === "set" ? "set: leave empty to keep it" : ""}
+                        value={props.store.metricsF().secret}
+                        onInput={(e) => props.store.setMetric("secret", e.currentTarget.value)}
+                      />
+                      <Show when={canMask()}>
+                        <button
+                          type="button"
+                          class="btn btn-dim sec-masked-cancel"
+                          aria-label="cancel editing metrics secret"
+                          onClick={() => {
+                            props.store.setMetric("secret", "");
+                            props.store.setEditingMetricsSecret(false);
+                          }}
+                        >
+                          &lt;Cancel&gt;
+                        </button>
+                      </Show>
+                    </div>
+                  </Show>
+                  <div class="cl-hint">stored sealed and never shown again; changing the address needs it again</div>
+                </div>
+              </Show>
+              <label for="ms-ca">CA</label>
+              <div class="cl-ctl">
+                <textarea
+                  id="ms-ca"
+                  class="cl-area"
+                  rows="3"
+                  spellcheck={false}
+                  autocomplete="off"
+                  placeholder="-----BEGIN CERTIFICATE-----"
+                  value={props.store.metricsF().caPEM}
+                  onInput={(e) => props.store.setMetric("caPEM", e.currentTarget.value)}
+                />
+                <div class="cl-hint">root certificates for an https address, when the server's are not public</div>
+              </div>
+              <label for="ms-timeout">Timeout</label>
+              <div class="cl-ctl">
+                <input id="ms-timeout" autocomplete="off" spellcheck={false} placeholder="10s" value={props.store.metricsF().timeout} onInput={(e) => props.store.setMetric("timeout", e.currentTarget.value)} />
+              </div>
+              <span class="cl-label">TLS</span>
+              <div class="cl-ctl">
+                <label class="check">
+                  <input type="checkbox" checked={props.store.metricsF().insecure} onChange={(e) => props.store.setMetric("insecure", e.currentTarget.checked)} />
+                  <span class="acct-group">skip certificate check</span>
+                </label>
+                <Show when={props.store.metricsF().insecure}>
+                  <div class="cl-warn" role="alert">
+                    Warning: the answers and the credential can be read or changed on the way. Use it for a throwaway test only.
+                  </div>
+                </Show>
+              </div>
+            </fieldset>
+          </div>
+          <Show when={props.store.metricsNote()}>
+            <div class="cl-hint" role="status">
+              {props.store.metricsNote()}
+            </div>
+          </Show>
+          <Show when={props.store.metricsErr()}>
+            <div class="cl-err" role="alert">
+              {props.store.metricsErr()}
+            </div>
+          </Show>
+          <Show when={props.store.writable()}>
+            <div class="ce-tab-acts">
+              <button type="button" class="btn btn-dim" disabled={props.store.busy() || props.store.metricsTesting() || props.store.metricsRemoving()} onClick={() => props.store.runMetricsTest()}>
+                &lt;{props.store.metricsTesting() ? "Testing…" : "Test"}&gt;
+              </button>
+              <Show when={props.store.metricsView()?.source === "override" && !props.store.metricsRemoving()}>
+                <button
+                  type="button"
+                  class="btn btn-danger"
+                  disabled={props.store.busy() || props.store.metricsTesting()}
+                  title="Go back to the deployment's Prometheus, or to none (applied on Save)"
+                  onClick={() => props.store.stageMetricsRemove()}
+                >
+                  &lt;Remove&gt;
+                </button>
+              </Show>
+              <Show when={props.store.metricsRemoving()}>
+                <button
+                  type="button"
+                  class="btn btn-dim"
+                  disabled={props.store.busy()}
+                  onClick={() => props.store.undoMetricsRemove()}
+                >
+                  &lt;Undo remove&gt;
+                </button>
+              </Show>
+            </div>
+          </Show>
+        </Show>
+      </Show>
+    </div>
+  );
+}

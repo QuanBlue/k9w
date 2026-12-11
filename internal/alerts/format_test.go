@@ -331,8 +331,11 @@ func TestBotAndTestMessageFormatters(t *testing.T) {
 	if !strings.Contains(helpSingle, "<i>Read-only · default</i>") || !strings.Contains(helpSingle, "/new") || strings.Contains(helpSingle, "&lt;cluster&gt;") {
 		t.Fatalf("single help: %s", helpSingle)
 	}
+	if !strings.Contains(helpSingle, "<code>/ask why does") || !strings.Contains(helpSingle, "\n"+divider+"\n<b>Commands</b>\n• /new: ") {
+		t.Fatalf("help layout: %s", helpSingle)
+	}
 	helpMulti := formatHelp([]string{"default", "prod"})
-	if !strings.Contains(helpMulti, "/ask &lt;cluster&gt; &lt;question&gt;") || !strings.Contains(helpMulti, "/new") || !strings.Contains(helpMulti, "<i>Read-only · clusters: default, prod</i>") {
+	if !strings.Contains(helpMulti, "/ask &lt;cluster&gt; &lt;question&gt;") || !strings.Contains(helpMulti, "<code>/ask prod why does") || !strings.Contains(helpMulti, "<i>Read-only · clusters: default, prod</i>") {
 		t.Fatalf("multi help: %s", helpMulti)
 	}
 

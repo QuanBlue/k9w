@@ -399,7 +399,7 @@ func (s *Service) flush(ctx context.Context, cluster string, st Settings, chat i
 	}
 	for _, m := range due {
 		var buttons []button
-		if m.state != "resolved" && st.Chat && s.o.AI != nil {
+		if m.state != "resolved" && st.Chat && s.aiOn() {
 			buttons = append(buttons, button{Text: "Ask AI", Data: "ask:" + m.id})
 		}
 		if u := s.pageFor(cluster, alertPath(m.kind, m.items)); u != "" {

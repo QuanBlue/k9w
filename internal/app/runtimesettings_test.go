@@ -49,6 +49,15 @@ func (b *rtTestBackend) Save(ctx context.Context, base store.Snapshot, data map[
 	return b.Backend.Save(ctx, base, data)
 }
 
+func mustRuntimeSettings(t *testing.T, b store.Backend, base *config.Config, lv *slog.LevelVar, aiReady, pfReady bool, log *slog.Logger) *runtimeSettings {
+	t.Helper()
+	rs, err := newRuntimeSettings(context.Background(), b, base, lv, aiReady, pfReady, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rs
+}
+
 func TestRuntimeSettingsEdgeBranches(t *testing.T) {
 	ctx := context.Background()
 	var logBuf bytes.Buffer
@@ -71,18 +80,19 @@ func TestRuntimeSettingsEdgeBranches(t *testing.T) {
 	}
 	nilRS.SetAuth(nil)
 
-	// newRuntimeSettings logs warning when initial Reload fails.
+	// Saved settings that cannot be read stop the start: they may be stricter
+	// than the deployment.
 	failInit := &rtTestBackend{Backend: store.NewMemoryBackend(), loadErr: errors.New("load failed")}
-	rsWarn := newRuntimeSettings(ctx, failInit, &base, new(slog.LevelVar), false, false, log)
-	if !strings.Contains(logBuf.String(), "cannot load live cluster overrides") {
-		t.Fatalf("expected initial reload warning log, got: %s", logBuf.String())
+	if rs, err := newRuntimeSettings(ctx, failInit, &base, new(slog.LevelVar), false, false, log); err == nil || rs != nil || !strings.Contains(err.Error(), "k9w-settings") {
+		t.Fatalf("newRuntimeSettings with an unreadable store = %v, %v", rs, err)
 	}
+	rsWarn := mustRuntimeSettings(t, store.NewMemoryBackend(), &base, new(slog.LevelVar), false, false, log)
 	rsWarn.SetAuth(nil)
 
 	// SetAuth logs warning if initial timeouts are invalid (< MinIdleTimeout).
 	badBase := base
 	badBase.SessionIdle = 5 * time.Second
-	rsBadAuth := newRuntimeSettings(ctx, store.NewMemoryBackend(), &badBase, nil, false, false, log)
+	rsBadAuth := mustRuntimeSettings(t, store.NewMemoryBackend(), &badBase, nil, false, false, log)
 	keys, _ := store.LoadOrCreateKeys(ctx, store.NewMemoryBackend())
 	authSvc, err := auth.New(auth.Options{
 		Users:          store.NewUserStore(store.NewMemoryBackend()),
@@ -108,7 +118,7 @@ func TestRuntimeSettingsEdgeBranches(t *testing.T) {
 	if ok, _ := rsBadAuth.canEditLive("feature-port-forward"); ok {
 		t.Fatal("feature-port-forward with pfReady=false should not be live-editable")
 	}
-	rsReady := newRuntimeSettings(ctx, store.NewMemoryBackend(), &base, new(slog.LevelVar), true, true, log)
+	rsReady := mustRuntimeSettings(t, store.NewMemoryBackend(), &base, new(slog.LevelVar), true, true, log)
 	rsReady.SetAuth(authSvc)
 	for _, key := range []string{"feature-port-forward", "feature-ai", "log-level"} {
 		if ok, why := rsReady.canEditLive(key); !ok {
@@ -126,6 +136,7 @@ func TestRuntimeSettingsEdgeBranches(t *testing.T) {
 	}
 
 	// Reload returns backend Load error and decode error.
+	rsWarn.backend = failInit
 	if err := rsWarn.Reload(ctx); err == nil {
 		t.Fatal("expected Reload load error")
 	}
@@ -137,7 +148,8 @@ func TestRuntimeSettingsEdgeBranches(t *testing.T) {
 	if err := corruptMem.Save(ctx, csnap, map[string][]byte{settingsSecretDataKey: []byte("{corrupt")}); err != nil {
 		t.Fatal(err)
 	}
-	rsCorrupt := newRuntimeSettings(ctx, corruptMem, &base, new(slog.LevelVar), true, true, log)
+	rsCorrupt := mustRuntimeSettings(t, store.NewMemoryBackend(), &base, new(slog.LevelVar), true, true, log)
+	rsCorrupt.backend = corruptMem
 	if err := rsCorrupt.Reload(ctx); err == nil {
 		t.Fatal("expected Reload decode error")
 	}
@@ -225,12 +237,12 @@ func TestRuntimeSettingsEdgeBranches(t *testing.T) {
 	_, _ = rsCorrupt.Update(ctx, map[string]*string{"timezone": new("UTC")})
 
 	conflicting := &rtTestBackend{Backend: store.NewMemoryBackend(), conflicts: 10}
-	rsConf := newRuntimeSettings(ctx, conflicting, &base, new(slog.LevelVar), true, true, log)
+	rsConf := mustRuntimeSettings(t, conflicting, &base, new(slog.LevelVar), true, true, log)
 	if _, err := rsConf.Update(ctx, map[string]*string{"timezone": new("UTC")}); err == nil || !strings.Contains(err.Error(), "cannot write") {
 		t.Fatalf("conflict Update = %v, want settings_unwritable", err)
 	}
 	nilSnapBE := &rtTestBackend{Backend: store.NewMemoryBackend(), nilData: true, saveErr: errors.New("save fail")}
-	rsSaveErr := newRuntimeSettings(ctx, nilSnapBE, &base, new(slog.LevelVar), true, true, log)
+	rsSaveErr := mustRuntimeSettings(t, nilSnapBE, &base, new(slog.LevelVar), true, true, log)
 	if _, err := rsSaveErr.Update(ctx, map[string]*string{"timezone": new("UTC")}); err == nil || !strings.Contains(err.Error(), "cannot write") {
 		t.Fatalf("saveErr Update = %v, want settings_unwritable", err)
 	}
@@ -250,7 +262,7 @@ func TestRuntimeSettingsEdgeBranches(t *testing.T) {
 	if err := sb.Save(ctx, sbsnap, map[string][]byte{settingsSecretDataKey: []byte(`{"version":1,"values":{"read-only":"true"}}`)}); err != nil {
 		t.Fatal(err)
 	}
-	rsReset := newRuntimeSettings(ctx, sb, &base, nil, false, false, log)
+	rsReset := mustRuntimeSettings(t, sb, &base, nil, false, false, log)
 	sapi := &settingsAPI{cfg: &base, svc: authSvc, audit: rec, now: time.Now, runtime: rsReset}
 
 	reqDenied := httptest.NewRequest(http.MethodPut, "/api/admin/settings", strings.NewReader(`{"values":{"read-only":"false"}}`))

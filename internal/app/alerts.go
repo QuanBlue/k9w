@@ -180,6 +180,7 @@ func (a *App) newAlerts(ctx context.Context, cfg *config.Config, d Deps, central
 	}
 	if a.ai != nil {
 		o.AI = groupAssistant{cfg: cfg, reg: reg, ai: a.ai}
+		o.AIOn = a.ai.Enabled
 	}
 	svc, _ := alerts.New(o)
 	if _, err := svc.Migrate(ctx); err != nil {

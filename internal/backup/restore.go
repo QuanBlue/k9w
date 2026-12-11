@@ -252,6 +252,10 @@ func prepare(b *Bundle, cur *Bundle, env *Env, now time.Time) ([]partWrite, []st
 			}
 			continue
 		}
+		if _, ok := b.Parts[p.name]; !ok && p.cluster {
+			skipped = append(skipped, p.name+": the backup has none; what is set here stays")
+			continue
+		}
 		data := maps.Clone(b.Parts[p.name])
 		if data == nil {
 			data = map[string][]byte{}

@@ -26,6 +26,7 @@ import (
 // Errors returned by the store. Compare with errors.Is.
 var (
 	ErrNotFound        = errors.New("store: not found")
+	ErrForbidden       = errors.New("store: forbidden")
 	ErrExists          = errors.New("store: already exists")
 	ErrConflict        = errors.New("store: concurrent modification")
 	ErrInvalidUsername = errors.New("store: invalid username")

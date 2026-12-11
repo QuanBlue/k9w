@@ -555,6 +555,9 @@ func (s *Service) record(q ask, outcome audit.Outcome, tools []string, reason st
 	})
 }
 
+// aiOn reports whether a group's questions can be answered now.
+func (s *Service) aiOn() bool { return s.o.AI != nil && (s.o.AIOn == nil || s.o.AIOn()) }
+
 func (s *Service) enqueue(ctx context.Context, c *client, q ask) {
 	st, err := s.Settings(ctx, q.cluster)
 	if err != nil {
@@ -562,12 +565,12 @@ func (s *Service) enqueue(ctx context.Context, c *client, q ask) {
 		return
 	}
 	if q.private {
-		if s.o.AI == nil {
+		if !s.aiOn() {
 			s.record(q, audit.Denied, nil, "chat_off")
 			s.reply(ctx, c, q.chat, q.replyTo, chatOffHTML)
 			return
 		}
-	} else if s.o.AI == nil || !st.Chat {
+	} else if !s.aiOn() || !st.Chat {
 		s.record(q, audit.Denied, nil, "chat_off")
 		s.reply(ctx, c, q.chat, q.replyTo, chatOffHTML)
 		return
@@ -601,7 +604,7 @@ func (s *Service) answer(ctx context.Context) {
 
 func (s *Service) answerOne(ctx context.Context, q ask) {
 	st, err := s.Settings(ctx, q.cluster)
-	if err != nil || s.o.AI == nil {
+	if err != nil || !s.aiOn() {
 		return
 	}
 	var privAcct AccountInfo

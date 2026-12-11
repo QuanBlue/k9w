@@ -11,7 +11,8 @@ import (
 // valuesHeader starts the reference values in a backup.
 const valuesHeader = "# Reference only: the Helm values of the installation that made this backup,\n" +
 	"# derived from its running configuration, without any secret. 'k9w restore' never\n" +
-	"# applies them; it shows how they differ from the installation restored into.\n"
+	"# applies them; it shows how they differ from the installation restored into.\n" +
+	"# Settings changed live in the admin console are not here: the backup holds them.\n"
 
 // ReferenceValues derives Helm-style values from a running configuration.
 // Nothing secret is included: no token, no key, no file content; a webhook URL

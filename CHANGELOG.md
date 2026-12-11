@@ -7,6 +7,29 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Security
+
+- Built with Go 1.27.5 and `golang.org/x/net` v0.65.0: fixes 6 vulnerabilities of the Go standard
+  library that k9w's code reaches (mostly excessive CPU or memory use).
+- **Switching a feature off at runtime now really stops it.** In 0.1.5, `feature-ai` off only hid the
+  assistant in the page: the API, the WebSocket and Telegram group questions still reached the model
+  provider. Port forwards and shells opened before the switch also went on. They are now refused and
+  ended on every replica. Telegram alerts themselves are not affected.
+- **Saved live settings are no longer dropped without a word.** When `k9w-settings` could not be read at
+  start, 0.1.5 ran with the Helm values until the next restart, even if an admin had saved
+  `read-only=true`. The pod now does not start until it can read them.
+
+### Added
+
+- Backups hold the live settings of a cluster (`k9w-settings`). Restoring an older backup, which has
+  none, keeps the settings that are there. A backup made by this version cannot be restored by an older
+  k9w.
+- Rotated credentials of `clusters.remote` (`existingSecret`) apply without restarting the pod.
+
+### Fixed
+
+- A changed `exec-idle-timeout` also applies to shells that are already open.
+
 ### Changed
 
 - **Telegram assistant answers**: one `/ask` now investigates to the end instead of asking whether
@@ -15,6 +38,8 @@ change flags, chart values or the API.
 - **Open in k9w on Telegram alerts** opens the pod, node, volume claim or certificate Secret of the
   alert (or the list filtered to them when a message groups several, each name being a link too)
   instead of the start page. The answer to **Ask AI** under an alert opens the same page.
+- **Telegram `/help` and the "group linked" message** are split into sections (ask, follow up,
+  commands) with an example question, and `/new` and `/help` in them can be tapped.
 
 ## [0.1.5] - 2026-12-10
 

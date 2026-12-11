@@ -1099,10 +1099,12 @@ export type MetricsAuth = "none" | "basic" | "bearer";
 
 /** A source as it is sent: everything but the secret. */
 export interface MetricsConfig {
-  kind: MetricsKind;
+  kind?: MetricsKind;
   url: string;
-  /** "accountID" or "accountID:projectID" of a VictoriaMetrics cluster. */
+  /** "accountID" or "accountID:projectID" of a legacy VictoriaMetrics cluster record. */
   tenant?: string;
+  direct?: boolean;
+  filter?: string;
   authType: MetricsAuth;
   username?: string;
   caPEM?: string;
@@ -1129,7 +1131,7 @@ export interface MetricsView {
   /** "override" (set here), "default" (the deployment's Prometheus) or "none". */
   source: "override" | "default" | "none";
   override?: MetricsStored;
-  default?: { url: string; authType: string };
+  default?: { kind?: MetricsKind; url: string; tenant?: string; direct?: boolean; filter?: string; authType: string };
   writable: boolean;
 }
 
@@ -1155,14 +1157,43 @@ export const testMetricsSource = (id: string, body: { config: MetricsConfig; sec
 
 /** The on/off switch of right-sizing and who decided it ("web": the switch, "deployment": the chart). */
 export interface SizingSwitch {
+  cluster?: string;
   enabled: boolean;
   enabledSource: "web" | "deployment";
   deploymentEnabled: boolean;
   writable?: boolean;
 }
 export const getSizingSwitch = () => request<SizingSwitch>("/api/admin/rightsizing/settings");
-/** Turns right-sizing on or off for every replica; step-up needed. */
+/** Turns right-sizing on or off globally (legacy); step-up needed. */
 export const putSizingSwitch = (enabled: boolean) => request<SizingSwitch>("/api/admin/rightsizing/enabled", { method: "PUT", body: { enabled } });
+
+export const getClusterSizing = (id: string) => request<SizingSwitch>(`${clusterPath(id)}/rightsizing`);
+export const putClusterSizing = (id: string, enabled: boolean) => request<SizingSwitch>(`${clusterPath(id)}/rightsizing`, { method: "PUT", body: { enabled } });
+
+export type ClusterAIMode = "all" | "selected" | "off";
+
+export interface ClusterAIModel {
+  ref: string;
+  label?: string;
+  provider: string;
+}
+
+export interface ClusterAIView {
+  cluster: string;
+  mode: ClusterAIMode;
+  models: string[];
+  availableModels: ClusterAIModel[];
+  aiEnabled: boolean;
+  writable: boolean;
+}
+
+export interface ClusterAIBody {
+  mode: ClusterAIMode;
+  models?: string[];
+}
+
+export const getClusterAI = (id: string) => request<ClusterAIView>(`${clusterPath(id)}/ai`);
+export const putClusterAI = (id: string, body: ClusterAIBody) => request<ClusterAIView>(`${clusterPath(id)}/ai`, { method: "PUT", body });
 
 /** The connection test an add or update carried in a 502 cluster_unreachable answer. */
 export function failedTest(e: unknown): ClusterTest | undefined {

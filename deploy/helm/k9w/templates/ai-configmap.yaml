@@ -1,8 +1,14 @@
 {{- /* ai.config is optional: without it an admin configures the assistant on the web. */ -}}
-{{- $prom := .Values.ai.metrics.prometheus -}}
-{{- if and .Values.ai.enabled $prom.url (not .Values.ai.config) }}
-{{- fail "ai.metrics.prometheus.url needs ai.config: the Prometheus goes into the same file as the providers (an admin console configuration replaces both)" }}
-{{- end }}
+{{- /* Deprecated ai.metrics.prometheus with auth.type != none and no existingSecret (secret stored in Admin > AI) stays in ai-config when metrics.clusters.default is not set. */ -}}
+{{- $prom := (((.Values.ai | default dict).metrics | default dict).prometheus) | default dict -}}
+{{- $promURL := default "" $prom.url | toString | trim -}}
+{{- $promAuth := $prom.auth | default dict -}}
+{{- $promAuthType := default "none" $promAuth.type | toString | trim -}}
+{{- $hasDefaultMetric := hasKey (((.Values.metrics | default dict).clusters) | default dict) "default" -}}
+{{- $legacyWebSecretProm := and $promURL (not $hasDefaultMetric) (ne $promAuthType "none") (empty $promAuth.existingSecret) -}}
+{{- if and $legacyWebSecretProm (or (not .Values.ai.enabled) (not .Values.ai.config)) -}}
+{{- fail "ai.metrics.prometheus with auth.type bearer/basic and no existingSecret needs ai.enabled=true and ai.config, or migrate to metrics.clusters.default with metrics.secrets.default / auth.existingSecret" -}}
+{{- end -}}
 {{- if and .Values.ai.enabled .Values.ai.config }}
 {{- if not (kindIs "slice" .Values.ai.config.providers) }}
 {{- fail "ai.config needs providers: at least one provider with its models (see docs/deploy.md, AI assistant)" }}
@@ -34,12 +40,9 @@ data:
     {{- $provs = append $provs . }}
     {{- end }}
     {{- $_ := set $cfg "providers" $provs }}
-    {{- if $prom.url }}
-    {{- $auth := dict "type" $prom.auth.type "username" $prom.auth.username }}
-    {{- if and $prom.auth.existingSecret (ne $prom.auth.type "none") }}
-    {{- $_ := set $auth "secretFile" "/etc/k9w/ai/prom-secret/secret" }}
-    {{- end }}
-    {{- $p := dict "url" $prom.url "auth" $auth "insecureSkipTLSVerify" $prom.insecureSkipTLSVerify "timeout" $prom.timeout "allowRawPromQL" $prom.allowRawPromQL }}
+    {{- if $legacyWebSecretProm }}
+    {{- $auth := dict "type" $promAuthType "username" ($promAuth.username | default "") }}
+    {{- $p := dict "url" $promURL "auth" $auth "insecureSkipTLSVerify" (default false $prom.insecureSkipTLSVerify) "timeout" ($prom.timeout | default "10s") "allowRawPromQL" (default false $prom.allowRawPromQL) }}
     {{- if $prom.caConfigMap }}
     {{- $_ := set $p "caFile" "/etc/k9w/ai/prom-ca/ca.crt" }}
     {{- end }}

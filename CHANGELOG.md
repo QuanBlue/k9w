@@ -18,6 +18,23 @@ change flags, chart values or the API.
 - **Saved live settings are no longer dropped without a word.** When `k9w-settings` could not be read at
   start, 0.1.5 ran with the Helm values until the next restart, even if an admin had saved
   `read-only=true`. The pod now does not start until it can read them.
+- **Per-cluster AI policy fails closed.** Only a missing policy record defaults to allowing all
+  configured models; an unreadable store, corrupt record or unknown mode refuses the assistant across
+  web chat, open conversations, pending proposals, model lists, cluster switches and Telegram group
+  questions. Saving a stricter policy stops running turns on that cluster immediately.
+- **Hardened remote metrics service proxy and PromQL label filter.** Remote `*.svc` URLs routed
+  through `services/proxy` reject dot segments, percent-encoding, backslashes, empty segments,
+  queries, fragments, bad ports and non-`http`/`https` schemes both on save and when building proxy
+  URLs; only `k9w:super-admin` with a 2FA step-up may set, clear or test any metrics source. PromQL
+  label filters use a fail-closed parser covering subqueries, `offset`, `@`, binary operations,
+  `__name__`, quoted UTF-8 names and raw PromQL, refusing unparseable expressions and user matchers
+  that would widen or contradict the filter. Direct URLs continue through `netguard`, credentials
+  (bearer and basic) are scrubbed from responses, logs, audit and errors, and mounted deployment
+  metrics files are bounded regular files re-read safely after rotation.
+- **Built-in role replacement guards.** Replacing a user's previous built-in role when adding them to
+  another built-in role group (`k9w:viewer`, `k9w:editor`, `k9w:super-admin`) requires
+  `k9w:super-admin`, cannot remove the last enabled super-admin (`409 last_admin`), leaves custom
+  groups untouched, is audited and ends the user's sessions.
 
 ### Added
 
@@ -30,6 +47,18 @@ change flags, chart values or the API.
   - Private chats with a cluster's bot (`chat.type == "private"` and `chat.id == from.id`; bots and `GroupAnonymousBot` ignored) support `/pair`, `/start`, `/secret [cluster] <ns>/<name>`, `/lock`, `/unpair`, `/new` and `/help`, plus a 6-digit TOTP code that opens a 30-minute window (shared single-use `LastStep` with web login/step-up, separate 5-try/15-min lockout that never locks web sign-in, and immediate invalidation on `/lock`, unpair, password change, disable or TOTP reset).
   - Free-text questions in private chat inside the window run read-only as the paired user's own k9w identity and Kubernetes RBAC, still never reading Secrets. They need the same right to the assistant as the web UI (`allowedGroups`) and the cluster's chat switch on. Private messages and `/secret` are limited to 20 a minute per Telegram account.
   - Per-cluster **Private Secret links** (`privateSecrets`, off by default, `k9w:super-admin` only) adds `/secret` and a private-view button after a group assistant refusal for a named Secret. After private TOTP verification, the bot sends a 60-second single-use `#tgsecret=<token>` link that opens without creating a session, reveals values only after pressing **Show Secret** (`POST /api/auth/telegram-secret`, enforcing Origin, per-IP rate limit, live `feature-secret-reveal`, live `privateSecrets`, namespace/object protection, cluster access, RBAC and `secret_reveal` audit), and clears values from state and the DOM after 60 seconds, on **Hide** / `Esc`, or when the tab is hidden. Secret values never go to Telegram, the bot token or the AI assistant.
+- **Declarative per-cluster metrics sources (`metrics.clusters`, `metrics.secrets`, `metrics.existingSecrets`)**
+  rendered to a ConfigMap and Secret and read through `--metrics-config` / `K9W_METRICS_CONFIG` (re-read
+  on rotation). One Prometheus-compatible source per cluster now serves both Right-sizing and the AI
+  assistant; a console override in Admin > Clusters (`p`) wins per cluster.
+- **Remote `*.svc` API-server proxy and PromQL label filter.** On remote clusters, in-cluster `*.svc`
+  URLs automatically route through the target cluster's Kubernetes API server (`services/proxy`)
+  unless `direct: true` is set, with a least-privilege `k9w-metrics-proxy` Role/RoleBinding appended
+  to `rbac.yaml`. Sources on shared monitoring servers can set a PromQL label `filter` (for example
+  `cluster="prod"`) injected into every query.
+- **Per-cluster AI assistant policy and per-cluster right-sizing switch** in Admin > Clusters >
+  **General** (`GET/PUT /api/admin/clusters/{id}/ai` with modes `all`, `selected`, `off`, and
+  `GET/PUT /api/admin/clusters/{id}/rightsizing`), stored in `k9w-clusters` and included in backups.
 
 ### Fixed
 
@@ -46,6 +75,22 @@ change flags, chart values or the API.
   instead of the start page. The answer to **Ask AI** under an alert opens the same page.
 - **Telegram `/help` and the "group linked" message** are split into sections (ask, follow up,
   commands) with an example question, and `/new` and `/help` in them can be tapped.
+- **Built-in role groups are mutually exclusive on add.** Adding a member to `k9w:viewer`,
+  `k9w:editor` or `k9w:super-admin` (in Admin > Users or `POST /api/admin/groups/{name}/members`)
+  replaces any other built-in role on that account while keeping custom groups.
+- **Upgrade notes from 0.1.5:**
+  - `ai.metrics.prometheus` in Helm values is deprecated in favour of `metrics.clusters.default`, but
+    is still read as the primary cluster's metrics source (with a deprecation note in `NOTES.txt`)
+    until you migrate. If you used `ai.metrics.prometheus` with `auth.type: bearer` or `basic` and
+    stored the secret on the web (no `existingSecret`), keep `ai.enabled: true` and `ai.config` set
+    until you move it to `metrics.clusters.default` or Admin > Clusters.
+  - A Prometheus source saved earlier in Admin > AI (`k9w-ai`) continues working for both Right-sizing
+    and the AI assistant on the primary cluster and survives unrelated Admin > AI saves until you set
+    an override in Admin > Clusters or `metrics.clusters.default`.
+  - `networkPolicy.prometheus` is deprecated in favour of `networkPolicy.metrics`, and still renders
+    egress rules with a deprecation note until removed.
+  - Backups made by 0.1.5 restore cleanly; backups made by this version include per-cluster metrics
+    sources, per-cluster right-sizing switches and per-cluster AI policies.
 
 ### Removed
 

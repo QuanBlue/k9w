@@ -25,9 +25,10 @@ import (
 // file clusters.json). The clusters store reads only the entries that start with
 // "cluster.", so these are invisible to it and travel with it in a backup.
 const (
-	entryPrefix   = "metrics.cluster."
-	entrySettings = "metrics.settings"
-	recordVersion = 1
+	entryPrefix            = "metrics.cluster."
+	entrySettings          = "metrics.settings"
+	entryRightSizingPrefix = "metrics.rightsizing."
+	recordVersion          = 1
 
 	storeTimeout = 10 * time.Second
 	// snapshotTTL is how long the entries read from the store are reused. A
@@ -56,6 +57,10 @@ func aad(cluster, fp string) []byte {
 
 func entryOf(cluster string) string { return entryPrefix + cluster }
 
+// ProxyFunc returns an HTTP client and API server proxy base URL for an
+// in-cluster Service on cluster.
+type ProxyFunc func(cluster, namespace, serviceSeg, subPath string) (*http.Client, string, error)
+
 // Options of Sources.
 type Options struct {
 	// Backend is the clusters store; nil: sources cannot be saved.
@@ -67,6 +72,10 @@ type Options struct {
 	Net *netguard.Policy
 	// HTTP replaces the client (tests).
 	HTTP *http.Client
+	// Proxy routes remote *.svc metrics URLs through the cluster's API server.
+	Proxy ProxyFunc
+	// Deployment holds declarative per-cluster metrics sources (--metrics-config).
+	Deployment *Deployment
 	// Default is the Prometheus of the deployment for the primary cluster, nil
 	// when there is none.
 	Default func() *ai.PromEndpoint
@@ -76,10 +85,14 @@ type Options struct {
 	Now         func() time.Time
 }
 
-// DefaultInfo is the Prometheus of the deployment, as the console shows it. It
-// never carries a secret.
+// DefaultInfo is the metrics source of the deployment, as the console shows it.
+// It never carries a secret.
 type DefaultInfo struct {
+	Kind     string `json:"kind,omitempty"`
 	URL      string `json:"url"`
+	Tenant   string `json:"tenant,omitempty"`
+	Direct   bool   `json:"direct,omitempty"`
+	Filter   string `json:"filter,omitempty"`
 	AuthType string `json:"authType"`
 }
 
@@ -107,6 +120,7 @@ func New(o Options) *Sources {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
+	o.Deployment.setRuntime(o.Log, o.Now)
 	return &Sources{o: o, eps: map[string]cachedEndpoint{}}
 }
 
@@ -195,19 +209,63 @@ func (s *Sources) secret(cluster string, r record) (string, error) {
 	return string(b), nil
 }
 
-func (s *Sources) endpoint(cluster string, raw []byte) (*ai.PromEndpoint, error) {
+// Forget drops cached clients for cluster (call when its API credentials change).
+func (s *Sources) Forget(cluster string) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	delete(s.eps, cluster)
+	s.mu.Unlock()
+	s.o.Deployment.Forget(cluster)
+}
+
+func (s *Sources) buildEndpoint(cluster string, cfg Config, sec string) (*ai.PromEndpoint, bool, error) {
+	target, isSvc, err := ParseInClusterServiceURL(cfg.baseURL())
+	if err != nil {
+		return nil, false, err
+	}
+	if cluster != "" && cluster != clusters.DefaultID && !cfg.Direct && isSvc {
+		if cfg.AuthType != AuthNone {
+			return nil, true, invalidf("in-cluster service %s.%s.svc on cluster %q routes through the Kubernetes API server service proxy, which does not forward Authorization headers; use authType \"none\" or enable direct", target.Service, target.Namespace, cluster)
+		}
+		if s == nil || s.o.Proxy == nil {
+			return nil, true, errors.New("cluster API server service proxy is not available")
+		}
+		phc, pbase, err := s.o.Proxy(cluster, target.Namespace, target.ServiceSegment(), target.SubPath)
+		if err != nil {
+			return nil, true, err
+		}
+		ep, err := ai.NewPromEndpoint(nil, ai.PromSpec{
+			URL:      pbase,
+			AuthType: ai.PromAuthNone,
+			Timeout:  cfg.Timeout,
+			Filter:   cfg.Filter,
+		}, phc)
+		return ep, true, err
+	}
+	var netPol *netguard.Policy
+	var hc *http.Client
+	if s != nil {
+		netPol, hc = s.o.Net, s.o.HTTP
+	}
+	ep, err := ai.NewPromEndpoint(netPol, cfg.spec(sec), hc)
+	return ep, false, err
+}
+
+func (s *Sources) endpoint(cluster string, raw []byte) (*ai.PromEndpoint, bool, error) {
 	r, err := decode(cluster, raw)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	sec, err := s.secret(cluster, r)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if r.Config.AuthType != AuthNone && sec == "" {
-		return nil, errors.New("no secret is stored")
+		return nil, false, errors.New("no secret is stored")
 	}
-	return ai.NewPromEndpoint(s.o.Net, r.Config.spec(sec), s.o.HTTP)
+	return s.buildEndpoint(cluster, r.Config, sec)
 }
 
 // Override is the endpoint of the source an admin set for the cluster, nil when
@@ -233,15 +291,22 @@ func (s *Sources) override(cluster string) (*ai.PromEndpoint, string) {
 		return nil, ""
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if c, ok := s.eps[cluster]; ok && bytes.Equal(c.raw, raw) {
+		s.mu.Unlock()
 		return c.ep, scopeOf(raw)
 	}
-	ep, err := s.endpoint(cluster, raw)
+	s.mu.Unlock()
+	ep, viaProxy, err := s.endpoint(cluster, raw)
 	if err != nil {
 		s.o.Log.Warn("metrics sources: the source of a cluster cannot be used", "cluster", cluster, "reason", err.Error())
+		if viaProxy {
+			// Do not permanently cache transient proxy/readiness errors.
+			return nil, ""
+		}
 	}
+	s.mu.Lock()
 	s.eps[cluster] = cachedEndpoint{raw: raw, ep: ep}
+	s.mu.Unlock()
 	return ep, scopeOf(raw)
 }
 
@@ -251,9 +316,9 @@ func scopeOf(raw []byte) string {
 }
 
 // Effective is the endpoint a report or the assistant uses for the cluster: the
-// source set in the console, else (primary cluster only) the Prometheus of the
-// deployment. scope changes whenever the source does, for cache keys. ok is
-// false when there is none.
+// source set in the console, else the per-cluster deployment source, else (primary
+// cluster only) the Prometheus of the assistant configuration. scope changes
+// whenever the source does, for cache keys. ok is false when there is none.
 func (s *Sources) Effective(cluster string) (ep *ai.PromEndpoint, scope string, ok bool) {
 	if cluster == "" {
 		cluster = clusters.DefaultID
@@ -261,12 +326,73 @@ func (s *Sources) Effective(cluster string) (ep *ai.PromEndpoint, scope string, 
 	if ep, sc := s.override(cluster); ep != nil {
 		return ep, cluster + "#o" + sc, true
 	}
+	if s != nil && s.o.Deployment != nil {
+		if ep := s.o.Deployment.endpoint(cluster, s.o.Net, s.o.HTTP, s.o.Proxy); ep != nil {
+			return ep, cluster + "#m" + ep.ID(), true
+		}
+	}
 	if cluster == clusters.DefaultID && s != nil && s.o.Default != nil {
 		if ep := s.o.Default(); ep != nil {
 			return ep, cluster + "#d" + ep.ID(), true
 		}
 	}
 	return nil, "", false
+}
+
+// AssistantEndpoint returns the endpoint the assistant should use for cluster:
+// a console override, else the cluster's deployment metrics source.
+func (s *Sources) AssistantEndpoint(cluster string) *ai.PromEndpoint {
+	if cluster == "" {
+		cluster = clusters.DefaultID
+	}
+	if ep := s.Override(cluster); ep != nil {
+		return ep
+	}
+	if s != nil && s.o.Deployment != nil {
+		return s.o.Deployment.endpoint(cluster, s.o.Net, s.o.HTTP, s.o.Proxy)
+	}
+	return nil
+}
+
+// InClusterProxyTarget reports whether cluster's active metrics configuration
+// routes via Kubernetes API server services/proxy (non-default cluster, Direct
+// false, *.svc URL). Used to emit the least-privilege Role in rbac.yaml.
+func (s *Sources) InClusterProxyTarget(cluster string) (InClusterTarget, bool) {
+	if s == nil || cluster == "" || cluster == clusters.DefaultID {
+		return InClusterTarget{}, false
+	}
+	var cfg Config
+	var have bool
+	if data, err := s.entries(context.Background()); err == nil {
+		if raw := data[entryOf(cluster)]; len(raw) > 0 {
+			if r, derr := decode(cluster, raw); derr == nil {
+				cfg, have = r.Config, true
+			}
+		}
+	}
+	if !have && s.o.Deployment != nil {
+		cfg, have = s.o.Deployment.Config(cluster)
+	}
+	if !have || cfg.Direct {
+		return InClusterTarget{}, false
+	}
+	target, isSvc, err := ParseInClusterServiceURL(cfg.baseURL())
+	if err != nil || !isSvc {
+		return InClusterTarget{}, false
+	}
+	return target, true
+}
+
+// AllowRawPromQL reports whether cluster allows raw PromQL via its active
+// deployment metrics configuration (false when replaced by a console override).
+func (s *Sources) AllowRawPromQL(cluster string) bool {
+	if cluster == "" {
+		cluster = clusters.DefaultID
+	}
+	if ep, _ := s.override(cluster); ep != nil {
+		return false
+	}
+	return s != nil && s.o.Deployment != nil && s.o.Deployment.AllowRawPromQL(cluster)
 }
 
 // Query is Effective as a right-sizing query function; nil when the cluster has
@@ -327,11 +453,14 @@ func (s *Sources) View(ctx context.Context, cluster string) (View, error) {
 		return View{}, err
 	}
 	v := View{Cluster: cluster, Source: "none", Writable: s.Writable()}
-	if cluster == clusters.DefaultID && s.o.DefaultInfo != nil {
+	if s != nil && s.o.Deployment != nil {
+		v.Default = s.o.Deployment.Info(cluster)
+	}
+	if v.Default == nil && cluster == clusters.DefaultID && s.o.DefaultInfo != nil {
 		v.Default = s.o.DefaultInfo()
-		if v.Default != nil {
-			v.Source = "default"
-		}
+	}
+	if v.Default != nil {
+		v.Source = "default"
 	}
 	data, err := s.entries(ctx)
 	if err != nil {
@@ -407,6 +536,9 @@ func (s *Sources) Put(ctx context.Context, cluster string, in PutInput, by strin
 	}
 	cfg, err := in.Config.normalize()
 	if err != nil {
+		return View{}, err
+	}
+	if err := checkClusterTarget(cluster, cfg); err != nil {
 		return View{}, err
 	}
 	typed := ""
@@ -515,6 +647,10 @@ func (s *Sources) PutSettings(ctx context.Context, in rightsizing.Settings) (rig
 	return in, err
 }
 
+type clusterRightSizingRecord struct {
+	Enabled bool `json:"enabled"`
+}
+
 // SetEnabled turns right-sizing on or off for every replica (they follow within
 // seconds), over the deployment's default; the defaults of the report stay.
 func (s *Sources) SetEnabled(ctx context.Context, on bool) error {
@@ -524,6 +660,65 @@ func (s *Sources) SetEnabled(ctx context.Context, on bool) error {
 		cur.Enabled = &on
 		raw, _ := json.Marshal(cur)
 		data[entrySettings] = raw
+		return nil
+	})
+}
+
+// ClusterRightSizingWithError reports whether cluster has an explicit web
+// override for right-sizing on/off. The default cluster falls back to the
+// legacy global metrics.settings.enabled value when no per-cluster key exists
+// yet. Any store read error or corrupt record fails closed (enabled=false,
+// set=true) with a non-nil error.
+func (s *Sources) ClusterRightSizingWithError(ctx context.Context, cluster string) (enabled, set bool, err error) {
+	if s == nil || s.o.Backend == nil {
+		return false, false, nil
+	}
+	if cluster == "" {
+		cluster = clusters.DefaultID
+	}
+	data, err := s.entries(ctx)
+	if err != nil {
+		s.o.Log.Warn("metrics sources: cannot read cluster right-sizing switch; using deployment default", "cluster", cluster, "err", err)
+		return false, false, err
+	}
+	if raw, exists := data[entryRightSizingPrefix+cluster]; exists {
+		var rec clusterRightSizingRecord
+		if len(raw) == 0 || json.Unmarshal(raw, &rec) != nil {
+			s.o.Log.Warn("metrics sources: corrupt cluster right-sizing record; failing closed", "cluster", cluster)
+			return false, true, ErrCorrupt
+		}
+		return rec.Enabled, true, nil
+	}
+	if cluster == clusters.DefaultID {
+		if raw, exists := data[entrySettings]; exists && len(raw) > 0 {
+			var st rightsizing.Settings
+			if json.Unmarshal(raw, &st) != nil {
+				s.o.Log.Warn("metrics sources: corrupt global right-sizing settings; failing closed", "cluster", cluster)
+				return false, true, ErrCorrupt
+			}
+			if st.Enabled != nil {
+				return *st.Enabled, true, nil
+			}
+		}
+	}
+	return false, false, nil
+}
+
+// ClusterRightSizing reports whether cluster has an explicit web override for
+// right-sizing on/off. Any store read error or corrupt record fails closed.
+func (s *Sources) ClusterRightSizing(cluster string) (enabled, set bool) {
+	on, ok, _ := s.ClusterRightSizingWithError(context.Background(), cluster)
+	return on, ok
+}
+
+// SetClusterRightSizing stores the per-cluster right-sizing on/off switch.
+func (s *Sources) SetClusterRightSizing(ctx context.Context, cluster string, on bool) error {
+	if err := checkCluster(cluster); err != nil {
+		return err
+	}
+	return s.mutate(ctx, func(data map[string][]byte) error {
+		raw, _ := json.Marshal(clusterRightSizingRecord{Enabled: on})
+		data[entryRightSizingPrefix+cluster] = raw
 		return nil
 	})
 }

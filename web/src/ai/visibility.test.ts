@@ -25,6 +25,13 @@ describe("the newest /api/me answer", () => {
     noteMeAi({ features: { ai: true }, ai: { enabled: true, configured: false } });
     expect(assistantOn(start)).toBe(false);
   });
+  it("scopes the remembered answer per cluster so switching clusters honours the target cluster policy", () => {
+    noteMeAi({ clusterId: "default", features: { ai: true }, ai: { enabled: true, configured: true } });
+    expect(assistantOn({ clusterId: "default", features: { ai: false }, ai: { enabled: true, configured: false } })).toBe(true);
+    expect(assistantOn({ clusterId: "prod", features: { ai: false }, ai: { enabled: true, configured: false } })).toBe(false);
+    noteMeAi({ clusterId: "prod", features: { ai: false }, ai: { enabled: true, configured: false } });
+    expect(assistantOn({ clusterId: "default", features: { ai: true }, ai: { enabled: true, configured: true } })).toBe(true);
+  });
 });
 
 describe("hasProvider", () => {

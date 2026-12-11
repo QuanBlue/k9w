@@ -16,6 +16,8 @@ import {
   listGroups,
   listUsers,
   type AccessEntry,
+  type ClusterAIMode,
+  type ClusterAIView,
   type ClusterTest,
   type MetricsStored,
   type MetricsView,
@@ -26,6 +28,7 @@ import { isDirty } from "../../dirty";
 import { parseKubeconfig } from "../../kubeconfig";
 import {
   emptyMetricsForm,
+  isInClusterSvcUrl,
   metricsBody,
   metricsForm,
   metricsProblem,
@@ -337,6 +340,7 @@ export function createAccessSlice(
 /** Creates the Metrics source tab state slice. */
 export function createMetricsSlice(
   props: ClusterEditModalProps,
+  primary: () => boolean,
   restricted: () => boolean,
   writable: () => boolean,
   busy: Accessor<boolean>,
@@ -355,10 +359,16 @@ export function createMetricsSlice(
   const [editingMetricsSecret, setEditingMetricsSecret] = createSignal(false);
   let metricsStarted = false;
 
+  const isRemoteSvc = () => !primary() && !metricsF().direct && isInClusterSvcUrl(metricsF().url);
   const metricsStored = (): MetricsStored | undefined => metricsView()?.override;
   const setMetric = <K extends keyof MetricsForm>(k: K, v: MetricsForm[K]) => {
-    setMetricsF({ ...metricsF(), [k]: v });
-    if (k === "authType") setEditingMetricsSecret(false);
+    const prevAuth = metricsF().authType;
+    let next: MetricsForm = { ...metricsF(), [k]: v };
+    if (!primary() && !next.direct && isInClusterSvcUrl(next.url)) {
+      next = { ...next, authType: "none", username: "", secret: "" };
+    }
+    setMetricsF(next);
+    if (k === "authType" || next.authType !== prevAuth) setEditingMetricsSecret(false);
     setMetricsTestedKey("");
     setMetricsErr("");
     setMetricsNote("");
@@ -416,7 +426,7 @@ export function createMetricsSlice(
 
   async function runMetricsTest(): Promise<void> {
     if (busy() || metricsTesting() || metricsRemoving()) return;
-    const problem = metricsProblem(metricsF(), metricsStored());
+    const problem = metricsProblem(metricsF(), metricsStored(), props.cluster.id);
     if (problem) {
       setMetricsErr(problem);
       return;
@@ -445,6 +455,7 @@ export function createMetricsSlice(
     setMetricsTestedKey,
     editingMetricsSecret,
     setEditingMetricsSecret,
+    isRemoteSvc,
     metricsStored,
     setMetric,
     ensureMetrics,
@@ -530,7 +541,97 @@ export function createSizingSlice(
   };
 }
 
+/** Creates the per-cluster AI Assistant policy state slice (folded into General, super-admin only). */
+export function createAISlice(
+  props: ClusterEditModalProps,
+  restricted: () => boolean,
+  setSaveSummary: Setter<string>,
+) {
+  const [aiView, setAiView] = createSignal<ClusterAIView | undefined>();
+  const [aiLoaded, setAiLoaded] = createSignal(false);
+  const [aiLoadErr, setAiLoadErr] = createSignal("");
+  const [aiInitMode, setAiInitMode] = createSignal<ClusterAIMode>("all");
+  const [aiInitModels, setAiInitModels] = createSignal<string[]>([]);
+  const [aiMode, setAiMode] = createSignal<ClusterAIMode>("all");
+  const [aiModels, setAiModels] = createSignal<string[]>([]);
+  const [aiErr, setAiErr] = createSignal("");
+  let aiStarted = false;
+
+  const normModels = (ms: readonly string[]) => [...new Set(ms)].sort();
+
+  function ensureAI() {
+    if (restricted() || aiStarted || !props.onLoadAI) return;
+    aiStarted = true;
+    props.onLoadAI().then(
+      (v) => {
+        setAiView(v);
+        const m = [...(v.models ?? [])];
+        setAiInitMode(v.mode);
+        setAiInitModels(normModels(m));
+        setAiMode(v.mode);
+        setAiModels(m);
+        setAiLoaded(true);
+      },
+      (e) => {
+        setAiLoadErr(e instanceof Error ? e.message.replace(/^\d+ /, "") : "cannot read AI model settings");
+      },
+    );
+  }
+
+  const aiDirty = createMemo(() => {
+    if (restricted() || !aiLoaded() || aiView()?.writable === false) return false;
+    if (aiMode() !== aiInitMode()) return true;
+    if (aiMode() !== "selected") return false;
+    return JSON.stringify(normModels(aiModels())) !== JSON.stringify(aiInitModels());
+  });
+
+  return {
+    aiView,
+    setAiView,
+    aiLoaded,
+    aiLoadErr,
+    setAiInitMode,
+    setAiInitModels,
+    aiMode,
+    setAiMode,
+    aiModels,
+    setAiModels,
+    aiErr,
+    setAiErr,
+    normModels,
+    ensureAI,
+    aiDirty,
+    hasAILoader: () => !!props.onLoadAI,
+    onAIModeChange: (mode: ClusterAIMode) => {
+      setAiMode(mode);
+      setAiErr("");
+      setSaveSummary("");
+    },
+    onAIModelToggle: (ref: string, checked: boolean) => {
+      setAiModels((prev) => (checked ? (prev.includes(ref) ? prev : [...prev, ref]) : prev.filter((x) => x !== ref)));
+      setAiErr("");
+      setSaveSummary("");
+    },
+    onAIAll: () => {
+      setAiModels((aiView()?.availableModels ?? []).map((m) => m.ref));
+      setAiErr("");
+      setSaveSummary("");
+    },
+    onAINone: () => {
+      setAiModels([]);
+      setAiErr("");
+      setSaveSummary("");
+    },
+    discardAI: () => {
+      setAiMode(aiInitMode());
+      setAiModels([...aiInitModels()]);
+      setAiErr("");
+    },
+  };
+}
+
 export type GeneralSlice = ReturnType<typeof createGeneralSlice>;
 export type AccessSlice = ReturnType<typeof createAccessSlice>;
 export type MetricsSlice = ReturnType<typeof createMetricsSlice>;
 export type SizingSlice = ReturnType<typeof createSizingSlice>;
+export type AISlice = ReturnType<typeof createAISlice>;

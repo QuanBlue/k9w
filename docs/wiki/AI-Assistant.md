@@ -15,6 +15,7 @@
 ## Turn it on
 
 - **Helm:** `--set ai.enabled=true`, then configure it in Admin console > AI. Or put providers in `ai.config`.
+- **Per-cluster policy:** super-admins can allow all models, restrict to selected models, or disable the assistant per cluster in Admin > Clusters > **General** (fails closed if the clusters store cannot be read).
 - **Local mode:** `--feature-ai`, optionally `--ai-config ai.yaml`.
 - **Dev mode:** both `--feature-ai` and `--ai-config` are required.
 
@@ -71,7 +72,7 @@ Check the keys with `k9w ai check`.
 
 - Read objects, events, logs, usage and Helm history that you may read.
 - **Right-sizing tool (`rightsizing`):** when right-sizing is enabled, inspect CPU and memory requests, limits, p95 and peak usage, `over`/`under`/`ok` status and suggested values for one Deployment, StatefulSet or DaemonSet you may read. It is read-only and cannot apply suggestions; you apply them in `:rightsizing`.
-- Query metrics history from a Prometheus or VictoriaMetrics source configured per cluster in Admin > Clusters (`p`) or via `ai.metrics.prometheus` on the primary cluster. The model fills fixed query templates and k9w checks your permissions first.
+- Query metrics history from each cluster's Prometheus-compatible metrics source configured in Admin > Clusters (`p`) or declaratively in `metrics.clusters`. The model fills fixed query templates (with any cluster label filter applied) and k9w checks your permissions first.
 - Take `@` mentions of resources and quotes of selected text.
 
 ## What it cannot do

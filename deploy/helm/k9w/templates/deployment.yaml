@@ -7,11 +7,6 @@
 {{- $vs := .Values.volumeStats -}}
 {{- /* An optional CA bundle for the kubelet certificates (key ca.crt of an existing ConfigMap). */ -}}
 {{- $volCA := and $vs.enabled (not (empty $vs.caConfigMap)) -}}
-{{- /* The metrics source of the assistant: its secret and CA bundle are mounted as files (read by --ai-config). */ -}}
-{{- $prom := .Values.ai.metrics.prometheus -}}
-{{- $promOn := and $aiFile (not (empty $prom.url)) -}}
-{{- $promSecret := and $promOn (not (empty $prom.auth.existingSecret)) (ne $prom.auth.type "none") -}}
-{{- $promCA := and $promOn (not (empty $prom.caConfigMap)) -}}
 {{- /* Optional persistence: a volume at /var/lib/k9w for audit.jsonl (the data dir), one pod only. */ -}}
 {{- $persist := ((.Values.persistence | default dict).enabled) -}}
 {{- /* The audit sinks besides stdout: a volume of its own at /var/lib/k9w-audit, and a webhook. */ -}}
@@ -59,7 +54,16 @@
 {{- $clustersFile := $clustersPlan.enabled -}}
 {{- $clustersCreds := not (empty $clustersPlan.creds) -}}
 {{- $clustersSecretMounts := $clustersPlan.secretMounts | default list -}}
-{{- $chartMounts := or $alertsToken $alertsTokensDir $aiFile $aiKeys $volCA $persist $auditPersist $hookToken $hookCA $obKeys $obToken $obCA $obSTSCA $clustersFile $clustersCreds (not (empty $clustersSecretMounts)) -}}
+{{- /* Per-cluster Prometheus / VictoriaMetrics metrics sources: config in ConfigMap, secrets/CAs mounted as files. */ -}}
+{{- $metrics := .Values.metrics | default dict -}}
+{{- $metricsClusters := include "k9w.effectiveMetricsClusters" . | fromJson -}}
+{{- $metricsClusterKeys := keys $metricsClusters | sortAlpha -}}
+{{- $metricsFile := not (empty $metricsClusters) -}}
+{{- $metricsValueSecrets := not (empty (include "k9w.metricsValueSecrets" . | fromJson)) -}}
+{{- $metricsSecretsDir := and $metricsFile (or $metricsValueSecrets (not (empty $metrics.existingSecrets))) -}}
+{{- $legacyProm := (((.Values.ai | default dict).metrics | default dict).prometheus) | default dict -}}
+{{- $legacyPromCA := and $aiFile (not (empty $legacyProm.url)) (not (hasKey $metricsClusters "default")) (not (empty $legacyProm.caConfigMap)) -}}
+{{- $chartMounts := or $alertsToken $alertsTokensDir $metricsFile $legacyPromCA $aiFile $aiKeys $volCA $persist $auditPersist $hookToken $hookCA $obKeys $obToken $obCA $obSTSCA $clustersFile $clustersCreds (not (empty $clustersSecretMounts)) -}}
 {{- $mounts := or $chartMounts (not (empty .Values.extraVolumeMounts)) -}}
 {{- $volumes := or $chartMounts (not (empty .Values.extraVolumes)) -}}
 apiVersion: apps/v1
@@ -102,7 +106,7 @@ spec:
         {{- with .Values.podLabels }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
-      {{- if or .Values.podAnnotations $aiFile $aiValueKeys $alertsValueTokens $clustersFile $clustersCreds }}
+      {{- if or .Values.podAnnotations $aiFile $aiValueKeys $alertsValueTokens $clustersFile $clustersCreds $metricsFile $metricsValueSecrets }}
       annotations:
         {{- if $aiFile }}
         # A changed assistant configuration restarts the pod.
@@ -123,6 +127,14 @@ spec:
         {{- if $clustersCreds }}
         # So do changed inline cluster credentials in the values.
         checksum/clusters-creds: {{ include (print $.Template.BasePath "/clusters-creds-secret.yaml") . | sha256sum }}
+        {{- end }}
+        {{- if $metricsFile }}
+        # So does a changed per-cluster metrics configuration.
+        checksum/metrics-config: {{ include (print $.Template.BasePath "/metrics-configmap.yaml") . | sha256sum }}
+        {{- end }}
+        {{- if $metricsValueSecrets }}
+        # So do changed per-cluster metrics credentials.
+        checksum/metrics-secrets: {{ include (print $.Template.BasePath "/metrics-secrets.yaml") . | sha256sum }}
         {{- end }}
         {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
@@ -354,6 +366,10 @@ spec:
               value: {{ $rs.sampleInterval | default "1m" | quote }}
             - name: K9W_RIGHTSIZING_RETENTION_DAYS
               value: {{ $rs.retentionDays | default 30 | quote }}
+            {{- if $metricsFile }}
+            - name: K9W_METRICS_CONFIG
+              value: /etc/k9w/metrics/config.yaml
+            {{- end }}
             {{- if $alertsConfigured }}
             # Alerts in Telegram groups (`alerts` in values.yaml).
             {{- if $alerts.enabled }}
@@ -461,16 +477,6 @@ spec:
               mountPath: /etc/k9w/audit/ca
               readOnly: true
             {{- end }}
-            {{- if $promSecret }}
-            - name: ai-prom-secret
-              mountPath: /etc/k9w/ai/prom-secret
-              readOnly: true
-            {{- end }}
-            {{- if $promCA }}
-            - name: ai-prom-ca
-              mountPath: /etc/k9w/ai/prom-ca
-              readOnly: true
-            {{- end }}
             {{- if $volCA }}
             - name: volstats-ca
               mountPath: /etc/k9w/volstats
@@ -486,6 +492,37 @@ spec:
             - name: ai-keys
               mountPath: /etc/k9w/ai/keys
               readOnly: true
+            {{- end }}
+            {{- if $legacyPromCA }}
+            - name: ai-prom-ca
+              mountPath: /etc/k9w/ai/prom-ca
+              readOnly: true
+            {{- end }}
+            {{- if $metricsFile }}
+            - name: metrics-config
+              mountPath: /etc/k9w/metrics/config.yaml
+              subPath: config.yaml
+              readOnly: true
+            {{- if $metricsSecretsDir }}
+            # Mounted as a directory, so that rotated or added per-cluster secrets appear in it.
+            - name: metrics-secrets
+              mountPath: /etc/k9w/metrics/secrets
+              readOnly: true
+            {{- end }}
+            {{- range $id := $metricsClusterKeys }}
+            {{- $mc := index $metricsClusters $id | default dict }}
+            {{- $ma := $mc.auth | default dict }}
+            {{- if and (ne (default "none" $ma.type) "none") $ma.existingSecret }}
+            - name: metrics-secret-{{ $id }}
+              mountPath: /etc/k9w/metrics/secret-{{ $id }}
+              readOnly: true
+            {{- end }}
+            {{- if $mc.caConfigMap }}
+            - name: metrics-ca-{{ $id }}
+              mountPath: /etc/k9w/metrics/ca-{{ $id }}
+              readOnly: true
+            {{- end }}
+            {{- end }}
             {{- end }}
             {{- if $obKeys }}
             # A directory, so that a rotated key appears in it.
@@ -569,22 +606,6 @@ spec:
               - key: ca.crt
                 path: ca.crt
         {{- end }}
-        {{- if $promSecret }}
-        - name: ai-prom-secret
-          secret:
-            secretName: {{ $prom.auth.existingSecret }}
-            items:
-              - key: {{ $prom.auth.secretKey | default "token" }}
-                path: secret
-        {{- end }}
-        {{- if $promCA }}
-        - name: ai-prom-ca
-          configMap:
-            name: {{ $prom.caConfigMap }}
-            items:
-              - key: ca.crt
-                path: ca.crt
-        {{- end }}
         {{- if $volCA }}
         - name: volstats-ca
           configMap:
@@ -602,6 +623,44 @@ spec:
         - name: ai-keys
           secret:
             secretName: {{ ternary (printf "%s-ai-apikeys" (include "k9w.fullname" .)) .Values.ai.existingSecret $aiValueKeys }}
+        {{- end }}
+        {{- if $legacyPromCA }}
+        - name: ai-prom-ca
+          configMap:
+            name: {{ $legacyProm.caConfigMap }}
+            items:
+              - key: ca.crt
+                path: ca.crt
+        {{- end }}
+        {{- if $metricsFile }}
+        - name: metrics-config
+          configMap:
+            name: {{ $fullname }}-metrics
+        {{- if $metricsSecretsDir }}
+        - name: metrics-secrets
+          secret:
+            secretName: {{ ternary (printf "%s-metrics-secrets" $fullname) $metrics.existingSecrets $metricsValueSecrets }}
+        {{- end }}
+        {{- range $id := $metricsClusterKeys }}
+        {{- $mc := index $metricsClusters $id | default dict }}
+        {{- $ma := $mc.auth | default dict }}
+        {{- if and (ne (default "none" $ma.type) "none") $ma.existingSecret }}
+        - name: metrics-secret-{{ $id }}
+          secret:
+            secretName: {{ $ma.existingSecret }}
+            items:
+              - key: {{ $ma.secretKey | default "token" }}
+                path: secret
+        {{- end }}
+        {{- if $mc.caConfigMap }}
+        - name: metrics-ca-{{ $id }}
+          configMap:
+            name: {{ $mc.caConfigMap }}
+            items:
+              - key: ca.crt
+                path: ca.crt
+        {{- end }}
+        {{- end }}
         {{- end }}
         {{- if $obKeys }}
         - name: backup-s3

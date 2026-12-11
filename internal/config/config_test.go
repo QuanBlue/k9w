@@ -662,6 +662,26 @@ func TestLoad(t *testing.T) {
 			wantErr: "--clusters-config is not supported in dev mode",
 		},
 		{
+			name: "metrics config from flag",
+			args: []string{"--dev-kubeconfig", "--metrics-config=~/metrics.yaml"},
+			env:  map[string]string{"HOME": "/home/x"},
+			check: func(t *testing.T, c *Config) {
+				if c.MetricsConfig != "/home/x/metrics.yaml" {
+					t.Fatalf("metrics-config %q", c.MetricsConfig)
+				}
+			},
+		},
+		{
+			name: "metrics config from env",
+			args: []string{"--dev-kubeconfig"},
+			env:  map[string]string{"K9W_METRICS_CONFIG": " /etc/k9w/metrics/config.yaml "},
+			check: func(t *testing.T, c *Config) {
+				if c.MetricsConfig != "/etc/k9w/metrics/config.yaml" {
+					t.Fatalf("metrics-config %q", c.MetricsConfig)
+				}
+			},
+		},
+		{
 			name: "port forward from env",
 			args: []string{"--dev-kubeconfig"},
 			env:  map[string]string{"K9W_FEATURE_PORT_FORWARD": "true", "K9W_PORT_FORWARD_ORIGIN": "http://[::1]:8080"},

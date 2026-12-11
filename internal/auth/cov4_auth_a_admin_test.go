@@ -363,7 +363,7 @@ func TestC4ASetGroupMembersChangesGroupsAndEndsSessions(t *testing.T) {
 		t.Fatalf("%v %v", err, promoted)
 	}
 	alice, bob := h.user("alice"), h.user("bob")
-	if !slices.Equal(alice.Groups, []string{"k9w:editor", "k9w:viewer"}) || alice.SessionEpoch != e0+2 { // the change, then securing the account (rights are unknown without access tables)
+	if !slices.Equal(alice.Groups, []string{"k9w:editor"}) || alice.SessionEpoch != e0+2 { // built-in role replaces viewer; then securing the account
 		t.Fatalf("alice %+v", alice)
 	}
 	if !slices.Equal(bob.Groups, []string{"k9w:viewer"}) || bob.SessionEpoch != e0+1 {
@@ -379,6 +379,14 @@ func TestC4ASetGroupMembersChangesGroupsAndEndsSessions(t *testing.T) {
 	}
 	if got := h.actions(); !slices.Equal(got, []string{"user_groups:success", "user_revoke_sessions:success", "user_groups:success"}) {
 		t.Fatalf("audit: %v", got)
+	}
+	// Adding to a built-in role keeps custom groups while replacing the previous built-in role.
+	h.addUser("dan", []string{"k9w:viewer", "team:dev"}, true)
+	if _, err := h.svc.SetGroupMembers(r, sess, "k9w:editor", []string{"dan"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.user("dan").Groups; !slices.Equal(got, []string{"k9w:editor", "team:dev"}) {
+		t.Fatalf("dan %v, want [k9w:editor team:dev]", got)
 	}
 }
 

@@ -1,11 +1,12 @@
 // General tab of ClusterEditModal: remote cluster credentials or primary kubeconfig/context,
-// connection test result, and folded Label & colour section.
+// connection test result, and folded Label & colour, Right-sizing, and AI Assistant sections.
 
 import { For, Show, type JSX } from "solid-js";
 import { CONNECTION_ADMIN_ONLY } from "../../access";
 import { MANAGED_SETTINGS_TEXT } from "../../adminSettings";
-import type { SettingInfo } from "../../api";
+import type { ClusterAIModel, SettingInfo } from "../../api";
 import { ceilingText, LOOK_COLORS, SHARED_IDENTITY, type FormField } from "../../clusters";
+import { Check } from "../Check";
 import { ClusterMark } from "../ClusterMark";
 import { Select } from "../Select";
 import type { ClusterEditStore } from "./store";
@@ -544,6 +545,164 @@ function LookSection(props: { store: ClusterEditStore }): JSX.Element {
   );
 }
 
+function RightSizingSection(props: { store: ClusterEditStore }): JSX.Element {
+  return (
+    <div class="ce-section ce-sizing-section ce-sizing" ref={(el) => props.store.setSizingSectionEl(el)}>
+      <h4 class="ce-section-title">Right-sizing</h4>
+      <Show when={props.store.sizingLoadErr()}>
+        <div class="cl-err" role="alert">
+          {props.store.sizingLoadErr()}
+        </div>
+      </Show>
+      <Show when={!props.store.sizingLoaded() && !props.store.sizingLoadErr()}>
+        <div class="cl-hint">Loading right-sizing settings…</div>
+      </Show>
+      <Show when={props.store.sizingLoaded() && props.store.sizingSw()}>
+        {(sw) => (
+          <>
+            <p>
+              Right-sizing for <b>{props.store.cluster().id}</b> is currently <b classList={{ "set-val-on": sw().enabled, "set-val-off": !sw().enabled }}>{sw().enabled ? "on" : "off"}</b> (
+              {sw().enabledSource === "web" ? "set here" : "default of the deployment"}; chart default is {sw().deploymentEnabled ? "on" : "off"}).
+            </p>
+            <Check id="rs-enabled" class="check" disabled={sw().writable === false} checked={props.store.sizingEnabled()} onChange={(checked) => props.store.onSizingChange(checked)}>
+              <span class="acct-group">Enable right-sizing for this cluster</span> <span class="acct-note">applies without a restart</span>
+            </Check>
+            <p class="cl-hint">
+              {props.store.sizingEnabled()
+                ? "On: k9w serves :rightsizing for this cluster using its configured Metrics source (or metrics-server on the primary cluster)."
+                : "Off: k9w stops sampling and hides :rightsizing and its assistant tool on this cluster."}
+            </p>
+            <Show when={sw().writable === false}>
+              <div class="cl-hint" role="note">
+                The clusters store is read-only; right-sizing cannot be switched here.
+              </div>
+            </Show>
+          </>
+        )}
+      </Show>
+      <Show when={props.store.sizingErr()}>
+        <div class="cl-err" role="alert">
+          {props.store.sizingErr()}
+        </div>
+      </Show>
+    </div>
+  );
+}
+
+function AISection(props: { store: ClusterEditStore }): JSX.Element {
+  return (
+    <Show when={props.store.hasAILoader()}>
+      <div class="ce-section ce-ai-section" ref={(el) => props.store.setAiSectionEl(el)}>
+        <h4 class="ce-section-title">AI Assistant models</h4>
+        <Show when={props.store.aiLoadErr()}>
+          <div class="cl-err" role="alert">
+            {props.store.aiLoadErr()}
+          </div>
+        </Show>
+        <Show when={!props.store.aiLoaded() && !props.store.aiLoadErr()}>
+          <div class="cl-hint">Loading AI model policy…</div>
+        </Show>
+        <Show when={props.store.aiLoaded() && props.store.aiView()}>
+          {(v) => (
+            <>
+              <Show when={!v().aiEnabled}>
+                <div class="cl-hint" role="note">
+                  AI Assistant is disabled globally in Admin &gt; AI. Selection here takes effect once enabled.
+                </div>
+              </Show>
+              <div class="cl-grid">
+                <span class="cl-label">Model access</span>
+                <div class="cl-ctl ce-ai-modes">
+                  <label class="check">
+                    <input
+                      id="ce-ai-all"
+                      type="radio"
+                      name="ce-ai-mode"
+                      value="all"
+                      disabled={v().writable === false}
+                      checked={props.store.aiMode() === "all"}
+                      onChange={() => props.store.onAIModeChange("all")}
+                    />
+                    <span class="acct-group">All configured models</span>
+                    <span class="acct-note">allow every globally enabled model</span>
+                  </label>
+                  <label class="check">
+                    <input
+                      id="ce-ai-selected"
+                      type="radio"
+                      name="ce-ai-mode"
+                      value="selected"
+                      disabled={v().writable === false}
+                      checked={props.store.aiMode() === "selected"}
+                      onChange={() => props.store.onAIModeChange("selected")}
+                    />
+                    <span class="acct-group">Selected models only</span>
+                    <span class="acct-note">restrict which models may run on this cluster</span>
+                  </label>
+                  <label class="check">
+                    <input
+                      id="ce-ai-off"
+                      type="radio"
+                      name="ce-ai-mode"
+                      value="off"
+                      disabled={v().writable === false}
+                      checked={props.store.aiMode() === "off"}
+                      onChange={() => props.store.onAIModeChange("off")}
+                    />
+                    <span class="acct-group">Disabled on this cluster</span>
+                    <span class="acct-note">block assistant prompts on this cluster</span>
+                  </label>
+                </div>
+              </div>
+              <Show when={props.store.aiMode() === "selected"}>
+                <Show
+                  when={v().availableModels.length > 0}
+                  fallback={<div class="cl-hint">No AI models configured globally in Admin &gt; AI.</div>}
+                >
+                  <div class="ce-ai-tools">
+                    <span class="cl-hint">Allowed models:</span>
+                    <button type="button" class="btn btn-dim" disabled={v().writable === false} onClick={() => props.store.onAIAll()}>
+                      &lt;All&gt;
+                    </button>
+                    <button type="button" class="btn btn-dim" disabled={v().writable === false} onClick={() => props.store.onAINone()}>
+                      &lt;None&gt;
+                    </button>
+                  </div>
+                  <div class="ce-ai-models" role="group" aria-label="Allowed AI models">
+                    <For each={v().availableModels}>
+                      {(m: ClusterAIModel) => (
+                        <Check
+                          class="check"
+                          inputClass="ce-ai-model-cb"
+                          disabled={v().writable === false}
+                          checked={props.store.aiModels().includes(m.ref)}
+                          onChange={(checked) => props.store.onAIModelToggle(m.ref, checked)}
+                        >
+                          <span class="acct-group">{m.label ? `${m.label} (${m.provider})` : m.ref}</span> <span class="acct-note">{m.ref}</span>
+                        </Check>
+                      )}
+                    </For>
+                  </div>
+                </Show>
+              </Show>
+              <Show when={v().writable === false}>
+                <div class="cl-hint" role="note">
+                  The clusters store is read-only; AI model policy cannot be changed here.
+                </div>
+              </Show>
+            </>
+          )}
+        </Show>
+        <Show when={props.store.aiErr()}>
+          <div class="cl-err" role="alert">
+            {props.store.aiErr()}
+          </div>
+        </Show>
+      </div>
+    </Show>
+  );
+}
+
 export function GeneralTab(props: { store: ClusterEditStore }): JSX.Element {
   return (
     <div class="auth-form cl-form">
@@ -579,6 +738,12 @@ export function GeneralTab(props: { store: ClusterEditStore }): JSX.Element {
 
       {/* ---- Label & colour (folded into General) ---- */}
       <LookSection store={props.store} />
+
+      {/* ---- Right-sizing & AI Assistant (folded into General, super-admin only) ---- */}
+      <Show when={!props.store.restricted()}>
+        <RightSizingSection store={props.store} />
+        <AISection store={props.store} />
+      </Show>
     </div>
   );
 }

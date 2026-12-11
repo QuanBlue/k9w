@@ -236,6 +236,15 @@ func (t *turn) loop() endInfo {
 		if t.ctx.Err() != nil {
 			return endInfo{End: EndStopped, Note: noteStopped}
 		}
+		if !t.s.Enabled() {
+			return endInfo{End: EndError, Code: "forbidden", Note: noteOff}
+		}
+		if t.s.clusterOff(t.id.Cluster) {
+			return endInfo{End: EndError, Code: "forbidden", Note: "The assistant is turned off for this cluster."}
+		}
+		if !t.s.modelAllowedOnCluster(t.id.Cluster, t.pc.ID+"/"+t.mc.ID) {
+			return endInfo{End: EndError, Code: "forbidden", Note: "That model is not enabled for this cluster."}
+		}
 		req := t.buildRequest()
 		if t.wantCompact(req) {
 			switch res, before, after := t.compact(false); res {
@@ -320,8 +329,18 @@ func (t *turn) prepare() *endInfo {
 		t.tb.EnableMetrics(ms)
 	}
 	t.tools = ToolDefsFor(secretReveal, ms != nil, ms != nil && ms.Raw)
-	// Usage is collected on the cluster k9w runs in only.
-	if t.s.opt.RightSizing != nil && (t.s.opt.RightSizingOn == nil || t.s.opt.RightSizingOn()) && onHomeCluster(t.id) {
+	if fp := t.s.rightSizingFor.Load(); fp != nil && *fp != nil {
+		if fn := (*fp)(normClusterID(t.id.Cluster)); fn != nil {
+			t.tb.EnableRightSizing(fn)
+			t.tools = withRightSizing(t.tools)
+		}
+	} else if t.s.opt.RightSizingFor != nil {
+		if fn := t.s.opt.RightSizingFor(normClusterID(t.id.Cluster)); fn != nil {
+			t.tb.EnableRightSizing(fn)
+			t.tools = withRightSizing(t.tools)
+		}
+	} else if t.s.opt.RightSizing != nil && (t.s.opt.RightSizingOn == nil || t.s.opt.RightSizingOn()) && onHomeCluster(t.id) {
+		// Legacy fallback when RightSizingFor is unset (unit tests).
 		t.tb.EnableRightSizing(t.s.opt.RightSizing)
 		t.tools = withRightSizing(t.tools)
 	}

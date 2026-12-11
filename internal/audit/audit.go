@@ -262,6 +262,9 @@ var (
 	SizingSettings    = Action{"sizing_settings"}
 	// RightSizingSwitch is the on/off switch of right-sizing (detail "enabled=on|off").
 	RightSizingSwitch = Action{"rightsizing_switch"}
+	// ClusterAISettings is a per-cluster AI model availability policy change
+	// (Resource "clusters", Name the cluster, Detail "mode=all|selected|off ...").
+	ClusterAISettings = Action{"cluster_ai_settings"}
 )
 
 // Actions returns every predefined action name, in declaration order.
@@ -275,7 +278,7 @@ func Actions() []string {
 		ProtectedNamespaceDenied, IntegrityMigrated, IntegrityViolation, AIBlocked, AILeakBlocked, AIMetricsRaw, AIPolicyRefused,
 		WebAuthnRegister, WebAuthnLogin, WebAuthnDelete, WebAuthnRename, BackupExport, BackupRestore, BackupPreview,
 		BackupUpload, BackupBucketPreview, AccessCheck, BackupSettings, BackupStorageTest,
-		AlertSettings, AlertCode, TelegramLink, TelegramUnlink, AlertTest, AlertSwitch, AlertToken, TelegramQuestion, TelegramPair, TelegramUnpair, TelegramOTP, TelegramSecretRequest, SuspectedAttack, MetricsSource, MetricsSourceTest, SizingSettings, RightSizingSwitch}
+		AlertSettings, AlertCode, TelegramLink, TelegramUnlink, AlertTest, AlertSwitch, AlertToken, TelegramQuestion, TelegramPair, TelegramUnpair, TelegramOTP, TelegramSecretRequest, SuspectedAttack, MetricsSource, MetricsSourceTest, SizingSettings, RightSizingSwitch, ClusterAISettings}
 	out := make([]string, len(all))
 	for i, a := range all {
 		out[i] = a.String()

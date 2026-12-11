@@ -258,32 +258,11 @@ good ai "${url[@]}" "${ai[@]}"
 good ai-netpol "${url[@]}" "${ai[@]}" --set networkPolicy.ai.enabled=true --set 'networkPolicy.ai.to[0].ipBlock.cidr=203.0.113.0/24'
 # No ai.config: an admin sets the assistant up in the admin console.
 good ai-web-only "${url[@]}" --set ai.enabled=true
-# The metrics source: a Prometheus in the same file as the providers, its secret and CA as files, and its egress.
-prom=(--set ai.metrics.prometheus.url=http://prometheus-server.monitoring:9090)
-good ai-prom "${url[@]}" "${ai[@]}" "${prom[@]}"
-good ai-prom-full "${url[@]}" "${ai[@]}" --set ai.metrics.prometheus.url=https://prom.example.com --set ai.metrics.prometheus.auth.type=basic \
-  --set ai.metrics.prometheus.auth.username=k9w --set ai.metrics.prometheus.auth.existingSecret=prom-auth --set ai.metrics.prometheus.auth.secretKey=password \
-  --set ai.metrics.prometheus.caConfigMap=prom-ca --set ai.metrics.prometheus.timeout=20s --set ai.metrics.prometheus.allowRawPromQL=true \
-  --set networkPolicy.prometheus.enabled=true --set 'networkPolicy.prometheus.to[0].namespaceSelector.matchLabels.kubernetes\.io/metadata\.name=monitoring' \
-  --set 'networkPolicy.prometheus.ports={9090}'
-good ai-prom-strict "${url[@]}" "${ai[@]}" "${prom[@]}" --set networkPolicy.strict=true --set "networkPolicy.ingressFrom[0].podSelector.matchLabels.a=b" \
-  --set "networkPolicy.apiServer.cidrs={172.18.0.2/32}" --set networkPolicy.ai.enabled=true --set 'networkPolicy.ai.to[0].ipBlock.cidr=203.0.113.0/24' \
-  --set networkPolicy.prometheus.enabled=true --set 'networkPolicy.prometheus.to[0].ipBlock.cidr=10.0.0.0/24'
-bad ai-prom-no-config "ai.metrics.prometheus.url needs ai.config" "${url[@]}" --set ai.enabled=true "${prom[@]}"
-bad ai-prom-bad-url "url" "${url[@]}" "${ai[@]}" --set ai.metrics.prometheus.url=ftp://prom
-bad ai-prom-bad-auth "type" "${url[@]}" "${ai[@]}" "${prom[@]}" --set ai.metrics.prometheus.auth.type=digest
-bad ai-prom-strict "networkPolicy.prometheus.to is empty" "${url[@]}" "${ai[@]}" "${prom[@]}" --set networkPolicy.strict=true \
-  --set "networkPolicy.ingressFrom[0].podSelector.matchLabels.a=b" --set "networkPolicy.apiServer.cidrs={172.18.0.2/32}" \
-  --set networkPolicy.ai.enabled=true --set 'networkPolicy.ai.to[0].ipBlock.cidr=203.0.113.0/24' --set networkPolicy.prometheus.enabled=true
-# Egress to the metrics source of the right-sizing report.
+# Egress to the per-cluster metrics sources (AI + Right-sizing).
 good rsz-metrics-egress "${url[@]}" --set rightsizing.enabled=true --set networkPolicy.metrics.enabled=true \
   --set 'networkPolicy.metrics.to[0].namespaceSelector.matchLabels.kubernetes\.io/metadata\.name=k9w-metrics' --set 'networkPolicy.metrics.ports={8428}'
 bad rsz-metrics-strict "networkPolicy.metrics.to is empty" "${url[@]}" --set rightsizing.enabled=true --set networkPolicy.metrics.enabled=true --set networkPolicy.strict=true \
   --set "networkPolicy.ingressFrom[0].podSelector.matchLabels.a=b" --set "networkPolicy.apiServer.cidrs={172.18.0.2/32}"
-good ai-web-prom "${url[@]}" --set ai.enabled=true --set networkPolicy.prometheus.enabled=true --set 'networkPolicy.prometheus.to[0].ipBlock.cidr=10.0.0.0/24'
-grep -q 'port: 9090' "$out/ai-web-prom.yaml" || { echo "FAIL  ai-web-prom: no egress to the Prometheus port"; fail=1; }
-bad ai-web-prom-strict "networkPolicy.prometheus.to is empty" "${url[@]}" --set ai.enabled=true --set networkPolicy.strict=true \
-  --set "networkPolicy.ingressFrom[0].podSelector.matchLabels.a=b" --set "networkPolicy.apiServer.cidrs={172.18.0.2/32}" --set networkPolicy.prometheus.enabled=true
 good rsz-off-metrics-egress "${url[@]}" --set networkPolicy.metrics.enabled=true \
   --set 'networkPolicy.metrics.to[0].namespaceSelector.matchLabels.kubernetes\.io/metadata\.name=k9w-metrics' --set 'networkPolicy.metrics.ports={8428}'
 grep -q 'port: 8428' "$out/rsz-off-metrics-egress.yaml" || { echo "FAIL  rsz-off-metrics-egress: no egress to metrics port"; fail=1; }
@@ -291,15 +270,101 @@ bad rsz-off-metrics-strict "networkPolicy.metrics.to is empty" "${url[@]}" --set
   --set "networkPolicy.ingressFrom[0].podSelector.matchLabels.a=b" --set "networkPolicy.apiServer.cidrs={172.18.0.2/32}"
 good ai-web-only-secret "${url[@]}" --set ai.enabled=true --set ai.existingSecret=k9w-ai-keys
 
-# Rendered facts of the metrics source.
-grep -q 'secretFile: /etc/k9w/ai/prom-secret/secret' "$out/ai-prom-full.yaml" || { echo "FAIL  ai-prom-full: the secret file is not in the config"; fail=1; }
-grep -q 'caFile: /etc/k9w/ai/prom-ca/ca.crt' "$out/ai-prom-full.yaml" || { echo "FAIL  ai-prom-full: the CA file is not in the config"; fail=1; }
-grep -q 'secretName: prom-auth' "$out/ai-prom-full.yaml" || { echo "FAIL  ai-prom-full: the secret is not mounted"; fail=1; }
-grep -q 'name: prom-ca' "$out/ai-prom-full.yaml" || { echo "FAIL  ai-prom-full: the CA ConfigMap is not mounted"; fail=1; }
-grep -q 'port: 9090' "$out/ai-prom-full.yaml" || { echo "FAIL  ai-prom-full: no egress to the Prometheus port"; fail=1; }
-grep -q 'url: http://prometheus-server.monitoring:9090' "$out/ai-prom.yaml" || { echo "FAIL  ai-prom: the url is not in the config"; fail=1; }
-! grep -q 'prom-secret' "$out/ai-prom.yaml" || { echo "FAIL  ai-prom: a secret is mounted without auth"; fail=1; }
-! grep -q 'metrics:' "$out/ai.yaml" || { echo "FAIL  ai: metrics in the config without a url"; fail=1; }
+# Per-cluster Prometheus and VictoriaMetrics metrics sources (metrics.clusters): ConfigMap + Secret/CA mounts.
+good metrics-multi-cluster "${url[@]}" \
+  --set 'metrics.clusters.default.url=http://prom-primary.monitoring.svc:9090' \
+  --set 'metrics.clusters.default.allowRawPromQL=true' \
+  --set 'metrics.clusters.prod.url=https://vmselect.example.com/select/100:2/prometheus' \
+  --set 'metrics.clusters.prod.direct=true' \
+  --set 'metrics.clusters.prod.filter=cluster="prod"' \
+  --set 'metrics.clusters.prod.auth.type=bearer' \
+  --set 'metrics.clusters.prod.auth.secret=vm-bearer-secret' \
+  --set 'metrics.clusters.prod.caConfigMap=prod-vm-ca' \
+  --set 'metrics.clusters.prod.timeout=20s' \
+  --set 'metrics.clusters.staging.url=http://vmsingle.staging.svc:8428' \
+  --set 'metrics.clusters.staging.direct=true' \
+  --set 'metrics.clusters.staging.auth.type=basic' \
+  --set 'metrics.clusters.staging.auth.username=reader' \
+  --set 'metrics.clusters.staging.auth.secret=' \
+  --set 'metrics.secrets.staging=stg-basic-pw' \
+  --set 'metrics.clusters.edge.url=https://prom.edge.svc:9090' \
+  --set 'metrics.clusters.edge.auth.type=bearer' \
+  --set 'metrics.clusters.edge.auth.existingSecret=edge-prom-secret' \
+  --set 'metrics.clusters.edge.auth.secretKey=bearer' \
+  --set 'metrics.clusters.edge.insecureSkipTLSVerify=true'
+f="$out/metrics-multi-cluster.yaml"
+grep -A1 'name: K9W_METRICS_CONFIG$' "$f" | grep -q 'value: /etc/k9w/metrics/config.yaml' || { echo "FAIL  metrics-multi-cluster: K9W_METRICS_CONFIG missing"; fail=1; }
+grep -q 'checksum/metrics-config:' "$f" && grep -q 'checksum/metrics-secrets:' "$f" || { echo "FAIL  metrics-multi-cluster: checksum annotations missing"; fail=1; }
+grep -q 'name: k9w-metrics$' "$f" && grep -q 'name: k9w-metrics-secrets$' "$f" || { echo "FAIL  metrics-multi-cluster: ConfigMap or Secret missing"; fail=1; }
+awk '/^  name: k9w-metrics$/,/type: Opaque/' "$f" | grep -qE 'vm-bearer-secret|stg-basic-pw' && { echo "FAIL  metrics-multi-cluster: secret leaked into ConfigMap"; fail=1; }
+grep -q 'secretFile: /etc/k9w/metrics/secrets/prod' "$f" && grep -q 'secretFile: /etc/k9w/metrics/secrets/staging' "$f" || { echo "FAIL  metrics-multi-cluster: secretsDir secretFile missing"; fail=1; }
+grep -q 'secretFile: /etc/k9w/metrics/secret-edge/secret' "$f" && grep -q 'secretName: edge-prom-secret$' "$f" || { echo "FAIL  metrics-multi-cluster: existingSecret mount missing"; fail=1; }
+grep -q 'caFile: /etc/k9w/metrics/ca-prod/ca.crt' "$f" && grep -q 'name: prod-vm-ca$' "$f" || { echo "FAIL  metrics-multi-cluster: CA ConfigMap mount missing"; fail=1; }
+grep -q 'direct: true' "$f" && grep -q 'filter: cluster="prod"' "$f" || { echo "FAIL  metrics-multi-cluster: direct or filter missing"; fail=1; }
+grep -q "\"prod\": \"$(printf vm-bearer-secret | base64)\"" "$f" && grep -q "\"staging\": \"$(printf stg-basic-pw | base64)\"" "$f" || { echo "FAIL  metrics-multi-cluster: Secret keys missing"; fail=1; }
+good metrics-existing-secrets "${url[@]}" \
+  --set 'metrics.clusters.prod.url=http://prom.prod.svc:9090' \
+  --set 'metrics.clusters.prod.auth.type=bearer' \
+  --set 'metrics.existingSecrets=my-metrics-secrets'
+f="$out/metrics-existing-secrets.yaml"
+grep -q 'secretName: my-metrics-secrets$' "$f" && grep -q 'mountPath: /etc/k9w/metrics/secrets$' "$f" || { echo "FAIL  metrics-existing-secrets: Secret dir not mounted"; fail=1; }
+! grep -qE 'name: k9w-metrics-secrets$|checksum/metrics-secrets' "$f" || { echo "FAIL  metrics-existing-secrets: chart Secret rendered"; fail=1; }
+good metrics-placeholder-no-secret "${url[@]}" \
+  --set 'metrics.clusters.default.url=http://prom:9090' \
+  --set 'metrics.clusters.default.auth.secret='
+! grep -qE 'name: k9w-metrics-secrets$|checksum/metrics-secrets' "$out/metrics-placeholder-no-secret.yaml" || { echo "FAIL  metrics-placeholder-no-secret: Secret rendered for empty placeholder"; fail=1; }
+good metrics-older-values "${url[@]}" --set metrics=null
+bad metrics-url-traversal "dot segments" "${url[@]}" --set 'metrics.clusters.prod.url=http://prom.mon.svc:9090/../../secrets'
+bad metrics-url-percent "percent-encoding" "${url[@]}" --set 'metrics.clusters.prod.url=http://prom.mon.svc:9090/%2e%2e/secrets'
+
+# Upgrade from v0.1.5: ai.metrics.prometheus still works as primary cluster's source with deprecation warning.
+good upgrade-015-prom-none "${url[@]}" \
+  --set 'ai.metrics.prometheus.url=http://prom.monitoring.svc:9090' \
+  --set 'ai.metrics.prometheus.allowRawPromQL=true'
+f="$out/upgrade-015-prom-none.yaml"
+grep -A1 'name: K9W_METRICS_CONFIG$' "$f" | grep -q 'value: /etc/k9w/metrics/config.yaml' || { echo "FAIL  upgrade-015-prom-none: K9W_METRICS_CONFIG missing"; fail=1; }
+grep -q 'url: http://prom.monitoring.svc:9090' "$f" && grep -q 'allowRawPromQL: true' "$f" || { echo "FAIL  upgrade-015-prom-none: default metrics cluster missing"; fail=1; }
+helm lint "$chart" "${url[@]}" --set 'ai.metrics.prometheus.url=http://prom.monitoring.svc:9090' >/dev/null || { echo "FAIL  upgrade-015-prom-none: helm lint failed"; fail=1; }
+grep -q 'ai.metrics.prometheus is deprecated' "$chart/templates/NOTES.txt" || { echo "FAIL  upgrade-015-prom-none: missing deprecation note"; fail=1; }
+
+good upgrade-015-prom-bearer-secret "${url[@]}" \
+  --set 'ai.metrics.prometheus.url=https://prom.monitoring.svc:9090' \
+  --set 'ai.metrics.prometheus.auth.type=bearer' \
+  --set 'ai.metrics.prometheus.auth.existingSecret=legacy-prom-tok' \
+  --set 'ai.metrics.prometheus.auth.secretKey=tok' \
+  --set 'ai.metrics.prometheus.caConfigMap=legacy-prom-ca'
+f="$out/upgrade-015-prom-bearer-secret.yaml"
+grep -q 'secretFile: /etc/k9w/metrics/secret-default/secret' "$f" && grep -q 'secretName: legacy-prom-tok$' "$f" || { echo "FAIL  upgrade-015-prom-bearer-secret: secret mount missing"; fail=1; }
+grep -q 'caFile: /etc/k9w/metrics/ca-default/ca.crt' "$f" && grep -q 'name: legacy-prom-ca$' "$f" || { echo "FAIL  upgrade-015-prom-bearer-secret: CA mount missing"; fail=1; }
+
+good upgrade-015-prom-web-secret "${url[@]}" "${ai[@]}" \
+  --set 'ai.metrics.prometheus.url=https://prom.monitoring.svc:9090' \
+  --set 'ai.metrics.prometheus.auth.type=bearer' \
+  --set 'ai.metrics.prometheus.caConfigMap=legacy-prom-ca'
+f="$out/upgrade-015-prom-web-secret.yaml"
+grep -q 'url: https://prom.monitoring.svc:9090' "$f" && grep -q 'caFile: /etc/k9w/ai/prom-ca/ca.crt' "$f" || { echo "FAIL  upgrade-015-prom-web-secret: ai-config fallback missing"; fail=1; }
+bad upgrade-015-prom-web-secret-no-ai "metrics.clusters.default" "${url[@]}" \
+  --set 'ai.metrics.prometheus.url=https://prom.monitoring.svc:9090' \
+  --set 'ai.metrics.prometheus.auth.type=bearer'
+
+# Upgrade from v0.1.5: metrics.clusters.default overrides legacy ai.metrics.prometheus cleanly.
+good upgrade-015-prom-overridden "${url[@]}" \
+  --set 'ai.metrics.prometheus.url=http://old-prom:9090' \
+  --set 'metrics.clusters.default.url=http://new-prom:9090'
+f="$out/upgrade-015-prom-overridden.yaml"
+grep -q 'url: http://new-prom:9090' "$f" && ! grep -q 'http://old-prom:9090' "$f" || { echo "FAIL  upgrade-015-prom-overridden: new default did not win"; fail=1; }
+
+# Upgrade from v0.1.5: networkPolicy.prometheus still renders egress and warns.
+good upgrade-015-netpol-prom "${url[@]}" \
+  --set 'networkPolicy.prometheus.enabled=true' \
+  --set 'networkPolicy.prometheus.to[0].ipBlock.cidr=10.0.0.10/32' \
+  --set 'networkPolicy.prometheus.ports={9090}'
+grep -q 'cidr: 10.0.0.10/32' "$out/upgrade-015-netpol-prom.yaml" || { echo "FAIL  upgrade-015-netpol-prom: legacy prometheus egress missing"; fail=1; }
+helm lint "$chart" "${url[@]}" --set 'networkPolicy.prometheus.enabled=true' >/dev/null || { echo "FAIL  upgrade-015-netpol-prom: helm lint failed"; fail=1; }
+grep -q 'networkPolicy.prometheus is deprecated' "$chart/templates/NOTES.txt" || { echo "FAIL  upgrade-015-netpol-prom: missing deprecation note"; fail=1; }
+
+# ai config without metrics block.
+! grep -q 'metrics:' "$out/ai.yaml" || { echo "FAIL  ai: metrics in the config"; fail=1; }
 
 # Persistence: a PVC (unless existingClaim), the data dir, a writable group, one pod that is replaced, not overlapped.
 grep -q 'kind: PersistentVolumeClaim' "$out/persistence.yaml" || { echo "FAIL  persistence: no PVC"; fail=1; }
@@ -435,6 +500,15 @@ bad alerts-empty-map-token 'alerts.telegram.tokens.prod is empty' "${url[@]}" --
 bad alerts-bad-cluster-id 'Prod' "${url[@]}" --set alerts.telegram.tokens.Prod=123456:TEST-A
 bad alerts-bad-secret-key 'bad/id' --skip-schema-validation "${url[@]}" --set 'alerts.telegram.tokens.bad/id=123456:TEST-A'
 bad alerts-bad-existing-tokens-name 'existingTokensSecret' "${url[@]}" --set alerts.telegram.existingTokensSecret=Bad_Name
+bad metrics-vm-select-url 'without /select/...' "${url[@]}" --set 'metrics.clusters.default.kind=victoriametrics-cluster' --set 'metrics.clusters.default.url=http://vm:8481/select/0/prometheus'
+bad metrics-tenant-on-prom 'victoriametrics-cluster' "${url[@]}" --set 'metrics.clusters.default.kind=prometheus' --set 'metrics.clusters.default.url=http://prom:9090' --set-string 'metrics.clusters.default.tenant=1'
+bad metrics-ca-and-insecure 'exclude each other' "${url[@]}" --set 'metrics.clusters.default.url=https://prom:9090' --set 'metrics.clusters.default.caConfigMap=ca' --set 'metrics.clusters.default.insecureSkipTLSVerify=true'
+bad metrics-basic-no-user 'auth.username' "${url[@]}" --set 'metrics.clusters.default.url=http://prom:9090' --set 'metrics.clusters.default.auth.type=basic' --set 'metrics.clusters.default.auth.secret=pw'
+bad metrics-bearer-no-secret 'needs auth.secret' "${url[@]}" --set 'metrics.clusters.default.url=http://prom:9090' --set 'metrics.clusters.default.auth.type=bearer'
+bad metrics-secret-twice 'secret is set twice' "${url[@]}" --set 'metrics.clusters.default.url=http://prom:9090' --set 'metrics.clusters.default.auth.type=bearer' --set 'metrics.clusters.default.auth.secret=a' --set 'metrics.secrets.default=b'
+bad metrics-secrets-and-existing 'exclude each other' "${url[@]}" --set 'metrics.clusters.default.url=http://prom:9090' --set 'metrics.clusters.default.auth.type=bearer' --set 'metrics.secrets.default=a' --set 'metrics.existingSecrets=sec'
+bad metrics-secrets-no-cluster 'no cluster' "${url[@]}" --set 'metrics.secrets.default=a'
+bad metrics-bad-cluster-id 'Prod' "${url[@]}" --set 'metrics.clusters.Prod.url=http://prom:9090'
 
 # Without a cluster the Secrets are plain objects: no hooks (GitOps tools map pre-install
 # to a hook that deletes before it creates), and the admission policy keeps them.
@@ -673,6 +747,8 @@ expect editor-secrets-all-shared-forced-namespace K9W_PROTECT_RELEASE_NAMESPACE 
 expect editor-secrets-all-shared K9W_RELEASE_OBJECT_NAMES prom-k9w,my-ai,my-tls
 tpl editor-secrets-all-shared-alerts prom monitoring --set rbac.editorSecrets=all --set alerts.telegram.existingSecret=my-tg --set alerts.telegram.existingTokensSecret=my-tg-all
 expect editor-secrets-all-shared-alerts K9W_RELEASE_OBJECT_NAMES prom-k9w,my-tg,my-tg-all
+tpl editor-secrets-all-shared-metrics prom monitoring --set rbac.editorSecrets=all --set metrics.existingSecrets=my-metrics-dir --set 'metrics.clusters.prod.url=http://prom:9090' --set 'metrics.clusters.prod.auth.type=bearer' --set 'metrics.clusters.prod.auth.existingSecret=my-prod-metric'
+expect editor-secrets-all-shared-metrics K9W_RELEASE_OBJECT_NAMES prom-k9w,my-metrics-dir,my-prod-metric
 grep -q 'name: monitoring-prom-k9w-secrets-read$' "$out/editor-secrets-all-shared.yaml" || { echo "FAIL  editor-secrets-all-shared: no Secrets role"; fail=1; }
 bad editor-secrets-namespaces-cluster-wide "use rbac.editorSecrets=all" "${url[@]}" --set rbac.editorSecrets=namespaces --set rbac.editorClusterWide=true
 bad editor-secrets-bad-value "editorSecrets" "${url[@]}" --set rbac.editorSecrets=everything

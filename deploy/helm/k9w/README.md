@@ -67,6 +67,7 @@ k9w only answers for the host in `externalURL`.
 | `history.secrets` | `false` | Let k9w's account list and watch Secrets, **so its token can read every Secret**. Needed for the Secret history, which an administrator also turns on in Admin > Security; only key names and a keyed hash per key are stored |
 | `rightsizing.enabled` | `false` | Sizing report and suggestions for requests and limits (`:rightsizing`); the default of the switch in Admin > Clusters, which wins over it at runtime. With `true` the chart renders the ClusterRole k9w lists pods and pod metrics with |
 | `rightsizing.sampleInterval`, `rightsizing.retentionDays` | `1m`, `30` | Sampling of metrics-server when no Prometheus is connected |
+| `metrics.clusters` | `{}` | Declarative per-cluster Prometheus-compatible (`url`, optional `direct`, optional PromQL `filter`) sources by cluster id (`default` for primary); credentials go into `auth.secret` / `metrics.secrets` (stored in Secret `<fullname>-metrics-secrets`), `metrics.existingSecrets`, or `auth.existingSecret`. Console overrides in Admin > Clusters (`p`) win per cluster |
 | `alerts.enabled` | `false` | Per-cluster Telegram alerts with optional read-only assistant chat in each cluster's linked group; default of the primary cluster's switch in Admin > Clusters (`n`), where per-cluster bot tokens, groups, rules and limits are set (tokens in `alerts.telegram.token` / `tokens` / `existingTokensSecret` / `existingSecret` win over console tokens for those clusters) |
 | `clusters.remote` | `[]` | Declarative remote clusters (`--clusters-config`); read-only in Admin > Clusters, credentials kept in `existingSecret` or `<fullname>-clusters-creds` |
 | `ingress.*`, `httpRoute.*` | off | How traffic reaches k9w |
@@ -78,7 +79,7 @@ Every value is described in `values.yaml` and checked by `values.schema.json`; t
 reference is the [deploy guide](https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md#values).
 
 A `k9w:super-admin` can change runtime settings (`features.*`, `auth.sessionIdleTimeout`,
-`auth.sessionAbsoluteTimeout`, `execIdleTimeout`, `logLevel`) live in **Admin > Security** and
+`auth.sessionAbsoluteTimeout`, `execIdleTimeout`, `logLevel`, `timezone`) live in **Admin > Security** and
 **Admin > Server** (stored in Secret `k9w-settings`, synced across replicas without restarting
 pods); deployment settings (`ingress.*`, `externalURL`, `trustedProxies`, `auth.groups`,
 `ai.enabled` startup) still use `helm upgrade`.

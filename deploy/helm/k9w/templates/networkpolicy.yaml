@@ -8,7 +8,7 @@
 {{- if not $np.ingressFrom }}{{ fail "networkPolicy.strict: networkPolicy.ingressFrom is empty, so any pod could reach k9w; set it to your ingress controller or gateway pods" }}{{ end }}
 {{- if not $np.apiServer.cidrs }}{{ fail "networkPolicy.strict: networkPolicy.apiServer.cidrs is empty, so egress is open to any address on the API server ports; set it to the API server endpoint IPs" }}{{ end }}
 {{- if and $.Values.ai.enabled $np.ai.enabled (not $np.ai.to) }}{{ fail "networkPolicy.strict: networkPolicy.ai.to is empty, so egress to the model provider is open to any address; narrow it" }}{{ end }}
-{{- if and $.Values.ai.enabled $np.prometheus.enabled (not $np.prometheus.to) }}{{ fail "networkPolicy.strict: networkPolicy.prometheus.to is empty, so egress to the Prometheus is open to any address; narrow it" }}{{ end }}
+{{- if and ($np.prometheus).enabled (not ($np.prometheus).to) }}{{ fail "networkPolicy.strict: networkPolicy.prometheus.to is empty, so egress to the Prometheus is open to any address; narrow it" }}{{ end }}
 {{- if and (($.Values.audit).webhook).url ($np.audit).enabled (not ($np.audit).to) }}{{ fail "networkPolicy.strict: networkPolicy.audit.to is empty, so egress to the audit webhook is open to any address; narrow it" }}{{ end }}
 {{- if and $alertsOn (ne (toString ($np.telegram).enabled) "false") (not ($np.telegram).to) }}{{ fail "networkPolicy.strict: networkPolicy.telegram.to is empty, so egress is open to any address on port 443; set it to the address ranges of api.telegram.org, or to your egress proxy" }}{{ end }}
 {{- if and (($np.metrics).enabled) (not ($np.metrics).to) }}{{ fail "networkPolicy.strict: networkPolicy.metrics.to is empty, so egress to the metrics source is open to any address on its ports; narrow it" }}{{ end }}
@@ -79,22 +79,22 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
     {{- end }}
-    {{- if and $.Values.ai.enabled $np.prometheus.enabled }}
-    # The Prometheus of the assistant (ai.metrics.prometheus or set in Admin > AI).
+    {{- if ($np.prometheus).enabled }}
+    # Deprecated: legacy egress to Prometheus (networkPolicy.prometheus). Prefer networkPolicy.metrics.
     # Without `to`, any address on these ports.
     - ports:
-        {{- range $np.prometheus.ports }}
+        {{- range (($np.prometheus).ports | default (list 9090)) }}
         - port: {{ . }}
           protocol: TCP
         {{- end }}
-      {{- with $np.prometheus.to }}
+      {{- with ($np.prometheus).to }}
       to:
         {{- toYaml . | nindent 8 }}
       {{- end }}
     {{- end }}
     {{- if ($np.metrics).enabled }}
-    # The metrics source of the right-sizing report (set in Admin > Clusters or enabled at
-    # runtime in the console). Without `to`, any address on these ports.
+    # Per-cluster metrics sources (metrics.clusters or set in Admin > Clusters), used by
+    # both AI and Right-sizing. Without `to`, any address on these ports.
     - ports:
         {{- range (($np.metrics).ports | default (list 9090 8428)) }}
         - port: {{ . }}

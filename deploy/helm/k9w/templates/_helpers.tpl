@@ -274,9 +274,6 @@ Secret, and Telegram alert token Secrets).
 {{- if ((.Values.audit).persistence).existingClaim -}}{{- $names = append $names .Values.audit.persistence.existingClaim -}}{{- end -}}
 {{- if ((.Values.ai).existingSecret) -}}{{- $names = append $names .Values.ai.existingSecret -}}{{- end -}}
 {{- /* The other Secrets k9w mounts from its namespace: with rbac.editorSecrets an editor may read Secrets, so they are hidden too. */ -}}
-{{- $ai := .Values.ai | default dict -}}
-{{- $prom := (($ai.metrics | default dict).prometheus) | default dict -}}
-{{- if (($prom.auth) | default dict).existingSecret -}}{{- $names = append $names $prom.auth.existingSecret -}}{{- end -}}
 {{- $ob := ((.Values.backup | default dict).objectStorage) | default dict -}}
 {{- if (($ob.credentials) | default dict).existingSecret -}}{{- $names = append $names $ob.credentials.existingSecret -}}{{- end -}}
 {{- $hook := ((.Values.audit | default dict).webhook) | default dict -}}
@@ -285,8 +282,17 @@ Secret, and Telegram alert token Secrets).
 {{- $tg := ((.Values.alerts | default dict).telegram) | default dict -}}
 {{- if $tg.existingSecret -}}{{- $names = append $names $tg.existingSecret -}}{{- end -}}
 {{- if $tg.existingTokensSecret -}}{{- $names = append $names $tg.existingTokensSecret -}}{{- end -}}
+{{- $ai := .Values.ai | default dict -}}
+{{- $prom := (($ai.metrics | default dict).prometheus) | default dict -}}
+{{- if (($prom.auth) | default dict).existingSecret -}}{{- $names = append $names $prom.auth.existingSecret -}}{{- end -}}
 {{- range (((.Values.clusters | default dict).remote) | default list) -}}
 {{- if and (kindIs "map" .) .existingSecret -}}{{- $names = append $names (toString .existingSecret) -}}{{- end -}}
+{{- end -}}
+{{- $metrics := .Values.metrics | default dict -}}
+{{- if $metrics.existingSecrets -}}{{- $names = append $names $metrics.existingSecrets -}}{{- end -}}
+{{- range $id := (keys ($metrics.clusters | default dict) | sortAlpha) -}}
+{{- $mc := index $metrics.clusters $id | default dict -}}
+{{- if (($mc.auth | default dict).existingSecret) -}}{{- $names = append $names $mc.auth.existingSecret -}}{{- end -}}
 {{- end -}}
 {{- $names | uniq | join "," -}}
 {{- end -}}
@@ -600,4 +606,88 @@ Secret and existingSecret volume mounts under /etc/k9w/clusters/secrets/<id>/. N
 {{- $config = append $config $entry -}}
 {{- end -}}
 {{- toJson (dict "enabled" (gt (len $config) 0) "config" $config "creds" $creds "secretMounts" $secretMounts) -}}
+{{- end -}}
+
+{{/*
+The metrics bearer tokens or basic passwords written in the values, by cluster id, as JSON:
+metrics.clusters.<id>.auth.secret and metrics.secrets.<id>. They go into <fullname>-metrics-secrets,
+never into the ConfigMap. Nil-safe for `--reuse-values`.
+*/}}
+{{- define "k9w.metricsValueSecrets" -}}
+{{- $metrics := .Values.metrics | default dict -}}
+{{- $clusters := $metrics.clusters | default dict -}}
+{{- $secrets := dict -}}
+{{- range $id := (keys ($metrics.secrets | default dict) | sortAlpha) -}}
+{{- $k := toString $id -}}
+{{- $raw := index $metrics.secrets $id -}}
+{{- if or (gt (len $k) 40) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $k)) -}}
+{{- fail (printf "metrics.secrets: %q is not a valid cluster id / Secret key (use lowercase letters, digits and '-', at most 40 characters)" $k) -}}
+{{- end -}}
+{{- $v := ternary "" (toString $raw | trim) (kindIs "invalid" $raw) -}}
+{{- if not $v -}}
+{{- fail (printf "metrics.secrets.%s is empty" $k) -}}
+{{- end -}}
+{{- if not (hasKey $clusters $k) -}}
+{{- fail (printf "metrics.secrets.%s: no cluster %q in metrics.clusters" $k $k) -}}
+{{- end -}}
+{{- $mc := index $clusters $k | default dict -}}
+{{- $authType := default "none" (($mc.auth | default dict).type) | toString | trim -}}
+{{- if eq $authType "none" -}}
+{{- fail (printf "metrics.secrets.%s: secret requires auth.type=bearer or basic" $k) -}}
+{{- end -}}
+{{- $_ := set $secrets $k $v -}}
+{{- end -}}
+{{- range $id := (keys $clusters | sortAlpha) -}}
+{{- $k := toString $id -}}
+{{- $mc := index $clusters $id | default dict -}}
+{{- $auth := $mc.auth | default dict -}}
+{{- $authType := default "none" $auth.type | toString | trim -}}
+{{- if hasKey $auth "secret" -}}
+{{- $v := ternary "" (toString $auth.secret | trim) (kindIs "invalid" $auth.secret) -}}
+{{- if $v -}}
+{{- if eq $authType "none" -}}
+{{- fail (printf "metrics.clusters.%s.auth.secret: secret requires auth.type=bearer or basic" $k) -}}
+{{- end -}}
+{{- if hasKey $secrets $k -}}
+{{- fail (printf "metrics.clusters.%s: secret is set twice (auth.secret and metrics.secrets.%s); use one" $k $k) -}}
+{{- end -}}
+{{- $_ := set $secrets $k $v -}}
+{{- end -}}
+{{- end -}}
+{{- if and (hasKey $secrets $k) $auth.existingSecret -}}
+{{- fail (printf "metrics.clusters.%s: auth.existingSecret and a values secret (auth.secret or metrics.secrets.%s) exclude each other; use one" $k $k) -}}
+{{- end -}}
+{{- end -}}
+{{- if and (not (empty $secrets)) $metrics.existingSecrets -}}
+{{- fail "secrets in the values (metrics.secrets or metrics.clusters[].auth.secret) and metrics.existingSecrets exclude each other: both mount at /etc/k9w/metrics/secrets/; use one" -}}
+{{- end -}}
+{{- toJson $secrets -}}
+{{- end -}}
+
+{{/*
+Effective per-cluster metrics map: metrics.clusters, plus deprecated ai.metrics.prometheus
+synthesized as "default" when metrics.clusters.default is not set and either auth.type is
+"none" or auth.existingSecret is provided. Nil-safe for `--reuse-values`.
+*/}}
+{{- define "k9w.effectiveMetricsClusters" -}}
+{{- $metrics := .Values.metrics | default dict -}}
+{{- $clusters := deepCopy ($metrics.clusters | default dict) -}}
+{{- $prom := (((.Values.ai | default dict).metrics | default dict).prometheus) | default dict -}}
+{{- $promURL := default "" $prom.url | toString | trim -}}
+{{- if and $promURL (not (hasKey $clusters "default")) -}}
+{{- $pa := $prom.auth | default dict -}}
+{{- $pat := default "none" $pa.type | toString | trim -}}
+{{- if or (eq $pat "none") (not (empty $pa.existingSecret)) -}}
+{{- $entry := dict "kind" "prometheus" "url" $promURL "auth" (dict "type" $pat) -}}
+{{- if $pa.username -}}{{- $_ := set $entry.auth "username" $pa.username -}}{{- end -}}
+{{- if $pa.existingSecret -}}{{- $_ := set $entry.auth "existingSecret" $pa.existingSecret -}}{{- end -}}
+{{- if $pa.secretKey -}}{{- $_ := set $entry.auth "secretKey" $pa.secretKey -}}{{- end -}}
+{{- if $prom.caConfigMap -}}{{- $_ := set $entry "caConfigMap" $prom.caConfigMap -}}{{- end -}}
+{{- if $prom.insecureSkipTLSVerify -}}{{- $_ := set $entry "insecureSkipTLSVerify" true -}}{{- end -}}
+{{- if $prom.timeout -}}{{- $_ := set $entry "timeout" $prom.timeout -}}{{- end -}}
+{{- if $prom.allowRawPromQL -}}{{- $_ := set $entry "allowRawPromQL" true -}}{{- end -}}
+{{- $_ := set $clusters "default" $entry -}}
+{{- end -}}
+{{- end -}}
+{{- toJson $clusters -}}
 {{- end -}}

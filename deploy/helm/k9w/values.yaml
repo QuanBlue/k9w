@@ -73,18 +73,8 @@ ai:
   # Where a provider may be. Private ranges are allowed; `private` in denyCidrs refuses them.
   allowCidrs: []
   denyCidrs: []
-  metrics:
-    prometheus:
-      url: ""   # e.g. http://prometheus-server.monitoring:9090; needs ai.config
-      auth:
-        type: none   # none, bearer or basic
-        username: ""
-        existingSecret: ""
-        secretKey: token
-      caConfigMap: ""
-      insecureSkipTLSVerify: false
-      timeout: 10s
-      allowRawPromQL: false   # super-admins send raw PromQL (no Kubernetes permission check)
+  # Metrics for AI (`query_metrics`) come from each cluster's metrics source (`metrics.clusters`
+  # below or Admin > Clusters). Legacy `ai.metrics.prometheus.*` is still accepted for upgrades.
 
 # Proxy CIDRs whose X-Forwarded-For is trusted, e.g. the ingress controller pods.
 trustedProxies: []
@@ -134,7 +124,8 @@ protect:
   #          are hidden from them: those named like the chart's fullname or "k9w" (or "k9w-..."),
   #          the Helm release Secrets, and the existing ServiceAccount, claims and mounted Secrets
   #          you name in serviceAccount.name, audit.persistence.existingClaim (or legacy persistence.existingClaim),
-  #          ai.existingSecret, alerts.telegram.existingSecret, alerts.telegram.existingTokensSecret
+  #          ai.existingSecret, metrics.existingSecrets, metrics.clusters.<id>.auth.existingSecret,
+  #          alerts.telegram.existingSecret, alerts.telegram.existingTokensSecret
   #          and clusters.remote[].existingSecret.
   #          Do not name other software's objects like these.
   releaseNamespace: auto
@@ -178,17 +169,53 @@ history:
   maxVersions: 50     # per object, 2 to 500
 
 # Right-sizing and the sizing report: compare requests and limits of workloads with their
-# real use, list volumes and nodes. Off by default; a super-admin can switch it in Admin >
-# Clusters at runtime, and that switch wins over this value. This value also decides
+# real use, list volumes and nodes. Off by default; a super-admin can switch it per cluster in
+# Admin > Clusters at runtime, and that switch wins over this value. This value also decides
 # whether the chart renders the ClusterRole it samples metrics-server with: switching it
 # on in the console with this off leaves the sampler without that role (it logs the
-# refusal; a Prometheus source needs none). Uses the metrics source of the cluster
-# (Admin > Clusters) or ai.metrics.prometheus, else samples metrics-server into the Secret
-# k9w-rightsizing.
+# refusal; a Prometheus source needs none). Uses each cluster's metrics source (`metrics.clusters`
+# below or Admin > Clusters), else samples metrics-server into the Secret k9w-rightsizing
+# (primary cluster only).
 rightsizing:
   enabled: false
   sampleInterval: 1m   # 30s to 10m
   retentionDays: 30    # 1 to 30; 30 serves the 30-day period
+
+# Declarative per-cluster Prometheus-compatible metrics sources for Right-sizing and AI
+# (`query_metrics`). Supports Prometheus, VictoriaMetrics single-node or cluster
+# (`/select/<tenant>/prometheus` in `url`), Thanos, and Mimir. Remote `*.svc` URLs proxy
+# through the target cluster's API server (`services/proxy`, `auth.type: none`) unless
+# `direct: true` is set. Console overrides in Admin > Clusters (`p`) win per cluster.
+# Keep values files with secrets out of git, or use `metrics.existingSecrets` / `auth.existingSecret`.
+metrics:
+  # Optional bearer tokens / basic passwords by cluster id, stored in `<fullname>-metrics-secrets`.
+  # Excludes `existingSecrets`.
+  secrets: {}
+  # Optional existing Secret whose keys are cluster ids holding bearer tokens or basic passwords.
+  existingSecrets: ""
+  # Map keyed by cluster id (`default` for primary cluster, or remote cluster id):
+  clusters: {}
+  #   default:
+  #     url: http://prometheus-server.monitoring.svc:9090
+  #     auth:
+  #       type: none                     # none, bearer or basic
+  #       username: ""                   # required when type is basic
+  #       secret: ""                     # moved to `<fullname>-metrics-secrets`
+  #       # existingSecret: ""           # optional per-cluster Secret
+  #       # secretKey: token
+  #     caConfigMap: ""                  # existing ConfigMap holding ca.crt
+  #     insecureSkipTLSVerify: false     # excludes caConfigMap
+  #     timeout: 10s
+  #     allowRawPromQL: false            # super-admins send raw PromQL on this cluster
+  #   prod:
+  #     url: https://vmselect.example.com/select/0/prometheus
+  #     direct: true
+  #     filter: 'cluster="prod"'
+  #     auth:
+  #       type: bearer
+  #       secret: ""
+  #     timeout: 15s
+  #     allowRawPromQL: false
 
 # USED / %USED of PVCs and PVs, read from the kubelets.
 volumeStats:
@@ -276,11 +303,7 @@ networkPolicy:
     enabled: false
     to: []
     ports: [443]
-  prometheus:   # AI assistant metrics egress (needed when ai.enabled is true and Prometheus is configured in ai.metrics or Admin > AI)
-    enabled: false
-    to: []
-    ports: [9090]
-  metrics:      # Right-sizing report cluster metrics egress (when set in Admin > Clusters or toggled on at runtime)
+  metrics:      # Per-cluster metrics sources (metrics.clusters or Admin > Clusters), used by both AI and Right-sizing. Legacy networkPolicy.prometheus is still accepted for upgrades.
     enabled: false
     to: []   # e.g. [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: k9w-metrics}}}]
     ports: [9090, 8428]

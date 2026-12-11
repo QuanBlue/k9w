@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/QuanBlue/k9w/internal/ai"
 	"github.com/QuanBlue/k9w/internal/audit"
 	"github.com/QuanBlue/k9w/internal/auth"
 	"github.com/QuanBlue/k9w/internal/clusters"
@@ -38,6 +39,8 @@ type metricsAPI struct {
 	limit *netLimiter
 	// deployOn is the deployment's default of the right-sizing switch.
 	deployOn bool
+	ai       *ai.Service
+	aiOn     func() bool
 }
 
 // A super-admin sets, clears and tests the source of a cluster (an outbound URL k9w
@@ -53,6 +56,10 @@ func (m *metricsAPI) mount(adm *http.ServeMux) {
 	adm.Handle("GET /api/admin/rightsizing/settings", m.svc.AdminOnly(false, m.getSettings))
 	adm.Handle("PUT /api/admin/rightsizing/settings", m.svc.AdminOnlyBody(maxMetricsBody, m.putSettings))
 	adm.Handle("PUT /api/admin/rightsizing/enabled", m.svc.AdminOnlyBody(maxMetricsBody, m.putEnabled))
+	adm.Handle("GET /api/admin/clusters/{id}/rightsizing", m.svc.AdminOnly(false, m.getClusterRightSizing))
+	adm.Handle("PUT /api/admin/clusters/{id}/rightsizing", m.svc.AdminOnlyBody(maxMetricsBody, m.putClusterRightSizing))
+	adm.Handle("GET /api/admin/clusters/{id}/ai", m.svc.AdminOnly(false, m.getClusterAI))
+	adm.Handle("PUT /api/admin/clusters/{id}/ai", m.svc.AdminOnlyBody(maxMetricsBody, m.putClusterAI))
 }
 
 func (m *metricsAPI) refund(sess auth.Session) {
@@ -149,7 +156,7 @@ func hideConnection(v metricsrc.View) metricsrc.View {
 		}
 	}
 	if v.Default != nil {
-		v.Default = &metricsrc.DefaultInfo{}
+		v.Default = &metricsrc.DefaultInfo{Kind: v.Default.Kind}
 	}
 	return v
 }
@@ -340,6 +347,166 @@ func (m *metricsAPI) putEnabled(w http.ResponseWriter, r *http.Request, sess aut
 	}
 	m.record(r, sess, audit.RightSizingSwitch, "rightsizing", "", nil, "enabled="+on)
 	v, err := m.viewSettings(r.Context())
+	if err != nil {
+		return m.fail(err)
+	}
+	writeSettingsJSON(w, http.StatusOK, v)
+	return nil
+}
+
+type clusterRightSizingView struct {
+	Cluster           string `json:"cluster"`
+	Enabled           bool   `json:"enabled"`
+	EnabledSource     string `json:"enabledSource"`
+	DeploymentEnabled bool   `json:"deploymentEnabled"`
+	Writable          bool   `json:"writable"`
+}
+
+func (m *metricsAPI) clusterRightSizingView(ctx context.Context, cluster string) (clusterRightSizingView, error) {
+	enabled, src := m.deployOn, "deployment"
+	on, set, err := m.src.ClusterRightSizingWithError(ctx, cluster)
+	if err != nil && !errors.Is(err, metricsrc.ErrCorrupt) {
+		return clusterRightSizingView{}, err
+	}
+	if set {
+		enabled, src = on, "web"
+	}
+	return clusterRightSizingView{
+		Cluster:           cluster,
+		Enabled:           enabled,
+		EnabledSource:     src,
+		DeploymentEnabled: m.deployOn,
+		Writable:          m.src.Writable(),
+	}, nil
+}
+
+func (m *metricsAPI) getClusterRightSizing(w http.ResponseWriter, r *http.Request, _ auth.Session) error {
+	id, err := m.target(r)
+	if err != nil {
+		return err
+	}
+	v, err := m.clusterRightSizingView(r.Context(), id)
+	if err != nil {
+		return m.fail(err)
+	}
+	writeSettingsJSON(w, http.StatusOK, v)
+	return nil
+}
+
+func (m *metricsAPI) putClusterRightSizing(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
+	id, err := m.target(r)
+	if err != nil {
+		return err
+	}
+	var in struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if err := decodeBody(r, &in); err != nil {
+		return err
+	}
+	if in.Enabled == nil {
+		return &auth.Error{Status: http.StatusBadRequest, Code: "bad_request", Message: "enabled: true or false"}
+	}
+	if err := m.src.SetClusterRightSizing(r.Context(), id, *in.Enabled); err != nil {
+		m.record(r, sess, audit.RightSizingSwitch, "clusters", auditName(id), err, "")
+		return m.fail(err)
+	}
+	on := "off"
+	if *in.Enabled {
+		on = "on"
+	}
+	m.record(r, sess, audit.RightSizingSwitch, "clusters", auditName(id), nil, "enabled="+on)
+	v, err := m.clusterRightSizingView(r.Context(), id)
+	if err != nil {
+		return m.fail(err)
+	}
+	writeSettingsJSON(w, http.StatusOK, v)
+	return nil
+}
+
+type clusterAIView struct {
+	Cluster         string         `json:"cluster"`
+	Mode            string         `json:"mode"`
+	Models          []string       `json:"models"`
+	AvailableModels []ai.ModelInfo `json:"availableModels"`
+	AIEnabled       bool           `json:"aiEnabled"`
+	Writable        bool           `json:"writable"`
+}
+
+func (m *metricsAPI) clusterAIView(ctx context.Context, cluster string) (clusterAIView, error) {
+	p, err := m.src.ClusterAIWithError(ctx, cluster)
+	if err != nil && !errors.Is(err, metricsrc.ErrCorrupt) {
+		return clusterAIView{}, err
+	}
+	models := p.Models
+	if models == nil {
+		models = []string{}
+	}
+	avail := []ai.ModelInfo{}
+	if m.ai != nil {
+		avail = m.ai.ConfiguredModels()
+	}
+	aiOn := m.ai != nil
+	if m.aiOn != nil {
+		aiOn = aiOn && m.aiOn()
+	}
+	return clusterAIView{
+		Cluster:         cluster,
+		Mode:            p.Mode,
+		Models:          models,
+		AvailableModels: avail,
+		AIEnabled:       aiOn,
+		Writable:        m.src.Writable(),
+	}, nil
+}
+
+func (m *metricsAPI) getClusterAI(w http.ResponseWriter, r *http.Request, _ auth.Session) error {
+	id, err := m.target(r)
+	if err != nil {
+		return err
+	}
+	v, err := m.clusterAIView(r.Context(), id)
+	if err != nil {
+		return m.fail(err)
+	}
+	writeSettingsJSON(w, http.StatusOK, v)
+	return nil
+}
+
+func (m *metricsAPI) putClusterAI(w http.ResponseWriter, r *http.Request, sess auth.Session) error {
+	id, err := m.target(r)
+	if err != nil {
+		return err
+	}
+	var in metricsrc.ClusterAIPolicy
+	if err := decodeBody(r, &in); err != nil {
+		return err
+	}
+	if in.Mode == metricsrc.AIModeSelected && m.ai != nil {
+		known := map[string]bool{}
+		for _, mod := range m.ai.ConfiguredModels() {
+			known[mod.Ref] = true
+		}
+		for _, ref := range in.Models {
+			if !known[ref] {
+				return &auth.Error{Status: http.StatusBadRequest, Code: "invalid_metrics_source", Message: fmt.Sprintf("models: %q is not a configured model", ref)}
+			}
+		}
+	}
+	saved, err := m.src.PutClusterAI(r.Context(), id, in, sess.Username)
+	if err != nil {
+		m.record(r, sess, audit.ClusterAISettings, "clusters", auditName(id), err, "")
+		return m.fail(err)
+	}
+	if m.ai != nil {
+		m.ai.StopClusterTurns(id)
+	}
+	detail := "mode=" + saved.Mode
+	if saved.Mode == metricsrc.AIModeSelected {
+		detail += fmt.Sprintf(" count=%d", len(saved.Models))
+	}
+	m.record(r, sess, audit.ClusterAISettings, "clusters", auditName(id), nil, detail)
+	v, err := m.clusterAIView(r.Context(), id)
 	if err != nil {
 		return m.fail(err)
 	}

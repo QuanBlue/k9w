@@ -28,6 +28,7 @@ const h = vi.hoisted(() => ({
   tableKeys: vi.fn((..._a: unknown[]) => false),
   frameProps: null as any,
   rowActionsProps: null as any,
+  toolbarProps: null as any,
   userDlgProps: null as any,
   scopedDlgProps: null as any,
   enrollDlgProps: null as any,
@@ -74,6 +75,10 @@ vi.mock("./TableView", () => ({
 vi.mock("../components/AdminBar", () => ({
   RowActions: (p: any) => {
     h.rowActionsProps = p;
+    return null;
+  },
+  ToolbarActions: (p: any) => {
+    h.toolbarProps = p;
     return null;
   },
 }));
@@ -911,6 +916,29 @@ describe("UsersView in a cluster: members are changed on the users", () => {
     t.dispose();
   });
 
+  it("replaces previous built-in role when adding a member to a built-in role, and exposes top create user button", async () => {
+    const dev: AdminUser = { ...uBob, username: "dev", groups: ["k9w:viewer", "team:dev"] };
+    h.listUsers.mockResolvedValue({ users: [uSelf, dev], groups: ["k9w:viewer", "k9w:editor", "k9w:super-admin", "team:dev"] });
+    const t = setup({ inCluster: true });
+    await vi.advanceTimersByTimeAsync(10);
+
+    // Top toolbar has create user (a) and opens UserDialog when clicked.
+    const createBtn = h.toolbarProps.items.find((i: any) => i.key === "a" && i.label === "create user");
+    expect(createBtn).toBeDefined();
+    createBtn.onClick();
+    expect(h.userDlgProps).not.toBeNull();
+    h.userDlgProps.onCancel();
+
+    // Add dev (currently in k9w:viewer + team:dev) to k9w:editor -> replaces k9w:viewer, keeps team:dev.
+    h.frameProps.m.selectKeyWhere((r: any) => r.uid === "g:k9w:editor");
+    t.view().act({ action: "groupMembers" } as Binding, {} as KeyboardEvent);
+    h.patchUser.mockResolvedValueOnce({});
+    h.membersDlgProps.onSave(["dev"]);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.patchUser.mock.calls).toEqual([["dev", { groups: ["team:dev", "k9w:editor"] }]]);
+    t.dispose();
+  });
+
   it("removes a member from a group; one who left it or was deleted since the dialog opened is skipped", async () => {
     h.listUsers.mockResolvedValue(users());
     const t = setup({ inCluster: true });
@@ -956,6 +984,10 @@ describe("UsersView in a cluster: members are changed on the users", () => {
     h.listGroups.mockRejectedValue(new Error("no groups"));
     const t = setup();
     await vi.advanceTimersByTimeAsync(10);
+    // Toolbar "create group" button opens GroupDialog.
+    h.toolbarProps.items.find((i: any) => i.key === "g")!.onClick();
+    expect(h.groupDlgProps).toBeTruthy();
+    h.groupDlgProps.onCancel();
     const raRoot = createNode("ra");
     const d = render(() => h.frameProps.rowActions("alice"), raRoot);
     h.rowActionsProps.items[0].onClick();

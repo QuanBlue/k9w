@@ -43,7 +43,7 @@ Failed sign-ins make the next attempts wait (1, 5, then 30 minutes from the thir
 | `k9w:editor` | Read, plus change workloads and config where allowed. No Secrets by default, no RBAC |
 | `k9w:super-admin` | Administers k9w and, by default, has admin on every cluster |
 
-`k9w:admin` is the old name of `k9w:super-admin` for accounts. In RBAC bindings, `k9w:admin` is still the group impersonated for an admin access row on all namespaces. `system:*` and `kubeadm:*` groups are refused.
+`k9w:admin` is the old name of `k9w:super-admin` for accounts. In RBAC bindings, `k9w:admin` is still the group impersonated for an admin access row on all namespaces. `system:*` and `kubeadm:*` groups are refused. Adding an account to a built-in group (`k9w:viewer`, `k9w:editor`, `k9w:super-admin`) replaces any other built-in group on that account while keeping custom groups (super-admin only; the last enabled `k9w:super-admin` cannot be demoted, and the user's sessions end).
 
 <p align="center">
 <img src="images/admin-groups.png" alt="Users grouped by group with their access" width="800"><br>
@@ -86,7 +86,7 @@ Given by a super-admin, on all namespaces of one cluster. On that cluster only, 
 - toggles its Telegram alert switch, edits its alert rules and limits, and sends test messages (bot token, group link and group assistant settings stay super-admin only);
 - sees the Alerts overview, Audit log and Statistics of its clusters.
 
-It cannot change settings, AI, alert bot tokens or group links, backups, groups, metrics sources, the global right-sizing switch, or add or delete clusters.
+It cannot change settings, AI (global or per-cluster), alert bot tokens or group links, backups, groups, metrics sources, per-cluster right-sizing switches, or add or delete clusters.
 
 ## Console capabilities
 

@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/kube"
 	"github.com/QuanBlue/k9w/internal/rightsizing"
 )
@@ -244,4 +245,24 @@ func TestRightSizingSwitch(t *testing.T) {
 	if w := e.do("GET", "/api/rightsizing", "", false); w.Code != 200 {
 		t.Errorf("on again: %d %s", w.Code, w.Body)
 	}
+}
+
+func TestRightSizingClusterSwitchAndFeaturesChanged(t *testing.T) {
+	_, url := newRSAPI(t)
+	auth := &writeAuth{stepUp: true, id: &kube.Identity{Username: "alice", Groups: []string{"k9w:editor"}}}
+	var feat config.Features
+	feat.AI = true
+	feat.Exec = true
+	e := newEnvWith(t, url, false, auth, func(o *Options) {
+		o.RightSizing = rsEngine()
+		o.RightSizingClusterOn = func(c string) bool { return c == "default" }
+		o.FeaturesFn = func() config.Features { return feat }
+	}, "--read-only=false", "--rightsizing=false", "--protected-namespaces=k9w")
+	if !e.s.sizingOnFor("") || !e.s.sizingOnFor("default") || e.s.sizingOnFor("prod") {
+		t.Fatalf("sizingOnFor mismatch: empty=%v default=%v prod=%v", e.s.sizingOnFor(""), e.s.sizingOnFor("default"), e.s.sizingOnFor("prod"))
+	}
+	if !e.s.ws.AIEnabledFn() {
+		t.Fatal("AIEnabledFn expected true")
+	}
+	e.s.FeaturesChanged(config.Features{Exec: true}, config.Features{Exec: false})
 }

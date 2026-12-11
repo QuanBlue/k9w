@@ -24,9 +24,15 @@ var opRightSize = writeOp{action: audit.ObjectResources, verb: "rightsize", enab
 
 func rightSizeEnabled(f config.Features) bool { return !f.ReadOnly && f.RightSizing }
 
-// sizingOn is whether right-sizing is on now: the switch of the admin console
-// when there is one, else the deployment's default.
-func (s *Server) sizingOn() bool {
+// sizingOnFor is whether right-sizing is on for cluster: the per-cluster switch
+// when set, else RightSizingOn, else the deployment's default.
+func (s *Server) sizingOnFor(cluster string) bool {
+	if s.rightSizingClusterOn != nil {
+		if cluster == "" {
+			cluster = "default"
+		}
+		return s.rightSizingClusterOn(cluster)
+	}
 	if s.rightSizingOn != nil {
 		return s.rightSizingOn()
 	}
@@ -36,11 +42,15 @@ func (s *Server) sizingOn() bool {
 // features is the configuration's features as they are now: those that an admin
 // can switch at runtime are read live.
 func (s *Server) features() config.Features {
+	return s.featuresFor("")
+}
+
+func (s *Server) featuresFor(cluster string) config.Features {
 	f := s.cfg.Features
 	if s.featuresFn != nil {
 		f = s.featuresFn()
 	}
-	f.RightSizing = s.sizingOn()
+	f.RightSizing = s.sizingOnFor(cluster)
 	return f
 }
 
@@ -78,7 +88,8 @@ type rightSizingReport struct {
 }
 
 func (s *Server) handleRightSizing(w http.ResponseWriter, r *http.Request, id kube.Identity) {
-	if !s.sizingOn() || s.rightSizing == nil {
+	cluster := clusterKey(id)
+	if !s.sizingOnFor(cluster) || s.rightSizing == nil {
 		writeError(w, http.StatusForbidden, "feature_disabled", "right-sizing is off")
 		return
 	}
@@ -97,7 +108,30 @@ func (s *Server) handleRightSizing(w http.ResponseWriter, r *http.Request, id ku
 		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
-	source := s.rightSizing.Source()
+	primary := cluster == "default"
+	var query rightsizing.Query
+	var scope string
+	if s.sizing != nil {
+		query, scope = s.sizing.Query(cluster)
+	}
+	source := rightsizing.SourcePrometheus
+	if query == nil {
+		if !primary {
+			out := rightSizingReport{
+				Supported: false,
+				Message:   rightsizing.NeedsPrometheus,
+				MinHours:  rightsizing.MinHours,
+				Period:    string(period),
+				Rows:      []rightsizing.Row{},
+			}
+			for _, p := range rightsizing.PeriodsFor(rightsizing.SourceSamples) {
+				out.Periods = append(out.Periods, string(p))
+			}
+			writeJSON(w, http.StatusOK, out)
+			return
+		}
+		source = s.rightSizing.Source()
+	}
 	if err := rightsizing.CheckPeriod(period, source); err != nil {
 		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
@@ -105,12 +139,6 @@ func (s *Server) handleRightSizing(w http.ResponseWriter, r *http.Request, id ku
 	out := rightSizingReport{Supported: true, MinHours: rightsizing.MinHours, Period: string(period), Rows: []rightsizing.Row{}}
 	for _, p := range rightsizing.PeriodsFor(source) {
 		out.Periods = append(out.Periods, string(p))
-	}
-	// Usage is collected on the cluster k9w runs in only.
-	if id.Cluster != "" && id.Cluster != "default" {
-		out.Supported, out.Message = false, "Right-sizing covers the cluster k9w runs in only."
-		writeJSON(w, http.StatusOK, out)
-		return
 	}
 	if ns != "" {
 		if msg, denied := s.protect.Denied(id, ns); denied {
@@ -129,7 +157,12 @@ func (s *Server) handleRightSizing(w http.ResponseWriter, r *http.Request, id ku
 	if !ok {
 		return
 	}
-	usage, err := s.rightSizing.Usage(r.Context(), period)
+	var usage rightsizing.Usages
+	if query != nil {
+		usage, err = s.rightSizing.UsageFrom(r.Context(), scope, query, period)
+	} else {
+		usage, err = s.rightSizing.Usage(r.Context(), period)
+	}
 	out.Source = usage.Source
 	if err != nil {
 		out.Errors = append(out.Errors, "usage: "+err.Error())

@@ -92,6 +92,10 @@ func (s *Service) PromQuery() func(context.Context, string) ([]PromValue, error)
 
 // query runs expr at the current time and returns the vector.
 func (c *promClient) query(ctx context.Context, expr string) ([]PromValue, *promError) {
+	expr, perr := c.applyFilter(expr)
+	if perr != nil {
+		return nil, perr
+	}
 	body, perr := c.do(ctx, "/api/v1/query", url.Values{"query": {expr}})
 	if perr != nil {
 		return nil, perr

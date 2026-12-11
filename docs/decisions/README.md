@@ -27,3 +27,4 @@ Architecture decision records (ADRs) capture choices that other people, or agent
 | [0019](0019-backup-conversations-opt-in.md) | Stored AI conversations in a backup only when the admin includes them (supersedes part of 0016, 0017) | Accepted |
 | [0020](0020-backup-leftovers.md) | CLI uploads are tagged and pruned; the STS exchange trusts its own roots (supersedes part of 0017) | Accepted |
 | [0021](0021-telegram-secret-view.md) | Seeing a Secret asked for in Telegram | Accepted |
+| [0022](0022-metrics-sources-and-cluster-ai.md) | Per-cluster metrics sources, service proxy, label filter and assistant policy | Accepted |

@@ -558,8 +558,33 @@ func (s *Service) record(q ask, outcome audit.Outcome, tools []string, reason st
 	})
 }
 
-// aiOn reports whether a group's questions can be answered now.
+// clusterAssistant is optionally implemented by Assistant when AI availability
+// and models vary per cluster.
+type clusterAssistant interface {
+	ModelsFor(cluster string) []string
+	EnabledFor(cluster string) bool
+}
+
+// aiOn reports whether a group's questions can be answered globally now.
 func (s *Service) aiOn() bool { return s.o.AI != nil && (s.o.AIOn == nil || s.o.AIOn()) }
+
+// aiOnFor reports whether questions can be answered on cluster now.
+func (s *Service) aiOnFor(cluster string) bool {
+	if !s.aiOn() {
+		return false
+	}
+	if ca, ok := s.o.AI.(clusterAssistant); ok {
+		return ca.EnabledFor(cluster)
+	}
+	return true
+}
+
+func (s *Service) modelsFor(cluster string) []string {
+	if ca, ok := s.o.AI.(clusterAssistant); ok {
+		return ca.ModelsFor(cluster)
+	}
+	return s.o.AI.Models()
+}
 
 func (s *Service) enqueue(ctx context.Context, c *client, q ask) {
 	st, err := s.Settings(ctx, q.cluster)
@@ -569,7 +594,7 @@ func (s *Service) enqueue(ctx context.Context, c *client, q ask) {
 	}
 	// The chat switch of the cluster also covers private questions: they send the
 	// same cluster data through Telegram.
-	if !s.aiOn() || !st.Chat {
+	if !s.aiOnFor(q.cluster) || !st.Chat {
 		s.record(q, audit.Denied, nil, "chat_off")
 		off := chatOffHTML
 		if q.private {
@@ -607,7 +632,7 @@ func (s *Service) answer(ctx context.Context) {
 
 func (s *Service) answerOne(ctx context.Context, q ask) {
 	st, err := s.Settings(ctx, q.cluster)
-	if err != nil || !st.Chat || !s.aiOn() {
+	if err != nil || !st.Chat || !s.aiOnFor(q.cluster) {
 		return
 	}
 	var privAcct AccountInfo

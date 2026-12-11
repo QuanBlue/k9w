@@ -10,6 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/QuanBlue/k9w/internal/ai"
+	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/kube"
 	"github.com/QuanBlue/k9w/internal/rightsizing"
@@ -83,18 +85,57 @@ func (l *lazyBackend) Save(ctx context.Context, base store.Snapshot, data map[st
 	return l.backend().Save(ctx, base, data)
 }
 
-// rightSizingOn is whether right-sizing is on now: the switch of the admin
-// console (stored with the report's defaults, shared by every replica) over the
-// deployment's default. A store that cannot be read leaves the default.
+// rightSizingOn is whether right-sizing is on for the primary cluster.
 func (a *App) rightSizingOn(cfg *config.Config) bool {
+	return a.rightSizingOnCluster(cfg, clusters.DefaultID)
+}
+
+// rightSizingOnCluster is whether right-sizing is enabled for cluster: the
+// per-cluster web switch (or legacy default switch) over deployment default.
+func (a *App) rightSizingOnCluster(cfg *config.Config, cluster string) bool {
+	if cluster == "" {
+		cluster = clusters.DefaultID
+	}
 	if a.sources != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if st, err := a.sources.Settings(ctx); err == nil && st.Enabled != nil {
-			return *st.Enabled
+		if on, set := a.sources.ClusterRightSizing(cluster); set {
+			return on
 		}
 	}
 	return cfg.Features.RightSizing
+}
+
+// rightSizingForCluster supplies the assistant's workload right-sizing tool per cluster.
+func (a *App) rightSizingForCluster(cfg *config.Config) func(string) ai.RightSizingFunc {
+	if a.rightSizing == nil {
+		return nil
+	}
+	return func(cluster string) ai.RightSizingFunc {
+		if cluster == "" {
+			cluster = clusters.DefaultID
+		}
+		if !a.rightSizingOnCluster(cfg, cluster) {
+			return nil
+		}
+		if cluster == clusters.DefaultID {
+			return rightSizingText(a.rightSizing)
+		}
+		var q rightsizing.Query
+		var scope string
+		if a.sources != nil {
+			q, scope = a.sources.Query(cluster)
+		}
+		if q == nil {
+			return nil
+		}
+		return func(ctx context.Context, gvr kube.GVR, obj kube.Object) (string, error) {
+			kind, _ := rightsizing.KindOf(gvr)
+			u, err := a.rightSizing.UsageFrom(ctx, scope, q, rightsizing.DefaultPeriod)
+			if err != nil {
+				return "", err
+			}
+			return rightsizing.Describe(u.Source, rightsizing.Rows(kind.Name, obj, u)), nil
+		}
+	}
 }
 
 // rightSizingWatchEvery is how often the switch is read (a variable for the tests).

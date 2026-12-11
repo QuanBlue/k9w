@@ -269,8 +269,8 @@ func (s *Server) workloadRows(ctx context.Context, c *kube.Client, id kube.Ident
 
 // ---- the report ----
 
-func (s *Server) sizingEnabled(w http.ResponseWriter) bool {
-	if !s.sizingOn() || s.rightSizing == nil {
+func (s *Server) sizingEnabled(w http.ResponseWriter, cluster string) bool {
+	if !s.sizingOnFor(cluster) || s.rightSizing == nil {
 		writeError(w, http.StatusForbidden, "feature_disabled", "right-sizing is off")
 		return false
 	}
@@ -302,7 +302,7 @@ func (s *Server) sizingStore(key string, rep *sizingReport) {
 
 // handleSizingReport answers GET /api/rightsizing/report.
 func (s *Server) handleSizingReport(w http.ResponseWriter, r *http.Request, id kube.Identity) {
-	if !s.sizingEnabled(w) {
+	if !s.sizingEnabled(w, clusterKey(id)) {
 		return
 	}
 	q, err := parseSizing(r, s.sizingDefaults(r.Context()))
@@ -606,7 +606,7 @@ type projectionResponse struct {
 
 // handleProjection answers POST /api/rightsizing/projection.
 func (s *Server) handleProjection(w http.ResponseWriter, r *http.Request, id kube.Identity) {
-	if !s.sizingEnabled(w) {
+	if !s.sizingEnabled(w, clusterKey(id)) {
 		return
 	}
 	var body projectionRequest

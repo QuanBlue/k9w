@@ -934,9 +934,9 @@ func (s *Service) viewFromData(data map[string][]byte, info ClusterInfo) (View, 
 	}
 	v.Open = countOpen(rt)
 	v.Models = []string{}
-	if s.aiOn() {
+	if s.aiOnFor(info.ID) {
 		v.AI = true
-		v.Models = append(v.Models, s.o.AI.Models()...)
+		v.Models = append(v.Models, s.modelsFor(info.ID)...)
 	}
 	v.PublicURL = s.linkFor(info.ID)
 	if v.PublicURL == "" {

@@ -825,6 +825,9 @@ func (s *Service) BeginProposal(id kube.Identity, proposal string, ex Executed) 
 const proposalAttempts = 3
 
 func (s *Service) beginProposal(id kube.Identity, proposal string, ex Executed) (finish func(outcome, detail string), err error) {
+	if !s.Enabled() || s.clusterOff(id.Cluster) {
+		return nil, errUnknownProposal
+	}
 	if s.cs != nil && validConvID(proposal) {
 		ctx, cancel := context.WithTimeout(context.Background(), convStoreTimeout)
 		conv, ok, err := s.cs.findProposal(ctx, proposal, id.Username)
@@ -858,6 +861,9 @@ func (s *Service) beginProposal(id kube.Identity, proposal string, ex Executed) 
 			}
 		}
 		if p == nil || p.used || !now.Before(p.expires) || !p.card.Executable || c.running {
+			return nil, nil, errUnknownProposal
+		}
+		if !s.modelAllowedOnCluster(id.Cluster, c.model) {
 			return nil, nil, errUnknownProposal
 		}
 		if !matchesCard(&p.card, ex, p.conflicted) {

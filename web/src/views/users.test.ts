@@ -99,7 +99,7 @@ describe("users view", () => {
     expect(parseCommand("passkeys add", reg)).toEqual({ kind: "error", message: "usage: :passkeys" });
   });
 
-  it("builds the groups tree: groups in order, members sorted, a user under each of its groups", () => {
+  it("builds the groups tree: groups ascending by privilege, members sorted, a user under each of its groups", () => {
     const users = [u({ username: "bob", groups: ["k9w:editor", "k9w:viewer"] }), u({ username: "alice", groups: ["k9w:editor"], self: true })];
     const gs: AdminGroup[] = [
       { name: "k9w:editor", builtin: true, members: ["bob", "alice"], bindings: [{ kind: "ClusterRoleBinding", name: "x", role: "edit", namespace: "", managed: false }] },
@@ -107,19 +107,19 @@ describe("users view", () => {
       { name: "team:a", builtin: false, members: [], bindings: [], rbacError: "forbidden" },
     ];
     const tree = buildTree(users, gs, new Set());
-    expect(tree.map((t) => t.uid)).toEqual(["g:k9w:editor", "u:k9w:editor/alice", "u:k9w:editor/bob", "g:k9w:viewer", "u:k9w:viewer/bob", "g:team:a"]);
-    expect(tree[0]!.cells).toEqual(["▾ k9w:editor (2) [built-in]", "edit · cluster", "", "", "Bound"]);
-    expect(tree[1]!.cells[0]).toBe("alice(*)");
-    expect(tree[3]!.cells.slice(1)).toEqual(["⚠ no RBAC binding", "", "", "No binding"]);
-    expect(tree[5]!.cells).toEqual(["▾ team:a (0)", "RBAC unknown: forbidden", "", "", "RBAC error"]);
+    expect(tree.map((t) => t.uid)).toEqual(["g:k9w:viewer", "u:k9w:viewer/bob", "g:team:a", "g:k9w:editor", "u:k9w:editor/alice", "u:k9w:editor/bob"]);
+    expect(tree[0]!.cells.slice(1)).toEqual(["⚠ no RBAC binding", "", "", "No binding"]);
+    expect(tree[2]!.cells).toEqual(["▾ team:a (0)", "RBAC unknown: forbidden", "", "", "RBAC error"]);
+    expect(tree[3]!.cells).toEqual(["▾ k9w:editor (2) [built-in]", "edit · cluster", "", "", "Bound"]);
+    expect(tree[4]!.cells[0]).toBe("alice(*)");
     // the table order is the tree order
     const rows = treeRows(tree);
-    expect(rows.map((r) => r.name)).toEqual(["0000.00000", "0000.00001", "0000.00002", "0001.00000", "0001.00001", "0002.00000"]);
+    expect(rows.map((r) => r.name)).toEqual(["0000.00000", "0000.00001", "0001.00000", "0002.00000", "0002.00001", "0002.00002"]);
     expect(rows.map((r) => r.name)).toEqual([...rows.map((r) => r.name)].sort());
     // collapsed groups hide their users
     const folded = buildTree(users, gs, new Set(["k9w:editor"]));
-    expect(folded.map((t) => t.uid)).toEqual(["g:k9w:editor", "g:k9w:viewer", "u:k9w:viewer/bob", "g:team:a"]);
-    expect(folded[0]!.cells[0]).toBe("▸ k9w:editor (2) [built-in]");
+    expect(folded.map((t) => t.uid)).toEqual(["g:k9w:viewer", "u:k9w:viewer/bob", "g:team:a", "g:k9w:editor"]);
+    expect(folded[3]!.cells[0]).toBe("▸ k9w:editor (2) [built-in]");
   });
 
   it("keeps the fold state as a set of collapsed group names", () => {

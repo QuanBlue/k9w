@@ -4,6 +4,7 @@
 
 import { createRoot, createSignal, type Accessor } from "solid-js";
 import { ApiError, errorText } from "../api";
+import { currentCluster, DEFAULT_CLUSTER } from "../cluster";
 import type { StreamFrame } from "../ws/protocol";
 import type { StreamHandle, WsClient } from "../ws/client";
 import { prefChanged } from "../prefsBus";
@@ -58,7 +59,8 @@ export interface Store {
   dispose(): void;
 }
 
-function create(ws: WsClient): Store {
+function create(ws: WsClient, cluster: string): Store {
+  const convKey = cluster && cluster !== DEFAULT_CLUSTER ? `${CONV_KEY}.${cluster}` : CONV_KEY;
   const [state, setState] = createSignal<ConvState>(emptyConv());
   const [info, setInfo] = createSignal<AiInfo | null | undefined>(undefined);
   const [loadError, setLoadError] = createSignal("");
@@ -77,8 +79,8 @@ function create(ws: WsClient): Store {
 
   function remember(conv: string) {
     try {
-      if (conv) store("session")?.setItem(CONV_KEY, conv);
-      else store("session")?.removeItem(CONV_KEY);
+      if (conv) store("session")?.setItem(convKey, conv);
+      else store("session")?.removeItem(convKey);
     } catch {
       // storage full or blocked: the conversation just does not survive a reload
     }
@@ -92,7 +94,8 @@ function create(ws: WsClient): Store {
       const snap = await getConversation(id);
       if (alive && state().conv === id && !handle) dispatch({ type: "restore", snap: { ...snap, running: false } });
     } catch (e) {
-      if (alive && e instanceof ApiError && e.status === 404) {
+      if (alive && e instanceof ApiError && (e.status === 404 || e.status === 403)) {
+        if (e.status === 403) setInfo(null);
         dispatch({ type: "reset" });
         remember("");
       }
@@ -107,7 +110,8 @@ function create(ws: WsClient): Store {
       const snap = await getConversation(id);
       if (alive && state().conv === id && !handle) dispatch({ type: "reloaded", snap: { ...snap, running: false } });
     } catch (e) {
-      if (alive && e instanceof ApiError && e.status === 404) {
+      if (alive && e instanceof ApiError && (e.status === 404 || e.status === 403)) {
+        if (e.status === 403) setInfo(null);
         dispatch({ type: "reset" });
         remember("");
       }
@@ -149,7 +153,7 @@ function create(ws: WsClient): Store {
       if (!i) return;
       if (!state().model || !i.models.some((m) => m.ref === state().model)) dispatch({ type: "model", model: pickModel(i.models) });
       // A reload keeps the conversation on the server: take it back.
-      const id = store("session")?.getItem(CONV_KEY);
+      const id = store("session")?.getItem(convKey);
       if (id && !state().conv && !acted) {
         try {
           const snap = await getConversation(id);
@@ -184,8 +188,14 @@ function create(ws: WsClient): Store {
     async refresh() {
       try {
         const i = await getAiInfo();
-        if (!alive || !i) return;
+        if (!alive) return;
         setInfo(i);
+        if (!i) {
+          handle?.close();
+          handle = undefined;
+          dispatch({ type: "model", model: "" });
+          return;
+        }
         const cur = i.models.find((m) => m.ref === state().model);
         if (!cur || cur.unavailable) dispatch({ type: "model", model: pickUsable(i.models, store("local")?.getItem(MODEL_KEY)) });
       } catch {
@@ -288,15 +298,16 @@ function create(ws: WsClient): Store {
   return self;
 }
 
-let current: { store: Store; ws: WsClient; dispose: () => void } | undefined;
+let current: { store: Store; ws: WsClient; cluster: string; dispose: () => void } | undefined;
 
-/** The shared conversation store of this tab (made on first use). */
+/** The shared conversation store of this tab for the active cluster (made on first use). */
 export function aiStore(ws: WsClient): Store {
-  if (current && current.ws === ws) return current.store;
+  const cluster = currentCluster();
+  if (current && current.ws === ws && current.cluster === cluster) return current.store;
   current?.dispose();
   createRoot((dispose) => {
-    const s = create(ws);
-    current = { store: s, ws, dispose: () => (s.dispose(), dispose()) };
+    const s = create(ws, cluster);
+    current = { store: s, ws, cluster, dispose: () => (s.dispose(), dispose()) };
   });
   return current!.store;
 }
@@ -306,8 +317,9 @@ export function refreshAiInfo(): Promise<void> {
   return current?.store.refresh() ?? Promise.resolve();
 }
 
-/** Forgets the conversation (sign-out): the next account must not see it. */
-export function disposeAiStore() {
+/** Forgets the conversation (sign-out or cluster switch): another account or cluster must not see it. */
+export function disposeAiStore(cluster?: string) {
+  if (cluster !== undefined && current && current.cluster !== cluster) return;
   current?.dispose();
   current = undefined;
 }

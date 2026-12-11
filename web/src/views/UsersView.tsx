@@ -38,13 +38,13 @@ import { adminRoute } from "../admin";
 import { isGroupAction, MANAGED_GROUPS_TEXT, presetSettingFocus } from "../adminSettings";
 import { withStepUp } from "../auth/stepup";
 import { EnrollLinkDialog, PromotedLinksDialog, ScopedUserDialog, UserDialog } from "../components/AccountDialogs";
-import { BUILTIN_GROUPS } from "../roles";
-import { RowActions, type BarItem } from "../components/AdminBar";
+import { BUILTIN_GROUPS, isBuiltinGroup } from "../roles";
+import { RowActions, ToolbarActions, type BarItem } from "../components/AdminBar";
 import { EditModal } from "../components/EditModal";
 import { ConfirmDialog } from "../components/Dialogs";
 import { GroupDialog, MembersDialog } from "../components/GroupDialogs";
 import { RoleInfoDialog } from "../components/RoleInfoDialog";
-import { accessClass, addableUsers, buildTree, chartGroups, CLOSED, groupUid, lastMembers, OPEN, TREE_COLS, treeRows, withOpen, type TreeRow } from "../groups";
+import { accessClass, addableUsers, buildTree, chartGroups, CLOSED, groupUid, lastMembers, OPEN, sortGroupNames, TREE_COLS, treeRows, withOpen, type TreeRow } from "../groups";
 import type { Action, Binding } from "../keys";
 import { createTableModel } from "../table/model";
 import type { Col, Row } from "../ws/protocol";
@@ -53,6 +53,16 @@ import { focusGrid, tableKeys, TableFrame } from "./TableView";
 import { hasSecondFactor, userStatus, userStatusClass } from "./userStatus";
 
 export { userStatus };
+
+/**
+ * Computes the next groups list when adding a user to gname: built-in roles (k9w:viewer, k9w:editor,
+ * k9w:super-admin) are mutually exclusive levels, so adding to one replaces any prior built-in role
+ * while preserving custom groups.
+ */
+export function groupsWithAddedMember(cur: readonly string[], gname: string): string[] {
+  const replaceBuiltin = isBuiltinGroup(gname);
+  return [...cur.filter((x) => x !== gname && (!replaceBuiltin || !isBuiltinGroup(x))), gname];
+}
 
 const REFRESH_MS = 5000;
 /** A new group gets a custom access row, which can grant cluster-admin rights. */
@@ -258,7 +268,7 @@ export function UsersView(): JSX.Element {
         if (!alive) return;
         batch(() => {
           setUsers(r.users);
-          setGroups(r.groups);
+          setGroups(sortGroupNames(r.groups));
           setLockedGroups(r.lockedGroups ?? []);
           setGlist("groups" in g ? g.groups : "chart" in g ? chartGroups(r.users, r.groups) : null);
         });
@@ -316,8 +326,10 @@ export function UsersView(): JSX.Element {
     const byName = new Map(users().map((u) => [u.username, u] as const));
     for (const name of ch.add ?? []) {
       const u = byName.get(name);
-      if (!u || u.groups.includes(gname)) continue;
-      promoted.push(...((await patchUser(name, { groups: [...u.groups, gname] })).promoted ?? []));
+      if (!u) continue;
+      const next = groupsWithAddedMember(u.groups, gname);
+      if (next.length === u.groups.length && next.every((g, i) => g === u.groups[i])) continue;
+      promoted.push(...((await patchUser(name, { groups: next })).promoted ?? []));
     }
     for (const name of ch.remove ?? []) {
       const u = byName.get(name);
@@ -654,6 +666,14 @@ export function UsersView(): JSX.Element {
     if (e !== null && !rowUser(e).user) setEditing(null);
   });
 
+  /** Top toolbar actions: create user (a) and, in local super-admin mode, create group (g). */
+  function toolbar(): BarItem[] {
+    return [
+      { key: "a", label: "create user", title: "Create a new user account (a)", onClick: () => act({ action: "userAdd" } as Binding) },
+      { key: "g", label: "create group", title: "Create a new group (g)", hidden: scoped || !!env.me.inCluster, onClick: () => act({ action: "groupAdd" } as Binding) },
+    ];
+  }
+
   /** The buttons of one row: one edit button on a user, the group's own buttons on a group. */
   function rowItems(uid: string): BarItem[] {
     if (!isAdmin(env.me)) return [];
@@ -722,9 +742,12 @@ export function UsersView(): JSX.Element {
         cellClass={cellClass}
         bar={
           <>
-            {/* One line, as in Clusters: the clusters reached on the left, Roles on the right. */}
+            {/* One line: create user / group actions, clusters reached, and Roles hint. */}
             <div class="adm-toolbar">
-              <Show when={reachLine()} fallback={<span />}>
+              <Show when={isAdmin(env.me)}>
+                <ToolbarActions label="User actions" items={toolbar()} />
+              </Show>
+              <Show when={reachLine()}>
                 {(t) => (
                   <div class="us-reach" role="status" aria-label="Clusters reached">
                     <b>Clusters:</b> {t()}

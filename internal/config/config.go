@@ -131,6 +131,9 @@ type Config struct {
 	// Read by the app at startup; clusters declared there are read-only on the web
 	// and take precedence over stored ones with the same id.
 	ClustersConfig string
+	// MetricsConfig is the optional per-cluster Prometheus / VictoriaMetrics metrics
+	// sources file (--metrics-config, env K9W_METRICS_CONFIG).
+	MetricsConfig string
 
 	// TrustedProxies are the CIDRs whose X-Forwarded-For is believed.
 	TrustedProxies []netip.Prefix
@@ -352,6 +355,7 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 		replicas       = fs.String("replicas", env("K9W_REPLICAS", "1"), "in-cluster: how many replicas of k9w run; they share their state through Secrets and divide the assistant's requests per minute between them. Set it to the real number of replicas (env K9W_REPLICAS)")
 		aiConfig       = fs.String("ai-config", env("K9W_AI_CONFIG", ""), "path to the AI assistant configuration; required with --feature-ai in dev mode, optional with accounts (an admin can configure the assistant on the web) (env K9W_AI_CONFIG)")
 		clustersConfig = fs.String("clusters-config", env("K9W_CLUSTERS_CONFIG", ""), "path to a declarative remote clusters configuration file (YAML); clusters named there are read-only on the web and take precedence over stored ones (env K9W_CLUSTERS_CONFIG)")
+		metricsConfig  = fs.String("metrics-config", env("K9W_METRICS_CONFIG", ""), "path to per-cluster Prometheus / VictoriaMetrics metrics sources configuration (env K9W_METRICS_CONFIG)")
 		proxies        = fs.String("trusted-proxies", env("K9W_TRUSTED_PROXIES", ""), "comma-separated CIDRs whose X-Forwarded-For is trusted (env K9W_TRUSTED_PROXIES)")
 		protectedNS    = fs.String("protected-namespaces", env("K9W_PROTECTED_NAMESPACES", ""), "comma-separated namespaces only k9w administrators may reach through k9w; in a cluster they are added to k9w's own namespace, which is always protected; '-' alone protects nothing (env K9W_PROTECTED_NAMESPACES)")
 		relNS          = fs.String("protect-release-namespace", env("K9W_PROTECT_RELEASE_NAMESPACE", "namespace"), "in a cluster: namespace hides k9w's whole namespace from everyone but k9w administrators (the default); objects, for a namespace shared with other software, shows the namespace read-only and hides only k9w's own objects (needs --release-name and --release-fullname) (env K9W_PROTECT_RELEASE_NAMESPACE)")
@@ -500,6 +504,7 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 		ReplicaName:      ReplicaName(getenv),
 		AIConfig:         ExpandHome(*aiConfig, getenv),
 		ClustersConfig:   ExpandHome(*clustersConfig, getenv),
+		MetricsConfig:    ExpandHome(strings.TrimSpace(*metricsConfig), getenv),
 		TOTPIssuer:       totpIssuer,
 		SessionIdle:      idle,
 		SessionMax:       absolute,

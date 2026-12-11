@@ -3,6 +3,8 @@
 import type {
   AccessEntry,
   AdminCluster,
+  ClusterAIBody,
+  ClusterAIView,
   ClusterTest,
   MetricsBody,
   MetricsTest,
@@ -100,6 +102,8 @@ export interface ClusterEditModalProps {
   onClearMetrics: () => Promise<string | null>;
   onLoadSizing: () => Promise<SizingSwitch>;
   onSaveSizing: (enabled: boolean) => Promise<{ enabled?: boolean; error?: string }>;
+  onLoadAI?: () => Promise<ClusterAIView>;
+  onSaveAI?: (body: ClusterAIBody) => Promise<{ view?: ClusterAIView; error?: string }>;
   onMarkRbacApplied: () => Promise<boolean>;
   onSaved: (ev: ClusterEditSavedEvent) => void;
   onFlash?: (text: string, kind?: "info" | "warn" | "err") => void;

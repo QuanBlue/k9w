@@ -61,14 +61,20 @@ var tenantRE = regexp.MustCompile(`^[0-9]{1,10}(:[0-9]{1,10})?$`)
 // Config is a metrics source as the console exchanges it: everything but the
 // secret.
 type Config struct {
-	Kind string `json:"kind"`
-	// URL is the base URL of the server: of the Prometheus, of the single-node
-	// VictoriaMetrics, or of the vmselect of a VictoriaMetrics cluster (without
-	// /select/...: the tenant adds it).
+	Kind string `json:"kind,omitempty"`
+	// URL is the base URL of the server up to (not including) /api/v1, e.g.
+	// http://prometheus:9090 or http://vmselect:8481/select/0/prometheus.
 	URL string `json:"url"`
-	// Tenant is "accountID" or "accountID:projectID" of a VictoriaMetrics
-	// cluster ("0" when empty); it is empty for the other kinds.
-	Tenant   string `json:"tenant,omitempty"`
+	// Tenant is deprecated; include /select/<tenant>/prometheus in URL instead.
+	// Kept for existing victoriametrics-cluster records.
+	Tenant string `json:"tenant,omitempty"`
+	// Direct forces k9w to dial URL directly (external/ingress/VPN or central
+	// multi-cluster Prometheus) instead of using the target cluster's API
+	// server service proxy for *.svc addresses.
+	Direct bool `json:"direct,omitempty"`
+	// Filter is an optional PromQL label-matcher list (e.g. `cluster="prod"`)
+	// injected into every query when sharing one central server across clusters.
+	Filter   string `json:"filter,omitempty"`
 	AuthType string `json:"authType"`
 	Username string `json:"username,omitempty"`
 	// CAPEM adds root certificates for an https URL. InsecureSkipTLSVerify
@@ -82,6 +88,8 @@ type Config struct {
 // normalize validates c and returns it with the defaults applied.
 func (c Config) normalize() (Config, error) {
 	switch c.Kind {
+	case "":
+		c.Kind = KindPrometheus
 	case KindPrometheus, KindVMSingle:
 		if c.Tenant != "" {
 			return c, invalidf("tenant: only for %s", KindVMCluster)
@@ -96,13 +104,14 @@ func (c Config) normalize() (Config, error) {
 		if strings.Contains(c.URL, vmSelectPathPrefix) {
 			return c, invalidf("url: give the address of the vmselect only; the tenant adds /select/%s/prometheus", c.Tenant)
 		}
-	case "":
-		return c, invalidf("kind: required (%s, %s or %s)", KindPrometheus, KindVMSingle, KindVMCluster)
 	default:
 		return c, invalidf("kind: %q is not one of %s, %s, %s", clip(c.Kind, 40), KindPrometheus, KindVMSingle, KindVMCluster)
 	}
 	if c.AuthType == "" {
 		c.AuthType = AuthNone
+	}
+	if _, _, err := ParseInClusterServiceURL(c.baseURL()); err != nil {
+		return c, err
 	}
 	spec, err := ai.CheckPromSpec(c.spec(""))
 	if err != nil {
@@ -112,6 +121,7 @@ func (c Config) normalize() (Config, error) {
 	// path is added when the client is built.
 	c.URL = c.cleanURL()
 	c.Timeout = spec.Timeout
+	c.Filter = spec.Filter
 	return c, nil
 }
 
@@ -142,14 +152,19 @@ func (c Config) spec(secret string) ai.PromSpec {
 	return ai.PromSpec{
 		URL: c.baseURL(), AuthType: c.AuthType, Username: c.Username, Secret: secret,
 		CAPEM: c.CAPEM, InsecureSkipTLSVerify: c.InsecureSkipTLSVerify, Timeout: c.Timeout,
+		Filter: c.Filter,
 	}
 }
 
 // fingerprint says which server, with which trust, a secret was entered for: the
-// whole configuration but the timeout. A secret is only ever sent where it was
-// entered.
+// whole configuration but the timeout and query filter. A secret is only ever
+// sent where it was entered.
 func (c Config) fingerprint() string {
-	b, _ := json.Marshal([]any{c.Kind, strings.ToLower(c.baseURL()), c.AuthType, c.Username, strings.TrimSpace(c.CAPEM), c.InsecureSkipTLSVerify})
+	fields := []any{c.Kind, strings.ToLower(c.baseURL()), c.AuthType, c.Username, strings.TrimSpace(c.CAPEM), c.InsecureSkipTLSVerify}
+	if c.Direct {
+		fields = append(fields, "direct")
+	}
+	b, _ := json.Marshal(fields)
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:12])
 }

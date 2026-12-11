@@ -8,6 +8,7 @@ export const NO_PROVIDER = "No AI provider is set up yet. An admin adds one in A
 
 /** The part of /api/me the rule reads. */
 export interface MeAi {
+  clusterId?: string;
   features?: { ai?: boolean };
   /** Absent on older servers, which only send features.ai. */
   ai?: { enabled?: boolean; configured?: boolean };
@@ -25,10 +26,13 @@ export function assistantOffered(me: MeAi): boolean {
 /** The model list of the assistant has something to pick. */
 export const hasProvider = (info: { models: readonly unknown[] } | null | undefined): boolean => (info?.models.length ?? 0) > 0;
 
-const [latest, setLatest] = createSignal<boolean | undefined>(undefined);
+const [latest, setLatest] = createSignal<{ cluster: string; on: boolean } | undefined>(undefined);
 
-/** Remembers what the newest /api/me answer says; the app reads it through assistantOn. */
-export const noteMeAi = (me: MeAi): void => void setLatest(assistantOffered(me));
+/** Remembers what the newest /api/me answer says for its cluster; the app reads it through assistantOn. */
+export const noteMeAi = (me: MeAi): void => void setLatest({ cluster: me.clusterId ?? "", on: assistantOffered(me) });
 
-/** The newest answer wins over the `me` the app was started with. */
-export const assistantOn = (start: MeAi): boolean => latest() ?? assistantOffered(start);
+/** The newest answer for the same cluster wins over the `me` the app was started with. */
+export const assistantOn = (start: MeAi): boolean => {
+  const cur = latest();
+  return cur && cur.cluster === (start.clusterId ?? "") ? cur.on : assistantOffered(start);
+};

@@ -497,7 +497,7 @@ describe("serverMessage", () => {
 
 describe("featuresOf", () => {
   it("follows the newest /api/me answer of the cluster, for the command bar, the help and the guide alike", async () => {
-    const { featuresOf } = await import("./api");
+    const { featuresOf, getClusterSizing, putClusterSizing, getClusterAI, putClusterAI } = await import("./api");
     const old = { readOnly: true, exec: false, secretReveal: false, portForward: false } as const;
     const me = { username: "a", groups: [], features: old, csrfToken: "t", clusterId: "c9" } as never;
     expect(featuresOf(me).rightsizing).toBeUndefined();
@@ -505,6 +505,10 @@ describe("featuresOf", () => {
     vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ ...(me as object), features: fresh }), { status: 200 }));
     await getMe({ cluster: "c9" });
     expect(featuresOf(me).rightsizing).toBe(true);
+    await getClusterSizing("prod");
+    await putClusterSizing("prod", true);
+    await getClusterAI("prod");
+    await putClusterAI("prod", { mode: "off" });
     vi.unstubAllGlobals();
   });
 });

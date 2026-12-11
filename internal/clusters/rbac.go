@@ -338,6 +338,49 @@ func ManifestHash(y string) string {
 	return hex.EncodeToString(sum[:8])
 }
 
+// MetricsProxyRBACYAML returns a Role and RoleBinding in ns allowing k9w's
+// remote credential (or whichever placeholder subject the admin substitutes) to
+// read services/proxy for the cluster's in-cluster Prometheus / VictoriaMetrics
+// service.
+func MetricsProxyRBACYAML(ns, svc, serviceSeg string) string {
+	names := []string{svc}
+	if serviceSeg != "" && serviceSeg != svc {
+		names = append(names, serviceSeg)
+	}
+	var resLines strings.Builder
+	for _, n := range names {
+		resLines.WriteString("      - " + strconv.Quote(n) + "\n")
+	}
+	return `---
+# Metrics service proxy for k9w on this cluster (read-only access to ` + svc + ` in ` + ns + `).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: k9w-metrics-proxy
+  namespace: ` + strconv.Quote(ns) + `
+rules:
+  - apiGroups: [""]
+    resources: [services/proxy]
+    resourceNames:
+` + resLines.String() + `    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: k9w-metrics-proxy
+  namespace: ` + strconv.Quote(ns) + `
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: k9w-metrics-proxy
+subjects:
+  # Same subject as ClusterRoleBinding k9w-impersonator above.
+  - kind: ServiceAccount
+    name: k9w-remote
+    namespace: k9w-system
+`
+}
+
 // manifest is the manifest of cluster id (the primary one: DefaultID) for table.
 func (r *Registry) manifest(id string, table []AccessEntry) string {
 	return RBACManifest(r.InstallUser(), accessGroups(r.groupSource().Allowed(), table), id, table)

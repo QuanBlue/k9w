@@ -5317,6 +5317,27 @@ mark.fh {
   margin: 0;
   line-height: 1.45;
 }
+.ce-ai-modes {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ce-ai-models {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(26ch, 1fr));
+  gap: 6px 12px;
+  padding: 8px 10px;
+  margin-top: 4px;
+  border: 1px solid var(--sep);
+  border-radius: 3px;
+  background: var(--bg);
+}
+.ce-ai-tools {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 6px;
+}
 .ce-summary {
   flex: none;
   margin-top: 6px;

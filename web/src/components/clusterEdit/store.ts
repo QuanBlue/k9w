@@ -7,7 +7,7 @@ import { isDirty } from "../../dirty";
 import { initialTabFor, resolveTabId, visibleTabsFor, type ClusterEditTabId } from "../clusterEdit";
 import type { RbacActs } from "../RbacDialog";
 import { saveClusterEdit } from "./save";
-import { createAccessSlice, createGeneralSlice, createMetricsSlice, createSizingSlice } from "./slices";
+import { createAccessSlice, createAISlice, createGeneralSlice, createMetricsSlice, createSizingSlice } from "./slices";
 import type { ClusterEditModalProps } from "./types";
 
 /** Creates the full ClusterEditModal store inside the modal's reactive owner. */
@@ -37,6 +37,8 @@ export function createClusterEditStore(props: ClusterEditModalProps) {
   const tabBtns: (HTMLButtonElement | undefined)[] = [];
   let rbacBox: HTMLDivElement | undefined;
   let lookSectionEl: HTMLDivElement | undefined;
+  let sizingSectionEl: HTMLDivElement | undefined;
+  let aiSectionEl: HTMLDivElement | undefined;
   let rbacSectionEl: HTMLDivElement | undefined;
   // Access tab's RBAC Copy / Download / Applied, drawn in the save bar so the modal has one bottom row.
   const [rbacActs, setRbacActs] = createSignal<RbacActs>();
@@ -51,10 +53,11 @@ export function createClusterEditStore(props: ClusterEditModalProps) {
   const [lookErr, setLookErr] = createSignal("");
 
   const lookDirty = createMemo(() => clusterEditable() && isDirty(lookInit(), { label: lookLabel(), color: lookColor() }));
-  const generalDirty = createMemo(() => gen.genConnDirty() || lookDirty());
 
-  const met = createMetricsSlice(props, restricted, writable, busy, setSaveSummary);
+  const met = createMetricsSlice(props, primary, restricted, writable, busy, setSaveSummary);
   const sz = createSizingSlice(props, restricted, setSaveSummary);
+  const ai = createAISlice(props, restricted, setSaveSummary);
+  const generalDirty = createMemo(() => gen.genConnDirty() || lookDirty() || sz.sizingDirty() || ai.aiDirty());
 
   // ---- RBAC YAML inside Access (super-admin only) ----
   const [localStale, setLocalStale] = createSignal<boolean | undefined>(undefined);
@@ -77,8 +80,6 @@ export function createClusterEditStore(props: ClusterEditModalProps) {
         return ac.accessDirty();
       case "metrics":
         return met.metricsDirty();
-      case "rightsizing":
-        return sz.sizingDirty();
       default:
         return extraTab(id)?.dirty() ?? false;
     }
@@ -87,13 +88,18 @@ export function createClusterEditStore(props: ClusterEditModalProps) {
   const hasTabError = (id: ClusterEditTabId): boolean => {
     switch (id) {
       case "general":
-        return (primary() ? gen.primErr() !== "" : gen.genGeneralErr() !== "" || Object.keys(gen.genErrs()).length > 0) || lookErr() !== "";
+        return (
+          (primary() ? gen.primErr() !== "" : gen.genGeneralErr() !== "" || Object.keys(gen.genErrs()).length > 0) ||
+          lookErr() !== "" ||
+          sz.sizingErr() !== "" ||
+          sz.sizingLoadErr() !== "" ||
+          ai.aiErr() !== "" ||
+          ai.aiLoadErr() !== ""
+        );
       case "access":
         return ac.acErr() !== "";
       case "metrics":
         return met.metricsErr() !== "" || met.metricsLoadErr() !== "";
-      case "rightsizing":
-        return sz.sizingErr() !== "" || sz.sizingLoadErr() !== "";
       default:
         return !!(extraErrs()[id] || extraTab(id)?.error?.());
     }
@@ -103,9 +109,11 @@ export function createClusterEditStore(props: ClusterEditModalProps) {
   const anyDirty = () => dirtyTabs().length > 0;
 
   function loadForTab(id: ClusterEditTabId) {
-    if (id === "access") ac.ensureAccessHints();
+    if (id === "general" && !restricted()) {
+      sz.ensureSizing();
+      ai.ensureAI();
+    } else if (id === "access") ac.ensureAccessHints();
     else if (id === "metrics") met.ensureMetrics();
-    else if (id === "rightsizing") sz.ensureSizing();
   }
 
   function selectTab(id: ClusterEditTabId, focusTab = false) {
@@ -122,6 +130,13 @@ export function createClusterEditStore(props: ClusterEditModalProps) {
         lookSectionEl?.scrollIntoView?.({ block: "nearest" });
         document.getElementById?.("lk-label")?.focus?.({ preventScroll: true });
       });
+    } else if (id === "rightsizing" && !restricted()) {
+      queueMicrotask(() => {
+        sizingSectionEl?.scrollIntoView?.({ block: "nearest" });
+        document.getElementById?.("rs-enabled")?.focus?.({ preventScroll: true });
+      });
+    } else if (id === "ai" && !restricted()) {
+      queueMicrotask(() => aiSectionEl?.scrollIntoView?.({ block: "nearest" }));
     } else if (id === "rbac" && !restricted()) {
       setRbacOpen(true);
       queueMicrotask(() => rbacSectionEl?.scrollIntoView?.({ block: "nearest" }));
@@ -130,11 +145,22 @@ export function createClusterEditStore(props: ClusterEditModalProps) {
 
   function initMount() {
     loadForTab(active());
+    if (!restricted()) {
+      sz.ensureSizing();
+      ai.ensureAI();
+    }
     if (props.initialTab === "look") {
       queueMicrotask(() => {
         lookSectionEl?.scrollIntoView?.({ block: "nearest" });
         document.getElementById?.("lk-label")?.focus?.({ preventScroll: true });
       });
+    } else if (props.initialTab === "rightsizing" && !restricted()) {
+      queueMicrotask(() => {
+        sizingSectionEl?.scrollIntoView?.({ block: "nearest" });
+        document.getElementById?.("rs-enabled")?.focus?.({ preventScroll: true });
+      });
+    } else if (props.initialTab === "ai" && !restricted()) {
+      queueMicrotask(() => aiSectionEl?.scrollIntoView?.({ block: "nearest" }));
     } else if (props.initialTab === "rbac" && !restricted()) {
       setRbacOpen(true);
       queueMicrotask(() => rbacSectionEl?.scrollIntoView?.({ block: "nearest" }));
@@ -152,6 +178,7 @@ export function createClusterEditStore(props: ClusterEditModalProps) {
     setLookErr("");
     met.discardMetrics();
     sz.discardSizing();
+    ai.discardAI();
     for (const t of props.extraTabs ?? []) t.discard?.();
     setExtraErrs({});
     setSaveSummary("");
@@ -182,6 +209,7 @@ export function createClusterEditStore(props: ClusterEditModalProps) {
       ac,
       met,
       sz,
+      ai,
     });
 
   return {
@@ -189,6 +217,7 @@ export function createClusterEditStore(props: ClusterEditModalProps) {
     ...ac,
     ...met,
     ...sz,
+    ...ai,
     cluster: () => props.cluster,
     restricted,
     primary,
@@ -216,6 +245,12 @@ export function createClusterEditStore(props: ClusterEditModalProps) {
     },
     setLookSectionEl: (el: HTMLDivElement | undefined) => {
       lookSectionEl = el;
+    },
+    setSizingSectionEl: (el: HTMLDivElement | undefined) => {
+      sizingSectionEl = el;
+    },
+    setAiSectionEl: (el: HTMLDivElement | undefined) => {
+      aiSectionEl = el;
     },
     setRbacSectionEl: (el: HTMLDivElement | undefined) => {
       rbacSectionEl = el;

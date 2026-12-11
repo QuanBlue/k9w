@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bindingSummary, buildTree, namespaceProblem } from "./groups";
+import { bindingSummary, buildTree, namespaceProblem, sortGroups } from "./groups";
 
 describe("groups edge cases", () => {
   it("validates empty and overly long namespace names", () => {
@@ -107,9 +107,32 @@ describe("groups edge cases", () => {
     ] as any[];
     expect(addableUsers(users, { members: ["a"] }).map((u) => u.username)).toEqual(["d"]);
 
-    const { chartGroups, CHART_ACCESS, lastMembers } = await import("./groups");
+    const { chartGroups, CHART_ACCESS, lastMembers, sortGroupNames } = await import("./groups");
     expect(groupAccess({ bindings: [], chart: true })).toBe(CHART_ACCESS);
     expect(groupStatus({ bindings: [], chart: true })).toBe("Chart");
+    expect(sortGroupNames(["k9w:editor", "k9w:super-admin", "k9w:viewer"])).toEqual(["k9w:viewer", "k9w:editor", "k9w:super-admin"]);
+    const cgSorted = chartGroups([], ["k9w:super-admin", "custom-view", "k9w:viewer", "k9w:editor"]);
+    expect(cgSorted.map((g) => g.name)).toEqual(["k9w:viewer", "custom-view", "k9w:editor", "k9w:super-admin"]);
+    const treeSorted = buildTree(
+      [],
+      [
+        { name: "k9w:super-admin", builtin: true, members: [], bindings: [] },
+        { name: "admins", builtin: false, members: [], bindings: [{ name: "b1", kind: "ClusterRoleBinding", role: "cluster-admin", namespace: "", managed: true }] },
+        { name: "devs", builtin: false, members: [], bindings: [{ name: "b2", kind: "ClusterRoleBinding", role: "edit", namespace: "", managed: true }] },
+        { name: "k9w:editor", builtin: true, members: [], bindings: [] },
+        { name: "readers", builtin: false, members: [], bindings: [{ name: "b3", kind: "ClusterRoleBinding", role: "view", namespace: "", managed: true }] },
+        { name: "k9w:viewer", builtin: true, members: [], bindings: [] },
+      ],
+      new Set(),
+    );
+    expect(treeSorted.map((r) => r.uid)).toEqual([
+      "g:k9w:viewer",
+      "g:readers",
+      "g:k9w:editor",
+      "g:devs",
+      "g:admins",
+      "g:k9w:super-admin",
+    ]);
     const cg = chartGroups(
       [
         { username: "ann", groups: ["ops"], self: false, totp: false, passkeys: 0, recoveryCodes: 0, locked: false, disabled: false },
@@ -121,6 +144,14 @@ describe("groups edge cases", () => {
       { name: "ops", builtin: true, chart: true, bindings: [], members: ["ann"] },
       { name: "empty", builtin: true, chart: true, bindings: [], members: [] },
     ]);
+    expect(
+      sortGroups([
+        { name: "k9w:super-admin", bindings: [] },
+        { name: "k9w:cluster-admin", bindings: [] },
+        { name: "team-admin", bindings: [{ name: "b", kind: "RoleBinding", role: "admin", namespace: "a", managed: true }] },
+        { name: "k9w:viewer", bindings: [] },
+      ]).map((g) => g.name),
+    ).toEqual(["k9w:viewer", "team-admin", "k9w:cluster-admin", "k9w:super-admin"]);
     const parents: Record<string, string | undefined> = { g1: undefined, u1: "g1", u2: "g1", g2: undefined, u3: "g2" };
     expect([...lastMembers(["g1", "u1", "u2", "g2", "u3"], (k) => parents[k])]).toEqual(["u2", "u3"]);
   });

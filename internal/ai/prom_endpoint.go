@@ -30,6 +30,9 @@ type PromSpec struct {
 	CAPEM                 string
 	InsecureSkipTLSVerify bool
 	Timeout               string
+	// Filter is an optional PromQL label-matcher list (e.g. `cluster="prod"`)
+	// injected into every query sent through this endpoint.
+	Filter string
 }
 
 // ErrPromSpec is wrapped by the errors NewPromEndpoint returns for a spec that is
@@ -50,6 +53,10 @@ func NewPromEndpoint(pol *netguard.Policy, spec PromSpec, hc *http.Client) (*Pro
 	if err != nil {
 		return nil, fmt.Errorf("%w: %s", ErrPromSpec, trimConfigPrefix(err.Error()))
 	}
+	matchers, err := ParsePromFilter(spec.Filter)
+	if err != nil {
+		return nil, fmt.Errorf("%w: filter: %s", ErrPromSpec, err)
+	}
 	secret := spec.Secret
 	if pc.Auth.Type != PromAuthNone {
 		if secret, err = CleanKey(secret); err != nil {
@@ -59,6 +66,7 @@ func NewPromEndpoint(pol *netguard.Policy, spec PromSpec, hc *http.Client) (*Pro
 		secret = ""
 	}
 	c, _ := newPromClient(pol, pc, secret, hc)
+	c.filter = matchers
 	return &PromEndpoint{c: c}, nil
 }
 
@@ -137,6 +145,16 @@ func (s *Service) SetPromSource(f func(cluster string) *PromEndpoint) {
 	s.promFor.Store(&f)
 }
 
+// SetPromRawAllowed lets per-cluster deployment metrics configuration opt in to
+// allowRawPromQL for k9w:super-admin.
+func (s *Service) SetPromRawAllowed(f func(cluster string) bool) {
+	if f == nil {
+		s.promRawFor.Store(nil)
+		return
+	}
+	s.promRawFor.Store(&f)
+}
+
 // CheckPromSpec validates a spec without its secret and returns it normalised
 // (the URL without a trailing slash, the timeout spelled out).
 func CheckPromSpec(spec PromSpec) (PromSpec, error) {
@@ -148,7 +166,12 @@ func CheckPromSpec(spec PromSpec) (PromSpec, error) {
 	if err != nil {
 		return PromSpec{}, fmt.Errorf("%w: %s", ErrPromSpec, trimConfigPrefix(err.Error()))
 	}
+	matchers, err := ParsePromFilter(spec.Filter)
+	if err != nil {
+		return PromSpec{}, fmt.Errorf("%w: filter: %s", ErrPromSpec, err)
+	}
 	spec.URL, spec.AuthType, spec.Timeout = pc.URL, pc.Auth.Type, pc.Timeout
+	spec.Filter = FormatPromMatchers(matchers)
 	return spec, nil
 }
 

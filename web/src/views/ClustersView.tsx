@@ -17,21 +17,25 @@ import {
   deleteCluster,
   errorText,
   failedTest,
+  getClusterAI,
+  getClusterSizing,
   getMetricsSource,
-  getSizingSwitch,
   isAdmin,
   isSuperAdmin,
   listAdminClusters,
   markRbacApplied,
+  putClusterAI,
   putClusterAccess,
+  putClusterSizing,
   putMetricsSource,
-  putSizingSwitch,
   testMetricsSource,
   testNewCluster,
   testStoredCluster,
   updateCluster,
   type AccessEntry,
   type AdminCluster,
+  type ClusterAIBody,
+  type ClusterAIView,
   type ClusterTest,
   type MetricsBody,
   type MetricsTest,
@@ -68,6 +72,8 @@ const LazyClusterAlertsPanel = lazy(() => import("./alerts/ClusterAlertsPanel"))
 const TAB_LABELS: Partial<Record<ClusterEditTabId, string>> = {
   ...Object.fromEntries(CLUSTER_EDIT_TABS.map((t) => [t.id, t.label])),
   look: "Label & colour",
+  rightsizing: "Right-sizing",
+  ai: "AI Assistant",
   alerts: "Alerts",
 };
 
@@ -461,10 +467,20 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
     }
   }
 
-  async function onEditSaveSizing(enabled: boolean): Promise<{ enabled?: boolean; error?: string }> {
+  async function onEditSaveSizing(id: string, enabled: boolean): Promise<{ enabled?: boolean; error?: string }> {
     try {
-      const v = await withStepUp(() => putSizingSwitch(enabled));
+      const v = await withStepUp(() => putClusterSizing(id, enabled));
       return { enabled: v.enabled };
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "stepup_required") return { error: "cancelled: saving needs a two-factor verification" };
+      return { error: errorText(e).replace(/^\d+ /, "") };
+    }
+  }
+
+  async function onEditSaveAI(id: string, body: ClusterAIBody): Promise<{ view?: ClusterAIView; error?: string }> {
+    try {
+      const view = await withStepUp(() => putClusterAI(id, body));
+      return { view };
     } catch (e) {
       if (e instanceof ApiError && e.code === "stepup_required") return { error: "cancelled: saving needs a two-factor verification" };
       return { error: errorText(e).replace(/^\d+ /, "") };
@@ -473,6 +489,9 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
 
   function onEditSaved(cluster: AdminCluster, ev: ClusterEditSavedEvent) {
     load(false);
+    if (ev.saved.includes("ai")) {
+      void import("../ai/store").then((m) => m.refreshAiInfo());
+    }
     if (ev.saved.length > 0) {
       const msg = saveFlashText(cluster.id, ev.saved, TAB_LABELS, {
         rbacStale: ev.rbacStale,
@@ -682,8 +701,10 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
               onSaveMetrics={(body) => onEditSaveMetrics(d.cluster.id, body)}
               onTestMetrics={(body) => onEditTestMetrics(d.cluster.id, body)}
               onClearMetrics={() => onEditClearMetrics(d.cluster.id)}
-              onLoadSizing={getSizingSwitch}
-              onSaveSizing={onEditSaveSizing}
+              onLoadSizing={() => getClusterSizing(d.cluster.id)}
+              onSaveSizing={(en) => onEditSaveSizing(d.cluster.id, en)}
+              onLoadAI={() => getClusterAI(d.cluster.id)}
+              onSaveAI={(body) => onEditSaveAI(d.cluster.id, body)}
               onMarkRbacApplied={() => onApplied(d.cluster.id)}
               onSaved={(ev) => onEditSaved(d.cluster, ev)}
               onFlash={env.flash}

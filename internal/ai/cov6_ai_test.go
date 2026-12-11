@@ -198,6 +198,11 @@ func TestCov6ServicePromSource(t *testing.T) {
 	if len(seenClusters) != 3 || seenClusters[0] != "default" || seenClusters[1] != "prod" || seenClusters[2] != "none" {
 		t.Errorf("seenClusters = %v", seenClusters)
 	}
+	s.SetPromRawAllowed(func(cluster string) bool { return cluster == "prod" })
+	if ms := s.metricsFor(s.state(), kube.Identity{Cluster: "prod"}); ms == nil || !ms.Raw {
+		t.Errorf("metricsFor prod Raw = false: %+v", ms)
+	}
+	s.SetPromRawAllowed(nil)
 	s.SetPromSource(nil)
 	if s.promFor.Load() != nil {
 		t.Error("source not removed")

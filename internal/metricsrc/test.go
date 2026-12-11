@@ -64,6 +64,9 @@ func (s *Sources) Test(ctx context.Context, cluster string, in TestInput) (TestR
 		if err != nil {
 			return TestResult{}, err
 		}
+		if err := checkClusterTarget(cluster, cfg); err != nil {
+			return TestResult{}, err
+		}
 		secret := strings.TrimSpace(in.Secret)
 		switch {
 		case cfg.AuthType == AuthNone:
@@ -87,8 +90,12 @@ func (s *Sources) Test(ctx context.Context, cluster string, in TestInput) (TestR
 				return TestResult{Error: "no secret: type one, or save it first", Source: source}, nil
 			}
 		}
-		ep, err = ai.NewPromEndpoint(s.o.Net, cfg.spec(secret), s.o.HTTP)
+		var viaProxy bool
+		ep, viaProxy, err = s.buildEndpoint(cluster, cfg, secret)
 		if err != nil {
+			if viaProxy {
+				return TestResult{Error: err.Error(), Source: source}, nil
+			}
 			return TestResult{}, invalidf("%s", strings.TrimPrefix(err.Error(), ai.ErrPromSpec.Error()+": "))
 		}
 	}

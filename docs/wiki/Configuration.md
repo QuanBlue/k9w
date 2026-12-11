@@ -80,11 +80,11 @@ A disabled feature is refused by the server, not only hidden.
 
 ## AI
 
-The simplest way is `ai.enabled=true`, then configure it in [Admin console > AI](Admin-Console). You can also give `ai.config` (providers, models and optional `apiKey`) or `ai.existingSecret`. Keys never go into the ConfigMap. Metrics history comes from a cluster's **Metrics source** in Admin > Clusters (`p`) or `ai.metrics.prometheus.url` on the primary cluster. See [AI Assistant](AI-Assistant).
+The simplest way is `ai.enabled=true`, then configure it in [Admin console > AI](Admin-Console). You can also give `ai.config` (providers, models and optional `apiKey`) or `ai.existingSecret`. Keys never go into the ConfigMap. Metrics history comes from each cluster's **Metrics source** in Admin > Clusters (`p`) or `metrics.clusters` in Helm; per-cluster enabled models can be narrowed in Admin > Clusters > **General**. See [AI Assistant](AI-Assistant).
 
 ## Right-sizing (`rightsizing`)
 
-Off by default. A super-admin can switch right-sizing on or off globally at runtime in Admin > Clusters (`Shift-r`, **Edit > Right-sizing**) across every cluster and replica without a restart; that switch overrides `rightsizing.enabled`.
+Off by default. A super-admin can switch right-sizing on or off per cluster at runtime in Admin > Clusters (**General** tab) without a restart; that per-cluster switch overrides `rightsizing.enabled`.
 
 | Value | Default | Flag | Purpose |
 |---|---|---|---|
@@ -92,7 +92,7 @@ Off by default. A super-admin can switch right-sizing on or off globally at runt
 | `rightsizing.sampleInterval` | `1m` | `--rightsizing-sample-interval` | Metrics-server sampling interval (`30s` to `10m`) when no Prometheus/VictoriaMetrics is set |
 | `rightsizing.retentionDays` | `30` | `--rightsizing-retention-days` | Days of metrics-server samples kept in `k9w-rightsizing` (`1` to `30`) |
 
-Configure a per-cluster Prometheus or VictoriaMetrics source in Admin > Clusters (`p`); if `networkPolicy.enabled` is true, allow egress with `networkPolicy.metrics`.
+Configure a per-cluster Prometheus or VictoriaMetrics source declaratively in Helm (`metrics.clusters`, rendered to ConfigMap/Secret and loaded with `--metrics-config` / `K9W_METRICS_CONFIG`, with tokens/passwords in `auth.secret`, `metrics.secrets`, `metrics.existingSecrets` or `auth.existingSecret`) or live in Admin > Clusters (`p`); if `networkPolicy.enabled` is true, allow egress with `networkPolicy.metrics`. Legacy `ai.metrics.prometheus` and `networkPolicy.prometheus` remain supported for the primary cluster with deprecation notices until migrated.
 
 ## Object change history (`history`)
 
@@ -141,7 +141,7 @@ By default (`networkPolicy.enabled: true`), the chart restricts egress ports onl
 | `networkPolicy.metrics` | `enabled: false`, `ports: [9090, 8428]` | Egress to a cluster's metrics source for right-sizing (with `rightsizing.enabled`; `strict` requires `to`) |
 | `networkPolicy.telegram` | `enabled: true`, `ports: [443]` | Egress to `api.telegram.org` (with `alerts.enabled`; `strict` requires `to`) |
 | `networkPolicy.egressToClusters` | `[]` | Egress CIDRs and ports for remote Kubernetes API servers |
-| `networkPolicy.ai`, `networkPolicy.prometheus`, `networkPolicy.audit` | `enabled: false` | Egress to AI providers, deployment Prometheus and audit webhooks |
+| `networkPolicy.ai`, `networkPolicy.audit` | `enabled: false` | Egress to AI providers and audit webhooks (per-cluster metrics sources use `networkPolicy.metrics`) |
 
 ## Backup (`backup.objectStorage`)
 

@@ -1,0 +1,115 @@
+{{- $metrics := .Values.metrics | default dict -}}
+{{- $rawClusters := $metrics.clusters | default dict -}}
+{{- $clusters := include "k9w.effectiveMetricsClusters" . | fromJson -}}
+{{- $secrets := include "k9w.metricsValueSecrets" . | fromJson -}}
+{{- if not $rawClusters -}}
+{{- if $metrics.secrets -}}
+{{- fail "metrics.secrets needs metrics.clusters" -}}
+{{- end -}}
+{{- if $metrics.existingSecrets -}}
+{{- fail "metrics.existingSecrets needs metrics.clusters" -}}
+{{- end -}}
+{{- end -}}
+{{- if $clusters -}}
+{{- $out := dict -}}
+{{- $secretsDir := or (not (empty $secrets)) (not (empty $metrics.existingSecrets)) -}}
+{{- if $secretsDir -}}
+{{- $_ := set $out "secretsDir" "/etc/k9w/metrics/secrets" -}}
+{{- end -}}
+{{- $rendered := dict -}}
+{{- range $id := (keys $clusters | sortAlpha) -}}
+{{- $k := toString $id -}}
+{{- if or (gt (len $k) 40) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $k)) -}}
+{{- fail (printf "metrics.clusters: %q is not a valid cluster id (use lowercase letters, digits and '-', at most 40 characters)" $k) -}}
+{{- end -}}
+{{- $c := index $clusters $id -}}
+{{- if not (kindIs "map" $c) -}}
+{{- fail (printf "metrics.clusters.%s must be a map" $k) -}}
+{{- end -}}
+{{- $kind := default "prometheus" $c.kind | toString | trim -}}
+{{- if not (has $kind (list "prometheus" "victoriametrics-single" "victoriametrics-cluster")) -}}
+{{- fail (printf "metrics.clusters.%s.kind: %q must be prometheus, victoriametrics-single or victoriametrics-cluster" $k $kind) -}}
+{{- end -}}
+{{- $rawURL := default "" $c.url | toString | trim -}}
+{{- if or (not $rawURL) (not (regexMatch "^https?://[^\\s?#@\\\\%]+$" $rawURL)) (regexMatch "/\\.{1,2}(/|$)" $rawURL) -}}
+{{- fail (printf "metrics.clusters.%s.url: valid http:// or https:// URL without query, fragment, credentials, percent-encoding, backslashes, or dot segments is required" $k) -}}
+{{- end -}}
+{{- $tenant := default "" $c.tenant | toString | trim -}}
+{{- if $tenant -}}
+{{- if ne $kind "victoriametrics-cluster" -}}
+{{- fail (printf "metrics.clusters.%s.tenant: only valid for kind victoriametrics-cluster" $k) -}}
+{{- end -}}
+{{- if not (regexMatch "^[0-9]{1,10}(:[0-9]{1,10})?$" $tenant) -}}
+{{- fail (printf "metrics.clusters.%s.tenant: must be accountID or accountID:projectID of digits" $k) -}}
+{{- end -}}
+{{- end -}}
+{{- if and (eq $kind "victoriametrics-cluster") (contains "/select/" $rawURL) -}}
+{{- fail (printf "metrics.clusters.%s.url: give the address of vmselect only without /select/...; tenant adds /select/<tenant>/prometheus" $k) -}}
+{{- end -}}
+{{- if and $c.caConfigMap $c.insecureSkipTLSVerify -}}
+{{- fail (printf "metrics.clusters.%s: caConfigMap and insecureSkipTLSVerify exclude each other" $k) -}}
+{{- end -}}
+{{- $auth := $c.auth | default dict -}}
+{{- $authType := default "none" $auth.type | toString | trim -}}
+{{- if not (has $authType (list "none" "bearer" "basic")) -}}
+{{- fail (printf "metrics.clusters.%s.auth.type: %q must be none, bearer or basic" $k $authType) -}}
+{{- end -}}
+{{- $username := default "" $auth.username | toString | trim -}}
+{{- if and (eq $authType "basic") (not $username) -}}
+{{- fail (printf "metrics.clusters.%s.auth.username: required for basic authentication" $k) -}}
+{{- end -}}
+{{- $authOut := dict "type" $authType -}}
+{{- if $username -}}
+{{- $_ := set $authOut "username" $username -}}
+{{- end -}}
+{{- if ne $authType "none" -}}
+{{- if $auth.existingSecret -}}
+{{- $_ := set $authOut "secretFile" (printf "/etc/k9w/metrics/secret-%s/secret" $k) -}}
+{{- else if or (hasKey $secrets $k) $metrics.existingSecrets -}}
+{{- $_ := set $authOut "secretFile" (printf "/etc/k9w/metrics/secrets/%s" $k) -}}
+{{- else -}}
+{{- fail (printf "metrics.clusters.%s: auth.type %s needs auth.secret, metrics.secrets.%s, auth.existingSecret or metrics.existingSecrets" $k $authType $k) -}}
+{{- end -}}
+{{- end -}}
+{{- $entry := dict "url" $rawURL "auth" $authOut -}}
+{{- if $c.kind -}}
+{{- $_ := set $entry "kind" $kind -}}
+{{- end -}}
+{{- if $tenant -}}
+{{- $_ := set $entry "tenant" $tenant -}}
+{{- end -}}
+{{- if $c.direct -}}
+{{- $_ := set $entry "direct" true -}}
+{{- end -}}
+{{- $filter := default "" $c.filter | toString | trim -}}
+{{- if $filter -}}
+{{- $_ := set $entry "filter" $filter -}}
+{{- end -}}
+{{- if $c.caConfigMap -}}
+{{- $_ := set $entry "caFile" (printf "/etc/k9w/metrics/ca-%s/ca.crt" $k) -}}
+{{- end -}}
+{{- if $c.insecureSkipTLSVerify -}}
+{{- $_ := set $entry "insecureSkipTLSVerify" true -}}
+{{- end -}}
+{{- if $c.timeout -}}
+{{- $_ := set $entry "timeout" ($c.timeout | toString | trim) -}}
+{{- end -}}
+{{- if $c.allowRawPromQL -}}
+{{- $_ := set $entry "allowRawPromQL" true -}}
+{{- end -}}
+{{- $_ := set $rendered $k $entry -}}
+{{- end -}}
+{{- $_ := set $out "clusters" $rendered -}}
+# Per-cluster metrics sources configuration read by --metrics-config. It holds no credentials:
+# bearer tokens / basic passwords live in Secret mounts under /etc/k9w/metrics/.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "k9w.fullname" . }}-metrics
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "k9w.labels" . | nindent 4 }}
+data:
+  config.yaml: |
+    {{- toYaml $out | nindent 4 }}
+{{- end }}

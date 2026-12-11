@@ -384,9 +384,12 @@ func TestAIConversationsFollowTheClusterSelector(t *testing.T) {
 	if _, ids := list(ClusterHeader, "prod"); len(ids) != 0 {
 		t.Fatalf("the conversation survived its deletion: %v", ids)
 	}
-	// The configuration of the assistant is not tied to a cluster.
-	if w := e.get("/api/ai/config", ClusterHeader, "nope"); w.Code != 200 {
-		t.Fatalf("config: %d %s", w.Code, w.Body)
+	// /api/ai/config is scoped to the selected cluster's access and model policy.
+	if w := e.get("/api/ai/config", ClusterHeader, "nope"); w.Code != 404 || errorCode(t, w) != "unknown_cluster" {
+		t.Fatalf("config unknown cluster: %d %s", w.Code, w.Body)
+	}
+	if w := e.get("/api/ai/config", ClusterHeader, "prod"); w.Code != 200 {
+		t.Fatalf("config prod: %d %s", w.Code, w.Body)
 	}
 }
 

@@ -245,9 +245,10 @@ export function App(props: AppProps): JSX.Element {
     saveHistory(usageHistory());
   });
   onCleanup(stopStats);
-  // Signing out ends the conversation with the session: the next account must not see it.
+  // Signing out or switching clusters ends this cluster's conversation in the tab.
+  const myCluster = props.me.clusterId ?? DEFAULT_CLUSTER;
   onCleanup(() => {
-    if (aiLoaded) void import("./ai/store").then((m) => m.disposeAiStore());
+    if (aiLoaded) void import("./ai/store").then((m) => m.disposeAiStore(myCluster));
   });
   // The cluster diagnostic of the header, read for the namespace the view is scoped to.
   const diag = createDiag(

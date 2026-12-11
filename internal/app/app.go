@@ -486,16 +486,30 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 	}
 	a.rightSizing = newRightSizing(ctx, cfg, d, factory, dataDir, now, log)
 	opts.RightSizing = a.rightSizing
-	opts.RightSizingOn = func() bool { return a.rightSizingOn(cfg) }
+	opts.RightSizingClusterOn = func(c string) bool { return a.rightSizingOnCluster(cfg, c) }
 	aiFile, err := loadAIFile(cfg, d, log)
 	if err != nil {
 		return fail(err)
 	}
+	var metricsDeploy *metricsrc.Deployment
+	if cfg.MetricsConfig != "" {
+		var merr error
+		metricsDeploy, merr = metricsrc.LoadFile(cfg.MetricsConfig)
+		if merr != nil {
+			return fail(merr)
+		}
+	}
 	// The metrics sources of the clusters: the Prometheus or VictoriaMetrics
 	// that right-sizing and the assistant ask. The store and the key come once
-	// the clusters store is set up (Configure).
+	// the clusters store is set up (Configure). Default/DefaultInfo keep a
+	// v0.1.5 Prometheus saved in Admin > AI (or --ai-config) working on the
+	// primary cluster until replaced in Admin > Clusters or --metrics-config.
 	a.sources = metricsrc.New(metricsrc.Options{
-		Net: anp, Log: log, Now: now,
+		Net:        anp,
+		Log:        log,
+		Now:        now,
+		Proxy:      reg.ServiceProxyClient,
+		Deployment: metricsDeploy,
 		Default: func() *ai.PromEndpoint {
 			if a.ai == nil {
 				return nil
@@ -506,8 +520,8 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 			if a.ai == nil {
 				return nil
 			}
-			if u, t, ok := a.ai.PromDefaultInfo(); ok {
-				return &metricsrc.DefaultInfo{URL: u, AuthType: t}
+			if u, auth, ok := a.ai.PromDefaultInfo(); ok {
+				return &metricsrc.DefaultInfo{Kind: metricsrc.KindPrometheus, URL: u, AuthType: auth}
 			}
 			return nil
 		},
@@ -517,10 +531,16 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		a.rightSizing.SetSource(func() (rightsizing.Query, string) { return a.sources.Query(clusters.DefaultID) })
 	}
 	if cfg.Features.AI {
-		svc := newAssistant(cfg, d, central.aiUsage, reg, opts.Audit, log, now, aiFile, anp, a.stats, rightSizingText(a.rightSizing), func() bool { return a.rightSizingOn(cfg) }, a.runtime)
+		svc := newAssistant(cfg, d, central.aiUsage, reg, opts.Audit, log, now, aiFile, anp, a.stats, nil, nil, a.runtime)
 		a.ai = svc
 		opts.AI = svc
-		svc.SetPromSource(a.sources.Override)
+		svc.SetPromSource(a.sources.AssistantEndpoint)
+		svc.SetPromRawAllowed(a.sources.AllowRawPromQL)
+		svc.SetRightSizingFor(a.rightSizingForCluster(cfg))
+		svc.SetClusterPolicy(func(c string) (string, []string) {
+			p := a.sources.ClusterAI(c)
+			return p.Mode, p.Models
+		})
 	}
 	vs, err := newVolumeStats(cfg, d, factory, log)
 	if err != nil {
@@ -641,7 +661,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		reg.SetProtected(cfg.ProtectedNamespaces)
 		svc.SetRights(reg.Rights)
 		ca := &clustersAPI{
-			reg: reg, svc: svc, audit: opts.Audit, now: now, log: log,
+			reg: reg, svc: svc, sources: a.sources, audit: opts.Audit, now: now, log: log,
 			limit:   newNetLimiter(cmp.Or(d.ClusterRateLimit, netLimitPerMinute), time.Minute),
 			problem: clustersProblem,
 			userExists: func(ctx context.Context, name string) (bool, error) {
@@ -674,10 +694,18 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		} else {
 			log.Info("metrics sources cannot be saved", "reason", problem)
 		}
+		aiOn := func() bool {
+			if a.runtime != nil {
+				return a.runtime.Features().AI
+			}
+			return cfg.Features.AI
+		}
 		(&metricsAPI{
 			src: a.sources, reg: reg, svc: svc, audit: opts.Audit, now: now, log: log,
 			limit:    newNetLimiter(cmp.Or(d.ClusterRateLimit, netLimitPerMinute), time.Minute),
 			deployOn: cfg.Features.RightSizing,
+			ai:       a.ai,
+			aiOn:     aiOn,
 		}).mount(adm)
 		// Scheduled backups to object storage and restores from the bucket
 		// (ADR 0017); the routes answer "not configured" without a bucket.
@@ -801,6 +829,9 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 	// A removed cluster, or one whose credentials changed, ends what is open on it.
 	reg.OnGone(func(id string) {
 		srv.CloseCluster(id)
+		if a.sources != nil {
+			a.sources.Forget(id)
+		}
 		if a.alerts != nil {
 			a.alerts.Kick()
 		}

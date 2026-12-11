@@ -202,14 +202,14 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, id kube.Identi
 	// It is offered only when a provider with a model is set up: with none,
 	// the panel would have nothing to ask. ai says why, so the browser can
 	// tell "off" from "not configured yet".
-	features := s.features()
+	features := s.featuresFor(id.Cluster)
 	type aiState struct {
 		Enabled    bool `json:"enabled"`
 		Configured bool `json:"configured"`
 	}
 	var ai *aiState // absent while the assistant is off on this server
 	if features.AI && s.ai != nil {
-		ai = &aiState{Enabled: true, Configured: s.ai.Configured()}
+		ai = &aiState{Enabled: true, Configured: s.ai.ConfiguredFor(id.Cluster)}
 	}
 	features.AI = ai != nil && ai.Configured && s.ai.Allowed(id)
 	writeJSON(w, http.StatusOK, struct {

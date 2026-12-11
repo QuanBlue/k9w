@@ -41,8 +41,8 @@ const primary: AdminCluster = {
 
 describe("clusterEdit pure helpers", () => {
   it("filters tabs by role and supports pluggable extra tabs (e.g. Alerts)", () => {
-    expect(visibleTabsFor(remote, false).map((t) => t.id)).toEqual(["general", "access", "metrics", "rightsizing"]);
-    expect(visibleTabsFor(primary, false).map((t) => t.id)).toEqual(["general", "access", "metrics", "rightsizing"]);
+    expect(visibleTabsFor(remote, false).map((t) => t.id)).toEqual(["general", "access", "metrics"]);
+    expect(visibleTabsFor(primary, false).map((t) => t.id)).toEqual(["general", "access", "metrics"]);
     expect(visibleTabsFor(remote, true).map((t) => t.id)).toEqual(["general", "access", "metrics"]);
     expect(visibleTabsFor(primary, true).map((t) => t.id)).toEqual(["general", "access", "metrics"]);
 
@@ -59,7 +59,7 @@ describe("clusterEdit pure helpers", () => {
       dirty: () => false,
       render: () => null,
     };
-    expect(visibleTabsFor(remote, false, [alertsTab]).map((t) => t.id)).toEqual(["general", "access", "metrics", "rightsizing", "alerts"]);
+    expect(visibleTabsFor(remote, false, [alertsTab]).map((t) => t.id)).toEqual(["general", "access", "metrics", "alerts"]);
     expect(visibleTabsFor(remote, true, [superOnlyExtra]).map((t) => t.id)).toEqual(["general", "access", "metrics"]);
     expect(visibleTabsFor(remote, false, [superOnlyExtra]).map((t) => t.id)).toContain("alerts");
   });
@@ -70,21 +70,23 @@ describe("clusterEdit pure helpers", () => {
 
     expect(initialTabFor(all, "metrics")).toBe("metrics");
     expect(initialTabFor(all, "look")).toBe("general");
-    expect(initialTabFor(all, "rbac")).toBe("access");
+    expect(initialTabFor(all, "rightsizing")).toBe("general");
+    expect(initialTabFor(all, "ai")).toBe("general");
+    expect(initialTabFor(all, "rbac", false)).toBe("access");
     expect(initialTabFor([...all, { id: "rbac", label: "RBAC" }], "rbac")).toBe("rbac");
-    expect(initialTabFor(restr, "rbac")).toBe("general");
+    expect(initialTabFor(restr, "rbac", true)).toBe("general");
     expect(initialTabFor([], "metrics")).toBe("general");
 
     expect(stepTab(all, "general", 1)).toBe("access");
-    expect(stepTab(all, "general", -1)).toBe("rightsizing");
-    expect(stepTab(all, "rightsizing", 1)).toBe("general");
+    expect(stepTab(all, "general", -1)).toBe("metrics");
+    expect(stepTab(all, "metrics", 1)).toBe("general");
     expect(stepTab([], "general", 1)).toBe("general");
 
-    expect(tabIndexFromKey("1", 4)).toBe(0);
-    expect(tabIndexFromKey("4", 4)).toBe(3);
-    expect(tabIndexFromKey("5", 4)).toBe(-1);
-    expect(tabIndexFromKey("0", 4)).toBe(-1);
-    expect(tabIndexFromKey("a", 4)).toBe(-1);
+    expect(tabIndexFromKey("1", 3)).toBe(0);
+    expect(tabIndexFromKey("3", 3)).toBe(2);
+    expect(tabIndexFromKey("4", 3)).toBe(-1);
+    expect(tabIndexFromKey("0", 3)).toBe(-1);
+    expect(tabIndexFromKey("a", 3)).toBe(-1);
   });
 
   it("builds General form, validates without label/color, and builds General body for super-admin and restricted admin", () => {
@@ -107,7 +109,7 @@ describe("clusterEdit pure helpers", () => {
   });
 
   it("orders saves safely for remote and primary clusters", () => {
-    expect(saveOrderFor(["rightsizing", "access", "general", "look"], false)).toEqual(["general", "look", "access", "rightsizing"]);
+    expect(saveOrderFor(["rightsizing", "access", "general", "look"], false)).toEqual(["general", "look", "rightsizing", "access"]);
     expect(saveOrderFor(["general", "access", "look", "metrics"], true)).toEqual(["look", "access", "metrics", "general"]);
     expect(saveOrderFor(["alerts", "general"], true)).toEqual(["alerts", "general"]);
     // Unknown future tab id still appended
@@ -125,7 +127,7 @@ describe("clusterEdit pure helpers", () => {
     expect(partialSaveSummary(["General"], [])).toBe("Saved: General.");
     expect(partialSaveSummary([], [])).toBe("");
 
-    const labels = Object.fromEntries(CLUSTER_EDIT_TABS.map((t) => [t.id, t.label]));
+    const labels = { ...Object.fromEntries(CLUSTER_EDIT_TABS.map((t) => [t.id, t.label])), look: "Label & colour", rightsizing: "Right-sizing", ai: "AI models" };
     expect(saveFlashText("prod", ["general"], labels)).toEqual({ text: "cluster prod saved", kind: "info" });
     expect(saveFlashText("prod", ["access"], labels, { rbacStale: false })).toEqual({ text: "access to prod saved", kind: "info" });
     expect(saveFlashText("prod", ["access"], labels, { rbacStale: true })).toEqual({
@@ -142,19 +144,23 @@ describe("clusterEdit pure helpers", () => {
       kind: "info",
     });
     expect(saveFlashText("prod", ["rightsizing"], labels, { sizingEnabled: true })).toEqual({
-      text: "right-sizing is on: every replica follows within seconds; reload the page to see its command",
+      text: "right-sizing for prod is on; reload the page if this is the active cluster",
       kind: "info",
     });
-    expect(saveFlashText("prod", ["rightsizing"], labels, { sizingEnabled: false }).text).toContain("right-sizing is off");
+    expect(saveFlashText("prod", ["rightsizing"], labels, { sizingEnabled: false }).text).toContain("right-sizing for prod is off");
+    expect(saveFlashText("prod", ["ai"], labels)).toEqual({
+      text: "AI assistant models of prod saved",
+      kind: "info",
+    });
 
     // Multi-tab flash and unknown label fallback
     expect(saveFlashText("prod", ["general", "access", "rightsizing"], labels, { rbacStale: true, sizingEnabled: true })).toEqual({
-      text: "cluster prod saved (General, Access, Right-sizing); its RBAC manifest is out of date: apply it on the cluster; right-sizing is on on every replica",
+      text: "cluster prod saved (General, Access, Right-sizing); its RBAC manifest is out of date: apply it on the cluster; right-sizing is on",
       kind: "warn",
     });
     expect(saveFlashText("prod", ["alerts"], {})).toEqual({ text: "cluster prod saved (alerts)", kind: "info" });
     expect(saveFlashText("prod", ["general", "rightsizing"], labels, { sizingEnabled: false })).toEqual({
-      text: "cluster prod saved (General, Right-sizing); right-sizing is off on every replica",
+      text: "cluster prod saved (General, Right-sizing); right-sizing is off",
       kind: "info",
     });
   });

@@ -4,8 +4,9 @@
 
 import { createSignal, onMount, Show, type JSX } from "solid-js";
 import type { AdminCluster, MetricsBody, MetricsStored, MetricsTest, MetricsView } from "../api";
-import { emptyMetricsForm, METRICS_AUTHS, METRICS_KINDS, metricsBody, metricsForm, metricsProblem, metricsSourceText, metricsTestSummary, type MetricsForm } from "../metrics";
+import { emptyMetricsForm, isInClusterSvcUrl, METRICS_AUTHS, metricsBody, metricsForm, metricsProblem, metricsSourceText, metricsTestSummary, type MetricsForm } from "../metrics";
 import { isDirty } from "../dirty";
+import { Check } from "./Check";
 import { Modal, useDiscardGuard } from "./Dialogs";
 import { Select } from "./Select";
 
@@ -32,9 +33,16 @@ export function MetricsDialog(props: {
   const guard = useDiscardGuard(() => isDirty(initial(), f()), () => props.onCancel());
   const stored = (): MetricsStored | undefined => view()?.override;
 
+  const isRemoteSvc = () => props.cluster.id !== "default" && !f().direct && isInClusterSvcUrl(f().url);
+
   function set<K extends keyof MetricsForm>(k: K, v: MetricsForm[K]) {
-    setF({ ...f(), [k]: v });
-    if (k === "authType") setEditingSecret(false);
+    const prevAuth = f().authType;
+    let next: MetricsForm = { ...f(), [k]: v };
+    if (props.cluster.id !== "default" && !next.direct && isInClusterSvcUrl(next.url)) {
+      next = { ...next, authType: "none", username: "", secret: "" };
+    }
+    setF(next);
+    if (k === "authType" || next.authType !== prevAuth) setEditingSecret(false);
     setTestedKey("");
     setErr("");
     setNote("");
@@ -80,7 +88,7 @@ export function MetricsDialog(props: {
 
   async function save() {
     if (busy()) return;
-    const problem = metricsProblem(f(), stored());
+    const problem = metricsProblem(f(), stored(), props.cluster.id);
     if (problem) return setErr(problem);
     setErr("");
     setBusy(true);
@@ -99,7 +107,7 @@ export function MetricsDialog(props: {
 
   async function test() {
     if (busy()) return;
-    const problem = metricsProblem(f(), stored());
+    const problem = metricsProblem(f(), stored(), props.cluster.id);
     if (problem) return setErr(problem);
     setErr("");
     setBusy(true);
@@ -127,13 +135,9 @@ export function MetricsDialog(props: {
         >
           <div class="cl-hint">
             Now: {metricsSourceText(view())}.
-            <Show when={view()?.default && view()?.source !== "override"}> Saving here replaces the deployment's Prometheus for this cluster.</Show>
+            <Show when={view()?.default && view()?.source !== "override"}> Saving here replaces the deployment's metrics source for this cluster.</Show>
           </div>
           <div class="cl-grid">
-            <label for="ms-kind">Kind</label>
-            <div class="cl-ctl">
-              <Select id="ms-kind" value={f().kind} options={METRICS_KINDS} onChange={(v) => set("kind", v as MetricsForm["kind"])} />
-            </div>
             <label for="ms-url">Address</label>
             <div class="cl-ctl">
               <input
@@ -144,18 +148,27 @@ export function MetricsDialog(props: {
                 value={f().url}
                 onInput={(e) => set("url", e.currentTarget.value)}
               />
-              <div class="cl-hint">of the server, or of the vmselect of a VictoriaMetrics cluster (without /select/...)</div>
+              <div class="cl-hint">Prometheus, VictoriaMetrics, Mimir, or Thanos URL (Grafana style; e.g. http://vmselect:8481/select/0/prometheus)</div>
             </div>
-            <Show when={f().kind === "victoriametrics-cluster"}>
-              <label for="ms-tenant">Tenant</label>
+            <Show when={props.cluster.id !== "default"}>
+              <span class="cl-label">Routing</span>
               <div class="cl-ctl">
-                <input id="ms-tenant" autocomplete="off" spellcheck={false} placeholder="0" value={f().tenant} onInput={(e) => set("tenant", e.currentTarget.value)} />
-                <div class="cl-hint">accountID or accountID:projectID; 0 when empty</div>
+                <Check id="ms-direct" class="check" checked={f().direct} onChange={(v) => set("direct", v)}>
+                  <span class="acct-group">direct connection (do not proxy via Kubernetes API server)</span>
+                </Check>
+                <Show when={isRemoteSvc()}>
+                  <div class="cl-hint">In-cluster .svc URLs on remote clusters proxy through the Kubernetes API server (authentication locked to none).</div>
+                </Show>
               </div>
             </Show>
+            <label for="ms-filter">PromQL filter</label>
+            <div class="cl-ctl">
+              <input id="ms-filter" autocomplete="off" spellcheck={false} placeholder='cluster="prod"' value={f().filter} onInput={(e) => set("filter", e.currentTarget.value)} />
+              <div class="cl-hint">optional label selector injected into every query (for a centralized server)</div>
+            </div>
             <label for="ms-auth">Authentication</label>
             <div class="cl-ctl">
-              <Select id="ms-auth" value={f().authType} options={METRICS_AUTHS} onChange={(v) => set("authType", v as MetricsForm["authType"])} />
+              <Select id="ms-auth" disabled={isRemoteSvc()} value={f().authType} options={METRICS_AUTHS} onChange={(v) => set("authType", v as MetricsForm["authType"])} />
             </div>
             <Show when={f().authType === "basic"}>
               <label for="ms-user">User</label>
@@ -170,7 +183,8 @@ export function MetricsDialog(props: {
                   const canMask = () =>
                     stored()?.secret === "set" &&
                     f().authType === stored()?.authType &&
-                    f().url.trim() === (stored()?.url ?? "").trim();
+                    f().url.trim() === (stored()?.url ?? "").trim() &&
+                    f().direct === !!stored()?.direct;
                   return (
                     <Show
                       when={!canMask() || editingSecret() || f().secret !== ""}
@@ -231,10 +245,9 @@ export function MetricsDialog(props: {
             </div>
             <span class="cl-label">TLS</span>
             <div class="cl-ctl">
-              <label class="check">
-                <input type="checkbox" checked={f().insecure} onChange={(e) => set("insecure", e.currentTarget.checked)} />
+              <Check id="ms-insecure" class="check" checked={f().insecure} onChange={(v) => set("insecure", v)}>
                 <span class="acct-group">skip certificate check</span>
-              </label>
+              </Check>
               <Show when={f().insecure}>
                 <div class="cl-warn" role="alert">
                   Warning: the answers and the credential can be read or changed on the way. Use it for a throwaway test only.

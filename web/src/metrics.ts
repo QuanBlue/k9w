@@ -1,13 +1,7 @@
 // The metrics source form of Admin > Clusters, without the DOM: the form's state, its request body
 // and the one-line summary of a test. The secret is only ever typed here; a stored one is "set".
 
-import type { MetricsAuth, MetricsBody, MetricsKind, MetricsStored, MetricsTest, MetricsView } from "./api";
-
-export const METRICS_KINDS: { value: MetricsKind; label: string }[] = [
-  { value: "prometheus", label: "Prometheus" },
-  { value: "victoriametrics-single", label: "VictoriaMetrics (single node)" },
-  { value: "victoriametrics-cluster", label: "VictoriaMetrics (cluster, vmselect)" },
-];
+import type { MetricsAuth, MetricsBody, MetricsStored, MetricsTest, MetricsView } from "./api";
 
 export const METRICS_AUTHS: { value: MetricsAuth; label: string }[] = [
   { value: "none", label: "none" },
@@ -16,9 +10,9 @@ export const METRICS_AUTHS: { value: MetricsAuth; label: string }[] = [
 ];
 
 export interface MetricsForm {
-  kind: MetricsKind;
   url: string;
-  tenant: string;
+  direct: boolean;
+  filter: string;
   authType: MetricsAuth;
   username: string;
   /** Typed here; empty keeps the stored one. */
@@ -28,14 +22,41 @@ export interface MetricsForm {
   timeout: string;
 }
 
-export const emptyMetricsForm = (): MetricsForm => ({ kind: "prometheus", url: "", tenant: "", authType: "none", username: "", secret: "", caPEM: "", insecure: false, timeout: "" });
+export const emptyMetricsForm = (): MetricsForm => ({
+  url: "",
+  direct: false,
+  filter: "",
+  authType: "none",
+  username: "",
+  secret: "",
+  caPEM: "",
+  insecure: false,
+  timeout: "",
+});
+
+/** Reports whether url uses an in-cluster Kubernetes service DNS name (*.svc or *.svc.<domain>). */
+export function isInClusterSvcUrl(rawUrl: string): boolean {
+  try {
+    const u = new URL(rawUrl.trim());
+    if (u.protocol !== "http:" && u.protocol !== "https:") return false;
+    const host = u.hostname.toLowerCase().replace(/\.$/, "");
+    return host.endsWith(".svc") || host.includes(".svc.");
+  } catch {
+    return false;
+  }
+}
 
 export function metricsForm(v: MetricsStored | undefined): MetricsForm {
   if (!v) return emptyMetricsForm();
+  let url = v.url;
+  // Migrate legacy victoriametrics-cluster records into the Grafana-style URL when opened.
+  if (v.kind === "victoriametrics-cluster" && url && !url.includes("/select/")) {
+    url = `${url.replace(/\/+$/, "")}/select/${v.tenant || "0"}/prometheus`;
+  }
   return {
-    kind: v.kind,
-    url: v.url,
-    tenant: v.tenant ?? "",
+    url,
+    direct: !!v.direct,
+    filter: v.filter ?? "",
     authType: v.authType,
     username: v.username ?? "",
     secret: "",
@@ -46,32 +67,56 @@ export function metricsForm(v: MetricsStored | undefined): MetricsForm {
 }
 
 /** What the form can say is wrong before the server does; "" when nothing. */
-export function metricsProblem(f: MetricsForm, stored: MetricsStored | undefined): string {
+export function metricsProblem(f: MetricsForm, stored: MetricsStored | undefined, clusterId?: string): string {
   const url = f.url.trim();
   if (url === "") return "the address is required";
   if (!/^https?:\/\//i.test(url)) return "the address starts with http:// or https://";
+  let parsed: URL;
   try {
-    new URL(url);
+    parsed = new URL(url);
   } catch {
     return "the address is not a valid URL";
   }
+  if (parsed.username || parsed.password || parsed.search || parsed.hash) {
+    return "the address cannot hold credentials, query parameters or a fragment";
+  }
+  if (isInClusterSvcUrl(url)) {
+    const parts = parsed.hostname.toLowerCase().replace(/\.$/, "").split(".");
+    if (parts.length < 3 || parts[2] !== "svc") {
+      return "in-cluster service hostnames must have the form <service>.<namespace>.svc[.cluster.local]";
+    }
+    const rawRest = url.slice(url.indexOf("://") + 3);
+    const slash = rawRest.indexOf("/");
+    const rawPath = slash >= 0 ? rawRest.slice(slash) : "";
+    if (/[\\?%#]/.test(rawPath) || /(?:^|\/)\.{1,2}(?:\/|$)/.test(rawPath) || rawPath.includes("//")) {
+      return "in-cluster service path cannot contain dot segments, percent-encoding, backslashes, or empty segments";
+    }
+    if (clusterId && clusterId !== "default" && !f.direct && f.authType !== "none") {
+      return 'in-cluster .svc URLs on remote clusters proxy through the Kubernetes API server, which requires authentication "none" (or enable direct connection)';
+    }
+  }
   if (f.authType === "basic" && f.username.trim() === "") return "basic authentication needs a user name";
-  if (f.authType !== "none" && f.secret.trim() === "" && !(stored && stored.authType === f.authType && stored.secret === "set" && stored.url === url)) {
+  const sameTarget =
+    !!stored &&
+    stored.authType === f.authType &&
+    stored.secret === "set" &&
+    stored.url === url &&
+    !!stored.direct === f.direct;
+  if (f.authType !== "none" && f.secret.trim() === "" && !sameTarget) {
     return "type the " + (f.authType === "basic" ? "password" : "token") + ": it is not shown again";
   }
-  if (f.kind === "victoriametrics-cluster" && f.tenant.trim() !== "" && !/^\d+(:\d+)?$/.test(f.tenant.trim())) return "the tenant is an account id, or account:project, of digits";
   return "";
 }
 
 /** The request of a save or a test. A secret that was not typed is left out. */
 export function metricsBody(f: MetricsForm): MetricsBody {
   const b: MetricsBody = {
-    kind: f.kind,
     url: f.url.trim(),
     authType: f.authType,
     insecureSkipTLSVerify: f.insecure,
   };
-  if (f.kind === "victoriametrics-cluster" && f.tenant.trim() !== "") b.tenant = f.tenant.trim();
+  if (f.direct) b.direct = true;
+  if (f.filter.trim() !== "") b.filter = f.filter.trim();
   if (f.authType === "basic") b.username = f.username.trim();
   if (f.caPEM.trim() !== "") b.caPEM = f.caPEM.trim();
   if (f.timeout.trim() !== "") b.timeout = f.timeout.trim();
@@ -90,7 +135,11 @@ export function metricsTestSummary(t: MetricsTest): string {
 /** The one-line description of where the cluster's metrics come from. */
 export function metricsSourceText(v: MetricsView | undefined): string {
   if (!v) return "";
-  if (v.source === "override" && v.override) return `${v.override.kind} (set here)`;
-  if (v.source === "default") return "the Prometheus of the deployment";
-  return "none: right-sizing uses metrics-server, and the sections that need Prometheus say so";
+  if (v.source === "override" && v.override) {
+    return v.override.filter ? `Prometheus-compatible (set here, filter ${v.override.filter})` : "Prometheus-compatible (set here)";
+  }
+  if (v.source === "default") {
+    return v.default?.filter ? `from deployment (filter ${v.default.filter})` : "Prometheus-compatible (of the deployment)";
+  }
+  return "none: right-sizing uses metrics-server on primary cluster, and AI metrics queries are off";
 }

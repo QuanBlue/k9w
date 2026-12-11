@@ -10,7 +10,7 @@ import { takeSettingFocus } from "../../adminSettings";
 import { adminRoute } from "../../admin";
 import * as adminApi from "../adminApi";
 import AdminAI from "./AdminAI";
-import { emptyProm, type AdminAIView } from "./form";
+import type { AdminAIView } from "./form";
 import type { AiKeep } from "./keep";
 import { createAiAdminStore, type AiAdminApi } from "./store";
 
@@ -188,6 +188,7 @@ function mountAdmin(opts: { api?: AiAdminApi; keep?: AiKeep; navigate?: (r: unkn
 
   const flash = vi.fn();
   const back = vi.fn();
+  const navigate = vi.fn();
   let viewHandle: any = null;
   let guardFn: ((to: string, go: () => void) => boolean) | null = null;
   const setGuard = vi.fn((fn: (to: string, go: () => void) => boolean) => {
@@ -200,7 +201,7 @@ function mountAdmin(opts: { api?: AiAdminApi; keep?: AiKeep; navigate?: (r: unkn
     flash,
     back,
     setView: vi.fn((v) => (viewHandle = v)),
-    router: { setGuard, ...(opts.navigate ? { navigate: opts.navigate } : {}) },
+    router: { setGuard, navigate: opts.navigate ?? navigate },
   } as unknown as Env;
 
   let storeDispose: (() => void) | undefined;
@@ -238,6 +239,7 @@ function mountAdmin(opts: { api?: AiAdminApi; keep?: AiKeep; navigate?: (r: unkn
     keep,
     flash,
     back,
+    navigate,
     act,
     getGuard: () => guardFn,
     cleanup,
@@ -568,15 +570,8 @@ describe("AdminAI", () => {
     m.cleanup();
   });
 
-  it("exercises groups, guardrails, Prometheus metrics, limits, conflict reload, LeaveDialog, and beforeunload", async () => {
-    const viewWithProm = sampleView({
-      config: {
-        ...sampleView().config,
-        metrics: { prometheus: { ...emptyProm(), url: "https://prom.local", authType: "bearer" } },
-      },
-      metricsSecret: "web",
-    });
-    const api = makeApi(viewWithProm);
+  it("exercises groups, guardrails, per-cluster metrics link, limits, conflict reload, LeaveDialog, and beforeunload", async () => {
+    const api = makeApi();
     const m = mountAdmin({ api });
     await flush();
 
@@ -592,62 +587,12 @@ describe("AdminAI", () => {
     offRadio.props.onChange();
     expect(textOf(m.root)).toContain("Guardrails are off");
 
-    // Metrics section: URL (plain http triggers warning & promMoved), authType -> basic, username, timeout,
-    // secret set/delete, CA PEM, insecureSkipTLSVerify, allowRawPromQL, Test connection (ok & err).
+    // Metrics section: read-only per-cluster notice + button navigating to Admin > Clusters.
     find(m.root, (n) => n.props.id === "aia-row-metrics")!.props.onClick();
-    find(m.root, (n) => n.props.id === "aia-prom-url")!.props.onInput({ currentTarget: { value: "http://prom.local:9090" } });
-    expect(textOf(m.root)).toContain("plain http");
-    expect(textOf(m.root)).toContain("moves this to another server");
-
-    const authSel = find(m.root, (n) => n.props.id === "aia-prom-auth")!;
-    selectOption(authSel, m.root, 2); // basic
-    find(m.root, (n) => n.props.id === "aia-prom-user")!.props.onInput({ currentTarget: { value: "admin" } });
-    find(m.root, (n) => n.props.id === "aia-prom-timeout")!.props.onInput({ currentTarget: { value: "15s" } });
-    find(m.root, (n) => n.props.id === "aia-prom-ca")!.props.onInput({ currentTarget: { value: "-----BEGIN CERTIFICATE-----\nX\n-----END CERTIFICATE-----" } });
-    find(m.root, (n) => n.props.id === "aia-prom-insecure")!.props.onChange({ currentTarget: { checked: true } });
-    find(m.root, (n) => n.props.id === "aia-prom-raw")!.props.onChange({ currentTarget: { checked: true } });
-    expect(textOf(m.root)).toContain("certificate of the Prometheus is not checked");
-    expect(textOf(m.root)).toContain("Raw PromQL is not limited");
-
-    // Stored metrics secret starts masked; Edit -> Cancel -> Edit reveals #aia-prom-secret.
-    expect(textOf(m.root)).toContain("••••••••••••");
-    find(m.root, (n) => hasClass(n, "aia-mkey-edit"))!.props.onClick();
-    find(m.root, (n) => hasClass(n, "aia-mkey-cancel"))!.props.onClick();
-    expect(find(m.root, (n) => n.props.id === "aia-prom-secret")).toBeUndefined();
-    find(m.root, (n) => hasClass(n, "aia-mkey-edit"))!.props.onClick();
-
-    // Set metrics secret via button and Enter key, then delete via confirm dialog.
-    const mKeyInp = decorateNode(find(m.root, (n) => n.props.id === "aia-prom-secret")!);
-    mKeyInp.value = "prom-pass-123";
-    const mKeyBtn = find(m.root, (n) => hasClass(n, "aia-mkey-set"))!;
-    mKeyBtn.props.onClick({ currentTarget: decorateNode(mKeyBtn) });
-    await flush();
-    expect(api.setMetricsSecret).toHaveBeenCalledWith("prom-pass-123");
-
-    const listEl = decorateNode(find(m.root, (n) => n.props.id === "aiadmin-list")!);
-    mKeyInp.value = "prom-pass-456";
-    listEl.props["on:keydown"]({ target: mKeyInp, key: "Enter", preventDefault: vi.fn(), stopPropagation: vi.fn() });
-    await flush();
-
-    find(m.root, (n) => hasClass(n, "aia-mkey-del"))!.props.onClick();
-    expect(textOf(m.root)).toContain("Delete the Prometheus secret");
-    find(m.root, (n) => n.tag === "form")!.props.onSubmit({ preventDefault: vi.fn() });
-    await flush();
-    expect(api.deleteMetricsSecret).toHaveBeenCalled();
-
-    // Test connection button (ok with version, then error).
-    const testBtn = find(m.root, (n) => n.props.id === "aia-prom-test")!;
-    testBtn.props.onClick();
-    await flush();
-    expect(textOf(m.root)).toContain("ok, 18 ms, Prometheus 2.50.0");
-
-    (api.checkMetrics as any).mockResolvedValueOnce({ ok: false, error: "conn refused" });
-    testBtn.props.onClick();
-    await flush();
-    expect(textOf(m.root)).toContain("failed: conn refused");
-
-    // Toggle Prometheus off.
-    find(m.root, (n) => n.props.id === "aia-prom-on")!.props.onChange({ currentTarget: { checked: false } });
+    expect(textOf(m.root)).toContain("Metrics (per cluster)");
+    expect(find(m.root, (n) => n.props.id === "aia-prom-url")).toBeUndefined();
+    find(m.root, (n) => n.props.id === "aia-open-clusters")!.props.onClick({ stopPropagation: vi.fn() });
+    expect(m.navigate).toHaveBeenCalledWith(adminRoute("clusters"));
 
     // Global, own-key, group, and user limits.
     const globRow = find(m.root, (n) => n.props.id === "aia-row-lim-global")!;
@@ -908,9 +853,10 @@ describe("AdminAI", () => {
     const m = mountAdmin({ api: api1 });
     await flush();
 
-    // Verify openai placeholder, freeGroups empty (devs already in groupLimits), metricsSecret === "web"
+    // Verify openai placeholder, freeGroups empty (devs already in groupLimits), web key Delete key button
     expect(all(m.root, (n) => hasClass(n, "aia-url")).some((n) => String(n.props.placeholder).includes("api.openai.com"))).toBe(true);
-    expect(textOf(m.root)).toContain("Delete secret");
+    expect(textOf(m.root)).toContain("Delete key");
+    expect(textOf(m.root)).toContain("Metrics (per cluster)");
 
     // aiaReset when source === "none" warns "no configuration was saved on the web"
     m.act("aiaReset");
@@ -940,26 +886,6 @@ describe("AdminAI", () => {
     const keySetBtn = find(m.root, (n) => hasClass(n, "aia-key-set"))! as any;
     keySetBtn.parentElement = { querySelector: () => keyInput };
     keySetBtn.props.onClick({ currentTarget: keySetBtn });
-    await flush();
-
-    // submitMetricsSecret failure
-    find(m.root, (n) => hasClass(n, "aia-mkey-edit"))!.props.onClick();
-    const mkeyInput = decorateNode(find(m.root, (n) => hasClass(n, "aia-mkey-input"))!);
-    mkeyInput.value = "tok-fail";
-    const mkeySetBtn = find(m.root, (n) => hasClass(n, "aia-mkey-set"))! as any;
-    mkeySetBtn.parentElement = { querySelector: () => mkeyInput };
-    mkeySetBtn.props.onClick({ currentTarget: mkeySetBtn });
-    await flush();
-
-    // checkMetrics with no version
-    const mCheckBtn = all(m.root, (n) => n.tag === "button").find((b) => textOf(b).includes("Test connection"))!;
-    mCheckBtn.props.onClick();
-    await flush();
-    expect(textOf(m.root)).toContain("ok, 7 ms");
-
-    // deleteMetricsSecret failure via confirm dialog
-    find(m.root, (n) => hasClass(n, "aia-mkey-del"))!.props.onClick();
-    find(m.root, (n) => n.tag === "form")!.props.onSubmit({ preventDefault: vi.fn() });
     await flush();
 
     // deleteKey failure via confirm dialog
@@ -1061,12 +987,8 @@ describe("AdminAI", () => {
     const m = mountAdmin({ api });
     await flush();
 
-    // 1) Toggle Prometheus on with bearer auth when saved config had no metrics (hits savedProm ?? null and metricsSecret ?? "")
-    const promToggle = find(find(m.root, (n) => hasClass(n, "aia-metrics"))!, (n) => n.tag === "input")!;
-    promToggle.props.onChange({ currentTarget: { checked: true } });
-    m.keep.store!.edit((f) => ({ ...f, metrics: { ...f.metrics!, authType: "bearer" } }));
-    await flush();
-    expect(find(m.root, (n) => hasClass(n, "aia-mkey-input"))!.props.placeholder).toContain("paste it");
+    // 1) Read-only Metrics (per cluster) section renders even when legacy view omits metrics/metricsSecret
+    expect(find(m.root, (n) => n.props.id === "aia-open-clusters")).toBeDefined();
 
     // 2) Move to model row (p0m0) and run aiaCheck -> err state renders "failed: bad key"
     find(m.root, (n) => n.props.id === "aia-row-p0m0")!.props.onClick();
@@ -1356,28 +1278,6 @@ describe("AdminAI: before the settings load, odd providers, repeated confirms", 
     expect(api.setKey).toHaveBeenCalledWith("claude", "sk-untested");
     expect(find(m.root, (n) => hasClass(n, "aia-key-masked"))).toBeDefined();
 
-    // 9. Prometheus metrics: editing clears previous ok badge, failed auto-test blocks save, passing auto-test saves config + secret.
-    find(m.root, (n) => n.props.id === "aia-prom-on")!.props.onChange({ currentTarget: { checked: true } });
-    find(m.root, (n) => n.props.id === "aia-prom-url")!.props.onInput({ currentTarget: { value: "https://prom.new:9090" } });
-    selectOption(find(m.root, (n) => n.props.id === "aia-prom-auth")!, m.root, 1); // bearer
-    find(m.root, (n) => hasClass(n, "aia-mkey-edit"))?.props.onClick();
-    const pSec = decorateNode(find(m.root, (n) => n.props.id === "aia-prom-secret")!);
-    pSec.value = "prom-tok-xyz";
-    (api.checkMetrics as any).mockResolvedValueOnce({ ok: false, error: "connection refused" });
-    m.act("aiaSave");
-    await flush();
-    expect(api.checkMetrics).toHaveBeenCalledWith(expect.objectContaining({ url: "https://prom.new:9090", secret: "prom-tok-xyz" }));
-    expect(pSec.value).toBe("prom-tok-xyz"); // preserved on failure
-    expect(api.put).toHaveBeenCalledTimes(1);
-
-    (api.checkMetrics as any).mockResolvedValueOnce({ ok: true, ms: 9, version: "2.51.0" });
-    (api.put as any).mockImplementationOnce(async (doc: any) => ({ ...sampleView(), config: doc }));
-    m.act("aiaSave");
-    await flush();
-    expect(api.put).toHaveBeenCalledTimes(2);
-    expect(api.setMetricsSecret).toHaveBeenCalledWith("prom-tok-xyz");
-    expect(pSec.value).toBe("");
-
     m.cleanup();
   });
 
@@ -1433,36 +1333,8 @@ describe("AdminAI: before the settings load, odd providers, repeated confirms", 
     m.cleanup();
   });
 
-  it("handles metrics save validation/secret failures, stale listModels/rejected key tests, missing key element, and disabled banner jump", async () => {
-    // 1) Metrics problem during aiaSave skips checkMetrics; setMetricsSecret failure stops saveAll cleanly
-    const api1 = makeApi(sampleView(), {
-      setMetricsSecret: vi.fn(async () => {
-        throw new Error("secret store down");
-      }),
-    });
-    const m1 = mountAdmin({ api: api1 });
-    await flush();
-    find(m1.root, (n) => n.props.id === "aia-prom-on")!.props.onChange({ currentTarget: { checked: true } });
-    // Empty URL produces a metrics.url validation problem in st.problems()
-    m1.act("aiaSave");
-    await flush();
-    expect(api1.checkMetrics).not.toHaveBeenCalled();
-    expect(api1.put).not.toHaveBeenCalled();
-
-    // Fix URL + bearer secret, then fail setMetricsSecret on save
-    find(m1.root, (n) => n.props.id === "aia-prom-url")!.props.onInput({ currentTarget: { value: "https://prom.local:9090" } });
-    selectOption(find(m1.root, (n) => n.props.id === "aia-prom-auth")!, m1.root, 1);
-    find(m1.root, (n) => hasClass(n, "aia-mkey-edit"))?.props.onClick();
-    const pSec = decorateNode(find(m1.root, (n) => n.props.id === "aia-prom-secret")!);
-    pSec.value = "prom-secret-1";
-    (api1.put as any).mockImplementationOnce(async (doc: any) => ({ ...sampleView(), config: doc }));
-    m1.act("aiaSave");
-    await flush();
-    expect(api1.setMetricsSecret).toHaveBeenCalledWith("prom-secret-1");
-    expect(pSec.value).toBe("prom-secret-1");
-    m1.cleanup();
-
-    // 2) Stale listModels resolve & stale rejection + missing key element during testKey
+  it("handles stale listModels/rejected key tests, missing key element, and disabled banner jump", async () => {
+    // Stale listModels resolve & stale rejection + missing key element during testKey
     let resolveModels!: (m: { id: string; label: string }[]) => void;
     let rejectModels!: (e: unknown) => void;
     let modelCall = 0;

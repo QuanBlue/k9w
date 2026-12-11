@@ -99,6 +99,15 @@ func TestMetricsSourceSealedAndAudited(t *testing.T) {
 	}
 	expect(t, keep(root.post(path+"/test", `{"config":{"kind":"prometheus","url":"`+prom.srv.URL+`","authType":"bearer"},"secret":"`+metricsToken+`"}`)), 200, "")
 
+	// Basic auth password and its base64 encoding must never appear in API answers or audit logs.
+	const basicPass = "basic-pw-9c7e-never-leak"
+	basicBody := `{"kind":"prometheus","url":"` + prom.srv.URL + `","authType":"basic","username":"prom","secret":"` + basicPass + `"}`
+	vBasic := keep(root.do("PUT", path, basicBody)).json()
+	if ov, _ = vBasic["override"].(map[string]any); ov["secret"] != "set" || ov["authType"] != "basic" {
+		t.Fatalf("saved basic %v", vBasic)
+	}
+	expect(t, keep(root.post(path+"/test", `{}`)), 200, "")
+
 	if r := keep(root.do("DELETE", path, "")); r.status != 204 {
 		t.Fatalf("clear %d %s", r.status, r.body)
 	}
@@ -117,8 +126,10 @@ func TestMetricsSourceSealedAndAudited(t *testing.T) {
 	}
 
 	for _, b := range bodies {
-		if strings.Contains(b, metricsToken) {
-			t.Fatalf("a secret in an answer: %s", b)
+		for _, leak := range []string{metricsToken, basicPass, "cHJvbTpiYXNpYy1wdy05YzdlLW5ldmVyLWxlYWs="} {
+			if strings.Contains(b, leak) {
+				t.Fatalf("a secret (%q) in an answer: %s", leak, b)
+			}
 		}
 	}
 	logged := e.audit.String()
@@ -127,8 +138,10 @@ func TestMetricsSourceSealedAndAudited(t *testing.T) {
 			t.Errorf("audit lacks %q:\n%s", want, logged)
 		}
 	}
-	if strings.Contains(logged, metricsToken) || strings.Contains(logged, prom.srv.URL) {
-		t.Errorf("audit carries a secret or the URL:\n%s", logged)
+	for _, leak := range []string{metricsToken, basicPass, "cHJvbTpiYXNpYy1wdy05YzdlLW5ldmVyLWxlYWs=", prom.srv.URL} {
+		if strings.Contains(logged, leak) {
+			t.Errorf("audit carries a secret or the URL (%q):\n%s", leak, logged)
+		}
 	}
 }
 
@@ -161,6 +174,32 @@ func TestMetricsSourceClusterAdminScope(t *testing.T) {
 	// Another cluster is not theirs to look at.
 	expect(t, pat.do("GET", clustersPath+"/default/metrics", ""), 403, "cluster_admin_required")
 	expect(t, pat.do("PUT", "/api/admin/rightsizing/settings", `{"headroomPercent":10}`), 403, "admin_required")
+	// A cluster admin must never set/test a *.svc proxy source, read rbac.yaml, or change cluster AI/rightsizing.
+	expect(t, pat.do("PUT", clustersPath+"/prod/metrics", `{"url":"http://prometheus.monitoring.svc:9090"}`), 403, "admin_required")
+	expect(t, pat.post(clustersPath+"/prod/metrics/test", `{"config":{"url":"http://prometheus.monitoring.svc:9090"}}`), 403, "admin_required")
+	expect(t, pat.do("GET", clustersPath+"/prod/rbac.yaml", ""), 403, "admin_required")
+	expect(t, pat.do("GET", clustersPath+"/prod/rightsizing", ""), 403, "admin_required")
+	expect(t, pat.do("PUT", clustersPath+"/prod/rightsizing", `{"enabled":true}`), 403, "admin_required")
+	expect(t, pat.do("GET", clustersPath+"/prod/ai", ""), 403, "admin_required")
+	expect(t, pat.do("PUT", clustersPath+"/prod/ai", `{"mode":"all"}`), 403, "admin_required")
+	// Super-admin also needs a fresh step-up to test a metrics source (including a *.svc proxy URL).
+	e.clock.Advance(3 * time.Minute)
+	root.me()
+	e.clock.Advance(3 * time.Minute)
+	root.me()
+	expect(t, root.post(clustersPath+"/prod/metrics/test", `{"config":{"url":"http://prometheus.monitoring.svc:9090"}}`), 401, "stepup_required")
+	root.stepUp()
+	// Path traversal in *.svc URL is refused on save and on test.
+	for _, bad := range []string{
+		`{"url":"http://prometheus.monitoring.svc:9090/../../api/v1/secrets"}`,
+		`{"url":"http://prometheus.monitoring.svc:9090/%2e%2e/secrets"}`,
+		`{"url":"http://prometheus.monitoring.svc:9090/select\\..\\secrets"}`,
+		`{"url":"http://prometheus.monitoring.svc:9090/select?x=1"}`,
+		`{"url":"http://prometheus.monitoring.svc:9090/select#frag"}`,
+	} {
+		expect(t, root.do("PUT", clustersPath+"/prod/metrics", bad), 400, "invalid_metrics_source")
+		expect(t, root.post(clustersPath+"/prod/metrics/test", `{"config":`+bad+`}`), 400, "invalid_metrics_source")
+	}
 	if e.audit.String() == "" {
 		t.Errorf("nothing audited")
 	}
@@ -197,5 +236,70 @@ func TestRightSizingSwitchAPI(t *testing.T) {
 		if !strings.Contains(logged, want) {
 			t.Errorf("audit lacks %q:\n%s", want, logged)
 		}
+	}
+}
+
+func TestClusterRightSizingAIAndProxyRBAC(t *testing.T) {
+	e := newEnv(t)
+	e.addUser("root", "k9w:super-admin")
+	e.addUser("bob", "k9w:editor")
+	root, bob := e.client(), e.client()
+	root.enroll("root")
+	bob.enroll("bob")
+	root.stepUp()
+
+	// Create a remote cluster "prod".
+	remote := newFakeKube(t)
+	if r := root.post(clustersPath, addBody("prod", remote.srv.URL, "")); r.status != 201 {
+		t.Fatalf("add cluster: %d %s", r.status, r.body)
+	}
+
+	// Per-cluster right-sizing toggle.
+	rsPath := clustersPath + "/prod/rightsizing"
+	expect(t, bob.do("GET", rsPath, ""), 403, "admin_required")
+	if v := root.do("GET", rsPath, "").json(); v["enabled"] != false || v["enabledSource"] != "deployment" {
+		t.Fatalf("default cluster rightsizing: %v", v)
+	}
+	expect(t, root.do("PUT", rsPath, `{}`), 400, "bad_request")
+	v := root.do("PUT", rsPath, `{"enabled":true}`).json()
+	if v["enabled"] != true || v["enabledSource"] != "web" {
+		t.Fatalf("enabled prod rightsizing: %v", v)
+	}
+	v = root.do("PUT", rsPath, `{"enabled":false}`).json()
+	if v["enabled"] != false || v["enabledSource"] != "web" {
+		t.Fatalf("disabled prod rightsizing: %v", v)
+	}
+
+	// Per-cluster AI model governance.
+	aiPath := clustersPath + "/prod/ai"
+	expect(t, bob.do("GET", aiPath, ""), 403, "admin_required")
+	if v := root.do("GET", aiPath, "").json(); v["mode"] != "all" {
+		t.Fatalf("default cluster AI: %v", v)
+	}
+	expect(t, root.do("PUT", aiPath, `{"mode":"invalid"}`), 400, "invalid_metrics_source")
+	expect(t, root.do("PUT", aiPath, `{"mode":"selected","models":[]}`), 400, "invalid_metrics_source")
+	if v := root.do("PUT", aiPath, `{"mode":"off"}`).json(); v["mode"] != "off" {
+		t.Fatalf("off mode: %v", v)
+	}
+	if v := root.do("PUT", aiPath, `{"mode":"selected","models":["openai/gpt-4o"]}`).json(); v["mode"] != "selected" {
+		t.Fatalf("selected mode: %v", v)
+	}
+
+	// Remote *.svc metrics URL appends k9w-metrics-proxy Role/RoleBinding in rbac.yaml.
+	if r := root.do("PUT", clustersPath+"/prod/metrics", `{"url":"http://prometheus.monitoring.svc:9090"}`); r.status != 200 {
+		t.Fatalf("put svc metrics: %d %s", r.status, r.body)
+	}
+	rbac := root.do("GET", clustersPath+"/prod/rbac.yaml", "")
+	if rbac.status != 200 {
+		t.Fatalf("rbac: %d %s", rbac.status, rbac.body)
+	}
+	for _, want := range []string{"k9w-metrics-proxy", "services/proxy", `"prometheus"`, `"prometheus:9090"`, `"monitoring"`} {
+		if !strings.Contains(string(rbac.body), want) {
+			t.Errorf("rbac missing %q:\n%s", want, rbac.body)
+		}
+	}
+
+	if logged := e.audit.String(); !strings.Contains(logged, "cluster_ai_settings") || !strings.Contains(logged, "mode=selected count=1") {
+		t.Errorf("audit missing cluster_ai_settings:\n%s", logged)
 	}
 }

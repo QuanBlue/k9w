@@ -144,7 +144,7 @@ All keys go to the container.
 | <kbd>Tab</kbd> | Console | Move focus between sidebar and content |
 | <kbd>a</kbd> / <kbd>e</kbd> / <kbd>Ctrl-d</kbd> | Clusters | Add remote cluster / Edit cluster modal (General) / Delete remote cluster |
 | <kbd>m</kbd> / <kbd>x</kbd> / <kbd>y</kbd> | Clusters | Open Edit cluster on Label & colour / Access / RBAC YAML |
-| <kbd>p</kbd> / <kbd>Shift-r</kbd> / <kbd>n</kbd> | Clusters | Open Edit cluster on Metrics source / Right-sizing (global switch) / Alerts |
+| <kbd>p</kbd> / <kbd>Shift-r</kbd> / <kbd>n</kbd> | Clusters | Open Edit cluster on Metrics source / General (per-cluster Right-sizing) / Alerts |
 | <kbd>t</kbd> / <kbd>r</kbd> / <kbd>i</kbd> | Clusters | Test connection / Refresh / Columns legend |
 | <kbd>1</kbd>-<kbd>7</kbd>, <kbd>[</kbd> <kbd>]</kbd>, <kbd>s</kbd>, <kbd>d</kbd> | Edit cluster modal | Switch tabs / Save all changed tabs / Discard all changes |
 | <kbd>h</kbd> | Security | Toggle Record Secret history (super-admin) |

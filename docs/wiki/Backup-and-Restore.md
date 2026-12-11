@@ -10,7 +10,7 @@ Full runbook: [docs/deploy.md](https://github.com/QuanBlue/k9w/blob/master/docs/
 
 ## What a backup holds
 
-Keys, accounts, AI settings and keys, remote clusters (with access tables and metrics sources), per-cluster Telegram alerts configuration and sealed bot tokens, statistics, usage counts and UI preferences. **AI conversations only if you include them.** The audit log, object change history and right-sizing samples are not included.
+Keys, accounts, AI settings and keys, remote clusters (with access tables, metrics sources, per-cluster right-sizing switches and per-cluster AI policies), per-cluster Telegram alerts configuration and sealed bot tokens, statistics, usage counts and UI preferences. **AI conversations only if you include them.** The audit log, object change history and right-sizing samples are not included. Backups made by 0.1.5 still restore cleanly.
 
 > [!CAUTION]
 > A backup and its passphrase give every key k9w has. Store it like cluster credentials.

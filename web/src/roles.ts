@@ -2,7 +2,7 @@
 // tables in docs/security.md (roles.test.ts keeps them, and the k9w-edit rules of internal/clusters/rbac.go,
 // in step). The server enforces; this only describes. A change of a rule there is a change here.
 
-export const BUILTIN_GROUPS = ["k9w:super-admin", "k9w:editor", "k9w:viewer"] as const;
+export const BUILTIN_GROUPS = ["k9w:viewer", "k9w:editor", "k9w:super-admin"] as const;
 export type BuiltinGroup = (typeof BUILTIN_GROUPS)[number];
 
 export const isBuiltinGroup = (g: string): g is BuiltinGroup => (BUILTIN_GROUPS as readonly string[]).includes(g);
@@ -48,12 +48,12 @@ export interface GroupInfo {
 const NO_CONSOLE = "Use the admin console, or manage accounts, clusters, settings or backups";
 
 export const GROUP_INFO: Record<BuiltinGroup, GroupInfo> = {
-  "k9w:super-admin": {
-    summary: "Full administrator of k9w (k9w:admin before), and the only one who gives wide cluster rights.",
-    inK9w: "Every section of the admin console, including accounts of every kind, cluster connections, settings, AI and backups.",
-    onClusters: "admin on all namespaces of every cluster, unless a table has its own k9w:super-admin row that lowers it.",
-    cannot: ["Change their own account in Admin > Users", "Go past the cluster's RBAC: k9w impersonates, Kubernetes decides"],
-    giveTo: "The few people who own k9w and its clusters.",
+  "k9w:viewer": {
+    summary: "A read-only user.",
+    inK9w: "The cluster views. No admin console; the assistant only if AI settings allow the group.",
+    onClusters: "What each table gives the group or the account (usually viewer). A group with no row reaches nothing.",
+    cannot: [NO_CONSOLE, "Change anything in a cluster where the table gives viewer", "Read Secrets"],
+    giveTo: "Anyone who only needs to look.",
   },
   "k9w:editor": {
     summary: "A user who changes workloads where the access tables allow it.",
@@ -62,12 +62,12 @@ export const GROUP_INFO: Record<BuiltinGroup, GroupInfo> = {
     cannot: [NO_CONSOLE, "Read Secrets through the editor role", "Change RBAC or impersonate"],
     giveTo: "Developers and operators who deploy and debug.",
   },
-  "k9w:viewer": {
-    summary: "A read-only user.",
-    inK9w: "The cluster views. No admin console; the assistant only if AI settings allow the group.",
-    onClusters: "What each table gives the group or the account (usually viewer). A group with no row reaches nothing.",
-    cannot: [NO_CONSOLE, "Change anything in a cluster where the table gives viewer", "Read Secrets"],
-    giveTo: "Anyone who only needs to look.",
+  "k9w:super-admin": {
+    summary: "Full administrator of k9w (k9w:admin before), and the only one who gives wide cluster rights.",
+    inK9w: "Every section of the admin console, including accounts of every kind, cluster connections, settings, AI and backups.",
+    onClusters: "admin on all namespaces of every cluster, unless a table has its own k9w:super-admin row that lowers it.",
+    cannot: ["Change their own account in Admin > Users", "Go past the cluster's RBAC: k9w impersonates, Kubernetes decides"],
+    giveTo: "The few people who own k9w and its clusters.",
   },
 };
 

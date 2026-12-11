@@ -41,9 +41,9 @@ The primary cluster (`default`) and remote clusters. Shows status, version, node
 - The toolbar has `add cluster (a)` (super-admin only) and `ⓘ Columns (i)` for the column legend. Notices (RBAC manifest out of date, shared identity) appear under the table after the selected row's last error.
 - Add remote clusters with a pasted kubeconfig, a token or a client certificate (`exec` and `auth-provider` plugins are refused). Users switch clusters with `:ctx`.
 - Right-clicking a row opens the action menu: **Open**, **Edit**, **Test connection**, and **Delete**. Each row also has an `edit` button.
-- Pressing <kbd>e</kbd> (or clicking `edit`) opens the unified tabbed **Edit cluster** modal with tabs in order: **General** (connection plus Label & colour), **Access** (table plus RBAC YAML), **Metrics source**, **Right-sizing**, and **Alerts** (a k9w cluster admin sees General, Access, read-only Metrics source, and Alerts). Switch tabs with <kbd>1</kbd>–<kbd>5</kbd>, <kbd>[</kbd>/<kbd>]</kbd> or arrow keys; dirty tabs show `*` and pill buttons in `<SaveBar>`; a single save bar (`<s> Save`, `<d> Discard`) validates connections/tokens before saving every changed tab in a safe order. On the **Access** tab, `<Copy>`, `<Download>` and `<Applied>` appear below the RBAC YAML viewer.
-- **Metrics source** (<kbd>p</kbd>): configure a per-cluster Prometheus or VictoriaMetrics (single-node or cluster with tenant) with `none`, `basic` or `bearer` auth, optional CA and connection validation on Save. Credentials are sealed and write-only; super-admins edit (cluster admins see only the source kind). Shared by right-sizing and AI metrics.
-- **Right-sizing** (<kbd>Shift-r</kbd>): global switch (super-admin only) that turns right-sizing on or off across every cluster and replica without a restart, overriding `rightsizing.enabled`.
+- Pressing <kbd>e</kbd> (or clicking `edit`) opens the unified tabbed **Edit cluster** modal with tabs in order: **General** (connection, Label & colour, per-cluster Right-sizing switch, and per-cluster AI Assistant model policy), **Access** (table plus RBAC YAML), **Metrics source**, and **Alerts** (a k9w cluster admin sees General without Right-sizing/AI, Access, read-only Metrics source, and Alerts). Switch tabs with <kbd>1</kbd>–<kbd>4</kbd>, <kbd>[</kbd>/<kbd>]</kbd> or arrow keys; dirty tabs show `*` and pill buttons in `<SaveBar>`; a single save bar (`<s> Save`, `<d> Discard`) validates connections/tokens before saving every changed tab in a safe order. On the **Access** tab, `<Copy>`, `<Download>` and `<Applied>` appear below the RBAC YAML viewer (which includes `k9w-metrics-proxy` for remote `*.svc` metrics sources).
+- **Metrics source** (<kbd>p</kbd>): configure one Prometheus-compatible URL per cluster (Prometheus, VictoriaMetrics single or cluster `/select/<tenant>/prometheus`, Thanos, Mimir) with optional `direct` routing (remote `*.svc` URLs proxy through that cluster's API server by default with `authType: none`), optional PromQL label `filter` for shared servers, `none`/`basic`/`bearer` auth, optional CA and connection validation on Save. Credentials are sealed and write-only; super-admins edit and test (cluster admins see only the source summary). Shared by Right-sizing and AI metrics.
+- **Right-sizing & AI Assistant models** (<kbd>Shift-r</kbd>): folded into **General** (super-admin only). Toggle right-sizing per cluster without a restart (overriding `rightsizing.enabled`) and choose per-cluster AI access (`all` configured models, `selected` models only, or `off`).
 - **Alerts** (<kbd>n</kbd>): per-cluster Telegram alerts overview is shown directly in the **ALERTS** column of **Admin > Clusters** (`n` opens the **Alerts** tab for that cluster). **Super-admins** manage the masked bot token (Edit → Test → Save; deployment tokens from `alerts.telegram.*` win), generate a 10-minute `/link` code (<kbd>l</kbd>) or unlink the group (<kbd>u</kbd>), configure the group assistant (with 2-hour memory, `/new`/`/reset`, and registered command menu), and toggle **Private Secret links** (`privateSecrets`, off by default); **k9w cluster admins** and super-admins can toggle the cluster's switch, edit rules, thresholds, multi-selected namespace filters, repeat interval and hourly cap, and send a test message (<kbd>t</kbd>). Super-admins can also view and unpair users' personal Telegram accounts from **Admin > Users**.
 - In a cluster, allow egress to remote API servers with `networkPolicy.egressToClusters` and to metrics sources with `networkPolicy.metrics`.
 
@@ -56,7 +56,7 @@ The primary cluster (`default`) and remote clusters. Shows status, version, node
 | <kbd>x</kbd> | Edit > Access tab |
 | <kbd>y</kbd> | Edit > Access tab (RBAC YAML) |
 | <kbd>p</kbd> | Edit > Metrics source tab |
-| <kbd>Shift-r</kbd> | Edit > Right-sizing global switch tab (super-admin) |
+| <kbd>Shift-r</kbd> | Edit > General tab (per-cluster Right-sizing switch, super-admin) |
 | <kbd>n</kbd> | Edit > Alerts tab |
 | <kbd>t</kbd> | Test connection |
 | <kbd>Ctrl-d</kbd> | Delete remote cluster (super-admin) |
@@ -91,7 +91,7 @@ k9w settings reset --users-file ~/.config/k9w/users.json
 
 ## 5. AI
 
-Providers, models, shared keys, allowed groups, limits, usage and the Prometheus connection. A configuration saved here replaces the `--ai-config` file until you reset it. See [AI Assistant](AI-Assistant).
+Providers, models, shared keys, allowed groups, limits and usage (per-cluster metrics sources and per-cluster model access live in Admin > Clusters). A configuration saved here replaces the `--ai-config` file until you reset it. See [AI Assistant](AI-Assistant).
 
 <p align="center">
 <img src="images/ai-providers.png" alt="Admin console: AI section" width="800"><br>

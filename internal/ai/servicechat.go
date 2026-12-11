@@ -87,6 +87,15 @@ func (v *serviceTurn) preface() string {
 
 // UsableModels are the models a turn of user could use, in configuration order.
 func (s *Service) UsableModels(user string) []string {
+	return s.UsableModelsFor(user, "default")
+}
+
+// UsableModelsFor returns the models user may use on cluster in configuration
+// order, respecting both key availability and the cluster's AI policy.
+func (s *Service) UsableModelsFor(user, cluster string) []string {
+	if !s.Enabled() || s.clusterOff(cluster) {
+		return nil
+	}
 	st := s.state()
 	var out []string
 	for i := range st.cfg.Providers {
@@ -95,7 +104,10 @@ func (s *Service) UsableModels(user string) []string {
 			continue
 		}
 		for _, m := range p.Models {
-			out = append(out, p.ID+"/"+m.ID)
+			ref := p.ID + "/" + m.ID
+			if s.modelAllowedOnCluster(cluster, ref) {
+				out = append(out, ref)
+			}
 		}
 	}
 	return out
@@ -103,9 +115,15 @@ func (s *Service) UsableModels(user string) []string {
 
 // AskService runs one turn of a service identity and returns when it is over.
 func (s *Service) AskService(ctx context.Context, q ServiceQuestion) ServiceAnswer {
-	models := s.UsableModels(q.Identity.Username)
+	if !s.Enabled() {
+		return ServiceAnswer{Text: noteOff}
+	}
+	if s.clusterOff(q.Identity.Cluster) {
+		return ServiceAnswer{Text: "The assistant is turned off for this cluster."}
+	}
+	models := s.UsableModelsFor(q.Identity.Username, q.Identity.Cluster)
 	if len(models) == 0 {
-		return ServiceAnswer{Text: "No model of the assistant is ready. An admin has to set one up in k9w."}
+		return ServiceAnswer{Text: "No model of the assistant is ready for this cluster. An admin can enable or configure one in k9w."}
 	}
 	model := q.Model
 	if !slices.Contains(models, model) {

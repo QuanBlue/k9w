@@ -759,10 +759,14 @@ one `RoleBinding` per namespace, to the `ClusterRole` `view`, `edit`, `admin` or
   (the message lists the members), `404 group_not_found`. It deletes the managed bindings of
   the group (label and annotation), then removes it from the allowlist; `502 rbac_failed` if
   that cannot be done, and nothing changes.
-- Members: `404 user_not_found` and `404 group_not_found`, `409 last_group` (a user would be
-  left without a group), `409 self_change` (the caller's own account). All names are checked
-  before anything changes. Each changed user gets the new groups and a new session epoch, as
-  in B.6.
+- Members: `k9w:super-admin` only (`403 cluster_admin_required` for non-super-admins, audited).
+  `404 user_not_found` and `404 group_not_found`, `409 last_group` (a user would be left without a
+  group), `409 last_admin` (would remove or demote the last enabled `k9w:super-admin`), `409 self_change`
+  (the caller's own account). Adding a member to a built-in role group (`k9w:viewer`, `k9w:editor`,
+  `k9w:super-admin`) replaces any other built-in role on that user while keeping custom groups. All
+  names are checked before anything changes and the last-admin check is also re-verified atomically
+  inside the store update. Each changed user gets the new groups, a new session epoch (ending their
+  sessions), and a `user_groups` audit line, as in B.6.
 - `501 settings_unavailable` for changes when the server runs without the settings file
   (`--ignore-settings`): the allowlist could not be saved.
 - Audit: `group_create` and `group_delete` (resource `groups`, name = the group); member
@@ -1403,7 +1407,7 @@ fields are refused, and so is a body above 64 KiB:
   (50 to 95, default 75) is the percent of it at which older turns are summarised, and
   `limits.keepToolResults` (1 to 50, default 6) is how many of the latest tool results go to the
   model in full. Both are global and left out of the document when unset.
-- `metrics.prometheus` is the metrics source, or `null`: `{"url","authType":"none|bearer|basic","username","caPEM","insecureSkipTLSVerify","timeout":"10s","allowRawPromQL"}`. The secret is never part of the document: `PUT /api/admin/ai/metrics/secret` stores it (admin, CSRF, step-up; at most 512 printable characters), `GET /api/admin/ai` shows where it comes from as `metricsSecret` (`web`, `file`, `stale`, `none`, or `""` when `authType` is `none`), and the secret is deleted when a save changes the URL or the `authType` (audited as `ai_key_delete`, name `prometheus`, `scope=metrics`). The URL is validated as for a provider's `baseURL` (http or https, no credentials, query or fragment) and goes through the same address policy; no redirect is followed. `timeout` is 1s to 60s. The tool `query_metrics` is offered to the model only when this is set, and only for the home cluster; raw PromQL (`allowRawPromQL`) is for members of k9w:super-admin and audited as `ai_metrics_raw`.
+- `metrics.prometheus` *(deprecated in favour of per-cluster metrics sources in N.5)*: kept for upgrades from 0.1.5 on the primary cluster only (`{"url","authType":"none|bearer|basic","username","caPEM","insecureSkipTLSVerify","timeout":"10s","allowRawPromQL"}`). The secret is never part of the document (`PUT /api/admin/ai/metrics/secret`, `metricsSecret` in `GET /api/admin/ai`). When no override in Admin > Clusters or `metrics.clusters.default` is configured, this source continues serving both Right-sizing and the assistant's `query_metrics` on `default` (never on remote clusters).
 - `guard` is the input guard (see Guard below): `"standard"` (also when the field is missing
   or empty), `"strict"` or `"off"`. Any other value is refused. `GET /api/admin/ai` always
   shows the effective value.
@@ -2542,39 +2546,43 @@ Scales the totals of a report to user targets, linearly. A write-free `POST` (CS
 }
 ```
 
-### N.5 Source and defaults (admin)
+### N.5 Per-cluster metrics sources, right-sizing switch, AI policy and defaults (admin)
 
-The metrics source of a cluster is the Prometheus or VictoriaMetrics the report and the assistant's metrics tools ask. `{id}` is a cluster id, `default` for the one k9w runs in. Only a `k9w:super-admin` sets, clears and tests a source (`403 admin_required` otherwise; step-up and CSRF). The k9w cluster admin of a cluster may `GET` its source, without the address (`url`, `tenant`, `username`, CA and the default's address are left out: the kind, the authentication type, whether a secret is set and who changed it remain); another cluster is `403 cluster_admin_required`. Not in dev mode.
+Each cluster has one Prometheus-compatible metrics source used by both Right-sizing and the AI assistant's `query_metrics` tool. `{id}` is a cluster id, `default` for the primary cluster. Only `k9w:super-admin` sets, clears and tests a metrics source, toggles per-cluster right-sizing, or edits the per-cluster AI policy (`403 admin_required` otherwise; CSRF, Origin and 5-minute 2FA step-up on writes and tests). A k9w cluster admin of `{id}` may `GET /api/admin/clusters/{id}/metrics` without connection details (`url`, `direct`, `filter`, `tenant`, `username`, `caPEM`, `timeout`, `secret`, `problem` and the default's address/filter are stripped: only `source`, `kind`, `authType`, `updatedAt` and `by` remain); another cluster is `403 cluster_admin_required`. Not in dev mode.
 
 | Route | Needs | Answer |
 |---|---|---|
-| `GET /api/admin/clusters/{id}/metrics` | admin of the cluster | the view below |
-| `PUT /api/admin/clusters/{id}/metrics` | step-up | body below; the view. `400 invalid_metrics_source`, `404 unknown_cluster`, `501 metrics_unavailable` (no clusters store) |
-| `DELETE /api/admin/clusters/{id}/metrics` | step-up | `204`; the cluster goes back to the deployment's Prometheus (the primary cluster) or to none |
-| `POST /api/admin/clusters/{id}/metrics/test` | step-up | body `{}` tests the source in use; `{"config":{...},"secret":"..."}` tests that one, saved or not (the stored secret is used when `secret` is empty and the server is the same). `409 no_metrics_source`, `429 rate_limited` (5 a minute) |
+| `GET /api/admin/clusters/{id}/metrics` | super-admin or cluster-admin of `{id}` | the view below (connection details hidden from cluster admins) |
+| `PUT /api/admin/clusters/{id}/metrics` | super-admin, step-up | body below; the view. `400 invalid_metrics_source`, `404 unknown_cluster`, `501 metrics_unavailable` (no clusters store) |
+| `DELETE /api/admin/clusters/{id}/metrics` | super-admin, step-up | `204`; `{id}` falls back to its declarative `--metrics-config` source, legacy primary AI Prometheus, or none |
+| `POST /api/admin/clusters/{id}/metrics/test` | super-admin, step-up | body `{}` tests the source in use; `{"config":{...},"secret":"..."}` tests that one, saved or not (the stored secret is used only when `secret` is empty and the target fingerprint matches). `409 no_metrics_source`, `429 rate_limited` (5 a minute) |
+| `GET /api/admin/clusters/{id}/rightsizing` | super-admin | `{"cluster":"...","enabled":true,"enabledSource":"web|deployment","deploymentEnabled":false,"writable":true}`; `503 unavailable` if store cannot be read |
+| `PUT /api/admin/clusters/{id}/rightsizing` | super-admin, step-up | `{"enabled":true|false}` -> per-cluster right-sizing view above; audited as `rightsizing_switch` (`enabled=on|off`) |
+| `GET /api/admin/clusters/{id}/ai` | super-admin | `{"cluster":"...","mode":"all|selected|off","models":["p/m"],"availableModels":[...],"aiEnabled":true,"writable":true}`; fails closed (`503 unavailable` on store read error; `mode:"off"` on corrupt record) |
+| `PUT /api/admin/clusters/{id}/ai` | super-admin, step-up | `{"mode":"all|selected|off","models":["p/m"]}` -> per-cluster AI view above; validates model refs against configured models, immediately stops disallowed running turns on `{id}`, audited as `cluster_ai_settings` |
 | `GET /api/admin/rightsizing/settings` | super-admin | `{"settings":{...},"effective":{...},"writable":true}` |
-| `PUT /api/admin/rightsizing/enabled` | super-admin, step-up | `{"enabled":true|false}`: the on/off switch, for every replica, without a restart (the answer is the settings view). It wins over `--rightsizing`; audit `rightsizing_switch` (`enabled=on|off`). `GET .../settings` also returns `enabled`, `enabledSource` (`web` or `deployment`) and `deploymentEnabled` |
+| `PUT /api/admin/rightsizing/enabled` | super-admin, step-up | `{"enabled":true|false}`: legacy primary-cluster switch (prefer `/api/admin/clusters/{id}/rightsizing`) |
 | `PUT /api/admin/rightsizing/settings` | super-admin, step-up | `{"headroomPercent":20,"horizonDays":90,"pvcStepGiB":5,"pvcStepLargeGiB":10,"targetUtilisationPercent":70}`, each optional; `400 invalid_metrics_source` for a number out of its bounds |
 
 ```jsonc
-// PUT body
-{"kind":"prometheus",              // or "victoriametrics-single", "victoriametrics-cluster"
- "url":"http://prometheus.monitoring:9090",   // for a VM cluster: the vmselect; the tenant adds /select/<tenant>/prometheus
- "tenant":"0",                     // only for victoriametrics-cluster: "accountID" or "accountID:projectID"
- "authType":"bearer",              // none, basic, bearer
+// PUT /api/admin/clusters/{id}/metrics body
+{"url":"http://prometheus.monitoring.svc:9090",   // Prometheus, VictoriaMetrics (/select/<tenant>/prometheus), Thanos, Mimir
+ "direct":false,                   // remote *.svc only: false routes via API server services/proxy (requires authType "none"); true dials directly
+ "filter":"cluster=\"prod\"",      // optional PromQL label matchers injected into every selector
+ "authType":"none",                // none, basic, bearer
  "username":"",                    // basic only
- "secret":"...",                   // the password or the token; write-only, absent keeps the stored one (same server)
+ "secret":"...",                   // password or token; write-only, absent keeps the stored one (same target fingerprint)
  "caPEM":"", "insecureSkipTLSVerify":false, "timeout":"10s"}
-// view
-{"cluster":"default","source":"override",    // override, default (the deployment's Prometheus), none
- "override":{"kind":"prometheus","url":"...","authType":"bearer","secret":"set","insecureSkipTLSVerify":false,"updatedAt":"...","by":"root"},
- "default":{"url":"http://prometheus:9090","authType":"none"},
+// GET /api/admin/clusters/{id}/metrics view
+{"cluster":"prod","source":"override",    // override, default (--metrics-config or legacy primary AI Prometheus), none
+ "override":{"kind":"prometheus","url":"...","direct":false,"filter":"...","authType":"none","insecureSkipTLSVerify":false,"updatedAt":"...","by":"root"},
+ "default":{"url":"http://prometheus.monitoring.svc:9090","direct":false,"filter":"","authType":"none"},
  "writable":true}
-// test
+// POST /api/admin/clusters/{id}/metrics/test answer
 {"ok":true,"tookMs":12,"version":"2.50.1","targets":14,"has":{"volumes":true,"nodeExporter":true,"containers":true},"source":"override"}
 ```
 
-The secret is stored sealed (AES-256-GCM, the key of the assistant's API keys) next to the clusters, bound to the server, the authentication and the TLS settings it was typed for: changing any of them needs the secret again. It is never in an answer, an audit line or a log line, and neither is the URL. Every connection passes the address policy of the assistant and follows no redirect. The audit lines are `metrics_source` (`set kind=.. auth=.. secret=set|kept|none`, `cleared`), `metrics_source_test` (`ok=.. source=stored|typed`) and `sizing_settings`.
+When `{id}` is a remote cluster with an active `*.svc` metrics source and `direct: false`, `GET /api/admin/clusters/{id}/rbac.yaml` appends a least-privilege `k9w-metrics-proxy` Role and RoleBinding (`services/proxy`, `get`, scoped to that service's `resourceNames`). Stored secrets are sealed with AES-256-GCM under `ai-key`, bound to the cluster and endpoint fingerprint (URL, `direct`, auth, username, CA, TLS check), and never appear in responses, logs, audit lines or errors. Direct URLs pass `netguard` and follow no redirects. Audit actions: `metrics_source`, `metrics_source_test`, `rightsizing_switch`, `cluster_ai_settings`, `sizing_settings`.
 
 ## Appendix O. Alerts
 

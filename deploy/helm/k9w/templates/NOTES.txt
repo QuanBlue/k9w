@@ -2,7 +2,16 @@
 {{- $ns := .Release.Namespace -}}
 {{- $deploy := printf "deploy/%s" (include "k9w.fullname" .) -}}
 {{- $np := .Values.networkPolicy -}}
-{{- $prom := .Values.ai.metrics.prometheus -}}
+{{- $prom := (((.Values.ai | default dict).metrics | default dict).prometheus) | default dict -}}
+{{- $metrics := .Values.metrics | default dict -}}
+{{- $mClusters := $metrics.clusters | default dict -}}
+{{- $rawProm := and .Values.ai.enabled (not (empty $prom.url)) $prom.allowRawPromQL (not (hasKey $mClusters "default")) -}}
+{{- $insecureTLS := or (and .Values.ai.enabled (not (empty $prom.url)) $prom.insecureSkipTLSVerify (not (hasKey $mClusters "default"))) (and .Values.volumeStats.enabled .Values.volumeStats.insecureSkipTLSVerify) -}}
+{{- range $id := (keys $mClusters | sortAlpha) -}}
+{{- $mc := index $mClusters $id | default dict -}}
+{{- if $mc.allowRawPromQL }}{{- $rawProm = true -}}{{- end -}}
+{{- if $mc.insecureSkipTLSVerify }}{{- $insecureTLS = true -}}{{- end -}}
+{{- end -}}
 {{- $guard := and (ne (toString ((.Values.stateGuard).enabled)) "false") (semverCompare ">=1.30.0-0" .Capabilities.KubeVersion.Version) -}}
 k9w {{ .Chart.AppVersion }} is installed in namespace {{ $ns }}.
 
@@ -47,8 +56,11 @@ k9w {{ .Chart.AppVersion }} is installed in namespace {{ $ns }}.
 {{- if or (not $np.ingressFrom) (not $np.apiServer.cidrs) }}
 {{- $w = append $w "NetworkPolicy is loose (ingressFrom / apiServer.cidrs empty); docs/deploy.md \"NetworkPolicy\" shows a strict one." }}
 {{- end }}
-{{- if and .Values.ai.enabled $prom.url (not ($np.prometheus).enabled) }}
-{{- $w = append $w "AI cannot reach Prometheus: set networkPolicy.prometheus.enabled=true." }}
+{{- if and (not (empty $mClusters)) (not ($np.metrics).enabled) (not ($np.prometheus).enabled) }}
+{{- $w = append $w "Per-cluster metrics sources may be blocked by NetworkPolicy: set networkPolicy.metrics.enabled=true (remote *.svc URLs proxy through the target API server)." }}
+{{- end }}
+{{- if and (not (empty $prom.url)) (not (hasKey $mClusters "default")) (not ($np.metrics).enabled) (not ($np.prometheus).enabled) }}
+{{- $w = append $w "Metrics source (ai.metrics.prometheus) cannot be reached: set networkPolicy.metrics.enabled=true." }}
 {{- end }}
 {{- if and ((.Values.audit).webhook).url (not ($np.audit).enabled) }}
 {{- $w = append $w "The audit webhook is blocked: set networkPolicy.audit.enabled=true." }}
@@ -67,10 +79,20 @@ k9w {{ .Chart.AppVersion }} is installed in namespace {{ $ns }}.
 {{- $w = append $w "persistence.* is deprecated; prefer audit.persistence.* for the audit log volume." }}
 {{- end }}
 {{- end }}
-{{- if and .Values.ai.enabled $prom.url $prom.allowRawPromQL }}
+{{- if $prom.url }}
+{{- if hasKey $mClusters "default" }}
+{{- $w = append $w "ai.metrics.prometheus is deprecated and ignored while metrics.clusters.default is set; remove ai.metrics.prometheus once migration is done." }}
+{{- else }}
+{{- $w = append $w "ai.metrics.prometheus is deprecated; migrate to metrics.clusters.default (it is still read as the primary cluster's metrics source for now)." }}
+{{- end }}
+{{- end }}
+{{- if ($np.prometheus).enabled }}
+{{- $w = append $w "networkPolicy.prometheus is deprecated; migrate to networkPolicy.metrics (it is still rendered for now)." }}
+{{- end }}
+{{- if $rawProm }}
 {{- $w = append $w "allowRawPromQL is on: super-admins can read every namespace's metrics." }}
 {{- end }}
-{{- if or (and .Values.ai.enabled $prom.url $prom.insecureSkipTLSVerify) (and .Values.volumeStats.enabled .Values.volumeStats.insecureSkipTLSVerify) }}
+{{- if $insecureTLS }}
 {{- $w = append $w "TLS certificates are not verified (insecureSkipTLSVerify): prefer a caConfigMap." }}
 {{- end }}
 {{- if not $guard }}

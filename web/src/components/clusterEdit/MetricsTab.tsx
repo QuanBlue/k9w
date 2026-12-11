@@ -1,7 +1,8 @@
 // Metrics source tab of ClusterEditModal: Prometheus / VictoriaMetrics override form and test.
 
 import { Show, type JSX } from "solid-js";
-import { METRICS_AUTHS, METRICS_KINDS, metricsSourceText, type MetricsForm } from "../../metrics";
+import { METRICS_AUTHS, metricsSourceText, type MetricsForm } from "../../metrics";
+import { Check } from "../Check";
 import { Select } from "../Select";
 import type { ClusterEditStore } from "./store";
 
@@ -9,7 +10,8 @@ export function MetricsTab(props: { store: ClusterEditStore }): JSX.Element {
   const canMask = () =>
     props.store.metricsStored()?.secret === "set" &&
     props.store.metricsF().authType === props.store.metricsStored()?.authType &&
-    props.store.metricsF().url.trim() === (props.store.metricsStored()?.url ?? "").trim();
+    props.store.metricsF().url.trim() === (props.store.metricsStored()?.url ?? "").trim() &&
+    props.store.metricsF().direct === !!props.store.metricsStored()?.direct;
 
   return (
     <div class="auth-form cl-form">
@@ -35,19 +37,15 @@ export function MetricsTab(props: { store: ClusterEditStore }): JSX.Element {
         >
           <div class="cl-hint">
             Now: {metricsSourceText(props.store.metricsView())}.
-            <Show when={props.store.metricsView()?.default && props.store.metricsView()?.source !== "override"}> Saving here replaces the deployment's Prometheus for this cluster.</Show>
+            <Show when={props.store.metricsView()?.default && props.store.metricsView()?.source !== "override"}> Saving here replaces the deployment's metrics source for this cluster.</Show>
           </div>
           <Show when={props.store.metricsRemoving()}>
             <div class="cl-warn" role="status">
-              The metrics source override will be removed when you Save (this cluster will fall back to the deployment's Prometheus, or none).
+              The metrics source override will be removed when you Save (this cluster will fall back to the deployment's metrics source, or none).
             </div>
           </Show>
           <div class="cl-grid">
             <fieldset class="cl-conn" disabled={!props.store.writable() || props.store.metricsRemoving()}>
-              <label for="ms-kind">Kind</label>
-              <div class="cl-ctl">
-                <Select id="ms-kind" value={props.store.metricsF().kind} options={METRICS_KINDS} onChange={(v) => props.store.setMetric("kind", v as MetricsForm["kind"])} />
-              </div>
               <label for="ms-url">Address</label>
               <div class="cl-ctl">
                 <input
@@ -58,18 +56,27 @@ export function MetricsTab(props: { store: ClusterEditStore }): JSX.Element {
                   value={props.store.metricsF().url}
                   onInput={(e) => props.store.setMetric("url", e.currentTarget.value)}
                 />
-                <div class="cl-hint">of the server, or of the vmselect of a VictoriaMetrics cluster (without /select/...)</div>
+                <div class="cl-hint">Prometheus, VictoriaMetrics, Mimir, or Thanos URL (Grafana style; e.g. http://vmselect:8481/select/0/prometheus)</div>
               </div>
-              <Show when={props.store.metricsF().kind === "victoriametrics-cluster"}>
-                <label for="ms-tenant">Tenant</label>
+              <Show when={!props.store.primary()}>
+                <span class="cl-label">Routing</span>
                 <div class="cl-ctl">
-                  <input id="ms-tenant" autocomplete="off" spellcheck={false} placeholder="0" value={props.store.metricsF().tenant} onInput={(e) => props.store.setMetric("tenant", e.currentTarget.value)} />
-                  <div class="cl-hint">accountID or accountID:projectID; 0 when empty</div>
+                  <Check id="ms-direct" class="check" checked={props.store.metricsF().direct} onChange={(v) => props.store.setMetric("direct", v)}>
+                    <span class="acct-group">direct connection (do not proxy via Kubernetes API server)</span>
+                  </Check>
+                  <Show when={props.store.isRemoteSvc()}>
+                    <div class="cl-hint">In-cluster .svc URLs on remote clusters proxy through the Kubernetes API server (authentication locked to none).</div>
+                  </Show>
                 </div>
               </Show>
+              <label for="ms-filter">PromQL filter</label>
+              <div class="cl-ctl">
+                <input id="ms-filter" autocomplete="off" spellcheck={false} placeholder='cluster="prod"' value={props.store.metricsF().filter} onInput={(e) => props.store.setMetric("filter", e.currentTarget.value)} />
+                <div class="cl-hint">optional label selector injected into every query (for a centralized server)</div>
+              </div>
               <label for="ms-auth">Authentication</label>
               <div class="cl-ctl">
-                <Select id="ms-auth" value={props.store.metricsF().authType} options={METRICS_AUTHS} onChange={(v) => props.store.setMetric("authType", v as MetricsForm["authType"])} />
+                <Select id="ms-auth" disabled={props.store.isRemoteSvc()} value={props.store.metricsF().authType} options={METRICS_AUTHS} onChange={(v) => props.store.setMetric("authType", v as MetricsForm["authType"])} />
               </div>
               <Show when={props.store.metricsF().authType === "basic"}>
                 <label for="ms-user">User</label>
@@ -146,10 +153,9 @@ export function MetricsTab(props: { store: ClusterEditStore }): JSX.Element {
               </div>
               <span class="cl-label">TLS</span>
               <div class="cl-ctl">
-                <label class="check">
-                  <input type="checkbox" checked={props.store.metricsF().insecure} onChange={(e) => props.store.setMetric("insecure", e.currentTarget.checked)} />
+                <Check id="ms-insecure" class="check" checked={props.store.metricsF().insecure} onChange={(v) => props.store.setMetric("insecure", v)}>
                   <span class="acct-group">skip certificate check</span>
-                </label>
+                </Check>
                 <Show when={props.store.metricsF().insecure}>
                   <div class="cl-warn" role="alert">
                     Warning: the answers and the credential can be read or changed on the way. Use it for a throwaway test only.

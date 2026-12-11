@@ -1,7 +1,7 @@
 // Unified tabbed "Edit cluster <id>" modal (Admin > Clusters): folds General (name & connection,
-// or primary kubeconfig/context), Label & colour, Access, RBAC YAML, Metrics source, Right-sizing
-// (plus any pluggable extra tabs, such as per-cluster Alerts) into one viewport-fitted modal with a
-// single Save/Discard footer.
+// or primary kubeconfig/context, Label & colour, Right-sizing, AI Assistant), Access, RBAC YAML,
+// and Metrics source (plus any pluggable extra tabs, such as per-cluster Alerts) into one
+// viewport-fitted modal with a single Save/Discard footer.
 //
 // Keys inside the modal (when not typing in a field):
 // - 1..n: switch directly to tab 1..n
@@ -17,7 +17,6 @@ import { dirtyStatusText, stepTab, tabIndexFromKey } from "./clusterEdit";
 import { AccessTab } from "./clusterEdit/AccessTab";
 import { GeneralTab } from "./clusterEdit/GeneralTab";
 import { MetricsTab } from "./clusterEdit/MetricsTab";
-import { RightsizingTab } from "./clusterEdit/RightsizingTab";
 import { createClusterEditStore } from "./clusterEdit/store";
 import type { ClusterEditModalProps, ClusterEditSavedEvent } from "./clusterEdit/types";
 import { Modal, useDiscardGuard } from "./Dialogs";
@@ -216,11 +215,6 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
               {/* ---- Metrics source ---- */}
               <Show when={store.active() === "metrics"}>
                 <MetricsTab store={store} />
-              </Show>
-
-              {/* ---- Right-sizing (global, super-admin only) ---- */}
-              <Show when={store.active() === "rightsizing" && !store.restricted()}>
-                <RightsizingTab store={store} />
               </Show>
 
               {/* ---- Extra pluggable tabs (e.g. per-cluster Alerts) ---- */}

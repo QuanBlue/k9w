@@ -22,9 +22,13 @@ func (s *Service) metricsFor(st *state, id kube.Identity) *MetricsSource {
 			cluster = "default"
 		}
 		if ep := (*f)(cluster); ep != nil {
+			raw := false
+			if rf := s.promRawFor.Load(); rf != nil && (*rf)(cluster) {
+				raw = true
+			}
 			return &MetricsSource{
 				client: ep.c,
-				Raw:    onHomeCluster(id) && pc != nil && pc.AllowRawPromQL,
+				Raw:    raw,
 				Admin:  id.Dev || kube.IsSuperAdmin(id.AccountGroups()),
 				Now:    s.now,
 			}

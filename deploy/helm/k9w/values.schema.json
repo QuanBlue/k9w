@@ -242,7 +242,7 @@
         },
         "env": {"type": "array", "items": {"type": "object", "required": ["name"]}},
         "metrics": {
-          "description": "The metrics source of the assistant (tool query_metrics): a Prometheus, or Thanos, VictoriaMetrics, Mimir. Needs ai.config.",
+          "description": "Deprecated: use metrics.clusters.default instead. Still read as the primary cluster's metrics source for upgrades from v0.1.5.",
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -368,6 +368,56 @@
         "enabled": {"type": "boolean"},
         "sampleInterval": {"$ref": "#/definitions/duration"},
         "retentionDays": {"type": "integer", "minimum": 1, "maximum": 30}
+      }
+    },
+    "metrics": {
+      "description": "Declarative per-cluster Prometheus and VictoriaMetrics metrics sources for Right-sizing and AI.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "secrets": {
+          "description": "Bearer tokens or basic passwords by cluster id, stored in Secret <fullname>-metrics-secrets.",
+          "type": "object",
+          "propertyNames": {"pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 40},
+          "additionalProperties": {"type": "string"}
+        },
+        "existingSecrets": {
+          "description": "Existing Secret in the release namespace whose keys are cluster ids holding bearer tokens or basic passwords.",
+          "type": "string",
+          "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$",
+          "maxLength": 253
+        },
+        "clusters": {
+          "type": "object",
+          "propertyNames": {"pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 40},
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["url"],
+            "properties": {
+              "kind": {"enum": ["prometheus", "victoriametrics-single", "victoriametrics-cluster"]},
+              "url": {"type": "string", "minLength": 1, "maxLength": 512, "pattern": "^https?://[^\\s?#@]+$"},
+              "tenant": {"type": "string", "maxLength": 21, "pattern": "^([0-9]{1,10}(:[0-9]{1,10})?)?$"},
+              "direct": {"description": "Dial url directly from k9w instead of routing remote *.svc URLs through the target cluster's API server service proxy.", "type": "boolean"},
+              "filter": {"description": "PromQL label matcher list (e.g. cluster=\"prod\") injected into every query when sharing one central server.", "type": "string", "maxLength": 512},
+              "auth": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "type": {"enum": ["none", "bearer", "basic"]},
+                  "username": {"type": "string", "maxLength": 128, "pattern": "^[^:]*$"},
+                  "secret": {"description": "Inline credential; non-empty values are moved into Secret <fullname>-metrics-secrets and stripped from ConfigMap.", "type": "string"},
+                  "existingSecret": {"type": "string", "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$", "maxLength": 253},
+                  "secretKey": {"type": "string", "pattern": "^[-._a-zA-Z0-9]*$", "maxLength": 253}
+                }
+              },
+              "caConfigMap": {"type": "string", "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$", "maxLength": 253},
+              "insecureSkipTLSVerify": {"type": "boolean"},
+              "timeout": {"type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m)$"},
+              "allowRawPromQL": {"type": "boolean"}
+            }
+          }
+        }
       }
     },
     "alerts": {
@@ -498,6 +548,7 @@
           }
         },
         "prometheus": {
+          "description": "Deprecated: use networkPolicy.metrics instead. Still rendered for upgrades from v0.1.5.",
           "type": "object",
           "additionalProperties": false,
           "properties": {

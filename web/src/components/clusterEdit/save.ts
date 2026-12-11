@@ -3,7 +3,7 @@
 
 import type { Accessor, Setter } from "solid-js";
 import { ADMIN_ROWS_ONLY, ceilingProblem, roleName, tableProblem } from "../../access";
-import type { MetricsStored, PromotedLink } from "../../api";
+import type { ClusterAIBody, MetricsStored, PromotedLink } from "../../api";
 import { labelProblem, type ClusterForm, type Look } from "../../clusters";
 import { emptyMetricsForm, metricsBody, metricsForm, metricsProblem } from "../../metrics";
 import {
@@ -15,7 +15,7 @@ import {
   type ClusterEditTabId,
 } from "../clusterEdit";
 import type { PrimaryValues } from "../PrimaryDialog";
-import type { AccessSlice, GeneralSlice, MetricsSlice, SizingSlice } from "./slices";
+import type { AccessSlice, AISlice, GeneralSlice, MetricsSlice, SizingSlice } from "./slices";
 import { entriesOf, type ClusterEditModalProps } from "./types";
 
 export interface ClusterEditSaveCtx {
@@ -42,6 +42,7 @@ export interface ClusterEditSaveCtx {
   ac: AccessSlice;
   met: MetricsSlice;
   sz: SizingSlice;
+  ai: AISlice;
 }
 
 /** Validates every dirty tab before any API call; returns the first invalid tab or null. */
@@ -74,6 +75,10 @@ function validateDirtyTabs(ctx: ClusterEditSaveCtx, dirty: readonly ClusterEditT
           markInvalid("general");
         }
       }
+      if (ctx.ai.aiDirty() && ctx.ai.aiMode() === "selected" && ctx.ai.aiModels().length === 0) {
+        ctx.ai.setAiErr("select at least one model, or choose All or Off");
+        markInvalid("general");
+      }
     } else if (id === "access") {
       const all = entriesOf(ctx.ac.acRows());
       const p = tableProblem(all);
@@ -96,13 +101,13 @@ function validateDirtyTabs(ctx: ClusterEditSaveCtx, dirty: readonly ClusterEditT
       }
     } else if (id === "metrics") {
       if (!ctx.met.metricsRemoving()) {
-        const p = metricsProblem(ctx.met.metricsF(), ctx.met.metricsStored());
+        const p = metricsProblem(ctx.met.metricsF(), ctx.met.metricsStored(), ctx.props.cluster.id);
         if (p) {
           ctx.met.setMetricsErr(p);
           markInvalid("metrics");
         }
       }
-    } else if (id !== "rightsizing" && id !== "rbac") {
+    } else if (id !== "rightsizing" && id !== "ai" && id !== "rbac") {
       const msg = ctx.extraTab(id)?.validate?.();
       if (msg) {
         ctx.setExtraErrs((prev) => ({ ...prev, [id]: msg }));
@@ -123,6 +128,7 @@ export async function saveClusterEdit(ctx: ClusterEditSaveCtx): Promise<void> {
   ctx.setLookErr("");
   ctx.met.setMetricsErr("");
   ctx.sz.setSizingErr("");
+  ctx.ai.setAiErr("");
   ctx.setExtraErrs({});
 
   const dirty = ctx.dirtyTabs();
@@ -181,10 +187,48 @@ export async function saveClusterEdit(ctx: ClusterEditSaveCtx): Promise<void> {
     }
   };
 
-  // On primary clusters, Label & colour runs before restarting tabs so a look failure prevents restart.
-  if (ctx.primary() && ctx.lookDirty()) {
-    await saveLook();
-  }
+  const saveSizing = async () => {
+    const res = await ctx.props.onSaveSizing(ctx.sz.sizingEnabled());
+    if (res.error) {
+      ctx.sz.setSizingErr(res.error);
+      failTab("rightsizing", res.error);
+    } else {
+      const en = res.enabled ?? ctx.sz.sizingEnabled();
+      sizingResult = en;
+      ctx.sz.setSizingEnabled(en);
+      ctx.sz.setSizingInit(en);
+      ctx.sz.setSizingSw((prev) => (prev ? { ...prev, enabled: en, enabledSource: "web" } : prev));
+      saved.push("rightsizing");
+    }
+  };
+
+  const saveAI = async () => {
+    if (!ctx.props.onSaveAI) return;
+    const body: ClusterAIBody = {
+      mode: ctx.ai.aiMode(),
+      ...(ctx.ai.aiMode() === "selected" ? { models: ctx.ai.aiModels() } : {}),
+    };
+    const res = await ctx.props.onSaveAI(body);
+    if (res.error) {
+      ctx.ai.setAiErr(res.error);
+      failTab("ai", res.error);
+    } else {
+      const nextView = res.view ?? (ctx.ai.aiView() ? { ...ctx.ai.aiView()!, mode: body.mode, models: body.models ?? [] } : undefined);
+      if (nextView) ctx.ai.setAiView(nextView);
+      const nextMode = nextView?.mode ?? body.mode;
+      const nextModels = [...(nextView?.models ?? body.models ?? [])];
+      ctx.ai.setAiInitMode(nextMode);
+      ctx.ai.setAiInitModels(ctx.ai.normModels(nextModels));
+      ctx.ai.setAiMode(nextMode);
+      ctx.ai.setAiModels(nextModels);
+      saved.push("ai");
+    }
+  };
+
+  // On primary clusters, folded General sub-sections run before restarting tabs so any failure prevents restart.
+  if (ctx.primary() && ctx.lookDirty()) await saveLook();
+  if (ctx.primary() && !aborted && ctx.sz.sizingDirty()) await saveSizing();
+  if (ctx.primary() && !aborted && ctx.ai.aiDirty()) await saveAI();
 
   for (const id of order) {
     if (aborted) break;
@@ -225,9 +269,9 @@ export async function saveClusterEdit(ctx: ClusterEditSaveCtx): Promise<void> {
           saved.push("general");
         }
       }
-      if (!aborted && ctx.lookDirty()) {
-        await saveLook();
-      }
+      if (!aborted && ctx.lookDirty()) await saveLook();
+      if (!aborted && ctx.sz.sizingDirty()) await saveSizing();
+      if (!aborted && ctx.ai.aiDirty()) await saveAI();
     } else if (id === "access") {
       const all = entriesOf(ctx.ac.acRows());
       const res = await ctx.props.onSaveAccess(all);
@@ -268,9 +312,9 @@ export async function saveClusterEdit(ctx: ClusterEditSaveCtx): Promise<void> {
           failTab("metrics", msg);
         } else {
           const storedNext: MetricsStored = {
-            kind: body.kind,
             url: body.url,
-            tenant: body.tenant,
+            direct: body.direct,
+            filter: body.filter,
             authType: body.authType,
             username: body.username,
             secret: body.authType !== "none" ? "set" : undefined,
@@ -287,19 +331,6 @@ export async function saveClusterEdit(ctx: ClusterEditSaveCtx): Promise<void> {
           saved.push("metrics");
         }
       }
-    } else if (id === "rightsizing") {
-      const res = await ctx.props.onSaveSizing(ctx.sz.sizingEnabled());
-      if (res.error) {
-        ctx.sz.setSizingErr(res.error);
-        failTab("rightsizing", res.error);
-      } else {
-        const en = res.enabled ?? ctx.sz.sizingEnabled();
-        sizingResult = en;
-        ctx.sz.setSizingEnabled(en);
-        ctx.sz.setSizingInit(en);
-        ctx.sz.setSizingSw((prev) => (prev ? { ...prev, enabled: en, enabledSource: "web" } : prev));
-        saved.push("rightsizing");
-      }
     } else {
       const msg = await ctx.extraTab(id)?.save?.();
       if (msg) {
@@ -315,7 +346,15 @@ export async function saveClusterEdit(ctx: ClusterEditSaveCtx): Promise<void> {
 
   if (failed.length > 0) {
     const labelOf = (id: ClusterEditTabId) =>
-      id === "look" ? "Label & colour" : id === "rbac" ? "RBAC YAML" : (ctx.tabs().find((t) => t.id === id)?.label ?? id);
+      id === "look"
+        ? "Label & colour"
+        : id === "rightsizing"
+          ? "Right-sizing"
+          : id === "ai"
+            ? "AI Assistant"
+            : id === "rbac"
+              ? "RBAC YAML"
+              : (ctx.tabs().find((t) => t.id === id)?.label ?? id);
     ctx.setSaveSummary(partialSaveSummary(saved.map(labelOf), failed.map(labelOf)));
     ctx.selectTab(failed[0]!);
     if (saved.length > 0 || promotedResult?.length) {

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setCsrfToken } from "../api";
+import { DEFAULT_CLUSTER, setCurrentCluster } from "../cluster";
 import type { StreamFrame } from "../ws/protocol";
 import type { StreamHandlers, WsClient } from "../ws/client";
 import { PROPOSAL_HEADER } from "./propose";
@@ -400,7 +401,8 @@ describe("aiStore full lifecycle and edge cases", () => {
     expect(st.state().model).toBe("p/m2");
 
     await st.refresh();
-    expect(st.state().model).toBe("p/m2");
+    expect(st.info()).toBeNull();
+    expect(st.state().model).toBe("");
 
     const f2 = fakeWs();
     const st2 = aiStore(f2.ws);
@@ -662,5 +664,85 @@ describe("aiStore remaining branch coverage", () => {
     st5.dispose();
     relGet();
     for (let i = 0; i < 6; i++) await Promise.resolve();
+  });
+
+  it("isolates conversations across cluster switches and clears state when cluster AI is disabled", async () => {
+    const sess = new Map<string, string>();
+    vi.stubGlobal("sessionStorage", {
+      length: 0,
+      clear: () => sess.clear(),
+      getItem: (k: string) => sess.get(k) ?? null,
+      key: () => null,
+      removeItem: (k: string) => void sess.delete(k),
+      setItem: (k: string, v: string) => void sess.set(k, v),
+    });
+
+    const f = fakeWs();
+    setCurrentCluster(DEFAULT_CLUSTER);
+    const stDef = aiStore(f.ws);
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ models: [{ ref: "p/m1", label: "M1" }] }), { status: 200 }));
+    await stDef.load();
+    stDef.ask("on default");
+    f.emit({ ev: "conv", conv: "c-def" });
+    f.emit({ ev: "done", end: "answer" });
+    expect(sess.get("k9w.ai.conv")).toBe("c-def");
+
+    // Switching cluster with the same ws creates a fresh store keyed by cluster.
+    setCurrentCluster("prod");
+    const stProd = aiStore(f.ws);
+    expect(stProd).not.toBe(stDef);
+    expect(stProd.state().conv).toBe("");
+    // Delayed cleanup for the old cluster must not dispose the new cluster's store.
+    disposeAiStore(DEFAULT_CLUSTER);
+    expect(aiStore(f.ws)).toBe(stProd);
+
+    await stProd.load();
+    stProd.ask("on prod");
+    f.emit({ ev: "conv", conv: "c-prod" });
+    expect(sess.get("k9w.ai.conv.prod")).toBe("c-prod");
+
+    // Refresh receiving 403 (cluster AI turned off) clears info and model and stops the stream.
+    vi.stubGlobal("fetch", async () => err(403, "feature_disabled", "off"));
+    await stProd.refresh();
+    expect(stProd.info()).toBeNull();
+    expect(stProd.state().model).toBe("");
+
+    // resync and reload receiving 403 reset the conversation and clear info.
+    const f2 = fakeWs();
+    const stR = aiStore(f2.ws);
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url.includes("/api/ai/config")) return new Response(JSON.stringify({ models: [{ ref: "p/m1", label: "M1" }] }), { status: 200 });
+      return err(403, "feature_disabled", "off");
+    });
+    await stR.load();
+    stR.ask("hi");
+    f2.emit({ ev: "conv", conv: "c-r" });
+    f2.opened.at(-1)!.h.onFrame({ id: "1", t: "err", code: "x", message: "cut", reason: "disconnected" } as unknown as StreamFrame);
+    await vi.waitFor(() => expect(stR.info()).toBeNull());
+    expect(stR.state().conv).toBe("");
+
+    const f3 = fakeWs();
+    const stC = aiStore(f3.ws);
+    await stC.load();
+    stC.ask("hi");
+    f3.emit({ ev: "conv", conv: "c-c" });
+    f3.emit({ ev: "done", end: "error", code: "conflict" });
+    await vi.waitFor(() => expect(stC.info()).toBeNull());
+    expect(stC.state().conv).toBe("");
+
+    // !alive when refresh() resolves
+    let relRefresh!: () => void;
+    vi.stubGlobal("fetch", async () => {
+      await new Promise<void>((r) => (relRefresh = r));
+      return new Response(JSON.stringify({ models: [{ ref: "p/m1", label: "M1" }] }), { status: 200 });
+    });
+    const st6 = aiStore(fakeWs().ws);
+    const pRef = st6.refresh();
+    st6.dispose();
+    relRefresh();
+    await pRef;
+    expect(st6.info()).toBeUndefined();
+
+    setCurrentCluster(DEFAULT_CLUSTER);
   });
 });

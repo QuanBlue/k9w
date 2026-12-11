@@ -70,6 +70,9 @@ type Options struct {
 	RightSizing RightSizingFunc
 	// RightSizingOn says whether right-sizing is on now; nil: always on.
 	RightSizingOn func() bool
+	// RightSizingFor returns the rightsizing tool for cluster, nil when off
+	// or unavailable on that cluster. When set, it wins over RightSizing.
+	RightSizingFor func(cluster string) RightSizingFunc
 	// PromHTTPClient replaces the client of the Prometheus (tests).
 	PromHTTPClient *http.Client
 	// NewProvider replaces ProviderConfig.NewProvider in tests.
@@ -103,6 +106,12 @@ type Service struct {
 	st atomic.Pointer[state]
 	// promFor is the per-cluster metrics source (SetPromSource); nil: none.
 	promFor atomic.Pointer[func(cluster string) *PromEndpoint]
+	// promRawFor reports whether raw PromQL is enabled via deployment metrics config.
+	promRawFor atomic.Pointer[func(cluster string) bool]
+	// rightSizingFor overrides RightSizing + RightSizingOn per cluster when set.
+	rightSizingFor atomic.Pointer[func(cluster string) RightSizingFunc]
+	// clusterPolicy returns per-cluster AI model availability ("all", "selected", "off").
+	clusterPolicy atomic.Pointer[func(cluster string) (mode string, models []string)]
 
 	mu      sync.Mutex
 	closed  bool
@@ -386,30 +395,138 @@ func (s *Service) secretReveal() bool {
 	return s.opt.SecretReveal
 }
 
-// Allowed reports whether id may use the assistant.
+// SetClusterPolicy sets the function returning a cluster's AI policy: mode
+// ("all", "selected", or "off") and enabled model refs ("<provider>/<model>").
+func (s *Service) SetClusterPolicy(fn func(cluster string) (mode string, models []string)) {
+	if fn == nil {
+		s.clusterPolicy.Store(nil)
+		return
+	}
+	s.clusterPolicy.Store(&fn)
+}
+
+// SetRightSizingFor sets the per-cluster right-sizing lookup used by the agent.
+func (s *Service) SetRightSizingFor(fn func(cluster string) RightSizingFunc) {
+	if fn == nil {
+		s.rightSizingFor.Store(nil)
+		return
+	}
+	s.rightSizingFor.Store(&fn)
+}
+
+func normClusterID(cluster string) string {
+	if cluster == "" {
+		return "default"
+	}
+	return cluster
+}
+
+func (s *Service) clusterPolicyFor(cluster string) (string, []string) {
+	if fp := s.clusterPolicy.Load(); fp != nil && *fp != nil {
+		return (*fp)(normClusterID(cluster))
+	}
+	return "all", nil
+}
+
+// ConfiguredFor reports whether at least one configured model is enabled on
+// cluster under the cluster's AI policy.
+func (s *Service) ConfiguredFor(cluster string) bool {
+	if s.clusterOff(cluster) {
+		return false
+	}
+	for _, p := range s.state().cfg.Providers {
+		for _, m := range p.Models {
+			if s.modelAllowedOnCluster(cluster, p.ID+"/"+m.ID) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// StopClusterTurns cancels running turns on cluster whose policy no longer
+// allows them (the cluster was turned off, or its model was removed).
+func (s *Service) StopClusterTurns(cluster string) {
+	target := normClusterID(cluster)
+	mode, models := s.clusterPolicyFor(target)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, c := range s.running {
+		if normClusterID(c.cluster) != target {
+			continue
+		}
+		allowed := mode == "all" || (mode == "selected" && slices.Contains(models, c.model))
+		if !allowed && c.cancel != nil {
+			c.cancel()
+		}
+	}
+}
+
+func (s *Service) clusterOff(cluster string) bool {
+	mode, _ := s.clusterPolicyFor(cluster)
+	return mode != "all" && mode != "selected"
+}
+
+func (s *Service) modelAllowedOnCluster(cluster, ref string) bool {
+	mode, models := s.clusterPolicyFor(cluster)
+	switch mode {
+	case "all":
+		return true
+	case "selected":
+		return slices.Contains(models, ref)
+	default:
+		return false
+	}
+}
+
+// ConfiguredModels lists all configured models across all providers, for the
+// per-cluster AI model selector in Admin > Clusters.
+func (s *Service) ConfiguredModels() []ModelInfo {
+	st := s.state()
+	out := []ModelInfo{}
+	for i := range st.cfg.Providers {
+		p := &st.cfg.Providers[i]
+		for _, m := range p.Models {
+			out = append(out, ModelInfo{
+				Ref:      p.ID + "/" + m.ID,
+				Label:    m.Label,
+				Provider: p.ID,
+			})
+		}
+	}
+	return out
+}
+
+// Allowed reports whether id may use the assistant on its cluster.
 func (s *Service) Allowed(id kube.Identity) bool {
-	return s.Enabled() && s.state().cfg.Allowed(id.AccountGroups(), id.Dev)
+	return s.Enabled() && !s.clusterOff(id.Cluster) && s.state().cfg.Allowed(id.AccountGroups(), id.Dev)
 }
 
 // Info is what the browser needs to offer the assistant to id: each model
 // says which key a turn of id would use, and whether it can be used at all.
 func (s *Service) Info(id kube.Identity) (Info, error) {
 	st := s.state()
-	if !s.Enabled() || !st.cfg.Allowed(id.AccountGroups(), id.Dev) {
+	if !s.Enabled() || s.clusterOff(id.Cluster) || !st.cfg.Allowed(id.AccountGroups(), id.Dev) {
 		return Info{}, ErrNotAllowed
 	}
 	info := Info{Models: []ModelInfo{}, ReadOnly: s.readOnly(), ToolCallsPerTurn: st.cfg.toolLimit()}
 	for i := range st.cfg.Providers {
 		p := &st.cfg.Providers[i]
 		_, kind := st.keyFor(p, id.Username)
-		if st.userKeys && p.AllowUserKeys && !id.Dev {
-			info.UserKeys = true
-		}
+		provAllowed := false
 		for _, m := range p.Models {
+			ref := p.ID + "/" + m.ID
+			if !s.modelAllowedOnCluster(id.Cluster, ref) {
+				continue
+			}
+			provAllowed = true
 			info.Models = append(info.Models, ModelInfo{
-				Ref: p.ID + "/" + m.ID, Label: m.Label, Provider: p.ID, Redact: p.RedactOn(),
+				Ref: ref, Label: m.Label, Provider: p.ID, Redact: p.RedactOn(),
 				Key: kind, Unavailable: !usable(p, kind),
 			})
+		}
+		if provAllowed && st.userKeys && p.AllowUserKeys && !id.Dev {
+			info.UserKeys = true
 		}
 	}
 	return info, nil
@@ -720,6 +837,11 @@ func (t *turn) begin(parent context.Context, msg json.RawMessage) bool {
 	s := t.s
 	now := s.now()
 	t.st = s.state()
+	if s.clusterOff(t.id.Cluster) {
+		s.record(audit.Event{Time: now, User: t.id.Username, SourceIP: t.ip, Action: audit.FeatureDenied, Resource: "ai", Outcome: audit.Denied, Detail: "cluster=" + normClusterID(t.id.Cluster)})
+		t.reject("forbidden", "The assistant is turned off for this cluster.")
+		return false
+	}
 	if t.svc == nil && !t.st.cfg.Allowed(t.id.AccountGroups(), t.id.Dev) {
 		s.record(audit.Event{Time: now, User: t.id.Username, SourceIP: t.ip, Action: audit.FeatureDenied, Resource: "ai", Outcome: audit.Denied})
 		t.reject("forbidden", "The assistant is not available for your account.")
@@ -781,9 +903,12 @@ func (t *turn) admitLocked(ct ClientTurn, now time.Time) (rej *rejection, preEnd
 		return &rejection{"internal", "The assistant is shutting down."}, nil, nil
 	}
 	// Under s.mu: a turn is either refused here or in s.running, where
-	// StopTurns finds it.
+	// StopTurns and StopClusterTurns find it.
 	if !s.Enabled() {
 		return &rejection{"forbidden", noteOff}, nil, nil
+	}
+	if s.clusterOff(t.id.Cluster) {
+		return &rejection{"forbidden", "The assistant is turned off for this cluster."}, nil, nil
 	}
 	s.sweepLocked(now)
 
@@ -813,6 +938,9 @@ func (t *turn) admitLocked(ct ClientTurn, now time.Time) (rej *rejection, preEnd
 	pc, mc, ok := t.st.cfg.Model(model)
 	if !ok {
 		return &rejection{"bad_request", "That model is not available."}, nil, nil
+	}
+	if !s.modelAllowedOnCluster(t.id.Cluster, model) {
+		return &rejection{"forbidden", "That model is not enabled for this cluster."}, nil, nil
 	}
 	key, kind := t.st.keyFor(pc, t.id.Username)
 	if !usable(pc, kind) {

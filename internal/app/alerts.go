@@ -205,6 +205,14 @@ func (g groupAssistant) Ask(ctx context.Context, q alerts.Question) alerts.Answe
 
 func (g groupAssistant) Models() []string { return g.ai.UsableModels(alerts.Username) }
 
+func (g groupAssistant) ModelsFor(cluster string) []string {
+	return g.ai.UsableModelsFor(alerts.UsernameFor(cluster), cluster)
+}
+
+func (g groupAssistant) EnabledFor(cluster string) bool {
+	return g.ai.ConfiguredFor(cluster)
+}
+
 func (g groupAssistant) Forget(ctx context.Context, cluster string) error {
 	return g.ai.DeleteUser(ctx, alerts.UsernameFor(cluster))
 }

@@ -36,6 +36,30 @@ type promClient struct {
 	auth    string // the Authorization header value, "" for none
 	timeout time.Duration
 	secret  string // for scrubbing error text only
+	filter  []PromMatcher
+}
+
+func (c *promClient) viaKubeProxy() bool {
+	return strings.Contains(c.base, "/api/v1/namespaces/") && strings.Contains(c.base, "/proxy")
+}
+
+func (c *promClient) applyFilter(expr string) (string, *promError) {
+	if len(c.filter) == 0 {
+		return expr, nil
+	}
+	out, err := InjectPromFilter(expr, c.filter)
+	if err != nil {
+		return "", &promError{"bad_query", "cannot scope the PromQL query to this cluster: " + err.Error()}
+	}
+	return out, nil
+}
+
+func isKubeProxyForbiddenBody(body []byte) bool {
+	var st struct {
+		Kind   string `json:"kind"`
+		Reason string `json:"reason"`
+	}
+	return json.Unmarshal(body, &st) == nil && st.Kind == "Status" && st.Reason == "Forbidden"
 }
 
 // newPromClient builds the client of p with its secret.
@@ -108,6 +132,12 @@ func (c *promClient) do(ctx context.Context, path string, q url.Values) ([]byte,
 	case resp.StatusCode >= 300 && resp.StatusCode < 400:
 		return nil, &promError{"http", "the Prometheus server answered with a redirect, which k9w does not follow; configure its final URL"}
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
+		if resp.StatusCode == http.StatusForbidden && c.viaKubeProxy() {
+			if isKubeProxyForbiddenBody(body) {
+				return nil, &promError{"auth", "the target cluster API server refused the metrics service proxy (HTTP 403); re-apply the cluster RBAC manifest (rbac.yaml) so k9w may read services/proxy"}
+			}
+			return nil, &promError{"auth", "the target cluster API server or metrics server refused the request (HTTP 403); check the cluster RBAC manifest (services/proxy) and credentials"}
+		}
 		return nil, &promError{"auth", fmt.Sprintf("the Prometheus server refused the credentials (HTTP %d)", resp.StatusCode)}
 	case resp.StatusCode == http.StatusNotFound:
 		return nil, &promError{"http", "the Prometheus server has no such endpoint (HTTP 404); check the URL and its path prefix"}
@@ -135,10 +165,16 @@ func (c *promClient) do(ctx context.Context, path string, q url.Values) ([]byte,
 }
 
 func (c *promClient) scrub(s string) string {
-	if c.secret == "" {
-		return s
+	if c.auth != "" {
+		s = strings.ReplaceAll(s, c.auth, "[redacted]")
+		if _, tok, ok := strings.Cut(c.auth, " "); ok && tok != "" {
+			s = strings.ReplaceAll(s, tok, "[redacted]")
+		}
 	}
-	return strings.ReplaceAll(s, c.secret, "[redacted]")
+	if c.secret != "" {
+		s = strings.ReplaceAll(s, c.secret, "[redacted]")
+	}
+	return s
 }
 
 // transport phrases a failed round trip from its class alone.
@@ -195,6 +231,10 @@ func (c *promClient) decode(body []byte) (json.RawMessage, *promError) {
 func (c *promClient) QueryRange(ctx context.Context, expr string, start, end time.Time, step time.Duration) ([]promSeries, *promError) {
 	if step <= 0 || end.Sub(start)/step > maxPromPoints {
 		return nil, &promError{"bad_query", "the step is too small for the range"}
+	}
+	expr, perr := c.applyFilter(expr)
+	if perr != nil {
+		return nil, perr
 	}
 	q := url.Values{}
 	q.Set("query", expr)

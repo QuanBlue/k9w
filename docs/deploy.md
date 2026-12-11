@@ -362,7 +362,7 @@ There are two ways to set the assistant up. They can be mixed: the file gives th
 - **In the admin console (no `ai.config`).** Install with `--set ai.enabled=true`, sign in as an admin and open section AI (key `5` in the console, or `:aiadmin`). Add providers, models, allowed groups and limits, and set an API key per provider (or let users add their own). Nothing is restarted. The chart creates the Secret `k9w-ai` empty for this and lets k9w `get` and `update` it by name; k9w never creates it, so without the chart's Secret the page is read-only and says so. The key `5` and `feature-ai` are explained in [keybindings.md](keybindings.md#ai-admin-section-aiadmin-section-5).
 - **In the chart values (`ai.config`)**, the steps below.
 
-1. Put each API key in a Secret in the release namespace. Each key of the Secret becomes a file:
+1. Put each API key in a Secret in the release namespace (or set `apiKey` directly in the provider and keep the values file out of git). Each key of the Secret becomes a file:
 
    ```sh
    kubectl -n k9w create secret generic k9w-ai-keys --from-file=anthropic=./anthropic.key
@@ -421,62 +421,65 @@ Notes:
 
 ### Metrics (Prometheus)
 
-The assistant can read metrics history (CPU, memory, restarts, throttling, OOM kills, network, disk, volume usage) from a Prometheus, or a server that speaks its API (Thanos, VictoriaMetrics, Mimir). Without it the assistant still works; it has no history, only what the API server gives (`usage`, events, logs). **What it needs there:** cAdvisor (the kubelet's `/metrics/cadvisor`), kube-state-metrics and node-exporter scraped by that Prometheus (kube-prometheus-stack and most agents do). If a series is missing, the answer is "no data" and the assistant says an exporter may be missing.
+The assistant and Right-sizing share one Prometheus-compatible metrics source per cluster (Prometheus, Thanos, VictoriaMetrics, Mimir) for CPU, memory, restarts, throttling, OOM kills, network, disk and volume history. Without one, the assistant still works using what the API server gives (`usage`, events, logs). **What it needs there:** cAdvisor (the kubelet's `/metrics/cadvisor`), kube-state-metrics and node-exporter scraped by that server (kube-prometheus-stack and most agents do). If a series is missing, the answer is "no data" and the assistant says an exporter may be missing.
 
-**PromQL does not know Kubernetes permissions**, so k9w never lets the model write a query: it fills fixed templates and, before each query, checks that the person may list the pods (or nodes) it names. Node metrics show every namespace's load on the node. See [security.md](security.md#metrics-from-a-prometheus) before you turn it on. Raw PromQL for `k9w:super-admin` is a separate switch, off by default.
+**PromQL does not know Kubernetes permissions**, so k9w never lets the model write a query: it fills fixed templates and, before each query, checks that the person may list the pods (or nodes) it names. Node metrics show every namespace's load on the node. See [security.md](security.md#metrics-from-a-prometheus) before you turn it on. Raw PromQL for `k9w:super-admin` (`allowRawPromQL: true`) is a separate per-cluster switch, off by default.
 
 ```yaml
-ai:
-  enabled: true
-  existingSecret: k9w-ai-keys
-  config:
-    providers: [...]                 # the Prometheus goes into the same file: ai.config is required
-  metrics:
-    prometheus:
+metrics:
+  clusters:
+    default:
       url: http://prometheus-server.monitoring.svc:9090
       auth:
         type: bearer                 # none, bearer or basic
         existingSecret: prom-token   # key `token` of this Secret, mounted as a file
       # caConfigMap: prom-ca         # a ConfigMap with ca.crt, for an https url with a private CA
+    prod:
+      url: http://prometheus.monitoring.svc:9090   # remote *.svc routes through prod's API server (services/proxy; auth.type: none)
+    staging:
+      url: https://mimir.example.com/prometheus
+      direct: true                   # dial directly from k9w instead of services/proxy
+      filter: 'cluster="staging"'    # injected into every selector on a shared server
+      auth:
+        type: bearer
+  existingSecrets: k9w-metrics-creds # optional Secret keyed by cluster id (e.g. staging)
 networkPolicy:
-  prometheus:
+  metrics:
     enabled: true
-    ports: [9090]
+    ports: [9090, 443]
     to:
       - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: monitoring}}
 ```
 
 | Value | Default | Meaning |
 |---|---|---|
-| `ai.metrics.prometheus.url` | `""` | http or https address. Empty: no metrics source. Needs `ai.config` |
-| `ai.metrics.prometheus.auth.type` | `none` | `none`, `bearer` or `basic` |
-| `ai.metrics.prometheus.auth.username` | `""` | User of basic authentication |
-| `ai.metrics.prometheus.auth.existingSecret`, `.secretKey` | `""`, `token` | Existing Secret (same namespace) whose key holds the token or password; mounted read-only at `/etc/k9w/ai/prom-secret/secret`. Empty: an admin stores it in the console (sealed, write-only) |
-| `ai.metrics.prometheus.caConfigMap` | `""` | Existing ConfigMap with the key `ca.crt`, mounted at `/etc/k9w/ai/prom-ca/` |
-| `ai.metrics.prometheus.insecureSkipTLSVerify` | `false` | Do not check the server certificate. Prefer the CA |
-| `ai.metrics.prometheus.timeout` | `10s` | One query, 1s to 60s |
-| `ai.metrics.prometheus.allowRawPromQL` | `false` | k9w:super-admin may send their own PromQL (audited as `ai_metrics_raw`; Kubernetes permissions do not apply) |
-| `networkPolicy.prometheus.enabled`, `.to`, `.ports` | `false`, `[]`, `[9090]` | Egress to the Prometheus. With `to` empty: any address on the ports (an error with `networkPolicy.strict`) |
-| `networkPolicy.metrics.enabled`, `.to`, `.ports` | `false`, `[]`, `[9090, 8428]` | Egress to the metrics source of the right-sizing report (set per cluster in Admin > Clusters; only rendered with `rightsizing.enabled`). A Prometheus or VictoriaMetrics in the cluster is a private address, so the address policy (`ai.allowCidrs`) already allows it; with the NetworkPolicy on and this left off, k9w cannot reach it. With `to` empty: any address on the ports (an error with `networkPolicy.strict`) |
+| `networkPolicy.metrics.enabled`, `.to`, `.ports` | `false`, `[]`, `[9090, 8428]` | Egress to the per-cluster metrics sources (`metrics.clusters` or set per cluster in Admin > Clusters; add custom ports such as `8481` for VictoriaMetrics `vmselect` if needed). Remote `*.svc` URLs proxy through the target cluster API server automatically without needing direct Prometheus egress; set `direct: true` when reaching an ingress or central multi-cluster server |
 
-The address is checked like a model provider's (`ai.allowCidrs`, `ai.denyCidrs`): in a cluster, loopback and k9w's own API server are refused, private addresses (the usual place of a Prometheus) are allowed, and no redirect is followed. The values are rendered into the ConfigMap `<fullname>-ai` together with `ai.config`; a configuration saved in the admin console replaces the file completely, but the console form carries the Prometheus along, so saving there keeps it. Test it in the admin console, section AI, block "Metrics (Prometheus)", button "Test connection" (it asks for the build info, or a trivial query).
+Direct URLs are checked like a model provider's (`ai.allowCidrs`, `ai.denyCidrs`): in a cluster, loopback and k9w's own API server are refused, private addresses (the usual place of a Prometheus) are allowed, and no redirect is followed. Declarative sources render into ConfigMap `<fullname>-metrics` (mounted at `/etc/k9w/metrics/config.yaml`, `--metrics-config`) and Secret `<fullname>-metrics-secrets` (for inline `auth.secret` or `metrics.secrets`, never in the ConfigMap), and rotated files are re-read safely without restarting the pod. A source saved in **Admin > Clusters** (`p`) wins for that cluster. Per-cluster AI model access (`all`, `selected`, or `off`) is set in **Admin > Clusters > General**.
+
+**Upgrading from 0.1.5:** `ai.metrics.prometheus` and `networkPolicy.prometheus` in Helm values are deprecated but still read for the primary cluster (with deprecation notes in `NOTES.txt`) until you move to `metrics.clusters.default` and `networkPolicy.metrics`. A Prometheus saved earlier in **Admin > AI** (`k9w-ai`) also keeps working for both Right-sizing and the assistant on the primary cluster until replaced in **Admin > Clusters** or `metrics.clusters.default`.
 
 ## Right-sizing
 
-Off by default (it was on before 0.1.4). The chart value (`--rightsizing`) is only the default: a `k9w:super-admin` switches right-sizing on or off in **Admin > Clusters** (`R`), with a step-up, audited as `rightsizing_switch`, stored with the report defaults in the shared clusters state, so every replica follows within seconds without a restart, and that choice wins over the chart. Off, k9w does no metrics-server sampling and no Prometheus query, holds nothing in memory (the sampler and its caches are dropped), hides `:rightsizing`/`:rsz`, its hints, its guide entries and the assistant tool, and the API answers `403 feature_disabled` ("right-sizing is off"). The stored hourly samples stay (Secret `k9w-rightsizing`), so switching on again continues them; they are not dropped. The chart renders the ClusterRole for pod metrics only with `rightsizing.enabled=true`: switch it on in the console with the chart off and the sampler is refused by the API server (the Prometheus source needs no such role). The view `:rightsizing` compares the requests and limits of Deployments, StatefulSets and DaemonSets with their real use and suggests values (the rule is in the in-app guide). Applying one needs `features.readOnly=false` and the right to patch the workload.
+Off by default (it was on before 0.1.4). The chart value (`rightsizing.enabled` / `--rightsizing`) is only the default: a `k9w:super-admin` switches right-sizing on or off **per cluster** in **Admin > Clusters > General** (`ClusterEditModal`, or shortcut `R`), with a step-up, audited as `rightsizing_switch` and stored in `k9w-clusters`, so every replica follows within seconds without a restart and that choice wins over the chart. When off on a cluster, k9w does no metrics-server sampling (on the primary cluster) and no Prometheus query, hides `:rightsizing`/`:rsz` and the assistant's `rightsizing` tool on that cluster, and answers `403 feature_disabled` ("right-sizing is off"). Stored hourly samples stay in `k9w-rightsizing` so switching back on continues them. The chart renders the ClusterRole for pod metrics only with `rightsizing.enabled=true` (a Prometheus-compatible source needs no such role). The view `:rightsizing` compares the requests and limits of Deployments, StatefulSets and DaemonSets with their real use and suggests values; applying one needs `features.readOnly=false` and the right to patch the workload.
 
-Usage comes from the Prometheus of the assistant (`ai.metrics.prometheus`, used when the assistant is on): p95 and peak of `container_cpu_usage_seconds_total` and `container_memory_working_set_bytes` over the period chosen in the view (`p`: 1d, 7d, 30d, 90d or 180d; 7d at first; longer periods are read at a coarser step). Without it, k9w samples metrics-server itself and needs 24 hours before it suggests anything; its own samples serve 1d, 7d and 30d, so 90d and 180d are offered only with a Prometheus. Where there is less data than the period (`3d of 30d`), the numbers cover what exists once 24 hours are there. Only the cluster k9w runs in is covered.
-
-The Prometheus can also be set per cluster in **Admin > Clusters** (select a cluster, `p`): Prometheus, VictoriaMetrics single node, or VictoriaMetrics cluster (the address of the vmselect and a tenant: k9w asks `/select/<tenant>/prometheus`). Authentication is none, basic or a bearer token; the secret is stored sealed next to the clusters (AES-256-GCM, the key of the assistant's API keys, so it travels with a backup), is write-only (the page says only "set") and is bound to the address, the authentication and the CA it was typed for. A CA can be added for https; the certificate check is on unless the box *skip certificate check* is ticked. *Test* asks `vector(1)`, then `up` and the metrics the report needs (`kubelet_volume_stats_used_bytes` for volumes, `node_uname_info` for nodes, cadvisor for containers) and says which are there. A source set here replaces the one of the deployment (`ai.metrics.prometheus`) for that cluster; without one the primary cluster keeps the deployment's and the others have none. Changing or testing it needs a super-admin and a second-factor step-up (an address k9w connects to is as sensitive as a cluster's server address); the k9w cluster admin of a cluster sees only whether it has a source and of which kind, not the address. Every change is audited (`metrics_source`, `metrics_source_test`) without the secret or the address. It works with the assistant off, and it is the one client the assistant's metrics tools use too. Every connection passes the assistant's address policy (`--ai-allow-cidrs`, `--ai-deny-cidrs`): a Prometheus in the cluster is reachable by its service name; add its network to the allow list when it is refused.
-
-The suggested request is `p95 x (1 + headroom)`, 20% headroom by default (memory is also kept above the peak + 5%). A super-admin changes the default in the same place (`PUT /api/admin/rightsizing/settings`: headroom, the days a volume's growth is projected, 90 by default, the rounding steps of a volume, 5 GiB below 50 GiB and 10 GiB above, and the utilisation a worker may be planned to, 70%); a request can ask for another value (`headroom=0..200`). The sizing report (`GET /api/rightsizing/report`, [api.md](api.md#n3-get-apirightsizingreport)) adds the volumes per namespace and per StorageClass, the nodes (capacity, use, requests, role, zone, instance type, the workers a machine size needs) and a projection to user targets; the sections that need a Prometheus say so when there is none. Reading it takes the rights of the account: no Secret is read, and a namespace the account cannot list is left out. Volumes need the kubelet's `kubelet_volume_stats_*` metrics, nodes `node_exporter`, and the container figures cadvisor.
-
-In the view, the tabs `1` Workloads, `2` Volumes, `3` Nodes and `4` Projection show the report; `v` groups the rows (namespace or StorageClass), `o` sets headroom, horizon, machine size and target utilisation (kept in the browser), `p` the period, `x` exports: an XLSX workbook (one sheet per section: Summary, Workloads, Volumes, Nodes, Projection, with subtotals per namespace, SUM formulas, a frozen header and filters), the CSV of the tab, or a zip of one CSV per section. The files are built in the browser, named `k9w-sizing-<cluster>-<period>-<yyyymmdd>`, and hold no Secret or token. With a NetworkPolicy, allow the egress to the metrics source with `networkPolicy.metrics.enabled` (and `.to`); k9w's address policy (`ai.allowCidrs`) already accepts a private address. To try the report on a kind cluster, `hack/metrics/vm.sh install` runs a VictoriaMetrics that scrapes the kubelets and cAdvisor, at `http://victoria-metrics.k9w-metrics.svc:8428`.
-
-Own samples are kept per hour (p95 and peak of the samples of the hour) for the last 48 hours, and folded into 6-hour buckets beyond that, which keeps 30 days of a few hundred containers inside the 900 KiB of the Secret (150 containers of random numbers take about 370 KiB). A folded bucket holds the sample-weighted p95 of its hourly p95s, so a p95 over 7 or 30 days is an approximation (a short burst inside six hours weighs a little less), while the peak and memory peak stay exact. A period includes a folded bucket if any part of it is inside the window.
+Each cluster's metrics source uses a single Grafana-style Prometheus-compatible URL (`http://prometheus:9090`, `http://victoria-metrics:8428`, `http://vmselect:8481/select/<tenant>/prometheus`, Thanos, Mimir). On remote clusters, in-cluster `*.svc` addresses automatically proxy through the target cluster's Kubernetes API server (`services/proxy`, requiring `auth.type: none` and re-applying `rbac.yaml` to install the `k9w-metrics-proxy` Role/RoleBinding), whereas central/ingress/LB monitoring servers set `direct: true` and an optional PromQL label `filter` (e.g. `cluster="prod"`) injected into every Right-sizing and AI query. Without a metrics source on the primary cluster, k9w samples `metrics-server` itself into `k9w-rightsizing` (up to 30 days).
 
 | Value | Default | Meaning |
 |---|---|---|
+| `metrics.clusters` | `{}` | Declarative per-cluster Prometheus-compatible sources (`default` for primary cluster, or remote cluster id), used by Right-sizing and AI `query_metrics`. Console overrides in Admin > Clusters (`p`) win per cluster |
+| `metrics.clusters.<id>.url` | required | http or https URL (include `/select/<tenant>/prometheus` directly for VictoriaMetrics cluster) |
+| `metrics.clusters.<id>.direct` | `false` | Dial URL directly from k9w instead of proxying remote `*.svc` addresses through the target cluster's API server |
+| `metrics.clusters.<id>.filter` | `""` | Optional PromQL label matcher list (e.g. `cluster="prod"`) injected into every query on shared monitoring servers |
+| `metrics.clusters.<id>.auth.type` / `.username` | `none` / `""` | `none`, `bearer` or `basic` (with `username`) |
+| `metrics.clusters.<id>.auth.secret` | `""` | Inline token or password; non-empty values move automatically into Secret `<fullname>-metrics-secrets` |
+| `metrics.secrets` | `{}` | Map `{<cluster id>: <token or password>}` stored in Secret `<fullname>-metrics-secrets` (excludes `metrics.existingSecrets` and duplicate `auth.secret`) |
+| `metrics.existingSecrets` | `""` | Existing Secret whose keys are cluster ids holding tokens or passwords, mounted at `/etc/k9w/metrics/secrets/` |
+| `metrics.clusters.<id>.auth.existingSecret` / `.secretKey` | `""` / `token` | Per-cluster existing Secret holding the credential at `secretKey` |
+| `metrics.clusters.<id>.caConfigMap` | `""` | Existing ConfigMap with key `ca.crt` for self-signed https metrics servers |
+| `metrics.clusters.<id>.insecureSkipTLSVerify` | `false` | Skip TLS certificate verification (excludes `caConfigMap`; prefer a CA) |
+| `metrics.clusters.<id>.timeout` | `10s` | Query timeout, 1s to 60s |
+| `metrics.clusters.<id>.allowRawPromQL` | `false` | Let `k9w:super-admin` run raw PromQL on this cluster through the AI assistant |
 | `rightsizing.enabled` | `false` | The default of the switch, and the ClusterRole to list pods and pod metrics |
 | `rightsizing.sampleInterval` | `1m` | How often metrics-server is sampled (30s to 10m) |
 | `rightsizing.retentionDays` | `30` | How long own samples are kept (1 to 30); 30 serves the 30d period |

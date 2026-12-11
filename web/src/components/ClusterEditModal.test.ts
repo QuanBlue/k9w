@@ -1,6 +1,6 @@
 import { createSignal, type JSX } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AdminCluster, ClusterTest, MetricsTest, MetricsView, SettingInfo, SizingSwitch } from "../api";
+import type { AdminCluster, ClusterAIView, ClusterTest, MetricsTest, MetricsView, SettingInfo, SizingSwitch } from "../api";
 import { createComponent, createNode, findAll, render, textOf } from "../test/renderer";
 import { ClusterEditModal, type ClusterEditModalProps } from "./ClusterEditModal";
 import type { ClusterEditExtraTab } from "./clusterEdit";
@@ -184,6 +184,30 @@ function makeProps(overrides: Partial<ClusterEditModalProps> = {}): ClusterEditM
     onClearMetrics: vi.fn(async () => null),
     onLoadSizing: vi.fn(async (): Promise<SizingSwitch> => ({ enabled: false, enabledSource: "deployment", deploymentEnabled: false, writable: true })),
     onSaveSizing: vi.fn(async (enabled) => ({ enabled })),
+    onLoadAI: vi.fn(async (): Promise<ClusterAIView> => ({
+      cluster: "prod",
+      mode: "all",
+      models: [],
+      availableModels: [
+        { ref: "claude/claude-sonnet", label: "Sonnet", provider: "claude" },
+        { ref: "oai/gpt-4o", label: "GPT-4o", provider: "oai" },
+      ],
+      aiEnabled: true,
+      writable: true,
+    })),
+    onSaveAI: vi.fn(async (body) => ({
+      view: {
+        cluster: "prod",
+        mode: body.mode,
+        models: body.models ?? [],
+        availableModels: [
+          { ref: "claude/claude-sonnet", label: "Sonnet", provider: "claude" },
+          { ref: "oai/gpt-4o", label: "GPT-4o", provider: "oai" },
+        ],
+        aiEnabled: true,
+        writable: true,
+      },
+    })),
     onMarkRbacApplied: vi.fn(async () => true),
     onSaved: vi.fn(),
     onFlash: vi.fn(),
@@ -218,13 +242,12 @@ function mount(overrides: Partial<ClusterEditModalProps> = {}) {
 }
 
 describe("ClusterEditModal: roles, tab switching, dirty marks, and discard", () => {
-  it("renders 4 built-in tabs for super-admin and 3 permitted tabs for cluster-admin", async () => {
+  it("renders 3 built-in tabs for both super-admin and cluster-admin (Right-sizing & AI folded into General)", async () => {
     const sup = mount({ cluster: remoteCluster });
     expect(sup.tabs().map((t) => textOf(t).replace(/\s+/g, " ").trim())).toEqual([
       "1 General",
       "2 Access",
       "3 Metrics source",
-      "4 Right-sizing",
     ]);
     // Footer has ONLY Save and Discard
     expect(sup.btn("Save")).toBeDefined();
@@ -241,16 +264,18 @@ describe("ClusterEditModal: roles, tab switching, dirty marks, and discard", () 
     lk.dispose();
 
     const ca = mount({ cluster: remoteCluster, restricted: true, initialTab: "rbac" });
-    // Restricted admin cannot see Right-sizing or RBAC YAML; falls back to General
+    // Restricted admin cannot see Right-sizing, AI Assistant, or RBAC YAML; falls back to General
     expect(ca.tabs().map((t) => textOf(t).replace(/\s+/g, " ").trim())).toEqual([
       "1 General",
       "2 Access",
       "3 Metrics source",
     ]);
     expect(ca.tabs()[0]!.props["aria-selected"]).toBe(true);
-    // Connection fieldset disabled, name enabled
+    // Connection fieldset disabled, name enabled, Right-sizing/AI hidden
     expect(findAll(ca.root, "fieldset")[0]!.props.disabled).toBe(true);
     expect(ca.byId("cl-name")!.props.disabled).toBe(false);
+    expect(ca.byId("rs-enabled")).toBeUndefined();
+    expect(ca.byId("ce-ai-all")).toBeUndefined();
     // Metrics tab is read-only for cluster-admin
     ca.tabs()[2]!.props.onClick();
     await flush();
@@ -261,7 +286,7 @@ describe("ClusterEditModal: roles, tab switching, dirty marks, and discard", () 
 
   it("switches tabs with number keys 1..n, [/], ArrowLeft/ArrowRight/Home/End on tabs, and respects typing/modifier guards", async () => {
     const m = mount();
-    // Number keys 1..4
+    // Number keys 1..3
     m.fireKey("2");
     expect(m.tabs()[1]!.props["aria-selected"]).toBe(true);
     // Out-of-range digit ignored
@@ -279,7 +304,7 @@ describe("ClusterEditModal: roles, tab switching, dirty marks, and discard", () 
     m.fireKey("ArrowLeft", { target: tabTarget });
     expect(m.tabs()[1]!.props["aria-selected"]).toBe(true);
     m.fireKey("End", { target: tabTarget });
-    expect(m.tabs()[3]!.props["aria-selected"]).toBe(true);
+    expect(m.tabs()[2]!.props["aria-selected"]).toBe(true);
     m.fireKey("Home", { target: tabTarget });
     expect(m.tabs()[0]!.props["aria-selected"]).toBe(true);
 
@@ -326,14 +351,19 @@ describe("ClusterEditModal: roles, tab switching, dirty marks, and discard", () 
     m.dispose();
   });
 
-  it("tracks dirty * marks and clickable changed-tab pills across General, Access, Metrics, Right-sizing, and resets all on Discard (d)", async () => {
+  it("tracks dirty * marks and clickable changed-tab pills across General (including Right-sizing & AI), Access, Metrics, and resets all on Discard (d)", async () => {
     const m = mount();
+    await flush();
     expect(textOf(m.root)).toContain("no changes");
 
-    // Dirty General + Label & colour inside General
+    // Dirty General + Label & colour + Right-sizing + AI models inside General
     m.byId("cl-name")!.props.onInput({ currentTarget: { value: "Prod EU" } });
     m.byId("lk-label")!.props.onInput({ currentTarget: { value: "EU" } });
     selects.find((s) => s.id === "lk-color")!.onChange("blue");
+    expect(textOf(m.root)).toContain("Right-sizing for prod is currently");
+    m.byId("rs-enabled")!.props.onChange({ currentTarget: { checked: true } });
+    m.byId("ce-ai-selected")!.props.onChange();
+    findAll(m.root, "input").find((i) => String(i.props.class ?? "").includes("ce-ai-model-cb"))!.props.onChange({ currentTarget: { checked: true } });
     expect(textOf(m.tabs()[0]!)).toContain("*");
     expect(textOf(m.root)).toContain("1 tab changed");
     expect(guardState.dirtyFn!()).toBe(true);
@@ -350,18 +380,11 @@ describe("ClusterEditModal: roles, tab switching, dirty marks, and discard", () 
     await flush();
     m.byId("ms-url")!.props.onInput({ currentTarget: { value: "http://vm:8428" } });
     expect(textOf(m.tabs()[2]!)).toContain("*");
-
-    // Dirty Right-sizing
-    m.fireKey("4");
-    await flush();
-    expect(textOf(m.root)).toContain("applies to every cluster, every replica");
-    m.byId("rs-enabled")!.props.onChange({ currentTarget: { checked: true } });
-    expect(textOf(m.tabs()[3]!)).toContain("*");
-    expect(textOf(m.root)).toContain("4 tabs changed");
+    expect(textOf(m.root)).toContain("3 tabs changed");
 
     // Clickable changed-tab pills list every dirty tab and jump to it on click
     const pills = findAll(m.root, "a").filter((a) => String(a.props.class ?? "").includes("ce-dirty-pill"));
-    expect(pills.map((p) => textOf(p).trim())).toEqual(["General", "Access", "Metrics source", "Right-sizing"]);
+    expect(pills.map((p) => textOf(p).trim())).toEqual(["General", "Access", "Metrics source"]);
     pills[1]!.props.onClick({ preventDefault: vi.fn() });
     expect(m.tabs()[1]!.props["aria-selected"]).toBe(true);
 
@@ -419,11 +442,15 @@ describe("ClusterEditModal: unified Save, safe order, validation, and partial fa
       onSaveAccess: vi.fn(async () => (order.push("access"), { error: "server rejected access" })),
       onSaveMetrics: vi.fn(async () => (order.push("metrics"), null)),
       onSaveSizing: vi.fn(async (en) => (order.push("rightsizing"), { enabled: en })),
+      onSaveAI: vi.fn(async (body) => (order.push("ai"), { view: { cluster: "prod", mode: body.mode, models: [], availableModels: [], aiEnabled: true, writable: true } })),
     });
+    await flush();
 
-    // Change General + Label & colour (tab 1), Access (tab 2), Right-sizing (tab 4); leave Metrics clean!
+    // Change General + Label & colour + Right-sizing + AI (tab 1) and Access (tab 2); leave Metrics clean!
     m.byId("cl-name")!.props.onInput({ currentTarget: { value: "Prod Updated" } });
     m.byId("lk-label")!.props.onInput({ currentTarget: { value: "NEW" } });
+    m.byId("rs-enabled")!.props.onChange({ currentTarget: { checked: true } });
+    m.byId("ce-ai-off")!.props.onChange();
 
     m.fireKey("2");
     await flush();
@@ -431,29 +458,24 @@ describe("ClusterEditModal: unified Save, safe order, validation, and partial fa
     combos.filter((c) => c["aria-label"] === "row 4 name").at(-1)!.onInput("bob");
     combos.filter((c) => c["aria-label"] === "row 4 add namespace").at(-1)!.onInput("dev,");
 
-    m.fireKey("4");
-    await flush();
-    m.byId("rs-enabled")!.props.onChange({ currentTarget: { checked: true } });
-
     // Trigger Save via `s` key
     m.fireKey("s");
     await flush();
 
-    // Only changed tabs called, in safe order (Metrics NOT called)
-    expect(order).toEqual(["general", "look", "access", "rightsizing"]);
+    // Only changed tabs/sections called, in safe order (Metrics NOT called)
+    expect(order).toEqual(["general", "look", "rightsizing", "ai", "access"]);
     expect(m.props.onSaveMetrics).not.toHaveBeenCalled();
 
     // Modal stays open on the failed tab (Access), showing its error and partial-save report
     expect(m.props.onClose).not.toHaveBeenCalled();
     expect(m.tabs()[1]!.props["aria-selected"]).toBe(true);
     expect(textOf(m.root)).toContain("server rejected access");
-    expect(textOf(m.root)).toContain("Saved: General, Label & colour, Right-sizing. Failed: Access");
+    expect(textOf(m.root)).toContain("Saved: General, Label & colour, Right-sizing, AI Assistant. Failed: Access");
 
     // Already-saved tabs are now clean; only Access remains dirty!
     expect(textOf(m.tabs()[0]!)).not.toContain("*");
     expect(textOf(m.tabs()[1]!)).toContain("*");
-    expect(textOf(m.tabs()[3]!)).not.toContain("*");
-    expect(m.props.onSaved).toHaveBeenCalledWith(expect.objectContaining({ allDone: false, saved: ["general", "look", "rightsizing"] }));
+    expect(m.props.onSaved).toHaveBeenCalledWith(expect.objectContaining({ allDone: false, saved: ["general", "look", "rightsizing", "ai"] }));
 
     // Retry Save with Access now succeeding and becoming rbacStale -> stays on Access with RBAC stale <Applied> button
     (m.props.onSaveAccess as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ rbacStale: true });
@@ -771,15 +793,16 @@ describe("ClusterEditModal: per-tab controls (General credentials, Access shared
     expect(m.byId("ms-secret")).toBeUndefined();
     findAll(m.root, "button").find((b) => b.props["aria-label"] === "edit metrics secret")!.props.onClick();
 
-    selects.find((s) => s.id === "ms-kind")!.onChange("victoriametrics-cluster");
-    m.byId("ms-tenant")!.props.onInput({ currentTarget: { value: "42:1" } });
-    m.byId("ms-url")!.props.onInput({ currentTarget: { value: "https://vm:8481" } });
+    expect(selects.find((s) => s.id === "ms-kind")).toBeUndefined();
+    expect(m.byId("ms-tenant")).toBeUndefined();
+    m.byId("ms-url")!.props.onInput({ currentTarget: { value: "https://vm:8481/select/42:1/prometheus" } });
+    m.byId("ms-filter")!.props.onInput({ currentTarget: { value: 'cluster="prod"' } });
     selects.find((s) => s.id === "ms-auth")!.onChange("basic");
     m.byId("ms-user")!.props.onInput({ currentTarget: { value: "u" } });
     m.byId("ms-secret")!.props.onInput({ currentTarget: { value: "p" } });
     m.byId("ms-ca")!.props.onInput({ currentTarget: { value: "PEM" } });
     m.byId("ms-timeout")!.props.onInput({ currentTarget: { value: "15s" } });
-    findAll(m.root, "input").find((i) => i.props.type === "checkbox")!.props.onChange({ currentTarget: { checked: true } });
+    m.byId("ms-insecure")!.props.onChange({ currentTarget: { checked: true } });
     expect(textOf(m.root)).toContain("Warning: the answers and the credential");
 
     // Test ok, Error, non-Error
@@ -885,6 +908,29 @@ describe("ClusterEditModal: per-tab controls (General credentials, Access shared
     await rSaveErr.btn("Save")!.props.onClick();
     expect(textOf(rSaveErr.root)).toContain("cannot write sizing");
     rSaveErr.dispose();
+
+    // AI Assistant models folded into General: empty-selected validation, All/None, load/save errors & success
+    const aiErrLoad = mount({ initialTab: "ai", onLoadAI: vi.fn().mockRejectedValue(new Error("500 ai fail")) });
+    await flush();
+    expect(aiErrLoad.tabs()[0]!.props["aria-selected"]).toBe(true);
+    expect(textOf(aiErrLoad.root)).toContain("ai fail");
+    aiErrLoad.dispose();
+
+    const aiM = mount({
+      initialTab: "general",
+      onSaveAI: vi.fn().mockResolvedValueOnce({ error: "ai save rejected" }).mockResolvedValueOnce({ view: { cluster: "prod", mode: "selected", models: ["claude/claude-sonnet", "oai/gpt-4o"], availableModels: [], aiEnabled: true, writable: true } }),
+    });
+    await flush();
+    aiM.byId("ce-ai-selected")!.props.onChange();
+    await aiM.btn("Save")!.props.onClick();
+    expect(textOf(aiM.root)).toContain("select at least one model");
+    aiM.btn("All")!.props.onClick();
+    await aiM.btn("Save")!.props.onClick();
+    expect(textOf(aiM.root)).toContain("ai save rejected");
+    await aiM.btn("Save")!.props.onClick();
+    expect(aiM.props.onSaveAI).toHaveBeenLastCalledWith({ mode: "selected", models: ["claude/claude-sonnet", "oai/gpt-4o"] });
+    expect(aiM.props.onClose).toHaveBeenCalledTimes(1);
+    aiM.dispose();
   });
 
   it("supports pluggable extra tabs (Alerts slot): render, dirty mark, validate, save error, save success, and discard", async () => {
@@ -902,10 +948,10 @@ describe("ClusterEditModal: per-tab controls (General credentials, Access shared
     };
 
     const m = mount({ extraTabs: [alertsTab], initialTab: "alerts" });
-    expect(m.tabs().map((t) => textOf(t).trim())).toContain("5 Alerts");
+    expect(m.tabs().map((t) => textOf(t).trim())).toContain("4 Alerts");
 
     setVal("changed");
-    expect(textOf(m.tabs()[4]!)).toContain("*");
+    expect(textOf(m.tabs()[3]!)).toContain("*");
 
     // Validate blocks save
     await m.btn("Save")!.props.onClick();
@@ -963,7 +1009,7 @@ describe("ClusterEditModal: per-tab controls (General credentials, Access shared
     await Promise.all([p1, p2]);
 
     // Switching to an initially unvisited extra tab marks it visited and renders it
-    m.tabs()[4]!.props.onClick();
+    m.tabs()[3]!.props.onClick();
     expect(findAll(m.root, "alerts-panel")).toHaveLength(1);
 
     // Metrics tab: Test with empty URL shows validation problem; concurrent Test ignores second click
@@ -1099,12 +1145,99 @@ describe("ClusterEditModal: per-tab controls (General credentials, Access shared
 
     // Dirty General + Right-sizing, then Save where General returns step-up cancellation -> aborts loop before Right-sizing.
     mCert.byId("cl-name")!.props.onInput({ currentTarget: { value: "Prod Renamed" } });
-    mCert.tabs()[3]!.props.onClick();
     await flush();
     mCert.byId("rs-enabled")!.props.onChange({ currentTarget: { checked: true } });
     await mCert.btn("Save")!.props.onClick();
     expect(onSaveGeneral).toHaveBeenCalledTimes(1);
     expect(onSaveSizing).not.toHaveBeenCalled();
     mCert.dispose();
+  });
+
+  it("covers remote .svc metrics routing, AI disabled/read-only/all/none/no-save, and primary sizing+AI save & abort", async () => {
+    // 1. Remote cluster MetricsTab: entering .svc locks auth to none and shows proxy hint; toggling ms-direct unlocks it.
+    const mSvc = mount({ initialTab: "metrics" });
+    await flush();
+    selects.findLast((s) => s.id === "ms-auth")!.onChange("bearer");
+    mSvc.byId("ms-url")!.props.onInput({ currentTarget: { value: "http://prom.monitoring.svc:9090" } });
+    expect(textOf(mSvc.root)).toContain("proxy through the Kubernetes API server");
+    expect(selects.findLast((s) => s.id === "ms-auth")!.value).toBe("none");
+    mSvc.byId("ms-direct")!.props.onChange({ currentTarget: { checked: true } });
+    expect(textOf(mSvc.root)).not.toContain("proxy through the Kubernetes API server");
+    mSvc.dispose();
+
+    // 2. AI disabled globally + read-only store banner.
+    const mRoAI = mount({
+      onLoadAI: vi.fn(async (): Promise<ClusterAIView> => ({
+        cluster: "prod",
+        mode: "selected",
+        models: ["claude/claude-sonnet"],
+        availableModels: [{ ref: "claude/claude-sonnet", label: "Sonnet", provider: "claude" }],
+        aiEnabled: false,
+        writable: false,
+      })),
+    });
+    await flush();
+    expect(textOf(mRoAI.root)).toContain("AI Assistant is disabled globally");
+    expect(textOf(mRoAI.root)).toContain("AI model policy cannot be changed here");
+    mRoAI.dispose();
+
+    // 3. AI mode switching (selected -> None -> toggle duplicate & uncheck -> all), plus missing onSaveAI guard.
+    const mAI = mount({
+      onSaveAI: undefined,
+      onLoadAI: vi.fn(async (): Promise<ClusterAIView> => ({
+        cluster: "prod",
+        mode: "selected",
+        models: ["claude/claude-sonnet"],
+        availableModels: [
+          { ref: "claude/claude-sonnet", label: "Sonnet", provider: "claude" },
+          { ref: "oai/gpt-4o", label: "GPT-4o", provider: "oai" },
+        ],
+        aiEnabled: true,
+        writable: true,
+      })),
+    });
+    await flush();
+    const modelCbs = () => findAll(mAI.root, "input").filter((n) => String(n.props.class ?? "").includes("ce-ai-model-cb"));
+    // Toggle already-checked model on (duplicate branch) then off, then click <None> and select "all".
+    modelCbs()[0]!.props.onChange({ currentTarget: { checked: true } });
+    modelCbs()[0]!.props.onChange({ currentTarget: { checked: false } });
+    mAI.btn("None")!.props.onClick();
+    mAI.byId("ce-ai-all")!.props.onChange({ currentTarget: { checked: true } });
+    await mAI.btn("Save")!.props.onClick();
+    mAI.dispose();
+
+    // 4. Primary cluster saves folded Right-sizing + AI policy together, and aborts subsequent tabs on step-up cancel.
+    const onSaveSizingP = vi.fn(async (enabled: boolean) => ({ enabled }));
+    const onSaveAIP = vi.fn(async (body: { mode: "all" | "selected" | "off" }) => ({
+      view: { cluster: "default", mode: body.mode, models: [], availableModels: [], aiEnabled: true, writable: true },
+    }));
+    const mPrim = mount({
+      cluster: primaryCluster,
+      onSaveSizing: onSaveSizingP,
+      onSaveAI: onSaveAIP,
+    });
+    await flush();
+    mPrim.byId("rs-enabled")!.props.onChange({ currentTarget: { checked: true } });
+    mPrim.byId("ce-ai-off")!.props.onChange({ currentTarget: { checked: true } });
+    await mPrim.btn("Save")!.props.onClick();
+    expect(onSaveSizingP).toHaveBeenCalledWith(true);
+    expect(onSaveAIP).toHaveBeenCalledWith({ mode: "off" });
+    mPrim.dispose();
+
+    // Primary cluster abort on look step-up cancels remaining order loop (metrics tab skipped).
+    const onSaveMetricsSkipped = vi.fn(async () => null);
+    const mAbort = mount({
+      cluster: primaryCluster,
+      onSaveLook: vi.fn(async () => "cancelled: saving needs a two-factor verification"),
+      onSaveMetrics: onSaveMetricsSkipped,
+    });
+    await flush();
+    mAbort.byId("lk-label")!.props.onInput({ currentTarget: { value: "MAIN" } });
+    mAbort.tabs()[2]!.props.onClick();
+    await flush();
+    mAbort.byId("ms-url")!.props.onInput({ currentTarget: { value: "http://prom:9090" } });
+    await mAbort.btn("Save")!.props.onClick();
+    expect(onSaveMetricsSkipped).not.toHaveBeenCalled();
+    mAbort.dispose();
   });
 });

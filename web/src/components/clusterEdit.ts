@@ -6,7 +6,7 @@ import type { JSX } from "solid-js";
 import type { AdminCluster, ClusterBody } from "../api";
 import { clusterBody, formOf, formProblems, type ClusterForm, type FormField } from "../clusters";
 
-export type BuiltinClusterEditTabId = "general" | "access" | "look" | "metrics" | "rightsizing" | "rbac";
+export type BuiltinClusterEditTabId = "general" | "access" | "look" | "metrics" | "rightsizing" | "ai" | "rbac";
 export type ClusterEditTabId = BuiltinClusterEditTabId | "alerts";
 
 export interface ClusterEditTabCtx {
@@ -56,7 +56,6 @@ export const CLUSTER_EDIT_TABS: readonly ClusterEditTabDef[] = [
   { id: "general", label: "General", shortcut: "e", visible: () => true },
   { id: "access", label: "Access", shortcut: "x", visible: () => true },
   { id: "metrics", label: "Metrics source", shortcut: "p", visible: () => true },
-  { id: "rightsizing", label: "Right-sizing", shortcut: "shift-r", visible: ({ restricted }) => !restricted },
 ];
 
 /** Ordered tabs visible for a cluster and caller role, including any visible extra tabs. */
@@ -73,10 +72,12 @@ export function visibleTabsFor(
   return [...base, ...extra];
 }
 
-/** Maps folded section aliases ("look", "rbac") to their parent tab and checks visibility. */
+/** Maps folded section aliases ("look", "rightsizing", "ai", "rbac") to their parent tab and checks visibility. */
 export function resolveTabId(tabs: readonly ClusterEditTab[], requested?: ClusterEditTabId, restricted?: boolean): ClusterEditTabId {
-  const isRestricted = restricted ?? !tabs.some((t) => t.id === "rbac" || t.id === "rightsizing");
-  if (requested === "look") return tabs.some((t) => t.id === "general") ? "general" : (tabs[0]?.id ?? "general");
+  const isRestricted = restricted ?? false;
+  if (requested === "look" || requested === "rightsizing" || requested === "ai") {
+    return tabs.some((t) => t.id === "general") ? "general" : (tabs[0]?.id ?? "general");
+  }
   if (requested === "rbac") {
     if (tabs.some((t) => t.id === "rbac")) return "rbac";
     if (!isRestricted && tabs.some((t) => t.id === "access")) return "access";
@@ -121,8 +122,8 @@ export function generalBody(f: ClusterForm, restricted: boolean, force = false):
   return clusterBody({ ...f, label: "", color: "" }, true, force, { label: "", color: "" });
 }
 
-const REMOTE_ORDER: readonly ClusterEditTabId[] = ["general", "look", "access", "metrics", "rightsizing", "alerts"];
-const PRIMARY_ORDER: readonly ClusterEditTabId[] = ["look", "access", "metrics", "rightsizing", "alerts", "general"];
+const REMOTE_ORDER: readonly ClusterEditTabId[] = ["general", "look", "rightsizing", "ai", "access", "metrics", "alerts"];
+const PRIMARY_ORDER: readonly ClusterEditTabId[] = ["look", "rightsizing", "ai", "access", "metrics", "alerts", "general"];
 
 /**
  * Safe API save order for dirty tabs:
@@ -174,7 +175,12 @@ export function saveFlashText(
         return { text: opts.metricsCleared ? `metrics source of ${clusterId} removed` : `metrics source of ${clusterId} saved`, kind: "info" };
       case "rightsizing":
         return {
-          text: `right-sizing is ${opts.sizingEnabled ? "on" : "off"}: every replica follows within seconds; reload the page to see its command`,
+          text: `right-sizing for ${clusterId} is ${opts.sizingEnabled ? "on" : "off"}; reload the page if this is the active cluster`,
+          kind: "info",
+        };
+      case "ai":
+        return {
+          text: `AI assistant models of ${clusterId} saved`,
           kind: "info",
         };
     }
@@ -182,6 +188,6 @@ export function saveFlashText(
   const names = savedIds.map((id) => tabLabels[id] ?? id);
   const parts = [`cluster ${clusterId} saved (${names.join(", ")})`];
   if (opts.rbacStale) parts.push("its RBAC manifest is out of date: apply it on the cluster");
-  if (savedIds.includes("rightsizing")) parts.push(`right-sizing is ${opts.sizingEnabled ? "on" : "off"} on every replica`);
+  if (savedIds.includes("rightsizing")) parts.push(`right-sizing is ${opts.sizingEnabled ? "on" : "off"}`);
   return { text: parts.join("; "), kind: opts.rbacStale ? "warn" : "info" };
 }

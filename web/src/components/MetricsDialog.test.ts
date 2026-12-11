@@ -17,11 +17,12 @@ vi.mock("./Dialogs", () => ({
   },
 }));
 
-const selects = vi.hoisted(() => [] as Array<{ id?: string; value: string; options: unknown[]; onChange: (v: string) => void }>);
+const selects = vi.hoisted(() => [] as Array<{ id?: string; value: string; disabled?: boolean; options: unknown[]; onChange: (v: string) => void }>);
 vi.mock("./Select", () => ({
   Select: (p: any) => {
     void p.value;
     void p.options;
+    void p.disabled;
     selects.push(p);
     return createNode("select");
   },
@@ -80,7 +81,7 @@ describe("MetricsDialog", () => {
     const btn = (label: string) => findAll(root, "button").find((b) => textOf(b).includes(label))!;
     const form = findAll(root, "form")[0]!;
 
-    expect(textOf(root)).toContain("Saving here replaces the deployment's Prometheus for this cluster.");
+    expect(textOf(root)).toContain("Saving here replaces the deployment's metrics source for this cluster.");
     expect(findAll(root, "button").some((b) => textOf(b).includes("Remove"))).toBe(false);
     expect(guardState.dirtyFn!()).toBe(false);
 
@@ -92,11 +93,11 @@ describe("MetricsDialog", () => {
     await btn("Test").props.onClick();
     expect(onTest).not.toHaveBeenCalled();
 
-    // Switch kind to victoriametrics-cluster -> tenant input appears.
-    selects.find((s) => s.id === "ms-kind")!.onChange("victoriametrics-cluster");
-    expect(byId("ms-tenant")).toBeTruthy();
-    byId("ms-tenant").props.onInput({ currentTarget: { value: "42:1" } });
-    byId("ms-url").props.onInput({ currentTarget: { value: "https://vmselect.internal:8481" } });
+    // Fill Grafana-style URL and optional PromQL label filter.
+    expect(selects.find((s) => s.id === "ms-kind")).toBeUndefined();
+    expect(byId("ms-tenant")).toBeUndefined();
+    byId("ms-url").props.onInput({ currentTarget: { value: "https://vmselect.internal:8481/select/42:1/prometheus" } });
+    byId("ms-filter").props.onInput({ currentTarget: { value: 'cluster="prod"' } });
 
     // Switch auth to basic -> username + Password secret inputs appear.
     selects.find((s) => s.id === "ms-auth")!.onChange("basic");
@@ -112,7 +113,7 @@ describe("MetricsDialog", () => {
     // Fill CA, timeout, and toggle skip certificate check warning on & off.
     byId("ms-ca").props.onInput({ currentTarget: { value: "-----BEGIN CERTIFICATE-----\nAA==\n-----END CERTIFICATE-----" } });
     byId("ms-timeout").props.onInput({ currentTarget: { value: "15s" } });
-    const checkbox = findAll(root, "input").find((n) => n.props.type === "checkbox")!;
+    const checkbox = byId("ms-insecure");
     checkbox.props.onChange({ currentTarget: { checked: true } });
     expect(textOf(root)).toContain("Warning: the answers and the credential can be read");
     checkbox.props.onChange({ currentTarget: { checked: false } });
@@ -149,9 +150,8 @@ describe("MetricsDialog", () => {
     await form.props.onSubmit({ preventDefault: vi.fn() });
     expect(onSave).toHaveBeenCalledTimes(2);
     expect(onSave.mock.calls[1]![0]).toMatchObject({
-      kind: "victoriametrics-cluster",
-      url: "https://vmselect.internal:8481",
-      tenant: "42:1",
+      url: "https://vmselect.internal:8481/select/42:1/prometheus",
+      filter: 'cluster="prod"',
       authType: "bearer",
       secret: "s3cr3t",
       timeout: "15s",
@@ -245,5 +245,40 @@ describe("MetricsDialog", () => {
     await flush();
     expect(textOf(mRaw.root)).toContain("cannot read the source");
     mRaw.dispose();
+  });
+
+  it("locks remote in-cluster .svc URLs to auth none unless direct connection is checked", async () => {
+    const load = vi.fn<() => Promise<MetricsView>>().mockResolvedValue({
+      cluster: "prod",
+      source: "none",
+      writable: true,
+    });
+    const onSave = vi.fn<(body: MetricsBody) => Promise<string | null>>().mockResolvedValue(null);
+    const onTest = vi.fn<(body: MetricsBody) => Promise<MetricsTest>>().mockResolvedValue({
+      ok: true,
+      tookMs: 4,
+      targets: 2,
+      has: { volumes: false, nodeExporter: true, containers: true },
+      source: "override",
+    });
+    const { root, dispose } = mount({ cluster: cluster("prod"), load, onSave, onTest, onClear: vi.fn(), onCancel: vi.fn() });
+    await flush();
+
+    const byId = (id: string) => findAll(root, "input").find((n) => n.props.id === id)!;
+    selects.findLast((s) => s.id === "ms-auth")!.onChange("bearer");
+    byId("ms-url").props.onInput({ currentTarget: { value: "http://prometheus.monitoring.svc:9090" } });
+
+    expect(textOf(root)).toContain("proxy through the Kubernetes API server");
+    expect(selects.findLast((s) => s.id === "ms-auth")!.value).toBe("none");
+    expect(selects.findLast((s) => s.id === "ms-auth")!.disabled).toBe(true);
+
+    byId("ms-direct").props.onChange({ currentTarget: { checked: true } });
+    expect(textOf(root)).not.toContain("proxy through the Kubernetes API server");
+    expect(selects.findLast((s) => s.id === "ms-auth")!.disabled).toBe(false);
+    selects.findLast((s) => s.id === "ms-auth")!.onChange("bearer");
+    byId("ms-secret").props.onInput({ currentTarget: { value: "tok" } });
+    await findAll(root, "form")[0]!.props.onSubmit({ preventDefault: vi.fn() });
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ url: "http://prometheus.monitoring.svc:9090", direct: true, authType: "bearer", secret: "tok" }));
+    dispose();
   });
 });

@@ -85,9 +85,13 @@ func aiDisabled(w http.ResponseWriter) {
 	writeError(w, http.StatusForbidden, "feature_disabled", "the assistant is not enabled for this account")
 }
 
-func (s *Server) aiConfig(w http.ResponseWriter, _ *http.Request, id kube.Identity) {
+func (s *Server) aiConfig(w http.ResponseWriter, r *http.Request, id kube.Identity) {
 	if s.ai == nil {
 		aiDisabled(w)
+		return
+	}
+	var ok bool
+	if _, id, ok = s.scoped(w, r, id); !ok {
 		return
 	}
 	info, err := s.ai.Info(id)
@@ -99,10 +103,11 @@ func (s *Server) aiConfig(w http.ResponseWriter, _ *http.Request, id kube.Identi
 }
 
 // The conversations of a person are kept per cluster, like everything the
-// assistant reads (the identity key carries the cluster): these routes take the
-// cluster selector (?cluster= or X-K9w-Cluster) as the other APIs do. Without
-// one they are the primary cluster's. The configuration and the API keys of a
-// person are not tied to a cluster and stay unscoped.
+// assistant reads (the identity key carries the cluster), and /api/ai/config
+// follows the cluster's model allowlist: these routes take the cluster selector
+// (?cluster= or X-K9w-Cluster) as the other APIs do. Without one they are the
+// primary cluster's. The user's personal API keys are not tied to a cluster and
+// stay unscoped.
 func (s *Server) aiConversations(w http.ResponseWriter, r *http.Request, id kube.Identity) {
 	if s.ai == nil {
 		aiDisabled(w)

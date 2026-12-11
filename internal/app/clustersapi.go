@@ -16,6 +16,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/kube"
+	"github.com/QuanBlue/k9w/internal/metricsrc"
 	"github.com/QuanBlue/k9w/internal/store"
 )
 
@@ -26,8 +27,9 @@ const maxClusterBody = 512 << 10
 // clustersAPI serves /api/admin/clusters. Credentials go in and never come
 // out: no answer, audit line or log line carries one.
 type clustersAPI struct {
-	reg *clusters.Registry
-	svc *auth.Service
+	reg     *clusters.Registry
+	svc     *auth.Service
+	sources *metricsrc.Sources
 	// audit records cluster_add, cluster_update, cluster_remove and cluster_test.
 	audit audit.Auditor
 	now   func() time.Time
@@ -102,9 +104,15 @@ func (c *clustersAPI) refund(sess auth.Session, err error) {
 
 // rbac answers the manifest as YAML.
 func (c *clustersAPI) rbac(w http.ResponseWriter, r *http.Request, _ auth.Session) error {
-	y, err := c.reg.RBACManifest(r.PathValue("id"))
+	id := r.PathValue("id")
+	y, err := c.reg.RBACManifest(id)
 	if err != nil {
 		return c.clusterError(err)
+	}
+	if id != "" && id != clusters.DefaultID && c.sources != nil {
+		if target, ok := c.sources.InClusterProxyTarget(id); ok {
+			y += clusters.MetricsProxyRBACYAML(target.Namespace, target.Service, target.ServiceSegment())
+		}
 	}
 	w.Header().Set("Content-Type", "application/yaml; charset=utf-8")
 	w.WriteHeader(http.StatusOK)

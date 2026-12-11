@@ -116,19 +116,49 @@ export function groupLabel(g: Pick<AdminGroup, "name" | "builtin" | "members">, 
   return `${open ? OPEN : CLOSED} ${g.name} (${g.members.length})${g.builtin ? " [built-in]" : ""}`;
 }
 
+export function groupRank(g: Pick<AdminGroup, "name"> & Partial<Pick<AdminGroup, "bindings">>): number {
+  switch (g.name) {
+    case "k9w:viewer":
+      return 10;
+    case "k9w:editor":
+      return 30;
+    case "k9w:cluster-admin":
+      return 80;
+    case "k9w:admin":
+      return 90;
+    case "k9w:super-admin":
+      return 100;
+  }
+  const bindings = g.bindings ?? [];
+  if (bindings.some((b) => b.role === "cluster-admin")) return 50;
+  if (bindings.some((b) => b.role === "admin")) return 40;
+  if (bindings.some((b) => b.role === "edit")) return 35;
+  return 20;
+}
+
+/** Sorts groups ascending from least privilege (top) to highest privilege (bottom), preserving relative order at equal rank. */
+export function sortGroups<T extends Pick<AdminGroup, "name"> & Partial<Pick<AdminGroup, "bindings">>>(groups: readonly T[]): T[] {
+  return [...groups].sort((a, b) => groupRank(a) - groupRank(b));
+}
+
+/** Sorts group names ascending from least privilege (top) to highest privilege (bottom), preserving relative order at equal rank. */
+export function sortGroupNames(names: readonly string[]): string[] {
+  return [...names].sort((a, b) => groupRank({ name: a }) - groupRank({ name: b }));
+}
+
 /**
  * The groups of a k9w in a cluster, where there is no groups API (the chart's auth.groups decide
  * them): each allowed group with the accounts in it, read-only, so the tree still shows who is where.
  */
 export function chartGroups(users: readonly AdminUser[], names: readonly string[]): AdminGroup[] {
-  return names.map((name) => ({ name, builtin: true, chart: true, bindings: [], members: users.filter((u) => u.groups.includes(name)).map((u) => u.username) }));
+  return sortGroupNames(names).map((name) => ({ name, builtin: true, chart: true, bindings: [], members: users.filter((u) => u.groups.includes(name)).map((u) => u.username) }));
 }
 
-/** Group -> users, groups in the order given, members sorted by name; collapsed groups show no users. A user in several groups shows under each. */
+/** Group -> users, groups sorted ascending by privilege, members sorted by name; collapsed groups show no users. A user in several groups shows under each. */
 export function buildTree(users: readonly AdminUser[], groups: readonly AdminGroup[], collapsed: ReadonlySet<string>): TreeRow[] {
   const byName = new Map(users.map((u) => [u.username, u]));
   const out: TreeRow[] = [];
-  for (const g of groups) {
+  for (const g of sortGroups(groups)) {
     const open = !collapsed.has(g.name);
     out.push({ kind: "group", uid: groupUid(g.name), group: g, open, cells: [groupLabel(g, open), groupAccess(g), "", "", groupStatus(g)] });
     if (!open) continue;

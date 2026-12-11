@@ -25,8 +25,10 @@ const h = vi.hoisted(() => ({
   putMetricsSource: vi.fn(),
   clearMetricsSource: vi.fn(),
   testMetricsSource: vi.fn(),
-  getSizingSwitch: vi.fn(),
-  putSizingSwitch: vi.fn(),
+  getClusterSizing: vi.fn(),
+  putClusterSizing: vi.fn(),
+  getClusterAI: vi.fn(),
+  putClusterAI: vi.fn(),
   listAlertsOverview: vi.fn(),
   withStepUp: vi.fn((fn: () => Promise<unknown>) => fn()),
   focusGrid: vi.fn(),
@@ -60,8 +62,10 @@ vi.mock("../api", async (orig) => ({
   putMetricsSource: (...a: unknown[]) => h.putMetricsSource(...a),
   clearMetricsSource: (...a: unknown[]) => h.clearMetricsSource(...a),
   testMetricsSource: (...a: unknown[]) => h.testMetricsSource(...a),
-  getSizingSwitch: (...a: unknown[]) => h.getSizingSwitch(...a),
-  putSizingSwitch: (...a: unknown[]) => h.putSizingSwitch(...a),
+  getClusterSizing: (...a: unknown[]) => h.getClusterSizing(...a),
+  putClusterSizing: (...a: unknown[]) => h.putClusterSizing(...a),
+  getClusterAI: (...a: unknown[]) => h.getClusterAI(...a),
+  putClusterAI: (...a: unknown[]) => h.putClusterAI(...a),
 }));
 
 vi.mock("./alerts/api", async (orig) => ({
@@ -261,8 +265,10 @@ beforeEach(() => {
   h.putMetricsSource.mockReset();
   h.clearMetricsSource.mockReset();
   h.testMetricsSource.mockReset();
-  h.getSizingSwitch.mockReset();
-  h.putSizingSwitch.mockReset();
+  h.getClusterSizing.mockReset();
+  h.putClusterSizing.mockReset();
+  h.getClusterAI.mockReset();
+  h.putClusterAI.mockReset();
   h.listAlertsOverview.mockReset().mockResolvedValue({ clusters: [], superAdmin: true });
   h.withStepUp.mockImplementation((fn: () => Promise<unknown>) => fn());
   h.focusGrid.mockReset();
@@ -607,17 +613,32 @@ describe("ClustersView", () => {
     h.clearMetricsSource.mockResolvedValueOnce({});
     expect(await em.onClearMetrics()).toBeNull();
 
-    // Right-sizing: load, save (stepup, error, success)
-    h.getSizingSwitch.mockResolvedValueOnce({ enabled: false, enabledSource: "deployment", deploymentEnabled: false });
+    // Right-sizing: load, save (stepup, error, success) per cluster
+    h.getClusterSizing.mockResolvedValueOnce({ enabled: false, enabledSource: "deployment", deploymentEnabled: false });
     await em.onLoadSizing();
-    expect(h.getSizingSwitch).toHaveBeenCalled();
+    expect(h.getClusterSizing).toHaveBeenCalledWith("prod");
 
-    h.putSizingSwitch.mockRejectedValueOnce(new ApiError(401, "stepup_required", "stepup"));
+    h.putClusterSizing.mockRejectedValueOnce(new ApiError(401, "stepup_required", "stepup"));
     expect(await em.onSaveSizing(true)).toEqual({ error: "cancelled: saving needs a two-factor verification" });
-    h.putSizingSwitch.mockRejectedValueOnce(new Error("500 store read-only"));
+    h.putClusterSizing.mockRejectedValueOnce(new Error("500 store read-only"));
     expect(await em.onSaveSizing(true)).toEqual({ error: "store read-only" });
-    h.putSizingSwitch.mockResolvedValueOnce({ enabled: true });
+    h.putClusterSizing.mockResolvedValueOnce({ enabled: true });
     expect(await em.onSaveSizing(true)).toEqual({ enabled: true });
+    expect(h.putClusterSizing).toHaveBeenLastCalledWith("prod", true);
+
+    // AI Assistant: load, save (stepup, error, success) per cluster
+    h.getClusterAI.mockResolvedValueOnce({ cluster: "prod", mode: "all", models: [], availableModels: [], aiEnabled: true, writable: true });
+    await em.onLoadAI();
+    expect(h.getClusterAI).toHaveBeenCalledWith("prod");
+
+    h.putClusterAI.mockRejectedValueOnce(new ApiError(401, "stepup_required", "stepup"));
+    expect(await em.onSaveAI({ mode: "off" })).toEqual({ error: "cancelled: saving needs a two-factor verification" });
+    h.putClusterAI.mockRejectedValueOnce(new Error("500 ai denied"));
+    expect(await em.onSaveAI({ mode: "off" })).toEqual({ error: "ai denied" });
+    const aiSaved = { cluster: "prod", mode: "off" as const, models: [], availableModels: [], aiEnabled: true, writable: true };
+    h.putClusterAI.mockResolvedValueOnce(aiSaved);
+    expect(await em.onSaveAI({ mode: "off" })).toEqual({ view: aiSaved });
+    expect(h.putClusterAI).toHaveBeenLastCalledWith("prod", { mode: "off" });
 
     // RBAC mark applied: success and failure
     h.markRbacApplied.mockResolvedValueOnce({});
@@ -636,6 +657,10 @@ describe("ClustersView", () => {
     h.promotedDlgProps.onClose();
     expect(h.editModalProps.cluster.id).toBe("prod");
     expect(h.editModalProps.initialTab).toBe("rbac");
+
+    // Saving AI policy refreshes the assistant model info dynamically.
+    em.onSaved({ saved: ["ai"], allDone: true });
+    await vi.advanceTimersByTimeAsync(10);
 
     // Partial save with promoted links (no then -> closing promoted leaves edit modal open)
     em.onSaved({ saved: [], allDone: false, promoted: links });

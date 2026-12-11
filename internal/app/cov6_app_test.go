@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -143,9 +144,9 @@ func TestCov6MetricsThrottle(t *testing.T) {
 }
 
 func TestCov6HideConnection(t *testing.T) {
-	v := metricsrc.View{Default: &metricsrc.DefaultInfo{URL: "http://secret", AuthType: "bearer"}}
+	v := metricsrc.View{Default: &metricsrc.DefaultInfo{Kind: metricsrc.KindVMCluster, URL: "http://secret", AuthType: "bearer"}}
 	got := hideConnection(v)
-	if got.Default == nil || got.Default.URL != "" || got.Default.AuthType != "" || got.Override != nil {
+	if got.Default == nil || got.Default.Kind != metricsrc.KindVMCluster || got.Default.URL != "" || got.Default.AuthType != "" || got.Override != nil {
 		t.Errorf("%+v", got)
 	}
 }
@@ -438,7 +439,8 @@ func TestCov6AppSourcesWiring(t *testing.T) {
 		t.Errorf("source without prom = %q", got)
 	}
 
-	// AI with a Prometheus: Default returns the endpoint and DefaultInfo returns URL + authType.
+	// AI with a legacy metrics section in ai.yaml does NOT become the default cluster metrics source;
+	// per-cluster metrics come solely from --metrics-config or Admin > Clusters overrides.
 	aiWithProm, err := ai.ParseConfig([]byte(
 		"providers:\n  - id: p\n    type: openai\n    apiKeyEnv: K\n    models:\n      - {id: m}\nmetrics:\n  prometheus:\n    url: http://prom.example:9090\n",
 	), func(string) string { return "fake-key" }, func(string) ([]byte, error) { return nil, errors.New("no files") })
@@ -446,10 +448,14 @@ func TestCov6AppSourcesWiring(t *testing.T) {
 		t.Fatal(err)
 	}
 	fk := newFakeKube(t)
+	mPath := filepath.Join(t.TempDir(), "metrics.yaml")
+	if err := os.WriteFile(mPath, []byte("clusters:\n  default:\n    url: http://prom-cluster.example:9090\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	cfg, err := config.Load([]string{
 		"--kubeconfig=/unused", "--users-file=/unused/users.json",
 		"--external-url=http://127.0.0.1:8080", "--listen=127.0.0.1:0",
-		"--feature-ai", "--ai-config=/unused/ai.yaml", "--rightsizing",
+		"--feature-ai", "--ai-config=/unused/ai.yaml", "--metrics-config=" + mPath, "--rightsizing",
 	}, func(string) string { return "" }, io.Discard)
 	if err != nil {
 		t.Fatal(err)
@@ -469,10 +475,10 @@ func TestCov6AppSourcesWiring(t *testing.T) {
 	}
 	t.Cleanup(a.Close)
 	if ep, _, ok := a.sources.Effective(clusters.DefaultID); !ok || ep == nil {
-		t.Errorf("expected default endpoint from AI prom, got %v %v", ep, ok)
+		t.Errorf("expected default endpoint from --metrics-config, got %v %v", ep, ok)
 	}
-	if v, err := a.sources.View(ctx, clusters.DefaultID); err != nil || v.Default == nil || v.Default.URL != "http://prom.example:9090" {
-		t.Errorf("expected default info from AI prom, got %+v %v", v, err)
+	if v, err := a.sources.View(ctx, clusters.DefaultID); err != nil || v.Default == nil || v.Default.URL != "http://prom-cluster.example:9090" {
+		t.Errorf("expected default info from --metrics-config, got %+v %v", v, err)
 	}
 	if got := a.rightSizing.Source(); got != rightsizing.SourcePrometheus {
 		t.Errorf("source with AI prom = %q", got)

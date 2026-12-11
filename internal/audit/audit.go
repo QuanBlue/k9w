@@ -246,13 +246,16 @@ var (
 	AlertSwitch      = Action{"alert_switch"}
 	AlertToken       = Action{"alert_token"}
 	TelegramQuestion = Action{"telegram_question"}
-	// TelegramPair, TelegramUnpair, TelegramOTP and TelegramSecretRequest are
-	// the private-chat Secret viewing flow (ADR 0021). No pair code, OTP,
-	// token or Secret value is ever logged.
+	// TelegramPair, TelegramUnpair, TelegramOTP, TelegramSecretRequest,
+	// TelegramNotices and TelegramNoticeTest are the private-chat pairing,
+	// Secret viewing (ADR 0021) and account security notice (ADR 0025) flows.
+	// No pair code, OTP, token or Secret value is ever logged.
 	TelegramPair          = Action{"telegram_pair"}
 	TelegramUnpair        = Action{"telegram_unpair"}
 	TelegramOTP           = Action{"telegram_otp"}
 	TelegramSecretRequest = Action{"telegram_secret_request"}
+	TelegramNotices       = Action{"telegram_notices"}
+	TelegramNoticeTest    = Action{"telegram_notice_test"}
 	// MetricsSource is a change of the metrics source of a cluster in Admin >
 	// Clusters (Resource "clusters", Name the cluster, Detail "set kind=.. auth=..
 	// secret=set|kept|none" or "cleared"); MetricsSourceTest a test of it (Detail
@@ -280,7 +283,7 @@ func Actions() []string {
 		ProtectedNamespaceDenied, IntegrityMigrated, IntegrityViolation, AIBlocked, AILeakBlocked, AIMetricsRaw, AIPolicyRefused,
 		WebAuthnRegister, WebAuthnLogin, WebAuthnDelete, WebAuthnRename, BackupExport, BackupRestore, BackupPreview,
 		BackupUpload, BackupBucketPreview, AccessCheck, BackupSettings, BackupStorageTest,
-		AlertSettings, AlertCode, TelegramLink, TelegramUnlink, AlertTest, AlertSwitch, AlertToken, TelegramQuestion, TelegramPair, TelegramUnpair, TelegramOTP, TelegramSecretRequest, SuspectedAttack, MetricsSource, MetricsSourceTest, SizingSettings, RightSizingSwitch, ClusterAISettings}
+		AlertSettings, AlertCode, TelegramLink, TelegramUnlink, AlertTest, AlertSwitch, AlertToken, TelegramQuestion, TelegramPair, TelegramUnpair, TelegramOTP, TelegramSecretRequest, TelegramNotices, TelegramNoticeTest, SuspectedAttack, MetricsSource, MetricsSourceTest, SizingSettings, RightSizingSwitch, ClusterAISettings}
 	out := make([]string, len(all))
 	for i, a := range all {
 		out[i] = a.String()
@@ -336,6 +339,10 @@ type Event struct {
 	// a write the assistant proposed, or "tools=4 in=1200 out=300" on an
 	// assistant turn. Never free text from a user or a model.
 	Detail string
+	// Agent is an optional short client/browser label (e.g. "Chrome on Linux")
+	// carried for in-process listeners such as account security notices. It is
+	// never written to the audit log.
+	Agent string
 }
 
 // Auditor records events. Implementations must be safe for concurrent use.

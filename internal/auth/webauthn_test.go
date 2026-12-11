@@ -194,7 +194,7 @@ func TestPasskeyLogin(t *testing.T) {
 		t.Fatalf("passkey %+v: %v", p, err)
 	}
 	e := h.lastEvent(audit.WebAuthnLogin)
-	if e.Outcome != audit.Success || e.Detail != "cred="+passkeyID(k.id)[:8] {
+	if e.Outcome != audit.Success || e.Detail != "cred="+passkeyID(k.id)[:8]+" device=new" {
 		t.Fatalf("audit %+v", e)
 	}
 	for _, e := range h.rec.Events() {

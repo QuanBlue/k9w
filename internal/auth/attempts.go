@@ -76,6 +76,7 @@ func (s *Service) attempt(r *http.Request, name string, ip netip.Addr, a audit.A
 		return nil, locked(ref.wait)
 	}
 	try.cls = hashClass{client: hashClient(ip), prio: device != ""}
+	try.agent = agentName(r.UserAgent())
 	return try, nil
 }
 
@@ -98,13 +99,17 @@ func (s *Service) failedDetail(try loginTry, name string, exists bool, ip netip.
 		s.recordDetail(user, ip, audit.StepUp, audit.Denied, "reason=too_many_failures session=ended")
 		return ErrUnauthenticated
 	}
+	agent := ""
+	if la, ok := try.(*loginAttempt); ok {
+		agent = la.agent
+	}
 	if res.wait > 0 {
-		s.recordDetail(user, ip, audit.Lockout, audit.Denied, fmt.Sprintf("scope=%s wait=%ds", res.scope, int64(res.wait/time.Second)))
+		s.recordDetailAgent(user, ip, audit.Lockout, audit.Denied, fmt.Sprintf("scope=%s wait=%ds", res.scope, int64(res.wait/time.Second)), agent)
 	}
 	if res.capped {
 		s.log.Warn("auth: a name reached its cap of failed sign-ins per hour; devices that are not known must wait, known devices still sign in",
 			"user", user, "cap", s.limits.NameCap, "per", s.limits.NameCapPer.String())
-		s.recordDetail(user, ip, audit.LoginCap, audit.Denied, fmt.Sprintf("cap=%d per=%s", s.limits.NameCap, s.limits.NameCapPer))
+		s.recordDetailAgent(user, ip, audit.LoginCap, audit.Denied, fmt.Sprintf("cap=%d per=%s", s.limits.NameCap, s.limits.NameCapPer), agent)
 	}
 	return ErrInvalidCredentials
 }

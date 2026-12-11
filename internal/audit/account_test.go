@@ -12,8 +12,20 @@ import (
 )
 
 func TestActionsIncludesRecoveryCodesRenew(t *testing.T) {
-	if !slices.Contains(Actions(), RecoveryCodesRenew.String()) {
-		t.Fatalf("Actions() missing %q", RecoveryCodesRenew.String())
+	all := Actions()
+	for _, want := range []Action{RecoveryCodesRenew, TelegramNotices, TelegramNoticeTest} {
+		if !slices.Contains(all, want.String()) {
+			t.Fatalf("Actions() missing %q", want.String())
+		}
+	}
+}
+
+func TestLoggerDoesNotWriteAgent(t *testing.T) {
+	var b strings.Builder
+	l := New(&b)
+	l.Record(Event{User: "alice", Action: TOTPVerify, Outcome: Success, Detail: "device=new", Agent: "Chrome on Linux"})
+	if strings.Contains(b.String(), "Chrome") || strings.Contains(b.String(), "agent") {
+		t.Fatalf("audit line leaked Agent: %s", b.String())
 	}
 }
 

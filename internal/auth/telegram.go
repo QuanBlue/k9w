@@ -80,6 +80,22 @@ func (s *Service) Account(ctx context.Context, username string) (AccountState, e
 	return accountStateOf(u), nil
 }
 
+// AccountID returns the stored account ID of username without checking whether
+// the account is currently active (disabled or awaiting a password reset still
+// resolves its ID so security notices can verify pairing ownership).
+// Returns ErrUnauthenticated when no account with that name exists.
+func (s *Service) AccountID(ctx context.Context, username string) (string, error) {
+	u, err := s.users.Get(ctx, username)
+	if errors.Is(err, store.ErrNotFound) {
+		return "", ErrUnauthenticated
+	}
+	if err != nil {
+		s.log.Error("auth: reading user record", "err", err)
+		return "", ErrUnavailable
+	}
+	return u.ID, nil
+}
+
 // VerifyTOTPForUser verifies a TOTP code for username without an HTTP session.
 // It shares the LastStep compare-and-swap with web login and step-up so a code
 // cannot be replayed across either path, enforces the active-account checks of

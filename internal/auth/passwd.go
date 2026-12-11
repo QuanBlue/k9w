@@ -88,7 +88,7 @@ func (s *Service) changeTemporaryPassword(w http.ResponseWriter, r *http.Request
 	if err := s.setCookie(w, np, now); err != nil {
 		return err
 	}
-	s.record(u.Username, ip, audit.PasswordChange, audit.Success)
+	s.recordDetailAgent(u.Username, ip, audit.PasswordChange, audit.Success, "", agentName(r.UserAgent()))
 	s.writeNext(w, u, st, next, recentFailures{})
 	return nil
 }
@@ -160,7 +160,7 @@ func (s *Service) handlePassword(w http.ResponseWriter, r *http.Request) error {
 	}
 	try.succeed(now)
 	s.clearDelays(r.Context(), sess.Username)
-	s.record(sess.Username, ip, audit.PasswordChange, audit.Success)
+	s.recordDetailAgent(sess.Username, ip, audit.PasswordChange, audit.Success, "", agentName(r.UserAgent()))
 	s.clearCookie(w)
 	writeJSON(w, http.StatusOK, struct{}{})
 	return nil

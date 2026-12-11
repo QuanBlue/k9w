@@ -127,6 +127,10 @@ func (s *Service) record(user string, ip netip.Addr, a audit.Action, o audit.Out
 	s.audit.Record(audit.Event{Time: s.now(), User: user, SourceIP: ip, Action: a, Outcome: o})
 }
 
+func (s *Service) recordDetailAgent(user string, ip netip.Addr, a audit.Action, o audit.Outcome, detail, agent string) {
+	s.audit.Record(audit.Event{Time: s.now(), User: user, SourceIP: ip, Action: a, Outcome: o, Detail: detail, Agent: agent})
+}
+
 // The steps of a login that fail only when the system's randomness does, as
 // variables for the tests.
 var (
@@ -261,13 +265,16 @@ func (s *Service) handleLogin(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// signedIn ends a sign-in that reached the full stage: the waits of its pair or
-// device end, the browser becomes a known device, and the answer says how many
-// sign-ins failed on the account since the previous success.
-func (s *Service) signedIn(w http.ResponseWriter, r *http.Request, try loginTry, u store.User, now time.Time, out map[string]any) {
+// signedIn ends a sign-in that reached the full stage: checks whether this
+// browser was already a known device before renewing the device cookie, ends
+// the waits of its pair or device, and adds recentFailures to out. Returns
+// newDevice=true when the browser had no matching known-device cookie.
+func (s *Service) signedIn(w http.ResponseWriter, r *http.Request, try loginTry, u store.User, now time.Time, out map[string]any) bool {
+	newDevice := !s.hasKnownDevice(r, u, now)
 	recent := try.succeed(now)
 	s.rememberDevice(w, r, u, now)
 	addRecent(out, recent)
+	return newDevice
 }
 
 // addRecent adds the failures since the previous success to an answer.
@@ -465,8 +472,12 @@ func (s *Service) handleTOTP(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	out := map[string]any{"next": "done"}
-	s.signedIn(w, r, try, u, now, out)
-	s.record(u.Username, ip, action, audit.Success)
+	newDevice := s.signedIn(w, r, try, u, now, out)
+	detail := ""
+	if newDevice {
+		detail = "device=new"
+	}
+	s.recordDetailAgent(u.Username, ip, action, audit.Success, detail, agentName(r.UserAgent()))
 	writeJSON(w, http.StatusOK, out)
 	return nil
 }
@@ -631,8 +642,9 @@ func (s *Service) handleEnroll(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	out := map[string]any{"recoveryCodes": codes}
-	s.signedIn(w, r, try, u, now, out)
-	s.record(u.Username, ip, audit.TOTPEnroll, audit.Success)
+	// Very first enrollment never marks device=new.
+	_ = s.signedIn(w, r, try, u, now, out)
+	s.recordDetailAgent(u.Username, ip, audit.TOTPEnroll, audit.Success, "", agentName(r.UserAgent()))
 	writeJSON(w, http.StatusOK, out)
 	return nil
 }

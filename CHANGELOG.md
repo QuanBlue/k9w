@@ -7,6 +7,11 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Fixed
+
+- A panel width, theme or other setting changed less than about a second before a page reload could
+  jump back to the value from before the change. It is now kept.
+
 ## [0.2.0] - 2026-12-11
 
 ### Security

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "./api";
-import { applyAll, collect, DEBOUNCE_MS, flushPrefs, startPrefsSync, stopPrefsSync, type PrefMap, type PrefsTransport } from "./prefs";
+import { applyAll, collect, DEBOUNCE_MS, flushPrefs, PENDING_KEY, PENDING_MS, startPrefsSync, stopPrefsSync, type PrefMap, type PrefsTransport } from "./prefs";
 import { onPrefsApplied, prefChanged } from "./prefsBus";
 
 function memStore(init: Record<string, string> = {}) {
@@ -357,6 +357,81 @@ describe("flushPrefs and the page being hidden", () => {
 
   it("has nothing to flush before any sign-in", async () => {
     await expect(flushPrefs({ keepalive: true })).resolves.toBeUndefined();
+  });
+});
+
+describe("a reload right after a change", () => {
+  const W = "k9w.adminSideWidth";
+  /** A page changes the width and is gone before it saw the change saved. */
+  async function leave(store: ReturnType<typeof memStore>) {
+    await startPrefsSync({ transport: fakeServer({ [W]: "0.2", "k9w.theme": "nord" }).t, store });
+    store.setItem(W, "0.4");
+    prefChanged();
+    stopPrefsSync();
+  }
+
+  it("keeps the change when the server still answers with the older value, and sends it", async () => {
+    const store = memStore();
+    await leave(store);
+    const { t, puts } = fakeServer({ [W]: "0.2", "k9w.theme": "dracula" });
+    await startPrefsSync({ transport: t, store });
+    // Only the changed key: the rest is the server's.
+    expect(collect(store)).toEqual({ [W]: "0.4", "k9w.theme": "dracula" });
+    expect(puts).toEqual([{ [W]: "0.4", "k9w.theme": "dracula" }]);
+    expect(store.m.has(PENDING_KEY)).toBe(false);
+  });
+
+  it("keeps a value set back to its default", async () => {
+    const store = memStore();
+    await startPrefsSync({ transport: fakeServer({ [W]: "0.2" }).t, store });
+    store.removeItem(W);
+    prefChanged();
+    stopPrefsSync();
+    const { t, puts } = fakeServer({ [W]: "0.2" });
+    await startPrefsSync({ transport: t, store });
+    expect(collect(store)).toEqual({});
+    expect(puts).toEqual([{}]);
+  });
+
+  it("has nothing left to send when the old page's change arrived first", async () => {
+    const store = memStore();
+    await leave(store);
+    const { t, puts } = fakeServer({ [W]: "0.4", "k9w.theme": "nord" });
+    await startPrefsSync({ transport: t, store });
+    expect(puts).toEqual([]);
+    expect(store.m.has(PENDING_KEY)).toBe(false);
+  });
+
+  it("lets the server win once the moment has passed, and for another account", async () => {
+    const store = memStore();
+    await leave(store);
+    vi.advanceTimersByTime(PENDING_MS + 1);
+    await startPrefsSync({ transport: fakeServer({ [W]: "0.2" }).t, store });
+    expect(store.m.get(W)).toBe("0.2");
+
+    await leave(store);
+    await startPrefsSync({ transport: fakeServer({ [W]: "0.3" }).t, store, foreign: true });
+    expect(store.m.get(W)).toBe("0.3");
+    expect(store.m.has(PENDING_KEY)).toBe(false);
+  });
+
+  it("forgets the note once the change is saved, and ignores a broken one", async () => {
+    const store = memStore();
+    const { t, puts } = fakeServer({ [W]: "0.2" });
+    await startPrefsSync({ transport: t, store });
+    store.setItem(W, "0.4");
+    prefChanged();
+    expect(JSON.parse(store.m.get(PENDING_KEY)!)).toMatchObject({ keys: [W] });
+    await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
+    expect(puts).toHaveLength(1);
+    expect(store.m.has(PENDING_KEY)).toBe(false);
+
+    for (const bad of ["{", "null", '{"at":"x","keys":[]}', `{"at":${Date.now()},"keys":"${W}"}`]) {
+      store.setItem(PENDING_KEY, bad);
+      store.setItem(W, "0.9");
+      await startPrefsSync({ transport: fakeServer({ [W]: "0.2" }).t, store });
+      expect(store.m.get(W)).toBe("0.2");
+    }
   });
 });
 

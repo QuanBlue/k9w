@@ -7,7 +7,8 @@
 // the default). When the server has none yet, this browser's values are uploaded once, so an
 // existing user keeps the setup they had; unless another account used this browser last, whose
 // choices are not handed on: the new account starts from the defaults. A change is sent one
-// second after the last one, the whole document each time. Dev mode (no accounts) keeps the
+// second after the last one, the whole document each time; a page reloaded before that keeps
+// the change (PENDING_KEY). Dev mode (no accounts) keeps the
 // browser's only (501).
 
 import { ApiError, request } from "./api";
@@ -42,6 +43,14 @@ const httpTransport: PrefsTransport = {
 };
 
 export const DEBOUNCE_MS = 1000;
+
+/**
+ * Where a page leaves the keys it changed and has not seen saved: {"at": ms, "keys": [...]}. On a
+ * reload the old page sends its change while it closes, and the new page's GET can overtake that:
+ * the server's older value must not win then. Only for a moment: later the server's document wins.
+ */
+export const PENDING_KEY = "k9w.prefs.pending";
+export const PENDING_MS = 30_000;
 const RETRY_MS = 30_000;
 const RETRIES = 3;
 
@@ -82,6 +91,27 @@ export function applyAll(prefs: PrefMap, store: Store | undefined): void {
   }
 }
 
+function writePending(store: Store | undefined, keys: readonly string[]): void {
+  try {
+    if (keys.length > 0) store?.setItem(PENDING_KEY, JSON.stringify({ at: Date.now(), keys }));
+    else store?.removeItem(PENDING_KEY);
+  } catch {
+    // storage full or blocked
+  }
+}
+
+/** The keys the page before this one changed a moment ago and had not seen saved. */
+function readPending(store: Store | undefined): string[] {
+  try {
+    const v = JSON.parse(store?.getItem(PENDING_KEY) ?? "null") as { at?: unknown; keys?: unknown } | null;
+    if (typeof v?.at !== "number" || !Array.isArray(v.keys) || Math.abs(Date.now() - v.at) > PENDING_MS) return [];
+    const keys: unknown[] = v.keys;
+    return SYNCED_KEYS.filter((k) => keys.includes(k));
+  } catch {
+    return [];
+  }
+}
+
 const same = (a: PrefMap, b: PrefMap) => JSON.stringify(sorted(a)) === JSON.stringify(sorted(b));
 const sorted = (m: PrefMap) => Object.fromEntries(Object.entries(m).sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0)));
 
@@ -112,6 +142,8 @@ export async function startPrefsSync(o: { foreign?: boolean; transport?: PrefsTr
   cur = s;
   setPrefChangedHandler(() => schedule(s));
   if (typeof document !== "undefined") document.addEventListener("visibilitychange", onHide);
+  const pending = o.foreign ? [] : readPending(s.store);
+  if (o.foreign) writePending(s.store, []);
   for (let attempt = 0; ; attempt++) {
     const before = collect(s.store);
     try {
@@ -119,7 +151,7 @@ export async function startPrefsSync(o: { foreign?: boolean; transport?: PrefsTr
       if (cur !== s) return;
       // What was changed here while the answer was on its way is newer than the server's.
       const now = collect(s.store);
-      const changed = new Set(SYNCED_KEYS.filter((k) => before[k] !== now[k]));
+      const changed = new Set<string>([...pending, ...SYNCED_KEYS.filter((k) => before[k] !== now[k])]);
       if (r.saved) {
         const server = r.prefs ?? {};
         s.sent = { ...server };
@@ -142,6 +174,7 @@ export async function startPrefsSync(o: { foreign?: boolean; transport?: PrefsTr
       }
       s.active = true;
       if (!s.sent || !same(s.sent, collect(s.store))) await flush(s);
+      else writePending(s.store, []);
       return;
     } catch (e) {
       if (cur !== s) return;
@@ -160,6 +193,8 @@ export async function startPrefsSync(o: { foreign?: boolean; transport?: PrefsTr
 function schedule(s: Sync) {
   if (cur !== s || !s.active) return;
   clearTimeout(s.timer);
+  const now = collect(s.store);
+  writePending(s.store, SYNCED_KEYS.filter((k) => now[k] !== s.sent?.[k]));
   s.timer = setTimeout(() => void flush(s), DEBOUNCE_MS);
 }
 
@@ -171,7 +206,9 @@ async function flush(s: Sync, o: { keepalive?: boolean } = {}): Promise<void> {
   if (s.sent && same(s.sent, doc)) return;
   try {
     await s.transport.put(doc, o);
-    if (cur === s) s.sent = doc;
+    if (cur !== s) return;
+    s.sent = doc;
+    if (!s.timer) writePending(s.store, []); // else changed again meanwhile
   } catch {
     // Kept locally; the next change, or the next sign-in, sends it again.
   }

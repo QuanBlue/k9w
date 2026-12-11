@@ -283,7 +283,7 @@ test("user guide contents: only the current section is expanded; jump, links and
   await command(page, "guide");
   await expect(heading).toHaveText("1. Getting started");
   // Dev mode has no sign-in, and this server no shell nor port forwarding: those subsections are left out.
-  await expect(children).toHaveText([/Common tasks/]);
+  await expect(children).toHaveText([/Common tasks/, /Your profile/]); // the profile page keeps its Preferences
   await page.keyboard.press("5");
   await expect(children).toHaveText([/Logs/]);
   await expect(guide.locator(".guide-hidden")).toHaveText(/hidden: .*off on this server/);

@@ -190,6 +190,8 @@ func (s *Service) reconcile(rt *runtime, st Settings, found []Finding, failed ma
 type alertItem struct {
 	target string
 	detail string
+	// ns and name are the object, for the links.
+	ns, name string
 }
 
 // message is one grouped message about to be sent.
@@ -202,6 +204,8 @@ type message struct {
 	keys        []string
 	items       []alertItem
 	lines       []string
+	// base is the address of the cluster in k9w; "" when there is none to link to.
+	base string
 }
 
 const maxLines = 20
@@ -246,7 +250,7 @@ func (s *Service) due(cluster string, rt *runtime, st Settings) []message {
 				continue
 			}
 			slices.Sort(g.keys)
-			m := message{id: randomText(8), cluster: cluster, displayName: info.DisplayName, kind: kind, state: state, keys: g.keys}
+			m := message{id: randomText(8), cluster: cluster, displayName: info.DisplayName, kind: kind, state: state, keys: g.keys, base: s.linkFor(cluster)}
 			for _, k := range g.keys {
 				o := rt.Open[k]
 				target := o.Name
@@ -259,7 +263,7 @@ func (s *Service) due(cluster string, rt *runtime, st Settings) []message {
 					detail = o.Detail
 					line += ": " + o.Detail
 				}
-				m.items = append(m.items, alertItem{target: target, detail: detail})
+				m.items = append(m.items, alertItem{target: target, detail: detail, ns: o.Namespace, name: o.Name})
 				m.lines = append(m.lines, line)
 			}
 			out = append(out, m)
@@ -268,7 +272,20 @@ func (s *Service) due(cluster string, rt *runtime, st Settings) []message {
 	return out
 }
 
+// html renders the message. With several objects each name links to its page
+// (the button can open only one), unless the links would push objects out.
 func (m message) html() string {
+	out, shown := m.render(false)
+	if m.base != "" && len(m.items) > 1 {
+		if linked, n := m.render(true); n == shown {
+			return linked
+		}
+	}
+	return out
+}
+
+// render also returns how many of the items fitted.
+func (m message) render(links bool) (text string, shown int) {
 	tag := ""
 	if m.cluster != "" {
 		tag = "[" + escape(m.cluster) + "] "
@@ -301,9 +318,12 @@ func (m message) html() string {
 		if i > 0 {
 			item.WriteByte('\n')
 		}
-		item.WriteString("• <b>")
-		item.WriteString(escape(clipRunes(strings.Join(strings.Fields(it.target), " "), 150)))
-		item.WriteString("</b>")
+		name := "<b>" + escape(clipRunes(strings.Join(strings.Fields(it.target), " "), 150)) + "</b>"
+		if p := objectPath(m.kind, it.ns, it.name); links && p != "" {
+			name = `<a href="` + escape(strings.TrimRight(m.base, "/")+"/"+p) + `">` + name + "</a>"
+		}
+		item.WriteString("• ")
+		item.WriteString(name)
 		if d := formatAlertDetail(it.detail); d != "" {
 			item.WriteString("\n  ")
 			item.WriteString(d)
@@ -313,6 +333,7 @@ func (m message) html() string {
 			fmt.Fprintf(&body, "\n<i>… and %d more</i>", len(m.items)-i)
 			break
 		}
+		shown++
 		body.WriteString(next)
 	}
 	var out strings.Builder
@@ -328,7 +349,7 @@ func (m message) html() string {
 		}
 	}
 	out.WriteString(tail)
-	return out.String()
+	return out.String(), shown
 }
 
 func (m message) delivery(result, problem string) Delivery {
@@ -336,7 +357,7 @@ func (m message) delivery(result, problem string) Delivery {
 	if len(items) > 10 {
 		items = items[:10]
 	}
-	return Delivery{ID: m.id, Kind: m.kind, State: m.state, Count: len(m.lines), Items: slices.Clone(items), Result: result, Error: problem}
+	return Delivery{ID: m.id, Kind: m.kind, State: m.state, Count: len(m.lines), Items: slices.Clone(items), Path: alertPath(m.kind, m.items), Result: result, Error: problem}
 }
 
 // flush takes the events other replicas left for cluster, then sends what is
@@ -381,7 +402,7 @@ func (s *Service) flush(ctx context.Context, cluster string, st Settings, chat i
 		if m.state != "resolved" && st.Chat && s.o.AI != nil {
 			buttons = append(buttons, button{Text: "Ask AI", Data: "ask:" + m.id})
 		}
-		if u := s.linkFor(cluster); u != "" {
+		if u := s.pageFor(cluster, alertPath(m.kind, m.items)); u != "" {
 			buttons = append(buttons, button{Text: "Open in k9w", URL: u})
 		}
 		_, err := c.send(ctx, chat, m.html(), 0, buttons)

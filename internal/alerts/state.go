@@ -124,6 +124,8 @@ type Delivery struct {
 	State string    `json:"state"` // firing, repeat, resolved or test
 	Count int       `json:"count"`
 	Items []string  `json:"items,omitempty"`
+	// Path is the page of k9w the alert is about, relative to its cluster.
+	Path string `json:"path,omitempty"`
 	// Result is sent, failed or held (the hourly limit).
 	Result string `json:"result"`
 	Error  string `json:"error,omitempty"`

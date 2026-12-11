@@ -49,12 +49,70 @@ func TestRenderRichMarkdown(t *testing.T) {
 		"• Inspect logs in k9w",
 		"",
 		"Closing summary after bullets.",
-		"",
+		divider,
 		"<blockquote><b>Note:</b> changes must be made in k9w.",
 		"Keep <i>credentials</i> out of chat.</blockquote>",
 	}, "\n")
 	if got[0] != want {
 		t.Fatalf("Render mismatch:\n--- got ---\n%s\n--- want ---\n%s", got[0], want)
+	}
+}
+
+func TestRenderDividers(t *testing.T) {
+	// No blank lines around a rule; none at the start, at the end or twice.
+	got := Render("---\n\nThe answer.\n\n---\n***\n\n## 📋 MariaDB\n- **Host:** `10.0.0.7`\n\n---\n")
+	want := "The answer.\n" + divider + "\n<b>📋 MariaDB</b>\n• <b>Host:</b> <code>10.0.0.7</code>"
+	if len(got) != 1 || got[0] != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	// A rule at the edge of a message is dropped, on either side.
+	for n := 3700; n < 3900; n++ {
+		for _, c := range Render(strings.Repeat("x", 500) + strings.Repeat("\n"+strings.Repeat("y", 99), (n-500)/100) + "\n" + strings.Repeat("w", n%100+1) + "\n---\nnext " + strings.Repeat("z", 300)) {
+			if strings.HasPrefix(c, divider) || strings.HasSuffix(c, divider) {
+				t.Fatalf("n=%d: a rule at the edge: %q", n, c)
+			}
+		}
+	}
+}
+
+func TestAlertPaths(t *testing.T) {
+	item := func(ns, name string) alertItem { return alertItem{target: ns + "/" + name, ns: ns, name: name} }
+	long := make([]alertItem, 20)
+	for i := range long {
+		long[i] = item("a", strings.Repeat("p", 60))
+	}
+	for _, tc := range []struct {
+		kind  string
+		items []alertItem
+		want  string
+	}{
+		{KindCrashLoop, []alertItem{item("a", "one")}, "ns/a/pods/one/describe"},
+		{KindNodeNotReady, []alertItem{item("", "n1.lan")}, "ns/_/nodes/n1.lan/describe"},
+		{KindNodeNotReady, []alertItem{item("", "n1"), item("", "n2")}, "ns/_/nodes?filter=n1%7Cn2"},
+		{KindPVCUsage, []alertItem{item("a", "d")}, "ns/a/persistentvolumeclaims/d/describe"},
+		{KindCertExpiry, []alertItem{item("a", "tls")}, "ns/a/secrets/tls/describe"},
+		{KindOOM, []alertItem{item("a", "one"), item("b", "two")}, "ns/_all/pods?filter=one%7Ctwo"},
+		{KindPodFailed, long, "ns/a/pods"},
+		{KindSecurity, []alertItem{item("", "credential guessing")}, ""},
+		{KindCrashLoop, nil, ""},
+		{KindCrashLoop, []alertItem{item("a", "")}, ""},
+	} {
+		if got := alertPath(tc.kind, tc.items); got != tc.want {
+			t.Errorf("%s %d items: %q, want %q", tc.kind, len(tc.items), got, tc.want)
+		}
+	}
+	// Links never push objects out of a message, and plain drops them.
+	m := message{kind: KindCrashLoop, state: "firing", items: []alertItem{item("a", "one"), item("b", "two")}, base: "https://k9w.example.com/c/prod/"}
+	h := m.html()
+	if !strings.Contains(h, `• <a href="https://k9w.example.com/c/prod/ns/b/pods/two/describe"><b>b/two</b></a>`) || strings.Contains(plain(h), "href") {
+		t.Fatalf("links: %s", h)
+	}
+	m.items = nil
+	for range 20 {
+		m.items = append(m.items, item("a", strings.Repeat("p", 120)))
+	}
+	if h := m.html(); strings.Contains(h, "<a ") || strings.Contains(h, "more</i>") || units(h) > maxMessage {
+		t.Fatalf("links of a long alert: %s", h)
 	}
 }
 

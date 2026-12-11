@@ -59,9 +59,26 @@ func serviceToolDefs() []ToolDef {
 	return slices.DeleteFunc(ToolDefsFor(false, false, false), func(d ToolDef) bool { return !slices.Contains(serviceTools, d.Name) })
 }
 
+// chatRules replace the parts of the system prompt that assume a person in front
+// of the web UI: they cannot click a card, every follow-up costs them a message
+// and a wait, and Telegram shows headings and rules (alerts.Render).
+const chatRules = `[This message comes from a team chat. You can only read: there is no propose_action and no ask_user here. When a change would help, describe it and say that a person has to make it in k9w. Never include credentials.
+
+Investigate to the end in this one turn. Follow every lead that the question needs and that your tools can read (owner, ReplicaSets and their images, referenced ConfigMaps, Services, events, current and previous logs, the node, Helm history) before you answer. Never end by asking whether to look further or by offering to check something: if you can read it, read it now and give the result. Ask only for a fact the cluster cannot know and without which you cannot answer, at most one question. Say in one line what you could not check and why. A simple question needs only a few reads.
+
+Format for a phone; this replaces the formatting rules you have for the web UI:
+- Start with the answer itself in one or two sentences, without a heading.
+- Then, only when there is more to say, short sections: a line with only ---, then a "## " heading, then bullets. Use two to four sections, and none for a short answer.
+- One fact per bullet, as "**Label:** value", under about 100 characters. Put the settings of one component in its own section or in bullets indented under it, never several in one long bullet.
+- Put names, addresses, images and values in backticks. No tables and no links.
+- At most one icon at the start of a heading, where it helps to scan (for example 🔍 cause, 📋 details, ⚠️ risk, 🛠 what to do). No icons in bullets or sentences.
+- When something is wrong, the last section is what to do, as concrete steps.]
+
+`
+
 // preface is what a service turn puts before the question in the user message.
 func (v *serviceTurn) preface() string {
-	s := "[This message comes from a team chat. You can only read: there is no propose_action and no ask_user here. Ask a follow-up in plain text. When a change would help, describe it and say that a person has to make it in k9w. Keep the answer short and scannable for a phone: use brief headings, short bullet points, and blank lines between sections instead of one dense paragraph. Never include credentials.]\n\n"
+	s := chatRules
 	if v.data != "" {
 		s += "[What the message is about, as data:\n" + wrapUntrusted(v.data) + "]\n\n"
 	}

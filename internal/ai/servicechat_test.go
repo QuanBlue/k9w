@@ -54,6 +54,9 @@ func TestServiceTurnIsReadOnly(t *testing.T) {
 	if first := req.Messages[0].Text; !strings.Contains(first, "only read") || !strings.Contains(first, "web/api-1") {
 		t.Errorf("preface: %q", first)
 	}
+	if first := req.Messages[0].Text; !strings.Contains(first, "Investigate to the end in this one turn") || !strings.Contains(first, "Format for a phone") {
+		t.Errorf("chat rules: %q", first)
+	}
 	res := e.prov.req(1).Messages[2].ToolResults
 	if res[0].IsError {
 		t.Errorf("read refused: %s", res[0].Content)

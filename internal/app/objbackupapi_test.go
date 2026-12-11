@@ -356,7 +356,11 @@ func TestBucketFailureInDiagnostic(t *testing.T) {
 	if w, _ := st["warning"].(string); !strings.Contains(w, "NoSuchBucket") {
 		t.Fatalf("status %v", st)
 	}
-	if !strings.Contains(e.audit.String(), `"detail":"trigger=manual error=NoSuchBucket"`) || !strings.Contains(e.audit.String(), `"name":"k9w-backup-`) {
+	// The run records its result before its audit line.
+	waitFor(t, "the audit line", func() bool {
+		return strings.Contains(e.audit.String(), `"detail":"trigger=manual error=NoSuchBucket"`)
+	})
+	if !strings.Contains(e.audit.String(), `"name":"k9w-backup-`) {
 		t.Fatalf("audit %s", e.audit.String())
 	}
 	r := c.do(http.MethodGet, "/api/diag", "")

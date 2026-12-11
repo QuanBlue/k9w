@@ -19,10 +19,12 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+	_ "time/tzdata"
 	"unicode"
 	"unicode/utf8"
 
@@ -70,6 +72,10 @@ var keys = map[string]func(string) bool{
 	"k9w.overview.sizes": overviewSizes,
 	// The assistant model last chosen.
 	"k9w.ai.model": modelRef,
+	// Display timezone override: "browser" or an IANA timezone name (absent: server default).
+	"k9w.timezone": timezone,
+	// Start page route: an internal /ns/... or /c/... route (absent: overview).
+	"k9w.start": startRoute,
 }
 
 // Known reports whether key is a preference that is kept.
@@ -127,6 +133,68 @@ func modelRef(v string) bool {
 	for _, r := range v {
 		if unicode.IsControl(r) {
 			return false
+		}
+	}
+	return true
+}
+
+func timezone(v string) bool {
+	if v == "browser" {
+		return true
+	}
+	if v == "" || len(v) > 64 || strings.TrimSpace(v) != v || strings.EqualFold(v, "local") || !utf8.ValidString(v) {
+		return false
+	}
+	if strings.HasPrefix(v, "/") || strings.Contains(v, "..") || strings.ContainsRune(v, '\\') {
+		return false
+	}
+	for _, r := range v {
+		if unicode.IsControl(r) {
+			return false
+		}
+	}
+	_, err := time.LoadLocation(v)
+	return err == nil
+}
+
+func startRoute(v string) bool {
+	if len(v) == 0 || len(v) > 512 || !utf8.ValidString(v) {
+		return false
+	}
+	if !strings.HasPrefix(v, "/ns/") && !strings.HasPrefix(v, "/c/") {
+		return false
+	}
+	if strings.Contains(v, "//") || strings.ContainsRune(v, '\\') || strings.ContainsRune(v, '#') {
+		return false
+	}
+	for _, r := range v {
+		if unicode.IsControl(r) {
+			return false
+		}
+	}
+	p := v
+	if i := strings.IndexByte(p, '?'); i >= 0 {
+		p = p[:i]
+	}
+	segs := strings.Split(p[1:], "/")
+	if len(segs) < 2 {
+		return false
+	}
+	for _, seg := range segs {
+		if seg == "" || seg == "." || seg == ".." {
+			return false
+		}
+		dec, err := url.PathUnescape(seg)
+		if err != nil {
+			return false
+		}
+		if dec == "." || dec == ".." || strings.ContainsAny(dec, `/\`) {
+			return false
+		}
+		for _, r := range dec {
+			if unicode.IsControl(r) {
+				return false
+			}
 		}
 	}
 	return true

@@ -193,9 +193,12 @@ Secret `k9w-prefs` in a cluster, `prefs.json` next to the users file in local mo
   Only these keys (the browser's localStorage keys) are taken, each with a checked value:
   `k9w.theme` (a theme id or `auto`), `k9w.theme.auto` (`{"dark":id,"light":id}`),
   `k9w.text.wrap` and `k9w.guide.seen` (`"1"`), `k9w.aiDockWidth` and `k9w.adminSideWidth`
-  (a fraction 0.05–0.95), `k9w.overview.sizes` (per layout, per border, a fraction) and
-  `k9w.ai.model`. Anything else is `400 invalid_prefs`; at most 8 KiB per account
-  (`413 too_large` for a larger body).
+  (a fraction 0.05–0.95), `k9w.overview.sizes` (per layout, per border, a fraction),
+  `k9w.ai.model`, `k9w.timezone` (`"browser"` or an IANA timezone name; `"Local"` and empty
+  refused; absent follows the server) and `k9w.start` (an internal `/ns/...` or `/c/...` route
+  of at most 512 bytes, without `//`, `\`, `#`, control characters or raw/percent-encoded `.`
+  or `..` path segments; absent opens the overview). Anything else is `400 invalid_prefs`; at
+  most 8 KiB per account (`413 too_large` for a larger body).
 - Dev mode has no accounts: both answer `501 prefs_unavailable`, and the browser keeps its own.
   So does a cluster whose pod could not read `k9w-prefs` at start. A store that cannot be
   read or written answers `503 unavailable`.

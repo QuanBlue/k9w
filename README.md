@@ -169,7 +169,7 @@ Full reference: [docs/keybindings.md](docs/keybindings.md).
 
 ## Project status
 
-- **Latest release: v0.1.5** ([changelog](CHANGELOG.md)). The `edge` image follows `master`.
+- **Latest release: v0.2.0** ([changelog](CHANGELOG.md)). The `edge` image follows `master`.
 - **In-cluster mode** has been tested on kind only, not on a production or managed cluster. Several replicas are new and not tested under load.
 - **No independent security review** or penetration test.
 - **The AI assistant** has been tested only against scripted model servers.

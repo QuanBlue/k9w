@@ -2,7 +2,7 @@
 
 > What changed in each version, what a release publishes and how it is cut.
 
-**On this page:** [v0.1.5 (2026-12-10)](#v015-2026-12-10) · [v0.1.4 (2026-12-09)](#v014-2026-12-09) · [v0.1.3 (2026-12-07)](#v013-2026-12-07) · [Earlier versions](#earlier-versions) · [What a release publishes](#what-a-release-publishes) · [How a release is cut](#how-a-release-is-cut)
+**On this page:** [v0.2.0 (2026-12-11)](#v020-2026-12-11) · [v0.1.5 (2026-12-10)](#v015-2026-12-10) · [v0.1.4 (2026-12-09)](#v014-2026-12-09) · [v0.1.3 (2026-12-07)](#v013-2026-12-07) · [Earlier versions](#earlier-versions) · [What a release publishes](#what-a-release-publishes) · [How a release is cut](#how-a-release-is-cut)
 
 All changes: [CHANGELOG.md](https://github.com/QuanBlue/k9w/blob/master/CHANGELOG.md). Downloads: [GitHub Releases](https://github.com/QuanBlue/k9w/releases).
 
@@ -12,6 +12,17 @@ Versions follow Semantic Versioning. Before 1.0, a minor version may change flag
 <img src="images/social-preview.png" alt="k9w: the k9s workflow in your browser" width="800"><br>
 <em>k9w, the k9s workflow in your browser.</em>
 </p>
+
+## v0.2.0 (2026-12-11)
+
+- **See a Secret asked for in Telegram (`:telegram`)**: pair your k9w account with your Telegram account once, then send a TOTP code in the private chat with the bot. It opens a 30-minute window to ask the assistant with your own rights, and to get one-time links that show a Secret in the browser for 60 seconds. Secret values never go through Telegram or the AI. Off by default per cluster (**Private Secret links**, super-admin only).
+- **One metrics source per cluster**: right-sizing and the assistant share one Prometheus-compatible server per cluster, set in Helm (`metrics.clusters`) or in Admin > Clusters. `*.svc` addresses of remote clusters go through that cluster's API server, and a label `filter` limits every query on a shared server to the cluster.
+- **Assistant and right-sizing per cluster**: allow all models, selected models or none on each cluster, and switch right-sizing per cluster, in Admin > Clusters > General.
+- **Switches really stop what is open**: turning off the assistant, shells or port forwards ends those already open, on every replica. Saved live settings are never dropped silently.
+- **Security updates**: Go 1.27.5 and `golang.org/x/net` v0.65.0.
+- **Removed:** `ai.apiKeys` in the chart. Read the [upgrade notes](Installation#upgrade) first.
+
+Full release notes: [CHANGELOG.md](https://github.com/QuanBlue/k9w/blob/master/CHANGELOG.md).
 
 ## v0.1.5 (2026-12-10)
 

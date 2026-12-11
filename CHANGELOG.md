@@ -7,6 +7,8 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-11
+
 ### Security
 
 - Built with Go 1.27.5 and `golang.org/x/net` v0.65.0: fixes 6 vulnerabilities of the Go standard
@@ -79,6 +81,10 @@ change flags, chart values or the API.
   `k9w:editor` or `k9w:super-admin` (in Admin > Users or `POST /api/admin/groups/{name}/members`)
   replaces any other built-in role on that account while keeping custom groups.
 - **Upgrade notes from 0.1.5:**
+  - Move keys out of `ai.apiKeys` before `helm upgrade` (see Removed).
+  - The pod does not start when Secret `k9w-settings` cannot be read.
+  - For a remote cluster with a `*.svc` metrics address, apply its RBAC YAML again: it now has the
+    `k9w-metrics-proxy` Role.
   - `ai.metrics.prometheus` in Helm values is deprecated in favour of `metrics.clusters.default`, but
     is still read as the primary cluster's metrics source (with a deprecation note in `NOTES.txt`)
     until you migrate. If you used `ai.metrics.prometheus` with `auth.type: bearer` or `basic` and
@@ -90,7 +96,8 @@ change flags, chart values or the API.
   - `networkPolicy.prometheus` is deprecated in favour of `networkPolicy.metrics`, and still renders
     egress rules with a deprecation note until removed.
   - Backups made by 0.1.5 restore cleanly; backups made by this version include per-cluster metrics
-    sources, per-cluster right-sizing switches and per-cluster AI policies.
+    sources, per-cluster right-sizing switches and per-cluster AI policies, and cannot be restored
+    by an older k9w.
 
 ### Removed
 
@@ -1510,7 +1517,8 @@ implemented or not verified.
 - Images are published with an SBOM and provenance, signed with cosign (keyless), and the SBOM
   is attested. How to verify them: [docs/security.md](docs/security.md#verify-the-image).
 
-[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.1.5...HEAD
+[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/QuanBlue/k9w/compare/v0.1.5...v0.2.0
 [0.1.5]: https://github.com/QuanBlue/k9w/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/QuanBlue/k9w/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/QuanBlue/k9w/compare/v0.1.2...v0.1.3

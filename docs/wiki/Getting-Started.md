@@ -37,13 +37,13 @@ mkdir -p ~/.config/k9w
 
 # Create the first account. This prints a one-time link.
 docker run --rm -it --user "$(id -u):$(id -g)" -v "$HOME/.config/k9w:/data" \
-  ghcr.io/quanblue/k9w:0.1.5 \
+  ghcr.io/quanblue/k9w:0.2.0 \
   user add admin --group k9w:super-admin --users-file /data/users.json --url http://localhost:8080
 
 # Start the server, then open the link.
 docker run --rm --network host --user "$(id -u):$(id -g)" \
   -v "$HOME/.config/k9w:/data" -v "$HOME/.kube/config:/kube/config:ro" \
-  ghcr.io/quanblue/k9w:0.1.5 \
+  ghcr.io/quanblue/k9w:0.2.0 \
   serve --kubeconfig /kube/config --users-file /data/users.json --external-url http://localhost:8080
 ```
 
@@ -65,7 +65,7 @@ Needs Kubernetes 1.28+ and `kubectl` and `helm`.
 With TLS through an Ingress:
 
 ```sh
-helm install k9w oci://ghcr.io/quanblue/charts/k9w --version 0.1.5 \
+helm install k9w oci://ghcr.io/quanblue/charts/k9w --version 0.2.0 \
   -n k9w --create-namespace \
   --set ingress.enabled=true --set ingress.host=k9w.example.com \
   --set ingress.className=<class> --set ingress.tls.secretName=k9w-tls
@@ -74,7 +74,7 @@ helm install k9w oci://ghcr.io/quanblue/charts/k9w --version 0.1.5 \
 No Ingress yet? For a quick trial:
 
 ```sh
-helm install k9w oci://ghcr.io/quanblue/charts/k9w --version 0.1.5 \
+helm install k9w oci://ghcr.io/quanblue/charts/k9w --version 0.2.0 \
   -n k9w --create-namespace --set externalURL=http://localhost:8080
 kubectl -n k9w port-forward svc/k9w 8080:80
 ```

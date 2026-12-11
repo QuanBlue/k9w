@@ -19,7 +19,7 @@ Helm is the only in-cluster install (the Kustomize base was removed in v0.1.4). 
 ## Helm
 
 ```sh
-helm install k9w oci://ghcr.io/quanblue/charts/k9w --version 0.1.5 \
+helm install k9w oci://ghcr.io/quanblue/charts/k9w --version 0.2.0 \
   -n k9w --create-namespace -f values.yaml
 ```
 
@@ -41,7 +41,7 @@ kubectl label namespace k9w pod-security.kubernetes.io/enforce=restricted \
 
 | Tag | Meaning |
 |---|---|
-| `ghcr.io/quanblue/k9w:0.1.5` | The release; the chart's default (its appVersion). linux/amd64 and arm64 |
+| `ghcr.io/quanblue/k9w:0.2.0` | The release; the chart's default (its appVersion). linux/amd64 and arm64 |
 | `ghcr.io/quanblue/k9w:edge` | Follows `master`. It moves: pin it with `image.digest`, or set `image.pullPolicy=Always` |
 
 Images are signed with cosign: [verify the image](https://github.com/QuanBlue/k9w/blob/master/docs/security.md#verify-the-image).
@@ -99,6 +99,8 @@ The default policy limits ports, **not addresses**. For production use [a strict
 2. Run `helm upgrade k9w oci://ghcr.io/quanblue/charts/k9w --version <version> -n k9w -f values.yaml`.
 
 > [!IMPORTANT]
+> **Upgrading to v0.2.0:** Move keys out of `ai.apiKeys` first (to `ai.config.providers[].apiKey`, `ai.existingSecret` or Admin > AI): the chart refuses values that still have it. `ai.metrics.prometheus` and `networkPolicy.prometheus` are deprecated but still work for the primary cluster; use `metrics.clusters.default` and `networkPolicy.metrics`. The pod does not start when Secret `k9w-settings` cannot be read. A backup made by v0.2.0 cannot be restored by an older k9w. For remote clusters with a `*.svc` metrics address, apply the cluster's RBAC YAML again.
+>
 > **Upgrading to v0.1.5:** Live runtime Admin overrides store their state in Secret `k9w-settings` (created automatically by the chart). Top-level `persistence.*` audit volume keys are deprecated in favour of `audit.persistence.*` (existing `persistence.*` values still apply with a chart note).
 >
 > **Upgrading to v0.1.4:** Object change history (`history.enabled`) is **on** by default, so k9w's ServiceAccount gains a read-only ClusterRole (`<cluster>-history`) with `list` and `watch` cluster-wide on the tracked resource kinds (Deployments, StatefulSets, DaemonSets, CronJobs, Jobs, ConfigMaps, Services, ServiceAccounts, PVCs, Ingresses, NetworkPolicies, HPAs, Roles, RoleBindings, ClusterRoles and ClusterRoleBindings) — **without Secrets**. Setting `history.secrets=true` adds Secrets to that role (letting k9w's token read every Secret); setting `history.enabled=false` grants nothing.

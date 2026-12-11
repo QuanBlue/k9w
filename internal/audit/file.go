@@ -123,9 +123,17 @@ type Query struct {
 	User, Action, Outcome string    // exact matches; empty means any
 	IP                    string    // exact source address; empty means any
 	Q                     string    // case-insensitive substring of user, action, resource, namespace, name, sourceIP or detail
+	// Account selects events performed by that account (User == Account) or
+	// targeting it (Resource == "users" && Name == Account). Events older than
+	// the latest successful user_add for Account are hidden, across pages.
+	Account string
 	// Clusters, when not nil, keeps the events of these clusters only
 	// (EntryCluster); an event that names no cluster is left out.
 	Clusters []string
+}
+
+func isAccountCreated(e Entry, account string) bool {
+	return e.Action == UserAdd.String() && e.Resource == "users" && e.Name == account && e.Outcome == Success.String()
 }
 
 // EntryCluster is the cluster an event is about: the "cluster=<id>" note of an
@@ -152,26 +160,35 @@ func Read(path string, q Query) ([]Entry, bool, error) {
 
 	var out []Entry
 	more := false
+	stopped := false
 	// Newest file first; within a file, newest line first. A file is read
-	// from its end and the read stops at the limit.
+	// from its end and the read stops at the limit (or at the latest
+	// successful user_add when filtering by Account).
 	for _, p := range []string{path, path + ".1"} {
 		err := eachLineNewestFirst(p, func(line []byte) bool {
 			var e Entry
-			if json.Unmarshal(line, &e) != nil || !q.match(e, needle) {
+			if json.Unmarshal(line, &e) != nil {
 				return true
 			}
-			if len(out) == limit {
-				more = true
+			created := q.Account != "" && isAccountCreated(e, q.Account)
+			if q.match(e, needle) {
+				if len(out) == limit {
+					more = true
+					return false
+				}
+				out = append(out, e)
+			}
+			if created {
+				stopped = true
 				return false
 			}
-			out = append(out, e)
 			return true
 		})
 		if err != nil {
 			return nil, false, err
 		}
-		if more {
-			return out, true, nil
+		if more || stopped {
+			return out, more, nil
 		}
 	}
 	return out, more, nil
@@ -273,6 +290,9 @@ func (q Query) bounds() (limit int, needle string) {
 }
 
 func (q Query) match(e Entry, needle string) bool {
+	if q.Account != "" && e.User != q.Account && !(e.Resource == "users" && e.Name == q.Account) {
+		return false
+	}
 	if q.User != "" && e.User != q.User || q.Action != "" && e.Action != q.Action || q.Outcome != "" && e.Outcome != q.Outcome || q.IP != "" && e.SourceIP != q.IP {
 		return false
 	}

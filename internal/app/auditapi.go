@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"maps"
 	"net/http"
+	"net/url"
 	"strconv"
 	"time"
 
@@ -53,6 +54,8 @@ func auditReader(cfg *config.Config, s *auditSinks) (auditRead, map[string]any) 
 		meta["replica"], meta["replicas"] = cfg.ReplicaName, cfg.Replicas
 	}
 	switch {
+	case s == nil:
+		return nil, nil
 	case s.ring != nil:
 		// A cluster without an audit file: the events this pod kept in memory,
 		// "since" it started collecting.
@@ -113,6 +116,96 @@ func auditActions(w http.ResponseWriter, _ *http.Request, _ auth.Session) error 
 		"outcomes": []string{audit.Success.String(), audit.Failure.String(), audit.Denied.String(), audit.Unknown.String()},
 	})
 	return nil
+}
+
+const maxActivityLimit = 200
+
+// mountActivityAuth wraps the /api/auth/ handler with GET /api/auth/activity,
+// matching telegramAPI.mountAuth.
+func mountActivityAuth(base http.Handler, svc *auth.Service, cfg *config.Config, sinks *auditSinks) http.Handler {
+	read, meta := auditReader(cfg, sinks)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/auth/activity", activityHandler(svc, read, meta))
+	mux.Handle("/api/auth/", base)
+	return mux
+}
+
+// activityHandler serves GET /api/auth/activity?before=&limit= for the signed-in
+// account only. Events by another actor have sourceIP and detail removed while
+// keeping the actor's name. Unknown query parameters are refused with 400.
+func activityHandler(svc *auth.Service, read auditRead, meta map[string]any) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if r.Method != http.MethodGet {
+			w.Header().Set("Allow", http.MethodGet)
+			auth.WriteError(w, &auth.Error{Status: http.StatusMethodNotAllowed, Code: "method_not_allowed", Message: "method not allowed"})
+			return
+		}
+		sess, err := svc.Authenticate(r)
+		if err != nil {
+			auth.WriteError(w, err)
+			return
+		}
+		if read == nil {
+			auth.WriteError(w, &auth.Error{Status: http.StatusNotImplemented, Code: "audit_unavailable", Message: "activity log is not kept on this server"})
+			return
+		}
+		v, err := url.ParseQuery(r.URL.RawQuery)
+		if err != nil {
+			auth.WriteError(w, badAuditParam("invalid query parameters"))
+			return
+		}
+		for k, vals := range v {
+			if k != "before" && k != "limit" {
+				auth.WriteError(w, badAuditParam("only before and limit parameters are accepted"))
+				return
+			}
+			if len(vals) > 1 {
+				auth.WriteError(w, badAuditParam(k+" may only be given once"))
+				return
+			}
+		}
+		q := audit.Query{Account: sess.Username, Limit: maxActivityLimit}
+		if s := v.Get("limit"); s != "" {
+			n, err := strconv.Atoi(s)
+			if err != nil || n < 1 {
+				auth.WriteError(w, badAuditParam("limit must be a positive number"))
+				return
+			}
+			q.Limit = min(n, maxActivityLimit)
+		}
+		if s := v.Get("before"); s != "" {
+			t, err := time.Parse(time.RFC3339Nano, s)
+			if err != nil {
+				auth.WriteError(w, badAuditParam("before must be an RFC 3339 time"))
+				return
+			}
+			q.Before = t
+		}
+		events, more, err := read(q)
+		if err != nil {
+			auth.WriteError(w, &auth.Error{Status: http.StatusInternalServerError, Code: "audit_unavailable", Message: "cannot read the audit log"})
+			return
+		}
+		if events == nil {
+			events = []audit.Entry{}
+		}
+		for i := range events {
+			if events[i].User != sess.Username {
+				events[i].SourceIP = ""
+				events[i].Detail = ""
+			}
+		}
+		out := map[string]any{
+			"events": events,
+			"more":   more,
+			"source": meta["source"],
+		}
+		if since, ok := meta["since"]; ok {
+			out["since"] = since
+		}
+		writeAuditJSON(w, out)
+	}
 }
 
 // maxScopedStatsEvents bounds the events read back for the statistics of a

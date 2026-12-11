@@ -1,0 +1,536 @@
+// Per-tab reactive state slices for ClusterEditModal, composed by createClusterEditStore.
+
+import { createEffect, createMemo, createSignal, on, type Accessor, type Setter } from "solid-js";
+import {
+  adminRows,
+  allNamespacesRow,
+  ceilingProblem,
+  effective,
+  grantsClusterAdmin,
+  nsProblem,
+  roleName,
+} from "../../access";
+import {
+  errorText,
+  getNamespaces,
+  listGroups,
+  listUsers,
+  type AccessEntry,
+  type ClusterTest,
+  type MetricsStored,
+  type MetricsView,
+  type SizingSwitch,
+} from "../../api";
+import { splitFieldError, type ClusterForm, type FormField } from "../../clusters";
+import { isDirty } from "../../dirty";
+import { parseKubeconfig } from "../../kubeconfig";
+import {
+  emptyMetricsForm,
+  metricsBody,
+  metricsForm,
+  metricsProblem,
+  metricsTestSummary,
+  type MetricsForm,
+} from "../../metrics";
+import { generalFormOf, generalProblems } from "../clusterEdit";
+import type { PrimaryValues } from "../PrimaryDialog";
+import { entriesOf, isAdminRow, rowOf, type AccessRow, type ClusterEditModalProps } from "./types";
+
+/** Creates the General (remote + primary) state slice. */
+export function createGeneralSlice(
+  props: ClusterEditModalProps,
+  primary: () => boolean,
+  restricted: () => boolean,
+  configManaged: () => boolean,
+  clusterEditable: () => boolean,
+  busy: Accessor<boolean>,
+  setSaveSummary: Setter<string>,
+) {
+  // ---- Tab 1: General (remote cluster) ----
+  const [genInit, setGenInit] = createSignal<ClusterForm>(generalFormOf(props.cluster));
+  const [genForm, setGenForm] = createSignal<ClusterForm>(generalFormOf(props.cluster));
+  const [genErrs, setGenErrs] = createSignal<Partial<Record<FormField, string>>>({});
+  const [genGeneralErr, setGenGeneralErr] = createSignal("");
+  const [genTest, setGenTest] = createSignal<ClusterTest | null>(null);
+  const [genUnreachable, setGenUnreachable] = createSignal(false);
+  const [genTesting, setGenTesting] = createSignal(false);
+  const [genEditCreds, setGenEditCreds] = createSignal<Record<string, boolean>>({});
+
+  const genCredStored = (k: "kubeconfig" | "token" | "clientCert" | "clientKey") =>
+    k === "kubeconfig"
+      ? !!props.cluster.fromKubeconfig
+      : k === "token"
+        ? !props.cluster.fromKubeconfig && props.cluster.authKind === "token"
+        : !props.cluster.fromKubeconfig && props.cluster.authKind === "clientCert";
+
+  const setGen = <K extends keyof ClusterForm>(k: K, v: ClusterForm[K]) => {
+    setGenForm((x) => ({ ...x, [k]: v }));
+    if (genErrs()[k as FormField]) setGenErrs((e) => ({ ...e, [k]: undefined }));
+    setGenGeneralErr("");
+    setGenUnreachable(false);
+    setSaveSummary("");
+  };
+
+  const kcInfo = createMemo(() => parseKubeconfig(genForm().kubeconfig));
+  const kcContexts = () => kcInfo()?.contexts ?? [];
+  createEffect(
+    on(kcInfo, (i) => {
+      if (!i || i.contexts.length === 0) return;
+      if (!i.contexts.includes(genForm().context)) {
+        setGen("context", i.current && i.contexts.includes(i.current) ? i.current : i.contexts[0]!);
+      }
+    }),
+  );
+
+  // ---- Tab 1: General (primary cluster) ----
+  const [primInit, setPrimInit] = createSignal<PrimaryValues>({
+    kubeconfig: props.kubeconfig?.value ?? "",
+    context: props.context?.value ?? "",
+  });
+  const [primKc, setPrimKc] = createSignal(props.kubeconfig?.value ?? "");
+  const [primCtx, setPrimCtx] = createSignal(props.context?.value ?? "");
+  const [primTouched, setPrimTouched] = createSignal(false);
+  const [primErr, setPrimErr] = createSignal("");
+
+  createEffect(() => {
+    const k = props.kubeconfig?.value ?? "";
+    const c = props.context?.value ?? "";
+    if (!primTouched()) {
+      setPrimInit({ kubeconfig: k, context: c });
+      setPrimKc(k);
+      setPrimCtx(c);
+    }
+  });
+
+  const genConnDirty = createMemo(() => {
+    if (primary()) {
+      if (props.managed || restricted() || props.settingsLoading) return false;
+      return primKc().trim() !== primInit().kubeconfig.trim() || primCtx().trim() !== primInit().context.trim();
+    }
+    if (!clusterEditable()) return false;
+    return isDirty(genInit(), genForm());
+  });
+
+  async function runClusterTest(): Promise<void> {
+    if (busy() || genTesting()) return;
+    setGenErrs({});
+    setGenGeneralErr("");
+    setGenTest(null);
+    setGenUnreachable(false);
+    if (!primary() && !restricted() && !configManaged()) {
+      const p = generalProblems(genForm(), props.cluster);
+      delete p.id;
+      delete p.displayName;
+      delete p.label;
+      if (Object.keys(p).length > 0) {
+        setGenErrs(p);
+        return;
+      }
+    }
+    setGenTesting(true);
+    try {
+      setGenTest(await props.onTestCluster(primary() || restricted() || configManaged() ? null : genForm()));
+    } catch (e) {
+      const msg = errorText(e).replace(/^\d+ /, "");
+      const s = splitFieldError(msg);
+      if (s.field && !primary()) setGenErrs({ [s.field]: s.text });
+      else setGenGeneralErr(msg);
+    }
+    setGenTesting(false);
+  }
+
+  return {
+    genInit,
+    setGenInit,
+    genForm,
+    setGenForm,
+    genErrs,
+    setGenErrs,
+    genGeneralErr,
+    setGenGeneralErr,
+    genTest,
+    setGenTest,
+    genUnreachable,
+    setGenUnreachable,
+    genTesting,
+    genEditCreds,
+    setGenEditCreds,
+    genCredStored,
+    setGen,
+    setGenMode: (mode: ClusterForm["mode"]) => {
+      setGen("mode", mode);
+      setGenEditCreds({});
+      setGenErrs({});
+      setGenTest(null);
+    },
+    kcInfo,
+    kcContexts,
+    primKc,
+    primCtx,
+    primErr,
+    setPrimErr,
+    onPrimKcInput: (v: string) => {
+      setPrimTouched(true);
+      setPrimKc(v);
+      setPrimErr("");
+      setSaveSummary("");
+    },
+    onPrimCtxInput: (v: string) => {
+      setPrimTouched(true);
+      setPrimCtx(v);
+      setSaveSummary("");
+    },
+    genConnDirty,
+    runClusterTest,
+    discardGeneral: () => {
+      setGenForm(genInit());
+      setGenEditCreds({});
+      setGenErrs({});
+      setGenGeneralErr("");
+      setGenUnreachable(false);
+      setPrimKc(primInit().kubeconfig);
+      setPrimCtx(primInit().context);
+      setPrimTouched(false);
+      setPrimErr("");
+    },
+  };
+}
+
+/** Creates the Access tab state slice. */
+export function createAccessSlice(
+  props: ClusterEditModalProps,
+  restricted: () => boolean,
+  clusterEditable: () => boolean,
+  setSaveSummary: Setter<string>,
+) {
+  const makeInitialAccess = (list: readonly AccessEntry[] | undefined) => {
+    const initialRows = effective(list).map(rowOf);
+    const fixedSet = new WeakSet<AccessRow>(restricted() ? initialRows.filter((r) => grantsClusterAdmin(entriesOf([r])[0]!)) : []);
+    const beforeSet = new Set(entriesOf(initialRows).map((e) => JSON.stringify(e)));
+    return { initialRows, fixedSet, beforeSet, json: JSON.stringify(entriesOf(initialRows)) };
+  };
+  let acBase: readonly AccessEntry[] | undefined = props.cluster.access;
+  const acStart = makeInitialAccess(acBase);
+  const [acRows, setAcRows] = createSignal<AccessRow[]>(acStart.initialRows);
+  const [acEditing, setAcEditing] = createSignal<Record<number, boolean>>({});
+  const [acInitJson, setAcInitJson] = createSignal(acStart.json);
+  let acFixed = acStart.fixedSet;
+  let acBefore = acStart.beforeSet;
+  const [acUsers, setAcUsers] = createSignal<string[]>([]);
+  const [acGroups, setAcGroups] = createSignal<string[]>([]);
+  const [acSpaces, setAcSpaces] = createSignal<string[]>([]);
+  const [acErr, setAcErr] = createSignal("");
+  let acHintsLoaded = false;
+
+  const shared = () => props.cluster.mode === "shared";
+  const ceiling = () => (shared() ? props.cluster.ceiling : undefined);
+  const acRefused = () => restricted() && adminRows(entriesOf(acRows())) !== adminRows(acBase);
+
+  const acOver = (i: number): string => {
+    if (!shared()) return "";
+    const e = entriesOf([acRows()[i]!])[0]!;
+    return ceilingProblem(ceiling(), e.role, e.namespaces, e.none);
+  };
+
+  const acRoleOptions = (i: number, list: readonly AccessEntry["role"][]) =>
+    list.map((x) => {
+      const r = acRows()[i]!;
+      const ns = r.draft.trim() ? [...r.namespaces, r.draft.trim()] : r.namespaces;
+      const why = shared() ? ceilingProblem(ceiling(), x, x === "cluster-admin" ? [] : ns, x !== "cluster-admin" && r.none && ns.length === 0) : "";
+      return { value: x, label: roleName(x), disabled: why !== "", note: why || undefined };
+    });
+
+  const acPatch = (i: number, p: Partial<AccessRow>) => {
+    setAcErr("");
+    setSaveSummary("");
+    setAcRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...p } : r)));
+  };
+  const acAddRow = () => {
+    setAcErr("");
+    setSaveSummary("");
+    const idx = acRows().length;
+    setAcRows((rs) => [...rs, { subject: "user", name: "", role: "viewer", namespaces: [], none: true, draft: "" }]);
+    setAcEditing((p) => ({ ...p, [idx]: true }));
+    queueMicrotask(() => document.querySelectorAll<HTMLInputElement>(".ac-name").forEach((el, k, all) => k === all.length - 1 && el.focus()));
+  };
+  const acRemove = (i: number) => {
+    setAcErr("");
+    setSaveSummary("");
+    setAcRows((rs) => rs.filter((_, j) => j !== i));
+    setAcEditing((prev) => {
+      const next: Record<number, boolean> = {};
+      for (const [k, v] of Object.entries(prev)) {
+        const n = Number(k);
+        if (n < i) next[n] = v;
+        else if (n > i) next[n - 1] = v;
+      }
+      return next;
+    });
+  };
+  const acCommit = (i: number) => {
+    const r = acRows()[i];
+    const v = r?.draft.trim() ?? "";
+    if (!r || v === "") return;
+    const p = nsProblem(v);
+    if (p) return setAcErr(`namespace "${v}": ${p}`);
+    acPatch(i, { namespaces: r.namespaces.includes(v) ? r.namespaces : [...r.namespaces, v], none: false, draft: "" });
+  };
+  const acLastAdmin = (i: number) => isAdminRow(acRows()[i]!) && acRows().filter(isAdminRow).length === 1;
+  const acWide = () => entriesOf(acRows()).filter((e) => e.name !== "" && allNamespacesRow(e));
+
+  const accessDirty = createMemo(() => clusterEditable() && JSON.stringify(entriesOf(acRows())) !== acInitJson());
+
+  function ensureAccessHints() {
+    if (acHintsLoaded) return;
+    acHintsLoaded = true;
+    listUsers({ background: true }).then((r) => setAcUsers(r.users.map((u) => u.username)), () => {});
+    listGroups({ background: true }).then((r) => setAcGroups(r.groups.map((g) => g.name)), () => {});
+    const c = ceiling();
+    if (c?.known) setAcSpaces(c.namespaces.map((n) => n.name));
+    else getNamespaces().then(setAcSpaces, () => {});
+  }
+
+  function resetAccess(list: readonly AccessEntry[] | undefined) {
+    const next = makeInitialAccess(list);
+    acFixed = next.fixedSet;
+    acBefore = next.beforeSet;
+    setAcRows(next.initialRows);
+    setAcEditing({});
+    setAcInitJson(next.json);
+  }
+
+  return {
+    shared,
+    ceiling,
+    acRows,
+    acEditing,
+    setAcEditing,
+    acUsers,
+    acGroups,
+    acSpaces,
+    acErr,
+    setAcErr,
+    acRefused,
+    isAcFixed: (r: AccessRow) => acFixed.has(r),
+    isAcBefore: (e: AccessEntry) => acBefore.has(JSON.stringify(e)),
+    acOver,
+    acRoleOptions,
+    acPatch,
+    acAddRow,
+    acRemove,
+    acCommit,
+    acLastAdmin,
+    acWide,
+    accessDirty,
+    ensureAccessHints,
+    applyAccessSaved: (all: AccessEntry[]) => {
+      acBase = all;
+      resetAccess(acBase);
+    },
+    discardAccess: () => {
+      resetAccess(acBase);
+      setAcErr("");
+    },
+  };
+}
+
+/** Creates the Metrics source tab state slice. */
+export function createMetricsSlice(
+  props: ClusterEditModalProps,
+  restricted: () => boolean,
+  writable: () => boolean,
+  busy: Accessor<boolean>,
+  setSaveSummary: Setter<string>,
+) {
+  const [metricsView, setMetricsView] = createSignal<MetricsView | undefined>();
+  const [metricsLoaded, setMetricsLoaded] = createSignal(false);
+  const [metricsLoadErr, setMetricsLoadErr] = createSignal("");
+  const [metricsInit, setMetricsInit] = createSignal<MetricsForm>(emptyMetricsForm());
+  const [metricsF, setMetricsF] = createSignal<MetricsForm>(emptyMetricsForm());
+  const [metricsRemoving, setMetricsRemoving] = createSignal(false);
+  const [metricsErr, setMetricsErr] = createSignal("");
+  const [metricsNote, setMetricsNote] = createSignal("");
+  const [metricsTesting, setMetricsTesting] = createSignal(false);
+  const [metricsTestedKey, setMetricsTestedKey] = createSignal("");
+  const [editingMetricsSecret, setEditingMetricsSecret] = createSignal(false);
+  let metricsStarted = false;
+
+  const metricsStored = (): MetricsStored | undefined => metricsView()?.override;
+  const setMetric = <K extends keyof MetricsForm>(k: K, v: MetricsForm[K]) => {
+    setMetricsF({ ...metricsF(), [k]: v });
+    if (k === "authType") setEditingMetricsSecret(false);
+    setMetricsTestedKey("");
+    setMetricsErr("");
+    setMetricsNote("");
+    setSaveSummary("");
+  };
+
+  function ensureMetrics() {
+    if (metricsStarted) return;
+    metricsStarted = true;
+    props.onLoadMetrics().then(
+      (v) => {
+        setMetricsView(v);
+        const form = metricsForm(v.override);
+        setMetricsInit(form);
+        setMetricsF(form);
+        setMetricsTestedKey("");
+        setEditingMetricsSecret(false);
+        setMetricsLoaded(true);
+      },
+      (e) => {
+        setMetricsLoadErr(e instanceof Error ? e.message.replace(/^\d+ /, "") : "cannot read the source");
+      },
+    );
+  }
+
+  const metricsDirty = createMemo(() => {
+    if (restricted() || !writable() || !metricsLoaded()) return false;
+    return metricsRemoving() || isDirty(metricsInit(), metricsF());
+  });
+
+  async function verifyMetricsConnection(): Promise<boolean> {
+    const body = metricsBody(metricsF());
+    const key = JSON.stringify(body);
+    setMetricsErr("");
+    setMetricsNote("testing…");
+    try {
+      const res = await props.onTestMetrics(body);
+      const summary = metricsTestSummary(res);
+      if (!res.ok) {
+        setMetricsTestedKey("");
+        setMetricsNote("");
+        setMetricsErr(summary);
+        return false;
+      }
+      setMetricsTestedKey(key);
+      setMetricsNote(summary);
+      return true;
+    } catch (e) {
+      setMetricsTestedKey("");
+      setMetricsNote("");
+      setMetricsErr(e instanceof Error ? e.message.replace(/^\d+ /, "") : "the test failed");
+      return false;
+    }
+  }
+
+  async function runMetricsTest(): Promise<void> {
+    if (busy() || metricsTesting() || metricsRemoving()) return;
+    const problem = metricsProblem(metricsF(), metricsStored());
+    if (problem) {
+      setMetricsErr(problem);
+      return;
+    }
+    setMetricsTesting(true);
+    await verifyMetricsConnection();
+    setMetricsTesting(false);
+  }
+
+  return {
+    metricsView,
+    setMetricsView,
+    metricsLoaded,
+    metricsLoadErr,
+    setMetricsInit,
+    metricsF,
+    setMetricsF,
+    metricsRemoving,
+    setMetricsRemoving,
+    metricsErr,
+    setMetricsErr,
+    metricsNote,
+    metricsTesting,
+    setMetricsTesting,
+    metricsTestedKey,
+    setMetricsTestedKey,
+    editingMetricsSecret,
+    setEditingMetricsSecret,
+    metricsStored,
+    setMetric,
+    ensureMetrics,
+    metricsDirty,
+    verifyMetricsConnection,
+    runMetricsTest,
+    stageMetricsRemove: () => {
+      setMetricsRemoving(true);
+      setMetricsErr("");
+      setSaveSummary("");
+    },
+    undoMetricsRemove: () => {
+      setMetricsRemoving(false);
+      setMetricsErr("");
+    },
+    discardMetrics: () => {
+      setMetricsF(metricsInit());
+      setEditingMetricsSecret(false);
+      setMetricsRemoving(false);
+      setMetricsTestedKey("");
+      setMetricsErr("");
+      setMetricsNote("");
+    },
+  };
+}
+
+/** Creates the Right-sizing tab state slice. */
+export function createSizingSlice(
+  props: ClusterEditModalProps,
+  restricted: () => boolean,
+  setSaveSummary: Setter<string>,
+) {
+  const [sizingSw, setSizingSw] = createSignal<SizingSwitch | undefined>();
+  const [sizingLoaded, setSizingLoaded] = createSignal(false);
+  const [sizingLoadErr, setSizingLoadErr] = createSignal("");
+  const [sizingInit, setSizingInit] = createSignal(false);
+  const [sizingEnabled, setSizingEnabled] = createSignal(false);
+  const [sizingErr, setSizingErr] = createSignal("");
+  let sizingStarted = false;
+
+  function ensureSizing() {
+    if (restricted() || sizingStarted) return;
+    sizingStarted = true;
+    props.onLoadSizing().then(
+      (sw) => {
+        setSizingSw(sw);
+        setSizingInit(sw.enabled);
+        setSizingEnabled(sw.enabled);
+        setSizingLoaded(true);
+      },
+      (e) => {
+        setSizingLoadErr(e instanceof Error ? e.message.replace(/^\d+ /, "") : "cannot read right-sizing settings");
+      },
+    );
+  }
+
+  const sizingDirty = createMemo(() => {
+    if (restricted() || !sizingLoaded() || sizingSw()?.writable === false) return false;
+    return sizingEnabled() !== sizingInit();
+  });
+
+  return {
+    sizingSw,
+    setSizingSw,
+    sizingLoaded,
+    sizingLoadErr,
+    setSizingInit,
+    sizingEnabled,
+    setSizingEnabled,
+    sizingErr,
+    setSizingErr,
+    ensureSizing,
+    sizingDirty,
+    onSizingChange: (checked: boolean) => {
+      setSizingEnabled(checked);
+      setSizingErr("");
+      setSaveSummary("");
+    },
+    discardSizing: () => {
+      setSizingEnabled(sizingInit());
+      setSizingErr("");
+    },
+  };
+}
+
+export type GeneralSlice = ReturnType<typeof createGeneralSlice>;
+export type AccessSlice = ReturnType<typeof createAccessSlice>;
+export type MetricsSlice = ReturnType<typeof createMetricsSlice>;
+export type SizingSlice = ReturnType<typeof createSizingSlice>;

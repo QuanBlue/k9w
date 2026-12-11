@@ -1,0 +1,319 @@
+// Access tab of ClusterEditModal: per-cluster role/namespace table and collapsible RBAC YAML.
+
+import { For, Index, Show, type JSX } from "solid-js";
+import { ADMIN_GROUP, ADMIN_ROWS_ONLY, ALL_ROLES, nameProblem, ROLE_NOTE, roleName } from "../../access";
+import { SHARED_AUDIT_NOTE } from "../../clusters";
+import { RbacBody } from "../RbacDialog";
+import { Combobox, Select } from "../Select";
+import type { ClusterEditStore } from "./store";
+import { SUBJECTS, wholeCluster, type AccessRow } from "./types";
+
+function RbacSection(props: { store: ClusterEditStore }): JSX.Element {
+  return (
+    <Show when={!props.store.restricted()}>
+      <div class="ce-section ce-rbac-section" ref={(el) => props.store.setRbacSectionEl(el)}>
+        <div class="ce-rbac-head">
+          <div class="ce-rbac-title-group">
+            <button
+              type="button"
+              class="ce-rbac-toggle"
+              aria-expanded={props.store.rbacOpen()}
+              onClick={() => props.store.toggleRbacOpen()}
+            >
+              <span class="ce-rbac-caret" aria-hidden="true">
+                {props.store.rbacOpen() ? "▾" : "▸"}
+              </span>
+              RBAC YAML
+            </button>
+            <Show
+              when={props.store.rbacStale()}
+              fallback={<span class="cl-hint">{props.store.shared() ? "shared identity" : "in sync"}</span>}
+            >
+              <span class="ce-dirty">stale — apply manifest</span>
+            </Show>
+          </div>
+          <Show when={props.store.rbacOpen() && props.store.rbacActs()}>
+            {(a) => (
+              <span class="ce-rbac-acts">
+                <button type="button" class="btn" disabled={!a().ready()} title="Copy the manifest" onClick={() => a().copy()}>
+                  &lt;Copy&gt;
+                </button>
+                <button type="button" class="btn" disabled={!a().ready()} title="Download the manifest as a file" onClick={() => a().download()}>
+                  &lt;Download&gt;
+                </button>
+                <Show when={props.store.rbacStale() && !props.store.shared() && !props.store.configManaged() && props.store.getOnMarkRbacApplied()}>
+                  <button type="button" class="btn" disabled={!a().ready() || a().busy()} title="Record that this manifest is applied on the cluster" onClick={() => a().applied()}>
+                    &lt;Applied&gt;
+                  </button>
+                </Show>
+              </span>
+            )}
+          </Show>
+        </div>
+        <Show when={props.store.rbacOpen()}>
+          <RbacBody
+            cluster={props.store.cluster().id}
+            stale={props.store.rbacStale()}
+            shared={props.store.shared()}
+            reloadKey={props.store.rbacReloadKey()}
+            onApplied={props.store.getOnMarkRbacApplied()}
+            onAppliedDone={() => props.store.onRbacAppliedDone()}
+            onFlash={props.store.getOnFlash()}
+            focusBox={props.store.rbacFocus()}
+            yamlBoxRef={(el) => props.store.setRbacBox(el)}
+            barActs={props.store.setRbacActs}
+          />
+        </Show>
+      </div>
+    </Show>
+  );
+}
+
+export function AccessTab(props: { store: ClusterEditStore }): JSX.Element {
+  return (
+    <div class="auth-form ac-form">
+      <p class="cl-hint">
+        Who may use this cluster, with which role. Nobody listed has no access: the cluster is hidden from them; a row with no namespaces ("none") gives nothing yet. {ADMIN_GROUP} is admin on all namespaces unless its row is lowered here.{" "}
+        {props.store.shared()
+          ? "This cluster runs with a shared identity: k9w enforces the roles itself, and only what the kubeconfig can back may be given."
+          : "The roles are enforced by the cluster's own RBAC (see the RBAC YAML section), so a change needs the manifest applied there."}
+      </p>
+      <Show when={props.store.shared()}>
+        <div class="cl-warn" role="note" aria-label="Shared identity">
+          Shared identity: {SHARED_AUDIT_NOTE}{" "}
+          {props.store.ceiling()?.known
+            ? `The kubeconfig${props.store.ceiling()!.identity ? ` (${props.store.ceiling()!.identity})` : ""} can back ${props.store.ceiling()!.wide === "none" ? "no role on all namespaces" : `${props.store.ceiling()!.wide} on all namespaces`}${props.store.ceiling()!.namespaces.length > 0 ? `; ${props.store.ceiling()!.namespaces.map((n) => `${n.max} in ${n.name}`).join(", ")}` : ""}${props.store.ceiling()!.hidden > 0 ? `; ${props.store.ceiling()!.hidden} namespace(s) it cannot read are hidden` : ""}.`
+            : `The kubeconfig's rights are not known${props.store.ceiling()?.error ? ` (${props.store.ceiling()!.error})` : ""}: nobody has access until they are.`}
+        </div>
+      </Show>
+      <div class="ac-table ce-ac-table" role="table" aria-label="Access entries">
+        <div class="ac-row ac-head" role="row">
+          <span role="columnheader">Subject</span>
+          <span role="columnheader">Name</span>
+          <span role="columnheader">Role</span>
+          <span role="columnheader">Namespaces</span>
+          <span />
+        </div>
+        <Index each={props.store.acRows()}>
+          {(r, i) => {
+            const rowEditable = () => props.store.clusterEditable() && !props.store.isAcFixed(r());
+            const rowEditing = () => rowEditable() && !!props.store.acEditing()[i];
+            const roleTitle = () =>
+              props.store.acOver(i) ? `${ROLE_NOTE[r().role]} — above the kubeconfig's rights: ${props.store.acOver(i)}` : ROLE_NOTE[r().role];
+            const rowDel = () => (
+              <Show
+                when={!props.store.acLastAdmin(i)}
+                fallback={<span class="ac-fixed" title={`Without this row ${ADMIN_GROUP} is admin on all namespaces; change its role or namespaces instead`} />}
+              >
+                <button type="button" class="btn btn-danger ac-del" aria-label={`remove row ${i + 1}`} title="Remove this entry" onClick={() => props.store.acRemove(i)}>
+                  &lt;x&gt;
+                </button>
+              </Show>
+            );
+            return (
+              <fieldset
+                class="ac-row"
+                classList={{ "ac-over": props.store.acOver(i) !== "" }}
+                role="row"
+                disabled={!rowEditable()}
+                title={props.store.isAcFixed(r()) ? ADMIN_ROWS_ONLY : props.store.acOver(i) ? `above the kubeconfig's rights: ${props.store.acOver(i)}` : undefined}
+              >
+                <Show
+                  when={rowEditing()}
+                  fallback={
+                    <>
+                      <span class="ac-val">{r().subject}</span>
+                      <span class="ac-val" classList={{ "ac-val-dim": r().name === "" }}>
+                        {r().name || "?"}
+                      </span>
+                      <span class="ac-val" title={roleTitle()}>
+                        {roleName(r().role)}
+                      </span>
+                      <div class="ac-ns" classList={{ "ac-ns-off": wholeCluster(r().role) }}>
+                        <Show when={!wholeCluster(r().role)} fallback={<span class="ac-all">all</span>}>
+                          <Show
+                            when={r().namespaces.length > 0}
+                            fallback={
+                              <span class="ac-all" classList={{ "ac-none": r().none }}>
+                                {r().none ? "none" : "all"}
+                              </span>
+                            }
+                          >
+                            <For each={r().namespaces}>{(n) => <span class="ac-chip">{n}</span>}</For>
+                          </Show>
+                        </Show>
+                      </div>
+                      <span class="ac-acts">
+                        <Show when={rowEditable()}>
+                          <button
+                            type="button"
+                            class="btn ac-edit"
+                            aria-label={`edit row ${i + 1}`}
+                            title="Edit this entry"
+                            onClick={() => props.store.setAcEditing((p) => ({ ...p, [i]: true }))}
+                          >
+                            &lt;Edit&gt;
+                          </button>
+                        </Show>
+                        {rowDel()}
+                      </span>
+                    </>
+                  }
+                >
+                  <Select
+                    aria-label={`row ${i + 1} subject`}
+                    value={r().subject}
+                    options={SUBJECTS}
+                    disabled={r().role === "custom" || props.store.restricted()}
+                    onChange={(v) => props.store.acPatch(i, { subject: v as AccessRow["subject"] })}
+                  />
+                  <Combobox
+                    class="ac-name"
+                    caret
+                    aria-label={`row ${i + 1} name`}
+                    options={r().subject === "user" ? props.store.acUsers() : props.store.acGroups()}
+                    placeholder={r().subject === "user" ? "username" : "group"}
+                    aria-invalid={nameProblem(r().subject, r().name.trim()) !== ""}
+                    value={r().name}
+                    onInput={(v) => props.store.acPatch(i, { name: v })}
+                    onPick={(v) => props.store.acPatch(i, { name: v })}
+                  />
+                  <Select
+                    aria-label={`row ${i + 1} role`}
+                    title={roleTitle()}
+                    aria-invalid={props.store.acOver(i) !== ""}
+                    value={r().role}
+                    options={
+                      r().role === "custom"
+                        ? ["custom"]
+                        : props.store.acRoleOptions(i, props.store.restricted() && !props.store.isAcFixed(r()) ? ALL_ROLES.filter((x) => x === "viewer" || x === "editor") : ALL_ROLES)
+                    }
+                    onChange={(v) => {
+                      const role = v as AccessRow["role"];
+                      props.store.acPatch(i, role === "cluster-admin" ? { role, namespaces: [], none: false, draft: "" } : { role });
+                    }}
+                  />
+                  <div class="ac-ns" classList={{ "ac-ns-off": wholeCluster(r().role) }}>
+                    <Show when={r().namespaces.length === 0 && r().draft === ""}>
+                      <Show when={!wholeCluster(r().role)} fallback={<span class="ac-all">all</span>}>
+                        <button
+                          type="button"
+                          class="ac-all ac-scope"
+                          classList={{ "ac-none": r().none }}
+                          aria-label={`row ${i + 1} scope: ${r().none ? "no namespace" : "all namespaces"}`}
+                          title={
+                            props.store.restricted()
+                              ? "No namespace yet: type the namespaces (a k9w cluster admin gives no row on all namespaces)."
+                              : r().none
+                                ? "No namespace yet: the row gives nothing. Click for all namespaces, or type some."
+                                : "All namespaces, kube-system included. Click for none."
+                          }
+                          disabled={props.store.restricted() && r().none}
+                          onClick={() => props.store.acPatch(i, { none: !r().none })}
+                        >
+                          {r().none ? "none" : "all"}
+                        </button>
+                      </Show>
+                    </Show>
+                    <For each={r().namespaces}>
+                      {(n) => (
+                        <span class="ac-chip">
+                          {n}
+                          <button type="button" aria-label={`remove namespace ${n}`} title="Remove this namespace" onClick={() => props.store.acPatch(i, { namespaces: r().namespaces.filter((x) => x !== n) })}>
+                            ×
+                          </button>
+                        </span>
+                      )}
+                    </For>
+                    <Show when={!wholeCluster(r().role)}>
+                      <Combobox
+                        class="ac-nsin"
+                        aria-label={`row ${i + 1} add namespace`}
+                        options={props.store.acSpaces().filter((n) => !r().namespaces.includes(n))}
+                        placeholder={r().namespaces.length === 0 ? (r().none ? "type to assign" : "type to limit") : "add"}
+                        value={r().draft}
+                        onPick={(v) => {
+                          props.store.acPatch(i, { draft: v });
+                          props.store.acCommit(i);
+                        }}
+                        onInput={(v) => {
+                          if (v.endsWith(",")) {
+                            props.store.acPatch(i, { draft: v.slice(0, -1) });
+                            props.store.acCommit(i);
+                          } else props.store.acPatch(i, { draft: v });
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && r().draft.trim() !== "") {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            props.store.acCommit(i);
+                          } else if (e.key === "Backspace" && r().draft === "" && r().namespaces.length > 0) {
+                            props.store.acPatch(i, { namespaces: r().namespaces.slice(0, -1) });
+                          }
+                        }}
+                        onChange={() => props.store.acCommit(i)}
+                      />
+                    </Show>
+                  </div>
+                  <span class="ac-acts">
+                    <button
+                      type="button"
+                      class="btn ac-done"
+                      aria-label={`done editing row ${i + 1}`}
+                      title="Finish editing this entry"
+                      onClick={() => props.store.setAcEditing((p) => ({ ...p, [i]: false }))}
+                    >
+                      &lt;Done&gt;
+                    </button>
+                    {rowDel()}
+                  </span>
+                </Show>
+              </fieldset>
+            );
+          }}
+        </Index>
+      </div>
+      <div class="ce-tab-acts">
+        <button type="button" class="btn" disabled={!props.store.clusterEditable() || props.store.busy()} onClick={() => props.store.acAddRow()}>
+          &lt;Add entry&gt;
+        </button>
+      </div>
+      <Show when={props.store.acRows().map((_, i) => props.store.acOver(i)).some((x) => x !== "")}>
+        <div class="cl-warn" role="note" aria-label="Rows above the kubeconfig's rights">
+          Exceeds the kubeconfig's rights (kept; k9w caps what these rows give to what the kubeconfig can back):
+          <For each={props.store.acRows().map((r, i) => ({ r, i, why: props.store.acOver(i) })).filter((x) => x.why !== "")}>
+            {(x) => (
+              <div class="ac-over-line">
+                row {x.i + 1} ({x.r.name || "?"}, {roleName(x.r.role)}): {x.why}
+              </div>
+            )}
+          </For>
+        </div>
+      </Show>
+      <Show when={props.store.restricted()}>
+        <div class="cl-hint" classList={{ "cl-err": props.store.acRefused() }} role="note" aria-label="Rows for k9w:super-admin only">
+          {ADMIN_ROWS_ONLY}
+        </div>
+      </Show>
+      <Show when={props.store.acWide().length > 0}>
+        <div class="cl-warn" role="note">
+          On all namespaces, kube-system and the other system namespaces included: {props.store.acWide().map((e) => `${e.name} (${e.role})`).join(", ")}. An editor there is close to cluster-admin; list the namespaces instead unless that is meant.
+        </div>
+      </Show>
+      <Show when={props.store.acRows().some((r) => r.role === "cluster-admin")}>
+        <div class="cl-hint" role="note">
+          k9w cluster admin: manages this cluster's accounts in k9w and gives them viewer or editor in listed namespaces. On the cluster it is the ClusterRole admin with kube-system and the protected namespaces kept out by k9w. It is not the Kubernetes ClusterRole cluster-admin.
+        </div>
+      </Show>
+      <Show when={props.store.acRows().some((r) => r.role === "custom")}>
+        <div class="cl-hint">custom: a group kept from the old allowlist as it is; the cluster's own bindings for that group decide what it may do. Change its role to make it a k9w role.</div>
+      </Show>
+      <Show when={props.store.acErr()}>
+        <div class="cl-err" role="alert">
+          {props.store.acErr()}
+        </div>
+      </Show>
+      <RbacSection store={props.store} />
+    </div>
+  );
+}

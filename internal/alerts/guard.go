@@ -3,7 +3,6 @@ package alerts
 import (
 	"context"
 	"io"
-	"net/http"
 	"slices"
 	"strings"
 
@@ -17,22 +16,53 @@ import (
 // ai.Reader is written out (nothing is embedded), so that a new one does not
 // compile until it is decided here.
 
+// GuardOptions configures GuardReaderWith.
+type GuardOptions struct {
+	// Namespaces restricts reads to these namespaces; empty means every namespace.
+	Namespaces []string
+	// PrivateSecrets reports whether the per-cluster private Secret view switch
+	// is enabled, so the refusal tells the model a button to view the Secret
+	// privately will be added.
+	PrivateSecrets bool
+}
+
 type groupReader struct {
-	r  ai.Reader
-	ns []string // empty: every namespace
+	r              ai.Reader
+	ns             []string // empty: every namespace
+	privateSecrets bool
 }
 
 // GuardReader wraps the cluster view of the group identity.
 func GuardReader(r ai.Reader, namespaces []string) ai.Reader {
-	return &groupReader{r: r, ns: slices.Clone(namespaces)}
+	return GuardReaderWith(r, GuardOptions{Namespaces: namespaces})
+}
+
+// GuardReaderWith wraps r with the Telegram group guard configured by opts.
+func GuardReaderWith(r ai.Reader, opts GuardOptions) ai.Reader {
+	return &groupReader{
+		r:              r,
+		ns:             slices.Clone(opts.Namespaces),
+		privateSecrets: opts.PrivateSecrets,
+	}
 }
 
 var _ ai.Reader = (*groupReader)(nil)
 
-const noSecrets = "Secrets are never read from the Telegram group; open k9w to see them"
+const (
+	noSecretsBase = "Secrets are never read in the Telegram group, whoever asks. This is a rule of the group chat, not about the person's account rights. Do not suggest kubectl as a way round. "
+	noSecretsOff  = noSecretsBase + "Tell them to open k9w to see it."
+	noSecretsOn   = noSecretsBase + "A button to view the Secret privately in a direct chat with the bot will be added to your answer."
+)
 
 func refuse(msg string) error {
-	return &kube.StatusError{Code: http.StatusForbidden, Reason: "Forbidden", Message: msg}
+	return &ai.GuardError{Message: msg}
+}
+
+func (g *groupReader) noSecretsMsg() string {
+	if g.privateSecrets {
+		return noSecretsOn
+	}
+	return noSecretsOff
 }
 
 func isSecret(gvr kube.GVR) bool { return strings.HasPrefix(strings.ToLower(gvr.Resource), "secrets") }
@@ -54,7 +84,7 @@ func (g *groupReader) outside(ns string) error {
 // one checks a read of one object.
 func (g *groupReader) one(gvr kube.GVR, ns, name string) error {
 	if isSecret(gvr) {
-		return refuse(noSecrets)
+		return refuse(g.noSecretsMsg())
 	}
 	// The namespace objects of the scope may be read.
 	if ns == "" && gvr.Group == "" && gvr.Resource == "namespaces" {
@@ -73,7 +103,7 @@ func (g *groupReader) Lookup(ctx context.Context, gvr kube.GVR) (kube.APIResourc
 
 func (g *groupReader) ListTable(ctx context.Context, gvr kube.GVR, ns string, sel kube.Selectors, cont string) (*kube.Table, error) {
 	if isSecret(gvr) {
-		return nil, refuse(noSecrets)
+		return nil, refuse(g.noSecretsMsg())
 	}
 	if ns != "" {
 		if err := g.outside(ns); err != nil {
@@ -186,7 +216,7 @@ func (g *groupReader) HelmHistory(ctx context.Context, ns, name string) ([]kube.
 }
 
 func (g *groupReader) HelmGet(context.Context, string, string, int) (*kube.HelmRelease, error) {
-	return nil, refuse("Helm values and manifests are stored in Secrets: " + noSecrets)
+	return nil, refuse("Helm values and manifests are stored in Secrets. " + g.noSecretsMsg())
 }
 
 // RollbackAccess only serves proposal cards, which the group never gets.
@@ -196,7 +226,7 @@ func (g *groupReader) RollbackAccess(context.Context, string, string, string) ([
 
 func (g *groupReader) CanList(ctx context.Context, gvr kube.GVR, ns string) error {
 	if isSecret(gvr) {
-		return refuse(noSecrets)
+		return refuse(g.noSecretsMsg())
 	}
 	if err := g.outside(ns); err != nil {
 		return err

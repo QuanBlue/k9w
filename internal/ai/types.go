@@ -136,6 +136,16 @@ func (e *ProviderError) Error() string {
 	return fmt.Sprintf("model provider: %s (%d): %s", e.Code, e.Status, e.Message)
 }
 
+// GuardError is a policy refusal returned by a Reader guard (such as the
+// Telegram guard refusing Secrets or out-of-scope namespaces). kerr relays
+// Message to the model instead of turning it into a generic 403 RBAC refusal;
+// arbitrary Kubernetes API server errors are never GuardErrors.
+type GuardError struct {
+	Message string
+}
+
+func (e *GuardError) Error() string { return e.Message }
+
 // ---- cluster reading ----
 
 // Reader is everything the assistant may ask the cluster. It has no method

@@ -646,6 +646,10 @@ func kerr(err error, verb, what, scope string) outcome {
 	case errors.Is(err, context.Canceled):
 		return fail("cancelled", "cancelled")
 	}
+	var ge *GuardError
+	if errors.As(err, &ge) {
+		return fail("refused", ge.Message)
+	}
 	if se, ok := kube.AsStatus(err); ok {
 		switch se.Code {
 		case 403:

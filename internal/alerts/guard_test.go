@@ -55,6 +55,31 @@ func TestGroupReaderNeverReadsSecrets(t *testing.T) {
 	if len(inner.calls) != 0 {
 		t.Fatalf("reached the cluster: %v", inner.calls)
 	}
+	// Refusal reaches the AI model verbatim via GuardError (not "this user may not").
+	tb := ai.NewToolbox(r, true)
+	res, ev := tb.Run(ctx, ai.ToolCall{ID: "1", Name: ai.ToolGetYAML, Input: []byte(`{"gvr":"v1/secrets","namespace":"a","name":"s"}`)})
+	if !res.IsError || ev.Note != "refused" {
+		t.Fatalf("toolbox get secret: res=%+v ev=%+v", res, ev)
+	}
+	for _, want := range []string{"Secrets are never read in the Telegram group, whoever asks", "not about the person's account rights", "Do not suggest kubectl", "open k9w"} {
+		if !strings.Contains(res.Content, want) {
+			t.Errorf("guard refusal missing %q: %q", want, res.Content)
+		}
+	}
+	if strings.Contains(res.Content, "this user may not") {
+		t.Errorf("guard refusal turned into RBAC error: %q", res.Content)
+	}
+	// With PrivateSecrets enabled, the refusal mentions the private button.
+	rOn := GuardReaderWith(inner, GuardOptions{PrivateSecrets: true})
+	tbOn := ai.NewToolbox(rOn, true)
+	resOn, _ := tbOn.Run(ctx, ai.ToolCall{ID: "2", Name: ai.ToolGetYAML, Input: []byte(`{"gvr":"v1/secrets","namespace":"a","name":"s"}`)})
+	if !resOn.IsError || !strings.Contains(resOn.Content, "button to view the Secret privately") {
+		t.Fatalf("privateSecrets on refusal: %+v", resOn)
+	}
+	// GuardError.Error() returns its message.
+	if e2.Error() != noSecretsOff {
+		t.Fatalf("e2.Error() = %q, want %q", e2.Error(), noSecretsOff)
+	}
 }
 
 func TestGroupReaderNamespaceScope(t *testing.T) {

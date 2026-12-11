@@ -709,6 +709,8 @@ func TestKubernetesErrors(t *testing.T) {
 		note     string
 	}{
 		{status(403, "Forbidden"), "forbidden: this user may not get secrets in namespace x (403)", "forbidden"},
+		{&kube.StatusError{Code: 403, Reason: "Forbidden", Message: "SECRET internal API detail"}, "forbidden: this user may not get secrets in namespace x (403)", "forbidden"},
+		{&GuardError{Message: "Secrets are never read in the Telegram group, whoever asks."}, "Secrets are never read in the Telegram group, whoever asks.", "refused"},
 		{status(404, "NotFound"), "not found (404)", "not found"},
 		{status(401, "Unauthorized"), "unauthorized (401)", "unauthorized"},
 		{status(500, "InternalError"), "kubernetes API error 500 InternalError", "error 500"},
@@ -724,6 +726,9 @@ func TestKubernetesErrors(t *testing.T) {
 		if strings.Contains(res.Content, "SECRET") || strings.Contains(res.Content, "https://") {
 			t.Errorf("leaks the error chain: %q", res.Content)
 		}
+	}
+	if got := (&GuardError{Message: "policy"}).Error(); got != "policy" {
+		t.Fatalf("GuardError.Error() = %q", got)
 	}
 }
 

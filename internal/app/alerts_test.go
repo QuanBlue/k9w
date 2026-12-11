@@ -236,7 +236,7 @@ func TestAlertsConsoleAndGroupChat(t *testing.T) {
 	prov.mu.Unlock()
 	// The reader of the group, built as the app builds it, refuses Secrets
 	// whatever the role, and impersonates the role's group only.
-	rd, err := groupAssistant{cfg: cfg, reg: e.app.Clusters, ai: e.app.ai}.reader(clusters.DefaultID, alerts.GroupIdentity{Role: alerts.RoleAdmin})
+	rd, err := groupAssistant{cfg: cfg, reg: e.app.Clusters, ai: e.app.ai}.reader(clusters.DefaultID, alerts.GroupIdentity{Role: alerts.RoleAdmin}, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

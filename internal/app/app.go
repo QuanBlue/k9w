@@ -203,6 +203,7 @@ type App struct {
 	monCancel context.CancelFunc
 	ai        *ai.Service // nil unless the assistant is on
 	aiAdmin   *ai.Admin   // nil in dev mode
+	tgAPI     *telegramAPI
 	// convShards finds the shards of the stored conversations, also with the
 	// assistant off (an account change deletes them without the key); nil in
 	// dev mode.
@@ -726,6 +727,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		if a.ai != nil {
 			opts.AIKeys = a.aiAdmin
 		}
+		var tgAPI *telegramAPI
 		// The alerts are always built: --alerts sets the primary cluster's
 		// default switch; per-cluster switches turn them on and off at runtime.
 		if a.alerts, err = a.newAlerts(ctx, cfg, d, central.alerts, reg, vs, opts.Audit, log, now); err != nil {
@@ -736,6 +738,12 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 			alerts: a.alerts, reg: reg, svc: svc, audit: opts.Audit, now: now, log: log,
 			limit: newNetLimiter(alertTestsPerMinute, time.Minute),
 		}).mount(adm)
+		tgAPI = &telegramAPI{
+			alerts: a.alerts, svc: svc, audit: opts.Audit, now: now, log: log,
+			redeemLimit: newNetLimiter(telegramRedeemPerMinute, time.Minute),
+		}
+		opts.AuthHandler = tgAPI.mountAuth(opts.AuthHandler)
+		tgAPI.mountAdmin(adm)
 		benv := d.BackupEnv
 		if benv == nil {
 			benv = func() (*backup.Env, error) { return installationEnv(cfg) }
@@ -764,6 +772,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		opts.AuthMiddleware = ad.Middleware
 		opts.WSRecheck = ad.Recheck
 		opts.WSRecheckOpen = ad.RecheckOpen
+		a.tgAPI = tgAPI
 	}
 	a.history = newHistory(ctx, cfg, d, factory, a.keys, log, now)
 	opts.History = a.history
@@ -775,6 +784,9 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		return nil, err
 	}
 	a.Server = srv
+	if a.tgAPI != nil {
+		a.tgAPI.srv = srv
+	}
 	if a.runtime != nil {
 		// A feature switched off ends what is open of it, as a restart would.
 		a.runtime.SetOnFeatures(func(old, now config.Features) {
@@ -1130,8 +1142,17 @@ func (a *App) newAuthService(ctx context.Context, cfg *config.Config, d Deps, sh
 	a.keys = keys
 	a.keysBackend = kb
 	return auth.New(auth.Options{
-		Users: aiUsers{Users: users, admin: func() *ai.Admin { return a.aiAdmin }, ended: a.deleteConversations(log, now), clusters: a.Clusters, prefs: a.prefs, log: log},
-		Keys:  keys, ExternalOrigin: cfg.Origin(), BasePath: cfg.BasePath,
+		Users: aiUsers{
+			Users: users, admin: func() *ai.Admin { return a.aiAdmin },
+			ended: a.deleteConversations(log, now), clusters: a.Clusters, prefs: a.prefs,
+			unpair: func(ctx context.Context, name string) {
+				if a.alerts != nil {
+					_, _, _ = a.alerts.Unpair(ctx, name)
+				}
+			},
+			log: log,
+		},
+		Keys: keys, ExternalOrigin: cfg.Origin(), BasePath: cfg.BasePath,
 		IdleTimeout: cfg.SessionIdle, AbsoluteTimeout: cfg.SessionMax,
 		Issuer:         cfg.TOTPIssuer,
 		Revocations:    store.NewRevocations(kb),

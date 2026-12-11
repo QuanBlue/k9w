@@ -423,7 +423,9 @@ type aiUsers struct {
 	clusters *clusters.Registry
 	// prefs holds the UI preferences of the accounts; nil: none.
 	prefs *prefs.Store
-	log   *slog.Logger
+	// unpair removes any Telegram pairing of a deleted/recreated account; nil: none.
+	unpair func(ctx context.Context, name string)
+	log    *slog.Logger
 }
 
 func (u aiUsers) dropKeys(ctx context.Context, name string) {
@@ -442,8 +444,11 @@ func (u aiUsers) Create(ctx context.Context, user store.User) error {
 		return err
 	}
 	u.dropKeys(ctx, user.Username)
-	// A new account does not inherit the preferences of a deleted one.
+	// A new account does not inherit the preferences or Telegram pairing of a deleted one.
 	dropPrefs(ctx, u.prefs, user.Username, u.log)
+	if u.unpair != nil {
+		u.unpair(ctx, user.Username)
+	}
 	return nil
 }
 
@@ -460,6 +465,9 @@ func (u aiUsers) Delete(ctx context.Context, name string) error {
 	dropPrefs(ctx, u.prefs, name, u.log)
 	if u.ended != nil {
 		u.ended(ctx, name)
+	}
+	if u.unpair != nil {
+		u.unpair(ctx, name)
 	}
 	// An account created later under the same name must not inherit the rows of
 	// the access tables that named this one.

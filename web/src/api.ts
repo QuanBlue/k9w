@@ -516,7 +516,11 @@ export interface LoginSession {
   address: string;
   agent: string;
 }
-export const listSessions = () => request<{ sessions: LoginSession[]; idleSeconds: number }>("/api/auth/sessions");
+export interface SessionList {
+  sessions: LoginSession[];
+  idleSeconds: number;
+}
+export const listSessions = (o: { background?: boolean } = {}) => request<SessionList>("/api/auth/sessions", o);
 export const endSession = (id: string) => request<object>("/api/auth/sessions/revoke", { method: "POST", body: { id } });
 
 /** Telegram pairing of a k9w account (ADR 0021). */
@@ -906,6 +910,23 @@ export interface AuditPage {
   replicas?: number;
 }
 export const auditActions = () => request<{ actions: string[]; outcomes: string[] }>("/api/admin/audit/actions");
+
+/** One page of the signed-in user's own activity log (GET /api/auth/activity). */
+export interface ActivityPage {
+  events: AuditEvent[];
+  more: boolean;
+  source?: "file" | "memory";
+  since?: string;
+}
+
+/** Reads the signed-in user's own activity log; only `before` and `limit` parameters are accepted. */
+export function listActivity(q: { before?: string; limit?: number } = {}, o: { background?: boolean } = {}): Promise<ActivityPage> {
+  const p = new URLSearchParams();
+  if (q.limit !== undefined) p.set("limit", String(q.limit));
+  if (q.before) p.set("before", q.before);
+  const qs = p.toString();
+  return request<ActivityPage>(qs ? `/api/auth/activity?${qs}` : "/api/auth/activity", o);
+}
 
 // ---- server settings (admin console) ----
 

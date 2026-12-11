@@ -137,6 +137,7 @@ beforeAll(async () => {
     import("../auth/sessions/SessionsPanel"),
     import("../auth/telegram/TelegramPanel"),
     import("./ProfileAiPanel"),
+    import("./ActivityPanel"),
   ]);
 }, 60_000);
 
@@ -169,25 +170,57 @@ afterEach(() => {
 });
 
 describe("ProfileView", () => {
-  it("allows a viewer to open every section and shows Overview identity and cluster roles", async () => {
+  it("allows a viewer to open every section and shows Overview identity, checklist and cluster roles", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        const u = String(url);
+        if (u.includes("/api/auth/webauthn/credentials")) {
+          return jsonRes({ available: true, reason: "", rpId: "k9w.local", max: 10, totp: true, recoveryCodes: 2, credentials: [] });
+        }
+        if (u.includes("/api/auth/sessions")) {
+          return jsonRes({
+            idleSeconds: 1800,
+            sessions: [
+              { id: "s1", current: true, createdAt: "2026-03-01T10:00:00Z", lastSeenAt: "2026-03-01T10:05:00Z", address: "10.0.0.1", agent: "Firefox" },
+              { id: "s2", current: false, createdAt: "2026-03-01T10:00:00Z", lastSeenAt: "2026-03-01T10:05:00Z", address: "10.0.0.2", agent: "Chrome" },
+            ],
+          });
+        }
+        if (u.includes("/api/auth/telegram")) {
+          return jsonRes({ available: true, paired: false, totpEnabled: true, bots: ["k9w_bot"] });
+        }
+        if (u.includes("/api/ai/config")) return jsonRes({ models: [], readOnly: true, toolCallsPerTurn: 0, userKeys: true });
+        if (u.includes("/api/ai/conversations")) return jsonRes({ conversations: [] });
+        if (u.includes("/api/auth/activity")) return jsonRes({ events: [], more: false, source: "file" });
+        return jsonRes({ clusters: [] });
+      }),
+    );
+
     const t = mountProfile({
       me: { ...VIEWER_ME, access: { role: "editor", all: false, namespaces: ["ns-a", "ns-b"], nsRoles: { "ns-a": "viewer", "ns-b": "editor" } } },
       initialSection: "overview",
       clusters: () => CLUSTERS,
     });
 
-    // Sidebar lists all 5 sections for viewer with AI enabled
+    // Sidebar lists all 6 sections for viewer with AI enabled
     const sideItems = findAll(t.root, "li").map((li) => textOf(li));
-    expect(sideItems).toHaveLength(5);
+    expect(sideItems).toHaveLength(6);
     expect(sideItems.join(" ")).toContain("Overview");
     expect(sideItems.join(" ")).toContain("Security");
     expect(sideItems.join(" ")).toContain("Telegram");
     expect(sideItems.join(" ")).toContain("Preferences");
     expect(sideItems.join(" ")).toContain("AI");
+    expect(sideItems.join(" ")).toContain("Activity");
 
+    await vi.waitFor(() => expect(textOf(t.root)).toContain("Only one second factor"));
     const txt = textOf(t.root);
     expect(txt).toContain("vera");
     expect(txt).toContain("k9w:viewer, team-alpha");
+    expect(txt).toContain("Active sessions:");
+    expect(txt).toContain("Running low on recovery codes");
+    expect(txt).toContain("Telegram not paired");
+    expect(txt).toContain("2 active sessions");
     expect(txt).toContain("Primary");
     expect(txt).toContain("(current)");
     expect(txt).toContain("editor in ns-b; viewer in ns-a");
@@ -196,15 +229,13 @@ describe("ProfileView", () => {
     expect(txt).toContain("Lab");
     expect(txt).toContain("editor");
 
-    // Number key 4 jumps to Preferences; 5 jumps to AI; Esc goes back
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url: string) => {
-        if (String(url).includes("/api/ai/config")) return jsonRes({ models: [], readOnly: true, toolCallsPerTurn: 0, userKeys: true });
-        if (String(url).includes("/api/ai/conversations")) return jsonRes({ conversations: [] });
-        return jsonRes({ clusters: [] });
-      }),
-    );
+    // Clicking a checklist item links directly to its section
+    findAll(t.root, "button")
+      .find((b) => textOf(b).includes("Pair Telegram"))!
+      .props.onClick();
+    expect(t.section()).toBe("telegram");
+
+    // Number key 4 jumps to Preferences; 5 jumps to AI; 6 jumps to Activity; Esc goes back
     t.view().act({ action: "profileSection" } as Binding, { key: "4" } as KeyboardEvent);
     expect(t.section()).toBe("preferences");
     t.view().act({ action: "profileSection" } as Binding, { key: "5" } as KeyboardEvent);
@@ -214,6 +245,10 @@ describe("ProfileView", () => {
       .find((b) => textOf(b).includes("Manage API keys"))!
       .props.onClick();
     expect(t.onApiKeys).toHaveBeenCalledTimes(1);
+
+    t.view().act({ action: "profileSection" } as Binding, { key: "6" } as KeyboardEvent);
+    expect(t.section()).toBe("activity");
+    await vi.waitFor(() => expect(textOf(t.root)).toContain("No activity recorded yet."));
 
     t.view().act({ action: "escape" } as Binding, {} as KeyboardEvent);
     expect(t.back).toHaveBeenCalledTimes(1);
@@ -241,7 +276,7 @@ describe("ProfileView", () => {
       initialSection: "ai",
       clusters: () => [],
     });
-    expect(findAll(t.root, "li")).toHaveLength(4);
+    expect(findAll(t.root, "li")).toHaveLength(5);
     expect(textOf(t.root)).toContain("The AI assistant is not enabled for this account.");
     t.view().act({ action: "escape" } as Binding, {} as KeyboardEvent);
     expect(t.back).toHaveBeenCalledTimes(1);
@@ -474,11 +509,12 @@ describe("ProfileView", () => {
     await vi.advanceTimersByTimeAsync(2000);
     expect(tgCalls()).toBe(3);
 
-    // Switch to Overview -> Telegram panel unmounts -> 2 s poll stops immediately
+    // Switch to Overview -> Telegram panel unmounts -> 2 s poll stops immediately (Overview fetches once, no recurring poll)
     t.setSection("overview");
     await flush();
+    const afterSwitch = tgCalls();
     await vi.advanceTimersByTimeAsync(10_000);
-    expect(tgCalls()).toBe(3);
+    expect(tgCalls()).toBe(afterSwitch);
 
     t.dispose();
   });
@@ -505,7 +541,7 @@ describe("ProfileView", () => {
     t.view().act({ action: "down" } as Binding, {} as KeyboardEvent);
     expect(t.section()).toBe("security");
     t.view().act({ action: "bottom" } as Binding, {} as KeyboardEvent);
-    expect(t.section()).toBe("ai");
+    expect(t.section()).toBe("activity");
     t.view().act({ action: "top" } as Binding, {} as KeyboardEvent);
     expect(t.section()).toBe("overview");
     t.view().act({ action: "escape" } as Binding, {} as KeyboardEvent);

@@ -42,6 +42,8 @@ export type Command =
   | { kind: "sessions" }
   /** "Telegram": pair or unpair the signed-in user's Telegram account. */
   | { kind: "telegram" }
+  /** "Activity": recent sign-ins, security events and changes of the signed-in account. */
+  | { kind: "activity" }
   /** "My API keys": the person's own keys for the assistant's providers (only parsed when the assistant is on). */
   | { kind: "aikeys" }
   /** The assistant, full screen (only parsed when the server has it on). */
@@ -59,7 +61,7 @@ const ALL_NS = new Set(["all", "_all", "-a", "--all-namespaces"]);
 /** The address segment of the bookmarks list (/ns/_/k9w-bookmarks): not a Kubernetes resource. */
 export const BOOKMARKS_RES = "k9w-bookmarks";
 
-export const BUILTINS = ["overview", "ov", "home", "help", "guide", "about", "version", "quit", "q", "logout", "logout-all", "theme", "users", "admin", "audit", "settings", "aiadmin", "stats", "statistics", "backup", "profile", "me", "passwd", "passkeys", "sessions", "telegram", "ctx", "context", "cluster", "rbac", "pulses", "pulse", "pu", "bookmarks", "bm", "xray", ...CANI_WORDS];
+export const BUILTINS = ["overview", "ov", "home", "help", "guide", "about", "version", "quit", "q", "logout", "logout-all", "theme", "users", "admin", "audit", "settings", "aiadmin", "stats", "statistics", "backup", "profile", "me", "activity", "passwd", "passkeys", "sessions", "telegram", "ctx", "context", "cluster", "rbac", "pulses", "pulse", "pu", "bookmarks", "bm", "xray", ...CANI_WORDS];
 export const PORT_FORWARD_WORDS = ["portforwards", "pf"];
 export const RIGHTSIZING_WORDS = ["rightsizing", "rsz"];
 const THEME_NAMES = [...THEMES.map((t) => t.id), "auto"];
@@ -152,6 +154,7 @@ export function parseCommand(input: string, reg: Registry, opts: CommandOpts = {
   if (cmd === "passkeys" || cmd === "passkey") return args.length === 0 ? { kind: "passkeys" } : { kind: "error", message: "usage: :passkeys" };
   if (cmd === "sessions" || cmd === "session") return args.length === 0 ? { kind: "sessions" } : { kind: "error", message: "usage: :sessions" };
   if (cmd === "telegram" || cmd === "tg") return args.length === 0 ? { kind: "telegram" } : { kind: "error", message: "usage: :telegram" };
+  if (cmd === "activity") return args.length === 0 ? { kind: "activity" } : { kind: "error", message: "usage: :activity" };
   if (opts.ai && (cmd === "ai" || cmd === "assistant")) return args.length === 0 ? { kind: "ai" } : { kind: "error", message: "usage: :ai" };
   if (PORT_FORWARD_WORDS.includes(cmd) || cmd === "portforward") {
     if (!opts.portForward) {

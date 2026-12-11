@@ -1,11 +1,12 @@
 // :profile (:me) — the personal profile page: a sidebar of sections (Overview, Security,
-// Telegram, Preferences, and AI when enabled for this account) and the section on the right,
-// inside the main frame. Any role (viewer included) may open every section; dev mode shows
-// Preferences only with an explanatory note. Routes: /ns/_/k9w-profile/<section>.
+// Telegram, Preferences, AI when enabled for this account, and Activity) and the section
+// on the right, inside the main frame. Any role (viewer included) may open every section;
+// dev mode shows Preferences only with an explanatory note. Routes: /ns/_/k9w-profile/<section>.
 
 import { createEffect, createMemo, createSignal, For, lazy, Match, onCleanup, onMount, Show, Suspense, Switch, type Component, type ComponentProps, type JSX } from "solid-js";
 import { roleLabel } from "../access";
-import { errorText, listClusters, type ClusterInfo, type Me } from "../api";
+import { errorText, getTelegramPairing, listClusters, listSessions, type ClusterInfo, type Me, type SessionList, type TelegramPairingStatus } from "../api";
+import { listPasskeys, type PasskeyList } from "../auth/webauthn";
 import { loadBookmarks } from "../bookmarks";
 import { DEFAULT_CLUSTER } from "../cluster";
 import { statusLabel } from "../clusters";
@@ -20,12 +21,12 @@ import type { Binding } from "../keys";
 import { resetSyncedPrefs } from "../prefs";
 import { onPrefsApplied } from "../prefsBus";
 import { clusterRoleText, profileRoute, sectionsFor, stepSection, type ProfileSection, type SecurityBlock } from "../profile";
+import { buildSecurityChecklist, type ChecklistStatus } from "../profileChecklist";
 import { LAST_VIEWED_VALUE, lastViewedStartPath, readStartPath, startPageOptions, writeStartPath } from "../startPage";
 import { visible } from "../text/visible";
 import { readWrap, writeWrap } from "../text/wrap";
 import { describeTheme } from "../theme";
 import { personalTimezone, profileTimezoneOptions, setPersonalTimezone, timezoneBadgeLabel } from "../timezone";
-import type { PasskeyList } from "../auth/webauthn";
 import { useEnv, type Env } from "./env";
 import { ProfileGroup, ProfileRow } from "./ProfileParts";
 import "./profile.css";
@@ -60,6 +61,7 @@ const PasskeysPanel = lazyPanel(() => import("../auth/passkeys/PasskeysPanel"), 
 const SessionsPanel = lazyPanel(() => import("../auth/sessions/SessionsPanel"), "the sessions panel");
 const TelegramPanel = lazyPanel(() => import("../auth/telegram/TelegramPanel"), "Telegram pairing");
 const ProfileAiPanel = lazyPanel(() => import("./ProfileAiPanel"), "AI preferences");
+const ActivityPanel = lazyPanel(() => import("./ActivityPanel"), "your activity log");
 
 export interface FocusRequest {
   block: SecurityBlock;
@@ -96,16 +98,42 @@ export default function ProfileView(props: ProfileViewProps): JSX.Element {
   });
 
   // Track which focusTarget sequence number has been consumed so switching away and back
-  // does not re-trigger an older :passkeys / :sessions jump.
-  let consumedSeq = 0;
+  // does not re-trigger an older :passkeys / :sessions / checklist jump.
+  let consumedExtSeq = 0;
+  let localSeq = 0;
+  let consumedLocalSeq = 0;
+  const [localTarget, setLocalTarget] = createSignal<FocusRequest | undefined>(undefined);
+
+  const combinedFocusTarget = createMemo<FocusRequest | undefined>(() => {
+    const ext = props.focusTarget?.();
+    const loc = localTarget();
+    if (loc && loc.seq > consumedLocalSeq) return { block: loc.block, seq: 1_000_000 + loc.seq };
+    if (ext && ext.seq > consumedExtSeq) return ext;
+    return undefined;
+  });
+
+  function markTargetConsumed(seq: number) {
+    if (seq >= 1_000_000) {
+      const s = seq - 1_000_000;
+      if (s > consumedLocalSeq) consumedLocalSeq = s;
+    } else if (seq > consumedExtSeq) {
+      consumedExtSeq = seq;
+    }
+  }
+
   function takeFocusTarget(): FocusRequest | undefined {
-    const t = props.focusTarget?.();
-    if (!t || t.seq <= consumedSeq) return undefined;
-    consumedSeq = t.seq;
+    const t = combinedFocusTarget();
+    if (!t) return undefined;
+    markTargetConsumed(t.seq);
     return t;
   }
-  function markTargetConsumed(seq: number) {
-    if (seq > consumedSeq) consumedSeq = seq;
+
+  function jumpTo(section: ProfileSection, block?: SecurityBlock) {
+    if (section === "security" && block) {
+      localSeq++;
+      setLocalTarget({ block, seq: localSeq });
+    }
+    env.router.navigate(profileRoute(section), { replace: true });
   }
 
   return (
@@ -129,10 +157,10 @@ export default function ProfileView(props: ProfileViewProps): JSX.Element {
           <Hidden />
         </Match>
         <Match when={effectiveSection() === "overview"}>
-          <OverviewSection clusters={props.clusters} clustersError={props.clustersError} />
+          <OverviewSection clusters={props.clusters} clustersError={props.clustersError} onJump={jumpTo} />
         </Match>
         <Match when={effectiveSection() === "security"}>
-          <SecuritySection focusTarget={props.focusTarget} takeInitialTarget={takeFocusTarget} markConsumed={markTargetConsumed} onPassword={props.onPassword} />
+          <SecuritySection focusTarget={combinedFocusTarget} takeInitialTarget={takeFocusTarget} markConsumed={markTargetConsumed} onPassword={props.onPassword} />
         </Match>
         <Match when={effectiveSection() === "telegram"}>
           <TelegramSection />
@@ -142,6 +170,9 @@ export default function ProfileView(props: ProfileViewProps): JSX.Element {
         </Match>
         <Match when={effectiveSection() === "ai"}>
           <AiSection onApiKeys={props.onApiKeys} keysVersion={props.aiKeysVersion} />
+        </Match>
+        <Match when={effectiveSection() === "activity"}>
+          <ActivitySection />
         </Match>
       </Switch>
     </SideConsole>
@@ -197,11 +228,34 @@ function roleForCluster(c: ClusterInfo, me: Me): string {
   return clusterRoleText(c);
 }
 
-function OverviewSection(props: { clusters?: () => readonly ClusterInfo[] | null; clustersError?: () => string | null }): JSX.Element {
+function checklistBadgeLabel(status: ChecklistStatus): string {
+  switch (status) {
+    case "ok":
+      return "OK";
+    case "warn":
+      return "Attention";
+    case "tip":
+      return "Suggestion";
+    case "info":
+      return "Info";
+  }
+}
+
+function OverviewSection(props: {
+  clusters?: () => readonly ClusterInfo[] | null;
+  clustersError?: () => string | null;
+  onJump: (section: ProfileSection, block?: SecurityBlock) => void;
+}): JSX.Element {
   const env = useEnv();
   let root!: HTMLDivElement;
+  const checkBtns: (HTMLButtonElement | undefined)[] = [];
   const [ownClusters, setOwnClusters] = createSignal<ClusterInfo[] | null>(null);
   const [ownErr, setOwnErr] = createSignal<string | null>(null);
+  const [factors, setFactors] = createSignal<PasskeyList | null>(null);
+  const [sessions, setSessions] = createSignal<SessionList | null>(null);
+  const [telegram, setTelegram] = createSignal<TelegramPairingStatus | null>(null);
+  const [checkLoading, setCheckLoading] = createSignal(true);
+  const [checkIdx, setCheckIdx] = createSignal(0);
   let alive = true;
   onCleanup(() => (alive = false));
 
@@ -213,13 +267,54 @@ function OverviewSection(props: { clusters?: () => readonly ClusterInfo[] | null
         (e) => alive && setOwnErr(errorText(e)),
       );
     }
+    void Promise.allSettled([
+      listPasskeys(),
+      listSessions({ background: true }),
+      getTelegramPairing({ background: true }),
+    ]).then(([fRes, sRes, tRes]) => {
+      if (!alive) return;
+      if (fRes.status === "fulfilled" && fRes.value && Array.isArray(fRes.value.credentials)) {
+        setFactors(fRes.value);
+      }
+      if (sRes.status === "fulfilled" && sRes.value && Array.isArray(sRes.value.sessions)) {
+        setSessions(sRes.value);
+      }
+      if (tRes.status === "fulfilled" && tRes.value && typeof tRes.value.available === "boolean") {
+        setTelegram(tRes.value);
+      }
+      setCheckLoading(false);
+    });
   });
 
   const clusters = () => (props.clusters ? props.clusters() : ownClusters());
   const clustersErr = () => (props.clustersError ? props.clustersError() : ownErr());
   const curId = () => env.me.clusterId ?? DEFAULT_CLUSTER;
+  const checklist = createMemo(() => buildSecurityChecklist({ factors: factors(), sessions: sessions(), telegram: telegram() }));
 
-  createEffect(() => env.setView({ ctxs: ["global", "nav"], helpTitle: "Overview", act: makeScrollAct(env, () => root) }));
+  createEffect(() => {
+    const n = checklist().length;
+    env.setView({
+      ctxs: ["global", "nav"],
+      helpTitle: "Overview",
+      act: makeScrollAct(env, () => root),
+      panes:
+        n > 0
+          ? {
+              count: n,
+              current: () => Math.min(checkIdx(), n - 1),
+              go: (i) => {
+                setCheckIdx(i);
+                queueMicrotask(() => {
+                  if (document.querySelector("[data-modal]")) return;
+                  const btn = checkBtns[i];
+                  btn?.scrollIntoView?.({ block: "nearest" });
+                  btn?.focus?.({ preventScroll: true });
+                });
+              },
+            }
+          : undefined,
+    });
+  });
 
   return (
     <Frame title={{ name: "Overview" }}>
@@ -230,7 +325,53 @@ function OverviewSection(props: { clusters?: () => readonly ClusterInfo[] | null
             <dd>{env.me.username || "—"}</dd>
             <dt>Groups:</dt>
             <dd>{env.me.groups.length > 0 ? env.me.groups.join(", ") : "none"}</dd>
+            <Show when={sessions()}>
+              {(s) => (
+                <>
+                  <dt>Active sessions:</dt>
+                  <dd>{s().sessions.length}</dd>
+                </>
+              )}
+            </Show>
           </dl>
+        </ProfileGroup>
+        <ProfileGroup id="profile-checklist" title="Security checklist">
+          <Show when={checkLoading() && checklist().length === 0}>
+            <p class="acct-hint" role="status">
+              Loading…
+            </p>
+          </Show>
+          <Show when={!checkLoading() && checklist().length === 0}>
+            <p class="acct-hint">Could not load account security status.</p>
+          </Show>
+          <Show when={checklist().length > 0}>
+            <div class="prof-check-list" role="list" aria-label="Security checklist">
+              <For each={checklist()}>
+                {(item, i) => (
+                  <div class="prof-row prof-check-row" role="listitem" data-check-id={item.id} data-check-status={item.status}>
+                    <div class="prof-row-info">
+                      <div class="prof-check-head">
+                        <span class={`prof-check-badge prof-check-${item.status}`}>{checklistBadgeLabel(item.status)}</span>
+                        <span class="set-name">{item.title}</span>
+                      </div>
+                      <div class="set-help">{item.detail}</div>
+                    </div>
+                    <div class="prof-row-ctrl">
+                      <button
+                        ref={(el) => (checkBtns[i()] = el)}
+                        type="button"
+                        class="btn"
+                        onFocus={() => setCheckIdx(i())}
+                        onClick={() => props.onJump(item.section, item.block)}
+                      >
+                        &lt;{item.actionLabel}&gt;
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </For>
+            </div>
+          </Show>
         </ProfileGroup>
         <ProfileGroup id="profile-clusters" title="Clusters">
           <Show when={clustersErr()}>
@@ -689,6 +830,46 @@ function AiSection(props: { onApiKeys: () => void; keysVersion?: () => number })
           keysVersion={props.keysVersion}
           onFocusIndex={setAiIdx}
           focusRef={(fn) => (focusAi = fn)}
+        />
+      </div>
+    </Frame>
+  );
+}
+
+function ActivitySection(): JSX.Element {
+  const env = useEnv();
+  let root!: HTMLDivElement;
+  let focusAct: ((i: number) => void) | undefined;
+  const [actIdx, setActIdx] = createSignal(0);
+  const [paneCount, setPaneCount] = createSignal(1);
+
+  onMount(() => focusIfFree(root));
+  createEffect(() => {
+    const count = paneCount();
+    env.setView({
+      ctxs: ["global", "nav"],
+      helpTitle: "Activity",
+      act: makeScrollAct(env, () => root),
+      panes: {
+        count,
+        current: () => Math.min(actIdx(), count - 1),
+        go: (i) => {
+          setActIdx(i);
+          queueMicrotask(() => focusAct?.(i));
+        },
+      },
+    });
+  });
+
+  return (
+    <Frame title={{ name: "Activity" }}>
+      <div id="profile-content" ref={root} class="prof-body" tabindex="0" role="region" aria-label="Activity">
+        <ActivityPanel
+          username={env.me.username}
+          onFlash={(m, lvl) => env.flash(m, lvl)}
+          onFocusIndex={setActIdx}
+          onPaneCount={setPaneCount}
+          focusRef={(fn) => (focusAct = fn)}
         />
       </div>
     </Frame>

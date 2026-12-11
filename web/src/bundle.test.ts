@@ -52,6 +52,7 @@ describe("the initial bundle", () => {
     "views/AdminView.tsx",
     "views/ProfileView.tsx",
     "views/ProfileAiPanel.tsx",
+    "views/ActivityPanel.tsx",
     "auth/RecoveryCodesDialog.tsx",
     "auth/totp/TotpSetupDialog.tsx",
     "auth/totp/TotpPanel.tsx",

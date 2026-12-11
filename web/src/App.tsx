@@ -863,6 +863,13 @@ export function App(props: AppProps): JSX.Element {
         }
         openProfile("telegram");
         return;
+      case "activity":
+        if (props.me.mode !== "local") {
+          setFlash("dev mode has no login, so there is no account activity log", "warn");
+          return;
+        }
+        openProfile("activity");
+        return;
       case "quit":
         setFlash("k9w runs in a browser tab: close the tab to quit (use :logout to sign out)", "warn");
         return;

@@ -76,7 +76,7 @@ jobs:
   release:
     needs: binaries
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 45 # signing waits out short failures of the Sigstore log
     permissions:
       contents: write # create the release and upload its files
       id-token: write # keyless signing: an OIDC token that names this workflow and tag
@@ -100,7 +100,7 @@ jobs:
         run: |
           set -euo pipefail
           for chart in "$RUNNER_TEMP"/chart/*.tgz; do
-            cosign sign-blob --yes --bundle "$chart.sigstore.json" "$chart"
+            hack/retry.sh cosign sign-blob --yes --bundle "$chart.sigstore.json" "$chart"
           done
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -112,8 +112,29 @@ jobs:
           set -euo pipefail
           cd "$RUNNER_TEMP/dist"
           sha256sum --check --strict SHA256SUMS
-          cosign sign-blob --yes --bundle SHA256SUMS.sigstore.json SHA256SUMS
+          "$GITHUB_WORKSPACE/hack/retry.sh" cosign sign-blob --yes --bundle SHA256SUMS.sigstore.json SHA256SUMS
+      # An action cannot go through hack/retry.sh: up to three tries, the last one decides.
       - name: Attest the build provenance of the archives and SBOMs
+        id: attest1
+        continue-on-error: true
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: ${{ runner.temp }}/dist/SHA256SUMS
+      - name: Wait before the second try
+        if: steps.attest1.outcome == 'failure'
+        run: sleep 60
+      - name: Attest the build provenance (second try)
+        id: attest2
+        if: steps.attest1.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: ${{ runner.temp }}/dist/SHA256SUMS
+      - name: Wait before the last try
+        if: steps.attest2.outcome == 'failure'
+        run: sleep 120
+      - name: Attest the build provenance (last try)
+        if: steps.attest2.outcome == 'failure'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-checksums: ${{ runner.temp }}/dist/SHA256SUMS

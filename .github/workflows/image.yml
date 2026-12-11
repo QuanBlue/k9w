@@ -112,7 +112,7 @@ jobs:
       github.event_name != 'pull_request' &&
       (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 75 # signing waits out short failures of the Sigstore log
     permissions:
       contents: read
       packages: write # push to GHCR
@@ -190,12 +190,19 @@ jobs:
       # The action carries the checksums of the cosign release it installs.
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
-      # By digest, never by tag. --recursive: the multi-arch index and every image in it.
+      # By digest, never by tag: the multi-arch index and everything in it, one at a time (what
+      # --recursive does in one go), so a failed upload to the log repeats only that one.
       - name: Sign the image (cosign keyless)
         env:
           IMAGE: ${{ steps.name.outputs.image }}
           DIGEST: ${{ steps.push.outputs.digest }}
-        run: cosign sign --yes --recursive "${IMAGE}@${DIGEST}"
+        run: |
+          set -euo pipefail
+          index="$(docker buildx imagetools inspect --raw "${IMAGE}@${DIGEST}")"
+          members="$(jq -er '.manifests[].digest' <<<"$index")"
+          for digest in "$DIGEST" $members; do
+            hack/retry.sh cosign sign --yes "${IMAGE}@${digest}"
+          done
 
       # Buildx stored an SPDX SBOM per platform next to the image (sbom: true), unsigned: sign
       # each one as an attestation of the platform image it describes.
@@ -212,7 +219,7 @@ jobs:
             docker buildx imagetools inspect "${IMAGE}@${DIGEST}" \
               --format "{{ json (index .SBOM \"linux/$arch\").SPDX }}" >"$sbom"
             jq -e '.spdxVersion' "$sbom" >/dev/null # not "null"
-            cosign attest --yes --type spdxjson --predicate "$sbom" "${IMAGE}@${platform}"
+            hack/retry.sh cosign attest --yes --type spdxjson --predicate "$sbom" "${IMAGE}@${platform}"
           done
 
       # The SLSA provenance buildx stored (provenance: above) is unsigned too: same treatment.
@@ -229,7 +236,7 @@ jobs:
             docker buildx imagetools inspect "${IMAGE}@${DIGEST}" \
               --format "{{ json (index .Provenance \"linux/$arch\").SLSA }}" >"$provenance"
             jq -e '.buildDefinition.buildType' "$provenance" >/dev/null # SLSA v1, not "null"
-            cosign attest --yes --type slsaprovenance1 --predicate "$provenance" "${IMAGE}@${platform}"
+            hack/retry.sh cosign attest --yes --type slsaprovenance1 --predicate "$provenance" "${IMAGE}@${platform}"
           done
 
       - name: Summary

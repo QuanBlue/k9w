@@ -457,7 +457,7 @@ function PreferencesSection(props: { onTheme: () => void }): JSX.Element {
           <ProfileRow
             id="profile-pref-wrap"
             name="Wrap long lines"
-            help="Soft-wrap long lines in Describe, YAML and Logs views."
+            help="Wrap long lines in describe and YAML."
             onFocusIn={() => setPrefIdx(1)}
             control={
               <Check

@@ -44,10 +44,12 @@ var (
 	TOTPVerify   = Action{"totp_verify"}
 	TOTPEnroll   = Action{"totp_enroll"}
 	RecoveryCode = Action{"recovery_code"}
-	StepUp       = Action{"stepup"}
-	Logout       = Action{"logout"}
-	LogoutAll    = Action{"logout_all"}
-	Lockout      = Action{"lockout"}
+	// RecoveryCodesRenew is an account generating a fresh set of recovery codes.
+	RecoveryCodesRenew = Action{"recovery_codes_renew"}
+	StepUp             = Action{"stepup"}
+	Logout             = Action{"logout"}
+	LogoutAll          = Action{"logout_all"}
+	Lockout            = Action{"lockout"}
 	// LoginRefused is a sign-in attempt refused before its credentials were
 	// checked; Detail is "reason=locked|cap|rate_limited|busy" (and "scope=",
 	// "wait="), or "suppressed=N" for refusals not written one by one.
@@ -269,7 +271,7 @@ var (
 
 // Actions returns every predefined action name, in declaration order.
 func Actions() []string {
-	all := []Action{Login, TOTPVerify, TOTPEnroll, RecoveryCode, StepUp, Logout, LogoutAll, Lockout, LoginRefused, LoginCap, UserUnlock,
+	all := []Action{Login, TOTPVerify, TOTPEnroll, RecoveryCode, RecoveryCodesRenew, StepUp, Logout, LogoutAll, Lockout, LoginRefused, LoginCap, UserUnlock,
 		UserAdd, UserList, UserPasswd, UserDisable, UserEnable, UserReset2FA, UserDelete, UserGroups,
 		UserRevoke, PasswordChange, ExecStart, ExecEnd, LogRead, SecretReveal, ObjectApply, ObjectDelete,
 		ObjectScale, ObjectRestart, ObjectRestore, NodeCordon, NodeUncordon, NodeDrain, RolloutUndo, SetImage, ObjectResources, CronJobTrigger, CronJobSuspend, CronJobResume, PortForward, HelmValues, HelmRollback, HelmUninstall, FeatureDenied,

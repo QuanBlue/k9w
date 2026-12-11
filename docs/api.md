@@ -18,6 +18,10 @@ Kubernetes errors are passed through with their HTTP status (403 stays 403).
 | POST | `/api/auth/login` | `{username, password}` → `{next: "change_password" \| "totp" \| "enroll_totp" \| "done", methods?}` (`totp`: give the second factor; `enroll_totp`: enroll one; B.10) |
 | POST | `/api/auth/totp` | `{code}` or `{recoveryCode}` → session established |
 | POST | `/api/auth/totp/enroll` | start enrollment → `{secret, otpauthUrl, passwordRequired}`; confirm with `{code}` (and `{password}` when required) → `{recoveryCodes}` |
+| POST | `/api/auth/totp/change/begin`, `.../finish` | add or replace an authenticator app for an enrolled account (B.2) |
+| POST | `/api/auth/totp/remove` | remove the authenticator app when a usable passkey remains (B.2) |
+| POST | `/api/auth/recovery-codes` | replace all 10 recovery codes (B.2) |
+| GET | `/api/auth/activity` | the signed-in account's own audit activity (B.8) |
 | POST | `/api/auth/stepup` | `{code}` → new session with a fresh "recently verified" timestamp |
 | GET | `/api/auth/methods` | which second factors can answer for the account (B.10) |
 | POST | `/api/auth/webauthn/login/begin`, `.../finish` | second step of a sign-in with a passkey (B.10) |
@@ -193,9 +197,12 @@ Secret `k9w-prefs` in a cluster, `prefs.json` next to the users file in local mo
   Only these keys (the browser's localStorage keys) are taken, each with a checked value:
   `k9w.theme` (a theme id or `auto`), `k9w.theme.auto` (`{"dark":id,"light":id}`),
   `k9w.text.wrap` and `k9w.guide.seen` (`"1"`), `k9w.aiDockWidth` and `k9w.adminSideWidth`
-  (a fraction 0.05–0.95), `k9w.overview.sizes` (per layout, per border, a fraction) and
-  `k9w.ai.model`. Anything else is `400 invalid_prefs`; at most 8 KiB per account
-  (`413 too_large` for a larger body).
+  (a fraction 0.05–0.95), `k9w.overview.sizes` (per layout, per border, a fraction),
+  `k9w.ai.model`, `k9w.timezone` (`"browser"` or an IANA timezone name; `"Local"` and empty
+  refused; absent follows the server) and `k9w.start` (an internal `/ns/...` or `/c/...` route
+  of at most 512 bytes, without `//`, `\`, `#`, control characters or raw/percent-encoded `.`
+  or `..` path segments; absent opens the overview). Anything else is `400 invalid_prefs`; at
+  most 8 KiB per account (`413 too_large` for a larger body).
 - Dev mode has no accounts: both answer `501 prefs_unavailable`, and the browser keeps its own.
   So does a cluster whose pod could not read `k9w-prefs` at start. A store that cannot be
   read or written answers `503 unavailable`.
@@ -222,6 +229,32 @@ the theme paints before sign-in, and sends a change one second after the last on
   `401 invalid_credentials` and counts toward the session's counter (the fifth failure ends
   the session: `401 unauthenticated`); it never makes the account wait. Success ends
   every other session of the account; the answer carries the caller's new cookie.
+- **Self-service authenticator and recovery codes** ([ADR 0023](decisions/0023-self-service-factors.md)):
+  all four routes require a full session, `X-CSRF-Token`, a matching `Origin` when present,
+  per-address rate limits and a step-up within 5 minutes (`401 stepup_required` otherwise; a
+  recovery-code login is never a step-up). Bodies are JSON, at most 4 KiB, with no unknown
+  fields; responses carry `Cache-Control: no-store`.
+  - `POST /api/auth/totp/change/begin` `{}` → `{secret, otpauthUrl, pending}`. `pending` is a
+    10-minute sealed token bound to the account, session epoch, login and current TOTP state
+    (so a fresh step-up between `begin` and `finish` keeps it usable).
+  - `POST /api/auth/totp/change/finish` `{pending, code}` → `{}`. Single use; verifies `code`
+    under the session's failure budget (five failures end the session without locking the
+    account) and preserves recovery codes. Adding TOTP (for a passkey-only account) keeps other
+    sessions; replacing an existing TOTP raises `SessionEpoch`, ends every other session, sets
+    a new session cookie (fetch the new CSRF token from `/api/me`) and invalidates any open
+    Telegram OTP window or pending Secret link. Errors: `400 bad_request`,
+    `401 pending_expired` (invalid, tampered, wrong account/login/epoch, expired or already
+    used), `401 invalid_credentials` (wrong code). Audited as `totp_enroll` with
+    `step=added|replaced`.
+  - `POST /api/auth/totp/remove` `{}` → `{}`. Removes TOTP, preserves recovery codes, raises
+    `SessionEpoch`, ends every other session, sets a new session cookie and invalidates any
+    open Telegram OTP window or pending Secret link. Returns `403 totp_not_enrolled` if TOTP is
+    not enabled, and `409 last_factor` unless at least one passkey usable on this host remains.
+    Audited as `totp_enroll` with `step=removed`.
+  - `POST /api/auth/recovery-codes` `{}` → `{recoveryCodes}`. Requires an existing second
+    factor (`401 enroll_required` otherwise), replaces all recovery codes with 10 fresh ones
+    (old codes stop working immediately), returns them once and keeps all sessions open.
+    Audited as `recovery_codes_renew`.
 - Failed login: `401`, code `invalid_credentials`, same body for unknown user and wrong
   password. Refusals carry a `Retry-After` header: `429 locked` (a wait of the name, of the
   name with this address, or of this known device), `429 rate_limited` (the limit per client
@@ -482,6 +515,7 @@ same in all cases.
 |---|---|---|
 | GET | `/api/admin/audit?limit=200&before=<RFC3339Nano>&user=&action=&outcome=&ip=&q=` | `{events: [{time, user, sourceIP, action, resource, namespace, name, outcome, detail?}], more, source, since?, cluster?, webhook?, replica?, replicas?}`, newest first; `limit` defaults to 200, at most 1000; `before` returns the next, older page; `user`, `action`, `outcome` and `ip` (the sourceIP) match exactly; `q` is a case-insensitive substring of user, action, resource, namespace, name or sourceIP |
 | GET | `/api/admin/audit/actions` | `{actions: [...], outcomes: ["success","failure","denied","unknown"]}` for the filter pickers |
+| GET | `/api/auth/activity?before=<RFC3339Nano>&limit=200` | `{events, more, source, since?}` for the signed-in account only (no admin group needed, `Cache-Control: no-store`). Selects events performed by the caller (`user == account`) or targeting their account (`resource == "users" && name == account`). Events older than the latest successful `user_add` for that name are hidden across all pages. Events performed by another actor drop `sourceIP` and `detail` while keeping the actor's `user` name. Only `before` and `limit` (default and max 200) are accepted; any other query parameter is refused with `400 bad_request`. Never returns `webhook`, `cluster`, `replica` or `replicas`. Answers `501 audit_unavailable` when no audit log is readable on this server |
 
 ### B.8a Statistics
 

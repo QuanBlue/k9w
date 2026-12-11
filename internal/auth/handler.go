@@ -20,7 +20,7 @@ import (
 // authenticator returned (maxPasskeyBody).
 const maxAuthBody = 4 << 10
 
-// Handler serves POST /api/auth/{login,totp,totp/enroll,stepup,logout,logout-all,password},
+// Handler serves POST /api/auth/{login,totp,totp/enroll,totp/change/begin,totp/change/finish,totp/remove,recovery-codes,stepup,logout,logout-all,password},
 // GET /api/auth/methods and the passkey routes under /api/auth/webauthn/
 // (webauthn_handlers.go). Mount it at "/api/auth/". Responses are never cached.
 func (s *Service) Handler() http.Handler { return http.HandlerFunc(s.serveAuth) }
@@ -36,6 +36,14 @@ func (s *Service) serveAuth(w http.ResponseWriter, r *http.Request) {
 		h = s.handleTOTP
 	case "/api/auth/totp/enroll":
 		h = s.handleEnroll
+	case "/api/auth/totp/change/begin":
+		h = s.handleTOTPChangeBegin
+	case "/api/auth/totp/change/finish":
+		h = s.handleTOTPChangeFinish
+	case "/api/auth/totp/remove":
+		h = s.handleTOTPRemove
+	case "/api/auth/recovery-codes":
+		h = s.handleRecoveryCodes
 	case "/api/auth/stepup":
 		h = s.handleStepUp
 	case "/api/auth/logout":

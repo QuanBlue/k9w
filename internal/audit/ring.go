@@ -70,13 +70,16 @@ func (r *Ring) Query(q Query) ([]Entry, bool) {
 	var out []Entry
 	for i := 1; i <= r.n; i++ {
 		e := r.buf[(r.next-i+len(r.buf))%len(r.buf)]
-		if !q.match(e, needle) {
-			continue
+		created := q.Account != "" && isAccountCreated(e, q.Account)
+		if q.match(e, needle) {
+			if len(out) == limit {
+				return out, true
+			}
+			out = append(out, e)
 		}
-		if len(out) == limit {
-			return out, true
+		if created {
+			return out, false
 		}
-		out = append(out, e)
 	}
 	return out, false
 }

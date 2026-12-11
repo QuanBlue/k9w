@@ -41,8 +41,12 @@ type ask struct {
 	conv          string
 	text, data    string
 	// path is the page of the alert the question is about ("": the start page).
-	path string
-	user tgUser
+	path     string
+	user     tgUser
+	botName  string
+	botHash  string
+	private  bool
+	username string
 }
 
 // pollToken reads updates for one bot token until ctx ends. A leader losing
@@ -142,7 +146,7 @@ func (s *Service) pollOnce(ctx context.Context, c *client, tokHash string, self 
 		case u.Message != nil:
 			s.onMessage(ctx, c, tokHash, self, u.Message, clusterIDs)
 		case u.Callback != nil:
-			s.onCallback(ctx, c, u.Callback, clusterIDs)
+			s.onCallback(ctx, c, tokHash, self, u.Callback, clusterIDs)
 		}
 	}
 	return nil
@@ -261,10 +265,31 @@ func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self
 		}
 		return
 	}
-	if m.From == nil || m.From.IsBot && m.From.Username != "GroupAnonymousBot" || strings.TrimSpace(m.Text) == "" {
+	if m.From == nil || strings.TrimSpace(m.Text) == "" {
+		return
+	}
+	if m.Chat.Type == "private" {
+		// Accept private messages only when chat.type is "private", chat.id
+		// equals from.id, and the sender is a real person (never a bot or
+		// GroupAnonymousBot).
+		if m.From.IsBot || m.Chat.ID != m.From.ID {
+			return
+		}
+		s.onPrivateMessage(ctx, c, tokHash, self, m, clusterIDs)
+		return
+	}
+	if m.From.IsBot && m.From.Username != "GroupAnonymousBot" {
 		return
 	}
 	cmd, rest, isCmd := command(strings.TrimSpace(m.Text), self.name)
+	if isCmd && cmd == "/pair" {
+		// Never accept /pair in a group; delete best-effort so the code does not sit in chat.
+		c.deleteMessage(ctx, m.Chat.ID, m.MessageID)
+		if len(linkedClusters) > 0 {
+			s.reply(ctx, c, m.Chat.ID, 0, "⚠️ Send <code>/pair</code> in a <b>private chat</b> with the bot, not in a group. Generate a new code in k9w.")
+		}
+		return
+	}
 	if isCmd && cmd == "/link" && (m.Chat.Type == "group" || m.Chat.Type == "supergroup") && rest != "" {
 		// First check if the code matches any cluster sharing this bot token.
 		for _, cid := range clusterIDs {
@@ -341,7 +366,10 @@ func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self
 			s.reply(ctx, c, m.Chat.ID, m.MessageID, "🔄 Started a new conversation for <code>"+escape(target)+"</code>. Next question will start fresh.")
 			return
 		}
-		s.enqueue(ctx, c, ask{cluster: target, chat: m.Chat.ID, replyTo: m.MessageID, text: question, user: *m.From})
+		s.enqueue(ctx, c, ask{cluster: target, chat: m.Chat.ID, replyTo: m.MessageID, text: question, user: *m.From, botName: self.name, botHash: tokHash})
+		return
+	case isCmd && cmd == "/secret":
+		s.onGroupSecret(ctx, c, tokHash, self, m, linkedClusters, rest)
 		return
 	case isCmd && (cmd == "/help" || cmd == "/start"):
 		s.reply(ctx, c, m.Chat.ID, m.MessageID, formatHelp(linkedClusters))
@@ -391,10 +419,10 @@ func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self
 			}
 		}
 	}
-	s.enqueue(ctx, c, ask{cluster: target, chat: m.Chat.ID, replyTo: m.MessageID, conv: conv, text: text, data: data, user: *m.From})
+	s.enqueue(ctx, c, ask{cluster: target, chat: m.Chat.ID, replyTo: m.MessageID, conv: conv, text: text, data: data, user: *m.From, botName: self.name, botHash: tokHash})
 }
 
-func (s *Service) onCallback(ctx context.Context, c *client, cb *tgCallback, clusterIDs []string) {
+func (s *Service) onCallback(ctx context.Context, c *client, tokHash string, self botSelf, cb *tgCallback, clusterIDs []string) {
 	answer := func(text string) {
 		if err := c.answerCallback(ctx, cb.ID, text); err != nil && ctx.Err() == nil {
 			s.log.Warn("alerts: cannot answer a button", "err", err)
@@ -405,6 +433,24 @@ func (s *Service) onCallback(ctx context.Context, c *client, cb *tgCallback, clu
 		answer(notLinkedText)
 		return
 	}
+	isPrivate := cb.Message.Chat.Type == "private"
+	if isPrivate {
+		if cb.From.IsBot || cb.Message.Chat.ID != cb.From.ID {
+			answer("")
+			return
+		}
+		if strings.HasPrefix(cb.Data, "secpick:") {
+			s.onSecretPickCallback(ctx, c, tokHash, self, cb, clusterIDs, true, answer)
+			return
+		}
+		if strings.HasPrefix(cb.Data, "pnew:") {
+			_ = s.ClearPrivateConv(ctx, cb.From.ID, tokHash)
+			answer("Started a new private conversation")
+			return
+		}
+		answer("")
+		return
+	}
 	var linkedClusters []string
 	for _, cid := range clusterIDs {
 		if l, lerr := decode[Link](snap.Data, clusterKey(cid, keyLink)); lerr == nil && l.ChatID != 0 && cb.Message.Chat.ID == l.ChatID {
@@ -413,6 +459,10 @@ func (s *Service) onCallback(ctx context.Context, c *client, cb *tgCallback, clu
 	}
 	if len(linkedClusters) == 0 {
 		answer(notLinkedText)
+		return
+	}
+	if strings.HasPrefix(cb.Data, "secpick:") {
+		s.onSecretPickCallback(ctx, c, tokHash, self, cb, linkedClusters, false, answer)
 		return
 	}
 	if clusterID, ok := strings.CutPrefix(cb.Data, "new:"); ok {
@@ -450,7 +500,7 @@ func (s *Service) onCallback(ctx context.Context, c *client, cb *tgCallback, clu
 				cluster: cid, chat: cb.Message.Chat.ID, replyTo: cb.Message.MessageID, user: cb.From,
 				text: "Analyse this alert: what is wrong, the likely cause, and what to do about it.",
 				data: kindTitles[d.Kind] + " alert:\n" + strings.Join(d.Items, "\n"),
-				path: d.Path,
+				path: d.Path, botName: self.name, botHash: tokHash,
 			})
 			return
 		}
@@ -472,10 +522,17 @@ func auditName(s string) string {
 	return s
 }
 
-// record audits one question: who asked, from which group, how long it was and
+// record audits one question: who asked, from which chat, how long it was and
 // which tools ran. Neither the question nor the answer is logged.
 func (s *Service) record(q ask, outcome audit.Outcome, tools []string, reason string) {
-	detail := fmt.Sprintf("cluster=%s tg_user=%d group=%d len=%d", q.cluster, q.user.ID, q.chat, len([]rune(q.text)))
+	user := "telegram"
+	var detail string
+	if q.private {
+		user = q.username
+		detail = fmt.Sprintf("cluster=%s tg_user=%d private=true len=%d", q.cluster, q.user.ID, len([]rune(q.text)))
+	} else {
+		detail = fmt.Sprintf("cluster=%s tg_user=%d group=%d len=%d", q.cluster, q.user.ID, q.chat, len([]rune(q.text)))
+	}
 	if reason != "" {
 		detail += " reason=" + reason
 	}
@@ -493,7 +550,7 @@ func (s *Service) record(q ask, outcome audit.Outcome, tools []string, reason st
 		}
 	}
 	s.o.Audit.Record(audit.Event{
-		Time: s.now(), User: "telegram", Action: audit.TelegramQuestion, Resource: "alerts",
+		Time: s.now(), User: user, Action: audit.TelegramQuestion, Resource: "alerts",
 		Name: auditName(q.user.display()), Outcome: outcome, Detail: detail,
 	})
 }
@@ -504,7 +561,13 @@ func (s *Service) enqueue(ctx context.Context, c *client, q ask) {
 		s.log.Warn("alerts: cannot read the settings", "cluster", q.cluster, "err", err)
 		return
 	}
-	if s.o.AI == nil || !st.Chat {
+	if q.private {
+		if s.o.AI == nil {
+			s.record(q, audit.Denied, nil, "chat_off")
+			s.reply(ctx, c, q.chat, q.replyTo, chatOffHTML)
+			return
+		}
+	} else if s.o.AI == nil || !st.Chat {
 		s.record(q, audit.Denied, nil, "chat_off")
 		s.reply(ctx, c, q.chat, q.replyTo, chatOffHTML)
 		return
@@ -538,10 +601,29 @@ func (s *Service) answer(ctx context.Context) {
 
 func (s *Service) answerOne(ctx context.Context, q ask) {
 	st, err := s.Settings(ctx, q.cluster)
-	link, lerr := read[Link](ctx, s.o.Backend, clusterKey(q.cluster, keyLink))
-	// The group may have been unlinked while the question waited.
-	if err != nil || lerr != nil || link.ChatID != q.chat || !st.Chat || s.o.AI == nil {
+	if err != nil || s.o.AI == nil {
 		return
+	}
+	var privAcct AccountInfo
+	if q.private {
+		tok, _, terr := s.token(ctx, q.cluster)
+		if terr != nil || tokenHash(tok) != q.botHash {
+			return
+		}
+		p, acct, state, perr := s.checkPairedAccount(ctx, q.user.ID)
+		if perr != nil || state != pairOK || p.Username != q.username {
+			return
+		}
+		if _, ok, werr := s.windowValid(ctx, p, acct); werr != nil || !ok {
+			return
+		}
+		privAcct = acct
+	} else {
+		link, lerr := read[Link](ctx, s.o.Backend, clusterKey(q.cluster, keyLink))
+		// The group may have been unlinked while the question waited.
+		if lerr != nil || link.ChatID != q.chat || !st.Chat {
+			return
+		}
 	}
 	c, err := s.clientCtx(ctx, q.cluster)
 	if err != nil {
@@ -562,10 +644,17 @@ func (s *Service) answerOne(ctx context.Context, q ask) {
 			}
 		}
 	}()
-	a := s.o.AI.Ask(actx, Question{
-		Cluster: q.cluster, Identity: st.Identity, Model: st.Model, Conv: q.conv, Text: q.text, Data: q.data,
+	aiQ := Question{
+		Cluster: q.cluster, Identity: st.Identity, PrivateSecrets: st.PrivateSecrets,
+		Model: st.Model, Conv: q.conv, Text: q.text, Data: q.data,
 		Asker: "telegram-" + strconv.FormatInt(q.user.ID, 10),
-	})
+	}
+	if q.private {
+		kid := privAcct.Identity()
+		aiQ.PrivateUser = &kid
+		aiQ.Asker = "telegram-user-" + privAcct.Username
+	}
+	a := s.o.AI.Ask(actx, aiQ)
 	stop()
 	typing.Wait()
 	s.record(q, audit.Success, a.Tools, "")
@@ -576,15 +665,26 @@ func (s *Service) answerOne(ctx context.Context, q ask) {
 		chunks = []string{"ℹ️ I have no answer to that."}
 	}
 	chunks[len(chunks)-1] = appendTail(chunks[len(chunks)-1], "\n\n"+footer)
+	var secretBtn *button
+	if a.RefusedSecret != nil && st.PrivateSecrets && q.botName != "" && !q.user.IsBot {
+		secretBtn = s.makeRefusalSecretButton(ctx, q, *a.RefusedSecret)
+	}
 	var sent []int64
 	replyTo := q.replyTo
 	for i, chunk := range chunks {
 		var buttons []button
 		if i == len(chunks)-1 {
+			if secretBtn != nil {
+				buttons = append(buttons, *secretBtn)
+			}
 			if u := s.pageFor(q.cluster, q.path); u != "" {
 				buttons = append(buttons, button{Text: "Open in k9w", URL: u})
 			}
-			buttons = append(buttons, button{Text: "New chat", Data: "new:" + q.cluster})
+			if q.private {
+				buttons = append(buttons, button{Text: "New chat", Data: "pnew:" + q.cluster})
+			} else {
+				buttons = append(buttons, button{Text: "New chat", Data: "new:" + q.cluster})
+			}
 		}
 		id, err := c.send(ctx, q.chat, chunk, replyTo, buttons)
 		if err != nil {
@@ -595,6 +695,10 @@ func (s *Service) answerOne(ctx context.Context, q ask) {
 		replyTo = 0
 	}
 	if a.Conv == "" || len(sent) == 0 {
+		return
+	}
+	if q.private {
+		_ = s.SetPrivateConv(ctx, q.user.ID, q.botHash, q.cluster, a.Conv)
 		return
 	}
 	if err := mutate(ctx, s.o.Backend, clusterKey(q.cluster, keyRuntime), func(rt *runtime) error {

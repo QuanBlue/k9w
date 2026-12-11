@@ -24,12 +24,19 @@ type GuardOptions struct {
 	// is enabled, so the refusal tells the model a button to view the Secret
 	// privately will be added.
 	PrivateSecrets bool
+	// PrivateChat marks a direct-chat turn running as the person's own identity
+	// (ADR 0021 item 4): still read-only and never reading Secrets.
+	PrivateChat bool
+	// OnSecretRefused is called when GetObject or Describe refuses a named Secret.
+	OnSecretRefused func(ns, name string)
 }
 
 type groupReader struct {
-	r              ai.Reader
-	ns             []string // empty: every namespace
-	privateSecrets bool
+	r               ai.Reader
+	ns              []string // empty: every namespace
+	privateSecrets  bool
+	privateChat     bool
+	onSecretRefused func(ns, name string)
 }
 
 // GuardReader wraps the cluster view of the group identity.
@@ -40,18 +47,23 @@ func GuardReader(r ai.Reader, namespaces []string) ai.Reader {
 // GuardReaderWith wraps r with the Telegram group guard configured by opts.
 func GuardReaderWith(r ai.Reader, opts GuardOptions) ai.Reader {
 	return &groupReader{
-		r:              r,
-		ns:             slices.Clone(opts.Namespaces),
-		privateSecrets: opts.PrivateSecrets,
+		r:               r,
+		ns:              slices.Clone(opts.Namespaces),
+		privateSecrets:  opts.PrivateSecrets,
+		privateChat:     opts.PrivateChat,
+		onSecretRefused: opts.OnSecretRefused,
 	}
 }
 
 var _ ai.Reader = (*groupReader)(nil)
 
 const (
-	noSecretsBase = "Secrets are never read in the Telegram group, whoever asks. This is a rule of the group chat, not about the person's account rights. Do not suggest kubectl as a way round. "
-	noSecretsOff  = noSecretsBase + "Tell them to open k9w to see it."
-	noSecretsOn   = noSecretsBase + "A button to view the Secret privately in a direct chat with the bot will be added to your answer."
+	noSecretsBase        = "Secrets are never read in the Telegram group, whoever asks. This is a rule of the group chat, not about the person's account rights. Do not suggest kubectl as a way round. "
+	noSecretsOff         = noSecretsBase + "Tell them to open k9w to see it."
+	noSecretsOn          = noSecretsBase + "A button to view the Secret privately in a direct chat with the bot will be added to your answer."
+	noSecretsPrivateBase = "Secrets are never read in Telegram chat, whoever asks. This is a rule of the Telegram chat, not about the person's account rights. Do not suggest kubectl as a way round. "
+	noSecretsPrivateOff  = noSecretsPrivateBase + "Tell them to open k9w to see it."
+	noSecretsPrivateOn   = noSecretsPrivateBase + "A button to open a one-time private link will be added, or they can run /secret <namespace>/<name>."
 )
 
 func refuse(msg string) error {
@@ -59,6 +71,12 @@ func refuse(msg string) error {
 }
 
 func (g *groupReader) noSecretsMsg() string {
+	if g.privateChat {
+		if g.privateSecrets {
+			return noSecretsPrivateOn
+		}
+		return noSecretsPrivateOff
+	}
 	if g.privateSecrets {
 		return noSecretsOn
 	}
@@ -84,6 +102,9 @@ func (g *groupReader) outside(ns string) error {
 // one checks a read of one object.
 func (g *groupReader) one(gvr kube.GVR, ns, name string) error {
 	if isSecret(gvr) {
+		if g.onSecretRefused != nil && ns != "" && name != "" {
+			g.onSecretRefused(ns, name)
+		}
 		return refuse(g.noSecretsMsg())
 	}
 	// The namespace objects of the scope may be read.

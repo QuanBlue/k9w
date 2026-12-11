@@ -34,6 +34,12 @@ type sentMessage struct {
 	Buttons []button
 }
 
+type deletedMessage struct {
+	Token     string
+	Chat      int64
+	MessageID int64
+}
+
 // fakeTelegram is a Bot API server supporting one or more bot tokens: it hands
 // out queued updates per token from the offset asked for and records what each
 // bot sends.
@@ -46,6 +52,7 @@ type fakeTelegram struct {
 	polls     int
 	pollsBy   map[string]int
 	sent      []sentMessage
+	deleted   []deletedMessage
 	callbacks []string
 	commands  [][]tgCommand
 	nextID    int64
@@ -79,13 +86,14 @@ func (f *fakeTelegram) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var p struct {
-		Offset   int64       `json:"offset"`
-		Chat     int64       `json:"chat_id"`
-		Text     string      `json:"text"`
-		Mode     string      `json:"parse_mode"`
-		ReplyTo  int64       `json:"reply_to_message_id"`
-		Commands []tgCommand `json:"commands"`
-		Markup   struct {
+		Offset    int64       `json:"offset"`
+		Chat      int64       `json:"chat_id"`
+		MessageID int64       `json:"message_id"`
+		Text      string      `json:"text"`
+		Mode      string      `json:"parse_mode"`
+		ReplyTo   int64       `json:"reply_to_message_id"`
+		Commands  []tgCommand `json:"commands"`
+		Markup    struct {
 			Rows [][]button `json:"inline_keyboard"`
 		} `json:"reply_markup"`
 	}
@@ -139,6 +147,9 @@ func (f *fakeTelegram) serve(w http.ResponseWriter, r *http.Request) {
 	case "setMyCommands":
 		f.commands = append(f.commands, p.Commands)
 		reply(true)
+	case "deleteMessage":
+		f.deleted = append(f.deleted, deletedMessage{Token: tok, Chat: p.Chat, MessageID: p.MessageID})
+		reply(true)
 	default:
 		reply(true)
 	}
@@ -158,6 +169,12 @@ func (f *fakeTelegram) messages() []sentMessage {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]sentMessage(nil), f.sent...)
+}
+
+func (f *fakeTelegram) deletedMessages() []deletedMessage {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]deletedMessage(nil), f.deleted...)
 }
 
 func (f *fakeTelegram) pollCount() int {

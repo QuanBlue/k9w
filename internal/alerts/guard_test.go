@@ -69,12 +69,33 @@ func TestGroupReaderNeverReadsSecrets(t *testing.T) {
 	if strings.Contains(res.Content, "this user may not") {
 		t.Errorf("guard refusal turned into RBAC error: %q", res.Content)
 	}
-	// With PrivateSecrets enabled, the refusal mentions the private button.
-	rOn := GuardReaderWith(inner, GuardOptions{PrivateSecrets: true})
+	// With PrivateSecrets enabled, the refusal mentions the private button and invokes OnSecretRefused
+	// for named Secret reads (GetObject, Describe), not List/CanList/HelmGet.
+	var refused []SecretRef
+	rOn := GuardReaderWith(inner, GuardOptions{
+		PrivateSecrets:  true,
+		OnSecretRefused: func(ns, name string) { refused = append(refused, SecretRef{Namespace: ns, Name: name}) },
+	})
 	tbOn := ai.NewToolbox(rOn, true)
 	resOn, _ := tbOn.Run(ctx, ai.ToolCall{ID: "2", Name: ai.ToolGetYAML, Input: []byte(`{"gvr":"v1/secrets","namespace":"a","name":"s"}`)})
 	if !resOn.IsError || !strings.Contains(resOn.Content, "button to view the Secret privately") {
 		t.Fatalf("privateSecrets on refusal: %+v", resOn)
+	}
+	_, _ = rOn.Describe(ctx, secrets, "b", "s2")
+	_, _ = rOn.ListTable(ctx, secrets, "a", kube.Selectors{}, "")
+	_ = rOn.CanList(ctx, secrets, "a")
+	_, _ = rOn.HelmGet(ctx, "a", "rel", 1)
+	if len(refused) != 2 || refused[0] != (SecretRef{"a", "s"}) || refused[1] != (SecretRef{"b", "s2"}) {
+		t.Fatalf("OnSecretRefused = %+v", refused)
+	}
+	// PrivateChat guard uses private-chat wording for both PrivateSecrets off and on.
+	rPrivOff := GuardReaderWith(inner, GuardOptions{PrivateChat: true, PrivateSecrets: false})
+	if _, err := rPrivOff.GetObject(ctx, secrets, "a", "s"); err == nil || !strings.Contains(err.Error(), "open k9w") {
+		t.Fatalf("private chat off: %v", err)
+	}
+	rPrivOn := GuardReaderWith(inner, GuardOptions{PrivateChat: true, PrivateSecrets: true})
+	if _, err := rPrivOn.GetObject(ctx, secrets, "a", "s"); err == nil || !strings.Contains(err.Error(), "/secret") {
+		t.Fatalf("private chat on: %v", err)
 	}
 	// GuardError.Error() returns its message.
 	if e2.Error() != noSecretsOff {

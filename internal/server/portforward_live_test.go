@@ -214,3 +214,23 @@ func TestPortForwardFeaturesChangedSharedRecords(t *testing.T) {
 		t.Fatalf("replica B list after cache refresh = %+v, %v; want empty", list, err)
 	}
 }
+
+// Off live answers like off at start: 403 on the list and on a stop, with no
+// failed stop in the audit log.
+func TestPortForwardListAndDeleteWhenLiveOff(t *testing.T) {
+	lf := &liveFeatures{f: config.Features{PortForward: true}}
+	auth := &pfAuth{writeAuth: writeAuth{stepUp: true}, session: "s1", ended: map[string]error{}}
+	e := newLivePFEnv(t, newPFCluster(t), auth, lf, nil)
+	if w := e.do("GET", "/api/portforward", "", true); w.Code != 200 {
+		t.Fatalf("list while on: %d %s", w.Code, w.Body)
+	}
+	lf.set(config.Features{})
+	for _, r := range [][2]string{{"GET", "/api/portforward"}, {"DELETE", "/api/portforward/abc"}} {
+		if w := e.do(r[0], r[1], "", true); w.Code != 403 || errorCode(t, w) != "feature_disabled" {
+			t.Errorf("%s %s while off: %d %s", r[0], r[1], w.Code, w.Body)
+		}
+	}
+	if l := pfAudit(e.rec); len(l) != 0 {
+		t.Errorf("audit = %q, want none", l)
+	}
+}

@@ -383,6 +383,14 @@ describe("sign-in refusals and failures", () => {
     await api.redeemEnrollLink("tok", "pw");
     await api.listSessions();
     await api.endSession("s1");
+    await api.getTelegramPairing();
+    await api.createTelegramPairCode();
+    await api.cancelTelegramPairCode();
+    await api.confirmTelegramPairing(700);
+    await api.unpairTelegram();
+    await api.redeemTelegramSecret("tok");
+    await api.listTelegramPairings();
+    await api.adminUnpairTelegram("bob");
     await api.choosePassword("old", "new");
     await api.verifyTotp("123456");
     await api.verifyRecovery("REC-1");

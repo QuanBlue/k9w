@@ -51,6 +51,8 @@ export interface HeaderProps {
   onLogout?: () => void;
   /** Opens "My passkeys" (:passkeys). */
   onPasskeys?: () => void;
+  /** Opens "Telegram pairing" (:telegram). */
+  onTelegram?: () => void;
   /** Presses a hint's key, for mouse users. */
   onPress?: (key: string) => void;
 }
@@ -212,6 +214,11 @@ export function Header(props: HeaderProps): JSX.Element {
           <Show when={me()?.mode === "local" && props.onPasskeys}>
             <button type="button" class="link hdr-passkeys" onClick={() => props.onPasskeys?.()} title="My passkeys (:passkeys)">
               passkeys
+            </button>
+          </Show>
+          <Show when={me()?.mode === "local" && props.onTelegram}>
+            <button type="button" class="link hdr-telegram" onClick={() => props.onTelegram?.()} title="Telegram pairing (:telegram)">
+              telegram
             </button>
           </Show>
           <Show when={me()?.mode === "local" && props.onLogout}>

@@ -103,6 +103,7 @@ describe("Header", () => {
     const onOverview = vi.fn();
     const onCluster = vi.fn();
     const onPasskeys = vi.fn();
+    const onTelegram = vi.fn();
     const onLogout = vi.fn();
     const onPress = vi.fn();
     const onDiag = vi.fn();
@@ -113,6 +114,7 @@ describe("Header", () => {
       onOverview,
       onCluster,
       onPasskeys,
+      onTelegram,
       onLogout,
       onPress,
       onDiag,
@@ -148,6 +150,9 @@ describe("Header", () => {
 
     findAll(root, "button").find((b) => b.props.class === "link hdr-passkeys")!.props.onClick();
     expect(onPasskeys).toHaveBeenCalledTimes(1);
+
+    findAll(root, "button").find((b) => b.props.class === "link hdr-telegram")!.props.onClick();
+    expect(onTelegram).toHaveBeenCalledTimes(1);
 
     findAll(root, "button").find((b) => b.props.class === "link logout")!.props.onClick();
     expect(onLogout).toHaveBeenCalledTimes(1);

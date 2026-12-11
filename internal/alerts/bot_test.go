@@ -24,9 +24,10 @@ func last(t *testing.T, e *env) sentMessage {
 func TestLinkAndIgnoreOtherChats(t *testing.T) {
 	e := newEnv(t, nil)
 
-	// Before linking, a question is not answered; "not linked" comes once a day.
-	e.deliver(t, update(groupID, 1, "/ask hello"), update(groupID, 1, "/ask again"), update(555, 1, "hi"))
-	if got := e.tg.messages(); len(got) != 2 || got[0].Text != notLinkedHTML || got[0].Chat != groupID || got[1].Chat != 555 {
+	// Before linking, a group question is not answered; "not linked" comes once a day.
+	// A private chat with chat.id != from.id is ignored; a real unpaired private chat gets pairing steps (or unavailable without auth).
+	e.deliver(t, update(groupID, 1, "/ask hello"), update(groupID, 1, "/ask again"), update(groupID2, 1, "hi"), update(555, 1, "hi"))
+	if got := e.tg.messages(); len(got) != 2 || got[0].Text != notLinkedHTML || got[0].Chat != groupID || got[1].Chat != groupID2 {
 		t.Fatalf("not linked replies: %+v", got)
 	}
 	e.clock.add(25 * time.Hour)
@@ -436,7 +437,7 @@ func TestConversationMemoryMenuAndNewChat(t *testing.T) {
 	eMenu.tg.mu.Lock()
 	cmds := eMenu.tg.commands
 	eMenu.tg.mu.Unlock()
-	if len(cmds) == 0 || len(cmds[0]) != 4 || cmds[0][0].Command != "ask" || cmds[0][1].Command != "new" {
+	if len(cmds) == 0 || len(cmds[0]) != len(botCommands) || cmds[0][0].Command != "ask" || cmds[0][1].Command != "new" || cmds[0][2].Command != "secret" {
 		t.Fatalf("setMyCommands: %+v", cmds)
 	}
 
@@ -498,7 +499,7 @@ func TestConversationMemoryMenuAndNewChat(t *testing.T) {
 	eWarn.s.onMessage(ctx, cWarn, tokenHash(testToken), botSelf{id: 42, name: "k9w_test_bot"}, &tgMessage{
 		MessageID: 9991, From: &tgUser{ID: 7}, Chat: tgChat{ID: groupID, Type: "supergroup"}, Text: "/new",
 	}, []string{primaryID})
-	eWarn.s.onCallback(ctx, cWarn, &tgCallback{
+	eWarn.s.onCallback(ctx, cWarn, tokenHash(testToken), botSelf{id: 42, name: "k9w_test_bot"}, &tgCallback{
 		ID: "cb-save-err", From: tgUser{ID: 7}, Data: "new:" + primaryID,
 		Message: &tgMessage{MessageID: eWarn.tg.nextID, Chat: tgChat{ID: groupID, Type: "supergroup"}},
 	}, []string{primaryID})

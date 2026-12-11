@@ -619,6 +619,7 @@ describe("App shell", () => {
     runCmd("passwd");
     runCmd("passkeys");
     runCmd("sessions");
+    runCmd("telegram");
     runCmd("admin");
 
     // Toolbar buttons
@@ -1350,6 +1351,9 @@ describe("App: less common routes, commands and keys", () => {
     captured.dialogs.get("the cluster picker").onClose();
     captured.headerProps.onPasskeys();
     expect(captured.dialogs.has("the passkey dialog")).toBe(true);
+    captured.headerProps.onTelegram();
+    expect(captured.dialogs.has("Telegram pairing")).toBe(true);
+    captured.dialogs.get("Telegram pairing").onClose();
 
     // the assistant fails to load: reload is offered
     captured.throwAi = true;

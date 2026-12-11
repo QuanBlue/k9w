@@ -155,7 +155,7 @@ export function takeShell(path: string): boolean {
 
 // ---- decode ----
 
-function decodeValue(b64: string): string {
+export function decodeValue(b64: string): string {
   let bytes: Uint8Array;
   try {
     bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));

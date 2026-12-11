@@ -25,7 +25,7 @@ Everything k9w does today, on `master` and the `edge` image. The [README](../REA
 - Edit (as `kubectl edit`: removed lines are removed, a concurrent change is never overwritten), delete and kill (type the name), scale, rollout restart (`--read-only=false`).
 - Nodes: cordon, uncordon and drain (Eviction API, PodDisruptionBudgets respected, live progress). Workloads: set image, rollout history and undo. CronJobs: trigger, suspend and resume. The history is a read; the rest need `--read-only=false`.
 - Change history of an object (`shift-h`): who changed what and when, also changes made outside k9w, with a diff and restore ([docs](security.md#object-change-history)).
-- Secret decode, and editing Secrets together with writes (`--feature-secret-reveal`).
+- Secret decode, and editing Secrets together with writes (`--feature-secret-reveal`). When per-cluster Telegram alerts also enable **Private Secret links**, paired users can request a one-time 60-second `#tgsecret=` link from Telegram after TOTP verification; Secret values open in the browser only and never go to Telegram or the assistant.
 - Helm releases (`:helm`) without the Helm SDK: list, history, notes and manifest; values need the reveal flag, rollback and uninstall need writes.
 - `:can-i`: what you, or for super-admins another account, may do in a namespace.
 - Port forwarding to a pod or Service over HTTP and WebSocket (`shift-f`, `:pf`; `--feature-port-forward`): a random link that ends with your session, with the pod's page in a sandbox; for databases and other protocols, a raw TCP forward through `k9w port-forward` ([details](security.md#port-forwarding)).
@@ -34,7 +34,7 @@ Everything k9w does today, on `master` and the `edge` image. The [README](../REA
 
 **Accounts and administration**
 
-- Local users with a password and a second factor, TOTP or a passkey (WebAuthn: fingerprint, face, screen lock or security key; `:passkeys`), recovery codes, idle and absolute session timeouts, `:passwd`. Passkeys need HTTPS at a host name, or `localhost`.
+- Local users with a password and a second factor, TOTP or a passkey (WebAuthn: fingerprint, face, screen lock or security key; `:passkeys`), recovery codes, idle and absolute session timeouts, `:passwd`, and optional 1-to-1 personal Telegram pairing (`:telegram`, with super-admin unpair in Users). Passkeys need HTTPS at a host name, or `localhost`.
 - Built-in groups `k9w:viewer`, `k9w:editor` and `k9w:super-admin`, per-cluster access tables, and k9w cluster admins who manage the accounts of their own clusters.
 - Admin console (`:admin`): Users, Clusters, Security, Server, AI, Backup, Statistics and Audit log (export and restore the whole state as one encrypted file). In a cluster, the audit log view holds recent events only, Security and Server are read-only, and creating groups works in [local mode](local-mode.md) only.
 - Several clusters: super-admins add remote clusters, users switch with `:ctx`, and each tab keeps its cluster in the URL. A kubeconfig that cannot impersonate works too, with a [shared identity](security.md#shared-identity) and a role ceiling per namespace.

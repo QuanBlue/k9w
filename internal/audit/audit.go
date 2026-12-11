@@ -244,6 +244,13 @@ var (
 	AlertSwitch      = Action{"alert_switch"}
 	AlertToken       = Action{"alert_token"}
 	TelegramQuestion = Action{"telegram_question"}
+	// TelegramPair, TelegramUnpair, TelegramOTP and TelegramSecretRequest are
+	// the private-chat Secret viewing flow (ADR 0021). No pair code, OTP,
+	// token or Secret value is ever logged.
+	TelegramPair          = Action{"telegram_pair"}
+	TelegramUnpair        = Action{"telegram_unpair"}
+	TelegramOTP           = Action{"telegram_otp"}
+	TelegramSecretRequest = Action{"telegram_secret_request"}
 	// MetricsSource is a change of the metrics source of a cluster in Admin >
 	// Clusters (Resource "clusters", Name the cluster, Detail "set kind=.. auth=..
 	// secret=set|kept|none" or "cleared"); MetricsSourceTest a test of it (Detail
@@ -268,7 +275,7 @@ func Actions() []string {
 		ProtectedNamespaceDenied, IntegrityMigrated, IntegrityViolation, AIBlocked, AILeakBlocked, AIMetricsRaw, AIPolicyRefused,
 		WebAuthnRegister, WebAuthnLogin, WebAuthnDelete, WebAuthnRename, BackupExport, BackupRestore, BackupPreview,
 		BackupUpload, BackupBucketPreview, AccessCheck, BackupSettings, BackupStorageTest,
-		AlertSettings, AlertCode, TelegramLink, TelegramUnlink, AlertTest, AlertSwitch, AlertToken, TelegramQuestion, SuspectedAttack, MetricsSource, MetricsSourceTest, SizingSettings, RightSizingSwitch}
+		AlertSettings, AlertCode, TelegramLink, TelegramUnlink, AlertTest, AlertSwitch, AlertToken, TelegramQuestion, TelegramPair, TelegramUnpair, TelegramOTP, TelegramSecretRequest, SuspectedAttack, MetricsSource, MetricsSourceTest, SizingSettings, RightSizingSwitch}
 	out := make([]string, len(all))
 	for i, a := range all {
 		out[i] = a.String()

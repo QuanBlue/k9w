@@ -329,6 +329,19 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     const maxIn = one(root, "id", "al-in-max");
     (maxIn.props.onInput as (e: unknown) => void)({ currentTarget: { value: "30" } });
     click(one(root, "id", "al-in-chat"));
+    // Toggle privateSecrets via Check onChange, undo, re-enable via keyboard Space, reset, and re-enable for Save
+    const psIn = one(root, "id", "al-in-privateSecrets");
+    (psIn.props.onChange as (e: unknown) => void)({ currentTarget: { checked: true } });
+    expect(textOf(one(root, "data-setting", "privateSecrets"))).toContain("edited");
+    click(one(root, "aria-label", "Undo private Secret links change"));
+    expect(textOf(one(root, "data-setting", "privateSecrets"))).not.toContain("edited");
+    click(one(root, "id", "al-row-privateSecrets"));
+    const wrapEl = one(root, "class", "set-wrap al-dlg-wrap");
+    (wrapEl.props.onKeyDown as (e: KeyboardEvent) => void)(keyEvent(" "));
+    expect(textOf(one(root, "data-setting", "privateSecrets"))).toContain("edited");
+    click(one(root, "aria-label", "Reset private Secret links to default"));
+    expect(textOf(one(root, "data-setting", "privateSecrets"))).not.toContain("edited");
+    (psIn.props.onChange as (e: unknown) => void)({ currentTarget: { checked: true } });
     // Open chat Allowed namespaces multi-select dropdown and select "web"
     const nsBtn = one(root, "id", "al-in-ns");
     click(nsBtn);
@@ -352,6 +365,7 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     expect(h.puts[0]![1].repeatHours).toBe(8);
     expect(h.puts[0]![1].maxPerHour).toBe(30);
     expect(h.puts[0]![1].chat).toBe(false);
+    expect(h.puts[0]![1].privateSecrets).toBe(true);
     expect(h.puts[0]![1].identity?.namespaces).toEqual(["web"]);
     expect(h.puts[0]![1].rules?.crashloop?.enabled).toBe(false);
     expect(h.puts[0]![1].rules?.podfailed?.threshold).toBe(15);

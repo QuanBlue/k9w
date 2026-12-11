@@ -2578,14 +2578,14 @@ The secret is stored sealed (AES-256-GCM, the key of the assistant's API keys) n
 
 ## Appendix O. Alerts
 
-Per cluster; absent in dev mode. A super-admin (`k9w:super-admin`) sees and edits every cluster. A cluster admin (`k9w:cluster-admin` of cluster `{id}`) may view `{id}`, toggle its switch, edit its rules and limits (`repeatHours`, `maxPerHour`), and send a test message; setting or clearing its bot token, linking or unlinking its Telegram group, and changing its group assistant settings (`chat`, `identity`, `model`) are `k9w:super-admin` only (`403`). Every other account gets `403`. Bot tokens can be set and cleared, never read.
+Per cluster; absent in dev mode. A super-admin (`k9w:super-admin`) sees and edits every cluster. A cluster admin (`k9w:cluster-admin` of cluster `{id}`) may view `{id}`, toggle its switch, edit its rules and limits (`repeatHours`, `maxPerHour`), and send a test message; setting or clearing its bot token, linking or unlinking its Telegram group, and changing its group assistant settings (`chat`, `privateSecrets`, `identity`, `model`) are `k9w:super-admin` only (`403`). Every other account gets `403`. Bot tokens can be set and cleared, never read.
 
 | Route | Needs | Answer |
 |---|---|---|
 | `GET /api/admin/alerts` | super-admin or cluster-admin | the overview below: one summary row per cluster the caller administers (`clusters` and `superAdmin`) |
 | `GET /api/admin/clusters/{id}/alerts` | super-admin or cluster-admin of `{id}` | the cluster view below (`404 unknown_cluster` when `{id}` does not exist) |
 | `PUT /api/admin/clusters/{id}/alerts/enabled` | scoped admin, CSRF, step-up | body `{"enabled":true\|false}`: the cluster's switch, for every replica, without a restart; the view |
-| `PUT /api/admin/clusters/{id}/alerts/settings` | scoped admin, CSRF, step-up | the stored settings (`400 invalid_settings`); changing `chat`, `identity` or `model` needs `k9w:super-admin` (`403`) |
+| `PUT /api/admin/clusters/{id}/alerts/settings` | scoped admin, CSRF, step-up | the stored settings (`400 invalid_settings`); changing `chat`, `privateSecrets`, `identity` or `model` needs `k9w:super-admin` (`403`) |
 | `PUT /api/admin/clusters/{id}/alerts/token` | super-admin, CSRF, step-up | body `{"token":"123456:ABC…"}`; the view. `400 invalid_token`, `409 token_from_file` (when a deployment Secret/file wins for `{id}`), `501 token_unavailable` |
 | `POST /api/admin/clusters/{id}/alerts/token/test` | super-admin, CSRF | body `{"token":"123456:ABC…"}`; checks the candidate token via Telegram `getMe` without storing it. Returns `{"ok":true,"botName":"…","ms":…}` or `{"ok":false,"error":"…"}`; `400 invalid_token`, `429 rate_limited` |
 | `DELETE /api/admin/clusters/{id}/alerts/token` | super-admin, CSRF, step-up | clears the console token of `{id}`; the view. `409 token_from_file` |
@@ -2630,8 +2630,25 @@ Settings:
           "oomkilled":{"enabled":true},"podfailed":{"enabled":true,"threshold":10},
           "nodenotready":{"enabled":true,"threshold":5},"pvcusage":{"enabled":false,"threshold":90},
           "certexpiry":{"enabled":false,"threshold":14},"security":{"enabled":true}},
- "repeatHours":4,"maxPerHour":20,"chat":true,
+ "repeatHours":4,"maxPerHour":20,"chat":true,"privateSecrets":false,
  "identity":{"role":"viewer","namespaces":[]},"model":""}
 ```
 
-Thresholds are minutes (`podfailed`, `nodenotready`), percent (`pvcusage`) and days (`certexpiry`). `role` is `viewer`, `editor` or `admin`; empty `namespaces` means every namespace the role allows; empty `model` means the first usable one.
+Thresholds are minutes (`podfailed`, `nodenotready`), percent (`pvcusage`) and days (`certexpiry`). `role` is `viewer`, `editor` or `admin`; empty `namespaces` means every namespace the role allows; empty `model` means the first usable one. `privateSecrets` defaults to `false` and is `k9w:super-admin` only; turning it on also requires `--feature-secret-reveal` (`feature-secret-reveal`) for one-time Secret links to be redeemed.
+
+### Telegram pairing and one-time Secret links
+
+Local and in-cluster modes only (absent in dev mode). Pairing links one k9w account to one personal Telegram account (1-to-1) so that the person can verify with their TOTP code in private chat, ask private questions as their own k9w identity, and open one-time 60-second `#tgsecret=<token>` Secret links in a browser without creating a web session.
+
+| Route | Needs | Answer |
+|---|---|---|
+| `GET /api/auth/telegram` | signed-in session | `{"available":true,"paired":false,"pairing":null,"pending":null,"totpEnabled":true,"bots":["k9w_bot"]}` (`Cache-Control: no-store`) |
+| `POST /api/auth/telegram/code` | session, Origin, CSRF, step-up | `{"code":"…","expiresAt":"…"}`, valid 10 minutes, shown once; `409 already_paired`, `409 storage_full` |
+| `DELETE /api/auth/telegram/code` | session, Origin, CSRF | `204`; cancels any pending pairing code or unconfirmed claim |
+| `POST /api/auth/telegram/confirm` | session, Origin, CSRF, step-up | body `{"tgUserId":12345}`; completes a claimed pairing and returns `{"pairing":{…}}`; `404 no_pending_pair`, `409 pair_not_claimed`, `409 pair_mismatch`, `409 already_paired` |
+| `DELETE /api/auth/telegram` | session, Origin, CSRF | `204`; removes pairing, active private-chat window, and pending Secret links |
+| `GET /api/admin/telegram/pairings` | `k9w:super-admin` | `{"pairings":{"alice":{"username":"alice","tgUserId":12345,"tgUsername":"…","tgName":"…","pairedAt":"…"}}}` |
+| `DELETE /api/admin/users/{name}/telegram` | `k9w:super-admin`, CSRF, step-up | `204`; unpairs `{name}` and ends any active window or pending Secret links |
+| `POST /api/auth/telegram-secret` | public (Origin, per-IP rate limit) | body `{"token":"…"}`; consumes the one-time token first, re-checks pairing/window, cluster access, namespace/object protection, live `feature-secret-reveal`, live cluster `privateSecrets`, and Kubernetes RBAC, then returns `{"cluster":"…","namespace":"…","name":"…","type":"…","data":{…}}` with `Cache-Control: no-store` and no `Set-Cookie`. Unknown, expired and already-used tokens all return the same `403 invalid_link`. |
+
+Audit actions: `telegram_pair` (`step=code`, `step=claimed`, `step=confirmed`), `telegram_unpair` (`via=web|telegram|admin`), `telegram_otp` (`success` or `denied`), `telegram_secret_request` (cluster, namespace, Secret name), and `secret_reveal` with `via=telegram tg_user=<id> cluster=<id>`. Pair codes, OTPs, link tokens and Secret values are never logged or audited.

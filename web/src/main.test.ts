@@ -43,6 +43,15 @@ vi.mock("./auth/LinkScreen", () => ({
     return createNode("div");
   },
 }));
+vi.mock("./auth/TgSecretScreen", () => ({
+  default: (props: any) => {
+    h.onRetry = props.onDone;
+    void props.token;
+    const el = createNode("div");
+    el.props["data-screen"] = "tgSecret";
+    return el;
+  },
+}));
 vi.mock("./auth/AuthScreens", () => {
   const screen = (name: string) => (props: any) => {
     if (props.dispatch) h.dispatch = props.dispatch;
@@ -218,6 +227,9 @@ describe("main root", () => {
     env.loc.hash = "#enroll=abc";
     env.winListeners.get("hashchange")?.forEach((f) => f());
     expect(env.loc.reload).toHaveBeenCalledTimes(1);
+    env.loc.hash = "#tgsecret=sec-abc";
+    env.winListeners.get("hashchange")?.forEach((f) => f());
+    expect(env.loc.reload).toHaveBeenCalledTimes(2);
     env.winListeners.get("popstate")?.forEach((f) => f({ state: null }));
     env.winListeners.get("online")?.forEach((f) => f());
     expect(h.ws.retryNow).toHaveBeenCalledTimes(1);
@@ -491,6 +503,17 @@ describe("main root", () => {
     h.root = createNode("root");
     h.dispose = renderNode(() => createComponent(Root as any, { enroll: "tok-9" }) as any, h.root);
     await vi.waitFor(() => expect(h.dispatch).toBeDefined());
+  });
+
+  it("a Telegram Secret link shows TgSecretScreen and transitions on done", async () => {
+    stubBrowser();
+    vi.stubGlobal("fetch", async () => jsonRes({ authenticated: false }));
+    const { Root } = await import("./main");
+    h.root = createNode("root");
+    h.onRetry = undefined;
+    h.dispose = renderNode(() => createComponent(Root as any, { tgSecret: "sec-tok-1" }) as any, h.root);
+    await vi.waitFor(() => expect(h.onRetry).toBeDefined());
+    h.onRetry!();
   });
 
   it("shows Extend session for idle expiry while absolute lifetime remains, places warning inside .frame:not(.admin-side), and extends via non-background /api/me", async () => {

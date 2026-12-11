@@ -1473,7 +1473,7 @@ func TestBotOnMessageCallbackEnqueueAndAnswerEdges(t *testing.T) {
 	}
 	eCB.tg.fail["answerCallbackQuery"] = "Bad Request: query is too old"
 	cCB, _ := eCB.s.clientCtx(ctx, primaryID)
-	eCB.s.onCallback(ctx, cCB, &tgCallback{ID: "c3", From: tgUser{ID: 1}, Data: "other", Message: &tgMessage{MessageID: 1, Chat: tgChat{ID: groupID}}}, []string{primaryID})
+	eCB.s.onCallback(ctx, cCB, tokenHash(testToken), botSelf{id: 42, name: "k9w_test_bot"}, &tgCallback{ID: "c3", From: tgUser{ID: 1}, Data: "other", Message: &tgMessage{MessageID: 1, Chat: tgChat{ID: groupID}}}, []string{primaryID})
 	if !strings.Contains(eCB.logs.String(), "cannot answer a button") {
 		t.Fatalf("callback err log: %s", eCB.logs.String())
 	}
@@ -1917,8 +1917,8 @@ func TestAlertsFullCoverage(t *testing.T) {
 		ReplyTo:   &tgMessage{MessageID: 12, From: &tgUser{ID: self.id}, Text: "alert text"},
 	}, []string{"badlink", primaryID})
 	// onCallback hits cb.Message == nil early return, and corrupt runtime continue.
-	eBot.s.onCallback(ctx, c, &tgCallback{ID: "cb-nomsg", From: tgUser{ID: 7}, Data: "ask:1"}, []string{primaryID})
-	eBot.s.onCallback(ctx, c, &tgCallback{
+	eBot.s.onCallback(ctx, c, tokenHash(testToken), self, &tgCallback{ID: "cb-nomsg", From: tgUser{ID: 7}, Data: "ask:1"}, []string{primaryID})
+	eBot.s.onCallback(ctx, c, tokenHash(testToken), self, &tgCallback{
 		ID: "cb-badrt", From: tgUser{ID: 7}, Data: "ask:1",
 		Message: &tgMessage{MessageID: 10, Chat: tgChat{ID: groupID}},
 	}, []string{primaryID})

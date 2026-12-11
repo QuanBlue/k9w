@@ -45,6 +45,7 @@ export interface AlertSettings {
   repeatHours: number;
   maxPerHour: number;
   chat: boolean;
+  privateSecrets?: boolean;
   identity: { role: Role; namespaces: string[] };
   model: string;
 }
@@ -54,6 +55,7 @@ export interface AlertSettingsPatch {
   repeatHours?: number;
   maxPerHour?: number;
   chat?: boolean;
+  privateSecrets?: boolean;
   identity?: { role: Role; namespaces: string[] };
   model?: string;
 }

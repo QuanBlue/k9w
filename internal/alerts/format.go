@@ -571,9 +571,11 @@ func formatUsage(linkedClusters []string) string {
 	out := "<b>💬 Ask a question</b>\n" +
 		"<code>/ask &lt;question&gt;</code>\n"
 	example := "why does pod api-1 keep restarting?"
+	secretCmd := "<code>/secret &lt;namespace&gt;/&lt;name&gt;</code>"
 	if n := len(linkedClusters); n > 1 {
 		out += "<code>/ask &lt;cluster&gt; &lt;question&gt;</code>\n"
 		example = linkedClusters[n-1] + " " + example
+		secretCmd = "<code>/secret [cluster] &lt;namespace&gt;/&lt;name&gt;</code>"
 	}
 	return out + "<i>Example:</i> <code>/ask " + escape(example) + "</code>\n" +
 		divider + "\n" +
@@ -584,6 +586,7 @@ func formatUsage(linkedClusters []string) string {
 		divider + "\n" +
 		"<b>Commands</b>\n" +
 		"• /new: forget the conversation and start again\n" +
+		"• " + secretCmd + ": view a Secret privately via a one-time k9w link\n" +
 		"• /help: show this message\n" +
 		divider + "\n"
 }
@@ -610,4 +613,43 @@ func formatHelp(linkedClusters []string) string {
 
 func formatRateLimited(why string) string {
 	return "⏳ <b>Rate limit reached</b>\n\n" + escape(why)
+}
+
+func formatPairSteps() string {
+	return "🔐 <b>Pair your Telegram account with k9w</b>\n\n" +
+		"This Telegram account is not paired with k9w yet.\n\n" +
+		"1. Sign in to k9w and open <b>Telegram</b> from the top bar (or run <code>:telegram</code>).\n" +
+		"2. Generate a one-time pairing code.\n" +
+		"3. Send <code>/pair &lt;code&gt;</code> here in this private chat.\n" +
+		"4. Return to k9w, verify your Telegram name and ID, and confirm."
+}
+
+func formatPrivateHelp(username string, clusters []string, unlocked bool, minsLeft int) string {
+	var b strings.Builder
+	b.WriteString("🤖 <b>k9w Private Chat</b>\n\n")
+	b.WriteString("Paired with k9w account <code>" + escape(username) + "</code>.\n")
+	if unlocked {
+		b.WriteString(fmt.Sprintf("🔓 Window open (%d min left).\n", max(minsLeft, 1)))
+	} else {
+		b.WriteString("🔒 Window locked — send a 6-digit authenticator code to open a 30-minute window.\n")
+	}
+	b.WriteString(divider + "\n")
+	b.WriteString("<b>💬 Ask or view a Secret</b>\n")
+	if len(clusters) > 1 {
+		b.WriteString("• <code>&lt;cluster&gt; &lt;question&gt;</code>: ask as yourself inside the window\n")
+		b.WriteString("• <code>/secret [cluster] &lt;namespace&gt;/&lt;name&gt;</code>: get a one-time Secret link\n")
+	} else {
+		b.WriteString("• Send any question inside the window to ask as yourself\n")
+		b.WriteString("• <code>/secret &lt;namespace&gt;/&lt;name&gt;</code>: get a one-time Secret link\n")
+	}
+	b.WriteString(divider + "\n")
+	b.WriteString("<b>Commands</b>\n")
+	b.WriteString("• /new: start a fresh private conversation\n")
+	b.WriteString("• /lock: end the 30-minute window now\n")
+	b.WriteString("• /unpair: remove this pairing\n")
+	b.WriteString("• /help: show this message")
+	if len(clusters) > 0 {
+		b.WriteString("\n" + divider + "\n<i>Read-only (no Secrets) · " + escape(strings.Join(clusters, ", ")) + "</i>")
+	}
+	return b.String()
 }

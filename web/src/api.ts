@@ -513,6 +513,49 @@ export interface LoginSession {
 export const listSessions = () => request<{ sessions: LoginSession[]; idleSeconds: number }>("/api/auth/sessions");
 export const endSession = (id: string) => request<object>("/api/auth/sessions/revoke", { method: "POST", body: { id } });
 
+/** Telegram pairing of a k9w account (ADR 0021). */
+export interface TelegramPairing {
+  username: string;
+  tgUserId: number;
+  tgUsername?: string;
+  tgName?: string;
+  pairedAt: string;
+}
+
+/** Pending pairing code or Telegram claim awaiting confirmation in k9w. */
+export interface TelegramPending {
+  expiresAt: string;
+  claimed: boolean;
+  tgUserId?: number;
+  tgUsername?: string;
+  tgName?: string;
+}
+
+export interface TelegramPairingStatus {
+  available: boolean;
+  paired: boolean;
+  pairing?: TelegramPairing;
+  pending?: TelegramPending;
+  totpEnabled: boolean;
+  bots: string[];
+}
+
+export interface TelegramSecretPayload {
+  cluster: string;
+  namespace: string;
+  name: string;
+  type?: string;
+  data: Record<string, string>;
+}
+
+export const getTelegramPairing = (o: { background?: boolean } = {}) => request<TelegramPairingStatus>("/api/auth/telegram", o);
+export const createTelegramPairCode = () => request<{ code: string; expiresAt: string }>("/api/auth/telegram/code", { method: "POST", body: {} });
+export const cancelTelegramPairCode = () => request<void>("/api/auth/telegram/code", { method: "DELETE" });
+export const confirmTelegramPairing = (tgUserId: number) => request<{ pairing: TelegramPairing }>("/api/auth/telegram/confirm", { method: "POST", body: { tgUserId } });
+export const unpairTelegram = () => request<void>("/api/auth/telegram", { method: "DELETE" });
+/** Public one-time Secret link redeem (ADR 0021): creates no session. */
+export const redeemTelegramSecret = (token: string) => request<TelegramSecretPayload>("/api/auth/telegram-secret", { method: "POST", body: { token }, auth: true });
+
 /** The first-login step: replaces a temporary password. Answers with the step that follows (totp or enroll_totp). */
 export const choosePassword = (current: string, next: string) =>
   request<{ next: "totp" | "enroll_totp"; methods?: AuthMethods }>("/api/auth/password", { method: "POST", body: { current, new: next }, auth: true });
@@ -733,6 +776,8 @@ export const deleteUser = (name: string) => request<object>(userPath(name), { me
 /** reset-password answers with the only copy of the new enrollment link. */
 export const userOp = (name: string, op: "reset-password" | "reset-2fa" | "revoke-sessions" | "unlock") =>
   request<{ user: AdminUser; enroll?: EnrollLink }>(`${userPath(name)}/${op}`, { method: "POST", body: {} });
+export const listTelegramPairings = (o: { background?: boolean } = {}) => request<{ pairings: Record<string, TelegramPairing> }>("/api/admin/telegram/pairings", o);
+export const adminUnpairTelegram = (name: string) => request<void>(`${userPath(name)}/telegram`, { method: "DELETE" });
 
 // ---- group management (admin console, Users section) ----
 

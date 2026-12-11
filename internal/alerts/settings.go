@@ -116,8 +116,12 @@ type Settings struct {
 	RepeatHours int             `json:"repeatHours"`
 	MaxPerHour  int             `json:"maxPerHour"`
 	// Chat lets the members of the group ask the assistant.
-	Chat     bool          `json:"chat"`
-	Identity GroupIdentity `json:"identity"`
+	Chat bool `json:"chat"`
+	// PrivateSecrets allows paired users to request one-time private Secret
+	// links for this cluster from Telegram (ADR 0021). Off by default; only a
+	// super-admin may change it.
+	PrivateSecrets bool          `json:"privateSecrets,omitempty"`
+	Identity       GroupIdentity `json:"identity"`
 	// Model is "<provider>/<model>"; empty uses the first usable one.
 	Model string `json:"model"`
 }

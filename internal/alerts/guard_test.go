@@ -55,6 +55,52 @@ func TestGroupReaderNeverReadsSecrets(t *testing.T) {
 	if len(inner.calls) != 0 {
 		t.Fatalf("reached the cluster: %v", inner.calls)
 	}
+	// Refusal reaches the AI model verbatim via GuardError (not "this user may not").
+	tb := ai.NewToolbox(r, true)
+	res, ev := tb.Run(ctx, ai.ToolCall{ID: "1", Name: ai.ToolGetYAML, Input: []byte(`{"gvr":"v1/secrets","namespace":"a","name":"s"}`)})
+	if !res.IsError || ev.Note != "refused" {
+		t.Fatalf("toolbox get secret: res=%+v ev=%+v", res, ev)
+	}
+	for _, want := range []string{"Secrets are never read in the Telegram group, whoever asks", "not about the person's account rights", "Do not suggest kubectl", "open k9w"} {
+		if !strings.Contains(res.Content, want) {
+			t.Errorf("guard refusal missing %q: %q", want, res.Content)
+		}
+	}
+	if strings.Contains(res.Content, "this user may not") {
+		t.Errorf("guard refusal turned into RBAC error: %q", res.Content)
+	}
+	// With PrivateSecrets enabled, the refusal mentions the private button and invokes OnSecretRefused
+	// for named Secret reads (GetObject, Describe), not List/CanList/HelmGet.
+	var refused []SecretRef
+	rOn := GuardReaderWith(inner, GuardOptions{
+		PrivateSecrets:  true,
+		OnSecretRefused: func(ns, name string) { refused = append(refused, SecretRef{Namespace: ns, Name: name}) },
+	})
+	tbOn := ai.NewToolbox(rOn, true)
+	resOn, _ := tbOn.Run(ctx, ai.ToolCall{ID: "2", Name: ai.ToolGetYAML, Input: []byte(`{"gvr":"v1/secrets","namespace":"a","name":"s"}`)})
+	if !resOn.IsError || !strings.Contains(resOn.Content, "button to view the Secret privately") {
+		t.Fatalf("privateSecrets on refusal: %+v", resOn)
+	}
+	_, _ = rOn.Describe(ctx, secrets, "b", "s2")
+	_, _ = rOn.ListTable(ctx, secrets, "a", kube.Selectors{}, "")
+	_ = rOn.CanList(ctx, secrets, "a")
+	_, _ = rOn.HelmGet(ctx, "a", "rel", 1)
+	if len(refused) != 2 || refused[0] != (SecretRef{"a", "s"}) || refused[1] != (SecretRef{"b", "s2"}) {
+		t.Fatalf("OnSecretRefused = %+v", refused)
+	}
+	// PrivateChat guard uses private-chat wording for both PrivateSecrets off and on.
+	rPrivOff := GuardReaderWith(inner, GuardOptions{PrivateChat: true, PrivateSecrets: false})
+	if _, err := rPrivOff.GetObject(ctx, secrets, "a", "s"); err == nil || !strings.Contains(err.Error(), "open k9w") {
+		t.Fatalf("private chat off: %v", err)
+	}
+	rPrivOn := GuardReaderWith(inner, GuardOptions{PrivateChat: true, PrivateSecrets: true})
+	if _, err := rPrivOn.GetObject(ctx, secrets, "a", "s"); err == nil || !strings.Contains(err.Error(), "/secret") {
+		t.Fatalf("private chat on: %v", err)
+	}
+	// GuardError.Error() returns its message.
+	if e2.Error() != noSecretsOff {
+		t.Fatalf("e2.Error() = %q, want %q", e2.Error(), noSecretsOff)
+	}
 }
 
 func TestGroupReaderNamespaceScope(t *testing.T) {

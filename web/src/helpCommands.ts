@@ -40,6 +40,7 @@ const COMMANDS: Row[] = [
   [":passwd", "Change your password (when you signed in)"],
   [":passkeys", "My passkeys: add, rename, delete (when you signed in)"],
   [":sessions", "My sessions: where you are signed in, end the others (when you signed in)"],
+  [":telegram", "Telegram pairing: pair or unpair your personal Telegram account (also :tg)"],
   [":logout", "Sign out"],
   [":logout-all", "Sign out everywhere"],
   [":q", "How to leave: k9w runs in a browser tab (also :quit)"],

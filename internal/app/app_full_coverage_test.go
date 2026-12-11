@@ -89,7 +89,7 @@ func TestAppFullCoverage(t *testing.T) {
 
 	// groupAssistant.reader and clusterClientset fail on unknown cluster.
 	ga := groupAssistant{cfg: &config.Config{}, reg: e.app.Clusters}
-	if _, err := ga.reader("missing-cluster", alerts.GroupIdentity{}); err == nil {
+	if _, err := ga.reader("missing-cluster", alerts.GroupIdentity{}, false, nil); err == nil {
 		t.Fatal("groupAssistant.reader accepted unknown cluster")
 	}
 	if _, err := clusterClientset(e.app.Clusters, "missing-cluster"); err == nil {

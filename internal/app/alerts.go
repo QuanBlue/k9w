@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/auth"
 	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/config"
+	"github.com/QuanBlue/k9w/internal/kube"
 	"github.com/QuanBlue/k9w/internal/protect"
 	"github.com/QuanBlue/k9w/internal/store"
 	"github.com/QuanBlue/k9w/internal/ws"
@@ -66,8 +68,52 @@ func securityEvent(action string, e audit.Event) (string, alerts.Event, bool) {
 	return cluster, alerts.Event{Kind: alerts.KindSecurity, Name: strings.Join(name, " "), Detail: e.Detail, At: e.Time}, true
 }
 
-// groupAssistant answers a Telegram group with the assistant, as the group's
-// own identity on that cluster.
+// alertsAuth adapts *auth.Service to alerts.PrivateAuth without introducing a
+// dependency from internal/alerts to internal/auth.
+type alertsAuth struct {
+	svc *auth.Service
+}
+
+func accountInfoFrom(st auth.AccountState) alerts.AccountInfo {
+	return alerts.AccountInfo{
+		Username:        st.Username,
+		ID:              st.ID,
+		Groups:          st.Groups,
+		SessionEpoch:    st.SessionEpoch,
+		TOTPEnabled:     st.TOTPEnabled,
+		TOTPFingerprint: st.TOTPFingerprint,
+	}
+}
+
+func (a alertsAuth) Account(ctx context.Context, username string) (alerts.AccountInfo, error) {
+	st, err := a.svc.Account(ctx, username)
+	if err != nil {
+		if errors.Is(err, auth.ErrUnauthenticated) || errors.Is(err, auth.ErrGroupNotAllowed) {
+			return alerts.AccountInfo{}, alerts.ErrAccountInactive
+		}
+		return alerts.AccountInfo{}, err
+	}
+	return accountInfoFrom(st), nil
+}
+
+func (a alertsAuth) VerifyTOTP(ctx context.Context, username, code string) (alerts.AccountInfo, error) {
+	st, err := a.svc.VerifyTOTPForUser(ctx, username, code)
+	if err != nil {
+		switch {
+		case errors.Is(err, auth.ErrTOTPNotEnrolled):
+			return alerts.AccountInfo{}, alerts.ErrTOTPNotEnrolled
+		case errors.Is(err, auth.ErrInvalidCredentials):
+			return alerts.AccountInfo{}, alerts.ErrInvalidOTP
+		case errors.Is(err, auth.ErrUnauthenticated) || errors.Is(err, auth.ErrGroupNotAllowed):
+			return alerts.AccountInfo{}, alerts.ErrAccountInactive
+		}
+		return alerts.AccountInfo{}, err
+	}
+	return accountInfoFrom(st), nil
+}
+
+// groupAssistant answers a Telegram group (as the group's identity) or a paired
+// user in private chat (as the person's own identity, ADR 0021 item 4).
 type groupAssistant struct {
 	cfg *config.Config
 	reg *clusters.Registry
@@ -76,7 +122,7 @@ type groupAssistant struct {
 
 // reader is the cluster view of the group: its role's RBAC, the namespace
 // protection, then no Secrets and only the namespaces the admin chose.
-func (g groupAssistant) reader(cluster string, id alerts.GroupIdentity) (ai.Reader, error) {
+func (g groupAssistant) reader(cluster string, id alerts.GroupIdentity, privateSecrets bool, onSecretRefused func(ns, name string)) (ai.Reader, error) {
 	kid := id.KubeFor(cluster)
 	f, err := g.reg.FactoryByID(cluster)
 	if err != nil {
@@ -87,18 +133,69 @@ func (g groupAssistant) reader(cluster string, id alerts.GroupIdentity) (ai.Read
 		return nil, err
 	}
 	r := protect.ForConfig(g.cfg).WithMaybeHome(g.reg.MaybeHome).GuardReader(kid, c.ReadOnly())
-	return alerts.GuardReader(r, id.Namespaces), nil
+	return alerts.GuardReaderWith(r, alerts.GuardOptions{
+		Namespaces:      id.Namespaces,
+		PrivateSecrets:  privateSecrets,
+		OnSecretRefused: onSecretRefused,
+	}), nil
+}
+
+// privateReader is the cluster view of a paired person in private chat: their
+// own cluster access and RBAC, protected namespaces, still read-only and still
+// never reading Secrets.
+func (g groupAssistant) privateReader(cluster string, user kube.Identity, privateSecrets bool, onSecretRefused func(ns, name string)) (kube.Identity, ai.Reader, error) {
+	user.Cluster = cluster
+	if user.Cluster == clusters.DefaultID {
+		user.Cluster = ""
+	}
+	res, err := g.reg.Resolve(user)
+	if err != nil {
+		return kube.Identity{}, nil, err
+	}
+	c, err := res.Factory.For(res.Identity)
+	if err != nil {
+		return kube.Identity{}, nil, err
+	}
+	r := protect.ForConfig(g.cfg).WithMaybeHome(g.reg.MaybeHome).GuardReader(res.Identity, c.ReadOnly())
+	return res.Identity, alerts.GuardReaderWith(r, alerts.GuardOptions{
+		PrivateChat:     true,
+		PrivateSecrets:  privateSecrets,
+		OnSecretRefused: onSecretRefused,
+	}), nil
 }
 
 func (g groupAssistant) Ask(ctx context.Context, q alerts.Question) alerts.Answer {
-	r, err := g.reader(q.Cluster, q.Identity)
-	if err != nil {
-		return alerts.Answer{Text: "I cannot reach the cluster."}
+	var mu sync.Mutex
+	var refused *alerts.SecretRef
+	onRefused := func(ns, name string) {
+		mu.Lock()
+		if refused == nil {
+			refused = &alerts.SecretRef{Namespace: ns, Name: name}
+		}
+		mu.Unlock()
+	}
+	var kid kube.Identity
+	var r ai.Reader
+	var err error
+	if q.PrivateUser != nil {
+		kid, r, err = g.privateReader(q.Cluster, *q.PrivateUser, q.PrivateSecrets, onRefused)
+		if err != nil {
+			return alerts.Answer{Text: "You do not have access to this cluster."}
+		}
+	} else {
+		kid = q.Identity.KubeFor(q.Cluster)
+		r, err = g.reader(q.Cluster, q.Identity, q.PrivateSecrets, onRefused)
+		if err != nil {
+			return alerts.Answer{Text: "I cannot reach the cluster."}
+		}
 	}
 	a := g.ai.AskService(ctx, ai.ServiceQuestion{
-		Identity: q.Identity.KubeFor(q.Cluster), Reader: r, Conv: q.Conv, Model: q.Model, Text: q.Text, Data: q.Data, Asker: q.Asker,
+		Identity: kid, Reader: r, Conv: q.Conv, Model: q.Model, Text: q.Text, Data: q.Data, Asker: q.Asker,
 	})
-	return alerts.Answer{Conv: a.Conv, Text: a.Text, Tools: a.Tools}
+	mu.Lock()
+	ref := refused
+	mu.Unlock()
+	return alerts.Answer{Conv: a.Conv, Text: a.Text, Tools: a.Tools, RefusedSecret: ref}
 }
 
 func (g groupAssistant) Models() []string { return g.ai.UsableModels(alerts.Username) }
@@ -181,6 +278,9 @@ func (a *App) newAlerts(ctx context.Context, cfg *config.Config, d Deps, central
 	if a.ai != nil {
 		o.AI = groupAssistant{cfg: cfg, reg: reg, ai: a.ai}
 		o.AIOn = a.ai.Enabled
+	}
+	if a.Auth != nil {
+		o.Auth = alertsAuth{svc: a.Auth}
 	}
 	svc, _ := alerts.New(o)
 	if _, err := svc.Migrate(ctx); err != nil {
@@ -462,12 +562,13 @@ func (s *alertsAPI) deleteToken(w http.ResponseWriter, r *http.Request, sess aut
 }
 
 type alertSettingsInput struct {
-	Rules       map[string]alerts.Rule `json:"rules"`
-	RepeatHours *int                   `json:"repeatHours"`
-	MaxPerHour  *int                   `json:"maxPerHour"`
-	Chat        *bool                  `json:"chat"`
-	Identity    *alerts.GroupIdentity  `json:"identity"`
-	Model       *string                `json:"model"`
+	Rules          map[string]alerts.Rule `json:"rules"`
+	RepeatHours    *int                   `json:"repeatHours"`
+	MaxPerHour     *int                   `json:"maxPerHour"`
+	Chat           *bool                  `json:"chat"`
+	PrivateSecrets *bool                  `json:"privateSecrets"`
+	Identity       *alerts.GroupIdentity  `json:"identity"`
+	Model          *string                `json:"model"`
 }
 
 func sameGroupIdentity(a, b alerts.GroupIdentity) bool {
@@ -500,6 +601,7 @@ func (s *alertsAPI) putSettings(w http.ResponseWriter, r *http.Request, sess aut
 	}
 	if !auth.ScopeOf(r).Super {
 		if (in.Chat != nil && *in.Chat != cur.Chat) ||
+			(in.PrivateSecrets != nil && *in.PrivateSecrets != cur.PrivateSecrets) ||
 			(in.Model != nil && *in.Model != cur.Model) ||
 			(in.Identity != nil && !sameGroupIdentity(*in.Identity, cur.Identity)) {
 			s.record(r, sess, audit.AlertSettings, id, audit.Denied, "reason="+auth.ErrClusterAdminRequired.Code)
@@ -522,6 +624,9 @@ func (s *alertsAPI) putSettings(w http.ResponseWriter, r *http.Request, sess aut
 	}
 	if in.Chat != nil {
 		next.Chat = *in.Chat
+	}
+	if in.PrivateSecrets != nil {
+		next.PrivateSecrets = *in.PrivateSecrets
 	}
 	if in.Identity != nil {
 		next.Identity = *in.Identity
@@ -553,8 +658,12 @@ func alertSummary(s alerts.Settings) string {
 	if s.Chat {
 		chat = "on"
 	}
-	return fmt.Sprintf("rules=%s role=%s ns=%d chat=%s repeat=%dh max=%d",
-		strings.Join(on, ","), s.Identity.Role, len(s.Identity.Namespaces), chat, s.RepeatHours, s.MaxPerHour)
+	priv := "off"
+	if s.PrivateSecrets {
+		priv = "on"
+	}
+	return fmt.Sprintf("rules=%s role=%s ns=%d chat=%s privateSecrets=%s repeat=%dh max=%d",
+		strings.Join(on, ","), s.Identity.Role, len(s.Identity.Namespaces), chat, priv, s.RepeatHours, s.MaxPerHour)
 }
 
 func (s *alertsAPI) linkCode(w http.ResponseWriter, r *http.Request, sess auth.Session) error {

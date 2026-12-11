@@ -162,6 +162,7 @@ export async function saveClusterAlerts(ctx: AlertsSaveCtx): Promise<string | nu
         };
         if (v.canManageBot) {
           patch.chat = s.chat;
+          patch.privateSecrets = Boolean(s.privateSecrets);
           patch.identity = s.identity;
           patch.model = s.model;
         }

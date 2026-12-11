@@ -14,6 +14,8 @@ const h = vi.hoisted(() => ({
   listGroups: vi.fn(),
   listAdminClusters: vi.fn(),
   signInStatus: vi.fn(),
+  listTelegramPairings: vi.fn(),
+  adminUnpairTelegram: vi.fn(),
   createUser: vi.fn(),
   patchUser: vi.fn(),
   deleteUser: vi.fn(),
@@ -43,6 +45,8 @@ vi.mock("../api", async (orig) => ({
   listGroups: (...a: unknown[]) => h.listGroups(...a),
   listAdminClusters: (...a: unknown[]) => h.listAdminClusters(...a),
   signInStatus: (...a: unknown[]) => h.signInStatus(...a),
+  listTelegramPairings: (...a: unknown[]) => h.listTelegramPairings(...a),
+  adminUnpairTelegram: (...a: unknown[]) => h.adminUnpairTelegram(...a),
   createUser: (...a: unknown[]) => h.createUser(...a),
   patchUser: (...a: unknown[]) => h.patchUser(...a),
   deleteUser: (...a: unknown[]) => h.deleteUser(...a),
@@ -217,6 +221,8 @@ beforeEach(() => {
   h.listGroups.mockReset().mockResolvedValue({ groups: [] });
   h.listAdminClusters.mockReset().mockResolvedValue({ clusters: [sampleCluster], writable: true });
   h.signInStatus.mockReset().mockResolvedValue({ delayed: [], unknownNames: 0, cap: 30, capPer: "1h0m0s" });
+  h.listTelegramPairings.mockReset().mockResolvedValue({ pairings: {} });
+  h.adminUnpairTelegram.mockReset().mockResolvedValue(undefined);
   h.createUser.mockReset();
   h.patchUser.mockReset();
   h.deleteUser.mockReset();
@@ -546,7 +552,11 @@ describe("UsersView", () => {
         expect(textOf(t.root)).toContain("k9w:viewer, team:dev");
         expect(textOf(t.root)).toContain("enrolled, recovery codes 5");
         const labels = h.editModalProps.items.map((i: any) => i.label);
-        expect(labels).toEqual(["edit groups", "reset password", "reset 2FA", "sign out", "clear sign-in waits", "disable", "remove from k9w:viewer", "delete"]);
+        expect(labels).toEqual(["edit groups", "reset password", "reset 2FA", "sign out", "clear sign-in waits", "unpair Telegram", "disable", "remove from k9w:viewer", "delete"]);
+        // Unpair item is hidden when not paired, and calling its handler when not paired is a safe no-op.
+        const unpairItem = h.editModalProps.items.find((i: any) => i.label === "unpair Telegram");
+        expect(unpairItem.hidden).toBe(true);
+        unpairItem.onClick();
         h.editModalProps.items.find((i: any) => i.label === "reset password").onClick(); // -> onRow passwd
         expect(h.confirmDlgProps.title).toBe("Reset password");
         h.confirmDlgProps.onCancel();
@@ -953,6 +963,36 @@ describe("UsersView in a cluster: members are changed on the users", () => {
     h.listUsers.mockResolvedValue({ users: [uSelf, uBob], groups: [] });
     await vi.advanceTimersByTimeAsync(5_000);
     expect(h.editModalProps.items).toEqual([]);
+    d();
+    t.dispose();
+  });
+
+  it("shows Telegram pairing in the edit modal and lets a super-admin unpair another user", async () => {
+    h.listUsers.mockResolvedValue({ users: [uSelf, uAlice, uBob], groups: [] });
+    h.listGroups.mockRejectedValue(new Error("no groups"));
+    h.listTelegramPairings.mockResolvedValueOnce({
+      pairings: {
+        alice: { username: "alice", tgUserId: 700, tgUsername: "alice_tg", tgName: "Alice TG", pairedAt: "2030-01-01T00:00:00Z" },
+      },
+    });
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+
+    const raRoot = createNode("ra");
+    const d = render(() => h.frameProps.rowActions("alice"), raRoot);
+    h.rowActionsProps.items[0].onClick();
+    expect(textOf(t.root)).toContain("Alice TG (ID 700)");
+    const unpairBtn = h.editModalProps.items.find((i: any) => i.label === "unpair Telegram");
+    expect(unpairBtn.hidden).toBe(false);
+    unpairBtn.onClick();
+    expect(h.confirmDlgProps.title).toBe("Unpair Telegram");
+
+    // Confirm unpair -> calls adminUnpairTelegram, next reload handles pairings fetch failure gracefully
+    h.listTelegramPairings.mockRejectedValueOnce(new Error("pairings down"));
+    h.confirmDlgProps.onConfirm();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.adminUnpairTelegram).toHaveBeenCalledWith("alice");
+    expect(t.flash).toHaveBeenLastCalledWith("alice: Telegram unpaired");
     d();
     t.dispose();
   });

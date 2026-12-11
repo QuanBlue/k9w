@@ -33,8 +33,45 @@ import (
 
 	"github.com/QuanBlue/k9w/internal/audit"
 	"github.com/QuanBlue/k9w/internal/clusters"
+	"github.com/QuanBlue/k9w/internal/kube"
 	"github.com/QuanBlue/k9w/internal/store"
 )
+
+// Errors returned by PrivateAuth implementations.
+var (
+	ErrAccountInactive = errors.New("alerts: account inactive")
+	ErrTOTPNotEnrolled = errors.New("alerts: totp not enrolled")
+	ErrInvalidOTP      = errors.New("alerts: invalid otp")
+)
+
+// AccountInfo is the current active local account state checked by Telegram
+// private chat flows (ADR 0021).
+type AccountInfo struct {
+	Username        string
+	ID              string
+	Groups          []string
+	SessionEpoch    uint64
+	TOTPEnabled     bool
+	TOTPFingerprint string
+}
+
+// Identity returns the Kubernetes impersonation identity of the account.
+func (a AccountInfo) Identity() kube.Identity {
+	return kube.Identity{Username: a.Username, Groups: slices.Clone(a.Groups)}
+}
+
+// PrivateAuth verifies local accounts and TOTP codes for Telegram private chat
+// without touching the HTTP sign-in rate limiters.
+type PrivateAuth interface {
+	Account(ctx context.Context, username string) (AccountInfo, error)
+	VerifyTOTP(ctx context.Context, username, code string) (AccountInfo, error)
+}
+
+// SecretRef identifies a named Secret refused by the guard during an answer.
+type SecretRef struct {
+	Namespace string
+	Name      string
+}
 
 // ClusterInfo identifies one cluster known to k9w.
 type ClusterInfo struct {
@@ -43,11 +80,18 @@ type ClusterInfo struct {
 	Primary     bool
 }
 
-// Question is one question of a linked group for the assistant.
+// Question is one question of a linked group (or a paired user in private chat)
+// for the assistant.
 type Question struct {
 	Cluster  string
 	Identity GroupIdentity
-	Model    string
+	// PrivateUser, when non-nil, runs the question in private chat as that
+	// person's own Kubernetes identity (ADR 0021 item 4), still read-only and
+	// without Secrets.
+	PrivateUser *kube.Identity
+	// PrivateSecrets reports whether the cluster's privateSecrets switch is on.
+	PrivateSecrets bool
+	Model          string
 	// Conv continues a conversation; "" starts one.
 	Conv string
 	Text string
@@ -60,9 +104,10 @@ type Question struct {
 
 // Answer is what came back.
 type Answer struct {
-	Conv  string
-	Text  string
-	Tools []string
+	Conv          string
+	Text          string
+	Tools         []string
+	RefusedSecret *SecretRef
 }
 
 // Assistant answers a group's questions, read-only.
@@ -118,6 +163,9 @@ type Options struct {
 	Hidden func(cluster, ns, name string) bool
 	// AI is nil when the assistant is off.
 	AI Assistant
+	// Auth verifies local accounts and TOTP codes for Telegram private chat.
+	// Nil disables private-chat authentication (e.g. dev mode without accounts).
+	Auth PrivateAuth
 	// AIOn, when set, says whether the assistant is switched on now (feature-ai
 	// can be switched at runtime). While it is off, questions are refused and
 	// nothing goes to a model; the alerts themselves go on.
@@ -686,6 +734,42 @@ func (s *Service) linkFor(cluster string) string {
 		return u
 	}
 	return strings.TrimRight(u, "/") + "/c/" + url.PathEscape(cluster) + "/"
+}
+
+// secretURL builds the one-time Secret viewing link (<PublicURL>/#tgsecret=<token>).
+// Returns "" when PublicURL is not configured as an http(s) URL.
+func (s *Service) secretURL(token string) string {
+	u, err := url.Parse(strings.TrimSpace(s.o.PublicURL))
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		return ""
+	}
+	return strings.TrimRight(strings.TrimSpace(s.o.PublicURL), "/") + "/#tgsecret=" + token
+}
+
+// BotNames returns the sorted unique Telegram bot usernames currently known
+// from enabled clusters' bot states (without leading '@').
+func (s *Service) BotNames(ctx context.Context) []string {
+	snap, err := s.loadSnap(ctx)
+	if err != nil {
+		return nil
+	}
+	seen := map[string]struct{}{}
+	for _, c := range s.clusters() {
+		tok, _, terr := s.tokenFromData(snap.Data, c.ID)
+		if terr != nil {
+			continue
+		}
+		bs, berr := decode[botState](snap.Data, botKey(tokenHash(tok)))
+		if berr == nil && bs.BotName != "" {
+			seen[bs.BotName] = struct{}{}
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for name := range seen {
+		out = append(out, name)
+	}
+	slices.Sort(out)
+	return out
 }
 
 // ---- admin views & mutations ----

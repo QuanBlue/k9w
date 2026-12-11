@@ -183,6 +183,10 @@ type tgCommand struct {
 var botCommands = []tgCommand{
 	{Command: "ask", Description: "Ask the AI assistant about the cluster"},
 	{Command: "new", Description: "Start a fresh conversation (clear memory)"},
+	{Command: "secret", Description: "View a Secret privately via a one-time k9w link"},
+	{Command: "pair", Description: "Pair your Telegram account with k9w (private chat)"},
+	{Command: "lock", Description: "End your 30-minute private-chat window"},
+	{Command: "unpair", Description: "Remove your Telegram pairing"},
 	{Command: "help", Description: "Show commands and usage tips"},
 	{Command: "link", Description: "Link this group with a k9w code"},
 }
@@ -260,4 +264,13 @@ func (c *client) answerCallback(ctx context.Context, id, text string) error {
 
 func (c *client) typing(ctx context.Context, chat int64) {
 	_ = c.call(ctx, "sendChatAction", map[string]any{"chat_id": chat, "action": "typing"}, nil)
+}
+
+// deleteMessage removes a sensitive message (OTP or /pair code) on a best-effort
+// basis. Errors are ignored: tidying is not the security boundary.
+func (c *client) deleteMessage(ctx context.Context, chat, msgID int64) {
+	if msgID == 0 {
+		return
+	}
+	_ = c.call(ctx, "deleteMessage", map[string]any{"chat_id": chat, "message_id": msgID}, nil)
 }

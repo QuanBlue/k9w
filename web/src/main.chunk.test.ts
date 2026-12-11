@@ -11,6 +11,9 @@ vi.mock("./ClusterHost", () => ({ ClusterHost: () => createNode("div") }));
 vi.mock("./auth/LinkScreen", () => {
   throw new Error("chunk gone");
 });
+vi.mock("./auth/TgSecretScreen", () => {
+  throw new Error("tg chunk gone");
+});
 vi.mock("./ws/client", () => ({
   wsURL: () => "ws://localhost/ws",
   WsClient: class {
@@ -47,4 +50,9 @@ it("without BroadcastChannel a rotation is local only, and a link whose setup ca
   const dispose = renderNode(() => createComponent(Root as any, { enroll: "tok-1" }) as any, root);
   await vi.waitFor(() => expect(textOf(root)).toContain(chunkText("the account setup")));
   dispose();
+
+  const root2: Node = createNode("root");
+  const dispose2 = renderNode(() => createComponent(Root as any, { tgSecret: "sec-1" }) as any, root2);
+  await vi.waitFor(() => expect(textOf(root2)).toContain(chunkText("the Secret viewer")));
+  dispose2();
 });

@@ -729,6 +729,12 @@ func (s *Service) sessionFor(ctx context.Context, p payload, now time.Time, touc
 		last = seen
 	}
 	u, err := s.cachedUser(ctx, p.User, now)
+	if err == nil && p.UID == u.ID && p.Epoch > u.SessionEpoch {
+		// Another replica raised the epoch and issued this cookie while our
+		// cache still holds the older copy: refresh once.
+		s.invalidate(p.User)
+		u, err = s.cachedUser(ctx, p.User, now)
+	}
 	if errors.Is(err, store.ErrNotFound) {
 		return Session{}, ErrUnauthenticated
 	}

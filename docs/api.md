@@ -18,6 +18,9 @@ Kubernetes errors are passed through with their HTTP status (403 stays 403).
 | POST | `/api/auth/login` | `{username, password}` → `{next: "change_password" \| "totp" \| "enroll_totp" \| "done", methods?}` (`totp`: give the second factor; `enroll_totp`: enroll one; B.10) |
 | POST | `/api/auth/totp` | `{code}` or `{recoveryCode}` → session established |
 | POST | `/api/auth/totp/enroll` | start enrollment → `{secret, otpauthUrl, passwordRequired}`; confirm with `{code}` (and `{password}` when required) → `{recoveryCodes}` |
+| POST | `/api/auth/totp/change/begin`, `.../finish` | add or replace an authenticator app for an enrolled account (B.2) |
+| POST | `/api/auth/totp/remove` | remove the authenticator app when a usable passkey remains (B.2) |
+| POST | `/api/auth/recovery-codes` | replace all 10 recovery codes (B.2) |
 | POST | `/api/auth/stepup` | `{code}` → new session with a fresh "recently verified" timestamp |
 | GET | `/api/auth/methods` | which second factors can answer for the account (B.10) |
 | POST | `/api/auth/webauthn/login/begin`, `.../finish` | second step of a sign-in with a passkey (B.10) |
@@ -225,6 +228,32 @@ the theme paints before sign-in, and sends a change one second after the last on
   `401 invalid_credentials` and counts toward the session's counter (the fifth failure ends
   the session: `401 unauthenticated`); it never makes the account wait. Success ends
   every other session of the account; the answer carries the caller's new cookie.
+- **Self-service authenticator and recovery codes** ([ADR 0023](decisions/0023-self-service-factors.md)):
+  all four routes require a full session, `X-CSRF-Token`, a matching `Origin` when present,
+  per-address rate limits and a step-up within 5 minutes (`401 stepup_required` otherwise; a
+  recovery-code login is never a step-up). Bodies are JSON, at most 4 KiB, with no unknown
+  fields; responses carry `Cache-Control: no-store`.
+  - `POST /api/auth/totp/change/begin` `{}` → `{secret, otpauthUrl, pending}`. `pending` is a
+    10-minute sealed token bound to the account, session epoch, login and current TOTP state
+    (so a fresh step-up between `begin` and `finish` keeps it usable).
+  - `POST /api/auth/totp/change/finish` `{pending, code}` → `{}`. Single use; verifies `code`
+    under the session's failure budget (five failures end the session without locking the
+    account) and preserves recovery codes. Adding TOTP (for a passkey-only account) keeps other
+    sessions; replacing an existing TOTP raises `SessionEpoch`, ends every other session, sets
+    a new session cookie (fetch the new CSRF token from `/api/me`) and invalidates any open
+    Telegram OTP window or pending Secret link. Errors: `400 bad_request`,
+    `401 pending_expired` (invalid, tampered, wrong account/login/epoch, expired or already
+    used), `401 invalid_credentials` (wrong code). Audited as `totp_enroll` with
+    `step=added|replaced`.
+  - `POST /api/auth/totp/remove` `{}` → `{}`. Removes TOTP, preserves recovery codes, raises
+    `SessionEpoch`, ends every other session, sets a new session cookie and invalidates any
+    open Telegram OTP window or pending Secret link. Returns `403 totp_not_enrolled` if TOTP is
+    not enabled, and `409 last_factor` unless at least one passkey usable on this host remains.
+    Audited as `totp_enroll` with `step=removed`.
+  - `POST /api/auth/recovery-codes` `{}` → `{recoveryCodes}`. Requires an existing second
+    factor (`401 enroll_required` otherwise), replaces all recovery codes with 10 fresh ones
+    (old codes stop working immediately), returns them once and keeps all sessions open.
+    Audited as `recovery_codes_renew`.
 - Failed login: `401`, code `invalid_credentials`, same body for unknown user and wrong
   password. Refusals carry a `Retry-After` header: `429 locked` (a wait of the name, of the
   name with this address, or of this known device), `429 rate_limited` (the limit per client

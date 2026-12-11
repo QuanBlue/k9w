@@ -684,7 +684,7 @@ const USERS = new Map([
 const sessions = new Map();
 const failures = new Map(); // username -> { n, until }
 const userPrefs = new Map(); // username -> Record<string, string>
-const PREF_KEYS = new Set(["k9w.theme", "k9w.theme.auto", "k9w.ai.model", "k9w.aiDockWidth", "k9w.adminSideWidth", "k9w.text.wrap", "k9w.timezone", "k9w.start"]);
+const PREF_KEYS = new Set(["k9w.theme", "k9w.theme.auto", "k9w.text.wrap", "k9w.guide.seen", "k9w.aiDockWidth", "k9w.adminSideWidth", "k9w.overview.sizes", "k9w.ai.model", "k9w.timezone", "k9w.start"]);
 const MOCK_STARTED_AT = new Date().toISOString();
 const activityLog = []; // newest-first via unshift
 const COOKIE = "__Host-k9w";
@@ -1099,7 +1099,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (pathname === "/api/me/prefs") {
       if (AUTH !== "local" || !s) return apiError(req, res, 404, "not_found", "no account preferences in dev mode");
-      if (req.method === "GET") return json(req, res, 200, { prefs: userPrefs.get(s.user) ?? {} });
+      if (req.method === "GET") return json(req, res, 200, { prefs: userPrefs.get(s.user) ?? {}, saved: userPrefs.has(s.user) });
       if (req.method === "PUT") {
         if (req.headers["x-csrf-token"] !== s.csrf) return apiError(req, res, 403, "csrf", "missing or wrong X-CSRF-Token");
         const body = await readBody(req);

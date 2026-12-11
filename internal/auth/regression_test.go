@@ -85,9 +85,13 @@ func TestRecreatedAccountRejectsOldCookies(t *testing.T) {
 // four pairs of each kind and whose address limit is out of the way.
 func limited(t *testing.T) *harness {
 	smallLoginBounds(t, 4)
-	return newHarness(t, func(o *Options) {
+	h := newHarness(t, func(o *Options) {
 		o.RateLimits = RateLimits{IPBurst: 100000}
 	})
+	// Before the bounds change back: a write of the limits that still waits for
+	// its timer reads them. With nothing pending the timer does nothing.
+	t.Cleanup(h.svc.Close)
+	return h
 }
 
 // smallLoginBounds sets every bound of the sign-in limits to n for the test.
@@ -108,15 +112,17 @@ func failLogins(b *browser, name string, n int) {
 
 func TestInventedNamesCannotDenyLogins(t *testing.T) {
 	for _, n := range []int{4, 5} { // just below the lockout, and locked out
-		h := limited(t)
-		secret := h.addUser("alice", []string{"k9w:viewer"}, true)
-		b := h.browser()
-		for i := range 8 {
-			failLogins(b, "invented"+itoa(i), n)
-		}
-		b.fullLogin("alice", secret)
-		// An invented name is not refused either, so refusals tell nothing.
-		expect(t, b.login("another", wrongPassword), 401, "invalid_credentials")
+		t.Run(itoa(n), func(t *testing.T) {
+			h := limited(t)
+			secret := h.addUser("alice", []string{"k9w:viewer"}, true)
+			b := h.browser()
+			for i := range 8 {
+				failLogins(b, "invented"+itoa(i), n)
+			}
+			b.fullLogin("alice", secret)
+			// An invented name is not refused either, so refusals tell nothing.
+			expect(t, b.login("another", wrongPassword), 401, "invalid_credentials")
+		})
 	}
 }
 

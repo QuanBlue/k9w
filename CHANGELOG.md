@@ -38,6 +38,8 @@ change flags, chart values or the API.
 - **Open in k9w on Telegram alerts** opens the pod, node, volume claim or certificate Secret of the
   alert (or the list filtered to them when a message groups several, each name being a link too)
   instead of the start page. The answer to **Ask AI** under an alert opens the same page.
+- **Telegram `/help` and the "group linked" message** are split into sections (ask, follow up,
+  commands) with an example question, and `/new` and `/help` in them can be tapped.
 
 ## [0.1.5] - 2026-12-10
 

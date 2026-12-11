@@ -30,8 +30,9 @@ const Schema = 2
 
 // The data keys of the store.
 const (
-	keySchema = "schema"
-	keyLease  = "lease"
+	keySchema  = "schema"
+	keyLease   = "lease"
+	keyPrivate = "private"
 
 	// Per-cluster suffixes (also the legacy v1 flat key names).
 	keySettings = "settings"
@@ -454,6 +455,11 @@ func Check(data map[string][]byte) error {
 	}
 	if len(data[keyLease]) > 0 {
 		if _, err := decode[lease](data, keyLease); err != nil {
+			return err
+		}
+	}
+	if len(data[keyPrivate]) > 0 {
+		if _, err := decode[sealedRecord](data, keyPrivate); err != nil {
 			return err
 		}
 	}

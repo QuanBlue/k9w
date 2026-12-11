@@ -2,7 +2,7 @@
 // signed-in account with a personal Telegram account for private Secret viewing and private-chat
 // assistant (ADR 0021). Generating a pairing code and confirming a claim need a recent step-up.
 
-import { createEffect, createSignal, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { createEffect, createSignal, lazy, onCleanup, onMount, Show, Suspense, type JSX } from "solid-js";
 import {
   ApiError,
   cancelTelegramPairCode,
@@ -13,10 +13,22 @@ import {
   unpairTelegram,
   type TelegramPairingStatus,
 } from "../../api";
+import { chunkText, orElse } from "../../components/ChunkFailed";
 import { ConfirmDialog } from "../../components/Dialogs";
 import { formatLocaleDateTime } from "../../timezone";
 import { withStepUp } from "../stepup";
 import "./telegram.css";
+
+const TotpSetupDialog = lazy(
+  orElse(
+    () => import("../totp/TotpSetupDialog"),
+    () => (
+      <p class="auth-err" role="alert">
+        {chunkText("the authenticator setup dialog")}
+      </p>
+    ),
+  ),
+);
 
 export interface TelegramPanelProps {
   onFlash?: (msg: string) => void;
@@ -31,6 +43,7 @@ export default function TelegramPanel(props: TelegramPanelProps): JSX.Element {
   const [copied, setCopied] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   const [confirmUnpair, setConfirmUnpair] = createSignal(false);
+  const [settingUpTotp, setSettingUpTotp] = createSignal(false);
   const [note, setNote] = createSignal("");
   const [err, setErr] = createSignal("");
   let body!: HTMLDivElement;
@@ -158,9 +171,25 @@ export default function TelegramPanel(props: TelegramPanelProps): JSX.Element {
         </Show>
 
         <Show when={status()?.available && !status()!.totpEnabled}>
-          <p class="acct-hint acct-bad">
-            Your account does not have an authenticator app (TOTP) set up. Enroll TOTP before verifying in Telegram private chat.
-          </p>
+          <div class="tgpair-box" data-state="no-totp">
+            <p class="acct-hint acct-bad">
+              Your account does not have an authenticator app set up yet. Set one up before verifying in Telegram private chat.
+            </p>
+            <div class="tgpair-actions">
+              <button
+                type="button"
+                class="btn btn-primary"
+                disabled={busy()}
+                onClick={() => {
+                  setErr("");
+                  setNote("");
+                  setSettingUpTotp(true);
+                }}
+              >
+                &lt;Set up authenticator&gt;
+              </button>
+            </div>
+          </div>
         </Show>
 
         {/* Paired state */}
@@ -279,6 +308,22 @@ export default function TelegramPanel(props: TelegramPanelProps): JSX.Element {
           </div>
         </Show>
       </div>
+      <Show when={settingUpTotp()}>
+        <Suspense fallback={<p class="acct-hint" role="status">Loading…</p>}>
+          <TotpSetupDialog
+            replacing={false}
+            onCancel={() => setSettingUpTotp(false)}
+            onDone={() => {
+              setSettingUpTotp(false);
+              setNote("Authenticator app set up.");
+              props.onFlash?.("Authenticator app set up");
+              void load(false).then(() => {
+                if (alive && !document.querySelector("[data-modal]")) body?.focus?.({ preventScroll: true });
+              });
+            }}
+          />
+        </Suspense>
+      </Show>
       <Show when={confirmUnpair()}>
         <ConfirmDialog
           title="Unpair Telegram"

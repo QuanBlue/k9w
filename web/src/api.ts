@@ -238,7 +238,13 @@ export function parseRetryAfter(v: string | null, now = Date.now()): number | un
 
 const STEPUP_PATH = "/api/auth/stepup";
 /** The auth calls that replace the session cookie (rotateSession). */
-const ROTATING_PATHS: ReadonlySet<string> = new Set([STEPUP_PATH, "/api/auth/webauthn/stepup/finish", "/api/auth/webauthn/credentials/delete"]);
+const ROTATING_PATHS: ReadonlySet<string> = new Set([
+  STEPUP_PATH,
+  "/api/auth/webauthn/stepup/finish",
+  "/api/auth/webauthn/credentials/delete",
+  "/api/auth/totp/change/finish",
+  "/api/auth/totp/remove",
+]);
 
 /** Fetches the CSRF token of the current cookie; false unless it is still the same account. */
 async function refreshSession(background?: boolean): Promise<boolean> {
@@ -567,6 +573,41 @@ export const enrollStart = () =>
 /** password is sent only when the start answer asked for it (enrolling from a full session). */
 export const enrollConfirm = (code: string, password?: string) =>
   request<{ recoveryCodes: string[] }>("/api/auth/totp/enroll", { method: "POST", body: { code, password }, auth: true }).then(keepRecentFailures);
+
+/** Self-service TOTP management and recovery-code renewal (ADR 0024). */
+export const beginTotpChange = () =>
+  request<{ secret: string; otpauthUrl: string; pending: string }>("/api/auth/totp/change/begin", { method: "POST", body: {} });
+
+/**
+ * Confirms adding or replacing an authenticator app. Replacing rotates the session (new cookie,
+ * CSRF token and WebSocket); adding keeps the existing session. Five failures end the session.
+ */
+export async function finishTotpChange(pending: string, code: string, rotate: boolean): Promise<void> {
+  if (!rotate) {
+    await request<object>("/api/auth/totp/change/finish", { method: "POST", body: { pending, code } });
+    return;
+  }
+  try {
+    await rotateSession("/api/auth/totp/change/finish", { pending, code });
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 401 && SESSION_CODES.has(e.code)) reportSessionLost(e.code);
+    throw e;
+  }
+}
+
+/** Removes the authenticator app (requires a usable passkey) and rotates the session. */
+export async function removeTotp(): Promise<void> {
+  try {
+    await rotateSession("/api/auth/totp/remove", {});
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 401 && SESSION_CODES.has(e.code)) reportSessionLost(e.code);
+    throw e;
+  }
+}
+
+/** Replaces all 10 recovery codes and returns the new ones once; keeps all sessions open. */
+export const renewRecoveryCodes = () =>
+  request<{ recoveryCodes: string[] }>("/api/auth/recovery-codes", { method: "POST", body: {} });
 
 /** Verifies a TOTP code as a step-up. */
 export const stepUp = (code: string): Promise<void> => rotateSession(STEPUP_PATH, { code });

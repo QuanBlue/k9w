@@ -131,6 +131,8 @@ function wirePanelDom(panel: Node) {
 
 beforeAll(async () => {
   await Promise.all([
+    import("../auth/totp/TotpPanel"),
+    import("../auth/totp/TotpSetupDialog"),
     import("../auth/passkeys/PasskeysPanel"),
     import("../auth/sessions/SessionsPanel"),
     import("../auth/telegram/TelegramPanel"),
@@ -359,6 +361,8 @@ describe("ProfileView", () => {
       const txt = textOf(t.root);
       expect(txt).toContain("Work Key");
       expect(txt).toContain("10.0.0.2 · Chrome");
+      expect(txt).toContain("10 of 10 left");
+      expect(txt).toContain("Move to a new device");
     });
 
     // Password button opens ChangePasswordDialog
@@ -424,8 +428,8 @@ describe("ProfileView", () => {
     expect(sesFocus).toHaveBeenCalled();
     expect(pkFocus).not.toHaveBeenCalled();
 
-    // 4. Tab / Shift-Tab cycles Sidebar -> Password -> Passkeys -> Sessions -> Sidebar
-    expect(t.view().panes!.count).toBe(4);
+    // 4. Tab / Shift-Tab cycles Sidebar -> Password -> Authenticator -> Recovery -> Passkeys -> Sessions -> Sidebar
+    expect(t.view().panes!.count).toBe(6);
     const pwBtn = findAll(t.root, "button").find((b) => textOf(b).includes("Change password"))!;
     const pwFocus = vi.spyOn(pwBtn, "focus");
     t.view().panes!.go(1); // Password block

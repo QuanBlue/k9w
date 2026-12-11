@@ -334,10 +334,14 @@ describe("PasskeysPanel", () => {
     expect(writeText).toHaveBeenCalledWith("r1\nr2");
     expect(textOf(copyBtn())).toContain("Copy codes");
 
-    // Close CodesDialog via Modal backdrop (onCancel)
+    // Closing CodesDialog via backdrop before checking "saved" asks before losing codes silently
     const backdrops = () => findAll(t.root, "div").filter((d) => String(d.props.class).includes("menu-backdrop"));
     const lastBackdrop = () => backdrops()[backdrops().length - 1]!;
     lastBackdrop().props.onMouseDown({ target: lastBackdrop(), currentTarget: lastBackdrop(), preventDefault: vi.fn() });
+    await flush();
+    expect(textOf(t.root)).toContain("Close without saving?");
+    expect(textOf(t.root)).toContain("r1");
+    await findAll(t.root, "form")[0]!.props.onSubmit({ preventDefault: vi.fn() });
     await flush();
     expect(textOf(t.root)).not.toContain("Save your recovery codes");
 

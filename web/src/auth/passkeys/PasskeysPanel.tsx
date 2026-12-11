@@ -7,6 +7,7 @@ import { ApiError, errorText } from "../../api";
 import { ConfirmDialog, Modal, useDiscardGuard } from "../../components/Dialogs";
 import { Hints } from "../../components/MenuBox";
 import { PasswordInput } from "../../components/PasswordInput";
+import { RecoveryCodesDialog } from "../RecoveryCodesDialog";
 import { withStepUp } from "../stepup";
 import { beginRegistration, createCredential, deletePasskey, finishRegistration, labelProblem, listPasskeys, MAX_LABEL, passkeyError, passkeysSupported, renamePasskey, type Passkey, type PasskeyList } from "../webauthn";
 import { keyAction, nextName, whenText } from "./rows";
@@ -17,10 +18,16 @@ export interface PasskeysPanelProps {
   onFlash?: (msg: string) => void;
   /** Called after a passkey is deleted (other sessions end, so a sibling Sessions panel can refresh). */
   onChanged?: () => void;
+  /** Called whenever the passkey/factor list is loaded so sibling Authenticator/Recovery blocks stay in sync. */
+  onData?: (data: PasskeyList) => void;
+  /** Called whenever loading the passkey/factor list fails or clears its error. */
+  onLoadError?: (err: string) => void;
   /** Focus this panel when mounted and when its list finishes loading (e.g. opened via :passkeys). */
   autoFocus?: boolean;
   /** Exposes an imperative focus + scroll handle to the parent view. */
   focusRef?: (fn: () => void) => void;
+  /** Exposes a reload handle so sibling security panels can refresh the list after changes. */
+  reloadRef?: (fn: () => void) => void;
 }
 
 type Sub = { kind: "add" } | { kind: "rename"; key: Passkey } | { kind: "delete"; key: Passkey } | { kind: "codes"; codes: string[] };
@@ -34,7 +41,10 @@ export default function PasskeysPanel(props: PasskeysPanelProps): JSX.Element {
   const [busy, setBusy] = createSignal(false);
   let body!: HTMLDivElement;
   let alive = true;
-  onCleanup(() => (alive = false));
+  onCleanup(() => {
+    alive = false;
+    setSub(undefined);
+  });
 
   const keys = () => data()?.credentials ?? [];
   const selected = () => keys()[Math.min(sel(), keys().length - 1)];
@@ -71,12 +81,17 @@ export default function PasskeysPanel(props: PasskeysPanelProps): JSX.Element {
       setData(d);
       setSel((i) => Math.max(0, Math.min(i, d.credentials.length - 1)));
       setErr("");
+      props.onLoadError?.("");
+      props.onData?.(d);
     } catch (e) {
-      setErr(errorText(e));
+      const msg = errorText(e);
+      setErr(msg);
+      props.onLoadError?.(msg);
     }
   }
   onMount(() => {
     props.focusRef?.(focusPanel);
+    props.reloadRef?.(() => void load());
     if (props.autoFocus) {
       body.scrollIntoView?.({ block: "nearest" });
       body.focus({ preventScroll: true });
@@ -263,7 +278,15 @@ export default function PasskeysPanel(props: PasskeysPanelProps): JSX.Element {
           />
         )}
       </Show>
-      <Show when={newCodes()}>{(codes) => <CodesDialog codes={codes()} onClose={closeSub} />}</Show>
+      <Show when={newCodes()}>
+        {(codes) => (
+          <RecoveryCodesDialog
+            codes={codes()}
+            hint="Each code signs you in once if you lose your passkey. They are shown only now."
+            onClose={closeSub}
+          />
+        )}
+      </Show>
     </>
   );
 
@@ -438,43 +461,5 @@ function RenameDialog(props: { id: string; current: string; onRenamed: (label: s
       </Modal>
       {guard.dialog()}
     </>
-  );
-}
-
-/** Recovery codes made with the first second factor of an account: shown once. */
-function CodesDialog(props: { codes: string[]; onClose: () => void }): JSX.Element {
-  let copyBtn!: HTMLButtonElement;
-  const [saved, setSaved] = createSignal(false);
-  const [copied, setCopied] = createSignal(false);
-  onMount(() => copyBtn.focus());
-
-  function copyCodes() {
-    void navigator.clipboard?.writeText(props.codes.join("\n")).then(
-      () => setCopied(true),
-      () => {},
-    );
-  }
-
-  return (
-    <Modal title="Save your recovery codes" onCancel={props.onClose}>
-      <div class="auth-form acct-form">
-        <p class="acct-hint">Each code signs you in once if you lose your passkey. They are shown only now.</p>
-        <ul class="codes" aria-label="Recovery codes">
-          <For each={props.codes}>{(c) => <li>{c}</li>}</For>
-        </ul>
-        <label class="check">
-          <input type="checkbox" checked={saved()} onChange={(e) => setSaved(e.currentTarget.checked)} />
-          <span>I have saved these recovery codes</span>
-        </label>
-        <div class="row">
-          <button ref={copyBtn} type="button" class="btn" onClick={copyCodes}>
-            {copied() ? "<Copied>" : "<Copy codes>"}
-          </button>
-          <button type="button" class="btn btn-save" disabled={!saved()} onClick={() => props.onClose()}>
-            &lt;Done&gt;
-          </button>
-        </div>
-      </div>
-    </Modal>
   );
 }

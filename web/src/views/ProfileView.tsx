@@ -25,6 +25,7 @@ import { visible } from "../text/visible";
 import { readWrap, writeWrap } from "../text/wrap";
 import { describeTheme } from "../theme";
 import { personalTimezone, profileTimezoneOptions, setPersonalTimezone, timezoneBadgeLabel } from "../timezone";
+import type { PasskeyList } from "../auth/webauthn";
 import { useEnv, type Env } from "./env";
 import { ProfileGroup, ProfileRow } from "./ProfileParts";
 import "./profile.css";
@@ -54,6 +55,7 @@ function lazyPanel<C extends Component<any>>(load: () => Promise<{ default: C }>
 }
 
 // Each panel is its own lazy chunk, fetched only when its section is opened.
+const TotpPanel = lazyPanel(() => import("../auth/totp/TotpPanel"), "authenticator settings");
 const PasskeysPanel = lazyPanel(() => import("../auth/passkeys/PasskeysPanel"), "the passkeys panel");
 const SessionsPanel = lazyPanel(() => import("../auth/sessions/SessionsPanel"), "the sessions panel");
 const TelegramPanel = lazyPanel(() => import("../auth/telegram/TelegramPanel"), "Telegram pairing");
@@ -278,6 +280,21 @@ function OverviewSection(props: { clusters?: () => readonly ClusterInfo[] | null
   );
 }
 
+function blockIndex(b: SecurityBlock | undefined): number {
+  switch (b) {
+    case "authenticator":
+      return 1;
+    case "recovery":
+      return 2;
+    case "passkeys":
+      return 3;
+    case "sessions":
+      return 4;
+    default:
+      return 0;
+  }
+}
+
 function SecuritySection(props: {
   focusTarget?: () => FocusRequest | undefined;
   takeInitialTarget: () => FocusRequest | undefined;
@@ -287,14 +304,32 @@ function SecuritySection(props: {
   const env = useEnv();
   let root!: HTMLDivElement;
   let pwBtn!: HTMLButtonElement;
+  let focusAuth: (() => void) | undefined;
+  let focusRecovery: (() => void) | undefined;
   let focusPasskeys: (() => void) | undefined;
   let focusSessions: (() => void) | undefined;
+  let reloadPasskeys: (() => void) | undefined;
   let reloadSessions: (() => void) | undefined;
+  const [factors, setFactors] = createSignal<PasskeyList | undefined>(undefined);
+  const [factorsErr, setFactorsErr] = createSignal("");
 
   const initial = props.takeInitialTarget();
   let lastSeq = initial?.seq ?? 0;
   let pendingBlock: SecurityBlock | undefined = initial?.block;
-  const [block, setBlock] = createSignal(initial?.block === "passkeys" ? 1 : initial?.block === "sessions" ? 2 : 0);
+  const [block, setBlock] = createSignal(blockIndex(initial?.block));
+
+  function focusFor(b: SecurityBlock): (() => void) | undefined {
+    switch (b) {
+      case "authenticator":
+        return focusAuth;
+      case "recovery":
+        return focusRecovery;
+      case "passkeys":
+        return focusPasskeys;
+      case "sessions":
+        return focusSessions;
+    }
+  }
 
   function focusBlock(i: number) {
     setBlock(i);
@@ -304,8 +339,12 @@ function SecuritySection(props: {
         pwBtn?.scrollIntoView?.({ block: "nearest" });
         pwBtn?.focus?.({ preventScroll: true });
       } else if (i === 1) {
-        focusPasskeys?.();
+        focusAuth?.();
       } else if (i === 2) {
+        focusRecovery?.();
+      } else if (i === 3) {
+        focusPasskeys?.();
+      } else if (i === 4) {
         focusSessions?.();
       }
     });
@@ -315,14 +354,14 @@ function SecuritySection(props: {
     if (!initial) focusIfFree(root);
   });
 
-  // Handle a new :passkeys / :sessions jump while Security is already mounted.
+  // Handle a new :passkeys / :sessions / checklist jump while Security is already mounted.
   createEffect(() => {
     const t = props.focusTarget?.();
     if (!t || t.seq <= lastSeq) return;
     lastSeq = t.seq;
     props.markConsumed(t.seq);
-    setBlock(t.block === "passkeys" ? 1 : 2);
-    const fn = t.block === "passkeys" ? focusPasskeys : focusSessions;
+    setBlock(blockIndex(t.block));
+    const fn = focusFor(t.block);
     if (fn) {
       pendingBlock = undefined;
       // Double microtask runs after App's prompt onSubmit focusView().
@@ -337,7 +376,7 @@ function SecuritySection(props: {
       ctxs: ["global", "nav"],
       helpTitle: "Security",
       act: makeScrollAct(env, () => root),
-      panes: { count: 3, current: block, go: focusBlock },
+      panes: { count: 5, current: block, go: focusBlock },
     }),
   );
 
@@ -356,9 +395,35 @@ function SecuritySection(props: {
             }
           />
         </ProfileGroup>
-        <ProfileGroup id="profile-sec-passkeys" title="Passkeys" onFocusIn={() => setBlock(1)}>
+        <TotpPanel
+          data={factors}
+          error={factorsErr}
+          onFlash={(m) => env.flash(m)}
+          onFocusBlock={(b) => setBlock(blockIndex(b))}
+          focusAuthRef={(fn) => {
+            focusAuth = fn;
+            if (pendingBlock === "authenticator") {
+              pendingBlock = undefined;
+              queueMicrotask(() => queueMicrotask(() => fn()));
+            }
+          }}
+          focusRecoveryRef={(fn) => {
+            focusRecovery = fn;
+            if (pendingBlock === "recovery") {
+              pendingBlock = undefined;
+              queueMicrotask(() => queueMicrotask(() => fn()));
+            }
+          }}
+          onChanged={({ sessionsEnded }) => {
+            reloadPasskeys?.();
+            if (sessionsEnded) reloadSessions?.();
+          }}
+        />
+        <ProfileGroup id="profile-sec-passkeys" title="Passkeys" onFocusIn={() => setBlock(3)}>
           <PasskeysPanel
             autoFocus={initial?.block === "passkeys"}
+            onData={setFactors}
+            onLoadError={setFactorsErr}
             focusRef={(fn) => {
               focusPasskeys = fn;
               if (pendingBlock === "passkeys") {
@@ -366,11 +431,14 @@ function SecuritySection(props: {
                 queueMicrotask(() => queueMicrotask(() => fn()));
               }
             }}
+            reloadRef={(fn) => {
+              reloadPasskeys = fn;
+            }}
             onFlash={(m) => env.flash(m)}
             onChanged={() => reloadSessions?.()}
           />
         </ProfileGroup>
-        <ProfileGroup id="profile-sec-sessions" title="Sessions" onFocusIn={() => setBlock(2)}>
+        <ProfileGroup id="profile-sec-sessions" title="Sessions" onFocusIn={() => setBlock(4)}>
           <SessionsPanel
             autoFocus={initial?.block === "sessions"}
             focusRef={(fn) => {

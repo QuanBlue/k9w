@@ -40,6 +40,18 @@
 .prof-row-ctrl {
   flex: none;
 }
+.prof-btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.dialog-totp {
+  max-width: 68ch;
+}
+.totp-setup .enroll {
+  margin-top: 4px;
+}
 .prof-select {
   min-width: 24ch;
   max-width: 42ch;

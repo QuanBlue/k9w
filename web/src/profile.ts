@@ -18,7 +18,7 @@ export const SECTIONS = [
 
 export type ProfileSection = (typeof SECTIONS)[number]["id"];
 export type ProfileSectionItem = (typeof SECTIONS)[number];
-export type SecurityBlock = "passkeys" | "sessions";
+export type SecurityBlock = "authenticator" | "recovery" | "passkeys" | "sessions";
 
 export interface ProfileScope {
   /** Signed in with an account (me.mode === "local"). Dev mode shows Preferences only. */
@@ -37,6 +37,11 @@ const ALIASES: Record<string, ProfileSection> = {
   account: "overview",
   password: "security",
   passwd: "security",
+  authenticator: "security",
+  totp: "security",
+  "2fa": "security",
+  recovery: "security",
+  codes: "security",
   passkeys: "security",
   passkey: "security",
   sessions: "security",
@@ -61,6 +66,8 @@ export function parseSection(s: string | undefined): ProfileSection | null {
 export function securityBlockFor(arg: string | undefined): SecurityBlock | undefined {
   if (!arg) return undefined;
   const v = arg.toLowerCase();
+  if (v === "authenticator" || v === "totp" || v === "2fa") return "authenticator";
+  if (v === "recovery" || v === "codes") return "recovery";
   if (v === "passkeys" || v === "passkey") return "passkeys";
   if (v === "sessions" || v === "session") return "sessions";
   return undefined;

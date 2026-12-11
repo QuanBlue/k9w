@@ -53,6 +53,11 @@ describe("profile routes and sections", () => {
     expect(parseSection("theme")).toBe("preferences");
     expect(parseSection("aikeys")).toBe("ai");
 
+    expect(securityBlockFor("authenticator")).toBe("authenticator");
+    expect(securityBlockFor("totp")).toBe("authenticator");
+    expect(securityBlockFor("2fa")).toBe("authenticator");
+    expect(securityBlockFor("recovery")).toBe("recovery");
+    expect(securityBlockFor("codes")).toBe("recovery");
     expect(securityBlockFor("passkeys")).toBe("passkeys");
     expect(securityBlockFor("Passkey")).toBe("passkeys");
     expect(securityBlockFor("sessions")).toBe("sessions");

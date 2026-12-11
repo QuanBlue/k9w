@@ -129,7 +129,7 @@ export const en: Section[] = [
               "A passkey must verify you (PIN, fingerprint or face) to be added or to confirm an action.",
               "It needs HTTPS at a host name, or `localhost`, and works only at the name it was made for. At an IP address use the authenticator app.",
               "A passkey whose use counter goes backwards may be copied: it is disabled and your sessions end.",
-              "An account that started with a passkey cannot add an authenticator app later. You cannot delete your only second factor.",
+              "You can add, move or remove an authenticator app, manage passkeys and make new recovery codes in Profile › Security (`:profile security`). You cannot remove your last usable second factor.",
             ],
           },
           { tip: "Add a second passkey or keep the app: a recovery code signs you in but cannot confirm changes.", need: "passkeys" },

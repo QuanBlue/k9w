@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../api";
 import { createComponent, createNode, findAll, render, textOf } from "../../test/renderer";
 import TelegramPanel from "./TelegramPanel";
@@ -9,6 +9,8 @@ const h = vi.hoisted(() => ({
   cancelTelegramPairCode: vi.fn(),
   confirmTelegramPairing: vi.fn(),
   unpairTelegram: vi.fn(),
+  beginTotpChange: vi.fn(),
+  finishTotpChange: vi.fn(),
   withStepUp: vi.fn((fn: () => Promise<unknown>) => fn()),
 }));
 
@@ -19,7 +21,13 @@ vi.mock("../../api", async (orig) => ({
   cancelTelegramPairCode: (...a: unknown[]) => h.cancelTelegramPairCode(...a),
   confirmTelegramPairing: (...a: unknown[]) => h.confirmTelegramPairing(...a),
   unpairTelegram: (...a: unknown[]) => h.unpairTelegram(...a),
+  beginTotpChange: (...a: unknown[]) => h.beginTotpChange(...a),
+  finishTotpChange: (...a: unknown[]) => h.finishTotpChange(...a),
 }));
+
+beforeAll(async () => {
+  await Promise.all([import("../totp/TotpSetupDialog"), import("../qr")]);
+}, 30_000);
 
 vi.mock("../stepup", () => ({
   withStepUp: (fn: () => Promise<unknown>) => h.withStepUp(fn),
@@ -37,6 +45,8 @@ describe("TelegramPanel", () => {
     h.cancelTelegramPairCode.mockReset();
     h.confirmTelegramPairing.mockReset();
     h.unpairTelegram.mockReset();
+    h.beginTotpChange.mockReset();
+    h.finishTotpChange.mockReset();
     h.withStepUp.mockReset().mockImplementation((fn: () => Promise<unknown>) => fn());
     clipboardWrite = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal("navigator", { clipboard: { writeText: clipboardWrite } });
@@ -74,12 +84,31 @@ describe("TelegramPanel", () => {
     expect(textOf(t0.root)).toContain("not available on this server");
     t0.dispose();
 
-    // 2. Full lifecycle: unpaired (no TOTP, no bots) -> generate -> copy -> poll -> claimed -> confirm -> paired -> unpair
+    // 2. Full lifecycle: unpaired (no TOTP, no bots) -> Set up authenticator button works -> generate -> copy -> poll -> claimed -> confirm -> paired -> unpair
     h.getTelegramPairing.mockResolvedValueOnce({ available: true, paired: false, totpEnabled: false, bots: [] });
     const t = mount();
     await flush();
-    expect(textOf(t.root)).toContain("authenticator app (TOTP)");
+    expect(textOf(t.root)).toContain("Set up authenticator");
+    expect(textOf(t.root)).not.toContain("Enroll TOTP");
     expect(textOf(t.root)).toContain("the k9w Telegram bot");
+
+    // Clicking Set up authenticator opens the TOTP setup dialog and reloads Telegram status on completion
+    h.beginTotpChange.mockResolvedValueOnce({
+      secret: "JBSWY3DPEHPK3PXP",
+      otpauthUrl: "otpauth://totp/k9w:alice?secret=JBSWY3DPEHPK3PXP&issuer=k9w",
+      pending: "v1:tg-totp",
+    });
+    h.finishTotpChange.mockResolvedValueOnce(undefined);
+    h.getTelegramPairing.mockResolvedValueOnce({ available: true, paired: false, totpEnabled: true, bots: [] });
+    t.btn("Set up authenticator").props.onClick();
+    await vi.waitFor(() => expect(textOf(t.root)).toContain("JBSW Y3DP EHPK 3PXP"));
+    findAll(t.root, "input")
+      .find((i) => i.props.id === "totp-change-code")!
+      .props.onInput({ currentTarget: { value: "123456" } });
+    await vi.waitFor(() => expect(h.finishTotpChange).toHaveBeenCalledWith("v1:tg-totp", "123456", false));
+    await flush();
+    expect(t.onFlash).toHaveBeenCalledWith("Authenticator app set up");
+    expect(textOf(t.root)).not.toContain("Set up authenticator");
 
     h.createTelegramPairCode.mockResolvedValueOnce({ code: "ABCD-1234", expiresAt: "2030-01-01T00:10:00Z" });
     h.getTelegramPairing.mockResolvedValueOnce({

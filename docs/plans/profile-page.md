@@ -142,7 +142,7 @@ Route `/ns/_/k9w-profile/<section>`; lệnh `:profile [section]`, alias `:me`. S
 
 **Làm gì**
 
-1. ADR `docs/decisions/0023-self-service-factors.md`, thay dòng 60 của ADR 0013.
+1. ADR `docs/decisions/0024-self-service-factors.md`, thay dòng 60 của ADR 0013.
 2. Bốn route `POST` trong `serveAuth`, đều cần phiên đầy đủ, Origin, CSRF và step-up ≤ 5 phút (chép thứ tự kiểm tra của `managePasskey`):
 
 | Route | Body | Trả về | Phiên khác |
@@ -245,7 +245,7 @@ Route `/ns/_/k9w-profile/<section>`; lệnh `:profile [section]`, alias `:me`. S
    - danh sách khoá ở `prefs.go` và `SYNCED_KEYS` khớp nhau (thêm test so hai danh sách nếu chưa có);
    - không route mới nào nhận tên tài khoản từ client.
 3. `/security-review` trên nhánh, trọng tâm Phase 3 và 4.
-4. Tài liệu: `docs/api.md`, `security.md`, `features.md`, `keybindings.md`, `architecture.md`, `wiki/`, hướng dẫn trong app (`guide/en.ts`, kể cả `need`), `CHANGELOG.md`, ADR 0023 vào `decisions/README.md`, mock server `web/mock/server.mjs`.
+4. Tài liệu: `docs/api.md`, `security.md`, `features.md`, `keybindings.md`, `architecture.md`, `wiki/`, hướng dẫn trong app (`guide/en.ts`, kể cả `need`), `CHANGELOG.md`, ADR 0024 vào `decisions/README.md`, mock server `web/mock/server.mjs`.
 5. Cổng chạy một lần cho cả nhánh: `make lint test build size vuln`, helm lint, e2e mọi mode. Push một lần.
 
 ## Thứ tự và khả năng tách

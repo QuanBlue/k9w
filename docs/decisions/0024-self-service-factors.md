@@ -1,4 +1,4 @@
-# 0023 — Self-service authenticator and recovery-code management
+# 0024 — Self-service authenticator and recovery-code management
 
 Status: accepted (supersedes item 1 of Consequences in 0013)
 Date: 2026-12-11

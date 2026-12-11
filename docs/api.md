@@ -229,7 +229,7 @@ the theme paints before sign-in, and sends a change one second after the last on
   `401 invalid_credentials` and counts toward the session's counter (the fifth failure ends
   the session: `401 unauthenticated`); it never makes the account wait. Success ends
   every other session of the account; the answer carries the caller's new cookie.
-- **Self-service authenticator and recovery codes** ([ADR 0023](decisions/0023-self-service-factors.md)):
+- **Self-service authenticator and recovery codes** ([ADR 0024](decisions/0024-self-service-factors.md)):
   all four routes require a full session, `X-CSRF-Token`, a matching `Origin` when present,
   per-address rate limits and a step-up within 5 minutes (`401 stepup_required` otherwise; a
   recovery-code login is never a step-up). Bodies are JSON, at most 4 KiB, with no unknown

@@ -13,7 +13,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/store"
 )
 
-// Self-service TOTP management and recovery-code renewal (ADR 0023).
+// Self-service TOTP management and recovery-code renewal (ADR 0024).
 //
 // Every route requires a full session, CSRF, per-address rate limit and a
 // step-up within AdminStepUpWindow (5 minutes), in the order of managePasskey.

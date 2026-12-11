@@ -10,6 +10,7 @@ import { currentCluster, DEFAULT_CLUSTER } from "./cluster";
 import { ChangePasswordScreen, DeniedScreen, EnrollScreen, ErrorScreen, LoginScreen, RecoveryScreen, StepUpDialog, TotpScreen } from "./auth/AuthScreens";
 import { chunkText, orElse } from "./components/ChunkFailed";
 import { takeEnrollToken } from "./auth/enrollLink";
+import { takeTgSecretToken } from "./auth/tgSecretLink";
 import { clearReturnTo, rememberReturnTo, takeReturnTo } from "./auth/returnTo";
 import { canExtend, clockText, leftText, noteSession, phaseAt, sessionEnd } from "./auth/sessionEnd";
 import { createKeepAlive, installKeepAlive } from "./auth/keepalive";
@@ -34,10 +35,22 @@ const LinkScreen = lazy(
   ),
 );
 
-// Before the router reads the address: the token of an enrollment link leaves it at once.
+const TgSecretScreen = lazy(
+  orElse(
+    () => import("./auth/TgSecretScreen"),
+    () => (
+      <p class="boot" role="alert">
+        {chunkText("the Secret viewer")}
+      </p>
+    ),
+  ),
+);
+
+// Before the router reads the address: the token of an enrollment or Telegram Secret link leaves it at once.
 const enrollToken = takeEnrollToken(window.location, window.history);
+const tgSecretToken = takeTgSecretToken(window.location, window.history);
 // A link pasted into this tab changes the fragment only: load again to take it.
-window.addEventListener("hashchange", () => window.location.hash.startsWith("#enroll=") && window.location.reload());
+window.addEventListener("hashchange", () => (window.location.hash.startsWith("#enroll=") || window.location.hash.startsWith("#tgsecret=")) && window.location.reload());
 
 const router = createRouter(window.history, window.location.pathname, window.location.search, BASE);
 window.addEventListener("popstate", (e) => router.sync(window.location.pathname, window.location.search, e.state));
@@ -101,9 +114,12 @@ function insideFrame(el: HTMLElement): void {
   });
 }
 
-export function Root(props: { enroll?: string } = {}): JSX.Element {
+export function Root(props: { enroll?: string; tgSecret?: string } = {}): JSX.Element {
+  const initialTgSecret = props.tgSecret ?? tgSecretToken;
   const initialEnroll = props.enroll ?? enrollToken;
-  const [st, setSt] = createSignal<AuthState>(initialEnroll ? { s: "link", token: initialEnroll } : { s: "loading" });
+  const [st, setSt] = createSignal<AuthState>(
+    initialTgSecret ? { s: "tgSecret", token: initialTgSecret } : initialEnroll ? { s: "link", token: initialEnroll } : { s: "loading" },
+  );
   const dispatch = (ev: AuthEvent) => {
     // Whose browser state this is must be settled before the app of this account is built.
     if (ev.e === "me") {
@@ -320,6 +336,13 @@ export function Root(props: { enroll?: string } = {}): JSX.Element {
           {(token) => (
             <Suspense>
               <LinkScreen token={token()} dispatch={dispatch} />
+            </Suspense>
+          )}
+        </Match>
+        <Match when={st().s === "tgSecret" && (st() as { token: string }).token}>
+          {(token) => (
+            <Suspense>
+              <TgSecretScreen token={token()} onDone={() => dispatch({ e: "retry" })} />
             </Suspense>
           )}
         </Match>

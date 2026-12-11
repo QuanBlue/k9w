@@ -9,6 +9,8 @@ export type AuthState =
   | { s: "loading"; signedIn?: boolean }
   /** An enrollment link was opened: its owner chooses a password. */
   | { s: "link"; token: string }
+  /** A Telegram one-time Secret link (#tgsecret=) was opened: reveals once without creating a session. */
+  | { s: "tgSecret"; token: string }
   /** resume: the screen shows because the session ended or was missing, so the address is kept for after sign-in. */
   | { s: "login"; notice?: string; resume?: boolean }
   /** A temporary password (set by an admin) must be replaced before anything else. */

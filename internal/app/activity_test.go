@@ -271,6 +271,8 @@ func TestActivityLimitCappedAt200(t *testing.T) {
 	alice := e.client()
 	alice.enroll("alice")
 
+	// The test clock may be half a minute behind the store's, which says when the account was made.
+	e.clock.Advance(time.Minute)
 	for i := range 220 {
 		e.clock.Advance(time.Second)
 		e.app.Audit.Record(audit.Event{

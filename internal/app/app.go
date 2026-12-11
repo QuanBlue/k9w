@@ -602,7 +602,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 			// Any replica serves a port forward (ADR 0015).
 			opts.PortForwards = portforward.NewRecords(central.forwards, log)
 		}
-		opts.AuthHandler = mountActivityAuth(svc.Handler(), svc, cfg, sinks)
+		opts.AuthHandler = mountActivityAuth(svc.Handler(), svc, cfg, sinks, now)
 		adm := http.NewServeMux()
 		adm.Handle("/api/admin/", svc.AdminHandler())
 		if list := auditRoute(cfg, sinks); list != nil {

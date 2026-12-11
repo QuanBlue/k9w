@@ -2,6 +2,7 @@ package audit
 
 import (
 	"fmt"
+	"io"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -27,7 +28,7 @@ func TestNotBeforeHidesWhatIsOlderInFileAndRing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ring := NewRing(50)
+	ring := NewRing(50, born)
 	l := New(io.MultiWriter(f, ring))
 	rec := func(at time.Time, name string) {
 		l.Record(Event{Time: at, User: "alice", Action: SecretReveal, Resource: "v1/secrets", Name: name, Outcome: Success})

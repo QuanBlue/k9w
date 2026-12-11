@@ -130,10 +130,10 @@ const (
 
 // mountActivityAuth wraps the /api/auth/ handler with GET /api/auth/activity,
 // matching telegramAPI.mountAuth.
-func mountActivityAuth(base http.Handler, svc *auth.Service, cfg *config.Config, sinks *auditSinks) http.Handler {
+func mountActivityAuth(base http.Handler, svc *auth.Service, cfg *config.Config, sinks *auditSinks, now func() time.Time) http.Handler {
 	read, meta := auditReader(cfg, sinks)
 	mux := http.NewServeMux()
-	mux.HandleFunc("/api/auth/activity", activityHandler(svc, read, meta))
+	mux.HandleFunc("/api/auth/activity", activityHandler(svc, read, meta, now))
 	mux.Handle("/api/auth/", base)
 	return mux
 }
@@ -141,7 +141,7 @@ func mountActivityAuth(base http.Handler, svc *auth.Service, cfg *config.Config,
 // activityHandler serves GET /api/auth/activity?before=&limit= for the signed-in
 // account only. Events by another actor have sourceIP and detail removed while
 // keeping the actor's name. Unknown query parameters are refused with 400.
-func activityHandler(svc *auth.Service, read auditRead, meta map[string]any) http.HandlerFunc {
+func activityHandler(svc *auth.Service, read auditRead, meta map[string]any, now func() time.Time) http.HandlerFunc {
 	limit := newNetLimiter(activityPerMinute, time.Minute)
 	reads := make(chan struct{}, activityReads)
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -192,7 +192,7 @@ func activityHandler(svc *auth.Service, read auditRead, meta map[string]any) htt
 			}
 			q.Before = t
 		}
-		if wait, ok := limit.allow(sess.Username, svc.Now()); !ok {
+		if wait, ok := limit.allow(sess.Username, now()); !ok {
 			w.Header().Set("Retry-After", strconv.FormatInt(max(int64((wait+time.Second-1)/time.Second), 1), 10))
 			auth.WriteError(w, &auth.Error{Status: http.StatusTooManyRequests, Code: "rate_limited", Message: "too many requests; wait a moment"})
 			return

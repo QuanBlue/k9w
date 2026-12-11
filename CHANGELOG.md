@@ -7,6 +7,13 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Changed
+
+- Admin > Users: the right-click menu of a user has only `Edit` (Enter opens the user's edit modal), `End sessions`
+  and `Delete`; the other actions are in the edit modal, and their keys still work. In the modal, `sign out` is now
+  `end sessions`.
+- The `logout` button is under the k9w logo, next to the session countdown.
+
 ## [0.3.0] - 2026-12-11
 
 ### Added

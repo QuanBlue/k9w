@@ -2,7 +2,7 @@
 
 > What changed in each version, what a release publishes and how it is cut.
 
-**On this page:** [v0.2.0 (2026-12-11)](#v020-2026-12-11) · [v0.1.5 (2026-12-10)](#v015-2026-12-10) · [v0.1.4 (2026-12-09)](#v014-2026-12-09) · [v0.1.3 (2026-12-07)](#v013-2026-12-07) · [Earlier versions](#earlier-versions) · [What a release publishes](#what-a-release-publishes) · [How a release is cut](#how-a-release-is-cut)
+**On this page:** [v0.3.0 (2026-12-11)](#v030-2026-12-11) · [v0.2.0 (2026-12-11)](#v020-2026-12-11) · [v0.1.5 (2026-12-10)](#v015-2026-12-10) · [v0.1.4 (2026-12-09)](#v014-2026-12-09) · [v0.1.3 (2026-12-07)](#v013-2026-12-07) · [Earlier versions](#earlier-versions) · [What a release publishes](#what-a-release-publishes) · [How a release is cut](#how-a-release-is-cut)
 
 All changes: [CHANGELOG.md](https://github.com/QuanBlue/k9w/blob/master/CHANGELOG.md). Downloads: [GitHub Releases](https://github.com/QuanBlue/k9w/releases).
 
@@ -12,6 +12,17 @@ Versions follow Semantic Versioning. Before 1.0, a minor version may change flag
 <img src="images/social-preview.png" alt="k9w: the k9s workflow in your browser" width="800"><br>
 <em>k9w, the k9s workflow in your browser.</em>
 </p>
+
+## v0.3.0 (2026-12-11)
+
+- **Your profile (`:profile`)**: one page for every role with your roles, a security checklist, password, authenticator app, recovery codes, passkeys, sessions, Telegram pairing, preferences (time zone, start page, theme), AI settings and your own recent activity.
+- **Account security messages**: paired accounts get a private Telegram message about a sign-in from a new browser, a changed password or second factor, a locked sign-in or a change by an administrator. On by default for paired accounts.
+- **Changes and Secrets in the private Telegram chat**: ask for a change and approve it in k9w; nothing is applied before that. With **Secrets in private chat** (per cluster, off by default, super-admins only) `/secret` answers with the values and deletes the message after one minute. Those values pass through Telegram.
+- **Helm values that apply**: alert limits, live settings and defaults from Helm are no longer ignored or hidden, and the console says when a saved setting hides them, with a `<Reset to Helm values>` button.
+- **Interface**: clearer warnings and errors, CPU and memory graphs that start with the last hour, and a users table whose menu depends on the row.
+- **Nodes**: the assistant reads node figures from Prometheus or VictoriaMetrics; `rbac.viewNodes` (off by default) lets viewers and editors read nodes.
+
+Read the [upgrade notes](Installation#upgrade) first. Full release notes: [CHANGELOG.md](https://github.com/QuanBlue/k9w/blob/master/CHANGELOG.md).
 
 ## v0.2.0 (2026-12-11)
 

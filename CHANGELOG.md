@@ -7,6 +7,8 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-11
+
 ### Added
 
 - Telegram, private chat: ask for a change and the assistant prepares it with your own rights. The bot shows what
@@ -1580,7 +1582,8 @@ implemented or not verified.
 - Images are published with an SBOM and provenance, signed with cosign (keyless), and the SBOM
   is attested. How to verify them: [docs/security.md](docs/security.md#verify-the-image).
 
-[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/QuanBlue/k9w/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/QuanBlue/k9w/compare/v0.1.5...v0.2.0
 [0.1.5]: https://github.com/QuanBlue/k9w/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/QuanBlue/k9w/compare/v0.1.3...v0.1.4

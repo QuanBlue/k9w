@@ -28,7 +28,7 @@ Fixes go to the default branch (and `edge`) and the next release; older releases
 | Port forwarding | Off |
 | AI assistant | Off |
 | Right-sizing | Off (global runtime switch in Admin > Clusters; `rightsizing.enabled`) |
-| Telegram alerts | Off (per cluster; `alerts.enabled` sets primary default) |
+| Telegram alerts | Off (per cluster; `alerts.enabled` sets primary default; `privateSecrets` off by default) |
 | Secret change history | Off (`history.secrets=true` and Admin > Security switch; values never stored) |
 | Two-factor | Required when login is on |
 
@@ -48,7 +48,7 @@ Fixes go to the default branch (and `edge`) and the next release; older releases
 - **Sealed write-only secrets:** remote cluster credentials, AI provider keys, **per-cluster metrics source credentials** (bound with AAD to the cluster and server fingerprint, cleared if the server changes) and **per-cluster Telegram bot tokens** (bound with AAD to the cluster id, or mounted from `alerts.telegram.existingSecret` for the primary cluster) are encrypted with AES-256-GCM, write-only (never returned by the API or written to logs or audit), and require `k9w:super-admin` plus two-factor step-up to change.
 - **Secret history policy:** object change history (`history.enabled`, on by default for k9w's own cluster) grants k9w's ServiceAccount `list` and `watch` on tracked non-Secret kinds only. **Secrets are not recorded by default:** enabling Secret history requires both `history.secrets=true` in the chart and **Record Secret history** turned on in Admin > Security (super-admin, step-up). Even when on, **Secret values are never stored** — only key names and a keyed truncated HMAC-SHA256 per key — Helm release and ServiceAccount token Secrets are skipped, and Secrets cannot be restored.
 - **Security events (`suspected_attack`):** Admin > Statistics counts likely attacks and deliberate sabotage (credential guessing, probing/overreach, abnormal requests, mass deletes and AI misuse). Crossing a threshold (in 10 minutes, or 10 destructive actions in 5 minutes) flags the IP or user in red and writes one `suspected_attack` audit entry (once per window across replicas). It marks and audits only — nothing is automatically blocked — and can alert a linked Telegram group when its Suspected attack rule is enabled.
-- **Audit:** logins, writes, reveals, shells, port forwards, `suspected_attack` signals, Telegram questions/changes, metrics source changes and admin changes, on standard output.
+- **Audit:** logins, writes, reveals (including `via=telegram`), shells, port forwards, `suspected_attack` signals, Telegram questions/pairings/OTP/Secret requests/changes, metrics source changes and admin changes, on standard output. Pair codes, OTPs, link tokens and Secret values are never logged or audited.
 - **No telemetry.** Besides your API servers, k9w calls only what you configure: AI providers, Prometheus/VictoriaMetrics metrics sources, `api.telegram.org` (outbound long polling only, when alerts are enabled), audit webhook, object storage and kubelets.
 
 <p align="center">

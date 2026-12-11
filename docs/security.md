@@ -527,9 +527,9 @@ Telegram group, or share a bot/group explicitly across clusters.
 **Permissions.** Super-admins (`k9w:super-admin`) and a cluster's own `k9w:cluster-admin` may view
 that cluster's alerts, toggle its on/off switch, edit its rules and limits (`repeatHours`,
 `maxPerHour`), and send a test message. Setting or clearing a cluster's bot token, linking or
-unlinking its Telegram group, and changing its group assistant settings (`chat`, `identity`,
-`model`) are restricted to `k9w:super-admin` with CSRF and a second-factor step-up. Everyone else
-receives `403`. All checks are enforced server-side.
+unlinking its Telegram group, and changing its group assistant settings (`chat`, `privateSecrets`,
+`identity`, `model`) are restricted to `k9w:super-admin` with CSRF and a second-factor step-up.
+Everyone else receives `403`. All checks are enforced server-side.
 
 **What leaves the network.** Alert messages: the cluster name, kinds, namespaces and names of
 objects, container names, restart counts, node condition reasons, volume usage, certificate end
@@ -585,10 +585,49 @@ directly). On remote clusters they use that cluster's stored credential. Protect
 k9w's own objects are left out of the alerts.
 
 **Audit.** `alert_settings`, `alert_switch`, `alert_token`, `telegram_link_code`, `telegram_link`,
-`telegram_unlink`, `alert_test`, and `telegram_question` (Telegram user id and display name, group
+`telegram_unlink`, `alert_test`, `telegram_question` (Telegram user id and display name, group
 id, length of the question, tools used; never the question or the answer) — every record includes
 `cluster=<id>`. The assistant's own `ai_turn` records carry `_telegram` (primary) or
-`_telegram-<cluster>` (remote).
+`_telegram-<cluster>` (remote). Private pairing and Secret links also record `telegram_pair`,
+`telegram_unpair`, `telegram_otp`, `telegram_secret_request`, and `secret_reveal` with
+`via=telegram tg_user=<id> cluster=<id>`. Pair codes, OTPs, link tokens and Secret values never
+appear in logs, errors or audit records.
+
+**Private Secret links and paired private chat (opt-in).** Groups never read Secrets regardless of
+who asks or what role the group assistant holds. When a super-admin turns on both server-wide
+`feature-secret-reveal` and per-cluster `privateSecrets` (off by default), a person with a paired
+k9w account can request a named Secret via `/secret [cluster] <ns>/<name>` or via the button added
+under a group assistant refusal (group text never reveals whether a Secret exists). Secret values
+never go to Telegram, the bot token or the AI model:
+
+- **Pairing (`:telegram`).** One k9w account pairs with one Telegram user ID. Creating a 10-minute
+  one-time code and confirming the claim in k9w both require a recent step-up; k9w displays the
+  claiming Telegram display name, handle and numeric ID before confirmation so an attacker who
+  intercepts a code cannot pair silently. Only private chats where `chat.type == "private"` and
+  `chat.id == from.id` are accepted; bots and `GroupAnonymousBot` are always ignored. Deleting or
+  recreating an account removes its pairing, and super-admins can unpair any account from Users.
+- **TOTP verification in private chat.** Every Secret link or private-chat question requires a fresh
+  6-digit TOTP code sent to the bot (deleted best-effort via `deleteMessage`). Codes share the
+  account's single-use `LastStep` compare-and-swap with web login and step-up so no code can be
+  replayed across Telegram and the browser. Wrong OTP attempts are limited to 5 tries in 15 minutes
+  per Telegram user in a separate counter that never locks web sign-in. A valid OTP opens a
+  30-minute window bound to the account ID, session epoch and TOTP secret fingerprint; `/lock`,
+  unpairing, password change, disabling the account, or resetting TOTP invalidates it immediately.
+- **One-time browser view (`#tgsecret=`).** Each link carries a 32-byte random token in the URL
+  fragment (never sent to HTTP logs or servers on page load), stored only as a SHA-256 hash in the
+  sealed `private` record (`AES-256-GCM` under `TokenKey` with AAD `k9w/alerts-private/v1`; tampered
+  records fail closed and never silently reset). Links expire after 60 seconds and are single-use
+  via compare-and-swap. The browser does not redeem on load (protecting against link previews): the
+  user presses **Show Secret**, which sends a public `POST /api/auth/telegram-secret` (Origin check,
+  per-IP rate limit, `Cache-Control: no-store`, no session cookie, one identical `403 invalid_link`
+  for unknown/expired/used tokens). Redeem consumes the token first and then runs the full server
+  gate in order: pairing/window validity, cluster access, namespace/object protection (hiding k9w's
+  own Secrets), live `feature-secret-reveal`, live per-cluster `privateSecrets`, Kubernetes RBAC
+  impersonated as the paired user, and `secret_reveal` audit. Values are cleared from browser state
+  and the DOM after 60 seconds, on **Hide** / `Esc`, or when the tab is hidden.
+- **Private-chat assistant.** Free-text messages inside an active 30-minute window run as the paired
+  user's own k9w identity and Kubernetes RBAC, still read-only and still wrapped so no Secret is
+  read, under the existing per-user/per-hour rate limits.
 
 **Conversations** (one per reply thread) are sealed and kept like those of the web: 7 days, the
 10 newest per cluster.

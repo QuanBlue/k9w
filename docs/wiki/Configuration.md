@@ -123,6 +123,8 @@ Configured independently per cluster in Admin > Clusters (`n`).
 | `alerts.publicURL` | `""` | `--alerts-public-url` | Base URL for links in Telegram messages (empty: `externalURL`) |
 | `alerts.certificateExpiry` | `false` | — | Grants k9w's ServiceAccount `list` on Secrets cluster-wide to check TLS certificate expiry dates |
 
+Per-cluster **Private Secret links** (`privateSecrets`, off by default) is toggled live by a `k9w:super-admin` in Admin > Clusters → Alerts and also requires `features.secretReveal` (`--feature-secret-reveal`) to redeem links.
+
 ## Declarative remote clusters (`clusters`)
 
 | Value | Default | Flag | Purpose |

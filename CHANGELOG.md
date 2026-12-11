@@ -25,10 +25,16 @@ change flags, chart values or the API.
   none, keeps the settings that are there. A backup made by this version cannot be restored by an older
   k9w.
 - Rotated credentials of `clusters.remote` (`existingSecret`) apply without restarting the pod.
+- **Telegram pairing, private-chat assistant and one-time Secret links** (ADR 0021):
+  - Pair one k9w account with one personal Telegram account from `:telegram` (or the `telegram` button in the header) using a 10-minute one-time code with step-up and confirmation showing the Telegram name, handle and numeric ID. Super-admins can view and unpair accounts from **Admin > Users**, and deleting or recreating an account clears its pairing.
+  - Private chats with a cluster's bot (`chat.type == "private"` and `chat.id == from.id`; bots and `GroupAnonymousBot` ignored) support `/pair`, `/start`, `/secret [cluster] <ns>/<name>`, `/lock`, `/unpair`, `/new` and `/help`, plus a 6-digit TOTP code that opens a 30-minute window (shared single-use `LastStep` with web login/step-up, separate 5-try/15-min lockout that never locks web sign-in, and immediate invalidation on `/lock`, unpair, password change, disable or TOTP reset).
+  - Free-text questions in private chat inside the window run read-only as the paired user's own k9w identity and Kubernetes RBAC, still never reading Secrets.
+  - Per-cluster **Private Secret links** (`privateSecrets`, off by default, `k9w:super-admin` only) adds `/secret` and a private-view button after a group assistant refusal for a named Secret. After private TOTP verification, the bot sends a 60-second single-use `#tgsecret=<token>` link that opens without creating a session, reveals values only after pressing **Show Secret** (`POST /api/auth/telegram-secret`, enforcing Origin, per-IP rate limit, live `feature-secret-reveal`, live `privateSecrets`, namespace/object protection, cluster access, RBAC and `secret_reveal` audit), and clears values from state and the DOM after 60 seconds, on **Hide** / `Esc`, or when the tab is hidden. Secret values never go to Telegram, the bot token or the AI assistant.
 
 ### Fixed
 
 - A changed `exec-idle-timeout` also applies to shells that are already open.
+- The Telegram group assistant's Secret refusal no longer tells users their account lacks rights: group guard refusals are relayed verbatim explaining that the group never reads Secrets regardless of who asks and without suggesting `kubectl`.
 
 ### Changed
 

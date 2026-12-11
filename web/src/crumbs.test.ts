@@ -14,6 +14,8 @@ describe("crumbsFor", () => {
     expect(crumbsFor({ route: { ns: "default", resource: "can-i" }, stack: [] }).map((c) => c.label)).toEqual(["can-i"]);
     expect(crumbsFor({ route: { ns: "default", resource: "can-i", name: "bob" }, stack: [] }).map((c) => c.label)).toEqual(["can-i", "bob"]);
     expect(crumbsFor({ route: { ns: "_", resource: "admin", name: "audit" }, stack: [] }).map((c) => c.label)).toEqual(["admin", "audit"]);
+    expect(crumbsFor({ route: { ns: "_", resource: "k9w-profile", name: "security" }, stack: [] }).map((c) => c.label)).toEqual(["profile", "security"]);
+    expect(crumbsFor({ route: { ns: "_", resource: "k9w-profile" }, stack: [] }).map((c) => c.label)).toEqual(["profile"]);
   });
 
   it("formats helm, logs, previous logs, all-container logs, shell, and containers drill-down", () => {

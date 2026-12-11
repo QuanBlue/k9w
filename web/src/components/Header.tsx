@@ -49,10 +49,8 @@ export interface HeaderProps {
   nsHints: Hint[];
   hints: Hint[];
   onLogout?: () => void;
-  /** Opens "My passkeys" (:passkeys). */
-  onPasskeys?: () => void;
-  /** Opens "Telegram pairing" (:telegram). */
-  onTelegram?: () => void;
+  /** Opens the personal profile page (:profile). */
+  onProfile?: () => void;
   /** Presses a hint's key, for mouse users. */
   onPress?: (key: string) => void;
 }
@@ -202,7 +200,11 @@ export function Header(props: HeaderProps): JSX.Element {
         </dd>
         <dt>User:</dt>
         <dd>
-          {me()?.username ?? "…"}
+          <Show when={me()?.username && props.onProfile} fallback={me()?.username ?? "…"}>
+            <button type="button" class="link hdr-user" tabindex="-1" title="Profile (:profile)" onMouseDown={(e) => e.preventDefault()} onClick={() => props.onProfile?.()}>
+              {me()!.username}
+            </button>
+          </Show>
           <Show when={roleLabel(me())}>
             {(r) => (
               <span class="hdr-role" title="Your role on this cluster: you are limited to these namespaces">
@@ -210,16 +212,6 @@ export function Header(props: HeaderProps): JSX.Element {
                 ({r()})
               </span>
             )}
-          </Show>
-          <Show when={me()?.mode === "local" && props.onPasskeys}>
-            <button type="button" class="link hdr-passkeys" onClick={() => props.onPasskeys?.()} title="My passkeys (:passkeys)">
-              passkeys
-            </button>
-          </Show>
-          <Show when={me()?.mode === "local" && props.onTelegram}>
-            <button type="button" class="link hdr-telegram" onClick={() => props.onTelegram?.()} title="Telegram pairing (:telegram)">
-              telegram
-            </button>
           </Show>
           <Show when={me()?.mode === "local" && props.onLogout}>
             <button type="button" class="link logout" onClick={() => props.onLogout?.()} title="Sign out (:logout)">

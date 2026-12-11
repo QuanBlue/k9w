@@ -1,6 +1,7 @@
 // Parser and autocomplete for the ":" command bar.
 
 import { SECTIONS, parseSection, type AdminSection } from "./admin";
+import { SECTIONS as PROFILE_SECTIONS, parseSection as parseProfileSection, securityBlockFor, type ProfileSection, type SecurityBlock } from "./profile";
 import { CANI_WORDS, parseCanI, type CanIArgs } from "./cani";
 import { isClusterId } from "./cluster";
 import { isNamespace } from "./names";
@@ -31,6 +32,8 @@ export type Command =
   | { kind: "logout"; all: boolean }
   /** The admin console (members of k9w:super-admin or k9w cluster admins), opened at a section. */
   | { kind: "admin"; section: AdminSection }
+  /** Personal profile page (:profile [section], :me [section]). */
+  | { kind: "profile"; section: ProfileSection; block?: SecurityBlock }
   /** Change the signed-in user's password. */
   | { kind: "passwd" }
   /** "My passkeys": add, rename and delete the signed-in user's passkeys. */
@@ -56,7 +59,7 @@ const ALL_NS = new Set(["all", "_all", "-a", "--all-namespaces"]);
 /** The address segment of the bookmarks list (/ns/_/k9w-bookmarks): not a Kubernetes resource. */
 export const BOOKMARKS_RES = "k9w-bookmarks";
 
-export const BUILTINS = ["overview", "ov", "home", "help", "guide", "about", "version", "quit", "q", "logout", "logout-all", "theme", "users", "admin", "audit", "settings", "aiadmin", "stats", "statistics", "backup", "passwd", "passkeys", "sessions", "telegram", "ctx", "context", "cluster", "rbac", "pulses", "pulse", "pu", "bookmarks", "bm", "xray", ...CANI_WORDS];
+export const BUILTINS = ["overview", "ov", "home", "help", "guide", "about", "version", "quit", "q", "logout", "logout-all", "theme", "users", "admin", "audit", "settings", "aiadmin", "stats", "statistics", "backup", "profile", "me", "passwd", "passkeys", "sessions", "telegram", "ctx", "context", "cluster", "rbac", "pulses", "pulse", "pu", "bookmarks", "bm", "xray", ...CANI_WORDS];
 export const PORT_FORWARD_WORDS = ["portforwards", "pf"];
 export const RIGHTSIZING_WORDS = ["rightsizing", "rsz"];
 const THEME_NAMES = [...THEMES.map((t) => t.id), "auto"];
@@ -137,6 +140,13 @@ export function parseCommand(input: string, reg: Registry, opts: CommandOpts = {
   if (cmd === "aiadmin") return { kind: "admin", section: "ai" };
   if (cmd === "stats" || cmd === "statistics") return { kind: "admin", section: "stats" };
   if (cmd === "backup" || cmd === "backups") return args.length === 0 ? { kind: "admin", section: "backup" } : { kind: "error", message: "usage: :backup" };
+  if (cmd === "profile" || cmd === "me") {
+    if (args.length === 0) return { kind: "profile", section: "overview" };
+    const section = args.length === 1 ? parseProfileSection(args[0]) : null;
+    if (!section) return { kind: "error", message: `usage: :profile [${PROFILE_SECTIONS.map((s) => s.id).join("|")}]` };
+    const block = securityBlockFor(args[0]);
+    return block ? { kind: "profile", section, block } : { kind: "profile", section };
+  }
   if (opts.ai && cmd === "aikeys") return args.length === 0 ? { kind: "aikeys" } : { kind: "error", message: "usage: :aikeys" };
   if (cmd === "passwd" || cmd === "password") return { kind: "passwd" };
   if (cmd === "passkeys" || cmd === "passkey") return args.length === 0 ? { kind: "passkeys" } : { kind: "error", message: "usage: :passkeys" };
@@ -239,6 +249,12 @@ export function completions(input: string, reg: Registry, namespaces: readonly s
   if (head === "theme") return THEME_NAMES.filter((t) => t.startsWith(p) && t !== p).map((t) => prefix + t);
   if (head === "ctx" || head === "context" || head === "contexts" || head === "cluster") return (opts.clusters ?? []).filter((t) => t.startsWith(p) && t !== p).map((t) => prefix + t);
   if (head === "admin") return SECTIONS.map((s) => s.id as string).filter((t) => t.startsWith(p) && t !== p).map((t) => prefix + t);
+  if (head === "profile" || head === "me") {
+    return PROFILE_SECTIONS.filter((s) => s.id !== "ai" || opts.ai)
+      .map((s) => s.id as string)
+      .filter((t) => t.startsWith(p) && t !== p)
+      .map((t) => prefix + t);
+  }
   const isNs = head === "ns" || head === "namespace" || head === "namespaces" || head === "pulses" || head === "pulse" || head === "pu" || RIGHTSIZING_WORDS.includes(head) || CANI_WORDS.includes(head);
   const r = isNs ? null : reg.resolve(head);
   if (!isNs && !(r && "ok" in r && r.ok.namespaced)) return [];

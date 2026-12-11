@@ -1,9 +1,4 @@
-/* "My passkeys" dialog (:passkeys) and "My sessions" dialog (:sessions) */
-.dialog-confirm.dialog-wide-logins,
-.menu-dialog.dialog-wide-logins {
-  width: min(760px, 95vw);
-  max-width: 95vw;
-}
+/* Passkeys panel and Sessions panel (Profile > Security) */
 .passkeys {
   outline: none;
 }
@@ -16,8 +11,9 @@
   border: 1px solid var(--input-border);
   outline: none;
 }
+.passkeys-list:focus,
 .passkeys-list:focus-visible {
-  border-color: var(--title);
+  border-color: var(--border-focus);
 }
 .passkeys-row {
   display: grid;
@@ -41,6 +37,11 @@
   background: color-mix(in srgb, var(--cursor-bg) 16%, transparent);
 }
 .passkeys-row.passkeys-sel {
+  background: color-mix(in srgb, var(--cursor-bg) 35%, transparent);
+  color: var(--text);
+}
+.passkeys-list:focus .passkeys-row.passkeys-sel,
+.passkeys-list:focus-within .passkeys-row.passkeys-sel {
   background: var(--cursor-bg);
   color: var(--cursor-fg);
 }

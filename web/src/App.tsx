@@ -48,6 +48,7 @@ import { forgetLinks, PF_RES } from "./portforward";
 import { RIGHTSIZING_RES } from "./rightsizing";
 import { updateAvailable, UPDATE_TEXT } from "./version";
 import { adminRoute, adminSpec, type AdminSection } from "./admin";
+import { PROFILE_RES, profileRoute, profileSpec, type ProfileSection, type SecurityBlock } from "./profile";
 import { Splitter } from "./components/Splitter";
 import { TextView, type TextKind } from "./views/TextView";
 import type { WsClient } from "./ws/client";
@@ -57,6 +58,7 @@ import { visible } from "./text/visible";
 // Rarely used views and dialogs are chunks of their own (components/Lazy.tsx), so that the
 // first paint of a table never waits for them and they cost nothing until they are opened.
 const AdminView = lazyView(() => import("./views/AdminView").then((m) => ({ default: m.AdminView })), "Admin", "the admin console");
+const ProfileView = lazyView(() => import("./views/ProfileView"), "Profile", "the profile page");
 const PulsesView = lazyView(() => import("./views/PulsesView").then((m) => ({ default: m.PulsesView })), "Pulses", "the Pulses dashboard");
 const HelmHistory = lazyView(() => import("./views/HelmHistory").then((m) => ({ default: m.HelmHistory })), "History", "the Helm release history");
 const XRayView = lazyView(() => import("./views/XRayView").then((m) => ({ default: m.XRayView })), "XRay", "the xray view");
@@ -125,24 +127,6 @@ const CanIView = lazyView(() => import("./views/CanIView"), "CanI", "the can-i v
 // So is the list of port forwards (:pf), which only some servers offer.
 const RightSizingView = lazyView(() => import("./views/RightSizingView"), "Right-sizing", "the right-sizing suggestions");
 const PortForwardsView = lazyView(() => import("./views/PortForwardsView"), "PortForwards", "the list of port forwards");
-// "My passkeys" (:passkeys): its own chunk too.
-const PasskeysDialog = lazyDialog(
-  () => import("./auth/passkeys/PasskeysDialog"),
-  "the passkey dialog",
-  (p) => p.onClose(),
-);
-// "My sessions" (:sessions): its own chunk too.
-const SessionsDialog = lazyDialog(
-  () => import("./auth/sessions/SessionsDialog"),
-  "the session list",
-  (p) => p.onClose(),
-);
-// "Telegram pairing" (:telegram): its own chunk too.
-const TelegramDialog = lazyDialog(
-  () => import("./auth/telegram/TelegramDialog"),
-  "Telegram pairing",
-  (p) => p.onClose(),
-);
 type AiMode = "off" | "panel" | "full";
 // The aggregated logs of a workload's pods are their own chunk.
 const MultiLogsView = lazyView(() => import("./views/MultiLogsView"), "Logs", "the logs of all pods");
@@ -153,8 +137,8 @@ const BookmarkDialog = lazyDialog(
   "the bookmarks",
   (p) => p.onDone(),
 );
-/** Views that get the "a" key: lists, describe/YAML and logs; not account administration. */
-const canAssist = (ctxs: readonly KeyCtx[]) => (ctxs.includes("table") || ctxs.includes("text") || ctxs.includes("logs")) && !ctxs.includes("users") && !ctxs.includes("admin");
+/** Views that get the "a" key: lists, describe/YAML and logs; not account administration or profile. */
+const canAssist = (ctxs: readonly KeyCtx[]) => (ctxs.includes("table") || ctxs.includes("text") || ctxs.includes("logs")) && !ctxs.includes("users") && !ctxs.includes("admin") && !ctxs.includes("profile");
 
 type Flash = { text: string; level: FlashLevel };
 /** How long a flash message stays; a bar under it counts down the same time. */
@@ -174,6 +158,7 @@ type ViewSpec =
   | { kind: "rules"; res: ResourceInfo }
   | { kind: "xray"; res: ResourceInfo }
   | { kind: "admin"; section: AdminSection }
+  | { kind: "profile"; section: ProfileSection }
   | { kind: "pulses" }
   | { kind: "overview" }
   | { kind: "bookmarks" }
@@ -211,9 +196,8 @@ export function App(props: AppProps): JSX.Element {
   const [aboutOpen, setAboutOpen] = createSignal(false);
   const [pwOpen, setPwOpen] = createSignal(false);
   const [keysOpen, setKeysOpen] = createSignal(false);
-  const [passkeysOpen, setPasskeysOpen] = createSignal(false);
-  const [sessionsOpen, setSessionsOpen] = createSignal(false);
-  const [telegramOpen, setTelegramOpen] = createSignal(false);
+  const [profileTarget, setProfileTarget] = createSignal<{ block: SecurityBlock; seq: number } | undefined>(undefined);
+  let profileTargetSeq = 0;
   const [themeOpen, setThemeOpen] = createSignal(false);
   const [diagOpen, setDiagOpen] = createSignal(false);
   // The view being bookmarked (shift-b), as it was when the key was pressed.
@@ -421,6 +405,14 @@ export function App(props: AppProps): JSX.Element {
     }
     if (adm?.kind === "error") return adm;
     if (adm) return adm;
+    // The personal profile page is not a Kubernetes resource: /ns/_/k9w-profile/<section>.
+    const prof = profileSpec(r, props.me.mode === "local" ? "overview" : "preferences");
+    if (prof?.kind === "redirect") {
+      queueMicrotask(() => router.navigate(prof.route, { replace: true }));
+      return { kind: "loading" };
+    }
+    if (prof?.kind === "error") return prof;
+    if (prof) return prof;
     // Neither are the bookmarks: /ns/_/k9w-bookmarks.
     if (r.resource === BOOKMARKS_RES) {
       return r.name === undefined ? { kind: "bookmarks" } : { kind: "error", message: "bookmarks have no object views; open them with :bm" };
@@ -592,11 +584,11 @@ export function App(props: AppProps): JSX.Element {
     if (router.back()) return;
     const r = route();
     // Deep-linked URLs start with an empty stack; step up the route hierarchy instead of dead-ending.
-    if (r.view !== undefined && r.name !== undefined && r.resource !== "admin" && r.resource !== OVERVIEW_RES) {
+    if (r.view !== undefined && r.name !== undefined && r.resource !== "admin" && r.resource !== PROFILE_RES && r.resource !== OVERVIEW_RES) {
       router.navigate(r.view !== "describe" ? { cluster: r.cluster, ns: r.ns, resource: r.resource, name: r.name } : { cluster: r.cluster, ns: r.ns, resource: r.resource });
       return;
     }
-    if (r.name !== undefined && r.resource !== "admin") {
+    if (r.name !== undefined && r.resource !== "admin" && r.resource !== PROFILE_RES) {
       router.navigate({ cluster: r.cluster, ns: r.ns, resource: r.resource });
       return;
     }
@@ -638,7 +630,7 @@ export function App(props: AppProps): JSX.Element {
   // views report no load in progress (or after RETAIN_MAX_MS).
   let slotEl!: HTMLDivElement;
   const [kept, setKept] = createSignal<ReturnType<typeof snapshotScreen>>(null);
-  const screenKey = () => (spec().kind === "admin" ? "admin" : formatRoute(withoutListState(route())) + "|" + spec().kind);
+  const screenKey = () => (spec().kind === "admin" ? "admin" : spec().kind === "profile" ? "profile" : formatRoute(withoutListState(route())) + "|" + spec().kind);
   let prevKind: string | undefined = untrack(() => spec().kind);
   let prevView: string | undefined = untrack(() => route().view);
   createComputed(
@@ -830,6 +822,9 @@ export function App(props: AppProps): JSX.Element {
         // Inside the console a section change replaces the entry, so Esc still leaves the console.
         router.navigate(adminRoute(c.section), route().resource === "admin" ? { replace: true } : { child: true });
         return;
+      case "profile":
+        openProfile(props.me.mode === "local" ? c.section : "preferences", props.me.mode === "local" ? c.block : undefined);
+        return;
       case "aikeys":
         if (props.me.mode !== "local") {
           setFlash("dev mode has no accounts, so there are no personal API keys", "warn");
@@ -849,21 +844,21 @@ export function App(props: AppProps): JSX.Element {
           setFlash("dev mode has no login, so there are no passkeys", "warn");
           return;
         }
-        setPasskeysOpen(true);
+        openProfile("security", "passkeys");
         return;
       case "sessions":
         if (props.me.mode !== "local") {
           setFlash("dev mode has no login, so there are no sessions", "warn");
           return;
         }
-        setSessionsOpen(true);
+        openProfile("security", "sessions");
         return;
       case "telegram":
         if (props.me.mode !== "local") {
           setFlash("dev mode has no login, so Telegram pairing is unavailable", "warn");
           return;
         }
-        setTelegramOpen(true);
+        openProfile("telegram");
         return;
       case "quit":
         setFlash("k9w runs in a browser tab: close the tab to quit (use :logout to sign out)", "warn");
@@ -885,9 +880,14 @@ export function App(props: AppProps): JSX.Element {
     }
   }
 
+  function openProfile(section: ProfileSection, block?: SecurityBlock) {
+    if (block) setProfileTarget({ block, seq: ++profileTargetSeq });
+    router.navigate(profileRoute(section), route().resource === PROFILE_RES ? { replace: true } : { child: true });
+  }
+
   function focusView() {
     queueMicrotask(() => {
-      const el = document.querySelector<HTMLElement>("#main-grid, #settings-list, .text-view, .log-view, .picker-list, .editor-host .cm-content");
+      const el = document.querySelector<HTMLElement>("#main-grid, #settings-list, #profile-content, .text-view, .log-view, .picker-list, .editor-host .cm-content");
       el?.focus({ preventScroll: true });
     });
   }
@@ -1076,7 +1076,7 @@ export function App(props: AppProps): JSX.Element {
         >
           Skip to the view
         </button>
-        <Header me={env.me} cluster={clusterInfo()} onCluster={() => runCommand("ctx")} onOverview={() => runCommand("overview")} usage={usage()} usageHistory={usageHistory()} diag={diag.report()} diagFailed={diag.failed()} onDiag={openDiag} nsHints={active()?.numHints ?? nsHints()} hints={hints()} onLogout={() => doLogout(false)} onPasskeys={() => runCommand("passkeys")} onTelegram={() => runCommand("telegram")} onPress={press} />
+        <Header me={env.me} cluster={clusterInfo()} onCluster={() => runCommand("ctx")} onOverview={() => runCommand("overview")} usage={usage()} usageHistory={usageHistory()} diag={diag.report()} diagFailed={diag.failed()} onDiag={openDiag} nsHints={active()?.numHints ?? nsHints()} hints={hints()} onLogout={() => doLogout(false)} onProfile={() => runCommand("profile")} onPress={press} />
         <Show when={prompt()} keyed>
           {(kind) => (
             <Prompt
@@ -1101,9 +1101,9 @@ export function App(props: AppProps): JSX.Element {
         </Show>
         <div class="split" classList={{ "split-panel": aiMode() === "panel" }}>
         <div ref={slotEl} class="view-slot" classList={{ "view-hidden": aiMode() === "full" }}>
-        {/* The admin console keeps its sidebar and focus when its section changes. */}
+        {/* The admin console and profile page keep their sidebar and focus when their section changes. */}
         {/* The filter and order of a list live in the address too, and do not rebuild it. */}
-        <Show when={spec().kind === "admin" ? "admin" : formatRoute(withoutListState(route())) + "|" + spec().kind} keyed>
+        <Show when={spec().kind === "admin" ? "admin" : spec().kind === "profile" ? "profile" : formatRoute(withoutListState(route())) + "|" + spec().kind} keyed>
           {(_key) => (
             <Switch>
               <Match when={spec().kind === "loading"}>
@@ -1130,6 +1130,19 @@ export function App(props: AppProps): JSX.Element {
                 {(res) => <EditView route={untrack(route)} res={res()} />}
               </Match>
               <Match when={spec().kind === "admin" && (spec() as { section: AdminSection })}>{(s) => <AdminView section={s().section} />}</Match>
+              <Match when={spec().kind === "profile" && (spec() as { section: ProfileSection })}>
+                {(s) => (
+                  <ProfileView
+                    section={s().section}
+                    clusters={clusters}
+                    clustersError={clustersErr}
+                    focusTarget={profileTarget}
+                    onPassword={() => setPwOpen(true)}
+                    onTheme={() => setThemeOpen(true)}
+                    onApiKeys={() => setKeysOpen(true)}
+                  />
+                )}
+              </Match>
               {/* Keyed by the namespace: choosing another one in the view starts the dashboard afresh. */}
               <Match when={spec().kind === "pulses" && route().ns} keyed>
                 {(_ns) => <PulsesView route={untrack(route)} />}
@@ -1260,6 +1273,7 @@ export function App(props: AppProps): JSX.Element {
                     if (i() >= list.length - 1) return;
                     const r = route();
                     if (r.resource === "admin") router.navigate(adminRoute("users"));
+                    else if (r.resource === PROFILE_RES) router.navigate(profileRoute(props.me.mode === "local" ? "overview" : "preferences"));
                     else if (i() === 0 && r.name !== undefined && r.view !== undefined) router.navigate({ cluster: r.cluster, ns: r.ns, resource: r.resource, name: r.name });
                     else if (r.name !== undefined) router.navigate({ cluster: r.cluster, ns: r.ns, resource: r.resource });
                   }}
@@ -1320,6 +1334,7 @@ export function App(props: AppProps): JSX.Element {
               onTheme={() => setThemeOpen(true)}
               onGuide={() => setGuideOpen(true)}
               onAbout={() => setAboutOpen(true)}
+              onProfile={() => runCommand("profile")}
               onAdmin={isAdmin(props.me) ? () => runCommand("admin") : undefined}
               onAi={aiOn() ? () => (aiMode() === "off" ? openAi("panel") : closeAi()) : undefined}
             />
@@ -1360,15 +1375,6 @@ export function App(props: AppProps): JSX.Element {
               if (changed && aiLoaded) void import("./ai/store").then((m) => m.refreshAiInfo());
             }}
           />
-        </Show>
-        <Show when={passkeysOpen()}>
-          <PasskeysDialog onClose={() => setPasskeysOpen(false)} />
-        </Show>
-        <Show when={sessionsOpen()}>
-          <SessionsDialog onClose={() => setSessionsOpen(false)} />
-        </Show>
-        <Show when={telegramOpen()}>
-          <TelegramDialog onClose={() => setTelegramOpen(false)} onFlash={setFlash} />
         </Show>
         <Show when={themeOpen()}>
           <ThemePicker
@@ -1486,7 +1492,7 @@ export function App(props: AppProps): JSX.Element {
 }
 
 /** Buttons for the keys everyone needs, for people who do not know them yet. */
-function Toolbar(props: { canFilter: boolean; onPress: (key: string) => void; onHelp: () => void; onTheme: () => void; onGuide: () => void; onAbout: () => void; onAdmin?: () => void; onAi?: () => void }): JSX.Element {
+function Toolbar(props: { canFilter: boolean; onPress: (key: string) => void; onHelp: () => void; onTheme: () => void; onGuide: () => void; onAbout: () => void; onProfile: () => void; onAdmin?: () => void; onAi?: () => void }): JSX.Element {
   // A function: the Assistant button goes away when the server says this account may not use it.
   const items = (): { label: string; title: string; run: () => void; on?: () => boolean }[] => [
     { label: "← Back", title: "Back (Esc)", run: () => props.onPress("Escape") },
@@ -1496,6 +1502,7 @@ function Toolbar(props: { canFilter: boolean; onPress: (key: string) => void; on
     { label: "Guide", title: "User guide: how to use k9w (:guide)", run: () => props.onGuide() },
     { label: "About", title: "About k9w: version, license, repository (:about)", run: () => props.onAbout() },
     { label: "Theme", title: "Pick a colour theme (:theme)", run: () => props.onTheme() },
+    { label: "Profile", title: "Personal profile: security, Telegram, preferences (:profile)", run: () => props.onProfile() },
     ...(props.onAdmin ? [{ label: "Admin", title: "Admin console: users, audit log, security and server settings (:admin)", run: props.onAdmin }] : []),
     ...(props.onAi ? [{ label: "Assistant", title: "Ask the AI assistant about this cluster (a, or :ai for full screen)", run: props.onAi }] : []),
   ];

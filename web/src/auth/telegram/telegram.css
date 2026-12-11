@@ -1,4 +1,4 @@
-/* "Telegram pairing" dialog (:telegram) */
+/* Telegram pairing panel (Profile > Telegram) */
 .tgpair {
   outline: none;
 }
@@ -42,10 +42,6 @@
   gap: 8px;
   align-items: center;
   margin-top: 6px;
-}
-.tgpair-keys {
-  margin-right: auto;
-  color: var(--dim);
 }
 .tgpair .auth-notice:empty {
   margin: 0;

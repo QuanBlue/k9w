@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../api";
 import { createComponent, createNode, findAll, render, textOf } from "../../test/renderer";
-import TelegramDialog from "./TelegramDialog";
+import TelegramPanel from "./TelegramPanel";
 
 const h = vi.hoisted(() => ({
   getTelegramPairing: vi.fn(),
@@ -27,7 +27,7 @@ vi.mock("../stepup", () => ({
 
 const flush = () => new Promise<void>((r) => setImmediate(r));
 
-describe("TelegramDialog", () => {
+describe("TelegramPanel", () => {
   let clipboardWrite: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
@@ -54,30 +54,24 @@ describe("TelegramDialog", () => {
     vi.unstubAllGlobals();
   });
 
-  function mount() {
+  function mount(opts: { autoFocus?: boolean } = {}) {
     const root = createNode("root");
-    const onClose = vi.fn();
     const onFlash = vi.fn();
-    const dispose = render(() => createComponent(TelegramDialog as any, { onClose, onFlash }) as any, root);
+    const dispose = render(() => createComponent(TelegramPanel as any, { onFlash, autoFocus: opts.autoFocus ?? true }) as any, root);
     const btn = (label: string) => findAll(root, "button").find((b) => textOf(b).includes(label))!;
-    return { root, onClose, onFlash, dispose, btn };
+    return { root, onFlash, dispose, btn };
   }
 
   it("walks through unavailable, TOTP notice, code generation, copy, polling, claim confirm, paired, and unpair", async () => {
-    // 1. Unavailable state + initial loading
+    // 1. Unavailable state + initial loading (no Modal / Close button)
     let resolveInit!: (v: any) => void;
     h.getTelegramPairing.mockReturnValueOnce(new Promise((r) => (resolveInit = r)));
     const t0 = mount();
     expect(textOf(t0.root)).toContain("Loading");
+    expect(findAll(t0.root, "button").some((b) => textOf(b).includes("Close"))).toBe(false);
     resolveInit({ available: false, paired: false, totpEnabled: false, bots: [] });
     await flush();
     expect(textOf(t0.root)).toContain("not available on this server");
-    t0.btn("Close").props.onClick();
-    expect(t0.onClose).toHaveBeenCalledTimes(1);
-    // Pressing Escape on modal closes via onCancel
-    const modal = findAll(t0.root, "div").find((d) => d.props.role === "dialog")!;
-    modal.props.onKeyDown({ key: "Escape", preventDefault: vi.fn(), stopPropagation: vi.fn(), target: modal });
-    expect(t0.onClose).toHaveBeenCalledTimes(2);
     t0.dispose();
 
     // 2. Full lifecycle: unpaired (no TOTP, no bots) -> generate -> copy -> poll -> claimed -> confirm -> paired -> unpair
@@ -163,6 +157,24 @@ describe("TelegramDialog", () => {
     expect(h.unpairTelegram).toHaveBeenCalledTimes(1);
     expect(t.onFlash).toHaveBeenCalledWith("Telegram account unpaired");
     t.dispose();
+  });
+
+  it("stops the 2 s poll as soon as the panel unmounts", async () => {
+    h.getTelegramPairing.mockResolvedValue({
+      available: true,
+      paired: false,
+      totpEnabled: true,
+      bots: ["k9w_bot"],
+      pending: { expiresAt: "2030-01-01T00:10:00Z", claimed: false },
+    });
+    const t = mount();
+    await flush();
+    expect(h.getTelegramPairing).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(h.getTelegramPairing).toHaveBeenCalledTimes(2);
+    t.dispose();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(h.getTelegramPairing).toHaveBeenCalledTimes(2);
   });
 
   it("handles active code without local text, cancel pending, step-up cancellations, and errors", async () => {

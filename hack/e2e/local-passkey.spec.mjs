@@ -55,8 +55,8 @@ test.afterAll(async () => page?.close());
  */
 const refill = (requests) => page.waitForTimeout(requests * 3_000);
 
-const dialog = () => page.locator(".dialog-passkeys");
-const keyRows = () => dialog().locator("[role=option]");
+const passkeys = () => page.locator("#profile-passkeys");
+const keyRows = () => passkeys().locator("[role=option]");
 const topModal = () => page.locator("[data-modal]").last();
 const usePasskey = () => page.getByRole("button", { name: "<Use passkey>" });
 const authTitle = () => page.locator(".auth-title");
@@ -83,8 +83,8 @@ async function passkeySignIn() {
 
 async function openPasskeys() {
   await command(page, "passkeys");
-  await expect(dialog()).toBeVisible();
-  await expect(dialog().getByText("Loading…")).toHaveCount(0);
+  await expect(passkeys()).toBeVisible();
+  await expect(passkeys().getByText("Loading…")).toHaveCount(0);
 }
 
 /** From the list: a, a name over the suggested one, Enter. */
@@ -94,7 +94,7 @@ async function addPasskey(name) {
   await page.keyboard.type(name);
   await page.keyboard.press("Enter");
   await expect(page.locator(".passkey-add")).toHaveCount(0);
-  await expect(dialog()).toContainText(`passkey "${name}" added`);
+  await expect(passkeys()).toContainText(`passkey "${name}" added`);
 }
 
 test("an account with an authenticator app adds a passkey from :passkeys and renames it", async () => {
@@ -105,8 +105,8 @@ test("an account with an authenticator app adds a passkey from :passkeys and ren
   await loaded(page);
 
   await openPasskeys();
-  await expect(dialog()).toContainText("No passkeys yet");
-  await expect(dialog()).toContainText("It works at localhost only");
+  await expect(passkeys()).toContainText("No passkeys yet");
+  await expect(passkeys()).toContainText("It works at localhost only");
   await addPasskey("laptop");
   await expect(keyRows()).toHaveCount(1);
   await expect(keyRows().first()).toContainText("laptop");
@@ -117,7 +117,7 @@ test("an account with an authenticator app adds a passkey from :passkeys and ren
   expect(made[0].isResidentCredential, "resident key discouraged").toBe(false);
 
   // The same device cannot hold a second passkey of the account.
-  await expect(dialog().locator(".passkeys-list")).toBeFocused();
+  await expect(passkeys().locator(".passkeys-list")).toBeFocused();
   await page.keyboard.press("a");
   await expect(page.locator("#passkey-name")).toHaveValue("My passkey");
   await page.keyboard.press("Enter");
@@ -126,7 +126,7 @@ test("an account with an authenticator app adds a passkey from :passkeys and ren
   await expect(page.locator(".passkey-add")).toHaveCount(0);
 
   // Rename with the keys; leaving with a change asks first.
-  await expect(dialog().locator(".passkeys-list")).toBeFocused();
+  await expect(passkeys().locator(".passkeys-list")).toBeFocused();
   await page.keyboard.press("r");
   await expect(page.locator("#passkey-newname")).toBeFocused();
   await page.keyboard.type("work laptop");
@@ -138,13 +138,15 @@ test("an account with an authenticator app adds a passkey from :passkeys and ren
   await expect(keyRows().first()).toContainText("work laptop");
   await shot(page, "passkeys");
 
-  // Esc closes; the header button opens it again; a click outside closes it.
+  // Esc leaves the profile page; the user name button in the header opens it again.
   await page.keyboard.press("Escape");
-  await expect(dialog()).toHaveCount(0);
-  await page.getByRole("button", { name: "passkeys", exact: true }).click();
+  await expect(passkeys()).toHaveCount(0);
+  await page.locator(".info").getByRole("button", { name: admin.name, exact: true }).click();
+  await expect(page.locator("#profile-side")).toBeVisible();
+  await page.locator("#side-security").click();
   await expect(keyRows()).toHaveCount(1);
-  await page.mouse.click(5, 5);
-  await expect(dialog()).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(passkeys()).toHaveCount(0);
   await signOut(page);
 });
 
@@ -273,7 +275,7 @@ test("deleting a passkey takes it off the sign-in; the session goes on", async (
   await expect(keyRows()).toHaveCount(1);
   await page.keyboard.press("Control+d");
   await topModal().getByRole("button", { name: "<Delete>" }).click();
-  await expect(dialog()).toContainText("deleted; your other sessions have ended");
+  await expect(passkeys()).toContainText("deleted; your other sessions have ended");
   await expect(keyRows()).toHaveCount(0);
   await page.keyboard.press("Escape");
   // The replaced session still works.
@@ -323,10 +325,10 @@ test("a first sign-in can enroll a passkey instead of an app", async () => {
 test("the last second factor stays; a new device is added, then the old passkey goes", async () => {
   await refill(5);
   await openPasskeys();
-  await expect(dialog()).toContainText("This is your only second factor");
+  await expect(passkeys()).toContainText("This is your only second factor");
   await page.keyboard.press("d");
   await topModal().getByRole("button", { name: "<Delete>" }).click();
-  await expect(dialog().locator(".auth-err")).toContainText("only second factor");
+  await expect(passkeys().locator(".auth-err")).toContainText("only second factor");
   await expect(keyRows()).toHaveCount(1);
 
   // Another device.

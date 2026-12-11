@@ -14,7 +14,7 @@ vi.mock("../../test/renderer", async (importOriginal) => {
 });
 
 import { createComponent, createNode, findAll, render, textOf } from "../../test/renderer";
-import PasskeysDialog from "./PasskeysDialog";
+import PasskeysPanel from "./PasskeysPanel";
 
 const flush = () => new Promise<void>((r) => setImmediate(r));
 
@@ -58,7 +58,7 @@ const beginPayload = (extra: Record<string, unknown> = {}) => ({
 
 class FakeInput {}
 
-describe("PasskeysDialog", () => {
+describe("PasskeysPanel", () => {
   beforeEach(() => {
     vi.stubGlobal("HTMLInputElement", FakeInput);
     vi.stubGlobal("PublicKeyCredential", function () {});
@@ -73,12 +73,22 @@ describe("PasskeysDialog", () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  function mount(onFlash?: (m: string) => void) {
+  function mount(opts: { onFlash?: (m: string) => void; onChanged?: () => void; autoFocus?: boolean } = {}) {
     const root = createNode("root");
-    const onClose = vi.fn();
-    const dispose = render(() => createComponent(PasskeysDialog as any, { onClose, onFlash }) as any, root);
+    let focusPanel: (() => void) | undefined;
+    const dispose = render(
+      () =>
+        createComponent(PasskeysPanel as any, {
+          onFlash: opts.onFlash,
+          onChanged: opts.onChanged,
+          autoFocus: opts.autoFocus ?? true,
+          focusRef: (fn: () => void) => (focusPanel = fn),
+        }) as any,
+      root,
+    );
     const body = findAll(root, "div").find((d) => String(d.props.class) === "passkeys auth-form acct-form")!;
     const scrollIntoView = vi.fn();
+    (body as any).scrollIntoView = scrollIntoView;
     (body as any).closest = () => null;
     (body as any).querySelector = (sel: string) => {
       if (sel === ".passkeys-list") return findAll(root, "div").find((d) => d.props.class === "passkeys-list") ?? null;
@@ -93,7 +103,7 @@ describe("PasskeysDialog", () => {
       }
       return null;
     };
-    const key = (k: string, opts: Record<string, unknown> = {}) => {
+    const key = (k: string, extra: Record<string, unknown> = {}) => {
       const e = {
         key: k,
         ctrlKey: false,
@@ -102,12 +112,12 @@ describe("PasskeysDialog", () => {
         target: body,
         preventDefault: vi.fn(),
         stopPropagation: vi.fn(),
-        ...opts,
+        ...extra,
       };
-      body.props.onKeyDown(e);
+      body.props["on:keydown"](e);
       return e;
     };
-    return { root, body, onClose, key, scrollIntoView, dispose };
+    return { root, body, key, scrollIntoView, focusPanel: () => focusPanel?.(), dispose };
   }
 
   it("renders loading, unavailable, unsupported, empty, max, tags, and keyboard/mouse navigation", async () => {
@@ -123,6 +133,8 @@ describe("PasskeysDialog", () => {
     );
     const t = mount();
     expect(textOf(t.root)).toContain("Loading");
+    // No outer Modal wrapper or Close button in panel form
+    expect(findAll(t.root, "button").some((b) => textOf(b).includes("Close"))).toBe(false);
     // Pressing 'a' while loading shows "loading" note; 'r' does nothing
     t.key("a");
     expect(textOf(t.root)).toContain("loading");
@@ -174,12 +186,27 @@ describe("PasskeysDialog", () => {
     await flush();
     expect(textOf(t.root)).not.toContain("Rename passkey");
 
-    // Close button and Modal backdrop call onClose
-    const closeBtn = findAll(t.root, "button").find((b) => textOf(b).includes("Close"))!;
-    closeBtn.props.onClick();
-    const backdrop = findAll(t.root, "div").find((d) => String(d.props.class).includes("menu-backdrop"))!;
-    backdrop.props.onMouseDown({ target: backdrop, currentTarget: backdrop, preventDefault: vi.fn() });
-    expect(t.onClose).toHaveBeenCalledTimes(2);
+    // focusRef scrolls and focuses the list
+    const list = findAll(t.root, "div").find((d) => d.props.class === "passkeys-list")!;
+    const listFocus = vi.spyOn(list, "focus");
+    t.focusPanel();
+    expect(t.scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+    expect(listFocus).toHaveBeenCalled();
+    t.dispose();
+  });
+
+  it("does not steal focus on load when autoFocus is false and focus is elsewhere", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => jsonRes(listPayload())));
+    const other = { tagName: "DIV", closest: (s: string) => (s === ".sessions" ? {} : null) };
+    (document as any).activeElement = other;
+    const t = mount({ autoFocus: false });
+    const bodyFocus = vi.spyOn(t.body, "focus");
+    await flush();
+    const list = findAll(t.root, "div").find((d) => d.props.class === "passkeys-list")!;
+    const listFocus = vi.spyOn(list, "focus");
+    await flush();
+    expect(bodyFocus).not.toHaveBeenCalled();
+    expect(listFocus).not.toHaveBeenCalled();
     t.dispose();
   });
 
@@ -246,7 +273,7 @@ describe("PasskeysDialog", () => {
     );
 
     const onFlash = vi.fn();
-    const t = mount(onFlash);
+    const t = mount({ onFlash });
     await flush();
 
     // Click Add button
@@ -392,7 +419,7 @@ describe("PasskeysDialog", () => {
     await flush();
   });
 
-  it("renames and deletes passkeys including errors, cancelled step-up, and busy guard", async () => {
+  it("renames and deletes passkeys including errors, cancelled step-up, busy guard, and onChanged notification", async () => {
     let renameCall = 0;
     let deleteCall = 0;
     let holdDelete: ((r: Response) => void) | undefined;
@@ -417,7 +444,8 @@ describe("PasskeysDialog", () => {
       }),
     );
 
-    const t = mount();
+    const onChanged = vi.fn();
+    const t = mount({ onChanged });
     await flush();
 
     // Open AddDialog when credentials is non-empty to cover nextName(keys().map(...))
@@ -489,6 +517,7 @@ describe("PasskeysDialog", () => {
     submitConfirm();
     await flush();
     expect(textOf(t.root)).toContain("keep one");
+    expect(onChanged).not.toHaveBeenCalled();
 
     // Delete -> success
     delBtn().props.onClick();
@@ -497,6 +526,7 @@ describe("PasskeysDialog", () => {
     holdDelete!(jsonRes({}));
     await flush();
     expect(textOf(t.root)).toContain('passkey "Laptop" deleted');
+    expect(onChanged).toHaveBeenCalledTimes(1);
     t.dispose();
   });
 });

@@ -29,6 +29,14 @@ change flags, chart values or the API.
 ### Fixed
 
 - A changed `exec-idle-timeout` also applies to shells that are already open.
+### Changed
+
+- **Telegram assistant answers**: one `/ask` now investigates to the end instead of asking whether
+  to look further (up to 6 minutes per question), and answers start with the conclusion, followed by
+  short sections separated by a line, one fact per bullet and at most one icon per heading.
+- **Open in k9w on Telegram alerts** opens the pod, node, volume claim or certificate Secret of the
+  alert (or the list filtered to them when a message groups several, each name being a link too)
+  instead of the start page. The answer to **Ask AI** under an alert opens the same page.
 
 ## [0.1.5] - 2026-12-10
 

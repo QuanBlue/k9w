@@ -139,10 +139,10 @@ func TestGroupingRepeatResolved(t *testing.T) {
 	e.clock.add(61 * time.Second)
 	run()
 	m := e.tg.messages()
-	if len(m) != 1 || !strings.Contains(m[0].Text, "🔴 <b>[default] Crash loop</b> · <code>2</code>") || !strings.Contains(m[0].Text, "• <b>a/one</b>") || !strings.Contains(m[0].Text, "• <b>a/two</b>") || !strings.Contains(m[0].Text, "<code>9 restarts</code>") || !strings.Contains(m[0].Text, "<i>default</i>") || strings.Contains(m[0].Text, "own") {
+	if len(m) != 1 || !strings.Contains(m[0].Text, "🔴 <b>[default] Crash loop</b> · <code>2</code>") || !strings.Contains(m[0].Text, "<b>a/one</b></a>") || !strings.Contains(m[0].Text, "<b>a/two</b></a>") || !strings.Contains(m[0].Text, "<code>9 restarts</code>") || !strings.Contains(m[0].Text, "<i>default</i>") || strings.Contains(m[0].Text, "own") {
 		t.Fatalf("grouped: %+v", m)
 	}
-	if len(m[0].Buttons) != 2 || !strings.HasPrefix(m[0].Buttons[0].Data, "ask:") || m[0].Buttons[1].URL != "https://k9w.example.com/" {
+	if len(m[0].Buttons) != 2 || !strings.HasPrefix(m[0].Buttons[0].Data, "ask:") || m[0].Buttons[1].URL != "https://k9w.example.com/ns/a/pods?filter=one%7Ctwo" {
 		t.Fatalf("buttons: %+v", m[0].Buttons)
 	}
 
@@ -151,6 +151,10 @@ func TestGroupingRepeatResolved(t *testing.T) {
 		Message: &tgMessage{MessageID: 1001, Chat: tgChat{ID: groupID}}}})
 	if len(e.ai.questions) != 1 || e.ai.questions[0].Cluster != primaryID || !strings.Contains(e.ai.questions[0].Data, "a/one") || e.ai.questions[0].Identity.Role != RoleViewer || len(e.tg.callbacks) != 1 {
 		t.Fatalf("ask ai: %+v %v", e.ai.questions, e.tg.callbacks)
+	}
+	// The answer opens what the alert is about.
+	if ans := last(t, e); len(ans.Buttons) != 2 || ans.Buttons[0].URL != "https://k9w.example.com/ns/a/pods?filter=one%7Ctwo" {
+		t.Fatalf("answer buttons: %+v", ans.Buttons)
 	}
 	// From another chat the button does nothing.
 	e.deliver(t, tgUpdate{UpdateID: 9002, Callback: &tgCallback{ID: "cb2", From: tgUser{ID: 3}, Data: m[0].Buttons[0].Data,
@@ -183,7 +187,7 @@ func TestGroupingRepeatResolved(t *testing.T) {
 	}
 	e.clock.add(4 * time.Minute)
 	run()
-	if m := last(t, e); !strings.Contains(m.Text, "✅ <b>[default] Resolved: Crash loop</b> · <code>2</code>") || !strings.Contains(m.Text, "• <b>a/one</b>") || len(m.Buttons) != 1 {
+	if m := last(t, e); !strings.Contains(m.Text, "✅ <b>[default] Resolved: Crash loop</b> · <code>2</code>") || !strings.Contains(m.Text, "<b>a/one</b></a>") || len(m.Buttons) != 1 {
 		t.Fatalf("resolved: %+v", m)
 	}
 	v, _ := e.s.View(t.Context(), primaryID)

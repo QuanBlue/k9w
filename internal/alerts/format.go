@@ -36,6 +36,8 @@ const (
 	quoteOpen       = "<blockquote>"
 	expandQuoteOpen = "<blockquote expandable>"
 	quoteClose      = "</blockquote>"
+	// divider is a Markdown rule ("---"): Telegram has no tag for one.
+	divider = "──────────────"
 )
 
 var (
@@ -47,7 +49,7 @@ var (
 	quoteRE      = regexp.MustCompile(`^[ \t]*>[ \t]?(.*)$`)
 	ruleRE       = regexp.MustCompile(`^[ \t]*(?:[-*_][ \t]*){3,}$`)
 	detailCodeRE = regexp.MustCompile(`(\s*\()?(\b\d+(?:%| restarts?\b)|count=\d+\b)(\))?`)
-	tagRE        = regexp.MustCompile(`</?(?:b|i|s|code|pre|blockquote)(?: expandable)?>`)
+	tagRE        = regexp.MustCompile(`</?(?:b|i|s|code|pre|blockquote|a)(?: expandable| href="[^"]*")?>`)
 )
 
 func escape(s string) string { return html.EscapeString(s) }
@@ -79,6 +81,7 @@ const (
 	lineBullet
 	lineQuote
 	lineCode
+	lineRule
 )
 
 type mdLine struct {
@@ -118,7 +121,9 @@ func lines(md string) []mdLine {
 			continue
 		}
 		switch {
-		case strings.TrimSpace(l) == "" || ruleRE.MatchString(l):
+		case ruleRE.MatchString(l):
+			raw = append(raw, mdLine{kind: lineRule, text: divider})
+		case strings.TrimSpace(l) == "":
 			raw = append(raw, mdLine{kind: lineBlank})
 		case headingRE.MatchString(l):
 			m := headingRE.FindStringSubmatch(l)
@@ -138,10 +143,23 @@ func lines(md string) []mdLine {
 		}
 	}
 	flush()
+	// A rule separates sections on its own: no blank lines around it, and none
+	// at the start, at the end or next to another one.
 	var out []mdLine
+	trim := func() {
+		for len(out) > 0 && (out[len(out)-1].kind == lineBlank || out[len(out)-1].kind == lineRule) {
+			out = out[:len(out)-1]
+		}
+	}
 	for _, l := range raw {
 		if l.kind == lineBlank {
-			if len(out) > 0 && out[len(out)-1].kind != lineBlank {
+			if len(out) > 0 && out[len(out)-1].kind != lineBlank && out[len(out)-1].kind != lineRule {
+				out = append(out, l)
+			}
+			continue
+		}
+		if l.kind == lineRule {
+			if trim(); len(out) > 0 {
 				out = append(out, l)
 			}
 			continue
@@ -150,7 +168,7 @@ func lines(md string) []mdLine {
 			prev := out[len(out)-1]
 			needBlank := false
 			switch {
-			case prev.kind == lineBlank:
+			case prev.kind == lineBlank || prev.kind == lineRule:
 			case l.kind == lineHeading:
 				needBlank = true
 			case prev.kind == lineBullet && l.kind == lineText:
@@ -164,9 +182,7 @@ func lines(md string) []mdLine {
 		}
 		out = append(out, l)
 	}
-	if len(out) > 0 && out[len(out)-1].kind == lineBlank {
-		out = out[:len(out)-1]
-	}
+	trim()
 	return out
 }
 
@@ -324,7 +340,8 @@ func Render(md string) []string {
 	}
 	flush := func() {
 		closeBlock()
-		if s := strings.TrimSpace(b.String()); s != "" {
+		// The end of a message separates as well as a rule does.
+		if s := strings.TrimSpace(strings.TrimSuffix(b.String(), "\n"+divider)); s != "" {
 			chunks = append(chunks, s)
 		}
 		b.Reset()
@@ -337,6 +354,10 @@ func Render(md string) []string {
 				closeBlock()
 				pendingBlank = true
 			}
+			continue
+		}
+		if l.kind == lineRule && (size == 0 || size+units(quoteClose)+units(divider)+1 > room) {
+			flush()
 			continue
 		}
 		wantBlk := blockNone

@@ -201,7 +201,7 @@ k9w is one static binary with a Go backend and an embedded web frontend. It foll
 ## <img src="images/icon-scroll-text.svg" alt="" width="22"> Per-cluster Telegram alerts (opt-in)
 
 - **Configured per cluster** in Admin > Clusters (<kbd>n</kbd>): each cluster has its own switch, bot token, linked Telegram group, rules, thresholds, namespace filters, repeat interval, hourly cap and group assistant settings. Clusters can share a bot token or group explicitly.
-- **Rules:** crash loops, OOM kills, pods Failed, nodes NotReady, volumes almost full (primary cluster, needs `volumeStats.enabled`), TLS certificates expiring (needs `alerts.certificateExpiry`) and suspected attacks (routed per cluster). Grouped within 2 minutes, repeated while open, followed by a "resolved" message. Message footers name the cluster only.
+- **Rules:** crash loops, OOM kills, pods Failed, nodes NotReady, volumes almost full (primary cluster, needs `volumeStats.enabled`), TLS certificates expiring (needs `alerts.certificateExpiry`) and suspected attacks (routed per cluster). Grouped within 2 minutes, repeated while open, followed by a "resolved" message. Message footers name the cluster only. **Open in k9w** opens the object of the alert, or the list filtered to its objects.
 - **Outbound HTTPS only:** long polling to `api.telegram.org` (one poller per unique bot token; with several replicas, one leader polls).
 - **Group assistant:** members of a linked group can ask `/ask <question>`, reply to a bot message, `@mention` the bot or press **Ask AI** under an alert. Read-only under the cluster's configured group role (`viewer` by default) and namespace scope, never reads Secrets, cannot propose or make changes, rate limited and audited without message text.
 

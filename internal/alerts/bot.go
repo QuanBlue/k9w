@@ -20,7 +20,7 @@ import (
 // at most once a day per bot.
 
 const (
-	askTimeout      = 3 * time.Minute
+	askTimeout      = 6 * time.Minute // an answer investigates to the end, in one turn
 	notLinkedText   = "This chat is not linked to k9w."
 	notLinkedHTML   = "ℹ️ <b>Chat not linked</b>\n\nThis chat is not linked to k9w.\n<i>Link it from k9w Admin using</i> <code>/link &lt;code&gt;</code>."
 	invalidCodeHTML = "⚠️ <b>Invalid link code</b>\n\nThat code is not valid or has expired. Generate a new one in k9w."
@@ -40,7 +40,9 @@ type ask struct {
 	chat, replyTo int64
 	conv          string
 	text, data    string
-	user          tgUser
+	// path is the page of the alert the question is about ("": the start page).
+	path string
+	user tgUser
 }
 
 // pollToken reads updates for one bot token until ctx ends. A leader losing
@@ -448,6 +450,7 @@ func (s *Service) onCallback(ctx context.Context, c *client, cb *tgCallback, clu
 				cluster: cid, chat: cb.Message.Chat.ID, replyTo: cb.Message.MessageID, user: cb.From,
 				text: "Analyse this alert: what is wrong, the likely cause, and what to do about it.",
 				data: kindTitles[d.Kind] + " alert:\n" + strings.Join(d.Items, "\n"),
+				path: d.Path,
 			})
 			return
 		}
@@ -581,7 +584,7 @@ func (s *Service) answerOne(ctx context.Context, q ask) {
 	for i, chunk := range chunks {
 		var buttons []button
 		if i == len(chunks)-1 {
-			if u := s.linkFor(q.cluster); u != "" {
+			if u := s.pageFor(q.cluster, q.path); u != "" {
 				buttons = append(buttons, button{Text: "Open in k9w", URL: u})
 			}
 			buttons = append(buttons, button{Text: "New chat", Data: "new:" + q.cluster})

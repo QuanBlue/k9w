@@ -1,0 +1,440 @@
+import { createSignal } from "solid-js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ClusterInfo, Me } from "../api";
+import type { Binding } from "../keys";
+import { notifyPrefsApplied } from "../prefsBus";
+import type { ProfileSection } from "../profile";
+import { createComponent, createNode, findAll, render, textOf, type Node } from "../test/renderer";
+import { readWrap, writeWrap } from "../text/wrap";
+import { EnvCtx, type Env, type ViewHandle } from "./env";
+import ProfileView, { type FocusRequest } from "./ProfileView";
+
+vi.mock("../components/Frame", () => ({
+  Frame: (p: any) => [createNode("frame"), p.children],
+  Banner: (p: any) => [createNode("banner", p.level), p.children],
+}));
+
+vi.mock("../components/Splitter", () => ({
+  Splitter: () => createNode("splitter"),
+}));
+
+const flush = () => new Promise<void>((r) => setImmediate(r));
+
+function jsonRes(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+}
+
+const VIEWER_ME: Me = {
+  username: "vera",
+  groups: ["k9w:viewer", "team-alpha"],
+  features: { readOnly: true, exec: false, secretReveal: false, portForward: false, ai: true },
+  csrfToken: "tok",
+  mode: "local",
+  cluster: "default",
+  clusterId: "default",
+  access: { role: "viewer", all: false, namespaces: ["ns-a", "ns-b"] },
+};
+
+const CLUSTERS: ClusterInfo[] = [
+  { id: "default", displayName: "Primary", server: "https://k8s:6443", primary: true, status: "ok", role: "viewer", all: false, namespaces: ["ns-a", "ns-b"] },
+  { id: "prod", displayName: "Production", server: "https://prod:6443", primary: false, status: "ok", role: "cluster-admin", all: true, label: "PROD", color: "red" },
+  { id: "lab", displayName: "Lab", server: "https://lab:6443", primary: false, status: "unreachable", role: "editor", all: true },
+];
+
+class FakeInput {}
+
+function setupStorage() {
+  const map = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (k: string) => map.get(k) ?? null,
+    setItem: (k: string, v: string) => map.set(k, v),
+    removeItem: (k: string) => map.delete(k),
+  });
+  return map;
+}
+
+function mountProfile(opts: {
+  me?: Me;
+  initialSection?: ProfileSection;
+  clusters?: () => readonly ClusterInfo[] | null;
+  clustersError?: () => string | null;
+  initialTarget?: FocusRequest;
+} = {}) {
+  const [section, setSection] = createSignal<ProfileSection>(opts.initialSection ?? "overview");
+  const [focusTarget, setFocusTarget] = createSignal<FocusRequest | undefined>(opts.initialTarget);
+  let view: ViewHandle | null = null;
+  const flash = vi.fn();
+  const back = vi.fn();
+  const navigate = vi.fn((r: any) => {
+    if (r?.name) setSection(r.name as ProfileSection);
+  });
+  const onPassword = vi.fn();
+  const onTheme = vi.fn();
+  const onApiKeys = vi.fn();
+
+  const env = {
+    me: opts.me ?? VIEWER_ME,
+    router: { navigate },
+    setView: (v: ViewHandle | null) => {
+      view = v;
+    },
+    flash,
+    back,
+  } as unknown as Env;
+
+  const root = createNode("root");
+  const dispose = render(
+    () =>
+      createComponent(EnvCtx.Provider as any, {
+        value: env,
+        get children() {
+          return createComponent(ProfileView as any, {
+            get section() {
+              return section();
+            },
+            clusters: opts.clusters,
+            clustersError: opts.clustersError,
+            focusTarget,
+            onPassword,
+            onTheme,
+            onApiKeys,
+          });
+        },
+      }) as any,
+    root,
+  );
+  return { root, env, flash, back, navigate, section, setSection, setFocusTarget, onPassword, onTheme, onApiKeys, view: () => view!, dispose };
+}
+
+function wirePanelDom(panel: Node) {
+  const scrollIntoView = vi.fn();
+  (panel as any).scrollIntoView = scrollIntoView;
+  (panel as any).closest = (sel: string) => (sel === ".passkeys" ? panel : sel === ".sessions" && String(panel.props.class).includes("sessions") ? panel : null);
+  (panel as any).contains = (el: unknown) => el === panel || findAll(panel, "div").includes(el as Node) || findAll(panel, "button").includes(el as Node);
+  const listEl = findAll(panel, "div").find((d) => d.props.class === "passkeys-list");
+  if (listEl) (listEl as any).closest = (sel: string) => (sel === ".passkeys-list" ? listEl : (panel as any).closest(sel));
+  (panel as any).querySelector = (sel: string) => {
+    if (sel === ".passkeys-list") return findAll(panel, "div").find((d) => d.props.class === "passkeys-list") ?? null;
+    if (sel === ".passkeys-add:not([disabled])") return findAll(panel, "button").find((b) => String(b.props.class).includes("passkeys-add") && !b.props.disabled) ?? null;
+    const m = sel.match(/\[data-row="(\d+)"\]/);
+    if (m) {
+      const row = findAll(panel, "div").find((d) => d.props["data-row"] === Number(m[1]));
+      if (row) (row as any).scrollIntoView = scrollIntoView;
+      return row ?? null;
+    }
+    return null;
+  };
+  return scrollIntoView;
+}
+
+beforeEach(() => {
+  setupStorage();
+  vi.stubGlobal("HTMLInputElement", FakeInput);
+  vi.stubGlobal("PublicKeyCredential", function () {});
+  vi.stubGlobal("navigator", { credentials: { create: vi.fn() }, clipboard: { writeText: vi.fn().mockResolvedValue(undefined) } });
+  vi.stubGlobal("document", {
+    activeElement: null,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("ProfileView", () => {
+  it("allows a viewer to open every section and shows Overview identity and cluster roles", async () => {
+    const t = mountProfile({
+      me: { ...VIEWER_ME, access: { role: "editor", all: false, namespaces: ["ns-a", "ns-b"], nsRoles: { "ns-a": "viewer", "ns-b": "editor" } } },
+      initialSection: "overview",
+      clusters: () => CLUSTERS,
+    });
+
+    // Sidebar lists all 5 sections for viewer with AI enabled
+    const sideItems = findAll(t.root, "li").map((li) => textOf(li));
+    expect(sideItems).toHaveLength(5);
+    expect(sideItems.join(" ")).toContain("Overview");
+    expect(sideItems.join(" ")).toContain("Security");
+    expect(sideItems.join(" ")).toContain("Telegram");
+    expect(sideItems.join(" ")).toContain("Preferences");
+    expect(sideItems.join(" ")).toContain("AI");
+
+    const txt = textOf(t.root);
+    expect(txt).toContain("vera");
+    expect(txt).toContain("k9w:viewer, team-alpha");
+    expect(txt).toContain("Primary");
+    expect(txt).toContain("(current)");
+    expect(txt).toContain("editor in ns-b; viewer in ns-a");
+    expect(txt).toContain("Production");
+    expect(txt).toContain("k9w cluster admin");
+    expect(txt).toContain("Lab");
+    expect(txt).toContain("editor");
+
+    // Number key 4 jumps to Preferences; 5 jumps to AI; Esc goes back
+    t.view().act({ action: "profileSection" } as Binding, { key: "4" } as KeyboardEvent);
+    expect(t.section()).toBe("preferences");
+    t.view().act({ action: "profileSection" } as Binding, { key: "5" } as KeyboardEvent);
+    expect(t.section()).toBe("ai");
+    expect(textOf(t.root)).toContain("Personal API keys");
+    findAll(t.root, "button")
+      .find((b) => textOf(b).includes("Manage API keys"))!
+      .props.onClick();
+    expect(t.onApiKeys).toHaveBeenCalledTimes(1);
+
+    t.view().act({ action: "escape" } as Binding, {} as KeyboardEvent);
+    expect(t.back).toHaveBeenCalledTimes(1);
+    t.dispose();
+  });
+
+  it("loads clusters on its own in Overview when clusters prop is omitted, and handles empty groups / errors", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => jsonRes({ clusters: [] })));
+    const t1 = mountProfile({ me: { ...VIEWER_ME, groups: [] }, initialSection: "overview" });
+    await flush();
+    expect(textOf(t1.root)).toContain("none");
+    expect(textOf(t1.root)).toContain("No clusters available.");
+    t1.dispose();
+
+    vi.stubGlobal("fetch", vi.fn(async () => jsonRes({ error: { code: "err", message: "cluster down" } }, 500)));
+    const t2 = mountProfile({ initialSection: "overview" });
+    await flush();
+    expect(textOf(t2.root)).toContain("Cannot load clusters: 500 cluster down");
+    t2.dispose();
+  });
+
+  it("hides AI when me.features.ai is off and shows a notice if visited directly", () => {
+    const t = mountProfile({
+      me: { ...VIEWER_ME, features: { ...VIEWER_ME.features, ai: false } },
+      initialSection: "ai",
+      clusters: () => [],
+    });
+    expect(findAll(t.root, "li")).toHaveLength(4);
+    expect(textOf(t.root)).toContain("The AI assistant is not enabled for this account.");
+    t.view().act({ action: "escape" } as Binding, {} as KeyboardEvent);
+    expect(t.back).toHaveBeenCalledTimes(1);
+    t.dispose();
+  });
+
+  it("in dev mode shows Preferences only with an explaining line and redirects other sections", async () => {
+    const devMe: Me = { ...VIEWER_ME, mode: "dev", username: "dev", groups: [], features: { ...VIEWER_ME.features, ai: true } };
+    const t = mountProfile({ me: devMe, initialSection: "security" });
+    const sideItems = findAll(t.root, "li");
+    expect(sideItems).toHaveLength(1);
+    expect(textOf(sideItems[0]!)).toContain("Preferences");
+    expect(textOf(t.root)).toContain("Dev mode has no accounts or sign-in: only browser preferences are available here.");
+    await flush();
+    expect(t.navigate).toHaveBeenCalledWith({ ns: "_", resource: "k9w-profile", name: "preferences" }, { replace: true });
+    t.dispose();
+  });
+
+  it("Preferences opens ThemePicker and toggles line wrap via readWrap/writeWrap and onPrefsApplied", () => {
+    writeWrap(false);
+    const t = mountProfile({ initialSection: "preferences" });
+    const themeBtn = findAll(t.root, "button").find((b) => textOf(b).includes("Change theme"))!;
+    themeBtn.props.onClick();
+    expect(t.onTheme).toHaveBeenCalledTimes(1);
+
+    const wrapCb = findAll(t.root, "input").find((i) => i.props.id === "profile-wrap")!;
+    expect(wrapCb.props.checked).toBe(false);
+    wrapCb.props.onChange({ currentTarget: { checked: true } });
+    expect(readWrap()).toBe(true);
+    expect(wrapCb.props.checked).toBe(true);
+
+    // Account prefs sync updates the toggle
+    localStorage.removeItem("k9w.text.wrap");
+    notifyPrefsApplied();
+    expect(wrapCb.props.checked).toBe(false);
+    t.dispose();
+  });
+
+  it("Security stacks Password, Passkeys, and Sessions with strict key isolation between the two lists", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.includes("/credentials")) {
+          return jsonRes({
+            available: true,
+            reason: "",
+            rpId: "localhost",
+            max: 5,
+            totp: true,
+            recoveryCodes: 10,
+            credentials: [
+              { id: "pk1", label: "Work Key", createdAt: "2026-03-01T10:00:00Z", lastUsedAt: "2026-03-02T10:00:00Z", usable: true },
+              { id: "pk2", label: "Backup Key", createdAt: "2026-03-01T10:00:00Z", usable: true },
+            ],
+          });
+        }
+        if (url.includes("/sessions")) {
+          return jsonRes({
+            idleSeconds: 1800,
+            sessions: [
+              { id: "s1", current: true, createdAt: "2026-03-01T10:00:00Z", lastSeenAt: "2026-03-01T10:05:00Z", address: "10.0.0.1", agent: "Firefox" },
+              { id: "s2", current: false, createdAt: "2026-03-01T10:00:00Z", lastSeenAt: "2026-03-01T10:05:00Z", address: "10.0.0.2", agent: "Chrome" },
+            ],
+          });
+        }
+        return jsonRes({});
+      }),
+    );
+
+    const t = mountProfile({ initialSection: "security", initialTarget: { block: "passkeys", seq: 1 } });
+    // Wait for lazy panels and their data fetches to resolve
+    await vi.waitFor(() => {
+      const txt = textOf(t.root);
+      expect(txt).toContain("Work Key");
+      expect(txt).toContain("10.0.0.2 · Chrome");
+    });
+
+    // Password button opens ChangePasswordDialog
+    findAll(t.root, "button")
+      .find((b) => textOf(b).includes("Change password"))!
+      .props.onClick();
+    expect(t.onPassword).toHaveBeenCalledTimes(1);
+
+    const pkPanel = findAll(t.root, "div").find((d) => d.props.id === "profile-passkeys")!;
+    const sesPanel = findAll(t.root, "div").find((d) => d.props.id === "profile-sessions")!;
+    wirePanelDom(pkPanel);
+    wirePanelDom(sesPanel);
+
+    const pkList = findAll(pkPanel, "div").find((d) => d.props.class === "passkeys-list")!;
+    const sesList = findAll(sesPanel, "div").find((d) => d.props.class === "passkeys-list")!;
+    const pkRows = () => findAll(pkPanel, "div").filter((d) => d.props.role === "option");
+    const sesRows = () => findAll(sesPanel, "div").filter((d) => d.props.role === "option");
+
+    const sendKey = (panel: Node, target: Node, key: string) => {
+      const e = { key, ctrlKey: false, metaKey: false, altKey: false, target, preventDefault: vi.fn(), stopPropagation: vi.fn() };
+      panel.props["on:keydown"](e);
+      return e;
+    };
+
+    // 1. Focus on Passkeys: j moves ONLY passkeys; d opens ONLY "Delete passkey" (never "End session")
+    sendKey(pkPanel, pkList, "j");
+    expect(pkRows()[1]!.props["aria-selected"]).toBe(true);
+    expect(sesRows()[0]!.props["aria-selected"]).toBe(true);
+
+    sendKey(pkPanel, pkList, "d");
+    expect(textOf(t.root)).toContain("Delete passkey");
+    expect(textOf(t.root)).toContain("Backup Key");
+    expect(textOf(t.root)).not.toContain("Sign out");
+    expect(textOf(t.root)).not.toContain("this is the session you are using");
+    findAll(t.root, "button")
+      .find((b) => textOf(b).includes("Cancel"))!
+      .props.onClick();
+    await flush();
+
+    // 2. Focus on Sessions: j moves ONLY sessions; a/r are ignored (never open Add/Rename passkey); d opens ONLY "End session"
+    sendKey(sesPanel, sesList, "a");
+    expect(textOf(t.root)).not.toContain("Add a passkey");
+    sendKey(sesPanel, sesList, "r");
+    expect(textOf(t.root)).not.toContain("Rename passkey");
+
+    sendKey(sesPanel, sesList, "j");
+    expect(sesRows()[1]!.props["aria-selected"]).toBe(true);
+    expect(pkRows()[1]!.props["aria-selected"]).toBe(true);
+
+    sendKey(sesPanel, sesList, "d");
+    expect(textOf(t.root)).toContain("Sign out Chrome");
+    expect(textOf(t.root)).not.toContain("Delete passkey");
+    findAll(t.root, "button")
+      .find((b) => textOf(b).includes("Cancel"))!
+      .props.onClick();
+    await flush();
+
+    // 3. Re-focusing via focusTarget while already on Security focuses Sessions without touching Passkeys
+    const sesFocus = vi.spyOn(sesList, "focus");
+    const pkFocus = vi.spyOn(pkList, "focus");
+    t.setFocusTarget({ block: "sessions", seq: 2 });
+    await flush();
+    expect(sesFocus).toHaveBeenCalled();
+    expect(pkFocus).not.toHaveBeenCalled();
+
+    // 4. Tab / Shift-Tab cycles Sidebar -> Password -> Passkeys -> Sessions -> Sidebar
+    expect(t.view().panes!.count).toBe(4);
+    const pwBtn = findAll(t.root, "button").find((b) => textOf(b).includes("Change password"))!;
+    const pwFocus = vi.spyOn(pwBtn, "focus");
+    t.view().panes!.go(1); // Password block
+    await flush();
+    expect(pwFocus).toHaveBeenCalled();
+
+    // Pressing d/a/r on outer Security view (neither list focused) triggers neither list
+    t.view().act({ action: "down" } as Binding, {} as KeyboardEvent);
+    expect(textOf(t.root)).not.toContain("Delete passkey");
+    expect(textOf(t.root)).not.toContain("Sign out");
+    expect(textOf(t.root)).not.toContain("Add a passkey");
+
+    t.view().act({ action: "profileFocus" } as Binding, { shiftKey: false } as KeyboardEvent);
+    await flush();
+    t.dispose();
+  });
+
+  it("Telegram 2 s poll runs only while the Telegram section is shown and stops on section switch", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.includes("/api/auth/telegram")) {
+        return jsonRes({
+          available: true,
+          paired: false,
+          totpEnabled: true,
+          bots: ["k9w_bot"],
+          pending: { expiresAt: "2030-01-01T00:10:00Z", claimed: false },
+        });
+      }
+      return jsonRes({ clusters: [] });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const t = mountProfile({ initialSection: "telegram", clusters: () => [] });
+    await vi.waitFor(() => expect(textOf(t.root)).toContain("Waiting for Telegram confirmation"));
+    const tgCalls = () => fetchMock.mock.calls.filter(([u]) => String(u).includes("/api/auth/telegram")).length;
+    expect(tgCalls()).toBe(1);
+
+    // Poll runs every 2 s while on Telegram
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(tgCalls()).toBe(2);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(tgCalls()).toBe(3);
+
+    // Switch to Overview -> Telegram panel unmounts -> 2 s poll stops immediately
+    t.setSection("overview");
+    await flush();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(tgCalls()).toBe(3);
+
+    t.dispose();
+  });
+
+  it("navigates via sidebar keys and scrolls content with nav keys", async () => {
+    const t = mountProfile({ initialSection: "overview", clusters: () => CLUSTERS });
+    const content = findAll(t.root, "div").find((d) => d.props.id === "profile-content")! as any;
+    content.scrollBy = vi.fn();
+    content.scrollTo = vi.fn();
+    content.clientHeight = 400;
+    content.scrollHeight = 1200;
+
+    // Content scroll keys
+    for (const a of ["down", "up", "pageDown", "pageUp", "top", "bottom"] as const) {
+      t.view().act({ action: a } as Binding, {} as KeyboardEvent);
+    }
+    expect(content.scrollBy).toHaveBeenCalledTimes(4);
+    expect(content.scrollTo).toHaveBeenCalledTimes(2);
+
+    // Enter sidebar focus and step through sections with j/k/G/g/Enter/Escape
+    const adminDiv = findAll(t.root, "div").find((d) => d.props.class === "admin")!;
+    adminDiv.props.onFocusIn({ target: { closest: () => ({}) } });
+    expect(t.view().panes!.current()).toBe(0);
+    t.view().act({ action: "down" } as Binding, {} as KeyboardEvent);
+    expect(t.section()).toBe("security");
+    t.view().act({ action: "bottom" } as Binding, {} as KeyboardEvent);
+    expect(t.section()).toBe("ai");
+    t.view().act({ action: "top" } as Binding, {} as KeyboardEvent);
+    expect(t.section()).toBe("overview");
+    t.view().act({ action: "escape" } as Binding, {} as KeyboardEvent);
+    expect(t.back).toHaveBeenCalledTimes(1);
+    t.dispose();
+  });
+});

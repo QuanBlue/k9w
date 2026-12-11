@@ -406,6 +406,9 @@ describe("App shell", () => {
     nav({ ns: "_", resource: "admin", name: "users" });
     expect(captured.views.has("Admin")).toBe(true);
 
+    nav({ ns: "_", resource: "k9w-profile", name: "overview" });
+    expect(captured.views.has("Profile")).toBe(true);
+
     nav({ ns: "default", resource: "pods", name: "p1", view: "containers" });
     expect(captured.views.has("ContainersList")).toBe(true);
 
@@ -513,12 +516,28 @@ describe("App shell", () => {
     captured.dialogs.get("the password dialog").onCancel();
 
     runCmd("passkeys");
-    expect(captured.dialogs.has("the passkey dialog")).toBe(true);
-    captured.dialogs.get("the passkey dialog").onClose();
+    expect(m.router.route()).toMatchObject({ ns: "_", resource: "k9w-profile", name: "security" });
+    expect(captured.views.get("Profile").focusTarget()).toMatchObject({ block: "passkeys" });
 
     runCmd("sessions");
-    expect(captured.dialogs.has("the session list")).toBe(true);
-    captured.dialogs.get("the session list").onClose();
+    expect(m.router.route()).toMatchObject({ ns: "_", resource: "k9w-profile", name: "security" });
+    expect(captured.views.get("Profile").focusTarget()).toMatchObject({ block: "sessions" });
+
+    runCmd("telegram");
+    expect(m.router.route()).toMatchObject({ ns: "_", resource: "k9w-profile", name: "telegram" });
+
+    runCmd("profile preferences");
+    expect(m.router.route()).toMatchObject({ ns: "_", resource: "k9w-profile", name: "preferences" });
+    // ProfileView dialog callbacks open existing dialogs
+    captured.views.get("Profile").onPassword();
+    expect(captured.dialogs.has("the password dialog")).toBe(true);
+    captured.dialogs.get("the password dialog").onCancel();
+    captured.views.get("Profile").onTheme();
+    expect(captured.dialogs.has("the theme picker")).toBe(true);
+    captured.dialogs.get("the theme picker").onClose(false);
+    captured.views.get("Profile").onApiKeys();
+    expect(captured.dialogs.has("the API key dialog")).toBe(true);
+    captured.dialogs.get("the API key dialog").onClose(false);
 
     runCmd("theme");
     expect(captured.dialogs.has("the theme picker")).toBe(true);
@@ -611,16 +630,22 @@ describe("App shell", () => {
     expect(captured.dialogs.has("the diagnostic panel")).toBe(true);
     captured.dialogs.get("the diagnostic panel").onClose();
 
-    // Dev mode refusals for :passwd, :passkeys, :sessions, :admin
+    // Dev mode refusals for :passwd, :passkeys, :sessions, :telegram, :admin; :profile opens preferences
     const runCmd = (cmd: string) => {
       press(":");
       captured.promptProps.onSubmit(cmd);
     };
     runCmd("passwd");
+    expect(textOf(m.root)).toContain("dev mode has no login, so there is no password to change");
     runCmd("passkeys");
+    expect(textOf(m.root)).toContain("dev mode has no login, so there are no passkeys");
     runCmd("sessions");
+    expect(textOf(m.root)).toContain("dev mode has no login, so there are no sessions");
     runCmd("telegram");
+    expect(textOf(m.root)).toContain("dev mode has no login, so Telegram pairing is unavailable");
     runCmd("admin");
+    runCmd("profile");
+    expect(m.router.route()).toMatchObject({ ns: "_", resource: "k9w-profile", name: "preferences" });
 
     // Toolbar buttons
     const tbBtns = findAll(m.root, "button");
@@ -998,6 +1023,11 @@ describe("App: less common routes, commands and keys", () => {
 
     nav({ ns: "_", resource: "admin", name: "nope" });
     says('unknown admin section "nope"');
+    nav({ ns: "_", resource: "k9w-profile", name: "nope" });
+    says('unknown profile section "nope"');
+    nav({ ns: "_", resource: "k9w-profile" });
+    await tick();
+    expect(m.router.route()).toMatchObject({ ns: "_", resource: "k9w-profile", name: "overview" });
     nav({ ns: "_", resource: "k9w-bookmarks", name: "x" });
     says("bookmarks have no object views");
     nav({ ns: "_", resource: "overview", name: "zz" });
@@ -1345,15 +1375,14 @@ describe("App: less common routes, commands and keys", () => {
     captured.dialogs.get("the API key dialog").onClose(true);
     tool("Assistant")!.props.onClick(); // closes it
 
-    // header: clusters and passkeys
+    // header: clusters and profile; toolbar Profile button
     captured.headerProps.onCluster();
     expect(captured.dialogs.has("the cluster picker")).toBe(true);
     captured.dialogs.get("the cluster picker").onClose();
-    captured.headerProps.onPasskeys();
-    expect(captured.dialogs.has("the passkey dialog")).toBe(true);
-    captured.headerProps.onTelegram();
-    expect(captured.dialogs.has("Telegram pairing")).toBe(true);
-    captured.dialogs.get("Telegram pairing").onClose();
+    captured.headerProps.onProfile();
+    expect(m.router.route()).toMatchObject({ ns: "_", resource: "k9w-profile", name: "overview" });
+    tool("Profile")!.props.onClick();
+    expect(m.router.route()).toMatchObject({ ns: "_", resource: "k9w-profile", name: "overview" });
 
     // the assistant fails to load: reload is offered
     captured.throwAi = true;
@@ -1655,6 +1684,11 @@ describe("App: less common routes, commands and keys", () => {
     (m.router.loc() as any).stack.length = 0;
     clickCrumb(0);
     expect(m.router.route()).toMatchObject({ ns: "_", resource: "admin", name: "users" });
+
+    m.router.navigate({ ns: "_", resource: "k9w-profile", name: "security" });
+    (m.router.loc() as any).stack.length = 0;
+    clickCrumb(0);
+    expect(m.router.route()).toMatchObject({ ns: "_", resource: "k9w-profile", name: "overview" });
 
     m.router.navigate({ ns: "shop", resource: "pods", name: "p1", view: "logs", container: "app" });
     (m.router.loc() as any).stack.length = 0;

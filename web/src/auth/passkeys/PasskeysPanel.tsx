@@ -1,26 +1,31 @@
-// "My passkeys" (:passkeys): the passkeys of the signed-in account. Add, rename and delete
-// need a recent two-factor verification (the step-up dialog opens over this one); the
-// browser asks for the new passkey itself. Esc closes the topmost dialog.
+// Passkeys panel (Profile > Security, opened directly via :passkeys): the passkeys of the
+// signed-in account. Add, rename and delete need a recent two-factor verification (the step-up
+// dialog opens over the page); the browser asks for the new passkey itself.
 
 import { createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { ApiError, errorText } from "../../api";
 import { ConfirmDialog, Modal, useDiscardGuard } from "../../components/Dialogs";
 import { Hints } from "../../components/MenuBox";
+import { PasswordInput } from "../../components/PasswordInput";
 import { withStepUp } from "../stepup";
 import { beginRegistration, createCredential, deletePasskey, finishRegistration, labelProblem, listPasskeys, MAX_LABEL, passkeyError, passkeysSupported, renamePasskey, type Passkey, type PasskeyList } from "../webauthn";
 import { keyAction, nextName, whenText } from "./rows";
 import "./passkeys.css";
-import { PasswordInput } from "../../components/PasswordInput";
 
-export interface PasskeysDialogProps {
-  onClose: () => void;
-  /** A change worth telling the person after the dialog moves on. */
+export interface PasskeysPanelProps {
+  /** A change worth telling the person in the status line. */
   onFlash?: (msg: string) => void;
+  /** Called after a passkey is deleted (other sessions end, so a sibling Sessions panel can refresh). */
+  onChanged?: () => void;
+  /** Focus this panel when mounted and when its list finishes loading (e.g. opened via :passkeys). */
+  autoFocus?: boolean;
+  /** Exposes an imperative focus + scroll handle to the parent view. */
+  focusRef?: (fn: () => void) => void;
 }
 
 type Sub = { kind: "add" } | { kind: "rename"; key: Passkey } | { kind: "delete"; key: Passkey } | { kind: "codes"; codes: string[] };
 
-export default function PasskeysDialog(props: PasskeysDialogProps): JSX.Element {
+export default function PasskeysPanel(props: PasskeysPanelProps): JSX.Element {
   const [data, setData] = createSignal<PasskeyList>();
   const [err, setErr] = createSignal("");
   const [note, setNote] = createSignal("");
@@ -43,14 +48,21 @@ export default function PasskeysDialog(props: PasskeysDialogProps): JSX.Element 
     return "";
   });
 
-  /** The list takes the keys again: after loading and after a sub-dialog. */
-  const focusList = () =>
-    queueMicrotask(() =>
-      queueMicrotask(() => {
-        if (!alive || sub()) return;
-        (body.querySelector<HTMLElement>(".passkeys-list") ?? body.querySelector<HTMLElement>(".passkeys-add:not([disabled])") ?? body).focus({ preventScroll: true });
-      }),
-    );
+  const isInside = (el: Element | null) => !!el && (el === body || (typeof body.contains === "function" && body.contains(el)));
+  const inOtherFocus = (el: Element | null) =>
+    !!el && !isInside(el) && (!!el.closest?.(".admin-side") || !!el.closest?.(".passkeys") || el.tagName === "BUTTON" || el.tagName === "INPUT");
+
+  /** The list takes the keys again: after loading (when this panel owns focus) and after a sub-dialog. */
+  const focusInner = () => {
+    if (!alive || sub() || document.querySelector("[data-modal]")) return;
+    (body.querySelector?.<HTMLElement>(".passkeys-list") ?? body.querySelector?.<HTMLElement>(".passkeys-add:not([disabled])") ?? body).focus?.({ preventScroll: true });
+  };
+  const focusList = () => queueMicrotask(() => queueMicrotask(focusInner));
+  const focusPanel = () => {
+    if (!alive) return;
+    body.scrollIntoView?.({ block: "nearest" });
+    focusInner();
+  };
 
   async function load() {
     try {
@@ -64,8 +76,15 @@ export default function PasskeysDialog(props: PasskeysDialogProps): JSX.Element 
     }
   }
   onMount(() => {
-    body.focus({ preventScroll: true });
-    void load().then(focusList);
+    props.focusRef?.(focusPanel);
+    if (props.autoFocus) {
+      body.scrollIntoView?.({ block: "nearest" });
+      body.focus({ preventScroll: true });
+    }
+    void load().then(() => {
+      const active = document.activeElement;
+      if ((props.autoFocus && !inOtherFocus(active)) || isInside(active)) focusList();
+    });
   });
 
   function open(s: Sub) {
@@ -95,6 +114,7 @@ export default function PasskeysDialog(props: PasskeysDialogProps): JSX.Element 
     try {
       await withStepUp(() => deletePasskey(key.id));
       setNote(`passkey "${key.label}" deleted; your other sessions have ended`);
+      props.onChanged?.();
       await load();
     } catch (e) {
       // A cancelled step-up is not an error.
@@ -110,7 +130,7 @@ export default function PasskeysDialog(props: PasskeysDialogProps): JSX.Element 
     if (t instanceof HTMLInputElement) return;
     const a = keyAction(e, sel(), keys().length);
     if (!a) return;
-    // j and k on a button move between the buttons, as in every dialog.
+    // j and k outside the list leave movement to the page, not the list.
     if (a.kind === "move" && !t.closest(".passkeys-list") && t !== body) return;
     e.preventDefault();
     e.stopPropagation();
@@ -122,89 +142,83 @@ export default function PasskeysDialog(props: PasskeysDialogProps): JSX.Element 
 
   return (
     <>
-      {/* One row for the actions: the buttons name their keys (underlined), so no footer repeats them. */}
-      <Modal title="My passkeys" class="dialog-passkeys" onCancel={props.onClose} noFoot>
-        <div ref={body} class="passkeys auth-form acct-form" tabindex="-1" onKeyDown={onKey}>
-          <p class="acct-hint">
-            A passkey replaces the authenticator code: your fingerprint, face, screen lock or a security key.
-            <Show when={data()?.available}> It works at {data()!.rpId} only, for everything served from that address.</Show>
+      <div ref={body} id="profile-passkeys" class="passkeys auth-form acct-form" tabindex="-1" on:keydown={onKey}>
+        <p class="acct-hint">
+          A passkey replaces the authenticator code: your fingerprint, face, screen lock or a security key.
+          <Show when={data()?.available}> It works at {data()!.rpId} only, for everything served from that address.</Show>
+        </p>
+        <Show when={data() && !data()!.available}>
+          <p class="acct-hint acct-bad">Passkeys cannot be used here: {data()!.reason}</p>
+        </Show>
+        <Show when={!data() && !err()}>
+          <p class="acct-hint" role="status">
+            Loading…
           </p>
-          <Show when={data() && !data()!.available}>
-            <p class="acct-hint acct-bad">Passkeys cannot be used here: {data()!.reason}</p>
-          </Show>
-          <Show when={!data() && !err()}>
-            <p class="acct-hint" role="status">
-              Loading…
-            </p>
-          </Show>
-          <Show when={data() && keys().length === 0}>
-            <p class="acct-hint passkeys-none">No passkeys yet. Press a to add one.</p>
-          </Show>
-          <Show when={keys().length > 0}>
-            <div class="passkeys-list" role="listbox" aria-label="Your passkeys" tabindex="0" aria-activedescendant={`passkey-row-${sel()}`}>
-              <div class="passkeys-row passkeys-head" aria-hidden="true">
-                <span>NAME</span>
-                <span>ADDED</span>
-                <span>LAST USED</span>
-              </div>
-              <For each={keys()}>
-                {(k, i) => (
-                  <div
-                    id={`passkey-row-${i()}`}
-                    data-row={i()}
-                    class="passkeys-row"
-                    classList={{ "passkeys-sel": i() === sel(), "passkeys-unusable": !k.usable }}
-                    role="option"
-                    aria-selected={i() === sel()}
-                    onClick={() => setSel(i())}
-                    onDblClick={() => act("rename")}
-                  >
-                    <span class="passkeys-name">
-                      {k.label}
-                      <Show when={!k.usable}>
-                        <span class="passkeys-tag"> {k.suspect ? "(disabled: may be copied, delete it)" : "(not usable here)"}</span>
-                      </Show>
-                      <Show when={k.usable && k.unverified}>
-                        <span class="passkeys-tag"> (no PIN: cannot confirm actions)</span>
-                      </Show>
-                    </span>
-                    <span>{whenText(k.createdAt)}</span>
-                    <span>{whenText(k.lastUsedAt, "never")}</span>
-                  </div>
-                )}
-              </For>
+        </Show>
+        <Show when={data() && keys().length === 0}>
+          <p class="acct-hint passkeys-none">No passkeys yet. Press a to add one.</p>
+        </Show>
+        <Show when={keys().length > 0}>
+          <div class="passkeys-list" role="listbox" aria-label="Your passkeys" tabindex="0" aria-activedescendant={`passkey-row-${sel()}`}>
+            <div class="passkeys-row passkeys-head" aria-hidden="true">
+              <span>NAME</span>
+              <span>ADDED</span>
+              <span>LAST USED</span>
             </div>
-          </Show>
-          <Show when={data() && !data()!.totp && keys().length === 1}>
-            <p class="acct-hint">This is your only second factor besides the recovery codes ({data()!.recoveryCodes} left). Add another passkey in case you lose it.</p>
-          </Show>
-          <div class="auth-notice" role="status">
-            {note()}
+            <For each={keys()}>
+              {(k, i) => (
+                <div
+                  id={`passkey-row-${i()}`}
+                  data-row={i()}
+                  class="passkeys-row"
+                  classList={{ "passkeys-sel": i() === sel(), "passkeys-unusable": !k.usable }}
+                  role="option"
+                  aria-selected={i() === sel()}
+                  onClick={() => setSel(i())}
+                  onDblClick={() => act("rename")}
+                >
+                  <span class="passkeys-name">
+                    {k.label}
+                    <Show when={!k.usable}>
+                      <span class="passkeys-tag"> {k.suspect ? "(disabled: may be copied, delete it)" : "(not usable here)"}</span>
+                    </Show>
+                    <Show when={k.usable && k.unverified}>
+                      <span class="passkeys-tag"> (no PIN: cannot confirm actions)</span>
+                    </Show>
+                  </span>
+                  <span>{whenText(k.createdAt)}</span>
+                  <span>{whenText(k.lastUsedAt, "never")}</span>
+                </div>
+              )}
+            </For>
           </div>
-          <Show when={err()}>
-            <div class="auth-err" role="alert">
-              {err()}
-            </div>
-          </Show>
-          <div class="row passkeys-actions">
-            <span class="passkeys-keys">
-              <Hints items={[["j/k", "select"], ["esc", "close"]]} />
-            </span>
-            <button type="button" class="btn passkeys-add" title="a" disabled={busy() || cannotAdd() !== ""} onClick={() => act("add")}>
-              &lt;<u>A</u>dd&gt;
-            </button>
-            <button type="button" class="btn" title="r" disabled={busy() || !selected()} onClick={() => act("rename")}>
-              &lt;<u>R</u>ename&gt;
-            </button>
-            <button type="button" class="btn btn-danger" title="d" disabled={busy() || !selected()} onClick={() => act("delete")}>
-              &lt;<u>D</u>elete&gt;
-            </button>
-            <button type="button" class="btn btn-dim" title="esc" onClick={() => props.onClose()}>
-              &lt;Close&gt;
-            </button>
-          </div>
+        </Show>
+        <Show when={data() && !data()!.totp && keys().length === 1}>
+          <p class="acct-hint">This is your only second factor besides the recovery codes ({data()!.recoveryCodes} left). Add another passkey in case you lose it.</p>
+        </Show>
+        <div class="auth-notice" role="status">
+          {note()}
         </div>
-      </Modal>
+        <Show when={err()}>
+          <div class="auth-err" role="alert">
+            {err()}
+          </div>
+        </Show>
+        <div class="row passkeys-actions">
+          <span class="passkeys-keys">
+            <Hints items={[["j/k", "select"]]} />
+          </span>
+          <button type="button" class="btn passkeys-add" title="a" disabled={busy() || cannotAdd() !== ""} onClick={() => act("add")}>
+            &lt;<u>A</u>dd&gt;
+          </button>
+          <button type="button" class="btn" title="r" disabled={busy() || !selected()} onClick={() => act("rename")}>
+            &lt;<u>R</u>ename&gt;
+          </button>
+          <button type="button" class="btn btn-danger" title="d" disabled={busy() || !selected()} onClick={() => act("delete")}>
+            &lt;<u>D</u>elete&gt;
+          </button>
+        </div>
+      </div>
       <Show when={sub()?.kind === "add"}>
         <AddDialog
           initial={nextName(keys().map((k) => k.label))}

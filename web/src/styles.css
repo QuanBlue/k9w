@@ -335,27 +335,15 @@ body.splitting .admin-main {
   background: color-mix(in srgb, var(--kill) 18%, transparent);
   text-decoration: none;
 }
-/* Like logout, in the quiet colour. */
-.info .hdr-passkeys,
-.info .hdr-telegram {
-  display: inline-block;
-  margin-left: 1ch;
-  padding: 0 0.8ch;
-  line-height: calc(var(--row-h) - 4px);
-  border: 1px solid color-mix(in srgb, var(--dim) 45%, transparent);
-  border-radius: 2px;
-  background: none;
-  color: var(--dim) !important;
-  font-weight: normal;
-  text-decoration: none;
-  cursor: pointer;
+/* User name as a quiet clickable button opening :profile. */
+.info .hdr-user {
+  padding: 0;
+  color: inherit;
 }
-.info .hdr-passkeys:hover,
-.info .hdr-passkeys:focus-visible,
-.info .hdr-telegram:hover,
-.info .hdr-telegram:focus-visible {
-  background: color-mix(in srgb, var(--dim) 18%, transparent);
-  text-decoration: none;
+.info .hdr-user:hover,
+.info .hdr-user:focus-visible {
+  color: var(--title-hl);
+  text-decoration: underline;
 }
 .info .hdr-switch {
   display: inline-flex;

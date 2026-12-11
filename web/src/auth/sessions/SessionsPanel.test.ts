@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createComponent, createNode, findAll, render, textOf } from "../../test/renderer";
-import SessionsDialog from "./SessionsDialog";
+import SessionsPanel from "./SessionsPanel";
 
 const flush = () => new Promise<void>((r) => setImmediate(r));
 
@@ -21,8 +21,11 @@ const session = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-describe("SessionsDialog", () => {
+class FakeInput {}
+
+describe("SessionsPanel", () => {
   beforeEach(() => {
+    vi.stubGlobal("HTMLInputElement", FakeInput);
     vi.stubGlobal("document", {
       activeElement: null,
       querySelector: () => null,
@@ -33,12 +36,22 @@ describe("SessionsDialog", () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  function mount() {
+  function mount(opts: { autoFocus?: boolean } = {}) {
     const root = createNode("root");
-    const onClose = vi.fn();
-    const dispose = render(() => createComponent(SessionsDialog as any, { onClose }) as any, root);
+    let focusPanel: (() => void) | undefined;
+    let reloadPanel: (() => void) | undefined;
+    const dispose = render(
+      () =>
+        createComponent(SessionsPanel as any, {
+          autoFocus: opts.autoFocus ?? true,
+          focusRef: (fn: () => void) => (focusPanel = fn),
+          reloadRef: (fn: () => void) => (reloadPanel = fn),
+        }) as any,
+      root,
+    );
     const body = findAll(root, "div").find((d) => String(d.props.class).includes("sessions"))!;
     const scrollIntoView = vi.fn();
+    (body as any).scrollIntoView = scrollIntoView;
     (body as any).closest = () => null;
     (body as any).querySelector = (sel: string) => {
       if (sel === ".passkeys-list") return findAll(root, "div").find((d) => d.props.class === "passkeys-list") ?? null;
@@ -50,7 +63,7 @@ describe("SessionsDialog", () => {
       }
       return null;
     };
-    const key = (k: string, opts: Record<string, unknown> = {}) => {
+    const key = (k: string, extra: Record<string, unknown> = {}) => {
       const e = {
         key: k,
         ctrlKey: false,
@@ -59,27 +72,26 @@ describe("SessionsDialog", () => {
         target: body,
         preventDefault: vi.fn(),
         stopPropagation: vi.fn(),
-        ...opts,
+        ...extra,
       };
-      body.props.onKeyDown(e);
+      body.props["on:keydown"](e);
       return e;
     };
-    return { root, body, onClose, key, scrollIntoView, dispose };
+    return { root, body, key, scrollIntoView, focusPanel: () => focusPanel?.(), reloadPanel: () => reloadPanel?.(), dispose };
   }
 
-  it("shows loading, renders sessions with fallbacks, handles keyboard/click navigation and close", async () => {
+  it("shows loading, renders sessions with fallbacks, handles keyboard/click navigation and focus/reload handles", async () => {
     let resolveList!: (r: Response) => void;
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(
-        () =>
-          new Promise<Response>((r) => {
-            resolveList = r;
-          }),
-      ),
+    const fetchMock = vi.fn(
+      () =>
+        new Promise<Response>((r) => {
+          resolveList = r;
+        }),
     );
+    vi.stubGlobal("fetch", fetchMock);
     const t = mount();
     expect(textOf(t.root)).toContain("Loading");
+    expect(findAll(t.root, "button").some((b) => textOf(b).includes("Close"))).toBe(false);
 
     resolveList(
       jsonRes({
@@ -93,7 +105,8 @@ describe("SessionsDialog", () => {
     expect(textOf(t.root)).toContain("10.0.0.1 · Firefox (this session)");
     expect(textOf(t.root)).toContain("unknown address · unknown browser");
 
-    // Ignored keys (add/rename/unrelated) and move outside list
+    // Ignored keys (input, add/rename/unrelated) and move outside list
+    expect(t.key("d", { target: new FakeInput() }).preventDefault).not.toHaveBeenCalled();
     expect(t.key("a").preventDefault).not.toHaveBeenCalled();
     expect(t.key("r").preventDefault).not.toHaveBeenCalled();
     expect(t.key("x").preventDefault).not.toHaveBeenCalled();
@@ -126,12 +139,15 @@ describe("SessionsDialog", () => {
     await flush();
     expect(textOf(t.root)).not.toContain("Sign out");
 
-    // Close button calls onClose; Modal backdrop also calls onClose
-    const closeBtn = findAll(t.root, "button").find((b) => textOf(b).includes("Close"))!;
-    closeBtn.props.onClick();
-    const backdrop = findAll(t.root, "div").find((d) => String(d.props.class).includes("menu-backdrop"))!;
-    backdrop.props.onMouseDown({ target: backdrop, currentTarget: backdrop, preventDefault: vi.fn() });
-    expect(t.onClose).toHaveBeenCalledTimes(2);
+    // focusRef focuses the list and reloadRef fetches again
+    const list = findAll(t.root, "div").find((d) => d.props.class === "passkeys-list")!;
+    const listFocus = vi.spyOn(list, "focus");
+    t.focusPanel();
+    expect(listFocus).toHaveBeenCalled();
+    fetchMock.mockResolvedValueOnce(jsonRes({ idleSeconds: 1800, sessions: [session({ id: "cur", current: true })] }));
+    t.reloadPanel();
+    await flush();
+    expect(findAll(t.root, "div").filter((d) => d.props.role === "option")).toHaveLength(1);
     t.dispose();
 
     // Missing idleSeconds falls back to 0 min
@@ -140,6 +156,20 @@ describe("SessionsDialog", () => {
     await flush();
     expect(textOf(tEmpty.root)).toContain("0 min without activity");
     tEmpty.dispose();
+  });
+
+  it("does not steal focus on load when autoFocus is false and focus is elsewhere", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => jsonRes({ idleSeconds: 600, sessions: [session()] })));
+    (document as any).activeElement = { tagName: "DIV", closest: (s: string) => (s === ".passkeys" ? {} : null) };
+    const t = mount({ autoFocus: false });
+    const bodyFocus = vi.spyOn(t.body, "focus");
+    await flush();
+    const list = findAll(t.root, "div").find((d) => d.props.class === "passkeys-list")!;
+    const listFocus = vi.spyOn(list, "focus");
+    await flush();
+    expect(bodyFocus).not.toHaveBeenCalled();
+    expect(listFocus).not.toHaveBeenCalled();
+    t.dispose();
   });
 
   it("ends a session, handles session_not_found, generic end error, and busy guard", async () => {

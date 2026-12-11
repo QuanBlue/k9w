@@ -135,6 +135,8 @@ export type Action =
   | "adminSection"
   | "adminFocus"
   | "adminConfirm"
+  | "profileSection"
+  | "profileFocus"
   | "auditUser"
   | "auditAction"
   | "auditOutcome"
@@ -216,6 +218,8 @@ export type Action =
  *   adminSide: the sidebar has the focus; audit: the audit log; settings: the Security and Server forms;
  *   aiadmin: the AI section (providers, keys, limits); stats: the Statistics section (range d w m, refresh r);
  *   backup: the Backup section (e export, i import / restore, n run a backup to object storage now, Enter edit / activate / restore from bucket, r refresh, c jump to object storage, t test storage, s save, d discard, u undo, x remove web value)
+ * - profile: the personal profile page (:profile): section keys, Tab between sidebar and content, Esc back;
+ *   profileSide: the sidebar has the focus (Enter opens the section)
  * - pf: port forward (shift-f) on pods, containers and services, when the server has it on;
  *   pfview: the list of the person's own forwards (:pf)
  * - rightsizing: the right-sizing view (1-4 the tabs Workloads, Volumes, Nodes, Projection; u applies a suggestion, d describes the workload, p cycles the period, v groups, o options, x exports, r reads again)
@@ -266,6 +270,8 @@ export type KeyCtx =
   | "ai"
   | "admin"
   | "adminSide"
+  | "profile"
+  | "profileSide"
   | "audit"
   | "settings"
   | "secretHistory"
@@ -536,6 +542,11 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["C"], action: "adminConfirm", help: "Confirm the pending settings", ctx: "admin", group: "general" },
   { keys: ["Enter"], action: "select", help: "Open the section", ctx: "adminSide", group: "navigation", hint: true },
   { keys: ["Escape"], action: "escape", help: "Back", ctx: "adminSide", group: "general", hint: true },
+  // personal profile (:profile)
+  { keys: digits(1, 5), action: "profileSection", help: "Section 1 Overview, 2 Security, 3 Telegram, 4 Preferences, 5 AI", ctx: "profile", group: "navigation" },
+  { keys: ["Tab"], action: "profileFocus", help: "Next pane (Shift-Tab: back)", ctx: "profile", group: "navigation", hint: true },
+  { keys: ["Escape"], action: "escape", help: "Back", ctx: "profile", group: "general", hint: true },
+  { keys: ["Enter"], action: "select", help: "Open the section", ctx: "profileSide", group: "navigation", hint: true },
   { keys: ["u"], action: "auditUser", help: "Filter by user (cycle)", ctx: "audit", group: "resource", hint: true },
   { keys: ["c"], action: "auditAction", help: "Filter by action (cycle)", ctx: "audit", group: "resource", hint: true },
   { keys: ["o"], action: "auditOutcome", help: "Filter by outcome (cycle)", ctx: "audit", group: "resource", hint: true },

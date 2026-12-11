@@ -178,13 +178,13 @@ test("at an IP address passkeys are off, and the UI says why", async () => {
   expect(r.body.available).toBe(false);
   expect(r.body.reason).toMatch(/IP address/i);
   await command(page, "passkeys");
-  const dlg = page.locator(".dialog-passkeys");
-  await expect(dlg).toContainText("Passkeys cannot be used here");
-  await expect(dlg.getByRole("button", { name: "<Add>" })).toBeDisabled();
+  const panel = page.locator("#profile-passkeys");
+  await expect(panel).toContainText("Passkeys cannot be used here");
+  await expect(panel.getByRole("button", { name: "<Add>" })).toBeDisabled();
   await page.keyboard.press("a");
   await expect(page.locator(".passkey-add")).toHaveCount(0);
   await page.keyboard.press("Escape");
-  await expect(dlg).toHaveCount(0);
+  await expect(panel).toHaveCount(0);
 });
 
 test("the viewer lists pods and nodes", async () => {
@@ -842,14 +842,14 @@ test("admin creates a user with a link; session list; a temporary password must 
       await expect(list.getByRole("option")).toHaveCount(2);
       await expect(list.getByRole("option").first()).toContainText("this session");
       await p2.keyboard.press("d");
-      await expect(p2.getByRole("dialog")).toContainText("the session you are using");
+      await expect(p2.locator("#profile-sessions")).toContainText("the session you are using");
       await p2.keyboard.press("j");
       await p2.keyboard.press("d");
       await shot(p2, "sessions-end");
       await p2.getByRole("button", { name: "<End>" }).click();
       await expect(list.getByRole("option")).toHaveCount(1);
       await p2.keyboard.press("Escape");
-      await expect(p2.getByRole("dialog")).toHaveCount(0);
+      await expect(p2.locator("#profile-sessions")).toHaveCount(0);
       expect((await api(p3, "GET", "api/me")).status).toBe(401);
     } finally {
       await ctx3.close();

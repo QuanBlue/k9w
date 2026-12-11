@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -390,8 +391,8 @@ func TestNoticesQueueFullDropsWithoutBlockingAndCleanShutdown(t *testing.T) {
 	pairAccountOnBot(t, s, "alice", "uid-alice-1", 700, tokenHash(testToken))
 
 	// Worker NOT started: filling beyond noticeQueueSize must NEVER block and must log a drop warning.
-	for range noticeQueueSize + 10 {
-		s.NotifyAccount("alice", AccountNotice{Kind: NoticePasswordChanged, At: clk.now()})
+	for i := range noticeQueueSize + 10 {
+		s.NotifyAccount(fmt.Sprintf("user-%d", i), AccountNotice{Kind: NoticePasswordChanged, At: clk.now()})
 	}
 	if !strings.Contains(logs.String(), "queue full") {
 		t.Fatalf("expected queue full warning in logs, got: %s", logs.String())
@@ -584,5 +585,42 @@ func TestNoticesNoBotConfiguredAndNegativeChatGuard(t *testing.T) {
 	s.processNotice(ctx, noticeJob{notice: AccountNotice{User: "alice", Kind: NoticePasswordChanged, At: clk.now()}, pairing: &badPair})
 	if len(tg.messages()) != 0 {
 		t.Fatalf("group chat ID received a security notice: %+v", tg.messages())
+	}
+}
+
+// One account that fills its share of the queue, or keeps turning its notices
+// off, takes nothing from the others.
+func TestNoticesOneAccountCannotStarveOthers(t *testing.T) {
+	ctx := t.Context()
+	s, tg, _, clk, _ := newNoticeTestEnv(t, nil)
+	_ = s.SetToken(ctx, clusters.DefaultID, testToken, "root")
+	p := pairAccountOnBot(t, s, "alice", "uid-alice-1", 700, tokenHash(testToken))
+
+	// The worker is not running: alice gets her share, and bob still fits.
+	for range noticeQueueSize * 2 {
+		s.NotifyNoticesOff(p, AccountNotice{At: clk.now()})
+	}
+	if got := len(s.notices.ch); got != noticeQueuePerUser {
+		t.Fatalf("alice holds %d places, want %d", got, noticeQueuePerUser)
+	}
+	s.NotifyAccount("bob", AccountNotice{Kind: NoticePasswordChanged, At: clk.now()})
+	if got := len(s.notices.ch); got != noticeQueuePerUser+1 {
+		t.Fatalf("bob's notice was dropped: %d queued", got)
+	}
+	for range noticeQueuePerUser + 1 {
+		job := <-s.notices.ch
+		s.notices.took(job.notice.User)
+		s.processNotice(ctx, job)
+	}
+	if len(s.notices.queued) != 0 {
+		t.Fatalf("places not given back: %v", s.notices.queued)
+	}
+	// "Turned off" has a cap of its own, and leaves the hourly one alone.
+	if got := len(tg.messages()); got != noticeMaxOffPerHour {
+		t.Fatalf("%d messages, want %d", got, noticeMaxOffPerHour)
+	}
+	s.processNotice(ctx, noticeJob{notice: AccountNotice{User: "alice", Kind: NoticePasswordChanged, At: clk.now()}})
+	if got := len(tg.messages()); got != noticeMaxOffPerHour+1 {
+		t.Fatalf("a normal notice was stopped: %d messages", got)
 	}
 }

@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadBookmarks, saveBookmarks, setBookmarkOwner, storageKey } from "./bookmarks";
+import { START_KEY } from "./startPage";
+import { TIMEZONE_KEY } from "./timezone";
 import { claimUser, clearUserState } from "./userState";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -35,6 +37,20 @@ describe("browser state of an account", () => {
     expect(session.getItem("k9w.ai.conv")).toBe("c1");
     expect(claimUser("bob", local, session, "")).toBe(true);
     expect(session.getItem("k9w.ai.conv")).toBeNull();
+    setBookmarkOwner("");
+  });
+
+  it("drops the start page and time zone of the previous account, not one's own", () => {
+    const local = mem();
+    const session = mem();
+    claimUser("ann", local, session, "");
+    local.setItem(START_KEY, "last");
+    local.setItem(TIMEZONE_KEY, "Asia/Tokyo");
+    claimUser("ann", local, session, "");
+    expect(local.getItem(START_KEY)).toBe("last");
+    claimUser("bob", local, session, "");
+    expect(local.getItem(START_KEY)).toBeNull();
+    expect(local.getItem(TIMEZONE_KEY)).toBeNull();
     setBookmarkOwner("");
   });
 

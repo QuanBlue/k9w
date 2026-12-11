@@ -3,7 +3,7 @@
 // The steps build on each other, so this file runs serially.
 import { execFileSync } from "node:child_process";
 import { expect, test } from "@playwright/test";
-import { BASE, command, enroll, expectClean, loaded, names, nextTotp, NS, selectRow, serverLog, shot, signIn, signOut, title, trackCsp, waitTerm, watch } from "./lib.mjs";
+import { BASE, choose, command, enroll, expectClean, loaded, names, nextTotp, NS, selectRow, serverLog, shot, signIn, signOut, title, trackCsp, waitTerm, watch } from "./lib.mjs";
 
 test.describe.configure({ mode: "serial" });
 
@@ -405,6 +405,102 @@ test("passkey-only account adds an authenticator, moves it to a new device, and 
   await stepUpPasskeyIfAsked();
   await expect(authGroup).toContainText("Not set up");
   await page.keyboard.press("Escape");
+});
+
+test("a viewer looks after the own account from the profile page, and the choices outlive a new password", async () => {
+  const content = page.locator("#profile-content");
+  const check = (id) => page.locator(`[data-check-id="${id}"]`);
+  const answerStepUp = async () => {
+    const stepup = page.locator("[data-stepup]");
+    if (await stepup.isVisible().catch(() => false)) {
+      await usePasskey().click();
+      await expect(stepup).toHaveCount(0);
+    }
+  };
+  await refill(5);
+  await signOut(page);
+  await signIn(page, viewer);
+  await passkeySignIn();
+  await loaded(page);
+
+  // From the header; the overview says what is missing and leads there.
+  await page.locator(".info").getByRole("button", { name: viewer.name, exact: true }).click();
+  await expect(content).toContainText("k9w:viewer");
+  await expect(check("factors")).toHaveAttribute("data-check-status", "warn");
+  await shot(page, "profile-overview");
+  await check("factors").getByRole("button").click();
+  await expect(page).toHaveURL(/k9w-profile\/security$/);
+
+  const auth = page.locator("#profile-sec-authenticator");
+  await auth.getByRole("button", { name: "<Set up>" }).click();
+  await expect(page.locator(".totp-setup svg.qr")).toBeVisible();
+  const secret = (await page.locator(".totp-setup .secret").innerText()).replace(/\s/g, "");
+  secrets.add(secret);
+  await page.fill("#totp-change-code", await nextTotp(secret));
+  await expect(auth).toContainText("Authenticator app set up");
+
+  // New recovery codes are shown once; leaving without saving them asks first.
+  await page.locator("#profile-sec-recovery").getByRole("button", { name: "<Make new codes>" }).click();
+  await topModal().getByRole("button", { name: "<Make new codes>" }).click();
+  await answerStepUp();
+  await expect(page.locator(".codes li")).toHaveCount(10);
+  for (const c of await page.locator(".codes li").allInnerTexts()) secrets.add(c);
+  await page.keyboard.press("Escape");
+  await expect(topModal()).toContainText("Close without saving?");
+  await topModal().getByRole("button", { name: "<Cancel>" }).click();
+  await topModal().getByRole("checkbox").check();
+  await topModal().getByRole("button", { name: "<Done>" }).click();
+  await expect(page.locator("#profile-sec-recovery")).toContainText("10 of 10 left");
+  await shot(page, "profile-security");
+
+  // The overview is content now, and the activity shows what was just done.
+  await page.locator("#side-overview").click();
+  await expect(check("factors")).toHaveAttribute("data-check-status", "ok");
+  await page.locator("#side-activity").click();
+  const activity = page.locator("#profile-activity");
+  await expect(activity).toContainText("Authenticator app added");
+  await expect(activity).toContainText("Recovery codes regenerated");
+  await expect(activity).not.toContainText(admin.name);
+  await shot(page, "profile-activity");
+
+  // A time zone and a start page, then a new password: every session ends.
+  await page.locator("#side-preferences").click();
+  const saved = page.waitForResponse((r) => r.url().includes("/api/me/prefs") && r.request().method() === "PUT" && (r.request().postData() ?? "").includes("k9w.start"));
+  await choose(page.locator("#profile-timezone"), "Asia/Tokyo");
+  await choose(page.locator("#profile-start"), "/ns/_all/pulses");
+  expect((await saved).ok()).toBe(true);
+  await shot(page, "profile-preferences");
+  await page.locator("#side-security").click();
+  await content.getByRole("button", { name: "<Change password>" }).click();
+  const next = `${viewer.pw}-renewed`;
+  await page.fill("#pw-current", viewer.pw);
+  await page.fill("#pw-new", next);
+  await page.fill("#pw-again", next);
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#login-user")).toBeVisible();
+  viewer.pw = next;
+
+  // The root address opens the chosen page, with the choices still there.
+  await refill(4);
+  await page.goto(`${BASE}/`);
+  await signIn(page, viewer);
+  await passkeySignIn();
+  await expect(page).toHaveURL(/\/ns\/_all\/pulses$/);
+  await command(page, "profile preferences");
+  await expect(page.locator("#profile-timezone")).toHaveAttribute("data-value", "Asia/Tokyo");
+  await page.locator("#profile-pref-reset").getByRole("button").click();
+  await topModal().getByRole("button", { name: "<Reset>" }).click();
+  await expect(page.locator("#profile-timezone")).toHaveAttribute("data-value", "");
+  await expect(page.locator("#profile-start")).toHaveAttribute("data-value", "");
+
+  // Back to a passkey only, as the next test expects.
+  await command(page, "profile security");
+  await auth.getByRole("button", { name: "<Remove>" }).click();
+  await topModal().getByRole("button", { name: "<Remove>" }).click();
+  await answerStepUp();
+  await expect(auth).toContainText("Not set up");
+  await page.goto(`${BASE}/ns/${NS}/pods`);
+  await loaded(page);
 });
 
 test("k9w user list counts passkeys; reset-2fa removes them and the next sign-in enrolls again", async () => {

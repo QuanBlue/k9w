@@ -131,7 +131,9 @@ export function buildSecurityChecklist(input: ChecklistInput): ChecklistItem[] {
         title: "Passkey health",
         detail:
           f.credentials.length > 0
-            ? `All ${f.credentials.length} ${f.credentials.length === 1 ? "passkey is" : "passkeys are"} healthy and usable at this address.`
+            ? f.credentials.length === 1
+              ? "Your passkey works at this address."
+              : `All ${f.credentials.length} passkeys work at this address.`
             : "No flagged or mismatched passkeys.",
         actionLabel: "Passkeys",
         section: "security",
@@ -157,7 +159,7 @@ export function buildSecurityChecklist(input: ChecklistInput): ChecklistItem[] {
         id: "telegram",
         status: "tip",
         title: "Telegram not paired",
-        detail: "Suggestion: pair your personal Telegram account for one-time Secret links and private-chat questions.",
+        detail: "Pair your personal Telegram account to get security messages about your account, one-time Secret links and private-chat questions.",
         actionLabel: "Pair Telegram",
         section: "telegram",
       });

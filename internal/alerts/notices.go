@@ -76,6 +76,8 @@ type NoticeStatus struct {
 
 const (
 	noticeQueueSize     = 128
+	noticeQueuePerUser  = 8 // of the queue, so that one account cannot push out the notices of others
+	noticeMaxOffPerHour = 3 // "turned off" notices, which the hourly cap does not stop
 	noticeSendTimeout   = 15 * time.Second
 	noticeLockoutWindow = 15 * time.Minute
 	noticeHourlyWindow  = time.Hour
@@ -95,12 +97,42 @@ type noticeJob struct {
 type noticeRunner struct {
 	ch  chan noticeJob
 	lim *noticeLimiter
+
+	mu     sync.Mutex
+	queued map[string]int // per account, the jobs in ch
 }
 
 func newNoticeRunner() *noticeRunner {
 	return &noticeRunner{
-		ch:  make(chan noticeJob, noticeQueueSize),
-		lim: newNoticeLimiter(),
+		ch:     make(chan noticeJob, noticeQueueSize),
+		lim:    newNoticeLimiter(),
+		queued: map[string]int{},
+	}
+}
+
+// put queues job without blocking; false when the queue, or the share of the
+// account in it, is full.
+func (r *noticeRunner) put(job noticeJob) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.queued[job.notice.User] >= noticeQueuePerUser {
+		return false
+	}
+	select {
+	case r.ch <- job:
+		r.queued[job.notice.User]++
+		return true
+	default:
+		return false
+	}
+}
+
+// took notes that a job of user left the queue.
+func (r *noticeRunner) took(user string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.queued[user]--; r.queued[user] <= 0 {
+		delete(r.queued, user)
 	}
 }
 
@@ -114,6 +146,7 @@ const (
 
 type userNoticeRate struct {
 	sent        []time.Time
+	off         []time.Time
 	lastLockout time.Time
 	lastSummary time.Time
 }
@@ -128,9 +161,6 @@ func newNoticeLimiter() *noticeLimiter {
 }
 
 func (l *noticeLimiter) allow(user string, kind NoticeKind, now time.Time, bypass bool) noticeDecision {
-	if bypass {
-		return noticeAllowSend
-	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	u := l.users[user]
@@ -156,7 +186,14 @@ func (l *noticeLimiter) allow(user string, kind NoticeKind, now time.Time, bypas
 		u = &userNoticeRate{}
 		l.users[user] = u
 	}
-	u.sent = slices.DeleteFunc(u.sent, func(t time.Time) bool { return now.Sub(t) >= noticeHourlyWindow })
+	u.expire(now)
+	if bypass {
+		if len(u.off) >= noticeMaxOffPerHour {
+			return noticeAllowDrop
+		}
+		u.off = append(u.off, now)
+		return noticeAllowSend
+	}
 	if kind == NoticeLockout {
 		if !u.lastLockout.IsZero() && now.Sub(u.lastLockout) < noticeLockoutWindow {
 			return noticeAllowDrop
@@ -176,6 +213,12 @@ func (l *noticeLimiter) allow(user string, kind NoticeKind, now time.Time, bypas
 	return noticeAllowSend
 }
 
+func (u *userNoticeRate) expire(now time.Time) {
+	old := func(t time.Time) bool { return now.Sub(t) >= noticeHourlyWindow }
+	u.sent = slices.DeleteFunc(u.sent, old)
+	u.off = slices.DeleteFunc(u.off, old)
+}
+
 func (u *userNoticeRate) latest() time.Time {
 	t := u.lastLockout
 	if u.lastSummary.After(t) {
@@ -184,15 +227,18 @@ func (u *userNoticeRate) latest() time.Time {
 	if n := len(u.sent); n > 0 && u.sent[n-1].After(t) {
 		t = u.sent[n-1]
 	}
+	if n := len(u.off); n > 0 && u.off[n-1].After(t) {
+		t = u.off[n-1]
+	}
 	return t
 }
 
 func (l *noticeLimiter) pruneLocked(now time.Time) {
 	for k, u := range l.users {
-		u.sent = slices.DeleteFunc(u.sent, func(t time.Time) bool { return now.Sub(t) >= noticeHourlyWindow })
+		u.expire(now)
 		lockExpired := u.lastLockout.IsZero() || now.Sub(u.lastLockout) >= noticeLockoutWindow
 		sumExpired := u.lastSummary.IsZero() || now.Sub(u.lastSummary) >= noticeHourlyWindow
-		if len(u.sent) == 0 && lockExpired && sumExpired {
+		if len(u.sent) == 0 && len(u.off) == 0 && lockExpired && sumExpired {
 			delete(l.users, k)
 		}
 	}
@@ -252,9 +298,7 @@ func (s *Service) NotifyNoticesOff(p Pairing, n AccountNotice) {
 }
 
 func (s *Service) enqueueNotice(job noticeJob) {
-	select {
-	case s.notices.ch <- job:
-	default:
+	if !s.notices.put(job) {
 		s.log.Warn("alerts: account security notice queue full; notice dropped",
 			"user", job.notice.User, "kind", string(job.notice.Kind))
 	}
@@ -344,6 +388,7 @@ func (s *Service) runNotices(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case job := <-s.notices.ch:
+			s.notices.took(job.notice.User)
 			s.processNotice(ctx, job)
 		}
 	}

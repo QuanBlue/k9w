@@ -31,3 +31,16 @@ Add four self-service `POST` routes under `/api/auth/` (`docs/api.md`, appendix 
 - Passkey-first accounts can add an authenticator app and pair Telegram without administrator intervention; replacing a phone or rotating recovery codes is self-service.
 - The user record format does not change (`Schema` is unchanged) and `GET /api/auth/webauthn/credentials` already reports `totp` and `recoveryCodes`.
 - Losing every factor still requires an administrator to run `reset-2fa`; recovery codes sign in only and never authorise factor changes.
+
+### What counts as the remaining factor
+
+The authenticator app can be removed only while a passkey that works at this address, is not flagged
+as copied, and verifies its user remains. A passkey registered without user verification signs in as
+a second factor but gives no step-up, so an account left with only that could not manage its factors.
+
+### Whose activity
+
+The audit log goes by account name. The account page shows nothing from before the account was made:
+the time comes from the version counter of the signed record, which starts at the creation time in
+milliseconds, so no new field is needed that an older release would drop. For accounts older than
+that counter the latest `user_add` in the log decides.

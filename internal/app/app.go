@@ -768,8 +768,9 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		}).mount(adm)
 		tgAPI = &telegramAPI{
 			alerts: a.alerts, svc: svc, audit: opts.Audit, now: now, log: log,
-			redeemLimit:     newNetLimiter(telegramRedeemPerMinute, time.Minute),
-			noticeTestLimit: newNetLimiter(telegramNoticeTestsPerMinute, time.Minute),
+			redeemLimit:       newNetLimiter(telegramRedeemPerMinute, time.Minute),
+			noticeTestLimit:   newNetLimiter(telegramNoticeTestsPerMinute, time.Minute),
+			noticeSwitchLimit: newNetLimiter(telegramNoticeSwitchesPerMinute, time.Minute),
 		}
 		opts.AuthHandler = tgAPI.mountAuth(opts.AuthHandler)
 		tgAPI.mountAdmin(adm)

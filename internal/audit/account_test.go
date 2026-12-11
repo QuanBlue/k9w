@@ -20,6 +20,43 @@ func TestActionsIncludesRecoveryCodesRenew(t *testing.T) {
 	}
 }
 
+func TestNotBeforeHidesWhatIsOlderInFileAndRing(t *testing.T) {
+	born := time.Date(2030, 1, 2, 3, 0, 0, 0, time.UTC)
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	f, err := OpenFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ring := NewRing(50)
+	l := New(io.MultiWriter(f, ring))
+	rec := func(at time.Time, name string) {
+		l.Record(Event{Time: at, User: "alice", Action: SecretReveal, Resource: "v1/secrets", Name: name, Outcome: Success})
+	}
+	rec(born.Add(-time.Hour), "old")
+	// A line written a little late must not end the reading.
+	rec(born.Add(time.Second), "new-1")
+	rec(born.Add(-time.Second), "late")
+	rec(born.Add(2*time.Second), "new-2")
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	names := func(es []Entry) (out []string) {
+		for _, e := range es {
+			out = append(out, e.Name)
+		}
+		return out
+	}
+	q := Query{Account: "alice", NotBefore: born}
+	es, more, err := Read(path, q)
+	if err != nil || more || !slices.Equal(names(es), []string{"new-2", "new-1"}) {
+		t.Fatalf("file: %v %v %v", names(es), more, err)
+	}
+	es, more = ring.Query(q)
+	if more || !slices.Equal(names(es), []string{"new-2", "new-1"}) {
+		t.Fatalf("ring: %v %v", names(es), more)
+	}
+}
+
 func TestLoggerDoesNotWriteAgent(t *testing.T) {
 	var b strings.Builder
 	l := New(&b)

@@ -19,7 +19,7 @@ const RingSize = 5000
 type Ring struct {
 	since time.Time
 
-	mu   sync.Mutex
+	mu   sync.RWMutex
 	buf  []Entry
 	next int // where the next entry goes
 	n    int // entries held
@@ -65,11 +65,14 @@ func (r *Ring) add(e Entry) {
 // match beyond the limit: the same selection as Read.
 func (r *Ring) Query(q Query) ([]Entry, bool) {
 	limit, needle := q.bounds()
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	var out []Entry
 	for i := 1; i <= r.n; i++ {
 		e := r.buf[(r.next-i+len(r.buf))%len(r.buf)]
+		if q.past(e) {
+			return out, false
+		}
 		created := q.Account != "" && isAccountCreated(e, q.Account)
 		if q.match(e, needle) {
 			if len(out) == limit {

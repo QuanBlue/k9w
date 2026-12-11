@@ -21,6 +21,10 @@ import (
 // telegramNoticeTestsPerMinute bounds self-service test security notices per account.
 const telegramNoticeTestsPerMinute = 3
 
+// telegramNoticeSwitchesPerMinute bounds how often an account turns its
+// security notices on or off: each change is a write and may send a message.
+const telegramNoticeSwitchesPerMinute = 6
+
 // AccountID implements alerts.AccountIDLookup so account security notices can
 // verify matchesUserID even while an account is disabled or awaiting a password
 // reset (when Account returns ErrAccountInactive).
@@ -233,6 +237,13 @@ func (s *telegramAPI) handleNotices(w http.ResponseWriter, r *http.Request) {
 	if !*in.Security {
 		if err := s.svc.CheckStepUp(sess); err != nil {
 			auth.WriteError(w, err)
+			return
+		}
+	}
+	if s.noticeSwitchLimit != nil {
+		if wait, allowed := s.noticeSwitchLimit.allow(sess.Username, s.now()); !allowed {
+			w.Header().Set("Retry-After", strconv.FormatInt(max(int64((wait+time.Second-1)/time.Second), 1), 10))
+			auth.WriteError(w, settingsErr(http.StatusTooManyRequests, "rate_limited", "too many changes; wait a minute"))
 			return
 		}
 	}

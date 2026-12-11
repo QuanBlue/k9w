@@ -30,3 +30,10 @@ Send account security notices to a paired account's private Telegram chat, enabl
 - `k9w user ...` CLI commands run in a separate process from the server and do not send Telegram notices.
 - Per-replica delivery keeps sign-ins fast and avoids store writes on every login; the hourly cap is per replica rather than globally coordinated across replicas.
 - `Pairing.Bot` and `Pairing.MuteSecurity` live inside the existing sealed `private` record in `k9w-alerts` (`Schema` unchanged) and are preserved across backup and restore.
+
+### Limits against one account's flood
+
+Every notice goes through one queue and one sender, so an account that makes many must not cost the
+others theirs. One account holds at most 8 of the 128 places in the queue, and the switch takes 6
+changes a minute. The last "turned off" notice is not counted in the 20 an hour (it must arrive even
+when they are used up), but has a cap of its own: 3 an hour per account.

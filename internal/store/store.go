@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"time"
 )
@@ -193,6 +194,22 @@ func UsersSize(ctx context.Context, users Users) (int, error) {
 // maxRetries bounds compare-and-swap retries. Writers are humans and logins,
 // so more than a handful of conflicts in a row means something is wrong.
 const maxRetries = 10
+
+// userVerTime is the lowest Ver that can be a time (2001-09-09 in
+// milliseconds): the accounts of a store without integrity checks, and those
+// made before Ver began at the creation time, count from 0.
+const userVerTime = 1e12
+
+// CreatedAbout is when the account was made, as Create noted it in Ver, or the
+// zero time when that is not known. Each write since then adds a millisecond,
+// and a restore may move it forward, never back: nothing from before the
+// account was made is later than it.
+func (u User) CreatedAbout() time.Time {
+	if u.Ver < userVerTime || u.Ver > math.MaxInt64 {
+		return time.Time{}
+	}
+	return time.UnixMilli(int64(u.Ver))
+}
 
 // UserStore implements Users on a Backend, one key per user.
 type UserStore struct {

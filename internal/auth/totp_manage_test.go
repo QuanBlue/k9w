@@ -469,6 +469,16 @@ func TestTOTPRemoveRules(t *testing.T) {
 		t.Fatal("TOTP removed with only wrong-host passkey")
 	}
 
+	// 3b) TOTP + a passkey that never verified its user: it signs in but is no
+	// step-up, so removing TOTP would leave the account unable to manage itself.
+	secOld := h.addUser("oldkey", viewer, true)
+	legacy := newSoftKey(t)
+	legacy.flags = flagUP
+	h.addPasskey("oldkey", legacy, "no-pin")
+	bl := h.browser()
+	bl.fullLogin("oldkey", secOld)
+	expect(t, bl.post(pathTOTPRemove, `{}`), 409, "last_factor")
+
 	// 4) TOTP + suspect (cloned) passkey -> NOT usable -> 409 last_factor.
 	secSuspect := h.addUser("suspect", viewer, true)
 	sk := newSoftKey(t)

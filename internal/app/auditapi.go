@@ -120,6 +120,14 @@ func auditActions(w http.ResponseWriter, _ *http.Request, _ auth.Session) error 
 
 const maxActivityLimit = 200
 
+// Reading the activity may go through the whole audit log (about 20 MiB), and
+// every account may ask: so many requests a minute each, and so many reads at
+// once for all.
+const (
+	activityPerMinute = 30
+	activityReads     = 2
+)
+
 // mountActivityAuth wraps the /api/auth/ handler with GET /api/auth/activity,
 // matching telegramAPI.mountAuth.
 func mountActivityAuth(base http.Handler, svc *auth.Service, cfg *config.Config, sinks *auditSinks) http.Handler {
@@ -134,6 +142,8 @@ func mountActivityAuth(base http.Handler, svc *auth.Service, cfg *config.Config,
 // account only. Events by another actor have sourceIP and detail removed while
 // keeping the actor's name. Unknown query parameters are refused with 400.
 func activityHandler(svc *auth.Service, read auditRead, meta map[string]any) http.HandlerFunc {
+	limit := newNetLimiter(activityPerMinute, time.Minute)
+	reads := make(chan struct{}, activityReads)
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if r.Method != http.MethodGet {
@@ -182,7 +192,24 @@ func activityHandler(svc *auth.Service, read auditRead, meta map[string]any) htt
 			}
 			q.Before = t
 		}
+		if wait, ok := limit.allow(sess.Username, svc.Now()); !ok {
+			w.Header().Set("Retry-After", strconv.FormatInt(max(int64((wait+time.Second-1)/time.Second), 1), 10))
+			auth.WriteError(w, &auth.Error{Status: http.StatusTooManyRequests, Code: "rate_limited", Message: "too many requests; wait a moment"})
+			return
+		}
+		// The log goes by name: what an earlier account of this name did is not
+		// this one's to see.
+		if q.NotBefore, err = svc.AccountCreated(r.Context(), sess.Username); err != nil {
+			auth.WriteError(w, err)
+			return
+		}
+		select {
+		case reads <- struct{}{}:
+		case <-r.Context().Done():
+			return
+		}
 		events, more, err := read(q)
+		<-reads
 		if err != nil {
 			auth.WriteError(w, &auth.Error{Status: http.StatusInternalServerError, Code: "audit_unavailable", Message: "cannot read the audit log"})
 			return

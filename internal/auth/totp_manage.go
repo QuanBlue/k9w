@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 	"time"
 
@@ -297,7 +298,7 @@ func (s *Service) handleTOTPChangeFinish(w http.ResponseWriter, r *http.Request)
 }
 
 // handleTOTPRemove serves POST /api/auth/totp/remove. It removes TOTP when at
-// least one usable passkey remains on this host, ends every other session of
+// least one passkey that works on this host and verifies its user remains, ends every other session of
 // the account and issues a new cookie to this one.
 func (s *Service) handleTOTPRemove(w http.ResponseWriter, r *http.Request) error {
 	sess, ip, now, err := s.manageFactor(r, &struct{}{}, true)
@@ -318,7 +319,9 @@ func (s *Service) handleTOTPRemove(w http.ResponseWriter, r *http.Request) error
 		if !u.TOTP.Enabled {
 			return ErrTOTPNotEnrolled
 		}
-		if len(s.usablePasskeys(*u)) == 0 {
+		// One that never verified its user signs in but is no step-up: with it
+		// alone the account could not manage its factors any more.
+		if !slices.ContainsFunc(s.usablePasskeys(*u), func(k passkey) bool { return k.verifiedUser() }) {
 			return ErrLastFactor
 		}
 		u.TOTP = store.TOTP{}

@@ -96,6 +96,19 @@ func (s *Service) AccountID(ctx context.Context, username string) (string, error
 	return u.ID, nil
 }
 
+// AccountCreated is when the account was made, as far as the store knows
+// (store.User.CreatedAbout); the zero time when it does not.
+func (s *Service) AccountCreated(ctx context.Context, username string) (time.Time, error) {
+	u, err := s.cachedUser(ctx, username, s.now())
+	if errors.Is(err, store.ErrNotFound) {
+		return time.Time{}, ErrUnauthenticated
+	}
+	if err != nil {
+		return time.Time{}, storeError(err)
+	}
+	return u.CreatedAbout(), nil
+}
+
 // VerifyTOTPForUser verifies a TOTP code for username without an HTTP session.
 // It shares the LastStep compare-and-swap with web login and step-up so a code
 // cannot be replayed across either path, enforces the active-account checks of

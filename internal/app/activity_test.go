@@ -298,3 +298,51 @@ func TestActivityReturns501WhenNothingReadable(t *testing.T) {
 
 	expect(t, alice.do(http.MethodGet, "/api/auth/activity", ""), http.StatusNotImplemented, "audit_unavailable")
 }
+
+// An account made without an audit line here (the command line, another pod)
+// does not see what an earlier account of the same name did.
+func TestActivityHidesAnEarlierAccountWithoutItsCreationInTheLog(t *testing.T) {
+	for _, mode := range []string{"file", "memory"} {
+		t.Run(mode, func(t *testing.T) {
+			var e *env
+			if mode == "file" {
+				e = newEnv(t, "--users-file", filepath.Join(t.TempDir(), "users.json"))
+			} else {
+				e = newClusterEnv(t)
+			}
+			e.app.Audit.Record(audit.Event{
+				Time: e.clock.Now().Add(-time.Hour), User: "carol", SourceIP: netip.MustParseAddr("198.51.100.7"),
+				Action: audit.SecretReveal, Resource: "v1/secrets", Namespace: "prod", Name: "earlier-secret", Outcome: audit.Success,
+			})
+			e.addUser("carol", "k9w:viewer")
+			e.clock.Advance(2 * time.Minute)
+			c := e.client()
+			c.enroll("carol")
+			r, out := getActivity(t, c, "")
+			expect(t, r, http.StatusOK, "")
+			if len(out.Events) == 0 || strings.Contains(string(r.body), "earlier-secret") || strings.Contains(string(r.body), "198.51.100.7") {
+				t.Fatalf("events of the earlier account: %s", r.body)
+			}
+		})
+	}
+}
+
+func TestActivityIsRateLimitedPerAccount(t *testing.T) {
+	e := newEnv(t, "--users-file", filepath.Join(t.TempDir(), "users.json"))
+	e.addUser("ann", "k9w:viewer")
+	e.addUser("ben", "k9w:viewer")
+	ann, ben := e.client(), e.client()
+	ann.enroll("ann")
+	ben.enroll("ben")
+	for range activityPerMinute {
+		r, _ := getActivity(t, ann, "")
+		expect(t, r, http.StatusOK, "")
+	}
+	r, _ := getActivity(t, ann, "")
+	expect(t, r, http.StatusTooManyRequests, "rate_limited")
+	if r.header.Get("Retry-After") == "" {
+		t.Fatal("no Retry-After")
+	}
+	r, _ = getActivity(t, ben, "")
+	expect(t, r, http.StatusOK, "")
+}

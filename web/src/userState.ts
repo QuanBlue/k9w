@@ -6,6 +6,8 @@
 import { BASE } from "./base";
 import { setBookmarkOwner } from "./bookmarks";
 import { forgetRecent } from "./favs";
+import { START_KEY } from "./startPage";
+import { reloadPersonalTimezone, TIMEZONE_KEY } from "./timezone";
 
 type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
@@ -41,7 +43,13 @@ export function claimUser(user: string, local = browser("localStorage"), session
   try {
     const was = local?.getItem(key);
     foreign = !!was && was !== user;
-    if (foreign) forgetRecent();
+    if (foreign) {
+      forgetRecent();
+      // Their own come with the account's preferences, which this server may not be able to read.
+      local?.removeItem(START_KEY);
+      local?.removeItem(TIMEZONE_KEY);
+      reloadPersonalTimezone();
+    }
     local?.setItem(key, user);
     const tab = session?.getItem(key);
     if (tab && tab !== user) dropSession(session);

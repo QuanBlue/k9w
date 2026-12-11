@@ -25,14 +25,15 @@ const telegramRedeemPerMinute = 20
 // pairing list/unpair routes, and the public POST that redeems a one-time
 // Secret link (ADR 0021).
 type telegramAPI struct {
-	alerts          *alerts.Service
-	svc             *auth.Service
-	srv             *server.Server
-	audit           audit.Auditor
-	now             func() time.Time
-	log             *slog.Logger
-	redeemLimit     *netLimiter
-	noticeTestLimit *netLimiter
+	alerts            *alerts.Service
+	svc               *auth.Service
+	srv               *server.Server
+	audit             audit.Auditor
+	now               func() time.Time
+	log               *slog.Logger
+	redeemLimit       *netLimiter
+	noticeTestLimit   *netLimiter
+	noticeSwitchLimit *netLimiter
 }
 
 // errInvalidSecretLink is the one identical error returned for unknown,

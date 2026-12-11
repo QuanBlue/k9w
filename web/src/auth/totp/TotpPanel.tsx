@@ -78,7 +78,7 @@ export default function TotpPanel(props: TotpPanelProps): JSX.Element {
     if (!props.data) void loadOwn();
   });
 
-  const usablePasskeys = createMemo(() => (data()?.credentials ?? []).filter((c) => c.usable && !c.suspect).length);
+  const usablePasskeys = createMemo(() => (data()?.credentials ?? []).filter((c) => c.usable && !c.suspect && !c.unverified).length);
 
   async function afterChange(sessionsEnded: boolean) {
     if (!props.data) await loadOwn();

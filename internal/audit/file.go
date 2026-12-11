@@ -127,9 +127,24 @@ type Query struct {
 	// targeting it (Resource == "users" && Name == Account). Events older than
 	// the latest successful user_add for Account are hidden, across pages.
 	Account string
+	// NotBefore, when set, hides what happened before it. Reading stops a
+	// little further back (notBeforeSlack): lines are only nearly in order.
+	NotBefore time.Time
 	// Clusters, when not nil, keeps the events of these clusters only
 	// (EntryCluster); an event that names no cluster is left out.
 	Clusters []string
+}
+
+// notBeforeSlack is how far out of order two events may have been written.
+const notBeforeSlack = time.Minute
+
+// past reports whether e, and so everything older, lies before q.NotBefore.
+func (q Query) past(e Entry) bool {
+	if q.NotBefore.IsZero() {
+		return false
+	}
+	t, err := time.Parse(time.RFC3339Nano, e.Time)
+	return err == nil && t.Before(q.NotBefore.Add(-notBeforeSlack))
 }
 
 func isAccountCreated(e Entry, account string) bool {
@@ -169,6 +184,10 @@ func Read(path string, q Query) ([]Entry, bool, error) {
 			var e Entry
 			if json.Unmarshal(line, &e) != nil {
 				return true
+			}
+			if q.past(e) {
+				stopped = true
+				return false
 			}
 			created := q.Account != "" && isAccountCreated(e, q.Account)
 			if q.match(e, needle) {
@@ -301,9 +320,9 @@ func (q Query) match(e Entry, needle string) bool {
 			return false
 		}
 	}
-	if !q.Before.IsZero() {
+	if !q.Before.IsZero() || !q.NotBefore.IsZero() {
 		t, err := time.Parse(time.RFC3339Nano, e.Time)
-		if err != nil || !t.Before(q.Before) {
+		if err != nil || !q.Before.IsZero() && !t.Before(q.Before) || t.Before(q.NotBefore) {
 			return false
 		}
 	}

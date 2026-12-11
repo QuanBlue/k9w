@@ -3082,11 +3082,12 @@ test("personal timezone syncs across browsers and Profile Activity shows the use
 
     await command(page, "profile preferences");
     await expect(page).toHaveURL(/\/ns\/_\/k9w-profile\/preferences$/);
-    const putPrefs = page.waitForResponse((r) => r.url().includes("/api/me/prefs") && r.request().method() === "PUT" && r.status() === 200);
+    const putPrefs = page.waitForResponse((r) => r.url().includes("/api/me/prefs") && r.request().method() === "PUT" && r.ok());
     await choose(page.locator("#profile-timezone"), "Asia/Tokyo");
     await putPrefs;
 
     // Profile > Activity (:activity) shows the user's own events and supports client-side filters.
+    await page.locator("#side-overview").click(); // an open dropdown keeps the letters, ":" included
     await command(page, "activity");
     await expect(page).toHaveURL(/\/ns\/_\/k9w-profile\/activity$/);
     const actTable = page.locator("#profile-activity .prof-act-table tbody tr");

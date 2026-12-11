@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -301,16 +303,68 @@ func (r *Registry) Configure(st *Store, groups kube.GroupSource) {
 // They are loaded read-only alongside stored clusters and always take
 // precedence over stored records with the same id. Call before Load.
 func (r *Registry) SetStatic(list []StaticCluster) {
-	m := make(map[string]StaticCluster, len(list))
-	for _, sc := range list {
-		c := sc
-		c.Stored.Access = cloneAccess(sc.Stored.Access)
-		c.Stored.AllowedGroups = slices.Clone(sc.Stored.AllowedGroups)
-		m[c.Stored.ID] = c
-	}
+	m := staticMap(list)
 	r.wmu.Lock()
 	defer r.wmu.Unlock()
 	r.static = m
+}
+
+// GroupsAllowed is the group allowlist the access tables are checked against.
+func (r *Registry) GroupsAllowed() []string { return r.groupSource().Allowed() }
+
+func staticMap(list []StaticCluster) map[string]StaticCluster {
+	m := make(map[string]StaticCluster, len(list))
+	for _, c := range list {
+		c.Stored.Access = cloneAccess(c.Stored.Access)
+		c.Stored.AllowedGroups = slices.Clone(c.Stored.AllowedGroups)
+		m[c.Stored.ID] = c
+	}
+	return m
+}
+
+// ReloadStatic replaces the static clusters while the registry serves. A
+// cluster whose credentials did not change keeps its connection; one that went
+// away or has new credentials ends what is open on it (OnGone).
+func (r *Registry) ReloadStatic(ctx context.Context, list []StaticCluster) error {
+	m := staticMap(list)
+	r.wmu.Lock()
+	defer r.wmu.Unlock()
+	if maps.EqualFunc(m, r.static, func(a, b StaticCluster) bool { return reflect.DeepEqual(a, b) }) {
+		return nil
+	}
+	old := r.static
+	r.static = m
+	if r.store == nil {
+		r.loadStaticLocked()
+		return nil
+	}
+	if err := r.syncLocked(ctx); err != nil {
+		r.static = old // tried again at the next reload
+		return err
+	}
+	return nil
+}
+
+// loadStaticLocked makes the registry serve the static clusters only: there is
+// no store.
+func (r *Registry) loadStaticLocked() {
+	current := r.snapshotEntriesLocked()
+	next := map[string]*entry{}
+	added := r.populateStaticLocked(next, current)
+	r.mu.Lock()
+	r.entries = next
+	r.mu.Unlock()
+	for id, old := range current {
+		if next[id] != old {
+			stopEntry(old)
+			if next[id] == nil || next[id].stored.Creds != old.stored.Creds {
+				r.gone(id)
+			}
+		}
+	}
+	for _, e := range added {
+		r.startEntry(e)
+	}
 }
 
 func (r *Registry) snapshotEntriesLocked() map[string]*entry {
@@ -393,23 +447,7 @@ func (r *Registry) Load(ctx context.Context) error {
 	if r.store == nil {
 		r.wmu.Lock()
 		defer r.wmu.Unlock()
-		current := r.snapshotEntriesLocked()
-		next := map[string]*entry{}
-		added := r.populateStaticLocked(next, current)
-		r.mu.Lock()
-		r.entries = next
-		r.mu.Unlock()
-		for id, old := range current {
-			if next[id] != old {
-				stopEntry(old)
-				if next[id] == nil || next[id].stored.Creds != old.stored.Creds {
-					r.gone(id)
-				}
-			}
-		}
-		for _, e := range added {
-			r.startEntry(e)
-		}
+		r.loadStaticLocked()
 		return nil
 	}
 	if r.opt.MaxStale > 0 {

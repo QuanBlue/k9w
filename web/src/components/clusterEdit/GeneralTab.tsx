@@ -1,0 +1,584 @@
+// General tab of ClusterEditModal: remote cluster credentials or primary kubeconfig/context,
+// connection test result, and folded Label & colour section.
+
+import { For, Show, type JSX } from "solid-js";
+import { CONNECTION_ADMIN_ONLY } from "../../access";
+import { MANAGED_SETTINGS_TEXT } from "../../adminSettings";
+import type { SettingInfo } from "../../api";
+import { ceilingText, LOOK_COLORS, SHARED_IDENTITY, type FormField } from "../../clusters";
+import { ClusterMark } from "../ClusterMark";
+import { Select } from "../Select";
+import type { ClusterEditStore } from "./store";
+import { AUTH_MODES, KEEP } from "./types";
+
+const fromSource = (s?: SettingInfo) =>
+  s ? `from ${s.source === "default" ? "the default" : s.source === "env" ? "the environment" : s.source === "flag" ? "a flag" : "this page"}` : "";
+
+function PrimaryConnection(props: { store: ClusterEditStore }): JSX.Element {
+  return (
+    <Show
+      when={!props.store.restricted()}
+      fallback={
+        <div id="primary-info">
+          <p>
+            The primary cluster (<b>{props.store.cluster().id}</b>) connects to <b>{props.store.cluster().server || "in-cluster"}</b>.
+          </p>
+          <div class="cl-hint" role="note" aria-label="Connection for k9w:super-admin only">
+            {CONNECTION_ADMIN_ONLY}
+          </div>
+        </div>
+      }
+    >
+      <Show
+        when={!props.store.managed()}
+        fallback={
+          <div id="primary-info">
+            <p>
+              {props.store.kubeconfigInfo()?.value ? (
+                <>
+                  Connection: kubeconfig <b>{props.store.kubeconfigInfo()!.value}</b>
+                  {props.store.contextInfo()?.value ? (
+                    <>
+                      , context <b>{props.store.contextInfo()!.value}</b>
+                    </>
+                  ) : null}
+                  .
+                </>
+              ) : (
+                <>
+                  The primary cluster is the one k9w runs in: it uses its <b>in-cluster service account</b>. There is no kubeconfig to edit.
+                </>
+              )}
+            </p>
+            <div class="cl-hint">{MANAGED_SETTINGS_TEXT}</div>
+          </div>
+        }
+      >
+        <Show when={!props.store.settingsLoading()} fallback={<div class="cl-hint">Loading the settings…</div>}>
+          <div class="cl-grid">
+            <label for="pc-kubeconfig">Kubeconfig</label>
+            <div class="cl-ctl">
+              <input
+                id="pc-kubeconfig"
+                autocomplete="off"
+                autocapitalize="off"
+                spellcheck={false}
+                placeholder="~/.kube/config"
+                aria-invalid={!!props.store.primErr()}
+                value={props.store.primKc()}
+                onInput={(e) => props.store.onPrimKcInput(e.currentTarget.value)}
+              />
+              <div class="cl-hint">path on the machine k9w runs on ({fromSource(props.store.kubeconfigInfo())}); the identity in it impersonates your users</div>
+              <Show when={props.store.primErr()}>
+                <div class="cl-err" role="alert">
+                  {props.store.primErr()}
+                </div>
+              </Show>
+            </div>
+
+            <label for="pc-context">Context</label>
+            <div class="cl-ctl">
+              <input
+                id="pc-context"
+                autocomplete="off"
+                autocapitalize="off"
+                spellcheck={false}
+                placeholder="(current context)"
+                value={props.store.primCtx()}
+                onInput={(e) => props.store.onPrimCtxInput(e.currentTarget.value)}
+              />
+              <div class="cl-hint">empty: the kubeconfig's current context ({fromSource(props.store.contextInfo())})</div>
+            </div>
+          </div>
+          <div class="cl-hint">
+            Saving restarts k9w. You then have 60 s to confirm the new connection; if you do not, or k9w cannot reach the cluster, it goes back to the previous one.
+          </div>
+        </Show>
+      </Show>
+    </Show>
+  );
+}
+
+function RemoteConnection(props: { store: ClusterEditStore }): JSX.Element {
+  const genBad = (field: FormField) => !!props.store.genErrs()[field];
+  const GenErr = (p: { field: FormField }): JSX.Element => (
+    <Show when={props.store.genErrs()[p.field]}>
+      <div class="cl-err" id={`cl-err-${p.field}`} role="alert">
+        {props.store.genErrs()[p.field]}
+      </div>
+    </Show>
+  );
+
+  return (
+    <>
+      <div class="cl-grid">
+        <label for="cl-id">ID</label>
+        <div class="cl-ctl">
+          <input id="cl-id" disabled value={props.store.genForm().id} />
+          <div class="cl-hint">the id cannot be changed</div>
+        </div>
+
+        <label for="cl-name">Name</label>
+        <div class="cl-ctl">
+          <input
+            id="cl-name"
+            autocomplete="off"
+            spellcheck={false}
+            maxlength="64"
+            disabled={!props.store.clusterEditable()}
+            aria-invalid={genBad("displayName")}
+            placeholder={props.store.genForm().id || "Production"}
+            value={props.store.genForm().displayName}
+            onInput={(e) => props.store.setGen("displayName", e.currentTarget.value)}
+          />
+          <GenErr field="displayName" />
+        </div>
+
+        <fieldset class="cl-conn" disabled={props.store.restricted() || !props.store.clusterEditable()} title={props.store.restricted() ? CONNECTION_ADMIN_ONLY : undefined}>
+          <span class="cl-label" id="cl-auth-label">
+            Credentials
+          </span>
+          <div class="cl-ctl">
+            <div class="cl-modes" role="radiogroup" aria-labelledby="cl-auth-label">
+              <For each={AUTH_MODES}>
+                {(m) => (
+                  <label class="check" title={m.note}>
+                    <input
+                      type="radio"
+                      name="cl-mode"
+                      checked={props.store.genForm().mode === m.id}
+                      onChange={() => props.store.setGenMode(m.id)}
+                    />
+                    <span class="acct-group">{m.label}</span>
+                  </label>
+                )}
+              </For>
+            </div>
+            <div class="cl-hint">{AUTH_MODES.find((m) => m.id === props.store.genForm().mode)!.note}</div>
+            <div class="cl-hint">
+              credentials are never shown: leave a field empty to keep the stored one, unless you change the server, the CA or the TLS check: then enter the credential again
+            </div>
+            <GenErr field="auth" />
+          </div>
+
+          <Show when={props.store.genForm().mode === "kubeconfig"}>
+            <label for="cl-kc">Kubeconfig</label>
+            <div class="cl-ctl">
+              <Show
+                when={!props.store.genCredStored("kubeconfig") || props.store.genEditCreds().kubeconfig || props.store.genForm().kubeconfig !== "" || genBad("kubeconfig")}
+                fallback={
+                  <div class="sec-masked-row">
+                    <span class="sec-masked" aria-label="kubeconfig is stored">
+                      ••••••••••••
+                    </span>
+                    <button
+                      type="button"
+                      class="btn sec-masked-edit"
+                      aria-label="edit kubeconfig"
+                      onClick={() => props.store.setGenEditCreds((p) => ({ ...p, kubeconfig: true }))}
+                    >
+                      &lt;Edit&gt;
+                    </button>
+                  </div>
+                }
+              >
+                <div class={props.store.genCredStored("kubeconfig") ? "sec-masked-editor" : undefined}>
+                  <textarea
+                    id="cl-kc"
+                    class="cl-area cl-area-kc"
+                    rows="6"
+                    spellcheck={false}
+                    autocomplete="off"
+                    aria-invalid={genBad("kubeconfig")}
+                    placeholder={KEEP}
+                    value={props.store.genForm().kubeconfig}
+                    onInput={(e) => props.store.setGen("kubeconfig", e.currentTarget.value)}
+                  />
+                  <Show when={props.store.genCredStored("kubeconfig")}>
+                    <button
+                      type="button"
+                      class="btn btn-dim sec-masked-cancel"
+                      aria-label="cancel editing kubeconfig"
+                      onClick={() => {
+                        props.store.setGen("kubeconfig", "");
+                        props.store.setGenEditCreds((p) => ({ ...p, kubeconfig: false }));
+                      }}
+                    >
+                      &lt;Cancel&gt;
+                    </button>
+                  </Show>
+                </div>
+              </Show>
+              <GenErr field="kubeconfig" />
+            </div>
+            <label for="cl-ctx">Context</label>
+            <div class="cl-ctl">
+              <Show
+                when={props.store.kcContexts().length > 0}
+                fallback={
+                  <input
+                    id="cl-ctx"
+                    autocomplete="off"
+                    autocapitalize="off"
+                    spellcheck={false}
+                    aria-invalid={genBad("context")}
+                    placeholder="empty: the file's current-context"
+                    value={props.store.genForm().context}
+                    onInput={(e) => props.store.setGen("context", e.currentTarget.value.trim())}
+                  />
+                }
+              >
+                <Select
+                  id="cl-ctx"
+                  aria-invalid={genBad("context")}
+                  value={props.store.genForm().context}
+                  options={props.store.kcContexts().map((c) => ({ value: c, label: c === props.store.kcInfo()?.current ? `${c} (current)` : c }))}
+                  onChange={(v) => props.store.setGen("context", v)}
+                />
+              </Show>
+              <Show when={!genBad("context")}>
+                <div class="cl-hint">
+                  {props.store.kcContexts().length > 0
+                    ? `${props.store.kcContexts().length} context${props.store.kcContexts().length === 1 ? "" : "s"} in the paste; its cluster and user are used`
+                    : props.store.genForm().kubeconfig.trim() !== "" && props.store.kcInfo() === null
+                      ? "the paste could not be read here; type the context name (the server checks it)"
+                      : "filled from the paste; or type a name"}
+                </div>
+              </Show>
+              <GenErr field="context" />
+            </div>
+          </Show>
+
+          <Show when={props.store.genForm().mode !== "kubeconfig"}>
+            <label for="cl-server">Server</label>
+            <div class="cl-ctl">
+              <input
+                id="cl-server"
+                autocomplete="off"
+                autocapitalize="off"
+                spellcheck={false}
+                aria-invalid={genBad("server")}
+                placeholder="https://k8s.example.com:6443"
+                value={props.store.genForm().server}
+                onInput={(e) => props.store.setGen("server", e.currentTarget.value.trim())}
+              />
+              <GenErr field="server" />
+            </div>
+            <label for="cl-ca">CA</label>
+            <div class="cl-ctl">
+              <textarea
+                id="cl-ca"
+                class="cl-area"
+                rows="3"
+                spellcheck={false}
+                autocomplete="off"
+                aria-invalid={genBad("caData")}
+                placeholder={KEEP}
+                value={props.store.genForm().caData}
+                onInput={(e) => props.store.setGen("caData", e.currentTarget.value)}
+              />
+              <GenErr field="caData" />
+            </div>
+          </Show>
+
+          <Show when={props.store.genForm().mode === "token"}>
+            <label for="cl-token">Token</label>
+            <div class="cl-ctl">
+              <Show
+                when={!props.store.genCredStored("token") || props.store.genEditCreds().token || props.store.genForm().token !== "" || genBad("token")}
+                fallback={
+                  <div class="sec-masked-row">
+                    <span class="sec-masked" aria-label="token is stored">
+                      ••••••••••••
+                    </span>
+                    <button
+                      type="button"
+                      class="btn sec-masked-edit"
+                      aria-label="edit token"
+                      onClick={() => props.store.setGenEditCreds((p) => ({ ...p, token: true }))}
+                    >
+                      &lt;Edit&gt;
+                    </button>
+                  </div>
+                }
+              >
+                <div class={props.store.genCredStored("token") ? "sec-masked-editor" : undefined}>
+                  <input
+                    id="cl-token"
+                    type="password"
+                    autocomplete="new-password"
+                    autocapitalize="off"
+                    spellcheck={false}
+                    aria-invalid={genBad("token")}
+                    placeholder={KEEP}
+                    value={props.store.genForm().token}
+                    onInput={(e) => props.store.setGen("token", e.currentTarget.value)}
+                  />
+                  <Show when={props.store.genCredStored("token")}>
+                    <button
+                      type="button"
+                      class="btn btn-dim sec-masked-cancel"
+                      aria-label="cancel editing token"
+                      onClick={() => {
+                        props.store.setGen("token", "");
+                        props.store.setGenEditCreds((p) => ({ ...p, token: false }));
+                      }}
+                    >
+                      &lt;Cancel&gt;
+                    </button>
+                  </Show>
+                </div>
+              </Show>
+              <GenErr field="token" />
+            </div>
+          </Show>
+
+          <Show when={props.store.genForm().mode === "clientCert"}>
+            <label for="cl-cert">Certificate</label>
+            <div class="cl-ctl">
+              <Show
+                when={!props.store.genCredStored("clientCert") || props.store.genEditCreds().clientCert || props.store.genForm().clientCert !== "" || genBad("clientCert")}
+                fallback={
+                  <div class="sec-masked-row">
+                    <span class="sec-masked" aria-label="certificate is stored">
+                      ••••••••••••
+                    </span>
+                    <button
+                      type="button"
+                      class="btn sec-masked-edit"
+                      aria-label="edit certificate"
+                      onClick={() => props.store.setGenEditCreds((p) => ({ ...p, clientCert: true }))}
+                    >
+                      &lt;Edit&gt;
+                    </button>
+                  </div>
+                }
+              >
+                <div class={props.store.genCredStored("clientCert") ? "sec-masked-editor" : undefined}>
+                  <textarea
+                    id="cl-cert"
+                    class="cl-area"
+                    rows="3"
+                    spellcheck={false}
+                    autocomplete="off"
+                    aria-invalid={genBad("clientCert")}
+                    placeholder={KEEP}
+                    value={props.store.genForm().clientCert}
+                    onInput={(e) => props.store.setGen("clientCert", e.currentTarget.value)}
+                  />
+                  <Show when={props.store.genCredStored("clientCert")}>
+                    <button
+                      type="button"
+                      class="btn btn-dim sec-masked-cancel"
+                      aria-label="cancel editing certificate"
+                      onClick={() => {
+                        props.store.setGen("clientCert", "");
+                        props.store.setGenEditCreds((p) => ({ ...p, clientCert: false }));
+                      }}
+                    >
+                      &lt;Cancel&gt;
+                    </button>
+                  </Show>
+                </div>
+              </Show>
+              <GenErr field="clientCert" />
+            </div>
+            <label for="cl-key">Key</label>
+            <div class="cl-ctl">
+              <Show
+                when={!props.store.genCredStored("clientKey") || props.store.genEditCreds().clientKey || props.store.genForm().clientKey !== "" || genBad("clientKey")}
+                fallback={
+                  <div class="sec-masked-row">
+                    <span class="sec-masked" aria-label="key is stored">
+                      ••••••••••••
+                    </span>
+                    <button
+                      type="button"
+                      class="btn sec-masked-edit"
+                      aria-label="edit key"
+                      onClick={() => props.store.setGenEditCreds((p) => ({ ...p, clientKey: true }))}
+                    >
+                      &lt;Edit&gt;
+                    </button>
+                  </div>
+                }
+              >
+                <div class={props.store.genCredStored("clientKey") ? "sec-masked-editor" : undefined}>
+                  <textarea
+                    id="cl-key"
+                    class="cl-area"
+                    rows="3"
+                    spellcheck={false}
+                    autocomplete="off"
+                    aria-invalid={genBad("clientKey")}
+                    placeholder={KEEP}
+                    value={props.store.genForm().clientKey}
+                    onInput={(e) => props.store.setGen("clientKey", e.currentTarget.value)}
+                  />
+                  <Show when={props.store.genCredStored("clientKey")}>
+                    <button
+                      type="button"
+                      class="btn btn-dim sec-masked-cancel"
+                      aria-label="cancel editing key"
+                      onClick={() => {
+                        props.store.setGen("clientKey", "");
+                        props.store.setGenEditCreds((p) => ({ ...p, clientKey: false }));
+                      }}
+                    >
+                      &lt;Cancel&gt;
+                    </button>
+                  </Show>
+                </div>
+              </Show>
+              <GenErr field="clientKey" />
+            </div>
+          </Show>
+
+          <span class="cl-label">TLS</span>
+          <div class="cl-ctl">
+            <label class="check">
+              <input type="checkbox" checked={props.store.genForm().insecure} onChange={(e) => props.store.setGen("insecure", e.currentTarget.checked)} />
+              <span class="acct-group">insecure</span>
+              <span class="acct-note">accept an http:// server, or skip TLS verification</span>
+            </label>
+            <Show when={props.store.genForm().insecure}>
+              <div class="cl-warn" role="alert">
+                Warning: traffic and the credentials above can be read or changed on the way. Use it for a throwaway test only.
+              </div>
+            </Show>
+            <GenErr field="insecure" />
+          </div>
+        </fieldset>
+      </div>
+
+      <Show when={props.store.restricted()}>
+        <div class="cl-hint" role="note" aria-label="Connection for k9w:super-admin only">
+          {CONNECTION_ADMIN_ONLY}
+        </div>
+      </Show>
+    </>
+  );
+}
+
+function TestResultBox(props: { store: ClusterEditStore }): JSX.Element {
+  return (
+    <Show when={props.store.genTest()}>
+      {(t) => (
+        <div class="cl-test" classList={{ "cl-test-bad": !t().ok }} role="status" aria-label="Connection test">
+          <div>
+            <span class={t().ok ? "cl-ok" : "cl-bad"}>{t().ok ? "ok" : "failed"}</span>
+            <Show when={t().ok}>
+              <span class="cl-test-k"> version </span>
+              <span>{t().version ?? "-"}</span>
+              <span class="cl-test-k"> · canImpersonate </span>
+              <span class={t().canImpersonate ? "cl-ok" : t().mode === "shared" ? "cl-warnc" : "cl-bad"}>{t().canImpersonate ? "yes" : "NO"}</span>
+              <Show when={t().mode}>
+                <span class="cl-test-k"> · mode </span>
+                <span class={t().mode === "shared" ? "cl-warnc" : "cl-ok"}>{t().mode === "shared" ? SHARED_IDENTITY : "impersonation"}</span>
+              </Show>
+            </Show>
+            <Show when={t().ok && t().mode === "shared"}>
+              <div class="cl-test-ceil" aria-label="What the kubeconfig can back">
+                <span class="cl-test-k">roles k9w can give: </span>
+                {ceilingText(t().ceiling)}
+                <Show when={t().ceiling?.identity}>
+                  <span class="cl-test-k"> · kubeconfig identity </span>
+                  {t().ceiling?.identity}
+                </Show>
+              </div>
+            </Show>
+            <Show when={!t().ok}>
+              <span> {t().error ?? "no answer"}</span>
+            </Show>
+          </div>
+          <For each={t().warnings ?? []}>{(w) => <div class="cl-test-warn">! {w}</div>}</For>
+        </div>
+      )}
+    </Show>
+  );
+}
+
+function LookSection(props: { store: ClusterEditStore }): JSX.Element {
+  return (
+    <div class="ce-section ce-look-section" ref={(el) => props.store.setLookSectionEl(el)}>
+      <h4 class="ce-section-title">Label &amp; colour</h4>
+      <div class="cl-grid">
+        <label for="lk-label">Label</label>
+        <div class="cl-ctl">
+          <input
+            id="lk-label"
+            autocomplete="off"
+            spellcheck={false}
+            maxlength="16"
+            disabled={!props.store.clusterEditable()}
+            placeholder="PROD"
+            value={props.store.lookLabel()}
+            onInput={(e) => props.store.onLookLabelInput(e.currentTarget.value)}
+          />
+          <div class="cl-hint">shown next to the cluster name; letters, digits, space, '.', '_' and '-', at most 16</div>
+        </div>
+        <label for="lk-color">Colour</label>
+        <div class="cl-ctl">
+          <Select
+            id="lk-color"
+            disabled={!props.store.clusterEditable()}
+            value={props.store.lookColor()}
+            options={LOOK_COLORS.map((c) => ({ value: c, label: c || "(none)" }))}
+            onChange={(v) => props.store.onLookColorChange(v)}
+          />
+          <div class="cl-hint">the colour of the label in the header, :ctx and :about</div>
+        </div>
+        <span class="cl-label">Preview</span>
+        <div class="cl-ctl ce-preview">
+          <Show when={props.store.lookLabel().trim() || props.store.lookColor()} fallback={<span class="cl-hint">(none)</span>}>
+            <ClusterMark cluster={{ label: props.store.lookLabel().trim(), color: props.store.lookColor() }} />
+          </Show>
+        </div>
+      </div>
+      <Show when={props.store.lookErr()}>
+        <div class="cl-err" role="alert">
+          {props.store.lookErr()}
+        </div>
+      </Show>
+    </div>
+  );
+}
+
+export function GeneralTab(props: { store: ClusterEditStore }): JSX.Element {
+  return (
+    <div class="auth-form cl-form">
+      <Show when={!props.store.primary()} fallback={<PrimaryConnection store={props.store} />}>
+        <RemoteConnection store={props.store} />
+      </Show>
+
+      <TestResultBox store={props.store} />
+
+      <Show when={props.store.genGeneralErr()}>
+        <div class="cl-err" role="alert">
+          {props.store.genGeneralErr()}
+        </div>
+      </Show>
+      <Show when={props.store.genUnreachable()}>
+        <div class="cl-hint">The cluster did not answer with these credentials. Fix them and test or save again.</div>
+      </Show>
+      <Show when={props.store.primary() && props.store.genConnDirty()}>
+        <div class="cl-hint">Saving restarts k9w and tests the new kubeconfig path (auto-reverts after 60 s if unreachable).</div>
+      </Show>
+
+      <div class="ce-tab-acts">
+        <button
+          type="button"
+          class="btn"
+          disabled={props.store.busy() || props.store.genTesting() || (props.store.primary() && props.store.genConnDirty())}
+          title={props.store.primary() && props.store.genConnDirty() ? "Save & restart to test the new kubeconfig path (60 s auto-rollback if unreachable)" : undefined}
+          onClick={() => props.store.runClusterTest()}
+        >
+          &lt;{props.store.genTesting() ? "Testing…" : "Test connection"}&gt;
+        </button>
+      </div>
+
+      {/* ---- Label & colour (folded into General) ---- */}
+      <LookSection store={props.store} />
+    </div>
+  );
+}

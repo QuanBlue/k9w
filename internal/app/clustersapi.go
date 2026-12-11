@@ -548,6 +548,22 @@ func (a *App) setupClusters(ctx context.Context, cfg *config.Config, d Deps, reg
 	return "", nil
 }
 
+// staticReload reads --clusters-config and the credential files it names again
+// (a rotated Secret of the deployment), and applies what changed. Nil without
+// the flag.
+func staticReload(cfg *config.Config, reg *clusters.Registry) func(context.Context) error {
+	if cfg.ClustersConfig == "" {
+		return nil
+	}
+	return func(ctx context.Context) error {
+		list, err := clusters.LoadConfigFile(cfg.ClustersConfig, reg.GroupsAllowed())
+		if err != nil {
+			return err // what is served stays: a file may be read while it is replaced
+		}
+		return reg.ReloadStatic(ctx, list)
+	}
+}
+
 // connects reports whether the request carries a credential, which makes k9w
 // connect to the cluster.
 func (b clusterBody) connects() bool {

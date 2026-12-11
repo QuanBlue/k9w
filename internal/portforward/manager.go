@@ -73,6 +73,7 @@ const (
 	ReasonCluster  = "cluster-removed"
 	ReasonShutdown = "shutdown"
 	ReasonRestore  = "restore"
+	ReasonDisabled = "feature-disabled"
 )
 
 // Ended is the error of a Check, Verify or Dial that ends the forward for
@@ -460,6 +461,12 @@ func (m *Manager) Stop(ctx context.Context, user, id string) (bool, error) {
 // StopUser ends every forward of user.
 func (m *Manager) StopUser(user, reason string) {
 	m.stop(reason, func(f *forward) bool { return f.spec.User == user }, func(r Record) bool { return r.User == user })
+}
+
+// StopAll ends every forward, the shared records of the other replicas
+// included: the feature was switched off at runtime.
+func (m *Manager) StopAll(reason string) {
+	m.stop(reason, func(*forward) bool { return true }, func(Record) bool { return true })
 }
 
 // StopSession ends every forward made in the login session.

@@ -117,7 +117,11 @@ type Options struct {
 	// nil hides nothing.
 	Hidden func(cluster, ns, name string) bool
 	// AI is nil when the assistant is off.
-	AI     Assistant
+	AI Assistant
+	// AIOn, when set, says whether the assistant is switched on now (feature-ai
+	// can be switched at runtime). While it is off, questions are refused and
+	// nothing goes to a model; the alerts themselves go on.
+	AIOn   func() bool
 	Audit  audit.Auditor
 	Logger *slog.Logger
 	Now    func() time.Time
@@ -844,7 +848,7 @@ func (s *Service) viewFromData(data map[string][]byte, info ClusterInfo) (View, 
 	}
 	v.Open = countOpen(rt)
 	v.Models = []string{}
-	if s.o.AI != nil {
+	if s.aiOn() {
 		v.AI = true
 		v.Models = append(v.Models, s.o.AI.Models()...)
 	}

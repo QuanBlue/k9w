@@ -79,7 +79,7 @@ func (s *Server) routePortForward(next http.Handler) http.Handler {
 		forward := p == "/_pf" || strings.HasPrefix(p, portforward.Prefix)
 		own := s.pfHosts[strings.ToLower(r.Host)]
 		switch {
-		case forward && s.pf != nil && (len(s.pfHosts) == 0 || own):
+		case forward && s.pf != nil && s.features().PortForward && (len(s.pfHosts) == 0 || own):
 			s.pf.ServeHTTP(w, r)
 		case forward || own && p != "/healthz" && p != "/readyz":
 			// Never the app's page.
@@ -415,7 +415,7 @@ func (s *Server) portForwardStopped(i portforward.Info, reason string) {
 
 // listPortForwards is GET /api/portforward: the caller's own forwards, on any cluster.
 func (s *Server) listPortForwards(w http.ResponseWriter, r *http.Request, id kube.Identity) {
-	if s.pf == nil {
+	if s.pf == nil || !s.features().PortForward {
 		writeError(w, http.StatusForbidden, "feature_disabled", portForwardOff)
 		return
 	}
@@ -436,7 +436,7 @@ func (s *Server) listPortForwards(w http.ResponseWriter, r *http.Request, id kub
 // stopPortForward is DELETE /api/portforward/{id}. Only the owner's forwards
 // are found; it needs no step-up, since it only takes access away.
 func (s *Server) stopPortForward(w http.ResponseWriter, r *http.Request, id kube.Identity) {
-	if s.pf == nil {
+	if s.pf == nil || !s.features().PortForward {
 		writeError(w, http.StatusForbidden, "feature_disabled", portForwardOff)
 		return
 	}

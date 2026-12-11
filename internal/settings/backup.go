@@ -55,3 +55,27 @@ func Check(raw []byte, key []byte, pending bool) (map[string]string, error) {
 	}
 	return nil, fmt.Errorf("%w: the settings do not verify with the integrity key of the same backup", ErrIntegrity)
 }
+
+// CheckRuntime checks the data of the Secret k9w-settings (the live Admin
+// overrides of a cluster) in a backup. Empty: nothing was overridden. The
+// values are checked again when the server reads them.
+func CheckRuntime(data map[string][]byte) error {
+	if len(data) == 0 {
+		return nil
+	}
+	raw, ok := data[FileName]
+	if !ok || len(data) != 1 {
+		return errors.New("settings: unexpected data in the runtime settings")
+	}
+	var v struct {
+		Version int               `json:"version"`
+		Values  map[string]string `json:"values"`
+	}
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return fmt.Errorf("settings: the runtime settings cannot be read: %w", err)
+	}
+	if v.Version > Version {
+		return fmt.Errorf("%w (format %d, this k9w reads %d)", ErrNewer, v.Version, Version)
+	}
+	return nil
+}

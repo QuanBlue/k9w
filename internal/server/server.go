@@ -411,6 +411,7 @@ func New(o Options) (*Server, error) {
 
 	if o.FeaturesFn != nil {
 		wsh.ExecEnabledFn = func() bool { return s.features().Exec }
+		wsh.AIEnabledFn = func() bool { return s.features().AI }
 	}
 
 	if o.WSRecheckOpen != nil {
@@ -526,6 +527,18 @@ func (s *Server) PauseForRestore() {
 	s.ws.CloseAll()
 	if s.pf != nil {
 		s.pf.CutAll(portforward.ReasonRestore)
+	}
+}
+
+// FeaturesChanged ends what is still open of the features that were switched
+// off at runtime (Options.FeaturesFn): shells and port forwards. A restart used
+// to do it. New ones are refused already.
+func (s *Server) FeaturesChanged(old, now config.Features) {
+	if old.Exec && !now.Exec {
+		s.ws.CloseShells()
+	}
+	if old.PortForward && !now.PortForward && s.pf != nil {
+		s.pf.StopAll(portforward.ReasonDisabled)
 	}
 }
 

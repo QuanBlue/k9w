@@ -39,6 +39,8 @@ const (
 	PartPrefs    = "prefs"
 	PartAlerts   = "alerts"
 	PartSettings = "settings"
+	// PartRuntime is the live Admin overrides of a cluster (Secret k9w-settings).
+	PartRuntime = "runtime-settings"
 	// convPrefix + 0..15 are the conversation shards.
 	convPrefix = "conv-"
 )
@@ -50,6 +52,9 @@ type part struct {
 	required bool
 	schema   int
 	secret   string // Secret in a cluster ("" for settings: local mode only)
+	// cluster: kept in a cluster only. A backup without it leaves what is there:
+	// it was made by an older k9w, and clearing could undo a read-only switch.
+	cluster bool
 }
 
 // parts lists every part, in the order a restore writes them. The keys come
@@ -57,18 +62,19 @@ type part struct {
 // must already be in place.
 func parts() []part {
 	out := []part{
-		{PartUsers, true, store.UserSchemaLatest, store.UsersSecretName},
-		{PartAI, true, ai.StoreSchema, store.AISecretName},
-		{PartClusters, true, clusters.StoreSchema, store.ClustersSecretName},
-		{PartStats, false, stats.Schema, store.StatsSecretName},
-		{PartAIUsage, false, ai.UsageSchema, store.AIUsageSecretName},
-		{PartPrefs, false, prefs.Schema, store.PrefsSecretName},
-		{PartAlerts, false, alerts.Schema, store.AlertsSecretName},
+		{name: PartUsers, required: true, schema: store.UserSchemaLatest, secret: store.UsersSecretName},
+		{name: PartAI, required: true, schema: ai.StoreSchema, secret: store.AISecretName},
+		{name: PartClusters, required: true, schema: clusters.StoreSchema, secret: store.ClustersSecretName},
+		{name: PartStats, schema: stats.Schema, secret: store.StatsSecretName},
+		{name: PartAIUsage, schema: ai.UsageSchema, secret: store.AIUsageSecretName},
+		{name: PartPrefs, schema: prefs.Schema, secret: store.PrefsSecretName},
+		{name: PartAlerts, schema: alerts.Schema, secret: store.AlertsSecretName},
 	}
+	out = append(out, part{name: PartRuntime, schema: settings.Version, secret: store.SettingsSecretName, cluster: true})
 	for i, n := range store.ConvSecretNames() {
-		out = append(out, part{convPrefix + strconv.Itoa(i), false, ai.ConvSchema, n})
+		out = append(out, part{name: convPrefix + strconv.Itoa(i), schema: ai.ConvSchema, secret: n})
 	}
-	out = append(out, part{PartSettings, false, settings.Version, ""}, part{PartKeys, true, keysSchema, store.KeysSecretName})
+	out = append(out, part{name: PartSettings, schema: settings.Version}, part{name: PartKeys, required: true, schema: keysSchema, secret: store.KeysSecretName})
 	return out
 }
 
@@ -183,7 +189,7 @@ func ClusterEnv(cfg *rest.Config, namespace string) (*Env, error) {
 func MemoryEnv(mode, namespace string) *Env {
 	b := map[string]store.Backend{}
 	for _, p := range parts() {
-		if p.secret == "" && mode == ModeCluster {
+		if p.secret == "" && mode == ModeCluster || p.cluster && mode == ModeLocal {
 			continue
 		}
 		b[p.name] = store.NewMemoryBackend()

@@ -305,6 +305,7 @@ namespace of cluster-scoped objects, e.g. `/api/object/_/v1/pods/default/web-0`,
   stream per container, each checked like any other.
 - `exec` reasons on `err`: `feature_disabled` (403), `stepup_required` (401),
   `too_many_shells` (429); for a running one `idle_timeout` and `max_lifetime` (408).
+- An open `exec` gets `err` 403 with reason `feature_disabled` when shells are switched off in the admin console.
 - Open watches, `logs` and `exec` get `err` 403 with reason `access_removed` when the cluster
   no longer allows them, or `access_unverified` when it gave no answer several times.
 - One stdin frame holds at most 32 KiB. A larger one is dropped, with an `err` of id `""` and

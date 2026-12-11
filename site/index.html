@@ -301,7 +301,7 @@
     </div>
     <div class="panels code">
       <div role="tabpanel" id="i-dev">
-<pre><code><span class="c"># Go 1.27.4+, Node 22+, a working kubeconfig</span>
+<pre><code><span class="c"># Go 1.27.5+, Node 22+, a working kubeconfig</span>
 git clone https://github.com/QuanBlue/k9w
 cd k9w
 make build
@@ -324,7 +324,7 @@ kubectl -n k9w exec deploy/k9w -- \
         <p>Needs Kubernetes 1.29+ and an Ingress or Gateway that terminates TLS. This command creates no route: for an Ingress add <code>--set ingress.enabled=true</code> and <code>--set ingress.tls.secretName=k9w-tls</code>, or see Gateway API in the <a href="https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md">deploy guide</a>.</p>
       </div>
       <div role="tabpanel" id="i-local">
-<pre><code><span class="c"># Go 1.27.4+, Node 22+, a kubeconfig that may impersonate users</span>
+<pre><code><span class="c"># Go 1.27.5+, Node 22+, a kubeconfig that may impersonate users</span>
 git clone https://github.com/QuanBlue/k9w
 cd k9w
 make build

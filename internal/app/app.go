@@ -476,7 +476,9 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 	}
 	if cfg.Mode == config.ModeInCluster && central.settings != nil {
 		pfReady := !cfg.Shared() || central.forwards != nil
-		a.runtime = newRuntimeSettings(ctx, d.guard.wrap(central.settings), cfg, d.LogLevel, cfg.Features.AI, pfReady, log)
+		if a.runtime, err = newRuntimeSettings(ctx, d.guard.wrap(central.settings), cfg, d.LogLevel, cfg.Features.AI, pfReady, log); err != nil {
+			return fail(err)
+		}
 		opts.FeaturesFn = a.runtime.Features
 		opts.ExecIdleFn = a.runtime.ExecIdle
 		opts.TimezoneFn = a.runtime.Timezone
@@ -773,6 +775,15 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		return nil, err
 	}
 	a.Server = srv
+	if a.runtime != nil {
+		// A feature switched off ends what is open of it, as a restart would.
+		a.runtime.SetOnFeatures(func(old, now config.Features) {
+			srv.FeaturesChanged(old, now)
+			if a.ai != nil && old.AI && !now.AI {
+				a.ai.StopTurns()
+			}
+		})
+	}
 	a.watchRightSizing(ctx, cfg)
 	a.Audit = opts.Audit
 	// A removed cluster, or one whose credentials changed, ends what is open on it.
@@ -797,15 +808,15 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 	}
 	switch {
 	case cfg.Shared() && !cfg.Dev:
-		a.stopSync = syncReplica(cmp.Or(d.ReplicaPoll, replicaPoll), log, a.Clusters, a.aiAdmin, a.runtime)
+		a.stopSync = syncReplica(cmp.Or(d.ReplicaPoll, replicaPoll), log, a.Clusters, a.aiAdmin, a.runtime, staticReload(cfg, a.Clusters))
 		log.Info("running as one of several replicas: sessions, lockouts, clusters and assistant settings are shared through Secrets",
 			"replicas", cfg.Replicas, "replica", cfg.ReplicaName)
-	case !cfg.Dev && (a.Clusters.Writable() || a.runtime != nil):
+	case !cfg.Dev && (a.Clusters.Writable() || a.runtime != nil || cfg.ClustersConfig != ""):
 		// One server, but the CLI (k9w user delete, k9w cluster) writes the
 		// clusters store while it runs: what it changed applies here within
 		// seconds (authz-5 of assessment 1). A read whose version did not move
 		// costs one read of the store.
-		a.stopSync = syncReplica(cmp.Or(d.ReplicaPoll, replicaPoll), log, a.Clusters, nil, a.runtime)
+		a.stopSync = syncReplica(cmp.Or(d.ReplicaPoll, replicaPoll), log, a.Clusters, nil, a.runtime, staticReload(cfg, a.Clusters))
 	}
 	// Last: the pause it may cause uses the server and the assistant.
 	a.restore.start(cmp.Or(d.RestorePoll, restorePoll))
@@ -943,8 +954,9 @@ func newAssistant(cfg *config.Config, d Deps, usage store.Backend, reg *clusters
 	}
 	ub, kind := aiUsageBackend(cfg, d, usage)
 	ub = d.guard.wrap(ub)
-	var readOnlyFn, secretRevealFn func() bool
+	var enabledFn, readOnlyFn, secretRevealFn func() bool
 	if rt != nil {
+		enabledFn = func() bool { return rt.Features().AI }
 		readOnlyFn = func() bool { return rt.Features().ReadOnly }
 		secretRevealFn = func() bool { return rt.Features().SecretReveal }
 	}
@@ -979,6 +991,7 @@ func newAssistant(cfg *config.Config, d Deps, usage store.Backend, reg *clusters
 		RightSizingOn:  rsOn,
 		ReadOnly:       cfg.Features.ReadOnly,
 		ReadOnlyFn:     readOnlyFn,
+		EnabledFn:      enabledFn,
 		SecretReveal:   cfg.Features.SecretReveal,
 		SecretRevealFn: secretRevealFn,
 		// A proposal card says up front what the write gate will refuse.

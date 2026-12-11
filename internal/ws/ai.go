@@ -35,7 +35,7 @@ const (
 // ai starts a turn. At most one runs per connection, and it counts against
 // neither the subscription nor the exec limit.
 func (c *conn) ai(m ClientMsg) {
-	if c.h == nil || c.h.AI == nil {
+	if c.h == nil || c.h.AI == nil || c.h.AIEnabledFn != nil && !c.h.AIEnabledFn() {
 		c.enqueue(errReasonFrame(m.ID, http.StatusForbidden, "feature_disabled", "the assistant is not enabled on this server"))
 		return
 	}

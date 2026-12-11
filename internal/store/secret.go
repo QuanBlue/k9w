@@ -368,8 +368,17 @@ func (s *SecretBackend) statusError(method string, code int, body []byte) error 
 	if len(msg) > 300 {
 		msg = msg[:300]
 	}
-	return fmt.Errorf("store: %s secret %s/%s: HTTP %d %s: %s", method, s.namespace, s.name, code, st.Reason, msg)
+	err := fmt.Errorf("store: %s secret %s/%s: HTTP %d %s: %s", method, s.namespace, s.name, code, st.Reason, msg)
+	if code == http.StatusForbidden {
+		return forbiddenError{err}
+	}
+	return err
 }
+
+// forbiddenError is an answer 403 of the API server; errors.Is(err, ErrForbidden).
+type forbiddenError struct{ error }
+
+func (forbiddenError) Is(target error) bool { return target == ErrForbidden }
 
 // Load implements Backend.
 func (s *SecretBackend) Load(ctx context.Context) (Snapshot, error) {

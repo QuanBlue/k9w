@@ -498,13 +498,16 @@ func (s *Service) record(q ask, outcome audit.Outcome, tools []string, reason st
 	})
 }
 
+// aiOn reports whether a group's questions can be answered now.
+func (s *Service) aiOn() bool { return s.o.AI != nil && (s.o.AIOn == nil || s.o.AIOn()) }
+
 func (s *Service) enqueue(ctx context.Context, c *client, q ask) {
 	st, err := s.Settings(ctx, q.cluster)
 	if err != nil {
 		s.log.Warn("alerts: cannot read the settings", "cluster", q.cluster, "err", err)
 		return
 	}
-	if s.o.AI == nil || !st.Chat {
+	if !s.aiOn() || !st.Chat {
 		s.record(q, audit.Denied, nil, "chat_off")
 		s.reply(ctx, c, q.chat, q.replyTo, chatOffHTML)
 		return
@@ -540,7 +543,7 @@ func (s *Service) answerOne(ctx context.Context, q ask) {
 	st, err := s.Settings(ctx, q.cluster)
 	link, lerr := read[Link](ctx, s.o.Backend, clusterKey(q.cluster, keyLink))
 	// The group may have been unlinked while the question waited.
-	if err != nil || lerr != nil || link.ChatID != q.chat || !st.Chat || s.o.AI == nil {
+	if err != nil || lerr != nil || link.ChatID != q.chat || !st.Chat || !s.aiOn() {
 		return
 	}
 	c, err := s.clientCtx(ctx, q.cluster)

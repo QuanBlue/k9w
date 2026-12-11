@@ -26,3 +26,4 @@ Architecture decision records (ADRs) capture choices that other people, or agent
 | [0018](0018-assistant-policy-access-objects.md) | Assistant policy: objects that grant access or set admission (extends 0008) | Accepted |
 | [0019](0019-backup-conversations-opt-in.md) | Stored AI conversations in a backup only when the admin includes them (supersedes part of 0016, 0017) | Accepted |
 | [0020](0020-backup-leftovers.md) | CLI uploads are tagged and pruned; the STS exchange trusts its own roots (supersedes part of 0017) | Accepted |
+| [0021](0021-telegram-secret-view.md) | Seeing a Secret asked for in Telegram | Accepted |

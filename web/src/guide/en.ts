@@ -342,7 +342,7 @@ export const en: Section[] = [
             ],
           },
           { text: "Projection scales the totals linearly to the users you type: the users now, then a row per target (Q1 to Q4 or your own labels), and optionally namespaces with their own users. Per row it shows the factor, CPU, memory and volume totals, the figures per user (for example GiB per account) and the workers needed. What you type is kept in this browser." },
-          { text: "Right-sizing is off unless the deployment turns it on or a super-admin switches it on in Admin > Clusters (Edit > Right-sizing tab, or `R`); off, this page, its command and the assistant tool are not there." },
+          { text: "Right-sizing is off unless the deployment turns it on or a super-admin switches it on in Admin > Clusters (Edit > General tab, or `R`); off, this page, its command and the assistant tool are not there." },
           { h: "The rule" },
           {
             table: [
@@ -1052,7 +1052,7 @@ export const en: Section[] = [
           {
             keys: [
               ["a", "Add: add a remote cluster", "super-admin"],
-              ["e", "Edit: open the tabbed Edit cluster modal (General, Label & colour, Access, RBAC YAML, Metrics source, Right-sizing, Alerts)", "super-admin"],
+              ["e", "Edit: open the tabbed Edit cluster modal (General, Access, Metrics source, Alerts)", "super-admin"],
               ["e", "Edit: open the tabbed Edit cluster modal (General, Label & colour, Access, Metrics source read-only, Alerts)", "!super-admin"],
               ["x", "Access: open Edit cluster on the Access tab (who may use the cluster)"],
               ["m", "Label & colour: open Edit cluster on the General tab's Label & colour section (`k9w cluster look <id> --label PROD --color red` from a shell)"],
@@ -1060,7 +1060,7 @@ export const en: Section[] = [
               ["p", "Metrics source: open Edit cluster on the Metrics source tab (see whether a source is set and its kind)", "!super-admin"],
               ["n", "Alerts: open Edit cluster on the Alerts tab (Telegram alerts, bot token, group link, rules and limits)", "super-admin"],
               ["n", "Alerts: open Edit cluster on the Alerts tab (switch, rules, limits and test message)", "!super-admin"],
-              ["Shift-r", "Right-sizing: open Edit cluster on the Right-sizing tab (global switch for every cluster and replica without a restart)", "super-admin"],
+              ["Shift-r", "Right-sizing: open Edit cluster on the General tab (the switch of this cluster, without a restart)", "super-admin"],
               ["t", "Test connection: probe the cluster for version, impersonation and warnings (also on the General tab)"],
               ["y", "RBAC YAML: open Edit cluster on the Access tab's RBAC YAML section (manifest to apply on the cluster)", "super-admin"],
               ["Ctrl-d", "Delete: remove a remote cluster (type the id)", "super-admin"],

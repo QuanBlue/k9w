@@ -482,7 +482,7 @@ export function createMetricsSlice(
   };
 }
 
-/** Creates the Right-sizing tab state slice. */
+/** Creates the Right-sizing state slice (General tab). */
 export function createSizingSlice(
   props: ClusterEditModalProps,
   restricted: () => boolean,

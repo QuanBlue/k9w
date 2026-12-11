@@ -1711,6 +1711,7 @@ test("admin: the groups tree creates a group with its RBAC binding, adds and rem
   const dialog = () => page.getByRole("dialog");
   const group = "e2e:team";
   const bindingName = "k9w-group-e2e-team";
+  kubectl("delete", "rolebinding", bindingName, "-n", NS, "--ignore-not-found"); // left by a run that failed half way
   const grp = (name) => page.locator("#main-grid .tbody [role=row]", { has: page.locator(`[role=gridcell]:text-matches("^[▾▸] ${name} \\\\(")`) });
   if (await page.locator("#login-user").isVisible()) {
     await signIn(admin);
@@ -1796,8 +1797,8 @@ test("admin: the groups tree creates a group with its RBAC binding, adds and rem
   await page.keyboard.press("v");
   await expect(row(page, viewer.name)).toHaveCount(2);
 
-  // Remove the member from the group (the first viewer row is the one under e2e:team: groups sort by name).
-  await row(page, viewer.name).first().click();
+  // Remove the member from the group: its row there, not the one under k9w:viewer.
+  await page.locator(`#main-grid .tbody [role=row][data-key="u:${group}/${viewer.name}"]`).click();
   await page.keyboard.press("-");
   await expect(dialog()).toContainText(`Remove ${viewer.name} from ${group}`);
   await dialog().getByRole("button", { name: "<Remove>" }).click();
@@ -2107,17 +2108,16 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
     "1 General",
     "2 Access",
     "3 Metrics source",
-    "4 Right-sizing",
-    "5 Alerts",
+    "4 Alerts",
   ]);
   await expect(clEdit.getByRole("button", { name: "<s> Save" })).toBeDisabled();
   await expect(clEdit.getByRole("button", { name: "<d> Discard" })).toBeDisabled();
-  // Tab switching via number keys and [ / ]; Right-sizing clearly marks itself as global; dirty mark + Discard works.
+  // Tab switching via number keys; General holds the right-sizing switch of this cluster; dirty mark + Discard works.
   await page.keyboard.press("4");
   await expect(editTabs.nth(3)).toHaveAttribute("aria-selected", "true");
-  await expect(clEdit).toContainText("applies to every cluster, every replica");
   await page.keyboard.press("1");
   await expect(editTabs.nth(0)).toHaveAttribute("aria-selected", "true");
+  await expect(clEdit).toContainText("Right-sizing");
   await page.fill("#lk-label", "TMP");
   await expect(editTabs.nth(0)).toContainText("*");
   await expect(clEdit.getByRole("button", { name: "<s> Save" })).toBeEnabled();

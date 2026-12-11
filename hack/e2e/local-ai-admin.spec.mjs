@@ -893,41 +893,44 @@ test("e: reset to file brings the file's configuration back; accounts outside th
   await noLeak(adm, [...SECRETS, "sk-nope"]);
 });
 
-test("m: metrics: the admin console shows the Prometheus of the file and tests it; a refused address and a wrong token say why; an editor without rights gets no metrics, and no query reaches the Prometheus", async () => {
+test("m: metrics: the AI page points to the metrics source of the cluster, which can be tested; a refused address says why; an editor without rights gets no metrics, and no query reaches the Prometheus", async () => {
   test.setTimeout(300_000);
   const { page } = adm;
   await prom.reset();
+  // Admin > AI only points to Admin > Clusters: each cluster has its own metrics source.
   await aiPage(adm);
-  await expect(page.locator("#aia-prom-on")).toBeChecked();
-  const url = page.locator("#aia-prom-url");
-  await expect(url).toHaveValue(prom.url);
-  const state = page.locator("#aia-prom-test + .aia-check");
-  // Test connection: asks the Prometheus for its version with what is typed.
-  await page.locator("#aia-prom-test").click();
-  await expect(state).toHaveAttribute("data-state", "ok");
-  await expect(state).toContainText("Prometheus 2.54.1");
+  await page.locator("#aia-open-clusters").click();
+  await expect(page).toHaveURL(/\/admin\/clusters$/);
+  const primary = page.locator("#main-grid .tbody [role=row]").first();
+  await primary.click();
+  await page.keyboard.press("p");
+  const ce = page.locator(".dialog-cluster-edit");
+  await expect(ce.locator('.ce-tabs [role="tab"]', { hasText: "Metrics source" })).toHaveAttribute("aria-selected", "true");
+  // The Prometheus of the configuration file is what the cluster uses until something is saved here.
+  await expect(ce).toContainText("Saving here replaces the deployment's metrics source");
+  const url = page.locator("#ms-url");
+  const run = ce.getByRole("button", { name: "<Test>" });
+  // Test: asks the Prometheus for its version with what is typed.
+  await url.fill(prom.url);
+  await run.click();
+  await expect(ce.locator('.cl-hint[role="status"]')).toContainText("2.54.1");
   expect((await prom.requests()).map((r) => r.path)).toContain("/api/v1/status/buildinfo");
-  // A cloud metadata address is always refused (and the refusal says so; the form is not saved).
+  // A cloud metadata address is always refused, and the refusal says so.
   await url.fill("http://169.254.169.254");
-  await page.locator("#aia-prom-test").click();
-  await expect(state).toHaveAttribute("data-state", "err");
-  await expect(state).toContainText("network policy");
-  // The warnings of the form.
-  await page.locator("#aia-prom-insecure").check();
-  await expect(page.locator(".aia-prom-tls")).toBeVisible();
-  await page.locator("#aia-prom-insecure").uncheck();
-  await choose(page.locator("#aia-prom-auth"), "bearer");
-  await url.fill(prom.url);
-  await expect(page.locator("#aia-prom-secret")).toBeVisible();
-  // A URL that is not http(s) disables the test and names the problem.
-  await url.fill("ftp://prom");
-  await expect(page.locator("#aia-prom-test")).toBeDisabled();
-  await url.fill(prom.url);
-  await choose(page.locator("#aia-prom-auth"), "none");
-  await expect(page.locator("#aia-prom-test")).toBeEnabled();
+  await run.click();
+  await expect(ce.locator('.cl-err[role="alert"]')).toContainText("network policy");
+  // The warning of the form, and the secret of a source with a sign-in.
+  await page.locator("#ms-insecure").check();
+  await expect(ce.locator('.cl-warn[role="alert"]')).toBeVisible();
+  await page.locator("#ms-insecure").uncheck();
+  await choose(page.locator("#ms-auth"), "bearer");
+  await expect(page.locator("#ms-secret")).toBeVisible();
+  await choose(page.locator("#ms-auth"), "none");
   await xshot(page, "ai-admin-metrics");
-  // Leave the form as it was found: unchanged, and the keyboard out of the field (the next test types commands).
-  await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
+  // Nothing is saved: the file's Prometheus stays.
+  await ce.getByRole("button", { name: "<d> Discard" }).click();
+  await page.keyboard.press("Escape");
+  await expect(ce).toHaveCount(0);
   // An account that may use the assistant but may read nothing in the cluster: the refusal, not the data.
   await prom.reset();
   await fake.reset();
@@ -950,6 +953,8 @@ test("m: metrics: the admin console shows the Prometheus of the file and tests i
   expect((await api(np, "POST", "/api/admin/ai/metrics/check", body)).status).toBe(403);
   expect((await api(np, "PUT", "/api/admin/ai/metrics/secret", { secret: "x" })).status).toBe(403);
   expect((await api(np, "DELETE", "/api/admin/ai/metrics/secret")).status).toBe(403);
+  expect((await api(np, "POST", "/api/admin/clusters/default/metrics/test", {})).status).toBe(403);
+  expect((await api(np, "PUT", "/api/admin/clusters/default/ai", { mode: "all" })).status).toBe(403);
 });
 
 test("tab cycles the panes: admin sidebar, content, assistant, and round again (Shift-Tab reverses in the console, switches model in the assistant)", async () => {

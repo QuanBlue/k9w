@@ -27,6 +27,7 @@ const domState = vi.hoisted(() => ({
   actWidths: [] as number[],
   roCallbacks: [] as (() => void)[],
   roDisconnect: vi.fn(),
+  fontListeners: new Set<() => void>(),
 }));
 
 vi.mock("../test/renderer", async (orig) => {
@@ -86,6 +87,13 @@ beforeEach(() => {
   domState.actWidths = [];
   domState.roCallbacks = [];
   domState.roDisconnect = vi.fn();
+  domState.fontListeners = new Set();
+  vi.stubGlobal("document", {
+    fonts: {
+      addEventListener: (_: string, fn: () => void) => domState.fontListeners.add(fn),
+      removeEventListener: (_: string, fn: () => void) => domState.fontListeners.delete(fn),
+    },
+  });
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -128,6 +136,31 @@ function feedSample(m: ReturnType<typeof createTableModel>) {
 }
 
 describe("VirtualTable", () => {
+  it("reads the visible edge again when a web font arrives", () => {
+    let m!: ReturnType<typeof createTableModel>;
+    const root = createNode("root");
+    const dispose = createRoot((d) => {
+      m = createTableModel();
+      feedSample(m);
+      const rDispose = render(() => createComponent(VirtualTable as any, { model: m, id: "t", label: "Pods" }) as any, root);
+      return () => {
+        rDispose();
+        m.dispose();
+        d();
+      };
+    });
+    const grid = allNodes(root, (n) => n.props.role === "grid")[0] as DomNode;
+    domState.scrollLeft = 0;
+    domState.roCallbacks.forEach((cb) => cb());
+    expect(grid.style.props["--vis-right"]).toBe("200px");
+    // The bold font of the selected row came: the row is narrower now and fits.
+    domState.scrollWidth = 1000;
+    domState.fontListeners.forEach((fn) => fn());
+    expect(grid.style.props["--vis-right"]).toBe("0px");
+    dispose();
+    expect(domState.fontListeners.size).toBe(0);
+  });
+
   it("renders headers, rows, live AGE ticking, sorting, selection, marking, activation, wheel, and scroll", async () => {
     let m!: ReturnType<typeof createTableModel>;
     const onActivate = vi.fn();

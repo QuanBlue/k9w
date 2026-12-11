@@ -164,9 +164,14 @@ export function VirtualTable(props: VirtualTableProps): JSX.Element {
     };
     const ro = new ResizeObserver(measure);
     ro.observe(el);
+    // A character gets another width when its web font arrives. The selected row is bold, a font of
+    // its own that can come last: the edge read before that is the one of a wider row.
+    const fonts = document.fonts as FontFaceSet | undefined;
+    fonts?.addEventListener("loadingdone", measure);
     measure();
     onCleanup(() => {
       ro.disconnect();
+      fonts?.removeEventListener("loadingdone", measure);
       m.onScrollRequest = undefined;
     });
   });

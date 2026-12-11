@@ -565,39 +565,47 @@ func formatTestMessage(cluster, displayName string) string {
 	return out
 }
 
+// formatUsage is how to talk to the bot, one line per thing to do. /new and
+// /help are not in <code>: Telegram then makes them tappable.
+func formatUsage(linkedClusters []string) string {
+	out := "<b>💬 Ask a question</b>\n" +
+		"<code>/ask &lt;question&gt;</code>\n"
+	example := "why does pod api-1 keep restarting?"
+	if n := len(linkedClusters); n > 1 {
+		out += "<code>/ask &lt;cluster&gt; &lt;question&gt;</code>\n"
+		example = linkedClusters[n-1] + " " + example
+	}
+	return out + "<i>Example:</i> <code>/ask " + escape(example) + "</code>\n" +
+		divider + "\n" +
+		"<b>Follow up</b>\n" +
+		"• <b>Reply</b> to an alert or an answer\n" +
+		"• Tap <b>Ask AI</b> under an alert\n" +
+		"• Or just <code>/ask</code> again: I remember the last 2 hours\n" +
+		divider + "\n" +
+		"<b>Commands</b>\n" +
+		"• /new: forget the conversation and start again\n" +
+		"• /help: show this message\n" +
+		divider + "\n"
+}
+
 func formatLinked(cluster, displayName string) string {
 	return "✅ <b>Group linked to k9w</b>\n\n" +
-		"This group is now linked to cluster <code>" + escape(cluster) + "</code>.\n\n" +
-		"<b>Usage</b>\n" +
-		"• <code>/ask &lt;question&gt;</code> — ask about the cluster (keeps context for 2h)\n" +
-		"• <code>/new</code> — start a fresh conversation (clear chat context)\n" +
-		"• Reply to an alert or answer to follow up\n" +
-		"• <code>/help</code> — show usage tips\n\n" +
+		"This group is now linked to cluster <code>" + escape(cluster) + "</code>. Its alerts arrive here.\n" +
+		divider + "\n" +
+		formatUsage([]string{cluster}) +
 		formatFooter("Read-only", cluster, displayName)
 }
 
 func formatHelp(linkedClusters []string) string {
-	var b strings.Builder
-	b.WriteString("ℹ️ <b>k9w Alerts &amp; Assistant</b>\n\n")
-	b.WriteString("I send cluster alerts here and answer read-only questions.\n\n")
-	b.WriteString("<b>Usage</b>\n")
-	b.WriteString("• <code>/ask &lt;question&gt;</code> — ask about the cluster (keeps context for 2h)\n")
+	footer := "Read-only · "
 	if len(linkedClusters) > 1 {
-		b.WriteString("• <code>/ask &lt;cluster&gt; &lt;question&gt;</code> — target a specific cluster\n")
+		footer += "clusters: "
 	}
-	b.WriteString("• <code>/new</code> — start a fresh conversation (clear chat context)\n")
-	b.WriteString("• Reply to an alert or answer to follow up\n")
-	b.WriteString("• <code>/help</code> — show this message\n\n")
-	if len(linkedClusters) > 1 {
-		escaped := make([]string, len(linkedClusters))
-		for i, c := range linkedClusters {
-			escaped[i] = escape(c)
-		}
-		b.WriteString("<i>Read-only · clusters: " + strings.Join(escaped, ", ") + "</i>")
-	} else {
-		b.WriteString("<i>Read-only · " + escape(linkedClusters[0]) + "</i>")
-	}
-	return b.String()
+	return "🤖 <b>k9w Alerts &amp; Assistant</b>\n\n" +
+		"I send the alerts of your cluster here and answer questions about it. I can only read, never change anything.\n" +
+		divider + "\n" +
+		formatUsage(linkedClusters) +
+		"<i>" + footer + escape(strings.Join(linkedClusters, ", ")) + "</i>"
 }
 
 func formatRateLimited(why string) string {

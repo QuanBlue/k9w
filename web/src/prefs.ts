@@ -12,7 +12,7 @@
 // browser's only (501).
 
 import { ApiError, request } from "./api";
-import { notifyPrefsApplied, setPrefChangedHandler } from "./prefsBus";
+import { notifyPrefsApplied, prefChanged, setPrefChangedHandler } from "./prefsBus";
 
 /** The localStorage keys that are kept with the account (the server takes these only). */
 export const SYNCED_KEYS = [
@@ -24,6 +24,8 @@ export const SYNCED_KEYS = [
   "k9w.adminSideWidth",
   "k9w.overview.sizes",
   "k9w.ai.model",
+  "k9w.timezone",
+  "k9w.start",
 ] as const;
 
 export type PrefMap = Record<string, string>;
@@ -227,4 +229,11 @@ export function stopPrefsSync(): void {
   cur = undefined;
   setPrefChangedHandler(undefined);
   if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onHide);
+}
+
+/** Clears every synced preference back to its default, notifies listeners and syncs the reset. */
+export function resetSyncedPrefs(store: Store | undefined = browserStore()): void {
+  applyAll({}, store);
+  notifyPrefsApplied();
+  prefChanged();
 }

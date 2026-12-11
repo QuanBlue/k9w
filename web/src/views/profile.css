@@ -40,6 +40,10 @@
 .prof-row-ctrl {
   flex: none;
 }
+.prof-select {
+  min-width: 24ch;
+  max-width: 42ch;
+}
 .prof-val {
   color: var(--text);
 }

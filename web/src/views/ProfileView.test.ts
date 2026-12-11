@@ -1,11 +1,13 @@
 import { createSignal } from "solid-js";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ClusterInfo, Me } from "../api";
 import type { Binding } from "../keys";
-import { notifyPrefsApplied } from "../prefsBus";
+import { notifyPrefsApplied, setPrefChangedHandler } from "../prefsBus";
 import type { ProfileSection } from "../profile";
+import { clearLastViewedRoute, LAST_VIEWED_VALUE, noteLastViewedRoute, PULSES_START, readStartPath } from "../startPage";
 import { createComponent, createNode, findAll, render, textOf, type Node } from "../test/renderer";
 import { readWrap, writeWrap } from "../text/wrap";
+import { noteServerTimezone, personalTimezone, setPersonalTimezone } from "../timezone";
 import { EnvCtx, type Env, type ViewHandle } from "./env";
 import ProfileView, { type FocusRequest } from "./ProfileView";
 
@@ -127,13 +129,26 @@ function wirePanelDom(panel: Node) {
   return scrollIntoView;
 }
 
+beforeAll(async () => {
+  await Promise.all([
+    import("../auth/passkeys/PasskeysPanel"),
+    import("../auth/sessions/SessionsPanel"),
+    import("../auth/telegram/TelegramPanel"),
+    import("./ProfileAiPanel"),
+  ]);
+}, 60_000);
+
 beforeEach(() => {
   setupStorage();
+  clearLastViewedRoute();
+  noteServerTimezone("");
+  setPersonalTimezone("");
   vi.stubGlobal("HTMLInputElement", FakeInput);
   vi.stubGlobal("PublicKeyCredential", function () {});
   vi.stubGlobal("navigator", { credentials: { create: vi.fn() }, clipboard: { writeText: vi.fn().mockResolvedValue(undefined) } });
   vi.stubGlobal("document", {
     activeElement: null,
+    getElementById: () => null,
     querySelector: () => null,
     querySelectorAll: () => [],
     addEventListener: vi.fn(),
@@ -142,6 +157,10 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setPrefChangedHandler(undefined);
+  clearLastViewedRoute();
+  noteServerTimezone("");
+  setPersonalTimezone("");
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -176,11 +195,19 @@ describe("ProfileView", () => {
     expect(txt).toContain("editor");
 
     // Number key 4 jumps to Preferences; 5 jumps to AI; Esc goes back
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (String(url).includes("/api/ai/config")) return jsonRes({ models: [], readOnly: true, toolCallsPerTurn: 0, userKeys: true });
+        if (String(url).includes("/api/ai/conversations")) return jsonRes({ conversations: [] });
+        return jsonRes({ clusters: [] });
+      }),
+    );
     t.view().act({ action: "profileSection" } as Binding, { key: "4" } as KeyboardEvent);
     expect(t.section()).toBe("preferences");
     t.view().act({ action: "profileSection" } as Binding, { key: "5" } as KeyboardEvent);
     expect(t.section()).toBe("ai");
-    expect(textOf(t.root)).toContain("Personal API keys");
+    await vi.waitFor(() => expect(textOf(t.root)).toContain("Personal API keys"));
     findAll(t.root, "button")
       .find((b) => textOf(b).includes("Manage API keys"))!
       .props.onClick();
@@ -231,12 +258,40 @@ describe("ProfileView", () => {
     t.dispose();
   });
 
-  it("Preferences opens ThemePicker and toggles line wrap via readWrap/writeWrap and onPrefsApplied", () => {
+  it("Preferences sets timezone, start page, wrap, and resets all synced prefs with confirmation", async () => {
+    const store = setupStorage();
+    const changed = vi.fn();
+    setPrefChangedHandler(changed);
+    noteServerTimezone("Asia/Tokyo");
+    noteLastViewedRoute({ ns: "team-a", resource: "pods" });
     writeWrap(false);
     const t = mountProfile({ initialSection: "preferences" });
     const themeBtn = findAll(t.root, "button").find((b) => textOf(b).includes("Change theme"))!;
     themeBtn.props.onClick();
     expect(t.onTheme).toHaveBeenCalledTimes(1);
+
+    // Timezone Select applies immediately (personal > server)
+    const tzBtn = findAll(t.root, "button").find((b) => b.props.id === "profile-timezone")!;
+    tzBtn.props.onClick({ detail: 1 });
+    const browserOpt = findAll(t.root, "li").find((li) => li.props["data-value"] === "browser")!;
+    browserOpt.props.onClick({ preventDefault: vi.fn() });
+    expect(personalTimezone()).toBe("browser");
+    expect(store.get("k9w.timezone")).toBe("browser");
+
+    // Start page Select supports Pulses and "Use the last page I viewed"
+    const startBtn = findAll(t.root, "button").find((b) => b.props.id === "profile-start")!;
+    startBtn.props.onClick({ detail: 1 });
+    findAll(t.root, "li")
+      .find((li) => li.props["data-value"] === LAST_VIEWED_VALUE)!
+      .props.onClick({ preventDefault: vi.fn() });
+    expect(readStartPath()).toBe("/ns/team-a/pods");
+    expect(store.get("k9w.start")).toBe("/ns/team-a/pods");
+
+    startBtn.props.onClick({ detail: 1 });
+    findAll(t.root, "li")
+      .find((li) => li.props["data-value"] === PULSES_START)!
+      .props.onClick({ preventDefault: vi.fn() });
+    expect(readStartPath()).toBe(PULSES_START);
 
     const wrapCb = findAll(t.root, "input").find((i) => i.props.id === "profile-wrap")!;
     expect(wrapCb.props.checked).toBe(false);
@@ -244,10 +299,26 @@ describe("ProfileView", () => {
     expect(readWrap()).toBe(true);
     expect(wrapCb.props.checked).toBe(true);
 
-    // Account prefs sync updates the toggle
-    localStorage.removeItem("k9w.text.wrap");
-    notifyPrefsApplied();
+    // Reset to defaults opens confirmation, then clears SYNCED_KEYS and notifies listeners
+    store.set("k9w.theme", "dracula");
+    const resetBtn = findAll(t.root, "button").find((b) => textOf(b).includes("Reset to defaults"))!;
+    resetBtn.props.onClick();
+    expect(textOf(t.root)).toContain("Reset preferences to defaults");
+    await findAll(t.root, "form")[0]!.props.onSubmit({ preventDefault: vi.fn() });
+    await flush();
+    expect(store.has("k9w.theme")).toBe(false);
+    expect(store.has("k9w.timezone")).toBe(false);
+    expect(store.has("k9w.start")).toBe(false);
+    expect(store.has("k9w.text.wrap")).toBe(false);
+    expect(personalTimezone()).toBe("");
+    expect(readStartPath()).toBe("");
     expect(wrapCb.props.checked).toBe(false);
+    expect(t.flash).toHaveBeenLastCalledWith("preferences reset to defaults");
+
+    // Account prefs sync updates the controls
+    store.set("k9w.text.wrap", "1");
+    notifyPrefsApplied();
+    expect(wrapCb.props.checked).toBe(true);
     t.dispose();
   });
 

@@ -3,22 +3,28 @@
 // inside the main frame. Any role (viewer included) may open every section; dev mode shows
 // Preferences only with an explanatory note. Routes: /ns/_/k9w-profile/<section>.
 
-import { createEffect, createSignal, For, lazy, Match, onCleanup, onMount, Show, Suspense, Switch, type Component, type ComponentProps, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, For, lazy, Match, onCleanup, onMount, Show, Suspense, Switch, type Component, type ComponentProps, type JSX } from "solid-js";
 import { roleLabel } from "../access";
 import { errorText, listClusters, type ClusterInfo, type Me } from "../api";
+import { loadBookmarks } from "../bookmarks";
 import { DEFAULT_CLUSTER } from "../cluster";
 import { statusLabel } from "../clusters";
 import { Check } from "../components/Check";
 import { chunkText, orElse, reloadPage } from "../components/ChunkFailed";
 import { ClusterMark } from "../components/ClusterMark";
+import { ConfirmDialog } from "../components/Dialogs";
 import { Banner, Frame } from "../components/Frame";
+import { Select } from "../components/Select";
 import { SideConsole } from "../components/SideConsole";
 import type { Binding } from "../keys";
+import { resetSyncedPrefs } from "../prefs";
 import { onPrefsApplied } from "../prefsBus";
 import { clusterRoleText, profileRoute, sectionsFor, stepSection, type ProfileSection, type SecurityBlock } from "../profile";
+import { LAST_VIEWED_VALUE, lastViewedStartPath, readStartPath, startPageOptions, writeStartPath } from "../startPage";
 import { visible } from "../text/visible";
 import { readWrap, writeWrap } from "../text/wrap";
 import { describeTheme } from "../theme";
+import { personalTimezone, profileTimezoneOptions, setPersonalTimezone, timezoneBadgeLabel } from "../timezone";
 import { useEnv, type Env } from "./env";
 import { ProfileGroup, ProfileRow } from "./ProfileParts";
 import "./profile.css";
@@ -51,6 +57,7 @@ function lazyPanel<C extends Component<any>>(load: () => Promise<{ default: C }>
 const PasskeysPanel = lazyPanel(() => import("../auth/passkeys/PasskeysPanel"), "the passkeys panel");
 const SessionsPanel = lazyPanel(() => import("../auth/sessions/SessionsPanel"), "the sessions panel");
 const TelegramPanel = lazyPanel(() => import("../auth/telegram/TelegramPanel"), "Telegram pairing");
+const ProfileAiPanel = lazyPanel(() => import("./ProfileAiPanel"), "AI preferences");
 
 export interface FocusRequest {
   block: SecurityBlock;
@@ -64,6 +71,8 @@ export interface ProfileViewProps {
   clustersError?: () => string | null;
   /** Target block inside Security when opened via :passkeys or :sessions. */
   focusTarget?: () => FocusRequest | undefined;
+  /** Incremented when KeysDialog closes after a change so AI model availability refreshes. */
+  aiKeysVersion?: () => number;
   onPassword: () => void;
   onTheme: () => void;
   onApiKeys: () => void;
@@ -130,7 +139,7 @@ export default function ProfileView(props: ProfileViewProps): JSX.Element {
           <PreferencesSection onTheme={props.onTheme} />
         </Match>
         <Match when={effectiveSection() === "ai"}>
-          <AiSection onApiKeys={props.onApiKeys} />
+          <AiSection onApiKeys={props.onApiKeys} keysVersion={props.aiKeysVersion} />
         </Match>
       </Switch>
     </SideConsole>
@@ -401,26 +410,62 @@ function PreferencesSection(props: { onTheme: () => void }): JSX.Element {
   const env = useEnv();
   let root!: HTMLDivElement;
   let themeBtn!: HTMLButtonElement;
+  let tzBtn: HTMLButtonElement | undefined;
+  let startBtn: HTMLButtonElement | undefined;
   let wrapInput: HTMLInputElement | undefined;
+  let resetBtn!: HTMLButtonElement;
   const [wrap, setWrap] = createSignal(readWrap());
+  const [startPath, setStartPath] = createSignal(readStartPath());
+  const [bookmarks, setBookmarks] = createSignal(loadBookmarks());
+  const [confirmReset, setConfirmReset] = createSignal(false);
   const [prefIdx, setPrefIdx] = createSignal(0);
 
   onMount(() => {
     focusIfFree(root);
-    onCleanup(onPrefsApplied(() => setWrap(readWrap())));
+    onCleanup(
+      onPrefsApplied(() => {
+        setWrap(readWrap());
+        setStartPath(readStartPath());
+      }),
+    );
   });
+
+  const tzOptions = createMemo(() => profileTimezoneOptions(personalTimezone()));
+  const startOptions = createMemo(() => startPageOptions(startPath(), bookmarks(), lastViewedStartPath()));
+
+  function pickTimezone(v: string) {
+    if (setPersonalTimezone(v)) {
+      env.flash(`display timezone: ${timezoneBadgeLabel()}`);
+    }
+  }
+
+  function pickStartPage(v: string) {
+    const next = v === LAST_VIEWED_VALUE ? (lastViewedStartPath() ?? "") : v;
+    if (writeStartPath(next)) {
+      setStartPath(readStartPath());
+      setBookmarks(loadBookmarks());
+      env.flash(readStartPath() ? `start page set to ${readStartPath()}` : "start page set to overview");
+    }
+  }
 
   function toggleWrap(next: boolean) {
     setWrap(next);
     writeWrap(next);
   }
 
+  function confirmResetDefaults() {
+    setConfirmReset(false);
+    resetSyncedPrefs();
+    env.flash("preferences reset to defaults");
+  }
+
   function focusPref(i: number) {
     setPrefIdx(i);
     queueMicrotask(() => {
       if (document.querySelector("[data-modal]")) return;
-      if (i === 0) themeBtn?.focus?.({ preventScroll: true });
-      else wrapInput?.focus?.({ preventScroll: true });
+      const target = i === 0 ? themeBtn : i === 1 ? tzBtn : i === 2 ? startBtn : i === 3 ? wrapInput : resetBtn;
+      target?.scrollIntoView?.({ block: "nearest" });
+      target?.focus?.({ preventScroll: true });
     });
   }
 
@@ -429,7 +474,7 @@ function PreferencesSection(props: { onTheme: () => void }): JSX.Element {
       ctxs: ["global", "nav"],
       helpTitle: "Preferences",
       act: makeScrollAct(env, () => root),
-      panes: { count: 2, current: prefIdx, go: focusPref },
+      panes: { count: 5, current: prefIdx, go: focusPref },
     }),
   );
 
@@ -455,10 +500,50 @@ function PreferencesSection(props: { onTheme: () => void }): JSX.Element {
             }
           />
           <ProfileRow
+            id="profile-pref-timezone"
+            name="Display timezone"
+            help="Timezone used for timestamps in k9w. Server schedules, alerts and backups keep the server timezone."
+            meta={<span class="prof-val">Active: {timezoneBadgeLabel()}</span>}
+            onFocusIn={() => setPrefIdx(1)}
+            control={
+              <Select
+                id="profile-timezone"
+                class="prof-select"
+                aria-labelledby="profile-pref-timezone-name"
+                buttonRef={(el) => (tzBtn = el)}
+                value={personalTimezone()}
+                options={tzOptions()}
+                onChange={pickTimezone}
+              />
+            }
+          />
+          <ProfileRow
+            id="profile-pref-start"
+            name="Start page"
+            help="Page opened when you visit the root address of k9w. Deep links and bookmarks always open their own page."
+            meta={
+              <Show when={startPath()}>
+                <span class="prof-val">{startPath()}</span>
+              </Show>
+            }
+            onFocusIn={() => setPrefIdx(2)}
+            control={
+              <Select
+                id="profile-start"
+                class="prof-select"
+                aria-labelledby="profile-pref-start-name"
+                buttonRef={(el) => (startBtn = el)}
+                value={startPath()}
+                options={startOptions()}
+                onChange={pickStartPage}
+              />
+            }
+          />
+          <ProfileRow
             id="profile-pref-wrap"
             name="Wrap long lines"
             help="Wrap long lines in describe and YAML."
-            onFocusIn={() => setPrefIdx(1)}
+            onFocusIn={() => setPrefIdx(3)}
             control={
               <Check
                 id="profile-wrap"
@@ -472,15 +557,43 @@ function PreferencesSection(props: { onTheme: () => void }): JSX.Element {
             }
           />
         </ProfileGroup>
+        <ProfileGroup id="profile-prefs-reset" title="Reset">
+          <ProfileRow
+            id="profile-pref-reset"
+            name="Reset to defaults"
+            help="Clear your theme, timezone, start page, line wrap, panel widths and default AI model back to their defaults."
+            onFocusIn={() => setPrefIdx(4)}
+            control={
+              <button ref={resetBtn} type="button" class="btn btn-danger" onClick={() => setConfirmReset(true)}>
+                &lt;Reset to defaults&gt;
+              </button>
+            }
+          />
+        </ProfileGroup>
       </div>
+      <Show when={confirmReset()}>
+        <ConfirmDialog
+          title="Reset preferences to defaults"
+          message={
+            <p>
+              Reset your theme, display timezone, start page, line wrap, panel widths and default AI model back to their defaults?
+            </p>
+          }
+          confirmLabel="Reset"
+          danger
+          onCancel={() => setConfirmReset(false)}
+          onConfirm={confirmResetDefaults}
+        />
+      </Show>
     </Frame>
   );
 }
 
-function AiSection(props: { onApiKeys: () => void }): JSX.Element {
+function AiSection(props: { onApiKeys: () => void; keysVersion?: () => number }): JSX.Element {
   const env = useEnv();
   let root!: HTMLDivElement;
-  let keysBtn!: HTMLButtonElement;
+  let focusAi: ((i: number) => void) | undefined;
+  const [aiIdx, setAiIdx] = createSignal(0);
 
   onMount(() => focusIfFree(root));
   createEffect(() =>
@@ -488,25 +601,27 @@ function AiSection(props: { onApiKeys: () => void }): JSX.Element {
       ctxs: ["global", "nav"],
       helpTitle: "AI",
       act: makeScrollAct(env, () => root),
-      panes: { count: 1, current: () => 0, go: () => queueMicrotask(() => keysBtn?.focus?.({ preventScroll: true })) },
+      panes: {
+        count: 3,
+        current: aiIdx,
+        go: (i) => {
+          setAiIdx(i);
+          queueMicrotask(() => focusAi?.(i));
+        },
+      },
     }),
   );
 
   return (
     <Frame title={{ name: "AI" }}>
       <div id="profile-content" ref={root} class="prof-body" tabindex="0" role="region" aria-label="AI">
-        <ProfileGroup id="profile-ai-keys-group" title="API keys">
-          <ProfileRow
-            id="profile-ai-keys"
-            name="Personal API keys"
-            help="Use your own provider API keys for assistant questions instead of the shared key. Keys are stored encrypted on the server and never shown again."
-            control={
-              <button ref={keysBtn} type="button" class="btn" onClick={() => props.onApiKeys()}>
-                &lt;Manage API keys&gt;
-              </button>
-            }
-          />
-        </ProfileGroup>
+        <ProfileAiPanel
+          onApiKeys={props.onApiKeys}
+          onFlash={(m) => env.flash(m)}
+          keysVersion={props.keysVersion}
+          onFocusIndex={setAiIdx}
+          focusRef={(fn) => (focusAi = fn)}
+        />
       </div>
     </Frame>
   );

@@ -1,6 +1,9 @@
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "./api";
-import { applyAll, collect, DEBOUNCE_MS, flushPrefs, PENDING_KEY, PENDING_MS, startPrefsSync, stopPrefsSync, type PrefMap, type PrefsTransport } from "./prefs";
+import { applyAll, collect, DEBOUNCE_MS, flushPrefs, PENDING_KEY, PENDING_MS, resetSyncedPrefs, startPrefsSync, stopPrefsSync, SYNCED_KEYS, type PrefMap, type PrefsTransport } from "./prefs";
 import { onPrefsApplied, prefChanged } from "./prefsBus";
 
 function memStore(init: Record<string, string> = {}) {
@@ -43,6 +46,37 @@ describe("collect and applyAll", () => {
     expect(s.m.get("k9w.text.wrap")).toBe("1");
     expect(s.m.has("k9w.evil")).toBe(false);
     expect(s.m.get("k9w.bookmarks:/")).toBe("[]"); // not a preference: left alone
+  });
+
+  it("matches internal/prefs/prefs.go keys verbatim (including k9w.timezone and k9w.start)", () => {
+    expect(SYNCED_KEYS).toContain("k9w.timezone");
+    expect(SYNCED_KEYS).toContain("k9w.start");
+    const here = dirname(fileURLToPath(import.meta.url));
+    const goSrc = readFileSync(resolve(here, "../../internal/prefs/prefs.go"), "utf8");
+    const block = goSrc.match(/var keys = map\[string\]func\(string\) bool\{([\s\S]*?)\n\}/)?.[1] ?? "";
+    const goKeys = [...block.matchAll(/^\s*"([^"]+)":/gm)].map((m) => m[1]!).sort();
+    expect([...SYNCED_KEYS].sort()).toEqual(goKeys);
+  });
+
+  it("resetSyncedPrefs clears all SYNCED_KEYS, leaves other storage alone, notifies listeners and syncs", async () => {
+    const store = memStore({
+      "k9w.theme": "dracula",
+      "k9w.timezone": "Asia/Tokyo",
+      "k9w.start": "/ns/_all/pulses",
+      "k9w.text.wrap": "1",
+      "k9w.bookmarks:/": "[]",
+    });
+    const { t, puts } = fakeServer(collect(store));
+    await startPrefsSync({ transport: t, store });
+    const seen = vi.fn();
+    const off = onPrefsApplied(seen);
+    resetSyncedPrefs(store);
+    off();
+    expect(collect(store)).toEqual({});
+    expect(store.m.get("k9w.bookmarks:/")).toBe("[]");
+    expect(seen).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
+    expect(puts).toEqual([{}]);
   });
 });
 

@@ -351,6 +351,62 @@ test("the last second factor stays; a new device is added, then the old passkey 
   await loaded(page);
 });
 
+test("passkey-only account adds an authenticator, moves it to a new device, and the old code is refused", async () => {
+  await refill(5);
+  const stepUpPasskeyIfAsked = async () => {
+    const stepup = page.locator("[data-stepup]");
+    if (await stepup.isVisible().catch(() => false)) {
+      await usePasskey().click();
+      await expect(stepup).toHaveCount(0);
+    }
+  };
+  const completeTotpSetup = async () => {
+    await stepUpPasskeyIfAsked();
+    await expect(page.locator(".totp-setup svg.qr")).toBeVisible();
+    await expect(page.locator(".totp-setup .secret")).not.toHaveText("…");
+    const secret = (await page.locator(".totp-setup .secret").innerText()).replace(/\s/g, "");
+    expect(secret).toMatch(/^[A-Z2-7]{16,}$/);
+    secrets.add(secret);
+    await page.fill("#totp-change-code", await nextTotp(secret));
+    await expect(page.locator(".totp-setup")).toHaveCount(0);
+    return secret;
+  };
+
+  // Passkey-only account adds an authenticator app from Profile > Security.
+  await command(page, "profile security");
+  const authGroup = page.locator("#profile-sec-authenticator");
+  await expect(authGroup).toContainText("Not set up");
+  await authGroup.getByRole("button", { name: "<Set up>" }).click();
+  const secret1 = await completeTotpSetup();
+  await expect(authGroup).toContainText("Set up");
+  await expect(authGroup).toContainText("Authenticator app set up");
+
+  // Move authenticator to a new device (rotates session and replaces secret1).
+  await authGroup.getByRole("button", { name: "<Move to a new device>" }).click();
+  const secret2 = await completeTotpSetup();
+  expect(secret2).not.toBe(secret1);
+  await expect(authGroup).toContainText("moved to a new device");
+
+  // Sign out and verify the old device's code is refused while the new device's code signs in.
+  await page.keyboard.press("Escape");
+  await signOut(page);
+  await refill(3);
+  await signIn(page, viewer);
+  await page.getByRole("button", { name: "Use an authenticator code instead" }).click();
+  await page.fill("#totp-code", await nextTotp(secret1));
+  await expect(page.locator(".auth-err")).toContainText(/invalid|not valid|wrong/i);
+  await page.fill("#totp-code", await nextTotp(secret2));
+  await loaded(page);
+
+  // Remove the authenticator (passkey still remains) so the following passkey-only list check stays green.
+  await command(page, "profile security");
+  await authGroup.getByRole("button", { name: "<Remove>" }).click();
+  await topModal().getByRole("button", { name: "<Remove>" }).click();
+  await stepUpPasskeyIfAsked();
+  await expect(authGroup).toContainText("Not set up");
+  await page.keyboard.press("Escape");
+});
+
 test("k9w user list counts passkeys; reset-2fa removes them and the next sign-in enrolls again", async () => {
   const cli = (...args) => execFileSync(env("E2E_BIN"), ["user", ...args, "--users-file", env("E2E_USERS_FILE")], { encoding: "utf8" });
   const list = cli("list");

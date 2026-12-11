@@ -532,6 +532,14 @@ export interface TelegramPairing {
   pairedAt: string;
 }
 
+/** Security messages about the account in its private Telegram chat (ADR 0025). */
+export interface TelegramNotices {
+  security: boolean;
+  /** False when no bot can deliver them; reason says why. */
+  available: boolean;
+  reason?: string;
+}
+
 /** Pending pairing code or Telegram claim awaiting confirmation in k9w. */
 export interface TelegramPending {
   expiresAt: string;
@@ -548,6 +556,7 @@ export interface TelegramPairingStatus {
   pending?: TelegramPending;
   totpEnabled: boolean;
   bots: string[];
+  notices?: TelegramNotices;
 }
 
 export interface TelegramSecretPayload {
@@ -562,6 +571,9 @@ export const getTelegramPairing = (o: { background?: boolean } = {}) => request<
 export const createTelegramPairCode = () => request<{ code: string; expiresAt: string }>("/api/auth/telegram/code", { method: "POST", body: {} });
 export const cancelTelegramPairCode = () => request<void>("/api/auth/telegram/code", { method: "DELETE" });
 export const confirmTelegramPairing = (tgUserId: number) => request<{ pairing: TelegramPairing }>("/api/auth/telegram/confirm", { method: "POST", body: { tgUserId } });
+/** Turning them off needs a recent step-up (withStepUp); the bot then sends one last message. */
+export const setTelegramNotices = (security: boolean) => request<TelegramNotices>("/api/auth/telegram/notices", { method: "PUT", body: { security } });
+export const testTelegramNotice = () => request<void>("/api/auth/telegram/notices/test", { method: "POST", body: {} });
 export const unpairTelegram = () => request<void>("/api/auth/telegram", { method: "DELETE" });
 /** Public one-time Secret link redeem (ADR 0021): creates no session. */
 export const redeemTelegramSecret = (token: string) => request<TelegramSecretPayload>("/api/auth/telegram-secret", { method: "POST", body: { token }, auth: true });

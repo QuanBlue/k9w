@@ -9,6 +9,8 @@ const h = vi.hoisted(() => ({
   cancelTelegramPairCode: vi.fn(),
   confirmTelegramPairing: vi.fn(),
   unpairTelegram: vi.fn(),
+  setTelegramNotices: vi.fn(),
+  testTelegramNotice: vi.fn(),
   beginTotpChange: vi.fn(),
   finishTotpChange: vi.fn(),
   withStepUp: vi.fn((fn: () => Promise<unknown>) => fn()),
@@ -21,6 +23,8 @@ vi.mock("../../api", async (orig) => ({
   cancelTelegramPairCode: (...a: unknown[]) => h.cancelTelegramPairCode(...a),
   confirmTelegramPairing: (...a: unknown[]) => h.confirmTelegramPairing(...a),
   unpairTelegram: (...a: unknown[]) => h.unpairTelegram(...a),
+  setTelegramNotices: (...a: unknown[]) => h.setTelegramNotices(...a),
+  testTelegramNotice: (...a: unknown[]) => h.testTelegramNotice(...a),
   beginTotpChange: (...a: unknown[]) => h.beginTotpChange(...a),
   finishTotpChange: (...a: unknown[]) => h.finishTotpChange(...a),
 }));
@@ -45,6 +49,8 @@ describe("TelegramPanel", () => {
     h.cancelTelegramPairCode.mockReset();
     h.confirmTelegramPairing.mockReset();
     h.unpairTelegram.mockReset();
+    h.setTelegramNotices.mockReset();
+    h.testTelegramNotice.mockReset();
     h.beginTotpChange.mockReset();
     h.finishTotpChange.mockReset();
     h.withStepUp.mockReset().mockImplementation((fn: () => Promise<unknown>) => fn());
@@ -71,6 +77,59 @@ describe("TelegramPanel", () => {
     const btn = (label: string) => findAll(root, "button").find((b) => textOf(b).includes(label))!;
     return { root, onFlash, dispose, btn };
   }
+
+  const pairedWith = (notices: object) => ({
+    available: true,
+    paired: true,
+    totpEnabled: true,
+    bots: ["k9w_bot"],
+    pairing: { username: "alice", tgUserId: 700, tgName: "Alice", pairedAt: "2030-01-01T00:01:00Z" },
+    notices,
+  });
+
+  it("switches security messages off with a step-up, on again, and sends a test message", async () => {
+    h.getTelegramPairing.mockResolvedValueOnce(pairedWith({ security: true, available: true })).mockResolvedValue(pairedWith({ security: false, available: true }));
+    const t = mount();
+    await flush();
+    expect(textOf(t.root)).toContain("Security messages: on");
+    h.setTelegramNotices.mockResolvedValueOnce({ security: false, available: true });
+    t.btn("Turn off").props.onClick();
+    await flush();
+    expect(h.withStepUp).toHaveBeenCalledOnce();
+    expect(h.setTelegramNotices).toHaveBeenLastCalledWith(false);
+    expect(textOf(t.root)).toContain("Security messages: off");
+
+    h.testTelegramNotice.mockResolvedValueOnce(undefined);
+    t.btn("Send a test message").props.onClick();
+    await flush();
+    expect(textOf(t.root)).toContain("Test message sent");
+    h.testTelegramNotice.mockRejectedValueOnce(new ApiError(429, "rate_limited", "too many test messages; wait a minute"));
+    t.btn("Send a test message").props.onClick();
+    await flush();
+    expect(textOf(t.root)).toContain("too many test messages");
+
+    h.getTelegramPairing.mockResolvedValue(pairedWith({ security: true, available: true }));
+    h.setTelegramNotices.mockResolvedValueOnce({ security: true, available: true });
+    t.btn("Turn on").props.onClick();
+    await flush();
+    expect(h.setTelegramNotices).toHaveBeenLastCalledWith(true);
+    expect(textOf(t.root)).toContain("Security messages: on");
+    t.dispose();
+  });
+
+  it("keeps the switch on when the step-up is cancelled, and says why nothing can be sent", async () => {
+    h.getTelegramPairing.mockResolvedValue(pairedWith({ security: true, available: false, reason: "no Telegram bot is configured on this server" }));
+    const t = mount();
+    await flush();
+    expect(textOf(t.root)).toContain("no Telegram bot is configured on this server");
+    expect(t.btn("Send a test message").props.disabled).toBe(true);
+    h.withStepUp.mockRejectedValueOnce(new ApiError(401, "stepup_required", "verify again"));
+    t.btn("Turn off").props.onClick();
+    await flush();
+    expect(textOf(t.root)).toContain("Security messages: on");
+    expect(textOf(t.root)).not.toContain("verify again");
+    t.dispose();
+  });
 
   it("walks through unavailable, TOTP notice, code generation, copy, polling, claim confirm, paired, and unpair", async () => {
     // 1. Unavailable state + initial loading (no Modal / Close button)

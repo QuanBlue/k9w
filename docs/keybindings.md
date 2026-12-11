@@ -445,7 +445,7 @@ Press `:`. `Enter` runs the command, `Esc` closes the bar. A grey suggestion app
 | `:logout-all` | Sign out of every session of this account (with login) |
 | `:passwd` `:password` | Change your password (with login); every session of the account ends |
 | `:passkeys` `:passkey` | Profile › Security, focused on Passkeys (with login): `a` add, `r` rename, `d`/`ctrl-d` delete |
-| `:telegram` `:tg` | Profile › Telegram (with login): generate a pairing code, confirm a claim, set up an authenticator app if needed, or unpair your personal Telegram account |
+| `:telegram` `:tg` | Profile › Telegram (with login): generate a pairing code, confirm a claim, set up an authenticator app if needed, switch the security messages or send a test one, or unpair your personal Telegram account |
 | `:admin` `[section]` | The admin console (local and in-cluster mode, members of `k9w:super-admin`, and k9w cluster admins for `users`, `audit`, `clusters` and `stats` of their clusters); also the Admin toolbar button. Sections: `users`, `audit`, `security`, `server`, `ai`, `clusters`, `stats`, `backup` |
 | `:users` `:accounts` | Admin console, Users section |
 | `:audit` | Admin console, Audit log section |

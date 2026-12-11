@@ -134,6 +134,15 @@ export const en: Section[] = [
               "You cannot remove your last usable second factor. If you lose every factor and recovery code, ask an administrator to reset two-factor sign-in.",
             ],
           },
+          { h: "Telegram", need: "login" },
+          {
+            need: "login",
+            list: [
+              "Pair your own Telegram account with a one-time code from this page.",
+              "Once paired, the bot writes to your private chat when someone signs in from a new browser, when your password or second factors change, when sign-in is locked, and when an administrator changes your account. After you change your password or a factor, the next sign-in on each browser counts as new once.",
+              "These messages are on by default. Turning them off asks for your second factor, and the bot sends one last message. `<Send a test message>` checks that they arrive.",
+            ],
+          },
           { h: "Preferences" },
           {
             list: [

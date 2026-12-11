@@ -10,6 +10,8 @@ import {
   createTelegramPairCode,
   errorText,
   getTelegramPairing,
+  setTelegramNotices,
+  testTelegramNotice,
   unpairTelegram,
   type TelegramPairingStatus,
 } from "../../api";
@@ -144,6 +146,28 @@ export default function TelegramPanel(props: TelegramPanelProps): JSX.Element {
     });
   }
 
+  function switchNotices(on: boolean) {
+    return run(async () => {
+      const n = await withStepUp(() => setTelegramNotices(on));
+      if (!alive) return;
+      setStatus((s) => (s ? { ...s, notices: n } : s));
+      setNote(on ? "Security messages are on." : "Security messages are off.");
+      void load(true);
+    }, true);
+  }
+
+  function sendTest() {
+    return run(async () => {
+      try {
+        await testTelegramNotice();
+      } catch (e) {
+        if (e instanceof ApiError && e.code === "rate_limited") throw new Error("too many test messages: wait a minute, then try again");
+        throw e;
+      }
+      if (alive) setNote("Test message sent: look at your private chat with the bot.");
+    });
+  }
+
   const botHint = () => {
     const bots = status()?.bots ?? [];
     if (bots.length === 0) return "the k9w Telegram bot";
@@ -211,6 +235,31 @@ export default function TelegramPanel(props: TelegramPanelProps): JSX.Element {
               <div class="tgpair-actions">
                 <button type="button" class="btn btn-danger" disabled={busy()} onClick={() => setConfirmUnpair(true)}>
                   &lt;Unpair&gt;
+                </button>
+              </div>
+            </div>
+          )}
+        </Show>
+
+        <Show when={status()?.available && status()!.paired && status()!.notices}>
+          {(n) => (
+            <div class="tgpair-box" data-state={n().security ? "notices-on" : "notices-off"}>
+              <p>
+                <b>Security messages: {n().security ? "on" : "off"}</b>
+              </p>
+              <p class="acct-hint">
+                The bot writes to your private chat when someone signs in to your account from a new browser, when your password, passkeys,
+                authenticator or recovery codes change, when sign-in is locked, and when an administrator changes your account.
+              </p>
+              <Show when={!n().available}>
+                <p class="acct-hint acct-bad">Nothing can be sent now: {n().reason || "Telegram is not available"}.</p>
+              </Show>
+              <div class="tgpair-actions">
+                <button type="button" class="btn" disabled={busy()} onClick={() => void switchNotices(!n().security)}>
+                  {n().security ? "<Turn off>" : "<Turn on>"}
+                </button>
+                <button type="button" class="btn" disabled={busy() || !n().available} onClick={() => void sendTest()}>
+                  &lt;Send a test message&gt;
                 </button>
               </div>
             </div>

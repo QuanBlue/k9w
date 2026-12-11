@@ -64,6 +64,7 @@ describe("collect and applyAll", () => {
       "k9w.timezone": "Asia/Tokyo",
       "k9w.start": "/ns/_all/pulses",
       "k9w.text.wrap": "1",
+      "k9w.guide.seen": "1",
       "k9w.bookmarks:/": "[]",
     });
     const { t, puts } = fakeServer(collect(store));
@@ -72,11 +73,12 @@ describe("collect and applyAll", () => {
     const off = onPrefsApplied(seen);
     resetSyncedPrefs(store);
     off();
-    expect(collect(store)).toEqual({});
+    // The first-visit hint is not a preference: it does not come back.
+    expect(collect(store)).toEqual({ "k9w.guide.seen": "1" });
     expect(store.m.get("k9w.bookmarks:/")).toBe("[]");
     expect(seen).toHaveBeenCalledOnce();
     await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
-    expect(puts).toEqual([{}]);
+    expect(puts).toEqual([{ "k9w.guide.seen": "1" }]);
   });
 });
 

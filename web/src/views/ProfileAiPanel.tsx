@@ -70,6 +70,8 @@ export async function deleteConversationsSequentially(
 export interface ProfileAiPanelProps {
   onApiKeys: () => void;
   onFlash?: (msg: string) => void;
+  /** Called when at least one conversation was deleted, so the open assistant lets go of it. */
+  onConversationsDeleted?: () => void;
   /** Incremented when KeysDialog closes after a change so model availability refreshes. */
   keysVersion?: () => number;
   /** Reports which inner control currently has focus (0 model, 1 keys, 2 delete all). */
@@ -169,6 +171,7 @@ export default function ProfileAiPanel(props: ProfileAiPanelProps): JSX.Element 
     setDeleteNote("");
     try {
       const res = await deleteConversationsSequentially(list.map((c) => c.id));
+      if (res.deleted + res.skipped > 0) props.onConversationsDeleted?.();
       if (!alive) return;
       if (res.error) {
         const msg = `Stopped after error (${res.error}): ${res.left} ${res.left === 1 ? "conversation" : "conversations"} left.`;

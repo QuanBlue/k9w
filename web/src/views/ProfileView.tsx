@@ -75,6 +75,8 @@ export interface ProfileViewProps {
   clustersError?: () => string | null;
   /** Target block inside Security when opened via :passkeys or :sessions. */
   focusTarget?: () => FocusRequest | undefined;
+  /** Called after Profile > AI deleted saved conversations. */
+  onConversationsDeleted?: () => void;
   /** Incremented when KeysDialog closes after a change so AI model availability refreshes. */
   aiKeysVersion?: () => number;
   onPassword: () => void;
@@ -169,7 +171,7 @@ export default function ProfileView(props: ProfileViewProps): JSX.Element {
           <PreferencesSection onTheme={props.onTheme} />
         </Match>
         <Match when={effectiveSection() === "ai"}>
-          <AiSection onApiKeys={props.onApiKeys} keysVersion={props.aiKeysVersion} />
+          <AiSection onApiKeys={props.onApiKeys} keysVersion={props.aiKeysVersion} onConversationsDeleted={props.onConversationsDeleted} />
         </Match>
         <Match when={effectiveSection() === "activity"}>
           <ActivitySection />
@@ -798,7 +800,7 @@ function PreferencesSection(props: { onTheme: () => void }): JSX.Element {
   );
 }
 
-function AiSection(props: { onApiKeys: () => void; keysVersion?: () => number }): JSX.Element {
+function AiSection(props: { onApiKeys: () => void; keysVersion?: () => number; onConversationsDeleted?: () => void }): JSX.Element {
   const env = useEnv();
   let root!: HTMLDivElement;
   let focusAi: ((i: number) => void) | undefined;
@@ -828,6 +830,7 @@ function AiSection(props: { onApiKeys: () => void; keysVersion?: () => number })
           onApiKeys={props.onApiKeys}
           onFlash={(m) => env.flash(m)}
           keysVersion={props.keysVersion}
+          onConversationsDeleted={props.onConversationsDeleted}
           onFocusIndex={setAiIdx}
           focusRef={(fn) => (focusAi = fn)}
         />

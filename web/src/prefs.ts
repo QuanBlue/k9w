@@ -231,9 +231,13 @@ export function stopPrefsSync(): void {
   if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onHide);
 }
 
+/** Not a choice of the user: a reset must not show the first-visit hint again. */
+const GUIDE_SEEN_KEY = "k9w.guide.seen";
+
 /** Clears every synced preference back to its default, notifies listeners and syncs the reset. */
 export function resetSyncedPrefs(store: Store | undefined = browserStore()): void {
-  applyAll({}, store);
+  const seen = collect(store)[GUIDE_SEEN_KEY];
+  applyAll(seen ? { [GUIDE_SEEN_KEY]: seen } : {}, store);
   notifyPrefsApplied();
   prefChanged();
 }

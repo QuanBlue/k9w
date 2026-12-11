@@ -1171,6 +1171,9 @@ export function App(props: AppProps): JSX.Element {
                     clustersError={clustersErr}
                     focusTarget={profileTarget}
                     aiKeysVersion={aiKeysSeq}
+                    onConversationsDeleted={() => {
+                      if (aiLoaded) void import("./ai/store").then((m) => m.aiStore(ws).newConversation());
+                    }}
                     onPassword={() => setPwOpen(true)}
                     onTheme={() => setThemeOpen(true)}
                     onApiKeys={() => setKeysOpen(true)}

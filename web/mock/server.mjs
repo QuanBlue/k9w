@@ -680,10 +680,30 @@ const USERS = new Map([
   ["carol", { password: "fake-password-carol", groups: ["k9w:editor"], totp: null, recovery: [], epoch: 0 }],
 ]);
 
-/** sid -> { user, stage: "totp"|"enroll"|"full", csrf, epoch, lastSeen, lastStepUp, pendingSecret } */
+/** sid -> { user, stage: "totp"|"enroll"|"full", csrf, epoch, createdAt, lastSeen, lastStepUp, address, agent, pendingSecret, pendingChange } */
 const sessions = new Map();
 const failures = new Map(); // username -> { n, until }
+const userPrefs = new Map(); // username -> Record<string, string>
+const PREF_KEYS = new Set(["k9w.theme", "k9w.theme.auto", "k9w.text.wrap", "k9w.guide.seen", "k9w.aiDockWidth", "k9w.adminSideWidth", "k9w.overview.sizes", "k9w.ai.model", "k9w.timezone", "k9w.start"]);
+const MOCK_STARTED_AT = new Date().toISOString();
+const activityLog = []; // newest-first via unshift
 const COOKIE = "__Host-k9w";
+const STEPUP_ACCOUNT_MS = 5 * 60 * 1000;
+
+function recordActivity(ev) {
+  activityLog.unshift({
+    time: new Date().toISOString(),
+    user: ev.user ?? "",
+    sourceIP: ev.sourceIP ?? "127.0.0.1",
+    action: ev.action,
+    resource: ev.resource ?? "auth",
+    ...(ev.namespace ? { namespace: ev.namespace } : {}),
+    ...(ev.name ? { name: ev.name } : {}),
+    outcome: ev.outcome ?? "success",
+    ...(ev.detail ? { detail: ev.detail } : {}),
+  });
+  if (activityLog.length > 500) activityLog.length = 500;
+}
 
 function cookieSid(req) {
   for (const part of (req.headers.cookie ?? "").split(";")) {
@@ -708,7 +728,19 @@ function newSession(res, user, stage, prevReq) {
   const old = prevReq && cookieSid(prevReq);
   if (old) sessions.delete(old); // never reuse a pre-login id
   const sid = randomBytes(24).toString("base64url");
-  const s = { sid, user, stage, csrf: randomBytes(24).toString("base64url"), epoch: USERS.get(user).epoch, lastSeen: now(), lastStepUp: stage === "full" ? now() : 0 };
+  const ts = now();
+  const s = {
+    sid,
+    user,
+    stage,
+    csrf: randomBytes(24).toString("base64url"),
+    epoch: USERS.get(user).epoch,
+    createdAt: ts,
+    lastSeen: ts,
+    lastStepUp: stage === "full" ? ts : 0,
+    address: prevReq?.socket?.remoteAddress ?? "127.0.0.1",
+    agent: String(prevReq?.headers?.["user-agent"] ?? "Browser").slice(0, 64),
+  };
   sessions.set(sid, s);
   res.setHeader("Set-Cookie", `${COOKIE}=${sid}; Path=/; HttpOnly; Secure; SameSite=Strict`);
   return s;
@@ -799,14 +831,67 @@ function meBody(s) {
   };
 }
 
-async function handleAuth(req, res, pathname) {
+async function handleAuth(req, res, pathname, url) {
+  if (AUTH === "dev") return apiError(req, res, 404, "not_found", "no login in dev mode");
+  const s = session(req);
+  if (req.method === "GET") {
+    if (!s || s.stage !== "full") return apiError(req, res, 401, stageCode(s), "no full session");
+    const u = USERS.get(s.user);
+    if (pathname === "/api/auth/webauthn/credentials") {
+      return json(req, res, 200, {
+        available: false,
+        reason: "mock server",
+        rpId: "localhost",
+        max: 10,
+        totp: !!u.totp,
+        recoveryCodes: u.recovery.length,
+        credentials: u.passkeys ?? [],
+      });
+    }
+    if (pathname === "/api/auth/sessions") {
+      const list = [...sessions.values()]
+        .filter((x) => x.user === s.user && x.stage === "full" && x.epoch === u.epoch)
+        .map((x) => ({
+          id: x.sid,
+          current: x.sid === s.sid,
+          createdAt: new Date(x.createdAt ?? now()).toISOString(),
+          lastSeenAt: new Date(x.lastSeen).toISOString(),
+          expiresAt: new Date((x.createdAt ?? now()) + 12 * 3600 * 1000).toISOString(),
+          address: x.address ?? "127.0.0.1",
+          agent: x.agent ?? "Browser",
+        }));
+      return json(req, res, 200, { sessions: list, idleSeconds: 1800 });
+    }
+    if (pathname === "/api/auth/telegram") {
+      return json(req, res, 200, { available: false, paired: false, totpEnabled: !!u.totp, bots: [] });
+    }
+    if (pathname === "/api/auth/activity") {
+      for (const k of url.searchParams.keys()) {
+        if (k !== "before" && k !== "limit") return apiError(req, res, 400, "bad_request", "only before and limit parameters are accepted");
+      }
+      const limitRaw = url.searchParams.get("limit");
+      const limit = limitRaw ? Math.min(200, Math.max(1, Number(limitRaw) || 200)) : 200;
+      const before = url.searchParams.get("before");
+      const beforeMs = before ? Date.parse(before) : NaN;
+      if (before && Number.isNaN(beforeMs)) return apiError(req, res, 400, "bad_request", "before must be an RFC 3339 time");
+      const matching = activityLog
+        .filter((e) => e.user === s.user || (e.resource === "users" && e.name === s.user))
+        .filter((e) => !before || Date.parse(e.time) < beforeMs)
+        .map((e) => (e.user !== s.user ? { ...e, sourceIP: undefined, detail: undefined } : e));
+      return json(req, res, 200, {
+        events: matching.slice(0, limit),
+        more: matching.length > limit,
+        source: "memory",
+        since: MOCK_STARTED_AT,
+      });
+    }
+    return apiError(req, res, 404, "not_found", "not found");
+  }
   const pre = ["/api/auth/login", "/api/auth/totp", "/api/auth/totp/enroll"].includes(pathname);
   if (req.method !== "POST") return apiError(req, res, 405, "method_not_allowed", "use POST");
-  if (AUTH === "dev") return apiError(req, res, 404, "not_found", "no login in dev mode");
   if (pre && req.headers.origin !== ORIGIN) return apiError(req, res, 403, "bad_origin", "Origin does not match the external URL");
   const body = await readBody(req);
   if (!body || typeof body !== "object") return apiError(req, res, 400, "bad_request", "invalid JSON body");
-  const s = session(req);
   if (!pre && (!s || req.headers["x-csrf-token"] !== s.csrf)) {
     if (!s) return apiError(req, res, 401, "unauthenticated", "no session");
     return apiError(req, res, 403, "csrf", "missing or wrong X-CSRF-Token");
@@ -855,6 +940,7 @@ async function handleAuth(req, res, pathname) {
         return apiError(req, res, 401, "invalid_credentials", "invalid code");
       }
       failures.delete(s.user);
+      recordActivity({ user: s.user, action: typeof body.recoveryCode === "string" ? "recovery_code" : "totp_verify", outcome: "success" });
       newSession(res, s.user, "full", req);
       return json(req, res, 200, {});
     }
@@ -899,9 +985,83 @@ async function handleAuth(req, res, pathname) {
       return json(req, res, 200, {});
     case "/api/auth/logout-all": {
       USERS.get(s.user).epoch++;
+      recordActivity({ user: s.user, action: "logout_all", outcome: "success" });
       clearCookie(res);
       closeSockets((x) => x.user === s.user);
       return json(req, res, 200, {});
+    }
+    case "/api/auth/sessions/revoke": {
+      if (s.stage !== "full") return apiError(req, res, 401, stageCode(s), "no full session");
+      const id = String(body.id ?? "");
+      if (id === s.sid) return apiError(req, res, 400, "bad_request", "cannot revoke the current session");
+      const target = sessions.get(id);
+      if (!target || target.user !== s.user) return apiError(req, res, 404, "not_found", "session not found");
+      sessions.delete(id);
+      closeSockets((x) => x.sid === id);
+      recordActivity({ user: s.user, action: "session_revoke", outcome: "success" });
+      return json(req, res, 200, {});
+    }
+    case "/api/auth/totp/change/begin": {
+      if (s.stage !== "full") return apiError(req, res, 401, stageCode(s), "no full session");
+      if (now() - (s.lastStepUp ?? 0) > STEPUP_ACCOUNT_MS) return apiError(req, res, 401, "stepup_required", "verify with two-factor first");
+      const secret = b32random();
+      const pending = `mock:${randomBytes(16).toString("base64url")}`;
+      s.pendingChange = { secret, pending, expiresAt: now() + 10 * 60 * 1000, failures: 0 };
+      const label = encodeURIComponent(`k9w:${s.user}`);
+      return json(req, res, 200, {
+        secret,
+        otpauthUrl: `otpauth://totp/${label}?secret=${secret}&issuer=k9w&algorithm=SHA1&digits=6&period=30`,
+        pending,
+      });
+    }
+    case "/api/auth/totp/change/finish": {
+      if (s.stage !== "full") return apiError(req, res, 401, stageCode(s), "no full session");
+      if (now() - (s.lastStepUp ?? 0) > STEPUP_ACCOUNT_MS) return apiError(req, res, 401, "stepup_required", "verify with two-factor first");
+      const pc = s.pendingChange;
+      if (!pc || pc.pending !== body.pending || now() > pc.expiresAt) return apiError(req, res, 401, "pending_expired", "setup expired");
+      const u = USERS.get(s.user);
+      if (!checkTotp(u, pc.secret, String(body.code ?? "").replace(/\s/g, ""))) {
+        pc.failures++;
+        if (pc.failures >= 5) {
+          sessions.delete(s.sid);
+          clearCookie(res);
+          closeSockets((x) => x.sid === s.sid);
+          return apiError(req, res, 401, "unauthenticated", "too many wrong codes");
+        }
+        return apiError(req, res, 401, "invalid_credentials", "invalid code");
+      }
+      const replacing = !!u.totp;
+      u.totp = pc.secret;
+      s.pendingChange = undefined;
+      recordActivity({ user: s.user, action: "totp_enroll", outcome: "success", detail: replacing ? "step=replaced" : "step=added" });
+      if (replacing) {
+        u.epoch++;
+        newSession(res, s.user, "full", req);
+        closeSockets((x) => x.user === s.user);
+      }
+      return json(req, res, 200, {});
+    }
+    case "/api/auth/totp/remove": {
+      if (s.stage !== "full") return apiError(req, res, 401, stageCode(s), "no full session");
+      if (now() - (s.lastStepUp ?? 0) > STEPUP_ACCOUNT_MS) return apiError(req, res, 401, "stepup_required", "verify with two-factor first");
+      const u = USERS.get(s.user);
+      if (!u.totp) return apiError(req, res, 403, "totp_not_enrolled", "no authenticator app enrolled");
+      const usablePasskeys = (u.passkeys ?? []).filter((p) => p.usable && !p.suspect).length;
+      if (usablePasskeys === 0) return apiError(req, res, 409, "last_factor", "add a usable passkey before removing your authenticator app");
+      u.totp = null;
+      u.epoch++;
+      recordActivity({ user: s.user, action: "totp_enroll", outcome: "success", detail: "step=removed" });
+      newSession(res, s.user, "full", req);
+      closeSockets((x) => x.user === s.user);
+      return json(req, res, 200, {});
+    }
+    case "/api/auth/recovery-codes": {
+      if (s.stage !== "full") return apiError(req, res, 401, stageCode(s), "no full session");
+      if (now() - (s.lastStepUp ?? 0) > STEPUP_ACCOUNT_MS) return apiError(req, res, 401, "stepup_required", "verify with two-factor first");
+      const u = USERS.get(s.user);
+      u.recovery = Array.from({ length: 10 }, () => randomBytes(5).toString("hex").replace(/(.{5})/, "$1-"));
+      recordActivity({ user: s.user, action: "recovery_codes_renew", outcome: "success" });
+      return json(req, res, 200, { recoveryCodes: [...u.recovery] });
     }
   }
   return apiError(req, res, 404, "not_found", "not found");
@@ -930,15 +1090,39 @@ const server = http.createServer(async (req, res) => {
     sessions.clear();
     return json(req, res, 200, { expired: true });
   }
-  if (pathname.startsWith("/api/auth/")) return handleAuth(req, res, pathname);
+  if (pathname.startsWith("/api/auth/")) return handleAuth(req, res, pathname, url);
   if (pathname.startsWith("/api/")) {
     const s = AUTH === "local" ? session(req) : null;
     if (AUTH === "local" && (!s || s.stage !== "full")) {
       if (s) s.lastSeen = now();
       return apiError(req, res, 401, pathname === "/api/me" ? stageCode(s) : "unauthenticated", "no full session");
     }
+    if (pathname === "/api/me/prefs") {
+      if (AUTH !== "local" || !s) return apiError(req, res, 404, "not_found", "no account preferences in dev mode");
+      if (req.method === "GET") return json(req, res, 200, { prefs: userPrefs.get(s.user) ?? {}, saved: userPrefs.has(s.user) });
+      if (req.method === "PUT") {
+        if (req.headers["x-csrf-token"] !== s.csrf) return apiError(req, res, 403, "csrf", "missing or wrong X-CSRF-Token");
+        const body = await readBody(req);
+        if (!body || typeof body !== "object" || !body.prefs || typeof body.prefs !== "object") {
+          return apiError(req, res, 400, "bad_request", "invalid prefs payload");
+        }
+        const next = {};
+        for (const [k, v] of Object.entries(body.prefs)) {
+          if (!PREF_KEYS.has(k) || typeof v !== "string") return apiError(req, res, 400, "bad_request", `unknown or invalid preference key: ${k}`);
+          if (v !== "") next[k] = v;
+        }
+        userPrefs.set(s.user, next);
+        return json(req, res, 200, { prefs: next });
+      }
+      return apiError(req, res, 405, "method_not_allowed", "use GET or PUT");
+    }
     if (req.method !== "GET") return apiError(req, res, 405, "method_not_allowed", "the mock is read-only");
     if (pathname === "/api/me") return json(req, res, 200, meBody(s));
+    if (pathname === "/api/clusters") {
+      return json(req, res, 200, {
+        clusters: [{ id: "default", displayName: "in-cluster", server: "https://mock:6443", primary: true, status: "ok", role: s ? (USERS.get(s.user)?.groups.includes("k9w:super-admin") ? "admin" : "viewer") : "admin", all: true }],
+      });
+    }
     if (pathname === "/api/namespaces") return json(req, res, 200, { namespaces: Object.keys(NAMESPACES) });
     if (pathname === "/api/diag") {
       const sec = (counts) => ({ status: "ok", severity: "ok", counts, findings: [] });

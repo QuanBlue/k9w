@@ -3068,6 +3068,55 @@ test("admin: per-cluster Telegram alerts overview and settings dialog from Clust
   }
 });
 
+test("personal timezone syncs across browsers and Profile Activity shows the user's own events", async () => {
+  test.setTimeout(150_000);
+  const ctx2 = await page.context().browser().newContext({ viewport: { width: 1400, height: 820 } });
+  const p2 = await ctx2.newPage();
+  try {
+    // Browser A: sign in, set personal timezone to Asia/Tokyo, and check :activity.
+    await page.goto(`${BASE}/ns/${NS}/pods`);
+    await signIn(admin);
+    await expect(page.locator(".auth-title")).toHaveText("Two-factor verification");
+    await page.fill("#totp-code", await nextTotp(admin.secret));
+    await loaded(page);
+
+    await command(page, "profile preferences");
+    await expect(page).toHaveURL(/\/ns\/_\/k9w-profile\/preferences$/);
+    const putPrefs = page.waitForResponse((r) => r.url().includes("/api/me/prefs") && r.request().method() === "PUT" && r.status() === 200);
+    await choose(page.locator("#profile-timezone"), "Asia/Tokyo");
+    await putPrefs;
+
+    // Profile > Activity (:activity) shows the user's own events and supports client-side filters.
+    await command(page, "activity");
+    await expect(page).toHaveURL(/\/ns\/_\/k9w-profile\/activity$/);
+    const actTable = page.locator("#profile-activity .prof-act-table tbody tr");
+    await expect.poll(() => actTable.count(), { timeout: 15_000 }).toBeGreaterThan(0);
+    await expect(page.locator("#profile-activity")).toContainText("Signed in (authenticator)");
+    await page.locator("#profile-activity").getByRole("button", { name: "Sign-in & security", exact: true }).click();
+    await expect(page.locator("#profile-activity")).toContainText("Signed in (authenticator)");
+
+    // Browser B (fresh context, empty localStorage): signs in as the same user and receives Asia/Tokyo.
+    await p2.goto(`${BASE}/ns/${NS}/pods`);
+    await signIn(admin, p2);
+    await expect(p2.locator(".auth-title")).toHaveText("Two-factor verification");
+    await p2.fill("#totp-code", await nextTotp(admin.secret));
+    await loaded(p2);
+    await command(p2, "profile preferences");
+    await expect(p2).toHaveURL(/\/ns\/_\/k9w-profile\/preferences$/);
+    await expect(p2.locator("#profile-timezone")).toHaveAttribute("data-value", "Asia/Tokyo", { timeout: 15_000 });
+  } finally {
+    // Restore default timezone so later tests keep the clean state.
+    await command(page, "profile preferences").catch(() => {});
+    const resetPut = page.waitForResponse((r) => r.url().includes("/api/me/prefs") && r.request().method() === "PUT", { timeout: 5_000 }).catch(() => null);
+    await choose(page.locator("#profile-timezone"), "").catch(() => {});
+    await resetPut;
+    await ctx2.close().catch(() => {});
+    await page.goto(`${BASE}/ns/${NS}/pods`).catch(() => {});
+    await loaded(page).catch(() => {});
+    await signOut().catch(() => {});
+  }
+});
+
 test("an account whose groups left the allowlist gets an access-denied message, not the login form", async () => {
   test.setTimeout(150_000);
   await signIn(admin);

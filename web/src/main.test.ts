@@ -580,4 +580,50 @@ describe("main root", () => {
     expect(meHeaders.every((hdr) => !hdr?.["X-K9w-Background"])).toBe(true);
     expect(textOf(h.root!)).not.toContain("Your session ends at");
   });
+
+  it("applies k9w.start on root '/' when prefs arrive after paint, unless user already navigated or opened a deep link", async () => {
+    const env = stubBrowser({ pathname: "/" });
+    const { createRouter } = await import("./router");
+    const { Root } = await import("./main");
+
+    // 1. Opened at root "/": server prefs arrive after paint -> moves to k9w.start
+    let resolvePrefs!: (r: Response) => void;
+    vi.stubGlobal("fetch", async (path: string) => {
+      const p = String(path);
+      if (p.endsWith("/api/session")) return jsonRes({ authenticated: true });
+      if (p.endsWith("/api/me/prefs")) return new Promise<Response>((r) => (resolvePrefs = r));
+      return jsonRes({ username: "alice", csrfToken: "t", mode: "local" });
+    });
+
+    const r1 = createRouter(env.hist as any, "/", "");
+    h.root = createNode("root");
+    h.dispose = renderNode(() => createComponent(Root as any, { router: r1 }) as any, h.root);
+    await vi.waitFor(() => expect(resolvePrefs).toBeDefined());
+    expect(r1.route()).toEqual({ ns: "_", resource: "overview" });
+    resolvePrefs(jsonRes({ prefs: { "k9w.start": "/ns/_all/pulses" }, saved: true }));
+    await vi.waitFor(() => expect(r1.route()).toEqual({ ns: "_all", resource: "pulses" }));
+    h.dispose();
+
+    // 2. Opened at root "/", but user navigates before prefs arrive -> prefs do NOT move the user
+    resolvePrefs = undefined as any;
+    const r2 = createRouter(env.hist as any, "/", "");
+    h.root = createNode("root");
+    h.dispose = renderNode(() => createComponent(Root as any, { router: r2 }) as any, h.root);
+    await vi.waitFor(() => expect(resolvePrefs).toBeDefined());
+    r2.navigate({ ns: "shop", resource: "pods" });
+    resolvePrefs(jsonRes({ prefs: { "k9w.start": "/ns/_all/pulses" }, saved: true }));
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+    expect(r2.route()).toEqual({ ns: "shop", resource: "pods" });
+    h.dispose();
+
+    // 3. Opened at a deep link -> k9w.start is never applied
+    resolvePrefs = undefined as any;
+    const r3 = createRouter(env.hist as any, "/ns/shop/deployments", "");
+    h.root = createNode("root");
+    h.dispose = renderNode(() => createComponent(Root as any, { router: r3 }) as any, h.root);
+    await vi.waitFor(() => expect(resolvePrefs).toBeDefined());
+    resolvePrefs(jsonRes({ prefs: { "k9w.start": "/ns/_all/pulses" }, saved: true }));
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+    expect(r3.route()).toEqual({ ns: "shop", resource: "deployments" });
+  });
 });

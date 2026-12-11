@@ -103,6 +103,7 @@ export type SelectProps = Omit<JSX.ButtonHTMLAttributes<HTMLButtonElement>, "val
   value: string;
   options: readonly OptIn[];
   onChange: (value: string) => void;
+  buttonRef?: (el: HTMLButtonElement) => void;
 };
 
 /**
@@ -111,7 +112,7 @@ export type SelectProps = Omit<JSX.ButtonHTMLAttributes<HTMLButtonElement>, "val
  * value is on `data-value` (tests read it there). A value not in the list is shown as it is.
  */
 export function Select(props: SelectProps): JSX.Element {
-  const [own, rest] = splitProps(props, ["value", "options", "onChange", "class", "disabled", "onKeyDown"]);
+  const [own, rest] = splitProps(props, ["value", "options", "onChange", "class", "disabled", "onKeyDown", "buttonRef"]);
   const listId = `ksel-${createUniqueId()}`;
   const optId = (i: number) => `${listId}-${i}`;
   const all = createMemo(() => toOpts(own.options));
@@ -192,7 +193,10 @@ export function Select(props: SelectProps): JSX.Element {
     <>
       <button
         {...rest}
-        ref={btn}
+        ref={(el) => {
+          btn = el;
+          own.buttonRef?.(el);
+        }}
         type="button"
         class={`k-select ${own.class ?? ""}`}
         role="combobox"

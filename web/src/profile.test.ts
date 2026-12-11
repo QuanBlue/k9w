@@ -16,7 +16,7 @@ describe("profile routes and sections", () => {
   });
 
   it("maps a route to a section, redirect, error or null", () => {
-    for (const s of ["overview", "security", "telegram", "preferences", "ai"] as const) {
+    for (const s of ["overview", "security", "telegram", "preferences", "ai", "activity"] as const) {
       expect(profileSpec(profileRoute(s))).toEqual({ kind: "profile", section: s });
     }
     expect(profileSpec({ ns: "_", resource: PROFILE_RES })).toEqual({ kind: "redirect", route: profileRoute("overview") });
@@ -34,8 +34,8 @@ describe("profile routes and sections", () => {
   });
 
   it("filters sections by local mode and AI feature", () => {
-    expect(sectionsFor({ local: true, ai: true }).map((s) => s.id)).toEqual(["overview", "security", "telegram", "preferences", "ai"]);
-    expect(sectionsFor({ local: true, ai: false }).map((s) => s.id)).toEqual(["overview", "security", "telegram", "preferences"]);
+    expect(sectionsFor({ local: true, ai: true }).map((s) => s.id)).toEqual(["overview", "security", "telegram", "preferences", "ai", "activity"]);
+    expect(sectionsFor({ local: true, ai: false }).map((s) => s.id)).toEqual(["overview", "security", "telegram", "preferences", "activity"]);
     expect(sectionsFor({ local: false, ai: true }).map((s) => s.id)).toEqual(["preferences"]);
     expect(sectionsFor({ local: false, ai: false }).map((s) => s.id)).toEqual(["preferences"]);
   });
@@ -52,7 +52,15 @@ describe("profile routes and sections", () => {
     expect(parseSection("prefs")).toBe("preferences");
     expect(parseSection("theme")).toBe("preferences");
     expect(parseSection("aikeys")).toBe("ai");
+    expect(parseSection("activity")).toBe("activity");
+    expect(parseSection("log")).toBe("activity");
+    expect(parseSection("history")).toBe("activity");
 
+    expect(securityBlockFor("authenticator")).toBe("authenticator");
+    expect(securityBlockFor("totp")).toBe("authenticator");
+    expect(securityBlockFor("2fa")).toBe("authenticator");
+    expect(securityBlockFor("recovery")).toBe("recovery");
+    expect(securityBlockFor("codes")).toBe("recovery");
     expect(securityBlockFor("passkeys")).toBe("passkeys");
     expect(securityBlockFor("Passkey")).toBe("passkeys");
     expect(securityBlockFor("sessions")).toBe("sessions");
@@ -60,14 +68,15 @@ describe("profile routes and sections", () => {
     expect(securityBlockFor("security")).toBeUndefined();
     expect(securityBlockFor(undefined)).toBeUndefined();
 
-    expect(SECTIONS.map((s) => s.id)).toEqual(["overview", "security", "telegram", "preferences", "ai"]);
+    expect(SECTIONS.map((s) => s.id)).toEqual(["overview", "security", "telegram", "preferences", "ai", "activity"]);
     expect(stepSection("overview", -1)).toBe("overview");
     expect(stepSection("overview", 1)).toBe("security");
     expect(stepSection("security", 1)).toBe("telegram");
     expect(stepSection("telegram", 1)).toBe("preferences");
     expect(stepSection("preferences", 1)).toBe("ai");
-    expect(stepSection("ai", 1)).toBe("ai");
-    expect(stepSection("preferences", 1, sectionsFor({ local: true, ai: false }))).toBe("preferences");
+    expect(stepSection("ai", 1)).toBe("activity");
+    expect(stepSection("activity", 1)).toBe("activity");
+    expect(stepSection("preferences", 1, sectionsFor({ local: true, ai: false }))).toBe("activity");
   });
 
   it("formats cluster roles reusing access.ts role helpers", () => {
@@ -80,6 +89,7 @@ describe("profile routes and sections", () => {
 
   it("builds profile breadcrumbs", () => {
     expect(crumbsFor({ route: profileRoute("security"), stack: [] }).map((c) => c.label)).toEqual(["profile", "security"]);
+    expect(crumbsFor({ route: profileRoute("activity"), stack: [] }).map((c) => c.label)).toEqual(["profile", "activity"]);
     expect(crumbsFor({ route: { ns: "_", resource: PROFILE_RES }, stack: [] }).map((c) => c.label)).toEqual(["profile"]);
   });
 });
@@ -94,6 +104,8 @@ describe("profile commands", () => {
     ["profile passkeys", { kind: "profile", section: "security", block: "passkeys" }],
     ["me sessions", { kind: "profile", section: "security", block: "sessions" }],
     ["profile ai", { kind: "profile", section: "ai" }],
+    ["profile activity", { kind: "profile", section: "activity" }],
+    ["activity", { kind: "activity" }],
   ])("%j -> %j", (input, want) => {
     expect(parseCommand(input, reg)).toEqual(want);
   });
@@ -101,11 +113,13 @@ describe("profile commands", () => {
   it("refuses unknown profile sections and extra args", () => {
     expect(parseCommand("profile nope", reg)).toMatchObject({ kind: "error", message: expect.stringContaining("usage: :profile") });
     expect(parseCommand("me overview extra", reg)?.kind).toBe("error");
+    expect(parseCommand("activity extra", reg)?.kind).toBe("error");
   });
 
-  it("completes :profile, :me and their section names", () => {
+  it("completes :profile, :me, :activity and section names", () => {
     expect(completions("pro", reg, [])).toContain("profile");
-    expect(completions("profile ", reg, [])).toEqual(["profile overview", "profile security", "profile telegram", "profile preferences"]);
+    expect(completions("act", reg, [])).toContain("activity");
+    expect(completions("profile ", reg, [])).toEqual(["profile overview", "profile security", "profile telegram", "profile preferences", "profile activity"]);
     expect(completions("profile ", reg, [], { ai: true })).toContain("profile ai");
     expect(completions("me s", reg, [])).toEqual(["me security"]);
   });
@@ -124,9 +138,9 @@ describe("profile keys", () => {
     expect(new Set(all).size).toBe(all.length);
   });
 
-  it("maps 1-5, Tab, Escape, and Enter only in profileSide", () => {
-    for (const k of ["1", "2", "3", "4", "5"]) expect(actionFor(ev(k), content)).toBe("profileSection");
-    expect(actionFor(ev("6"), content)).toBeNull();
+  it("maps 1-6, Tab, Escape, and Enter only in profileSide", () => {
+    for (const k of ["1", "2", "3", "4", "5", "6"]) expect(actionFor(ev(k), content)).toBe("profileSection");
+    expect(actionFor(ev("7"), content)).toBeNull();
     expect(actionFor(ev("Tab"), side)).toBe("profileFocus");
     expect(actionFor(ev("Tab"), content)).toBe("profileFocus");
     expect(actionFor(ev("Escape"), side)).toBe("escape");

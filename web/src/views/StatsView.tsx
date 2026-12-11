@@ -9,6 +9,7 @@ import type { Binding } from "../keys";
 import { adminRoute } from "../admin";
 import { presetAuditFilter, type AuditPreset } from "../adminAudit";
 import { presetSettingFocus } from "../adminSettings";
+import { profileRoute } from "../profile";
 import { fmtCost, fmtCount, fmtDuration, fmtMs, fmtPct, fmtWhen } from "../stats/chart";
 import { DEFAULT_RANGE, getStats, isEmpty, RANGES, type Range, type StatsView, storeNote } from "../stats/api";
 import { BarChart, BarList, LineChart, ShareBar } from "../stats/charts";
@@ -193,29 +194,21 @@ export function StatsSection(): JSX.Element {
           class="tool st-tz-toggle"
           classList={{ active: isUtcOverride() }}
           aria-pressed={isUtcOverride()}
-          title={isUtcOverride() ? "Temporary UTC override active — click to restore server timezone" : "Click to toggle temporary UTC comparison"}
+          title={isUtcOverride() ? "Temporary UTC override active — click to restore configured timezone" : "Click to toggle temporary UTC comparison"}
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => toggleUtcOverride()}
         >
           tz: {timezoneBadgeLabel()}
         </button>
-        <Show
-          when={!!env.me && isSuperAdmin(env.me)}
-          fallback={<span class="st-utc">{tzNote()}</span>}
+        <button
+          type="button"
+          class="linklike st-utc"
+          title="Change display timezone in Profile → Preferences"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => env.router.navigate(profileRoute("preferences"))}
         >
-          <button
-            type="button"
-            class="linklike st-utc"
-            title="Change display timezone in Admin → Server"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => {
-              presetSettingFocus("timezone");
-              env.router.navigate(adminRoute("server"));
-            }}
-          >
-            {tzNote()}
-          </button>
-        </Show>
+          {tzNote()}
+        </button>
       </div>
       <div
         id="stats-root"

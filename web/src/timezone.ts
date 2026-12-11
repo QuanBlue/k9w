@@ -1,22 +1,82 @@
-// Display timezone state and date/time formatting shared across Admin > Server,
-// Statistics charts, Audit log, Alerts, Backup, Change history, Helm history, and Logs.
-// When the server configures an IANA timezone (via --timezone / K9W_TIMEZONE / Admin > Server),
-// all UI timestamps render in that zone; when empty, they use the browser's local timezone
-// (and Statistics charts default to UTC unless overridden).
+// Display timezone state and date/time formatting shared across Profile > Preferences,
+// Admin > Server, Statistics charts, Audit log, Alerts, Backup, Change history, Helm history,
+// and Logs. Precedence: personal (k9w.timezone) > server (/api/me) > browser local.
+// A personal value of "browser" forces the browser's local timezone even if the server sets one.
 
 import { createSignal } from "solid-js";
 import type { Opt } from "./listbox";
+import { onPrefsApplied, prefChanged } from "./prefsBus";
 
-const [serverTimezone, setServerTimezone] = createSignal("");
+export const TIMEZONE_KEY = "k9w.timezone";
+export const BROWSER_TIMEZONE = "browser";
+
+function readPersonalTimezone(): string {
+  try {
+    const raw = typeof localStorage === "undefined" ? null : localStorage.getItem(TIMEZONE_KEY);
+    if (!raw) return "";
+    if (raw === BROWSER_TIMEZONE) return BROWSER_TIMEZONE;
+    const t = raw.trim();
+    if (!t || t !== raw || !isValidTimezone(t)) return "";
+    return t;
+  } catch {
+    return "";
+  }
+}
+
+const [serverTz, setServerTz] = createSignal("");
+const [personalTz, setPersonalTz] = createSignal(readPersonalTimezone());
 const [utcOverride, setUtcOverride] = createSignal(false);
 
 /** Stores the cluster/server display timezone received from /api/me. */
 export function noteServerTimezone(tz?: string): void {
-  setServerTimezone((tz ?? "").trim());
+  setServerTz((tz ?? "").trim());
 }
 
-/** Current server-configured IANA timezone, or "" when browser-local/default applies. */
-export const currentTimezone = (): string => serverTimezone();
+/** The server-configured IANA timezone, or "" when none is set. */
+export const serverTimezone = (): string => serverTz();
+
+/**
+ * The user's personal timezone preference:
+ * - "" (absent): follow the server default
+ * - "browser": always use the browser's local timezone
+ * - an IANA timezone name (e.g. "Asia/Tokyo")
+ */
+export const personalTimezone = (): string => personalTz();
+
+/** Sets the personal display timezone preference and syncs it with the account. */
+export function setPersonalTimezone(tz: string): boolean {
+  const v = tz.trim();
+  if (v !== "" && v !== BROWSER_TIMEZONE && !isValidTimezone(v)) return false;
+  setPersonalTz(v);
+  try {
+    if (typeof localStorage !== "undefined") {
+      if (v === "") localStorage.removeItem(TIMEZONE_KEY);
+      else localStorage.setItem(TIMEZONE_KEY, v);
+    }
+  } catch {
+    // storage disabled: keep in memory for this tab
+  }
+  prefChanged();
+  return true;
+}
+
+/** Re-reads the personal timezone from localStorage (called when account prefs are applied). */
+export function reloadPersonalTimezone(): void {
+  setPersonalTz(readPersonalTimezone());
+}
+
+onPrefsApplied(reloadPersonalTimezone);
+
+/**
+ * Active display IANA timezone, or "" when browser-local applies.
+ * Precedence: personal > server > browser ("browser" forces browser local even if server sets one).
+ */
+export const currentTimezone = (): string => {
+  const p = personalTz();
+  if (p === BROWSER_TIMEZONE) return "";
+  if (p !== "") return p;
+  return serverTz();
+};
 
 /** Whether the temporary UTC comparison toggle is active. */
 export const isUtcOverride = (): boolean => utcOverride();
@@ -178,11 +238,44 @@ export function timezoneOptions(current?: string): Opt[] {
   return out;
 }
 
+/** Dropdown options for Profile > Preferences timezone: Server default (""), Browser local ("browser"), and IANA zones. */
+export function profileTimezoneOptions(current?: string): Opt[] {
+  const srv = serverTz();
+  const local = browserTimezone();
+  const localOff = local ? timezoneOffsetLabel(local) : "";
+  const srvOff = srv ? timezoneOffsetLabel(srv) : localOff;
+  const localKeywords = local
+    ? [localOff.startsWith("GMT") ? `UTC${localOff.slice(3)}` : "", ...(CANONICAL_ALIASES[local] ?? [])].filter(Boolean).join(" ") || undefined
+    : undefined;
+  const out: Opt[] = [
+    {
+      value: "",
+      label: srv ? `Server default (${srv})` : local ? `Server default (browser local: ${local})` : "Server default (browser local)",
+      note: srvOff || undefined,
+      keywords: srv ? [srvOff.startsWith("GMT") ? `UTC${srvOff.slice(3)}` : "", ...(CANONICAL_ALIASES[srv] ?? [])].filter(Boolean).join(" ") || undefined : localKeywords,
+    },
+    {
+      value: BROWSER_TIMEZONE,
+      label: local ? `Browser local (${local})` : "Browser local",
+      note: localOff || undefined,
+      keywords: localKeywords,
+    },
+  ];
+  const world = worldTimezoneOpts();
+  const cur = (current ?? "").trim();
+  if (cur && cur !== BROWSER_TIMEZONE && !world.some((o) => o.value === cur)) {
+    const off = timezoneOffsetLabel(cur);
+    out.push({ value: cur, label: cur, note: off && off !== cur ? off : undefined });
+  }
+  out.push(...world);
+  return out;
+}
+
 /** True when `tz` is empty (browser local) or a valid IANA timezone name ("Local" is rejected). */
 export function isValidTimezone(tz: string): boolean {
   const t = tz.trim();
   if (!t) return true;
-  if (t.toLowerCase() === "local") return false;
+  if (t.length > 64 || t.toLowerCase() === "local" || t.startsWith("/") || t.includes("..") || t.includes("\\") || /[\u0000-\u001f\u007f]/.test(t)) return false;
   try {
     new Intl.DateTimeFormat("en-US", { timeZone: t });
     return true;

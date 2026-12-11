@@ -25,6 +25,10 @@ const BY_TITLE: Record<string, string> = {
   Statistics: "stats",
   Backup: "backup",
   Admin: "admin",
+  Profile: "profile",
+  Preferences: "profile",
+  Telegram: "profile",
+  Activity: "profile",
 };
 
 export interface GuideFrom {
@@ -34,6 +38,7 @@ export interface GuideFrom {
 }
 
 export function sectionFor(from: GuideFrom): string {
+  if (from.ctxs.includes("profile")) return "profile";
   const byTitle = BY_TITLE[from.title];
   if (byTitle) return byTitle;
   if (from.ctxs.includes("helm")) return "helm";

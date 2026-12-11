@@ -544,7 +544,7 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["Enter"], action: "select", help: "Open the section", ctx: "adminSide", group: "navigation", hint: true },
   { keys: ["Escape"], action: "escape", help: "Back", ctx: "adminSide", group: "general", hint: true },
   // personal profile (:profile)
-  { keys: digits(1, 5), action: "profileSection", help: "Section 1 Overview, 2 Security, 3 Telegram, 4 Preferences, 5 AI", ctx: "profile", group: "navigation" },
+  { keys: digits(1, 6), action: "profileSection", help: "Section 1 Overview, 2 Security, 3 Telegram, 4 Preferences, 5 AI, 6 Activity", ctx: "profile", group: "navigation" },
   { keys: ["Tab"], action: "profileFocus", help: "Next pane (Shift-Tab: back)", ctx: "profile", group: "navigation", hint: true },
   { keys: ["Escape"], action: "escape", help: "Back", ctx: "profile", group: "general", hint: true },
   { keys: ["Enter"], action: "select", help: "Open the section", ctx: "profileSide", group: "navigation", hint: true },

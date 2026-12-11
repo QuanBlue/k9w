@@ -158,9 +158,13 @@ export function formatRoute(r: Route): string {
 }
 
 /** Resolves a location to a route, or to the canonical path to redirect to. unknown: k9w has no such page. */
-export function resolve(pathname: string, search = ""): { route: Route; redirect?: string; unknown?: string } {
+export function resolve(pathname: string, search = "", start?: Route | null): { route: Route; redirect?: string; unknown?: string } {
   const r = parseRoute(pathname, search);
-  if (!r) return { route: DEFAULT_ROUTE, redirect: formatRoute(DEFAULT_ROUTE), unknown: pathname === "/" || pathname === "" ? undefined : pathname };
+  if (!r) {
+    const root = (pathname === "/" || pathname === "") && search === "";
+    const target = root && start ? start : DEFAULT_ROUTE;
+    return { route: target, redirect: formatRoute(target), unknown: pathname === "/" || pathname === "" ? undefined : pathname };
+  }
   const canonical = formatRoute(r);
   return canonical === pathname + search ? { route: r } : { route: r, redirect: canonical };
 }
@@ -230,6 +234,12 @@ export interface Router {
   route: Accessor<Route>;
   /** The cluster of the current route: "default" for the primary one. */
   cluster: Accessor<string>;
+  /** True when the page was opened at the root address "/" with no query string. */
+  readonly openedAtRoot: boolean;
+  /** True once any navigation, back, popTo or popstate sync has occurred since creation. */
+  hasNavigated(): boolean;
+  /** Replaces the landing route (for k9w.start) without marking the user as having navigated. */
+  applyStart(r: Route): void;
   /** Moves to a route; one without a cluster stays in the current one (cluster: "default" leaves it). */
   navigate(r: Route, opts?: NavOpts): void;
   /** Esc: pop one level. Returns false at the top of the stack. */
@@ -250,10 +260,12 @@ export interface Router {
  * base is the path the app is served under ("" or "/a/k9w"): history URLs
  * carry it, routes and history.state stacks do not.
  */
-export function createRouter(history: HistoryLike, initialPath: string, initialSearch = "", base = ""): Router {
+export function createRouter(history: HistoryLike, initialPath: string, initialSearch = "", base = "", start?: Route | null): Router {
   const url = (p: string) => base + p;
   const inner = (pathname: string) => stripBase(pathname, base) ?? "/";
-  const first = resolve(inner(initialPath), initialSearch);
+  const innerInitial = inner(initialPath);
+  const openedAtRoot = (innerInitial === "/" || innerInitial === "") && initialSearch === "";
+  const first = resolve(innerInitial, initialSearch, start);
   const prior = readState(history.state);
   const stack0 = prior && !first.redirect ? prior.stack : deriveStack(first.route);
   const firstState: HState = { k9w: 1, stack: stack0, child: prior?.child ?? false };
@@ -267,6 +279,7 @@ export function createRouter(history: HistoryLike, initialPath: string, initialS
   };
   let unknownPath = first.unknown;
   let child = firstState.child;
+  let navigated = false;
   let guard: LeaveGuard | null = null;
   /** The next popstate is the one back() asked for after the guard said yes. */
   let popAllowed = false;
@@ -295,6 +308,19 @@ export function createRouter(history: HistoryLike, initialPath: string, initialS
     loc,
     route: () => loc().route,
     cluster: () => loc().route.cluster ?? DEFAULT_CLUSTER,
+    openedAtRoot,
+    hasNavigated: () => navigated,
+    applyStart(to) {
+      const cluster = clusterOfRoute(to.cluster);
+      const { cluster: _drop, ...rest } = to;
+      const r: Route = cluster ? { cluster, ...rest } : rest;
+      if (sameRoute(r, loc().route)) return;
+      const stack = deriveStack(r);
+      const st: HState = { k9w: 1, stack, child: false };
+      history.replaceState(st, "", url(formatRoute(r)));
+      child = false;
+      put({ route: r, stack });
+    },
     setGuard(g) {
       guard = g;
       return () => {
@@ -314,6 +340,7 @@ export function createRouter(history: HistoryLike, initialPath: string, initialS
       const curPath = formatRoute(cur.route);
       if (curPath === path && !opts.replace) return;
       guarded(r, () => {
+        navigated = true;
         let stack: string[];
         if (opts.replace) stack = cur.stack;
         else if (opts.child) stack = [...cur.stack, curPath];
@@ -333,6 +360,7 @@ export function createRouter(history: HistoryLike, initialPath: string, initialS
       const [p, q] = parentPath.split("?") as [string, string?];
       const parent = parseRoute(p, q ? `?${q}` : "") ?? DEFAULT_ROUTE;
       guarded(parent, () => {
+        navigated = true;
         if (child) {
           popAllowed = true;
           history.back(); // popstate restores the parent with its own stack
@@ -356,6 +384,7 @@ export function createRouter(history: HistoryLike, initialPath: string, initialS
       const [p, q] = path.split("?") as [string, string?];
       const target = parseRoute(p, q ? `?${q}` : "") ?? DEFAULT_ROUTE;
       guarded(target, () => {
+        navigated = true;
         const stack = cur.stack.slice(0, i);
         history.pushState({ k9w: 1, stack, child: false } satisfies HState, "", url(path));
         child = false;
@@ -363,6 +392,7 @@ export function createRouter(history: HistoryLike, initialPath: string, initialS
       });
     },
     sync(pathname, search, state) {
+      navigated = true;
       const allowed = popAllowed;
       popAllowed = false;
       if (guard && !allowed) {

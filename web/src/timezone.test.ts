@@ -1,5 +1,8 @@
+import { createEffect, createRoot } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { notifyPrefsApplied, setPrefChangedHandler } from "./prefsBus";
 import {
+  BROWSER_TIMEZONE,
   browserTimezone,
   canonicalTimezone,
   commonTimezones,
@@ -18,7 +21,13 @@ import {
   isUtcOverride,
   isValidTimezone,
   noteServerTimezone,
+  personalTimezone,
+  profileTimezoneOptions,
+  reloadPersonalTimezone,
+  serverTimezone,
+  setPersonalTimezone,
   setUtcOverrideMode,
+  TIMEZONE_KEY,
   timezoneBadgeLabel,
   timezoneOffsetLabel,
   timezoneOptions,
@@ -28,8 +37,11 @@ import {
 describe("timezone helpers", () => {
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    setPrefChangedHandler(undefined);
     setUtcOverrideMode(false);
     noteServerTimezone("");
+    setPersonalTimezone("");
   });
 
   it("tracks the server timezone signal", () => {
@@ -135,5 +147,84 @@ describe("timezone helpers", () => {
       throw new Error("boom");
     });
     expect(browserTimezone()).toBe("");
+  });
+
+  it("applies personal > server > browser precedence, honors 'browser' override, and reacts to onPrefsApplied", () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => store.set(k, v),
+      removeItem: (k: string) => store.delete(k),
+    });
+    const changed = vi.fn();
+    setPrefChangedHandler(changed);
+
+    const iso = "2026-11-30T14:05:09Z";
+    const observed: string[] = [];
+    const stop = createRoot((dispose) => {
+      createEffect(() => {
+        observed.push(`${currentTimezone()}|${formatYMDHMS(iso)}`);
+      });
+      return dispose;
+    });
+
+    // 1. Neither personal nor server -> browser local ("")
+    expect(serverTimezone()).toBe("");
+    expect(personalTimezone()).toBe("");
+    expect(currentTimezone()).toBe("");
+
+    // 2. Server timezone applies when personal is absent
+    noteServerTimezone("Asia/Tokyo");
+    expect(serverTimezone()).toBe("Asia/Tokyo");
+    expect(currentTimezone()).toBe("Asia/Tokyo");
+    expect(formatYMDHMS(iso)).toBe("2026-11-30 23:05:09");
+
+    // 3. Personal IANA timezone overrides server timezone
+    expect(setPersonalTimezone("America/New_York")).toBe(true);
+    expect(store.get(TIMEZONE_KEY)).toBe("America/New_York");
+    expect(changed).toHaveBeenCalledTimes(1);
+    expect(currentTimezone()).toBe("America/New_York");
+    expect(formatYMDHMS(iso)).toBe("2026-11-30 09:05:09");
+
+    // 4. Personal "browser" forces browser local even when server sets Asia/Tokyo
+    expect(setPersonalTimezone(BROWSER_TIMEZONE)).toBe(true);
+    expect(store.get(TIMEZONE_KEY)).toBe("browser");
+    expect(personalTimezone()).toBe("browser");
+    expect(currentTimezone()).toBe("");
+    expect(formatYMDHMS(iso)).toBe(formatYMDHMS(iso, ""));
+
+    // 5. Clearing personal timezone ("") falls back to server timezone
+    expect(setPersonalTimezone("")).toBe(true);
+    expect(store.has(TIMEZONE_KEY)).toBe(false);
+    expect(currentTimezone()).toBe("Asia/Tokyo");
+
+    // 6. Invalid values rejected without touching state
+    expect(setPersonalTimezone("Local")).toBe(false);
+    expect(setPersonalTimezone("Mars/Olympus")).toBe(false);
+    expect(setPersonalTimezone("../etc/UTC")).toBe(false);
+    expect(currentTimezone()).toBe("Asia/Tokyo");
+
+    // 7. Account prefs sync (notifyPrefsApplied) updates active timezone and re-runs reactive views
+    store.set(TIMEZONE_KEY, "Europe/London");
+    notifyPrefsApplied();
+    expect(personalTimezone()).toBe("Europe/London");
+    expect(currentTimezone()).toBe("Europe/London");
+    expect(observed[observed.length - 1]).toBe("Europe/London|2026-11-30 14:05:09");
+
+    // Bad stored value ignored on reload
+    store.set(TIMEZONE_KEY, "Local");
+    reloadPersonalTimezone();
+    expect(personalTimezone()).toBe("");
+    expect(currentTimezone()).toBe("Asia/Tokyo");
+
+    // Profile options include Server default, Browser local, and canonical world zones
+    const opts = profileTimezoneOptions("Asia/Saigon");
+    expect(opts[0]!.value).toBe("");
+    expect(opts[0]!.label).toContain("Server default (Asia/Tokyo)");
+    expect(opts[1]!.value).toBe("browser");
+    expect(opts[1]!.label).toContain("Browser local");
+    expect(opts.some((o) => o.value === "Asia/Saigon")).toBe(true);
+
+    stop();
   });
 });

@@ -51,6 +51,11 @@ describe("the initial bundle", () => {
   it.each([
     "views/AdminView.tsx",
     "views/ProfileView.tsx",
+    "views/ProfileAiPanel.tsx",
+    "views/ActivityPanel.tsx",
+    "auth/RecoveryCodesDialog.tsx",
+    "auth/totp/TotpSetupDialog.tsx",
+    "auth/totp/TotpPanel.tsx",
     "auth/passkeys/PasskeysPanel.tsx",
     "auth/sessions/SessionsPanel.tsx",
     "auth/telegram/TelegramPanel.tsx",

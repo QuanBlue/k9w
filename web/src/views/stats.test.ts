@@ -6,6 +6,7 @@ import type { StatsView } from "../stats/api";
 import { adminRoute } from "../admin";
 import { takeAuditPreset } from "../adminAudit";
 import { takeSettingFocus } from "../adminSettings";
+import { profileRoute } from "../profile";
 import { setUtcOverrideMode } from "../timezone";
 
 const h = vi.hoisted(() => ({
@@ -354,18 +355,29 @@ describe("StatsSection", () => {
     tzToggle.props.onClick();
 
     const tzJump = findAll(t.root, "button").find((b) => String(b.props.class ?? "").includes("st-utc"))!;
+    expect(tzJump.props.title).toContain("Profile → Preferences");
     const pd2 = vi.fn();
     tzJump.props.onMouseDown({ preventDefault: pd2 });
     expect(pd2).toHaveBeenCalledTimes(1);
     tzJump.props.onClick();
-    expect(takeSettingFocus()).toBe("timezone");
-    expect(t.navigate).toHaveBeenCalledWith(adminRoute("server"));
+    expect(t.navigate).toHaveBeenCalledWith(profileRoute("preferences"));
 
     const aiJump = findAll(t.root, "button").find((b) => String(b.props.class ?? "").includes("banner-jump"))!;
     aiJump.props.onClick();
     expect(takeSettingFocus()).toBe("feature-ai");
     expect(t.navigate).toHaveBeenLastCalledWith(adminRoute("server"));
 
+    t.dispose();
+  });
+
+  it("lets non-super-admins jump to Profile → Preferences from the timezone note", async () => {
+    h.getStats.mockResolvedValueOnce(makeStats({ clusters: ["prod"] }));
+    const t = setup({ username: "cadm", mode: "local", groups: [], adminClusters: ["prod"], features: {}, csrfToken: "" } as unknown as Env["me"]);
+    await vi.advanceTimersByTimeAsync(10);
+    const tzJump = findAll(t.root, "button").find((b) => String(b.props.class ?? "").includes("st-utc"))!;
+    expect(tzJump.props.title).toContain("Profile → Preferences");
+    tzJump.props.onClick();
+    expect(t.navigate).toHaveBeenCalledWith(profileRoute("preferences"));
     t.dispose();
   });
 });

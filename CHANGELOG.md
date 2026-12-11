@@ -40,6 +40,13 @@ change flags, chart values or the API.
 - The `create group` button above the users table shows its real key, `n`.
 - Edit cluster > General: `Selected models only` scrolls to the list of models. Each model is a card with its
   name, provider and id, the chosen ones are highlighted, and a line counts them.
+- **Personal profile page (`:profile`, `:me`)** for every role (including viewers):
+  - **Overview** with account summary, active session count, per-cluster roles and a security checklist linking straight to each section.
+  - **Security** with self-service authenticator app management (set up on passkey-only accounts, move to a new device, remove when another usable factor remains), recovery code regeneration, passkeys (`:passkeys`) and sessions (`:sessions`), alongside password change.
+  - **Telegram** pairing (`:telegram`), now with a working "Set up authenticator" flow for passkey-only accounts.
+  - **Preferences** with personal display timezone (`k9w.timezone`, personal > server > browser), start page at `/` (`k9w.start`), theme, line wrap and reset to defaults, synced across browsers.
+  - **AI** preferences (when enabled) with default model, personal API keys and bulk deletion of saved conversations.
+  - **Activity** (`:activity`) showing your own recent sign-ins, security events and changes from `GET /api/auth/activity`, with client-side filters and `Load more`.
 
 ### Fixed
 

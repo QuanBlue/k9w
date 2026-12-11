@@ -40,6 +40,22 @@
 .prof-row-ctrl {
   flex: none;
 }
+.prof-btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.dialog-totp {
+  max-width: 68ch;
+}
+.totp-setup .enroll {
+  margin-top: 4px;
+}
+.prof-select {
+  min-width: 24ch;
+  max-width: 42ch;
+}
 .prof-val {
   color: var(--text);
 }
@@ -79,6 +95,95 @@
 .prof-cl-cur {
   color: var(--dim);
   font-weight: normal;
+}
+.prof-check-head {
+  display: flex;
+  align-items: center;
+  gap: 1ch;
+  flex-wrap: wrap;
+}
+.prof-check-badge {
+  display: inline-block;
+  font-size: 0.85em;
+  font-weight: bold;
+  padding: 1px 6px;
+  border-radius: 2px;
+  border: 1px solid currentColor;
+}
+.prof-check-ok {
+  color: var(--ok, #4ec9b0);
+}
+.prof-check-warn {
+  color: var(--warn, #e5c07b);
+}
+.prof-check-tip,
+.prof-check-info {
+  color: var(--info-label);
+}
+.prof-activity {
+  max-width: 1120px;
+}
+.prof-act-note {
+  margin-bottom: 10px;
+}
+.prof-act-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.prof-act-filters,
+.prof-act-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.prof-act-list {
+  outline: none;
+  border: 1px solid color-mix(in srgb, var(--sep) 65%, transparent);
+  overflow-x: auto;
+}
+.prof-act-list:focus {
+  border-color: var(--accent);
+}
+.prof-act-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.prof-act-table th {
+  text-align: left;
+  color: var(--info-label);
+  font-weight: bold;
+  padding: 6px 1.5ch;
+  border-bottom: 1px solid var(--sep);
+  white-space: nowrap;
+}
+.prof-act-table td {
+  padding: 5px 1.5ch;
+  border-bottom: 1px solid color-mix(in srgb, var(--sep) 45%, transparent);
+  vertical-align: top;
+}
+.prof-act-table tr:last-child td {
+  border-bottom: 0;
+}
+.prof-act-table tbody tr {
+  cursor: pointer;
+}
+.prof-act-table tbody tr.prof-act-sel {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.prof-act-time {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.prof-act-more {
+  margin-top: 10px;
+}
+.prof-act-empty {
+  margin: 12px 0;
 }
 @media (max-width: 600px) {
   .prof-row {

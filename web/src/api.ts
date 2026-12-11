@@ -238,7 +238,13 @@ export function parseRetryAfter(v: string | null, now = Date.now()): number | un
 
 const STEPUP_PATH = "/api/auth/stepup";
 /** The auth calls that replace the session cookie (rotateSession). */
-const ROTATING_PATHS: ReadonlySet<string> = new Set([STEPUP_PATH, "/api/auth/webauthn/stepup/finish", "/api/auth/webauthn/credentials/delete"]);
+const ROTATING_PATHS: ReadonlySet<string> = new Set([
+  STEPUP_PATH,
+  "/api/auth/webauthn/stepup/finish",
+  "/api/auth/webauthn/credentials/delete",
+  "/api/auth/totp/change/finish",
+  "/api/auth/totp/remove",
+]);
 
 /** Fetches the CSRF token of the current cookie; false unless it is still the same account. */
 async function refreshSession(background?: boolean): Promise<boolean> {
@@ -510,7 +516,11 @@ export interface LoginSession {
   address: string;
   agent: string;
 }
-export const listSessions = () => request<{ sessions: LoginSession[]; idleSeconds: number }>("/api/auth/sessions");
+export interface SessionList {
+  sessions: LoginSession[];
+  idleSeconds: number;
+}
+export const listSessions = (o: { background?: boolean } = {}) => request<SessionList>("/api/auth/sessions", o);
 export const endSession = (id: string) => request<object>("/api/auth/sessions/revoke", { method: "POST", body: { id } });
 
 /** Telegram pairing of a k9w account (ADR 0021). */
@@ -567,6 +577,41 @@ export const enrollStart = () =>
 /** password is sent only when the start answer asked for it (enrolling from a full session). */
 export const enrollConfirm = (code: string, password?: string) =>
   request<{ recoveryCodes: string[] }>("/api/auth/totp/enroll", { method: "POST", body: { code, password }, auth: true }).then(keepRecentFailures);
+
+/** Self-service TOTP management and recovery-code renewal (ADR 0024). */
+export const beginTotpChange = () =>
+  request<{ secret: string; otpauthUrl: string; pending: string }>("/api/auth/totp/change/begin", { method: "POST", body: {} });
+
+/**
+ * Confirms adding or replacing an authenticator app. Replacing rotates the session (new cookie,
+ * CSRF token and WebSocket); adding keeps the existing session. Five failures end the session.
+ */
+export async function finishTotpChange(pending: string, code: string, rotate: boolean): Promise<void> {
+  if (!rotate) {
+    await request<object>("/api/auth/totp/change/finish", { method: "POST", body: { pending, code } });
+    return;
+  }
+  try {
+    await rotateSession("/api/auth/totp/change/finish", { pending, code });
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 401 && SESSION_CODES.has(e.code)) reportSessionLost(e.code);
+    throw e;
+  }
+}
+
+/** Removes the authenticator app (requires a usable passkey) and rotates the session. */
+export async function removeTotp(): Promise<void> {
+  try {
+    await rotateSession("/api/auth/totp/remove", {});
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 401 && SESSION_CODES.has(e.code)) reportSessionLost(e.code);
+    throw e;
+  }
+}
+
+/** Replaces all 10 recovery codes and returns the new ones once; keeps all sessions open. */
+export const renewRecoveryCodes = () =>
+  request<{ recoveryCodes: string[] }>("/api/auth/recovery-codes", { method: "POST", body: {} });
 
 /** Verifies a TOTP code as a step-up. */
 export const stepUp = (code: string): Promise<void> => rotateSession(STEPUP_PATH, { code });
@@ -865,6 +910,23 @@ export interface AuditPage {
   replicas?: number;
 }
 export const auditActions = () => request<{ actions: string[]; outcomes: string[] }>("/api/admin/audit/actions");
+
+/** One page of the signed-in user's own activity log (GET /api/auth/activity). */
+export interface ActivityPage {
+  events: AuditEvent[];
+  more: boolean;
+  source?: "file" | "memory";
+  since?: string;
+}
+
+/** Reads the signed-in user's own activity log; only `before` and `limit` parameters are accepted. */
+export function listActivity(q: { before?: string; limit?: number } = {}, o: { background?: boolean } = {}): Promise<ActivityPage> {
+  const p = new URLSearchParams();
+  if (q.limit !== undefined) p.set("limit", String(q.limit));
+  if (q.before) p.set("before", q.before);
+  const qs = p.toString();
+  return request<ActivityPage>(qs ? `/api/auth/activity?${qs}` : "/api/auth/activity", o);
+}
 
 // ---- server settings (admin console) ----
 

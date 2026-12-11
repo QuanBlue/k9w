@@ -51,6 +51,7 @@ import { RIGHTSIZING_RES } from "./rightsizing";
 import { updateAvailable, UPDATE_TEXT } from "./version";
 import { adminRoute, adminSpec, type AdminSection } from "./admin";
 import { PROFILE_RES, profileRoute, profileSpec, type ProfileSection, type SecurityBlock } from "./profile";
+import { noteLastViewedRoute } from "./startPage";
 import { Splitter } from "./components/Splitter";
 import { TextView, type TextKind } from "./views/TextView";
 import type { WsClient } from "./ws/client";
@@ -201,6 +202,7 @@ export function App(props: AppProps): JSX.Element {
   const [aboutOpen, setAboutOpen] = createSignal(false);
   const [pwOpen, setPwOpen] = createSignal(false);
   const [keysOpen, setKeysOpen] = createSignal(false);
+  const [aiKeysSeq, setAiKeysSeq] = createSignal(0);
   const [profileTarget, setProfileTarget] = createSignal<{ block: SecurityBlock; seq: number } | undefined>(undefined);
   let profileTargetSeq = 0;
   const [themeOpen, setThemeOpen] = createSignal(false);
@@ -392,6 +394,7 @@ export function App(props: AppProps): JSX.Element {
   }
   createEffect(
     on(route, (r) => {
+      noteLastViewedRoute(r);
       if (r.ns !== CLUSTER_NS) setLastNs(r.ns);
       if (r.ns !== untrack(missingNs)) setMissingNs(undefined);
       if (r.ns !== CLUSTER_NS && r.ns !== ALL_NS) void noteNamespace(r.ns);
@@ -882,6 +885,13 @@ export function App(props: AppProps): JSX.Element {
         }
         openProfile("telegram");
         return;
+      case "activity":
+        if (props.me.mode !== "local") {
+          setFlash("dev mode has no login, so there is no account activity log", "warn");
+          return;
+        }
+        openProfile("activity");
+        return;
       case "quit":
         setFlash("k9w runs in a browser tab: close the tab to quit (use :logout to sign out)", "warn");
         return;
@@ -1160,6 +1170,7 @@ export function App(props: AppProps): JSX.Element {
                     clusters={clusters}
                     clustersError={clustersErr}
                     focusTarget={profileTarget}
+                    aiKeysVersion={aiKeysSeq}
                     onPassword={() => setPwOpen(true)}
                     onTheme={() => setThemeOpen(true)}
                     onApiKeys={() => setKeysOpen(true)}
@@ -1396,6 +1407,7 @@ export function App(props: AppProps): JSX.Element {
           <KeysDialog
             onClose={(changed) => {
               setKeysOpen(false);
+              if (changed) setAiKeysSeq((n) => n + 1);
               // A key can make a model usable (or not): the model list reads it again.
               if (changed && aiLoaded) void import("./ai/store").then((m) => m.refreshAiInfo());
             }}

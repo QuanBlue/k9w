@@ -17,10 +17,11 @@ import { canExtend, clockText, leftText, noteSession, phaseAt, sessionEnd } from
 import { createKeepAlive, installKeepAlive } from "./auth/keepalive";
 import { claimUser, clearUserState } from "./userState";
 import { startPrefsSync, stopPrefsSync } from "./prefs";
+import { clearLastViewedRoute, readStartRoute } from "./startPage";
 import { reduce, type AuthEvent, type AuthState } from "./auth/machine";
 import { finishStepUp, stepUpPending } from "./auth/stepup";
 import { BASE, withBase } from "./base";
-import { createRouter } from "./router";
+import { createRouter, DEFAULT_ROUTE, type Router } from "./router";
 import { wsURL, WsClient, type GateVerdict } from "./ws/client";
 import "./styles.css";
 import "./themes.css";
@@ -117,21 +118,52 @@ function insideFrame(el: HTMLElement): void {
   });
 }
 
-export function Root(props: { enroll?: string; tgSecret?: string } = {}): JSX.Element {
+export function Root(props: { enroll?: string; tgSecret?: string; router?: Router } = {}): JSX.Element {
+  const nav = props.router ?? router;
   const initialTgSecret = props.tgSecret ?? tgSecretToken;
   const initialEnroll = props.enroll ?? enrollToken;
   const [st, setSt] = createSignal<AuthState>(
     initialTgSecret ? { s: "tgSecret", token: initialTgSecret } : initialEnroll ? { s: "link", token: initialEnroll } : { s: "loading" },
   );
+  // Opening the root address "/" applies the saved start page (k9w.start) once, including
+  // if account preferences arrive after the first paint, unless the user has already navigated.
+  let startDone = !nav.openedAtRoot;
+  let startGen = 0;
   const dispatch = (ev: AuthEvent) => {
     // Whose browser state this is must be settled before the app of this account is built.
     if (ev.e === "me") {
       const foreign = claimUser(ev.me.username);
-      // The account's UI preferences (theme, wrap, panel sizes); dev mode has no accounts.
-      if (ev.me.mode !== "dev") void startPrefsSync({ foreign });
+      if (ev.me.mode === "dev") {
+        if (!startDone && !nav.hasNavigated()) {
+          startDone = true;
+          const target = readStartRoute();
+          if (target) nav.applyStart(target);
+        }
+      } else if (!startDone && !nav.hasNavigated()) {
+        if (!foreign) {
+          const cached = readStartRoute();
+          if (cached) nav.applyStart(cached);
+        }
+        const gen = ++startGen;
+        void startPrefsSync({ foreign }).then(() => {
+          if (gen !== startGen || startDone) return;
+          startDone = true;
+          if (!nav.hasNavigated()) nav.applyStart(readStartRoute() ?? DEFAULT_ROUTE);
+        });
+      } else {
+        // The account's UI preferences (theme, wrap, panel sizes, timezone, start page).
+        void startPrefsSync({ foreign });
+      }
     }
     // The session is gone: nothing more is sent (the next sign-in starts again).
-    if (ev.e === "expired" || ev.e === "denied" || ev.e === "loggedOut") stopPrefsSync();
+    if (ev.e === "expired" || ev.e === "denied" || ev.e === "loggedOut") {
+      startGen++;
+      stopPrefsSync();
+    }
+    if (ev.e === "loggedOut") {
+      startDone = true;
+      clearLastViewedRoute();
+    }
     setSt((s) => reduce(s, ev, globalThis.location?.protocol === "http:"));
     // After the app is gone, so that nothing of it is written back.
     if (ev.e === "loggedOut") clearUserState();
@@ -229,14 +261,16 @@ export function Root(props: { enroll?: string; tgSecret?: string } = {}): JSX.El
       () => st(),
       (s, prev) => {
         if (s.s === "login") {
-          if (s.resume) rememberReturnTo(window.location, BASE);
-          else if (s.notice === "Signed out.") clearReturnTo();
+          // Do not lock returnTo to the synthetic default route when the user opened root "/":
+          // after signing in, their own k9w.start preference should take effect instead.
+          if (s.resume && (!nav.openedAtRoot || nav.hasNavigated())) rememberReturnTo(window.location, BASE);
+          else if (s.notice === "Signed out." || (s.resume && nav.openedAtRoot && !nav.hasNavigated())) clearReturnTo();
         }
         if (s.s === "app" && prev?.s !== "app") {
           const rt = takeReturnTo();
           if (rt && rt !== window.location.pathname + window.location.search) {
             window.history.replaceState(window.history.state, "", rt);
-            router.sync(window.location.pathname, window.location.search, window.history.state);
+            nav.sync(window.location.pathname, window.location.search, window.history.state);
           }
         }
       },
@@ -330,7 +364,7 @@ export function Root(props: { enroll?: string; tgSecret?: string } = {}): JSX.El
           </div>
         </Match>
         <Match when={st().s === "app" && (st() as { me: Me }).me}>
-          {(me) => <ClusterHost router={router} ws={ws} me={me()} missing={missing()} onLoggedOut={() => dispatch({ e: "loggedOut" })} onDenied={(e) => dispatch({ e: "denied", message: deniedText(e) })} />}
+          {(me) => <ClusterHost router={nav} ws={ws} me={me()} missing={missing()} onLoggedOut={() => dispatch({ e: "loggedOut" })} onDenied={(e) => dispatch({ e: "denied", message: deniedText(e) })} />}
         </Match>
         <Match when={st().s === "login"}>
           <LoginScreen dispatch={dispatch} notice={(st() as { notice?: string }).notice} />

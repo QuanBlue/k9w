@@ -1,11 +1,13 @@
 import { createSignal } from "solid-js";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ClusterInfo, Me } from "../api";
 import type { Binding } from "../keys";
-import { notifyPrefsApplied } from "../prefsBus";
+import { notifyPrefsApplied, setPrefChangedHandler } from "../prefsBus";
 import type { ProfileSection } from "../profile";
+import { clearLastViewedRoute, LAST_VIEWED_VALUE, noteLastViewedRoute, PULSES_START, readStartPath } from "../startPage";
 import { createComponent, createNode, findAll, render, textOf, type Node } from "../test/renderer";
 import { readWrap, writeWrap } from "../text/wrap";
+import { noteServerTimezone, personalTimezone, setPersonalTimezone } from "../timezone";
 import { EnvCtx, type Env, type ViewHandle } from "./env";
 import ProfileView, { type FocusRequest } from "./ProfileView";
 
@@ -127,13 +129,29 @@ function wirePanelDom(panel: Node) {
   return scrollIntoView;
 }
 
+beforeAll(async () => {
+  await Promise.all([
+    import("../auth/totp/TotpPanel"),
+    import("../auth/totp/TotpSetupDialog"),
+    import("../auth/passkeys/PasskeysPanel"),
+    import("../auth/sessions/SessionsPanel"),
+    import("../auth/telegram/TelegramPanel"),
+    import("./ProfileAiPanel"),
+    import("./ActivityPanel"),
+  ]);
+}, 60_000);
+
 beforeEach(() => {
   setupStorage();
+  clearLastViewedRoute();
+  noteServerTimezone("");
+  setPersonalTimezone("");
   vi.stubGlobal("HTMLInputElement", FakeInput);
   vi.stubGlobal("PublicKeyCredential", function () {});
   vi.stubGlobal("navigator", { credentials: { create: vi.fn() }, clipboard: { writeText: vi.fn().mockResolvedValue(undefined) } });
   vi.stubGlobal("document", {
     activeElement: null,
+    getElementById: () => null,
     querySelector: () => null,
     querySelectorAll: () => [],
     addEventListener: vi.fn(),
@@ -142,31 +160,67 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setPrefChangedHandler(undefined);
+  clearLastViewedRoute();
+  noteServerTimezone("");
+  setPersonalTimezone("");
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
 describe("ProfileView", () => {
-  it("allows a viewer to open every section and shows Overview identity and cluster roles", async () => {
+  it("allows a viewer to open every section and shows Overview identity, checklist and cluster roles", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        const u = String(url);
+        if (u.includes("/api/auth/webauthn/credentials")) {
+          return jsonRes({ available: true, reason: "", rpId: "k9w.local", max: 10, totp: true, recoveryCodes: 2, credentials: [] });
+        }
+        if (u.includes("/api/auth/sessions")) {
+          return jsonRes({
+            idleSeconds: 1800,
+            sessions: [
+              { id: "s1", current: true, createdAt: "2026-03-01T10:00:00Z", lastSeenAt: "2026-03-01T10:05:00Z", address: "10.0.0.1", agent: "Firefox" },
+              { id: "s2", current: false, createdAt: "2026-03-01T10:00:00Z", lastSeenAt: "2026-03-01T10:05:00Z", address: "10.0.0.2", agent: "Chrome" },
+            ],
+          });
+        }
+        if (u.includes("/api/auth/telegram")) {
+          return jsonRes({ available: true, paired: false, totpEnabled: true, bots: ["k9w_bot"] });
+        }
+        if (u.includes("/api/ai/config")) return jsonRes({ models: [], readOnly: true, toolCallsPerTurn: 0, userKeys: true });
+        if (u.includes("/api/ai/conversations")) return jsonRes({ conversations: [] });
+        if (u.includes("/api/auth/activity")) return jsonRes({ events: [], more: false, source: "file" });
+        return jsonRes({ clusters: [] });
+      }),
+    );
+
     const t = mountProfile({
       me: { ...VIEWER_ME, access: { role: "editor", all: false, namespaces: ["ns-a", "ns-b"], nsRoles: { "ns-a": "viewer", "ns-b": "editor" } } },
       initialSection: "overview",
       clusters: () => CLUSTERS,
     });
 
-    // Sidebar lists all 5 sections for viewer with AI enabled
+    // Sidebar lists all 6 sections for viewer with AI enabled
     const sideItems = findAll(t.root, "li").map((li) => textOf(li));
-    expect(sideItems).toHaveLength(5);
+    expect(sideItems).toHaveLength(6);
     expect(sideItems.join(" ")).toContain("Overview");
     expect(sideItems.join(" ")).toContain("Security");
     expect(sideItems.join(" ")).toContain("Telegram");
     expect(sideItems.join(" ")).toContain("Preferences");
     expect(sideItems.join(" ")).toContain("AI");
+    expect(sideItems.join(" ")).toContain("Activity");
 
+    await vi.waitFor(() => expect(textOf(t.root)).toContain("Only one second factor"));
     const txt = textOf(t.root);
     expect(txt).toContain("vera");
     expect(txt).toContain("k9w:viewer, team-alpha");
+    expect(txt).toContain("Active sessions:");
+    expect(txt).toContain("Running low on recovery codes");
+    expect(txt).toContain("Telegram not paired");
+    expect(txt).toContain("2 active sessions");
     expect(txt).toContain("Primary");
     expect(txt).toContain("(current)");
     expect(txt).toContain("editor in ns-b; viewer in ns-a");
@@ -175,16 +229,26 @@ describe("ProfileView", () => {
     expect(txt).toContain("Lab");
     expect(txt).toContain("editor");
 
-    // Number key 4 jumps to Preferences; 5 jumps to AI; Esc goes back
+    // Clicking a checklist item links directly to its section
+    findAll(t.root, "button")
+      .find((b) => textOf(b).includes("Pair Telegram"))!
+      .props.onClick();
+    expect(t.section()).toBe("telegram");
+
+    // Number key 4 jumps to Preferences; 5 jumps to AI; 6 jumps to Activity; Esc goes back
     t.view().act({ action: "profileSection" } as Binding, { key: "4" } as KeyboardEvent);
     expect(t.section()).toBe("preferences");
     t.view().act({ action: "profileSection" } as Binding, { key: "5" } as KeyboardEvent);
     expect(t.section()).toBe("ai");
-    expect(textOf(t.root)).toContain("Personal API keys");
+    await vi.waitFor(() => expect(textOf(t.root)).toContain("Personal API keys"));
     findAll(t.root, "button")
       .find((b) => textOf(b).includes("Manage API keys"))!
       .props.onClick();
     expect(t.onApiKeys).toHaveBeenCalledTimes(1);
+
+    t.view().act({ action: "profileSection" } as Binding, { key: "6" } as KeyboardEvent);
+    expect(t.section()).toBe("activity");
+    await vi.waitFor(() => expect(textOf(t.root)).toContain("No activity recorded yet."));
 
     t.view().act({ action: "escape" } as Binding, {} as KeyboardEvent);
     expect(t.back).toHaveBeenCalledTimes(1);
@@ -212,7 +276,7 @@ describe("ProfileView", () => {
       initialSection: "ai",
       clusters: () => [],
     });
-    expect(findAll(t.root, "li")).toHaveLength(4);
+    expect(findAll(t.root, "li")).toHaveLength(5);
     expect(textOf(t.root)).toContain("The AI assistant is not enabled for this account.");
     t.view().act({ action: "escape" } as Binding, {} as KeyboardEvent);
     expect(t.back).toHaveBeenCalledTimes(1);
@@ -231,12 +295,40 @@ describe("ProfileView", () => {
     t.dispose();
   });
 
-  it("Preferences opens ThemePicker and toggles line wrap via readWrap/writeWrap and onPrefsApplied", () => {
+  it("Preferences sets timezone, start page, wrap, and resets all synced prefs with confirmation", async () => {
+    const store = setupStorage();
+    const changed = vi.fn();
+    setPrefChangedHandler(changed);
+    noteServerTimezone("Asia/Tokyo");
+    noteLastViewedRoute({ ns: "team-a", resource: "pods" });
     writeWrap(false);
     const t = mountProfile({ initialSection: "preferences" });
     const themeBtn = findAll(t.root, "button").find((b) => textOf(b).includes("Change theme"))!;
     themeBtn.props.onClick();
     expect(t.onTheme).toHaveBeenCalledTimes(1);
+
+    // Timezone Select applies immediately (personal > server)
+    const tzBtn = findAll(t.root, "button").find((b) => b.props.id === "profile-timezone")!;
+    tzBtn.props.onClick({ detail: 1 });
+    const browserOpt = findAll(t.root, "li").find((li) => li.props["data-value"] === "browser")!;
+    browserOpt.props.onClick({ preventDefault: vi.fn() });
+    expect(personalTimezone()).toBe("browser");
+    expect(store.get("k9w.timezone")).toBe("browser");
+
+    // Start page Select supports Pulses and "Use the last page I viewed"
+    const startBtn = findAll(t.root, "button").find((b) => b.props.id === "profile-start")!;
+    startBtn.props.onClick({ detail: 1 });
+    findAll(t.root, "li")
+      .find((li) => li.props["data-value"] === LAST_VIEWED_VALUE)!
+      .props.onClick({ preventDefault: vi.fn() });
+    expect(readStartPath()).toBe("/ns/team-a/pods");
+    expect(store.get("k9w.start")).toBe("/ns/team-a/pods");
+
+    startBtn.props.onClick({ detail: 1 });
+    findAll(t.root, "li")
+      .find((li) => li.props["data-value"] === PULSES_START)!
+      .props.onClick({ preventDefault: vi.fn() });
+    expect(readStartPath()).toBe(PULSES_START);
 
     const wrapCb = findAll(t.root, "input").find((i) => i.props.id === "profile-wrap")!;
     expect(wrapCb.props.checked).toBe(false);
@@ -244,10 +336,26 @@ describe("ProfileView", () => {
     expect(readWrap()).toBe(true);
     expect(wrapCb.props.checked).toBe(true);
 
-    // Account prefs sync updates the toggle
-    localStorage.removeItem("k9w.text.wrap");
-    notifyPrefsApplied();
+    // Reset to defaults opens confirmation, then clears SYNCED_KEYS and notifies listeners
+    store.set("k9w.theme", "dracula");
+    const resetBtn = findAll(t.root, "button").find((b) => textOf(b).includes("Reset to defaults"))!;
+    resetBtn.props.onClick();
+    expect(textOf(t.root)).toContain("Reset preferences to defaults");
+    await findAll(t.root, "form")[0]!.props.onSubmit({ preventDefault: vi.fn() });
+    await flush();
+    expect(store.has("k9w.theme")).toBe(false);
+    expect(store.has("k9w.timezone")).toBe(false);
+    expect(store.has("k9w.start")).toBe(false);
+    expect(store.has("k9w.text.wrap")).toBe(false);
+    expect(personalTimezone()).toBe("");
+    expect(readStartPath()).toBe("");
     expect(wrapCb.props.checked).toBe(false);
+    expect(t.flash).toHaveBeenLastCalledWith("preferences reset to defaults");
+
+    // Account prefs sync updates the controls
+    store.set("k9w.text.wrap", "1");
+    notifyPrefsApplied();
+    expect(wrapCb.props.checked).toBe(true);
     t.dispose();
   });
 
@@ -288,6 +396,8 @@ describe("ProfileView", () => {
       const txt = textOf(t.root);
       expect(txt).toContain("Work Key");
       expect(txt).toContain("10.0.0.2 · Chrome");
+      expect(txt).toContain("10 of 10 left");
+      expect(txt).toContain("Move to a new device");
     });
 
     // Password button opens ChangePasswordDialog
@@ -353,8 +463,8 @@ describe("ProfileView", () => {
     expect(sesFocus).toHaveBeenCalled();
     expect(pkFocus).not.toHaveBeenCalled();
 
-    // 4. Tab / Shift-Tab cycles Sidebar -> Password -> Passkeys -> Sessions -> Sidebar
-    expect(t.view().panes!.count).toBe(4);
+    // 4. Tab / Shift-Tab cycles Sidebar -> Password -> Authenticator -> Recovery -> Passkeys -> Sessions -> Sidebar
+    expect(t.view().panes!.count).toBe(6);
     const pwBtn = findAll(t.root, "button").find((b) => textOf(b).includes("Change password"))!;
     const pwFocus = vi.spyOn(pwBtn, "focus");
     t.view().panes!.go(1); // Password block
@@ -399,11 +509,12 @@ describe("ProfileView", () => {
     await vi.advanceTimersByTimeAsync(2000);
     expect(tgCalls()).toBe(3);
 
-    // Switch to Overview -> Telegram panel unmounts -> 2 s poll stops immediately
+    // Switch to Overview -> Telegram panel unmounts -> 2 s poll stops immediately (Overview fetches once, no recurring poll)
     t.setSection("overview");
     await flush();
+    const afterSwitch = tgCalls();
     await vi.advanceTimersByTimeAsync(10_000);
-    expect(tgCalls()).toBe(3);
+    expect(tgCalls()).toBe(afterSwitch);
 
     t.dispose();
   });
@@ -430,7 +541,7 @@ describe("ProfileView", () => {
     t.view().act({ action: "down" } as Binding, {} as KeyboardEvent);
     expect(t.section()).toBe("security");
     t.view().act({ action: "bottom" } as Binding, {} as KeyboardEvent);
-    expect(t.section()).toBe("ai");
+    expect(t.section()).toBe("activity");
     t.view().act({ action: "top" } as Binding, {} as KeyboardEvent);
     expect(t.section()).toBe("overview");
     t.view().act({ action: "escape" } as Binding, {} as KeyboardEvent);

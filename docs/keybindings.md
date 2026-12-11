@@ -438,12 +438,14 @@ Press `:`. `Enter` runs the command, `Esc` closes the bar. A grey suggestion app
 | `:theme` | Theme picker (see below) |
 | `:theme <name>` | Choose a theme by name, e.g. `:theme dracula`; names autocomplete. `light` and `dark` still mean `k9w-light` and `k9s` |
 | `:theme auto [dark] [light]` | Follow the operating system's light or dark setting, optionally choosing the theme for each, e.g. `:theme auto nord github-light` |
+| `:profile [section]` `:me` | Your [personal profile page](#personal-profile-profile): `overview`, `security`, `telegram`, `preferences`, `ai`, `activity` (also click your username in the header) |
+| `:activity` | Your recent sign-ins, security events and changes (Profile › Activity; with login) |
 | `:logout` | Sign out of this session (with login: local or in-cluster mode) |
-| `:sessions` `:session` | My sessions (with login): `j`/`k` select, `d` or `ctrl-d` ends the selected one (not the current one), `Esc` closes |
+| `:sessions` `:session` | Profile › Security, focused on Sessions (with login): `j`/`k` select, `d` or `ctrl-d` ends the selected one (not the current one) |
 | `:logout-all` | Sign out of every session of this account (with login) |
 | `:passwd` `:password` | Change your password (with login); every session of the account ends |
-| `:passkeys` `:passkey` | My passkeys (with login): the keys are listed under [My passkeys](#my-passkeys) |
-| `:telegram` `:tg` | Telegram pairing (with login): generate a pairing code, confirm a claim, or unpair your personal Telegram account (also the `telegram` button next to your name) |
+| `:passkeys` `:passkey` | Profile › Security, focused on Passkeys (with login): `a` add, `r` rename, `d`/`ctrl-d` delete |
+| `:telegram` `:tg` | Profile › Telegram (with login): generate a pairing code, confirm a claim, set up an authenticator app if needed, or unpair your personal Telegram account |
 | `:admin` `[section]` | The admin console (local and in-cluster mode, members of `k9w:super-admin`, and k9w cluster admins for `users`, `audit`, `clusters` and `stats` of their clusters); also the Admin toolbar button. Sections: `users`, `audit`, `security`, `server`, `ai`, `clusters`, `stats`, `backup` |
 | `:users` `:accounts` | Admin console, Users section |
 | `:audit` | Admin console, Audit log section |
@@ -457,6 +459,25 @@ Press `:`. `Enter` runs the command, `Esc` closes the bar. A grey suggestion app
 | `:q` `:quit` `:q!` `:exit` | Only show a message: close the browser tab to quit |
 
 In dev mode there is no login, so `:logout` only says there is nothing to sign out of. With login on, a `[logout]` link in the header does the same as `:logout`.
+
+### Personal profile (`:profile`, `:me`)
+
+The personal profile page is available to every role (`viewer` included) at `/ns/_/k9w-profile/<section>`. In local and in-cluster mode the sidebar lists up to six sections: `1 Overview`, `2 Security`, `3 Telegram`, `4 Preferences`, `5 AI` (only when the assistant is enabled for your account) and `6 Activity`. Dev mode shows `Preferences` only.
+
+| Key | Action |
+|---|---|
+| `1`–`6` | Jump to a section (numbered in the order shown) |
+| `Tab` `Shift-Tab` | Move focus between the sidebar and the blocks/controls of the section |
+| `j` `k` `↓` `↑` `g` `G` | In the sidebar: switch section; in Passkeys, Sessions and Activity lists: move the cursor (`Enter` in Activity opens event details) |
+| `Enter` | In the sidebar: open the section (focus moves to content) |
+| `Esc` | Back to where Profile was opened from |
+
+- **Overview:** username, groups, active session count, your role on each cluster, and a security checklist (at least two usable factors, at least 3 recovery codes left, passkey health at this address, Telegram pairing suggestion when available, and multiple-session info) where every item jumps straight to its section.
+- **Security:** change password, self-service Authenticator app (`Set up`, `Move to a new device`, `Remove` while another usable factor remains), Recovery codes (`N of 10 left`, `Make new codes`), Passkeys (`a` add, `r` rename, `d`/`Ctrl-d` delete) and Sessions (`d`/`Ctrl-d` end another session). Moving or removing an authenticator app, or deleting a passkey, rotates your session and ends your other sessions; adding an authenticator or making new recovery codes keeps sessions open.
+- **Telegram:** pair or unpair your personal Telegram account, or set up an authenticator app directly if your account does not have one yet.
+- **Preferences:** theme (`:theme`), personal display timezone (`personal > server > browser`; selecting Browser local overrides a server timezone), start page at `/` (Overview, Pulses, a bookmark, or the last page you viewed; deep links are never overridden), line wrap, and `Reset to defaults` (clears synced preferences after confirmation). Every other change applies immediately and syncs with your account.
+- **AI** (when enabled): default model (`k9w.ai.model`), `Manage API keys` (`:aikeys`), saved conversation count, and `Delete all my conversations` with confirmation.
+- **Activity** (`:activity`): your own recent sign-ins, security events and changes (`TIME`, `WHAT`, `OBJECT`, `FROM WHERE`, `OUTCOME`), client-side filter (`All`, `Sign-in & security`, `Changes`) and `Load more`. Events by another user show their name and never their IP address; for 2FA accounts the password step is never labelled as a completed sign-in.
 
 ### Admin console (`:admin`)
 

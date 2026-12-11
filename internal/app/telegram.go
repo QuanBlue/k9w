@@ -24,13 +24,14 @@ const telegramRedeemPerMinute = 20
 // pairing list/unpair routes, and the public POST that redeems a one-time
 // Secret link (ADR 0021).
 type telegramAPI struct {
-	alerts      *alerts.Service
-	svc         *auth.Service
-	srv         *server.Server
-	audit       audit.Auditor
-	now         func() time.Time
-	log         *slog.Logger
-	redeemLimit *netLimiter
+	alerts          *alerts.Service
+	svc             *auth.Service
+	srv             *server.Server
+	audit           audit.Auditor
+	now             func() time.Time
+	log             *slog.Logger
+	redeemLimit     *netLimiter
+	noticeTestLimit *netLimiter
 }
 
 // errInvalidSecretLink is the one identical error returned for unknown,
@@ -46,6 +47,8 @@ func (s *telegramAPI) mountAuth(base http.Handler) http.Handler {
 	mux.HandleFunc("/api/auth/telegram", s.handlePairing)
 	mux.HandleFunc("/api/auth/telegram/code", s.handlePairCode)
 	mux.HandleFunc("/api/auth/telegram/confirm", s.handleConfirm)
+	mux.HandleFunc("/api/auth/telegram/notices", s.handleNotices)
+	mux.HandleFunc("/api/auth/telegram/notices/test", s.handleNoticesTest)
 	mux.HandleFunc("/api/auth/telegram-secret", s.handleRedeemSecret)
 	mux.Handle("/api/auth/", base)
 	return mux
@@ -147,6 +150,7 @@ func (s *telegramAPI) handlePairing(w http.ResponseWriter, r *http.Request) {
 			"pending":     st.Pending,
 			"totpEnabled": acct.TOTPEnabled,
 			"bots":        bots,
+			"notices":     s.alerts.NoticesStatus(r.Context(), st.Paired, st.Pairing),
 		})
 	case http.MethodDelete:
 		acct, ok := s.authedWrite(w, r, false)
@@ -164,6 +168,7 @@ func (s *telegramAPI) handlePairing(w http.ResponseWriter, r *http.Request) {
 				Action: audit.TelegramUnpair, Resource: "telegram", Outcome: audit.Success,
 				Detail: fmt.Sprintf("tg_user=%d via=web", removed.TGUserID),
 			})
+			s.notifyUnpaired(r, removed, "")
 		}
 		w.WriteHeader(http.StatusNoContent)
 	default:
@@ -240,6 +245,7 @@ func (s *telegramAPI) handleConfirm(w http.ResponseWriter, r *http.Request) {
 		Time: s.now(), User: acct.Username, SourceIP: s.svc.ClientIP(r),
 		Action: audit.TelegramPair, Resource: "telegram", Outcome: audit.Success,
 		Detail: fmt.Sprintf("tg_user=%d step=confirmed", p.TGUserID),
+		Agent:  auth.AgentName(r.UserAgent()),
 	})
 	writeSettingsJSON(w, http.StatusOK, map[string]any{"pairing": p})
 }
@@ -265,6 +271,7 @@ func (s *telegramAPI) adminUnpair(w http.ResponseWriter, r *http.Request, sess a
 			Action: audit.TelegramUnpair, Resource: "users", Name: name, Outcome: audit.Success,
 			Detail: fmt.Sprintf("tg_user=%d via=admin", removed.TGUserID),
 		})
+		s.notifyUnpaired(r, removed, sess.Username)
 	}
 	w.WriteHeader(http.StatusNoContent)
 	return nil

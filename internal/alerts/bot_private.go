@@ -392,7 +392,7 @@ func (s *Service) onPrivateMessage(ctx context.Context, c *client, tokHash strin
 	otp, isOTP := otpOf(text)
 	switch {
 	case isCmd && cmd == "/pair":
-		s.onPrivatePair(ctx, c, m, rest)
+		s.onPrivatePair(ctx, c, tokHash, m, rest)
 	case isOTP:
 		s.onPrivateOTP(ctx, c, tokHash, m, otp, clusterIDs)
 	case isCmd && cmd == "/lock":
@@ -418,7 +418,7 @@ func (s *Service) onPrivateMessage(ctx context.Context, c *client, tokHash strin
 	}
 }
 
-func (s *Service) onPrivatePair(ctx context.Context, c *client, m *tgMessage, code string) {
+func (s *Service) onPrivatePair(ctx context.Context, c *client, tokHash string, m *tgMessage, code string) {
 	// Best-effort tidy of the pair code message.
 	c.deleteMessage(ctx, m.Chat.ID, m.MessageID)
 	if code == "" {
@@ -429,7 +429,7 @@ func (s *Service) onPrivatePair(ctx context.Context, c *client, m *tgMessage, co
 		s.reply(ctx, c, m.Chat.ID, 0, privateUnavailableHTML)
 		return
 	}
-	username, wait, err := s.ClaimPairCode(ctx, code, m.From.ID, m.From.Username, m.From.display())
+	username, wait, err := s.claimPairCode(ctx, code, m.From.ID, m.From.Username, m.From.display(), tokHash)
 	switch {
 	case err == nil:
 		s.o.Audit.Record(audit.Event{

@@ -198,8 +198,9 @@ type Service struct {
 	log *slog.Logger
 	now func() time.Time
 
-	events chan clusterEvent
-	asks   chan ask
+	events  chan clusterEvent
+	asks    chan ask
+	notices *noticeRunner
 
 	limMu sync.Mutex
 	lims  map[string]*limiter
@@ -259,6 +260,7 @@ func New(o Options) (*Service, error) {
 		o: o, log: o.Logger, now: o.Now,
 		events:     make(chan clusterEvent, 64),
 		asks:       make(chan ask, 16),
+		notices:    newNoticeRunner(),
 		lims:       map[string]*limiter{},
 		enabledMap: map[string]bool{clusters.DefaultID: o.Enabled},
 		kick:       make(chan struct{}, 1),
@@ -353,8 +355,9 @@ func (s *Service) Kick() {
 func (s *Service) Start() {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.cancel = cancel
-	s.wg.Add(1)
+	s.wg.Add(2)
 	go func() { defer s.wg.Done(); s.supervise(ctx) }()
+	go func() { defer s.wg.Done(); s.runNotices(ctx) }()
 }
 
 // Close stops every cluster engine and poller and gives up the claim so that

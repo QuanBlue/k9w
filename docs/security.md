@@ -207,7 +207,7 @@ The session is a cookie named `__Host-k9w`: `HttpOnly`, `Secure`, `SameSite=Stri
 - Every `/api` request, reads included, is refused with `403 invalid_origin` if its `Origin` header differs from the external origin or its `Sec-Fetch-Site` header is neither `same-origin` nor `none`. Both headers are optional here. The Vite dev server also grants no CORS access (`cors: false`).
 - Every non-GET `/api/*` request outside `/api/auth/` needs a valid `X-CSRF-Token`, or the answer is `403 csrf_failed`.
 - `login`, `totp`, `totp/enroll`, `webauthn/login/*` and the enrollment of a first passkey run before a full session can exist, so they cannot carry a token. They need an `Origin` header exactly equal to the external URL, or the answer is `403 invalid_origin`. A missing header is refused on these.
-- `stepup`, `webauthn/stepup/*`, adding another passkey, renaming and deleting one, self-service TOTP and recovery-code changes (`totp/change/*`, `totp/remove`, `recovery-codes`), `logout` and `logout-all` need the CSRF token. If an `Origin` header is present it must also match.
+- `stepup`, `webauthn/stepup/*`, adding another passkey, renaming and deleting one, self-service TOTP and recovery-code changes (`totp/change/*`, `totp/remove`, `recovery-codes`), `logout` and `logout-all` need the CSRF token. If an `Origin` header is present it must also match. Telegram pairing and notice writes (`telegram`, `telegram/code`, `telegram/confirm`, `telegram/notices`, `telegram/notices/test`) require both the CSRF token and a matching `Origin` header.
 - Auth POSTs must be `application/json`, at most 4 KiB (16 KiB for the three routes that carry a passkey answer), with no unknown fields.
 - The `/ws` upgrade is rejected unless `Origin` exactly matches the external URL. This is not optional. Under `make dev` the server is started with `--external-url http://localhost:5173`, so the socket opened through the Vite proxy passes the same check.
 - The `Host` header must be the listen address or the external URL's host.
@@ -597,10 +597,11 @@ k9w's own objects are left out of the alerts.
 `telegram_unlink`, `alert_test`, `telegram_question` (Telegram user id and display name, group
 id, length of the question, tools used; never the question or the answer) — every record includes
 `cluster=<id>`. The assistant's own `ai_turn` records carry `_telegram` (primary) or
-`_telegram-<cluster>` (remote). Private pairing and Secret links also record `telegram_pair`,
-`telegram_unpair`, `telegram_otp`, `telegram_secret_request`, and `secret_reveal` with
-`via=telegram tg_user=<id> cluster=<id>`. Pair codes, OTPs, link tokens and Secret values never
-appear in logs, errors or audit records.
+`_telegram-<cluster>` (remote). Private pairing, security notices and Secret links also record
+`telegram_pair`, `telegram_unpair`, `telegram_notices`, `telegram_notice_test`, `telegram_otp`,
+`telegram_secret_request`, and `secret_reveal` with `via=telegram tg_user=<id> cluster=<id>`.
+Pair codes, OTPs, link tokens, bot tokens and Secret values never appear in logs, errors or audit
+records.
 
 **Private Secret links and paired private chat (opt-in).** Groups never read Secrets regardless of
 who asks or what role the group assistant holds. When a super-admin turns on both server-wide
@@ -641,6 +642,25 @@ never go to Telegram, the bot token or the AI model:
   assistant as in the web UI (`allowedGroups`), and the chat switch of the cluster must be on.
 - **Flood limit.** Anyone can write to a bot, so private messages and `/secret` are limited to 20 a
   minute per Telegram account; more are dropped without an answer.
+- **Account security notices ([ADR 0025](decisions/0025-account-security-notices.md)).** Enabled by
+  default for every paired account, independent of any cluster's alerts switch and independent of
+  whether the account keeps TOTP (removing TOTP while keeping a passkey does not stop notices).
+  A notice is sent only to the paired private chat (`chat.id > 0`) and only when the pairing's
+  stored account ID still matches the current account (`matchesUserID`, so a deleted and recreated
+  account never notifies its predecessor's Telegram); it is never sent to a cluster alert group.
+  Notified events are new-browser sign-ins (when no valid known-device cookie matched before
+  renewal, marked `device=new` in the audit detail; never for first factor enrollment), password
+  changes, authenticator or passkey additions/changes/removals, recovery-code renewals, sign-in
+  lockouts, Telegram pairing/unpairing, and administrator 2FA/password resets, disables, enables or
+  group changes (only successful changes plus lockouts). Messages are HTML-escaped, contain no
+  codes, sign-in links or buttons, and for administrator actions show the administrator's name and
+  action without their IP address or audit detail. Delivery runs asynchronously on the replica that
+  recorded the event through a bounded queue and single worker so Telegram outages or blocked bots
+  (403) never block or fail sign-in, capped at one lockout notice per 15 minutes and 20 notices per
+  hour per account (then one summarising message). Turning notices off (`PUT /api/auth/telegram/notices`)
+  requires a recent step-up and sends one last notice; turning them on does not. `POST /api/auth/telegram/notices/test`
+  is rate limited (3 per minute per account) and takes no free text. CLI commands (`k9w user …`) run
+  in another process and send no Telegram notice.
 
 **Conversations** (one per reply thread) are sealed and kept like those of the web: 7 days, the
 10 newest per cluster.

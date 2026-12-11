@@ -1165,6 +1165,33 @@ describe("ClusterEditModal: per-tab controls (General credentials, Access shared
     expect(textOf(mSvc.root)).not.toContain("proxy through the Kubernetes API server");
     mSvc.dispose();
 
+    // 1b. A source of the Helm values: the form shows it, is not dirty, and Test asks for the source in use.
+    const onTestDep = vi.fn<ClusterEditModalProps["onTestMetrics"]>(async () => ({ ok: true, tookMs: 1, version: "3.0", targets: 1, has: { volumes: true, nodeExporter: true, containers: true }, source: "default" }));
+    const mDep = mount({
+      initialTab: "metrics",
+      cluster: primaryCluster,
+      onTestMetrics: onTestDep,
+      onLoadMetrics: vi.fn(async () => ({
+        cluster: "default",
+        source: "default" as const,
+        default: { url: "http://prometheus-prometheus.monitoring.svc:9090", authType: "bearer", timeout: "10s", customCA: true },
+        writable: true,
+      })),
+    });
+    await flush();
+    expect(mDep.byId("ms-url")!.props.value).toBe("http://prometheus-prometheus.monitoring.svc:9090");
+    expect(mDep.byId("ms-timeout")!.props.value).toBe("10s");
+    expect(mDep.byId("ms-secret")!.props.placeholder).toContain("set by the deployment");
+    expect(guardState.dirtyFn!()).toBe(false);
+    await mDep.btn("Test")!.props.onClick();
+    expect(onTestDep).toHaveBeenLastCalledWith(null);
+    // Changed: it is a source of this page now, and needs the token again.
+    mDep.byId("ms-timeout")!.props.onInput({ currentTarget: { value: "20s" } });
+    await mDep.btn("Test")!.props.onClick();
+    expect(onTestDep).toHaveBeenCalledTimes(1);
+    expect(textOf(mDep.root)).toContain("type the token");
+    mDep.dispose();
+
     // 2. AI disabled globally + read-only store banner.
     const mRoAI = mount({
       onLoadAI: vi.fn(async (): Promise<ClusterAIView> => ({
@@ -1201,7 +1228,18 @@ describe("ClusterEditModal: per-tab controls (General credentials, Access shared
     // Toggle already-checked model on (duplicate branch) then off, then click <None> and select "all".
     modelCbs()[0]!.props.onChange({ currentTarget: { checked: true } });
     modelCbs()[0]!.props.onChange({ currentTarget: { checked: false } });
+    expect(textOf(mAI.root)).toContain("Allowed models: 0 of 2");
+    mAI.btn("All")!.props.onClick();
+    expect(textOf(mAI.root)).toContain("Allowed models: 2 of 2");
+    expect(textOf(mAI.root)).toContain("claude-sonnet");
     mAI.btn("None")!.props.onClick();
+    // Choosing "selected" brings the list of models into view.
+    mAI.byId("ce-ai-off")!.props.onChange({ currentTarget: { checked: true } });
+    mAI.byId("ce-ai-selected")!.props.onChange({ currentTarget: { checked: true } });
+    const scrolled = vi.fn();
+    (findAll(mAI.root, "div").find((n) => n.props.class === "ce-ai-pick") as any).scrollIntoView = scrolled;
+    await flush();
+    expect(scrolled).toHaveBeenCalledWith({ block: "nearest", behavior: "smooth" });
     mAI.byId("ce-ai-all")!.props.onChange({ currentTarget: { checked: true } });
     await mAI.btn("Save")!.props.onClick();
     mAI.dispose();

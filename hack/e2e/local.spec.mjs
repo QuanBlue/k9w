@@ -1797,6 +1797,26 @@ test("admin: the groups tree creates a group with its RBAC binding, adds and rem
   await page.keyboard.press("v");
   await expect(row(page, viewer.name)).toHaveCount(2);
 
+  // The right-click menu: a user row has the user's actions, a group row the group's; tree / flat is a button.
+  const menu = page.locator(".ctx-box");
+  await page.locator(`#main-grid .tbody [role=row][data-key="u:${group}/${viewer.name}"]`).click({ button: "right" });
+  await expect(menu).toContainText("Reset password");
+  await expect(menu).toContainText(`Remove from ${group}`);
+  for (const t of ["Add group", "Delete group", "Tree / flat", "What a group can do"]) await expect(menu).not.toContainText(t);
+  await shot(page, "admin-user-menu");
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await grp(group).click({ button: "right" });
+  await expect(menu).toContainText("Delete group");
+  await expect(menu).not.toContainText("Reset password");
+  await shot(page, "admin-group-menu");
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await page.getByRole("button", { name: "view: tree (v)" }).click();
+  await expect(page.locator("#main-grid [role=columnheader]", { hasText: "GROUPS" })).toBeVisible();
+  await page.getByRole("button", { name: "view: flat (v)" }).click();
+  await expect(row(page, viewer.name)).toHaveCount(2);
+
   // Remove the member from the group: its row there, not the one under k9w:viewer.
   await page.locator(`#main-grid .tbody [role=row][data-key="u:${group}/${viewer.name}"]`).click();
   await page.keyboard.press("-");
@@ -2879,7 +2899,14 @@ test("admin: per-cluster Telegram alerts overview and settings dialog from Clust
     await page.fill("#cl-token", "x");
     await dialog().getByRole("checkbox", { name: /insecure/ }).check();
     await dialog().getByRole("button", { name: "<Add>" }).click();
-    await stepUpIfAsked(flash().filter({ hasText: `cluster ${al2} added` }));
+    // The tests before this one may have used up the cluster changes of this minute (5).
+    const limited = dialog().getByText(/try again in \d+ s/);
+    await stepUpIfAsked(flash().filter({ hasText: `cluster ${al2} added` }).or(limited));
+    if (await limited.isVisible().catch(() => false)) {
+      await page.waitForTimeout(1000 * (Number(/in (\d+) s/.exec(await limited.textContent())[1]) + 1));
+      await dialog().getByRole("button", { name: "<Add>" }).click();
+      await stepUpIfAsked(flash().filter({ hasText: `cluster ${al2} added` }));
+    }
     await expect(flash()).toContainText(`cluster ${al2} added`);
     added = true;
 

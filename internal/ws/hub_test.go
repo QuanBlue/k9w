@@ -152,6 +152,7 @@ type frame struct {
 	Lines   []string          `json:"lines"`
 	CPU     json.RawMessage   `json:"cpu"`
 	Mem     json.RawMessage   `json:"mem"`
+	History json.RawMessage   `json:"history"`
 }
 
 // hangGuard is how long a test waits for what must happen before it gives up:

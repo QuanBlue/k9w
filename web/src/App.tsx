@@ -8,7 +8,9 @@ import { lazyDialog, lazyOverlay, lazyView } from "./components/Lazy";
 import { CANI_RES, checkTarget, type CanIArgs } from "./cani";
 import { BOOKMARKS_RES, completions, parseCommand } from "./command";
 import { Header, hintsFrom, type Hint, type Usage } from "./components/Header";
-import { loadHistory, push, saveHistory } from "./components/pulse";
+import { convLinkError, linkedConv, setLinkedConv } from "./ai/convLink";
+import { Message } from "./components/Message";
+import { fromServer, loadHistory, push, saveHistory } from "./components/pulse";
 import { Help } from "./components/Help";
 import { Banner, Frame } from "./components/Frame";
 import { createDiag, scopeOf } from "./diag";
@@ -159,6 +161,9 @@ const canAssist = (ctxs: readonly KeyCtx[]) => (ctxs.includes("table") || ctxs.i
 type Flash = { text: string; level: FlashLevel };
 /** How long a flash message stays; a bar under it counts down the same time. */
 const FLASH_MS = 5_000;
+/** Warnings and errors say more, and matter more: they stay longer. */
+const FLASH_ALERT_MS = 10_000;
+const flashMs = (l: FlashLevel) => (l === "info" ? FLASH_MS : FLASH_ALERT_MS);
 
 type ViewSpec =
   | { kind: "loading" }
@@ -241,7 +246,8 @@ export function App(props: AppProps): JSX.Element {
   const stopStats = ws.stats((f) => {
     const u = f.t === "stats" ? { cpu: f.cpu, mem: f.mem } : { cpu: null, mem: null };
     setUsage(u);
-    setUsageHistory((h) => push(h, u));
+    const past = f.t === "stats" ? f.history : undefined;
+    setUsageHistory((h) => (past ? fromServer(past, push(h, u)) : push(h, u)));
     saveHistory(usageHistory());
   });
   onCleanup(stopStats);
@@ -285,7 +291,7 @@ export function App(props: AppProps): JSX.Element {
     clearTimeout(flashTimer);
     flashAt = Date.now();
     setFlashSig({ text, level });
-    flashTimer = setTimeout(() => setFlashSig(null), FLASH_MS);
+    flashTimer = setTimeout(() => setFlashSig(null), flashMs(level));
   }
   onCleanup(() => clearTimeout(flashTimer));
   // A message clicked stays, in full (a long one is cut in the status line), until Esc or a click.
@@ -613,6 +619,22 @@ export function App(props: AppProps): JSX.Element {
     aiLoaded = true;
     setAiMode(mode);
   }
+  // A link to a conversation (a change proposed in Telegram): show it, whatever was open before.
+  createEffect(() => {
+    const id = linkedConv();
+    if (!id) return;
+    setLinkedConv("");
+    untrack(() => {
+      if (!aiOn()) return setFlash("the link opens a conversation with the assistant, which is off for this account on this cluster", "warn");
+      if (aiMode() === "off") openAi("panel");
+      void import("./ai/store")
+        .then(async ({ aiStore }) => {
+          await aiStore(ws).load();
+          await aiStore(ws).open(id);
+        })
+        .catch((e: unknown) => setFlash(convLinkError(e), "err"));
+    });
+  });
   function closeAi() {
     setAiMode("off");
     setAiFocused(false);
@@ -1031,7 +1053,8 @@ export function App(props: AppProps): JSX.Element {
   setRowMenuSource((at) => {
     const v = view();
     if (!v) return;
-    const acts = rowMenuItems(bindingsFor(v.ctxs), v.labels, [...(v.hidden ?? []), ...denied()], v.infos);
+    const own = v.rowMenu?.();
+    const acts = rowMenuItems(bindingsFor(v.ctxs), { ...v.labels, ...own?.labels }, [...(v.hidden ?? []), ...(own?.hidden ?? []), ...denied()], v.infos);
     const sel = v.selection?.();
     openContextMenu({
       x: at.x,
@@ -1282,8 +1305,8 @@ export function App(props: AppProps): JSX.Element {
                   onClick={() => openFlash(f)}
                 >
                   <span class="flash-body">
-                    {f.text}
-                    <i class="flash-timer" style={{ "animation-duration": `${FLASH_MS}ms` }} aria-hidden="true" />
+                    {f.level === "info" ? f.text : <Message text={f.text} />}
+                    <i class="flash-timer" style={{ "animation-duration": `${flashMs(f.level)}ms` }} aria-hidden="true" />
                   </span>
                 </span>
               )}
@@ -1291,14 +1314,16 @@ export function App(props: AppProps): JSX.Element {
             <Show when={ws.lastError()}>
               {(err) => (
                 <span class="flash flash-err" title={err()} onMouseDown={(e) => e.preventDefault()} onClick={() => openFlash({ text: err(), level: "err" })}>
-                  {err()}
+                  <span class="flash-body">
+                    <Message text={err()} />
+                  </span>
                 </span>
               )}
             </Show>
             <Show when={flashOpen()}>
               {(f) => (
                 <div class={`flash-full flash-${f().level}`} role="dialog" aria-label="Message" onMouseDown={(e) => e.preventDefault()} onClick={() => setFlashOpen(null)}>
-                  <span class="flash-full-text">{f().text}</span>
+                  <span class="flash-full-text">{f().level === "info" ? f().text : <Message text={f().text} />}</span>
                   <span class="flash-full-hint">Esc or click to close</span>
                 </div>
               )}

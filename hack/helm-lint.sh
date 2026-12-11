@@ -258,6 +258,25 @@ good ai "${url[@]}" "${ai[@]}"
 good ai-netpol "${url[@]}" "${ai[@]}" --set networkPolicy.ai.enabled=true --set 'networkPolicy.ai.to[0].ipBlock.cidr=203.0.113.0/24'
 # No ai.config: an admin sets the assistant up in the admin console.
 good ai-web-only "${url[@]}" --set ai.enabled=true
+# What the values configure is reachable: the ports of the sources and providers, but not in strict mode.
+good netpol-configured "${url[@]}" --set metrics.clusters.default.url=http://prometheus.monitoring.svc:9091 \
+  --set metrics.clusters.vm.url=https://vm.example.com:8481/select/0/prometheus --set metrics.clusters.vm.direct=true \
+  --set metrics.clusters.proxied.url=http://prom.mon.svc:9999 --set ai.enabled=true --set 'ai.config.providers[0].id=ollama' \
+  --set 'ai.config.providers[0].type=openai-compatible' --set 'ai.config.providers[0].baseURL=http://ollama.ai:11434/v1' \
+  --set 'ai.config.providers[0].models[0].id=m' --set ai.config.guard=strict
+for p in 9091 8481 11434; do
+  grep -q "port: $p" "$out/netpol-configured.yaml" || { echo "FAIL  netpol-configured: no egress to $p"; fail=1; }
+done
+! grep -q 'port: 9999' "$out/netpol-configured.yaml" || { echo "FAIL  netpol-configured: egress for a source reached through the API server"; fail=1; }
+good netpol-configured-strict "${url[@]}" --set metrics.clusters.default.url=http://prometheus.monitoring.svc:9091 --set networkPolicy.strict=true \
+  --set "networkPolicy.ingressFrom[0].podSelector.matchLabels.a=b" --set "networkPolicy.apiServer.cidrs={172.18.0.2/32}"
+! grep -q 'port: 9091' "$out/netpol-configured-strict.yaml" || { echo "FAIL  netpol-configured-strict: opened by itself"; fail=1; }
+good obs-no-prefix "${url[@]}" --set backup.objectStorage.enabled=true --set backup.objectStorage.endpoint=https://s3.example.com --set backup.objectStorage.bucket=my-bucket \
+  --set 'backup.objectStorage.recipients={age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p}' --set backup.objectStorage.credentials.existingSecret=s3 --set backup.objectStorage.prefix=
+grep -A1 'name: K9W_BACKUP_S3_PREFIX' "$out/obs-no-prefix.yaml" | grep -q 'value: "/"' || { echo "FAIL  obs-no-prefix: the prefix is not empty"; fail=1; }
+good view-nodes "${url[@]}" --set rbac.viewNodes=true
+grep -A16 'name: k9w.*-view-nodes$' "$out/view-nodes.yaml" | grep -q 'name: "k9w:viewer"' || { echo "FAIL  view-nodes: viewers are not bound"; fail=1; }
+! grep -q 'view-nodes' "$out/defaults.yaml" || { echo "FAIL  defaults: viewNodes is on"; fail=1; }
 # Egress to the per-cluster metrics sources (AI + Right-sizing).
 good rsz-metrics-egress "${url[@]}" --set rightsizing.enabled=true --set networkPolicy.metrics.enabled=true \
   --set 'networkPolicy.metrics.to[0].namespaceSelector.matchLabels.kubernetes\.io/metadata\.name=k9w-metrics' --set 'networkPolicy.metrics.ports={8428}'
@@ -431,6 +450,13 @@ grep -A1 -E 'resourceNames: \[.*k9w-settings' "$f" | grep -q 'verbs: \[get, upda
 ! grep -q 'api.telegram.org' "$out/defaults.yaml" || { echo "FAIL  defaults: telegram egress open without alerts/to"; fail=1; }
 good alerts-telegram-to "${url[@]}" --set 'networkPolicy.telegram.to[0].ipBlock.cidr=149.154.160.0/20' --set 'networkPolicy.telegram.ports={443}'
 grep -q 'api.telegram.org' "$out/alerts-telegram-to.yaml" && grep -q 'cidr: 149.154.160.0/20' "$out/alerts-telegram-to.yaml" || { echo "FAIL  alerts-telegram-to: no telegram egress rule"; fail=1; }
+# The console can turn the alerts on, so values other than the defaults are passed while they are off.
+good alerts-off-tuned "${url[@]}" --set alerts.publicURL=https://tg.example.com --set alerts.rateLimit.questionsPerHour=99
+f="$out/alerts-off-tuned.yaml"
+grep -A1 'name: K9W_ALERTS_PUBLIC_URL' "$f" | grep -q 'https://tg.example.com' && grep -A1 'name: K9W_ALERTS_QUESTIONS_PER_HOUR' "$f" | grep -q '"99"' || { echo "FAIL  alerts-off-tuned: values dropped"; fail=1; }
+# The primary cluster's token gives the rights the rules need, whatever the switch.
+good alerts-primary-token "${url[@]}" --set alerts.telegram.token=123456:TEST
+grep -q 'resources: \[pods, nodes\]' "$out/alerts-primary-token.yaml" || { echo "FAIL  alerts-primary-token: no ClusterRole"; fail=1; }
 # Without a Secret or values token, tokens are set in Admin > Clusters (n): no token file/dir, no mount.
 good alerts-web "${url[@]}" --set alerts.enabled=true
 f="$out/alerts-web.yaml"

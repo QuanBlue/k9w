@@ -266,7 +266,8 @@ func TestClusterRightSizingAIAndProxyRBAC(t *testing.T) {
 		t.Fatalf("enabled prod rightsizing: %v", v)
 	}
 	v = root.do("PUT", rsPath, `{"enabled":false}`).json()
-	if v["enabled"] != false || v["enabledSource"] != "web" {
+	// The deployment's own value is no override: prod follows the deployment again.
+	if v["enabled"] != false || v["enabledSource"] != "deployment" {
 		t.Fatalf("disabled prod rightsizing: %v", v)
 	}
 

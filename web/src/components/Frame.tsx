@@ -2,6 +2,7 @@
 
 import { Show, useContext, type JSX } from "solid-js";
 import { EnvCtx } from "../views/env";
+import { Message } from "./Message";
 
 export interface TitleParts {
   /** "Pods", "Describe", "Logs"... */
@@ -89,9 +90,13 @@ export function Frame(props: { title: TitleParts; children: JSX.Element; class?:
 }
 
 export function Banner(props: { level: "err" | "info" | "warn"; children: JSX.Element }): JSX.Element {
+  const body = () => {
+    const c = props.children;
+    return typeof c === "string" && props.level !== "info" ? <Message text={c} /> : c;
+  };
   return (
     <div class={`banner ${props.level}`} role={props.level === "err" ? "alert" : "status"}>
-      {props.children}
+      {body()}
     </div>
   );
 }

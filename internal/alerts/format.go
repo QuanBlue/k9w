@@ -565,48 +565,42 @@ func formatTestMessage(cluster, displayName string) string {
 	return out
 }
 
-// formatUsage is how to talk to the bot, one line per thing to do. /new and
-// /help are not in <code>: Telegram then makes them tappable.
+// formatUsage is how to talk to the bot: a title and one or two short lines per
+// thing to do. /new and /help are not in <code>: Telegram then makes them
+// tappable.
 func formatUsage(linkedClusters []string) string {
-	out := "<b>💬 Ask a question</b>\n" +
-		"<code>/ask &lt;question&gt;</code>\n"
-	example := "why does pod api-1 keep restarting?"
-	secretCmd := "<code>/secret &lt;namespace&gt;/&lt;name&gt;</code>"
+	cluster, pick := "", ""
 	if n := len(linkedClusters); n > 1 {
-		out += "<code>/ask &lt;cluster&gt; &lt;question&gt;</code>\n"
-		example = linkedClusters[n-1] + " " + example
-		secretCmd = "<code>/secret [cluster] &lt;namespace&gt;/&lt;name&gt;</code>"
+		cluster = linkedClusters[n-1] + " "
+		pick = "Name the cluster first: " + escape(strings.Join(linkedClusters, ", ")) + ".\n"
 	}
-	return out + "<i>Example:</i> <code>/ask " + escape(example) + "</code>\n" +
-		divider + "\n" +
-		"<b>Follow up</b>\n" +
-		"• <b>Reply</b> to an alert or an answer\n" +
-		"• Tap <b>Ask AI</b> under an alert\n" +
-		"• Or just <code>/ask</code> again: I remember the last 2 hours\n" +
-		divider + "\n" +
-		"<b>Commands</b>\n" +
-		"• /new: forget the conversation and start again\n" +
-		"• " + secretCmd + ": view a Secret privately via a one-time k9w link\n" +
-		"• /help: show this message\n" +
-		divider + "\n"
+	return "💬 <b>Ask a question</b>\n" +
+		"<code>/ask " + escape(cluster) + "why does pod api-1 keep restarting?</code>\n" +
+		pick +
+		"To continue, reply to any alert or answer.\n\n" +
+		"🔑 <b>See a Secret</b>\n" +
+		"<code>/secret " + escape(cluster) + "my-namespace/my-secret</code>\n" +
+		"Only you see it, in the private chat.\n\n" +
+		"🛠 <b>Change something</b>\n" +
+		"Ask in the private chat, then approve it in k9w.\n\n" +
+		"⌨️ <b>Commands</b>\n" +
+		"/new  start a new conversation\n" +
+		"/help  show this message\n\n"
 }
 
 func formatLinked(cluster, displayName string) string {
 	return "✅ <b>Group linked to k9w</b>\n\n" +
-		"This group is now linked to cluster <code>" + escape(cluster) + "</code>. Its alerts arrive here.\n" +
-		divider + "\n" +
+		"This group is now linked to cluster <code>" + escape(cluster) + "</code>. Its alerts arrive here.\n\n" +
 		formatUsage([]string{cluster}) +
 		formatFooter("Read-only", cluster, displayName)
 }
 
 func formatHelp(linkedClusters []string) string {
-	footer := "Read-only · "
+	footer := "Read-only in this group · "
 	if len(linkedClusters) > 1 {
 		footer += "clusters: "
 	}
-	return "🤖 <b>k9w Alerts &amp; Assistant</b>\n\n" +
-		"I send the alerts of your cluster here and answer questions about it. I can only read, never change anything.\n" +
-		divider + "\n" +
+	return "🤖 <b>k9w bot</b>\n\n" +
 		formatUsage(linkedClusters) +
 		"<i>" + footer + escape(strings.Join(linkedClusters, ", ")) + "</i>"
 }
@@ -626,30 +620,31 @@ func formatPairSteps() string {
 
 func formatPrivateHelp(username string, clusters []string, unlocked bool, minsLeft int) string {
 	var b strings.Builder
-	b.WriteString("🤖 <b>k9w Private Chat</b>\n\n")
-	b.WriteString("Paired with k9w account <code>" + escape(username) + "</code>.\n")
+	b.WriteString("🤖 <b>k9w private chat</b>\n\n")
+	b.WriteString("👤 Account: <code>" + escape(username) + "</code>\n")
 	if unlocked {
-		b.WriteString(fmt.Sprintf("🔓 Window open (%d min left).\n", max(minsLeft, 1)))
+		fmt.Fprintf(&b, "🔓 Unlocked for %d more minutes\n\n", max(minsLeft, 1))
 	} else {
-		b.WriteString("🔒 Window locked — send a 6-digit authenticator code to open a 30-minute window.\n")
+		b.WriteString("🔒 Locked. Send the 6-digit code of your authenticator app to unlock it for 30 minutes.\n\n")
 	}
-	b.WriteString(divider + "\n")
-	b.WriteString("<b>💬 Ask or view a Secret</b>\n")
-	if len(clusters) > 1 {
-		b.WriteString("• <code>&lt;cluster&gt; &lt;question&gt;</code>: ask as yourself inside the window\n")
-		b.WriteString("• <code>/secret [cluster] &lt;namespace&gt;/&lt;name&gt;</code>: get a one-time Secret link\n")
-	} else {
-		b.WriteString("• Send any question inside the window to ask as yourself\n")
-		b.WriteString("• <code>/secret &lt;namespace&gt;/&lt;name&gt;</code>: get a one-time Secret link\n")
+	cluster := ""
+	if n := len(clusters); n > 1 {
+		cluster = clusters[n-1] + " "
 	}
-	b.WriteString(divider + "\n")
-	b.WriteString("<b>Commands</b>\n")
-	b.WriteString("• /new: start a fresh private conversation\n")
-	b.WriteString("• /lock: end the 30-minute window now\n")
-	b.WriteString("• /unpair: remove this pairing\n")
-	b.WriteString("• /help: show this message")
+	b.WriteString("💬 <b>Ask a question</b>\n" +
+		"<code>" + escape(cluster) + "why does pod api-1 keep restarting?</code>\n\n" +
+		"🛠 <b>Change something</b>\n" +
+		"<code>" + escape(cluster) + "scale deployment api to 3 replicas</code>\n" +
+		"You get the diff; nothing changes until you approve it in k9w.\n\n" +
+		"🔑 <b>See a Secret</b>\n" +
+		"<code>/secret " + escape(cluster) + "my-namespace/my-secret</code>\n\n" +
+		"⌨️ <b>Commands</b>\n" +
+		"/new  start a new conversation\n" +
+		"/lock  lock this chat now\n" +
+		"/unpair  remove the pairing\n" +
+		"/help  show this message")
 	if len(clusters) > 0 {
-		b.WriteString("\n" + divider + "\n<i>Read-only (no Secrets) · " + escape(strings.Join(clusters, ", ")) + "</i>")
+		b.WriteString("\n\n<i>Cluster: " + escape(strings.Join(clusters, ", ")) + "</i>")
 	}
 	return b.String()
 }

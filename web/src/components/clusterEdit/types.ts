@@ -98,7 +98,8 @@ export interface ClusterEditModalProps {
   onSaveLook: (look: Look) => Promise<string | null>;
   onLoadMetrics: () => Promise<MetricsView>;
   onSaveMetrics: (body: MetricsBody) => Promise<string | null>;
-  onTestMetrics: (body: MetricsBody) => Promise<MetricsTest>;
+  /** null tests the source in use (the deployment's, whose secret the form does not have). */
+  onTestMetrics: (body: MetricsBody | null) => Promise<MetricsTest>;
   onClearMetrics: () => Promise<string | null>;
   onLoadSizing: () => Promise<SizingSwitch>;
   onSaveSizing: (enabled: boolean) => Promise<{ enabled?: boolean; error?: string }>;

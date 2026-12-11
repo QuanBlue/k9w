@@ -7,8 +7,59 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Added
+
+- Telegram, private chat: ask for a change and the assistant prepares it with your own rights. The bot shows what
+  would change and a `Review in k9w` button; nothing is applied before you approve it in k9w (ADR 0023).
+- Telegram, private chat: with the new switch `Secrets in private chat` (per cluster, off by default, super-admins
+  only) `/secret` answers with the values and deletes the message after one minute. They pass through Telegram;
+  with the switch off, the one-time link is sent as before.
+- Telegram: the assistant reads CPU, memory and disk figures, nodes included, from the cluster's Prometheus or
+  VictoriaMetrics, so a question about nodes is answered also when the Kubernetes API refuses nodes.
+- Helm: `rbac.viewNodes` (off by default) lets viewers, editors and the Telegram group read nodes.
+
+### Changed
+
+- Warnings and errors are easier to read: an icon and a colour for the level (warnings are now yellower than
+  errors), the subject in bold, one sentence a line, and a box instead of a cut line at the bottom. They stay
+  10 seconds instead of 5.
+- The CPU and memory graphs of the header start with the last hour. k9w records it for every cluster while nobody
+  has the page open; it is kept in memory, so it starts again when the pod restarts.
+- Telegram: `/help` is grouped and shorter, and answers show only the lines that change. The assistant keeps
+  Kubernetes terms in English.
+- Helm: the NetworkPolicy opens the ports of the sources in `metrics.clusters` and of the providers in `ai.config`
+  by itself, except with `networkPolicy.strict`. Before, `networkPolicy.metrics.enabled` was also needed.
+- Admin > AI and Edit cluster > Metrics say when something saved in the console hides the Helm values, with a
+  `<Reset to Helm values>` button.
+- Admin > Users: the right-click menu now depends on the row. A user row has only the actions on the user,
+  a group row only those on the group; `m` and `D` work on a group row only. Tree / flat moved out of the
+  menu to a `view: tree (v)` button above the table, and "What a group can do" is only under `ⓘ Roles (i)`.
+- Telegram: a `/pair` code sent to a group by mistake is cancelled, and the bot answers with an
+  `Open private chat` button. It deletes the message when it is a group admin that may delete messages, else it
+  says that it could not. A 6-digit code addressed to the bot in a group is handled the same way and never reaches the AI.
+- The `create group` button above the users table shows its real key, `n`.
+- Edit cluster > General: `Selected models only` scrolls to the list of models. Each model is a card with its
+  name, provider and id, the chosen ones are highlighted, and a line counts them.
+
 ### Fixed
 
+- **Helm values that had no effect:**
+  - `alerts.publicURL`, `alerts.rateLimit` and `alerts.telegram.pollTimeout` were dropped while `alerts.enabled` was
+    false, so alerts turned on in the console ran without them.
+  - `alerts.enabled`, `rightsizing.enabled` and the live settings were hidden for ever once changed in the console,
+    even after a reset. A value set back to the Helm value now follows Helm again.
+  - The defaults in Admin > Server and Security are now the Helm values, not the ones built into k9w.
+  - The rights for the alert rules are now also given with only the primary cluster's bot token or
+    `alerts.certificateExpiry`.
+  - `backup.objectStorage.prefix: ""` became `k9w/`. **It now means the root of the bucket**: if you have it empty
+    and want to keep the old place, set `k9w/`.
+  - `ai.config.guard` and timeouts like `1m0s` were refused.
+- Admin > AI showed "on" after `feature-ai` was switched off.
+- Telegram: asked for the values of a Secret, the assistant now names the Secrets the workload uses and the
+  `/secret <namespace>/<name>` command that shows them privately, instead of sending the person to an admin.
+- Edit cluster > Metrics source: the form was empty when the source came from the Helm values
+  (`metrics.clusters`), as if they had not been read. It now shows the address, filter, sign-in, timeout and TLS
+  check in use, and `<Test>` tests that source. The secret and the CA are still never shown.
 - A panel width, theme or other setting changed less than about a second before a page reload could
   jump back to the value from before the change. It is now kept.
 

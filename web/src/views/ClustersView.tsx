@@ -452,7 +452,8 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
     }
   }
 
-  async function onEditTestMetrics(id: string, body: MetricsBody): Promise<MetricsTest> {
+  async function onEditTestMetrics(id: string, body: MetricsBody | null): Promise<MetricsTest> {
+    if (!body) return withStepUp(() => testMetricsSource(id));
     const { secret, ...config } = body;
     return withStepUp(() => testMetricsSource(id, { config, secret }));
   }

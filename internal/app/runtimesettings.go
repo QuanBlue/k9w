@@ -405,6 +405,16 @@ func (s *runtimeSettings) Update(ctx context.Context, diff map[string]*string) (
 		if err != nil {
 			return nil, err
 		}
+		// The deployment's own value is no override: the setting then follows the
+		// Helm values again instead of hiding a later change of them.
+		for name := range diff {
+			if _, set := cleanNext[name]; set && settings.Value(&ncfg, name) == settings.Value(&s.base, name) {
+				delete(cleanNext, name)
+				if _, had := cleanCur[name]; had {
+					resetOverrides = true
+				}
+			}
+		}
 		diffs := make([]settings.Change, 0, len(diff))
 		for _, k := range settings.Keys {
 			oldVal, newVal := settings.Value(&curCfg, k.Name), settings.Value(&ncfg, k.Name)

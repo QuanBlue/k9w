@@ -195,6 +195,22 @@ func nodeSel(p metricParams, extra ...string) string {
 	return "{" + strings.Join(parts, ",") + "}"
 }
 
+// byNode makes a node query answer with the name of the node, from
+// node_uname_info, and accept it as the filter: the instance label is an address
+// in many installations. Without node_uname_info the instance stands alone.
+// expr gives the query for a selector of series.
+func byNode(p metricParams, expr func(p metricParams) string) string {
+	uname := "node_uname_info"
+	if p.node != "" {
+		uname += "{nodename=~" + promRegexPrefix(p.node) + "}"
+	}
+	all := p
+	all.node = ""
+	return fmt.Sprintf("((%s) * on (instance) group_left (nodename) max by (instance, nodename) (%s)) or on (instance) (%s)", expr(all), uname, expr(p))
+}
+
+var nodeLabels = []string{"nodename", "instance"}
+
 func byLabels(p metricParams, withContainer bool) (clause string, labels []string) {
 	labels = []string{"pod"}
 	if withContainer && p.container != "" {
@@ -254,15 +270,28 @@ var metricTemplates = []metricTemplate{
 			{"used", fmt.Sprintf("max by (persistentvolumeclaim) (kubelet_volume_stats_used_bytes%s)", sel), unitBytes, []string{"persistentvolumeclaim"}},
 		}
 	}},
-	{"node_cpu", "CPU busy share of each node (1 - idle, node-exporter node_cpu_seconds_total); node filters by instance prefix", scopeNodes, func(p metricParams) []metricQuery {
-		return []metricQuery{{"cpu_busy", fmt.Sprintf(`1 - avg by (instance) (rate(node_cpu_seconds_total%s[%s]))`, nodeSel(p, `mode="idle"`), p.win), unitFraction, []string{"instance"}}}
+	{"node_cpu", "CPU busy share of each node (1 - idle, node-exporter node_cpu_seconds_total)", scopeNodes, func(p metricParams) []metricQuery {
+		return []metricQuery{{"cpu_busy", byNode(p, func(p metricParams) string {
+			return fmt.Sprintf(`1 - avg by (instance) (rate(node_cpu_seconds_total%s[%s]))`, nodeSel(p, `mode="idle"`), p.win)
+		}), unitFraction, nodeLabels}}
 	}},
 	{"node_memory", "Used share of each node's memory (1 - MemAvailable / MemTotal, node-exporter)", scopeNodes, func(p metricParams) []metricQuery {
-		return []metricQuery{{"memory_used", fmt.Sprintf("1 - node_memory_MemAvailable_bytes%s / node_memory_MemTotal_bytes%s", nodeSel(p), nodeSel(p)), unitFraction, []string{"instance"}}}
+		return []metricQuery{{"memory_used", byNode(p, func(p metricParams) string {
+			return fmt.Sprintf("1 - max by (instance) (node_memory_MemAvailable_bytes%s / node_memory_MemTotal_bytes%s)", nodeSel(p), nodeSel(p))
+		}), unitFraction, nodeLabels}}
 	}},
-	{"node_disk", "Used share of each node's root filesystem (node-exporter node_filesystem_*)", scopeNodes, func(p metricParams) []metricQuery {
-		sel := nodeSel(p, `mountpoint="/"`, `fstype!~"tmpfs|overlay|squashfs"`)
-		return []metricQuery{{"disk_used", fmt.Sprintf("1 - node_filesystem_avail_bytes%s / node_filesystem_size_bytes%s", sel, sel), unitFraction, []string{"instance", "mountpoint"}}}
+	{"node_disk", "Used share and free bytes of each node's root filesystem (node-exporter node_filesystem_*)", scopeNodes, func(p metricParams) []metricQuery {
+		sel := func(p metricParams) string {
+			return nodeSel(p, `mountpoint="/"`, `fstype!~"tmpfs|overlay|squashfs|rootfs"`)
+		}
+		return []metricQuery{
+			{"disk_used", byNode(p, func(p metricParams) string {
+				return fmt.Sprintf("1 - min by (instance) (node_filesystem_avail_bytes%s / node_filesystem_size_bytes%s)", sel(p), sel(p))
+			}), unitFraction, nodeLabels},
+			{"disk_free", byNode(p, func(p metricParams) string {
+				return fmt.Sprintf("min by (instance) (node_filesystem_avail_bytes%s)", sel(p))
+			}), unitBytes, nodeLabels},
+		}
 	}},
 	{"http_request_rate", "HTTP requests per second of the pods, if they expose http_requests_total with namespace and pod labels", scopePods, func(p metricParams) []metricQuery {
 		return []metricQuery{{"requests", fmt.Sprintf("sum by (pod) (rate(http_requests_total%s[%s]))", podSel(p, false), p.win), unitReqPS, []string{"pod"}}}
@@ -317,7 +346,7 @@ func metricsToolDef(raw bool) ToolDef {
 		{"namespace", tStr, `Namespace, required for every template except node_*; "" for node_*.`},
 		{"pod", tStr, `Pod name or workload name prefix ("web" matches web-5d9f-x1); PVC name prefix for pvc_usage; "" for all.`},
 		{"container", tStr, `Container name; "" for all containers.`},
-		{"node", tStr, `Node name (or instance label) prefix for node_* templates; "" for all nodes.`},
+		{"node", tStr, `Node name (or instance address) prefix for node_* templates; "" for all nodes.`},
 		{"range", `"type":"string","enum":[` + strings.Join(rangeEnum, ",") + `]`, "How far back to look; 1h is a good start."},
 	}
 	if raw {
@@ -342,6 +371,10 @@ type MetricsSource struct {
 	// (cut), and whether it was refused.
 	OnRaw func(query string, refused bool)
 	Now   func() time.Time
+	// NodesWithoutRBAC answers node templates without asking the API server:
+	// the chat of a team, whose admin gave it every namespace. They are shares
+	// of CPU, memory and disk, not objects.
+	NodesWithoutRBAC bool
 }
 
 // EnableMetrics lets Run answer query_metrics through m. Without it the tool is
@@ -546,6 +579,9 @@ func (t *Toolbox) authorizeMetrics(ctx context.Context, tpl *metricTemplate, p m
 		gvr = pvcsGVR
 	case scopeNodes:
 		gvr, ns = nodesGVR, ""
+	}
+	if tpl.scope == scopeNodes && t.metrics != nil && t.metrics.NodesWithoutRBAC {
+		return nil
 	}
 	if err := t.r.CanList(ctx, gvr, ns); err != nil {
 		o := kerr(err, "list", gvr.Resource, scopeOf(ns, ns != ""))

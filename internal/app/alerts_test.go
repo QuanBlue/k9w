@@ -125,6 +125,8 @@ func (s *tgStub) waitFor(t *testing.T, part string) {
 type groupProvider struct {
 	mu   sync.Mutex
 	reqs []ai.Request
+	// propose is the input of one propose_action call to make next.
+	propose string
 }
 
 func (p *groupProvider) Complete(_ context.Context, req ai.Request, on func(string)) (*ai.Response, error) {
@@ -132,6 +134,10 @@ func (p *groupProvider) Complete(_ context.Context, req ai.Request, on func(stri
 	defer p.mu.Unlock()
 	req.Messages = slices.Clone(req.Messages)
 	p.reqs = append(p.reqs, req)
+	if in := p.propose; in != "" {
+		p.propose = ""
+		return &ai.Response{Stop: ai.StopToolUse, Message: ai.Message{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{{ID: "p", Name: ai.ToolProposeAction, Input: json.RawMessage(in)}}}}, nil
+	}
 	if len(p.reqs) == 1 {
 		call := func(id, name, in string) ai.ToolCall {
 			return ai.ToolCall{ID: id, Name: name, Input: json.RawMessage(in)}

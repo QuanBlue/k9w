@@ -333,13 +333,19 @@ func (s *Service) Enabled(ctx context.Context, cluster string) (bool, error) {
 }
 
 // SetEnabled turns cluster's alerts on or off for every replica without a
-// restart.
+// restart. The deployment's own value is no override: the cluster then follows
+// the deployment again, so that a later change of alerts.enabled applies.
 func (s *Service) SetEnabled(ctx context.Context, cluster string, on bool, by string) error {
 	cluster, err := normCluster(cluster)
 	if err != nil {
 		return err
 	}
+	def, _ := s.defaultEnabled(cluster)
 	err = mutate(ctx, s.o.Backend, clusterKey(cluster, keySwitch), func(st *switchState) error {
+		if on == def {
+			*st = switchState{}
+			return nil
+		}
 		*st = switchState{Set: true, Enabled: on, At: s.now().UTC(), By: clipRunes(by, 64)}
 		return nil
 	})

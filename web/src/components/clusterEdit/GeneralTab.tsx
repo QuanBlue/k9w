@@ -589,7 +589,12 @@ function RightSizingSection(props: { store: ClusterEditStore }): JSX.Element {
   );
 }
 
+/** The id of a model without its provider, which the card shows on its own. */
+const modelId = (m: ClusterAIModel) => (m.ref.startsWith(`${m.provider}/`) ? m.ref.slice(m.provider.length + 1) : m.ref);
+const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+
 function AISection(props: { store: ClusterEditStore }): JSX.Element {
+  let modelsEl: HTMLDivElement | undefined;
   return (
     <Show when={props.store.hasAILoader()}>
       <div class="ce-section ce-ai-section" ref={(el) => props.store.setAiSectionEl(el)}>
@@ -634,7 +639,11 @@ function AISection(props: { store: ClusterEditStore }): JSX.Element {
                       value="selected"
                       disabled={v().writable === false}
                       checked={props.store.aiMode() === "selected"}
-                      onChange={() => props.store.onAIModeChange("selected")}
+                      onChange={() => {
+                        props.store.onAIModeChange("selected");
+                        // The models open below the fold of the dialog: bring them into view.
+                        queueMicrotask(() => modelsEl?.scrollIntoView?.({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" }));
+                      }}
                     />
                     <span class="acct-group">Selected models only</span>
                     <span class="acct-note">restrict which models may run on this cluster</span>
@@ -659,29 +668,38 @@ function AISection(props: { store: ClusterEditStore }): JSX.Element {
                   when={v().availableModels.length > 0}
                   fallback={<div class="cl-hint">No AI models configured globally in Admin &gt; AI.</div>}
                 >
-                  <div class="ce-ai-tools">
-                    <span class="cl-hint">Allowed models:</span>
-                    <button type="button" class="btn btn-dim" disabled={v().writable === false} onClick={() => props.store.onAIAll()}>
-                      &lt;All&gt;
-                    </button>
-                    <button type="button" class="btn btn-dim" disabled={v().writable === false} onClick={() => props.store.onAINone()}>
-                      &lt;None&gt;
-                    </button>
-                  </div>
-                  <div class="ce-ai-models" role="group" aria-label="Allowed AI models">
-                    <For each={v().availableModels}>
-                      {(m: ClusterAIModel) => (
-                        <Check
-                          class="check"
-                          inputClass="ce-ai-model-cb"
-                          disabled={v().writable === false}
-                          checked={props.store.aiModels().includes(m.ref)}
-                          onChange={(checked) => props.store.onAIModelToggle(m.ref, checked)}
-                        >
-                          <span class="acct-group">{m.label ? `${m.label} (${m.provider})` : m.ref}</span> <span class="acct-note">{m.ref}</span>
-                        </Check>
-                      )}
-                    </For>
+                  <div class="ce-ai-pick" ref={(el) => (modelsEl = el)}>
+                    <div class="ce-ai-tools">
+                      <span class="cl-hint" role="status">
+                        Allowed models: {v().availableModels.filter((m) => props.store.aiModels().includes(m.ref)).length} of {v().availableModels.length}
+                      </span>
+                      <button type="button" class="btn btn-dim" disabled={v().writable === false} onClick={() => props.store.onAIAll()}>
+                        &lt;All&gt;
+                      </button>
+                      <button type="button" class="btn btn-dim" disabled={v().writable === false} onClick={() => props.store.onAINone()}>
+                        &lt;None&gt;
+                      </button>
+                    </div>
+                    <div class="ce-ai-models" role="group" aria-label="Allowed AI models">
+                      <For each={v().availableModels}>
+                        {(m: ClusterAIModel) => (
+                          <Check
+                            class="ce-ai-card"
+                            title={m.ref}
+                            inputClass="ce-ai-model-cb"
+                            disabled={v().writable === false}
+                            checked={props.store.aiModels().includes(m.ref)}
+                            onChange={(checked) => props.store.onAIModelToggle(m.ref, checked)}
+                          >
+                            <span class="ce-ai-name">{m.label || modelId(m)}</span> <span class="ce-ai-prov">{m.provider}</span>
+                            <Show when={m.label && m.label !== modelId(m)}>
+                              {" "}
+                              <span class="ce-ai-id">{modelId(m)}</span>
+                            </Show>
+                          </Check>
+                        )}
+                      </For>
+                    </div>
                   </div>
                 </Show>
               </Show>

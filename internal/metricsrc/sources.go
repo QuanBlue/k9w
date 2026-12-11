@@ -94,6 +94,13 @@ type DefaultInfo struct {
 	Direct   bool   `json:"direct,omitempty"`
 	Filter   string `json:"filter,omitempty"`
 	AuthType string `json:"authType"`
+	Username string `json:"username,omitempty"`
+	// CustomCA: the deployment gives root certificates (a file, not shown here).
+	CustomCA              bool   `json:"customCA,omitempty"`
+	InsecureSkipTLSVerify bool   `json:"insecureSkipTLSVerify,omitempty"`
+	Timeout               string `json:"timeout,omitempty"`
+	// AllowRawPromQL is only in the deployment: a source set in the console has it off.
+	AllowRawPromQL bool `json:"allowRawPromQL,omitempty"`
 }
 
 // Sources holds the metrics sources of the clusters. It is safe for concurrent
@@ -711,12 +718,23 @@ func (s *Sources) ClusterRightSizing(cluster string) (enabled, set bool) {
 	return on, ok
 }
 
-// SetClusterRightSizing stores the per-cluster right-sizing on/off switch.
-func (s *Sources) SetClusterRightSizing(ctx context.Context, cluster string, on bool) error {
+// SetClusterRightSizing stores the per-cluster right-sizing on/off switch. The
+// deployment's own value (def) is no override: the cluster then follows the
+// deployment again, so that a later change of rightsizing.enabled applies.
+func (s *Sources) SetClusterRightSizing(ctx context.Context, cluster string, on, def bool) error {
 	if err := checkCluster(cluster); err != nil {
 		return err
 	}
 	return s.mutate(ctx, func(data map[string][]byte) error {
+		if on == def {
+			delete(data, entryRightSizingPrefix+cluster)
+			var st rightsizing.Settings
+			if raw := data[entrySettings]; cluster == clusters.DefaultID && len(raw) > 0 && json.Unmarshal(raw, &st) == nil && st.Enabled != nil {
+				st.Enabled = nil // the switch of older releases, for the primary cluster
+				data[entrySettings], _ = json.Marshal(st)
+			}
+			return nil
+		}
 		raw, _ := json.Marshal(clusterRightSizingRecord{Enabled: on})
 		data[entryRightSizingPrefix+cluster] = raw
 		return nil

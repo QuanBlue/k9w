@@ -814,6 +814,7 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 	a.Server = srv
 	if a.tgAPI != nil {
 		a.tgAPI.srv = srv
+		a.tgAPI.alerts.SetReveal(a.tgAPI.revealForChat)
 	}
 	if a.runtime != nil {
 		// A feature switched off ends what is open of it, as a restart would.
@@ -837,6 +838,13 @@ func New(ctx context.Context, cfg *config.Config, d Deps) (*App, error) {
 		}
 	})
 	reg.OnAccessChange(srv.RecheckCluster)
+	// The figures of the header graph, also while nobody has k9w open.
+	reg.OnUsageRead(func(id string, cpu, mem int) {
+		if id == clusters.DefaultID {
+			id = ""
+		}
+		a.hub.RecordUsage(id, int64(cpu), int64(mem))
+	})
 	reg.OnStateChange(func(id string, up bool) {
 		act, out := audit.ClusterDown, audit.Failure
 		if up {

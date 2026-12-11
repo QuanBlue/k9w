@@ -414,8 +414,9 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["m"], action: "groupMembers", help: "Add members to group", ctx: "users", group: "resource", hint: true },
   { keys: ["-"], action: "memberRemove", help: "Remove from group", ctx: "users", group: "resource", hint: true },
   { keys: ["D"], action: "groupDelete", help: "Delete group", ctx: "users", group: "resource", hint: true },
-  { keys: ["v"], action: "treeToggle", help: "Tree / flat", ctx: "users", group: "resource", hint: true },
-  { keys: ["i"], action: "roleInfo", help: "What a group can do", ctx: "users", group: "resource", hint: true },
+  // No hint for these two: they are about the whole table and have their button above it.
+  { keys: ["v"], action: "treeToggle", help: "Tree / flat", ctx: "users", group: "resource" },
+  { keys: ["i"], action: "roleInfo", help: "What a group can do", ctx: "users", group: "resource" },
   { keys: ["h", "ArrowLeft"], action: "collapse", help: "Collapse group", ctx: "users", group: "navigation" },
   { keys: ["l", "ArrowRight"], action: "expand", help: "Expand group", ctx: "users", group: "navigation" },
   // Pulses dashboard (:pulses); the arrows and j k come from the nav context

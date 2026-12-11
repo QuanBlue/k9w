@@ -422,7 +422,7 @@ func (a *Admin) View(ctx context.Context) AdminView {
 	a.mu.Unlock()
 
 	v := AdminView{
-		Enabled: a.svc != nil, Source: st.source, Config: st.cfg.Doc(),
+		Enabled: a.svc != nil && a.svc.Enabled(), Source: st.source, Config: st.cfg.Doc(),
 		Keys: map[string]string{}, UserKeys: map[string]int{}, Groups: slices.Clone(a.groups()),
 		Usage: []UsageRow{}, File: a.filePath, Writable: a.store != nil,
 	}

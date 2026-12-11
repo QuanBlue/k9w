@@ -58,6 +58,37 @@ func mustRuntimeSettings(t *testing.T, b store.Backend, base *config.Config, lv 
 	return rs
 }
 
+// A setting put back to the value of the Helm chart is no override any more, so
+// that a later helm upgrade shows.
+func TestRuntimeSettingsBackToDeployment(t *testing.T) {
+	ctx := context.Background()
+	extURL, _ := url.Parse("https://k9w.example.com")
+	base := config.Config{
+		ExternalURL: extURL, Features: config.Features{ReadOnly: true},
+		SessionIdle: 20 * time.Minute, SessionMax: 8 * time.Hour, ExecIdleTimeout: 15 * time.Minute, LogLevel: slog.LevelInfo,
+	}
+	rs := mustRuntimeSettings(t, store.NewMemoryBackend(), &base, new(slog.LevelVar), false, false, slog.New(slog.DiscardHandler))
+	own := settings.Value(&base, "exec-idle-timeout")
+	other, long := "5m0s", own
+	if _, err := rs.Update(ctx, map[string]*string{"exec-idle-timeout": &other}); err != nil {
+		t.Fatal(err)
+	}
+	if ov := rs.Overrides(); ov["exec-idle-timeout"] == "" {
+		t.Fatalf("no override: %v", ov)
+	}
+	for _, r := range (&settingsAPI{cfg: &base, runtime: rs}).rows(nil) {
+		if r.Key == "exec-idle-timeout" && (r.Default != own || r.Source != "web") {
+			t.Fatalf("row %+v, want the default %s of the chart", r, own)
+		}
+	}
+	if _, err := rs.Update(ctx, map[string]*string{"exec-idle-timeout": &long}); err != nil {
+		t.Fatal(err)
+	}
+	if ov := rs.Overrides(); len(ov) != 0 || rs.ExecIdle() != 15*time.Minute {
+		t.Fatalf("still overridden: %v", ov)
+	}
+}
+
 func TestRuntimeSettingsEdgeBranches(t *testing.T) {
 	ctx := context.Background()
 	var logBuf bytes.Buffer

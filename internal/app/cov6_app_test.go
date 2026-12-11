@@ -144,8 +144,11 @@ func TestCov6MetricsThrottle(t *testing.T) {
 }
 
 func TestCov6HideConnection(t *testing.T) {
-	v := metricsrc.View{Default: &metricsrc.DefaultInfo{Kind: metricsrc.KindVMCluster, URL: "http://secret", AuthType: "bearer"}}
+	v := metricsrc.View{Default: &metricsrc.DefaultInfo{Kind: metricsrc.KindVMCluster, URL: "http://secret", AuthType: "bearer", Username: "u", CustomCA: true, Timeout: "5s"}}
 	got := hideConnection(v)
+	if got.Default != nil && *got.Default != (metricsrc.DefaultInfo{Kind: metricsrc.KindVMCluster}) {
+		t.Errorf("more than the kind: %+v", *got.Default)
+	}
 	if got.Default == nil || got.Default.Kind != metricsrc.KindVMCluster || got.Default.URL != "" || got.Default.AuthType != "" || got.Override != nil {
 		t.Errorf("%+v", got)
 	}

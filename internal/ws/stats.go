@@ -19,7 +19,7 @@ type statsPoll struct {
 
 	// Guarded by Hub.mu.
 	subs      map[*Sub]struct{}
-	last      []byte // last stats body
+	last      *usageFigures // the last ones read
 	linger    *time.Timer
 	lingerGen uint64
 	closed    bool
@@ -51,7 +51,7 @@ func (h *Hub) SubscribeStats(id kube.Identity, s *Sub) error {
 	st.subs[s] = struct{}{}
 	s.st = st
 	if st.last != nil {
-		s.sendBody(st.last)
+		h.sendStatsLocked(st, s)
 	}
 	return nil
 }
@@ -96,7 +96,8 @@ func (h *Hub) runStats(ctx context.Context, st *statsPoll) {
 		delay := h.opt.UsageInterval
 		if listening {
 			pctx, cancel := context.WithTimeout(ctx, h.opt.MetricsTimeout)
-			body, reason := clusterStats(pctx, st.ms)
+			fig := clusterStats(pctx, st.ms)
+			reason := fig.Reason
 			cancel()
 			if ctx.Err() != nil {
 				return
@@ -109,9 +110,16 @@ func (h *Hub) runStats(ctx context.Context, st *statsPoll) {
 			}
 			failing = reason
 			h.mu.Lock()
-			st.last = body
+			if st.closed {
+				h.mu.Unlock()
+				return // the cluster was dropped meanwhile: its figures are too
+			}
+			st.last = &fig
+			if reason == "" {
+				h.recordUsageLocked(st.cluster, *fig.CPU, *fig.Mem)
+			}
 			for s := range st.subs {
-				s.sendBody(body)
+				h.sendStatsLocked(st, s)
 			}
 			h.mu.Unlock()
 		}
@@ -121,21 +129,38 @@ func (h *Hub) runStats(ctx context.Context, st *statsPoll) {
 	}
 }
 
-// clusterStats returns a stats body: summed node usage over summed node
-// allocatable, over the nodes that have both. reason is "" on success.
-func clusterStats(ctx context.Context, ms MetricsSource) (body []byte, reason string) {
+// usageFigures are the header figures of a cluster, in percent; Reason is why
+// there are none.
+type usageFigures struct {
+	CPU, Mem *int64
+	Reason   string
+}
+
+// sendStatsLocked sends the last figures of st to s, the first ones with the
+// hour before them. Only an account that can read the node metrics gets that
+// hour: the figures it follows were read with its own rights.
+func (h *Hub) sendStatsLocked(st *statsPoll, s *Sub) {
+	var hist [][]int64
+	if st.last.Reason == "" && !s.histSent {
+		s.histSent = true
+		hist = h.usage[st.cluster].slots(h.now())
+	}
+	s.sendBody(statsBody(*st.last, hist))
+}
+
+// clusterStats reads the figures: summed node usage over summed node
+// allocatable, over the nodes that have both.
+func clusterStats(ctx context.Context, ms MetricsSource) usageFigures {
 	if ms == nil {
-		return statsBody(nil, nil, reasonUnavailable), reasonUnavailable
+		return usageFigures{Reason: reasonUnavailable}
 	}
 	use, err := ms.NodeMetrics(ctx, kube.Selectors{})
 	if err != nil {
-		r := metricsReason(err)
-		return statsBody(nil, nil, r), r
+		return usageFigures{Reason: metricsReason(err)}
 	}
 	alloc, err := ms.NodeAllocatable(ctx)
 	if err != nil {
-		r := metricsReason(err)
-		return statsBody(nil, nil, r), r
+		return usageFigures{Reason: metricsReason(err)}
 	}
 	var cu, ca, mu, ma int64
 	for name, u := range use {
@@ -147,17 +172,18 @@ func clusterStats(ctx context.Context, ms MetricsSource) (body []byte, reason st
 	}
 	cpu, mem := percent(cu, ca), percent(mu, ma)
 	if cpu < 0 || mem < 0 {
-		return statsBody(nil, nil, reasonUnavailable), reasonUnavailable
+		return usageFigures{Reason: reasonUnavailable}
 	}
-	return statsBody(&cpu, &mem, ""), ""
+	return usageFigures{CPU: &cpu, Mem: &mem}
 }
 
-func statsBody(cpu, mem *int64, reason string) []byte {
+func statsBody(f usageFigures, history [][]int64) []byte {
 	b, _ := json.Marshal(struct {
-		T      string `json:"t"`
-		CPU    *int64 `json:"cpu"`
-		Mem    *int64 `json:"mem"`
-		Reason string `json:"reason,omitempty"`
-	}{"stats", cpu, mem, reason})
+		T       string    `json:"t"`
+		CPU     *int64    `json:"cpu"`
+		Mem     *int64    `json:"mem"`
+		Reason  string    `json:"reason,omitempty"`
+		History [][]int64 `json:"history,omitempty"`
+	}{"stats", f.CPU, f.Mem, f.Reason, history})
 	return b
 }

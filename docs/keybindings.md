@@ -475,7 +475,7 @@ In a cluster **Users**, **Audit log**, **AI**, **Clusters**, **Statistics** and 
 
 ### Users (`:users`, section 1)
 
-There is no toolbar: press `?` to see the keys (a dim `? keys` hint sits at the top right), and `/` filters the table. The selected or hovered row shows small buttons: a user has one `edit` button, which opens the Edit user modal (its groups, 2FA and status, then edit groups, reset password, reset 2FA, sign out, clear sign-in waits while it has some, enable or disable, remove from the group in the tree, and delete, each with its key; the keys work in the modal too, Tab moves between the buttons, Esc or a click outside closes it); a group has info, add member and delete (fold with `h` `l`). In the tree, members hang under their group with `├─`, the last one with `└─`. The table fits the pane: long ACCESS text ends in an ellipsis (the full text is the tooltip). A column header click or `N` `S` sorts the tree: groups among themselves and the users inside each group, so a user always stays under its group. A click selects a row, a double click does what `Enter` does, and the confirm dialogs stay. Your own account has no buttons (you cannot change it here). The buttons never take the keyboard focus.
+Above the table are `create user (a)`, `create group (n)`, the view switch `view: tree (v)` / `view: flat (v)` and `ⓘ Roles (i)`; press `?` to see all keys, and `/` filters the table. A right click on a row opens its menu: a user row has only the actions on the user, a group row only those on the group. The selected or hovered row shows small buttons: a user has one `edit` button, which opens the Edit user modal (its groups, 2FA and status, then edit groups, reset password, reset 2FA, sign out, clear sign-in waits while it has some, enable or disable, remove from the group in the tree, and delete, each with its key; the keys work in the modal too, Tab moves between the buttons, Esc or a click outside closes it); a group has info, add member and delete (fold with `h` `l`). In the tree, members hang under their group with `├─`, the last one with `└─`. The table fits the pane: long ACCESS text ends in an ellipsis (the full text is the tooltip). A column header click or `N` `S` sorts the tree: groups among themselves and the users inside each group, so a user always stays under its group. A click selects a row, a double click does what `Enter` does, and the confirm dialogs stay. Your own account has no buttons (you cannot change it here). The buttons never take the keyboard focus.
 
 | Key | Action |
 |---|---|
@@ -486,13 +486,13 @@ There is no toolbar: press `?` to see the keys (a dim `? keys` hint sits at the 
 | `t` | Reset two-factor: the authenticator, the passkeys and the recovery codes go, the user sets up a new factor at the next sign-in |
 | `x` | End the user's sessions |
 | `Ctrl-d` | Delete (type the name to confirm) |
-| `v` | Groups tree / flat list |
+| `v` | Groups tree / flat list (also the `view:` button above the table) |
 | `h` `l` `←` `→` | Fold / unfold a group |
 | `n` | New group |
 | `i` | What a group can do: the group under the cursor (a user: their first group), with its limits, its rows per cluster and what the STATUS and ACCESS warnings mean; pages `2` `3` `4` add the access-table roles, a comparison of the built-in groups and the table's columns. Also `ⓘ Roles` above the table, `info` on a group row, `ⓘ` or `i` beside a group in the user dialogs and in the add-members dialog. `Esc` or a click outside closes |
-| `m` | Add members to the group. The dialog also has `<New user>` (`a` outside the filter field): the add-user dialog opens over it with the group ticked, shows the enrollment link once, and returns with the new user listed as added. `Esc` closes the topmost dialog |
+| `m` | Add members to the group (on a group row). The dialog also has `<New user>` (`a` outside the filter field): the add-user dialog opens over it with the group ticked, shows the enrollment link once, and returns with the new user listed as added. `Esc` closes the topmost dialog |
 | `-` | Remove the user from the group |
-| `D` | Delete the group |
+| `D` | Delete the group (on a group row) |
 
 Every change needs a two-factor verification from the last 5 minutes; k9w asks for it when it is older. Your own account, marked `(*)`, cannot be changed here.
 

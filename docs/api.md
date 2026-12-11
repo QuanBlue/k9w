@@ -852,12 +852,17 @@ See `docs/decisions/0003-metrics.md`.
 {"op":"stats","id":"s"}
 // server -> client, at once and then every 15 s while subscribed
 {"id":"s","t":"stats","cpu":23,"mem":36}   // percent of allocatable, integers
+{"id":"s","t":"stats","cpu":23,"mem":36,"history":[[20,35],null,[23,36]]}   // the first figures
 {"id":"s","t":"stats","cpu":null,"mem":null,"reason":"metrics_unavailable"}
 ```
 
 - `cpu` / `mem`: sum of node usage over sum of node allocatable, rounded, across nodes
   the user may read. `null` with a `reason` when metrics-server is missing
   (`metrics_unavailable`) or the user may not read node metrics (`forbidden`).
+- `history` comes once per subscription, with the first figures: up to 240 `[cpu, mem]` pairs, one per
+  15 s, the current one last, `null` where nothing is known. The server keeps the last hour of every
+  cluster in memory (from the health checks, every minute, and from these polls); it starts again when
+  the pod restarts. A user who may not read node metrics never gets it.
 - Only nodes that have both metrics and allocatable count. Reading
   allocatable needs `list nodes`; without it the reason is `forbidden`. Timeouts and
   other failures give `metrics_unavailable`.
@@ -2586,14 +2591,14 @@ When `{id}` is a remote cluster with an active `*.svc` metrics source and `direc
 
 ## Appendix O. Alerts
 
-Per cluster; absent in dev mode. A super-admin (`k9w:super-admin`) sees and edits every cluster. A cluster admin (`k9w:cluster-admin` of cluster `{id}`) may view `{id}`, toggle its switch, edit its rules and limits (`repeatHours`, `maxPerHour`), and send a test message; setting or clearing its bot token, linking or unlinking its Telegram group, and changing its group assistant settings (`chat`, `privateSecrets`, `identity`, `model`) are `k9w:super-admin` only (`403`). Every other account gets `403`. Bot tokens can be set and cleared, never read.
+Per cluster; absent in dev mode. A super-admin (`k9w:super-admin`) sees and edits every cluster. A cluster admin (`k9w:cluster-admin` of cluster `{id}`) may view `{id}`, toggle its switch, edit its rules and limits (`repeatHours`, `maxPerHour`), and send a test message; setting or clearing its bot token, linking or unlinking its Telegram group, and changing its group assistant settings (`chat`, `privateSecrets`, `secretsInChat`, `identity`, `model`) are `k9w:super-admin` only (`403`). Every other account gets `403`. Bot tokens can be set and cleared, never read.
 
 | Route | Needs | Answer |
 |---|---|---|
 | `GET /api/admin/alerts` | super-admin or cluster-admin | the overview below: one summary row per cluster the caller administers (`clusters` and `superAdmin`) |
 | `GET /api/admin/clusters/{id}/alerts` | super-admin or cluster-admin of `{id}` | the cluster view below (`404 unknown_cluster` when `{id}` does not exist) |
 | `PUT /api/admin/clusters/{id}/alerts/enabled` | scoped admin, CSRF, step-up | body `{"enabled":true\|false}`: the cluster's switch, for every replica, without a restart; the view |
-| `PUT /api/admin/clusters/{id}/alerts/settings` | scoped admin, CSRF, step-up | the stored settings (`400 invalid_settings`); changing `chat`, `privateSecrets`, `identity` or `model` needs `k9w:super-admin` (`403`) |
+| `PUT /api/admin/clusters/{id}/alerts/settings` | scoped admin, CSRF, step-up | the stored settings (`400 invalid_settings`); changing `chat`, `privateSecrets`, `secretsInChat`, `identity` or `model` needs `k9w:super-admin` (`403`) |
 | `PUT /api/admin/clusters/{id}/alerts/token` | super-admin, CSRF, step-up | body `{"token":"123456:ABC…"}`; the view. `400 invalid_token`, `409 token_from_file` (when a deployment Secret/file wins for `{id}`), `501 token_unavailable` |
 | `POST /api/admin/clusters/{id}/alerts/token/test` | super-admin, CSRF | body `{"token":"123456:ABC…"}`; checks the candidate token via Telegram `getMe` without storing it. Returns `{"ok":true,"botName":"…","ms":…}` or `{"ok":false,"error":"…"}`; `400 invalid_token`, `429 rate_limited` |
 | `DELETE /api/admin/clusters/{id}/alerts/token` | super-admin, CSRF, step-up | clears the console token of `{id}`; the view. `409 token_from_file` |
@@ -2601,7 +2606,7 @@ Per cluster; absent in dev mode. A super-admin (`k9w:super-admin`) sees and edit
 | `DELETE /api/admin/clusters/{id}/alerts/link` | super-admin, CSRF, step-up | `204` |
 | `POST /api/admin/clusters/{id}/alerts/test` | scoped admin, CSRF | `204`; `409 not_linked`, `502 telegram_failed`, `429 rate_limited` (6 a minute) |
 
-While a cluster's alerts are off, `link-code` and `test` answer `409 alerts_disabled`; the switch, settings, token and unlink routes still work so a cluster can be configured before turning it on. `--alerts` / `alerts.enabled` is the default of the primary cluster's switch (`enabledSource: "deployment"`); remote clusters default to off (`enabledSource: "default"`). Once changed in the console, the stored switch wins (`enabledSource: "web"`). Each cluster's console bot token is sealed with AES-256-GCM bound to that cluster id and is never returned in an answer. Audit lines (`alert_switch`, `alert_token`, `alert_settings`, `telegram_link_code`, `telegram_link`, `telegram_unlink`, `alert_test`, `telegram_question`) carry `cluster=<id>` and never carry the token.
+While a cluster's alerts are off, `link-code` and `test` answer `409 alerts_disabled`; the switch, settings, token and unlink routes still work so a cluster can be configured before turning it on. `--alerts` / `alerts.enabled` is the default of the primary cluster's switch (`enabledSource: "deployment"`); remote clusters default to off (`enabledSource: "default"`). Once changed in the console, the stored switch wins (`enabledSource: "web"`); setting it back to the default value drops the stored switch, so the deployment decides again. The right-sizing switch of a cluster and the live settings (`PUT /api/admin/settings`) work the same way. Each cluster's console bot token is sealed with AES-256-GCM bound to that cluster id and is never returned in an answer. Audit lines (`alert_switch`, `alert_token`, `alert_settings`, `telegram_link_code`, `telegram_link`, `telegram_unlink`, `alert_test`, `telegram_question`) carry `cluster=<id>` and never carry the token.
 
 Overview (`GET /api/admin/alerts`):
 
@@ -2638,11 +2643,11 @@ Settings:
           "oomkilled":{"enabled":true},"podfailed":{"enabled":true,"threshold":10},
           "nodenotready":{"enabled":true,"threshold":5},"pvcusage":{"enabled":false,"threshold":90},
           "certexpiry":{"enabled":false,"threshold":14},"security":{"enabled":true}},
- "repeatHours":4,"maxPerHour":20,"chat":true,"privateSecrets":false,
+ "repeatHours":4,"maxPerHour":20,"chat":true,"privateSecrets":false,"secretsInChat":false,
  "identity":{"role":"viewer","namespaces":[]},"model":""}
 ```
 
-Thresholds are minutes (`podfailed`, `nodenotready`), percent (`pvcusage`) and days (`certexpiry`). `role` is `viewer`, `editor` or `admin`; empty `namespaces` means every namespace the role allows; empty `model` means the first usable one. `privateSecrets` defaults to `false` and is `k9w:super-admin` only; turning it on also requires `--feature-secret-reveal` (`feature-secret-reveal`) for one-time Secret links to be redeemed.
+Thresholds are minutes (`podfailed`, `nodenotready`), percent (`pvcusage`) and days (`certexpiry`). `role` is `viewer`, `editor` or `admin`; empty `namespaces` means every namespace the role allows; empty `model` means the first usable one. `privateSecrets` defaults to `false` and is `k9w:super-admin` only; turning it on also requires `--feature-secret-reveal` (`feature-secret-reveal`) for one-time Secret links to be redeemed. `secretsInChat` (also super-admin only, default `false`) needs `privateSecrets`: the bot then sends the values in the private chat and deletes the message after a minute.
 
 ### Telegram pairing and one-time Secret links
 

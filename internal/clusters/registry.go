@@ -118,6 +118,8 @@ type Options struct {
 	MonitorMaxBackoff time.Duration
 	// OnState is told once when a cluster goes down or comes back.
 	OnState StateChange
+	// OnUsage is told the CPU and memory of a cluster after each check that read them.
+	OnUsage UsageRead
 	// HomeUID replaces the lookup of the UID of the kube-system namespace of the
 	// cluster k9w runs in, for tests. "" means unknown.
 	HomeUID func(context.Context) string
@@ -433,6 +435,14 @@ func (r *Registry) OnStateChange(fn StateChange) {
 	r.wmu.Lock()
 	defer r.wmu.Unlock()
 	r.opt.OnState = fn
+}
+
+// OnUsageRead sets the function called after each check that read the CPU and
+// memory of a cluster. Call it before StartMonitor.
+func (r *Registry) OnUsageRead(fn UsageRead) {
+	r.wmu.Lock()
+	defer r.wmu.Unlock()
+	r.opt.OnUsage = fn
 }
 
 // Writable reports whether clusters can be added.

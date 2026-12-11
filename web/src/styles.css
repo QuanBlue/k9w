@@ -88,6 +88,8 @@
 }
 
 :root {
+  /* warnings in words: yellower than --pending, so that they do not look like an error */
+  --msg-warn: light-dark(color-mix(in srgb, var(--pending) 70%, #6b6000), color-mix(in srgb, var(--pending) 45%, #ffe45c));
   /* The QR code stays dark on light in every theme so cameras can read it. */
   --qr-bg: #ffffff;
   --qr-fg: #000000;
@@ -1068,21 +1070,12 @@ body.splitting .admin-main {
 }
 .banner.err {
   color: var(--error);
-  border-color: color-mix(in srgb, var(--error) 45%, var(--sep));
-  border-left-color: var(--error);
-  background: color-mix(in srgb, var(--error) 10%, var(--bg));
 }
 .banner.warn {
-  color: var(--pending);
-  border-color: color-mix(in srgb, var(--pending) 45%, var(--sep));
-  border-left-color: var(--pending);
-  background: color-mix(in srgb, var(--pending) 10%, var(--bg));
+  color: var(--msg-warn);
 }
 .banner.info {
   color: var(--dim);
-  border-color: color-mix(in srgb, var(--info-label) 35%, var(--sep));
-  border-left-color: var(--info-label);
-  background: color-mix(in srgb, var(--info-label) 8%, var(--bg));
   /* The class "info" is also the header's two-column grid (.info): a banner is a paragraph, and
      with the grid every <code> in it became a column of its own. */
   display: block;
@@ -2356,6 +2349,27 @@ button.link:hover {
 .flash {
   cursor: pointer;
 }
+/* A warning or an error is a box over the status line: all of it can be read. The element itself
+   keeps its place in the line. */
+.flash-warn,
+.flash-err {
+  align-self: stretch;
+  min-height: var(--row-h);
+  overflow: visible;
+  white-space: normal;
+  text-align: left;
+}
+.flash-warn > .flash-body,
+.flash-err > .flash-body {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 4px);
+  z-index: 29;
+  width: max-content;
+  max-width: min(100%, 100ch);
+  max-height: 40vh;
+  overflow: auto;
+}
 /* A message opened in full: over the status line, wrapped, until Esc or a click. */
 .flash-full {
   position: absolute;
@@ -2410,10 +2424,109 @@ button.link:hover {
   color: var(--std);
 }
 .flash-warn {
-  color: var(--pending);
+  color: var(--msg-warn);
 }
 .flash-err {
   color: var(--error);
+}
+/* ---- Warnings and errors: an icon for the level, its colour, one sentence a line (Message.tsx) ---- */
+.msg {
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.msg-line {
+  display: block;
+  white-space: pre-wrap;
+}
+.msg-subject {
+  white-space: pre-wrap;
+}
+.flash-warn .msg-subject,
+.warn .msg-subject {
+  color: var(--msg-warn);
+}
+.flash-err .msg-subject,
+.err .msg-subject,
+.auth-err .msg-subject {
+  color: var(--error);
+}
+/* The icons: text glyphs (U+FE0E), never an emoji; not read out (the role says the level). */
+.flash-warn > .flash-body::before,
+.flash-full.flash-warn::before,
+.banner.warn::before,
+.cl-warn:not(.cl-note)::before,
+.cl-test-warn:not(:empty)::before,
+.us-warn::before,
+p.confirm-warn:not(:empty)::before {
+  content: "\26a0\fe0e" / "";
+  color: var(--msg-warn);
+}
+.flash-err > .flash-body::before,
+.flash-full.flash-err::before,
+.banner.err::before,
+.cl-err:not(.cl-hint):not(:empty)::before,
+.auth-err:not(:empty)::before,
+.set-problem:not(:empty)::before,
+.cl-lasterr::before {
+  content: "\2716\fe0e" / "";
+  color: var(--error);
+}
+.banner.info::before {
+  content: "\2139\fe0e" / "";
+  color: var(--info-label);
+}
+.cl-err:not(.cl-hint)::before,
+.cl-test-warn::before,
+.set-problem::before,
+.cl-lasterr::before {
+  margin-right: 1ch;
+  font-weight: normal;
+}
+/* With a frame: the icon has a column of its own, so wrapped lines stay aligned. */
+.flash-warn > .flash-body,
+.flash-err > .flash-body,
+.flash-full.flash-warn,
+.flash-full.flash-err,
+.banner,
+.cl-warn:not(.cl-note),
+.us-warn,
+p.confirm-warn:not(:empty),
+.auth-err:not(:empty) {
+  --msg: var(--msg-warn);
+  padding: 6px 12px 6px 4.5ch;
+  border: 1px solid color-mix(in srgb, var(--msg) 45%, var(--sep));
+  border-left: 4px solid var(--msg);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--msg) 12%, var(--bg));
+}
+.flash-err > .flash-body,
+.flash-full.flash-err,
+.banner.err,
+.auth-err:not(:empty) {
+  --msg: var(--error);
+}
+.banner.info {
+  --msg: var(--info-label);
+}
+.banner,
+.cl-warn:not(.cl-note),
+.us-warn,
+p.confirm-warn:not(:empty),
+.auth-err:not(:empty) {
+  position: relative;
+}
+.flash-warn > .flash-body::before,
+.flash-err > .flash-body::before,
+.flash-full.flash-warn::before,
+.flash-full.flash-err::before,
+.banner::before,
+.cl-warn:not(.cl-note)::before,
+.us-warn::before,
+p.confirm-warn:not(:empty)::before,
+.auth-err:not(:empty)::before {
+  position: absolute;
+  left: 1.5ch;
+  font-weight: bold;
 }
 .conn {
   color: var(--dim);
@@ -3053,7 +3166,7 @@ input[type="checkbox"]:not(.k-check-in):disabled {
   font-weight: bold;
 }
 .confirm-warn {
-  color: var(--pending);
+  color: var(--msg-warn);
 }
 /* The delete dialog's propagation choice. */
 .propagation-row {
@@ -4085,7 +4198,7 @@ input[type="checkbox"]:not(.k-check-in):disabled {
   color: var(--error);
 }
 .cl-warn {
-  color: var(--pending);
+  color: var(--msg-warn);
   padding: 6px 10px;
   border: 1px solid color-mix(in srgb, var(--pending) 40%, var(--sep));
   border-left: 3px solid var(--pending);
@@ -4116,7 +4229,7 @@ input[type="checkbox"]:not(.k-check-in):disabled {
   color: var(--dim);
 }
 .cl-test-warn {
-  color: var(--pending);
+  color: var(--msg-warn);
 }
 
 /* "k9w was updated": a button that stays until the page is reloaded; it never reloads by itself */
@@ -4412,9 +4525,7 @@ input[type="checkbox"]:not(.k-check-in):disabled {
 }
 /* Sign-in waits and an untrusted proxy, in the bar of the Users view. */
 .us-warn {
-  color: var(--pending);
-  border-left: 2px solid var(--pending);
-  padding: 2px 0 2px 1ch;
+  color: var(--msg-warn);
 }
 .hdr-role {
   color: var(--pending);
@@ -5324,13 +5435,45 @@ mark.fh {
 }
 .ce-ai-models {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(26ch, 1fr));
-  gap: 6px 12px;
-  padding: 8px 10px;
-  margin-top: 4px;
-  border: 1px solid var(--sep);
+  grid-template-columns: repeat(auto-fill, minmax(min(36ch, 100%), 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+.ce-ai-pick {
+  scroll-margin: 8px;
+}
+/* One model: name and provider on the first line, the id the provider knows it by under them. */
+.k-check.ce-ai-card {
+  display: flex;
+  margin-left: 0;
+  padding: 6px 10px;
+  border-color: var(--sep);
   border-radius: 3px;
-  background: var(--bg);
+}
+.k-check.ce-ai-card.k-check-on {
+  border-color: color-mix(in srgb, var(--on) 55%, var(--sep));
+  background: color-mix(in srgb, var(--on) 8%, var(--bg));
+}
+.ce-ai-card .k-check-label {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.ce-ai-name,
+.ce-ai-id {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ce-ai-name {
+  color: var(--title);
+}
+.ce-ai-prov,
+.ce-ai-id {
+  color: var(--dim);
+}
+.ce-ai-id {
+  grid-column: 1 / -1;
 }
 .ce-ai-tools {
   display: flex;

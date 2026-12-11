@@ -46,6 +46,8 @@ export interface AlertSettings {
   maxPerHour: number;
   chat: boolean;
   privateSecrets?: boolean;
+  /** Values in the private chat, deleted after a minute, instead of links. */
+  secretsInChat?: boolean;
   identity: { role: Role; namespaces: string[] };
   model: string;
 }
@@ -56,6 +58,8 @@ export interface AlertSettingsPatch {
   maxPerHour?: number;
   chat?: boolean;
   privateSecrets?: boolean;
+  /** Values in the private chat, deleted after a minute, instead of links. */
+  secretsInChat?: boolean;
   identity?: { role: Role; namespaces: string[] };
   model?: string;
 }

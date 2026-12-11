@@ -68,6 +68,10 @@ const REFRESH_MS = 5000;
 /** A new group gets a custom access row, which can grant cluster-admin rights. */
 const GROUP_CREATE_ADMIN_ONLY = "only members of k9w:super-admin can create a group (it gets a custom access row)";
 
+/** The actions on an account, and on a group: the menu of a row offers only those of its kind. */
+const USER_ACTIONS: readonly Action[] = ["userAdd", "userGroups", "userToggle", "userPassword", "userReset2fa", "userRevoke", "userUnlock", "userDelete", "memberRemove"];
+const GROUP_ACTIONS: readonly Action[] = ["groupAdd", "groupMembers", "groupDelete"];
+
 /** The route resource of the view: /ns/_/users. */
 export const USERS_RES = "users";
 
@@ -394,11 +398,29 @@ export function UsersView(): JSX.Element {
     return c.user;
   }
 
-  /** The group under the cursor (the group row, or the group a user is listed under). */
+  /** The group whose row is under the cursor; on a user row the group actions do nothing but say so. */
   function groupHere(what: string): AdminGroup | undefined {
-    const g = cur()?.group;
-    if (!g) env.flash(`${what}: ${tree() ? "select a group or one of its users" : "this is the flat list; press v for the groups tree"}`, "warn");
-    return g;
+    const c = cur();
+    if (c?.group && !c.user) return c.group;
+    env.flash(`${what}: ${tree() ? "select a group" : "this is the flat list; press v for the groups tree"}`, "warn");
+    return undefined;
+  }
+
+  /** The right-click menu of the row under the cursor: a user's actions or a group's, never both. */
+  function rowMenu(): { hidden: readonly Action[]; labels: Partial<Record<Action, string>> } {
+    const c = cur();
+    if (c?.group && !c.user) {
+      const hidden: Action[] = [...USER_ACTIONS];
+      if (env.me.inCluster) hidden.push("groupAdd");
+      if (c.group.builtin || c.group.chart) hidden.push("groupDelete");
+      return { hidden, labels: { select: collapsed().has(c.group.name) ? "Unfold group" : "Fold group" } };
+    }
+    // Enter on a user does what e does: one entry is enough.
+    const hidden: Action[] = [...GROUP_ACTIONS, "select"];
+    if (scoped) hidden.push("userGroups");
+    if (!c?.group) hidden.push("memberRemove");
+    if (!c?.user || !waiting().has(c.user.username)) hidden.push("userUnlock");
+    return { hidden, labels: { userGroups: "Change the user's groups", userToggle: c?.user?.disabled ? "Enable" : "Disable", ...(c?.group ? { memberRemove: `Remove from ${c.group.name}` } : {}) } };
   }
 
   function confirm(d: Omit<Extract<Dlg, { k: "confirm" }>, "k">) {
@@ -666,11 +688,18 @@ export function UsersView(): JSX.Element {
     if (e !== null && !rowUser(e).user) setEditing(null);
   });
 
-  /** Top toolbar actions: create user (a) and, in local super-admin mode, create group (g). */
+  /** Top toolbar actions: create user (a), in local super-admin mode create group (n), and the tree or flat view (v). */
   function toolbar(): BarItem[] {
     return [
       { key: "a", label: "create user", title: "Create a new user account (a)", onClick: () => act({ action: "userAdd" } as Binding) },
-      { key: "g", label: "create group", title: "Create a new group (g)", hidden: scoped || !!env.me.inCluster, onClick: () => act({ action: "groupAdd" } as Binding) },
+      { key: "n", label: "create group", title: "Create a new group (n)", hidden: scoped || !!env.me.inCluster, onClick: () => act({ action: "groupAdd" } as Binding) },
+      {
+        key: "v",
+        label: tree() ? "view: tree" : "view: flat",
+        title: tree() ? "Switch to the flat list of users (v)" : "Switch to the groups tree (v)",
+        hidden: glist() === null,
+        onClick: switchMode,
+      },
     ];
   }
 
@@ -718,6 +747,7 @@ export function UsersView(): JSX.Element {
       labels: { select: tree() ? "Fold group / Edit groups" : "Edit groups" },
       helpTitle: "Users",
       act,
+      rowMenu,
       filter: { value: m.filter, set: m.setFilter, label: "Filter" },
     }),
   );

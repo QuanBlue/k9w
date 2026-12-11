@@ -141,23 +141,24 @@ func (g groupAssistant) reader(cluster string, id alerts.GroupIdentity, privateS
 }
 
 // privateReader is the cluster view of a paired person in private chat: their
-// own cluster access and RBAC, protected namespaces, still read-only and still
-// never reading Secrets.
-func (g groupAssistant) privateReader(cluster string, user kube.Identity, privateSecrets bool, onSecretRefused func(ns, name string)) (kube.Identity, ai.Reader, error) {
+// own cluster access and RBAC, protected namespaces, and never reading Secrets.
+// cards is the same view with nothing taken out: it serves what only k9w's web
+// UI shows this person, the card of a proposal.
+func (g groupAssistant) privateReader(cluster string, user kube.Identity, privateSecrets bool, onSecretRefused func(ns, name string)) (id kube.Identity, cards, guarded ai.Reader, err error) {
 	user.Cluster = cluster
 	if user.Cluster == clusters.DefaultID {
 		user.Cluster = ""
 	}
 	res, err := g.reg.Resolve(user)
 	if err != nil {
-		return kube.Identity{}, nil, err
+		return kube.Identity{}, nil, nil, err
 	}
 	c, err := res.Factory.For(res.Identity)
 	if err != nil {
-		return kube.Identity{}, nil, err
+		return kube.Identity{}, nil, nil, err
 	}
 	r := protect.ForConfig(g.cfg).WithMaybeHome(g.reg.MaybeHome).GuardReader(res.Identity, c.ReadOnly())
-	return res.Identity, alerts.GuardReaderWith(r, alerts.GuardOptions{
+	return res.Identity, r, alerts.GuardReaderWith(r, alerts.GuardOptions{
 		PrivateChat:     true,
 		PrivateSecrets:  privateSecrets,
 		OnSecretRefused: onSecretRefused,
@@ -175,10 +176,10 @@ func (g groupAssistant) Ask(ctx context.Context, q alerts.Question) alerts.Answe
 		mu.Unlock()
 	}
 	var kid kube.Identity
-	var r ai.Reader
+	var r, cards ai.Reader
 	var err error
 	if q.PrivateUser != nil {
-		kid, r, err = g.privateReader(q.Cluster, *q.PrivateUser, q.PrivateSecrets, onRefused)
+		kid, cards, r, err = g.privateReader(q.Cluster, *q.PrivateUser, q.PrivateSecrets, onRefused)
 		if err != nil {
 			return alerts.Answer{Text: "You do not have access to this cluster."}
 		}
@@ -196,11 +197,12 @@ func (g groupAssistant) Ask(ctx context.Context, q alerts.Question) alerts.Answe
 	}
 	a := g.ai.AskService(ctx, ai.ServiceQuestion{
 		Identity: kid, Reader: r, Conv: q.Conv, Model: q.Model, Text: q.Text, Data: q.Data, Asker: q.Asker,
+		Cards: cards, NodeMetrics: q.PrivateUser == nil && len(q.Identity.Namespaces) == 0,
 	})
 	mu.Lock()
 	ref := refused
 	mu.Unlock()
-	return alerts.Answer{Conv: a.Conv, Text: a.Text, Tools: a.Tools, RefusedSecret: ref}
+	return alerts.Answer{Conv: a.Conv, Text: a.Text, Tools: a.Tools, RefusedSecret: ref, Proposal: a.Proposal}
 }
 
 func (g groupAssistant) Models() []string { return g.ai.UsableModels(alerts.Username) }
@@ -580,6 +582,7 @@ type alertSettingsInput struct {
 	MaxPerHour     *int                   `json:"maxPerHour"`
 	Chat           *bool                  `json:"chat"`
 	PrivateSecrets *bool                  `json:"privateSecrets"`
+	SecretsInChat  *bool                  `json:"secretsInChat"`
 	Identity       *alerts.GroupIdentity  `json:"identity"`
 	Model          *string                `json:"model"`
 }
@@ -615,6 +618,7 @@ func (s *alertsAPI) putSettings(w http.ResponseWriter, r *http.Request, sess aut
 	if !auth.ScopeOf(r).Super {
 		if (in.Chat != nil && *in.Chat != cur.Chat) ||
 			(in.PrivateSecrets != nil && *in.PrivateSecrets != cur.PrivateSecrets) ||
+			(in.SecretsInChat != nil && *in.SecretsInChat != cur.SecretsInChat) ||
 			(in.Model != nil && *in.Model != cur.Model) ||
 			(in.Identity != nil && !sameGroupIdentity(*in.Identity, cur.Identity)) {
 			s.record(r, sess, audit.AlertSettings, id, audit.Denied, "reason="+auth.ErrClusterAdminRequired.Code)
@@ -640,6 +644,9 @@ func (s *alertsAPI) putSettings(w http.ResponseWriter, r *http.Request, sess aut
 	}
 	if in.PrivateSecrets != nil {
 		next.PrivateSecrets = *in.PrivateSecrets
+	}
+	if in.SecretsInChat != nil {
+		next.SecretsInChat = *in.SecretsInChat
 	}
 	if in.Identity != nil {
 		next.Identity = *in.Identity
@@ -674,6 +681,9 @@ func alertSummary(s alerts.Settings) string {
 	priv := "off"
 	if s.PrivateSecrets {
 		priv = "on"
+		if s.SecretsInChat {
+			priv = "chat"
+		}
 	}
 	return fmt.Sprintf("rules=%s role=%s ns=%d chat=%s privateSecrets=%s repeat=%dh max=%d",
 		strings.Join(on, ","), s.Identity.Role, len(s.Identity.Namespaces), chat, priv, s.RepeatHours, s.MaxPerHour)

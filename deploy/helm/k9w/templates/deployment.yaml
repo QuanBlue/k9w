@@ -48,7 +48,10 @@
 {{- $alertsValueTokens := not (empty (include "k9w.alertsValueTokens" . | fromJson)) -}}
 {{- $alertsToken := not (empty $tg.existingSecret) -}}
 {{- $alertsTokensDir := or $alertsValueTokens (not (empty $tg.existingTokensSecret)) -}}
-{{- $alertsConfigured := or $alerts.enabled $alertsToken $alertsTokensDir -}}
+{{- $alertsRate := $alerts.rateLimit | default dict -}}
+{{- /* Alerts can be turned on in the console too, so values that are not the defaults are always passed. */ -}}
+{{- $alertsTuned := or $alerts.publicURL (ne (toString ($tg.pollTimeout | default "30s")) "30s") (ne (toString ($alertsRate.questionsPerHour | default 20)) "20") (ne (toString ($alertsRate.questionsPerUserPerMinute | default 5)) "5") -}}
+{{- $alertsConfigured := or $alerts.enabled $alertsToken $alertsTokensDir $alertsTuned -}}
 {{- $clusters := .Values.clusters | default dict -}}
 {{- $clustersPlan := include "k9w.clustersPlan" . | fromJson -}}
 {{- $clustersFile := $clustersPlan.enabled -}}
@@ -289,7 +292,7 @@ spec:
             - name: K9W_BACKUP_S3_BUCKET
               value: {{ $ob.bucket | quote }}
             - name: K9W_BACKUP_S3_PREFIX
-              value: {{ $ob.prefix | default "k9w/" | quote }}
+              value: {{ if kindIs "invalid" $ob.prefix }}"k9w/"{{ else }}{{ $ob.prefix | default "/" | quote }}{{ end }}
             - name: K9W_BACKUP_S3_REGION
               value: {{ $ob.region | default "us-east-1" | quote }}
             - name: K9W_BACKUP_S3_PATH_STYLE

@@ -214,7 +214,15 @@ func (c *client) getUpdates(ctx context.Context, offset int64, wait time.Duratio
 // send posts one message in HTML parse mode and returns its id. When Telegram
 // cannot parse the markup, or refuses a link button, it is sent again without.
 func (c *client) send(ctx context.Context, chat int64, html string, replyTo int64, buttons []button) (int64, error) {
+	return c.sendAs(ctx, chat, html, replyTo, buttons, false)
+}
+
+// sendAs is send; guarded keeps Telegram apps from forwarding or saving it.
+func (c *client) sendAs(ctx context.Context, chat int64, html string, replyTo int64, buttons []button, guarded bool) (int64, error) {
 	p := map[string]any{"chat_id": chat, "text": html, "parse_mode": "HTML", "disable_web_page_preview": true}
+	if guarded {
+		p["protect_content"] = true
+	}
 	if replyTo != 0 {
 		p["reply_to_message_id"] = replyTo
 		p["allow_sending_without_reply"] = true
@@ -267,10 +275,15 @@ func (c *client) typing(ctx context.Context, chat int64) {
 }
 
 // deleteMessage removes a sensitive message (OTP or /pair code) on a best-effort
-// basis. Errors are ignored: tidying is not the security boundary.
-func (c *client) deleteMessage(ctx context.Context, chat, msgID int64) {
+// basis: tidying is not the security boundary. It reports whether Telegram
+// removed it; in a group that needs an admin bot that may delete messages.
+func (c *client) deleteMessage(ctx context.Context, chat, msgID int64) bool {
 	if msgID == 0 {
-		return
+		return false
 	}
-	_ = c.call(ctx, "deleteMessage", map[string]any{"chat_id": chat, "message_id": msgID}, nil)
+	return c.removeMessage(ctx, chat, msgID) == nil
+}
+
+func (c *client) removeMessage(ctx context.Context, chat, msgID int64) error {
+	return c.call(ctx, "deleteMessage", map[string]any{"chat_id": chat, "message_id": msgID}, nil)
 }

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -347,4 +348,76 @@ func (s *telegramAPI) handleRedeemSecret(w http.ResponseWriter, r *http.Request)
 			return nil
 		},
 	})
+}
+
+// chatResponse keeps what the server answers, for a caller that is not HTTP.
+type chatResponse struct {
+	header http.Header
+	status int
+	body   bytes.Buffer
+}
+
+func (r *chatResponse) Header() http.Header { return r.header }
+func (r *chatResponse) WriteHeader(code int) {
+	if r.status == 0 {
+		r.status = code
+	}
+}
+
+func (r *chatResponse) Write(b []byte) (int, error) {
+	r.WriteHeader(http.StatusOK)
+	return r.body.Write(b)
+}
+
+// revealForChat reads a Secret that is shown in a private Telegram chat. It
+// passes the same gates as a redeemed link, and the switch that allows values
+// in the chat, and is audited as secret_reveal with via=telegram-chat.
+func (s *telegramAPI) revealForChat(ctx context.Context, t alerts.SecretTicket) (map[string][]byte, error) {
+	detail := fmt.Sprintf("via=telegram-chat tg_user=%d", t.TGUserID)
+	acct, valid, err := s.alerts.ValidateWindow(ctx, t.Username, t.TGUserID, t.UserID, t.Epoch, t.TOTPHash)
+	if err != nil || !valid {
+		ev := audit.Event{
+			Time: s.now(), User: t.Username, Action: audit.SecretReveal, Resource: "v1/secrets",
+			Namespace: t.Namespace, Name: t.Name, Outcome: audit.Failure, Detail: detail + " cluster=" + t.Cluster,
+		}
+		if err == nil {
+			ev.Outcome, ev.Detail = audit.Denied, ev.Detail+" reason=window_invalid"
+			err = &alerts.RevealRefused{Reason: "your private session is no longer valid; send a new code"}
+		}
+		s.audit.Record(ev)
+		return nil, err
+	}
+	r, err := http.NewRequestWithContext(ctx, http.MethodPost, "/", http.NoBody)
+	if err != nil {
+		return nil, err
+	}
+	w := &chatResponse{header: http.Header{}}
+	s.srv.RevealSecretFor(w, r, server.SecretRedeem{
+		Identity: acct.Identity(), Cluster: t.Cluster, Namespace: t.Namespace, Name: t.Name, Detail: detail,
+		ExtraGate: func(ctx context.Context) error {
+			st, serr := s.alerts.Settings(ctx, t.Cluster)
+			if serr != nil || !st.PrivateSecrets || !st.SecretsInChat {
+				return errors.New("showing Secrets in the private chat is disabled for this cluster")
+			}
+			return nil
+		},
+	})
+	if w.status != http.StatusOK {
+		var e struct {
+			Error struct {
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		if json.Unmarshal(w.body.Bytes(), &e) != nil || e.Error.Message == "" {
+			return nil, fmt.Errorf("reveal answered %d", w.status)
+		}
+		return nil, &alerts.RevealRefused{Reason: e.Error.Message}
+	}
+	var out struct {
+		Data map[string][]byte `json:"data"`
+	}
+	if err := json.Unmarshal(w.body.Bytes(), &out); err != nil {
+		return nil, errors.New("the Secret could not be decoded")
+	}
+	return out.Data, nil
 }

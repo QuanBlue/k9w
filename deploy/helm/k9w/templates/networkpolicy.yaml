@@ -4,6 +4,12 @@
 {{- $tg := (($.Values.alerts | default dict).telegram) | default dict -}}
 {{- $alertsOn := or (($.Values.alerts).enabled) (not (empty $tg.existingSecret)) (not (empty $tg.existingTokensSecret)) (not (empty (include "k9w.alertsValueTokens" . | fromJson))) -}}
 {{- $tgOpen := and (or $alertsOn (not (empty ($np.telegram).to))) (ne (toString ($np.telegram).enabled) "false") -}}
+{{- /* What the values configure, k9w must reach: the ports of the metrics sources and of the model
+providers open by themselves. strict opens nothing that is not asked for. */ -}}
+{{- $metricsPorts := ternary list (include "k9w.metricsPorts" . | fromJsonArray) (default false $np.strict) -}}
+{{- $aiPorts := ternary list (include "k9w.aiPorts" . | fromJsonArray) (default false $np.strict) -}}
+{{- if ($np.metrics).enabled }}{{ $metricsPorts = concat (($np.metrics).ports | default (list 9090 8428)) $metricsPorts }}{{ end -}}
+{{- if and $.Values.ai.enabled ($np.ai).enabled }}{{ $aiPorts = concat (($np.ai).ports | default (list 443)) $aiPorts }}{{ end -}}
 {{- if $np.strict }}
 {{- if not $np.ingressFrom }}{{ fail "networkPolicy.strict: networkPolicy.ingressFrom is empty, so any pod could reach k9w; set it to your ingress controller or gateway pods" }}{{ end }}
 {{- if not $np.apiServer.cidrs }}{{ fail "networkPolicy.strict: networkPolicy.apiServer.cidrs is empty, so egress is open to any address on the API server ports; set it to the API server endpoint IPs" }}{{ end }}
@@ -66,15 +72,15 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
     {{- end }}
-    {{- if and $.Values.ai.enabled $np.ai.enabled }}
-    # The model provider (ai.enabled and networkPolicy.ai.enabled). Without `to`, any
+    {{- if $aiPorts }}
+    # The model providers (ai.config.providers, networkPolicy.ai). Without `to`, any
     # address on these ports.
     - ports:
-        {{- range $np.ai.ports }}
-        - port: {{ . }}
+        {{- range (uniq $aiPorts) }}
+        - port: {{ int . }}
           protocol: TCP
         {{- end }}
-      {{- with $np.ai.to }}
+      {{- with ($np.ai).to }}
       to:
         {{- toYaml . | nindent 8 }}
       {{- end }}
@@ -92,12 +98,12 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
     {{- end }}
-    {{- if ($np.metrics).enabled }}
+    {{- if $metricsPorts }}
     # Per-cluster metrics sources (metrics.clusters or set in Admin > Clusters), used by
     # both AI and Right-sizing. Without `to`, any address on these ports.
     - ports:
-        {{- range (($np.metrics).ports | default (list 9090 8428)) }}
-        - port: {{ . }}
+        {{- range (uniq $metricsPorts) }}
+        - port: {{ int . }}
           protocol: TCP
         {{- end }}
       {{- with ($np.metrics).to }}

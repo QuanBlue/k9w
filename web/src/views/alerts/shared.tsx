@@ -15,6 +15,7 @@ export type RowId =
   | "maxPerHour"
   | "chat"
   | "privateSecrets"
+  | "secretsInChat"
   | "role"
   | "namespaces"
   | "model";
@@ -28,6 +29,7 @@ export const ROWS: readonly RowId[] = [
   "maxPerHour",
   "chat",
   "privateSecrets",
+  "secretsInChat",
   "role",
   "namespaces",
   "model",

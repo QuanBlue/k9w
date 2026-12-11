@@ -42,8 +42,8 @@ func TestRightSizingFlags(t *testing.T) {
 			t.Error(args, "accepted")
 		}
 	}
-	// Bounds do not matter while the feature is off.
-	if _, _, err := parse(nil, "--rightsizing=false", "--rightsizing-retention-days=0"); err != nil {
-		t.Error(err)
+	// While the feature is off they are brought into the bounds: the console can turn it on.
+	if _, v, err := parse(nil, "--rightsizing=false", "--rightsizing-retention-days=90", "--rightsizing-sample-interval=1s"); err != nil || *v != (RightSizing{30 * time.Second, 30}) {
+		t.Error(v, err)
 	}
 }

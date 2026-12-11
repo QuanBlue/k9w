@@ -30,7 +30,7 @@ import {
   emptyMetricsForm,
   isInClusterSvcUrl,
   metricsBody,
-  metricsForm,
+  metricsViewForm,
   metricsProblem,
   metricsTestSummary,
   type MetricsForm,
@@ -381,7 +381,7 @@ export function createMetricsSlice(
     props.onLoadMetrics().then(
       (v) => {
         setMetricsView(v);
-        const form = metricsForm(v.override);
+        const form = metricsViewForm(v);
         setMetricsInit(form);
         setMetricsF(form);
         setMetricsTestedKey("");
@@ -399,8 +399,11 @@ export function createMetricsSlice(
     return metricsRemoving() || isDirty(metricsInit(), metricsF());
   });
 
+  /** The form shows the deployment's source as it is: nothing typed, nothing set here. */
+  const isDeploymentSource = () => metricsView()?.source === "default" && !!metricsInit().url && !isDirty(metricsInit(), metricsF());
+
   async function verifyMetricsConnection(): Promise<boolean> {
-    const body = metricsBody(metricsF());
+    const body = isDeploymentSource() ? null : metricsBody(metricsF());
     const key = JSON.stringify(body);
     setMetricsErr("");
     setMetricsNote("testing…");
@@ -426,7 +429,7 @@ export function createMetricsSlice(
 
   async function runMetricsTest(): Promise<void> {
     if (busy() || metricsTesting() || metricsRemoving()) return;
-    const problem = metricsProblem(metricsF(), metricsStored(), props.cluster.id);
+    const problem = isDeploymentSource() ? "" : metricsProblem(metricsF(), metricsStored(), props.cluster.id);
     if (problem) {
       setMetricsErr(problem);
       return;

@@ -185,7 +185,7 @@ func TestClusterRightSizingPreference(t *testing.T) {
 	if on, set := s.ClusterRightSizing("default"); !set || on {
 		t.Fatalf("default fallback = (%v, %v), want (false, true)", on, set)
 	}
-	if err := s.SetClusterRightSizing(ctx, "prod", true); err != nil {
+	if err := s.SetClusterRightSizing(ctx, "prod", true, false); err != nil {
 		t.Fatal(err)
 	}
 	if on, set := s.ClusterRightSizing("prod"); !set || !on {

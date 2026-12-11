@@ -314,7 +314,12 @@ func (t *turn) prepare() *endInfo {
 	if t.svc != nil {
 		// What is read here leaves the cluster for a chat: redacted always.
 		t.tb = NewToolbox(r, true)
-		t.tools = serviceToolDefs()
+		ms := t.s.metricsFor(t.st, t.id)
+		if ms != nil {
+			ms.Raw, ms.NodesWithoutRBAC = false, t.svc.nodeMetrics
+			t.tb.EnableMetrics(ms)
+		}
+		t.tools = t.svc.toolDefs(ms != nil)
 		return nil
 	}
 	t.tb = NewToolbox(r, t.pc.RedactOn())
@@ -516,7 +521,7 @@ func (t *turn) handleCalls(calls []ToolCall, cutOff bool) *endInfo {
 			res[i] = errResult(c.ID, resCutOff)
 		case over:
 			res[i] = errResult(c.ID, resToolLimit)
-		case t.svc != nil && !slices.Contains(serviceTools, c.Name):
+		case t.svc != nil && !t.svc.may(c.Name):
 			// Not offered, and refused however the model came to call it.
 			res[i] = errResult(c.ID, resNotInChat)
 		case c.Name == ToolAskUser:
@@ -572,7 +577,11 @@ func (t *turn) handleCalls(calls []ToolCall, cutOff bool) *endInfo {
 		}
 		cctx, cancel := context.WithTimeout(t.ctx, proposalReadTTL)
 		var problem string
-		card, problem = t.s.buildCard(cctx, t.id, t.reader, acts[waiting], t.s.now())
+		r := t.reader
+		if t.svc != nil {
+			r = t.svc.cards
+		}
+		card, problem = t.s.buildCard(cctx, t.id, r, acts[waiting], t.s.now())
 		cancel()
 		if t.ctx.Err() != nil {
 			return &endInfo{End: EndStopped, Note: noteStopped}

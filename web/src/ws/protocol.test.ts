@@ -56,6 +56,16 @@ describe("parseFrame", () => {
     expect(parseFrame('{"id":"2","t":"log","lines":["a",123]}')).toEqual({ id: "2", t: "log", lines: ["a", "123"] });
     expect(parseFrame('{"id":"3","t":"exit"}')).toEqual({ id: "3", t: "exit", code: -1 });
     expect(parseFrame('{"id":"4","t":"stats","cpu":12.6,"mem":"bad","reason":"ok"}')).toEqual({ id: "4", t: "stats", cpu: 13, mem: null, reason: "ok" });
+    expect(parseFrame('{"id":"4","t":"stats","cpu":1,"mem":2,"history":[[3,4.4],null]}')).toEqual({
+      id: "4",
+      t: "stats",
+      cpu: 1,
+      mem: 2,
+      history: [
+        { cpu: 3, mem: 4 },
+        { cpu: null, mem: null },
+      ],
+    });
     expect(parseFrame('{"id":"5","t":"ai","ev":"done"}')).toEqual({ id: "5", t: "ai", ev: "done" });
   });
   it("ignores junk", () => {

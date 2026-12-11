@@ -407,7 +407,7 @@ func (m *metricsAPI) putClusterRightSizing(w http.ResponseWriter, r *http.Reques
 	if in.Enabled == nil {
 		return &auth.Error{Status: http.StatusBadRequest, Code: "bad_request", Message: "enabled: true or false"}
 	}
-	if err := m.src.SetClusterRightSizing(r.Context(), id, *in.Enabled); err != nil {
+	if err := m.src.SetClusterRightSizing(r.Context(), id, *in.Enabled, m.deployOn); err != nil {
 		m.record(r, sess, audit.RightSizingSwitch, "clusters", auditName(id), err, "")
 		return m.fail(err)
 	}

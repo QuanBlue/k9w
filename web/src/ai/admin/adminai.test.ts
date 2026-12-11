@@ -728,6 +728,7 @@ describe("AdminAI", () => {
     // Click provider row, trigger reset via keyboard action (button removed from DOM), and delete-key button directly.
     find(m.root, (n) => n.props.id === "aia-row-p0")!.props.onClick();
     expect(find(m.root, (n) => hasClass(n, "aia-reset"))).toBeUndefined();
+    expect(find(m.root, (n) => hasClass(n, "aia-to-helm"))).toBeDefined(); // only while the page hides a file
     m.act("aiaReset");
     expect(textOf(m.root)).toContain("Reset to the file");
     all(m.root, (n) => n.tag === "button").find((b) => textOf(b).includes("Cancel"))!.props.onClick();

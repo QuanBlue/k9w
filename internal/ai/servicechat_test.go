@@ -48,8 +48,8 @@ func TestServiceTurnIsReadOnly(t *testing.T) {
 			t.Errorf("offered tool %s", d.Name)
 		}
 	}
-	if len(req.Tools) != len(serviceTools) {
-		t.Errorf("offered %d tools, want %d", len(req.Tools), len(serviceTools))
+	if len(req.Tools) != len(serviceTools)-1 { // no metrics source: no query_metrics
+		t.Errorf("offered %d tools, want %d", len(req.Tools), len(serviceTools)-1)
 	}
 	if first := req.Messages[0].Text; !strings.Contains(first, "only read") || !strings.Contains(first, "web/api-1") {
 		t.Errorf("preface: %q", first)
@@ -95,5 +95,136 @@ func TestServiceAnswerIsRedacted(t *testing.T) {
 	e.script(stepText("The header is Authorization: Bearer eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJlc2lnbmF0dXJl"))
 	if a := e.askService("", "what is in the log?", ""); strings.Contains(a.Text, "eyJzdWIiOiJ4In0") {
 		t.Fatalf("not redacted: %s", a.Text)
+	}
+}
+
+func TestPrivateTurnProposesForTheWeb(t *testing.T) {
+	e := newEnv(t)
+	e.put("apps/v1/deployments", "default", "web", deployment(3))
+	act := actionJSON("scale", "apps/v1/deployments", "default", "web", `"replicas":5`)
+	e.script(stepCalls("I will scale it.", mkCall("p1", ToolProposeAction, act)))
+	a := e.svc.AskService(context.Background(), ServiceQuestion{
+		Identity: idAlice, Reader: refusingReader{e.rd}, Cards: e.rd, Model: modelRef, Text: "scale web to 5",
+	})
+	if a.Proposal == nil || !a.Proposal.Executable || *a.Proposal.ReplicasTo != 5 || a.Text != "I will scale it." {
+		t.Fatalf("answer: %+v", a)
+	}
+	req := e.prov.req(0)
+	if !slices.ContainsFunc(req.Tools, func(d ToolDef) bool { return d.Name == ToolProposeAction }) {
+		t.Error("propose_action was not offered")
+	}
+	if m := req.Messages[0].Text; !strings.Contains(m, "private chat") || !strings.Contains(m, "terms in English") {
+		t.Errorf("preface: %q", m)
+	}
+	// The person finds the card in their own conversation in the web UI, and only there can it be used.
+	snap, ok := e.svc.Conversation(idAlice, a.Conv)
+	if !ok || snap.Items[len(snap.Items)-1].Proposal == nil {
+		t.Fatalf("the web UI does not see the proposal: %v %+v", ok, snap)
+	}
+	if _, ok := e.svc.Conversation(idGroup, a.Conv); ok {
+		t.Error("somebody else sees the conversation")
+	}
+	finish, err := e.svc.BeginProposal(idAlice, a.Proposal.ID, exOf(*a.Proposal))
+	if err != nil {
+		t.Fatal(err)
+	}
+	finish(OutcomeDone, "")
+
+	// A question card is still refused.
+	e.script(stepCalls("", mkCall("q", ToolAskUser, `{"question":"which?","options":["a","b"]}`)), stepText("ok"))
+	if b := e.svc.AskService(context.Background(), ServiceQuestion{Identity: idAlice, Reader: e.rd, Cards: e.rd, Model: modelRef, Text: "and now?"}); b.Text != "ok" || b.Proposal != nil {
+		t.Fatalf("question: %+v", b)
+	}
+}
+
+// refusingReader is a chat guard that hides objects: a card must not depend on it.
+type refusingReader struct{ Reader }
+
+func (refusingReader) GetObject(context.Context, kube.GVR, string, string) (kube.Object, error) {
+	return nil, &GuardError{Message: "no"}
+}
+
+func TestServiceTurnMetrics(t *testing.T) {
+	prom := newFakeProm(t)
+	tb, _ := metricsBox(t, &fakeReader{canList: func(context.Context, kube.GVR, string) error {
+		return &kube.StatusError{Code: 403, Reason: "Forbidden"}
+	}}, prom, false, false, "", nil)
+	if res, _ := runMetrics(tb, mq("node_disk", "", "", "", "master6", "1h")); !res.IsError {
+		t.Fatal("node metrics without the right to list nodes")
+	}
+	tb.metrics.NodesWithoutRBAC = true
+	if res, _ := runMetrics(tb, mq("node_disk", "", "", "", "master6", "1h")); res.IsError {
+		t.Fatal(res.Content)
+	}
+	if res, _ := runMetrics(tb, mq("pod_cpu", "shop", "", "", "", "1h")); !res.IsError {
+		t.Fatal("pod metrics must keep the check")
+	}
+	reqs := prom.requests()
+	if len(reqs) != 2 || !strings.Contains(reqs[0].query, `node_uname_info{nodename=~"master6.*"}`) || !strings.Contains(reqs[0].query, `instance=~"master6.*"`) {
+		t.Fatalf("queries: %+v", reqs)
+	}
+	// The cluster filter of a shared Prometheus reaches every selector.
+	ms, err := ParsePromFilter(`cluster="a"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tpl := range []string{"node_cpu", "node_memory", "node_disk"} {
+		for _, q := range findMetricTemplate(tpl).build(metricParams{node: "n1", win: "2m"}) {
+			out, err := InjectPromFilter(q.expr, ms)
+			if err != nil || strings.Count(out, `cluster="a"`) < 3 {
+				t.Errorf("%s: %v %s", tpl, err, out)
+			}
+		}
+	}
+}
+
+func TestShortDiff(t *testing.T) {
+	vol := func(size, pass, rv string) string {
+		return `apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  resourceVersion: "` + rv + `"
+spec:
+  template:
+    spec:
+      containers:
+      - env:
+        - name: DB_PASSWORD
+          value: ` + pass + `
+        name: app
+      volumes:
+      - emptyDir:
+          sizeLimit: 2Gi
+        name: tmp
+      - emptyDir:
+          sizeLimit: ` + size + `
+        name: swap
+`
+	}
+	lines, more, hidden := Card{Before: vol("10Gi", "hunter22", "1"), After: vol("30Gi", "hunter22", "2")}.ShortDiff(30)
+	want := []string{"  spec:", "    template:", "      spec:", "        volumes:", "        - emptyDir:  # swap", "-           sizeLimit: 10Gi", "+           sizeLimit: 30Gi"}
+	if !slices.Equal(lines, want) || more != 0 || hidden {
+		t.Fatalf("diff:\n%s", strings.Join(lines, "\n"))
+	}
+	if lines, more, _ = (Card{Before: vol("10Gi", "x", "1"), After: vol("30Gi", "x", "1")}).ShortDiff(2); len(lines) != 2 || more != 5 {
+		t.Fatalf("limit: %v %d", lines, more)
+	}
+	if lines, _, hidden = (Card{Before: vol("10Gi", "hunter22", "1"), After: vol("10Gi", "hunter33", "1")}).ShortDiff(30); len(lines) != 0 || !hidden {
+		t.Fatalf("a credential: %v %v", lines, hidden)
+	}
+	if lines, _, hidden = (Card{Before: "a: [", After: "b"}).ShortDiff(30); lines != nil || !hidden {
+		t.Fatal("unreadable documents")
+	}
+	if lines, _, _ = (Card{Before: "a: 1\nb: 2\nc: 3\n", After: "a: 1\nc: 3\nd: 4\n"}).ShortDiff(30); !slices.Equal(lines, []string{"- b: 2", "+ d: 4"}) {
+		t.Fatalf("add and remove: %v", lines)
+	}
+	big := make([]string, 2100)
+	other := make([]string, 2100)
+	for i := range big {
+		big[i], other[i] = "a", "b"
+	}
+	if n := len(diffOps(big, other)); n != 4200 {
+		t.Fatalf("large documents: %d", n)
 	}
 }

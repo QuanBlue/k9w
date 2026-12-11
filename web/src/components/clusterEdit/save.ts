@@ -5,7 +5,7 @@ import type { Accessor, Setter } from "solid-js";
 import { ADMIN_ROWS_ONLY, ceilingProblem, roleName, tableProblem } from "../../access";
 import type { ClusterAIBody, MetricsStored, PromotedLink } from "../../api";
 import { labelProblem, type ClusterForm, type Look } from "../../clusters";
-import { emptyMetricsForm, metricsBody, metricsForm, metricsProblem } from "../../metrics";
+import { metricsBody, metricsForm, metricsProblem, metricsViewForm } from "../../metrics";
 import {
   generalProblems,
   partialSaveSummary,
@@ -297,9 +297,9 @@ export async function saveClusterEdit(ctx: ClusterEditSaveCtx): Promise<void> {
         } else {
           metricsClearedResult = true;
           ctx.met.setMetricsView((v) => (v ? { ...v, source: v.default ? "default" : "none", override: undefined } : v));
-          const empty = emptyMetricsForm();
-          ctx.met.setMetricsInit(empty);
-          ctx.met.setMetricsF(empty);
+          const back = metricsViewForm(ctx.met.metricsView());
+          ctx.met.setMetricsInit(back);
+          ctx.met.setMetricsF(back);
           ctx.met.setEditingMetricsSecret(false);
           ctx.met.setMetricsRemoving(false);
           saved.push("metrics");

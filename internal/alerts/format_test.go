@@ -328,14 +328,14 @@ func TestBotAndTestMessageFormatters(t *testing.T) {
 	}
 
 	helpSingle := formatHelp([]string{"default"})
-	if !strings.Contains(helpSingle, "<i>Read-only · default</i>") || !strings.Contains(helpSingle, "/new") || strings.Contains(helpSingle, "&lt;cluster&gt;") {
+	if !strings.Contains(helpSingle, "<i>Read-only in this group · default</i>") || !strings.Contains(helpSingle, "/new") || strings.Contains(helpSingle, "cluster first") {
 		t.Fatalf("single help: %s", helpSingle)
 	}
-	if !strings.Contains(helpSingle, "<code>/ask why does") || !strings.Contains(helpSingle, "\n"+divider+"\n<b>Commands</b>\n• /new: ") {
+	if !strings.Contains(helpSingle, "<code>/ask why does") || !strings.Contains(helpSingle, "\n\n⌨️ <b>Commands</b>\n/new  ") {
 		t.Fatalf("help layout: %s", helpSingle)
 	}
 	helpMulti := formatHelp([]string{"default", "prod"})
-	if !strings.Contains(helpMulti, "/ask &lt;cluster&gt; &lt;question&gt;") || !strings.Contains(helpMulti, "<code>/ask prod why does") || !strings.Contains(helpMulti, "<i>Read-only · clusters: default, prod</i>") {
+	if !strings.Contains(helpMulti, "Name the cluster first: default, prod.") || !strings.Contains(helpMulti, "<code>/ask prod why does") || !strings.Contains(helpMulti, "<i>Read-only in this group · clusters: default, prod</i>") {
 		t.Fatalf("multi help: %s", helpMulti)
 	}
 

@@ -1,0 +1,655 @@
+package alerts
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Account security notices sent to a user's paired private Telegram chat
+// (ADR 0025). Each replica delivers notices for the events it records through
+// a bounded queue and a single worker, independent of leader election and
+// cluster alert switches.
+
+// Errors returned by account security notice APIs.
+var (
+	ErrNotPaired       = errors.New("alerts: account is not paired with Telegram")
+	ErrNoBotConfigured = errors.New("alerts: no Telegram bot is configured on this server")
+)
+
+// AccountIDLookup is optionally implemented by PrivateAuth so security notices
+// can verify matchesUserID even while an account is disabled or awaiting a
+// password reset (when Account returns ErrAccountInactive).
+type AccountIDLookup interface {
+	AccountID(ctx context.Context, username string) (id string, exists bool, err error)
+}
+
+// NoticeKind classifies an account security notice sent to private Telegram chat.
+type NoticeKind string
+
+// Supported account security notice kinds.
+const (
+	NoticeNewBrowserSignIn         NoticeKind = "new_browser_signin"
+	NoticeNewBrowserRecoverySignIn NoticeKind = "new_browser_recovery_signin"
+	NoticePasswordChanged          NoticeKind = "password_changed"
+	NoticeTOTPAdded                NoticeKind = "totp_added"
+	NoticeTOTPReplaced             NoticeKind = "totp_replaced"
+	NoticeTOTPRemoved              NoticeKind = "totp_removed"
+	NoticePasskeyAdded             NoticeKind = "passkey_added"
+	NoticePasskeyRenamed           NoticeKind = "passkey_renamed"
+	NoticePasskeyRemoved           NoticeKind = "passkey_removed"
+	NoticeRecoveryCodesRenewed     NoticeKind = "recovery_codes_renewed"
+	NoticeLockout                  NoticeKind = "lockout"
+	NoticeTelegramPaired           NoticeKind = "telegram_paired"
+	NoticeTelegramUnpaired         NoticeKind = "telegram_unpaired"
+	NoticeNoticesOff               NoticeKind = "notices_off"
+	NoticeAdminReset2FA            NoticeKind = "admin_reset_2fa"
+	NoticeAdminResetPassword       NoticeKind = "admin_reset_password"
+	NoticeAdminDisabled            NoticeKind = "admin_disabled"
+	NoticeAdminEnabled             NoticeKind = "admin_enabled"
+	NoticeAdminGroupsChanged       NoticeKind = "admin_groups_changed"
+)
+
+// AccountNotice describes one security event about User's k9w account.
+type AccountNotice struct {
+	User    string
+	Kind    NoticeKind
+	At      time.Time
+	IP      string
+	Browser string
+	// Actor is the administrator username when another account acted on User.
+	// When Actor is set and differs from User, IP and Browser are never shown (D5).
+	Actor string
+}
+
+// NoticeStatus reports whether account security notices are on for the account
+// and whether the server has a bot configured to deliver them.
+type NoticeStatus struct {
+	Security  bool   `json:"security"`
+	Available bool   `json:"available"`
+	Reason    string `json:"reason,omitempty"`
+}
+
+const (
+	noticeQueueSize     = 128
+	noticeSendTimeout   = 15 * time.Second
+	noticeLockoutWindow = 15 * time.Minute
+	noticeHourlyWindow  = time.Hour
+	noticeMaxPerHour    = 20
+	maxNoticeLimitUsers = 2000
+	noticeTimeLayout    = "2006-01-02 15:04:05 UTC"
+	noticeFooterText    = "Not you? Open k9w > Profile > Security"
+)
+
+type noticeJob struct {
+	notice      AccountNotice
+	pairing     *Pairing // set for unpair (already removed) and notices-off (just updated)
+	bypassMute  bool
+	bypassLimit bool
+}
+
+type noticeRunner struct {
+	ch  chan noticeJob
+	lim *noticeLimiter
+}
+
+func newNoticeRunner() *noticeRunner {
+	return &noticeRunner{
+		ch:  make(chan noticeJob, noticeQueueSize),
+		lim: newNoticeLimiter(),
+	}
+}
+
+type noticeDecision uint8
+
+const (
+	noticeAllowSend noticeDecision = iota
+	noticeAllowSummary
+	noticeAllowDrop
+)
+
+type userNoticeRate struct {
+	sent        []time.Time
+	lastLockout time.Time
+	lastSummary time.Time
+}
+
+type noticeLimiter struct {
+	mu    sync.Mutex
+	users map[string]*userNoticeRate
+}
+
+func newNoticeLimiter() *noticeLimiter {
+	return &noticeLimiter{users: map[string]*userNoticeRate{}}
+}
+
+func (l *noticeLimiter) allow(user string, kind NoticeKind, now time.Time, bypass bool) noticeDecision {
+	if bypass {
+		return noticeAllowSend
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	u := l.users[user]
+	if u == nil {
+		if len(l.users) >= maxNoticeLimitUsers {
+			l.pruneLocked(now)
+		}
+		if len(l.users) >= maxNoticeLimitUsers {
+			// Still full: evict the entry with the oldest activity.
+			var oldKey string
+			var oldAt time.Time
+			first := true
+			for k, v := range l.users {
+				at := v.latest()
+				if first || at.Before(oldAt) {
+					oldKey, oldAt, first = k, at, false
+				}
+			}
+			if oldKey != "" {
+				delete(l.users, oldKey)
+			}
+		}
+		u = &userNoticeRate{}
+		l.users[user] = u
+	}
+	u.sent = slices.DeleteFunc(u.sent, func(t time.Time) bool { return now.Sub(t) >= noticeHourlyWindow })
+	if kind == NoticeLockout {
+		if !u.lastLockout.IsZero() && now.Sub(u.lastLockout) < noticeLockoutWindow {
+			return noticeAllowDrop
+		}
+	}
+	if len(u.sent) >= noticeMaxPerHour {
+		if u.lastSummary.IsZero() || now.Sub(u.lastSummary) >= noticeHourlyWindow {
+			u.lastSummary = now
+			return noticeAllowSummary
+		}
+		return noticeAllowDrop
+	}
+	u.sent = append(u.sent, now)
+	if kind == NoticeLockout {
+		u.lastLockout = now
+	}
+	return noticeAllowSend
+}
+
+func (u *userNoticeRate) latest() time.Time {
+	t := u.lastLockout
+	if u.lastSummary.After(t) {
+		t = u.lastSummary
+	}
+	if n := len(u.sent); n > 0 && u.sent[n-1].After(t) {
+		t = u.sent[n-1]
+	}
+	return t
+}
+
+func (l *noticeLimiter) pruneLocked(now time.Time) {
+	for k, u := range l.users {
+		u.sent = slices.DeleteFunc(u.sent, func(t time.Time) bool { return now.Sub(t) >= noticeHourlyWindow })
+		lockExpired := u.lastLockout.IsZero() || now.Sub(u.lastLockout) >= noticeLockoutWindow
+		sumExpired := u.lastSummary.IsZero() || now.Sub(u.lastSummary) >= noticeHourlyWindow
+		if len(u.sent) == 0 && lockExpired && sumExpired {
+			delete(l.users, k)
+		}
+	}
+}
+
+// ClaimPairCodeWithBot claims an active pair code from a private Telegram chat
+// and records the bot's token hash so account security notices use the same bot.
+func (s *Service) ClaimPairCodeWithBot(ctx context.Context, code string, tgUserID int64, tgUsername, tgName, botHash string) (string, time.Duration, error) {
+	return s.claimPairCode(ctx, code, tgUserID, tgUsername, tgName, botHash)
+}
+
+// NotifyAccount queues an account security notice for user's paired private
+// Telegram chat. It never blocks or fails the caller: when the queue is full
+// the notice is dropped and logged.
+func (s *Service) NotifyAccount(user string, n AccountNotice) {
+	if s == nil || s.notices == nil || user == "" {
+		return
+	}
+	n.User = user
+	if n.At.IsZero() {
+		n.At = s.now()
+	}
+	s.enqueueNotice(noticeJob{notice: n})
+}
+
+// NotifyUnpaired queues an unpair notice using the Pairing that Unpair just
+// removed from the store. It respects MuteSecurity and checks matchesUserID.
+func (s *Service) NotifyUnpaired(p Pairing, n AccountNotice) {
+	if s == nil || s.notices == nil || p.Username == "" || p.TGUserID <= 0 || p.MuteSecurity {
+		return
+	}
+	n.User = p.Username
+	if n.Kind == "" {
+		n.Kind = NoticeTelegramUnpaired
+	}
+	if n.At.IsZero() {
+		n.At = s.now()
+	}
+	pc := p
+	s.enqueueNotice(noticeJob{notice: n, pairing: &pc})
+}
+
+// NotifyNoticesOff queues the final confirmation notice sent when a user turns
+// off account security notices (D4). It bypasses MuteSecurity and the hourly
+// cap because the user just switched notices off after step-up.
+func (s *Service) NotifyNoticesOff(p Pairing, n AccountNotice) {
+	if s == nil || s.notices == nil || p.Username == "" || p.TGUserID <= 0 {
+		return
+	}
+	n.User = p.Username
+	n.Kind = NoticeNoticesOff
+	if n.At.IsZero() {
+		n.At = s.now()
+	}
+	pc := p
+	s.enqueueNotice(noticeJob{notice: n, pairing: &pc, bypassMute: true, bypassLimit: true})
+}
+
+func (s *Service) enqueueNotice(job noticeJob) {
+	select {
+	case s.notices.ch <- job:
+	default:
+		s.log.Warn("alerts: account security notice queue full; notice dropped",
+			"user", job.notice.User, "kind", string(job.notice.Kind))
+	}
+}
+
+// SetSecurityNotices turns account security notices on or off for username's
+// active pairing (verified by userID). changed reports whether the switch moved.
+func (s *Service) SetSecurityNotices(ctx context.Context, username, userID string, enabled bool) (Pairing, bool, error) {
+	var out Pairing
+	var changed bool
+	err := s.mutatePrivate(ctx, func(st *privateState, _ time.Time) error {
+		out, changed = Pairing{}, false
+		p, ok := st.Pairings[username]
+		if !ok || !matchesUserID(p.UserID, userID) {
+			return ErrNotPaired
+		}
+		wantMute := !enabled
+		if p.MuteSecurity == wantMute {
+			out = p
+			return errKeep
+		}
+		p.MuteSecurity = wantMute
+		st.Pairings[username] = p
+		out, changed = p, true
+		return nil
+	})
+	return out, changed, err
+}
+
+// NoticesStatus reports whether account security notices are enabled for the
+// given pairing status and whether any Telegram bot token is configured on this
+// server (independent of cluster alert switches).
+func (s *Service) NoticesStatus(ctx context.Context, paired bool, pairing *Pairing) NoticeStatus {
+	out := NoticeStatus{
+		Security: paired && pairing != nil && !pairing.MuteSecurity,
+	}
+	if !s.privateAvailable() {
+		out.Reason = "Telegram pairing is not available on this server"
+		return out
+	}
+	bots, err := s.configuredNoticeBots(ctx)
+	if err != nil {
+		out.Reason = "Telegram bot configuration could not be read"
+		return out
+	}
+	if len(bots) == 0 {
+		out.Reason = "no Telegram bot is configured on this server"
+		return out
+	}
+	out.Available = true
+	return out
+}
+
+// SendTestNotice sends a fixed test account security notice to username's
+// paired private Telegram chat. No free text is accepted.
+func (s *Service) SendTestNotice(ctx context.Context, username, userID string) (Pairing, error) {
+	if !s.privateAvailable() {
+		return Pairing{}, ErrNoTokenKey
+	}
+	st, err := s.readPrivate(ctx)
+	if err != nil {
+		return Pairing{}, err
+	}
+	p, ok := st.Pairings[username]
+	if !ok || !matchesUserID(p.UserID, userID) || p.TGUserID <= 0 {
+		return Pairing{}, ErrNotPaired
+	}
+	bots, err := s.configuredNoticeBots(ctx)
+	if err != nil {
+		return Pairing{}, err
+	}
+	if len(bots) == 0 {
+		return Pairing{}, ErrNoBotConfigured
+	}
+	html := formatTestNotice(username, s.now())
+	if err := s.deliverNotice(ctx, p, html, bots, true); err != nil {
+		return p, fmt.Errorf("alerts: %w", err)
+	}
+	return p, nil
+}
+
+// runNotices is the single background worker that drains the bounded account
+// security notice queue until ctx is cancelled on shutdown.
+func (s *Service) runNotices(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case job := <-s.notices.ch:
+			s.processNotice(ctx, job)
+		}
+	}
+}
+
+func (s *Service) lookupAccountID(ctx context.Context, username string) (string, bool, error) {
+	if s.o.Auth == nil {
+		return "", false, nil
+	}
+	if l, ok := s.o.Auth.(AccountIDLookup); ok {
+		return l.AccountID(ctx, username)
+	}
+	acct, err := s.o.Auth.Account(ctx, username)
+	if err != nil {
+		if errors.Is(err, ErrAccountInactive) {
+			return "", false, nil
+		}
+		return "", false, err
+	}
+	return acct.ID, true, nil
+}
+
+func (s *Service) processNotice(ctx context.Context, job noticeJob) {
+	if ctx.Err() != nil || s.paused() || !s.privateAvailable() {
+		return
+	}
+	user := job.notice.User
+	if user == "" {
+		return
+	}
+	currentID, exists, err := s.lookupAccountID(ctx, user)
+	if err != nil {
+		if ctx.Err() == nil {
+			s.log.Warn("alerts: cannot verify account for security notice", "user", user, "kind", string(job.notice.Kind), "err", err)
+		}
+		return
+	}
+	if !exists {
+		return
+	}
+
+	var p Pairing
+	if job.pairing != nil {
+		p = *job.pairing
+	} else {
+		st, perr := s.readPrivate(ctx)
+		if perr != nil {
+			if ctx.Err() == nil {
+				s.log.Warn("alerts: cannot read pairings for security notice", "user", user, "kind", string(job.notice.Kind), "err", perr)
+			}
+			return
+		}
+		var ok bool
+		p, ok = st.Pairings[user]
+		if !ok {
+			return
+		}
+	}
+	// Security invariant: private chat only (TGUserID > 0), exact account match,
+	// and matching account ID so a recreated account never notifies its predecessor.
+	if p.Username != user || p.TGUserID <= 0 || !matchesUserID(p.UserID, currentID) {
+		return
+	}
+	if p.MuteSecurity && !job.bypassMute {
+		return
+	}
+
+	bots, err := s.configuredNoticeBots(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			s.log.Warn("alerts: cannot read bot tokens for security notice", "user", user, "kind", string(job.notice.Kind), "err", err)
+		}
+		return
+	}
+	if len(bots) == 0 {
+		return
+	}
+
+	decision := s.notices.lim.allow(user, job.notice.Kind, s.now(), job.bypassLimit)
+	var html string
+	switch decision {
+	case noticeAllowDrop:
+		return
+	case noticeAllowSummary:
+		html = formatSummaryNotice(user, job.notice.At)
+	default:
+		html = formatAccountNotice(job.notice)
+	}
+
+	persistBot := job.notice.Kind != NoticeTelegramUnpaired
+	if err := s.deliverNotice(ctx, p, html, bots, persistBot); err != nil && ctx.Err() == nil {
+		s.log.Warn("alerts: cannot send account security notice", "user", user, "kind", string(job.notice.Kind), "err", err)
+	}
+}
+
+type noticeBot struct {
+	hash   string
+	client *client
+}
+
+// configuredNoticeBots returns every valid configured Telegram bot across all
+// known clusters, independent of each cluster's alerts switch, deduplicated by
+// token hash in deterministic cluster order (primary first).
+func (s *Service) configuredNoticeBots(ctx context.Context) ([]noticeBot, error) {
+	snap, err := s.loadSnap(ctx)
+	if err != nil {
+		return nil, err
+	}
+	cs := s.clusters()
+	ids := make([]string, 0, len(cs))
+	for _, c := range cs {
+		ids = append(ids, c.ID)
+	}
+	sortClusterIDs(ids)
+
+	seen := map[string]struct{}{}
+	var out []noticeBot
+	for _, cid := range ids {
+		tok, _, terr := s.tokenFromData(snap.Data, cid)
+		if terr != nil {
+			continue
+		}
+		h := tokenHash(tok)
+		if _, dup := seen[h]; dup {
+			continue
+		}
+		c, cerr := newClient(s.o.APIBase, tok, s.o.HTTPClient)
+		if cerr != nil {
+			continue
+		}
+		seen[h] = struct{}{}
+		out = append(out, noticeBot{hash: h, client: c})
+	}
+	return out, nil
+}
+
+// deliverNotice sends html to p's private chat (never a group, never with
+// buttons). When p.Bot matches a configured bot, only that bot is tried. When
+// p.Bot is empty (an older pairing record) or its token is no longer configured,
+// configured bots are tried in order and the delivering bot's hash is saved.
+func (s *Service) deliverNotice(ctx context.Context, p Pairing, html string, bots []noticeBot, persistBot bool) error {
+	if p.TGUserID <= 0 {
+		return errors.New("invalid private Telegram chat ID")
+	}
+	if p.Bot != "" {
+		for _, b := range bots {
+			if b.hash == p.Bot {
+				callCtx, cancel := context.WithTimeout(ctx, noticeSendTimeout)
+				defer cancel()
+				_, err := b.client.send(callCtx, p.TGUserID, html, 0, nil)
+				return err
+			}
+		}
+	}
+	var lastErr error
+	for _, b := range bots {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		callCtx, cancel := context.WithTimeout(ctx, noticeSendTimeout)
+		_, err := b.client.send(callCtx, p.TGUserID, html, 0, nil)
+		cancel()
+		if err == nil {
+			if persistBot {
+				s.savePairingBot(ctx, p.Username, p.UserID, p.TGUserID, b.hash)
+			}
+			return nil
+		}
+		lastErr = err
+	}
+	if lastErr != nil {
+		return lastErr
+	}
+	return ErrNoBotConfigured
+}
+
+func (s *Service) savePairingBot(ctx context.Context, username, userID string, tgUserID int64, botHash string) {
+	if botHash == "" {
+		return
+	}
+	_ = s.mutatePrivate(ctx, func(st *privateState, _ time.Time) error {
+		p, ok := st.Pairings[username]
+		if !ok || !matchesUserID(p.UserID, userID) || p.TGUserID != tgUserID || p.Bot == botHash {
+			return errKeep
+		}
+		p.Bot = botHash
+		st.Pairings[username] = p
+		return nil
+	})
+}
+
+func cleanNoticeValue(s string, maxRunes int) string {
+	s = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return ' '
+		}
+		return r
+	}, s)
+	s = strings.Join(strings.Fields(s), " ")
+	return clipRunes(s, maxRunes)
+}
+
+func noticeHeading(kind NoticeKind) (emoji, title string) {
+	switch kind {
+	case NoticeNewBrowserSignIn:
+		return "🔐", "Sign-in from a new browser"
+	case NoticeNewBrowserRecoverySignIn:
+		return "🔐", "Sign-in from a new browser (recovery code)"
+	case NoticePasswordChanged:
+		return "🔑", "Password changed"
+	case NoticeTOTPAdded:
+		return "🛡️", "Authenticator app added"
+	case NoticeTOTPReplaced:
+		return "🛡️", "Authenticator app replaced"
+	case NoticeTOTPRemoved:
+		return "⚠️", "Authenticator app removed"
+	case NoticePasskeyAdded:
+		return "🛡️", "Passkey added"
+	case NoticePasskeyRenamed:
+		return "🛡️", "Passkey renamed"
+	case NoticePasskeyRemoved:
+		return "⚠️", "Passkey removed"
+	case NoticeRecoveryCodesRenewed:
+		return "🔑", "Recovery codes renewed"
+	case NoticeLockout:
+		return "⚠️", "Account sign-in temporarily locked"
+	case NoticeTelegramPaired:
+		return "🔗", "Telegram account paired"
+	case NoticeTelegramUnpaired:
+		return "🔓", "Telegram account unpaired"
+	case NoticeNoticesOff:
+		return "🔕", "Account security notices turned off"
+	case NoticeAdminReset2FA:
+		return "🛡️", "Two-factor authentication reset by administrator"
+	case NoticeAdminResetPassword:
+		return "🛡️", "Password reset by administrator"
+	case NoticeAdminDisabled:
+		return "⛔", "Account disabled by administrator"
+	case NoticeAdminEnabled:
+		return "✅", "Account enabled by administrator"
+	case NoticeAdminGroupsChanged:
+		return "🛡️", "Account groups changed by administrator"
+	default:
+		return "🔔", "Account security event"
+	}
+}
+
+// formatAccountNotice renders a security notice in Telegram HTML parse mode.
+// Every dynamic field is sanitized and HTML-escaped. Never contains codes,
+// sign-in links or buttons. When Actor is set and differs from User (an
+// administrator action), IP and Browser are omitted (D5).
+func formatAccountNotice(n AccountNotice) string {
+	emoji, title := noticeHeading(n.Kind)
+	var b strings.Builder
+	b.WriteString(emoji + " <b>" + escape(title) + "</b>\n\n")
+	if user := cleanNoticeValue(n.User, 64); user != "" {
+		b.WriteString("Account: <code>" + escape(user) + "</code>\n")
+	}
+	adminAction := n.Actor != "" && n.Actor != n.User
+	if adminAction {
+		if actor := cleanNoticeValue(n.Actor, 64); actor != "" {
+			b.WriteString("By: <code>" + escape(actor) + "</code>\n")
+		}
+	}
+	if !n.At.IsZero() {
+		b.WriteString("When: <code>" + escape(n.At.UTC().Format(noticeTimeLayout)) + "</code>\n")
+	}
+	if !adminAction {
+		if ip := cleanNoticeValue(n.IP, 64); ip != "" {
+			b.WriteString("IP: <code>" + escape(ip) + "</code>\n")
+		}
+		if br := cleanNoticeValue(n.Browser, 64); br != "" {
+			b.WriteString("Browser: <code>" + escape(br) + "</code>\n")
+		}
+	}
+	b.WriteByte('\n')
+	if n.Kind == NoticeNoticesOff {
+		b.WriteString("Account security notices are now off for this chat. You can turn them back on in k9w &gt; Profile &gt; Telegram.\n")
+	}
+	b.WriteString(escape(noticeFooterText))
+	return b.String()
+}
+
+func formatSummaryNotice(user string, at time.Time) string {
+	var b strings.Builder
+	b.WriteString("⚠️ <b>Multiple security events on your account</b>\n\n")
+	if u := cleanNoticeValue(user, 64); u != "" {
+		b.WriteString("Account: <code>" + escape(u) + "</code>\n")
+	}
+	if !at.IsZero() {
+		b.WriteString("When: <code>" + escape(at.UTC().Format(noticeTimeLayout)) + "</code>\n")
+	}
+	b.WriteString(fmt.Sprintf("\nMore than %d security notices were sent in the last hour. Further notices are paused briefly to avoid flooding this chat.\n", noticeMaxPerHour))
+	b.WriteString(escape(noticeFooterText))
+	return b.String()
+}
+
+func formatTestNotice(user string, at time.Time) string {
+	var b strings.Builder
+	b.WriteString("🔔 <b>k9w account security notices — test message</b>\n\n")
+	if u := cleanNoticeValue(user, 64); u != "" {
+		b.WriteString("Account: <code>" + escape(u) + "</code>\n")
+	}
+	if !at.IsZero() {
+		b.WriteString("When: <code>" + escape(at.UTC().Format(noticeTimeLayout)) + "</code>\n")
+	}
+	b.WriteString("\nAccount security notices for this k9w account will arrive in this private chat.")
+	return b.String()
+}

@@ -291,7 +291,7 @@ func (s *Service) handleTOTPChangeFinish(w http.ResponseWriter, r *http.Request)
 		}
 	}
 	try.succeed(now)
-	s.recordDetail(u.Username, ip, audit.TOTPEnroll, audit.Success, stepPrefix)
+	s.recordDetailAgent(u.Username, ip, audit.TOTPEnroll, audit.Success, stepPrefix, agentName(r.UserAgent()))
 	writeJSON(w, http.StatusOK, struct{}{})
 	return nil
 }
@@ -348,7 +348,7 @@ func (s *Service) handleTOTPRemove(w http.ResponseWriter, r *http.Request) error
 	if err := setCookieFn(s, w, next, now); err != nil {
 		return err
 	}
-	s.recordDetail(sess.Username, ip, audit.TOTPEnroll, audit.Success, "step=removed")
+	s.recordDetailAgent(sess.Username, ip, audit.TOTPEnroll, audit.Success, "step=removed", agentName(r.UserAgent()))
 	writeJSON(w, http.StatusOK, struct{}{})
 	return nil
 }
@@ -378,7 +378,7 @@ func (s *Service) handleRecoveryCodes(w http.ResponseWriter, r *http.Request) er
 		return s.factorUpdateError(w, err, sess.Username, ip, audit.RecoveryCodesRenew, "")
 	}
 	s.invalidate(sess.Username)
-	s.record(sess.Username, ip, audit.RecoveryCodesRenew, audit.Success)
+	s.recordDetailAgent(sess.Username, ip, audit.RecoveryCodesRenew, audit.Success, "", agentName(r.UserAgent()))
 	writeJSON(w, http.StatusOK, map[string]any{"recoveryCodes": codes})
 	return nil
 }

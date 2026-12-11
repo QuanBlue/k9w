@@ -598,8 +598,18 @@ func TestLoginFlow(t *testing.T) {
 	}
 	for _, l := range strings.Split(strings.TrimSpace(lines), "\n") {
 		var f map[string]any
-		if err := json.Unmarshal([]byte(l), &f); err != nil || len(f) != 8 {
+		if err := json.Unmarshal([]byte(l), &f); err != nil {
 			t.Fatalf("audit line %q", l)
+		}
+		wantFields := 8
+		if (f["action"] == "totp_verify" || f["action"] == "recovery_code") && f["outcome"] == "success" {
+			wantFields = 9
+			if f["detail"] != "device=new" {
+				t.Fatalf("audit line %q detail=%v, want device=new", l, f["detail"])
+			}
+		}
+		if len(f) != wantFields {
+			t.Fatalf("audit line %q has %d fields, want %d", l, len(f), wantFields)
 		}
 		for _, k := range []string{"time", "user", "sourceIP", "action", "resource", "namespace", "name", "outcome"} {
 			if _, ok := f[k]; !ok {

@@ -146,6 +146,7 @@ type loginAttempt struct {
 	nk, pk   string
 	dk       string // the device, when known
 	cls      hashClass
+	agent    string
 	released bool
 }
 

@@ -72,12 +72,14 @@ type sealedRecord struct {
 
 // Pairing binds one k9w account to one Telegram user ID (1:1).
 type Pairing struct {
-	Username   string    `json:"username"`
-	UserID     string    `json:"userId,omitempty"`
-	TGUserID   int64     `json:"tgUserId"`
-	TGUsername string    `json:"tgUsername,omitempty"`
-	TGName     string    `json:"tgName,omitempty"`
-	PairedAt   time.Time `json:"pairedAt"`
+	Username     string    `json:"username"`
+	UserID       string    `json:"userId,omitempty"`
+	TGUserID     int64     `json:"tgUserId"`
+	TGUsername   string    `json:"tgUsername,omitempty"`
+	TGName       string    `json:"tgName,omitempty"`
+	PairedAt     time.Time `json:"pairedAt"`
+	Bot          string    `json:"bot,omitempty"`
+	MuteSecurity bool      `json:"muteSecurity,omitempty"`
 }
 
 // PendingPair is a pairing code waiting to be claimed in Telegram and confirmed in k9w.
@@ -89,6 +91,7 @@ type PendingPair struct {
 	ClaimedTG     int64     `json:"tg,omitempty"`
 	ClaimedTGUser string    `json:"tgUser,omitempty"`
 	ClaimedTGName string    `json:"tgName,omitempty"`
+	ClaimedBot    string    `json:"bot,omitempty"`
 	ClaimedAt     time.Time `json:"cat,omitzero"`
 }
 
@@ -470,6 +473,10 @@ func recordFail(m *map[string]failCounter, key string, now time.Time) (lockedNow
 // It enforces 5 wrong tries per Telegram ID in 15 minutes and never confirms
 // the pairing: the user must still confirm in k9w.
 func (s *Service) ClaimPairCode(ctx context.Context, code string, tgUserID int64, tgUsername, tgName string) (username string, retryAfter time.Duration, err error) {
+	return s.claimPairCode(ctx, code, tgUserID, tgUsername, tgName, "")
+}
+
+func (s *Service) claimPairCode(ctx context.Context, code string, tgUserID int64, tgUsername, tgName, botHash string) (username string, retryAfter time.Duration, err error) {
 	want := []byte(hashPairCode(code))
 	tgKey := strconv.FormatInt(tgUserID, 10)
 	var outErr error
@@ -513,6 +520,7 @@ func (s *Service) ClaimPairCode(ctx context.Context, code string, tgUserID int64
 		p.ClaimedTG = tgUserID
 		p.ClaimedTGUser = clipRunes(tgUsername, 64)
 		p.ClaimedTGName = clipRunes(tgName, 64)
+		p.ClaimedBot = botHash
 		p.ClaimedAt = now
 		p.ExpiresAt = now.Add(pairCodeTTL)
 		st.PendingPairs[matchedKey] = p
@@ -563,6 +571,7 @@ func (s *Service) ConfirmPairing(ctx context.Context, username, userID string, e
 			TGUsername: pend.ClaimedTGUser,
 			TGName:     pend.ClaimedTGName,
 			PairedAt:   now,
+			Bot:        pend.ClaimedBot,
 		}
 		st.Pairings[username] = res
 		delete(st.PendingPairs, username)

@@ -271,8 +271,15 @@ func (s *Service) handlePasskeyLoginFinish(w http.ResponseWriter, r *http.Reques
 		return err
 	}
 	out := map[string]any{"next": "done"}
-	s.signedIn(w, r, try, u, now, out)
-	s.recordDetail(u.Username, ip, audit.WebAuthnLogin, audit.Success, passkeyDetail("", id))
+	newDevice := s.signedIn(w, r, try, u, now, out)
+	detail := passkeyDetail("", id)
+	if newDevice {
+		if detail != "" {
+			detail += " "
+		}
+		detail += "device=new"
+	}
+	s.recordDetailAgent(u.Username, ip, audit.WebAuthnLogin, audit.Success, detail, agentName(r.UserAgent()))
 	writeJSON(w, http.StatusOK, out)
 	return nil
 }
@@ -583,12 +590,12 @@ func (s *Service) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Req
 		out["recoveryCodes"] = codes
 	}
 	if reg.p.Stage == stageEnroll {
-		// The passkey completed a sign-in.
-		s.signedIn(w, r, try, u, now, out)
+		// The passkey completed a sign-in (first enrollment: never marks device=new).
+		_ = s.signedIn(w, r, try, u, now, out)
 	} else {
 		try.succeed(now)
 	}
-	s.recordDetail(u.Username, ip, audit.WebAuthnRegister, audit.Success, passkeyDetail("", sealed.ID))
+	s.recordDetailAgent(u.Username, ip, audit.WebAuthnRegister, audit.Success, passkeyDetail("", sealed.ID), agentName(r.UserAgent()))
 	writeJSON(w, http.StatusOK, out)
 	return nil
 }
@@ -728,7 +735,7 @@ func (s *Service) handlePasskeyRename(w http.ResponseWriter, r *http.Request) er
 		return s.passkeyUpdateError(w, err, sess.Username, ip, audit.WebAuthnRename, found)
 	}
 	s.invalidate(sess.Username)
-	s.recordDetail(sess.Username, ip, audit.WebAuthnRename, audit.Success, passkeyDetail("", found))
+	s.recordDetailAgent(sess.Username, ip, audit.WebAuthnRename, audit.Success, passkeyDetail("", found), agentName(r.UserAgent()))
 	writeJSON(w, http.StatusOK, struct{}{})
 	return nil
 }
@@ -795,7 +802,7 @@ func (s *Service) handlePasskeyDelete(w http.ResponseWriter, r *http.Request) er
 	if err := s.setCookie(w, next, now); err != nil {
 		return err
 	}
-	s.recordDetail(sess.Username, ip, audit.WebAuthnDelete, audit.Success, passkeyDetail("", found))
+	s.recordDetailAgent(sess.Username, ip, audit.WebAuthnDelete, audit.Success, passkeyDetail("", found), agentName(r.UserAgent()))
 	writeJSON(w, http.StatusOK, struct{}{})
 	return nil
 }

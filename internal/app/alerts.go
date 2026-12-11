@@ -41,6 +41,7 @@ func (t *alertTee) Record(e audit.Event) {
 	if cluster, ev, ok := securityEvent(e.Action.String(), e); ok {
 		t.to.Load().Notify(cluster, ev)
 	}
+	t.notifyAccount(e)
 }
 
 // securityEvent is the alert of an audit line of the action suspected_attack

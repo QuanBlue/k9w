@@ -86,6 +86,11 @@ func (g *sessionRegistry) of(user string) map[string]seenSession {
 	return out
 }
 
+// AgentName shortens a User-Agent header to a concise "Browser on system"
+// label (or first product token), safe for display in session lists and
+// account security notices.
+func AgentName(ua string) string { return agentName(ua) }
+
 // agentName shortens a User-Agent to "Browser on system": enough to tell one's
 // devices apart, and small in the shared Secret. Anything else is shown as the
 // first product token.

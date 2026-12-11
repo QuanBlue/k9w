@@ -118,6 +118,17 @@ func (s *Service) knownDevice(ctx context.Context, r *http.Request, name string,
 	return ""
 }
 
+// hasKnownDevice reports whether the request already carries an unexpired
+// known-device cookie matching u's username, ID and session epoch.
+func (s *Service) hasKnownDevice(r *http.Request, u store.User, now time.Time) bool {
+	for _, e := range s.readDevices(r, now) {
+		if e.User == u.Username && e.UID == u.ID && e.Epoch == u.SessionEpoch {
+			return true
+		}
+	}
+	return false
+}
+
 // rememberDevice issues or renews the device cookie after a full sign-in of u.
 // A browser keeps its device ID for an account while the entry is valid, so
 // the limit of the device follows it.

@@ -340,3 +340,40 @@ func TestSecretBackendNamesItsWrites(t *testing.T) {
 		t.Fatalf("fieldManager of the writes: %q, want [k9w]", f.managers)
 	}
 }
+
+// HTTP 403 maps to ErrForbidden (so in-cluster startup can tell an older Role
+// without k9w-settings from a transport failure), while 404 and 500 do not.
+func TestSecretBackendForbiddenError(t *testing.T) {
+	ctx := context.Background()
+
+	f, b := newFake(t, "")
+	snap, err := b.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	f.mu.Lock()
+	f.status = http.StatusForbidden
+	f.mu.Unlock()
+	if _, err := b.Load(ctx); !errors.Is(err, ErrForbidden) || errors.Is(err, ErrNotFound) {
+		t.Fatalf("GET 403 = %v, want ErrForbidden", err)
+	}
+	if err := b.Save(ctx, snap, map[string][]byte{}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("PUT 403 = %v, want ErrForbidden", err)
+	}
+
+	f.mu.Lock()
+	f.status = http.StatusInternalServerError
+	f.mu.Unlock()
+	if _, err := b.Load(ctx); err == nil || errors.Is(err, ErrForbidden) || errors.Is(err, ErrNotFound) {
+		t.Fatalf("GET 500 = %v, want non-forbidden non-notfound error", err)
+	}
+
+	f.mu.Lock()
+	f.status = 0
+	f.exists = false
+	f.mu.Unlock()
+	if _, err := b.Load(ctx); !errors.Is(err, ErrNotFound) || errors.Is(err, ErrForbidden) {
+		t.Fatalf("GET 404 = %v, want ErrNotFound and not ErrForbidden", err)
+	}
+}

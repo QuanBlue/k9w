@@ -415,12 +415,9 @@ export function UsersView(): JSX.Element {
       if (c.group.builtin || c.group.chart) hidden.push("groupDelete");
       return { hidden, labels: { select: collapsed().has(c.group.name) ? "Unfold group" : "Fold group" } };
     }
-    // Enter on a user does what e does: one entry is enough.
-    const hidden: Action[] = [...GROUP_ACTIONS, "select"];
-    if (scoped) hidden.push("userGroups");
-    if (!c?.group) hidden.push("memberRemove");
-    if (!c?.user || !waiting().has(c.user.username)) hidden.push("userUnlock");
-    return { hidden, labels: { userGroups: "Change the user's groups", userToggle: c?.user?.disabled ? "Enable" : "Disable", ...(c?.group ? { memberRemove: `Remove from ${c.group.name}` } : {}) } };
+    // A user's row: Edit (Enter) opens the edit modal, which has the other actions; their keys still work.
+    const hidden: Action[] = [...GROUP_ACTIONS, ...USER_ACTIONS.filter((a) => a !== "userRevoke" && a !== "userDelete")];
+    return { hidden, labels: { select: "Edit" } };
   }
 
   function confirm(d: Omit<Extract<Dlg, { k: "confirm" }>, "k">) {
@@ -464,11 +461,11 @@ export function UsersView(): JSX.Element {
         return setDlg({ k: "add", initial });
       }
       case "select": {
-        // Enter on a group row folds it; on a user, edits the groups.
+        // Enter on a group row folds it; on a user, opens the user's edit modal.
         const c = cur();
         if (c?.group && !c.user) return setOpen(c.group, collapsed().has(c.group.name));
-        if (scoped) return;
-        if ((u = target("edit groups"))) setDlg({ k: "groups", u });
+        if (c?.user?.self) return void target("edit");
+        if (c?.user) setEditing(String(m.selectedKey()));
         return;
       }
       case "userGroups":
@@ -669,7 +666,7 @@ export function UsersView(): JSX.Element {
       { key: "e", label: "edit groups", title: scoped ? "Groups are for members of k9w:super-admin" : "Edit groups (e)", disabled: scoped, onClick: go("userGroups") },
       { key: "p", label: "reset password", title: "Reset password (p)", onClick: go("userPassword") },
       { key: "t", label: "reset 2FA", title: "Reset 2FA (t)", onClick: go("userReset2fa") },
-      { key: "x", label: "sign out", title: "End sessions (x)", onClick: go("userRevoke") },
+      { key: "x", label: "end sessions", title: "End sessions (x)", onClick: go("userRevoke") },
       { key: "u", label: "clear sign-in waits", title: "Clear sign-in waits (u)", hidden: !waiting().has(user.username), onClick: go("userUnlock") },
       { label: "unpair Telegram", title: "Unpair Telegram account", hidden: scoped || !pairings()[user.username], danger: true, onClick: () => askUnpairTelegram(user) },
       { key: "s", label: user.disabled ? "enable" : "disable", title: `${user.disabled ? "Enable" : "Disable"} (s)`, onClick: go("userToggle") },

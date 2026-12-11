@@ -318,10 +318,10 @@ body.splitting .admin-main {
   color: var(--dim);
   font-weight: normal;
 }
-/* A small outlined button next to the user name, red on hover. */
-.info .logout {
+/* A small outlined button under the logo, red on hover. */
+.logo-col > .logout {
   display: inline-block;
-  margin-left: 1ch;
+  margin-top: 2px;
   padding: 0 0.8ch;
   line-height: calc(var(--row-h) - 4px);
   border: 1px solid color-mix(in srgb, var(--kill) 45%, transparent);
@@ -332,8 +332,8 @@ body.splitting .admin-main {
   text-decoration: none;
   cursor: pointer;
 }
-.info .logout:hover,
-.info .logout:focus-visible {
+.logo-col > .logout:hover,
+.logo-col > .logout:focus-visible {
   background: color-mix(in srgb, var(--kill) 18%, transparent);
   text-decoration: none;
 }

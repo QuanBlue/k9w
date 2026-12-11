@@ -213,11 +213,6 @@ export function Header(props: HeaderProps): JSX.Element {
               </span>
             )}
           </Show>
-          <Show when={me()?.mode === "local" && props.onLogout}>
-            <button type="button" class="link logout" onClick={() => props.onLogout?.()} title="Sign out (:logout)">
-              logout
-            </button>
-          </Show>
         </dd>
         <dt>K9w Rev:</dt>
         <dd>{me()?.version ?? "n/a"}</dd>
@@ -245,7 +240,7 @@ export function Header(props: HeaderProps): JSX.Element {
         </div>
       </div>
       <span class="sr-only">k9w</span>
-      {/* The logo, and under it how long the login has left, counting down. */}
+      {/* The logo, and under it how long the login has left, counting down, and logout. */}
       <div class="logo-col">
         {/* Like k9s, the logo turns red when the cluster is unreachable or the diagnostic finds
             something critical, and yellow or red with an alert under it when the cluster's CPU or
@@ -268,6 +263,11 @@ export function Header(props: HeaderProps): JSX.Element {
               session ends in {countdownText(end(), now())}
             </span>
           )}
+        </Show>
+        <Show when={me()?.mode === "local" && props.onLogout}>
+          <button type="button" class="link logout" onClick={() => props.onLogout?.()} title="Sign out (:logout)">
+            logout
+          </button>
         </Show>
       </div>
     </header>

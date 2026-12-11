@@ -558,7 +558,7 @@ describe("UsersView", () => {
         expect(textOf(t.root)).toContain("k9w:viewer, team:dev");
         expect(textOf(t.root)).toContain("enrolled, recovery codes 5");
         const labels = h.editModalProps.items.map((i: any) => i.label);
-        expect(labels).toEqual(["edit groups", "reset password", "reset 2FA", "sign out", "clear sign-in waits", "unpair Telegram", "disable", "remove from k9w:viewer", "delete"]);
+        expect(labels).toEqual(["edit groups", "reset password", "reset 2FA", "end sessions", "clear sign-in waits", "unpair Telegram", "disable", "remove from k9w:viewer", "delete"]);
         // Unpair item is hidden when not paired, and calling its handler when not paired is a safe no-op.
         const unpairItem = h.editModalProps.items.find((i: any) => i.label === "unpair Telegram");
         expect(unpairItem.hidden).toBe(true);
@@ -587,8 +587,13 @@ describe("UsersView", () => {
     expect(menu()).toEqual(["Fold group", "Add group", "Add members to group", "Delete group"]);
     h.frameProps.m.selectKeyWhere((r: any) => r.uid === "u:team:dev/alice");
     const userMenu = menu();
-    expect(userMenu.slice(0, 3)).toEqual(["Add user", "Change the user's groups", "Disable"]);
-    expect(userMenu).toContain("Remove from team:dev");
+    // The other actions on a user are in its edit modal (their keys still work).
+    expect(userMenu).toEqual(["Edit", "End sessions", "Delete"]);
+    // Edit (Enter) opens the edit modal of the user under the cursor.
+    h.editModalProps = null;
+    act("select");
+    expect(h.editModalProps.title).toBe("Edit user alice");
+    h.editModalProps.onClose();
     for (const l of ["Add group", "Add members to group", "Delete group", "Tree / flat", "What a group can do"]) expect(userMenu).not.toContain(l);
     // The keys follow: no group action on a user row.
     for (const a of ["groupMembers", "groupDelete"]) {
@@ -653,7 +658,7 @@ describe("UsersView", () => {
     await vi.advanceTimersByTimeAsync(10);
 
     const actS = (action: string) => ts.view().act({ action } as Binding, {} as KeyboardEvent);
-    actS("select"); // scoped -> no-op
+    actS("select"); // nothing selected yet: no-op
     actS("userGroups");
     expect(ts.flash).toHaveBeenLastCalledWith(expect.stringContaining("edit groups:"), "warn");
     actS("groupAdd");

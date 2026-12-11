@@ -606,8 +606,9 @@ never go to Telegram, the bot token or the AI model:
   intercepts a code cannot pair silently. Only private chats where `chat.type == "private"` and
   `chat.id == from.id` are accepted; bots and `GroupAnonymousBot` are always ignored. Deleting or
   recreating an account removes its pairing, and super-admins can unpair any account from Users.
-- **TOTP verification in private chat.** Every Secret link or private-chat question requires a fresh
-  6-digit TOTP code sent to the bot (deleted best-effort via `deleteMessage`). Codes share the
+- **TOTP verification in private chat.** Secret links and private-chat questions need an open
+  30-minute window, which a fresh 6-digit TOTP code sent to the bot opens (the message is deleted
+  best-effort via `deleteMessage`; a code is never passed to the AI). Codes share the
   account's single-use `LastStep` compare-and-swap with web login and step-up so no code can be
   replayed across Telegram and the browser. Wrong OTP attempts are limited to 5 tries in 15 minutes
   per Telegram user in a separate counter that never locks web sign-in. A valid OTP opens a
@@ -627,7 +628,10 @@ never go to Telegram, the bot token or the AI model:
   and the DOM after 60 seconds, on **Hide** / `Esc`, or when the tab is hidden.
 - **Private-chat assistant.** Free-text messages inside an active 30-minute window run as the paired
   user's own k9w identity and Kubernetes RBAC, still read-only and still wrapped so no Secret is
-  read, under the existing per-user/per-hour rate limits.
+  read, under the existing per-user/per-hour rate limits. The account needs the same right to the
+  assistant as in the web UI (`allowedGroups`), and the chat switch of the cluster must be on.
+- **Flood limit.** Anyone can write to a bot, so private messages and `/secret` are limited to 20 a
+  minute per Telegram account; more are dropped without an answer.
 
 **Conversations** (one per reply thread) are sealed and kept like those of the web: 7 days, the
 10 newest per cluster.

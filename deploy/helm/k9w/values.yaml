@@ -87,6 +87,9 @@ rbac:
   # k9w's own account may list nodes and node metrics (read-only), for NODES/CPU/MEM of the
   # primary cluster in Admin > Clusters. false: those columns show "–".
   nodeHealth: true
+  # The groups bound to "view" and "edit" below may also read nodes and node metrics. Kubernetes'
+  # own view role has none, so viewers and the Telegram group get 403 on nodes without this.
+  viewNodes: false
   # "view" / "edit" are the chart's copies without Secrets.
   defaultBindings:
     k9w:viewer: view

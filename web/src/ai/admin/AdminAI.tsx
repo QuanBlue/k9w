@@ -594,6 +594,14 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
             <div class="aia-line">
               Configuration from <b class={`aia-source aia-source-${status()!.source}`}>{status()!.source}</b>: {status()!.sourceText}.
             </div>
+            <Show when={v()!.source === "web" && v()!.file}>
+              <div class="cl-warn" role="note" data-ai-overrides>
+                ai.config of the Helm values is not in use: what was saved on this page replaces all of it, so a helm upgrade changes nothing here.{" "}
+                <button type="button" class="btn aia-to-helm" disabled={ro() || !status()!.canReset} title="Reset to the Helm values (r)" onClick={() => setAsk({ kind: "reset" })}>
+                  &lt;Reset to Helm values&gt;
+                </button>
+              </div>
+            </Show>
           </section>
 
           <section class="set-group aia-section" aria-label="Providers">

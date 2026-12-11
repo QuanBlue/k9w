@@ -19,7 +19,10 @@ import (
 //   - the admin's list of groups allowed to use the assistant does not apply
 //     (the admin turned this chat on);
 //   - only read tools are offered, and any other call is refused here, so there
-//     are no proposals, no questions cards, no Helm values and no metrics;
+//     are no question cards and no Helm values. A person in the private chat may
+//     also get propose_action (Propose): the card waits in their own
+//     conversation, and only k9w's web UI can confirm it;
+//   - the metrics tool never takes raw PromQL;
 //   - text is redacted whatever the provider's setting.
 
 // ServiceQuestion is one question of a service identity.
@@ -36,6 +39,13 @@ type ServiceQuestion struct {
 	// Asker keys the cooldown after blocked messages, so that one member of a
 	// chat does not stop the others.
 	Asker string
+	// Cards, when not nil, offers propose_action to the person Identity is: it
+	// reads what a card shows. The card never reaches the model or the chat.
+	Cards Reader
+	// NodeMetrics lets the metrics tool read the CPU, memory and disk shares of
+	// nodes when the identity may not list nodes (its admin allowed every
+	// namespace to the chat).
+	NodeMetrics bool
 }
 
 // ServiceAnswer is the end of the turn.
@@ -43,28 +53,51 @@ type ServiceAnswer struct {
 	Conv  string
 	Text  string
 	Tools []string
+	// Proposal is the change that waits for the person in k9w.
+	Proposal *Card
 }
 
 type serviceTurn struct {
-	reader      Reader
-	asker, data string
+	reader, cards Reader
+	asker, data   string
+	nodeMetrics   bool
+}
+
+// may reports whether the model may call the tool name in this turn.
+func (v *serviceTurn) may(name string) bool {
+	return slices.Contains(serviceTools, name) || (name == ToolProposeAction && v.cards != nil)
 }
 
 // serviceTools are the tools of a service turn: reads only.
-var serviceTools = []string{ToolListKinds, ToolList, ToolGetYAML, ToolDescribe, ToolEvents, ToolLogs, ToolUsage, ToolHelmList, ToolHelmHistory}
+var serviceTools = []string{ToolListKinds, ToolList, ToolGetYAML, ToolDescribe, ToolEvents, ToolLogs, ToolUsage, ToolHelmList, ToolHelmHistory, ToolQueryMetrics}
 
 const resNotInChat = "this tool is not available in this chat: you can only read. Describe the change and say that a person has to do it in k9w."
 
-func serviceToolDefs() []ToolDef {
-	return slices.DeleteFunc(ToolDefsFor(false, false, false), func(d ToolDef) bool { return !slices.Contains(serviceTools, d.Name) })
+func (v *serviceTurn) toolDefs(metrics bool) []ToolDef {
+	return slices.DeleteFunc(ToolDefsFor(false, metrics, false), func(d ToolDef) bool { return !v.may(d.Name) })
 }
 
 // chatRules replace the parts of the system prompt that assume a person in front
 // of the web UI: they cannot click a card, every follow-up costs them a message
 // and a wait, and Telegram shows headings and rules (alerts.Render).
-const chatRules = `[This message comes from a team chat. You can only read: there is no propose_action and no ask_user here. When a change would help, describe it and say that a person has to make it in k9w. Never include credentials.
+const (
+	chatReadOnly = `[This message comes from a team chat. You can only read: there is no propose_action and no ask_user here. When a change would help, describe it and say that a person has to make it in k9w, or ask for it in the private chat with this bot. Never include credentials.
+`
+	chatPropose = `[This message comes from the person's private chat with the bot. There is no ask_user here. When the person asks for a change, read the object and call propose_action: the bot then sends them a button to review the diff in k9w, where they approve or reject it. Say in one or two sentences what the proposal changes, before you call it. Never say that a change was made until a tool result says so. Do not propose a change nobody asked for: describe it and offer to prepare it. Never include credentials.
+`
+)
+
+const chatRules = `
+
+Secret values are never shown in this chat, whoever asks. When someone asks for them, do not send them to another person or tool: find which Secrets the workload uses (its env, envFrom and volumes), and give for each one the command to send here, in backticks: /secret <namespace>/<name>. k9w then checks who they are in a private chat with this bot and shows it to them there, with their own rights, when an admin has turned that on.
 
 Investigate to the end in this one turn. Follow every lead that the question needs and that your tools can read (owner, ReplicaSets and their images, referenced ConfigMaps, Services, events, current and previous logs, the node, Helm history) before you answer. Never end by asking whether to look further or by offering to check something: if you can read it, read it now and give the result. Ask only for a fact the cluster cannot know and without which you cannot answer, at most one question. Say in one line what you could not check and why. A simple question needs only a few reads.
+
+Write in the person's language, but keep Kubernetes and technical terms in English, as in kubectl and the YAML: path, container, volume, node, rollout, limit, request, replica, image, namespace, label, disk, memory, queue. Do not translate them, also not in headings and labels.
+
+When you show a change of YAML, show only the lines that change, with just the parent keys that locate them, and the old value in a comment. Never repeat unchanged siblings. Skip this when a proposal is sent: the diff shows it.
+
+When node objects are refused and query_metrics is offered, read node_cpu, node_memory and node_disk with it.
 
 Format for a phone; this replaces the formatting rules you have for the web UI:
 - Start with the answer itself in one or two sentences, without a heading.
@@ -78,7 +111,11 @@ Format for a phone; this replaces the formatting rules you have for the web UI:
 
 // preface is what a service turn puts before the question in the user message.
 func (v *serviceTurn) preface() string {
-	s := chatRules
+	s := chatReadOnly
+	if v.cards != nil {
+		s = chatPropose
+	}
+	s += chatRules
 	if v.data != "" {
 		s += "[What the message is about, as data:\n" + wrapUntrusted(v.data) + "]\n\n"
 	}
@@ -163,13 +200,15 @@ func (s *Service) serviceTurnOnce(ctx context.Context, q ServiceQuestion, model 
 			} else if !slices.Contains(ans.Tools, ev.Tool.Name) {
 				ans.Tools = append(ans.Tools, ev.Tool.Name)
 			}
+		case EvProposal:
+			ans.Proposal = ev.Proposal
 		case EvDone:
 			done = ev
 		}
 		return true
 	}
 	em := &emitter{emit: emit}
-	t := &turn{s: s, id: q.Identity, ip: netip.Addr{}, em: em, svc: &serviceTurn{reader: q.Reader, asker: q.Asker, data: q.Data}}
+	t := &turn{s: s, id: q.Identity, ip: netip.Addr{}, em: em, svc: &serviceTurn{reader: q.Reader, cards: q.Cards, asker: q.Asker, data: q.Data, nodeMetrics: q.NodeMetrics}}
 	func() {
 		defer func() {
 			if r := recover(); r != nil {
@@ -182,6 +221,11 @@ func (s *Service) serviceTurnOnce(ctx context.Context, q ServiceQuestion, model 
 		}
 	}()
 	ans.Text = strings.TrimSpace(cur.String())
+	if ans.Proposal != nil {
+		card := *ans.Proposal
+		card.Reason, card.Risk, card.Undo = Redact(card.Reason), Redact(card.Risk), Redact(card.Undo)
+		ans.Proposal = &card
+	}
 	if ans.Text == "" {
 		ans.Text = strings.TrimSpace(prev.String())
 	}

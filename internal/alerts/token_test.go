@@ -166,6 +166,13 @@ func TestSwitchDefaultAndOverride(t *testing.T) {
 		if v.Enabled != !def || v.EnabledSource != SourceWeb || v.DeploymentEnabled != def {
 			t.Fatalf("override of %v: %+v", def, v)
 		}
+		// Back to the deployment's value: no override is left to hide a later change of it.
+		if err := e.s.SetEnabled(ctx, primaryID, def, "root"); err != nil {
+			t.Fatal(err)
+		}
+		if v, _ = e.s.View(ctx, primaryID); v.Enabled != def || v.EnabledSource != SourceDeployment {
+			t.Fatalf("back to %v: %+v", def, v)
+		}
 		// Remote clusters always default to false (SourceDefault) regardless of primary deployment flag.
 		vr, err := e.s.View(ctx, "prod")
 		if err != nil || vr.Enabled || vr.EnabledSource != SourceDefault || vr.DeploymentEnabled {

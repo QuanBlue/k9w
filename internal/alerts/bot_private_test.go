@@ -174,8 +174,39 @@ func TestPrivateChatFilteringAndPairingFlow(t *testing.T) {
 	if !strings.Contains(last(t, e).Text, "private chat") {
 		t.Fatalf("group /pair reply: %s", last(t, e).Text)
 	}
-	if st, _ := e.s.GetPairingStatus(ctx, "alice", "uid-alice"); st.Pending == nil || st.Pending.Claimed {
-		t.Fatalf("group /pair claimed code: %+v", st)
+	if m := last(t, e); strings.Contains(m.Text, code) || !strings.Contains(m.Text, "cancelled") || strings.Contains(m.Text, "could not delete") ||
+		len(m.Buttons) != 1 || m.Buttons[0].URL != "https://t.me/k9w_test_bot?start=pair" {
+		t.Fatalf("group /pair answer: %+v", m)
+	}
+	// The code was seen by the group: it is void, also in the private chat.
+	if st, _ := e.s.GetPairingStatus(ctx, "alice", "uid-alice"); st.Pending != nil {
+		t.Fatalf("group /pair left the code usable: %+v", st)
+	}
+	// The button opens the private chat with the pairing steps.
+	e.deliver(t, privateUpdate(700, "/start pair"))
+	if !strings.Contains(last(t, e).Text, "Pair your Telegram account") {
+		t.Fatalf("/start pair: %s", last(t, e).Text)
+	}
+	// A bot that may not delete says so. An unknown code voids nothing.
+	e.tg.mu.Lock()
+	e.tg.fail["deleteMessage"] = "Bad Request: message can't be deleted"
+	e.tg.mu.Unlock()
+	e.deliver(t, update(groupID, 700, "/pair WRONGCODE"))
+	if m := last(t, e); !strings.Contains(m.Text, "could not delete") || strings.Contains(m.Text, "cancelled") {
+		t.Fatalf("undeleted group /pair: %+v", m)
+	}
+	e.tg.mu.Lock()
+	delete(e.tg.fail, "deleteMessage")
+	e.tg.mu.Unlock()
+	// A 6-digit code for the bot is deleted too and never becomes a question.
+	asked := aiQuestions(e.ai)
+	delBefore = len(e.tg.deletedMessages())
+	e.deliver(t, update(groupID, 700, "/ask 123 456"))
+	if m := last(t, e); !strings.Contains(m.Text, "Send codes in a private chat") || len(e.tg.deletedMessages()) != delBefore+1 || aiQuestions(e.ai) != asked {
+		t.Fatalf("code in the group: %+v", m)
+	}
+	if code, _, err = e.s.StartPairing(ctx, "alice", "uid-alice"); err != nil {
+		t.Fatal(err)
 	}
 
 	// Empty /pair in private chat deletes and shows pairing steps.
@@ -515,7 +546,7 @@ func TestPrivateOTPWindowSecretsAndAssistant(t *testing.T) {
 	// Inside window: /help shows unlocked; /secret immediately sends link; window expiry does NOT slide!
 	e.clock.add(10 * time.Minute)
 	e.deliver(t, privateUpdate(700, "/help"))
-	if !strings.Contains(last(t, e).Text, "Window open") {
+	if !strings.Contains(last(t, e).Text, "Unlocked for") {
 		t.Fatalf("unlocked /help: %s", last(t, e).Text)
 	}
 	e.deliver(t, privateUpdate(700, "/secret app/other-secret"))
@@ -855,7 +886,7 @@ func TestPrivateEdgeCasesAndCoverage(t *testing.T) {
 	e.s.sendClusterPick(ctx, c, tokenHash(testToken), groupID, 0, 700, "a", "b", []string{primaryID, "prod"})
 	e.s.sendGroupSecretButton(ctx, c, botSelf{name: "k9w_test_bot"}, groupID, 0, tgUser{ID: 700}, SecretRequest{ID: "r1", Cluster: primaryID, Namespace: "a", Name: "b"})
 	e.s.o.PublicURL = "https://k9w.example.com"
-	e.s.sendSecretLink(ctx, c, 700, 0, Pairing{TGUserID: 700, Username: "alice"}, fa.accounts["alice"], SecretRequest{Cluster: primaryID, Namespace: "a", Name: "b"}, "")
+	e.s.sendSecret(ctx, c, tokenHash(testToken), 700, 0, Pairing{TGUserID: 700, Username: "alice"}, fa.accounts["alice"], SecretRequest{Cluster: primaryID, Namespace: "a", Name: "b"}, "")
 	delete(e.tg.fail, "sendMessage")
 
 	// deleteMessage with msgID==0 is a no-op.
@@ -880,7 +911,7 @@ func TestPrivateEdgeCasesAndCoverage(t *testing.T) {
 	eBad.s.storeSecretRequest(ctx, cBad, groupID, 0, 700, "h", primaryID, "a", "b")
 	eBad.s.sendGroupSecretButton(ctx, cBad, botSelf{name: "b"}, groupID, 0, tgUser{ID: 700}, SecretRequest{Cluster: primaryID, Namespace: "a", Name: "b"})
 	eBad.s.handlePrivateSecretRequest(ctx, cBad, "h", 700, 0, Pairing{Username: "alice", TGUserID: 700}, fa.accounts["alice"], SecretRequest{Cluster: primaryID, Namespace: "a", Name: "b"})
-	eBad.s.sendSecretLink(ctx, cBad, 700, 0, Pairing{Username: "alice", TGUserID: 700}, fa.accounts["alice"], SecretRequest{Cluster: primaryID, Namespace: "a", Name: "b"}, "")
+	eBad.s.sendSecret(ctx, cBad, "h", 700, 0, Pairing{Username: "alice", TGUserID: 700}, fa.accounts["alice"], SecretRequest{Cluster: primaryID, Namespace: "a", Name: "b"}, "")
 	eBad.s.makeRefusalSecretButton(ctx, ask{cluster: primaryID, user: tgUser{ID: 7}, botName: "b"}, SecretRef{"a", "b"})
 	eBad.s.onPrivateStartSecret(ctx, cBad, "h", &tgMessage{From: &tgUser{ID: 700}, Chat: tgChat{ID: 700, Type: "private"}}, "r1", []string{primaryID})
 	eBad.s.onPrivateLock(ctx, cBad, &tgMessage{From: &tgUser{ID: 700}, Chat: tgChat{ID: 700, Type: "private"}})
@@ -909,7 +940,7 @@ func TestPrivateEdgeCasesAndCoverage(t *testing.T) {
 	}, []string{primaryID, "prod"}, false, func(string) {})
 	eSave.s.onPrivateLock(ctx, cBad, &tgMessage{From: &tgUser{ID: 700}, Chat: tgChat{ID: 700, Type: "private"}})
 	eSave.s.onPrivateUnpair(ctx, cBad, &tgMessage{From: &tgUser{ID: 700}, Chat: tgChat{ID: 700, Type: "private"}})
-	eSave.s.sendSecretLink(ctx, cBad, 700, 0, Pairing{Username: "alice", TGUserID: 700}, fa.accounts["alice"], SecretRequest{Cluster: primaryID, Namespace: "a", Name: "b"}, "")
+	eSave.s.sendSecret(ctx, cBad, "h", 700, 0, Pairing{Username: "alice", TGUserID: 700}, fa.accounts["alice"], SecretRequest{Cluster: primaryID, Namespace: "a", Name: "b"}, "")
 	eSave.s.onPrivateOTP(ctx, cBad, tokenHash(testToken), &tgMessage{MessageID: 1, From: &tgUser{ID: 700}, Chat: tgChat{ID: 700, Type: "private"}}, "123456", []string{primaryID})
 	// Unlock alice (clear window) then fail SetPendingRequest in handlePrivateSecretRequest.
 	cbSave.failSaves = 0
@@ -965,7 +996,7 @@ func TestPrivateEdgeCasesAndCoverage(t *testing.T) {
 	eMulti, _ := newBotPrivateEnv(t, nil)
 	pairAccount(t, eMulti, "alice", "uid-alice", 700)
 	eMulti.deliverClusters(t, primaryID, []string{primaryID, "prod"}, privateUpdate(700, "/help"))
-	if !strings.Contains(last(t, eMulti).Text, "[cluster]") {
+	if !strings.Contains(last(t, eMulti).Text, "/secret prod ") {
 		t.Fatalf("multi-cluster private /help: %s", last(t, eMulti).Text)
 	}
 }

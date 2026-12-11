@@ -13,6 +13,8 @@ export function MetricsTab(props: { store: ClusterEditStore }): JSX.Element {
     props.store.metricsF().url.trim() === (props.store.metricsStored()?.url ?? "").trim() &&
     props.store.metricsF().direct === !!props.store.metricsStored()?.direct;
 
+  const fromDeployment = () => props.store.metricsView()?.source === "default";
+
   return (
     <div class="auth-form cl-form">
       <Show when={props.store.metricsLoadErr()}>
@@ -37,8 +39,16 @@ export function MetricsTab(props: { store: ClusterEditStore }): JSX.Element {
         >
           <div class="cl-hint">
             Now: {metricsSourceText(props.store.metricsView())}.
-            <Show when={props.store.metricsView()?.default && props.store.metricsView()?.source !== "override"}> Saving here replaces the deployment's metrics source for this cluster.</Show>
+            <Show when={props.store.metricsView()?.default && props.store.metricsView()?.source !== "override"}> The form shows the deployment's values. Saving here replaces the deployment's metrics source for this cluster.</Show>
           </div>
+          <Show when={props.store.metricsView()?.source === "override" && props.store.metricsView()?.default?.url && !props.store.metricsRemoving()}>
+            <div class="cl-warn" role="note" data-metrics-overrides>
+              The Helm values are not in use: the source set here replaces <code>{props.store.metricsView()!.default!.url}</code>. Press &lt;Reset to Helm values&gt; and Save to use them again.
+            </div>
+          </Show>
+          <Show when={fromDeployment() && props.store.metricsView()?.default?.allowRawPromQL}>
+            <div class="cl-hint" role="note">Raw PromQL is on in the Helm values (allowRawPromQL). A source saved here turns it off for this cluster.</div>
+          </Show>
           <Show when={props.store.metricsRemoving()}>
             <div class="cl-warn" role="status">
               The metrics source override will be removed when you Save (this cluster will fall back to the deployment's metrics source, or none).
@@ -111,7 +121,7 @@ export function MetricsTab(props: { store: ClusterEditStore }): JSX.Element {
                         type="password"
                         autocomplete="new-password"
                         spellcheck={false}
-                        placeholder={props.store.metricsStored()?.secret === "set" ? "set: leave empty to keep it" : ""}
+                        placeholder={props.store.metricsStored()?.secret === "set" ? "set: leave empty to keep it" : fromDeployment() ? "set by the deployment; type it again to save here" : ""}
                         value={props.store.metricsF().secret}
                         onInput={(e) => props.store.setMetric("secret", e.currentTarget.value)}
                       />
@@ -141,7 +151,7 @@ export function MetricsTab(props: { store: ClusterEditStore }): JSX.Element {
                   rows="3"
                   spellcheck={false}
                   autocomplete="off"
-                  placeholder="-----BEGIN CERTIFICATE-----"
+                  placeholder={fromDeployment() && props.store.metricsView()?.default?.customCA ? "set by the deployment; paste it again to save here" : "-----BEGIN CERTIFICATE-----"}
                   value={props.store.metricsF().caPEM}
                   onInput={(e) => props.store.setMetric("caPEM", e.currentTarget.value)}
                 />
@@ -187,7 +197,7 @@ export function MetricsTab(props: { store: ClusterEditStore }): JSX.Element {
                   title="Go back to the deployment's Prometheus, or to none (applied on Save)"
                   onClick={() => props.store.stageMetricsRemove()}
                 >
-                  &lt;Remove&gt;
+                  {props.store.metricsView()?.default?.url ? "<Reset to Helm values>" : "<Remove>"}
                 </button>
               </Show>
               <Show when={props.store.metricsRemoving()}>

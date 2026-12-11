@@ -95,6 +95,7 @@ type tgPrivateStub struct {
 	tokens  map[string]string
 	updates map[string][]map[string]any
 	sent    []tgSentRec
+	deleted int
 }
 
 type tgSentRec struct {
@@ -158,6 +159,8 @@ func newTGPrivateStub(t *testing.T) *tgPrivateStub {
 				}
 			}
 			result = out
+		case "deleteMessage":
+			s.deleted++
 		case "sendMessage":
 			rec := tgSentRec{Token: tok, Chat: p.Chat, Text: p.Text}
 			for _, row := range p.Markup.Rows {
@@ -570,6 +573,44 @@ func TestTelegramSecretEndToEndAndSecurityMatrix(t *testing.T) {
 		t.Fatalf("remote cluster redeem: %d %s", rRem.StatusCode, remBody)
 	}
 
+	// 11b. Values in the private chat: only a super-admin may allow it; every gate still applies.
+	stepUp(cadmin, cadminSecret)
+	expect(t, cadmin.do(http.MethodPut, defaultAlertsPath+"/settings", `{"secretsInChat":true}`), http.StatusForbidden, "cluster_admin_required")
+	stepUp(root, root.totp)
+	expect(t, root.do(http.MethodPut, defaultAlertsPath+"/settings", `{"secretsInChat":true}`), http.StatusOK, "")
+	inChat := func(user int64, name, ref, want string) tgSentRec {
+		t.Helper()
+		from := tg.sentLen()
+		tg.sendPrivate(botToken, user, name, name, "/secret "+ref)
+		m, _ := tg.waitSent(t, from, func(m tgSentRec) bool { return m.Chat == user })
+		if !strings.Contains(m.Text, want) || strings.Contains(m.Text, "/#tgsecret=") {
+			t.Fatalf("in chat, %s %s: %s", name, ref, m.Text)
+		}
+		return m
+	}
+	e.clock.Advance(35 * time.Second)
+	fromV := tg.sentLen()
+	tg.sendPrivate(botToken, 700, "Alice", "alice_tg", e.code(aliceSecret))
+	tg.waitSent(t, fromV, func(m tgSentRec) bool { return m.Chat == 700 && strings.Contains(m.Text, "Verified") })
+	fromV = tg.sentLen()
+	tg.sendPrivate(botToken, 800, "Bob", "bob_tg", e.code(bobSecret))
+	tg.waitSent(t, fromV, func(m tgSentRec) bool { return m.Chat == 800 && strings.Contains(m.Text, "Verified") })
+	inChat(700, "Alice", "app/db-pass", "pw-primary-app-db-pass")
+	if a := e.audit.String(); !strings.Contains(a, "via=telegram-chat") {
+		t.Fatal("no secret_reveal with via=telegram-chat in the audit log")
+	}
+	if m := inChat(800, "Bob", "app/db-pass", "did not show this Secret"); strings.Contains(m.Text, "pw-primary") {
+		t.Fatal("a viewer saw a Secret in the chat")
+	}
+	inChat(700, "Alice", "k9w/k9w-keys", "did not show this Secret")
+	expect(t, put(root, `{"values":{"feature-secret-reveal":"false"}}`), http.StatusOK, "")
+	inChat(700, "Alice", "app/db-pass", "did not show this Secret")
+	expect(t, put(root, `{"values":{"feature-secret-reveal":"true"}}`), http.StatusOK, "")
+	if _, rerr := e.app.tgAPI.revealForChat(t.Context(), alerts.SecretTicket{Username: "alice", TGUserID: 800, Cluster: clusters.DefaultID, Namespace: "app", Name: "db-pass"}); rerr == nil {
+		t.Fatal("revealed without a valid window")
+	}
+	expect(t, root.do(http.MethodPut, defaultAlertsPath+"/settings", `{"secretsInChat":false}`), http.StatusOK, "")
+
 	// 12. Window invalidated by password change (epoch bump), disabling, TOTP reset, and unpairing!
 	reopenAlice := func() {
 		t.Helper()
@@ -751,6 +792,17 @@ func TestTelegramObjectsModeHidesOwnSecretsAndPrivateAssistant(t *testing.T) {
 	if ans.RefusedSecret == nil || ans.RefusedSecret.Namespace != "web" || ans.RefusedSecret.Name != "db" {
 		t.Fatalf("expected RefusedSecret web/db, got %+v", ans)
 	}
+	// A change asked for in the private chat waits in alice's own conversation, which the web UI opens.
+	prov.mu.Lock()
+	prov.propose = `{"kind":"delete","gvr":"v1/pods","namespace":"app","name":"api-0","reason":"stuck","risk":"","undo":""}`
+	prov.mu.Unlock()
+	ans = ga.Ask(t.Context(), alerts.Question{Cluster: clusters.DefaultID, PrivateUser: &kid, Text: "delete pod api-0", Asker: "telegram-user-alice"})
+	if ans.Proposal == nil || ans.Proposal.Name != "api-0" || ans.Conv == "" {
+		t.Fatalf("expected a proposal, got %+v", ans)
+	}
+	if r := alice.do(http.MethodGet, "/api/ai/conversations/"+ans.Conv, ""); r.status != http.StatusOK || !strings.Contains(string(r.body), ans.Proposal.ID) {
+		t.Fatalf("the web UI does not show the proposal: %d %s", r.status, r.body)
+	}
 	// Check privateReader error branches: user with no access to cluster, and Factory.For failure.
 	noAccessID := kube.Identity{Username: "nobody", Groups: []string{"no-group"}}
 	ansDenied := ga.Ask(t.Context(), alerts.Question{Cluster: "unknown-cluster", PrivateUser: &noAccessID, Text: "hi"})
@@ -764,7 +816,7 @@ func TestTelegramObjectsModeHidesOwnSecretsAndPrivateAssistant(t *testing.T) {
 		t.Fatalf("a viewer reached the assistant through Telegram: %+v", got)
 	}
 	badForID := kube.Identity{Username: "alice", Groups: []string{"k9w:super-admin"}, Dev: true}
-	if _, _, err := ga.privateReader(clusters.DefaultID, badForID, true, nil); err == nil {
+	if _, _, _, err := ga.privateReader(clusters.DefaultID, badForID, true, nil); err == nil {
 		t.Fatal("expected Factory.For error for Dev identity on non-dev factory")
 	}
 	// Verify no request to /secrets reached Kubernetes!

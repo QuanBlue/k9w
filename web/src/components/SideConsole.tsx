@@ -111,6 +111,7 @@ export function SideConsole<Id extends string>(props: SideConsoleProps<Id>): JSX
       filter: onSide ? undefined : c?.filter,
       numHints: numHints(),
       hidden: onSide ? undefined : c?.hidden,
+      rowMenu: onSide ? undefined : c?.rowMenu,
       panes: cp
         ? {
             count: 1 + cp.count,

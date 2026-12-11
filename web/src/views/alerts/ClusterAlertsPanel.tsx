@@ -79,6 +79,10 @@ export function ClusterAlertsPanel(props: ClusterAlertsPanelProps): JSX.Element 
       if (store.canManageBot() && store.settings()) store.editSettings((s) => void (s.privateSecrets = !s.privateSecrets));
       return;
     }
+    if (id === "secretsInChat") {
+      if (store.canManageBot() && store.settings()) store.editSettings((s) => void (s.secretsInChat = !s.secretsInChat));
+      return;
+    }
     const inputMap: Partial<Record<RowId, string>> = {
       repeatHours: "al-in-repeat",
       maxPerHour: "al-in-max",

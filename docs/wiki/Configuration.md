@@ -63,6 +63,7 @@ A disabled feature is refused by the server, not only hidden.
 | `rbac.editorClusterWide` | `false` | Editors write in every namespace |
 | `rbac.editorSecrets` | `none` | `namespaces` or `all`: editors may read Secrets, never write. See [Editors and Secrets](Users-Roles-and-Access#editors-and-secrets) |
 | `rbac.accessNamespaces` | `[]` | Namespaces you will use in per-namespace access rows |
+| `rbac.viewNodes` | `false` | Viewers, editors and the Telegram group may read nodes and node metrics (the Kubernetes `view` role has none) |
 | `rbac.nodeHealth` | `true` | Node columns of the primary cluster in Admin > Clusters |
 | `protectedNamespaces` | `[]` | Extra namespaces only `k9w:super-admin` may see |
 | `protect.releaseNamespace` | `auto` | How k9w's own namespace is protected |
@@ -138,10 +139,10 @@ By default (`networkPolicy.enabled: true`), the chart restricts egress ports onl
 
 | Value | Default | Purpose |
 |---|---|---|
-| `networkPolicy.metrics` | `enabled: false`, `ports: [9090, 8428]` | Egress to a cluster's metrics source for right-sizing (with `rightsizing.enabled`; `strict` requires `to`) |
+| `networkPolicy.metrics` | `enabled: false`, `ports: [9090, 8428]` | Egress to metrics sources set in the console. The ports of `metrics.clusters` URLs are open by themselves, except with `strict`, which requires this rule and its `to` |
 | `networkPolicy.telegram` | `enabled: true`, `ports: [443]` | Egress to `api.telegram.org` (with `alerts.enabled`; `strict` requires `to`) |
 | `networkPolicy.egressToClusters` | `[]` | Egress CIDRs and ports for remote Kubernetes API servers |
-| `networkPolicy.ai`, `networkPolicy.audit` | `enabled: false` | Egress to AI providers and audit webhooks (per-cluster metrics sources use `networkPolicy.metrics`) |
+| `networkPolicy.ai`, `networkPolicy.audit` | `enabled: false` | Egress to AI providers (the ports in `ai.config` are open by themselves, except with `strict`) and audit webhooks (per-cluster metrics sources use `networkPolicy.metrics`) |
 
 ## Backup (`backup.objectStorage`)
 

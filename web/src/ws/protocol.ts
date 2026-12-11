@@ -147,6 +147,8 @@ export interface StatsFrame {
   cpu: number | null;
   mem: number | null;
   reason?: string;
+  /** With the first figures only: the last hour, one sample per 15 s, the current one last. */
+  history?: { cpu: number | null; mem: number | null }[];
 }
 
 /** A piece of an assistant turn (ev text, tool, question, proposal) or its end (ev done). */
@@ -194,6 +196,7 @@ export function parseFrame(text: string): ServerFrame | null {
       const pct = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? Math.round(x) : null);
       const st: StatsFrame = { id: f.id, t: "stats", cpu: pct(f.cpu), mem: pct(f.mem) };
       if (typeof f.reason === "string" && f.reason !== "") st.reason = f.reason;
+      if (Array.isArray(f.history)) st.history = f.history.map((x) => (Array.isArray(x) ? { cpu: pct(x[0]), mem: pct(x[1]) } : { cpu: null, mem: null }));
       return st;
     }
     case "exit":

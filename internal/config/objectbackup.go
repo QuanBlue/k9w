@@ -168,7 +168,7 @@ func objectBackupFlags(fs *flag.FlagSet, getenv func(string) string) (*ObjectBac
 	fs.Var(invertedBool{&o.Disabled}, "backup-enabled", "scheduled backups: on while a bucket is set; false pauses them and keeps the rest of the configuration (env K9W_BACKUP_ENABLED)")
 	fs.StringVar(&o.Endpoint, "backup-s3-endpoint", o.Endpoint, "scheduled backups: the URL of the S3-compatible storage, e.g. https://s3.eu-west-1.amazonaws.com or http://minio.minio:9000 (env K9W_BACKUP_S3_ENDPOINT)")
 	fs.StringVar(&o.Bucket, "backup-s3-bucket", o.Bucket, "scheduled backups: the bucket; setting it turns the scheduled backups on (env K9W_BACKUP_S3_BUCKET)")
-	fs.StringVar(&o.Prefix, "backup-s3-prefix", o.Prefix, "scheduled backups: the key prefix in the bucket, ending with '/' (env K9W_BACKUP_S3_PREFIX)")
+	fs.StringVar(&o.Prefix, "backup-s3-prefix", o.Prefix, "scheduled backups: the key prefix in the bucket, ending with '/'; / for none (env K9W_BACKUP_S3_PREFIX)")
 	fs.StringVar(&o.Region, "backup-s3-region", o.Region, "scheduled backups: the region the requests are signed for (\"auto\" for Cloudflare R2) (env K9W_BACKUP_S3_REGION)")
 	fs.BoolVar(&o.PathStyle, "backup-s3-path-style", o.PathStyle, "scheduled backups: put the bucket in the path (MinIO, Ceph) instead of the host name (env K9W_BACKUP_S3_PATH_STYLE)")
 	fs.BoolVar(&o.AllowHTTP, "backup-s3-allow-http", o.AllowHTTP, "scheduled backups: accept an http endpoint (requests signed, not encrypted; the backups themselves are encrypted) (env K9W_BACKUP_S3_ALLOW_HTTP)")
@@ -222,6 +222,10 @@ func (o ObjectBackup) validate(mode Mode) error {
 	}
 	if o.Region != "" && !objstore.ValidRegion(o.Region) {
 		return errors.New("--backup-s3-region: letters, digits and '-' only (like eu-west-1, or auto)")
+	}
+	// "/" is how the chart says "no prefix": an empty variable is an unset one.
+	if o.Prefix == "/" {
+		o.Prefix = ""
 	}
 	if o.Prefix != "" && !strings.HasSuffix(o.Prefix, "/") {
 		return errors.New("--backup-s3-prefix must end with '/' (or be empty)")

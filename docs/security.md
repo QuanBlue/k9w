@@ -608,7 +608,7 @@ who asks or what role the group assistant holds. When a super-admin turns on bot
 `feature-secret-reveal` and per-cluster `privateSecrets` (off by default), a person with a paired
 k9w account can request a named Secret via `/secret [cluster] <ns>/<name>` or via the button added
 under a group assistant refusal (group text never reveals whether a Secret exists). Secret values
-never go to Telegram, the bot token or the AI model:
+never go to the AI model, and go to Telegram only with the second switch `secretsInChat` (last point below):
 
 - **Pairing (`:telegram`).** One k9w account pairs with one Telegram user ID. Creating a 10-minute
   one-time code and confirming the claim in k9w both require a recent step-up; k9w displays the
@@ -616,6 +616,10 @@ never go to Telegram, the bot token or the AI model:
   intercepts a code cannot pair silently. Only private chats where `chat.type == "private"` and
   `chat.id == from.id` are accepted; bots and `GroupAnonymousBot` are always ignored. Deleting or
   recreating an account removes its pairing, and super-admins can unpair any account from Users.
+  A `/pair` code sent to a group is never claimed: k9w cancels it at once, deletes the message and
+  answers with a button to the private chat. A 6-digit code addressed to the bot in a group is
+  deleted and never reaches the AI. Deleting needs the bot to be a group admin that may delete
+  messages; without it the bot asks the sender to delete the message.
 - **TOTP verification in private chat.** Secret links and private-chat questions need an open
   30-minute window, which a fresh 6-digit TOTP code sent to the bot opens (the message is deleted
   best-effort via `deleteMessage`; a code is never passed to the AI). Codes share the
@@ -637,9 +641,17 @@ never go to Telegram, the bot token or the AI model:
   impersonated as the paired user, and `secret_reveal` audit. Values are cleared from browser state
   and the DOM after 60 seconds, on **Hide** / `Esc`, or when the tab is hidden.
 - **Private-chat assistant.** Free-text messages inside an active 30-minute window run as the paired
-  user's own k9w identity and Kubernetes RBAC, still read-only and still wrapped so no Secret is
-  read, under the existing per-user/per-hour rate limits. The account needs the same right to the
+  user's own k9w identity and Kubernetes RBAC, still wrapped so no Secret is read, under the existing per-user/per-hour rate limits. The account needs the same right to the
   assistant as in the web UI (`allowedGroups`), and the chat switch of the cluster must be on.
+- **Changes are approved in k9w, never in the chat** ([ADR 0023](decisions/0023-changes-from-telegram.md)).
+  Asked for a change in the private chat, the assistant prepares a proposal with the person's own
+  rights; the bot sends what would change and a `Review in k9w` link (`#ai=<conversation>`, which only
+  opens for that account after a sign-in). Applying it there passes every gate of a web write,
+  step-up included. The group stays read-only.
+- **Values in the private chat (`secretsInChat`, off by default).** Per cluster, for super-admins to
+  turn on. `/secret` then answers with the values and deletes the message after one minute. They pass
+  through Telegram and are readable with the bot token; deleting is best effort (also after a restart
+  of k9w). Leave it off where that is not acceptable: the one-time link shows them in the browser only.
 - **Flood limit.** Anyone can write to a bot, so private messages and `/secret` are limited to 20 a
   minute per Telegram account; more are dropped without an answer.
 - **Account security notices ([ADR 0025](decisions/0025-account-security-notices.md)).** Enabled by

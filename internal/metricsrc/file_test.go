@@ -352,6 +352,8 @@ func TestDeploymentRotationAndSecretsNeverLeak(t *testing.T) {
 	now = now.Add(snapshotTTL + time.Second)
 	if info := dep.Info("prod"); info == nil || info.URL != srvB.URL {
 		t.Fatalf("Info after config rotation = %+v, want %s", info, srvB.URL)
+	} else if info.Username != "metrics" || !info.CustomCA || info.InsecureSkipTLSVerify || info.Timeout != "10s" {
+		t.Fatalf("Info misses what the form shows: %+v", info)
 	}
 	q4, _ := s.Query("prod")
 	if _, err := q4(ctx, "vector(1)"); err != nil {

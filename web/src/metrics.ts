@@ -66,6 +66,13 @@ export function metricsForm(v: MetricsStored | undefined): MetricsForm {
   };
 }
 
+/** The form of a cluster: the source set here, else the deployment's values, so that the form shows what is in use. */
+export function metricsViewForm(v: MetricsView | undefined): MetricsForm {
+  const d = v?.default;
+  if (!v || v.override || !d?.url) return metricsForm(v?.override);
+  return metricsForm({ ...d, authType: (d.authType || "none") as MetricsAuth, insecureSkipTLSVerify: !!d.insecureSkipTLSVerify });
+}
+
 /** What the form can say is wrong before the server does; "" when nothing. */
 export function metricsProblem(f: MetricsForm, stored: MetricsStored | undefined, clusterId?: string): string {
   const url = f.url.trim();

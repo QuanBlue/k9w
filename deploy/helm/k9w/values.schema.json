@@ -231,7 +231,8 @@
             "limits": {"type": "object"},
             "ownKeyLimits": {"type": "object"},
             "groupLimits": {"type": "object"},
-            "userLimits": {"type": "object"}
+            "userLimits": {"type": "object"},
+            "guard": {"description": "Filter of jailbreak and harmful messages; strict also refuses off-topic ones.", "enum": ["", "standard", "strict", "off"]}
           },
           "additionalProperties": false
         },
@@ -263,7 +264,7 @@
                 },
                 "caConfigMap": {"type": "string", "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$", "maxLength": 253},
                 "insecureSkipTLSVerify": {"type": "boolean"},
-                "timeout": {"description": "1s to 60s.", "type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m)$"},
+                "timeout": {"description": "1s to 60s.", "type": "string", "pattern": "^([0-9]+(\\.[0-9]+)?(ms|s|m))+$"},
                 "allowRawPromQL": {"type": "boolean"}
               }
             }
@@ -279,6 +280,7 @@
       "additionalProperties": false,
       "properties": {
         "createDefaultBindings": {"type": "boolean"},
+        "viewNodes": {"description": "The groups bound to view and edit may also read nodes and node metrics.", "type": "boolean"},
         "nodeHealth": {"description": "Let k9w's own account list nodes and node metrics (read-only), for NODES/CPU/MEM of the primary cluster in Admin > Clusters.", "type": "boolean"},
         "defaultBindings": {
           "type": "object",
@@ -413,7 +415,7 @@
               },
               "caConfigMap": {"type": "string", "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$", "maxLength": 253},
               "insecureSkipTLSVerify": {"type": "boolean"},
-              "timeout": {"type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m)$"},
+              "timeout": {"type": "string", "pattern": "^([0-9]+(\\.[0-9]+)?(ms|s|m))+$"},
               "allowRawPromQL": {"type": "boolean"}
             }
           }
@@ -451,7 +453,7 @@
             "questionsPerUserPerMinute": {"type": "integer", "minimum": 1, "maximum": 100}
           }
         },
-        "publicURL": {"type": "string", "pattern": "^(https?://.+)?$"},
+        "publicURL": {"type": "string", "pattern": "^(https?://[^\\s?#@]+)?$"},
         "certificateExpiry": {"type": "boolean"}
       }
     },

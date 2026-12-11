@@ -334,6 +334,12 @@ func (d *Deployment) Info(cluster string) *DefaultInfo {
 		Direct:   e.cfg.Direct,
 		Filter:   e.cfg.Filter,
 		AuthType: e.cfg.AuthType,
+		Username: e.cfg.Username,
+		CustomCA: e.caFile != "",
+
+		InsecureSkipTLSVerify: e.cfg.InsecureSkipTLSVerify,
+		Timeout:               e.cfg.Timeout,
+		AllowRawPromQL:        e.allowRawPromQL,
 	}
 }
 

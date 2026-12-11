@@ -140,10 +140,10 @@ func TestBackup015RestoreAndV020MetricsRecords(t *testing.T) {
 			}, "admin"); err != nil {
 				t.Fatal(err)
 			}
-			if err := srcMetrics.SetClusterRightSizing(ctx, "remote-a", true); err != nil {
+			if err := srcMetrics.SetClusterRightSizing(ctx, "remote-a", true, false); err != nil {
 				t.Fatal(err)
 			}
-			if err := srcMetrics.SetClusterRightSizing(ctx, clusters.DefaultID, false); err != nil {
+			if err := srcMetrics.SetClusterRightSizing(ctx, clusters.DefaultID, false, true); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := srcMetrics.PutClusterAI(ctx, "remote-a", metricsrc.ClusterAIPolicy{

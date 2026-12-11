@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
-import { dots, levelOf, loadHistory, usageAlert, metricsMissing, NO_METRICS_REASON, push, PULSE_MIN_WIDTH, PULSE_RESERVE_FROM, pulseFits, sampleAge, saveHistory, shown, summary, yRange } from "./pulse";
+import { dots, fromServer, levelOf, loadHistory, usageAlert, metricsMissing, NO_METRICS_REASON, push, PULSE_MIN_WIDTH, PULSE_RESERVE_FROM, pulseFits, sampleAge, saveHistory, shown, summary, yRange } from "./pulse";
 
 describe("header charts", () => {
   it("draws the charts from the minimum width up", () => {
@@ -71,6 +71,14 @@ describe("pulse summary and history", () => {
     expect(levelOf(69)).toBe("ok");
     expect(levelOf(70)).toBe("warn");
     expect(levelOf(90)).toBe("hot");
+  });
+
+  it("draws the server's history unless the tab saw more", () => {
+    const s = (n: number) => Array.from({ length: n }, (_, i) => ({ cpu: i, mem: i }));
+    const none = { cpu: null, mem: null };
+    expect(fromServer(s(3), s(2))).toEqual(s(3));
+    expect(fromServer([none, none, none], s(2))).toEqual(s(2));
+    expect(fromServer(s(300), [])).toHaveLength(240);
   });
 
   it("round-trips the tab's history and drops stale or broken data", () => {

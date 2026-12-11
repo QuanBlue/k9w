@@ -163,6 +163,17 @@ export function saveHistory<T>(h: readonly T[], now = Date.now(), store: Store |
   }
 }
 
+type Sample = { cpu: number | null; mem: number | null };
+
+/**
+ * The history to draw when the server sent its own: the server also records while no page is
+ * open, so it is used, unless this tab saw more (the server was just restarted).
+ */
+export function fromServer(server: readonly Sample[], tab: readonly Sample[]): Sample[] {
+  const n = (h: readonly Sample[]) => h.filter((s) => known(s.cpu) || known(s.mem)).length;
+  return (n(server) >= n(tab) ? server : tab).slice(-HISTORY);
+}
+
 export function push<T>(history: readonly T[], v: T, cap = HISTORY): T[] {
   const out = history.length >= cap ? history.slice(history.length - cap + 1) : history.slice();
   out.push(v);

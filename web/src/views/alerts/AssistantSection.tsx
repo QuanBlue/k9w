@@ -161,6 +161,69 @@ export function AssistantSection(props: { store: AlertsPanelStore }): JSX.Elemen
         />
       </div>
 
+      {/* Secret values in the private chat */}
+      <div
+        id="al-row-secretsInChat"
+        data-setting="secretsInChat"
+        class="set-row"
+        classList={{ "set-sel": props.store.sel() === idxOf("secretsInChat"), "set-dirty": props.store.secretsInChatDirty() }}
+        onClick={props.store.rowClick("secretsInChat")}
+      >
+        <span class="set-mark" aria-hidden="true">
+          {props.store.sel() === idxOf("secretsInChat") ? "▶" : ""}
+        </span>
+        <div class="set-id">
+          <div class="set-head">
+            <span class="set-key">Secrets in private chat</span>
+            <span class={`set-src ${s().secretsInChat ? "al-badge-on" : "al-badge-off"}`}>{s().secretsInChat ? "on" : "off"}</span>
+            <Show when={props.store.secretsInChatDirty()}>
+              <span class="set-edited">● edited</span>
+            </Show>
+          </div>
+          <div class="set-sub">
+            <span class="set-help">
+              After TOTP verification, send the Secret values in the private chat and delete that message after 60 seconds, instead of a link (needs Private Secret links). The values then pass through Telegram, whose servers and the devices of the person may keep a copy.
+            </span>
+            <span class="set-meta">
+              default off{!v().canManageBot ? ` · ${SUPER_ADMIN_ONLY}` : ""}
+            </span>
+          </div>
+        </div>
+        <span class="set-edit">
+          <Check
+            id="al-in-secretsInChat"
+            class={`set-bool ${s().secretsInChat ? "set-bool-on" : "set-bool-off"}`}
+            checked={Boolean(s().secretsInChat)}
+            disabled={!v().canManageBot}
+            title={!v().canManageBot ? SUPER_ADMIN_ONLY : undefined}
+            tabIndex={-1}
+            enterToggles
+            aria-label="Secrets in private chat enabled"
+            onMouseDown={noMouseFocus}
+            onChange={(checked) => {
+              props.store.setSel(idxOf("secretsInChat"));
+              props.store.editSettings((st) => void (st.secretsInChat = checked));
+              props.store.focusList();
+            }}
+          />
+        </span>
+        <RowEditIcons
+          resetDisabled={!v().canManageBot || !s().secretsInChat}
+          resetTitle="Reset to default (off) (R)"
+          resetLabel="Reset Secrets in private chat to default"
+          onReset={() => {
+            props.store.setSel(idxOf("secretsInChat"));
+            props.store.resetRowToDefault("secretsInChat");
+          }}
+          undoDisabled={!props.store.secretsInChatDirty()}
+          undoLabel="Undo Secrets in private chat change"
+          onUndo={() => {
+            props.store.setSel(idxOf("secretsInChat"));
+            props.store.undoRow("secretsInChat");
+          }}
+        />
+      </div>
+
       {/* Reads as role */}
       <div
         id="al-row-role"

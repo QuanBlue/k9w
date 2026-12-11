@@ -3,7 +3,8 @@ import { adminRoute } from "../admin";
 import { takeSettingFocus } from "../adminSettings";
 import { ApiError, CLUSTER_ADMIN_ONLY, type AdminCluster, type AdminGroup, type AdminUser, type SignInStatus } from "../api";
 import { CLOSED, OPEN } from "../groups";
-import type { Binding } from "../keys";
+import { bindingsFor, type Binding } from "../keys";
+import { rowMenuItems } from "../components/ctxmenu";
 import { createComponent, createNode, findAll, render, textOf } from "../test/renderer";
 import { EnvCtx, type Env, type ViewHandle } from "./env";
 import { passkeyHostLine, signInLine, userRows, userStatus, UsersView } from "./UsersView";
@@ -572,8 +573,35 @@ describe("UsersView", () => {
       d();
     }
 
-    // Switch to flat list (treeToggle)
-    act("treeToggle");
+    // The menu of a row has the actions of its kind only: a user's or a group's.
+    const menu = () => {
+      const o = t.view().rowMenu!();
+      return rowMenuItems(bindingsFor(t.view().ctxs), { ...t.view().labels, ...o.labels }, o.hidden).map((i) => i.label);
+    };
+    h.frameProps.m.selectKeyWhere((r: any) => r.uid === "g:k9w:viewer");
+    expect(menu()).toEqual(["Fold group", "Add group", "Add members to group"]); // built in: no delete
+    act("select");
+    expect(menu()[0]).toBe("Unfold group");
+    act("select");
+    h.frameProps.m.selectKeyWhere((r: any) => r.uid === "g:team:empty");
+    expect(menu()).toEqual(["Fold group", "Add group", "Add members to group", "Delete group"]);
+    h.frameProps.m.selectKeyWhere((r: any) => r.uid === "u:team:dev/alice");
+    const userMenu = menu();
+    expect(userMenu.slice(0, 3)).toEqual(["Add user", "Change the user's groups", "Disable"]);
+    expect(userMenu).toContain("Remove from team:dev");
+    for (const l of ["Add group", "Add members to group", "Delete group", "Tree / flat", "What a group can do"]) expect(userMenu).not.toContain(l);
+    // The keys follow: no group action on a user row.
+    for (const a of ["groupMembers", "groupDelete"]) {
+      act(a);
+      expect(t.flash).toHaveBeenLastCalledWith(expect.stringContaining("select a group"), "warn");
+    }
+
+    // Switch to flat list, with the button above the table
+    const viewBtn = () => h.toolbarProps.items.find((i: any) => i.key === "v");
+    expect(viewBtn()).toMatchObject({ label: "view: tree", hidden: false });
+    viewBtn().onClick();
+    expect(viewBtn().label).toBe("view: flat");
+    expect(menu()).not.toContain("Remove from group");
     expect(t.flash).toHaveBeenLastCalledWith("flat list of users");
     expect(h.frameProps.cellClass("NAME", "alice")).toBeUndefined();
 
@@ -810,7 +838,7 @@ describe("UsersView: the rest of the rows, lines and modal", () => {
     h.roleInfoDlgProps.onClose();
     // An empty tree: nothing under the cursor.
     act(t0, "groupMembers");
-    expect(t0.flash).toHaveBeenLastCalledWith("add members: select a group or one of its users", "warn");
+    expect(t0.flash).toHaveBeenLastCalledWith("add members: select a group", "warn");
     t0.dispose();
 
     h.listUsers.mockResolvedValue({ users: [], groups: ["team:dev"] });
@@ -985,7 +1013,7 @@ describe("UsersView in a cluster: members are changed on the users", () => {
     const t = setup();
     await vi.advanceTimersByTimeAsync(10);
     // Toolbar "create group" button opens GroupDialog.
-    h.toolbarProps.items.find((i: any) => i.key === "g")!.onClick();
+    h.toolbarProps.items.find((i: any) => i.key === "n")!.onClick();
     expect(h.groupDlgProps).toBeTruthy();
     h.groupDlgProps.onCancel();
     const raRoot = createNode("ra");

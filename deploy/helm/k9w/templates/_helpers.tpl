@@ -691,3 +691,46 @@ synthesized as "default" when metrics.clusters.default is not set and either aut
 {{- end -}}
 {{- toJson $clusters -}}
 {{- end -}}
+
+{{/*
+The port of an http(s) URL: the one written in it, or that of its scheme; "" for none.
+*/}}
+{{- define "k9w.urlPort" -}}
+{{- $u := urlParse (toString . | trim) -}}
+{{- $port := regexFind ":[0-9]+$" (default "" $u.host) | trimPrefix ":" -}}
+{{- if $port -}}{{- $port -}}
+{{- else if eq $u.scheme "https" -}}443
+{{- else if eq $u.scheme "http" -}}80
+{{- end -}}
+{{- end -}}
+
+{{/*
+Ports the pod itself connects to for the metrics sources of the values (JSON list). A source of a
+remote cluster without `direct` goes through that cluster's API server, so it needs none.
+*/}}
+{{- define "k9w.metricsPorts" -}}
+{{- $ports := list -}}
+{{- range $id, $mc := (include "k9w.effectiveMetricsClusters" . | fromJson) -}}
+{{- $mc = $mc | default dict -}}
+{{- if and $mc.url (or (eq (toString $id) "default") $mc.direct) -}}
+{{- with include "k9w.urlPort" $mc.url -}}{{- $ports = append $ports (int .) -}}{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- toJson ($ports | uniq) -}}
+{{- end -}}
+
+{{/*
+Ports of the model providers of ai.config (JSON list): those with a baseURL; the others are on 443.
+*/}}
+{{- define "k9w.aiPorts" -}}
+{{- $ports := list -}}
+{{- $ai := .Values.ai | default dict -}}
+{{- if $ai.enabled -}}
+{{- range (($ai.config | default dict).providers | default list) -}}
+{{- $p := "443" -}}
+{{- if .baseURL -}}{{- $p = include "k9w.urlPort" .baseURL -}}{{- end -}}
+{{- with $p -}}{{- $ports = append $ports (int .) -}}{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- toJson ($ports | uniq) -}}
+{{- end -}}

@@ -1126,12 +1126,29 @@ export interface MetricsStored extends MetricsConfig {
   problem?: string;
 }
 
+/** The source of the deployment (Helm values); its secret and its CA file never come here. */
+export interface MetricsDefault {
+  kind?: MetricsKind;
+  url: string;
+  tenant?: string;
+  direct?: boolean;
+  filter?: string;
+  authType: string;
+  username?: string;
+  /** The deployment gives root certificates. */
+  customCA?: boolean;
+  insecureSkipTLSVerify?: boolean;
+  timeout?: string;
+  /** Super-admins may send raw PromQL: only for the source of the deployment. */
+  allowRawPromQL?: boolean;
+}
+
 export interface MetricsView {
   cluster: string;
   /** "override" (set here), "default" (the deployment's Prometheus) or "none". */
   source: "override" | "default" | "none";
   override?: MetricsStored;
-  default?: { kind?: MetricsKind; url: string; tenant?: string; direct?: boolean; filter?: string; authType: string };
+  default?: MetricsDefault;
   writable: boolean;
 }
 

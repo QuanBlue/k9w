@@ -297,10 +297,10 @@ func TestMetricsrcFullCoverage(t *testing.T) {
 	}
 
 	// SetClusterRightSizing edge cases.
-	if err := s.SetClusterRightSizing(ctx, "bad cluster!", true); err == nil {
+	if err := s.SetClusterRightSizing(ctx, "bad cluster!", true, false); err == nil {
 		t.Fatal("expected invalid cluster error in SetClusterRightSizing")
 	}
-	if err := s.SetClusterRightSizing(ctx, clusters.DefaultID, true); err != nil {
+	if err := s.SetClusterRightSizing(ctx, clusters.DefaultID, true, false); err != nil {
 		t.Fatal(err)
 	}
 	if on, set := s.ClusterRightSizing(clusters.DefaultID); !set || !on {

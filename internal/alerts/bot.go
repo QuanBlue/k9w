@@ -65,6 +65,7 @@ func (s *Service) pollToken(ctx context.Context, tok, tokHash string, getCluster
 					if cerr := c.setMyCommands(ctx); cerr != nil && ctx.Err() == nil {
 						s.log.Warn("alerts: cannot register bot commands", "err", cerr)
 					}
+					s.resumeShown(ctx, c, tokHash)
 				} else {
 					c = nil
 				}
@@ -283,11 +284,8 @@ func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self
 	}
 	cmd, rest, isCmd := command(strings.TrimSpace(m.Text), self.name)
 	if isCmd && cmd == "/pair" {
-		// Never accept /pair in a group; delete best-effort so the code does not sit in chat.
-		c.deleteMessage(ctx, m.Chat.ID, m.MessageID)
-		if len(linkedClusters) > 0 {
-			s.reply(ctx, c, m.Chat.ID, 0, "⚠️ Send <code>/pair</code> in a <b>private chat</b> with the bot, not in a group. Generate a new code in k9w.")
-		}
+		// Never accept /pair in a group: the code was shown to everyone there.
+		s.onGroupPair(ctx, c, self, m, rest, len(linkedClusters) > 0)
 		return
 	}
 	if isCmd && cmd == "/link" && (m.Chat.Type == "group" || m.Chat.Type == "supergroup") && rest != "" {
@@ -339,7 +337,7 @@ func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self
 	case isCmd && cmd == "/ask":
 		text = rest
 		if text == "" {
-			s.reply(ctx, c, m.Chat.ID, m.MessageID, formatHelp(linkedClusters))
+			s.sendHelp(ctx, c, self, m, linkedClusters)
 			return
 		}
 	case isCmd && (cmd == "/new" || cmd == "/reset"):
@@ -375,7 +373,7 @@ func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self
 		s.onGroupSecret(ctx, c, tokHash, self, m, linkedClusters, rest)
 		return
 	case isCmd && (cmd == "/help" || cmd == "/start"):
-		s.reply(ctx, c, m.Chat.ID, m.MessageID, formatHelp(linkedClusters))
+		s.sendHelp(ctx, c, self, m, linkedClusters)
 		return
 	case isCmd || strings.HasPrefix(m.Text, "/"):
 		return
@@ -386,9 +384,14 @@ func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self
 		}
 		text = t
 		if strings.TrimSpace(text) == "" {
-			s.reply(ctx, c, m.Chat.ID, m.MessageID, formatHelp(linkedClusters))
+			s.sendHelp(ctx, c, self, m, linkedClusters)
 			return
 		}
+	}
+	if _, isOTP := otpOf(strings.TrimSpace(text)); isOTP {
+		// A sign-in code meant for the private chat: it never reaches the assistant.
+		s.onGroupCode(ctx, c, self, m)
+		return
 	}
 	target := linkedClusters[0]
 	var conv, data string
@@ -694,6 +697,9 @@ func (s *Service) answerOne(ctx context.Context, q ask) {
 	chunks := Render(a.Text)
 	if len(chunks) == 0 {
 		chunks = []string{"ℹ️ I have no answer to that."}
+		if a.Proposal != nil {
+			chunks = []string{"Here is the change you asked for."}
+		}
 	}
 	chunks[len(chunks)-1] = appendTail(chunks[len(chunks)-1], "\n\n"+footer)
 	var secretBtn *button
@@ -724,6 +730,11 @@ func (s *Service) answerOne(ctx context.Context, q ask) {
 		}
 		sent = append(sent, id)
 		replyTo = 0
+	}
+	if q.private && a.Proposal != nil && len(sent) > 0 {
+		if _, err := s.sendProposal(ctx, c, q, a.Conv, a.Proposal); err != nil && ctx.Err() == nil {
+			s.log.Warn("alerts: cannot send a proposal", "cluster", q.cluster, "err", err)
+		}
 	}
 	if a.Conv == "" || len(sent) == 0 {
 		return

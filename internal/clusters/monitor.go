@@ -32,6 +32,9 @@ type Health struct {
 // back (up true). The first check of a cluster that is up is no change.
 type StateChange func(id string, up bool)
 
+// UsageRead gets the CPU and memory of a cluster, in percent of allocatable.
+type UsageRead func(id string, cpuPct, memPct int)
+
 func intp(v int) *int { return &v }
 
 // pct is v over total as a rounded percentage, nil when total is 0.
@@ -103,6 +106,9 @@ func (r *Registry) probeAs(parent context.Context, e *entry, seq uint64) {
 	e.status, e.version, e.checkedAt, e.checking, e.health = status, version, time.Now(), false, h
 	e.mu.Unlock()
 
+	if r.opt.OnUsage != nil && h.CPUPct != nil && h.MemPct != nil && parent.Err() == nil {
+		r.opt.OnUsage(e.id, *h.CPUPct, *h.MemPct)
+	}
 	switch {
 	case status == StatusUnreachable && prev != StatusUnreachable:
 		r.opt.Logger.Warn("cluster is down", "cluster", e.id)

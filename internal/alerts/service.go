@@ -27,10 +27,12 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"k8s.io/client-go/kubernetes"
 
+	"github.com/QuanBlue/k9w/internal/ai"
 	"github.com/QuanBlue/k9w/internal/audit"
 	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/kube"
@@ -108,6 +110,8 @@ type Answer struct {
 	Text          string
 	Tools         []string
 	RefusedSecret *SecretRef
+	// Proposal is a change the person has to approve in k9w (private chat only).
+	Proposal *ai.Card
 }
 
 // Assistant answers a group's questions, read-only.
@@ -184,6 +188,7 @@ type Options struct {
 	Window       time.Duration // alerts of a kind within it share a message
 	ResolveAfter time.Duration // a condition gone this long is resolved
 	LeaseTTL     time.Duration
+	ShownFor     time.Duration // how long a Secret stays in a private chat
 }
 
 func def(v *time.Duration, d time.Duration) {
@@ -206,6 +211,8 @@ type Service struct {
 	lims  map[string]*limiter
 	// direct bounds private messages and /secret per Telegram account.
 	direct directLimiter
+	// reveal reads a Secret as a paired person (SetReveal).
+	reveal atomic.Pointer[RevealFunc]
 
 	// onMu guards enabledMap: which clusters are currently enabled on this
 	// replica (read by Notify, updated by supervise and SetEnabled).

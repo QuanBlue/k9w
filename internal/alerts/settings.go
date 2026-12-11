@@ -120,8 +120,12 @@ type Settings struct {
 	// PrivateSecrets allows paired users to request one-time private Secret
 	// links for this cluster from Telegram (ADR 0021). Off by default; only a
 	// super-admin may change it.
-	PrivateSecrets bool          `json:"privateSecrets,omitempty"`
-	Identity       GroupIdentity `json:"identity"`
+	PrivateSecrets bool `json:"privateSecrets,omitempty"`
+	// SecretsInChat sends the values in the private chat instead of a link, in
+	// a message deleted after a minute. It needs PrivateSecrets. The values then
+	// pass through Telegram. Off by default; only a super-admin may change it.
+	SecretsInChat bool          `json:"secretsInChat,omitempty"`
+	Identity      GroupIdentity `json:"identity"`
 	// Model is "<provider>/<model>"; empty uses the first usable one.
 	Model string `json:"model"`
 }

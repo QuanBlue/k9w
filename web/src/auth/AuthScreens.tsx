@@ -10,6 +10,7 @@ import { DialogBox, Hints } from "../components/MenuBox";
 import { ApiError, choosePassword, enrollConfirm, enrollStart, errorText, getAuthMethods, login, logout, stepUp, verifyRecovery, verifyTotp, waitText, type AuthMethods } from "../api";
 import type { AuthEvent } from "./machine";
 import { Logo } from "../components/Logo";
+import { Message } from "../components/Message";
 import { finishStepUp, stepUpAction } from "./stepup";
 import { CODE_LENGTH, CodeInput } from "./CodeInput";
 import { MIN_PASSWORD } from "./password";
@@ -170,7 +171,7 @@ export function AuthBox(props: { title: string; children: JSX.Element; wide?: bo
 export function ErrLine(props: { text: string | null; limit?: string | null }): JSX.Element {
   return (
     <div class="auth-err" role="alert" aria-live="assertive">
-      {props.limit || props.text || ""}
+      <Show when={props.limit || props.text}>{(t) => <Message text={t()} />}</Show>
     </div>
   );
 }

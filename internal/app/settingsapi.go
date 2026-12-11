@@ -153,6 +153,9 @@ func (s *settingsAPI) rows(web map[string]string) []settingRow {
 			Source: src, Confirm: k.Confirm, Kind: k.Kind, Help: cfg.Usage[k.Name], Options: k.Options,
 		}
 		if s.runtime != nil {
+			// What a reset brings back: the value of the Helm chart, not the one
+			// built into k9w.
+			row.Default = settings.Value(&s.runtime.base, k.Name)
 			if ok, reason := s.runtime.canEditLive(k.Name); !ok {
 				row.ReadOnly = true
 				row.ReadOnlyReason = reason

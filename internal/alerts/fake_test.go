@@ -32,6 +32,7 @@ type sentMessage struct {
 	Mode    string
 	ReplyTo int64
 	Buttons []button
+	Guarded bool
 }
 
 type deletedMessage struct {
@@ -92,6 +93,7 @@ func (f *fakeTelegram) serve(w http.ResponseWriter, r *http.Request) {
 		Text      string      `json:"text"`
 		Mode      string      `json:"parse_mode"`
 		ReplyTo   int64       `json:"reply_to_message_id"`
+		Guarded   bool        `json:"protect_content"`
 		Commands  []tgCommand `json:"commands"`
 		Markup    struct {
 			Rows [][]button `json:"inline_keyboard"`
@@ -135,7 +137,7 @@ func (f *fakeTelegram) serve(w http.ResponseWriter, r *http.Request) {
 		reply(out)
 	case "sendMessage":
 		f.nextID++
-		m := sentMessage{Token: tok, Chat: p.Chat, Text: p.Text, Mode: p.Mode, ReplyTo: p.ReplyTo}
+		m := sentMessage{Token: tok, Chat: p.Chat, Text: p.Text, Mode: p.Mode, ReplyTo: p.ReplyTo, Guarded: p.Guarded}
 		for _, row := range p.Markup.Rows {
 			m.Buttons = append(m.Buttons, row...)
 		}
@@ -202,6 +204,11 @@ func (a *fakeAI) Ask(_ context.Context, q Question) Answer {
 	defer a.mu.Unlock()
 	a.questions = append(a.questions, q)
 	return a.answer
+}
+func aiQuestions(a *fakeAI) int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return len(a.questions)
 }
 func (a *fakeAI) Models() []string { return []string{"p/m"} }
 func (a *fakeAI) Forget(_ context.Context, cluster string) error {

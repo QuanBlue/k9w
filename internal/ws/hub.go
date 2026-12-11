@@ -249,6 +249,8 @@ type Hub struct {
 	mu      sync.Mutex
 	watches map[watchKey]*watch
 	stats   map[string]*statsPoll // by identity key
+	usage   map[string]usageRing  // by cluster, for the header graph
+	now     func() time.Time
 	hidden  func(kube.Identity, kube.GVR) func(ns, name string) bool
 
 	rmu     sync.Mutex     // leaf lock: the row counters
@@ -271,7 +273,7 @@ type watchKey struct {
 // NewHub creates a hub.
 func NewHub(src SourceFunc, opt HubOptions) *Hub {
 	opt.defaults()
-	return &Hub{src: src, opt: opt, watches: map[watchKey]*watch{}, stats: map[string]*statsPoll{}}
+	return &Hub{src: src, opt: opt, watches: map[watchKey]*watch{}, stats: map[string]*statsPoll{}, usage: map[string]usageRing{}, now: time.Now}
 }
 
 // Sub is one subscriber stream.
@@ -299,6 +301,8 @@ type Sub struct {
 
 	w  *watch     // guarded by Hub.mu
 	st *statsPoll // guarded by Hub.mu
+	// histSent is whether the hour before was sent with the figures; guarded by Hub.mu.
+	histSent bool
 
 	// Paced sending; guarded by the watch's mu. While replaying (a snapshot or
 	// a large change), the frames the watch broadcasts are held back, so they
@@ -553,6 +557,7 @@ func (h *Hub) DropCluster(cluster string) {
 			ws = append(ws, w)
 		}
 	}
+	delete(h.usage, cluster)
 	var polls []*statsPoll
 	for k, st := range h.stats {
 		if st.cluster == cluster {

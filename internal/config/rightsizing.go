@@ -55,8 +55,13 @@ func rightSizingFlags(fs *flag.FlagSet, getenv func(string) string, on *bool) (*
 	return v, nil
 }
 
-func (v RightSizing) validate(on bool) error {
+// validate checks the values. While the feature is off a value out of bounds
+// does not keep k9w from starting; it is brought into them, because a
+// super-admin can turn the feature on in the console and then it applies.
+func (v *RightSizing) validate(on bool) error {
 	if !on {
+		v.SampleInterval = min(max(v.SampleInterval, minRightSizingInterval), maxRightSizingInterval)
+		v.RetentionDays = min(max(v.RetentionDays, 1), maxRightSizingRetention)
 		return nil
 	}
 	if v.SampleInterval < minRightSizingInterval || v.SampleInterval > maxRightSizingInterval {

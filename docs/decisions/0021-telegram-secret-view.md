@@ -1,6 +1,6 @@
 # 0021 — Seeing a Secret asked for in Telegram
 
-Status: accepted (owner, 2026-12-11)
+Status: accepted (owner, 2026-12-11), amended the same day (below)
 
 ## Context
 
@@ -33,3 +33,9 @@ Pair, unpair, OTP accepted/refused, request and redeem are audited under the k9w
 ## Consequences
 
 The device that opens the link must reach k9w. Whoever opens the link first within 60 seconds sees that one Secret. Someone with an unlocked phone inside the window can open Secrets the person can read; `/lock` and the per-cluster switch limit this.
+
+## Amendment (owner, 2026-12-11): values in the private chat
+
+With a second switch, `secretsInChat` (off by default, per cluster, super-admin only, needs `privateSecrets`), the bot answers a verified person with the values themselves and deletes the message after one minute. Points 3, 4, 6 and the limits above stay: the same OTP window, and every gate of a redeemed link runs, audited the same way.
+
+What it gives up: the values pass through Telegram's servers, the bot token can read them, and a phone may show them in a notification or keep a screenshot. Deleting is best effort; k9w notes the message in the sealed record, so a restart or a new leader still deletes it. The message forbids forwarding and saving. A Secret that is too long for one message is sent as a link. Values still never reach the assistant, the log or the audit log.

@@ -154,6 +154,8 @@ type privateState struct {
 	PairFails    map[string]failCounter   `json:"pairFails,omitempty"`
 	PendingReqs  map[string]string        `json:"pendingReqs,omitempty"`
 	PrivateConvs map[string]PrivateConv   `json:"privateConvs,omitempty"`
+	// Shown are the messages with Secret values still to be deleted.
+	Shown []shownMessage `json:"shown,omitempty"`
 }
 
 // PairingStatus is what the signed-in account's pairing UI reads (never carries a code).
@@ -253,6 +255,7 @@ func (st *privateState) prune(now time.Time) {
 			delete(st.PendingReqs, k)
 		}
 	}
+	st.Shown = slices.DeleteFunc(st.Shown, func(m shownMessage) bool { return now.Sub(m.DeleteAt) >= shownKeep })
 	for k, c := range st.PrivateConvs {
 		if now.Sub(c.ActiveAt) >= activeConvTTL {
 			delete(st.PrivateConvs, k)
@@ -448,6 +451,28 @@ func (s *Service) CancelPairing(ctx context.Context, username string) error {
 		delete(st.PendingPairs, username)
 		return nil
 	})
+}
+
+// voidPairCode drops the pending pairing whose unclaimed code was shown to
+// others (sent to a group), so that nobody who read it can claim it. It reports
+// whether there was one.
+func (s *Service) voidPairCode(ctx context.Context, code string) (bool, error) {
+	want := []byte(hashPairCode(code))
+	voided := false
+	err := s.mutatePrivate(ctx, func(st *privateState, _ time.Time) error {
+		voided = false
+		for k, p := range st.PendingPairs {
+			if p.CodeHash != "" && subtle.ConstantTimeCompare([]byte(p.CodeHash), want) == 1 {
+				delete(st.PendingPairs, k)
+				voided = true
+			}
+		}
+		if !voided {
+			return errKeep
+		}
+		return nil
+	})
+	return voided && err == nil, err
 }
 
 func recordFail(m *map[string]failCounter, key string, now time.Time) (lockedNow bool, retryAfter time.Duration, ok bool) {

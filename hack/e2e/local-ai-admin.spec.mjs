@@ -909,6 +909,15 @@ test("m: metrics: the AI page points to the metrics source of the cluster, which
   // The Prometheus of the configuration file is what the cluster uses until something is saved here.
   await expect(ce).toContainText("Saving here replaces the deployment's metrics source");
   const url = page.locator("#ms-url");
+  // The form shows that source, not an empty one.
+  await expect(url).toHaveValue(prom.url);
+  // General: choosing "Selected models only" brings the cards of the models into view.
+  await ce.locator('.ce-tabs [role="tab"]', { hasText: "General" }).click();
+  await page.locator("#ce-ai-selected").check();
+  await expect(ce.locator(".ce-ai-card").first()).toBeInViewport({ ratio: 0.9 });
+  await xshot(page, "ai-admin-cluster-models");
+  await page.locator("#ce-ai-all").check();
+  await ce.locator('.ce-tabs [role="tab"]', { hasText: "Metrics source" }).click();
   const run = ce.getByRole("button", { name: "<Test>" });
   // Test: asks the Prometheus for its version with what is typed.
   await url.fill(prom.url);

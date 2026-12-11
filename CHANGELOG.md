@@ -13,6 +13,7 @@ change flags, chart values or the API.
   and `Delete`; the other actions are in the edit modal, and their keys still work. In the modal, `sign out` is now
   `end sessions`.
 - The `logout` button is under the k9w logo, next to the session countdown.
+- The one-time Secret page from Telegram is wider and shows one line a key (key, value, `<Copy>`); long values wrap.
 
 ## [0.3.0] - 2026-12-11
 

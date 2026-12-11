@@ -137,6 +137,7 @@ export default function TgSecretScreen(props: TgSecretScreenProps): JSX.Element 
   return (
     <AuthBox
       title="One-time Secret"
+      wide
       keys={
         <Show
           when={phase() === "shown"}
@@ -203,14 +204,13 @@ export default function TgSecretScreen(props: TgSecretScreenProps): JSX.Element 
               <div class="tgsec-list">
                 <For each={entries()}>
                   {(entry) => (
+                    // One line a key: key, value (wrapped when long), copy button.
                     <div class="tgsec-item" data-secret-key={entry.key}>
-                      <div class="tgsec-head">
-                        <span class="tgsec-key">{entry.key}</span>
-                        <button type="button" class="btn" onClick={() => void copyKey(entry.key, entry.value)}>
-                          {copied() === entry.key ? "<Copied>" : "<Copy>"}
-                        </button>
-                      </div>
+                      <span class="tgsec-key">{entry.key}</span>
                       <pre class="tgsec-val">{entry.value}</pre>
+                      <button type="button" class="btn" onClick={() => void copyKey(entry.key, entry.value)}>
+                        {copied() === entry.key ? "<Copied>" : "<Copy>"}
+                      </button>
                     </div>
                   )}
                 </For>

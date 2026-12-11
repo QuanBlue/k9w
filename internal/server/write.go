@@ -26,6 +26,7 @@ import (
 
 	"github.com/QuanBlue/k9w/internal/ai"
 	"github.com/QuanBlue/k9w/internal/audit"
+	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/kube"
 )
@@ -147,6 +148,13 @@ type attempt struct {
 	// namespace of a scoped resource) and answers on w; an error is answered
 	// and audited by gate.
 	run func(r *http.Request, c *kube.Client, ev *audit.Event) error
+	// overrideID, when non-nil, supplies an already-authenticated identity (e.g.
+	// Telegram OTP flow, ADR 0021) instead of reading the HTTP session cookie.
+	// Cluster access is still resolved through s.resolve.
+	overrideID *kube.Identity
+	// extraGate, when non-nil, replaces the HTTP step-up check and runs right
+	// after features are checked and before Kubernetes RBAC.
+	extraGate func(r *http.Request) error
 }
 
 // write runs the gates of op, then op itself, and audits the attempt.
@@ -187,18 +195,40 @@ func (s *Server) gate(w http.ResponseWriter, r *http.Request, a attempt) {
 		ev.Outcome = outcome
 		s.record(ev)
 	}
-	id, err := s.auth.Identify(r)
-	if err != nil {
-		finish(audit.Denied)
-		writeAuthError(w, err)
-		return
-	}
-	ev.User = id.Username
-	r, id, ok := s.scoped(w, r, id)
-	if !ok {
-		// The 404 is written; no write was attempted.
-		finish(audit.Denied)
-		return
+	var id kube.Identity
+	if a.overrideID != nil {
+		id = *a.overrideID
+		ev.User = id.Username
+		if id.Cluster == clusters.DefaultID {
+			id.Cluster = ""
+		}
+		res, err := s.resolve(id)
+		if err != nil {
+			if err == errClusterChecking {
+				w.Header().Set("Retry-After", "5")
+			}
+			finish(audit.Denied)
+			writeAuthError(w, err)
+			return
+		}
+		id = res.Identity
+		r = r.WithContext(context.WithValue(r.Context(), scopeKey{}, scope{factory: res.Factory, info: res.Info, id: id, grant: res.Grant}))
+	} else {
+		var err error
+		id, err = s.auth.Identify(r)
+		if err != nil {
+			finish(audit.Denied)
+			writeAuthError(w, err)
+			return
+		}
+		ev.User = id.Username
+		var ok bool
+		r, id, ok = s.scoped(w, r, id)
+		if !ok {
+			// The 404 is written; no write was attempted.
+			finish(audit.Denied)
+			return
+		}
 	}
 	ev.Detail = clusterDetail(ev.Detail, id.Cluster)
 	if a.perr != nil {
@@ -234,7 +264,15 @@ func (s *Server) gate(w http.ResponseWriter, r *http.Request, a attempt) {
 		writeError(w, http.StatusForbidden, "feature_disabled", a.disabledMsg)
 		return
 	}
-	if !s.cfg.Dev {
+	if a.extraGate != nil {
+		if err := a.extraGate(r); err != nil {
+			var rf *refusal
+			errors.As(err, &rf)
+			finish(rf.outcome)
+			writeError(w, rf.status, rf.code, rf.msg)
+			return
+		}
+	} else if !s.cfg.Dev {
 		if _, ok := s.auth.StepUp(r); !ok {
 			finish(audit.Denied)
 			writeError(w, http.StatusUnauthorized, "stepup_required", "verify your second factor to continue")
@@ -718,4 +756,84 @@ func (s *Server) revealSecret(w http.ResponseWriter, r *http.Request, c *kube.Cl
 	}
 	kube.RevealSecret(obj)
 	return s.writeObject(w, format, obj, false)
+}
+
+// SecretRedeem describes a Secret reveal authenticated out-of-band (such as a
+// Telegram one-time link, ADR 0021). RevealSecretFor runs it through gate() in
+// the exact gate order: cluster access -> protect -> features.secretReveal ->
+// ExtraGate (per-cluster switch, replacing step-up) -> Kubernetes RBAC -> audit.
+type SecretRedeem struct {
+	Identity  kube.Identity
+	Cluster   string
+	Namespace string
+	Name      string
+	// Detail is prepended to the audit detail (e.g. "via=telegram tg_user=7").
+	// gate appends "cluster=<id>".
+	Detail string
+	// ExtraGate runs after features.secretReveal and before Kubernetes RBAC.
+	// A non-nil error refuses the request with 403 feature_disabled (audited Denied).
+	ExtraGate func(ctx context.Context) error
+}
+
+// RevealSecretFor reveals one Secret on behalf of req.Identity through gate().
+func (s *Server) RevealSecretFor(w http.ResponseWriter, r *http.Request, req SecretRedeem) {
+	secretsGVR := kube.GVR{Version: "v1", Resource: "secrets"}
+	var perr error
+	if !kube.ValidNamespace(req.Namespace) || !kube.ValidName(req.Name) {
+		perr = errors.New("invalid Secret target")
+	}
+	id := req.Identity
+	id.Cluster = req.Cluster
+	a := attempt{
+		ev: audit.Event{
+			Action:    audit.SecretReveal,
+			Resource:  secretsGVR.String(),
+			Namespace: req.Namespace,
+			Name:      req.Name,
+			Detail:    req.Detail,
+		},
+		perr:        perr,
+		verb:        opReveal.verb,
+		enabled:     opReveal.enabled,
+		disabledMsg: "revealing Secrets is disabled on this server",
+		overrideID:  &id,
+		extraGate: func(r *http.Request) error {
+			if req.ExtraGate == nil {
+				return nil
+			}
+			if err := req.ExtraGate(r.Context()); err != nil {
+				return &refusal{status: http.StatusForbidden, code: "feature_disabled", msg: err.Error(), outcome: audit.Denied}
+			}
+			return nil
+		},
+		run: func(r *http.Request, c *kube.Client, _ *audit.Event) error {
+			obj, err := c.GetObject(r.Context(), secretsGVR, req.Namespace, req.Name)
+			if err != nil {
+				return err
+			}
+			kube.RevealSecret(obj)
+			data := map[string]string{}
+			if raw, ok := obj["data"].(map[string]any); ok {
+				for k, v := range raw {
+					if str, ok := v.(string); ok {
+						data[k] = str
+					}
+				}
+			}
+			typ, _ := obj["type"].(string)
+			cluster := req.Cluster
+			if cluster == "" {
+				cluster = clusters.DefaultID
+			}
+			writeJSON(w, http.StatusOK, map[string]any{
+				"cluster":   cluster,
+				"namespace": req.Namespace,
+				"name":      req.Name,
+				"type":      typ,
+				"data":      data,
+			})
+			return nil
+		},
+	}
+	s.gate(w, r, a)
 }

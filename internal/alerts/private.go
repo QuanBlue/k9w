@@ -469,9 +469,9 @@ func recordFail(m *map[string]failCounter, key string, now time.Time) (lockedNow
 // ClaimPairCode claims an active pair code from a private Telegram chat.
 // It enforces 5 wrong tries per Telegram ID in 15 minutes and never confirms
 // the pairing: the user must still confirm in k9w.
-func (s *Service) ClaimPairCode(ctx context.Context, code string, tgUser tgUser) (username string, retryAfter time.Duration, err error) {
+func (s *Service) ClaimPairCode(ctx context.Context, code string, tgUserID int64, tgUsername, tgName string) (username string, retryAfter time.Duration, err error) {
 	want := []byte(hashPairCode(code))
-	tgKey := strconv.FormatInt(tgUser.ID, 10)
+	tgKey := strconv.FormatInt(tgUserID, 10)
 	var outErr error
 	var outUser string
 	var outRetry time.Duration
@@ -483,7 +483,7 @@ func (s *Service) ClaimPairCode(ctx context.Context, code string, tgUser tgUser)
 			return errKeep
 		}
 		for _, p := range st.Pairings {
-			if p.TGUserID == tgUser.ID {
+			if p.TGUserID == tgUserID {
 				outErr = ErrAlreadyPaired
 				return errKeep
 			}
@@ -510,9 +510,9 @@ func (s *Service) ClaimPairCode(ctx context.Context, code string, tgUser tgUser)
 		}
 		p := st.PendingPairs[matchedKey]
 		p.CodeHash = "" // single-use
-		p.ClaimedTG = tgUser.ID
-		p.ClaimedTGUser = clipRunes(tgUser.Username, 64)
-		p.ClaimedTGName = clipRunes(tgUser.display(), 64)
+		p.ClaimedTG = tgUserID
+		p.ClaimedTGUser = clipRunes(tgUsername, 64)
+		p.ClaimedTGName = clipRunes(tgName, 64)
 		p.ClaimedAt = now
 		p.ExpiresAt = now.Add(pairCodeTTL)
 		st.PendingPairs[matchedKey] = p

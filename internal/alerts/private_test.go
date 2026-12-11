@@ -186,12 +186,12 @@ func TestPrivatePairingLifecycleAndSecurity(t *testing.T) {
 
 	// Attacker claims code, but user does NOT confirm: attacker is never paired.
 	attacker := tgUser{ID: 666, Username: "eve", FirstName: "Eve"}
-	gotUser, _, err := e.s.ClaimPairCode(ctx, strings.ToLower(strings.ReplaceAll(code, "-", " ")), attacker)
+	gotUser, _, err := e.s.ClaimPairCode(ctx, strings.ToLower(strings.ReplaceAll(code, "-", " ")), attacker.ID, attacker.Username, attacker.display())
 	if err != nil || gotUser != "alice" {
 		t.Fatalf("claim: %q %v", gotUser, err)
 	}
 	// Code is single-use: second claim with same code fails.
-	if _, _, err := e.s.ClaimPairCode(ctx, code, tgUser{ID: 777}); !errors.Is(err, ErrNoPendingPair) {
+	if _, _, err := e.s.ClaimPairCode(ctx, code, 777, "", ""); !errors.Is(err, ErrNoPendingPair) {
 		t.Fatalf("second claim: %v", err)
 	}
 	// Status shows attacker's Telegram info; attacker is NOT in Pairings.
@@ -221,7 +221,7 @@ func TestPrivatePairingLifecycleAndSecurity(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.clock.add(10*time.Minute + time.Second)
-	if _, _, err := e.s.ClaimPairCode(ctx, codeExp, tgUser{ID: 100}); !errors.Is(err, ErrNoPendingPair) {
+	if _, _, err := e.s.ClaimPairCode(ctx, codeExp, 100, "", ""); !errors.Is(err, ErrNoPendingPair) {
 		t.Fatalf("expired pair code: %v", err)
 	}
 
@@ -231,7 +231,7 @@ func TestPrivatePairingLifecycleAndSecurity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if u, _, err := e.s.ClaimPairCode(ctx, code2, aliceTG); err != nil || u != "alice" {
+	if u, _, err := e.s.ClaimPairCode(ctx, code2, aliceTG.ID, aliceTG.Username, aliceTG.display()); err != nil || u != "alice" {
 		t.Fatalf("claim alice: %q %v", u, err)
 	}
 	p, err := e.s.ConfirmPairing(ctx, "alice", "uid-1", 100)
@@ -249,17 +249,17 @@ func TestPrivatePairingLifecycleAndSecurity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := e.s.ClaimPairCode(ctx, codeBob, aliceTG); !errors.Is(err, ErrAlreadyPaired) {
+	if _, _, err := e.s.ClaimPairCode(ctx, codeBob, aliceTG.ID, aliceTG.Username, aliceTG.display()); !errors.Is(err, ErrAlreadyPaired) {
 		t.Fatalf("already-paired TG claimed bob's code: %v", err)
 	}
 	// Race where two users claim same TG before either confirms: second confirm gets ErrAlreadyPaired.
 	codeC1, _, _ := e.s.StartPairing(ctx, "carol", "uid-3")
 	codeC2, _, _ := e.s.StartPairing(ctx, "dave", "uid-4")
 	tgShared := tgUser{ID: 300, Username: "shared"}
-	if _, _, err := e.s.ClaimPairCode(ctx, codeC1, tgShared); err != nil {
+	if _, _, err := e.s.ClaimPairCode(ctx, codeC1, tgShared.ID, tgShared.Username, tgShared.display()); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := e.s.ClaimPairCode(ctx, codeC2, tgShared); err != nil {
+	if _, _, err := e.s.ClaimPairCode(ctx, codeC2, tgShared.ID, tgShared.Username, tgShared.display()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.s.ConfirmPairing(ctx, "carol", "uid-3", 300); err != nil {
@@ -318,25 +318,25 @@ func TestPrivatePairCodeRateLimit(t *testing.T) {
 	guesser := tgUser{ID: 999, Username: "guesser"}
 
 	for i := range failLimit - 1 {
-		_, _, err := e.s.ClaimPairCode(ctx, "WRONG-CODE-0000", guesser)
+		_, _, err := e.s.ClaimPairCode(ctx, "WRONG-CODE-0000", guesser.ID, guesser.Username, guesser.display())
 		if !errors.Is(err, ErrNoPendingPair) {
 			t.Fatalf("attempt %d: got %v, want ErrNoPendingPair", i+1, err)
 		}
 	}
 	// 5th wrong attempt triggers 15-minute lock.
-	_, retry, err := e.s.ClaimPairCode(ctx, "WRONG-CODE-0000", guesser)
+	_, retry, err := e.s.ClaimPairCode(ctx, "WRONG-CODE-0000", guesser.ID, guesser.Username, guesser.display())
 	if !errors.Is(err, ErrPrivateRateLimit) || retry != failLockDuration {
 		t.Fatalf("5th attempt: retry=%v err=%v", retry, err)
 	}
 	// 6th attempt immediately refused while locked.
 	e.clock.add(5 * time.Minute)
-	_, retry, err = e.s.ClaimPairCode(ctx, "WRONG-CODE-0000", guesser)
+	_, retry, err = e.s.ClaimPairCode(ctx, "WRONG-CODE-0000", guesser.ID, guesser.Username, guesser.display())
 	if !errors.Is(err, ErrPrivateRateLimit) || retry != 10*time.Minute {
 		t.Fatalf("while locked: retry=%v err=%v", retry, err)
 	}
 	// After 15 minutes from lock, can try again.
 	e.clock.add(10*time.Minute + time.Second)
-	_, _, err = e.s.ClaimPairCode(ctx, "WRONG-CODE-0000", guesser)
+	_, _, err = e.s.ClaimPairCode(ctx, "WRONG-CODE-0000", guesser.ID, guesser.Username, guesser.display())
 	if !errors.Is(err, ErrNoPendingPair) {
 		t.Fatalf("after lock expired: %v", err)
 	}
@@ -639,7 +639,7 @@ func TestPrivateBoundsPruningAndErrors(t *testing.T) {
 	if _, _, err := e.s.StartPairing(ctx, "extra", "uid"); !errors.Is(err, ErrPrivateFull) {
 		t.Fatalf("full pending pairs: %v", err)
 	}
-	if _, _, err := e.s.ClaimPairCode(ctx, "NOPE", tgUser{ID: 999999}); !errors.Is(err, ErrPrivateRateLimit) {
+	if _, _, err := e.s.ClaimPairCode(ctx, "NOPE", 999999, "", ""); !errors.Is(err, ErrPrivateRateLimit) {
 		t.Fatalf("full pair fails: %v", err)
 	}
 	if locked, _, err := e.s.RecordOTPFail(ctx, "extra-otp"); err != nil || !locked {
@@ -691,7 +691,7 @@ func TestPrivateBoundsPruningAndErrors(t *testing.T) {
 	if _, _, err := eErr.s.GetPrivateConv(ctx, 1, "b"); err == nil {
 		t.Fatal("expected GetPrivateConv load error")
 	}
-	if _, _, err := eErr.s.ClaimPairCode(ctx, "x", tgUser{ID: 1}); err == nil {
+	if _, _, err := eErr.s.ClaimPairCode(ctx, "x", 1, "", ""); err == nil {
 		t.Fatal("expected ClaimPairCode load error")
 	}
 	if _, _, err := eErr.s.CreateSecretTicket(ctx, SecretTicket{}); err == nil {

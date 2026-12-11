@@ -415,7 +415,7 @@ func (s *Service) onPrivatePair(ctx context.Context, c *client, m *tgMessage, co
 		s.reply(ctx, c, m.Chat.ID, 0, privateUnavailableHTML)
 		return
 	}
-	username, wait, err := s.ClaimPairCode(ctx, code, *m.From)
+	username, wait, err := s.ClaimPairCode(ctx, code, m.From.ID, m.From.Username, m.From.display())
 	switch {
 	case err == nil:
 		s.o.Audit.Record(audit.Event{

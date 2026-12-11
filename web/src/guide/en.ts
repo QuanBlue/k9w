@@ -87,6 +87,8 @@ export const en: Section[] = [
           { warn: "A link that says it was already used, though you did not use it: tell your administrator." },
           {
             keys: [
+              [":profile [section]", "Your profile page: overview, security, Telegram, preferences and activity (also `:me`; [[profile]])"],
+              [":activity", "Your recent sign-ins, security events and changes (Profile › Activity)"],
               [":logout", "Sign out of this session (also the `logout` button in the header)"],
               [":logout-all", "Sign out everywhere; also deletes your stored assistant conversations"],
               [":passwd", "Change your password; every session ends"],
@@ -96,6 +98,67 @@ export const en: Section[] = [
             ],
           },
           { text: "k9w acts as you towards Kubernetes: you see and change only what your RBAC allows. A 403 means Kubernetes refused. A password reset sends you a new link." },
+        ],
+      },
+      {
+        id: "profile",
+        title: "Your profile",
+        summary: "Account overview, security factors, Telegram pairing, personal preferences, AI settings and activity.",
+        blocks: [
+          {
+            text: "Open your profile with `:profile` (`:me`) or by clicking your username in the header. Every role can use it; dev mode shows Preferences only.",
+          },
+          {
+            keys: [
+              ["1-6", "Jump to a section: 1 Overview, 2 Security, 3 Telegram, 4 Preferences, 5 AI, 6 Activity", "login"],
+              ["Tab", "Move between the sidebar and the blocks of the section (`shift-Tab` goes back)"],
+              ["j k", "In the sidebar: previous or next section; in lists: move selection"],
+              ["Esc", "Leave the profile page and go back"],
+            ],
+          },
+          { h: "Overview and security checklist", need: "login" },
+          {
+            need: "login",
+            list: [
+              "Shows your username, groups, active session count and your role on every cluster you can reach.",
+              "The security checklist highlights whether you have at least two usable factors, at least 3 recovery codes left, healthy passkeys, Telegram paired (a suggestion when available) and more than one active session (information).",
+              "Each checklist item links straight to the section or block where you can act on it.",
+            ],
+          },
+          { h: "Security", need: "login" },
+          {
+            need: "login",
+            list: [
+              "Change your password, add, move to a new device or remove your authenticator app, make fresh recovery codes, manage passkeys and end other sessions.",
+              "Moving or removing an authenticator app, or deleting a passkey, ends your other sessions and refreshes this one. Adding an authenticator app or making new recovery codes keeps your sessions open.",
+              "You cannot remove your last usable second factor. If you lose every factor and recovery code, ask an administrator to reset two-factor sign-in.",
+            ],
+          },
+          { h: "Preferences" },
+          {
+            list: [
+              "Changes apply immediately (no Save button) and sync with your account across browsers when signed in.",
+              "Display timezone: personal choice wins over the server default, which wins over the browser. Picking Browser local follows this device even when the server sets a timezone.",
+              "Start page: choose Overview, Pulses, a bookmark or the last page you viewed. Applied only at `/`; deep links and bookmarks are never overridden.",
+              "Reset to defaults clears your synced preferences (theme, timezone, start page, line wrap, panel widths and default AI model) after confirmation.",
+            ],
+          },
+          { h: "AI preferences", need: ["login", "ai"] },
+          {
+            need: ["login", "ai"],
+            list: [
+              "Choose your default model (`k9w.ai.model`), open your personal API keys (`:aikeys`), see how many saved conversations you have and delete all of them with confirmation.",
+            ],
+          },
+          { h: "Activity", need: "login" },
+          {
+            need: "login",
+            list: [
+              "Open with `:activity` or section 6 to review your recent sign-ins, security events and changes, filter them client-side (All, Sign-in & security, Changes) and load older pages.",
+              "Events performed on your account by another user (such as an administrator) show their name without their IP address.",
+              "For accounts with two-factor sign-in, passing the password step is shown separately from a completed sign-in.",
+            ],
+          },
         ],
       },
       {
@@ -109,7 +172,15 @@ export const en: Section[] = [
             list: [
               "A session ends after 30 minutes without activity and after 12 hours at most (an administrator can change the idle time).",
               "The header counts down and warns 10 minutes before; after signing in you return to the same page.",
-              "In `:sessions`, `j` `k` choose a session and `d` or `ctrl-d` ends it.",
+              "In `:sessions` (Profile › Security), `j` `k` choose a session and `d` or `ctrl-d` ends it.",
+            ],
+          },
+          { h: "Authenticator app and recovery codes" },
+          {
+            list: [
+              "In Profile › Security (`:profile security`) you can set up an authenticator app on a passkey-only account, move it to a new device or remove it while another usable factor remains.",
+              "Each change needs a recent two-factor verification (within 5 minutes). Moving or removing the authenticator app ends your other sessions.",
+              "Make new recovery codes generates 10 fresh codes immediately, invalidating any unused older ones while keeping your sessions open.",
             ],
           },
           { h: "Two-factor again (step-up)" },
@@ -205,6 +276,8 @@ export const en: Section[] = [
           { h: "App and account" },
           {
             keys: [
+              [":profile [section]", "Your profile page (also `:me`; [[profile]])"],
+              [":activity", "Your recent account activity (Profile › Activity)", "login"],
               [":theme", "Theme picker ([[themes]])"],
               [":help", "Help overlay"],
               [":guide", "This guide"],
@@ -1302,6 +1375,7 @@ export const en: Section[] = [
           [":theme auto dracula solarized-light", "Auto with your dark and light themes"],
         ],
       },
+      { text: "For display timezone, start page, line wrap and resetting your preferences to defaults, open Profile › Preferences (`:profile prefs`, [[profile]])." },
     ],
   },
   {

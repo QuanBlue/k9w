@@ -19,7 +19,7 @@ k9w is one static binary with a Go backend and an embedded web frontend. It foll
 | [Right-sizing](#rightsizing) | Sizing report (workloads, volumes, nodes, projection), XLSX/CSV export | [Configuration](Configuration) |
 | [Multi-cluster](#multi-cluster) | Remote clusters, one per browser tab, per-cluster metrics source | [Admin Console](Admin-Console) |
 | [Access control](#access) | Users, groups, roles per cluster and namespace | [Users, Roles and Access](Users-Roles-and-Access) |
-| [Sign-in](#sign-in) | TOTP, passkeys, step-up, session list | [Security](Security) |
+| [Sign-in](#sign-in) | TOTP, passkeys, recovery codes, step-up, personal profile & activity | [Security](Security) |
 | [AI Assistant](#ai) | Investigates and proposes, cannot write; right-sizing tool and Telegram chat | [AI Assistant](AI-Assistant) |
 | [Telegram alerts](#alerts) | Per-cluster alerts and a read-only group assistant | [Admin Console](Admin-Console) |
 | [Admin console](#admin) | Eight sections for accounts, clusters, alerts and settings | [Admin Console](Admin-Console) |
@@ -159,7 +159,8 @@ k9w is one static binary with a Go backend and an embedded web frontend. It foll
 ## <img src="images/icon-key-round.svg" alt="" width="22"> Sign-in security
 
 - **A second factor is mandatory:** an authenticator app (TOTP) or a passkey (WebAuthn), with recovery codes.
-- **Step-up:** writes, shells, Secret reveals and new port forwards ask for a fresh verification.
+- **Personal profile (`:profile`, `:me`):** available to every role (including viewers). Includes an **Overview** with cluster roles and a security checklist; **Security** for password, self-service authenticator app setup/move/removal, recovery code regeneration, passkeys (`:passkeys`) and sessions (`:sessions`); **Telegram** pairing (`:telegram`); **Preferences** (theme, personal display timezone, start page at `/`, line wrap, reset to defaults — synced across browsers); **AI** defaults, personal API keys and bulk conversation cleanup; and **Activity** (`:activity`) to inspect your own recent sign-ins, security events and changes.
+- **Step-up:** writes, shells, Secret reveals, factor changes and new port forwards ask for a fresh verification.
 - **Sessions** have idle and absolute timeouts; `:sessions` lists them and ends them.
 - **Failed sign-ins** make the next attempts wait; no account is locked for good.
 - Passkeys need HTTPS at a host name, or `localhost`.

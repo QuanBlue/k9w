@@ -7,6 +7,16 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Added
+
+- **Personal profile page (`:profile`, `:me`)** for every role (including viewers):
+  - **Overview** with account summary, active session count, per-cluster roles and a security checklist linking straight to each section.
+  - **Security** with self-service authenticator app management (set up on passkey-only accounts, move to a new device, remove when another usable factor remains), recovery code regeneration, passkeys (`:passkeys`) and sessions (`:sessions`), alongside password change.
+  - **Telegram** pairing (`:telegram`), now with a working "Set up authenticator" flow for passkey-only accounts.
+  - **Preferences** with personal display timezone (`k9w.timezone`, personal > server > browser), start page at `/` (`k9w.start`), theme, line wrap and reset to defaults, synced across browsers.
+  - **AI** preferences (when enabled) with default model, personal API keys and bulk deletion of saved conversations.
+  - **Activity** (`:activity`) showing your own recent sign-ins, security events and changes from `GET /api/auth/activity`, with client-side filters and `Load more`.
+
 ### Fixed
 
 - A panel width, theme or other setting changed less than about a second before a page reload could

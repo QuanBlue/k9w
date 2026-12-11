@@ -40,7 +40,7 @@ describe("guide content", () => {
   });
 
   it("names the commands the parser knows", () => {
-    for (const cmd of [":guide", ":help", ":theme", ":helm", ":ns", ":logout", ":xray", ":rbac", ":can-i", ":pf", ":bm", ":pulses", ":overview", ":ctx", ":sessions", ":passkeys", ":admin", ":stats", ":backup", ":ai", ":aikeys", ":about"]) {
+    for (const cmd of [":guide", ":help", ":theme", ":helm", ":ns", ":logout", ":xray", ":rbac", ":can-i", ":pf", ":bm", ":pulses", ":overview", ":ctx", ":profile", ":me", ":activity", ":sessions", ":passkeys", ":admin", ":stats", ":backup", ":ai", ":aikeys", ":about"]) {
       expect(JSON.stringify(GUIDE)).toContain(cmd);
     }
   });

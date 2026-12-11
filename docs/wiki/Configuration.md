@@ -80,7 +80,7 @@ A disabled feature is refused by the server, not only hidden.
 
 ## AI
 
-The simplest way is `ai.enabled=true`, then configure it in [Admin console > AI](Admin-Console). You can also give `ai.config` (providers and models), `ai.apiKeys` or `ai.existingSecret`. Keys never go into the ConfigMap. Metrics history comes from a cluster's **Metrics source** in Admin > Clusters (`p`) or `ai.metrics.prometheus.url` on the primary cluster. See [AI Assistant](AI-Assistant).
+The simplest way is `ai.enabled=true`, then configure it in [Admin console > AI](Admin-Console). You can also give `ai.config` (providers, models and optional `apiKey`) or `ai.existingSecret`. Keys never go into the ConfigMap. Metrics history comes from a cluster's **Metrics source** in Admin > Clusters (`p`) or `ai.metrics.prometheus.url` on the primary cluster. See [AI Assistant](AI-Assistant).
 
 ## Right-sizing (`rightsizing`)
 

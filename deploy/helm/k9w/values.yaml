@@ -63,12 +63,11 @@ streamRecheckInterval: 60s
 #           models:
 #             - {id: qwen3}
 #       allowedGroups: [k9w:editor, k9w:super-admin]
-# Keep a values file with keys out of git, or pass the key with --set ai.apiKeys.claude=$KEY.
+# Keep a values file with keys out of git, or use ai.existingSecret.
 ai:
   enabled: false
   config: {}
-  apiKeys: {}   # {<provider id>: <key>}, the same as apiKey in the provider
-  # Instead of keys in the values: an existing Secret mounted at /etc/k9w/ai/keys/ (use apiKeyFile).
+  # Instead of apiKey in a provider: an existing Secret mounted at /etc/k9w/ai/keys/ (use apiKeyFile).
   existingSecret: ""
   env: []
   # Where a provider may be. Private ranges are allowed; `private` in denyCidrs refuses them.

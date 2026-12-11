@@ -41,6 +41,12 @@ change flags, chart values or the API.
 - **Telegram `/help` and the "group linked" message** are split into sections (ask, follow up,
   commands) with an example question, and `/new` and `/help` in them can be tapped.
 
+### Removed
+
+- Chart: `ai.apiKeys`. Set `apiKey` on the provider in `ai.config.providers[]`, use
+  `ai.existingSecret`, or configure keys in Admin > AI. A values file that still has `ai.apiKeys`
+  is refused by `helm upgrade`: move the keys first.
+
 ## [0.1.5] - 2026-12-10
 
 ### Added

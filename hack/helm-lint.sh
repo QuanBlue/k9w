@@ -62,7 +62,6 @@ good ingress-host --set ingress.enabled=true --set ingress.host=k9w.example.com 
 good ingress-host-path --set ingress.enabled=true --set ingress.host=admin.example.com --set ingress.path=/a/k9w --set ingress.tls.secretName=k9w-tls
 good ingress-host-and-url --set externalURL=https://admin.example.com/k9w/ --set ingress.host=admin.example.com --set ingress.path=k9w
 good httproute-hostname --set httpRoute.enabled=true --set httpRoute.hostname=admin.example.com --set httpRoute.path=/m/k9w   --set 'httpRoute.parentRefs[0].name=public'
-good ai-apikeys "${url[@]}" --set ai.enabled=true --set ai.apiKeys.claude=sk-test   --set 'ai.config.providers[0].id=claude' --set 'ai.config.providers[0].type=anthropic' --set 'ai.config.providers[0].models[0].id=m'
 good ai-provider-apikey "${url[@]}" --set ai.enabled=true --set 'ai.config.providers[0].id=claude' --set 'ai.config.providers[0].type=anthropic' --set 'ai.config.providers[0].apiKey=sk-inline' --set 'ai.config.providers[0].models[0].id=m'
 good ingress-root "${url[@]}" --set ingress.enabled=true --set ingress.className=nginx --set ingress.tls.secretName=k9w-tls
 good ingress-subpath --set externalURL=https://admin.example.com/a/k9w/ --set ingress.enabled=true --set ingress.tls.secretName=k9w-tls
@@ -842,12 +841,8 @@ bad ingress-host-url-differ "differ" --set externalURL=https://x.example.com --s
 bad route-ingress-differ "differ" --set ingress.host=a.example.com --set httpRoute.hostname=b.example.com
 bad ingress-host-scheme "host" --set ingress.host=https://k9w.example.com
 bad ingress-path-dotdot "path segments" --set ingress.host=a.example.com --set ingress.path=/a/../b
-bad ai-apikeys-and-secret "exclude each other" "${url[@]}" --set ai.enabled=true --set ai.apiKeys.claude=sk --set ai.existingSecret=x --set 'ai.config.providers[0].id=claude'
-bad ai-apikeys-no-config "ai.apiKeys needs ai.config" "${url[@]}" --set ai.enabled=true --set ai.apiKeys.claude=sk
-bad ai-apikeys-no-provider "no provider with id" "${url[@]}" --set ai.enabled=true --set ai.apiKeys.claude=sk --set 'ai.config.providers[0].id=other' --set 'ai.config.providers[0].type=openai'
-bad ai-apikeys-bad-id "Claude" "${url[@]}" --set ai.enabled=true --set ai.apiKeys.Claude=sk
+bad ai-apikeys-removed "additional properties" "${url[@]}" --set ai.enabled=true --set ai.apiKeys.claude=sk
 bad ai-apikeys-typo "apiKeys" "${url[@]}" --set ai.enabled=true --set 'ai.config.providers[0].id=claude' --set 'ai.config.providers[0].apiKeys=sk-typo'
-bad ai-apikey-twice "set twice" "${url[@]}" --set ai.enabled=true --set ai.apiKeys.claude=sk --set 'ai.config.providers[0].id=claude' --set 'ai.config.providers[0].apiKey=sk2'
 bad ai-apikey-and-file "excludes apiKeyFile" "${url[@]}" --set ai.enabled=true --set 'ai.config.providers[0].id=claude' --set 'ai.config.providers[0].apiKey=sk' --set 'ai.config.providers[0].apiKeyFile=/x'
 bad ai-apikey-and-secret "exclude each other" "${url[@]}" --set ai.enabled=true --set ai.existingSecret=x --set 'ai.config.providers[0].id=claude' --set 'ai.config.providers[0].apiKey=sk'
 bad route-no-parent "parentRefs" "${url[@]}" --set httpRoute.enabled=true

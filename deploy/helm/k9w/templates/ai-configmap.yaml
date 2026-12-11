@@ -3,18 +3,6 @@
 {{- if and .Values.ai.enabled $prom.url (not .Values.ai.config) }}
 {{- fail "ai.metrics.prometheus.url needs ai.config: the Prometheus goes into the same file as the providers (an admin console configuration replaces both)" }}
 {{- end }}
-{{- if and .Values.ai.enabled .Values.ai.apiKeys (not .Values.ai.config) }}
-{{- fail "ai.apiKeys needs ai.config with the providers the keys belong to (key name = provider id). Without ai.config, set the keys in the admin console instead" }}
-{{- end }}
-{{- if and .Values.ai.enabled .Values.ai.config .Values.ai.apiKeys (kindIs "slice" .Values.ai.config.providers) }}
-{{- $ids := list }}
-{{- range .Values.ai.config.providers }}{{ if kindIs "map" . }}{{ $ids = append $ids (toString .id) }}{{ end }}{{ end }}
-{{- range $id, $_ := .Values.ai.apiKeys }}
-{{- if not (has $id $ids) }}
-{{- fail (printf "ai.apiKeys.%s: no provider with id %q in ai.config (provider ids: %s). The key name must be the provider id" $id $id (join ", " $ids)) }}
-{{- end }}
-{{- end }}
-{{- end }}
 {{- if and .Values.ai.enabled .Values.ai.config }}
 {{- if not (kindIs "slice" .Values.ai.config.providers) }}
 {{- fail "ai.config needs providers: at least one provider with its models (see docs/deploy.md, AI assistant)" }}
@@ -23,7 +11,7 @@
 {{- fail "ai.config needs providers: at least one provider with its models (see docs/deploy.md, AI assistant)" }}
 {{- end }}
 # The assistant configuration read by --ai-config. It holds no API key: keys are files
-# under /etc/k9w/ai/keys/ (providers[].apiKey, ai.apiKeys or ai.existingSecret),
+# under /etc/k9w/ai/keys/ (providers[].apiKey or ai.existingSecret),
 # environment variables (ai.env), or are set in the admin console.
 apiVersion: v1
 kind: ConfigMap

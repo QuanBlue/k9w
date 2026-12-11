@@ -240,12 +240,6 @@
           "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$",
           "maxLength": 253
         },
-        "apiKeys": {
-          "description": "API keys by provider id, put by the chart in the Secret <fullname>-ai-apikeys. A provider of config without apiKeyFile/apiKeyEnv uses the key of its id.",
-          "type": "object",
-          "propertyNames": {"pattern": "^[a-z0-9-]{1,32}$"},
-          "additionalProperties": {"type": "string"}
-        },
         "env": {"type": "array", "items": {"type": "object", "required": ["name"]}},
         "metrics": {
           "description": "The metrics source of the assistant (tool query_metrics): a Prometheus, or Thanos, VictoriaMetrics, Mimir. Needs ai.config.",

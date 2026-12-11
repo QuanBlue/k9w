@@ -9,6 +9,8 @@ import {
   ApiError,
   CLUSTER_ADMIN_ONLY,
   type PromotedLink,
+  type TelegramPairing,
+  adminUnpairTelegram,
   createGroup,
   createUser,
   deleteGroup,
@@ -19,6 +21,7 @@ import {
   isSuperAdmin,
   listAdminClusters,
   listGroups,
+  listTelegramPairings,
   listUsers,
   patchUser,
   signInStatus,
@@ -158,6 +161,8 @@ export function UsersView(): JSX.Element {
   const [dlg, setDlg] = createSignal<Dlg | null>(null);
   /** The sign-in waits; null when they could not be read. */
   const [signin, setSignin] = createSignal<SignInStatus | null>(null);
+  /** Confirmed Telegram pairings by username (super-admins only); empty when unavailable. */
+  const [pairings, setPairings] = createSignal<Record<string, TelegramPairing>>({});
   const waiting = createMemo(() => new Set((signin()?.delayed ?? []).map((d) => d.username)));
   let alive = true;
   let inflight = false;
@@ -242,6 +247,12 @@ export function UsersView(): JSX.Element {
       },
       () => alive && setSignin(null),
     );
+    if (!scoped) {
+      listTelegramPairings({ background }).then(
+        (r) => alive && setPairings(r.pairings ?? {}),
+        () => alive && setPairings({}),
+      );
+    }
     Promise.all([listUsers({ background }), readGroups])
       .then(([r, g]) => {
         if (!alive) return;
@@ -597,6 +608,24 @@ export function UsersView(): JSX.Element {
     return { user: t ? (t.kind === "user" ? t.user : undefined) : users().find((u) => u.username === uid), t };
   }
 
+  function askUnpairTelegram(u: AdminUser) {
+    const p = pairings()[u.username];
+    if (!p) return;
+    setEditing(null);
+    confirm({
+      title: "Unpair Telegram",
+      label: "Unpair",
+      danger: true,
+      message: (
+        <p>
+          Unpair Telegram account <b>{p.tgName || p.tgUsername || p.tgUserId}</b> (ID <code>{p.tgUserId}</code>) from <b>{u.username}</b>? Any active
+          private-chat session and pending Secret links end at once.
+        </p>
+      ),
+      run: () => change("unpair Telegram", () => adminUnpairTelegram(u.username), `${u.username}: Telegram unpaired`),
+    });
+  }
+
   /** The actions on a user row, in its edit modal: what the keys do to the user. */
   function userItems(uid: string): BarItem[] {
     const { user, t } = rowUser(uid);
@@ -608,6 +637,7 @@ export function UsersView(): JSX.Element {
       { key: "t", label: "reset 2FA", title: "Reset 2FA (t)", onClick: go("userReset2fa") },
       { key: "x", label: "sign out", title: "End sessions (x)", onClick: go("userRevoke") },
       { key: "u", label: "clear sign-in waits", title: "Clear sign-in waits (u)", hidden: !waiting().has(user.username), onClick: go("userUnlock") },
+      { label: "unpair Telegram", title: "Unpair Telegram account", hidden: scoped || !pairings()[user.username], danger: true, onClick: () => askUnpairTelegram(user) },
       { key: "s", label: user.disabled ? "enable" : "disable", title: `${user.disabled ? "Enable" : "Disable"} (s)`, onClick: go("userToggle") },
       { key: "-", label: t ? `remove from ${t.group.name}` : "remove from group", title: "Remove from this group (-)", hidden: !t, onClick: go("memberRemove"), danger: true },
       { key: "^d", label: "delete", title: "Delete the account (ctrl-d)", onClick: go("userDelete"), danger: true },
@@ -916,6 +946,23 @@ export function UsersView(): JSX.Element {
                       {waiting().has(u().username) ? <span class="cl-warnc">, sign-in wait</span> : ""}
                     </span>,
                   ],
+                  ...(!scoped
+                    ? [
+                        [
+                          "Telegram",
+                          (() => {
+                            const p = pairings()[u().username];
+                            return p ? (
+                              <span>
+                                {p.tgName || p.tgUsername || "paired"} (ID {p.tgUserId})
+                              </span>
+                            ) : (
+                              <span class="cl-dim">not paired</span>
+                            );
+                          })(),
+                        ] as [string, JSX.Element],
+                      ]
+                    : []),
                 ]}
                 items={userItems(uid)}
                 note={u().locked ? `${u().username}: ${CLUSTER_ADMIN_ONLY}` : undefined}

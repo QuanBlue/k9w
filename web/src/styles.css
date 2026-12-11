@@ -336,7 +336,8 @@ body.splitting .admin-main {
   text-decoration: none;
 }
 /* Like logout, in the quiet colour. */
-.info .hdr-passkeys {
+.info .hdr-passkeys,
+.info .hdr-telegram {
   display: inline-block;
   margin-left: 1ch;
   padding: 0 0.8ch;
@@ -350,7 +351,9 @@ body.splitting .admin-main {
   cursor: pointer;
 }
 .info .hdr-passkeys:hover,
-.info .hdr-passkeys:focus-visible {
+.info .hdr-passkeys:focus-visible,
+.info .hdr-telegram:hover,
+.info .hdr-telegram:focus-visible {
   background: color-mix(in srgb, var(--dim) 18%, transparent);
   text-decoration: none;
 }

@@ -1,0 +1,52 @@
+/* "Telegram pairing" dialog (:telegram) */
+.tgpair {
+  outline: none;
+}
+.tgpair-box {
+  border: 1px solid var(--input-border);
+  padding: 8px 10px;
+  margin: 6px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.tgpair-code-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.tgpair-code {
+  font-size: 1.15em;
+  font-weight: bold;
+  letter-spacing: 0.08em;
+  color: var(--title);
+  user-select: all;
+}
+.tgpair-dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 1.5ch;
+  margin: 0;
+}
+.tgpair-dl dt {
+  color: var(--info-label);
+}
+.tgpair-dl dd {
+  margin: 0;
+  word-break: break-word;
+}
+.tgpair-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 6px;
+}
+.tgpair-keys {
+  margin-right: auto;
+  color: var(--dim);
+}
+.tgpair .auth-notice:empty {
+  margin: 0;
+}

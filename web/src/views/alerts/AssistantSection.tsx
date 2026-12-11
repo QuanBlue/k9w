@@ -1,6 +1,7 @@
 // ASSISTANT IN THE GROUP section of ClusterAlertsPanel: chat toggle, role, allowed namespaces, and model.
 
 import { Show, type JSX } from "solid-js";
+import { Check } from "../../components/Check";
 import { Select } from "../../components/Select";
 import type { Role } from "./api";
 import { NsMultiSelect } from "./NsMultiSelect";
@@ -93,6 +94,69 @@ export function AssistantSection(props: { store: AlertsPanelStore }): JSX.Elemen
           onUndo={() => {
             props.store.setSel(idxOf("chat"));
             props.store.undoRow("chat");
+          }}
+        />
+      </div>
+
+      {/* Private Secret links */}
+      <div
+        id="al-row-privateSecrets"
+        data-setting="privateSecrets"
+        class="set-row"
+        classList={{ "set-sel": props.store.sel() === idxOf("privateSecrets"), "set-dirty": props.store.privateSecretsDirty() }}
+        onClick={props.store.rowClick("privateSecrets")}
+      >
+        <span class="set-mark" aria-hidden="true">
+          {props.store.sel() === idxOf("privateSecrets") ? "▶" : ""}
+        </span>
+        <div class="set-id">
+          <div class="set-head">
+            <span class="set-key">Private Secret links</span>
+            <span class={`set-src ${s().privateSecrets ? "al-badge-on" : "al-badge-off"}`}>{s().privateSecrets ? "on" : "off"}</span>
+            <Show when={props.store.privateSecretsDirty()}>
+              <span class="set-edited">● edited</span>
+            </Show>
+          </div>
+          <div class="set-sub">
+            <span class="set-help">
+              Allow paired users to request one-time Secret links in private chat after TOTP verification (also requires feature-secret-reveal).
+            </span>
+            <span class="set-meta">
+              default off{!v().canManageBot ? ` · ${SUPER_ADMIN_ONLY}` : ""}
+            </span>
+          </div>
+        </div>
+        <span class="set-edit">
+          <Check
+            id="al-in-privateSecrets"
+            class={`set-bool ${s().privateSecrets ? "set-bool-on" : "set-bool-off"}`}
+            checked={Boolean(s().privateSecrets)}
+            disabled={!v().canManageBot}
+            title={!v().canManageBot ? SUPER_ADMIN_ONLY : undefined}
+            tabIndex={-1}
+            enterToggles
+            aria-label="Private Secret links enabled"
+            onMouseDown={noMouseFocus}
+            onChange={(checked) => {
+              props.store.setSel(idxOf("privateSecrets"));
+              props.store.editSettings((st) => void (st.privateSecrets = checked));
+              props.store.focusList();
+            }}
+          />
+        </span>
+        <RowEditIcons
+          resetDisabled={!v().canManageBot || !s().privateSecrets}
+          resetTitle="Reset to default (off) (R)"
+          resetLabel="Reset private Secret links to default"
+          onReset={() => {
+            props.store.setSel(idxOf("privateSecrets"));
+            props.store.resetRowToDefault("privateSecrets");
+          }}
+          undoDisabled={!props.store.privateSecretsDirty()}
+          undoLabel="Undo private Secret links change"
+          onUndo={() => {
+            props.store.setSel(idxOf("privateSecrets"));
+            props.store.undoRow("privateSecrets");
           }}
         />
       </div>

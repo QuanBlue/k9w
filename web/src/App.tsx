@@ -137,6 +137,12 @@ const SessionsDialog = lazyDialog(
   "the session list",
   (p) => p.onClose(),
 );
+// "Telegram pairing" (:telegram): its own chunk too.
+const TelegramDialog = lazyDialog(
+  () => import("./auth/telegram/TelegramDialog"),
+  "Telegram pairing",
+  (p) => p.onClose(),
+);
 type AiMode = "off" | "panel" | "full";
 // The aggregated logs of a workload's pods are their own chunk.
 const MultiLogsView = lazyView(() => import("./views/MultiLogsView"), "Logs", "the logs of all pods");
@@ -207,6 +213,7 @@ export function App(props: AppProps): JSX.Element {
   const [keysOpen, setKeysOpen] = createSignal(false);
   const [passkeysOpen, setPasskeysOpen] = createSignal(false);
   const [sessionsOpen, setSessionsOpen] = createSignal(false);
+  const [telegramOpen, setTelegramOpen] = createSignal(false);
   const [themeOpen, setThemeOpen] = createSignal(false);
   const [diagOpen, setDiagOpen] = createSignal(false);
   // The view being bookmarked (shift-b), as it was when the key was pressed.
@@ -850,6 +857,13 @@ export function App(props: AppProps): JSX.Element {
         }
         setSessionsOpen(true);
         return;
+      case "telegram":
+        if (props.me.mode !== "local") {
+          setFlash("dev mode has no login, so Telegram pairing is unavailable", "warn");
+          return;
+        }
+        setTelegramOpen(true);
+        return;
       case "quit":
         setFlash("k9w runs in a browser tab: close the tab to quit (use :logout to sign out)", "warn");
         return;
@@ -1061,7 +1075,7 @@ export function App(props: AppProps): JSX.Element {
         >
           Skip to the view
         </button>
-        <Header me={env.me} cluster={clusterInfo()} onCluster={() => runCommand("ctx")} onOverview={() => runCommand("overview")} usage={usage()} usageHistory={usageHistory()} diag={diag.report()} diagFailed={diag.failed()} onDiag={openDiag} nsHints={active()?.numHints ?? nsHints()} hints={hints()} onLogout={() => doLogout(false)} onPasskeys={() => runCommand("passkeys")} onPress={press} />
+        <Header me={env.me} cluster={clusterInfo()} onCluster={() => runCommand("ctx")} onOverview={() => runCommand("overview")} usage={usage()} usageHistory={usageHistory()} diag={diag.report()} diagFailed={diag.failed()} onDiag={openDiag} nsHints={active()?.numHints ?? nsHints()} hints={hints()} onLogout={() => doLogout(false)} onPasskeys={() => runCommand("passkeys")} onTelegram={() => runCommand("telegram")} onPress={press} />
         <Show when={prompt()} keyed>
           {(kind) => (
             <Prompt
@@ -1351,6 +1365,9 @@ export function App(props: AppProps): JSX.Element {
         </Show>
         <Show when={sessionsOpen()}>
           <SessionsDialog onClose={() => setSessionsOpen(false)} />
+        </Show>
+        <Show when={telegramOpen()}>
+          <TelegramDialog onClose={() => setTelegramOpen(false)} onFlash={setFlash} />
         </Show>
         <Show when={themeOpen()}>
           <ThemePicker

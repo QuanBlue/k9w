@@ -35,6 +35,10 @@ type Options struct {
 	// never executable. ReadOnlyFn, when set, supplies it dynamically.
 	ReadOnly   bool
 	ReadOnlyFn func() bool
+	// EnabledFn, when set, says whether the assistant is on now (feature-ai can
+	// be switched at runtime). While it is off nobody may use the assistant and
+	// nothing is sent to a model provider.
+	EnabledFn func() bool
 	// SecretReveal is the server's secret-reveal flag; it changes nothing for
 	// the assistant today (Secrets are never proposed for apply) and is kept
 	// so the card can say why. SecretRevealFn, when set, supplies it
@@ -119,6 +123,9 @@ type Service struct {
 	gen       uint64
 	providers map[string]Provider
 }
+
+// noteOff answers a turn while the assistant is switched off.
+const noteOff = "The assistant is switched off on this server."
 
 // ErrNotAllowed is returned when the identity may not use the assistant.
 var ErrNotAllowed = errors.New("ai: not allowed for this user")
@@ -357,6 +364,21 @@ func (s *Service) readOnly() bool {
 	return s.opt.ReadOnly
 }
 
+// Enabled reports whether the assistant is switched on (Options.EnabledFn).
+func (s *Service) Enabled() bool { return s.opt.EnabledFn == nil || s.opt.EnabledFn() }
+
+// StopTurns cancels every running turn, a Telegram group's included: the
+// assistant was switched off. The conversations stay.
+func (s *Service) StopTurns() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, c := range s.running {
+		if c.cancel != nil {
+			c.cancel()
+		}
+	}
+}
+
 func (s *Service) secretReveal() bool {
 	if s.opt.SecretRevealFn != nil {
 		return s.opt.SecretRevealFn()
@@ -366,14 +388,14 @@ func (s *Service) secretReveal() bool {
 
 // Allowed reports whether id may use the assistant.
 func (s *Service) Allowed(id kube.Identity) bool {
-	return s.state().cfg.Allowed(id.AccountGroups(), id.Dev)
+	return s.Enabled() && s.state().cfg.Allowed(id.AccountGroups(), id.Dev)
 }
 
 // Info is what the browser needs to offer the assistant to id: each model
 // says which key a turn of id would use, and whether it can be used at all.
 func (s *Service) Info(id kube.Identity) (Info, error) {
 	st := s.state()
-	if !st.cfg.Allowed(id.AccountGroups(), id.Dev) {
+	if !s.Enabled() || !st.cfg.Allowed(id.AccountGroups(), id.Dev) {
 		return Info{}, ErrNotAllowed
 	}
 	info := Info{Models: []ModelInfo{}, ReadOnly: s.readOnly(), ToolCallsPerTurn: st.cfg.toolLimit()}
@@ -757,6 +779,11 @@ func (t *turn) admitLocked(ct ClientTurn, now time.Time) (rej *rejection, preEnd
 	s := t.s
 	if s.closed {
 		return &rejection{"internal", "The assistant is shutting down."}, nil, nil
+	}
+	// Under s.mu: a turn is either refused here or in s.running, where
+	// StopTurns finds it.
+	if !s.Enabled() {
+		return &rejection{"forbidden", noteOff}, nil, nil
 	}
 	s.sweepLocked(now)
 

@@ -153,6 +153,11 @@ func (c *conn) accessRechecker(ctx context.Context) {
 // checkAccess closes the subscriptions, log streams and shells whose access
 // the cluster no longer grants.
 func (c *conn) checkAccess(ctx context.Context, unverified map[any]int) {
+	// A shell that was being opened while shells were switched off is missed by
+	// CloseShells; it ends here.
+	if c.h.ExecEnabledFn != nil && !c.execEnabled() {
+		c.closeShells()
+	}
 	c.mu.Lock()
 	subs := make([]*Sub, 0, len(c.subs))
 	for _, s := range c.subs {

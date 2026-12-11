@@ -79,7 +79,7 @@ func (s *Server) routePortForward(next http.Handler) http.Handler {
 		forward := p == "/_pf" || strings.HasPrefix(p, portforward.Prefix)
 		own := s.pfHosts[strings.ToLower(r.Host)]
 		switch {
-		case forward && s.pf != nil && (len(s.pfHosts) == 0 || own):
+		case forward && s.pf != nil && s.features().PortForward && (len(s.pfHosts) == 0 || own):
 			s.pf.ServeHTTP(w, r)
 		case forward || own && p != "/healthz" && p != "/readyz":
 			// Never the app's page.

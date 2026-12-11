@@ -42,9 +42,18 @@ type runtimeSettings struct {
 	logLevel  *slog.LevelVar
 	auth      *auth.Service
 	log       *slog.Logger
+	// onFeatures is called after the features changed, with the old and the new ones.
+	onFeatures func(old, now config.Features)
+
+	// op orders Reload and Update: a reload that read the store before a save
+	// must not put the old values back.
+	op sync.Mutex
 }
 
-func newRuntimeSettings(ctx context.Context, backend store.Backend, base *config.Config, logLevel *slog.LevelVar, aiReady, pfReady bool, log *slog.Logger) *runtimeSettings {
+// newRuntimeSettings reads the saved settings. It fails when they cannot be
+// read: they may hold back what the deployment allows (read-only, no shells),
+// so the server must not start without them.
+func newRuntimeSettings(ctx context.Context, backend store.Backend, base *config.Config, logLevel *slog.LevelVar, aiReady, pfReady bool, log *slog.Logger) (*runtimeSettings, error) {
 	var baseCopy config.Config
 	if base != nil {
 		baseCopy = *base
@@ -59,10 +68,17 @@ func newRuntimeSettings(ctx context.Context, backend store.Backend, base *config
 		logLevel:  logLevel,
 		log:       log,
 	}
-	if err := rs.Reload(ctx); err != nil && log != nil {
-		log.Warn("settings: cannot load live cluster overrides; using deployment values", "err", err)
+	if err := rs.Reload(ctx); err != nil {
+		return nil, fmt.Errorf("runtime settings: cannot read the Secret %s: %w", store.SettingsSecretName, err)
 	}
-	return rs
+	return rs, nil
+}
+
+// SetOnFeatures sets the function called after the features changed.
+func (s *runtimeSettings) SetOnFeatures(f func(old, now config.Features)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onFeatures = f
 }
 
 // SetAuth binds the auth service so timeout updates apply live.
@@ -292,9 +308,10 @@ func (s *runtimeSettings) applyOverrides(base config.Config, values map[string]s
 
 func (s *runtimeSettings) applyLiveSideEffects(cfg config.Config, vals map[string]string) {
 	s.mu.Lock()
+	old := s.effective.Features
 	s.effective = cfg
 	s.overrides = vals
-	authSvc := s.auth
+	authSvc, onFeatures := s.auth, s.onFeatures
 	s.mu.Unlock()
 
 	if s.logLevel != nil {
@@ -305,6 +322,9 @@ func (s *runtimeSettings) applyLiveSideEffects(cfg config.Config, vals map[strin
 			s.log.Warn("settings: cannot update runtime session timeouts", "err", err)
 		}
 	}
+	if onFeatures != nil && old != cfg.Features {
+		onFeatures(old, cfg.Features)
+	}
 }
 
 // Reload reads k9w-settings again so changes saved on another replica apply here.
@@ -312,6 +332,8 @@ func (s *runtimeSettings) Reload(ctx context.Context) error {
 	if s == nil || s.backend == nil {
 		return nil
 	}
+	s.op.Lock()
+	defer s.op.Unlock()
 	snap, err := s.backend.Load(ctx)
 	if err != nil {
 		return err
@@ -343,6 +365,8 @@ func (s *runtimeSettings) Update(ctx context.Context, diff map[string]*string) (
 		}
 	}
 
+	s.op.Lock()
+	defer s.op.Unlock()
 	var appliedCfg config.Config
 	var appliedVals map[string]string
 	var changes []settings.Change

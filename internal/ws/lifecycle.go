@@ -19,6 +19,7 @@ const (
 	endUnverified   = "access_unverified"
 	endSession      = "session_ended"
 	endCluster      = "cluster_removed"
+	endFeatureOff   = "feature_disabled" // shells were switched off on the server
 	endStalled      = "input_stalled"
 	endExited       = "exited"
 	endError        = "error"
@@ -144,8 +145,8 @@ func (c *conn) execLifetime() time.Duration {
 // watchShell ends a shell that gets no input for the idle timeout, or that has
 // been open for the maximum lifetime.
 func (c *conn) watchShell(st *ioStream) {
-	idle, life := c.execIdle(), c.execLifetime()
-	tick := min(max(idle/10, 10*time.Millisecond), 30*time.Second)
+	life := c.execLifetime()
+	tick := min(max(c.execIdle()/10, 10*time.Millisecond), 30*time.Second)
 	t := time.NewTicker(tick)
 	defer t.Stop()
 	end := time.NewTimer(life)
@@ -158,7 +159,8 @@ func (c *conn) watchShell(st *ioStream) {
 			c.expire(st, endLifetime, http.StatusRequestTimeout, "shell closed: it reached the maximum lifetime of "+life.String())
 			return
 		case <-t.C:
-			if time.Since(time.Unix(0, st.lastInput.Load())) > idle {
+			// Read again each time: the timeout can be changed at runtime.
+			if time.Since(time.Unix(0, st.lastInput.Load())) > c.execIdle() {
 				c.expire(st, endIdle, http.StatusRequestTimeout, "shell closed after inactivity")
 				return
 			}
@@ -189,6 +191,28 @@ func (h *Handler) takeShell(user string) (func(), bool) {
 			delete(h.shells, user)
 		}
 	}, true
+}
+
+// CloseShells ends every open shell: shell access was switched off at runtime.
+// Each page is told, and watches and log streams stay open.
+func (h *Handler) CloseShells() {
+	for _, c := range h.openConns(func(*conn) bool { return true }) {
+		c.closeShells()
+	}
+}
+
+func (c *conn) closeShells() {
+	c.mu.Lock()
+	var shells []*ioStream
+	for _, st := range c.streams {
+		if st.exec {
+			shells = append(shells, st)
+		}
+	}
+	c.mu.Unlock()
+	for _, st := range shells {
+		c.expire(st, endFeatureOff, http.StatusForbidden, "shell access was disabled on this server")
+	}
 }
 
 // logAuditEvery is how often the same log read of the same user is recorded.

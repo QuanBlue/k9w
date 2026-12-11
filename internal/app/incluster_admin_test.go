@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -268,7 +267,7 @@ func TestClusterSettingsLiveAndManaged(t *testing.T) {
 
 	t.Run("fallback to managed read-only when SettingsBackend fails", func(t *testing.T) {
 		eb := newClusterEnvWithDeps(t, "", func(d *Deps) {
-			d.SettingsBackend = failingBackend{loadErr: errors.New("no secret")}
+			d.SettingsBackend = failingBackend{loadErr: store.ErrNotFound}
 		}, "--feature-exec")
 		cb := adminClient(t, eb)
 		rb := cb.do(http.MethodGet, "/api/admin/settings", "")

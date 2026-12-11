@@ -18,6 +18,11 @@ concurrency:
   group: e2e-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: false
 
+env:
+  # The node image of every kind cluster here.
+  # renovate: datasource=docker depName=kindest/node
+  node_image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+
 jobs:
   e2e:
     name: ${{ matrix.mode }}
@@ -49,8 +54,7 @@ jobs:
         uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
           version: v0.33.0 # renovate: datasource=github-releases depName=kubernetes-sigs/kind
-          # renovate: datasource=docker depName=kindest/node
-          node_image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+          node_image: ${{ env.node_image }}
           kubectl_version: v1.37.3 # renovate: datasource=github-releases depName=kubernetes/kubernetes
           cluster_name: k9w-e2e # context kind-k9w-e2e: run.sh refuses anything but kind-*
           wait: 120s
@@ -59,20 +63,30 @@ jobs:
       - name: second kind cluster (local-authz)
         if: matrix.mode == 'local-authz'
         run: |
-          # The same node image as the first cluster (kind-action above).
           kind create cluster --name k9w-lab --kubeconfig "$RUNNER_TEMP/lab.kubeconfig" --wait 120s \
-            --image kindest/node:v1.34.0@sha256:7416a61b42b1662ca6ca89f02028ac133a309a2a30ba309614e8ec94d976dc5a
+            --image "$node_image"
           echo "E2E_SECOND_KUBECONFIG=$RUNNER_TEMP/lab.kubeconfig" >> "$GITHUB_ENV"
       - name: metrics-server (CPU and memory columns)
         run: bash hack/metrics-server.sh install
       - name: Build bin/k9w
         run: make build
+      - name: Playwright browser cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ matrix.mode == 'local-webkit' && 'webkit' || 'chromium' }}-${{ hashFiles('hack/e2e/package-lock.json') }}
       - name: Playwright and its browser
         working-directory: hack/e2e
         env:
           MODE: ${{ matrix.mode }}
         run: |
           npm ci --no-audit --no-fund
+          # The runner image has Chrome, so Chromium finds its libraries there: when it
+          # starts, apt is not needed, whose mirrors are what fails here.
+          if [ "$MODE" != local-webkit ] && npx playwright install chromium &&
+            node -e 'import("@playwright/test").then(async (p) => (await p.chromium.launch()).close())'; then
+            exit 0
+          fi
           # An Ubuntu mirror that times out should not fail the run: apt retries each
           # download, and the whole install is tried three times. security.ubuntu.com has
           # been the one timing out. The runner lists its mirrors in /etc/apt/apt-mirrors.txt

@@ -26,6 +26,7 @@ Send account security notices to a paired account's private Telegram chat, enabl
 ## Consequences
 
 - Paired users receive near-real-time security visibility even when cluster alert switches are off or after removing TOTP in favour of passkeys.
+- A known-device cookie belongs to one session epoch. After a password change, "sign out everywhere" or the removal or replacement of a factor, the next sign-in on each browser is therefore announced once as a new browser, even a familiar one. This is on purpose: after such a change every sign-in is worth a look.
 - `k9w user ...` CLI commands run in a separate process from the server and do not send Telegram notices.
 - Per-replica delivery keeps sign-ins fast and avoids store writes on every login; the hourly cap is per replica rather than globally coordinated across replicas.
 - `Pairing.Bot` and `Pairing.MuteSecurity` live inside the existing sealed `private` record in `k9w-alerts` (`Schema` unchanged) and are preserved across backup and restore.

@@ -29,6 +29,7 @@ change flags, chart values or the API.
 ### Fixed
 
 - A changed `exec-idle-timeout` also applies to shells that are already open.
+
 ### Changed
 
 - **Telegram assistant answers**: one `/ask` now investigates to the end instead of asking whether

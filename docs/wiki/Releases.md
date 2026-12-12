@@ -2,7 +2,7 @@
 
 > What changed in each version, what a release publishes and how it is cut.
 
-**On this page:** [v0.5.0 (2026-12-12)](#v050-2026-12-12) · [v0.4.2 (2026-12-12)](#v042-2026-12-12) · [v0.4.1 (2026-12-12)](#v041-2026-12-12) · [v0.4.0 (2026-12-12)](#v040-2026-12-12) · [v0.3.0 (2026-12-11)](#v030-2026-12-11) · [v0.2.0 (2026-12-11)](#v020-2026-12-11) · [v0.1.5 (2026-12-10)](#v015-2026-12-10) · [v0.1.4 (2026-12-09)](#v014-2026-12-09) · [v0.1.3 (2026-12-07)](#v013-2026-12-07) · [Earlier versions](#earlier-versions) · [What a release publishes](#what-a-release-publishes) · [How a release is cut](#how-a-release-is-cut)
+**On this page:** [v0.6.0 (2026-12-12)](#v060-20261212) · [v0.5.0 (2026-12-12)](#v050-2026-12-12) · [v0.4.2 (2026-12-12)](#v042-2026-12-12) · [v0.4.1 (2026-12-12)](#v041-2026-12-12) · [v0.4.0 (2026-12-12)](#v040-2026-12-12) · [v0.3.0 (2026-12-11)](#v030-2026-12-11) · [v0.2.0 (2026-12-11)](#v020-2026-12-11) · [v0.1.5 (2026-12-10)](#v015-2026-12-10) · [v0.1.4 (2026-12-09)](#v014-2026-12-09) · [v0.1.3 (2026-12-07)](#v013-2026-12-07) · [Earlier versions](#earlier-versions) · [What a release publishes](#what-a-release-publishes) · [How a release is cut](#how-a-release-is-cut)
 
 All changes: [CHANGELOG.md](https://github.com/QuanBlue/k9w/blob/master/CHANGELOG.md). Downloads: [GitHub Releases](https://github.com/QuanBlue/k9w/releases).
 
@@ -12,6 +12,14 @@ Versions follow Semantic Versioning. Before 1.0, a minor version may change flag
 <img src="images/social-preview.png" alt="k9w: the k9s workflow in your browser" width="800"><br>
 <em>k9w, the k9s workflow in your browser.</em>
 </p>
+
+## v0.6.0 (2026-12-12)
+
+- **Debug containers (`Shift-d`)**: `kubectl debug` in the browser for pods without a shell. Attach an ephemeral container (busybox, netshoot, alpine or your own allowlisted images) to a running distroless pod, debug a `CrashLoopBackOff` pod through a copy, or (admins and cluster admins only) open a node debug pod with `/host`. Off by default; admin-managed image allowlist, kubectl security profiles, 2FA step-up, automatic cleanup with a TTL safety net, and per-cluster switches with a read-only readiness Test in Admin > Clusters > Edit > Debug. See [Debug Containers](Debug-Containers) and [ADR 0027](https://github.com/QuanBlue/k9w/blob/master/docs/decisions/0027-debug-containers.md).
+- **Helm chart audit**: every value is checked against the templates, the schema, the docs and the server's flags in CI (`hack/helm-audit.py`); several values that were silently ignored or failed only at startup are now applied or refused at install time.
+- **UI polish**: notices sit inside the frame, and banner buttons and icons line up with their text.
+
+Full release notes: [CHANGELOG.md](https://github.com/QuanBlue/k9w/blob/master/CHANGELOG.md).
 
 ## v0.5.0 (2026-12-12)
 

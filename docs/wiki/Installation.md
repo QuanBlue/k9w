@@ -19,7 +19,7 @@ Deploy k9w in a Kubernetes cluster using the signed OCI Helm chart behind TLS (I
 ## Helm
 
 ```sh
-helm install k9w oci://ghcr.io/quanblue/charts/k9w --version 0.5.0 \
+helm install k9w oci://ghcr.io/quanblue/charts/k9w --version 0.6.0 \
   -n k9w --create-namespace -f values.yaml
 ```
 
@@ -41,7 +41,7 @@ kubectl label namespace k9w pod-security.kubernetes.io/enforce=restricted \
 
 | Tag | Meaning |
 |---|---|
-| `ghcr.io/quanblue/k9w:0.5.0` | The release; the chart's default (its appVersion). linux/amd64 and arm64 |
+| `ghcr.io/quanblue/k9w:0.6.0` | The release; the chart's default (its appVersion). linux/amd64 and arm64 |
 | `ghcr.io/quanblue/k9w:edge` | Follows `master`. It moves: pin it with `image.digest`, or set `image.pullPolicy=Always` |
 
 Images are signed with cosign: [verify the image](https://github.com/QuanBlue/k9w/blob/master/docs/security.md#verify-the-image).
@@ -99,6 +99,8 @@ The default policy limits ports, **not addresses**. For production use [a strict
 2. Run `helm upgrade k9w oci://ghcr.io/quanblue/charts/k9w --version <version> -n k9w -f values.yaml`.
 
 > [!IMPORTANT]
+> **Upgrading to v0.6.0:** Debug containers are new and off by default. `features.debug: true` (with `features.exec: true`) turns them on for the primary cluster; remote clusters stay off until enabled in Admin > Clusters > Edit > Debug or Helm `debug.clusters`. The chart schema is stricter: `imagePullSecrets` entries must be `{name: ...}`, `timezone` must be an IANA name or empty, and `podSecurityContext.seccompProfile.type` must be `RuntimeDefault` or `Localhost`. Metrics sources on a remote `*.svc` URL with `auth` now need `direct: true` (they failed at startup before).
+>
 > **Upgrading to v0.5.0:** Existing `alerts.telegram` values keep working without breaking changes. Both `alerts.telegram` and the new **Mattermost-compatible** `alerts.mattermost` channel now share the `clusters:` map + `existingSecrets` shape; see [Chat Alerts Setup](Chat-Alerts-Setup) for the exact legacy Telegram migration YAML, Mattermost-compatible setup, link codes, DM-only mode and strict NetworkPolicy rules.
 >
 > **Upgrading to v0.3.0:** `backup.objectStorage.prefix: ""` now means the root of the bucket; set `k9w/` to keep the old place. Helm values that were ignored before now apply (`alerts.publicURL`, `alerts.rateLimit`, `alerts.telegram.pollTimeout`, and the defaults in Admin > Server and Security), so check them. Without `networkPolicy.strict`, the NetworkPolicy opens the ports of `metrics.clusters` and `ai.config` by itself. People who paired Telegram get security messages about their account in the private chat; each can turn them off in `:profile`.

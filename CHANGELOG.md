@@ -7,16 +7,29 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-12
+
 ### Added
 
 - **Debug containers (`Shift-d`, ADR 0027):** `kubectl debug` workflows directly in the browser, all off by default and governed by global defaults (`--feature-exec` and master switch `--feature-debug` / `feature-debug`) plus per-cluster switches in **Admin > Clusters > Edit > Debug** (and `--debug-clusters` / Helm `debug.clusters.<id>`):
   - **Ephemeral containers:** attach a debug container (`pods/ephemeralcontainers`) to running pods built from distroless or minimal images without a shell, targeting a container's process namespace (effective when `feature-exec`, global `feature-debug`, and the cluster's Debug switch are all on); ephemeral containers also appear in the Containers view (`EPHEMERAL` column) and logs/shell pickers.
   - **Copy pod:** create a debug copy of a pod (useful for `CrashLoopBackOff` pods) with options to share processes, strip labels (with a warning when unchecked so ReplicaSets/Services do not adopt the copy), strip probes, override container images, replace a container's command (default `sleep infinity`), and attach to the debug container or the modified container.
   - **Node debug:** admin and per-cluster `cluster-admin` only (requires the cluster's Debug and Node debug switches on); launches a pod scheduled on the target node with host namespaces and `/` mounted at `/host` in that cluster's configured node debug namespace (default `default`; `--debug-node-enabled` / `--debug-node-namespace` and Helm `debug.node.*` serve as primary cluster defaults). Pod Security Admission and missing-namespace refusals show a clear message naming the namespace and fix.
-  - **Per-cluster Debug tab & read-only Test (`GET`/`PUT /api/admin/clusters/{id}/debug`, `POST /api/admin/clusters/{id}/debug/test`):** per-cluster pod/node debug switches and node debug namespace sealed in the cluster store (one-time migration from legacy global `debug-node-enabled` / `debug-node-namespace`, which are retired), live session teardown when a cluster or global switch is turned off, and a read-only **Test** button (for `k9w:super-admin` and `cluster-admin` of that cluster) checking namespace existence, k9w protection, Pod Security Admission labels (`pod-security.kubernetes.io/enforce`), and editor RBAC (`pods/ephemeralcontainers`, with YAML snippet and link to **Access > RBAC YAML**).
+  - **Per-cluster Debug tab & read-only Test (`GET`/`PUT /api/admin/clusters/{id}/debug`, `POST /api/admin/clusters/{id}/debug/test`):** per-cluster pod/node debug switches and node debug namespace sealed in the cluster store (the primary cluster's pod debug follows the global switch, added clusters start off; the pre-release global keys `debug-node-enabled` / `debug-node-namespace` are retired and, if saved, copied once; deployment values are never copied into the console), live session teardown when a cluster or global switch is turned off, and a read-only **Test** button (for `k9w:super-admin` and `cluster-admin` of that cluster) checking namespace existence, k9w protection, Pod Security Admission labels (`pod-security.kubernetes.io/enforce`), and editor RBAC (`pods/ephemeralcontainers`, with YAML snippet and link to **Access > RBAC YAML**).
   - **Dialog guidance & startup progress:** every option in the Debug dialog shows a short dim help line updating with the current selection; while a debug session starts, completed steps show `✓`, the active step shows an animated braille spinner (respecting `prefers-reduced-motion`) and elapsed seconds with a waiting hint, and timers stop on ready or error.
   - **Global controls, profiles & read-only sweeper status:** admin-managed ordered OCI image allowlist (`--debug-images` / Helm `debug.images`, `{image, description}` entries with defaults `busybox:1.36` "basic shell tools", `nicolaka/netshoot:v0.13` "network troubleshooting", and `alpine:3.21` "apk package manager"; first row is the dialog default, max 32 entries, no duplicates after `docker.io/library/` normalisation; users pick strictly from the allowlist; legacy comma lists and plain Helm strings remain accepted; edited as a reorderable row list under **Admin > Server > Debug**), `kubectl` v1.32 security profiles (`general`, `baseline`, `restricted`, `netadmin`, plus opt-in privileged `sysadmin` via `--debug-sysadmin-profile`), safety-net `activeDeadlineSeconds` TTL (`--debug-pod-ttl`, `5m`–`24h`, default `1h`), and a read-only **Sweeper** status block (`debugSweeper` on `GET /api/admin/settings` showing on/off, last run time, pods removed in last run, total since start, and last error; controlled only by `--debug-sweeper` / Helm `debug.sweeper.enabled`). Debug containers inherit the target pod's `imagePullSecrets` (node debug pods have none).
   - **Cleanup, RBAC, audit & safety:** copy and node debug pods carry `k9w.io/debug` and `app.kubernetes.io/managed-by=k9w` and are deleted on exit, disconnect, or shutdown via the user's impersonated client; optional deployment-only sweeper (`--debug-sweeper` / `debug.sweeper.enabled`, off by default) cleans up finished or expired (`> 2×TTL`) k9w debug pods; Helm `<release>-edit` and shared-identity `k9w-edit` grant `pods/ephemeralcontainers` (`get, patch, update`); sessions and per-cluster admin actions are audited as `debug_start`, `debug_end`, `cluster_debug_settings`, and `cluster_debug_test`; the AI assistant policy refuses ephemeral container or privileged/debug-pod proposals.
+
+### Changed
+
+- **Helm chart audit (`hack/helm-audit.py`, run by `hack/helm-lint.sh` in CI):** checks every value against the templates, `values.schema.json`, the chart README, `docs/deploy.md` and the `k9w serve` flags. Stricter schema: `imagePullSecrets` items must be `{name}`, `timezone` must be an IANA name or empty, `ai.env` may not set `K9W_*` / `POD_*`, `podSecurityContext.runAsGroup` must be >= 1 and `seccompProfile.type` `RuntimeDefault` or `Localhost`. The group pattern no longer uses a regex flag that some validators reject.
+
+### Fixed
+
+- **Helm:** `rbac.viewNodes` no longer binds `k9w:editor` when that group is not in `auth.groups`; registry pull Secrets (`imagePullSecrets`) are protected in a shared namespace; the NetworkPolicy opens ports of remote metrics URLs outside the cluster; metrics sources that fail at startup (remote `*.svc` with `auth` but no `direct`, `secretKey` without `existingSecret`) and `audit.webhook` token or CA without a URL are refused at install time; `replicaCount: null` with a custom strategy no longer renders 0 replicas.
+- **Admin > Server:** the source of `release-fullname` (`K9W_FULLNAME`) and `ignore-settings` is reported correctly.
+- **UI:** footer notices sit 1ch inside the frame's bottom and right borders; buttons and icons in banners and notices line up with their text.
+
 ## [0.5.0] - 2026-12-12
 
 ### Added
@@ -1668,7 +1681,8 @@ implemented or not verified.
 - Images are published with an SBOM and provenance, signed with cosign (keyless), and the SBOM
   is attested. How to verify them: [docs/security.md](docs/security.md#verify-the-image).
 
-[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/QuanBlue/k9w/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/QuanBlue/k9w/compare/v0.4.2...v0.5.0
 [0.4.2]: https://github.com/QuanBlue/k9w/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/QuanBlue/k9w/compare/v0.4.0...v0.4.1

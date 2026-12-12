@@ -219,6 +219,7 @@ A service without a selector, or a workload with an empty selector, shows a mess
 | `d` `y` | Describe, YAML of the object on the line |
 | `l` `p` | Logs, previous logs of the pod or container |
 | `s` | Shell (needs the server flag) |
+| `0`-`9` | Namespace shortcuts (whole-resource `:xray <resource>` only; `0` = all) |
 | `/` | Filter lines (substring, `!` inverts; matching lines only, without their parents) |
 | `Esc` | Back |
 
@@ -226,7 +227,7 @@ The XRay is read-only and is read again every few seconds. It is read with your 
 
 ### Namespace shortcuts
 
-`0` shows all namespaces. `1` is `default`. `2` to `9` are the namespaces you visited most recently on the current cluster in this browser, newest first (each cluster keeps its own). The header shows the current assignment. Only namespace names are stored, in the browser's local storage. The shortcuts exist only on top-level lists of namespaced resources, not in drill-down lists or the containers list.
+`0` shows all namespaces. `1` is `default`. `2` to `9` are the namespaces you visited most recently on the current cluster in this browser, newest first (each cluster keeps its own). The header shows the current assignment. Only namespace names are stored, in the browser's local storage. The shortcuts work on top-level lists of namespaced resources, `:rightsizing`, `:can-i` (`1`-`9`), and whole-resource `:xray <resource>` (not in drill-down lists or the containers list).
 
 ## Describe and YAML
 
@@ -455,7 +456,7 @@ Press `:`. `Enter` runs the command, `Esc` closes the bar. A grey suggestion app
 | `:aikeys` | "My API keys": your own key per provider (only when the assistant is on for your account) |
 | `:ai` `:assistant` | The assistant, full screen (only when the server has `--feature-ai` on for your account; otherwise it is an unknown command) |
 | `:pf` `:portforwards` `:portforward` | Your port forwards (only when the server has `--feature-port-forward`; otherwise it is an unknown command), see [Port forwarding](#port-forwarding) |
-| `:rightsizing [ns\|all]` `:rsz` | Requests and limits against real use: `u` or `Enter` shows and applies a suggestion, `d` describes the workload, `p` cycles the period, `r` reads again (only when the server has right-sizing on) |
+| `:rightsizing [ns\|all]` `:rsz` | Requests and limits against real use: `[` `]` switch tabs (Workloads, Volumes, Nodes, Projection), `0`-`9` switch namespaces, `u` or `Enter` shows and applies a suggestion, `d` describes the workload, `p` cycles the period, `v` groups, `o` options, `x` exports, `r` reads again (only when the server has right-sizing on) |
 | `:q` `:quit` `:q!` `:exit` | Only show a message: close the browser tab to quit |
 
 In dev mode there is no login, so `:logout` only says there is nothing to sign out of. With login on, a `[logout]` link in the header does the same as `:logout`.
@@ -509,6 +510,7 @@ Above the table are `create user (a)`, `create group (n)`, the view switch `view
 | `p` | New enrollment link for a new password (asks first; sessions end, two-factor stays) |
 | `t` | Reset two-factor: the authenticator, the passkeys and the recovery codes go, the user sets up a new factor at the next sign-in |
 | `x` | End the user's sessions |
+| `u` | Clear sign-in waits |
 | `Ctrl-d` | Delete (type the name to confirm) |
 | `v` | Groups tree / flat list (also the `view:` button above the table) |
 | `h` `l` `←` `→` | Fold / unfold a group |
@@ -526,7 +528,7 @@ Every change needs a two-factor verification from the last 5 minutes; k9w asks f
 
 ### Clusters (`:admin clusters`, section 2)
 
-The primary cluster (k9w's own kubeconfig, id `default`, marked primary, listed first) and the remote clusters an admin added. Columns ID, NAME, MARK (the label and colour set with `m`), SERVER, STATUS (`ok`, `unreachable`, `unknown`, from the server's monitor), VERSION, NODES (ready/total), CPU and MEM (percent of allocatable, `-` without metrics-server), LATENCY (of the last probe) and LAST ERROR; `w` adds AUTH, MODE (`impersonation`, or `shared identity` in the warning colour for a cluster whose credentials cannot impersonate; a banner then says that its Kubernetes audit log shows only the kubeconfig's name), ACCESS (the number of entries of the access table, `admins only` when it is empty) and RBAC (`ok`, or `out of date` when the manifest changed since it was applied) and UPDATED. LAST ERROR is shortened; the selected row's full error and its age show on a line under the table. The monitor checks every 60 s, backing off while a cluster is down, and the table reads it again every 60 s; `r` reads now. The toolbar above the table has an `add cluster (a)` button (disabled, with the reason as its tooltip, when the clusters cannot be stored) and an `access (x)` button; press `?` to see all keys. Right-clicking a row opens the cluster action menu (`Open`, `Add`, `Edit`, `Test connection`, `Delete`) with an info tooltip for each option (shown on hover or when moving with `j`/`k`/arrows). Each row also has an `edit` button, which opens the tabbed **Edit cluster** modal (`General`, `Access`, `Label & colour`, `Metrics source`, `Right-sizing`, `RBAC YAML`, `Alerts` for super-admins; the permitted tabs for cluster admins). Inside the modal, number keys `1`–`n`, `[`/`]`, or clicks switch tabs, `*` marks tabs with unsaved changes, and the footer has `<s> Save` (applies every changed tab in a safe order) and `<d> Discard` (`Esc` or clicking outside asks before discarding unsaved edits). Short lines lead with the clusters concerned (`RBAC manifest out of date`, `shared identity`); a click on an id moves the cursor to its row, and `(i) more` opens the glossary (`i`, or the `ⓘ Columns (i)` button). A double click opens the cluster. When the clusters cannot be stored, the page shows why and store-backed edits are read-only.
+The primary cluster (k9w's own kubeconfig, id `default`, marked primary, listed first) and the remote clusters an admin added. Columns ID, NAME, MARK (the label and colour set with `m`), SERVER, STATUS (`ok`, `unreachable`, `unknown`, from the server's monitor), VERSION, NODES (ready/total), CPU and MEM (percent of allocatable, `-` without metrics-server), LATENCY (of the last probe) and LAST ERROR; `w` adds AUTH, MODE (`impersonation`, or `shared identity` in the warning colour for a cluster whose credentials cannot impersonate; a banner then says that its Kubernetes audit log shows only the kubeconfig's name), ACCESS (the number of entries of the access table, `admins only` when it is empty) and RBAC (`ok`, or `out of date` when the manifest changed since it was applied) and UPDATED. LAST ERROR is shortened; the selected row's full error and its age show on a line under the table. The monitor checks every 60 s, backing off while a cluster is down, and the table reads it again every 60 s; `r` reads now. The toolbar above the table has an `add cluster (a)` button (disabled, with the reason as its tooltip, when the clusters cannot be stored); press `?` to see all keys. Right-clicking a row opens the cluster action menu (`Open`, `Edit`, `Test connection`, `Delete`) with an info tooltip for each option (shown on hover or when moving with `j`/`k`/arrows). Each row also has an `edit` button, which opens the tabbed **Edit cluster** modal (`General`, `Access`, `Label & colour`, `Metrics source`, `Right-sizing`, `RBAC YAML`, `Alerts` for super-admins; the permitted tabs for cluster admins). Inside the modal, number keys `1`–`n`, `[`/`]`, or clicks switch tabs, `*` marks tabs with unsaved changes, and the footer has `<s> Save` (applies every changed tab in a safe order) and `<d> Discard` (`Esc` or clicking outside asks before discarding unsaved edits). Short lines lead with the clusters concerned (`RBAC manifest out of date`, `shared identity`); a click on an id moves the cursor to its row, and `(i) more` opens the glossary (`i`, or the `ⓘ Columns (i)` button). A double click opens the cluster. When the clusters cannot be stored, the page shows why and store-backed edits are read-only.
 
 | Key | Action |
 |---|---|
@@ -550,19 +552,9 @@ The Add form (`a`) and the **General** tab of Edit cluster (`e`) hold the id (ad
 The **Access** tab (`x`) is a table of entries: a subject (user or group), its name (completed from the known users and groups, other names can be typed), a role (`viewer`, `editor`, `admin`, or `cluster-admin`, shown as k9w cluster admin: super-admins only, on all namespaces) and the namespaces (`all`, or chips: type a namespace, `Enter` or a comma adds it, `Backspace` on an empty box removes the last one; names are completed from the namespaces you can list). The first row is `k9w:super-admin`: it cannot be removed, but its role and namespaces can be changed. On a shared-identity cluster, roles above what the kubeconfig can back are greyed out with the reason. `<Add entry>` adds a row, `<x>` removes one, and `<s> Save` stores the table (a step-up; audit `cluster_access_update`). A saved change that makes the RBAC manifest differ switches straight to the **RBAC YAML** tab (after any new enrollment link dialogs). In Users, the line under the table says which clusters the selected user or group reaches, with the role and the namespaces.
 
 
-### Alerts (`:admin alerts`, section 6)
+### Alerts (`n` in Admin › Clusters)
 
-Overview of Telegram alerts across every cluster you administer: one row per cluster with its on/off switch, bot status, linked group, last poll, last error and open alerts. Follows the settings-page pattern (`j`/`k` cursor, `? keys` top right, row action icons).
-
-| Key | Action |
-|---|---|
-| `j` `k` `↓` `↑` `g` `G` | Move the cursor |
-| `Enter` `Space` | Open that cluster's Alerts settings dialog (the same dialog as `n` in Admin > Clusters) |
-| `r` | Refresh the overview |
-| `?` | Toggle the shortcuts panel |
-| `Esc` | Back |
-
-Inside the **Alerts settings dialog** (`SWITCH & BOT`, `TELEGRAM GROUP`, `RULES`, `LIMITS`, `ASSISTANT IN THE GROUP`, `DELIVERY LOG`): `j`/`k`/`g`/`G` move between rows, `Enter`/`Space` edits or toggles the selected row, `U` undoes the row, `R` resets the row to default, `s` saves (with step-up; write-only bot token changes are applied on Save), `d` discards all edits, `l` makes a link code (`k9w:super-admin`), `u` unlinks the group (`k9w:super-admin`), `x` clears the bot token (`k9w:super-admin`), `t` sends a test message, `r` refreshes the dialog, `?` toggles the shortcuts panel, and `Esc` closes (asking first with unsaved changes).
+Per-cluster Telegram alerts live on the **Alerts** tab of the Edit cluster modal (`n` in Admin › Clusters). Inside the **Alerts** tab (`SWITCH & BOT`, `TELEGRAM GROUP`, `RULES`, `LIMITS`, `ASSISTANT IN THE GROUP`, `DELIVERY LOG`): `j`/`k`/`g`/`G` move between rows, `Enter`/`Space` edits or toggles the selected row, `U` undoes the row, `R` resets the row to default, `s` saves (with step-up; write-only bot token changes are applied on Save), `d` discards all edits, `l` makes a link code (`k9w:super-admin`), `u` unlinks the group (`k9w:super-admin`), `x` clears the bot token (`k9w:super-admin`), `t` sends a test message, `r` refreshes, `?` toggles the shortcuts panel, and `Esc` closes (asking first with unsaved changes).
 
 ### AI admin section (`:aiadmin`, section 5)
 
@@ -745,7 +737,7 @@ The k9s keys, each only in its resource list. All but `h` need `--read-only=fals
 |---|---|---|
 | `c` | Nodes | Cordon, after a confirmation |
 | `u` | Nodes | Uncordon, after a confirmation |
-| `r` | Nodes | Drain (below) |
+| `Shift-r` | Nodes | Drain (below) |
 | `i` | Pods, deployments, statefulsets, daemonsets, replicasets, cronjobs | Set image: one field per container and init container. `<OK>` once an image changed; leaving with changes asks Save, Discard or Cancel |
 | `t` | CronJobs | Trigger: create a Job from the job template now, after a confirmation |
 | `s` | CronJobs | Suspend, or resume a suspended one, after a confirmation |

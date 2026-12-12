@@ -5,10 +5,11 @@
 import { createEffect, createSignal, on, onCleanup, type JSX } from "solid-js";
 import { errorText, getXRay } from "../api";
 import { Banner } from "../components/Frame";
-import type { Binding } from "../keys";
+import { favourites } from "../favs";
+import type { Binding, KeyCtx } from "../keys";
 import { XRAY_RES } from "../names";
 import type { ResourceInfo } from "../resources";
-import { formatRoute, type Route } from "../router";
+import { ALL_NS, formatRoute, type Route } from "../router";
 import { createTableModel } from "../table/model";
 import { xrayCols, xrayRows, type XEntry } from "../xray";
 import { scopeOf, useEnv } from "./env";
@@ -123,11 +124,20 @@ export function XRayView(props: { route: Route; res: ResourceInfo }): JSX.Elemen
     open({ ns: t.ns, resource: "pods", name: t.name, view: "logs", ...(t.container ? { container: t.container } : {}), ...(previous ? { previous } : {}) });
   }
 
-  function act(b: Binding) {
+  function act(b: Binding, e: KeyboardEvent) {
     // The tree keeps its order.
     if (b.action.startsWith("sort")) return env.flash("the xray keeps its tree order", "warn");
     if (tableKeys(env, m, b)) return;
     switch (b.action) {
+      case "nsFav": {
+        if (name() !== undefined) return;
+        const favs = favourites();
+        const i = Number(e.key);
+        const target = favs[i];
+        if (target === undefined) return void env.flash(`no namespace on <${i}>`, "warn");
+        env.router.navigate({ ns: target === "" ? ALL_NS : target, resource: XRAY_RES, name: props.route.name });
+        return;
+      }
       case "select": {
         const s = selected();
         if (s?.e.pod) return logs(false);
@@ -149,8 +159,9 @@ export function XRayView(props: { route: Route; res: ResourceInfo }): JSX.Elemen
   }
 
   createEffect(() => {
+    const ctxs: KeyCtx[] = name() === undefined ? ["global", "nav", "table", "res", "nsKeys", "pod"] : ["global", "nav", "table", "res", "pod"];
     env.setView({
-      ctxs: ["global", "nav", "table", "res", "pod"],
+      ctxs,
       labels: { select: "View" },
       helpTitle: "XRay",
       act,

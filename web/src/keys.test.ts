@@ -30,15 +30,23 @@ const VIEWS: Record<string, KeyCtx[]> = {
   users: ["global", "nav", "table", "users"],
   bookmarks: ["global", "nav", "table", "bookmarks"],
   audit: ["global", "nav", "table", "audit"],
-  rightsizing: ["global", "nav", "table", "rightsizing"],
+  rightsizing: ["global", "nav", "table", "nsKeys", "rightsizing"],
   rolloutHistory: ["global", "nav", "table", "rollouthist"],
   helmHistory: ["global", "nav", "table", "helmhist"],
   changesHistory: ["global", "nav", "table", "changeshist"],
-  security: ["global", "nav", "settings", "secretHistory"],
-  server: ["global", "nav", "settings"],
-  backup: ["global", "nav", "backup"],
-  stats: ["global", "nav", "stats"],
-  aiadmin: ["global", "nav", "aiadmin"],
+  canI: ["global", "nav", "table", "nsKeys"],
+  xrayAll: ["global", "nav", "table", "res", "nsKeys", "pod"],
+  xrayOne: ["global", "nav", "table", "res", "pod"],
+  overview: ["global", "nav", "overview"],
+  security: ["global", "nav", "settings", "secretHistory", "admin"],
+  server: ["global", "nav", "settings", "admin"],
+  backup: ["global", "nav", "backup", "admin"],
+  stats: ["global", "nav", "stats", "admin"],
+  aiadmin: ["global", "nav", "aiadmin", "admin"],
+  adminSide: ["global", "nav", "admin", "adminSide"],
+  profile: ["global", "nav", "profile"],
+  profileSide: ["global", "nav", "profile", "profileSide"],
+  profileStats: ["global", "nav", "stats", "profile"],
   pulses: ["global", "nav", "nsKeys", "pulses"],
 };
 
@@ -119,10 +127,26 @@ describe("keyboard dispatcher", () => {
     expect(actionFor(ev("Enter"), VIEWS.pulses)).toBe("select");
   });
 
-  it("maps Ctrl-f / Ctrl-b to page moves", () => {
+  it("maps Ctrl-f / Ctrl-b to page moves and falls back to event.code for IME / non-Latin Ctrl chords", () => {
     expect(actionFor(ev("f", div, { ctrlKey: true }))).toBe("pageDown");
     expect(actionFor(ev("b", div, { ctrlKey: true }))).toBe("pageUp");
     expect(actionFor(ev("F", div, { ctrlKey: true }))).toBe("pageDown");
+    // Non-Latin keyboard layout (e.g. Cyrillic) and Windows IME ("Process") fall back to physical code.
+    expect(actionFor(ev("в", div, { ctrlKey: true, code: "KeyD" }), VIEWS.forwardPods)).toBe("delete");
+    expect(actionFor(ev("Process", div, { ctrlKey: true, code: "KeyD" }), VIEWS.forwardPods)).toBe("delete");
+    expect(actionFor(ev("Process", div, { ctrlKey: true, shiftKey: true, code: "KeyX" }), ["global", "shell"])).toBe("leave");
+    // Latin layouts keep layout-aware e.key (e.g. Dvorak physical KeyH -> "d").
+    expect(actionFor(ev("d", div, { ctrlKey: true, code: "KeyH" }), VIEWS.forwardPods)).toBe("delete");
+  });
+
+  it("right-sizing uses ] / [ for tabs and 0-9 for namespace favourites; Profile > Statistics does not duplicate Esc", () => {
+    expect(actionFor(ev("]"), VIEWS.rightsizing)).toBe("rsTab");
+    expect(actionFor(ev("["), VIEWS.rightsizing)).toBe("rsTab");
+    expect(actionFor(ev("0"), VIEWS.rightsizing)).toBe("nsFav");
+    expect(actionFor(ev("1"), VIEWS.rightsizing)).toBe("nsFav");
+    const esc = bindingsFor(VIEWS.profileStats!).filter((b) => b.keys.includes("Escape"));
+    expect(esc).toHaveLength(1);
+    expect(esc[0]!.action).toBe("escape");
   });
 
   it("leaves Meta/Alt combos, browser-reserved Ctrl keys and unbound keys to the browser", () => {

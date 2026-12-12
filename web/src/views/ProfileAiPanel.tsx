@@ -290,6 +290,12 @@ export default function ProfileAiPanel(props: ProfileAiPanelProps): JSX.Element 
               options={modelOptions()}
               disabled={info() === undefined && !infoErr()}
               onChange={pickModel}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.stopPropagation();
+                  document.getElementById("profile-content")?.focus?.({ preventScroll: true });
+                }
+              }}
             />
           }
         />
@@ -306,6 +312,12 @@ export default function ProfileAiPanel(props: ProfileAiPanelProps): JSX.Element 
               value={language()}
               options={AI_LANGUAGE_OPTIONS}
               onChange={pickLanguage}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.stopPropagation();
+                  document.getElementById("profile-content")?.focus?.({ preventScroll: true });
+                }
+              }}
             />
           }
         />

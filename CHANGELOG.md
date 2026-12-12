@@ -7,6 +7,17 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Changed
+
+- **Profile > AI — Answer language:** about 90 common languages to choose from (English names, so Vietnamese instead of
+  Tiếng Việt), with `Same as the question` first and a filter row: type part of a name to find it. The server keeps the same
+  allow-list (`internal/langs`), and only the fixed English name of the chosen language reaches the prompt.
+- Telegram groups: a person who paired their Telegram account with k9w gets answers in their own answer language
+  (Profile > AI), the `Ask AI` button of an alert included; people who did not pair, or chose no language, still get
+  answers in the language of the question.
+- The `logout` button sits on the right of the session countdown, on the same line.
+- A warning or an error message pops up over the bottom right corner of the content frame.
+
 ## [0.4.0] - 2026-12-12
 
 ### Added

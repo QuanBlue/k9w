@@ -156,7 +156,7 @@ export const en: Section[] = [
           {
             need: ["login", "ai"],
             list: [
-              "Choose your default model (`k9w.ai.model`) and answer language (`k9w.ai.language`: English by default, Tiếng Việt, or same as the question — Kubernetes terms stay in English; applies to the web assistant and your private Telegram chat while Telegram group chats follow the question's language).",
+              "Choose your default model (`k9w.ai.model`) and answer language (`k9w.ai.language`: Same as the question first, then English (the default), Vietnamese and about 90 other common languages, filtered by typing — Kubernetes terms stay in English; applies to the web assistant and your private Telegram chat while Telegram group chats follow the question's language).",
               "When at least one provider accepts personal API keys (`allowUserKeys`), `<Manage API keys>` opens `:aikeys`.",
               "See how many saved conversations you have and delete all of them with confirmation.",
             ],

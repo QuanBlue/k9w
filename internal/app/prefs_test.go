@@ -147,10 +147,20 @@ func TestAppWiresAILanguagePrefForPrivateAndGroupTelegram(t *testing.T) {
 		t.Fatalf("vi private chat prompt = %q, want Vietnamese", got)
 	}
 
-	// 3. Group chat -> keeps same-as-question (auto), independent of user prefs.
+	// 3. Group chat, asker not paired -> same-as-question (auto).
 	ga.Ask(ctx, alerts.Question{Cluster: clusters.DefaultID, Identity: alerts.GroupIdentity{Role: alerts.RoleViewer}, Text: "status?"})
 	if got := prov.lastSystem(); got != ai.SystemPromptFor(ai.LangAuto) {
 		t.Fatalf("group chat prompt = %q, want auto", got)
+	}
+	// 3b. Group chat, asker paired with alice (pref vi) -> Vietnamese, e.g. for an "Ask AI" button.
+	ga.Ask(ctx, alerts.Question{Cluster: clusters.DefaultID, Identity: alerts.GroupIdentity{Role: alerts.RoleViewer}, Text: "status?", LanguageUser: "alice"})
+	if got := prov.lastSystem(); got != ai.SystemPromptFor(ai.LangVietnamese) {
+		t.Fatalf("paired group asker prompt = %q, want Vietnamese", got)
+	}
+	// 3c. Paired asker without a pref -> still auto.
+	ga.Ask(ctx, alerts.Question{Cluster: clusters.DefaultID, Identity: alerts.GroupIdentity{Role: alerts.RoleViewer}, Text: "status?", LanguageUser: "bob"})
+	if got := prov.lastSystem(); got != ai.SystemPromptFor(ai.LangAuto) {
+		t.Fatalf("paired group asker without pref prompt = %q, want auto", got)
 	}
 
 	// 4. Prefs store read error -> logs warning and falls back cleanly to default English.

@@ -193,9 +193,13 @@ func (g groupAssistant) Ask(ctx context.Context, q alerts.Question) alerts.Answe
 			return alerts.Answer{End: ai.EndError, Code: "forbidden", Note: msg, Text: msg}
 		}
 	} else {
-		// Group chats serve everyone in the group rather than a single account,
-		// so keep answering in the language of the question.
+		// A group serves everyone in it: the answer follows the answer language
+		// of the asker's paired account when they chose one, else the language
+		// of the question.
 		lang = ai.LangAuto
+		if l := g.ai.LanguageOf(ctx, q.LanguageUser); l != "" {
+			lang = l
+		}
 		kid = q.Identity.KubeFor(q.Cluster)
 		r, err = g.reader(q.Cluster, q.Identity, q.PrivateSecrets, onRefused)
 		if err != nil {

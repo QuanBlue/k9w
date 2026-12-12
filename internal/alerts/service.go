@@ -102,6 +102,11 @@ type Question struct {
 	Data string
 	// Asker keys the cooldown after blocked messages: the Telegram user.
 	Asker string
+	// LanguageUser, in a group, is the k9w account the asker paired with in
+	// private chat: the answer follows that account's answer language (an
+	// "Ask AI" button sends a question the bot wrote in English). "" when the
+	// asker is not paired: the answer follows the question's language.
+	LanguageUser string
 	// OnTool, when set, receives each tool start/completion event while the
 	// assistant investigates so the bot can update its progress message.
 	OnTool func(ai.ToolEvent)

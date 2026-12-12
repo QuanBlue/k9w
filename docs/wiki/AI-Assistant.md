@@ -127,7 +127,7 @@ When per-cluster Telegram alerts are enabled and a Telegram group is linked in A
 
 Conversations are stored encrypted: only their owner reads them, 10 per user, deleted after 7 days without use or on sign out everywhere (dev mode keeps them in memory).
 
-In **Profile > AI** (`:profile ai`), you can choose your default model (`k9w.ai.model`), your **Answer language** (`k9w.ai.language` — **English** by default, **Tiếng Việt**, or **Same as the question**; Kubernetes terms, object names, commands and code always stay in English; applied on the server for the web assistant and private Telegram chats while Telegram group chats follow the question's language), manage personal API keys (`:aikeys`, shown only when at least one provider enables `allowUserKeys`), and delete all saved conversations.
+In **Profile > AI** (`:profile ai`), you can choose your default model (`k9w.ai.model`), your **Answer language** (`k9w.ai.language` — **Same as the question**, **English** (the default), **Vietnamese** or about 90 other common languages, filtered by typing; Kubernetes terms, object names, commands and code always stay in English; applied on the server for the web assistant and private Telegram chats while Telegram group chats follow the question's language), manage personal API keys (`:aikeys`, shown only when at least one provider enables `allowUserKeys`), and delete all saved conversations.
 
 ---
 

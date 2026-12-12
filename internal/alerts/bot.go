@@ -914,6 +914,11 @@ func (s *Service) answerOne(ctx context.Context, q ask) {
 	if prog != nil {
 		aiQ.OnTool = prog.onTool
 	}
+	if !q.private {
+		if p, ok, err := s.PairingByTG(actx, q.user.ID); err == nil && ok {
+			aiQ.LanguageUser = p.Username
+		}
+	}
 	if q.private {
 		kid := privAcct.Identity()
 		aiQ.PrivateUser = &kid

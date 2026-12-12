@@ -202,6 +202,25 @@ func (s *Service) SetUserLanguage(fn func(ctx context.Context, user string) stri
 	s.userLanguage.Store(&fn)
 }
 
+// LanguageOf is the answer language user chose (k9w.ai.language), allow-listed,
+// or "" when they chose none or no lookup is wired.
+func (s *Service) LanguageOf(ctx context.Context, user string) string {
+	if user == "" {
+		return ""
+	}
+	fn := s.opt.UserLanguage
+	if fp := s.userLanguage.Load(); fp != nil {
+		fn = *fp
+	}
+	if fn == nil {
+		return ""
+	}
+	if v := fn(ctx, user); v != "" {
+		return NormalizeLanguage(v)
+	}
+	return ""
+}
+
 func (s *Service) resolveLanguage(ctx context.Context, id kube.Identity, explicit string) string {
 	if explicit != "" {
 		return NormalizeLanguage(explicit)

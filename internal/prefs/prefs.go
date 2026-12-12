@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/QuanBlue/k9w/internal/langs"
 	"maps"
 	"net/url"
 	"regexp"
@@ -143,9 +144,7 @@ func modelRef(v string) bool {
 	return true
 }
 
-func aiLanguage(v string) bool {
-	return v == "en" || v == "vi" || v == "auto"
-}
+func aiLanguage(v string) bool { return langs.Valid(v) }
 
 func timezone(v string) bool {
 	if v == "browser" {

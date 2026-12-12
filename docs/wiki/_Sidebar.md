@@ -15,6 +15,7 @@
 
 - [Keybindings](Keybindings)
 - [AI Assistant](AI-Assistant)
+- [Chat Alerts Setup](Chat-Alerts-Setup)
 
 **Operate**
 

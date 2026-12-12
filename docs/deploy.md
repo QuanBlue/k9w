@@ -508,6 +508,9 @@ Each cluster's metrics source uses a single Grafana-style Prometheus-compatible 
 
 ## Telegram alerts
 
+> [!TIP]
+> For a unified walkthrough covering Telegram, Mattermost-compatible channels, copy-pasteable Helm examples, DM-only mode and troubleshooting, see the wiki guide [Chat alerts and assistant setup](https://github.com/QuanBlue/k9w/wiki/Chat-Alerts-Setup).
+
 k9w can send alerts to Telegram **per cluster** and let each cluster's linked group ask the AI
 assistant read-only questions. Each cluster has its own on/off switch, bot token, linked group,
 alert rules, repeat/hourly limits and assistant identity. If you want several clusters to share a
@@ -679,6 +682,9 @@ in `alerts.json` next to the users file), or pass
 primary cluster). The state is in `alerts.json` next to the users file.
 
 ## Mattermost-compatible alerts
+
+> [!TIP]
+> For a unified walkthrough covering both Telegram and Mattermost-compatible channels — including two-URL diagrams, copy-pasteable Helm examples, DM-only mode and troubleshooting — see the wiki guide [Chat alerts and assistant setup](https://github.com/QuanBlue/k9w/wiki/Chat-Alerts-Setup).
 
 k9w supports a second per-cluster alert and assistant channel that works with **Mattermost** and
 with **chat platforms built on the Mattermost API v4** ([ADR 0026](decisions/0026-mattermost-channel.md)).

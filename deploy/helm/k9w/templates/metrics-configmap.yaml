@@ -54,6 +54,16 @@
 {{- if not (has $authType (list "none" "bearer" "basic")) -}}
 {{- fail (printf "metrics.clusters.%s.auth.type: %q must be none, bearer or basic" $k $authType) -}}
 {{- end -}}
+{{- $secKey := default "" $auth.secretKey | toString | trim -}}
+{{- if and $secKey (not $auth.existingSecret) -}}
+{{- fail (printf "metrics.clusters.%s.auth.secretKey requires auth.existingSecret" $k) -}}
+{{- end -}}
+{{- $u := urlParse $rawURL -}}
+{{- $host := regexReplaceAll ":[0-9]+$" (default "" $u.host) "" | lower | trimSuffix "." -}}
+{{- $isSvc := or (hasSuffix ".svc" $host) (contains ".svc." $host) -}}
+{{- if and (ne $k "default") (not $c.direct) $isSvc (ne $authType "none") -}}
+{{- fail (printf "metrics.clusters.%s: remote *.svc URL routes through the target cluster's API server (services/proxy), which does not forward Authorization headers; use auth.type=none or set direct=true with a directly reachable URL" $k) -}}
+{{- end -}}
 {{- $username := default "" $auth.username | toString | trim -}}
 {{- if and (eq $authType "basic") (not $username) -}}
 {{- fail (printf "metrics.clusters.%s.auth.username: required for basic authentication" $k) -}}

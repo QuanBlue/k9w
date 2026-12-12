@@ -55,6 +55,9 @@ helm lint --strict "$chart" --set externalURL=https://admin.example.com/a/k9w \
   --set ingress.enabled=true --set ingress.tls.secretName=tls >>"$out/lint" 2>&1 || { cat "$out/lint"; fail=1; }
 [ "$fail" = 0 ] && echo "ok    lint"
 
+echo "== coverage audit"
+python3 "$root/hack/helm-audit.py" || fail=1
+
 echo "== render"
 good defaults "${url[@]}"
 good subpath --set externalURL=https://admin.example.com/a/k9w
@@ -261,10 +264,11 @@ good ai-web-only "${url[@]}" --set ai.enabled=true
 # What the values configure is reachable: the ports of the sources and providers, but not in strict mode.
 good netpol-configured "${url[@]}" --set metrics.clusters.default.url=http://prometheus.monitoring.svc:9091 \
   --set metrics.clusters.vm.url=https://vm.example.com:8481/select/0/prometheus --set metrics.clusters.vm.direct=true \
+  --set metrics.clusters.ext.url=https://mimir.example.com:8482/prometheus \
   --set metrics.clusters.proxied.url=http://prom.mon.svc:9999 --set ai.enabled=true --set 'ai.config.providers[0].id=ollama' \
   --set 'ai.config.providers[0].type=openai-compatible' --set 'ai.config.providers[0].baseURL=http://ollama.ai:11434/v1' \
   --set 'ai.config.providers[0].models[0].id=m' --set ai.config.guard=strict
-for p in 9091 8481 11434; do
+for p in 9091 8481 8482 11434; do
   grep -q "port: $p" "$out/netpol-configured.yaml" || { echo "FAIL  netpol-configured: no egress to $p"; fail=1; }
 done
 ! grep -q 'port: 9999' "$out/netpol-configured.yaml" || { echo "FAIL  netpol-configured: egress for a source reached through the API server"; fail=1; }
@@ -307,6 +311,7 @@ good metrics-multi-cluster "${url[@]}" \
   --set 'metrics.clusters.staging.auth.secret=' \
   --set 'metrics.secrets.staging=stg-basic-pw' \
   --set 'metrics.clusters.edge.url=https://prom.edge.svc:9090' \
+  --set 'metrics.clusters.edge.direct=true' \
   --set 'metrics.clusters.edge.auth.type=bearer' \
   --set 'metrics.clusters.edge.auth.existingSecret=edge-prom-secret' \
   --set 'metrics.clusters.edge.auth.secretKey=bearer' \
@@ -322,7 +327,7 @@ grep -q 'caFile: /etc/k9w/metrics/ca-prod/ca.crt' "$f" && grep -q 'name: prod-vm
 grep -q 'direct: true' "$f" && grep -q 'filter: cluster="prod"' "$f" || { echo "FAIL  metrics-multi-cluster: direct or filter missing"; fail=1; }
 grep -q "\"prod\": \"$(printf vm-bearer-secret | base64)\"" "$f" && grep -q "\"staging\": \"$(printf stg-basic-pw | base64)\"" "$f" || { echo "FAIL  metrics-multi-cluster: Secret keys missing"; fail=1; }
 good metrics-existing-secrets "${url[@]}" \
-  --set 'metrics.clusters.prod.url=http://prom.prod.svc:9090' \
+  --set 'metrics.clusters.prod.url=https://prom.prod.example.com:9090' \
   --set 'metrics.clusters.prod.auth.type=bearer' \
   --set 'metrics.existingSecrets=my-metrics-secrets'
 f="$out/metrics-existing-secrets.yaml"
@@ -1108,6 +1113,82 @@ f="$out/debug-clusters.yaml"
 grep -A1 'name: K9W_DEBUG_CLUSTERS$' "$f" | grep -q 'value: "{\\"default\\":{\\"enabled\\":true,\\"node\\":{\\"enabled\\":true,\\"namespace\\":\\"ops-debug\\"}},\\"prod\\":{\\"enabled\\":true,\\"node\\":{\\"enabled\\":false}}}"' || { echo "FAIL  debug-clusters: K9W_DEBUG_CLUSTERS mismatch"; fail=1; }
 good debug-older-values "${url[@]}" --set debug=null
 
+# Render matrix additions: combined debug profile, primary-off/remote-on debug, airgap registry +
+# imagePullSecrets + shared-ns protection, combined Telegram + Mattermost alerts, low-privilege
+# external-RBAC / shared-identity remote cluster, viewNodes + viewer-only, timezone, null replicas + strategy.
+good debug-full-matrix "${url[@]}" --set features.exec=true --set features.debug=true \
+  --set debug.clusters.default.enabled=true --set debug.clusters.default.node.enabled=true --set debug.clusters.default.node.namespace=ops-debug \
+  --set debug.clusters.prod.enabled=true --set debug.clusters.prod.node.enabled=false \
+  --set 'debug.images[0].image=registry.internal/debug/netshoot:v0.13' --set 'debug.images[0].description=internal netshoot' \
+  --set 'debug.images[1].image=registry.internal/debug/busybox:1.36' --set 'debug.images[1].description=internal shell' \
+  --set debug.podTTL=2h --set debug.sysadminProfile=true --set debug.sweeper.enabled=true
+f="$out/debug-full-matrix.yaml"
+grep -A1 'name: K9W_FEATURE_EXEC$' "$f" | grep -q 'value: "true"' || { echo "FAIL  debug-full-matrix: K9W_FEATURE_EXEC"; fail=1; }
+grep -A1 'name: K9W_FEATURE_DEBUG$' "$f" | grep -q 'value: "true"' || { echo "FAIL  debug-full-matrix: K9W_FEATURE_DEBUG"; fail=1; }
+grep -A1 'name: K9W_DEBUG_POD_TTL$' "$f" | grep -q 'value: "2h"' || { echo "FAIL  debug-full-matrix: K9W_DEBUG_POD_TTL"; fail=1; }
+grep -A1 'name: K9W_DEBUG_SYSADMIN_PROFILE$' "$f" | grep -q 'value: "true"' || { echo "FAIL  debug-full-matrix: K9W_DEBUG_SYSADMIN_PROFILE"; fail=1; }
+grep -A1 'name: K9W_DEBUG_SWEEPER$' "$f" | grep -q 'value: "true"' || { echo "FAIL  debug-full-matrix: K9W_DEBUG_SWEEPER"; fail=1; }
+grep -A1 'name: K9W_DEBUG_IMAGES$' "$f" | grep -q 'registry.internal/debug/netshoot:v0.13' || { echo "FAIL  debug-full-matrix: custom debug.images"; fail=1; }
+grep -A1 'name: K9W_DEBUG_CLUSTERS$' "$f" | grep -q 'ops-debug' || { echo "FAIL  debug-full-matrix: debug.clusters"; fail=1; }
+grep -A1 'resources: \[pods/ephemeralcontainers\]$' "$f" | grep -q 'verbs: \[get, patch, update\]$' || { echo "FAIL  debug-full-matrix: ephemeralcontainers RBAC"; fail=1; }
+grep -A12 'name: k9w-k9w-debug-sweeper$' "$f" | grep -q 'verbs: \[list, delete\]$' || { echo "FAIL  debug-full-matrix: sweeper RBAC"; fail=1; }
+
+good debug-primary-off-remote-on "${url[@]}" --set features.exec=true --set features.debug=true \
+  --set debug.clusters.default.enabled=false --set debug.clusters.prod.enabled=true
+grep -A1 'name: K9W_DEBUG_CLUSTERS$' "$out/debug-primary-off-remote-on.yaml" | grep -q 'value: "{\\"default\\":{\\"enabled\\":false},\\"prod\\":{\\"enabled\\":true}}"' || { echo "FAIL  debug-primary-off-remote-on: K9W_DEBUG_CLUSTERS mismatch"; fail=1; }
+
+good airgap-registry "${url[@]}" \
+  --set image.repository=registry.internal.corp/platform/k9w --set image.tag=0.6.0 --set image.pullPolicy=Always \
+  --set 'imagePullSecrets[0].name=corp-regcred' \
+  --set 'debug.images[0].image=registry.internal.corp/tools/busybox:1.36' --set 'debug.images[0].description=internal busybox' \
+  --set 'extraVolumes[0].name=corp-ca' --set 'extraVolumes[0].configMap.name=corp-ca' \
+  --set 'extraVolumeMounts[0].name=corp-ca' --set 'extraVolumeMounts[0].mountPath=/etc/corp-ca' --set 'extraVolumeMounts[0].readOnly=true' \
+  --set 'extraEnv[0].name=SSL_CERT_DIR' --set 'extraEnv[0].value=/etc/ssl/certs:/etc/corp-ca'
+f="$out/airgap-registry.yaml"
+grep -q 'image: "registry.internal.corp/platform/k9w:0.6.0"' "$f" || { echo "FAIL  airgap-registry: custom image missing"; fail=1; }
+grep -A2 'imagePullSecrets:' "$f" | grep -q 'name: corp-regcred' || { echo "FAIL  airgap-registry: imagePullSecrets missing"; fail=1; }
+grep -A1 'name: K9W_DEBUG_IMAGES$' "$f" | grep -q 'registry.internal.corp/tools/busybox:1.36' || { echo "FAIL  airgap-registry: internal debug image missing"; fail=1; }
+tpl airgap-shared-ns prom monitoring --set 'imagePullSecrets[0].name=corp-regcred'
+expect airgap-shared-ns K9W_RELEASE_OBJECT_NAMES prom-k9w,corp-regcred
+
+good alerts-both-channels "${url[@]}" \
+  --set alerts.enabled=true \
+  --set alerts.telegram.clusters.default.chatId=-1001234567890 --set alerts.telegram.clusters.default.token=123456:TG-BOTH \
+  --set alerts.mattermost.clusters.default.apiUrl=https://bot-gw.example.com --set alerts.mattermost.clusters.default.wsUrl=wss://chat.example.com/api/v4/websocket \
+  --set alerts.mattermost.clusters.default.channelId=chan000000000000000alerts0 --set alerts.mattermost.clusters.default.delivery=both \
+  --set alerts.mattermost.clusters.default.token=MM-BOTH-TOK \
+  --set alerts.mattermost.clusters.prod.apiUrl=https://chat.example.com --set alerts.mattermost.clusters.prod.token=MM-PROD-TOK \
+  --set networkPolicy.strict=true --set 'networkPolicy.apiServer.cidrs={10.0.0.1/32}' \
+  --set 'networkPolicy.ingressFrom[0].podSelector.matchLabels.app=ingress' \
+  --set 'networkPolicy.telegram.to[0].ipBlock.cidr=149.154.160.0/20' \
+  --set 'networkPolicy.mattermost.to[0].ipBlock.cidr=198.51.100.0/24'
+f="$out/alerts-both-channels.yaml"
+grep -q '^  name: k9w-alerts-config$' "$f" && grep -q '^  name: k9w-alerts-tokens$' "$f" && grep -q '^  name: k9w-alerts-mm-tokens$' "$f" || { echo "FAIL  alerts-both-channels: missing ConfigMap or Secrets"; fail=1; }
+grep -A1 'name: K9W_ALERTS_TELEGRAM_TOKENS_DIR$' "$f" | grep -q '/etc/k9w/alerts/tokens' && grep -A1 'name: K9W_ALERTS_MATTERMOST_TOKENS_DIR$' "$f" | grep -q '/etc/k9w/alerts/mm-tokens' || { echo "FAIL  alerts-both-channels: token dirs missing"; fail=1; }
+grep -q 'cidr: 149.154.160.0/20' "$f" && grep -q 'cidr: 198.51.100.0/24' "$f" || { echo "FAIL  alerts-both-channels: egress rules missing"; fail=1; }
+awk '/^  name: k9w-alerts-config$/,/^---$/' "$f" | grep -qE 'TG-BOTH|MM-BOTH-TOK|MM-PROD-TOK' && { echo "FAIL  alerts-both-channels: token leaked in ConfigMap"; fail=1; }
+
+good low-priv-rbac-and-remote "${url[@]}" \
+  --set rbac.createDefaultBindings=false --set serviceAccount.name=k9w-minimal \
+  --set rbac.nodeHealth=false --set pulses.history=false --set history.enabled=false \
+  --set 'clusters.remote[0].id=ro-edge' --set 'clusters.remote[0].existingSecret=ro-edge-kubeconfig' \
+  --set 'clusters.remote[0].access[0].subject=group' --set 'clusters.remote[0].access[0].name=k9w:viewer' --set 'clusters.remote[0].access[0].role=viewer'
+f="$out/low-priv-rbac-and-remote.yaml"
+grep -q 'serviceAccountName: k9w-minimal$' "$f" || { echo "FAIL  low-priv-rbac-and-remote: existing SA not used"; fail=1; }
+! grep -qE '^kind: ServiceAccount$|k9w-k9w-edit$|k9w-k9w-view$|k9w-k9w-node-health$|k9w-k9w-pulses$|k9w-k9w-history$' "$f" || { echo "FAIL  low-priv-rbac-and-remote: unexpected SA or ClusterRole rendered"; fail=1; }
+grep -A1 'name: K9W_CLUSTERS_CONFIG$' "$f" | grep -q '/etc/k9w/clusters/config.yaml' || { echo "FAIL  low-priv-rbac-and-remote: K9W_CLUSTERS_CONFIG missing"; fail=1; }
+
+good view-nodes-viewer-only "${url[@]}" --set 'auth.groups={k9w:viewer}' --set rbac.viewNodes=true
+f="$out/view-nodes-viewer-only.yaml"
+grep -A16 'name: k9w-k9w-view-nodes$' "$f" | grep -q 'name: "k9w:viewer"' || { echo "FAIL  view-nodes-viewer-only: viewer missing"; fail=1; }
+! awk -v RS='---\n' '/kind: ClusterRoleBinding/ && /name: k9w-k9w-view-nodes\n/' "$f" | grep -q 'name: "k9w:editor"' || { echo "FAIL  view-nodes-viewer-only: editor bound even though not in auth.groups"; fail=1; }
+
+good timezone-set "${url[@]}" --set timezone=Asia/Ho_Chi_Minh
+grep -A1 'name: K9W_TIMEZONE$' "$out/timezone-set.yaml" | grep -q 'value: "Asia/Ho_Chi_Minh"' || { echo "FAIL  timezone-set: K9W_TIMEZONE missing"; fail=1; }
+
+good older-values-strategy "${url[@]}" --set replicaCount=null --set strategy.type=Recreate
+grep -q '  replicas: 1$' "$out/older-values-strategy.yaml" || { echo "FAIL  older-values-strategy: replicas defaulted to 0 instead of 1"; fail=1; }
+
 echo "== refuse"
 bad volstats-insecure-and-ca "exclude each other" "${url[@]}" --set volumeStats.enabled=true --set volumeStats.insecureSkipTLSVerify=true --set volumeStats.caConfigMap=ca
 bad volstats-strict-no-kubelet-cidrs "networkPolicy.kubelet.cidrs" "${url[@]}" --set volumeStats.enabled=true --set networkPolicy.strict=true --set "networkPolicy.ingressFrom[0].podSelector.matchLabels.a=b" --set "networkPolicy.apiServer.cidrs={172.18.0.2/32}"
@@ -1195,6 +1276,18 @@ bad tpl-dotdot "path segments" "${nos[@]}" --set externalURL=https://a.example.c
 bad tpl-system-group "reserved by Kubernetes" "${nos[@]}" "${url[@]}" --set 'auth.groups={system:masters}'
 bad tpl-clusters-default "reserved for the primary cluster" "${nos[@]}" "${url[@]}" --set 'clusters.remote[0].id=default' --set 'clusters.remote[0].existingSecret=s'
 bad tpl-clusters-dup-id "duplicate cluster id" "${nos[@]}" "${url[@]}" --set 'clusters.remote[0].id=p1' --set 'clusters.remote[0].existingSecret=s1' --set 'clusters.remote[1].id=p1' --set 'clusters.remote[1].existingSecret=s2'
+bad tpl-debug-clusters-bad-id "not a valid cluster id" "${nos[@]}" "${url[@]}" --set 'debug.clusters.Bad_ID.enabled=true'
+bad tpl-debug-clusters-bad-ns "not a valid DNS-1123 namespace label" "${nos[@]}" "${url[@]}" --set 'debug.clusters.prod.node.namespace=Bad_NS'
+bad metrics-remote-svc-auth "services/proxy" "${url[@]}" --set 'metrics.clusters.prod.url=http://prom.monitoring.svc:9090' --set 'metrics.clusters.prod.auth.type=bearer' --set 'metrics.clusters.prod.auth.secret=tok'
+bad metrics-secretkey-no-secret "secretKey requires auth.existingSecret" "${url[@]}" --set 'metrics.clusters.default.url=http://prom:9090' --set 'metrics.clusters.default.auth.type=bearer' --set 'metrics.clusters.default.auth.secret=tok' --set 'metrics.clusters.default.auth.secretKey=k'
+bad imagepullsecrets-string "imagePullSecrets" "${url[@]}" --set 'imagePullSecrets={corp-regcred}'
+bad ai-env-k9w "env" "${url[@]}" --set ai.enabled=true --set 'ai.env[0].name=K9W_READ_ONLY' --set 'ai.env[0].value=false'
+bad audit-webhook-token-no-url "require audit.webhook.url" "${url[@]}" --set audit.webhook.tokenSecret.name=hook
+bad audit-webhook-ca-no-url "require audit.webhook.url" "${url[@]}" --set audit.webhook.caConfigMap=hook-ca
+bad timezone-local "timezone" "${url[@]}" --set timezone=Local
+bad timezone-space "timezone" "${url[@]}" --set 'timezone=Asia/Ho Chi Minh'
+bad pod-seccomp-unconfined "seccompProfile" "${url[@]}" --set podSecurityContext.seccompProfile.type=Unconfined
+bad pod-root-group "runAsGroup" "${url[@]}" --set podSecurityContext.runAsGroup=0
 
 echo "== kubeconform (Kubernetes $kube_version)"
 if $KUBECONFORM -strict -summary -kubernetes-version "$kube_version" \

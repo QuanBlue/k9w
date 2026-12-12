@@ -210,6 +210,17 @@ add_user() { # ns, name, group
   printf '%s\n' "$password" | k -n "$1" exec -i deploy/k9w -- k9w user add "$2" --group "$3" --password
 }
 
+# Primary cluster access starts with k9w:viewer on no namespaces (assess-1 D3).
+# Grant k9w:viewer all namespaces so the viewer client can list pods and hit RBAC on delete.
+grant_viewer() { # ns, url
+  local ns="$1" url="$2"
+  printf '%s' '[{"subject":"group","name":"k9w:viewer","role":"viewer","namespaces":[]}]' | \
+    k -n "$ns" exec -i deploy/k9w -- k9w cluster access default --set - >/dev/null
+  k -n "$ns" rollout restart deploy/k9w >/dev/null
+  k -n "$ns" rollout status deploy/k9w --timeout=120s >/dev/null
+  wait_route "$url"
+}
+
 # Checks on one client summary: ns label, file, expected login step.
 client_checks() {
   local label="$1" f="$2" want_login="$3"
@@ -316,6 +327,7 @@ phase_root() {
   check "root: route ready" wait_route "$url"
   memory_report "$ns" idle
 
+  grant_viewer "$ns" "$url" || { fail "root: grant k9w:viewer access"; return; }
   add_user "$ns" e2e-viewer k9w:viewer >"$work/useradd.log" 2>&1 || { cat "$work/useradd.log"; fail "root: k9w user add"; return; }
   pass "root: kubectl exec k9w user add (password on stdin)"
   check "root: user_add audit line in kubectl logs" sh -c "kubectl -n $ns logs deploy/k9w | grep -q '\"action\":\"user_add\"'"
@@ -387,6 +399,8 @@ phase_subpath() {
   check "subpath /m: route ready" wait_route "$m"
   check "subpath: HTTPRoute matches PathPrefix /a/k9w" \
     test "$(k -n k9w-a get httproute k9w -o jsonpath='{.spec.rules[0].matches[0].path.value}')" = /a/k9w
+  grant_viewer k9w-a "$a" || { fail "subpath /a: grant k9w:viewer access"; return; }
+  grant_viewer k9w-m "$m" || { fail "subpath /m: grant k9w:viewer access"; return; }
   add_user k9w-a e2e-viewer k9w:viewer >/dev/null 2>&1 && pass "subpath /a: k9w user add" || fail "subpath /a: user add"
   add_user k9w-m e2e-viewer k9w:viewer >/dev/null 2>&1 && pass "subpath /m: k9w user add" || fail "subpath /m: user add"
 

@@ -145,4 +145,7 @@ func TestProtectReleaseNamespace(t *testing.T) {
 	if err != nil || !slices.Equal(c.ReleaseObjectNames, []string{"my-sa", "my-claim"}) {
 		t.Fatalf("%v %v", c, err)
 	}
+	if c.Sources["release-fullname"] != "env" {
+		t.Fatalf("Sources[release-fullname] = %q, want env", c.Sources["release-fullname"])
+	}
 }

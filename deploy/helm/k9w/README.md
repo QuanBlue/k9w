@@ -14,7 +14,7 @@ decides, no database, no CDN, no telemetry.
 
 ![k9w cluster overview](https://k9w.dev/img/overview.webp)
 
-> **Early development (v0.4.x, pre-1.0).** k9w can read Secrets and open shells, and it has had no
+> **Early development (pre-1.0).** k9w can read Secrets and open shells, and it has had no
 > independent security review. In-cluster mode has been tested on kind only. Read the
 > [security notes](https://github.com/QuanBlue/k9w/blob/master/docs/security.md) before you
 > expose it to anyone.
@@ -81,11 +81,19 @@ k9w only answers for the host in `externalURL`.
 | `rightsizing.sampleInterval`, `rightsizing.retentionDays` | `1m`, `30` | Sampling of metrics-server when no Prometheus is connected |
 | `metrics.clusters` | `{}` | Declarative per-cluster Prometheus-compatible (`url`, optional `direct`, optional PromQL `filter`) sources by cluster id (`default` for primary); credentials go into `auth.secret` / `metrics.secrets` (stored in Secret `<fullname>-metrics-secrets`), `metrics.existingSecrets`, or `auth.existingSecret`. Console overrides in Admin > Clusters (`p`) win per cluster |
 | `alerts.enabled` | `false` | Per-cluster Telegram and Mattermost-compatible alerts with optional read-only assistant chat; default of the primary cluster's switch in Admin > Clusters (`n`), where per-cluster bot tokens, channels (via link code), rules and limits are set. Declarative per-cluster settings and tokens go under `alerts.telegram.clusters` / `alerts.telegram.existingSecrets` (optional `chatId`) and `alerts.mattermost.clusters` / `alerts.mattermost.existingSecrets` (`apiUrl`, optional `wsUrl`, optional `channelId`, optional `delivery`, `token`/`existingSecret`) and win over console values |
+| `volumeStats.enabled` | `false` | Show `USED` / `%USED` of PVCs and PVs from kubelet `/stats/summary` via a dedicated minimal ServiceAccount (`nodes` + `nodes/stats` only) |
+| `pulses.history` | `true` | Keep 24 h of `:pulses` resource health counts using a read-only ClusterRole (`list` on core/apps/batch kinds) |
 | `clusters.remote` | `[]` | Declarative remote clusters (`--clusters-config`); read-only in Admin > Clusters, credentials kept in `existingSecret` or `<fullname>-clusters-creds` |
+| `rbac.namespaces`, `rbac.editorSecrets` | `[]`, `none` | Namespaces where `k9w:editor` may write (`[]` = read-only), and whether editors may read Secrets (`none`, `namespaces`, `all`) |
+| `backup.objectStorage.enabled` | `false` | Scheduled age-encrypted backups to S3-compatible storage (`backup.objectStorage.*`) |
+| `audit.persistence.enabled`, `audit.webhook.url` | `false`, `""` | Extra audit sinks besides stdout: a PVC (`replicaCount: 1` only) or an HTTPS webhook |
+| `logLevel`, `timezone` | `info`, `""` | Log verbosity (`debug`–`error`) and display IANA timezone (`""` = browser local); both live-editable in **Admin > Server** |
+| `imagePullSecrets` | `[]` | Registry pull Secret references (`[{name: ...}]`) for air-gapped or private registries |
 | `ingress.*`, `httpRoute.*` | off | How traffic reaches k9w |
 | `replicaCount` | `1` | Pods, 1 to 10; state is kept in Secrets, no database |
 | `networkPolicy.enabled` | `true` | Limit the pod's ports |
 | `protect.releaseNamespace` | `auto` | `namespace` hides k9w's whole namespace from everyone but `k9w:super-admin`; `objects` (for a namespace shared with other software) shows it read-only and hides only k9w's own objects; `auto` picks `namespace` in a namespace named like the release or `k9w`, `objects` elsewhere |
+| `stateGuard.enabled`, `uninstall.keepData` | `true`, `false` | Protect k9w's state Secrets from accidental wipe/delete (Kubernetes 1.30+), and whether `helm uninstall` keeps k9w data |
 
 Every value is described in `values.yaml` and checked by `values.schema.json`; the full
 reference is the [deploy guide](https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md#values).

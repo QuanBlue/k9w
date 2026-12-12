@@ -23,7 +23,7 @@
       "type": "string",
       "minLength": 1,
       "pattern": "^[^\\s,]+$",
-      "not": {"pattern": "^(?i)(system|kubeadm):"}
+      "not": {"pattern": "^([Ss][Yy][Ss][Tt][Ee][Mm]|[Kk][Uu][Bb][Ee][Aa][Dd][Mm]):"}
     },
     "namespace": {"type": "string", "maxLength": 63, "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"},
     "port": {"type": "integer", "minimum": 1, "maximum": 65535},
@@ -142,7 +142,17 @@
         "pullPolicy": {"enum": ["Always", "IfNotPresent", "Never"]}
       }
     },
-    "imagePullSecrets": {"type": "array"},
+    "imagePullSecrets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name"],
+        "properties": {
+          "name": {"type": "string", "minLength": 1, "maxLength": 253, "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"}
+        }
+      }
+    },
     "auth": {
       "type": "object",
       "additionalProperties": false,
@@ -311,7 +321,14 @@
           "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$",
           "maxLength": 253
         },
-        "env": {"type": "array", "items": {"type": "object", "required": ["name"]}},
+        "env": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name"],
+            "properties": {"name": {"type": "string", "minLength": 1, "not": {"pattern": "^(K9W_.*|POD_NAME|POD_NAMESPACE)$"}}}
+          }
+        },
         "metrics": {
           "description": "Deprecated: use metrics.clusters.default instead. Still read as the primary cluster's metrics source for upgrades from v0.1.5.",
           "type": "object",
@@ -344,7 +361,13 @@
     },
     "trustedProxies": {"type": "array", "items": {"$ref": "#/definitions/ipOrCidr"}},
     "logLevel": {"description": "Deployment default log level; live-editable in Admin > Server (Secret k9w-settings).", "enum": ["debug", "info", "warn", "error"]},
-    "timezone": {"description": "Display timezone (IANA name such as Asia/Ho_Chi_Minh or UTC; empty uses the browser's local timezone); live-editable in Admin > Server (Secret k9w-settings).", "type": "string"},
+    "timezone": {
+      "description": "Display timezone (IANA name such as Asia/Ho_Chi_Minh or UTC; empty uses the browser's local timezone); live-editable in Admin > Server (Secret k9w-settings).",
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[^\\s\\x00-\\x1f\\x7f]*$",
+      "not": {"pattern": "^[Ll][Oo][Cc][Aa][Ll]$"}
+    },
     "rbac": {
       "type": "object",
       "additionalProperties": false,
@@ -755,7 +778,14 @@
       "type": "object",
       "properties": {
         "runAsNonRoot": {"const": true},
-        "runAsUser": {"type": "integer", "minimum": 1}
+        "runAsUser": {"type": "integer", "minimum": 1},
+        "runAsGroup": {"type": "integer", "minimum": 1},
+        "seccompProfile": {
+          "type": "object",
+          "properties": {
+            "type": {"enum": ["RuntimeDefault", "Localhost"]}
+          }
+        }
       }
     },
     "securityContext": {

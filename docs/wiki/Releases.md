@@ -2,7 +2,7 @@
 
 > What changed in each version, what a release publishes and how it is cut.
 
-**On this page:** [v0.4.2 (2026-12-12)](#v042-2026-12-12) · [v0.4.1 (2026-12-12)](#v041-2026-12-12) · [v0.4.0 (2026-12-12)](#v040-2026-12-12) · [v0.3.0 (2026-12-11)](#v030-2026-12-11) · [v0.2.0 (2026-12-11)](#v020-2026-12-11) · [v0.1.5 (2026-12-10)](#v015-2026-12-10) · [v0.1.4 (2026-12-09)](#v014-2026-12-09) · [v0.1.3 (2026-12-07)](#v013-2026-12-07) · [Earlier versions](#earlier-versions) · [What a release publishes](#what-a-release-publishes) · [How a release is cut](#how-a-release-is-cut)
+**On this page:** [v0.5.0 (2026-12-12)](#v050-2026-12-12) · [v0.4.2 (2026-12-12)](#v042-2026-12-12) · [v0.4.1 (2026-12-12)](#v041-2026-12-12) · [v0.4.0 (2026-12-12)](#v040-2026-12-12) · [v0.3.0 (2026-12-11)](#v030-2026-12-11) · [v0.2.0 (2026-12-11)](#v020-2026-12-11) · [v0.1.5 (2026-12-10)](#v015-2026-12-10) · [v0.1.4 (2026-12-09)](#v014-2026-12-09) · [v0.1.3 (2026-12-07)](#v013-2026-12-07) · [Earlier versions](#earlier-versions) · [What a release publishes](#what-a-release-publishes) · [How a release is cut](#how-a-release-is-cut)
 
 All changes: [CHANGELOG.md](https://github.com/QuanBlue/k9w/blob/master/CHANGELOG.md). Downloads: [GitHub Releases](https://github.com/QuanBlue/k9w/releases).
 
@@ -12,6 +12,12 @@ Versions follow Semantic Versioning. Before 1.0, a minor version may change flag
 <img src="images/social-preview.png" alt="k9w: the k9s workflow in your browser" width="800"><br>
 <em>k9w, the k9s workflow in your browser.</em>
 </p>
+
+## v0.5.0 (2026-12-12)
+
+- **Mattermost-compatible chat channel**: alerts and the read-only assistant can now also go to Mattermost or a chat platform built on the Mattermost API v4, per cluster, instead of or next to Telegram (Admin > Clusters > Alerts). Separate REST (bot gateway) and WebSocket URLs, an encrypted write-only bot token, strict rate limits with suspension handling, conversations by reply, personal pairing in a direct message, and Secret values only through the one-time k9w link. Profile > Telegram is now Profile > Chat apps. See [ADR 0026](https://github.com/QuanBlue/k9w/blob/master/docs/decisions/0026-mattermost-channel.md).
+
+Full release notes: [CHANGELOG.md](https://github.com/QuanBlue/k9w/blob/master/CHANGELOG.md).
 
 ## v0.4.2 (2026-12-12)
 

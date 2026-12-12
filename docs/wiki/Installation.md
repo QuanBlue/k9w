@@ -19,7 +19,7 @@ Deploy k9w in a Kubernetes cluster using the signed OCI Helm chart behind TLS (I
 ## Helm
 
 ```sh
-helm install k9w oci://ghcr.io/quanblue/charts/k9w --version 0.4.2 \
+helm install k9w oci://ghcr.io/quanblue/charts/k9w --version 0.5.0 \
   -n k9w --create-namespace -f values.yaml
 ```
 
@@ -41,7 +41,7 @@ kubectl label namespace k9w pod-security.kubernetes.io/enforce=restricted \
 
 | Tag | Meaning |
 |---|---|
-| `ghcr.io/quanblue/k9w:0.4.2` | The release; the chart's default (its appVersion). linux/amd64 and arm64 |
+| `ghcr.io/quanblue/k9w:0.5.0` | The release; the chart's default (its appVersion). linux/amd64 and arm64 |
 | `ghcr.io/quanblue/k9w:edge` | Follows `master`. It moves: pin it with `image.digest`, or set `image.pullPolicy=Always` |
 
 Images are signed with cosign: [verify the image](https://github.com/QuanBlue/k9w/blob/master/docs/security.md#verify-the-image).
@@ -99,7 +99,7 @@ The default policy limits ports, **not addresses**. For production use [a strict
 2. Run `helm upgrade k9w oci://ghcr.io/quanblue/charts/k9w --version <version> -n k9w -f values.yaml`.
 
 > [!IMPORTANT]
-> **Upgrading to v0.4.2:** Nothing to change in the values. Profile > Preferences and Profile > AI now stage edits with `Save` / `Discard` buttons like the Admin console.
+> **Upgrading to v0.5.0:** Nothing to change in the values. The new Mattermost-compatible channel stays off until you configure it in Admin > Clusters > Alerts or with `alerts.mattermost.*`; Telegram keeps working as before. With a strict NetworkPolicy, add `networkPolicy.mattermost.to` for the chat server and its bot gateway.
 >
 > **Upgrading to v0.3.0:** `backup.objectStorage.prefix: ""` now means the root of the bucket; set `k9w/` to keep the old place. Helm values that were ignored before now apply (`alerts.publicURL`, `alerts.rateLimit`, `alerts.telegram.pollTimeout`, and the defaults in Admin > Server and Security), so check them. Without `networkPolicy.strict`, the NetworkPolicy opens the ports of `metrics.clusters` and `ai.config` by itself. People who paired Telegram get security messages about their account in the private chat; each can turn them off in `:profile`.
 >

@@ -7,6 +7,8 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-12
+
 ### Added
 
 - **Mattermost-compatible alerts and assistant channel (ADR 0026):** a second per-cluster chat channel for Mattermost and chat platforms built on the Mattermost API v4, configurable alongside or instead of Telegram (`delivery`: `telegram`, `mattermost`, or `both`, super-admin only) in **Admin > Clusters (`n`)**, via Helm (`alerts.mattermost.*`, `networkPolicy.mattermost.*`), or via CLI/env (`--alerts-mattermost-*` / `K9W_ALERTS_MATTERMOST_*`). Supports separate REST gateway and WebSocket URLs, write-only AES-256-GCM cluster-bound bot tokens, per-bot-token rate limits and 429 suspension backoff, silent handling of unconfigured channels, `@mention`/reply-threaded channel assistant and commands (`help`, `ask`, `new`, `pair`, `secret`, 6-digit TOTP), dual personal pairing and account security notices, and one-time browser Secret links only (Secret values are never sent to this channel).
@@ -14,6 +16,7 @@ change flags, chart values or the API.
 ### Changed
 
 - **Profile > Chat apps:** section 3 of `:profile` is renamed from **Telegram** to **Chat apps** (`:telegram` still opens it) and manages both personal Telegram and Mattermost-compatible account pairing, claims/confirmation, and shared account security notices.
+
 ## [0.4.2] - 2026-12-12
 
 ### Changed
@@ -1653,7 +1656,8 @@ implemented or not verified.
 - Images are published with an SBOM and provenance, signed with cosign (keyless), and the SBOM
   is attested. How to verify them: [docs/security.md](docs/security.md#verify-the-image).
 
-[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.4.2...HEAD
+[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/QuanBlue/k9w/compare/v0.4.2...v0.5.0
 [0.4.2]: https://github.com/QuanBlue/k9w/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/QuanBlue/k9w/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/QuanBlue/k9w/compare/v0.3.0...v0.4.0

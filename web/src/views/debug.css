@@ -1,0 +1,62 @@
+/* Debug container dialog (Shift-d on pods, containers, nodes): k9s inline form style. */
+.dialog-confirm.dbg-dialog.menu-dialog {
+  width: min(80ch, 100%);
+  max-height: 90vh;
+}
+.dbg-fields {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 1.5ch;
+  align-items: center;
+}
+.dbg-fields label {
+  margin: 0;
+  color: var(--info-label);
+}
+.dbg-fields .k-select,
+.dbg-fields .k-cmb,
+.dbg-fields input:not([type="checkbox"]) {
+  width: 100%;
+  min-width: 0;
+}
+.dbg-static {
+  color: var(--text);
+}
+.dbg-section {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--sep);
+}
+.dbg-section-title {
+  margin: 0 0 6px;
+  font-size: 0.92em;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--info-label);
+}
+.dbg-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.auth-form label.dbg-check {
+  display: flex;
+  align-items: center;
+  gap: 1ch;
+  font-weight: normal;
+  color: var(--text);
+  margin: 0;
+}
+.dbg-sub {
+  margin-top: 8px;
+}
+.dbg-note {
+  color: var(--dim);
+  margin: 6px 0 0;
+  font-size: 0.92em;
+}
+.dbg-form .row {
+  justify-content: center;
+  margin-top: 14px;
+}

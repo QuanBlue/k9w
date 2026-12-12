@@ -1,6 +1,36 @@
 // Wire types for the /ws protocol (docs/api.md section 7, Appendix A.2 and B.4).
 
 import type { AiEvent, ClientTurn } from "../ai/wire";
+import type { DebugProfile } from "../api";
+
+export type { DebugProfile };
+export type DebugMode = "ephemeral" | "copy" | "node";
+export type DebugCleanup = "deleted" | "kept" | "failed" | "ephemeral";
+
+export interface DebugCopyOpts {
+  shareProcesses: boolean;
+  stripLabels: boolean;
+  stripProbes: boolean;
+  setImage?: Record<string, string>;
+  replaceCommand?: { container: string; command: string[] };
+  attachTo?: "debug" | string;
+}
+
+export interface DebugMsg {
+  op: "debug";
+  id: string;
+  mode: DebugMode;
+  ns?: string;
+  pod?: string;
+  node?: string;
+  image: string;
+  profile: DebugProfile;
+  target?: string;
+  command?: string[];
+  cols: number;
+  rows: number;
+  copy?: DebugCopyOpts;
+}
 
 export interface Col {
   name: string;
@@ -84,7 +114,7 @@ export interface AiMsg {
   ai: ClientTurn;
 }
 
-export type ClientMsg = SubMsg | UnsubMsg | LogsMsg | ExecMsg | ResizeMsg | CloseMsg | StatsMsg | AiMsg;
+export type ClientMsg = SubMsg | UnsubMsg | LogsMsg | ExecMsg | DebugMsg | ResizeMsg | CloseMsg | StatsMsg | AiMsg;
 
 export interface ColsFrame {
   id: string;
@@ -113,6 +143,7 @@ export interface ErrFrame {
   code: number;
   message: string;
   reason?: string;
+  cleanup?: DebugCleanup;
 }
 
 /** The table is not being updated (the API server does not answer); a new cols frame ends it. */
@@ -138,6 +169,23 @@ export interface ExitFrame {
   id: string;
   t: "exit";
   code: number;
+  cleanup?: DebugCleanup;
+}
+
+/** Progress text emitted before a debug container attaches (ADR 0027). */
+export interface DebugStatusFrame {
+  id: string;
+  t: "debugStatus";
+  text: string;
+}
+
+/** Debug container is running and attached; terminal binary frames follow as for exec. */
+export interface DebugReadyFrame {
+  id: string;
+  t: "debugReady";
+  pod: string;
+  container: string;
+  ns: string;
 }
 
 /** Percent of allocatable; null with a reason when metrics are unavailable or forbidden. */
@@ -155,8 +203,26 @@ export interface StatsFrame {
 export type AiFrame = { id: string; t: "ai" } & AiEvent;
 
 export type TableFrame = ColsFrame | RowsFrame | DiffFrame | ErrFrame | StaleFrame;
-export type StreamFrame = LogFrame | EndFrame | ExitFrame | ErrFrame | AiFrame;
-export type ServerFrame = TableFrame | LogFrame | EndFrame | ExitFrame | StatsFrame | AiFrame;
+export type StreamFrame = LogFrame | EndFrame | ExitFrame | ErrFrame | AiFrame | DebugStatusFrame | DebugReadyFrame;
+export type ServerFrame = TableFrame | LogFrame | EndFrame | ExitFrame | StatsFrame | AiFrame | DebugStatusFrame | DebugReadyFrame;
+
+const DEBUG_CLEANUPS: ReadonlySet<string> = new Set<DebugCleanup>(["deleted", "kept", "failed", "ephemeral"]);
+
+export function parseDebugCleanup(v: unknown): DebugCleanup | undefined {
+  return typeof v === "string" && DEBUG_CLEANUPS.has(v) ? (v as DebugCleanup) : undefined;
+}
+
+/** Parses a debugStatus frame object, or returns null when malformed. */
+export function parseDebugStatus(f: Record<string, unknown>, id: string): DebugStatusFrame | null {
+  return typeof f.text === "string" ? { id, t: "debugStatus", text: f.text } : null;
+}
+
+/** Parses a debugReady frame object, or returns null when malformed. */
+export function parseDebugReady(f: Record<string, unknown>, id: string): DebugReadyFrame | null {
+  return typeof f.pod === "string" && typeof f.container === "string" && typeof f.ns === "string"
+    ? { id, t: "debugReady", pod: f.pod, container: f.container, ns: f.ns }
+    : null;
+}
 
 /** Parses a text frame. Returns null for anything unknown or malformed. */
 export function parseFrame(text: string): ServerFrame | null {
@@ -184,6 +250,8 @@ export function parseFrame(text: string): ServerFrame | null {
         message: typeof f.message === "string" ? f.message : "",
       };
       if (typeof f.reason === "string" && f.reason !== "") e.reason = f.reason;
+      const cl = parseDebugCleanup(f.cleanup);
+      if (cl) e.cleanup = cl;
       return e;
     }
     case "stale":
@@ -199,8 +267,16 @@ export function parseFrame(text: string): ServerFrame | null {
       if (Array.isArray(f.history)) st.history = f.history.map((x) => (Array.isArray(x) ? { cpu: pct(x[0]), mem: pct(x[1]) } : { cpu: null, mem: null }));
       return st;
     }
-    case "exit":
-      return { id: f.id, t: "exit", code: typeof f.code === "number" ? f.code : -1 };
+    case "exit": {
+      const ex: ExitFrame = { id: f.id, t: "exit", code: typeof f.code === "number" ? f.code : -1 };
+      const cl = parseDebugCleanup(f.cleanup);
+      if (cl) ex.cleanup = cl;
+      return ex;
+    }
+    case "debugStatus":
+      return parseDebugStatus(f, f.id);
+    case "debugReady":
+      return parseDebugReady(f, f.id);
     case "ai":
       return typeof f.ev === "string" ? (f as unknown as AiFrame) : null;
     default:

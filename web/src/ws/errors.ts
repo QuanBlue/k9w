@@ -1,5 +1,7 @@
-// The words for a logs or shell stream the cluster refused or broke: no bare
+// The words for a logs, shell or debug stream the cluster refused or broke: no bare
 // HTTP status numbers, and plain words for the common case.
+
+import type { DebugCleanup } from "./protocol";
 
 const NOT_RUNNING = /container not found|completed pod|container is not running|current phase is/i;
 
@@ -14,4 +16,61 @@ export function streamErrorText(code: number, message: string): string {
 export function shellErrorText(code: number, message: string): string {
   if (NOT_RUNNING.test(message)) return "cannot open a shell: the container is not running";
   return `session ended: ${streamErrorText(code, message)}`;
+}
+
+/** User-facing text for every debug stream refusal or error reason (ADR 0027). */
+export function debugErrorText(code: number, message: string, reason?: string): string {
+  const msg = message.trim();
+  switch (reason) {
+    case "feature_disabled":
+      return msg || "debug containers are disabled on this server";
+    case "stepup_required":
+      return "debug session needs a recent two-factor verification (step-up cancelled)";
+    case "session_invalid":
+      return msg || "your session is no longer valid; sign in again";
+    case "image_not_allowed":
+      return msg ? `debug image not allowed: ${msg}` : "this debug image is not allowed by the server";
+    case "profile_not_allowed":
+      return msg ? `debug profile not allowed: ${msg}` : "this debug profile is not allowed by the server";
+    case "role_required":
+      return msg || "node debug requires an administrator or cluster-admin role";
+    case "namespace_protected":
+      return msg || "this namespace is protected: only k9w:super-admin may debug here";
+    case "too_many_shells":
+      return msg || "too many shell or debug sessions are open; close one first";
+    case "pull_failed":
+      return msg ? `failed to pull debug image: ${msg}` : "failed to pull the debug image";
+    case "start_timeout":
+      return msg ? `debug container did not start in time: ${msg}` : "debug container did not start in time";
+    case "rbac":
+      return msg ? `refused by Kubernetes RBAC: ${msg}` : "refused by Kubernetes RBAC: your account lacks permission to debug this target";
+    case "disconnected":
+      return "debug session ended: connection to the server was lost";
+    case "idle_timeout":
+      return "debug session closed by the server: no input for too long (idle timeout)";
+    case "access_removed":
+      return msg ? `debug session closed: ${msg}` : "debug session closed: your access was removed";
+    case "max_lifetime":
+      return msg || "debug session closed: maximum session lifetime reached";
+    case "access_unverified":
+      return msg || "debug session closed: access could not be verified";
+    default:
+      return `debug session ended: ${streamErrorText(code, message)}`;
+  }
+}
+
+/** Human-readable explanation of what happened to the debug container or pod when the session ended. */
+export function debugCleanupText(cleanup: DebugCleanup | undefined): string {
+  switch (cleanup) {
+    case "deleted":
+      return "Debug pod deleted.";
+    case "kept":
+      return "Debug pod kept in the cluster until its TTL expires.";
+    case "failed":
+      return "Failed to delete the debug pod; it will stop when its TTL expires.";
+    case "ephemeral":
+      return "The ephemeral container stays in the pod until the pod is replaced.";
+    default:
+      return "";
+  }
 }

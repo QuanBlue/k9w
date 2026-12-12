@@ -11,6 +11,8 @@ import { Check } from "../components/Check";
 import { ADMIN_GROUP, listUsers, type SettingInfo, type SettingSource } from "../api";
 import {
   cidrListProblem,
+  debugImageListProblem,
+  debugNamespaceProblem,
   durationProblems,
   groupOptions,
   groupsOf,
@@ -411,6 +413,14 @@ export function SettingsSection(props: {
     }
     if (s.key === "trusted-proxies") {
       const p = cidrListProblem(e);
+      return p ? `${p}.` : "";
+    }
+    if (s.key === "debug-images" || s.key === "debug.images") {
+      const p = debugImageListProblem(e);
+      return p ? `${p}.` : "";
+    }
+    if (s.key === "debug-node-namespace" || s.key === "debug.node.namespace") {
+      const p = debugNamespaceProblem(e);
       return p ? `${p}.` : "";
     }
     if (s.key === "timezone" && !isValidTimezone(e)) {

@@ -201,6 +201,15 @@ describe("keyboard dispatcher", () => {
     expect(actionFor(ev("r"), VIEWS.nodes)).toBeNull();
   });
 
+  it("maps Shift-d to debug on pods/containers and nodeDebug on nodes without conflicts", () => {
+    expect(actionFor(ev("D"), VIEWS.pods)).toBe("debug");
+    expect(actionFor(ev("D"), VIEWS.drillPods)).toBe("debug");
+    expect(actionFor(ev("D"), VIEWS.containers)).toBe("debug");
+    expect(actionFor(ev("D"), VIEWS.nodes)).toBe("nodeDebug");
+    expect(actionFor(ev("D"), VIEWS.list)).toBeNull();
+    expect(displayKey("D")).toBe("shift-d");
+  });
+
   it("displays keys the k9s way", () => {
     expect(displayKey("C-f")).toBe("ctrl-f");
     expect(displayKey("N")).toBe("shift-n");

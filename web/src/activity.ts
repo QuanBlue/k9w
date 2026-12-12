@@ -177,6 +177,8 @@ const ACTION_LABELS: Record<string, string> = {
   cronjob_resume: "Resumed CronJob",
   exec_start: "Started pod shell",
   exec_end: "Ended pod shell",
+  debug_start: "Started debug session",
+  debug_end: "Ended debug session",
   port_forward: "Port forward",
   logs: "Viewed logs",
   secret_reveal: "Revealed Secret",

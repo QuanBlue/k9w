@@ -3,6 +3,7 @@
 const BY_TITLE: Record<string, string> = {
   Logs: "logs",
   Shell: "shell",
+  Debug: "debug",
   Edit: "editor",
   "Port Forwards": "portforward",
   Overview: "health",

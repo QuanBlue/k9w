@@ -196,4 +196,33 @@ describe("rows only a k9w:super-admin may change", () => {
     expect(ceilingProblem({ ...ceil, wide: "unknown" as any }, "unknown" as any, [])).toContain("no right");
     expect(ceilingProblem(ceil, "unknown" as any, ["dev"])).toContain("in dev");
   });
+
+  it("evaluates cluster-level admin and debug permissions per role and flags", async () => {
+    const { canDebugNode, canDebugPod, isClusterLevelAdmin } = await import("./access");
+    const dbg = { enabled: true, node: true, images: ["busybox:1.36"], customImages: false, profiles: ["general" as const] };
+    const feats = { readOnly: false, secretReveal: false, portForward: false, exec: true, debug: dbg };
+
+    expect(isClusterLevelAdmin(null)).toBe(false);
+    expect(isClusterLevelAdmin({ mode: "dev" })).toBe(true);
+    expect(isClusterLevelAdmin({ mode: "local", superAdmin: true })).toBe(true);
+    expect(isClusterLevelAdmin({ mode: "local", groups: ["k9w:super-admin"] })).toBe(true);
+    expect(isClusterLevelAdmin({ mode: "local", adminClusters: ["prod"], clusterId: "prod" })).toBe(true);
+    expect(isClusterLevelAdmin({ mode: "local", adminClusters: ["prod"], clusterId: "dev" })).toBe(false);
+    expect(isClusterLevelAdmin({ mode: "local", access: { role: "cluster-admin", all: true, namespaces: [] } })).toBe(true);
+    expect(isClusterLevelAdmin({ mode: "local", access: { role: "admin", all: true, namespaces: [] } })).toBe(true);
+    expect(isClusterLevelAdmin({ mode: "local", access: { role: "admin", all: false, namespaces: ["a"] } })).toBe(false);
+    expect(isClusterLevelAdmin({ mode: "local", access: { role: "editor", all: true, namespaces: [] } })).toBe(false);
+
+    expect(canDebugPod({ features: feats, access: { role: "editor", all: true, namespaces: [] } }, "dev")).toBe(true);
+    expect(canDebugPod({ features: feats, access: { role: "viewer", all: true, namespaces: [] } }, "dev")).toBe(false);
+    expect(canDebugPod({ features: feats, access: { role: "editor", all: false, namespaces: ["a", "b"], nsRoles: { a: "viewer", b: "editor" } } }, "a")).toBe(false);
+    expect(canDebugPod({ features: feats, access: { role: "editor", all: false, namespaces: ["a", "b"], nsRoles: { a: "viewer", b: "editor" } } }, "b")).toBe(true);
+    expect(canDebugPod({ features: { ...feats, exec: false } })).toBe(false);
+    expect(canDebugPod({ features: { ...feats, debug: { ...dbg, enabled: false } } })).toBe(false);
+
+    expect(canDebugNode({ features: feats, mode: "local", access: { role: "admin", all: true, namespaces: [] } })).toBe(true);
+    expect(canDebugNode({ features: feats, mode: "local", access: { role: "cluster-admin", all: true, namespaces: [] } })).toBe(true);
+    expect(canDebugNode({ features: feats, mode: "local", access: { role: "editor", all: true, namespaces: [] } })).toBe(false);
+    expect(canDebugNode({ features: { ...feats, debug: { ...dbg, node: false } }, mode: "dev" })).toBe(false);
+  });
 });

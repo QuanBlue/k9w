@@ -47,6 +47,7 @@ export const en: Section[] = [
               ["d", "Why is it failing? Describe the row, with its events"],
               ["l p", "Its logs, or the logs of the instance that crashed"],
               ["s", "A shell in the pod", "exec"],
+              ["shift-d", "Debug a distroless or crashing pod ([[debug]])", "debug"],
               ["shift-x", "What belongs to it ([[related]])"],
               ["shift-j", "Who owns it: pod, ReplicaSet, Deployment"],
               ["!", "Is the cluster healthy? ([[health]])"],
@@ -480,6 +481,7 @@ export const en: Section[] = [
           ["l p", "Logs, previous logs (pods and containers)"],
           ["shift-l", "Logs of all containers of a pod"],
           ["s", "Shell into a pod or container", "exec"],
+          ["shift-d", "Debug a pod, container or node ([[debug]])", "anyDebug"],
           ["shift-f", "Port forward a pod, container or Service", "pf"],
           ["shift-j", "Jump to the owner of the row"],
           ["shift-x", "XRay of a pod, workload or service"],
@@ -669,6 +671,7 @@ export const en: Section[] = [
       { text: "Each acts as you, so your RBAC decides, and each is audited: [[logs]]." },
       { text: "A shell ([[shell]]) needs the shell feature of the server.", need: "exec" },
       { text: "Port forwarding ([[portforward]]) needs that feature of the server.", need: "pf" },
+      { text: "Debug containers ([[debug]]) attach a debugger to a pod or node when no shell is installed.", need: "anyDebug" },
     ],
     children: [
       {
@@ -776,6 +779,44 @@ export const en: Section[] = [
           { warn: "Treat the link like a password. With TCP, every program and user on your computer can use the local port." },
         ],
       },
+      {
+        id: "debug",
+        title: "Debug containers",
+        summary: "`shift-d` on a pod, container or node starts an ephemeral, copy-pod or node debug session.",
+        need: "anyDebug",
+        blocks: [
+          {
+            keys: [
+              ["shift-d", "Open the debug dialog on a pod or container", "debug"],
+              ["shift-d", "Open the node debug dialog on a node (admin / cluster-admin)", "nodeDebug"],
+              ["ctrl-shift-x", "Close the running debug session"],
+              ["exit / ctrl-d", "End the session and show the cleanup status"],
+            ],
+          },
+          { h: "Pod modes", need: "debug" },
+          {
+            need: "debug",
+            list: [
+              "Ephemeral container: adds a container to the running pod (`pods/ephemeralcontainers`), targeting the first running container by default.",
+              "Copy pod: clones the pod with a debug container, optional process sharing, stripped labels and probes, per-container image overrides, or a replaced command (such as `sleep infinity`) for CrashLoop pods.",
+            ],
+          },
+          { h: "Node debug", need: "nodeDebug" },
+          {
+            need: "nodeDebug",
+            text: "Creates a debug pod scheduled on the node with host namespaces and `/` mounted at `/host`. Available only to cluster-wide admins or k9w cluster admins when node debug is enabled.",
+          },
+          { h: "Images, profiles and cleanup" },
+          {
+            list: [
+              "Images come from the administrator's allowlist; free-text images work only when custom images are enabled.",
+              "Profiles (`general`, `baseline`, `restricted`, `netadmin`, and `sysadmin` when allowed) set the container's security context.",
+              "Copy and node debug pods are deleted when the session ends and carry a TTL (`activeDeadlineSeconds`) as a safety net.",
+            ],
+          },
+          { warn: "Kubernetes cannot remove an ephemeral container: it stays in the pod until the pod is replaced, and appears in the Containers view." },
+        ],
+      },
     ],
   },
   {
@@ -878,6 +919,7 @@ export const en: Section[] = [
               ["c", "Node: cordon (no new pods)", ["write", "admin"]],
               ["u", "Node: uncordon", ["write", "admin"]],
               ["shift-r", "Node: drain", ["write", "admin"]],
+              ["shift-d", "Node: debug pod on the node ([[debug]])", "nodeDebug"],
               ["i", "Set images of a pod, workload or CronJob", "write"],
               ["h", "Rollout history (read only)"],
               ["r", "In the history: roll back to that revision", "write"],

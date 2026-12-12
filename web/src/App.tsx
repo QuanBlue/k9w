@@ -542,6 +542,8 @@ export function App(props: AppProps): JSX.Element {
         return aggregatesLogs(hit) ? { kind: "multilogs", res: hit } : { kind: "error", message: "logs exist only for pods, workloads and services" };
       case "shell":
         return isPod ? { kind: "shell" } : { kind: "error", message: "a shell exists only for pods" };
+      case "debug":
+        return isPod || (hit.group === "" && hit.resource === "nodes") ? { kind: "shell" } : { kind: "error", message: "debug exists only for pods and nodes" };
       case "edit":
         return { kind: "edit", res: hit };
       case "rules":

@@ -373,7 +373,7 @@ export function LogsView(props: { route: Route; source?: LogFeed }): JSX.Element
               start();
               return;
             }
-            const items: PickItem[] = refs.map((r) => ({ value: r.name, label: r.name, note: r.init ? "(init)" : undefined }));
+            const items: PickItem[] = refs.map((r) => ({ value: r.name, label: r.name, note: r.init ? "(init)" : r.ephemeral ? "(ephemeral)" : undefined }));
             // Last, so the numbers and Enter of the containers stay. Previous logs are one container's.
             if (!previous()) items.push({ value: ALL_CONTAINERS, label: "all containers", note: "(L)" });
             setItems(items);

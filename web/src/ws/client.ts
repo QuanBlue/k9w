@@ -9,6 +9,7 @@ import {
   encodeBinary,
   parseFrame,
   type ClientMsg,
+  type DebugMsg,
   type ErrFrame,
   type AiMsg,
   type ExecMsg,
@@ -47,7 +48,7 @@ export interface StreamHandlers {
    * Return the message to re-open the stream with, or null to end it; ending
    * delivers an err frame with reason "disconnected".
    */
-  onReconnect?: () => LogsMsg | ExecMsg | null;
+  onReconnect?: () => LogsMsg | ExecMsg | DebugMsg | null;
 }
 
 export interface StreamHandle {
@@ -58,7 +59,7 @@ export interface StreamHandle {
 }
 
 interface Stream {
-  msg: LogsMsg | ExecMsg | AiMsg;
+  msg: LogsMsg | ExecMsg | DebugMsg | AiMsg;
   h: StreamHandlers;
   /** Sent on the current socket. */
   live: boolean;
@@ -97,7 +98,7 @@ export function wsURL(loc: { protocol: string; host: string }, base = "", cluste
   return `${loc.protocol === "https:" ? "wss" : "ws"}://${loc.host}${base}/ws${q}`;
 }
 
-export type StreamOpen = Omit<LogsMsg, "id"> | Omit<ExecMsg, "id"> | Omit<AiMsg, "id">;
+export type StreamOpen = Omit<LogsMsg, "id"> | Omit<ExecMsg, "id"> | Omit<DebugMsg, "id"> | Omit<AiMsg, "id">;
 
 export class WsClient {
   private stateSig = createSignal<ConnState>("closed");
@@ -262,11 +263,11 @@ export class WsClient {
     };
   }
 
-  /** Opens a logs or exec stream. */
+  /** Opens a logs, exec, debug or ai stream. */
   openStream(open: StreamOpen, h: StreamHandlers): StreamHandle {
     this.renew();
     const id = String(this.nextId++);
-    const msg = { ...open, id } as LogsMsg | ExecMsg | AiMsg;
+    const msg = { ...open, id } as LogsMsg | ExecMsg | DebugMsg | AiMsg;
     const st: Stream = { msg, h, live: false, sent: false };
     this.streams.set(id, st);
     if (this.isOpen()) {
@@ -286,7 +287,7 @@ export class WsClient {
       resize: (cols, rows) => {
         const s = this.streams.get(id);
         if (!s) return;
-        if (s.msg.op === "exec") {
+        if (s.msg.op === "exec" || s.msg.op === "debug") {
           s.msg.cols = cols;
           s.msg.rows = rows;
         }
@@ -355,7 +356,7 @@ export class WsClient {
         }
         const again = s.h.onReconnect?.() ?? null;
         if (again) {
-          s.msg = { ...again, id } as LogsMsg | ExecMsg;
+          s.msg = { ...again, id } as LogsMsg | ExecMsg | DebugMsg;
           this.send(s.msg);
           s.live = true;
         } else {
@@ -395,7 +396,7 @@ export class WsClient {
       if (!st) return; // late frame for a stream we already left
       // A turn of the assistant is one stream: its "done" frame is its last.
       if (f.t === "err" || f.t === "exit" || f.t === "end" || (f.t === "ai" && f.ev === "done")) this.streams.delete(f.id);
-      if (f.t === "log" || f.t === "end" || f.t === "exit" || f.t === "err" || f.t === "ai") st.h.onFrame(f);
+      if (f.t === "log" || f.t === "end" || f.t === "exit" || f.t === "err" || f.t === "ai" || f.t === "debugStatus" || f.t === "debugReady") st.h.onFrame(f);
       if (!this.streams.has(f.id)) this.restartIfIdle();
     };
     ws.onclose = () => {

@@ -93,26 +93,51 @@ describe("containers view builder", () => {
     },
   };
 
-  it("builds k9s columns for init and regular containers", () => {
-    const rows = buildContainerRows(pod, now);
-    expect(rows.map((r) => r.uid)).toEqual(["init:migrate", "nginx", "sidecar"]);
-    expect(rows[0]!.cells).toEqual(["migrate", "shop/migrate:1", "false", "Completed", "true", "0", "off:off", "", "119m"]);
-    expect(rows[1]!.cells).toEqual(["nginx", "nginx:1.27", "true", "Running", "false", "2", "off:on", "http:80,9113/UDP", "60s"]);
-    expect(rows[2]!.cells).toEqual(["sidecar", "envoy:1", "false", "CrashLoopBackOff", "false", "7", "on:on", "", "2h"]);
+  it("builds k9s columns for init, regular and ephemeral containers", () => {
+    const withEph = {
+      ...pod,
+      spec: {
+        ...pod.spec,
+        ephemeralContainers: [{ name: "debugger-ab12c", image: "busybox:1.36" }],
+      },
+      status: {
+        ...pod.status,
+        ephemeralContainerStatuses: [
+          { name: "debugger-ab12c", ready: true, restartCount: 0, state: { running: { startedAt: "2026-11-27T11:59:30Z" } } },
+        ],
+      },
+    };
+    const rows = buildContainerRows(withEph, now);
+    expect(rows.map((r) => r.uid)).toEqual(["init:migrate", "nginx", "sidecar", "eph:debugger-ab12c"]);
+    expect(rows[0]!.cells).toEqual(["migrate", "shop/migrate:1", "false", "Completed", "true", "false", "0", "off:off", "", "119m"]);
+    expect(rows[1]!.cells).toEqual(["nginx", "nginx:1.27", "true", "Running", "false", "false", "2", "off:on", "http:80,9113/UDP", "60s"]);
+    expect(rows[2]!.cells).toEqual(["sidecar", "envoy:1", "false", "CrashLoopBackOff", "false", "false", "7", "on:on", "", "2h"]);
+    expect(rows[3]!.cells).toEqual(["debugger-ab12c", "busybox:1.36", "true", "Running", "false", "true", "0", "off:off", "", "30s"]);
     expect(rows.every((r) => r.ns === "shop")).toBe(true);
   });
 
   it("handles a pod without status", () => {
     const rows = buildContainerRows({ metadata: { name: "p" }, spec: { containers: [{ name: "c" }] } }, now);
     expect(rows[0]!.cells[3]).toBe("Pending");
-    expect(rows[0]!.cells[8]).toBe("<unknown>");
+    expect(rows[0]!.cells[9]).toBe("<unknown>");
   });
 
-  it("lists container refs for the pickers", () => {
+  it("lists container refs for the pickers including ephemeral containers", () => {
     expect(containerRefs(pod)).toEqual([
       { name: "migrate", init: true },
       { name: "nginx", init: false },
       { name: "sidecar", init: false },
+    ]);
+    expect(
+      containerRefs({
+        ...pod,
+        spec: { ...pod.spec, ephemeralContainers: [{ name: "debugger-ab12c", image: "busybox:1.36" }] },
+      }),
+    ).toEqual([
+      { name: "migrate", init: true },
+      { name: "nginx", init: false },
+      { name: "sidecar", init: false },
+      { name: "debugger-ab12c", init: false, ephemeral: true },
     ]);
   });
 
@@ -147,7 +172,7 @@ describe("containers view builder", () => {
       now,
     );
     expect(rows.map((r) => r.cells[3])).toEqual(["Waiting", "Terminated(137)", "Terminated(?)", "Pending"]);
-    expect(rows[0]!.cells[7]).toBe("?");
+    expect(rows[0]!.cells[8]).toBe("?");
     expect(containerRefs({})).toEqual([]);
 
     expect(enterAction({ group: "rbac.authorization.k8s.io", resource: "roles" })).toBe("rules");

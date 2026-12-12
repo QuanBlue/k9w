@@ -238,11 +238,11 @@ describe("Guide", () => {
     expect(textOf(find(g.root, (n) => hasClass(n, "guide-crumb"))!)).toContain("5.1 Logs");
     expect(textOf(find(g.root, (n) => hasClass(n, "guide-pct"))!)).toBe("50%");
 
-    // Scroll to the very bottom: last subsection ("portforward") counts even if below top.
+    // Scroll to the very bottom: last subsection ("debug") counts even if below top.
     subTop = 300;
     g.body.scrollTop = 800;
     g.body.props.onScroll();
-    expect(textOf(find(g.root, (n) => hasClass(n, "guide-crumb"))!)).toContain("5.3 Port forwarding");
+    expect(textOf(find(g.root, (n) => hasClass(n, "guide-crumb"))!)).toContain("5.4 Debug containers");
 
     // On a section with no subsections (section 8: Themes), scrolling to bottom keeps sub empty.
     key("8");

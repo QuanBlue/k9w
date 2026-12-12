@@ -84,6 +84,10 @@ describe("activity formatting and filtering", () => {
     expect(activityCategory(list[2]!)).toBe("changes");
     expect(activityCategory(list[3]!)).toBe("changes");
     expect(activityCategory(list[4]!)).toBe("other");
+    expect(activityCategory(ev({ action: "debug_start" }))).toBe("changes");
+    expect(activityCategory(ev({ action: "debug_end" }))).toBe("changes");
+    expect(activityWhat(ev({ action: "debug_start" }))).toBe("Started debug session");
+    expect(activityWhat(ev({ action: "debug_end" }))).toBe("Ended debug session");
 
     expect(filterActivity(list, "all", "alice")).toHaveLength(5);
     expect(filterActivity(list, "security", "alice").map((e) => e.action)).toEqual(["totp_verify", "user_reset_2fa"]);

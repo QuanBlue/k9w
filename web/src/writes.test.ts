@@ -116,14 +116,22 @@ describe("server flags", () => {
   });
   it("gates debug and nodeDebug on exec and debug flags", () => {
     const dbg = { enabled: true, node: true, images: [{ image: "busybox:1.36", description: "basic shell tools" }], profiles: ["general" as const] };
-    expect(disabledReason("debug", pods, { ...all, exec: false, debug: dbg })).toContain("features.exec is false");
-    expect(disabledReason("debug", pods, { ...all, exec: true, debug: { ...dbg, enabled: false } })).toContain("debug.enabled is false");
+    expect(disabledReason("debug", pods, { ...all, exec: false, debug: dbg })).toContain("feature-exec");
+    const dbgOff = disabledReason("debug", pods, { ...all, exec: true, debug: { ...dbg, enabled: false } });
+    expect(dbgOff).toContain("feature-debug");
+    expect(dbgOff).toContain("Admin > Server > Debug");
     expect(disabledReason("debug", pods, { ...all, exec: true, debug: dbg })).toBeNull();
     expect(hiddenActions(pods, { ...all, exec: true })).toContain("debug");
     expect(hiddenActions(pods, { ...all, exec: true, debug: dbg })).not.toContain("debug");
 
-    expect(disabledReason("nodeDebug", nodes, { ...all, exec: false, debug: dbg })).toContain("features.exec is false");
-    expect(disabledReason("nodeDebug", nodes, { ...all, exec: true, debug: { ...dbg, node: false } })).toContain("node debug");
+    expect(disabledReason("nodeDebug", nodes, { ...all, exec: false, debug: dbg })).toContain("feature-exec");
+    const nodeMasterOff = disabledReason("nodeDebug", nodes, { ...all, exec: true, debug: { ...dbg, enabled: false } });
+    expect(nodeMasterOff).toContain("feature-debug");
+    expect(nodeMasterOff).toContain("debug-node-enabled");
+    expect(nodeMasterOff).toContain("Admin > Server > Debug");
+    const nodeOff = disabledReason("nodeDebug", nodes, { ...all, exec: true, debug: { ...dbg, node: false } });
+    expect(nodeOff).toContain("debug-node-enabled");
+    expect(nodeOff).toContain("Admin > Server > Debug");
     expect(disabledReason("nodeDebug", nodes, { ...all, exec: true, debug: dbg })).toBeNull();
     expect(hiddenActions(nodes, { ...all, exec: true, debug: { ...dbg, node: false } })).toContain("nodeDebug");
     expect(hiddenActions(nodes, { ...all, exec: true, debug: dbg })).not.toContain("nodeDebug");

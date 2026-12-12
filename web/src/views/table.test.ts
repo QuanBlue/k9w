@@ -1235,7 +1235,8 @@ describe("Debug action wiring (pods, containers, nodes)", () => {
     tOff.frame({ id: "1", t: "rows", rows: [{ uid: "u1", ns: "default", name: "web-0", cells: ["web-0"] }] });
     expect(tOff.view().hidden).toContain("debug");
     tOff.view().act({ action: "debug" } as Binding, {} as KeyboardEvent);
-    expect(tOff.flash).toHaveBeenCalledWith(expect.stringContaining("debug.enabled is false"), "err");
+    expect(tOff.flash).toHaveBeenCalledWith(expect.stringContaining("feature-debug"), "err");
+    expect(tOff.flash).toHaveBeenCalledWith(expect.stringContaining("Admin > Server > Debug"), "err");
     dOff();
 
     // Enabled: opens DebugDialog and navigates to /debug on start

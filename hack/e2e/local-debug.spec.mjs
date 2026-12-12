@@ -1,7 +1,7 @@
 // Local mode debug containers e2e (ADR 0027 / plan §7):
-// - flag off hides D and refuses debug
+// - flag off hides D, hides child settings under feature-debug, and refuses debug
 // - sysadmin profile hidden and refused unless debug-sysadmin-profile is enabled
-// - custom image refused when debug-custom-images is false
+// - unlisted image refused (users may only pick from debug-images)
 // - admin node debug sees /host/etc/os-release and deletes pod on exit
 // - editor ephemeral debug on no-shell pod runs `echo ok` and sees output
 // - editor copy pod is created and deleted after exit
@@ -182,7 +182,7 @@ test("flag off hides D on pods and nodes and refuses debug over WS", async () =>
   await selectRow(page, TARGET_POD);
   await expect(page.locator(".menu .ml").filter({ hasText: /^Debug$/ })).toHaveCount(0);
   await page.keyboard.press("Shift+D");
-  await expect(flash()).toContainText(/debug containers are disabled/i);
+  await expect(flash()).toContainText(/enable feature-debug in Admin > Server > Debug/i);
   await expect(dialog()).toHaveCount(0);
 
   // Direct WS debug frame is refused with feature_disabled.
@@ -215,6 +215,21 @@ test("flag off hides D on pods and nodes and refuses debug over WS", async () =>
   });
   expect(fNode).toMatchObject({ t: "err", code: 403, reason: "feature_disabled" });
 
+  // Admin > Server > Debug hides child settings while feature-debug is off; unsaved toggles reveal them immediately.
+  await page.goto(`${BASE}/ns/_/admin/server`);
+  await expect(page.locator("#set-row-feature-debug")).toBeVisible();
+  await expect(page.locator("#set-row-debug-images")).toHaveCount(0);
+  await expect(page.locator("#set-row-debug-node-enabled")).toHaveCount(0);
+  await expect(page.locator("#set-row-debug-node-namespace")).toHaveCount(0);
+  await page.locator("#set-in-feature-debug").check();
+  await expect(page.locator("#set-row-debug-images")).toBeVisible();
+  await expect(page.locator("#set-row-debug-node-enabled")).toBeVisible();
+  await expect(page.locator("#set-row-debug-node-namespace")).toHaveCount(0);
+  await page.locator("#set-in-debug-node-enabled").check();
+  await expect(page.locator("#set-row-debug-node-namespace")).toBeVisible();
+  await page.locator(".savebar").getByRole("button", { name: /Discard/i }).click();
+  await expect(page.locator("#set-row-debug-images")).toHaveCount(0);
+
   // Enable feature-debug, debug-node-enabled, and update debug-images with the structured JSON-list payload.
   const structuredImages = JSON.stringify([{ image: "busybox:1.36", description: "basic shell tools" }]);
   await putSettings(
@@ -225,7 +240,7 @@ test("flag off hides D on pods and nodes and refuses debug over WS", async () =>
   const meOn = (await api(page, "GET", "/api/me")).body;
   expect(meOn.features.debug.enabled).toBe(true);
   expect(meOn.features.debug.node).toBe(true);
-  expect(meOn.features.debug.customImages).toBe(false);
+  expect("customImages" in meOn.features.debug).toBe(false);
   expect(meOn.features.debug.images).toEqual([{ image: "busybox:1.36", description: "basic shell tools" }]);
   expect(meOn.features.debug.profiles).toEqual(["general", "baseline", "restricted", "netadmin"]);
 
@@ -256,7 +271,7 @@ test("flag off hides D on pods and nodes and refuses debug over WS", async () =>
   await expect(imgRow.locator(".dbg-img-ref").first()).toHaveValue("busybox:1.36");
 });
 
-test("custom image refused when not allowed; sysadmin hidden and refused unless enabled", async () => {
+test("unlisted image refused; dialog explains options; sysadmin hidden and refused unless enabled", async () => {
   test.setTimeout(120_000);
   await openPods();
   await selectRow(page, TARGET_POD);
@@ -264,11 +279,19 @@ test("custom image refused when not allowed; sysadmin hidden and refused unless 
 
   await page.keyboard.press("Shift+D");
   await expect(dialog()).toBeVisible();
-  // Custom images off -> image control is an allowlist Select button showing "image — description".
+  // Image control is always an allowlist Select button showing "image — description", never a free-text input.
   await expect(dialog().locator("button#dbg-image")).toBeVisible();
   await expect(dialog().locator("button#dbg-image")).toHaveAttribute("data-value", "busybox:1.36");
   await expect(dialog().locator("button#dbg-image")).toContainText("busybox:1.36 — basic shell tools");
   await expect(dialog().locator("input#dbg-image")).toHaveCount(0);
+  // Every option shows a dim explanatory help line that updates with selection.
+  await expect(dialog().locator('[data-dbg-help="mode"]')).toContainText(/cannot be removed/i);
+  await expect(dialog().locator('[data-dbg-help="image"]')).toContainText(/basic shell tools.*admin list/i);
+  await expect(dialog().locator('[data-dbg-help="profile"]')).toContainText(/kubectl default/i);
+  await expect(dialog().locator('[data-dbg-help="target"]')).toContainText(/\/proc\/<pid>\/root/);
+  await expect(dialog().locator('[data-dbg-help="command"]')).toContainText(/netshoot/i);
+  await choose(dialog().locator("#dbg-profile"), "netadmin");
+  await expect(dialog().locator('[data-dbg-help="profile"]')).toContainText(/NET_ADMIN/);
   // Sysadmin profile is NOT offered by default.
   await expectOptions(dialog().locator("#dbg-profile"), ["general", "baseline", "restricted", "netadmin"]);
   await page.keyboard.press("Escape");

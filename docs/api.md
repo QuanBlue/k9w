@@ -115,7 +115,7 @@ See `docs/decisions/0001-contract-clarifications.md`.
 
 ```jsonc
 // GET /api/me
-{"username":"dev","groups":[],"features":{"readOnly":true,"exec":false,"secretReveal":false,"portForward":false,"ai":false,"rightsizing":true,"debug":{"enabled":false,"node":false,"images":[{"image":"busybox:1.36","description":"basic shell tools"},{"image":"nicolaka/netshoot:v0.13","description":"network troubleshooting"},{"image":"alpine:3.21","description":"apk package manager"}],"customImages":false,"profiles":["general","baseline","restricted","netadmin"]}},"csrfToken":"..."}
+{"username":"dev","groups":[],"features":{"readOnly":true,"exec":false,"secretReveal":false,"portForward":false,"ai":false,"rightsizing":true,"debug":{"enabled":false,"node":false,"images":[{"image":"busybox:1.36","description":"basic shell tools"},{"image":"nicolaka/netshoot:v0.13","description":"network troubleshooting"},{"image":"alpine:3.21","description":"apk package manager"}],"profiles":["general","baseline","restricted","netadmin"]}},"csrfToken":"..."}
 
 // GET /api/namespaces
 {"namespaces":["default","kube-system"]}
@@ -2717,15 +2717,14 @@ Interactive debugging via ephemeral containers (`mode: "ephemeral"`), debug pod 
 
 ```jsonc
 "debug": {
-  "enabled": true,            // features.exec && debug.enabled (ephemeral + copy; RBAC still applies)
-  "node": false,              // features.exec && debug.node.enabled && admin or cluster-admin of this cluster
+  "enabled": true,            // feature-exec && feature-debug (ephemeral + copy; RBAC still applies)
+  "node": false,              // feature-exec && feature-debug && debug-node-enabled && admin or cluster-admin of this cluster
   "images": [                 // ordered allowlist; first entry is the dialog default
     {"image": "busybox:1.36", "description": "basic shell tools"},
     {"image": "nicolaka/netshoot:v0.13", "description": "network troubleshooting"},
     {"image": "alpine:3.21", "description": "apk package manager"}
   ],
-  "customImages": false,
-  "profiles": ["general", "baseline", "restricted", "netadmin"] // + "sysadmin" when debug.sysadminProfile is true
+  "profiles": ["general", "baseline", "restricted", "netadmin"] // + "sysadmin" when debug-sysadmin-profile is true
 }
 ```
 
@@ -2740,8 +2739,8 @@ Client → server:
   "mode": "ephemeral",              // "ephemeral" | "copy" | "node"
   "ns": "default",                  // ephemeral, copy
   "pod": "web-0",                   // ephemeral, copy
-  "node": "worker-1",               // node (pod is created in debug.node.namespace)
-  "image": "busybox:1.36",          // checked against allowlist unless customImages is true
+  "node": "worker-1",               // node (pod is created in debug-node-namespace)
+  "image": "busybox:1.36",          // must be in debug-images allowlist
   "profile": "general",             // "general" | "baseline" | "restricted" | "netadmin" | "sysadmin"
   "target": "app",                  // ephemeral: optional targetContainerName
   "command": ["sh"],                // default ["sh"]
@@ -2769,12 +2768,12 @@ Refusal `err` reasons (checked in order; every refusal is audited and creates no
 
 | Reason | HTTP-like code | Meaning |
 |---|---|---|
-| `feature_disabled` | 403 | `exec` or `debug` (for `node`: `exec` or `debug.node.enabled`) is off, or switched off at runtime |
+| `feature_disabled` | 403 | `feature-exec` or `feature-debug` (for `node`: also `debug-node-enabled`) is off, or switched off at runtime |
 | `stepup_required` | 401 | no recent two-factor step-up (outside dev mode) |
-| `image_not_allowed` | 403 | `image` or a `copy.setImage` entry is not in `debug.images` (after normalising `docker.io/library/` and implicit `:latest`) and `debug.customImages` is off |
-| `profile_not_allowed` | 403 | `profile: "sysadmin"` while `debug.sysadminProfile` is off |
+| `image_not_allowed` | 403 | `image` or a `copy.setImage` entry is not in `debug-images` (after normalising `docker.io/library/` and implicit `:latest`) |
+| `profile_not_allowed` | 403 | `profile: "sysadmin"` while `debug-sysadmin-profile` is off |
 | `role_required` | 403 | `mode: "node"` by a user who is neither admin nor cluster-admin of that cluster |
-| `namespace_protected` | 403 | target namespace (or `debug.node.namespace` for `node`) is protected |
+| `namespace_protected` | 403 | target namespace (or `debug-node-namespace` for `node`) is protected |
 | `too_many_shells` | 429 | per-user or per-connection shell limit reached |
 | `rbac` | 403 | Kubernetes RBAC refused creating, watching or attaching to the debug container/pod |
 | `pull_failed` | 502 | image pull failed (`ErrImagePull` / `ImagePullBackOff`) |
@@ -2784,6 +2783,6 @@ Running debug sessions also emit `idle_timeout` / `max_lifetime` (408) and `acce
 
 ### P.3 Settings and audit
 
-Seven settings in group `debug` are exposed in `GET`/`PUT /api/admin/settings` and editable live (local and in-cluster): `feature-debug`, `debug-images` (`kind: "json-list"`, JSON array of `{"image":"...","description":"..."}` entries, max 32, no duplicate images after `docker.io/library/` normalisation, description ≤ 80 printable chars; legacy comma-separated lists are also accepted and migrated on read), `debug-custom-images`, `debug-sysadmin-profile`, `debug-node-enabled`, `debug-node-namespace` (DNS-1123 label), `debug-pod-ttl` (`5m`–`24h`). The optional cluster-wide pod sweeper (`--debug-sweeper` / `debug.sweeper.enabled`) is deployment-only and off by default.
+Six settings in group `debug` are exposed in `GET`/`PUT /api/admin/settings` and editable live (local and in-cluster): `feature-debug` (master switch), `debug-images` (`kind: "json-list"`, JSON array of `{"image":"...","description":"..."}` entries, max 32, no duplicate images after `docker.io/library/` normalisation, description ≤ 80 printable chars; legacy comma-separated lists are also accepted and migrated on read), `debug-sysadmin-profile`, `debug-node-enabled`, `debug-node-namespace` (DNS-1123 label), `debug-pod-ttl` (`5m`–`24h`). The optional cluster-wide pod sweeper (`--debug-sweeper` / `debug.sweeper.enabled`) is deployment-only and off by default.
 
 Audit actions: `debug_start` and `debug_end` (counted alongside `exec_start` in activity statistics and change-action filters; `debug_end` is quiet in security feeds like `exec_end`). Detail includes `mode`, `profile`, `image`, `pod`, `container`, `target`, `node`, `cleanup`, `end`, `exit`, `ms`, and `session` (bounded to 160 characters).

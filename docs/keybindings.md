@@ -335,13 +335,13 @@ A shell that gets no input for the idle timeout (default 15 minutes, `--exec-idl
 
 ## Debug containers
 
-Needs `--feature-exec` and debug enabled on the server (`debug.enabled` for pods, `debug.node.enabled` and an admin / cluster-admin role for nodes). Without them, `Shift-d` is hidden from hints and refused with a reason.
+Needs `--feature-exec` (`feature-exec`) and `--feature-debug` (`feature-debug`, enabled in **Admin > Server > Debug**; nodes also require `debug-node-enabled` and an admin / cluster-admin role). Without them, `Shift-d` is hidden from hints and refused with a reason.
 
 `Shift-d` on a pod, a container in the Containers view, or a node opens the Debug dialog:
 
 - **Mode**: **Ephemeral container** or **Copy pod** on pods and containers; **Node** only on nodes.
-- **Image**: chosen from the administrator's allowlist (`debug.images`), or free text when custom images are enabled (`debug.customImages`).
-- **Profile**: `general`, `baseline`, `restricted`, `netadmin`, plus `sysadmin` (privileged) only when `debug.sysadminProfile` is enabled.
+- **Image**: chosen strictly from the administrator's allowlist (`debug-images`).
+- **Profile**: `general`, `baseline`, `restricted`, `netadmin`, plus `sysadmin` (privileged) only when `debug-sysadmin-profile` is enabled.
 - **Target container** (ephemeral): defaults to the first running container (or the selected container from Containers), or `(none)`.
 - **Command**: defaults to `sh` (split into arguments, supporting single and double quotes).
 - **Copy options**: share processes (on), strip labels (on), strip probes (on), set image per container, replace the command of one container (default `sleep infinity`), and choose whether to attach to the debug container or that container.

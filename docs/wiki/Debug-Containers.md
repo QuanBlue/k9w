@@ -53,7 +53,7 @@ Copy pods keep the source pod's `imagePullSecrets`, are labelled `k9w.io/debug: 
 
 ### 3. Node debug
 
-When enabled (`debug-node-enabled`), cluster-wide admins and per-cluster `k9w:cluster-admin` users can press <kbd>Shift-d</kbd> on a node in `:nodes`. k9w creates a pod in `debug-node-namespace` (default `default`) scheduled on that node with toleration `operator: Exists`. Under the `general` (or `sysadmin`) profile, the pod uses `hostPID`, `hostNetwork`, `hostIPC` and mounts the node root filesystem `/` at `/host`.
+When enabled (`feature-debug` and `debug-node-enabled`), cluster-wide admins and per-cluster `k9w:cluster-admin` users can press <kbd>Shift-d</kbd> on a node in `:nodes`. k9w creates a pod in `debug-node-namespace` (default `default`) scheduled on that node with toleration `operator: Exists`. Under the `general` (or `sysadmin`) profile, the pod uses `hostPID`, `hostNetwork`, `hostIPC` and mounts the node root filesystem `/` at `/host`.
 
 Node pods are labelled `k9w.io/debug: node` and `app.kubernetes.io/managed-by: k9w`, carry `activeDeadlineSeconds = debug-pod-ttl`, and are deleted automatically when you exit or disconnect.
 
@@ -71,13 +71,12 @@ Profiles mirror `kubectl` v1.32:
 
 ## Settings and configuration
 
-Seven settings live under **Admin > Server** (section **Debug**, group `debug`) and can be edited live (stored in Secret `k9w-settings` in-cluster or `settings.json` in local mode). The optional sweeper is deployment-only.
+Six settings live under **Admin > Server** (section **Debug**, group `debug`) and can be edited live (stored in Secret `k9w-settings` in-cluster or `settings.json` in local mode). `feature-debug` is the master switch; its child settings appear while `feature-debug` is on (and `debug-node-namespace` appears while `debug-node-enabled` is also on). The optional sweeper is deployment-only.
 
 | Setting key | Flag | Env var | Helm value | Default |
 |---|---|---|---|---|
 | `feature-debug` | `--feature-debug` | `K9W_FEATURE_DEBUG` | `features.debug` | `false` |
 | `debug-images` | `--debug-images` | `K9W_DEBUG_IMAGES` | `debug.images` | `busybox:1.36` ("basic shell tools"), `nicolaka/netshoot:v0.13` ("network troubleshooting"), `alpine:3.21` ("apk package manager") |
-| `debug-custom-images` | `--debug-custom-images` | `K9W_DEBUG_CUSTOM_IMAGES` | `debug.customImages` | `false` |
 | `debug-sysadmin-profile` | `--debug-sysadmin-profile` | `K9W_DEBUG_SYSADMIN_PROFILE` | `debug.sysadminProfile` | `false` |
 | `debug-node-enabled` | `--debug-node-enabled` | `K9W_DEBUG_NODE_ENABLED` | `debug.node.enabled` | `false` |
 | `debug-node-namespace` | `--debug-node-namespace` | `K9W_DEBUG_NODE_NAMESPACE` | `debug.node.namespace` | `default` |
@@ -101,9 +100,9 @@ See [Configuration](Configuration#debug-containers-debug) for examples.
 
 ## Security and threat notes
 
-- **Arbitrary image execution:** images are checked server-side against `debug-images` (normalising `docker.io/library/` shorthands). Keep `debug-custom-images` off in production and point `debug-images` at an internal, pinned registry.
+- **Arbitrary image execution:** users may pick only from the admin-managed `debug-images` allowlist (checked server-side, normalising `docker.io/library/` shorthands, including `copy.setImage` overrides). Point `debug-images` at an internal, pinned registry in production.
 - **Privileged containers:** keep `debug-sysadmin-profile` off unless explicitly required, and enforce Pod Security Admission on workloads.
-- **Node root access:** a node debug pod with `general` or `sysadmin` profile has host root access through `/host` and host namespaces. Keep `debug-node-enabled` off unless cluster-wide admins need it.
+- **Node root access:** a node debug pod with `general` or `sysadmin` profile has host root access through `/host` and host namespaces. Node debug requires both `feature-debug` and `debug-node-enabled` (keep `debug-node-enabled` off unless cluster-wide admins need it).
 - **Ephemeral containers persist:** Kubernetes does not allow deleting ephemeral containers; they remain in `spec.ephemeralContainers` until the pod is replaced.
 - **Step-up, limits, audit, and AI exclusion:** debug sessions share shell limits (`maxShellsPerUser`), idle and max lifetime timeouts, two-factor step-up, protected namespace checks, and audit logging (`debug_start` / `debug_end`). The AI assistant and Telegram/chat channels can never create debug containers or debug pods.
 

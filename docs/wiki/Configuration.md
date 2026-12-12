@@ -23,7 +23,7 @@ This page lists the settings people change most. The full lists are the [chart R
 |---|---|---|---|
 | `features.readOnly` | `true` | `--read-only=false` | Allow edit, delete, scale, restart, drain and more |
 | `features.exec` | `false` | `--feature-exec` | Shell into containers |
-| `features.debug` | `false` | `--feature-debug` | Ephemeral and copy-pod debug containers (`Shift-d`; also needs `features.exec`; see [Debug Containers](Debug-Containers)) |
+| `features.debug` | `false` | `--feature-debug` | Master switch for debug containers (`Shift-d`; ephemeral, copy pod, and node; also needs `features.exec`; see [Debug Containers](Debug-Containers)) |
 | `features.secretReveal` | `false` | `--feature-secret-reveal` | Show Secret and Helm values |
 | `features.portForward` | `false` | `--feature-port-forward` | Port forwarding; set `portForwardOrigin` to a separate host |
 | `ai.enabled` | `false` | `--feature-ai` | The AI assistant |
@@ -40,15 +40,14 @@ A disabled feature is refused by the server, not only hidden.
 
 ## Debug containers (`debug`)
 
-All debug modes require `features.exec` (`--feature-exec`) and default to off. All values except `debug.sweeper.enabled` are live-editable under **Admin > Server** (group `debug`). See [Debug Containers](Debug-Containers).
+All debug modes require `features.exec` (`--feature-exec`) and `features.debug` (`--feature-debug`) and default to off. All values except `debug.sweeper.enabled` are live-editable under **Admin > Server > Debug** (group `debug`; child settings appear while `feature-debug` is on). See [Debug Containers](Debug-Containers).
 
 | Helm value | Setting key | Flag / Env | Default | Purpose |
 |---|---|---|---|---|
-| `features.debug` | `feature-debug` | `--feature-debug` / `K9W_FEATURE_DEBUG` | `false` | Enable ephemeral container and copy-pod debug (`Shift-d`); adds `pods/ephemeralcontainers` to `<release>-edit` |
-| `debug.images` | `debug-images` | `--debug-images` / `K9W_DEBUG_IMAGES` | `busybox:1.36` ("basic shell tools"), `nicolaka/netshoot:v0.13` ("network troubleshooting"), `alpine:3.21` ("apk package manager") | Ordered OCI image allowlist (`{image, description}` objects, or plain strings / legacy comma list; first row is the default; max 32, no duplicates). Uses the target pod's `imagePullSecrets` (node debug pods have none); mirror images to an internal registry in air-gapped clusters |
-| `debug.customImages` | `debug-custom-images` | `--debug-custom-images` / `K9W_DEBUG_CUSTOM_IMAGES` | `false` | Allow free-text OCI images outside `debug.images` |
+| `features.debug` | `feature-debug` | `--feature-debug` / `K9W_FEATURE_DEBUG` | `false` | Master switch for debug containers (`Shift-d`); enables ephemeral and copy-pod debug and adds `pods/ephemeralcontainers` to `<release>-edit` |
+| `debug.images` | `debug-images` | `--debug-images` / `K9W_DEBUG_IMAGES` | `busybox:1.36` ("basic shell tools"), `nicolaka/netshoot:v0.13` ("network troubleshooting"), `alpine:3.21` ("apk package manager") | Ordered OCI image allowlist — users may pick only from this list (`{image, description}` objects, or plain strings / legacy comma list; first row is the default; max 32, no duplicates). Uses the target pod's `imagePullSecrets` (node debug pods have none); mirror images to an internal registry in air-gapped clusters |
 | `debug.sysadminProfile` | `debug-sysadmin-profile` | `--debug-sysadmin-profile` / `K9W_DEBUG_SYSADMIN_PROFILE` | `false` | Offer the privileged `sysadmin` kubectl profile |
-| `debug.node.enabled` | `debug-node-enabled` | `--debug-node-enabled` / `K9W_DEBUG_NODE_ENABLED` | `false` | Enable node debug pods (cluster-wide admin / cluster-admin only) |
+| `debug.node.enabled` | `debug-node-enabled` | `--debug-node-enabled` / `K9W_DEBUG_NODE_ENABLED` | `false` | Enable node debug pods (cluster-wide admin / cluster-admin only; also requires `feature-debug` and `feature-exec`) |
 | `debug.node.namespace` | `debug-node-namespace` | `--debug-node-namespace` / `K9W_DEBUG_NODE_NAMESPACE` | `default` | Namespace for node debug pods (DNS-1123 label) |
 | `debug.podTTL` | `debug-pod-ttl` | `--debug-pod-ttl` / `K9W_DEBUG_POD_TTL` | `1h` | `activeDeadlineSeconds` TTL for copy/node debug pods (`5m`–`24h`) |
 | `debug.sweeper.enabled` | *(deployment only)* | `--debug-sweeper` / `K9W_DEBUG_SWEEPER` | `false` | Delete finished or expired (`> 2×podTTL`) pods carrying both `k9w.io/debug` and `app.kubernetes.io/managed-by=k9w` every 10 min |

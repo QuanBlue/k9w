@@ -17,8 +17,9 @@ describe("stream errors", () => {
 
 describe("debug errors and cleanup messages", () => {
   it.each([
-    ["feature_disabled", "", "disabled"],
-    ["feature_disabled", "debug.enabled is off", "debug.enabled is off"],
+    ["feature_disabled", "", "feature-debug"],
+    ["feature_disabled", "", "Admin > Server > Debug"],
+    ["feature_disabled", "debug containers are disabled on this server (enable feature-debug in Admin > Server > Debug)", "feature-debug"],
     ["stepup_required", "", "two-factor"],
     ["session_invalid", "", "session"],
     ["image_not_allowed", "", "not allowed"],

@@ -85,12 +85,13 @@ export function disabledReason(action: Action, r: Res, f: Features): string | nu
     case "reveal":
       return f.secretReveal ? null : "revealing Secrets is disabled on this server";
     case "debug":
-      if (!f.exec) return "debug containers need the shell feature (features.exec is false)";
-      if (!f.debug?.enabled) return "debug containers are disabled on this server (debug.enabled is false)";
+      if (!f.exec) return "debug containers need the shell feature (enable feature-exec in Admin > Server)";
+      if (!f.debug?.enabled) return "debug containers are disabled on this server (enable feature-debug in Admin > Server > Debug)";
       return null;
     case "nodeDebug":
-      if (!f.exec) return "node debug needs the shell feature (features.exec is false)";
-      if (!f.debug?.node) return "node debug is disabled on this server or requires an admin role";
+      if (!f.exec) return "node debug needs the shell feature (enable feature-exec in Admin > Server)";
+      if (!f.debug?.enabled) return "node debug is disabled on this server (enable feature-debug and debug-node-enabled in Admin > Server > Debug)";
+      if (!f.debug?.node) return "node debug is disabled on this server (enable debug-node-enabled in Admin > Server > Debug) or requires an admin role";
       return null;
     default:
       return null;

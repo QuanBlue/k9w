@@ -23,7 +23,7 @@ export function debugErrorText(code: number, message: string, reason?: string): 
   const msg = message.trim();
   switch (reason) {
     case "feature_disabled":
-      return msg || "debug containers are disabled on this server";
+      return msg || "debug containers are disabled on this server (enable feature-debug in Admin > Server > Debug)";
     case "stepup_required":
       return "debug session needs a recent two-factor verification (step-up cancelled)";
     case "session_invalid":

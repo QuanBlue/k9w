@@ -12,19 +12,22 @@ gates than a shell.
 
 ## Decision
 
-1. Three modes: ephemeral (`pods/ephemeralcontainers`), copy pod, node. Ephemeral + copy need
-   `features.exec` **and** `debug.enabled` (default off), editor+ (RBAC decides). Node needs
-   `debug.node.enabled` (default off) and the user being admin or cluster-admin of the cluster.
-2. Images come from an admin allowlist (`debug.images`, an ordered list of `{image, description}`
-   entries — at most 32, no duplicates after `docker.io/library/` normalisation; the first entry is
-   the dialog default); free text only with `debug.customImages` (default off). Server-side check
-   uses the image reference only; the client list and descriptions are a convenience. Debug
+1. Three modes: ephemeral (`pods/ephemeralcontainers`), copy pod, node. `feature-debug`
+   (`features.debug`, default off) is the master switch for all debug modes and requires
+   `feature-exec` (`features.exec`) as well. Ephemeral + copy need editor+ (RBAC decides).
+   Node additionally needs `debug-node-enabled` (`debug.node.enabled`, default off) and the
+   user being admin or cluster-admin of the cluster.
+2. Images come strictly from an admin allowlist (`debug-images` / `debug.images`, an ordered list
+   of `{image, description}` entries — at most 32, no duplicates after `docker.io/library/`
+   normalisation; the first entry is the dialog default). Free-text / custom images are not
+   allowed; server-side check accepts only listed image references (including `copy.setImage`
+   entries), while descriptions are a UI convenience. Debug
    containers have no separate `imagePullSecret` field: ephemeral containers and copy pods use the
    target pod's own `imagePullSecrets`, and node debug pods have none (in air-gapped clusters, mirror
    the images into an internal registry and list the internal references; pull credentials come from
    the pod or node registry configuration).
 3. Profiles follow kubectl (`general`, `baseline`, `restricted`, `netadmin`, `sysadmin`);
-   `sysadmin` (privileged) only with `debug.sysadminProfile` (default off).
+   `sysadmin` (privileged) only with `debug-sysadmin-profile` (`debug.sysadminProfile`, default off).
 4. Every Kubernetes call uses the user's impersonated identity. Copy/node pods carry
    `k9w.io/debug`, `activeDeadlineSeconds = debug.podTTL` (default 1h), and are deleted when the
    session ends. An optional sweeper (Helm `debug.sweeper.enabled`, off) uses k9w's own SA.
@@ -41,14 +44,13 @@ gates than a shell.
 
 ```jsonc
 "debug": {
-  "enabled": true,            // ephemeral + copy usable by this user on this cluster (flags only; RBAC still applies)
-  "node": false,              // node debug usable by this user (flag + admin/cluster-admin)
+  "enabled": true,            // feature-exec && feature-debug (ephemeral + copy; RBAC still applies)
+  "node": false,              // feature-exec && feature-debug && debug-node-enabled && admin/cluster-admin
   "images": [
     {"image": "busybox:1.36", "description": "basic shell tools"},
     {"image": "nicolaka/netshoot:v0.13", "description": "network troubleshooting"},
     {"image": "alpine:3.21", "description": "apk package manager"}
   ],
-  "customImages": false,
   "profiles": ["general", "baseline", "restricted", "netadmin"]  // + "sysadmin" when allowed
 }
 ```

@@ -1436,7 +1436,7 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     click(saveBtn);
     await tick();
     expect(h.mmPuts).toHaveLength(0);
-    expect(textOf(one(d1.root, "data-mm-err", "wsUrl"))).toContain("wss:// or ws://");
+    expect(textOf(one(d1.root, "data-mm-err", "wsUrl"))).toContain("wss://");
 
     // Undo icons on API URL, WS URL, Channel ID
     click(one(d1.root, "aria-label", "Undo API URL change"));

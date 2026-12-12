@@ -97,7 +97,12 @@ export function normalizeMattermost(mm?: Partial<MattermostView> | null, fallbac
   };
 }
 
-/** Validate REST base URL (http:// or https:// with a host and no whitespace). */
+function isLoopbackHost(hostname: string): boolean {
+  const h = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  return h === "127.0.0.1" || h === "localhost" || h === "::1";
+}
+
+/** Validate REST base URL (https://, or http:// for loopback hosts only, without credentials/query/fragment). */
 export function validateApiUrl(raw: string): string | null {
   const s = raw.trim();
   if (!s) return "API URL is required";
@@ -106,15 +111,21 @@ export function validateApiUrl(raw: string): string | null {
   try {
     u = new URL(s);
   } catch {
-    return "API URL must be a valid http:// or https:// URL";
+    return "API URL must be a valid https:// URL";
   }
-  if ((u.protocol !== "https:" && u.protocol !== "http:") || !u.hostname) {
-    return "API URL must start with https:// or http://";
+  if (!u.hostname || u.username || u.password || u.search || u.hash) {
+    return "API URL must be a valid https:// URL without credentials, query, or fragment";
+  }
+  if (u.protocol !== "https:" && u.protocol !== "http:") {
+    return "API URL must use https://";
+  }
+  if (u.protocol === "http:" && !isLoopbackHost(u.hostname)) {
+    return "API URL must use https:// (http:// is allowed only for loopback hosts)";
   }
   return null;
 }
 
-/** Validate optional WebSocket URL (empty or ws:// / wss:// with a host and no whitespace). */
+/** Validate optional WebSocket URL (empty, or wss://, or ws:// for loopback hosts only, without credentials/query/fragment). */
 export function validateWsUrl(raw: string): string | null {
   const s = raw.trim();
   if (!s) return null;
@@ -123,10 +134,16 @@ export function validateWsUrl(raw: string): string | null {
   try {
     u = new URL(s);
   } catch {
-    return "WebSocket URL must be a valid ws:// or wss:// URL";
+    return "WebSocket URL must be a valid wss:// URL";
   }
-  if ((u.protocol !== "wss:" && u.protocol !== "ws:") || !u.hostname) {
-    return "WebSocket URL must start with wss:// or ws://";
+  if (!u.hostname || u.username || u.password || u.search || u.hash) {
+    return "WebSocket URL must be a valid wss:// URL without credentials, query, or fragment";
+  }
+  if (u.protocol !== "wss:" && u.protocol !== "ws:") {
+    return "WebSocket URL must use wss://";
+  }
+  if (u.protocol === "ws:" && !isLoopbackHost(u.hostname)) {
+    return "WebSocket URL must use wss:// (ws:// is allowed only for loopback hosts)";
   }
   return null;
 }

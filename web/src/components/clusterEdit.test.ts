@@ -41,10 +41,10 @@ const primary: AdminCluster = {
 
 describe("clusterEdit pure helpers", () => {
   it("filters tabs by role and supports pluggable extra tabs (e.g. Alerts)", () => {
-    expect(visibleTabsFor(remote, false).map((t) => t.id)).toEqual(["general", "access", "metrics"]);
-    expect(visibleTabsFor(primary, false).map((t) => t.id)).toEqual(["general", "access", "metrics"]);
-    expect(visibleTabsFor(remote, true).map((t) => t.id)).toEqual(["general", "access", "metrics"]);
-    expect(visibleTabsFor(primary, true).map((t) => t.id)).toEqual(["general", "access", "metrics"]);
+    expect(visibleTabsFor(remote, false).map((t) => t.id)).toEqual(["general", "access", "metrics", "debug"]);
+    expect(visibleTabsFor(primary, false).map((t) => t.id)).toEqual(["general", "access", "metrics", "debug"]);
+    expect(visibleTabsFor(remote, true).map((t) => t.id)).toEqual(["general", "access", "metrics", "debug"]);
+    expect(visibleTabsFor(primary, true).map((t) => t.id)).toEqual(["general", "access", "metrics", "debug"]);
 
     const alertsTab: ClusterEditExtraTab = {
       id: "alerts",
@@ -59,8 +59,8 @@ describe("clusterEdit pure helpers", () => {
       dirty: () => false,
       render: () => null,
     };
-    expect(visibleTabsFor(remote, false, [alertsTab]).map((t) => t.id)).toEqual(["general", "access", "metrics", "alerts"]);
-    expect(visibleTabsFor(remote, true, [superOnlyExtra]).map((t) => t.id)).toEqual(["general", "access", "metrics"]);
+    expect(visibleTabsFor(remote, false, [alertsTab]).map((t) => t.id)).toEqual(["general", "access", "metrics", "debug", "alerts"]);
+    expect(visibleTabsFor(remote, true, [superOnlyExtra]).map((t) => t.id)).toEqual(["general", "access", "metrics", "debug"]);
     expect(visibleTabsFor(remote, false, [superOnlyExtra]).map((t) => t.id)).toContain("alerts");
   });
 
@@ -69,6 +69,7 @@ describe("clusterEdit pure helpers", () => {
     const restr = visibleTabsFor(remote, true);
 
     expect(initialTabFor(all, "metrics")).toBe("metrics");
+    expect(initialTabFor(all, "debug")).toBe("debug");
     expect(initialTabFor(all, "look")).toBe("general");
     expect(initialTabFor(all, "rightsizing")).toBe("general");
     expect(initialTabFor(all, "ai")).toBe("general");
@@ -78,15 +79,15 @@ describe("clusterEdit pure helpers", () => {
     expect(initialTabFor([], "metrics")).toBe("general");
 
     expect(stepTab(all, "general", 1)).toBe("access");
-    expect(stepTab(all, "general", -1)).toBe("metrics");
-    expect(stepTab(all, "metrics", 1)).toBe("general");
+    expect(stepTab(all, "general", -1)).toBe("debug");
+    expect(stepTab(all, "debug", 1)).toBe("general");
     expect(stepTab([], "general", 1)).toBe("general");
 
-    expect(tabIndexFromKey("1", 3)).toBe(0);
-    expect(tabIndexFromKey("3", 3)).toBe(2);
-    expect(tabIndexFromKey("4", 3)).toBe(-1);
-    expect(tabIndexFromKey("0", 3)).toBe(-1);
-    expect(tabIndexFromKey("a", 3)).toBe(-1);
+    expect(tabIndexFromKey("1", 4)).toBe(0);
+    expect(tabIndexFromKey("4", 4)).toBe(3);
+    expect(tabIndexFromKey("5", 4)).toBe(-1);
+    expect(tabIndexFromKey("0", 4)).toBe(-1);
+    expect(tabIndexFromKey("a", 4)).toBe(-1);
   });
 
   it("builds General form, validates without label/color, and builds General body for super-admin and restricted admin", () => {
@@ -109,8 +110,8 @@ describe("clusterEdit pure helpers", () => {
   });
 
   it("orders saves safely for remote and primary clusters", () => {
-    expect(saveOrderFor(["rightsizing", "access", "general", "look"], false)).toEqual(["general", "look", "rightsizing", "access"]);
-    expect(saveOrderFor(["general", "access", "look", "metrics"], true)).toEqual(["look", "access", "metrics", "general"]);
+    expect(saveOrderFor(["debug", "rightsizing", "access", "general", "look"], false)).toEqual(["general", "look", "rightsizing", "access", "debug"]);
+    expect(saveOrderFor(["general", "debug", "access", "look", "metrics"], true)).toEqual(["look", "access", "metrics", "debug", "general"]);
     expect(saveOrderFor(["alerts", "general"], true)).toEqual(["alerts", "general"]);
     // Unknown future tab id still appended
     expect(saveOrderFor(["look", "custom" as never], false)).toEqual(["look", "custom"]);
@@ -150,6 +151,10 @@ describe("clusterEdit pure helpers", () => {
     expect(saveFlashText("prod", ["rightsizing"], labels, { sizingEnabled: false }).text).toContain("right-sizing for prod is off");
     expect(saveFlashText("prod", ["ai"], labels)).toEqual({
       text: "AI assistant models of prod saved",
+      kind: "info",
+    });
+    expect(saveFlashText("prod", ["debug"], labels)).toEqual({
+      text: "debug settings of prod saved",
       kind: "info",
     });
 

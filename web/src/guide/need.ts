@@ -18,8 +18,8 @@ export type Level = (typeof LEVELS)[number];
  * - a level (at least that role somewhere): editor, admin, cluster-admin (opens the admin console), super-admin;
  * - write: writes are on (`--read-only=false`) and the reader is at least an editor somewhere;
  * - exec, pf: the shell or port forwarding is on and the reader is at least an editor (pods/exec, pods/portforward);
- * - debug: pod debug containers (ephemeral / copy pod) are on (`feature-exec` + `feature-debug`) and editor+;
- * - nodeDebug: node debug is on (`feature-exec` + `feature-debug` + `debug-node-enabled`) and admin+;
+ * - debug: pod debug containers (ephemeral / copy pod) are on (`feature-exec` + `feature-debug` + per-cluster Debug) and editor+;
+ * - nodeDebug: node debug is on (`feature-exec` + `feature-debug` + per-cluster Debug + per-cluster Node debug) and admin+;
  * - anyDebug: either pod debug or node debug is usable by this reader;
  * - reveal: Secret reveal is on and the reader is at least an editor (a viewer never reads Secrets; an editor does only where
  *   the install lets the group k9w:editor read them, rbac.editorSecrets, which the page cannot tell: the server answers 403 otherwise);

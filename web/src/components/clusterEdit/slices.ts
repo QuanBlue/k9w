@@ -18,11 +18,14 @@ import {
   type AccessEntry,
   type ClusterAIMode,
   type ClusterAIView,
+  type ClusterDebugTestResult,
+  type ClusterDebugView,
   type ClusterTest,
   type MetricsStored,
   type MetricsView,
   type SizingSwitch,
 } from "../../api";
+import { debugNamespaceProblem } from "../../adminSettings";
 import { splitFieldError, type ClusterForm, type FormField } from "../../clusters";
 import { isDirty } from "../../dirty";
 import { parseKubeconfig } from "../../kubeconfig";
@@ -633,8 +636,123 @@ export function createAISlice(
   };
 }
 
+/** Creates the per-cluster Debug tab state slice (settings + read-only readiness Test). */
+export function createDebugSlice(
+  props: ClusterEditModalProps,
+  restricted: () => boolean,
+  writable: () => boolean,
+  busy: Accessor<boolean>,
+  setSaveSummary: Setter<string>,
+) {
+  const [debugView, setDebugView] = createSignal<ClusterDebugView | undefined>();
+  const [debugLoaded, setDebugLoaded] = createSignal(false);
+  const [debugLoadErr, setDebugLoadErr] = createSignal("");
+  const [debugInit, setDebugInit] = createSignal({ enabled: false, nodeEnabled: false, nodeNamespace: "default" });
+  const [debugEnabled, setDebugEnabled] = createSignal(false);
+  const [debugNodeEnabled, setDebugNodeEnabled] = createSignal(false);
+  const [debugNodeNS, setDebugNodeNS] = createSignal("default");
+  const [debugErr, setDebugErr] = createSignal("");
+  const [debugTesting, setDebugTesting] = createSignal(false);
+  const [debugTest, setDebugTest] = createSignal<ClusterDebugTestResult | null>(null);
+  let debugStarted = false;
+
+  function applyDebugView(v: ClusterDebugView) {
+    const ns = v.nodeNamespace || "default";
+    setDebugView(v);
+    setDebugInit({ enabled: v.enabled, nodeEnabled: v.nodeEnabled, nodeNamespace: ns });
+    setDebugEnabled(v.enabled);
+    setDebugNodeEnabled(v.nodeEnabled);
+    setDebugNodeNS(ns);
+    setDebugLoaded(true);
+  }
+
+  function ensureDebug() {
+    if (debugStarted || !props.onLoadDebug) return;
+    debugStarted = true;
+    props.onLoadDebug().then(
+      (v) => applyDebugView(v),
+      (e) => {
+        setDebugLoadErr(e instanceof Error ? e.message.replace(/^\d+ /, "") : "cannot read debug settings");
+      },
+    );
+  }
+
+  const debugCanEdit = () => !restricted() && writable() && (debugView()?.canEdit ?? true);
+
+  const debugDirty = createMemo(() => {
+    if (!debugCanEdit() || !debugLoaded()) return false;
+    const init = debugInit();
+    return (
+      debugEnabled() !== init.enabled ||
+      debugNodeEnabled() !== init.nodeEnabled ||
+      debugNodeNS().trim() !== init.nodeNamespace
+    );
+  });
+
+  async function runDebugTest(): Promise<void> {
+    if (busy() || debugTesting() || !props.onTestDebug) return;
+    const ns = debugCanEdit() ? debugNodeNS().trim() : (debugView()?.nodeNamespace || "default");
+    const prob = debugNamespaceProblem(ns);
+    if (prob) {
+      setDebugErr(`Node debug namespace: ${prob}`);
+      return;
+    }
+    setDebugErr("");
+    setDebugTest(null);
+    setDebugTesting(true);
+    try {
+      setDebugTest(await props.onTestDebug(ns));
+    } catch (e) {
+      setDebugErr(errorText(e).replace(/^\d+ /, ""));
+    }
+    setDebugTesting(false);
+  }
+
+  return {
+    debugView,
+    applyDebugView,
+    debugLoaded,
+    debugLoadErr,
+    debugEnabled,
+    debugNodeEnabled,
+    debugNodeNS,
+    debugErr,
+    setDebugErr,
+    debugTesting,
+    debugTest,
+    debugCanEdit,
+    hasDebugLoader: () => !!props.onLoadDebug,
+    ensureDebug,
+    debugDirty,
+    onDebugEnabledChange: (checked: boolean) => {
+      setDebugEnabled(checked);
+      setDebugErr("");
+      setSaveSummary("");
+    },
+    onDebugNodeEnabledChange: (checked: boolean) => {
+      setDebugNodeEnabled(checked);
+      setDebugErr("");
+      setSaveSummary("");
+    },
+    onDebugNodeNSInput: (v: string) => {
+      setDebugNodeNS(v);
+      setDebugErr("");
+      setSaveSummary("");
+    },
+    runDebugTest,
+    discardDebug: () => {
+      const init = debugInit();
+      setDebugEnabled(init.enabled);
+      setDebugNodeEnabled(init.nodeEnabled);
+      setDebugNodeNS(init.nodeNamespace);
+      setDebugErr("");
+    },
+  };
+}
+
 export type GeneralSlice = ReturnType<typeof createGeneralSlice>;
 export type AccessSlice = ReturnType<typeof createAccessSlice>;
 export type MetricsSlice = ReturnType<typeof createMetricsSlice>;
 export type SizingSlice = ReturnType<typeof createSizingSlice>;
 export type AISlice = ReturnType<typeof createAISlice>;
+export type DebugSlice = ReturnType<typeof createDebugSlice>;

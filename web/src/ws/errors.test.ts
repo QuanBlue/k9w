@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { debugCleanupText, debugErrorText, shellErrorText, streamErrorText } from "./errors";
+import { debugCleanupText, debugErrorText, mapNodeDebugError, shellErrorText, streamErrorText } from "./errors";
 
 describe("stream errors", () => {
   it("drops the status number and keeps the reason", () => {
@@ -42,9 +42,35 @@ describe("debug errors and cleanup messages", () => {
     ["max_lifetime", "max lifetime reached", "max lifetime reached"],
     ["max_lifetime", "", "maximum session lifetime"],
     ["access_unverified", "", "access could not be verified"],
+    ["pod_security", "", "Pod Security"],
+    ["namespace_not_found", "", "does not exist"],
     [undefined, "unexpected boom", "unexpected boom"],
   ] as const)("explains reason %s", (reason, msg, want) => {
     expect(debugErrorText(403, msg, reason)).toContain(want);
+  });
+
+  it("maps Pod Security and missing namespace errors with namespace name and fix", () => {
+    const psaReason = debugErrorText(403, "", "pod_security", "ops-debug");
+    expect(psaReason).toContain("ops-debug");
+    expect(psaReason).toContain("pod-security.kubernetes.io/enforce=privileged");
+    expect(psaReason).toContain("Admin > Clusters > Edit > Debug");
+
+    const psaRaw = mapNodeDebugError('pods "k9w-node-1" is forbidden: violates PodSecurity "restricted:latest": privileged', "ops-debug");
+    expect(psaRaw).toContain("ops-debug");
+    expect(psaRaw).toContain("Pod Security");
+    expect(psaRaw).toContain("kubectl label namespace ops-debug pod-security.kubernetes.io/enforce=privileged");
+
+    const missingReason = debugErrorText(404, "", "namespace_not_found", "missing-ns");
+    expect(missingReason).toContain("missing-ns");
+    expect(missingReason).toContain("kubectl create namespace missing-ns");
+
+    const missingRaw = mapNodeDebugError('namespaces "missing-ns" not found', "missing-ns");
+    expect(missingRaw).toContain("missing-ns");
+    expect(missingRaw).toContain("kubectl create namespace missing-ns");
+
+    // Non-PSA/non-missing errors pass through unchanged
+    expect(mapNodeDebugError("some other error", "default")).toBe("some other error");
+    expect(mapNodeDebugError("", "default")).toBe("");
   });
 
   it("formats cleanup states including ephemeral persistence note", () => {

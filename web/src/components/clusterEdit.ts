@@ -6,7 +6,7 @@ import type { JSX } from "solid-js";
 import type { AdminCluster, ClusterBody } from "../api";
 import { clusterBody, formOf, formProblems, type ClusterForm, type FormField } from "../clusters";
 
-export type BuiltinClusterEditTabId = "general" | "access" | "look" | "metrics" | "rightsizing" | "ai" | "rbac";
+export type BuiltinClusterEditTabId = "general" | "access" | "look" | "metrics" | "debug" | "rightsizing" | "ai" | "rbac";
 export type ClusterEditTabId = BuiltinClusterEditTabId | "alerts";
 
 export interface ClusterEditTabCtx {
@@ -56,6 +56,7 @@ export const CLUSTER_EDIT_TABS: readonly ClusterEditTabDef[] = [
   { id: "general", label: "General", shortcut: "e", visible: () => true },
   { id: "access", label: "Access", shortcut: "x", visible: () => true },
   { id: "metrics", label: "Metrics source", shortcut: "p", visible: () => true },
+  { id: "debug", label: "Debug", visible: () => true },
 ];
 
 /** Ordered tabs visible for a cluster and caller role, including any visible extra tabs. */
@@ -122,8 +123,8 @@ export function generalBody(f: ClusterForm, restricted: boolean, force = false):
   return clusterBody({ ...f, label: "", color: "" }, true, force, { label: "", color: "" });
 }
 
-const REMOTE_ORDER: readonly ClusterEditTabId[] = ["general", "look", "rightsizing", "ai", "access", "metrics", "alerts"];
-const PRIMARY_ORDER: readonly ClusterEditTabId[] = ["look", "rightsizing", "ai", "access", "metrics", "alerts", "general"];
+const REMOTE_ORDER: readonly ClusterEditTabId[] = ["general", "look", "rightsizing", "ai", "access", "metrics", "debug", "alerts"];
+const PRIMARY_ORDER: readonly ClusterEditTabId[] = ["look", "rightsizing", "ai", "access", "metrics", "debug", "alerts", "general"];
 
 /**
  * Safe API save order for dirty tabs:
@@ -181,6 +182,11 @@ export function saveFlashText(
       case "ai":
         return {
           text: `AI assistant models of ${clusterId} saved`,
+          kind: "info",
+        };
+      case "debug":
+        return {
+          text: `debug settings of ${clusterId} saved`,
           kind: "info",
         };
     }

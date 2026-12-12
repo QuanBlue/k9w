@@ -528,13 +528,14 @@ describe("DebugDialog", () => {
 
     dispose();
 
-    // Node mode shows node mode help line
+    // Node mode shows node mode help line, configured namespace, and maps PSA/missing-namespace errors
     const nodeRoot = createNode("root");
     const disposeNode = render(
       () =>
         createComponent(DebugDialog as any, {
           target: { kind: "node", name: "worker-1" },
-          features: { ...BASE_FEATURES, node: true },
+          features: { ...BASE_FEATURES, node: true, nodeNamespace: "ops-debug" },
+          error: 'pods "k9w-node-1" is forbidden: violates PodSecurity "restricted:latest"',
           onStart: vi.fn(),
           onClose: vi.fn(),
         }) as any,
@@ -543,6 +544,28 @@ describe("DebugDialog", () => {
     const nodeModeHelp = findAll(nodeRoot, "div").find((d) => d.props["data-dbg-help"] === "mode");
     expect(textOf(nodeModeHelp!)).toContain("/host");
     expect(textOf(nodeModeHelp!)).toContain("admin only");
+    const nodeNs = findAll(nodeRoot, "span").find((s) => s.props["data-dbg-node-ns"] === "ops-debug");
+    expect(textOf(nodeNs!)).toBe("ops-debug");
+    const errEl = findAll(nodeRoot, "p").find((p) => p.props["data-dbg-error"] !== undefined);
+    expect(textOf(errEl!)).toContain("ops-debug");
+    expect(textOf(errEl!)).toContain("pod-security.kubernetes.io/enforce=privileged");
     disposeNode();
+
+    const missingRoot = createNode("root");
+    const disposeMissing = render(
+      () =>
+        createComponent(DebugDialog as any, {
+          target: { kind: "node", name: "worker-1" },
+          features: { ...BASE_FEATURES, node: true, nodeNamespace: "no-such-ns" },
+          error: 'namespaces "no-such-ns" not found',
+          onStart: vi.fn(),
+          onClose: vi.fn(),
+        }) as any,
+      missingRoot,
+    );
+    const missingErr = findAll(missingRoot, "p").find((p) => p.props["data-dbg-error"] !== undefined);
+    expect(textOf(missingErr!)).toContain("no-such-ns");
+    expect(textOf(missingErr!)).toContain("kubectl create namespace no-such-ns");
+    disposeMissing();
   });
 });

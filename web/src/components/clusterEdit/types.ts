@@ -5,6 +5,9 @@ import type {
   AdminCluster,
   ClusterAIBody,
   ClusterAIView,
+  ClusterDebugBody,
+  ClusterDebugTestResult,
+  ClusterDebugView,
   ClusterTest,
   MetricsBody,
   MetricsTest,
@@ -105,6 +108,10 @@ export interface ClusterEditModalProps {
   onSaveSizing: (enabled: boolean) => Promise<{ enabled?: boolean; error?: string }>;
   onLoadAI?: () => Promise<ClusterAIView>;
   onSaveAI?: (body: ClusterAIBody) => Promise<{ view?: ClusterAIView; error?: string }>;
+  onLoadDebug?: () => Promise<ClusterDebugView>;
+  onSaveDebug?: (body: ClusterDebugBody) => Promise<{ view?: ClusterDebugView; error?: string }>;
+  onTestDebug?: (nodeNamespace?: string) => Promise<ClusterDebugTestResult>;
+  onOpenSetting?: (key: string) => void;
   onMarkRbacApplied: () => Promise<boolean>;
   onSaved: (ev: ClusterEditSavedEvent) => void;
   onFlash?: (text: string, kind?: "info" | "warn" | "err") => void;

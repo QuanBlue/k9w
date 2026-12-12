@@ -129,13 +129,13 @@ export function ShellView(props: { route: Route }): JSX.Element {
       void requestStepUp().then((ok) => {
         if (!alive) return;
         if (ok) open();
-        else if (isDebug()) endDebug(debugErrorText(f.code, f.message, f.reason), "err", f.cleanup);
+        else if (isDebug()) endDebug(debugErrorText(f.code, f.message, f.reason, env.me.features.debug?.nodeNamespace), "err", f.cleanup);
         else ended("shell needs a recent two-factor verification (step-up cancelled)");
       });
       return;
     }
     if (isDebug()) {
-      return endDebug(debugErrorText(f.code, f.message, f.reason), "err", f.cleanup);
+      return endDebug(debugErrorText(f.code, f.message, f.reason, env.me.features.debug?.nodeNamespace), "err", f.cleanup);
     }
     if (f.reason === "feature_disabled") return ended("shell is disabled on this server (features.exec is false)");
     if (f.reason === "disconnected") return ended("session ended: connection to the server was lost");

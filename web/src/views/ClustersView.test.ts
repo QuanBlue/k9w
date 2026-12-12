@@ -29,6 +29,10 @@ const h = vi.hoisted(() => ({
   putClusterSizing: vi.fn(),
   getClusterAI: vi.fn(),
   putClusterAI: vi.fn(),
+  getClusterDebug: vi.fn(),
+  putClusterDebug: vi.fn(),
+  testClusterDebug: vi.fn(),
+  getMe: vi.fn(),
   listAlertsOverview: vi.fn(),
   withStepUp: vi.fn((fn: () => Promise<unknown>) => fn()),
   focusGrid: vi.fn(),
@@ -66,6 +70,10 @@ vi.mock("../api", async (orig) => ({
   putClusterSizing: (...a: unknown[]) => h.putClusterSizing(...a),
   getClusterAI: (...a: unknown[]) => h.getClusterAI(...a),
   putClusterAI: (...a: unknown[]) => h.putClusterAI(...a),
+  getClusterDebug: (...a: unknown[]) => h.getClusterDebug(...a),
+  putClusterDebug: (...a: unknown[]) => h.putClusterDebug(...a),
+  testClusterDebug: (...a: unknown[]) => h.testClusterDebug(...a),
+  getMe: (...a: unknown[]) => h.getMe(...a),
 }));
 
 vi.mock("./alerts/api", async (orig) => ({
@@ -909,5 +917,57 @@ describe("ClustersView notices, glossary and read-only modal", () => {
     drt();
     takeClusterEditPreset();
     tr.dispose();
+  });
+
+  it("wires ClusterEditModal Debug tab load/save/test/openSetting and refreshes /api/me on debug save", async () => {
+    const prod = makeCluster({ id: "prod" });
+    h.listAdminClusters.mockResolvedValue({ clusters: [prod], writable: true });
+    h.getClusterDebug.mockResolvedValueOnce({
+      enabled: false,
+      nodeEnabled: false,
+      nodeNamespace: "default",
+      source: "default",
+      execEnabled: true,
+      globalEnabled: true,
+      writable: true,
+      canEdit: true,
+    });
+    h.putClusterDebug.mockResolvedValueOnce({
+      enabled: true,
+      nodeEnabled: true,
+      nodeNamespace: "ops-debug",
+      source: "web",
+      execEnabled: true,
+      globalEnabled: true,
+      writable: true,
+      canEdit: true,
+    });
+    h.testClusterDebug.mockResolvedValueOnce({ cluster: "prod", nodeNamespace: "ops-debug", ok: true, checks: [] });
+    h.getMe.mockResolvedValueOnce({ auth: true, user: "admin", groups: ["k9w:super-admin"] });
+
+    const t = setup();
+    await vi.advanceTimersByTimeAsync(10);
+    t.view().act({ action: "clusterEdit" } as Binding, {} as KeyboardEvent);
+
+    const loaded = await h.editModalProps.onLoadDebug();
+    expect(h.getClusterDebug).toHaveBeenCalledWith("prod");
+    expect(loaded.nodeNamespace).toBe("default");
+
+    const saved = await h.editModalProps.onSaveDebug({ enabled: true, nodeEnabled: true, nodeNamespace: "ops-debug" });
+    expect(h.putClusterDebug).toHaveBeenCalledWith("prod", { enabled: true, nodeEnabled: true, nodeNamespace: "ops-debug" });
+    expect(saved.view.enabled).toBe(true);
+
+    const tested = await h.editModalProps.onTestDebug("ops-debug");
+    expect(h.testClusterDebug).toHaveBeenCalledWith("prod", "ops-debug");
+    expect(tested.ok).toBe(true);
+
+    h.editModalProps.onSaved({ saved: ["debug"], allDone: true });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.getMe).toHaveBeenCalledWith({ background: true, cluster: "prod" });
+
+    h.editModalProps.onOpenSetting("feature-debug");
+    expect(takeSettingFocus()).toBe("feature-debug");
+    expect(t.navigate).toHaveBeenCalledWith(adminRoute("server"));
+    t.dispose();
   });
 });

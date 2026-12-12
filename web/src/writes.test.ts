@@ -120,6 +120,7 @@ describe("server flags", () => {
     const dbgOff = disabledReason("debug", pods, { ...all, exec: true, debug: { ...dbg, enabled: false } });
     expect(dbgOff).toContain("feature-debug");
     expect(dbgOff).toContain("Admin > Server > Debug");
+    expect(dbgOff).toContain("Admin > Clusters > Edit > Debug");
     expect(disabledReason("debug", pods, { ...all, exec: true, debug: dbg })).toBeNull();
     expect(hiddenActions(pods, { ...all, exec: true })).toContain("debug");
     expect(hiddenActions(pods, { ...all, exec: true, debug: dbg })).not.toContain("debug");
@@ -127,11 +128,10 @@ describe("server flags", () => {
     expect(disabledReason("nodeDebug", nodes, { ...all, exec: false, debug: dbg })).toContain("feature-exec");
     const nodeMasterOff = disabledReason("nodeDebug", nodes, { ...all, exec: true, debug: { ...dbg, enabled: false } });
     expect(nodeMasterOff).toContain("feature-debug");
-    expect(nodeMasterOff).toContain("debug-node-enabled");
     expect(nodeMasterOff).toContain("Admin > Server > Debug");
+    expect(nodeMasterOff).toContain("Admin > Clusters > Edit > Debug");
     const nodeOff = disabledReason("nodeDebug", nodes, { ...all, exec: true, debug: { ...dbg, node: false } });
-    expect(nodeOff).toContain("debug-node-enabled");
-    expect(nodeOff).toContain("Admin > Server > Debug");
+    expect(nodeOff).toContain("Admin > Clusters > Edit > Debug");
     expect(disabledReason("nodeDebug", nodes, { ...all, exec: true, debug: dbg })).toBeNull();
     expect(hiddenActions(nodes, { ...all, exec: true, debug: { ...dbg, node: false } })).toContain("nodeDebug");
     expect(hiddenActions(nodes, { ...all, exec: true, debug: dbg })).not.toContain("nodeDebug");

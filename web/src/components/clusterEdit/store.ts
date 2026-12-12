@@ -7,7 +7,7 @@ import { isDirty } from "../../dirty";
 import { initialTabFor, resolveTabId, visibleTabsFor, type ClusterEditTabId } from "../clusterEdit";
 import type { RbacActs } from "../RbacDialog";
 import { saveClusterEdit } from "./save";
-import { createAccessSlice, createAISlice, createGeneralSlice, createMetricsSlice, createSizingSlice } from "./slices";
+import { createAccessSlice, createAISlice, createDebugSlice, createGeneralSlice, createMetricsSlice, createSizingSlice } from "./slices";
 import type { ClusterEditModalProps } from "./types";
 
 /** Creates the full ClusterEditModal store inside the modal's reactive owner. */
@@ -55,6 +55,7 @@ export function createClusterEditStore(props: ClusterEditModalProps) {
   const lookDirty = createMemo(() => clusterEditable() && isDirty(lookInit(), { label: lookLabel(), color: lookColor() }));
 
   const met = createMetricsSlice(props, primary, restricted, writable, busy, setSaveSummary);
+  const dbg = createDebugSlice(props, restricted, writable, busy, setSaveSummary);
   const sz = createSizingSlice(props, restricted, setSaveSummary);
   const ai = createAISlice(props, restricted, setSaveSummary);
   const generalDirty = createMemo(() => gen.genConnDirty() || lookDirty() || sz.sizingDirty() || ai.aiDirty());
@@ -80,6 +81,8 @@ export function createClusterEditStore(props: ClusterEditModalProps) {
         return ac.accessDirty();
       case "metrics":
         return met.metricsDirty();
+      case "debug":
+        return dbg.debugDirty();
       default:
         return extraTab(id)?.dirty() ?? false;
     }
@@ -100,6 +103,8 @@ export function createClusterEditStore(props: ClusterEditModalProps) {
         return ac.acErr() !== "";
       case "metrics":
         return met.metricsErr() !== "" || met.metricsLoadErr() !== "";
+      case "debug":
+        return dbg.debugErr() !== "" || dbg.debugLoadErr() !== "";
       default:
         return !!(extraErrs()[id] || extraTab(id)?.error?.());
     }
@@ -114,6 +119,7 @@ export function createClusterEditStore(props: ClusterEditModalProps) {
       ai.ensureAI();
     } else if (id === "access") ac.ensureAccessHints();
     else if (id === "metrics") met.ensureMetrics();
+    else if (id === "debug") dbg.ensureDebug();
   }
 
   function selectTab(id: ClusterEditTabId, focusTab = false) {
@@ -177,6 +183,7 @@ export function createClusterEditStore(props: ClusterEditModalProps) {
     setLookColor(lookInit().color);
     setLookErr("");
     met.discardMetrics();
+    dbg.discardDebug();
     sz.discardSizing();
     ai.discardAI();
     for (const t of props.extraTabs ?? []) t.discard?.();
@@ -208,6 +215,7 @@ export function createClusterEditStore(props: ClusterEditModalProps) {
       gen,
       ac,
       met,
+      dbg,
       sz,
       ai,
     });
@@ -216,8 +224,10 @@ export function createClusterEditStore(props: ClusterEditModalProps) {
     ...gen,
     ...ac,
     ...met,
+    ...dbg,
     ...sz,
     ...ai,
+    openSetting: props.onOpenSetting,
     cluster: () => props.cluster,
     restricted,
     primary,

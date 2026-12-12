@@ -15,6 +15,7 @@ import { createMemo, For, onMount, Show, type JSX } from "solid-js";
 import { isTypingTarget } from "../keys";
 import { dirtyStatusText, stepTab, tabIndexFromKey } from "./clusterEdit";
 import { AccessTab } from "./clusterEdit/AccessTab";
+import { DebugTab } from "./clusterEdit/DebugTab";
 import { GeneralTab } from "./clusterEdit/GeneralTab";
 import { MetricsTab } from "./clusterEdit/MetricsTab";
 import { createClusterEditStore } from "./clusterEdit/store";
@@ -155,7 +156,7 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
           </Show>
           <Show when={store.configManaged()}>
             <div class="cl-readonly ce-readonly" role="note" aria-label="Managed by configuration file">
-              Managed by <code>--clusters-config</code> (Helm <code>clusters.remote</code>). Name, credentials, label &amp; colour, and access are read-only here; update them in your Helm values. Connection test, RBAC YAML, Metrics source, Right-sizing, and Alerts remain available.
+              Managed by <code>--clusters-config</code> (Helm <code>clusters.remote</code>). Name, credentials, label &amp; colour, and access are read-only here; update them in your Helm values. Connection test, RBAC YAML, Metrics source, Debug, Right-sizing, and Alerts remain available.
             </div>
           </Show>
 
@@ -215,6 +216,11 @@ export function ClusterEditModal(props: ClusterEditModalProps): JSX.Element {
               {/* ---- Metrics source ---- */}
               <Show when={store.active() === "metrics"}>
                 <MetricsTab store={store} />
+              </Show>
+
+              {/* ---- Debug ---- */}
+              <Show when={store.active() === "debug"}>
+                <DebugTab store={store} />
               </Show>
 
               {/* ---- Extra pluggable tabs (e.g. per-cluster Alerts) ---- */}

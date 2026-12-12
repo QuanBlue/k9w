@@ -27,6 +27,7 @@ import {
   type PodContainerInfo,
 } from "../debug";
 import type { DebugMode } from "../ws/protocol";
+import { mapNodeDebugError } from "../ws/errors";
 import type { DebugLaunch } from "../writes";
 import "./debug.css";
 
@@ -35,6 +36,8 @@ export type { DebugTarget };
 export interface DebugDialogProps {
   target: DebugTarget;
   features: DebugFeatures;
+  /** Optional API or WebSocket refusal error to surface clearly inside the dialog (e.g. Pod Security or missing namespace in node mode). */
+  error?: { code?: number; message: string; reason?: string } | string | null;
   onStart: (msg: DebugLaunch) => void;
   onClose: () => void;
 }
@@ -112,6 +115,13 @@ export default function DebugDialog(props: DebugDialogProps): JSX.Element {
   });
 
   const problem = () => debugFormError(formState());
+  const nodeNS = () => props.features.nodeNamespace?.trim() || "default";
+  const mappedError = () => {
+    const err = props.error;
+    if (!err) return "";
+    if (!isNode) return typeof err === "string" ? err : err.message;
+    return mapNodeDebugError(typeof err === "string" ? { message: err } : err, nodeNS());
+  };
 
   const title = () =>
     isNode
@@ -169,6 +179,16 @@ export default function DebugDialog(props: DebugDialogProps): JSX.Element {
             />
           </Show>
           <div class="dbg-help" data-dbg-help="mode">{DEBUG_MODE_HELP[isNode ? "node" : mode()]}</div>
+
+          <Show when={isNode}>
+            <span class="dbg-label">Namespace:</span>
+            <span class="dbg-static" data-dbg-node-ns={nodeNS()}>
+              {nodeNS()}
+            </span>
+            <div class="dbg-help" data-dbg-help="node-namespace">
+              Configured per cluster in Admin &gt; Clusters &gt; Edit &gt; Debug.
+            </div>
+          </Show>
 
           <label for="dbg-image">Image:</label>
           <Show
@@ -321,6 +341,13 @@ export default function DebugDialog(props: DebugDialogProps): JSX.Element {
         </Show>
         <Show when={profile() === "sysadmin"}>
           <p class="confirm-warn">The sysadmin profile runs the debug container privileged.</p>
+        </Show>
+        <Show when={mappedError()}>
+          {(err) => (
+            <p class="confirm-warn" role="alert" data-dbg-error="">
+              {err()}
+            </p>
+          )}
         </Show>
         <Show when={problem()}>
           {(err) => (

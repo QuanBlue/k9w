@@ -1723,11 +1723,15 @@ describe("SettingsSection: the last rows", () => {
       setting({ key: "feature-debug", group: "debug", kind: "bool", value: "false", default: "false", help: "Master debug switch." }),
       setting({ key: "debug-images", group: "debug", kind: "json-list", value: defaultImgs, default: defaultImgs, help: "Allowed debug images." }),
       setting({ key: "debug-sysadmin-profile", group: "debug", kind: "bool", value: "false", default: "false", help: "Offer privileged sysadmin profile." }),
-      setting({ key: "debug-node-enabled", group: "debug", kind: "bool", value: "false", default: "false", help: "Node debug (admin only)." }),
-      setting({ key: "debug-node-namespace", group: "debug", kind: "string", value: "default", default: "default", help: "Namespace for node debug pods." }),
       setting({ key: "debug-pod-ttl", group: "debug", kind: "duration", value: "1h0m0s", default: "1h0m0s", help: "TTL of copy/node debug pods." }),
     ];
-    h.getSettings.mockResolvedValueOnce({ settings: debugSettings, restartedAt: "t1", file: "/data/settings.json", pending: null });
+    h.getSettings.mockResolvedValueOnce({
+      settings: debugSettings,
+      restartedAt: "t1",
+      file: "/data/settings.json",
+      pending: null,
+      debugSweeper: { enabled: false },
+    });
 
     let st!: ReturnType<typeof createSettingsStore>;
     const root = createNode("root");
@@ -1748,30 +1752,32 @@ describe("SettingsSection: the last rows", () => {
     const hasRow = (key: string) => findAll(root, "div").some((d) => d.props.id === `set-row-${key}`);
     const rowOf = (key: string) => findAll(root, "div").find((d) => d.props.id === `set-row-${key}`);
 
-    // Debug heading renders; with feature-debug OFF, only feature-debug is shown and children stay hidden
+    // Debug heading renders; with feature-debug OFF, only feature-debug (and read-only sweeper block) is shown; node settings are gone
     const headings = findAll(root, "h3").map((x) => textOf(x));
     expect(headings).toContain("Debug");
     expect(hasRow("feature-debug")).toBe(true);
-    for (const child of ["debug-images", "debug-sysadmin-profile", "debug-node-enabled", "debug-node-namespace", "debug-pod-ttl"]) {
+    expect(hasRow("debug-node-enabled")).toBe(false);
+    expect(hasRow("debug-node-namespace")).toBe(false);
+    for (const child of ["debug-images", "debug-sysadmin-profile", "debug-pod-ttl"]) {
       expect(hasRow(child)).toBe(false);
     }
+    const sweeperRow = rowOf("debug-sweeper");
+    expect(sweeperRow).toBeDefined();
+    expect(textOf(sweeperRow!)).toContain("Sweeper: off");
+    expect(textOf(sweeperRow!)).toContain("debug.sweeper.enabled");
+    expect(findAll(sweeperRow!, "input")).toHaveLength(0);
 
-    // Toggling feature-debug ON (unsaved) immediately reveals level-1 children (visually nested); debug-node-namespace waits for debug-node-enabled
+    // Toggling feature-debug ON (unsaved) immediately reveals level-1 children (visually nested)
     const featDbg = debugSettings.find((s) => s.key === "feature-debug")!;
-    const nodeEn = debugSettings.find((s) => s.key === "debug-node-enabled")!;
     st.edit(featDbg, "true");
-    for (const child of ["debug-images", "debug-sysadmin-profile", "debug-node-enabled", "debug-pod-ttl"]) {
+    for (const child of ["debug-images", "debug-sysadmin-profile", "debug-pod-ttl"]) {
       expect(hasRow(child)).toBe(true);
       expect(rowOf(child)?.props["data-depth"]).toBe("1");
     }
+    expect(hasRow("debug-node-enabled")).toBe(false);
     expect(hasRow("debug-node-namespace")).toBe(false);
     // Untouched child settings are NOT in changes()
     expect(st.changes().map((c) => c.key)).toEqual(["feature-debug"]);
-
-    // Toggling debug-node-enabled ON immediately reveals debug-node-namespace at depth 2
-    st.edit(nodeEn, "true");
-    expect(hasRow("debug-node-namespace")).toBe(true);
-    expect(rowOf("debug-node-namespace")?.props["data-depth"]).toBe("2");
 
     const rowInputs = () => findAll(root, "input").filter((i) => String(i.props.class ?? "").includes("dbg-img-ref"));
     const descInputs = () => findAll(root, "input").filter((i) => String(i.props.class ?? "").includes("dbg-img-desc"));
@@ -1822,18 +1828,14 @@ describe("SettingsSection: the last rows", () => {
       "registry.local/tools:1",
     ]);
 
-    // Bad namespace and below-min TTL also trigger inline validation
-    const nsSet = debugSettings.find((s) => s.key === "debug-node-namespace")!;
+    // Below-min TTL triggers inline validation
     const ttlSet = debugSettings.find((s) => s.key === "debug-pod-ttl")!;
-    st.edit(nsSet, "Bad_NS");
-    expect(textOf(root)).toContain("lowercase");
     st.edit(ttlSet, "4m0s");
     expect(textOf(root)).toContain("between 5 min and 24 h");
 
     // Toggling feature-debug OFF hides children while keeping their edits; invalid hidden edit still blocks Save
     st.edit(featDbg, "false");
     expect(hasRow("debug-images")).toBe(false);
-    expect(hasRow("debug-node-namespace")).toBe(false);
     expect(hasRow("debug-pod-ttl")).toBe(false);
     view().act({ action: "settingSave" } as Binding, {} as KeyboardEvent);
     await vi.advanceTimersByTimeAsync(10);
@@ -1841,7 +1843,6 @@ describe("SettingsSection: the last rows", () => {
 
     // Toggling feature-debug back ON shows the preserved edited child values
     st.edit(featDbg, "true");
-    expect(hasRow("debug-node-namespace")).toBe(true);
     expect(rowInputs().map((i) => i.props.value)).toEqual([
       "nicolaka/netshoot:v0.13",
       "busybox:1.36",
@@ -1849,13 +1850,10 @@ describe("SettingsSection: the last rows", () => {
     ]);
 
     // Fix values -> Save opens summary with structured payload, Discard clears all edits and hides children again
-    st.edit(nsSet, "kube-debug");
     st.edit(ttlSet, "2h0m0s");
     expect(st.changes().map((c) => c.key)).toEqual([
       "feature-debug",
       "debug-images",
-      "debug-node-enabled",
-      "debug-node-namespace",
       "debug-pod-ttl",
     ]);
     expect(st.changes().find((c) => c.key === "debug-images")?.to).toBe(
@@ -1911,6 +1909,50 @@ describe("SettingsSection: the last rows", () => {
     expect(textOf(root)).toContain("basic shell tools");
     expect(textOf(root)).toContain("alpine:3.21");
     expect(findAll(root, "input")).toHaveLength(0);
+    dispose();
+  });
+
+  it("renders read-only Sweeper status block when enabled with stats and last error", async () => {
+    const { env } = makeEnv(["k9w:super-admin"]);
+    h.getSettings.mockResolvedValueOnce({
+      settings: [setting({ key: "feature-debug", group: "debug", kind: "bool", value: "true", default: "false", help: "Master debug switch." })],
+      restartedAt: "t1",
+      file: "/data/settings.json",
+      pending: null,
+      debugSweeper: {
+        enabled: true,
+        lastRun: "2026-12-12T12:00:00Z",
+        lastRemoved: 2,
+        totalRemoved: 7,
+        lastError: "list failed: timeout",
+      },
+    });
+    let st!: ReturnType<typeof createSettingsStore>;
+    const root = createNode("root");
+    const dispose = render(
+      () =>
+        createComponent(EnvCtx.Provider as any, {
+          value: env,
+          get children() {
+            st = createSettingsStore(env);
+            void st.reload();
+            return createComponent(SettingsSection as any, { store: st, section: "server" });
+          },
+        }) as any,
+      root,
+    );
+    await vi.advanceTimersByTimeAsync(20);
+    const sweeperRow = findAll(root, "div").find((d) => d.props.id === "set-row-debug-sweeper");
+    expect(sweeperRow).toBeDefined();
+    const txt = textOf(sweeperRow!);
+    expect(txt).toContain("Sweeper: on");
+    expect(txt).toContain("debug.sweeper.enabled");
+    expect(txt).toContain("Last run:");
+    expect(txt).toContain("Pods removed (last run): 2");
+    expect(txt).toContain("Total since start: 7");
+    expect(txt).toContain("Last error: list failed: timeout");
+    expect(findAll(sweeperRow!, "input")).toHaveLength(0);
+    expect(findAll(sweeperRow!, "button")).toHaveLength(0);
     dispose();
   });
 });

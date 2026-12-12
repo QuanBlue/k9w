@@ -12,7 +12,6 @@ import { ADMIN_GROUP, listUsers, type SettingInfo, type SettingSource } from "..
 import {
   cidrListProblem,
   debugImageListProblem,
-  debugNamespaceProblem,
   durationProblems,
   groupOptions,
   groupsOf,
@@ -33,7 +32,7 @@ import {
   visibleAncestor,
   type SettingsSection as SectionId,
 } from "../adminSettings";
-import { isValidTimezone, timezoneOptions } from "../timezone";
+import { formatLocaleDateTime, isValidTimezone, timezoneOptions } from "../timezone";
 import { ConfirmDialog, LeaveDialog, moveBetweenButtons } from "../components/Dialogs";
 import { Banner, Frame } from "../components/Frame";
 import { Select } from "../components/Select";
@@ -424,10 +423,6 @@ export function SettingsSection(props: {
     }
     if (s.key === "debug-images") {
       const p = debugImageListProblem(e);
-      return p ? `${p}.` : "";
-    }
-    if (s.key === "debug-node-namespace") {
-      const p = debugNamespaceProblem(e);
       return p ? `${p}.` : "";
     }
     if (s.key === "timezone" && !isValidTimezone(e)) {
@@ -981,6 +976,57 @@ export function SettingsSection(props: {
                   );
                 }}
               </For>
+              <Show when={g.group === "debug" && st.state()?.debugSweeper}>
+                {(sw) => {
+                  const lastRunText = () => {
+                    const lr = sw().lastRun;
+                    if (!lr) return "not run yet";
+                    const d = new Date(lr);
+                    return Number.isNaN(d.getTime()) ? lr : formatLocaleDateTime(d);
+                  };
+                  return (
+                    <div
+                      id="set-row-debug-sweeper"
+                      class="set-row set-row-info set-sweeper"
+                      role="region"
+                      aria-label="Debug pod sweeper status"
+                      data-debug-sweeper=""
+                    >
+                      <span class="set-mark" aria-hidden="true" />
+                      <div class="set-id">
+                        <div class="set-head">
+                          <span class="set-key">
+                            Sweeper:{" "}
+                            <span
+                              class="set-value"
+                              classList={{ "set-val-on": sw().enabled, "set-val-off": !sw().enabled }}
+                            >
+                              {sw().enabled ? "on" : "off"}
+                            </span>
+                          </span>
+                          <span class="set-src set-src-helm">read-only</span>
+                        </div>
+                        <div class="set-sub">
+                          <span class="set-help">
+                            Set by Helm <code>debug.sweeper.enabled</code> (needs RBAC the chart grants). Not editable on the web.
+                          </span>
+                          <Show when={sw().enabled}>
+                            <span class="set-meta" data-debug-sweeper-stats="">
+                              Last run: {lastRunText()} · Pods removed (last run): {sw().lastRemoved} · Total since start: {sw().totalRemoved}
+                            </span>
+                          </Show>
+                          <Show when={sw().lastError}>
+                            <span class="set-problem" role="alert" data-debug-sweeper-err="">
+                              Last error: {sw().lastError}
+                            </span>
+                          </Show>
+                        </div>
+                      </div>
+                      <span class="set-act" />
+                    </div>
+                  );
+                }}
+              </Show>
               <Show when={gi() === groups().length - 1}>
                 <For each={props.settingsAfterRows ?? []}>{renderCustomRow}</For>
               </Show>

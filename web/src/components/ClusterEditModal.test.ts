@@ -1,6 +1,16 @@
 import { createSignal, type JSX } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AdminCluster, ClusterAIView, ClusterTest, MetricsTest, MetricsView, SettingInfo, SizingSwitch } from "../api";
+import type {
+  AdminCluster,
+  ClusterAIView,
+  ClusterDebugTestResult,
+  ClusterDebugView,
+  ClusterTest,
+  MetricsTest,
+  MetricsView,
+  SettingInfo,
+  SizingSwitch,
+} from "../api";
 import { createComponent, createNode, findAll, render, textOf } from "../test/renderer";
 import { ClusterEditModal, type ClusterEditModalProps } from "./ClusterEditModal";
 import type { ClusterEditExtraTab } from "./clusterEdit";
@@ -208,6 +218,40 @@ function makeProps(overrides: Partial<ClusterEditModalProps> = {}): ClusterEditM
         writable: true,
       },
     })),
+    onLoadDebug: vi.fn(async (): Promise<ClusterDebugView> => ({
+      enabled: false,
+      nodeEnabled: false,
+      nodeNamespace: "default",
+      source: "default",
+      execEnabled: true,
+      globalEnabled: true,
+      writable: true,
+      canEdit: true,
+    })),
+    onSaveDebug: vi.fn(async (body) => ({
+      view: {
+        enabled: body.enabled,
+        nodeEnabled: body.nodeEnabled,
+        nodeNamespace: body.nodeNamespace || "default",
+        source: "web" as const,
+        execEnabled: true,
+        globalEnabled: true,
+        writable: true,
+        canEdit: true,
+      },
+    })),
+    onTestDebug: vi.fn(async (ns?: string): Promise<ClusterDebugTestResult> => ({
+      cluster: "prod",
+      nodeNamespace: ns || "default",
+      ok: true,
+      checks: [
+        { id: "namespace_exists", label: "Namespace exists", status: "ok", message: `namespace "${ns || "default"}" exists` },
+        { id: "namespace_protected", label: "Not protected in k9w", status: "ok", message: `namespace "${ns || "default"}" is not protected in k9w` },
+        { id: "pod_security", label: "Pod Security Admission", status: "ok", message: "no pod-security.kubernetes.io/enforce label (allows privileged/hostPID node debug pods)" },
+        { id: "editor_rbac", label: "Editor RBAC (pods/ephemeralcontainers)", status: "ok", message: "cluster editor identity can create pods/ephemeralcontainers" },
+      ],
+    })),
+    onOpenSetting: vi.fn(),
     onMarkRbacApplied: vi.fn(async () => true),
     onSaved: vi.fn(),
     onFlash: vi.fn(),
@@ -242,12 +286,13 @@ function mount(overrides: Partial<ClusterEditModalProps> = {}) {
 }
 
 describe("ClusterEditModal: roles, tab switching, dirty marks, and discard", () => {
-  it("renders 3 built-in tabs for both super-admin and cluster-admin (Right-sizing & AI folded into General)", async () => {
+  it("renders 4 built-in tabs for both super-admin and cluster-admin (Right-sizing & AI folded into General)", async () => {
     const sup = mount({ cluster: remoteCluster });
     expect(sup.tabs().map((t) => textOf(t).replace(/\s+/g, " ").trim())).toEqual([
       "1 General",
       "2 Access",
       "3 Metrics source",
+      "4 Debug",
     ]);
     // Footer has ONLY Save and Discard
     expect(sup.btn("Save")).toBeDefined();
@@ -269,6 +314,7 @@ describe("ClusterEditModal: roles, tab switching, dirty marks, and discard", () 
       "1 General",
       "2 Access",
       "3 Metrics source",
+      "4 Debug",
     ]);
     expect(ca.tabs()[0]!.props["aria-selected"]).toBe(true);
     // Connection fieldset disabled, name enabled, Right-sizing/AI hidden
@@ -304,7 +350,7 @@ describe("ClusterEditModal: roles, tab switching, dirty marks, and discard", () 
     m.fireKey("ArrowLeft", { target: tabTarget });
     expect(m.tabs()[1]!.props["aria-selected"]).toBe(true);
     m.fireKey("End", { target: tabTarget });
-    expect(m.tabs()[2]!.props["aria-selected"]).toBe(true);
+    expect(m.tabs()[3]!.props["aria-selected"]).toBe(true);
     m.fireKey("Home", { target: tabTarget });
     expect(m.tabs()[0]!.props["aria-selected"]).toBe(true);
 
@@ -948,10 +994,10 @@ describe("ClusterEditModal: per-tab controls (General credentials, Access shared
     };
 
     const m = mount({ extraTabs: [alertsTab], initialTab: "alerts" });
-    expect(m.tabs().map((t) => textOf(t).trim())).toContain("4 Alerts");
+    expect(m.tabs().map((t) => textOf(t).trim())).toContain("5 Alerts");
 
     setVal("changed");
-    expect(textOf(m.tabs()[3]!)).toContain("*");
+    expect(textOf(m.tabs()[4]!)).toContain("*");
 
     // Validate blocks save
     await m.btn("Save")!.props.onClick();
@@ -1009,7 +1055,7 @@ describe("ClusterEditModal: per-tab controls (General credentials, Access shared
     await Promise.all([p1, p2]);
 
     // Switching to an initially unvisited extra tab marks it visited and renders it
-    m.tabs()[3]!.props.onClick();
+    m.tabs()[4]!.props.onClick();
     expect(findAll(m.root, "alerts-panel")).toHaveLength(1);
 
     // Metrics tab: Test with empty URL shows validation problem; concurrent Test ignores second click
@@ -1277,5 +1323,176 @@ describe("ClusterEditModal: per-tab controls (General credentials, Access shared
     await mAbort.btn("Save")!.props.onClick();
     expect(onSaveMetricsSkipped).not.toHaveBeenCalled();
     mAbort.dispose();
+  });
+
+  it("renders Debug tab: global warnings, switches, namespace validation, save/discard, Test check lines (PSA + RBAC snippet), and cluster-admin read-only Test", async () => {
+    const onOpenSetting = vi.fn();
+    const onSaveDebug = vi.fn(async (body: { enabled: boolean; nodeEnabled: boolean; nodeNamespace: string }) => ({
+      view: {
+        enabled: body.enabled,
+        nodeEnabled: body.nodeEnabled,
+        nodeNamespace: body.nodeNamespace,
+        source: "web" as const,
+        execEnabled: true,
+        globalEnabled: true,
+        writable: true,
+        canEdit: true,
+      },
+    }));
+    const onTestDebug = vi.fn(async (ns?: string): Promise<ClusterDebugTestResult> => ({
+      cluster: "prod",
+      nodeNamespace: ns || "default",
+      ok: false,
+      checks: [
+        { id: "namespace_exists", label: "Namespace exists", status: "ok", message: `namespace "${ns}" exists` },
+        { id: "namespace_protected", label: "Not protected in k9w", status: "ok", message: `namespace "${ns}" is not protected in k9w` },
+        {
+          id: "pod_security",
+          label: "Pod Security Admission",
+          status: "fail",
+          message: `pod-security.kubernetes.io/enforce=restricted refuses privileged/hostPID node debug pods`,
+          fix: `Label the namespace privileged or pick another namespace: kubectl label ns ${ns} pod-security.kubernetes.io/enforce=privileged`,
+        },
+        {
+          id: "editor_rbac",
+          label: "Editor RBAC (pods/ephemeralcontainers)",
+          status: "fail",
+          message: "editor role cannot create pods/ephemeralcontainers",
+          fix: "Apply the generated manifest from Admin > Clusters > Edit > Access > RBAC YAML.",
+          snippet: 'rules:\n  - apiGroups: [""]\n    resources: ["pods/ephemeralcontainers"]\n    verbs: ["create", "update", "patch"]',
+        },
+      ],
+    }));
+
+    // 1. Exec off warning links to feature-exec
+    const mExecOff = mount({
+      initialTab: "debug",
+      onOpenSetting,
+      onLoadDebug: vi.fn(async (): Promise<ClusterDebugView> => ({
+        enabled: false,
+        nodeEnabled: false,
+        nodeNamespace: "default",
+        source: "default",
+        execEnabled: false,
+        globalEnabled: false,
+        writable: true,
+        canEdit: true,
+      })),
+    });
+    await flush();
+    expect(textOf(mExecOff.root)).toContain("feature-exec");
+    mExecOff.btn("Open Admin")!.props.onClick();
+    expect(onOpenSetting).toHaveBeenCalledWith("feature-exec");
+    mExecOff.dispose();
+
+    // 2. Exec on + global feature-debug off warning links to feature-debug, plus edit/validate/test/save/discard
+    const m = mount({
+      initialTab: "debug",
+      onOpenSetting,
+      onSaveDebug,
+      onTestDebug,
+      onLoadDebug: vi.fn(async (): Promise<ClusterDebugView> => ({
+        enabled: false,
+        nodeEnabled: false,
+        nodeNamespace: "default",
+        source: "default",
+        execEnabled: true,
+        globalEnabled: false,
+        writable: true,
+        canEdit: true,
+      })),
+    });
+    await flush();
+
+    expect(textOf(m.root)).toContain("feature-debug");
+    m.btn("Open Admin")!.props.onClick();
+    expect(onOpenSetting).toHaveBeenCalledWith("feature-debug");
+
+    // Edit switches and test invalid namespace blocking Save and Test
+    m.byId("cdbg-enabled")!.props.onChange({ currentTarget: { checked: true } });
+    m.byId("cdbg-node-enabled")!.props.onChange({ currentTarget: { checked: true } });
+    m.byId("cdbg-node-ns")!.props.onInput({ currentTarget: { value: "Bad_NS" } });
+    expect(textOf(m.tabs()[3]!)).toContain("*");
+
+    // Test with invalid namespace shows validation error and does not call API
+    const testBtn = findAll(m.root, "button").find((b) => b.props.id === "cdbg-test")!;
+    await testBtn.props.onClick();
+    expect(onTestDebug).not.toHaveBeenCalled();
+    expect(textOf(m.root)).toContain("lowercase");
+
+    // Save with invalid namespace is blocked
+    await m.btn("Save")!.props.onClick();
+    expect(onSaveDebug).not.toHaveBeenCalled();
+
+    // Fix namespace and run Test
+    m.byId("cdbg-node-ns")!.props.onInput({ currentTarget: { value: "ops-debug" } });
+    await testBtn.props.onClick();
+    expect(onTestDebug).toHaveBeenCalledWith("ops-debug");
+
+    const checkRows = findAll(m.root, "li").filter((li) => typeof li.props["data-debug-check"] === "string");
+    expect(checkRows.map((li) => [li.props["data-debug-check"], li.props["data-status"]])).toEqual([
+      ["namespace_exists", "ok"],
+      ["namespace_protected", "ok"],
+      ["pod_security", "fail"],
+      ["editor_rbac", "fail"],
+    ]);
+    expect(textOf(m.root)).toContain("pod-security.kubernetes.io/enforce=restricted");
+    expect(textOf(m.root)).toContain("kubectl label ns ops-debug pod-security.kubernetes.io/enforce=privileged");
+    expect(textOf(m.root)).toContain('resources: ["pods/ephemeralcontainers"]');
+
+    // Clicking "Open Access > RBAC YAML" switches to Access tab and expands RBAC YAML
+    m.btn("Open Access")!.props.onClick();
+    expect(m.tabs()[1]!.props["aria-selected"]).toBe(true);
+    expect(m.btn("RBAC YAML")!.props["aria-expanded"]).toBe(true);
+
+    // Switch back to Debug, Discard resets edits, then edit and Save succeeds
+    m.tabs()[3]!.props.onClick();
+    m.btn("Discard")!.props.onClick();
+    expect(m.byId("cdbg-enabled")!.props.checked).toBe(false);
+    expect(m.byId("cdbg-node-ns")!.props.value).toBe("default");
+
+    m.byId("cdbg-enabled")!.props.onChange({ currentTarget: { checked: true } });
+    m.byId("cdbg-node-enabled")!.props.onChange({ currentTarget: { checked: true } });
+    m.byId("cdbg-node-ns")!.props.onInput({ currentTarget: { value: "ops-debug" } });
+    await m.btn("Save")!.props.onClick();
+    expect(onSaveDebug).toHaveBeenCalledWith({ enabled: true, nodeEnabled: true, nodeNamespace: "ops-debug" });
+    expect(m.props.onSaved).toHaveBeenCalledWith(expect.objectContaining({ saved: ["debug"], allDone: true }));
+    expect(m.props.onClose).toHaveBeenCalledTimes(1);
+    m.dispose();
+
+    // Cluster-admin (restricted / canEdit=false): switches/fieldset disabled, but Test still works
+    const caTest = vi.fn(async (ns?: string): Promise<ClusterDebugTestResult> => ({
+      cluster: "prod",
+      nodeNamespace: ns || "default",
+      ok: true,
+      checks: [
+        { id: "namespace_exists", label: "Namespace exists", status: "ok", message: "exists" },
+      ],
+    }));
+    const ca = mount({
+      initialTab: "debug",
+      restricted: true,
+      onLoadDebug: vi.fn(async (): Promise<ClusterDebugView> => ({
+        enabled: true,
+        nodeEnabled: false,
+        nodeNamespace: "default",
+        source: "web",
+        execEnabled: true,
+        globalEnabled: true,
+        writable: true,
+        canEdit: false,
+      })),
+      onTestDebug: caTest,
+    });
+    await flush();
+    expect(textOf(ca.root)).toContain("Only members of k9w:super-admin can change per-cluster debug switches");
+    expect(ca.byId("cdbg-enabled")!.props.disabled).toBe(true);
+    expect(ca.byId("cdbg-node-enabled")!.props.disabled).toBe(true);
+    expect(findAll(ca.root, "fieldset").some((f) => f.props.disabled === true)).toBe(true);
+    const caTestBtn = findAll(ca.root, "button").find((b) => b.props.id === "cdbg-test")!;
+    expect(caTestBtn.props.disabled).toBe(false);
+    await caTestBtn.props.onClick();
+    expect(caTest).toHaveBeenCalledWith("default");
+    ca.dispose();
   });
 });

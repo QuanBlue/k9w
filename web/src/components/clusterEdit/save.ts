@@ -2,6 +2,7 @@
 // verifies Metrics source connectivity, and persists tabs in a safe order.
 
 import type { Accessor, Setter } from "solid-js";
+import { debugNamespaceProblem } from "../../adminSettings";
 import { ADMIN_ROWS_ONLY, ceilingProblem, roleName, tableProblem } from "../../access";
 import type { ClusterAIBody, MetricsStored, PromotedLink } from "../../api";
 import { labelProblem, type ClusterForm, type Look } from "../../clusters";
@@ -15,7 +16,7 @@ import {
   type ClusterEditTabId,
 } from "../clusterEdit";
 import type { PrimaryValues } from "../PrimaryDialog";
-import type { AccessSlice, AISlice, GeneralSlice, MetricsSlice, SizingSlice } from "./slices";
+import type { AccessSlice, AISlice, DebugSlice, GeneralSlice, MetricsSlice, SizingSlice } from "./slices";
 import { entriesOf, type ClusterEditModalProps } from "./types";
 
 export interface ClusterEditSaveCtx {
@@ -41,6 +42,7 @@ export interface ClusterEditSaveCtx {
   gen: GeneralSlice;
   ac: AccessSlice;
   met: MetricsSlice;
+  dbg: DebugSlice;
   sz: SizingSlice;
   ai: AISlice;
 }
@@ -107,6 +109,12 @@ function validateDirtyTabs(ctx: ClusterEditSaveCtx, dirty: readonly ClusterEditT
           markInvalid("metrics");
         }
       }
+    } else if (id === "debug") {
+      const p = debugNamespaceProblem(ctx.dbg.debugNodeNS());
+      if (p) {
+        ctx.dbg.setDebugErr(`Node debug namespace: ${p}`);
+        markInvalid("debug");
+      }
     } else if (id !== "rightsizing" && id !== "ai" && id !== "rbac") {
       const msg = ctx.extraTab(id)?.validate?.();
       if (msg) {
@@ -127,6 +135,7 @@ export async function saveClusterEdit(ctx: ClusterEditSaveCtx): Promise<void> {
   ctx.ac.setAcErr("");
   ctx.setLookErr("");
   ctx.met.setMetricsErr("");
+  ctx.dbg.setDebugErr("");
   ctx.sz.setSizingErr("");
   ctx.ai.setAiErr("");
   ctx.setExtraErrs({});
@@ -329,6 +338,35 @@ export async function saveClusterEdit(ctx: ClusterEditSaveCtx): Promise<void> {
           ctx.met.setMetricsTestedKey("");
           ctx.met.setEditingMetricsSecret(false);
           saved.push("metrics");
+        }
+      }
+    } else if (id === "debug") {
+      if (ctx.props.onSaveDebug) {
+        const res = await ctx.props.onSaveDebug({
+          enabled: ctx.dbg.debugEnabled(),
+          nodeEnabled: ctx.dbg.debugNodeEnabled(),
+          nodeNamespace: ctx.dbg.debugNodeNS().trim() || "default",
+        });
+        if (res.error) {
+          ctx.dbg.setDebugErr(res.error);
+          failTab("debug", res.error);
+        } else {
+          if (res.view) {
+            ctx.dbg.applyDebugView(res.view);
+          } else {
+            const cur = ctx.dbg.debugView();
+            ctx.dbg.applyDebugView({
+              enabled: ctx.dbg.debugEnabled(),
+              nodeEnabled: ctx.dbg.debugNodeEnabled(),
+              nodeNamespace: ctx.dbg.debugNodeNS().trim() || "default",
+              source: "web",
+              globalEnabled: cur?.globalEnabled ?? true,
+              execEnabled: cur?.execEnabled ?? true,
+              writable: cur?.writable ?? true,
+              canEdit: cur?.canEdit ?? true,
+            });
+          }
+          saved.push("debug");
         }
       }
     } else {

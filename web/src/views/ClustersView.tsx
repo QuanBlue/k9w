@@ -18,7 +18,9 @@ import {
   errorText,
   failedTest,
   getClusterAI,
+  getClusterDebug,
   getClusterSizing,
+  getMe,
   getMetricsSource,
   isAdmin,
   isSuperAdmin,
@@ -26,8 +28,10 @@ import {
   markRbacApplied,
   putClusterAI,
   putClusterAccess,
+  putClusterDebug,
   putClusterSizing,
   putMetricsSource,
+  testClusterDebug,
   testMetricsSource,
   testNewCluster,
   testStoredCluster,
@@ -36,6 +40,9 @@ import {
   type AdminCluster,
   type ClusterAIBody,
   type ClusterAIView,
+  type ClusterDebugBody,
+  type ClusterDebugTestResult,
+  type ClusterDebugView,
   type ClusterTest,
   type MetricsBody,
   type MetricsTest,
@@ -488,10 +495,27 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
     }
   }
 
+  async function onEditSaveDebug(id: string, body: ClusterDebugBody): Promise<{ view?: ClusterDebugView; error?: string }> {
+    try {
+      const view = await withStepUp(() => putClusterDebug(id, body));
+      return { view };
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "stepup_required") return { error: "cancelled: saving needs a two-factor verification" };
+      return { error: errorText(e).replace(/^\d+ /, "") };
+    }
+  }
+
+  async function onEditTestDebug(id: string, nodeNamespace?: string): Promise<ClusterDebugTestResult> {
+    return withStepUp(() => testClusterDebug(id, nodeNamespace));
+  }
+
   function onEditSaved(cluster: AdminCluster, ev: ClusterEditSavedEvent) {
     load(false);
     if (ev.saved.includes("ai")) {
       void import("../ai/store").then((m) => m.refreshAiInfo());
+    }
+    if (ev.saved.includes("debug")) {
+      void getMe({ background: true, cluster: cluster.id }).catch(() => {});
     }
     if (ev.saved.length > 0) {
       const msg = saveFlashText(cluster.id, ev.saved, TAB_LABELS, {
@@ -706,6 +730,18 @@ export function ClustersView(props: { store: SettingsStore }): JSX.Element {
               onSaveSizing={(en) => onEditSaveSizing(d.cluster.id, en)}
               onLoadAI={() => getClusterAI(d.cluster.id)}
               onSaveAI={(body) => onEditSaveAI(d.cluster.id, body)}
+              onLoadDebug={() => getClusterDebug(d.cluster.id)}
+              onSaveDebug={(body) => onEditSaveDebug(d.cluster.id, body)}
+              onTestDebug={(ns) => onEditTestDebug(d.cluster.id, ns)}
+              onOpenSetting={
+                isSuperAdmin(env.me)
+                  ? (key) => {
+                      close();
+                      presetSettingFocus(key);
+                      env.router.navigate(adminRoute("server"));
+                    }
+                  : undefined
+              }
               onMarkRbacApplied={() => onApplied(d.cluster.id)}
               onSaved={(ev) => onEditSaved(d.cluster, ev)}
               onFlash={env.flash}

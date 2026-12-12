@@ -31,6 +31,8 @@ export interface DebugImage {
 export interface DebugFeatures {
   enabled: boolean;
   node: boolean;
+  /** Configured node debug namespace for this cluster when node debug is enabled. */
+  nodeNamespace?: string;
   images: DebugImage[];
   profiles: DebugProfile[];
 }
@@ -1031,6 +1033,15 @@ export interface PendingSettings {
   secondsLeft: number;
 }
 
+/** Read-only status of the background debug pod sweeper (Helm debug.sweeper.enabled). */
+export interface DebugSweeperStatus {
+  enabled: boolean;
+  lastRun?: string;
+  lastRemoved: number;
+  totalRemoved: number;
+  lastError?: string;
+}
+
 export interface SettingsState {
   settings: SettingInfo[];
   pending: PendingSettings | null;
@@ -1050,6 +1061,8 @@ export interface SettingsState {
   helm?: string;
   /** Admin > Backup in local mode: where the access key is stored (sealed). */
   credentialsFile?: string;
+  /** Read-only status of the optional debug pod sweeper shown in Admin > Server > Debug. */
+  debugSweeper?: DebugSweeperStatus;
 }
 
 export const getSettings = (o: { background?: boolean } = {}) => request<SettingsState>("/api/admin/settings", o);
@@ -1340,6 +1353,52 @@ export interface ClusterAIBody {
 
 export const getClusterAI = (id: string) => request<ClusterAIView>(`${clusterPath(id)}/ai`);
 export const putClusterAI = (id: string, body: ClusterAIBody) => request<ClusterAIView>(`${clusterPath(id)}/ai`, { method: "PUT", body });
+
+// ---- per-cluster debug settings and readiness test (ADR 0027) ----
+
+export interface ClusterDebugView {
+  enabled: boolean;
+  nodeEnabled: boolean;
+  nodeNamespace: string;
+  source: "web" | "deployment" | "default";
+  globalEnabled: boolean;
+  execEnabled: boolean;
+  writable: boolean;
+  canEdit: boolean;
+  updatedAt?: string;
+  by?: string;
+}
+
+export interface ClusterDebugBody {
+  enabled: boolean;
+  nodeEnabled: boolean;
+  nodeNamespace: string;
+}
+
+export interface ClusterDebugTestCheck {
+  id: "namespace_exists" | "namespace_protected" | "pod_security" | "editor_rbac" | string;
+  label: string;
+  status: "ok" | "fail" | "warn";
+  message: string;
+  fix?: string;
+  snippet?: string;
+}
+
+export interface ClusterDebugTestResult {
+  ok: boolean;
+  cluster: string;
+  nodeNamespace: string;
+  checks: ClusterDebugTestCheck[];
+}
+
+export const getClusterDebug = (id: string) => request<ClusterDebugView>(`${clusterPath(id)}/debug`);
+export const putClusterDebug = (id: string, body: ClusterDebugBody) =>
+  request<ClusterDebugView>(`${clusterPath(id)}/debug`, { method: "PUT", body });
+export const testClusterDebug = (id: string, nodeNamespace?: string) =>
+  request<ClusterDebugTestResult>(`${clusterPath(id)}/debug/test`, {
+    method: "POST",
+    body: nodeNamespace ? { nodeNamespace } : {},
+  });
 
 /** The connection test an add or update carried in a 502 cluster_unreachable answer. */
 export function failedTest(e: unknown): ClusterTest | undefined {

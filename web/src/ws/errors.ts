@@ -18,12 +18,40 @@ export function shellErrorText(code: number, message: string): string {
   return `session ended: ${streamErrorText(code, message)}`;
 }
 
+const NS_NOT_FOUND = /namespaces?\s+"[^"]+"\s+not\s+found/i;
+
+/** Maps a node-debug API/WebSocket error (especially Pod Security Admission or missing namespace) to a clear message naming the namespace and fix. */
+export function mapNodeDebugError(
+  err: { code?: number; message?: string; reason?: string } | string,
+  nodeNamespace?: string,
+): string {
+  const obj = typeof err === "string" ? { message: err } : err;
+  const msg = (obj.message ?? "").trim();
+  const reason = obj.reason;
+  if (!msg && !reason && !obj.code) return "";
+  const quotedNs = /namespace\s+"([^"]+)"|namespaces\s+"([^"]+)"/i.exec(msg);
+  const ns = nodeNamespace?.trim() || quotedNs?.[1] || quotedNs?.[2] || "default";
+
+  if (reason === "pod_security" || /violates\s+podsecurity|podsecurity/i.test(msg)) {
+    if (msg.includes("pod-security.kubernetes.io/enforce=privileged")) return msg;
+    const detail = msg ? ` (${msg})` : "";
+    return `Pod Security Admission refused the node debug pod in namespace "${ns}"${detail}. Fix: pick a privileged namespace in Admin > Clusters > Edit > Debug, or run: kubectl label namespace ${ns} pod-security.kubernetes.io/enforce=privileged --overwrite`;
+  }
+  if (reason === "namespace_not_found" || NS_NOT_FOUND.test(msg) || (obj.code === 404 && /namespace/i.test(msg))) {
+    if (msg.includes("kubectl create namespace")) return msg;
+    return `Node debug namespace "${ns}" does not exist on this cluster. Fix: create it (kubectl create namespace ${ns}) or choose an existing namespace in Admin > Clusters > Edit > Debug.`;
+  }
+  if (typeof err === "string") return msg;
+  return debugErrorText(obj.code ?? 0, msg, reason, ns);
+}
+
 /** User-facing text for every debug stream refusal or error reason (ADR 0027). */
-export function debugErrorText(code: number, message: string, reason?: string): string {
+export function debugErrorText(code: number, message: string, reason?: string, nodeNamespace?: string): string {
   const msg = message.trim();
+  const ns = nodeNamespace?.trim() || "default";
   switch (reason) {
     case "feature_disabled":
-      return msg || "debug containers are disabled on this server (enable feature-debug in Admin > Server > Debug)";
+      return msg || "debug containers are disabled on this server or cluster (enable feature-debug in Admin > Server > Debug and Debug in Admin > Clusters > Edit > Debug)";
     case "stepup_required":
       return "debug session needs a recent two-factor verification (step-up cancelled)";
     case "session_invalid":
@@ -36,6 +64,10 @@ export function debugErrorText(code: number, message: string, reason?: string): 
       return msg || "node debug requires an administrator or cluster-admin role";
     case "namespace_protected":
       return msg || "this namespace is protected: only k9w:super-admin may debug here";
+    case "pod_security":
+      return msg || `Pod Security Admission refused the debug pod in namespace "${ns}". Fix: pick a privileged namespace in Admin > Clusters > Edit > Debug, or label "${ns}" with pod-security.kubernetes.io/enforce=privileged.`;
+    case "namespace_not_found":
+      return msg || `Node debug namespace "${ns}" does not exist on this cluster. Fix: create it (kubectl create namespace ${ns}) or choose an existing namespace in Admin > Clusters > Edit > Debug.`;
     case "too_many_shells":
       return msg || "too many shell or debug sessions are open; close one first";
     case "pull_failed":
@@ -55,6 +87,12 @@ export function debugErrorText(code: number, message: string, reason?: string): 
     case "access_unverified":
       return msg || "debug session closed: access could not be verified";
     default:
+      if (/violates\s+podsecurity|podsecurity/i.test(msg)) {
+        return mapNodeDebugError({ code, message: msg, reason: "pod_security" }, nodeNamespace);
+      }
+      if (NS_NOT_FOUND.test(msg) || (code === 404 && /namespace/i.test(msg))) {
+        return mapNodeDebugError({ code, message: msg, reason: "namespace_not_found" }, nodeNamespace);
+      }
       return `debug session ended: ${streamErrorText(code, message)}`;
   }
 }

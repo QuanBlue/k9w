@@ -31,3 +31,4 @@ Architecture decision records (ADRs) capture choices that other people, or agent
 | [0023](0023-changes-from-telegram.md) | Changing a resource asked for in Telegram (extends 0021) | Accepted |
 | [0024](0024-self-service-factors.md) | Self-service authenticator and recovery-code management (supersedes part of 0013) | Accepted |
 | [0025](0025-account-security-notices.md) | Account security notices in private Telegram chat | Accepted |
+| [0026](0026-mattermost-channel.md) | Mattermost-compatible chat channel for alerts and the assistant | Accepted |

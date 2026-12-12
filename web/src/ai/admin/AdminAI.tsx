@@ -272,10 +272,12 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
       case "pageUp":
         return move(sel() - 5);
       case "aiaEdit":
+        if (!editable()) return;
         return focusRow(c);
       case "aiaAdd":
         return addProviderRow();
       case "aiaModel": {
+        if (!editable()) return;
         const p = provOf(c);
         if (p < 0) return env.flash("move to a provider or one of its models first", "warn");
         return addModelRow(p);
@@ -319,6 +321,7 @@ export default function AdminAI(props: { keep: AiKeep }): JSX.Element {
         return loadModels(p);
       }
       case "aiaAddAll": {
+        if (!editable()) return;
         const p = provOf(c);
         if (p < 0) return env.flash("move to a provider first", "warn");
         return lists.get(p)?.addAll();

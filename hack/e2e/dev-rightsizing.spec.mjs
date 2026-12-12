@@ -1,7 +1,7 @@
-// Dev mode with --rightsizing (off by default): :rsz opens the sizing report, 1-4 switch its
-// tabs, v groups rows, p cycles the period, o sets options, and x exports the tab as a CSV file.
-// Without a Prometheus the volumes and nodes tabs say what they need; the workloads come from
-// k9w's own samples.
+// Dev mode with --rightsizing (off by default): :rsz opens the sizing report, [ / ] switch its
+// tabs, 0-9 switch namespaces, v groups rows, p cycles the period, o sets options, and x exports
+// the tab as a CSV file. Without a Prometheus the volumes and nodes tabs say what they need; the
+// workloads come from k9w's own samples.
 import { expect, test } from "@playwright/test";
 import { BASE, NS, command, expectClean, grid, loaded, title, trackCsp, watch, xshot } from "./lib.mjs";
 
@@ -23,7 +23,7 @@ test.afterAll(async () => page?.close());
 async function tabReady(page, name) {
   await expect(page.locator(".banner.info")).toHaveCount(0);
   await expect(page.locator(".view-spin")).toHaveCount(0);
-  await expect(page.locator("li.menu-active").first()).toContainText(name);
+  await expect(page.locator(".rs-tab.rs-tab-on")).toHaveText(name);
   await expect(page.locator(".menu")).toContainText("Period");
   await expect(page.locator(".menu")).toContainText("Options");
   await expect(page.locator(".menu")).toContainText("Export");
@@ -35,7 +35,7 @@ async function tabReady(page, name) {
 async function projectionReady(page) {
   await expect(page.locator(".banner.info")).toHaveCount(0);
   await expect(page.locator(".view-spin")).toHaveCount(0);
-  await expect(page.locator("li.menu-active").first()).toContainText("Projection");
+  await expect(page.locator(".rs-tab.rs-tab-on")).toHaveText("Projection");
   await expect(page.locator(".menu")).toContainText("Export");
   await expect(page.getByText("The totals of the report scaled linearly")).toBeVisible();
   await expect(grid(page)).toHaveAttribute("aria-label", "Projection");
@@ -57,7 +57,16 @@ test("the tabs of :rsz and the CSV export", async () => {
   await expect(title(page)).not.toContainText("headroom");
   await expect(title(page)).not.toContainText("metrics-server");
 
-  for (const [key, name] of [["2", "Volumes"], ["3", "Nodes"], ["1", "Workloads"]]) {
+  // Namespace favourites (0-9) live in the header; 1 switches to default and 0 returns to all.
+  await expect(page.locator(".menu .mk-num").first()).toHaveText("<0>");
+  await page.keyboard.press("1");
+  await expect(page).toHaveURL(/\/ns\/default\/rightsizing$/);
+  await tabReady(page, "Workloads");
+  await page.keyboard.press("0");
+  await expect(page).toHaveURL(/\/ns\/_all\/rightsizing$/);
+  await tabReady(page, "Workloads");
+
+  for (const [key, name] of [["]", "Volumes"], ["]", "Nodes"], ["[", "Volumes"], ["[", "Workloads"]]) {
     await page.keyboard.press(key);
     await tabReady(page, name);
     await expect(exportBtn(page)).toBeVisible();
@@ -123,8 +132,8 @@ test("the tabs of :rsz and the CSV export", async () => {
   await expect(title(page)).not.toContainText("headroom");
   await tabReady(page, "Workloads");
 
-  // Tab 4 (Projection): Enter focuses its first input, Escape leaves it back to the page, then 2 switches to Volumes.
-  await page.keyboard.press("4");
+  // Projection tab ([ wraps from Workloads): Enter focuses its first input, Escape leaves it back to the page, then ] ] goes to Volumes.
+  await page.keyboard.press("[");
   await projectionReady(page);
   await expect(title(page)).toHaveText("Right-sizing(all)");
   await expect(exportBtn(page)).toBeVisible();
@@ -134,7 +143,9 @@ test("the tabs of :rsz and the CSV export", async () => {
   await expect(page.getByLabel("users now")).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(grid(page)).toBeFocused();
-  await page.keyboard.press("2");
+  await page.keyboard.press("]");
+  await tabReady(page, "Workloads");
+  await page.keyboard.press("]");
   await tabReady(page, "Volumes");
 
   // v cycles grouping on Volumes (rows -> by namespace -> by StorageClass -> rows).
@@ -198,7 +209,7 @@ test("keys work after a slow :rsz chunk finishes loading", async ({ browser }) =
   await expect(p.locator(".banner.info")).toHaveText("Loading…");
   release();
   await tabReady(p, "Workloads");
-  await p.keyboard.press("2");
+  await p.keyboard.press("]");
   await tabReady(p, "Volumes");
   await expectClean(p, pw);
   await p.close();

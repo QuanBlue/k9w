@@ -348,6 +348,20 @@ describe("XRayView", () => {
     t.view().act({ action: "select", key: "Enter", desc: "", ctx: "res" } as any, {} as KeyboardEvent);
     expect(t.navigate).toHaveBeenLastCalledWith({ ns: "default", resource: "services", name: "web-svc", view: "describe" }, { child: true });
 
+    // Single-object XRay does not bind nsKeys; whole-resource XRay does.
+    expect(t.view().ctxs).not.toContain("nsKeys");
     t.dispose();
+
+    h.getXRay.mockResolvedValueOnce({ nodes: [] });
+    const whole = setup({ ns: "default", resource: "k9w-xray", name: "deployments" });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(whole.view().ctxs).toContain("nsKeys");
+    whole.view().act({ action: "nsFav" } as any, { key: "0" } as KeyboardEvent);
+    expect(whole.navigate).toHaveBeenLastCalledWith({ ns: "_all", resource: "k9w-xray", name: "deployments" });
+    whole.view().act({ action: "nsFav" } as any, { key: "1" } as KeyboardEvent);
+    expect(whole.navigate).toHaveBeenLastCalledWith({ ns: "default", resource: "k9w-xray", name: "deployments" });
+    whole.view().act({ action: "nsFav" } as any, { key: "9" } as KeyboardEvent);
+    expect(whole.flash).toHaveBeenLastCalledWith("no namespace on <9>", "warn");
+    whole.dispose();
   });
 });

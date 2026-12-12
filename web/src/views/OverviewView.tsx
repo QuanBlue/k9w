@@ -384,6 +384,9 @@ export default function OverviewView(props: { route: Route; cluster?: Pick<Clust
       case "describe":
         if (d < 0) return env.flash("d describes a row: open a card first (Enter)", "warn");
         return act1(true);
+      case "filter":
+        if (d < 0) return env.flash("open a card first (Enter or 1-4) to filter it", "warn");
+        return;
       case "escape":
         if (d >= 0 && filters()[d]) return setFilter("");
         // The summary: Esc first clears the focused card's in-place filter.

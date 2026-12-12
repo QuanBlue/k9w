@@ -59,18 +59,19 @@ export function SizingBar(props: {
       <Show when={props.tabs?.length}>
         <div class="rs-tabs" role="tablist" aria-label="Right-sizing sections">
           <For each={props.tabs}>
-            {(t, i) => (
+            {(t) => (
               <button
                 type="button"
                 role="tab"
                 tabindex="-1"
                 aria-selected={t.id === props.activeTab}
+                title={`${t.title} ([ / ] switches tabs)`}
                 class="rs-tab"
                 classList={{ "rs-tab-on": t.id === props.activeTab }}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => props.onTab?.(t.id)}
               >
-                {i() + 1} {t.title}
+                {t.title}
               </button>
             )}
           </For>

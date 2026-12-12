@@ -4,6 +4,8 @@
 
 import { createEffect, createSignal, on, onCleanup, Show, type JSX } from "solid-js";
 import { errorText, getCanIRules, type CanIRules } from "../api";
+import { CANI_RES } from "../cani";
+import { favourites } from "../favs";
 import type { Binding } from "../keys";
 import { RBAC_COLS, rbacRows, verbClass } from "../rbac";
 import { formatRoute, type Route } from "../router";
@@ -48,13 +50,21 @@ export default function CanIView(props: { route: Route }): JSX.Element {
     ),
   );
 
-  function act(b: Binding) {
-    tableKeys(env, m, b);
+  function act(b: Binding, e: KeyboardEvent) {
+    if (tableKeys(env, m, b)) return;
+    if (b.action === "nsFav") {
+      const favs = favourites();
+      const i = Number(e.key);
+      const ns = favs[i];
+      if (ns === undefined) return void env.flash(`no namespace on <${i}>`, "warn");
+      if (ns === "") return void env.flash("rules are listed for one namespace", "warn");
+      env.router.navigate({ ns, resource: CANI_RES, ...(props.route.name ? { name: props.route.name } : {}) });
+    }
   }
 
   createEffect(() => {
     env.setView({
-      ctxs: ["global", "nav", "table"],
+      ctxs: ["global", "nav", "table", "nsKeys"],
       helpTitle: "Can I",
       act,
       filter: { value: m.filter, set: m.setFilter, label: "Filter" },

@@ -426,7 +426,8 @@ export const en: Section[] = [
           { h: "Tabs, options and export" },
           {
             table: [
-              ["1 Workloads, 2 Volumes, 3 Nodes, 4 Projection", "The tabs, shown in the header. Each is a table with sorting (click a column, shift-n, shift-c, shift-m) and the filter (`/`), with the totals under it. Volumes needs a Prometheus or VictoriaMetrics with the kubelet volume statistics; Nodes needs one for use (the capacity and the pods come from the cluster); a section without a source says what it needs."],
+              ["[ / ]", "Switch between the Workloads, Volumes, Nodes and Projection tabs. Each table supports sorting (click a column or shift-n) and filtering (`/`), with totals underneath. Volumes needs a Prometheus or VictoriaMetrics with the kubelet volume statistics; Nodes needs one for use (the capacity and the pods come from the cluster); a section without a source says what it needs."],
+              ["0-9", "Switch namespace (0 = all namespaces), as in resource lists"],
               ["v", "Group the rows: Workloads by namespace, Volumes by namespace or by StorageClass (the totals of the report)"],
               ["o", "Options: headroom, the days a volume grows are projected, the target utilisation of a machine, and a machine size (vCPU and RAM) that adds the workers needed (by requests, by suggested, by p95) under Nodes. Empty fields use the default of the administrator. They are kept in this browser."],
               ["x", "Export: an XLSX workbook (a sheet per section with subtotals per namespace, SUM formulas, a frozen header and filters), the CSV of the tab, or a zip with the CSV of every section. Files are named k9w-sizing-<cluster>-<period>-<date>. Nothing leaves your browser."],
@@ -449,6 +450,8 @@ export const en: Section[] = [
           },
           {
             keys: [
+              ["] [", "Next / previous tab (Workloads, Volumes, Nodes, Projection)"],
+              ["0-9", "Switch namespace (0 = all)"],
               ["u Enter", "Show the change to every flagged container of the workload, then apply it", "write"],
               ["d", "Describe the workload"],
               ["p", "Cycle the period: 1d, 7d, 30d (90d, 180d with a Prometheus)"],

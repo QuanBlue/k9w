@@ -1074,7 +1074,7 @@ export function App(props: AppProps): JSX.Element {
         label: a.label,
         key: a.key,
         ...(a.info ? { info: a.info } : {}),
-        danger: a.action === "delete" || a.action === "kill" || a.action === "clusterDelete",
+        danger: a.action === "delete" || a.action === "kill" || a.action === "clusterDelete" || a.action === "userDelete" || a.action === "groupDelete" || a.action === "bookmarkDelete",
         run: () => {
           // The keys go to the view only while the table has the focus (not the assistant).
           document.getElementById("main-grid")?.focus({ preventScroll: true });
@@ -1109,7 +1109,7 @@ export function App(props: AppProps): JSX.Element {
         >
           Skip to the view
         </button>
-        <Header me={env.me} cluster={clusterInfo()} onCluster={() => runCommand("ctx")} onOverview={() => runCommand("overview")} usage={usage()} usageHistory={usageHistory()} diag={diag.report()} diagFailed={diag.failed()} onDiag={openDiag} nsHints={active()?.numHints ?? nsHints()} hints={hints()} onLogout={() => doLogout(false)} onProfile={() => runCommand("profile")} onPress={press} />
+        <Header me={env.me} cluster={clusterInfo()} onCluster={() => runCommand("ctx")} onOverview={() => runCommand("overview")} usage={usage()} usageHistory={usageHistory()} diag={diag.report()} diagFailed={diag.failed()} onDiag={openDiag} nsHints={active()?.numHints ?? nsHints()} hints={hints()} onLogout={() => doLogout(false)} onProfile={() => runCommand("profile")} onPress={(k) => { if (prompt()) closePrompt(prompt() === ":"); press(k); }} />
         <Show when={prompt()} keyed>
           {(kind) => (
             <Prompt

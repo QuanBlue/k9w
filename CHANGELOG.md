@@ -7,6 +7,22 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Changed
+
+- **Right-sizing (`:rightsizing` / `:rsz`):** tabs (Workloads, Volumes, Nodes, Projection) now switch with `]` / `[` (instead of `1`-`4`), and digits `0`-`9` switch namespace favourites (`0` = all) as in other namespace-scoped views.
+
+### Fixed
+
+- Keyboard shortcuts: `Ctrl` chords (such as `Ctrl-d` Delete) now fall back to physical `KeyboardEvent.code` when `e.key` is non-ASCII or `"Process"` (non-Latin keyboard layouts and IMEs), while keeping layout-aware `e.key` for Latin layouts.
+- Namespace shortcuts (`0`-`9`): enabled on `:can-i` (`1`-`9`, with `0` explaining rules are per-namespace) and whole-resource `:xray <resource>`.
+- Overview summary: pressing `/` now flashes a prompt to open a card first instead of doing nothing.
+- Profile › Statistics: removed duplicate `<esc> Back` hint and `?` help entry caused by both `stats` and `profile` binding `Escape`.
+- Profile › Preferences / AI: pressing `Esc` on a closed dropdown (`Select`) now returns focus to the page so `Esc` can leave the view.
+- Admin › Users: updated `Enter` label in `?` help from `Edit groups` to `Edit user`.
+- Admin › AI: pressing `Enter`, `m`, or `A` when the AI section is read-only now flashes the reason instead of failing silently.
+- Header key hints: clicking a hint while the `/` filter or `:` command bar is open now closes the prompt and executes the action instead of being dropped.
+- `docs/keybindings.md` and the in-app guide: fixed Node Drain key (`Shift-r`, not `r`), Users `u` key, Right-sizing tabs (`[` / `]`) and `0`-`9` namespace keys, and updated Clusters/Alerts documentation.
+
 ## [0.4.0] - 2026-12-12
 
 ### Added

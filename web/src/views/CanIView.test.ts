@@ -35,12 +35,14 @@ const flush = () => Promise.resolve().then(() => Promise.resolve());
 function setup(initialRoute: Route) {
   const [route, setRoute] = createSignal(initialRoute);
   let view: ViewHandle | null = null;
+  const navigate = vi.fn();
   const env = {
     setView: (v: ViewHandle | null) => {
       view = v;
     },
     flash: vi.fn(),
     back: vi.fn(),
+    router: { navigate },
   } as unknown as Env;
   const root = createNode("root");
   const dispose = render(
@@ -57,7 +59,7 @@ function setup(initialRoute: Route) {
       }) as any,
     root,
   );
-  return { root, env, setRoute, view: () => view!, dispose };
+  return { root, env, navigate, setRoute, view: () => view!, dispose };
 }
 
 beforeEach(() => {
@@ -97,13 +99,21 @@ describe("CanIView", () => {
     expect(textOf(t.root)).not.toContain("refuses");
     expect(textOf(t.root)).not.toContain("could not list");
 
-    expect(t.view().ctxs).toEqual(["global", "nav", "table"]);
+    expect(t.view().ctxs).toEqual(["global", "nav", "table", "nsKeys"]);
     expect(t.view().helpTitle).toBe("Can I");
     expect(t.view().hidden).toEqual(["select"]);
 
     const b = { action: "down" } as Binding;
     t.view().act(b, {} as KeyboardEvent);
     expect(h.tableKeys).toHaveBeenCalledWith(t.env, h.frameProps.m, b);
+
+    // Namespace favourites: 0 warns (per-namespace only), 1 switches to default, unassigned warns.
+    t.view().act({ action: "nsFav" } as Binding, { key: "0" } as KeyboardEvent);
+    expect(t.env.flash).toHaveBeenLastCalledWith("rules are listed for one namespace", "warn");
+    t.view().act({ action: "nsFav" } as Binding, { key: "1" } as KeyboardEvent);
+    expect(t.navigate).toHaveBeenLastCalledWith({ ns: "default", resource: "can-i" });
+    t.view().act({ action: "nsFav" } as Binding, { key: "9" } as KeyboardEvent);
+    expect(t.env.flash).toHaveBeenLastCalledWith("no namespace on <9>", "warn");
 
     // readOnly + incomplete + named subject
     h.getCanIRules.mockResolvedValueOnce({ ...base, user: "sa:bot", readOnly: true, incomplete: true });

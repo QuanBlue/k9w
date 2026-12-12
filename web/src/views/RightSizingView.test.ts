@@ -142,8 +142,9 @@ describe("right-sizing data", () => {
     expect(parseCommand("rightsizing", reg)?.kind).toBe("error");
     expect(completions("right", reg, [], on)).toContain("rightsizing");
     expect(completions("rightsizing s", reg, ["shop"], on)).toContain("rightsizing shop");
-    expect(bindingFor({ key: "u" } as KeyboardEvent, ["global", "nav", "table", "rightsizing"])?.action).toBe("rightsize");
-    for (const [key, action] of [["2", "rsTab"], ["v", "rsGroup"], ["o", "rsOptions"], ["x", "rsExport"]]) expect(bindingFor({ key } as KeyboardEvent, ["global", "nav", "table", "rightsizing"])?.action).toBe(action);
+    expect(bindingFor({ key: "u" } as KeyboardEvent, ["global", "nav", "table", "nsKeys", "rightsizing"])?.action).toBe("rightsize");
+    for (const [key, action] of [["]", "rsTab"], ["[", "rsTab"], ["0", "nsFav"], ["1", "nsFav"], ["v", "rsGroup"], ["o", "rsOptions"], ["x", "rsExport"]])
+      expect(bindingFor({ key } as KeyboardEvent, ["global", "nav", "table", "nsKeys", "rightsizing"])?.action).toBe(action);
   });
 });
 
@@ -318,12 +319,20 @@ describe("RightSizingView", () => {
     t.dispose();
   });
 
-  it("switches tabs with 1-4, asks only for the section of the tab and lists it", async () => {
+  it("switches tabs with ] / [, switches namespaces with 0-9, asks only for the section of the tab and lists it", async () => {
     const t = setup();
     await vi.advanceTimersByTimeAsync(10);
-    expect(t.view().numHints!.map((x) => `${x.key} ${x.label}${x.active ? "*" : ""}`)).toEqual(["1 Workloads*", "2 Volumes", "3 Nodes", "4 Projection"]);
+    expect(t.view().ctxs).toContain("nsKeys");
+    expect(t.view().numHints).toBeUndefined();
 
-    t.act("rsTab", "2");
+    t.act("nsFav", "0");
+    expect(t.navigate).toHaveBeenLastCalledWith({ ns: "_all", resource: "rightsizing" });
+    t.act("nsFav", "1");
+    expect(t.navigate).toHaveBeenLastCalledWith({ ns: "default", resource: "rightsizing" });
+    t.act("nsFav", "9");
+    expect(t.flash).toHaveBeenLastCalledWith("no namespace on <9>", "warn");
+
+    t.act("rsTab", "]");
     await vi.advanceTimersByTimeAsync(10);
     expect(h.request).toHaveBeenLastCalledWith("/api/rightsizing/report?namespace=shop&period=7d&sections=pvcs", { background: false });
     expect(colNames()).toEqual(["NAME", "STORAGECLASS", "PHASE", "SIZE", "USED", "P95", "MAX", "GROWTH/D", "AFTER", "DIFF", "VERDICT"]);
@@ -348,7 +357,7 @@ describe("RightSizingView", () => {
     t.act("rsGroup");
     expect(colNames()[1]).toBe("STORAGECLASS");
 
-    t.act("rsTab", "3");
+    t.act("rsTab", "]");
     await vi.advanceTimersByTimeAsync(10);
     expect(colNames()).toContain("CPU/X");
     expect(h.model.keys()).toEqual(["worker-1"]);
@@ -358,16 +367,19 @@ describe("RightSizingView", () => {
     // Without a machine size the line says how to get one.
     expect(h.frameProps.foot).toBeTruthy();
 
-    t.act("rsTab", "4");
+    t.act("rsTab", "]");
     expect(h.projProps).toMatchObject({ ns: "shop", period: "7d" });
     expect(t.view().filter).toBeUndefined();
     const before = h.request.mock.calls.length;
-    t.act("rsTab", "1");
+    t.act("rsTab", "]");
     await vi.advanceTimersByTimeAsync(10);
     expect(h.request.mock.calls.length).toBe(before + 1);
     expect(colNames()[0]).toBe("NAME");
     expect(colNames()).toContain("CPU/S");
     expect(t.view().labels).toEqual({ select: "Review" });
+    // [ from Workloads wraps back to Projection.
+    t.act("rsTab", "[");
+    expect(t.view().labels).toEqual({ select: "Edit" });
     t.dispose();
   });
 
@@ -391,10 +403,11 @@ describe("RightSizingView", () => {
     });
     const t = setup();
     await vi.advanceTimersByTimeAsync(10);
-    t.act("rsTab", "3");
+    t.act("rsTab", "]");
+    t.act("rsTab", "]");
     await vi.advanceTimersByTimeAsync(10);
     expect(h.frameProps.error).toBe("needs Prometheus: node metrics");
-    t.act("rsTab", "2");
+    t.act("rsTab", "[");
     await vi.advanceTimersByTimeAsync(10);
     expect(h.frameProps.error).toBeNull();
     expect(h.frameProps.notice).toContain("needs Prometheus: kubelet_volume_stats_used_bytes");
@@ -469,7 +482,7 @@ describe("RightSizingView", () => {
     stopBar();
 
     // Nothing to export from the projection until it has numbers; its toolbar button opens the same picker.
-    t.act("rsTab", "4");
+    t.act("rsTab", "[");
     h.download.mockReset();
     h.pickerProps = null;
     h.projProps.onExport();
@@ -519,8 +532,8 @@ describe("RightSizingView", () => {
   });
 
   it("shows hints in the style of the other lists", () => {
-    const hints = hintsFrom(bindingsFor(["global", "nav", "table", "rightsizing"]));
-    expect(hints.map((x) => x.label).sort()).toEqual(["Apply", "Describe", "Export the report: XLSX or CSV", "Group the rows: all, by namespace, by StorageClass (volumes)", "Help", "Options: headroom, horizon, machine size, target utilisation", "Period", "Read again"].sort());
+    const hints = hintsFrom(bindingsFor(["global", "nav", "table", "nsKeys", "rightsizing"]));
+    expect(hints.map((x) => x.label).sort()).toEqual(["Apply", "Describe", "Export the report: XLSX or CSV", "Group the rows: all, by namespace, by StorageClass (volumes)", "Help", "Next / previous tab", "Options: headroom, horizon, machine size, target utilisation", "Period", "Read again"].sort());
   });
 
   it("sorts the plain figures of its tables by value", async () => {
@@ -705,10 +718,10 @@ describe("RightSizingView: tabs in detail", () => {
     });
     const t = setup();
     await vi.advanceTimersByTimeAsync(10);
-    t.act("rsTab", "2");
+    t.act("rsTab", "]");
     await vi.advanceTimersByTimeAsync(10);
     expect(h.frameProps.notice).toBe("x: boom; the list of volumes is cut short: choose a namespace to see all of it; pvc list: denied");
-    t.act("rsTab", "3");
+    t.act("rsTab", "]");
     await vi.advanceTimersByTimeAsync(10);
     expect(h.frameProps.notice).toBe("x: boom; the list of nodes is cut short; pods unknown; no usage");
     t.dispose();
@@ -720,7 +733,7 @@ describe("RightSizingView: tabs in detail", () => {
     h.request.mockRejectedValue(new Error("offline"));
     const t = setup();
     await vi.advanceTimersByTimeAsync(10);
-    t.act("rsTab", "4");
+    t.act("rsTab", "[");
     const p = h.projProps;
     expect(p.ns).toBe("shop");
     expect(p.period).toBe("7d");
@@ -740,12 +753,12 @@ describe("RightSizingView: tabs in detail", () => {
     t.act("rsRefresh");
     expect(t.flash).toHaveBeenLastCalledWith("the projection updates as you type", "info");
     const reads = h.request.mock.calls.length;
-    t.act("rsTab", "4"); // already there
+    p.onTab("projection"); // already there
     expect(h.request.mock.calls.length).toBe(reads);
 
     // The dialog owns the keys; closing it gives the focus back to the page.
     t.act("rsOptions");
-    t.act("rsTab", "1");
+    t.act("rsTab", "]");
     expect(t.view().labels).toEqual({ select: "Edit" });
     h.optionsProps.onCancel();
     expect(focus).toHaveBeenCalledTimes(1);
@@ -786,7 +799,7 @@ describe("RightSizingView: tabs in detail", () => {
     let answer!: (r: unknown) => void;
     h.request.mockReturnValue(new Promise((r) => (answer = r)));
     const t = setup();
-    t.act("rsTab", "4");
+    t.act("rsTab", "[");
     answer(reportFor(wlPath));
     await vi.advanceTimersByTimeAsync(10);
     h.request.mockClear();
@@ -835,10 +848,11 @@ describe("RightSizingView: tabs in detail", () => {
   it("adds the NAMESPACE column of the other lists to the rows of all namespaces, but not to nodes or groups", async () => {
     const t = setup({}, "");
     await vi.advanceTimersByTimeAsync(10);
-    t.act("rsTab", "3");
+    t.act("rsTab", "]");
+    t.act("rsTab", "]");
     await vi.advanceTimersByTimeAsync(10);
     expect(h.model.keys()).toEqual(["worker-1"]);
-    t.act("rsTab", "2");
+    t.act("rsTab", "[");
     await vi.advanceTimersByTimeAsync(10);
     t.act("rsGroup");
     expect(h.model.keys()).toEqual(["shop"]);

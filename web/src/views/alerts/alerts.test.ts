@@ -724,10 +724,18 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     await tick();
     expect(textOf(root)).toContain("unlink boom");
 
-    // Exercise refresh icon + toggle keys button open & closed.
+    // Exercise refresh icon + toggle keys button open & closed (click, Esc, and Close button).
     click(one(root, "data-act", "keys"));
     expect(byProp(root, "data-keys-panel")).toHaveLength(1);
     click(one(root, "data-act", "keys"));
+    expect(byProp(root, "data-keys-panel")).toHaveLength(0);
+    click(one(root, "data-act", "keys"));
+    fire("a"); // ignored while shortcuts open
+    expect(byProp(root, "data-keys-panel")).toHaveLength(1);
+    fire("?");
+    expect(byProp(root, "data-keys-panel")).toHaveLength(0);
+    click(one(root, "data-act", "keys"));
+    fire("Escape");
     expect(byProp(root, "data-keys-panel")).toHaveLength(0);
     click(one(root, "data-act", "keys"));
     click(one(root, "aria-label", "Close keyboard shortcuts"));
@@ -747,8 +755,8 @@ describe("Per-cluster Alerts dialog (ClusterAlertsDialog)", () => {
     expect(textOf(dOff.root)).toContain("no key to store a token");
     dispose();
 
-    // Cluster-admin activateRow on group (triggers test) and chat (read-only no-op), plus resetRowToDefault no-op.
-    h.views.prod = makeView("prod", { canManageBot: false, enabled: true, linked: true });
+    // Cluster-admin activateRow on group (triggers test, empty chatTitle/publicURL) and chat (read-only no-op), plus resetRowToDefault no-op.
+    h.views.prod = makeView("prod", { canManageBot: false, enabled: true, linked: true, chatTitle: "", publicURL: "" });
     const dCA = mountDialog();
     await tick();
     const wrapCA = one(dCA.root, "class", "set-wrap al-dlg-wrap");

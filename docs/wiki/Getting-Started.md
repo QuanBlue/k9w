@@ -4,7 +4,7 @@
 
 **On this page:** [1. Try it on your machine (no login)](#1-try-it-on-your-machine-no-login) · [2. Docker, with accounts and two-factor](#2-docker-with-accounts-and-two-factor) · [3. Quickest in-cluster install](#3-quickest-in-cluster-install) · [First steps in the app](#first-steps-in-the-app) · [Next](#next)
 
-k9w has three modes. The flags choose the mode.
+k9w can be run locally against your kubeconfig, in Docker with local accounts and two-factor authentication, or in-cluster via Helm. Three startup modes cover these setups; for full Helm, Ingress and Gateway API setup see [Installation](Installation) and [Configuration](Configuration), and for navigation shortcuts see [Keybindings](Keybindings).
 
 | Mode | How it starts | Login | Use it for |
 |---|---|---|---|
@@ -122,6 +122,6 @@ kubectl -n k9w exec deploy/k9w -- k9w user add alice --group k9w:super-admin
 
 <div align="center">
 
-[← Features](Features) &nbsp;|&nbsp; [Installation →](Installation)
+[← Comparison](Comparison) &nbsp;|&nbsp; [Installation →](Installation)
 
 </div>

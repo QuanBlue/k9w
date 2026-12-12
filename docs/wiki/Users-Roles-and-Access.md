@@ -4,7 +4,7 @@
 
 **On this page:** [Accounts](#accounts) · [Two-factor and passkeys](#two-factor-and-passkeys) · [Built-in groups](#built-in-groups) · [Per-cluster access table](#per-cluster-access-table) · [k9w cluster admin](#k9w-cluster-admin) · [Console capabilities](#console-capabilities) · [Editors and Secrets](#editors-and-secrets) · [Shared identity](#shared-identity) · [Checking rights](#checking-rights)
 
-Accounts are local to k9w (no OIDC). Every request to the API server is made by impersonation, and Kubernetes RBAC decides. The exception is a remote cluster in [shared identity](#shared-identity) mode.
+k9w uses local accounts (no OIDC yet) with argon2id passwords, mandatory two-factor authentication (TOTP or WebAuthn passkeys) and step-up verification for sensitive actions. Every request to the Kubernetes API server is made by impersonation, so Kubernetes RBAC decides per cluster and namespace — the only exception is a remote cluster in [shared identity](#shared-identity) mode. Manage accounts and access in [Admin Console](Admin-Console), and review the threat model in [Security](Security).
 
 ## Accounts
 

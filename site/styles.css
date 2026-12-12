@@ -158,11 +158,39 @@ details p { margin: 0; padding-bottom: 1.25rem; color: var(--muted); }
 .final h2 { font-size: clamp(2.5rem, 6vw, 4.5rem); }
 
 footer { padding: 4rem 0 2.5rem; }
-.foot { display: grid; grid-template-columns: 2fr repeat(3, 1fr); gap: 2rem; }
+.foot { display: grid; grid-template-columns: 1.8fr repeat(4, 1fr); gap: 2rem; }
 .foot h4 { font-size: .82rem; font-weight: 600; margin-bottom: .9rem; }
 .foot div:not(.about) a { display: block; font-size: .86rem; padding: .25rem 0; }
 .about p { color: var(--muted); font-size: .86rem; max-width: 17rem; }
 .legal { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem; margin-top: 3rem; padding-top: 1.5rem; border-top: 1px solid var(--line); color: var(--muted); font-size: .8rem; }
+
+/* compare section & comparison sub-pages */
+.compare-links { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 1.5rem; }
+.compare-card { display: flex; flex-direction: column; gap: .4rem; padding: 1.15rem 1.25rem; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); text-decoration: none; transition: border-color .2s, transform .25s var(--ease); }
+.compare-card:hover { border-color: rgba(255, 165, 0, .4); transform: translateY(-2px); }
+.compare-card h3 { font-size: .98rem; color: var(--text); }
+.compare-card p { margin: 0; color: var(--muted); font-size: .86rem; line-height: 1.5; }
+.compare-card .go { margin-top: auto; padding-top: .5rem; font-size: .82rem; color: var(--brand); }
+.col-hl { color: var(--text); font-weight: 500; }
+
+.sub-hero { padding: 4rem 0 3.5rem; }
+.sub-hero h1 { font-size: clamp(2rem, 4.6vw, 3.25rem); max-width: 24ch; margin: 0; }
+.sub-hero .lede { margin: 1.1rem 0 0; max-width: 44rem; }
+.sub-hero .cta { justify-content: flex-start; margin-top: 1.75rem; }
+.crumb { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; margin: 0 0 1.25rem; font-size: .84rem; color: var(--muted); list-style: none; padding: 0; }
+.crumb a { color: var(--muted); text-decoration: none; }
+.crumb a:hover { color: var(--text); }
+.crumb li + li::before { content: "/"; margin-right: .45rem; color: var(--line2); }
+
+.two-col { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 2rem; }
+.panel-box { border: 1px solid var(--line); border-radius: 14px; background: var(--panel); padding: 1.5rem 1.6rem; }
+.panel-box.accent { border-color: rgba(255, 165, 0, .28); }
+.panel-box h3 { font-size: 1.15rem; margin-bottom: .85rem; }
+.panel-box ul { margin: 0; padding-left: 1.15rem; color: var(--muted); font-size: .94rem; }
+.panel-box li + li { margin-top: .55rem; }
+.panel-box strong { color: var(--text); font-weight: 500; }
+.code-single { margin-top: 2rem; max-width: 48rem; }
+.sibling-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 2rem; }
 
 /* ---------- motion ---------- */
 @keyframes rise { from { opacity: 0; transform: translateY(22px); } to { opacity: 1; transform: none; } }
@@ -257,15 +285,15 @@ details[open] summary::after { transform: rotate(180deg); }
 @media (max-width: 900px) {
   .links { display: none; }
   .metrics dl { grid-template-columns: repeat(2, 1fr); }
-  .split, .install, .head2 { grid-template-columns: minmax(0, 1fr); gap: 2rem; }
-  .points { grid-template-columns: minmax(0, 1fr); }
-  .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .foot { grid-template-columns: repeat(3, 1fr); }
+  .split, .install, .head2, .two-col { grid-template-columns: minmax(0, 1fr); gap: 2rem; }
+  .points, .sibling-grid { grid-template-columns: minmax(0, 1fr); }
+  .grid, .compare-links { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .foot { grid-template-columns: repeat(2, 1fr); }
   .about { grid-column: 1 / -1; }
   .block { padding: 4.5rem 0; }
 }
 @media (max-width: 600px) {
-  .grid { grid-template-columns: minmax(0, 1fr); }
+  .grid, .compare-links { grid-template-columns: minmax(0, 1fr); }
   .foot { grid-template-columns: repeat(2, 1fr); }
   .nav-cta .ghost { display: none; }
   .showcase { padding-bottom: 3.5rem; }

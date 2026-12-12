@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Headlamp Alternative: k9w vs Headlamp for Kubernetes</title>
+<meta name="description" content="Compare k9w vs Headlamp: keyboard-first k9s workflow, built-in Helm and XRay, read-only defaults with 2FA, and single-binary footprint vs Headlamp's CNCF plugin ecosystem and OIDC.">
+<meta name="theme-color" content="#08090a">
+<meta name="color-scheme" content="dark">
+<link rel="canonical" href="https://k9w.dev/headlamp-alternative/">
+<link rel="icon" href="../assets/favicon.ico" sizes="32x32">
+<link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../assets/apple-touch-icon.png">
+
+<meta property="og:site_name" content="k9w">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Headlamp Alternative: k9w vs Headlamp for Kubernetes">
+<meta property="og:description" content="An honest comparison of k9w and Headlamp: when to pick Headlamp's OIDC and plugins, and when k9w's keyboard-first workflow and strict defaults fit better.">
+<meta property="og:url" content="https://k9w.dev/headlamp-alternative/">
+<meta property="og:image" content="https://k9w.dev/assets/social-preview.png">
+<meta property="og:image:alt" content="k9w keyboard-first Kubernetes web UI compared with Headlamp">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Headlamp Alternative: k9w vs Headlamp for Kubernetes">
+<meta name="twitter:description" content="An honest comparison of k9w and Headlamp: when to pick Headlamp's OIDC and plugins, and when k9w's keyboard-first workflow and strict defaults fit better.">
+<meta name="twitter:image" content="https://k9w.dev/assets/social-preview.png">
+<meta name="twitter:image:alt" content="k9w keyboard-first Kubernetes web UI compared with Headlamp">
+
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  "itemListElement": [
+    {
+      "@type": "ListItem",
+      "position": 1,
+      "name": "k9w",
+      "item": "https://k9w.dev/"
+    },
+    {
+      "@type": "ListItem",
+      "position": 2,
+      "name": "Headlamp Alternative",
+      "item": "https://k9w.dev/headlamp-alternative/"
+    }
+  ]
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "What is the biggest practical difference between k9w and Headlamp?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Interaction model and extensibility. Headlamp is a mouse-first, extensible CNCF Kubernetes UI with OIDC and a plugin ecosystem (for Flux, Karpenter, Helm, Prometheus, and more). k9w is a keyboard-first web UI modeled on k9s, shipping cluster overview, Helm releases, XRay, bulk actions, and read-only-by-default 2FA security in one small binary without plugins."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Does k9w support OIDC like Headlamp?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Not yet. As of v0.4.x, k9w uses built-in local accounts with mandatory TOTP or passkey two-factor authentication and Kubernetes RBAC user impersonation. If OIDC SSO is a hard requirement today, Headlamp is the better fit."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Can k9w be used with a mouse if some teammates do not know k9s?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes. Although k9w is designed around keyboard navigation, every toolbar button, key hint, column header, and overview card is clickable, and :guide provides an in-app manual."
+      }
+    }
+  ]
+}
+</script>
+
+<link rel="stylesheet" href="../styles.css">
+<script src="../main.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="logo" viewBox="0 0 512 512"><rect width="512" height="512" rx="120" fill="#ffa500"/><path d="M168 120 L168 392 M352 120 L168 268 L352 392" fill="none" stroke="#000" stroke-width="76" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="gh" viewBox="0 0 16 16"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></symbol>
+</svg>
+
+<header class="nav">
+  <div class="wrap nav-in">
+    <a class="brand" href="../"><svg width="24" height="24" aria-hidden="true"><use href="#logo"/></svg>k9w</a>
+    <nav class="links" aria-label="Main">
+      <a href="../#tour">Tour</a>
+      <a href="../#features">Features</a>
+      <a href="../#security">Security</a>
+      <a href="../#compare" class="active">Compare</a>
+      <a href="../#install">Install</a>
+      <a href="https://github.com/QuanBlue/k9w/tree/master/docs">Docs</a>
+    </nav>
+    <div class="nav-cta">
+      <a class="btn ghost sm" href="https://github.com/QuanBlue/k9w"><svg width="15" height="15" aria-hidden="true"><use href="#gh"/></svg>GitHub</a>
+      <a class="btn solid sm" href="../#install">Get k9w</a>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+
+<section class="sub-hero">
+  <div class="wrap">
+    <nav aria-label="Breadcrumb">
+      <ol class="crumb">
+        <li><a href="../">k9w</a></li>
+        <li><a href="../#compare">Compare</a></li>
+        <li aria-current="page">Headlamp Alternative</li>
+      </ol>
+    </nav>
+    <h1>k9w vs Headlamp</h1>
+    <p class="lede">Headlamp is a mature CNCF Kubernetes web UI built around OIDC and an extensible plugin architecture. k9w takes a different approach: a single-binary, keyboard-first web UI modeled on k9s, with read-only defaults, built-in Helm and XRay, and strict step-up 2FA for writes.</p>
+    <div class="cta">
+      <a class="btn solid" href="../#install">Install k9w</a>
+      <a class="btn ghost" href="https://github.com/QuanBlue/k9w"><svg width="16" height="16" aria-hidden="true"><use href="#gh"/></svg>View on GitHub</a>
+    </div>
+  </div>
+</section>
+
+<section class="block line">
+  <div class="wrap">
+    <div class="head2">
+      <h2>Side-by-side comparison</h2>
+      <p>Both projects are Apache-2.0 and respect Kubernetes RBAC. The trade-off is Headlamp's plugin ecosystem and OIDC vs k9w's terminal-speed workflow and opinionated security defaults.</p>
+    </div>
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Dimension</th>
+            <th scope="col">k9w</th>
+            <th scope="col">Headlamp</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">Workflow style</th>
+            <td class="col-hl">Keyboard-first (k9s command bar, drill-down, regex filter) + clickable UI</td>
+            <td>Mouse-first web console (Material UI)</td>
+          </tr>
+          <tr>
+            <th scope="row">Deployment</th>
+            <td class="col-hl">Single Go binary + SolidJS (~16 MB image, ~34 MB idle RAM)</td>
+            <td>In-cluster web app or desktop app (Electron)</td>
+          </tr>
+          <tr>
+            <th scope="row">Authentication</th>
+            <td class="col-hl">Local accounts, mandatory TOTP/passkey 2FA, Kubernetes user impersonation (OIDC not yet)</td>
+            <td>OIDC, bearer tokens, local kubeconfig</td>
+          </tr>
+          <tr>
+            <th scope="row">Safety defaults</th>
+            <td class="col-hl">Read-only, shell off, Secret values masked, step-up 2FA for writes</td>
+            <td>Follows signed-in user's RBAC directly</td>
+          </tr>
+          <tr>
+            <th scope="row">Helm releases</th>
+            <td class="col-hl">Built-in (<code>:helm</code> history, manifests, values, rollback, uninstall)</td>
+            <td>Available via Headlamp plugin / desktop mode</td>
+          </tr>
+          <tr>
+            <th scope="row">Workload XRay &amp; bulk ops</th>
+            <td class="col-hl">Built-in XRay tree + multi-row delete, scale, and restart</td>
+            <td>Resource Map view; bulk actions vary by view</td>
+          </tr>
+          <tr>
+            <th scope="row">AI assistant</th>
+            <td class="col-hl">Optional read-only assistant with user-confirmed YAML proposals (BYO provider)</td>
+            <td>Optional AI Assistant plugin</td>
+          </tr>
+          <tr>
+            <th scope="row">Plugins &amp; ecosystem</th>
+            <td>No plugin system yet (dynamic CRD rendering built in)</td>
+            <td>Mature plugin architecture (Flux, Karpenter, Prometheus, etc.)</td>
+          </tr>
+          <tr>
+            <th scope="row">Project maturity</th>
+            <td>Early development (0.4.x)</td>
+            <td>CNCF SIG UI project, widely deployed</td>
+          </tr>
+          <tr>
+            <th scope="row">License</th>
+            <td class="col-hl">Apache-2.0</td>
+            <td>Apache-2.0</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section class="block line">
+  <div class="wrap">
+    <h2>When to choose Headlamp vs k9w</h2>
+    <div class="two-col">
+      <div class="panel-box">
+        <h3>Choose Headlamp when</h3>
+        <ul>
+          <li><strong>You require OIDC SSO today</strong> (Okta, Keycloak, Dex, Entra ID) for cluster authentication.</li>
+          <li><strong>You want CNCF governance and plugins</strong> for Flux, Karpenter, Cert-Manager, or custom internal dashboards.</li>
+          <li><strong>Your team prefers a desktop app option</strong> alongside in-cluster deployment.</li>
+          <li><strong>You need a production-proven UI</strong> with a longer track record and broader community adoption.</li>
+        </ul>
+      </div>
+      <div class="panel-box accent">
+        <h3>Choose k9w when</h3>
+        <ul>
+          <li><strong>You want k9s speed in the browser</strong>—command bar, keyboard drill-down, regex/label filters, and 45 themes with a tiny 111 KB JS bundle.</li>
+          <li><strong>You want strict out-of-the-box guardrails</strong>: read-only mode by default, masked Secrets, protected namespaces, and step-up 2FA on writes and shells.</li>
+          <li><strong>You want zero plugin setup</strong> for cluster overview, Helm release history/rollback, XRay, bulk actions, and encrypted S3 config backups.</li>
+          <li><strong>You want per-cluster role tables</strong> and an integrated admin console in one self-contained binary.</li>
+        </ul>
+      </div>
+    </div>
+    <p class="note">Transparency note: k9w (0.4.x) is in early development, does not yet support OIDC, and has not had an independent security review or penetration test. Read <a href="https://github.com/QuanBlue/k9w/blob/master/docs/security.md">docs/security.md</a> before exposing it.</p>
+  </div>
+</section>
+
+<section class="block line">
+  <div class="wrap">
+    <div class="head2">
+      <h2>Try k9w in two minutes</h2>
+      <p>Test the keyboard workflow locally against any kubeconfig, or install the Helm chart in a cluster behind your Ingress or Gateway API TLS route.</p>
+    </div>
+    <div class="code code-single">
+      <div>
+<pre><code><span class="c"># Local dev mode (loopback only, no login)</span>
+git clone https://github.com/QuanBlue/k9w
+cd k9w
+make build
+./bin/k9w serve --dev-kubeconfig
+<span class="c"># open http://127.0.0.1:8080</span></code></pre>
+        <p>See the <a href="../#install">install section</a> for Helm and local-with-login commands.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="block line">
+  <div class="wrap narrow">
+    <h2 class="center">Questions about k9w vs Headlamp</h2>
+    <details><summary>What is the biggest practical difference between k9w and Headlamp?</summary><p>Interaction model and extensibility. Headlamp is a mouse-first, extensible CNCF Kubernetes UI with OIDC and a plugin ecosystem (for Flux, Karpenter, Helm, Prometheus, and more). k9w is a keyboard-first web UI modeled on k9s, shipping cluster overview, Helm releases, XRay, bulk actions, and read-only-by-default 2FA security in one small binary without plugins.</p></details>
+    <details><summary>Does k9w support OIDC like Headlamp?</summary><p>Not yet. As of v0.4.x, k9w uses built-in local accounts with mandatory TOTP or passkey two-factor authentication and Kubernetes RBAC user impersonation. If OIDC SSO is a hard requirement today, Headlamp is the better fit.</p></details>
+    <details><summary>Can k9w be used with a mouse if some teammates do not know k9s?</summary><p>Yes. Although k9w is designed around keyboard navigation, every toolbar button, key hint, column header, and overview card is clickable, and <code>:guide</code> provides an in-app manual.</p></details>
+  </div>
+</section>
+
+<section class="block line">
+  <div class="wrap">
+    <h2>More comparisons</h2>
+    <div class="sibling-grid">
+      <a class="compare-card" href="../k9s-in-browser/">
+        <h3>k9w vs k9s</h3>
+        <p>Keep the k9s keyboard workflow in a browser tab with shareable URLs and team RBAC.</p>
+        <span class="go">Read comparison →</span>
+      </a>
+      <a class="compare-card" href="../kubernetes-dashboard-alternative/">
+        <h3>vs Kubernetes Dashboard</h3>
+        <p>Keyboard-first navigation, read-only defaults, Helm releases, and 2FA.</p>
+        <span class="go">Read comparison →</span>
+      </a>
+      <a class="compare-card" href="../lens-alternative/">
+        <h3>vs Lens &amp; OpenLens</h3>
+        <p>Self-hosted Apache-2.0 web UI instead of an Electron desktop app.</p>
+        <span class="go">Read comparison →</span>
+      </a>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="line">
+  <div class="wrap foot">
+    <div class="about">
+      <a class="brand" href="../"><svg width="24" height="24" aria-hidden="true"><use href="#logo"/></svg>k9w</a>
+      <p>A keyboard-first Kubernetes web UI. Free and open source.</p>
+    </div>
+    <div><h4>Product</h4><a href="../#tour">Tour</a><a href="../#features">Features</a><a href="../#ai">AI assistant</a><a href="../#admin">Admin console</a><a href="../#security">Security</a><a href="../#install">Install</a></div>
+    <div><h4>Compare</h4><a href="../k9s-in-browser/">k9s in browser</a><a href="../kubernetes-dashboard-alternative/">vs Kubernetes Dashboard</a><a href="../lens-alternative/">vs Lens &amp; OpenLens</a><a href="../headlamp-alternative/">vs Headlamp</a></div>
+    <div><h4>Docs</h4><a href="https://github.com/QuanBlue/k9w/wiki">Wiki</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md">Deploy</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/local-mode.md">Local mode</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/security.md">Threat model</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/keybindings.md">Keybindings</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/architecture.md">Architecture</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/api.md">API</a></div>
+    <div><h4>Project</h4><a href="https://github.com/QuanBlue/k9w">GitHub</a><a href="https://github.com/QuanBlue/k9w/issues">Issues</a><a href="https://artifacthub.io/packages/helm/k9w/k9w">Artifact Hub</a><a href="https://github.com/QuanBlue/k9w/blob/master/SECURITY.md">Report a vulnerability</a><a href="https://github.com/QuanBlue/k9w/blob/master/LICENSE">License</a></div>
+  </div>
+  <div class="wrap legal"><span>Apache-2.0</span><span>Not affiliated with the k9s project.</span></div>
+</footer>
+</body>
+</html>

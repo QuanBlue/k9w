@@ -4,6 +4,8 @@
 
 **On this page:** [Address and sign-in](#address-and-sign-in) · [Certificate not trusted](#certificate-not-trusted) · [Metrics show n/a](#metrics-show-na) · [Permissions](#permissions) · [Pod and install](#pod-and-install) · [AI assistant](#ai-assistant) · [FAQ](#faq)
 
+Use this guide to diagnose common k9w issues across sign-in, TLS certificates, `metrics-server`, Kubernetes RBAC permissions, Helm deployment and the AI assistant. For setup details see [Installation](Installation), [Configuration](Configuration) and [Security](Security).
+
 > [!TIP]
 > Start with the pod log and the header diagnostic (<kbd>!</kbd>).
 

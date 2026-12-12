@@ -4,7 +4,7 @@
 
 **On this page:** [Requirements](#requirements) · [Helm](#helm) · [Images](#images) · [Behind an Ingress](#behind-an-ingress) · [Behind a Gateway (Gateway API)](#behind-a-gateway-gateway-api) · [Sub path](#sub-path) · [NetworkPolicy](#networkpolicy) · [Upgrade](#upgrade) · [Uninstall](#uninstall) · [Replicas and memory](#replicas-and-memory)
 
-Helm is the only in-cluster install (the Kustomize base was removed in v0.1.4). To keep plain manifests, render the chart with `helm template`. Full detail: [docs/deploy.md](https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md).
+Deploy k9w in a Kubernetes cluster using the signed OCI Helm chart behind TLS (Ingress or Gateway API). Helm is the only in-cluster install (the Kustomize base was removed in v0.1.4); to keep plain manifests, render the chart with `helm template`. For local trials see [Getting Started](Getting-Started), for chart values see [Configuration](Configuration), and review [Security](Security) before exposing k9w. Full detail: [docs/deploy.md](https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md).
 
 ## Requirements
 

@@ -4,6 +4,8 @@
 
 **On this page:** [Turn it on](#turn-it-on) · [Providers](#providers) · [Keys](#keys) · [Limits](#limits) · [What it can do](#what-it-can-do) · [What it cannot do](#what-it-cannot-do) · [Security policy](#security-policy) · [Proposals](#proposals) · [Telegram group assistant](#telegram-group-assistant) · [Using it](#using-it)
 
+k9w includes an optional, read-only Kubernetes AI assistant (`:ai`) that connects to Anthropic, OpenAI or OpenAI-compatible local model servers (Ollama, vLLM, LM Studio, LiteLLM). It inspects clusters strictly under the signed-in user's own Kubernetes RBAC permissions and can only propose changes for explicit human confirmation. Manage providers and per-cluster policies in [Admin Console](Admin-Console), and review [Security](Security) and [Users, Roles and Access](Users-Roles-and-Access) before enabling it.
+
 > [!WARNING]
 > **When it is on, cluster data you can read is sent to the model provider.** It has been tested only against scripted model servers.
 

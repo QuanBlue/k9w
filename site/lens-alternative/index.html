@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Open-Source Lens &amp; OpenLens Alternative: k9w vs Lens</title>
+<meta name="description" content="Looking for an open-source Lens or OpenLens alternative? Compare k9w vs Lens: Apache-2.0, zero telemetry, browser-based single Go binary (~34 MB RAM) with keyboard-first k9s controls and Helm releases.">
+<meta name="theme-color" content="#08090a">
+<meta name="color-scheme" content="dark">
+<link rel="canonical" href="https://k9w.dev/lens-alternative/">
+<link rel="icon" href="../assets/favicon.ico" sizes="32x32">
+<link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../assets/apple-touch-icon.png">
+
+<meta property="og:site_name" content="k9w">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Open-Source Lens &amp; OpenLens Alternative: k9w vs Lens">
+<meta property="og:description" content="Compare k9w with Lens and OpenLens: Apache-2.0 licensed, self-hosted Kubernetes web UI with ~34 MB idle RAM, zero telemetry, multi-cluster RBAC, and built-in Helm support.">
+<meta property="og:url" content="https://k9w.dev/lens-alternative/">
+<meta property="og:image" content="https://k9w.dev/assets/social-preview.png">
+<meta property="og:image:alt" content="k9w open-source Kubernetes web UI as an alternative to Lens and OpenLens">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Open-Source Lens &amp; OpenLens Alternative: k9w vs Lens">
+<meta name="twitter:description" content="Compare k9w with Lens and OpenLens: Apache-2.0 licensed, self-hosted Kubernetes web UI with ~34 MB idle RAM, zero telemetry, multi-cluster RBAC, and built-in Helm support.">
+<meta name="twitter:image" content="https://k9w.dev/assets/social-preview.png">
+<meta name="twitter:image:alt" content="k9w open-source Kubernetes web UI as an alternative to Lens and OpenLens">
+
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  "itemListElement": [
+    {
+      "@type": "ListItem",
+      "position": 1,
+      "name": "k9w",
+      "item": "https://k9w.dev/"
+    },
+    {
+      "@type": "ListItem",
+      "position": 2,
+      "name": "Lens & OpenLens Alternative",
+      "item": "https://k9w.dev/lens-alternative/"
+    }
+  ]
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "Is k9w completely free and open source for commercial teams?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes. k9w is licensed under Apache-2.0 with no paid tiers, no license seats, no account sign-up with a vendor, and no telemetry."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Does k9w include container shells, logs, and Helm release management out of the box?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes. Logs, describe, YAML, metrics, XRay, and Helm release browsing are built into the single binary with no extensions required. Container shells, port forwarding, and write actions (including Helm rollback and uninstall) are also built in and stay off until enabled with explicit server flags."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Can I run k9w locally on my laptop like Lens or OpenLens?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes. You can run k9w locally against your existing ~/.kube/config with ./bin/k9w serve --dev-kubeconfig (loopback only, no login), or deploy it once inside a cluster so your entire team accesses it from a browser."
+      }
+    }
+  ]
+}
+</script>
+
+<link rel="stylesheet" href="../styles.css">
+<script src="../main.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="logo" viewBox="0 0 512 512"><rect width="512" height="512" rx="120" fill="#ffa500"/><path d="M168 120 L168 392 M352 120 L168 268 L352 392" fill="none" stroke="#000" stroke-width="76" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="gh" viewBox="0 0 16 16"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></symbol>
+</svg>
+
+<header class="nav">
+  <div class="wrap nav-in">
+    <a class="brand" href="../"><svg width="24" height="24" aria-hidden="true"><use href="#logo"/></svg>k9w</a>
+    <nav class="links" aria-label="Main">
+      <a href="../#tour">Tour</a>
+      <a href="../#features">Features</a>
+      <a href="../#security">Security</a>
+      <a href="../#compare" class="active">Compare</a>
+      <a href="../#install">Install</a>
+      <a href="https://github.com/QuanBlue/k9w/tree/master/docs">Docs</a>
+    </nav>
+    <div class="nav-cta">
+      <a class="btn ghost sm" href="https://github.com/QuanBlue/k9w"><svg width="15" height="15" aria-hidden="true"><use href="#gh"/></svg>GitHub</a>
+      <a class="btn solid sm" href="../#install">Get k9w</a>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+
+<section class="sub-hero">
+  <div class="wrap">
+    <nav aria-label="Breadcrumb">
+      <ol class="crumb">
+        <li><a href="../">k9w</a></li>
+        <li><a href="../#compare">Compare</a></li>
+        <li aria-current="page">Lens &amp; OpenLens Alternative</li>
+      </ol>
+    </nav>
+    <h1>Open-source Lens &amp; OpenLens alternative</h1>
+    <p class="lede">Lens moved commercial features and telemetry behind a proprietary subscription, and OpenLens dropped built-in pod logs and exec into third-party extensions. k9w is an Apache-2.0, self-hosted Kubernetes web UI with zero telemetry, ~34 MB idle memory, and built-in logs, shell, YAML, and Helm management.</p>
+    <div class="cta">
+      <a class="btn solid" href="../#install">Install k9w</a>
+      <a class="btn ghost" href="https://github.com/QuanBlue/k9w"><svg width="16" height="16" aria-hidden="true"><use href="#gh"/></svg>View on GitHub</a>
+    </div>
+  </div>
+</section>
+
+<section class="block line">
+  <div class="wrap">
+    <div class="head2">
+      <h2>Side-by-side comparison</h2>
+      <p>Lens and OpenLens are Electron desktop IDEs. k9w is a lightweight Go + SolidJS web server you can run locally or deploy once in-cluster for an entire team.</p>
+    </div>
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Dimension</th>
+            <th scope="col">k9w</th>
+            <th scope="col">Lens Desktop</th>
+            <th scope="col">OpenLens</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">License &amp; pricing</th>
+            <td class="col-hl">Apache-2.0, free for all teams</td>
+            <td>Proprietary (commercial subscription for larger orgs)</td>
+            <td>MIT (community builds; reduced built-ins)</td>
+          </tr>
+          <tr>
+            <th scope="row">Form factor</th>
+            <td class="col-hl">Self-hosted web UI (or local server)</td>
+            <td>Electron desktop app</td>
+            <td>Electron desktop app</td>
+          </tr>
+          <tr>
+            <th scope="row">Memory footprint</th>
+            <td class="col-hl">~34 MB idle server RAM; 111 KB gzipped JS</td>
+            <td>Heavy (Electron + Chromium renderer)</td>
+            <td>Heavy (Electron + Chromium renderer)</td>
+          </tr>
+          <tr>
+            <th scope="row">Telemetry &amp; vendor account</th>
+            <td class="col-hl">None (zero telemetry, no CDN, no vendor login)</td>
+            <td>Lens ID login &amp; telemetry</td>
+            <td>No Lens ID required</td>
+          </tr>
+          <tr>
+            <th scope="row">Logs, shell &amp; Helm</th>
+            <td class="col-hl">Built-in (shell/writes opt-in by flag)</td>
+            <td>Built-in</td>
+            <td>Requires community extensions for pod logs/shell</td>
+          </tr>
+          <tr>
+            <th scope="row">Workflow style</th>
+            <td class="col-hl">Keyboard-first (k9s keys) + clickable UI</td>
+            <td>Mouse-first desktop IDE</td>
+            <td>Mouse-first desktop IDE</td>
+          </tr>
+          <tr>
+            <th scope="row">Team sharing &amp; RBAC</th>
+            <td class="col-hl">Central server, per-cluster roles, 2FA, shareable URLs</td>
+            <td>Local kubeconfig per laptop (Team Spaces in paid tier)</td>
+            <td>Local kubeconfig per laptop</td>
+          </tr>
+          <tr>
+            <th scope="row">Prometheus / extensions</th>
+            <td>Uses metrics-server; no plugin system yet (0.4.x)</td>
+            <td>Built-in Prometheus charts + extensions</td>
+            <td>Extension ecosystem</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section class="block line">
+  <div class="wrap">
+    <h2>When to choose Lens vs k9w</h2>
+    <div class="two-col">
+      <div class="panel-box">
+        <h3>Choose Lens or OpenLens when</h3>
+        <ul>
+          <li><strong>You prefer a native desktop IDE</strong> that automatically discovers all your local kubeconfig contexts, including cloud CLI <code>exec</code> plugins (AWS, GCP, Azure).</li>
+          <li><strong>You want deep Prometheus time-series graphs</strong> and a mature desktop extension ecosystem right inside the UI.</li>
+          <li><strong>You already pay for Lens</strong> and rely on its enterprise support or security scanning add-ons.</li>
+        </ul>
+      </div>
+      <div class="panel-box accent">
+        <h3>Choose k9w when</h3>
+        <ul>
+          <li><strong>You want a truly open-source Apache-2.0 tool</strong> with no vendor account, no telemetry, and no commercial seat limits.</li>
+          <li><strong>You want browser access instead of Electron</strong>—open a URL from any machine with ~111 KB of initial JavaScript and share direct links to pods or Helm releases.</li>
+          <li><strong>You prefer k9s-style keyboard speed</strong> (<code>:po</code>, <code>/</code>, <code>d</code>, <code>y</code>, <code>Shift-x</code>) over clicking through desktop drawers.</li>
+          <li><strong>You want centralized team RBAC</strong> with read-only defaults, 2FA, and audit logs instead of distributing kubeconfigs to every laptop.</li>
+        </ul>
+      </div>
+    </div>
+    <p class="note">Note: k9w (0.4.x) is in early development and refuses <code>exec</code> kubeconfig plugins for remote clusters for security reasons. It has not had an independent security audit yet—read the <a href="https://github.com/QuanBlue/k9w/blob/master/docs/security.md">threat model</a> before exposing it.</p>
+  </div>
+</section>
+
+<section class="block line">
+  <div class="wrap">
+    <div class="head2">
+      <h2>Quick start: local or in-cluster</h2>
+      <p>Run k9w on your laptop against your existing kubeconfig to test the interface, or deploy it once with Helm for your team.</p>
+    </div>
+    <div class="code code-single">
+      <div>
+<pre><code><span class="c"># Try locally with your current kubeconfig (no login, loopback only)</span>
+git clone https://github.com/QuanBlue/k9w
+cd k9w
+make build
+./bin/k9w serve --dev-kubeconfig
+<span class="c"># open http://127.0.0.1:8080</span></code></pre>
+        <p>Want Docker with accounts and 2FA, or a Helm install? See the <a href="../#install">install options</a>.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="block line">
+  <div class="wrap narrow">
+    <h2 class="center">Questions about moving from Lens to k9w</h2>
+    <details><summary>Is k9w completely free and open source for commercial teams?</summary><p>Yes. k9w is licensed under Apache-2.0 with no paid tiers, no license seats, no account sign-up with a vendor, and no telemetry.</p></details>
+    <details><summary>Does k9w include container shells, logs, and Helm release management out of the box?</summary><p>Yes. Logs, describe, YAML, metrics, XRay, and Helm release browsing are built into the single binary with no extensions required. Container shells, port forwarding, and write actions (including Helm rollback and uninstall) are also built in and stay off until enabled with explicit server flags.</p></details>
+    <details><summary>Can I run k9w locally on my laptop like Lens or OpenLens?</summary><p>Yes. You can run k9w locally against your existing <code>~/.kube/config</code> with <code>./bin/k9w serve --dev-kubeconfig</code> (loopback only, no login), or deploy it once inside a cluster so your entire team accesses it from a browser.</p></details>
+  </div>
+</section>
+
+<section class="block line">
+  <div class="wrap">
+    <h2>More comparisons</h2>
+    <div class="sibling-grid">
+      <a class="compare-card" href="../k9s-in-browser/">
+        <h3>k9w vs k9s</h3>
+        <p>Keep the k9s keyboard workflow in a browser tab with shareable URLs and team RBAC.</p>
+        <span class="go">Read comparison →</span>
+      </a>
+      <a class="compare-card" href="../kubernetes-dashboard-alternative/">
+        <h3>vs Kubernetes Dashboard</h3>
+        <p>Keyboard-first navigation, read-only defaults, Helm releases, and 2FA.</p>
+        <span class="go">Read comparison →</span>
+      </a>
+      <a class="compare-card" href="../headlamp-alternative/">
+        <h3>vs Headlamp</h3>
+        <p>Single-binary k9s workflow vs Headlamp's plugin ecosystem and OIDC.</p>
+        <span class="go">Read comparison →</span>
+      </a>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="line">
+  <div class="wrap foot">
+    <div class="about">
+      <a class="brand" href="../"><svg width="24" height="24" aria-hidden="true"><use href="#logo"/></svg>k9w</a>
+      <p>A keyboard-first Kubernetes web UI. Free and open source.</p>
+    </div>
+    <div><h4>Product</h4><a href="../#tour">Tour</a><a href="../#features">Features</a><a href="../#ai">AI assistant</a><a href="../#admin">Admin console</a><a href="../#security">Security</a><a href="../#install">Install</a></div>
+    <div><h4>Compare</h4><a href="../k9s-in-browser/">k9s in browser</a><a href="../kubernetes-dashboard-alternative/">vs Kubernetes Dashboard</a><a href="../lens-alternative/">vs Lens &amp; OpenLens</a><a href="../headlamp-alternative/">vs Headlamp</a></div>
+    <div><h4>Docs</h4><a href="https://github.com/QuanBlue/k9w/wiki">Wiki</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md">Deploy</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/local-mode.md">Local mode</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/security.md">Threat model</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/keybindings.md">Keybindings</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/architecture.md">Architecture</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/api.md">API</a></div>
+    <div><h4>Project</h4><a href="https://github.com/QuanBlue/k9w">GitHub</a><a href="https://github.com/QuanBlue/k9w/issues">Issues</a><a href="https://artifacthub.io/packages/helm/k9w/k9w">Artifact Hub</a><a href="https://github.com/QuanBlue/k9w/blob/master/SECURITY.md">Report a vulnerability</a><a href="https://github.com/QuanBlue/k9w/blob/master/LICENSE">License</a></div>
+  </div>
+  <div class="wrap legal"><span>Apache-2.0</span><span>Not affiliated with the k9s project.</span></div>
+</footer>
+</body>
+</html>

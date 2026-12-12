@@ -4,7 +4,7 @@
 
 **On this page:** [Move and navigate](#move-and-navigate) · [Resource lists](#resource-lists) · [Filters](#filters) · [Write actions](#write-actions) · [Right-sizing (:rightsizing, :rsz)](#right-sizing-rightsizing-rsz) · [Logs](#logs) · [Shell](#shell) · [Helm releases (:helm)](#helm-releases-helm) · [Admin console (:admin)](#admin-console-admin) · [Command bar](#command-bar) · [Differences from k9s](#differences-from-k9s)
 
-A summary. The full reference is [docs/keybindings.md](https://github.com/QuanBlue/k9w/blob/master/docs/keybindings.md).
+k9w brings the keyboard-first k9s navigation model (`j`/`k`, `/`, `:`, `Enter`, `?`) to a Kubernetes web UI, covering resource lists, filters, logs, exec shells, Helm releases, right-sizing and the admin console. This page is a summary; the full reference is [docs/keybindings.md](https://github.com/QuanBlue/k9w/blob/master/docs/keybindings.md). See [Features](Features) for an overview and [Comparison](Comparison) for how k9w compares with k9s and other Kubernetes UIs.
 
 > [!NOTE]
 > Keys do not fire while the focus is in a text field, the terminal or the YAML editor.

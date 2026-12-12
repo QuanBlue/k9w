@@ -1,10 +1,10 @@
 # Features
 
-> What k9w **v0.4.0** does: browse, operate and secure Kubernetes clusters from a browser tab.
+> Everything k9w does: a keyboard-first Kubernetes web UI to browse, operate and secure multiple clusters from a browser tab.
 
 **On this page:** [Feature map](#feature-map) · [Browse](#browse) · [Operate](#operate) · [Overview](#overview) · [Right-sizing](#rightsizing) · [Multi-cluster](#multi-cluster) · [Access control](#access) · [Sign-in](#sign-in) · [AI Assistant](#ai) · [Telegram alerts](#alerts) · [Admin console](#admin) · [Audit and backup](#audit) · [Look and feel](#look) · [Deploy](#deploy) · [Compared with k9s](#compared-with-k9s)
 
-k9w is one static binary with a Go backend and an embedded web frontend. It follows the k9s workflow, and everything is also clickable. It is read-only by default, and Kubernetes RBAC decides what each user can do.
+k9w is a self-hosted Kubernetes web UI shipped as one static binary with a Go backend and an embedded SolidJS frontend. It follows the k9s keyboard workflow while keeping every action clickable, runs read-only by default, and enforces per-cluster permissions through Kubernetes RBAC impersonation. See [Comparison](Comparison) for how k9w compares with k9s, Kubernetes Dashboard, Lens and Headlamp, [Installation](Installation) to deploy with Helm, and [Security](Security) for the threat model.
 
 > [!NOTE]
 > Writes, shell, Secret reveal, port forwarding, right-sizing, Telegram alerts, Secret change history and the AI assistant are **off** until you turn them on. Accounts, the admin console and two-factor exist in local and in-cluster mode, not in dev mode.
@@ -289,14 +289,14 @@ k9w follows k9s conventions where a browser allows it. The main deliberate diffe
 | Closing a shell | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>x</kbd>, `exit` or <kbd>Ctrl</kbd>+<kbd>d</kbd> |
 | Themes | Picked in the page with a preview, not read from skin files |
 
-The full list is in [keybindings.md](https://github.com/QuanBlue/k9w/blob/master/docs/keybindings.md#deliberate-differences-from-k9s). k9w is an independent project, not affiliated with or endorsed by the k9s project.
+The full list is in [keybindings.md](https://github.com/QuanBlue/k9w/blob/master/docs/keybindings.md#deliberate-differences-from-k9s). For a full comparison against k9s, Kubernetes Dashboard, Lens / OpenLens and Headlamp, see [Comparison](Comparison). k9w is an independent project, not affiliated with or endorsed by the k9s project.
 
-**Next:** try it with [Getting Started](Getting-Started), or see what changed in [Releases](Releases).
+**Next:** see [Comparison](Comparison), try it with [Getting Started](Getting-Started), or see what changed in [Releases](Releases).
 
 ---
 
 <div align="center">
 
-[← Home](Home) &nbsp;|&nbsp; [Getting Started →](Getting-Started)
+[← Home](Home) &nbsp;|&nbsp; [Comparison →](Comparison)
 
 </div>

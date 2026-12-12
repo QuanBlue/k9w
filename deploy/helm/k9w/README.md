@@ -1,16 +1,20 @@
 # k9w
 
-**k9s for the web:** the keyboard-first k9s workflow for Kubernetes, in a browser tab.
-One static binary with a Go backend and an embedded frontend. Read-only by default,
-Kubernetes RBAC decides, no database, no CDN, no telemetry.
+**k9s web UI:** a self-hosted, keyboard-first Kubernetes web UI in a browser tab.
+A lightweight Kubernetes Dashboard, Lens, and Headlamp alternative packaged as a single
+static binary (Go backend + embedded frontend) with multi-cluster RBAC, a built-in Helm
+release manager, and an optional AI assistant. Read-only by default, Kubernetes RBAC
+decides, no database, no CDN, no telemetry.
 
-[Website](https://k9w.dev/) · [GitHub](https://github.com/QuanBlue/k9w) ·
+[Website](https://k9w.dev/) · [Wiki](https://github.com/QuanBlue/k9w/wiki) ·
+[Comparison](https://github.com/QuanBlue/k9w/wiki/Comparison) ·
+[GitHub](https://github.com/QuanBlue/k9w) ·
 [Deploy guide](https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md) ·
 [Security](https://github.com/QuanBlue/k9w/blob/master/docs/security.md)
 
 ![k9w cluster overview](https://k9w.dev/img/overview.webp)
 
-> **Early development (v0.1).** k9w can read Secrets and open shells, and it has had no
+> **Early development (v0.4.x, pre-1.0).** k9w can read Secrets and open shells, and it has had no
 > independent security review. In-cluster mode has been tested on kind only. Read the
 > [security notes](https://github.com/QuanBlue/k9w/blob/master/docs/security.md) before you
 > expose it to anyone.

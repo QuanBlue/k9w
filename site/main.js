@@ -102,11 +102,13 @@
     var middle = window.innerHeight * 0.4;
     var active = null;
     links.forEach(function (a) {
-      var box = document.querySelector(a.getAttribute("href")).getBoundingClientRect();
+      var target = document.querySelector(a.getAttribute("href"));
+      if (!target) return;
+      var box = target.getBoundingClientRect();
       if (box.top <= middle && box.bottom > middle) active = a;
     });
     links.forEach(function (a) { a.classList.toggle("active", a === active); });
-    if (!still) {
+    if (!still && win) {
       var p = Math.min(1, y / 360);
       win.style.transform = p < 1
         ? "perspective(1500px) rotateX(" + (14 * (1 - p)).toFixed(2) + "deg) scale(" + (0.94 + 0.06 * p).toFixed(4) + ")"
@@ -207,6 +209,7 @@
   // The original list stays in the page for screen readers.
   function marquee() {
     var list = document.querySelector(".chips");
+    if (!list) return;
     var items = Array.prototype.slice.call(list.children);
     var box = document.createElement("div");
     box.className = "marquee";

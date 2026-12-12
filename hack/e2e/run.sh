@@ -2,7 +2,7 @@
 # Browser e2e: the real k9w binary against a kind cluster, in dev mode (with
 # and without --feature-exec, with the write actions and with port forwarding) and in
 # local mode (read-only, with the write actions, with port forwarding, with passkeys). Usage:
-#   hack/e2e/run.sh [dev-exec|dev-noexec|dev-write|local|local-write|dev-pf|local-pf|local-passkey|local-backup|dev-ai|dev-ai-readonly|local-ai|local-webkit|local-authz ...]
+#   hack/e2e/run.sh [dev-exec|dev-noexec|dev-write|local|local-write|dev-pf|local-pf|local-debug|local-passkey|local-backup|dev-ai|dev-ai-readonly|local-ai|local-webkit|local-authz ...]
 #   (default: all but local-webkit, which needs WebKit: npx playwright install webkit, and local-authz, which needs E2E_SECOND_KUBECONFIG). The three AI modes start hack/e2e/fake-llm.mjs, a scripted model
 #   provider, on a free port and point a temporary --ai-config at it. local-backup starts
 #   hack/e2e/fake-s3.mjs, a scripted S3-compatible storage, for the scheduled backups, and the
@@ -22,7 +22,7 @@ export E2E_ORIGIN="http://127.0.0.1:$port"
 export E2E_BASE="$E2E_ORIGIN$E2E_PATH"
 export E2E_SHOTS="${E2E_SHOTS:-/tmp}"
 modes=("$@")
-[ ${#modes[@]} -gt 0 ] || modes=(dev-exec dev-noexec dev-write local local-write dev-pf local-pf local-passkey local-backup dev-ai dev-ai-readonly local-ai)
+[ ${#modes[@]} -gt 0 ] || modes=(dev-exec dev-noexec dev-write local local-write dev-pf local-pf local-debug local-passkey local-backup dev-ai dev-ai-readonly local-ai)
 
 kc() { kubectl --kubeconfig "$E2E_KUBECONFIG" "$@"; }
 
@@ -119,6 +119,24 @@ helm_fixtures() {
 pf_fixtures() {
   kc apply -f "$here/fixtures-pf.yaml" >/dev/null
   kc -n k9w-e2e-pf wait --for=condition=Ready pod/pf-web --timeout=180s >/dev/null
+}
+
+# Debug containers fixtures (local-debug): no-shell pause pod in k9w-e2e-debug
+# plus busybox:1.36 loaded into kind so debug containers need no internet.
+debug_fixtures() {
+  local cluster="${ctx#kind-}"
+  if [[ "$ctx" == kind-* ]] && command -v docker >/dev/null && command -v kind >/dev/null; then
+    if ! docker exec "$cluster-control-plane" crictl images 2>/dev/null | grep -qE 'busybox[[:space:]]+1\.36([[:space:]]|$)'; then
+      docker image inspect busybox:1.36 >/dev/null 2>&1 || docker pull busybox:1.36 >/dev/null
+      kind load docker-image busybox:1.36 --name "$cluster" >/dev/null
+    fi
+  fi
+  kc apply -f "$here/fixtures-debug.yaml" >/dev/null
+  kc -n k9w-e2e-debug delete pod noshell-dbg --ignore-not-found --wait=true >/dev/null
+  kc -n k9w-e2e-debug delete pod -l k9w.io/debug --ignore-not-found --wait=true >/dev/null
+  kc -n default delete pod -l k9w.io/debug --ignore-not-found --wait=true >/dev/null
+  kc apply -f "$here/fixtures-debug.yaml" >/dev/null
+  kc -n k9w-e2e-debug wait --for=condition=Ready pod/noshell-dbg --timeout=180s >/dev/null
 }
 
 results="${E2E_RESULTS:-$here/test-results}"
@@ -382,6 +400,11 @@ run_mode() {
       pf_fixtures || { result[$mode]=1; return 0; }
       add_users "$work/local-pf/users.json"
       start_server "$mode" --kubeconfig="$E2E_KUBECONFIG" --users-file "$E2E_USERS_FILE" --feature-port-forward --protected-namespaces k9w-e2e-pf-locked
+      ;;
+    local-debug)
+      debug_fixtures || { result[$mode]=1; return 0; }
+      add_users "$work/local-debug/users.json"
+      start_server "$mode" --kubeconfig="$E2E_KUBECONFIG" --users-file "$E2E_USERS_FILE" --feature-exec --debug-images=busybox:1.36 --cluster-allow-cidrs 127.0.0.0/8
       ;;
     local-passkey)
       add_users "$work/local-passkey/users.json"

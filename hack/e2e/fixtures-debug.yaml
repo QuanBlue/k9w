@@ -1,0 +1,67 @@
+# Debug containers fixtures (local-debug), in their own namespace so the object
+# counts of k9w-e2e and the unbound k9w:editor state checked by local-diag stay
+# unchanged. Uses registry.k8s.io/pause (no shell in image); busybox:1.36 is
+# loaded into kind by run.sh so debug containers need no internet inside kind.
+apiVersion: v1
+kind: Namespace
+metadata: {name: k9w-e2e-debug}
+---
+# Pod without a shell (pause image) for ephemeral and copy-pod debug tests.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: noshell-dbg
+  namespace: k9w-e2e-debug
+  labels: {app: noshell-dbg}
+spec:
+  terminationGracePeriodSeconds: 1
+  containers:
+  - name: pause
+    image: "registry.k8s.io/pause:3.10.1"
+    imagePullPolicy: IfNotPresent
+---
+# Namespace-scoped editor RBAC inside k9w-e2e-debug only (leaves k9w-e2e and
+# cluster-wide permissions untouched for local-diag).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: k9w-e2e-debug-view
+  namespace: k9w-e2e-debug
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: view
+subjects:
+- apiGroup: rbac.authorization.k8s.io
+  kind: Group
+  name: "k9w:editor"
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: k9w-e2e-debug-editor
+  namespace: k9w-e2e-debug
+rules:
+- apiGroups: [""]
+  resources: ["pods/attach", "pods/exec"]
+  verbs: ["get", "create"]
+- apiGroups: [""]
+  resources: ["pods"]
+  verbs: ["get", "list", "watch", "create", "delete", "patch", "update"]
+- apiGroups: [""]
+  resources: ["pods/ephemeralcontainers"]
+  verbs: ["get", "patch", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: k9w-e2e-debug-editor
+  namespace: k9w-e2e-debug
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: k9w-e2e-debug-editor
+subjects:
+- apiGroup: rbac.authorization.k8s.io
+  kind: Group
+  name: "k9w:editor"

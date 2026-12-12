@@ -435,3 +435,61 @@ func clusterScoped(e *env, resource string) {
 		return kube.APIResource{Group: g.Group, Version: g.Version, Resource: g.Resource, Namespaced: g.Resource != resource}, true, nil
 	}
 }
+
+func TestPolicyRefusesDebugContainersAndPods(t *testing.T) {
+	// 1. pods/ephemeralcontainers GVR is refused.
+	gvr, err := kube.ParseGVR("v1/pods/ephemeralcontainers")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := policyGVR(gvr); got == "" {
+		t.Fatal("v1/pods/ephemeralcontainers GVR was not refused")
+	}
+
+	// 2. Kind EphemeralContainers and any manifest carrying k9w.io/debug label are refused.
+	for name, y := range map[string]string{
+		"kind EphemeralContainers": "apiVersion: v1\nkind: EphemeralContainers\nmetadata:\n  name: web-0\n  namespace: default\nephemeralContainers:\n- name: dbg\n  image: busybox:1.36\n",
+		"pod with k9w.io/debug":    "apiVersion: v1\nkind: Pod\nmetadata:\n  name: web-debug\n  namespace: default\n  labels:\n    k9w.io/debug: copy\nspec:\n  containers:\n  - name: c\n    image: busybox:1.36\n",
+		"template k9w.io/debug":    "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web\n  namespace: default\nspec:\n  template:\n    metadata:\n      labels:\n        k9w.io/debug: node\n    spec:\n      containers:\n      - name: c\n        image: busybox:1.36\n",
+	} {
+		if got := policyApplyKind(y); got == "" {
+			t.Errorf("%s: policyApplyKind did not refuse", name)
+		}
+	}
+
+	// 3. Adding even an unprivileged ephemeral container in a pod/template spec is refused.
+	unprivEph := "apiVersion: v1\nkind: Pod\nmetadata:\n  name: web-0\n  namespace: default\nspec:\n  containers:\n  - name: app\n    image: nginx\n  ephemeralContainers:\n  - name: dbg\n    image: busybox:1.36\n"
+	if got := policyApplyShape(unprivEph, nil); got == "" {
+		t.Fatal("adding unprivileged ephemeralContainers was not refused")
+	}
+
+	// 4. Proposals touching an existing live pod labelled k9w.io/debug (e.g. delete) are refused.
+	e := newEnv(t)
+	e.put("v1/pods", "default", "web-debug-abcde", kube.Object{
+		"apiVersion": "v1",
+		"kind":       "Pod",
+		"metadata": map[string]any{
+			"name":      "web-debug-abcde",
+			"namespace": "default",
+			"labels":    map[string]any{"k9w.io/debug": "copy"},
+		},
+	})
+	_, res := e.refusedTurn(actionJSON("delete", "v1/pods", "default", "web-debug-abcde", ""))
+	if !strings.Contains(res.Content, "refused by k9w policy") {
+		t.Fatalf("delete of k9w.io/debug pod was not refused: %+v", res)
+	}
+	if ev := e.auditOf(audit.AIPolicyRefused); len(ev) != 1 {
+		t.Fatalf("expected 1 AIPolicyRefused audit event, got %+v", ev)
+	}
+
+	// 5. Direct Pod proposals with privileged, hostPID, or hostNetwork are refused.
+	for name, spec := range map[string]string{
+		"privileged pod":  "apiVersion: v1\nkind: Pod\nmetadata:\n  name: p\n  namespace: default\nspec:\n  containers:\n  - name: c\n    image: busybox\n    securityContext:\n      privileged: true\n",
+		"hostPID pod":     "apiVersion: v1\nkind: Pod\nmetadata:\n  name: p\n  namespace: default\nspec:\n  hostPID: true\n  containers:\n  - name: c\n    image: busybox\n",
+		"hostNetwork pod": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: p\n  namespace: default\nspec:\n  hostNetwork: true\n  containers:\n  - name: c\n    image: busybox\n",
+	} {
+		if got := policyApplyShape(spec, nil); got == "" {
+			t.Errorf("%s: policyApplyShape did not refuse", name)
+		}
+	}
+}

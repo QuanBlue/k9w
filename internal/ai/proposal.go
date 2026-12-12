@@ -291,6 +291,11 @@ func (s *Service) objectCard(ctx context.Context, r Reader, act Action, card *Ca
 	}
 	card.GVR, card.Namespace = gvr.String(), ns
 	live, err := r.GetObject(ctx, gvr, ns, act.Name)
+	if err == nil {
+		if why := policyLiveObject(live); why != "" {
+			return refusal(why)
+		}
+	}
 	if act.Kind == ActionApply {
 		var cur kube.Object
 		if err == nil {

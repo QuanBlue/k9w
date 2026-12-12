@@ -353,3 +353,33 @@ subjects:
     name: {{ $sa }}
     namespace: {{ .Release.Namespace }}
 {{- end }}
+{{- if eq (toString (((.Values.debug).sweeper).enabled)) "true" }}
+---
+# Debug pod sweeper (debug.sweeper.enabled): k9w deletes finished or stale pods carrying
+# k9w.io/debug with its own account. Off by default.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $cluster }}-debug-sweeper
+  labels:
+    {{- include "k9w.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $cluster }}-debug-sweeper
+  labels:
+    {{- include "k9w.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $cluster }}-debug-sweeper
+subjects:
+  - kind: ServiceAccount
+    name: {{ $sa }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}

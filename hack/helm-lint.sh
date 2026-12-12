@@ -909,6 +909,32 @@ expect clusters-remote-shared-ns K9W_RELEASE_OBJECT_NAMES prom-k9w,prod-cluster-
 good clusters-older-values "${url[@]}" --set clusters=null
 ! grep -q 'K9W_CLUSTERS_CONFIG' "$out/defaults.yaml" && ! grep -q 'name: k9w-clusters-creds$' "$out/defaults.yaml" && ! awk -v RS='---\n' '/^kind: ConfigMap$/ && /name: k9w-clusters$/' "$out/defaults.yaml" | grep -q 'kind: ConfigMap' || { echo "FAIL  defaults: declarative clusters rendered when empty"; fail=1; }
 
+# Debug containers (ADR 0027): off by default (no pods/ephemeralcontainers, no sweeper ClusterRole).
+! grep -q 'pods/ephemeralcontainers' "$out/defaults.yaml" || { echo "FAIL  defaults: pods/ephemeralcontainers granted when features.debug is off"; fail=1; }
+! grep -q 'debug-sweeper' "$out/defaults.yaml" || { echo "FAIL  defaults: debug-sweeper ClusterRole rendered when off"; fail=1; }
+! grep -q 'K9W_FEATURE_DEBUG' "$out/defaults.yaml" || { echo "FAIL  defaults: K9W_FEATURE_DEBUG set when off"; fail=1; }
+! grep -q 'K9W_DEBUG_SWEEPER' "$out/defaults.yaml" || { echo "FAIL  defaults: K9W_DEBUG_SWEEPER set when off"; fail=1; }
+good debug-on "${url[@]}" --set features.exec=true --set features.debug=true
+f="$out/debug-on.yaml"
+grep -A1 'name: K9W_FEATURE_DEBUG$' "$f" | grep -q 'value: "true"' || { echo "FAIL  debug-on: K9W_FEATURE_DEBUG missing"; fail=1; }
+grep -A1 'resources: \[pods/ephemeralcontainers\]$' "$f" | grep -q 'verbs: \[get, patch, update\]$' || { echo "FAIL  debug-on: pods/ephemeralcontainers rule missing from editor ClusterRole"; fail=1; }
+! grep -q 'debug-sweeper' "$f" || { echo "FAIL  debug-on: debug-sweeper rendered when off"; fail=1; }
+good debug-sweeper "${url[@]}" --set features.exec=true --set features.debug=true \
+  --set debug.sweeper.enabled=true --set debug.node.enabled=true --set debug.node.namespace=ops \
+  --set debug.podTTL=30m --set debug.customImages=true --set debug.sysadminProfile=true \
+  --set 'debug.images={busybox:1.36,alpine:3.21}'
+f="$out/debug-sweeper.yaml"
+grep -q 'name: k9w-k9w-debug-sweeper$' "$f" || { echo "FAIL  debug-sweeper: ClusterRole missing"; fail=1; }
+grep -A12 'name: k9w-k9w-debug-sweeper$' "$f" | grep -q 'verbs: \[list, delete\]$' || { echo "FAIL  debug-sweeper: pods list,delete rule missing"; fail=1; }
+grep -A1 'name: K9W_DEBUG_SWEEPER$' "$f" | grep -q 'value: "true"' || { echo "FAIL  debug-sweeper: K9W_DEBUG_SWEEPER missing"; fail=1; }
+grep -A1 'name: K9W_DEBUG_NODE_ENABLED$' "$f" | grep -q 'value: "true"' || { echo "FAIL  debug-sweeper: K9W_DEBUG_NODE_ENABLED missing"; fail=1; }
+grep -A1 'name: K9W_DEBUG_NODE_NAMESPACE$' "$f" | grep -q 'value: "ops"' || { echo "FAIL  debug-sweeper: K9W_DEBUG_NODE_NAMESPACE missing"; fail=1; }
+grep -A1 'name: K9W_DEBUG_POD_TTL$' "$f" | grep -q 'value: "30m"' || { echo "FAIL  debug-sweeper: K9W_DEBUG_POD_TTL missing"; fail=1; }
+grep -A1 'name: K9W_DEBUG_CUSTOM_IMAGES$' "$f" | grep -q 'value: "true"' || { echo "FAIL  debug-sweeper: K9W_DEBUG_CUSTOM_IMAGES missing"; fail=1; }
+grep -A1 'name: K9W_DEBUG_SYSADMIN_PROFILE$' "$f" | grep -q 'value: "true"' || { echo "FAIL  debug-sweeper: K9W_DEBUG_SYSADMIN_PROFILE missing"; fail=1; }
+grep -A1 'name: K9W_DEBUG_IMAGES$' "$f" | grep -q 'value: "busybox:1.36,alpine:3.21"' || { echo "FAIL  debug-sweeper: K9W_DEBUG_IMAGES missing"; fail=1; }
+good debug-older-values "${url[@]}" --set debug=null
+
 echo "== refuse"
 bad volstats-insecure-and-ca "exclude each other" "${url[@]}" --set volumeStats.enabled=true --set volumeStats.insecureSkipTLSVerify=true --set volumeStats.caConfigMap=ca
 bad volstats-strict-no-kubelet-cidrs "networkPolicy.kubelet.cidrs" "${url[@]}" --set volumeStats.enabled=true --set networkPolicy.strict=true --set "networkPolicy.ingressFrom[0].podSelector.matchLabels.a=b" --set "networkPolicy.apiServer.cidrs={172.18.0.2/32}"
@@ -956,6 +982,9 @@ bad bad-duration "sessionIdleTimeout" "${url[@]}" --set auth.sessionIdleTimeout=
 bad ai-bad-cidr "denyCidrs" "${url[@]}" --set 'ai.denyCidrs={nope}'
 bad clusters-bad-cidr "allowCidrs" "${url[@]}" --set 'clusters.allowCidrs={nope}'
 bad clusters-unknown-key "additional properties" "${url[@]}" --set clusters.mode=all
+bad debug-bad-namespace "namespace" "${url[@]}" --set debug.node.namespace=Bad_NS
+bad debug-bad-ttl "podTTL" "${url[@]}" --set debug.podTTL=forever
+bad debug-unknown-key "additional properties" "${url[@]}" --set debug.extra=true
 bad clusters-remote-default-id "/clusters/remote/0/id" "${url[@]}" --set 'clusters.remote[0].id=default' --set 'clusters.remote[0].existingSecret=s'
 bad clusters-remote-bad-id "/clusters/remote/0/id" "${url[@]}" --set 'clusters.remote[0].id=Prod' --set 'clusters.remote[0].existingSecret=s'
 bad clusters-remote-dup-id "duplicate cluster id" "${url[@]}" --set 'clusters.remote[0].id=prod' --set 'clusters.remote[0].existingSecret=s1' --set 'clusters.remote[1].id=prod' --set 'clusters.remote[1].existingSecret=s2'

@@ -31,6 +31,26 @@ features:
   exec: false           # shell into containers
   secretReveal: false   # show Secret values
   portForward: false    # open a pod's HTTP port in the browser
+  debug: false          # ephemeral and copy-pod debug containers (needs exec too)
+
+# Debug containers (ephemeral, copy pod, node). Off by default; runtime settings
+# can be overridden live in Admin > Settings (Secret k9w-settings).
+debug:
+  images:
+    - busybox:1.36
+    - nicolaka/netshoot:v0.13
+    - alpine:3.21
+  customImages: false
+  sysadminProfile: false
+  node:
+    enabled: false
+    namespace: default
+  podTTL: 1h
+  # Optional sweeper: every 10 min k9w's own ServiceAccount deletes finished or
+  # expired (> 2x podTTL) pods labelled k9w.io/debug. Grants list,delete on pods
+  # to k9w's SA only when true.
+  sweeper:
+    enabled: false
 
 # With features.portForward (or when turning it on live in Admin > Server): a separate host for
 # forwarded pages (recommended), e.g. https://pf.example.com. Route it to the Service yourself.

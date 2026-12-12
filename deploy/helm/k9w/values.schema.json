@@ -166,7 +166,38 @@
         "readOnly": {"type": "boolean"},
         "exec": {"type": "boolean"},
         "secretReveal": {"type": "boolean"},
-        "portForward": {"type": "boolean"}
+        "portForward": {"type": "boolean"},
+        "debug": {"type": "boolean"}
+      }
+    },
+    "debug": {
+      "description": "Debug containers (ephemeral, copy pod, node) configuration and optional sweeper.",
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "images": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {"type": "string", "minLength": 1, "maxLength": 255, "pattern": "^[^\\s,\\x00-\\x1f\\x7f]+$"}
+        },
+        "customImages": {"type": "boolean"},
+        "sysadminProfile": {"type": "boolean"},
+        "node": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "namespace": {"$ref": "#/definitions/namespace"}
+          }
+        },
+        "podTTL": {"$ref": "#/definitions/duration"},
+        "sweeper": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {"type": "boolean"}
+          }
+        }
       }
     },
     "portForwardOrigin": {

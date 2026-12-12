@@ -56,6 +56,11 @@ rules:
   - apiGroups: [""]
     resources: [pods, pods/attach, pods/exec, pods/portforward, pods/proxy]
     verbs: [create, delete, deletecollection, patch, update]
+  {{- if .Values.features.debug }}
+  - apiGroups: [""]
+    resources: [pods/ephemeralcontainers]
+    verbs: [get, patch, update]
+  {{- end }}
   - apiGroups: [""]
     resources: [configmaps, endpoints, persistentvolumeclaims, persistentvolumeclaims/status, replicationcontrollers, replicationcontrollers/scale, serviceaccounts, services, services/proxy]
     verbs: [create, delete, deletecollection, patch, update]

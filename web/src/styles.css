@@ -2427,8 +2427,9 @@ button.link:hover {
 .flash-warn > .flash-body,
 .flash-err > .flash-body {
   position: absolute;
-  right: calc(1ch + 2px);
-  bottom: calc(100% + 1ch);
+  /* 1ch inside the frame's 1px border on both sides; .app's gap separates the frame from .footer. */
+  right: calc(1px + 1ch);
+  bottom: calc(100% + var(--sp-gap) + 1px + 1ch);
   z-index: 29;
   width: max-content;
   max-width: min(100%, 100ch);
@@ -2438,9 +2439,9 @@ button.link:hover {
 /* A message opened in full: inside the frame above the status line, wrapped, until Esc or a click. */
 .flash-full {
   position: absolute;
-  left: calc(1ch + 2px);
-  right: calc(1ch + 2px);
-  bottom: calc(100% + 1ch);
+  left: calc(1px + 1ch);
+  right: calc(1px + 1ch);
+  bottom: calc(100% + var(--sp-gap) + 1px + 1ch);
   z-index: 30;
   display: flex;
   flex-direction: column;

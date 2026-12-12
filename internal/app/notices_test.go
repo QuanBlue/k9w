@@ -200,7 +200,7 @@ func TestAccountSecurityNoticesAllEventKindsAndRedaction(t *testing.T) {
 	})
 	expect(t, confR, http.StatusOK, "")
 	m := tg.waitNotice(t, func(m appNoticeMsg) bool { return m.Chat == 700 && strings.Contains(m.Text, "Telegram account paired") })
-	if m.HasButtons || !strings.Contains(m.Text, "198.51.100.22") || !strings.Contains(m.Text, "Chrome on Linux") || !strings.Contains(m.Text, "Not you? Open k9w &gt; Profile &gt; Security") {
+	if m.HasButtons || !strings.Contains(m.Text, "<code>198.51.100.22</code>") || !strings.Contains(m.Text, "<b>Browser:</b> Chrome on Linux") || !strings.Contains(m.Text, `/ns/_/k9w-profile/security">Open k9w &gt; Profile &gt; Security</a>`) {
 		t.Fatalf("unexpected paired notice: %+v", m)
 	}
 	// Verify only 1 notice so far (step=code and step=claimed sent nothing).
@@ -309,7 +309,7 @@ func TestAccountSecurityNoticesAllEventKindsAndRedaction(t *testing.T) {
 	checkAdminNotice := func(wantTitle string) {
 		t.Helper()
 		msg := tg.waitNotice(t, func(m appNoticeMsg) bool { return m.Chat == 700 && strings.Contains(m.Text, wantTitle) })
-		if !strings.Contains(msg.Text, "By: <code>root</code>") {
+		if !strings.Contains(msg.Text, "<b>By:</b> <code>root</code>") {
 			t.Fatalf("admin notice %q missing actor root:\n%s", wantTitle, msg.Text)
 		}
 		for _, leak := range []string{"203.0.113.88", "AdminSecretBrowser", "IP:", "Browser:"} {
@@ -488,7 +488,7 @@ func TestTelegramNoticesEndpointSwitchStepUpCSRFAndTestMessage(t *testing.T) {
 	offMsg := tg.waitNotice(t, func(m appNoticeMsg) bool {
 		return m.Chat == 700 && strings.Contains(m.Text, "Account security notices turned off")
 	})
-	if offMsg.HasButtons || !strings.Contains(offMsg.Text, "Not you? Open k9w &gt; Profile &gt; Security") {
+	if offMsg.HasButtons || !strings.Contains(offMsg.Text, `/ns/_/k9w-profile/telegram">k9w &gt; Profile &gt; Telegram</a>`) || !strings.Contains(offMsg.Text, `/ns/_/k9w-profile/security">Open k9w &gt; Profile &gt; Security</a>`) {
 		t.Fatalf("unexpected OFF notice: %+v", offMsg)
 	}
 
@@ -674,5 +674,41 @@ func TestRecreatedAccountNeverGetsPredecessorNoticesEndToEnd(t *testing.T) {
 		if m.Chat == 700 {
 			t.Fatalf("predecessor TG 700 received notice for recreated account: %+v", m)
 		}
+	}
+}
+
+func TestAccountSecurityNoticeUsesUserTimezonePreference(t *testing.T) {
+	tg := newAppNoticeTG(t)
+	e := newClusterEnvWithDeps(t, "", func(d *Deps) {
+		d.TelegramAPI = tg.URL
+		d.AlertsTick = 20 * time.Millisecond
+	})
+
+	root := adminClient(t, e)
+	e.addUser("alice", "k9w:viewer")
+	alice := e.client()
+	aliceSecret, _ := alice.enroll("alice")
+
+	e.clock.Advance(35 * time.Second)
+	expect(t, root.post("/api/auth/stepup", `{"code":"`+e.code(root.totp)+`"}`), http.StatusOK, "")
+	expect(t, root.me(), http.StatusOK, "")
+	expect(t, root.do(http.MethodPut, defaultAlertsPath+"/token", `{"token":"`+botToken+`"}`), http.StatusOK, "")
+	pairUserForNotices(t, e, alice, aliceSecret, 700, "")
+	tg.waitNotice(t, func(m appNoticeMsg) bool { return m.Chat == 700 && strings.Contains(m.Text, "Telegram account paired") })
+
+	// Set Alice's display timezone to Asia/Ho_Chi_Minh (+07) -> test notice shows UTC+07.
+	expect(t, alice.do(http.MethodPut, "/api/me/prefs", `{"prefs":{"k9w.timezone":"Asia/Ho_Chi_Minh"}}`), http.StatusNoContent, "")
+	expect(t, alice.post("/api/auth/telegram/notices/test", `{}`), http.StatusNoContent, "")
+	m := tg.waitNotice(t, func(m appNoticeMsg) bool { return m.Chat == 700 && strings.Contains(m.Text, "test message") })
+	if !strings.Contains(m.Text, "UTC+07") {
+		t.Fatalf("expected UTC+07 in test notice for Asia/Ho_Chi_Minh:\n%s", m.Text)
+	}
+
+	// Switch to "browser" -> falls back to UTC on the server.
+	expect(t, alice.do(http.MethodPut, "/api/me/prefs", `{"prefs":{"k9w.timezone":"browser"}}`), http.StatusNoContent, "")
+	expect(t, alice.post("/api/auth/telegram/notices/test", `{}`), http.StatusNoContent, "")
+	m2 := tg.waitNotice(t, func(m appNoticeMsg) bool { return m.Chat == 700 && strings.Contains(m.Text, "test message") })
+	if !strings.Contains(m2.Text, " UTC\n") {
+		t.Fatalf("expected UTC fallback for browser timezone:\n%s", m2.Text)
 	}
 }

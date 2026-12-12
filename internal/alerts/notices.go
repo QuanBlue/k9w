@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	_ "time/tzdata"
 )
 
 // Account security notices sent to a user's paired private Telegram chat
@@ -83,7 +84,7 @@ const (
 	noticeHourlyWindow  = time.Hour
 	noticeMaxPerHour    = 20
 	maxNoticeLimitUsers = 2000
-	noticeTimeLayout    = "2006-01-02 15:04:05 UTC"
+	noticeTimeLayout    = "2 Jan 2006, 15:04"
 	noticeFooterText    = "Not you? Open k9w > Profile > Security"
 )
 
@@ -373,7 +374,7 @@ func (s *Service) SendTestNotice(ctx context.Context, username, userID string) (
 	if len(bots) == 0 {
 		return Pairing{}, ErrNoBotConfigured
 	}
-	html := formatTestNotice(username, s.now())
+	html := formatTestNotice(username, s.now(), s.noticeLocation(ctx, username))
 	if err := s.deliverNotice(ctx, p, html, bots, true); err != nil {
 		return p, fmt.Errorf("alerts: %w", err)
 	}
@@ -473,9 +474,12 @@ func (s *Service) processNotice(ctx context.Context, job noticeJob) {
 	case noticeAllowDrop:
 		return
 	case noticeAllowSummary:
-		html = formatSummaryNotice(user, job.notice.At)
+		securityURL, _ := s.appPageURL(pathProfileSecurity)
+		html = formatSummaryNotice(user, job.notice.At, s.noticeLocation(ctx, user), securityURL)
 	default:
-		html = formatAccountNotice(job.notice)
+		securityURL, _ := s.appPageURL(pathProfileSecurity)
+		telegramURL, _ := s.appPageURL(pathProfileTelegram)
+		html = formatAccountNotice(job.notice, s.noticeLocation(ctx, user), securityURL, telegramURL)
 	}
 
 	persistBot := job.notice.Kind != NoticeTelegramUnpaired
@@ -636,64 +640,104 @@ func noticeHeading(kind NoticeKind) (emoji, title string) {
 	}
 }
 
+func (s *Service) noticeLocation(ctx context.Context, user string) *time.Location {
+	if s.o.UserTimezone == nil {
+		return time.UTC
+	}
+	tz := strings.TrimSpace(s.o.UserTimezone(ctx, user))
+	if tz == "" || tz == "browser" || strings.EqualFold(tz, "local") {
+		return time.UTC
+	}
+	loc, err := time.LoadLocation(tz)
+	if err != nil {
+		return time.UTC
+	}
+	return loc
+}
+
+func formatNoticeTime(t time.Time, loc *time.Location) string {
+	if loc == nil {
+		loc = time.UTC
+	}
+	lt := t.In(loc)
+	zone, _ := lt.Zone()
+	if strings.HasPrefix(zone, "+") || strings.HasPrefix(zone, "-") {
+		zone = "UTC" + zone
+	}
+	return lt.Format(noticeTimeLayout) + " " + zone
+}
+
+func formatNoticeFooter(securityURL string) string {
+	if securityURL != "" {
+		return `Not you? <a href="` + escape(securityURL) + `">Open k9w &gt; Profile &gt; Security</a>`
+	}
+	return escape(noticeFooterText)
+}
+
 // formatAccountNotice renders a security notice in Telegram HTML parse mode.
-// Every dynamic field is sanitized and HTML-escaped. Never contains codes,
-// sign-in links or buttons. When Actor is set and differs from User (an
-// administrator action), IP and Browser are omitted (D5).
-func formatAccountNotice(n AccountNotice) string {
+// Every dynamic field is sanitized and HTML-escaped. Only copyable identifiers
+// (account name, actor, IP) use <code>; timestamps use the account's timezone
+// when known (else UTC). Never contains codes, sign-in links or buttons. When
+// Actor is set and differs from User (an administrator action), IP and Browser
+// are omitted (D5).
+func formatAccountNotice(n AccountNotice, loc *time.Location, securityURL, telegramURL string) string {
 	emoji, title := noticeHeading(n.Kind)
 	var b strings.Builder
 	b.WriteString(emoji + " <b>" + escape(title) + "</b>\n\n")
 	if user := cleanNoticeValue(n.User, 64); user != "" {
-		b.WriteString("Account: <code>" + escape(user) + "</code>\n")
+		b.WriteString("<b>Account:</b> <code>" + escape(user) + "</code>\n")
 	}
 	adminAction := n.Actor != "" && n.Actor != n.User
 	if adminAction {
 		if actor := cleanNoticeValue(n.Actor, 64); actor != "" {
-			b.WriteString("By: <code>" + escape(actor) + "</code>\n")
+			b.WriteString("<b>By:</b> <code>" + escape(actor) + "</code>\n")
 		}
 	}
 	if !n.At.IsZero() {
-		b.WriteString("When: <code>" + escape(n.At.UTC().Format(noticeTimeLayout)) + "</code>\n")
+		b.WriteString("<b>When:</b> " + escape(formatNoticeTime(n.At, loc)) + "\n")
 	}
 	if !adminAction {
 		if ip := cleanNoticeValue(n.IP, 64); ip != "" {
-			b.WriteString("IP: <code>" + escape(ip) + "</code>\n")
+			b.WriteString("<b>IP:</b> <code>" + escape(ip) + "</code>\n")
 		}
 		if br := cleanNoticeValue(n.Browser, 64); br != "" {
-			b.WriteString("Browser: <code>" + escape(br) + "</code>\n")
+			b.WriteString("<b>Browser:</b> " + escape(br) + "\n")
 		}
 	}
 	b.WriteByte('\n')
 	if n.Kind == NoticeNoticesOff {
-		b.WriteString("Account security notices are now off for this chat. You can turn them back on in k9w &gt; Profile &gt; Telegram.\n")
+		if telegramURL != "" {
+			b.WriteString(`Account security notices are now off for this chat. You can turn them back on in <a href="` + escape(telegramURL) + `">k9w &gt; Profile &gt; Telegram</a>.` + "\n")
+		} else {
+			b.WriteString("Account security notices are now off for this chat. You can turn them back on in k9w &gt; Profile &gt; Telegram.\n")
+		}
 	}
-	b.WriteString(escape(noticeFooterText))
+	b.WriteString(formatNoticeFooter(securityURL))
 	return b.String()
 }
 
-func formatSummaryNotice(user string, at time.Time) string {
+func formatSummaryNotice(user string, at time.Time, loc *time.Location, securityURL string) string {
 	var b strings.Builder
 	b.WriteString("⚠️ <b>Multiple security events on your account</b>\n\n")
 	if u := cleanNoticeValue(user, 64); u != "" {
-		b.WriteString("Account: <code>" + escape(u) + "</code>\n")
+		b.WriteString("<b>Account:</b> <code>" + escape(u) + "</code>\n")
 	}
 	if !at.IsZero() {
-		b.WriteString("When: <code>" + escape(at.UTC().Format(noticeTimeLayout)) + "</code>\n")
+		b.WriteString("<b>When:</b> " + escape(formatNoticeTime(at, loc)) + "\n")
 	}
 	b.WriteString(fmt.Sprintf("\nMore than %d security notices were sent in the last hour. Further notices are paused briefly to avoid flooding this chat.\n", noticeMaxPerHour))
-	b.WriteString(escape(noticeFooterText))
+	b.WriteString(formatNoticeFooter(securityURL))
 	return b.String()
 }
 
-func formatTestNotice(user string, at time.Time) string {
+func formatTestNotice(user string, at time.Time, loc *time.Location) string {
 	var b strings.Builder
 	b.WriteString("🔔 <b>k9w account security notices — test message</b>\n\n")
 	if u := cleanNoticeValue(user, 64); u != "" {
-		b.WriteString("Account: <code>" + escape(u) + "</code>\n")
+		b.WriteString("<b>Account:</b> <code>" + escape(u) + "</code>\n")
 	}
 	if !at.IsZero() {
-		b.WriteString("When: <code>" + escape(at.UTC().Format(noticeTimeLayout)) + "</code>\n")
+		b.WriteString("<b>When:</b> " + escape(formatNoticeTime(at, loc)) + "\n")
 	}
 	b.WriteString("\nAccount security notices for this k9w account will arrive in this private chat.")
 	return b.String()

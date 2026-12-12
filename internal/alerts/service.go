@@ -23,6 +23,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
@@ -183,6 +184,10 @@ type Options struct {
 	// Auth verifies local accounts and TOTP codes for Telegram private chat.
 	// Nil disables private-chat authentication (e.g. dev mode without accounts).
 	Auth PrivateAuth
+	// UserTimezone, when set, returns the IANA timezone name for a k9w account
+	// (e.g. "Asia/Ho_Chi_Minh"), or "" to fall back to UTC. Used when formatting
+	// timestamps in account security notices.
+	UserTimezone func(ctx context.Context, user string) string
 	// AIOn, when set, says whether the assistant is switched on now (feature-ai
 	// can be switched at runtime). While it is off, questions are refused and
 	// nothing goes to a model; the alerts themselves go on.
@@ -744,14 +749,35 @@ func (s *Service) clientCtx(ctx context.Context, cluster string) (*client, error
 
 // ---- links ----
 
-// link is the address of k9w to put on a button; "" when Telegram would not
-// take it.
-func (s *Service) link() string {
-	u, err := url.Parse(s.o.PublicURL)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || !strings.Contains(u.Hostname(), ".") {
+// baseURL is the configured http(s) address of k9w without a trailing slash;
+// "" when PublicURL is empty or invalid. Safe for HTML <a href> links even on
+// hosts (such as localhost or bare IPs) that Telegram rejects in URL buttons.
+func (s *Service) baseURL() string {
+	raw := strings.TrimSpace(s.o.PublicURL)
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
 		return ""
 	}
-	return s.o.PublicURL
+	return strings.TrimRight(raw, "/")
+}
+
+// link is the address of k9w to put on an inline keyboard URL button; "" when
+// Telegram would reject the host (dotless hostnames such as localhost, or bare
+// IP addresses).
+func (s *Service) link() string {
+	raw := strings.TrimSpace(s.o.PublicURL)
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		return ""
+	}
+	host := u.Hostname()
+	if !strings.Contains(host, ".") {
+		return ""
+	}
+	if _, err := netip.ParseAddr(host); err == nil {
+		return ""
+	}
+	return raw
 }
 
 // linkFor is the address of k9w pointing to cluster.
@@ -766,11 +792,11 @@ func (s *Service) linkFor(cluster string) string {
 // secretURL builds the one-time Secret viewing link (<PublicURL>/#tgsecret=<token>).
 // Returns "" when PublicURL is not configured as an http(s) URL.
 func (s *Service) secretURL(token string) string {
-	u, err := url.Parse(strings.TrimSpace(s.o.PublicURL))
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+	base := s.baseURL()
+	if base == "" {
 		return ""
 	}
-	return strings.TrimRight(strings.TrimSpace(s.o.PublicURL), "/") + "/#tgsecret=" + token
+	return base + "/#tgsecret=" + token
 }
 
 // BotNames returns the sorted unique Telegram bot usernames currently known

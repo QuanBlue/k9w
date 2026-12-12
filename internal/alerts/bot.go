@@ -948,7 +948,11 @@ func (s *Service) answerOne(ctx context.Context, q ask) {
 			}
 			privAcct = acct
 		} else {
-			mcfg, cerr := read[mmConfig](ctx, s.o.Backend, clusterKey(q.cluster, keyMM))
+			snap, cerr := s.loadSnap(ctx)
+			var mcfg mmConfig
+			if cerr == nil {
+				mcfg, _, _, cerr = s.mmEffectiveConfig(snap.Data, q.cluster)
+			}
 			if cerr != nil {
 				s.log.Warn("alerts: cannot read Mattermost-compatible channel config for queued question", "cluster", q.cluster, "err", cerr)
 				s.record(q, audit.Failure, nil, "store_error")

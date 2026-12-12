@@ -323,7 +323,7 @@ func (s *Service) onMMChannelMessage(ctx context.Context, c *mmClient, m messeng
 	}
 	var activeClusters []string
 	for _, cid := range linkedClusters {
-		cfg, cfgErr := decode[mmConfig](snap.Data, clusterKey(cid, keyMM))
+		cfg, _, _, cfgErr := s.mmEffectiveConfig(snap.Data, cid)
 		if cfgErr == nil && cfg.ChannelID != "" && cfg.ChannelID == post.ChannelID {
 			activeClusters = append(activeClusters, cid)
 		}

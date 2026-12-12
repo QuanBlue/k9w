@@ -26,6 +26,8 @@ func (s *alertsAPI) mmError(err error) error {
 	switch {
 	case errors.Is(err, alerts.ErrInvalid):
 		return settingsErr(http.StatusBadRequest, "invalid_mattermost", strings.TrimPrefix(err.Error(), alerts.ErrInvalid.Error()+": "))
+	case errors.Is(err, alerts.ErrConfigFromFile):
+		return settingsErr(http.StatusConflict, "config_from_file", "the Mattermost-compatible configuration comes from the deployment (alerts.mattermost.*); change it there")
 	case errors.Is(err, alerts.ErrTokenFromFile):
 		return settingsErr(http.StatusConflict, "token_from_file", "the bot token comes from the deployment (alerts.mattermost.*); change it there")
 	case errors.Is(err, alerts.ErrNoTokenKey):

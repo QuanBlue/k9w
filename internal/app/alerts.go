@@ -290,7 +290,7 @@ func (a *App) newAlerts(ctx context.Context, cfg *config.Config, d Deps, central
 	}
 	prot := protect.ForConfig(cfg).WithMaybeHome(reg.MaybeHome)
 	o := alerts.Options{
-		Backend: d.guard.wrap(b), Enabled: cfg.Alerts.Enabled, TokenFile: cfg.Alerts.TokenFile, TokensDir: cfg.Alerts.TokensDir, MMTokensDir: cfg.Alerts.MMTokensDir, TokenKey: a.keys.AI,
+		Backend: d.guard.wrap(b), Enabled: cfg.Alerts.Enabled, TokenFile: cfg.Alerts.TokenFile, TokensDir: cfg.Alerts.TokensDir, MMTokensDir: cfg.Alerts.MMTokensDir, MMConfigFile: cfg.Alerts.MMConfigFile, TokenKey: a.keys.AI,
 		SourceFile: srcFile, BackupFile: bakFile,
 		APIBase: d.TelegramAPI, Tick: d.AlertsTick, PollTimeout: cfg.Alerts.PollTimeout, PublicURL: public,
 		QuestionsPerHour: cfg.Alerts.QuestionsPerHour, QuestionsPerMinute: cfg.Alerts.QuestionsPerUserMinute,
@@ -709,6 +709,8 @@ func (s *alertsAPI) putSettings(w http.ResponseWriter, r *http.Request, sess aut
 	}
 	if in.Delivery != nil {
 		next.Delivery = *in.Delivery
+	} else {
+		next.Delivery = ""
 	}
 	out, err := s.alerts.PutSettings(r.Context(), id, next)
 	switch {

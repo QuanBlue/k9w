@@ -553,3 +553,117 @@ func TestMattermostPairingNoticesAndSecretRedeem(t *testing.T) {
 		t.Fatalf("MM ValidateMMWindow store err: %d %s", wFail.Code, wFail.Body.String())
 	}
 }
+
+func TestMattermostDeploymentConfigFileAPI(t *testing.T) {
+	tg, mm, prov := newTGStub(t), newMMAppStub(t), &groupProvider{}
+	tmp := t.TempDir()
+	cfgPath := filepath.Join(tmp, "mm-config.json")
+	mmTokDir := filepath.Join(tmp, "mm-tokens")
+	if err := os.MkdirAll(mmTokDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mmTokDir, clusters.DefaultID), []byte(appMMToken+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeCfg := func(delivery string) {
+		t.Helper()
+		raw, err := json.Marshal(map[string]any{
+			"apiUrl": mm.srv.URL,
+			"wsUrl":  mm.wsURL(),
+			"clusters": map[string]any{
+				clusters.DefaultID: map[string]any{
+					"channelId": appMMChanID,
+					"delivery":  delivery,
+				},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(cfgPath, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeCfg("")
+
+	e, _, logs := newAlertsEnv(t, tg, prov,
+		"--alerts",
+		"--alerts-mattermost-config="+cfgPath,
+		"--alerts-mattermost-tokens-dir="+mmTokDir,
+	)
+	var bodies []string
+	keep := func(r resp) resp { bodies = append(bodies, string(r.body)); return r }
+
+	e.addUser("root", "k9w:super-admin")
+	e.addUser("cadmin", "k9w:viewer")
+	if _, err := e.app.Clusters.SetAccess(t.Context(), clusters.DefaultID, []clusters.AccessEntry{
+		{Subject: clusters.SubjectGroup, Name: "k9w:super-admin", Role: clusters.RoleAdmin},
+		{Subject: clusters.SubjectUser, Name: "cadmin", Role: clusters.RoleClusterAdmin},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	root := e.client()
+	root.enroll("root")
+	cadmin := e.client()
+	cadmin.enroll("cadmin")
+
+	// View reports configSource="file", source="file", configured=true, storable=false.
+	// newAlertsEnv supplies a Telegram token for "default", so empty file delivery auto-defaults to "both".
+	r := keep(root.do(http.MethodGet, defaultAlertsPath, ""))
+	v := r.json()
+	mmv, _ := v["mattermost"].(map[string]any)
+	stv, _ := v["settings"].(map[string]any)
+	if r.status != http.StatusOK || mmv["configured"] != true || mmv["configSource"] != "file" || mmv["source"] != "file" || mmv["storable"] != false || mmv["channelId"] != appMMChanID {
+		t.Fatalf("GET view: %d %s", r.status, r.body)
+	}
+	if stv["delivery"] != "both" {
+		t.Fatalf("default delivery with TG token = %v, want both", stv["delivery"])
+	}
+
+	// PUT and DELETE return 409 config_from_file.
+	expect(t, keep(root.do(http.MethodPut, defaultAlertsPath+"/mattermost", `{"apiUrl":"`+mm.srv.URL+`","channelId":"`+appMMChanID+`"}`)), http.StatusConflict, "config_from_file")
+	expect(t, keep(root.do(http.MethodDelete, defaultAlertsPath+"/mattermost", "")), http.StatusConflict, "config_from_file")
+
+	// Test still works using file values + resolved token.
+	r = keep(root.post(defaultAlertsPath+"/mattermost/test", `{}`))
+	tj := r.json()
+	if r.status != http.StatusOK || tj["ok"] != true || tj["botName"] != "k9w_mm_bot" || tj["channelName"] != "Ops Alerts" {
+		t.Fatalf("mattermost/test from file: %d %s", r.status, r.body)
+	}
+
+	// POST .../alerts/test sends to the file-configured Mattermost channel.
+	expect(t, keep(root.post(defaultAlertsPath+"/test", `{}`)), http.StatusNoContent, "")
+	mm.waitPost(t, "k9w test message")
+
+	// Cluster-admin rule update without delivery preserves unset delivery, so a file delivery change still applies!
+	r = keep(cadmin.do(http.MethodPut, defaultAlertsPath+"/settings", `{"repeatHours":6}`))
+	if r.status != http.StatusOK || r.json()["delivery"] != "both" {
+		t.Fatalf("cluster-admin settings update: %d %s", r.status, r.body)
+	}
+	writeCfg("mattermost")
+	r = keep(root.do(http.MethodGet, defaultAlertsPath, ""))
+	if r.json()["settings"].(map[string]any)["delivery"] != "mattermost" {
+		t.Fatalf("file delivery update should apply when console never set delivery: %s", r.body)
+	}
+
+	// Super-admin explicitly sets delivery -> saved value wins over file.
+	r = keep(root.do(http.MethodPut, defaultAlertsPath+"/settings", `{"delivery":"telegram"}`))
+	if r.status != http.StatusOK || r.json()["delivery"] != "telegram" {
+		t.Fatalf("super-admin delivery override: %d %s", r.status, r.body)
+	}
+	writeCfg("both")
+	r = keep(root.do(http.MethodGet, defaultAlertsPath, ""))
+	if r.json()["settings"].(map[string]any)["delivery"] != "telegram" {
+		t.Fatalf("saved delivery must win over file: %s", r.body)
+	}
+
+	// Token must never appear in any HTTP response or log.
+	for _, b := range bodies {
+		if strings.Contains(b, appMMToken) {
+			t.Fatalf("MM token leaked in HTTP response: %s", b)
+		}
+	}
+	if strings.Contains(logs.String(), appMMToken) {
+		t.Fatalf("MM token leaked in logs")
+	}
+}

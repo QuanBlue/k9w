@@ -76,6 +76,7 @@ type MMTestResult struct {
 type MMView struct {
 	Configured     bool   `json:"configured"`
 	Source         string `json:"source,omitempty"`
+	ConfigSource   string `json:"configSource,omitempty"`
 	Storable       bool   `json:"storable"`
 	APIURL         string `json:"apiUrl,omitempty"`
 	WSURL          string `json:"wsUrl,omitempty"`
@@ -205,7 +206,7 @@ func (s *Service) mmTokenFromData(data map[string][]byte, cluster string) (tok, 
 }
 
 func (s *Service) mmConfigFromData(data map[string][]byte, cluster string) (cfg mmConfig, tok, src string, err error) {
-	cfg, err = decode[mmConfig](data, clusterKey(cluster, keyMM))
+	cfg, _, _, err = s.mmEffectiveConfig(data, cluster)
 	if err != nil {
 		return mmConfig{}, "", "", err
 	}
@@ -279,6 +280,9 @@ func (s *Service) SetMattermost(ctx context.Context, cluster string, in MMConfig
 	if err != nil {
 		return err
 	}
+	if s.mmConfigFromFile(cluster) {
+		return ErrConfigFromFile
+	}
 	apiURL, err := validateMMAPIURL(in.APIURL)
 	if err != nil {
 		return err
@@ -346,6 +350,9 @@ func (s *Service) ClearMattermost(ctx context.Context, cluster string) error {
 	if err != nil {
 		return err
 	}
+	if s.mmConfigFromFile(cluster) {
+		return ErrConfigFromFile
+	}
 	if err := mutate(ctx, s.o.Backend, clusterKey(cluster, keyMM), func(cfg *mmConfig) error {
 		if cfg.APIURL == "" && cfg.WSURL == "" && cfg.ChannelID == "" {
 			return errKeep
@@ -390,6 +397,17 @@ func (s *Service) TestMattermost(ctx context.Context, cluster string, in MMConfi
 	chanIn := strings.TrimSpace(in.ChannelID)
 	tokIn := strings.TrimSpace(in.Token)
 
+	if fc, _, ok := s.mmFileCluster(cluster); ok {
+		if !fc.valid {
+			return MMTestResult{}, invalidf("%s", fc.err)
+		}
+		apiIn = fc.apiURL
+		wsIn = fc.wsURL
+		chanIn = fc.channelID
+		if s.mmTokenFromFile(cluster) {
+			tokIn = ""
+		}
+	}
 	if apiIn == "" || chanIn == "" || tokIn == "" {
 		snap, lerr := s.loadSnap(ctx)
 		if lerr != nil {
@@ -450,14 +468,21 @@ func (s *Service) TestMattermost(ctx context.Context, cluster string, in MMConfi
 }
 
 func (s *Service) mmViewFromData(data map[string][]byte, cluster string, enabled bool) MMView {
-	cfg, tok, src, terr := s.mmConfigFromData(data, cluster)
+	cfg, cfgSrc, cfgErr, _ := s.mmEffectiveConfig(data, cluster)
+	tok, src, terr := s.mmTokenFromData(data, cluster)
 	v := MMView{
-		Source:    src,
-		Storable:  src != SourceFile && len(s.o.TokenKey) > 0,
-		APIURL:    cfg.APIURL,
-		WSURL:     cfg.WSURL,
-		ChannelID: cfg.ChannelID,
-		State:     MMStateOff,
+		Source:       src,
+		ConfigSource: cfgSrc,
+		Storable:     src != SourceFile && cfgSrc != SourceFile && len(s.o.TokenKey) > 0,
+		APIURL:       cfg.APIURL,
+		WSURL:        cfg.WSURL,
+		ChannelID:    cfg.ChannelID,
+		State:        MMStateOff,
+	}
+	if cfgErr != "" {
+		v.State = MMStateError
+		v.LastError = cfgErr
+		return v
 	}
 	if cfg.APIURL != "" && cfg.ChannelID != "" && terr == nil && tok != "" {
 		v.Configured = true

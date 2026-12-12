@@ -160,6 +160,10 @@ type Options struct {
 	// MMTokensDir holds per-cluster Mattermost-compatible bot token files named
 	// after each cluster id. A non-empty file wins over that cluster's console token.
 	MMTokensDir string
+	// MMConfigFile is a JSON file with deployment Mattermost-compatible URLs,
+	// per-cluster channel IDs and optional default delivery (never tokens).
+	// Re-read when the file changes on disk; listed clusters win over console values.
+	MMConfigFile string
 	// TokenKey (32 bytes) seals bot tokens set in the admin console; nil means
 	// console tokens cannot be stored.
 	TokenKey []byte
@@ -250,6 +254,13 @@ type Service struct {
 	// mmGateMu guards per-token-hash rate limiters and suspension gates.
 	mmGateMu sync.Mutex
 	mmGates  map[string]*mmTokenGate
+	// mmFileMu guards the cached deployment Mattermost-compatible config file.
+	mmFileMu   sync.Mutex
+	mmFileInit bool
+	mmFileErr  string
+	mmFileHash [32]byte
+	mmFileData map[string]mmFileCluster
+	mmFileGen  int64
 	// reveal reads a Secret as a paired person (SetReveal).
 	reveal atomic.Pointer[RevealFunc]
 
@@ -313,6 +324,7 @@ func New(o Options) (*Service, error) {
 		kick:       make(chan struct{}, 1),
 		leaderKick: make(chan struct{}, 1),
 	}
+	s.mmFileSnapshot()
 	return s, nil
 }
 
@@ -988,7 +1000,12 @@ func (s *Service) settingsFromData(data map[string][]byte, cluster string) (Sett
 		return Settings{}, err
 	}
 	if st.Rules == nil {
-		return DefaultSettings(), nil
+		def := DefaultSettings()
+		def.Delivery = s.defaultDeliveryFromData(data, cluster)
+		return def, nil
+	}
+	if st.Delivery == "" {
+		st.Delivery = s.defaultDeliveryFromData(data, cluster)
 	}
 	return st.normalise(), nil
 }
@@ -1158,12 +1175,26 @@ func (s *Service) PutSettings(ctx context.Context, cluster string, in Settings) 
 	if err != nil {
 		return in, err
 	}
+	unsetDelivery := strings.TrimSpace(in.Delivery) == ""
 	in, err = in.Validate()
 	if err != nil {
 		return in, err
 	}
-	err = mutate(ctx, s.o.Backend, clusterKey(cluster, keySettings), func(st *Settings) error { *st = in; return nil })
-	return in, err
+	err = mutate(ctx, s.o.Backend, clusterKey(cluster, keySettings), func(st *Settings) error {
+		toSave := in
+		if unsetDelivery {
+			toSave.Delivery = st.Delivery
+		}
+		*st = toSave
+		return nil
+	})
+	if err != nil {
+		return in, err
+	}
+	if unsetDelivery {
+		return s.Settings(ctx, cluster)
+	}
+	return in, nil
 }
 
 // codeTTL is how long a link code is good for.

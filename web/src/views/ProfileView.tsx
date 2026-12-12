@@ -1,7 +1,7 @@
 // :profile (:me) — the personal profile page: a sidebar of sections (Overview, Security,
-// Telegram, Preferences, AI when enabled for this account, and Activity) and the section
-// on the right, inside the main frame. Any role (viewer included) may open every section;
-// dev mode shows Preferences only with an explanatory note. Routes: /ns/_/k9w-profile/<section>.
+// Telegram, Preferences, AI when enabled for this account, Activity and Statistics) and the
+// section on the right, inside the main frame. Any role (viewer included) may open every
+// section; dev mode shows Preferences only with an explanatory note. Routes: /ns/_/k9w-profile/<section>.
 
 import { createEffect, createMemo, createSignal, For, lazy, Match, onCleanup, onMount, Show, Suspense, Switch, type Component, type ComponentProps, type JSX } from "solid-js";
 import { roleLabel } from "../access";
@@ -23,6 +23,7 @@ import { onPrefsApplied } from "../prefsBus";
 import { clusterRoleText, profileRoute, sectionsFor, stepSection, type ProfileSection, type SecurityBlock } from "../profile";
 import { buildSecurityChecklist, type ChecklistStatus } from "../profileChecklist";
 import { LAST_VIEWED_VALUE, lastViewedStartPath, readStartPath, startPageOptions, writeStartPath } from "../startPage";
+import type { Range } from "../stats/api";
 import { visible } from "../text/visible";
 import { readWrap, writeWrap } from "../text/wrap";
 import { describeTheme } from "../theme";
@@ -62,6 +63,7 @@ const SessionsPanel = lazyPanel(() => import("../auth/sessions/SessionsPanel"), 
 const TelegramPanel = lazyPanel(() => import("../auth/telegram/TelegramPanel"), "Telegram pairing");
 const ProfileAiPanel = lazyPanel(() => import("./ProfileAiPanel"), "AI preferences");
 const ActivityPanel = lazyPanel(() => import("./ActivityPanel"), "your activity log");
+const ProfileStatsPanel = lazyPanel(() => import("./ProfileStatsPanel"), "your activity statistics");
 
 export interface FocusRequest {
   block: SecurityBlock;
@@ -81,7 +83,6 @@ export interface ProfileViewProps {
   aiKeysVersion?: () => number;
   onPassword: () => void;
   onTheme: () => void;
-  onApiKeys: () => void;
 }
 
 export default function ProfileView(props: ProfileViewProps): JSX.Element {
@@ -171,10 +172,13 @@ export default function ProfileView(props: ProfileViewProps): JSX.Element {
           <PreferencesSection onTheme={props.onTheme} />
         </Match>
         <Match when={effectiveSection() === "ai"}>
-          <AiSection onApiKeys={props.onApiKeys} keysVersion={props.aiKeysVersion} onConversationsDeleted={props.onConversationsDeleted} />
+          <AiSection keysVersion={props.aiKeysVersion} onConversationsDeleted={props.onConversationsDeleted} />
         </Match>
         <Match when={effectiveSection() === "activity"}>
           <ActivitySection />
+        </Match>
+        <Match when={effectiveSection() === "stats"}>
+          <StatisticsSection />
         </Match>
       </Switch>
     </SideConsole>
@@ -320,7 +324,7 @@ function OverviewSection(props: {
 
   return (
     <Frame title={{ name: "Overview" }}>
-      <div id="profile-content" ref={root} class="prof-body" tabindex="0" role="region" aria-label="Overview">
+      <div id="profile-content" ref={root} class="set-list prof-body" tabindex="0" role="region" aria-label="Overview">
         <ProfileGroup id="profile-account" title="Account">
           <dl class="prof-dl">
             <dt>Username:</dt>
@@ -525,7 +529,7 @@ function SecuritySection(props: {
 
   return (
     <Frame title={{ name: "Security" }}>
-      <div id="profile-content" ref={root} class="prof-body" tabindex="0" role="region" aria-label="Security">
+      <div id="profile-content" ref={root} class="set-list prof-body" tabindex="0" role="region" aria-label="Security">
         <ProfileGroup id="profile-sec-password" title="Password" onFocusIn={() => setBlock(0)}>
           <ProfileRow
             id="profile-password-row"
@@ -610,7 +614,7 @@ function TelegramSection(): JSX.Element {
 
   return (
     <Frame title={{ name: "Telegram" }}>
-      <div id="profile-content" ref={root} class="prof-body" tabindex="0" role="region" aria-label="Telegram">
+      <div id="profile-content" ref={root} class="set-list prof-body" tabindex="0" role="region" aria-label="Telegram">
         <TelegramPanel autoFocus onFlash={(m) => env.flash(m)} />
       </div>
     </Frame>
@@ -691,7 +695,7 @@ function PreferencesSection(props: { onTheme: () => void }): JSX.Element {
 
   return (
     <Frame title={{ name: "Preferences" }}>
-      <div id="profile-content" ref={root} class="prof-body" tabindex="0" role="region" aria-label="Preferences">
+      <div id="profile-content" ref={root} class="set-list prof-body" tabindex="0" role="region" aria-label="Preferences">
         <Show when={env.me.mode !== "local"}>
           <p class="set-note prof-dev-note" role="note">
             Dev mode has no accounts or sign-in: only browser preferences are available here.
@@ -800,7 +804,7 @@ function PreferencesSection(props: { onTheme: () => void }): JSX.Element {
   );
 }
 
-function AiSection(props: { onApiKeys: () => void; keysVersion?: () => number; onConversationsDeleted?: () => void }): JSX.Element {
+function AiSection(props: { keysVersion?: () => number; onConversationsDeleted?: () => void }): JSX.Element {
   const env = useEnv();
   let root!: HTMLDivElement;
   let focusAi: ((i: number) => void) | undefined;
@@ -813,7 +817,7 @@ function AiSection(props: { onApiKeys: () => void; keysVersion?: () => number; o
       helpTitle: "AI",
       act: makeScrollAct(env, () => root),
       panes: {
-        count: 3,
+        count: 2,
         current: aiIdx,
         go: (i) => {
           setAiIdx(i);
@@ -825,9 +829,8 @@ function AiSection(props: { onApiKeys: () => void; keysVersion?: () => number; o
 
   return (
     <Frame title={{ name: "AI" }}>
-      <div id="profile-content" ref={root} class="prof-body" tabindex="0" role="region" aria-label="AI">
+      <div id="profile-content" ref={root} class="set-list prof-body" tabindex="0" role="region" aria-label="AI">
         <ProfileAiPanel
-          onApiKeys={props.onApiKeys}
           onFlash={(m) => env.flash(m)}
           keysVersion={props.keysVersion}
           onConversationsDeleted={props.onConversationsDeleted}
@@ -866,7 +869,7 @@ function ActivitySection(): JSX.Element {
 
   return (
     <Frame title={{ name: "Activity" }}>
-      <div id="profile-content" ref={root} class="prof-body" tabindex="0" role="region" aria-label="Activity">
+      <div id="profile-content" ref={root} class="set-list prof-body" tabindex="0" role="region" aria-label="Activity">
         <ActivityPanel
           username={env.me.username}
           onFlash={(m, lvl) => env.flash(m, lvl)}
@@ -875,6 +878,46 @@ function ActivitySection(): JSX.Element {
           focusRef={(fn) => (focusAct = fn)}
         />
       </div>
+    </Frame>
+  );
+}
+
+function StatisticsSection(): JSX.Element {
+  const env = useEnv();
+  const [range, setRange] = createSignal<Range>("7d");
+  let refresh: (() => void) | undefined;
+  let getRoot: (() => HTMLElement | undefined) | undefined;
+
+  createEffect(() =>
+    env.setView({
+      ctxs: ["global", "nav", "stats"],
+      helpTitle: "Statistics",
+      act(b) {
+        switch (b.action) {
+          case "statsDay":
+            return setRange("24h");
+          case "statsWeek":
+            return setRange("7d");
+          case "statsMonth":
+            return setRange("30d");
+          case "statsRefresh":
+            return refresh?.();
+          default:
+            return makeScrollAct(env, () => getRoot?.())(b);
+        }
+      },
+    }),
+  );
+
+  return (
+    <Frame title={{ name: "Statistics", scope: range() }} class="st-frame">
+      <ProfileStatsPanel
+        range={range}
+        onRange={setRange}
+        onOpenPreferences={() => env.router.navigate(profileRoute("preferences"))}
+        refreshRef={(fn) => (refresh = fn)}
+        rootRef={(fn) => (getRoot = fn)}
+      />
     </Frame>
   );
 }

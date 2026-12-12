@@ -11,6 +11,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/audit"
 	"github.com/QuanBlue/k9w/internal/auth"
 	"github.com/QuanBlue/k9w/internal/config"
+	"github.com/QuanBlue/k9w/internal/stats"
 )
 
 func badAuditParam(msg string) *auth.Error {
@@ -128,111 +129,232 @@ const (
 	activityReads     = 2
 )
 
-// mountActivityAuth wraps the /api/auth/ handler with GET /api/auth/activity,
-// matching telegramAPI.mountAuth.
+// maxUserStatsEvents bounds the events read back for a single account's
+// personal statistics (/api/auth/stats).
+const maxUserStatsEvents = 5000
+
+// mountActivityAuth wraps the /api/auth/ handler with GET /api/auth/activity
+// and GET /api/auth/stats, sharing the per-account rate limit and read bound.
 func mountActivityAuth(base http.Handler, svc *auth.Service, cfg *config.Config, sinks *auditSinks, now func() time.Time) http.Handler {
 	read, meta := auditReader(cfg, sinks)
+	deps := &activityDeps{
+		svc:   svc,
+		read:  read,
+		meta:  meta,
+		now:   now,
+		limit: newNetLimiter(activityPerMinute, time.Minute),
+		reads: make(chan struct{}, activityReads),
+	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("/api/auth/activity", activityHandler(svc, read, meta, now))
+	mux.HandleFunc("/api/auth/activity", deps.activity)
+	mux.HandleFunc("/api/auth/stats", deps.userStats)
 	mux.Handle("/api/auth/", base)
 	return mux
 }
 
-// activityHandler serves GET /api/auth/activity?before=&limit= for the signed-in
+type activityDeps struct {
+	svc   *auth.Service
+	read  auditRead
+	meta  map[string]any
+	now   func() time.Time
+	limit *netLimiter
+	reads chan struct{}
+}
+
+func (d *activityDeps) prepare(w http.ResponseWriter, r *http.Request, unavailableMsg string) (auth.Session, bool) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		auth.WriteError(w, &auth.Error{Status: http.StatusMethodNotAllowed, Code: "method_not_allowed", Message: "method not allowed"})
+		return auth.Session{}, false
+	}
+	sess, err := d.svc.Authenticate(r)
+	if err != nil {
+		auth.WriteError(w, err)
+		return auth.Session{}, false
+	}
+	if d.read == nil {
+		auth.WriteError(w, &auth.Error{Status: http.StatusNotImplemented, Code: "audit_unavailable", Message: unavailableMsg})
+		return auth.Session{}, false
+	}
+	return sess, true
+}
+
+func (d *activityDeps) acquire(w http.ResponseWriter, r *http.Request, username string, nowTime time.Time) (created time.Time, release func(), ok bool) {
+	if wait, allowed := d.limit.allow(username, nowTime); !allowed {
+		w.Header().Set("Retry-After", strconv.FormatInt(max(int64((wait+time.Second-1)/time.Second), 1), 10))
+		auth.WriteError(w, &auth.Error{Status: http.StatusTooManyRequests, Code: "rate_limited", Message: "too many requests; wait a moment"})
+		return time.Time{}, nil, false
+	}
+	// The log goes by name: what an earlier account of this name did is not
+	// this one's to see.
+	created, err := d.svc.AccountCreated(r.Context(), username)
+	if err != nil {
+		auth.WriteError(w, err)
+		return time.Time{}, nil, false
+	}
+	select {
+	case d.reads <- struct{}{}:
+		return created, func() { <-d.reads }, true
+	case <-r.Context().Done():
+		return time.Time{}, nil, false
+	}
+}
+
+// activity serves GET /api/auth/activity?before=&limit= for the signed-in
 // account only. Events by another actor have sourceIP and detail removed while
 // keeping the actor's name. Unknown query parameters are refused with 400.
-func activityHandler(svc *auth.Service, read auditRead, meta map[string]any, now func() time.Time) http.HandlerFunc {
-	limit := newNetLimiter(activityPerMinute, time.Minute)
-	reads := make(chan struct{}, activityReads)
-	return func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		if r.Method != http.MethodGet {
-			w.Header().Set("Allow", http.MethodGet)
-			auth.WriteError(w, &auth.Error{Status: http.StatusMethodNotAllowed, Code: "method_not_allowed", Message: "method not allowed"})
-			return
-		}
-		sess, err := svc.Authenticate(r)
-		if err != nil {
-			auth.WriteError(w, err)
-			return
-		}
-		if read == nil {
-			auth.WriteError(w, &auth.Error{Status: http.StatusNotImplemented, Code: "audit_unavailable", Message: "activity log is not kept on this server"})
-			return
-		}
-		v, err := url.ParseQuery(r.URL.RawQuery)
-		if err != nil {
-			auth.WriteError(w, badAuditParam("invalid query parameters"))
-			return
-		}
-		for k, vals := range v {
-			if k != "before" && k != "limit" {
-				auth.WriteError(w, badAuditParam("only before and limit parameters are accepted"))
-				return
-			}
-			if len(vals) > 1 {
-				auth.WriteError(w, badAuditParam(k+" may only be given once"))
-				return
-			}
-		}
-		q := audit.Query{Account: sess.Username, Limit: maxActivityLimit}
-		if s := v.Get("limit"); s != "" {
-			n, err := strconv.Atoi(s)
-			if err != nil || n < 1 {
-				auth.WriteError(w, badAuditParam("limit must be a positive number"))
-				return
-			}
-			q.Limit = min(n, maxActivityLimit)
-		}
-		if s := v.Get("before"); s != "" {
-			t, err := time.Parse(time.RFC3339Nano, s)
-			if err != nil {
-				auth.WriteError(w, badAuditParam("before must be an RFC 3339 time"))
-				return
-			}
-			q.Before = t
-		}
-		if wait, ok := limit.allow(sess.Username, now()); !ok {
-			w.Header().Set("Retry-After", strconv.FormatInt(max(int64((wait+time.Second-1)/time.Second), 1), 10))
-			auth.WriteError(w, &auth.Error{Status: http.StatusTooManyRequests, Code: "rate_limited", Message: "too many requests; wait a moment"})
-			return
-		}
-		// The log goes by name: what an earlier account of this name did is not
-		// this one's to see.
-		if q.NotBefore, err = svc.AccountCreated(r.Context(), sess.Username); err != nil {
-			auth.WriteError(w, err)
-			return
-		}
-		select {
-		case reads <- struct{}{}:
-		case <-r.Context().Done():
-			return
-		}
-		events, more, err := read(q)
-		<-reads
-		if err != nil {
-			auth.WriteError(w, &auth.Error{Status: http.StatusInternalServerError, Code: "audit_unavailable", Message: "cannot read the audit log"})
-			return
-		}
-		if events == nil {
-			events = []audit.Entry{}
-		}
-		for i := range events {
-			if events[i].User != sess.Username {
-				events[i].SourceIP = ""
-				events[i].Detail = ""
-			}
-		}
-		out := map[string]any{
-			"events": events,
-			"more":   more,
-			"source": meta["source"],
-		}
-		if since, ok := meta["since"]; ok {
-			out["since"] = since
-		}
-		writeAuditJSON(w, out)
+func (d *activityDeps) activity(w http.ResponseWriter, r *http.Request) {
+	sess, ok := d.prepare(w, r, "activity log is not kept on this server")
+	if !ok {
+		return
 	}
+	v, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		auth.WriteError(w, badAuditParam("invalid query parameters"))
+		return
+	}
+	for k, vals := range v {
+		if k != "before" && k != "limit" {
+			auth.WriteError(w, badAuditParam("only before and limit parameters are accepted"))
+			return
+		}
+		if len(vals) > 1 {
+			auth.WriteError(w, badAuditParam(k+" may only be given once"))
+			return
+		}
+	}
+	q := audit.Query{Account: sess.Username, Limit: maxActivityLimit}
+	if s := v.Get("limit"); s != "" {
+		n, err := strconv.Atoi(s)
+		if err != nil || n < 1 {
+			auth.WriteError(w, badAuditParam("limit must be a positive number"))
+			return
+		}
+		q.Limit = min(n, maxActivityLimit)
+	}
+	if s := v.Get("before"); s != "" {
+		t, err := time.Parse(time.RFC3339Nano, s)
+		if err != nil {
+			auth.WriteError(w, badAuditParam("before must be an RFC 3339 time"))
+			return
+		}
+		q.Before = t
+	}
+	created, release, ok := d.acquire(w, r, sess.Username, d.now())
+	if !ok {
+		return
+	}
+	q.NotBefore = created
+	events, more, err := d.read(q)
+	release()
+	if err != nil {
+		auth.WriteError(w, &auth.Error{Status: http.StatusInternalServerError, Code: "audit_unavailable", Message: "cannot read the audit log"})
+		return
+	}
+	if events == nil {
+		events = []audit.Entry{}
+	}
+	for i := range events {
+		if events[i].User != sess.Username {
+			events[i].SourceIP = ""
+			events[i].Detail = ""
+		}
+	}
+	out := map[string]any{
+		"events": events,
+		"more":   more,
+		"source": d.meta["source"],
+	}
+	if since, ok := d.meta["since"]; ok {
+		out["since"] = since
+	}
+	writeAuditJSON(w, out)
+}
+
+// userStats serves GET /api/auth/stats?range=24h|7d|30d for the signed-in
+// account only. Unknown query parameters (including any username parameter)
+// are refused with 400.
+func (d *activityDeps) userStats(w http.ResponseWriter, r *http.Request) {
+	sess, ok := d.prepare(w, r, "activity statistics are not kept on this server")
+	if !ok {
+		return
+	}
+	v, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		auth.WriteError(w, badAuditParam("invalid query parameters"))
+		return
+	}
+	for k, vals := range v {
+		if k != "range" {
+			auth.WriteError(w, badAuditParam("only range parameter is accepted"))
+			return
+		}
+		if len(vals) > 1 {
+			auth.WriteError(w, badAuditParam("range may only be given once"))
+			return
+		}
+	}
+	rng := v.Get("range")
+	if rng == "" {
+		rng = "7d"
+	}
+	if !stats.ParseRange(rng) {
+		auth.WriteError(w, badAuditParam("range must be 24h, 7d or 30d"))
+		return
+	}
+	nowTime := d.now()
+	created, release, ok := d.acquire(w, r, sess.Username, nowTime)
+	if !ok {
+		return
+	}
+	notBefore := stats.RangeStart(rng, nowTime)
+	if created.After(notBefore) {
+		notBefore = created
+	}
+	entries, truncated, err := userEntries(d.read, sess.Username, notBefore, maxUserStatsEvents)
+	release()
+	if err != nil {
+		auth.WriteError(w, &auth.Error{Status: http.StatusInternalServerError, Code: "audit_unavailable", Message: "cannot read the audit log"})
+		return
+	}
+	res, _ := stats.FromUserEntries(entries, sess.Username, rng, nowTime)
+	if src, ok := d.meta["source"].(string); ok {
+		res.Source = src
+	}
+	if since, ok := d.meta["since"].(string); ok {
+		res.Since = since
+	}
+	res.Truncated = truncated
+	writeAuditJSON(w, res)
+}
+
+// userEntries reads events performed by user since notBefore, newest first,
+// stopping at limit or the latest successful user_add for user.
+func userEntries(read auditRead, user string, notBefore time.Time, limit int) ([]audit.Entry, bool, error) {
+	var out []audit.Entry
+	q := audit.Query{Limit: min(1000, limit), Account: user, User: user, NotBefore: notBefore}
+	for len(out) < limit {
+		page, more, err := read(q)
+		if err != nil {
+			return nil, false, err
+		}
+		for i, e := range page {
+			t, err := time.Parse(time.RFC3339Nano, e.Time)
+			if err != nil {
+				continue
+			}
+			out = append(out, e)
+			q.Before = t
+			if len(out) == limit {
+				return out, more || i+1 < len(page), nil
+			}
+		}
+		if !more || len(page) == 0 {
+			break
+		}
+	}
+	return out, false, nil
 }
 
 // maxScopedStatsEvents bounds the events read back for the statistics of a

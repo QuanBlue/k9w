@@ -72,7 +72,6 @@ function mountProfile(opts: {
   });
   const onPassword = vi.fn();
   const onTheme = vi.fn();
-  const onApiKeys = vi.fn();
 
   const env = {
     me: opts.me ?? VIEWER_ME,
@@ -99,13 +98,12 @@ function mountProfile(opts: {
             focusTarget,
             onPassword,
             onTheme,
-            onApiKeys,
           });
         },
       }) as any,
     root,
   );
-  return { root, env, flash, back, navigate, section, setSection, setFocusTarget, onPassword, onTheme, onApiKeys, view: () => view!, dispose };
+  return { root, env, flash, back, navigate, section, setSection, setFocusTarget, onPassword, onTheme, view: () => view!, dispose };
 }
 
 function wirePanelDom(panel: Node) {
@@ -193,6 +191,19 @@ describe("ProfileView", () => {
         if (u.includes("/api/ai/config")) return jsonRes({ models: [], readOnly: true, toolCallsPerTurn: 0, userKeys: true });
         if (u.includes("/api/ai/conversations")) return jsonRes({ conversations: [] });
         if (u.includes("/api/auth/activity")) return jsonRes({ events: [], more: false, source: "file" });
+        if (u.includes("/api/auth/stats")) {
+          return jsonRes({
+            range: "7d",
+            step: "day",
+            from: 1000,
+            to: 2000,
+            now: 1500,
+            points: [{ t: 1000, loginsOk: 2, loginsFailed: 0, writes: 1, secretReveals: 0, execs: 0, portForwards: 0, aiQuestions: 1 }],
+            totals: { loginsOk: 2, loginsFailed: 0, writes: 1, secretReveals: 0, execs: 0, portForwards: 0, aiQuestions: 1, refused: 0 },
+            writes: [{ name: "apply", count: 1 }],
+            source: "file",
+          });
+        }
         return jsonRes({ clusters: [] });
       }),
     );
@@ -203,15 +214,16 @@ describe("ProfileView", () => {
       clusters: () => CLUSTERS,
     });
 
-    // Sidebar lists all 6 sections for viewer with AI enabled
+    // Sidebar lists all 7 sections for viewer with AI enabled
     const sideItems = findAll(t.root, "li").map((li) => textOf(li));
-    expect(sideItems).toHaveLength(6);
+    expect(sideItems).toHaveLength(7);
     expect(sideItems.join(" ")).toContain("Overview");
     expect(sideItems.join(" ")).toContain("Security");
     expect(sideItems.join(" ")).toContain("Telegram");
     expect(sideItems.join(" ")).toContain("Preferences");
     expect(sideItems.join(" ")).toContain("AI");
     expect(sideItems.join(" ")).toContain("Activity");
+    expect(sideItems.join(" ")).toContain("Statistics");
 
     await vi.waitFor(() => expect(textOf(t.root)).toContain("Only one second factor"));
     const txt = textOf(t.root);
@@ -235,20 +247,31 @@ describe("ProfileView", () => {
       .props.onClick();
     expect(t.section()).toBe("telegram");
 
-    // Number key 4 jumps to Preferences; 5 jumps to AI; 6 jumps to Activity; Esc goes back
+    // Number key 4 jumps to Preferences; 5 jumps to AI; 6 jumps to Activity; 7 jumps to Statistics; Esc goes back
     t.view().act({ action: "profileSection" } as Binding, { key: "4" } as KeyboardEvent);
     expect(t.section()).toBe("preferences");
     t.view().act({ action: "profileSection" } as Binding, { key: "5" } as KeyboardEvent);
     expect(t.section()).toBe("ai");
-    await vi.waitFor(() => expect(textOf(t.root)).toContain("Personal API keys"));
-    findAll(t.root, "button")
-      .find((b) => textOf(b).includes("Manage API keys"))!
-      .props.onClick();
-    expect(t.onApiKeys).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(textOf(t.root)).toContain("Default model"), { timeout: 5000 });
+    expect(textOf(t.root)).not.toContain("Personal API keys");
+    expect(textOf(t.root)).not.toContain("Manage API keys");
 
     t.view().act({ action: "profileSection" } as Binding, { key: "6" } as KeyboardEvent);
     expect(t.section()).toBe("activity");
-    await vi.waitFor(() => expect(textOf(t.root)).toContain("No activity recorded yet."));
+    await vi.waitFor(() => expect(textOf(t.root)).toContain("No activity recorded yet."), { timeout: 5000 });
+
+    t.view().act({ action: "profileSection" } as Binding, { key: "7" } as KeyboardEvent);
+    expect(t.section()).toBe("stats");
+    await vi.waitFor(() => expect(textOf(t.root)).toContain("Sign-ins"), { timeout: 5000 });
+    t.view().act({ action: "statsDay" } as Binding, {} as KeyboardEvent);
+    t.view().act({ action: "statsWeek" } as Binding, {} as KeyboardEvent);
+    t.view().act({ action: "statsMonth" } as Binding, {} as KeyboardEvent);
+    t.view().act({ action: "statsRefresh" } as Binding, {} as KeyboardEvent);
+    t.view().act({ action: "down" } as Binding, {} as KeyboardEvent);
+    // Clicking the timezone link jumps to Preferences
+    const tzJump = findAll(t.root, "button").find((b) => String(b.props.class ?? "").includes("st-utc"))!;
+    tzJump.props.onClick();
+    expect(t.section()).toBe("preferences");
 
     t.view().act({ action: "escape" } as Binding, {} as KeyboardEvent);
     expect(t.back).toHaveBeenCalledTimes(1);
@@ -276,7 +299,7 @@ describe("ProfileView", () => {
       initialSection: "ai",
       clusters: () => [],
     });
-    expect(findAll(t.root, "li")).toHaveLength(5);
+    expect(findAll(t.root, "li")).toHaveLength(6);
     expect(textOf(t.root)).toContain("The AI assistant is not enabled for this account.");
     t.view().act({ action: "escape" } as Binding, {} as KeyboardEvent);
     expect(t.back).toHaveBeenCalledTimes(1);
@@ -541,7 +564,7 @@ describe("ProfileView", () => {
     t.view().act({ action: "down" } as Binding, {} as KeyboardEvent);
     expect(t.section()).toBe("security");
     t.view().act({ action: "bottom" } as Binding, {} as KeyboardEvent);
-    expect(t.section()).toBe("activity");
+    expect(t.section()).toBe("stats");
     t.view().act({ action: "top" } as Binding, {} as KeyboardEvent);
     expect(t.section()).toBe("overview");
     t.view().act({ action: "escape" } as Binding, {} as KeyboardEvent);

@@ -37,7 +37,7 @@ const COMMANDS: Row[] = [
   [":backup", "Backup and restore", "admin"],
   [":stats", "Statistics (also :statistics)", "admin"],
   [":audit", "Audit log", "admin"],
-  [":profile [section]", "Your account, security, Telegram, preferences, AI and activity (also :me)"],
+  [":profile [section]", "Your account, security, Telegram, preferences, AI, activity and statistics (also :me)"],
   [":activity", "Your recent sign-ins, security events and changes (Profile › Activity)"],
   [":passwd", "Change your password (when you signed in)"],
   [":passkeys", "My passkeys: add, rename, delete (Profile › Security)"],

@@ -1,5 +1,5 @@
 // AI section of the personal profile page (Profile > AI): default model (k9w.ai.model),
-// personal API keys dialog launcher, saved conversation count, and bulk deletion.
+// saved conversation count, and bulk deletion.
 // Loaded lazily as its own chunk so ProfileView and the initial bundle stay small.
 
 import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, type JSX } from "solid-js";
@@ -68,13 +68,12 @@ export async function deleteConversationsSequentially(
 }
 
 export interface ProfileAiPanelProps {
-  onApiKeys: () => void;
   onFlash?: (msg: string) => void;
   /** Called when at least one conversation was deleted, so the open assistant lets go of it. */
   onConversationsDeleted?: () => void;
   /** Incremented when KeysDialog closes after a change so model availability refreshes. */
   keysVersion?: () => number;
-  /** Reports which inner control currently has focus (0 model, 1 keys, 2 delete all). */
+  /** Reports which inner control currently has focus (0 model, 1 delete all). */
   onFocusIndex?: (i: number) => void;
   /** Exposes focus handle for Tab pane cycling. */
   focusRef?: (fn: (index: number) => void) => void;
@@ -92,7 +91,6 @@ export default function ProfileAiPanel(props: ProfileAiPanelProps): JSX.Element 
   const [deleteErr, setDeleteErr] = createSignal("");
 
   let modelBtn: HTMLButtonElement | undefined;
-  let keysBtn!: HTMLButtonElement;
   let delBtn!: HTMLButtonElement;
   let alive = true;
   onCleanup(() => (alive = false));
@@ -122,7 +120,7 @@ export default function ProfileAiPanel(props: ProfileAiPanelProps): JSX.Element 
   onMount(() => {
     props.focusRef?.((i) => {
       if (document.querySelector("[data-modal]")) return;
-      const target = i === 0 ? modelBtn : i === 1 ? keysBtn : delBtn;
+      const target = i === 0 ? modelBtn : delBtn;
       target?.scrollIntoView?.({ block: "nearest" });
       target?.focus?.({ preventScroll: true });
     });
@@ -229,20 +227,6 @@ export default function ProfileAiPanel(props: ProfileAiPanelProps): JSX.Element 
         />
       </ProfileGroup>
 
-      <ProfileGroup id="profile-ai-keys-group" title="API keys">
-        <ProfileRow
-          id="profile-ai-keys"
-          name="Personal API keys"
-          help="Use your own provider API keys for assistant questions instead of the shared key. Keys are stored encrypted on the server and never shown again."
-          onFocusIn={() => props.onFocusIndex?.(1)}
-          control={
-            <button ref={keysBtn} type="button" class="btn" onClick={() => props.onApiKeys()}>
-              &lt;Manage API keys&gt;
-            </button>
-          }
-        />
-      </ProfileGroup>
-
       <ProfileGroup id="profile-ai-convs-group" title="Saved conversations">
         <Show when={convsErr()}>
           <Banner level="err">Cannot load saved conversations: {convsErr()}</Banner>
@@ -256,7 +240,7 @@ export default function ProfileAiPanel(props: ProfileAiPanelProps): JSX.Element 
               {convCountText()}
             </span>
           }
-          onFocusIn={() => props.onFocusIndex?.(2)}
+          onFocusIn={() => props.onFocusIndex?.(1)}
           control={
             <button
               ref={delBtn}

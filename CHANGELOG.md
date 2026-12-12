@@ -7,6 +7,15 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Added
+
+- **Profile > Statistics** (`:profile stats`, section 7, `GET /api/auth/stats?range=24h|7d|30d`): every signed-in role (including viewers) can view their own activity counts over 24 h (`d`), 7 d (`w`) or 30 d (`m`) — sign-ins (ok/failed), writes/changes by kind, Secret reveals, shells/exec, port forwards and AI questions — alongside per-hour/per-day activity and sign-in charts reusing Admin > Statistics components.
+
+### Changed
+
+- **Personal profile (`:profile`):** sections now span the full width of the content panel like Admin console settings, while keeping a readable line length on long descriptions.
+- **Profile > AI:** removed the "API keys" block from the profile AI preferences section.
+
 ## [0.3.0] - 2026-12-11
 
 ### Added

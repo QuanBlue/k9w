@@ -482,6 +482,12 @@ func TestMattermostPairingNoticesAndSecretRedeem(t *testing.T) {
 		t.Fatalf("admin pairings missing dual fields: %v", alicePair)
 	}
 
+	// Advance past the 15-minute step-up window: pairing code creation now requires
+	// step-up, while both DELETE /api/auth/telegram and DELETE /api/auth/mattermost
+	// follow the identical rule (session + Origin + CSRF, no step-up).
+	e.clock.Advance(16 * time.Minute)
+	expect(t, alice.post("/api/auth/telegram/code", `{}`), http.StatusUnauthorized, "stepup_required")
+
 	// DELETE /api/auth/telegram keeps Mattermost pairing!
 	expect(t, alice.do(http.MethodDelete, "/api/auth/telegram", ""), http.StatusNoContent, "")
 	stAfterTG := alice.do(http.MethodGet, "/api/auth/telegram", "").json()
@@ -489,8 +495,19 @@ func TestMattermostPairingNoticesAndSecretRedeem(t *testing.T) {
 		t.Fatalf("DELETE /api/auth/telegram dropped MM: %v", stAfterTG)
 	}
 
-	// DELETE /api/auth/mattermost: method check, auth check, unpair + unpaired notice!
+	// DELETE /api/auth/mattermost: method check, Origin, CSRF, session, and unpair + unpaired notice (no step-up, matching Telegram)!
 	expect(t, alice.do(http.MethodGet, "/api/auth/mattermost", ""), http.StatusMethodNotAllowed, "method_not_allowed")
+	reqNoOrig, _ := http.NewRequest(http.MethodDelete, e.srv.URL+"/api/auth/mattermost", nil)
+	reqNoOrig.Header.Set("Origin", "https://evil.example")
+	if rNoOrig, err := http.DefaultClient.Do(reqNoOrig); err != nil || rNoOrig.StatusCode != http.StatusForbidden {
+		t.Fatalf("bad origin DELETE /api/auth/mattermost: %v %v", rNoOrig, err)
+	} else {
+		_ = rNoOrig.Body.Close()
+	}
+	savedCSRF := alice.csrf
+	alice.csrf = "wrong-csrf"
+	expect(t, alice.do(http.MethodDelete, "/api/auth/mattermost", ""), http.StatusForbidden, "csrf_failed")
+	alice.csrf = savedCSRF
 	unauth := e.client()
 	expect(t, unauth.do(http.MethodDelete, "/api/auth/mattermost", ""), http.StatusUnauthorized, "unauthenticated")
 	expect(t, alice.do(http.MethodDelete, "/api/auth/mattermost", ""), http.StatusNoContent, "")

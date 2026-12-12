@@ -1,5 +1,8 @@
-// Local mode debug containers e2e (ADR 0027 / plan §7):
-// - flag off hides D, hides child settings under feature-debug, and refuses debug
+// Local mode debug containers e2e (ADR 0027 / per-cluster controls):
+// - flag off hides D, hides child settings under feature-debug, shows read-only sweeper block, omits retired node keys
+// - global feature-debug on keeps cluster off until enabled in Admin > Clusters > Edit > Debug
+// - Debug tab Test button detects a PSA-restricted namespace and passes on default
+// - node debug refused when cluster node switch is off, and PSA refusal names the namespace & fix
 // - sysadmin profile hidden and refused unless debug-sysadmin-profile is enabled
 // - unlisted image refused (users may only pick from debug-images)
 // - admin node debug sees /host/etc/os-release and deletes pod on exit
@@ -48,6 +51,7 @@ const editor = {
 };
 
 const DBG_NS = "k9w-e2e-debug";
+const PSA_NS = "k9w-e2e-psa-restricted";
 const TARGET_POD = "noshell-dbg";
 const PROMPT = /[#$]\s*$/m;
 
@@ -144,6 +148,14 @@ function debugPods(ns, mode) {
 test.beforeAll(async ({ browser }) => {
   nodeName = kubectl("get", "nodes", "-o", "jsonpath={.items[0].metadata.name}").trim();
   cli(["user", "add", editor.name, "--group", "k9w:editor", "--password"], `${editor.pw}\n`);
+  // Create a PSA-restricted namespace to verify Debug tab Test and node-debug PSA error mapping.
+  kubectl("create", "namespace", PSA_NS, "--dry-run=client", "-o", "yaml");
+  try {
+    kubectl("create", "namespace", PSA_NS);
+  } catch {
+    // already exists
+  }
+  kubectl("label", "namespace", PSA_NS, "pod-security.kubernetes.io/enforce=restricted", "--overwrite");
   page = await browser.newPage({ viewport: { width: 1400, height: 820 } });
   w = watch(page);
   await trackCsp(page);
@@ -158,6 +170,7 @@ test.afterAll(async () => {
   try {
     kubectl("-n", DBG_NS, "delete", "pod", "-l", "k9w.io/debug", "--ignore-not-found");
     kubectl("-n", "default", "delete", "pod", "-l", "k9w.io/debug", "--ignore-not-found");
+    kubectl("delete", "namespace", PSA_NS, "--ignore-not-found", "--wait=false");
   } catch {
     // ignore cleanup error
   }
@@ -215,39 +228,58 @@ test("flag off hides D on pods and nodes and refuses debug over WS", async () =>
   });
   expect(fNode).toMatchObject({ t: "err", code: 403, reason: "feature_disabled" });
 
-  // Admin > Server > Debug hides child settings while feature-debug is off; unsaved toggles reveal them immediately.
+  // Admin > Server > Debug hides child settings while feature-debug is off, omits retired node keys, and shows read-only Sweeper status.
   await page.goto(`${BASE}/ns/_/admin/server`);
   await expect(page.locator("#set-row-feature-debug")).toBeVisible();
   await expect(page.locator("#set-row-debug-images")).toHaveCount(0);
   await expect(page.locator("#set-row-debug-node-enabled")).toHaveCount(0);
   await expect(page.locator("#set-row-debug-node-namespace")).toHaveCount(0);
+  const sweeperRow = page.locator("#set-row-debug-sweeper");
+  await expect(sweeperRow).toBeVisible();
+  await expect(sweeperRow).toContainText(/Sweeper:\s*off/i);
+  await expect(sweeperRow).toContainText(/debug\.sweeper\.enabled/);
+  await expect(sweeperRow.locator("input")).toHaveCount(0);
   await page.locator("#set-in-feature-debug").check();
   await expect(page.locator("#set-row-debug-images")).toBeVisible();
-  await expect(page.locator("#set-row-debug-node-enabled")).toBeVisible();
+  await expect(page.locator("#set-row-debug-sysadmin-profile")).toBeVisible();
+  await expect(page.locator("#set-row-debug-pod-ttl")).toBeVisible();
+  await expect(page.locator("#set-row-debug-node-enabled")).toHaveCount(0);
   await expect(page.locator("#set-row-debug-node-namespace")).toHaveCount(0);
-  await page.locator("#set-in-debug-node-enabled").check();
-  await expect(page.locator("#set-row-debug-node-namespace")).toBeVisible();
   await page.locator(".savebar").getByRole("button", { name: /Discard/i }).click();
   await expect(page.locator("#set-row-debug-images")).toHaveCount(0);
 
-  // Enable feature-debug, debug-node-enabled, and update debug-images with the structured JSON-list payload.
+  // Enable global feature-debug and update debug-images; cluster "default" stays off until enabled per cluster.
   const structuredImages = JSON.stringify([{ image: "busybox:1.36", description: "basic shell tools" }]);
   await putSettings(
     page,
-    { "feature-debug": "true", "debug-node-enabled": "true", "debug-images": structuredImages },
-    (m) => m?.features?.debug?.enabled === true && m?.features?.debug?.images?.[0]?.description === "basic shell tools",
+    { "feature-debug": "true", "debug-images": structuredImages },
+    (m) => m?.features?.debug?.images?.[0]?.description === "basic shell tools",
   );
-  const meOn = (await api(page, "GET", "/api/me")).body;
-  expect(meOn.features.debug.enabled).toBe(true);
-  expect(meOn.features.debug.node).toBe(true);
-  expect("customImages" in meOn.features.debug).toBe(false);
-  expect(meOn.features.debug.images).toEqual([{ image: "busybox:1.36", description: "basic shell tools" }]);
-  expect(meOn.features.debug.profiles).toEqual(["general", "baseline", "restricted", "netadmin"]);
+  const meGlobalOnly = (await api(page, "GET", "/api/me")).body;
+  expect(meGlobalOnly.features.debug.enabled).toBe(false);
+  expect(meGlobalOnly.features.debug.node).toBe(false);
+  expect("customImages" in meGlobalOnly.features.debug).toBe(false);
 
-  // Admin > Server exposes debug-images as kind "json-list" and renders the structured row editor.
+  // Cluster switch off still refuses pod debug even when global feature-debug is on.
+  const fClusterOff = await sendRawDebug(page, {
+    op: "debug",
+    id: "cloff1",
+    mode: "ephemeral",
+    ns: DBG_NS,
+    pod: TARGET_POD,
+    image: "busybox:1.36",
+    profile: "general",
+    cols: 80,
+    rows: 24,
+  });
+  expect(fClusterOff).toMatchObject({ t: "err", code: 403, reason: "feature_disabled" });
+
+  // Admin > Server exposes debug-images as kind "json-list", debugSweeper read-only, and omits retired node keys.
   const adminSettings = (await api(page, "GET", "/api/admin/settings")).body;
   const dbgImgSetting = adminSettings.settings.find((s) => s.key === "debug-images");
   expect(dbgImgSetting).toMatchObject({ key: "debug-images", group: "debug", kind: "json-list", value: structuredImages });
+  expect(adminSettings.settings.some((s) => s.key === "debug-node-enabled" || s.key === "debug-node-namespace")).toBe(false);
+  expect(adminSettings.debugSweeper).toMatchObject({ enabled: false });
 
   await page.goto(`${BASE}/ns/_/admin/server`);
   const imgRow = page.locator("#set-row-debug-images");
@@ -269,6 +301,94 @@ test("flag off hides D on pods and nodes and refuses debug over WS", async () =>
   await expect(imgRow.locator(".dbg-img-ref").first()).toHaveValue("alpine:3.21");
   await page.locator(".savebar").getByRole("button", { name: /Discard/i }).click();
   await expect(imgRow.locator(".dbg-img-ref").first()).toHaveValue("busybox:1.36");
+
+  // Open Admin > Clusters > Edit > Debug tab on primary cluster: run Test on PSA-restricted namespace, then enable pod debug ONLY (node debug still off).
+  await page.goto(`${BASE}/ns/_/admin/clusters`);
+  await loaded(page);
+  const primaryRow = page.locator("#main-grid .tbody .tr").first();
+  await primaryRow.getByRole("button", { name: "edit", exact: true }).click();
+  const clEdit = page.locator(".dialog-cluster-edit");
+  await expect(clEdit).toBeVisible();
+  await clEdit.locator('.ce-tabs [role="tab"]', { hasText: "Debug" }).click();
+  await expect(clEdit.locator("#cdbg-enabled")).toBeVisible();
+  await expect(clEdit.locator("#cdbg-enabled")).not.toBeChecked();
+  await expect(clEdit.locator("#cdbg-node-enabled")).not.toBeChecked();
+
+  // Test button detects PSA-restricted namespace and shows the kubectl label fix.
+  await clEdit.locator("#cdbg-node-ns").fill(PSA_NS);
+  await clEdit.locator("#cdbg-test").click();
+  const testResults = clEdit.locator("[data-debug-test-results]");
+  await expect(testResults).toBeVisible({ timeout: 15_000 });
+  await expect(testResults.locator('[data-debug-check="namespace_exists"]')).toHaveAttribute("data-status", "ok");
+  await expect(testResults.locator('[data-debug-check="namespace_protected"]')).toHaveAttribute("data-status", "ok");
+  await expect(testResults.locator('[data-debug-check="pod_security"]')).toHaveAttribute("data-status", "fail");
+  await expect(testResults.locator('[data-debug-check="pod_security"]')).toContainText(/restricted/i);
+  await expect(testResults.locator('[data-debug-check="pod_security"]')).toContainText(/pod-security\.kubernetes\.io\/enforce=privileged/);
+
+  // Test button passes on default namespace.
+  await clEdit.locator("#cdbg-node-ns").fill("default");
+  await clEdit.locator("#cdbg-test").click();
+  await expect(testResults.locator('[data-debug-check="pod_security"]')).toHaveAttribute("data-status", "ok", { timeout: 15_000 });
+
+  // Enable pod debug on default cluster while keeping node debug OFF, and Save.
+  await clEdit.locator("#cdbg-enabled").check();
+  await clEdit.getByRole("button", { name: "<s> Save" }).click();
+  await expect(clEdit).toHaveCount(0, { timeout: 15_000 });
+
+  const mePodOnly = (await api(page, "GET", "/api/me")).body;
+  expect(mePodOnly.features.debug.enabled).toBe(true);
+  expect(mePodOnly.features.debug.node).toBe(false);
+  expect(mePodOnly.features.debug.images).toEqual([{ image: "busybox:1.36", description: "basic shell tools" }]);
+  expect(mePodOnly.features.debug.profiles).toEqual(["general", "baseline", "restricted", "netadmin"]);
+
+  // With cluster node debug switch OFF, node debug is hidden and refused over WS.
+  await openNodes();
+  await selectRow(page, nodeName);
+  await expect(page.locator(".menu .ml").filter({ hasText: /^Debug node$/ })).toHaveCount(0);
+  const fNodeClusterOff = await sendRawDebug(page, {
+    op: "debug",
+    id: "nodeoff1",
+    mode: "node",
+    node: nodeName,
+    image: "busybox:1.36",
+    profile: "general",
+    cols: 80,
+    rows: 24,
+  });
+  expect(fNodeClusterOff).toMatchObject({ t: "err", code: 403, reason: "feature_disabled" });
+  expect(debugPods("default", "node")).toEqual([]);
+
+  // Point node debug temporarily at PSA-restricted namespace to verify pod_security error mapping, then switch to default.
+  const putPsa = await api(page, "PUT", "/api/admin/clusters/default/debug", {
+    enabled: true,
+    nodeEnabled: true,
+    nodeNamespace: PSA_NS,
+  });
+  expect(putPsa.status).toBe(200);
+  const fNodePsa = await sendRawDebug(page, {
+    op: "debug",
+    id: "nodepsa1",
+    mode: "node",
+    node: nodeName,
+    image: "busybox:1.36",
+    profile: "general",
+    cols: 80,
+    rows: 24,
+  });
+  expect(fNodePsa).toMatchObject({ t: "err", code: 403, reason: "pod_security" });
+  expect(fNodePsa.message).toContain(PSA_NS);
+  expect(fNodePsa.message).toContain("pod-security.kubernetes.io/enforce=privileged");
+
+  const putOk = await api(page, "PUT", "/api/admin/clusters/default/debug", {
+    enabled: true,
+    nodeEnabled: true,
+    nodeNamespace: "default",
+  });
+  expect(putOk.status).toBe(200);
+  const meOn = (await api(page, "GET", "/api/me")).body;
+  expect(meOn.features.debug.enabled).toBe(true);
+  expect(meOn.features.debug.node).toBe(true);
+  expect(meOn.features.debug.nodeNamespace).toBe("default");
 });
 
 test("unlisted image refused; dialog explains options; sysadmin hidden and refused unless enabled", async () => {
@@ -349,6 +469,7 @@ test("admin node debug sees /host/etc/os-release and deletes pod on exit", async
   await expect(dialog()).toBeVisible();
   await expect(dialog()).toContainText(`Debug node ${nodeName}`);
   await expect(dialog().locator('[data-dbg-mode="node"]')).toContainText("Node");
+  await expect(dialog().locator('[data-dbg-node-ns="default"]')).toHaveText("default");
   await dialog().getByRole("button", { name: "<OK>" }).click();
 
   await expect(page.locator("[data-shell-banner]")).toContainText("<<K9w-Debug>>", { timeout: 60_000 });
@@ -512,10 +633,12 @@ test("viewer: D is hidden and ephemeral, copy, and node debug are refused", asyn
   await expect(page.locator(".banner.err")).toContainText(/refused by Kubernetes RBAC/i, { timeout: 20_000 });
   await page.keyboard.press("Escape");
 
-  // Audit log recorded both allowed and denied debug events.
+  // Audit log recorded allowed, denied, and per-cluster debug admin events.
   const log = serverLog();
   expect(log).toContain('"action":"debug_start"');
   expect(log).toContain('"action":"debug_end"');
+  expect(log).toContain('"action":"cluster_debug_settings"');
+  expect(log).toContain('"action":"cluster_debug_test"');
   expect(log).toContain("reason=image_not_allowed");
   expect(log).toContain("reason=profile_not_allowed");
   expect(log).toContain("reason=role_required");

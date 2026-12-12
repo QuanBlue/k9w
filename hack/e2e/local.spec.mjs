@@ -2142,13 +2142,14 @@ test("admin: the primary cluster is refused under an alias; a second cluster (E2
     "1 General",
     "2 Access",
     "3 Metrics source",
-    "4 Alerts",
+    "4 Debug",
+    "5 Alerts",
   ]);
   await expect(clEdit.getByRole("button", { name: "<s> Save" })).toBeDisabled();
   await expect(clEdit.getByRole("button", { name: "<d> Discard" })).toBeDisabled();
   // Tab switching via number keys; General holds the right-sizing switch of this cluster; dirty mark + Discard works.
-  await page.keyboard.press("4");
-  await expect(editTabs.nth(3)).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("5");
+  await expect(editTabs.nth(4)).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("1");
   await expect(editTabs.nth(0)).toHaveAttribute("aria-selected", "true");
   await expect(clEdit).toContainText("Right-sizing");

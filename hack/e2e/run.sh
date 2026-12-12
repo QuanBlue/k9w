@@ -2,11 +2,13 @@
 # Browser e2e: the real k9w binary against a kind cluster, in dev mode (with
 # and without --feature-exec, with the write actions and with port forwarding) and in
 # local mode (read-only, with the write actions, with port forwarding, with passkeys). Usage:
-#   hack/e2e/run.sh [dev-exec|dev-noexec|dev-write|local|local-write|dev-pf|local-pf|local-passkey|local-backup|dev-ai|dev-ai-readonly|local-ai|local-webkit|local-authz ...]
+#   hack/e2e/run.sh [dev-exec|dev-noexec|dev-write|local|local-write|dev-pf|local-pf|local-passkey|local-backup|dev-ai|dev-ai-readonly|local-ai|local-mm|local-webkit|local-authz ...]
 #   (default: all but local-webkit, which needs WebKit: npx playwright install webkit, and local-authz, which needs E2E_SECOND_KUBECONFIG). The three AI modes start hack/e2e/fake-llm.mjs, a scripted model
 #   provider, on a free port and point a temporary --ai-config at it. local-backup starts
 #   hack/e2e/fake-s3.mjs, a scripted S3-compatible storage, for the scheduled backups, and the
 #   scripted model provider too (stored AI conversations to leave out of a backup or keep).
+#   local-mm starts hack/e2e/fake-mm.mjs (a scripted Mattermost-compatible API v4 REST+WebSocket
+#   server) and fake-llm.mjs for channel alerts, assistant answers, and DM pairing.
 # Env: E2E_KUBECONFIG (default $KUBECONFIG or ~/.kube/config), E2E_PORT (8080),
 #      E2E_BIN (bin/k9w), E2E_SHOTS (screenshot dir, /tmp),
 #      E2E_PATH (base path to serve under, e.g. /a/k9w; default the root).
@@ -22,7 +24,7 @@ export E2E_ORIGIN="http://127.0.0.1:$port"
 export E2E_BASE="$E2E_ORIGIN$E2E_PATH"
 export E2E_SHOTS="${E2E_SHOTS:-/tmp}"
 modes=("$@")
-[ ${#modes[@]} -gt 0 ] || modes=(dev-exec dev-noexec dev-write local local-write dev-pf local-pf local-passkey local-backup dev-ai dev-ai-readonly local-ai)
+[ ${#modes[@]} -gt 0 ] || modes=(dev-exec dev-noexec dev-write local local-write dev-pf local-pf local-passkey local-backup dev-ai dev-ai-readonly local-ai local-mm)
 
 kc() { kubectl --kubeconfig "$E2E_KUBECONFIG" "$@"; }
 
@@ -147,7 +149,13 @@ stop_server() {
 fake=""
 fakeprom=""
 fakes3=""
+fakemm=""
 stop_fake() {
+  if [ -n "$fakemm" ]; then
+    kill "$fakemm" 2>/dev/null || true
+    wait "$fakemm" 2>/dev/null || true
+    fakemm=""
+  fi
   if [ -n "$fakes3" ]; then
     kill "$fakes3" 2>/dev/null || true
     wait "$fakes3" 2>/dev/null || true
@@ -206,6 +214,7 @@ keep_logs() { # mode
   case "$1" in
     *-ai*) cp "$work/fake.log" "$work/fakeprom.log" "$results/$1/" 2>/dev/null || true ;;
     local-backup) cp "$work/fakes3.log" "$work/fake.log" "$work/fakeprom.log" "$results/$1/" 2>/dev/null || true ;;
+    local-mm) cp "$work/fakemm.log" "$work/fake.log" "$work/fakeprom.log" "$results/$1/" 2>/dev/null || true ;;
   esac
 }
 
@@ -282,6 +291,29 @@ start_fake_s3() {
   # catch-up of a missed one at the start, during a spec. The runs are the spec's own.
   s3_flags=(--backup-s3-endpoint "$E2E_FAKE_S3" --backup-s3-allow-http --backup-s3-path-style --backup-s3-bucket "$E2E_S3_BUCKET"
     --backup-s3-credentials-dir "$d/creds" --backup-recipients "$pub" --backup-schedule "0 3 29 2 *" --backup-catchup 1m)
+}
+
+# The scripted Mattermost-compatible API v4 server (fake-mm.mjs) on a free port. Sets E2E_FAKE_MM,
+# E2E_MM_WS, E2E_MM_TOKEN and E2E_MM_CHANNEL_ID; puts the bot token on the leak list so the server
+# log must never contain it.
+start_fake_mm() {
+  rm -f "$work/fakemm.port"
+  E2E_MM_TOKEN="e2e-mm-tok-$(pw)"
+  E2E_MM_CHANNEL_ID="chan000000000000000alerts0"
+  export E2E_MM_TOKEN E2E_MM_CHANNEL_ID
+  LEAKS+=("$E2E_MM_TOKEN")
+  FAKE_MM_PORT=0 FAKE_MM_PORT_FILE="$work/fakemm.port" FAKE_MM_TOKEN="$E2E_MM_TOKEN" FAKE_MM_CHANNEL_ID="$E2E_MM_CHANNEL_ID" \
+    node "$here/fake-mm.mjs" >"$work/fakemm.log" 2>&1 &
+  fakemm=$!
+  for _ in $(seq 100); do
+    [ -s "$work/fakemm.port" ] && break
+    kill -0 "$fakemm" 2>/dev/null || { echo "error: fake Mattermost-compatible server did not start:" >&2; cat "$work/fakemm.log" >&2; return 1; }
+    sleep 0.1
+  done
+  local mp
+  mp="$(cat "$work/fakemm.port")"
+  export E2E_FAKE_MM="http://127.0.0.1:$mp"
+  export E2E_MM_WS="ws://127.0.0.1:$mp/api/v4/websocket"
 }
 
 rss() { awk '/VmRSS/ {print $2 " kB"}' "/proc/$(cat "$E2E_SERVER_PIDFILE" 2>/dev/null)/status" 2>/dev/null || echo "n/a"; }
@@ -410,6 +442,13 @@ run_mode() {
       # E2E_SEED_STATS=1: 60 days of made-up usage in stats.json, to look at the Statistics charts.
       [ -z "${E2E_SEED_STATS:-}" ] || node "$here/seed-stats.mjs" "$work/local-ai"
       start_server "$mode" --kubeconfig="$E2E_KUBECONFIG" --users-file "$E2E_USERS_FILE" --read-only=false --feature-ai --ai-config "$ai_config" --cluster-allow-cidrs 127.0.0.0/8
+      ;;
+    local-mm)
+      start_fake_mm || { result[$mode]=1; return 0; }
+      start_fake || { result[$mode]=1; return 0; }
+      add_users "$work/local-mm/users.json"
+      start_server "$mode" --kubeconfig="$E2E_KUBECONFIG" --users-file "$E2E_USERS_FILE" --feature-ai --ai-config "$ai_config" \
+        --alerts-mattermost-edit-interval=1s --cluster-allow-cidrs 127.0.0.0/8
       ;;
     local-authz)
       # Several clusters, kubeconfigs and users (local-authz.spec.mjs): the second cluster comes in four

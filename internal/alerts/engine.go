@@ -397,6 +397,8 @@ func (s *Service) flush(ctx context.Context, cluster string, st Settings, chat i
 	if err != nil {
 		return
 	}
+	tgm := s.tgMessenger(c)
+	chatID := formatTGID(chat)
 	for _, m := range due {
 		var buttons []button
 		if m.state != "resolved" && st.Chat && s.aiOnFor(cluster) {
@@ -405,7 +407,7 @@ func (s *Service) flush(ctx context.Context, cluster string, st Settings, chat i
 		if u := s.pageFor(cluster, alertPath(m.kind, m.items)); u != "" {
 			buttons = append(buttons, button{Text: "Open in k9w", URL: u})
 		}
-		_, err := c.send(ctx, chat, m.html(), 0, buttons)
+		_, err := tgm.Send(ctx, chatID, tgm.FromHTML(m.html()), "", buttons)
 		if ctx.Err() != nil {
 			return
 		}

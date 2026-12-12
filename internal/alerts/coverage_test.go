@@ -1483,7 +1483,7 @@ func TestBotOnMessageCallbackEnqueueAndAnswerEdges(t *testing.T) {
 	for i := range manyTools {
 		manyTools[i] = fmt.Sprintf("tool_name_%02d", i)
 	}
-	eCB.s.record(ask{cluster: primaryID, chat: groupID, text: "hi", user: tgUser{ID: 1, FirstName: "A"}}, audit.Success, manyTools, "")
+	eCB.s.record(ask{cluster: primaryID, chat: formatTGID(groupID), text: "hi", user: tgUser{ID: 1, FirstName: "A"}}, audit.Success, manyTools, "")
 	lastEv := eCB.audit.events[len(eCB.audit.events)-1]
 	if !strings.Contains(lastEv.Detail, "cluster=default") || !strings.Contains(lastEv.Detail, "tool_name_00,tool_name_01") || !strings.HasSuffix(lastEv.Detail, ",more") {
 		t.Fatalf("record tools: %q", lastEv.Detail)
@@ -1492,7 +1492,7 @@ func TestBotOnMessageCallbackEnqueueAndAnswerEdges(t *testing.T) {
 	// enqueue(): settings error logs warning; full asks queue replies busy.
 	eEnqErr := newEnv(t, func(o *Options) { o.Backend = &scriptedStore{loadErr: errors.New("st err")} })
 	cEE, _ := eEnqErr.s.clientCtx(ctx, primaryID)
-	eEnqErr.s.enqueue(ctx, cEE, ask{cluster: primaryID, chat: groupID, text: "hi", user: tgUser{ID: 1}})
+	eEnqErr.s.enqueue(ctx, eEnqErr.s.tgMessenger(cEE), ask{cluster: primaryID, chat: formatTGID(groupID), text: "hi", user: tgUser{ID: 1}})
 	if !strings.Contains(eEnqErr.logs.String(), "cannot read the settings") {
 		t.Fatalf("enqueue settings err: %s", eEnqErr.logs.String())
 	}
@@ -1501,7 +1501,7 @@ func TestBotOnMessageCallbackEnqueueAndAnswerEdges(t *testing.T) {
 	eBusy.linkGroup(t)
 	cB, _ := eBusy.s.clientCtx(ctx, primaryID)
 	for range cap(eBusy.s.asks) + 1 {
-		eBusy.s.enqueue(ctx, cB, ask{cluster: primaryID, chat: groupID, text: "hi", user: tgUser{ID: 1}})
+		eBusy.s.enqueue(ctx, eBusy.s.tgMessenger(cB), ask{cluster: primaryID, chat: formatTGID(groupID), text: "hi", user: tgUser{ID: 1}})
 	}
 	if m := last(t, eBusy); !strings.Contains(m.Text, "earlier questions") {
 		t.Fatalf("busy reply: %+v", m)
@@ -1534,7 +1534,7 @@ func TestBotOnMessageCallbackEnqueueAndAnswerEdges(t *testing.T) {
 		defer close(ansDone)
 		eAns.s.answer(actx)
 	}()
-	eAns.s.asks <- ask{cluster: primaryID, chat: groupID, replyTo: 1, text: "hi", user: tgUser{ID: 1}}
+	eAns.s.asks <- ask{cluster: primaryID, chat: formatTGID(groupID), replyTo: "1", text: "hi", user: tgUser{ID: 1}}
 	waitFor(t, "answer thread saved", func() bool {
 		rt, _ := read[runtime](ctx, eAns.s.o.Backend, clusterKey(primaryID, keyRuntime))
 		return len(rt.Threads) == 1 && rt.Threads[0].Conv == "conv-t"
@@ -1545,7 +1545,7 @@ func TestBotOnMessageCallbackEnqueueAndAnswerEdges(t *testing.T) {
 	// answerOne edges:
 	// 1) group unlinked while question waited -> returns without calling AI.
 	eA1 := newEnv(t, nil)
-	eA1.s.answerOne(ctx, ask{cluster: primaryID, chat: groupID, text: "hi", user: tgUser{ID: 1}})
+	eA1.s.answerOne(ctx, ask{cluster: primaryID, chat: formatTGID(groupID), text: "hi", user: tgUser{ID: 1}})
 	if len(eA1.ai.questions) != 0 {
 		t.Fatal("answered for unlinked group")
 	}
@@ -1553,7 +1553,7 @@ func TestBotOnMessageCallbackEnqueueAndAnswerEdges(t *testing.T) {
 	// 2) s.client() fails -> returns without calling AI.
 	eA2 := newEnv(t, func(o *Options) { o.TokenFile = "" })
 	eA2.linkGroup(t)
-	eA2.s.answerOne(ctx, ask{cluster: primaryID, chat: groupID, text: "hi", user: tgUser{ID: 1}})
+	eA2.s.answerOne(ctx, ask{cluster: primaryID, chat: formatTGID(groupID), text: "hi", user: tgUser{ID: 1}})
 	if len(eA2.ai.questions) != 0 {
 		t.Fatal("answered without bot token")
 	}
@@ -1562,7 +1562,7 @@ func TestBotOnMessageCallbackEnqueueAndAnswerEdges(t *testing.T) {
 	eA3 := newEnv(t, nil)
 	eA3.linkGroup(t)
 	eA3.ai.answer = Answer{Conv: "", Text: "   "}
-	eA3.s.answerOne(ctx, ask{cluster: primaryID, chat: groupID, text: "hi", user: tgUser{ID: 1}})
+	eA3.s.answerOne(ctx, ask{cluster: primaryID, chat: formatTGID(groupID), text: "hi", user: tgUser{ID: 1}})
 	wantEmpty := "⚠️ <b>Could not answer</b>\n\nThe assistant returned an empty response. Try again.\n\n<i>k9w AI · default</i>"
 	if m := last(t, eA3); m.Text != wantEmpty {
 		t.Fatalf("empty answer fallback: %+v", m)
@@ -1572,7 +1572,7 @@ func TestBotOnMessageCallbackEnqueueAndAnswerEdges(t *testing.T) {
 	eA4 := newEnv(t, nil)
 	eA4.linkGroup(t)
 	eA4.tg.fail["sendMessage"] = "Bad Request: fail"
-	eA4.s.answerOne(ctx, ask{cluster: primaryID, chat: groupID, text: "hi", user: tgUser{ID: 1}})
+	eA4.s.answerOne(ctx, ask{cluster: primaryID, chat: formatTGID(groupID), text: "hi", user: tgUser{ID: 1}})
 	if !strings.Contains(eA4.logs.String(), "cannot send an answer") {
 		t.Fatalf("send answer fail log: %s", eA4.logs.String())
 	}
@@ -1584,7 +1584,7 @@ func TestBotOnMessageCallbackEnqueueAndAnswerEdges(t *testing.T) {
 		rt.Threads = make([]thread, maxThreads)
 		return nil
 	})
-	eA5.s.answerOne(ctx, ask{cluster: primaryID, chat: groupID, text: "hi", user: tgUser{ID: 1}})
+	eA5.s.answerOne(ctx, ask{cluster: primaryID, chat: formatTGID(groupID), text: "hi", user: tgUser{ID: 1}})
 	rtA5, _ := read[runtime](ctx, eA5.s.o.Backend, clusterKey(primaryID, keyRuntime))
 	if len(rtA5.Threads) != maxThreads || rtA5.Threads[maxThreads-1].Conv != "conv-1" {
 		t.Fatalf("threads trim: len=%d", len(rtA5.Threads))
@@ -1595,7 +1595,7 @@ func TestBotOnMessageCallbackEnqueueAndAnswerEdges(t *testing.T) {
 	eA6 := newEnv(t, func(o *Options) { o.Backend = ssA6 })
 	eA6.linkGroup(t)
 	ssA6.set(func(s *scriptedStore) { s.saveErr = errors.New("thread save err") })
-	eA6.s.answerOne(ctx, ask{cluster: primaryID, chat: groupID, text: "hi", user: tgUser{ID: 1}})
+	eA6.s.answerOne(ctx, ask{cluster: primaryID, chat: formatTGID(groupID), text: "hi", user: tgUser{ID: 1}})
 	if !strings.Contains(eA6.logs.String(), "cannot remember the thread") {
 		t.Fatalf("thread save fail log: %s", eA6.logs.String())
 	}

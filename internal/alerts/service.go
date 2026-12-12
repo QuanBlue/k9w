@@ -1146,7 +1146,8 @@ func (s *Service) SendTest(ctx context.Context, cluster string) error {
 	}
 	info := s.clusterInfo(cluster)
 	text := formatTestMessage(cluster, info.DisplayName)
-	_, err = c.send(ctx, l.ChatID, text, 0, buttons)
+	tgm := s.tgMessenger(c)
+	_, err = tgm.Send(ctx, formatTGID(l.ChatID), tgm.FromHTML(text), "", buttons)
 	d := Delivery{Kind: "test", State: "test", Count: 1, Result: "sent"}
 	if err != nil {
 		d.Result, d.Error = "failed", err.Error()

@@ -485,8 +485,8 @@ func (s *Service) processNotice(ctx context.Context, job noticeJob) {
 }
 
 type noticeBot struct {
-	hash   string
-	client *client
+	hash string
+	m    messenger
 }
 
 // configuredNoticeBots returns every valid configured Telegram bot across all
@@ -520,7 +520,7 @@ func (s *Service) configuredNoticeBots(ctx context.Context) ([]noticeBot, error)
 			continue
 		}
 		seen[h] = struct{}{}
-		out = append(out, noticeBot{hash: h, client: c})
+		out = append(out, noticeBot{hash: h, m: s.tgMessenger(c)})
 	}
 	return out, nil
 }
@@ -533,12 +533,13 @@ func (s *Service) deliverNotice(ctx context.Context, p Pairing, html string, bot
 	if p.TGUserID <= 0 {
 		return errors.New("invalid private Telegram chat ID")
 	}
+	chatID := formatTGID(p.TGUserID)
 	if p.Bot != "" {
 		for _, b := range bots {
 			if b.hash == p.Bot {
 				callCtx, cancel := context.WithTimeout(ctx, noticeSendTimeout)
 				defer cancel()
-				_, err := b.client.send(callCtx, p.TGUserID, html, 0, nil)
+				_, err := b.m.Send(callCtx, chatID, b.m.FromHTML(html), "", nil)
 				return err
 			}
 		}
@@ -549,7 +550,7 @@ func (s *Service) deliverNotice(ctx context.Context, p Pairing, html string, bot
 			return ctx.Err()
 		}
 		callCtx, cancel := context.WithTimeout(ctx, noticeSendTimeout)
-		_, err := b.client.send(callCtx, p.TGUserID, html, 0, nil)
+		_, err := b.m.Send(callCtx, chatID, b.m.FromHTML(html), "", nil)
 		cancel()
 		if err == nil {
 			if persistBot {

@@ -2,10 +2,8 @@ package alerts
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -122,9 +120,9 @@ func formatDurationShort(d time.Duration) string {
 // update can overwrite the final answer.
 type progressTracker struct {
 	ctx      context.Context
-	c        *client
-	chat     int64
-	msgID    int64
+	m        messenger
+	chat     string
+	msgID    string
 	interval time.Duration
 	now      func() time.Time
 	log      *slog.Logger
@@ -141,10 +139,10 @@ type progressTracker struct {
 	done   chan struct{}
 }
 
-func newProgressTracker(ctx context.Context, c *client, chat, msgID int64, interval time.Duration, log *slog.Logger) *progressTracker {
+func newProgressTracker(ctx context.Context, m messenger, chat, msgID string, interval time.Duration, log *slog.Logger) *progressTracker {
 	p := &progressTracker{
 		ctx:          ctx,
-		c:            c,
+		m:            m,
 		chat:         chat,
 		msgID:        msgID,
 		interval:     interval,
@@ -233,7 +231,7 @@ func (p *progressTracker) run() {
 		if !ok {
 			continue
 		}
-		err := p.c.editRaw(p.ctx, p.chat, p.msgID, html, true)
+		err := p.m.EditRaw(p.ctx, p.chat, p.msgID, p.m.FromHTML(html), true)
 		now := p.now()
 		p.mu.Lock()
 		if err == nil {
@@ -242,9 +240,8 @@ func (p *progressTracker) run() {
 			p.mu.Unlock()
 			continue
 		}
-		var ae *apiError
-		if errors.As(err, &ae) && ae.Code == http.StatusTooManyRequests {
-			delay := max(ae.RetryAfter, p.interval)
+		if retryAfter, ok := rateLimitRetryAfter(err); ok {
+			delay := max(retryAfter, p.interval)
 			p.nextAllowed = now.Add(delay)
 			p.dirty = true
 			p.mu.Unlock()

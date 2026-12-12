@@ -13,7 +13,7 @@
 <a href="https://github.com/QuanBlue/k9w/actions/workflows/image.yml"><img src="https://github.com/QuanBlue/k9w/actions/workflows/image.yml/badge.svg?branch=master" alt="image workflow status"></a>
 </p>
 
-<p><a href="https://www.youtube.com/watch?v=oOZ9MWAU1zQ"><b>▶ Intro video</b></a> &nbsp;·&nbsp; <a href="https://github.com/QuanBlue/k9w/wiki/Features"><b>Features</b></a> &nbsp;·&nbsp; <a href="https://github.com/QuanBlue/k9w/wiki/Installation"><b>Install</b></a> &nbsp;·&nbsp; <a href="https://github.com/QuanBlue/k9w/wiki/Configuration"><b>Configure</b></a> &nbsp;·&nbsp; <a href="https://github.com/QuanBlue/k9w/wiki/Keybindings"><b>Keys</b></a> &nbsp;·&nbsp; <a href="https://github.com/QuanBlue/k9w/wiki/Security"><b>Security</b></a> &nbsp;·&nbsp; <a href="https://github.com/QuanBlue/k9w/wiki/Releases"><b>Releases</b></a></p>
+<p><a href="https://k9w.dev/"><b>Website</b></a> &nbsp;·&nbsp; <a href="https://www.youtube.com/watch?v=oOZ9MWAU1zQ"><b>▶ Intro video</b></a> &nbsp;·&nbsp; <a href="https://github.com/QuanBlue/k9w/wiki/Features"><b>Features</b></a> &nbsp;·&nbsp; <a href="https://github.com/QuanBlue/k9w/wiki/Comparison"><b>Comparison</b></a> &nbsp;·&nbsp; <a href="https://github.com/QuanBlue/k9w/wiki/Installation"><b>Install</b></a> &nbsp;·&nbsp; <a href="https://github.com/QuanBlue/k9w/wiki/Configuration"><b>Configure</b></a> &nbsp;·&nbsp; <a href="https://github.com/QuanBlue/k9w/wiki/Keybindings"><b>Keys</b></a> &nbsp;·&nbsp; <a href="https://github.com/QuanBlue/k9w/wiki/Security"><b>Security</b></a> &nbsp;·&nbsp; <a href="https://github.com/QuanBlue/k9w/wiki/Releases"><b>Releases</b></a></p>
 
 <a href="https://www.youtube.com/watch?v=oOZ9MWAU1zQ"><img src="images/video-thumb.jpg" alt="Watch the intro video: K9w: k9s in your browser, safe for your whole team" width="800"></a>
 
@@ -21,10 +21,10 @@
 
 </div>
 
-k9w is one static binary with a Go backend and an embedded SolidJS frontend. You run it on your own machine or inside your cluster. It is read-only by default, Kubernetes RBAC decides what each user can do, and it uses no database, no CDN and no telemetry.
+**k9w** is a keyboard-first **Kubernetes web UI** that brings the **k9s web UI** workflow to a browser tab — a self-hosted alternative to Kubernetes Dashboard, Lens and Headlamp for teams that want multi-cluster RBAC, Helm release management and an optional AI assistant in one static single binary (Go backend + embedded SolidJS frontend). You run it on your own machine or inside your cluster. It is read-only by default, Kubernetes RBAC decides what each user can do, and it uses no database, no CDN and no telemetry. See [Comparison](Comparison) or [k9w.dev](https://k9w.dev/) for how it compares with other Kubernetes UIs.
 
 > [!WARNING]
-> **Early development (v0.1).** k9w can read Secrets and open shells, and it has had **no independent security review** or penetration test. Read [Security](Security) before you expose k9w to anyone.
+> **Early development (0.x).** k9w can read Secrets and open shells, and it has had **no independent security review** or penetration test. Read [Security](Security) before you expose k9w to anyone.
 
 ## Why k9w
 
@@ -69,8 +69,8 @@ Investigates with your own permissions, cannot write, proposes fixes that you co
 
 | Area | State |
 |---|---|
-| Latest release | **v0.1.5** ([changelog](https://github.com/QuanBlue/k9w/blob/master/CHANGELOG.md)). The `edge` image follows `master` |
-| Maturity | Early development (v0.1) |
+| Latest release | See [latest release on GitHub](https://github.com/QuanBlue/k9w/releases/latest) ([changelog](https://github.com/QuanBlue/k9w/blob/master/CHANGELOG.md) · [Releases](Releases)). The `edge` image follows `master` |
+| Maturity | Early development (0.x) |
 | In-cluster mode | Tested on kind only, not on a production or managed cluster |
 | Several replicas | New and not tested under load |
 | AI assistant | Tested only against scripted model servers |
@@ -118,12 +118,13 @@ More: [demo and screenshots](https://github.com/QuanBlue/k9w/tree/master/docs/de
 | I want to | Page |
 |---|---|
 | See everything k9w does | [Features](Features) |
+| Compare k9w with k9s, Kubernetes Dashboard, Lens and Headlamp | [Comparison](Comparison) |
 | Try it locally, or do the quickest in-cluster install | [Getting Started](Getting-Started) |
 | Install with Helm, upgrade, uninstall, set up Ingress or Gateway | [Installation](Installation) |
 | Change chart values, flags and environment variables | [Configuration](Configuration) |
 | Learn the keys and commands | [Keybindings](Keybindings) |
 | Set up providers, keys and limits of the assistant | [AI Assistant](AI-Assistant) |
-| Use the nine sections of `:admin` | [Admin Console](Admin-Console) |
+| Use the eight sections of `:admin` | [Admin Console](Admin-Console) |
 | Set up encrypted backups, also scheduled to S3 | [Backup and Restore](Backup-and-Restore) |
 | Fix a common error | [Troubleshooting and FAQ](Troubleshooting-and-FAQ) |
 | Manage accounts, 2FA, groups and per-cluster roles | [Users, Roles and Access](Users-Roles-and-Access) |

@@ -4,8 +4,8 @@
 
 # k9w
 
-**k9s for the web: the keyboard-first k9s workflow for Kubernetes, in a browser tab.**<br>
-One static binary with a Go backend and an embedded SolidJS frontend, run on your machine or inside your cluster.<br>
+**k9s web UI: a self-hosted, keyboard-first Kubernetes web UI in a browser tab.**<br>
+A lightweight Kubernetes Dashboard, Lens, and Headlamp alternative packaged as a single static binary (Go backend + embedded SolidJS frontend) with multi-cluster RBAC, a built-in Helm release manager, and an optional AI assistant.<br>
 Read-only by default, Kubernetes RBAC decides, no database, no CDN, no telemetry.
 
 [![Stars](https://img.shields.io/github/stars/QuanBlue/k9w?color=f6cf8f)](https://github.com/QuanBlue/k9w/stargazers)
@@ -19,7 +19,7 @@ Read-only by default, Kubernetes RBAC decides, no database, no CDN, no telemetry
 ![Kubernetes](https://img.shields.io/badge/Kubernetes-1.28%2B-326CE5?logo=kubernetes&logoColor=white)
 ![Docker](https://img.shields.io/badge/image-distroless-2496ED?logo=docker&logoColor=white)
 
-**[Website](https://k9w.dev/)** · **[▶ Intro video](https://www.youtube.com/watch?v=oOZ9MWAU1zQ)** · [Demo & Screenshots](docs/demo) · [Docs](#documentation) · [Issues](https://github.com/QuanBlue/k9w/issues)
+**[Website](https://k9w.dev/)** · **[Wiki](https://github.com/QuanBlue/k9w/wiki)** · **[▶ Intro video](https://www.youtube.com/watch?v=oOZ9MWAU1zQ)** · [Demo & Screenshots](docs/demo) · [Docs](#documentation) · [Issues](https://github.com/QuanBlue/k9w/issues)
 
 <p align="center">
   <img src="docs/demo/assets/demo.gif" alt="k9w demo: browsing a Kubernetes cluster from the keyboard" width="800">
@@ -28,21 +28,21 @@ Read-only by default, Kubernetes RBAC decides, no database, no CDN, no telemetry
 </div>
 
 > [!WARNING]
-> **Early development (v0.1).** k9w can read Secrets and open shells, and it has had no independent security review. Read [Project status](#project-status) and [docs/security.md](docs/security.md) before you expose it to anyone.
+> **Early development (v0.4.x, pre-1.0).** k9w can read Secrets and open shells, and it has had no independent security review. Read [Project status](#project-status) and [docs/security.md](docs/security.md) before you expose it to anyone.
 
 ## Why k9w
 
-- **The k9s workflow, in a browser.** `j`/`k` to move, `/` to filter, `:` for commands, `Enter` to drill down, `shift-x` for the XRay of a workload. Not a k9s user? Everything is clickable too.
-- **Open it from anywhere, safely.** No SSH to a jump host and no kubeconfig on your laptop: people sign in with a password and a second factor, and Kubernetes RBAC decides what each of them can do.
+- **The k9s web UI workflow, in a browser.** `j`/`k` to move, `/` to filter, `:` for commands, `Enter` to drill down, `shift-x` for the XRay of a workload. Not a k9s user? Everything is clickable too.
+- **Self-hosted with multi-cluster RBAC.** No SSH to a jump host and no kubeconfig on your laptop: people sign in with a password and a second factor, and Kubernetes RBAC decides what each of them can do across clusters.
 - **Secure by default.** Read-only, shell off, Secret values masked, AI off. Every risky capability is opt-in and enforced by the server.
-- **Small and self-contained.** One 41 MB binary, about 16 MB to pull. No database, no CDN, no telemetry.
+- **Single static binary.** One 41 MB binary, about 16 MB to pull. No database, no CDN, no telemetry.
 
 ## Features
 
 - **Browse:** a cluster overview of what needs attention, any resource (CRDs included) with live updates, filters and label selectors, logs of all pods of a workload, describe, YAML, XRay, metrics, bookmarks, 45 themes.
-- **Operate** (opt-in): shell, edit, delete, scale, restart, cordon and drain, set image, rollout undo, trigger CronJobs, port forwarding, Helm history and rollback.
-- **Accounts:** local users with TOTP or passkeys, per-cluster roles (viewer, editor, cluster admin), an admin console, an audit log, several clusters, encrypted backups.
-- **AI assistant & chat alerts** (opt-in): investigates with your own permissions, cannot write, and proposes fixes that you confirm or reject (Anthropic, OpenAI and OpenAI-compatible endpoints); per-cluster alerts and assistant chat on Telegram and Mattermost-compatible (API v4) channels.
+- **Operate & Helm release manager** (opt-in): shell, edit, delete, scale, restart, cordon and drain, set image, rollout undo, trigger CronJobs, port forwarding, Helm release history and rollback.
+- **Accounts & multi-cluster RBAC:** local users with TOTP or passkeys, per-cluster roles (viewer, editor, cluster admin), an admin console, an audit log, several clusters, encrypted backups.
+- **Optional AI assistant & chat alerts** (opt-in): investigates with your own permissions, cannot write, and proposes fixes that you confirm or reject. Anthropic, OpenAI and OpenAI-compatible endpoints (Ollama, vLLM, ...); per-cluster alerts and assistant chat on Telegram and Mattermost-compatible (API v4) channels.
 
 The full list: [docs/features.md](docs/features.md).
 
@@ -63,6 +63,18 @@ The full list: [docs/features.md](docs/features.md).
 </table>
 
 **[More screenshots →](docs/demo)**
+
+## How k9w compares
+
+| Tool | Form factor | Navigation | Auth & RBAC | Footprint & setup | Best fit |
+|---|---|---|---|---|---|
+| **k9w** | Self-hosted web UI (single static binary, local or in-cluster) | Keyboard-first (k9s keys) + mouse | Built-in accounts, 2FA (TOTP/passkey), K8s impersonation, multi-cluster RBAC | ~41 MB binary, ~34 MB idle RAM, no database | Teams wanting the k9s workflow in a browser with multi-cluster RBAC |
+| **k9s** | Terminal UI (TUI) on your machine | Keyboard-first | Local kubeconfig | Small local CLI binary | Individual engineers working in a terminal with direct cluster access |
+| **Kubernetes Dashboard** | In-cluster web UI | Mouse-driven | Bearer token, kubeconfig, or external auth proxy | Multi-component deployment | Basic in-cluster inspection behind an existing auth proxy |
+| **Lens / OpenLens** | Desktop app (Electron) | Mouse-driven | Local kubeconfigs (Lens Desktop adds commercial account/licensing) | Heavy desktop app | Individual desktop users wanting a feature-rich GUI and extensions |
+| **Headlamp** | Web UI (in-cluster) or desktop app | Mouse-driven | ServiceAccount token, OIDC, or kubeconfig | Go backend + React frontend | Teams wanting an extensible CNCF web UI with OIDC and plugins |
+
+Detailed comparison guides: [k9s in the browser](https://k9w.dev/k9s-in-browser/) · [Kubernetes Dashboard alternative](https://k9w.dev/kubernetes-dashboard-alternative/) · [Lens alternative](https://k9w.dev/lens-alternative/) · [Headlamp alternative](https://k9w.dev/headlamp-alternative/) · [Wiki comparison](https://github.com/QuanBlue/k9w/wiki/Comparison).
 
 ## Quick start
 
@@ -169,7 +181,7 @@ Full reference: [docs/keybindings.md](docs/keybindings.md).
 
 ## Project status
 
-- **Latest release: v0.4.0** ([changelog](CHANGELOG.md)). The `edge` image follows `master`.
+- **Latest release: v0.4.1** ([changelog](CHANGELOG.md)). The `edge` image follows `master`.
 - **In-cluster mode** has been tested on kind only, not on a production or managed cluster. Several replicas are new and not tested under load.
 - **No independent security review** or penetration test.
 - **The AI assistant** has been tested only against scripted model servers.
@@ -208,6 +220,7 @@ More, including CI/CD and how to release: [docs/development.md](docs/development
 
 | Document | Contents |
 |---|---|
+| [GitHub Wiki](https://github.com/QuanBlue/k9w/wiki) | Guides, FAQ, and tool comparisons |
 | [docs/demo](docs/demo) | Walkthrough with screenshots |
 | [docs/features.md](docs/features.md) | Every feature |
 | [docs/deploy.md](docs/deploy.md) | Helm install, values, the AI assistant in a cluster |

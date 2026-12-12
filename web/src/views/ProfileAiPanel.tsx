@@ -16,29 +16,27 @@ import type { Opt } from "../listbox";
 import { flushPrefs } from "../prefs";
 import { onPrefsApplied, prefChanged } from "../prefsBus";
 import { ProfileGroup, ProfileRow } from "./ProfileParts";
+import { LANGUAGE_OPTIONS, validLanguage } from "../ai/languages";
 
 export const AI_MODEL_KEY = "k9w.ai.model";
 export const AI_LANGUAGE_KEY = "k9w.ai.language";
 
-export type AiLanguage = "en" | "vi" | "auto";
+/** "auto" or a code of LANGUAGES (ai/languages.ts). */
+export type AiLanguage = string;
 
-export const AI_LANGUAGE_OPTIONS: readonly Opt[] = [
-  { value: "en", label: "English" },
-  { value: "vi", label: "Tiếng Việt" },
-  { value: "auto", label: "Same as the question" },
-];
+export const AI_LANGUAGE_OPTIONS: readonly Opt[] = LANGUAGE_OPTIONS;
 
 export function readSavedLanguage(): AiLanguage {
   try {
     const v = localStorage.getItem(AI_LANGUAGE_KEY);
-    return v === "vi" || v === "auto" ? v : "en";
+    return validLanguage(v) ? v : "en";
   } catch {
     return "en";
   }
 }
 
 export function writeSavedLanguage(lang: string): AiLanguage {
-  const next: AiLanguage = lang === "vi" || lang === "auto" ? lang : "en";
+  const next: AiLanguage = validLanguage(lang) ? lang : "en";
   try {
     if (next === "en") localStorage.removeItem(AI_LANGUAGE_KEY);
     else localStorage.setItem(AI_LANGUAGE_KEY, next);
@@ -292,6 +290,12 @@ export default function ProfileAiPanel(props: ProfileAiPanelProps): JSX.Element 
               options={modelOptions()}
               disabled={info() === undefined && !infoErr()}
               onChange={pickModel}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.stopPropagation();
+                  document.getElementById("profile-content")?.focus?.({ preventScroll: true });
+                }
+              }}
             />
           }
         />
@@ -308,6 +312,12 @@ export default function ProfileAiPanel(props: ProfileAiPanelProps): JSX.Element 
               value={language()}
               options={AI_LANGUAGE_OPTIONS}
               onChange={pickLanguage}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.stopPropagation();
+                  document.getElementById("profile-content")?.focus?.({ preventScroll: true });
+                }
+              }}
             />
           }
         />

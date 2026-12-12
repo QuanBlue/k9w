@@ -437,6 +437,26 @@ func (s *Service) onSecretPickCallback(ctx context.Context, c *client, tokHash s
 
 // ---- private chat ----
 
+func (s *Service) replyPairSteps(ctx context.Context, c *client, chatID, replyTo int64) {
+	s.replyPairStepsMsg(ctx, s.tgMessenger(c), formatTGID(chatID), formatTGID(replyTo))
+}
+
+func (s *Service) replyPairStepsMsg(ctx context.Context, m messenger, chatID, replyTo string) {
+	href, buttonOK := s.appPageURL(pathProfileTelegram)
+	var buttons []button
+	fallback := ""
+	if href != "" {
+		if m.Kind() != ChannelMattermost && buttonOK {
+			buttons = []button{{Text: "Open k9w Telegram settings", URL: href}}
+		} else {
+			fallback = href
+		}
+	}
+	if _, err := m.Send(ctx, chatID, m.FromHTML(formatPairSteps(fallback)), replyTo, buttons); err != nil && ctx.Err() == nil {
+		s.log.Warn("alerts: cannot reply in chat", "channel", m.Kind(), "err", err)
+	}
+}
+
 func (s *Service) replyIfNotPaired(ctx context.Context, c *client, chatID, replyTo int64, state pairCheck) bool {
 	return s.replyIfNotPairedMsg(ctx, s.tgMessenger(c), formatTGID(chatID), formatTGID(replyTo), state)
 }
@@ -446,9 +466,9 @@ func (s *Service) replyIfNotPairedMsg(ctx context.Context, m messenger, chatID, 
 	case pairOK:
 		return true
 	case pairNone:
-		s.replyMsg(ctx, m, chatID, replyTo, formatPairSteps())
+		s.replyPairStepsMsg(ctx, m, chatID, replyTo)
 	case pairInactive:
-		s.replyMsg(ctx, m, chatID, replyTo, accountInactiveHTML)
+		s.replyWithLinkMsg(ctx, m, chatID, replyTo, accountInactiveHTML, "", "Open k9w")
 	default:
 		s.replyMsg(ctx, m, chatID, replyTo, privateUnavailableHTML)
 	}
@@ -491,7 +511,7 @@ func (s *Service) onPrivatePair(ctx context.Context, c *client, tokHash string, 
 	// Best-effort tidy of the pair code message.
 	c.deleteMessage(ctx, m.Chat.ID, m.MessageID)
 	if code == "" {
-		s.reply(ctx, c, m.Chat.ID, 0, formatPairSteps())
+		s.replyPairSteps(ctx, c, m.Chat.ID, 0)
 		return
 	}
 	if s.o.Auth == nil || !s.privateAvailable() {
@@ -505,7 +525,7 @@ func (s *Service) onPrivatePair(ctx context.Context, c *client, tokHash string, 
 			Time: s.now(), User: username, Action: audit.TelegramPair, Resource: "telegram",
 			Outcome: audit.Success, Detail: fmt.Sprintf("tg_user=%d step=claimed", m.From.ID),
 		})
-		s.reply(ctx, c, m.Chat.ID, 0, "✅ <b>Code accepted</b>\nAccount: <code>"+escape(username)+"</code> · Telegram ID <code>"+strconv.FormatInt(m.From.ID, 10)+"</code>\nReturn to k9w, check your Telegram name and ID, and confirm.")
+		s.replyWithLink(ctx, c, m.Chat.ID, 0, "✅ <b>Code accepted</b>\n<b>Account:</b> <code>"+escape(username)+"</code> · <b>Telegram ID:</b> <code>"+strconv.FormatInt(m.From.ID, 10)+"</code>\nReturn to k9w, check your Telegram name and ID, and confirm.", pathProfileTelegram, "Open k9w Telegram settings")
 	case errors.Is(err, ErrPrivateRateLimit):
 		s.o.Audit.Record(audit.Event{
 			Time: s.now(), User: "telegram", Action: audit.TelegramPair, Resource: "telegram",
@@ -519,7 +539,7 @@ func (s *Service) onPrivatePair(ctx context.Context, c *client, tokHash string, 
 			Time: s.now(), User: "telegram", Action: audit.TelegramPair, Resource: "telegram",
 			Outcome: audit.Denied, Detail: fmt.Sprintf("tg_user=%d reason=invalid_code", m.From.ID),
 		})
-		s.reply(ctx, c, m.Chat.ID, 0, "⚠️ <b>Invalid pairing code</b>\nThat code is invalid or expired.\nGenerate a new code in k9w.")
+		s.replyWithLink(ctx, c, m.Chat.ID, 0, "⚠️ <b>Invalid pairing code</b>\nThat code is invalid or expired.\nGenerate a new code in k9w.", pathProfileTelegram, "Open k9w Telegram settings")
 	default:
 		s.reply(ctx, c, m.Chat.ID, 0, privateUnavailableHTML)
 	}
@@ -549,7 +569,7 @@ func (s *Service) onPrivateLock(ctx context.Context, c *client, m *tgMessage) {
 		return
 	}
 	if !found {
-		s.reply(ctx, c, m.Chat.ID, m.MessageID, formatPairSteps())
+		s.replyPairSteps(ctx, c, m.Chat.ID, m.MessageID)
 		return
 	}
 	if _, err := s.LockWindow(ctx, p.Username, m.From.ID); err != nil {
@@ -660,7 +680,7 @@ func (s *Service) handlePrivateSecretRequest(ctx context.Context, c *client, tok
 		return
 	}
 	if !acct.TOTPEnabled {
-		s.reply(ctx, c, chatID, replyTo, noTOTPHTML)
+		s.replyWithLink(ctx, c, chatID, replyTo, noTOTPHTML, pathProfileSecurity, "Open k9w Security settings")
 		return
 	}
 	if _, ok, err := s.windowValid(ctx, p, acct); err != nil {
@@ -734,7 +754,7 @@ func (s *Service) onPrivateOTP(ctx context.Context, c *client, tokHash string, m
 		return
 	}
 	if !acct.TOTPEnabled {
-		s.reply(ctx, c, m.Chat.ID, 0, noTOTPHTML)
+		s.replyWithLink(ctx, c, m.Chat.ID, 0, noTOTPHTML, pathProfileSecurity, "Open k9w Security settings")
 		return
 	}
 	locked, wait, err := s.CheckOTPLock(ctx, acct.Username)
@@ -754,7 +774,7 @@ func (s *Service) onPrivateOTP(ctx context.Context, c *client, tokHash string, m
 	if err != nil {
 		switch {
 		case errors.Is(err, ErrTOTPNotEnrolled):
-			s.reply(ctx, c, m.Chat.ID, 0, noTOTPHTML)
+			s.replyWithLink(ctx, c, m.Chat.ID, 0, noTOTPHTML, pathProfileSecurity, "Open k9w Security settings")
 		case errors.Is(err, ErrInvalidOTP):
 			nowLocked, lockWait, _ := s.RecordOTPFail(ctx, acct.Username)
 			s.o.Audit.Record(audit.Event{
@@ -771,7 +791,7 @@ func (s *Service) onPrivateOTP(ctx context.Context, c *client, tokHash string, m
 				Time: s.now(), User: acct.Username, Action: audit.TelegramOTP, Resource: "telegram",
 				Outcome: audit.Denied, Detail: fmt.Sprintf("tg_user=%d reason=inactive", m.From.ID),
 			})
-			s.reply(ctx, c, m.Chat.ID, 0, accountInactiveHTML)
+			s.replyWithLink(ctx, c, m.Chat.ID, 0, accountInactiveHTML, "", "Open k9w")
 		default:
 			s.o.Audit.Record(audit.Event{
 				Time: s.now(), User: acct.Username, Action: audit.TelegramOTP, Resource: "telegram",
@@ -809,7 +829,7 @@ func (s *Service) onPrivateQuestion(ctx context.Context, c *client, tokHash stri
 		return
 	}
 	if !acct.TOTPEnabled {
-		s.reply(ctx, c, m.Chat.ID, m.MessageID, noTOTPHTML)
+		s.replyWithLink(ctx, c, m.Chat.ID, m.MessageID, noTOTPHTML, pathProfileSecurity, "Open k9w Security settings")
 		return
 	}
 	if _, ok, err := s.windowValid(ctx, p, acct); err != nil {

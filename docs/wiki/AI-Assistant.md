@@ -4,6 +4,8 @@
 
 **On this page:** [Turn it on](#turn-it-on) · [Providers](#providers) · [Keys](#keys) · [Limits](#limits) · [What it can do](#what-it-can-do) · [What it cannot do](#what-it-cannot-do) · [Security policy](#security-policy) · [Proposals](#proposals) · [Telegram group assistant](#telegram-group-assistant) · [Mattermost-compatible channel assistant](#mattermost-compatible-channel-assistant) · [Using it](#using-it)
 
+k9w includes an optional, read-only Kubernetes AI assistant (`:ai`) that connects to Anthropic, OpenAI or OpenAI-compatible local model servers (Ollama, vLLM, LM Studio, LiteLLM). It inspects clusters strictly under the signed-in user's own Kubernetes RBAC permissions and can only propose changes for explicit human confirmation. Manage providers and per-cluster policies in [Admin Console](Admin-Console), and review [Security](Security) and [Users, Roles and Access](Users-Roles-and-Access) before enabling it.
+
 > [!WARNING]
 > **When it is on, cluster data you can read is sent to the model provider.** It has been tested only against scripted model servers.
 
@@ -136,7 +138,7 @@ When a cluster's **Mattermost-compatible** channel is configured in Admin > Clus
 
 Conversations are stored encrypted: only their owner reads them, 10 per user, deleted after 7 days without use or on sign out everywhere (dev mode keeps them in memory).
 
-In **Profile > AI** (`:profile ai`), you can choose your default model (`k9w.ai.model`), your **Answer language** (`k9w.ai.language` — **English** by default, **Tiếng Việt**, or **Same as the question**; Kubernetes terms, object names, commands and code always stay in English; applied on the server for the web assistant and private Telegram chats while Telegram group chats follow the question's language), manage personal API keys (`:aikeys`, shown only when at least one provider enables `allowUserKeys`), and delete all saved conversations.
+In **Profile > AI** (`:profile ai`), you can choose your default model (`k9w.ai.model`), your **Answer language** (`k9w.ai.language` — **Same as the question**, **English** (the default), **Vietnamese** or about 90 other common languages, filtered by typing; Kubernetes terms, object names, commands and code always stay in English; applied on the server for the web assistant and private Telegram chats while Telegram group chats follow the question's language), manage personal API keys (`:aikeys`, shown only when at least one provider enables `allowUserKeys`), and delete all saved conversations.
 
 ---
 

@@ -1,4 +1,4 @@
-/* Personal profile page (:profile) — reuses Admin console (.set-list, .set-group, .set-group-title) full-width layout. */
+/* Personal profile page (:profile) — reuses Admin console (.set-list, .set-group, .set-group-title) layout: tables and charts use the whole width, setting rows stay compact. */
 .prof-body {
   padding: 6px 12px 16px;
 }
@@ -11,11 +11,16 @@
 .prof-group-body {
   padding: 6px 0 4px;
 }
+/* A setting row stays compact: its control sits right after the text (at most 80ch), not at the far
+   edge of a wide screen; the separator still runs the whole width. Tables and charts (sessions,
+   clusters, activity, statistics) are not rows and keep the whole width. */
 .prof-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 80ch) auto;
+  justify-content: start;
   align-items: center;
-  justify-content: space-between;
-  gap: 2ch;
+  column-gap: 4ch;
+  row-gap: 8px;
   padding: 10px 1ch 10px 4px;
   border-bottom: 1px solid color-mix(in srgb, var(--sep) 55%, transparent);
 }
@@ -24,7 +29,6 @@
 }
 .prof-row-info {
   min-width: 0;
-  flex: 1;
 }
 .prof-row-help,
 .prof-check-row .set-help,
@@ -32,7 +36,7 @@
   max-width: 80ch;
 }
 .prof-row-ctrl {
-  flex: none;
+  min-width: 0;
 }
 .prof-btn-row {
   display: flex;
@@ -181,6 +185,6 @@
 }
 @media (max-width: 600px) {
   .prof-row {
-    flex-wrap: wrap;
+    grid-template-columns: minmax(0, 1fr);
   }
 }

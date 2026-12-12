@@ -219,6 +219,7 @@ A service without a selector, or a workload with an empty selector, shows a mess
 | `d` `y` | Describe, YAML of the object on the line |
 | `l` `p` | Logs, previous logs of the pod or container |
 | `s` | Shell (needs the server flag) |
+| `0`-`9` | Namespace shortcuts (whole-resource `:xray <resource>` only; `0` = all) |
 | `/` | Filter lines (substring, `!` inverts; matching lines only, without their parents) |
 | `Esc` | Back |
 
@@ -226,7 +227,7 @@ The XRay is read-only and is read again every few seconds. It is read with your 
 
 ### Namespace shortcuts
 
-`0` shows all namespaces. `1` is `default`. `2` to `9` are the namespaces you visited most recently on the current cluster in this browser, newest first (each cluster keeps its own). The header shows the current assignment. Only namespace names are stored, in the browser's local storage. The shortcuts exist only on top-level lists of namespaced resources, not in drill-down lists or the containers list.
+`0` shows all namespaces. `1` is `default`. `2` to `9` are the namespaces you visited most recently on the current cluster in this browser, newest first (each cluster keeps its own). The header shows the current assignment. Only namespace names are stored, in the browser's local storage. The shortcuts work on top-level lists of namespaced resources, `:rightsizing`, `:can-i` (`1`-`9`), and whole-resource `:xray <resource>` (not in drill-down lists or the containers list).
 
 ## Describe and YAML
 
@@ -455,7 +456,7 @@ Press `:`. `Enter` runs the command, `Esc` closes the bar. A grey suggestion app
 | `:aikeys` | "My API keys": your own key per provider (only when the assistant is on for your account) |
 | `:ai` `:assistant` | The assistant, full screen (only when the server has `--feature-ai` on for your account; otherwise it is an unknown command) |
 | `:pf` `:portforwards` `:portforward` | Your port forwards (only when the server has `--feature-port-forward`; otherwise it is an unknown command), see [Port forwarding](#port-forwarding) |
-| `:rightsizing [ns\|all]` `:rsz` | Requests and limits against real use: `u` or `Enter` shows and applies a suggestion, `d` describes the workload, `p` cycles the period, `r` reads again (only when the server has right-sizing on) |
+| `:rightsizing [ns\|all]` `:rsz` | Requests and limits against real use: `[` `]` switch tabs (Workloads, Volumes, Nodes, Projection), `0`-`9` switch namespaces, `u` or `Enter` shows and applies a suggestion, `d` describes the workload, `p` cycles the period, `v` groups, `o` options, `x` exports, `r` reads again (only when the server has right-sizing on) |
 | `:q` `:quit` `:q!` `:exit` | Only show a message: close the browser tab to quit |
 
 In dev mode there is no login, so `:logout` only says there is nothing to sign out of. With login on, a `[logout]` link in the header does the same as `:logout`.
@@ -477,7 +478,7 @@ The personal profile page is available to every role (`viewer` included) at `/ns
 - **Security:** change password, self-service Authenticator app (`Set up`, `Move to a new device`, `Remove` while another usable factor remains), Recovery codes (`N of 10 left`, `Make new codes`), Passkeys (`a` add, `r` rename, `d`/`Ctrl-d` delete) and Sessions (`d`/`Ctrl-d` end another session). Moving or removing an authenticator app, or deleting a passkey, rotates your session and ends your other sessions; adding an authenticator or making new recovery codes keeps sessions open.
 - **Chat apps:** pair or unpair your personal Telegram and/or Mattermost-compatible account, switch account security messages or send a test notice, or set up an authenticator app directly if your account does not have one yet.
 - **Preferences:** theme (`:theme`), personal display timezone (`personal > server > browser`; selecting Browser local overrides a server timezone), start page at `/` (Overview, Pulses, a bookmark, or the last page you viewed; deep links are never overridden), line wrap, and `Reset to defaults` (clears synced preferences after confirmation). Every other change applies immediately and syncs with your account.
-- **AI** (when enabled): default model (`k9w.ai.model`), answer language (`k9w.ai.language`: English by default, Tiếng Việt, or Same as the question — synced and applied server-side for web chat and private Telegram chats while Telegram group chats follow the question's language), personal API keys (`:aikeys`, shown only when at least one provider sets `allowUserKeys: true`), saved conversation count, and `Delete all my conversations` with confirmation.
+- **AI** (when enabled): default model (`k9w.ai.model`), answer language (`k9w.ai.language`: Same as the question (first), English by default, Vietnamese or about 90 other common languages; type to filter the list — synced and applied server-side for web chat and private Telegram chats while Telegram group chats follow the question's language), personal API keys (`:aikeys`, shown only when at least one provider sets `allowUserKeys: true`), saved conversation count, and `Delete all my conversations` with confirmation.
 - **Activity** (`:activity`): your own recent sign-ins, security events and changes (`TIME`, `WHAT`, `OBJECT`, `FROM WHERE`, `OUTCOME`), client-side filter (`All`, `Sign-in & security`, `Changes`) and `Load more`. Events by another user show their name and never their IP address; for 2FA accounts the password step is never labelled as a completed sign-in.
 - **Statistics** (`:profile stats`): your own activity counts over `24h` (`d`), `7d` (`w`) or `30d` (`m`), with `r` to refresh: sign-ins (ok/failed), writes/changes by kind (`apply`, `delete`, `scale`, `restart`, ...), Secret reveals, shells/exec, port forwards, AI questions, and per-hour/per-day charts.
 
@@ -509,6 +510,7 @@ Above the table are `create user (a)`, `create group (n)`, the view switch `view
 | `p` | New enrollment link for a new password (asks first; sessions end, two-factor stays) |
 | `t` | Reset two-factor: the authenticator, the passkeys and the recovery codes go, the user sets up a new factor at the next sign-in |
 | `x` | End the user's sessions |
+| `u` | Clear sign-in waits |
 | `Ctrl-d` | Delete (type the name to confirm) |
 | `v` | Groups tree / flat list (also the `view:` button above the table) |
 | `h` `l` `←` `→` | Fold / unfold a group |
@@ -526,7 +528,7 @@ Every change needs a two-factor verification from the last 5 minutes; k9w asks f
 
 ### Clusters (`:admin clusters`, section 2)
 
-The primary cluster (k9w's own kubeconfig, id `default`, marked primary, listed first) and the remote clusters an admin added. Columns ID, NAME, MARK (the label and colour set with `m`), SERVER, STATUS (`ok`, `unreachable`, `unknown`, from the server's monitor), VERSION, NODES (ready/total), CPU and MEM (percent of allocatable, `-` without metrics-server), LATENCY (of the last probe) and LAST ERROR; `w` adds AUTH, MODE (`impersonation`, or `shared identity` in the warning colour for a cluster whose credentials cannot impersonate; a banner then says that its Kubernetes audit log shows only the kubeconfig's name), ACCESS (the number of entries of the access table, `admins only` when it is empty) and RBAC (`ok`, or `out of date` when the manifest changed since it was applied) and UPDATED. LAST ERROR is shortened; the selected row's full error and its age show on a line under the table. The monitor checks every 60 s, backing off while a cluster is down, and the table reads it again every 60 s; `r` reads now. The toolbar above the table has an `add cluster (a)` button (disabled, with the reason as its tooltip, when the clusters cannot be stored) and an `access (x)` button; press `?` to see all keys. Right-clicking a row opens the cluster action menu (`Open`, `Add`, `Edit`, `Test connection`, `Delete`) with an info tooltip for each option (shown on hover or when moving with `j`/`k`/arrows). Each row also has an `edit` button, which opens the tabbed **Edit cluster** modal (`General`, `Access`, `Label & colour`, `Metrics source`, `Right-sizing`, `RBAC YAML`, `Alerts` for super-admins; the permitted tabs for cluster admins). Inside the modal, number keys `1`–`n`, `[`/`]`, or clicks switch tabs, `*` marks tabs with unsaved changes, and the footer has `<s> Save` (applies every changed tab in a safe order) and `<d> Discard` (`Esc` or clicking outside asks before discarding unsaved edits). Short lines lead with the clusters concerned (`RBAC manifest out of date`, `shared identity`); a click on an id moves the cursor to its row, and `(i) more` opens the glossary (`i`, or the `ⓘ Columns (i)` button). A double click opens the cluster. When the clusters cannot be stored, the page shows why and store-backed edits are read-only.
+The primary cluster (k9w's own kubeconfig, id `default`, marked primary, listed first) and the remote clusters an admin added. Columns ID, NAME, MARK (the label and colour set with `m`), SERVER, STATUS (`ok`, `unreachable`, `unknown`, from the server's monitor), VERSION, NODES (ready/total), CPU and MEM (percent of allocatable, `-` without metrics-server), LATENCY (of the last probe) and LAST ERROR; `w` adds AUTH, MODE (`impersonation`, or `shared identity` in the warning colour for a cluster whose credentials cannot impersonate; a banner then says that its Kubernetes audit log shows only the kubeconfig's name), ACCESS (the number of entries of the access table, `admins only` when it is empty) and RBAC (`ok`, or `out of date` when the manifest changed since it was applied) and UPDATED. LAST ERROR is shortened; the selected row's full error and its age show on a line under the table. The monitor checks every 60 s, backing off while a cluster is down, and the table reads it again every 60 s; `r` reads now. The toolbar above the table has an `add cluster (a)` button (disabled, with the reason as its tooltip, when the clusters cannot be stored); press `?` to see all keys. Right-clicking a row opens the cluster action menu (`Open`, `Edit`, `Test connection`, `Delete`) with an info tooltip for each option (shown on hover or when moving with `j`/`k`/arrows). Each row also has an `edit` button, which opens the tabbed **Edit cluster** modal (`General`, `Access`, `Label & colour`, `Metrics source`, `Right-sizing`, `RBAC YAML`, `Alerts` for super-admins; the permitted tabs for cluster admins). Inside the modal, number keys `1`–`n`, `[`/`]`, or clicks switch tabs, `*` marks tabs with unsaved changes, and the footer has `<s> Save` (applies every changed tab in a safe order) and `<d> Discard` (`Esc` or clicking outside asks before discarding unsaved edits). Short lines lead with the clusters concerned (`RBAC manifest out of date`, `shared identity`); a click on an id moves the cursor to its row, and `(i) more` opens the glossary (`i`, or the `ⓘ Columns (i)` button). A double click opens the cluster. When the clusters cannot be stored, the page shows why and store-backed edits are read-only.
 
 | Key | Action |
 |---|---|
@@ -550,19 +552,9 @@ The Add form (`a`) and the **General** tab of Edit cluster (`e`) hold the id (ad
 The **Access** tab (`x`) is a table of entries: a subject (user or group), its name (completed from the known users and groups, other names can be typed), a role (`viewer`, `editor`, `admin`, or `cluster-admin`, shown as k9w cluster admin: super-admins only, on all namespaces) and the namespaces (`all`, or chips: type a namespace, `Enter` or a comma adds it, `Backspace` on an empty box removes the last one; names are completed from the namespaces you can list). The first row is `k9w:super-admin`: it cannot be removed, but its role and namespaces can be changed. On a shared-identity cluster, roles above what the kubeconfig can back are greyed out with the reason. `<Add entry>` adds a row, `<x>` removes one, and `<s> Save` stores the table (a step-up; audit `cluster_access_update`). A saved change that makes the RBAC manifest differ switches straight to the **RBAC YAML** tab (after any new enrollment link dialogs). In Users, the line under the table says which clusters the selected user or group reaches, with the role and the namespaces.
 
 
-### Alerts (`:admin alerts`, section 6)
+### Alerts (`n` in Admin › Clusters)
 
-Overview of Telegram and Mattermost-compatible alerts across every cluster you administer: one row per cluster with its on/off switch, delivery target, bot status, linked channel/group, last poll/connect, last error and open alerts. Follows the settings-page pattern (`j`/`k` cursor, `? keys` top right, row action icons).
-
-| Key | Action |
-|---|---|
-| `j` `k` `↓` `↑` `g` `G` | Move the cursor |
-| `Enter` `Space` | Open that cluster's Alerts settings dialog (the same dialog as `n` in Admin > Clusters) |
-| `r` | Refresh the overview |
-| `?` | Toggle the shortcuts panel |
-| `Esc` | Back |
-
-Inside the **Alerts settings dialog** (`SWITCH & BOT`, `DELIVERY`, `TELEGRAM GROUP`, `MATTERMOST-COMPATIBLE`, `RULES`, `LIMITS`, `ASSISTANT IN THE GROUP`, `DELIVERY LOG`): `j`/`k`/`g`/`G` move between rows, `Enter`/`Space` edits or toggles the selected row, `U` undoes the row, `R` resets the row to default, `s` saves (with step-up; write-only bot token changes are applied on Save), `d` discards all edits, `l` makes a link code (`k9w:super-admin`), `u` unlinks the group (`k9w:super-admin`), `x` clears the bot token (`k9w:super-admin`), `t` sends a test message, `r` refreshes the dialog, `?` toggles the shortcuts panel, and `Esc` closes (asking first with unsaved changes).
+Per-cluster Telegram and Mattermost-compatible alerts live on the **Alerts** tab of the Edit cluster modal (`n` in Admin › Clusters). Inside the **Alerts** tab (`SWITCH & BOT`, `DELIVERY`, `TELEGRAM GROUP`, `MATTERMOST-COMPATIBLE`, `RULES`, `LIMITS`, `ASSISTANT IN THE GROUP`, `DELIVERY LOG`): `j`/`k`/`g`/`G` move between rows, `Enter`/`Space` edits or toggles the selected row, `U` undoes the row, `R` resets the row to default, `s` saves (with step-up; write-only bot token changes are applied on Save), `d` discards all edits, `l` makes a link code (`k9w:super-admin`), `u` unlinks the group (`k9w:super-admin`), `x` clears the bot token (`k9w:super-admin`), `t` sends a test message, `r` refreshes, `?` toggles the shortcuts panel, and `Esc` closes (asking first with unsaved changes).
 
 ### AI admin section (`:aiadmin`, section 5)
 
@@ -745,7 +737,7 @@ The k9s keys, each only in its resource list. All but `h` need `--read-only=fals
 |---|---|---|
 | `c` | Nodes | Cordon, after a confirmation |
 | `u` | Nodes | Uncordon, after a confirmation |
-| `r` | Nodes | Drain (below) |
+| `Shift-r` | Nodes | Drain (below) |
 | `i` | Pods, deployments, statefulsets, daemonsets, replicasets, cronjobs | Set image: one field per container and init container. `<OK>` once an image changed; leaving with changes asks Save, Discard or Cancel |
 | `t` | CronJobs | Trigger: create a Job from the job template now, after a confirmation |
 | `s` | CronJobs | Suspend, or resume a suspended one, after a confirmation |
@@ -780,7 +772,9 @@ The editor loads on first use. The title reads `Edit(<ns>/<name>)` and adds `[mo
 
 ## Pulses (`:pulses`)
 
-`:pulses` (also `:pulse` and `:pu`) is a dashboard of the cluster's state, after the k9s view of the same name. The route is `/ns/<namespace>/pulses`; the namespaced kinds are counted in that namespace (or in all of them), and the title shows which. One tile per kind, numbered 0-9: Deployments, ReplicaSets, StatefulSets, DaemonSets, Pods, Events, Jobs, PersistentVolumes, CPU and Memory. A tile's title reads `Kind - ok/bad` (the bad count in the error colour when it is above 0) and its chart has one bar per sample, taken when the view opens and then every 15 seconds, the newest 40 kept in memory for the session and per cluster and namespace; ok is green with the bad part stacked on top in red. The counts come from the same live table subscriptions as the lists (one per kind, dropped when you leave the view); a kind you may not read says `no access`.
+`:pulses` (also `:pulse` and `:pu`) is a dashboard of the cluster's state, after the k9s view of the same name. The route is `/ns/<namespace>/pulses`; the namespaced kinds are counted in that namespace (or in all of them), and the title reads `Pulses(<scope>)[<range>]`. One tile per kind: Deployments, ReplicaSets, StatefulSets, DaemonSets, Pods, Events, Jobs, PersistentVolumes, CPU and Memory. A tile's title reads `Kind - ok/bad` (the bad count in the error colour when it is above 0) with a range summary on the right (such as `last 20m: peak 2 bad` or `last 20m: low 14%, high 34%`), and its chart shows ok in green with the bad part stacked on top in red.
+
+k9w samples the resource counts and cluster CPU/memory in the background for every cluster (kept in memory for 24 hours, so the charts start full when you open the view and reset on restart). `GET /api/pulses/history` filters the stored series by your own RBAC (`list` per kind and per namespace, excluding protected namespaces and PVs bound to them). Live counts still come from your own live table subscriptions (one per kind, dropped when you leave); any kind without server history falls back to in-browser 15-second samples, and a kind you may not read says `no access`.
 
 | Kind | Bad when |
 |---|---|
@@ -789,16 +783,17 @@ The editor loads on first use. The title reads `Edit(<ns>/<name>)` and adds `[mo
 | Jobs | the job has failed |
 | PersistentVolumes | the phase is not `Bound` or `Available` |
 | Events | the type is `Warning` (Normal is ok) |
-| CPU, Memory | not counted: the tile shows the header's cluster usage in percent and its history (green under 70 %, yellow under 90 %, red above); `n/a` without metrics-server |
+| CPU, Memory | not counted: the tile shows the cluster's CPU and memory usage in percent and its stored history (green under 70 %, yellow under 90 %, red above); `n/a` without metrics-server |
 
 | Key | Action |
 |---|---|
-| `0`-`9` | Open the list of that tile (CPU and Memory open the nodes) |
-| `Enter` | Open the selected tile's list |
+| `0`-`9` | Switch namespace favourite (`0` = all namespaces, `1` = `default`, `2`-`9` = recent namespaces), as in every namespaced list |
 | `n`, click on the `ns:` chip | Choose the namespace: a picker with `all` first, then the namespaces you may list (or your recent ones and a typed name when listing is forbidden); `/` filters, `j` `k` move, `Enter` picks, `Esc` or a click outside closes. Picking navigates to `/ns/<namespace>/pulses` (Back returns); `:pulses <namespace>` and `:pulses all` do the same |
+| `t`, click on `20m` / `1h` / `6h` / `24h` | Cycle or choose the time range shown by the charts and tile summaries (`20m` 30 s/bar, `1h` 1 m/bar, `6h` 10 m/bar, `24h` 30 m/bar) |
 | `Tab` `Shift-Tab` | Next / previous tile |
 | `h` `j` `k` `l`, arrows | Move between tiles |
 | `g` `G` | First / last tile |
+| `Enter` | Open the selected tile's list (CPU and Memory open the nodes) |
 | click, double click | Select a tile, open it |
 | `Esc` | Back (from an opened list, back to the dashboard) |
 

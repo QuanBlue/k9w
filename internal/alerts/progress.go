@@ -4,6 +4,9 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -15,10 +18,16 @@ const (
 	thinkingHTML            = "⏳ <b>Thinking…</b>"
 	defaultProgressInterval = 1500 * time.Millisecond
 	maxProgressSteps        = 8
+	maxProgressTargetRunes  = 34
+	maxProgressNoteRunes    = 32
 	finalSendTimeout        = 15 * time.Second
 	drainTimeout            = 5 * time.Second
 	deliveryFailedNote      = "Could not deliver the answer to Telegram. Check k9w logs or try again."
 )
+
+// podHashRE strips a Deployment ReplicaSet hash + 5-char pod suffix
+// (e.g. "integration-service-55bbdcf854-l68gh" -> "integration-service").
+var podHashRE = regexp.MustCompile(`^(.+)-([a-z0-9]{8,10})-([a-z0-9]{5})$`)
 
 func (s *Service) askTimeout() time.Duration {
 	if s.o.AskTimeout > 0 {
@@ -34,60 +43,293 @@ func (s *Service) progressInterval() time.Duration {
 	return defaultProgressInterval
 }
 
-// formatToolStep renders one ai.ToolEvent using the same verbs and target
-// labels as the web assistant (web/src/ai/Conversation.tsx).
-func formatToolStep(t ai.ToolEvent) string {
-	verb := ""
-	if t.Name != ai.ToolAskUser && t.Name != ai.ToolProposeAction {
-		switch t.State {
-		case "start":
-			verb = "reading "
-		case "error":
-			verb = "could not read "
-		default:
-			verb = "read "
+func hasASCII(s string, lo, hi byte) bool {
+	for i := range len(s) {
+		if s[i] >= lo && s[i] <= hi {
+			return true
 		}
 	}
-	target := clipRunes(strings.TrimSpace(t.Target), 80)
-	if target == "" {
-		target = t.Name
+	return false
+}
+
+// stripPodHash removes the ReplicaSet/pod random suffix from a Kubernetes pod
+// name when the middle segment looks like a hash (contains at least one digit).
+func stripPodHash(seg string) string {
+	m := podHashRE.FindStringSubmatch(seg)
+	if len(m) == 4 && hasASCII(m[2], '0', '9') {
+		return m[1]
 	}
-	prefix := "· "
-	switch t.State {
+	return seg
+}
+
+// shortenObject strips long pod hashes from slash-separated Kubernetes object
+// paths and caps length with an ellipsis so progress lines fit on mobile screens.
+func shortenObject(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	parts := strings.Split(s, "/")
+	for i, p := range parts {
+		parts[i] = stripPodHash(p)
+	}
+	return clipRunes(strings.Join(parts, "/"), maxProgressTargetRunes)
+}
+
+func shortenListTarget(s string) string {
+	s = strings.TrimSpace(s)
+	if before, ok := strings.CutSuffix(s, " in all namespaces"); ok {
+		s = before + " (all ns)"
+	} else if before, ok := strings.CutSuffix(s, " in cluster"); ok {
+		s = before
+	}
+	return clipRunes(s, maxProgressTargetRunes)
+}
+
+// parseToolStep splits an ai.ToolEvent into a short verb label and a shortened
+// object identifier suitable for compact mobile rendering.
+func parseToolStep(t ai.ToolEvent) (verb, obj string) {
+	target := strings.TrimSpace(t.Target)
+	switch t.Name {
+	case ai.ToolLogs:
+		rest := strings.TrimPrefix(target, "logs ")
+		return "logs", shortenObject(rest)
+	case ai.ToolGetYAML:
+		rest := strings.TrimPrefix(target, "yaml ")
+		if _, ref, ok := strings.Cut(rest, " "); ok && ref != "" {
+			rest = ref
+		}
+		return "yaml", shortenObject(rest)
+	case ai.ToolDescribe:
+		rest := strings.TrimPrefix(target, "describe ")
+		if _, ref, ok := strings.Cut(rest, " "); ok && ref != "" {
+			rest = ref
+		}
+		return "describe", shortenObject(rest)
+	case ai.ToolList:
+		return "list", shortenListTarget(target)
+	case ai.ToolListKinds:
+		return "list", "resource kinds"
+	case ai.ToolEvents:
+		rest := strings.TrimPrefix(target, "events in ")
+		rest = strings.TrimPrefix(rest, "events ")
+		if ns, inv, ok := strings.Cut(rest, " for "); ok {
+			inv = stripPodHash(inv)
+			if ns == "all namespaces" || ns == "" {
+				return "events", shortenObject(inv)
+			}
+			return "events", shortenObject(ns + "/" + inv)
+		}
+		if rest == "all namespaces" {
+			return "events", "all ns"
+		}
+		return "events", shortenObject(rest)
+	case ai.ToolUsage:
+		if target == "node usage" {
+			return "usage", "nodes"
+		}
+		rest := strings.TrimPrefix(target, "pod usage in ")
+		if rest == "all namespaces" {
+			return "usage", "pods (all ns)"
+		}
+		return "usage", shortenObject(rest)
+	case ai.ToolHelmList:
+		rest := strings.TrimPrefix(target, "helm releases in ")
+		return "helm", shortenListTarget("releases in " + rest)
+	case ai.ToolHelmHistory, ai.ToolHelmValues, ai.ToolHelmManifest:
+		rest := strings.TrimPrefix(target, "helm ")
+		if sub, ref, ok := strings.Cut(rest, " "); ok && ref != "" {
+			return "helm " + sub, shortenObject(ref)
+		}
+		return "helm", shortenObject(rest)
+	case ai.ToolQueryMetrics:
+		return "metrics", clipRunes(target, maxProgressTargetRunes)
+	case ai.ToolRightSizing:
+		rest := strings.TrimPrefix(target, "right-sizing ")
+		return "sizing", shortenObject(rest)
+	case ai.ToolAskUser:
+		return "ask", clipRunes(target, maxProgressTargetRunes)
+	case ai.ToolProposeAction:
+		return "propose", clipRunes(target, maxProgressTargetRunes)
+	default:
+		v := t.Name
+		if v == "" {
+			v = "read"
+		}
+		return v, shortenObject(target)
+	}
+}
+
+type progressRow struct {
+	state string // "start", "ok", "error"
+	verb  string
+	objs  []string
+	notes []string
+	count int
+}
+
+// groupProgressSteps collapses consecutive completed steps with the same verb
+// (e.g. multiple "logs" reads in a row) while keeping running and failed steps
+// distinct.
+func groupProgressSteps(steps []ai.ToolEvent) []progressRow {
+	rows := make([]progressRow, 0, len(steps))
+	for _, t := range steps {
+		verb, obj := parseToolStep(t)
+		state := t.State
+		if state != "ok" && state != "error" {
+			state = "start"
+		}
+		note := strings.TrimSpace(t.Note)
+		if state == "ok" && len(rows) > 0 {
+			last := &rows[len(rows)-1]
+			if last.state == "ok" && last.verb == verb {
+				last.count++
+				if obj != "" && !slices.Contains(last.objs, obj) {
+					last.objs = append(last.objs, obj)
+				}
+				if note != "" {
+					last.notes = append(last.notes, note)
+				}
+				continue
+			}
+		}
+		r := progressRow{state: state, verb: verb, count: 1}
+		if obj != "" {
+			r.objs = []string{obj}
+		}
+		if note != "" {
+			r.notes = []string{note}
+		}
+		rows = append(rows, r)
+	}
+	return rows
+}
+
+func summarizeNotes(notes []string, count int) string {
+	if len(notes) == 0 {
+		return ""
+	}
+	if count <= 1 {
+		return clipRunes(notes[0], maxProgressNoteRunes)
+	}
+	total := 0
+	baseUnit := ""
+	for _, n := range notes {
+		numStr, unit, ok := strings.Cut(n, " ")
+		if !ok {
+			return ""
+		}
+		v, err := strconv.Atoi(numStr)
+		if err != nil {
+			return ""
+		}
+		u := strings.TrimSuffix(strings.TrimSpace(unit), "s")
+		if u == "" {
+			return ""
+		}
+		if baseUnit == "" {
+			baseUnit = u
+		} else if baseUnit != u {
+			return ""
+		}
+		total += v
+	}
+	if baseUnit == "" {
+		return ""
+	}
+	if total == 1 {
+		return fmt.Sprintf("1 %s", baseUnit)
+	}
+	return fmt.Sprintf("%d %ss", total, baseUnit)
+}
+
+func renderProgressRow(r progressRow) string {
+	var b strings.Builder
+	switch r.state {
 	case "ok":
-		prefix = "✓ "
+		b.WriteString("✓ ")
+		b.WriteString(escape(r.verb))
 	case "error":
-		prefix = "✗ "
+		b.WriteString("✗ ")
+		b.WriteString(escape(r.verb))
+	default:
+		b.WriteString("▸ <b>")
+		b.WriteString(escape(r.verb))
+		b.WriteString("</b>")
 	}
-	line := prefix + verb + escape(target)
-	if t.State == "start" {
-		line += "…"
-	} else if note := clipRunes(strings.TrimSpace(t.Note), 40); note != "" {
-		line += " <i>(" + escape(note) + ")</i>"
+	if r.count > 1 {
+		fmt.Fprintf(&b, " ×%d", r.count)
 	}
-	return line
+	if len(r.objs) == 1 {
+		b.WriteString(" <code>")
+		b.WriteString(escape(r.objs[0]))
+		b.WriteString("</code>")
+	} else if len(r.objs) > 1 {
+		b.WriteString(" <code>")
+		b.WriteString(escape(clipRunes(strings.Join(r.objs, ", "), maxProgressTargetRunes)))
+		b.WriteString("</code>")
+	}
+	if r.state != "ok" && r.state != "error" {
+		b.WriteString("…")
+	} else if note := summarizeNotes(r.notes, r.count); note != "" {
+		b.WriteString(" <i>(")
+		b.WriteString(escape(note))
+		b.WriteString(")</i>")
+	}
+	return b.String()
+}
+
+func formatElapsed(d time.Duration) string {
+	sec := int(d / time.Second)
+	if sec <= 0 {
+		return ""
+	}
+	if sec < 60 {
+		return fmt.Sprintf("%ds", sec)
+	}
+	mins, rem := sec/60, sec%60
+	if rem == 0 {
+		return fmt.Sprintf("%dm", mins)
+	}
+	return fmt.Sprintf("%dm %ds", mins, rem)
 }
 
 // formatProgress renders the placeholder message shown while the assistant
-// investigates. Earlier steps beyond maxProgressSteps are collapsed so the
-// message stays compact and well below Telegram's limit.
-func formatProgress(steps []ai.ToolEvent) string {
+// investigates. Consecutive completed steps of the same kind are grouped, and
+// earlier rows beyond maxProgressSteps are collapsed so the message stays
+// scannable on phones and well below Telegram's limit.
+func formatProgress(steps []ai.ToolEvent, elapsed time.Duration) string {
 	if len(steps) == 0 {
 		return thinkingHTML
 	}
 	var b strings.Builder
-	b.WriteString(thinkingHTML)
-	b.WriteString("\n\n")
-	start := 0
-	if len(steps) > maxProgressSteps {
-		start = len(steps) - maxProgressSteps
-		fmt.Fprintf(&b, "<i>… %d earlier steps</i>\n", start)
+	stepLabel := fmt.Sprintf("%d steps", len(steps))
+	if len(steps) == 1 {
+		stepLabel = "1 step"
 	}
-	for i := start; i < len(steps); i++ {
+	b.WriteString("⏳ <b>Investigating…</b> · ")
+	b.WriteString(stepLabel)
+	if el := formatElapsed(elapsed); el != "" {
+		b.WriteString(" · ")
+		b.WriteString(el)
+	}
+	b.WriteString("\n\n")
+
+	rows := groupProgressSteps(steps)
+	start := 0
+	earlier := 0
+	if len(rows) > maxProgressSteps {
+		start = len(rows) - maxProgressSteps
+		for i := range start {
+			earlier += rows[i].count
+		}
+		fmt.Fprintf(&b, "<i>… %d earlier</i>\n", earlier)
+	}
+	for i := start; i < len(rows); i++ {
 		if i > start {
 			b.WriteByte('\n')
 		}
-		b.WriteString(formatToolStep(steps[i]))
+		b.WriteString(renderProgressRow(rows[i]))
 	}
 	return clipUnits(b.String(), maxMessage)
 }
@@ -125,6 +367,7 @@ type progressTracker struct {
 	msgID    string
 	interval time.Duration
 	now      func() time.Time
+	started  time.Time
 	log      *slog.Logger
 
 	mu           sync.Mutex
@@ -147,6 +390,7 @@ func newProgressTracker(ctx context.Context, m messenger, chat, msgID string, in
 		msgID:        msgID,
 		interval:     interval,
 		now:          time.Now,
+		started:      time.Now(),
 		log:          log,
 		lastRendered: thinkingHTML,
 		wake:         make(chan struct{}, 1),
@@ -268,7 +512,7 @@ func (p *progressTracker) takeDue() (wait time.Duration, html string, ok bool) {
 	if now.Before(p.nextAllowed) {
 		return p.nextAllowed.Sub(now), "", false
 	}
-	html = formatProgress(p.steps)
+	html = formatProgress(p.steps, now.Sub(p.started))
 	p.dirty = false
 	if html == p.lastRendered {
 		return 0, "", false

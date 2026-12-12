@@ -1,10 +1,10 @@
 # Features
 
-> What k9w **v0.4.0** does: browse, operate and secure Kubernetes clusters from a browser tab.
+> Everything k9w does: a keyboard-first Kubernetes web UI to browse, operate and secure multiple clusters from a browser tab.
 
 **On this page:** [Feature map](#feature-map) · [Browse](#browse) · [Operate](#operate) · [Overview](#overview) · [Right-sizing](#rightsizing) · [Multi-cluster](#multi-cluster) · [Access control](#access) · [Sign-in](#sign-in) · [AI Assistant](#ai) · [Telegram alerts](#alerts) · [Admin console](#admin) · [Audit and backup](#audit) · [Look and feel](#look) · [Deploy](#deploy) · [Compared with k9s](#compared-with-k9s)
 
-k9w is one static binary with a Go backend and an embedded web frontend. It follows the k9s workflow, and everything is also clickable. It is read-only by default, and Kubernetes RBAC decides what each user can do.
+k9w is a self-hosted Kubernetes web UI shipped as one static binary with a Go backend and an embedded SolidJS frontend. It follows the k9s keyboard workflow while keeping every action clickable, runs read-only by default, and enforces per-cluster permissions through Kubernetes RBAC impersonation. See [Comparison](Comparison) for how k9w compares with k9s, Kubernetes Dashboard, Lens and Headlamp, [Installation](Installation) to deploy with Helm, and [Security](Security) for the threat model.
 
 > [!NOTE]
 > Writes, shell, Secret reveal, port forwarding, right-sizing, Telegram alerts, Secret change history and the AI assistant are **off** until you turn them on. Accounts, the admin console and two-factor exist in local and in-cluster mode, not in dev mode.
@@ -159,7 +159,7 @@ k9w is one static binary with a Go backend and an embedded web frontend. It foll
 ## <img src="images/icon-key-round.svg" alt="" width="22"> Sign-in security
 
 - **A second factor is mandatory:** an authenticator app (TOTP) or a passkey (WebAuthn), with recovery codes.
-- **Personal profile (`:profile`, `:me`):** available to every role (including viewers). Includes an **Overview** with cluster roles and a security checklist; **Security** for password, self-service authenticator app setup/move/removal, recovery code regeneration, passkeys (`:passkeys`) and sessions (`:sessions`); **Telegram** pairing (`:telegram`); **Preferences** (theme, personal display timezone, start page at `/`, line wrap, reset to defaults — synced across browsers); **AI** default model, answer language (English by default, Tiếng Việt, or same as the question — applied server-side for web and private Telegram chats while Telegram groups follow the question's language), personal API keys (`:aikeys`, shown when at least one provider allows them) and bulk conversation cleanup; **Activity** (`:activity`) to inspect your own recent sign-ins, security events and changes; and **Statistics** (`:profile stats`) for your own sign-ins, writes by kind, Secret reveals, shells, port forwards and AI questions over 24 h, 7 d or 30 d.
+- **Personal profile (`:profile`, `:me`):** available to every role (including viewers). Includes an **Overview** with cluster roles and a security checklist; **Security** for password, self-service authenticator app setup/move/removal, recovery code regeneration, passkeys (`:passkeys`) and sessions (`:sessions`); **Telegram** pairing (`:telegram`); **Preferences** (theme, personal display timezone, start page at `/`, line wrap, reset to defaults — synced across browsers); **AI** default model, answer language (English by default, Vietnamese and about 90 other common languages, or same as the question — applied server-side for web and private Telegram chats while Telegram groups follow the question's language), personal API keys (`:aikeys`, shown when at least one provider allows them) and bulk conversation cleanup; **Activity** (`:activity`) to inspect your own recent sign-ins, security events and changes; and **Statistics** (`:profile stats`) for your own sign-ins, writes by kind, Secret reveals, shells, port forwards and AI questions over 24 h, 7 d or 30 d.
 - **Step-up:** writes, shells, Secret reveals, factor changes and new port forwards ask for a fresh verification.
 - **Sessions** have idle and absolute timeouts; `:sessions` lists them and ends them.
 - **Failed sign-ins** make the next attempts wait; no account is locked for good.
@@ -289,14 +289,14 @@ k9w follows k9s conventions where a browser allows it. The main deliberate diffe
 | Closing a shell | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>x</kbd>, `exit` or <kbd>Ctrl</kbd>+<kbd>d</kbd> |
 | Themes | Picked in the page with a preview, not read from skin files |
 
-The full list is in [keybindings.md](https://github.com/QuanBlue/k9w/blob/master/docs/keybindings.md#deliberate-differences-from-k9s). k9w is an independent project, not affiliated with or endorsed by the k9s project.
+The full list is in [keybindings.md](https://github.com/QuanBlue/k9w/blob/master/docs/keybindings.md#deliberate-differences-from-k9s). For a full comparison against k9s, Kubernetes Dashboard, Lens / OpenLens and Headlamp, see [Comparison](Comparison). k9w is an independent project, not affiliated with or endorsed by the k9s project.
 
-**Next:** try it with [Getting Started](Getting-Started), or see what changed in [Releases](Releases).
+**Next:** see [Comparison](Comparison), try it with [Getting Started](Getting-Started), or see what changed in [Releases](Releases).
 
 ---
 
 <div align="center">
 
-[← Home](Home) &nbsp;|&nbsp; [Getting Started →](Getting-Started)
+[← Home](Home) &nbsp;|&nbsp; [Comparison →](Comparison)
 
 </div>

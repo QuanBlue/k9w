@@ -316,7 +316,7 @@ export function EditView(props: { route: Route; res: ResourceInfo }): JSX.Elemen
           </div>
           <div class="editor-acts" role="toolbar" aria-label="Editor actions">
             <button type="button" class="btn btn-dim editor-vim" aria-pressed={vimOn()} title="Toggle Vim keybindings" onClick={toggleVim}>
-              Vim: {vimOn() ? "On" : "Off"}
+              Vim: <span class={vimOn() ? "set-val-on" : "set-val-off"}>{vimOn() ? "On" : "Off"}</span>
             </button>
             <button type="button" class="btn btn-save editor-apply" disabled={!dirty() || busy()} title="Apply changes and stay (:w)" onClick={() => void save(null)}>
               &lt;Apply&gt;

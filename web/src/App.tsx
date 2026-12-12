@@ -381,13 +381,21 @@ export function App(props: AppProps): JSX.Element {
   // A namespace is looked up before it joins the quick keys, so a typo in an address does not, and its
   // empty lists can say that it is not there. When the list cannot be read, nothing is claimed.
   const [missingNs, setMissingNs] = createSignal<string | undefined>();
+  let appAlive = true;
+  onCleanup(() => {
+    appAlive = false;
+  });
   let known: Promise<readonly string[] | null> | undefined;
   // A namespace-scoped user gets its own namespaces only: that list cannot say what exists.
   const readNamespaces = () => (known = restrictedNamespaces(props.me.access) ? Promise.resolve(null) : getNamespaces().catch(() => null));
   async function noteNamespace(ns: string) {
     let list = await (known ?? readNamespaces());
+    if (!appAlive) return;
     // Made since the list was read.
-    if (list && !list.includes(ns)) list = await readNamespaces();
+    if (list && !list.includes(ns)) {
+      list = await readNamespaces();
+      if (!appAlive) return;
+    }
     const absent = !!list && !list.includes(ns);
     if (untrack(route).ns === ns) setMissingNs(absent ? ns : undefined);
     if (!absent) useNamespace(ns);
@@ -1074,7 +1082,7 @@ export function App(props: AppProps): JSX.Element {
         label: a.label,
         key: a.key,
         ...(a.info ? { info: a.info } : {}),
-        danger: a.action === "delete" || a.action === "kill" || a.action === "clusterDelete",
+        danger: a.action === "delete" || a.action === "kill" || a.action === "clusterDelete" || a.action === "userDelete" || a.action === "groupDelete" || a.action === "bookmarkDelete",
         run: () => {
           // The keys go to the view only while the table has the focus (not the assistant).
           document.getElementById("main-grid")?.focus({ preventScroll: true });
@@ -1109,7 +1117,7 @@ export function App(props: AppProps): JSX.Element {
         >
           Skip to the view
         </button>
-        <Header me={env.me} cluster={clusterInfo()} onCluster={() => runCommand("ctx")} onOverview={() => runCommand("overview")} usage={usage()} usageHistory={usageHistory()} diag={diag.report()} diagFailed={diag.failed()} onDiag={openDiag} nsHints={active()?.numHints ?? nsHints()} hints={hints()} onLogout={() => doLogout(false)} onProfile={() => runCommand("profile")} onPress={press} />
+        <Header me={env.me} cluster={clusterInfo()} onCluster={() => runCommand("ctx")} onOverview={() => runCommand("overview")} usage={usage()} usageHistory={usageHistory()} diag={diag.report()} diagFailed={diag.failed()} onDiag={openDiag} nsHints={active()?.numHints ?? nsHints()} hints={hints()} onLogout={() => doLogout(false)} onProfile={() => runCommand("profile")} onPress={(k) => { if (prompt()) closePrompt(prompt() === ":"); press(k); }} />
         <Show when={prompt()} keyed>
           {(kind) => (
             <Prompt

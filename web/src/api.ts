@@ -360,6 +360,26 @@ export async function getResources(): Promise<ApiResource[]> {
   return body.resources ?? [];
 }
 
+/** Server-recorded health counts and cluster usage history for :pulses. */
+export interface PulsesHistory {
+  range: "20m" | "1h" | "6h" | "24h";
+  stepSec: number;
+  slots: number;
+  counts: Record<string, ([number, number] | null)[]>;
+  usage?: {
+    cpu?: (number | null)[];
+    memory?: (number | null)[];
+  };
+}
+
+/** Reads the server's stored Pulses history for `ns` ("_all" or "" for all namespaces) and `range`. */
+export const getPulsesHistory = (ns: string, range: PulsesHistory["range"], o: { background?: boolean } = {}) => {
+  const q = new URLSearchParams();
+  if (ns) q.set("ns", ns);
+  q.set("range", range);
+  return request<PulsesHistory>(`/api/pulses/history?${q.toString()}`, o);
+};
+
 /** `{group}/{version}/{resource}/{ns}/{name}` with "_" placeholders (B.3). */
 export function objectPath(r: { group: string; version: string; resource: string }, ns: string, name: string): string {
   const seg = (s: string) => encodeURIComponent(s);

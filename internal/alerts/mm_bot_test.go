@@ -422,6 +422,10 @@ func TestMMChannelCommandsAndReplyChain(t *testing.T) {
 	}
 
 	// 2. Thread reply (root_id == u-post-1) continues conv-mm-1.
+	waitFor(t, "MM thread stored", func() bool {
+		rt, err := read[runtime](ctx, e.s.o.Backend, clusterKey(primaryID, keyRuntime))
+		return err == nil && len(rt.MMThreads) > 0
+	})
 	e.ai.askFn = nil
 	e.ai.answer = Answer{Conv: "conv-mm-1", Text: "Follow-up answer."}
 	fm.pushPostedString("O", "@alice_mm", mmPost{ID: "u-post-2", ChannelID: testMMChanID, UserID: testMMUserID, RootID: "u-post-1", Message: "show logs"})
@@ -943,5 +947,380 @@ func TestMMBotUnconfiguredChannelAndLookupDeferral(t *testing.T) {
 		if strings.HasPrefix(r, "GET /api/v4/users/") {
 			t.Fatalf("unpaired DM should not call getUser, reqs=%v", fm.allReqs())
 		}
+	}
+}
+
+func TestMMCompactProgressAndEditInterval(t *testing.T) {
+	ctx := t.Context()
+	e, fm, _ := newMMEnv(t, func(o *Options) {
+		o.MMEditInterval = 120 * time.Millisecond
+	})
+	if err := e.s.SetMattermost(ctx, primaryID, MMConfigInput{APIURL: fm.URL, WSURL: fm.wsURL(), ChannelID: testMMChanID, Token: testMMToken}, "root"); err != nil {
+		t.Fatal(err)
+	}
+	st := DefaultSettings()
+	st.Delivery = ChannelMattermost
+	if _, err := e.s.PutSettings(ctx, primaryID, st); err != nil {
+		t.Fatal(err)
+	}
+
+	snap, _ := e.s.o.Backend.Load(ctx)
+	c, _, th, _, err := e.s.mmClientFromData(snap.Data, primaryID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	self := mmBotSelf{id: testMMBotID, name: "k9w_mm_bot"}
+	mw := &mmPollerWorker{}
+	mw.setTargets([]string{primaryID}, map[string][]string{testMMChanID: {primaryID}})
+	cache := &mmUserCache{}
+
+	// Emit rapid tool calls inside MMEditInterval, then wait once for a throttled compact edit.
+	var initialPlaceholder string
+	e.ai.askFn = func(_ context.Context, q Question) Answer {
+		if ps := fm.allPosts(); len(ps) > 0 {
+			initialPlaceholder = ps[0].Message
+		}
+		if q.OnTool != nil {
+			q.OnTool(ai.ToolEvent{Call: "1", Name: ai.ToolLogs, Target: "logs integration-service-55bbdcf854-l68gh/app", State: "start"})
+			// Wait slightly so the first progress edit fires immediately (nextAllowed is zero).
+			time.Sleep(20 * time.Millisecond)
+			// Fire several events well inside the 120ms EditInterval: they must coalesce.
+			q.OnTool(ai.ToolEvent{Call: "1", Name: ai.ToolLogs, Target: "logs integration-service-55bbdcf854-l68gh/app", State: "ok", Note: "25 lines"})
+			q.OnTool(ai.ToolEvent{Call: "2", Name: ai.ToolLogs, Target: "logs integration-service-55bbdcf854-k9m2p/app", State: "ok", Note: "30 lines"})
+			q.OnTool(ai.ToolEvent{Call: "3", Name: ai.ToolLogs, Target: "logs worker-6a8f9b1c2d-x9y2z/main", State: "error", Note: "forbidden"})
+			q.OnTool(ai.ToolEvent{Call: "4", Name: ai.ToolEvents, Target: "events in prod for api-7dfdd54b98-m8vhf", State: "start"})
+			time.Sleep(150 * time.Millisecond)
+		}
+		return Answer{Conv: "conv-mm-prog", Text: "Root cause found.", Tools: []string{"logs", "events"}}
+	}
+
+	e.s.onMMPosted(ctx, c, th, self, mmPostedEvent{
+		ChannelType: "O",
+		SenderName:  "alice_mm",
+		Post:        mmPost{ID: "u-prog-1", ChannelID: testMMChanID, UserID: testMMUserID, Message: "@k9w_mm_bot why is integration failing?"},
+	}, mw.getClusters, mw.getChannelClusters, cache)
+	drainAsksInTest(t, e)
+
+	posts := fm.allPosts()
+	if initialPlaceholder != "⏳ **Thinking…**" || len(posts) != 1 || !strings.Contains(posts[0].Message, "Root cause found.") {
+		t.Fatalf("expected Thinking… placeholder edited in place with final answer, initial=%q posts=%+v", initialPlaceholder, posts)
+	}
+	edits := fm.allEdits()
+	// 1st edit (immediate) + 2nd edit (after 120ms coalescing) + final answer edit = 3 edits (far fewer than 5 tool events).
+	if len(edits) < 3 || len(edits) > 4 {
+		t.Fatalf("expected throttled progress edits + final replace, got %d edits: %+v", len(edits), edits)
+	}
+	sawCompact := false
+	for _, ed := range edits[:len(edits)-1] {
+		if strings.Contains(ed.Message, "<") || strings.Contains(ed.Message, "<code>") {
+			t.Fatalf("raw HTML leaked into MM progress edit: %q", ed.Message)
+		}
+		if strings.Contains(ed.Message, "⏳ **Investigating…** · 4 steps") &&
+			strings.Contains(ed.Message, "✓ logs ×2 `integration-service/app` *(55 lines)*") &&
+			strings.Contains(ed.Message, "✗ logs `worker/main` *(forbidden)*") &&
+			strings.Contains(ed.Message, "▸ **events** `prod/api`…") {
+			sawCompact = true
+		}
+	}
+	if !sawCompact {
+		t.Fatalf("progress edits missing compact Markdown format: %+v", edits)
+	}
+	final := edits[len(edits)-1]
+	if !strings.Contains(final.Message, "Root cause found.") {
+		t.Fatalf("final edit missing answer: %+v", final)
+	}
+	if len(fm.allDeleted()) != 0 {
+		t.Fatalf("placeholder should be edited in place, not deleted: %+v", fm.allDeleted())
+	}
+}
+
+func TestMMChannelAndDirectLanguageUserParity(t *testing.T) {
+	ctx := t.Context()
+	e, fm, _ := newMMEnv(t, nil)
+	if err := e.s.SetMattermost(ctx, primaryID, MMConfigInput{APIURL: fm.URL, WSURL: fm.wsURL(), ChannelID: testMMChanID, Token: testMMToken}, "root"); err != nil {
+		t.Fatal(err)
+	}
+	st := DefaultSettings()
+	st.Delivery = ChannelMattermost
+	_, _ = e.s.PutSettings(ctx, primaryID, st)
+
+	// Pair alice with testMMUserID on Mattermost-compatible.
+	code, _, err := e.s.StartPairing(ctx, "alice", "uid-alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, _ := e.s.o.Backend.Load(ctx)
+	c, _, th, _, err := e.s.mmClientFromData(snap.Data, primaryID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.s.ClaimMMPairCode(ctx, code, testMMUserID, "alice_mm", th); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.s.ConfirmMMPairing(ctx, "alice", "uid-alice", testMMUserID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Seed an alert delivery + MMAlertPost for reply "ask" and "@bot ask <id>" parity checks.
+	_ = mutate(ctx, e.s.o.Backend, clusterKey(primaryID, keyRuntime), func(rt *runtime) error {
+		rt.Deliveries = append(rt.Deliveries, Delivery{ID: "d-mmlang", Kind: KindCrashLoop, Items: []string{"default/api"}})
+		rt.MMAlerts = append(rt.MMAlerts, mmAlertPost{PostID: "mm-alert-lang", DeliveryID: "d-mmlang", Kind: KindCrashLoop, Items: []string{"default/api"}})
+		return nil
+	})
+
+	self := mmBotSelf{id: testMMBotID, name: "k9w_mm_bot"}
+	mw := &mmPollerWorker{}
+	mw.setTargets([]string{primaryID}, map[string][]string{testMMChanID: {primaryID}})
+	cache := &mmUserCache{}
+	const unpairedMMUser = "unpaireduser00000000000001"
+
+	// 1. Paired MM user asking in channel sets Question.LanguageUser = "alice" and PrivateUser = nil.
+	e.s.onMMPosted(ctx, c, th, self, mmPostedEvent{
+		ChannelType: "O", SenderName: "alice_mm",
+		Post: mmPost{ID: "ml-1", ChannelID: testMMChanID, UserID: testMMUserID, Message: "@k9w_mm_bot why is api crashing?"},
+	}, mw.getClusters, mw.getChannelClusters, cache)
+	drainAsksInTest(t, e)
+	// 2. Unpaired MM user asking in channel leaves Question.LanguageUser empty.
+	e.s.onMMPosted(ctx, c, th, self, mmPostedEvent{
+		ChannelType: "O", SenderName: "bob_mm",
+		Post: mmPost{ID: "ml-2", ChannelID: testMMChanID, UserID: unpairedMMUser, Message: "@k9w_mm_bot why is api crashing?"},
+	}, mw.getClusters, mw.getChannelClusters, cache)
+	drainAsksInTest(t, e)
+	// 3. Alert reply "ask" from paired vs unpaired MM user sets LanguageUser the same way.
+	e.s.onMMPosted(ctx, c, th, self, mmPostedEvent{
+		ChannelType: "O", SenderName: "alice_mm",
+		Post: mmPost{ID: "ml-3", ChannelID: testMMChanID, UserID: testMMUserID, RootID: "mm-alert-lang", Message: "ask"},
+	}, mw.getClusters, mw.getChannelClusters, cache)
+	drainAsksInTest(t, e)
+	e.s.onMMPosted(ctx, c, th, self, mmPostedEvent{
+		ChannelType: "O", SenderName: "bob_mm",
+		Post: mmPost{ID: "ml-4", ChannelID: testMMChanID, UserID: unpairedMMUser, Message: "@k9w_mm_bot ask d-mmlang"},
+	}, mw.getClusters, mw.getChannelClusters, cache)
+	drainAsksInTest(t, e)
+	// 4. Private DM (after OTP unlock) sets PrivateUser = alice and leaves LanguageUser empty.
+	e.s.onMMPosted(ctx, c, th, self, mmPostedEvent{
+		ChannelType: "D", SenderName: "alice_mm",
+		Post: mmPost{ID: "ml-otp", ChannelID: testMMDMChan, UserID: testMMUserID, Message: "123456"},
+	}, mw.getClusters, mw.getChannelClusters, cache)
+	e.s.onMMPosted(ctx, c, th, self, mmPostedEvent{
+		ChannelType: "D", SenderName: "alice_mm",
+		Post: mmPost{ID: "ml-dm", ChannelID: testMMDMChan, UserID: testMMUserID, Message: "check pods"},
+	}, mw.getClusters, mw.getChannelClusters, cache)
+	drainAsksInTest(t, e)
+
+	e.ai.mu.Lock()
+	qs := append([]Question(nil), e.ai.questions...)
+	e.ai.mu.Unlock()
+	if len(qs) != 5 {
+		t.Fatalf("expected 5 AI questions, got %d: %+v", len(qs), qs)
+	}
+	if qs[0].LanguageUser != "alice" || qs[0].PrivateUser != nil || qs[0].Channel != ChannelMattermost {
+		t.Fatalf("paired channel question: %+v", qs[0])
+	}
+	if qs[1].LanguageUser != "" || qs[1].PrivateUser != nil || qs[1].Channel != ChannelMattermost {
+		t.Fatalf("unpaired channel question: %+v", qs[1])
+	}
+	if qs[2].LanguageUser != "alice" || qs[3].LanguageUser != "" {
+		t.Fatalf("alert ask LanguageUser: paired=%q unpaired=%q", qs[2].LanguageUser, qs[3].LanguageUser)
+	}
+	if qs[4].PrivateUser == nil || qs[4].PrivateUser.Username != "alice" || qs[4].LanguageUser != "" || qs[4].Channel != ChannelMattermost {
+		t.Fatalf("private DM question: %+v", qs[4])
+	}
+}
+
+func TestMMK9wLinksAndLocalhostFallback(t *testing.T) {
+	ctx := t.Context()
+	// Verify Markdown links to Profile > Chat apps, Profile > Security, Admin, and root k9w
+	// work for both FQDN and localhost/bare-IP PublicURLs, and are omitted when PublicURL is empty.
+	for _, pubURL := range []string{"https://k9w.example.com/", "http://localhost:8080", "http://192.168.1.5:8080"} {
+		base := strings.TrimRight(pubURL, "/")
+		e, fm, fa := newMMEnv(t, func(o *Options) { o.PublicURL = pubURL })
+		if err := e.s.SetMattermost(ctx, primaryID, MMConfigInput{APIURL: fm.URL, WSURL: fm.wsURL(), ChannelID: testMMChanID, Token: testMMToken}, "root"); err != nil {
+			t.Fatal(err)
+		}
+		st := DefaultSettings()
+		st.Delivery = ChannelMattermost
+		st.Chat = false
+		_, _ = e.s.PutSettings(ctx, primaryID, st)
+
+		snap, _ := e.s.o.Backend.Load(ctx)
+		c, _, th, _, err := e.s.mmClientFromData(snap.Data, primaryID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		self := mmBotSelf{id: testMMBotID, name: "k9w_mm_bot"}
+		mw := &mmPollerWorker{}
+		mw.setTargets([]string{primaryID}, map[string][]string{testMMChanID: {primaryID}})
+		cache := &mmUserCache{}
+
+		sendDM := func(userID, msg string) mmSentPost {
+			before := len(fm.allPosts())
+			e.s.onMMPosted(ctx, c, th, self, mmPostedEvent{
+				ChannelType: "D", SenderName: "u",
+				Post: mmPost{ID: "dm-" + randomText(4), ChannelID: testMMDMChan, UserID: userID, Message: msg},
+			}, mw.getClusters, mw.getChannelClusters, cache)
+			drainAsksInTest(t, e)
+			posts := fm.allPosts()
+			if len(posts) <= before {
+				t.Fatalf("%s: expected reply to DM %q", pubURL, msg)
+			}
+			return posts[len(posts)-1]
+		}
+
+		// 1. Unpaired DM -> Chat apps link.
+		pUnpaired := sendDM(testMMUserID, "hello")
+		if !strings.Contains(pUnpaired.Message, "[Open k9w Chat apps settings]("+base+"/ns/_/k9w-profile/telegram)") {
+			t.Errorf("%s unpaired DM missing Chat apps link:\n%s", pubURL, pUnpaired.Message)
+		}
+		// 2. DM "pair" (empty code) -> inline Markdown link in step 1.
+		pSteps := sendDM(testMMUserID, "pair")
+		if !strings.Contains(pSteps.Message, "[**Profile > Chat apps** in k9w]("+base+"/ns/_/k9w-profile/telegram)") {
+			t.Errorf("%s pair steps missing inline link:\n%s", pubURL, pSteps.Message)
+		}
+		// 3. Invalid pair code & accepted pair code -> Chat apps link.
+		pBad := sendDM(testMMUserID, "pair WRON-GCOD-E123")
+		if !strings.Contains(pBad.Message, "[Open k9w Chat apps settings]("+base+"/ns/_/k9w-profile/telegram)") {
+			t.Errorf("%s invalid pair code missing link:\n%s", pubURL, pBad.Message)
+		}
+		code, _, err := e.s.StartPairing(ctx, "bob", "uid-bob")
+		if err != nil {
+			t.Fatal(err)
+		}
+		pClaim := sendDM(testMMUserID, "pair "+code)
+		if !strings.Contains(pClaim.Message, "**Account:** `bob`") || !strings.Contains(pClaim.Message, "[Open k9w Chat apps settings]("+base+"/ns/_/k9w-profile/telegram)") {
+			t.Errorf("%s claimed pair missing bold label or link:\n%s", pubURL, pClaim.Message)
+		}
+		// 4. Confirm bob (TOTPEnabled=false) -> DM question gets Security settings link.
+		if _, err := e.s.ConfirmMMPairing(ctx, "bob", "uid-bob", testMMUserID); err != nil {
+			t.Fatal(err)
+		}
+		pNoTOTP := sendDM(testMMUserID, "check pods")
+		if !strings.Contains(pNoTOTP.Message, "[Open k9w Security settings]("+base+"/ns/_/k9w-profile/security)") {
+			t.Errorf("%s no-TOTP DM missing Security link:\n%s", pubURL, pNoTOTP.Message)
+		}
+		// 5. Enable TOTP & unlock, then test DM with Chat=false -> channel-neutral message (no "Telegram").
+		fa.accounts["bob"] = AccountInfo{Username: "bob", ID: "uid-bob", Groups: []string{"k9w:viewer"}, SessionEpoch: 1, TOTPEnabled: true, TOTPFingerprint: "fp-bob"}
+		sendDM(testMMUserID, "123456")
+		pPrivOff := sendDM(testMMUserID, "check pods")
+		if !strings.Contains(pPrivOff.Message, "Assistant disabled") || strings.Contains(pPrivOff.Message, "Telegram") {
+			t.Errorf("%s private chat-off unexpected:\n%s", pubURL, pPrivOff.Message)
+		}
+		// 6. Inactive account -> Open k9w link.
+		delete(fa.accounts, "bob")
+		pInactive := sendDM(testMMUserID, "check pods")
+		if !strings.Contains(pInactive.Message, "[Open k9w]("+base+")") {
+			t.Errorf("%s inactive account missing Open k9w link:\n%s", pubURL, pInactive.Message)
+		}
+		// 7. Channel question with Chat=false -> Open k9w Admin link.
+		before := len(fm.allPosts())
+		e.s.onMMPosted(ctx, c, th, self, mmPostedEvent{
+			ChannelType: "O", SenderName: "alice_mm",
+			Post: mmPost{ID: "ch-off", ChannelID: testMMChanID, UserID: testMMUserID, Message: "@k9w_mm_bot status?"},
+		}, mw.getClusters, mw.getChannelClusters, cache)
+		posts := fm.allPosts()
+		if len(posts) <= before || !strings.Contains(posts[len(posts)-1].Message, "[Open k9w Admin]("+base+"/ns/_/admin/clusters)") {
+			t.Errorf("%s channel chat-off missing Admin link: %+v", pubURL, posts[before:])
+		}
+		// 8. Channel pair leak -> Chat apps link.
+		before = len(fm.allPosts())
+		e.s.onMMPosted(ctx, c, th, self, mmPostedEvent{
+			ChannelType: "O", SenderName: "alice_mm",
+			Post: mmPost{ID: "ch-pair", ChannelID: testMMChanID, UserID: testMMUserID, Message: "@k9w_mm_bot pair SOME-CODE"},
+		}, mw.getClusters, mw.getChannelClusters, cache)
+		posts = fm.allPosts()
+		if len(posts) <= before || !strings.Contains(posts[len(posts)-1].Message, "[Open k9w Chat apps settings]("+base+"/ns/_/k9w-profile/telegram)") {
+			t.Errorf("%s channel pair warning missing Chat apps link: %+v", pubURL, posts[before:])
+		}
+	}
+
+	// Empty PublicURL omits links cleanly.
+	eEmpty, fmEmpty, _ := newMMEnv(t, func(o *Options) { o.PublicURL = "" })
+	_ = eEmpty.s.SetMattermost(ctx, primaryID, MMConfigInput{APIURL: fmEmpty.URL, WSURL: fmEmpty.wsURL(), ChannelID: testMMChanID, Token: testMMToken}, "root")
+	snap, _ := eEmpty.s.o.Backend.Load(ctx)
+	c, _, th, _, _ := eEmpty.s.mmClientFromData(snap.Data, primaryID)
+	eEmpty.s.onMMPosted(ctx, c, th, mmBotSelf{id: testMMBotID, name: "k9w_mm_bot"}, mmPostedEvent{
+		ChannelType: "D", SenderName: "u",
+		Post: mmPost{ID: "dm-e1", ChannelID: testMMDMChan, UserID: testMMUserID, Message: "pair"},
+	}, func() []string { return []string{primaryID} }, nil, &mmUserCache{})
+	posts := fmEmpty.allPosts()
+	if len(posts) != 1 || strings.Contains(posts[0].Message, "](") {
+		t.Fatalf("empty PublicURL should omit Markdown links: %+v", posts)
+	}
+}
+
+func TestMMNoticesFormatTimezoneAndLinks(t *testing.T) {
+	ctx := t.Context()
+	e, fm, _ := newMMEnv(t, func(o *Options) {
+		o.PublicURL = "https://k9w.example.com/"
+		o.UserTimezone = func(_ context.Context, user string) string {
+			if user == "alice" {
+				return "Asia/Ho_Chi_Minh"
+			}
+			return ""
+		}
+	})
+	e.clock.t = time.Date(2026, 12, 12, 3, 47, 24, 0, time.UTC)
+	if err := e.s.SetMattermost(ctx, primaryID, MMConfigInput{APIURL: fm.URL, WSURL: fm.wsURL(), ChannelID: testMMChanID, Token: testMMToken}, "root"); err != nil {
+		t.Fatal(err)
+	}
+	code, _, err := e.s.StartPairing(ctx, "alice", "uid-alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.s.ClaimMMPairCode(ctx, code, testMMUserID, "alice_mm", tokenHash(testMMToken)); err != nil {
+		t.Fatal(err)
+	}
+	pAlice, err := e.s.ConfirmMMPairing(ctx, "alice", "uid-alice", testMMUserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Account notice rendered via FromHTML -> Markdown with bold labels, timezone, copyable backticks only, and Security link.
+	e.s.processNotice(ctx, noticeJob{
+		notice:  AccountNotice{User: "alice", Kind: NoticeMattermostUnpaired, At: e.clock.now(), IP: "172.22.1.1", Browser: "Chrome on Windows"},
+		pairing: &pAlice,
+	})
+	posts := fm.allPosts()
+	if len(posts) != 1 {
+		t.Fatalf("expected 1 MM notice post, got %d", len(posts))
+	}
+	wantUnpair := strings.Join([]string{
+		"🔓 **Mattermost-compatible account unpaired**",
+		"",
+		"**Account:** `alice`",
+		"**When:** 12 Dec 2026, 10:47 UTC+07",
+		"**IP:** `172.22.1.1`",
+		"**Browser:** Chrome on Windows",
+		"",
+		`Not you? [Open k9w \> Profile \> Security](https://k9w.example.com/ns/_/k9w-profile/security)`,
+	}, "\n")
+	if posts[0].Message != wantUnpair {
+		t.Fatalf("MM unpair notice mismatch:\n--- got ---\n%s\n--- want ---\n%s", posts[0].Message, wantUnpair)
+	}
+
+	// 2. NoticeNoticesOff links both Profile > Telegram and Profile > Security in Markdown.
+	e.s.processNotice(ctx, noticeJob{
+		notice:      AccountNotice{User: "alice", Kind: NoticeNoticesOff, At: e.clock.now(), IP: "198.51.100.7", Browser: "Firefox on Linux"},
+		bypassMute:  true,
+		bypassLimit: true,
+	})
+	mOff := fm.allPosts()[1].Message
+	for _, want := range []string{
+		"**When:** 12 Dec 2026, 10:47 UTC+07",
+		`[k9w \> Profile \> Telegram](https://k9w.example.com/ns/_/k9w-profile/telegram)`,
+		`Not you? [Open k9w \> Profile \> Security](https://k9w.example.com/ns/_/k9w-profile/security)`,
+	} {
+		if !strings.Contains(mOff, want) {
+			t.Fatalf("MM notices-off missing %q:\n%s", want, mOff)
+		}
+	}
+
+	// 3. SendTestNotice uses alice's timezone and renders Markdown cleanly.
+	if _, err := e.s.SendTestNotice(ctx, "alice", "uid-alice"); err != nil {
+		t.Fatalf("SendTestNotice: %v", err)
+	}
+	mTest := fm.allPosts()[2].Message
+	if !strings.Contains(mTest, "**Account:** `alice`") || !strings.Contains(mTest, "**When:** 12 Dec 2026, 10:47 UTC+07") || strings.Contains(mTest, "<b>") {
+		t.Fatalf("MM test notice unexpected:\n%s", mTest)
 	}
 }

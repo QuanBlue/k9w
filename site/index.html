@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>k9w: the Kubernetes UI that feels like k9s</title>
-<meta name="description" content="k9w is k9s for the web: a keyboard-first Kubernetes UI with a cluster overview, logs, YAML, Helm releases, several clusters with per-cluster roles and an optional read-only AI assistant.">
+<title>k9w — k9s for the Web | Keyboard-First Kubernetes Web UI</title>
+<meta name="description" content="k9w brings the keyboard-first k9s workflow to your browser. Self-hosted Kubernetes web UI with a cluster overview, logs, YAML, Helm releases, multi-cluster RBAC, and an optional read-only AI assistant. Single binary, Apache-2.0.">
 <meta name="theme-color" content="#08090a">
 <meta name="color-scheme" content="dark">
 <link rel="canonical" href="https://k9w.dev/">
@@ -12,15 +12,131 @@
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
 
+<meta property="og:site_name" content="k9w">
 <meta property="og:type" content="website">
-<meta property="og:title" content="k9w: k9s for the browser">
-<meta property="og:description" content="A keyboard-first Kubernetes web UI with a cluster overview, Helm releases, multi-cluster roles and an optional AI assistant. Single binary, secure by default.">
+<meta property="og:title" content="k9w — k9s for the Web | Keyboard-First Kubernetes Web UI">
+<meta property="og:description" content="A self-hosted, keyboard-first Kubernetes web UI with a cluster overview, Helm releases, multi-cluster RBAC, and an optional read-only AI assistant. Single binary, secure by default.">
 <meta property="og:url" content="https://k9w.dev/">
 <meta property="og:image" content="https://k9w.dev/assets/social-preview.png">
+<meta property="og:image:alt" content="k9w keyboard-first Kubernetes web UI showing cluster overview and resource browsing">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="k9w: k9s for the browser">
-<meta name="twitter:description" content="A keyboard-first Kubernetes web UI with a cluster overview, Helm releases, multi-cluster roles and an optional AI assistant. Single binary, secure by default.">
+<meta name="twitter:title" content="k9w — k9s for the Web | Keyboard-First Kubernetes Web UI">
+<meta name="twitter:description" content="A self-hosted, keyboard-first Kubernetes web UI with a cluster overview, Helm releases, multi-cluster RBAC, and an optional read-only AI assistant. Single binary, secure by default.">
 <meta name="twitter:image" content="https://k9w.dev/assets/social-preview.png">
+<meta name="twitter:image:alt" content="k9w keyboard-first Kubernetes web UI showing cluster overview and resource browsing">
+
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "WebSite",
+  "name": "k9w",
+  "url": "https://k9w.dev/",
+  "description": "k9s for the web: a self-hosted, keyboard-first Kubernetes web UI."
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "k9w",
+  "url": "https://k9w.dev/",
+  "description": "Keyboard-first, self-hosted Kubernetes web UI inspired by k9s. Single static binary with cluster overview, live logs, YAML editing, Helm release management, multi-cluster RBAC impersonation, and an optional read-only AI assistant.",
+  "applicationCategory": "DeveloperApplication",
+  "operatingSystem": "Linux, macOS, Windows, Web",
+  "softwareVersion": "0.4.1",
+  "license": "https://www.apache.org/licenses/LICENSE-2.0",
+  "isAccessibleForFree": true,
+  "codeRepository": "https://github.com/QuanBlue/k9w",
+  "screenshot": "https://k9w.dev/img/overview.webp",
+  "offers": {
+    "@type": "Offer",
+    "price": "0",
+    "priceCurrency": "USD"
+  }
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "What is k9w?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "k9s for the web: a web UI for Kubernetes that follows k9s conventions. It is a Go backend with a SolidJS frontend embedded in one static binary."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Is it part of the k9s project?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "No. k9w is an independent project inspired by the k9s workflow. It is not affiliated with or endorsed by k9s."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Is it ready for production?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Not yet claimed. v0.4.1 is an early release of a project in early development. In-cluster installs are tested on kind behind Envoy Gateway; k9w has not been run on a production or managed cluster, and has had no independent security review or penetration test."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "How are permissions handled?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Each cluster's access table says who may use it, as which role and in which namespaces. k9w sends each request to the API server impersonating the logged-in user as k9w:<name> with the groups of that role, so Kubernetes RBAC enforces it, and k9w only restricts further, for example with protected namespaces. On an added cluster whose credential may not impersonate, k9w enforces the role itself."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Does it need a database?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "No. In a cluster, accounts, keys, assistant settings and remote clusters live in Kubernetes Secrets. Local mode uses files."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Can one instance manage several clusters?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes. A super-admin adds remote clusters in the console, and users switch with :ctx among those they were given. Users are impersonated there, so that cluster's RBAC applies; with a credential that may not impersonate, the cluster runs with a shared identity and k9w enforces the roles."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Does the AI assistant send my data anywhere?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Only if an operator turns it on. Then the cluster data it reads for you, within your permissions, is sent to the model provider an admin configured. Secret values are masked; the filter for other credentials is best effort. With the assistant off, nothing goes to a model provider."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "What is not there yet?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "OIDC and passwordless sign-in are not implemented. Port forwarding in the browser carries HTTP and WebSocket; other TCP needs the k9w port-forward command on your computer. k9w runs one replica by default; several are possible, with the assistant's conversations kept per replica. In a cluster, the server settings are read-only, custom groups cannot be created and, without a volume, the audit log view holds only recent events. Write actions are tested in Chromium only."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Which keys differ from k9s?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "A few, where browsers reserve shortcuts: w toggles wide columns and Ctrl-Shift-X closes a shell. The key reference lists them all."
+      }
+    }
+  ]
+}
+</script>
 
 <link rel="stylesheet" href="styles.css">
 <script src="main.js" defer></script>
@@ -42,6 +158,7 @@
       <a href="#ai">AI</a>
       <a href="#admin">Admin</a>
       <a href="#security">Security</a>
+      <a href="#compare">Compare</a>
       <a href="#install">Install</a>
       <a href="https://github.com/QuanBlue/k9w/tree/master/docs">Docs</a>
     </nav>
@@ -288,11 +405,99 @@
   </div>
 </section>
 
+<section class="block line" id="compare">
+  <div class="wrap">
+    <div class="head2">
+      <h2>How k9w compares<br>to other Kubernetes UIs</h2>
+      <p>Every Kubernetes UI makes different trade-offs between terminal speed, browser access, desktop packaging, and multi-user security. Here is where k9w fits—and when another tool is a better match.</p>
+    </div>
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Tool</th>
+            <th scope="col">Runs in</th>
+            <th scope="col">Keyboard-first</th>
+            <th scope="col">Multi-cluster &amp; RBAC</th>
+            <th scope="col">Helm releases</th>
+            <th scope="col">License</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row" class="col-hl">k9w</th>
+            <td class="col-hl">Browser (single Go binary, ~16 MB image)</td>
+            <td class="col-hl">k9s-style keys + clickable UI</td>
+            <td class="col-hl">Per-cluster roles, impersonation, 2FA</td>
+            <td class="col-hl">Built-in (history, values, rollback)</td>
+            <td class="col-hl">Apache-2.0</td>
+          </tr>
+          <tr>
+            <th scope="row">k9s</th>
+            <td>Terminal (local TUI)</td>
+            <td>Yes (the original)</td>
+            <td>Uses local kubeconfig</td>
+            <td>Built-in</td>
+            <td>Apache-2.0</td>
+          </tr>
+          <tr>
+            <th scope="row">Kubernetes Dashboard</th>
+            <td>Browser (in-cluster)</td>
+            <td>Mouse-first</td>
+            <td>Bearer token / kubeconfig login</td>
+            <td>No</td>
+            <td>Apache-2.0</td>
+          </tr>
+          <tr>
+            <th scope="row">Lens / OpenLens</th>
+            <td>Desktop app (Electron)</td>
+            <td>Mouse-first</td>
+            <td>Local kubeconfigs</td>
+            <td>Built-in (Lens) / extension</td>
+            <td>Proprietary / MIT</td>
+          </tr>
+          <tr>
+            <th scope="row">Headlamp</th>
+            <td>Browser or desktop</td>
+            <td>Mouse-first</td>
+            <td>OIDC, tokens, kubeconfig</td>
+            <td>Via plugin</td>
+            <td>Apache-2.0</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="compare-links">
+      <a class="compare-card" href="k9s-in-browser/">
+        <h3>k9w vs k9s</h3>
+        <p>When you want the k9s workflow in a browser tab with shareable URLs and team RBAC.</p>
+        <span class="go">Read comparison →</span>
+      </a>
+      <a class="compare-card" href="kubernetes-dashboard-alternative/">
+        <h3>vs Kubernetes Dashboard</h3>
+        <p>A keyboard-first, read-only-by-default alternative with Helm, XRay, and 2FA built in.</p>
+        <span class="go">Read comparison →</span>
+      </a>
+      <a class="compare-card" href="lens-alternative/">
+        <h3>vs Lens &amp; OpenLens</h3>
+        <p>Open-source Apache-2.0 web UI instead of an Electron desktop app or paid subscription.</p>
+        <span class="go">Read comparison →</span>
+      </a>
+      <a class="compare-card" href="headlamp-alternative/">
+        <h3>vs Headlamp</h3>
+        <p>Comparing k9w's single-binary keyboard workflow with Headlamp's plugin ecosystem and OIDC.</p>
+        <span class="go">Read comparison →</span>
+      </a>
+    </div>
+    <p class="note">k9w (0.4.x) is in early development and does not yet include OIDC or a plugin system. Read each comparison page for an honest look at when to pick the other tool.</p>
+  </div>
+</section>
+
 <section class="block line" id="install">
   <div class="wrap install" data-tabs>
     <div>
       <h2>Install it where it runs best</h2>
-      <p class="sub">In your cluster behind your own TLS, or on your laptop to try it. This page describes the default branch, published as the signed <code>edge</code> image (amd64 and arm64). For a release, use the chart and the README of that release (latest: v0.4.0).</p>
+      <p class="sub">In your cluster behind your own TLS, or on your laptop to try it. This page describes the default branch, published as the signed <code>edge</code> image (amd64 and arm64). For a release, use the chart and the README of that release (latest: v0.4.1).</p>
       <div class="tabs stack" role="tablist" aria-label="Install method">
         <button role="tab" aria-selected="true" aria-controls="i-dev">Try it locally</button>
         <button role="tab" aria-selected="false" aria-controls="i-helm">Helm</button>
@@ -346,7 +551,7 @@ mkdir -p ~/.config/k9w
     <h2 class="center">Frequently asked questions</h2>
     <details><summary>What is k9w?</summary><p>k9s for the web: a web UI for Kubernetes that follows k9s conventions. It is a Go backend with a SolidJS frontend embedded in one static binary.</p></details>
     <details><summary>Is it part of the k9s project?</summary><p>No. k9w is an independent project inspired by the k9s workflow. It is not affiliated with or endorsed by k9s.</p></details>
-    <details><summary>Is it ready for production?</summary><p>Not yet claimed. v0.4.0 is an early release of a project in early development. In-cluster installs are tested on kind behind Envoy Gateway; k9w has not been run on a production or managed cluster, and has had no independent security review or penetration test.</p></details>
+    <details><summary>Is it ready for production?</summary><p>Not yet claimed. v0.4.1 is an early release of a project in early development. In-cluster installs are tested on kind behind Envoy Gateway; k9w has not been run on a production or managed cluster, and has had no independent security review or penetration test.</p></details>
     <details><summary>How are permissions handled?</summary><p>Each cluster's access table says who may use it, as which role and in which namespaces. k9w sends each request to the API server impersonating the logged-in user as <code>k9w:&lt;name&gt;</code> with the groups of that role, so Kubernetes RBAC enforces it, and k9w only restricts further, for example with protected namespaces. On an added cluster whose credential may not impersonate, k9w enforces the role itself.</p></details>
     <details><summary>Does it need a database?</summary><p>No. In a cluster, accounts, keys, assistant settings and remote clusters live in Kubernetes Secrets. Local mode uses files.</p></details>
     <details><summary>Can one instance manage several clusters?</summary><p>Yes. A super-admin adds remote clusters in the console, and users switch with <code>:ctx</code> among those they were given. Users are impersonated there, so that cluster's RBAC applies; with a credential that may not impersonate, the cluster runs with a shared identity and k9w enforces the roles.</p></details>
@@ -376,8 +581,9 @@ mkdir -p ~/.config/k9w
       <p>A keyboard-first Kubernetes web UI. Free and open source.</p>
     </div>
     <div><h4>Product</h4><a href="#tour">Tour</a><a href="#features">Features</a><a href="#ai">AI assistant</a><a href="#admin">Admin console</a><a href="#security">Security</a><a href="#install">Install</a></div>
-    <div><h4>Docs</h4><a href="https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md">Deploy</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/local-mode.md">Local mode</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/security.md">Threat model</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/keybindings.md">Keybindings</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/architecture.md">Architecture</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/api.md">API</a></div>
-    <div><h4>Project</h4><a href="https://github.com/QuanBlue/k9w">GitHub</a><a href="https://github.com/QuanBlue/k9w/issues">Issues</a><a href="https://github.com/QuanBlue/k9w/blob/master/SECURITY.md">Report a vulnerability</a><a href="https://github.com/QuanBlue/k9w/blob/master/LICENSE">License</a></div>
+    <div><h4>Compare</h4><a href="k9s-in-browser/">k9s in browser</a><a href="kubernetes-dashboard-alternative/">vs Kubernetes Dashboard</a><a href="lens-alternative/">vs Lens &amp; OpenLens</a><a href="headlamp-alternative/">vs Headlamp</a></div>
+    <div><h4>Docs</h4><a href="https://github.com/QuanBlue/k9w/wiki">Wiki</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md">Deploy</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/local-mode.md">Local mode</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/security.md">Threat model</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/keybindings.md">Keybindings</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/architecture.md">Architecture</a><a href="https://github.com/QuanBlue/k9w/blob/master/docs/api.md">API</a></div>
+    <div><h4>Project</h4><a href="https://github.com/QuanBlue/k9w">GitHub</a><a href="https://github.com/QuanBlue/k9w/issues">Issues</a><a href="https://artifacthub.io/packages/helm/k9w/k9w">Artifact Hub</a><a href="https://github.com/QuanBlue/k9w/blob/master/SECURITY.md">Report a vulnerability</a><a href="https://github.com/QuanBlue/k9w/blob/master/LICENSE">License</a></div>
   </div>
   <div class="wrap legal"><span>Apache-2.0</span><span>Not affiliated with the k9s project.</span></div>
 </footer>

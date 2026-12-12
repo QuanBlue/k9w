@@ -380,6 +380,8 @@ describe("overview view: the rest of the page", () => {
     expect(active()).toBe("4");
     t.act("describe");
     expect(t.flash).toHaveBeenLastCalledWith("d describes a row: open a card first (Enter)", "warn");
+    t.act("filter");
+    expect(t.flash).toHaveBeenLastCalledWith("open a card first (Enter or 1-4) to filter it", "warn");
 
     t.press("1");
     await tick();

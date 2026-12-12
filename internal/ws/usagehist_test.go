@@ -3,6 +3,7 @@ package ws
 import (
 	"encoding/json"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -55,7 +56,20 @@ func TestStatsCarryHistory(t *testing.T) {
 		return map[string]kube.Usage{"n1": {CPU: 500, Mem: 1 << 30}}, nil
 	}
 	src.alloc = map[string]kube.Usage{"n1": {CPU: 1000, Mem: 4 << 30}}
-	h := hubOf(src, HubOptions{UsageInterval: 10 * time.Millisecond, UsageBackoff: 10 * time.Millisecond})
+	var cbCPU, cbMem atomic.Int64
+	cbSeen := make(chan struct{}, 1)
+	h := hubOf(src, HubOptions{
+		UsageInterval: 10 * time.Millisecond,
+		UsageBackoff:  10 * time.Millisecond,
+		OnUsage: func(_ string, cpu, mem int64) {
+			cbCPU.Store(cpu)
+			cbMem.Store(mem)
+			select {
+			case cbSeen <- struct{}{}:
+			default:
+			}
+		},
+	})
 	t.Cleanup(h.Close)
 	start := time.Now()
 	h.now = func() time.Time { return start.Add(-time.Minute) }
@@ -70,6 +84,10 @@ func TestStatsCarryHistory(t *testing.T) {
 	got := histOf(t, r)
 	if len(got) != 5 || got[0][0] != 7 || got[4][0] != 50 || got[4][1] != 25 {
 		t.Fatalf("history %v", got)
+	}
+	<-cbSeen
+	if cbCPU.Load() != 50 || cbMem.Load() != 25 {
+		t.Fatalf("OnUsage got (%d, %d), want (50, 25)", cbCPU.Load(), cbMem.Load())
 	}
 	if got := histOf(t, r); got != nil {
 		t.Fatalf("sent twice: %v", got)

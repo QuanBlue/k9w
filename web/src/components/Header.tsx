@@ -253,21 +253,26 @@ export function Header(props: HeaderProps): JSX.Element {
             </span>
           )}
         </Show>
-        <Show when={me()?.mode === "local" && sessionEnd()}>
-          {(end) => (
-            <span
-              class="sess-end"
-              classList={{ "sess-warn": phaseAt(end(), now()) === "warn", "sess-over": phaseAt(end(), now()) === "over" }}
-              title={`The session ends at ${clockText(end())} unless you are active before then (a login lasts at most 12 hours); then you sign in again`}
-            >
-              session ends in {countdownText(end(), now())}
-            </span>
-          )}
-        </Show>
-        <Show when={me()?.mode === "local" && props.onLogout}>
-          <button type="button" class="link logout" onClick={() => props.onLogout?.()} title="Sign out (:logout)">
-            logout
-          </button>
+        {/* One line: the countdown, then logout on its right. */}
+        <Show when={me()?.mode === "local"}>
+          <div class="sess-row">
+            <Show when={sessionEnd()}>
+              {(end) => (
+                <span
+                  class="sess-end"
+                  classList={{ "sess-warn": phaseAt(end(), now()) === "warn", "sess-over": phaseAt(end(), now()) === "over" }}
+                  title={`The session ends at ${clockText(end())} unless you are active before then (a login lasts at most 12 hours); then you sign in again`}
+                >
+                  session ends in {countdownText(end(), now())}
+                </span>
+              )}
+            </Show>
+            <Show when={props.onLogout}>
+              <button type="button" class="link logout" onClick={() => props.onLogout?.()} title="Sign out (:logout)">
+                logout
+              </button>
+            </Show>
+          </div>
         </Show>
       </div>
     </header>

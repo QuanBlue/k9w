@@ -122,6 +122,9 @@ func (h *Hub) runStats(ctx context.Context, st *statsPoll) {
 				h.sendStatsLocked(st, s)
 			}
 			h.mu.Unlock()
+			if reason == "" && h.opt.OnUsage != nil {
+				h.opt.OnUsage(st.cluster, *fig.CPU, *fig.Mem)
+			}
 		}
 		if !sleep(ctx, delay) {
 			return

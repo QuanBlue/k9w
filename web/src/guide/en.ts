@@ -156,7 +156,7 @@ export const en: Section[] = [
           {
             need: ["login", "ai"],
             list: [
-              "Choose your default model (`k9w.ai.model`) and answer language (`k9w.ai.language`: English by default, Tiếng Việt, or same as the question — Kubernetes terms stay in English; applies to the web assistant and your private Telegram chat while Telegram group chats follow the question's language).",
+              "Choose your default model (`k9w.ai.model`) and answer language (`k9w.ai.language`: Same as the question first, then English (the default), Vietnamese and about 90 other common languages, filtered by typing — Kubernetes terms stay in English; applies to the web assistant and your private Telegram chat while Telegram group chats follow the question's language).",
               "When at least one provider accepts personal API keys (`allowUserKeys`), `<Manage API keys>` opens `:aikeys`.",
               "See how many saved conversations you have and delete all of them with confirmation.",
             ],
@@ -391,11 +391,12 @@ export const en: Section[] = [
           { h: "Pulses" },
           {
             keys: [
-              [":pulses", "One tile per kind with healthy and unhealthy counts, plus CPU and memory"],
+              [":pulses", "One tile per kind with healthy and unhealthy counts, server-stored history, and CPU / memory"],
+              ["0-9", "Switch namespace favourite (`0` = all namespaces), as in namespaced lists"],
               ["n", "Choose the namespace (`:pulses <ns>` also works)"],
-              ["0-9", "Open the list of that tile"],
-              ["Tab", "Next tile; arrows move too"],
-              ["Enter", "Open the selected tile"],
+              ["t", "Cycle the time range (`20m`, `1h`, `6h`, `24h`; or click a range chip)"],
+              ["Tab", "Next tile (`Shift-Tab` previous); arrows and `h j k l` move too"],
+              ["Enter", "Open the selected tile (double-click also opens)"],
               ["Esc", "Back"],
             ],
           },
@@ -426,7 +427,8 @@ export const en: Section[] = [
           { h: "Tabs, options and export" },
           {
             table: [
-              ["1 Workloads, 2 Volumes, 3 Nodes, 4 Projection", "The tabs, shown in the header. Each is a table with sorting (click a column, shift-n, shift-c, shift-m) and the filter (`/`), with the totals under it. Volumes needs a Prometheus or VictoriaMetrics with the kubelet volume statistics; Nodes needs one for use (the capacity and the pods come from the cluster); a section without a source says what it needs."],
+              ["[ / ]", "Switch between the Workloads, Volumes, Nodes and Projection tabs. Each table supports sorting (click a column or shift-n) and filtering (`/`), with totals underneath. Volumes needs a Prometheus or VictoriaMetrics with the kubelet volume statistics; Nodes needs one for use (the capacity and the pods come from the cluster); a section without a source says what it needs."],
+              ["0-9", "Switch namespace (0 = all namespaces), as in resource lists"],
               ["v", "Group the rows: Workloads by namespace, Volumes by namespace or by StorageClass (the totals of the report)"],
               ["o", "Options: headroom, the days a volume grows are projected, the target utilisation of a machine, and a machine size (vCPU and RAM) that adds the workers needed (by requests, by suggested, by p95) under Nodes. Empty fields use the default of the administrator. They are kept in this browser."],
               ["x", "Export: an XLSX workbook (a sheet per section with subtotals per namespace, SUM formulas, a frozen header and filters), the CSV of the tab, or a zip with the CSV of every section. Files are named k9w-sizing-<cluster>-<period>-<date>. Nothing leaves your browser."],
@@ -449,6 +451,8 @@ export const en: Section[] = [
           },
           {
             keys: [
+              ["] [", "Next / previous tab (Workloads, Volumes, Nodes, Projection)"],
+              ["0-9", "Switch namespace (0 = all)"],
               ["u Enter", "Show the change to every flagged container of the workload, then apply it", "write"],
               ["d", "Describe the workload"],
               ["p", "Cycle the period: 1d, 7d, 30d (90d, 180d with a Prometheus)"],

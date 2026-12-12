@@ -3,6 +3,7 @@
 **Overview**
 
 - [Features](Features)
+- [Comparison](Comparison)
 
 **Start**
 
@@ -28,9 +29,10 @@
 
 **Project**
 
+- [Website (k9w.dev)](https://k9w.dev/)
 - [Development](Development)
 - [Releases](Releases)
 
 ---
 
-Current release: [**v0.4.0**](https://github.com/QuanBlue/k9w/releases/tag/v0.4.0)
+Current release: [**Latest release**](https://github.com/QuanBlue/k9w/releases/latest)

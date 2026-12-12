@@ -1,9 +1,9 @@
-// :rightsizing (:rsz), the sizing report of the cluster in four tabs, switched by 1-4: Workloads
+// :rightsizing (:rsz), the sizing report of the cluster in four tabs, switched by [ / ]: Workloads
 // (requests and limits against real use, with suggestions to apply), Volumes (PVC), Nodes and
-// Projection (the users now and by quarter). Every tab but the last is a table (sort, filter,
-// totals underneath, v groups by namespace or StorageClass); o sets the options, x exports XLSX or
-// CSV, p cycles the period. Enter and u on a workload show the change a suggestion makes and apply
-// it to every flagged container of the workload. Its own chunk.
+// Projection (the users now and by quarter). Digits 0-9 switch namespaces. Every tab but the last
+// is a table (sort, filter, totals underneath, v groups by namespace or StorageClass); o sets the
+// options, x exports XLSX or CSV, p cycles the period. Enter and u on a workload show the change
+// a suggestion makes and apply it to every flagged container of the workload. Its own chunk.
 
 import { batch, createEffect, createSignal, For, onCleanup, onMount, Show, untrack, type JSX } from "solid-js";
 import { errorText, isSuperAdmin } from "../api";
@@ -13,6 +13,7 @@ import { withStepUp } from "../auth/stepup";
 import { currentCluster } from "../cluster";
 import { ConfirmDialog } from "../components/Dialogs";
 import { Picker } from "../components/Picker";
+import { favourites } from "../favs";
 import type { Action, Binding } from "../keys";
 import {
   applyBody,
@@ -26,6 +27,7 @@ import {
   periodText,
   type Period,
   resourceOf,
+  RIGHTSIZING_RES,
   SIZING_COLS,
   sizingId,
   sizingRows,
@@ -333,13 +335,31 @@ export default function RightSizingView(props: { route: Route }): JSX.Element {
     if (onProj) {
       if (b.action === "escape") return env.back();
       if (b.action === "select") return projApi?.edit();
+      const el = typeof document !== "undefined" ? document.getElementById("main-grid") : null;
+      if (el) {
+        if (b.action === "down") return void el.scrollBy?.({ top: 48 });
+        if (b.action === "up") return void el.scrollBy?.({ top: -48 });
+        if (b.action === "pageDown") return void el.scrollBy?.({ top: el.clientHeight * 0.9 });
+        if (b.action === "pageUp") return void el.scrollBy?.({ top: -el.clientHeight * 0.9 });
+        if (b.action === "top") return void el.scrollTo?.({ top: 0 });
+        if (b.action === "bottom") return void el.scrollTo?.({ top: el.scrollHeight });
+      }
     } else if (tableKeys(env, m, b)) return;
     switch (b.action) {
       case "rsRefresh":
         return void (onProj ? env.flash("the projection updates as you type", "info") : load(false));
       case "rsTab": {
-        const t = TABS[Number(e.key) - 1];
-        return t && gotoTab(t.id);
+        const i = Math.max(0, TABS.findIndex((x) => x.id === tab()));
+        const delta = e.key === "[" ? -1 : 1;
+        return gotoTab(TABS[(i + delta + TABS.length) % TABS.length]!.id);
+      }
+      case "nsFav": {
+        const favs = favourites();
+        const i = Number(e.key);
+        const target = favs[i];
+        if (target === undefined) return void env.flash(`no namespace on <${i}>`, "warn");
+        env.router.navigate({ ns: target === "" ? ALL_NS : target, resource: RIGHTSIZING_RES });
+        return;
       }
       case "rsGroup":
         return cycleGroup();
@@ -363,13 +383,12 @@ export default function RightSizingView(props: { route: Route }): JSX.Element {
     if (t !== "workloads") hidden.push("rightsize", "describe");
     if (groupsOf(t).length < 2) hidden.push("rsGroup");
     env.setView({
-      ctxs: ["global", "nav", "table", "rightsizing"],
+      ctxs: ["global", "nav", "table", "nsKeys", "rightsizing"],
       labels: t === "workloads" ? { select: "Review" } : t === "projection" ? { select: "Edit" } : undefined,
       helpTitle: "Right-sizing",
       act,
       filter: t === "projection" ? undefined : { value: m.filter, set: m.setFilter, label: "Filter" },
       hidden,
-      numHints: TABS.map((x, i) => ({ key: String(i + 1), label: x.title, num: true, press: String(i + 1), active: x.id === t })),
       selection: () => {
         const r = selected();
         return r && { ns: r.namespace, name: r.name };

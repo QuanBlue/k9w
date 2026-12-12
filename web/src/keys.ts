@@ -125,9 +125,9 @@ export type Action =
   | "treeToggle"
   | "collapse"
   | "expand"
-  | "pulseJump"
   | "pulseNext"
   | "pulseNs"
+  | "pulseRange"
   | "ovBlock"
   | "ovNext"
   | "ovRefresh"
@@ -208,7 +208,7 @@ export type Action =
  *   the workload, pod or service under the cursor (k9s :xray)
  * - users: account and group administration (:users, members of k9w:super-admin or k9w cluster admins); u clears sign-in waits; the groups tree keys n m - D v h l
  * - clusters: the Clusters section of the admin console (add, edit, test, delete; Enter opens the cluster)
- * - pulses: the Pulses dashboard (:pulses): 0-9 open a tile, Tab / Shift-Tab and the arrows move, n picks the namespace, Enter opens
+ * - pulses: the Pulses dashboard (:pulses): Tab / Shift-Tab and the arrows move, n picks the namespace (0-9 via nsKeys), t cycles the time range, Enter opens
  * - overview: the cluster overview (:overview, the page k9w opens on): a summary of cards; 1-4 or Enter on the focused card (Tab / Shift-Tab) open one in full (a click only focuses); there Enter opens the row, d describes, / filters, c cycles the reason, r reads again
  * - assist: "a" opens the assistant; added by the app to table, describe/YAML and logs views
  *   when the server has the assistant on
@@ -222,7 +222,7 @@ export type Action =
  *   profileSide: the sidebar has the focus (Enter opens the section)
  * - pf: port forward (shift-f) on pods, containers and services, when the server has it on;
  *   pfview: the list of the person's own forwards (:pf)
- * - rightsizing: the right-sizing view (1-4 the tabs Workloads, Volumes, Nodes, Projection; u applies a suggestion, d describes the workload, p cycles the period, v groups, o options, x exports, r reads again)
+ * - rightsizing: the right-sizing view ([ / ] the tabs Workloads, Volumes, Nodes, Projection; 0-9 namespaces; u applies a suggestion, d describes the workload, p cycles the period, v groups, o options, x exports, r reads again)
  */
 export type KeyCtx =
   | "global"
@@ -352,7 +352,7 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["d"], action: "describe", help: "Describe", ctx: "rightsizing", group: "resource", hint: true },
   { keys: ["p"], action: "rsPeriod", help: "Period", ctx: "rightsizing", group: "resource", hint: true },
   { keys: ["r"], action: "rsRefresh", help: "Read again", ctx: "rightsizing", group: "resource", hint: true },
-  { keys: digits(1, 4), action: "rsTab", help: "Tab: 1 Workloads, 2 Volumes, 3 Nodes, 4 Projection", ctx: "rightsizing", group: "navigation" },
+  { keys: ["]", "["], action: "rsTab", help: "Next / previous tab", ctx: "rightsizing", group: "navigation", hint: true },
   { keys: ["v"], action: "rsGroup", help: "Group the rows: all, by namespace, by StorageClass (volumes)", ctx: "rightsizing", group: "resource", hint: true },
   { keys: ["o"], action: "rsOptions", help: "Options: headroom, horizon, machine size, target utilisation", ctx: "rightsizing", group: "resource", hint: true },
   { keys: ["x"], action: "rsExport", help: "Export the report: XLSX or CSV", ctx: "rightsizing", group: "resource", hint: true },
@@ -425,9 +425,9 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["i"], action: "roleInfo", help: "What a group can do", ctx: "users", group: "resource" },
   { keys: ["h", "ArrowLeft"], action: "collapse", help: "Collapse group", ctx: "users", group: "navigation" },
   { keys: ["l", "ArrowRight"], action: "expand", help: "Expand group", ctx: "users", group: "navigation" },
-  // Pulses dashboard (:pulses); the arrows and j k come from the nav context
-  { keys: digits(0, 9), action: "pulseJump", help: "Open tile 0-9 (Deployments ... Mem)", ctx: "pulses", group: "navigation" },
+  // Pulses dashboard (:pulses); 0-9 come from nsKeys, arrows and j k from nav
   { keys: ["n"], action: "pulseNs", help: "Choose the namespace (all, or one)", ctx: "pulses", group: "navigation", hint: true },
+  { keys: ["t"], action: "pulseRange", help: "Time range (20m, 1h, 6h, 24h)", ctx: "pulses", group: "general", hint: true },
   { keys: ["Tab"], action: "pulseNext", help: "Next tile (Shift-Tab: previous)", ctx: "pulses", group: "navigation", hint: true },
   { keys: ["h", "ArrowLeft"], action: "left", help: "Tile to the left", ctx: "pulses", group: "navigation" },
   { keys: ["l", "ArrowRight"], action: "right", help: "Tile to the right", ctx: "pulses", group: "navigation" },
@@ -636,6 +636,7 @@ export const BINDINGS: readonly Binding[] = [
 
 export interface KeyEventLike {
   key: string;
+  code?: string;
   ctrlKey: boolean;
   metaKey: boolean;
   altKey: boolean;
@@ -643,10 +644,23 @@ export interface KeyEventLike {
   target: EventTarget | null;
 }
 
+/** Physical key fallback for Ctrl chords under non-Latin layouts or IMEs (e.g. e.key === "Process" or Cyrillic). */
+function ctrlCodeKey(code: string | undefined): string | null {
+  if (!code) return null;
+  if (/^Key[A-Z]$/.test(code)) return code.slice(3).toLowerCase();
+  if (code === "Space") return " ";
+  if (code === "Backslash") return "\\";
+  return null;
+}
+
 /** "j", "G", "C-f", "C-S-x", "ArrowDown"... null for combos we leave to the browser. */
 export function keyName(e: KeyEventLike): string | null {
   if (e.metaKey || e.altKey) return null;
-  if (e.ctrlKey) return e.key.length === 1 ? (e.shiftKey && /^[a-z]$/i.test(e.key) ? "C-S-" : "C-") + e.key.toLowerCase() : null;
+  if (e.ctrlKey) {
+    const ch = e.key.length === 1 && /^[\x20-\x7e]$/.test(e.key) ? e.key : ctrlCodeKey(e.code);
+    if (!ch) return null;
+    return (e.shiftKey && /^[a-z]$/i.test(ch) ? "C-S-" : "C-") + ch.toLowerCase();
+  }
   return e.key;
 }
 
@@ -675,15 +689,16 @@ export function isTypingTarget(t: EventTarget | null): boolean {
   return false;
 }
 
-/** Contexts shared by many views; a view's own context wins over "table" on the same key. */
-const SHARED_CTX: ReadonlySet<KeyCtx> = new Set<KeyCtx>(["global", "nav", "table"]);
+/** Contexts shared by many views; a view's own context wins over "table" and "profile" on the same key. */
+const SHARED_CTX: ReadonlySet<KeyCtx> = new Set<KeyCtx>(["global", "nav", "table", "profile"]);
 
 /**
- * True when a generic table binding is shadowed by the view's own binding for the same key
- * (e.g. shift-r is Right-sizing in Clusters, not Sort Ready).
+ * True when a generic table or profile shell binding is shadowed by the view's own binding for the
+ * same key (e.g. shift-r is Right-sizing in Clusters, not Sort Ready; Esc in Profile › Statistics
+ * comes from "stats" once, not duplicated from "profile").
  */
 function shadowed(b: Binding, ctxs: readonly KeyCtx[], keys: readonly string[] = b.keys): boolean {
-  if (b.ctx !== "table") return false;
+  if (b.ctx !== "table" && b.ctx !== "profile") return false;
   const own = (k: string) => BINDINGS.some((o) => !SHARED_CTX.has(o.ctx) && ctxs.includes(o.ctx) && o.keys.includes(k));
   return keys.every(own);
 }

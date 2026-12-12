@@ -24,6 +24,7 @@ import (
 	"github.com/QuanBlue/k9w/internal/clusters"
 	"github.com/QuanBlue/k9w/internal/config"
 	"github.com/QuanBlue/k9w/internal/kube"
+	"github.com/QuanBlue/k9w/internal/prefs"
 	"github.com/QuanBlue/k9w/internal/protect"
 	"github.com/QuanBlue/k9w/internal/store"
 	"github.com/QuanBlue/k9w/internal/ws"
@@ -203,9 +204,13 @@ func (g groupAssistant) Ask(ctx context.Context, q alerts.Question) alerts.Answe
 			return alerts.Answer{End: ai.EndError, Code: "forbidden", Note: msg, Text: msg}
 		}
 	} else {
-		// Group chats serve everyone in the group rather than a single account,
-		// so keep answering in the language of the question.
+		// A group serves everyone in it: the answer follows the answer language
+		// of the asker's paired account when they chose one, else the language
+		// of the question.
 		lang = ai.LangAuto
+		if l := g.ai.LanguageOf(ctx, q.LanguageUser); l != "" {
+			lang = l
+		}
 		kid = q.Identity.KubeFor(q.Cluster)
 		r, err = g.readerFor(q.Cluster, q.Identity, q.Channel, q.PrivateSecrets, onRefused)
 		if err != nil {
@@ -320,6 +325,25 @@ func (a *App) newAlerts(ctx context.Context, cfg *config.Config, d Deps, central
 	}
 	if a.Auth != nil {
 		o.Auth = alertsAuth{svc: a.Auth}
+	}
+	o.UserTimezone = func(ctx context.Context, user string) string {
+		if a.prefs != nil && user != "" {
+			pctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			p, _, err := a.prefs.Get(pctx, user)
+			if err != nil {
+				log.Warn("alerts: cannot read user timezone preference", "user", user, "err", err)
+			} else if tz := p[prefs.KeyTimezone]; tz != "" {
+				if tz == "browser" {
+					return ""
+				}
+				return tz
+			}
+		}
+		if a.runtime != nil {
+			return a.runtime.Timezone()
+		}
+		return cfg.Timezone
 	}
 	svc, _ := alerts.New(o)
 	if _, err := svc.Migrate(ctx); err != nil {

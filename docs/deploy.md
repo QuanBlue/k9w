@@ -3,7 +3,7 @@
 k9w runs as one pod (or [several](#replicas)) with a ServiceAccount that may only impersonate
 one user, `k9w:install:<release namespace>`, and the allowlisted groups, read and update its own
 Secrets, read node health, and list and watch the kinds of the object change history (`history`
-below; Secrets only with `history.secrets=true`). Every request a user makes goes to the API server as that user with the groups the
+below; Secrets only with `history.secrets=true`), and list the kinds the Pulses view counts (`pulses.history`). Every request a user makes goes to the API server as that user with the groups the
 cluster's access table gives the account, and the account's name in the user extra `k9w.io/user`,
 so Kubernetes RBAC decides what each user can do. The release namespace is a cluster-admin
 boundary: see [security.md](security.md#impersonation). See [security.md](security.md) for the threat model.
@@ -22,7 +22,7 @@ render it with `helm template`.
 
 ## Install with Helm
 
-The chart's default image tag is its appVersion: `ghcr.io/quanblue/k9w:0.4.0`
+The chart's default image tag is its appVersion: `ghcr.io/quanblue/k9w:0.4.1`
 (linux/amd64 and arm64). This page describes `master`, and the chart in a checkout of
 `master` is ahead of that release, so set `image.tag=edge` with it: `edge` follows the
 `master` branch. It moves, so pin it with `image.digest`, or set `image.pullPolicy=Always`
@@ -181,6 +181,7 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 | `alerts.mattermost.editInterval` / `suspendDuration` | `10s` / `15m` | Minimum interval between progress edits per message (`1s`–`5m`) and pause duration after 3× HTTP 429 in 5 minutes or a suspension response (`1m`–`24h`) |
 | `alerts.rateLimit.questionsPerHour` / `questionsPerUserPerMinute` | `20` / `5` | Questions of the group to the assistant |
 | `alerts.publicURL` | `""` | The link in the messages; empty: `externalURL` |
+| `pulses.history` | `true` | Pulses history: k9w's own account may `list` pods, events, persistentvolumes, deployments, replicasets, statefulsets, daemonsets and jobs cluster-wide, to keep 24 h of Pulses counts; a person sees only what they may list. `false`: the view samples only while it is open |
 | `alerts.certificateExpiry` | `false` | The certificate rule: k9w's own account may then `list` the Secrets of every namespace |
 | `networkPolicy.telegram.enabled` / `to` / `ports` | `true` / `[]` / `[443]` | Egress to `api.telegram.org`, used with `alerts.enabled` or any `alerts.telegram` token source. `networkPolicy.strict` needs `to` |
 | `networkPolicy.mattermost.enabled` / `to` / `ports` | `false` / `[]` / `[443]` | Egress to a Mattermost-compatible chat server or bot gateway (opened when `enabled: true`, `to` is non-empty, or any `alerts.mattermost` token source is set). `networkPolicy.strict` needs `to` |

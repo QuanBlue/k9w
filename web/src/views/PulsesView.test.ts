@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Binding } from "../keys";
-import { clearHistories, SAMPLE_MS, TILES } from "../pulses";
+import { clearHistories, HISTORY_REFRESH_MS, SAMPLE_MS, TILES } from "../pulses";
 import type { Route } from "../router";
 import { createComponent, createNode, findAll, render, textOf } from "../test/renderer";
 import { EnvCtx, type Env, type ViewHandle } from "./env";
@@ -8,6 +8,7 @@ import { PulsesView } from "./PulsesView";
 
 const h = vi.hoisted(() => ({
   getNamespaces: vi.fn(),
+  getPulsesHistory: vi.fn(),
   focusGrid: vi.fn(),
   pickerProps: null as any,
   subs: new Map<string, (f: any) => void>(),
@@ -20,6 +21,7 @@ const h = vi.hoisted(() => ({
 vi.mock("../api", async (orig) => ({
   ...(await orig<typeof import("../api")>()),
   getNamespaces: (...args: unknown[]) => h.getNamespaces(...args),
+  getPulsesHistory: (...args: unknown[]) => h.getPulsesHistory(...args),
 }));
 
 vi.mock("../components/Frame", () => ({
@@ -89,7 +91,10 @@ function setup(opts: { ns?: string; cluster?: string; reg?: { byGroupResource: (
 
 beforeEach(() => {
   vi.useFakeTimers();
+  clearHistories();
   h.getNamespaces.mockReset();
+  h.getPulsesHistory.mockReset();
+  h.getPulsesHistory.mockResolvedValue({ range: "20m", stepSec: 30, slots: 40, counts: {} });
   h.focusGrid.mockReset();
   h.pickerProps = null;
   h.subs.clear();
@@ -118,10 +123,16 @@ afterEach(() => {
 });
 
 describe("PulsesView", () => {
-  it("renders tiles, updates from ws subscriptions and usage history, samples periodically, and handles navigation & ns picker", async () => {
+  it("renders tiles without numbers, binds nsKeys for 0-9, updates from ws and usage history, and handles ns picker", async () => {
     h.usage = [{ cpu: 45, mem: 60 }];
     const t = setup({ ns: "default", cluster: "c-main", recalled: { ns: "", name: "1" } });
     expect(h.focusGrid).toHaveBeenCalled();
+
+    // View registers nsKeys and no custom numHints (so header shows namespace favourites)
+    expect(t.view().ctxs).toContain("nsKeys");
+    expect(t.view().numHints).toBeUndefined();
+    // No .pt-num spans rendered
+    expect(findAll(t.root, "span").some((s) => String(s.props.class ?? "").includes("pt-num"))).toBe(false);
 
     // Trigger ResizeObserver
     const grid = findAll(t.root, "div").find((d) => d.props.id === "main-grid")!;
@@ -132,7 +143,7 @@ describe("PulsesView", () => {
     expect(textOf(t.root)).toContain("45%");
     expect(textOf(t.root)).toContain("60%");
 
-    // Feed ws frames to pods (ok with good+bad), events (ok with 0 rows -> total === 0), deployments (noaccess), services (error with msg), jobs (error without msg)
+    // Feed ws frames to pods (ok with good+bad), events (ok with 0 rows -> total === 0), deployments (noaccess), jobs (error with msg), pv (error without msg)
     const podsSub = h.subs.get("core/v1/pods")!;
     podsSub({ t: "cols", cols: [{ name: "STATUS" }] });
     podsSub({
@@ -204,9 +215,13 @@ describe("PulsesView", () => {
     t.view().act({ action: "select" } as Binding, {} as KeyboardEvent);
     expect(t.navigate).toHaveBeenCalled();
 
-    // pulseJump valid & out-of-range
-    t.view().act({ action: "pulseJump" } as Binding, { key: "0" } as KeyboardEvent);
-    t.view().act({ action: "pulseJump" } as Binding, { key: "99" } as KeyboardEvent);
+    // nsFav: 0 -> _all, 1 -> default, 9 -> missing flashes warn
+    t.view().act({ action: "nsFav" } as Binding, { key: "0" } as KeyboardEvent);
+    expect(t.navigate).toHaveBeenLastCalledWith({ ns: "_all", resource: "pulses" });
+    t.view().act({ action: "nsFav" } as Binding, { key: "1" } as KeyboardEvent);
+    expect(t.navigate).toHaveBeenLastCalledWith({ ns: "default", resource: "pulses" });
+    t.view().act({ action: "nsFav" } as Binding, { key: "9" } as KeyboardEvent);
+    expect(t.flash).toHaveBeenLastCalledWith("no namespace on <9>", "warn");
 
     // Tile mouse handlers
     const tileEl = findAll(t.root, "div").find((d) => d.props["data-tile"] === TILES[0]!.id)!;
@@ -261,6 +276,80 @@ describe("PulsesView", () => {
     expect(h.unsubs.every((u) => u.mock.calls.length === 1)).toBe(true);
   });
 
+  it("loads server-stored Pulses history, switches time ranges with t or chips, handles gaps and errors", async () => {
+    h.getPulsesHistory.mockResolvedValueOnce({
+      range: "20m",
+      stepSec: 30,
+      slots: 40,
+      counts: {
+        pods: [[2, 0], null, [3, 1]],
+      },
+      usage: {
+        cpu: [14, null, 34],
+        memory: [40, 42],
+      },
+    });
+    const t = setup({ ns: "_all", cluster: "c-hist" });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // Frame title shows range [20m]
+    expect(textOf(t.root)).toContain('"count":"20m"');
+    // Server usage populates CPU/Memory tiles even when live usageHistory is empty (3×30s=90s->2m, 2×30s=60s->1m)
+    expect(textOf(t.root)).toContain("last 2m: low 14%, high 34%");
+    expect(textOf(t.root)).toContain("last 1m: low 40%, high 42%");
+    expect(textOf(t.root)).toContain("34%");
+    expect(textOf(t.root)).toContain("42%");
+
+    // Live pods WS opens -> server history bars + summary appear, including gap bar
+    const podsSub = h.subs.get("core/v1/pods")!;
+    podsSub({ t: "cols", cols: [{ name: "STATUS" }] });
+    podsSub({ t: "rows", rows: [{ uid: "1", ns: "default", name: "p1", cells: ["Running"] }, { uid: "2", ns: "default", name: "p2", cells: ["Failed"] }] });
+    const podsTile = findAll(t.root, "div").find((d) => d.props["data-tile"] === "pods")!;
+    const bars = findAll(podsTile, "span").filter((s) => String(s.props.class ?? "").includes("pt-bar"));
+    expect(bars).toHaveLength(3);
+    // Hovering a gap bar does not show a tooltip
+    bars[1]!.props.onMouseEnter({ clientX: 100, clientY: 100 });
+    expect(findAll(podsTile, "div").some((d) => d.props.class === "pt-tip")).toBe(false);
+    // Hovering an older real bar uses server stepSec (30s -> 1m ago for idx 0 of 3)
+    bars[0]!.props.onMouseEnter({ clientX: 100, clientY: 100 });
+    expect(textOf(findAll(podsTile, "div").find((d) => d.props.class === "pt-tip")!)).toBe("2 ok / 0 bad · 1m ago");
+
+    // Hovering CPU gap bar does nothing; hovering real CPU bar shows age with stepSec
+    const cpuTile = findAll(t.root, "div").find((d) => d.props["data-tile"] === "cpu")!;
+    const cpuBars = findAll(cpuTile, "span").filter((s) => String(s.props.class ?? "").includes("pt-bar"));
+    cpuBars[1]!.props.onMouseEnter({ clientX: 100, clientY: 100 });
+    expect(findAll(cpuTile, "div").some((d) => d.props.class === "pt-tip")).toBe(false);
+    cpuBars[0]!.props.onMouseEnter({ clientX: 100, clientY: 100 });
+    expect(textOf(findAll(cpuTile, "div").find((d) => d.props.class === "pt-tip")!)).toBe("CPU 14% · 1m ago");
+
+    // Cycle range with key 't' -> 1h
+    h.getPulsesHistory.mockResolvedValueOnce({ range: "1h", stepSec: 60, slots: 60, counts: { pods: [[4, 0]] } });
+    t.view().act({ action: "pulseRange" } as Binding, { key: "t" } as KeyboardEvent);
+    await Promise.resolve();
+    expect(h.getPulsesHistory).toHaveBeenLastCalledWith("_all", "1h", {});
+    expect(textOf(t.root)).toContain('"count":"1h"');
+
+    // Click range chip "6h" (and clicking active "6h" again is a no-op)
+    h.getPulsesHistory.mockResolvedValueOnce({ range: "6h", stepSec: 600, slots: 36, counts: {} });
+    const btn6h = findAll(t.root, "button").find((b) => b.props["data-range"] === "6h")!;
+    const prevent = vi.fn();
+    btn6h.props.onMouseDown({ preventDefault: prevent });
+    expect(prevent).toHaveBeenCalledTimes(1);
+    btn6h.props.onClick();
+    await Promise.resolve();
+    const callsAfter6h = h.getPulsesHistory.mock.calls.length;
+    btn6h.props.onClick();
+    expect(h.getPulsesHistory).toHaveBeenCalledTimes(callsAfter6h);
+
+    // Periodic background refresh & silent error fallback
+    h.getPulsesHistory.mockRejectedValueOnce(new Error("offline"));
+    await vi.advanceTimersByTimeAsync(HISTORY_REFRESH_MS);
+    expect(h.getPulsesHistory).toHaveBeenLastCalledWith("_all", "6h", { background: true });
+
+    t.dispose();
+  });
+
   it("handles missing resources, empty usage history, and cluster-scoped ns segment", () => {
     h.usage = [];
     const emptyReg = { byGroupResource: () => undefined };
@@ -273,7 +362,7 @@ describe("PulsesView", () => {
     expect(t.flash).toHaveBeenCalledWith(expect.stringContaining("not served by this cluster"), "warn");
     t.dispose();
 
-    // Route with ns="_all" covers ALL_NS branch + cluster-scoped ok tile (persistentvolumes) + pre-existing history
+    // Route with ns="_all" covers ALL_NS branch + cluster-scoped ok tile (persistentvolumes)
     const tAll = setup({ ns: "_all", cluster: "c-main" });
     const pvSub2 = h.subs.get("core/v1/persistentvolumes")!;
     pvSub2({ t: "cols", cols: [{ name: "STATUS" }] });
@@ -287,13 +376,13 @@ describe("PulsesView", () => {
     podsSub2({ t: "rows", rows: [{ uid: "1", ns: "default", name: "p1", cells: ["Running"] }] });
     tAgain.dispose();
 
-    // Route with ns="_" opening a namespaced tile navigates to ALL_NS; opening a cluster-scoped tile navigates to "_"
+    // Route with ns="_" opening a namespaced tile via double click navigates to ALL_NS; usage tile opens nodes in "_"
     const tClusterNs = setup({ ns: "_", cluster: "c-clusterns" });
-    const podIdx = TILES.findIndex((x) => !("usage" in x.src) && x.src.resource === "pods");
-    const usageIdx = TILES.findIndex((x) => "usage" in x.src);
-    tClusterNs.view().act({ action: "pulseJump" } as Binding, { key: String(podIdx) } as KeyboardEvent);
+    const podsEl = findAll(tClusterNs.root, "div").find((d) => d.props["data-tile"] === "pods")!;
+    podsEl.props.onDblClick();
     expect(tClusterNs.navigate).toHaveBeenLastCalledWith({ ns: "_all", resource: "pods" }, { child: true });
-    tClusterNs.view().act({ action: "pulseJump" } as Binding, { key: String(usageIdx) } as KeyboardEvent);
+    const cpuEl = findAll(tClusterNs.root, "div").find((d) => d.props["data-tile"] === "cpu")!;
+    cpuEl.props.onDblClick();
     expect(tClusterNs.navigate).toHaveBeenLastCalledWith({ ns: "_", resource: "nodes" }, { child: true });
     tClusterNs.dispose();
   });

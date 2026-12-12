@@ -2,7 +2,7 @@
 
 > What changed in each version, what a release publishes and how it is cut.
 
-**On this page:** [v0.4.0 (2026-12-12)](#v040-2026-12-12) · [v0.3.0 (2026-12-11)](#v030-2026-12-11) · [v0.2.0 (2026-12-11)](#v020-2026-12-11) · [v0.1.5 (2026-12-10)](#v015-2026-12-10) · [v0.1.4 (2026-12-09)](#v014-2026-12-09) · [v0.1.3 (2026-12-07)](#v013-2026-12-07) · [Earlier versions](#earlier-versions) · [What a release publishes](#what-a-release-publishes) · [How a release is cut](#how-a-release-is-cut)
+**On this page:** [v0.4.1 (2026-12-12)](#v041-2026-12-12) · [v0.4.0 (2026-12-12)](#v040-2026-12-12) · [v0.3.0 (2026-12-11)](#v030-2026-12-11) · [v0.2.0 (2026-12-11)](#v020-2026-12-11) · [v0.1.5 (2026-12-10)](#v015-2026-12-10) · [v0.1.4 (2026-12-09)](#v014-2026-12-09) · [v0.1.3 (2026-12-07)](#v013-2026-12-07) · [Earlier versions](#earlier-versions) · [What a release publishes](#what-a-release-publishes) · [How a release is cut](#how-a-release-is-cut)
 
 All changes: [CHANGELOG.md](https://github.com/QuanBlue/k9w/blob/master/CHANGELOG.md). Downloads: [GitHub Releases](https://github.com/QuanBlue/k9w/releases).
 
@@ -12,6 +12,15 @@ Versions follow Semantic Versioning. Before 1.0, a minor version may change flag
 <img src="images/social-preview.png" alt="k9w: the k9s workflow in your browser" width="800"><br>
 <em>k9w, the k9s workflow in your browser.</em>
 </p>
+
+## v0.4.1 (2026-12-12)
+
+- **Pulses history & namespace keys**: `:pulses` now stores 24 hours of history on the server (with `20m`, `1h`, `6h`, `24h` time ranges via `t`), `0`–`9` switch namespace favourites, and Helm adds `pulses.history` (enabled by default).
+- **Keyboard shortcuts audit & `Ctrl+d` fix**: `Ctrl` chords now fall back to physical key codes for IMEs and non-Latin keyboard layouts, header hint clicks work while `/` or `:` is open, `:rsz` tabs moved to `[` / `]` with `0`–`9` for namespaces, and `0`–`9` work on `:can-i` and whole-resource `:xray`.
+- **AI answer languages (~90) & Telegram polish**: pick from ~90 languages with a live filter (English names, `Same as the question` first); paired users in Telegram groups also get their chosen language; cleaner Telegram progress, direct links to k9w settings, and scannable security notices.
+- **UI polish**: compact Profile setting rows, coloured on/off states everywhere, `logout` next to the session countdown, and bottom-right error/warning notices.
+
+Full release notes: [CHANGELOG.md](https://github.com/QuanBlue/k9w/blob/master/CHANGELOG.md).
 
 ## v0.4.0 (2026-12-12)
 

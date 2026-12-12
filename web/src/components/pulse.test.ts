@@ -60,11 +60,13 @@ describe("pulse summary and history", () => {
     expect(push([], 1)).toEqual([1]);
   });
 
-  it("formats sample ages across seconds, whole minutes, and mixed minutes/seconds", () => {
+  it("formats sample ages across seconds, whole minutes, mixed minutes/seconds, and hours", () => {
     expect(sampleAge(9, 10)).toBe("now");
     expect(sampleAge(8, 10)).toBe("15s ago");
     expect(sampleAge(5, 10)).toBe("1m ago");
     expect(sampleAge(4, 10)).toBe("1m 15s ago");
+    expect(sampleAge(0, 3, 1800)).toBe("1h ago");
+    expect(sampleAge(0, 4, 1800)).toBe("1h 30m ago");
   });
 
   it("colours by k9s-like thresholds", () => {

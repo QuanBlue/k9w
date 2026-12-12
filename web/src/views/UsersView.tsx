@@ -741,7 +741,7 @@ export function UsersView(): JSX.Element {
   createEffect(() =>
     env.setView({
       ctxs: isAdmin(env.me) ? ["global", "nav", "table", "users"] : ["global", "nav", "table"],
-      labels: { select: tree() ? "Fold group / Edit groups" : "Edit groups" },
+      labels: { select: tree() ? "Fold group / Edit user" : "Edit user" },
       helpTitle: "Users",
       act,
       rowMenu,

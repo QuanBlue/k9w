@@ -57,6 +57,13 @@ type ask struct {
 
 func (q ask) isMM() bool { return q.channel == ChannelMattermost }
 
+func (q ask) privateChatOffHTML() string {
+	if q.isMM() {
+		return mmPrivateChatOffHTML
+	}
+	return privateChatOffHTML
+}
+
 func (q ask) limiterUser() string {
 	if q.isMM() {
 		return "mm:" + q.mmUserID
@@ -176,6 +183,32 @@ func (s *Service) reply(ctx context.Context, c *client, chat, replyTo int64, htm
 
 func (s *Service) replyMsg(ctx context.Context, m messenger, chat, replyTo, html string) {
 	if _, err := m.Send(ctx, chat, m.FromHTML(html), replyTo, nil); err != nil && ctx.Err() == nil {
+		s.log.Warn("alerts: cannot reply in chat", "channel", m.Kind(), "err", err)
+	}
+}
+
+// replyWithLink posts html with an inline keyboard URL button pointing to path
+// in k9w when Telegram accepts the host, or appends a plain <a href> link when
+// the button would be rejected (e.g. localhost or bare IP addresses).
+func (s *Service) replyWithLink(ctx context.Context, c *client, chat, replyTo int64, html, path, label string) {
+	s.replyWithLinkMsg(ctx, s.tgMessenger(c), formatTGID(chat), formatTGID(replyTo), html, path, label)
+}
+
+// replyWithLinkMsg posts html with a link to path in k9w via m. On Telegram it
+// uses an inline keyboard URL button when Telegram accepts the host and falls
+// back to a plain <a href> link otherwise; on Mattermost-compatible channels it
+// renders a Markdown link via FromHTML for any valid http(s) PublicURL.
+func (s *Service) replyWithLinkMsg(ctx context.Context, m messenger, chat, replyTo, html, path, label string) {
+	href, buttonOK := s.appPageURL(path)
+	var buttons []button
+	if href != "" {
+		if m.Kind() != ChannelMattermost && buttonOK {
+			buttons = []button{{Text: label, URL: href}}
+		} else {
+			html += "\n<a href=\"" + escape(href) + "\">" + escape(label) + "</a>"
+		}
+	}
+	if _, err := m.Send(ctx, chat, m.FromHTML(html), replyTo, buttons); err != nil && ctx.Err() == nil {
 		s.log.Warn("alerts: cannot reply in chat", "channel", m.Kind(), "err", err)
 	}
 }
@@ -349,7 +382,7 @@ func (s *Service) onMessage(ctx context.Context, c *client, tokHash string, self
 			}
 		}
 		if len(linkedClusters) > 0 {
-			s.reply(ctx, c, m.Chat.ID, m.MessageID, invalidCodeHTML)
+			s.replyWithLink(ctx, c, m.Chat.ID, m.MessageID, invalidCodeHTML, pathAdminClusters, "Open k9w Admin")
 			return
 		}
 	}
@@ -651,11 +684,11 @@ func (s *Service) enqueue(ctx context.Context, m messenger, q ask) {
 	// same cluster data through the chat channel.
 	if !s.aiOnFor(q.cluster) || !st.Chat {
 		s.record(q, audit.Denied, nil, "chat_off")
-		off := chatOffHTML
 		if q.private {
-			off = privateChatOffHTML
+			s.replyMsg(ctx, m, q.chat, q.replyTo, q.privateChatOffHTML())
+		} else {
+			s.replyWithLinkMsg(ctx, m, q.chat, q.replyTo, chatOffHTML, pathAdminClusters, "Open k9w Admin")
 		}
-		s.replyMsg(ctx, m, q.chat, q.replyTo, off)
 		return
 	}
 	if ok, first, why := s.limiterFor(q.cluster).allow(q.limiterUser(), s.now()); !ok {
@@ -871,7 +904,7 @@ func (s *Service) answerOne(ctx context.Context, q ask) {
 		s.record(q, audit.Denied, nil, "chat_off")
 		off := chatOffHTML
 		if q.private {
-			off = privateChatOffHTML
+			off = q.privateChatOffHTML()
 		}
 		s.deliverError(ctx, m, q, "", off)
 		return
@@ -1019,6 +1052,15 @@ func (s *Service) answerOne(ctx context.Context, q ask) {
 	}
 	if prog != nil {
 		aiQ.OnTool = prog.onTool
+	}
+	if !q.private {
+		if q.isMM() {
+			if p, ok, err := s.PairingByMM(actx, q.mmUserID); err == nil && ok {
+				aiQ.LanguageUser = p.Username
+			}
+		} else if p, ok, err := s.PairingByTG(actx, q.user.ID); err == nil && ok {
+			aiQ.LanguageUser = p.Username
+		}
 	}
 	if q.private {
 		kid := privAcct.Identity()

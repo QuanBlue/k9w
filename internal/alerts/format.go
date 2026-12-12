@@ -651,10 +651,14 @@ func formatRateLimited(why string) string {
 	return "⏳ <b>Rate limit reached</b>\n" + escape(why)
 }
 
-func formatPairSteps() string {
+func formatPairSteps(fallbackURL string) string {
+	step1 := "1. Open <b>Telegram</b> in k9w (<code>:telegram</code>)."
+	if fallbackURL != "" {
+		step1 = "1. Open <a href=\"" + escape(fallbackURL) + "\"><b>Telegram</b> in k9w</a> (<code>:telegram</code>)."
+	}
 	return "🔐 <b>Pair your Telegram account with k9w</b>\n" +
 		"This Telegram account is not paired yet.\n\n" +
-		"1. Open <b>Telegram</b> in k9w (<code>:telegram</code>).\n" +
+		step1 + "\n" +
 		"2. Generate a one-time pairing code.\n" +
 		"3. Send <code>/pair &lt;code&gt;</code> here.\n" +
 		"4. Return to k9w, check your Telegram name and ID, and confirm."

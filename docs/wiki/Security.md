@@ -4,7 +4,7 @@
 
 **On this page:** [Reporting a vulnerability](#reporting-a-vulnerability) · [Safe defaults](#safe-defaults) · [Controls](#controls) · [Threat model in brief](#threat-model-in-brief) · [What you must do](#what-you-must-do) · [Known limits](#known-limits) · [Not verified yet](#not-verified-yet) · [Verify what you run](#verify-what-you-run)
 
-A summary of [docs/security.md](https://github.com/QuanBlue/k9w/blob/master/docs/security.md), which describes the full threat model, every control and its limits.
+k9w is designed to run read-only by default, with mandatory two-factor authentication (TOTP or passkeys), Kubernetes RBAC impersonation, sealed sessions, and no external database or telemetry. This page summarizes [docs/security.md](https://github.com/QuanBlue/k9w/blob/master/docs/security.md), which describes the full threat model, every control and its limits. See also [Users, Roles and Access](Users-Roles-and-Access), [Admin Console](Admin-Console) and [Installation](Installation).
 
 > [!WARNING]
 > k9w can read Secrets and open shells. It is in early development and has had **no independent security review or penetration test**.

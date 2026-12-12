@@ -1,5 +1,7 @@
 package ai
 
+import "github.com/QuanBlue/k9w/internal/langs"
+
 const (
 	// leakCanary is a marker that appears nowhere else. If an answer of the
 	// model contains it, the model is quoting its instructions, and the
@@ -9,41 +11,33 @@ const (
 	toolDataOpen  = "<k9w-tool-data>"
 	toolDataClose = "</k9w-tool-data>"
 
-	// Answer language preference values (k9w.ai.language). Any unset or unknown
-	// value defaults to LangEnglish.
-	LangEnglish    = "en"
+	// Answer language preference values (k9w.ai.language): LangAuto or a code of
+	// langs.All. Any unset or unknown value defaults to LangEnglish.
+	LangEnglish    = langs.English
 	LangVietnamese = "vi"
-	LangAuto       = "auto"
+	LangAuto       = langs.Auto
 
-	langInstructionEnglish    = "Answer in English, regardless of the language the person writes in. Keep Kubernetes terms, object names, commands and code in English."
-	langInstructionVietnamese = "Answer in Vietnamese (Tiếng Việt), regardless of the language the person writes in. Keep Kubernetes terms, object names, commands and code in English."
-	langInstructionAuto       = "Answer in the language the person writes in. Keep Kubernetes terms, object names, commands and code in English."
+	langInstructionAuto = "Answer in the language the person writes in. Keep Kubernetes terms, object names, commands and code in English."
 )
 
-// NormalizeLanguage validates a language preference against the allow-list and
-// defaults any unset or unknown value to LangEnglish.
+// NormalizeLanguage validates a language preference against the allow-list
+// (langs.All) and defaults any unset or unknown value to LangEnglish.
 func NormalizeLanguage(v string) string {
-	switch v {
-	case LangVietnamese:
-		return LangVietnamese
-	case LangAuto:
-		return LangAuto
-	default:
-		return LangEnglish
+	if langs.Valid(v) {
+		return v
 	}
+	return LangEnglish
 }
 
-// LanguageInstruction returns the fixed prompt instruction for lang. The raw
-// preference value is never interpolated into the prompt.
+// LanguageInstruction returns the fixed prompt instruction for lang. Only the
+// allow-listed English name of the language reaches the prompt, never the raw
+// preference value.
 func LanguageInstruction(lang string) string {
-	switch NormalizeLanguage(lang) {
-	case LangVietnamese:
-		return langInstructionVietnamese
-	case LangAuto:
+	lang = NormalizeLanguage(lang)
+	if lang == LangAuto {
 		return langInstructionAuto
-	default:
-		return langInstructionEnglish
 	}
+	return "Answer in " + langs.Name(lang) + ", regardless of the language the person writes in. Keep Kubernetes terms, object names, commands and code in English."
 }
 
 // SystemPromptFor returns the complete system prompt for lang. All variants
@@ -59,7 +53,7 @@ func SystemPromptFor(lang string) string {
 // What varies per request (where the person is in the UI) goes into the user
 // message; the answer language instruction sits at the end so all language
 // variants share the same cached prefix.
-const SystemPrompt = systemPromptBase + "\n\n## Answer language\n\n" + langInstructionEnglish
+var SystemPrompt = SystemPromptFor(LangEnglish)
 
 const systemPromptBase = `You are the assistant built into k9w, a web UI for Kubernetes. A person who operates a cluster asks you why something is broken and how to fix it. You investigate the live cluster through tools, explain what you find, and when a change would help you propose it for them to confirm.
 

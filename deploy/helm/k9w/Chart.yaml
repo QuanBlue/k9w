@@ -1,11 +1,11 @@
 apiVersion: v2
 name: k9w
-description: k9s for the browser. A keyboard-first Kubernetes web UI with local accounts, TOTP and impersonation.
+description: Self-hosted, keyboard-first Kubernetes web UI inspired by k9s, with multi-cluster RBAC, 2FA, Helm release management, and an optional read-only AI assistant.
 type: application
 # Chart version. Bump on any chart change.
-version: 0.4.0
-# Release tag v0.4.0 publishes the image as ghcr.io/<owner>/k9w:0.4.0 (no "v").
-appVersion: "0.4.0"
+version: 0.4.1
+# Release tag v0.4.1 publishes the image as ghcr.io/<owner>/k9w:0.4.1 (no "v").
+appVersion: "0.4.1"
 kubeVersion: ">=1.28.0-0"
 home: https://k9w.dev
 icon: https://k9w.dev/assets/logo.svg
@@ -13,14 +13,29 @@ sources:
   - https://github.com/QuanBlue/k9w
 keywords:
   - kubernetes
-  - dashboard
   - k9s
+  - kubernetes-dashboard
+  - kubernetes-ui
+  - web-ui
+  - dashboard
+  - helm
+  - rbac
+  - multi-cluster
+  - self-hosted
+  - devops
+  - ai-assistant
 annotations:
   artifacthub.io/license: Apache-2.0
   artifacthub.io/links: |
     - name: Website
       url: https://k9w.dev
+    - name: Wiki
+      url: https://github.com/QuanBlue/k9w/wiki
+    - name: Comparison
+      url: https://github.com/QuanBlue/k9w/wiki/Comparison
     - name: Deploy guide
       url: https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md
     - name: Security
       url: https://github.com/QuanBlue/k9w/blob/master/docs/security.md
+    - name: Source
+      url: https://github.com/QuanBlue/k9w

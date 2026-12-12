@@ -281,6 +281,44 @@ subjects:
     name: {{ $sa }}
     namespace: {{ .Release.Namespace }}
 {{- end }}
+{{- if ne (toString ((.Values.pulses).history)) "false" }}
+---
+# Pulses history (pulses.history): every 30 s k9w counts the healthy and unhealthy objects of
+# each kind the Pulses view shows, with its own account, so the charts are full when a person
+# opens :pulses. Read-only, list only. A person sees only the counts of the kinds and
+# namespaces they may list themselves (checked with their own rights on each read).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $cluster }}-pulses
+  labels:
+    {{- include "k9w.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [pods, events, persistentvolumes]
+    verbs: [list]
+  - apiGroups: [apps]
+    resources: [deployments, replicasets, statefulsets, daemonsets]
+    verbs: [list]
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $cluster }}-pulses
+  labels:
+    {{- include "k9w.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $cluster }}-pulses
+subjects:
+  - kind: ServiceAccount
+    name: {{ $sa }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}
 {{- if eq (toString ((.Values.rightsizing).enabled)) "true" }}
 ---
 # Right-sizing: k9w samples the usage of every container with its own account (when no

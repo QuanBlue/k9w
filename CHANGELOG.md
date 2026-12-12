@@ -15,6 +15,40 @@ change flags, chart values or the API.
 
 - **Profile > Chat apps:** section 3 of `:profile` is renamed from **Telegram** to **Chat apps** (`:telegram` still opens it) and manages both personal Telegram and Mattermost-compatible account pairing, claims/confirmation, and shared account security notices.
 
+## [0.4.1] - 2026-12-12
+
+### Added
+
+- **Pulses (`:pulses`) server-stored history & time ranges (`GET /api/pulses/history`):** k9w now samples resource health counts (all namespaces and per namespace from the same Table list, plus cluster CPU/memory) in the background for every cluster and keeps 24 hours in memory (`internal/pulses`), so Pulses charts open full instead of empty. Choose `20m`, `1h`, `6h` or `24h` with `t` or the range buttons next to `ns:`; the active range is shown in the frame title and each tile's header summary (like the header CPU/memory charts). History is filtered per user by RBAC (`SelfSubjectAccessReview` per kind/namespace, excluding protected namespaces and PVs bound to them) and falls back to live per-user subscriptions when server history is unavailable.
+- Helm `pulses.history` (default `true`): a read-only ClusterRole that lets k9w's account list the kinds the Pulses view counts, so the server keeps their history in a cluster too. `false` leaves the permission out; the view then samples only while it is open.
+
+### Changed
+
+- **Pulses (`:pulses`):** digits `0`-`9` now switch namespace favourites (`0` = all namespaces, `1` = `default`, `2`-`9` = recent namespaces) and show namespace hotkeys in the header, matching every namespaced resource list. Removed tile digit shortcuts and tile numbers; tiles stay reachable by `Tab`/`Shift-Tab`, arrows, `h`/`j`/`k`/`l`, `Enter`, and mouse click/double-click.
+- **Right-sizing (`:rightsizing` / `:rsz`):** tabs (Workloads, Volumes, Nodes, Projection) now switch with `]` / `[` (instead of `1`-`4`), and digits `0`-`9` switch namespace favourites (`0` = all) as in other namespace-scoped views.
+- **Telegram messages:**
+  - Live assistant progress placeholder now shows a bold header with step count and elapsed time (`Investigating… · N steps · Xs`), distinct running (`▸`) / done (`✓`) / failed (`✗`) markers, shortened object names in `<code>` (long pod hashes stripped, length capped with `…`), grouped consecutive completed steps of the same kind (e.g. `logs ×3`), and counts in italics while keeping the last 8 rows (`… N earlier`).
+  - Unpaired private-chat `/start` and pairing prompts now include a direct link to k9w **Profile > Telegram** (`/ns/_/k9w-profile/telegram`) as an inline keyboard URL button (`Open k9w Telegram settings`), falling back to a plain `<a href>` link in text when Telegram would reject the host (such as `localhost` or bare IPs); other bot prompts pointing into k9w (Security, Admin) link straight to the matching page the same way.
+  - Account security notices now use bold labels, put only copyable identifiers (account, actor, IP) in `<code>`, format timestamps in a friendlier form using the account's timezone preference (falling back to server default or UTC), and link the `Not you?` line straight to **Profile > Security** (and `Profile > Telegram` when notices are turned off).
+- **Profile > AI — Answer language:** about 90 common languages to choose from (English names, so Vietnamese instead of Tiếng Việt), with `Same as the question` first and a filter row: type part of a name to find it. The server keeps the same allow-list (`internal/langs`), and only the fixed English name of the chosen language reaches the prompt.
+- Telegram groups: a person who paired their Telegram account with k9w gets answers in their own answer language (Profile > AI), the `Ask AI` button of an alert included; people who did not pair, or chose no language, still get answers in the language of the question.
+- **Personal profile:** a setting row keeps its control right after its text instead of at the far edge of a wide screen; tables and charts still use the whole width.
+- On/off states are coloured everywhere (green on, red off), Profile > Telegram security messages and the editor's Vim switch included.
+- The `logout` button sits on the right of the session countdown, on the same line.
+- A warning or an error message pops up over the bottom right corner of the content frame.
+
+### Fixed
+
+- Keyboard shortcuts: `Ctrl` chords (such as `Ctrl-d` Delete) now fall back to physical `KeyboardEvent.code` when `e.key` is non-ASCII or `"Process"` (non-Latin keyboard layouts and IMEs), while keeping layout-aware `e.key` for Latin layouts.
+- Namespace shortcuts (`0`-`9`): enabled on `:can-i` (`1`-`9`, with `0` explaining rules are per-namespace) and whole-resource `:xray <resource>`.
+- Overview summary: pressing `/` now flashes a prompt to open a card first instead of doing nothing.
+- Profile › Statistics: removed duplicate `<esc> Back` hint and `?` help entry caused by both `stats` and `profile` binding `Escape`.
+- Profile › Preferences / AI: pressing `Esc` on a closed dropdown (`Select`) now returns focus to the page so `Esc` can leave the view.
+- Admin › Users: updated `Enter` label in `?` help from `Edit groups` to `Edit user`.
+- Admin › AI: pressing `Enter`, `m`, or `A` when the AI section is read-only now flashes the reason instead of failing silently.
+- Header key hints: clicking a hint while the `/` filter or `:` command bar is open now closes the prompt and executes the action instead of being dropped.
+- `docs/keybindings.md` and the in-app guide: fixed Node Drain key (`Shift-r`, not `r`), Users `u` key, Right-sizing tabs (`[` / `]`) and `0`-`9` namespace keys, and updated Clusters/Alerts documentation.
+
 ## [0.4.0] - 2026-12-12
 
 ### Added
@@ -1614,7 +1648,8 @@ implemented or not verified.
 - Images are published with an SBOM and provenance, signed with cosign (keyless), and the SBOM
   is attested. How to verify them: [docs/security.md](docs/security.md#verify-the-image).
 
-[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/QuanBlue/k9w/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/QuanBlue/k9w/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/QuanBlue/k9w/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/QuanBlue/k9w/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/QuanBlue/k9w/compare/v0.1.5...v0.2.0

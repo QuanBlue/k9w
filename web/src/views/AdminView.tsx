@@ -49,7 +49,7 @@ function Denied(): JSX.Element {
 /** A section a k9w cluster admin does not have (an old link or a typed route). */
 function Hidden(): JSX.Element {
   const env = useEnv();
-  env.setView({ ctxs: ["global"], helpTitle: "Admin", act: () => {} });
+  env.setView({ ctxs: ["global", "ended"], helpTitle: "Admin", act: (b, e) => b.action === "escape" && e.key !== "Enter" && env.back() });
   return (
     <Frame title={{ name: "Admin" }}>
       <Banner level="err">this section is for members of k9w:super-admin; a k9w cluster admin has Users, Clusters, Statistics and Audit log</Banner>

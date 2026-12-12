@@ -4,7 +4,7 @@
 
 **On this page:** [1. Try it on your machine (no login)](#1-try-it-on-your-machine-no-login) · [2. Docker, with accounts and two-factor](#2-docker-with-accounts-and-two-factor) · [3. Quickest in-cluster install](#3-quickest-in-cluster-install) · [First steps in the app](#first-steps-in-the-app) · [Next](#next)
 
-k9w has three modes. The flags choose the mode.
+k9w can be run locally against your kubeconfig, in Docker with local accounts and two-factor authentication, or in-cluster via Helm. Three startup modes cover these setups; for full Helm, Ingress and Gateway API setup see [Installation](Installation) and [Configuration](Configuration), and for navigation shortcuts see [Keybindings](Keybindings).
 
 | Mode | How it starts | Login | Use it for |
 |---|---|---|---|
@@ -37,13 +37,13 @@ mkdir -p ~/.config/k9w
 
 # Create the first account. This prints a one-time link.
 docker run --rm -it --user "$(id -u):$(id -g)" -v "$HOME/.config/k9w:/data" \
-  ghcr.io/quanblue/k9w:0.4.0 \
+  ghcr.io/quanblue/k9w:0.4.1 \
   user add admin --group k9w:super-admin --users-file /data/users.json --url http://localhost:8080
 
 # Start the server, then open the link.
 docker run --rm --network host --user "$(id -u):$(id -g)" \
   -v "$HOME/.config/k9w:/data" -v "$HOME/.kube/config:/kube/config:ro" \
-  ghcr.io/quanblue/k9w:0.4.0 \
+  ghcr.io/quanblue/k9w:0.4.1 \
   serve --kubeconfig /kube/config --users-file /data/users.json --external-url http://localhost:8080
 ```
 
@@ -65,7 +65,7 @@ Needs Kubernetes 1.28+ and `kubectl` and `helm`.
 With TLS through an Ingress:
 
 ```sh
-helm install k9w oci://ghcr.io/quanblue/charts/k9w --version 0.4.0 \
+helm install k9w oci://ghcr.io/quanblue/charts/k9w --version 0.4.1 \
   -n k9w --create-namespace \
   --set ingress.enabled=true --set ingress.host=k9w.example.com \
   --set ingress.className=<class> --set ingress.tls.secretName=k9w-tls
@@ -74,7 +74,7 @@ helm install k9w oci://ghcr.io/quanblue/charts/k9w --version 0.4.0 \
 No Ingress yet? For a quick trial:
 
 ```sh
-helm install k9w oci://ghcr.io/quanblue/charts/k9w --version 0.4.0 \
+helm install k9w oci://ghcr.io/quanblue/charts/k9w --version 0.4.1 \
   -n k9w --create-namespace --set externalURL=http://localhost:8080
 kubectl -n k9w port-forward svc/k9w 8080:80
 ```
@@ -122,6 +122,6 @@ kubectl -n k9w exec deploy/k9w -- k9w user add alice --group k9w:super-admin
 
 <div align="center">
 
-[← Features](Features) &nbsp;|&nbsp; [Installation →](Installation)
+[← Comparison](Comparison) &nbsp;|&nbsp; [Installation →](Installation)
 
 </div>

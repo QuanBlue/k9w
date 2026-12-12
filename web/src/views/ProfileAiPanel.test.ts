@@ -154,7 +154,7 @@ describe("ProfileAiPanel", () => {
       .props.onClick({ preventDefault: vi.fn() });
     expect(store.has(AI_MODEL_KEY)).toBe(false);
 
-    // Answer language defaults to English, saves Tiếng Việt and Same as the question, and clears back to English
+    // Answer language defaults to English, saves Vietnamese and Same as the question, and clears back to English
     const langBtn = findAll(root, "button").find((b) => b.props.id === "profile-ai-language-select")!;
     expect(langBtn.props["data-value"]).toBe("en");
     langBtn.props.onClick({ detail: 1 });
@@ -336,7 +336,7 @@ describe("ProfileAiPanel", () => {
     disposeThrow();
 
     const store = setupStorage();
-    store.set(AI_LANGUAGE_KEY, "fr");
+    store.set(AI_LANGUAGE_KEY, "klingon");
     expect(readSavedLanguage()).toBe("en");
     store.set(AI_MODEL_KEY, "custom/missing-model");
 

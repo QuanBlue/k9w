@@ -18,14 +18,15 @@ import (
 // Secret values, OTP seeds and tokens are never sent to this channel.
 
 const (
-	mmNotLinkedText     = "This channel is not configured for k9w alerts."
-	mmNotPairedText     = "Your account is not paired with k9w. Generate a pairing code in k9w Profile and send `pair <code>` here."
-	mmUnavailableText   = "⚠️ **Private chat unavailable**\nPairing and private Secret viewing are not available right now."
-	mmNoTOTPText        = "⚠️ **Authenticator app (TOTP) required**\nYour k9w account does not have TOTP enabled.\nAdd an authenticator app in k9w first."
-	mmPrivateLockedTxt  = "🔒 **Private session locked**\nSend your 6-digit k9w authenticator code (TOTP) to open a 30-min window."
-	mmAccountInactText  = "⛔ **Account unavailable**\nYour k9w account is disabled, needs a password change, or has disallowed groups.\nSign in to k9w to check your account."
-	maxMMUserCache      = 500
-	mmChannelRefreshMax = 30 * time.Second
+	mmNotLinkedText      = "This channel is not configured for k9w alerts."
+	mmNotPairedText      = "Your account is not paired with k9w. Generate a pairing code in k9w Profile and send `pair <code>` here."
+	mmUnavailableText    = "⚠️ **Private chat unavailable**\nPairing and private Secret viewing are not available right now."
+	mmNoTOTPText         = "⚠️ **Authenticator app (TOTP) required**\nYour k9w account does not have TOTP enabled.\nAdd an authenticator app in k9w first."
+	mmPrivateLockedTxt   = "🔒 **Private session locked**\nSend your 6-digit k9w authenticator code (TOTP) to open a 30-min window."
+	mmAccountInactText   = "⛔ **Account unavailable**\nYour k9w account is disabled, needs a password change, or has disallowed groups.\nSign in to k9w to check your account."
+	mmPrivateChatOffHTML = "ℹ️ <b>Assistant disabled</b>\nQuestions from chat are turned off for this cluster."
+	maxMMUserCache       = 500
+	mmChannelRefreshMax  = 30 * time.Second
 )
 
 type mmBotSelf struct {
@@ -217,6 +218,17 @@ func (s *Service) mmReply(ctx context.Context, m messenger, channelID, rootID, m
 	}
 }
 
+func (s *Service) mmWithLink(md, path, label string) string {
+	if href, _ := s.appPageURL(path); href != "" {
+		md += "\n[" + escapeMDText(label, false) + "](" + escapeMDLinkURL(href) + ")"
+	}
+	return md
+}
+
+func (s *Service) mmReplyWithLink(ctx context.Context, m messenger, channelID, rootID, md, path, label string) {
+	s.mmReply(ctx, m, channelID, rootID, s.mmWithLink(md, path, label))
+}
+
 // mmNotLinked replies at most once per 24h per key (unlinked channel or unpaired DM user).
 func (s *Service) mmNotLinked(ctx context.Context, tokHash string, m messenger, channelID, rootID, key, text string) {
 	send := false
@@ -386,7 +398,7 @@ func (s *Service) onMMChannelMessage(ctx context.Context, c *mmClient, m messeng
 		} else {
 			msg += "Generate a code in k9w Profile and send `pair <code>` in a direct message to this bot."
 		}
-		s.mmReply(ctx, m, post.ChannelID, replyRoot, msg)
+		s.mmReplyWithLink(ctx, m, post.ChannelID, replyRoot, msg, pathProfileTelegram, "Open k9w Chat apps settings")
 		return
 	}
 
@@ -599,13 +611,14 @@ func (s *Service) replyIfMMNotPaired(ctx context.Context, tokHash string, m mess
 	case pairOK:
 		return true
 	case pairNone:
+		msg := s.mmWithLink(mmNotPairedText, pathProfileTelegram, "Open k9w Chat apps settings")
 		if rateLimitUnpaired {
-			s.mmNotLinked(ctx, tokHash, m, channelID, "", "dm:"+userID, mmNotPairedText)
+			s.mmNotLinked(ctx, tokHash, m, channelID, "", "dm:"+userID, msg)
 		} else {
-			s.mmReply(ctx, m, channelID, "", mmNotPairedText)
+			s.mmReply(ctx, m, channelID, "", msg)
 		}
 	case pairInactive:
-		s.mmReply(ctx, m, channelID, "", mmAccountInactText)
+		s.mmReplyWithLink(ctx, m, channelID, "", mmAccountInactText, "", "Open k9w")
 	default:
 		s.mmReply(ctx, m, channelID, "", mmUnavailableText)
 	}
@@ -639,7 +652,8 @@ func (s *Service) onMMDirectMessage(ctx context.Context, c *mmClient, m messenge
 func (s *Service) onMMDirectPair(ctx context.Context, c *mmClient, m messenger, tokHash string, post mmPost, resolveSender func() string, code string) {
 	_ = c.deletePost(ctx, post.ID)
 	if code == "" {
-		s.mmReply(ctx, m, post.ChannelID, "", formatMMPairSteps())
+		href, _ := s.appPageURL(pathProfileTelegram)
+		s.mmReply(ctx, m, post.ChannelID, "", formatMMPairSteps(href))
 		return
 	}
 	if s.o.Auth == nil || !s.privateAvailable() {
@@ -657,7 +671,7 @@ func (s *Service) onMMDirectPair(ctx context.Context, c *mmClient, m messenger, 
 			Time: s.now(), User: username, Action: audit.TelegramPair, Resource: "mattermost",
 			Outcome: audit.Success, Detail: fmt.Sprintf("channel=mattermost mm_user=%s step=claimed", post.UserID),
 		})
-		s.mmReply(ctx, m, post.ChannelID, "", "✅ **Code accepted**\nAccount: `"+username+"`\nReturn to k9w Profile and confirm the pairing.")
+		s.mmReplyWithLink(ctx, m, post.ChannelID, "", "✅ **Code accepted**\n**Account:** `"+username+"`\nReturn to k9w Profile and confirm the pairing.", pathProfileTelegram, "Open k9w Chat apps settings")
 	case errors.Is(err, ErrPrivateRateLimit):
 		s.o.Audit.Record(audit.Event{
 			Time: s.now(), User: "mattermost", Action: audit.TelegramPair, Resource: "mattermost",
@@ -671,7 +685,7 @@ func (s *Service) onMMDirectPair(ctx context.Context, c *mmClient, m messenger, 
 			Time: s.now(), User: "mattermost", Action: audit.TelegramPair, Resource: "mattermost",
 			Outcome: audit.Denied, Detail: fmt.Sprintf("channel=mattermost mm_user=%s reason=invalid_code", post.UserID),
 		})
-		s.mmReply(ctx, m, post.ChannelID, "", "⚠️ **Invalid pairing code**\nThat code is invalid or expired.\nGenerate a new code in k9w.")
+		s.mmReplyWithLink(ctx, m, post.ChannelID, "", "⚠️ **Invalid pairing code**\nThat code is invalid or expired.\nGenerate a new code in k9w.", pathProfileTelegram, "Open k9w Chat apps settings")
 	default:
 		s.mmReply(ctx, m, post.ChannelID, "", mmUnavailableText)
 	}
@@ -710,7 +724,7 @@ func (s *Service) onMMDirectLock(ctx context.Context, m messenger, tokHash strin
 		return
 	}
 	if !found {
-		s.mmNotLinked(ctx, tokHash, m, post.ChannelID, "", "dm:"+post.UserID, mmNotPairedText)
+		s.mmNotLinked(ctx, tokHash, m, post.ChannelID, "", "dm:"+post.UserID, s.mmWithLink(mmNotPairedText, pathProfileTelegram, "Open k9w Chat apps settings"))
 		return
 	}
 	if _, err := s.LockMMWindow(ctx, p.Username, post.UserID); err != nil {
@@ -774,7 +788,7 @@ func (s *Service) onMMDirectSecret(ctx context.Context, m messenger, tokHash str
 		return
 	}
 	if !acct.TOTPEnabled {
-		s.mmReply(ctx, m, post.ChannelID, "", mmNoTOTPText)
+		s.mmReplyWithLink(ctx, m, post.ChannelID, "", mmNoTOTPText, pathProfileSecurity, "Open k9w Security settings")
 		return
 	}
 	req, err := s.CreateSecretRequest(ctx, SecretRequest{
@@ -854,7 +868,7 @@ func (s *Service) onMMDirectOTP(ctx context.Context, c *mmClient, m messenger, t
 		return
 	}
 	if !acct.TOTPEnabled {
-		s.mmReply(ctx, m, post.ChannelID, "", mmNoTOTPText)
+		s.mmReplyWithLink(ctx, m, post.ChannelID, "", mmNoTOTPText, pathProfileSecurity, "Open k9w Security settings")
 		return
 	}
 	locked, wait, err := s.CheckOTPLock(ctx, acct.Username)
@@ -874,7 +888,7 @@ func (s *Service) onMMDirectOTP(ctx context.Context, c *mmClient, m messenger, t
 	if err != nil {
 		switch {
 		case errors.Is(err, ErrTOTPNotEnrolled):
-			s.mmReply(ctx, m, post.ChannelID, "", mmNoTOTPText)
+			s.mmReplyWithLink(ctx, m, post.ChannelID, "", mmNoTOTPText, pathProfileSecurity, "Open k9w Security settings")
 		case errors.Is(err, ErrInvalidOTP):
 			nowLocked, lockWait, _ := s.RecordOTPFail(ctx, acct.Username)
 			s.o.Audit.Record(audit.Event{
@@ -891,7 +905,7 @@ func (s *Service) onMMDirectOTP(ctx context.Context, c *mmClient, m messenger, t
 				Time: s.now(), User: acct.Username, Action: audit.TelegramOTP, Resource: "mattermost",
 				Outcome: audit.Denied, Detail: fmt.Sprintf("channel=mattermost mm_user=%s reason=inactive", post.UserID),
 			})
-			s.mmReply(ctx, m, post.ChannelID, "", mmAccountInactText)
+			s.mmReplyWithLink(ctx, m, post.ChannelID, "", mmAccountInactText, "", "Open k9w")
 		default:
 			s.o.Audit.Record(audit.Event{
 				Time: s.now(), User: acct.Username, Action: audit.TelegramOTP, Resource: "mattermost",
@@ -929,7 +943,7 @@ func (s *Service) onMMDirectQuestion(ctx context.Context, m messenger, tokHash s
 		return
 	}
 	if !acct.TOTPEnabled {
-		s.mmReply(ctx, m, post.ChannelID, "", mmNoTOTPText)
+		s.mmReplyWithLink(ctx, m, post.ChannelID, "", mmNoTOTPText, pathProfileSecurity, "Open k9w Security settings")
 		return
 	}
 	if _, ok, err := s.mmWindowValid(ctx, p, acct); err != nil {
@@ -973,10 +987,14 @@ func (s *Service) onMMDirectQuestion(ctx context.Context, m messenger, tokHash s
 
 // ---- Mattermost-compatible help & usage text ----
 
-func formatMMPairSteps() string {
+func formatMMPairSteps(profileURL string) string {
+	step1 := "1. Open **Profile > Chat apps** in k9w (`:telegram`) and generate a one-time pairing code."
+	if profileURL != "" {
+		step1 = "1. Open [**Profile > Chat apps** in k9w](" + escapeMDLinkURL(profileURL) + ") (`:telegram`) and generate a one-time pairing code."
+	}
 	return "🔐 **Pair your account with k9w**\n" +
 		"This chat account is not paired yet.\n\n" +
-		"1. Open **Profile** in k9w and generate a one-time pairing code.\n" +
+		step1 + "\n" +
 		"2. Send `pair <code>` here.\n" +
 		"3. Return to k9w and confirm the pairing."
 }

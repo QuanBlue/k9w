@@ -730,6 +730,12 @@ function PreferencesSection(props: { onTheme: () => void }): JSX.Element {
                 value={personalTimezone()}
                 options={tzOptions()}
                 onChange={pickTimezone}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    e.stopPropagation();
+                    root?.focus?.({ preventScroll: true });
+                  }
+                }}
               />
             }
           />
@@ -752,6 +758,12 @@ function PreferencesSection(props: { onTheme: () => void }): JSX.Element {
                 value={startPath()}
                 options={startOptions()}
                 onChange={pickStartPage}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    e.stopPropagation();
+                    root?.focus?.({ preventScroll: true });
+                  }
+                }}
               />
             }
           />

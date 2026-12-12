@@ -7,6 +7,15 @@ change flags, chart values or the API.
 
 ## [Unreleased]
 
+### Added
+
+- **Debug containers (`Shift-d`, ADR 0027):** `kubectl debug` workflows directly in the browser, all off by default and requiring `--feature-exec`:
+  - **Ephemeral containers (`--feature-debug` / `features.debug`):** attach a debug container (`pods/ephemeralcontainers`) to running pods built from distroless or minimal images without a shell, targeting a container's process namespace; ephemeral containers also appear in the Containers view (`EPHEMERAL` column) and logs/shell pickers.
+  - **Copy pod (`--feature-debug`):** create a debug copy of a pod (useful for `CrashLoopBackOff` pods) with options to share processes, strip labels (with a warning when unchecked so ReplicaSets/Services do not adopt the copy), strip probes, override container images, replace a container's command (default `sleep infinity`), and attach to the debug container or the modified container.
+  - **Node debug (`--debug-node-enabled` / `debug.node.enabled`):** admin and per-cluster `cluster-admin` only; launches a pod scheduled on the target node with host namespaces and `/` mounted at `/host` (under `--debug-node-namespace`, default `default`).
+  - **Admin controls & profiles:** admin-managed OCI image allowlist (`--debug-images`, default `busybox:1.36`, `nicolaka/netshoot:v0.13`, `alpine:3.21`, normalised across `docker.io/library/`), opt-in free-text images (`--debug-custom-images`), `kubectl` v1.32 security profiles (`general`, `baseline`, `restricted`, `netadmin`, plus opt-in privileged `sysadmin` via `--debug-sysadmin-profile`), and safety-net `activeDeadlineSeconds` TTL (`--debug-pod-ttl`, `5m`–`24h`, default `1h`), all live-editable under **Admin > Server** (group `debug`: `feature-debug`, `debug-images`, `debug-custom-images`, `debug-sysadmin-profile`, `debug-node-enabled`, `debug-node-namespace`, `debug-pod-ttl`).
+  - **Cleanup, RBAC, audit & safety:** copy and node debug pods carry `k9w.io/debug` and `app.kubernetes.io/managed-by=k9w` and are deleted on exit, disconnect, or shutdown via the user's impersonated client; optional deployment-only sweeper (`--debug-sweeper` / `debug.sweeper.enabled`, off by default) cleans up finished or expired (`> 2×TTL`) k9w debug pods; Helm `<release>-edit` and shared-identity `k9w-edit` grant `pods/ephemeralcontainers` (`get, patch, update`); sessions are audited as `debug_start` / `debug_end` and counted in statistics; the AI assistant policy refuses ephemeral container or privileged/debug-pod proposals.
+
 ## [0.4.2] - 2026-12-12
 
 ### Changed

@@ -27,6 +27,14 @@ The mode follows from the flags: `--dev-kubeconfig` is dev mode, `--kubeconfig` 
 | `--exec-idle-timeout` | `15m` | Close a shell with no input |
 | `--exec-max-lifetime` | `4h` | Close a shell that has been open this long |
 | `--max-shells-per-user` | `8` | Shells one user may have open at once, on each replica |
+| `--feature-debug` | `false` | Enable ephemeral and copy-pod debug containers (`K9W_FEATURE_DEBUG`; also requires `--feature-exec`; runtime setting `feature-debug`, Helm `features.debug`) |
+| `--debug-images` | `busybox:1.36,nicolaka/netshoot:v0.13,alpine:3.21` | Comma-separated OCI image allowlist offered in the debug dialog (`K9W_DEBUG_IMAGES`; setting `debug-images`, Helm `debug.images`) |
+| `--debug-custom-images` | `false` | Allow users to type any valid OCI image reference instead of only `--debug-images` (`K9W_DEBUG_CUSTOM_IMAGES`; setting `debug-custom-images`, Helm `debug.customImages`) |
+| `--debug-sysadmin-profile` | `false` | Offer the privileged `sysadmin` kubectl debug profile (`K9W_DEBUG_SYSADMIN_PROFILE`; setting `debug-sysadmin-profile`, Helm `debug.sysadminProfile`) |
+| `--debug-node-enabled` | `false` | Enable node debug pods for cluster-wide admins and cluster admins (`K9W_DEBUG_NODE_ENABLED`; also requires `--feature-exec`; setting `debug-node-enabled`, Helm `debug.node.enabled`) |
+| `--debug-node-namespace` | `default` | Namespace where node debug pods are created (`K9W_DEBUG_NODE_NAMESPACE`; DNS-1123 label; setting `debug-node-namespace`, Helm `debug.node.namespace`) |
+| `--debug-pod-ttl` | `1h` | `activeDeadlineSeconds` safety-net TTL for copy and node debug pods, `5m` to `24h` (`K9W_DEBUG_POD_TTL`; setting `debug-pod-ttl`, Helm `debug.podTTL`) |
+| `--debug-sweeper` | `false` | Deployment-only: every 10 min delete finished or expired (`> 2×TTL`) pods carrying both `k9w.io/debug` and `app.kubernetes.io/managed-by=k9w` using k9w's own ServiceAccount (`K9W_DEBUG_SWEEPER`; Helm `debug.sweeper.enabled`) |
 | `--stream-recheck-interval` | `60s` | How often open shells, log follows and watches are checked against RBAC again |
 | `--port-forward-origin` | none | Separate origin for the pages of port forwards, routed to the same server (`https`, no path; recommended with `--feature-port-forward`) |
 | `--replicas` | `1` | In a cluster: how many replicas run; above 1 they learn of each other's sign-outs and settings and divide the per-minute limits. The chart sets it from `replicaCount` |

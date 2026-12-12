@@ -22,7 +22,8 @@ decides, no database, no CDN, no telemetry.
 ## What it does
 
 - **The k9s keys in a browser:** `j`/`k`, `/` to filter, `:` for any resource (CRDs too),
-  `Enter` to drill down, `l` for logs, `shift-x` for the XRay of a workload.
+  `Enter` to drill down, `l` for logs, `Shift-d` for `kubectl debug` (ephemeral containers, copy pod,
+  and node debug, opt-in), `shift-x` for the XRay of a workload.
 - **Kubernetes RBAC decides:** each request impersonates the signed-in user with the groups
   of the cluster's access table. Built-in roles: viewer, editor, super-admin, and cluster
   admins who manage only their own clusters.
@@ -66,6 +67,12 @@ k9w only answers for the host in `externalURL`.
 | `features.exec` | `false` | Shell into containers |
 | `features.secretReveal` | `false` | Show Secret values |
 | `features.portForward` | `false` | Port forwarding from the browser |
+| `features.debug` | `false` | Ephemeral and copy-pod debug containers (`Shift-d`; needs `features.exec: true`; adds `pods/ephemeralcontainers` to `<release>-edit`) |
+| `debug.images` | `[busybox:1.36, nicolaka/netshoot:v0.13, alpine:3.21]` | Allowed OCI images offered in the debug dialog (`debug.customImages` off by default) |
+| `debug.sysadminProfile` | `false` | Allow the privileged `sysadmin` debug profile |
+| `debug.node.enabled`, `debug.node.namespace` | `false`, `default` | Admin / cluster-admin node debug pods (needs `features.exec: true`) |
+| `debug.podTTL` | `1h` | `activeDeadlineSeconds` safety-net TTL for copy/node debug pods (`5m`–`24h`) |
+| `debug.sweeper.enabled` | `false` | Optional sweeper deleting finished/expired `k9w.io/debug` pods managed by `k9w` (grants `list, delete` on pods to k9w's SA only when `true`) |
 | `ai.enabled` | `false` | The AI assistant (needs a model provider) |
 | `history.enabled` | `true` | Record how objects change (History view), also changes made outside k9w; k9w's account then lists and watches those kinds cluster-wide. `history.retentionDays` (30), `history.maxVersions` (50, per object) |
 | `history.secrets` | `false` | Let k9w's account list and watch Secrets, **so its token can read every Secret**. Needed for the Secret history, which an administrator also turns on in Admin > Security; only key names and a keyed hash per key are stored |
@@ -82,11 +89,11 @@ k9w only answers for the host in `externalURL`.
 Every value is described in `values.yaml` and checked by `values.schema.json`; the full
 reference is the [deploy guide](https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md#values).
 
-A `k9w:super-admin` can change runtime settings (`features.*`, `auth.sessionIdleTimeout`,
+A `k9w:super-admin` can change runtime settings (`features.*`, `debug.*` except `debug.sweeper.enabled`, `auth.sessionIdleTimeout`,
 `auth.sessionAbsoluteTimeout`, `execIdleTimeout`, `logLevel`, `timezone`) live in **Admin > Security** and
 **Admin > Server** (stored in Secret `k9w-settings`, synced across replicas without restarting
 pods); deployment settings (`ingress.*`, `externalURL`, `trustedProxies`, `auth.groups`,
-`ai.enabled` startup) still use `helm upgrade`.
+`ai.enabled` startup, `debug.sweeper.enabled`) still use `helm upgrade`.
 
 `helm uninstall` also deletes the data k9w stored in the cluster (accounts, settings); set
 `uninstall.keepData=true` to keep it.

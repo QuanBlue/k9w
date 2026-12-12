@@ -194,6 +194,14 @@ In a cluster, the primary cluster is the one k9w runs in, and what k9w may imper
 | `features.exec` | `false` | Shell into containers |
 | `features.secretReveal` | `false` | Reveal Secret values and Helm release values |
 | `features.portForward` | `false` | Port forwarding to pods and Services over HTTP (`K9W_FEATURE_PORT_FORWARD`). See [Port forwarding](#port-forwarding) |
+| `features.debug` | `false` | Ephemeral and copy-pod debug containers (`K9W_FEATURE_DEBUG`; also requires `features.exec: true`). When `true`, `<release>-edit` adds `get, patch, update` on `pods/ephemeralcontainers`. Live-editable in Admin > Server (`feature-debug`) |
+| `debug.images` | `[busybox:1.36, nicolaka/netshoot:v0.13, alpine:3.21]` | OCI image allowlist offered in the debug dialog (`K9W_DEBUG_IMAGES`; setting `debug-images`) |
+| `debug.customImages` | `false` | Allow users to enter any valid OCI image reference (`K9W_DEBUG_CUSTOM_IMAGES`; setting `debug-custom-images`) |
+| `debug.sysadminProfile` | `false` | Allow the privileged `sysadmin` kubectl debug profile (`K9W_DEBUG_SYSADMIN_PROFILE`; setting `debug-sysadmin-profile`) |
+| `debug.node.enabled` | `false` | Node debug pods for cluster-wide admins and cluster admins (`K9W_DEBUG_NODE_ENABLED`; also requires `features.exec: true`; setting `debug-node-enabled`) |
+| `debug.node.namespace` | `default` | Namespace where node debug pods are created (`K9W_DEBUG_NODE_NAMESPACE`; setting `debug-node-namespace`) |
+| `debug.podTTL` | `1h` | `activeDeadlineSeconds` safety-net TTL for copy and node debug pods (`5m`–`24h`; `K9W_DEBUG_POD_TTL`; setting `debug-pod-ttl`) |
+| `debug.sweeper.enabled` | `false` | Deployment-only background sweeper (every 10 min) deleting finished or expired (`> 2×podTTL`) pods carrying both `k9w.io/debug` and `app.kubernetes.io/managed-by=k9w` (`K9W_DEBUG_SWEEPER`). Grants `list, delete` on `pods` to k9w's ServiceAccount only when `true` |
 | `portForwardOrigin` | `""` | With `features.portForward`: a separate origin for the forwarded pages, such as `https://pf.example.com` (`K9W_PORT_FORWARD_ORIGIN`; `https`, no path). Route that host to the same Service |
 | `execIdleTimeout` | `15m` | Close a shell without input |
 | `execMaxLifetime` | `4h` | Close a shell that has been open this long, busy or not (`K9W_EXEC_MAX_LIFETIME`; 1s to 24h) |

@@ -47,8 +47,9 @@ debug:
     namespace: default
   podTTL: 1h
   # Optional sweeper: every 10 min k9w's own ServiceAccount deletes finished or
-  # expired (> 2x podTTL) pods labelled k9w.io/debug. Grants list,delete on pods
-  # to k9w's SA only when true.
+  # expired (> 2x podTTL) pods carrying both k9w.io/debug and
+  # app.kubernetes.io/managed-by=k9w. Grants list,delete on pods to k9w's SA only
+  # when true.
   sweeper:
     enabled: false
 

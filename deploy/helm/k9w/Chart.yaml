@@ -24,6 +24,8 @@ keywords:
   - self-hosted
   - devops
   - ai-assistant
+  - kubectl-debug
+  - ephemeral-containers
 annotations:
   artifacthub.io/license: Apache-2.0
   artifacthub.io/links: |
@@ -33,6 +35,8 @@ annotations:
       url: https://github.com/QuanBlue/k9w/wiki
     - name: Comparison
       url: https://github.com/QuanBlue/k9w/wiki/Comparison
+    - name: Debug containers
+      url: https://k9w.dev/kubectl-debug-in-browser/
     - name: Deploy guide
       url: https://github.com/QuanBlue/k9w/blob/master/docs/deploy.md
     - name: Security

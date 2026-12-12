@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -245,11 +246,13 @@ func TestDebugGateOrder(t *testing.T) {
 		for name, tc := range map[string]struct {
 			exec, dbg, node bool
 			msg             string
+			wantSubstr      string
 		}{
-			"exec off, debug on": {false, true, false, `{"op":"debug","id":"1","mode":"ephemeral","ns":"default","pod":"p","image":"evil:1","profile":"sysadmin","cols":80,"rows":24}`},
-			"exec on, debug off": {true, false, false, `{"op":"debug","id":"1","mode":"copy","ns":"default","pod":"p","image":"busybox:1.36","profile":"general","cols":80,"rows":24}`},
-			"node off":           {true, true, false, `{"op":"debug","id":"1","mode":"node","node":"n1","image":"busybox:1.36","profile":"general","cols":80,"rows":24}`},
-			"node on, exec off":  {false, false, true, `{"op":"debug","id":"1","mode":"node","node":"n1","image":"busybox:1.36","profile":"general","cols":80,"rows":24}`},
+			"exec off, debug on": {false, true, false, `{"op":"debug","id":"1","mode":"ephemeral","ns":"default","pod":"p","image":"evil:1","profile":"sysadmin","cols":80,"rows":24}`, "feature-exec"},
+			"exec on, debug off": {true, false, false, `{"op":"debug","id":"1","mode":"copy","ns":"default","pod":"p","image":"busybox:1.36","profile":"general","cols":80,"rows":24}`, "feature-debug"},
+			"node off":           {true, true, false, `{"op":"debug","id":"1","mode":"node","node":"n1","image":"busybox:1.36","profile":"general","cols":80,"rows":24}`, "debug-node-enabled"},
+			"node on, debug off": {true, false, true, `{"op":"debug","id":"1","mode":"node","node":"n1","image":"busybox:1.36","profile":"general","cols":80,"rows":24}`, "feature-debug"},
+			"node on, exec off":  {false, true, true, `{"op":"debug","id":"1","mode":"node","node":"n1","image":"busybox:1.36","profile":"general","cols":80,"rows":24}`, "feature-exec"},
 		} {
 			t.Run(name, func(t *testing.T) {
 				ds := newFakeDebugStreamer()
@@ -262,8 +265,8 @@ func TestDebugGateOrder(t *testing.T) {
 				})
 				write(t, c, tc.msg)
 				f := readDebugFrame(t, c)
-				if f.T != "err" || f.Code != 403 || f.Reason != "feature_disabled" {
-					t.Fatalf("got %+v, want 403 feature_disabled", f)
+				if f.T != "err" || f.Code != 403 || f.Reason != "feature_disabled" || !strings.Contains(f.Message, tc.wantSubstr) {
+					t.Fatalf("got %+v, want 403 feature_disabled mentioning %q", f, tc.wantSubstr)
 				}
 				if ds.totalCreates() != 0 {
 					t.Fatalf("created %d objects on refusal", ds.totalCreates())
@@ -431,7 +434,7 @@ func TestDebugGateOrder(t *testing.T) {
 		}
 	})
 
-	// Gate 8: protected namespace (both pod ns and debug.node.namespace).
+	// Gate 8: protected namespace (both pod ns and debug-node-namespace).
 	t.Run("gate8 namespace_protected", func(t *testing.T) {
 		ds := newFakeDebugStreamer()
 		var gotNS []string
@@ -680,7 +683,7 @@ func TestDebugFlowsAndCleanup(t *testing.T) {
 			t.Fatalf("idle frame = %+v", f)
 		}
 
-		// CloseDebug(false) ends copy/ephemeral; CloseDebug(true) ends node.
+		// CloseDebug(false) (feature-debug turned off) ends ALL debug sessions including node.
 		ds2 := newFakeDebugStreamer()
 		c2, hd2, _ := debugServer(t, ds2, func(h *Handler) {
 			h.DebugConfig.NodeEnabled = true
@@ -688,11 +691,33 @@ func TestDebugFlowsAndCleanup(t *testing.T) {
 		write(t, c2, `{"op":"debug","id":"cd","mode":"node","node":"n1","image":"busybox:1.36","profile":"general","cols":80,"rows":24}`)
 		for readDebugFrame(t, c2).T != "debugReady" {
 		}
-		hd2.CloseDebug(false) // must NOT close node session
-		hd2.CloseDebug(true)
+		hd2.CloseDebug(false)
 		f2 := readDebugFrame(t, c2)
 		if f2.T != "err" || f2.Code != 403 || f2.Reason != "feature_disabled" || f2.Cleanup != "deleted" {
-			t.Fatalf("CloseDebug frame = %+v", f2)
+			t.Fatalf("CloseDebug(false) node frame = %+v", f2)
+		}
+
+		// CloseDebug(true) (debug-node-enabled turned off) closes node sessions but NOT copy/ephemeral.
+		ds3 := newFakeDebugStreamer()
+		c3, hd3, _ := debugServer(t, ds3, func(h *Handler) {
+			h.DebugConfig.NodeEnabled = true
+		})
+		write(t, c3, `{"op":"debug","id":"cp","mode":"copy","ns":"default","pod":"web-0","image":"busybox:1.36","profile":"general","cols":80,"rows":24}`)
+		for readDebugFrame(t, c3).T != "debugReady" {
+		}
+		write(t, c3, `{"op":"debug","id":"nd","mode":"node","node":"n1","image":"busybox:1.36","profile":"general","cols":80,"rows":24}`)
+		for readDebugFrame(t, c3).T != "debugReady" {
+		}
+		hd3.CloseDebug(true)
+		f3 := readDebugFrame(t, c3)
+		if f3.ID != "nd" || f3.T != "err" || f3.Code != 403 || f3.Reason != "feature_disabled" || f3.Cleanup != "deleted" {
+			t.Fatalf("CloseDebug(true) frame = %+v", f3)
+		}
+		// Copy session must still be live after CloseDebug(true).
+		sendBin(t, c3, "cp", []byte("exit 0\n"))
+		f3Copy := readDebugFrame(t, c3)
+		if f3Copy.ID != "cp" || f3Copy.T != "exit" || f3Copy.Cleanup != "deleted" {
+			t.Fatalf("copy session should survive CloseDebug(true), got %+v", f3Copy)
 		}
 	})
 

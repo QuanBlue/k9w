@@ -31,7 +31,7 @@ features:
   exec: false           # shell into containers
   secretReveal: false   # show Secret values
   portForward: false    # open a pod's HTTP port in the browser
-  debug: false          # ephemeral and copy-pod debug containers (needs exec too)
+  debug: false          # master switch for debug containers (ephemeral, copy pod, and node; needs exec too)
 
 # Debug containers (ephemeral, copy pod, node). Off by default; runtime settings
 # can be overridden live in Admin > Server (Secret k9w-settings).
@@ -51,7 +51,7 @@ debug:
       description: apk package manager
   sysadminProfile: false
   node:
-    enabled: false
+    enabled: false      # admin / cluster-admin only; also needs features.debug and features.exec
     namespace: default
   podTTL: 1h
   # Optional sweeper: every 10 min k9w's own ServiceAccount deletes finished or

@@ -225,8 +225,9 @@ func (c *conn) closeShells() {
 	}
 }
 
-// CloseDebug ends open debug sessions when debug containers (nodeOnly false)
-// or node debug (nodeOnly true) is switched off at runtime.
+// CloseDebug ends open debug sessions when feature-debug (nodeOnly false,
+// closing ephemeral, copy, and node sessions) or debug-node-enabled (nodeOnly
+// true) is switched off at runtime.
 func (h *Handler) CloseDebug(nodeOnly bool) {
 	for _, c := range h.openConns(func(*conn) bool { return true }) {
 		c.closeDebug(nodeOnly)
@@ -240,16 +241,14 @@ func (c *conn) closeDebug(nodeOnly bool) {
 		if !st.debug {
 			continue
 		}
-		if nodeOnly && st.debugMode == string(kube.DebugModeNode) {
-			list = append(list, st)
-		} else if !nodeOnly && st.debugMode != string(kube.DebugModeNode) {
+		if !nodeOnly || st.debugMode == string(kube.DebugModeNode) {
 			list = append(list, st)
 		}
 	}
 	c.mu.Unlock()
-	msg := "debug containers were disabled on this server"
+	msg := "debug containers were disabled on this server (feature-debug is off)"
 	if nodeOnly {
-		msg = "node debug was disabled on this server"
+		msg = "node debug was disabled on this server (debug-node-enabled is off)"
 	}
 	for _, st := range list {
 		c.expire(st, endFeatureOff, http.StatusForbidden, msg)

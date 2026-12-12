@@ -142,6 +142,54 @@ export const PAIRED_KEYS: Readonly<Record<string, string>> = {
 /** The primary cluster's connection: still settings keys, but edited in Admin > Clusters, not in a section. */
 export const PRIMARY_KEYS: readonly string[] = ["kubeconfig", "context"];
 
+/** Parent switch key that must be on ("true") for a child setting to be shown in Admin > Server. */
+export const SETTING_PARENT: Readonly<Record<string, string>> = {
+  "debug-images": "feature-debug",
+  "debug-sysadmin-profile": "feature-debug",
+  "debug-node-enabled": "feature-debug",
+  "debug-node-namespace": "debug-node-enabled",
+  "debug-pod-ttl": "feature-debug",
+};
+
+/** Nesting depth of a setting under its parent switch (0 = top-level, 1 = child, 2 = grandchild). */
+export function settingDepth(key: string): number {
+  let depth = 0;
+  let cur: string | undefined = SETTING_PARENT[key];
+  while (cur) {
+    depth++;
+    cur = SETTING_PARENT[cur];
+  }
+  return depth;
+}
+
+/** Whether a setting should be visible given the current (including unsaved) values of its parent switches. */
+export function isSettingVisible(key: string, settings: readonly SettingInfo[], edits: Edits): boolean {
+  let parentKey: string | undefined = SETTING_PARENT[key];
+  if (!parentKey) return true;
+  const byKey = new Map(settings.map((s) => [s.key, s] as const));
+  while (parentKey) {
+    const p = byKey.get(parentKey);
+    if (p) {
+      const e = edits[p.key];
+      const v = e === undefined || e === null ? p.value : e;
+      if (normalize("bool", v) !== "true") return false;
+    }
+    parentKey = SETTING_PARENT[parentKey];
+  }
+  return true;
+}
+
+/** Nearest visible setting key for jumping/focusing: `key` when visible, else its closest visible parent switch. */
+export function visibleAncestor(key: string, settings: readonly SettingInfo[], edits: Edits): string {
+  let cur = key;
+  while (!isSettingVisible(cur, settings, edits)) {
+    const p = SETTING_PARENT[cur];
+    if (!p) break;
+    cur = p;
+  }
+  return cur;
+}
+
 /** The settings of a section, grouped in the section's order; groups with nothing are left out. */
 export function groupsOf(section: SettingsSection, settings: readonly SettingInfo[]): { group: SettingGroup; items: SettingInfo[] }[] {
   return SECTION_GROUPS[section]

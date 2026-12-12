@@ -263,7 +263,7 @@ export function canDebugPod(me: Pick<Me, "features" | "access"> | null | undefin
 export function canDebugNode(
   me: (Pick<Me, "features"> & Partial<Pick<Me, "mode" | "access" | "superAdmin" | "groups" | "adminClusters" | "clusterId">>) | null | undefined,
 ): boolean {
-  if (!me?.features.exec || !me.features.debug?.node) return false;
+  if (!me?.features.exec || !me.features.debug?.enabled || !me.features.debug?.node) return false;
   return isClusterLevelAdmin(me);
 }
 

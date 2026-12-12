@@ -45,8 +45,9 @@ type Features struct {
 	// off by default; this is the default of the switch in Admin > Clusters, which
 	// overrides it at runtime (--rightsizing, rightsizing.enabled).
 	RightSizing bool `json:"rightsizing"`
-	// Debug allows ephemeral and copy-pod debug containers (--feature-debug);
-	// also needs Exec. Serialized in /api/me via the structured debug object.
+	// Debug is the master switch for debug containers (--feature-debug):
+	// ephemeral, copy pod, and node (with --debug-node-enabled). Also needs Exec.
+	// Serialized in /api/me via the structured debug object.
 	Debug bool `json:"-"`
 }
 

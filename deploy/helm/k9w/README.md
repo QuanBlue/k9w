@@ -67,10 +67,10 @@ k9w only answers for the host in `externalURL`.
 | `features.exec` | `false` | Shell into containers |
 | `features.secretReveal` | `false` | Show Secret values |
 | `features.portForward` | `false` | Port forwarding from the browser |
-| `features.debug` | `false` | Ephemeral and copy-pod debug containers (`Shift-d`; needs `features.exec: true`; adds `pods/ephemeralcontainers` to `<release>-edit`) |
+| `features.debug` | `false` | Master switch for debug containers (`Shift-d`; ephemeral, copy pod, and node when `debug.node.enabled` is also `true`; needs `features.exec: true`; adds `pods/ephemeralcontainers` to `<release>-edit`) |
 | `debug.images` | `[{image: busybox:1.36, description: basic shell tools}, {image: nicolaka/netshoot:v0.13, description: network troubleshooting}, {image: alpine:3.21, description: apk package manager}]` | Allowed OCI images offered in the debug dialog (`{image, description}` objects or plain strings; first entry is the default; max 32, no duplicates; users may pick only from this list). Debug containers use the target pod's `imagePullSecrets` (node debug pods have none); in air-gapped clusters, mirror the images to an internal registry and list their internal references here |
 | `debug.sysadminProfile` | `false` | Allow the privileged `sysadmin` debug profile |
-| `debug.node.enabled`, `debug.node.namespace` | `false`, `default` | Admin / cluster-admin node debug pods (needs `features.exec: true`) |
+| `debug.node.enabled`, `debug.node.namespace` | `false`, `default` | Admin / cluster-admin node debug pods (needs `features.exec: true` and `features.debug: true`) |
 | `debug.podTTL` | `1h` | `activeDeadlineSeconds` safety-net TTL for copy/node debug pods (`5m`–`24h`) |
 | `debug.sweeper.enabled` | `false` | Optional sweeper deleting finished/expired `k9w.io/debug` pods managed by `k9w` (grants `list, delete` on pods to k9w's SA only when `true`) |
 | `ai.enabled` | `false` | The AI assistant (needs a model provider) |

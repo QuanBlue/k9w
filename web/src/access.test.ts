@@ -224,5 +224,6 @@ describe("rows only a k9w:super-admin may change", () => {
     expect(canDebugNode({ features: feats, mode: "local", access: { role: "cluster-admin", all: true, namespaces: [] } })).toBe(true);
     expect(canDebugNode({ features: feats, mode: "local", access: { role: "editor", all: true, namespaces: [] } })).toBe(false);
     expect(canDebugNode({ features: { ...feats, debug: { ...dbg, node: false } }, mode: "dev" })).toBe(false);
+    expect(canDebugNode({ features: { ...feats, debug: { ...dbg, enabled: false } }, mode: "dev" })).toBe(false);
   });
 });

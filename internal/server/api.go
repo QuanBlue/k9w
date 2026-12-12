@@ -274,7 +274,7 @@ func (s *Server) meFeatures(f config.Features, id kube.Identity, hasAccess bool)
 		Features: f,
 		Debug: &debugFeatures{
 			Enabled:  hasAccess && f.Exec && f.Debug,
-			Node:     hasAccess && f.Exec && dbg.NodeEnabled && ws.IsNodeDebugAdmin(id),
+			Node:     hasAccess && f.Exec && f.Debug && dbg.NodeEnabled && ws.IsNodeDebugAdmin(id),
 			Images:   imgs,
 			Profiles: kube.DebugProfiles(dbg.SysadminProfile),
 		},

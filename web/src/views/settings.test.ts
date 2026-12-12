@@ -1712,7 +1712,7 @@ describe("SettingsSection: the last rows", () => {
     dispose();
   });
 
-  it("renders the Debug section with all 6 settings, structured debug-images row editor (add/remove/reorder/validate), and Save/Discard", async () => {
+  it("renders the Debug section with nested child settings under feature-debug, structured debug-images row editor, and Save/Discard", async () => {
     const { env, flash, view } = makeEnv(["k9w:super-admin"]);
     const defaultImgs = JSON.stringify([
       { image: "busybox:1.36", description: "basic shell tools" },
@@ -1720,7 +1720,7 @@ describe("SettingsSection: the last rows", () => {
       { image: "alpine:3.21", description: "apk package manager" },
     ]);
     const debugSettings: SettingInfo[] = [
-      setting({ key: "feature-debug", group: "debug", kind: "bool", value: "false", default: "false", help: "Ephemeral and copy pod debug." }),
+      setting({ key: "feature-debug", group: "debug", kind: "bool", value: "false", default: "false", help: "Master debug switch." }),
       setting({ key: "debug-images", group: "debug", kind: "json-list", value: defaultImgs, default: defaultImgs, help: "Allowed debug images." }),
       setting({ key: "debug-sysadmin-profile", group: "debug", kind: "bool", value: "false", default: "false", help: "Offer privileged sysadmin profile." }),
       setting({ key: "debug-node-enabled", group: "debug", kind: "bool", value: "false", default: "false", help: "Node debug (admin only)." }),
@@ -1745,12 +1745,33 @@ describe("SettingsSection: the last rows", () => {
     );
     await vi.advanceTimersByTimeAsync(20);
 
-    // Debug heading and all 6 setting keys render in Server settings
+    const hasRow = (key: string) => findAll(root, "div").some((d) => d.props.id === `set-row-${key}`);
+    const rowOf = (key: string) => findAll(root, "div").find((d) => d.props.id === `set-row-${key}`);
+
+    // Debug heading renders; with feature-debug OFF, only feature-debug is shown and children stay hidden
     const headings = findAll(root, "h3").map((x) => textOf(x));
     expect(headings).toContain("Debug");
-    for (const s of debugSettings) {
-      expect(findAll(root, "div").some((d) => d.props.id === `set-row-${s.key}`)).toBe(true);
+    expect(hasRow("feature-debug")).toBe(true);
+    for (const child of ["debug-images", "debug-sysadmin-profile", "debug-node-enabled", "debug-node-namespace", "debug-pod-ttl"]) {
+      expect(hasRow(child)).toBe(false);
     }
+
+    // Toggling feature-debug ON (unsaved) immediately reveals level-1 children (visually nested); debug-node-namespace waits for debug-node-enabled
+    const featDbg = debugSettings.find((s) => s.key === "feature-debug")!;
+    const nodeEn = debugSettings.find((s) => s.key === "debug-node-enabled")!;
+    st.edit(featDbg, "true");
+    for (const child of ["debug-images", "debug-sysadmin-profile", "debug-node-enabled", "debug-pod-ttl"]) {
+      expect(hasRow(child)).toBe(true);
+      expect(rowOf(child)?.props["data-depth"]).toBe("1");
+    }
+    expect(hasRow("debug-node-namespace")).toBe(false);
+    // Untouched child settings are NOT in changes()
+    expect(st.changes().map((c) => c.key)).toEqual(["feature-debug"]);
+
+    // Toggling debug-node-enabled ON immediately reveals debug-node-namespace at depth 2
+    st.edit(nodeEn, "true");
+    expect(hasRow("debug-node-namespace")).toBe(true);
+    expect(rowOf("debug-node-namespace")?.props["data-depth"]).toBe("2");
 
     const rowInputs = () => findAll(root, "input").filter((i) => String(i.props.class ?? "").includes("dbg-img-ref"));
     const descInputs = () => findAll(root, "input").filter((i) => String(i.props.class ?? "").includes("dbg-img-desc"));
@@ -1809,10 +1830,34 @@ describe("SettingsSection: the last rows", () => {
     st.edit(ttlSet, "4m0s");
     expect(textOf(root)).toContain("between 5 min and 24 h");
 
-    // Fix values -> Save opens summary with structured payload, Discard clears all edits
+    // Toggling feature-debug OFF hides children while keeping their edits; invalid hidden edit still blocks Save
+    st.edit(featDbg, "false");
+    expect(hasRow("debug-images")).toBe(false);
+    expect(hasRow("debug-node-namespace")).toBe(false);
+    expect(hasRow("debug-pod-ttl")).toBe(false);
+    view().act({ action: "settingSave" } as Binding, {} as KeyboardEvent);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(st.summary()).toBeNull();
+
+    // Toggling feature-debug back ON shows the preserved edited child values
+    st.edit(featDbg, "true");
+    expect(hasRow("debug-node-namespace")).toBe(true);
+    expect(rowInputs().map((i) => i.props.value)).toEqual([
+      "nicolaka/netshoot:v0.13",
+      "busybox:1.36",
+      "registry.local/tools:1",
+    ]);
+
+    // Fix values -> Save opens summary with structured payload, Discard clears all edits and hides children again
     st.edit(nsSet, "kube-debug");
     st.edit(ttlSet, "2h0m0s");
-    expect(st.changes()).toHaveLength(3);
+    expect(st.changes().map((c) => c.key)).toEqual([
+      "feature-debug",
+      "debug-images",
+      "debug-node-enabled",
+      "debug-node-namespace",
+      "debug-pod-ttl",
+    ]);
     expect(st.changes().find((c) => c.key === "debug-images")?.to).toBe(
       JSON.stringify([
         { image: "nicolaka/netshoot:v0.13", description: "network troubleshooting" },
@@ -1826,6 +1871,9 @@ describe("SettingsSection: the last rows", () => {
     st.cancelSummary();
     view().act({ action: "settingDiscard" } as Binding, {} as KeyboardEvent);
     expect(st.changes()).toHaveLength(0);
+    expect(hasRow("debug-images")).toBe(false);
+    // Re-enabling feature-debug after Discard shows default images restored
+    st.edit(featDbg, "true");
     expect(rowInputs().map((i) => i.props.value)).toEqual(["busybox:1.36", "nicolaka/netshoot:v0.13", "alpine:3.21"]);
 
     dispose();

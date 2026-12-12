@@ -40,7 +40,7 @@ var DefaultDebugImages = []DebugImage{
 }
 
 // Debug configures debug containers (ephemeral, copy pod, node).
-// Whether ephemeral and copy modes are enabled is Features.Debug.
+// Features.Debug (--feature-debug) is the master switch for all debug modes.
 type Debug struct {
 	Images          []DebugImage
 	SysadminProfile bool
@@ -429,10 +429,10 @@ func debugFlags(fs *flag.FlagSet, getenv func(string) string, on *bool) (*Debug,
 			return nil, nil, fmt.Errorf("K9W_DEBUG_POD_TTL: invalid duration %q", s)
 		}
 	}
-	fs.BoolVar(on, "feature-debug", *on, "allow ephemeral and copy-pod debug containers; also needs --feature-exec and a two-factor step-up outside dev mode (env K9W_FEATURE_DEBUG)")
+	fs.BoolVar(on, "feature-debug", *on, "allow debug containers (ephemeral, copy pod, and node when --debug-node-enabled is also set); also needs --feature-exec and a two-factor step-up outside dev mode (env K9W_FEATURE_DEBUG)")
 	fs.StringVar(&imagesRaw, "debug-images", imagesRaw, "OCI image allowlist offered for debug containers: JSON list of {image,description} or comma-separated refs; first row is the default (env K9W_DEBUG_IMAGES)")
 	fs.BoolVar(&d.SysadminProfile, "debug-sysadmin-profile", d.SysadminProfile, "allow the privileged sysadmin profile for debug containers (env K9W_DEBUG_SYSADMIN_PROFILE)")
-	fs.BoolVar(&d.NodeEnabled, "debug-node-enabled", d.NodeEnabled, "allow node debug pods for administrators and cluster admins; also needs --feature-exec (env K9W_DEBUG_NODE_ENABLED)")
+	fs.BoolVar(&d.NodeEnabled, "debug-node-enabled", d.NodeEnabled, "allow node debug pods for administrators and cluster admins; also needs --feature-debug and --feature-exec (env K9W_DEBUG_NODE_ENABLED)")
 	fs.StringVar(&d.NodeNamespace, "debug-node-namespace", d.NodeNamespace, "namespace where node debug pods are created (env K9W_DEBUG_NODE_NAMESPACE)")
 	fs.DurationVar(&d.PodTTL, "debug-pod-ttl", d.PodTTL, "activeDeadlineSeconds safety-net TTL for copy and node debug pods, 5m to 24h (env K9W_DEBUG_POD_TTL)")
 	fs.BoolVar(&d.Sweeper, "debug-sweeper", d.Sweeper, "periodically delete finished or expired k9w.io/debug pods with k9w's own ServiceAccount (env K9W_DEBUG_SWEEPER)")

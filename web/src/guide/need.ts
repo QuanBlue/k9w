@@ -18,8 +18,8 @@ export type Level = (typeof LEVELS)[number];
  * - a level (at least that role somewhere): editor, admin, cluster-admin (opens the admin console), super-admin;
  * - write: writes are on (`--read-only=false`) and the reader is at least an editor somewhere;
  * - exec, pf: the shell or port forwarding is on and the reader is at least an editor (pods/exec, pods/portforward);
- * - debug: pod debug containers (ephemeral / copy pod) are on (features.exec + debug.enabled) and editor+;
- * - nodeDebug: node debug is on (features.exec + debug.node) and admin+;
+ * - debug: pod debug containers (ephemeral / copy pod) are on (`feature-exec` + `feature-debug`) and editor+;
+ * - nodeDebug: node debug is on (`feature-exec` + `feature-debug` + `debug-node-enabled`) and admin+;
  * - anyDebug: either pod debug or node debug is usable by this reader;
  * - reveal: Secret reveal is on and the reader is at least an editor (a viewer never reads Secrets; an editor does only where
  *   the install lets the group k9w:editor read them, rbac.editorSecrets, which the page cannot tell: the server answers 403 otherwise);
@@ -106,7 +106,7 @@ export function readerOf(me: Me | undefined, where: Where = { passkeys: passkeys
   const both = (on: boolean, l: Level): Cause | null => (!on ? "feature" : at(l));
   const dev = me.mode === "dev";
   const debugOn = !!features.exec && !!features.debug?.enabled;
-  const nodeDebugOn = !!features.exec && !!features.debug?.node;
+  const nodeDebugOn = debugOn && !!features.debug?.node;
   const debugCause = both(debugOn, "editor");
   const nodeDebugCause = both(nodeDebugOn, "admin");
   const miss: Record<Atom, Cause | null> = {

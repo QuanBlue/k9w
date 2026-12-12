@@ -17,17 +17,20 @@ import {
   groupOptions,
   groupsOf,
   GROUP_TITLES,
+  isSettingVisible,
   MANAGED_SETTINGS_TEXT,
   needsConfirm,
   normalize,
   PAIRED_KEYS,
   parseList,
   sameValue,
+  settingDepth,
   showValue,
   toggleOption,
   takeSettingFocus,
   unsavedTitle,
   valueProblem,
+  visibleAncestor,
   type SettingsSection as SectionId,
 } from "../adminSettings";
 import { isValidTimezone, timezoneOptions } from "../timezone";
@@ -174,18 +177,21 @@ export function SettingsSection(props: {
     if (!st.state() || listItems.length === 0) return;
     const target = takeSettingFocus();
     if (!target) return;
-    const idx = listItems.findIndex((x) => x.id === target);
+    const focusKey = visibleAncestor(target, st.state()?.settings ?? [], st.edits());
+    const idx = listItems.findIndex((x) => x.id === focusKey);
     if (idx >= 0) {
       setSel(idx);
       queueMicrotask(() => {
         list?.focus({ preventScroll: true });
-        document.getElementById(rowId(target))?.scrollIntoView({ block: "center" });
+        document.getElementById(rowId(focusKey))?.scrollIntoView({ block: "center" });
       });
     }
   });
 
   const groups = createMemo(() => (props.hideSettings ? [] : groupsOf(props.section, st.state()?.settings ?? [])));
-  const flat = createMemo(() => groups().flatMap((g) => g.items));
+  const allFlat = createMemo(() => groups().flatMap((g) => g.items));
+  const isRowVisible = (key: string) => isSettingVisible(key, st.state()?.settings ?? [], st.edits());
+  const flat = createMemo(() => allFlat().filter((s) => isRowVisible(s.key)));
   const items = createMemo<NavItem[]>(() => [
     ...(props.beforeSections ?? []).flatMap((sec) => (sec.rows ?? []).map((row): NavItem => ({ kind: "custom", id: row.id, row }))),
     ...flat().map((s): NavItem => ({ kind: "setting", id: s.key, s })),
@@ -449,7 +455,7 @@ export function SettingsSection(props: {
   };
 
   const firstProblem = () => {
-    for (const s of flat()) {
+    for (const s of allFlat()) {
       if (!dirty(s)) continue;
       const p = problemOf(s);
       if (p) return { s, p };
@@ -461,7 +467,8 @@ export function SettingsSection(props: {
   async function requestSaveValidated(after?: () => void) {
     const bad = firstProblem();
     if (bad) {
-      const idx = indexOfId(bad.s.key);
+      const target = visibleAncestor(bad.s.key, st.state()?.settings ?? [], st.edits());
+      const idx = indexOfId(target);
       if (idx >= 0) setSel(idx);
       env.flash(`${bad.s.key}: ${bad.p}`, "err");
       return;
@@ -610,15 +617,24 @@ export function SettingsSection(props: {
                   const problem = () => problemOf(s);
                   const known = () => knownOptions(s, userGroups());
                   const helpId = `${rowId(s.key)}-help`;
+                  const depth = settingDepth(s.key);
                   const selectRow = () => setSel(i());
                   return (
+                    <Show when={isRowVisible(s.key)}>
                     <div
                       id={rowId(s.key)}
                       class="set-row"
                       role="group"
                       aria-labelledby={`${rowId(s.key)}-name`}
                       aria-selected={i() === sel() ? true : undefined}
-                      classList={{ "set-sel": i() === sel(), "set-dirty": dirty(s), "set-row-block": s.kind === "json-list" }}
+                      data-depth={depth > 0 ? String(depth) : undefined}
+                      classList={{
+                        "set-sel": i() === sel(),
+                        "set-dirty": dirty(s),
+                        "set-row-block": s.kind === "json-list",
+                        "set-row-child": depth > 0,
+                        "set-row-child-2": depth > 1,
+                      }}
                       onClick={(e) => {
                         setSel(i());
                         if (!(e.target as HTMLElement).closest("input, button, [data-menu], [data-popup], .k-cmb")) focusList();
@@ -961,6 +977,7 @@ export function SettingsSection(props: {
                         </span>
                       </Show>
                     </div>
+                    </Show>
                   );
                 }}
               </For>
@@ -987,11 +1004,12 @@ export function SettingsSection(props: {
                 id: c.key,
                 label: c.key,
                 onJump: () => {
-                  const idx = indexOfId(c.key);
+                  const target = visibleAncestor(c.key, st.state()?.settings ?? [], st.edits());
+                  const idx = indexOfId(target);
                   if (idx >= 0) {
                     setSel(idx);
                     list?.focus({ preventScroll: true });
-                    document.getElementById(rowId(c.key))?.scrollIntoView?.({ block: "center" });
+                    document.getElementById(rowId(target))?.scrollIntoView?.({ block: "center" });
                   }
                 },
               }))

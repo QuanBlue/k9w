@@ -109,21 +109,32 @@ func (c *conn) debug(m ClientMsg) {
 		Node:      m.Node,
 	}
 
-	// Gate 1: features.exec and debug.enabled (node: debug.node.enabled).
-	if kube.DebugMode(m.Mode) == kube.DebugModeNode {
-		if !c.execEnabled() || !dbg.NodeEnabled {
-			ev.Outcome = "denied: feature_disabled"
-			c.audit(ev)
-			c.enqueue(errReasonFrame(m.ID, http.StatusForbidden, "feature_disabled", "node debug is disabled on this server"))
-			return
+	// Gate 1: feature-exec and feature-debug (node also requires debug-node-enabled).
+	if !c.execEnabled() {
+		ev.Outcome = "denied: feature_disabled"
+		c.audit(ev)
+		msg := "debug containers require shell access (enable feature-exec in Admin > Server)"
+		if kube.DebugMode(m.Mode) == kube.DebugModeNode {
+			msg = "node debug requires shell access (enable feature-exec in Admin > Server)"
 		}
-	} else {
-		if !c.execEnabled() || !c.debugEnabled() {
-			ev.Outcome = "denied: feature_disabled"
-			c.audit(ev)
-			c.enqueue(errReasonFrame(m.ID, http.StatusForbidden, "feature_disabled", "debug containers are disabled on this server"))
-			return
+		c.enqueue(errReasonFrame(m.ID, http.StatusForbidden, "feature_disabled", msg))
+		return
+	}
+	if !c.debugEnabled() {
+		ev.Outcome = "denied: feature_disabled"
+		c.audit(ev)
+		msg := "debug containers are disabled on this server (enable feature-debug in Admin > Server > Debug)"
+		if kube.DebugMode(m.Mode) == kube.DebugModeNode {
+			msg = "node debug is disabled on this server (enable feature-debug and debug-node-enabled in Admin > Server > Debug)"
 		}
+		c.enqueue(errReasonFrame(m.ID, http.StatusForbidden, "feature_disabled", msg))
+		return
+	}
+	if kube.DebugMode(m.Mode) == kube.DebugModeNode && !dbg.NodeEnabled {
+		ev.Outcome = "denied: feature_disabled"
+		c.audit(ev)
+		c.enqueue(errReasonFrame(m.ID, http.StatusForbidden, "feature_disabled", "node debug is disabled on this server (enable debug-node-enabled in Admin > Server > Debug)"))
+		return
 	}
 
 	// Gate 2: two-factor step-up (outside dev).
@@ -160,12 +171,12 @@ func (c *conn) debug(m ClientMsg) {
 		return
 	}
 
-	// Gate 6: profile allowed (sysadmin only when debug.sysadminProfile is on).
+	// Gate 6: profile allowed (sysadmin only when debug-sysadmin-profile is on).
 	if kube.DebugProfile(m.Profile) == kube.ProfileSysadmin && !dbg.SysadminProfile {
 		ev.Outcome = "denied: profile_not_allowed"
 		c.audit(ev)
 		c.refusedByCluster()
-		c.enqueue(errReasonFrame(m.ID, http.StatusForbidden, "profile_not_allowed", "the sysadmin debug profile is disabled on this server"))
+		c.enqueue(errReasonFrame(m.ID, http.StatusForbidden, "profile_not_allowed", "the sysadmin debug profile is disabled on this server (enable debug-sysadmin-profile in Admin > Server > Debug)"))
 		return
 	}
 
@@ -178,7 +189,7 @@ func (c *conn) debug(m ClientMsg) {
 		return
 	}
 
-	// Gate 8: protected namespace (for node mode, check debug.node.namespace).
+	// Gate 8: protected namespace (for node mode, check debug-node-namespace).
 	if c.protected(ClientMsg{ID: m.ID, NS: targetNS, Pod: m.Pod}, "debug") {
 		ev.Outcome = "denied: namespace_protected"
 		c.audit(ev)

@@ -60,6 +60,23 @@ func TestMeDebugFeature(t *testing.T) {
 		}
 	})
 
+	t.Run("feature-debug off disables node debug even when debug-node-enabled is on", func(t *testing.T) {
+		api := newWriteAPI(t)
+		liveFeat := config.Features{Exec: true, Debug: false}
+		e := newEnvWith(t, api.srv.URL, false, &writeAuth{id: &kube.Identity{Username: "alice", Groups: []string{roles.SuperAdmin}}},
+			func(o *Options) { o.FeaturesFn = func() config.Features { return liveFeat } },
+			"--feature-exec=true", "--feature-debug=false", "--debug-node-enabled=true")
+		me := readMe(t, e.s, "")
+		if me.Features.Debug.Enabled || me.Features.Debug.Node {
+			t.Fatalf("node debug must be off when feature-debug is off: %+v", me.Features.Debug)
+		}
+		liveFeat.Debug = true
+		meOn := readMe(t, e.s, "")
+		if !meOn.Features.Debug.Enabled || !meOn.Features.Debug.Node {
+			t.Fatalf("node debug should turn on when feature-debug flips on: %+v", meOn.Features.Debug)
+		}
+	})
+
 	t.Run("images and sysadmin profile", func(t *testing.T) {
 		api := newWriteAPI(t)
 		e := newEnvWith(t, api.srv.URL, false, &writeAuth{id: &kube.Identity{Username: "alice", Groups: []string{"k9w:editor"}}},

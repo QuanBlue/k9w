@@ -3661,7 +3661,15 @@ input[type="checkbox"]:not(.k-check-in):disabled {
 .set-row.set-sel {
   background: color-mix(in srgb, var(--cursor-bg) 16%, transparent);
 }
-.set-row.set-dirty {
+.set-row.set-row-child {
+  margin-left: 2.5ch;
+  border-left-color: var(--sep);
+}
+.set-row.set-row-child.set-row-child-2 {
+  margin-left: 5ch;
+}
+.set-row.set-dirty,
+.set-row.set-row-child.set-dirty {
   border-left-color: var(--pending);
   background: color-mix(in srgb, var(--pending) 9%, transparent);
 }

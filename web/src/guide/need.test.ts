@@ -180,9 +180,11 @@ describe("the guide for a reader", () => {
   it("hides the debug section when role is too low or debug feature is off, and hides node debug from editors", () => {
     // Viewer: debug section hidden by role
     expect(ids(guideFor(GUIDE, viewer).secs)).not.toContain("debug");
-    // Super-admin with debug off: hidden by feature
+    // Super-admin with debug off: hidden by feature (including when feature-debug is off while node is true)
     const noDbg = readerOf(me({ superAdmin: true, features: { ...ON, debug: undefined } }), here);
     expect(ids(guideFor(GUIDE, noDbg).secs)).not.toContain("debug");
+    const masterOff = readerOf(me({ superAdmin: true, features: { ...ON, debug: { ...ON.debug!, enabled: false, node: true } } }), here);
+    expect(ids(guideFor(GUIDE, masterOff).secs)).not.toContain("debug");
     expect(guideFor(GUIDE, noDbg).hidden).toEqual({ role: false, feature: true });
     // Editor with debug on: sees pod debug, does NOT see node debug
     const edView = guideFor(GUIDE, editor);

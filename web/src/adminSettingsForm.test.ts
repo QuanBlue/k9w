@@ -342,10 +342,13 @@ describe("router leave guard", () => {
       durationProblem,
       groupsOf,
       GROUP_TITLES,
+      isSettingVisible,
       normalize,
       parseDebugImages,
       sameValue,
+      settingDepth,
       showValue,
+      visibleAncestor,
     } = await import("./adminSettings");
     const { MAX_DEBUG_IMAGE_DESC_LEN, MAX_DEBUG_IMAGES, normalizeImageRef } = await import("./imageRef");
     expect(GROUP_TITLES.debug).toBe("Debug");
@@ -359,13 +362,37 @@ describe("router leave guard", () => {
       { key: "feature-debug", group: "debug", kind: "bool", value: "false", default: "false", source: "default", confirm: false, help: "" },
       { key: "debug-images", group: "debug", kind: "json-list", value: defaultImgs, default: defaultImgs, source: "default", confirm: false, help: "" },
       { key: "debug-node-enabled", group: "debug", kind: "bool", value: "false", default: "false", source: "default", confirm: false, help: "" },
+      { key: "debug-node-namespace", group: "debug", kind: "string", value: "default", default: "default", source: "default", confirm: false, help: "" },
       { key: "listen", group: "network", kind: "string", value: ":8080", default: ":8080", source: "default", confirm: true, help: "" },
     ];
     expect(groupsOf("server", dbgSettings).map((g) => [g.group, g.items.map((i) => i.key)])).toEqual([
       ["features", ["feature-exec"]],
-      ["debug", ["feature-debug", "debug-images", "debug-node-enabled"]],
+      ["debug", ["feature-debug", "debug-images", "debug-node-enabled", "debug-node-namespace"]],
       ["network", ["listen"]],
     ]);
+
+    // Nesting depth and parent-driven visibility (including unsaved edits)
+    expect(settingDepth("feature-debug")).toBe(0);
+    expect(settingDepth("debug-images")).toBe(1);
+    expect(settingDepth("debug-node-enabled")).toBe(1);
+    expect(settingDepth("debug-node-namespace")).toBe(2);
+    expect(isSettingVisible("feature-debug", dbgSettings, {})).toBe(true);
+    expect(isSettingVisible("debug-images", dbgSettings, {})).toBe(false);
+    expect(isSettingVisible("debug-node-enabled", dbgSettings, {})).toBe(false);
+    expect(isSettingVisible("debug-node-namespace", dbgSettings, {})).toBe(false);
+    expect(visibleAncestor("debug-node-namespace", dbgSettings, {})).toBe("feature-debug");
+
+    // Unsaved toggle of feature-debug ON reveals level-1 children; debug-node-namespace still waits for debug-node-enabled
+    expect(isSettingVisible("debug-images", dbgSettings, { "feature-debug": "true" })).toBe(true);
+    expect(isSettingVisible("debug-node-enabled", dbgSettings, { "feature-debug": "true" })).toBe(true);
+    expect(isSettingVisible("debug-node-namespace", dbgSettings, { "feature-debug": "true" })).toBe(false);
+    expect(visibleAncestor("debug-node-namespace", dbgSettings, { "feature-debug": "true" })).toBe("debug-node-enabled");
+
+    // Both feature-debug and debug-node-enabled ON reveals debug-node-namespace
+    expect(isSettingVisible("debug-node-namespace", dbgSettings, { "feature-debug": "true", "debug-node-enabled": "true" })).toBe(true);
+    expect(visibleAncestor("debug-node-namespace", dbgSettings, { "feature-debug": "true", "debug-node-enabled": "true" })).toBe("debug-node-namespace");
+    // Master switch off hides debug-node-namespace even if debug-node-enabled is true
+    expect(isSettingVisible("debug-node-namespace", dbgSettings, { "feature-debug": "false", "debug-node-enabled": "true" })).toBe(false);
 
     // Normalisation, order sensitivity, and human summary for json-list
     expect(normalizeImageRef("busybox:1.36")).toBe("docker.io/library/busybox:1.36");
